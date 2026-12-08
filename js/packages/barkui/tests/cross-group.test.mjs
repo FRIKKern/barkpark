@@ -1,15 +1,22 @@
-import { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { appendFileSync, cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { createContext, runInContext } from 'node:vm'
-import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import { afterAll, afterEach, beforeAll, beforeEach, expect, it, vi } from 'vitest'
+import { builtinEnvironments } from 'vitest/runtime'
 import { partsDir } from '../build/parts.mjs'
-import { buildShowroom } from '../build/showroom.mjs'
+import { buildShowroom, root } from '../build/showroom.mjs'
 import { launch } from '../check/acts.mjs'
 import { runCheck } from '../check/check.mjs'
 import { copyAs, edit } from '../check/copy.mjs'
+import { installedUiSdkVersion, webCssPath } from '../sdk/assets.mjs'
 
+const cssCopies = vi.hoisted(() => new Map())
+vi.mock('node:fs', async (original) => {
+  const fs = await original()
+  return { ...fs, readFileSync: (path, ...args) => fs.readFileSync(cssCopies.get(path) ?? path, ...args) }
+})
 vi.mock('../check/acts.mjs', async (original) => ({ ...await original(), launch: vi.fn() }))
 vi.mock('../check/cssom.mjs', () => ({
   readPartCss: async () => ({ found: [], rules: [], entries: [] }),
@@ -21,6 +28,12 @@ vi.mock('../check/proofs.mjs', async (original) => ({
   pressed: async () => ({ light: { pass: true }, steps: [] }),
 }))
 
+let dom
+beforeAll(async () => {
+  dom = await builtinEnvironments.jsdom.setupVM({ jsdom: { runScripts: 'outside-only' } })
+})
+afterAll(() => dom?.teardown())
+
 // Run the built script and the check's evaluate callback in the same DOM fixture. Each goto has
 // fresh stages and controls, like the showroom and its separate style baseline.
 function showroomPage() {
@@ -29,29 +42,17 @@ function showroomPage() {
   return {
     async goto(url) {
       const file = fileURLToPath(url)
-      const html = readFileSync(file, 'utf8')
-      const controls = []
-      const stages = new Map([...html.matchAll(/data-part="([^"]+)"/g)].map(([, part]) => {
-        const stage = { dataset: { part }, querySelectorAll: () => [] }
-        stage.append = (input) => {
-          input.closest = () => stage
-          controls.push(input)
-        }
-        return [`[data-part="${part}"]`, stage]
-      }))
+      const { DOMParser, HTMLFormElement } = runInContext('({ DOMParser, HTMLFormElement })', dom.getVmContext())
+      const document = new DOMParser().parseFromString(readFileSync(file, 'utf8'), 'text/html')
+      Object.defineProperty(document, 'fonts', { value: [] })
       const loaded = Promise.withResolvers()
       ready = loaded.promise
-      const script = html.match(/<script src="([^"]+)"/)[1]
+      const script = document.querySelector('script[src]').getAttribute('src')
       world = createContext({
-        URL, URLSearchParams, location: new URL(url),
-        HTMLFormElement: class {},
-        requestAnimationFrame: (fn) => fn(),
-        document: {
-          fonts: [], forms: [],
-          documentElement: { setAttribute: (key) => { if (key === 'data-ready') loaded.resolve() } },
-          querySelector: (selector) => stages.get(selector) ?? null,
-          querySelectorAll: (selector) => selector.endsWith('[name]:not([name=""])') ? controls.filter((input) => input.name) : [],
-          createElement: (tag) => ({ form: null, matches: (selector) => selector.split(', ').includes(tag), getAttribute(key) { return this[key] } }),
+        URL, URLSearchParams, location: new URL(url), document, HTMLFormElement,
+        requestAnimationFrame: (fn) => {
+          fn()
+          loaded.resolve()
         },
       })
       runInContext(readFileSync(join(dirname(file), script), 'utf8'), world)
@@ -79,7 +80,12 @@ beforeEach(() => {
     close: async () => {},
   })
 })
-afterEach(() => rmSync(scratch, { recursive: true, force: true }))
+afterEach(() => {
+  cssCopies.clear()
+  rmSync(scratch, { recursive: true, force: true })
+})
+
+const pressedLight = (path) => readFileSync(path, 'utf8').match(/data-light="pressed" data-on="(true|false)"/)[1]
 
 it('turns off an old button press receipt when only a foreign demo changes', async () => {
   const { ok, proof } = await runCheck({ dir, out, proofFile, names: ['button'], only: ['pressed'], log: () => {} })
@@ -87,9 +93,8 @@ it('turns off an old button press receipt when only a foreign demo changes', asy
   expect(proof.parts.button.lights.pressed.pass).toBe(true)
   const full = join(scratch, 'full')
   const build = () => buildShowroom({ dir, out: full, proof: proofFile, quiet: true })
-  const light = (path) => readFileSync(path, 'utf8').match(/data-light="pressed" data-on="(true|false)"/)[1]
-  expect(light(join(out, 'index.html'))).toBe('true')
-  expect(light((await build()).file)).toBe('true')
+  expect(pressedLight(join(out, 'index.html'))).toBe('true')
+  expect(pressedLight((await build()).file)).toBe('true')
 
   writeFileSync(join(dir, 'zz-button', 'demo.mjs'), `export default function (root) {
     document.querySelector('#button-primary').disabled = true
@@ -97,20 +102,81 @@ it('turns off an old button press receipt when only a foreign demo changes', asy
   const changed = await build()
   expect(readFileSync(join(full, 'showroom.js'), 'utf8')).toMatch(/querySelector\(["']#button-primary["']\)\.disabled/)
   expect(changed.parts.find((part) => part.name === 'button').hash).toBe(proof.parts.button.hash)
-  expect(light(changed.file)).toBe('false')
+  expect(pressedLight(changed.file)).toBe('false')
 })
 
-it('refuses the same unowned hidden input name added by demos in two groups', async () => {
+it.each([
+  ['the SDK stylesheet at the same version', webCssPath(), 'barkui.css'],
+  ['showroom.css', join(root, 'build', 'showroom.css'), 'showroom.css'],
+])('turns off old press receipts on both pages when %s changes', async (_, source, output) => {
+  const version = installedUiSdkVersion()
+  const { ok, proof } = await runCheck({ dir, out, proofFile, names: ['button'], only: ['pressed'], log: () => {} })
+  expect(ok).toBe(true)
+  expect(proof.parts.button.lights.pressed.pass).toBe(true)
+  const build = (out, showNames) => buildShowroom({ dir, out, proof: proofFile, quiet: true, showNames })
+  const full = join(scratch, 'full')
+  const group = ['button', 'other-button']
+  expect(pressedLight((await build(full)).file)).toBe('true')
+  expect(pressedLight(join(out, 'index.html'))).toBe('true')
+
+  const copy = join(scratch, 'edited.css')
+  const rule = '.sr-stage { padding: 123px }'
+  cpSync(source, copy)
+  appendFileSync(copy, `\n${rule}\n`)
+  cssCopies.set(source, copy)
+  expect(installedUiSdkVersion()).toBe(version)
+
+  for (const [dest, names] of [[full, null], [out, group]]) {
+    const { file } = await build(dest, names)
+    expect(readFileSync(join(dest, output), 'utf8')).toContain(rule)
+    expect.soft(pressedLight(file), dest).toBe('false')
+  }
+})
+
+it('keeps press receipts when an unimported file and a part README change', async () => {
+  const { ok, proof } = await runCheck({ dir, out, proofFile, names: ['button'], only: ['pressed'], log: () => {} })
+  expect(ok).toBe(true)
+  writeFileSync(join(dir, 'zz-button', 'unused.mjs'), 'export const unused = true\n')
+  writeFileSync(join(dir, 'zz-button', 'README.md'), 'Extra notes\n')
+  const { foundation, file } = await buildShowroom({ dir, out, proof: proofFile, quiet: true })
+  expect(foundation).toBe(proof.foundation)
+  expect(pressedLight(file)).toBe('true')
+})
+
+it.each(['flat', 'wrapped'])('refuses an unowned hidden input name shared with a %s stage', async (layout) => {
   for (const name of ['button', 'zz-button']) {
+    const wrap = layout === 'wrapped' && name === 'zz-button' ? `
+      const wrapper = document.createElement('div')
+      root.before(wrapper)
+      wrapper.append(root)` : ''
     writeFileSync(join(dir, name, 'demo.mjs'), `export default function (root) {
       const input = document.createElement('input')
       input.type = 'hidden'
       input.name = 'shipping-speed'
-      root.append(input)
+      root.append(input)${wrap}
     }`)
   }
   const logs = []
   const result = await runCheck({ dir, out, proofFile, names: ['button'], only: ['pressed'], log: (line) => logs.push(line) })
   expect(result).toEqual({ ok: false, proof: null })
   expect(logs.join('\n')).toContain('form name "shipping-speed" is shared by parts/button, parts/zz-button')
+})
+
+it('allows the same control name in distinct forms and repeated unowned names within a part', async () => {
+  for (const name of ['button', 'zz-button']) {
+    writeFileSync(join(dir, name, 'demo.mjs'), `export default function (root) {
+      const form = document.createElement('form')
+      root.append(form)
+      const input = document.createElement('input')
+      input.name = 'shipping-speed'
+      form.append(input)
+      if (root.dataset.part === 'button') {
+        const unowned = document.createElement('input')
+        unowned.name = 'shipping-speed'
+        root.append(unowned, unowned.cloneNode())
+      }
+    }`)
+  }
+  const { ok } = await runCheck({ dir, out, proofFile, names: ['button'], only: ['pressed'], log: () => {} })
+  expect(ok).toBe(true)
 })

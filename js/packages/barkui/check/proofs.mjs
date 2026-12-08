@@ -132,7 +132,7 @@ function sharedFormNames() {
     for (const el of form.elements) formOf.set(el, form)
   }
   const namesByScope = new Map()
-  const stageSelector = '.sr-main > .sr-part > .sr-stage'
+  const stageSelector = '.sr-stage[data-part]'
   for (const el of document.querySelectorAll(`${stageSelector} [name]:not([name=""])`)) {
     const isForm = el instanceof HTMLFormElement
     if (!isForm && !el.matches('button, fieldset, input, output, select, textarea') && !el.constructor.formAssociated) continue

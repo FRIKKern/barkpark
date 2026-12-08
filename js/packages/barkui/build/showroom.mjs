@@ -1,14 +1,14 @@
 // node build/showroom.mjs: writes dist/showroom/, one static page that opens
 // from disk with no server and no network. Every part comes from discovery;
 // nothing here names a part.
-import { mkdirSync, readFileSync, readdirSync, writeFileSync, existsSync, copyFileSync, cpSync } from 'node:fs'
+import { mkdirSync, readFileSync, readdirSync, writeFileSync, existsSync, cpSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { basename, join } from 'node:path'
 import * as esbuild from 'esbuild'
 import { lintPartCss, inPartsLayer } from './css-lint.mjs'
 import { discoverParts, hashFiles, partsDir } from './parts.mjs'
 import { renderPage } from './page.mjs'
-import { installedUiSdkVersion, readWebCss } from '../sdk/assets.mjs'
+import { installedUiSdkVersion, webCssPath } from '../sdk/assets.mjs'
 import { registrationCalls, registrationFiles } from '../sdk/registrations.mjs'
 import { componentForTag } from '../react/components.mjs'
 
@@ -29,13 +29,12 @@ export function skinNames(tokensCss) {
 }
 
 /** What every part's proof rests on, including the other stages and the script they run together. */
-function foundationHash(parts, bundle) {
+function foundationHash(parts, bundle, styles) {
   const check = readdirSync(join(root, 'check')).filter((f) => f.endsWith('.mjs') && f !== 'shots.mjs')
   const sdk = readdirSync(join(root, 'sdk')).filter((f) => f.endsWith('.mjs'))
-  const fonts = readdirSync(fontsDir).filter((f) => !f.startsWith('.')).sort()
+  const fonts = readdirSync(fontsDir).filter((f) => f === 'fonts.css' || f.endsWith('.woff2'))
   return hashFiles([
-    ['tokens.css', readFileSync(tokensPath)],
-    ['base.css', readFileSync(join(root, 'css', 'base.css'))],
+    ...styles,
     ...fonts.map((f) => [`fonts/${f}`, readFileSync(join(fontsDir, f))]),
     ['ui-sdk', uiSdkVersion],
     ...['controls.mjs', 'page.mjs', 'react-face.mjs', 'sheet-waits.mjs', 'showroom.mjs'].map((f) => [`build/${f}`, readFileSync(join(root, 'build', f))]),
@@ -103,34 +102,45 @@ export async function buildShowroom({ dir = partsDir, out = outDir, proof: proof
   if (lint.length) throw new Error(`part.css may only read --ui-* and --bark-* colours:\n  ${lint.join('\n  ')}`)
 
   mkdirSync(out, { recursive: true })
-  const tokens = readFileSync(tokensPath, 'utf8')
-  copyFileSync(tokensPath, join(out, 'tokens.css'))
+  const tokens = readFileSync(tokensPath)
+  writeFileSync(join(out, 'tokens.css'), tokens)
   cpSync(fontsDir, join(out, 'fonts'), { recursive: true })
   // The check's reference tab (check/drawn.mjs) draws labels alone in the same faces, so it loads them too.
   writeFileSync(join(out, 'reference.html'), '<!doctype html><html><head><link rel="stylesheet" href="fonts/fonts.css"></head><body></body></html>\n')
 
   const shown = showNames ? parts.filter((part) => showNames.includes(part.name)) : parts
   const projected = shown.length !== parts.length
+  const sdkCss = readFileSync(webCssPath())
+  const baseCss = readFileSync(join(root, 'css', 'base.css'))
+  const showroomCss = readFileSync(join(root, 'build', 'showroom.css'))
   const shared = [
     '@layer ui-sdk, bark-base, bark-parts, bark-corner, bark-focus;',
-    readWebCss(),
-    readFileSync(join(root, 'css', 'base.css'), 'utf8'),
+    sdkCss.toString('utf8'),
+    baseCss.toString('utf8'),
   ]
   const withParts = (list) => [...shared, ...list.map((p) => `/* parts/${p.name}/part.css */\n${inPartsLayer(p.css)}`)].join('\n')
-  const layered = withParts(parts)
-  writeFileSync(join(out, 'app.css'), projected ? withParts(shown) : layered)
-  writeFileSync(join(out, 'barkui.css'), pinStates(layered) + (plantCss ? `\n/* selftest plant */\n${plantCss}\n` : ''))
-  writeFileSync(join(out, 'showroom.css'), readFileSync(join(root, 'build', 'showroom.css')))
+  const appCss = withParts(parts)
+  const barkuiCss = pinStates(appCss) + (plantCss ? `\n/* selftest plant */\n${plantCss}\n` : '')
+  writeFileSync(join(out, 'app.css'), projected ? withParts(shown) : appCss)
+  writeFileSync(join(out, 'barkui.css'), barkuiCss)
+  writeFileSync(join(out, 'showroom.css'), showroomCss)
 
   const bundle = await bundleShowroom(parts, out, bare)
-  const foundation = foundationHash(parts, bundle)
+  const foundation = foundationHash(parts, bundle, [
+    ['ui-sdk/web.css', sdkCss],
+    ['base.css', baseCss],
+    ['tokens.css', tokens],
+    ['showroom.css', showroomCss],
+    ['app.css', appCss],
+    ['barkui.css', barkuiCss],
+  ])
   const shownBundle = projected ? await bundleShowroom(shown, out, bare) : bundle
   for (const { path, contents } of shownBundle) {
     writeFileSync(path, contents)
   }
 
   const proof = existsSync(proofFile) ? JSON.parse(readFileSync(proofFile, 'utf8')) : null
-  const html = renderPage({ parts: shown, proof, skins: skinNames(tokens), foundation, uiSdkVersion })
+  const html = renderPage({ parts: shown, proof, skins: skinNames(tokens.toString('utf8')), foundation, uiSdkVersion })
   const ids = [...html.matchAll(/\sid="([^"]+)"/g)].map((m) => m[1])
   const twice = ids.filter((id, i) => ids.indexOf(id) !== i)
   if (twice.length) throw new Error(`the showroom page prints id "${twice[0]}" more than once`)
