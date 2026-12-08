@@ -1,14 +1,14 @@
 [
   {
-    "name": "ESM bundle (imageUrl transforms and crop geometry, 18545 B gzipped on Node 22, 35 B headroom)",
+    "name": "ESM bundle (Barkifact client, typed revision conflicts, and imageUrl transforms and crop geometry: 18941 B gzipped on Node 22, 39 B headroom)",
     "path": "dist/index.mjs",
-    "limit": "18.58 KB",
+    "limit": "18.98 KB",
     "gzip": true
   },
   {
-    "name": "CJS bundle (imageUrl transforms and crop geometry, 19277 B gzipped on Node 22, 33 B headroom)",
+    "name": "CJS bundle (Barkifact client, typed revision conflicts, and imageUrl transforms and crop geometry: 19688 B gzipped on Node 22, 32 B headroom)",
     "path": "dist/index.cjs",
-    "limit": "19.31 KB",
+    "limit": "19.72 KB",
     "gzip": true
   }
 ]
