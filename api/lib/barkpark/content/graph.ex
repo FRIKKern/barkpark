@@ -661,8 +661,8 @@ defmodule Barkpark.Content.Graph do
       |> Enum.flat_map(fn doc ->
         drafts_edges_for_doc(doc, corpus_slugs, corpus_capped?, edge_opts)
       end)
-      |> reject_managed_targets(dataset, opts)
       |> resolve_core_dangling(dataset, opts)
+      |> reject_managed_targets(dataset, opts)
       |> Kernel.++(materialised)
       |> filter_drafts_edges(opts)
 
@@ -786,20 +786,27 @@ defmodule Barkpark.Content.Graph do
       |> Enum.flat_map(fn doc ->
         drafts_edges_for_doc(doc, MapSet.new(visited), false, edge_opts)
       end)
-      |> reject_managed_targets(dataset, opts)
       |> resolve_core_dangling(dataset, opts)
+      |> reject_managed_targets(dataset, opts)
       |> Enum.filter(fn e -> e.dangling end)
       |> filter_drafts_edges(opts)
       |> Enum.reject(fn e -> MapSet.member?(already, {e.from_id, e.to_id, e.kind}) end)
     end
   end
 
-  # A live reference to a managed document must not reappear as a phantom.
-  # Check both variants, keeping typed references distinct when slugs collide.
+  # A typed reference names the managed type even when another type shares the slug.
+  # An untyped reference can resolve to any visible document at that slug.
   defp reject_managed_targets(edges, dataset, opts) do
     targets = edges |> Enum.map(& &1.to_id) |> Enum.uniq()
     managed = managed_targets(targets, dataset, opts)
-    Enum.reject(edges, &MapSet.member?(managed, {&1.to_id, &1.refType}))
+
+    Enum.reject(edges, fn
+      %{refType: nil} = edge ->
+        edge.dangling == true and MapSet.member?(managed, {edge.to_id, nil})
+
+      edge ->
+        MapSet.member?(managed, {edge.to_id, edge.refType})
+    end)
   end
 
   defp managed_targets(slugs, dataset, opts) when slugs != [] and is_binary(dataset) do

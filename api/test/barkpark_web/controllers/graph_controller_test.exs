@@ -159,6 +159,36 @@ defmodule BarkparkWeb.GraphControllerTest do
       assert scoped_conn() |> authed() |> get("/v1/graph/#{slug}") |> json_response(404)
     end
 
+    for direction <- ["in", "both"] do
+      test "a managed slug collision preserves an untyped edge in direction=#{direction}", %{
+        scope: scope
+      } do
+        register_note_schema!(scope)
+        slug = uniq("shared-graph-root")
+        source = uniq("graph-source")
+        mk_published_post!(slug, scope)
+
+        {:ok, _} =
+          Content.create_document(
+            "note",
+            %{"_id" => source, "title" => source, "rel" => slug},
+            @dataset,
+            scope
+          )
+
+        path = "/v1/graph/#{slug}?perspective=drafts&direction=#{unquote(direction)}"
+        expected = scoped_conn() |> authed() |> get(path) |> json_response(200)
+
+        assert %{"root" => ^slug, "edges" => [%{"from_id" => ^source, "to_id" => ^slug}]} =
+                 expected
+
+        managed = mk_note!(slug, nil, scope)
+        managed |> Ecto.Changeset.change(plugin_managed: true) |> Repo.update!()
+
+        assert scoped_conn() |> authed() |> get(path) |> json_response(200) == expected
+      end
+    end
+
     test "roots on a NON-task content doc (gap #4 generic root)", %{conn: conn, scope: scope} do
       doc_id = uniq("graph-post")
       _post = mk_published_post!(doc_id, scope)
