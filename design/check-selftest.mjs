@@ -260,7 +260,7 @@ export async function selftest() {
     }
   });
 
-  check("Part O ignores named and unnamed container breakpoints and counts a max-width declaration inside the block", () => {
+  {
     const path = "cloud/priv/static/app.css";
     const file = join(REPO_ROOT, path);
     const css = (width) => `
@@ -288,25 +288,60 @@ export async function selftest() {
       return runGate([], CHECK, ["--import", `data:text/javascript,${encodeURIComponent(preload)}`]);
     };
 
-    const breakpoints = runWithCss(css("100%"));
-    ran(breakpoints, "container breakpoints");
-    if (breakpoints.status !== 0) {
-      throw new Error(`container breakpoints should leave the count unchanged (exit ${breakpoints.status}):\n${breakpoints.stderr}`);
-    }
-    compare(breakpoints, new Map(), "container breakpoints", false);
+    const styleQuery = `
+@container style(--x: "{") and (max-width: 640px) {
+  .part-o-selftest { max-width: 100%; }
+}
+`;
+    const fileLines = readFileSync(file, "utf8").split("\n").length;
+    for (const [what, extra, declaration] of [
+      ["named and unnamed container breakpoints", css("100%")],
+      ["a declaration in a container body", css("640px"), "max-width: 640px;"],
+      ["a declaration after a quoted @container", `
+.part-o-selftest { content: "@container guide"; max-width: 640px; }
+`, "max-width: 640px;"],
+      ["a declaration after a statement-form @container", `
+.part-o-selftest { @container discarded; max-width: 640px; }
+.part-o-next { max-width: 100%; }
+`, "max-width: 640px;"],
+      ["a container style query with a quoted brace", styleQuery],
+      ["a nested media prelude with comments", `
+@MEDIA ((other({ ; })) and (max-width: 640px)) /* { ; */
+  and (max-width: 720px) {
+  .part-o-selftest { max-width: 100%; }
+}
+`],
+      ["a longer at-keyword", `
+@container-custom (max-width: 650px) {}
+`, "max-width: 650px)"],
+      ["an escaped quote and a comment opener inside a string", String.raw`
+.part-o-selftest {
+  content: '/* can\'t read @container guide';
+  max-width: 651px;
+}
+/* @media (max-width: 640px) { */
+`, "max-width: 651px;"],
+    ]) {
+      check(`Part O: ${what}`, () => {
+        const r = runWithCss(extra);
+        ran(r, what);
+        if (!declaration) {
+          if (r.status !== 0) {
+            throw new Error(`${what} should leave the count unchanged (exit ${r.status}):\n${r.stderr}`);
+          }
+          return compare(r, new Map(), what, false);
+        }
 
-    const extra = css("640px");
-    const literal = runWithCss(extra);
-    ran(literal, "container body literal");
-    const failure = literal.stderr.split("\n").find((line) => line.startsWith(`  Part O FAIL: ${path} GREW `));
-    const line = (readFileSync(file, "utf8") + extra).split("\n")
-      .findIndex((line) => line.includes(".part-o-selftest { max-width: 640px;")) + 1;
-    const location = `first literal past the baseline: ${path}:${line}: max-width: 640px\n`;
-    if (literal.status !== 1 || !failure?.includes(" (+1).") || !literal.stderr.includes(location)) {
-      throw new Error(`container body should grow the count by 1 and report ${location.trim()} (exit ${literal.status}):\n${literal.stderr}`);
+        const failure = r.stderr.split("\n").find((line) => line.startsWith(`  Part O FAIL: ${path} GREW `));
+        const line = fileLines + extra.split("\n").findIndex((line) => line.includes(declaration));
+        const location = `first literal past the baseline: ${path}:${line}: ${declaration.replace(/;$/, "")}\n`;
+        if (r.status !== 1 || !failure?.includes(" (+1).") || !r.stderr.includes(location)) {
+          throw new Error(`${what} should grow the count by 1 and report ${location.trim()} (exit ${r.status}):\n${r.stderr}`);
+        }
+        return compare(r, new Map([["O", failure]]), what, false);
+      });
     }
-    return compare(literal, new Map([["O", failure]]), "container body literal", false);
-  });
+  }
 
   // ── one arm per injectable Part, derived — add a Part, add its hook, done ───
   for (const p of covered) {
