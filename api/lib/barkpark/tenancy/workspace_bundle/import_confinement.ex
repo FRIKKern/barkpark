@@ -93,15 +93,16 @@ defmodule Barkpark.Tenancy.WorkspaceBundle.ImportConfinement do
   end
 
   @doc """
-  Prepare before taking the import's DDL locks. Lock users whose seats may
-  be restored or granted until the transaction finishes.
+  Prepare before the member DDL pass. Hold locks on users whose seats may be
+  restored or granted until the transaction finishes.
   """
   def begin!(%{confine: false, grant: grant}, manifest, dumps, _mode) do
     lock_grantee(grant)
 
     entry =
       Enum.find(manifest["tables"], fn
-        %{"name" => "workspace_memberships", "row_count" => count} -> count > 0
+        %{"name" => "workspace_memberships", "row_count" => 0} -> false
+        %{"name" => "workspace_memberships"} -> true
         _ -> false
       end)
 

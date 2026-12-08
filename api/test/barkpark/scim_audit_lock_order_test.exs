@@ -4,7 +4,7 @@ defmodule Barkpark.ScimAuditLockOrderTest do
   import Barkpark.AccountsFixtures
   import Ecto.Query
 
-  alias Barkpark.{Accounts, Audit, Repo, Scim, Tenancy}
+  alias Barkpark.{Accounts, Audit, Repo, Scim, Sso, Tenancy, Unboxed}
   alias Barkpark.Accounts.Privacy
   alias Barkpark.Audit.Event
   alias Barkpark.Scim.Group
@@ -206,62 +206,58 @@ defmodule Barkpark.ScimAuditLockOrderTest do
 
   test "an in-flight group update cannot write a seat after the workspace transfers" do
     {org, workspace, _outside, user} = setup_seats()
-    slug = workspace.slug <> "-destination"
-    {:ok, destination} = Tenancy.create_organization(%{slug: slug, name: slug})
-    on_exit(fn -> Sandbox.unboxed_run(Repo, fn -> Repo.delete!(destination) end) end)
 
     group =
       Repo.insert!(%Group{organization_id: org.id, display_name: "Admins", role_name: "admin"})
 
-    parent = self()
-    supervisor = start_supervised!(Task.Supervisor)
-    transfer_pid = backend_pid()
-
-    {:ok, sync} =
-      Repo.transaction(fn ->
-        Audit.lock_chains!([nil, workspace.id])
-
-        sync =
-          Task.Supervisor.async_nolink(supervisor, fn ->
-            :ok = Sandbox.checkout(Repo, sandbox: false)
-            send(parent, {:sync_backend, backend_pid()})
-
-            rollback_after(fn ->
-              result = Scim.replace_group_members(org, group, [user.id])
-              seat = Auth.membership(user, workspace.id)
-
-              events =
-                Repo.aggregate(
-                  from(e in Event,
-                    where:
-                      e.workspace_id == ^workspace.id and e.action == "role_changed" and
-                        e.subject == ^user.id
-                  ),
-                  :count
-                )
-
-              {result, seat.role, events}
-            end)
-          end)
-
-        assert_receive {:sync_backend, pid}, 5_000
-        assert pid != transfer_pid
-        await_blocked_by(pid, transfer_pid, deadline())
-        assert {:ok, _} = Tenancy.assign_workspace_to_organization(workspace, destination.id)
-        sync
+    result =
+      during_workspace_transfer(workspace, fn ->
+        result = Scim.replace_group_members(org, group, [user.id])
+        {result, Auth.membership(user, workspace.id).role, role_changes(workspace, user)}
       end)
 
-    assert {{:ok, %{added: 0, removed: 0, unmatched: [id]}}, "member", 0} =
-             Task.await(sync, 10_000)
+    assert {{:ok, %{added: 0, removed: 0, unmatched: [user.id]}}, "member", 0} == result
+  end
 
-    assert id == user.id
-    assert Repo.get!(Workspace, workspace.id).organization_id == destination.id
+  test "OIDC sync skips a workspace transferred while it waits for the audit lock" do
+    {org, workspace, staying, user} = setup_seats()
+    assert {:ok, _} = Tenancy.assign_workspace_to_organization(staying, org.id)
+    assert {:ok, _} = Auth.create_membership(staying.id, user.id, "member", "user")
+
+    result =
+      during_workspace_transfer(workspace, fn ->
+        count = Sso.set_org_member_role(org.id, user.id, "admin")
+
+        {count, Auth.membership(user, workspace.id).role, Auth.membership(user, staying.id).role,
+         role_changes(workspace, user), role_changes(staying, user)}
+      end)
+
+    assert {1, "member", "admin", 0, 1} = result
+  end
+
+  test "SCIM hard deprovision preserves the user and seat when a workspace transfers" do
+    {org, workspace, staying, user} = setup_seats()
+    assert {:ok, _} = Tenancy.assign_workspace_to_organization(staying, org.id)
+    assert {:ok, _} = Auth.create_membership(staying.id, user.id, "member", "user")
+
+    result =
+      during_workspace_transfer(workspace, fn ->
+        result = Scim.deprovision_user(org, user, hard: true)
+
+        {result, Accounts.get_user(user.id), Auth.membership(user, workspace.id),
+         Auth.membership(user, staying.id)}
+      end)
+
+    assert {{:ok, %{hard: false, hard_requested: true, memberships_dropped: 1}}, %{id: user_id},
+            %{role: "member"}, nil} = result
+
+    assert user_id == user.id
   end
 
   test "an unconfined restore racing hard deprovision cannot recreate a deleted user's seat" do
     {org, _workspace, outside, user} = setup_seats()
     survivor = register_user("#{outside.slug}-survivor@example.com")
-    on_exit(fn -> Sandbox.unboxed_run(Repo, fn -> Repo.delete!(survivor) end) end)
+    on_exit(fn -> Unboxed.run(Repo, fn -> Repo.delete!(survivor) end) end)
 
     {:ok, seat} = Auth.create_membership(outside.id, user.id, "member", "user")
     {:ok, valid_seat} = Auth.create_membership(outside.id, survivor.id, "member", "user")
@@ -295,6 +291,94 @@ defmodule Barkpark.ScimAuditLockOrderTest do
     refute Auth.membership(user, outside.id)
     assert Auth.membership(survivor, outside.id).id == valid_seat.id
     assert stats.tables["workspace_memberships"] == 1
+  end
+
+  test "a restore that locks users first finishes before hard deprovision checks seats" do
+    {org, _workspace, outside, user} = setup_seats()
+    {:ok, seat} = Auth.create_membership(outside.id, user.id, "member", "user")
+    {:ok, bundle} = WorkspaceBundle.export(outside.id)
+    Repo.delete!(seat)
+
+    parent = self()
+    trace = {__MODULE__, make_ref()}
+    supervisor = start_supervised!(Task.Supervisor)
+    restore_pid = backend_pid()
+
+    deprovision =
+      Task.Supervisor.async_nolink(supervisor, fn ->
+        Unboxed.run(Repo, fn ->
+          send(parent, {trace, :deprovision_backend, backend_pid()})
+          assert_receive {^trace, :deprovision}, 5_000
+
+          Scim.deprovision_user(org, user, hard: true)
+        end)
+      end)
+
+    assert_receive {^trace, :deprovision_backend, deprovision_pid}, 5_000
+    assert deprovision_pid != restore_pid
+
+    trace_queries(trace, fn query, _params ->
+      if query =~ "WITH locked_users AS MATERIALIZED" and Process.get(trace) == nil do
+        Process.put(trace, true)
+        send(deprovision.pid, {trace, :deprovision})
+        await_blocked_by(deprovision_pid, restore_pid, deadline())
+        send(parent, {trace, :blocked})
+      end
+    end)
+
+    try do
+      assert {:ok, %{attempts: 1}} = WorkspaceBundle.import_bundle(bundle, mode: :merge)
+    after
+      :telemetry.detach(trace)
+      Process.delete(trace)
+    end
+
+    assert_received {^trace, :blocked}
+    assert {:ok, %{hard: false, memberships_dropped: 1}} = Task.await(deprovision, 10_000)
+    assert Accounts.get_user(user.id)
+    assert Auth.membership(user, outside.id).id == seat.id
+  end
+
+  defp during_workspace_transfer(workspace, operation) do
+    slug = workspace.slug <> "-destination"
+    {:ok, destination} = Tenancy.create_organization(%{slug: slug, name: slug})
+    on_exit(fn -> Unboxed.run(Repo, fn -> Repo.delete!(destination) end) end)
+
+    parent = self()
+    supervisor = start_supervised!(Task.Supervisor)
+    transfer_pid = backend_pid()
+
+    {:ok, task} =
+      Repo.transaction(fn ->
+        Audit.lock_chains!([nil, workspace.id])
+
+        task =
+          Task.Supervisor.async_nolink(supervisor, fn ->
+            Unboxed.run(Repo, fn ->
+              send(parent, {:operation_backend, backend_pid()})
+              rollback_after(operation)
+            end)
+          end)
+
+        assert_receive {:operation_backend, pid}, 5_000
+        assert pid != transfer_pid
+        await_blocked_by(pid, transfer_pid, deadline())
+        assert {:ok, _} = Tenancy.assign_workspace_to_organization(workspace, destination.id)
+        task
+      end)
+
+    assert Repo.get!(Workspace, workspace.id).organization_id == destination.id
+    Task.await(task, 10_000)
+  end
+
+  defp role_changes(workspace, user) do
+    Repo.aggregate(
+      from(e in Event,
+        where:
+          e.workspace_id == ^workspace.id and e.action == "role_changed" and e.subject == ^user.id
+      ),
+      :count
+    )
   end
 
   defp await_erasure_release(trace, pid, blocker, deadline) do

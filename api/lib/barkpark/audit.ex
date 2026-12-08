@@ -287,8 +287,12 @@ defmodule Barkpark.Audit do
     _, _ -> :ok
   end
 
-  defp safe_bridge(event) do
-    Barkpark.Webhooks.Dispatcher.dispatch_audit_async(event)
+  defp safe_bridge(%Event{id: id} = event) do
+    # A SQL savepoint rollback can remove this row without clearing the
+    # process-local callback queue when the outer transaction commits.
+    if Repo.exists?(from e in Event, where: e.id == ^id) do
+      Barkpark.Webhooks.Dispatcher.dispatch_audit_async(event)
+    end
   rescue
     _ -> :ok
   catch

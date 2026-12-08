@@ -256,10 +256,11 @@ defmodule Barkpark.Sso do
       when is_binary(org_id) and is_binary(user_id) and is_binary(role) do
     {:ok, count} =
       Repo.transaction(fn ->
-        ws_ids =
+        candidates =
           Repo.all(from w in Workspace, where: w.organization_id == ^org_id, select: w.id)
 
-        Audit.lock_chains!(ws_ids)
+        Audit.lock_chains!(candidates)
+        ws_ids = Tenancy.Members.lock_org_workspaces!(org_id, candidates)
 
         kept =
           if role == "owner" or not keep_owner?(),

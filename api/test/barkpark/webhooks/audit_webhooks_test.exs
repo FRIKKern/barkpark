@@ -208,6 +208,51 @@ defmodule Barkpark.Webhooks.AuditWebhooksTest do
       refute_received {:delivered, _, _}
     end
 
+    test "only the role change that survives a SQL savepoint rollback fires a webhook", %{
+      org: org
+    } do
+      {:ok, workspace} = Tenancy.create_workspace(%{slug: "savepoint-audit-hook", name: "SCIM"})
+      {:ok, workspace} = Tenancy.assign_workspace_to_organization(workspace, org.id)
+      rolled_back = register_user("savepoint-rolled-back@example.com")
+      kept = register_user("savepoint-kept@example.com")
+
+      for user <- [rolled_back, kept] do
+        assert {:ok, _} = Auth.create_membership(workspace.id, user.id, "member", "user")
+      end
+
+      group =
+        Repo.insert!(%Group{organization_id: org.id, display_name: "Admins", role_name: "admin"})
+
+      wh = sub(%{"audit_categories" => ["membership"], "audit_actions" => ["role_changed"]})
+
+      events =
+        from e in Event, where: e.workspace_id == ^workspace.id and e.action == "role_changed"
+
+      assert {:ok, rolled_back_event_id} =
+               Repo.transaction(fn ->
+                 Repo.query!("SAVEPOINT discard_role_change")
+                 assert {:ok, 1} = Scim.add_group_member(org, group, rolled_back.id)
+                 discarded = Repo.one!(events)
+                 Repo.query!("ROLLBACK TO SAVEPOINT discard_role_change")
+                 assert {:ok, 1} = Scim.add_group_member(org, group, kept.id)
+                 refute_received {:delivered, _, _}
+                 discarded.id
+               end)
+
+      refute Repo.get(Event, rolled_back_event_id)
+      assert Auth.membership(rolled_back, workspace.id).role == "member"
+      assert Auth.membership(kept, workspace.id).role == "admin"
+      assert %{subject: kept_id, id: kept_event_id} = Repo.one!(events)
+      assert kept_id == kept.id
+
+      assert_receive {:delivered, "https://sink.example/hook", body}
+      assert %{"action" => "role_changed", "id" => ^kept_event_id} = Jason.decode!(body)
+      refute_received {:delivered, _, _}
+
+      assert [%{status: "ok"}] =
+               Repo.all(from d in Barkpark.Webhooks.Delivery, where: d.endpoint_id == ^wh.id)
+    end
+
     test "an event for another org yields no targets (no cross-tenant delivery)", %{org: org} do
       {:ok, other} = Tenancy.create_organization(%{slug: "nope", name: "Nope"})
       _other_sub = sub(%{"audit_categories" => ["auth"], "organization_id" => other.id})

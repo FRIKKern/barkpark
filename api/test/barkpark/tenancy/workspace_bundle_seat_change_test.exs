@@ -296,6 +296,54 @@ defmodule Barkpark.Tenancy.WorkspaceBundleSeatChangeTest do
     end
   end
 
+  test "an unconfined merge refuses a seat whose principal type is omitted" do
+    f = fixture()
+    seat = TenancyAuth.membership(f.u, f.ws.id)
+    {:ok, bundle} = WorkspaceBundle.export(f.ws.id)
+    {manifest, dumps} = Archive.unpack(bundle)
+    table = "workspace_memberships"
+    columns = member(manifest, table)["columns"]
+    cols = List.delete(columns, "principal_type")
+    missing_id = Ecto.UUID.generate()
+
+    row =
+      dumps[table]
+      |> String.split("\n", trim: true)
+      |> Enum.map(&Map.new(Enum.zip(columns, String.split(&1, "\t"))))
+      |> Enum.find(&(&1["id"] == seat.id))
+      |> Map.put("principal_id", missing_id)
+
+    body = Enum.map_join(cols, "\t", &Map.fetch!(row, &1)) <> "\n"
+
+    manifest =
+      update_in(manifest["tables"], fn tables ->
+        Enum.map(tables, fn
+          %{"name" => ^table} = m ->
+            %{
+              m
+              | "columns" => cols,
+                "row_count" => 1,
+                "md5" => Base.encode16(:erlang.md5(body), case: :lower)
+            }
+
+          m ->
+            m
+        end)
+      end)
+
+    bundle = repack(manifest, Map.put(dumps, table, body))
+
+    error =
+      assert_raise InvalidBundleError, fn ->
+        WorkspaceBundle.import_bundle(bundle, mode: :merge)
+      end
+
+    assert error.code == "invalid_bundle"
+    assert error.message =~ "principal_type"
+    assert %{principal_type: "user", principal_id: user_id} = Repo.get!(Membership, seat.id)
+    assert user_id == f.u.id
+  end
+
   defp repack(manifest, dumps) do
     dir = Archive.spill_dir()
 

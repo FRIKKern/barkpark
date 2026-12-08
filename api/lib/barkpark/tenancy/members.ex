@@ -63,6 +63,7 @@ defmodule Barkpark.Tenancy.Members do
   alias Barkpark.Tenancy.Auth, as: TenancyAuth
   alias Barkpark.Tenancy.Invitation
   alias Barkpark.Tenancy.Membership
+  alias Barkpark.Tenancy.Workspace
 
   @owner_role "owner"
 
@@ -570,6 +571,18 @@ defmodule Barkpark.Tenancy.Members do
       %Membership{} = membership ->
         delete_membership(membership)
     end
+  end
+
+  @doc "After locking the candidate audit chains, lock the workspaces still in the organization."
+  @spec lock_org_workspaces!(binary(), [binary()]) :: [binary()]
+  def lock_org_workspaces!(organization_id, candidate_ids) do
+    Repo.all(
+      from w in Workspace,
+        where: w.id in ^candidate_ids and w.organization_id == ^organization_id,
+        order_by: w.id,
+        select: w.id,
+        lock: "FOR SHARE"
+    )
   end
 
   @doc """

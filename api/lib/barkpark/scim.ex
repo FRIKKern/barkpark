@@ -201,20 +201,26 @@ defmodule Barkpark.Scim do
   @spec deprovision_user(Organization.t(), User.t(), keyword()) :: {:ok, map()}
   def deprovision_user(%Organization{} = org, %User{} = user, opts \\ []) do
     hard_requested = Keyword.get(opts, :hard, false)
-    ws_ids = org |> workspace_ids()
 
     # The session teardown goes out after the revoke commits, so a client that
     # reconnects on it meets a revoked row (owner ruling #35, item 8).
     Accounts.with_session_teardown_after_commit(fn ->
-      deprovision_in_transaction(org, user, ws_ids, hard_requested)
+      deprovision_in_transaction(org, user, hard_requested)
     end)
   end
 
-  defp deprovision_in_transaction(org, user, ws_ids, hard_requested) do
+  defp deprovision_in_transaction(org, user, hard_requested) do
     Repo.transaction(fn ->
+      # Restore takes its users table lock before touching workspace tables.
+      # Take the lock needed by DELETE before reading workspaces or resolving
+      # the global audit chain, which reads the default workspace.
+      if hard_requested, do: Repo.query!("LOCK TABLE public.users IN ROW EXCLUSIVE MODE", [])
+
+      candidates = workspace_ids(org)
+
       # Group sync and access-request decisions lock audit chains before seats
       # or requests. Take the same locks before deprovision can delete either.
-      Audit.lock_chains!([nil | ws_ids])
+      Audit.lock_chains!([nil | candidates])
 
       # Seat and request creation take a key-share lock on the user. Wait for
       # them before touching their rows, then recheck for outside references.
@@ -222,6 +228,8 @@ defmodule Barkpark.Scim do
         hard_requested and
           Repo.exists?(from u in User, where: u.id == ^user.id, lock: "FOR UPDATE")
 
+      # Transfers can commit while the audit locks are pending.
+      ws_ids = Members.lock_org_workspaces!(org.id, candidates)
       {:ok, sessions_revoked} = Accounts.revoke_all_user_sessions(user)
 
       {:ok, {dropped, _}} =
@@ -262,7 +270,8 @@ defmodule Barkpark.Scim do
       not AccessRequests.pending_outside_workspaces?(user_id, ws_ids)
   end
 
-  # Any user seat in a workspace that is not one of the deprovisioning org's.
+  # Read remaining seats after the deletion, including seats in workspaces
+  # that transferred away while the deprovision waited for audit locks.
   defp seated_outside?(%User{id: user_id}, ws_ids) do
     Repo.exists?(
       from m in Membership,
@@ -565,14 +574,7 @@ defmodule Barkpark.Scim do
 
       # A transfer may commit while the audit locks are pending. FOR SHARE
       # rechecks ownership and prevents a transfer until these writes commit.
-      ids =
-        Repo.all(
-          from w in Workspace,
-            where: w.id in ^candidate_ids and w.organization_id == ^org.id,
-            order_by: w.id,
-            select: w.id,
-            lock: "FOR SHARE"
-        )
+      ids = Members.lock_org_workspaces!(org.id, candidate_ids)
 
       fun.(%GroupScope{organization: org, workspace_ids: ids})
     end)
