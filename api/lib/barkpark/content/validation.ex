@@ -191,7 +191,8 @@ defmodule Barkpark.Content.Validation do
       «Items must be unique» unless `"message"` says otherwise (Sanity's
       `Rule.unique()`).
     * `"uniqueBy": "field"` — on an array of objects, requires distinct
-      values for the named field. Each item's schema checks required fields.
+      non-nil values for the named field. With `"unique": true`, whole-item
+      duplicates also count. Each item's schema checks required fields.
     * `"jsonSchema": {...}` — validates a supplied leaf or composite value
       against an inline JSON schema. Use `"required"` to require the value.
 
@@ -1553,7 +1554,6 @@ defmodule Barkpark.Content.Validation do
       end
     end)
     |> then(fn acc ->
-      # Uniqueness compares whole items or values at the declared key.
       if duplicate_items?(list, rules),
         do: [f("Items must be unique", :list_not_unique) | acc],
         else: acc
@@ -1561,21 +1561,19 @@ defmodule Barkpark.Content.Validation do
     |> Enum.reverse()
   end
 
-  # Two items are the same when they point at the same document (a reference, by
-  # `_ref` or `ref`) or carry the same value; a row's `_key` is its identity in the
-  # list, not its content, so it is left out of the comparison.
-  defp duplicate_items?(list, %{"uniqueBy" => field}) when is_binary(field) do
+  defp duplicate_items?(list, rules) do
+    duplicate_values_at_key?(list, rules["uniqueBy"]) or
+      (rules["unique"] == true and length(Enum.uniq_by(list, &unique_key/1)) < length(list))
+  end
+
+  defp duplicate_values_at_key?(list, field) when is_binary(field) do
     keys = for %{^field => key} <- list, not is_nil(key), do: key
     length(Enum.uniq(keys)) < length(keys)
   end
 
-  defp duplicate_items?(list, %{"unique" => true}) do
-    keys = Enum.map(list, &unique_key/1)
-    length(Enum.uniq(keys)) < length(keys)
-  end
+  defp duplicate_values_at_key?(_list, _field), do: false
 
-  defp duplicate_items?(_list, _rules), do: false
-
+  # Whole-item uniqueness compares reference targets or values without the row's `_key`.
   defp unique_key(%{} = item) do
     case Map.get(item, "_ref") || Map.get(item, "ref") do
       ref when is_binary(ref) and ref != "" -> {:ref, ref}

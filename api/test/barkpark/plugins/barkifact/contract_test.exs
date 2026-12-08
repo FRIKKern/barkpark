@@ -94,6 +94,7 @@ defmodule Barkpark.Plugins.Barkifact.ContractTest do
       for rules <- [
             %{"read" => ["arrivals"], "write" => []},
             %{"write" => ["arrivals"]},
+            %{"read" => ["\u00A0arrivals\u2003"], "write" => ["ankomster_ø"]},
             %{"read" => []},
             %{}
           ] do
@@ -121,6 +122,19 @@ defmodule Barkpark.Plugins.Barkifact.ContractTest do
                  Validation.validate(attrs, "Arrivals", schema)
                ),
                "invalid database rules were accepted: #{inspect(rules)}"
+      end
+    end
+
+    test "rejects database rules made of Unicode whitespace", %{schema: schema} do
+      for operation <- ~w(read write), blank <- ["\u00A0", "\u2003", "\u0085 \t\u202F\u3000"] do
+        db = %{operation => ["arrivals", blank]}
+        attrs = document(%{"capabilities" => %{"capabilities" => ["db"], "db" => db}})
+
+        assert match?(
+                 {:error, %{"capabilities" => _}},
+                 Validation.validate(attrs, "Arrivals", schema)
+               ),
+               "accepted a whitespace-only #{operation} rule: #{inspect(blank)}"
       end
     end
 

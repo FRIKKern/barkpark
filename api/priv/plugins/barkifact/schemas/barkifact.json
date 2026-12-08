@@ -94,11 +94,11 @@
               "properties": {
                 "read": {
                   "type": "array",
-                  "items": { "type": "string", "pattern": "\\S" }
+                  "items": { "type": "string", "pattern": "(*UTF)[^\\p{Z}\\t-\\r\\x{85}]" }
                 },
                 "write": {
                   "type": "array",
-                  "items": { "type": "string", "pattern": "\\S" }
+                  "items": { "type": "string", "pattern": "(*UTF)[^\\p{Z}\\t-\\r\\x{85}]" }
                 }
               },
               "additionalProperties": false
