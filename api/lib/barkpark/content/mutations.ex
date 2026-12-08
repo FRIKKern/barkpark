@@ -555,20 +555,7 @@ defmodule Barkpark.Content.Mutations do
   # delete (the create family, patch), the answer is a 409 naming the twin:
   # no write here destroys a draft the client did not name. `drafts.<id>` ids
   # and the `/v1` route (no `exact_ids`) are untouched.
-  # deleteExactDraft accepts legacy IDs at a named revision for cleanup.
-  defp with_exact_id(%{"delete" => %{"id" => id}} = m, dataset, opts, apply) do
-    with :ok <- Writer.refuse_repeated_draft_prefix(id),
-         do: apply_with_id_mode(m, dataset, opts, apply)
-  end
-
-  defp with_exact_id(%{"createIfNotExists" => attrs} = m, dataset, opts, apply) do
-    with :ok <- Writer.refuse_repeated_draft_prefix(CreateDestination.requested_id(attrs)),
-         do: apply_with_id_mode(m, dataset, opts, apply)
-  end
-
-  defp with_exact_id(m, dataset, opts, apply), do: apply_with_id_mode(m, dataset, opts, apply)
-
-  defp apply_with_id_mode(m, dataset, opts, apply) do
+  defp with_exact_id(m, dataset, opts, apply) do
     if Keyword.get(opts, :exact_ids, false) do
       case exact_id(m, dataset, opts) do
         {:ok, m} -> apply.(m)
@@ -631,20 +618,22 @@ defmodule Barkpark.Content.Mutations do
   end
 
   defp exact_id(%{"delete" => %{"id" => id} = op} = m, dataset, opts) when is_binary(id) do
-    type = op["type"] || type_of(id, dataset, opts)
+    with :ok <- Writer.refuse_repeated_draft_prefix(id) do
+      type = op["type"] || type_of(id, dataset, opts)
 
-    cond do
-      is_nil(type) or not row?(id, type, dataset, opts) ->
-        :skip
+      cond do
+        is_nil(type) or not row?(id, type, dataset, opts) ->
+          :skip
 
-      DraftId.draft?(id) ->
-        {:ok, %{m | "delete" => Map.put(op, "type", type)}}
+        DraftId.draft?(id) ->
+          {:ok, %{m | "delete" => Map.put(op, "type", type)}}
 
-      row?(DraftId.draft_id(id), type, dataset, opts) ->
-        {:ok, %{"unpublish" => %{"id" => id, "type" => type}}}
+        row?(DraftId.draft_id(id), type, dataset, opts) ->
+          {:ok, %{"unpublish" => %{"id" => id, "type" => type}}}
 
-      true ->
-        {:ok, %{m | "delete" => Map.put(op, "type", type)}}
+        true ->
+          {:ok, %{m | "delete" => Map.put(op, "type", type)}}
+      end
     end
   end
 
@@ -1051,26 +1040,29 @@ defmodule Barkpark.Content.Mutations do
   # exists" payload. The SDK docs and Sanity both call this a no-op; the server now agrees. A
   # caller who names `drafts.<id>` asks for the draft row itself, so only that row is checked.
   defp apply_one(%{"createIfNotExists" => attrs}, dataset, opts) do
-    type = attrs["_type"] || attrs["type"]
     id = CreateDestination.requested_id(attrs)
 
-    case id && type && CreateDestination.find_for_create_if_not_exists(id, type, dataset, opts) do
-      {:ok, existing} ->
-        create_if_not_exists_noop(existing, attrs)
+    with :ok <- Writer.refuse_repeated_draft_prefix(id) do
+      type = attrs["_type"] || attrs["type"]
 
-      _ ->
-        with :ok <- run_mutate_door_fences(:before_rev, type, nil, attrs, dataset, opts),
-             :ok <-
-               ensure_read_only_unchanged(type, nil, incoming_content(attrs), id, dataset, opts),
-             {:ok, doc, op} <-
-               CreateDestination.create_if_not_exists(type, attrs, dataset, id, opts) do
-          if op == "create" do
-            warn_create_over_published("createIfNotExists", type, id, dataset, opts, doc)
-            {:ok, doc, op}
-          else
-            create_if_not_exists_noop(doc, attrs)
+      case id && type && CreateDestination.find_for_create_if_not_exists(id, type, dataset, opts) do
+        {:ok, existing} ->
+          create_if_not_exists_noop(existing, attrs)
+
+        _ ->
+          with :ok <- run_mutate_door_fences(:before_rev, type, nil, attrs, dataset, opts),
+               :ok <-
+                 ensure_read_only_unchanged(type, nil, incoming_content(attrs), id, dataset, opts),
+               {:ok, doc, op} <-
+                 CreateDestination.create_if_not_exists(type, attrs, dataset, id, opts) do
+            if op == "create" do
+              warn_create_over_published("createIfNotExists", type, id, dataset, opts, doc)
+              {:ok, doc, op}
+            else
+              create_if_not_exists_noop(doc, attrs)
+            end
           end
-        end
+      end
     end
   end
 
@@ -1122,6 +1114,10 @@ defmodule Barkpark.Content.Mutations do
     with {:ok, doc} <- Content.delete_exact_draft(id, type, dataset, if_rev(op), opts),
          do: {:ok, doc, "deleteExactDraft"}
   end
+
+  # deleteExactDraft can still remove a legacy ID at a named revision.
+  defp apply_one(%{"delete" => %{"id" => "drafts.drafts." <> _ = id}}, _dataset, _opts),
+    do: Writer.refuse_repeated_draft_prefix(id)
 
   # A `delete` naming a `drafts.` id deletes ONLY that draft; the published row
   # survives (Sanity semantics, task-47f8394f07b97f8b). Before, the id was

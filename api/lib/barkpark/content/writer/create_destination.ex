@@ -3,7 +3,7 @@ defmodule Barkpark.Content.Writer.CreateDestination do
 
   import Ecto.Query, only: [from: 2]
 
-  alias Barkpark.{Content, Repo}
+  alias Barkpark.{Content, Repo, Tenancy}
   alias Barkpark.Content.{Document, DraftId, InsertOnly, Scope, WriteScope, Writer}
 
   def lock_batch_destinations!(mutations, dataset, opts) do
@@ -18,10 +18,21 @@ defmodule Barkpark.Content.Writer.CreateDestination do
       |> Enum.sort()
 
     with [_ | _] <- ids,
-         {:ok, {workspace_id, _project_id}} <- WriteScope.resolve_write_scope(opts) do
+         {:ok, {workspace_id, _project_id}} <- batch_destination_scope(opts) do
       Enum.each(ids, &InsertOnly.lock!(&1, dataset, workspace_id))
     else
       _ -> :ok
+    end
+  end
+
+  defp batch_destination_scope(opts) do
+    # A project-only lookup reaches documents in the project's workspace.
+    with nil <- opts[:workspace_id],
+         project_id when is_binary(project_id) <- opts[:project_id],
+         %Tenancy.Project{workspace_id: workspace_id} <- Tenancy.get_project_by_id(project_id) do
+      {:ok, {workspace_id, project_id}}
+    else
+      _ -> WriteScope.resolve_write_scope(opts)
     end
   end
 

@@ -532,45 +532,47 @@ defmodule Barkpark.Content.CreateExclusiveTest do
     end
   end
 
-  test "workspace and project batches publish the same drafts under the same destination locks",
-       %{dataset: dataset} do
-    Barkpark.DeletedWorkspaceResidue.purge_on_exit()
-    workspace = TenancyFixtures.create_workspace!()
-    on_exit(fn -> assert {:ok, _} = Tenancy.delete_workspace(workspace) end)
+  for {scope_label, project_only} <- [{"project", false}, {"project-only", true}] do
+    test "workspace and #{scope_label} batches publish the same drafts under the same destination locks",
+         %{dataset: dataset} do
+      Barkpark.DeletedWorkspaceResidue.purge_on_exit()
+      workspace = TenancyFixtures.create_workspace!()
+      on_exit(fn -> assert {:ok, _} = Tenancy.delete_workspace(workspace) end)
 
-    _default = TenancyFixtures.create_project!(workspace, "default")
-    project = TenancyFixtures.create_project!(workspace, "editorial")
-    workspace_scope = [workspace_id: workspace.id]
-    project_scope = workspace_scope ++ [project_id: project.id]
-    register_schema!(dataset, project_scope)
+      _default = TenancyFixtures.create_project!(workspace, "default")
+      project = TenancyFixtures.create_project!(workspace, "editorial")
+      workspace_scope = [workspace_id: workspace.id]
+      project_scope = workspace_scope ++ [project_id: project.id]
+      second_scope = if unquote(project_only), do: [project_id: project.id], else: project_scope
+      register_schema!(dataset, project_scope)
 
-    for id <- ["a", "b"] do
-      assert {:ok, %{project_id: project_id}} =
-               Content.create_document(@type_name, attrs(id), dataset, project_scope)
+      for id <- ["a", "b"] do
+        assert {:ok, %{project_id: project_id}} =
+                 Content.create_document(@type_name, attrs(id), dataset, project_scope)
 
-      assert project_id == project.id
-    end
+        assert project_id == project.id
+      end
 
-    assert [{:ok, {_, [%{id: "a"}, %{id: "b"}]}}, {:error, :not_found}] =
-             race_reverse_batches!(
-               fn ->
-                 Content.apply_mutations([publish("a"), publish("b")], dataset, workspace_scope)
-               end,
-               fn ->
-                 Content.apply_mutations([publish("b"), publish("a")], dataset, project_scope)
-               end
-             )
+      assert [{:ok, {_, [%{id: "a"}, %{id: "b"}]}}, {:error, :not_found}] =
+               race_reverse_batches!(
+                 fn ->
+                   Content.apply_mutations([publish("a"), publish("b")], dataset, workspace_scope)
+                 end,
+                 fn ->
+                   Content.apply_mutations([publish("b"), publish("a")], dataset, second_scope)
+                 end
+               )
 
-    for id <- ["a", "b"] do
-      assert {:ok, %{project_id: project_id}} =
-               Content.get_document(id, @type_name, dataset, project_scope)
+      for id <- ["a", "b"] do
+        assert {:ok, %{project_id: project_id}} =
+                 Content.get_document(id, @type_name, dataset, project_scope)
 
-      assert project_id == project.id
+        assert project_id == project.id
+      end
     end
   end
 
-  test "createIfNotExists refuses a repeated draft prefix even if the legacy row exists",
-       %{dataset: dataset, scope: scope} do
+  defp insert_legacy_draft!(dataset, scope) do
     assert {:ok, draft} =
              Content.create_document(@type_name, attrs("drafts.valid"), dataset, scope)
 
@@ -588,6 +590,13 @@ defmodule Barkpark.Content.CreateExclusiveTest do
         content: %{}
       })
 
+    {draft, legacy}
+  end
+
+  test "createIfNotExists refuses a repeated draft prefix even if the legacy row exists",
+       %{dataset: dataset, scope: scope} do
+    {draft, legacy} = insert_legacy_draft!(dataset, scope)
+
     assert {:error, %Ecto.Changeset{errors: [doc_id: {"use a single drafts. prefix", _}]}} =
              Content.apply_mutations(
                [%{"createIfNotExists" => attrs(legacy.doc_id)}],
@@ -603,6 +612,32 @@ defmodule Barkpark.Content.CreateExclusiveTest do
              )
 
     assert Repo.get!(Document, legacy.id).rev == legacy.rev
+  end
+
+  test "createIfNotExists rejects a repeated draft prefix when the mutation also carries delete",
+       %{dataset: dataset, scope: scope} do
+    {draft, legacy} = insert_legacy_draft!(dataset, scope)
+
+    mutation = fn create_id, delete_id ->
+      %{
+        "delete" => %{"id" => delete_id, "type" => draft.type},
+        "createIfNotExists" => attrs(create_id)
+      }
+    end
+
+    for exact_ids <- [false, true] do
+      opts = Keyword.put(scope, :exact_ids, exact_ids)
+
+      assert {:error, %Ecto.Changeset{errors: [doc_id: {"use a single drafts. prefix", _}]}} =
+               Content.apply_mutations([mutation.(legacy.doc_id, draft.doc_id)], dataset, opts)
+
+      assert {:ok, {_, [%{id: "drafts.valid", operation: "noop"}]}} =
+               Content.apply_mutations([mutation.(draft.doc_id, legacy.doc_id)], dataset, opts)
+    end
+
+    assert Repo.get!(Document, legacy.id).rev == legacy.rev
+    assert {:ok, %{rev: rev}} = Content.get_document(draft.doc_id, draft.type, dataset, scope)
+    assert rev == draft.rev
   end
 
   test "dated createIfNotExists cannot overwrite a clone published during its existence check",
