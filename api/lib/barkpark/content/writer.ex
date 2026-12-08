@@ -2362,18 +2362,14 @@ defmodule Barkpark.Content.Writer do
   @doc false
   def refuse_bare_id(attrs, door)
 
-  def refuse_bare_id(%{} = attrs, :create) do
-    if Map.has_key?(attrs, "id") do
-      {:error,
-       bare_id_changeset(
-         "`id` is not the document id here — this envelope keys the document as `_id`, " <>
-           "and a bare top-level `id` is folded INTO content as an ordinary field while the " <>
-           "row gets a GENERATED id. Send `_id` to choose the address, or move `id` inside a " <>
-           "`content` map if you really meant a content field named `id`."
-       )}
-    else
-      :ok
-    end
+  def refuse_bare_id(%{"id" => _}, :create) do
+    {:error,
+     bare_id_changeset(
+       "`id` is not the document id here — this envelope keys the document as `_id`, " <>
+         "and a bare top-level `id` is folded INTO content as an ordinary field while the " <>
+         "row gets a GENERATED id. Send `_id` to choose the address, or move `id` inside a " <>
+         "`content` map if you really meant a content field named `id`."
+     )}
   end
 
   # A patch addresses the document by the op's own `id`, and `set` /
