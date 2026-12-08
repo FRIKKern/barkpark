@@ -620,8 +620,16 @@ const SHADOW_CALLBACK_STYLES = `
   class FrozenElement extends HTMLElement {
     connectedCallback() {
       if (!(this instanceof FrozenElement)) throw new Error('the custom element lost its frozen prototype')
-      const el = this.previousElementSibling
       const action = this.dataset.action
+      if (action === 'frozen-select-index-query' || action === 'frozen-select-index-traversal') {
+        const el = action === 'frozen-select-index-query'
+          ? this.querySelector('select')
+          : this.previousElementSibling.firstElementChild
+        el[0] = null
+        if (el.length) throw new Error('the callback left an option in place')
+        return
+      }
+      const el = this.previousElementSibling
       if (action) frozenActions[action](el)
       else el.options[0] = null
     }
@@ -676,6 +684,11 @@ const SHADOW_CALLBACK_STYLES = `
     stage.setHTMLUnsafe('<div><template shadowrootmode="open">' + target +
       '<check-shadow-frozen-option data-action="' + id + '"></check-shadow-frozen-option></template></div>')
   }
+  const indexedSelect = (id) => '<select><option id="button-' + id + '" ' + S + '="color:red"></option></select>'
+  stage.setHTMLUnsafe('<div><template shadowrootmode="open"><check-shadow-frozen-option data-action="frozen-select-index-query">' +
+    indexedSelect('frozen-select-index-query') + '</check-shadow-frozen-option></template></div>')
+  stage.setHTMLUnsafe('<div><template shadowrootmode="open"><div>' + indexedSelect('frozen-select-index-traversal') +
+    '</div><check-shadow-frozen-option data-action="frozen-select-index-traversal"></check-shadow-frozen-option></template></div>')
   stage.setHTMLUnsafe('<div><template shadowrootmode="open">' +
     '<check-shadow-constructor id="button-constructor-map"></check-shadow-constructor></template></div>')
   stage.setHTMLUnsafe('<check-shadow-read><template shadowrootmode="open"><select><option id="button-constructor-option" ' +
@@ -852,6 +865,8 @@ export const PLACEMENT_CASES = [
       'a frozen element clears a parsed style through the attributes map and the style fails by name': colorFail('frozen-attributes'),
       'a frozen element removes a styled option through options.remove and the style fails by name': colorFail('frozen-options-remove', 'option'),
       'a frozen element removes a styled option through select.length and the style fails by name': colorFail('frozen-select-length', 'option'),
+      'a frozen element queries a select and removes a styled option through its index': colorFail('frozen-select-index-query', 'option'),
+      'a frozen element traverses to a select and removes a styled option through its index': colorFail('frozen-select-index-traversal', 'option'),
       'a frozen element detaches the parsed host and its shadow style fails by name': colorFail('frozen-detach-host'),
       'a parsed option style removed by index inside connectedCallback fails by name': colorFail('check-shadow-indexed-option', 'option'),
       'a parsed style on a child removed inside connectedCallback fails by name': colorFail('remove-prestyled'),

@@ -424,7 +424,7 @@ function tellRoots() {
       return value
     } })
   }
-  const watchStyle = (prototype, name) => {
+  const watchRootAccessor = (prototype, name) => {
     const accessor = descriptor(prototype, name)
     if (!accessor) return
     if (accessor.get) accessor.get = watching(prototype, accessor.get, ensureShadowRoot)
@@ -492,6 +492,19 @@ function tellRoots() {
 
   const attributeOwners = new WeakMap()
   const optionOwners = new WeakMap()
+  // A frozen callback can reach a parsed shadow tree through traversal and mutate it through a native indexed setter.
+  // Start observation on the read. The cached getRootNode keeps light DOM reads out of the census.
+  for (const name of ['parentNode', 'parentElement', 'childNodes', 'firstChild', 'lastChild', 'nextSibling', 'previousSibling']) {
+    watchRootAccessor(node, name)
+  }
+  watchMethods(node, ['getRootNode'], ensureShadowRoot)
+  for (const prototype of [element, DocumentFragment.prototype]) {
+    for (const name of ['children', 'firstElementChild', 'lastElementChild']) watchRootAccessor(prototype, name)
+    watchMethods(prototype, ['querySelector', 'querySelectorAll'], ensureShadowRoot)
+  }
+  for (const name of ['nextElementSibling', 'previousElementSibling']) watchRootAccessor(element, name)
+  watchMethods(element, ['getElementsByTagName', 'getElementsByTagNameNS', 'getElementsByClassName'], ensureShadowRoot)
+  watchMethods(shadow, ['getElementById'], ensureShadowRoot)
   watchGetter(element, 'shadowRoot', watchShadowOnce)
   watchGetter(ElementInternals.prototype, 'shadowRoot', (root) => {
     if (root.mode === 'open') watchShadowOnce(root)
@@ -632,10 +645,10 @@ function tellRoots() {
   }
   for (const type of [globalThis.HTMLElement, globalThis.SVGElement, globalThis.MathMLElement]) {
     if (!type) continue
-    watchStyle(type.prototype, 'style')
-    watchStyle(type.prototype, 'attributeStyleMap')
+    watchRootAccessor(type.prototype, 'style')
+    watchRootAccessor(type.prototype, 'attributeStyleMap')
   }
-  watchStyle(element, 'attributeStyleMap')
+  watchRootAccessor(element, 'attributeStyleMap')
   fix(win, 'open', function open() {
     tell(win, 'barkui-census-window.open')
     return null
