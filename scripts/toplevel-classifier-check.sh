@@ -156,6 +156,7 @@ deploy.sh go the legacy single-box deploy entry point; go-tests.yml dispatches o
 design elixir design fixtures the Elixir suite reads
 docker-compose.yml none the compose stack
 docs none agent and human documentation; doc-gates reads it
+favicon.svg none root Barkpark favicon artwork
 go.mod go the Go module manifest
 go.sum go the Go module checksums
 internal cloud Go internals; cloud.yml dispatches on internal/**

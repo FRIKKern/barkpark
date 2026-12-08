@@ -102,7 +102,7 @@ defmodule BarkparkWeb.Components.Fields.CompositeField do
             on_reorder={@on_reorder} target={@target} id_base={@id_base}
         />
       <% @depth >= 2 -> %>
-        <details class="bp-field bp-field-composite" data-field-type="composite" data-field-name={@field.name} data-depth={@depth} open>
+        <details class="bp-field bp-field-composite" data-field-type="composite" data-field-name={@field.name} data-level={@depth} open>
           <summary class="bp-field-title"><%= @title %></summary>
           <p :if={@description} class="bp-field-description"><%= @description %></p>
           <.composite_body
@@ -113,7 +113,7 @@ defmodule BarkparkWeb.Components.Fields.CompositeField do
           />
         </details>
       <% true -> %>
-        <fieldset class="bp-field bp-field-composite" data-field-type="composite" data-field-name={@field.name} data-depth={@depth} id={@fold_id} data-collapsible={@folds}>
+        <fieldset class="bp-field bp-field-composite" data-field-type="composite" data-field-name={@field.name} data-level={@depth} id={@fold_id} data-collapsible={@folds}>
           <legend class="bp-field-title"><%= if @folds do %><Fieldsets.toggle id={@fold_id <> "-toggle"} open={@open} title={@title} /><% else %><%= @title %><% end %></legend>
           <p :if={@description} class="bp-field-description"><%= @description %></p>
           <.composite_body

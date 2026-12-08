@@ -48,7 +48,7 @@ Phase 0 shipped the v2 types, validator, codelist registry, field components and
 
 ## Stored value shapes
 
-References are stored as `{"_ref": id, "_type": "reference"}` (ruling #42), slugs as `{"_type": "slug", "current": text}` (#43), plain `richText` as Portable Text blocks (#44). With flag `canonical_shape_writes` on (default off), Studio writes these, except for plugin-owned types, and converts old values on their next save; readers accept both. `mix barkpark.shape.{bare_references,string_slugs,html_rich_text}` counts the rest; `--apply` converts.
+References are stored as `{"_ref": id, "_type": "reference"}` (ruling #42), slugs as `{"_type": "slug", "current": text}` (#43), plain `richText` as Portable Text blocks (#44). Flag `canonical_shape_writes` (default off): Studio writes these, bar plugin types, and converts old ones on save; readers take both. `/v1` refuses a new string in a Portable Text field (422). `mix barkpark.shape.{bare_references,string_slugs,html_rich_text}` counts the rest; `--apply` converts.
 
 An `image` is a URL or `{asset: {_ref}, hotspot: {x,y,height,width}, crop: {top,bottom,left,right}}`, sides 0–1 (legacy `url`/`assetId` read). It may declare `fields` (e.g. `alt`), kept on the image and checked like a composite's.
 

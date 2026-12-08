@@ -34,7 +34,8 @@
 //
 // Dependency-free. ESM, node: builtins only.
 
-import { execFileSync } from "node:child_process";
+import { homedir } from "node:os";
+import { execFixed } from "./exec.mjs";
 import { readFileSync, writeFileSync, existsSync, mkdirSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { dirname, join } from "node:path";
@@ -56,9 +57,11 @@ const HARVEST_COMMAND =
 
 // The file-enumeration half of the same command, used to walk file-by-file so a
 // single malformed line cannot cost us the whole corpus.
-const LIST_COMMAND =
-  "find ~/.claude/projects/-Volumes-SATECHI-github-barkpark " +
-  "-path '*/subagents/workflows/wf_*' -name 'agent-*.jsonl' -print0";
+// Run as a fixed `find` with an argv (exec.mjs), never through a shell.
+const LIST_ARGV = [
+  `${homedir()}/.claude/projects/-Volumes-SATECHI-github-barkpark`,
+  "-path", "*/subagents/workflows/wf_*", "-name", "agent-*.jsonl", "-print0",
+];
 
 // Sampling bounds. Deterministic and stratified: every run id that contributed any
 // evidence is represented before any run gets a second item, so no single epic can
@@ -75,7 +78,7 @@ const SCHEMA = 1;
 // ---------------------------------------------------------------------------
 
 function listCorpusFiles() {
-  const out = execFileSync("bash", ["-c", LIST_COMMAND], {
+  const out = execFixed("find", LIST_ARGV, {
     encoding: "utf8",
     maxBuffer: 1 << 28,
   });
@@ -213,7 +216,7 @@ function writeCorpus() {
       harvest_command: HARVEST_COMMAND,
       harvest_command_note:
         "Uses `find -print0 | xargs -0`, NOT a shell glob. A glob over this corpus blows the argument limit and silently returns ZERO — a pass-shaped absence, itself a specimen of this epic's failure mode.",
-      list_command: LIST_COMMAND,
+      list_command: ["find", ...LIST_ARGV].join(" "),
       payload_shape:
         'each line is JSON; payloads are message.content[] blocks with type=="tool_use" and name=="StructuredOutput"; input.facts[].evidence and input.proofs[] are the quarry',
       harvested_at: new Date().toISOString(),

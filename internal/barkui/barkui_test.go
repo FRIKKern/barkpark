@@ -73,7 +73,7 @@ func TestKnitRowsFillTheWidth(t *testing.T) {
 	}
 }
 
-// The silhouettes are the TypeScript kit's (barkui/paint.ts edgeRows and filledRows).
+// The silhouettes are the TypeScript kit's (js/packages/tui-kit reads the same design/barkui-tui.json).
 func TestKnitMatchesTheKit(t *testing.T) {
 	cases := []struct {
 		c      barkui.Corner
@@ -81,8 +81,8 @@ func TestKnitMatchesTheKit(t *testing.T) {
 		want   [3]string
 	}{
 		{"square", false, [3]string{"┌──────┐", "│      │", "└──────┘"}},
-		{"stitch", false, [3]string{"▗──────▖", "│      │", "▝──────▘"}},
-		{"soft", false, [3]string{" ▄────▄ ", "▏      ▕", " ▀────▀ "}},
+		{"stitch", false, [3]string{" ────── ", "│      │", " ────── "}},
+		{"soft", false, [3]string{" ────── ", "│      │", " ────── "}},
 		{"round", false, [3]string{" ▁▄──▄▁ ", "▏      ▕", " ▔▀──▀▔ "}},
 		{"square", true, [3]string{"▗▄▄▄▄▄▄▖", "▐      ▌", "▝▀▀▀▀▀▀▘"}},
 		{"stitch", true, [3]string{" ▄▄▄▄▄▄ ", "▐      ▌", " ▀▀▀▀▀▀ "}},

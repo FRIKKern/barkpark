@@ -13,7 +13,7 @@
 
   width: var(--bark-field-width);
   max-width: 100%;
-  gap: calc(var(--ui-spacing) * 1.5);
+  gap: calc(var(--ui-spacing) * 2);
 }
 
 [data-slot="field-label"] {

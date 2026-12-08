@@ -33,11 +33,17 @@ defmodule BarkparkWeb.Studio.Desk.HoverRead do
   @doc "The read for this entry is still out."
   def reading?(entry), do: match?({:reading, _hovered}, entry)
 
-  @doc "The read kept for `key`, as a pane takes it (no editor document), or nil."
-  def pane_data(warm, key) do
+  @doc """
+  The read kept for `key`, as a pane takes it (no editor document), or nil.
+  Only for the viewer it was read for (`:viewer`, `ViewerClamp.viewer/1` at
+  the hover): a seat cut after the hover leaves a writer's raw read here, and
+  the pane, now drawn for a viewer, reads for itself (task-27aec1c173c4e45d).
+  """
+  def pane_data(warm, key, viewer) do
     case warm[key] do
       {%{} = data, at} ->
-        if fresh?({data, at}, now()), do: Map.delete(data, :editor_doc)
+        if fresh?({data, at}, now()) and Map.get(data, :viewer) == viewer,
+          do: Map.drop(data, [:editor_doc, :viewer])
 
       _ ->
         nil

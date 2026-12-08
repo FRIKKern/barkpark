@@ -55,18 +55,23 @@ defmodule BarkparkWeb.Studio.Desk.FieldActions do
 
   import Phoenix.LiveView, only: [push_event: 3]
 
+  require Logger
+
   alias Barkpark.Content
   alias Barkpark.Content.DraftId
   alias BarkparkWeb.Components.Fields.Visibility
   alias BarkparkWeb.Studio.Caps
   alias BarkparkWeb.Studio.Desk.DocClip
   alias BarkparkWeb.Studio.Desk.DocUndo
+  alias BarkparkWeb.Studio.Desk.EditorHost
   alias BarkparkWeb.Studio.Desk.FieldClip
   alias BarkparkWeb.Studio.Desk.FieldLock
+  alias BarkparkWeb.Studio.Desk.LiveRefresh
   alias BarkparkWeb.Studio.Desk.Menu
   alias BarkparkWeb.Studio.StudioLive.Handlers.FieldPaste
   alias BarkparkWeb.Studio.StudioLive.PostIdentity
   alias BarkparkWeb.Studio.StudioLive.Shared
+  alias BarkparkWeb.Studio.StudioLive.ViewerClamp
   alias Phoenix.LiveView.JS
 
   # The form's one menu, and what the browser owns on each button: whether its
@@ -171,12 +176,23 @@ defmodule BarkparkWeb.Studio.Desk.FieldActions do
   end
 
   @doc "The desk's field events: `desk-field-copy`, `desk-field-paste` and `desk-field-revert`."
-  def handle_event("desk-field-copy", %{"field" => name}, socket) when is_binary(name) do
-    case copy(socket.assigns, name) do
-      nil -> {:noreply, socket}
-      answer -> {:noreply, push_event(socket, @copied, answer)}
+  def handle_event("desk-field-copy", %{"field" => name}, %{assigns: %{editor_doc: %{}}} = socket)
+      when is_binary(name) do
+    case fresh_viewer(socket) do
+      {:ok, viewer} ->
+        socket = LiveRefresh.sync_viewer_with_refs(socket, viewer)
+
+        case copy(socket.assigns, name, viewer) do
+          nil -> {:noreply, socket}
+          answer -> {:noreply, push_event(socket, @copied, answer)}
+        end
+
+      :error ->
+        {:noreply, socket}
     end
   end
+
+  def handle_event("desk-field-copy", _params, socket), do: {:noreply, socket}
 
   # The paste names the document of the form its menu was pressed in
   # (`PostIdentity`): the clipboard is read first, and the pane may have
@@ -235,14 +251,33 @@ defmodule BarkparkWeb.Studio.Desk.FieldActions do
     end
   end
 
+  defp fresh_viewer(socket) do
+    {:ok, ViewerClamp.viewer(socket)}
+  rescue
+    e in [DBConnection.ConnectionError, Postgrex.Error] ->
+      Logger.warning(
+        "desk field copy: viewer not asked, the store failed: " <> Exception.message(e)
+      )
+
+      :error
+  end
+
   # What the browser is told for a copy of field `name`: its three clipboard
   # types, or `empty`, the words that refuse it. nil when no document is open
   # or its schema has no such field.
-  defp copy(%{editor_doc: %{}} = assigns, name) do
-    # The version shown, and its form for the field's `visibleWhen`.
-    doc = DocClip.shown_doc(assigns)
+  defp copy(%{editor_doc: %{}} = assigns, name, viewer) do
+    # The version shown, clamped for the live viewer, and its sanitized form
+    # for the field's `visibleWhen`.
+    raw_doc = DocClip.shown_doc(assigns)
+    schema = assigns[:editor_schema]
+    doc = ViewerClamp.for_viewer(raw_doc, schema, viewer)
 
-    case shown(Map.put(assigns, :editor_form, DocClip.shown_form(assigns)), name) do
+    form =
+      if is_nil(viewer),
+        do: DocClip.shown_form(assigns),
+        else: EditorHost.sanitize_form(DocClip.shown_form(assigns), raw_doc, doc, schema, viewer)
+
+    case shown(Map.put(assigns, :editor_form, form), name) do
       nil ->
         nil
 
@@ -258,7 +293,7 @@ defmodule BarkparkWeb.Studio.Desk.FieldActions do
     end
   end
 
-  defp copy(_assigns, _name), do: nil
+  defp copy(_assigns, _name, _viewer), do: nil
 
   @doc """
   The field a paste may write: one of the open document's, shown by the

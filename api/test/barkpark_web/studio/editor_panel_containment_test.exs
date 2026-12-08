@@ -262,7 +262,12 @@ defmodule BarkparkWeb.Studio.EditorPanelContainmentTest do
     # `<dialog>` fixed to the window's left edge. It is drawn in the Studio
     # top bar (studio.html.heex), never under an `.editor-panel`, and a modal
     # dialog sits in the top layer, which no containing block reaches.
-    "live/studio/desk/nav_drawer_style.ex" => 1
+    "live/studio/desk/nav_drawer_style.ex" => 1,
+    # The desk's toast stack (`Desk.Toasts`, `.dk-toasts`): fixed to the
+    # window's bottom right. DeskLive draws it at the top of its own markup,
+    # never under an `.editor-panel`, and it is a manual popover, so it sits
+    # in the top layer, which no containing block reaches.
+    "live/studio/desk/toasts.ex" => 1
   }
 
   # Shipped studio JS that emits `position: fixed` from script. Each MUST portal

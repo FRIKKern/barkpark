@@ -15023,6 +15023,16 @@ msgstr ""
 msgid "Could not check which documents refer to them. Retry before unpublishing."
 msgstr ""
 
+#: lib/barkpark_web/live/studio/desk/bulk.ex
+#, elixir-autogen, elixir-format
+msgid "Could not check which documents have changes. Retry before publishing."
+msgstr ""
+
+#: lib/barkpark_web/live/studio/desk/bulk.ex
+#, elixir-autogen, elixir-format
+msgid "Could not check which documents are published. Retry before unpublishing."
+msgstr ""
+
 #: lib/barkpark_web/live/studio/desk/bulk_run.ex
 #, elixir-autogen, elixir-format
 msgid "The document is no longer there"
@@ -15297,6 +15307,16 @@ msgstr ""
 #: lib/barkpark_web/live/studio/desk/help_menu.ex
 #, elixir-autogen, elixir-format
 msgid "Help and resources"
+msgstr ""
+
+#: lib/barkpark_web/live/studio/desk/help_menu.ex
+#, elixir-autogen, elixir-format
+msgid "Classic Studio"
+msgstr ""
+
+#: lib/barkpark_web/layouts/studio.html.heex
+#, elixir-autogen, elixir-format
+msgid "Try the new desk"
 msgstr ""
 
 #: lib/barkpark_web/live/studio/desk/user_menu.ex
@@ -16343,6 +16363,48 @@ msgstr ""
 #: lib/barkpark_web/live/studio/desk/discard_dialog.ex
 #, elixir-autogen, elixir-format
 msgid "Are you sure you want to discard all changes since last published?"
+msgstr ""
+
+#: lib/barkpark_web/live/studio/desk/toasts.ex
+#, elixir-autogen, elixir-format
+msgid "Details"
+msgstr ""
+
+#: lib/barkpark_web/live/studio/desk/toasts.ex
+#, elixir-autogen, elixir-format
+msgid "%{title} was published"
+msgstr ""
+
+#: lib/barkpark_web/live/studio/desk/field_comments.ex
+#, elixir-autogen, elixir-format
+msgid "Add comment"
+msgstr ""
+
+#: lib/barkpark_web/live/studio/desk/field_comments.ex
+#, elixir-autogen, elixir-format
+msgid "Add comment to %{field}"
+msgstr ""
+
+#: lib/barkpark_web/live/studio/desk/field_comments.ex
+#, elixir-autogen, elixir-format
+msgid "Open comments"
+msgstr ""
+
+#: lib/barkpark_web/live/studio/desk/field_comments.ex
+#, elixir-autogen, elixir-format
+msgid "View comment"
+msgid_plural "View comments"
+msgstr[0] ""
+msgstr[1] ""
+
+#: lib/barkpark_web/live/studio/desk/field_comments.ex
+#, elixir-autogen, elixir-format
+msgid "Send comment"
+msgstr ""
+
+#: lib/barkpark_web/live/studio/desk/field_comments.ex
+#, elixir-autogen, elixir-format
+msgid "Failed to send."
 msgstr ""
 
 #: lib/barkpark_web/live/studio/desk/tasks_panel.ex

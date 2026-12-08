@@ -112,16 +112,28 @@ func blankInline(s string) bool {
 // Mirrors the email-branch list compose: per item a literal prefix ("N. " when
 // ordered, "• " otherwise) + the inline-rendered item, with a HANGING INDENT so
 // wrapped continuation lines align under the item text rather than the bullet.
+// A checklist (`task` true) draws "☐ " or "☑ " instead, never a number, and a
+// done item's text dim and struck through, as walk.ex's email list_item does.
 type listRenderer struct{ ir InlineRenderer }
 
 func (lr listRenderer) Render(b Block, ctx RenderCtx) []string {
 	ordered := attrBool(b.Attrs, "ordered") || b.Type == "ordered-list" || b.Type == "numbered_list"
+	task := attrBool(b.Attrs, "task")
 	items := attrSlice(b.Attrs, "items")
 	start := listStart(b.Attrs)
 	var out []string
 	for i, item := range items {
 		prefix := "• "
-		if ordered {
+		done := false
+		switch {
+		case task:
+			record, _ := item.(map[string]any)
+			done = attrBool(record, "checked")
+			prefix = "☐ "
+			if done {
+				prefix = "☑ "
+			}
+		case ordered:
 			prefix = itoa(start+i) + ". "
 		}
 		indent := lipgloss.Width(prefix)
@@ -132,6 +144,9 @@ func (lr listRenderer) Render(b Block, ctx RenderCtx) []string {
 		styled := lr.ir.Inline(itemNodes(item), ctx)
 		wrapped := wrapLines(styled, bodyWidth)
 		for j, line := range wrapped {
+			if done {
+				line = restyleLine(line, ctx.Theme.Dim.Strikethrough(true))
+			}
 			if j == 0 {
 				out = append(out, ctx.Theme.Dim.Render(prefix)+line)
 			} else {
@@ -170,6 +185,18 @@ func (lr listRenderer) Render(b Block, ctx RenderCtx) []string {
 		return []string{""}
 	}
 	return out
+}
+
+// restyleLine draws an already-styled line in st. st opens the line and opens
+// again after every SGR reset an inner run ends with, so a marked run inside a
+// done checklist item stays struck through. A profile that draws no styles
+// renders st as nothing, and the line comes back as it was.
+func restyleLine(line string, st lipgloss.Style) string {
+	open, end, ok := strings.Cut(st.Render("x"), "x")
+	if !ok || open == "" {
+		return line
+	}
+	return open + strings.ReplaceAll(line, "\x1b[0m", "\x1b[0m"+open) + end
 }
 
 // listStart is an ordered list's first number: the block's integer `start`, else

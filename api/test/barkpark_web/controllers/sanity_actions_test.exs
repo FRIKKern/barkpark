@@ -152,6 +152,30 @@ defmodule BarkparkWeb.SanityActionsTest do
     assert row("drafts.x2", ctx.scope).title == "edit"
   end
 
+  test "unpublish refuses a strong reference and accepts an explicit force override", ctx do
+    published!("target", "Target", ctx.scope)
+
+    {:ok, _} =
+      Content.create_document(
+        "note",
+        %{
+          "doc_id" => "referrer",
+          "title" => "Referrer",
+          "content" => %{"link" => %{"_ref" => "target"}}
+        },
+        @dataset,
+        ctx.scope
+      )
+
+    {:ok, _} = Content.publish_document("referrer", "note", @dataset, ctx.scope)
+    action = a("unpublish", %{"publishedId" => "target"})
+
+    assert json_response(act(ctx, [action]), 409)["error"]["code"] == "document_referenced"
+    assert json_response(act(ctx, [Map.put(action, "force", true)]), 200)["transactionId"]
+    refute row("target", ctx.scope)
+    assert row("drafts.target", ctx.scope).title == "Target"
+  end
+
   test "create writes the draft; ifExists ignore is a noop, fail a 409", ctx do
     create = fn if_exists, title ->
       act(ctx, [

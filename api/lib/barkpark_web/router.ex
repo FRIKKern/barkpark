@@ -713,9 +713,8 @@ defmodule BarkparkWeb.Router do
   pipeline :shared_studio_browser do
     plug(:accepts, ["html"])
     plug(:fetch_session)
-    # Shadow-only browser meter (anonymous-metering D4 Gate A, slice 8): logs
-    # and counts `would_429` past the browser budget, refuses nobody unless a
-    # human sets BARKPARK_RATE_LIMIT_BROWSER_ENFORCE. See RateLimit's moduledoc.
+    # Shadow-only browser meter (anonymous-metering D4 Gate A, slice 8): counts
+    # `would_429`, refuses nobody unless BARKPARK_RATE_LIMIT_BROWSER_ENFORCE is set.
     plug(BarkparkWeb.Plugs.RateLimit, class: :browser)
     plug(:fetch_live_flash)
     plug(:put_root_layout, html: {BarkparkWeb.Layouts, :root})
@@ -731,6 +730,7 @@ defmodule BarkparkWeb.Router do
     plug(BarkparkWeb.Plugs.RequireShareScope, surface: :docs)
     plug(BarkparkWeb.Plugs.ResolveWorkspace, allow_anonymous_default: :studio_demo)
     plug(BarkparkWeb.Plugs.ResolveProject)
+    plug(BarkparkWeb.Plugs.DeskClassic)
   end
 
   # Public-share variant of :scoped_browser for the gated scoped paper reader
@@ -2015,11 +2015,11 @@ defmodule BarkparkWeb.Router do
   # on_mount gate — these are public read surfaces and the plugin scopes its
   # own data. Same no-alias rationale as the other plugin scopes — plugin LV
   # modules are fully qualified. Expands to nothing until a plugin contributes
-  # a `:public_root` route.
+  # a `:public_root` route (or a `:browser_root` controller, which replaces the CSP).
   scope "/" do
     pipe_through([:browser, :paper_reader_csp, :reader_noindex, :paper_revision_headers])
 
-    plugin_routes(scope: :public_root)
+    plugin_routes(scope: [:public_root, :browser_root])
   end
 
   # A public page with no workspace speaks the browser's language (the finder;

@@ -7642,7 +7642,7 @@ defmodule PDS.Census do
       specs = plugin_route_specs(parsed)
 
       mounted =
-        for {prefix, bucket} <- mounts,
+        for {prefix, buckets} <- mounts, bucket <- List.wrap(buckets),
             s <- specs,
             auth_in_scope?(s.auth, bucket),
             do: {s.method, prefix <> s.path, s.module, s.action}
@@ -7996,7 +7996,7 @@ defmodule PDS.Census do
 
   defp kw_lit(opts, key) when is_list(opts) do
     Enum.find_value(opts, fn
-      {k, v} -> if action_atom(k) == key, do: action_atom(v)
+      {k, v} -> if action_atom(k) == key, do: if(is_list(v), do: Enum.map(v, &action_atom/1), else: action_atom(v))
       _ -> nil
     end)
   end
@@ -11419,7 +11419,7 @@ defmodule PDS.Census do
         sessions: sessions,
         mount_sites: length(sites),
         sessionless_sites: length(sessionless),
-        sessionless_buckets: sessionless |> Enum.map(& &1.plugin_scope) |> Enum.uniq() |> length(),
+        sessionless_buckets: sessionless |> Enum.flat_map(&List.wrap(&1.plugin_scope)) |> Enum.uniq() |> length(),
         macro_wrapped: parsed |> lvs_specs() |> Enum.count(&(&1.auth == @lvs_macro_wrapped_auth)),
         declined_live: lvs_declined_live(parsed)
       }
@@ -11452,9 +11452,9 @@ defmodule PDS.Census do
   defp lvs_mounted(sites, parsed) do
     specs = lvs_specs(parsed)
 
-    for site <- sites,
+    for site <- sites, bucket <- List.wrap(site.plugin_scope),
         s <- specs,
-        auth_in_scope?(s.auth, site.plugin_scope),
+        auth_in_scope?(s.auth, bucket),
         do: lvs_mount_entry(s, site)
   end
 
