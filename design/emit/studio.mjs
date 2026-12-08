@@ -19,12 +19,13 @@ import { ringFor } from "./barkui-states.mjs";
 const CHROME_ALIASES = ["bg-accent", "border-muted", "fg-dim", "fg-accent", "surface-raised", "border-subtle"];
 const chromeVal = (v) => (v.startsWith("var(") ? v : hsl(v));
 
-function studioStatusVars(theme, indent, t = tokens) {
+function studioStatusVars(theme, indent, t = tokens, { inlineForegrounds = false } = {}) {
   const os = t.color.onStatus;
+  const separator = inlineForegrounds ? " " : "\n" + indent;
   return [
     statusVars(theme, indent, t),
-    ...STATUS_ROLES.map((r) => indent + `--${r}-fg: ${hsl(os[`${r}-fg`][theme])};`),
-  ].join("\n");
+    ...STATUS_ROLES.map((r) => `--${r}-fg: ${hsl(os[`${r}-fg`][theme])};`),
+  ].join(separator);
 }
 // Text-on-tint voices (color.onTint): a status hue as TEXT on its own -soft tint,
 // a darker step in light so it clears AA there (task-98bc0a831eecc140). Studio-only
@@ -153,7 +154,7 @@ function studioBlock(themes = loadThemes()) {
     ind + "}",
     ind + "@media (prefers-color-scheme: dark) {",
     ind + "  :root {",
-    studioStatusVars("dark", ind + "    "),
+    studioStatusVars("dark", ind + "    ", tokens, { inlineForegrounds: true }),
     onTintVars("dark", ind + "    ", ink),
     ind + "  }",
     ind + "}",
@@ -162,7 +163,7 @@ function studioBlock(themes = loadThemes()) {
     // prefers-dark, explicit light, explicit dark). html[data-theme] outranks
     // the media query's :root by specificity.
     ind + 'html[data-theme="light"] {',
-    studioStatusVars("light", ind + "  "),
+    studioStatusVars("light", ind + "  ", tokens, { inlineForegrounds: true }),
     onTintVars("light", ind + "  ", ink),
     ind + "}",
   ];
