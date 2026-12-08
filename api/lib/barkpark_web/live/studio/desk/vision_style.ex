@@ -22,7 +22,7 @@ defmodule BarkparkWeb.Studio.Desk.VisionStyle do
     query, then the result. On a touch screen (`pointer: coarse`) the
     selects and buttons are 44 px, the result tree's rows too.
 
-  Colours are the desk's tokens (`--dk-*`, `Desk.Style`).
+  The query tool uses Desk tokens and the saved panel uses BarkUI tokens.
   """
   use Phoenix.Component
 
@@ -104,8 +104,70 @@ defmodule BarkparkWeb.Studio.Desk.VisionStyle do
       .dk :is(.json-number, .json-boolean) { color: var(--dk-syntax-constant); }
       .dk .json-leaf:focus-visible { outline: 2px solid var(--dk-focus-ring); outline-offset: 1px; border-radius: 2px; }
       .dk .json-more { font: inherit; border: 0; background: none; padding: 0; color: var(--dk-selected); cursor: pointer; }
+      .dk .dk-vision-saved {
+        --bark-saved-divider: var(--bark-base-border);
+        --bark-knit: polygon(0 4px, 2px 4px, 2px 2px, 4px 2px, 4px 0,
+          calc(100% - 4px) 0, calc(100% - 4px) 2px, calc(100% - 2px) 2px, calc(100% - 2px) 4px, 100% 4px,
+          100% calc(100% - 4px), calc(100% - 2px) calc(100% - 4px), calc(100% - 2px) calc(100% - 2px), calc(100% - 4px) calc(100% - 2px), calc(100% - 4px) 100%,
+          4px 100%, 4px calc(100% - 2px), 2px calc(100% - 2px), 2px calc(100% - 4px), 0 calc(100% - 4px));
+        box-sizing: border-box; flex: 0 0 280px; min-width: 0; min-height: 0; display: flex; flex-direction: column;
+        gap: 8px; padding: 12px; overflow-y: auto; font-size: 13px;
+        color: var(--bark-base-foreground); background: var(--bark-base-background);
+        border-inline-start: 1px solid var(--bark-saved-divider);
+      }
+      .dk .dk-vision-saved-top { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+      .dk .dk-vision-saved-top h2 { margin: 0; font-size: 13px; font-weight: 600; }
+      .dk .dk-vision-saved-search { display: flex; align-items: center; gap: 8px; margin: 0; }
+      .dk .dk-vision-saved-search input { flex: 1 1 auto; min-width: 0; }
+      .dk .dk-vision-saved-note { margin: 0; color: var(--bark-base-muted-foreground); }
+      .dk .dk-vision-saved-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
+      .dk .dk-vision-saved-row { position: relative; isolation: isolate; display: flex; flex-direction: column; gap: 6px; padding: 6px; }
+      /* Clip the selected fill so the controls' rings can extend into the row padding. */
+      .dk .dk-vision-saved-row[data-selected]::before { content: ""; position: absolute; inset: 0; z-index: -1; clip-path: var(--bark-knit); background: var(--bark-base-selected); }
+      .dk .dk-vision-saved-head { display: flex; align-items: center; gap: 6px; }
+      .dk .dk-vision-saved-head form { flex: 1 1 auto; min-width: 0; margin: 0; }
+      .dk .dk-vision-saved :is(button, input, [popover]) { border-radius: 0; }
+      .dk .dk-vision-saved :is(button, input) { font: inherit; color: inherit; }
+      .dk .dk-vision-saved button { background: none; border: 0; cursor: pointer; }
+      .dk .dk-vision-saved button:hover:not(:disabled) { background: var(--bark-base-highlight); }
+      .dk .dk-vision-saved :is(button, input):focus-visible { outline: 2px solid var(--bark-base-ring-border); outline-offset: 2px; }
+      .dk .dk-vision-saved .dk-vision-saved-input {
+        appearance: none; box-sizing: border-box; width: 100%; min-height: 33px; padding: 4px 8px;
+        border: 1px solid var(--bark-base-input); background: var(--bark-base-background);
+      }
+      .dk .dk-vision-saved-input::placeholder { color: var(--bark-base-muted-foreground); opacity: 1; }
+      .dk .dk-vision-saved-icon { display: grid; place-items: center; flex: none; width: 32px; height: 32px; padding: 0; }
+      .dk .dk-vision-saved-icon:disabled { cursor: default; color: var(--bark-base-muted-foreground); }
+      .dk .dk-vision-saved .dk-vision-saved-title { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: start; font-weight: 600; padding: 4px; cursor: text; }
+      .dk .dk-vision-saved-edited { flex: none; width: 7px; height: 7px; background: var(--bark-base-foreground); }
+      .dk .dk-vision-saved-load { display: flex; flex-direction: column; gap: 4px; text-align: start; padding: 4px; }
+      .dk .dk-vision-saved-code { display: block; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: 12px/17px ui-monospace, SFMono-Regular, Menlo, monospace; }
+      .dk .dk-vision-saved-meta { display: flex; align-items: center; flex-wrap: wrap; gap: 4px; font-size: 11px; }
+      .dk .dk-vision-saved-badge { padding: 0 4px; background: var(--bark-base-muted); }
+      .dk .dk-vision-saved .dk-vision-saved-update { align-self: flex-start; padding: 6px 12px; border: 1px solid var(--bark-base-input); }
+      .dk .dk-vision-saved-menu {
+        min-width: 120px; padding: 6px; color: var(--bark-base-foreground);
+        border: 1px solid var(--bark-base-input); background: var(--bark-base-background);
+      }
+      .dk .dk-vision-saved-delete { display: flex; width: 100%; align-items: center; gap: 6px; padding: 6px 8px; text-align: start; }
+      @supports (position-area: block-end span-inline-start) {
+        .dk .dk-vision-saved-menu { inset: auto; margin: 4px 0; position-area: block-end span-inline-start; position-try-fallbacks: flip-block; }
+      }
+      @media (prefers-contrast: more) {
+        .dk .dk-vision-saved { --bark-saved-divider: var(--bark-base-foreground); }
+        .dk .dk-vision-saved-row[data-selected]::before { background: var(--bark-base-highlight); }
+        .dk .dk-vision-saved-note, .dk .dk-vision-saved-input::placeholder { color: var(--bark-base-foreground); }
+        .dk .dk-vision-saved :is(.dk-vision-saved-menu, .dk-vision-saved-input, .dk-vision-saved-update) { border-color: var(--bark-base-foreground); }
+        .dk .dk-vision-saved :is(button, input):focus-visible { outline-color: var(--bark-base-foreground); }
+      }
+      @media (forced-colors: active) {
+        .dk .dk-vision-saved-row[data-selected] { border: 1px solid Highlight; }
+      }
       @media (max-width: 600px) {
         .dk .dk-vision { overflow-y: auto; }
+        .pane-layout.dk:has(> .dk-vision-saved) { flex-direction: column; overflow-y: auto; }
+        .pane-layout.dk:has(> .dk-vision-saved) > .dk-vision { flex: none; overflow: visible; }
+        .dk .dk-vision-saved { flex: none; overflow: visible; border-inline-start: 0; border-block-start: 1px solid var(--bark-saved-divider); }
         .dk .dk-vision-top { flex-direction: column; gap: 0; }
         .dk .dk-vision-field, .dk .dk-vision-url { flex: none; }
         .dk .dk-vision-body { flex: none; grid-template-columns: minmax(0, 1fr); grid-template-rows: none; }

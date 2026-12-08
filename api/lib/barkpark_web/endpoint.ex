@@ -189,6 +189,12 @@ defmodule BarkparkWeb.Endpoint do
     cache_control_for_etags: "no-cache"
 
   plug Plug.Static,
+    at: "/barkui",
+    from: {:barkpark, "priv/barkui"},
+    only: ~w(tokens.css),
+    cache_control_for_etags: "no-cache"
+
+  plug Plug.Static,
     at: "/",
     from: :barkpark,
     gzip: not code_reloading?,
