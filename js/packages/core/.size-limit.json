@@ -1,14 +1,14 @@
 [
   {
-    "name": "ESM bundle (re-based 2026-12-04: main's 17.89 kB cap, which holds patch.insert and patch.diffMatchPatch, + about 0.35 kB, estimated, for listen's in filter, query, params, includeResult and transition (irremovable per js/CLAUDE.md's bundle-budget rule))",
+    "name": "ESM bundle (imageUrl transforms and crop geometry, 18545 B gzipped on Node 22, 35 B headroom)",
     "path": "dist/index.mjs",
-    "limit": "18.24 KB",
+    "limit": "18.58 KB",
     "gzip": true
   },
   {
-    "name": "CJS bundle (re-based 2026-12-04: main's 18.63 kB cap + about 0.35 kB for listen's in filter, query, params, includeResult and transition, irremovable)",
+    "name": "CJS bundle (imageUrl transforms and crop geometry, 19277 B gzipped on Node 22, 33 B headroom)",
     "path": "dist/index.cjs",
-    "limit": "18.98 KB",
+    "limit": "19.31 KB",
     "gzip": true
   }
 ]

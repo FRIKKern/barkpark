@@ -84,6 +84,12 @@ export function str(v: unknown): string {
   return ''
 }
 
+/** The authored inline array takes precedence over legacy flat text. */
+export function paragraphInline(block: Block): unknown[] | string {
+  const content = block.content
+  return Array.isArray(content) && content.length ? content : str(block.text)
+}
+
 /** A text leaf's payload, dual-read `value` || legacy `text`: raw mutate
  * writers persisted text leaves keyed {"type":"text","text":…}, and the Hollow
  * predicate counts BOTH spellings as content — so every reader of the leaf must
@@ -219,19 +225,9 @@ const ROLE_BY_NAME: Record<string, StatusRole> = Object.fromEntries(
   STATUS_ROLES.map((r) => [r.role, r]),
 )
 
-/** The status-legend ladder — the cross-surface vocabulary KEY. Byte-frozen to
- * the Elixir StatusVocab / design/status-manifest.json (the canonical states),
- * so the react legend stays shape-equal to the Elixir golden. ONE role is held
- * OUT deliberately: the fail-open `unknown` sentinel is JS-only and NEVER a
- * real lifecycle state — so the legend is DERIVED as "everything but the
- * sentinel" rather than from a second hand-maintained role-name list (the old
- * MANIFEST_LADDER set was a duplicate of STATUS_ROLES' manifest rows, and a
- * duplicate list is a drift surface; rpu-backlog-role-ladder-drift-guard).
- * tests/status-manifest-parity.test.ts pins LEGEND_ROLES ≡ the manifest's
- * roles array — order, glyph, spinner, label, meaning.
- * Everything else (roleOf, glyphHtml, the board columns) already resolves all
- * nine roles via ROLE_BY_NAME — only the legend key is manifest-scoped. */
-export const LEGEND_ROLES: StatusRole[] = STATUS_ROLES.filter((r) => r.role !== UNKNOWN_ROLE)
+/** The legend uses the manifest roles in order. The JS-only `unknown` row is
+ * available for rendering tasks but is never part of the legend. */
+export const LEGEND_ROLES = MANIFEST_STATUS_ROLES
 
 export function roleOf(status: unknown): string {
   const s = str(status)
@@ -304,6 +300,27 @@ function markAttr(m: unknown, key: string): string {
   return typeof v === 'string' ? v : ''
 }
 
+function markStyle(name: string): string | undefined {
+  switch (name) {
+    case 'bold':
+    case 'strong':
+      return 'font-weight:bold'
+    case 'italic':
+    case 'em':
+      return 'font-style:italic'
+    case 'underline':
+      return 'text-decoration:underline'
+    case 'strike':
+    case 's':
+    case 'strikethrough':
+      return 'text-decoration:line-through'
+  }
+}
+
+function styledSpan(style: string, html: string): string {
+  return `<span style="${style}">${html}</span>`
+}
+
 /** Fold a mark list around an already-escaped text value, right-to-left so the
  * first mark ends up OUTERMOST. Mirrors Inline.apply_marks/3 + Walk emission. */
 function applyMarks(escaped: string, marks: unknown[]): string {
@@ -312,27 +329,13 @@ function applyMarks(escaped: string, marks: unknown[]): string {
   for (let i = marks.length - 1; i >= 0; i--) {
     const m = marks[i]
     const name = markName(m)
+    const style = markStyle(name)
+    if (style) {
+      acc = styledSpan(style, acc)
+      bare = false
+      continue
+    }
     switch (name) {
-      case 'bold':
-      case 'strong':
-        acc = `<span style="font-weight:bold">${acc}</span>`
-        bare = false
-        break
-      case 'italic':
-      case 'em':
-        acc = `<span style="font-style:italic">${acc}</span>`
-        bare = false
-        break
-      case 'underline':
-        acc = `<span style="text-decoration:underline">${acc}</span>`
-        bare = false
-        break
-      case 'strike':
-      case 's':
-      case 'strikethrough':
-        acc = `<span style="text-decoration:line-through">${acc}</span>`
-        bare = false
-        break
       case 'code':
         // Leaf-only: only wraps when acc is still bare text (apply_mark code/2).
         if (bare) {
@@ -347,17 +350,12 @@ function applyMarks(escaped: string, marks: unknown[]): string {
         break
       }
       case 'wikilink': {
-        const target = escapeHtml(markAttr(m, 'target'))
-        const alias = markAttr(m, 'alias')
-        const label = alias !== '' ? escapeHtml(alias) : acc
-        acc = `<span data-wikilink="${target}" class="bp-wikilink bp-wikilink--unresolved">${label}</span>`
+        acc = wikilinkHtml(markAttr(m, 'target'), markAttr(m, 'alias'), acc)
         bare = false
         break
       }
       case 'blockref': {
-        const target = escapeHtml(markAttr(m, 'target'))
-        const anchor = escapeHtml(markAttr(m, 'anchor'))
-        acc = `<span data-blockref="${target}" data-anchor="${anchor}" class="bp-blockref">^${anchor}</span>`
+        acc = blockrefHtml(markAttr(m, 'target'), markAttr(m, 'anchor'))
         bare = false
         break
       }
@@ -381,6 +379,16 @@ function applyMarks(escaped: string, marks: unknown[]): string {
     }
   }
   return acc
+}
+
+function wikilinkHtml(target: string, alias: string, body: string): string {
+  const label = alias !== '' ? escapeHtml(alias) : body
+  return `<span data-wikilink="${escapeHtml(target)}" class="bp-wikilink bp-wikilink--unresolved">${label}</span>`
+}
+
+function blockrefHtml(target: string, anchor: string): string {
+  const escapedAnchor = escapeHtml(anchor)
+  return `<span data-blockref="${escapeHtml(target)}" data-anchor="${escapedAnchor}" class="bp-blockref">^${escapedAnchor}</span>`
 }
 
 function tagHtml(rawName: string): string {
@@ -409,13 +417,12 @@ function valuerefHtml(v: {
   fallback: string
   resolved?: string | undefined
 }): string {
-  const resolved = typeof v.resolved === 'string' && v.resolved !== '' ? v.resolved : null
-  const fallback = typeof v.fallback === 'string' ? v.fallback : ''
+  const { resolved, fallback } = v
   // Without a walk-time :values map, node.resolved stands in: drift is the ONE
   // comparison (fallback vs resolved), dangling when unresolved.
   let state: string
   let text: string
-  if (resolved !== null) {
+  if (resolved) {
     state = fallback === '' || resolved === fallback ? 'resolved' : 'drift'
     text = resolved
   } else {
@@ -523,8 +530,7 @@ export function renderInline(node: Inline, depth = 0, insideLink = false): strin
   // (inline-depth.ts); a leaf there is drawn as usual.
   const cut = depth >= MAX_DEPTH && cutInline(node, depth)
   if (cut) return escapeHtml(cut)
-  if (typeof node === 'string') return escapeHtml(node)
-  if (typeof node === 'number') return escapeHtml(String(node))
+  if (typeof node === 'string' || typeof node === 'number') return escapeHtml(node)
   // A bare ARRAY where an inline node was expected (`content: [[{text…}]]` —
   // flattened one level too shallow by an upstream author path). This is the
   // js-only divergence from the Elixir twin: inline.ex `compose_inline(l) when
@@ -534,34 +540,13 @@ export function renderInline(node: Inline, depth = 0, insideLink = false): strin
   if (Array.isArray(node)) return `<span>${renderInlines(node, depth + 1)}</span>`
   if (!isMap(node)) return ''
 
-  switch (str(node.type)) {
-    case 'text': {
-      // Dual-read `value` || legacy `text`: raw mutate writers persisted text
-      // leaves keyed {"type":"text","text":…}; the Hollow predicate counts both
-      // spellings as content, so the renderers must agree or such a paper reads
-      // as structure with zero prose. Twins: inline.ex compose_inline,
-      // pdrender inline.go attrStrFirst(n, "value", "text").
-      const marks = asList(node.marks)
-      const value = escapeHtml(textLeafValue(node))
-      // The marks that fit under the depth limit are drawn; past them the word is
-      // kept and the notice follows (inline-depth.ts).
-      return (
-        cutMarks(value, marks, MAX_DEPTH - depth) ||
-        (marks.length ? applyMarks(value, marks) : value)
-      )
-    }
-    case 'strong':
-    case 'bold':
-      return `<span style="font-weight:bold">${renderInlineChildren(node.children, depth + 1, insideLink)}</span>`
-    case 'em':
-    case 'italic':
-      return `<span style="font-style:italic">${renderInlineChildren(node.children, depth + 1, insideLink)}</span>`
-    case 'underline':
-      return `<span style="text-decoration:underline">${renderInlineChildren(node.children, depth + 1, insideLink)}</span>`
-    case 'strike':
-    case 's':
-    case 'strikethrough':
-      return `<span style="text-decoration:line-through">${renderInlineChildren(node.children, depth + 1, insideLink)}</span>`
+  const type = str(node.type)
+  const style = markStyle(type)
+  if (style) return styledSpan(style, renderInlineChildren(node.children, depth + 1, insideLink))
+
+  switch (type) {
+    case 'text':
+      return renderTextLeaf(node, depth)
     case 'code':
       // Swept sibling of the block-level content[] defect, at inline level: an
       // inline code node authored with `children` inline nodes (rather than a
@@ -575,18 +560,13 @@ export function renderInline(node: Inline, depth = 0, insideLink = false): strin
         ? `<span>${renderInlineChildren(node.children, depth + 1, true)}</span>`
         : `<a href="${safeUrl(str(node.href))}">${renderInlineChildren(node.children, depth + 1, true)}</a>`
     case 'wikilink': {
-      const target = escapeHtml(str(node.target))
+      const target = str(node.target)
       const alias = str(node.alias)
       const kids = renderInlineChildren(node.children, depth + 1, insideLink)
-      const label =
-        alias !== '' ? escapeHtml(alias) : kids !== '' ? kids : escapeHtml(str(node.target))
-      return `<span data-wikilink="${target}" class="bp-wikilink bp-wikilink--unresolved">${label}</span>`
+      return wikilinkHtml(target, alias, kids || escapeHtml(target))
     }
-    case 'blockref': {
-      const target = escapeHtml(str(node.target))
-      const anchor = escapeHtml(str(node.anchor))
-      return `<span data-blockref="${target}" data-anchor="${anchor}" class="bp-blockref">^${anchor}</span>`
-    }
+    case 'blockref':
+      return blockrefHtml(str(node.target), str(node.anchor))
     case 'tag':
       return tagHtml(str(node.name))
     case 'chip':
@@ -606,7 +586,6 @@ export function renderInline(node: Inline, depth = 0, insideLink = false): strin
       const kids = asList(node.children)
       // A block-shaped node (`content` key) is not an inline object.
       if (kids.length || 'content' in node) return renderInlineChildren(kids, depth + 1, insideLink)
-      const type = str(node.type)
       const own = inlineObjectRenderers?.[type]
       if (own) {
         // A renderer that throws or returns a non-string falls back to the
@@ -642,6 +621,12 @@ const cutMarks = (value: string, marks: unknown[], fit: number): string =>
   marks.length > fit
     ? `<span>${applyMarks(value, marks.slice(0, Math.max(fit, 0)))} ${escapeHtml(tooDeepNotice)}</span>`
     : ''
+
+function renderTextLeaf(node: Record<string, unknown>, depth: number): string {
+  const value = escapeHtml(textLeafValue(node))
+  const marks = asList(node.marks)
+  return cutMarks(value, marks, MAX_DEPTH - depth) || applyMarks(value, marks)
+}
 
 // A wrapper's children: a bare list itself, a node's `children` list (none when it
 // is not a list), or undefined for a leaf.
@@ -693,12 +678,8 @@ export function withInlineObjects<T>(
  * `InlineRenderer.Inline`, and the ONE place the block-wrapper unwrap above
  * applies. */
 export function renderInlines(nodes: unknown, depth = 0): string {
-  if (typeof nodes === 'string') return escapeHtml(nodes)
-  if (typeof nodes === 'number') return escapeHtml(String(nodes))
-  if (!Array.isArray(nodes)) return ''
-  return unwrapBlockWrappers(nodes)
-    .map((n) => renderInline(n as Inline, depth))
-    .join('')
+  const run = Array.isArray(nodes) ? unwrapBlockWrappers(nodes) : nodes
+  return renderInlineChildren(run, depth, false)
 }
 
 /** Render a MARK node's own children (strong/em/underline/strike/link/unknown).
@@ -707,9 +688,7 @@ export function renderInlines(nodes: unknown, depth = 0): string {
  * than routing them back through `compose_inline_children/1`, and this leg is
  * bounded exactly as that one. */
 function renderInlineChildren(nodes: unknown, depth: number, insideLink: boolean): string {
-  if (typeof nodes === 'string') return escapeHtml(nodes)
-  if (typeof nodes === 'number') return escapeHtml(String(nodes))
-  if (!Array.isArray(nodes)) return ''
+  if (!Array.isArray(nodes)) return escapeHtml(nodes)
   return nodes.map((n) => renderInline(n as Inline, depth, insideLink)).join('')
 }
 
@@ -722,14 +701,10 @@ export function renderCell(cell: unknown): string {
   const nodes = Array.isArray(cell) ? cell : cell == null ? [] : [cell]
   return nodes
     .map((n) => {
-      if (typeof n === 'string') return `<span>${escapeHtml(n)}</span>`
-      if (typeof n === 'number') return `<span>${escapeHtml(String(n))}</span>`
+      if (typeof n === 'string' || typeof n === 'number') return `<span>${escapeHtml(n)}</span>`
       if (!isMap(n)) return ''
       if (str(n.type) === 'text') {
-        const marks = asList(n.marks)
-        const value = escapeHtml(textLeafValue(n))
-        const inner =
-          cutMarks(value, marks, MAX_DEPTH) || (marks.length ? applyMarks(value, marks) : value)
+        const inner = renderTextLeaf(n, 0)
         // A mark that produced a wrapper element (bold/italic/code/link/…) is the
         // PdText span itself; only genuinely-bare text needs the base `<span>`.
         return inner.startsWith('<') ? inner : `<span>${inner}</span>`

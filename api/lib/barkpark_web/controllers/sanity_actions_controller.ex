@@ -118,7 +118,8 @@ defmodule BarkparkWeb.SanityActionsController do
     with {:ok, pid} <- published_id(a),
          :ok <- same_id(Map.get(a, "draftId", DraftId.draft_id(pid)), DraftId.draft_id(pid)),
          {:ok, type} <- type_of(pid, dataset, opts, ts) do
-      {:ok, %{"unpublish" => %{"id" => pid, "type" => type}}, ts}
+      op = a |> Map.take(["force"]) |> Map.merge(%{"id" => pid, "type" => type})
+      {:ok, %{"unpublish" => op}, ts}
     end
   end
 
@@ -131,16 +132,18 @@ defmodule BarkparkWeb.SanityActionsController do
   defp action(%{"actionType" => @prefix <> "delete"} = a, dataset, opts, ts) do
     with {:ok, pid} <- published_id(a),
          {:ok, drafts} <- include_drafts(a["includeDrafts"], pid) do
+      op = a |> Map.take(["force"]) |> Map.put("id", pid)
+
       cond do
         DraftId.draft_id(pid) in drafts ->
-          {:ok, %{"delete" => %{"id" => pid}}, ts}
+          {:ok, %{"delete" => op}, ts}
 
         row?(DraftId.draft_id(pid), dataset, opts, ts) ->
           with {:ok, type} <- type_of(pid, dataset, opts, ts),
-               do: {:ok, %{"unpublish" => %{"id" => pid, "type" => type}}, ts}
+               do: {:ok, %{"unpublish" => Map.put(op, "type", type)}, ts}
 
         true ->
-          {:ok, %{"delete" => %{"id" => pid}}, ts}
+          {:ok, %{"delete" => op}, ts}
       end
     end
   end

@@ -21,6 +21,7 @@
         builds). Reads :instance_env from config internally, so no assign to
         plumb; renders nothing on prod/dev. Layout chrome, outside the diff. --%>
   <BarkparkWeb.StudioComponents.Nav.studio_env_banner />
+  <BarkparkWeb.StudioComponents.Nav.studio_asset_update changed?={assigns[:studio_assets_changed?] == true} />
 
   <%!-- On the desk, TanStack's `<nav class="navbar" data-perspective>` (J63). --%>
   <.studio_topbar

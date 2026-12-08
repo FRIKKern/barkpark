@@ -14,12 +14,12 @@
     "[data-slot=\"menu-item\"][data-disabled]"
   ],
   "notCovered": [
-    { "name": "submenus", "why": "A ui-menu-sub opens a second list from an item, and Right on its trigger enters it rather than the next menu. The menus here hold one level, so no second list is drawn." },
-    { "name": "checkbox and radio items", "why": "UI SDK draws their check as a masked box, and a mask on the page changes how the hosted browser draws text elsewhere on it. The menus here hold none." },
-    { "name": "groups, separators, shortcuts and item icons", "why": "Their looks are UI SDK's own; the menus here hold none, so no light reads them." },
-    { "name": "vertical", "why": "UI SDK's menubar can run down a column (orientation vertical, moved by Up and Down, its menus opening to the side); the stage holds only the row an app's menus are, so no light reads the column." },
-    { "name": "a disabled menubar", "why": "UI SDK can disable the whole bar, every trigger focusable and opening nothing. The stage shows one disabled trigger, Share, and its rows; a whole disabled bar would put boxes on the page that never open, which no layer can read." },
-    { "name": "a modal menubar", "why": "With modal true UI SDK makes the page inert and locks its scroll while a menu is open; the check allows that lock only under a dialog box, and the default here, modal pointer, writes none." },
-    { "name": "switching menus by pointing", "why": "While a menu is open, resting the pointer on another trigger opens its menu. The rows press keys only and the layers open each menu by a click on its own trigger, so no row proves the switch by the pointer." }
+    { "name": "ui-menu-sub", "why": "A ui-menu-sub opens a second list from an item, and Right on its trigger enters it rather than the next menu. The menus here hold one level, so no second list is drawn." },
+    { "name": "ui-menu-checkbox-item, ui-menu-radio-item", "why": "UI SDK draws their check as a masked box, and a mask on the page changes how the hosted browser draws text elsewhere on it. The menus here hold none." },
+    { "name": "ui-menu-group, ui-menu-separator, ui-menu-shortcut, ui-menu-item-icon", "why": "Their looks are UI SDK's own; the menus here hold none, so no light reads them." },
+    { "name": "orientation=\"vertical\"", "why": "UI SDK's menubar can run down a column (orientation vertical, moved by Up and Down, its menus opening to the side); the stage holds only the row an app's menus are, so no light reads the column." },
+    { "name": "disabled", "why": "UI SDK can disable the whole bar, every trigger focusable and opening nothing. The stage shows one disabled trigger, Share, and its rows; a whole disabled bar would put boxes on the page that never open, which no layer can read." },
+    { "name": "modal", "why": "With modal true UI SDK makes the page inert and locks its scroll while a menu is open; the check allows that lock only under a dialog box, and the default here, modal pointer, writes none." },
+    { "name": "switching menus by pointing", "case": true, "why": "While a menu is open, resting the pointer on another trigger opens its menu. The rows press keys only and the layers open each menu by a click on its own trigger, so no row proves the switch by the pointer." }
   ]
 }
