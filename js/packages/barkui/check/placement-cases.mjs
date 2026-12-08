@@ -247,6 +247,59 @@ for (const id of ${JSON.stringify(SHADOW_TRACK_CASES)}) {
   flash.hidePopover()
 }`
 
+const DETACHED_RANGES = ['wrapper', 'fake-stage', 'later-track', 'later-other-slider', 'later-wrapper']
+const DETACHED_WRITES = `
+const writeOpacity = (range, value) => {
+  range.setAttribute(S, 'opacity: ' + value)
+  range.removeAttribute(S)
+}
+const range = (id) => root.querySelector('#button-range-' + id)
+const detachTrack = (input) => {
+  const track = input.closest('ui-slider-track'), slider = track.parentElement
+  track.remove()
+  return { track, slider }
+}
+
+const host = document.createElement('div')
+root.after(host)
+host.remove()
+host.attachShadow({ mode: 'open' }).innerHTML = '<div id="button-detached-html-stage" data-part="button"></div>'
+
+const parsed = document.createElement('div')
+parsed.setHTMLUnsafe('<div><template shadowrootmode="open"></template></div>')
+const declaredHost = parsed.firstElementChild
+root.after(declaredHost)
+declaredHost.remove()
+declaredHost.shadowRoot.setHTMLUnsafe('<div id="button-detached-unsafe-stage" data-part="button"></div>')
+
+const wrapper = root.parentElement, parent = wrapper.parentElement, next = wrapper.nextSibling
+wrapper.remove()
+writeOpacity(range('wrapper'), 1)
+parent.insertBefore(wrapper, next)
+
+const fakeStage = document.createElement('div'), otherSlider = document.createElement('ui-slider')
+fakeStage.dataset.part = 'button'
+fakeStage.append(otherSlider)
+const fakeInput = range('fake-stage'), fake = detachTrack(fakeInput)
+otherSlider.append(fake.track)
+fake.track.remove()
+writeOpacity(fakeInput, 0)
+fake.slider.append(fake.track)
+
+const laterInput = range('later-track'), later = detachTrack(laterInput)
+const movedInput = range('later-other-slider'), moved = detachTrack(movedInput)
+wrapper.remove()
+setTimeout(() => {
+  writeOpacity(laterInput, 0)
+  document.createElement('ui-slider').append(moved.track)
+  writeOpacity(movedInput, 0)
+  writeOpacity(range('later-wrapper'), 1)
+  parent.insertBefore(wrapper, next)
+  later.slider.append(later.track)
+  moved.slider.append(moved.track)
+}, 0)
+`
+
 /** The no-script stage with a box holding a listed property and a span holding an empty attribute: example.html may
     carry neither (the build refuses style=), so they are written into the built page. */
 async function noScriptStage() {
@@ -294,7 +347,10 @@ export const PLACEMENT_CASES = [
   {
     name: 'placement: what is not placement fails by name: an unlisted property beside a listed one, a box property off a box, an anchor name no box hangs from, a property held only while a box was open, a transition other than none on a box or none off one, and a value removed by a method from another window',
     only: ['pressed'],
-    plant: all((d) => row(d, `${PLACED}\n${SHADOW_TRACKS}`), (d) => inDemo(d, `${WRITES}\n${SHADOW_MOVES}`)),
+    plant: all(
+      (d) => row(d, `${PLACED}\n${SHADOW_TRACKS}\n${DETACHED_RANGES.map(rangeFixture).join('\n')}`),
+      (d) => inDemo(d, `${WRITES}\n${SHADOW_MOVES}\n${DETACHED_WRITES}`),
+    ),
     expect: each({
       'opacity beside position on a box fails by opacity, and position passes': (p) => has(NOT_PLACEMENT('div#button-box "A box"', 'opacity'))(p) && !/div#button-box \\"A box\\" was given position/.test(said(p)),
       'top on an element that cannot open in the top layer fails by name': has(NOT_A_BOX('span#button-placed "Placed"', 'top')),
@@ -327,6 +383,13 @@ export const PLACEMENT_CASES = [
       'a new stage in the shadow root of a formerly connected host stays outside placement readings': (p) => !has(OUT_OF_DOCUMENT('div#button-detached-host-stage[data-part="button"]'))(p),
       'a detached child that gains a stage marker stays outside placement readings': (p) => !has(OUT_OF_DOCUMENT('div#button-detached-host-marker[data-part="button"]'))(p),
       'moving a track to the shadow slider of a formerly connected host clears its former stage ownership': rangePass('shadow-formerly-connected'),
+      'innerHTML in a shadow root attached after its host left does not register a stage': (p) => !has(OUT_OF_DOCUMENT('div#button-detached-html-stage[data-part="button"]'))(p),
+      'setHTMLUnsafe in an existing open shadow root after its host left does not register a stage': (p) => !has(OUT_OF_DOCUMENT('div#button-detached-unsafe-stage[data-part="button"]'))(p),
+      'opacity: 1 inside a real stage under a removed outer wrapper fails with its value': opaqueRangeFail('wrapper'),
+      'a track removed from a never-connected stage marker has no former stage': rangePass('fake-stage'),
+      'opacity on a track that stays detached across observer delivery fails': rangeFail('later-track'),
+      'opacity on a track moved to an unrelated detached slider after observer delivery passes': rangePass('later-other-slider'),
+      'opacity: 1 inside a detached real stage after observer delivery fails with its value': opaqueRangeFail('later-wrapper'),
     }),
   },
   {

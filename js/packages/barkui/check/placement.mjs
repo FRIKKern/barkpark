@@ -301,22 +301,25 @@ export function placementWorld(lists, script, say, boxes, describe) {
     children: (el) => el.children,
     attribute: (el, name) => el?.getAttribute?.(name) ?? null,
   }
-  // Find the nearest stage, crossing from a shadow root to its host.
+  // Find the nearest marker and the nearest recorded stage, crossing from a shadow root to its host.
   const ancestry = (el, dom) => {
     let part
+    let realPart = null
     let root = el
     for (let n = el; n; n = n instanceof ShadowRoot ? n.host : dom.parent(n)) {
       root = n
-      part ||= dom.attribute(n, 'data-part')
+      const marker = dom.attribute(n, 'data-part')
+      part ||= marker
+      if (realPart === null && marker !== null && stages.get(marker)?.has(n)) realPart = marker
     }
-    return { part, root }
+    return { part, realPart, root }
   }
   const wrapperPlacement = (el, parts) => ({ parts, root: el === document.documentElement || el === document.body, dialog: dialogOpen() })
   // A wrapper's stages are its light DOM descendants at the time of the record.
   const place = (el, dom, detachedParts) => {
-    const { part, root } = ancestry(el, dom)
+    const { part, realPart, root } = ancestry(el, dom)
     if (root !== document) {
-      const detachedPart = detachedParts?.has(root) && (part || detachedParts.get(root))
+      const detachedPart = realPart || detachedParts?.get(root)
       return detachedPart ? { part: detachedPart } : null
     }
     if (part) return { part }
@@ -369,12 +372,18 @@ export function placementWorld(lists, script, say, boxes, describe) {
     if (!stages.has(part)) stages.set(part, new Set())
     stages.get(part).add(el)
   }
+  const containsStage = (node, dom) => {
+    // After replaying the removal, stages still inside this subtree reach the removed node as their root.
+    for (const partStages of stages.values()) {
+      for (const el of partStages) if (ancestry(el, dom).root === node) return true
+    }
+    return false
+  }
   const named = (el) => `${el.localName}${el.id ? '#' + el.id : ''}${el.dataset?.part !== undefined ? `[data-part="${el.dataset.part}"]` : ''}`
   // UI SDK lays out a new input before setting its type. The consecutive writes from an empty style
   // qualify as setup only until the input has held its first type.
   const typedInputs = new WeakSet()
-  // A synchronous beforetoggle flush can take the removal record while the observer still sees the
-  // detached subtree. Keep its former stage across flushes and clear it when the node is added again.
+  // Keep the former stage across deliveries and synchronous flushes. Clear it when the node is added again.
   const detachedParts = new WeakMap()
   const rangeSetupWrites = (records, after) => {
     const setup = new Set()
@@ -450,13 +459,18 @@ export function placementWorld(lists, script, say, boxes, describe) {
     for (const m of records) {
       if (m.type === 'childList') {
         const list = children.get(m.target)
-        const { part, root } = ancestry(m.target, dom)
-        const owner = part || detachedParts.get(root)
+        const { part, realPart, root } = ancestry(m.target, dom)
+        const owner = root === document ? part : (realPart || detachedParts.get(root))
         for (const n of m.removedNodes) {
           list.delete(n)
           parents.set(n, null)
-          if (owner) detachedParts.set(n, owner)
-          else detachedParts.delete(n)
+          if (owner) {
+            detachedParts.set(n, owner)
+            watchDetachedOwned(n)
+          } else {
+            detachedParts.delete(n)
+            if (root === document && n.nodeType === 1 && containsStage(n, dom)) watchDetachedOwned(n)
+          }
         }
         for (const n of m.addedNodes) {
           if (n.nodeType === 1) list.add(n)
@@ -509,9 +523,19 @@ export function placementWorld(lists, script, say, boxes, describe) {
   const watchedRoots = new WeakSet()
   const detachedParents = new WeakSet()
   const detachedShadowRoots = new WeakSet()
+  const detachedOwned = new WeakSet()
+  const treeOptions = { childList: true, subtree: true, attributes: true, attributeFilter: attributes, attributeOldValue: true }
+  const watchDetachedOwned = (node) => {
+    if (!node.querySelectorAll || watchedRoots.has(node) || detachedOwned.has(node)) return
+    // Document observers stop reporting from removed subtrees after delivering the removal.
+    detachedOwned.add(node)
+    so.observe(node, treeOptions)
+    if (node.shadowRoot) watchDetachedOwned(node.shadowRoot)
+    for (const el of node.querySelectorAll('*')) if (el.shadowRoot) watchDetachedOwned(el.shadowRoot)
+  }
   const watchDetachedShadow = (root) => {
     if (root?.mode !== 'open') return
-    if (!watchedRoots.has(root) && !detachedShadowRoots.has(root)) {
+    if (!watchedRoots.has(root) && !detachedOwned.has(root) && !detachedShadowRoots.has(root)) {
       detachedShadowRoots.add(root)
       so.observe(root, { childList: true, subtree: true })
     }
@@ -525,7 +549,7 @@ export function placementWorld(lists, script, say, boxes, describe) {
       watchDetachedShadow(parent)
       return
     }
-    if (!detachedParents.has(parent)) {
+    if (!detachedOwned.has(parent) && !detachedParents.has(parent)) {
       detachedParents.add(parent)
       so.observe(parent, { childList: true })
     }
@@ -535,7 +559,8 @@ export function placementWorld(lists, script, say, boxes, describe) {
   }
   const watch = (root) => {
     watchedRoots.add(root)
-    so.observe(root, { childList: true, subtree: true, attributes: true, attributeFilter: attributes, attributeOldValue: true })
+    so.observe(root, treeOptions)
+    if (root === document) for (const el of root.querySelectorAll('[data-part]')) stage(el)
     root.addEventListener('beforetoggle', toggles, true)
   }
   const look = (part) => {

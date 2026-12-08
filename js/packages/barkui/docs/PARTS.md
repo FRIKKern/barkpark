@@ -458,12 +458,14 @@ markers at that point to find its stage or the stages it wraps. For slider piece
 and its orientation at that point. For the thumb's range input, it also checks the input's parent,
 grandparent and `type` at that point. During setup, UI SDK styles the input before first setting its type.
 The check accepts that sequence if the input has never had a type, starts with an empty style and receives
-consecutive style writes immediately before it gets `type="range"` in the same delivery. A thumb input in a
-removed subtree keeps its former stage until the subtree is inserted again, even if a popover has already
-flushed the removal record. The check observes detached destinations in light DOM and open shadow roots
-before DOM insertions such as `append` and `insertBefore`. Those moves enter the same record queue as the style
-writes. A move into an unrelated detached slider ends the former stage's ownership, and styles held on return
-are checked in the stage the subtree enters. When UI SDK turns a slider, it changes the orientation before it
+consecutive style writes immediately before it gets `type="range"` in the same delivery. The check continues
+to observe a removed stage or a subtree removed from one after the browser delivers the removal record.
+A detached stage can claim ownership with a `data-part` value the check saw on that element in the document.
+The check observes detached destinations in light DOM and open shadow roots before moves and HTML insertions such as
+`append`, `insertBefore`, `innerHTML` and `setHTMLUnsafe`. Those insertions enter the same record queue as style writes,
+so replay sees each stage as it was at the time. A thumb input in a detached track keeps its former stage until the
+track moves into another tree, such as an unrelated detached slider. The check judges styles held on return in the
+stage the subtree enters. When UI SDK turns a slider, it changes the orientation before it
 finishes removing the old declarations. The check judges each changed declaration as it is written and checks
 the styles still on the slider's pieces when the browser delivers the records.
 

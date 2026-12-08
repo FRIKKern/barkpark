@@ -254,8 +254,8 @@ function census(placement, script) {
     writes a style set through el.style or attributeStyleMap into the attribute only when it is next read, and
     removeAttribute does not read it first, so the record the placement log gets would hold the value before that
     write, not the one the element held (placement.mjs). The insertion hooks let placement observe detached
-    parents before a move, which the document observer would miss. The page cannot remove or replace any of
-    these hooks, and they call nothing it can change afterwards. */
+    parents before a move or an HTML insertion. The page cannot remove or replace any of these hooks, and they
+    call nothing it can change afterwards. */
 function tellRoots() {
   const [apply, define, send, Ev, doc] = [Reflect.apply, Object.defineProperty, EventTarget.prototype.dispatchEvent, Event, document]
   const [getAttr, removeAttr, removeAttrNS] = [Element.prototype.getAttribute, Element.prototype.removeAttribute, Element.prototype.removeAttributeNS]
@@ -289,12 +289,26 @@ function tellRoots() {
   for (const { prototype } of [Element, CharacterData, DocumentType]) {
     watchInsertions(prototype, ['before', 'after', 'replaceWith'], (el) => watchParent(apply(parentOf, el, [])))
   }
-  watchInsertions(Element.prototype, ['insertAdjacentElement'], (el) => {
+  watchInsertions(Element.prototype, ['insertAdjacentElement', 'insertAdjacentHTML'], (el) => {
     watchParent(el)
     watchParent(apply(parentOf, el, []))
   })
+  for (const prototype of [Element.prototype, ShadowRoot.prototype]) {
+    watchInsertions(prototype, ['setHTMLUnsafe'], watchParent)
+    const { get, set, enumerable } = Object.getOwnPropertyDescriptor(prototype, 'innerHTML')
+    define(prototype, 'innerHTML', {
+      get,
+      set(html) {
+        watchParent(this)
+        apply(set, this, [html])
+      },
+      enumerable,
+      configurable: false,
+    })
+  }
   fix(Element.prototype, 'attachShadow', function attachShadow(init) {
     const root = apply(attach, this, [init])
+    watchParent(this)
     tell(this, 'barkui-census-root')
     return root
   })
