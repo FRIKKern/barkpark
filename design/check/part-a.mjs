@@ -4,6 +4,7 @@
 
 import { attribute, evaluateAll, lostLines, MANIFEST_PATH, readManifest, repoRoot } from "../emit.mjs";
 import { evaluateMirror } from "../paper-editor-mirror.mjs";
+import { CANONICAL_REL, unregisteredGraphCopies } from "../bp-graph-copies.mjs";
 import { fail, failed, FAULT } from "./state.mjs";
 
 // ── Part A: per-artifact byte-compare against committed ──────────────────────
@@ -47,14 +48,16 @@ function reportUnattributed(r) {
 }
 
 console.log("design/check.mjs — Part A: per-surface byte parity + generated-region attribution");
+for (const path of unregisteredGraphCopies(repoRoot)) fail(`  UNREGISTERED MIRROR ${path}`);
 for (const r of evaluateAll()) {
   if (r.error) { fail(`  FAIL ${r.name}: ${r.error}`); continue; }
   if (r.current == null) { fail(`  FAIL ${r.name}: committed file ${r.path} is missing`); continue; }
   const attributed = !manifestErr && attribute(r, manifestRegions) === "attributed";
   if (!attributed) {
     reportUnattributed(r);
-  } else if (r.current !== r.expected) {
-    fail(`  DRIFT ${r.name} (${r.path}) — committed output is STALE vs design/tokens.json`);
+  } else if (r.drift ?? r.current !== r.expected) {
+    const source = r.kind === "graph-mirror" ? CANONICAL_REL : "design/tokens.json";
+    fail(`  DRIFT ${r.name} (${r.path}) — committed output is STALE vs ${source}`);
     console.error(firstDiff(r.current, r.expected));
   } else {
     console.log(`  ok   ${r.name} (${r.path})`);
