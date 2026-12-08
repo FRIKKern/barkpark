@@ -184,6 +184,70 @@ defmodule BarkparkWeb.Studio.DeskTasksSidebarTest do
     assert rows[child_id].parent_id == parent_id
   end
 
+  test "list rows, parent labels and detail hide titles derived from private inline text", c do
+    {workspace_id, project_id} = c.scope
+    scope = [dataset: @dataset, workspace_id: workspace_id, project_id: project_id]
+
+    assert {:ok, _} =
+             Content.upsert_schema(
+               %{
+                 "name" => "task",
+                 "list_preview" => %{"title" => "body.blocks.0.content.0.note"},
+                 "fields" => [
+                   %{
+                     "name" => "body",
+                     "type" => "richText",
+                     "format" => "portableDoc",
+                     "blocks" => %{
+                       "inline" => [
+                         %{
+                           "name" => "marker",
+                           "fields" => [
+                             %{"name" => "note", "type" => "string", "private" => true}
+                           ]
+                         }
+                       ]
+                     }
+                   }
+                 ]
+               },
+               @dataset,
+               scope
+             )
+
+    parent_id = "inline-title-parent"
+    child_id = "inline-title-child"
+
+    for {id, links} <- [{parent_id, %{}}, {child_id, %{"parent_id" => parent_id}}] do
+      secret = "Private title for #{id}"
+      inline = %{"type" => "marker", "note" => secret}
+      body = %{"blocks" => [%{"type" => "paragraph", "id" => "p", "content" => [inline]}]}
+
+      content =
+        Map.merge(%{"kind" => "task", "lifecycle_status" => "open", "body" => body}, links)
+
+      assert {:ok, %{title: ^secret}} =
+               Content.create_document(
+                 "task",
+                 %{"doc_id" => id, "content" => content},
+                 @dataset,
+                 scope
+               )
+    end
+
+    viewer = Content.CallerContext.from_user(Ecto.UUID.generate(), load_grants: false)
+    opts = [caller_context: viewer] ++ scope
+    rows = Map.new(TasksRead.list("all", opts).todo, &{&1.doc_id, &1})
+    parent_detail = TasksRead.get(parent_id, opts)
+    child_detail = TasksRead.get(child_id, opts)
+
+    assert {rows[parent_id].title, rows[child_id].title, rows[child_id].parent_title,
+            parent_detail.title, child_detail.title} ==
+             {parent_id, child_id, nil, parent_id, child_id}
+
+    assert rows[child_id].parent_id == parent_id
+  end
+
   for title_path <- ~w(
         body.blocks.0.secret
         body.0.secret

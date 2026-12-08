@@ -83,14 +83,7 @@ defmodule Barkpark.Content.Envelope do
 
   alias Barkpark.Content
 
-  alias Barkpark.Content.{
-    CallerContext,
-    Forms,
-    PreviewText,
-    RichTextFormat,
-    SchemaDefinition,
-    Validation
-  }
+  alias Barkpark.Content.{CallerContext, Forms, PreviewText, RichTextFormat, SchemaDefinition}
 
   alias Barkpark.Crypto.FieldCipher
   alias Barkpark.PortableDoc.{FieldVocabulary, Projection}
@@ -1082,18 +1075,13 @@ defmodule Barkpark.Content.Envelope do
   defp nested_path_readable?(_field, [], _ctx, _depth), do: true
 
   defp nested_path_readable?(%{"type" => "richText"} = field, rest, ctx, depth) do
-    case Validation.object_block_types(field) do
+    case rich_text_objects(field) do
       objects when map_size(objects) == 0 ->
         path_readable?(drop_index_segment(rest), nested_kids(field), ctx, depth)
 
       objects ->
-        segments =
-          case rest do
-            ["blocks" | tail] -> drop_index_segment(tail)
-            _ -> drop_index_segment(rest)
-          end
-
-        Enum.all?(Map.values(objects), &path_readable?(segments, &1, ctx, depth))
+        field_sets = objects |> Map.values() |> Enum.concat()
+        rich_text_path_readable?(rest, field_sets, ctx, depth)
     end
   end
 
@@ -1108,6 +1096,15 @@ defmodule Barkpark.Content.Envelope do
     else
       path_readable?(rest, nested_kids(field), ctx, depth)
     end
+  end
+
+  # Block and inline objects can occur at any depth in the stored tree. Each
+  # suffix may start at such an object, whose type the path does not identify.
+  defp rich_text_path_readable?([], _field_sets, _ctx, _depth), do: true
+
+  defp rich_text_path_readable?([_ | rest] = path, field_sets, ctx, depth) do
+    Enum.all?(field_sets, &path_readable?(path, &1, ctx, depth)) and
+      rich_text_path_readable?(rest, field_sets, ctx, depth)
   end
 
   defp array_item_path_readable?(item, segments, ctx, depth) do

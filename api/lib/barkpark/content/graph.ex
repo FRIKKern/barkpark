@@ -571,10 +571,18 @@ defmodule Barkpark.Content.Graph do
     # slug-keyed shape the live fold produces.
     {materialised, mat_trunc} =
       if dataset? do
+        materialised_opts = Keyword.put(opts, :schemas, schemas)
+
         both_classes.(fn types, o ->
           if types == [],
             do: {[], nil},
-            else: materialised_drafts_edges(types, live_slugs, dataset, Keyword.merge(opts, o))
+            else:
+              materialised_drafts_edges(
+                types,
+                live_slugs,
+                dataset,
+                Keyword.merge(materialised_opts, o)
+              )
         end)
       else
         {[], nil}
@@ -677,8 +685,10 @@ defmodule Barkpark.Content.Graph do
         on: t.id == e.to_id,
         where: e.from_id in subquery(scoped_ids),
         select: %{
-          from_id: f.doc_id,
-          to_id: t.doc_id,
+          from_id: e.from_id,
+          to_id: e.to_id,
+          from_slug: f.doc_id,
+          to_slug: t.doc_id,
           kind: e.kind,
           plugin_source: e.plugin_source
         },
@@ -691,10 +701,16 @@ defmodule Barkpark.Content.Graph do
 
     edges =
       rows
+      # Live extraction takes precedence over stored edges from the same source.
+      |> Enum.reject(fn row ->
+        MapSet.member?(live_slugs, Content.published_id(row.from_slug))
+      end)
+      |> filter_edges(opts)
+      |> visible_materialised_edges(opts)
       |> Enum.map(fn row ->
         %{
-          from_id: Content.published_id(row.from_id),
-          to_id: Content.published_id(row.to_id),
+          from_id: Content.published_id(row.from_slug),
+          to_id: Content.published_id(row.to_slug),
           kind: row.kind,
           field: nil,
           refType: nil,
@@ -702,12 +718,6 @@ defmodule Barkpark.Content.Graph do
           dangling: false
         }
       end)
-      # THE OVERRIDE. A document in the live-extract set has just been extracted
-      # from its CURRENT content; its materialised rows are the previous
-      # published state and would double-count or resurrect a removed reference.
-      # Keyed on the SOURCE only — an edge INTO a live doc is still that other
-      # document's edge and stays.
-      |> Enum.reject(fn e -> MapSet.member?(live_slugs, e.from_id) end)
 
     {edges, truncated}
   end
@@ -1042,7 +1052,7 @@ defmodule Barkpark.Content.Graph do
         neighbor = other_end(edge, frontier_ids)
         not is_nil(neighbor) and not MapSet.member?(state.visited, neighbor)
       end)
-      |> visible_published_edges(opts)
+      |> visible_materialised_edges(opts)
 
     if remaining != [] do
       %{state | truncated: true, reason: state.reason || :depth}
@@ -1060,7 +1070,7 @@ defmodule Barkpark.Content.Graph do
         frontier
         |> Enum.flat_map(fn id -> neighbor_edges(id, dir, persp, opts) end)
         |> filter_edges(opts)
-        |> visible_published_edges(opts)
+        |> visible_materialised_edges(opts)
 
       {kept_edges, fanned?} =
         if length(level_edges) > @fan_out do
@@ -1129,9 +1139,9 @@ defmodule Barkpark.Content.Graph do
   end
 
   # Check the caller's projected source before crossing materialized edges.
-  defp visible_published_edges([], _opts), do: []
+  defp visible_materialised_edges([], _opts), do: []
 
-  defp visible_published_edges(edges, opts) do
+  defp visible_materialised_edges(edges, opts) do
     case opts[:caller_context] do
       %CallerContext{is_admin: false} ->
         ids = edges |> Enum.flat_map(&[&1.from_id, &1.to_id]) |> Enum.uniq()
@@ -1534,7 +1544,7 @@ defmodule Barkpark.Content.Graph do
       projected =
         target.id
         |> Content.list_inbound_edges(edge_opts(opts))
-        |> visible_published_edges(Keyword.put(opts, :caller_context, ctx))
+        |> visible_materialised_edges(Keyword.put(opts, :caller_context, ctx))
         |> referencer_cards(opts)
         |> Enum.filter(fn row ->
           row.plugin_source ||

@@ -135,6 +135,50 @@ defmodule Barkpark.Content.GraphMaterializedVisibilityTest do
     end
   end
 
+  test "draft traversal checks stored citations and live task dependencies", c do
+    :ok = Registry.register(Tasks, %{"plugin_name" => "tasks"})
+    private_field = %{"name" => "papers", "type" => "array", "private" => true}
+
+    assert {:ok, _} =
+             Content.upsert_schema(
+               %{"name" => "task", "title" => "Task", "fields" => [private_field]},
+               @dataset,
+               c.scope
+             )
+
+    private = insert!("private-citation", c.scope)
+    public = insert!("public-citation", c.scope)
+    task = insert!("dependency", c.scope, %{}, "task")
+
+    source =
+      insert!(
+        "older-published-task",
+        c.scope,
+        %{"papers" => [private.doc_id], "wave_paper" => public.doc_id},
+        "task"
+      )
+
+    dependency = Repo.insert!(%TaskEdge{from_id: source.id, to_id: task.id, kind: "blocks"})
+
+    assert {:ok, %{added: 3}} =
+             Projector.upsert_record(Tasks.hydrate_edges(source), [dataset: @dataset] ++ c.scope)
+
+    older = DateTime.add(DateTime.utc_now(), -Graph.projection_lag_window_s() - 60, :second)
+    Repo.update!(Ecto.Changeset.change(source, updated_at: older))
+
+    draft_opts = [perspective: :drafts, root_pub_id: source.doc_id]
+
+    assert endpoints(source, draft_opts ++ c.opts) ==
+             MapSet.new([private.doc_id, public.doc_id, task.doc_id])
+
+    before_delete = endpoints(source, draft_opts ++ c.viewer_opts)
+    Repo.delete!(dependency)
+    after_delete = endpoints(source, draft_opts ++ c.viewer_opts)
+
+    assert {before_delete, after_delete} ==
+             {MapSet.new([public.doc_id, task.doc_id]), MapSet.new([public.doc_id])}
+  end
+
   test "backlinks only count plugin edges supported by a visible reference", c do
     target = insert!("incoming-target", c.scope)
 

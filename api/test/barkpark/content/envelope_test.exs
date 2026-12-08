@@ -316,6 +316,33 @@ defmodule Barkpark.Content.EnvelopeTest do
     assert hd(rendered["story"]["blocks"]) == prose
   end
 
+  test "preview paths honor inline rich text field visibility" do
+    fields = [
+      %{"name" => "note", "type" => "string", "private" => true},
+      %{"name" => "label", "type" => "string"}
+    ]
+
+    schema =
+      schema_with([
+        %{
+          "name" => "story",
+          "type" => "richText",
+          "format" => "portableDoc",
+          "blocks" => %{
+            "of" => [%{"name" => "card", "fields" => []}],
+            "inline" => [%{"name" => "marker", "fields" => fields}]
+          }
+        }
+      ])
+
+    viewer = CallerContext.anonymous()
+
+    for prefix <- ~w(story.blocks.0.content.0 story.0.children.+0 story.0) do
+      refute Envelope.content_field_readable?(schema, prefix <> ".note", viewer)
+      assert Envelope.content_field_readable?(schema, prefix <> ".label", viewer)
+    end
+  end
+
   # ── Phase 3: field-visibility redaction ─────────────────────────────────────
 
   defp schema_with(fields), do: %SchemaDefinition{name: "post", fields: fields}
