@@ -170,7 +170,34 @@ defmodule Barkpark.Content.GraphBoundedReadsTest do
     assert content_rows <= length(graph.nodes) + 32
   end
 
+  @tag :requires_plugins
+  test "published fan-in bounds total hydration when stale citations precede readable ones" do
+    {graph, content_rows, sources} =
+      fan_in("task", "wave_paper", "tasks", fn
+        i when i <= 100 -> %{}
+        _ -> %{"wave_paper" => "fan-in-0"}
+      end)
+
+    assert content_rows <= 233, "hydrated #{content_rows} document rows"
+    assert %{truncated: true, truncation_reason: :fan_out} = graph
+    assert graph.edges != []
+
+    expected = Enum.slice(sources, 100, length(graph.edges))
+    assert Enum.map(graph.edges, & &1.from_id) == Enum.map(expected, & &1.id)
+  end
+
   defp traverse_fan_in(source_type, kind, source_content) do
+    {graph, content_rows, sources} = fan_in(source_type, kind, nil, fn _ -> source_content end)
+
+    assert graph.truncated and graph.truncation_reason == :fan_out
+    assert length(graph.edges) == 200
+    assert length(graph.nodes) == 201
+    assert Enum.map(graph.edges, & &1.from_id) == Enum.map(Enum.take(sources, 200), & &1.id)
+
+    {graph, content_rows}
+  end
+
+  defp fan_in(source_type, kind, plugin_source, content_for) do
     fan_in = 300
     now = DateTime.utc_now()
 
@@ -183,7 +210,7 @@ defmodule Barkpark.Content.GraphBoundedReadsTest do
           dataset: @dataset,
           status: "published",
           rev: Ecto.UUID.generate(),
-          content: source_content,
+          content: content_for.(i),
           inserted_at: now,
           updated_at: now
         }
@@ -198,6 +225,7 @@ defmodule Barkpark.Content.GraphBoundedReadsTest do
           from_id: source.id,
           to_id: root.id,
           kind: kind,
+          plugin_source: plugin_source,
           inserted_at: DateTime.add(now, order, :microsecond),
           updated_at: now
         }
@@ -215,11 +243,6 @@ defmodule Barkpark.Content.GraphBoundedReadsTest do
         )
       end)
 
-    assert graph.truncated and graph.truncation_reason == :fan_out
-    assert length(graph.edges) == 200
-    assert length(graph.nodes) == 201
-    assert Enum.map(graph.edges, & &1.from_id) == Enum.map(Enum.take(sources, 200), & &1.id)
-
     content_rows =
       for {sql, rows} <- queries,
           primary_source(sql) == "documents" and String.contains?(sql, ~s(."content")),
@@ -227,7 +250,7 @@ defmodule Barkpark.Content.GraphBoundedReadsTest do
         sum -> sum + rows
       end
 
-    {graph, content_rows}
+    {graph, content_rows, sources}
   end
 
   # ── Fixture helpers ────────────────────────────────────────────────────────

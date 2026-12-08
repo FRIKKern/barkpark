@@ -418,6 +418,23 @@ defmodule Barkpark.Content.GraphTest do
       assert %{nodes: [%{doc_id: ^slug}], edges: [], dependents: []} = Graph.traverse(slug, opts)
     end
 
+    test "stored edges to two rows with the same slug count as one rendered edge" do
+      source = publish!("collapsed-source") |> age!()
+      target = publish!("collapsed-target")
+      twin = draft_only!("node", target.doc_id, %{})
+
+      assert twin.id != target.id
+      store_edge!(source, target, "references")
+      store_edge!(source, twin, "references")
+
+      graph = Graph.traverse(source, dataset: @dataset, perspective: :drafts, direction: :out)
+
+      assert [%{from_id: "collapsed-source", to_id: "collapsed-target", kind: "references"}] =
+               graph.edges
+
+      assert [%{doc_id: "collapsed-target", inbound_count: 1}] = graph.dependents
+    end
+
     test "a draft-only edge appears under :drafts and is ABSENT under :published" do
       # `dn-target` is a published node; `dn-src` is a DRAFT-ONLY linker whose
       # `rel` reference points at it. The published materialised table holds no
@@ -1346,24 +1363,18 @@ defmodule Barkpark.Content.GraphTest do
       %{ws: ws, project: project, target_in: target_in}
     end
 
-    # A CallerContext folding the grantee's ONE active read grant, scoped to
-    # (project, dataset "granted", type "post") — the exact shape ResolveWorkspace
-    # / AssignGrantScope fold in prod. The grantor is a live admin (AccessFixtures).
-    defp grantee_ctx(ws, project) do
+    defp grantee_ctx(ws, project, scopes \\ [%{type: "post"}]) do
       email = "gr-grantee-#{System.unique_integer([:positive])}@example.com"
       {:ok, user} = Accounts.register_user(%{email: email, password: @password})
 
-      bind_grant!(ws, user, %{
-        project_id: project.id,
-        dataset: @granted_ds,
-        type: "post",
-        capabilities: ["read"]
-      })
+      for scope <- scopes do
+        bind_grant!(ws, user, Map.merge(%{project_id: project.id, dataset: @granted_ds}, scope))
+      end
 
       ctx = CallerContext.from_user(user.id)
       # Non-vacuous: the grant actually loaded, else every read fails closed for
       # the wrong reason (and the byte-identical no-flag control would still pass).
-      assert length(ctx.grants) == 1
+      assert length(ctx.grants) == length(scopes)
       ctx
     end
 
@@ -1465,6 +1476,52 @@ defmodule Barkpark.Content.GraphTest do
 
       assert Graph.resolve_doc("gr-target-in", @granted_ds, opts) == nil
       assert Graph.reverse_referencers("gr-target-in", opts) == []
+    end
+
+    @tag :requires_plugins
+    test "live drafts traversal only returns slugs and edges covered by the grants",
+         %{ws: ws, project: project, target_in: root} do
+      for type <- ["post", "task"] do
+        assert {:ok, _} =
+                 Content.upsert_schema(
+                   %{"name" => type, "title" => type, "visibility" => "public", "fields" => []},
+                   @granted_ds
+                 )
+      end
+
+      for {slug, type, papers} <- [
+            {"gr-allowed-draft", "task", [root.doc_id, "gr-hidden-draft"]},
+            {"gr-hidden-draft", "post", [root.doc_id]}
+          ] do
+        Repo.insert!(%Content.Document{
+          doc_id: Content.draft_id(slug),
+          type: type,
+          dataset: @granted_ds,
+          dataset_id: root.dataset_id,
+          workspace_id: ws.id,
+          project_id: project.id,
+          content: %{"papers" => papers},
+          rev: Ecto.UUID.generate()
+        })
+      end
+
+      ctx = grantee_ctx(ws, project, [%{type: "post", doc_id: root.doc_id}, %{type: "task"}])
+      opts = grant_opts(ctx, ws, @granted_ds, project_id: project.id, perspective: :drafts)
+
+      plain = Graph.traverse(root, Keyword.delete(opts, :grant_scoped))
+      assert Enum.any?(plain.nodes, &(&1.doc_id == "gr-hidden-draft"))
+      assert Enum.any?(plain.edges, &(&1.from_id == "gr-hidden-draft"))
+
+      scoped = Graph.traverse(root, opts)
+      assert Enum.sort(Enum.map(scoped.nodes, & &1.doc_id)) == ["gr-allowed-draft", root.doc_id]
+
+      assert [%{from_id: "gr-allowed-draft", to_id: "gr-target-in", kind: "papers"}] =
+               scoped.edges
+
+      # Only the granted root and task may count toward either corpus read.
+      assert %{corpus_truncation: nil} = Graph.traverse(root, Keyword.put(opts, :corpus_limit, 2))
+
+      assert %{root: nil, nodes: [], edges: []} = Graph.traverse("gr-hidden-draft", opts)
     end
   end
 end

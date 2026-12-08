@@ -41,11 +41,11 @@ defmodule Barkpark.Content.Graph.Visibility do
   end
 
   def filter_indexed(edges, opts, docs_query) do
-    {edges, _docs} = take_indexed(edges, opts, docs_query, :all, %{})
+    {edges, _docs, _capped?} = take_indexed(edges, opts, docs_query, :all, %{})
     edges
   end
 
-  def take_indexed([], _opts, _docs_query, _limit, cached), do: {[], cached}
+  def take_indexed([], _opts, _docs_query, _limit, cached), do: {[], cached, false}
 
   def take_indexed(edges, opts, docs_query, limit, cached) do
     if caller(opts) do
@@ -67,7 +67,7 @@ defmodule Barkpark.Content.Graph.Visibility do
 
       take_visible(candidates, opts, docs_query, limit, cached)
     else
-      {take(edges, limit), cached}
+      {take(edges, limit), cached, false}
     end
   end
 
@@ -75,6 +75,8 @@ defmodule Barkpark.Content.Graph.Visibility do
   # projection and endpoint metadata. Live edges have already been redacted.
   def take_visible(candidates, opts, docs_query, limit, cached) do
     if caller = caller(opts) do
+      {candidates, capped?} = candidate_prefix(candidates, limit)
+
       sources =
         for {_value, {_edge, source, _to}} <- candidates,
             uniq: true,
@@ -99,13 +101,24 @@ defmodule Barkpark.Content.Graph.Visibility do
         |> take(limit)
         |> Enum.unzip()
 
-      {values,
-       Enum.reduce(docs, cached, fn doc, acc ->
-         if doc, do: Map.put(acc, doc.id, doc), else: acc
-       end)}
+      docs =
+        Enum.reduce(docs, cached, fn doc, acc ->
+          if doc, do: Map.put(acc, doc.id, doc), else: acc
+        end)
+
+      {values, docs, capped?}
     else
-      {candidates |> take(limit) |> Enum.map(&elem(&1, 0)), cached}
+      {candidates |> take(limit) |> Enum.map(&elem(&1, 0)), cached, false}
     end
+  end
+
+  defp candidate_prefix(candidates, :all), do: {candidates, false}
+
+  defp candidate_prefix(candidates, limit) do
+    # Keep the visible-edge probe and up to one batch of extra candidates.
+    # Every candidate may cost a full source row, even if visibility drops it.
+    {prefix, rest} = Enum.split(candidates, limit + @payload_batch_size - 1)
+    {prefix, rest != []}
   end
 
   defp take(items, :all), do: Enum.to_list(items)

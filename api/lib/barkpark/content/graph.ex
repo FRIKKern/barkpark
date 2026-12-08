@@ -18,7 +18,8 @@ defmodule Barkpark.Content.Graph do
 
     * `visited >= @node_budget` (1000) → stop, `truncation_reason: :node_budget`.
     * neighbours at one level `> @fan_out` (200) → take 200, mark truncated,
-      `truncation_reason: :fan_out`.
+      `truncation_reason: :fan_out`. The visibility read also reports `:fan_out`
+      if it reaches the candidate limit before it finds 200 readable edges.
     * `depth > clamped_depth` → stop, `truncation_reason: :depth`.
 
   A FOURTH condition exists on the `:drafts` path only, and it is not a BFS
@@ -369,6 +370,14 @@ defmodule Barkpark.Content.Graph do
   end
 
   defp walk_drafts(root_slug, opts) do
+    if opts[:grant_scoped] && is_nil(resolve_doc(root_slug, opts[:dataset], opts)) do
+      empty_traversal()
+    else
+      walk_drafts_from_root(root_slug, opts)
+    end
+  end
+
+  defp walk_drafts_from_root(root_slug, opts) do
     opts = with_field_visibility(opts)
     depth = clamp_depth(Keyword.get(opts, :depth))
     direction = Keyword.get(opts, :direction, :both)
@@ -385,7 +394,6 @@ defmodule Barkpark.Content.Graph do
 
     state = drafts_bfs([root_slug], 1, depth, direction, {out_index, in_index}, opts, state)
 
-    edges = Enum.reverse(state.edges) |> Enum.uniq()
     visited = MapSet.to_list(state.visited)
 
     nodes =
@@ -398,11 +406,13 @@ defmodule Barkpark.Content.Graph do
     # re-extracted from the ≤ `@node_budget` documents the walk actually
     # visited. See `recover_visited_dangling/4` for why doing this AFTER the
     # walk is exact rather than merely convenient.
-    already_seen =
-      MapSet.new(edge_list, fn e -> {e.from_id, e.to_id, e.kind} end)
-
     recovered =
-      recover_visited_dangling(visited, already_seen, Keyword.get(opts, :dataset), opts)
+      if opts[:grant_scoped] do
+        []
+      else
+        already_seen = MapSet.new(edge_list, fn e -> {e.from_id, e.to_id, e.kind} end)
+        recover_visited_dangling(visited, already_seen, Keyword.get(opts, :dataset), opts)
+      end
 
     dangling_edges =
       edge_list
@@ -412,7 +422,12 @@ defmodule Barkpark.Content.Graph do
     # The recovered edges never reached `state.edges` (they were not in the
     # index the BFS walked), so they are appended to the rendered edge list —
     # the payload must show the broken reference, not only its phantom node.
-    edges = edges ++ Enum.reject(recovered, fn e -> e in edges end)
+    edges =
+      state.edges
+      |> Enum.reverse()
+      |> Kernel.++(recovered)
+      |> Enum.map(&render_drafts_edge/1)
+      |> Enum.uniq()
 
     phantoms =
       dangling_edges
@@ -437,7 +452,7 @@ defmodule Barkpark.Content.Graph do
     %{
       root: root_slug,
       nodes: nodes ++ phantoms,
-      edges: Enum.map(edges, &render_drafts_edge/1),
+      edges: edges,
       dependents: dependents,
       # A capped corpus truncates the graph just as surely as a BFS bound does,
       # so it flips the SAME flag — a consumer that only reads `truncated` is
@@ -463,8 +478,6 @@ defmodule Barkpark.Content.Graph do
   # `perspective: :drafts` merge (draft-preferred over its published twin).
   defp build_drafts_index(opts) do
     dataset = Keyword.get(opts, :dataset)
-    workspace_id = Keyword.get(opts, :workspace_id)
-    project_id = Keyword.get(opts, :project_id)
 
     # THE SCHEMA LIST IS HOISTED, ONCE (task-051a87de9a085e4d). It is invariant
     # across the whole fold, and `Content.Edges.extract_edges/2` reads it
@@ -524,12 +537,12 @@ defmodule Barkpark.Content.Graph do
     owned_types = Enum.map(owned_schemas, & &1.name)
     plain_types = Enum.map(plain_schemas, & &1.name)
 
-    corpus_opts = [
-      limit: Keyword.get(opts, :corpus_limit, corpus_limit()),
-      workspace_id: workspace_id,
-      project_id: project_id,
-      caller_context: Keyword.get(opts, :caller_context)
-    ]
+    # Keep the corpus's dataset-string scope when the caller omits a workspace.
+    corpus_opts =
+      opts
+      |> Keyword.put(:limit, Keyword.get(opts, :corpus_limit, corpus_limit()))
+      |> Keyword.put_new(:workspace_id, nil)
+      |> Keyword.delete(:owner_scoped)
 
     both_classes = fn read ->
       {plain, plain_trunc} = read.(plain_types, corpus_opts)
@@ -588,13 +601,7 @@ defmodule Barkpark.Content.Graph do
         both_classes.(fn types, o ->
           if types == [],
             do: {[], nil},
-            else:
-              materialised_drafts_edges(
-                types,
-                live_slugs,
-                dataset,
-                Keyword.merge(opts, o)
-              )
+            else: materialised_drafts_edges(types, live_slugs, dataset, o)
         end)
       else
         {[], nil}
@@ -910,50 +917,53 @@ defmodule Barkpark.Content.Graph do
     kinds = Keyword.get(opts, :kinds)
     sources = Keyword.get(opts, :sources)
 
+    # An unresolved target can be a document outside the caller's grants.
+    edges = if opts[:grant_scoped], do: Enum.reject(edges, & &1.dangling), else: edges
+
     edges
     |> maybe_filter(kinds, fn e -> e.kind in kinds end)
     |> maybe_filter(sources, fn e -> Map.get(e, :plugin_source) in sources end)
   end
 
-  # Slug-space BFS mirroring `bfs/7`'s bounds: 1000-node budget, 200/level fan-out,
-  # and the boundary depth trip-wire's false-positive guard (only :depth when the
-  # boundary frontier still has an unvisited, NON-dangling neighbour to expand).
+  # Slug-space BFS with the same node, fan-out and depth bounds as `bfs/7`.
   defp drafts_bfs([], _level, _max, _dir, _indexes, _opts, state), do: state
 
+  defp drafts_bfs(_frontier, level, max, _dir, _indexes, _opts, %{truncated: true} = state)
+       when level > max,
+       do: state
+
   defp drafts_bfs(frontier, level, max, dir, indexes, opts, state) when level > max do
-    had_more? =
-      Enum.any?(frontier, fn slug ->
-        slug
-        |> drafts_candidates(dir, indexes)
-        |> Enum.filter(fn {_, edge} ->
-          neighbor = drafts_other_end(edge, slug)
+    {visible, capped?} =
+      frontier
+      |> Enum.flat_map(&drafts_candidates(&1, dir, indexes))
+      |> Enum.filter(fn {slug, edge} ->
+        neighbor = drafts_other_end(edge, slug)
 
-          not edge.dangling and not is_nil(neighbor) and
-            not MapSet.member?(state.visited, neighbor)
-        end)
-        |> visible_drafts_edges(opts, 1)
-        |> Enum.any?()
+        not edge.dangling and not is_nil(neighbor) and
+          not MapSet.member?(state.visited, neighbor)
       end)
+      |> visible_drafts_edges(opts, 1)
 
-    if had_more?, do: %{state | truncated: true, reason: state.reason || :depth}, else: state
+    if capped? or visible != [],
+      do: %{state | truncated: true, reason: state.reason || :depth},
+      else: state
   end
 
   defp drafts_bfs(frontier, level, max, dir, indexes, opts, state) do
     if MapSet.size(state.visited) >= @node_budget do
       %{state | truncated: true, reason: state.reason || :node_budget}
     else
-      level_edges =
+      {level_edges, capped?} =
         frontier
         |> Enum.flat_map(&drafts_candidates(&1, dir, indexes))
         |> visible_drafts_edges(opts, @fan_out + 1)
 
-      {kept, fanned?} =
-        if length(level_edges) > @fan_out,
-          do: {Enum.take(level_edges, @fan_out), true},
-          else: {level_edges, false}
+      {kept, extra} = Enum.split(level_edges, @fan_out)
 
       state =
-        if fanned?, do: %{state | truncated: true, reason: state.reason || :fan_out}, else: state
+        if capped? or extra != [],
+          do: %{state | truncated: true, reason: state.reason || :fan_out},
+          else: state
 
       {next_frontier, state} =
         Enum.reduce(kept, {[], state}, fn {slug, edge}, {acc, st} ->
@@ -997,8 +1007,8 @@ defmodule Barkpark.Content.Graph do
     # metadata-only for the rest of the corpus.
     candidates = Enum.map(edges, fn {_slug, edge} = value -> {value, Map.get(edge, :stored)} end)
     query = maybe_published_only(scope_query(Document, opts), opts)
-    {visible, _docs} = Visibility.take_visible(candidates, opts, query, limit, %{})
-    visible
+    {visible, _docs, capped?} = Visibility.take_visible(candidates, opts, query, limit, %{})
+    {visible, capped?}
   end
 
   defp drafts_neighbor_edges(slug, :out, out_index, _in), do: Map.get(out_index, slug, [])
@@ -1028,39 +1038,24 @@ defmodule Barkpark.Content.Graph do
   # BFS over the frontier. `level` is the 1-based depth currently being expanded.
   defp bfs([], _level, _max, _dir, _persp, _opts, state), do: state
 
+  defp bfs(_frontier, level, max, _dir, _persp, _opts, %{truncated: true} = state)
+       when level > max,
+       do: state
+
   defp bfs(frontier, level, max, dir, persp, opts, state) when level > max do
-    # depth>clamped trip-wire. FALSE-POSITIVE GUARD: firing :depth here means the
-    # walk stopped at the clamp BEFORE the graph was fully explored. But a
-    # boundary-exact graph (the deepest edge sits exactly at the depth limit)
-    # arrives here with a LEAF frontier — those nodes have no further outbound
-    # edges, so nothing was actually cut. Only declare :depth truncation when at
-    # least one frontier node still has an expandable (filtered) neighbour edge;
-    # an empty/leaf frontier at the boundary means the graph was fully explored,
-    # so leave truncated:false / reason:nil.
-    had_more? =
-      Enum.any?(frontier, fn id ->
-        candidates =
-          id
-          |> neighbor_edges(dir, persp, opts)
-          |> filter_edges(opts)
-          |> Enum.filter(fn edge ->
-            neighbor = other_end(edge, frontier)
-            not is_nil(neighbor) and not MapSet.member?(state.visited, neighbor)
-          end)
-
-        {visible, _docs} =
-          Visibility.take_indexed(
-            candidates,
-            opts,
-            published_traversal_scope(opts, persp),
-            1,
-            state.docs
-          )
-
-        visible != []
+    # Probe the boundary for another readable neighbor under one visibility
+    # budget. A complete probe with no further neighbor confirms a leaf.
+    {visible, _docs, capped?} =
+      frontier
+      |> Enum.flat_map(&neighbor_edges(&1, dir, persp, opts))
+      |> filter_edges(opts)
+      |> Enum.filter(fn edge ->
+        neighbor = other_end(edge, frontier)
+        not is_nil(neighbor) and not MapSet.member?(state.visited, neighbor)
       end)
+      |> Visibility.take_indexed(opts, published_traversal_scope(opts, persp), 1, state.docs)
 
-    if had_more? do
+    if capped? or visible != [] do
       %{state | truncated: true, reason: state.reason || :depth}
     else
       state
@@ -1076,7 +1071,7 @@ defmodule Barkpark.Content.Graph do
         |> Enum.flat_map(fn id -> neighbor_edges(id, dir, persp, opts) end)
         |> filter_edges(opts)
 
-      {level_edges, docs} =
+      {level_edges, docs, capped?} =
         Visibility.take_indexed(
           candidates,
           opts,
@@ -1087,15 +1082,10 @@ defmodule Barkpark.Content.Graph do
 
       state = %{state | docs: docs}
 
-      {kept_edges, fanned?} =
-        if length(level_edges) > @fan_out do
-          {Enum.take(level_edges, @fan_out), true}
-        else
-          {level_edges, false}
-        end
+      {kept_edges, extra} = Enum.split(level_edges, @fan_out)
 
       state =
-        if fanned? do
+        if capped? or extra != [] do
           %{state | truncated: true, reason: state.reason || :fan_out}
         else
           state
