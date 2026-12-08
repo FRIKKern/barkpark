@@ -191,6 +191,7 @@ function census(placement, script) {
   const live = {
     parent: (n) => n.parentNode,
     children: (n) => n.children ?? [],
+    connected: (n) => n.isConnected,
   }
   const up = (n, dom) => n instanceof ShadowRoot ? n.host : dom.parent(n)
   const owner = (n, dom) => {
@@ -200,13 +201,14 @@ function census(placement, script) {
   const records = (list) => {
     const parents = new Map()
     const children = new Map()
-    const dom = {
-      parent: (n) => parents.has(n) ? parents.get(n) : live.parent(n),
-      children: (n) => children.has(n) ? [...children.get(n)] : live.children(n),
-    }
     const connectedAt = (node) => {
       for (let n = node; n; n = up(n, dom)) if (n === document) return true
       return false
+    }
+    const dom = {
+      parent: (n) => parents.has(n) ? parents.get(n) : live.parent(n),
+      children: (n) => children.has(n) ? [...children.get(n)] : live.children(n),
+      connected: connectedAt,
     }
     // Rewind removals and insertions so scans use the connections and children each record saw.
     for (let i = list.length - 1; i >= 0; i--) {
@@ -252,7 +254,7 @@ function census(placement, script) {
     if (n instanceof ShadowRoot) {
       if (n.mode !== 'open') return
       if (!roots.has(n)) {
-        if (!n.isConnected || n.ownerDocument !== document) return
+        if (!dom.connected(n) || n.ownerDocument !== document) return
         roots.add(n)
         watch(n)
       }
@@ -272,7 +274,12 @@ function census(placement, script) {
   }
   watch(document)
   if (document.documentElement) take(document.documentElement)
-  addEventListener('barkui-placement-parent', (e) => placed.watchDetachedParent(e.relatedTarget), true)
+  addEventListener('barkui-placement-parent', (e) => {
+    const parent = e.relatedTarget
+    // Replay the host's arrival before a mutation can add evidence that exists only after it detached.
+    if (parent instanceof Node && parent.getRootNode() instanceof ShadowRoot) records(mo.takeRecords())
+    placed.watchDetachedParent(parent)
+  }, true)
   const takeConnected = (target) => {
     records(mo.takeRecords())
     if (target?.isConnected && target.ownerDocument === document) take(target)
@@ -309,15 +316,15 @@ function census(placement, script) {
     attachShadow tells the census each host the moment its root exists, by an event the census hears first. What
     would put a window or a document out of the census's sight is refused and told by name instead: window.open, and
     document.open, write and writeln once the document is parsed (while it is parsing, written markup is parsed like
-    the rest). removeAttribute and removeAttributeNS bring a style attribute up to date before they run: Chromium
-    writes a style set through el.style or attributeStyleMap into the attribute only when it is next read, and
-    removeAttribute does not read it first, so the record the placement log gets would hold the value before that
-    write, not the one the element held (placement.mjs). The mutation hooks let placement observe detached
-    trees before they change and find shadow roots as the browser parses them. The page cannot remove or replace
-    any of these hooks, and they call nothing it can change afterwards. */
+    the rest). Attribute mutations bring a style attribute up to date before replacing or removing it. Chromium
+    serialises writes through el.style or attributeStyleMap on read, and placement needs that value in the
+    mutation record (placement.mjs). Lifecycle and DOM hooks start observation before custom element reactions
+    and mutations can change a freshly parsed root. Mutation hooks also let placement observe detached trees
+    before they change. The page cannot remove or replace these hooks. */
 function tellRoots() {
   const [apply, define, send, Ev, win, doc] = [Reflect.apply, Object.defineProperty, EventTarget.prototype.dispatchEvent, Event, window, document]
-  const { getOwnPropertyDescriptor: descriptor, getPrototypeOf } = Object
+  const { get: read, deleteProperty } = Reflect
+  const { getOwnPropertyDescriptor: descriptor, getPrototypeOf, isExtensible } = Object
   const { isPrototypeOf } = Object.prototype
   const { prototype: element } = Element
   const { prototype: shadow } = ShadowRoot
@@ -330,6 +337,8 @@ function tellRoots() {
   const { get: connected } = descriptor(node, 'isConnected')
   const { get: ownerDocOf } = descriptor(node, 'ownerDocument')
   const { get: getParent } = descriptor(node, 'parentNode')
+  const { get: nodeTypeOf } = descriptor(node, 'nodeType')
+  const { get: ownerElementOf } = descriptor(Attr.prototype, 'ownerElement')
   const { get: documentElementOf } = descriptor(Document.prototype, 'documentElement')
   const parentOf = (el) => apply(getParent, el, [])
   const inDoc = (el) => !!el && apply(connected, el, []) && apply(ownerDocOf, el, []) === doc
@@ -403,6 +412,14 @@ function tellRoots() {
     if (!accessor?.set) return
     define(prototype, name, { ...accessor, set: watching(prototype, accessor.set, before, after), configurable: false })
   }
+  const watchGetter = (prototype, name, observe) => {
+    const accessor = descriptor(prototype, name)
+    define(prototype, name, { ...accessor, configurable: false, get() {
+      const value = apply(accessor.get, this, [])
+      if (value) observe(value, this)
+      return value
+    } })
+  }
   const watchStyle = (prototype, name) => {
     const accessor = descriptor(prototype, name)
     if (!accessor) return
@@ -410,12 +427,127 @@ function tellRoots() {
     if (accessor.set) accessor.set = watching(prototype, accessor.set, ensureShadowRoot)
     define(prototype, name, { ...accessor, configurable: false })
   }
+  const { get: ownerOf, set: setOwner } = WeakMap.prototype
+  const { prototype: registry } = CustomElementRegistry
+  const defineElement = registry.define
+  const lifecycle = [
+    'connectedCallback', 'disconnectedCallback', 'connectedMoveCallback', 'adoptedCallback', 'attributeChangedCallback',
+    'formAssociatedCallback', 'formDisabledCallback', 'formResetCallback', 'formStateRestoreCallback',
+  ]
+  const subclasses = new WeakMap()
+  const watchLifecycle = (callback) => {
+    if (typeof callback !== 'function') return callback
+    return function (...args) {
+      watchParent(this)
+      watchParent(parentOf(this))
+      return apply(callback, this, args)
+    }
+  }
+  fix(registry, 'define', function (...args) {
+    watchRoots(doc)
+    const ctor = args[1]
+    const prototype = typeof ctor === 'function' && ctor.prototype
+    if (!prototype || (typeof prototype !== 'object' && typeof prototype !== 'function')) return apply(defineElement, this, args)
+    const parent = getPrototypeOf(prototype)
+    const callbacks = []
+    const extensible = isExtensible(prototype)
+    let needsSubclass = false
+    for (const name of lifecycle) {
+      if (!(name in prototype)) continue
+      const own = descriptor(prototype, name)
+      callbacks[callbacks.length] = { name, own }
+      if (own ? !own.configurable : !extensible) needsSubclass = true
+    }
+    if (needsSubclass) {
+      // A frozen prototype can still be inherited. Keep the original static getter receivers.
+      let subclass = apply(ownerOf, subclasses, [ctor])
+      if (!subclass) {
+        subclass = class extends ctor {
+          static get observedAttributes() { return read(ctor, 'observedAttributes') }
+          static get formAssociated() { return read(ctor, 'formAssociated') }
+          static get disabledFeatures() { return read(ctor, 'disabledFeatures') }
+        }
+        apply(setOwner, subclasses, [ctor, subclass])
+      }
+      args[1] = subclass
+    }
+    const target = args[1].prototype
+    // Native define saves the callbacks during registration. The original descriptors can then be restored.
+    let patched = 0
+    try {
+      for (const { name, own } of callbacks) {
+        define(target, name, { configurable: true, enumerable: own?.enumerable ?? false, get() {
+          const receiver = this === target ? prototype : this
+          const callback = own
+            ? (own.get ? apply(own.get, receiver, []) : own.value)
+            : read(parent, name, receiver)
+          return watchLifecycle(callback)
+        } })
+        patched++
+      }
+      return apply(defineElement, this, args)
+    } finally {
+      for (let i = patched - 1; i >= 0; i--) {
+        const { name, own } = callbacks[i]
+        if (!needsSubclass && own) define(target, name, own)
+        else deleteProperty(target, name)
+      }
+    }
+  })
+  watchMethods(registry, ['upgrade'], (_registry, [target]) => {
+    try {
+      parentOf(target)
+    } catch {
+      return // Leave invalid arguments to native upgrade.
+    }
+    watchRoots(target)
+  })
+
+  const attributeOwners = new WeakMap()
+  const optionOwners = new WeakMap()
+  watchGetter(element, 'shadowRoot', watchShadowOnce)
+  watchGetter(element, 'attributes', (attrs, el) => apply(setOwner, attributeOwners, [attrs, el]))
+  watchGetter(HTMLSelectElement.prototype, 'options', (options, el) => apply(setOwner, optionOwners, [options, el]))
+
+  const watchStyleAttribute = (el) => {
+    if (!el) return
+    watchParent(el)
+    apply(getAttr, el, ['style'])
+  }
+  const watchAttr = (attr) => watchStyleAttribute(apply(ownerElementOf, attr, []))
+  watchSetter(Attr.prototype, 'value', watchAttr)
+  watchSetter(node, 'nodeValue', (n) => {
+    if (apply(nodeTypeOf, n, []) === 2) watchAttr(n)
+  })
+  watchSetter(node, 'textContent', (n) => {
+    if (apply(nodeTypeOf, n, []) === 2) watchAttr(n)
+    else watchParent(n)
+  })
+  watchMethods(NamedNodeMap.prototype, ['removeNamedItem', 'removeNamedItemNS', 'setNamedItem', 'setNamedItemNS'],
+    (attrs) => watchStyleAttribute(apply(ownerOf, attributeOwners, [attrs])))
+
+  watchMethods(HTMLSelectElement.prototype, ['remove'], (select, args) => {
+    if (args.length) watchParent(select)
+    else watchContainer(select)
+  })
+  const selectOf = (options) => apply(ownerOf, optionOwners, [options])
+  watchMethods(HTMLOptionsCollection.prototype, ['remove'], (options) => watchParent(selectOf(options)))
+  watchMethods(HTMLOptionsCollection.prototype, ['add'], (options, args) => {
+    const select = selectOf(options)
+    watchParent(select)
+    watchArg(args[0])
+    return select
+  }, (_options, _args, select) => watchRoots(select))
+  watchSetter(HTMLOptionsCollection.prototype, 'length', (options) => watchParent(selectOf(options)))
+  watchMethods(HTMLTableElement.prototype, ['deleteRow', 'deleteTHead', 'deleteTFoot', 'deleteCaption'], watchParent)
+  watchMethods(HTMLTableSectionElement.prototype, ['deleteRow'], watchParent)
+  watchMethods(HTMLTableRowElement.prototype, ['deleteCell'], watchParent)
+
   watchMethods(node, ['appendChild', 'insertBefore', 'replaceChild'], (target, args) => {
     watchParent(target)
     watchArg(args[0])
   }, watchRoots)
   watchMethods(node, ['removeChild'], watchParent)
-  watchSetter(node, 'textContent', watchParent)
   for (const { prototype } of [Element, DocumentFragment, Document]) {
     watchMethods(prototype, ['append', 'prepend', 'replaceChildren', 'moveBefore'], (target, args) => {
       watchParent(target)
@@ -486,14 +618,13 @@ function tellRoots() {
     tell(this, 'barkui-census-root')
     return root
   })
-  watchMethods(element, ['setAttribute', 'setAttributeNS', 'setAttributeNode', 'setAttributeNodeNS', 'toggleAttribute', 'removeAttributeNode'], ensureShadowRoot)
-  // A frame's method can remove an attribute from an element in this document.
-  for (const name of ['removeAttribute', 'removeAttributeNS']) {
-    const remove = element[name]
+  watchMethods(element, ['setAttribute', 'setAttributeNS', 'toggleAttribute'], ensureShadowRoot)
+  // These methods can also be borrowed from a frame's Element prototype.
+  for (const name of ['removeAttribute', 'removeAttributeNS', 'removeAttributeNode', 'setAttributeNode', 'setAttributeNodeNS']) {
+    const method = element[name]
     fix(element, name, function (...args) {
-      ensureShadowRoot(this)
-      apply(getAttr, this, ['style'])
-      return apply(remove, this, args)
+      watchStyleAttribute(this)
+      return apply(method, this, args)
     })
   }
   for (const type of [globalThis.HTMLElement, globalThis.SVGElement, globalThis.MathMLElement]) {

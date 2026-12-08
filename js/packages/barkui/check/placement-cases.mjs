@@ -209,14 +209,23 @@ async function disconnectedShadowDialogs() {
     await page.goto('data:text/html,' + encodeURIComponent('<!doctype html><main data-part="button"></main>'))
     await page.evaluate(async () => {
       const stage = document.querySelector('main')
-      const parsed = document.createElement('div')
-      parsed.setHTMLUnsafe('<div><template shadowrootmode="open"></template></div>'.repeat(4))
-      const [sameTask, nextTask, connected, replayed] = parsed.children
       const addDialog = (parent, id) => {
         const dialog = document.createElement('dialog')
         dialog.id = id
         parent.append(dialog)
       }
+      customElements.define('check-detach-parsed-host', class extends HTMLElement {
+        connectedCallback() {
+          this.remove()
+          addDialog(this.shadowRoot, 'parsed-after-detach')
+        }
+      })
+      stage.setHTMLUnsafe('<check-detach-parsed-host><template shadowrootmode="open"><dialog id="parsed-before-detach"></dialog></template></check-detach-parsed-host>')
+      if (stage.querySelector('check-detach-parsed-host')) throw new Error('the parsed host did not detach during the parse')
+
+      const parsed = document.createElement('div')
+      parsed.setHTMLUnsafe('<div><template shadowrootmode="open"></template></div>'.repeat(4))
+      const [sameTask, nextTask, connected, replayed] = parsed.children
       stage.append(sameTask, nextTask, connected, replayed)
       addDialog(connected.shadowRoot, 'while-connected')
       connected.remove()
@@ -242,7 +251,7 @@ async function disconnectedShadowDialogs() {
       addDialog(nextTask.shadowRoot, 'detached-next-task')
     })
     const found = await census({ name: 'button', json: {} })
-    const want = ['while-connected', 'connected-before-delivery'].map((id) => UNNAMED_CAN(`dialog#${id} ""`))
+    const want = ['while-connected', 'connected-before-delivery', 'parsed-before-detach'].map((id) => UNNAMED_CAN(`dialog#${id} ""`))
     if (found.length === want.length && want.every((entry) => found.includes(entry))) return true
     console.log(`    expected ${JSON.stringify(want)}, found ${JSON.stringify(found)}`)
     return false
@@ -549,6 +558,16 @@ const SHADOW_CALLBACK_STYLES = `
       el.setAttribute(S, 'color: red')
       el.removeAttribute(S)
     },
+    'attr-value'(el) {
+      const attr = el.getAttributeNode(S)
+      attr.value = 'color: red'
+      attr.value = ''
+    },
+    'cssom-attr-value'(el) {
+      const attr = el.getAttributeNode(S)
+      el[S].color = 'red'
+      attr.value = ''
+    },
     'remove-prestyled'(el) {
       el.remove()
     },
@@ -561,6 +580,29 @@ const SHADOW_CALLBACK_STYLES = `
       actions[this.dataset.action](this.previousElementSibling)
     }
   })
+  class RemoveOption extends HTMLElement {
+    connectedCallback() {
+      if (!(this instanceof RemoveOption)) throw new Error('the custom element lost its prototype')
+      this.previousElementSibling.options.remove(0)
+    }
+  }
+  const removeOption = RemoveOption.prototype.connectedCallback
+  customElements.define('check-shadow-option', RemoveOption)
+  if (customElements.get('check-shadow-option') !== RemoveOption ||
+      RemoveOption.prototype.connectedCallback !== removeOption) throw new Error('the custom element definition changed')
+  class RemoveFrozenOption extends HTMLElement {
+    connectedCallback() {
+      if (!(this instanceof RemoveFrozenOption)) throw new Error('the custom element lost its frozen prototype')
+      this.previousElementSibling.options[0] = null
+    }
+  }
+  Object.freeze(RemoveFrozenOption.prototype)
+  customElements.define('check-shadow-frozen-option', RemoveFrozenOption)
+  customElements.define('check-shadow-indexed-option', class extends HTMLElement {
+    connectedCallback() {
+      this.previousElementSibling.options[0] = null
+    }
+  })
   customElements.define('check-shadow-constructor', class extends HTMLElement {
     constructor() {
       super()
@@ -569,16 +611,28 @@ const SHADOW_CALLBACK_STYLES = `
       map.delete('color')
     }
   })
+  customElements.define('check-shadow-read', class extends HTMLElement {
+    constructor() {
+      super()
+      this.shadowRoot.firstElementChild.options[0] = null
+    }
+  })
   const stage = document.createElement('div')
   root.append(stage)
-  const constructor = '<div><template shadowrootmode="open">' +
-    '<check-shadow-constructor id="button-constructor-map"></check-shadow-constructor></template></div>'
-  // Each callback gets its own root so it must start the watch itself.
-  stage.setHTMLUnsafe(Object.keys(actions).map((id) => {
-    const paint = id.endsWith('prestyled') ? S + '="color: red"' : ''
-    return '<div><template shadowrootmode="open"><span id="button-' + id + '" ' + paint +
-      '></span><check-shadow-style data-action="' + id + '"></check-shadow-style></template></div>'
-  }).join('') + constructor)
+  // Parse each root separately so a callback cannot inherit a watch started by an earlier callback in the same parse.
+  for (const id of Object.keys(actions)) {
+    const paint = id.endsWith('prestyled') ? S + '="color: red"' : id.endsWith('attr-value') ? S + '=""' : ''
+    stage.setHTMLUnsafe('<div><template shadowrootmode="open"><span id="button-' + id + '" ' + paint +
+      '></span><check-shadow-style data-action="' + id + '"></check-shadow-style></template></div>')
+  }
+  for (const tag of ['check-shadow-option', 'check-shadow-frozen-option', 'check-shadow-indexed-option']) {
+    stage.setHTMLUnsafe('<div><template shadowrootmode="open"><select><option id="button-' + tag + '" ' + S +
+      '="color:red"></option></select><' + tag + '></' + tag + '></template></div>')
+  }
+  stage.setHTMLUnsafe('<div><template shadowrootmode="open">' +
+    '<check-shadow-constructor id="button-constructor-map"></check-shadow-constructor></template></div>')
+  stage.setHTMLUnsafe('<check-shadow-read><template shadowrootmode="open"><select><option id="button-constructor-option" ' +
+    S + '="color:red"></option></select></template></check-shadow-read>')
 }
 `
 
@@ -730,9 +784,15 @@ export const PLACEMENT_CASES = [
       'a color set through the style getter inside connectedCallback fails by name': colorFail('style-property'),
       'a color set through the style setter inside connectedCallback fails by name': colorFail('style-setter'),
       'a color set through setAttribute inside connectedCallback fails by name': colorFail('style-attribute'),
+      'a color set and cleared through Attr.value inside connectedCallback fails by name': colorFail('attr-value'),
+      'a CSSOM color cleared through Attr.value inside connectedCallback fails by name': colorFail('cssom-attr-value'),
+      'a parsed option style removed through select.options inside connectedCallback fails by name': colorFail('check-shadow-option', 'option'),
+      'an element with a frozen prototype removes a styled option by index and its style fails by name': colorFail('check-shadow-frozen-option', 'option'),
+      'a parsed option style removed by index inside connectedCallback fails by name': colorFail('check-shadow-indexed-option', 'option'),
       'a parsed style on a child removed inside connectedCallback fails by name': colorFail('remove-prestyled'),
       'a parsed style in a root emptied inside connectedCallback fails by name': colorFail('clear-prestyled'),
       'a color set through the style map inside a constructor fails by name': colorFail('constructor-map', 'check-shadow-constructor'),
+      'a parsed option style removed by index after a constructor reads its shadow root fails by name': colorFail('constructor-option', 'option'),
       'a later write on a loose adopted stage fails by name': colorFail('adopted-loose', 'div'),
       'a later write on an adopted stage in the offscreen body fails by name': colorFail('adopted-in-body', 'div'),
     }),
