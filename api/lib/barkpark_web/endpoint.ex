@@ -190,6 +190,12 @@ defmodule BarkparkWeb.Endpoint do
     headers: %{"cache-control" => "no-cache"},
     cache_control_for_etags: "no-cache"
 
+  plug Plug.Static,
+    at: "/barkui",
+    from: {:barkpark, "priv/barkui"},
+    only: ~w(tokens.css),
+    cache_control_for_etags: "no-cache"
+
   # Code reloading can be explicitly enabled under the
   # :code_reloader configuration of your endpoint.
   if code_reloading? do

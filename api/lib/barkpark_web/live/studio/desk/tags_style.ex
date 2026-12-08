@@ -25,17 +25,17 @@ defmodule BarkparkWeb.Studio.Desk.TagsStyle do
   def css do
     """
     .dk .dk-edit .editor-field:has(> .bp-field-tags) { margin-top: -4px; }
-    .dk .dk-edit .bp-field-tags > label { display: block; margin: 0 0 11px; padding: 0; font-size: 13px; line-height: 19px; font-weight: 500; letter-spacing: 0; text-transform: none; color: var(--dk-fg); }
-    .dk .dk-edit .tags-box { box-sizing: border-box; display: flex; flex-wrap: wrap; align-items: center; gap: 4px; min-height: 35px; padding: 4px; border-radius: 1px; box-shadow: inset 0 0 0 1px var(--dk-line); cursor: text; }
-    .dk .dk-edit .tags-box:focus-within { box-shadow: inset 0 0 0 1px var(--dk-focus-ring); }
-    .dk .dk-edit .tags-box .tag { display: inline-flex; align-items: center; gap: 4px; font-size: 15px; line-height: 23px; padding: 2px 0 2px 8px; border-radius: 3px; background: var(--dk-upload-fill); color: var(--dk-fg); }
-    .dk .dk-edit .tags-box .tag button { display: inline-grid; place-items: center; width: 25px; height: 25px; margin: -1px 0; padding: 0; border: 0; border-radius: 3px; background: none; color: var(--dk-tag-x); cursor: pointer; }
-    .dk .dk-edit .tags-box .tag button:hover { background: var(--dk-hover-strong); color: var(--dk-fg-strong); }
+    .dk .dk-edit .bp-field-tags > label { display: block; margin: 0 0 11px; padding: 0; font-size: 13px; line-height: 19px; font-weight: 500; letter-spacing: 0; text-transform: none; color: var(--bark-base-foreground); }
+    .dk .dk-edit .tags-box { box-sizing: border-box; display: flex; flex-wrap: wrap; align-items: center; gap: 4px; min-height: 35px; padding: 4px; border-radius: 0; box-shadow: inset 0 0 0 1px var(--bark-base-input); cursor: text; }
+    .dk .dk-edit .tags-box:focus-within { box-shadow: inset 0 0 0 1px var(--bark-base-ring-border); }
+    .dk .dk-edit .tags-box .tag { display: inline-flex; align-items: center; gap: 4px; font-size: 15px; line-height: 23px; padding: 2px 0 2px 8px; border-radius: var(--bark-corner); corner-shape: var(--bark-knit); background: var(--bark-sunken-background); color: var(--bark-base-foreground); }
+    .dk .dk-edit .tags-box .tag button { display: inline-grid; place-items: center; width: 25px; height: 25px; margin: -1px 0; padding: 0; border: 0; border-radius: var(--bark-corner); corner-shape: var(--bark-knit); background: none; color: var(--bark-base-muted-foreground); cursor: pointer; }
+    .dk .dk-edit .tags-box .tag button:hover { background: var(--bark-base-muted-pressed); color: var(--bark-base-foreground); }
     .dk .dk-edit .tags-box .tag button svg { width: 21px; height: 21px; }
-    .dk .dk-edit .tags-input { flex: 1; min-width: 120px; font: inherit; font-size: 15px; line-height: 23px; padding: 2px 8px; border: 0; outline: none; background: none; color: var(--dk-input-fg); }
-    .dk .dk-edit .tags-input::placeholder { color: var(--dk-placeholder); }
+    .dk .dk-edit .tags-input { flex: 1; min-width: 120px; font: inherit; font-size: 15px; line-height: 23px; padding: 2px 8px; border: 0; outline: none; background: none; color: var(--bark-base-foreground); }
+    .dk .dk-edit .tags-input::placeholder { color: var(--bark-base-muted-foreground); }
     .dk .dk-edit .bp-array-read-only-items { display: flex; flex-wrap: wrap; gap: 4px; }
-    .dk .dk-edit .bp-array-read-only-items .tag { font-size: 15px; line-height: 23px; padding: 2px 8px; border-radius: 3px; background: var(--dk-upload-fill); color: var(--dk-fg); overflow-wrap: anywhere; }
+    .dk .dk-edit .bp-array-read-only-items .tag { font-size: 15px; line-height: 23px; padding: 2px 8px; border-radius: var(--bark-corner); corner-shape: var(--bark-knit); background: var(--bark-sunken-background); color: var(--bark-base-foreground); overflow-wrap: anywhere; }
     @media (max-width: 768px) and (pointer: coarse) { .dk .dk-edit .tags-box .tag button { width: 44px; height: 44px; } }
     """
   end
