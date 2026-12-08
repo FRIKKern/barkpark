@@ -260,6 +260,54 @@ export async function selftest() {
     }
   });
 
+  check("Part O ignores named and unnamed container breakpoints and counts a max-width declaration inside the block", () => {
+    const path = "cloud/priv/static/app.css";
+    const file = join(REPO_ROOT, path);
+    const css = (width) => `
+@container bp-ae
+  (max-width: 640px) {
+  .part-o-selftest { max-width: ${width}; }
+}
+@container (max-width: 640px) {
+  .part-o-selftest { max-width: 100%; }
+}
+`;
+    // Append the fixture in the child process so no stylesheet on disk changes.
+    const runWithCss = (extra) => {
+      const preload = `
+        import fs from "node:fs";
+        import { syncBuiltinESMExports } from "node:module";
+        const read = fs.readFileSync;
+        fs.readFileSync = (path, ...args) => {
+          const source = read(path, ...args);
+          return path === ${JSON.stringify(file)} && args[0] === "utf8"
+            ? source + ${JSON.stringify(extra)} : source;
+        };
+        syncBuiltinESMExports();
+      `;
+      return runGate([], CHECK, ["--import", `data:text/javascript,${encodeURIComponent(preload)}`]);
+    };
+
+    const breakpoints = runWithCss(css("100%"));
+    ran(breakpoints, "container breakpoints");
+    if (breakpoints.status !== 0) {
+      throw new Error(`container breakpoints should leave the count unchanged (exit ${breakpoints.status}):\n${breakpoints.stderr}`);
+    }
+    compare(breakpoints, new Map(), "container breakpoints", false);
+
+    const extra = css("640px");
+    const literal = runWithCss(extra);
+    ran(literal, "container body literal");
+    const failure = literal.stderr.split("\n").find((line) => line.startsWith(`  Part O FAIL: ${path} GREW `));
+    const line = (readFileSync(file, "utf8") + extra).split("\n")
+      .findIndex((line) => line.includes(".part-o-selftest { max-width: 640px;")) + 1;
+    const location = `first literal past the baseline: ${path}:${line}: max-width: 640px\n`;
+    if (literal.status !== 1 || !failure?.includes(" (+1).") || !literal.stderr.includes(location)) {
+      throw new Error(`container body should grow the count by 1 and report ${location.trim()} (exit ${literal.status}):\n${literal.stderr}`);
+    }
+    return compare(literal, new Map([["O", failure]]), "container body literal", false);
+  });
+
   // ── one arm per injectable Part, derived — add a Part, add its hook, done ───
   for (const p of covered) {
     check(`Part ${p} fails: the gate reds, Part ${p} answers for its own ok, and every other Part keeps all of its own`, () => {

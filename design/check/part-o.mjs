@@ -43,10 +43,8 @@ import { motionBlankAll } from "./part-m.mjs";
 //     1. every BEGIN/END GENERATED region — an emitted size is not a hand-stamp;
 //     2. comments (CSS block, HTML, HEEx) — both via Part N's motionBlankAll,
 //        whose extension set (.css/.heex/.html/.ex) is a superset of this one's;
-//     3. `@media` PRELUDES — `@media (max-width: 720px)` is a layout breakpoint,
-//        not a stamped measure, and counting it would red this gate on every new
-//        responsive rule for no design reason. Declarations INSIDE the block are
-//        still counted; only the condition list is blanked.
+//     3. `@media` and `@container` preludes. A `max-width` breakpoint selects a
+//        responsive rule. The count includes declarations inside the block.
 console.log("\ndesign/check.mjs — Part O: hand-stamped type/measure literal ratchet");
 {
   let oFailed = 0;
@@ -57,10 +55,11 @@ console.log("\ndesign/check.mjs — Part O: hand-stamped type/measure literal ra
   // A bare ratio: a number not glued to a unit, a word, a `%` or a `#`.
   const TYPE_RATIO = /(?<![\w.#-])\d*\.?\d+(?![\w.%-])/g;
   const typeBlank = (m) => m.replace(/[^\n]/g, " ");
+  const readTypeSource = (path) => motionBlankAll(readDesignSource(path), path)
+    .replace(/@(?:media|container)(?=\s|\()[^{]*/gi, typeBlank);
 
   function countTypeLiterals(path) {
-    const src = motionBlankAll(readDesignSource(path), path)
-      .replace(/@media[^{]*/gi, typeBlank);
+    const src = readTypeSource(path);
     let n = 0;
     for (const m of src.matchAll(TYPE_DECL)) {
       const units = (m[2].match(TYPE_UNIT) || []).length;
@@ -116,8 +115,7 @@ console.log("\ndesign/check.mjs — Part O: hand-stamped type/measure literal ra
       // file holds beyond the baseline's worth, which for an appended rule is
       // the one that was just added. Reported with line + text so the author
       // does not have to bisect the file.
-      const src = motionBlankAll(readDesignSource(entry.path), entry.path)
-        .replace(/@media[^{]*/gi, typeBlank);
+      const src = readTypeSource(entry.path);
       const hits = [];
       for (const m of src.matchAll(TYPE_DECL)) {
         const units = (m[2].match(TYPE_UNIT) || []).length;
