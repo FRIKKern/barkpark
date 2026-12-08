@@ -395,22 +395,33 @@ back. In a value, `{p}` is a place on the track, a number from 0 to 100: UI SDK 
 it clamps to that range (`percentOf`, in `components/slider/slider-values.js`). `{px}` is a number of pixels, as
 JavaScript prints a number: the tabs and the segmented control measure the chosen item against its list
 (`layoutBox`, in `foundation/platform/layout.js`) and write the six sides of that box on their sliding indicator, and
-take them away while nothing is chosen. Every entry names its values; none takes any value. Which way the slider runs is not read: a piece may carry what UI SDK writes on it running across or
-running down. A number input's step button is the first `button` in its piece, the one UI SDK writes on
+take them away while nothing is chosen. Every entry names its values; none takes any value. A number input's step button is the first `button` in its piece, the one UI SDK writes on
 (`el.querySelector("button")`, in `@ui-sdk/web`); a second button there carries nothing. It holds a press for the
 400 ms `repeat.js` gives it; `hold.js` also writes `-webkit-touch-callout: none` there, which the browser the check
 runs drops, so it is not on the list.
 
 - On `ui-slider-control`: `touch-action` as `none` (179). UI SDK slider, on its pieces.
 - On `ui-slider-track`: `position` as `relative` (187). UI SDK slider, on its pieces.
-- On `ui-slider-indicator`: `position` as `absolute` (79), `inset-inline-start` as `{p}%` (80), `width` as `{p}%`
-  (81), `height` as `{p}%` (81), `top` as `0` (82), `bottom` as `0` or `{p}%` (80, 82), `left` as `0` (82), `right`
-  as `0` (82), `--slider-indicator-start` as `{p}%` (83), `--slider-indicator-size` as `{p}%` (84). UI SDK slider,
-  on its pieces.
-- On `ui-slider-thumb`: `position` as `absolute` (59), `bottom` as `{p}%` (60), `left` as `50%` (60), `translate`
-  as `-50% 50%` or `0 -50%` (60, 65), `inset-inline` as `calc({p}% - 50%) calc(50% - {p}%)` (61), `margin-inline`
-  as `auto` (62), `justify-self` as `center` (63), `top` as `50%` (64), `z-index` as `1` or `2` (67),
-  `--slider-thumb-position` as `{p}%` (68). UI SDK slider, on its pieces.
+- On `ui-slider-indicator`: `position` as `absolute` (79),
+  `inset-inline-start` as `{p}%` (80, `data-orientation="horizontal"` on the slider),
+  `width` as `{p}%` (81, `data-orientation="horizontal"` on the slider),
+  `height` as `{p}%` (81, `data-orientation="vertical"` on the slider),
+  `top` as `0` (82, `data-orientation="horizontal"` on the slider),
+  `bottom` as `0` (82, `data-orientation="horizontal"` on the slider),
+  `bottom` as `{p}%` (80, `data-orientation="vertical"` on the slider),
+  `left` as `0` (82, `data-orientation="vertical"` on the slider),
+  `right` as `0` (82, `data-orientation="vertical"` on the slider),
+  `--slider-indicator-start` as `{p}%` (83), `--slider-indicator-size` as `{p}%` (84). UI SDK slider, on its pieces.
+- On `ui-slider-thumb`: `position` as `absolute` (59),
+  `bottom` as `{p}%` (60, `data-orientation="vertical"` on the slider),
+  `left` as `50%` (60, `data-orientation="vertical"` on the slider),
+  `translate` as `-50% 50%` (60, `data-orientation="vertical"` on the slider),
+  `translate` as `0 -50%` (65, `data-orientation="horizontal"` on the slider),
+  `inset-inline` as `calc({p}% - 50%) calc(50% - {p}%)` (61, `data-orientation="horizontal"` on the slider),
+  `margin-inline` as `auto` (62, `data-orientation="horizontal"` on the slider),
+  `justify-self` as `center` (63, `data-orientation="horizontal"` on the slider),
+  `top` as `50%` (64, `data-orientation="horizontal"` on the slider),
+  `z-index` as `1` or `2` (67), `--slider-thumb-position` as `{p}%` (68). UI SDK slider, on its pieces.
 - On the range input in `ui-slider-thumb-input`: `position` as `absolute` (88), `inset` as `0` (89), `width` as
   `100%` (90), `height` as `100%` (91), `margin` as `0` (92), `padding` as `0` (93), `border` as `0` (94),
   `opacity` as `0` (95), `overflow` as `hidden` (96), `clip-path` as `inset(50%)` (97), `white-space` as `nowrap`

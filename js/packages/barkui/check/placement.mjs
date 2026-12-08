@@ -86,7 +86,8 @@ export const SCROLL_LOCK = [
 
 /** The third list, with its own reason, for the pieces of a UI SDK control that lays them out, or sets how they take a
     press, at run time: each slot by the element it is (`at`, a selector), and each property UI SDK writes there, by its
-    lines in the writer's file, or in `file` where another file writes it.
+    lines in the writer's file, or in `file` where another file writes it. A write with `orientation` needs that value
+    on the slider's `data-orientation`.
     `values` are the values UI SDK writes there (any one of them, as the browser gives it back), where `{p}` is a place
     on the track, a number from 0 to 100: UI SDK writes every place as a percentage it clamps to that range (percentOf
     in components/slider/slider-values.js), and `{px}` is a number of pixels, as JavaScript prints a number (a sign, a
@@ -109,13 +110,14 @@ export const SLOTS = [
     writer: SLIDER,
     writes: [
       { property: 'position', values: ['absolute'], lines: [79] },
-      { property: 'inset-inline-start', ...PLACE, lines: [80] },
-      { property: 'width', ...PLACE, lines: [81] },
-      { property: 'height', ...PLACE, lines: [81] },
-      { property: 'top', values: ['0'], lines: [82] },
-      { property: 'bottom', values: ['0', '{p}%'], lines: [80, 82] },
-      { property: 'left', values: ['0'], lines: [82] },
-      { property: 'right', values: ['0'], lines: [82] },
+      { property: 'inset-inline-start', ...PLACE, orientation: 'horizontal', lines: [80] },
+      { property: 'width', ...PLACE, orientation: 'horizontal', lines: [81] },
+      { property: 'height', ...PLACE, orientation: 'vertical', lines: [81] },
+      { property: 'top', values: ['0'], orientation: 'horizontal', lines: [82] },
+      { property: 'bottom', values: ['0'], orientation: 'horizontal', lines: [82] },
+      { property: 'bottom', ...PLACE, orientation: 'vertical', lines: [80] },
+      { property: 'left', values: ['0'], orientation: 'vertical', lines: [82] },
+      { property: 'right', values: ['0'], orientation: 'vertical', lines: [82] },
       { property: '--slider-indicator-start', ...PLACE, lines: [83] },
       { property: '--slider-indicator-size', ...PLACE, lines: [84] },
     ],
@@ -126,13 +128,14 @@ export const SLOTS = [
     writer: SLIDER,
     writes: [
       { property: 'position', values: ['absolute'], lines: [59] },
-      { property: 'bottom', ...PLACE, lines: [60] },
-      { property: 'left', values: ['50%'], lines: [60] },
-      { property: 'translate', values: ['-50% 50%', '0 -50%'], lines: [60, 65] },
-      { property: 'inset-inline', values: ['calc({p}% - 50%) calc(50% - {p}%)'], lines: [61] },
-      { property: 'margin-inline', values: ['auto'], lines: [62] },
-      { property: 'justify-self', values: ['center'], lines: [63] },
-      { property: 'top', values: ['50%'], lines: [64] },
+      { property: 'bottom', ...PLACE, orientation: 'vertical', lines: [60] },
+      { property: 'left', values: ['50%'], orientation: 'vertical', lines: [60] },
+      { property: 'translate', values: ['-50% 50%'], orientation: 'vertical', lines: [60] },
+      { property: 'translate', values: ['0 -50%'], orientation: 'horizontal', lines: [65] },
+      { property: 'inset-inline', values: ['calc({p}% - 50%) calc(50% - {p}%)'], orientation: 'horizontal', lines: [61] },
+      { property: 'margin-inline', values: ['auto'], orientation: 'horizontal', lines: [62] },
+      { property: 'justify-self', values: ['center'], orientation: 'horizontal', lines: [63] },
+      { property: 'top', values: ['50%'], orientation: 'horizontal', lines: [64] },
       { property: 'z-index', values: ['1', '2'], lines: [67] },
       { property: '--slider-thumb-position', ...PLACE, lines: [68] },
     ],
@@ -210,6 +213,9 @@ export const LOCK_VALUE = (at, prop, value, entry) => `${at} was given ${prop}: 
 /** The fail for a slot's property with a value UI SDK does not write there. */
 export const SLOT_VALUE = (at, prop, value, slot, w) =>
   `${at} was given ${prop}: ${value} in a style attribute, and UI SDK writes ${w.property} on ${slot} only as ${w.values.map((v) => `"${v}"`).join(' or ')}${w.values.some((v) => v.includes('{p}')) ? ', {p} a number from 0 to 100' : ''}${w.values.some((v) => v.includes('{px}')) ? ', {px} a number' : ''}`
+/** The fail for a write that needs a different slider orientation. */
+export const SLOT_ORIENTATION = (at, prop, value, slot, writes) =>
+  `${at} was given ${prop}: ${value} in a style attribute. UI SDK writes that on ${slot} only when its slider has ${writes.map((w) => `data-orientation="${w.orientation}"`).join(' or ')}`
 /** The fail for the scroll lock on the root element or body with no dialog open. */
 export const NO_DIALOG = (at, prop) => `${at} was given ${prop} in a style attribute while no dialog was open: the scroll lock stands there only while a dialog is open`
 /** The fail for any property on another element that holds a stage. */
@@ -248,8 +254,12 @@ export function placementWorld(lists, script, say, owner, boxes, describe) {
   // Each slot's writes by the longhands the browser applies.
   const slots = lists.slots.map((s) => {
     const by = new Map()
-    // Where two writes come to one longhand (-webkit-user-select is user-select's other name), the first names it.
-    for (const w of s.writes) for (const { prop } of parse(`${w.property}: inherit`).decls) if (!by.has(prop)) by.set(prop, w)
+    // Keep each orientation of a write. When two names give the same longhand, use the first name.
+    for (const w of s.writes) for (const { prop } of parse(`${w.property}: inherit`).decls) {
+      const writes = by.get(prop)
+      if (!writes) by.set(prop, [w])
+      else if (writes[0].property === w.property) writes.push(w)
+    }
     return { ...s, by }
   })
   // A value of a write as the browser gives it back for the longhand `prop`, on a pad of its own (parse's stays put).
@@ -287,13 +297,17 @@ export function placementWorld(lists, script, say, owner, boxes, describe) {
     if (el.nodeType !== 1 || !el.querySelector('[data-part]')) return null
     return { parts: [...el.querySelectorAll('[data-part]')].map((e) => e.dataset.part), root: el === document.documentElement || el === document.body, dialog: dialogOpen() }
   }
-  // Every value held, by element: each text with where the element stood then.
+  const orientationOf = (el, earlier) => {
+    const slider = el.closest('ui-slider')
+    return earlier?.has(slider) ? earlier.get(slider) : slider?.getAttribute('data-orientation') ?? null
+  }
+  // Every value held, by element, with where it stood and which way its slider ran.
   const held = new Map()
-  const hold = (el, text, at) => {
+  const hold = (el, text, at, orientation = null) => {
     if (text === null || at === null) return
     if (!held.has(el)) held.set(el, new Map())
-    const key = `${at.dialog ? 1 : 0}${text}`
-    if (!held.get(el).has(key)) held.get(el).set(key, { text, at })
+    const key = JSON.stringify([at.dialog, orientation, text])
+    if (!held.get(el).has(key)) held.get(el).set(key, { text, at, orientation })
   }
   const up = (n) => (n.parentNode instanceof ShadowRoot ? n.parentNode.host : n.parentNode)
   // Where a node stood when record i was made: one taken out later in the same delivery stood where it was taken
@@ -318,7 +332,7 @@ export function placementWorld(lists, script, say, owner, boxes, describe) {
     if (n.nodeType !== 1) return
     for (const e of [n, ...n.querySelectorAll('*')]) {
       stage(e)
-      if (e.hasAttribute('style')) hold(e, e.getAttribute('style'), where(e, i, gone))
+      if (e.hasAttribute('style')) hold(e, e.getAttribute('style'), where(e, i, gone), orientationOf(e))
       if (e.shadowRoot) for (const c of e.shadowRoot.children) arrive(c, i, gone)
     }
   }
@@ -327,25 +341,40 @@ export function placementWorld(lists, script, say, owner, boxes, describe) {
     records.forEach((m, i) => {
       if (m.type === 'childList') for (const n of m.removedNodes) gone.set(n, [i, m.target])
     })
+    const earlierStyles = new Map()
+    const earlierOrientations = new Map()
+    const writes = new Map()
+    // Read backwards: each old value was the value after the preceding change to that attribute.
+    for (let i = records.length - 1; i >= 0; i--) {
+      const m = records[i]
+      if (m.attributeName === 'style') {
+        const text = earlierStyles.has(m.target) ? earlierStyles.get(m.target) : m.target.getAttribute('style')
+        writes.set(m, { text, orientation: orientationOf(m.target, earlierOrientations) })
+        earlierStyles.set(m.target, m.oldValue)
+      } else if (m.attributeName === 'data-orientation' && m.target.localName === 'ui-slider') {
+        earlierOrientations.set(m.target, m.oldValue)
+      }
+    }
     records.forEach((m, i) => {
       if (m.type === 'childList') {
         for (const n of m.addedNodes) arrive(n, i, gone)
         return
       }
-      // Each record holds the value before it; the value after the last one is the attribute now.
+      const write = writes.get(m)
+      if (!write) return
       const at = where(m.target, i, gone)
-      hold(m.target, m.oldValue, at)
-      if (!records.some((r, k) => k > i && r.type === 'attributes' && r.target === m.target)) hold(m.target, m.target.getAttribute('style'), at)
+      if (earlierStyles.delete(m.target)) hold(m.target, m.oldValue, at, orientationOf(m.target, earlierOrientations))
+      hold(m.target, write.text, at, write.orientation)
     })
   }
   const so = new MutationObserver(take)
   const watch = (root) => {
-    so.observe(root, { childList: true, subtree: true, attributes: true, attributeFilter: ['style'], attributeOldValue: true })
+    so.observe(root, { childList: true, subtree: true, attributes: true, attributeFilter: ['style', 'data-orientation'], attributeOldValue: true })
     root.addEventListener('beforetoggle', toggles, true)
   }
   const look = (part) => {
     take(so.takeRecords())
-    for (const e of document.querySelectorAll('[style]')) hold(e, e.getAttribute('style'), place(e))
+    for (const e of document.querySelectorAll('[style]')) hold(e, e.getAttribute('style'), place(e), orientationOf(e))
     for (const e of document.querySelectorAll('[data-part]')) stage(e)
     const mine = new Set(boxes(part))
     // The anchor names the part's boxes hang from: every position-anchor a box held, or holds from part.css.
@@ -359,7 +388,7 @@ export function placementWorld(lists, script, say, owner, boxes, describe) {
     // A stage of the part whose root node is not the document fails: OUT_OF_DOCUMENT. (Whether anything that holds it hosts a shadow root, the check asks the browser: holders.)
     for (const s of stages.get(part) ?? []) if (s.getRootNode() !== document) fail(say.OUT_OF_DOCUMENT(named(s)))
     for (const [el, texts] of held)
-      for (const { text, at } of texts.values()) {
+      for (const { text, at, orientation } of texts.values()) {
         if (at.part !== undefined ? at.part !== part : !at.parts.includes(part)) continue
         // An element that holds a stage is named by its tag and id: its text is every stage's.
         const who = at.part !== undefined ? describe(el) : `${el.localName}${el.id ? '#' + el.id : ''}`
@@ -380,7 +409,11 @@ export function placementWorld(lists, script, say, owner, boxes, describe) {
           const s = slots.find((x) => el.matches(x.at) && (!x.first || el.parentElement?.querySelector(el.localName) === el))
           const own = s?.by.get(prop)
           if (own) {
-            if (!slotFits(own, prop, value)) fail(say.SLOT_VALUE(who, prop, value, s.slot, own))
+            const here = own.filter((w) => !w.orientation || w.orientation === orientation)
+            if (here.some((w) => slotFits(w, prop, value))) continue
+            const other = own.find((w) => w.orientation && w.orientation !== orientation && slotFits(w, prop, value))
+            if (other || !here.length) fail(say.SLOT_ORIENTATION(who, prop, value, s.slot, other ? [other] : own))
+            else fail(say.SLOT_VALUE(who, prop, value, s.slot, here[0]))
             continue
           }
           const e = entries.get(prop)
@@ -405,7 +438,7 @@ export function placementWorld(lists, script, say, owner, boxes, describe) {
 /** placementWorld as code for the census's world, the list and the fails' wording in it: a function of
     (script, owner, boxes, describe). `source` is probes.mjs's. */
 export function placementSource(source) {
-  const say = { NOT_PLACEMENT, NOT_A_BOX, NOT_ANCHORED, NOT_VALUE, SLOT_VALUE, NO_SCRIPT, NOT_LOCK, LOCK_VALUE, NO_DIALOG, ON_ANCESTOR, OUT_OF_DOCUMENT, SHADOW_ABOVE }
+  const say = { NOT_PLACEMENT, NOT_A_BOX, NOT_ANCHORED, NOT_VALUE, SLOT_VALUE, SLOT_ORIENTATION, NO_SCRIPT, NOT_LOCK, LOCK_VALUE, NO_DIALOG, ON_ANCESTOR, OUT_OF_DOCUMENT, SHADOW_ABOVE }
   const said = `{ ${Object.entries(say).map(([k, f]) => `${k}: ${source(f)}`).join(', ')} }`
   return `((script, owner, boxes, describe) => (${source(placementWorld)})(${JSON.stringify({ allowed: ALLOWED, root: SCROLL_LOCK, slots: SLOTS })}, script, ${said}, owner, boxes, describe))`
 }
