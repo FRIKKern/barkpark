@@ -636,6 +636,26 @@ const SHADOW_CALLBACK_STYLES = `
   }
   Object.freeze(FrozenElement.prototype)
   customElements.define('check-shadow-frozen-option', FrozenElement)
+  class FrozenFormLookup extends HTMLElement {
+    connectedCallback() {
+      const pick = this.closest('form').elements.namedItem('pick')
+      pick[0] = null
+      if (pick.length) throw new Error('the callback left an option in place')
+    }
+  }
+  Object.freeze(FrozenFormLookup.prototype)
+  customElements.define('check-shadow-frozen-form', FrozenFormLookup)
+  if (customElements.get('check-shadow-frozen-form') !== FrozenFormLookup ||
+      !(new FrozenFormLookup() instanceof FrozenFormLookup)) throw new Error('the frozen form lookup definition changed')
+  class FrozenSelect extends HTMLSelectElement {
+    constructor() {
+      super()
+      if (!this.isConnected) throw new Error('the constructor ran before connection')
+      this[0] = null
+    }
+  }
+  Object.freeze(FrozenSelect.prototype)
+  customElements.define('check-shadow-frozen-select', FrozenSelect, { extends: 'select' })
   customElements.define('check-shadow-indexed-option', class extends HTMLElement {
     connectedCallback() {
       this.previousElementSibling.options[0] = null
@@ -685,6 +705,27 @@ const SHADOW_CALLBACK_STYLES = `
       '<check-shadow-frozen-option data-action="' + id + '"></check-shadow-frozen-option></template></div>')
   }
   const indexedSelect = (id) => '<select><option id="button-' + id + '" ' + S + '="color:red"></option></select>'
+  const declared = (html) => '<template shadowrootmode="open">' + html + '</template>'
+  const formLookup = (id) => '<select name="pick"><option id="button-' + id + '" ' + S +
+    '="color:red"></option></select><check-shadow-frozen-form></check-shadow-frozen-form>'
+  stage.setHTMLUnsafe('<div>' + declared('<form>' + formLookup('frozen-form-in-root') + '</form>') + '</div>')
+  const host = document.createElement('div')
+  stage.append(host)
+  host.setHTMLUnsafe(declared('<form>' + formLookup('frozen-form-direct') + '</form>'))
+  if (host.shadowRoot) {
+    if (host.shadowRoot.querySelector('option')) throw new Error('the direct callback left an option in place')
+  } else {
+    // Chromium can keep a declaration at the fragment's top level as an ordinary inert template.
+    if (!host.firstElementChild.content.querySelector('option')) throw new Error('the direct template lost its option')
+    host.setHTMLUnsafe('<div>' + declared('<form>' + formLookup('frozen-form-direct') + '</form>') + '</div>')
+  }
+  const receiver = host.shadowRoot ?? host.attachShadow({ mode: 'open' })
+  receiver.setHTMLUnsafe('<div>' + declared('<form>' + formLookup('frozen-form-shadow-receiver') + '</form>') + '</div>')
+  const selectInRoot = '<div>' + declared('<select is="check-shadow-frozen-select">' +
+    '<option id="button-frozen-select-constructor" ' + S + '="color:red"></option></select>') + '</div>'
+  stage.setHTMLUnsafe('<div>' + declared(selectInRoot) + '</div>')
+  const nestedRoot = stage.firstElementChild.shadowRoot.firstElementChild.shadowRoot
+  if (nestedRoot.querySelector('option')) throw new Error('the constructor left an option in place')
   stage.setHTMLUnsafe('<div><template shadowrootmode="open"><check-shadow-frozen-option data-action="frozen-select-index-query">' +
     indexedSelect('frozen-select-index-query') + '</check-shadow-frozen-option></template></div>')
   stage.setHTMLUnsafe('<div><template shadowrootmode="open"><div>' + indexedSelect('frozen-select-index-traversal') +
@@ -705,6 +746,104 @@ const SHADOW_CALLBACK_STYLES = `
   if (!registered || !constructed) reportError(new Error('frozen element registration: get=' + registered + ', new=' + constructed))
 }
 `
+
+async function setHTMLUnsafeParity() {
+  const browser = await launch()
+  try {
+    const context = await browser.newContext()
+    const page = await context.newPage()
+    const ref = await context.newPage()
+    const census = await installCensus(page, [page, ref])
+    const url = 'data:text/html,' + encodeURIComponent('<!doctype html><main data-part="button"></main>')
+    await page.goto(url)
+    await ref.goto(url)
+    const probe = () => {
+      const stage = document.querySelector('main')
+      const calls = []
+      class FrozenClass extends HTMLElement {
+        constructor() {
+          super()
+          calls.push(['constructor', this.isConnected])
+        }
+        connectedCallback() {
+          calls.push(['connected', this.isConnected])
+          this.closest('form').elements.namedItem('pick')[0] = null
+        }
+      }
+      Object.freeze(FrozenClass.prototype)
+      customElements.define('x-frozen', FrozenClass)
+      if (customElements.get('x-frozen') !== FrozenClass || !(new FrozenClass() instanceof FrozenClass)) {
+        throw new Error('the frozen definition changed')
+      }
+      const children = '<select name="pick"><option style="color:red"></option></select><x-frozen></x-frozen>'
+      const declared = (html) => '<template shadowrootmode="open">' + html + '</template>'
+      const formRoot = '<form>' + declared(children) + '</form>'
+      const rootForm = declared('<form>' + children + '</form>')
+      // Compare both Studio fragments in the same Chromium, including hosts that cannot attach a root.
+      const out = []
+      for (const [tag, html] of [['main', formRoot], ['main', rootForm], ['div', formRoot], ['div', rootForm]]) {
+        const receiver = stage.appendChild(document.createElement(tag))
+        receiver.setHTMLUnsafe(html)
+        out.push([receiver.innerHTML, receiver.shadowRoot?.innerHTML])
+      }
+      const template = stage.appendChild(document.createElement('template'))
+      template.setHTMLUnsafe('<div>' + rootForm + '</div>')
+      out.push(template.innerHTML)
+      const form = stage.appendChild(document.createElement('form'))
+      const host = form.appendChild(document.createElement('div'))
+      const shadow = host.attachShadow({ mode: 'open' })
+      for (const target of [host, shadow]) {
+        target.setHTMLUnsafe('<form id="inner"><input name="pick"></form>')
+        out.push(target.innerHTML)
+        for (const args of [[], [Symbol()], ['<p></p>', { sanitizer: 'unknown' }]]) {
+          try {
+            target.setHTMLUnsafe(...args)
+            out.push('accepted an invalid argument')
+          } catch (error) {
+            out.push(error.name, error.message, target.innerHTML)
+          }
+        }
+      }
+      for (const [ns, tag, html] of [
+        ['http://www.w3.org/2000/svg', 'svg', '<circle/><foreignObject><div></div></foreignObject>'],
+        ['http://www.w3.org/1998/Math/MathML', 'math', '<mi>x</mi><annotation-xml encoding="text/html"><div></div></annotation-xml>'],
+      ]) {
+        const receiver = stage.appendChild(document.createElementNS(ns, tag))
+        receiver.setHTMLUnsafe(html)
+        out.push([...receiver.querySelectorAll('*')].map((el) => [el.localName, el.namespaceURI]))
+      }
+      const hasScopedRegistry = !!CustomElementRegistry.prototype.initialize
+      if (hasScopedRegistry) {
+        const registry = new CustomElementRegistry()
+        const scopedHost = stage.appendChild(document.createElement('div'))
+        const scoped = scopedHost.attachShadow({ mode: 'open', customElementRegistry: registry })
+        class ScopedElement extends HTMLElement {
+          constructor() {
+            super()
+            calls.push(['scoped constructor', this.isConnected])
+          }
+        }
+        registry.define('x-scoped', ScopedElement)
+        scoped.setHTMLUnsafe('<x-scoped></x-scoped><div>' + declared('<dialog id="scoped-parsed"></dialog>') + '</div>')
+        out.push(scoped.firstElementChild instanceof ScopedElement)
+      }
+      return { out, calls, hasScopedRegistry }
+    }
+    const native = await ref.evaluate(probe)
+    const watched = await page.evaluate(probe)
+    if (JSON.stringify(native) !== JSON.stringify(watched)) {
+      console.log(`    native ${JSON.stringify(native)}, watched ${JSON.stringify(watched)}`)
+      return false
+    }
+    const found = await census({ name: 'button', json: {} })
+    const want = watched.hasScopedRegistry ? [UNNAMED_CAN('dialog#scoped-parsed ""')] : []
+    if (JSON.stringify(found) === JSON.stringify(want)) return true
+    console.log(`    expected ${JSON.stringify(want)}, found ${JSON.stringify(found)}`)
+    return false
+  } finally {
+    await browser.close()
+  }
+}
 
 /** The no-script stage with a box holding a listed property and a span holding an empty attribute: example.html may
     carry neither (the build refuses style=), so they are written into the built page. */
@@ -857,6 +996,7 @@ export const PLACEMENT_CASES = [
       'a color set and cleared through Attr.value inside connectedCallback fails by name': colorFail('attr-value'),
       'a CSSOM color cleared through Attr.value inside connectedCallback fails by name': colorFail('cssom-attr-value'),
       'a parsed option style removed through select.options inside connectedCallback fails by name': colorFail('check-shadow-option', 'option'),
+      'setHTMLUnsafe preserves native parsing, errors, and custom element registration': setHTMLUnsafeParity,
       'custom element registration and construction work natively, even with a frozen prototype': (p) =>
         p?.errors?.every((error) => !error.includes('Uncaught ')) === true,
       'an element with a frozen prototype removes a styled option by index and its style fails by name': colorFail('check-shadow-frozen-option', 'option'),
@@ -867,6 +1007,10 @@ export const PLACEMENT_CASES = [
       'a frozen element removes a styled option through select.length and the style fails by name': colorFail('frozen-select-length', 'option'),
       'a frozen element queries a select and removes a styled option through its index': colorFail('frozen-select-index-query', 'option'),
       'a frozen element traverses to a select and removes a styled option through its index': colorFail('frozen-select-index-traversal', 'option'),
+      'a frozen element inside a form in a shadow root removes a styled option through the form controls collection': colorFail('frozen-form-in-root', 'option'),
+      'a frozen element parsed through a connected host removes a styled option through the form controls collection': colorFail('frozen-form-direct', 'option'),
+      'a frozen element parsed through a connected shadow root removes a styled option through the form controls collection': colorFail('frozen-form-shadow-receiver', 'option'),
+      'a frozen select constructor removes its styled option without a DOM read': colorFail('frozen-select-constructor', 'option'),
       'a frozen element detaches the parsed host and its shadow style fails by name': colorFail('frozen-detach-host'),
       'a parsed option style removed by index inside connectedCallback fails by name': colorFail('check-shadow-indexed-option', 'option'),
       'a parsed style on a child removed inside connectedCallback fails by name': colorFail('remove-prestyled'),

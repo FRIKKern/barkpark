@@ -561,12 +561,14 @@ export function placementWorld(lists, script, say, boxes, describe) {
     observeDetached(root)
     if (parent !== root) observeDetached(parent)
   }
+  const scanShadowStyles = (root, dom = live) => {
+    for (const el of root.querySelectorAll('[style]')) hold(el, el.getAttribute('style'), dom)
+  }
   const watch = (root) => {
     watchedRoots.add(root)
     so.observe(root, treeOptions)
     if (root === document) for (const el of root.querySelectorAll('[data-part]')) stage(el)
-    if (root instanceof ShadowRoot)
-      for (const el of root.querySelectorAll('[style]')) hold(el, el.getAttribute('style'))
+    if (root instanceof ShadowRoot) scanShadowStyles(root)
     root.addEventListener('beforetoggle', toggles, true)
   }
   const look = (part) => {
@@ -632,7 +634,7 @@ export function placementWorld(lists, script, say, boxes, describe) {
     for (const s of stages.get(part) ?? []) if (s.getRootNode() === document) for (let e = s.parentElement; e; e = e.parentElement) out.add(e)
     return [...out].flatMap((e) => [e, named(e)])
   }
-  return { watch, watchDetachedParent, look, holders }
+  return { watch, watchDetachedParent, scanShadowStyles, look, holders }
 }
 
 /** placementWorld as code for the census's world, the list and the fails' wording in it: a function of
