@@ -19,7 +19,7 @@ defmodule BarkparkWeb.Studio.Desk.Bulk do
 
   A tick and a Shift-click go to the list's own pane (`pick/2`), which knows
   the rows and their order; it tells the page which documents
-  (`{:desk_bulk_pick, pane, mode, ids}`, `picked/4`). Only ids of rows the
+  (`{:desk_bulk_pick, pane, mode, ids, last}`, `picked/5`). Only ids of rows the
   pane holds are passed on. Nothing is written by either.
 
   Everything else is the page's own event, so it passes the Studio's
@@ -149,8 +149,12 @@ defmodule BarkparkWeb.Studio.Desk.Bulk do
           nil
 
         params["range"] == "true" and is_binary(last) and last in held ->
-          [from, to] = Enum.sort([index(held, last), index(held, id)])
-          {:add, Enum.slice(held, from..to//1)}
+          anchor = index(held, last)
+          clicked = index(held, id)
+          range = Enum.slice(held, min(anchor, clicked)..max(anchor, clicked)//1)
+
+          # The cap keeps the rows nearest the anchor in either direction.
+          {:add, if(anchor > clicked, do: Enum.reverse(range), else: range)}
 
         true ->
           {:toggle, [id]}
