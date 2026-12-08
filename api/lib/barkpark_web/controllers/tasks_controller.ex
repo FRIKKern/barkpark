@@ -2691,7 +2691,9 @@ defmodule BarkparkWeb.TasksController do
       |> visible_schemas(conn)
       |> Enum.map(& &1.name)
 
-    Keyword.put(opts, :types, types)
+    opts
+    |> Keyword.put(:types, types)
+    |> Keyword.put(:visible_to, Barkpark.Content.CallerContext.from_conn(conn))
   end
 
   # ─── GET /v1/graph (whole-dataset corpus graph) ─────────────────────────
@@ -3398,6 +3400,7 @@ defmodule BarkparkWeb.TasksController do
   defp graph_traverse_opts(%Document{} = root, params, conn) do
     scope_opts(conn)
     |> Keyword.put(:dataset, root.dataset)
+    |> Keyword.put(:visible_to, Barkpark.Content.CallerContext.from_conn(conn))
     |> Keyword.put(:depth, Params.parse_int(params["depth"], nil))
     |> Keyword.put(:direction, Params.parse_direction(params["direction"]))
     |> Keyword.put(:kinds, Params.csv_list(params["kinds"]))

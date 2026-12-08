@@ -236,6 +236,95 @@ defmodule BarkparkWeb.GraphControllerTest do
       assert body["ok"] == true
       assert is_list(body["dangling"])
     end
+
+    test "reports only readable reference fields for missing and managed-only targets", %{
+      scope: scope
+    } do
+      reference = %{"type" => "reference", "refType" => "post"}
+      type = "graph_visibility_source"
+      source = uniq("graph-visibility-source")
+      public_managed = uniq("public-managed")
+      private_managed = uniq("private-managed")
+
+      for slug <- [public_managed, private_managed] do
+        mk_published_post!(slug, scope)
+        |> Ecto.Changeset.change(plugin_managed: true)
+        |> Repo.update!()
+      end
+
+      {:ok, _} =
+        Content.upsert_schema(
+          %{
+            "name" => type,
+            "title" => "Graph visibility source",
+            "visibility" => "public",
+            "fields" => [
+              Map.put(reference, "name", "public_missing"),
+              Map.put(reference, "name", "public_managed"),
+              Map.merge(reference, %{"name" => "private_missing", "private" => true}),
+              Map.merge(reference, %{"name" => "private_managed", "private" => true})
+            ]
+          },
+          @dataset,
+          scope
+        )
+
+      public_refs = %{
+        "public_missing" => uniq("public-missing"),
+        "public_managed" => public_managed
+      }
+
+      all_refs =
+        Map.merge(public_refs, %{
+          "private_missing" => uniq("private-missing"),
+          "private_managed" => private_managed
+        })
+
+      {:ok, _} =
+        Content.create_document(
+          type,
+          %{"_id" => source, "title" => source, "content" => all_refs},
+          @dataset,
+          scope
+        )
+
+      {:ok, _} = Content.publish_document(source, type, @dataset, scope)
+      token = uniq("graph-reader")
+
+      {:ok, _} =
+        Auth.create_token(token, "Graph reader", @dataset, ["read"], scope[:workspace_id])
+
+      path = "/v1/graph/dangling?dataset=#{@dataset}"
+      reader = put_req_header(scoped_conn(), "authorization", "Bearer " <> token)
+
+      for {conn, refs} <- [{reader, public_refs}, {authed(scoped_conn()), all_refs}] do
+        body = conn |> get(path) |> json_response(200)
+        assert body["count"] == map_size(refs)
+
+        assert MapSet.new(body["dangling"]) ==
+                 MapSet.new(refs, fn {field, target} ->
+                   %{
+                     "from_id" => source,
+                     "to_id" => target,
+                     "via_field" => field,
+                     "refType" => "post"
+                   }
+                 end)
+
+        for perspective <- ["drafts", "published"] do
+          graph_path = "/v1/graph/#{source}?perspective=#{perspective}&direction=out"
+          graph = conn |> get(graph_path) |> json_response(200)
+
+          phantoms =
+            for %{"broken_id" => target, "via_field" => field, "phantom" => true} <-
+                  graph["nodes"],
+                into: %{},
+                do: {field, target}
+
+          assert phantoms == refs
+        end
+      end
+    end
   end
 
   # ── GET /v1/graph/:id/tasks — the expectation reverse view (lvw-t8) ────────
