@@ -286,12 +286,22 @@ defmodule BarkparkWeb.Studio.DeskLive do
     scope = fresh_scope(socket)
     BarkparkWeb.StudioLocale.put(socket.assigns[:current_workspace])
 
-    desk =
-      desk(socket.assigns.desk, dataset, PaneComponent.with_viewer(scope, viewer), socket.assigns)
+    desk = desk(socket.assigns.desk, dataset, scope, socket.assigns)
 
     # Read in the page's perspective (`?perspective=published`), as TanStack's.
     panes = splat |> Tree.parse(desk.root) |> Panes.with_perspective(Panes.perspective(uri))
-    desk = expand_open(desk, panes, dataset, scope)
+
+    desk =
+      if viewer_failed? or desk[:group_viewer] != viewer do
+        Map.merge(desk, %{nodes: Tree.index(desk.root), group_viewer: viewer})
+      else
+        desk
+      end
+
+    desk =
+      if viewer_failed?,
+        do: desk,
+        else: expand_open(desk, panes, dataset, PaneComponent.with_viewer(scope, viewer))
 
     nodes = Tree.nodes_of(panes, desk.root, desk.nodes)
 
@@ -1177,7 +1187,11 @@ defmodule BarkparkWeb.Studio.DeskLive do
         node={view.node}
         follows={view.follows}
         hint={view.title}
-        hold={view.index == length(@desk_panes) - 1 and @pending != nil}
+        hold={
+          (view.index == length(@desk_panes) - 1 and @pending != nil) or
+            (@viewer_recheck_pending and view.pane.kind in [:doc, :list] and
+               @desk_viewer == Barkpark.Content.CallerContext.anonymous())
+        }
         warm={HoverRead.pane_data(@warm, view.key, @desk_viewer)}
         panes={@chain}
         base={@base}
@@ -1266,7 +1280,7 @@ defmodule BarkparkWeb.Studio.DeskLive do
     }
   end
 
-  defp tree_scope(scope), do: Keyword.take(scope, [:workspace_id, :project_id, :viewer])
+  defp tree_scope(scope), do: Keyword.take(scope, [:workspace_id, :project_id])
 
   defp menu(desk, view),
     do: desk.menus[view.pane[:type]] || %{orderings: [], sorts: [], default: "updated"}

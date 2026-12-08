@@ -158,7 +158,7 @@ defmodule BarkparkWeb.Studio.Desk.PaneComponent do
       # click until the editor lands, with no read-only copy of the form in
       # between (task-32a5956065c81200).
       warm && !assigns[:hold] && ((waiting? && !socket.assigns.data.ok?) || not same?) ->
-        socket = socket |> assign(:data_key, key) |> cancel_async(:load) |> adopt(warm)
+        socket = socket |> assign(:data_key, key) |> adopt(warm)
         {:ok, assign(socket, in_flight: false, again: false)}
 
       # Loading with no read out and no editor coming: the pane was drawn on
@@ -170,18 +170,21 @@ defmodule BarkparkWeb.Studio.Desk.PaneComponent do
       same? ->
         {:ok, socket}
 
-      # The page is about to put the Studio's editor here: draw the frame and
-      # leave the read to it.
+      # Wait for the editor or for the page to verify the viewer again.
       assigns[:hold] ->
-        # A read for the key before is not this pane's: `in_flight` goes with
-        # it, or the pane would wait for it once the hold lifts.
-        socket = socket |> cancel_async(:load) |> assign(:in_flight, false)
-        {:ok, socket |> assign(:data_key, key) |> assign(:data, AsyncResult.loading())}
+        {:ok,
+         assign(socket,
+           data_key: key,
+           data: AsyncResult.loading(),
+           in_flight: false,
+           again: false,
+           more_out: false
+         )}
 
       true ->
         socket =
           if viewer_changed?,
-            do: socket |> cancel_async(:load) |> assign(in_flight: false, again: false),
+            do: assign(socket, in_flight: false, again: false),
             else: socket
 
         {:ok, socket |> assign(:data_key, key) |> load()}
@@ -258,6 +261,9 @@ defmodule BarkparkWeb.Studio.Desk.PaneComponent do
     do: ListSearch.handle(event, params, socket, &load/1)
 
   @impl true
+  def handle_async(:load, _result, %{assigns: %{in_flight: false}} = socket),
+    do: {:noreply, socket}
+
   # A read is for the key and viewer it was started with. One that lands
   # after the pane's key or viewer has moved on (the pane was put on hold for
   # the editor, took a hover's read, or its seat was cut) is not this pane's
@@ -275,10 +281,6 @@ defmodule BarkparkWeb.Studio.Desk.PaneComponent do
     end
   end
 
-  # Cancelled because the pane took a hover's read instead: not a failure.
-  def handle_async(:load, {:exit, {:shutdown, :cancel}}, socket),
-    do: {:noreply, assign(socket, :in_flight, false)}
-
   # The page reads a failed pane again by itself (`LiveRefresh`, J50).
   def handle_async(:load, {:exit, reason}, socket) do
     send(self(), {:desk_pane_failed, socket.assigns.id})
@@ -287,7 +289,11 @@ defmodule BarkparkWeb.Studio.Desk.PaneComponent do
   end
 
   # The next page is back. A whole read started since then answers for it.
-  def handle_async(:more, {:ok, %{entries: [_ | _] = rows, more?: more?}}, socket) do
+  def handle_async(
+        :more,
+        {:ok, {request, %{entries: [_ | _] = rows, more?: more?}}},
+        %{assigns: %{more_out: request}} = socket
+      ) do
     %{data: %AsyncResult{result: held}, limit: limit, in_flight: in_flight} = socket.assigns
     socket = assign(socket, :more_out, false)
 
@@ -327,9 +333,11 @@ defmodule BarkparkWeb.Studio.Desk.PaneComponent do
     pane = Map.put(pane, :query, Rows.query(panes, index, step, sort, held))
     scope = with_viewer(scope, read_viewer(socket.assigns))
 
+    request = make_ref()
+
     socket
-    |> assign(:more_out, true)
-    |> start_async(:more, in_locale(fn -> read_pane(pane, node, dataset, scope) end))
+    |> assign(:more_out, request)
+    |> start_async(:more, in_locale(fn -> {request, read_pane(pane, node, dataset, scope)} end))
   end
 
   # A read is back. A save that came while it was out is read now.
@@ -875,10 +883,8 @@ defmodule BarkparkWeb.Studio.Desk.PaneComponent do
     q = pane.kind == :list && ListSearch.term(socket.assigns.q)
     pane = if q, do: Map.put(pane, :search, q), else: pane
 
-    # A list asked for another order keeps its rows on screen; a page on its
-    # way below them is read with them.
+    # Replacing the async result lets any previous reader release its connection.
     socket
-    |> cancel_async(:more)
     |> assign(:more_out, false)
     |> assign(:reading, q || nil)
     |> assign(:in_flight, true)

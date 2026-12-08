@@ -560,7 +560,12 @@ defmodule BarkparkWeb.Studio.Desk.LiveRefresh do
   defp listen(socket), do: socket
 
   defp on_info({:desk_pane_failed, id}, socket), do: {:halt, failed(socket, id)}
-  defp on_info({:desk_pane_retry, id}, socket), do: {:halt, retry(socket, id, true)}
+
+  defp on_info({:desk_pane_retry, id}, socket) do
+    if Map.has_key?(socket.assigns.desk_retries, id),
+      do: {:halt, retry(socket, id, true)},
+      else: {:halt, socket}
+  end
 
   defp on_info({:desk_pane_retry_click, id}, socket), do: {:halt, retry(socket, id, :retry)}
 
