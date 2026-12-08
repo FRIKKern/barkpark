@@ -216,7 +216,9 @@ const asset = await bp.uploadAsset(file, { filename: 'cover.png' })
 // asset.absoluteUrl is fetchable from any origin; asset.asset holds the mediaAsset doc (altText, fileInfo.width/height).
 
 // Build an image URL from an asset/reference — pick a server rendition with `preset`:
-const url = bp.imageUrl(asset, { preset: 'hero' }) // thumb | preview | hero | og; omit for the original
+const url = bp.imageUrl(asset, { preset: 'hero' }) // thumb | preview | hero | og
+// Build a responsive variant with the stored crop and hotspot.
+const variant = bp.imageUrl(post.cover, { width: 800, height: 450, fit: 'crop', format: 'webp', quality: 75 })
 // The reference shape {asset: {_ref: 'image-<sha1>-<w>x<h>-<ext>'}} resolves to the client's own
 // dataset: <projectUrl>/w/<ws>/p/<proj>/images/barkpark/<dataset>/<sha1>-<w>x<h>.<ext>. A flat
 // client (no workspace/project) gives it no URL — the route exists only under a scope.

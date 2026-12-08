@@ -285,19 +285,18 @@ defmodule BarkparkWeb.Studio.Desk.FieldComments do
     """
     .dk .dk-edit .field > .field-comments { position: absolute; top: 1px; right: 0; z-index: 2; }
     .dk .dk-edit .field:has(> .field-comments[data-has]) > .field-actions { right: 52px; }
-    .dk .dk-edit .field-comments > button { box-sizing: border-box; display: inline-flex; align-items: center; justify-content: center; height: 25px; margin: 0; padding: 0; border: 0; border-radius: 3px; background: none; font: inherit; color: var(--dk-icon-muted); cursor: pointer; }
+    .dk .dk-edit .field-comments > button { box-sizing: border-box; display: inline-flex; align-items: center; justify-content: center; height: 25px; margin: 0; padding: 0; border: 0; border-radius: var(--bark-corner); corner-shape: var(--bark-knit); background: none; font: inherit; color: var(--bark-base-muted-foreground); cursor: pointer; }
     .dk .dk-edit .field-comments > .comment-add { width: 25px; opacity: 0; }
     .dk .dk-edit .field:is(:hover, :focus-within):not(:has(.field:is(:hover, :focus-within))) > .field-comments > .comment-add, .dk .dk-edit .field-comments > .comment-add:focus-visible { opacity: 1; }
-    .dk .dk-edit .field-comments > button:hover { background: var(--dk-icon-btn-hover); }
-    .dk .dk-edit .field-comments > button:focus-visible { outline: 2px solid var(--dk-focus-ring); outline-offset: -2px; }
-    .dk .dk-edit .field-comments > .comment-count { gap: 2px; padding: 0 6px 0 2px; background: var(--dk-fill-soft); font-size: 12px; font-weight: 500; color: var(--dk-fg); }
-    .dk .dk-comment-popover { box-sizing: border-box; inset: auto; margin: 4px 0; width: 320px; padding: 8px; border: 0; border-radius: 6px; background: var(--dk-bg); color: var(--dk-fg); box-shadow: var(--dk-toast-shadow); position-anchor: --dk-comment; position-area: bottom span-left; position-try-fallbacks: flip-block; }
-    .dk .dk-composer { display: flex; align-items: flex-end; gap: 4px; min-height: 57px; padding: 4px; border-radius: 3px; box-shadow: inset 0 0 0 1px var(--dk-border); }
-    .dk .dk-composer:focus-within { box-shadow: inset 0 0 0 1px var(--dk-focus-ring); }
+    .dk .dk-edit .field-comments > button:hover { background: var(--bark-base-muted-hover); }
+    .dk .dk-edit .field-comments > .comment-count { gap: 2px; padding: 0 6px 0 2px; background: var(--bark-raised-selected); font-size: 12px; font-weight: 500; color: var(--bark-base-foreground); }
+    .dk .dk-comment-popover { box-sizing: border-box; inset: auto; margin: 4px 0; width: 320px; padding: 8px; border: 0; border-radius: var(--bark-corner); corner-shape: var(--bark-knit); background: var(--bark-base-background); color: var(--bark-base-foreground); box-shadow: 0 0 0 1px var(--bark-raised-input); position-anchor: --dk-comment; position-area: bottom span-left; position-try-fallbacks: flip-block; }
+    .dk .dk-composer { display: flex; align-items: flex-end; gap: 4px; min-height: 57px; padding: 4px; border-radius: var(--bark-corner); corner-shape: var(--bark-knit); box-shadow: inset 0 0 0 1px var(--bark-base-border); }
+    .dk .dk-composer:focus-within { box-shadow: inset 0 0 0 1px var(--bark-base-ring-border); }
     .dk .dk-composer textarea { flex: 1; align-self: stretch; min-width: 0; margin: 0; padding: 4px; border: 0; background: none; font: inherit; color: inherit; resize: none; outline: none; }
-    .dk .dk-composer textarea::placeholder { color: var(--dk-placeholder); }
-    .dk .dk-composer button { display: grid; place-items: center; width: 25px; height: 25px; padding: 0; border: 0; border-radius: 3px; background: none; color: var(--dk-icon-muted); cursor: pointer; }
-    .dk .dk-composer button:hover { background: var(--dk-icon-btn-hover); }
+    .dk .dk-composer textarea::placeholder { color: var(--bark-base-muted-foreground); }
+    .dk .dk-composer button { display: grid; place-items: center; width: 25px; height: 25px; padding: 0; border: 0; border-radius: var(--bark-corner); corner-shape: var(--bark-knit); background: none; color: var(--bark-base-muted-foreground); cursor: pointer; }
+    .dk .dk-composer button:hover { background: var(--bark-base-muted-hover); }
     @media (hover: none) { .dk .dk-edit .field-comments > .comment-add { opacity: 1; } }
     """
   end

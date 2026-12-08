@@ -46,12 +46,14 @@ defmodule BarkparkWeb.Studio.StudioLive.ViewerClamp do
   redacted for a viewer; unchanged for a write-capable socket.
   """
   def editor(%{doc: %{} = doc} = editor, socket) do
-    if viewer?(socket) do
-      schema = editor[:schema]
-      doc = redact(doc, schema, socket)
-      %{editor | doc: doc, form: (schema && Content.doc_to_form(doc, schema)) || %{}}
-    else
-      editor
+    case viewer(socket) do
+      nil ->
+        editor
+
+      viewer ->
+        schema = editor[:schema]
+        doc = for_viewer(doc, schema, viewer)
+        %{editor | doc: doc, form: (schema && Content.doc_to_form(doc, schema)) || %{}}
     end
   end
 
@@ -62,7 +64,10 @@ defmodule BarkparkWeb.Studio.StudioLive.ViewerClamp do
   redacted for a viewer, unchanged for a write-capable socket.
   """
   def doc(%{} = doc, schema, socket) do
-    if viewer?(socket), do: redact(doc, schema, socket), else: doc
+    case viewer(socket) do
+      nil -> doc
+      viewer -> for_viewer(doc, schema, viewer)
+    end
   end
 
   def doc(doc, _schema, _socket), do: doc
@@ -72,9 +77,10 @@ defmodule BarkparkWeb.Studio.StudioLive.ViewerClamp do
   (no published version) stays `nil`.
   """
   def docs(docs, schema, socket) when is_list(docs) do
-    if viewer?(socket),
-      do: Enum.map(docs, &(&1 && redact(&1, schema, socket))),
-      else: docs
+    case viewer(socket) do
+      nil -> docs
+      viewer -> Enum.map(docs, &(&1 && for_viewer(&1, schema, viewer)))
+    end
   end
 
   @doc """
@@ -84,7 +90,11 @@ defmodule BarkparkWeb.Studio.StudioLive.ViewerClamp do
   started.
   """
   def viewer(socket) do
-    if viewer?(socket), do: context(socket)
+    {caps, memberships} = Caps.derive_with_memberships(socket.assigns)
+
+    if not Caps.write_capable?(socket.assigns, caps) do
+      context_from_memberships(socket, memberships)
+    end
   end
 
   @doc """
@@ -163,8 +173,54 @@ defmodule BarkparkWeb.Studio.StudioLive.ViewerClamp do
         TitleDerivation.preview_title(%{content: content}, schema)
   end
 
-  # Not write-capable, read fresh (`Caps.derive/1`); the leave hold is not asked.
-  defp viewer?(socket), do: not Caps.write_capable?(socket.assigns, Caps.derive(socket))
+  # Build the viewer's CallerContext from the exact membership snapshot that
+  # `Caps.derive_with_memberships/1` just read, closing the TOCTOU window where
+  # a concurrent seat promotion/demotion between `Caps.derive/1` and
+  # `CallerContext.from_conn/1` produced a mismatched `%CallerContext{}`
+  # (e.g. `roles: ["admin"], is_admin: false`).
+  defp context_from_memberships(%{assigns: assigns} = socket, memberships) do
+    case {Map.get(assigns, :caller_context), Map.get(assigns, :api_token),
+          Map.get(assigns, :current_user)} do
+      {%Content.CallerContext{} = ctx, _, _} ->
+        Content.CallerContext.without_admin(ctx)
 
-  defp redact(doc, schema, socket), do: for_viewer(doc, schema, context(socket))
+      {_, %{id: _, permissions: perms} = token, _} when is_list(perms) ->
+        token
+        |> Content.CallerContext.from_token()
+        |> Content.CallerContext.without_admin()
+
+      {_, _, %{id: uid}} when is_binary(uid) ->
+        case user_roles_from_memberships(uid, assigns, memberships) do
+          {:ok, roles} ->
+            uid
+            |> Content.CallerContext.from_user(roles: roles, load_grants: false)
+            |> Content.CallerContext.without_admin()
+
+          :fallback ->
+            context(socket)
+        end
+
+      _ ->
+        Content.CallerContext.anonymous()
+    end
+  end
+
+  defp user_roles_from_memberships(uid, assigns, memberships) do
+    case Enum.find(memberships, fn
+           {%Barkpark.Accounts.User{id: ^uid}, _membership} -> true
+           _ -> false
+         end) do
+      {_, %{role: role}} when is_binary(role) ->
+        {:ok, [role]}
+
+      {_, _no_membership} ->
+        {:ok, []}
+
+      nil ->
+        case Map.get(assigns, :current_workspace) do
+          %{id: id} when is_binary(id) -> :fallback
+          _ -> {:ok, []}
+        end
+    end
+  end
 end

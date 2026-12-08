@@ -1,0 +1,156 @@
+/* Barkifact element defaults */
+@layer barkifact-base {
+  :root {
+    --bark-artifact-edge: 0%;
+  }
+
+  /* knit-switch */
+
+  :root,
+  [data-corner] {
+    /* knit-clip */
+  }
+
+  @media (prefers-contrast: more) {
+    :root { --bark-artifact-edge: 100%; }
+  }
+  :root[data-contrast="more"],
+  [data-contrast="more"] {
+    --bark-artifact-edge: 100%;
+  }
+
+  *, *::before, *::after { box-sizing: border-box; }
+
+  :where(body) {
+    margin: 0;
+    padding: clamp(1rem, 4vw, 2rem);
+    background: var(--bark-base-background);
+    color: var(--bark-base-foreground);
+    font: 1rem/1.55 system-ui, sans-serif;
+    overflow-wrap: anywhere;
+  }
+
+  :where(h1, h2, h3, h4, h5, h6) {
+    line-height: 1.2;
+    margin-block: 1.5em 0.5em;
+    text-wrap: balance;
+  }
+  :where(h1) { font-size: clamp(1.75rem, 1.25rem + 2vw, 2.5rem); }
+  :where(h2) { font-size: 1.5rem; }
+  :where(p, ul, ol, dl, figure, blockquote, pre, table) { margin-block: 0 1rem; }
+  :where(p) { text-wrap: pretty; }
+  :where(a[href]) {
+    color: inherit;
+    font-weight: 650;
+    text-decoration: none;
+  }
+  :where(a[href]:hover) {
+    background: var(--bark-base-selected);
+    color: var(--bark-base-foreground);
+  }
+  :where(img, svg, video) { max-inline-size: 100%; }
+
+  :where(table) {
+    inline-size: 100%;
+    border-collapse: collapse;
+    font-variant-numeric: tabular-nums;
+  }
+  :where(caption, th, td) {
+    padding: 0.5rem 0.75rem;
+    text-align: start;
+  }
+  :where(th, td) {
+    border-block-end: 1px solid color-mix(in srgb, var(--bark-base-foreground) var(--bark-artifact-edge), var(--bark-base-border));
+  }
+  :where(thead th, .bark-card, fieldset) {
+    background: var(--bark-raised-background);
+    color: var(--bark-raised-foreground);
+  }
+  :where(.bark-card, fieldset) {
+    min-inline-size: 0;
+    padding: 1rem;
+    border: 1px solid color-mix(in srgb, var(--bark-base-foreground) var(--bark-artifact-edge), var(--bark-base-border));
+  }
+
+  :where(pre, code, kbd, samp) {
+    background: var(--bark-sunken-background);
+    color: var(--bark-sunken-foreground);
+    font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+  }
+  :where(code, kbd) { padding-inline: 0.25em; }
+  :where(pre) {
+    max-inline-size: 100%;
+    overflow: auto;
+    padding: 0.75rem 1rem;
+  }
+  :where(pre code) { padding-inline: 0; }
+
+  :where(button, input, select, textarea) {
+    max-inline-size: 100%;
+    color: inherit;
+    font: inherit;
+    border-radius: 0;
+    accent-color: var(--bark-base-foreground);
+  }
+  :where(button, select, textarea, input:not([type="checkbox"], [type="radio"], [type="range"], [type="color"], [type="file"], [type="image"])) {
+    --bark-artifact-control-edge: color-mix(in srgb, var(--bark-base-foreground) var(--bark-artifact-edge), var(--bark-base-input));
+    min-block-size: 2.5rem;
+    padding: 0.375rem 0.75rem;
+    background-color: var(--bark-base-background);
+    color: var(--bark-base-foreground);
+    border: 1px solid var(--bark-artifact-control-edge);
+  }
+  :where(textarea) { resize: vertical; }
+  :where(input, textarea)::placeholder {
+    color: var(--bark-base-foreground);
+    opacity: 1;
+    font-style: italic;
+  }
+  :where(button, input:is([type="button"], [type="submit"], [type="reset"])) {
+    font-weight: 650;
+  }
+  :where(button, input:is([type="button"], [type="submit"], [type="reset"])):hover:enabled {
+    background-color: var(--bark-base-selected);
+  }
+  :where(button, input:is([type="button"], [type="submit"], [type="reset"])):active:enabled {
+    background-color: var(--bark-base-highlight);
+  }
+  ::selection {
+    background: var(--bark-base-selected);
+    color: var(--bark-base-foreground);
+  }
+
+  :focus-visible {
+    outline: 2px solid currentColor;
+    outline-offset: 3px;
+  }
+  @media (forced-colors: none) {
+    :where(pre, .bark-card):not(:focus-visible) {
+      clip-path: var(--bark-knit);
+    }
+    :where(button, select, textarea, input:not([type="checkbox"], [type="radio"], [type="range"], [type="color"], [type="file"], [type="image"], [type="number"])) {
+      clip-path: var(--bark-knit);
+      --bark-corner-ink: linear-gradient(var(--bark-artifact-control-edge) 0 0);
+      /* knit-edge */
+
+      /* The ring follows the inside edge of the cut, with a gap between the ring and the content. */
+      &:focus-visible {
+        outline: none;
+        /* knit-focus */
+      }
+    }
+  }
+  @media (forced-colors: active) {
+    :focus-visible { outline-color: Highlight; }
+  }
+}
+
+/* Explicit light or dark selectors in the token sheet take precedence. */
+@media (prefers-color-scheme: light) {
+  :root:where(:not([data-color-scheme], [data-theme="light"], [data-theme="dark"])),
+  [data-color-scheme="system"]:where(:not([data-theme="light"], [data-theme="dark"])) { color-scheme: light; }
+}
+@media (prefers-color-scheme: dark) {
+  :root:where(:not([data-color-scheme], [data-theme="light"], [data-theme="dark"])),
+  [data-color-scheme="system"]:where(:not([data-theme="light"], [data-theme="dark"])) { color-scheme: dark; }
+}

@@ -412,9 +412,10 @@ steps.push({
           }
         }
         const said = [
-          /^parts\/button: part\.json "summary" says something is not covered \("Its ui-badge is not styled\."\), and part\.json "notCovered" names none of it/.test(plant('Its ui-badge is not styled.', 'Nothing more.')),
+          /^parts\/button: part\.json "summary" says something is not covered \("Its pending-announcement is not styled\."\), and part\.json "notCovered" names none of it/.test(plant('Its pending-announcement is not styled.', 'Nothing more.')),
           /^parts\/button: part\.css's notes says something is not covered \("The ripple is not proved\."\)/.test(plant('', 'The ripple is not proved.')),
-          plant('Its ui-badge is not styled.', 'The ripple is not proved.', [{ name: 'ui-badge', why: 'A planted reason.' }, { name: 'ripple', why: 'A planted reason.' }]) === '',
+          /^parts\/button: part\.json "notCovered" row "ui-zzz-nothing" is not something <ui-button> has/.test(plant('', 'Nothing more.', [{ name: 'ui-zzz-nothing', why: 'A planted reason.' }])),
+          plant('Its pending-announcement is not styled.', 'The ripple is not proved.', [{ name: 'pending-announcement', why: 'A planted reason.' }, { name: 'ripple', case: true, why: 'A planted reason.' }]) === '',
         ]
         if (!said.every(Boolean)) console.log(`    not as wanted: input ${said.flatMap((ok, k) => (ok ? [] : [k + 1])).join(', ')}`)
         return said.every(Boolean)
@@ -645,6 +646,20 @@ steps.push({
   ...WALL_CASES,
   ...TIME_CASES,
   ...HIGHLIGHT_CASES,
+  ...[
+    ['with a transparent slash layer', (slash) => slash.replaceAll('currentColor', 'transparent')],
+    ['drawn like the hidden eye', () => ''],
+  ].map(([plant, replace]) => ({
+    name: 'password eye: a shown eye ' + plant + ' fails the press check',
+    part: 'password-input',
+    only: ['pressed'],
+    plant: (d) => edit(join(d, 'part.css'), (s) => s.replace(/^[^\S\n]*linear-gradient\(to top right, [^\n]+\),\n/m, replace)),
+    expect: (p) => {
+      const part = p?.parts['password-input']
+      const failed = part?.steps.filter((s) => !s.pass) ?? []
+      return part?.lights.pressed?.pass === false && failed.length === 1 && failed[0].detail.startsWith('the shown eye is drawn like the hidden eye')
+    },
+  })),
   {
     name: 'one part more than one CI job holds is refused, with the sentence that says how many it holds',
     plant: (d) => {

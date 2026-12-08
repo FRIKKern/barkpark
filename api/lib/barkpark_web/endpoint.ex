@@ -3,6 +3,15 @@ defmodule BarkparkWeb.Endpoint do
 
   require Logger
 
+  defoverridable config: 2
+
+  # Use the same hashes as the rendered script URLs, including after asset edits in dev.
+  def config(:cache_static_manifest_latest = key, _default) do
+    Map.merge(super(key, %{}) || %{}, BarkparkWeb.StaticAssets.tracked_manifest())
+  end
+
+  def config(key, default), do: super(key, default)
+
   # The session is stored in the cookie, signed AND encrypted.
   #
   # Owner ruling #16 (task-2bf444a2bc350136): the cookie is ENCRYPTED, not only
@@ -170,6 +179,12 @@ defmodule BarkparkWeb.Endpoint do
   # names below keep `no-cache` (BarkparkWeb.StaticAssets,
   # task-66122189b7af6ea2).
   plug BarkparkWeb.Plugs.StaticAssets, compress: not code_reloading?
+
+  plug Plug.Static,
+    at: "/barkui",
+    from: {:barkpark, "priv/barkui"},
+    only: ~w(tokens.css),
+    cache_control_for_etags: "no-cache"
 
   plug Plug.Static,
     at: "/",

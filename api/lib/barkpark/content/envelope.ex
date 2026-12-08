@@ -87,6 +87,21 @@ defmodule Barkpark.Content.Envelope do
   alias Barkpark.PortableDoc.Projection
 
   @reserved ~w(_id _type _rev _draft _publishedId _createdAt _updatedAt)
+  @reserved_content_keys @reserved ++ Enum.map(@reserved, &String.to_atom/1)
+
+  @doc false
+  def reserved_keys, do: @reserved
+
+  @doc false
+  def drop_reserved_from_content(%{"content" => content} = attrs) when is_map(content),
+    do: %{attrs | "content" => drop_reserved(content)}
+
+  def drop_reserved_from_content(%{content: content} = attrs) when is_map(content),
+    do: %{attrs | content: drop_reserved(content)}
+
+  def drop_reserved_from_content(attrs), do: attrs
+
+  defp drop_reserved(content), do: Map.drop(content, @reserved_content_keys)
 
   # @canonical capability:visibility-redaction aka:redact,render,private-field,field-visibility,owner_only doc:docs/auth-user-sessions.md
   def render(doc, schema \\ nil, caller_context \\ nil) do
@@ -94,7 +109,7 @@ defmodule Barkpark.Content.Envelope do
 
     user_fields =
       content
-      |> Map.drop(@reserved)
+      |> drop_reserved()
       |> Map.put("title", emitted_title(doc.title, content))
 
     {user_fields, derived_from_body?} = promote_paper_blocks(user_fields, doc.type)
@@ -1221,7 +1236,7 @@ defmodule Barkpark.Content.Envelope do
   # ── field projection ──────────────────────────────────────────────────────
   # The system identity/versioning keys every projected hit keeps regardless of
   # the allowlist — a hit must stay addressable and cache-comparable.
-  @projection_always ~w(_id _type _draft _publishedId _rev _createdAt _updatedAt)
+  @projection_always @reserved
 
   @doc """
   Project rendered documents down to a caller-supplied comma-separated field

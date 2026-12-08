@@ -504,9 +504,9 @@ defmodule BarkparkWeb.Studio.Desk.HistoryPanel do
       @media (max-width: 599px) { .dk .dk-edit-body:has(> .dk-inspector.history:not([hidden])) > :not(.dk-inspector, .dk-inspect-layer, [data-desk-dialogs]) { display: none; } }
       .dk .dk-inspector.history .dk-inspector-head { padding-left: 0; }
       .dk .dk-inspector.history .view-tabs { display: flex; gap: 4px; }
-      .dk .dk-inspector.history .view-tabs [role=tab] { padding: 5px 8px; border: 0; border-radius: 3px; background: none; font: inherit; font-weight: 500; line-height: 19px; color: var(--dk-muted); cursor: pointer; }
-      .dk .dk-inspector.history .view-tabs [role=tab][aria-selected=true] { background: var(--dk-fill-soft); color: var(--dk-fg); }
-      .dk .dk-inspector .history-note { display: flex; align-items: center; gap: 3px; margin: -1px 0 12px; padding: 4px 8px 3px 4px; border-radius: 3px; background: var(--dk-card-hover); box-shadow: inset 0 0 0 1px var(--dk-border); font-size: 10px; line-height: 15px; color: var(--dk-muted); }
+      .dk .dk-inspector.history .view-tabs [role=tab] { padding: 5px 8px; border: 0; border-radius: var(--bark-corner); corner-shape: var(--bark-knit); background: none; font: inherit; font-weight: 500; line-height: 19px; color: var(--bark-base-muted-foreground); cursor: pointer; }
+      .dk .dk-inspector.history .view-tabs [role=tab][aria-selected=true] { background: var(--bark-raised-selected); color: var(--bark-base-foreground); }
+      .dk .dk-inspector .history-note { display: flex; align-items: center; gap: 3px; margin: -1px 0 12px; padding: 4px 8px 3px 4px; border-radius: var(--bark-corner); corner-shape: var(--bark-knit); background: var(--bark-base-muted-hover); box-shadow: inset 0 0 0 1px var(--bark-base-border); font-size: 10px; line-height: 15px; color: var(--bark-base-muted-foreground); }
       .dk .dk-inspector .history-note strong { font-weight: 700; }
       .dk .dk-inspector .history-note svg { flex: none; }
       .dk .dk-inspector ul.history-list { margin: 0; padding: 0; border: 0; gap: 4px; }
@@ -514,20 +514,19 @@ defmodule BarkparkWeb.Studio.Desk.HistoryPanel do
       .dk .history-list li[hidden] { display: none; }
       .dk .history-list li > button:first-child { flex: 1; min-width: 0; }
       .dk .history-list li[data-child] { padding-left: 16px; }
-      .dk .history-list button { display: flex; align-items: center; gap: 12px; width: 100%; padding: 7.5px 8px; border: 0; border-radius: 3px; background: none; font: inherit; text-align: left; cursor: pointer; color: var(--dk-fg); }
-      .dk .history-list button:hover { background: var(--dk-card-hover); --dk-history-row: var(--dk-card-hover); }
-      .dk .history-list button:focus-visible { outline: 2px solid var(--dk-focus-ring); outline-offset: -2px; }
-      .dk .history-list .history-expand { flex: none; width: 25px; justify-content: center; padding: 0; color: var(--dk-muted); }
-      .dk .history-list .history-expand[aria-expanded=true] { background: var(--dk-card-hover); }
+      .dk .history-list button { display: flex; align-items: center; gap: 12px; width: 100%; padding: 7.5px 8px; border: 0; border-radius: var(--bark-corner); corner-shape: var(--bark-knit); background: none; font: inherit; text-align: left; cursor: pointer; color: var(--bark-base-foreground); }
+      .dk .history-list button:hover { background: var(--bark-base-muted-hover); --bark-history-row: var(--bark-base-muted-hover); }
+      .dk .history-list .history-expand { flex: none; width: 25px; justify-content: center; padding: 0; color: var(--bark-base-muted-foreground); }
+      .dk .history-list .history-expand[aria-expanded=true] { background: var(--bark-base-muted-hover); }
       .dk .history-list .history-expand[aria-expanded=true] svg { transform: rotate(-90deg); }
-      .dk .history-list [data-current] > button:first-child { background: var(--dk-fill-soft); --dk-history-row: var(--dk-fill-soft); }
-      .dk .history-list .avatar { position: relative; flex: none; display: grid; place-items: center; width: 33px; height: 33px; border-radius: 50%; background: var(--dk-avatar-blue); color: var(--dk-avatar-fg); font-size: 12px; font-weight: 600; }
-      .dk .history-list .badge { position: absolute; left: 18px; top: 18px; display: grid; place-items: center; width: 17px; height: 17px; border-radius: 50%; background: var(--dk-muted); color: var(--dk-avatar-fg); box-shadow: 0 0 0 1px var(--dk-history-row, var(--dk-bg)); }
-      .dk .history-list .badge:is([data-kind=published], [data-kind=created]) { background: var(--dk-avatar-green); }
-      .dk .history-list .badge:is([data-kind=unpublished], [data-kind=discarded], [data-kind=deleted]) { background: var(--dk-avatar-orange); }
-      .dk .history-list .badge[data-kind=edited] { background: var(--dk-avatar-yellow); }
-      .dk .history-text { display: flex; flex-direction: column; font-size: 13px; line-height: 17px; font-weight: 500; color: var(--dk-row-chain-fg); }
-      .dk .history-text time { font-weight: 400; color: var(--dk-muted); }
+      .dk .history-list [data-current] > button:first-child { background: var(--bark-raised-selected); --bark-history-row: var(--bark-raised-selected); }
+      .dk .history-list .avatar { position: relative; flex: none; display: grid; place-items: center; width: 33px; height: 33px; border-radius: 50%; background: var(--bark-raised-info-soft); color: var(--bark-raised-info-text); font-size: 12px; font-weight: 600; }
+      .dk .history-list .badge { position: absolute; left: 18px; top: 18px; display: grid; place-items: center; width: 17px; height: 17px; border-radius: 50%; background: var(--bark-raised-background); color: var(--bark-raised-foreground); box-shadow: 0 0 0 1px var(--bark-history-row, var(--bark-base-background)); }
+      .dk .history-list .badge:is([data-kind=published], [data-kind=created]) { background: var(--bark-raised-success-soft); color: var(--bark-raised-success-text); }
+      .dk .history-list .badge:is([data-kind=unpublished], [data-kind=discarded], [data-kind=deleted]) { background: var(--bark-raised-warning-soft); color: var(--bark-raised-warning-text); }
+      .dk .history-list .badge[data-kind=edited] { background: var(--bark-raised-warning-soft); color: var(--bark-raised-warning-text); }
+      .dk .history-text { display: flex; flex-direction: column; font-size: 13px; line-height: 17px; font-weight: 500; color: var(--bark-base-foreground); }
+      .dk .history-text time { font-weight: 400; color: var(--bark-base-muted-foreground); }
       @media (pointer: coarse) { .dk .history-list .history-expand { min-width: 44px; } }
     </style>
     """

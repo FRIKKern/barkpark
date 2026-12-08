@@ -48,7 +48,7 @@ defmodule BarkparkWeb.CapabilitiesController do
   end
 
   defp respond(conn, params, view) do
-    caller_tier = caller_tier(conn)
+    {caller_tier, principal} = caller(conn)
     # ?build=1 opts in to the "build" identity key. Opt-in (never default):
     # released bp binaries strict-decode the manifest and reject unknown
     # root keys, so old clients must keep receiving the exact old shape.
@@ -104,6 +104,7 @@ defmodule BarkparkWeb.CapabilitiesController do
         include_bpml: include_bpml,
         include_token: include_token,
         public_read: BarkparkWeb.Plugs.PublicRead.public_read_token?(conn),
+        workspace_caller: {conn.assigns[:current_workspace], principal},
         server: server
       )
 
@@ -142,19 +143,17 @@ defmodule BarkparkWeb.CapabilitiesController do
   # answers "none" for it. bp reads "none" with a token present as a refused
   # credential, so `bp auth mfa-enroll` with a session failed. A session is
   # echoed as "read"; the routes still check the user's seats.
-  defp caller_tier(conn) do
-    case conn.assigns[:api_token] do
-      nil -> if login_session_bearer?(conn), do: "read", else: "none"
-      token -> Capabilities.tier_for_token(token)
-    end
+  defp caller(%{assigns: %{api_token: %Barkpark.Auth.ApiToken{} = token}}) do
+    {Capabilities.tier_for_token(token), token}
   end
 
-  defp login_session_bearer?(conn) do
+  defp caller(conn) do
     with ["Bearer " <> token | _] <- get_req_header(conn, "authorization"),
-         {%Barkpark.Accounts.User{}, _session} <- Barkpark.Accounts.verify_user_session(token) do
-      true
+         {%Barkpark.Accounts.User{} = user, _session} <-
+           Barkpark.Accounts.verify_user_session(token) do
+      {"read", user}
     else
-      _ -> false
+      _ -> {"none", nil}
     end
   end
 

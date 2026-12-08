@@ -384,6 +384,22 @@ defmodule BarkparkWeb.Studio.Caps do
   """
   @spec derive_from_assigns(map()) :: %{read: boolean, write: boolean, admin: boolean}
   def derive_from_assigns(assigns) when is_map(assigns) do
+    assigns |> derive_from_assigns(:with_memberships) |> elem(0)
+  end
+
+  @doc """
+  Like `derive_from_assigns/1`, also returning the `{principal, membership}`
+  snapshot loaded for this decision so callers such as `ViewerClamp.viewer/1`
+  can build a consistent `CallerContext` from the same seat read without a
+  second membership query (avoiding a TOCTOU mismatch during live seat
+  promotion/demotion).
+  """
+  @spec derive_with_memberships(map()) :: {map(), [{term(), map() | nil}]}
+  def derive_with_memberships(assigns) when is_map(assigns) do
+    derive_from_assigns(assigns, :with_memberships)
+  end
+
+  defp derive_from_assigns(assigns, :with_memberships) do
     ws = Map.get(assigns, :current_workspace)
     ws_id = ws && Map.get(ws, :id)
 
@@ -428,8 +444,10 @@ defmodule BarkparkWeb.Studio.Caps do
     # the pre-#16586 tree: zero callers; this loop is the first). Deleting it
     # because "nothing produces a crossed pair" removes the only thing that
     # makes that still true. Added on lead-studio-10's review.
+    memberships = load_memberships(principals, ws_id)
+
     seats =
-      for {principal, membership} <- load_memberships(principals, ws_id),
+      for {principal, membership} <- memberships,
           do: Tenancy.Auth.seat_capabilities(principal, membership, ws_id)
 
     member = fn action -> Enum.any?(seats, & &1[action]) end
@@ -438,13 +456,15 @@ defmodule BarkparkWeb.Studio.Caps do
       is_map(desk) and Enum.any?(grants, &(Access.admits_desk?(&1, action, desk) == true))
     end
 
-    %{
+    caps = %{
       read: member.(:read) or granted.(:read),
       write: member.(:write) or granted.(:write),
       # NEVER unioned with `granted` — a grant confers working access, not
       # tenant control (see the module doc's seat-authority section).
       admin: member.(:admin)
     }
+
+    {caps, memberships}
   end
 
   @doc """

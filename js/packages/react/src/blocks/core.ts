@@ -16,6 +16,7 @@ import {
   isMap,
   capitalize,
   renderInlines,
+  paragraphInline,
   glyphHtml,
   draftHtml,
   roleOf,
@@ -27,20 +28,13 @@ import {
   MAX_DEPTH,
 } from '../inline'
 import { renderBlock, renderBlocks } from './registry'
-import { listChildren } from '../list-children'
+import { listChildren, normalizeListItem } from '../list-children'
 import { CHAT_DIFF_BUDGET, diffRowsHtml, splitLines, type DiffLine } from './chat'
 import type { RenderCtx } from './chrome'
 
 type Emit = (block: Block, ctx: RenderCtx) => string
 
 /* ── prose core (walk.ex) ─────────────────────────────────────────────────── */
-
-function paragraphInline(b: Block): unknown {
-  const content = b.content
-  if (Array.isArray(content) && content.length) return content
-  const text = str(b.text)
-  return text !== '' ? text : []
-}
 
 const heading: Emit = (b) => {
   const raw = b.level
@@ -80,38 +74,45 @@ const eyebrow: Emit = (b) => `<p class="bp-role-eyebrow">${renderInlines(paragra
 // DEGRADE = every panel stays visible in this markup — the client.ts /
 // bulldocs.html.heex hydration legs add `hidden` to every non-active panel
 // post-mount (I1 dual hydration). Empty `tabs` renders nothing.
-interface TabEntry {
-  label: string
-  blocks: Block[]
-}
-
-function tabEntries(b: Block): TabEntry[] {
-  return asList(b.tabs)
-    .filter(isMap)
-    .map((t) => ({ label: str(t.label), blocks: asList<Block>(t.blocks) }))
-}
-
-const tabs: Emit = (b, ctx) => {
-  const entries = tabEntries(b)
+function renderTabs<T extends { label: string }>(
+  prefix: 'bp-tabs' | 'bp-code-tabs',
+  entries: T[],
+  tabAttr: (entry: T, index: number) => string,
+  panelBody: (entry: T) => string,
+  wrapperAttr = '',
+): string {
   if (entries.length === 0) return ''
 
   const strip = entries
-    .map((t, i) => {
-      const activeClass = i === 0 ? ' bp-tabs__tab--active' : ''
+    .map((entry, i) => {
+      const activeClass = i === 0 ? ` ${prefix}__tab--active` : ''
       return (
-        `<button type="button" class="bp-tabs__tab${activeClass}" role="tab" ` +
-        `aria-selected="${i === 0}" data-tab-index="${i}">${escapeHtml(t.label)}</button>`
+        `<button type="button" class="${prefix}__tab${activeClass}" role="tab" ` +
+        `aria-selected="${i === 0}" ${tabAttr(entry, i)}>${escapeHtml(entry.label)}</button>`
       )
     })
     .join('')
-
   const panels = entries
-    .map((t, i) => `<div class="bp-tabs__panel" data-tab-index="${i}">${renderBlocks(t.blocks, ctx)}</div>`)
+    .map(
+      (entry, i) => `<div class="${prefix}__panel" ${tabAttr(entry, i)}>${panelBody(entry)}</div>`,
+    )
     .join('')
 
   return (
-    `<div class="bp-tabs"><div class="bp-tabs__strip" role="tablist">${strip}</div>` +
-    `<div class="bp-tabs__panels">${panels}</div></div>`
+    `<div class="${prefix}"${wrapperAttr}><div class="${prefix}__strip" role="tablist">${strip}</div>` +
+    `<div class="${prefix}__panels">${panels}</div></div>`
+  )
+}
+
+const tabs: Emit = (b, ctx) => {
+  const entries = asList(b.tabs)
+    .filter(isMap)
+    .map((tab) => ({ label: str(tab.label), blocks: asList<Block>(tab.blocks) }))
+  return renderTabs(
+    'bp-tabs',
+    entries,
+    (_, index) => `data-tab-index="${index}"`,
+    (tab) => renderBlocks(tab.blocks, ctx),
   )
 }
 
@@ -124,51 +125,22 @@ const tabs: Emit = (b, ctx) => {
 // client.ts / bulldocs.html.heex hydration legs are what add `hidden` to
 // every non-active panel post-mount (I1 dual hydration — this emitter only
 // paints the shell). Empty `tabs` renders nothing.
-interface CodeTabEntry {
-  label: string
-  language: string
-  value: string
-}
-
-function codeTabEntries(b: Block): CodeTabEntry[] {
-  return asList(b.tabs)
-    .filter(isMap)
-    .map((t) => ({
-      label: str(t.label),
-      language: str(t.language),
-      value: str(t.value ?? t.code),
-    }))
-}
-
 const codeTabs: Emit = (b) => {
-  const tabs = codeTabEntries(b)
-  if (tabs.length === 0) return ''
-
+  const entries = asList(b.tabs)
+    .filter(isMap)
+    .map((tab) => ({
+      label: str(tab.label),
+      language: str(tab.language),
+      value: str(tab.value ?? tab.code),
+    }))
   const syncKey = str(b.syncKey)
   const syncAttr = syncKey === '' ? '' : ` data-sync-key="${escapeAttr(syncKey)}"`
-
-  const strip = tabs
-    .map((t, i) => {
-      const activeClass = i === 0 ? ' bp-code-tabs__tab--active' : ''
-      return (
-        `<button type="button" class="bp-code-tabs__tab${activeClass}" role="tab" ` +
-        `aria-selected="${i === 0}" data-lang="${escapeAttr(t.language)}">` +
-        `${escapeHtml(t.label)}</button>`
-      )
-    })
-    .join('')
-
-  const panels = tabs
-    .map(
-      (t) =>
-        `<div class="bp-code-tabs__panel" data-lang="${escapeAttr(t.language)}">${codeBlockHtml(t.value)}</div>`,
-    )
-    .join('')
-
-  return (
-    `<div class="bp-code-tabs"${syncAttr}>` +
-    `<div class="bp-code-tabs__strip" role="tablist">${strip}</div>` +
-    `<div class="bp-code-tabs__panels">${panels}</div></div>`
+  return renderTabs(
+    'bp-code-tabs',
+    entries,
+    (tab) => `data-lang="${escapeAttr(tab.language)}"`,
+    (tab) => codeBlockHtml(tab.value),
+    syncAttr,
   )
 }
 
@@ -275,7 +247,9 @@ function stepRowHtml(step: unknown, ctx: RenderCtx): string {
 }
 
 const steps: Emit = (b, ctx) => {
-  const rows = asList(b.steps).map((step) => stepRowHtml(step, ctx)).join('')
+  const rows = asList(b.steps)
+    .map((step) => stepRowHtml(step, ctx))
+    .join('')
   return rows === '' ? '' : `<ol class="bp-steps">${rows}</ol>`
 }
 
@@ -309,7 +283,8 @@ const toc: Emit = (b) => {
   const items = tocItems(b.items)
   if (items.length === 0) return ''
 
-  const depth = Number.isInteger(b.depth) && (b.depth as number) > 0 ? Math.min(b.depth as number, 6) : 2
+  const depth =
+    Number.isInteger(b.depth) && (b.depth as number) > 0 ? Math.min(b.depth as number, 6) : 2
   const numbered = b.numbered === true
   const minLevel = Math.min(...items.map((i) => i.level))
   const counters = new Array(depth + 1).fill(0)
@@ -326,8 +301,7 @@ const toc: Emit = (b) => {
       const numStr = counters.slice(1, rel + 1).join('.')
       label = `${numStr}. ${label}`
     }
-    const inner =
-      item.anchor !== '' ? `<a href="#${escapeAttr(item.anchor)}">${label}</a>` : label
+    const inner = item.anchor !== '' ? `<a href="#${escapeAttr(item.anchor)}">${label}</a>` : label
     rows.push(`<li class="bp-toc__item" data-level="${rel}">${inner}</li>`)
   }
 
@@ -580,23 +554,6 @@ function itemInlines(item: unknown): unknown {
   return isMap(n) ? paragraphInline(n as Block) : n
 }
 
-// Decode a list item persisted as a JSON-encoded inline array (the drifted
-// `bullet_list` authoring shape, aliased onto `list` below) into that array;
-// otherwise return it verbatim so plain-text items stay plain text. Mirrors
-// compose.ex normalize_list_item/1 + pdrender itemNodes.
-function normalizeListItem(item: unknown): unknown {
-  if (typeof item !== 'string') return item
-  const trimmed = item.trim()
-  if (!trimmed.startsWith('[')) return item
-  try {
-    const parsed: unknown = JSON.parse(trimmed)
-    if (Array.isArray(parsed) && parsed.length > 0 && isMap(parsed[0])) return parsed
-  } catch {
-    // not JSON — keep the plain string
-  }
-  return item
-}
-
 // `numbered_list` authoring-drift alias → an ORDERED list (mirrors compose.ex,
 // which maps numbered_list → list with ordered:true).
 const numberedList: Emit = (b, ctx) => list({ ...b, ordered: true } as Block, ctx)
@@ -788,23 +745,27 @@ function encodeMermaid(source: string): string {
   return source.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
 }
 
+function articleFigure(body: string, caption = '', variant?: 'diagram' | 'asciicast'): string {
+  const air = variant === 'asciicast' ? variant : 'figure'
+  const diagram = variant === 'diagram'
+  const openingAttrs = diagram ? ' class="bp-diagram"' : ''
+  const extraStyle = diagram ? 'padding:1.2rem;border:1px solid;border-radius:4px;' : ''
+  return `<figure${openingAttrs} style="margin:var(--bp-air-${air}, 1.6rem) 0 0;margin-inline:var(--bp-evidence-pull, 0px);width:var(--bp-evidence-width, 100%);box-sizing:border-box;${extraStyle}overflow-x:auto">${body}${articleFigcaption(caption)}</figure>`
+}
+
 const figure: Emit = (b, ctx) => {
   const child = b.child
   const caption = str(b.caption)
-  const childHtml = isMap(child) ? renderBlock(child as Block, ctx) : ''
-  return `<figure style="margin:var(--bp-air-figure, 1.6rem) 0 0;margin-inline:var(--bp-evidence-pull, 0px);width:var(--bp-evidence-width, 100%);box-sizing:border-box;overflow-x:auto">${childHtml}${articleFigcaption(caption)}</figure>`
+  const body = isMap(child) ? renderBlock(child as Block, ctx) : ''
+  return articleFigure(body, caption)
 }
 
-const diagram: Emit = (b) => {
-  const source = str(b.source)
-  const caption = str(b.caption)
-  return (
-    `<figure class="bp-diagram" style="margin:var(--bp-air-figure, 1.6rem) 0 0;margin-inline:var(--bp-evidence-pull, 0px);width:var(--bp-evidence-width, 100%);box-sizing:border-box;padding:1.2rem;border:1px solid;border-radius:4px;overflow-x:auto">` +
-    `<pre class="mermaid">${encodeMermaid(source)}</pre>` +
-    articleFigcaption(caption) +
-    `</figure>`
+const diagram: Emit = (b) =>
+  articleFigure(
+    `<pre class="mermaid">${encodeMermaid(str(b.source))}</pre>`,
+    str(b.caption),
+    'diagram',
   )
-}
 
 // `poster` (optional) is the block's resting frame — the asciinema-player
 // `poster` option, an npt timestamp (`"npt:1:23"`) or `"end"`. It rides
@@ -821,11 +782,10 @@ const asciicast: Emit = (b) => {
   const posterAttr = poster === '' ? '' : ` data-cast-poster="${escapeAttr(poster)}"`
   const rows = typeof b.rows === 'number' && Number.isInteger(b.rows) ? b.rows : undefined
   const rowsAttr = rows !== undefined && rows >= 6 && rows <= 40 ? ` data-cast-rows="${rows}"` : ''
-  return (
-    `<figure style="margin:var(--bp-air-asciicast, 1.6rem) 0 0;margin-inline:var(--bp-evidence-pull, 0px);width:var(--bp-evidence-width, 100%);box-sizing:border-box;overflow-x:auto">` +
-    `<div class="bp-asciicast" data-cast-src="${safeUrl(src)}"${posterAttr}${rowsAttr} style="border:1px solid;border-radius:6px;overflow:hidden"></div>` +
-    articleFigcaption(caption) +
-    `</figure>`
+  return articleFigure(
+    `<div class="bp-asciicast" data-cast-src="${safeUrl(src)}"${posterAttr}${rowsAttr} style="border:1px solid;border-radius:6px;overflow:hidden"></div>`,
+    caption,
+    'asciicast',
   )
 }
 
@@ -852,11 +812,8 @@ const video: Emit = (b) => {
     })
     .join('')
 
-  return (
-    `<figure style="margin:var(--bp-air-figure, 1.6rem) 0 0;margin-inline:var(--bp-evidence-pull, 0px);width:var(--bp-evidence-width, 100%);box-sizing:border-box;overflow-x:auto">` +
-    `<video controls playsinline style="max-width:100%;border-radius:6px"${posterAttr}${loopAttr} src="${safeUrl(src)}">` +
-    tracks +
-    `</video></figure>`
+  return articleFigure(
+    `<video controls playsinline style="max-width:100%;border-radius:6px"${posterAttr}${loopAttr} src="${safeUrl(src)}">${tracks}</video>`,
   )
 }
 
@@ -924,7 +881,11 @@ function paperLinkCard(ref: PaperLinkRef, ctx: RenderCtx): string {
     ref.reason !== '' && normalizedCopy(ref.reason) !== normalizedCopy(ref.description)
       ? `<span class="bp-plink__reason" style="display:block;margin-top:0.65rem;font-size:0.88rem;line-height:1.45"><strong>${ctx.t('Why it matters:')}</strong> ${escapeHtml(ref.reason)}</span>`
       : ''
-  const metadataParts = [ref.eventType, ref.rev === '' ? '' : ctx.t('rev %{n}', { n: ref.rev }), ref.updatedAt].filter(Boolean)
+  const metadataParts = [
+    ref.eventType,
+    ref.rev === '' ? '' : ctx.t('rev %{n}', { n: ref.rev }),
+    ref.updatedAt,
+  ].filter(Boolean)
   const metadata =
     metadataParts.length === 0
       ? ''
@@ -1292,7 +1253,8 @@ function taskDetail(b: Block, ctx: RenderCtx): string {
   // Mirrors Render.Components.task_detail_html/1: an unresolved task-detail is
   // still a block, so it keeps its place with the same placeholder the sibling
   // live-query widgets use instead of collapsing to nothing.
-  if (title === '') return `<div class="bp-tdetail bp-tdetail--empty">${ctx.t('No matching tasks.')}</div>`
+  if (title === '')
+    return `<div class="bp-tdetail bp-tdetail--empty">${ctx.t('No matching tasks.')}</div>`
   const role = roleOf(t.status)
 
   const sections: string[] = []
@@ -1308,7 +1270,9 @@ function taskDetail(b: Block, ctx: RenderCtx): string {
       .filter((x): x is string => x != null && x !== '')
       .map(escapeHtml)
       .join(' · ')
-    sections.push(`<div class="bp-tdetail__meta">${glyphHtml(role, ctx)}<span>${parts}</span></div>`)
+    sections.push(
+      `<div class="bp-tdetail__meta">${glyphHtml(role, ctx)}<span>${parts}</span></div>`,
+    )
   }
   // stamp
   {
@@ -1386,20 +1350,17 @@ function taskDetail(b: Block, ctx: RenderCtx): string {
       )
   }
   // children rail
-  sections.push(detailRail(t, 'children', ctx.t('Children'), ctx))
+  sections.push(childrenRail(asList(t.children), ctx.t('Children'), ctx))
   // papers rail
   {
     const rows = asList(t.papers)
     if (rows.length) {
-      const shown = rows.slice(0, 10)
-      const extra = rows.length - shown.length
-      const body = shown
+      const body = rows
+        .slice(0, 10)
         .map((p) => `<div class="bp-rail__r bp-rail__paper">▸ ${escapeHtml(str(p))}</div>`)
         .join('')
-      const more = extra <= 0 ? '' : `<div class="bp-rail__more">${ctx.t('… and %{n} more', { n: extra })}</div>`
-      sections.push(
-        `<div class="bp-tdetail__lbl">${ctx.t('Papers')}</div><div class="bp-tdetail__rail">${body}${more}</div>`,
-      )
+      const more = railOverflow(rows.length - 10, ctx)
+      sections.push(detailRail(ctx.t('Papers'), body + more))
     }
   }
   // labels
@@ -1411,17 +1372,25 @@ function taskDetail(b: Block, ctx: RenderCtx): string {
       sections.push(`<div class="bp-tdetail__labels">${labels.map(escapeHtml).join(' · ')}</div>`)
   }
 
-  const joined = sections.filter((s) => s !== '').join('')
+  const joined = sections.join('')
   return `<div class="bp-tdetail"><div class="bp-tdetail__title">${escapeHtml(title)}</div>${joined}</div>`
 }
 
-function detailRail(t: Record<string, unknown>, key: string, label: string, ctx: RenderCtx): string {
-  const rows = asList(t[key])
+function railOverflow(extra: number, ctx: RenderCtx): string {
+  return extra <= 0
+    ? ''
+    : `<div class="bp-rail__more">${ctx.t('… and %{n} more', { n: extra })}</div>`
+}
+
+function detailRail(label: string, body: string): string {
+  return `<div class="bp-tdetail__lbl">${label}</div><div class="bp-tdetail__rail">${body}</div>`
+}
+
+function childrenRail(rows: unknown[], label: string, ctx: RenderCtx): string {
   if (rows.length === 0) return ''
-  const shown = rows.slice(0, 20)
-  const extra = rows.length - shown.length
   const done = rows.filter((r) => roleOf(isMap(r) ? r.status : undefined) === 'done').length
-  const body = shown
+  const body = rows
+    .slice(0, 20)
     .map((r) => {
       const m = isMap(r) ? r : {}
       const role = roleOf(m.status)
@@ -1429,8 +1398,11 @@ function detailRail(t: Record<string, unknown>, key: string, label: string, ctx:
       return `<div class="bp-rail__r">${glyphHtml(role, ctx)}<span>${title}</span></div>`
     })
     .join('')
-  const more = extra <= 0 ? '' : `<div class="bp-rail__more">${ctx.t('… and %{n} more', { n: extra })}</div>`
-  return `<div class="bp-tdetail__lbl">${ctx.t('%{label} · %{done}/%{total} done', { label, done, total: rows.length })}</div><div class="bp-tdetail__rail">${body}${more}</div>`
+  const more = railOverflow(rows.length - 20, ctx)
+  return detailRail(
+    ctx.t('%{label} · %{done}/%{total} done', { label, done, total: rows.length }),
+    body + more,
+  )
 }
 
 const taskDetailEmit: Emit = (b, ctx) => taskDetail(b, ctx)
@@ -1459,7 +1431,8 @@ const placeable = (m: Record<string, unknown>) =>
 
 const roadmap: Emit = (b, ctx) => {
   const rows = asList(b.snapshot)
-  if (rows.length === 0) return `<div class="bp-tasks bp-tasks--empty">${ctx.t('No roadmap items.')}</div>`
+  if (rows.length === 0)
+    return `<div class="bp-tasks bp-tasks--empty">${ctx.t('No roadmap items.')}</div>`
   // NOT ONE row has geometry: say so, then list the items (never drop them).
   if (!rows.some((r) => isMap(r) && placeable(r)))
     return (
@@ -1547,27 +1520,27 @@ export const coreEmitters: Record<string, Emit> = {
   'task-detail': taskDetailEmit,
   roadmap,
   // scaffy:add-block-type Tabs MARK:js-map-tabs
-  'tabs': tabs,
+  tabs: tabs,
   // scaffy:add-block-type CodeTabs MARK:js-map-code-tabs
   'code-tabs': codeTabs,
   // scaffy:add-block-type ApiEndpoint MARK:js-map-api-endpoint
   'api-endpoint': apiEndpoint,
   // scaffy:add-block-type Video MARK:js-map-video
-  'video': video,
+  video: video,
   // scaffy:add-block-type Expandable MARK:js-map-expandable
-  'expandable': expandable,
+  expandable: expandable,
   // scaffy:add-block-type Footnote MARK:js-map-footnote
-  'footnote': footnote,
+  footnote: footnote,
   // scaffy:add-block-type Steps MARK:js-map-steps
-  'steps': steps,
+  steps: steps,
   // scaffy:add-block-type Toc MARK:js-map-toc
-  'toc': toc,
+  toc: toc,
   // scaffy:add-block-type Blockquote MARK:js-map-blockquote
-  'blockquote': blockquote,
+  blockquote: blockquote,
   // scaffy:add-block-type Filetree MARK:js-map-filetree
-  'filetree': filetree,
+  filetree: filetree,
   // scaffy:add-block-type Diff MARK:js-map-diff
-  'diff': diff,
+  diff: diff,
 }
 
 // shared task-row meta helpers (reused by taskboard.ts)

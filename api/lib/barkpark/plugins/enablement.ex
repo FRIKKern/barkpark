@@ -49,16 +49,19 @@ defmodule Barkpark.Plugins.Enablement do
   @unknown %{enabled: true, placement: :plugins}
 
   @doc """
-  Resolve the effective enablement map for a workspace (or the declaration
-  defaults when `workspace_id` is `nil` or the lookup fails).
+  Resolve enablement from the workspace's settings. Accepts a resolved workspace
+  or its ID. Returns declaration defaults when the ID is absent or lookup fails.
 
   See the module doc for the full contract.
   """
-  @spec effective(binary() | nil) :: %{optional(String.t()) => entry()}
+  @spec effective(Tenancy.Workspace.t() | binary() | nil) :: %{optional(String.t()) => entry()}
+  def effective(%Tenancy.Workspace{} = workspace) do
+    merge(declaration_defaults(), Tenancy.workspace_plugin_settings(workspace))
+  end
+
   def effective(workspace_id) do
     defaults = declaration_defaults()
-    overrides = workspace_overrides(workspace_id)
-    merge(defaults, overrides)
+    merge(defaults, workspace_overrides(workspace_id))
   end
 
   @doc """

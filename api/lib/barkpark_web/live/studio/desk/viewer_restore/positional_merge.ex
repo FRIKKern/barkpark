@@ -39,7 +39,9 @@ defmodule BarkparkWeb.Studio.Desk.ViewerRestore.PositionalMerge do
           into: MapSet.new(),
           do: bi
 
-    remote_align = align_remote(old_base_list, clamped, fresh_list, row_meta, edited_base)
+    remote_align =
+      align_remote(old_base_list, clamped, fresh_list, row_meta, edited_base, path, row_tags)
+
     protected_base = MapSet.union(remote_base_indices(row_meta), local_tied_base)
 
     emit_merged(
@@ -115,12 +117,20 @@ defmodule BarkparkWeb.Studio.Desk.ViewerRestore.PositionalMerge do
          base_list,
          clamped,
          fresh_list,
-         %{salt: salt, base_tags: b_tags} = meta,
-         edited_base
+         %{salt: salt} = meta,
+         edited_base,
+         path,
+         row_tags
        )
-       when is_binary(salt) and is_list(b_tags) and length(b_tags) == length(base_list) do
+       when is_binary(salt) and
+              ((is_list(meta.base_tags) and length(meta.base_tags) == length(base_list)) or
+                 (is_list(meta.raw_tags) and length(meta.raw_tags) == length(base_list)) or
+                 (is_list(meta.shallow_tags) and length(meta.shallow_tags) == length(base_list))) do
+    b_tags = meta.base_tags
     f_tags = RowDigest.tag_list(fresh_list, clamped, salt)
-    b_shallow = meta[:shallow_tags]
+    b_raw = meta.raw_tags
+    f_raw = RowDigest.raw_tag_list(fresh_list, salt)
+    b_shallow = meta.shallow_tags
     f_shallow = RowDigest.shallow_tag_list(fresh_list, clamped, salt)
 
     {pairs, _tied} =
@@ -133,13 +143,15 @@ defmodule BarkparkWeb.Studio.Desk.ViewerRestore.PositionalMerge do
         f_tags,
         {b_shallow, f_shallow},
         edited_base,
-        true
+        true,
+        raw_pair: {b_raw, f_raw},
+        child_ctx: {base_list, clamped, fresh_list, path, row_tags}
       )
 
     pairs
   end
 
-  defp align_remote(base_list, clamped, _fresh_list, _meta, edited_base) do
+  defp align_remote(base_list, clamped, _fresh_list, _meta, edited_base, _path, _row_tags) do
     {pairs, _tied} =
       RowMatcher.align_remaining(
         base_list,

@@ -252,10 +252,7 @@ defmodule BarkparkWeb.Studio.DeskNavbarDrawerTest do
       refute @css =~ "--dk-line-strong"
 
       bar = rendered_to_string(BarkparkWeb.Studio.Desk.Style.sheet(%{}))
-      assert bar =~ ~r/\.studio-shell:has\(\.dk\) \.studio-bar \{[^}]*--dk-nav-border:/
-
-      assert bar =~
-               ~r/html\[data-theme="dark"\] \.studio-shell:has\(\.dk\) \.studio-bar \{[^}]*--dk-nav-border:/
+      assert bar =~ "--dk-nav-border: var(--bark-base-input);"
     end
 
     test "on a touch screen the picker and the drawer's items are 44 px" do
