@@ -15,7 +15,8 @@ defmodule Barkpark.Content.InsertOnly do
        reads the first's row;
     3. the insert hits the documents unique index (a writer that took no lock
        got there first). The insert runs in its own savepoint so the
-       transaction can still read the row that won.
+       transaction can still read the row that won. If it has disappeared,
+       retry the exclusive insert once while still holding the lock.
 
   Other writes insert normally. A history restore uses a savepoint so a
   destination collision leaves an enclosing transaction usable.
@@ -48,8 +49,9 @@ defmodule Barkpark.Content.InsertOnly do
 
   @doc """
   Births the document row for `attrs`: the INSERT of `Content.Writer`'s upsert
-  door. Insert-only, it first takes the identity lock and reads again; a row found
-  there, or a unique-index conflict, is the refusal.
+  door. An insert-only write takes the identity lock and checks for an occupant
+  again. If the unique index finds a competing insert, reread under the lock
+  and retry once if the destination is empty.
   """
   def insert(attrs, type, dataset, opts) do
     changeset = Document.changeset(%Document{}, attrs)
@@ -105,16 +107,23 @@ defmodule Barkpark.Content.InsertOnly do
   defp insert_or_refuse(changeset, published, type, dataset, opts) do
     seam!(:insert_only_before_insert)
 
+    insert_or_refuse(changeset, published, type, dataset, opts, true)
+  end
+
+  defp insert_or_refuse(changeset, published, type, dataset, opts, retry?) do
     case Repo.insert(changeset, mode: :savepoint) do
       {:ok, doc} ->
         {:ok, doc}
 
       {:error, %Ecto.Changeset{} = failed} = error ->
-        with true <- taken?(failed),
-             %Document{} = existing <- current(published, type, dataset, opts) do
-          {:error, mismatch(existing)}
+        if taken?(failed) do
+          case current(published, type, dataset, opts) do
+            %Document{} = existing -> {:error, mismatch(existing)}
+            nil when retry? -> insert_or_refuse(changeset, published, type, dataset, opts, false)
+            nil -> error
+          end
         else
-          _ -> error
+          error
         end
     end
   end

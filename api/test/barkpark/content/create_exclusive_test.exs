@@ -15,9 +15,9 @@ defmodule Barkpark.Content.CreateExclusiveTest do
   use Barkpark.ConcurrencyCase, async: false
 
   alias Barkpark.{Audit, Content, Tenancy, TenancyFixtures}
-  alias Barkpark.Content.Broadcast
+  alias Barkpark.Content.{Broadcast, Document, Revision}
   alias Barkpark.Tenancy.DefaultScopeCache
-  alias BarkparkWeb.HistoryController
+  alias BarkparkWeb.{HistoryController, MutateController}
 
   @type_name "create_excl_post"
 
@@ -37,6 +37,12 @@ defmodule Barkpark.Content.CreateExclusiveTest do
       )
 
     {:ok, %{ws_id: ws.id, scope: scope}}
+  end
+
+  defp scoped_conn(scope) do
+    Plug.Test.conn(:post, "/")
+    |> Plug.Conn.assign(:current_workspace, %{id: scope[:workspace_id]})
+    |> Plug.Conn.assign(:current_project, %{id: scope[:project_id]})
   end
 
   # Runs `fun` on one held connection and reports that connection's backend pid
@@ -111,6 +117,16 @@ defmodule Barkpark.Content.CreateExclusiveTest do
 
   # Stop one writer after its SELECT has completed and before it can use the result.
   defp park_after_document_read(doc_id, fun) do
+    park_after_query(
+      fn
+        %{query: "SELECT " <> _, params: [^doc_id | _]} -> true
+        _ -> false
+      end,
+      fun
+    )
+  end
+
+  defp park_after_query(matches?, fun) do
     parent = self()
     handler = make_ref()
 
@@ -119,8 +135,9 @@ defmodule Barkpark.Content.CreateExclusiveTest do
         handler,
         [:barkpark, :repo, :query],
         fn
-          _, _, %{source: "documents", query: "SELECT " <> _, params: [^doc_id | _]}, _ ->
-            if Process.delete(handler) do
+          _, _, %{source: "documents"} = meta, _ ->
+            if Process.get(handler) && matches?.(meta) do
+              Process.delete(handler)
               send(parent, {:document_read, self()})
 
               receive do
@@ -395,6 +412,293 @@ defmodule Barkpark.Content.CreateExclusiveTest do
     end
   end
 
+  defp mixed_batch(first, second, dataset, scope, parent) do
+    Process.put(:mixed_batch_test, parent)
+
+    Process.put(:barkpark_mutations_between_barrier, fn ->
+      send(parent, {:first_create, self()})
+
+      receive do
+        :resume_write -> :ok
+      after
+        15_000 -> exit(:write_barrier_timeout)
+      end
+    end)
+
+    mutations =
+      Enum.map([first, second], fn id ->
+        %{"create" => %{"_id" => id, "_type" => @type_name, "title" => id}}
+      end) ++ [%{"publish" => %{"id" => first, "type" => @type_name}}]
+
+    Content.apply_mutations(mutations, dataset, scope)
+  end
+
+  defp wait_for_first_create_or_lock!(task, backend, tries \\ 250)
+
+  defp wait_for_first_create_or_lock!(_task, _backend, 0),
+    do: flunk("second batch neither created a draft nor waited for the first batch")
+
+  defp wait_for_first_create_or_lock!(task, backend, tries) do
+    receive do
+      {:first_create, pid} when pid == task.pid -> :created
+    after
+      20 ->
+        case Repo.query!("SELECT wait_event FROM pg_stat_activity WHERE pid = $1", [backend]) do
+          %{rows: [["advisory"]]} -> :waiting
+          _ -> wait_for_first_create_or_lock!(task, backend, tries - 1)
+        end
+    end
+  end
+
+  test "reverse create and publish batches serialize before either can deadlock",
+       %{dataset: dataset, scope: scope} do
+    parent = self()
+    handler = make_ref()
+
+    # Mutations retries PostgreSQL deadlocks. Count the database error even if
+    # both callers eventually get ordinary results.
+    :ok =
+      :telemetry.attach(
+        handler,
+        [:barkpark, :repo, :query],
+        fn
+          _, _, %{result: {:error, %Postgrex.Error{postgres: %{pg_code: "40P01"}}}}, parent ->
+            if Process.get(:mixed_batch_test) == parent, do: send(parent, :deadlock)
+
+          _, _, _, _ ->
+            :ok
+        end,
+        parent
+      )
+
+    on_exit(fn -> :telemetry.detach(handler) end)
+    {a, a_backend} = writer(fn -> mixed_batch("a", "b", dataset, scope, parent) end)
+    assert_receive {:first_create, pid}, 5_000
+    assert pid == a.pid
+    {b, b_backend} = writer(fn -> mixed_batch("b", "a", dataset, scope, parent) end)
+    assert a_backend != b_backend
+
+    second = wait_for_first_create_or_lock!(b, b_backend)
+    send(a.pid, :resume_write)
+    send(b.pid, :resume_write)
+
+    results = Task.await_many([a, b], 15_000)
+    refute_received :deadlock
+    assert second == :waiting
+
+    assert [
+             {:ok,
+              {_, [%{operation: "create"}, %{operation: "create"}, %{operation: "publish"}]}},
+             {:error, :conflict}
+           ] = results
+
+    assert {:ok, %{title: "a"}} = Content.get_document("a", @type_name, dataset, scope)
+    assert {:ok, %{title: "b"}} = Content.get_document("drafts.b", @type_name, dataset, scope)
+  end
+
+  test "dated createIfNotExists cannot overwrite a clone published during its existence check",
+       %{dataset: dataset, scope: scope} do
+    id = "dated-clone"
+    attrs = %{"_id" => id, "_type" => @type_name, "title" => "from mutation"}
+
+    assert {:ok, _} =
+             Content.clone_document(
+               %{title: "Source"},
+               @type_name,
+               dataset,
+               [doc_id: id] ++ scope
+             )
+
+    {mutation, mutation_pid} =
+      park_after_query(
+        fn
+          %{query: "SELECT " <> _, params: [^id | _]} -> true
+          %{query: "SELECT " <> _, params: [ids | _]} when is_list(ids) -> id in ids
+          _ -> false
+        end,
+        fn ->
+          conn = %{
+            scoped_conn(scope)
+            | path_params: %{"api_version" => "2025-02-19", "workspace_slug" => "default"},
+              params: %{},
+              body_params: %{}
+          }
+
+          MutateController.mutate(conn, %{
+            "dataset" => dataset,
+            "mutations" => [%{"createIfNotExists" => attrs}]
+          })
+        end
+      )
+
+    {publish, publish_pid} =
+      writer(fn -> Content.publish_document(id, @type_name, dataset, scope) end)
+
+    assert mutation_pid != publish_pid
+    state = await_result_or_advisory_lock!(publish, publish_pid, 250)
+    send(mutation.pid, :resume_write)
+    result = Task.await(mutation, 15_000)
+
+    {:ok, published} =
+      case state do
+        {:finished, result} -> result
+        :waiting -> Task.await(publish, 15_000)
+      end
+
+    assert {:ok, %{rev: rev, title: "Source (copy)"}} =
+             Content.get_document(id, @type_name, dataset, scope)
+
+    assert rev == published.rev
+    assert state == :waiting
+    assert %{status: 409, resp_body: body} = result
+    assert Jason.decode!(body)["error"]["details"]["draft"] == "drafts." <> id
+  end
+
+  test "ifAbsent restore retries when the row that won the insert disappears",
+       %{dataset: dataset, scope: scope} do
+    id = "restore-vanishing-row"
+
+    assert {:ok, original} =
+             Content.create_document(
+               @type_name,
+               %{"doc_id" => id, "title" => "History"},
+               dataset,
+               scope
+             )
+
+    [revision] = Content.list_revisions(id, @type_name, dataset, scope)
+    assert {:ok, _} = Content.delete_document(original.doc_id, @type_name, dataset, scope)
+
+    parent = self()
+    on_exit(fn -> Application.delete_env(:barkpark, :writer_fault) end)
+
+    Application.put_env(:barkpark, :writer_fault, {
+      :insert_only_before_insert,
+      fn ->
+        create =
+          Task.async(fn ->
+            Content.create_document(
+              @type_name,
+              %{"doc_id" => id, "title" => "Gone"},
+              dataset,
+              scope
+            )
+          end)
+
+        send(parent, {:competing, Task.await(create, 5_000)})
+      end
+    })
+
+    {restore, _backend} =
+      park_after_query(
+        fn
+          %{result: {:error, %Postgrex.Error{postgres: %{code: :unique_violation}}}} -> true
+          _ -> false
+        end,
+        fn ->
+          HistoryController.restore(scoped_conn(scope), %{
+            "id" => revision.id,
+            "type" => @type_name,
+            "dataset" => dataset,
+            "ifAbsent" => true
+          })
+        end
+      )
+
+    assert_receive {:competing, {:ok, competing}}
+    Application.delete_env(:barkpark, :writer_fault)
+    assert {:ok, _} = Content.delete_document(competing.doc_id, @type_name, dataset, scope)
+    send(restore.pid, :resume_write)
+
+    assert %{status: 200} = Task.await(restore, 15_000)
+
+    assert {:ok, %{title: "History"}} =
+             Content.get_document(original.doc_id, @type_name, dataset, scope)
+  end
+
+  test "restore rejects historical IDs with repeated draft prefixes",
+       %{dataset: dataset, scope: scope} do
+    historical =
+      %Revision{
+        doc_id: "drafts.drafts.history",
+        title: "History",
+        content: %{},
+        status: "draft",
+        action: "create",
+        type: @type_name,
+        dataset: dataset,
+        workspace_id: scope[:workspace_id],
+        project_id: scope[:project_id]
+      }
+      |> Repo.insert!()
+
+    response =
+      HistoryController.restore(scoped_conn(scope), %{
+        "id" => historical.id,
+        "type" => @type_name,
+        "dataset" => dataset
+      })
+
+    assert %{status: 422, resp_body: body} = response
+    assert Jason.decode!(body)["error"]["details"]["doc_id"] == ["use a single drafts. prefix"]
+
+    assert {:error, %Ecto.Changeset{errors: [doc_id: _]}} =
+             Content.check_restore(historical.id, @type_name, dataset, scope)
+
+    assert {:error, %Ecto.Changeset{errors: [doc_id: _]}} =
+             Content.upsert_document(@type_name, %{"doc_id" => historical.doc_id}, dataset, scope)
+
+    assert {:error, :not_found} =
+             Content.get_document(historical.doc_id, @type_name, dataset, scope)
+  end
+
+  test "lifecycle refuses repeated draft prefixes and exact deletion can clean up a legacy row",
+       %{dataset: dataset, scope: scope} do
+    assert {:ok, draft} =
+             Content.create_document(
+               @type_name,
+               %{"doc_id" => "drafts.valid", "title" => "Valid"},
+               dataset,
+               scope
+             )
+
+    assert {:ok, %{doc_id: "valid"}} =
+             Content.publish_document(draft.doc_id, @type_name, dataset, scope)
+
+    assert {:ok, %{doc_id: "drafts.valid"}} =
+             Content.unpublish_document(draft.doc_id, @type_name, dataset, scope)
+
+    id = "drafts.drafts.valid"
+
+    legacy =
+      %Document{
+        doc_id: id,
+        type: @type_name,
+        dataset: dataset,
+        dataset_id: draft.dataset_id,
+        workspace_id: draft.workspace_id,
+        project_id: draft.project_id,
+        status: "draft",
+        title: "Legacy",
+        rev: "legacy",
+        content: %{}
+      }
+      |> Repo.insert!()
+
+    for operation <- [:publish_document, :unpublish_document, :discard_draft, :delete_document] do
+      assert {:error, %Ecto.Changeset{errors: [doc_id: {"use a single drafts. prefix", _}]}} =
+               apply(Content, operation, [id, @type_name, dataset, scope])
+    end
+
+    assert {:ok, %{id: legacy_id}} =
+             Content.delete_exact_draft(id, @type_name, dataset, legacy.rev, scope)
+
+    assert legacy_id == legacy.id
+
+    assert {:ok, %{title: "Valid"}} =
+             Content.get_document(draft.doc_id, @type_name, dataset, scope)
+  end
+
   test "an unfenced history restore that loses its insert to a clone returns 409",
        %{dataset: dataset, scope: scope} do
     id = "restore-clone-race"
@@ -413,12 +717,7 @@ defmodule Barkpark.Content.CreateExclusiveTest do
 
     {restore, restore_pid} =
       park_after_document_read(draft_id, fn ->
-        conn =
-          Plug.Test.conn(:post, "/")
-          |> Plug.Conn.assign(:current_workspace, %{id: scope[:workspace_id]})
-          |> Plug.Conn.assign(:current_project, %{id: scope[:project_id]})
-
-        HistoryController.restore(conn, %{
+        HistoryController.restore(scoped_conn(scope), %{
           "id" => revision.id,
           "type" => @type_name,
           "dataset" => dataset

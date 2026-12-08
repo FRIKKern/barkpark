@@ -293,13 +293,7 @@ defmodule Barkpark.Content.Mutations do
         Repo.transaction(fn ->
           Barkpark.Content.BatchFault.before_write!()
 
-          :ok =
-            CreateDestination.lock_batch_destinations!(
-              mutations,
-              dataset,
-              @direct_publish_refused_types,
-              opts
-            )
+          :ok = CreateDestination.lock_batch_destinations!(mutations, dataset, opts)
 
           :ok = serialize_unscoped_batch(opts)
           tx_id = Writer.generate_rev()
@@ -561,7 +555,15 @@ defmodule Barkpark.Content.Mutations do
   # delete (the create family, patch), the answer is a 409 naming the twin:
   # no write here destroys a draft the client did not name. `drafts.<id>` ids
   # and the `/v1` route (no `exact_ids`) are untouched.
-  defp with_exact_id(m, dataset, opts, apply) do
+  # deleteExactDraft accepts legacy IDs at a named revision for cleanup.
+  defp with_exact_id(%{"delete" => %{"id" => id}} = m, dataset, opts, apply) do
+    with :ok <- Writer.refuse_repeated_draft_prefix(id),
+         do: apply_with_id_mode(m, dataset, opts, apply)
+  end
+
+  defp with_exact_id(m, dataset, opts, apply), do: apply_with_id_mode(m, dataset, opts, apply)
+
+  defp apply_with_id_mode(m, dataset, opts, apply) do
     if Keyword.get(opts, :exact_ids, false) do
       case exact_id(m, dataset, opts) do
         {:ok, m} -> apply.(m)
@@ -596,16 +598,18 @@ defmodule Barkpark.Content.Mutations do
     end
   end
 
-  defp exact_id(%{"createIfNotExists" => %{} = attrs} = m, dataset, opts) do
-    with {:bare, id, type} <- bare(attrs["_id"], attrs["_type"] || attrs["type"]),
-         false <- row?(id, type, dataset, opts),
-         :ok <- no_draft_twin(id, type, dataset, opts) do
-      {:ok, %{"createOrReplace" => attrs, "publish" => true}}
-    else
-      # `x` exists: today's createIfNotExists answers the noop.
-      true -> {:ok, m}
-      :not_bare -> {:ok, m}
-      error -> error
+  defp exact_id(%{"createIfNotExists" => %{"_id" => id} = attrs} = m, dataset, opts)
+       when is_binary(id) do
+    case bare(CreateDestination.requested_id(attrs), attrs["_type"] || attrs["type"]) do
+      {:bare, id, type} ->
+        case CreateDestination.exact_create_if_not_exists(id, type, dataset, opts) do
+          :publish -> {:ok, %{"createOrReplace" => Map.put(attrs, "_id", id), "publish" => true}}
+          :noop -> {:ok, m}
+          error -> error
+        end
+
+      :not_bare ->
+        {:ok, m}
     end
   end
 
@@ -1043,7 +1047,7 @@ defmodule Barkpark.Content.Mutations do
   # caller who names `drafts.<id>` asks for the draft row itself, so only that row is checked.
   defp apply_one(%{"createIfNotExists" => attrs}, dataset, opts) do
     type = attrs["_type"] || attrs["type"]
-    id = attrs["_id"] || attrs["doc_id"]
+    id = CreateDestination.requested_id(attrs)
 
     case id && type && CreateDestination.find_for_create_if_not_exists(id, type, dataset, opts) do
       {:ok, existing} ->

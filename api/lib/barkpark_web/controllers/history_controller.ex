@@ -236,6 +236,9 @@ defmodule BarkparkWeb.HistoryController do
       {:error, :conflict} = conflict ->
         restore_error(conn, conflict)
 
+      {:error, %Ecto.Changeset{}} = error ->
+        restore_error(conn, error)
+
       {:error, {reason, _details}} = error when reason in [:rev_mismatch, :halted] ->
         restore_error(conn, error)
     end

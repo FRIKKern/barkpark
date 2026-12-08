@@ -6,13 +6,13 @@ defmodule Barkpark.Content.Writer.CreateDestination do
   alias Barkpark.{Content, Repo}
   alias Barkpark.Content.{Document, DraftId, InsertOnly, Scope, WriteScope, Writer}
 
-  def lock_batch_destinations!(mutations, dataset, refused_types, opts) do
+  def lock_batch_destinations!(mutations, dataset, opts) do
     # Take these locks before a draft insert or audit write in the batch.
     # A publish can consume a draft created earlier in the same transaction.
     # Sort the canonical IDs so batches sharing destinations lock them in order.
     ids =
       mutations
-      |> Enum.map(&batch_destination(&1, refused_types, !!opts[:exact_ids]))
+      |> Enum.map(&batch_destination/1)
       |> Enum.reject(&is_nil/1)
       |> Enum.uniq()
       |> Enum.sort()
@@ -25,47 +25,43 @@ defmodule Barkpark.Content.Writer.CreateDestination do
     end
   end
 
-  defp batch_destination(%{"publish" => %{"id" => id, "type" => type}}, _, _)
+  defp batch_destination(%{"create" => attrs}), do: canonical_id(attrs)
+  defp batch_destination(%{"createOrReplace" => attrs}), do: canonical_id(attrs)
+  defp batch_destination(%{"createIfNotExists" => attrs}), do: canonical_id(attrs)
+
+  defp batch_destination(%{"publish" => %{"id" => id, "type" => type}})
        when is_binary(id) and is_binary(type),
        do: DraftId.published_id(id)
 
-  defp batch_destination(%{"createIfNotExists" => attrs}, _, _),
-    do: canonical_id(attrs)
+  defp batch_destination(%{"replace" => attrs}), do: canonical_id(attrs)
+  defp batch_destination(_mutation), do: nil
 
-  defp batch_destination(mutation, refused_types, exact_ids?) do
-    with %{} = attrs <- direct_publish_attrs(mutation, exact_ids?),
-         type when is_binary(type) <- attrs["_type"] || attrs["type"],
-         false <- type in refused_types do
-      canonical_id(attrs)
-    else
+  defp canonical_id(attrs) do
+    case requested_id(attrs) do
+      id when is_binary(id) -> DraftId.published_id(id)
       _ -> nil
     end
   end
 
-  defp canonical_id(attrs) when is_map(attrs) do
+  def requested_id(attrs) when is_map(attrs) do
     attrs = Writer.from_envelope(attrs)
-    id = attrs["doc_id"] || attrs[:doc_id]
-    if is_binary(id), do: DraftId.published_id(id)
+    attrs["doc_id"] || attrs[:doc_id]
   end
 
-  defp canonical_id(_attrs), do: nil
+  def requested_id(_attrs), do: nil
 
-  defp direct_publish_attrs(%{"createOrReplace" => attrs, "publish" => true}, _exact_ids?),
-    do: attrs
+  # The dated route requires a bare destination to be published. Read both IDs
+  # together under the batch's lock so a twin moving to published stays visible.
+  def exact_create_if_not_exists(id, type, dataset, opts) do
+    draft_id = DraftId.draft_id(id)
+    ids = Content.resolvable_doc_ids([id, draft_id], type, dataset, opts)
 
-  # Exact-ID creates with bare IDs can be rewritten as direct publishes.
-  defp direct_publish_attrs(%{"createOrReplace" => attrs} = mutation, true)
-       when not is_map_key(mutation, "publish"),
-       do: bare_id_attrs(attrs)
-
-  defp direct_publish_attrs(%{"create" => attrs}, true), do: bare_id_attrs(attrs)
-  defp direct_publish_attrs(_mutation, _exact_ids?), do: nil
-
-  defp bare_id_attrs(%{"_id" => id} = attrs) when is_binary(id) do
-    unless DraftId.draft?(id), do: attrs
+    cond do
+      MapSet.member?(ids, id) -> :noop
+      MapSet.member?(ids, draft_id) -> {:error, {:draft_twin_exists, id}}
+      true -> :publish
+    end
   end
-
-  defp bare_id_attrs(_attrs), do: nil
 
   def find_for_create_if_not_exists(id, type, dataset, opts) do
     case Content.get_document(DraftId.draft_id(id), type, dataset, opts) do

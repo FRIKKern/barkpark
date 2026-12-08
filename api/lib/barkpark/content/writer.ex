@@ -1335,7 +1335,8 @@ defmodule Barkpark.Content.Writer do
     # refused dataset resolution errors out here, never a silent NULL stamp.
     # The stamp stays BEFORE Sheets.hydrate_sheet_embed_snapshots and the
     # body_html render path (both read the stamped scope keys).
-    with :ok <- refuse_non_map_block_elements(attrs, opts),
+    with :ok <- refuse_repeated_draft_prefix(raw_id),
+         :ok <- refuse_non_map_block_elements(attrs, opts),
          {:ok, attrs} <- WriteScope.put_scope_attrs(attrs, opts),
          attrs =
            attrs
@@ -2402,24 +2403,20 @@ defmodule Barkpark.Content.Writer do
         do: attrs["doc_id"] || attrs["_id"] || attrs[:doc_id],
         else: attrs["_id"] || attrs["doc_id"]
 
-    if is_binary(id) do
-      published_id = DraftId.published_id(id)
-
-      cond do
-        DraftId.draft?(published_id) ->
-          changeset = Ecto.Changeset.change(%Document{})
-          {:error, Ecto.Changeset.add_error(changeset, :doc_id, "use a single drafts. prefix")}
-
-        String.starts_with?(published_id, "versions.") ->
-          {:error, {:versions_id_not_supported, id}}
-
-        true ->
-          :ok
-      end
-    else
-      :ok
+    with :ok <- refuse_repeated_draft_prefix(id) do
+      if is_binary(id) && String.starts_with?(DraftId.published_id(id), "versions."),
+        do: {:error, {:versions_id_not_supported, id}},
+        else: :ok
     end
   end
+
+  @doc false
+  def refuse_repeated_draft_prefix("drafts.drafts." <> _) do
+    changeset = Ecto.Changeset.change(%Document{})
+    {:error, Ecto.Changeset.add_error(changeset, :doc_id, "use a single drafts. prefix")}
+  end
+
+  def refuse_repeated_draft_prefix(_), do: :ok
 
   # Same `validation_failed` / `unknown_fields` envelope the orphan-key refusal
   # uses, so a machine consumer keys on one field for both routing refusals.

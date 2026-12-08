@@ -43,6 +43,7 @@ defmodule Barkpark.Content.Lifecycle do
     Document,
     DraftId,
     EmptyListMembers,
+    InsertOnly,
     PrePublishFences,
     Sheets,
     StrengthenOnPublish,
@@ -82,7 +83,8 @@ defmodule Barkpark.Content.Lifecycle do
   Fires `:before_publish` (halt-capable) and `:after_publish` (async).
   """
   def publish_document(published_doc_id, type, dataset, opts \\ []) do
-    with :ok <- ensure_may_publish(opts) do
+    with :ok <- Writer.refuse_repeated_draft_prefix(published_doc_id),
+         :ok <- ensure_may_publish(opts) do
       span_write(:publish, opts, fn ->
         do_publish_document(published_doc_id, type, dataset, opts)
       end)
@@ -113,7 +115,8 @@ defmodule Barkpark.Content.Lifecycle do
 
     # The draft-only seat gate, as publish_document/4 runs it: a direct
     # publish changes the published row too (task-0d5ac677450d4c8c).
-    with :ok <- ensure_may_publish(opts) do
+    with :ok <- Writer.refuse_repeated_draft_prefix(draft.doc_id),
+         :ok <- ensure_may_publish(opts) do
       span_write(:publish, opts, fn ->
         publish_draft(draft, DraftId.published_id(draft.doc_id), type, dataset, opts)
       end)
@@ -437,13 +440,28 @@ defmodule Barkpark.Content.Lifecycle do
           # The `Repo.transaction` below simply JOINS it; its `Repo.rollback/1`
           # arms (a changeset error, a `:rev_mismatch` from `fenced_delete`)
           # surface as the same `{:error, reason}` this code returned before.
+
+          # A standalone publish takes the same destination lock as a clone
+          # or create-if-absent batch before it moves the draft. A batch locks
+          # its destinations up front, before touching any document rows.
+          standalone? = not Repo.in_transaction?()
+
           result =
             Broadcast.write_atomically(fn ->
               txn =
                 Repo.transaction(fn ->
+                  if standalone? do
+                    InsertOnly.lock!(
+                      pid,
+                      dataset,
+                      pub_attrs["workspace_id"],
+                      pub_attrs["project_id"]
+                    )
+                  end
+
                   # ── THE CROSS-doc_id TOCTOU CLOSE (acrc-dedup-toctou-serialize) ──
                   #
-                  # FIRST STATEMENT IN THE TRANSACTION, and it must stay first.
+                  # Take the scope lock before reading or writing any document rows here.
                   # `AuthoringWall.enforce/5` above ran E4 BEFORE this
                   # transaction existed, so its verdict describes a corpus that
                   # nothing holds still. Two publishes carrying DIFFERENT
@@ -982,7 +1000,8 @@ defmodule Barkpark.Content.Lifecycle do
   (halt-capable) and `:after_unpublish` (async).
   """
   def unpublish_document(published_doc_id, type, dataset, opts \\ []) do
-    with :ok <- ensure_may_publish(opts) do
+    with :ok <- Writer.refuse_repeated_draft_prefix(published_doc_id),
+         :ok <- ensure_may_publish(opts) do
       span_write(:unpublish, opts, fn ->
         do_unpublish_document(published_doc_id, type, dataset, opts)
       end)
@@ -1124,11 +1143,13 @@ defmodule Barkpark.Content.Lifecycle do
   `{:error, {:rev_mismatch, %{expected, actual, id}}}`. The Studio passes the
   rev its editor shows (task-1c2abacebe9e2402); `/v1` callers do not.
   """
-  def discard_draft(published_doc_id, type, dataset, opts \\ []),
-    do:
+  def discard_draft(published_doc_id, type, dataset, opts \\ []) do
+    with :ok <- Writer.refuse_repeated_draft_prefix(published_doc_id) do
       span_write(:discard_draft, opts, fn ->
         do_discard_draft(published_doc_id, type, dataset, opts)
       end)
+    end
+  end
 
   defp do_discard_draft(published_doc_id, type, dataset, opts) do
     did = DraftId.draft_id(published_doc_id)
@@ -1211,7 +1232,8 @@ defmodule Barkpark.Content.Lifecycle do
   def delete_document(doc_id, type, dataset, opts \\ []) do
     # A listed fixed document is not deleted (Content.FixedDocuments); bulk
     # dataset/workspace removal and the sync mirror pass `fixed_documents: :skip`.
-    with :ok <- Barkpark.Content.FixedDocuments.check_delete(doc_id, type, dataset, opts),
+    with :ok <- Writer.refuse_repeated_draft_prefix(doc_id),
+         :ok <- Barkpark.Content.FixedDocuments.check_delete(doc_id, type, dataset, opts),
          do: span_write(:delete, opts, fn -> do_delete_document(doc_id, type, dataset, opts) end)
   end
 
@@ -1323,6 +1345,7 @@ defmodule Barkpark.Content.Lifecycle do
   Remove only the explicitly named draft at the caller's revision. The published
   twin is never read or removed. Recovery history is required for this operation:
   deleting the row, its revision snapshot and its mutation event commit together.
+  The revision fence also allows cleanup of legacy IDs with repeated draft prefixes.
   """
   def delete_exact_draft(doc_id, type, dataset, expected_rev, opts \\ [])
 
