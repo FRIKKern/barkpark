@@ -40,7 +40,7 @@ import { atSource, ledger, LEDGER_MARKER, readDesignSource } from "./part-e.mjs"
 //   colour fallback does under Part E.
 //   Blanked before counting (newline-preserving, so no regex spans the gap):
 //     1. every BEGIN/END GENERATED region — an emitted size is not a hand-stamp;
-//     2. comments (CSS block, HTML, HEEx) and the contents of CSS strings and URLs;
+//     2. comments (CSS block, HTML, HEEx, Elixir) and the contents of CSS strings and URLs;
 //     3. `@media` and `@container` preludes. A `max-width` breakpoint selects a
 //        responsive rule. The count includes declarations inside the block.
 console.log("\ndesign/check.mjs — Part O: hand-stamped type/measure literal ratchet");
@@ -62,7 +62,18 @@ console.log("\ndesign/check.mjs — Part O: hand-stamped type/measure literal ra
   const ELIXIR_SIGIL = /~([a-z]|[A-Z][A-Z0-9]*)("""|'''|[([{</|"'])/y;
   const SIGIL_CLOSERS = new Map([["(", ")"], ["[", "]"], ["{", "}"], ["<", ">"]]);
   const ELIXIR_CHAR = /(?<![\p{ID_Continue}@])\?\\?./suy;
+  const ELIXIR_ESCAPE = /\\(?:x([0-9a-fA-F]{2})|u(?:([0-9a-fA-F]{4})|\{([0-9a-fA-F]{1,6})\})|(\r\n|.))/suy;
+  const ELIXIR_ESCAPES = new Map(Object.entries({
+    a: "\x07", b: "\b", e: "\x1b", f: "\f", n: "\n", r: "\r", s: " ", t: "\t", v: "\v",
+    "\n": "", "\r\n": "",
+  }));
   const isQuote = (char) => char === '"' || char === "'";
+
+  function decodeElixirEscape([, byte, unicode, braced, char]) {
+    if (char !== undefined) return ELIXIR_ESCAPES.get(char) ?? char;
+    const codePoint = parseInt(byte ?? unicode ?? braced, 16);
+    return codePoint <= 0x10ffff ? String.fromCodePoint(codePoint) : "\uFFFD";
+  }
 
   function decodeCssName(name) {
     return name.replace(CSS_ESCAPE, (_, hex, char) => {
@@ -95,9 +106,10 @@ console.log("\ndesign/check.mjs — Part O: hand-stamped type/measure literal ra
     return css.length;
   }
 
-  function blankTypeCss(css) {
+  function blankTypeCss(css, recordBlank) {
     let result = "", copiedThrough = 0;
     const blank = (start, end) => {
+      recordBlank?.(start, end);
       result += css.slice(copiedThrough, start) + typeBlank(css.slice(start, end));
       copiedThrough = end;
     };
@@ -175,9 +187,9 @@ console.log("\ndesign/check.mjs — Part O: hand-stamped type/measure literal ra
       return end === -1 ? source.length : end;
     }
 
-    function elixirQuotedEnd(start, delimiter, interpolates, literals) {
+    function elixirQuotedEnd(start, delimiter, escaped, parts) {
       const close = SIGIL_CLOSERS.get(delimiter) ?? delimiter;
-      const interpolations = literals && [];
+      const interpolations = parts && [];
       let i = start;
       for (; i < source.length; i++) {
         if (source.startsWith(close, i) &&
@@ -186,35 +198,37 @@ console.log("\ndesign/check.mjs — Part O: hand-stamped type/measure literal ra
         }
         if (source[i] === "\\") {
           i++;
-        } else if (interpolates && source.startsWith("#{", i)) {
-          const nested = literals && [];
+        } else if (escaped && source.startsWith("#{", i)) {
+          const nested = parts && [];
           const end = expressionEnd(i + 1, nested);
-          interpolations?.push({ start: i, end, literals: nested });
+          interpolations?.push({ start: i, end, parts: nested });
           i = end - 1;
         }
       }
-      literals?.push({ start, end: Math.min(i, source.length), interpolations });
+      parts?.push({ start, end: Math.min(i, source.length), interpolations, escaped });
       return Math.min(i + close.length, source.length);
     }
 
-    function expressionEnd(start, literals) {
+    function expressionEnd(start, parts) {
       let depth = 1;
       for (let i = start + 1; i < source.length; i++) {
         const char = source[i];
         if (isQuote(char)) {
           const triple = char.repeat(3);
           const delimiter = source.startsWith(triple, i) ? triple : char;
-          i = elixirQuotedEnd(i + delimiter.length, delimiter, true, literals) - 1;
+          i = elixirQuotedEnd(i + delimiter.length, delimiter, true, parts) - 1;
         } else if (char === "~") {
           ELIXIR_SIGIL.lastIndex = i;
           const sigil = ELIXIR_SIGIL.exec(source);
-          if (sigil) i = elixirQuotedEnd(i + sigil[0].length, sigil[2], /[a-z]/.test(sigil[1]), literals) - 1;
+          if (sigil) i = elixirQuotedEnd(i + sigil[0].length, sigil[2], /[a-z]/.test(sigil[1]), parts) - 1;
         } else if (char === "?") {
           ELIXIR_CHAR.lastIndex = i;
           if (ELIXIR_CHAR.test(source)) i = ELIXIR_CHAR.lastIndex - 1;
         } else if (char === "#") {
-          const end = source.indexOf("\n", i + 1);
-          if (end === -1) return source.length;
+          const newline = source.indexOf("\n", i + 1);
+          const end = newline === -1 ? source.length : newline;
+          if (parts) parts.push({ start: i, end });
+          else blank(i, end);
           i = end;
         } else if (char === "{") {
           depth++;
@@ -226,35 +240,54 @@ console.log("\ndesign/check.mjs — Part O: hand-stamped type/measure literal ra
       return source.length;
     }
 
-    function blankStyleLiteral(start, end, interpolations) {
-      // Treat each interpolation as one opaque CSS value. Elixir quotes and
-      // comment markers inside it cannot change the surrounding CSS context.
-      let css = "", cursor = start;
-      for (const span of interpolations) {
-        css += source.slice(cursor, span.start) + "x".padEnd(span.end - span.start);
-        cursor = span.end;
-      }
-      const blanked = blankTypeCss(css + source.slice(cursor, end));
+    function blankStyleLiteral({ start, end, interpolations, escaped }) {
+      let css = "";
+      const spans = [];
+      for (let i = start, interpolationIndex = 0; i < end;) {
+        const interpolation = interpolations[interpolationIndex];
+        if (interpolation?.start === i) {
+          // The CSS scanner sees one opaque value for the entire interpolation.
+          spans.push({ cssIndex: css.length, ...interpolation });
+          css += "x";
+          i = interpolation.end;
+          interpolationIndex++;
+          continue;
+        }
 
-      let result = "";
-      cursor = start;
-      for (const span of interpolations) {
-        result += blanked.slice(cursor - start, span.start - start);
-        // If the placeholder was blanked, preserve the original line breaks.
-        // Otherwise visit the literals inside the interpolation on their own.
-        result += blanked[span.start - start] === "x"
-          ? blankStyleExpression(span.start, span.end, span.literals)
-          : typeBlank(source.slice(span.start, span.end));
-        cursor = span.end;
+        let value = source[i], next = i + 1;
+        if (escaped && value === "\\") {
+          ELIXIR_ESCAPE.lastIndex = i;
+          const match = ELIXIR_ESCAPE.exec(source);
+          if (match && ELIXIR_ESCAPE.lastIndex <= end) {
+            value = decodeElixirEscape(match);
+            next = ELIXIR_ESCAPE.lastIndex;
+          }
+        }
+        spans.push({ cssIndex: css.length, start: i, end: next });
+        css += value;
+        i = next;
       }
-      return result + blanked.slice(cursor - start);
+
+      // Keep source offsets for diagnostics. Record whole CSS blank ranges so
+      // an escape that decoded to whitespace inside a comment is blanked too.
+      const ignored = new Uint8Array(css.length);
+      blankTypeCss(css, (from, to) => ignored.fill(1, from, to));
+      return spans.map((span) => {
+        const text = source.slice(span.start, span.end);
+        if (ignored[span.cssIndex]) return typeBlank(text);
+        if (span.parts) return blankStyleExpression(span.start, span.end, span.parts);
+        return text;
+      }).join("");
     }
 
-    function blankStyleExpression(start, end, literals) {
+    function blankStyleExpression(start, end, parts) {
       let result = "", cursor = start;
-      for (const literal of literals) {
-        result += source.slice(cursor, literal.start) + blankStyleLiteral(literal.start, literal.end, literal.interpolations);
-        cursor = literal.end;
+      for (const part of parts) {
+        result += source.slice(cursor, part.start);
+        result += part.interpolations
+          ? blankStyleLiteral(part)
+          : typeBlank(source.slice(part.start, part.end));
+        cursor = part.end;
       }
       return result + source.slice(cursor, end);
     }
@@ -294,9 +327,9 @@ console.log("\ndesign/check.mjs — Part O: hand-stamped type/measure literal ra
           i = skipSpace(i + 1);
           const isStyle = source.slice(nameStart, nameEnd).toLowerCase() === "style";
           if (source[i] === "{") {
-            const literals = isStyle ? [] : undefined;
-            const end = expressionEnd(i, literals);
-            if (literals?.length) replace(i, end, blankStyleExpression(i, end, literals));
+            const parts = isStyle ? [] : undefined;
+            const end = expressionEnd(i, parts);
+            if (parts?.length) replace(i, end, blankStyleExpression(i, end, parts));
             i = end;
           } else if (isQuote(source[i])) {
             const end = htmlQuotedEnd(i);

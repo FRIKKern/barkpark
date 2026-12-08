@@ -409,6 +409,42 @@ export async function selftest() {
       ["a declaration after a CSS comment in a HEEx style expression", `
 <div style={"/* font-size: 13px; */ max-width: 644px;"}>Example</div>
 `, "max-width: 644px;", layout],
+      ["a declaration after an escaped CSS string containing a comment opener", String.raw`
+<div style={"--hint: \"/*\"; max-width: 644px;"}>Example</div>
+`, "max-width: 644px;", layout],
+      ["escaped CSS comment delimiters before a declaration colon", String.raw`
+<div style={"max-width\/\*comment\*\/: 644px;"}>Example</div>
+`, "max-width : 644px;", layout, String.raw`max-width\/\*comment\*\/: 644px;`],
+      ["hex escapes for CSS comment delimiters and whitespace", String.raw`
+<div style={"max-width\x2f\u002a\u{20}\x2a\u{2f}: 644px;"}>Example</div>
+`, "max-width : 644px;", layout, String.raw`max-width\x2f\u002a\u{20}\x2a\u{2f}: 644px;`],
+      ["a declaration after a quoted CSS comment opener in a raw sigil", `
+<div style={~S(--hint: "/*"; max-width: 644px;)}>Example</div>
+`, "max-width: 644px;", layout],
+      ["a CSS escaped quote in a raw sigil", String.raw`
+<div style={~S(--hint: "\"/*"; max-width: 644px;)}>Example</div>
+`, "max-width: 644px;", layout],
+      ["an Elixir line comment before a style literal", `
+<div style={
+  # font-size: 13px;
+  "max-width: 644px;"
+}>Example</div>
+`, "max-width: 644px;", layout],
+      ["an Elixir line comment in a non-style attribute", `
+<div data-x={
+  # font-size: 13px;
+  @x
+}></div>
+`, null, layout],
+      ["an Elixir line comment inside a style interpolation after escapes", String.raw`
+<div style={"--hint: \u0022/*\u{22}; #{
+  # font-size: 13px;
+  "max-width: 644px;"
+}"}>Example</div>
+`, "max-width: 644px;", layout],
+      ["an interpolation inside an escaped CSS string", String.raw`
+<div style={~s(--hint: \"#{"font-size: 13px;"}\"; max-width: 644px;)}>Example</div>
+`, "max-width: 644px;", layout],
       ["an inline style after an escaped brace in a sigil", String.raw`
 <div data-note={~s(\{)} style="max-width/**/: 644px;">Example</div>
 `, "max-width : 644px;", layout, "max-width/**/: 644px;"],
