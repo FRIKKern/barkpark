@@ -6,7 +6,7 @@
 import { createElement, useEffect } from 'react'
 import type { ComponentType, ReactElement } from 'react'
 import { imageUrl } from '@barkpark/core'
-import type { RenditionPreset } from '@barkpark/core'
+import type { ImageUrlOptions, RenditionPreset } from '@barkpark/core'
 
 /** Unresolved reference to an image asset (the default shape in stored documents). */
 export interface ImageAssetRef {
@@ -127,18 +127,6 @@ function getAssetId(asset: ImageAsset): string | undefined {
   return a._ref || a._id || a.assetId || undefined
 }
 
-// True for the reference shape with a `_ref` under `asset`: a preset applies
-// to it (core turns the preset into transform params on its image route).
-function hasImageRef(asset: ImageAsset): boolean {
-  return typeof asset !== 'string' && 'asset' in asset && !!asset.asset?._ref
-}
-
-function getAssetUrl(asset: ImageAsset): string | undefined {
-  if (typeof asset === 'string') return asset
-  if ('url' in asset && typeof asset.url === 'string' && asset.url) return asset.url
-  return undefined
-}
-
 function getMetadata(asset: ImageAsset): ImageAssetMetadata | undefined {
   if (typeof asset === 'string') return undefined
   if ('metadata' in asset) return asset.metadata
@@ -152,92 +140,41 @@ function getMetadata(asset: ImageAsset): ImageAssetMetadata | undefined {
   } as ImageAssetMetadata
 }
 
-/**
- * Pure src resolution — no user-visible side effects, so it's safe to call on
- * every render (including concurrent/aborted renders that never commit).
- *
- * Returns the built `src`, or `missAsset` set for the one case that used to warn
- * and invoke the user callback during render: an asset with a resolvable id but
- * no inline `.url` and no `baseUrl`. The caller reports that miss from an effect
- * (once per COMMIT) instead — see {@link BarkparkImage}.
- *
- * (The `preset`-without-id dev warning stays here: it's a one-shot module flag,
- * not a per-render user callback, so it can't double-fire a caller's analytics.)
- */
+// undefined means the asset has no URL. null reports an id-only asset
+// whose missing base URL should be reported after the render commits.
 function computeImageSrc(
   asset: ImageAsset | null | undefined,
   baseUrl: string | undefined,
   preset: RenditionPreset | undefined,
   pathPrefix: string | undefined,
   dataset: string | undefined,
-): { src?: string; missAsset?: ImageAsset } {
-  // An unset optional image field (`null`/`undefined`) renders nothing — guard
-  // before the getAsset* helpers, which use `in` and would throw on a nullish asset.
-  if (asset == null) return {}
+): string | null | undefined {
+  if (asset == null) return
 
-  let src: string | undefined
-  // Include baseUrl/pathPrefix/dataset only when set — an unset prop never widens the path.
-  const imgOpts: {
-    preset?: RenditionPreset
-    baseUrl?: string
-    pathPrefix?: string
-    dataset?: string
-  } = {}
-  if (baseUrl) imgOpts.baseUrl = baseUrl
-  if (pathPrefix) imgOpts.pathPrefix = pathPrefix
-  if (dataset) imgOpts.dataset = dataset
-  // A `preset` requests a server rendition — prefer it over the inline url, using
-  // the same core helper as the SDK.
+  const id = getAssetId(asset)
+  const opts: ImageUrlOptions = {}
+  if (baseUrl) opts.baseUrl = baseUrl
+  if (pathPrefix) opts.pathPrefix = pathPrefix
+  if (dataset) opts.dataset = dataset
   if (preset) {
-    // A preset only applies to an asset with a resolvable id — core's imageUrl
-    // returns a bare URL string / id-less asset unchanged, silently serving the
-    // full-size original. Warn once so that invisible fallback isn't a mystery.
-    if (getAssetId(asset) === undefined && !hasImageRef(asset) && !warnedPresetWithoutId) {
+    const hasImageRef = typeof asset !== 'string' && 'asset' in asset && asset.asset?._ref
+    if (!id && !hasImageRef && !warnedPresetWithoutId) {
       warnedPresetWithoutId = true
       console.warn(
-        `[BarkparkImage] preset '${preset}' requested but the asset has no resolvable id (bare URL string or missing _ref/_id); serving the full-size original instead of the rendition.`,
+        `[BarkparkImage] preset '${preset}' requested but the asset has no resolvable id. Serving the original image.`,
       )
     }
-    src = imageUrl(asset, { ...imgOpts, preset }) ?? undefined
+    const rendition = imageUrl(asset, { ...opts, preset })
+    if (rendition) return rendition
   }
-  if (!src) {
-    if (typeof asset === 'string') {
-      // A bare URL string is how Barkpark stores image fields. Prepend baseUrl
-      // when it's a relative path.
-      src = baseUrl && asset.startsWith('/') ? `${baseUrl.replace(/\/+$/, '')}${asset}` : asset
-    } else {
-      // An expanded asset's inline `.url` is likewise stored relative. Prepend
-      // baseUrl when it's a relative path.
-      const inline = getAssetUrl(asset)
-      src =
-        baseUrl && inline && inline.startsWith('/')
-          ? `${baseUrl.replace(/\/+$/, '')}${inline}`
-          : inline
-    }
+
+  const inline = typeof asset === 'string' ? asset : 'url' in asset ? asset.url : undefined
+  const origin = baseUrl ? baseUrl.replace(/\/+$/, '') : ''
+  if (typeof inline === 'string' && inline) {
+    return inline.startsWith('/') ? origin + inline : inline
   }
-  if (!src) {
-    const id = getAssetId(asset)
-    if (id) {
-      if (baseUrl) {
-        const trimmed = baseUrl.replace(/\/+$/, '')
-        // Encode the id — spaces, '#', '?', '/' and non-ASCII are all legal in
-        // Barkpark ids. Matches core imageUrl + Reference.buildDocPath.
-        src = `${trimmed}/images/${encodeURIComponent(id)}`
-      } else {
-        // Resolvable id but no `.url` and no baseUrl → nothing to render. Report
-        // this miss from an effect (see BarkparkImage) so a caller wiring analytics
-        // into onMissingBaseUrl gets exactly one event per commit — not one per
-        // render, and not for a concurrent render that never commits.
-        return { missAsset: asset }
-      }
-    } else {
-      // The reference shape {asset: {_ref}}: core resolves its expanded url or
-      // the dataset's image route (null without a dataset — nothing to render).
-      src = imageUrl(asset, imgOpts) ?? undefined
-      if (!src) return {}
-    }
-  }
-  return { src }
+  if (id) return baseUrl ? `${origin}/images/${encodeURIComponent(id)}` : null
+  return imageUrl(asset, opts) ?? undefined
 }
 
 /**
@@ -291,10 +228,11 @@ export function BarkparkImage(props: BarkparkImageProps): ReactElement | null {
   // from the effect below. Doing the callback/logging in an effect means it fires
   // once per COMMITTED render — never twice within a StrictMode/concurrent commit,
   // and never for a render that React starts then throws away.
-  const { src, missAsset } = computeImageSrc(asset, baseUrl, preset, pathPrefix, dataset)
+  const src = computeImageSrc(asset, baseUrl, preset, pathPrefix, dataset)
+  const missAsset = src === null ? asset : undefined
 
   useEffect(() => {
-    if (missAsset === undefined) return
+    if (missAsset == null) return
     if (onMissingBaseUrl) {
       onMissingBaseUrl(missAsset)
       return
@@ -314,7 +252,7 @@ export function BarkparkImage(props: BarkparkImageProps): ReactElement | null {
   // Rendered output stays synchronous: no src (unset/null asset, an id-less asset,
   // or a reported miss) renders nothing. `src` implies a non-null asset — the
   // `asset == null` check also narrows the type for the getAsset* helpers below.
-  if (src === undefined || asset == null) return null
+  if (src == null || asset == null) return null
 
   const metadata = getMetadata(asset)
   const dims = metadata?.dimensions

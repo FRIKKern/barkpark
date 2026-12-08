@@ -1,24 +1,27 @@
 {
   "_readme": "Freshness stamp for the vendored starter SDKs. source_digest and tarball_digest are mtime-free content hashes (see scripts/check-vendor-freshness.mjs); a .tgz is NOT byte-reproducible so its archive checksum is deliberately not recorded. Regenerate with: node scripts/check-vendor-freshness.mjs --write, and only after a real re-cut.",
-  "templates": ["templates/search-starter", "templates/astro-search-starter"],
+  "templates": [
+    "templates/search-starter",
+    "templates/astro-search-starter"
+  ],
   "packages": {
     "@barkpark/core": {
       "source": "js/packages/core",
       "tarball": "barkpark-core.tgz",
       "version": "1.0.0-preview.3",
-      "source_digest": "sha256:5fdeb3579cf9b8b218638561870466a71099119e7a14d2cce15205ea67ecbc57",
-      "tarball_digest": "sha256:197375d638fb16f9949518f66b92bd62a9051d157df973a0746858d4c6d57ea7",
-      "cut_at": "2026-12-07",
-      "cut_from_commit": "9f80af043f1bacf2c72b993ba9cf815df54aebea"
+      "source_digest": "sha256:766a77af01108f079917db83160a4fb95b1b5a03a6f08d1d9c29079eaa5fdd89",
+      "tarball_digest": "sha256:27c505fc19a541d3a519669ba50b48cc527201562b7bf2f67da077cefee9f22f",
+      "cut_at": "2026-12-08",
+      "cut_from_commit": "2596bee276202d32e8010746ec0cb64ac70a3317"
     },
     "@barkpark/react": {
       "source": "js/packages/react",
       "tarball": "barkpark-react.tgz",
       "version": "1.0.0-preview.1",
-      "source_digest": "sha256:f0dc57fe78f1272dae8dcc15e6e0dd22fe72120611c7b7218a9d72b3f3b77464",
-      "tarball_digest": "sha256:559e0d5785b584b35f8049cf53d766ec4253c35d47720bb2c09b78a4841fa621",
-      "cut_at": "2026-12-07",
-      "cut_from_commit": "9f80af043f1bacf2c72b993ba9cf815df54aebea"
+      "source_digest": "sha256:9af4f94cf6a6656dfd56e6843a8053c74d0ac14aab371379e35b7878484b6f53",
+      "tarball_digest": "sha256:1e869ccd1448352b502e19163b7e6010c6d51de14536ce6c7ba98599d09034b2",
+      "cut_at": "2026-12-08",
+      "cut_from_commit": "2596bee276202d32e8010746ec0cb64ac70a3317"
     }
   }
 }

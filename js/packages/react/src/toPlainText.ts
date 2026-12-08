@@ -2,8 +2,8 @@
 // Copyright 2026 Barkpark contributors
 
 import type { PortableTextBlock, PortableTextNode } from './PortableText'
-import { type Block, str, isMap, asList, codeSource, inlineText } from './inline'
-import { listChildren } from './list-children'
+import { type Block, str, isMap, asList, codeSource, inlineText, paragraphInline } from './inline'
+import { listChildren, normalizeListItem } from './list-children'
 
 /**
  * Extracts the plain text from a PortableDocument value — the utility behind
@@ -89,8 +89,8 @@ export function toPlainText(
  * ────────────────────────────────────────────────────────────────────────────── */
 
 /** Join block-level fragments with a blank line, dropping empties (no stray gap). */
-function joinBlocks(parts: string[]): string {
-  return parts.filter((s) => s !== '').join('\n\n')
+function joinBlocks(parts: string[], separator = '\n\n'): string {
+  return parts.filter(Boolean).join(separator)
 }
 
 /* An inline content run's readable text is `inlineText` from ./inline: the
@@ -103,8 +103,8 @@ function joinBlocks(parts: string[]): string {
 /** Prose block body: the `content` inline run, or the legacy flat `text`
  * fallback (mirrors the renderer's `paragraphInline`). */
 function proseContent(b: Block): string {
-  if (Array.isArray(b.content) && b.content.length) return inlineText(b.content)
-  return str(b.text)
+  const content = paragraphInline(b)
+  return typeof content === 'string' ? content : inlineText(content)
 }
 
 /** A table/list cell: an inline run, a nested block, an UNTYPED authored map
@@ -113,8 +113,8 @@ function proseContent(b: Block): string {
  * dropped: `str(map)` is `''`), or a bare scalar. */
 function cellText(cell: unknown): string {
   if (Array.isArray(cell)) return inlineText(cell)
-  if (isMap(cell) && typeof cell.type === 'string') return blockText(cell as Block)
-  if (isMap(cell)) return proseContent(cell as Block)
+  if (isMap(cell))
+    return typeof cell.type === 'string' ? blockText(cell as Block) : proseContent(cell as Block)
   return str(cell)
 }
 
@@ -123,19 +123,7 @@ function cellText(cell: unknown): string {
  * is a JSON-encoded inline array (the drifted `bullet_list` authoring shape) is
  * decoded to that array's text; everything else routes through `cellText`. */
 function listItemText(item: unknown): string {
-  if (typeof item === 'string') {
-    const trimmed = item.trim()
-    if (trimmed.startsWith('[')) {
-      try {
-        const parsed: unknown = JSON.parse(trimmed)
-        if (Array.isArray(parsed) && parsed.length > 0 && isMap(parsed[0])) return inlineText(parsed)
-      } catch {
-        // not JSON — keep the plain string
-      }
-    }
-    return item
-  }
-  return cellText(item)
+  return cellText(normalizeListItem(item))
 }
 
 /** Recurse a slot / column / section child list to its joined prose. */
@@ -157,34 +145,22 @@ function childrenText(list: unknown): string {
  * extracted as label-only. */
 function noteText(m: unknown): string {
   const rec = isMap(m) ? m : {}
-  const body = [str(rec.lead).trim(), proseContent(rec as Block)].filter((s) => s !== '').join(' ')
-  return [str(rec.label), body].filter((s) => s !== '').join(' ')
+  return joinBlocks([str(rec.label), str(rec.lead).trim(), proseContent(rec as Block)], ' ')
 }
 
 function listText(b: Block): string {
-  return asList(b.items)
-    .flatMap((it) => [listItemText(it), ...listChildren(it).map(listText)])
-    .filter((s) => s !== '')
-    .join('\n')
+  return joinBlocks(
+    asList(b.items).flatMap((item) => [listItemText(item), ...listChildren(item).map(listText)]),
+    '\n',
+  )
 }
 
 function tableText(b: Block): string {
-  const headRaw = b.head ?? b.header
-  const head = Array.isArray(headRaw) ? headRaw : []
-  const lines: string[] = []
-  const headLine = head
-    .map((c) => cellText(c))
-    .filter((s) => s !== '')
-    .join(' ')
-  if (headLine !== '') lines.push(headLine)
-  for (const row of asList(b.rows)) {
-    const rowLine = asList(row)
-      .map((c) => cellText(c))
-      .filter((s) => s !== '')
-      .join(' ')
-    if (rowLine !== '') lines.push(rowLine)
-  }
-  return lines.join('\n')
+  const rows = [b.head ?? b.header, ...asList(b.rows)]
+  return joinBlocks(
+    rows.map((row) => joinBlocks(asList(row).map(cellText), ' ')),
+    '\n',
+  )
 }
 
 function cardsText(b: Block): string {
@@ -249,7 +225,7 @@ function blockText(b: Block): string {
     case 'note':
       return noteText(b)
     case 'notes':
-      return joinBlocks(asList(b.items).map((it) => noteText(it)))
+      return joinBlocks(asList(b.items).map(noteText))
     // ── tables ────────────────────────────────────────────────────────────
     case 'table':
       return tableText(b)
@@ -268,14 +244,18 @@ function blockText(b: Block): string {
     // `steps` precedent (a tab is a titled panel, same shape as a step).
     case 'tabs':
       return joinBlocks(
-        asList(b.tabs).map((t) => (isMap(t) ? joinBlocks([str(t.label), childrenText(t.blocks)]) : '')),
+        asList(b.tabs).map((t) =>
+          isMap(t) ? joinBlocks([str(t.label), childrenText(t.blocks)]) : '',
+        ),
       )
     case 'terminal':
       return childrenText(b.children ?? b.blocks)
     // Steps: each step's title + its nested blocks' prose, in order.
     case 'steps':
       return joinBlocks(
-        asList(b.steps).map((s) => (isMap(s) ? joinBlocks([str(s.title), childrenText(s.blocks)]) : '')),
+        asList(b.steps).map((s) =>
+          isMap(s) ? joinBlocks([str(s.title), childrenText(s.blocks)]) : '',
+        ),
       )
     // Expandable: the summary line + its nested blocks' prose — collapsed
     // content is still reading content (the `steps`/`tabs` precedent); it was
