@@ -9,7 +9,8 @@ import { EXTRA, KEYFRAMES, MOTION_ONLY, PHONE, PHONE_ONLY, SMALLEST_TEXT_REM, VO
 export const PLACE_VARIABLES = new Set(
   SLOTS.flatMap(({ writes }) => writes)
     .filter(({ property, values }) =>
-      property.startsWith('--') && values.every((value) => value === '{px}px' || value === '{p}%'))
+      property.startsWith('--') && Array.isArray(values) && values.length > 0 &&
+      values.every((value) => value === '{px}px' || value === '{p}%'))
     .map(({ property }) => property),
 )
 // The properties that carry a colour: a place is never read in one.
@@ -158,8 +159,8 @@ export function lintPartCss(css) {
     if (motion.some(([a, b]) => where > a && where < b) && !MOTION_ONLY.has(prop))
       found.push(`${at}: ${prop} inside @media (prefers-reduced-motion): only transition, animation and scroll-behavior properties may change there`)
     if (prop === 'font-size') {
-      const v = value.match(/^var\(\s*(--(?:ui|bark)-[\w-]+)\s*\)$/)
-      if (v) sizes.add(v[1])
+      const v = value.match(/^var\(\s*(--[\w-]+)\s*\)$/i)
+      if (v && /^--(?:ui|bark)-[\w-]+$/.test(v[1])) sizes.add(v[1])
       else found.push(`${at}: font-size ${value}: read the size from a variable, var(--bark-…), set to ${SMALLEST_TEXT_REM}rem or more`)
     }
     if (HEX_RE.test(value) || /%23[0-9a-f]{3,8}\b/i.test(value)) found.push(`${at}: ${prop} uses a hex colour (${value})`)
@@ -175,10 +176,11 @@ export function lintPartCss(css) {
     if (/^outline/.test(prop)) found.push(`${at}: ${prop}: the focus ring is drawn once, in base.css`)
     const named = value.match(NAMED_RE)
     if (named) found.push(`${at}: ${prop} uses the named colour "${named[2]}"`)
-    for (const v of value.matchAll(/var\(\s*(--[\w-]+)\s*(,[^)]*)?\)/g)) {
+    // Stop at the comma so a fallback's own var() calls are checked too.
+    for (const v of value.matchAll(/(?<![\w-])var\(\s*(--[\w-]+)\s*([,)])/gi)) {
       if (PLACE_VARIABLES.has(v[1]) && COLOUR_PROPERTY.test(prop)) found.push(`${at}: ${prop} reads ${v[1]}, a place UI SDK writes on a piece; a colour reads only --ui-* and --bark-*`)
       else if (!/^--(ui|bark)-/.test(v[1]) && !PLACE_VARIABLES.has(v[1])) found.push(`${at}: ${prop} reads ${v[1]}. part.css reads only --ui-*, --bark-*, and the pixel lengths and percentages UI SDK writes on a piece (check/placement.mjs SLOTS)`)
-      if (v[2]) found.push(`${at}: ${prop} gives ${v[1]} a fallback; the sheet sets every variable`)
+      if (v[2] === ',') found.push(`${at}: ${prop} gives ${v[1]} a fallback; the sheet sets every variable`)
     }
   }
   for (const c of customs) {
