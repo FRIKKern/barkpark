@@ -807,6 +807,104 @@ async function reportOnlyHTMLParity(page, ref) {
   }
 }
 
+async function fragmentContextParity(page, ref, census, url) {
+  await page.goto(url)
+  await ref.goto(url)
+  const probe = () => {
+    const stage = document.querySelector('main')
+    const outer = stage.appendChild(document.createElement('form'))
+    const moveReceiver = (id, from, to, scoped = false) => {
+      const receiver = from.appendChild(document.createElement('div'))
+      const target = scoped ? receiver.attachShadow({ mode: 'open', customElementRegistry: null }) : receiver
+      let reads = 0
+      target.setHTMLUnsafe('<form id="' + id + '" style="color:red"><span>Kept</span></form>', {
+        get sanitizer() {
+          reads++
+          to.appendChild(receiver)
+          return undefined
+        },
+      })
+      return { contents: target.innerHTML, reads }
+    }
+    const outOfForm = moveReceiver('fragment-form-out', outer, stage)
+    const intoForm = moveReceiver('fragment-form-in', stage, outer)
+    const scopedIntoForm = moveReceiver('fragment-scoped-form-in', stage, outer, true)
+
+    const annotation = stage.appendChild(document.createElementNS('http://www.w3.org/1998/Math/MathML', 'annotation-xml'))
+    annotation.setAttribute('encoding', 'application/xml')
+    annotation.setHTMLUnsafe('<mark>Annotation</mark>', {
+      get sanitizer() {
+        annotation.setAttribute('encoding', 'text/html')
+        return undefined
+      },
+    })
+
+    const sanitizerProbe = (id, member, config) => {
+      const sanitizer = new Sanitizer(config)
+      const host = stage.appendChild(document.createElement('div'))
+      const target = host.attachShadow({ mode: 'open', customElementRegistry: null })
+      let reads = 0
+      let failure = null
+      Object.defineProperty(Object.prototype, member, {
+        configurable: true,
+        get() {
+          reads++
+          throw new Error('inherited ' + member)
+        },
+      })
+      try {
+        target.setHTMLUnsafe('<span id="' + id + '" style="color:red">Kept</span><i>Removed</i>', { sanitizer })
+      } catch (error) {
+        failure = error.message
+      } finally {
+        delete Object.prototype[member]
+      }
+      return { contents: target.innerHTML, reads, failure }
+    }
+    const inheritedElements = sanitizerProbe('fragment-sanitizer-elements', 'elements', { removeElements: ['i'] })
+    const inheritedAttributes = sanitizerProbe('fragment-sanitizer-attributes', 'attributes', {
+      elements: ['span', 'form'], attributes: ['id', 'style'],
+    })
+    const inheritedRemoveAttributes = sanitizerProbe('fragment-sanitizer-remove-attributes', 'removeAttributes', {
+      elements: [{ name: 'span', attributes: ['id', 'style'] }], removeAttributes: [],
+    })
+    return {
+      outOfForm, intoForm, scopedIntoForm, annotationChild: annotation.firstElementChild.namespaceURI,
+      inheritedElements, inheritedAttributes, inheritedRemoveAttributes,
+    }
+  }
+  const native = await ref.evaluate(probe)
+  const watched = await page.evaluate(probe)
+  const styles = (await census.placement('button')).filter((finding) => finding.includes('#fragment-')).sort()
+  const kept = { contents: '<span>Kept</span>', reads: 1 }
+  const cleanSanitizer = (id) => ({ contents: '<span id="' + id + '" style="color:red">Kept</span>', reads: 0, failure: null })
+  const expected = {
+    outOfForm: { contents: '<form id="fragment-form-out" style="color:red"><span>Kept</span></form>', reads: 1 },
+    intoForm: kept,
+    scopedIntoForm: kept,
+    annotationChild: 'http://www.w3.org/1999/xhtml',
+    inheritedElements: cleanSanitizer('fragment-sanitizer-elements'),
+    inheritedAttributes: cleanSanitizer('fragment-sanitizer-attributes'),
+    inheritedRemoveAttributes: cleanSanitizer('fragment-sanitizer-remove-attributes'),
+  }
+  const expectedStyles = [
+    NOT_PLACEMENT('form#fragment-form-out "Kept"', 'color'),
+    ...['elements', 'attributes', 'remove-attributes'].map((suffix) => NOT_PLACEMENT('span#fragment-sanitizer-' + suffix + ' "Kept"', 'color')),
+  ].sort()
+  let ok = true
+  for (const key of Object.keys(expected)) {
+    if (JSON.stringify(native[key]) === JSON.stringify(expected[key]) &&
+        JSON.stringify(watched[key]) === JSON.stringify(native[key])) continue
+    console.log(`    ${key}: expected ${JSON.stringify(expected[key])}, native ${JSON.stringify(native[key])}, watched ${JSON.stringify(watched[key])}`)
+    ok = false
+  }
+  if (JSON.stringify(styles) !== JSON.stringify(expectedStyles)) {
+    console.log(`    fragment style findings: expected ${JSON.stringify(expectedStyles)}, found ${JSON.stringify(styles)}`)
+    ok = false
+  }
+  return ok
+}
+
 async function setHTMLUnsafeParity() {
   const browser = await launch()
   try {
@@ -1036,6 +1134,7 @@ async function setHTMLUnsafeParity() {
         ok = false
       }
     }
+    if (!await fragmentContextParity(page, ref, census, url)) ok = false
     const trustedURL = 'data:text/html,' + encodeURIComponent(
       '<!doctype html><meta http-equiv="Content-Security-Policy" content="require-trusted-types-for \'script\'">' +
       '<main data-part="button"></main><section data-part="slider"></section>',
@@ -1058,6 +1157,10 @@ async function setHTMLUnsafeParity() {
       const calls = []
       let conversions = 0
       const thrown = new Error('default policy threw')
+      const outer = stage.appendChild(document.createElement('form'))
+      const receiver = outer.appendChild(document.createElement('div'))
+      const scopedHost = stage.appendChild(document.createElement('div'))
+      const scoped = scopedHost.attachShadow({ mode: 'open', customElementRegistry: null })
       trustedTypes.createPolicy('default', {
         createHTML(input, type, sink) {
           'use strict'
@@ -1065,6 +1168,14 @@ async function setHTMLUnsafeParity() {
           if (input === 'null') return null
           if (input === 'undefined') return undefined
           if (input === 'throw') throw thrown
+          if (input === 'move out of form') {
+            stage.appendChild(receiver)
+            return '<form id="default-policy-form" style="color:red">Kept</form>'
+          }
+          if (input === 'move scoped host into form') {
+            outer.appendChild(scopedHost)
+            return '<form id="default-policy-scoped-form" style="color:red">Kept</form>'
+          }
           document.querySelector('[data-part="slider"]').appendChild(host)
           return {
             toString() {
@@ -1076,8 +1187,18 @@ async function setHTMLUnsafeParity() {
       })
       target.setHTMLUnsafe('counted markup')
       const parsed = target.firstElementChild.shadowRoot.innerHTML
+      receiver.setHTMLUnsafe('move out of form')
+      let scopedOptionReads = 0
+      scoped.setHTMLUnsafe('move scoped host into form', {
+        get sanitizer() {
+          scopedOptionReads++
+          receiver.appendChild(scopedHost)
+          return undefined
+        },
+      })
       return {
-        parsed, conversions, noPolicy, nullResult: failure('null'), undefinedResult: failure('undefined'), thrown: failure('throw'), calls,
+        parsed, conversions, formContents: receiver.innerHTML, scopedContents: scoped.innerHTML, scopedOptionReads, noPolicy,
+        nullResult: failure('null'), undefinedResult: failure('undefined'), thrown: failure('throw'), calls,
       }
     }
     const nativePolicy = await ref.evaluate(defaultPolicyProbe)
@@ -1089,6 +1210,16 @@ async function setHTMLUnsafeParity() {
         watchedPolicy.calls.filter(([input]) => input === 'counted markup').length !== 1 ||
         buttonPolicyStyles.length || sliderPolicyStyles.length !== 1 || sliderPolicyStyles[0] !== expectedStyle) {
       console.log(`    default HTML policy: native ${JSON.stringify(nativePolicy)}, watched ${JSON.stringify(watchedPolicy)}, slider ${JSON.stringify(sliderPolicyStyles)}, button ${JSON.stringify(buttonPolicyStyles)}`)
+      ok = false
+    }
+    const formStyle = NOT_PLACEMENT('form#default-policy-form "Kept"', 'color')
+    const formStyles = (await census.placement('button')).filter((finding) => finding.includes('form#default-policy-'))
+    if (nativePolicy.formContents !== '<form id="default-policy-form" style="color:red">Kept</form>' ||
+        nativePolicy.scopedContents !== 'Kept' || watchedPolicy.scopedOptionReads !== 1 ||
+        watchedPolicy.calls.filter(([input]) => input === 'move out of form').length !== 1 ||
+        watchedPolicy.calls.filter(([input]) => input === 'move scoped host into form').length !== 1 ||
+        JSON.stringify(formStyles) !== JSON.stringify([formStyle])) {
+      console.log(`    default HTML policy form: native ${JSON.stringify(nativePolicy.formContents)}, watched ${JSON.stringify(watchedPolicy.formContents)}, findings ${JSON.stringify(formStyles)}`)
       ok = false
     }
     if (!await reportOnlyHTMLParity(page, ref)) ok = false

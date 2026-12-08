@@ -403,12 +403,13 @@ function census(placement, script) {
 function tellRoots() {
   const [apply, define, send, Ev, win, doc] = [Reflect.apply, Object.defineProperty, EventTarget.prototype.dispatchEvent, Event, window, document]
   const { get: read, deleteProperty } = Reflect
-  const { getOwnPropertyDescriptor: descriptor, getPrototypeOf, hasOwn, isExtensible } = Object
+  const { getOwnPropertyDescriptor: descriptor, getPrototypeOf, setPrototypeOf, keys, hasOwn, isExtensible } = Object
+  const { isArray } = Array
   const { isPrototypeOf } = Object.prototype
   const { prototype: element } = Element
   const { prototype: shadow } = ShadowRoot
   const getAttr = element.getAttribute
-  const { closest, getAttributeNS, setAttribute, replaceChildren: replaceElementChildren } = element
+  const { closest, getAttributeNS, setAttribute, removeAttribute, replaceChildren: replaceElementChildren } = element
   const { replaceChildren: replaceFragmentChildren } = DocumentFragment.prototype
   const { createElementNS } = Document.prototype
   const { implementation } = doc
@@ -417,16 +418,25 @@ function tellRoots() {
   const tell = (target, type) => apply(send, target, [new Ev(type, { bubbles: true, composed: true })])
   const fix = (o, k, value) => define(o, k, { value, writable: false, enumerable: true, configurable: false })
   const { prototype: node } = Node
+  const { appendChild, removeChild } = node
   const getRootNodeFn = node.getRootNode
   const { get: childNodesOf } = descriptor(node, 'childNodes')
   const { get: hostOf } = descriptor(shadow, 'host')
   const { get: shadowOf } = descriptor(element, 'shadowRoot')
   const { get: namespaceOf } = descriptor(element, 'namespaceURI')
   const { get: localNameOf } = descriptor(element, 'localName')
+  const { prototype: formElement } = HTMLFormElement
   const globalRegistry = win.customElements
   const { trustedTypes, TrustedTypePolicyFactory, Sanitizer, TrustedHTMLParserOptions, Proxy: NativeProxy } = win
   const isTrustedHTML = trustedTypes?.isHTML
   const sanitizerGet = Sanitizer?.prototype.get
+  const ownSanitizerConfig = (value) => {
+    if (!value || typeof value !== 'object') return value
+    if (!isArray(value)) setPrototypeOf(value, null)
+    const names = keys(value)
+    for (let i = 0; i < names.length; i++) ownSanitizerConfig(value[names[i]])
+    return value
+  }
   const isObject = (value) => value !== null && (typeof value === 'object' || typeof value === 'function')
   const NativeTypeError = TypeError
   const { startsWith, slice } = String.prototype
@@ -846,20 +856,26 @@ function tellRoots() {
       const ctx = inShadow ? apply(hostOf, this, []) : this
       const ns = apply(namespaceOf, ctx, [])
       const name = apply(localNameOf, ctx, [])
-      const encoding = ns === 'http://www.w3.org/1998/Math/MathML' && name === 'annotation-xml'
-        ? apply(getAttributeNS, ctx, [null, 'encoding']) : null
-      const form = apply(closest, ctx, ['form'])
-      const formNS = form !== ctx && form instanceof HTMLFormElement ? apply(namespaceOf, form, []) : null
       const makeTarget = (impl) => {
         const inert = apply(createHTMLDocument, impl, [''])
         const host = apply(createElementNS, inert, [ns, name])
-        // The fragment parser uses the annotation-xml encoding and any containing form.
-        if (encoding !== null) apply(setAttribute, host, ['encoding', encoding])
-        if (formNS !== null) {
-          const inertForm = apply(createElementNS, inert, [formNS, 'form'])
-          apply(replaceElementChildren, inertForm, [host])
+        const syncContext = () => {
+          // The fragment parser uses the encoding and form ancestry after caller code has run.
+          if (ns === 'http://www.w3.org/1998/Math/MathML' && name === 'annotation-xml') {
+            const encoding = apply(getAttributeNS, ctx, [null, 'encoding'])
+            if (encoding === null) apply(removeAttribute, host, ['encoding'])
+            else apply(setAttribute, host, ['encoding', encoding])
+          }
+          const form = apply(closest, ctx, ['form'])
+          const formNS = form !== ctx && apply(isPrototypeOf, formElement, [form]) ? apply(namespaceOf, form, []) : null
+          const inertForm = parentOf(host)
+          if (formNS !== null && !inertForm) {
+            apply(appendChild, apply(createElementNS, inert, [formNS, 'form']), [host])
+          } else if (formNS === null && inertForm) {
+            apply(removeChild, inertForm, [host])
+          }
         }
-        return inShadow ? apply(attach, host, [{ mode: 'open' }]) : host
+        return { target: inShadow ? apply(attach, host, [{ mode: 'open' }]) : host, syncContext }
       }
       const pass = trusted ? undefined : {
         __proto__: null, input: args[0], sink: `${receiver} setHTMLUnsafe`,
@@ -869,18 +885,22 @@ function tellRoots() {
       const scoped = registryOf && apply(registryOf, this, []) !== globalRegistry
       const rawDirectRoot = () => {
         if (inShadow || !apply(match, shadowDeclaration, [pass.input])) return false
-        const probe = makeTarget(snapshotImplementation)
+        const { target: probe, syncContext } = makeTarget(snapshotImplementation)
+        syncContext()
         parseHTML(parse, probe, [pass.input])
         return !!apply(shadowOf, probe, [])
       }
       if (pass && snapshotImplementation && (scoped || rawDirectRoot())) {
-        const tree = makeTarget(snapshotImplementation)
+        let replayTarget
         let replayOptions = args[1]
         prepareReplay = () => {
+          replayTarget ??= makeTarget(snapshotImplementation)
+          const { target: tree, syncContext } = replayTarget
+          syncContext()
           if (dictionaryOptions) {
             // Live parsing can run custom element reactions that mutate the caller's sanitizer.
             const copy = isObject(sanitizer) && sanitizer !== invalidSanitizer
-              ? new Sanitizer(apply(sanitizerGet, sanitizer, [])) : sanitizer
+              ? new Sanitizer(ownSanitizerConfig(apply(sanitizerGet, sanitizer, []))) : sanitizer
             replayOptions = { __proto__: args[1], sanitizer: copy }
           }
           const event = new ParentEvent('barkui-live-parse', { composed: true, relatedTarget: tree })
@@ -890,11 +910,15 @@ function tellRoots() {
         pass.afterPolicy = prepareReplay
         if (!dictionaryOptions) prepareReplay()
         const result = parseHTML(parse, this, args, pass)
+        const tree = replayTarget.target
         parseHTML(parse, tree, [pass.html ?? pass.input, replayOptions])
         tellParent(tree, 'barkui-live-parsed')
         return result
       }
-      const inertTarget = makeTarget(implementation)
+      const { target: inertTarget, syncContext } = makeTarget(implementation)
+      prepareReplay = syncContext
+      if (pass) pass.afterPolicy = syncContext
+      if (!dictionaryOptions) syncContext()
       parseHTML(parse, inertTarget, args, pass)
       const directRoot = !inShadow && apply(shadowOf, inertTarget, [])
       if (directRoot || scoped) {
