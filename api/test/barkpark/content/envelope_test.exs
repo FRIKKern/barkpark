@@ -233,6 +233,89 @@ defmodule Barkpark.Content.EnvelopeTest do
              {expected, expected}
   end
 
+  test "an object with stray of metadata still checks its numeric child keys" do
+    secret = %{"name" => "secret", "type" => "string", "private" => true}
+    public = %{"name" => "label", "type" => "string"}
+
+    schema =
+      schema_with([
+        %{
+          "name" => "rooms",
+          "type" => "object",
+          "fields" => [%{"name" => "0", "type" => "object", "fields" => [secret, public]}],
+          "of" => %{"type" => "object"}
+        }
+      ])
+
+    viewer = CallerContext.anonymous()
+    refute Envelope.content_field_readable?(schema, "rooms.0.secret", viewer)
+    assert Envelope.content_field_readable?(schema, "rooms.0.label", viewer)
+  end
+
+  test "redaction prefers an exact array member name to an earlier type alias" do
+    secret = %{"name" => "note", "type" => "string", "private" => true}
+
+    schema =
+      schema_with([
+        %{
+          "name" => "items",
+          "type" => "arrayOf",
+          "of" => [
+            %{"name" => "public", "type" => "object"},
+            %{"name" => "object", "type" => "object", "fields" => [secret]}
+          ]
+        }
+      ])
+
+    public = %{"_type" => "public", "note" => "Public note"}
+    protected = %{"_type" => "object", "note" => "Private note"}
+    content = %{"items" => [public, protected]}
+
+    assert Envelope.redact(content, schema, CallerContext.anonymous(), nil) ==
+             %{"items" => [public, %{"_type" => "object"}]}
+  end
+
+  test "API and Desk projection strip private fields from inline rich text objects", %{doc: doc} do
+    secret = %{"name" => "note", "type" => "string", "private" => true}
+
+    schema =
+      schema_with([
+        %{
+          "name" => "story",
+          "type" => "richText",
+          "format" => "portableDoc",
+          "blocks" => %{
+            "of" => [%{"name" => "card", "fields" => [secret]}],
+            "inline" => [%{"name" => "marker", "fields" => [secret]}]
+          }
+        }
+      ])
+
+    inline = %{"type" => "marker", "label" => "Public inline"}
+    prose = %{"type" => "paragraph", "id" => "p", "content" => [inline]}
+    card = %{"type" => "card", "id" => "c", "label" => "Public card"}
+    story = %{"blocks" => [prose, card]}
+
+    stored = %{
+      "blocks" => [
+        %{prose | "content" => [Map.put(inline, "note", "Private inline")]},
+        Map.put(card, "note", "Private card")
+      ]
+    }
+
+    viewer = CallerContext.anonymous()
+    doc = %{doc | content: %{"story" => stored}}
+
+    assert Envelope.redact(doc.content, schema, viewer, nil)["story"] == story
+    assert Envelope.render(doc, schema, viewer)["story"] == story
+    assert ViewerClamp.for_viewer(doc, schema, viewer).content["story"] == story
+
+    [field] = schema.fields
+    inline_only = schema_with([update_in(field["blocks"], &Map.delete(&1, "of"))])
+    [rendered] = Envelope.render_many_by_type([doc], fn _type -> inline_only end, viewer)
+    assert hd(rendered["story"]["blocks"]) == prose
+  end
+
   # ── Phase 3: field-visibility redaction ─────────────────────────────────────
 
   defp schema_with(fields), do: %SchemaDefinition{name: "post", fields: fields}

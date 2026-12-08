@@ -1036,7 +1036,7 @@ defmodule Barkpark.Content.Graph do
 
     remaining =
       frontier
-      |> Enum.flat_map(&neighbor_edges(&1, dir, persp, opts))
+      |> neighbor_edges(dir, persp, opts)
       |> filter_edges(opts)
       |> Enum.filter(fn edge ->
         neighbor = other_end(edge, frontier_ids)
@@ -1148,22 +1148,24 @@ defmodule Barkpark.Content.Graph do
 
             %{
               outgoing: outgoing,
+              type: source.type,
               fields: MapSet.new(schema.fields || [], & &1["name"]),
               visible_refs:
                 MapSet.new(
                   Content.extract_edges(visible_source, source_opts),
                   &{&1.kind, &1.to_id}
                 ),
-              plugin_refs: plugin_refs(outgoing, source, visible_source),
+              plugin_refs: plugin_refs(outgoing, visible_source),
               plugin_scopes: PluginEdgeVisibility.scopes(source)
             }
           end
 
         target_pks = PluginEdgeVisibility.resolve_targets(sources)
+        dependencies = PluginEdgeVisibility.task_dependencies(sources)
 
         visible =
           sources
-          |> Enum.flat_map(&readable_outbound_edges(&1, by_id, target_pks))
+          |> Enum.flat_map(&readable_outbound_edges(&1, by_id, target_pks, dependencies))
           |> MapSet.new()
 
         Enum.filter(edges, &MapSet.member?(visible, &1))
@@ -1173,7 +1175,7 @@ defmodule Barkpark.Content.Graph do
     end
   end
 
-  defp readable_outbound_edges(source, docs, pks_by_scope) do
+  defp readable_outbound_edges(source, docs, pks_by_scope, dependencies) do
     plugin_refs = PluginEdgeVisibility.index(source, pks_by_scope)
 
     Enum.filter(source.outgoing, fn edge ->
@@ -1183,7 +1185,7 @@ defmodule Barkpark.Content.Graph do
 
         target ->
           if edge.plugin_source do
-            PluginEdgeVisibility.readable?(edge, target, plugin_refs)
+            PluginEdgeVisibility.readable?(edge, plugin_refs, dependencies)
           else
             not MapSet.member?(source.fields, edge.kind) or
               MapSet.member?(
@@ -1195,22 +1197,15 @@ defmodule Barkpark.Content.Graph do
     end)
   end
 
-  # Compare the pure extractors' output before and after field redaction.
-  # Materialized dependencies backed by task_edges need no field check.
-  defp plugin_refs(edges, source, visible_source) do
-    if source.content != visible_source.content and Enum.any?(edges, & &1.plugin_source) do
-      visible = extract_plugin_refs(visible_source)
-      {extract_plugin_refs(source) -- visible, visible}
+  defp plugin_refs(edges, visible_source) do
+    if Enum.any?(edges, & &1.plugin_source) do
+      for %{kind: kind, to_id: ref} = edge <-
+            collect_plugin_edges([], %{doc: visible_source, dataset: visible_source.dataset}),
+          is_binary(ref) do
+        {Map.get(edge, :plugin_source), kind, ref}
+      end
     else
-      {[], []}
-    end
-  end
-
-  defp extract_plugin_refs(doc) do
-    for %{kind: kind, to_id: ref} = edge <-
-          collect_plugin_edges([], %{doc: doc, dataset: doc.dataset}),
-        is_binary(ref) do
-      {Map.get(edge, :plugin_source), kind, ref}
+      []
     end
   end
 
@@ -1459,47 +1454,49 @@ defmodule Barkpark.Content.Graph do
         []
 
       pk ->
-        inbound = Content.list_inbound_edges(pk, edge_opts(opts))
-
-        from_ids = Enum.map(inbound, & &1.from_id)
-        docs_by_id = docs_by_id(from_ids, opts)
-        card_fields = referencer_card_fields(opts)
-
-        # Fail-closed hydration (MEDIUM-5): a source that did NOT hydrate under
-        # the caller's scope — owner_scoped + owned by another user (now dropped
-        # by `docs_by_id/2`'s `scope_to_owner`), or out-of-tenant — is REJECTED
-        # entirely. Emitting a stub (its UUID as `from_id`/`title`) would leak
-        # the existence of an inbound link the caller may not see; dropping it
-        # matches `hydrate_docs/2`'s "hydrates to NOTHING" tenancy posture and
-        # `PaperBacklinks.section_html`, which already renders nil-source rows
-        # as empty.
-        inbound
-        |> Enum.flat_map(fn %Edge{} = e ->
-          case Map.get(docs_by_id, e.from_id) do
-            nil ->
-              []
-
-            src ->
-              fields = card_fields.(src)
-
-              [
-                %{
-                  from_id: e.from_id,
-                  from_doc_id: src.doc_id,
-                  title: src.title || e.from_id,
-                  description: Map.get(fields, "description"),
-                  event_type: Map.get(fields, "event_type"),
-                  rev: src.rev,
-                  updated_at: src.updated_at,
-                  type: src.type,
-                  kind: e.kind,
-                  via_field: e.kind,
-                  plugin_source: e.plugin_source
-                }
-              ]
-          end
-        end)
+        pk |> Content.list_inbound_edges(edge_opts(opts)) |> referencer_cards(opts)
     end
+  end
+
+  defp referencer_cards(inbound, opts) do
+    from_ids = Enum.map(inbound, & &1.from_id)
+    docs_by_id = docs_by_id(from_ids, opts)
+    card_fields = referencer_card_fields(opts)
+
+    # Fail-closed hydration (MEDIUM-5): a source that did NOT hydrate under
+    # the caller's scope — owner_scoped + owned by another user (now dropped
+    # by `docs_by_id/2`'s `scope_to_owner`), or out-of-tenant — is REJECTED
+    # entirely. Emitting a stub (its UUID as `from_id`/`title`) would leak
+    # the existence of an inbound link the caller may not see; dropping it
+    # matches `hydrate_docs/2`'s "hydrates to NOTHING" tenancy posture and
+    # `PaperBacklinks.section_html`, which already renders nil-source rows
+    # as empty.
+    inbound
+    |> Enum.flat_map(fn %Edge{} = e ->
+      case Map.get(docs_by_id, e.from_id) do
+        nil ->
+          []
+
+        src ->
+          fields = card_fields.(src)
+
+          [
+            %{
+              from_id: e.from_id,
+              from_doc_id: src.doc_id,
+              title: src.title || e.from_id,
+              description: Map.get(fields, "description"),
+              event_type: Map.get(fields, "event_type"),
+              rev: src.rev,
+              updated_at: src.updated_at,
+              type: src.type,
+              kind: e.kind,
+              via_field: e.kind,
+              plugin_source: e.plugin_source
+            }
+          ]
+      end
+    end)
   end
 
   @doc """
@@ -1534,12 +1531,14 @@ defmodule Barkpark.Content.Graph do
           }
         end)
 
-      # An older indexed edge must not restore a private reference that the
-      # live read hid. Plugin kinds without a declared field keep their policy.
       projected =
-        reverse_referencers(id, opts)
+        target.id
+        |> Content.list_inbound_edges(edge_opts(opts))
+        |> visible_published_edges(Keyword.put(opts, :caller_context, ctx))
+        |> referencer_cards(opts)
         |> Enum.filter(fn row ->
-          Envelope.field_readable?(Map.get(schemas_by_type, row.type), row.via_field, ctx)
+          row.plugin_source ||
+            Envelope.field_readable?(Map.get(schemas_by_type, row.type), row.via_field, ctx)
         end)
         |> Enum.map(&Map.update!(&1, :from_doc_id, fn id -> Content.published_id(id) end))
 

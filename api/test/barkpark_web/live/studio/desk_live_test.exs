@@ -10,7 +10,7 @@ defmodule BarkparkWeb.Studio.DeskLiveTest do
   alias Barkpark.Auth
   alias Barkpark.Content
   alias Barkpark.Tenancy
-  alias BarkparkWeb.Studio.Desk.PaneComponent
+  alias BarkparkWeb.Studio.Desk.{LiveRefresh, PaneComponent}
 
   @dataset "production"
   @type_name "desk_slice_note"
@@ -557,6 +557,16 @@ defmodule BarkparkWeb.Studio.DeskLiveTest do
     a: a,
     b: b
   } do
+    prior = Application.fetch_env(:barkpark, LiveRefresh)
+    Application.put_env(:barkpark, LiveRefresh, retry_waits_ms: [])
+
+    on_exit(fn ->
+      case prior do
+        {:ok, config} -> Application.put_env(:barkpark, LiveRefresh, config)
+        :error -> Application.delete_env(:barkpark, LiveRefresh)
+      end
+    end)
+
     swap_reader(fn
       %{kind: :doc}, _node, _dataset, _scope, _title -> raise "the document read failed"
       pane, node, dataset, scope, title -> PaneComponent.read(pane, node, dataset, scope, title)
@@ -571,8 +581,12 @@ defmodule BarkparkWeb.Studio.DeskLiveTest do
     # Retry reads again; with the fault gone the document shows.
     Application.delete_env(:barkpark, PaneComponent)
     view |> element(~s([data-pane-index="2"] button[phx-click="retry"])) |> render_click()
-    settle(view)
-    assert doc_shows?(view, 2, "About Alpha note")
+
+    # The parent refreshes the viewer before the pane starts its async read.
+    assert Enum.any?(1..200, fn _ ->
+             settle(view)
+             doc_shows?(view, 2, "About Alpha note") or (Process.sleep(10) && false)
+           end)
   end
 
   # Two documents in a chain: the first is a read-only pane, the second the editor.

@@ -35,7 +35,7 @@ defmodule BarkparkWeb.Studio.StudioLive.ViewerClamp do
   Desk's read-only views use the same projection as its editor (task-1c01f91f5bf0c446).
   """
 
-  alias Barkpark.Content
+  alias Barkpark.{Content, Sharing}
   alias Barkpark.Content.TitleDerivation
   alias BarkparkWeb.Studio.Caps
 
@@ -105,7 +105,7 @@ defmodule BarkparkWeb.Studio.StudioLive.ViewerClamp do
     socket = %{assigns: assigns}
     {caps, memberships} = Caps.derive_with_memberships(assigns)
 
-    if caps.read or anonymous_demo?(assigns, caps),
+    if caps.read or classic_docs_share?(assigns) or anonymous_demo?(assigns, caps),
       do: {:ok, viewer(socket, caps, memberships)},
       else: :error
   end
@@ -113,6 +113,19 @@ defmodule BarkparkWeb.Studio.StudioLive.ViewerClamp do
   defp viewer(%{assigns: assigns} = socket, caps, memberships) do
     unless Caps.write_capable?(assigns, caps), do: context_from_memberships(socket, memberships)
   end
+
+  defp classic_docs_share?(
+         %{
+           share_access: :read,
+           current_workspace: %{slug: workspace},
+           current_project: %{slug: project},
+           dataset: dataset
+         } = assigns
+       ) do
+    assigns[:desk_seat_only?] != true and Sharing.shared?(workspace, project, dataset, :docs)
+  end
+
+  defp classic_docs_share?(_assigns), do: false
 
   defp anonymous_demo?(assigns, caps) do
     is_nil(assigns[:api_token]) and is_nil(assigns[:current_user]) and

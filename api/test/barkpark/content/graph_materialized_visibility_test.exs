@@ -4,7 +4,8 @@ defmodule Barkpark.Content.GraphMaterializedVisibilityTest do
   alias Barkpark.{Content, TenancyFixtures}
   alias Barkpark.Content.{CallerContext, Document, Graph}
   alias Barkpark.EdgeProjector.{Backfill, Projector}
-  alias Barkpark.Plugins.{Bulldocs, Registry}
+  alias Barkpark.Plugins.{Bulldocs, Registry, Tasks}
+  alias Barkpark.Tasks.Edge, as: TaskEdge
 
   @dataset "materialized-visibility"
   @type_name "graph_note"
@@ -88,38 +89,116 @@ defmodule Barkpark.Content.GraphMaterializedVisibilityTest do
     assert endpoints(source, c.viewer_opts) == MapSet.new()
   end
 
-  test "batches private target resolution across frontier leaves at the depth limit", c do
+  test "hides a stale plugin edge after its private reference is removed", c do
+    target = insert!("removed-private-target", c.scope)
+
+    source =
+      insert!("stale-source", c.scope, %{"private_link" => %{"ref" => target.doc_id}})
+
+    assert {:ok, %{added: 1}} = Projector.upsert_record(source, [dataset: @dataset] ++ c.scope)
+    assert endpoints(source, c.viewer_opts) == MapSet.new()
+
+    # Advance the stored document while leaving the debounced projection pending.
+    Repo.update!(Ecto.Changeset.change(source, content: %{}))
+
+    assert endpoints(source, c.opts) == MapSet.new([target.id])
+    assert endpoints(source, c.viewer_opts) == MapSet.new()
+  end
+
+  test "keeps live task dependencies and drops their stale materialized rows", c do
+    :ok = Registry.register(Tasks, %{"plugin_name" => "tasks"})
+
+    assert {:ok, _} =
+             Content.upsert_schema(
+               %{"name" => "task", "title" => "Task", "fields" => []},
+               @dataset,
+               c.scope
+             )
+
+    source = insert!("dependent", c.scope, %{}, "task")
+
+    for kind <- TaskEdge.kinds() do
+      target = insert!("dependency-#{kind}", c.scope, %{}, "task")
+      dependency = Repo.insert!(%TaskEdge{from_id: source.id, to_id: target.id, kind: kind})
+
+      assert {:ok, %{added: 1}} =
+               Projector.upsert_record(
+                 Tasks.hydrate_edges(source),
+                 [dataset: @dataset] ++ c.scope
+               )
+
+      assert endpoints(source, c.viewer_opts) == MapSet.new([target.id])
+      Repo.delete!(dependency)
+
+      assert endpoints(source, c.opts) == MapSet.new([target.id])
+      assert endpoints(source, c.viewer_opts) == MapSet.new()
+    end
+  end
+
+  test "backlinks only count plugin edges supported by a visible reference", c do
+    target = insert!("incoming-target", c.scope)
+
+    private =
+      insert!("private-incoming", c.scope, %{"private_link" => %{"ref" => target.doc_id}})
+
+    public =
+      insert!("public-incoming", c.scope, %{"public_links" => [%{"ref" => target.doc_id}]})
+
+    for source <- [public, private] do
+      assert {:ok, %{added: 1}} = Projector.upsert_record(source, [dataset: @dataset] ++ c.scope)
+    end
+
+    admin_opts = Keyword.put(c.opts, :caller_context, %CallerContext{is_admin: true})
+
+    assert MapSet.new(Graph.backlinks(target.doc_id, admin_opts), & &1.from_id) ==
+             MapSet.new([public.id, private.id])
+
+    assert [%{from_id: id, plugin_source: "bulldocs"}] =
+             Graph.backlinks(target.doc_id, c.viewer_opts)
+
+    assert id == public.id
+  end
+
+  test "batches adjacency and target resolution across frontier leaves at the depth limit", c do
     frontier =
       for i <- 1..5 do
         target = insert!("boundary-target-#{i}", c.scope)
-        insert!("boundary-leaf-#{i}", c.scope, %{"private_link" => %{"ref" => target.doc_id}})
+
+        insert!("boundary-leaf-#{i}", c.scope, %{
+          "private_link" => %{"ref" => target.doc_id},
+          "public_links" => [%{"ref" => "boundary-target-root"}]
+        })
       end
 
     root =
-      insert!("boundary-root", c.scope, %{
+      insert!("boundary-target-root", c.scope, %{
         "public_links" => Enum.map(frontier, &%{"ref" => &1.doc_id})
       })
 
-    assert {:ok, %{rebuilt: 1, added: 10}} =
+    assert {:ok, %{rebuilt: 1, added: 15}} =
              Backfill.run(types: [@type_name], dataset: @dataset, dry_run: false)
 
     assert Graph.traverse(root.id, c.opts).truncation_reason == :depth
 
-    {result, resolvers} =
-      count_boundary_resolvers(fn -> Graph.traverse(root.id, c.viewer_opts) end)
+    {result, reads} =
+      count_reads(fn ->
+        Graph.traverse(root.id, Keyword.put(c.viewer_opts, :direction, :both))
+      end)
 
-    assert MapSet.new(result.edges, & &1.to_id) == MapSet.new(frontier, & &1.id)
+    assert MapSet.new(result.nodes, & &1.id) == MapSet.new([root | frontier], & &1.id)
     assert %{truncated: false, truncation_reason: nil} = result
-    # One batched lookup per projector scope, regardless of frontier width.
-    assert resolvers == 2
+    # One adjacency read per direction at the root and at the boundary.
+    assert reads.adjacency == 4
+    # The root also resolves visible references for the inbound edges from the leaves.
+    assert reads.resolvers == 4
   end
 
   defp endpoints(source, opts), do: MapSet.new(Graph.traverse(source.id, opts).edges, & &1.to_id)
 
-  defp insert!(id, scope, content \\ %{}) do
+  defp insert!(id, scope, content \\ %{}, type \\ @type_name) do
     Repo.insert!(%Document{
       doc_id: id,
-      type: @type_name,
+      type: type,
       dataset: @dataset,
       status: if(String.starts_with?(id, "drafts."), do: "draft", else: "published"),
       title: id,
@@ -130,39 +209,43 @@ defmodule Barkpark.Content.GraphMaterializedVisibilityTest do
     })
   end
 
-  defp count_boundary_resolvers(fun) do
-    test_pid = self()
+  defp count_reads(fun) do
     ref = make_ref()
 
     :ok =
-      :telemetry.attach(
-        ref,
-        [:barkpark, :repo, :query],
-        fn _event, _measurements, meta, _config ->
-          if self() == test_pid and
-               String.starts_with?(meta.query, ~s(SELECT d0."id", d0."doc_id" FROM "documents")) and
-               Enum.any?(
-                 List.flatten(meta.params),
-                 &(is_binary(&1) and String.starts_with?(&1, "boundary-target-"))
-               ) do
-            send(test_pid, ref)
-          end
-        end,
-        nil
-      )
+      :telemetry.attach(ref, [:barkpark, :repo, :query], &record_read/4, {self(), ref})
 
     try do
-      {fun.(), count_resolvers(ref, 0)}
+      {fun.(), collect_reads(ref, %{adjacency: 0, resolvers: 0})}
     after
       :telemetry.detach(ref)
     end
   end
 
-  defp count_resolvers(ref, count) do
+  defp record_read(_event, _measurements, meta, {test_pid, ref}) when self() == test_pid do
+    cond do
+      String.contains?(meta.query, ~s(FROM "content_edges")) ->
+        send(test_pid, {ref, :adjacency})
+
+      String.starts_with?(meta.query, ~s(SELECT d0."id", d0."doc_id" FROM "documents")) and
+          Enum.any?(
+            List.flatten(meta.params),
+            &(is_binary(&1) and String.starts_with?(&1, "boundary-target-"))
+          ) ->
+        send(test_pid, {ref, :resolvers})
+
+      true ->
+        :ok
+    end
+  end
+
+  defp record_read(_event, _measurements, _meta, _config), do: :ok
+
+  defp collect_reads(ref, counts) do
     receive do
-      ^ref -> count_resolvers(ref, count + 1)
+      {^ref, kind} -> collect_reads(ref, Map.update!(counts, kind, &(&1 + 1)))
     after
-      0 -> count
+      0 -> counts
     end
   end
 end

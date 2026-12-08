@@ -63,6 +63,32 @@ defmodule Barkpark.Content.DeskWriteLocksTest do
              )
   end
 
+  test "write locks prefer an exact array member name to an earlier type alias", c do
+    array = %{
+      "name" => "entries",
+      "type" => "arrayOf",
+      "of" => [
+        %{"name" => "public", "type" => "object"},
+        %{"name" => "object", "type" => "object", "fields" => [locked("fixed")]}
+      ]
+    }
+
+    schema!("lock_test", [array], c.scope)
+    entry = %{"_key" => "a", "_type" => "object", "fixed" => "original"}
+    doc = write!("lock_test", "drafts.lock-test", %{"entries" => [entry]}, c.scope)
+    changed = %{"entries" => [%{entry | "fixed" => "changed"}]}
+
+    assert {:error, {:read_only_fields, ["entries.fixed"]}} =
+             Content.upsert_document(
+               doc.type,
+               attrs(doc.doc_id, changed),
+               @dataset,
+               [desk_field_locks: true] ++ c.scope
+             )
+
+    assert Repo.reload!(doc).content["entries"] == [entry]
+  end
+
   test "restoring a revision checks a nested value against the stored draft", c do
     schema!("lock_test", [object([locked("fixed")])], c.scope)
     doc = write!("lock_test", "drafts.lock-test", %{"details" => %{"fixed" => "old"}}, c.scope)

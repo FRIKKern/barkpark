@@ -1,8 +1,11 @@
 defmodule Barkpark.Content.Graph.PluginEdgeVisibility do
   @moduledoc false
 
-  alias Barkpark.Content.{DraftId, Edges}
-  alias Barkpark.Tenancy
+  import Ecto.Query, only: [from: 2]
+
+  alias Barkpark.{Repo, Tenancy}
+  alias Barkpark.Content.Edges
+  alias Barkpark.Tasks.Edge, as: TaskEdge
 
   # Lifecycle projects within a project. Backfill projects across the workspace.
   def scopes(source) do
@@ -17,11 +20,11 @@ defmodule Barkpark.Content.Graph.PluginEdgeVisibility do
   def resolve_targets(sources) do
     groups =
       Enum.reduce(sources, %{}, fn
-        %{plugin_refs: {[], _visible}}, groups ->
+        %{plugin_refs: []}, groups ->
           groups
 
-        %{plugin_refs: {dropped, visible}, plugin_scopes: scopes}, groups ->
-          refs = MapSet.new(dropped ++ visible, fn {_, _, ref} -> ref end)
+        %{plugin_refs: visible, plugin_scopes: scopes}, groups ->
+          refs = MapSet.new(visible, fn {_, _, ref} -> ref end)
 
           Enum.reduce(scopes, groups, fn scope, acc ->
             Map.update(acc, scope, refs, &MapSet.union(&1, refs))
@@ -38,38 +41,45 @@ defmodule Barkpark.Content.Graph.PluginEdgeVisibility do
     end)
   end
 
-  def index(%{plugin_refs: {[], _visible}}, _targets), do: nil
-
-  def index(%{plugin_refs: {dropped, visible}, plugin_scopes: scopes}, targets) do
+  def index(%{plugin_refs: visible, plugin_scopes: scopes}, targets) do
     pks = Enum.map(scopes, &Map.get(targets, &1, %{}))
-    {MapSet.new(dropped), resolved_keys(dropped, pks), resolved_keys(visible, pks)}
-  end
 
-  def readable?(_edge, _target, nil), do: true
-
-  def readable?(edge, target, {dropped, dropped_pks, visible_pks}) do
-    key = {edge.plugin_source, edge.kind, edge.to_id}
-
-    # A readable reference must resolve to the stored endpoint. A dropped
-    # reference can also name a stale endpoint whose twin now wins resolution.
-    MapSet.member?(visible_pks, key) or
-      (not MapSet.member?(dropped_pks, key) and not names_target?(dropped, edge, target))
-  end
-
-  defp names_target?(dropped, edge, target) do
-    aliases = [
-      target.id,
-      target.doc_id,
-      DraftId.published_id(target.doc_id),
-      DraftId.draft_id(target.doc_id)
-    ]
-
-    Enum.any?(aliases, &MapSet.member?(dropped, {edge.plugin_source, edge.kind, &1}))
-  end
-
-  defp resolved_keys(refs, pks) do
-    for {plugin, kind, ref} <- refs, lookup <- pks, pk = lookup[ref], into: MapSet.new() do
+    for {plugin, kind, ref} <- visible, lookup <- pks, pk = lookup[ref], into: MapSet.new() do
       {plugin, kind, pk}
     end
+  end
+
+  # Tasks projects dependencies from task_edges and citations from content.
+  # Confirm the exact dependency still exists before exempting it from extraction.
+  def task_dependencies(sources) do
+    kinds = TaskEdge.kinds()
+
+    candidates =
+      for %{type: "task", outgoing: edges} <- sources,
+          %{plugin_source: "tasks", kind: kind} = edge <- edges,
+          kind in kinds,
+          do: edge
+
+    case candidates do
+      [] ->
+        MapSet.new()
+
+      edges ->
+        from_ids = edges |> Enum.map(& &1.from_id) |> Enum.uniq()
+        to_ids = edges |> Enum.map(& &1.to_id) |> Enum.uniq()
+
+        from(e in TaskEdge,
+          where: e.from_id in ^from_ids and e.to_id in ^to_ids and e.kind in ^kinds,
+          select: {e.from_id, e.to_id, e.kind}
+        )
+        |> Repo.all()
+        |> MapSet.new()
+    end
+  end
+
+  def readable?(edge, visible, dependencies) do
+    MapSet.member?(visible, {edge.plugin_source, edge.kind, edge.to_id}) or
+      (edge.plugin_source == "tasks" and
+         MapSet.member?(dependencies, {edge.from_id, edge.to_id, edge.kind}))
   end
 end

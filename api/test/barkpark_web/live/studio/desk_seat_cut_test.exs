@@ -412,6 +412,30 @@ defmodule BarkparkWeb.Studio.DeskSeatCutTest do
     end)
   end
 
+  test "a docs share receives Classic sheet deltas and still requires a seat on Desk", c do
+    studio = c.at |> String.split("/_desk/") |> hd()
+    Barkpark.SharingFixtures.plant_shares!("#{c.ws.slug}/default/#{@dataset}:docs:read")
+
+    with_sheet(c, %{}, fn sheet ->
+      path = "#{studio}/sheet/#{sheet}"
+      {:ok, reader, _html} = live(scoped_conn(), path)
+      html = render_async(reader, 5_000)
+      assert :sys.get_state(reader.pid).socket.assigns.share_access == :read
+      assert has_element?(reader, "#sheet-grid-#{sheet}")
+      assert html =~ "Initial"
+
+      assert {:error, {:redirect, _}} =
+               live(scoped_conn(), sheet_path(c, sheet))
+
+      Phoenix.PubSub.subscribe(Barkpark.PubSub, SheetSession.topic(sheet, @dataset, c.scope))
+      assert {:ok, %{applied: 1}} = sheet_op(c, sheet, "Shared live value")
+      assert_receive {:sheets_op, %{changed: %{"A1" => %{"v" => "Shared live value"}}}}
+
+      :sys.get_state(reader.pid)
+      assert render(reader) =~ "Shared live value"
+    end)
+  end
+
   test "a viewer's sheet hides private tabs on mount, in live deltas and after a seat cut", c do
     with_sheet(c, %{"private" => true}, fn sheet ->
       assert {:ok, %{applied: 1}} = sheet_op(c, sheet, "Before viewer mounted")

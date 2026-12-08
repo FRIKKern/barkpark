@@ -1677,7 +1677,7 @@ defmodule Barkpark.Content.Edges do
   end
 
   @doc """
-  Outbound edges of a document id (indexed `(from_id, kind)` scan). Ordered by
+  Outbound edges of one or more document ids (indexed `(from_id, kind)` scan). Ordered by
   `inserted_at` ASC — the forward-BFS input for Phase 4. `:kind` opt narrows to
   one kind.
 
@@ -1685,18 +1685,12 @@ defmodule Barkpark.Content.Edges do
   supplied, the scan returns only edges BOTH of whose endpoint documents sit in
   that workspace; omitted, the scan is unchanged (explicit global read).
   """
-  @spec list_outbound_edges(binary(), keyword()) :: [Barkpark.Content.Edge.t()]
-  def list_outbound_edges(from_id, opts \\ []) do
-    Barkpark.Content.Edge
-    |> where([e], e.from_id == ^from_id)
-    |> maybe_filter_edge_kind(opts)
-    |> maybe_scope_edges_to_workspace(opts)
-    |> order_by([e], asc: e.inserted_at)
-    |> Repo.all()
-  end
+  @spec list_outbound_edges(binary() | [binary()], keyword()) :: [Barkpark.Content.Edge.t()]
+  def list_outbound_edges(ids, opts \\ []),
+    do: list_adjacent_edges(:from_id, ids, opts)
 
   @doc """
-  Inbound edges of a document id (indexed `(to_id, kind)` scan). Ordered by
+  Inbound edges of one or more document ids (indexed `(to_id, kind)` scan). Ordered by
   `inserted_at` ASC — the reverse-walk input for the Studio unpublish guard
   (Phase 4/5). `:kind` opt narrows to one kind.
 
@@ -1704,15 +1698,23 @@ defmodule Barkpark.Content.Edges do
   supplied, the scan returns only edges BOTH of whose endpoint documents sit in
   that workspace; omitted, the scan is unchanged (explicit global read).
   """
-  @spec list_inbound_edges(binary(), keyword()) :: [Barkpark.Content.Edge.t()]
-  def list_inbound_edges(to_id, opts \\ []) do
+  @spec list_inbound_edges(binary() | [binary()], keyword()) :: [Barkpark.Content.Edge.t()]
+  def list_inbound_edges(ids, opts \\ []),
+    do: list_adjacent_edges(:to_id, ids, opts)
+
+  defp list_adjacent_edges(endpoint, ids, opts) do
     Barkpark.Content.Edge
-    |> where([e], e.to_id == ^to_id)
+    |> match_endpoints(endpoint, ids)
     |> maybe_filter_edge_kind(opts)
     |> maybe_scope_edges_to_workspace(opts)
     |> order_by([e], asc: e.inserted_at)
     |> Repo.all()
   end
+
+  defp match_endpoints(query, endpoint, ids) when is_list(ids),
+    do: where(query, [e], field(e, ^endpoint) in ^ids)
+
+  defp match_endpoints(query, endpoint, id), do: where(query, [e], field(e, ^endpoint) == ^id)
 
   defp maybe_filter_edge_kind(query, opts) do
     case Keyword.get(opts, :kind) do
