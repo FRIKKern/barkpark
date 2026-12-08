@@ -890,8 +890,8 @@ defmodule BarkparkWeb.Studio.StudioLive.Shared do
   end
 
   @doc false
-  def do_unpublish(socket) do
-    opts = hook_opts(socket)
+  def do_unpublish(socket, force? \\ false) do
+    opts = Keyword.put(hook_opts(socket), :force, force?)
     previous_rev = socket.assigns[:editor_doc] && socket.assigns.editor_doc.rev
 
     {:noreply, socket} =
@@ -1024,6 +1024,16 @@ defmodule BarkparkWeb.Studio.StudioLive.Shared do
              :error,
              gettext(
                "Your role can edit drafts but cannot publish, unpublish or delete published documents. Ask a workspace admin."
+             )
+           )}
+
+        {:error, {:document_referenced, _id, _referrers}} ->
+          {:noreply,
+           put_flash(
+             socket,
+             :error,
+             gettext(
+               "Other documents still reference this document. Remove those references before unpublishing."
              )
            )}
 
