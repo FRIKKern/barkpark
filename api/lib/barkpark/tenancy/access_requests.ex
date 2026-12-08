@@ -229,11 +229,14 @@ defmodule Barkpark.Tenancy.AccessRequests do
   end
 
   @doc "Delete the user's pending requests in the given workspaces as part of seat removal."
-  @spec close_pending(binary(), [binary()]) :: :ok
+  @spec close_pending(binary(), [binary()]) :: {:ok, non_neg_integer()}
   def close_pending(user_id, workspace_ids) do
-    Repo.delete_all(from r in pending_for_user(user_id), where: r.workspace_id in ^workspace_ids)
+    {count, _} =
+      Repo.delete_all(
+        from r in pending_for_user(user_id), where: r.workspace_id in ^workspace_ids
+      )
 
-    :ok
+    {:ok, count}
   end
 
   @doc "Lock pending requests before a bulk seat removal, in the same order as approval."

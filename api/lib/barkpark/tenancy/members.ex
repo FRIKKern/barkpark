@@ -532,7 +532,9 @@ defmodule Barkpark.Tenancy.Members do
       {count, removed} =
         Repo.delete_all(from m in memberships, select: {m.workspace_id, m.role})
 
-      AccessRequests.close_pending(user_id, Enum.map(removed, &elem(&1, 0)))
+      {:ok, _closed_count} =
+        AccessRequests.close_pending(user_id, Enum.map(removed, &elem(&1, 0)))
+
       {count, removed}
     end)
   end
@@ -762,7 +764,9 @@ defmodule Barkpark.Tenancy.Members do
 
   defp delete_with_pending_requests(%Membership{principal_type: "user"} = membership) do
     Repo.transact(fn ->
-      AccessRequests.close_pending(membership.principal_id, [membership.workspace_id])
+      {:ok, _closed_count} =
+        AccessRequests.close_pending(membership.principal_id, [membership.workspace_id])
+
       Repo.delete(membership)
     end)
   end
