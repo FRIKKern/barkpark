@@ -184,49 +184,70 @@ defmodule BarkparkWeb.Studio.DeskTasksSidebarTest do
     assert rows[child_id].parent_id == parent_id
   end
 
-  for title_path <- ["body.blocks.0.secret", "body.0.secret"] do
+  for title_path <- ~w(
+        body.blocks.0.secret
+        body.0.secret
+        blocks.+0.secret
+        items.+0.secret
+        matrix.+0.+1.secret
+        entries.+0.blocks.+1.secret
+      ) do
     test "a viewer sees the task ID when its title is derived from #{title_path}", c do
       {workspace_id, project_id} = c.scope
       scope = [dataset: @dataset, workspace_id: workspace_id, project_id: project_id]
       title_path = unquote(title_path)
+
+      secret_field = %{"name" => "secret", "type" => "string", "private" => true}
+      object = %{"type" => "object", "fields" => [secret_field]}
+      array = %{"type" => "array", "of" => object}
+
+      rich_text = %{
+        "type" => "richText",
+        "blocks" => %{"of" => [Map.put(object, "name", "card")]}
+      }
+
+      fields = [
+        Map.put(rich_text, "name", "body"),
+        Map.put(rich_text, "name", "blocks"),
+        Map.put(array, "name", "items"),
+        %{"name" => "matrix", "type" => "array", "of" => array},
+        %{"name" => "entries", "type" => "array", "of" => rich_text}
+      ]
 
       assert {:ok, _} =
                Content.upsert_schema(
                  %{
                    "name" => "task",
                    "list_preview" => %{"title" => title_path},
-                   "fields" => [
-                     %{
-                       "name" => "body",
-                       "type" => "richText",
-                       "blocks" => %{
-                         "of" => [
-                           %{
-                             "name" => "card",
-                             "fields" => [
-                               %{"name" => "secret", "type" => "string", "private" => true}
-                             ]
-                           }
-                         ]
-                       }
-                     }
-                   ]
+                   "fields" => fields
                  },
                  @dataset,
                  scope
                )
 
-      id = "block-preview-task"
-      secret = "Private block title"
-      blocks = [%{"id" => "card-1", "type" => "card", "secret" => secret}]
-      body = if title_path == "body.blocks.0.secret", do: %{"blocks" => blocks}, else: blocks
+      id = "array-preview-task"
+      secret = "Private array title"
+      card = %{"id" => "card-1", "type" => "card", "secret" => secret}
+      body = if title_path == "body.0.secret", do: [card], else: %{"blocks" => [card]}
 
-      attrs = %{
-        "doc_id" => id,
-        "content" => %{"kind" => "task", "lifecycle_status" => "open", "body" => body}
+      content = %{
+        "kind" => "task",
+        "lifecycle_status" => "open",
+        "body" => body,
+        "blocks" => [card],
+        "items" => [%{"secret" => secret}],
+        "matrix" => [[%{}, %{"secret" => secret}]],
+        "entries" => [%{"blocks" => [%{}, card]}]
       }
 
-      assert {:ok, doc} = Content.create_document("task", attrs, @dataset, scope)
+      assert {:ok, doc} =
+               Content.create_document(
+                 "task",
+                 %{"doc_id" => id, "content" => content},
+                 @dataset,
+                 scope
+               )
+
       assert doc.title == secret
 
       viewer = Content.CallerContext.from_user(Ecto.UUID.generate(), load_grants: false)

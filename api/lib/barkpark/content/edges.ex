@@ -1550,9 +1550,13 @@ defmodule Barkpark.Content.Edges do
   # `require_workspace`) and dataset scope; published row preferred over the
   # draft twin, the raw-UUID match last. Returns %{input_id => pk} (unresolved
   # ids are absent — the caller turns that into {:error, :no_target}).
-  defp resolve_doc_pks([], _dataset, _scope_opts), do: %{}
+  @doc false
+  @spec resolve_doc_pks([String.t()], String.t() | nil, keyword()) :: %{
+          String.t() => Ecto.UUID.t()
+        }
+  def resolve_doc_pks([], _dataset, _scope_opts), do: %{}
 
-  defp resolve_doc_pks(ids, dataset, scope_opts) do
+  def resolve_doc_pks(ids, dataset, scope_opts) do
     pub_by_id = Map.new(ids, fn id -> {id, DraftId.published_id(id)} end)
 
     slugs =

@@ -1074,6 +1074,9 @@ defmodule Barkpark.Content.Envelope do
     end
   end
 
+  defp nested_path_readable?(_field, _rest, _ctx, depth) when depth > @max_nested_depth,
+    do: true
+
   defp nested_path_readable?(_field, [], _ctx, _depth), do: true
 
   defp nested_path_readable?(%{"type" => "richText"} = field, rest, ctx, depth) do
@@ -1097,18 +1100,29 @@ defmodule Barkpark.Content.Envelope do
 
     case get_attr(field, "of") do
       members when is_list(members) ->
-        Enum.all?(members, &path_readable?(segments, nested_kids(&1), ctx, depth))
+        Enum.all?(members, &array_item_path_readable?(&1, segments, ctx, depth))
 
       %{} = item ->
-        path_readable?(segments, nested_kids(item), ctx, depth)
+        array_item_path_readable?(item, segments, ctx, depth)
 
       _ ->
         path_readable?(segments, nested_kids(field), ctx, depth)
     end
   end
 
+  defp array_item_path_readable?(item, segments, ctx, depth) do
+    if get_attr(item, "type") in ["array", "arrayOf", "richText"] do
+      nested_path_readable?(item, segments, ctx, depth + 1)
+    else
+      path_readable?(segments, nested_kids(item), ctx, depth)
+    end
+  end
+
   defp drop_index_segment([seg | rest]) do
-    if seg =~ ~r/\A\d+\z/, do: rest, else: [seg | rest]
+    case Integer.parse(seg) do
+      {i, ""} when i >= 0 -> rest
+      _ -> [seg | rest]
+    end
   end
 
   defp drop_index_segment([]), do: []

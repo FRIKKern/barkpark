@@ -172,6 +172,33 @@ defmodule Barkpark.Content.EnvelopeTest do
     end
   end
 
+  for prefix <- ~w(blocks.+0 items.+0 matrix.0.1 matrix.+0.+1 entries.+0.blocks.+1) do
+    test "preview path #{prefix} checks the visibility of the indexed field" do
+      fields = [
+        %{"name" => "secret", "type" => "string", "private" => true},
+        %{"name" => "label", "type" => "string"}
+      ]
+
+      item = %{"name" => "card", "type" => "object", "fields" => fields}
+      array = %{"type" => "array", "of" => item}
+      rich_text = %{"type" => "richText", "blocks" => %{"of" => [item]}}
+
+      schema =
+        schema_with([
+          Map.put(rich_text, "name", "blocks"),
+          Map.put(array, "name", "items"),
+          %{"name" => "matrix", "type" => "array", "of" => array},
+          %{"name" => "entries", "type" => "arrayOf", "of" => [rich_text]}
+        ])
+
+      viewer = CallerContext.anonymous()
+      prefix = unquote(prefix)
+
+      refute Envelope.content_field_readable?(schema, prefix <> ".secret", viewer)
+      assert Envelope.content_field_readable?(schema, prefix <> ".label", viewer)
+    end
+  end
+
   # ── Phase 3: field-visibility redaction ─────────────────────────────────────
 
   defp schema_with(fields), do: %SchemaDefinition{name: "post", fields: fields}

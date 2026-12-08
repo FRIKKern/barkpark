@@ -200,9 +200,8 @@ defmodule Barkpark.Content.Graph do
   def materialised_edge_limit,
     do: Application.get_env(:barkpark, :graph_materialised_edge_limit, @materialised_edge_limit)
 
-  alias Barkpark.Repo
-  alias Barkpark.Content
-  alias Barkpark.Content.{CallerContext, Document, DraftId, Edge, Envelope, Scope}
+  alias Barkpark.{Content, Repo, Tenancy}
+  alias Barkpark.Content.{CallerContext, Document, DraftId, Edge, Edges, Envelope, Scope}
 
   # The INVERTED plugin edge-extractor seam. The kernel (`content`) must hold no
   # compile-time reference to a feature concept, and `Barkpark.Plugins.Registry`
@@ -1141,88 +1140,125 @@ defmodule Barkpark.Content.Graph do
         ids = edges |> Enum.flat_map(&[&1.from_id, &1.to_id]) |> Enum.uniq()
         docs = hydrate_docs(ids, opts)
         by_id = Map.new(docs, &{&1.id, &1})
-        target_index = plugin_target_index(docs)
         edge_opts_for = schema_prefetch_fun(docs, Keyword.put(opts, :dangling, :skip))
 
-        edges
-        |> Enum.group_by(& &1.from_id)
-        |> Map.new(fn {id, outgoing} ->
-          {id, readable_outbound_edges(outgoing, by_id, target_index, edge_opts_for)}
-        end)
-        |> then(fn visible -> Enum.filter(edges, &MapSet.member?(visible[&1.from_id], &1)) end)
+        sources =
+          for {id, outgoing} <- Enum.group_by(edges, & &1.from_id),
+              %Document{} = source <- [by_id[id]],
+              source_opts = edge_opts_for.(source),
+              schema = Enum.find(source_opts[:schemas], &(&1.name == source.type)) do
+            visible_source = clamp_edge_source(source, source_opts)
+
+            %{
+              outgoing: outgoing,
+              fields: MapSet.new(schema.fields || [], & &1["name"]),
+              visible_refs:
+                MapSet.new(
+                  Content.extract_edges(visible_source, source_opts),
+                  &{&1.kind, &1.to_id}
+                ),
+              plugin_refs: plugin_refs(outgoing, source, visible_source),
+              scope: plugin_projector_scope(source)
+            }
+          end
+
+        target_pks = plugin_target_pks(sources)
+
+        visible =
+          sources
+          |> Enum.flat_map(&readable_outbound_edges(&1, by_id, target_pks))
+          |> MapSet.new()
+
+        Enum.filter(edges, &MapSet.member?(visible, &1))
 
       _ ->
         edges
     end
   end
 
-  defp readable_outbound_edges([edge | _] = edges, docs, target_index, edge_opts_for) do
-    with %Document{} = source <- docs[edge.from_id],
-         opts = edge_opts_for.(source),
-         %{} = schema <- Enum.find(opts[:schemas], &(&1.name == source.type)) do
-      visible_source = clamp_edge_source(source, opts)
-      fields = MapSet.new(schema.fields || [], & &1["name"])
-      visible_refs = MapSet.new(Content.extract_edges(visible_source, opts), &{&1.kind, &1.to_id})
-      hidden_plugin_refs = hidden_plugin_refs(edges, source, visible_source, target_index)
+  defp readable_outbound_edges(source, docs, pks_by_scope) do
+    {refs, visible_refs} = source.plugin_refs
+    pks = Map.get(pks_by_scope, source.scope, %{})
+    hidden = MapSet.difference(plugin_ref_keys(refs, pks), plugin_ref_keys(visible_refs, pks))
 
-      edges
-      |> Enum.filter(fn edge ->
-        case docs[edge.to_id] do
-          nil ->
-            false
+    Enum.filter(source.outgoing, fn edge ->
+      case docs[edge.to_id] do
+        nil ->
+          false
 
-          target ->
-            if edge.plugin_source do
-              not MapSet.member?(hidden_plugin_refs, {edge.plugin_source, edge.kind, edge.to_id})
-            else
-              not MapSet.member?(fields, edge.kind) or
-                MapSet.member?(visible_refs, {edge.kind, Content.published_id(target.doc_id)})
-            end
-        end
-      end)
-      |> MapSet.new()
-    else
-      _ -> MapSet.new()
-    end
-  end
-
-  # The pure plugin extractors see the source content without projector
-  # hydration. Comparing their output preserves materialized dependencies
-  # backed by task_edges and identifies references lost to field redaction.
-  defp hidden_plugin_refs(edges, source, visible_source, target_index) do
-    if source.content != visible_source.content and Enum.any?(edges, & &1.plugin_source) do
-      MapSet.difference(
-        plugin_ref_keys(source, target_index),
-        plugin_ref_keys(visible_source, target_index)
-      )
-    else
-      MapSet.new()
-    end
-  end
-
-  # Edges resolves a published slug first, then its draft twin, then the raw PK.
-  # Install the slug aliases over the PK entries so collisions follow that order.
-  defp plugin_target_index(docs) do
-    by_slug = Map.new(docs, &{&1.doc_id, &1.id})
-    by_pk = Map.new(docs, &{&1.id, &1.id})
-
-    Enum.reduce(by_slug, by_pk, fn {slug, _}, index ->
-      published = DraftId.published_id(slug)
-      draft = DraftId.draft_id(published)
-
-      case by_slug[published] || by_slug[draft] do
-        nil -> index
-        pk -> index |> Map.put(published, pk) |> Map.put(draft, pk)
+        target ->
+          if edge.plugin_source do
+            not MapSet.member?(hidden, {edge.plugin_source, edge.kind, edge.to_id})
+          else
+            not MapSet.member?(source.fields, edge.kind) or
+              MapSet.member?(
+                source.visible_refs,
+                {edge.kind, Content.published_id(target.doc_id)}
+              )
+          end
       end
     end)
   end
 
-  defp plugin_ref_keys(doc, target_index) do
+  # Compare the pure extractors' output before and after field redaction.
+  # Materialized dependencies backed by task_edges need no field check.
+  defp plugin_refs(edges, source, visible_source) do
+    if source.content != visible_source.content and Enum.any?(edges, & &1.plugin_source) do
+      {extract_plugin_refs(source), extract_plugin_refs(visible_source)}
+    else
+      {[], []}
+    end
+  end
+
+  defp extract_plugin_refs(doc) do
     for %{kind: kind, to_id: ref} = edge <-
           collect_plugin_edges([], %{doc: doc, dataset: doc.dataset}),
-        pk = target_index[ref],
-        into: MapSet.new() do
-      {Map.get(edge, :plugin_source), kind, pk}
+        is_binary(ref) do
+      {Map.get(edge, :plugin_source), kind, ref}
+    end
+  end
+
+  # Lifecycle projects a source using its dataset, workspace and project.
+  # The endpoint resolver derives the dataset_id from that scope.
+  defp plugin_projector_scope(doc) do
+    scope =
+      Enum.reject([project_id: doc.project_id, workspace_id: doc.workspace_id], fn {_, id} ->
+        is_nil(id)
+      end)
+
+    {doc.dataset, scope}
+  end
+
+  # A readable slug can resolve to a row outside this traversal's frontier.
+  defp plugin_target_pks(sources) do
+    groups =
+      sources
+      |> Enum.reject(&match?(%{plugin_refs: {[], []}}, &1))
+      |> Enum.group_by(& &1.scope, & &1.plugin_refs)
+
+    require_workspace? =
+      Enum.any?(groups, fn {{_dataset, opts}, _refs} -> is_nil(opts[:workspace_id]) end) and
+        Tenancy.multi_tenant?()
+
+    Map.new(groups, fn {{dataset, scope_opts} = scope, pairs} ->
+      refs =
+        for {source_refs, visible_refs} <- pairs,
+            {_, _, ref} <- source_refs ++ visible_refs,
+            uniq: true,
+            do: ref
+
+      opts =
+        if require_workspace? and is_nil(scope_opts[:workspace_id]),
+          do: Keyword.put(scope_opts, :require_workspace, true),
+          else: scope_opts
+
+      {scope, Edges.resolve_doc_pks(refs, dataset, opts)}
+    end)
+  end
+
+  defp plugin_ref_keys(refs, pks) do
+    for {plugin, kind, ref} <- refs, pk = pks[ref], into: MapSet.new() do
+      {plugin, kind, pk}
     end
   end
 

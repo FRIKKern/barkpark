@@ -430,6 +430,63 @@ defmodule Barkpark.EdgeProjector.TasksEdgeProjectionTest do
       assert [%{to_id: ^shared_id, kind: "references", plugin_source: "bulldocs"}] = graph.edges
     end
 
+    test "published traversal hides a private draft-twin edge without the published target",
+         %{scope: scope} do
+      :ok = Registry.register(Barkpark.Plugins.Bulldocs, %{"plugin_name" => "bulldocs"})
+      {:ok, schema} = Content.resolve_schema("task", @dataset, scope)
+      private_field = %{"name" => "private_link", "type" => "object", "private" => true}
+
+      assert {:ok, _} =
+               Content.upsert_schema(
+                 %{"name" => "task", "fields" => [private_field | schema.fields]},
+                 @dataset,
+                 scope
+               )
+
+      published = publish_task!("frontier-atlas", scope)
+
+      assert {:ok, draft} =
+               Content.create_document(
+                 "task",
+                 %{
+                   "doc_id" => "drafts." <> published.doc_id,
+                   "title" => "Unpublished cartography",
+                   "content" => published.content
+                 },
+                 @dataset,
+                 scope
+               )
+
+      source =
+        publish_task!("ceramic-observatory", scope, %{
+          "visible_link" => %{"ref" => published.doc_id},
+          "private_link" => %{"ref" => draft.id}
+        })
+
+      opts = [dataset: @dataset, depth: 1] ++ scope
+
+      assert {:ok, %{added: 2}} = Barkpark.EdgeProjector.Projector.upsert_record(source, opts)
+
+      graph = Barkpark.Content.Graph
+      draft_id = draft.id
+      source_id = source.id
+
+      # The inbound frontier contains only the private edge, so it cannot
+      # supply the published twin used to resolve the readable slug.
+      assert [%{from_id: ^source_id, to_id: ^draft_id, plugin_source: "bulldocs"}] =
+               graph.traverse(draft_id, [direction: :in] ++ opts).edges
+
+      viewer = Content.CallerContext.from_user(Ecto.UUID.generate(), load_grants: false)
+      viewer_opts = [caller_context: viewer] ++ opts
+      published_id = published.id
+
+      assert [%{to_id: ^published_id, kind: "references", plugin_source: "bulldocs"}] =
+               graph.traverse(source_id, [direction: :out] ++ viewer_opts).edges
+
+      assert %{edges: [], nodes: [%{id: ^draft_id}]} =
+               graph.traverse(draft_id, [direction: :in] ++ viewer_opts)
+    end
+
     test "a task with neither key projects no paper edge", %{scope: scope} do
       src = publish_task!("t-none", scope)
 
