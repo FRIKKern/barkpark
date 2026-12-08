@@ -91,15 +91,37 @@ defmodule Barkpark.Plugins.Barkifact.ContractTest do
     end
 
     test "accepts a capabilities manifest with database rules", %{schema: schema} do
-      attrs =
-        document(%{
-          "capabilities" => %{
-            "capabilities" => ["db"],
-            "db" => %{"read" => ["arrivals"], "write" => []}
-          }
-        })
+      for rules <- [
+            %{"read" => ["arrivals"], "write" => []},
+            %{"write" => ["arrivals"]},
+            %{"read" => []},
+            %{}
+          ] do
+        attrs = document(%{"capabilities" => %{"capabilities" => ["db"], "db" => rules}})
 
-      assert {:ok, ^attrs} = Validation.validate(attrs, "Arrivals", schema)
+        assert {:ok, ^attrs} = Validation.validate(attrs, "Arrivals", schema)
+      end
+    end
+
+    test "rejects malformed database rules", %{schema: schema} do
+      for rules <- [
+            %{"read" => 42, "write" => []},
+            %{"read" => "arrivals"},
+            %{"write" => %{"type" => "arrivals"}},
+            %{"read" => ["arrivals", 42]},
+            %{"write" => [nil]},
+            %{"read" => [""]},
+            %{"write" => ["  "]},
+            %{"read" => [], "delete" => ["arrivals"]}
+          ] do
+        attrs = document(%{"capabilities" => %{"capabilities" => ["db"], "db" => rules}})
+
+        assert match?(
+                 {:error, %{"capabilities" => _}},
+                 Validation.validate(attrs, "Arrivals", schema)
+               ),
+               "invalid database rules were accepted: #{inspect(rules)}"
+      end
     end
 
     test "rejects invalid capabilities manifests", %{schema: schema} do

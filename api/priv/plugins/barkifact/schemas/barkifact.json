@@ -89,7 +89,20 @@
               },
               "uniqueItems": true
             },
-            "db": { "type": "object" }
+            "db": {
+              "type": "object",
+              "properties": {
+                "read": {
+                  "type": "array",
+                  "items": { "type": "string", "pattern": "\\S" }
+                },
+                "write": {
+                  "type": "array",
+                  "items": { "type": "string", "pattern": "\\S" }
+                }
+              },
+              "additionalProperties": false
+            }
           },
           "additionalProperties": false
         }
