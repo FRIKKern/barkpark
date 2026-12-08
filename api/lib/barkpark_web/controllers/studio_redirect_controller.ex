@@ -34,8 +34,12 @@ defmodule BarkparkWeb.StudioRedirectController do
     dataset = params["dataset"]
     path = Map.get(params, "path", [])
 
-    case scoped_studio_target(conn, dataset, path) do
-      {:ok, target} -> redirect(conn, to: with_query(target, conn.query_string))
+    with {:ok, path} <- scoped_studio_target(conn, dataset, path),
+         {:ok, target} <- DeskDefault.safe_local_target(path, conn.query_string) do
+      # Phoenix checks the entire redirect URL for path characters. The path
+      # and raw query have each been validated for their own URL component.
+      redirect(conn, external: target)
+    else
       :error -> redirect(conn, to: "/login")
     end
   end
@@ -90,9 +94,9 @@ defmodule BarkparkWeb.StudioRedirectController do
   `PageController.redirect_to_studio` (bare `/` + `/studio`, dataset nil)
   and `LegacyRedirectController` (retargeted deep links).
 
-  With no path the target is the Studio root, so it is a landing: a caller
-  `DeskDefault.desk?/2` picks lands on the desk under it. A path keeps its
-  target.
+  With no path, the target follows the workspace landing preference.
+  An explicit Classic choice on a flat dataset URL goes to the scoped Studio
+  root so `DeskClassic` can consume the toggle. A path keeps its target.
   """
   def scoped_studio_target(conn, dataset, path_segments \\ []) do
     # The principal is derived by `ScopeResolver.principal/1`, never read off a
@@ -106,8 +110,16 @@ defmodule BarkparkWeb.StudioRedirectController do
         root = "/w/#{ws.slug}/p/#{project.slug}/d/#{ds}/studio"
 
         case path_tail(path_segments) do
-          "" -> {:ok, DeskDefault.landing(root, ws, conn.assigns)}
-          tail -> {:ok, root <> tail}
+          "" ->
+            if dataset != nil and conn.query_params["classic"] == "1" and
+                 conn.private[:head_request?] != true do
+              {:ok, root}
+            else
+              {:ok, DeskDefault.landing(root, ws, conn.assigns)}
+            end
+
+          tail ->
+            {:ok, root <> tail}
         end
 
       :error ->

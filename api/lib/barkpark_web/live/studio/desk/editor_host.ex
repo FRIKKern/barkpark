@@ -1230,7 +1230,15 @@ defmodule BarkparkWeb.Studio.Desk.EditorHost do
       # this document's id): leave for it; Back returns to the chain.
       List.first(asked) in ["graph", "open"] ->
         %{scope_prefix: prefix, dataset: dataset} = socket.assigns
-        push_navigate(%{socket | redirected: nil}, to: Paths.studio_path(prefix, asked, dataset))
+        path = Paths.studio_path(prefix, asked, dataset)
+        perspective = Panes.perspective(socket.assigns[:desk_uri])
+
+        target =
+          if perspective == :published and match?(["graph", _], asked),
+            do: Panes.keep_perspective(path, perspective) <> "&structure=desk",
+            else: path
+
+        push_navigate(%{socket | redirected: nil}, to: target)
 
       # Another path to the same document (a canonical rewrite).
       List.last(asked) == id ->

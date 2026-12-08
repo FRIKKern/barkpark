@@ -37,6 +37,8 @@ defmodule Barkpark.Plugins.Tasks.Web.ListLive do
   alias Barkpark.Plugins.Tasks.Web.ListStyles
   alias Barkpark.Tasks.Board
   alias BarkparkWeb.OpsOperatorGate
+  alias BarkparkWeb.Studio.Desk.Navbar
+  alias BarkparkWeb.Studio.ReturnTo
 
   @dataset "production"
 
@@ -46,7 +48,21 @@ defmodule Barkpark.Plugins.Tasks.Web.ListLive do
   @doc "The list's path for a board URL: the board's own path plus `/list`."
   @spec list_path(String.t()) :: String.t()
   def list_path(board_uri) when is_binary(board_uri) do
-    String.trim_trailing(URI.parse(board_uri).path || "/admin/projects", "/") <> "/list"
+    uri = URI.parse(board_uri)
+    path = String.trim_trailing(uri.path || "/admin/projects", "/") <> "/list"
+    contextual_path(path, uri)
+  end
+
+  @doc "The board URL from its corresponding list, retaining Desk context."
+  def board_path(list_uri, query \\ []) do
+    uri = URI.parse(list_uri)
+    path = uri.path |> String.trim_trailing("/") |> String.replace_suffix("/list", "")
+    path |> contextual_path(uri) |> append_query(query)
+  end
+
+  defp contextual_path(path, uri) do
+    return_to = URI.decode_query(uri.query || "")["return_to"] |> ReturnTo.sanitize()
+    path |> ReturnTo.with_return_to(return_to) |> Navbar.keep_context(uri)
   end
 
   @impl true
@@ -66,12 +82,14 @@ defmodule Barkpark.Plugins.Tasks.Web.ListLive do
 
   @impl true
   def handle_params(params, uri, socket) do
-    path = String.trim_trailing(URI.parse(uri).path, "/")
+    uri = URI.parse(uri)
+    path = String.trim_trailing(uri.path, "/")
 
     socket =
       socket
-      |> assign(:path, path)
-      |> assign(:board_path, String.replace_suffix(path, "/list", ""))
+      |> assign(:path, contextual_path(path, uri))
+      |> assign(:return_to, ReturnTo.sanitize(params["return_to"]))
+      |> assign(:board_path, board_path(uri))
 
     cond do
       # The dead render is thrown away on connect; it reads nothing.
@@ -180,12 +198,12 @@ defmodule Barkpark.Plugins.Tasks.Web.ListLive do
       |> Enum.reject(fn {_k, v} -> v in [nil, ""] end)
       |> Enum.sort()
 
-    if query == [], do: path, else: path <> "?" <> URI.encode_query(query)
+    append_query(path, query)
   end
 
   defp page_href(path, filters, page) do
     query = filters |> Map.put(:page, page) |> ListQuery.to_params()
-    if query == [], do: path, else: path <> "?" <> URI.encode_query(query)
+    append_query(path, query)
   end
 
   # A header click sorts by that column; a second click flips the direction.
@@ -200,7 +218,14 @@ defmodule Barkpark.Plugins.Tasks.Web.ListLive do
     page_href(path, %{filters | sort: sort, dir: dir}, 1)
   end
 
-  defp task_href(board_path, doc_id), do: board_path <> "?" <> URI.encode_query(task: doc_id)
+  defp task_href(board_path, doc_id), do: append_query(board_path, task: doc_id)
+
+  defp append_query(path, []), do: path
+
+  defp append_query(path, query) do
+    separator = if String.contains?(path, "?"), do: "&", else: "?"
+    path <> separator <> URI.encode_query(query)
+  end
 
   # ── render ──────────────────────────────────────────────────────────────────
 

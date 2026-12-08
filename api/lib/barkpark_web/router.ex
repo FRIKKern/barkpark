@@ -2099,16 +2099,16 @@ defmodule BarkparkWeb.Router do
     end
   end
 
-  # ── Scoped Workspace Settings — admin-gated, dataset-less (sdl-w1-admin-canonical) ─
-  # SettingsLive edits ONE workspace, so the canonical address carries the
-  # workspace/project (same dataset-less grammar as the scoped plugin admin
-  # scope above). LiveScope resolves + authorizes the workspace from the URL
-  # (membership-gated) so the panel binds to the URL workspace — never the
-  # seeded Default that StudioChrome's flat fallback pins. Declared BEFORE the
-  # `/w/:ws/p/:proj/studio/:dataset` back-compat wildcard below, or that
-  # `:dataset` segment would swallow `/settings` (dataset="settings").
+  pipeline :scoped_admin_classic do
+    plug(BarkparkWeb.Plugs.DeskClassic, resolve_project_scope: true)
+  end
+
+  # Settings, Chat and Connectors resolve and authorize the URL workspace at
+  # LiveView mount. The Classic toggle resolves the same scope before mount
+  # to save the preference in the browser session.
+  # The legacy /studio/:dataset wildcard must come after these routes.
   scope "/w/:workspace_slug/p/:project_slug/studio", BarkparkWeb.Studio do
-    pipe_through(:browser)
+    pipe_through([:browser, :scoped_admin_classic])
 
     live_session :scoped_admin_studio,
       on_mount: [

@@ -1063,8 +1063,6 @@ defmodule BarkparkWeb.Studio.DeskLive do
     ~H"""
     <Style.sheet barkui_loaded?={assigns[:desk_chrome?] == true} />
     <DocStyle.sheet />
-    <BarkparkWeb.Studio.Desk.NavbarStyle.sheet />
-    <BarkparkWeb.Studio.Desk.NavDrawerStyle.sheet />
     <BarkparkWeb.Studio.Desk.VisionStyle.sheet :if={@desk_tool == :vision} />
     <BarkparkWeb.Studio.Desk.TasksStyle.sheet :if={@desk_tasks?} />
     <div

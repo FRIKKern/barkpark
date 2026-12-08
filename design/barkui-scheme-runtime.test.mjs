@@ -29,7 +29,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { ARTIFACTS, loadThemes } from "./emit.mjs";
 import { barkuiSkins } from "./emit/barkui.mjs";
-import { srgbToOklch } from "./derive.mjs";
+import { contrast, srgbToOklch } from "./derive.mjs";
 
 const REPO = join(dirname(fileURLToPath(import.meta.url)), "..");
 const SHEET = readFileSync(join(REPO, "api/priv/barkui/tokens.css"), "utf8");
@@ -122,11 +122,12 @@ document.getElementById("out").textContent = JSON.stringify({ systemDark: matchM
 </script></body></html>`;
 }
 
-function dumpDom(chrome, file, systemDark) {
+function dumpDom(chrome, file, systemDark, preferredContrast = 2, forcedColors = false) {
   const dir = mkdtempSync(join(tmpdir(), "barkui-scheme-"));
   const args = [
     "--headless=new", "--disable-gpu", "--no-sandbox", "--no-first-run", "--no-default-browser-check",
-    `--user-data-dir=${dir}`, `--blink-settings=preferredColorScheme=${systemDark ? 0 : 1}`,
+    `--user-data-dir=${dir}`, `--blink-settings=preferredColorScheme=${systemDark ? 0 : 1},preferredContrast=${preferredContrast}`,
+    ...(forcedColors ? ["--force-high-contrast"] : []),
     "--dump-dom", pathToFileURL(file).href,
   ];
   return new Promise((resolve, reject) => {
@@ -253,6 +254,82 @@ test("BarkUI sheet: surfaces and depth nest inside skin, scheme and each other",
     }
     assert.equal(result.rows.filter((r) => r.wantPaint).length, 3, "the paint cases did not run");
     assert.equal(result.rows.filter((r) => r.wantRim).length, 3, "the rim cases did not run");
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("Desk perspective pickers have a contrasting boundary in normal and forced colors", { skip }, async () => {
+  assert.ok(chrome, "no Chrome found under CI: install google-chrome or set BARKUI_CHROME");
+  const styles = ["navbar_style", "nav_drawer_style"].map((name) => {
+    const source = readFileSync(join(REPO, `api/lib/barkpark_web/live/studio/desk/${name}.ex`), "utf8");
+    return /<style>([\s\S]*?)<\/style>/.exec(source)[1];
+  });
+  const cases = loadThemes().flatMap(({ name }) => ["light", "dark"].map((scheme) => `
+    <section data-color-scheme="${scheme}">
+      <nav id="studio-bar" class="studio-bar navbar" data-skin="${name}">
+        <div class="perspective dk"><button class="perspective-picker">Drafts</button></div>
+      </nav>
+    </section>`));
+  const html = `<!doctype html><style>${SHEET}${styles.join("\n")}</style>${cases.join("")}
+<pre id="out"></pre>
+<script>
+const canvas = document.createElement("canvas").getContext("2d");
+function rgb(color) {
+  canvas.clearRect(0, 0, 1, 1);
+  canvas.fillStyle = color;
+  canvas.fillRect(0, 0, 1, 1);
+  return Array.from(canvas.getImageData(0, 0, 1, 1).data).slice(0, 3).map(channel => channel / 255);
+}
+const rows = [...document.querySelectorAll(".studio-bar")].flatMap(bar => {
+  const wrapper = bar.querySelector(".perspective");
+  const picker = bar.querySelector(".perspective-picker");
+  const label = bar.dataset.skin + " " + bar.parentElement.dataset.colorScheme;
+  bar.style.borderBottomColor = "var(--bark-base-input)";
+  return ["drafts", "published"].map(perspective => {
+    wrapper.dataset.perspective = perspective;
+    const css = getComputedStyle(picker);
+    const outline = /^(.+) 0px 0px 0px 1px inset$/.exec(css.boxShadow)?.[1];
+    const navbar = getComputedStyle(bar);
+    return { label: label + " " + perspective, outline, token: navbar.borderBottomColor,
+      border: css.borderTopColor, borderWidth: parseFloat(css.borderTopWidth),
+      borderStyle: css.borderTopStyle, background: css.backgroundColor,
+      outer: rgb(navbar.backgroundColor), inner: rgb(css.backgroundColor), edge: outline && rgb(outline) };
+  });
+});
+document.getElementById("out").textContent = JSON.stringify({
+  forcedColors: matchMedia("(forced-colors: active)").matches,
+  more: matchMedia("(prefers-contrast: more)").matches,
+  normal: matchMedia("(prefers-contrast: no-preference)").matches,
+  rows
+});
+</script>`;
+  const dir = mkdtempSync(join(tmpdir(), "barkui-desk-picker-"));
+  try {
+    const file = join(dir, "picker.html");
+    writeFileSync(file, html);
+    for (const [preferredContrast, more] of [[2, false], [0, true]]) {
+      const result = await dumpDom(chrome, file, false, preferredContrast);
+      assert.equal(result.forcedColors, false);
+      assert.equal(result.more, more, "Chrome did not apply the requested contrast preference");
+      assert.equal(result.normal, !more, "Chrome did not apply the requested contrast preference");
+      assert.equal(result.rows.length, 20);
+      for (const { label, outline, token, outer, inner, edge } of result.rows) {
+        assert.ok(outline, `${label} has no 1px inset outline`);
+        const ratio = Math.min(contrast(edge, outer), contrast(edge, inner));
+        assert.ok(ratio >= 3, `${label} outline contrast is ${ratio.toFixed(2)}:1`);
+        assert.equal(outline, token, `${label} outline must use --bark-base-input`);
+      }
+    }
+
+    const forced = await dumpDom(chrome, file, false, 2, true);
+    assert.equal(forced.forcedColors, true, "Chrome did not activate forced colors");
+    assert.equal(forced.rows.length, 20);
+    for (const { label, border, borderWidth, borderStyle, background } of forced.rows) {
+      assert.ok(borderWidth >= 1 && borderStyle === "solid", `${label} needs a solid border in forced colors`);
+      assert.notEqual(border, "rgba(0, 0, 0, 0)", label);
+      assert.notEqual(border, background, label);
+    }
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
