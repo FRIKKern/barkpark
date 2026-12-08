@@ -116,6 +116,7 @@ defmodule BarkparkWeb.Studio.DeskNavbarTest do
 
   describe "the stylesheet" do
     @css BarkparkWeb.Studio.Desk.Style.sheet(%{}) |> rendered_to_string()
+    @bar ".studio-shell:has(#desk-panes) .studio-bar.navbar:not([data-corner])"
 
     defp rule(selector) do
       # Every rule with exactly this selector (the tokens and the look are two).
@@ -125,29 +126,30 @@ defmodule BarkparkWeb.Studio.DeskNavbarTest do
       end
     end
 
-    test "the bar is TanStack's navbar, only where a desk is" do
-      bar = rule(".studio-shell:has(.dk) .studio-bar")
-      assert bar =~ "height: 52px; min-height: 52px; padding-inline: 12px;"
-      assert bar =~ "font-size: 13px; line-height: 19px; font-weight: 500;"
-      assert bar =~ "border-bottom: 1px solid var(--dk-nav-border)"
+    test "the Desk navbar uses BarkUI colors and knit tabs" do
+      assert @css =~ "#{@bar} { height: 52px; min-height: 52px; padding-inline: 12px;"
 
-      tab = rule(".studio-shell:has(.dk) .dk-nav .dk-nav-tab")
-      assert tab =~ "padding: 3px 8px; border-radius: 3px; color: var(--dk-nav-fg)"
-      assert @css =~ "--dk-nav-border: #e3e4e8;"
-      assert @css =~ "--dk-nav-bg: #13141b;"
+      assert @css =~
+               "background: var(--bark-base-background); border-bottom: 1px solid var(--bark-base-input);"
+
+      tab = rule("#{@bar} .dk-nav .dk-nav-tab")
+      assert tab =~ "padding: 3px 8px; border-radius: var(--bark-corner);"
+      assert tab =~ "color: var(--bark-base-foreground)"
+      assert @css =~ "--dk-nav-border: var(--bark-base-input);"
+      assert @css =~ "--dk-nav-bg: var(--bark-base-background);"
     end
 
     test "under 900 px the text tabs give way to their copies in More, also on touch" do
-      hide = rule(".studio-shell:has(.dk) .dk-nav-more-list .dk-nav-item.dk-nav-narrow")
+      hide = rule("#{@bar} .dk-nav-more-list .dk-nav-item.dk-nav-narrow")
       assert hide =~ "display: none;"
       assert hide =~ "display: flex;"
 
-      hidden = ".studio-shell:has(.dk) .dk-nav .dk-nav-tab { display: none; }"
+      hidden = "#{@bar} .dk-nav .dk-nav-tab { display: none; }"
       assert @css =~ ~r/@media \(max-width: 899px\) \{\s*#{Regex.escape(hidden)}/
 
       # After the touch block, whose tabs are inline-flex, or a phone keeps them.
       touch =
-        ".studio-shell:has(.dk) .dk-nav .dk-nav-tab { min-height: 44px; display: inline-flex;"
+        "#{@bar} .dk-nav .dk-nav-tab { min-height: 44px; display: inline-flex;"
 
       {coarse, _} = :binary.match(@css, touch)
       {at, _} = :binary.match(@css, hidden)

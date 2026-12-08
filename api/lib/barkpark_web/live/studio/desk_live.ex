@@ -29,7 +29,7 @@ defmodule BarkparkWeb.Studio.DeskLive do
     * `BarkparkWeb.Studio.Desk.EditorHost`  the active document's editor
     * `BarkparkWeb.Studio.Desk.LiveRefresh` someone else saved
     * `BarkparkWeb.Studio.Desk.Style`       the desk's CSS
-    * `BarkparkWeb.Studio.Desk.DocStyle`    the document pane's look (TanStack's)
+    * `BarkparkWeb.Studio.Desk.DocStyle`    the document pane's BarkUI styles
   """
 
   require Logger
@@ -463,7 +463,8 @@ defmodule BarkparkWeb.Studio.DeskLive do
     with true <- String.starts_with?(path, base <> "/"),
          true <- byte_size(path) - byte_size(base) <= @splat_max,
          splat = path |> String.replace_prefix(base <> "/", "") |> Text.text_only(),
-         chain = splat |> Tree.parse(desk.root) |> Panes.with_perspective(Panes.perspective(href)),
+         perspective = Panes.perspective(href),
+         chain = splat |> Tree.parse(desk.root) |> Panes.with_perspective(perspective),
          last = List.last(chain),
          # A list in the sort its pane will read in: the pane takes this read.
          sort = ListMenu.kept(socket.assigns.list_sorts, desk.menus, last[:type]),
@@ -1009,7 +1010,7 @@ defmodule BarkparkWeb.Studio.DeskLive do
   @impl true
   def render(assigns) do
     ~H"""
-    <Style.sheet />
+    <Style.sheet barkui_loaded?={assigns[:desk_chrome?] == true} />
     <DocStyle.sheet />
     <BarkparkWeb.Studio.Desk.NavbarStyle.sheet />
     <BarkparkWeb.Studio.Desk.NavDrawerStyle.sheet />

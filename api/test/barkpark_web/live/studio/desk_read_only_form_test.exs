@@ -178,9 +178,9 @@ defmodule BarkparkWeb.Studio.DeskReadOnlyFormTest do
 
       for sel <- [".dk .dk-fields dd", ".dk .dk-fields .dk-refs > *"] do
         body = rule(sel)
-        assert body =~ "box-shadow: inset 0 0 0 1px var(--dk-field-ring)"
-        assert body =~ "background: var(--dk-field-fill)"
-        assert body =~ "border-radius: 3px"
+        assert body =~ "box-shadow: inset 0 0 0 1px var(--bark-base-input)"
+        assert body =~ "background: var(--bark-sunken-background)"
+        assert body =~ "corner-shape: var(--bark-knit)"
         assert body =~ "font-size: 15px; line-height: 23px"
       end
 
