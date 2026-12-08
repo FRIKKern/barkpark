@@ -10,8 +10,8 @@ defmodule BarkparkWeb.Studio.Desk.CommentsPanel do
   button are patches. A field's count (`FieldComments`) opens it at that
   field's threads, and so does a send from the field's composer.
 
-  The threads are `FieldComments`' (`desk_comments`), read once per
-  document and again after this socket writes one. Resolve and Re-open
+  `FieldComments` reads threads when the document or inspector opens and
+  refreshes them when comments change. Resolve and Re-open
   write the root's `state` and publish it, as TanStack's `setThreadStatus`:
   a `:write` event, for a thread of the open document only.
   """

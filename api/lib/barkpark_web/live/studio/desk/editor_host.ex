@@ -143,7 +143,7 @@ defmodule BarkparkWeb.Studio.Desk.EditorHost do
   `pending` (the page then sends itself `{:desk_edit, target}`, answered by
   `edit/2`), or put the editor away.
   """
-  def follow(socket, panes, dataset) do
+  def follow(socket, panes, dataset, comments_opened? \\ false) do
     target = target(panes, dataset)
 
     cond do
@@ -155,7 +155,7 @@ defmodule BarkparkWeb.Studio.Desk.EditorHost do
       target != nil and target == socket.assigns.editing ->
         socket
         |> assign(:active, length(panes) - 1)
-        |> load_inspectors_safely()
+        |> load_inspectors_safely(comments_opened?)
         |> follow_refs_safely()
 
       # A new document: the page sends itself `{:desk_edit, target}` for it.
@@ -255,14 +255,14 @@ defmodule BarkparkWeb.Studio.Desk.EditorHost do
       |> PublishedView.follow()
       |> FieldComments.follow()
 
-  defp load_inspectors_safely(socket) do
+  defp load_inspectors_safely(socket, comments_opened?) do
     socket
     |> safe_inspector("incoming references", &IncomingRefs.load/1)
     |> safe_history_load()
     |> safe_inspector("revision view", &RevisionView.load/1)
     |> safe_inspector("review changes", &ReviewChanges.follow/1)
     |> safe_inspector("published view", &PublishedView.follow/1)
-    |> FieldComments.follow()
+    |> FieldComments.follow(comments_opened?)
   end
 
   defp safe_history_load(socket) do

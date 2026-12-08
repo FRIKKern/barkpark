@@ -9,8 +9,10 @@ defmodule BarkparkWeb.Studio.DeskCommentsPanelTest do
 
   import Phoenix.LiveViewTest
   import BarkparkWeb.DeskCommentsFixtures
+  import Ecto.Query, only: [from: 2]
 
   alias Barkpark.{Auth, Content, Repo, Tenancy}
+  alias Barkpark.Content.{Broadcast, Document}
   alias Barkpark.Tenancy.{Membership, Role, RolePermission}
   alias Barkpark.TenancyFixtures
 
@@ -147,6 +149,192 @@ defmodule BarkparkWeb.Studio.DeskCommentsPanelTest do
              ~s(#{@panel} .dk-comment-group[data-field="flag"][data-focused]),
              "Should this be on?"
            )
+  end
+
+  test "opening from the header or field count reads comments that arrived without a frame", c do
+    comment_schema!()
+    root = stored_comment!(c, "excerpt", "Original thread")
+    view = desk(c)
+
+    insert_comment_rows(c, [
+      {"remote-root", %{"message" => "Remote thread"}},
+      {"remote-reply", %{"message" => "Remote reply", "parentCommentId" => root}}
+    ])
+
+    view |> element("#field-comments-excerpt-button.comment-count") |> render_click()
+    assert_patch(view)
+    assert has_element?(view, @panel, "Remote thread")
+    assert has_element?(view, ~s(#{@panel} [data-thread="#{root}"]), "Remote reply")
+    assert has_element?(view, "#field-comments-excerpt-button.comment-count", "2")
+
+    view |> element(~s(#{@panel} button[aria-label="Close comments"])) |> render_click()
+    assert_patch(view)
+    set_comment_state(root, "resolved")
+
+    view |> element(@header_button) |> render_click()
+    assert_patch(view)
+    refute has_element?(view, ~s(#{@panel} [data-thread="#{root}"]))
+    assert has_element?(view, "#field-comments-excerpt-button.comment-count", "1")
+    view |> element(~s(#{@panel} [phx-value-status="resolved"])) |> render_click()
+    assert has_element?(view, ~s(#{@panel} [data-thread="#{root}"][data-status="resolved"]))
+  end
+
+  test "scoped comment changes update the inspector and badges in an open session", c do
+    scope = [workspace_id: c.ws.id, project_id: c.project.id]
+    comment_schema!(scope)
+    view = desk(c)
+    topic = Broadcast.workspace_list_topic("production", c.ws.id)
+    :ok = Phoenix.PubSub.subscribe(Barkpark.PubSub, topic)
+
+    root = stored_comment!(c, "excerpt", "Live thread", scope: scope)
+    assert_receive {:document_changed, %{type: "studioComment", project_id: project_id}}, 1_000
+    assert project_id == c.project.id
+
+    assert eventually(fn ->
+             has_element?(view, "#field-comments-excerpt-button.comment-count", "1")
+           end)
+
+    view |> element(@header_button) |> render_click()
+    assert_patch(view)
+    thread = ~s(#{@panel} [data-thread="#{root}"])
+    assert has_element?(view, thread, "Live thread")
+
+    stored_comment!(c, "excerpt", "Live reply", parent: root, scope: scope)
+    assert eventually(fn -> has_element?(view, thread, "Live reply") end)
+
+    set_comment_state(root, "resolved")
+
+    frame = %{
+      type: "comment",
+      doc_id: root,
+      workspace_id: c.ws.id,
+      project_id: Ecto.UUID.generate()
+    }
+
+    Phoenix.PubSub.broadcast(Barkpark.PubSub, topic, {:document_changed, frame})
+    send(view.pid, :desk_refresh)
+    assert has_element?(view, thread)
+
+    Phoenix.PubSub.broadcast(
+      Barkpark.PubSub,
+      topic,
+      {:document_changed, %{frame | project_id: c.project.id}}
+    )
+
+    assert eventually(fn -> has_element?(view, "#field-comments-excerpt-button.comment-add") end)
+    refute has_element?(view, thread)
+    view |> element(~s(#{@panel} [phx-value-status="resolved"])) |> render_click()
+    assert has_element?(view, thread <> ~s([data-status="resolved"]), "Live reply")
+
+    {:ok, _} =
+      Content.apply_mutations(
+        [
+          %{"patch" => %{"id" => root, "type" => "studioComment", "set" => %{"state" => "open"}}},
+          %{"publish" => %{"id" => root, "type" => "studioComment"}}
+        ],
+        "production",
+        scope
+      )
+
+    assert eventually(fn ->
+             has_element?(view, "#field-comments-excerpt-button.comment-count", "1")
+           end)
+
+    refute has_element?(view, thread)
+  end
+
+  for filler_count <- [1_001, 5_001] do
+    test "posting a thread shows it after #{filler_count} older comment records", c do
+      comment_schema!()
+      now = DateTime.utc_now()
+      old = DateTime.add(now, -60, :second)
+      insert_comment_rows(c, [{"old-root", %{"message" => "Old thread"}}], old)
+
+      filler =
+        for n <- 1..unquote(filler_count),
+            do: {"resolved-#{n}", %{"state" => "resolved"}}
+
+      insert_comment_rows(c, filler, DateTime.add(old, 1, :second))
+
+      if unquote(filler_count) > 5_000 do
+        # Put the post between the retained oldest and newest pages.
+        recent =
+          for n <- 1..1_001,
+              do: {"recent-#{n}", %{"state" => "resolved"}}
+
+        insert_comment_rows(c, recent, DateTime.add(now, 300, :second))
+      end
+
+      later = "later-root"
+
+      insert_comment_rows(
+        c,
+        [{later, %{"message" => "Thread after the first page"}}],
+        DateTime.add(now, 301, :second)
+      )
+
+      # The sandbox's bulk inserts are invisible to autovacuum's planner stats.
+      Repo.query!("ANALYZE documents")
+      view = desk(c)
+
+      send_comment(view, "excerpt", "Posted in Desk")
+      assert_patch(view)
+      assert has_element?(view, @panel, "Posted in Desk")
+
+      group = ~s(#{@panel} [data-field="excerpt"])
+      assert has_element?(view, "#{group} article:first-of-type", "Old thread")
+      assert has_element?(view, "#{group} article:nth-of-type(2)", "Posted in Desk")
+      assert has_element?(view, ~s(#{group} article:last-of-type[data-thread="#{later}"]))
+
+      view |> element(~s(#{@panel} button[aria-label="Close comments"])) |> render_click()
+      assert_patch(view)
+      view |> element(@header_button) |> render_click()
+      assert_patch(view)
+      assert has_element?(view, @panel, "Posted in Desk")
+    end
+  end
+
+  defp insert_comment_rows(c, comments, at \\ ~U[2026-01-02 00:00:00.000000Z]) do
+    {:ok, dataset} = Tenancy.get_or_create_dataset(c.project, "production")
+
+    rows =
+      for {id, overrides} <- comments do
+        content =
+          Map.merge(
+            %{
+              "documentId" => c.id,
+              "documentType" => c.type,
+              "fieldPath" => "excerpt",
+              "threadId" => id,
+              "state" => "open"
+            },
+            overrides
+          )
+
+        %{
+          doc_id: id,
+          type: "studioComment",
+          dataset: "production",
+          dataset_id: dataset.id,
+          workspace_id: c.ws.id,
+          project_id: c.project.id,
+          status: "published",
+          content: content,
+          rev: "comment-test-#{id}",
+          inserted_at: at,
+          updated_at: at
+        }
+      end
+
+    for chunk <- Enum.chunk_every(rows, 500), do: Repo.insert_all(Document, chunk)
+  end
+
+  defp set_comment_state(id, state) do
+    {:ok, comment} = Content.get_document(id, "studioComment", "production")
+    content = Map.put(comment.content, "state", state)
+
+    {1, _} =
+      Repo.update_all(from(d in Document, where: d.id == ^comment.id), set: [content: content])
   end
 
   test "a reply's id and another document's thread resolve nothing", c do

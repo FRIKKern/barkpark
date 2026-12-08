@@ -23,7 +23,8 @@ defmodule BarkparkWeb.Studio.Desk.FieldComments do
   The post is a `:write` event (`Caps`): a read seat cannot post here, even
   where the schema's `readerWrites` would let it through the API.
 
-  Threads are read once per document (`follow/1`) and again after a post.
+  Threads are read when the document or inspector opens and when comments
+  change.
   """
   use Phoenix.Component
   use Gettext, backend: BarkparkWeb.Gettext
@@ -48,6 +49,7 @@ defmodule BarkparkWeb.Studio.Desk.FieldComments do
   @composer_id "field-comment-composer"
   @posted "desk:comment-posted"
   @limit 1000
+  @max_pages 5
   # TanStack's mention: an @ before an email address (`comment-threads.ts`).
   @mention ~r/@([^\s@]+@[^\s@]+\.[^\s@.,;:!?)]+)/u
 
@@ -210,15 +212,16 @@ defmodule BarkparkWeb.Studio.Desk.FieldComments do
   # ── Threads ────────────────────────────────────────────────────────────────
 
   @doc """
-  Read threads when the scope, document, comment schema or viewer changes.
+  Read threads when the scope, document, comment schema or viewer changes or
+  when the Comments inspector opens.
   The desk's dataset menu tells us whether the comment type is available.
   """
-  def follow(socket), do: load(socket, false)
+  def follow(socket, comments_opened? \\ false), do: load(socket, comments_opened?, nil)
 
-  @doc "Read the threads again after a write, keeping the current field and status."
-  def refresh(socket), do: load(socket, true)
+  @doc "Read the threads again, keeping the current field and status."
+  def refresh(socket), do: load(socket, true, nil)
 
-  defp load(socket, refresh?) do
+  defp load(socket, refresh?, posted_id) do
     case {key(socket.assigns), socket.assigns[:desk_comments]} do
       {nil, _} ->
         socket |> assign(:desk_comments, nil) |> forget()
@@ -226,11 +229,11 @@ defmodule BarkparkWeb.Studio.Desk.FieldComments do
       {key, %{key: key}} when not refresh? ->
         socket
 
-      {{target, _, _} = key, %{key: {target, _, _}}} ->
-        assign(socket, :desk_comments, read(socket, key))
+      {{target, _, _} = key, %{key: {target, _, _}} = previous} ->
+        assign(socket, :desk_comments, read(socket, key, posted_id || previous[:posted_id]))
 
       {key, _} ->
-        socket |> assign(:desk_comments, read(socket, key)) |> forget()
+        socket |> assign(:desk_comments, read(socket, key, posted_id)) |> forget()
     end
   rescue
     error in [DBConnection.ConnectionError, Postgrex.Error, Ecto.QueryError] ->
@@ -243,10 +246,10 @@ defmodule BarkparkWeb.Studio.Desk.FieldComments do
   defp schema?(%{desk: %{menus: %{@type_name => _}}}), do: true
   defp schema?(_assigns), do: false
 
-  defp read(_socket, {_target, false, _viewer} = key),
+  defp read(_socket, {_target, false, _viewer} = key, _posted_id),
     do: %{key: key, on: false, open: %{}, threads: []}
 
-  defp read(socket, {{_scope, {dataset, type, id}}, true, viewer} = key) do
+  defp read(socket, {{_scope, {dataset, type, id}}, true, viewer} = key, posted_id) do
     document_id = DraftId.published_id(id)
     scope = ScopeHelpers.scope_opts(socket)
     scope = if viewer, do: Keyword.replace!(scope, :caller_context, viewer), else: scope
@@ -255,15 +258,14 @@ defmodule BarkparkWeb.Studio.Desk.FieldComments do
       scope ++
         [
           perspective: :drafts,
-          limit: @limit,
           order: :created_at_asc,
-          filter_map: %{"documentId" => document_id}
+          filter_map: %{"documentId" => document_id, "documentType" => type}
         ]
 
     threads =
       with {:ok, schema} <- comment_schema(dataset, scope, viewer) do
-        @type_name
-        |> Content.list_documents(dataset, opts)
+        dataset
+        |> comment_rows(opts, posted_id)
         |> Enum.map(&ViewerClamp.for_viewer(&1, schema, viewer))
         |> threads_of(type, document_id)
       else
@@ -275,7 +277,39 @@ defmodule BarkparkWeb.Studio.Desk.FieldComments do
       |> Enum.filter(&(&1.state == "open"))
       |> Enum.frequencies_by(& &1.field)
 
-    %{key: key, on: true, open: open, threads: threads}
+    %{key: key, on: true, open: open, threads: threads, posted_id: posted_id}
+  end
+
+  defp comment_rows(dataset, opts, posted_id) do
+    {rows, truncated} =
+      Content.collect_all_documents(
+        @type_name,
+        dataset,
+        opts ++ [page_size: @limit, max_pages: @max_pages]
+      )
+
+    if truncated == :cap do
+      # Keep the oldest pages and a recent page so new activity stays visible.
+      recent_opts = Keyword.merge(opts, limit: @limit, order: :created_at_desc)
+      recent = Content.list_documents(@type_name, dataset, recent_opts)
+
+      rows = recent ++ rows
+
+      # A burst at the cap can leave a successful local post outside both windows.
+      rows =
+        if posted_id && !Enum.any?(rows, &(DraftId.published_id(&1.doc_id) == posted_id)) do
+          thread_opts = Keyword.update!(opts, :filter_map, &Map.put(&1, "threadId", posted_id))
+          Content.list_documents(@type_name, dataset, thread_opts ++ [limit: @limit]) ++ rows
+        else
+          rows
+        end
+
+      rows
+      |> Enum.uniq_by(&DraftId.published_id(&1.doc_id))
+      |> Enum.sort_by(&{DateTime.to_unix(&1.inserted_at, :microsecond), &1.id})
+    else
+      Enum.uniq_by(rows, &DraftId.published_id(&1.doc_id))
+    end
   end
 
   defp comment_schema(_dataset, _scope, nil), do: {:ok, nil}
@@ -358,7 +392,7 @@ defmodule BarkparkWeb.Studio.Desk.FieldComments do
         {:ok, _} ->
           {:noreply,
            socket
-           |> refresh()
+           |> load(true, comment_id)
            |> assign(desk_comment_field: name, desk_comments_status: "open")
            |> open_panel()
            |> push_event(@posted, %{field: name, identity: PostIdentity.of(socket), message: text})}

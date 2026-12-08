@@ -295,6 +295,11 @@ defmodule BarkparkWeb.Studio.DeskLive do
 
     titles = Map.take(socket.assigns.titles, keep_ids)
     last = List.last(views)
+
+    comments_opened? =
+      CommentsPanel.open?(last.pane) and
+        !CommentsPanel.open?(List.last(socket.assigns[:chain] || []))
+
     # Following a hit (or any link) puts the search away. The Inspect dialog
     # is open while the URL says so (`inspect=on` on the last document, as
     # Sanity's), so Back after closing it opens it again.
@@ -398,7 +403,7 @@ defmodule BarkparkWeb.Studio.DeskLive do
           socket
       end
 
-    socket = socket |> EditorHost.follow(panes, dataset) |> left(socket.assigns)
+    socket = socket |> EditorHost.follow(panes, dataset, comments_opened?) |> left(socket.assigns)
 
     # The pane's frame goes out with this patch; the editor follows in the
     # next message, so a click is answered before the document is loaded.
