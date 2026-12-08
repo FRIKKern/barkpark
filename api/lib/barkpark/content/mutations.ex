@@ -83,6 +83,10 @@ defmodule Barkpark.Content.Mutations do
     Writer
   }
 
+  alias Barkpark.Content.Writer.CreateDestination
+
+  @direct_publish_refused_types ["paper" | Writer.system_types()]
+
   # ── dryRun (task-ca600d55736bc9ca) ──────────────────────────────────────────
   #
   # `opts[:dry_run]` (the mutate door's `dryRun`) runs the batch inside its
@@ -288,6 +292,15 @@ defmodule Barkpark.Content.Mutations do
       result =
         Repo.transaction(fn ->
           Barkpark.Content.BatchFault.before_write!()
+
+          :ok =
+            CreateDestination.lock_direct_publishes!(
+              mutations,
+              dataset,
+              @direct_publish_refused_types,
+              !!opts[:exact_ids]
+            )
+
           :ok = serialize_unscoped_batch(opts)
           tx_id = Writer.generate_rev()
 
@@ -954,8 +967,6 @@ defmodule Barkpark.Content.Mutations do
   # deletes it. `ifRevisionID` is checked against the published row, the row
   # this replaces. Not offered for system types and papers, whose writes carry
   # their own fences (`@direct_publish_refused_types`).
-  @direct_publish_refused_types ["paper" | Writer.system_types()]
-
   defp apply_one(%{"createOrReplace" => attrs, "publish" => true}, dataset, opts)
        when is_map(attrs) do
     type = attrs["_type"] || attrs["type"]

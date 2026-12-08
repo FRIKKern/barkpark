@@ -4,7 +4,47 @@ defmodule Barkpark.Content.Writer.CreateDestination do
   import Ecto.Query, only: [from: 2]
 
   alias Barkpark.{Content, Repo}
-  alias Barkpark.Content.{Document, DraftId, InsertOnly, Scope, WriteScope}
+  alias Barkpark.Content.{Document, DraftId, InsertOnly, Scope, WriteScope, Writer}
+
+  def lock_direct_publishes!(mutations, dataset, refused_types, exact_ids?) do
+    # Take explicit destination locks before the batch takes any audit locks.
+    # A clone takes its destination lock before it writes to the audit chain.
+    # Sort the destinations so batches that share several lock them in the same order.
+    destinations =
+      for mutation <- mutations,
+          attrs = direct_publish_attrs(mutation, exact_ids?),
+          is_map(attrs),
+          type = attrs["_type"] || attrs["type"],
+          is_binary(type) and type not in refused_types,
+          attrs = Writer.from_envelope(attrs),
+          id = attrs["doc_id"] || attrs[:doc_id],
+          is_binary(id) do
+        {type, DraftId.published_id(id)}
+      end
+
+    destinations
+    |> Enum.uniq()
+    |> Enum.sort()
+    |> Enum.each(fn {type, id} -> InsertOnly.lock!(id, type, dataset) end)
+  end
+
+  defp direct_publish_attrs(%{"createOrReplace" => attrs, "publish" => true}, _exact_ids?),
+    do: attrs
+
+  # Exact-ID creates with bare IDs can be rewritten as direct publishes.
+  defp direct_publish_attrs(%{"createOrReplace" => attrs} = mutation, true)
+       when not is_map_key(mutation, "publish"),
+       do: bare_id_attrs(attrs)
+
+  defp direct_publish_attrs(%{"create" => attrs}, true), do: bare_id_attrs(attrs)
+  defp direct_publish_attrs(%{"createIfNotExists" => attrs}, true), do: bare_id_attrs(attrs)
+  defp direct_publish_attrs(_mutation, _exact_ids?), do: nil
+
+  defp bare_id_attrs(%{"_id" => id} = attrs) when is_binary(id) do
+    unless DraftId.draft?(id), do: attrs
+  end
+
+  defp bare_id_attrs(_attrs), do: nil
 
   def previous_document(type, attrs, dataset, doc_id, opts) do
     if opts[:exclusive] == :clone do

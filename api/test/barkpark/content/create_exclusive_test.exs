@@ -99,17 +99,7 @@ defmodule Barkpark.Content.CreateExclusiveTest do
     {a, a_pid} = writer(op_a)
     wait_until_blocked!(a_pid, 250)
     {b, b_pid} = writer(op_b)
-    wait_until_blocked!(b_pid, 250)
-    send(holder.pid, :release)
-    assert {:error, :released} = Task.await(holder, 15_000)
-    {Task.await(a, 15_000), Task.await(b, 15_000)}
-  end
-
-  defp race!(ws_id, op_a, op_b) do
-    holder = hold_audit_chain!(ws_id)
-    {a, a_pid} = writer(op_a)
-    wait_until_blocked!(a_pid, 250)
-    {b, b_pid} = writer(op_b)
+    assert a_pid != b_pid
     wait_until_blocked!(b_pid, 250)
     send(holder.pid, :release)
     assert {:error, :released} = Task.await(holder, 15_000)
@@ -175,5 +165,66 @@ defmodule Barkpark.Content.CreateExclusiveTest do
     assert {:ok, draft} = Content.get_document("drafts." <> id, @type_name, dataset, scope)
     assert draft.rev == winner.rev
     assert draft.title == "from A (copy)"
+  end
+
+  test "direct publish removes a clone draft that commits while it waits",
+       %{dataset: dataset, ws_id: ws_id, scope: scope} do
+    id = "clone-publish-#{System.unique_integer([:positive])}"
+
+    # The audit lock keeps the clone's insert uncommitted while publish starts.
+    {clone_result, publish_result} =
+      race!(
+        ws_id,
+        fn ->
+          Content.clone_document(%{title: "source"}, @type_name, dataset, scope ++ [doc_id: id])
+        end,
+        fn ->
+          Content.apply_mutations(
+            [
+              %{
+                "createOrReplace" => %{"_id" => id, "_type" => @type_name, "title" => "published"},
+                "publish" => true
+              }
+            ],
+            dataset,
+            scope
+          )
+        end
+      )
+
+    assert {:ok, _} = clone_result
+    assert {:ok, _} = publish_result
+    assert {:ok, published} = Content.get_document(id, @type_name, dataset, scope)
+    assert published.title == "published"
+
+    assert {:error, :not_found} =
+             Content.get_document("drafts." <> id, @type_name, dataset, scope)
+  end
+
+  test "exact-ID createOrReplace sees a clone draft that commits while it waits",
+       %{dataset: dataset, ws_id: ws_id, scope: scope} do
+    id = "clone-exact-id-#{System.unique_integer([:positive])}"
+    attrs = %{"_id" => id, "_type" => @type_name, "title" => "published"}
+
+    {clone_result, publish_result} =
+      race!(
+        ws_id,
+        fn ->
+          Content.clone_document(%{title: "source"}, @type_name, dataset, scope ++ [doc_id: id])
+        end,
+        fn ->
+          Content.apply_mutations(
+            [%{"createOrReplace" => attrs}],
+            dataset,
+            scope ++ [exact_ids: true]
+          )
+        end
+      )
+
+    assert {:ok, clone} = clone_result
+    assert {:error, {:draft_twin_exists, ^id}} = publish_result
+    assert {:error, :not_found} = Content.get_document(id, @type_name, dataset, scope)
+    assert {:ok, draft} = Content.get_document(clone.doc_id, @type_name, dataset, scope)
+    assert draft.rev == clone.rev
   end
 end
