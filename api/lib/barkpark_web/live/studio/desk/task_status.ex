@@ -34,7 +34,6 @@ defmodule BarkparkWeb.Studio.Desk.TaskStatus do
   alias Barkpark.Content.CallerContext
   alias Barkpark.Content.Document
   alias Barkpark.Content.Errors
-  alias Barkpark.Content.DraftId
   alias Barkpark.Tasks
   alias Barkpark.Tasks.Internal
   alias BarkparkWeb.ScopeHelpers
@@ -137,7 +136,9 @@ defmodule BarkparkWeb.Studio.Desk.TaskStatus do
           error
 
         {:error, reason} ->
-          if took?, do: release(doc, actor, opts)
+          if took?,
+            do: Tasks.release(doc.id, actor.worker, [observed_epoch: epoch] ++ caller(actor))
+
           {:error, words(reason, :close)}
       end
     end
@@ -154,10 +155,11 @@ defmodule BarkparkWeb.Studio.Desk.TaskStatus do
           [
             workspace_id: Keyword.fetch!(opts, :workspace_id),
             project_id: Keyword.fetch!(opts, :project_id),
-            dataset: Keyword.fetch!(opts, :dataset)
+            dataset: Keyword.fetch!(opts, :dataset),
+            expected_task_id: doc.id
           ] ++ caller(actor)
 
-        case Tasks.claim_by_id(DraftId.published_id(doc.doc_id), actor.worker, claim_opts) do
+        case Tasks.claim_by_id(doc.doc_id, actor.worker, claim_opts) do
           {:ok, %Document{content: %{"claim" => %{"epoch" => epoch}}}} -> {:ok, epoch, true}
           {:error, :not_ready} -> {:error, not_ready(doc, actor.worker)}
           {:error, {:read_only_fields, _}} = error -> error
@@ -175,15 +177,6 @@ defmodule BarkparkWeb.Studio.Desk.TaskStatus do
 
       _ ->
         nil
-    end
-  end
-
-  # Only the desk's own claim, at the epoch it holds now (a close may move it).
-  # The row is read again through `TasksRead.row/2`, held to the desk's scope.
-  defp release(doc, actor, opts) do
-    with %Document{} = now <- TasksRead.row(doc.doc_id, opts),
-         epoch when is_integer(epoch) <- own_epoch(now, actor.worker) do
-      Tasks.release(now.id, actor.worker, [observed_epoch: epoch] ++ caller(actor))
     end
   end
 

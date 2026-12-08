@@ -551,16 +551,7 @@ defmodule BarkparkWeb.Studio.Caps do
         nil
 
       uuid ->
-        now = DateTime.utc_now()
-
-        Repo.one(
-          from(t in ApiToken,
-            where: t.id == ^uuid,
-            where: t.kind == "api",
-            where: is_nil(t.revoked_at),
-            where: is_nil(t.expires_at) or t.expires_at > ^now
-          )
-        )
+        Repo.one(from(t in ApiToken.active_query(), where: t.id == ^uuid))
     end
   end
 

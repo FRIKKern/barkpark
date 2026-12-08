@@ -76,6 +76,11 @@ defmodule BarkparkWeb.Studio.SheetGrid.GridData do
     |> derive_grid()
   end
 
+  def delta_viewer(%{assigns: %{write_authz: %{} = authz}}),
+    do: ViewerClamp.live_sheet_viewer(authz)
+
+  def delta_viewer(_socket), do: :error
+
   def assign_content(%{assigns: %{viewer: %{} = viewer, doc: doc} = assigns} = socket, content) do
     projected = ViewerClamp.for_viewer(%{doc | content: content}, assigns[:schema], viewer)
     assign(socket, content: projected.content)

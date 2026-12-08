@@ -411,33 +411,29 @@ defmodule BarkparkWeb.Studio.SheetGrid do
     end)
   end
 
-  # A session delta forwarded by StudioLive's `{:sheets_op, …}` handle_info.
-  # LIVENESS axis: hosts without `live_session` (the public reader) drop it —
-  # session deltas carry unpublished draft edits and must never stream to a
-  # principal not entitled to draft bytes. A write-DENIED Studio member IS so
-  # entitled, and keeps receiving them.
+  # Check the live seat at delivery, after the frame has left the host's mailbox.
   @impl true
-  def update(%{sheets_op: payload}, socket) do
-    if not socket.assigns.live_session do
-      {:ok, socket}
-    else
-      # Any op delta — this editor's own OR a peer's — means the session is
-      # now dirty and a persist is pending: flip the indicator to :saving.
-      # Doc-level (not per-editor) by design: the whole session is unsaved.
-      # Stale/duplicate frames (rev <= ours) are dropped by apply_delta —
-      # judge staleness BEFORE applying so they never announce either.
-      stale? = payload.rev <= socket.assigns.rev
+  def update(
+        %{sheets_op: %{sheet_id: slug, rev: rev} = payload},
+        %{assigns: %{slug: slug, live_session: true}} = socket
+      )
+      when is_binary(slug) do
+    with {:ok, viewer} <- GridData.delta_viewer(socket) do
+      stale? = rev <= socket.assigns.rev
 
       socket =
         socket
-        |> assign(save_state: :saving)
-        |> Ops.apply_delta(payload)
+        |> Ops.project_delta(payload, viewer)
         |> GridData.derive_grid()
         |> follow_added_tab()
 
       {:ok, if(stale?, do: socket, else: announce_remote_change(socket, payload))}
+    else
+      :error -> {:ok, socket}
     end
   end
+
+  def update(%{sheets_op: _payload}, socket), do: {:ok, socket}
 
   # A persist-outcome frame from the session (see Session.broadcast_persisted/2).
   # LIVENESS axis: a host with no live session has no save state to show — it

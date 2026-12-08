@@ -401,6 +401,67 @@ defmodule BarkparkWeb.Studio.DeskSeatCutTest do
     end)
   end
 
+  for seat_change <- [:demoted, :revoked] do
+    test "a #{seat_change} seat cannot read a queued sheet delta before notification", c do
+      with_sheet(c, %{"private" => true}, fn sheet ->
+        {:ok, view, _} = live(c.conn, sheet_path(c, sheet))
+        assert render_async(view, 5_000) =~ "Initial"
+
+        membership = TenancyAuth.membership(c.user.id, c.ws.id, :user)
+
+        case unquote(seat_change) do
+          :demoted -> membership |> Ecto.Changeset.change(role: "reader") |> Repo.update!()
+          :revoked -> Repo.delete!(membership)
+        end
+
+        assert {:ok, %{applied: 1}} = sheet_op(c, sheet, "Secret queued value")
+        :sys.get_state(view.pid)
+        refute render(view) =~ "Secret queued value"
+      end)
+    end
+  end
+
+  test "a queued delta from the previous sheet is ignored after navigation", c do
+    with_sheet(c, %{}, fn sheet ->
+      previous = c.id <> "-previous"
+
+      {:ok, _} =
+        Content.upsert_document(
+          "sheet",
+          %{
+            "doc_id" => previous,
+            "title" => "Previous sheet",
+            "content" => %{
+              "tabs" => [%{"name" => "Data", "cells" => %{"A1" => %{"v" => "Previous value"}}}]
+            }
+          },
+          @dataset,
+          c.scope
+        )
+
+      {:ok, view, _} = live(c.conn, sheet_path(c, previous))
+      assert render_async(view, 5_000) =~ "Previous value"
+      render_patch(view, sheet_path(c, sheet))
+      assert render_async(view, 5_000) =~ "Initial"
+
+      send(
+        view.pid,
+        {:sheets_op,
+         %{
+           sheet_id: previous,
+           rev: 1,
+           tab: 0,
+           changed: %{"A1" => %{"v" => "Stale sheet value"}}
+         }}
+      )
+
+      :sys.get_state(view.pid)
+      html = render(view)
+      refute html =~ "Stale sheet value"
+      assert html =~ "Initial"
+    end)
+  end
+
   defp with_sheet(c, opts, fun) do
     field =
       Map.merge(%{"name" => "tabs", "type" => "arrayOf", "of" => %{"type" => "object"}}, opts)

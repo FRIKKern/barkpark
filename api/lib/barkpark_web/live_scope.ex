@@ -46,7 +46,7 @@ defmodule BarkparkWeb.LiveScope do
   alias Barkpark.Content
   alias Barkpark.Content.CallerContext
   alias Barkpark.Tenancy
-  alias BarkparkWeb.Studio.{Caps, DeskLive, ReturnTo}
+  alias BarkparkWeb.Studio.{DeskLive, ReturnTo}
 
   # The {workspace_slug, project_slug, dataset} triple `resolve_and_authorize/2`
   # last admitted. Written ONLY there; `reauthorize/3` compares the URL with it.
@@ -288,18 +288,18 @@ defmodule BarkparkWeb.LiveScope do
 
   @doc "Whether the caller holds a readable workspace seat for Desk."
   def workspace_reader?(%{id: ws_id}, assigns) do
-    Tenancy.Auth.authorize(fresh_seat_principal(assigns), ws_id, :read) == :ok
+    case seat_principal(assigns) do
+      %Barkpark.Auth.ApiToken{} = token -> Tenancy.Auth.live_token_reader?(token, ws_id)
+      user -> Tenancy.Auth.authorize(user, ws_id, :read) == :ok
+    end
   end
 
   def workspace_reader?(_workspace, _assigns), do: false
 
   @doc "The current readable seat and its authorization state for a Desk subscription."
   def workspace_read_seat(%{current_workspace: %{id: ws_id}} = assigns) do
-    principal = fresh_seat_principal(assigns)
-    membership = Tenancy.Auth.membership(principal, ws_id)
-    caps = Tenancy.Auth.seat_capabilities(principal, membership, ws_id)
-
-    if caps.read do
+    with {principal, membership} <- live_seat(assigns, ws_id),
+         %{read: true} = caps <- Tenancy.Auth.seat_capabilities(principal, membership, ws_id) do
       token_access =
         case principal do
           %Barkpark.Auth.ApiToken{} = token ->
@@ -312,7 +312,7 @@ defmodule BarkparkWeb.LiveScope do
 
       {:ok, principal, {ws_id, seat_stamp(membership), caps, token_access}}
     else
-      :error
+      _ -> :error
     end
   end
 
@@ -321,10 +321,10 @@ defmodule BarkparkWeb.LiveScope do
   defp seat_stamp(nil), do: nil
   defp seat_stamp(seat), do: Map.take(seat, [:id, :role, :updated_at])
 
-  defp fresh_seat_principal(assigns) do
+  defp live_seat(assigns, ws_id) do
     case seat_principal(assigns) do
-      %Barkpark.Auth.ApiToken{} = token -> Caps.fresh_api_token(token)
-      user -> user
+      %Barkpark.Auth.ApiToken{} = token -> Tenancy.Auth.live_token_seat(token, ws_id)
+      user -> {user, Tenancy.Auth.membership(user, ws_id)}
     end
   end
 

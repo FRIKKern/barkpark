@@ -29,6 +29,9 @@ defmodule BarkparkWeb.Studio.Desk.TasksPanel do
   use Phoenix.LiveComponent
   use Gettext, backend: BarkparkWeb.Gettext
 
+  alias Barkpark.Auth.ApiToken
+  alias Barkpark.Content.CallerContext
+  alias BarkparkWeb.LiveScope
   alias BarkparkWeb.Studio.Desk.Panes
   alias BarkparkWeb.Studio.Desk.Search
   alias BarkparkWeb.Studio.Desk.TaskStatus
@@ -96,7 +99,7 @@ defmodule BarkparkWeb.Studio.Desk.TasksPanel do
         {:ok, socket}
 
       %{doc_id: id} ->
-        case TasksRead.get(id, read_opts(socket)) do
+        case read_task(socket, id) do
           nil -> {:ok, assign(socket, task: nil, back_to: :tab)}
           task -> {:ok, assign(socket, task: task)}
         end
@@ -186,7 +189,7 @@ defmodule BarkparkWeb.Studio.Desk.TasksPanel do
   def handle_event(_event, _params, socket), do: {:noreply, socket}
 
   defp show(socket, id, walk) do
-    case TasksRead.get(id, read_opts(socket)) do
+    case read_task(socket, id) do
       nil -> socket
       task -> assign(socket, task: task, walk: walk, refusal: keep_refusal(socket, id))
     end
@@ -196,13 +199,47 @@ defmodule BarkparkWeb.Studio.Desk.TasksPanel do
   defp keep_refusal(_socket, _id), do: nil
 
   defp load(socket) do
-    lists = TasksRead.list(socket.assigns.tab, read_opts(socket))
+    lists =
+      case seated_read_opts(socket) do
+        {:ok, opts} -> TasksRead.list(socket.assigns.tab, opts)
+        :error -> %{todo: [], done: [], more: 0}
+      end
+
     listed? = Enum.any?(lists.todo ++ lists.done, &(&1.doc_id == socket.assigns.back_to))
 
     back_to =
       if socket.assigns.back_to in [nil, :tab] or listed?, do: socket.assigns.back_to, else: :tab
 
     assign(socket, lists: lists, back_to: back_to)
+  end
+
+  defp read_task(socket, id) do
+    case seated_read_opts(socket) do
+      {:ok, opts} -> TasksRead.get(id, opts)
+      :error -> nil
+    end
+  end
+
+  defp seated_read_opts(socket) do
+    with %{desk_seat_only?: true} = authz <- socket.assigns[:write_authz],
+         {:ok, principal, {_, seat, caps, _}} <- LiveScope.workspace_read_seat(authz) do
+      caller =
+        case principal do
+          %ApiToken{} = token ->
+            %{CallerContext.from_token(token) | is_admin: caps.admin, roles: [seat.role]}
+
+          user ->
+            CallerContext.from_user(user.id,
+              roles: [seat.role],
+              is_admin: caps.admin,
+              load_grants: false
+            )
+        end
+
+      {:ok, Keyword.put(read_opts(socket), :caller_context, caller)}
+    else
+      _ -> :error
+    end
   end
 
   # Only the keys this update carries: an update without them moves nothing.

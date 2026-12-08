@@ -575,6 +575,41 @@ defmodule Barkpark.Content.GraphTest do
     end
   end
 
+  test "a viewer sees only dangling references from readable fields" do
+    {:ok, _} =
+      Content.upsert_schema(
+        %{
+          "name" => "private_linker",
+          "title" => "Private linker",
+          "visibility" => "public",
+          "fields" => [
+            %{"name" => "visible", "type" => "reference", "refType" => "node"},
+            %{"name" => "hidden", "type" => "reference", "refType" => "node", "private" => true}
+          ]
+        },
+        @dataset
+      )
+
+    source = "private-linker"
+    visible = "visible-missing-target"
+    hidden = "private-missing-target"
+    draft_only!("private_linker", source, %{"visible" => visible, "hidden" => hidden})
+    {:ok, doc} = Content.publish_document(source, "private_linker", @dataset)
+    viewer = Content.CallerContext.from_user(Ecto.UUID.generate(), load_grants: false)
+
+    unrestricted = BarkparkWeb.Studio.GraphPane.payload(doc, @dataset, [], nil)
+    assert Enum.any?(unrestricted.nodes, &(&1.phantom and &1.title == hidden))
+
+    reads = [
+      BarkparkWeb.Studio.GraphPane.payload(doc, @dataset, [], viewer),
+      Graph.traverse(source, dataset: @dataset, perspective: :drafts, caller_context: viewer),
+      Graph.dangling(dataset: @dataset, caller_context: viewer)
+    ]
+
+    assert Enum.all?(reads, &(inspect(&1) =~ visible))
+    assert Enum.map(reads, &(inspect(&1) =~ hidden)) == [false, false, false]
+  end
+
   describe "orphans/1" do
     test "returns docs with zero inbound and zero outbound edges" do
       _orphan = publish!("orph-1")

@@ -846,6 +846,7 @@ defmodule Barkpark.Content.Graph do
   # whole corpus — exactly the per-request storm this path must avoid.
   defp drafts_edges_for_doc(doc, corpus_slugs, corpus_capped?, opts) do
     dataset = Map.get(doc, :dataset) || Map.get(doc, "dataset") || Keyword.get(opts, :dataset)
+    doc = clamp_edge_source(doc, opts)
     core = Content.extract_edges(doc, opts)
 
     core
@@ -1208,11 +1209,32 @@ defmodule Barkpark.Content.Graph do
       hydrated_docs
       |> Enum.flat_map(fn %Document{} = doc ->
         doc
-        |> Content.extract_edges(edge_opts_for.(doc))
+        |> viewer_edges(edge_opts_for.(doc))
         |> Enum.filter(& &1.dangling)
         |> cap_ghosts(doc.doc_id)
       end)
       |> Enum.uniq_by(& &1.broken_id)
+    end
+  end
+
+  defp viewer_edges(doc, opts) do
+    doc |> clamp_edge_source(opts) |> Content.extract_edges(opts)
+  end
+
+  defp clamp_edge_source(doc, opts) do
+    case opts[:caller_context] do
+      %Content.CallerContext{is_admin: false} = viewer ->
+        schema = Enum.find(opts[:schemas], &(&1.name == doc.type))
+
+        content =
+          if schema,
+            do: Content.Envelope.redact(doc.content || %{}, schema, viewer, doc.owner_id),
+            else: %{}
+
+        %{doc | content: content}
+
+      _ ->
+        doc
     end
   end
 
@@ -1583,7 +1605,7 @@ defmodule Barkpark.Content.Graph do
     rows =
       Enum.flat_map(docs, fn doc ->
         doc
-        |> Content.extract_edges(edge_opts_for.(doc))
+        |> viewer_edges(edge_opts_for.(doc))
         |> Enum.filter(& &1.dangling)
         |> Enum.map(fn e ->
           %{from_id: e.from_id, to_id: e.to_id, via_field: e.field, refType: e.refType}

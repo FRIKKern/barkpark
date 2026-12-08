@@ -156,6 +156,52 @@ defmodule BarkparkWeb.Studio.DeskTasksSidebarTest do
     refute has_element?(view, "#{@panel} .task-view-title")
   end
 
+  test "a personal token on a writable member seat lists and opens only its owner's tasks", c do
+    {workspace_id, project_id} = c.scope
+
+    {:ok, _} =
+      Content.upsert_schema(
+        %{"name" => "task", "title" => "Tasks", "owner_scoped" => true, "fields" => []},
+        @dataset,
+        workspace_id: workspace_id,
+        project_id: project_id
+      )
+
+    {:ok, owner} =
+      Barkpark.Accounts.register_user(%{
+        email: "task-token-owner-#{c.n}@example.com",
+        password: "correct-horse-battery"
+      })
+
+    {:ok, _} = Tenancy.Auth.create_membership(workspace_id, owner.id, "admin", "user")
+    raw = "desk-tasks-pat-" <> Ecto.UUID.generate()
+
+    {:ok, token} =
+      Auth.create_token(raw, "desk-tasks-pat", @dataset, ~w(read write admin), workspace_id,
+        owner_user_id: owner.id
+      )
+
+    {:ok, _} =
+      Tenancy.Members.update_role(workspace_id, %{type: :api_token, id: token.id}, "member")
+
+    assert :ok = Tenancy.Auth.authorize(token, workspace_id, :write)
+    assert {:error, :forbidden} = Tenancy.Auth.authorize(token, workspace_id, :admin)
+
+    own = task("pat-task-own", "Personal token's task", c.scope, %{"lifecycle_status" => "open"})
+    other = task("pat-task-other", "Foreign task title", c.scope, %{"lifecycle_status" => "open"})
+    own |> Ecto.Changeset.change(owner_id: owner.id) |> Repo.update!()
+    other |> Ecto.Changeset.change(owner_id: Ecto.UUID.generate()) |> Repo.update!()
+
+    conn = Plug.Test.init_test_session(scoped_conn(), %{"api_token" => raw})
+    {:ok, view, _} = live(conn, c.base)
+    open_sidebar(view)
+    assert has_element?(view, "#dk-task-pat-task-own")
+    other_listed? = has_element?(view, "#dk-task-pat-task-other")
+    html = render_click(with_target(view, "#dk-tasks"), "open", %{"id" => other.doc_id})
+    assert {other_listed?, html =~ "Foreign task title"} == {false, false}
+    refute has_element?(view, "#{@panel} .task-view-title")
+  end
+
   test "the bar and the drawer carry Tasks; it opens the sidebar on All, To Do and Done", c do
     task("dts-open-#{c.n}", "Write the brief", c.scope, %{
       "lifecycle_status" => "in_progress",

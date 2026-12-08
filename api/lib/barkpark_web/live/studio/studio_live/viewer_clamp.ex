@@ -89,12 +89,34 @@ defmodule BarkparkWeb.Studio.StudioLive.ViewerClamp do
   caller context (`context/1`), for `for_viewer/3`. Asked when the read is
   started.
   """
-  def viewer(socket) do
-    {caps, memberships} = Caps.derive_with_memberships(socket.assigns)
+  def viewer(%{assigns: assigns} = socket) do
+    {caps, memberships} = Caps.derive_with_memberships(assigns)
+    viewer(socket, caps, memberships)
+  end
 
-    if not Caps.write_capable?(socket.assigns, caps) do
-      context_from_memberships(socket, memberships)
-    end
+  @doc "Resolve the current read authority and viewer for a live sheet frame."
+  def live_sheet_viewer(assigns) do
+    # Desk's admission checks the token first on a dual-principal socket.
+    assigns =
+      if assigns[:desk_seat_only?] == true and not is_nil(assigns[:api_token]),
+        do: Map.delete(assigns, :current_user),
+        else: assigns
+
+    socket = %{assigns: assigns}
+    {caps, memberships} = Caps.derive_with_memberships(assigns)
+
+    if caps.read or anonymous_demo?(assigns, caps),
+      do: {:ok, viewer(socket, caps, memberships)},
+      else: :error
+  end
+
+  defp viewer(%{assigns: assigns} = socket, caps, memberships) do
+    unless Caps.write_capable?(assigns, caps), do: context_from_memberships(socket, memberships)
+  end
+
+  defp anonymous_demo?(assigns, caps) do
+    is_nil(assigns[:api_token]) and is_nil(assigns[:current_user]) and
+      Caps.write_capable?(assigns, caps)
   end
 
   @doc """
@@ -220,8 +242,14 @@ defmodule BarkparkWeb.Studio.StudioLive.ViewerClamp do
       {%Content.CallerContext{} = ctx, _, _} ->
         Content.CallerContext.without_admin(ctx)
 
-      {_, %{id: _, permissions: perms} = token, _} when is_list(perms) ->
-        token
+      {_, %{id: id, permissions: perms} = token, _} when is_list(perms) ->
+        fresh =
+          Enum.find_value(memberships, token, fn
+            {%Barkpark.Auth.ApiToken{id: ^id} = fresh, _seat} -> fresh
+            _ -> nil
+          end)
+
+        fresh
         |> Content.CallerContext.from_token()
         |> Content.CallerContext.without_admin()
 

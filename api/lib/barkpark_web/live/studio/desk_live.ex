@@ -1050,6 +1050,14 @@ defmodule BarkparkWeb.Studio.DeskLive do
   # receipt census reads the hook (LIVEVIEW-HOOK-FN-RESOLVES).
   defp leave_follow(socket), do: LeaveGuard.follow(socket)
 
+  defp tasks_caller_context(assigns) do
+    caller = assigns.desk_viewer || assigns.scope[:caller_context]
+
+    if caller && not assigns.caps.admin,
+      do: Barkpark.Content.CallerContext.without_admin(caller),
+      else: caller
+  end
+
   @impl true
   def render(assigns) do
     ~H"""
@@ -1078,7 +1086,7 @@ defmodule BarkparkWeb.Studio.DeskLive do
       perspective={Panes.perspective(@desk_uri)}
       actor={BarkparkWeb.Studio.Desk.TaskStatus.actor(assigns)}
       write_authz={BarkparkWeb.Studio.Desk.TaskWriteGate.authz(assigns)}
-      caller_context={@desk_viewer || @scope[:caller_context]}
+      caller_context={tasks_caller_context(assigns)}
       writable?={is_nil(@desk_viewer)}
     />
     <%!-- The search is a dialog, as the TanStack Studio's: the navbar's

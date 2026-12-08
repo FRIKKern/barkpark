@@ -184,6 +184,91 @@ defmodule BarkparkWeb.Studio.DeskTasksStatusTest do
     assert stored(doc.doc_id).rev == doc.rev
   end
 
+  test "closing an owned draft leaves another owner's published twin untouched", c do
+    {:ok, _} =
+      Content.upsert_schema(
+        %{"name" => "task", "title" => "Tasks", "owner_scoped" => true, "fields" => []},
+        @dataset,
+        claim_opts(c.scope)
+      )
+
+    {:ok, editor} =
+      Barkpark.Accounts.register_user(%{
+        email: "task-draft-owner-#{c.n}@example.com",
+        password: "correct-horse-battery"
+      })
+
+    {:ok, _} = Tenancy.Auth.create_membership(c.ws.id, editor.id, "member", "user")
+    {:ok, raw} = Barkpark.Accounts.create_user_session_token(editor)
+    conn = Plug.Test.init_test_session(scoped_conn(), %{"user_session" => raw})
+
+    {:ok, publisher} =
+      Barkpark.Accounts.register_user(%{
+        email: "task-published-owner-#{c.n}@example.com",
+        password: "correct-horse-battery"
+      })
+
+    slug = "task-with-two-owners"
+    content = %{"lifecycle_status" => "open", "acceptance_criteria" => criterion(true)}
+
+    draft =
+      task("drafts." <> slug, "Editor's draft task", c.scope, content)
+      |> Ecto.Changeset.change(owner_id: editor.id, status: "draft")
+      |> Repo.update!()
+
+    view = open_view(%{c | conn: conn}, slug)
+    assert has_element?(view, "#{@panel} .task-view-title", "Editor's draft task")
+
+    # A published twin appears after the status handler authorizes the draft.
+    ref = make_ref()
+    test_pid = self()
+    view_pid = view.pid
+
+    :ok =
+      :telemetry.attach(
+        ref,
+        [:barkpark, :repo, :query],
+        fn _, _, meta, _ ->
+          if self() == view_pid and meta[:source] == "documents" and
+               String.contains?(meta.query, "NOT EXISTS") and not Process.get(ref, false) do
+            Process.put(ref, true)
+            send(test_pid, {:draft_read, ref})
+
+            receive do
+              {:twin_inserted, ^ref} -> :ok
+            after
+              5_000 -> raise "published twin was not inserted"
+            end
+          end
+        end,
+        nil
+      )
+
+    published =
+      try do
+        click =
+          Task.async(fn ->
+            render_click(with_target(view, "#dk-tasks"), "status", %{"id" => slug})
+          end)
+
+        assert_receive {:draft_read, ^ref}, 5_000
+
+        published =
+          task(slug, "Another owner's published task", c.scope, content)
+          |> Ecto.Changeset.change(owner_id: publisher.id)
+          |> Repo.update!()
+
+        send(view_pid, {:twin_inserted, ref})
+        Task.await(click)
+        published
+      after
+        :telemetry.detach(ref)
+      end
+
+    assert Repo.reload!(published) == published
+    assert Repo.reload!(draft).content["lifecycle_status"] == "done"
+  end
+
   test "an unmet criterion refuses the close in the API's words and releases the desk's claim",
        c do
     id = "dts-u-#{c.n}"
