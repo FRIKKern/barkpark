@@ -85,6 +85,24 @@ defmodule BarkparkWeb.GraphControllerTest do
     end
   end
 
+  test "the graph API answers for a managed root as it does for a missing root", %{scope: scope} do
+    doc = mk_published_post!(uniq("graph-managed"), scope)
+    doc |> Ecto.Changeset.change(plugin_managed: true) |> Repo.update!()
+
+    for suffix <- ["", "/tasks"] do
+      missing =
+        scoped_conn() |> authed() |> get("/v1/graph/#{uniq("missing")}#{suffix}")
+
+      hidden = scoped_conn() |> authed() |> get("/v1/graph/#{doc.doc_id}#{suffix}")
+
+      assert json_response(hidden, 404)["error"]["code"] ==
+               json_response(missing, 404)["error"]["code"]
+
+      refute hidden.resp_body =~ doc.id
+      refute hidden.resp_body =~ doc.doc_id
+    end
+  end
+
   describe "route presence (stale-router-beam guard)" do
     test "GET /v1/graph/<id> is NOT 404 — the route is mounted", %{conn: conn, scope: scope} do
       doc_id = uniq("graph-route")

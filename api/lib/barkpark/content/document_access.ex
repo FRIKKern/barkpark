@@ -12,22 +12,34 @@ defmodule Barkpark.Content.DocumentAccess do
   alias Barkpark.Content.{Document, MutationEvent, Revision}
 
   @key {__MODULE__, :plugin_managed_types}
+  @empty %{by_plugin: %{}, types: []}
 
   @doc false
-  def publish(types) do
-    if :persistent_term.get(@key, []) != types, do: :persistent_term.put(@key, types)
+  def publish(by_plugin) do
+    types = by_plugin |> Map.values() |> List.flatten() |> Enum.uniq() |> Enum.sort()
+    snapshot = %{by_plugin: by_plugin, types: types}
+    if :persistent_term.get(@key, @empty) != snapshot, do: :persistent_term.put(@key, snapshot)
     :ok
   end
 
+  @doc "Managed types owned by enabled plugins and managed types owned by disabled plugins."
+  def export_types(enabled_plugins) do
+    %{by_plugin: by_plugin} = :persistent_term.get(@key, @empty)
+    {allowed, denied} = Map.split(by_plugin, enabled_plugins)
+    {allowed |> Map.values() |> List.flatten(), denied |> Map.values() |> List.flatten()}
+  end
+
+  defp registered_types, do: :persistent_term.get(@key, @empty).types
+
   @doc "Refuse creation and upsert through the shared document writer."
   def check_generic_write(type) do
-    if type in :persistent_term.get(@key, []), do: {:error, :not_found}, else: :ok
+    if type in registered_types(), do: {:error, :not_found}, else: :ok
   end
 
   @doc "Whether a document or event is available through a shared data API."
   def generic?(row) do
     not Map.get(row, :plugin_managed, false) and
-      Map.get(row, :type) not in :persistent_term.get(@key, [])
+      Map.get(row, :type) not in registered_types()
   end
 
   @doc "Exclude plugin-managed rows before filtering, pagination and aggregation."
@@ -35,7 +47,7 @@ defmodule Barkpark.Content.DocumentAccess do
       when schema in [Document, MutationEvent, Revision] do
     query = where(query, [d], not d.plugin_managed)
 
-    case :persistent_term.get(@key, []) do
+    case registered_types() do
       [] -> query
       types -> where(query, [d], d.type not in ^types)
     end

@@ -5,7 +5,20 @@ defmodule Barkpark.Plugins.Barkifact.ApiTest do
   @moduletag :requires_plugins
 
   alias Barkpark.{Accounts, Auth, Repo, Tenancy}
-  alias Barkpark.Content.{Document, MutationEvent, Revision, Validation}
+
+  alias Barkpark.Content.{
+    Document,
+    DocumentAccess,
+    EventLog,
+    Graph,
+    MutationEvent,
+    Revision,
+    Validation
+  }
+
+  alias Barkpark.Plugins.Registry
+  alias Barkpark.Tenancy.WorkspaceBundle.Archive
+  alias BarkparkWeb.Studio.PaneBuilder
   alias Barkpark.Plugins.Barkifact
   alias Barkpark.Tenancy.{Role, RolePermission}
   alias Barkpark.Tenancy.Auth, as: TenancyAuth
@@ -115,6 +128,143 @@ defmodule Barkpark.Plugins.Barkifact.ApiTest do
       assert version["title"] == receipt["title"]
       assert version["actor"]["kind"] == "api_token"
       assert {:ok, _, _} = DateTime.from_iso8601(version["inserted_at"])
+    end
+
+    test "the ownership migration protects legacy documents and history with an empty policy registry",
+         ctx do
+      receipt = publish(ctx, %{"entry" => "<title>Legacy page</title>"})
+      deleted = publish(ctx, %{"entry" => "<title>Deleted legacy page</title>"})
+      request(:delete, item(ctx, deleted), ctx.token) |> json_response(200)
+
+      doc = Repo.get_by!(Document, doc_id: receipt["id"], dataset_id: ctx.dataset.id)
+      revision = Repo.get_by!(Revision, document_id: doc.id)
+      event = Repo.get_by!(MutationEvent, doc_id: doc.doc_id, dataset_id: ctx.dataset.id)
+      deleted_revision = Repo.get_by!(Revision, doc_id: deleted["id"], action: "publish")
+      deleted_event = Repo.get_by!(MutationEvent, doc_id: deleted["id"], mutation: "delete")
+
+      Repo.query!("SET CONSTRAINTS ALL IMMEDIATE")
+
+      for table <- ~w(documents revisions mutation_events) do
+        Repo.query!("ALTER TABLE #{table} DROP COLUMN plugin_managed")
+      end
+
+      without_managed_type_registry()
+      Code.require_file("priv/repo/migrations/20261208090000_add_plugin_managed_to_content.exs")
+      migration = Barkpark.Repo.Migrations.AddPluginManagedToContent
+      operation = if function_exported?(migration, :up, 0), do: :up, else: :change
+
+      Ecto.Migration.Runner.run(
+        Repo,
+        Repo.config(),
+        20_261_208_090_000,
+        migration,
+        :forward,
+        operation,
+        :up,
+        log: false
+      )
+
+      assert Repo.reload!(doc).plugin_managed
+      assert Repo.reload!(revision).plugin_managed
+      assert Repo.reload!(event).plugin_managed
+      assert Repo.reload!(deleted_revision).plugin_managed
+      assert Repo.reload!(deleted_event).plugin_managed
+
+      assert_hidden_from_generic_reads(ctx, receipt, ctx.token)
+
+      base = "/w/#{ctx.workspace.slug}/p/#{ctx.project.slug}/v1/data"
+
+      for snapshot <- [revision, deleted_revision] do
+        assert %{"revisions" => []} =
+                 request(
+                   :get,
+                   base <> "/history/production/barkifact/" <> snapshot.doc_id,
+                   ctx.token
+                 )
+                 |> json_response(200)
+
+        request(:get, base <> "/revision/production/" <> snapshot.id, ctx.token)
+        |> json_response(404)
+      end
+
+      assert EventLog.replay_since("production", 0, ctx.workspace.id) |> Enum.to_list() == []
+    end
+
+    test "Studio graph lookup resolves a managed document like a missing id", ctx do
+      receipt = publish(ctx, %{"entry" => "<title>Hidden graph root</title>"})
+      scope = [workspace_id: ctx.workspace.id, project_id: ctx.project.id]
+
+      without_managed_type_registry()
+
+      assert Graph.resolve_doc(receipt["id"], "production", scope) == nil
+
+      assert PaneBuilder.walk_path(["graph", receipt["id"]], 0, nil, [], nil, "production", scope) ==
+               {[], nil}
+    end
+
+    test "published graph traversal returns no root or nodes for a managed document UUID", ctx do
+      receipt = publish(ctx, %{"entry" => "<title>Hidden traversal root</title>"})
+      doc = Repo.get_by!(Document, doc_id: receipt["id"], dataset_id: ctx.dataset.id)
+      opts = [dataset: "production", workspace_id: ctx.workspace.id, project_id: ctx.project.id]
+
+      assert %{root: nil, nodes: [], edges: [], dependents: []} = Graph.traverse(doc.id, opts)
+    end
+
+    for state <- [:disabled, :unloaded], profile <- ["", "?profile=full"] do
+      test "workspace export #{inspect(profile)} omits documents and snapshots when #{state}",
+           ctx do
+        marker = "private-bundle-payload"
+        receipt = publish(ctx, %{"entry" => "<title>#{marker}</title>"})
+        deleted = publish(ctx, %{"entry" => "<title>#{marker}-deleted</title>"})
+        request(:delete, item(ctx, deleted), ctx.token) |> json_response(200)
+
+        case unquote(state) do
+          :disabled -> set_enabled!(ctx.workspace, false)
+          :unloaded -> without_managed_type_registry()
+        end
+
+        path = "/api/workspaces/#{ctx.workspace.slug}/export" <> unquote(profile)
+        conn = scoped_conn() |> authenticate(ctx.token) |> get(path)
+        {_manifest, dumps} = conn |> response(200) |> Archive.unpack()
+
+        for table <- ~w(documents revisions mutation_events) do
+          refute dumps[table] =~ marker
+          refute dumps[table] =~ receipt["id"]
+          refute dumps[table] =~ deleted["id"]
+        end
+      end
+    end
+
+    for {method, suffix, spec_suffix} <- [
+          {:post, "", ""},
+          {:put, "/" <> String.duplicate("a", 22), "/{id}"}
+        ] do
+      test "malformed JSON on #{method} returns the documented 400", ctx do
+        conn =
+          scoped_conn()
+          |> authenticate(ctx.token)
+          |> put_req_header("content-type", "application/json")
+          |> dispatch(BarkparkWeb.Endpoint, unquote(method), ctx.root <> unquote(suffix), "{")
+
+        assert %{"error" => %{"code" => code, "message" => "invalid request body"}} =
+                 json_response(conn, 400)
+
+        operation = "/w/{workspace_slug}/p/{project_slug}/v1/barkifacts" <> unquote(spec_suffix)
+
+        schema =
+          get_in(Barkpark.Api.OpenApi.spec(), [
+            "paths",
+            operation,
+            unquote(Atom.to_string(method)),
+            "responses",
+            "400",
+            "content",
+            "application/json",
+            "schema"
+          ])
+
+        assert get_in(schema, ["properties", "error", "properties", "code", "const"]) == code
+      end
     end
 
     test "generic query and get hide private payloads from workspace viewers", ctx do
@@ -662,6 +812,12 @@ defmodule Barkpark.Plugins.Barkifact.ApiTest do
   defp root(workspace, project), do: "/w/#{workspace.slug}/p/#{project.slug}/v1/barkifacts"
 
   defp item(ctx, receipt), do: ctx.root <> "/" <> receipt["id"]
+
+  defp without_managed_type_registry do
+    on_exit(fn -> Registry.reset() end)
+    DocumentAccess.publish(%{})
+    assert :ok = DocumentAccess.check_generic_write("barkifact")
+  end
 
   defp set_enabled!(workspace, enabled) do
     {:ok, _} =

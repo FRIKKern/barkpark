@@ -399,8 +399,8 @@ defmodule Barkpark.Tenancy.WorkspaceBundle.Catalog do
   end
 
   @doc """
-  The columns of `table` that FK-reference `documents.id` (live) — the seam the
-  dev-profile document type-deny CASCADES through (PDS-D27).
+  Group columns that reference `documents.id` by table so export can omit
+  foreign-key children of excluded documents.
 
   A denied document type (today `ticket`) is filtered out of the `documents`
   member, but every child keyed to it — `content_edges` (BOTH endpoints),
@@ -414,20 +414,30 @@ defmodule Barkpark.Tenancy.WorkspaceBundle.Catalog do
   it would either compare mismatched types (a loud SQL error) or, worse, join
   the wrong row. What this returns is exactly what that predicate is valid for.
   """
-  def document_fk_columns(repo, table) do
-    query_col(repo, """
-    SELECT a.attname
+  def document_fk_columns(repo) do
+    sql = """
+    SELECT cl.relname, a.attname
     FROM pg_constraint c
     JOIN pg_class cl ON cl.oid = c.conrelid
-    JOIN pg_class pl ON pl.oid = c.confrelid
     JOIN unnest(c.conkey) WITH ORDINALITY k(attnum, ord) ON true
     JOIN unnest(c.confkey) WITH ORDINALITY r(attnum, ord) ON r.ord = k.ord
     JOIN pg_attribute a ON a.attrelid = c.conrelid AND a.attnum = k.attnum
     JOIN pg_attribute ra ON ra.attrelid = c.confrelid AND ra.attnum = r.attnum
-    WHERE c.contype = 'f' AND cl.relname = '#{sql_ident(table)}'
-      AND pl.relname = 'documents' AND ra.attname = 'id'
-    ORDER BY a.attname
-    """)
+    WHERE c.contype = 'f' AND c.confrelid = 'public.documents'::regclass
+      AND cl.relnamespace = 'public'::regnamespace AND ra.attname = 'id'
+    ORDER BY cl.relname, a.attname
+    """
+
+    repo.query!(sql).rows
+    |> Enum.group_by(fn [table, _] -> table end, fn [_, col] -> col end)
+  end
+
+  @doc false
+  def plugin_document_types(workspace) do
+    enabled_plugins =
+      for {name, %{enabled: true}} <- Barkpark.Plugins.Enablement.effective(workspace), do: name
+
+    Barkpark.Content.DocumentAccess.export_types(enabled_plugins)
   end
 
   @doc "Every base table in the public schema (live)."

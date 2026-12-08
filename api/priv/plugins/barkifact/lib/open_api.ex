@@ -15,7 +15,7 @@ defmodule Barkpark.Plugins.Barkifact.OpenApi do
     %{
       operations: %{
         "barkifact.publish" =>
-          operation("201", ref("Receipt"), errors: ~w(402 413 422 503))
+          operation("201", ref("Receipt"), errors: ~w(400 402 413 422 503))
           |> Map.put("requestBody", body("PublishInput")),
         "barkifact.list" =>
           operation("200", ref("List"),
@@ -34,7 +34,7 @@ defmodule Barkpark.Plugins.Barkifact.OpenApi do
             parameters: [query("path", @nonempty, "Return one file at this relative path.")]
           ),
         "barkifact.update" =>
-          operation("200", ref("Receipt"), errors: ~w(409 413 422 503))
+          operation("200", ref("Receipt"), errors: ~w(400 409 413 422 503))
           |> Map.put("requestBody", body("UpdateInput")),
         "barkifact.delete" => operation("200", ref("Deleted"), errors: ["503"]),
         "barkifact.versions" => operation("200", ref("Versions")),
@@ -177,6 +177,9 @@ defmodule Barkpark.Plugins.Barkifact.OpenApi do
 
   defp error_response(status) when is_map_key(@shared_errors, status),
     do: {status, %{"$ref" => "#/components/responses/#{@shared_errors[status]}"}}
+
+  defp error_response("400"),
+    do: {"400", response("Malformed JSON request body.", error("malformed"))}
 
   defp error_response("404"),
     do: {"404", response("Workspace, dataset, document or file unavailable.", error("not_found"))}

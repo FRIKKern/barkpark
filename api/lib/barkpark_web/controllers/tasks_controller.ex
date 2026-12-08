@@ -3350,6 +3350,7 @@ defmodule BarkparkWeb.TasksController do
             ]
           )
       end
+      |> Barkpark.Content.DocumentAccess.scope_generic()
       |> Params.maybe_filter_workspace(workspace_id)
       |> Params.maybe_filter_project(project_id)
       |> Params.maybe_filter_dataset(dataset)
@@ -3357,13 +3358,10 @@ defmodule BarkparkWeb.TasksController do
     inject_read_fault!(:graph_root)
     rows = Repo.all(query)
 
-    # THE ONE RULE at the graph root (`Barkpark.Tasks.TwinResolver` — read that
-    # moduledoc; this door writes no second rule). TASK-SCOPED on purpose: the
-    # graph roots on ANY content type, and a second copy of a non-task document
-    # in another dataset is the dataset feature working, so only a `type ==
-    # "task"` id spanning datasets with no `?dataset=` refuses (409
-    # `ambiguous_dataset`, naming both). Every non-task root — and every task id
-    # with one row in scope — resolves byte-identically to before.
+    # The graph can root on any visible content type. Only task IDs can be
+    # ambiguous under TwinResolver. A second copy of another document
+    # in another dataset is valid. A task ID spanning datasets with no
+    # `?dataset=` returns 409 `ambiguous_dataset`.
     #
     # AFTER the query, BEFORE the answer, and after the perspective filter is in
     # the query: a draft-only id still 404s at the published perspective (the

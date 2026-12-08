@@ -313,32 +313,39 @@ defmodule Barkpark.Content.Graph do
     # list can never out a node the node list hides.
     surviving_ids = MapSet.new(real_nodes, & &1.id)
 
-    edges =
-      Enum.filter(all_edges, fn %Edge{from_id: from, to_id: to} ->
-        MapSet.member?(surviving_ids, from) and MapSet.member?(surviving_ids, to)
-      end)
+    if MapSet.member?(surviving_ids, root_id) do
+      edges =
+        Enum.filter(all_edges, fn %Edge{from_id: from, to_id: to} ->
+          MapSet.member?(surviving_ids, from) and MapSet.member?(surviving_ids, to)
+        end)
 
-    phantoms = phantom_nodes(hydrated_docs, edges, perspective, opts)
-    nodes = real_nodes ++ phantoms
+      phantoms = phantom_nodes(hydrated_docs, edges, perspective, opts)
 
-    dependents =
-      real_nodes
-      |> Enum.reject(fn n -> n.id == root_id end)
-      |> rank_dependents(state.distance, edges)
+      dependents =
+        real_nodes
+        |> Enum.reject(fn n -> n.id == root_id end)
+        |> rank_dependents(state.distance, edges)
 
-    %{
-      root: root_id,
-      nodes: nodes,
-      edges: Enum.map(edges, &render_edge/1),
-      dependents: dependents,
-      truncated: state.truncated,
-      truncation_reason: state.reason,
-      # The published path reads the materialised `content_edges` table, never
-      # a corpus, so it has no corpus bound to report. Stated, not omitted: the
-      # key is present on EVERY graph response so a consumer never has to read
-      # its absence as "complete".
-      corpus_truncation: nil
-    }
+      %{
+        root: root_id,
+        nodes: real_nodes ++ phantoms,
+        edges: Enum.map(edges, &render_edge/1),
+        dependents: dependents,
+        truncated: state.truncated,
+        truncation_reason: state.reason,
+        corpus_truncation: nil
+      }
+    else
+      %{
+        root: nil,
+        nodes: [],
+        edges: [],
+        dependents: [],
+        truncated: false,
+        truncation_reason: nil,
+        corpus_truncation: nil
+      }
+    end
   end
 
   # ── Drafts live-extract path ────────────────────────────────────────────────
@@ -1692,6 +1699,7 @@ defmodule Barkpark.Content.Graph do
     query =
       Document
       |> where([d], d.doc_id == ^pub_id or d.doc_id == ^draft)
+      |> Barkpark.Content.DocumentAccess.scope_generic()
       |> Scope.scope_to_workspace_or_global(
         Keyword.get(opts, :workspace_id),
         Keyword.get(opts, :project_id)

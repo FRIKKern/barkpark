@@ -905,7 +905,7 @@ defmodule BarkparkWeb.Studio.PaneBuilder do
     # Thread `root` through — the renderer pins it dead-center as the
     # gravitational sun and bands dependents into BFS blast-rings. Dropping it
     # would silently re-center the graph on an arbitrary serialization-order
-    # node. Fall back to the queried id (a real node id) when traverse omits it.
+    # node.
     # Thread the CORPUS truncation through. `Graph.traverse/2` reads the drafts
     # corpus behind a document ceiling; over it the graph is PARTIAL and its
     # unread targets render as phantom/dangling edges. Dropping the field here
@@ -919,7 +919,7 @@ defmodule BarkparkWeb.Studio.PaneBuilder do
     %{
       nodes: result.nodes,
       edges: result.edges,
-      root: result.root || id,
+      root: result.root,
       corpus_truncation: Map.get(result, :corpus_truncation)
     }
   end

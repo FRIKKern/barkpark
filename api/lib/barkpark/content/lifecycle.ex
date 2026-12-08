@@ -1261,6 +1261,17 @@ defmodule Barkpark.Content.Lifecycle do
       |> Enum.filter(&match?({:ok, _}, &1))
       |> Enum.map(fn {:ok, doc} -> doc end)
 
+    delete_variants(existing, pid, did, type, dataset, opts)
+  end
+
+  @doc "Delete document variants resolved by the dataset maintenance scope."
+  def delete_resolved_document(variants, published_id, type, dataset, opts) do
+    span_write(:delete, opts, fn ->
+      delete_variants(variants, published_id, DraftId.draft_id(published_id), type, dataset, opts)
+    end)
+  end
+
+  defp delete_variants(existing, pid, did, type, dataset, opts) do
     published? = Enum.any?(existing, &(&1.doc_id == pid))
 
     case existing do

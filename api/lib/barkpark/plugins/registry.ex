@@ -745,14 +745,14 @@ defmodule Barkpark.Plugins.Registry do
   end
 
   defp publish_document_access(plugins) do
-    for %{module: mod} <- plugins,
-        Code.ensure_loaded?(mod) and function_exported?(mod, :plugin_managed_document_types, 0),
-        type <- mod.plugin_managed_document_types() do
-      type
-    end
-    |> Enum.uniq()
-    |> Enum.sort()
-    |> Barkpark.Content.DocumentAccess.publish()
+    types =
+      for %{module: mod, name: name} <- plugins,
+          Code.ensure_loaded?(mod) and function_exported?(mod, :plugin_managed_document_types, 0),
+          into: %{} do
+        {name, mod.plugin_managed_document_types()}
+      end
+
+    Barkpark.Content.DocumentAccess.publish(types)
   end
 
   # ─── GenServer ──────────────────────────────────────────────────────────
