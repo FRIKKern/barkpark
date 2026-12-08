@@ -1,40 +1,25 @@
 defmodule BarkparkWeb.Studio.Desk.Navbar do
   @moduledoc """
-  The Studio top bar's tabs on the desk, drawn as the TanStack Studio's navbar:
-  four text tabs (Structure, Vision, Media, API) and every other tab in one
-  "More" popover at the end of the bar.
+  The shared tabs for Desk and its sibling Studio tools. The canonical
+  Studio nav model supplies tab order, access, and disabled reasons.
+  Structure points to Desk wherever the viewer can open it. Vision and
+  plugin-contributed Desk tools extend the menu without changing the tab
+  set measured by `data-test-id="top-menu-tab"`.
 
-  The tabs are the ones `BarkparkWeb.StudioComponents.Nav.top_menu_tabs/1`
-  resolves for the old bar, the same list in the same order, so the nav-parity
-  contract (one tab-label set on every Studio page) holds and every tab keeps
-  `data-test-id="top-menu-tab"` and its name. Structure points at the desk
-  itself. Vision (`Desk.Vision`, the query tool) is the desk's own, after
-  Structure as in TanStack's bar; the old bar has no such tab, so it carries
-  no `data-test-id`. A tab in the popover is a plain link: the popover is opened by its
-  button, Tab moves from the button into it, Escape and a click outside close
-  it (the browser's own popover).
-
-  Under 900 px the bar has no room for the text tabs: they give way and the
-  popover lists them first, as the TanStack Studio's bar puts its tools in its
-  menu there (styles.css `@media (max-width: 899px)`). Those copies carry no
-  `data-test-id`: the page's tab set stays one of each.
-
-  The row is no landmark of its own: the bar around it is the desk's one
-  navigation (`<nav class="navbar">`, as TanStack's), and a navigation inside
-  it would nest one landmark in another.
-
-  The layout draws this only where `:desk_base` is set; every other page keeps
-  `Nav.studio_tabs/1`.
+  Below 900 px, More also lists the tabs that normally sit beside it.
+  The browser handles the popover's Tab and Escape behavior. The enclosing
+  Studio bar is the navigation landmark.
   """
   use Phoenix.Component
   use Gettext, backend: BarkparkWeb.Gettext
 
+  alias Barkpark.Content
   alias BarkparkWeb.Studio.Desk.Panes
   alias BarkparkWeb.Studio.StudioLive.Paths
   alias BarkparkWeb.StudioComponents.Nav
 
   attr :dataset, :string, required: true
-  attr :desk_base, :string, required: true
+  attr :desk_base, :string, default: nil
   attr :scope_prefix, :string, default: ""
   attr :current_path, :string, default: nil
   attr :admin?, :boolean, default: false
@@ -97,7 +82,8 @@ defmodule BarkparkWeb.Studio.Desk.Navbar do
             href={tab.href}
             class={["studio-tab dk-nav-item", tab.active && "active"]}
             aria-current={tab.active && "page"}
-            data-test-id="top-menu-tab"
+            data-test-id={tab.test_id}
+            data-desk-tool={tab.desk_tool?}
           >{tab.label}</a>
         <% end %>
       </div>
@@ -105,12 +91,18 @@ defmodule BarkparkWeb.Studio.Desk.Navbar do
     """
   end
 
-  @doc """
-  The resolved tabs split in two: the built-in Structure, Media and API (in
-  the bar, as text) and the rest (in the popover), each in its resolved order.
-  Structure's link is the desk, and the desk's Vision follows it. A disabled
-  built-in goes to the popover, where its reason can be read.
-  """
+  @doc "The scoped Desk route for an admin of the resolved workspace."
+  def desk_base(%{shares_admin?: true} = assigns, dataset) do
+    ws = assigns[:current_workspace]
+    project = assigns[:current_project]
+    prefix = Paths.scope_prefix(ws && ws.slug, project && project.slug)
+
+    if prefix != "", do: Paths.studio_path(prefix, ["_desk"], dataset)
+  end
+
+  def desk_base(_assigns, _dataset), do: nil
+
+  @doc "Resolve the visible tabs and the More menu, in display order."
   @spec split(map()) :: {[map()], [map()]}
   def split(assigns) do
     [structure, media, api | _] =
@@ -121,64 +113,83 @@ defmodule BarkparkWeb.Studio.Desk.Navbar do
         assigns[:current_path]
       )
 
+    desk_base = assigns[:desk_base]
+
     in_bar = %{
-      structure.path => assigns.desk_base,
+      structure.path => desk_base || structure.path,
       media.path => media.path,
       api.path => api.path
     }
 
-    vision = vision_path(assigns)
-    on_vision? = assigns[:current_path] == vision
+    vision_path = if desk_base, do: desk_base <> "/_tools/vision"
+    on_vision? = vision_path != nil and assigns[:current_path] == vision_path
 
-    {main, more} =
+    tabs =
       assigns
+      |> Map.put(:desk_tools?, assigns[:admin?] == true and is_binary(desk_base))
       |> Nav.top_menu_tabs()
       |> Enum.map(&view(&1, in_bar, assigns[:current_path]))
-      # Structure's pattern takes every Studio path but a few tools'.
-      |> Enum.map(
-        &%{&1 | active: &1.active and not (on_vision? and &1.href == assigns.desk_base)}
-      )
+
+    on_tool? = on_vision? or Enum.any?(tabs, &(&1.desk_tool? and &1.active))
+
+    {main, more} =
+      tabs
+      |> Enum.map(fn tab ->
+        if tab.href == desk_base and on_tool?, do: %{tab | active: false}, else: tab
+      end)
       |> Enum.split_with(&(&1.in_bar and not &1.disabled))
 
-    tool = %{
-      label: gettext("Vision"),
-      href: vision,
-      in_bar: true,
-      active: on_vision?,
-      disabled: false,
-      reason: nil,
-      test_id: nil
-    }
-
     main =
-      case Enum.split_with(main, &(&1.href == assigns.desk_base)) do
-        {[structure], rest} -> [structure, tool | rest]
-        _ -> [tool | main]
+      if vision_path do
+        vision = %{
+          label: gettext("Vision"),
+          href: vision_path,
+          active: on_vision?,
+          disabled: false,
+          test_id: nil
+        }
+
+        index = Enum.find_index(main, &(&1.href == desk_base))
+        List.insert_at(main, if(index, do: index + 1, else: 0), vision)
+      else
+        main
       end
 
-    {Enum.map(main, &in_perspective(&1, assigns)), more}
+    {Enum.map(main, &with_context(&1, assigns)), Enum.map(more, &with_context(&1, assigns))}
   end
 
-  # The desk's own tools (Structure, Vision) keep the page's perspective, as
-  # the TanStack Studio's tool links (`Navbar.tsx`).
-  defp in_perspective(%{href: href} = tab, assigns) do
-    if href in [assigns.desk_base, vision_path(assigns)],
-      do: %{tab | href: Panes.keep_perspective(href, Panes.perspective(assigns[:desk_uri]))},
-      else: tab
-  end
+  defp with_context(%{disabled: true} = tab, _assigns), do: tab
 
-  @doc "The desk's Vision tool, beside the desk: `…/studio/_desk/_tools/vision`."
-  @spec vision_path(map()) :: String.t()
-  def vision_path(assigns),
-    do:
-      Paths.studio_path(
-        assigns[:scope_prefix] || "",
-        ["_desk", "_tools", "vision"],
-        assigns.dataset
-      )
+  defp with_context(tab, assigns) do
+    uri = URI.parse(tab.href)
+    prefix = assigns[:scope_prefix] || ""
+    dataset = assigns.dataset
+
+    # These project-level routes have no dataset segment. Carry a selection
+    # other than the default so returning to Structure opens the same desk.
+    query =
+      if uri.path in [prefix <> "/studio/settings", prefix <> "/studio/chat"] and
+           dataset != Content.default_dataset() do
+        Map.put(URI.decode_query(uri.query || ""), "dataset", dataset)
+      end
+
+    query =
+      if Panes.perspective(assigns[:desk_uri]) == :published do
+        Map.put(query || URI.decode_query(uri.query || ""), "perspective", "published")
+      else
+        query
+      end
+
+    if is_map(query) and is_nil(uri.host) and is_nil(uri.scheme) do
+      %{tab | href: URI.to_string(%{uri | query: URI.encode_query(query)})}
+    else
+      tab
+    end
+  end
 
   defp view(tab, in_bar, current_path) do
     disabled = tab[:disabled] == true
+    tool? = tab[:desk_tool?] == true
 
     %{
       label: Nav.tab_label(tab.label),
@@ -187,7 +198,8 @@ defmodule BarkparkWeb.Studio.Desk.Navbar do
       active: not disabled and Nav.plugin_tab_active?(tab, current_path),
       disabled: disabled,
       reason: if(disabled, do: Nav.disabled_reason(tab)),
-      test_id: "top-menu-tab"
+      test_id: unless(tool?, do: "top-menu-tab"),
+      desk_tool?: tool?
     }
   end
 end

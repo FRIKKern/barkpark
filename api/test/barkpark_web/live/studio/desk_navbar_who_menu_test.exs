@@ -175,6 +175,6 @@ defmodule BarkparkWeb.Studio.DeskNavbarWhoMenuTest do
     css = render_component(&NavbarStyle.sheet/1, %{})
     [_, phone] = String.split(css, "@media (max-width: 599px) {", parts: 2)
     phone = phone |> String.split("}\n      }", parts: 2) |> hd()
-    assert phone =~ ".studio-shell:has(.dk) .navbar .presence-me-group { display: none; }"
+    assert phone =~ ".studio-bar.navbar .presence-me-group { display: none; }"
   end
 end

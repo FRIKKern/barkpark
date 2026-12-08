@@ -5,9 +5,9 @@ defmodule BarkparkWeb.Studio.DeskDefaultEntryLinksTest do
     * The old Studio's top bar shows an admin "Try the new desk"
       (`…/studio/_desk`); a member does not see it.
     * The desk's Help menu holds "Classic Studio" (`…/studio`).
-    * With the workspace's `desk_default` on, an admin's Structure tab and
-      the chrome's scope switch lead to the desk. With it off, they lead to
-      the old Studio root as before.
+    * In the shared Desk navbar, Structure opens Desk for admins and Classic
+      Studio for members. The Classic navbar and the scope switch still use
+      the workspace's landing preference.
   """
   use BarkparkWeb.ConnCase, async: false
 
@@ -47,8 +47,15 @@ defmodule BarkparkWeb.Studio.DeskDefaultEntryLinksTest do
   defp member(ctx), do: seated(ctx, ["read", "write"], "member")
 
   defp structure_href(view) do
-    view
-    |> element(~s(a[data-test-id="top-menu-tab"][aria-label="Structure"]))
+    classic = ~s(a[data-test-id="top-menu-tab"][aria-label="Structure"])
+    desk = ~s(.dk-nav > a[data-test-id="top-menu-tab"])
+
+    tab =
+      if has_element?(view, classic),
+        do: element(view, classic),
+        else: element(view, desk, "Structure")
+
+    tab
     |> render()
     |> then(&Regex.run(~r/href="([^"]+)"/, &1, capture: :all_but_first))
     |> hd()
@@ -83,9 +90,9 @@ defmodule BarkparkWeb.Studio.DeskDefaultEntryLinksTest do
   end
 
   describe "desk_default off" do
-    test "MediaLive as an admin: the Structure tab opens the old Studio", ctx do
+    test "MediaLive as an admin: the Structure tab opens the desk", ctx do
       {:ok, view, _html} = live(admin(ctx), ctx.studio <> "/media")
-      assert structure_href(view) == ctx.studio
+      assert structure_href(view) == ctx.desk
     end
 
     test "a dataset switch from MediaLive lands an admin on the old Studio", ctx do

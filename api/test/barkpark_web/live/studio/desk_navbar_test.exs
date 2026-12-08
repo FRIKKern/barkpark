@@ -69,7 +69,7 @@ defmodule BarkparkWeb.Studio.DeskNavbarTest do
     assert more != [], "an admin has tabs past Structure, Media and API"
 
     # Every tab keeps its name and its link, in the old bar's order.
-    {:ok, _studio_view, studio_html} = live(conn, studio <> "/media")
+    {:ok, _studio_view, studio_html} = live(conn, studio)
     old = tabs(studio_html, ~s(#studio-bar [data-test-id="top-menu-tab"]))
     assert Enum.map(bar ++ more, &elem(&1, 0)) == Enum.map(old, &elem(&1, 0))
 
@@ -105,7 +105,7 @@ defmodule BarkparkWeb.Studio.DeskNavbarTest do
   end
 
   test "the old Studio's bar keeps its icon tabs and has no More", %{conn: conn, studio: studio} do
-    {:ok, view, html} = live(conn, studio <> "/media")
+    {:ok, view, html} = live(conn, studio)
 
     refute has_element?(view, "#studio-bar .dk-nav")
     refute has_element?(view, "#dk-nav-more")
@@ -115,7 +115,7 @@ defmodule BarkparkWeb.Studio.DeskNavbarTest do
   end
 
   describe "the stylesheet" do
-    @css BarkparkWeb.Studio.Desk.Style.sheet(%{}) |> rendered_to_string()
+    @css BarkparkWeb.Studio.Desk.NavbarStyle.sheet(%{}) |> rendered_to_string()
 
     defp rule(selector) do
       # Every rule with exactly this selector (the tokens and the look are two).
@@ -125,29 +125,27 @@ defmodule BarkparkWeb.Studio.DeskNavbarTest do
       end
     end
 
-    test "the bar is TanStack's navbar, only where a desk is" do
-      bar = rule(".studio-shell:has(.dk) .studio-bar")
-      assert bar =~ "height: 52px; min-height: 52px; padding-inline: 12px;"
-      assert bar =~ "font-size: 13px; line-height: 19px; font-weight: 500;"
-      assert bar =~ "border-bottom: 1px solid var(--dk-nav-border)"
-
-      tab = rule(".studio-shell:has(.dk) .dk-nav .dk-nav-tab")
-      assert tab =~ "padding: 3px 8px; border-radius: 3px; color: var(--dk-nav-fg)"
-      assert @css =~ "--dk-nav-border: #e3e4e8;"
-      assert @css =~ "--dk-nav-bg: #13141b;"
+    test "BarkUI paints the bar, its popover and padded keyboard focus" do
+      bar = rule("#studio-bar.navbar")
+      assert bar =~ "--dk-nav-bg: var(--bark-base-background)"
+      assert bar =~ "--dk-nav-fg: var(--bark-base-foreground)"
+      assert bar =~ "min-height: 52px;"
+      assert @css =~ "border-radius: var(--bark-corner);"
+      assert @css =~ "--bark-corner: 0px;"
+      assert @css =~ "outline-offset: 2px;"
+      refute @css =~ ".studio-shell:has(.dk)"
     end
 
     test "under 900 px the text tabs give way to their copies in More, also on touch" do
-      hide = rule(".studio-shell:has(.dk) .dk-nav-more-list .dk-nav-item.dk-nav-narrow")
+      hide = rule(".studio-bar.navbar .dk-nav-more-list .dk-nav-item.dk-nav-narrow")
       assert hide =~ "display: none;"
       assert hide =~ "display: flex;"
 
-      hidden = ".studio-shell:has(.dk) .dk-nav .dk-nav-tab { display: none; }"
+      hidden = ".studio-bar.navbar .dk-nav-tab { display: none; }"
       assert @css =~ ~r/@media \(max-width: 899px\) \{\s*#{Regex.escape(hidden)}/
 
-      # After the touch block, whose tabs are inline-flex, or a phone keeps them.
       touch =
-        ".studio-shell:has(.dk) .dk-nav .dk-nav-tab { min-height: 44px; display: inline-flex;"
+        ".studio-bar.navbar .dk-nav-tab { min-height: 44px; }"
 
       {coarse, _} = :binary.match(@css, touch)
       {at, _} = :binary.match(@css, hidden)

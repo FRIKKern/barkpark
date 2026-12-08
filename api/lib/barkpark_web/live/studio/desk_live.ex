@@ -460,7 +460,8 @@ defmodule BarkparkWeb.Studio.DeskLive do
     with true <- String.starts_with?(path, base <> "/"),
          true <- byte_size(path) - byte_size(base) <= @splat_max,
          splat = path |> String.replace_prefix(base <> "/", "") |> Text.text_only(),
-         chain = splat |> Tree.parse(desk.root) |> Panes.with_perspective(Panes.perspective(href)),
+         perspective = Panes.perspective(href),
+         chain = splat |> Tree.parse(desk.root) |> Panes.with_perspective(perspective),
          last = List.last(chain),
          # A list in the sort its pane will read in: the pane takes this read.
          sort = ListMenu.kept(socket.assigns.list_sorts, desk.menus, last[:type]),
@@ -1004,8 +1005,6 @@ defmodule BarkparkWeb.Studio.DeskLive do
     ~H"""
     <Style.sheet />
     <DocStyle.sheet />
-    <BarkparkWeb.Studio.Desk.NavbarStyle.sheet />
-    <BarkparkWeb.Studio.Desk.NavDrawerStyle.sheet />
     <BarkparkWeb.Studio.Desk.VisionStyle.sheet :if={@desk_tool == :vision} />
     <BarkparkWeb.Studio.Desk.TasksStyle.sheet :if={@desk_tasks?} />
     <div
