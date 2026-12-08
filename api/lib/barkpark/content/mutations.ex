@@ -823,20 +823,13 @@ defmodule Barkpark.Content.Mutations do
 
   # ── The `duplicate_of` compensation, OUTSIDE the batch transaction ─────────
   #
-  # `Lifecycle.publish_after_gate/5` discards the draft a `duplicate_of` (E4)
-  # refusal rejected — the wall's ONE terminal code, whose body names the
-  # incumbent published document that survives. That delete is correct and
-  # commits for a direct `Content.publish_document/4` caller, but under THIS
-  # door it runs inside the batch transaction and `Repo.rollback/1` above puts
-  # the draft straight back. A publish refused through `POST /v1/data/mutate`
-  # would therefore still strand a `drafts.<id>` that no published-first reader
-  # (`bp task ready`, the board, the epic roster) can see — the exact row the
-  # 2026-09-04 census counted 409 of.
+  # A pre-transaction dedup refusal discards the draft inside the batch, so
+  # rollback restores it. A refusal during the locked recheck records the draft
+  # in the error payload and leaves the discard to this compensation.
   #
-  # So the delete is re-run HERE, after the rollback has unwound, keyed on
-  # `payload.refused_draft_id` (stamped by Lifecycle, and dropped from the wire
-  # body by `Content.Errors.build/1`'s `Map.take`). Two properties make this
-  # safe rather than a second guess at the batch's intent:
+  # After rollback, use Lifecycle's `payload.refused_draft_id` to discard the
+  # refused draft. The locked recheck also supplies the refused revision so a
+  # later edit survives. `Content.Errors` omits both from the wire body.
   #
   #   * it fires ONLY on `{:duplicate_of, _}` — the other four wall refusals
   #     (label_spine / unknown_tag / invalid_epic_paper_quality / the transient
@@ -851,7 +844,7 @@ defmodule Barkpark.Content.Mutations do
   # The refusal itself is returned UNCHANGED: the caller still gets the 409 and
   # the incumbent id.
   defp compensating_discard(
-         {:error, {:duplicate_of, %{refused_draft_id: draft_id}}} = result,
+         {:error, {:duplicate_of, %{refused_draft_id: draft_id} = payload}} = result,
          mutations,
          dataset,
          opts
@@ -860,7 +853,14 @@ defmodule Barkpark.Content.Mutations do
     # A nested rollback leaves the enclosing transaction unable to run queries.
     with false <- Repo.in_transaction?(),
          type when not is_nil(type) <- publish_op_type(mutations, draft_id) do
-      Content.discard_draft(draft_id, type, dataset, opts)
+      expected_rev = Map.get(payload, :refused_draft_rev, opts[:expected_rev])
+
+      Content.discard_draft(
+        draft_id,
+        type,
+        dataset,
+        Keyword.put(opts, :expected_rev, expected_rev)
+      )
     end
 
     result

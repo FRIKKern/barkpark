@@ -18,7 +18,8 @@ defmodule Barkpark.Content.Writer.CreateDestination do
         with true <- is_binary(project_id),
              %Tenancy.Project{workspace_id: project_workspace_id} <-
                Tenancy.get_project_by_id(project_id),
-             true <- is_nil(workspace_id) or workspace_id == project_workspace_id do
+             true <-
+               is_nil(workspace_id) or Repo.uuid_or_nil(workspace_id) == project_workspace_id do
           {:ok, Keyword.put(opts, :workspace_id, project_workspace_id)}
         else
           _ -> {:error, {:not_found, "project not found"}}

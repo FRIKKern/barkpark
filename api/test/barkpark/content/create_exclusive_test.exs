@@ -14,7 +14,7 @@ defmodule Barkpark.Content.CreateExclusiveTest do
   """
   use Barkpark.ConcurrencyCase, async: false
 
-  alias Barkpark.{Audit, Content, QueryCounter, Tenancy, TenancyFixtures, Unboxed}
+  alias Barkpark.{Audit, Content, LabelFixtures, QueryCounter, Tenancy, TenancyFixtures, Unboxed}
   alias Barkpark.Content.{Broadcast, Document, Errors, Revision}
   alias Barkpark.Tenancy.DefaultScopeCache
   alias BarkparkWeb.{HistoryController, MutateController}
@@ -275,6 +275,26 @@ defmodule Barkpark.Content.CreateExclusiveTest do
     assert Repo.get!(Document, clone.id).rev == clone.rev
   end
 
+  test "clone and batch create accept the project's uppercase workspace UUID",
+       %{dataset: dataset, scope: scope} do
+    workspace_id = scope[:workspace_id]
+    opts = Keyword.put(scope, :workspace_id, String.upcase(workspace_id))
+
+    assert {:ok, %{workspace_id: ^workspace_id}} =
+             Content.clone_document(
+               %{title: "Source"},
+               @type_name,
+               dataset,
+               [doc_id: "uppercase-clone"] ++ opts
+             )
+
+    assert {:ok, {_, [_]}} =
+             Content.apply_mutations([%{"create" => attrs("uppercase-batch")}], dataset, opts)
+
+    assert {:ok, %{workspace_id: ^workspace_id}} =
+             Content.get_document("drafts.uppercase-batch", @type_name, dataset, scope)
+  end
+
   defp invalid_project_id(:deleted) do
     Barkpark.DeletedWorkspaceResidue.purge_on_exit()
     workspace = TenancyFixtures.create_workspace!()
@@ -407,6 +427,89 @@ defmodule Barkpark.Content.CreateExclusiveTest do
     assert {:error, ^refusal} = result
     assert %{status: 409, code: "duplicate_of"} = Errors.to_envelope(result)
     assert Repo.get!(Document, draft.id).rev == draft.rev
+  end
+
+  describe "a duplicate committed after the first publish check" do
+    setup %{dataset: dataset, scope: scope} do
+      assert {:ok, _} =
+               Content.upsert_schema(
+                 %{"name" => "paper", "title" => "Paper", "fields" => []},
+                 dataset,
+                 scope
+               )
+
+      labels = LabelFixtures.with_registered_labels(%{}, dataset)
+
+      for id <- ["contender", "incumbent"] do
+        assert {:ok, _} =
+                 Content.create_document(
+                   "paper",
+                   %{
+                     "_id" => id,
+                     "title" => "Preserve the publish refusal after the dedup rollback",
+                     "content" => labels
+                   },
+                   dataset,
+                   scope
+                 )
+      end
+
+      {:ok, draft} = Content.get_document("drafts.contender", "paper", dataset, scope)
+      publisher = self()
+
+      # Commit the incumbent on another connection after the contender's first scan.
+      Application.put_env(
+        :barkpark,
+        :dedup_wall_post_check_barrier,
+        {dataset, :pre_txn,
+         fn ->
+           if self() == publisher do
+             {task, _backend} =
+               writer(fn -> Content.publish_document("incumbent", "paper", dataset, scope) end)
+
+             assert {:ok, %Document{doc_id: "incumbent"}} = Task.await(task)
+           end
+         end}
+      )
+
+      on_exit(fn -> Application.delete_env(:barkpark, :dedup_wall_post_check_barrier) end)
+      {:ok, draft: draft, publish: %{"publish" => %{"id" => "contender", "type" => "paper"}}}
+    end
+
+    test "standalone publish returns 409 and discards the draft",
+         %{dataset: dataset, scope: scope, draft: draft} do
+      result = Content.publish_document("contender", "paper", dataset, scope)
+
+      assert_dedup_refusal(result)
+      refute Repo.get(Document, draft.id)
+    end
+
+    test "standalone batch returns 409 and discards the draft",
+         %{dataset: dataset, scope: scope, draft: draft, publish: publish} do
+      result = Content.apply_mutations([publish], dataset, scope)
+
+      assert_dedup_refusal(result)
+      refute Repo.get(Document, draft.id)
+    end
+
+    test "batch inside an outer transaction returns 409 and leaves the draft",
+         %{dataset: dataset, scope: scope, draft: draft, publish: publish} do
+      assert {:error, result} =
+               Repo.transaction(fn ->
+                 result = Content.apply_mutations([publish], dataset, scope)
+                 Repo.rollback(result)
+               end)
+
+      assert_dedup_refusal(result)
+      assert Repo.get!(Document, draft.id).rev == draft.rev
+    end
+  end
+
+  defp assert_dedup_refusal(result) do
+    assert {:error, {:duplicate_of, %{duplicate_of: "incumbent"}}} = result
+
+    assert %{status: 409, code: "duplicate_of", details: %{duplicate_of: "incumbent"}} =
+             Errors.to_envelope(result)
   end
 
   test "a malformed project UUID returns no dataset", %{dataset: dataset} do

@@ -476,10 +476,7 @@ defmodule Barkpark.Content.Lifecycle do
                   # So the scope is locked and E4 is recomputed inside the lock,
                   # held to commit. The loser blocks on the lock, then scans a
                   # corpus that now contains the winner, and is refused with the
-                  # ORDINARY `{:duplicate_of, _}` shape — routed below into the
-                  # same `discard_draft_refused_as_duplicate/5` the pre-txn
-                  # refusal takes, so a caller cannot tell which of the two
-                  # gates refused it.
+                  # same `{:duplicate_of, _}` shape as the pre-transaction check.
                   #
                   # The ref carries the DESTINATION workspace, not the draft's.
                   # The re-check pre-locks the audit chain of `ref.workspace_id`
@@ -500,8 +497,17 @@ defmodule Barkpark.Content.Lifecycle do
                          dataset,
                          opts
                        ) do
-                    :ok -> :ok
-                    {:error, reason} -> Repo.rollback(reason)
+                    :ok ->
+                      :ok
+
+                    {:error, {:duplicate_of, dup_payload}}
+                    when not standalone? and not built_draft ->
+                      Repo.rollback(
+                        {:duplicate_of, deferred_duplicate_payload(draft, dup_payload)}
+                      )
+
+                    {:error, reason} ->
+                      Repo.rollback(reason)
                   end
 
                   # One project owns a public /papers/<slug> (task-cac83d1d04df31c4):
@@ -579,16 +585,13 @@ defmodule Barkpark.Content.Lifecycle do
               end
             end)
 
-          # A `duplicate_of` refused by the IN-TRANSACTION re-check above is
-          # the same verdict as one refused before the transaction opened, and
-          # it must end the same way: the rolled-back transaction left the
-          # draft in place, so the terminal-refusal draft discard runs here.
-          # Nothing else below applies — no row was published.
+          # A joined transaction is still rolling back here. Return its refusal
+          # so Mutations can discard the draft once the transaction unwinds.
           case result do
             {:noop, _} = noop ->
               noop
 
-            {:error, {:duplicate_of, _}} = refused when built_draft ->
+            {:error, {:duplicate_of, _}} = refused when built_draft or not standalone? ->
               refused
 
             {:error, {:duplicate_of, dup_payload}} ->
@@ -704,12 +707,9 @@ defmodule Barkpark.Content.Lifecycle do
   end
 
   # Rev-fenced discard of the draft a `duplicate_of` refusal just rejected.
-  # The refusal tuple is returned UNCHANGED except for two additions, both of
-  # which `Content.Errors.build/1` keeps out of the wire body
-  # (`Map.take(payload, [:duplicate_of, :similar, :advise])`) EXCEPT the
-  # message: `:refused_draft_id` is the compensation key `Mutations` reads
-  # after a batch rollback, and the message gains the sentence that names what
-  # happened to the draft alongside the incumbent that survived.
+  # The payload records the draft id for compensation after a batch rollback.
+  # `Content.Errors` exposes the message, which names what happened to the
+  # draft alongside the incumbent that survived.
   #
   # A fenced-delete refusal (a concurrent write bumped the draft, or it already
   # vanished) does NOT become the caller's error: the publish was refused on its
@@ -756,6 +756,13 @@ defmodule Barkpark.Content.Lifecycle do
 
       worker ->
         {:error, {:duplicate_of, annotate_claimed_survivor(payload, draft, worker)}}
+    end
+  end
+
+  defp deferred_duplicate_payload(draft, payload) do
+    case claim_holder(draft) do
+      nil -> Map.merge(payload, %{refused_draft_id: draft.doc_id, refused_draft_rev: draft.rev})
+      worker -> annotate_claimed_survivor(payload, draft, worker)
     end
   end
 
