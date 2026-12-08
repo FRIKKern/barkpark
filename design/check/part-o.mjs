@@ -55,9 +55,11 @@ console.log("\ndesign/check.mjs — Part O: hand-stamped type/measure literal ra
   const typeBlank = (m) => m.replace(/[^\r\n\f]/g, " ");
   const CSS_ESCAPE = /\\(?:([\da-f]{1,6})(?:\r\n|[ \t\r\n\f])?|([^\r\n\f]))/gi;
   const CSS_NAME = new RegExp(String.raw`(?:[\w\u0080-\uFFFF-]|${CSS_ESCAPE.source})+`, "iy");
-  const HEEX_COMMENT = /<%!--[\s\S]*?--%>|<%#[\s\S]*?%>/g;
-  const TEMPLATE_STYLE_OR_COMMENT =
-    /<!--[\s\S]*?-->|(<style(?=[\t\n\f\r />])(?:[^"'<>]|"[^"]*"|'[^']*')*>)([\s\S]*?)(<\/style\s*>|$)|(<(?<rawTag>script|textarea|title)(?=[\t\n\f\r />])(?:[^"'<>]|"[^"]*"|'[^']*')*>)([\s\S]*?<\/\k<rawTag>\s*>|[\s\S]*)|(<%[\s\S]*?%>)|(<[a-z][^\s"'<>\/]*(?:[^"'<>]|"[^"]*"|'[^']*')*>)/gi;
+  const RAW_TAGS = new Set(["script", "style", "textarea", "title"]);
+  const HTML_SPACE = /[ \t\r\n\f]/;
+  const TAG_NAME_END = /[ \t\r\n\f/>]/;
+  const ATTRIBUTE_BOUNDARY = /[ \t\r\n\f=<>/"'{]/;
+  const isQuote = (char) => char === '"' || char === "'";
 
   function decodeCssName(name) {
     return name.replace(CSS_ESCAPE, (_, hex, char) => {
@@ -147,25 +149,162 @@ console.log("\ndesign/check.mjs — Part O: hand-stamped type/measure literal ra
     return result + css.slice(copiedThrough);
   }
 
+  function blankTypeHeex(source) {
+    let result = "", copiedThrough = 0;
+    const replace = (start, end, value) => {
+      result += source.slice(copiedThrough, start) + value;
+      copiedThrough = end;
+    };
+    const blank = (start, end) => replace(start, end, typeBlank(source.slice(start, end)));
+
+    function skipSpace(i) {
+      while (i < source.length && HTML_SPACE.test(source[i])) i++;
+      return i;
+    }
+
+    function delimitedEnd(start, close) {
+      const end = source.indexOf(close, start);
+      return end === -1 ? source.length : end + close.length;
+    }
+
+    function quotedEnd(start) {
+      for (let i = start + 1; i < source.length; i++) {
+        if (source[i] === source[start]) return i;
+        if (source[i] === "\\") i++;
+      }
+      return source.length;
+    }
+
+    function expressionEnd(start) {
+      let depth = 1;
+      for (let i = start + 1; i < source.length; i++) {
+        const char = source[i];
+        if (isQuote(char)) i = quotedEnd(i);
+        else if (char === "{") depth++;
+        else if (char === "}") {
+          depth--;
+          if (depth === 0) return i + 1;
+        }
+      }
+      return source.length;
+    }
+
+    function eexEnd(start, blankComment) {
+      if (source.startsWith("<%!--", start)) {
+        const end = delimitedEnd(start + 5, "--%>");
+        blankComment(start, end);
+        return end;
+      }
+      const end = delimitedEnd(start + 2, "%>");
+      if (source[start + 2] === "#") blankComment(start, end);
+      return end;
+    }
+
+    function openingTagEnd(start) {
+      let selfClosing = false;
+      let i = start;
+      while ((i = skipSpace(i)) < source.length) {
+        const char = source[i];
+        if (char === ">") return { end: i + 1, selfClosing };
+        if (source.startsWith("<%", i)) {
+          i = eexEnd(i, blank);
+          continue;
+        }
+
+        selfClosing = char === "/";
+        if (char === "{") i = expressionEnd(i);
+        else if (isQuote(char)) i = quotedEnd(i) + 1;
+        else if (ATTRIBUTE_BOUNDARY.test(char)) i++;
+        else {
+          const nameStart = i++;
+          while (i < source.length && !ATTRIBUTE_BOUNDARY.test(source[i])) i++;
+          const nameEnd = i;
+          i = skipSpace(i);
+          if (source[i] !== "=") continue;
+          i = skipSpace(i + 1);
+          if (!isQuote(source[i])) continue;
+
+          const end = quotedEnd(i);
+          if (source.slice(nameStart, nameEnd).toLowerCase() === "style") {
+            replace(i + 1, end, blankTypeCss(source.slice(i + 1, end)));
+          }
+          i = end + 1;
+        }
+      }
+      return { end: source.length, selfClosing };
+    }
+
+    function rawBodyEnd(tag, start) {
+      const closer = `</${tag}`;
+      let css = "", copiedCssThrough = start;
+      const blankComment = (from, end) => {
+        if (tag !== "style") return;
+        css += source.slice(copiedCssThrough, from) + typeBlank(source.slice(from, end));
+        copiedCssThrough = end;
+      };
+
+      let i = start, end = source.length;
+      for (; i < source.length; i++) {
+        if (source[i] !== "<") continue;
+        if (source.startsWith("<%", i)) {
+          i = eexEnd(i, blankComment) - 1;
+          continue;
+        }
+        if (source.slice(i, i + closer.length).toLowerCase() === closer) {
+          const close = skipSpace(i + closer.length);
+          if (source[close] === ">") {
+            end = close + 1;
+            break;
+          }
+        }
+      }
+
+      // Give the CSS scanner the entire style body, including any HTML comment
+      // markers. Template comments become whitespace before it sees the CSS.
+      if (tag === "style") replace(start, i, blankTypeCss(css + source.slice(copiedCssThrough, i)));
+      else blank(start, end);
+      return end;
+    }
+
+    let textComment = -1;
+    for (let i = 0; i < source.length;) {
+      const char = source[i];
+      if (char === "<" || char === "{") textComment = -1;
+
+      if (source.startsWith("<!--", i)) {
+        const end = delimitedEnd(i + 4, "-->");
+        blank(i, end);
+        i = end;
+      } else if (source.startsWith("<%", i)) {
+        i = eexEnd(i, blank);
+      } else if (char === "<" && /[a-z.]/i.test(source[i + 1] ?? "")) {
+        let nameEnd = i + 2;
+        while (nameEnd < source.length && !TAG_NAME_END.test(source[nameEnd])) nameEnd++;
+        const tag = source.slice(i + 1, nameEnd).toLowerCase();
+        const { end, selfClosing } = openingTagEnd(nameEnd);
+        i = !selfClosing && RAW_TAGS.has(tag) ? rawBodyEnd(tag, end) : end;
+      } else if (source.startsWith("\\{", i)) {
+        i += 2;
+      } else if (char === "{") {
+        i = expressionEnd(i);
+      } else if (textComment !== -1 && source.startsWith("*/", i)) {
+        blank(textComment, i + 2);
+        textComment = -1;
+        i += 2;
+      } else if (textComment === -1 && source.startsWith("/*", i)) {
+        // Commit the blank only if the comment closes within this text node.
+        textComment = i;
+        i += 2;
+      } else {
+        i++;
+      }
+    }
+    return result + source.slice(copiedThrough);
+  }
+
   function readTypeSource(path) {
     const source = readDesignSource(path).replace(LEDGER_MARKER, typeBlank);
-    if (!path.endsWith(".heex")) return blankTypeCss(source);
-
-    // HEEx comments are removed before parsing tags. Match <style> blocks
-    // as raw text so HTML comment markers inside them reach the CSS scanner.
-    // Keep <script>/<textarea>/<title> opening tags intact for inline styles
-    // while blanking their non-CSS raw-text bodies, and keep HEEx tags and
-    // other opening HTML tags atomic so strings like "<style>" cannot hijack
-    // <style> matching.
-    return source.replace(HEEX_COMMENT, typeBlank).replace(
-      TEMPLATE_STYLE_OR_COMMENT,
-      (match, open, css, close, rawOpen, _rawTag, rawBody, heex, tag) => {
-        if (open) return open + blankTypeCss(css) + close;
-        if (rawOpen) return rawOpen + typeBlank(rawBody);
-        if (heex || tag) return match;
-        return typeBlank(match);
-      },
-    );
+    return path.endsWith(".heex") ? blankTypeHeex(source) : blankTypeCss(source);
   }
 
   function countTypeLiterals(path) {

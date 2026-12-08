@@ -293,7 +293,7 @@ export async function selftest() {
   .part-o-selftest { max-width: 100%; }
 }
 `;
-    for (const [what, extra, declaration, path = stylesheet] of [
+    for (const [what, extra, declaration, path = stylesheet, sourceDeclaration = declaration] of [
       ["named and unnamed container breakpoints", css("100%")],
       ["a declaration in a container body", css("640px"), "max-width: 640px;"],
       ["a declaration after a quoted @container", `
@@ -370,6 +370,51 @@ export async function selftest() {
       ["an inline style on a textarea whose body contains a style tag", `
 <textarea style="max-width: 644px;"><style></textarea>
 `, "max-width: 644px;", layout],
+      ["an inline style after a self-closing script", `
+<script src="/fixture.js" />
+<div style="max-width: 647px;">Example</div>
+<script></script>
+`, "max-width: 647px;", layout],
+      ["an inline style after a self-closing style tag", `
+<STYLE />
+<div style="max-width: 647px;">Example</div>
+<style></style>
+`, "max-width: 647px;", layout],
+      ["an inline style after a comparison in a textarea attribute", String.raw`
+<textarea data-state={if @count > 0, do: {:active, "}\""}, else: {:idle, '{'}}>
+  max-width: 649px;
+</textarea>
+<textarea data-state={if @count > 0, do: "active", else: "idle"}
+          style="max-width: 644px;">Example</textarea>
+`, "max-width: 644px;", layout],
+      ["an inline style after a tag-shaped string in a component expression", `
+<.example data-state={if @count > 0, do: {"<style>", "</textarea>"}, else: nil}
+          style='max-width: 644px;'>Example</.example>
+`, "max-width: 644px;", layout],
+      ["an inline style after EEx and HEEx comment delimiters", `
+<textarea
+  <%!-- > %> style="max-width: 649px;" --%>
+  <%= if @count > 0, do: ~s(data-state="active") %>
+  style="max-width: 644px;">font-size: 13px;</textarea>
+`, "max-width: 644px;", layout],
+      ["a CSS comment before the colon in an inline declaration", `
+<div style="max-width/**/: 644px;">Example</div>
+`, "max-width : 644px;", layout, "max-width/**/: 644px;"],
+      ["a declaration after a CSS comment in an inline style", `
+<div style="/* font-size: 13px; */ max-width: 644px;">Example</div>
+`, "max-width: 644px;", layout],
+      ["a multiline CSS comment in a single-quoted style attribute", `
+<div style='/* font-size: 13px;
+  a second comment line */ max-width: 644px;'>Example</div>
+`, "max-width: 644px;", layout],
+      ["CSS-like example text in one HTML text node", `
+<code>/* font-size: 13px; */</code>
+`, null, layout],
+      ["an inline declaration between text nodes with comment markers", `
+<div>/*</div>
+<div style="max-width: 648px;"></div>
+<div>*/</div>
+`, "max-width: 648px;", layout],
     ]) {
       check(`Part O: ${what}`, () => {
         const file = join(REPO_ROOT, path);
@@ -384,7 +429,7 @@ export async function selftest() {
 
         const failure = r.stderr.split("\n").find((line) => line.startsWith(`  Part O FAIL: ${path} GREW `));
         const fileLines = readFileSync(file, "utf8").split("\n").length;
-        const line = fileLines + extra.split("\n").findIndex((line) => line.includes(declaration));
+        const line = fileLines + extra.split("\n").findIndex((line) => line.includes(sourceDeclaration));
         const location = `first literal past the baseline: ${path}:${line}: ${declaration.replace(/;$/, "")}\n`;
         if (r.status !== 1 || !failure?.includes(" (+1).") || !r.stderr.includes(location)) {
           throw new Error(`${what} should grow the count by 1 and report ${location.trim()} (exit ${r.status}):\n${r.stderr}`);
