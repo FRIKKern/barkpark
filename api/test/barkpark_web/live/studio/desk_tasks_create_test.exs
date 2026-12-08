@@ -14,8 +14,9 @@ defmodule BarkparkWeb.Studio.DeskTasksCreateTest do
   import Ecto.Query, only: [from: 2]
   import Phoenix.LiveViewTest
 
-  alias Barkpark.Auth
+  alias Barkpark.{Accounts, Auth}
   alias Barkpark.Content.Document
+  alias Barkpark.Content.Revision
   alias Barkpark.Repo
   alias Barkpark.Tenancy
 
@@ -102,6 +103,7 @@ defmodule BarkparkWeb.Studio.DeskTasksCreateTest do
 
   test "a title is required, and a wall refusal explains the rule without writing anything",
        c do
+    {:ok, _} = Tenancy.set_workspace_locale(c.workspace, "en")
     view = open_sidebar(c)
     view |> element(~s(#{@panel} button.tasks-new)) |> render_click()
 
@@ -109,7 +111,11 @@ defmodule BarkparkWeb.Studio.DeskTasksCreateTest do
     assert has_element?(view, ~s(#{@form} [role=alert]), "Title is required")
 
     view |> element(@form) |> render_submit(filled("Short description #{c.n}", "Too short"))
-    assert has_element?(view, ~s(#{@form} [role=alert]), "at least 20 characters")
+
+    assert alert(view) ==
+             "Publish blocked: description — A description must be non-trivial (at least 20 characters). — " <>
+               "Write a description that summarizes the document in a sentence or two."
+
     # Neither a published task nor a draft: a draft alone is a task no board
     # or `bp task ready` lists.
     assert tasks() == []
@@ -122,8 +128,10 @@ defmodule BarkparkWeb.Studio.DeskTasksCreateTest do
 
     view |> element(@form) |> render_submit(filled("Kort beskrivelse #{c.n}", "For kort"))
 
-    assert has_element?(view, ~s(#{@form} [role=alert]), "minst 20 tegn")
-    refute has_element?(view, ~s(#{@form} [role=alert]), "at least 20 characters")
+    assert alert(view) ==
+             "Publisering blokkert: description — En beskrivelse må ha innhold (minst 20 tegn). — " <>
+               "Skriv en beskrivelse som oppsummerer dokumentet i en setning eller to."
+
     assert tasks() == []
   end
 
@@ -264,6 +272,40 @@ defmodule BarkparkWeb.Studio.DeskTasksCreateTest do
       assert tasks() == []
       assert has_element?(view, ~s(#{@form} [role=alert]))
     end
+
+    test "a token #{label} under a dual-credential desk attributes the task to the account", c do
+      {:ok, user} =
+        Accounts.register_user(%{
+          email: "desk-task-#{c.n}@example.com",
+          password: "a long test password"
+        })
+
+      {:ok, _} = Tenancy.Auth.create_membership(c.ws_id, user.id, "admin", "user")
+      {:ok, session} = Accounts.create_user_session_token(user)
+      raw = c.conn.private.plug_session["api_token"]
+
+      conn = Plug.Test.init_test_session(c.conn, %{"api_token" => raw, "user_session" => session})
+      view = open_sidebar(%{c | conn: conn})
+      view |> element(~s(#{@panel} button.tasks-new)) |> render_click()
+
+      token = Repo.get_by!(Auth.ApiToken, token_hash: Auth.ApiToken.hash_token(raw))
+      {:ok, _} = token |> Ecto.Changeset.change(unquote(Macro.escape(change))) |> Repo.update()
+
+      view |> element(@form) |> render_submit(filled("Account task #{c.n}"))
+
+      assert [%{doc_id: id, status: "published"}] = tasks()
+
+      actors =
+        Repo.all(
+          from(r in Revision,
+            where: r.workspace_id == ^c.ws_id and r.doc_id in ^[id, "drafts." <> id],
+            distinct: true,
+            select: {r.actor_kind, r.actor_id}
+          )
+        )
+
+      assert actors == [{"user", user.id}]
+    end
   end
 
   test "Discard goes back to the list and files nothing", c do
@@ -284,5 +326,14 @@ defmodule BarkparkWeb.Studio.DeskTasksCreateTest do
       |> LazyHTML.attribute("value")
 
     token
+  end
+
+  defp alert(view) do
+    view
+    |> element(~s(#{@form} [role=alert]))
+    |> render()
+    |> LazyHTML.from_fragment()
+    |> LazyHTML.text()
+    |> String.trim()
   end
 end

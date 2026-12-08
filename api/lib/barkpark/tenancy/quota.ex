@@ -35,6 +35,7 @@ defmodule Barkpark.Tenancy.Quota do
   alias Barkpark.Tenancy.Workspace
 
   @audit_category "access"
+  @mutation_lock_class 0x7175
 
   @doc """
   The write-admission decision for a workspace, for a request that will consume
@@ -132,6 +133,38 @@ defmodule Barkpark.Tenancy.Quota do
       from(d in "documents", where: d.workspace_id == type(^workspace_id, :binary_id)),
       :count
     )
+  end
+
+  @doc """
+  Recheck suspension and document quota after a transaction adds documents.
+
+  Call this at the end of the mutation transaction, after destination locks
+  and deferred audit writes. The two-key advisory lock uses a distinct class
+  from those locks. After waiting for it, the workspace and count queries
+  see prior commits and this transaction's own rows under READ COMMITTED.
+  The caller rolls back on refusal.
+  """
+  @spec check_after_create(binary() | nil) :: :ok | {:error, :suspended | :quota_exceeded}
+  def check_after_create(nil), do: :ok
+
+  def check_after_create(workspace_id) when is_binary(workspace_id) do
+    unless Repo.in_transaction?(), do: raise(ArgumentError, "quota check needs a transaction")
+
+    Repo.query!("SELECT pg_advisory_xact_lock($1::int, hashtext($2))", [
+      @mutation_lock_class,
+      workspace_id
+    ])
+
+    case Repo.get(Workspace, workspace_id) do
+      %Workspace{suspended: true} ->
+        {:error, :suspended}
+
+      %Workspace{quota: quota} when is_integer(quota) ->
+        if usage(workspace_id) > quota, do: {:error, :quota_exceeded}, else: :ok
+
+      _ ->
+        :ok
+    end
   end
 
   @doc """

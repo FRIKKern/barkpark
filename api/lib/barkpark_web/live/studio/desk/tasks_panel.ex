@@ -136,7 +136,6 @@ defmodule BarkparkWeb.Studio.Desk.TasksPanel do
           :target,
           :base,
           :root,
-          :actor,
           :write_authz
         ])
       )
@@ -174,7 +173,7 @@ defmodule BarkparkWeb.Studio.Desk.TasksPanel do
   def handle_event("status", %{"id" => id}, socket) when is_binary(id) do
     %{assigns: assigns} = socket
 
-    case TaskStatus.toggle(id, assigns[:actor], assigns[:write_authz], read_opts(socket)) do
+    case TaskStatus.toggle(id, assigns[:write_authz], read_opts(socket)) do
       :ok ->
         socket = socket |> assign(refusal: nil) |> load()
 

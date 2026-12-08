@@ -11,12 +11,11 @@ defmodule BarkparkWeb.Studio.Desk.TaskCreate do
   refusal writes nothing, so the desk never leaves a draft-only task that
   `bp task ready` and the board cannot see.
 
-  The scope is the desk's own, built at the press from the same map the gate
-  reads (`ScopeHelpers.scope_opts_from_assigns/1` over
-  `TaskWriteGate.authz/1`): its workspace and project, and the caller
-  (`:caller_context`) whose seat the lifecycle door judges and who signs the
-  revision. The event's params never reach the scope. Publish wall refusals use
-  Studio's localized details, and other refusals use the API error envelope.
+  The scope comes from the desk's workspace and project and the principal
+  resolved by `TaskWriteGate.check/2`. That principal signs the revision.
+  Publish wall refusals use Studio's localized “Publish blocked: %{detail}”
+  alert. Other mutation refusals use the API error envelope. The quota checks
+  use the same message before filing and just before commit.
 
   ## Who may
 
@@ -24,8 +23,7 @@ defmodule BarkparkWeb.Studio.Desk.TaskCreate do
   LiveView's hooks. So `file/3` asks `Desk.TaskWriteGate.check/2` at the press,
   which runs every check those hooks run (`LiveScope`'s grant gates, the leave
   question, `Caps`, `QuotaGate` with room for one new document), from the
-  plain map `DeskLive` hands the panel (`TaskWriteGate.authz/1`). A token cut
-  to read, revoked or expired, or a suspended or full workspace, files nothing.
+  plain map `DeskLive` hands the panel (`TaskWriteGate.authz/1`).
   """
 
   use Gettext, backend: BarkparkWeb.Gettext
@@ -33,8 +31,10 @@ defmodule BarkparkWeb.Studio.Desk.TaskCreate do
   alias Barkpark.Content
   alias Barkpark.Content.Errors
   alias Barkpark.Content.Writer
+  alias Barkpark.Repo
   alias BarkparkWeb.ScopeHelpers
   alias BarkparkWeb.Studio.Desk.TaskWriteGate
+  alias BarkparkWeb.Studio.QuotaGate
   alias BarkparkWeb.Studio.StudioLive.Shared
 
   @doc """
@@ -44,12 +44,12 @@ defmodule BarkparkWeb.Studio.Desk.TaskCreate do
   tag is left out).
 
   Returns `{:ok, doc_id}`, `{:error, :title_required}`, or `{:error, words}`
-  with a message for the form.
+  with the complete message shown in the form alert.
   """
   @spec file(map(), String.t(), map() | nil) ::
           {:ok, String.t()} | {:error, :title_required | String.t()}
   def file(params, dataset, authz) when is_map(params) and is_binary(dataset) do
-    with :ok <- TaskWriteGate.check(authz, :create) do
+    with {:ok, resolved_authz} <- TaskWriteGate.check(authz, :create) do
       if text(params["title"]) == "",
         do: {:error, :title_required},
         else:
@@ -57,7 +57,7 @@ defmodule BarkparkWeb.Studio.Desk.TaskCreate do
             text(params["title"]),
             params,
             dataset,
-            ScopeHelpers.scope_opts_from_assigns(authz)
+            ScopeHelpers.scope_opts_from_assigns(resolved_authz)
           )
     end
   end
@@ -76,10 +76,23 @@ defmodule BarkparkWeb.Studio.Desk.TaskCreate do
       |> put_present("tags", tags(params["tags"]))
 
     mutations = [%{"create" => doc}, %{"publish" => %{"id" => id, "type" => "task"}}]
+    quota_check = fn -> recheck_quota(scope[:workspace_id]) end
 
-    case Content.apply_mutations(mutations, dataset, [source: :studio] ++ scope) do
+    case Content.apply_mutations(
+           mutations,
+           dataset,
+           [source: :studio, in_transaction: quota_check] ++ scope
+         ) do
       {:ok, _} -> {:ok, id}
+      {:error, {:error, message}} when is_binary(message) -> {:error, message}
       {:error, reason} -> {:error, words(reason)}
+    end
+  end
+
+  defp recheck_quota(workspace_id) do
+    case QuotaGate.check_after_create(workspace_id) do
+      :ok -> :ok
+      {:error, _} = refusal -> Repo.rollback(refusal)
     end
   end
 

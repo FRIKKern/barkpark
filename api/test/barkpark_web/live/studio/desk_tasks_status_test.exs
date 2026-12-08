@@ -18,7 +18,7 @@ defmodule BarkparkWeb.Studio.DeskTasksStatusTest do
   import Ecto.Query, only: [from: 2]
   import Phoenix.LiveViewTest
 
-  alias Barkpark.Auth
+  alias Barkpark.{Accounts, Auth}
   alias Barkpark.Content.Document
   alias Barkpark.Repo
   alias Barkpark.Tasks
@@ -127,6 +127,29 @@ defmodule BarkparkWeb.Studio.DeskTasksStatusTest do
 
     assert stored(id).content["lifecycle_status"] == "open"
     assert has_element?(view, ~s(#{@panel} .task-view-title #{@toggle}[aria-checked="false"]))
+  end
+
+  test "a dual-credential Desk claims as the token when the account has no write seat", c do
+    {:ok, user} =
+      Accounts.register_user(%{
+        email: "desk-status-#{c.n}@example.com",
+        password: "a long test password"
+      })
+
+    {:ok, session} = Accounts.create_user_session_token(user)
+    raw = c.conn.private.plug_session["api_token"]
+    conn = Plug.Test.init_test_session(c.conn, %{"api_token" => raw, "user_session" => session})
+    id = "dts-dual-#{c.n}"
+
+    task(id, "Close me as the token", c.scope, %{
+      "lifecycle_status" => "open",
+      "acceptance_criteria" => criterion(true)
+    })
+
+    view = open_view(%{c | conn: conn}, id)
+    view |> element("#{@panel} .task-view-title #{@toggle}") |> render_click()
+
+    assert stored(id).content["claim"]["closed_by"] == c.worker
   end
 
   test "a row's Change status moves it between To Do and Done", c do

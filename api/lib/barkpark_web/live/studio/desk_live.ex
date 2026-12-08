@@ -1046,7 +1046,6 @@ defmodule BarkparkWeb.Studio.DeskLive do
       base={@base}
       root={@desk.root}
       perspective={Panes.perspective(@desk_uri)}
-      actor={BarkparkWeb.Studio.Desk.TaskStatus.actor(assigns)}
       write_authz={BarkparkWeb.Studio.Desk.TaskWriteGate.authz(assigns)}
     />
     <%!-- The search is a dialog, as the TanStack Studio's: the navbar's
