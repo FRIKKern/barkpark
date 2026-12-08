@@ -33,6 +33,7 @@ defmodule BarkparkWeb.Studio.Desk.EditorHost do
   alias Barkpark.Content.Document
   alias Barkpark.Content.Envelope
   alias Barkpark.Content.TitleDerivation
+  alias BarkparkWeb.Studio.Desk.CommentsPanel
   alias BarkparkWeb.Studio.Desk.DeleteDialog
   alias BarkparkWeb.Studio.Desk.DiscardDialog
   alias BarkparkWeb.Studio.Desk.Discarded
@@ -142,7 +143,7 @@ defmodule BarkparkWeb.Studio.Desk.EditorHost do
   `pending` (the page then sends itself `{:desk_edit, target}`, answered by
   `edit/2`), or put the editor away.
   """
-  def follow(socket, panes, dataset) do
+  def follow(socket, panes, dataset, comments_opened? \\ false) do
     target = target(panes, dataset)
 
     cond do
@@ -154,7 +155,7 @@ defmodule BarkparkWeb.Studio.Desk.EditorHost do
       target != nil and target == socket.assigns.editing ->
         socket
         |> assign(:active, length(panes) - 1)
-        |> load_inspectors_safely()
+        |> load_inspectors_safely(comments_opened?)
         |> follow_refs_safely()
 
       # A new document: the page sends itself `{:desk_edit, target}` for it.
@@ -191,6 +192,7 @@ defmodule BarkparkWeb.Studio.Desk.EditorHost do
     |> PostIdentity.close_dialogs()
     |> DocDialog.follow()
     |> SchedulePublish.follow()
+    |> FieldComments.follow()
   end
 
   @doc """
@@ -253,14 +255,14 @@ defmodule BarkparkWeb.Studio.Desk.EditorHost do
       |> PublishedView.follow()
       |> FieldComments.follow()
 
-  defp load_inspectors_safely(socket) do
+  defp load_inspectors_safely(socket, comments_opened?) do
     socket
     |> safe_inspector("incoming references", &IncomingRefs.load/1)
     |> safe_history_load()
     |> safe_inspector("revision view", &RevisionView.load/1)
     |> safe_inspector("review changes", &ReviewChanges.follow/1)
     |> safe_inspector("published view", &PublishedView.follow/1)
-    |> safe_inspector("field comments", &FieldComments.follow/1)
+    |> FieldComments.follow(comments_opened?)
   end
 
   defp safe_history_load(socket) do
@@ -506,6 +508,7 @@ defmodule BarkparkWeb.Studio.Desk.EditorHost do
     |> ReviewChanges.clamp_for_viewer(viewer)
     |> clear_ref_caches()
     |> clamp_editor_blocks(doc)
+    |> FieldComments.follow()
     |> TextConfirmed.redrawn(socket)
   end
 
@@ -521,8 +524,12 @@ defmodule BarkparkWeb.Studio.Desk.EditorHost do
   """
   def restore_for_writer(socket, previous_viewer) do
     case ViewerRestore.restore(socket, previous_viewer) do
-      {:ok, restored} -> {:ok, clamp_editor_blocks(restored, restored.assigns[:editor_doc])}
-      :error -> :error
+      {:ok, restored} ->
+        {:ok,
+         restored |> clamp_editor_blocks(restored.assigns[:editor_doc]) |> FieldComments.follow()}
+
+      :error ->
+        :error
     end
   end
 
@@ -1309,12 +1316,14 @@ defmodule BarkparkWeb.Studio.Desk.EditorHost do
   # What the URL asks for that the pane does not draw (`PaneComponent`). The
   # Incoming references and Validation inspectors are drawn, so their
   # `inspect` is not left out.
-  # So are History and the revision it shows (`HistoryPanel`, `RevisionView`).
+  # So are History and the revision it shows (`HistoryPanel`, `RevisionView`),
+  # and Comments where the dataset has the comment schema (`CommentsPanel`).
   defp left_out(pane, assigns) do
     pane =
-      if IncomingRefs.open?(pane) or ValidationPanel.open?(pane) or HistoryPanel.open?(pane),
-        do: Map.delete(pane, :inspect),
-        else: pane
+      if IncomingRefs.open?(pane) or ValidationPanel.open?(pane) or HistoryPanel.open?(pane) or
+           (CommentsPanel.open?(pane) and CommentsPanel.on?(assigns)),
+         do: Map.delete(pane, :inspect),
+         else: pane
 
     pane =
       if RevisionView.shown?(assigns) or RevisionView.missing?(assigns),
@@ -1462,6 +1471,16 @@ defmodule BarkparkWeb.Studio.Desk.EditorHost do
         <ValidationPanel.button
           id={"#{@view.id}-validation-button"}
           problems={@desk_problems}
+          pane={@view.pane}
+          chain={@chain}
+          index={@view.index}
+          base={@base}
+          perspective={Panes.perspective(assigns[:desk_uri])}
+        />
+        <%!-- Sanity's Comments, where TanStack has it: after Validation. --%>
+        <CommentsPanel.button
+          :if={!@edit_failed and !gone?(assigns) and is_map(assigns[:editor_doc]) and CommentsPanel.on?(assigns)}
+          id={"#{@view.id}-comments-button"}
           pane={@view.pane}
           chain={@chain}
           index={@view.index}
@@ -1716,6 +1735,18 @@ defmodule BarkparkWeb.Studio.Desk.EditorHost do
           schema={assigns[:editor_schema]}
           nav_group={assigns[:nav_group]}
           form={assigns[:editor_form]}
+        />
+        <%!-- The Comments inspector (`CommentsPanel`), in the same place. --%>
+        <CommentsPanel.holder
+          :if={!@edit_failed and !gone?(assigns) and is_map(assigns[:editor_doc]) and CommentsPanel.on?(assigns)}
+          id={"#{@view.id}-comments"}
+          button={"#{@view.id}-comments-button"}
+          parent={assigns}
+          pane={@view.pane}
+          chain={@chain}
+          index={@view.index}
+          base={@base}
+          perspective={Panes.perspective(assigns[:desk_uri])}
         />
         <%!-- The desk's own dialogs for the Studio's document actions
               (`DocDialog`): the Studio's handlers open and close them. The

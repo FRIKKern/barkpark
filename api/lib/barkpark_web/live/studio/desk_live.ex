@@ -40,6 +40,7 @@ defmodule BarkparkWeb.Studio.DeskLive do
   alias Barkpark.Structure
   alias BarkparkWeb.ScopeHelpers
   alias BarkparkWeb.Studio.Desk.Bulk
+  alias BarkparkWeb.Studio.Desk.CommentsPanel
   alias BarkparkWeb.Studio.Desk.DocClip
   alias BarkparkWeb.Studio.Desk.DocFrame
   alias BarkparkWeb.Studio.Desk.DocUndo
@@ -294,6 +295,11 @@ defmodule BarkparkWeb.Studio.DeskLive do
 
     titles = Map.take(socket.assigns.titles, keep_ids)
     last = List.last(views)
+
+    comments_opened? =
+      CommentsPanel.open?(last.pane) and
+        !CommentsPanel.open?(List.last(socket.assigns[:chain] || []))
+
     # Following a hit (or any link) puts the search away. The Inspect dialog
     # is open while the URL says so (`inspect=on` on the last document, as
     # Sanity's), so Back after closing it opens it again.
@@ -397,7 +403,7 @@ defmodule BarkparkWeb.Studio.DeskLive do
           socket
       end
 
-    socket = socket |> EditorHost.follow(panes, dataset) |> left(socket.assigns)
+    socket = socket |> EditorHost.follow(panes, dataset, comments_opened?) |> left(socket.assigns)
 
     # The pane's frame goes out with this patch; the editor follows in the
     # next message, so a click is answered before the document is loaded.
@@ -696,6 +702,14 @@ defmodule BarkparkWeb.Studio.DeskLive do
   # A field's comment composer's send (`FieldComments`).
   def handle_event("desk-comment-post" = event, params, socket),
     do: FieldComments.handle_event(event, params, socket)
+
+  # The Comments inspector: its Open / Resolved, the field a count opened
+  # it at, and a thread's Resolve and Re-open (`CommentsPanel`).
+  def handle_event("desk-comments-" <> _ = event, params, socket),
+    do: CommentsPanel.handle_event(event, params, socket)
+
+  def handle_event("desk-comment-state" = event, params, socket),
+    do: CommentsPanel.handle_event(event, params, socket)
 
   # The header menu's Copy document and Paste document (`DocClip`).
   def handle_event("desk-doc-" <> _ = event, params, socket),
@@ -1087,6 +1101,7 @@ defmodule BarkparkWeb.Studio.DeskLive do
       class="pane-layout panes dk"
       id="desk-panes"
       data-testid="panes"
+      data-skin={Barkpark.Tenancy.workspace_theme(@current_workspace)}
       role={if is_nil(@active), do: "main"}
       data-focus-mode={@desk_focus != nil}
       data-desk-expand={gettext("Expand %{title}", title: "%{title}")}

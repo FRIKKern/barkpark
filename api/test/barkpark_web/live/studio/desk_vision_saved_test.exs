@@ -322,9 +322,16 @@ defmodule BarkparkWeb.Studio.DeskVisionSavedTest do
   test "the saved panel uses the workspace BarkUI skin and a neutral Delete menu item", c do
     assert {:ok, _} = Tenancy.set_workspace_theme(c.ws, "iris")
     seed(c, [saved("one")])
-    {:ok, view, _} = live(c.conn, c.vision)
+    {:ok, view, html} = live(c.conn, c.vision)
 
-    assert has_element?(view, ~s(#{@panel}[data-skin="iris"] link[href="/barkui/tokens.css"]))
+    assert has_element?(view, ~s(#{@panel}[data-skin="iris"]))
+
+    links =
+      html
+      |> LazyHTML.from_document()
+      |> LazyHTML.query(~s(link[href="/barkui/tokens.css"]))
+
+    assert Enum.count(links) == 1
     assert has_element?(view, ~s(#{@panel} [aria-label="Query actions"][aria-expanded="false"]))
 
     assert has_element?(

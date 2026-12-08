@@ -729,9 +729,9 @@ defmodule Barkpark.Content.Query do
     )
   end
 
-  # The rows `count_documents/3` counts. Under `:drafts` one row per logical
-  # document, the draft when there is one, as the merged list reads it.
-  defp matched_query(type, dataset, opts) do
+  # The scoped rows the list would read before paging or sorting.
+  @doc false
+  def matched_query(type, dataset, opts) do
     base = base_query(type, dataset, Keyword.get(opts, :filter_map, %{}), opts)
 
     perspective = Keyword.get(opts, :perspective, :raw)
