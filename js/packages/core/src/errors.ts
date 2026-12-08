@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 Barkpark contributors
 
+import type { BarkifactConflictError } from './barkifacts'
+
 // Error taxonomy. Every class carries a `code` literal equal to its
 // class name so consumers can match across bundle boundaries (pnpm hoist may
 // produce duplicate copies; `instanceof` is unreliable, `err.code === '...'`
@@ -263,6 +265,7 @@ export type BarkparkErrorCode =
   | 'BarkparkSchemaMismatchError'
   | 'BarkparkEdgeRuntimeError'
   | 'BarkparkConflictError'
+  | 'BarkifactConflictError'
 
 /**
  * Type guard for Barkpark errors that works across bundle boundaries.
@@ -344,6 +347,7 @@ export function isBarkparkError(
 ): e is BarkparkSchemaMismatchError
 export function isBarkparkError(e: unknown, code: 'BarkparkEdgeRuntimeError'): e is BarkparkEdgeRuntimeError
 export function isBarkparkError(e: unknown, code: 'BarkparkConflictError'): e is BarkparkConflictError
+export function isBarkparkError(e: unknown, code: 'BarkifactConflictError'): e is BarkifactConflictError
 export function isBarkparkError(e: unknown, code?: BarkparkErrorCode | (string & {})): e is BarkparkError
 export function isBarkparkError(e: unknown, code?: string): e is BarkparkError {
   if (typeof e !== 'object' || e === null) return false
