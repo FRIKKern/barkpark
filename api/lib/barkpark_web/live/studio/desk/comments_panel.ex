@@ -86,6 +86,7 @@ defmodule BarkparkWeb.Studio.Desk.CommentsPanel do
     status = if parent[:desk_comments_status] == "resolved", do: "resolved", else: "open"
     threads = Enum.filter(threads(parent), &(&1.state == status))
     fields = threads |> Enum.map(& &1.field) |> Enum.uniq()
+    menu = "#{assigns.id}-status"
 
     assigns =
       assign(assigns,
@@ -95,10 +96,14 @@ defmodule BarkparkWeb.Studio.Desk.CommentsPanel do
         focus: parent[:desk_comment_field],
         identity: identity(parent),
         scope: scope_marker(parent),
-        menu: "#{assigns.id}-status",
+        menu: menu,
+        anchor: "--" <> String.replace(menu, ~r/[^A-Za-z0-9_-]/, "-"),
         group:
           FieldGroups.current(parent[:editor_schema], parent[:nav_group], parent[:editor_form]),
-        close: patch(assigns, %{inspect: nil}) |> JS.patch() |> JS.focus(to: "##{assigns.button}")
+        close:
+          patch(assigns, %{inspect: nil})
+          |> JS.patch()
+          |> JS.focus(to: id_selector(assigns.button))
       )
 
     ~H"""
@@ -113,7 +118,7 @@ defmodule BarkparkWeb.Studio.Desk.CommentsPanel do
           aria-expanded="false"
           popovertarget={@menu}
           phx-mounted={JS.ignore_attributes(["aria-expanded"])}
-          style={"anchor-name: --#{@menu}"}
+          style={"anchor-name: #{@anchor}"}
         >{if @status == "open", do: pgettext("comment status", "Open"), else: gettext("Resolved")}<svg width="21" height="21" viewBox="0 0 25 25" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linejoin="round" aria-hidden="true"><path d="M17 10.5L12.5 15L8 10.5" /></svg></button>
         <div
           id={@menu}
@@ -121,7 +126,7 @@ defmodule BarkparkWeb.Studio.Desk.CommentsPanel do
           role="menu"
           aria-label={gettext("Comments")}
           class="dk-doc-menu-list dk-comments-menu"
-          style={"position-anchor: --#{@menu}; inset: auto; top: anchor(bottom); right: anchor(right); margin: 4px 0 0"}
+          style={"position-anchor: #{@anchor}; inset: auto; top: anchor(bottom); right: anchor(right); margin: 4px 0 0"}
         >
           <button
             :for={{value, label} <- [{"open", gettext("Open comments")}, {"resolved", gettext("Resolved comments")}]}
@@ -299,6 +304,15 @@ defmodule BarkparkWeb.Studio.Desk.CommentsPanel do
   end
 
   defp group_of(_assigns, _name), do: nil
+
+  defp id_selector(id) do
+    escaped =
+      String.replace(id, ~r/["\\\n\r\f]/, fn <<char>> ->
+        "\\#{Integer.to_string(char, 16)} "
+      end)
+
+    ~s([id="#{escaped}"])
+  end
 
   defp patch(assigns, params),
     do:

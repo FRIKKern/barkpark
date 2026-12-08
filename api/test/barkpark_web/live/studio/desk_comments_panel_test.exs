@@ -94,12 +94,40 @@ defmodule BarkparkWeb.Studio.DeskCommentsPanelTest do
     assert has_element?(view, @header_button <> ~s([aria-pressed="true"]))
     assert has_element?(view, @panel, "No open comments yet")
     assert has_element?(view, @panel, "Open comments on this document will be shown here.")
+    html = render(view)
     # The URL names it as Sanity does, and the pane does not list it as left out.
-    refute render(view) =~ "Other views and inspectors are not shown here."
+    refute html =~ "Other views and inspectors are not shown here."
 
-    view |> element(~s(#{@panel} button[aria-label="Close comments"])) |> render_click()
+    close_button = ~s(#{@panel} button[aria-label="Close comments"])
+    html = LazyHTML.from_fragment(html)
+    [toggle_id] = html |> LazyHTML.query(@header_button) |> LazyHTML.attribute("id")
+    assert toggle_id =~ "doc:"
+
+    [click] = html |> LazyHTML.query(close_button) |> LazyHTML.attribute("phx-click")
+    assert ["focus", %{"to" => ~s([id="#{toggle_id}"])}] in Jason.decode!(click)
+
+    view |> element(close_button) |> render_click()
     assert_patch(view)
     refute has_element?(view, @panel)
+  end
+
+  test "the status menu and trigger use the same valid CSS anchor for a document pane", c do
+    comment_schema!()
+    view = desk(c)
+    view |> element(@header_button) |> render_click()
+    assert_patch(view)
+
+    html = view |> render() |> LazyHTML.from_fragment()
+    trigger = LazyHTML.query(html, "#{@panel} .dk-comments-status")
+    menu = LazyHTML.query(html, "#{@panel} .dk-comments-menu")
+    [menu_id] = LazyHTML.attribute(menu, "id")
+    assert menu_id =~ "doc:"
+    assert LazyHTML.attribute(trigger, "popovertarget") == [menu_id]
+
+    ["anchor-name: " <> name] = LazyHTML.attribute(trigger, "style")
+    assert name =~ ~r/\A--[A-Za-z0-9_-]+\z/
+    [style] = LazyHTML.attribute(menu, "style")
+    assert String.starts_with?(style, "position-anchor: #{name};")
   end
 
   test "a send opens the inspector at the new thread", c do
