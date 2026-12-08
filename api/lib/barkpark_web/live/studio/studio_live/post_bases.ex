@@ -37,8 +37,9 @@ defmodule BarkparkWeb.Studio.StudioLive.PostBases do
       Enum.to_list(assigns[:editor_unsaved_keys] || MapSet.new())
   end
 
+  # A named input identifies a form change whose sibling values may be stale.
   @doc false
-  def untouched_keys(socket, posted) do
+  def untouched_keys(%{assigns: %{editor_post_path: [_ | _]}} = socket, posted) do
     case bases(socket) do
       [latest | previous] = bases ->
         own = snapshot(socket.assigns.editor_doc)
@@ -69,6 +70,8 @@ defmodule BarkparkWeb.Studio.StudioLive.PostBases do
         []
     end
   end
+
+  def untouched_keys(_socket, _posted), do: []
 
   # The title and status inputs draw these defaults for a nil column.
   defp snapshot(doc) do

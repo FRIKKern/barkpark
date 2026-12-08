@@ -76,12 +76,14 @@ defmodule BarkparkWeb.Studio.StudioLive.KeptPicks do
     schema = socket.assigns[:editor_schema]
     form = socket.assigns[:editor_form] || %{}
     drawn = params["_bp_drawn"]
+    drawing = params["_bp_drawn_at"]
     at = picked_on(params, socket)
-    picks = picked(params, {drawn, params["_bp_drawn_at"]}, socket, {schema, form})
+    own_now = own(socket, :now)
 
     {params, dropped} =
-      split(params, schema, form, {own(socket, :now), own(socket, :any), earlier(at, socket)})
+      split(params, schema, form, {own_now, own(socket, :any), earlier(at, socket)})
 
+    picks = picked(params, {drawn, drawing}, socket, {schema, form}, own_now)
     socket = assign(socket, editor_post_picks: picks)
 
     case fun.(params, socket) do
@@ -286,26 +288,32 @@ defmodule BarkparkWeb.Studio.StudioLive.KeptPicks do
   # value alone is not enough: B saving back the value the page still shows
   # (an undo of A's pick) moves the form to it before the redraw reaches the
   # page, and the page's stale post of A's pick read as made on it (#29146
-  # r1 review, H1). A page that posts no drawing names none.
-  defp picked(%{"doc" => %{} = doc}, {%{} = drawn, %{} = at}, socket, {schema, form}) do
+  # r1 review, H1).
+  #
+  # A widget can also return to its drawn value while the form holds the
+  # pick this page made on that drawing.
+  defp picked(%{"doc" => %{} = doc}, {%{} = drawn, at}, socket, {schema, form}, own_now) do
+    at = if is_map(at), do: at, else: %{}
+
     for %{"type" => type, "name" => name} <- fields(schema),
         type in @types,
         posted = Map.get(doc, name),
         is_binary(posted),
         was = Map.get(drawn, name),
         is_binary(was),
-        posted != was,
-        was == drawn(type, Map.get(form, name)),
-        Map.get(at, name) ==
-          FieldInputs.pick_drawing(
-            socket.assigns[:editor_form_gen],
-            socket.assigns[:editor_pick_gens],
-            name
-          ),
+        current = drawn(type, Map.get(form, name)),
+        (posted == was and current != was and Map.fetch(own_now, name) == {:ok, current}) or
+          (posted != was and was == current and
+             Map.get(at, name) ==
+               FieldInputs.pick_drawing(
+                 socket.assigns[:editor_form_gen],
+                 socket.assigns[:editor_pick_gens],
+                 name
+               )),
         do: name
   end
 
-  defp picked(_params, _drawn, _socket, _form), do: []
+  defp picked(_params, _drawn, _socket, _form, _own_now), do: []
 
   defp done(socket), do: assign(socket, editor_post_picks: [])
 
