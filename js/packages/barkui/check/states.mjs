@@ -12,9 +12,9 @@
 // in dark: a value that computes alike in light can draw otherwise in dark. That reading records what applies
 // (coverage.mjs), so each pair is judged as drawn while its rule applies. Two readings per state instead of one
 // per control: a reading costs about a second, a driven control a few frames.
-// The states are driven in one skin, light, base surface, 1440px. The selftest may give the drive a list of selectors
-// (`states` as a list, check.mjs): then only the live controls one of them matches are driven, and a selector that
-// matches no live control of the stage stops the run by name.
+// The states are driven in one skin, light, base surface, 1440px. A selftest can scope the drive to a state
+// and the selectors its rows read (check.mjs). A selector that matches no live control stops the run by name,
+// and each row whose controls are missing from the drive is reported before the readings' failures.
 import { click, pointTo, pointerDown, pointerUp } from './acts.mjs'
 import { waitsFor } from '../build/sheet-waits.mjs'
 import { readView, verdict } from './reading.mjs'
@@ -26,25 +26,37 @@ const SIZED = ['width', 'height', 'inline-size', 'block-size', 'transform-origin
 const MODES = { hover: 'hover', active: 'hover active', checked: 'checked' }
 
 /** Runs in the check's world: the pinned rows, and the (rule, live control) pairs a state must be driven for. */
-function plan([n, entries, cover]) {
+function plan([n, entries, scope]) {
   const h = window.__barkCheck
   const root = document.querySelector(`[data-part="${n}"]`)
   const els = [root, ...root.querySelectorAll('*')]
-  const pins = els.flatMap((el, i) => (el.hasAttribute('data-pin') ? [{ el: i, states: el.getAttribute('data-pin').split(/\s+/).filter(Boolean).sort().join(' '), at: h.describe(el) }] : []))
+  const { state, pin, rows = {}, cover = Object.values(rows) } = scope ?? {}
+  const pinStates = (value) => value.split(/\s+/).filter(Boolean).sort().join(' ')
+  const wantedPin = pin && pinStates(pin)
+  const pins = els.flatMap((el, i) => {
+    if (!el.hasAttribute('data-pin')) return []
+    const states = pinStates(el.getAttribute('data-pin'))
+    return wantedPin && states !== wantedPin ? [] : [{ el: i, states, at: h.describe(el) }]
+  })
   const pairs = []
   entries.forEach((e, rule) => {
-    if (!e.states.length) return
+    if (state ? !e.states.includes(state) : !e.states.length) return
     els.forEach((el, i) => {
       if (!i || el.closest('[inert]') || el.hasAttribute('data-pin') || !el.matches(e.rest)) return
-      if (cover && !cover.some((s) => el.matches(s))) return
+      if (scope && !cover.some((s) => el.matches(s))) return
       // A control already checked at rest is read in every view as it is; only the others are driven to it.
-      const states = e.states.filter((s) => s !== 'checked' || !el.matches(':checked'))
+      const states = e.states.filter((s) => (!state || s === state) && (s !== 'checked' || !el.matches(':checked')))
       pairs.push({ rule, el: i, at: h.describe(el), states, kind: el.localName === 'input' ? el.type : el.localName })
     })
   })
   const live = els.filter((el, i) => i && !el.closest('[inert]') && !el.hasAttribute('data-pin'))
-  const uncovered = (cover ?? []).filter((s) => !live.some((el) => el.matches(s)))
-  return { pins, pairs, uncovered }
+  const uncovered = cover.filter((s) => !live.some((el) => el.matches(s)))
+  const driven = new Set(pairs.filter((p) => p.states.length).map((p) => els[p.el]))
+  const undrivenRows = Object.entries(rows).flatMap(([name, selector]) => {
+    const matches = els.filter((el) => el.matches(selector))
+    return matches.length && matches.every((el) => driven.has(el)) ? [] : [`the state drive does not cover the row "${name}" (${state} on ${selector})`]
+  })
+  return { pins, pairs, uncovered, undrivenRows }
 }
 
 /** Runs in the check's world: sets data-pin on stage elements (`pin` a value, or null to take it off), through
@@ -174,7 +186,7 @@ function differ(real, pin) {
 }
 
 /** Every way a real state differs from what the lights read, in plain words; `pairs` gets the pairs it drove. */
-export async function realStates(page, part, { skin, settle, title, entries, pairs, show, cover = null }) {
+export async function realStates(page, part, { skin, settle, title, entries, pairs, show, scope }) {
   const fails = []
   const where = 'base'
   await show('light')
@@ -188,7 +200,7 @@ export async function realStates(page, part, { skin, settle, title, entries, pai
     await settle(page)
   }
   await rest()
-  const { pins, pairs: todo, uncovered } = await page.barkCheck(plan, [part.name, entries, cover])
+  const { pins, pairs: todo, uncovered, undrivenRows } = await page.barkCheck(plan, [part.name, entries, scope && { ...scope, pin: MODES[scope.state] }])
   if (uncovered.length) throw new Error(`the state drive is given ${uncovered.join(', ')}, which matches no live control of the stage`)
   pairs.push(...todo)
   for (const p of pins) p.change = changes(await page.barkCheck(snap, [part.name, p.el, null]), await page.barkCheck(snap, [part.name, p.el]))
@@ -299,5 +311,5 @@ export async function realStates(page, part, { skin, settle, title, entries, pai
     }
   }
   await rest()
-  return fails
+  return { fails, undrivenRows }
 }

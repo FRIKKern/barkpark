@@ -81,17 +81,23 @@ const DEAD_BRANCH = inCss('[data-slot="tabs-tab"], [data-slot="tabs-tab"][data-v
 const UNREAD_SKIN = skinNames(readFileSync(tokensPath, 'utf8'))[1]
 const UNREAD_PLANT = `html[data-skin="${UNREAD_SKIN}"][data-color-scheme="light"] #button-after { --bark-button-fg: var(--bark-button-bg); }`
 const needsUnread = skinsSay(new RegExp(`^${UNREAD_SKIN} light on base: .*at button#button-after "Duplicate"`))
+const MEDIUM_BUTTON = '[data-demo-row]:nth-child(4) > ui-button:nth-child(3) > [data-slot="button"]'
+const SECOND_HOVER = 'a hover on a second control of its kind'
+// Each hover row supplies the live control it reads and its assertion on the resulting proof.
+const hoverRows = {
+  [SECOND_HOVER]: ['#button-after', skinsSay(/real hover on button#button-after "Duplicate": .*no pinned row shows this change/)],
+  'a hover through :nth-child on a later control': [MEDIUM_BUTTON, skinsSay(/real hover on button "Medium": .*no pinned row shows this change/)],
+  'the hover, drawn on every control it applies to': ['#button-after', skinsSay(/hover held on every live control it applies to, .*: text does not draw at button#button-after "Duplicate"/)],
+  'the pin unlike the real state on the control itself': ['#button-destructive', skinsSay(/real hover on button#button-destructive "Delete": .* where the control pinned /)],
+  'a hover that only dark shows': ['#button-save', skinsSay(/hover held on every live control it applies to, \w+ dark on base: .*at button#button-save "Save changes"/)],
+  'an uppercase :HOVER the pin never shows': ['#button-primary', skinsSay(/real hover on button#button-primary "Publish": .*no pinned row shows this change/)],
+  'a hover on the host': ['#button-destructive', skinsSay(/real hover on button#button-destructive "Delete": .*no pinned row shows this change/)],
+  'a tooltip open only while a driven state holds, named by no layer': ['#button-after', skinsSay(new RegExp(`^real hover on button#button-after "Duplicate": ${esc(UNNAMED('div#button-hover-tip "Shown on hover"'))}$`))],
+}
+const hoverSelectors = Object.fromEntries(Object.entries(hoverRows).map(([name, [selector]]) => [name, selector]))
 const stateRows = {
   drawn: {
-    'a hover on a second control of its kind': skinsSay(/real hover on button#button-after "Duplicate": .*no pinned row shows this change/),
-    'a hover through :nth-child on a later control': skinsSay(/real hover on button "Medium": .*no pinned row shows this change/),
-    'the hover, drawn on every control it applies to': skinsSay(/hover held on every live control it applies to, .*: text does not draw at button#button-after "Duplicate"/),
-    'the pin unlike the real state on the control itself': skinsSay(/real hover on button#button-destructive "Delete": .* where the control pinned /),
-    'a hover that only dark shows': skinsSay(/hover held on every live control it applies to, \w+ dark on base: .*at button#button-save "Save changes"/),
-    'an uppercase :HOVER the pin never shows': skinsSay(/real hover on button#button-primary "Publish": .*no pinned row shows this change/),
-    'a hover on the host': skinsSay(/real hover on button#button-destructive "Delete": .*no pinned row shows this change/),
-    // Held only by the look after the state drive's own input.
-    'a tooltip open only while a driven state holds, named by no layer': skinsSay(new RegExp(`^real hover on button#button-after "Duplicate": ${esc(UNNAMED('div#button-hover-tip "Shown on hover"'))}$`)),
+    ...Object.fromEntries(Object.entries(hoverRows).map(([name, [, check]]) => [name, check])),
     // The run reads the views of the drive's skin alone: the skins it leaves are named, so no row that needs one is
     // green by finding nothing.
     'the skins whose views the run does not read, named': skinsSay(/^this run reads the views of \w+ alone: \w+(, \w+)* go unread$/),
@@ -155,15 +161,12 @@ export const STATE_CASES = [
   {
     name: 'states, as drawn: a state on any control of its kind, and a box open only while a driven state holds, each fail by name',
     only: ['skins'],
-    // The drive covers the controls its rows read and no other: a row whose control it leaves out finds nothing and
-    // is red by its name; a selector that matches no live control stops the run by name.
-    states: ['#button-after', '#button-primary', '#button-destructive', '#button-save', '[data-demo-row]:nth-child(4) > ui-button:nth-child(3) > [data-slot="button"]'],
-    // Its rows read the drive alone: with a list of selectors the wide views are read in the drive's own skins alone.
+    states: { state: 'hover', rows: hoverSelectors },
     plant: all(
       // The review's: a second control of the secondary kind.
       inCss('#button-after:hover { --bark-button-hover-fg: var(--bark-button-hover-bg); --bark-button-hover-edge: var(--bark-button-hover-bg); }'),
       // A later control reached by structure alone.
-      inCss('[data-demo-row]:nth-child(4) > ui-button:nth-child(3) > [data-slot="button"]:hover { --bark-button-hover-fg: var(--bark-button-hover-bg); }'),
+      inCss(`${MEDIUM_BUTTON}:hover { --bark-button-hover-fg: var(--bark-button-hover-bg); }`),
       // The round-10 review's: a token colour on hover that computes like the pin in light and draws about 2:1 in dark.
       inCss('#button-save:hover { color: var(--bark-success-foreground); }'),
       // A box no layer names, open only while the pointer is on the Duplicate button (a driven state).
@@ -179,19 +182,27 @@ export const STATE_CASES = [
     ].join('\n'),
     expect: each(stateRows.drawn),
   },
-  // The narrowed drive's own guards, each a run of its own: a row whose control the drive leaves out finds nothing
-  // and is red by its name; a selector that matches no live control stops the part by name.
+  // The guards plant an omitted hover row and a cover selector with no live match.
   {
     name: 'states, a narrowed drive: the row of a control the drive leaves out is red by its name, and the driven control is read',
     only: ['skins'],
-    states: ['#button-primary'],
+    states: {
+      state: 'hover',
+      cover: ['#button-primary'],
+      rows: { 'the driven control, read': 'button#button-primary', [SECOND_HOVER]: hoverSelectors[SECOND_HOVER] },
+    },
     plant: all(
       inCss('#button-after:hover { --bark-button-hover-fg: var(--bark-button-hover-bg); --bark-button-hover-edge: var(--bark-button-hover-bg); }'),
       inCss('#button-primary:hover { --bark-button-hover-fg: var(--bark-button-hover-bg); }'),
     ),
     expect: each({
       'the driven control, read': skinsSay(/real hover on button#button-primary "Publish": /),
-      "the left-out control's row, red": async (p) => !(await stateRows.drawn['a hover on a second control of its kind'](p)),
+      'the omitted row is the first failure': (p) => {
+        const failures = reasons(p, 'skins').filter((f) => f.startsWith('the state drive does not cover the row'))
+        return failures.length === 1 && failures[0] === reasons(p, 'skins')[0] && failures[0] === p.parts.button.failed
+          && /^the state drive does not cover the row "a hover on a second control of its kind" \(hover on #button-after\)$/.test(failures[0])
+      },
+      "the left-out control's row, red": async (p) => !(await stateRows.drawn[SECOND_HOVER](p)),
     }),
   },
   {

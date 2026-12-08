@@ -306,9 +306,8 @@ async function rowMoves(ctx, part, page, width) {
 
 /** The skins the state drive runs in: the first. */
 export const driveSkins = (skins) => skins.slice(0, 1)
-/** The skins whose wide views a run reads: every skin, or, when the state drive is given a list of selectors (a
-    narrowed drive, states.mjs), the drive's own skins alone. No other setting reads fewer. */
-export const viewSkins = (ctx, skins) => (Array.isArray(ctx.states) ? driveSkins(skins) : skins)
+/** The skins whose wide views a run reads: every skin, or the drive's own skin for a scoped state drive. */
+export const viewSkins = (ctx, skins) => (ctx.stateScope ? driveSkins(skins) : skins)
 /** One stop of the focus walk, as it stands after a Tab: `done` once focus has left the stage, or the ring on the
     control a person sees (probes.mjs ring), a slider thumb for the input UI SDK hides in it (shownAs). */
 export const readStop = (page, name) =>
@@ -465,7 +464,10 @@ export async function skinsAndSchemes(ctx, part, skins, pages = VIEW_PAGES) {
   // Motion allowed: the same drawn readings, so a rule that applies only with motion on cannot hide from them.
   if (ctx.motion !== false) bad.light.push(...(await motionFails(ctx, part, skins[0])))
   // Real states against their pins (states.mjs).
-  if (ctx.states !== false) bad.light.push(...(await stateFails(ctx, part, driveSkins(skins)[0])))
+  const stateRead = ctx.states === false
+    ? { fails: [], undrivenRows: [] }
+    : await readStates(ctx, part, driveSkins(skins)[0])
+  bad.light.push(...stateRead.fails)
   const still = frozen(traces)
   const measures = { focusEdge: focus.max ? { min: +fmt(focus.min), max: +fmt(focus.max) } : null }
   for (const [surface, b] of Object.entries(bounds)) if (b.max) measures[surface === 'base' ? 'boundary' : `boundary:${surface}`] = { min: +fmt(b.min), max: +fmt(b.max), at: b.at }
@@ -490,7 +492,10 @@ export async function skinsAndSchemes(ctx, part, skins, pages = VIEW_PAGES) {
   const on = surfacesOf(ctx)
   const where = on.length > 1 ? ` on all ${on.length} surfaces` : ` on ${on[0]}`
   // Every reason a light is off, in order, so a run can be read in full (the selftest asserts on them).
-  const fails = { light: [...still, ...bad.light], dark: [...still, ...bad.dark] }
+  const fails = {
+    light: [...stateRead.undrivenRows, ...still, ...bad.light],
+    dark: [...stateRead.undrivenRows, ...still, ...bad.dark],
+  }
   const off = (scheme, extra) => light(false, fails[scheme][0] ?? extra, { fails: fails[scheme].length ? fails[scheme] : [extra] })
   const skinsLight = fails.light.length
     ? off('light')
@@ -502,17 +507,17 @@ export async function skinsAndSchemes(ctx, part, skins, pages = VIEW_PAGES) {
     : sameAcross.length
       ? off('dark', `light and dark paint the same in ${sameAcross.join(', ')}`)
       : light(true, `dark paints its own values in every skin${where}; weakest drawn text ${fmt(drawnWeakest.dark)}:1; ${drawsAll(fullest.dark)}${boundNote}${highNote}${focusNote}`)
-  return { skins: skinsLight, schemes: schemesLight, views: count.line, measures, paintFree: [...free].map(([selector, why]) => ({ selector, why })), textOnly: [...bare].map(([selector, list]) => ({ selector, controls: list })) }
+  return { skins: skinsLight, schemes: schemesLight, views: count.line, measures, undrivenRows: stateRead.undrivenRows, paintFree: [...free].map(([selector, why]) => ({ selector, why })), textOnly: [...bare].map(([selector, list]) => ({ selector, controls: list })) }
 }
 
 /** Pinned equals real, in one skin, light, on base at 1440px, and each state read as drawn in light and dark (states.mjs). */
-async function stateFails(ctx, part, skin) {
+async function readStates(ctx, part, skin) {
   const page = await open(ctx, { scale: 2, height: 1600 })
   try {
     const show = (scheme) => view(page, skin, scheme)
-    const fails = await realStates(page, part, { skin, settle, title: `part-${part.name}-title`, entries: ctx.entries ?? [], pairs: ctx.pairs ?? [], show, cover: Array.isArray(ctx.states) ? ctx.states : null })
+    const read = await realStates(page, part, { skin, settle, title: `part-${part.name}-title`, entries: ctx.entries ?? [], pairs: ctx.pairs ?? [], show, scope: ctx.stateScope })
     await stillStyled(ctx, page, 'states')
-    return fails
+    return read
   } finally {
     await page.context().close()
   }
