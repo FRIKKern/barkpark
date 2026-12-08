@@ -185,7 +185,7 @@ const rangePass = (id) => (p) => !has(`${inputName(id)} was given `)(p) && !has(
 const inputSlot = SLOTS.find((s) => s.at.endsWith('input[type="range"]'))
 const opaqueRangeFail = (id) => has(SLOT_VALUE(inputName(id), 'opacity', '1', inputSlot.slot, inputSlot.writes.find((w) => w.property === 'opacity')))
 
-const SHADOW_TRACK_CASES = ['slider', 'nested', 'append', 'before', 'light-hop', 'write-before', 'return-opaque']
+const SHADOW_TRACK_CASES = ['slider', 'nested', 'append', 'before', 'light-hop', 'write-before', 'return-opaque', 'formerly-connected']
 const DETACHED_DIALOG = `
 const host = document.createElement('div')
 const dialog = document.createElement('dialog')
@@ -200,6 +200,11 @@ for (const id of ${JSON.stringify(SHADOW_TRACK_CASES)}) {
   const track = range.closest('ui-slider-track'), slider = track.parentElement
   const write = (value) => { range.setAttribute(S, 'opacity: ' + value); range.removeAttribute(S) }
   const host = document.createElement('div')
+  const wasConnected = id === 'formerly-connected'
+  if (wasConnected) {
+    root.after(host)
+    host.remove()
+  }
   let shadow = host.attachShadow({ mode: 'open' })
   if (id === 'nested') {
     const inner = document.createElement('div')
@@ -209,6 +214,17 @@ for (const id of ${JSON.stringify(SHADOW_TRACK_CASES)}) {
   }
   shadow.innerHTML = '<ui-slider></ui-slider>'
   const otherSlider = shadow.firstElementChild
+  if (wasConnected) {
+    const stage = document.createElement('div')
+    stage.id = 'button-detached-host-stage'
+    stage.dataset.part = 'button'
+    shadow.append(stage)
+
+    const child = document.createElement('div')
+    child.id = 'button-detached-host-marker'
+    host.append(child)
+    child.dataset.part = 'button'
+  }
   track.remove()
   flash.showPopover()
   if (id === 'write-before') write(0)
@@ -225,7 +241,7 @@ for (const id of ${JSON.stringify(SHADOW_TRACK_CASES)}) {
     shadow.append(track, detachedStage)
   } else if (id === 'before') otherSlider.before(track)
   else otherSlider.append(track)
-  write(0)
+  write(wasConnected ? 1 : 0)
   slider.append(track)
   if (id === 'return-opaque') write(1)
   flash.hidePopover()
@@ -308,6 +324,9 @@ export const PLACEMENT_CASES = [
       'opacity on the detached track before it moves into the shadow slider fails': rangeFail('shadow-write-before'),
       'opacity: 1 after the track returns from the shadow slider fails with its value': opaqueRangeFail('shadow-return-opaque'),
       'an unrelated stage inserted into a detached shadow root stays outside placement readings': (p) => !said(p).includes('button-detached-shadow-stage'),
+      'a new stage in the shadow root of a formerly connected host stays outside placement readings': (p) => !has(OUT_OF_DOCUMENT('div#button-detached-host-stage[data-part="button"]'))(p),
+      'a detached child that gains a stage marker stays outside placement readings': (p) => !has(OUT_OF_DOCUMENT('div#button-detached-host-marker[data-part="button"]'))(p),
+      'moving a track to the shadow slider of a formerly connected host clears its former stage ownership': rangePass('shadow-formerly-connected'),
     }),
   },
   {

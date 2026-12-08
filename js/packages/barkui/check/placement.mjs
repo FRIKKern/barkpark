@@ -430,7 +430,7 @@ export function placementWorld(lists, script, say, boxes, describe) {
     const turned = new Set()
     const seeStage = (el, part) => {
       stage(el, part)
-      if (part === null || ancestry(el, dom).root !== document) return
+      if (part === null) return
       for (let wrapper = dom.parent(el); wrapper?.nodeType === 1; wrapper = dom.parent(wrapper)) {
         const text = dom.attribute(wrapper, 'style')
         if (text !== null) hold(wrapper, text, dom, { at: wrapperPlacement(wrapper, [part]) })
@@ -451,12 +451,11 @@ export function placementWorld(lists, script, say, boxes, describe) {
       if (m.type === 'childList') {
         const list = children.get(m.target)
         const { part, root } = ancestry(m.target, dom)
-        // A parent watched only for detached insertions contributes links, so a move there ends the old stage ownership.
-        const inWatchedTree = root === document || detachedParts.has(root)
+        const owner = part || detachedParts.get(root)
         for (const n of m.removedNodes) {
           list.delete(n)
           parents.set(n, null)
-          if (inWatchedTree) detachedParts.set(n, part || detachedParts.get(root))
+          if (owner) detachedParts.set(n, owner)
           else detachedParts.delete(n)
         }
         for (const n of m.addedNodes) {
@@ -464,7 +463,8 @@ export function placementWorld(lists, script, say, boxes, describe) {
           parents.set(n, m.target)
           detachedParts.delete(n)
         }
-        if (inWatchedTree && m.addedNodes.length) {
+        // Detached insertions replay parent links and clear former ownership. Connected insertions can introduce stages.
+        if (root === document && m.addedNodes.length) {
           const slider = sliderAt(m.target, dom)
           for (const n of m.addedNodes) arrive(n, slider)
         }
@@ -493,7 +493,7 @@ export function placementWorld(lists, script, say, boxes, describe) {
         typedInputs.add(target)
       } else if (name === 'data-orientation' && target.localName === 'ui-slider' && oldValue !== value) {
         turned.add(target)
-      } else if (name === 'data-part') {
+      } else if (name === 'data-part' && ancestry(target, dom).root === document) {
         stage(target, oldValue)
         seeStage(target, value)
       }
