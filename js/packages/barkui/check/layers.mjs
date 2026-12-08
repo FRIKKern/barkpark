@@ -253,59 +253,135 @@ function census(placement, script) {
     the rest). removeAttribute and removeAttributeNS bring a style attribute up to date before they run: Chromium
     writes a style set through el.style or attributeStyleMap into the attribute only when it is next read, and
     removeAttribute does not read it first, so the record the placement log gets would hold the value before that
-    write, not the one the element held (placement.mjs). The insertion hooks let placement observe detached
-    parents before a move or an HTML insertion. The page cannot remove or replace any of these hooks, and they
-    call nothing it can change afterwards. */
+    write, not the one the element held (placement.mjs). The mutation hooks let placement observe detached
+    trees before they change and find shadow roots as the browser parses them. The page cannot remove or replace
+    any of these hooks, and they call nothing it can change afterwards. */
 function tellRoots() {
-  const [apply, define, send, Ev, doc] = [Reflect.apply, Object.defineProperty, EventTarget.prototype.dispatchEvent, Event, document]
+  const [apply, define, send, Ev, win, doc] = [Reflect.apply, Object.defineProperty, EventTarget.prototype.dispatchEvent, Event, window, document]
+  const { getOwnPropertyDescriptor: descriptor, getPrototypeOf } = Object
+  const { isPrototypeOf } = Object.prototype
   const [getAttr, removeAttr, removeAttrNS] = [Element.prototype.getAttribute, Element.prototype.removeAttribute, Element.prototype.removeAttributeNS]
-  const [attach, write, writeln, ready] = [Element.prototype.attachShadow, Document.prototype.write, Document.prototype.writeln, Object.getOwnPropertyDescriptor(Document.prototype, 'readyState').get]
+  const [attach, write, writeln, ready] = [Element.prototype.attachShadow, Document.prototype.write, Document.prototype.writeln, descriptor(Document.prototype, 'readyState').get]
   const tell = (target, type) => apply(send, target, [new Ev(type, { bubbles: true, composed: true })])
   const fix = (o, k, value) => define(o, k, { value, writable: false, enumerable: true, configurable: false })
   const { prototype: node } = Node
-  const { get: connected } = Object.getOwnPropertyDescriptor(node, 'isConnected')
-  const { get: parentOf } = Object.getOwnPropertyDescriptor(node, 'parentNode')
+  const { get: connected } = descriptor(node, 'isConnected')
+  const { get: getParent } = descriptor(node, 'parentNode')
+  const parentOf = (el) => apply(getParent, el, [])
   const ParentEvent = MouseEvent
   const watchParent = (parent) => {
     if (parent && !apply(connected, parent, [])) {
       // relatedTarget carries a DOM node into the isolated world, even when it is detached.
-      apply(send, window, [new ParentEvent('barkui-placement-parent', { relatedTarget: parent })])
+      apply(send, win, [new ParentEvent('barkui-placement-parent', { relatedTarget: parent })])
     }
   }
-  const watchInsertions = (prototype, methods, before) => {
+  const watchArg = (arg) => {
+    if (arg === null || typeof arg !== 'object') return
+    let parent
+    try {
+      // The native getter accepts nodes from other realms and rejects objects that only inherit Node.prototype.
+      parent = parentOf(arg)
+    } catch {
+      return
+    }
+    watchParent(arg)
+    watchParent(parent)
+  }
+  const watchContainer = (el) => {
+    const parent = parentOf(el)
+    watchParent(parent)
+    return parent
+  }
+  const watching = (prototype, method, before, after) => function (...args) {
+    let receiver
+    try {
+      receiver = apply(isPrototypeOf, prototype, [this])
+    } catch {
+      // Leave a receiver with a throwing proxy trap to the native method.
+    }
+    if (!receiver) return apply(method, this, args)
+    const parent = before(this, args)
+    const result = apply(method, this, args)
+    if (after) after(this, args, parent)
+    return result
+  }
+  const watchMethods = (prototype, methods, before, after) => {
     for (const name of methods) {
-      const insert = prototype[name]
-      if (!insert) continue
-      fix(prototype, name, function (...args) {
-        before(this)
-        return apply(insert, this, args)
-      })
+      const method = prototype[name]
+      if (method) fix(prototype, name, watching(prototype, method, before, after))
     }
   }
-  watchInsertions(node, ['appendChild', 'insertBefore', 'replaceChild'], watchParent)
-  for (const { prototype } of [Element, DocumentFragment]) {
-    watchInsertions(prototype, ['append', 'prepend', 'replaceChildren', 'moveBefore'], watchParent)
+  const watchSetter = (prototype, name, before, after) => {
+    const accessor = descriptor(prototype, name)
+    if (!accessor?.set) return
+    define(prototype, name, { ...accessor, set: watching(prototype, accessor.set, before, after), configurable: false })
   }
-  for (const { prototype } of [Element, CharacterData, DocumentType]) {
-    watchInsertions(prototype, ['before', 'after', 'replaceWith'], (el) => watchParent(apply(parentOf, el, [])))
-  }
-  watchInsertions(Element.prototype, ['insertAdjacentElement', 'insertAdjacentHTML'], (el) => {
-    watchParent(el)
-    watchParent(apply(parentOf, el, []))
+  watchMethods(node, ['appendChild', 'insertBefore', 'replaceChild'], (target, args) => {
+    watchParent(target)
+    watchArg(args[0])
   })
-  for (const prototype of [Element.prototype, ShadowRoot.prototype]) {
-    watchInsertions(prototype, ['setHTMLUnsafe'], watchParent)
-    const { get, set, enumerable } = Object.getOwnPropertyDescriptor(prototype, 'innerHTML')
-    define(prototype, 'innerHTML', {
-      get,
-      set(html) {
-        watchParent(this)
-        apply(set, this, [html])
-      },
-      enumerable,
-      configurable: false,
+  watchMethods(node, ['removeChild'], watchParent)
+  watchSetter(node, 'textContent', watchParent)
+  for (const { prototype } of [Element, DocumentFragment]) {
+    watchMethods(prototype, ['append', 'prepend', 'replaceChildren', 'moveBefore'], (target, args) => {
+      watchParent(target)
+      for (let i = 0; i < args.length; i++) watchArg(args[i])
     })
   }
+  for (const { prototype } of [Element, CharacterData, DocumentType]) {
+    watchMethods(prototype, ['before', 'after', 'replaceWith'], (el, args) => {
+      watchContainer(el)
+      for (let i = 0; i < args.length; i++) watchArg(args[i])
+    })
+    watchMethods(prototype, ['remove'], watchContainer)
+  }
+  watchSetter(Element.prototype, 'outerHTML', watchContainer, (_el, _args, parent) => watchParent(parent))
+  const watchAdjacent = (el) => {
+    watchParent(el)
+    return watchContainer(el)
+  }
+  watchMethods(Element.prototype, ['insertAdjacentElement'], (el, args) => {
+    watchAdjacent(el)
+    watchArg(args[1])
+  })
+  watchMethods(Element.prototype, ['insertAdjacentHTML'], watchAdjacent, (el, _args, parent) => {
+    watchParent(el)
+    watchParent(parent)
+  })
+  for (const prototype of [Element.prototype, ShadowRoot.prototype]) {
+    watchSetter(prototype, 'innerHTML', watchParent, watchParent)
+    watchMethods(prototype, ['setHTMLUnsafe', 'setHTML'], watchParent, watchParent)
+  }
+  watchSetter(HTMLElement.prototype, 'innerText', watchParent)
+  watchSetter(HTMLElement.prototype, 'outerText', watchContainer)
+
+  const { prototype: range } = Range
+  const { get: startOf } = descriptor(range, 'startContainer') ?? descriptor(getPrototypeOf(range), 'startContainer')
+  const { get: commonOf } = descriptor(range, 'commonAncestorContainer')
+  const watchRangeStart = (selection) => {
+    const start = apply(startOf, selection, [])
+    watchParent(start)
+    watchContainer(start)
+  }
+  watchMethods(range, ['insertNode'], (selection, args) => {
+    watchRangeStart(selection)
+    watchArg(args[0])
+  }, watchRangeStart)
+  watchMethods(range, ['surroundContents'], (selection, args) => {
+    watchParent(apply(commonOf, selection, []))
+    watchRangeStart(selection)
+    watchArg(args[0])
+  }, (selection, args) => {
+    watchParent(apply(commonOf, selection, []))
+    watchParent(args[0])
+  })
+  watchMethods(range, ['deleteContents', 'extractContents'], (selection) => {
+    const common = apply(commonOf, selection, [])
+    watchParent(common)
+    watchContainer(common)
+    watchRangeStart(selection)
+  })
+  watchMethods(Document.prototype, ['adoptNode'], (_doc, args) => watchArg(args[0]))
   fix(Element.prototype, 'attachShadow', function attachShadow(init) {
     const root = apply(attach, this, [init])
     watchParent(this)

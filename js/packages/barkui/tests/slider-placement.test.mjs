@@ -159,14 +159,14 @@ describe('slider placement', () => {
     expect(slider.look()).toEqual([expect.stringContaining(`${slot} was given ${invalid} in a style attribute`)])
   })
 
-  it('ignores styles written and cleared between detaching a thumb and moving it to another stage', () => {
+  it('reports styles on a detached thumb against its former stage until it moves to another stage', () => {
     const slider = sliderPlacement('ui-slider-thumb', 'horizontal', null, { otherOrientation: 'vertical', otherPart: 'other' })
     slider.detach()
     slider.write('--slider-thumb-position: 30%')
     slider.write(null)
     slider.moveToOtherSlider()
     expect(slider.look('other')).toEqual([])
-    expect(slider.look()).toEqual([])
+    expect(slider.look()).toEqual([expect.stringContaining('ui-slider-thumb was given --slider-thumb-position in a style attribute')])
   })
 
   it('reports a transient violation in the stage the thumb was in when it was written', () => {

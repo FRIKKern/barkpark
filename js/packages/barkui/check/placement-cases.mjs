@@ -9,7 +9,7 @@ import { pathToFileURL } from 'node:url'
 import { partsDir } from '../build/parts.mjs'
 import { buildShowroom } from '../build/showroom.mjs'
 import { noscript } from './proofs.mjs'
-import { LOCK_VALUE, NO_DIALOG, NO_SCRIPT, NOT_A_BOX, NOT_ANCHORED, NOT_LOCK, NOT_PLACEMENT, NOT_VALUE, ON_ANCESTOR, OUT_OF_DOCUMENT, SCROLL_LOCK, SHADOW_ABOVE, SLOT_VALUE, SLOTS, TRANSITION } from './placement.mjs'
+import { LOCK_VALUE, NO_DIALOG, NO_SCRIPT, NOT_A_BOX, NOT_ANCHORED, NOT_LOCK, NOT_PLACEMENT, NOT_VALUE, ON_ANCESTOR, OUT_OF_DOCUMENT, SCROLL_LOCK, SHADOW_ABOVE, SLOT_ORIENTATION, SLOT_VALUE, SLOTS, TRANSITION } from './placement.mjs'
 import { all, edit, each, inDemo, lights } from './plants.mjs'
 import { launch } from './acts.mjs'
 
@@ -300,6 +300,92 @@ setTimeout(() => {
 }, 0)
 `
 
+const DETACHED_MUTATIONS = `
+{
+  const write = (el, text) => {
+    el.setAttribute(S, text)
+    el.removeAttribute(S)
+  }
+
+  const slider = root.querySelector('#button-detached-slider')
+  slider.remove()
+  write(slider.querySelector('ui-slider-thumb'), 'top: 50%')
+  write(slider.querySelector('ui-slider-indicator'), 'width: 50%')
+  root.append(slider)
+
+  const movedInput = root.querySelector('#button-range-range-insert')
+  const movedTrack = movedInput.closest('ui-slider-track')
+  const originalSlider = movedTrack.parentElement
+  movedTrack.remove()
+
+  const parsed = document.createElement('div')
+  parsed.setHTMLUnsafe('<div><template shadowrootmode="open"><span>Replace me</span></template></div>')
+  const declaredHost = parsed.firstElementChild
+  root.after(declaredHost)
+
+  const fakeWrapper = document.createElement('div')
+  fakeWrapper.id = 'button-detached-fake-wrapper'
+  fakeWrapper.innerHTML = '<div id="button-detached-fake-stage" data-part="button"></div>'
+  write(fakeWrapper, 'color: red')
+
+  const outer = document.createElement('div')
+  outer.id = 'button-detached-outer'
+  outer.innerHTML = ${JSON.stringify(`<section id="button-detached-inner"><div data-part="button">
+    ${rangeFixture('double-removal')}
+    <div id="button-detached-new-host"></div>
+  </div></section>`)}
+  const inner = outer.firstElementChild
+  document.body.append(outer)
+  queueMicrotask(() => {
+    outer.remove()
+    write(outer, 'color: red')
+    setTimeout(() => {
+      write(inner, 'color: red')
+      inner.remove()
+      setTimeout(() => {
+        write(inner.querySelector('#button-range-double-removal'), 'opacity: 1')
+
+        const host = inner.querySelector('#button-detached-new-host')
+        const shadow = host.attachShadow({ mode: 'open' })
+        const span = document.createElement('span')
+        span.id = 'button-detached-shadow-write'
+        shadow.append(span)
+        write(span, 'color: red')
+        shadow.innerHTML = '<span id="button-detached-shadow-html" ' + S + '="color:red"></span>'
+        shadow.innerHTML = ''
+        shadow.setHTMLUnsafe('<div><template shadowrootmode="open"><span id="button-detached-nested-write"></span></template></div>')
+        write(shadow.firstElementChild.shadowRoot.firstElementChild, 'color: red')
+        shadow.innerHTML = ''
+
+        declaredHost.remove()
+        declaredHost.shadowRoot.firstElementChild.outerHTML = '<div id="button-detached-replacement" data-part="button"></div>'
+
+        const destination = document.createElement('ui-slider')
+        const selection = document.createRange()
+        selection.selectNodeContents(destination)
+        selection.insertNode(movedTrack)
+        write(movedInput, 'opacity: 0')
+        originalSlider.append(movedTrack)
+
+        const prepainted = document.createElement('div')
+        prepainted.id = 'button-detached-prepainted-wrapper'
+        prepainted.setAttribute(S, 'color: red')
+        prepainted.append(inner)
+        prepainted.removeAttribute(S)
+        outer.append(inner)
+        document.body.append(outer)
+      }, 0)
+    }, 0)
+  })
+}
+`
+
+const DETACHED_MUTATION_FIXTURES = `${rangeFixture('range-insert')}
+<ui-slider id="button-detached-slider" data-orientation="vertical"><ui-slider-track>
+  <ui-slider-thumb id="button-detached-thumb"></ui-slider-thumb>
+  <ui-slider-indicator id="button-detached-indicator"></ui-slider-indicator>
+</ui-slider-track></ui-slider>`
+
 /** The no-script stage with a box holding a listed property and a span holding an empty attribute: example.html may
     carry neither (the build refuses style=), so they are written into the built page. */
 async function noScriptStage() {
@@ -348,8 +434,8 @@ export const PLACEMENT_CASES = [
     name: 'placement: what is not placement fails by name: an unlisted property beside a listed one, a box property off a box, an anchor name no box hangs from, a property held only while a box was open, a transition other than none on a box or none off one, and a value removed by a method from another window',
     only: ['pressed'],
     plant: all(
-      (d) => row(d, `${PLACED}\n${SHADOW_TRACKS}\n${DETACHED_RANGES.map(rangeFixture).join('\n')}`),
-      (d) => inDemo(d, `${WRITES}\n${SHADOW_MOVES}\n${DETACHED_WRITES}`),
+      (d) => row(d, `${PLACED}\n${SHADOW_TRACKS}\n${DETACHED_RANGES.map(rangeFixture).join('\n')}\n${DETACHED_MUTATION_FIXTURES}`),
+      (d) => inDemo(d, `${WRITES}\n${SHADOW_MOVES}\n${DETACHED_WRITES}\n${DETACHED_MUTATIONS}`),
     ),
     expect: each({
       'opacity beside position on a box fails by opacity, and position passes': (p) => has(NOT_PLACEMENT('div#button-box "A box"', 'opacity'))(p) && !/div#button-box \\"A box\\" was given position/.test(said(p)),
@@ -390,6 +476,18 @@ export const PLACEMENT_CASES = [
       'opacity on a track that stays detached across observer delivery fails': rangeFail('later-track'),
       'opacity on a track moved to an unrelated detached slider after observer delivery passes': rangePass('later-other-slider'),
       'opacity: 1 inside a detached real stage after observer delivery fails with its value': opaqueRangeFail('later-wrapper'),
+      'opacity: 1 after a second wrapper removal fails with its value': opaqueRangeFail('double-removal'),
+      'a transient write in a new detached shadow root fails by name': has(NOT_PLACEMENT('span#button-detached-shadow-write ""', 'color')),
+      'a pre-styled child of a detached shadow root fails by name': has(NOT_PLACEMENT('span#button-detached-shadow-html ""', 'color')),
+      'a synchronous write in a parsed nested shadow root fails by name': has(NOT_PLACEMENT('span#button-detached-nested-write ""', 'color')),
+      'outerHTML in a detached declarative shadow root does not register a stage': (p) => !has(OUT_OF_DOCUMENT('div#button-detached-replacement[data-part="button"]'))(p),
+      'Range.insertNode into an unrelated detached slider clears former ownership': rangePass('range-insert'),
+      'color on a wrapper in the same task as detachment fails by name': has(ON_ANCESTOR('div#button-detached-outer', 'color')),
+      'color on a detached wrapper in a later task fails by name': has(ON_ANCESTOR('section#button-detached-inner', 'color')),
+      'a detached wrapper that already has color when a real stage arrives fails by name': has(ON_ANCESTOR('div#button-detached-prepainted-wrapper', 'color')),
+      'a detached wrapper with a never-connected stage marker passes': (p) => !said(p).includes('button-detached-fake-'),
+      'horizontal top on a detached vertical thumb fails by name': has(SLOT_ORIENTATION('ui-slider-thumb#button-detached-thumb ""', 'top', '50%', 'ui-slider-thumb', [{ orientation: 'horizontal' }])),
+      'horizontal width on a detached vertical indicator fails by name': has(SLOT_ORIENTATION('ui-slider-indicator#button-detached-indicator ""', 'width', '50%', 'ui-slider-indicator', [{ orientation: 'horizontal' }])),
     }),
   },
   {

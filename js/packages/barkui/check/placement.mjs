@@ -320,15 +320,14 @@ export function placementWorld(lists, script, say, boxes, describe) {
     const { part, realPart, root } = ancestry(el, dom)
     if (root !== document) {
       const detachedPart = realPart || detachedParts?.get(root)
-      return detachedPart ? { part: detachedPart } : null
-    }
-    if (part) return { part }
+      if (detachedPart) return { part: detachedPart }
+    } else if (part) return { part }
     const parts = new Set()
     const pending = [...dom.children(el)]
     while (pending.length) {
       const child = pending.pop()
       const marker = dom.attribute(child, 'data-part')
-      if (marker !== null) parts.add(marker)
+      if (marker !== null && (root === document || stages.get(marker)?.has(child))) parts.add(marker)
       for (const next of dom.children(child)) pending.push(next)
     }
     if (!parts.size) return null
@@ -445,16 +444,15 @@ export function placementWorld(lists, script, say, boxes, describe) {
         if (text !== null) hold(wrapper, text, dom, { at: wrapperPlacement(wrapper, [part]) })
       }
     }
-    const arrive = (el, slider) => {
+    const arrive = (el, slider, connected) => {
       if (el.nodeType !== 1) return
       if (el.localName === 'ui-slider') slider = el
       if (el.localName === 'input' && dom.attribute(el, 'type') !== null) typedInputs.add(el)
-      seeStage(el, dom.attribute(el, 'data-part'))
+      if (connected) seeStage(el, dom.attribute(el, 'data-part'))
       seen.add(el)
-      const text = dom.attribute(el, 'style')
-      if (text !== null) hold(el, text, dom, { slider })
-      for (const c of dom.children(el)) arrive(c, slider)
-      if (el.shadowRoot) for (const c of dom.children(el.shadowRoot)) arrive(c, null)
+      hold(el, dom.attribute(el, 'style'), dom, { slider, detachedParts })
+      for (const c of dom.children(el)) arrive(c, slider, connected)
+      if (el.shadowRoot) for (const c of dom.children(el.shadowRoot)) arrive(c, null, connected)
     }
     for (const m of records) {
       if (m.type === 'childList') {
@@ -469,18 +467,27 @@ export function placementWorld(lists, script, say, boxes, describe) {
             watchDetachedOwned(n)
           } else {
             detachedParts.delete(n)
-            if (root === document && n.nodeType === 1 && containsStage(n, dom)) watchDetachedOwned(n)
+            if (n.nodeType === 1 && containsStage(n, dom)) watchDetachedOwned(n)
           }
         }
+        let addedStage = false
         for (const n of m.addedNodes) {
-          if (n.nodeType === 1) list.add(n)
+          if (n.nodeType === 1) {
+            // Test the added subtree before linking it to its new parent in the replay.
+            if (root !== document && !owner && !addedStage) addedStage = containsStage(n, dom)
+            list.add(n)
+          }
           parents.set(n, m.target)
           detachedParts.delete(n)
         }
-        // Detached insertions replay parent links and clear former ownership. Connected insertions can introduce stages.
-        if (root === document && m.addedNodes.length) {
+        // Only connected insertions can introduce stages. Detached insertions can bring in styles already set.
+        if (m.addedNodes.length && (root === document || owner)) {
           const slider = sliderAt(m.target, dom)
-          for (const n of m.addedNodes) arrive(n, slider)
+          for (const n of m.addedNodes) arrive(n, slider, root === document)
+        } else if (addedStage) {
+          for (let wrapper = m.target; wrapper?.nodeType === 1; wrapper = dom.parent(wrapper)) {
+            hold(wrapper, dom.attribute(wrapper, 'style'), dom, { detachedParts })
+          }
         }
         continue
       }
@@ -491,17 +498,16 @@ export function placementWorld(lists, script, say, boxes, describe) {
         const slider = sliderAt(target, dom)
         if (!seen.has(target) && oldValue !== null) {
           const orientation = initialOrientations.has(slider) ? initialOrientations.get(slider) : dom.attribute(slider, 'data-orientation')
-          hold(target, oldValue, dom, { slider, orientation })
+          hold(target, oldValue, dom, { slider, orientation, detachedParts })
         }
         seen.add(target)
         // During a turn, UI SDK removes old declarations one at a time. Judge changed values here
         // and check every survivor once the delivery is complete.
-        const thumbInput = target.localName === 'input' && dom.parent(target)?.localName === 'ui-slider-thumb-input'
         hold(target, value, dom, {
           slider,
           before: turned.has(slider) ? oldValue : null,
           settingUpRange: rangeSetup.has(m) && !typedInputs.has(target),
-          detachedParts: thumbInput ? detachedParts : undefined,
+          detachedParts,
         })
       } else if (name === 'type' && target.localName === 'input' && (oldValue !== null || value !== null)) {
         typedInputs.add(target)
@@ -515,47 +521,38 @@ export function placementWorld(lists, script, say, boxes, describe) {
     for (const slider of turned) {
       for (const el of slider.querySelectorAll('[style]')) {
         if (el.closest('ui-slider') !== slider) continue
-        hold(el, el.getAttribute('style'), live, { slider })
+        hold(el, el.getAttribute('style'), live, { slider, detachedParts })
       }
     }
   }
   const so = new MutationObserver(take)
   const watchedRoots = new WeakSet()
-  const detachedParents = new WeakSet()
-  const detachedShadowRoots = new WeakSet()
-  const detachedOwned = new WeakSet()
+  const detachedObserved = new WeakSet()
   const treeOptions = { childList: true, subtree: true, attributes: true, attributeFilter: attributes, attributeOldValue: true }
   const watchDetachedOwned = (node) => {
-    if (!node.querySelectorAll || watchedRoots.has(node) || detachedOwned.has(node)) return
-    // Document observers stop reporting from removed subtrees after delivering the removal.
-    detachedOwned.add(node)
-    so.observe(node, treeOptions)
+    if (node.ownerDocument !== document || (node.nodeType !== 1 && node.nodeType !== 11)) return
+    if (node instanceof ShadowRoot && node.mode !== 'open') return
+    if (!watchedRoots.has(node) && !detachedObserved.has(node)) {
+      detachedObserved.add(node)
+      so.observe(node, treeOptions)
+    }
+    // A subtree we already observe can acquire new shadow roots between mutations.
     if (node.shadowRoot) watchDetachedOwned(node.shadowRoot)
     for (const el of node.querySelectorAll('*')) if (el.shadowRoot) watchDetachedOwned(el.shadowRoot)
   }
-  const watchDetachedShadow = (root) => {
-    if (root?.mode !== 'open') return
-    if (!watchedRoots.has(root) && !detachedOwned.has(root) && !detachedShadowRoots.has(root)) {
-      detachedShadowRoots.add(root)
-      so.observe(root, { childList: true, subtree: true })
-    }
-    // A nested root may have been attached since the last insertion.
-    for (const el of root.querySelectorAll('*')) watchDetachedShadow(el.shadowRoot)
+  const detachedRoot = (node) => {
+    for (let parent; (parent = node instanceof ShadowRoot ? node.host : node.parentNode);) node = parent
+    return node
   }
+  const observeDetached = (node) => {
+    if (node instanceof Node && !node.isConnected) watchDetachedOwned(node)
+  }
+  // Put otherwise unseen moves and style writes in the same queue.
   const watchDetachedParent = (parent) => {
     if (!(parent instanceof Node) || parent.isConnected || parent.ownerDocument !== document) return
-    // Put the otherwise unseen move in the same queue as the transient style writes.
-    if (parent instanceof ShadowRoot) {
-      watchDetachedShadow(parent)
-      return
-    }
-    if (!detachedOwned.has(parent) && !detachedParents.has(parent)) {
-      detachedParents.add(parent)
-      so.observe(parent, { childList: true })
-    }
-    // The insertion event can name the host when the destination is inside its shadow tree.
-    watchDetachedShadow(parent.shadowRoot)
-    for (const el of parent.querySelectorAll?.('*') ?? []) watchDetachedShadow(el.shadowRoot)
+    const root = detachedRoot(parent)
+    observeDetached(root)
+    if (parent !== root) observeDetached(parent)
   }
   const watch = (root) => {
     watchedRoots.add(root)
