@@ -522,6 +522,35 @@ const captureInView = async () => {
   return held
 }
 
+const captureFractionalClip = () =>
+  onPage('', 'reduce', async (page) => {
+    const world = page.barkCheck
+    await capture(page, world, { x: 0, y: 0, w: 8, h: 8 }) // Later shots can use the view.
+    let held = true
+    // Playwright and Chromium round a size just below a whole pixel differently.
+    for (const [side, w, h] of [['width', 40.9995, 40], ['height', 40, 40.9995]]) {
+      const clip = { x: 8, y: 8, w, h }
+      let view = false
+      const watched = {
+        screenshot: (o) => {
+          view ||= !o.fullPage
+          return page.screenshot(o)
+        },
+      }
+      const png = await capture(watched, world, clip).catch((e) => {
+        if (!/^the check could not read \(not a fault of the part\): /.test(e.message)) throw e
+        return null
+      })
+      const full = { clip: { x: clip.x, y: clip.y, width: w, height: h }, fullPage: true, scale: 'device', caret: 'initial' }
+      const same = png === null || png === (await page.screenshot(full)).toString('base64')
+      if (view || !same) {
+        console.log(`    a clip with a fractional ${side} ${view ? 'used the view' : 'used the full page'}${same ? '' : ' and differed from the full-page shot'}`)
+        held = false
+      }
+    }
+    return held
+  }, { scale: 2 })
+
 /** A shot of the view on a page that moves after the view is read and before the shot, with no box placed against
     the view in the clip (the index's list, the page's one sticky box, is planted static): the page is put back, and
     the shot is taken again; on a move before every shot the capture is red by name as the check's own. */
@@ -775,6 +804,10 @@ export const REST_CASES = [
   {
     name: "at rest: a capture whose clip lies inside the view leaves the page's scroll as it was, read before and after each shot, on a page that moves under a full-page capture, and reads what a full-page shot draws, at 1440px and at 390px as a phone shows it",
     direct: captureInView,
+  },
+  {
+    name: 'at rest: a clip with a fractional width or height uses the full page or is refused by name',
+    direct: captureFractionalClip,
   },
   {
     name: "at rest: a shot of the view taken when the page moved after the view was read, with no box placed against the view in the clip, is taken again, and red by name as the check's own red when the page moves before every shot",
