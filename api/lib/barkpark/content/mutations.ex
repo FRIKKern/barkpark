@@ -289,10 +289,14 @@ defmodule Barkpark.Content.Mutations do
     audit_owner? = Barkpark.Audit.defer_emits() == :owner
 
     try do
-      opts = CreateDestination.resolve_batch_project(opts)
-
       result =
         Repo.transaction(fn ->
+          opts =
+            case CreateDestination.resolve_project_scope(opts) do
+              {:ok, scoped_opts} -> scoped_opts
+              {:error, reason} -> Repo.rollback(reason)
+            end
+
           Barkpark.Content.BatchFault.before_write!()
 
           :ok = CreateDestination.lock_batch_destinations!(mutations, dataset, opts)
@@ -325,6 +329,7 @@ defmodule Barkpark.Content.Mutations do
           if dry_run?, do: Repo.rollback({@dry_run_key, {tx_id, results}}), else: {tx_id, results}
         end)
 
+      {result, opts} = scope_batch_recovery(result, opts)
       result = Barkpark.Content.Mutations.CommittedRev.on_412(result, mutations, dataset, opts)
 
       case result do
@@ -393,6 +398,17 @@ defmodule Barkpark.Content.Mutations do
       if audit_owner?, do: Barkpark.Audit.finish_deferred(:rolled_back)
     end
   end
+
+  # Recovery runs after rollback and must use the same project workspace.
+  defp scope_batch_recovery({:error, {reason, _}} = result, opts)
+       when reason in [:rev_mismatch, :duplicate_of] do
+    case CreateDestination.resolve_project_scope(opts) do
+      {:ok, scoped_opts} -> {result, scoped_opts}
+      {:error, _} = error -> {error, opts}
+    end
+  end
+
+  defp scope_batch_recovery(result, opts), do: {result, opts}
 
   # Scan referrers once per consecutive run of removals (task-6b5e4b3e572d38c9).
   # A run starts after preceding mutations have landed, so their writes are
@@ -573,9 +589,11 @@ defmodule Barkpark.Content.Mutations do
     case bare(CreateDestination.requested_id(attrs), attrs["_type"] || attrs["type"]) do
       {:bare, id, type} ->
         case CreateDestination.exact_create_if_not_exists(id, type, dataset, opts) do
-          :publish -> {:ok, %{"createOrReplace" => Map.put(attrs, "_id", id), "publish" => true}}
-          :noop -> {:ok, m}
-          error -> error
+          decision when decision in [:publish, :noop] ->
+            {:ok, {:publish_if_not_exists, Map.put(attrs, "_id", id)}}
+
+          error ->
+            error
         end
 
       :not_bare ->
@@ -948,7 +966,6 @@ defmodule Barkpark.Content.Mutations do
        when is_map(attrs) do
     type = attrs["_type"] || attrs["type"]
     id = attrs["_id"] || attrs["doc_id"]
-    expected = if_rev(attrs)
 
     if type in @direct_publish_refused_types do
       {:error, {:direct_publish_unsupported, type}}
@@ -959,24 +976,7 @@ defmodule Barkpark.Content.Mutations do
           _ -> nil
         end
 
-      with :ok <- run_mutate_door_fences(:before_rev, type, existing, attrs, dataset, opts),
-           :ok <- ensure_rev(existing, expected, id && DraftId.published_id(id)),
-           :ok <- run_mutate_door_fences(:after_claim, type, existing, attrs, dataset, opts),
-           :ok <-
-             ensure_read_only_unchanged(
-               type,
-               existing,
-               incoming_content(attrs),
-               id,
-               dataset,
-               opts
-             ),
-           attrs = TitleDerivation.follow_on_publish(attrs, type, dataset, id, existing, opts),
-           {:ok, draft} <- Writer.build_document(type, attrs, dataset, opts),
-           {:ok, published} <-
-             Content.publish_built_draft(draft, type, dataset, [incumbent: existing] ++ opts) do
-        {:ok, published, "createOrReplace"}
-      end
+      direct_publish(type, attrs, id, existing, dataset, opts)
     end
   end
 
@@ -1010,6 +1010,23 @@ defmodule Barkpark.Content.Mutations do
          attrs = TitleDerivation.follow_on_replace(attrs, type, dataset, id, existing, opts),
          {:ok, doc} <- Content.create_document(type, attrs, dataset, with_if_rev(opts, expected)) do
       {:ok, doc, "createOrReplace"}
+    end
+  end
+
+  # The dated route publishes a bare conditional create through this internal operation.
+  defp apply_one({:publish_if_not_exists, attrs}, dataset, opts) do
+    type = attrs["_type"] || attrs["type"]
+    id = attrs["_id"]
+
+    case Content.get_document(id, type, dataset, opts) do
+      {:ok, existing} ->
+        create_if_not_exists_noop(existing, attrs)
+
+      {:error, :not_found} when type in @direct_publish_refused_types ->
+        {:error, {:direct_publish_unsupported, type}}
+
+      {:error, :not_found} ->
+        direct_publish(type, attrs, id, nil, dataset, Keyword.put(opts, :insert_only, true))
     end
   end
 
@@ -1376,6 +1393,22 @@ defmodule Barkpark.Content.Mutations do
   end
 
   defp apply_one(_, _, _), do: {:error, :malformed}
+
+  defp direct_publish(type, attrs, id, existing, dataset, opts) do
+    with :ok <- run_mutate_door_fences(:before_rev, type, existing, attrs, dataset, opts),
+         :ok <- ensure_rev(existing, if_rev(attrs), id && DraftId.published_id(id)),
+         :ok <- run_mutate_door_fences(:after_claim, type, existing, attrs, dataset, opts),
+         :ok <-
+           ensure_read_only_unchanged(type, existing, incoming_content(attrs), id, dataset, opts),
+         attrs = TitleDerivation.follow_on_publish(attrs, type, dataset, id, existing, opts),
+         {:ok, draft} <- Writer.build_document(type, attrs, dataset, opts) do
+      case Content.publish_built_draft(draft, type, dataset, [incumbent: existing] ++ opts) do
+        {:ok, published} -> {:ok, published, "createOrReplace"}
+        {:noop, existing} -> create_if_not_exists_noop(existing, attrs)
+        {:error, _} = error -> error
+      end
+    end
+  end
 
   @doc "Every key a mutation object may carry: its verbs (`publish` is also the direct-publish flag beside `createOrReplace`)."
   @spec mutation_verbs() :: [String.t()]

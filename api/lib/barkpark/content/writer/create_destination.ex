@@ -6,14 +6,19 @@ defmodule Barkpark.Content.Writer.CreateDestination do
   alias Barkpark.{Content, Repo, Tenancy}
   alias Barkpark.Content.{Document, DraftId, InsertOnly, Scope, WriteScope, Writer}
 
-  def resolve_batch_project(opts) do
+  def resolve_project_scope(opts) do
     # A project alone identifies the workspace for both lookups and writes.
-    with nil <- opts[:workspace_id],
-         project_id when is_binary(project_id) <- opts[:project_id],
-         %Tenancy.Project{workspace_id: workspace_id} <- Tenancy.get_project_by_id(project_id) do
-      Keyword.put(opts, :workspace_id, workspace_id)
-    else
-      _ -> opts
+    case {opts[:workspace_id], opts[:project_id]} do
+      {nil, project_id} when not is_nil(project_id) ->
+        with true <- is_binary(project_id),
+             %Tenancy.Project{workspace_id: workspace_id} <- Tenancy.get_project_by_id(project_id) do
+          {:ok, Keyword.put(opts, :workspace_id, workspace_id)}
+        else
+          _ -> {:error, {:not_found, "project not found"}}
+        end
+
+      _ ->
+        {:ok, opts}
     end
   end
 
@@ -103,15 +108,42 @@ defmodule Barkpark.Content.Writer.CreateDestination do
   end
 
   def previous_document(type, attrs, dataset, doc_id, opts) do
-    if opts[:exclusive] == :clone do
-      with :ok <- check_clone_destination(attrs, type, dataset, doc_id), do: {:ok, nil}
-    else
-      # Resolve an update target in the caller's workspace and project.
-      case Content.get_document(doc_id, type, dataset, opts) do
-        {:ok, doc} -> {:ok, doc}
-        _ -> {:ok, nil}
-      end
+    cond do
+      opts[:exclusive] == :clone ->
+        with :ok <- check_clone_destination(attrs, type, dataset, doc_id), do: {:ok, nil}
+
+      InsertOnly.requested?(opts) ->
+        with :ok <- check_draft_twin(doc_id, type, dataset, attrs), do: {:ok, nil}
+
+      true ->
+        # Resolve an update target in the caller's workspace and project.
+        case Content.get_document(doc_id, type, dataset, opts) do
+          {:ok, doc} -> {:ok, doc}
+          _ -> {:ok, nil}
+        end
     end
+  end
+
+  def destination_opts(attrs, opts) do
+    Keyword.merge(opts,
+      workspace_id: attrs["workspace_id"] || :shared_only,
+      project_id: attrs["project_id"]
+    )
+  end
+
+  def check_draft_twin(id, type, dataset, attrs) do
+    draft_id = DraftId.draft_id(id)
+    opts = destination_opts(attrs, [])
+
+    # Any draft in the destination blocks a conditional publish.
+    query =
+      from(d in Document, where: d.doc_id == ^draft_id and d.type == ^type)
+      |> Scope.scope_to_workspace(opts[:workspace_id], opts[:project_id])
+      |> WriteScope.scope_to_dataset(dataset, opts)
+
+    if Repo.exists?(query),
+      do: {:error, {:draft_twin_exists, DraftId.published_id(id)}},
+      else: :ok
   end
 
   def insert(attrs, type, dataset, doc_id, opts) do

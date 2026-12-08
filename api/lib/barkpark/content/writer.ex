@@ -487,6 +487,8 @@ defmodule Barkpark.Content.Writer do
   `%Document{}` (its `id` is the existing draft row's id when one exists, else
   nil). No revision, event, audit row or `:after_save` hook.
 
+  With `:insert_only`, an existing draft returns a `:draft_twin_exists` error.
+
   The mutate door's direct publish (`{"createOrReplace": doc, "publish": true}`)
   hands this to `Lifecycle.publish_built_draft/4`, so a document lands on its
   published row in one row write instead of a draft insert, a publish and a
@@ -912,22 +914,24 @@ defmodule Barkpark.Content.Writer do
           {:ok, Document.t()} | {:error, term()}
   def clone_document(doc, type, dataset, opts \\ [])
       when is_map(doc) and is_binary(type) and is_binary(dataset) do
-    {suffix, opts} = Keyword.pop(opts, :title_suffix)
-    {new_id, opts} = Keyword.pop_lazy(opts, :doc_id, fn -> generate_id(type) end)
-    {src_title, new_title} = copy_title(Map.get(doc, :title), suffix)
-    src_content = doc |> clone_content(type, dataset) |> retitle_copy(src_title, new_title)
+    with {:ok, opts} <- CreateDestination.resolve_project_scope(opts) do
+      {suffix, opts} = Keyword.pop(opts, :title_suffix)
+      {new_id, opts} = Keyword.pop_lazy(opts, :doc_id, fn -> generate_id(type) end)
+      {src_title, new_title} = copy_title(Map.get(doc, :title), suffix)
+      src_content = doc |> clone_content(type, dataset) |> retitle_copy(src_title, new_title)
 
-    create_document(
-      type,
-      %{
-        "doc_id" => new_id,
-        "title" => new_title,
-        "status" => "draft",
-        "content" => src_content
-      },
-      dataset,
-      Keyword.put(opts, :exclusive, :clone)
-    )
+      create_document(
+        type,
+        %{
+          "doc_id" => new_id,
+          "title" => new_title,
+          "status" => "draft",
+          "content" => src_content
+        },
+        dataset,
+        Keyword.put(opts, :exclusive, :clone)
+      )
+    end
   end
 
   defp copy_title(title, nil) do

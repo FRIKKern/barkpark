@@ -53,6 +53,7 @@ defmodule Barkpark.Content.Lifecycle do
   }
 
   alias Barkpark.Content.Papers.{BlockOps, SlugOwner}
+  alias Barkpark.Content.Writer.CreateDestination
   alias Barkpark.PortableDoc.Projection
 
   # TIMED: the publish/lifecycle hot path had ZERO telemetry, so "what is p95 of
@@ -108,9 +109,12 @@ defmodule Barkpark.Content.Lifecycle do
   event and audit row. When `draft.id` names an existing draft row, that row is
   deleted, as a publish deletes its draft. Called by the mutate door's direct
   publish (task-6e2552cdeb223fa2).
+
+  With `:insert_only`, an existing published row returns `{:noop, existing}`
+  and a draft twin causes a refusal. Both rows are preserved.
   """
   @spec publish_built_draft(Document.t(), String.t(), String.t(), keyword()) ::
-          {:ok, Document.t()} | {:error, term()}
+          {:ok, Document.t()} | {:noop, Document.t()} | {:error, term()}
   def publish_built_draft(%Document{} = draft, type, dataset, opts \\ []) do
     opts = Keyword.put(opts, :built_draft, true)
 
@@ -514,25 +518,33 @@ defmodule Barkpark.Content.Lifecycle do
                     {:error, reason} -> Repo.rollback(reason)
                   end
 
-                  # Draft row first, then the published row: the lock order every
-                  # two-row write keeps (see `do_unpublish_document/4`).
-                  :ok = lock_draft_row(draft, opts)
-
                   {pub_result, prev_pub_rev} =
-                    case Content.get_document(pid, type, dataset, opts) do
-                      {:ok, existing} ->
-                        existing = lock_published_row(existing, type)
-                        :ok = run_in_transaction_fences(fences, type, existing, pub_attrs, opts)
-                        pub_attrs = advance_paper_publish_revision(pub_attrs, existing, type)
-                        {existing |> Document.changeset(pub_attrs) |> Repo.update(), existing.rev}
+                    if InsertOnly.requested?(opts) do
+                      {insert_published_if_missing(pid, type, dataset, pub_attrs, opts), nil}
+                    else
+                      # Keep the two-row lock order used by unpublish.
+                      :ok = lock_draft_row(draft, opts)
 
-                      _ ->
-                        {%Document{} |> Document.changeset(pub_attrs) |> Repo.insert(), nil}
+                      case Content.get_document(pid, type, dataset, opts) do
+                        {:ok, existing} ->
+                          existing = lock_published_row(existing, type)
+                          :ok = run_in_transaction_fences(fences, type, existing, pub_attrs, opts)
+                          pub_attrs = advance_paper_publish_revision(pub_attrs, existing, type)
+
+                          {existing |> Document.changeset(pub_attrs) |> Repo.update(),
+                           existing.rev}
+
+                        _ ->
+                          {%Document{} |> Document.changeset(pub_attrs) |> Repo.insert(), nil}
+                      end
                     end
 
                   case pub_result do
-                    {:error, cs} ->
-                      Repo.rollback(cs)
+                    {:noop, _} = noop ->
+                      noop
+
+                    {:error, reason} ->
+                      Repo.rollback(reason)
 
                     {:ok, published} ->
                       # Rev-fenced: if a concurrent write bumped the draft since
@@ -547,6 +559,9 @@ defmodule Barkpark.Content.Lifecycle do
                 end)
 
               case txn do
+                {:ok, {:noop, _} = noop} ->
+                  noop
+
                 {:ok, {published, prev_pub_rev}} ->
                   Broadcast.tap_broadcast(
                     {:ok, published},
@@ -570,6 +585,9 @@ defmodule Barkpark.Content.Lifecycle do
           # draft in place, so the terminal-refusal draft discard runs here.
           # Nothing else below applies — no row was published.
           case result do
+            {:noop, _} = noop ->
+              noop
+
             {:error, {:duplicate_of, _}} = refused when built_draft ->
               refused
 
@@ -626,6 +644,35 @@ defmodule Barkpark.Content.Lifecycle do
       # to 422/422/422/503.
       {:error, _reason} = error ->
         error
+    end
+  end
+
+  defp insert_published_if_missing(pid, type, dataset, attrs, opts) do
+    scoped_opts = CreateDestination.destination_opts(attrs, opts)
+
+    case read_incumbent(pid, type, dataset, scoped_opts) do
+      %Document{} = existing ->
+        {:noop, existing}
+
+      nil ->
+        with :ok <- CreateDestination.check_draft_twin(pid, type, dataset, attrs) do
+          # The unique index can still find a writer that skipped the lock.
+          # The savepoint keeps the batch usable so it can read the winner.
+          %Document{}
+          |> Document.changeset(attrs)
+          |> Repo.insert(mode: :savepoint)
+          |> InsertOnly.conflict_on_duplicate()
+          |> case do
+            {:error, :conflict} = conflict ->
+              case read_incumbent(pid, type, dataset, scoped_opts) do
+                nil -> conflict
+                existing -> {:noop, existing}
+              end
+
+            result ->
+              result
+          end
+        end
     end
   end
 
@@ -1470,6 +1517,9 @@ defmodule Barkpark.Content.Lifecycle do
   # deleted as the two-step publish would; with no row there is nothing to do.
   defp remove_draft(%Document{} = draft, opts) do
     cond do
+      InsertOnly.requested?(opts) ->
+        :ok
+
       not Keyword.get(opts, :built_draft, false) ->
         fenced_delete(draft)
 
