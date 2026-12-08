@@ -81,6 +81,12 @@ describe("a control's pieces, the third list", () => {
     expect(step[0].slot).toMatch(/^the first button in /)
     for (const s of SLOTS) expect(s.first === undefined || s.first === true, s.slot).toBe(true)
   })
+  it.each([
+    ['ui-tabs', 'ui-tabs-indicator'],
+    ['ui-segmented-control', 'ui-segmented-control-indicator'],
+  ])('holds the %s placement slot to its indicator', (control, indicator) => {
+    expect(SLOTS.find(({ slot }) => slot === indicator)?.at).toBe(`${control} ${indicator}`)
+  })
   it("holds each sliding indicator to its own six place variables, each a number of pixels, and no other piece to them", () => {
     const own = { 'ui-tabs-indicator': '--active-tab-', 'ui-segmented-control-indicator': '--segmented-control-indicator-' }
     for (const [slot, prefix] of Object.entries(own)) {

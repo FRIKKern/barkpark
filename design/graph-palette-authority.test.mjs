@@ -15,12 +15,7 @@
 // tokens.json — invisible to the CSS gates because Canvas 2D never consumes
 // `var()`. That is the Canvas-drift class this file closes.
 //
-// ENROLMENT IS A PREDICATE, NOT A LIST: every file named bp-graph.js under the
-// repo (minus node_modules / .claude worktrees / _build) enrols itself, so a
-// fifth copy is covered the day it lands. An enumeration would go stale the
-// same way the template snapshots once did. That walk now lives in
-// design/bp-graph-copies.mjs so every gate with the same subjects shares ONE
-// rule — two enumerations that disagree are worse than one.
+// These tests read the canonical script. The drift check covers its mirrors.
 //
 // Every scan here is paired with a CONTROL that fires on planted input, because
 // a colour regex that matches nothing would otherwise report a perfect green
@@ -29,9 +24,9 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { join, dirname, relative } from "node:path";
+import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
-import { findCopies } from "./bp-graph-copies.mjs";
+import { CANONICAL_REL } from "./bp-graph-copies.mjs";
 
 const REPO = join(dirname(fileURLToPath(import.meta.url)), "..");
 
@@ -199,11 +194,7 @@ function describeViolation(h) {
     : `${h.sink} = "${h.value}" (${h.kind})`;
 }
 
-const copies = findCopies(REPO).map((p) => ({
-  path: p,
-  rel: relative(REPO, p),
-  src: readFileSync(p, "utf8"),
-}));
+const src = readFileSync(join(REPO, CANONICAL_REL), "utf8");
 
 const tokens = JSON.parse(readFileSync(join(REPO, "design/tokens.json"), "utf8"));
 const graphTokens = tokens.color.graphCanvas.graph;
@@ -317,57 +308,39 @@ test("control: an unclassifiable notation is refused, not passed over", () => {
   }
 });
 
-// ── enrolment ────────────────────────────────────────────────────────────────
-
-test("at least the four declared bp-graph.js copies enrol by predicate", () => {
-  assert.ok(copies.length >= 4, `expected >= 4 bp-graph.js copies, found ${copies.length}: ${copies.map((c) => c.rel)}`);
-  for (const want of [
-    "api/priv/static/assets/bp-graph.js",
-    "web/public/bp-graph.js",
-    "templates/search-starter/public/bp-graph.js",
-    "templates/astro-search-starter/public/bp-graph.js",
-  ]) {
-    assert.ok(copies.some((c) => c.rel === want), `${want} did not enrol — the walk missed it`);
-  }
+test(`${CANONICAL_REL}: carries exactly one generated palette region`, () => {
+  assert.ok(splitAtMarkers(src), `${CANONICAL_REL} has no single well-formed ${BEGIN} … ${END} pair`);
 });
 
-// ── the authority claim, per copy ────────────────────────────────────────────
+test(`${CANONICAL_REL}: the generated region actually holds colour literals`, () => {
+  // Guards the vacuous direction: an empty region would make the
+  // outside-is-clean assertion below trivially true.
+  const parts = splitAtMarkers(src);
+  assert.ok(parts);
+  assert.ok(colorsIn(parts.inside).length >= 50,
+    `expected the emitted palette to carry many literals, got ${colorsIn(parts.inside).length}`);
+});
 
-for (const copy of copies) {
-  test(`${copy.rel}: carries exactly one generated palette region`, () => {
-    assert.ok(splitAtMarkers(copy.src), `${copy.rel} has no single well-formed ${BEGIN} … ${END} pair`);
-  });
+test(`${CANONICAL_REL}: NO Canvas colour sink outside the generated region takes a literal`, () => {
+  // The notation axis. COLOR_RE below sees hex and numeric rgb/hsl anywhere;
+  // this sees EVERY notation, at the sinks Canvas consumes — including the
+  // named colours that used to leave this file green at 17/17.
+  const parts = splitAtMarkers(src);
+  assert.ok(parts);
+  const bad = sinkViolations(parts.outside);
+  assert.deepEqual(bad.map(describeViolation), [],
+    `${CANONICAL_REL} paints ${bad.length} colour(s) design/tokens.json never wrote, straight into a Canvas colour sink. ` +
+    `Move the value into color.graphCanvas.graph and re-run: node design/emit.mjs --write`);
+});
 
-  test(`${copy.rel}: the generated region actually holds colour literals`, () => {
-    // Guards the vacuous direction: an empty region would make the
-    // outside-is-clean assertion below trivially true.
-    const parts = splitAtMarkers(copy.src);
-    assert.ok(parts);
-    assert.ok(colorsIn(parts.inside).length >= 50,
-      `expected the emitted palette to carry many literals, got ${colorsIn(parts.inside).length}`);
-  });
-
-  test(`${copy.rel}: NO Canvas colour sink outside the generated region takes a literal`, () => {
-    // The notation axis. COLOR_RE below sees hex and numeric rgb/hsl anywhere;
-    // this sees EVERY notation, at the sinks Canvas consumes — including the
-    // named colours that used to leave this file green at 17/17.
-    const parts = splitAtMarkers(copy.src);
-    assert.ok(parts);
-    const bad = sinkViolations(parts.outside);
-    assert.deepEqual(bad.map(describeViolation), [],
-      `${copy.rel} paints ${bad.length} colour(s) design/tokens.json never wrote, straight into a Canvas colour sink. ` +
-      `Move the value into color.graphCanvas.graph and re-run: node design/emit.mjs --write`);
-  });
-
-  test(`${copy.rel}: NO colour literal lives outside the generated region`, () => {
-    const parts = splitAtMarkers(copy.src);
-    assert.ok(parts);
-    const strays = colorsIn(parts.outside);
-    assert.deepEqual(strays, [],
-      `${copy.rel} paints ${strays.length} colour(s) design/tokens.json never wrote: ${[...new Set(strays)].join(", ")}. ` +
-      `Move the value into color.graphCanvas.graph and re-run: node design/emit.mjs --write`);
-  });
-}
+test(`${CANONICAL_REL}: NO colour literal lives outside the generated region`, () => {
+  const parts = splitAtMarkers(src);
+  assert.ok(parts);
+  const strays = colorsIn(parts.outside);
+  assert.deepEqual(strays, [],
+    `${CANONICAL_REL} paints ${strays.length} colour(s) design/tokens.json never wrote: ${[...new Set(strays)].join(", ")}. ` +
+    `Move the value into color.graphCanvas.graph and re-run: node design/emit.mjs --write`);
+});
 
 // ── the emitted values are token values ──────────────────────────────────────
 
@@ -383,9 +356,8 @@ test("every literal in the generated region is a value tokens.json carries", () 
   walk(graphTokens);
   assert.ok(tokenColors.size >= 50, `control: expected many token colours, got ${tokenColors.size}`);
 
-  const canonical = copies.find((c) => c.rel === "api/priv/static/assets/bp-graph.js");
-  assert.ok(canonical, "the canonical copy must enrol");
-  const parts = splitAtMarkers(canonical.src);
+  const parts = splitAtMarkers(src);
+  assert.ok(parts);
   const unsourced = [...new Set(colorsIn(parts.inside))].filter((c) => !tokenColors.has(c));
   assert.deepEqual(unsourced, [],
     `the generated region holds colour(s) absent from design/tokens.json color.graphCanvas.graph: ${unsourced.join(", ")}`);
