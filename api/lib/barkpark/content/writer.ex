@@ -22,6 +22,7 @@ defmodule Barkpark.Content.Writer do
     Document,
     DraftId,
     Encryption,
+    Envelope,
     LabelSpine,
     Labels,
     SchemaDefinition,
@@ -2182,15 +2183,14 @@ defmodule Barkpark.Content.Writer do
 
   # ── Envelope coercion + id/rev generation ─────────────────────────────────
 
-  @reserved_in ~w(_id _type _rev _draft _publishedId _createdAt _updatedAt doc_id type dataset rev title status content)
-  @derived_on_read ~w(_draft _publishedId _createdAt _updatedAt)
+  @reserved_in Envelope.reserved_keys() ++ ~w(doc_id type dataset rev title status content)
 
   @doc false
   def from_envelope(attrs, own_status? \\ false) do
     cond do
       # Legacy shape: honor a Sanity "_id" with no "doc_id"; drop what a read derives.
       Map.has_key?(attrs, "content") and is_map(Map.get(attrs, "content")) ->
-        attrs = Map.update!(attrs, "content", &Map.drop(&1, @derived_on_read))
+        attrs = Envelope.drop_reserved_from_content(attrs)
 
         case {Map.get(attrs, "doc_id"), Map.get(attrs, "_id")} do
           {nil, id} when is_binary(id) and id != "" -> Map.put(attrs, "doc_id", id)
@@ -2382,21 +2382,23 @@ defmodule Barkpark.Content.Writer do
   # arm's `protected` list) and `id` was silently STORED; both moved nothing and
   # both said nothing. `unset` is deliberately not guarded: `unset: ["id"]` is
   # how a caller removes a junk key an unpatched writer already stored.
-  def refuse_bare_id(%{} = fields, :patch) do
-    case Enum.filter(~w(id _id), &Map.has_key?(fields, &1)) do
-      [] ->
-        :ok
+  def refuse_bare_id(%{"id" => _}, :patch) do
+    {:error,
+     bare_id_changeset(
+       "`id` is not the document id here — a patch addresses the document by the op's " <>
+         "own `id`, and `set`/`setIfMissing` fields are merged INTO content, so `id` " <>
+         "would move nothing. Drop it (a create/createOrReplace carrying a nested `content` " <>
+         "map is the way to store a content field named `id`); `unset: [\"id\"]` " <>
+         "deletes such a key if an older writer already stored one."
+     )}
+  end
 
-      [key | _] ->
-        {:error,
-         bare_id_changeset(
-           "`#{key}` is not the document id here — a patch addresses the document by the op's " <>
-             "own `id`, and `set`/`setIfMissing` fields are merged INTO content, so `#{key}` " <>
-             "would move nothing. Drop it (a create/createOrReplace carrying a nested `content` " <>
-             "map is the way to store a content field named `#{key}`); `unset: [\"#{key}\"]` " <>
-             "deletes such a key if an older writer already stored one."
-         )}
-    end
+  def refuse_bare_id(%{"_id" => _}, :patch) do
+    {:error,
+     bare_id_changeset(
+       "`_id` is not the document id here. A patch addresses the document by the op's " <>
+         "own `id`. The envelope reserves `_id`."
+     )}
   end
 
   # Malformed op payloads (a non-map `setIfMissing`, say) are ignored rather
