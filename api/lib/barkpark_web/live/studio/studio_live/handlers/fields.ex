@@ -516,7 +516,9 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.Fields do
   # author sees), then the stored document (title column for `title`, content
   # otherwise).
   def slug_generate(%{"field" => field}, socket) do
-    source = BarkparkWeb.Components.FieldInputs.slug_source(socket.assigns[:editor_schema], field)
+    fields = Map.get(socket.assigns[:editor_schema] || %{}, :fields)
+    definition = StudioLive.Path.field_at(fields, [field])
+    source = BarkparkWeb.Components.FieldInputs.slug_source_of(definition)
     form = socket.assigns[:editor_form] || %{}
     doc = socket.assigns[:editor_doc]
 
@@ -535,7 +537,7 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.Fields do
 
     case value do
       t when is_binary(t) and t != "" ->
-        posted = %{field => document_slug(t)}
+        posted = %{field => document_slug(t, definition["options"])}
         {posted, held} = HeldFields.stored(socket, posted, [field])
         saved = Shared.do_autosave(socket, posted, :slug_derive)
 
@@ -634,6 +636,52 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.Fields do
     |> :unicode.characters_to_nfd_binary()
     |> String.replace(~r/\p{Mn}/u, "")
     |> Barkpark.Tenancy.slugify()
+  end
+
+  defp document_slug(value, options) do
+    limit =
+      case options do
+        %{"maxLength" => length} when is_number(length) -> length
+        _ -> 200
+      end
+
+    case options do
+      %{"slugify" => "nb"} -> value |> norwegian_slug() |> truncate_norwegian_slug(trunc(limit))
+      _ -> value |> document_slug() |> truncate_default_slug(limit)
+    end
+  end
+
+  defp truncate_norwegian_slug(slug, limit) do
+    # The slug is ASCII here. JS slice counts a negative end from the right.
+    length = if limit < 0, do: max(byte_size(slug) + limit, 0), else: limit
+    slug |> binary_slice(0, length) |> String.trim_trailing("-")
+  end
+
+  # Match speakingurl's word cutoff on the existing default transliteration.
+  defp truncate_default_slug(slug, limit) when limit > 1 and byte_size(slug) > limit do
+    length = trunc(limit)
+    <<prefix::binary-size(length), next, _::binary>> = slug
+
+    case {next, List.last(:binary.matches(prefix, "-"))} do
+      {?-, _} -> prefix
+      {_, {separator, 1}} -> binary_part(prefix, 0, separator)
+      _ -> binary_part(prefix, 0, length - 1)
+    end
+  end
+
+  defp truncate_default_slug(slug, _limit), do: slug
+
+  # React Studio's nb table follows norskSlug's normalization and mark range.
+  defp norwegian_slug(value) do
+    value
+    |> String.downcase()
+    |> String.replace("æ", "ae")
+    |> String.replace("ø", "o")
+    |> String.replace("å", "a")
+    |> String.normalize(:nfkd)
+    |> String.replace(~r/[\x{0300}-\x{036F}]/u, "")
+    |> String.replace(~r/[^a-z0-9]+/, "-")
+    |> String.trim("-")
   end
 
   # A change from an input with no name is not a field edit. LiveView posts the
