@@ -6,7 +6,8 @@ const require = createRequire(import.meta.url)
 const webManifest = () => require.resolve('@ui-sdk/web/package.json')
 
 export const installedUiSdkVersion = () => JSON.parse(readFileSync(webManifest(), 'utf8')).version
-export const readWebCss = () => readFileSync(join(dirname(webManifest()), 'browser', 'web.css'), 'utf8')
+export const webCssPath = () => join(dirname(webManifest()), 'browser', 'web.css')
+export const readWebCss = () => readFileSync(webCssPath(), 'utf8')
 
 let customElementsCache
 export function readCustomElements() {
