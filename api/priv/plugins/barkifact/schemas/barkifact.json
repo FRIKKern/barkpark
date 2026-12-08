@@ -8,7 +8,7 @@
       "name": "title",
       "title": "Title",
       "type": "string",
-      "validation": { "required": true, "pattern": "\\S" }
+      "validation": { "required": true, "pattern": "(*UTF)[^\\p{Z}\\t-\\r\\x{85}]" }
     },
     { "name": "description", "title": "Description", "type": "text" },
     { "name": "icon", "title": "Icon", "type": "string" },
@@ -62,7 +62,7 @@
               "path": { "type": "string" },
               "contentType": { "type": "string" },
               "text": { "type": "string" },
-              "assetRef": { "type": "string", "pattern": "\\S" }
+              "assetRef": { "type": "string", "pattern": "(*UTF)[^\\p{Z}\\t-\\r\\x{85}]" }
             },
             "oneOf": [
               { "required": ["text"] },
@@ -85,7 +85,7 @@
               "type": "array",
               "items": {
                 "type": "string",
-                "pattern": "\\S"
+                "pattern": "(*UTF)[^\\p{Z}\\t-\\r\\x{85}]"
               },
               "uniqueItems": true
             },

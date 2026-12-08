@@ -3,6 +3,7 @@ defmodule Barkpark.Plugins.Barkifact.ContractTest do
   use Barkpark.DataCase, async: false
 
   @moduletag :requires_plugins
+  @unicode_blanks ["\u3000", "\u2003", "\u00A0"]
 
   alias Barkpark.{Content, Tenancy}
   alias Barkpark.Content.{SchemaDefinition, Validation}
@@ -95,6 +96,12 @@ defmodule Barkpark.Plugins.Barkifact.ContractTest do
       %{schema: schema}
     end
 
+    test "rejects a title made of Unicode whitespace", %{schema: schema} do
+      for blank <- @unicode_blanks do
+        assert {:error, %{"title" => _}} = Validation.validate(document(%{}), blank, schema)
+      end
+    end
+
     test "stores an HTML fragment in Entry", %{schema: schema} do
       assert schema.dataset == "test"
 
@@ -175,6 +182,14 @@ defmodule Barkpark.Plugins.Barkifact.ContractTest do
       end
     end
 
+    test "rejects a capability made of Unicode whitespace", %{schema: schema} do
+      for blank <- @unicode_blanks do
+        attrs = document(%{"capabilities" => %{"capabilities" => ["db", blank]}})
+
+        assert {:error, %{"capabilities" => _}} = Validation.validate(attrs, "Arrivals", schema)
+      end
+    end
+
     test "accepts text and asset files, including a zero-byte text file", %{schema: schema} do
       text = file(%{"size" => 0, "text" => ""})
 
@@ -188,6 +203,15 @@ defmodule Barkpark.Plugins.Barkifact.ContractTest do
 
       attrs = document(%{"files" => [text, asset]})
       assert {:ok, ^attrs} = Validation.validate(attrs, "Arrivals", schema)
+    end
+
+    test "rejects an asset reference made of Unicode whitespace", %{schema: schema} do
+      for blank <- @unicode_blanks do
+        asset = file(%{"assetRef" => blank}) |> Map.delete("text")
+        attrs = document(%{"files" => [asset]})
+
+        assert {:error, %{"files" => _}} = Validation.validate(attrs, "Arrivals", schema)
+      end
     end
 
     test "rejects invalid or incomplete file records", %{schema: schema} do

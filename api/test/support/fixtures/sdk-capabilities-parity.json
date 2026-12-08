@@ -360,6 +360,46 @@
       "method": "POST",
       "path_template": "/v1/plugins/bulldocs/papers/:slug/proposals",
       "sdk_method": "client.proposePaperEdits"
+    },
+    {
+      "method": "DELETE",
+      "path_template": "/w/:workspace_slug/p/:project_slug/v1/barkifacts/:id",
+      "sdk_method": "client.barkifacts.delete"
+    },
+    {
+      "method": "GET",
+      "path_template": "/w/:workspace_slug/p/:project_slug/v1/barkifacts/:id/files",
+      "sdk_method": "client.barkifacts.files"
+    },
+    {
+      "method": "GET",
+      "path_template": "/w/:workspace_slug/p/:project_slug/v1/barkifacts",
+      "sdk_method": "client.barkifacts.list"
+    },
+    {
+      "method": "POST",
+      "path_template": "/w/:workspace_slug/p/:project_slug/v1/barkifacts",
+      "sdk_method": "client.barkifacts.publish"
+    },
+    {
+      "method": "GET",
+      "path_template": "/w/:workspace_slug/p/:project_slug/v1/barkifacts/:id",
+      "sdk_method": "client.barkifacts.read"
+    },
+    {
+      "method": "GET",
+      "path_template": "/w/:workspace_slug/p/:project_slug/v1/barkifacts/:id",
+      "sdk_method": "client.barkifacts.readFile"
+    },
+    {
+      "method": "PUT",
+      "path_template": "/w/:workspace_slug/p/:project_slug/v1/barkifacts/:id",
+      "sdk_method": "client.barkifacts.update"
+    },
+    {
+      "method": "GET",
+      "path_template": "/w/:workspace_slug/p/:project_slug/v1/barkifacts/:id/versions",
+      "sdk_method": "client.barkifacts.versions"
     }
   ],
   "generated_at": "2026-12-08T07:33:03Z",

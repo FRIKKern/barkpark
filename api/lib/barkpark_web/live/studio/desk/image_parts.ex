@@ -152,33 +152,32 @@ defmodule BarkparkWeb.Studio.Desk.ImageParts do
     <style>
       .dk .dk-edit fieldset.editor-field > .field-actions { top: -34px; }
       .dk .dk-edit .dk-image-part { margin-top: 32px; }
-      .dk .dk-edit .bp-mp-crop { box-sizing: border-box; display: grid; place-items: center; width: 25px; height: 25px; padding: 0; border: 0; border-radius: 3px; background: var(--dk-glass); box-shadow: inset 0 0 0 1px var(--dk-line); color: var(--dk-icon-muted); cursor: pointer; }
+      .dk .dk-edit .bp-mp-crop { box-sizing: border-box; display: grid; place-items: center; width: 25px; height: 25px; padding: 0; border: 0; border-radius: var(--bark-corner); corner-shape: var(--bark-knit); background: var(--bark-raised-background); box-shadow: inset 0 0 0 1px var(--bark-base-input); color: var(--bark-base-muted-foreground); cursor: pointer; }
       .dk .dk-edit .bp-mp-crop svg { width: 21px; height: 21px; }
       @media (max-width: 768px) and (pointer: coarse) { .dk .dk-edit .bp-mp-crop { width: 44px; height: 44px; } }
-      .dk.dk-crop-layer { --dk-crop-line: rgb(255 255 255 / 0.5); --dk-crop-line-hot: rgb(255 255 255); --dk-crop-handle: rgb(255 255 255); --dk-crop-handle-ring: rgb(0 0 0); --dk-crop-dim: rgb(0 0 0 / 0.5); position: fixed; z-index: 60; display: grid; place-items: center; grid-template-rows: minmax(0, 1fr); background: var(--dk-backdrop); color: var(--dk-fg); font-size: 13px; line-height: 19px; }
-      .dk.dk-crop-layer .dk-crop-dialog { box-sizing: border-box; width: min(640px, calc(100% - 24px)); max-height: calc(100% - 24px); display: flex; flex-direction: column; border-radius: 6px; background: var(--dk-bg); box-shadow: var(--dk-popover-shadow); }
+      .dk.dk-crop-layer { position: fixed; z-index: 60; display: grid; place-items: center; grid-template-rows: minmax(0, 1fr); background: color-mix(in srgb, var(--bark-base-background) 65%, transparent); color: var(--bark-base-foreground); font-size: 13px; line-height: 19px; }
+      .dk.dk-crop-layer .dk-crop-dialog { box-sizing: border-box; width: min(640px, calc(100% - 24px)); max-height: calc(100% - 24px); display: flex; flex-direction: column; border-radius: var(--bark-corner); corner-shape: var(--bark-knit); background: var(--bark-base-background); box-shadow: 0 0 0 1px var(--bark-raised-input); }
       .dk.dk-crop-layer .dk-dialog-head { display: flex; align-items: center; justify-content: space-between; padding: 12px 12px 0 20px; }
       .dk.dk-crop-layer h2 { margin: 0; font-size: 13px; line-height: 19px; font-weight: 600; }
-      .dk.dk-crop-layer .dk-dialog-close { display: grid; place-items: center; width: 25px; height: 25px; padding: 0; border: 0; border-radius: 3px; background: none; color: var(--dk-icon-muted); cursor: pointer; }
-      .dk.dk-crop-layer .dk-dialog-close:hover { background: var(--dk-icon-hover); color: var(--dk-fg); }
-      .dk.dk-crop-layer :is(button, [tabindex]):focus-visible { outline: 1px solid var(--dk-focus-ring); outline-offset: -1px; }
+      .dk.dk-crop-layer .dk-dialog-close { display: grid; place-items: center; width: 25px; height: 25px; padding: 0; border: 0; border-radius: var(--bark-corner); corner-shape: var(--bark-knit); background: none; color: var(--bark-base-muted-foreground); cursor: pointer; }
+      .dk.dk-crop-layer .dk-dialog-close:hover { background: var(--bark-base-muted-hover); color: var(--bark-base-foreground); }
       .dk.dk-crop-layer .dialog-body { padding: 8px 20px; overflow: auto; }
       .dk.dk-crop-layer .label { font-weight: 500; margin: 32px 0 4px; }
-      .dk.dk-crop-layer .muted { max-width: 464px; margin: 0; color: var(--dk-muted); }
-      .dk.dk-crop-layer .hotspot-tool { position: relative; margin: 12px 0 28px; display: flex; justify-content: center; padding: 12px; background: repeating-conic-gradient(var(--dk-fill-soft) 0 25%, var(--dk-bg) 0 50%) 0 0 / 16px 16px; box-shadow: inset 0 0 0 1px var(--dk-border); }
+      .dk.dk-crop-layer .muted { max-width: 464px; margin: 0; color: var(--bark-base-muted-foreground); }
+      .dk.dk-crop-layer .hotspot-tool { position: relative; margin: 12px 0 28px; display: flex; justify-content: center; padding: 12px; background: repeating-conic-gradient(var(--bark-raised-selected) 0 25%, var(--bark-base-background) 0 50%) 0 0 / 16px 16px; box-shadow: inset 0 0 0 1px var(--bark-base-border); }
       .dk.dk-crop-layer .hotspot-tool > svg { max-width: 100%; height: auto; overflow: visible; user-select: none; }
-      .dk.dk-crop-layer .crop-dim { fill: var(--dk-crop-dim); }
+      .dk.dk-crop-layer .crop-dim { fill: color-mix(in srgb, light-dark(var(--bark-raised-foreground), var(--bark-raised-background)) 50%, transparent); }
       .dk.dk-crop-layer .crop-area { fill: transparent; cursor: move; }
-      .dk.dk-crop-layer .crop-rect { fill: none; stroke: var(--dk-crop-line); stroke-width: 1; pointer-events: none; outline: none; }
-      .dk.dk-crop-layer .hotspot { fill: transparent; stroke: var(--dk-crop-line); stroke-width: 1; cursor: move; outline: none; }
+      .dk.dk-crop-layer .crop-rect { fill: none; stroke: color-mix(in srgb, light-dark(var(--bark-raised-background), var(--bark-raised-foreground)) 65%, transparent); stroke-width: 1; pointer-events: none; outline: none; }
+      .dk.dk-crop-layer .hotspot { fill: transparent; stroke: color-mix(in srgb, light-dark(var(--bark-raised-background), var(--bark-raised-foreground)) 65%, transparent); stroke-width: 1; cursor: move; outline: none; }
       .dk.dk-crop-layer .hotspot-tool:is(:has(.crop-area:hover), :has(.handle-hit[data-handle^=crop]:hover), [data-dragging=crop]) .crop-rect,
-      .dk.dk-crop-layer .hotspot-tool:is(:has(.hotspot:hover), :has(.handle-hit[data-handle=hotspotHandle]:hover), [data-dragging=hotspot]) .hotspot { stroke: var(--dk-crop-line-hot); }
-      .dk.dk-crop-layer .crop-rect:focus-visible, .dk.dk-crop-layer .hotspot:focus-visible { stroke: var(--dk-focus-ring); stroke-width: 2; }
-      .dk.dk-crop-layer :is(.hotspot-handle, .crop-handle) { fill: var(--dk-crop-handle); stroke: var(--dk-crop-handle-ring); stroke-width: 1; }
+      .dk.dk-crop-layer .hotspot-tool:is(:has(.hotspot:hover), :has(.handle-hit[data-handle=hotspotHandle]:hover), [data-dragging=hotspot]) .hotspot { stroke: light-dark(var(--bark-raised-background), var(--bark-raised-foreground)); }
+      .dk.dk-crop-layer .crop-rect:focus-visible, .dk.dk-crop-layer .hotspot:focus-visible { stroke: var(--bark-base-ring-border); stroke-width: 2; }
+      .dk.dk-crop-layer :is(.hotspot-handle, .crop-handle) { fill: light-dark(var(--bark-raised-background), var(--bark-raised-foreground)); stroke: light-dark(var(--bark-raised-foreground), var(--bark-raised-background)); stroke-width: 1; }
       .dk.dk-crop-layer :is(.crop-rect, .hotspot, .hotspot-handle, .crop-handle, .hotspot-guides line) { vector-effect: non-scaling-stroke; }
-      .dk.dk-crop-layer .hotspot-tool:has(.hotspot:focus-visible) .hotspot-handle, .dk.dk-crop-layer .hotspot-tool:has(.crop-rect:focus-visible) .crop-handle { stroke: var(--dk-focus-ring); }
+      .dk.dk-crop-layer .hotspot-tool:has(.hotspot:focus-visible) .hotspot-handle, .dk.dk-crop-layer .hotspot-tool:has(.crop-rect:focus-visible) .crop-handle { stroke: var(--bark-base-ring-border); }
       .dk.dk-crop-layer .handle-hit { fill: transparent; }
-      .dk.dk-crop-layer .hotspot-guides { stroke: var(--dk-fg); stroke-opacity: 0.2; stroke-width: 1; stroke-dasharray: 3 3; pointer-events: none; }
+      .dk.dk-crop-layer .hotspot-guides { stroke: var(--bark-base-foreground); stroke-opacity: 0.2; stroke-width: 1; stroke-dasharray: 3 3; pointer-events: none; }
       .dk.dk-crop-layer .handle-grab { display: none; fill: transparent; }
       .dk.dk-crop-layer [data-handle="hotspotHandle"], .dk.dk-crop-layer [data-handle="crop-topLeft"], .dk.dk-crop-layer [data-handle="crop-bottomRight"] { cursor: nwse-resize; }
       .dk.dk-crop-layer [data-handle="crop-top"], .dk.dk-crop-layer [data-handle="crop-bottom"] { cursor: ns-resize; }
@@ -186,13 +185,13 @@ defmodule BarkparkWeb.Studio.Desk.ImageParts do
       .dk.dk-crop-layer [data-handle="crop-topRight"], .dk.dk-crop-layer [data-handle="crop-bottomLeft"] { cursor: nesw-resize; }
       .dk.dk-crop-layer .crop-size { opacity: 0; transition: opacity 0.15s; }
       .dk.dk-crop-layer .hotspot-tool:is(:has(.crop-area:hover), :has(.handle-hit[data-handle^=crop]:hover), :has(.crop-rect:focus-visible), [data-dragging=crop]) .crop-size { opacity: 1; }
-      .dk.dk-crop-layer .crop-size rect { fill: var(--dk-focus-ring); }
-      .dk.dk-crop-layer .crop-size text { fill: var(--dk-crop-line-hot); font-size: 10px; font-weight: 500; }
+      .dk.dk-crop-layer .crop-size rect { fill: var(--bark-base-ring-border); }
+      .dk.dk-crop-layer .crop-size text { fill: var(--bark-raised-background); font-size: 10px; font-weight: 500; }
       .dk.dk-crop-layer .crop-previews { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; margin-bottom: 12px; align-items: start; }
       .dk.dk-crop-layer .crop-previews[hidden] { display: none; }
       .dk.dk-crop-layer .crop-previews figure { margin: 0; }
       .dk.dk-crop-layer .crop-previews figcaption { font-size: 13px; font-weight: 600; margin-bottom: 6px; }
-      .dk.dk-crop-layer .crop-preview { position: relative; overflow: hidden; background: repeating-conic-gradient(var(--dk-fill-soft) 0 25%, var(--dk-bg) 0 50%) 0 0 / 16px 16px; outline: 1px solid var(--dk-border); outline-offset: -1px; }
+      .dk.dk-crop-layer .crop-preview { position: relative; overflow: hidden; background: repeating-conic-gradient(var(--bark-raised-selected) 0 25%, var(--bark-base-background) 0 50%) 0 0 / 16px 16px; outline: 1px solid var(--bark-base-border); outline-offset: -1px; }
       .dk.dk-crop-layer .crop-preview img { position: absolute; max-width: none; }
       @media (max-width: 599px) and (pointer: coarse) { .dk.dk-crop-layer .handle-grab { display: inline; } }
     </style>

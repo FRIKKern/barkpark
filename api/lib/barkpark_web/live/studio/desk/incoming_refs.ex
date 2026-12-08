@@ -255,24 +255,23 @@ defmodule BarkparkWeb.Studio.Desk.IncomingRefs do
     ~H"""
     <style>
       .dk .dk-edit-body:has(> .dk-inspector:not([hidden])) { position: relative; padding-right: max(320px, 33.333%) !important; }
-      .dk .dk-edit-body > .dk-inspector:not([hidden]) { position: absolute; top: 0; right: 0; bottom: 0; box-sizing: border-box; width: max(320px, 33.333%); overflow: auto; padding: 11px 12px 12px; border-left: 1px solid var(--dk-border); background: var(--dk-bg); color: var(--dk-fg); font-size: 13px; line-height: 19px; }
+      .dk .dk-edit-body > .dk-inspector:not([hidden]) { position: absolute; top: 0; right: 0; bottom: 0; box-sizing: border-box; width: max(320px, 33.333%); overflow: auto; padding: 11px 12px 12px; border-left: 1px solid var(--bark-base-border); background: var(--bark-base-background); color: var(--bark-base-foreground); font-size: 13px; line-height: 19px; }
       @media (max-width: 599px) {
         .dk .dk-edit-body:has(> .dk-inspector:not([hidden])) { padding-right: 0 !important; }
         .dk .dk-edit-body > .dk-inspector:not([hidden]) { left: 0; width: auto; border-left: 0; z-index: 2; }
       }
       .dk .dk-inspector-head { display: flex; align-items: center; justify-content: space-between; padding: 0 0 12px 8px; }
-      .dk .dk-inspector-head h2 { margin: 0; font-size: 13px; line-height: 19px; font-weight: 500; color: var(--dk-fg); }
-      .dk .dk-inspector-close { display: grid; place-items: center; width: 25px; height: 25px; padding: 0; border: 0; border-radius: 3px; background: none; color: var(--dk-icon-muted); cursor: pointer; }
-      .dk .dk-inspector-close:hover { background: var(--dk-icon-btn-hover); color: var(--dk-fg); }
-      .dk .dk-inspector-close:focus-visible, .dk .dk-incoming-row:focus-visible { outline: 2px solid var(--dk-focus-ring); outline-offset: -2px; }
-      .dk .dk-inspector ul { list-style: none; margin: 0 8px; padding: 4px; display: flex; flex-direction: column; gap: 0; border: 1px solid var(--dk-border); border-radius: 4px; }
-      .dk .dk-inspector .dk-incoming-empty { margin: 12px 0 0; padding: 11px 12px; border: 1px solid var(--dk-border); border-radius: 4px; color: var(--dk-muted); }
-      .dk .dk-inspector .dk-incoming-more { margin: 0 8px 4px 16px; color: var(--dk-muted); }
+      .dk .dk-inspector-head h2 { margin: 0; font-size: 13px; line-height: 19px; font-weight: 500; color: var(--bark-base-foreground); }
+      .dk .dk-inspector-close { display: grid; place-items: center; width: 25px; height: 25px; padding: 0; border: 0; border-radius: var(--bark-corner); corner-shape: var(--bark-knit); background: none; color: var(--bark-base-muted-foreground); cursor: pointer; }
+      .dk .dk-inspector-close:hover { background: var(--bark-base-muted-hover); color: var(--bark-base-foreground); }
+      .dk .dk-inspector ul { list-style: none; margin: 0 8px; padding: 4px; display: flex; flex-direction: column; gap: 0; border: 1px solid var(--bark-base-border); border-radius: var(--bark-corner); corner-shape: var(--bark-knit); }
+      .dk .dk-inspector .dk-incoming-empty { margin: 12px 0 0; padding: 11px 12px; border: 1px solid var(--bark-base-border); border-radius: var(--bark-corner); corner-shape: var(--bark-knit); color: var(--bark-base-muted-foreground); }
+      .dk .dk-inspector .dk-incoming-more { margin: 0 8px 4px 16px; color: var(--bark-base-muted-foreground); }
       .dk .dk-inspector .incoming-group + .incoming-group { margin-top: 16px; }
-      .dk .dk-inspector .incoming-group h3 { margin: 23px 8px 15px 16px; font-size: 13px; line-height: 19px; font-weight: 500; color: var(--dk-fg); }
-      .dk .dk-incoming-row { display: flex; align-items: center; gap: 8px; box-sizing: border-box; min-height: 33px; margin-bottom: 2px; padding: 5px 8px 5px 12px; border-radius: 3px; color: var(--dk-fg); text-decoration: none; }
-      .dk .dk-incoming-row:hover { background: var(--dk-card-hover); }
-      .dk .dk-incoming-row .media { flex: none; display: grid; place-items: center; color: var(--dk-icon-muted); }
+      .dk .dk-inspector .incoming-group h3 { margin: 23px 8px 15px 16px; font-size: 13px; line-height: 19px; font-weight: 500; color: var(--bark-base-foreground); }
+      .dk .dk-incoming-row { display: flex; align-items: center; gap: 8px; box-sizing: border-box; min-height: 33px; margin-bottom: 2px; padding: 5px 8px 5px 12px; border-radius: var(--bark-corner); corner-shape: var(--bark-knit); color: var(--bark-base-foreground); text-decoration: none; }
+      .dk .dk-incoming-row:hover { background: var(--bark-base-muted-hover); }
+      .dk .dk-incoming-row .media { flex: none; display: grid; place-items: center; color: var(--bark-base-muted-foreground); }
       .dk .dk-incoming-row .text { flex: 1; min-width: 0; }
       .dk .dk-incoming-row .t { display: block; font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
       @media (pointer: coarse) { .dk .dk-inspector-close { min-width: 44px; min-height: 44px; } }

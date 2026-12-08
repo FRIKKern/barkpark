@@ -418,9 +418,9 @@ defmodule BarkparkWeb.FlatAliasRouteCensusTest do
     # CapabilitiesController.index
     {"GET", "/v1/capabilities"} =>
       {:global,
-       "The route serves an instance-wide command and noun manifest without a workspace " <>
-         "in the URL. The optional current_workspace assign and authenticated principal " <>
-         "filter workspace plugin capabilities when a readable workspace is available."},
+       "The route serves the instance manifest without requiring a workspace. When present, " <>
+         "current_workspace is used only to filter workspace-scoped plugin capabilities for " <>
+         "authorized callers."},
     # ChatHostController.enroll
     {"POST", "/v1/chat-host/enroll"} =>
       {:workspace_derived,

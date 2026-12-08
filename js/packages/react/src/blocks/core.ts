@@ -16,6 +16,7 @@ import {
   isMap,
   capitalize,
   renderInlines,
+  paragraphInline,
   glyphHtml,
   draftHtml,
   roleOf,
@@ -27,20 +28,13 @@ import {
   MAX_DEPTH,
 } from '../inline'
 import { renderBlock, renderBlocks } from './registry'
-import { listChildren } from '../list-children'
+import { listChildren, normalizeListItem } from '../list-children'
 import { CHAT_DIFF_BUDGET, diffRowsHtml, splitLines, type DiffLine } from './chat'
 import type { RenderCtx } from './chrome'
 
 type Emit = (block: Block, ctx: RenderCtx) => string
 
 /* ── prose core (walk.ex) ─────────────────────────────────────────────────── */
-
-function paragraphInline(b: Block): unknown {
-  const content = b.content
-  if (Array.isArray(content) && content.length) return content
-  const text = str(b.text)
-  return text !== '' ? text : []
-}
 
 const heading: Emit = (b) => {
   const raw = b.level
@@ -80,17 +74,6 @@ const eyebrow: Emit = (b) => `<p class="bp-role-eyebrow">${renderInlines(paragra
 // DEGRADE = every panel stays visible in this markup — the client.ts /
 // bulldocs.html.heex hydration legs add `hidden` to every non-active panel
 // post-mount (I1 dual hydration). Empty `tabs` renders nothing.
-interface TabEntry {
-  label: string
-  blocks: Block[]
-}
-
-function tabEntries(b: Block): TabEntry[] {
-  return asList(b.tabs)
-    .filter(isMap)
-    .map((t) => ({ label: str(t.label), blocks: asList<Block>(t.blocks) }))
-}
-
 function renderTabs<T extends { label: string }>(
   prefix: 'bp-tabs' | 'bp-code-tabs',
   entries: T[],
@@ -121,13 +104,17 @@ function renderTabs<T extends { label: string }>(
   )
 }
 
-const tabs: Emit = (b, ctx) =>
-  renderTabs(
+const tabs: Emit = (b, ctx) => {
+  const entries = asList(b.tabs)
+    .filter(isMap)
+    .map((tab) => ({ label: str(tab.label), blocks: asList<Block>(tab.blocks) }))
+  return renderTabs(
     'bp-tabs',
-    tabEntries(b),
-    (_, i) => `data-tab-index="${i}"`,
-    (t) => renderBlocks(t.blocks, ctx),
+    entries,
+    (_, index) => `data-tab-index="${index}"`,
+    (tab) => renderBlocks(tab.blocks, ctx),
   )
+}
 
 // scaffy:add-block-type CodeTabs MARK:js-emitter-code-tabs
 // Mirrors compose_block(code-tabs) (compose.ex, :article leg): a tab strip
@@ -138,34 +125,21 @@ const tabs: Emit = (b, ctx) =>
 // client.ts / bulldocs.html.heex hydration legs are what add `hidden` to
 // every non-active panel post-mount (I1 dual hydration — this emitter only
 // paints the shell). Empty `tabs` renders nothing.
-interface CodeTabEntry {
-  label: string
-  language: string
-  value: string
-}
-
-function codeTabEntries(b: Block): CodeTabEntry[] {
-  return asList(b.tabs)
-    .filter(isMap)
-    .map((t) => ({
-      label: str(t.label),
-      language: str(t.language),
-      value: str(t.value ?? t.code),
-    }))
-}
-
 const codeTabs: Emit = (b) => {
-  const tabs = codeTabEntries(b)
-  if (tabs.length === 0) return ''
-
+  const entries = asList(b.tabs)
+    .filter(isMap)
+    .map((tab) => ({
+      label: str(tab.label),
+      language: str(tab.language),
+      value: str(tab.value ?? tab.code),
+    }))
   const syncKey = str(b.syncKey)
   const syncAttr = syncKey === '' ? '' : ` data-sync-key="${escapeAttr(syncKey)}"`
-
   return renderTabs(
     'bp-code-tabs',
-    tabs,
-    (t) => `data-lang="${escapeAttr(t.language)}"`,
-    (t) => codeBlockHtml(t.value),
+    entries,
+    (tab) => `data-lang="${escapeAttr(tab.language)}"`,
+    (tab) => codeBlockHtml(tab.value),
     syncAttr,
   )
 }
@@ -580,23 +554,6 @@ function itemInlines(item: unknown): unknown {
   return isMap(n) ? paragraphInline(n as Block) : n
 }
 
-// Decode a list item persisted as a JSON-encoded inline array (the drifted
-// `bullet_list` authoring shape, aliased onto `list` below) into that array;
-// otherwise return it verbatim so plain-text items stay plain text. Mirrors
-// compose.ex normalize_list_item/1 + pdrender itemNodes.
-function normalizeListItem(item: unknown): unknown {
-  if (typeof item !== 'string') return item
-  const trimmed = item.trim()
-  if (!trimmed.startsWith('[')) return item
-  try {
-    const parsed: unknown = JSON.parse(trimmed)
-    if (Array.isArray(parsed) && parsed.length > 0 && isMap(parsed[0])) return parsed
-  } catch {
-    // not JSON — keep the plain string
-  }
-  return item
-}
-
 // `numbered_list` authoring-drift alias → an ORDERED list (mirrors compose.ex,
 // which maps numbered_list → list with ordered:true).
 const numberedList: Emit = (b, ctx) => list({ ...b, ordered: true } as Block, ctx)
@@ -788,23 +745,27 @@ function encodeMermaid(source: string): string {
   return source.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
 }
 
+function articleFigure(body: string, caption = '', variant?: 'diagram' | 'asciicast'): string {
+  const air = variant === 'asciicast' ? variant : 'figure'
+  const diagram = variant === 'diagram'
+  const openingAttrs = diagram ? ' class="bp-diagram"' : ''
+  const extraStyle = diagram ? 'padding:1.2rem;border:1px solid;border-radius:4px;' : ''
+  return `<figure${openingAttrs} style="margin:var(--bp-air-${air}, 1.6rem) 0 0;margin-inline:var(--bp-evidence-pull, 0px);width:var(--bp-evidence-width, 100%);box-sizing:border-box;${extraStyle}overflow-x:auto">${body}${articleFigcaption(caption)}</figure>`
+}
+
 const figure: Emit = (b, ctx) => {
   const child = b.child
   const caption = str(b.caption)
-  const childHtml = isMap(child) ? renderBlock(child as Block, ctx) : ''
-  return `<figure style="margin:var(--bp-air-figure, 1.6rem) 0 0;margin-inline:var(--bp-evidence-pull, 0px);width:var(--bp-evidence-width, 100%);box-sizing:border-box;overflow-x:auto">${childHtml}${articleFigcaption(caption)}</figure>`
+  const body = isMap(child) ? renderBlock(child as Block, ctx) : ''
+  return articleFigure(body, caption)
 }
 
-const diagram: Emit = (b) => {
-  const source = str(b.source)
-  const caption = str(b.caption)
-  return (
-    `<figure class="bp-diagram" style="margin:var(--bp-air-figure, 1.6rem) 0 0;margin-inline:var(--bp-evidence-pull, 0px);width:var(--bp-evidence-width, 100%);box-sizing:border-box;padding:1.2rem;border:1px solid;border-radius:4px;overflow-x:auto">` +
-    `<pre class="mermaid">${encodeMermaid(source)}</pre>` +
-    articleFigcaption(caption) +
-    `</figure>`
+const diagram: Emit = (b) =>
+  articleFigure(
+    `<pre class="mermaid">${encodeMermaid(str(b.source))}</pre>`,
+    str(b.caption),
+    'diagram',
   )
-}
 
 // `poster` (optional) is the block's resting frame — the asciinema-player
 // `poster` option, an npt timestamp (`"npt:1:23"`) or `"end"`. It rides
@@ -821,11 +782,10 @@ const asciicast: Emit = (b) => {
   const posterAttr = poster === '' ? '' : ` data-cast-poster="${escapeAttr(poster)}"`
   const rows = typeof b.rows === 'number' && Number.isInteger(b.rows) ? b.rows : undefined
   const rowsAttr = rows !== undefined && rows >= 6 && rows <= 40 ? ` data-cast-rows="${rows}"` : ''
-  return (
-    `<figure style="margin:var(--bp-air-asciicast, 1.6rem) 0 0;margin-inline:var(--bp-evidence-pull, 0px);width:var(--bp-evidence-width, 100%);box-sizing:border-box;overflow-x:auto">` +
-    `<div class="bp-asciicast" data-cast-src="${safeUrl(src)}"${posterAttr}${rowsAttr} style="border:1px solid;border-radius:6px;overflow:hidden"></div>` +
-    articleFigcaption(caption) +
-    `</figure>`
+  return articleFigure(
+    `<div class="bp-asciicast" data-cast-src="${safeUrl(src)}"${posterAttr}${rowsAttr} style="border:1px solid;border-radius:6px;overflow:hidden"></div>`,
+    caption,
+    'asciicast',
   )
 }
 
@@ -852,11 +812,8 @@ const video: Emit = (b) => {
     })
     .join('')
 
-  return (
-    `<figure style="margin:var(--bp-air-figure, 1.6rem) 0 0;margin-inline:var(--bp-evidence-pull, 0px);width:var(--bp-evidence-width, 100%);box-sizing:border-box;overflow-x:auto">` +
-    `<video controls playsinline style="max-width:100%;border-radius:6px"${posterAttr}${loopAttr} src="${safeUrl(src)}">` +
-    tracks +
-    `</video></figure>`
+  return articleFigure(
+    `<video controls playsinline style="max-width:100%;border-radius:6px"${posterAttr}${loopAttr} src="${safeUrl(src)}">${tracks}</video>`,
   )
 }
 

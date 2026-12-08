@@ -13,10 +13,16 @@ const lit = (html) => (html.match(/data-on="true"/g) ?? []).length
 const PLANTED = { skin: 'fjord', scheme: 'light', surface: 'raised', text: '--ui-muted-foreground', ground: '--ui-background', measured: 3.75, needs: 4.5, until: 'the sheet makes muted text on the raised surface readable', task: 'task-0123456789abcdef' }
 
 describe('renderPage notCovered', () => {
-  it('prints what a part does not cover in one place under its summary, and nothing when it covers all', () => {
-    const list = [{ name: 'ui-x-indicator', why: 'Not on the stage <yet>.' }]
+  it('prints what a part does not cover in one place under its summary, marking cases as cases, and nothing when it covers all', () => {
+    const list = [
+      { name: 'ui-x-indicator', why: 'Not on the stage <yet>.' },
+      { name: 'ui-x-clear, ui-x-trigger', why: 'Both left out.' },
+      { name: 'a value longer than its box', case: true, why: 'Every value fits.' },
+    ]
     const html = renderPage({ parts: [{ ...part, json: { ...part.json, notCovered: list } }], skins: ['a'], foundation: 'f1', uiSdkVersion: '0', proof: null })
-    expect(html).toContain('<p class="sr-summary">s</p>\n    <div class="sr-not-covered"><p>Not covered</p><ul><li><code>ui-x-indicator</code>: Not on the stage &lt;yet&gt;.</li></ul></div>')
+    expect(html).toContain(
+      '<p class="sr-summary">s</p>\n    <div class="sr-not-covered"><p>Not covered</p><ul><li><code>ui-x-indicator</code>: Not on the stage &lt;yet&gt;.</li><li><code>ui-x-clear</code>, <code>ui-x-trigger</code>: Both left out.</li><li>a value longer than its box (case): Every value fits.</li></ul></div>',
+    )
     expect(page({ hash: 'h1', lights: allOn })).not.toContain('sr-not-covered')
   })
 })

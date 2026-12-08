@@ -1,0 +1,192 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 Barkpark contributors
+
+import { BarkparkConflictError, BarkparkValidationError } from './errors'
+import { assertPaging } from './filter-builder'
+import { scopePrefix } from './scope'
+import { request, type TransportRequestOptions } from './transport'
+import type { BarkparkClientConfig } from './types'
+import { assertSegment } from './util/guards'
+
+export type BarkifactVisibility = 'private' | 'workspace'
+
+export interface BarkifactFileMetadata {
+  path: string
+  contentType: string
+  size: number
+}
+
+export interface BarkifactTextFile extends BarkifactFileMetadata {
+  text: string
+}
+
+interface BarkifactMetadata {
+  description: string | null
+  icon: string | null
+  capabilities: string[] | Record<string, unknown> | null
+  contract: Record<string, unknown> | null
+  typeRef: string | null
+  visibility: BarkifactVisibility
+}
+
+export interface BarkifactReceipt extends Pick<
+  BarkifactMetadata,
+  'description' | 'icon' | 'visibility'
+> {
+  id: string
+  rev: string
+  title: string
+  files: BarkifactFileMetadata[]
+  createdAt: string
+  updatedAt: string
+}
+
+export interface BarkifactDetail extends BarkifactReceipt, BarkifactMetadata {
+  entry: string
+  files: Array<BarkifactFileMetadata & { text?: string; assetRef?: string }>
+}
+
+export interface BarkifactPublishInput extends Partial<BarkifactMetadata> {
+  /** The HTML served as index.html. Supply a title here or in the HTML. */
+  entry: string
+  title?: string
+  files?: BarkifactTextFile[]
+}
+
+export interface BarkifactUpdateInput extends Partial<Omit<BarkifactPublishInput, 'files'>> {
+  ifRev: string
+  /** Add or replace files. Use null in the map or text: null in the list to remove a file. */
+  files?:
+    | Array<BarkifactTextFile | { path: string; text: null }>
+    | Record<string, (Omit<BarkifactTextFile, 'path'> & { path?: string }) | null>
+}
+
+export interface BarkifactListOptions {
+  limit?: number
+  cursor?: string
+  signal?: AbortSignal
+}
+
+export interface BarkifactListResult {
+  barkifacts: BarkifactReceipt[]
+  nextCursor: string | null
+}
+
+export interface BarkifactVersion {
+  rev: string
+  inserted_at: string
+  actor: { kind: string | null; id: string | null; label: string | null }
+  action: 'publish'
+  title: string
+}
+
+export interface BarkifactDeleteResult {
+  id: string
+  rev: string
+  deleted: true
+}
+
+export interface BarkifactsClient {
+  publish(input: BarkifactPublishInput): Promise<BarkifactReceipt>
+  /** Throws BarkifactConflictError with the live receipt if ifRev is stale. */
+  update(id: string, input: BarkifactUpdateInput): Promise<BarkifactReceipt>
+  read(id: string): Promise<BarkifactDetail>
+  readFile(id: string, path: string): Promise<BarkifactTextFile>
+  list(opts?: BarkifactListOptions): Promise<BarkifactListResult>
+  versions(id: string): Promise<{ versions: BarkifactVersion[] }>
+  files(id: string): Promise<{ files: BarkifactFileMetadata[] }>
+  delete(id: string): Promise<BarkifactDeleteResult>
+}
+
+/** A stale Barkifact revision. Read live.rev before retrying with a new ifRev. */
+export class BarkifactConflictError extends BarkparkConflictError {
+  constructor(
+    error: BarkparkConflictError,
+    readonly live: BarkifactReceipt,
+  ) {
+    super(error.message, {
+      ...error,
+      code: 'BarkifactConflictError',
+      serverDoc: live,
+      cause: error,
+    })
+  }
+}
+
+/** @internal Bound to the validated config of the parent client. Call client.barkifacts instead. */
+export function createBarkifactsClient(config: BarkparkClientConfig): BarkifactsClient {
+  const scope = scopePrefix(config)
+
+  async function send<T>(
+    suffix: string,
+    opts?: TransportRequestOptions,
+    query = new URLSearchParams(),
+  ): Promise<T> {
+    if (!scope) {
+      throw new BarkparkValidationError('Barkifacts require a workspace and project', {
+        field: 'project',
+      })
+    }
+    if (config.dataset) query.set('dataset', config.dataset)
+    const path = `${scope}/v1/barkifacts${suffix}${query.size ? `?${query}` : ''}`
+    const { data } = await request<T>(config, path, opts)
+    return data
+  }
+
+  async function item<T>(
+    id: string,
+    suffix = '',
+    opts?: TransportRequestOptions,
+    query?: URLSearchParams,
+  ): Promise<T> {
+    assertSegment(id, 'id')
+    return send(`/${encodeURIComponent(id)}${suffix}`, opts, query)
+  }
+
+  return {
+    publish(input) {
+      return send('', { method: 'POST', kind: 'write', body: input })
+    },
+    async update(id, input) {
+      try {
+        return await item(id, '', { method: 'PUT', kind: 'write', body: input })
+      } catch (error) {
+        if (
+          error instanceof BarkparkConflictError &&
+          error.status === 409 &&
+          error.serverCode === 'rev_mismatch'
+        ) {
+          const body = error.body as (BarkifactReceipt & { error?: unknown }) | undefined
+          if (body?.id === id && typeof body.rev === 'string') {
+            const live = { ...body }
+            delete live.error
+            throw new BarkifactConflictError(error, live)
+          }
+        }
+        throw error
+      }
+    },
+    read(id) {
+      return item(id)
+    },
+    readFile(id, path) {
+      return item(id, '', undefined, new URLSearchParams({ path }))
+    },
+    async list(opts) {
+      assertPaging(opts?.limit)
+      const query = new URLSearchParams()
+      if (opts?.limit !== undefined) query.set('limit', String(opts.limit))
+      if (opts?.cursor !== undefined) query.set('cursor', opts.cursor)
+      return send('', opts?.signal ? { signal: opts.signal } : undefined, query)
+    },
+    versions(id) {
+      return item(id, '/versions')
+    },
+    files(id) {
+      return item(id, '/files')
+    },
+    delete(id) {
+      return item(id, '', { method: 'DELETE', kind: 'write' })
+    },
+  }
+}

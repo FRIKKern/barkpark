@@ -6,6 +6,7 @@
     },
     "test": {
       "inputs": [
+        "base-sheet/**",
         "build/**",
         "check/**",
         "css/**",
@@ -19,6 +20,7 @@
         "vitest.config.ts",
         "$TURBO_ROOT$/pnpm-workspace.yaml",
         "$TURBO_ROOT$/../api/priv/barkui/**",
+        "$TURBO_ROOT$/../design/derive.mjs",
         "$TURBO_ROOT$/../.github/workflows/barkui.yml",
         "$TURBO_ROOT$/../.github/workflows/js-tests.yml",
         "$TURBO_ROOT$/../.github/required-checks.json"

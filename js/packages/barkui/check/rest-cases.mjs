@@ -477,10 +477,11 @@ const captureMoves = () =>
     before the capture, straight after each shot and after it: the title is fixed to the view in the clip's corner,
     so a moved shot is taken again and, every time, red by name. Then, on a page that stays, a clip near the top
     and one near the foot of the view each read byte for byte what a full-page shot of the clip draws, on the page
-    and on the reference tab, which the phone shows zoomed out. */
+    and on the reference tab, which the phone shows zoomed out. The desktop page also checks fractional clip
+    dimensions after its first full-page shot. */
 const PHONE = { width: 390, height: 844, mobile: true, scale: 2 }
 const captureInView = async () => {
-  let held = true
+  let held = await captureClipEdges()
   for (const view of [{}, PHONE]) {
     const at = view.width ? '390px' : '1440px'
     held = (await onPage(PINNED, 'reduce', async (page) => {
@@ -516,10 +517,121 @@ const captureInView = async () => {
       const after = await where()
       console.log(`    ${at}: a clip inside the view, the page at ${before.y}px of ${most}px before the capture: ${during.length} shot(s), the page at ${during.map((w) => `${w.y}px`).join(', ')} straight after each, ${after.y}px after it; the capture ${shot.slice(0, 200)}`)
       const kept = most >= 100 && shot === 'read' && during.length > 0 && [...during, after].every((w) => w.x === before.x && w.y === before.y)
-      return kept && same
+      const fractional = view === PHONE || await captureFractionalClip(page, before)
+      return kept && same && fractional
     }, view)) && held
   }
   return held
+}
+
+async function captureFractionalClip(page, before) {
+  const world = page.barkCheck
+  let held = true
+  // Playwright and Chromium round a size just below a whole pixel differently.
+  for (const [side, w, h] of [['width', 40.9995, 40], ['height', 40, 40.9995]]) {
+    const clip = { x: before.x + 8, y: before.y + 60, w, h }
+    let view = false
+    const watched = {
+      screenshot: (o) => {
+        view ||= !o.fullPage
+        return page.screenshot(o)
+      },
+    }
+    const png = await capture(watched, world, clip).catch((e) => {
+      if (!/^the check could not read \(not a fault of the part\): /.test(e.message)) throw e
+      return null
+    })
+    const full = { clip: { x: clip.x, y: clip.y, width: w, height: h }, fullPage: true, scale: 'device', caret: 'initial' }
+    const same = png === null || png === (await page.screenshot(full)).toString('base64')
+    if (view || !same) {
+      console.log(`    a clip with a fractional ${side} ${view ? 'used the view' : 'used the full page'}${same ? '' : ' and differed from the full-page shot'}`)
+      held = false
+    }
+  }
+  console.log(`    ${held ? 'pass' : 'FAIL'} a clip with a fractional width or height uses the full page or is refused by name`)
+  return held
+}
+
+async function captureClipEdges() {
+  const browser = await launch()
+  try {
+    const page = await browser.newPage({ viewport: { width: 320, height: 200 } })
+    await page.setContent(`<!doctype html><style>
+      body { margin: 0; width: 500px; height: 500px; background: #ddd; }
+      #fixed { position: fixed; left: 16px; top: 155px; width: 12px; height: 24px; background: #000; }
+    </style><div id="fixed"></div>`)
+    // This page is already at rest. It has no popovers or dialogs.
+    await page.evaluate(() => {
+      window.__barkCheck = { still: () => {}, describe: (el) => el.id, TOP: ':popover-open' }
+    })
+    const world = (read, arg) => page.evaluate(read, arg)
+    let held = true
+    for (const [name, check] of [
+      ['a capture with less than one CSS pixel inside the page is refused before a shot', captureAtPageEdge],
+      ['a capture with NaN or infinity in its clip is refused before a shot', captureWithNonFiniteClip],
+      ['a capture starting at a fractional pixel with a fixed box and reaching past the view uses the full page', captureWithFractionalStart],
+    ]) {
+      const pass = await check(page, world)
+      console.log(`    ${pass ? 'pass' : 'FAIL'} ${name}`)
+      held &&= pass
+    }
+    return held
+  } finally {
+    await browser.close()
+  }
+}
+
+async function captureRefusals(page, world, cases) {
+  let held = true
+  for (const [clip, reason] of cases) {
+    let shots = 0
+    const watched = {
+      screenshot: (options) => {
+        shots++
+        return page.screenshot(options)
+      },
+    }
+    const got = await capture(watched, world, clip).then((png) => {
+      const bytes = Buffer.from(png, 'base64')
+      return `the shot was ${bytes.readUInt32BE(16)} by ${bytes.readUInt32BE(20)} pixels`
+    }, (e) => e.message)
+    const pass = shots === 0 && got === `the check could not read (not a fault of the part): ${reason}`
+    if (!pass) console.log(`    the check took ${shots} ${shots === 1 ? 'shot' : 'shots'} for ${clip.w} by ${clip.h} at ${clip.x}, ${clip.y}. ${got.split('\n')[0]}`)
+    held &&= pass
+  }
+  return held
+}
+
+const captureAtPageEdge = (page, world) => captureRefusals(page, world, [
+  [{ x: 499.75, y: 20, w: 1.5, h: 40 }, 0.25, 40],
+  [{ x: 20, y: 499.75, w: 40, h: 1.5 }, 40, 0.25],
+  [{ x: -1.25, y: 20, w: 1.5, h: 40 }, 0.25, 40],
+  [{ x: 20, y: -1.25, w: 40, h: 1.5 }, 40, 0.25],
+  [{ x: 501, y: 20, w: 1.5, h: 40 }, 0, 40],
+].map(([clip, w, h]) => [clip, `the capture is ${w} by ${h} CSS pixels inside the page. Each side must be at least one CSS pixel`]))
+
+const captureWithNonFiniteClip = (page, world) => captureRefusals(page, world, [
+  ['x', 'left edge'], ['y', 'top edge'], ['w', 'width'], ['h', 'height'],
+].flatMap(([key, name]) => [NaN, Infinity, -Infinity].map((value) => [
+  { x: 20, y: 20, w: 40, h: 40, [key]: value },
+  `the capture's ${name} is ${value}. It must be a finite number`,
+])))
+
+async function captureWithFractionalStart(page, world) {
+  await capture(page, world, { x: 0, y: 0, w: 8, h: 8 })
+  const clip = { x: 8, y: 150.5, w: 40, h: 80 }
+  const shots = []
+  const watched = {
+    screenshot: (options) => {
+      shots.push(options)
+      return page.screenshot(options)
+    },
+  }
+  const png = await capture(watched, world, clip)
+  const full = await page.screenshot({ clip: { x: clip.x, y: clip.y, width: clip.w, height: clip.h }, fullPage: true, scale: 'device', caret: 'initial' })
+  const pass = shots.length === 1 && shots[0].fullPage && png === full.toString('base64')
+  if (!pass) console.log(`    the capture took ${shots.map((s) => `${s.clip.width} by ${s.clip.height} ${s.fullPage ? 'on the full page' : 'in the view'}`).join(', ')}`)
+  return pass
 }
 
 /** A shot of the view on a page that moves after the view is read and before the shot, with no box placed against

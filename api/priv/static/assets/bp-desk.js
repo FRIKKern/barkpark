@@ -1266,11 +1266,11 @@
       };
 
       // The desk's popover menus (the edit pane's Share and "…", a list's
-      // "List options"): opened, the first item has the focus and the button
+      // "List options", Vision's "Query actions"): the first item has focus on open and the button
       // says it is expanded; the arrows move between the items; Tab leaves it
       // closed. Escape and a click outside are the popover's own, and both
       // give the focus back to the button.
-      var MENU = ".dk-doc-menu-list[popover], .dk-list-menu[popover]";
+      var MENU = ".dk-doc-menu-list[popover], .dk-list-menu[popover], .dk-vision-saved-menu[popover]";
       // A choice already in use (aria-disabled, kept hoverable for its tip) is skipped.
       var MENU_ITEM = '[role="menuitem"]:not([disabled]), [role="menuitemradio"]:not([disabled]):not([aria-disabled="true"])';
       hook._onDocMenu = function (e) {
