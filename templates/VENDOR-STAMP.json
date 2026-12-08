@@ -12,7 +12,7 @@
       "source_digest": "sha256:f061909c13da60d16aa84770f00d48956f29eb0782efc329b50013691b710c96",
       "tarball_digest": "sha256:76af9c9d40cc852e064257ef318321e98b22355c4be1bdc8e8b8594c8e4085d9",
       "cut_at": "2026-12-08",
-      "cut_from_commit": "26ac4442e99dbb4eb92b36e13eb58257ccdf862b"
+      "cut_from_commit": "391e97de1795fd2748976303fd71d6d2dc1a1b3d"
     },
     "@barkpark/react": {
       "source": "js/packages/react",
@@ -21,7 +21,7 @@
       "source_digest": "sha256:89e8c687e7446c7f4aaaa1c7831bf32e2efc0ef30cc03a24930a4717390a5bce",
       "tarball_digest": "sha256:7574bed240fa5da247b2df0e6ac69a81d9f7328d88e487569afa66b42f72c59a",
       "cut_at": "2026-12-08",
-      "cut_from_commit": "26ac4442e99dbb4eb92b36e13eb58257ccdf862b"
+      "cut_from_commit": "391e97de1795fd2748976303fd71d6d2dc1a1b3d"
     }
   }
 }
