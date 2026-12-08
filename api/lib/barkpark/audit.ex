@@ -373,17 +373,24 @@ defmodule Barkpark.Audit do
   end
 
   @doc """
-  Lock several audit chains inside an open transaction. Every batch acquires
-  them in the same order by advisory lock key. The global chain and Default
-  workspace share a key.
+  Lock several audit chains inside an open transaction. Take the shared
+  global and Default key first when needed, then take other workspace keys
+  in ascending order.
   """
   @spec lock_chains!([String.t() | nil]) :: :ok
+  def lock_chains!([]), do: :ok
+  def lock_chains!([workspace_id]), do: lock_chain!(workspace_id)
+
   def lock_chains!(workspace_ids) do
+    global_key = lock_key(nil)
+
     workspace_ids
+    |> Enum.map(fn
+      nil -> global_key
+      workspace_id -> lock_key(workspace_id)
+    end)
     |> Enum.uniq()
-    |> Enum.map(&lock_key/1)
-    |> Enum.uniq()
-    |> Enum.sort()
+    |> Enum.sort_by(&{&1 != global_key, &1})
     |> Enum.each(&advisory_lock/1)
   end
 

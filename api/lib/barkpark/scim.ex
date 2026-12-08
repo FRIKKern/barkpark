@@ -202,6 +202,10 @@ defmodule Barkpark.Scim do
 
   defp deprovision_in_transaction(org, user, ws_ids, hard_requested) do
     Repo.transaction(fn ->
+      # Group sync and access-request decisions lock audit chains before seats
+      # or requests. Take the same locks before deprovision can delete either.
+      Audit.lock_chains!([nil | ws_ids])
+
       {:ok, sessions_revoked} = Accounts.revoke_all_user_sessions(user)
 
       {:ok, {dropped, _}} =
@@ -534,6 +538,16 @@ defmodule Barkpark.Scim do
     |> Repo.update()
   end
 
+  @doc "Run a group mutation with the global and organization workspace audit locks held."
+  @spec group_transaction(Organization.t(), (-> {:ok, term()} | {:error, term()})) ::
+          {:ok, term()} | {:error, term()}
+  def group_transaction(%Organization{} = org, fun) do
+    Repo.transact(fn ->
+      Audit.lock_chains!([nil | workspace_ids(org)])
+      fun.()
+    end)
+  end
+
   @doc """
   Reconcile a group's membership to EXACTLY `user_ids` (SCIM `PUT` members
   full-replace). Users newly present gain the mapped role; users dropped from the
@@ -557,12 +571,7 @@ defmodule Barkpark.Scim do
           | {:error, :invalid_role}
   def replace_group_members(%Organization{} = org, %Group{} = group, user_ids)
       when is_list(user_ids) do
-    Repo.transaction(fn ->
-      # Group events use the global chain. Lock it and the org's workspace
-      # chains before reconciling, since successive users may hold different
-      # subsets of these seats.
-      Audit.lock_chains!([nil | workspace_ids(org)])
-
+    group_transaction(org, fn ->
       {valid, malformed} = Enum.split_with(user_ids, &(Repo.uuid_or_nil(&1) != nil))
       desired = valid |> Enum.map(&Repo.uuid_or_nil/1) |> MapSet.new()
       current = group_member_ids(org, group)
@@ -585,7 +594,7 @@ defmodule Barkpark.Scim do
           end
         end)
 
-      %{added: added, removed: removed, unmatched: unmatched}
+      {:ok, %{added: added, removed: removed, unmatched: unmatched}}
     end)
   end
 

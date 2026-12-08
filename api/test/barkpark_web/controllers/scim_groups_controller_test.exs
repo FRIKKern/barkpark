@@ -454,6 +454,108 @@ defmodule BarkparkWeb.ScimGroupsControllerTest do
     end
   end
 
+  describe "sole-owner refusals roll back the whole request" do
+    setup do
+      %{org: org, ws: ws, token: token} = org_with_ws("scim-atomic")
+      {:ok, other} = Tenancy.create_workspace(%{slug: "scim-atomic-other", name: "Other"})
+      {:ok, other} = Tenancy.assign_workspace_to_organization(other, org.id)
+      user = Barkpark.AccountsFixtures.register_user("user@scim-atomic.example")
+      owner = Barkpark.AccountsFixtures.register_user("owner@scim-atomic.example")
+      {:ok, _} = Auth.create_membership(ws.id, owner.id, "owner", "user")
+
+      %{
+        org: org,
+        other: other,
+        token: token,
+        user: user,
+        owner: owner,
+        members: [%{"value" => user.id}, %{"value" => owner.id}]
+      }
+    end
+
+    test "PATCH add rolls back the earlier grant and a group rename", ctx do
+      {:ok, _} = Auth.create_membership(ctx.other.id, ctx.user.id, "member", "user")
+      gid = create_group(ctx.token, "Original admins", "admin")["id"]
+      group = Repo.get!(Group, gid)
+
+      scim(ctx.token)
+      |> patch(
+        "/scim/v2/Groups/#{gid}",
+        Jason.encode!(%{
+          "Operations" => [
+            %{"op" => "replace", "value" => %{"displayName" => "Renamed admins"}},
+            %{"op" => "add", "path" => "members", "value" => ctx.members}
+          ]
+        })
+      )
+      |> assert_role_refused()
+
+      assert stored_roles(ctx.user.id) == ["member"]
+      assert stored_roles(ctx.owner.id) == ["owner"]
+      assert Repo.get!(Group, gid) == group
+      assert_no_member_write_audits(ctx)
+    end
+
+    test "PATCH remove rolls back the earlier role change", ctx do
+      {:ok, _} = Auth.create_membership(ctx.other.id, ctx.user.id, "owner", "user")
+      backup = Barkpark.AccountsFixtures.register_user("backup@scim-atomic.example")
+      {:ok, _} = Auth.create_membership(ctx.other.id, backup.id, "owner", "user")
+      gid = create_group(ctx.token, "Owners", "owner")["id"]
+
+      scim(ctx.token)
+      |> patch(
+        "/scim/v2/Groups/#{gid}",
+        Jason.encode!(%{
+          "Operations" => [%{"op" => "remove", "path" => "members", "value" => ctx.members}]
+        })
+      )
+      |> assert_role_refused()
+
+      assert stored_roles(ctx.user.id) == ["owner"]
+      assert stored_roles(ctx.owner.id) == ["owner"]
+      assert_no_member_write_audits(ctx)
+    end
+
+    test "POST rolls back group creation and the earlier grant", ctx do
+      {:ok, _} = Auth.create_membership(ctx.other.id, ctx.user.id, "member", "user")
+
+      scim(ctx.token)
+      |> post(
+        "/scim/v2/Groups",
+        Jason.encode!(%{"displayName" => "Admins", "role" => "admin", "members" => ctx.members})
+      )
+      |> assert_role_refused()
+
+      refute Repo.exists?(from g in Group, where: g.organization_id == ^ctx.org.id)
+      assert stored_roles(ctx.user.id) == ["member"]
+      assert stored_roles(ctx.owner.id) == ["owner"]
+      assert_no_member_write_audits(ctx)
+
+      refute Repo.exists?(
+               from e in Event,
+                 where:
+                   e.action == "scim_group_created" and
+                     fragment("?->>'organization_id' = ?", e.metadata, ^ctx.org.id)
+             )
+    end
+
+    defp assert_role_refused(conn) do
+      assert %{"scimType" => "invalidValue", "detail" => detail} = json_response(conn, 400)
+      assert detail =~ "no memberships were changed"
+    end
+
+    defp assert_no_member_write_audits(ctx) do
+      member_ids = [ctx.user.id, ctx.owner.id]
+
+      refute Repo.exists?(
+               from e in Event,
+                 where:
+                   e.subject in ^member_ids and
+                     e.action in ["role_changed", "group_member_added", "group_member_removed"]
+             )
+    end
+  end
+
   # IdP-supplied MEMBER ids (POST `members[].value` / PATCH Operations value)
   # bind into `set_member_role/3`'s `:binary_id` compare. Before the guard a
   # non-UUID member value raised `Ecto.Query.CastError` (phoenix_ecto maps it to

@@ -358,10 +358,10 @@ defmodule Barkpark.Tenancy.AccessRequests do
           {:ok, map()} | {:error, term()}
   def approve(workspace_id, id, role, actor) when is_nil(role) or is_binary(role) do
     Repo.transaction(fn ->
-      with %AccessRequest{} = row <- lock_pending(workspace_id, id),
+      # Seating can reclaim an unconfirmed account and write to the global chain.
+      with %AccessRequest{} = row <- lock_pending(workspace_id, id, [nil]),
            %User{email: email} = user <- Repo.get(User, row.user_id),
            :ok <- not_self(row, actor),
-           :ok <- Audit.lock_chain!(row.workspace_id),
            seat <- lock_seat(row),
            :ok <- fresh(row, seat),
            {:ok, member, granted, meta} <- grant(row, seat, email, role, actor),
@@ -450,9 +450,12 @@ defmodule Barkpark.Tenancy.AccessRequests do
     end)
   end
 
-  defp lock_pending(workspace_id, id) do
+  defp lock_pending(workspace_id, id, other_chains \\ []) do
     with ws when is_binary(ws) <- Repo.uuid_or_nil(workspace_id),
          uuid when is_binary(uuid) <- Repo.uuid_or_nil(id) do
+      # SCIM deprovision also locks the workspace chain before pending requests.
+      Audit.lock_chains!([ws | other_chains])
+
       Repo.one(
         from r in AccessRequest,
           where: r.id == ^uuid and r.workspace_id == ^ws and r.status == "pending",
