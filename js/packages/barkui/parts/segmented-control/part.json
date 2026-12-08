@@ -8,6 +8,7 @@
   "notCovered": [
     {
       "name": "the indicator with no script",
+      "case": true,
       "why": "UI SDK places the indicator by measuring the checked item at run time, so with no script it has no box, and the checked item shows by its words alone."
     },
     {
@@ -16,6 +17,7 @@
     },
     {
       "name": "the touch target",
+      "case": true,
       "why": "Under a coarse pointer UI SDK lays an empty box over each item, 2.75rem tall, so a tap near it reaches it. It draws nothing, so no light reads its size, and the part leaves it as UI SDK sets it."
     }
   ]

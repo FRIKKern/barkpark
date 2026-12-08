@@ -77,6 +77,7 @@ defmodule BarkparkWeb.Studio.Desk.EditorHost do
   alias BarkparkWeb.Studio.StudioLive.Handlers.TextConfirmed
   alias BarkparkWeb.Studio.StudioLive.Path, as: StudioPath
   alias BarkparkWeb.Studio.StudioLive.Paths
+  alias BarkparkWeb.Studio.StudioLive.PostBases
   alias BarkparkWeb.Studio.StudioLive.PostIdentity
   alias BarkparkWeb.Studio.StudioLive.Shared
   alias BarkparkWeb.Studio.StudioLive.Shared.Paper
@@ -187,6 +188,7 @@ defmodule BarkparkWeb.Studio.Desk.EditorHost do
       desk_review: nil,
       desk_row_tags: nil
     )
+    |> PostBases.reset()
     |> PostIdentity.close_dialogs()
     |> DocDialog.follow()
     |> SchedulePublish.follow()
@@ -500,6 +502,8 @@ defmodule BarkparkWeb.Studio.Desk.EditorHost do
       editor_text_paused:
         filter_readable_list(assigns[:editor_text_paused], schema, viewer, owner_id)
     )
+    |> PostBases.reset()
+    |> PostBases.remember(clamped_base_doc)
     |> ReviewChanges.recompute_changes(viewer)
     |> ReviewChanges.clamp_for_viewer(viewer)
     |> clear_ref_caches()

@@ -41,6 +41,22 @@ defmodule BarkparkWeb.StudioComponents.Nav do
     """
   end
 
+  @doc "Prompts for a full reload after a deploy so editors can finish their work first."
+  attr :changed?, :boolean, required: true
+
+  def studio_asset_update(assigns) do
+    ~H"""
+    <div :if={@changed?} id="studio-asset-update-status" role="status">
+      <div id="studio-asset-update" class="bp-update-bar">
+        <div class="bp-update-bar-main">
+          <span class="bp-update-msg">{gettext("Studio has been updated. Finish editing before reloading.")}</span>
+          <a class="btn btn-ghost btn-sm" href="">{gettext("Reload")}</a>
+        </div>
+      </div>
+    </div>
+    """
+  end
+
   # The update script's status words, keyed by the English it falls back to;
   # %{slots} are left for the script to fill.
   defp update_strings do

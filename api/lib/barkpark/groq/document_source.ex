@@ -70,6 +70,7 @@ defmodule Barkpark.Groq.DocumentSource do
   alias Barkpark.Content
   alias Barkpark.Content.{Document, DraftId, Envelope, Schema, Scope}
   alias Barkpark.Content.WriteScope
+  alias Barkpark.Groq.DocumentSource.BatchProbe
   alias Barkpark.Groq.{Evaluator, LimitError, Match, Pushdown, VirtualAsset}
   alias Barkpark.Media.Storage.MediaFile
   alias Barkpark.Repo
@@ -178,7 +179,7 @@ defmodule Barkpark.Groq.DocumentSource do
 
   @impl true
   def fetch(state, constraints) do
-    key = cache_key(constraints)
+    key = BatchProbe.cache_key(constraints)
 
     case Process.get({:groq_src_key, key}) do
       nil ->
@@ -213,7 +214,7 @@ defmodule Barkpark.Groq.DocumentSource do
         :error
 
       true ->
-        key = cache_key(constraints)
+        key = BatchProbe.cache_key(constraints)
 
         case Process.get({:groq_src_count, key}) do
           nil ->
@@ -246,7 +247,7 @@ defmodule Barkpark.Groq.DocumentSource do
   end
 
   defp scan_count_stored(state, constraints, cache, keep?) do
-    key = cache_key(constraints)
+    key = BatchProbe.cache_key(constraints)
 
     case cache && Process.get({:groq_src_scan, key, cache}) do
       n when is_integer(n) ->
@@ -293,7 +294,7 @@ defmodule Barkpark.Groq.DocumentSource do
   end
 
   defp slice_exact(state, constraints, keys, from, to) do
-    key = cache_key(constraints)
+    key = BatchProbe.cache_key(constraints)
     slot = {:groq_src_slice, key, keys, from, to}
 
     case Process.get(slot) do
@@ -335,7 +336,7 @@ defmodule Barkpark.Groq.DocumentSource do
         :error
 
       true ->
-        key = cache_key(constraints)
+        key = BatchProbe.cache_key(constraints)
         slot = {:groq_src_exact, key, fields}
 
         case Process.get(slot) do
@@ -391,7 +392,7 @@ defmodule Barkpark.Groq.DocumentSource do
   end
 
   defp scan_slice_stored(state, constraints, cache, keep?, rank, take) do
-    key = cache_key(constraints)
+    key = BatchProbe.cache_key(constraints)
     slot = {:groq_src_scan_slice, key, cache}
 
     case Process.get(slot) do
@@ -556,17 +557,6 @@ defmodule Barkpark.Groq.DocumentSource do
 
   defp touch(_), do: :ok
 
-  # A constraint set as a stable cache key: sorted lists, no duplicates.
-  defp cache_key(c) do
-    {
-      c.types && c.types |> Enum.uniq() |> Enum.sort(),
-      c.ids && c.ids |> Enum.uniq() |> Enum.sort(),
-      c.eq |> Enum.uniq() |> Enum.sort(),
-      c.any |> Enum.map(fn probes -> probes |> Enum.uniq() |> Enum.sort() end) |> Enum.sort(),
-      c.checks |> Enum.uniq() |> Enum.sort()
-    }
-  end
-
   # ── Loading ──────────────────────────────────────────────────────────────
 
   # All counts of a round in one statement: a UNION ALL of one `count(*)` per
@@ -626,8 +616,8 @@ defmodule Barkpark.Groq.DocumentSource do
   # 0.1 s. A key with more than one content test therefore reads
   # `bp_content`, a copy of `content` that a lateral subquery decompresses
   # once per row (`content #> '{}'` returns the whole value, decompressed).
-  # The copy has no index, so one condition per key (`narrowing/2`) also
-  # tests the stored `content`, where the GIN index finds the candidate rows.
+  # The copy has no index, so the query also probes stored `content`, where
+  # the GIN index finds the candidate rows.
   # A key with one content test reads `content` itself through `bp_content`:
   # Postgres flattens the lateral `SELECT content`, so the test keeps its
   # index and the row is read once. `content_sort?` asks for the copy for an
@@ -644,9 +634,7 @@ defmodule Barkpark.Groq.DocumentSource do
     cond do
       copy? ->
         narrowing =
-          keys
-          |> Enum.map(&narrowing(&1, perspective))
-          |> Enum.reduce(fn c, acc -> dynamic(^acc or ^c) end)
+          BatchProbe.narrow_batch(keys, mode, perspective) || narrow_separately(keys, perspective)
 
         query |> where(^narrowing) |> join_content(:copy) |> where(^condition)
 
@@ -656,6 +644,12 @@ defmodule Barkpark.Groq.DocumentSource do
       true ->
         where(query, ^condition)
     end
+  end
+
+  defp narrow_separately(keys, perspective) do
+    keys
+    |> Enum.map(&narrowing(&1, perspective))
+    |> Enum.reduce(fn condition, acc -> dynamic(^acc or ^condition) end)
   end
 
   defp join_content(query, :copy) do
@@ -684,7 +678,7 @@ defmodule Barkpark.Groq.DocumentSource do
   defp content_reads({_types, _ids, eq, any, checks}) do
     probes =
       Enum.sum_by(any, fn probes ->
-        {maps, refs, _ids} = split_probes(probes)
+        {maps, refs, _ids} = BatchProbe.split_probes(probes)
         if(maps == [], do: 0, else: 1) + if(refs == [], do: 0, else: 1)
       end)
 
@@ -733,24 +727,25 @@ defmodule Barkpark.Groq.DocumentSource do
   end
 
   defp narrowings({_types, ids, eq, any, checks}, perspective) do
-    {path_probes, other_probes} = Enum.split_with(any, &probes_test/1)
+    {path_probes, other_probes} = Enum.split_with(any, &BatchProbe.probes_test/1)
 
     tests =
       Enum.flat_map(eq, fn
         {["title"], _value} -> []
         {path, value} -> ["@" <> jsonpath_fields(path) <> " == " <> Jason.encode!(value)]
-      end) ++ Enum.map(path_probes, &probes_test/1) ++ Enum.flat_map(checks, &path_test/1)
+      end) ++
+        Enum.map(path_probes, &BatchProbe.probes_test/1) ++ Enum.flat_map(checks, &path_test/1)
 
     jsonpath =
       tests != [] and is_nil(ids) and other_probes == [] and
-        stored_jsonpath("lax $ ? (" <> Enum.join(tests, " && ") <> ")")
+        BatchProbe.stored_jsonpath("lax $ ? (" <> Enum.join(tests, " && ") <> ")")
 
     found =
       Enum.filter(
         [
-          ids && ids_condition(ids, perspective),
+          ids && BatchProbe.ids_condition(ids, perspective),
           jsonpath
-          | Enum.map(other_probes, &stored_probes(&1, perspective))
+          | Enum.map(other_probes, &BatchProbe.stored_probes(&1, perspective))
         ],
         & &1
       )
@@ -760,28 +755,6 @@ defmodule Barkpark.Groq.DocumentSource do
       found -> found
     end
   end
-
-  # A probe list of containment maps as one jsonpath term, or nil. Each map
-  # is one chain from `Pushdown.nest/2`, `{"a": [{"b": v}]}`, read as
-  # `@."a"[*]."b" == v`. An empty list matches nothing.
-  defp probes_test([]), do: "false"
-
-  defp probes_test(probes) do
-    terms = Enum.map(probes, &probe_term(&1, "@"))
-    if Enum.all?(terms, &is_binary/1), do: "(" <> Enum.join(terms, " || ") <> ")"
-  end
-
-  defp probe_term(map, at) when is_map(map) and map_size(map) == 1 do
-    [{key, value}] = Map.to_list(map)
-    probe_term(value, at <> "." <> Jason.encode!(key))
-  end
-
-  defp probe_term([value], at), do: probe_term(value, at <> "[*]")
-
-  defp probe_term(value, at) when is_binary(value) or is_number(value) or is_boolean(value),
-    do: at <> " == " <> Jason.encode!(value)
-
-  defp probe_term(_value, _at), do: nil
 
   # An exact test as one term of the jsonpath predicate, or none.
   defp path_test({:in, _path, []}), do: ["false"]
@@ -839,58 +812,10 @@ defmodule Barkpark.Groq.DocumentSource do
 
   defp copy_check(check), do: check
 
-  defp stored_jsonpath(path),
-    do: dynamic([d], fragment("? @\\? CAST(? AS jsonpath)", d.content, type(^path, :string)))
-
-  defp stored_probes(probes, perspective) do
-    {maps, refs, ids} = split_probes(probes)
-
-    [
-      maps != [] &&
-        dynamic(
-          [d],
-          fragment(
-            "? @> ANY(CAST(? AS jsonb[]))",
-            d.content,
-            type(^Enum.map(maps, &Jason.encode!/1), {:array, :string})
-          )
-        ),
-      # The `_ref` and wikilink arms of `references_any/1`, on the stored row.
-      refs != [] &&
-        dynamic(
-          [d],
-          fragment(
-            "jsonb_path_query_array(?, 'strict $.** \\? (exists(@._ref))._ref') \\?| ?",
-            d.content,
-            type(^refs, {:array, :string})
-          ) or
-            fragment(
-              "jsonb_path_query_array(?, 'strict $.** \\? (@.type == \"wikilink\").keyvalue() \\? (@.key == \"docId\" || @.key == \"target\").value') \\?| ?",
-              d.content,
-              type(^refs, {:array, :string})
-            )
-        ),
-      ids != [] && ids_condition(ids, perspective)
-    ]
-    |> Enum.reject(&(&1 == false))
-    |> Enum.reduce(dynamic(false), fn c, acc -> dynamic(^acc or ^c) end)
-  end
-
-  defp split_probes(probes) do
-    {maps, refs, ids} =
-      Enum.reduce(probes, {[], [], []}, fn
-        {:refs, r}, {m, rs, is} -> {m, rs ++ r, is}
-        {:ids, i}, {m, rs, is} -> {m, rs, is ++ i}
-        map, {m, rs, is} -> {[map | m], rs, is}
-      end)
-
-    {Enum.reverse(maps), Enum.uniq(refs), Enum.uniq(ids)}
-  end
-
   # The exact conditions of a key: `a.b == v` as `strict_eq_condition/2`
   # and every check as `check_condition/2`.
   defp exact_condition(ids, eq, checks, perspective) do
-    condition = if ids, do: ids_condition(ids, perspective), else: dynamic(true)
+    condition = if ids, do: BatchProbe.ids_condition(ids, perspective), else: dynamic(true)
 
     condition =
       Enum.reduce(checks, condition, fn c, acc ->
@@ -1380,7 +1305,7 @@ defmodule Barkpark.Groq.DocumentSource do
     do: exact_condition(ids, eq, checks, perspective)
 
   defp key_condition({_types, ids, eq, any, checks}, :key, perspective) do
-    condition = if ids, do: ids_condition(ids, perspective), else: dynamic(true)
+    condition = if ids, do: BatchProbe.ids_condition(ids, perspective), else: dynamic(true)
 
     condition =
       Enum.reduce(checks, condition, fn c, acc ->
@@ -1401,14 +1326,14 @@ defmodule Barkpark.Groq.DocumentSource do
   # `content`, `{:refs, ids}` the GIN index on the `_ref` values and
   # `{:ids, ids}` the `doc_id` index. An empty list matches nothing.
   defp probes_condition(probes, perspective) do
-    {maps, refs, ids} = split_probes(probes)
+    {maps, refs, ids} = BatchProbe.split_probes(probes)
 
     conditions =
       Enum.reject(
         [
           maps != [] && contains_any(maps),
           refs != [] && references_any(refs),
-          ids != [] && ids_condition(ids, perspective)
+          ids != [] && BatchProbe.ids_condition(ids, perspective)
         ],
         &(&1 == false)
       )
@@ -1521,7 +1446,7 @@ defmodule Barkpark.Groq.DocumentSource do
   defp branch_condition(branch, perspective) do
     conditions =
       Enum.reject([branch.types && dynamic([d], d.type in ^branch.types)], &is_nil/1) ++
-        Enum.reject([branch.ids && ids_condition(branch.ids, perspective)], &is_nil/1) ++
+        Enum.reject([branch.ids && BatchProbe.ids_condition(branch.ids, perspective)], &is_nil/1) ++
         Enum.map(branch.checks, &check_condition(&1, perspective)) ++
         Enum.map(branch.eq, fn
           {["title"], value} -> eq_condition(["title"], value)
@@ -1876,13 +1801,6 @@ defmodule Barkpark.Groq.DocumentSource do
       fragment("? @> ?", c.content, type(^Pushdown.nest(path, value), :map))
     )
   end
-
-  defp ids_condition(ids, :drafts) do
-    all = Enum.flat_map(ids, fn id -> [id, DraftId.draft_id(id)] end)
-    dynamic([d], d.doc_id in ^all)
-  end
-
-  defp ids_condition(ids, _perspective), do: dynamic([d], d.doc_id in ^ids)
 
   defp load_ids(_state, []), do: :ok
 
