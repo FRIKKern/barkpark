@@ -313,6 +313,33 @@ defmodule BarkparkWeb.Studio.DeskSharedNavbarTest do
     end
   end
 
+  @tag :requires_plugins
+  test "flat Chat keeps only a published perspective in its return path", %{
+    conn: conn,
+    prefix: prefix,
+    project: project
+  } do
+    enable_chat()
+    {:ok, _} = Tenancy.create_dataset(project, %{slug: "review", name: "Review"})
+    settings = prefix <> "/studio/settings"
+    context = "dataset=review&structure=desk&keep=a%20b&keep=c+d"
+
+    for {perspective, expected_query} <- [
+          {"unknown", context},
+          {"published", "perspective=published&" <> context}
+        ] do
+      return_to = settings <> "?perspective=#{perspective}&" <> context
+      {:ok, chat, html} = live(conn, "/studio/chat?" <> URI.encode_query(return_to: return_to))
+
+      chat |> element("aside a[data-phx-link=patch]", "New") |> render_click()
+      patch = assert_patch(chat)
+      assert URI.parse(patch).path == "/studio/chat"
+
+      expected = settings <> "?" <> expected_query
+      assert {return_href(html), query(patch)["return_to"]} == {expected, expected}
+    end
+  end
+
   test "project-level Settings links preserve a non-default Desk dataset",
        %{conn: conn, prefix: prefix, project: project} do
     {:ok, _} = Tenancy.create_dataset(project, %{slug: "review", name: "Review"})

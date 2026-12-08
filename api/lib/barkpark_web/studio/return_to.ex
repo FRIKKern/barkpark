@@ -80,11 +80,33 @@ defmodule BarkparkWeb.Studio.ReturnTo do
   end
 
   @doc """
-  Return `value` when `valid?/1`, else `nil` — the ingestion filter for a
-  `return_to` param arriving from the wire.
+  Return the validated Studio path with unsupported perspectives removed,
+  or `nil` when the path is invalid.
   """
   def sanitize(value) do
-    if valid?(value), do: value, else: nil
+    if valid?(value), do: strip_unknown_perspective(value)
+  end
+
+  defp strip_unknown_perspective(value) do
+    case URI.parse(value) do
+      %URI{query: query} = uri when is_binary(query) and query != "" ->
+        # Keep the other query pairs in their original order and encoding.
+        remaining =
+          query
+          |> String.split("&")
+          |> Enum.reject(fn pair ->
+            case URI.decode_query(pair) do
+              %{"perspective" => perspective} -> perspective != "published"
+              _ -> false
+            end
+          end)
+          |> Enum.join("&")
+
+        URI.to_string(%{uri | query: if(remaining == "", do: nil, else: remaining)})
+
+      _ ->
+        value
+    end
   end
 
   @doc """
