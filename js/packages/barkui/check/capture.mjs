@@ -43,22 +43,40 @@ function pinnedIn(c) {
     up to TRIES times, and then the capture is red by name as the check's own. A shot of the view draws the view
     wherever the move put it, so one taken when the page moved after the view was read, whatever is in the clip, is
     taken again the same way.
-    A whole-pixel clip that reaches beyond the view with such a box in it (an open list over a stage taller than the phone's
-    view), on a page drawn once at its own scale, is not taken as a full-page shot at all: that shot moves the page
+    A clip with whole-pixel edges that reaches beyond the view with such a box in it (an open list over a stage taller
+    than the phone's view), on a page drawn once at its own scale, is not taken as a full-page shot at all: that shot moves the page
     the same way on every try, and lays the page out in a view as tall as the page while it is taken, so a box placed
     against the view can stand elsewhere in it. It is taken in pieces of the view (inPieces), each a shot of the view
     under the same guard, and drawn into one picture; when that is not sound, it is taken as a full-page shot. */
 export async function capture(page, world, clip) {
+  for (const [name, value] of [['left edge', clip.x], ['top edge', clip.y], ['width', clip.w], ['height', clip.h]]) {
+    if (!Number.isFinite(value)) {
+      throw new Error(`the check could not read (not a fault of the part): the capture's ${name} is ${String(value)}. It must be a finite number`)
+    }
+  }
   // Chromium can round a side under one CSS pixel to zero and take a shot without the clip.
   if (clip.w < 1 || clip.h < 1) {
     throw new Error(`the check could not read (not a fault of the part): the capture clip is ${clip.w} by ${clip.h} CSS pixels. Each side must be at least one CSS pixel`)
   }
   await world(() => window.__barkCheck.still('a capture'))
   // The view as the screen shows it (the visual viewport, without scrollbars): what a shot of the view draws.
-  const [left, top, vx, vy, vw, vh, zoom, drawn] = await world(() => {
+  const [left, top, vx, vy, vw, vh, zoom, drawn, pageW, pageH] = await world(() => {
     const v = visualViewport
-    return [scrollX, scrollY, v.pageLeft, v.pageTop, v.width, v.height, v.scale, window.__barkFullShot === true]
+    // Measure the page the same way Playwright does for a full-page shot.
+    const { body, documentElement: root } = document
+    const w = Math.max(body?.scrollWidth ?? 0, root.scrollWidth, body?.offsetWidth ?? 0, root.offsetWidth, body?.clientWidth ?? 0, root.clientWidth)
+    const h = Math.max(body?.scrollHeight ?? 0, root.scrollHeight, body?.offsetHeight ?? 0, root.offsetHeight, body?.clientHeight ?? 0, root.clientHeight)
+    return [scrollX, scrollY, v.pageLeft, v.pageTop, v.width, v.height, v.scale, window.__barkFullShot === true, w, h]
   })
+  const sideInsidePage = (start, size, edge) => {
+    if (start < 0) return Math.max(0, Math.min(start + size, edge))
+    return Math.max(0, Math.min(size, edge - start))
+  }
+  const w = sideInsidePage(clip.x, clip.w, pageW)
+  const h = sideInsidePage(clip.y, clip.h, pageH)
+  if (w < 1 || h < 1) {
+    throw new Error(`the check could not read (not a fault of the part): the capture is ${w} by ${h} CSS pixels inside the page. Each side must be at least one CSS pixel`)
+  }
   // Playwright rounds the dimensions of a shot of the view before Chromium takes it.
   const wholeSize = Number.isInteger(clip.w) && Number.isInteger(clip.h)
   const inView = wholeSize && drawn && zoom === 1 && clip.x >= vx && clip.y >= vy && clip.x + clip.w <= vx + vw && clip.y + clip.h <= vy + vh
@@ -69,7 +87,9 @@ export async function capture(page, world, clip) {
   shots.taken++
   // In pieces while that is sound; `first` is where the boxes placed against the view stood on the first try in
   // pieces, which every later one is held to.
-  let pieces = wholeSize && !inView && drawn && zoom === 1 && (await world(pinnedIn, clip))
+  // A fractional edge would give one of the pieces a fractional size.
+  const wholeClip = wholeSize && Number.isInteger(clip.x) && Number.isInteger(clip.y)
+  let pieces = wholeClip && !inView && drawn && zoom === 1 && (await world(pinnedIn, clip))
   const first = {}
   for (let n = 1; ; n++) {
     let moved
