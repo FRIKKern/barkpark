@@ -66,6 +66,7 @@ defmodule BarkparkWeb.Studio.Desk.Style do
 
   def sheet(assigns) do
     ~H"""
+    <link rel="stylesheet" href="/assets/barkui/tokens.css" />
     <style>
       /* studio-literal-check: skip-begin (the desk's own look: the TanStack Studio's
          measured values, barkpark-studio app/src/styles.css, light and dark; main's ruling 11-13) */

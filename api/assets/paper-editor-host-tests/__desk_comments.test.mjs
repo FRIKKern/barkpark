@@ -2058,6 +2058,57 @@ assert.deepEqual(bubbleSubmits[1], {
   otherInput.remove();
 }
 
+// Comments uses the BarkUI palette and square or stitched corners.
+{
+  const panel = fs.readFileSync(
+    path.join(API, "lib/barkpark_web/live/studio/desk/comments_panel.ex"), "utf8"
+  );
+  for (const source of [panel, FIELD_COMMENTS_EX]) {
+    const css = source.split("def css do")[1];
+    assert.doesNotMatch(css, /var\(--dk-/);
+    assert.doesNotMatch(css, /border-radius:(?!\s*0;)[^;]+;/);
+    assert.match(css, /:focus-visible[^}]+var\(--bark-[\w-]+-ring-border\)/);
+  }
+  assert.match(panel, /clip-path: var\(--bark-knit\)/);
+}
+
+// A phone jump waits while the overlay hides the form, then focuses the field.
+{
+  const phone = new JSDOM('<div id="desk-panes" data-skin="fjord" data-pane-editing data-pane="doc">' +
+    '<form><input id="excerpt"></form><aside data-desk-comments-panel><button>Excerpt</button></aside></div>',
+    { runScripts: "outside-only", pretendToBeVisual: true });
+  const { window: win } = phone;
+  const { document: doc } = win;
+  const field = doc.getElementById("excerpt");
+  const overlay = doc.querySelector("[data-desk-comments-panel]");
+  const frames = [];
+  win.matchMedia = (query) => ({ matches: query === "(max-width: 599px)" });
+  win.setTimeout = (cb) => frames.push(cb);
+  field.getClientRects = () => overlay.isConnected ? [] : [{}];
+
+  win.eval(fs.readFileSync(path.join(ASSETS, "bp-desk-validation.js"), "utf8"));
+  const button = overlay.querySelector("button");
+  button.focus();
+  button.dispatchEvent(new win.CustomEvent("desk:goto-field", {
+    bubbles: true, detail: { path: "excerpt", closeComments: true },
+  }));
+  assert.equal(doc.activeElement, button, "focus stays on the visible control during the patch");
+  assert.equal(frames.length, 1, "the jump waits for the overlay to close");
+  overlay.remove();
+  frames.shift()();
+  assert.equal(doc.activeElement, field, "the field takes focus once the form is visible");
+
+  win.eval(FIELD_ACTIONS_SRC);
+  win.dispatchEvent(new win.CustomEvent("phx:desk:field-toast", {
+    detail: { tone: "warning", title: "Could not update the comment" },
+  }));
+  const warning = doc.querySelector(".dk-field-toast");
+  assert.equal(warning.dataset.tone, "warning");
+  assert.equal(warning.dataset.skin, "fjord");
+  assert.equal(warning.getAttribute("role"), "alert");
+  phone.window.close();
+}
+
 console.log(
   "desk comments: ok (per-field drafts across dismiss, direct switch, DOM replacement, LiveView patch & morph; stale morphed composer blocked on Enter/submit/input/MutationObserver; delayed posted scoped by doc & field without stealing focus; comment-count[popovertarget] opens & anchors)"
 );

@@ -94,6 +94,7 @@ defmodule BarkparkWeb.Studio.Desk.CommentsPanel do
         groups: for(f <- fields, do: {f, Enum.filter(threads, &(&1.field == f))}),
         focus: parent[:desk_comment_field],
         identity: identity(parent),
+        scope: scope_marker(parent),
         menu: "#{assigns.id}-status",
         group:
           FieldGroups.current(parent[:editor_schema], parent[:nav_group], parent[:editor_form]),
@@ -119,7 +120,7 @@ defmodule BarkparkWeb.Studio.Desk.CommentsPanel do
           popover
           role="menu"
           aria-label={gettext("Comments")}
-          class="dk-menu dk-doc-menu-list dk-comments-menu"
+          class="dk-doc-menu-list dk-comments-menu"
           style={"position-anchor: --#{@menu}; inset: auto; top: anchor(bottom); right: anchor(right); margin: 4px 0 0"}
         >
           <button
@@ -127,7 +128,7 @@ defmodule BarkparkWeb.Studio.Desk.CommentsPanel do
             type="button"
             role="menuitemradio"
             tabindex="-1"
-            class="dk-menu-item menu-item"
+            class="menu-item"
             aria-checked={to_string(@status == value)}
             phx-click="desk-comments-status"
             phx-value-status={value}
@@ -152,13 +153,15 @@ defmodule BarkparkWeb.Studio.Desk.CommentsPanel do
         </div>
         <section :for={{field, threads} <- @groups} class="dk-comment-group" data-field={field} data-focused={field == @focus}>
           <button
+            :for={phone <- [false, true]}
             type="button"
             class="dk-comment-field"
+            data-phone={phone}
             aria-label={gettext("Go to %{field} field", field: FieldComments.field_title(@parent, field))}
-            phx-click={ValidationPanel.goto(%{path: field, group: group_of(@parent, field), item: nil}, assigns)}
+            phx-click={ValidationPanel.goto(%{path: field, group: group_of(@parent, field), item: nil}, assigns, close_comments: phone)}
           >{FieldComments.field_title(@parent, field)}</button>
           <article :for={thread <- threads} class="dk-comment-thread" data-status={thread.state} data-thread={thread.id}>
-            <.item comment={thread} head identity={@identity} />
+            <.item comment={thread} head identity={@identity} scope={@scope} />
             <.item :for={reply <- thread.replies} comment={reply} identity={@identity} />
           </article>
         </section>
@@ -170,6 +173,7 @@ defmodule BarkparkWeb.Studio.Desk.CommentsPanel do
   attr :comment, :map, required: true
   attr :head, :boolean, default: false
   attr :identity, :string, default: nil
+  attr :scope, :string, default: nil
 
   # `comment-item` and `comment-meta` are TanStack's names, which its
   # comments journey reads the author by.
@@ -193,6 +197,7 @@ defmodule BarkparkWeb.Studio.Desk.CommentsPanel do
               phx-value-id={@comment.id}
               phx-value-state={if @comment.state == "resolved", do: "open", else: "resolved"}
               phx-value-_bp_doc={@identity}
+              phx-value-scope={@scope}
             >
               <svg :if={@comment.state != "resolved"} width="25" height="25" viewBox="0 0 25 25" fill="none" stroke="currentColor" stroke-width="1.2" aria-hidden="true"><path d="M5.5 11.5L10.5 16.5L19.5 7.5" /></svg>
               <svg :if={@comment.state == "resolved"} width="25" height="25" viewBox="0 0 25 25" fill="none" stroke="currentColor" stroke-width="1.2" aria-hidden="true"><path d="M5.5 8.5H15.5C17.7091 8.5 19.5 10.2909 19.5 12.5C19.5 14.7091 17.7091 16.5 15.5 16.5H8.5M5.5 8.5L9.5 4.5M5.5 8.5L9.5 12.5" /></svg>
@@ -227,9 +232,11 @@ defmodule BarkparkWeb.Studio.Desk.CommentsPanel do
 
   # The root of a thread on the open document, as this socket read it: a
   # forged id, a reply's or another document's thread writes nothing.
-  defp state(%{"id" => id, "state" => state}, socket) when is_binary(id) and state in @states do
-    with {dataset, _type, _id} <- socket.assigns[:editing],
-         %{} <- Enum.find(threads(socket.assigns), &(&1.id == id)) do
+  defp state(%{"id" => id, "state" => state, "scope" => scope}, socket)
+       when is_binary(id) and state in @states and is_binary(scope) do
+    with ^scope <- scope_marker(socket.assigns),
+         {dataset, _type, _id} <- socket.assigns[:editing],
+         true <- Enum.any?(threads(socket.assigns), &(&1.id == id)) do
       type = FieldComments.type_name()
 
       batch = [
@@ -244,7 +251,7 @@ defmodule BarkparkWeb.Studio.Desk.CommentsPanel do
         _ ->
           {:noreply,
            push_event(socket, @toast, %{
-             tone: "critical",
+             tone: "warning",
              title: gettext("Could not update the comment")
            })}
       end
@@ -257,8 +264,15 @@ defmodule BarkparkWeb.Studio.Desk.CommentsPanel do
 
   # ── Helpers ────────────────────────────────────────────────────────────────
 
+  defp scope_marker(assigns) do
+    case FieldComments.scope(assigns) do
+      {workspace, project} -> Jason.encode!([workspace, project])
+      nil -> nil
+    end
+  end
+
   defp threads(assigns) do
-    case assigns[:desk_comments] do
+    case FieldComments.current(assigns) do
       %{threads: threads} -> threads
       _ -> []
     end
@@ -303,44 +317,62 @@ defmodule BarkparkWeb.Studio.Desk.CommentsPanel do
 
   defp created(_iso), do: nil
 
-  @doc "The button's and the panel's look: TanStack's `.inspector.comments`, in the desk's tokens."
+  @doc "The Comments inspector and its controls in BarkUI tokens."
   def css do
     """
     .dk .dk-edit-body:has(> .dk-inspector.comments) { position: relative; padding-right: max(320px, 33.333%) !important; }
-    .dk .dk-edit-body > .dk-inspector.comments { position: absolute; top: 0; right: 0; bottom: 0; box-sizing: border-box; display: flex; flex-direction: column; width: max(320px, 33.333%); overflow: auto; padding: 11px 12px 12px; border-left: 1px solid var(--dk-border); background: var(--dk-bg); color: var(--dk-fg); font-size: 13px; line-height: 19px; }
+    .dk .dk-edit-body > .dk-inspector.comments {
+      --bark-knit: polygon(0 2px, 2px 2px, 2px 0, calc(100% - 2px) 0, calc(100% - 2px) 2px, 100% 2px, 100% calc(100% - 2px), calc(100% - 2px) calc(100% - 2px), calc(100% - 2px) 100%, 2px 100%, 2px calc(100% - 2px), 0 calc(100% - 2px));
+      position: absolute; top: 0; right: 0; bottom: 0; box-sizing: border-box; display: flex; flex-direction: column; width: max(320px, 33.333%); overflow: auto; padding: 11px 12px 12px; border-left: 1px solid var(--bark-base-border); background: var(--bark-base-background); color: var(--bark-base-foreground); font-size: 13px; line-height: 19px;
+    }
+    .dk .comments .dk-comment-field[data-phone] { display: none; }
     @media (max-width: 599px) {
       .dk .dk-edit-body:has(> .dk-inspector.comments) { padding-right: 0 !important; }
       .dk .dk-edit-body > .dk-inspector.comments { left: 0; width: auto; border-left: 0; z-index: 2; }
       .dk .dk-edit-body:has(> .dk-inspector.comments) > :not(.dk-inspector, .dk-inspect-layer, [data-desk-dialogs]) { display: none; }
+      .dk .comments .dk-comment-field:not([data-phone]) { display: none; }
+      .dk .comments .dk-comment-field[data-phone] { display: block; }
     }
-    .dk .comments .dk-inspector-head { display: flex; align-items: center; gap: 4px; padding: 0 0 12px 8px; }
-    .dk .comments .dk-inspector-head h2 { flex: 1; margin: 0; font-size: 13px; line-height: 19px; font-weight: 500; color: var(--dk-fg); }
-    .dk .comments .dk-comments-status { display: inline-flex; align-items: center; height: 25px; margin-right: 4px; padding: 0 2px 0 8px; border: 0; border-radius: 3px; background: none; font: inherit; font-weight: 500; color: var(--dk-fg-header); cursor: pointer; }
-    .dk .comments .dk-comments-status svg { color: var(--dk-icon-muted); }
-    .dk .comments .dk-comments-status:hover, .dk .comments .dk-comments-status[aria-expanded="true"] { background: var(--dk-icon-btn-hover); }
-    .dk .dk-comments-menu { min-width: 180px; }
-    .dk .comments .dk-inspector-close, .dk .dk-comment-actions .icon-btn { display: grid; place-items: center; width: 25px; height: 25px; padding: 0; border: 0; border-radius: 3px; background: none; color: var(--dk-icon-muted); cursor: pointer; }
-    .dk .comments .dk-inspector-close:hover, .dk .dk-comment-actions .icon-btn:hover { background: var(--dk-icon-btn-hover); color: var(--dk-fg); }
-    .dk .comments button:focus-visible { outline: 2px solid var(--dk-focus-ring); outline-offset: -2px; }
+    .dk .comments .dk-inspector-head { display: flex; align-items: center; gap: 8px; padding: 0 4px 12px 8px; }
+    .dk .comments .dk-inspector-head h2 { flex: 1; margin: 0; font-size: 13px; line-height: 19px; font-weight: 500; }
+    .dk .comments .dk-comments-status { display: inline-flex; align-items: center; height: 25px; padding: 0 4px 0 8px; border: 0; border-radius: 0; background: none; font: inherit; font-weight: 500; color: inherit; cursor: pointer; }
+    .dk .dk-comments-menu { box-sizing: border-box; min-width: 180px; max-width: calc(100% - 16px); padding: 5px; border: 1px solid var(--bark-raised-input); border-radius: 0; background: var(--bark-raised-background); color: var(--bark-raised-foreground); clip-path: var(--bark-knit); }
+    .dk .dk-comments-menu:popover-open { display: grid; gap: 5px; }
+    .dk .dk-comments-menu button { display: flex; align-items: center; justify-content: space-between; gap: 8px; width: 100%; padding: 7px 12px; border: 0; border-radius: 0; background: none; color: inherit; font: inherit; font-size: 13px; text-align: start; cursor: pointer; }
+    .dk .dk-comments-menu [aria-checked="true"] { background: var(--bark-raised-selected); }
+    .dk .dk-comments-menu [aria-checked="true"]::after { content: "✓"; }
+    .dk .dk-comments-menu button:hover { background: var(--bark-raised-muted-hover); }
+    .dk .dk-doc > .pane-header .comments-btn, .dk .comments .icon-btn { display: grid; place-items: center; width: 25px; height: 25px; padding: 0; border: 0; border-radius: 0; background: none; color: var(--bark-base-foreground); cursor: pointer; }
+    .dk .dk-doc > .pane-header .comments-btn:is(:hover, [aria-pressed="true"]), .dk .comments :is(.icon-btn:hover, .dk-comments-status:hover, .dk-comments-status[aria-expanded="true"]) { background: var(--bark-base-muted-hover); color: var(--bark-base-foreground); }
+    .dk .dk-doc > .pane-header .comments-btn:focus-visible, .dk .comments button:focus-visible { outline: 2px solid var(--bark-base-ring-border); outline-offset: 2px; }
+    .dk .dk-comments-menu button:focus-visible { outline-color: var(--bark-raised-ring-border); }
     .dk .dk-comments-list { display: flex; flex-direction: column; gap: 16px; }
     .dk .dk-comments-list:has(> .dk-comments-empty) { flex: 1; justify-content: center; padding-top: 12px; }
     .dk .dk-comments-empty { box-sizing: border-box; max-width: 320px; margin: 0 auto; padding: 0 20px; text-align: center; line-height: 19.5px; }
-    .dk .dk-comments-empty p { margin: 0; color: var(--dk-muted); }
-    .dk .dk-comments-empty .title { margin: 0 0 2px; font-weight: 500; }
+    .dk .dk-comments-empty p { margin: 0; color: var(--bark-base-muted-foreground); }
+    .dk .dk-comments-empty .title { margin: 0 0 2px; font-weight: 500; color: var(--bark-base-foreground); }
     .dk .dk-comment-group { display: flex; flex-direction: column; gap: 8px; }
-    .dk .dk-comment-group[data-focused] .dk-comment-thread { box-shadow: inset 0 0 0 1px var(--dk-selected); }
-    .dk .dk-comment-field { align-self: flex-start; padding: 2px 0; border: 0; background: none; font: inherit; font-size: 12px; font-weight: 600; color: var(--dk-muted); cursor: pointer; }
-    .dk .dk-comment-field:hover { color: var(--dk-fg); text-decoration: underline; }
-    .dk .dk-comment-thread { display: flex; flex-direction: column; gap: 12px; padding: 12px; border-radius: 3px; box-shadow: inset 0 0 0 1px var(--dk-border); }
-    .dk .dk-comment-thread[data-status="resolved"] { opacity: .8; }
+    .dk .dk-comment-group[data-focused] .dk-comment-thread { background: var(--bark-base-selected); border-color: var(--bark-base-input); }
+    .dk .dk-comment-field { align-self: flex-start; padding: 2px 4px; border: 0; border-radius: 0; background: none; font: inherit; font-size: 12px; font-weight: 600; color: var(--bark-base-foreground); cursor: pointer; }
+    .dk .dk-comment-field:hover { background: var(--bark-base-muted-hover); text-decoration: underline; }
+    .dk .dk-comment-thread { display: flex; flex-direction: column; gap: 12px; padding: 12px; border: 1px solid var(--bark-base-border); border-radius: 0; clip-path: var(--bark-knit); }
     .dk .dk-comment-item { display: flex; gap: 8px; }
-    .dk .dk-comment-avatar { flex: none; display: grid; place-items: center; width: 25px; height: 25px; border-radius: 50%; background: var(--dk-selected); color: var(--dk-on-selected); font-size: 11px; font-weight: 600; }
+    .dk .dk-comment-avatar { flex: none; display: grid; place-items: center; width: 25px; height: 25px; border-radius: 0; clip-path: var(--bark-knit); background: var(--bark-base-highlight); color: var(--bark-base-foreground); font-size: 11px; font-weight: 600; }
     .dk .dk-comment-body { flex: 1; min-width: 0; }
-    .dk .dk-comment-meta { display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--dk-muted); }
-    .dk .dk-comment-meta strong { color: var(--dk-fg); font-weight: 600; }
+    .dk .dk-comment-meta { display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--bark-base-foreground); }
+    .dk .dk-comment-meta strong { color: var(--bark-base-foreground); font-weight: 600; }
     .dk .dk-comment-actions { display: inline-flex; margin-left: auto; }
-    .dk .dk-comment-message { margin: 4px 0 0; white-space: pre-wrap; overflow-wrap: anywhere; color: var(--dk-fg); }
-    @media (pointer: coarse) { .dk .comments .dk-inspector-close, .dk .dk-comment-actions .icon-btn { min-width: 44px; min-height: 44px; } }
+    .dk .dk-comment-message { margin: 4px 0 0; white-space: pre-wrap; overflow-wrap: anywhere; color: var(--bark-base-foreground); }
+    @media (prefers-contrast: more) {
+      .dk .dk-edit-body > .dk-inspector.comments, .dk .dk-comment-thread { border-color: var(--bark-base-input); }
+      .dk .dk-comments-empty p { color: var(--bark-base-foreground); }
+    }
+    @media (forced-colors: active) {
+      .dk .dk-comments-menu, .dk .dk-comment-thread, .dk .dk-comment-avatar { clip-path: none; }
+    }
+    @media (pointer: coarse) {
+      .dk .dk-doc > .pane-header .comments-btn, .dk .comments .icon-btn, .dk .dk-comments-menu button { min-width: 44px; min-height: 44px; }
+    }
     """
   end
 end

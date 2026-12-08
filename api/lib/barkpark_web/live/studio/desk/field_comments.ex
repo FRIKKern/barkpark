@@ -28,15 +28,19 @@ defmodule BarkparkWeb.Studio.Desk.FieldComments do
   use Phoenix.Component
   use Gettext, backend: BarkparkWeb.Gettext
 
+  require Logger
+
   import Phoenix.LiveView, only: [push_event: 3]
 
   alias Barkpark.Content
   alias Barkpark.Content.DraftId
+  alias Barkpark.Content.Schema
   alias BarkparkWeb.ScopeHelpers
   alias BarkparkWeb.Studio.Desk.HistoryPanel
   alias BarkparkWeb.Studio.Desk.Panes
   alias BarkparkWeb.Studio.StudioLive.PostIdentity
   alias BarkparkWeb.Studio.StudioLive.Shared
+  alias BarkparkWeb.Studio.StudioLive.ViewerClamp
   alias Phoenix.LiveView.JS
 
   @type_name "studioComment"
@@ -150,13 +154,40 @@ defmodule BarkparkWeb.Studio.Desk.FieldComments do
   a field with no name.
   """
   @spec of(map(), String.t() | nil) :: map() | nil
-  def of(%{desk_comments: %{on: true, open: open}} = assigns, name) when is_binary(name),
-    do: %{count: Map.get(open, name, 0), href: href(assigns)}
+  def of(assigns, name) when is_binary(name) do
+    case current(assigns) do
+      %{on: true, open: open} -> %{count: Map.get(open, name, 0), href: href(assigns)}
+      _ -> nil
+    end
+  end
 
   def of(_assigns, _name), do: nil
 
   @doc "Whether the open document takes comments: the composer is drawn."
-  def on?(assigns), do: match?(%{on: true}, assigns[:desk_comments])
+  def on?(assigns), do: match?(%{on: true}, current(assigns))
+
+  @doc "The workspace and project stamped on a comment action."
+  def scope(%{current_workspace: %{id: ws}, current_project: %{id: project}})
+      when is_binary(ws) and is_binary(project),
+      do: {ws, project}
+
+  def scope(_assigns), do: nil
+
+  @doc "The comment cache entry for the editing pane and viewer."
+  def current(assigns) do
+    key = key(assigns)
+
+    case assigns[:desk_comments] do
+      %{key: ^key} = comments -> comments
+      _ -> nil
+    end
+  end
+
+  defp key(%{editing: {_dataset, _type, _id} = doc} = assigns) do
+    if scope = scope(assigns), do: {{scope, doc}, schema?(assigns), assigns[:desk_viewer]}
+  end
+
+  defp key(_assigns), do: nil
 
   defp href(%{chain: [_ | _] = chain, base: base} = assigns) do
     perspective = Panes.perspective(assigns[:desk_uri])
@@ -179,43 +210,65 @@ defmodule BarkparkWeb.Studio.Desk.FieldComments do
   # ── Threads ────────────────────────────────────────────────────────────────
 
   @doc """
-  The open document's threads, read when the pane opens another document
-  or the dataset gains or loses the comment schema; an answer for the same
-  one reads nothing. Whether the schema is there is the desk's own list of
-  the dataset's types (`desk.menus`, read with the tree): no query.
+  Read threads when the scope, document, comment schema or viewer changes.
+  The desk's dataset menu tells us whether the comment type is available.
   """
-  def follow(%{assigns: %{editing: {_dataset, _type, _id} = doc}} = socket) do
-    key = {doc, schema?(socket.assigns)}
+  def follow(socket), do: load(socket, false)
 
-    case socket.assigns[:desk_comments] do
-      %{key: ^key} -> socket
-      %{key: {^doc, _}} -> assign(socket, :desk_comments, read(socket, key))
-      _ -> socket |> assign(:desk_comments, read(socket, key)) |> forget()
+  @doc "Read the threads again after a write, keeping the current field and status."
+  def refresh(socket), do: load(socket, true)
+
+  defp load(socket, refresh?) do
+    case {key(socket.assigns), socket.assigns[:desk_comments]} do
+      {nil, _} ->
+        socket |> assign(:desk_comments, nil) |> forget()
+
+      {key, %{key: key}} when not refresh? ->
+        socket
+
+      {{target, _, _} = key, %{key: {target, _, _}}} ->
+        assign(socket, :desk_comments, read(socket, key))
+
+      {key, _} ->
+        socket |> assign(:desk_comments, read(socket, key)) |> forget()
     end
+  rescue
+    error in [DBConnection.ConnectionError, Postgrex.Error, Ecto.QueryError] ->
+      Logger.warning("desk: comments could not be read: #{Exception.message(error)}")
+      socket |> assign(:desk_comments, nil) |> forget()
   end
 
-  def follow(socket), do: socket |> assign(:desk_comments, nil) |> forget()
-
-  # Another document: the inspector starts on Open, at no field, as
-  # TanStack's panel does when it mounts for a document.
   defp forget(socket), do: assign(socket, desk_comment_field: nil, desk_comments_status: "open")
 
   defp schema?(%{desk: %{menus: %{@type_name => _}}}), do: true
   defp schema?(_assigns), do: false
 
-  defp read(_socket, {_doc, false} = key), do: %{key: key, on: false, open: %{}, threads: []}
+  defp read(_socket, {_target, false, _viewer} = key),
+    do: %{key: key, on: false, open: %{}, threads: []}
 
-  defp read(socket, {{dataset, type, id}, true} = key) do
+  defp read(socket, {{_scope, {dataset, type, id}}, true, viewer} = key) do
+    document_id = DraftId.published_id(id)
+    scope = ScopeHelpers.scope_opts(socket)
+    scope = if viewer, do: Keyword.replace!(scope, :caller_context, viewer), else: scope
+
     opts =
-      ScopeHelpers.scope_opts(socket) ++
+      scope ++
         [
           perspective: :drafts,
           limit: @limit,
           order: :created_at_asc,
-          filter_map: %{"documentId" => DraftId.published_id(id)}
+          filter_map: %{"documentId" => document_id}
         ]
 
-    threads = @type_name |> Content.list_documents(dataset, opts) |> threads_of(type)
+    threads =
+      with {:ok, schema} <- comment_schema(dataset, scope, viewer) do
+        @type_name
+        |> Content.list_documents(dataset, opts)
+        |> Enum.map(&ViewerClamp.for_viewer(&1, schema, viewer))
+        |> threads_of(type, document_id)
+      else
+        :error -> []
+      end
 
     open =
       threads
@@ -225,20 +278,19 @@ defmodule BarkparkWeb.Studio.Desk.FieldComments do
     %{key: key, on: true, open: open, threads: threads}
   end
 
-  @doc "The threads read again, after a write of this socket's own."
-  def refresh(%{assigns: %{desk_comments: %{key: key}}} = socket),
-    do: assign(socket, :desk_comments, read(socket, key))
+  defp comment_schema(_dataset, _scope, nil), do: {:ok, nil}
 
-  def refresh(socket), do: follow(socket)
+  defp comment_schema(dataset, scope, _viewer),
+    do: Schema.get_schema_for_redaction(@type_name, dataset, scope)
 
   # The document's threads, oldest first, as TanStack's `threadsOf`: each
   # root (no `parentCommentId`) on this document type with its replies. A
   # root's state is open unless it says resolved.
-  defp threads_of(docs, type) do
+  defp threads_of(docs, type, document_id) do
     comments =
       for doc <- docs,
           c = doc.content || %{},
-          c["documentType"] == type,
+          c["documentType"] == type and c["documentId"] == document_id,
           do: comment_of(doc.doc_id, c)
 
     replies = comments |> Enum.reject(&blank?(&1.parent)) |> Enum.group_by(& &1.parent)
@@ -293,7 +345,7 @@ defmodule BarkparkWeb.Studio.Desk.FieldComments do
     text = String.trim(message)
 
     with true <- text != "",
-         %{on: true} <- socket.assigns[:desk_comments],
+         %{on: true} <- current(socket.assigns),
          {dataset, type, id} <- socket.assigns[:editing],
          true <- field?(socket.assigns, name) do
       comment_id = "comment-" <> Ecto.UUID.generate()
@@ -313,7 +365,7 @@ defmodule BarkparkWeb.Studio.Desk.FieldComments do
 
         _ ->
           {:noreply,
-           push_event(socket, @toast, %{tone: "critical", title: gettext("Failed to send.")})}
+           push_event(socket, @toast, %{tone: "warning", title: gettext("Failed to send.")})}
       end
     else
       _ -> {:noreply, socket}
@@ -359,19 +411,19 @@ defmodule BarkparkWeb.Studio.Desk.FieldComments do
     .dk .dk-edit .field > .field-comments { display: flex; position: absolute; top: 1px; right: 0; z-index: 2; }
     .dk .dk-edit .field:has(> .field-comments[data-has]) > .field-actions { right: 52px; }
     .dk .dk-edit .field:has(> .field-comments[data-has] > .comment-add) > .field-actions { right: 77px; }
-    .dk .dk-edit .field-comments > button { box-sizing: border-box; display: inline-flex; align-items: center; justify-content: center; height: 25px; margin: 0; padding: 0; border: 0; border-radius: 3px; background: none; font: inherit; color: var(--dk-icon-muted); cursor: pointer; }
+    .dk .dk-edit .field-comments > button { box-sizing: border-box; display: inline-flex; align-items: center; justify-content: center; height: 25px; margin: 0; padding: 0; border: 0; border-radius: 0; background: none; font: inherit; color: var(--bark-base-foreground); cursor: pointer; }
     .dk .dk-edit .field-comments > .comment-add { width: 25px; opacity: 0; }
     .dk .dk-edit .field:is(:hover, :focus-within):not(:has(.field:is(:hover, :focus-within))) > .field-comments > .comment-add, .dk .dk-edit .field-comments > .comment-add:focus-visible { opacity: 1; }
-    .dk .dk-edit .field-comments > button:hover { background: var(--dk-icon-btn-hover); }
-    .dk .dk-edit .field-comments > button:focus-visible { outline: 2px solid var(--dk-focus-ring); outline-offset: -2px; }
-    .dk .dk-edit .field-comments > .comment-count { gap: 2px; padding: 0 6px 0 2px; background: var(--dk-fill-soft); font-size: 12px; font-weight: 500; color: var(--dk-fg); }
-    .dk .dk-comment-popover { box-sizing: border-box; inset: auto; margin: 4px 0; width: 320px; padding: 8px; border: 0; border-radius: 6px; background: var(--dk-bg); color: var(--dk-fg); box-shadow: var(--dk-toast-shadow); position-anchor: --dk-comment; position-area: bottom span-left; position-try-fallbacks: flip-block; }
-    .dk .dk-composer { display: flex; align-items: flex-end; gap: 4px; min-height: 57px; padding: 4px; border-radius: 3px; box-shadow: inset 0 0 0 1px var(--dk-border); }
-    .dk .dk-composer:focus-within { box-shadow: inset 0 0 0 1px var(--dk-focus-ring); }
+    .dk .dk-edit .field-comments > button:hover { background: var(--bark-base-muted-hover); }
+    .dk .dk-edit .field-comments > button:focus-visible { outline: 2px solid var(--bark-base-ring-border); outline-offset: 2px; }
+    .dk .dk-edit .field-comments > .comment-count { gap: 2px; padding: 0 6px 0 2px; background: var(--bark-base-selected); font-size: 12px; font-weight: 500; color: var(--bark-base-foreground); }
+    .dk .dk-comment-popover { box-sizing: border-box; inset: auto; margin: 4px 0; width: 320px; padding: 8px; border: 1px solid var(--bark-raised-input); border-radius: 0; background: var(--bark-raised-background); color: var(--bark-raised-foreground); position-anchor: --dk-comment; position-area: bottom span-left; position-try-fallbacks: flip-block; }
+    .dk .dk-composer { display: flex; align-items: flex-end; gap: 4px; min-height: 57px; padding: 4px; border: 1px solid var(--bark-raised-input); border-radius: 0; }
     .dk .dk-composer textarea { flex: 1; align-self: stretch; min-width: 0; margin: 0; padding: 4px; border: 0; background: none; font: inherit; color: inherit; resize: none; outline: none; }
-    .dk .dk-composer textarea::placeholder { color: var(--dk-placeholder); }
-    .dk .dk-composer button { display: grid; place-items: center; width: 25px; height: 25px; padding: 0; border: 0; border-radius: 3px; background: none; color: var(--dk-icon-muted); cursor: pointer; }
-    .dk .dk-composer button:hover { background: var(--dk-icon-btn-hover); }
+    .dk .dk-composer textarea::placeholder { color: var(--bark-raised-muted-foreground); }
+    .dk .dk-composer button { display: grid; place-items: center; width: 25px; height: 25px; padding: 0; border: 0; border-radius: 0; background: none; color: var(--bark-base-foreground); cursor: pointer; }
+    .dk .dk-composer button:hover { background: var(--bark-raised-muted-hover); }
+    .dk .dk-composer :is(button, textarea):focus-visible { outline: 2px solid var(--bark-raised-ring-border); outline-offset: 1px; }
     @media (hover: none) { .dk .dk-edit .field-comments > .comment-add { opacity: 1; } }
     """
   end

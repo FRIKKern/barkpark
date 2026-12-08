@@ -461,7 +461,8 @@ defmodule BarkparkWeb.Studio.DeskLive do
     with true <- String.starts_with?(path, base <> "/"),
          true <- byte_size(path) - byte_size(base) <= @splat_max,
          splat = path |> String.replace_prefix(base <> "/", "") |> Text.text_only(),
-         chain = splat |> Tree.parse(desk.root) |> Panes.with_perspective(Panes.perspective(href)),
+         chain =
+           splat |> Tree.parse(desk.root) |> Panes.with_perspective(Panes.perspective(href)),
          last = List.last(chain),
          # A list in the sort its pane will read in: the pane takes this read.
          sort = ListMenu.kept(socket.assigns.list_sorts, desk.menus, last[:type]),
@@ -1090,6 +1091,7 @@ defmodule BarkparkWeb.Studio.DeskLive do
       class="pane-layout panes dk"
       id="desk-panes"
       data-testid="panes"
+      data-skin={Barkpark.Tenancy.workspace_theme(@current_workspace)}
       role={if is_nil(@active), do: "main"}
       data-focus-mode={@desk_focus != nil}
       data-desk-expand={gettext("Expand %{title}", title: "%{title}")}

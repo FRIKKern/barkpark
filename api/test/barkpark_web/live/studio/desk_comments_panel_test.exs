@@ -10,6 +10,10 @@ defmodule BarkparkWeb.Studio.DeskCommentsPanelTest do
   import Phoenix.LiveViewTest
   import BarkparkWeb.DeskCommentsFixtures
 
+  alias Barkpark.{Auth, Content, Repo, Tenancy}
+  alias Barkpark.Tenancy.{Membership, Role, RolePermission}
+  alias Barkpark.TenancyFixtures
+
   @panel ~s(aside.dk-inspector.comments[aria-label="Comments"])
   @header_button ~s(button.comments-btn[aria-label="Comments"])
 
@@ -123,7 +127,9 @@ defmodule BarkparkWeb.Studio.DeskCommentsPanelTest do
     reply = stored_comment!(c, "excerpt", "Reply", parent: root)
     elsewhere = stored_comment!(c, "excerpt", "Elsewhere", document: c.id <> "-b")
     view = desk(c)
-    pressed = Map.take(BarkparkWeb.EditorPost.marks(view), ["_bp_doc"])
+    view |> element(@header_button) |> render_click()
+    assert_patch(view)
+    pressed = thread_press(view, root)
 
     for id <- [reply, elsewhere, "comment-nosuch"] do
       render_hook(
@@ -158,6 +164,197 @@ defmodule BarkparkWeb.Studio.DeskCommentsPanelTest do
 
     assert html =~ "You don&#39;t have access to do that."
     assert state_of(root) == "open"
+  end
+
+  test "patching projects reloads threads and rejects stale status buttons with a matching id",
+       c do
+    other = TenancyFixtures.create_project!(c.ws, "comments-other")
+    {:ok, _} = Tenancy.get_or_create_dataset(other, "production")
+    a = [workspace_id: c.ws.id, project_id: c.project.id]
+    b = [workspace_id: c.ws.id, project_id: other.id]
+
+    {:ok, schema} = Content.get_schema(c.type, "production", a)
+
+    {:ok, _} =
+      Content.upsert_schema(
+        %{"name" => c.type, "title" => schema.title, "fields" => schema.fields},
+        "production",
+        b
+      )
+
+    {:ok, _} =
+      Content.create_document(
+        c.type,
+        %{"doc_id" => c.id, "title" => "Other project"},
+        "production",
+        b
+      )
+
+    comment_schema!(a)
+    comment_schema!(b)
+    shared = stored_comment!(c, "excerpt", "Project A excerpt", scope: a)
+    stored_comment!(c, "title", "Project A only", scope: a)
+    ^shared = stored_comment!(c, "excerpt", "Project B excerpt", id: shared, scope: b)
+    view = desk(c)
+
+    view |> element("#field-comments-excerpt-button.comment-count") |> render_click()
+    path_a = assert_patch(view)
+    old_press = thread_press(view, shared)
+    assert has_element?(view, "#{@panel} [data-focused]", "Project A excerpt")
+    assert has_element?(view, @panel, "Project A only")
+    view |> element(~s(#{@panel} [phx-value-status="resolved"])) |> render_click()
+
+    path_b = String.replace(path_a, "/p/#{c.project.slug}/", "/p/#{other.slug}/")
+    html = render_patch(view, path_b)
+    refute html =~ "Project A"
+    assert has_element?(view, @panel, "Project B excerpt")
+    assert has_element?(view, "#{@panel} .dk-comments-status", "Open")
+    refute has_element?(view, "#{@panel} [data-focused]")
+
+    render_hook(
+      view,
+      "desk-comment-state",
+      Map.merge(old_press, %{"id" => shared, "state" => "resolved"})
+    )
+
+    assert state_of(shared, a) == "open"
+    assert state_of(shared, b) == "open"
+
+    resolve(view, shared)
+    assert state_of(shared, a) == "open"
+    assert state_of(shared, b) == "resolved"
+
+    render_patch(view, path_a)
+    assert has_element?(view, @panel, "Project A excerpt")
+    assert has_element?(view, @panel, "Project A only")
+  end
+
+  test "a custom read-and-admin seat receives redacted root and reply fields", c do
+    comment_schema!([], %{
+      "message" => %{"private" => true},
+      "authorEmail" => %{"private" => true},
+      "createdAt" => %{"visibility" => "owner_only"}
+    })
+
+    root = stored_comment!(c, "excerpt", "PRIVATE ROOT", author: "hiddenroot@example.com")
+
+    stored_comment!(c, "excerpt", "PRIVATE REPLY",
+      parent: root,
+      author: "hiddenreply@example.com"
+    )
+
+    view = desk(c)
+    view |> element(@header_button) |> render_click()
+    path = assert_patch(view)
+    assert has_element?(view, @panel, "PRIVATE ROOT")
+    assert has_element?(view, @panel, "PRIVATE REPLY")
+    assert has_element?(view, "#{@panel} .comment-item .comment-meta time")
+
+    {:ok, role} =
+      Repo.insert(Role.changeset(%Role{}, %{name: "comment-reader", workspace_id: c.ws.id}))
+
+    for action <- ~w(read admin) do
+      Repo.insert!(
+        RolePermission.changeset(%RolePermission{}, %{role_id: role.id, action: action})
+      )
+    end
+
+    token = Repo.get_by!(Auth.ApiToken, token_hash: Auth.ApiToken.hash_token(c.raw))
+
+    Repo.get_by!(Membership,
+      workspace_id: c.ws.id,
+      principal_id: token.id,
+      principal_type: "api_token"
+    )
+    |> Ecto.Changeset.change(role: role.name)
+    |> Repo.update!()
+
+    html = render_patch(view, path)
+
+    for private <- [
+          "PRIVATE ROOT",
+          "PRIVATE REPLY",
+          "hiddenroot",
+          "hiddenreply",
+          "2026-12-01T10:00:00.000Z"
+        ] do
+      refute html =~ private
+    end
+
+    assert has_element?(view, "#{@panel} .comment-item + .comment-item")
+
+    assert %Content.CallerContext{is_admin: false, roles: roles} =
+             :sys.get_state(view.pid).socket.assigns.desk_viewer
+
+    assert "admin" in roles
+
+    assert resolve(view, root) =~ "You don&#39;t have access to do that."
+    assert state_of(root) == "open"
+  end
+
+  test "phone field links close the inspector and desktop field links keep it open", c do
+    comment_schema!()
+    stored_comment!(c, "excerpt", "Go here")
+    phone = desk(c)
+    phone |> element(@header_button) |> render_click()
+    assert_patch(phone)
+
+    phone |> element("#{@panel} .dk-comment-field[data-phone]") |> render_click()
+    assert assert_patch(phone) =~ "path=excerpt"
+    refute has_element?(phone, @panel)
+    assert has_element?(phone, "#editor-form #excerpt")
+
+    desktop = desk(c)
+    desktop |> element(@header_button) |> render_click()
+    assert_patch(desktop)
+    desktop |> element("#{@panel} .dk-comment-field:not([data-phone])") |> render_click()
+    assert assert_patch(desktop) =~ "path=excerpt"
+    assert has_element?(desktop, @panel)
+  end
+
+  test "a failed status update emits an accessible BarkUI warning", c do
+    comment_schema!()
+    root = stored_comment!(c, "excerpt", "Gone before resolve")
+    view = desk(c)
+    view |> element(@header_button) |> render_click()
+    assert_patch(view)
+
+    assert has_element?(view, ~s(link[rel="stylesheet"][href="/assets/barkui/tokens.css"]))
+    assert has_element?(view, ~s(#desk-panes[data-skin="evergreen"]))
+    tokens = c.conn |> get("/assets/barkui/tokens.css") |> response(200)
+    assert tokens =~ ~s([data-skin="evergreen"])
+    assert has_element?(view, "#{@panel} .comment-item .comment-meta")
+
+    {:ok, comment} = Content.get_document(root, "studioComment", "production")
+    Repo.delete!(comment)
+
+    resolve(view, root)
+
+    assert_push_event(view, "desk:field-toast", %{
+      tone: "warning",
+      title: "Could not update the comment"
+    })
+  end
+
+  defp resolve(view, id) do
+    view
+    |> element(~s(#{@panel} [data-thread="#{id}"] [phx-value-state="resolved"]))
+    |> render_click()
+  end
+
+  defp thread_press(view, id) do
+    html = view |> element(~s(#{@panel} [data-thread="#{id}"])) |> render()
+
+    [scope] =
+      html
+      |> LazyHTML.from_fragment()
+      |> LazyHTML.query("[phx-value-scope]")
+      |> LazyHTML.attribute("phx-value-scope")
+
+    view
+    |> BarkparkWeb.EditorPost.marks()
+    |> Map.take(["_bp_doc"])
+    |> Map.put("scope", scope)
   end
 
   test "a dataset without the comment schema has no Comments button", c do

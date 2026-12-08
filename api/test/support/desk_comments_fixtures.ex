@@ -48,11 +48,19 @@ defmodule BarkparkWeb.DeskCommentsFixtures do
     conn = Plug.Test.init_test_session(conn, %{"api_token" => raw})
     root = "/w/#{ws.slug}/p/#{proj.slug}/d/#{@dataset}/studio"
 
-    %{conn: conn, raw: raw, type: type, id: id, desk: "#{root}/_desk/#{type};#{id}"}
+    %{
+      conn: conn,
+      raw: raw,
+      type: type,
+      id: id,
+      desk: "#{root}/_desk/#{type};#{id}",
+      ws: ws,
+      project: proj
+    }
   end
 
   @doc "TanStack's comment schema: read seats may create comments through the API."
-  def comment_schema! do
+  def comment_schema!(scope \\ [], field_visibility \\ %{}) do
     fields =
       for {name, t} <- [
             {"documentId", "string"},
@@ -66,7 +74,7 @@ defmodule BarkparkWeb.DeskCommentsFixtures do
             {"authorEmail", "string"},
             {"createdAt", "string"}
           ],
-          do: %{"name" => name, "type" => t}
+          do: Map.merge(%{"name" => name, "type" => t}, Map.get(field_visibility, name, %{}))
 
     {:ok, _} =
       Content.upsert_schema(
@@ -77,7 +85,8 @@ defmodule BarkparkWeb.DeskCommentsFixtures do
           "readerWrites" => %{"create" => true, "patchFields" => ["state"]},
           "fields" => fields
         },
-        @dataset
+        @dataset,
+        scope
       )
   end
 
@@ -119,15 +128,16 @@ defmodule BarkparkWeb.DeskCommentsFixtures do
     {:ok, _} =
       Content.apply_mutations(
         [%{"create" => doc}, %{"publish" => %{"id" => id, "type" => "studioComment"}}],
-        @dataset
+        @dataset,
+        Keyword.get(opts, :scope, [])
       )
 
     id
   end
 
   @doc "A comment's stored state, published."
-  def state_of(id) do
-    {:ok, doc} = Content.get_document(id, "studioComment", @dataset)
+  def state_of(id, scope \\ []) do
+    {:ok, doc} = Content.get_document(id, "studioComment", @dataset, scope)
     doc.content["state"]
   end
 

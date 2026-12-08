@@ -171,6 +171,14 @@ defmodule BarkparkWeb.Endpoint do
   # task-66122189b7af6ea2).
   plug BarkparkWeb.Plugs.StaticAssets, compress: not code_reloading?
 
+  # The desk reads BarkUI's generated theme sheet from its canonical source.
+  plug Plug.Static,
+    at: "/assets/barkui",
+    from: {:barkpark, "priv/barkui"},
+    only: ["tokens.css"],
+    headers: %{"cache-control" => "no-cache"},
+    cache_control_for_etags: "no-cache"
+
   plug Plug.Static,
     at: "/",
     from: :barkpark,

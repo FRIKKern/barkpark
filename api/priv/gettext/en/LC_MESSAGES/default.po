@@ -285,6 +285,7 @@ msgstr ""
 msgid "Sign in with token"
 msgstr ""
 
+#: lib/barkpark_web/live/studio/desk_live.ex:1252
 #: lib/barkpark_web/components/studio_components/nav.ex:615
 #: lib/barkpark_web/components/studio_components/panes.ex:652
 #, elixir-autogen, elixir-format
@@ -432,22 +433,22 @@ msgstr ""
 msgid "Drop, paste or upload an image"
 msgstr ""
 
-#: lib/barkpark_web/live/studio/desk/editor_host.ex:159
+#: lib/barkpark_web/live/studio/desk/editor_host.ex:374
 #, elixir-autogen, elixir-format
 msgid "Open reference: %{title}"
 msgstr ""
 
-#: lib/barkpark_web/live/studio/desk/editor_host.ex:578
+#: lib/barkpark_web/live/studio/desk/editor_host.ex:1583
 #, elixir-autogen, elixir-format
 msgid "Views"
 msgstr ""
 
-#: lib/barkpark_web/live/studio/desk/editor_host.ex:579
+#: lib/barkpark_web/live/studio/desk/editor_host.ex:1584
 #, elixir-autogen, elixir-format
 msgid "Editor"
 msgstr ""
 
-#: lib/barkpark_web/live/studio/desk/editor_host.ex:588
+#: lib/barkpark_web/live/studio/desk/editor_host.ex:1593
 #, elixir-autogen, elixir-format
 msgid "JSON"
 msgstr ""
@@ -641,6 +642,7 @@ msgstr ""
 msgid "Describe the image for people who cannot see it"
 msgstr ""
 
+#: lib/barkpark_web/live/studio/desk/field_comments.ex:329
 #: lib/barkpark_web/components/studio_components/editor.ex:1299
 #: lib/barkpark_web/live/studio/studio_live/components/paper_editor.ex:3124
 #: lib/barkpark_web/live/studio/studio_live/components/paper_editor.ex:3766
@@ -689,6 +691,7 @@ msgstr ""
 msgid "Must be at most %{max} characters"
 msgstr ""
 
+#: lib/barkpark_web/live/studio/desk/validation_panel.ex:201
 #: lib/barkpark_web/live/studio/studio_live/components/paper_editor.ex:3429
 #: lib/barkpark_web/studio_locale.ex:834
 #, elixir-autogen, elixir-format
@@ -2128,6 +2131,7 @@ msgstr ""
 msgid "Scope"
 msgstr ""
 
+#: lib/barkpark_web/live/studio/desk_live.ex:1047
 #: lib/barkpark_web/components/studio_components/modals.ex:719
 #, elixir-autogen, elixir-format
 msgid "Search documents"
@@ -3388,6 +3392,7 @@ msgstr ""
 msgid "Result view"
 msgstr ""
 
+#: lib/barkpark_web/live/studio/desk/editor_host.ex:1624
 #: lib/barkpark_web/studio_locale.ex:245
 #, elixir-autogen, elixir-format
 msgid "Retry"
@@ -9094,6 +9099,7 @@ msgstr ""
 msgid "Commands"
 msgstr ""
 
+#: lib/barkpark_web/live/studio/desk_live.ex:1250
 #: lib/barkpark_web/studio/structure_copy.ex:72
 #, elixir-autogen, elixir-format
 msgid "Content"
@@ -11704,6 +11710,7 @@ msgstr ""
 msgid "Working…"
 msgstr ""
 
+#: lib/barkpark_web/live/studio/desk/comments_panel.ex:307
 #: lib/barkpark_web/components/studio_components/editor.ex:283
 #, elixir-autogen, elixir-format
 msgid "Studio"
@@ -13415,17 +13422,18 @@ msgstr ""
 msgid "Using enterprise SSO? Enter your work email and continue without a password."
 msgstr ""
 
-#: lib/barkpark_web/live/studio/desk/editor_host.ex lib/barkpark_web/live/studio/desk/pane_component.ex
+#: lib/barkpark_web/live/studio/desk/editor_host.ex:1522
+#: lib/barkpark_web/live/studio/desk/editor_host.ex:1521 lib/barkpark_web/live/studio/desk/pane_component.ex
 #, elixir-autogen, elixir-format
 msgid "Close %{title}"
 msgstr ""
 
-#: lib/barkpark_web/live/studio/desk_live.ex
+#: lib/barkpark_web/live/studio/desk_live.ex:118
 #, elixir-autogen, elixir-format
 msgid "Desk"
 msgstr ""
 
-#: lib/barkpark_web/live/studio/desk_live.ex
+#: lib/barkpark_web/live/studio/desk_live.ex:1097
 #, elixir-autogen, elixir-format
 msgid "Expand %{title}"
 msgstr ""
@@ -13450,7 +13458,7 @@ msgstr ""
 msgid "Other views and inspectors are not shown here."
 msgstr ""
 
-#: lib/barkpark_web/live/studio/desk_live.ex
+#: lib/barkpark_web/live/studio/desk_live.ex:1098
 #, elixir-autogen, elixir-format
 msgid "Resize pane"
 msgstr ""
@@ -13475,11 +13483,12 @@ msgstr ""
 msgid "There is no document type named “%{type}” here."
 msgstr ""
 
-#: lib/barkpark_web/live/studio/desk/editor_host.ex
+#: lib/barkpark_web/live/studio/desk/editor_host.ex:1622
 #, elixir-autogen, elixir-format
 msgid "This document could not be read."
 msgstr ""
 
+#: lib/barkpark_web/live/studio/desk/editor_host.ex:1630
 #: lib/barkpark_web/live/studio/desk/live_refresh.ex
 #, elixir-autogen, elixir-format
 msgid "This document has been deleted."
@@ -13575,12 +13584,14 @@ msgstr ""
 msgid "Open document actions"
 msgstr ""
 
-#: lib/barkpark_web/live/studio/desk/editor_host.ex
+#: lib/barkpark_web/live/studio/desk/editor_host.ex:1494
+#: lib/barkpark_web/live/studio/desk/editor_host.ex:1493
 #, elixir-autogen, elixir-format
 msgid "Split pane right"
 msgstr ""
 
-#: lib/barkpark_web/live/studio/desk/editor_host.ex
+#: lib/barkpark_web/live/studio/desk/editor_host.ex:1511
+#: lib/barkpark_web/live/studio/desk/editor_host.ex:1510
 #, elixir-autogen, elixir-format
 msgid "Close split pane"
 msgstr ""
@@ -14854,52 +14865,56 @@ msgid_plural "Stale: built %{count} days ago"
 msgstr[0] ""
 msgstr[1] ""
 
-#: lib/barkpark_web/live/studio/desk/validation_panel.ex
+#: lib/barkpark_web/live/studio/desk/validation_panel.ex:304
+#: lib/barkpark_web/live/studio/desk/validation_panel.ex:355
+#: lib/barkpark_web/live/studio/desk/validation_panel.ex:360
+#: lib/barkpark_web/live/studio/desk/validation_panel.ex:303
 #, elixir-autogen, elixir-format
 msgid "Validation"
 msgstr ""
 
-#: lib/barkpark_web/live/studio/desk/validation_panel.ex
+#: lib/barkpark_web/live/studio/desk/validation_panel.ex:364
 #, elixir-autogen, elixir-format
 msgid "Close validation"
 msgstr ""
 
-#: lib/barkpark_web/live/studio/desk/validation_panel.ex
+#: lib/barkpark_web/live/studio/desk/validation_panel.ex:373
+#: lib/barkpark_web/live/studio/desk/validation_panel.ex:259
 #, elixir-autogen, elixir-format
 msgid "No validation errors"
 msgstr ""
 
-#: lib/barkpark_web/live/studio/desk/validation_panel.ex
+#: lib/barkpark_web/live/studio/desk/validation_panel.ex:204
 #, elixir-autogen, elixir-format
 msgid "Must be lower than or equal to %{max}"
 msgstr ""
 
-#: lib/barkpark_web/live/studio/desk/validation_panel.ex
+#: lib/barkpark_web/live/studio/desk/validation_panel.ex:207
 #, elixir-autogen, elixir-format
 msgid "Must be greater than or equal to %{min}"
 msgstr ""
 
-#: lib/barkpark_web/live/studio/desk/validation_panel.ex
+#: lib/barkpark_web/live/studio/desk/validation_panel.ex:210
 #, elixir-autogen, elixir-format
 msgid "Must be at most %{max} characters long"
 msgstr ""
 
-#: lib/barkpark_web/live/studio/desk/validation_panel.ex
+#: lib/barkpark_web/live/studio/desk/validation_panel.ex:213
 #, elixir-autogen, elixir-format
 msgid "Must be at least %{min} characters long"
 msgstr ""
 
-#: lib/barkpark_web/live/studio/desk/validation_panel.ex
+#: lib/barkpark_web/live/studio/desk/validation_panel.ex:216
 #, elixir-autogen, elixir-format
 msgid "Must have at most %{max} items"
 msgstr ""
 
-#: lib/barkpark_web/live/studio/desk/validation_panel.ex
+#: lib/barkpark_web/live/studio/desk/validation_panel.ex:219
 #, elixir-autogen, elixir-format
 msgid "Must have at least %{min} items"
 msgstr ""
 
-#: lib/barkpark_web/live/studio/desk/validation_panel.ex
+#: lib/barkpark_web/live/studio/desk/validation_panel.ex:221
 #, elixir-autogen, elixir-format
 msgid "Can't be a duplicate"
 msgstr ""
@@ -14909,17 +14924,17 @@ msgstr ""
 msgid "There are validation errors that need to be fixed before this document can be published"
 msgstr ""
 
-#: lib/barkpark_web/live/studio/desk/validation_panel.ex
+#: lib/barkpark_web/live/studio/desk/validation_panel.ex:195
 #, elixir-autogen, elixir-format
 msgid "Does not match %{pattern}-pattern"
 msgstr ""
 
-#: lib/barkpark_web/live/studio/desk/validation_panel.ex
+#: lib/barkpark_web/live/studio/desk/validation_panel.ex:256
 #, elixir-autogen, elixir-format
 msgid "Publishing is blocked."
 msgstr ""
 
-#: lib/barkpark_web/live/studio/desk/validation_panel.ex
+#: lib/barkpark_web/live/studio/desk/validation_panel.ex:255
 #, elixir-autogen, elixir-format
 msgid "1 validation error"
 msgid_plural "%{count} validation errors"
@@ -15163,7 +15178,7 @@ msgstr ""
 msgid "Restore most recent revision"
 msgstr ""
 
-#: lib/barkpark_web/live/studio/desk/editor_host.ex
+#: lib/barkpark_web/live/studio/desk/editor_host.ex:1669
 #, elixir-autogen, elixir-format
 msgid "This revision can't be found. Pick another entry in the history."
 msgstr ""
@@ -15516,17 +15531,17 @@ msgstr ""
 msgid "Not a code (kept as stored)"
 msgstr ""
 
-#: lib/barkpark_web/live/studio/desk/validation_panel.ex
+#: lib/barkpark_web/live/studio/desk/validation_panel.ex:222
 #, elixir-autogen, elixir-format
 msgid "Not a valid URL"
 msgstr ""
 
-#: lib/barkpark_web/live/studio/desk/validation_panel.ex
+#: lib/barkpark_web/live/studio/desk/validation_panel.ex:223
 #, elixir-autogen, elixir-format
 msgid "Does not match allowed protocols/schemes"
 msgstr ""
 
-#: lib/barkpark_web/live/studio/desk/validation_panel.ex
+#: lib/barkpark_web/live/studio/desk/validation_panel.ex:224
 #, elixir-autogen, elixir-format
 msgid "Username/password not allowed"
 msgstr ""
@@ -15551,6 +15566,7 @@ msgstr ""
 msgid "Close menu"
 msgstr ""
 
+#: lib/barkpark_web/live/studio/desk_live.ex:218
 #: lib/barkpark_web/live/studio/desk/navbar.ex
 #, elixir-autogen, elixir-format
 msgid "Vision"
@@ -16375,105 +16391,117 @@ msgstr ""
 msgid "%{title} was published"
 msgstr ""
 
-#: lib/barkpark_web/live/studio/desk/field_comments.ex
+#: lib/barkpark_web/live/studio/desk/field_comments.ex:91
+#: lib/barkpark_web/live/studio/desk/field_comments.ex:102
+#: lib/barkpark_web/live/studio/desk/field_comments.ex:103
+#: lib/barkpark_web/live/studio/desk/field_comments.ex:140
+#: lib/barkpark_web/live/studio/desk/field_comments.ex:90
 #, elixir-autogen, elixir-format
 msgid "Add comment"
 msgstr ""
 
-#: lib/barkpark_web/live/studio/desk/field_comments.ex
+#: lib/barkpark_web/live/studio/desk/field_comments.ex:126
 #, elixir-autogen, elixir-format
 msgid "Add comment to %{field}"
 msgstr ""
 
-#: lib/barkpark_web/live/studio/desk/field_comments.ex
+#: lib/barkpark_web/live/studio/desk/comments_panel.ex:127
+#: lib/barkpark_web/live/studio/desk/field_comments.ex:79
 #, elixir-autogen, elixir-format
 msgid "Open comments"
 msgstr ""
 
-#: lib/barkpark_web/live/studio/desk/field_comments.ex
+#: lib/barkpark_web/live/studio/desk/field_comments.ex:80
 #, elixir-autogen, elixir-format
 msgid "View comment"
 msgid_plural "View comments"
 msgstr[0] ""
 msgstr[1] ""
 
-#: lib/barkpark_web/live/studio/desk/field_comments.ex
+#: lib/barkpark_web/live/studio/desk/field_comments.ex:143
+#: lib/barkpark_web/live/studio/desk/field_comments.ex:143
 #, elixir-autogen, elixir-format
 msgid "Send comment"
 msgstr ""
 
-#: lib/barkpark_web/live/studio/desk/field_comments.ex
+#: lib/barkpark_web/live/studio/desk/field_comments.ex:368
 #, elixir-autogen, elixir-format
 msgid "Failed to send."
 msgstr ""
 
-#: lib/barkpark_web/live/studio/desk/comments_panel.ex
+#: lib/barkpark_web/live/studio/desk/comments_panel.ex:65
+#: lib/barkpark_web/live/studio/desk/comments_panel.ex:105
+#: lib/barkpark_web/live/studio/desk/comments_panel.ex:107
+#: lib/barkpark_web/live/studio/desk/comments_panel.ex:122
+#: lib/barkpark_web/live/studio/desk/comments_panel.ex:64
 #, elixir-autogen, elixir-format
 msgid "Comments"
 msgstr ""
 
-#: lib/barkpark_web/live/studio/desk/comments_panel.ex
+#: lib/barkpark_web/live/studio/desk/comments_panel.ex:143
+#: lib/barkpark_web/live/studio/desk/comments_panel.ex:142
 #, elixir-autogen, elixir-format
 msgid "Close comments"
 msgstr ""
 
-#: lib/barkpark_web/live/studio/desk/comments_panel.ex
+#: lib/barkpark_web/live/studio/desk/comments_panel.ex:117
 #, elixir-autogen, elixir-format
 msgctxt "comment status"
 msgid "Open"
 msgstr ""
 
-#: lib/barkpark_web/live/studio/desk/comments_panel.ex
+#: lib/barkpark_web/live/studio/desk/comments_panel.ex:117
 #, elixir-autogen, elixir-format
 msgid "Resolved"
 msgstr ""
 
-#: lib/barkpark_web/live/studio/desk/comments_panel.ex
+#: lib/barkpark_web/live/studio/desk/comments_panel.ex:127
 #, elixir-autogen, elixir-format
 msgid "Resolved comments"
 msgstr ""
 
-#: lib/barkpark_web/live/studio/desk/comments_panel.ex
+#: lib/barkpark_web/live/studio/desk/comments_panel.ex:151
 #, elixir-autogen, elixir-format
 msgid "No open comments yet"
 msgstr ""
 
-#: lib/barkpark_web/live/studio/desk/comments_panel.ex
+#: lib/barkpark_web/live/studio/desk/comments_panel.ex:151
 #, elixir-autogen, elixir-format
 msgid "No resolved comments yet"
 msgstr ""
 
-#: lib/barkpark_web/live/studio/desk/comments_panel.ex
+#: lib/barkpark_web/live/studio/desk/comments_panel.ex:152
 #, elixir-autogen, elixir-format
 msgid "Open comments on this document will be shown here."
 msgstr ""
 
-#: lib/barkpark_web/live/studio/desk/comments_panel.ex
+#: lib/barkpark_web/live/studio/desk/comments_panel.ex:152
 #, elixir-autogen, elixir-format
 msgid "Resolved comments on this document will be shown here."
 msgstr ""
 
-#: lib/barkpark_web/live/studio/desk/comments_panel.ex
+#: lib/barkpark_web/live/studio/desk/comments_panel.ex:160
 #, elixir-autogen, elixir-format
 msgid "Go to %{field} field"
 msgstr ""
 
-#: lib/barkpark_web/live/studio/desk/comments_panel.ex
+#: lib/barkpark_web/live/studio/desk/comments_panel.ex:195
+#: lib/barkpark_web/live/studio/desk/comments_panel.ex:194
 #, elixir-autogen, elixir-format
 msgid "Re-open"
 msgstr ""
 
-#: lib/barkpark_web/live/studio/desk/comments_panel.ex
+#: lib/barkpark_web/live/studio/desk/comments_panel.ex:194
 #, elixir-autogen, elixir-format
 msgid "Mark comment as resolved"
 msgstr ""
 
-#: lib/barkpark_web/live/studio/desk/comments_panel.ex
+#: lib/barkpark_web/live/studio/desk/comments_panel.ex:195
 #, elixir-autogen, elixir-format
 msgid "Mark as resolved"
 msgstr ""
 
-#: lib/barkpark_web/live/studio/desk/comments_panel.ex
+#: lib/barkpark_web/live/studio/desk/comments_panel.ex:255
 #, elixir-autogen, elixir-format
 msgid "Could not update the comment"
 msgstr ""

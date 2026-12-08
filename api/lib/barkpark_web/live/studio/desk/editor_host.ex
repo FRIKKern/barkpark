@@ -190,6 +190,7 @@ defmodule BarkparkWeb.Studio.Desk.EditorHost do
     |> PostIdentity.close_dialogs()
     |> DocDialog.follow()
     |> SchedulePublish.follow()
+    |> FieldComments.follow()
   end
 
   @doc """
@@ -259,7 +260,7 @@ defmodule BarkparkWeb.Studio.Desk.EditorHost do
     |> safe_inspector("revision view", &RevisionView.load/1)
     |> safe_inspector("review changes", &ReviewChanges.follow/1)
     |> safe_inspector("published view", &PublishedView.follow/1)
-    |> safe_inspector("field comments", &FieldComments.follow/1)
+    |> FieldComments.follow()
   end
 
   defp safe_history_load(socket) do
@@ -503,6 +504,7 @@ defmodule BarkparkWeb.Studio.Desk.EditorHost do
     |> ReviewChanges.clamp_for_viewer(viewer)
     |> clear_ref_caches()
     |> clamp_editor_blocks(doc)
+    |> FieldComments.follow()
     |> TextConfirmed.redrawn(socket)
   end
 
@@ -518,8 +520,12 @@ defmodule BarkparkWeb.Studio.Desk.EditorHost do
   """
   def restore_for_writer(socket, previous_viewer) do
     case ViewerRestore.restore(socket, previous_viewer) do
-      {:ok, restored} -> {:ok, clamp_editor_blocks(restored, restored.assigns[:editor_doc])}
-      :error -> :error
+      {:ok, restored} ->
+        {:ok,
+         restored |> clamp_editor_blocks(restored.assigns[:editor_doc]) |> FieldComments.follow()}
+
+      :error ->
+        :error
     end
   end
 
