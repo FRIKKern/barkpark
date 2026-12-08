@@ -14,12 +14,9 @@
     { "name": "icon", "title": "Icon", "type": "string" },
     {
       "name": "entry",
-      "title": "Entry file",
-      "type": "string",
-      "validation": {
-        "required": true,
-        "pattern": "\\A[A-Za-z0-9_-][A-Za-z0-9._-]*(/[A-Za-z0-9_-][A-Za-z0-9._-]*)*\\z"
-      }
+      "title": "Entry HTML",
+      "type": "text",
+      "validation": { "required": true }
     },
     {
       "name": "files",
@@ -32,22 +29,15 @@
             "name": "path",
             "title": "Path",
             "type": "string",
-            "validation": {
-              "required": true,
-              "pattern": "\\A[A-Za-z0-9_-][A-Za-z0-9._-]*(/[A-Za-z0-9_-][A-Za-z0-9._-]*)*\\z"
-            }
-          }
+            "validation": { "required": true, "pattern": "\\A(?!/)(?!.*(?:\\A|/)\\.{1,2}(?:/|\\z))(?!.*//)(?!.*\\\\)[^\\x00]+(?<!/)\\z" }
+          },
+          { "name": "contentType", "title": "Content type", "type": "string" },
+          { "name": "size", "title": "Byte size", "type": "number" },
+          { "name": "text", "title": "Text", "type": "text" }
         ]
-      },
-      "validation": { "required": true, "min": 1, "unique": true }
+      }
     },
-    {
-      "name": "capabilities",
-      "title": "Capabilities",
-      "type": "arrayOf",
-      "of": { "type": "string", "validation": { "required": true, "pattern": "\\S" } },
-      "validation": { "unique": true }
-    },
+    { "name": "capabilities", "title": "Capabilities", "type": "object" },
     { "name": "contract", "title": "Contract", "type": "object" },
     { "name": "typeRef", "title": "Type reference", "type": "string" },
     {

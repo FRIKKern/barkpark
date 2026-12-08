@@ -15,7 +15,7 @@ defmodule Barkpark.Plugins.Barkifact.ContractTest do
     assert {:ok, ^manifest} = Manifest.validate(manifest)
     assert Barkifact.manifest() == manifest
     assert Barkpark.Plugin in Barkifact.__info__(:attributes)[:behaviour]
-    assert manifest["capabilities"] == ["schemas"]
+    assert manifest["capabilities"] == ["schemas", "routes"]
     assert manifest["workspace_capability"]
 
     assert [%SchemaDefinition{name: "barkifact", visibility: "private"} = declared] =
@@ -37,8 +37,16 @@ defmodule Barkpark.Plugins.Barkifact.ContractTest do
     assert Barkifact.owned_schema_types() == ["barkifact"]
   end
 
-  test "the declaration belongs to the plugin and has no routes, workers, tabs or jobs" do
-    assert Barkifact.register_routes(%{}) == []
+  test "the plugin registers seven project API routes" do
+    routes = Barkifact.register_routes(%{})
+    assert length(routes) == 7
+
+    assert Enum.all?(routes, fn {_, "/barkifacts" <> _, _, _, opts} ->
+             opts[:auth] == :scoped_api_root
+           end)
+  end
+
+  test "the plugin adds no workers, tabs, or commands" do
     assert Barkifact.register_workers(nil) == []
     assert Barkifact.oban_crontab() == []
     assert Barkifact.top_menu_entries() == []
@@ -78,7 +86,7 @@ defmodule Barkpark.Plugins.Barkifact.ContractTest do
     attrs = %{
       "description" => "Transit arrivals",
       "icon" => "train",
-      "entry" => "pages/index.html",
+      "entry" => "<title>Arrivals</title>",
       "files" => [%{"path" => "pages/index.html"}],
       "capabilities" => ["read"],
       "contract" => %{},
@@ -87,28 +95,28 @@ defmodule Barkpark.Plugins.Barkifact.ContractTest do
     }
 
     assert {:ok, ^attrs} = Validation.validate(attrs, "Arrivals", schema)
+    manifest_attrs = %{attrs | "capabilities" => %{"read" => true}, "files" => []}
+    assert {:ok, ^manifest_attrs} = Validation.validate(manifest_attrs, "Arrivals", schema)
 
     assert {:error, errors} =
              Validation.validate(
-               %{attrs | "entry" => "../index.html", "files" => [], "visibility" => "public"},
+               %{attrs | "entry" => "", "files" => [], "visibility" => "public"},
                " ",
                schema
              )
 
-    assert Map.keys(errors) |> Enum.sort() == ~w(entry files title visibility)
+    assert Map.keys(errors) |> Enum.sort() == ~w(entry title visibility)
 
     assert {:error, errors} =
              Validation.validate(
                %{
                  attrs
-                 | "files" => [%{"path" => "/index.html"}],
-                   "capabilities" => ["read", "read"]
+                 | "files" => [%{"path" => "/index.html"}]
                },
                "Arrivals",
                schema
              )
 
-    assert Map.has_key?(errors, "capabilities")
     assert Enum.any?(Map.keys(errors), &String.starts_with?(&1, "files"))
   end
 end
