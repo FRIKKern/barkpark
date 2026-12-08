@@ -1,6 +1,7 @@
 // One function per proof light. Each opens its own page, so a light never
 // borrows state from another, and returns { pass, detail } (plus numbers).
 import { click, pointTo, press } from './acts.mjs'
+import { captureInk } from './capture.mjs'
 import { readFileSync } from 'node:fs'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { SHEET_WAITS, waitsFor } from '../build/sheet-waits.mjs'
@@ -54,13 +55,16 @@ export async function open(ctx, { width = 1440, height = 900, js = true, mobile 
   // A blank page in the same context, where things are drawn alone for reference (see drawn.mjs). It opens before the
   // census is set, which is given both pages (docs/PARTS.md "The top layer").
   const ref = await context.newPage()
-  await ref.setContent('<!doctype html><html><head></head><body></body></html>')
+  // The reference page links the same faces as the showroom. It loads them as labels are laid out (drawn.mjs).
+  await limit(ref.goto(new URL('reference.html', ctx.url).href), 15000, 'opening the reference page')
   // What can enter the top layer is watched from the first frame (layers.mjs census).
   page.barkCensus = await installCensus(page, [page, ref], { script: js })
   // The placement fails for this part, from the census's world (placement.mjs; docs/PARTS.md "Placement" says what is read and when).
   page.barkPlacement = () => page.barkCensus.placement(ctx.part)
   await limit(page.goto(ctx.url), 15000, 'opening the showroom')
   if (js) await page.waitForSelector('html[data-ready]', { timeout: 15000 })
+  // With no script the page has no ready mark: its faces are loaded here before anything is read.
+  else await page.evaluate(() => Promise.all([...document.fonts].map((f) => f.load())))
   if (js && ctx.styles) {
     page.barkStyles = await styleReader(page)
     await assertStyles(page, ctx.styles, 'once the demo ran')
@@ -68,6 +72,10 @@ export async function open(ctx, { width = 1440, height = 900, js = true, mobile 
   // Every reading the lights rest on runs in an isolated world: page script (a demo) cannot see or
   // patch what the check calls. press.mjs runs in a second one, so it cannot reach the check either.
   page.barkCheck = await isolate(page, 'barkui-check')
+  if (js && ctx.face) {
+    const face = await page.barkCheck((name) => document.querySelector(`[data-part="${name}"]`)?.dataset.reactFace, ctx.part)
+    if (face !== ctx.face) throw new Error(`${ctx.part}: expected the ${ctx.face} face, got ${face || 'no face'}`)
+  }
   await page.barkCheck(installHelpers, LISTS)
   await page.barkCheck(installBoundary, ROWS)
   await page.barkCheck(installMatch)
@@ -107,10 +115,10 @@ export async function styleBaseline(browser, url) {
 const stillStyled = (ctx, page, light) => (page.barkStyles ? assertStyles(page, ctx.styles, `by the end of the ${light} run`) : null)
 
 /** Runs a function with the part's root and the helpers in one of the page's isolated worlds, under a time limit. */
-const inWorld = (run, fn, name, what, ms = STEP_MS) =>
-  limit(run(([src, n]) => (0, eval)(`(${src})`)(document.querySelector(`[data-part="${n}"]`), window.__barkCheck), [source(fn), name]), ms, what)
-/** press.mjs code: its own world. */
-const inPage = (page, fn, name, what, ms) => inWorld(page.barkPress, fn, name, what, ms)
+const inWorld = (run, fn, name, what, ms = STEP_MS, data = null) =>
+  limit(run(([src, n, d]) => (0, eval)(`(${src})`)(document.querySelector(`[data-part="${n}"]`), window.__barkCheck, d), [source(fn), name, data]), ms, what)
+/** press.mjs code: its own world, with a step's ink reading when it asks for one. */
+const inPage = (page, fn, name, what, ink) => inWorld(page.barkPress, fn, name, what, STEP_MS, ink)
 /** The check's own code: the check's world. */
 const inCheck = (page, fn, name, what, ms) => inWorld(page.barkCheck, fn, name, what, ms)
 const settle = (page) => limit(page.barkCheck(() => window.__barkCheck.settle()), STEP_MS, 'settling the page')
@@ -142,6 +150,19 @@ async function ax(page, selector) {
 // it that far (otherwise 50ms), and a pending that lasts 2.5s lasts 2.5s of the page's time whatever the
 // readings cost.
 export async function pressed(ctx, part, skins) {
+  const react = await pressFace(ctx, part, skins)
+  if (ctx.face !== 'react' || !react.light.pass) return react
+
+  // The full drawn proof runs on the React face. Repeat the same input and
+  // accessibility checks on the Web face before lighting either face.
+  const url = new URL(ctx.url)
+  url.searchParams.set('face', 'web')
+  const web = await pressFace({ ...ctx, url: url.href, face: 'web', states: false, log: () => {} }, part, skins)
+  if (!web.light.pass) return { light: light(false, `Web face: ${web.light.detail}`), steps: web.steps }
+  return { light: light(true, `${react.light.detail} on both faces`), steps: react.steps }
+}
+
+async function pressFace(ctx, part, skins) {
   const { setup, steps } = await import(pathToFileURL(part.press).href)
   if (!Array.isArray(steps) || !steps.length) return { light: light(false, 'press.mjs exports no steps'), steps: [] }
   const drawn = ctx.states !== false
@@ -181,7 +202,8 @@ export async function pressed(ctx, part, skins) {
           await page.clock.runFor(step.wait ?? 50)
           await settle(page)
         })(), STEP_MS + (step.wait ?? 0), `step "${step.name}"`)
-        result = await inPage(page, step.expect, part.name, `step "${step.name}"`)
+        const ink = step.ink ? await limit(captureInk(page, part.name, step.ink), STEP_MS, `step "${step.name}" reading ink`) : null
+        result = await inPage(page, step.expect, part.name, `step "${step.name}"`, ink)
         const unnamed = await unnamedNow(page, part)
         if (result === true && unnamed.length) result = unnamed[0]
         for (const [selector, want] of Object.entries(result === true ? step.ax ?? {} : {})) {

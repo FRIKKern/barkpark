@@ -4,6 +4,7 @@
 
 import { contrast } from "../derive.mjs";
 import { repoRoot, tokens } from "../emit.mjs";
+import { CANONICAL_REL } from "../bp-graph-copies.mjs";
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -122,7 +123,7 @@ console.log("\ndesign/check.mjs — Part H2: WCAG contrast of the bp-graph Canva
   let premiseNote = "premise NOT measured";
 
   const FAMILY = "color.graphCanvas";
-  const GRAPH_JS = "web/public/bp-graph.js";
+  const GRAPH_JS = CANONICAL_REL;
   // A moved or renamed renderer must reach a NAMED refusal, not an ENOENT stack
   // trace two parts away from the sentence that says what went wrong.
   let graphSrc = "";

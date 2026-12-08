@@ -1,11 +1,12 @@
 #!/usr/bin/env python3
-"""Run reland-check.yml's OWN shell steps against a localhost stub ledger.
+"""Run the re-land advisory's OWN shell steps against a localhost stub ledger.
 
 The Python half of the re-land check can be perfect while the workflow around it
 still false-greens — the original bug lived entirely in the shell (`curl -sS`
 with no `--fail`, `|| true`, `findings=${n:-0}`). So this harness does not
 re-implement the steps: it EXTRACTS the `run:` scripts out of
-`.github/workflows/reland-check.yml` and executes them, with
+`.github/workflows/pr-meta.yml` (job `pr-meta`; the advisory was its own
+workflow, reland-check.yml, until 2026-12-06) and executes them, with
 
   * `${{ … }}` expressions in each step's `env:` replaced by test values,
   * `/tmp/` rewritten to a sandbox dir so a run cannot collide with the host,
@@ -45,7 +46,8 @@ import urllib.parse
 from http.server import BaseHTTPRequestHandler
 from socketserver import TCPServer
 
-WORKFLOW = ".github/workflows/reland-check.yml"
+WORKFLOW = ".github/workflows/pr-meta.yml"
+JOB = "pr-meta"
 FETCH_STEP = "Fetch the ledger + run the re-land check"
 ADVISORY_STEP = "Post the advisory (non-blocking)"
 SUMMARY_STEP = "What this check actually did (always)"
@@ -133,7 +135,7 @@ def steps_of(root):
 
     with open(os.path.join(root, WORKFLOW)) as f:
         wf = yaml.safe_load(f)
-    return {s.get("name"): s for s in wf["jobs"]["reland-check"]["steps"]}
+    return {s.get("name"): s for s in wf["jobs"][JOB]["steps"]}
 
 
 def read_outputs(path):

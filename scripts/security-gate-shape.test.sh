@@ -44,6 +44,22 @@
 # Rejected: re-pointing the arms at another continue-on-error job (there is
 # none), and letting them assert over whatever set exists (empty = vacuous).
 #
+# ── THE FOLDED SHAPE (the CI fold, task-71872f03e2739f61) ───────────────────
+# security.yml is now ONE job, `security-gate`: the dispatcher, the shape
+# ratchet and the four scan groups are steps, and `Decide` is the last step.
+# Every rule above has a step-level twin, and cases 1-4 pin the twins:
+#   * job `needs` -> step bindings. A result is `steps.<id>.outcome`, which
+#     step-level continue-on-error does NOT launder; `steps.<id>.conclusion`
+#     is the laundered channel and may never be bound (conclusion_bound).
+#   * `blocking_not_in_needs` -> every muted gate step is OWNED by a breaker
+#     (coe_unowned), every breaker is JUDGED (breaker_unjudged), every plain
+#     id'd step is judged (plain_unjudged), and no other job exists
+#     (jobs_outside_gate) except the post-verdict reporter.
+#   * a job's `outputs.verdict` -> the breaker step's own outputs.verdict,
+#     written by run-instrument.sh, bound to a V_* (breaker_verdict_unbound),
+#     reset by the step ahead of each breaker (breaker_no_reset).
+#   * the zero-coe contract still holds for JOBS (coe_jobs = "").
+#
 # A harness with only green cases is the defect, not the proof, so every
 # assertion below has a planted mutant that makes it FIRE.
 
@@ -98,7 +114,7 @@ fi
 # never pointed at a broken input has not been shown to detect anything.
 EMIT="$TMPROOT/emit-security-yml-facts.py"
 cat >"$EMIT" <<'PY'
-import re, sys, yaml
+import json, re, sys, yaml
 
 wf = yaml.safe_load(open(sys.argv[1]))
 out = open(sys.argv[2], "w")
@@ -111,66 +127,51 @@ def emit(k, v):
     out.write(f"{k}={v}\n")
 
 
-# D18: a paths filter on the PULL_REQUEST arm emits NO check run — the required
-# name then sits "is expected." forever and the PR is BLOCKED with nothing to
-# fix. NARROWED TO THAT ARM 2026-09-10 (task-7ef9d81ed33d2b9c), from `any arm`.
-# The reason D18 gives is about a REQUIRED CONTEXT ON A PULL REQUEST, and branch
-# protection never evaluates a push-to-main run: it gates merges INTO main, and
-# the push arm fires after the merge. Reading every arm therefore refused a key
-# on `push:` for a hazard that key cannot cause — and it is the same predicate
+def csv(xs):
+    return ",".join(sorted(set(xs)))
+
+
+# D18: a paths filter on the PULL_REQUEST arm emits NO check run — the
+# context then sits "is expected." forever with nothing to fix. NARROWED TO
+# THAT ARM 2026-09-10 (task-7ef9d81ed33d2b9c), from `any arm`: branch
+# protection never evaluates a push-to-main run, and it is the same predicate
 # scripts/shim-trigger-filter-check.sh has always used
-# (`on.pull_request.paths`/`paths-ignore`, nothing else). The mutant below
-# plants its filter on `pull_request`, so this assertion still fires.
+# (`on.pull_request.paths`/`paths-ignore`, nothing else).
 emit("workflow_paths", any(
     isinstance((on or {}).get(arm), dict)
     and ("paths" in on[arm] or "paths-ignore" in on[arm])
     for arm in ("pull_request", "pull_request_target")))
 
 # THE VENUE PIN, the positive half (task-7ef9d81ed33d2b9c). The push:main arm
-# IS paths-filtered on purpose — measured 2026-09-10T11:30Z, 11 of the day's 122
-# stacked push:main runs were this workflow, every one for a superseded sha, and
-# this workflow is per-sha grouped so it never collapses. Asserted TRUE below so
-# deleting that filter is a RED here and not a silent return to a full run per
-# merge; scripts/main-verdict-presence.sh re-derives the same key into the
-# ALWAYS/CONDITIONAL tier of .github/main-push-workflows.txt.
+# IS paths-filtered on purpose; asserted TRUE so deleting that filter is a RED
+# here and not a silent return to a full run per merge.
 push = (on or {}).get("push")
 emit("push_paths", isinstance(push, dict) and "paths" in push)
 
 agg = jobs.get(AGG, {})
-needs = list(agg.get("needs", []))
+steps = [s for s in (agg.get("steps") or []) if isinstance(s, dict)]
 emit("agg_present", bool(agg))
-emit("agg_matrix", "strategy" in agg and "matrix" in agg.get("strategy", {}))
-emit("agg_if", str(agg.get("if")).strip())
+emit("agg_matrix", "strategy" in agg and "matrix" in (agg.get("strategy") or {}))
 emit("agg_name", agg.get("name"))
-emit("agg_needs", ",".join(needs))
+# THE FOLDED SHAPE (task-71872f03e2739f61): the gate is ONE job. It has no
+# `needs` (nothing upstream to wait on or to be skipped by) and no job-level
+# `if:` (it must render on every head). Both pinned as ABSENT.
+emit("agg_if", str(agg.get("if")).strip())
+needs = agg.get("needs") or []
+emit("agg_needs", ",".join([needs] if isinstance(needs, str) else list(needs)))
 
-# DERIVED, never hardcoded — see the header. A continue-on-error job in `needs`
-# launders a red into a green required context.
-coe = [n for n, j in jobs.items() if j.get("continue-on-error") is True]
-emit("coe_jobs", ",".join(sorted(coe)))
-emit("coe_in_needs", ",".join(sorted(set(coe) & set(needs))))
-# NOTE: the three coe_* verdicts that actually gate this harness are emitted
-# further down, after the aggregator's env bindings and decide() call sites have
-# been parsed — they are predicates over BOTH sides of the wiring.
+# JOB-LEVEL continue-on-error launders a red into a green context. DERIVED,
+# never hardcoded; the contract is the population ZERO.
+emit("coe_jobs", csv(n for n, j in jobs.items() if j.get("continue-on-error") is True))
 
-# THE POST-VERDICT CATEGORY, ported verbatim in shape from
-# scripts/cloud-path-escape-check.test.sh, where cloud.yml's identical reporter
-# already forced it. Exactly one shape of blocking job legitimately cannot live
-# in `needs`: a reporter that runs AFTER the aggregator concluded, to carry
-# main's own red to a human. Wiring it in is not a trade-off, it is a CYCLE
-# (security-gate -> reporter -> security-gate) and GitHub refuses to load it.
-#
-# THIS IS A PREDICATE, NOT A SKIP LIST — a named exemption would go stale the
-# moment a second reporter is added, and would also exempt a job that merely
-# borrowed the name. A job is post-verdict iff ALL THREE hold:
-#   (1) needs == [AGG] EXACTLY — so `needs` really is the cycle, not a wiring
-#       decision somebody declined to make;
-#   (2) its `if:` starts with an ANCHORED failure(). The loose \bfailure\(\)
-#       admits `success() || failure()` — a job that runs on EVERY GREEN wearing
-#       post-verdict clothes. The anchor is load-bearing;
-#   (3) it is NOT continue-on-error, so it keeps its own exit-1. That retained
-#       can-lose property is what the exemption is granted in exchange for; a
-#       MUTED reporter is named by post_verdict_muted and never exempted.
+# THE POST-VERDICT CATEGORY, unchanged from the multi-job shape. Exactly one
+# shape of job legitimately lives OUTSIDE the gate: a reporter that runs AFTER
+# it concluded, to carry main's own red to a human (wiring it in would be a
+# cycle). A job is post-verdict iff ALL THREE hold:
+#   (1) needs == [AGG] EXACTLY;
+#   (2) its `if:` starts with an ANCHORED failure() — the loose \bfailure\(\)
+#       admits `success() || failure()`, a job that runs on EVERY GREEN;
+#   (3) it is NOT continue-on-error, so it keeps its own exit-1.
 POST_VERDICT_IF = re.compile(r"^failure\(\)(\s|&|$)")
 def post_verdict_shape(j):
     return (list(j.get("needs") or []) == [AGG]
@@ -179,138 +180,161 @@ post_verdict = {n for n, j in jobs.items()
                 if post_verdict_shape(j) and j.get("continue-on-error") is not True}
 post_verdict_muted = {n for n, j in jobs.items()
                       if post_verdict_shape(j) and j.get("continue-on-error") is True}
-emit("post_verdict_jobs", ",".join(sorted(post_verdict)))
-emit("post_verdict_muted", ",".join(sorted(post_verdict_muted)))
+emit("post_verdict_jobs", csv(post_verdict))
+emit("post_verdict_muted", csv(post_verdict_muted))
 
-# …and the mirror hazard, which the allow-set cannot see: a BLOCKING job in this
-# workflow that nobody wired into `needs`. The aggregator cannot judge a job it
-# was never told about, so it greens while that job reds. Post-verdict jobs are
-# subtracted — they cannot be in `needs` without a cycle, and they are held to
-# the three-part predicate above instead, which is STRICTER, not laxer.
-blocking = {n for n, j in jobs.items()
-            if j.get("continue-on-error") is not True and n != AGG}
-emit("blocking_not_in_needs",
-     ",".join(sorted(blocking - set(needs) - post_verdict)))
+# THE MIRROR HAZARD, in the folded shape: any OTHER job is a job the gate
+# cannot judge — it has no `needs` to read it through — so the gate greens
+# while that job reds. (This was `blocking_not_in_needs`.)
+emit("jobs_outside_gate", csv(n for n in jobs if n != AGG and n not in post_verdict))
 
-# D36 — THE OTHER HALF OF THAT GUARD. Reaching `needs` alone changes nothing:
-# `needs.<job>.result` is only consulted if the job is bound to a step env var
-# AND that var is passed to `decide`. Walk the whole chain per job —
-#   needs entry -> env var bound to needs.<job>.result -> decide's 2nd argument
-# — and name every job that falls out of it. The decide side keys on the SECOND
-# positional argument, which is label-independent: the first argument is a human
-# label that deliberately does not match the job name.
-step = next((s for s in agg.get("steps", []) if "run" in s), {})
-var_for = {}
-for var, expr in (step.get("env") or {}).items():
-    m = re.search(r"needs\.([A-Za-z0-9_.-]+)\.result", str(expr))
+# ── the Decide step: the run step that defines decide() ─────────────────────
+DECIDE_DEF = re.compile(r"^\s*decide\(\)\s*\{", re.M)
+dec_i = next((i for i, s in enumerate(steps)
+              if DECIDE_DEF.search(str(s.get("run") or ""))), None)
+dec = steps[dec_i] if dec_i is not None else {}
+run = str(dec.get("run") or "")
+env = dec.get("env") or {}
+emit("decide_present", bool(dec))
+# `if: always()`: else an earlier failure skips the judge, and with it the
+# fail-closed reading of every skip.
+emit("decide_if", str(dec.get("if")).strip())
+# LAST: a step after it would run unjudged.
+emit("decide_last", dec_i is not None and dec_i == len(steps) - 1)
+
+# THE LAUNDERING PREDICATE, folded. Step-level continue-on-error leaves a
+# step's `outcome` honest and launders its `conclusion` to `success` — the
+# exact analogue of the job-level measurement this file was built on. So:
+#   * NO env binding may read `steps.<id>.conclusion` (MUST be empty);
+#   * a result is bound as `steps.<id>.outcome`; a verdict as
+#     `steps.<id>.outputs.verdict`.
+outcome_var_for, verdict_var_for, conclusion_vars = {}, {}, []
+for var, expr in env.items():
+    e = str(expr)
+    m = re.search(r"steps\.([A-Za-z0-9_-]+)\.outcome", e)
     if m:
-        var_for[m.group(1)] = var
-consumed = set(re.findall(
-    r'^\s*decide\s+"[^"]*"\s+"\$\{?([A-Za-z_][A-Za-z0-9_]*)\}?"',
-    step.get("run", ""), re.M))
-
-# ── THE CORRECTED LAUNDERING PREDICATE (dr-w25-bl-security-gate-cannot-see-
-#    sobelow, 2026-09-17) ─────────────────────────────────────────────────────
-# The old rule was a blanket ban: no continue-on-error job may appear in
-# `needs`, full stop. That ban is WIDER THAN ITS OWN MEASUREMENT. What was
-# measured is that `needs.<job>.result` reads `success` over a FAILED
-# continue-on-error job. `continue-on-error` does not touch a job's OUTPUTS, so
-# `needs.<job>.outputs.verdict` arrives intact — and the blanket ban therefore
-# forbade the one honest way to aggregate such a job, which is why a fresh
-# Sobelow finding reached no rollup at all for as long as it stood.
-#
-# THE RULE NOW, a predicate over both sides of the wiring rather than a list. A
-# continue-on-error job in `needs` is ACCEPTABLE iff ALL THREE hold:
-#   (1) the job declares `outputs.verdict`;
-#   (2) the aggregator binds `needs.<job>.outputs.verdict` to an env var;
-#   (3) the aggregator does NOT bind that job's `.result` to any env var
-#       (binding it is the hazard; a bound var is one edit away from a
-#       decide() call, and the ban must sit on the binding, not on the call).
-# Anything else is the original laundering hazard, named by job.
-verdict_var_for = {}
-for var, expr in (step.get("env") or {}).items():
-    m = re.search(r"needs\.([A-Za-z0-9_.-]+)\.outputs\.verdict", str(expr))
+        outcome_var_for[m.group(1)] = var
+    m = re.search(r"steps\.([A-Za-z0-9_-]+)\.outputs\.verdict", e)
     if m:
         verdict_var_for[m.group(1)] = var
-coe_in_needs = set(coe) & set(needs)
-def verdict_channelled(n):
-    # (1) the job declares outputs.verdict, (2) the aggregator binds it, AND
-    # the declaration is not a dangling reference: `outputs.verdict` names a
-    # `steps.<id>.outputs.verdict`, and a step with that id must still exist in
-    # the job. Deleting the Publish step leaves the output permanently empty
-    # while the `outputs:` block still LOOKS wired — an absence that inspection
-    # cannot catch, so it is a parse, not a read.
-    j = jobs.get(n, {})
-    expr = str((j.get("outputs") or {}).get("verdict", ""))
-    m = re.search(r"steps\.([A-Za-z0-9_-]+)\.outputs\.verdict", expr)
-    if not m:
-        return False
-    if not any(st.get("id") == m.group(1) for st in (j.get("steps") or [])):
-        return False
-    return n in verdict_var_for
-# ZERO REFUSES (task-7a3842d12cd5437d). Over an EMPTY population these three
-# are not "" — "" is the passing answer, and a pass computed from nothing is the
-# vacuous green. They read EMPTY-POPULATION, which no arm accepts as clean.
-EMPTY_POP = "EMPTY-POPULATION"
-def over_coe(names):
-    return ",".join(sorted(names)) if coe_in_needs else EMPTY_POP
-emit("coe_verdict_judged",
-     over_coe(n for n in coe_in_needs if verdict_channelled(n)))
-# MUST be empty: a continue-on-error job in needs with no verdict channel.
-emit("coe_in_needs_unchannelled",
-     over_coe(n for n in coe_in_needs if not verdict_channelled(n)))
-# MUST be empty: a continue-on-error job whose laundered `.result` is bound at
-# all in the aggregator.
-emit("coe_result_bound",
-     over_coe(n for n in coe_in_needs if n in var_for))
-# Companion cardinality: an empty difference computed from an empty set proves
-# nothing, so a neutered `outputs.verdict` regex reds instead of going serene.
-emit("verdict_bindings_count", len(verdict_var_for))
+    if re.search(r"steps\.[A-Za-z0-9_-]+\.conclusion", e):
+        conclusion_vars.append(var)
+emit("conclusion_bound", csv(conclusion_vars))
 
-# D36, AMENDED TWICE. Every job in `needs` must actually be judged — on its
-# `.result` via decide(), OR on its verdict via decide_verdict(). The verdict
-# route (2026-09-25, task-7a3842d12cd5437d) is no longer limited to
-# continue-on-error jobs: `sobelow` lost the flag and is still judged on its
-# verdict, deliberately (decide_verdict is fail-closed on an EMPTY verdict).
-# It is held to the full chain — outputs.verdict declared, its Publish step
-# present, bound to a V_* var, AND that var passed as decide_verdict's 2nd
-# argument. The last link is new: before, a channelled job counted as judged
-# even if no decide_verdict call read the variable.
+consumed = set(re.findall(
+    r'^\s*decide\s+"[^"]*"\s+"\$\{?([A-Za-z_][A-Za-z0-9_]*)\}?"', run, re.M))
 verdict_consumed = set(re.findall(
-    r'^\s*decide_verdict\s+"[^"]*"\s+"\$\{?([A-Za-z_][A-Za-z0-9_]*)(?::-)?\}?"',
-    step.get("run", ""), re.M))
-def verdict_judged(n):
-    return verdict_channelled(n) and verdict_var_for.get(n) in verdict_consumed
-emit("needs_without_decide",
-     ",".join(sorted(j for j in needs
-                     if var_for.get(j) not in consumed
-                     and not verdict_judged(j))))
-# Which needs entries are judged on the verdict route. Pinned in case 2, so a
-# decide_verdict regex that stopped matching reds by name, not silently.
-emit("needs_judged_on_verdict",
-     ",".join(sorted(j for j in needs
-                     if var_for.get(j) not in consumed and verdict_judged(j))))
+    r'^\s*decide_verdict\s+"[^"]*"\s+"\$\{?([A-Za-z_][A-Za-z0-9_]*)(?::-)?\}?"', run, re.M))
 
-# Companion cardinalities. An empty difference is only meaningful if the sets it
-# is computed from are populated: a regex that stopped matching would report a
-# serene "" forever. These make a NEUTERED detector red instead.
-emit("needs_count", len(needs))
-emit("needs_results_count", len(var_for))
-emit("decide_consumes_count", len(consumed))
-emit("blocking_count", len(blocking))
+def judged(sid):
+    return (outcome_var_for.get(sid) in consumed
+            or verdict_var_for.get(sid) in verdict_consumed)
 
-disp = jobs.get("changes", {})
+# ── the breakers: one per scan group, each owning its gate steps ────────────
+def is_breaker(s):
+    body = [l for l in str(s.get("run") or "").strip().splitlines() if l.strip()]
+    return (len(body) == 1 and body[0].strip().rstrip('"').endswith("main-red-breaker.sh")
+            and "STEP_NAMES" in (s.get("env") or {}))
+breakers = [s for s in steps if is_breaker(s)]
+emit("breaker_count", len(breakers))
+owned = {}
+for b in breakers:
+    try:
+        names = json.loads((b.get("env") or {}).get("STEP_NAMES") or "{}")
+    except Exception:
+        names = {}
+    for k in names:
+        owned.setdefault(k, str(b.get("id") or ""))
+# Every breaker must carry an id and be JUDGED by Decide — on its outcome via
+# decide(), or on its verdict via decide_verdict(). A breaker nobody reads is a
+# scan group whose red reaches nothing but its own step.
+emit("breaker_unjudged", csv(str(b.get("id") or "<no id>") for b in breakers
+                             if not b.get("id") or not judged(str(b["id"]))))
+# …and each is CHANNELLED: wrapped in run-instrument.sh (whose `verdict=` lands
+# on the step's own outputs), with that verdict bound to a V_* in Decide, and
+# with a reset step (BP_STEP_VERDICT= and BP_REFUSALS= into $GITHUB_ENV, run
+# always()) directly ahead of it, so one group's verdict cannot bleed into the
+# next group's (run-instrument combines worst-first across a job).
+emit("breaker_unchannelled", csv(str(b.get("id") or "<no id>") for b in breakers
+                                 if "run-instrument.sh" not in str(b.get("run"))))
+emit("breaker_verdict_unbound", csv(str(b.get("id") or "<no id>") for b in breakers
+                                    if str(b.get("id") or "") not in verdict_var_for))
+RESET = re.compile(r'echo "BP_STEP_VERDICT=" >> "\$GITHUB_ENV"')
+def reset_before(b):
+    i = steps.index(b)
+    if i == 0:
+        return False
+    prev = steps[i - 1]
+    return (bool(RESET.search(str(prev.get("run") or "")))
+            and "BP_REFUSALS=" in str(prev.get("run") or "")
+            and str(prev.get("if", "")).replace(" ", "").startswith("${{always()"))
+emit("breaker_no_reset", csv(str(b.get("id") or "<no id>") for b in breakers
+                             if not reset_before(b)))
+
+# Every continue-on-error step with an id is a GATE step and must be OWNED by a
+# breaker (named in some STEP_NAMES): its own red is muted, so a step no
+# breaker owns is a red that reaches nothing. And it must NOT be judged
+# directly — that would bypass the breaker's inherited-from-main reading.
+coe_steps = [s for s in steps if s.get("continue-on-error") is True]
+emit("coe_unowned", csv(str(s["id"]) for s in coe_steps if s.get("id") and str(s["id"]) not in owned))
+emit("coe_judged_directly", csv(str(s["id"]) for s in coe_steps if s.get("id")
+                                and (str(s["id"]) in outcome_var_for or str(s["id"]) in verdict_var_for)))
+# An id-less continue-on-error step reaches NO verdict at all. Pinned as an
+# exact set: today only the cloud deps fetch, whose failure the oracle step
+# then reads as CANNOT READ (exit 3).
+emit("coe_idless", "|".join(sorted(str(s.get("name")) for s in coe_steps if not s.get("id"))))
+
+# Every OTHER id'd run step (not continue-on-error, not a breaker, not Decide)
+# fails the job by itself, and must ALSO be judged, so a skip of it is read
+# against its gate: the dispatcher and the shape ratchet.
+plain = [str(s["id"]) for s in steps
+         if s.get("id") and "run" in s and s.get("continue-on-error") is not True
+         and not is_breaker(s) and s is not dec]
+emit("plain_steps", csv(plain))
+emit("plain_unjudged", csv(i for i in plain if not judged(i)))
+
+# Which breakers are judged on the verdict route (pinned in case 2).
+emit("judged_on_verdict", csv(str(b["id"]) for b in breakers if b.get("id")
+                              and outcome_var_for.get(str(b["id"])) not in consumed
+                              and verdict_var_for.get(str(b["id"])) in verdict_consumed))
+
+# Companion cardinalities: an empty difference is only meaningful if the sets
+# it is computed from are populated.
+emit("outcome_bindings_count", len(outcome_var_for))
+emit("verdict_bindings_count", len(verdict_var_for))
+emit("decide_consumes_count", len(consumed) + len(verdict_consumed))
+emit("coe_steps_count", len(coe_steps))
+
+# ── the dispatcher step ─────────────────────────────────────────────────────
+disp = next((s for s in steps if s.get("id") == "sets"), {})
 emit("dispatcher_present", bool(disp))
 emit("dispatcher_if", str(disp.get("if", "")))
-emit("dispatcher_matrix", "strategy" in disp)
-emit("dispatcher_outputs", ",".join(sorted(disp.get("outputs", {}))))
+emit("dispatcher_outputs", csv(re.findall(r"steps\.sets\.outputs\.([A-Za-z0-9_]+)", json.dumps(agg))))
 
-# Every heavy job must be gated on the dispatcher, never on a path filter.
-for n in sorted(n for n in jobs if n not in (AGG, "changes")):
-    emit(f"if::{n}", str(jobs.get(n, {}).get("if", "")))
-    emit(f"needs::{n}", ",".join(
-        [jobs[n]["needs"]] if isinstance(jobs[n].get("needs"), str)
-        else list(jobs[n].get("needs", []))))
+# ── every scan group is gated on its own dispatcher output ──────────────────
+# Group = a breaker plus the gate steps its STEP_NAMES owns, keyed by the
+# breaker's run-instrument slug. gate::<slug> is the set of primary outputs
+# (api|locks) those steps' `if:` read; ungated::<slug> names any step of the
+# group whose `if:` reads neither.
+by_id = {str(s.get("id")): s for s in steps if s.get("id")}
+GATE = re.compile(r"steps\.sets\.outputs\.(api|locks) == 'true'")
+for b in breakers:
+    m = re.search(r"run-instrument\.sh\"?\s+(\S+)", str(b.get("run")))
+    slug = m.group(1) if m else str(b.get("id"))
+    try:
+        names = json.loads((b.get("env") or {}).get("STEP_NAMES") or "{}")
+    except Exception:
+        names = {}
+    group = [b] + [by_id[k] for k in names if k in by_id]
+    gates = set()
+    ungated = []
+    for s in group:
+        g = set(GATE.findall(str(s.get("if", ""))))
+        if not g:
+            ungated.append(str(s.get("id")))
+        gates |= g
+    emit(f"gate::{slug}", csv(gates))
+    emit(f"ungated::{slug}", csv(ungated))
 out.close()
 PY
 
@@ -322,8 +346,8 @@ assert_fact() {
   if [ "$(fact "$1")" = "$2" ]; then ok "$1 = $2"; else no "$1 = '$(fact "$1")', wanted '$2'"; fi
 }
 # A lower bound, never an equality: pinning the exact roster would red this
-# harness the day a legitimate blocking job is added, which is churn, not
-# safety. The bound only has to exclude ZERO — what a broken parser returns.
+# harness the day a legitimate group is added, which is churn, not safety. The
+# bound only has to exclude ZERO — what a broken parser returns.
 assert_fact_min() {
   local got
   got="$(fact "$1")"
@@ -337,107 +361,76 @@ assert_fact_min() {
   esac
 }
 
-echo "case 1: security.yml carries the shim shape"
+echo "case 1: security.yml carries the shim shape (folded: one job)"
 assert_fact workflow_paths False
 assert_fact push_paths True
 assert_fact agg_present True
 assert_fact agg_matrix False
-assert_fact agg_if "always()"
 assert_fact agg_name "Security gate"
+# One job: no job-level if (it renders on every head) and no needs.
+assert_fact agg_if "None"
+assert_fact agg_needs ""
+assert_fact decide_present True
+assert_fact decide_if "always()"
+assert_fact decide_last True
 assert_fact dispatcher_present True
 assert_fact dispatcher_if ""
-assert_fact dispatcher_matrix False
-# TWO outputs since 2026-09-20 (task-76e529e61d9e34d0): `api` gates the three
-# code-reading jobs, `locks` gates mix-audit, whose question is about the
-# lockfiles and not about any source file. Pinned as the exact comma-joined set,
-# so ADDING a third — a new venue split nobody judged in the aggregator — reds
-# here, and so does silently dropping `locks` back to one.
-# THREE since 2026-10-07 (task-7d13174d1e8ef0a9): `sobelow_gate` gates two
-# STEPS inside the sobelow job (the fresh-finding guard and the baseline
-# reconcile), never a job, so the aggregator has no new skip to judge. The
-# job's own Decide step reads only `failure` outcomes, and a skipped step is
-# announced by a ::notice:: naming the inputs.
+# THREE outputs: `api` gates the three code-reading groups, `locks` gates
+# mix-audit (task-76e529e61d9e34d0), `sobelow_gate` gates two STEPS inside the
+# sobelow group (task-7d13174d1e8ef0a9). Pinned as the exact set, so a new
+# venue split nobody judged reds here, and so does dropping one.
 assert_fact dispatcher_outputs "api,locks,sobelow_gate"
-echo "  info — continue-on-error jobs in security.yml: '$(fact coe_jobs)'"
-echo "  info — Security gate needs: '$(fact agg_needs)'"
+echo "  info — continue-on-error steps in security.yml: $(fact coe_steps_count)"
 echo
 
-echo "case 2: THE LAUNDERING GUARD and its mirror"
-# THE assertion, CORRECTED 2026-09-17 (see the emitter block of the same name).
-# It is no longer `coe_in_needs = ""`. That blanket ban forbade the only honest
-# way to aggregate a continue-on-error job — its `outputs.verdict`, which
-# `continue-on-error` does not launder — and the cost was that a fresh Sobelow
-# finding reached NO rollup at all: it reddened one advisory, unaggregated,
-# unrequired check run and nothing else could tell it from "Sobelow never ran".
-# The two assertions below are the predicate that replaced it. Neither is
-# hardcoded to `sobelow`; both are derived from security.yml.
-#
-#   * a continue-on-error job in `needs` with no verdict channel IS the
-#     laundering hazard, unchanged;
-#   * a continue-on-error job whose `.result` is bound in the aggregator at all
-#     is one edit from being judged on the laundered channel.
-# THE ZERO-COE CONTRACT (see the header). The population is the subject: no
-# job in security.yml may carry job-level continue-on-error.
+echo "case 2: THE LAUNDERING GUARD and its mirror, folded"
+# No JOB carries continue-on-error (the zero-coe contract, task-7a3842d12cd5437d).
 assert_fact coe_jobs ""
-if [ -z "$(fact coe_jobs)" ]; then
-  # Population zero: the emitter must REFUSE, not answer "". Asserting the
-  # sentinel here is what proves the refusal is wired on the real file.
-  assert_fact coe_in_needs_unchannelled "EMPTY-POPULATION"
-  assert_fact coe_result_bound "EMPTY-POPULATION"
-  echo "  info — channelling arms: population 0; proven on planted specimens in case 4"
-else
-  # Only reachable after someone deliberately edits the pin above. The
-  # channelling rule then applies to the real file again.
-  assert_fact coe_in_needs_unchannelled ""
-  assert_fact coe_result_bound ""
-  echo "  info — continue-on-error jobs judged on outputs.verdict: '$(fact coe_verdict_judged)'"
-fi
-assert_fact_min verdict_bindings_count 3
-# The verdict route is live for exactly the job judged on it today.
-assert_fact needs_judged_on_verdict "sobelow"
-# Every blocking job must be IN needs. Self-correcting by construction: a job
-# that loses continue-on-error moves into `blocking` and this line demands it
-# be in needs (sobelow already was, on its verdict channel, when it lost it).
-assert_fact blocking_not_in_needs ""
-# The reporter that carries main's post-merge red to a human is the one blocking
-# job that cannot be in `needs` (it would be a cycle). It must be present, and
-# it must not be muted: a continue-on-error reporter cannot report its own
-# non-delivery, which is the failure this arm exists to make loud.
+# No binding reads a laundered `conclusion`.
+assert_fact conclusion_bound ""
+# Every muted gate step is owned by a breaker, and judged only through it.
+assert_fact coe_unowned ""
+assert_fact coe_judged_directly ""
+assert_fact coe_idless "Fetch cloud deps (hex.audit cannot load a lock whose deps are absent)"
+# Every breaker is judged, channelled, bound and isolated.
+assert_fact breaker_unjudged ""
+assert_fact breaker_unchannelled ""
+assert_fact breaker_verdict_unbound ""
+assert_fact breaker_no_reset ""
+# The verdict route is live for exactly the group judged on it today.
+assert_fact judged_on_verdict "brk_sobelow"
+# The dispatcher and the shape ratchet fail the job themselves AND are judged.
+assert_fact plain_steps "sets,shape"
+assert_fact plain_unjudged ""
+# No job the gate cannot judge; the reporter is the one exemption, unmuted.
+assert_fact jobs_outside_gate ""
 assert_fact post_verdict_jobs "report-main-failure"
 assert_fact post_verdict_muted ""
-# …and every job that IS in needs must actually be judged (D36).
-assert_fact needs_without_decide ""
-assert_fact_min needs_count 3
-assert_fact_min needs_results_count 3
+assert_fact_min breaker_count 4
+assert_fact_min outcome_bindings_count 3
+assert_fact_min verdict_bindings_count 3
 assert_fact_min decide_consumes_count 3
-assert_fact_min blocking_count 3
+assert_fact_min coe_steps_count 3
 echo
 
-echo "case 3: every heavy job is gated on the dispatcher, not on a path filter"
-# THE THREE CODE-READING JOBS share one gate: they analyse api/ source, so any
-# api/ change can change what they say.
-for j in sobelow sobelow-inline-overlap sobelow-baseline-fingerprint; do
-  assert_fact "if::$j" "needs.changes.outputs.api == 'true'"
-  assert_fact "needs::$j" "changes"
+echo "case 3: every scan group is gated on the dispatcher, not on a path filter"
+# THE THREE CODE-READING GROUPS share one gate: they analyse api/ source.
+for g in main-red-breaker-sobelow main-red-breaker-inline-overlap main-red-breaker-baseline-fingerprint; do
+  assert_fact "gate::$g" "api"
+  assert_fact "ungated::$g" ""
 done
 # mix-audit IS NOT ONE OF THEM (2026-09-20, task-76e529e61d9e34d0). It reads no
 # source at all: it resolves the LOCKFILES against an advisory database, so its
-# gate is the lock set, not the api set. This line is the ratchet on that
-# decision — it is pinned by predicate, so silently reverting the job to the
-# `api` gate (which would put 2.58 median minutes back on every api/ PR push)
-# reds here by name rather than passing as "still gated on the dispatcher".
-assert_fact "if::mix-audit" "needs.changes.outputs.locks == 'true'"
-assert_fact "needs::mix-audit" "changes"
-# …and the gate it is judged against in the aggregator must be the SAME output.
-# A job gated on `locks` and judged against `O_API` reds every lock-untouched
-# api/ PR ("skipped though its gate said true"), which is the exact wiring
-# mistake this pair exists to make impossible to leave half-done.
+# gate is the lock set. Pinned by predicate, so reverting it to `api` reds here.
+assert_fact "gate::main-red-breaker-mix-audit" "locks"
+assert_fact "ungated::main-red-breaker-mix-audit" ""
+# …and the gate it is judged against in Decide must be the SAME output.
 if grep -Eq '^ *decide "mix-audit" +"\$\{R_AUDIT\}" +"\$\{O_LOCKS' "$WF"; then
   ok "the aggregator judges mix-audit's skip against O_LOCKS, the output that gates it"
 else
   no "the aggregator does not judge mix-audit against O_LOCKS — a skip authorised by locks=false would red"
 fi
-if grep -q 'O_LOCKS: \${{ needs.changes.outputs.locks }}' "$WF"; then
+if grep -q 'O_LOCKS: \${{ steps.sets.outputs.locks }}' "$WF"; then
   ok "the aggregator binds O_LOCKS from the dispatcher"
 else
   no "O_LOCKS is not bound in the aggregator — it would always be empty, and an empty gate is not 'false'"
@@ -445,108 +438,85 @@ fi
 echo
 
 # ── case 4: the mutants — every assertion above must be able to FIRE ────────
-# `coe_in_needs = ""` and `blocking_not_in_needs = ""` prove nothing unless the
-# same emitter, on the same file, returns a non-empty answer when the shape is
-# genuinely broken.
 echo "case 4: each assertion is proven able to fail"
 MUT="$TMPROOT/mutate-security-yml.py"
 cat >"$MUT" <<'PY'
-import sys, yaml
+import re, sys, yaml
 
 src, dst, mode = sys.argv[1], sys.argv[2], sys.argv[3]
 wf = yaml.safe_load(open(src))
 jobs = wf["jobs"]
 agg = jobs["security-gate"]
-step = next(s for s in agg["steps"] if "run" in s)
-assert mode in ("clean", "launder", "unwired", "orphan", "paths", "pushpaths", "matrix",
-                "reporter-muted", "reporter-alwaysruns", "reporter-unwired",
-                "coe-readded", "coe-added-other", "verdict-unjudged",
-                "coe-unchannelled", "coe-result-bound", "verdict-step-deleted"), mode
+steps = agg["steps"]
+dec = next(s for s in steps if re.search(r"^\s*decide\(\)\s*\{", str(s.get("run") or ""), re.M))
+def step(i): return next(s for s in steps if s.get("id") == i)
+def drop_line(prefix):
+    old = dec["run"]
+    dec["run"] = "\n".join(l for l in old.split("\n") if not l.lstrip().startswith(prefix))
+    assert dec["run"] != old, "the line to drop is not there: " + prefix
 
-# THE PLANTED SPECIMEN (task-7a3842d12cd5437d). The real file carries no
-# continue-on-error job, so the channelling mutants first put the flag back on
-# `sobelow` — the job the rule was built for, fully verdict-wired — and then
-# break one link. Refuse, rather than mutate nothing, if it is not there.
-SPECIMEN = "sobelow"
-def plant_coe_specimen():
-    assert SPECIMEN in jobs and SPECIMEN in agg["needs"], "specimen missing"
-    jobs[SPECIMEN]["continue-on-error"] = True
-
-if mode in ("coe-unchannelled", "coe-result-bound", "verdict-step-deleted"):
-    plant_coe_specimen()
-
-if mode == "coe-readded":
-    # The regression the zero-coe pin exists for: the flag comes back.
-    plant_coe_specimen()
-elif mode == "coe-added-other":
-    # …or lands on a job that never had it.
-    jobs["mix-audit"]["continue-on-error"] = True
+if mode == "clean":
+    pass
+elif mode == "coe-job":
+    agg["continue-on-error"] = True
+elif mode == "extra-job":
+    jobs["fleet-drift"] = {"runs-on": "ubuntu-latest", "steps": [{"run": "exit 1"}]}
+elif mode == "agg-needs":
+    jobs["fleet-drift"] = {"runs-on": "ubuntu-latest", "steps": [{"run": "true"}]}
+    agg["needs"] = ["fleet-drift"]
+elif mode == "agg-if":
+    agg["if"] = "github.event_name == 'push'"
+elif mode == "conclusion-bound":
+    # the laundered channel: a coe step's CONCLUSION reads success over a red
+    dec["env"]["R_LAUNDERED"] = "${{ steps.ov1.conclusion }}"
+elif mode == "coe-direct":
+    dec["env"]["R_DIRECT"] = "${{ steps.ov2.outcome }}"
+elif mode == "coe-unowned":
+    i = steps.index(dec)
+    steps.insert(i, {"name": "rogue", "id": "rogue", "continue-on-error": True, "run": "exit 1"})
+elif mode == "overlap-unjudged":
+    drop_line('decide "sobelow-inline-overlap"')
 elif mode == "verdict-unjudged":
-    # The verdict route's last link: V_SOBELOW still bound, but no
-    # decide_verdict call reads it. The job is then judged by nothing.
-    step["run"] = "\n".join(l for l in step["run"].split("\n")
-                            if not l.lstrip().startswith('decide_verdict "sobelow"'))
-elif mode == "launder":
-    # Add a NEW continue-on-error job to needs with no verdict channel at all —
-    # the exact laundering regression, in the shape it actually arrives in
-    # (someone wires a muted job into the rollup and reads its result).
-    jobs["fleet-drift"] = {"runs-on": "ubuntu-latest", "continue-on-error": True,
-                           "steps": [{"run": "exit 1"}]}
-    agg["needs"] = list(agg["needs"]) + ["fleet-drift"]
-elif mode == "coe-unchannelled":
-    # The real regression THIS change guards: somebody deletes the `outputs:`
-    # block from the continue-on-error job that IS in needs. Its verdict binding
-    # then resolves to empty at run time and the aggregator is blind again —
-    # while `needs` still lists it, so the shape LOOKS wired.
-    for n, j in jobs.items():
-        if j.get("continue-on-error") is True and n in agg["needs"]:
-            j.pop("outputs", None)
-elif mode == "coe-result-bound":
-    # The laundered channel, re-bound. Reading `.result` for a continue-on-error
-    # job is `success` over a red; the ban sits on the BINDING, not on the call.
-    for n, j in jobs.items():
-        if j.get("continue-on-error") is True and n in agg["needs"]:
-            step["env"]["R_LAUNDERED"] = "${{ needs.%s.result }}" % n
-            break
-elif mode == "verdict-step-deleted":
-    # The other half of the same regression: the job keeps `outputs.verdict`,
-    # but the step that populates it is gone, so the output is permanently the
-    # empty string. Caught by the emitter's `outputs.verdict` -> step id chain.
-    for n, j in jobs.items():
-        if j.get("continue-on-error") is True and n in agg["needs"]:
-            j["steps"] = [st for st in j["steps"] if st.get("id") != "verdict"]
-elif mode == "unwired":
-    # Drop a real blocking job out of needs: the aggregator can no longer judge
-    # it, and would green while it reds.
-    agg["needs"] = [n for n in agg["needs"] if n != "mix-audit"]
-elif mode == "orphan":
-    # In needs, but never bound to an env var and never passed to decide.
-    jobs["a11y-ceiling"] = {"runs-on": "ubuntu-latest", "steps": [{"run": "exit 1"}]}
-    agg["needs"] = list(agg["needs"]) + ["a11y-ceiling"]
+    drop_line('decide_verdict "sobelow"')
+elif mode == "verdict-unbound":
+    del dec["env"]["V_SOBELOW"]
+elif mode == "breaker-bare":
+    b = step("brk_audit")
+    b["run"] = 'bash "$GITHUB_WORKSPACE/scripts/main-red-breaker.sh"'
+elif mode == "no-reset":
+    i = steps.index(step("brk_fingerprint"))
+    assert "BP_STEP_VERDICT" in str(steps[i - 1].get("run")), "no reset step to delete"
+    del steps[i - 1]
+elif mode == "shape-unjudged":
+    drop_line('decide "gate-shape"')
+elif mode == "decide-if":
+    dec.pop("if", None)
+elif mode == "decide-not-last":
+    steps.append({"name": "after the judge", "id": "late", "run": "exit 1"})
+elif mode == "regate":
+    s = step("aud2")
+    s["if"] = s["if"].replace("steps.sets.outputs.locks", "steps.sets.outputs.api")
+elif mode == "ungate":
+    s = step("ov3")
+    s["if"] = "${{ !cancelled() }}"
 elif mode == "paths":
     on = wf.pop(True, None) or wf.pop("on", None)
     on["pull_request"] = {"paths": ["api/**"]}
     wf["on"] = on
 elif mode == "pushpaths":
-    # THE VENUE PIN's negative half: strip the push arm's paths filter and the
-    # workflow is back to a full run on every merge to main.
     on = wf.pop(True, None) or wf.pop("on", None)
     on["push"].pop("paths", None)
     wf["on"] = on
 elif mode == "matrix":
     agg["strategy"] = {"matrix": {"otp": ["27.0"]}}
 elif mode == "reporter-muted":
-    # A MUTED reporter cannot report its own non-delivery. It must lose the
-    # exemption and fall back into blocking_not_in_needs.
     jobs["report-main-failure"]["continue-on-error"] = True
 elif mode == "reporter-alwaysruns":
-    # `success() || failure()` runs on EVERY GREEN wearing post-verdict clothes.
-    # The anchored regex must refuse it.
     jobs["report-main-failure"]["if"] = "success() || failure()"
 elif mode == "reporter-unwired":
-    # A blocking job that merely LOOKS post-verdict because someone deleted its
-    # needs must NOT be exempted — that is the mirror hazard, not a reporter.
     jobs["report-main-failure"]["needs"] = []
+else:
+    raise SystemExit("unknown mode " + mode)
 
 yaml.safe_dump(wf, open(dst, "w"))
 PY
@@ -566,57 +536,43 @@ mutant() {
   fi
 }
 
-# ZERO REFUSES: on the shipped (zero-coe) shape the channelling facts are the
-# sentinel, never the passing "".
-mutant clean    coe_in_needs_unchannelled "EMPTY-POPULATION"
-mutant clean    coe_result_bound          "EMPTY-POPULATION"
-mutant clean    coe_verdict_judged        "EMPTY-POPULATION"
-mutant clean    coe_jobs                  ""
-mutant clean    blocking_not_in_needs ""
-mutant clean    needs_without_decide  ""
-# THE ZERO-COE PIN can lose, by name, in both shapes the flag can come back.
-mutant coe-readded     coe_jobs         "sobelow"
-mutant coe-added-other coe_jobs         "mix-audit"
-# …and a re-added flag on a job whose `.result` IS bound is the laundering
-# hazard the channelling rule names on its own.
-mutant coe-added-other coe_result_bound "mix-audit"
-# A planted, fully-wired specimen is ACCEPTED by the channelling rule — the arm
-# that would go silent if verdict_channelled() were neutered to always-False.
-mutant coe-readded     coe_verdict_judged        "sobelow"
-mutant coe-readded     coe_in_needs_unchannelled ""
-# The verdict route's consumption link (D36, amended 2026-09-25).
-mutant verdict-unjudged needs_without_decide     "sobelow"
-mutant verdict-unjudged needs_judged_on_verdict  ""
-# The laundering regression, in each of the three shapes it arrives in. Every
-# one of these was INVISIBLE to the blanket `coe_in_needs = ""` rule's
-# replacement until it was proven able to fire here.
-mutant launder  coe_in_needs_unchannelled "fleet-drift"   # a muted job wired in raw
-mutant launder  needs_without_decide      "fleet-drift"   # …and unjudged on either channel
-mutant coe-unchannelled coe_in_needs_unchannelled "sobelow"   # outputs: block deleted
-mutant coe-unchannelled needs_without_decide      "sobelow"
-mutant verdict-step-deleted coe_in_needs_unchannelled "sobelow"  # Publish step deleted
-mutant coe-result-bound coe_result_bound          "sobelow"   # the laundered channel re-bound
-mutant unwired  blocking_not_in_needs "mix-audit"       # an unjudged blocking job is DETECTED
-mutant orphan   needs_without_decide  "a11y-ceiling"    # reaching needs is not enough (D36)
-mutant paths    workflow_paths        "True"            # a re-added pull_request paths is DETECTED
-mutant clean    push_paths            "True"            # the venue pin is TRUE on the shipped file
-mutant pushpaths push_paths           "False"           # deleting the push paths filter is DETECTED
-mutant matrix   agg_matrix            "True"            # a matrixed aggregator is DETECTED
+mutant clean            coe_jobs              ""
+mutant clean            jobs_outside_gate     ""
+mutant clean            plain_unjudged        ""
+mutant clean            breaker_unjudged      ""
+mutant coe-job          coe_jobs              "security-gate"
+mutant extra-job        jobs_outside_gate     "fleet-drift"       # a job the gate cannot judge
+mutant agg-needs        agg_needs             "fleet-drift"
+mutant agg-if           agg_if                "github.event_name == 'push'"
+mutant conclusion-bound conclusion_bound      "R_LAUNDERED"       # the laundered channel
+mutant conclusion-bound coe_judged_directly   ""                  # …is caught by name, not by luck
+mutant coe-direct       coe_judged_directly   "ov2"               # a muted step judged past its breaker
+mutant coe-unowned      coe_unowned           "rogue"             # a muted step no breaker owns
+mutant overlap-unjudged breaker_unjudged      "brk_overlap"       # noted is not judged
+mutant verdict-unjudged breaker_unjudged      "brk_sobelow"
+mutant verdict-unjudged judged_on_verdict     ""
+mutant verdict-unbound  breaker_verdict_unbound "brk_sobelow"
+mutant breaker-bare     breaker_unchannelled  "brk_audit"
+mutant no-reset         breaker_no_reset      "brk_fingerprint"
+mutant shape-unjudged   plain_unjudged        "shape"
+mutant decide-if        decide_if             "None"
+mutant decide-not-last  decide_last           "False"
+mutant regate           "gate::main-red-breaker-mix-audit" "api,locks"
+mutant ungate           "ungated::main-red-breaker-inline-overlap" "ov3"
+mutant paths            workflow_paths        "True"              # a re-added pull_request paths is DETECTED
+mutant clean            push_paths            "True"              # the venue pin is TRUE on the shipped file
+mutant pushpaths        push_paths            "False"             # deleting the push paths filter is DETECTED
+mutant matrix           agg_matrix            "True"              # a matrixed gate is DETECTED
 # The post-verdict exemption is a PREDICATE, and each of its three clauses is
 # proven able to withdraw it.
-mutant clean            post_verdict_jobs     "report-main-failure"
-mutant clean            post_verdict_muted    ""
-mutant reporter-muted   post_verdict_jobs     ""                    # clause (3): muting withdraws it
-mutant reporter-muted   post_verdict_muted    "report-main-failure"
-# A MUTED reporter does NOT fall into blocking_not_in_needs — continue-on-error
-# removes it from `blocking` in the first place. Its detector is
-# post_verdict_muted above (which fires, one line up); this line pins that the
-# mirror guard is NOT the detector, so nobody later reads its silence as cover.
-mutant reporter-muted   blocking_not_in_needs ""
+mutant clean               post_verdict_jobs  "report-main-failure"
+mutant clean               post_verdict_muted ""
+mutant reporter-muted      post_verdict_jobs  ""                    # clause (3): muting withdraws it
+mutant reporter-muted      post_verdict_muted "report-main-failure"
 mutant reporter-alwaysruns post_verdict_jobs  ""                    # clause (2): an unanchored if is refused
-mutant reporter-alwaysruns blocking_not_in_needs "report-main-failure"
-mutant reporter-unwired post_verdict_jobs     ""                    # clause (1): empty needs is not the cycle
-mutant reporter-unwired blocking_not_in_needs "report-main-failure"
+mutant reporter-alwaysruns jobs_outside_gate  "report-main-failure"
+mutant reporter-unwired    post_verdict_jobs  ""                    # clause (1): empty needs is not the cycle
+mutant reporter-unwired    jobs_outside_gate  "report-main-failure"
 echo
 
 # ── case 5: the dispatcher, driven against a real git repo ─────────────────
@@ -628,7 +584,9 @@ DISP="$TMPROOT/dispatch-step.sh"
 python3 - "$WF" "$DISP" <<'PY'
 import sys, yaml
 wf = yaml.safe_load(open(sys.argv[1]))
-step = [s for s in wf["jobs"]["changes"]["steps"] if s.get("id") == "sets"][0]
+# Any job: `changes` until the CI fold, a step of `security-gate` since.
+step = [s for j in wf["jobs"].values() for s in (j.get("steps") or [])
+        if s.get("id") == "sets"][0]
 body = (step["run"]
         .replace("${{ github.event_name }}", "${T_EVENT}")
         .replace("${{ github.event.pull_request.base.sha }}", "${T_BASE}"))
@@ -840,9 +798,12 @@ echo
 echo "case 6: the Security gate decides over every upstream result"
 AGG="$TMPROOT/security-gate-step.sh"
 python3 - "$WF" "$AGG" <<'PY'
-import sys, yaml
+import re, sys, yaml
 wf = yaml.safe_load(open(sys.argv[1]))
-step = [s for s in wf["jobs"]["security-gate"]["steps"] if "run" in s][0]
+# the Decide step: the one that defines decide() (the folded job runs the
+# dispatcher and every scan as earlier steps).
+step = [s for s in wf["jobs"]["security-gate"]["steps"]
+        if re.search(r"^\s*decide\(\)\s*\{", str(s.get("run") or ""), re.M)][0]
 open(sys.argv[2], "w").write(step["run"])
 PY
 
@@ -961,7 +922,7 @@ echo
 # class that drifted rather than saying "something is stale".
 #
 # WHY IT BELONGS HERE. `gate-shape` is unfiltered and NEVER-gated, so it runs
-# on every head, and it is a leaf of `Security gate` — which is ADVISORY
+# on every head, and it is a step of `Security gate` — which is ADVISORY
 # (S7 exclusion, .github/required-checks.json), so this reds a context nobody
 # merges on and blocks nothing. It is the same job that already pins the rest
 # of this workflow's shape.
@@ -1152,11 +1113,16 @@ import json, re, sys, yaml
 wf, out = sys.argv[1], sys.argv[2]
 d = yaml.safe_load(open(wf))
 jobs = d.get("jobs") or {}
-job = jobs.get("mix-audit") or {}
+# The CVE audit is a STEP GROUP of the one `security-gate` job since the CI
+# fold (task-71872f03e2739f61): its breaker is the Decide step channelled as
+# `main-red-breaker-mix-audit`, and its gate steps are the ids that breaker's
+# STEP_NAMES owns.
+job = jobs.get("security-gate") or {}
 steps = job.get("steps") or []
 def run(s): return s.get("run") or ""
 oracle = [s for s in steps if re.search(r"hex-audit-oracle\.sh\s+--baseline", run(s))]
-decide = [s for s in steps if "main-red-breaker.sh" in run(s)]
+decide = [s for s in steps if "main-red-breaker-mix-audit" in run(s)
+          and "main-red-breaker.sh" in run(s)]
 o = oracle[0] if len(oracle) == 1 else {}
 line = next((l for l in run(o).splitlines() if "hex-audit-oracle.sh" in l), "")
 on = d.get(True, d.get("on")) or {}
@@ -1167,7 +1133,7 @@ json.dump({
     "oracle_id": str(o.get("id") or ""),
     "oracle_name": o.get("name", ""),
     "oracle_args": re.sub(r"^.*?hex-audit-oracle\.sh\s*", "", line).strip(),
-    "ids": [str(s["id"]) for s in steps if re.fullmatch(r"s\d+", str(s.get("id") or ""))],
+    "ids": list(json.loads((decide[0].get("env") or {}).get("STEP_NAMES") or "{}")) if len(decide) == 1 else [],
     "step_names": ((decide[0].get("env") or {}).get("STEP_NAMES", "")) if len(decide) == 1 else "",
     "crons": [c.get("cron") for c in ((on.get("schedule") or []) if isinstance(on, dict) else [])],
     "hold_writers": [f"{k}: {s.get('name', '')}" for k, j in jobs.items() for s in j.get("steps") or []

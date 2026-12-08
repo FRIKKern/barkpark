@@ -48,8 +48,11 @@ defmodule Barkpark.Receipts.SentinelOkReturnerLensTest do
   # sites, printed by the lens itself. The row's exemplar,
   # Accounts.revoke_user_session_token/1, is ABSENT because it was PAID
   # (PDS-D523: returns {:ok, count} with the idempotence contract in its
-  # @doc). These 19 are BASELINED, not blessed: each is a named candidate for
-  # the same pay-or-declare adjudication; what this pin buys today is that the
+  # @doc). Papers.refresh_html_cache/3 departed PAID when extracted to
+  # Barkpark.Content.Papers.CacheRefresh.refresh/3 (returns `{:ok, %Document{}}`
+  # | `:skipped` | `{:error, term()}` instead of a bare `:ok`). The remaining
+  # sites are BASELINED, not blessed: each is a named candidate for the same
+  # pay-or-declare adjudication; what this pin buys today is that the
   # population can no longer GROW silently.
   @baseline [
     "lib/barkpark/accounts.ex:record_failed_login/1",
@@ -57,7 +60,6 @@ defmodule Barkpark.Receipts.SentinelOkReturnerLensTest do
     "lib/barkpark/auth.ex:touch_last_used/1",
     "lib/barkpark/chat_hosts/context.ex:mark_projected/1",
     "lib/barkpark/content/exemptions.ex:clear/2",
-    "lib/barkpark/content/papers.ex:refresh_html_cache/3",
     "lib/barkpark/plugins/bootstrap.ex:stamp_scope/2",
     "lib/barkpark/pulse.ex:add_cost_nanos/1",
     "lib/barkpark/search/surface_configs.ex:seed_defaults!/0",

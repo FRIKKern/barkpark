@@ -107,12 +107,13 @@ defmodule Barkpark.Content.SchemaRedactionCallSiteTripwireTest do
         "rich text to check for a refused link address; never rendered or redacted",
     "barkpark/content/writer.ex:schema_for_create" =>
       "unscoped arm only (no stamped scope), write scaffold",
+
+    # -- scoped, but the result never reaches an Envelope redaction function.
     "barkpark_web/live/studio/studio_live/shared.ex:link_target_types" =>
       "reads only the `to` types of the `link`/`linkAnnotation` object type's " <>
         "internalLink reference, for the rich-text link row's document picker " <>
-        "(task-088575052b459f3e); never a document field, never rendered",
-
-    # -- scoped, but the result never reaches an Envelope redaction function.
+        "(task-088575052b459f3e); those type names reach the page as " <>
+        "`data-link-types`, and no document value does",
     "barkpark/content/expand.ex:load_schemas" =>
       {:envelope_adjacent,
        "reference-FIELD detection only (drives ref_fields_for/2); the neighbouring " <>

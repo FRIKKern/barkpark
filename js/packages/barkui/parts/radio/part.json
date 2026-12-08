@@ -2,7 +2,7 @@
   "name": "radio",
   "family": "form",
   "element": "ui-radio-group",
-  "imports": ["@ui-sdk/web/radio", "@ui-sdk/web/field"],
+  "imports": ["radio", "field"],
   "summary": "Picks one option of a few, named by its field, the ring and its words one control: the arrow keys move the choice and pass a disabled option, with read-only, disabled, required and invalid.",
   "textOnly": ["[data-slot=\"radio\"]"],
   "notCovered": [

@@ -1,5 +1,5 @@
 /* The showroom page itself: quiet, so the parts are the content. Pure white
-   ground in light, pure black in dark, low-contrast hairlines, system fonts,
+   ground in light, pure black in dark, low-contrast hairlines, the sheet's faces,
    no text under 13px. Scoped to .sr-* and the demo attributes; never a part. */
 :root {
   --sr-ground: light-dark(#fff, #000);
@@ -13,7 +13,7 @@ body {
   margin: 0;
   background: var(--sr-ground);
   color: var(--sr-ink);
-  font: 14px/1.5 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  font: 14px/1.5 var(--ui-font-sans);
 }
 .sr-top {
   display: flex;
@@ -26,7 +26,7 @@ body {
 }
 .sr-title h1 { margin: 0; font-size: 20px; font-weight: 600; letter-spacing: -0.01em; }
 .sr-title p { margin: 4px 0 0; color: var(--sr-quiet); font-size: 13px; max-width: 60ch; }
-.sr-title code, .sr-meta code { font: 13px ui-monospace, "SF Mono", Menlo, monospace; }
+.sr-title code, .sr-meta code { font: 13px var(--ui-font-mono); }
 .sr-controls { display: flex; flex-wrap: wrap; gap: 8px 28px; }
 .sr-controls[hidden] { display: none; }
 .sr-group { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 12px; margin: 0; padding: 0; border: 0; min-width: 0; }
@@ -82,7 +82,7 @@ body {
 
 .sr-source { margin-top: 12px; font-size: 13px; color: var(--sr-quiet); }
 .sr-source summary { cursor: pointer; width: max-content; max-width: 100%; }
-.sr-source pre { margin: 8px 0 0; padding: 16px; overflow-x: auto; border: 1px solid var(--sr-line); border-radius: 8px; color: var(--sr-ink); font: 13px/1.55 ui-monospace, "SF Mono", Menlo, monospace; }
+.sr-source pre { margin: 8px 0 0; padding: 16px; overflow-x: auto; border: 1px solid var(--sr-line); border-radius: 8px; color: var(--sr-ink); font: 13px/1.55 var(--ui-font-mono); }
 
 @media (max-width: 720px) {
   .sr-top { padding: 20px 16px 16px; }

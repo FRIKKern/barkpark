@@ -38,7 +38,7 @@
 // all-or-nothing write can never discard a batch it was going to keep.
 
 import { readFileSync } from "node:fs";
-import { execFileSync } from "node:child_process";
+import { execFixed } from "./exec.mjs";
 import { fileURLToPath } from "node:url";
 import { resolve } from "node:path";
 
@@ -290,7 +290,7 @@ const CORPUS_NAME = "the frozen evidence corpus (tooling/grip/fixtures/evidence-
 // `now` used for every row and for the run_id, so the file name and the rows
 // agree by construction.
 function shellNow() {
-  return execFileSync("date", ["-u", "+%Y-%m-%dT%H:%M:%SZ"], { encoding: "utf8" }).trim();
+  return execFixed("date", ["-u", "+%Y-%m-%dT%H:%M:%SZ"], { encoding: "utf8" }).trim();
 }
 
 const HELP = `backfill.mjs — fill the ledger by RE-EXECUTION (charter D58).

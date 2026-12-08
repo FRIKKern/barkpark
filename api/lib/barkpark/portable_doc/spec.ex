@@ -118,6 +118,16 @@ defmodule Barkpark.PortableDoc.Spec do
       "properties" => Map.new(own, fn {k, v} -> {k, expand(v, fields)} end)
     }
 
+  defp expand({:object, own, required}, fields),
+    do: Map.put(expand({:object, own}, fields), "required", required)
+
+  defp expand({:if_const, field, value, shape}, fields),
+    do: %{
+      "type" => "object",
+      "if" => %{"properties" => %{field => %{"const" => value}}, "required" => [field]},
+      "then" => expand(shape, fields)
+    }
+
   defp expand({:any_of, shapes}, fields), do: %{"anyOf" => Enum.map(shapes, &expand(&1, fields))}
 
   defp expand({:integer, min, max}, _fields),

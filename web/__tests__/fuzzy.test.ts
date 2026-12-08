@@ -137,3 +137,17 @@ test("highlightSegments marks the whole word when it has æ, ø or å", () => {
   const hits = segs.filter((s) => s.match).map((s) => s.text);
   assert.deepEqual(hits, ["kjøkken"]);
 });
+
+/* ── keyboard adjacency (typo model) ───────────────────────────────────── */
+
+test("highlightSegments scores a slip onto a truly adjacent key closer than onto a non-adjacent one", () => {
+  // On QWERTY, s touches w, e, z and x; q and c do not touch s.
+  const score = (term: string) =>
+    highlightSegments("a basket", [term]).find((s) => s.text === "basket")?.score ?? 0;
+  const adjacent = score("baeket"); // e for s: real neighbour
+  const above = score("baqket"); // q for s: not a neighbour
+  const below = score("backet"); // c for s: not a neighbour
+  assert.ok(adjacent > 0 && above > 0 && below > 0);
+  assert.ok(adjacent > above, `e-for-s ${adjacent} should beat q-for-s ${above}`);
+  assert.ok(adjacent > below, `e-for-s ${adjacent} should beat c-for-s ${below}`);
+});

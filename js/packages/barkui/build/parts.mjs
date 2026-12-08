@@ -5,6 +5,7 @@ import { createHash } from 'node:crypto'
 import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { lintDemo } from './demo-lint.mjs'
+import { hasBehavior } from '../sdk/registrations.mjs'
 
 export const REQUIRED_FILES = ['part.json', 'part.css', 'example.html', 'press.mjs']
 // Optional: demo.mjs, bundled into the showroom when present: `export default function (root)`,
@@ -47,6 +48,11 @@ function readPart(dir, name) {
     const ok = type === 'array' ? Array.isArray(json[key]) : typeof json[key] === type && json[key].trim() !== ''
     if (!ok) throw new Error(`${where}: part.json needs "${key}" (${type})`)
   }
+  for (const name of json.imports) {
+    if (!hasBehavior(name)) throw new Error(`${where}: part.json imports unknown BarkUI behavior ${JSON.stringify(name)}; use a name from sdk/`)
+  }
+  if (json.react !== undefined && typeof json.react !== 'boolean')
+    throw new Error(`${where}: part.json "react" must be a boolean`)
   if (json.textOnly !== undefined && !(Array.isArray(json.textOnly) && json.textOnly.every((x) => typeof x === 'string' && x)))
     throw new Error(`${where}: part.json "textOnly" must be a list of selectors (controls that draw no boundary)`)
   const steps = (x) => x && typeof x === 'object' && Object.keys(x).every((k) => ['focus', 'click', 'hover', 'leave', 'keys'].includes(k)) && (x.focus || x.click || x.hover || x.leave === true || x.keys?.length) && ['focus', 'click', 'hover'].every((k) => x[k] === undefined || (typeof x[k] === 'string' && x[k])) && (x.leave === undefined || x.leave === true) && (x.keys === undefined || (Array.isArray(x.keys) && x.keys.every((k) => typeof k === 'string' && k)))

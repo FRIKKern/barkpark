@@ -20,13 +20,17 @@ defmodule BarkparkWeb.Studio.Desk.Search do
 
   use BarkparkWeb, :html
 
-  alias BarkparkWeb.Studio.Desk.{Glyph, Tree}
+  alias BarkparkWeb.Studio.Desk.{Glyph, Panes, Tree}
 
   attr :query, :string, default: ""
   attr :hits, :list, default: []
   attr :drawn, :integer, default: 40, doc: "how many of the hits are drawn (`step/0` at a time)"
   attr :root, :any, required: true
   attr :base, :string, required: true
+
+  attr :perspective, :atom,
+    default: :drafts,
+    doc: "the page's (`Panes.perspective/1`): hits keep it"
 
   def box(assigns) do
     ~H"""
@@ -78,7 +82,7 @@ defmodule BarkparkWeb.Studio.Desk.Search do
         >
           <.link
             :for={{hit, i} <- @hits |> Enum.with_index() |> Enum.take(@drawn)}
-            patch={href(@base, @root, hit)}
+            patch={@base |> href(@root, hit) |> Panes.keep_perspective(@perspective)}
             id={option_id(i)}
             class="pane-item dk-search-hit"
             role="option"

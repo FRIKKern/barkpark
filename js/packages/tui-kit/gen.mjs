@@ -4,6 +4,7 @@
 import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 import * as prettier from "prettier"
+import { readUiSdkPin } from "../barkui/sdk/pin.mjs"
 
 const root = import.meta.dirname
 const repo = join(root, "..", "..", "..")
@@ -51,8 +52,7 @@ const parts = readdirSync(partsDir).sort().map((dir) => {
     notCovered: (json.notCovered ?? []).map((x) => ({ name: x.name, why: x.why })),
   }
 })
-const version = JSON.parse(readFileSync(join(repo, "js/packages/barkui/package.json"), "utf8"))
-const sdk = Object.entries({ ...version.dependencies, ...version.devDependencies }).find(([k]) => k === "@ui-sdk/web")?.[1] ?? "?"
+const sdk = readUiSdkPin()
 
 // --check: write nothing; fail when the committed files differ from what this run would write (the
 // drift test runs it).
@@ -68,11 +68,18 @@ async function emit(file, raw) {
   writeFileSync(file, text)
 }
 if (!check) mkdirSync(join(root, "src", "data"), { recursive: true })
+// The knit corners: the cell spec's glyph tables (design/barkui-tui.json), shared with the Go kit.
+const spec = JSON.parse(readFileSync(join(repo, "design/barkui-tui.json"), "utf8"))
+for (const kind of ["edged", "filled"])
+  for (const corner of ["square", "stitch", "soft", "round"])
+    if (!spec.knit?.[kind]?.[corner]) throw new Error(`design/barkui-tui.json has no knit.${kind}.${corner}`)
+await emit(join(root, "src/data/knit.json"), JSON.stringify({ generatedBy: "gen.mjs from design/barkui-tui.json; do not edit", edged: spec.knit.edged, filled: spec.knit.filled }))
+
 // The data as JSON (data, not source); src/data/tokens.ts and parts.ts are the typed doors to it.
 await emit(join(root, "src/data/tokens.json"), JSON.stringify({ generatedBy: "gen.mjs from api/priv/barkui/tokens.css; do not edit", names, skins }))
 await emit(
   join(root, "src/data/parts.json"),
-  JSON.stringify({ generatedBy: "gen.mjs from js/packages/barkui/parts/*/part.json; do not edit", uiSdk: sdk.replace(/^[\^~]/, ""), parts }),
+  JSON.stringify({ generatedBy: "gen.mjs from js/packages/barkui/parts/*/part.json; do not edit", uiSdk: sdk, parts }),
 )
 if (check && drift.length) {
   console.error(`gen --check: ${drift.join(", ")} would change; run \`node gen.mjs\` and commit the result`)

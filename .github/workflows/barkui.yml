@@ -50,9 +50,12 @@ jobs:
         with:
           node-version: "22"
 
+      - name: Check UI SDK imports across the repository
+        run: node packages/barkui/check/sdk-imports.mjs
+
       # Whether this change touches BarkUI: its showroom check and selftest run only
       # then, on a change to js/packages/barkui/**, the tokens sheet
-      # (api/priv/barkui/**), this workflow, js/package.json (pnpm overrides), or
+      # (api/priv/barkui/**), this workflow, js/package.json (pnpm overrides), js/pnpm-workspace.yaml (the UI SDK pin), or
       # js/pnpm-lock.yaml where the changed lines name one of BarkUI's own
       # dependencies (a Playwright bump brings a new Chromium, which can move the
       # pixel readings). PR: the diff from the merge base (fetch-depth 0).
@@ -85,7 +88,7 @@ jobs:
           else
             lock=""
           fi
-          if printf '%s\n' "$files" | grep -qE '^(js/packages/barkui/|api/priv/barkui/|js/package\.json$|\.github/workflows/barkui\.yml$)'; then
+          if printf '%s\n' "$files" | grep -qE '^(js/packages/barkui/|api/priv/barkui/|js/package\.json$|js/pnpm-workspace\.yaml$|\.github/workflows/barkui\.yml$)'; then
             echo "run=true" >> "$GITHUB_OUTPUT"; echo "barkui: touched, running the check and the selftest"
           elif [ "$lockstatus" -ne 0 ]; then
             echo "run=true" >> "$GITHUB_OUTPUT"; echo "barkui: lockfile diff unknown (status $lockstatus), running the check and the selftest"

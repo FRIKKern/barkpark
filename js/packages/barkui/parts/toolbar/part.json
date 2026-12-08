@@ -2,7 +2,7 @@
   "name": "toolbar",
   "family": "action",
   "element": "ui-toolbar",
-  "imports": ["@ui-sdk/web/toolbar", "@ui-sdk/web/toggle"],
+  "imports": ["toolbar", "toggle"],
   "summary": "The editor's format bar: toggles, buttons and a link in groups split by a separator, one Tab stop, the arrow keys, Home and End moving between its controls and stopping on a disabled one, Space turning a toggle on and off; with a disabled toolbar.",
   "textOnly": [
     "[data-slot=\"toggle\"]:not([data-pressed])",

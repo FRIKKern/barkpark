@@ -2857,11 +2857,28 @@ ACK_EX=(--expect-unrendered "Dispatch (changed-path sets)"
         # name renders on no PR head and no main push, only on a hand dispatch. DERIVED by
         # scripts/required-checks-ack-derive.sh.
         --expect-unrendered "BarkUI README pictures, retaken"
+        --expect-unrendered "Studio TUI plan (does this change touch it)"
+        --expect-unrendered "Studio TUI walks (8 jobs × keyboard and mouse × 2 sizes, hit-test)"
         # ── 2026-12-02 (task-feb33889f4c33ce3): groq-bench.yml is dispatch-only,
         # so no sampled head renders its two job names; their .exclusions rows
         # landed with the workflow.
         --expect-unrendered "GROQ bench (Barkpark vs Sanity)"
-        --expect-unrendered "GROQ bench summary (committed runs)")
+        --expect-unrendered "GROQ bench summary (committed runs)"
+        # ── 2026-12-06 (task-aef42614661fd65e): next-sanity-site.yml runs on a
+        # path-filtered main push and workflow_dispatch only, so no PR head and
+        # no frozen pair renders its job name; its .exclusions row landed with
+        # the workflow.
+        --expect-unrendered "next-sanity site builds and serves against Barkpark"
+        # 2026-12-06 (task-71872f03e2739f61): pr-task-gate.yml job
+        # `pr-task-gate-selftest` and reland-check.yml job `reland-check` were
+        # folded into pr-meta.yml's `PR meta gates` job as steps (reland-check.yml
+        # is deleted). S8 PULL-REQUEST-ONLY classified both names off the
+        # workflow tree; no workflow publishes either name now, so the frozen
+        # pair cannot reproduce their committed rows and the generator reports
+        # them LOST. The rows stay (a name leaves the ledger only once no
+        # sampled head can render it); these two lines acknowledge them.
+        --expect-unrendered "PR task gate self-test"
+        --expect-unrendered "Re-land advisory (already-landed overlap)")
 ACK=(--expect-unrendered "Elixir gate" --expect-unrendered "PR references an active task"
      "${ACK_EX[@]}")
 
@@ -5437,13 +5454,21 @@ required contexts live on `main` (2026-07-28; see *Pre-merge gates*).
 MD
 RC20_CANARY_OUT="$(rc20_overstatements "$RC20_CANARY" "$RC20_ALL" "$RC20_BLK")"
 
-# CLAUSE 4 — mutation-proven able to fail, on all four instances at once.
+# CLAUSE 4 — mutation-proven able to fail, on every instance at once.
+# A canary name that NO workflow publishes any more cannot be reported by a
+# section whose name universe is derived from the workflow tree — that is the
+# section working, not missing. `PR task gate self-test` left the tree on
+# 2026-12-06 (task-71872f03e2739f61: it is a step of pr-meta.yml's `PR meta
+# gates` now), so it is skipped BY THE SAME DERIVATION, never by a typed list,
+# and the clause still demands at least three live names fire.
 RC20_MISSED=""
+RC20_FIRED=0
 for nm in 'plugin-node' 'vendored-assets' 'PR task gate self-test' 'doc-gates'; do
-  grep -q "^OVER	$nm	" <<<"$RC20_CANARY_OUT" || RC20_MISSED="$RC20_MISSED $nm"
+  grep -qxF "$nm" "$RC20_ALL" || continue
+  if grep -q "^OVER	$nm	" <<<"$RC20_CANARY_OUT"; then RC20_FIRED=$((RC20_FIRED + 1)); else RC20_MISSED="$RC20_MISSED $nm"; fi
 done
-if [ -z "$RC20_MISSED" ]; then
-  ok "…and it FIRES, BY NAME, on all four retired claims put back verbatim (plugin-node, vendored-assets, PR task gate self-test, doc-gates)"
+if [ -z "$RC20_MISSED" ] && [ "$RC20_FIRED" -ge 3 ]; then
+  ok "…and it FIRES, BY NAME, on every retired claim put back verbatim whose name the workflow tree still publishes ($RC20_FIRED of plugin-node, vendored-assets, PR task gate self-test, doc-gates)"
 else
   bad "the canary put back the pre-fix sentences and this section missed:$RC20_MISSED"
   printf '%s\n' "$RC20_CANARY_OUT" | sed 's/^/       /' >&2
@@ -5504,6 +5529,24 @@ rc20_strip_disclosure() { # <doc> <name> <out>
 RC20_ADV_SAVED_ALL="$(comm -12 \
   <(rc_advisory_specimen "$REPO_ROOT/.github/workflows" "$SPEC" "$MERGE_GATES_DOC" | sort -u) \
   <(rc20_disclosure_saved "$MERGE_GATES_DOC" "$RC20_ALL" "$RC20_BLK" | sort -u))"
+# FALLBACK (2026-12-06, task-71872f03e2739f61): the continue-on-error specimen
+# was `reland-check`, whose job is now steps of pr-meta.yml's `PR meta gates`.
+# A job outside every required context's transitive closure cannot block
+# either, continue-on-error or not, so when no continue-on-error job is on the
+# roster the specimen is the first name that is DERIVED non-blocking (the
+# name universe minus what can block) and saved by its disclosure.
+# Only a name on a NUMBERED roster item qualifies: that is the unit the strip
+# below replaces.
+if [ -z "$RC20_ADV_SAVED_ALL" ]; then
+  while IFS= read -r rc20c; do
+    [ -n "$rc20c" ] || continue
+    if grep -qF -- "\`$rc20c\`" <<<"$(grep -E '^[0-9]+\.[[:space:]]' "$MERGE_GATES_DOC")"; then
+      RC20_ADV_SAVED_ALL="$rc20c"; break
+    fi
+  done <<<"$(comm -12 \
+    <(comm -23 <(sort -u "$RC20_ALL") <(sort -u "$RC20_BLK")) \
+    <(rc20_disclosure_saved "$MERGE_GATES_DOC" "$RC20_ALL" "$RC20_BLK" | sort -u))"
+fi
 RC20_ADV_SAVED="${RC20_ADV_SAVED_ALL%%$'\n'*}"
 if [ -n "$RC20_ADV_SAVED" ]; then
   ok "derived the DELETE specimen: \`$RC20_ADV_SAVED\` is on the must-clear roster, carries continue-on-error, is in no required aggregator's needs, and is reported the moment its disclosure stops matching"
@@ -5534,12 +5577,17 @@ fi
 # innocent edit. The live page's own extras are reported in the message.
 RC20_PROSE="$TMP/rc20-prose.md"
 cat > "$RC20_PROSE" <<'MD'
-## Security gates (Sobelow + mix_audit)
+## Supporting workflows (vendored assets + plugin builds)
 
-The `sobelow` job is Phoenix-aware static analysis and `mix-audit` runs
-`mix_audit` against a live advisory database. Neither is claimed here to be
-anything; this paragraph is prose ABOUT them.
+The `vendored-assets` workflow re-checks the vendored copies and `plugin-node`
+builds the plugin bundles. Neither is claimed here to be anything; this
+paragraph is prose ABOUT them.
 MD
+# (The specimen named security.yml's `sobelow` and `mix-audit` JOBS until the
+# CI fold, task-71872f03e2739f61, folded them into steps of `security-gate`;
+# a name the universe no longer holds cannot be reported by either scope.
+# `vendored-assets` and `plugin-node` are workflow-level names clause 1 pins as
+# present and non-blocking.)
 # The specimen carries no roster stem, so both runs also emit the UNRESOLVED
 # line for it; this clause is about the OVER rows and reads only those.
 RC20_PROSE_HEAD="$(rc20_overstatements "$RC20_PROSE" "$RC20_ALL" "$RC20_BLK" | grep '^OVER' || true)"
@@ -5547,8 +5595,8 @@ RC20_PROSE_BODY="$(rc20_overstatements "$RC20_PROSE" "$RC20_ALL" "$RC20_BLK" bod
 RC20_BODY_OUT="$(rc20_overstatements "$MERGE_GATES_DOC" "$RC20_ALL" "$RC20_BLK" body)"
 RC20_BODY_EXTRA="$(comm -13 <(cut -f2 <<<"$RC20_OUT" | sort -u) <(cut -f2 <<<"$RC20_BODY_OUT" | sort -u) | tr '\n' ' ')"
 if [ -z "$RC20_PROSE_HEAD" ] \
-   && grep -q '^OVER	sobelow	' <<<"$RC20_PROSE_BODY" && grep -q '^OVER	mix-audit	' <<<"$RC20_PROSE_BODY"; then
-  ok "…and on a specimen that only MENTIONS \`sobelow\` and \`mix-audit\` the body-scoped rival reports both while the shipped heading scope reports neither — the narrowing is measured, not preferred (on the live page the rival's extras today are:${RC20_BODY_EXTRA:- none})"
+   && grep -q '^OVER	vendored-assets	' <<<"$RC20_PROSE_BODY" && grep -q '^OVER	plugin-node	' <<<"$RC20_PROSE_BODY"; then
+  ok "…and on a specimen that only MENTIONS \`vendored-assets\` and \`plugin-node\` the body-scoped rival reports both while the shipped heading scope reports neither — the narrowing is measured, not preferred (on the live page the rival's extras today are:${RC20_BODY_EXTRA:- none})"
 else
   bad "the heading/body scope contrast did not reproduce on the fixed specimen — heading scope has widened to the body, or the rival is broken:"
   printf 'head: %s\nbody: %s\n' "$RC20_PROSE_HEAD" "$RC20_PROSE_BODY" | sed 's/^/       /' >&2
@@ -8296,10 +8344,14 @@ RC27_NAMES=("${RC30_NAMES_SAVE[@]}")
 # constant since long before this stage existed), while the required gate itself
 # is SKIPPED because the committed spec requires it.
 RC30_REAL="$(bash "$GEN" "${FIXARGS[@]}" "${ACK[@]}" --explain 2>&1)" && RC30_RRC=0 || RC30_RRC=$?
-if grep -qF "exclude  PR task gate self-test  — S8 PULL-REQUEST-ONLY (pr-task-gate.yml" <<<"$RC30_REAL"; then
-  ok "the class SEES pr-task-gate.yml: 'PR task gate self-test' is classified S8 off the real workflow tree, on a window that renders neither of that file's names"
+# 2026-12-06 (task-71872f03e2739f61): the self-test job left pr-task-gate.yml
+# for a step of pr-meta.yml's `PR meta gates` job, so pr-task-gate.yml now
+# publishes exactly ONE name — the required one — and S8 must not invent the
+# other. Its committed row is carried by an ACK_EX line instead (§14 above).
+if grep -qF "exclude  PR task gate self-test  — S8 PULL-REQUEST-ONLY" <<<"$RC30_REAL"; then
+  bad "30h 'PR task gate self-test' is still classified S8 off the real tree (exit $RC30_RRC) — S8 is claiming a name no pull_request-only workflow publishes: $(grep -E 's8 |exclude  PR task gate' <<<"$RC30_REAL" | head -3 | tr '\n' '⏎')"
 else
-  bad "30h 'PR task gate self-test' was not classified S8 against the real tree (exit $RC30_RRC) — pr-task-gate.yml's trigger block moved, or the stage did: $(grep -E 's8 |exclude  PR task gate' <<<"$RC30_REAL" | head -3 | tr '\n' '⏎')"
+  ok "the self-test name is no longer S8-classified: pr-task-gate.yml publishes only its required context, and the moved step's old name is carried by ACK_EX"
 fi
 if grep -qF "s8 skip  PR references an active task" <<<"$RC30_REAL"; then
   ok "…and its SIBLING, the required context 'PR references an active task', is skipped by the same stage — the two names of one pull_request-only workflow land on opposite sides, so S8 is not a blanket verdict on a file"
@@ -8331,7 +8383,10 @@ section "28. the spec gate's DISPATCHER lists the workflow tree — the input th
 # The predicate is LIFTED from the YAML here, never restated: a clause that
 # carries its own copy of the regex passes forever after the workflow's copy
 # moves.
-RC28_WF="$REPO_ROOT/.github/workflows/required-checks-drift.yml"
+# MOVED 2026-12-06 (task-71872f03e2739f61): the dispatcher is now the
+# `Dispatch (required-checks inputs):` step pair of pr-meta.yml's `PR meta
+# gates` job; required-checks-drift.yml has no pull_request arm any more.
+RC28_WF="$REPO_ROOT/.github/workflows/pr-meta.yml"
 RC28_LINE="$(grep -nE "grep -qE '\^\(.*\)\\\$' <<<\"\\\$files\"" "$RC28_WF" | head -1 || true)"
 if [ -z "$RC28_LINE" ]; then
   bad "28a no dispatcher predicate of the form \`grep -qE '^(…)$' <<<\"\$files\"\` in $RC28_WF — it moved, was renamed, or went back to a pipeline; every clause below would be vacuous"

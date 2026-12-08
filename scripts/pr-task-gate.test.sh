@@ -983,10 +983,10 @@ else
   fail=$((fail+1)); printf 'FAIL %-40s the provenance comment does not say what the secret holds\n' "secret provenance is recorded"
 fi
 
-# reland-check.yml reads the SAME secret. A 401 there must not read as a generic
+# The re-land advisory (pr-meta.yml since 2026-12-06) reads the SAME secret. A 401 there must not read as a generic
 # "did not run" either — it is advisory, so the remedy is a ::warning that names
 # the secret rather than a red.
-RELAND="${PR_TASK_GATE_RELAND:-.github/workflows/reland-check.yml}"
+RELAND="${PR_TASK_GATE_RELAND:-.github/workflows/pr-meta.yml}"
 case "$RELAND" in /*) RELAND_ABS="$RELAND" ;; *) RELAND_ABS="$PWD/$RELAND" ;; esac
 if [ ! -f "$RELAND_ABS" ]; then
   fail=$((fail+1)); printf 'FAIL %-40s %s not found\n' "reland-check classifies a 401 too" "$RELAND"

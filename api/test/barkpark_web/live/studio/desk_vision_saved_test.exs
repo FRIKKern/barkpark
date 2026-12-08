@@ -151,7 +151,7 @@ defmodule BarkparkWeb.Studio.DeskVisionSavedTest do
   end
 
   test "a token with no owner keeps nothing: Save is off and says why", c do
-    {:ok, view, _} = live(session(build_conn(), c.ws, []), c.vision)
+    {:ok, view, _} = live(session(scoped_conn(), c.ws, []), c.vision)
     assert has_element?(view, ~s(#{@panel} button[aria-label="Save query"][disabled]))
     assert has_element?(view, ~s(#{@panel} .dk-vision-saved-note))
     render_hook(view, "vision-saved-save", q("post?limit=3"))

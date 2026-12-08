@@ -25,7 +25,7 @@ function plantPart(root, name, skip = [], example) {
   writeFileSync(join(dir, 'example.html'), example ?? html)
   writeFileSync(
     join(dir, 'part.json'),
-    JSON.stringify({ name, family: 'test', element: 'ui-button', imports: ['@ui-sdk/web/button'], summary: 'A planted part.' }),
+    JSON.stringify({ name, family: 'test', element: 'ui-button', imports: ['button'], summary: 'A planted part.' }),
   )
   for (const f of skip) rmSync(join(dir, f))
   return dir
@@ -64,6 +64,14 @@ describe('discoverParts', () => {
     const dir = plantPart(root, 'one')
     writeFileSync(join(dir, 'part.json'), JSON.stringify({ name: 'two', family: 'x', element: 'ui-button', imports: [], summary: 's' }))
     expect(() => discoverParts(root)).toThrow(/one.*part\.json.*"two"/)
+  })
+
+  it('refuses an import that names no BarkUI behavior', () => {
+    const root = scratch()
+    const dir = plantPart(root, 'one')
+    const json = JSON.parse(readFileSync(join(dir, 'part.json'), 'utf8'))
+    writeFileSync(join(dir, 'part.json'), JSON.stringify({ ...json, imports: ['missing-control'] }))
+    expect(() => discoverParts(root)).toThrow(/parts\/one: part\.json imports unknown BarkUI behavior "missing-control"/)
   })
 
   it('gives each part a content hash that moves when any of its files moves', () => {

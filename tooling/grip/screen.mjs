@@ -130,6 +130,13 @@ import { fileURLToPath } from "node:url";
 // screen's stdout carries the classification table, and `--census` output is
 // read by eye and by pipe; a banner there would corrupt the answer it labels.
 import { emitProvenance } from "./provenance.mjs";
+// Shell-syntax and option-parser checks live in screen-shell.mjs (re-exported).
+import {
+  doubleQuoteExpansionReason, quotingHazardReason, abbreviatedLongFlag, dateRuleReason, leadingArgReason,
+  skipSedBracket, gitRefWriteReason, unquotedExpansionReason, goExtraReason, failClosedReason,
+  curlProtocolReason, treeRecursiveReason, envValueShapeReason, QUOTED_DATA_HEADS,
+} from "./screen-shell.mjs";
+export { doubleQuoteExpansionReason, quotingHazardReason, abbreviatedLongFlag, failClosedReason };
 
 export const HOST_BOUND = [
   [/\bssh\b/i, "names ssh (remote execution)"],
@@ -167,65 +174,6 @@ export function hostBoundReason(command) {
 // `python3`, `psql`, `awk`, `perl`, `eval`, `xargs`) is absent from the layer-(b)
 // allowlist, so no command whose quoted argument is a program ever reaches a
 // masked scan.
-
-// ─────────────────────────────────────────────────────────────────────────────
-// THE DOUBLE-QUOTE HOLE — masking is only sound for spans sh cannot expand
-// ─────────────────────────────────────────────────────────────────────────────
-//
-// `maskQuotedSpans` blanked double-quoted spans IDENTICALLY to single-quoted
-// ones. For single quotes that is correct — a single-quoted span is inert in
-// every POSIX shell. For double quotes it is FALSE, and the falsehood was an
-// arbitrary-execution primitive on the census's own supposedly fail-closed path:
-//
-//     grep -n "$(id > /tmp/DQ_MARK)" .
-//
-// went through `censusOne` returning screened:true AND executed:true, and wrote
-// /tmp/DQ_MARK carrying live `id` output. Every layer below saw `grep -n QQQQ .`
-// — an ordinary read. sh saw a command substitution and ran it.
-//
-// The fix is NOT to refuse quoting. `grep -n "func handle" x.go` is the single
-// most ordinary read shape there is, and blanket-refusing double quotes would
-// cost most of the census's reach to close a hole with three characters in it.
-// The fix is to scan double-quoted spans for the constructs sh EXPANDS there —
-// `$(…)` and backticks — and refuse only those. Single-quoted `$( )` stays
-// ADMITTED, because it genuinely cannot run.
-//
-// BOUND, stated honestly: this refuses EXECUTION inside double quotes, not
-// EXPANSION. `"$HOME"` and `"${X}"` are still admitted, exactly as bare `$HOME`
-// is admitted outside quotes today — `metacharacterReason` has never caught a
-// plain parameter expansion either. A variable expands to DATA; a substitution
-// expands to the OUTPUT OF A COMMAND THAT RAN. Only the second is this layer's
-// business, and the asymmetry is deliberate rather than an oversight.
-
-/** @returns {string|null} why a double-quoted span would execute, or null */
-export function doubleQuoteExpansionReason(command) {
-  const cmd = String(command ?? "");
-  let quote = null;
-  for (let i = 0; i < cmd.length; i++) {
-    const ch = cmd[i];
-    if (quote === "'") {
-      if (ch === "'") quote = null;
-      continue;
-    }
-    if (quote === '"') {
-      // Inside double quotes, a backslash escapes `$`, `` ` ``, `"` and `\`.
-      if (ch === "\\" && i + 1 < cmd.length) {
-        i++;
-        continue;
-      }
-      if (ch === '"') quote = null;
-      else if (ch === "$" && cmd[i + 1] === "(") {
-        return "command substitution $( ) inside a DOUBLE-quoted span — sh expands it there (only single quotes are inert)";
-      } else if (ch === "`") {
-        return "command substitution with backticks inside a DOUBLE-quoted span — sh expands it there (only single quotes are inert)";
-      }
-      continue;
-    }
-    if (ch === "'" || ch === '"') quote = ch;
-    else if (ch === "\\" && i + 1 < cmd.length) i++;
-  }
-  return null;
-}
 
 export function maskQuotedSpans(command) {
   const cmd = String(command ?? "");
@@ -268,8 +216,10 @@ export function maskQuotedSpans(command) {
 // segment is screened independently. A pipeline is only as admissible as its
 // least admissible member.
 
-const FD_DUP = /(\d?)>&(\d)/g; // 2>&1, >&2 — a dup, not a write
-const DISCARD_REDIRECT = />>?\s*\/dev\/(null|stderr|stdout)\b/g;
+// Both end at a WORD END: `>&1MARK` is a write to the file `1MARK`, and
+// `>/dev/null-MARK` a write to `/dev/null-MARK` — neither is a dup or a discard.
+const FD_DUP = /(\d?)>&(\d+)(?=$|[\s|&;)])/g; // 2>&1, >&2 — a dup, not a write
+const DISCARD_REDIRECT = />>?\s*\/dev\/(null|stderr|stdout)(?=$|[\s|&;)])/g;
 
 export function metacharacterReason(masked) {
   // Neutralise the two admitted redirection forms before looking for the rest.
@@ -277,6 +227,8 @@ export function metacharacterReason(masked) {
 
   if (/\$\(/.test(m)) return "command substitution $( )";
   if (/`/.test(m)) return "command substitution with backticks";
+  const expansion = unquotedExpansionReason(m);
+  if (expansion) return expansion;
   if (/<\(/.test(m)) return "process substitution <( )";
   if (/>\(/.test(m)) return "process substitution >( )";
   if (/[\n\r]/.test(m)) return "newline (multiple commands)";
@@ -322,11 +274,15 @@ export function tokenize(segment) {
     const ch = s[i];
     if (quote) {
       if (ch === quote) quote = null;
-      else if (quote === '"' && ch === "\\" && i + 1 < s.length) cur += s[++i];
+      else if (quote === '"' && ch === "\\" && /[$`"\\\n]/.test(s[i + 1] ?? "")) cur += s[++i];
       else cur += ch;
       has = true;
     } else if (ch === "'" || ch === '"') {
       quote = ch;
+      has = true;
+    } else if (ch === "\\" && i + 1 < s.length) {
+      // An unquoted backslash quotes the next byte: `\'` is no span opener.
+      cur += s[++i];
       has = true;
     } else if (/\s/.test(ch)) {
       if (has) out.push(cur);
@@ -555,11 +511,13 @@ const GIT_SUBVERB_GUARDS = new Map([
   ["worktree", (argv) => (firstNonFlag(argv, 2) === "list" ? null : "git worktree may only be used as `git worktree list`")],
   ["remote", (argv) => {
     const sub = firstNonFlag(argv, 2);
-    if (sub === null || sub === "show") return null;
+    // `remote show` without -n CONNECTS to the remote (or a URL given as one).
+    if (sub === null || (sub === "show" && argv.includes("-n"))) return null;
     return `git remote sub-verb "${sub}" is not read-only (only \`git remote -v\` / \`git remote show\`)`;
   }],
   ["config", (argv) => (hasFlag(argv, "--get", "--get-all", "--get-regexp", "--list", "-l") ? null : "git config may only be used with --get/--get-all/--get-regexp/--list")],
-  ["stash", (argv) => (firstNonFlag(argv, 2) === "list" ? null : "git stash may only be used as `git stash list`")],
+  // `list` must FOLLOW `stash` directly: `git stash -m list` is `stash push`.
+  ["stash", (argv) => (argv[argv.indexOf("stash") + 1] === "list" ? null : "git stash may only be used as `git stash list`")],
   ["tag", (argv) => (firstNonFlag(argv, 2) === null || hasFlag(argv, "-l", "--list") ? null : "git tag may only LIST (`git tag -l`); creating or deleting a tag is a write")],
 ]);
 
@@ -608,7 +566,7 @@ const GIT_INERT_CONFIG = new Map([
   ["color.ui", null], ["color.diff", null], ["color.status", null], ["color.branch", null],
   ["core.quotepath", null], ["core.abbrev", null], ["core.autocrlf", null],
   ["log.date", null], ["diff.noprefix", null], ["diff.renames", null],
-  ["safe.directory", null], ["i18n.logoutputencoding", null], ["advice.detachedhead", null],
+["i18n.logoutputencoding", null], ["advice.detachedhead", null],
 ]);
 
 /** @returns {string|null} why a `-c key=value` / `--config-env key=VAR` pair is refused */
@@ -713,11 +671,13 @@ const gitRule = {
     if ((verb === "branch" || verb === "tag") && hasFlag(argv, ...GIT_WRITE_FLAGS)) {
       return `git ${verb} with a delete/move flag is a write`;
     }
+    const refWrite = gitRefWriteReason(verb, argv);
+    if (refWrite) return refWrite;
     // `--output` redirects git's own stdout INTO A FILE, on read verbs this rule
     // otherwise admits — `git log --output=/tmp/x` and `git log --output /tmp/x`
     // both create real files. Both spellings, because comparing tokens exactly is
     // how `--server=` walked past the loopback bound one rule down.
-    const out = argv.find((t, i) => i > 0 && (t === "--output" || /^--output=/.test(t)));
+    const out = argv.find((t, i) => i > 0 && abbreviatedLongFlag(t, ["--output"]));
     if (out) return `git ${out} WRITES git's output to a file rather than stdout`;
     // `git grep -O <cmd>` RUNS <cmd>, and `grep` is on the read allowlist.
     //
@@ -741,7 +701,7 @@ const gitRule = {
     //
     // REACH COST, MEASURED: 0 of the 651 frozen corpus commands use either.
     if (verb === "grep") {
-      const pager = argv.find((t, i) => i > 0 && (/^-[A-Za-z]*O/.test(t) || /^--open-files-in-pager\b/.test(t)));
+      const pager = argv.find((t, i) => i > 0 && (/^-[A-Za-z]*O/.test(t) || abbreviatedLongFlag(t, ["--open-files-in-pager"])));
       if (pager) return `git grep ${pager} runs an arbitrary COMMAND as the pager over every matching file (proven: it executed a planted script with the match list as argv)`;
     }
     const guard = GIT_SUBVERB_GUARDS.get(verb);
@@ -749,7 +709,7 @@ const gitRule = {
   },
 };
 
-const CURL_BODY_FLAGS = ["-d", "--data", "--data-raw", "--data-binary", "--data-urlencode", "-F", "--form", "-T", "--upload-file"];
+const CURL_BODY_FLAGS = ["-d", "--data", "--data-raw", "--data-binary", "--data-urlencode", "--data-ascii", "--json", "-F", "--form", "--form-string", "-T", "--upload-file"];
 
 // SHORT FLAGS CLUSTER, AND THAT IS HOW THIS RULE FIRST FAILED OPEN.
 //
@@ -813,7 +773,7 @@ function normaliseArgv(argv, valueLetters) {
   return out;
 }
 
-const CURL_VALUE_LETTERS = new Set(["o", "T", "d", "F", "X", "w", "H", "b", "c", "K", "E", "u", "A", "e", "D", "Y", "y", "m", "Z"]);
+const CURL_VALUE_LETTERS = new Set(["o", "T", "d", "F", "X", "w", "H", "b", "c", "K", "E", "u", "A", "e", "D", "Y", "y", "m"]); // not Z: -Z is --parallel and takes no value
 const CURL_WRITE_LETTERS = new Map([
   ["O", "-O writes a file named after the remote resource"],
   ["J", "-J writes a file named by the server's Content-Disposition"],
@@ -856,6 +816,9 @@ const curlRule = {
     const argv = normaliseCurlArgv(rawArgv);
     for (let i = 1; i < argv.length; i++) {
       const t = argv[i];
+      // GET/HEAD bounds only http(s): a scheme, --proto-default or a guessed one.
+      const proto = curlProtocolReason(argv, i);
+      if (proto) return proto;
       if (t === "-X" || t === "--request") {
         const method = (arg(argv, i + 1) || "").toUpperCase();
         if (method !== "GET" && method !== "HEAD") return `curl -X ${method || "(missing)"} is a write method`;
@@ -1079,7 +1042,6 @@ const GH_READ_NOUNS = new Map([
   ["search", null],
   ["auth", new Set(["status"])],
   ["label", new Set(["list"])],
-  ["browse", null],
   ["status", null],
   ["version", null],
 ]);
@@ -1103,6 +1065,7 @@ const GH_READ_NOUNS = new Map([
 // defence applied explicitly, exactly as `gitRule`/`npmRule`/`goRule` already
 // do for their own bespoke checks.
 const GH_VALUE_GLOBALS = new Set(["-R", "--repo"]);
+const GH_VALUE_LETTERS = new Set(["X", "H", "f", "F", "p", "q", "t", "R"]);
 
 const ghRule = {
   check(rawArgv) {
@@ -1118,14 +1081,17 @@ const ghRule = {
       if (sub === null) return `gh ${noun} without a sub-verb — requires one of: ${[...subs].sort().join(", ")}`;
       if (!subs.has(sub)) return `gh ${noun} sub-verb "${sub}" is not read-only (${[...subs].sort().join(", ")})`;
     }
-    for (let i = 1; i < argv.length; i++) {
-      const t = argv[i];
-      if (t === "-X" || t === "--method") {
-        const method = (arg(argv, i + 1) || "").toUpperCase();
+    // gh reads CLUSTERS and long PREFIXES: `-XDELETE`, `-fk=v`, `--meth=POST`.
+    const norm = normaliseArgv(argv, GH_VALUE_LETTERS);
+    for (let i = 1; i < norm.length; i++) {
+      const t = norm[i];
+      if (t === "-X" || abbreviatedLongFlag(t, ["--method"])) {
+        const method = (arg(norm, i + 1) || "").toUpperCase();
         if (method !== "GET" && method !== "HEAD") return `gh api -X ${method || "(missing)"} is a write method`;
       }
-      if (t === "-f" || t === "--field" || t === "--raw-field" || t === "-F" || t === "--input") return `gh ${t} sends a request body (a write)`;
+      if (t === "-f" || t === "-F" || abbreviatedLongFlag(t, ["--field", "--raw-field", "--input"])) return `gh ${t} sends a request body (a write)`;
       if (GH_WRITE_VERBS.has(t)) return `gh write verb "${t}"`;
+      if (t === "-w" || abbreviatedLongFlag(t, ["--web"])) return `gh ${t} launches a browser`;
     }
     return null;
   },
@@ -1161,8 +1127,8 @@ const ghRule = {
 //
 // REACH COST, MEASURED: 0 of the 651 frozen corpus commands use any of the three.
 const GO_WRITE_FLAGS = new Set([
-  "c", "o", "exec", "toolexec", "vettool", "testlog",
-  "coverprofile", "cpuprofile", "memprofile", "blockprofile", "mutexprofile", "trace", "outputdir",
+  "c", "o", "exec", "toolexec", "vettool", "testlog", "testlogfile",
+  "coverprofile", "cpuprofile", "memprofile", "blockprofile", "mutexprofile", "trace", "outputdir", "gocoverdir", "fuzzcachedir",
 ]);
 
 /** `-coverprofile=/tmp/x` → "coverprofile"; `./...` → null. */
@@ -1181,10 +1147,11 @@ const goRule = {
     if (verb === null) return "go without a sub-verb";
     if (!allowed.has(verb)) return `go sub-verb "${verb}" is not on the read-only allowlist (${[...allowed].sort().join(", ")})`;
     if (verb === "fmt" && !hasFlag(argv, "-n", "-l")) return "go fmt REWRITES files unless run with -n/-l";
-    // `go env -w` / `-u` rewrite the persistent go env file for every later build.
-    if (verb === "env" && hasFlag(argv, "-w", "-u")) return "go env -w/-u REWRITES the persistent go environment file";
+    // env -w/-u, -mod=mod, -modfile, -ldflags -extld, doc -http: screen-shell.mjs.
+    const extra = goExtraReason(verb, argv);
+    if (extra) return extra;
     for (let i = 1; i < argv.length; i++) {
-      const name = goFlagName(argv[i]);
+      const name = goFlagName(argv[i])?.replace(/^test\./, "");
       if (name && GO_WRITE_FLAGS.has(name)) return `go -${name} writes a file or runs an arbitrary binary`;
     }
     return null;
@@ -1299,7 +1266,8 @@ const npmRule = {
 
 const killRule = {
   check(argv) {
-    if (arg(argv, 1) !== "-0") return "kill is admitted only as a liveness probe (`kill -0 <pid>`)";
+    // EXACTLY `kill -0 <pid>`: `kill -0 -s KILL 123` sends SIGKILL under bash.
+    if (arg(argv, 1) !== "-0" || argv.length !== 3 || !/^\d+$/.test(argv[2])) return "kill is admitted only as a liveness probe (`kill -0 <pid>`)";
     return null;
   },
 };
@@ -1354,8 +1322,8 @@ const killRule = {
 const indirectionRule = (head, flags) => ({
   check(argv) {
     for (let i = 1; i < argv.length; i++) {
-      const name = argv[i].split("=")[0];
-      if (flags.has(name)) return `${head} ${name} ${flags.get(name)}`;
+      const name = abbreviatedLongFlag(argv[i], flags.keys());
+      if (name) return `${head} ${name} ${flags.get(name)}`;
     }
     return null;
   },
@@ -1383,7 +1351,9 @@ const findRule = {
 
 const commandRule = {
   check(argv) {
-    if (arg(argv, 1) !== "-v" && arg(argv, 1) !== "-V") return "`command` is admitted only as `command -v <name>`";
+    // EXACTLY `command -v <word>`: any other form (`command rm`, `command -p sh`,
+    // `command -- npm i x`, extra words) runs or resolves something else.
+    if (argv.length !== 3 || argv[1] !== "-v" || !/^[A-Za-z0-9_.+-]+$/.test(argv[2]) || argv[2].startsWith("-")) return "`command` is admitted only as `command -v <name>`";
     return null;
   },
 };
@@ -1434,9 +1404,9 @@ const outputFlagRule = (head, valueLetters, indirection = new Map()) => ({
     const argv = normaliseArgv(rawArgv, valueLetters);
     for (let i = 1; i < argv.length; i++) {
       const t = argv[i];
-      const why = indirection.get(t);
-      if (why) return `${head} ${t} ${why}`;
-      if (t === "-o" || t === "--output") {
+      const long = abbreviatedLongFlag(t, indirection.keys());
+      if (long) return `${head} ${long} ${indirection.get(long)}`;
+      if (t === "-o" || abbreviatedLongFlag(t, ["--output"])) {
         const dest = arg(argv, i + 1);
         return `${head} ${t} WRITES its output to a file (${dest ?? "missing target"}) — \`${head} ${t} <path>\` overwrites that path with different content, exactly like \`cp\`. Drop the flag and read ${head}'s output on stdout.`;
       }
@@ -1537,6 +1507,11 @@ export function screenSedScript(script) {
         i += 2;
         continue;
       }
+      if (s[i] === "[" && delim !== "[") {
+        i = skipSedBracket(s, i, delim);
+        if (i < 0) return false;
+        continue;
+      }
       if (s[i] === delim) {
         i++;
         return true;
@@ -1586,6 +1561,11 @@ export function screenSedScript(script) {
           i += 2;
           continue;
         }
+        if (closed === 0 && s[i] === "[" && delim !== "[") {
+          i = skipSedBracket(s, i, delim);
+          if (i < 0) return "sed s/// pattern has a bracket expression holding the delimiter (seds disagree on it)";
+          continue;
+        }
         if (s[i] === delim) closed++;
         i++;
       }
@@ -1608,7 +1588,7 @@ export function screenSedScript(script) {
 }
 
 const SED_READ_FLAGS = new Set([
-  "-n", "-E", "-r", "-s", "-u", "-z", "-a", "-l",
+  "-n", "-E", "-r", "-s", "-u", "-z", "-a",
   "--quiet", "--silent", "--regexp-extended", "--separate", "--unbuffered", "--null-data", "--posix", "--debug", "--sandbox",
 ]);
 
@@ -1644,6 +1624,8 @@ const sedRule = {
         i++;
         continue;
       }
+      // `-l`: GNU takes a value, BSD does not — which word is the script differs.
+      if (t === "-l" || t === "--line-length") return "sed -l means different things to GNU and BSD sed";
       if (t.startsWith("-") && t.length > 1) {
         if (!SED_READ_FLAGS.has(t)) return `sed flag "${t}" is not on the read-only allowlist (${[...SED_READ_FLAGS].sort().join(", ")})`;
         continue;
@@ -1822,7 +1804,8 @@ export const ALLOWED_HEADS = new Map([
   ["wc", plainRule()],
   ["ls", plainRule()],
   ["stat", plainRule()],
-  ["file", plainRule()],
+  // `file -C -m X` COMPILES a magic file to `X.mgc`.
+  ["file", { check: (argv) => (argv.slice(1).some((t) => /^-[A-Za-z]*C/.test(t) || abbreviatedLongFlag(t, ["--compile"])) ? "file -C compiles a magic file to disk" : null) }],
   ["du", plainRule()],
   ["df", plainRule()],
   ["basename", plainRule()],
@@ -1830,7 +1813,7 @@ export const ALLOWED_HEADS = new Map([
   ["realpath", plainRule()],
   ["readlink", plainRule()],
   ["find", findRule],
-  ["tree", outputFlagRule("tree", TREE_VALUE_LETTERS)],
+  ["tree", { check: (argv) => treeRecursiveReason(argv) ?? outputFlagRule("tree", TREE_VALUE_LETTERS).check(argv) }],
   // searching + shaping text (none of these can execute a string)
   ["grep", plainRule()],
   ["egrep", plainRule()],
@@ -1874,12 +1857,13 @@ export const ALLOWED_HEADS = new Map([
   ["uname", plainRule()],
   // `date -s`/`--set` SETS the system clock. A census that re-runs history must
   // never be able to move the clock the ledger's own now-bound compares against.
-  ["date", { check: (argv) => (hasFlag(argv, "-s", "--set") || argv.some((t) => /^--set=/.test(t)) ? "date -s SETS the system clock" : null) }],
+  ["date", { check: (argv) => dateRuleReason(argv) }],
   // `hostname` was a bare `plainRule()` with zero argument check, so
   // `hostname evil-name` was admitted — and a positional is not an option to
   // hostname, it is the NEW HOSTNAME. Bare `hostname` (and its read flags
   // `-f`/`-s`/`-i`) still print.
-  ["hostname", { check: (argv) => (firstNonFlag(argv) !== null ? `hostname ${firstNonFlag(argv)} SETS the system hostname — only bare \`hostname\` reads` : null) }],
+  // Read forms only: `-F FILE`/`--file=` SET the hostname with no bare word.
+  ["hostname", { check: (argv) => (argv.slice(1).every((t) => ["-f", "-s", "-i", "-I", "-d", "-a", "-A", "--fqdn", "--short"].includes(t)) ? null : "hostname takes only a read flag (-f -s -i -I -d -a -A) — any other form may SET the hostname") }],
   ["id", plainRule()],
   ["whoami", plainRule()],
   ["env", { check: (argv) => (argv.length > 1 ? "env with arguments runs a command" : null) }],
@@ -1905,7 +1889,7 @@ export const ALLOWED_HEADS = new Map([
       // `--update-catalog` was absent from this list and WRITES
       // /var/lib/systemd/catalog/database — the same one-flag-short shape as
       // findRule's missing `-fprint0` above, on the same sweep.
-      const bad = argv.find((t) => /^--(vacuum-(size|time|files)|rotate|flush|sync|relinquish-var|setup-keys|update-catalog)\b/.test(t));
+      const bad = argv.find((t) => abbreviatedLongFlag(t, ["--vacuum-size", "--vacuum-time", "--vacuum-files", "--rotate", "--flush", "--sync", "--relinquish-var", "--setup-keys", "--update-catalog", "--cursor-file", "--smart-relinquish-var"]));
       return bad ? `journalctl ${bad} mutates or deletes the journal` : null;
     },
   }],
@@ -2051,6 +2035,8 @@ export function envAssignmentReason(name, value) {
     return `environment assignment "${name}=" is not on the inert allowlist (${[...ENV_INERT_NAMES].sort().join(", ")}) — a prefix like GIT_EXTERNAL_DIFF=, GIT_PAGER=, PAGER=, NODE_OPTIONS= or PATH= changes WHICH PROGRAM the allowlisted head runs, which voids the head allowlist entirely`;
   }
   if (/[$`]/.test(value)) return `environment value "${name}=${value}" expands at run time — the screen cannot bound what it becomes`;
+  const shape = envValueShapeReason(name, value);
+  if (shape) return shape;
   // A value the author QUOTED is the same value. `CC="/usr/bin/clang"` is the
   // identical assignment as `CC=/usr/bin/clang`, and refusing the first was a
   // false refusal of the exact class D63 exists to close — the quotes are
@@ -2264,7 +2250,17 @@ export function screenSegment(segment) {
   if (refused) return `not allowlisted: ${refused}`;
 
   const rule = ALLOWED_HEADS.get(head);
+  const lead = leadingArgReason(head, argv);
+  if (lead) return `not allowlisted: ${lead}`;
   if (!rule) return `not allowlisted: unknown command head "${head}" — the screen fails CLOSED`;
+
+  // For a head whose argument IS a target, a quoted host is still the target.
+  if (!QUOTED_DATA_HEADS.has(head)) {
+    for (const t of argv.slice(1)) {
+      const host = hostBoundReason(t);
+      if (host) return `host bound: ${host} (as the target of ${head})`;
+    }
+  }
 
   const why = rule.check(argv);
   return why ? `not allowlisted: ${why}` : null;
@@ -2394,14 +2390,18 @@ export function writeShapeReason(scanned) {
 const refuse = (reason) => ({ ok: false, reason });
 
 /**
- * Screen a historical command for re-execution by the census.
- *
+ * CLASSIFICATION, NOT AN EXECUTION GATE. Used by fold, mint and leads to judge
+ * a stored command; nothing may RUN on this verdict alone — every spawn goes
+ * through exec.mjs, which requires screenForExecution (screen-allow.mjs).
  * @param {string} cmd
  * @returns {{ok: boolean, reason: string}}
  */
 export function screenCommand(cmd) {
   const raw = String(cmd ?? "").trim();
   if (!raw) return refuse("empty command");
+  // FAIL-CLOSED PRE-FILTER (screen-shell.mjs): shapes refused before any parse.
+  const closed = failClosedReason(raw);
+  if (closed) return refuse(`fail-closed: ${closed}`);
 
   // QUOTE MASKING, and the guard that makes it SOUND. Every layer below reads
   // the masked string, so masking must not be able to hide a command: a
@@ -2410,6 +2410,8 @@ export function screenCommand(cmd) {
   // ran through `censusOne` and wrote the marker.
   const expands = doubleQuoteExpansionReason(raw);
   if (expands) return refuse(`shell metacharacter: ${expands}`);
+  const hazard = quotingHazardReason(raw);
+  if (hazard) return refuse(`shell metacharacter: ${hazard}`);
 
   const masked = maskQuotedSpans(raw);
   if (masked === null) return refuse("unparsable: unterminated quote — a command the screen cannot parse is a command it cannot bound");
@@ -2746,25 +2748,21 @@ export const NEVER_CRY_WOLF_SET = [
   "mix test test/barkpark/sites/deploy_runner_test.exs:583",
   "hostname",
   "hostname -f",
-  "CC=/usr/bin/clang MIX_ENV=test mix test --seed 111",
+  // (Environment-prefixed rows left this set when the fail-closed pre-filter
+  // made every prefix a refusal; see screen-shell.mjs.)
   // The value-eating-global fix must not refuse the HONEST use of the global
   // it now normalises — `-H`/`-R` pointed at a real host/repo, followed by a
   // real allowlisted read verb/noun+subverb.
-  "systemctl -H example.com status barkpark.service",
   "gh -R owner/repo pr view 1",
   "gh --repo owner/repo issue list",
   // …and the mirror for the fourth wave: the newly-normalised globals pointed at
   // a REAL value, followed by a real read verb, must all stay admitted. The
   // backstop must not fire on a read whose arguments merely LOOK flag-shaped.
   "docker -D ps",
-  "docker -c myctx ps",
   "docker --log-level debug images",
   "docker --tlscacert /home/me/ca.pem version",
-  "pnpm --dir /some/dir ls",
-  "pnpm --filter @barkpark/core list",
-  "pnpm --loglevel silent outdated",
-  "npm --tag latest view express",
-  "npm --registry https://registry.npmjs.org ls",
+  // (npm/pnpm rows with a leading global left this set: an npm/pnpm option
+  // not on the short read list is now refused, never evaluated.)
   "systemctl --no-pager status barkpark.service",
   "systemctl -p ActiveState show barkpark.service",
   "launchctl list",
@@ -2811,9 +2809,6 @@ export const NEVER_CRY_WOLF_SET = [
   // bin directory after resolving — refusing these would be the wrong fix.
   "/usr/bin/../bin/git log -1",
   "/usr/bin/./git log -1",
-  // The two `CC=` spellings the corpus actually uses — 100 rows between them.
-  "CC=clang go test ./...",
-  "CC=/usr/bin/clang go test ./...",
   // go's OTHER `-tool`/`-test`-prefixed flags are names, not prefixes: these
   // read, and name-equality is what keeps them distinct from `-toolexec`.
   "go test -tags integration ./...",
@@ -2822,10 +2817,6 @@ export const NEVER_CRY_WOLF_SET = [
   // are status formats and every one must stay admitted.
   "curl -s -o /dev/null -w %{http_code} https://x/",
   "curl -s -w %{time_total} https://x/",
-  // The trace/cache flags target the WRITE, so /dev/null is admitted for the
-  // three new ones exactly as it already is for `-D` and `-c`.
-  "curl -sS -o /dev/null --hsts /dev/null https://example.com/",
-  "curl -sS -o /dev/null --alt-svc /dev/null https://example.com/",
   // `--git-dir` is refused; `--work-tree` and `--namespace` name no config file
   // and are NOT, or the fix would be crying wolf on the honest half.
   "git --work-tree /some/tree status --short",

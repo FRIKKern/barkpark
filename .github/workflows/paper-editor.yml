@@ -205,11 +205,13 @@ jobs:
           node ../paper-editor-host-tests/__card_title_contextual_inline.test.mjs
           node ../paper-editor-host-tests/__collection_focus.test.mjs
           node ../paper-editor-host-tests/__desk_codelist_keys.test.mjs
+          node ../paper-editor-host-tests/__desk_comments.test.mjs
           node ../paper-editor-host-tests/__desk_datepicker.test.mjs
           node ../paper-editor-host-tests/__desk_datetime_text.test.mjs
           node ../paper-editor-host-tests/__desk_drawer_tab_trap.test.mjs
           node ../paper-editor-host-tests/__desk_lang_tabs_keys.test.mjs
           node ../paper-editor-host-tests/__desk_leave.test.mjs
+          node ../paper-editor-host-tests/__desk_toast.test.mjs
           node ../paper-editor-host-tests/__desk_navbar_menu_keys.test.mjs
           node ../paper-editor-host-tests/__desk_field_actions.test.mjs
           node ../paper-editor-host-tests/__desk_focus_after_delete.test.mjs
@@ -221,6 +223,8 @@ jobs:
           node ../paper-editor-host-tests/__desk_locked_value.test.mjs
           node ../paper-editor-host-tests/__desk_new_doc_search.test.mjs
           node ../paper-editor-host-tests/__desk_open_focus.test.mjs
+          node ../paper-editor-host-tests/__desk_presence_field.test.mjs
+          node ../paper-editor-host-tests/__desk_presence_hints.test.mjs
           node ../paper-editor-host-tests/__desk_reference_card.test.mjs
           node ../paper-editor-host-tests/__desk_reference_search_order.test.mjs
           node ../paper-editor-host-tests/__desk_reference_unavailable.test.mjs
@@ -247,7 +251,6 @@ jobs:
           node ../paper-editor-host-tests/__desk_undo_answer.test.mjs
           node ../paper-editor-host-tests/__desk_undo_focus.test.mjs
           node ../paper-editor-host-tests/__desk_vision.test.mjs
-          node ../paper-editor-host-tests/__desk_vision_saved.test.mjs
           node ../paper-editor-host-tests/__desk_who_menu.test.mjs
           node ../paper-editor-host-tests/__field_canvas_hook.test.mjs
           node ../paper-editor-host-tests/__columns_track_controls.test.mjs

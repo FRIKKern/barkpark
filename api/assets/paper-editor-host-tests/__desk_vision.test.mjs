@@ -511,4 +511,7 @@ const fold = (name) => [...out.querySelectorAll("button.json-toggle")].find((b) 
 }
 
 console.log("__desk_vision: ok");
+
+// The host CI step runs this entry point directly.
+await import("./__desk_vision_saved.test.mjs");
 process.exit(0);

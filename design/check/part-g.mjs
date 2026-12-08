@@ -3,6 +3,7 @@
 // its Part when imported. Moved out of check.mjs with no change in behaviour.
 
 import { ARTIFACTS } from "../emit.mjs";
+import { barkuiSkins } from "../emit/barkui.mjs";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { fail, failed, FAULT } from "./state.mjs";
@@ -27,12 +28,10 @@ const failedBeforeG = failed;
 // theme blocks dropped, and the tree re-emitted so Part A was in sync, left Part G
 // printing its PASS line over a surface with zero theme identity (proven 2026-09-16).
 //
-// The roster is now read off the EMITTER: a CSS/HTML surface acquires theme
-// identity by calling themeBlocks() in its builder, so the set of builders that
-// call it IS the set of themed surfaces. Scan the emitter for those call sites,
-// resolve each to its enclosing function name, and match against `a.build.name`.
-// A surface that starts calling themeBlocks enrols itself; one that STOPS calling
-// it drops out of the derived roster and is caught by the floor below.
+// The roster comes from builders that call themeBlocks() for an embedded
+// region, or skinRule() for a sheet like BarkUI's. Match the enclosing function
+// at each call site to `a.build.name`. A builder that drops its last such call
+// drops out of the roster and is caught by the floor below.
 // The emitter's code lives in the design/emit/*.mjs modules emit.mjs imports;
 // they are read in its import order (the order the code had in one file), then
 // emit.mjs itself.
@@ -40,51 +39,62 @@ const emitEntry = readFileSync(join(here, "emit.mjs"), "utf8");
 const emitModules = [...new Set([...emitEntry.matchAll(/from "\.\/(emit\/[a-z0-9-]+\.mjs)"/g)].map((m) => m[1]))];
 const emitSource = [...emitModules.map((m) => readFileSync(join(here, m), "utf8")), emitEntry].join("\n");
 const THEMED_BUILDERS = new Set();
+const SKIN_BUILDERS = new Set();
 {
   let fn = null;
   for (const line of emitSource.split("\n")) {
     const m = line.match(/^\s*(?:export\s+)?function\s+([A-Za-z0-9_$]+)\s*\(/);
     if (m) fn = m[1];
-    if (fn && fn !== "themeBlocks" && /\bthemeBlocks\s*\(/.test(line)) THEMED_BUILDERS.add(fn);
+    if (!fn) continue;
+    if (fn !== "themeBlocks" && /\bthemeBlocks\s*\(/.test(line)) THEMED_BUILDERS.add(fn);
+    if (fn !== "skinRule" && /\bskinRule\s*\(/.test(line)) SKIN_BUILDERS.add(fn);
   }
 }
-const ATTR_SURFACES = ARTIFACTS.filter(
-  (a) => (a.kind === "css" || a.kind === "html") && THEMED_BUILDERS.has(a.build.name),
+const CSS_HTML_ARTIFACTS = ARTIFACTS.filter(
+  ({ kind }) => kind === "css" || kind === "html" || kind === "stylesheet",
+);
+const ATTR_SURFACES = CSS_HTML_ARTIFACTS.filter(
+  ({ build }) => THEMED_BUILDERS.has(build.name) || SKIN_BUILDERS.has(build.name),
 );
 // Shrink-only floor. The derived roster answers "who is enrolled TODAY"; it cannot
 // answer "did a surface silently stop being themed", because a builder that drops
 // themeBlocks() drops out of its own roster. This number is the recorded count and
 // may only be RAISED, in the same diff that adds the surface.
-const ATTR_SURFACE_FLOOR = 10;
+const ATTR_SURFACE_FLOOR = 11;
 if (ATTR_SURFACES.length < ATTR_SURFACE_FLOOR)
   fail(
-    `  Part G FAIL: only ${ATTR_SURFACES.length} artifact builder(s) call themeBlocks(), floor is ${ATTR_SURFACE_FLOOR} — ` +
-    `a surface STOPPED emitting [data-bp-theme] blocks and silently left the theme-identity gate. ` +
+    `  Part G FAIL: only ${ATTR_SURFACES.length} artifacts call themeBlocks() or skinRule(), floor is ${ATTR_SURFACE_FLOOR} — ` +
+    `a surface stopped emitting theme or skin blocks and left the roster. ` +
     `Enrolled: ${ATTR_SURFACES.map((a) => a.name).join(", ") || "∅"}`,
   );
 for (const a of ATTR_SURFACES) {
   const text = a.build();
-  if (!/\[data-bp-theme="evergreen"\]/.test(text))
-    fail(`  Part G FAIL: ${a.name} (${a.path}) has no [data-bp-theme="evergreen"] block — theme identity did not reach this surface`);
+  const selectors = SKIN_BUILDERS.has(a.build.name)
+    ? barkuiSkins().flatMap(({ name, barkuiOnly }) => [
+        `[data-skin="${name}"]`,
+        ...(barkuiOnly ? [] : [`[data-bp-theme="${name}"]`]),
+      ])
+    : ['[data-bp-theme="evergreen"]'];
+  for (const selector of selectors) {
+    if (!text.includes(selector))
+      fail(`  Part G FAIL: ${a.name} (${a.path}) has no ${selector} block — theme identity did not reach this surface`);
+  }
 }
-// The emitter-derived roster and the OUTPUT-derived roster must agree: an artifact
-// whose emitted bytes carry a [data-bp-theme] block but whose builder is not in
-// THEMED_BUILDERS means the scan above missed a call site (a hand-rolled theme
-// block, or themeBlocks reached through an alias) — i.e. the derivation itself
-// silently under-enrolled, which is the exact failure the literal list had.
+// Compare the roster to the output to catch builders that write a theme or skin
+// block themselves or reach a helper through an alias.
 {
-  const byOutput = ARTIFACTS.filter(
-    (a) => (a.kind === "css" || a.kind === "html") && /\[data-bp-theme=/.test(a.build()),
+  const byOutput = CSS_HTML_ARTIFACTS.filter(
+    (a) => /\[data-(?:bp-theme|skin)=/.test(a.build()),
   );
   const enrolled = new Set(ATTR_SURFACES.map((a) => a.name));
   const orphans = byOutput.filter((a) => !enrolled.has(a.name));
   if (orphans.length)
     fail(
-      `  Part G FAIL: ${orphans.length} artifact(s) EMIT a [data-bp-theme] block but are not in the themeBlocks()-derived roster ` +
+      `  Part G FAIL: ${orphans.length} artifact(s) emit a theme or skin block but are missing from the emitter-derived roster ` +
       `(the enrolment scan under-counts): ${orphans.map((a) => `${a.name} (${a.path})`).join(", ")}`,
     );
-  else
-    console.log(`  ok   theme-identity roster DERIVED from emit.mjs themeBlocks() call sites: ${ATTR_SURFACES.length} surface(s) (floor ${ATTR_SURFACE_FLOOR}), output-derived roster agrees (${byOutput.length})`);
+  if (failed === failedBeforeG)
+    console.log(`  ok   theme-identity roster derived from themeBlocks() and skinRule(): ${ATTR_SURFACES.length} surface(s) (floor ${ATTR_SURFACE_FLOOR}), output-derived roster agrees (${byOutput.length})`);
 }
 
 // D25: no positional-passthrough var/class may appear inside a [data-bp-theme]

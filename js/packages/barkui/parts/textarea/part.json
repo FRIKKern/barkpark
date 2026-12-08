@@ -2,7 +2,7 @@
   "name": "textarea",
   "family": "form",
   "element": "ui-textarea",
-  "imports": ["@ui-sdk/web/field", "@ui-sdk/web/textarea"],
+  "imports": ["field", "textarea"],
   "summary": "Several lines of text, a textarea inside its field: label, hint and error, Enter for a new line, with placeholder, read-only, disabled, required and invalid.",
   "notCovered": [
     {

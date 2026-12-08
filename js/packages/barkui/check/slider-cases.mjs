@@ -10,7 +10,7 @@ import { all, edit, each, esc, inDemo, lights, skinsSay } from './plants.mjs'
 // demo.mjs's lint refuses the word "style" spelled out: the plants spell it in two.
 const S = "const S = 'sty' + 'le'"
 const row = (d, html) => appendFileSync(join(d, 'example.html'), `<div data-demo-row>\n<span data-demo-label>Slider</span>\n${html}\n</div>\n`)
-export const withSlider = (d) => edit(join(d, 'part.json'), (s) => JSON.stringify({ ...JSON.parse(s), imports: [...JSON.parse(s).imports, '@ui-sdk/web/slider'] }, null, 2))
+export const withSlider = (d) => edit(join(d, 'part.json'), (s) => JSON.stringify({ ...JSON.parse(s), imports: [...JSON.parse(s).imports, 'slider'] }, null, 2))
 const said = (p) => JSON.stringify(p?.parts?.button ?? {})
 const has = (s) => (p) => said(p).includes(JSON.stringify(s).slice(1, -1))
 const STYLE_FAIL = /in a style attribute|carries a style attribute/
@@ -101,7 +101,7 @@ export const SLIDER_CASES = [
       // The second slider's red, below, says the Tab stops were read as far as it, past the first.
       "the first slider's ring is read on its thumb, drawn once, and passes though its input has none": (p) =>
         /focus on ui-slider-thumb#button-slb-thumb0/.test(said(p)) && !/focus on (input|ui-slider-thumb#button-sla-thumb0)/.test(said(p)),
-      "the second slider's thumb with its ring taken away fails on the thumb": skinsSay(/focus on ui-slider-thumb#button-slb-thumb0 "": no gap-edge-halo ring/),
+      "the second slider's thumb with its ring taken away fails on the thumb": skinsSay(/focus on ui-slider-thumb#button-slb-thumb0 "": no gap-edge ring/),
       "the second slider's thumb with no fill and no edge fails its boundary on the thumb": skinsSay(/control boundary 1(\.00)?:1 at ui-slider-thumb#button-slb-thumb0/),
       "the first slider's thumb, which draws only its own fill and edge, shows nothing, and fails on the thumb": skinsSay(/control has nothing to show at ui-slider-thumb#button-sla-thumb0/),
     }),

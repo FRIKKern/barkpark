@@ -40,6 +40,8 @@ defmodule BarkparkWeb.LiveScope do
   import Phoenix.LiveView,
     only: [attach_hook: 4, redirect: 2, put_flash: 3, get_connect_info: 2]
 
+  require Logger
+
   alias Barkpark.Access
   alias Barkpark.Content
   alias Barkpark.Content.CallerContext
@@ -120,6 +122,13 @@ defmodule BarkparkWeb.LiveScope do
           {:halt, socket}
       end
     end
+  rescue
+    error in [DBConnection.ConnectionError, Postgrex.Error, Ecto.QueryError] ->
+      Logger.warning(
+        "live scope: patch reauthorization skipped, the store failed: #{Exception.message(error)}"
+      )
+
+      {:halt, socket}
   end
 
   # task-37f642733136b783: a same-scope patch re-checks a seat too. The seats
@@ -362,6 +371,10 @@ defmodule BarkparkWeb.LiveScope do
     if is_binary(dataset), do: Map.put(scope, :dataset, dataset), else: scope
   end
 
+  # The flashes the write gates below halt with (`write_check/2` answers the same).
+  @outside_grant "That action is outside your access grant's scope"
+  @read_only "This workspace is read-only"
+
   # Read-only shared Studio (P4): a `:docs` read share opens the FULL
   # Studio UI to an anonymous viewer, so the write boundary must be the
   # SERVER's event handler, not hidden buttons. Deny-by-default: only
@@ -377,7 +390,13 @@ defmodule BarkparkWeb.LiveScope do
     toggle-content-preview toggle-diff toggle-category
     editor-set-mode search
     desk-leave-stay desk-leave-go studio-leave
+    desk-presence-field
   )
+
+  # `desk-presence-field` fires on every focus, with no press: it writes the
+  # focused field's path into this socket's own presence meta and nothing
+  # else (`LiveRefresh.put_field/2`). Halted, a read-only viewer got the
+  # read-only flash for clicking into a field.
 
   # `desk-leave-stay` only closes the leave question, and `desk-leave-go`
   # only moves the page: a press it replays runs every handle_event hook
@@ -466,6 +485,7 @@ defmodule BarkparkWeb.LiveScope do
     else
       socket
       |> assign(:write_gate?, true)
+      |> assign(:write_gate_ctx, ctx)
       |> attach_hook(:live_scope_write_scope, :handle_event, fn event, params, socket ->
         cond do
           event in @readonly_events ->
@@ -475,7 +495,7 @@ defmodule BarkparkWeb.LiveScope do
             {:cont, socket}
 
           true ->
-            {:halt, put_flash(socket, :error, "That action is outside your access grant's scope")}
+            {:halt, put_flash(socket, :error, @outside_grant)}
         end
       end)
     end
@@ -483,11 +503,37 @@ defmodule BarkparkWeb.LiveScope do
 
   defp write_target_permitted?(ctx, event, params, socket) do
     case write_target(event, params, socket) do
-      {:ok, target} ->
-        Enum.any?(live_grants(ctx, socket), &(Access.validate(&1, :write, target) == :ok))
+      {:ok, target} -> grant_admits?(ctx, socket.assigns, target)
+      :error -> false
+    end
+  end
 
-      :error ->
-        false
+  defp grant_admits?(ctx, assigns, target),
+    do: Enum.any?(live_grants(ctx, assigns), &(Access.validate(&1, :write, target) == :ok))
+
+  @doc """
+  What the write gates `:resolve` attached to a socket answer for one write to
+  `target` (a scope map for `Access.validate/3`: `:workspace_id`, `:project_id`,
+  `:dataset`, and `:type` / `:doc_id` where the write has them), for a write
+  that never passes the socket's `handle_event` hooks: a LiveComponent's event
+  (`phx-target`). `assigns` are the LiveView's. `:ok`, or `{:error, message}`
+  with the flash the hook would show: the read-only gate refuses every write,
+  the grant write gate a target outside the socket's write grants, and a socket
+  with neither gate (a member) passes, as the hooks let it pass.
+  """
+  @spec write_check(map(), map()) :: :ok | {:error, String.t()}
+  def write_check(assigns, target) when is_map(assigns) and is_map(target) do
+    cond do
+      assigns[:readonly_gate?] == true ->
+        {:error, assigns[:readonly_gate_message] || @read_only}
+
+      assigns[:write_gate?] == true ->
+        if grant_admits?(assigns[:write_gate_ctx], assigns, target),
+          do: :ok,
+          else: {:error, @outside_grant}
+
+      true ->
+        :ok
     end
   end
 
@@ -496,10 +542,10 @@ defmodule BarkparkWeb.LiveScope do
   # (`refresh_grant_access`), not the set captured when the gate attached. With
   # the captured set, a revoked broad write grant kept admitting writes while a
   # narrower write grant kept the socket write-capable (task-28649621c8cb03ae).
-  defp live_grants(ctx, socket) do
-    case socket.assigns[:caller_context] do
+  defp live_grants(ctx, assigns) do
+    case assigns[:caller_context] do
       %CallerContext{grants: grants} when is_list(grants) -> grants
-      _ -> ctx.grants
+      _ -> (ctx && ctx.grants) || []
     end
   end
 
@@ -575,6 +621,7 @@ defmodule BarkparkWeb.LiveScope do
     else
       socket
       |> assign(:readonly_gate?, true)
+      |> assign(:readonly_gate_message, message)
       |> attach_hook(:live_scope_readonly, :handle_event, fn event, _params, socket ->
         if event in @readonly_events do
           {:cont, socket}

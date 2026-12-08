@@ -2,7 +2,7 @@
   "name": "combobox",
   "family": "form",
   "element": "ui-combobox",
-  "imports": ["@ui-sdk/web/field", "@ui-sdk/web/combobox"],
+  "imports": ["field", "combobox"],
   "summary": "Picks one option from a list that opens over the page from a text box, by the Down arrow in the box or the button beside it: typing narrows the list to the options that hold what is typed, with an empty line when nothing matches; the arrows move the highlight while focus stays in the box, Enter chooses the highlighted option so the box shows it, and Escape closes the list; a disabled combobox shows its value and is passed over. An invalid box takes a danger edge that stays under the pointer and with focus, a read-only box a muted ground, and an empty box shows its placeholder.",
   "layers": [
     { "box": "#combobox-section-content", "open": { "click": "#combobox-section-trigger" }, "close": { "keys": ["Escape"] } }
