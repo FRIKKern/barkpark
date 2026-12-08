@@ -273,7 +273,8 @@ defmodule Barkpark.Content.Edges do
       for {id, type} <- Enum.uniq(candidates),
           {:ok, doc} <- [Content.get_document(id, type, dataset, opts)],
           {:ok, schema} <- [doc_scoped_schema(doc, type, dataset)],
-          strip_document_references(doc.content, schema.fields, pub_id) != doc.content,
+          content = doc.content || %{},
+          strip_document_references(content, schema.fields, pub_id) != content,
           do: {id, type}
 
     Enum.uniq(indexed ++ matching)

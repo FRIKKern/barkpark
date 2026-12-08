@@ -13,15 +13,15 @@ defmodule Barkpark.Content.Query do
   delegating facade for the four public reads so every external caller still
   calls `Barkpark.Content.<fn>` unchanged.
 
-  Reads `Repo` + `Document`. Scope resolution (`resolve_read_dataset_id/2`) is
-  borrowed through the facade until the scope concern (K) is itself extracted —
-  the private `scope_to_dataset/3` query helper below is byte-identical to the
-  facade's private copy, so behaviour is unchanged.
+  Reads `Repo` + `Document` and uses `Barkpark.Content.WriteScope` for dataset scoping.
   """
 
   import Ecto.Query
   alias Barkpark.Repo
-  alias Barkpark.Content.{Document, DraftId, Query.DraftShadow, Schema, TagDocsPage, Today}
+  alias Barkpark.Content.{Document, DraftId, Schema, TagDocsPage, Today}
+  alias Barkpark.Content.Query.{DraftShadow, StructuralReferences}
+
+  import Barkpark.Content.WriteScope, only: [scope_to_dataset: 3]
 
   import Barkpark.Content.Scope,
     only: [
@@ -891,62 +891,7 @@ defmodule Barkpark.Content.Query do
   end
 
   @doc false
-  # Edges re-reads each candidate under its type's owner scope and checks
-  # the stored field shapes against its schema before rewriting it.
-  def structural_reference_candidates(pub_id, dataset, opts) do
-    ids = [pub_id, DraftId.draft_id(pub_id)]
-
-    scoped =
-      Document
-      |> scope_to_dataset(dataset, opts)
-      |> scope_to_workspace_or_global(opts[:workspace_id], opts[:project_id])
-      |> maybe_scope_to_grants(opts)
-      |> where([d], d.doc_id not in ^ids)
-      |> select([d], {d.doc_id, d.type})
-
-    # Keep the indexed GROQ expressions together so Postgres can use both indexes.
-    indexed =
-      where(
-        scoped,
-        [d],
-        fragment(
-          "jsonb_path_query_array(?, 'strict $.** \\? (exists(@._ref))._ref') \\?| ?",
-          d.content,
-          type(^ids, {:array, :string})
-        ) or
-          fragment(
-            "jsonb_path_query_array(?, 'strict $.** \\? (@.type == \"wikilink\").keyvalue() \\? (@.key == \"docId\" || @.key == \"target\").value') \\?| ?",
-            d.content,
-            type(^ids, {:array, :string})
-          )
-      )
-
-    # A custom block's declared reference field can also hold a bare id. Its
-    # discriminator narrows this probe, and the schema check confirms the field.
-    additional =
-      where(
-        scoped,
-        [d],
-        fragment(
-          ~S"""
-          jsonb_path_exists(?, 'strict $.** \? (
-            (@.type == "wikilink" && (
-              @.doc_id == $ids[*] || @.attrs.docId == $ids[*] ||
-              @.attrs.doc_id == $ids[*] || @.attrs.target == $ids[*]
-            )) ||
-            ((exists(@._type) || exists(@.type)) &&
-              exists(@.keyvalue() \? (@.value == $ids[*])))
-          )', jsonb_build_object('ids', ?::text[]))
-          """,
-          d.content,
-          type(^ids, {:array, :string})
-        )
-      )
-
-    indexed
-    |> union(^additional)
-    |> Repo.all()
-  end
+  defdelegate structural_reference_candidates(pub_id, dataset, opts), to: StructuralReferences
 
   @doc """
   Live reference holders for the authenticated backlinks read, including both
@@ -4451,19 +4396,6 @@ defmodule Barkpark.Content.Query do
       end
 
     {doc, is_draft, match?({:ok, _}, pub_r)}
-  end
-
-  # Byte-identical to `Barkpark.Content`'s private `scope_to_dataset/3` (concern
-  # K, not yet extracted). Borrows the public `resolve_read_dataset_id/2`
-  # through the facade so behaviour stays unchanged until K moves out.
-  defp scope_to_dataset(query, dataset, opts) do
-    case Barkpark.Content.resolve_read_dataset_id(dataset, opts) do
-      id when is_binary(id) ->
-        where(query, [x], x.dataset_id == ^id or (is_nil(x.dataset_id) and x.dataset == ^dataset))
-
-      _ ->
-        where(query, [x], x.dataset == ^dataset)
-    end
   end
 
   defp json_scalar_text(v) when is_boolean(v), do: to_string(v)
