@@ -6,27 +6,49 @@ defmodule Barkpark.Content.Writer.CreateDestination do
   alias Barkpark.{Content, Repo}
   alias Barkpark.Content.{Document, DraftId, InsertOnly, Scope, WriteScope, Writer}
 
-  def lock_direct_publishes!(mutations, dataset, refused_types, exact_ids?) do
-    # Take explicit destination locks before the batch takes any audit locks.
-    # A clone takes its destination lock before it writes to the audit chain.
-    # Sort the destinations so batches that share several lock them in the same order.
-    destinations =
-      for mutation <- mutations,
-          attrs = direct_publish_attrs(mutation, exact_ids?),
-          is_map(attrs),
-          type = attrs["_type"] || attrs["type"],
-          is_binary(type) and type not in refused_types,
-          attrs = Writer.from_envelope(attrs),
-          id = attrs["doc_id"] || attrs[:doc_id],
-          is_binary(id) do
-        {type, DraftId.published_id(id)}
-      end
+  def lock_batch_destinations!(mutations, dataset, refused_types, opts) do
+    # Take these locks before a draft insert or audit write in the batch.
+    # A publish can consume a draft created earlier in the same transaction.
+    # Sort the canonical IDs so batches sharing destinations lock them in order.
+    ids =
+      mutations
+      |> Enum.map(&batch_destination(&1, refused_types, !!opts[:exact_ids]))
+      |> Enum.reject(&is_nil/1)
+      |> Enum.uniq()
+      |> Enum.sort()
 
-    destinations
-    |> Enum.uniq()
-    |> Enum.sort()
-    |> Enum.each(fn {type, id} -> InsertOnly.lock!(id, type, dataset) end)
+    with [_ | _] <- ids,
+         {:ok, {workspace_id, project_id}} <- WriteScope.resolve_write_scope(opts) do
+      Enum.each(ids, &InsertOnly.lock!(&1, dataset, workspace_id, project_id))
+    else
+      _ -> :ok
+    end
   end
+
+  defp batch_destination(%{"publish" => %{"id" => id, "type" => type}}, _, _)
+       when is_binary(id) and is_binary(type),
+       do: DraftId.published_id(id)
+
+  defp batch_destination(%{"createIfNotExists" => attrs}, _, _),
+    do: canonical_id(attrs)
+
+  defp batch_destination(mutation, refused_types, exact_ids?) do
+    with %{} = attrs <- direct_publish_attrs(mutation, exact_ids?),
+         type when is_binary(type) <- attrs["_type"] || attrs["type"],
+         false <- type in refused_types do
+      canonical_id(attrs)
+    else
+      _ -> nil
+    end
+  end
+
+  defp canonical_id(attrs) when is_map(attrs) do
+    attrs = Writer.from_envelope(attrs)
+    id = attrs["doc_id"] || attrs[:doc_id]
+    if is_binary(id), do: DraftId.published_id(id)
+  end
+
+  defp canonical_id(_attrs), do: nil
 
   defp direct_publish_attrs(%{"createOrReplace" => attrs, "publish" => true}, _exact_ids?),
     do: attrs
@@ -37,7 +59,6 @@ defmodule Barkpark.Content.Writer.CreateDestination do
        do: bare_id_attrs(attrs)
 
   defp direct_publish_attrs(%{"create" => attrs}, true), do: bare_id_attrs(attrs)
-  defp direct_publish_attrs(%{"createIfNotExists" => attrs}, true), do: bare_id_attrs(attrs)
   defp direct_publish_attrs(_mutation, _exact_ids?), do: nil
 
   defp bare_id_attrs(%{"_id" => id} = attrs) when is_binary(id) do
@@ -45,6 +66,36 @@ defmodule Barkpark.Content.Writer.CreateDestination do
   end
 
   defp bare_id_attrs(_attrs), do: nil
+
+  def find_for_create_if_not_exists(id, type, dataset, opts) do
+    case Content.get_document(DraftId.draft_id(id), type, dataset, opts) do
+      {:ok, _} = found ->
+        found
+
+      _ ->
+        if DraftId.draft?(id),
+          do: {:error, :not_found},
+          else: Content.get_document(DraftId.published_id(id), type, dataset, opts)
+    end
+  end
+
+  def create_if_not_exists(type, attrs, dataset, id, opts) do
+    # Other writers may skip the destination lock. Use an exclusive create so
+    # a row they just committed can only turn this operation into a no-op.
+    case Content.create_document(type, attrs, dataset, Keyword.put(opts, :exclusive, true)) do
+      {:ok, doc} ->
+        {:ok, doc, "create"}
+
+      {:error, :conflict} = conflict when is_binary(id) ->
+        case find_for_create_if_not_exists(id, type, dataset, opts) do
+          {:ok, doc} -> {:ok, doc, "noop"}
+          _ -> conflict
+        end
+
+      error ->
+        error
+    end
+  end
 
   def previous_document(type, attrs, dataset, doc_id, opts) do
     if opts[:exclusive] == :clone do
@@ -61,17 +112,24 @@ defmodule Barkpark.Content.Writer.CreateDestination do
   def insert(attrs, type, dataset, doc_id, opts) do
     changeset = Document.changeset(%Document{}, attrs)
 
-    if opts[:exclusive] == :clone do
-      # Serialize insert-only writers and recheck both rows in the write
-      # transaction. The unique index also covers concurrent draft writers
-      # that skip the lock. A savepoint keeps their conflict local to the insert.
-      InsertOnly.lock!(DraftId.published_id(doc_id), type, dataset)
+    case opts[:exclusive] do
+      :clone ->
+        InsertOnly.lock!(
+          DraftId.published_id(doc_id),
+          dataset,
+          attrs["workspace_id"],
+          attrs["project_id"]
+        )
 
-      with :ok <- check_clone_destination(attrs, type, dataset, doc_id) do
+        with :ok <- check_clone_destination(attrs, type, dataset, doc_id) do
+          Repo.insert(changeset, mode: :savepoint)
+        end
+
+      true ->
         Repo.insert(changeset, mode: :savepoint)
-      end
-    else
-      Repo.insert(changeset)
+
+      _ ->
+        Repo.insert(changeset)
     end
   end
 

@@ -233,24 +233,20 @@ defmodule BarkparkWeb.HistoryController do
       {:error, :not_found} ->
         not_found(conn, "revision not found")
 
-      {:error, {:rev_mismatch, _details}} = mismatch ->
-        env = Errors.to_envelope(mismatch, conn)
+      {:error, :conflict} = conflict ->
+        restore_error(conn, conflict)
 
-        conn
-        |> put_status(env.status)
-        |> json(%{error: Map.delete(env, :status)})
-
-      {:error, {:halted, _reason}} = halt ->
-        # Plugin lifecycle veto on the restore. Render the CANONICAL envelope
-        # (code "halted", 409, request_id, hint) via the same Errors.to_envelope
-        # path as not_found/2 — was a bare %{error: "halted", reason: reason}
-        # with no code/request_id, undecodable by the bp CLI + SDK.
-        env = Errors.to_envelope(halt, conn)
-
-        conn
-        |> put_status(env.status)
-        |> json(%{error: Map.delete(env, :status)})
+      {:error, {reason, _details}} = error when reason in [:rev_mismatch, :halted] ->
+        restore_error(conn, error)
     end
+  end
+
+  defp restore_error(conn, error) do
+    env = Errors.to_envelope(error, conn)
+
+    conn
+    |> put_status(env.status)
+    |> json(%{error: Map.delete(env, :status)})
   end
 
   defp get_type(_conn, params), do: params["type"]

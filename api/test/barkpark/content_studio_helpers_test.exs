@@ -229,6 +229,28 @@ defmodule Barkpark.ContentStudioHelpersTest do
       assert {:ok, ^stored_target} = Content.get_document(target.doc_id, @doc_type, @dataset)
     end
 
+    test "rejects repeated draft prefixes and reserved version ids" do
+      src = seed_post("c-prefix-src", title: "Source")
+
+      assert {:ok, %{doc_id: "drafts.c-prefix"}} =
+               Content.clone_document(src, @doc_type, @dataset, doc_id: "drafts.c-prefix")
+
+      assert {:ok, %{doc_id: "c-prefix"}} =
+               Content.publish_document("c-prefix", @doc_type, @dataset)
+
+      for id <- ["drafts.drafts.c-prefix", "drafts.drafts.versions.c-prefix"] do
+        assert {:error, %Ecto.Changeset{errors: [doc_id: _]}} =
+                 Content.clone_document(src, @doc_type, @dataset, doc_id: id)
+
+        assert {:error, :not_found} = Content.get_document(id, @doc_type, @dataset)
+      end
+
+      assert {:error, {:versions_id_not_supported, "drafts.versions.c-prefix"}} =
+               Content.clone_document(src, @doc_type, @dataset,
+                 doc_id: "drafts.versions.c-prefix"
+               )
+    end
+
     # task-141c0bba8070ef02: the suffix is the caller's; without one the
     # title is exactly as before, including an untitled source.
     test "a :title_suffix replaces the English suffix; an untitled source then stays untitled" do

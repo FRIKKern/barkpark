@@ -879,25 +879,13 @@ defmodule Barkpark.Content.Writer do
 
         # The other order of the same race: both found the id free and both inserted;
         # the later insert met the earlier one in the unique index.
-        result = if exclusive, do: taken_is_conflict(result), else: result
+        result = if exclusive, do: InsertOnly.conflict_on_duplicate(result), else: result
 
         if Keyword.get(opts, :build_only),
           do: result,
           else: finish_deferred_after_save(result, payload)
     end
   end
-
-  defp taken_is_conflict({:error, %Ecto.Changeset{errors: errors}} = error) do
-    case Keyword.get(errors, :doc_id) do
-      {_, meta} ->
-        if Keyword.get(meta, :constraint) == :unique, do: {:error, :conflict}, else: error
-
-      _ ->
-        error
-    end
-  end
-
-  defp taken_is_conflict(result), do: result
 
   @doc false
   def finish_deferred_after_save(result, payload) when is_map(payload) do
@@ -2408,26 +2396,28 @@ defmodule Barkpark.Content.Writer do
   # see `Errors.build/1`'s `versions_id_not_supported` clause.
   @doc false
   def refuse_versions_id(attrs) do
-    # Checked BEFORE `from_envelope/2` runs (that call sits inside
-    # `do_create_document_from_attrs/4`, after every gate in the `with`
-    # chain `admitted_create_document/4` runs first) — so a caller's
-    # Sanity-style `"_id"` has not been promoted to `"doc_id"` yet. Read
-    # both, `doc_id` first, matching `from_envelope/2`'s own precedence for
-    # the shape it is about to apply.
+    # Match the ID precedence of the nested and flat envelopes.
     id =
-      Map.get(attrs, "doc_id") || Map.get(attrs, :doc_id) ||
-        Map.get(attrs, "_id") || Map.get(attrs, :_id)
+      if is_map(attrs["content"]),
+        do: attrs["doc_id"] || attrs["_id"] || attrs[:doc_id],
+        else: attrs["_id"] || attrs["doc_id"]
 
-    case id do
-      id when is_binary(id) ->
-        if String.starts_with?(DraftId.published_id(id), "versions.") do
+    if is_binary(id) do
+      published_id = DraftId.published_id(id)
+
+      cond do
+        DraftId.draft?(published_id) ->
+          changeset = Ecto.Changeset.change(%Document{})
+          {:error, Ecto.Changeset.add_error(changeset, :doc_id, "use a single drafts. prefix")}
+
+        String.starts_with?(published_id, "versions.") ->
           {:error, {:versions_id_not_supported, id}}
-        else
-          :ok
-        end
 
-      _ ->
-        :ok
+        true ->
+          :ok
+      end
+    else
+      :ok
     end
   end
 

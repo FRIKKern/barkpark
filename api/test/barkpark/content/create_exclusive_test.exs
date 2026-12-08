@@ -14,7 +14,10 @@ defmodule Barkpark.Content.CreateExclusiveTest do
   """
   use Barkpark.ConcurrencyCase, async: false
 
-  alias Barkpark.{Audit, Content}
+  alias Barkpark.{Audit, Content, Tenancy, TenancyFixtures}
+  alias Barkpark.Content.Broadcast
+  alias Barkpark.Tenancy.DefaultScopeCache
+  alias BarkparkWeb.HistoryController
 
   @type_name "create_excl_post"
 
@@ -104,6 +107,62 @@ defmodule Barkpark.Content.CreateExclusiveTest do
     send(holder.pid, :release)
     assert {:error, :released} = Task.await(holder, 15_000)
     {Task.await(a, 15_000), Task.await(b, 15_000)}
+  end
+
+  # Stop one writer after its SELECT has completed and before it can use the result.
+  defp park_after_document_read(doc_id, fun) do
+    parent = self()
+    handler = make_ref()
+
+    :ok =
+      :telemetry.attach(
+        handler,
+        [:barkpark, :repo, :query],
+        fn
+          _, _, %{source: "documents", query: "SELECT " <> _, params: [^doc_id | _]}, _ ->
+            if Process.delete(handler) do
+              send(parent, {:document_read, self()})
+
+              receive do
+                :resume_write -> :ok
+              after
+                15_000 -> exit(:write_barrier_timeout)
+              end
+            end
+
+          _, _, _, _ ->
+            :ok
+        end,
+        nil
+      )
+
+    on_exit(fn -> :telemetry.detach(handler) end)
+
+    {task, backend} =
+      writer(fn ->
+        Process.put(handler, true)
+        fun.()
+      end)
+
+    assert_receive {:document_read, pid}, 5_000
+    assert pid == task.pid
+    {task, backend}
+  end
+
+  defp await_result_or_advisory_lock!(_task, _backend, 0),
+    do: flunk("writer neither finished nor waited on the destination lock")
+
+  defp await_result_or_advisory_lock!(task, backend, tries) do
+    case Task.yield(task, 20) do
+      {:ok, result} ->
+        {:finished, result}
+
+      nil ->
+        case Repo.query!("SELECT wait_event FROM pg_stat_activity WHERE pid = $1", [backend]) do
+          %{rows: [["advisory"]]} -> :waiting
+          _ -> await_result_or_advisory_lock!(task, backend, tries - 1)
+        end
+    end
   end
 
   defp create(id, title, dataset, scope),
@@ -226,5 +285,160 @@ defmodule Barkpark.Content.CreateExclusiveTest do
     assert {:error, :not_found} = Content.get_document(id, @type_name, dataset, scope)
     assert {:ok, draft} = Content.get_document(clone.doc_id, @type_name, dataset, scope)
     assert draft.rev == clone.rev
+  end
+
+  test "the same production destination in two workspaces takes independent locks" do
+    parent = self()
+    id = "across-tenants-#{System.unique_integer([:positive])}"
+
+    # Keep each workspace, project and clone inside a transaction that rolls back.
+    clone_in_workspace = fn hold? ->
+      Broadcast.with_deferred_queue(fn ->
+        DefaultScopeCache.transaction(fn ->
+          ws = TenancyFixtures.create_workspace!()
+          {:ok, project} = Tenancy.create_project_with_dataset(ws, %{name: "Project"})
+          opts = [workspace_id: ws.id, project_id: project.id, doc_id: id]
+
+          assert {:ok, clone} =
+                   Content.clone_document(%{title: "Source"}, @type_name, "production", opts)
+
+          assert clone.workspace_id == ws.id
+          assert clone.project_id == project.id
+          assert is_binary(clone.dataset_id)
+
+          if hold? do
+            send(parent, :first_clone_written)
+
+            receive do
+              :release -> :ok
+            after
+              15_000 -> exit(:clone_barrier_timeout)
+            end
+          end
+
+          Repo.rollback({ws.id, project.id, clone.dataset_id})
+        end)
+      end)
+    end
+
+    {a, a_pid} = writer(fn -> clone_in_workspace.(true) end)
+    assert_receive :first_clone_written, 5_000
+    {b, b_pid} = writer(fn -> clone_in_workspace.(false) end)
+    assert a_pid != b_pid
+    second = await_result_or_advisory_lock!(b, b_pid, 250)
+    send(a.pid, :release)
+
+    assert {:error, {ws_a, project_a, dataset_a}} = Task.await(a)
+    if second == :waiting, do: Task.await(b)
+    assert {:finished, {:error, {ws_b, project_b, dataset_b}}} = second
+    assert ws_a != ws_b
+    assert project_a != project_b
+    assert dataset_a != dataset_b
+  end
+
+  test "a clone waiting on a create and publish batch refuses the published destination",
+       %{dataset: dataset, ws_id: ws_id, scope: scope} do
+    id = "create-publish-race"
+
+    mutations = [
+      %{"create" => %{"_id" => id, "_type" => @type_name, "title" => "from batch"}},
+      %{"publish" => %{"id" => id, "type" => @type_name}}
+    ]
+
+    {batch, clone} =
+      race!(
+        ws_id,
+        fn -> Content.apply_mutations(mutations, dataset, scope) end,
+        fn ->
+          Content.clone_document(%{title: "Source"}, @type_name, dataset, [doc_id: id] ++ scope)
+        end
+      )
+
+    assert {:ok, _} = batch
+    assert {:error, :conflict} = clone
+    assert {:ok, %{title: "from batch"}} = Content.get_document(id, @type_name, dataset, scope)
+
+    assert {:error, :not_found} =
+             Content.get_document("drafts." <> id, @type_name, dataset, scope)
+  end
+
+  test "createIfNotExists keeps a clone that can commit after its existence read",
+       %{dataset: dataset, scope: scope} do
+    id = "create-if-not-exists-race"
+    draft_id = "drafts." <> id
+    attrs = %{"_id" => draft_id, "_type" => @type_name, "title" => "from mutation"}
+
+    {mutation, mutation_pid} =
+      park_after_document_read(draft_id, fn ->
+        Content.apply_mutations([%{"createIfNotExists" => attrs}], dataset, scope)
+      end)
+
+    {clone, clone_pid} =
+      writer(fn ->
+        Content.clone_document(%{title: "Source"}, @type_name, dataset, [doc_id: id] ++ scope)
+      end)
+
+    assert mutation_pid != clone_pid
+    clone_state = await_result_or_advisory_lock!(clone, clone_pid, 250)
+    send(mutation.pid, :resume_write)
+    assert {:ok, _} = Task.await(mutation, 15_000)
+    assert {:ok, draft} = Content.get_document(draft_id, @type_name, dataset, scope)
+
+    case clone_state do
+      {:finished, {:ok, winner}} ->
+        assert draft.rev == winner.rev
+        assert draft.title == "Source (copy)"
+
+      :waiting ->
+        assert {:error, :conflict} = Task.await(clone, 15_000)
+        assert draft.title == "from mutation"
+    end
+  end
+
+  test "an unfenced history restore that loses its insert to a clone returns 409",
+       %{dataset: dataset, scope: scope} do
+    id = "restore-clone-race"
+    draft_id = "drafts." <> id
+
+    assert {:ok, _} =
+             Content.create_document(
+               @type_name,
+               %{"doc_id" => id, "title" => "History"},
+               dataset,
+               scope
+             )
+
+    [revision] = Content.list_revisions(id, @type_name, dataset, scope)
+    assert {:ok, _} = Content.delete_document(draft_id, @type_name, dataset, scope)
+
+    {restore, restore_pid} =
+      park_after_document_read(draft_id, fn ->
+        conn =
+          Plug.Test.conn(:post, "/")
+          |> Plug.Conn.assign(:current_workspace, %{id: scope[:workspace_id]})
+          |> Plug.Conn.assign(:current_project, %{id: scope[:project_id]})
+
+        HistoryController.restore(conn, %{
+          "id" => revision.id,
+          "type" => @type_name,
+          "dataset" => dataset
+        })
+      end)
+
+    {clone, clone_pid} =
+      writer(fn ->
+        Content.clone_document(%{title: "Source"}, @type_name, dataset, [doc_id: id] ++ scope)
+      end)
+
+    assert restore_pid != clone_pid
+    assert {:ok, winner} = Task.await(clone, 15_000)
+    send(restore.pid, :resume_write)
+    assert %{status: 409, resp_body: body} = Task.await(restore, 15_000)
+    assert Jason.decode!(body)["error"]["code"] == "conflict"
+
+    assert {:ok, %{rev: rev, title: "Source (copy)"}} =
+             Content.get_document(draft_id, @type_name, dataset, scope)
+
+    assert rev == winner.rev
   end
 end

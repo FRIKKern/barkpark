@@ -294,11 +294,11 @@ defmodule Barkpark.Content.Mutations do
           Barkpark.Content.BatchFault.before_write!()
 
           :ok =
-            CreateDestination.lock_direct_publishes!(
+            CreateDestination.lock_batch_destinations!(
               mutations,
               dataset,
               @direct_publish_refused_types,
-              !!opts[:exact_ids]
+              opts
             )
 
           :ok = serialize_unscoped_batch(opts)
@@ -1045,21 +1045,22 @@ defmodule Barkpark.Content.Mutations do
     type = attrs["_type"] || attrs["type"]
     id = attrs["_id"] || attrs["doc_id"]
 
-    case id && type && create_if_not_exists_existing(id, type, dataset, opts) do
+    case id && type && CreateDestination.find_for_create_if_not_exists(id, type, dataset, opts) do
       {:ok, existing} ->
-        case ensure_rev(existing, if_rev(attrs)) do
-          :ok -> {:ok, existing, "noop"}
-          err -> err
-        end
+        create_if_not_exists_noop(existing, attrs)
 
       _ ->
-        with :ok <-
-               run_mutate_door_fences(:before_rev, type, nil, attrs, dataset, opts),
+        with :ok <- run_mutate_door_fences(:before_rev, type, nil, attrs, dataset, opts),
              :ok <-
                ensure_read_only_unchanged(type, nil, incoming_content(attrs), id, dataset, opts),
-             {:ok, doc} <- Content.create_document(type, attrs, dataset, opts) do
-          warn_create_over_published("createIfNotExists", type, id, dataset, opts, doc)
-          {:ok, doc, "create"}
+             {:ok, doc, op} <-
+               CreateDestination.create_if_not_exists(type, attrs, dataset, id, opts) do
+          if op == "create" do
+            warn_create_over_published("createIfNotExists", type, id, dataset, opts, doc)
+            {:ok, doc, op}
+          else
+            create_if_not_exists_noop(doc, attrs)
+          end
         end
     end
   end
@@ -1396,16 +1397,8 @@ defmodule Barkpark.Content.Mutations do
   @spec mutation_verbs() :: [String.t()]
   def mutation_verbs, do: @mutation_verbs
 
-  defp create_if_not_exists_existing(id, type, dataset, opts) do
-    case Content.get_document(DraftId.draft_id(id), type, dataset, opts) do
-      {:ok, _} = found ->
-        found
-
-      _ ->
-        if DraftId.draft?(id),
-          do: {:error, :not_found},
-          else: Content.get_document(DraftId.published_id(id), type, dataset, opts)
-    end
+  defp create_if_not_exists_noop(existing, attrs) do
+    with :ok <- ensure_rev(existing, if_rev(attrs)), do: {:ok, existing, "noop"}
   end
 
   # The first @id_type_verbs key present with a MAP payload that omits `id` or
