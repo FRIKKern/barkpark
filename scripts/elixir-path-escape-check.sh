@@ -282,36 +282,10 @@ scripts/prod-build-cache-guard.sh'
 #   in the DISPATCH set, so a PR editing EITHER side runs this required suite —
 #   one door watched and the other open is not a lock. Two exact files, never
 #   `js/**` or `templates/**`: the trees would be far more CI than this buys.
-#   THE THREE bp-graph.js MIRROR ENTRIES, read by
-#   api/test/barkpark_web/static/bp_graph_escape_lock_test.exs (task-e3cf9937e4762bb0):
-#     web/public/bp-graph.js
-#     templates/search-starter/public/bp-graph.js
-#     templates/astro-search-starter/public/bp-graph.js
-#   The graph widget ships as FOUR byte-identical copies; api/priv/static/assets
-#   holds the canonical one and the other three are what actually serve the
-#   page. The test asserts the four-copy identity AND that every innerHTML sink
-#   in the canonical copy escapes its server strings. Its only prior locks —
-#   web/__tests__/graph-xss.test.ts and scripts/check-bp-graph-drift.sh via
-#   bp-graph-drift.yml — are both ADVISORY, so the escape could be stripped and
-#   merged past the required set.
-#   Declared for BOTH of this list's effects, and the second is again the point:
-#   without these three rows a PR that edits ONLY a mirror skips the Elixir
-#   suite, and the identity assertion never runs on the one PR that breaks it.
-#   Three EXACT files, never `web/**` or `templates/**` (see the note above on
-#   why the bare templates tree stays out). The widget is a generated artifact
-#   touched only when the graph is rebuilt, so the full-suite cost is rare.
-#   The reads are written INLINE at the read site — `Path.join(@repo_root,
-#   "web/public/bp-graph.js")`. That USED TO BE load-bearing: with the same
-#   three paths held in a module attribute and joined from it, the census
-#   resolved 50 reads, printed OK, and dispatched on none of them, because a
-#   path constant one binding away from its `Path.join` was a blind spot of
-#   every door below. SHAPE 8 (`-rootattr`, task-5a00c588a808f523 /
-#   task-c605ea24bbe5066c) closed that door — re-measured on 974d3d2cb, the
-#   attribute form now reds exactly as the inline form does — so the inline
-#   spelling stays because it reads better, not because this census needs it.
-#   api/test/barkpark_web/static/bp_graph_escape_lock_test.exs still carries
-#   the old comment saying inline is REQUIRED; that sentence is now history and
-#   the api lane owns correcting it.
+#   GRAPH DRIFT INPUTS. The escape lock in bp_graph_escape_lock_test.exs scans
+#   the canonical renderer and runs design/bp-graph-copies.mjs to check the
+#   shipped mirrors. The checker and the three mirror paths dispatch the
+#   required Elixir suite when any of them changes.
 #   THE scaffy-duels METER ENTRIES (2026-09-11, pds-w49-meter-ci-decision) are
 #   the wiring half of METER.md §6's decision. `tooling/scaffy-duels/meter.py` is
 #   the executable half of the cost standard; it was fast, self-proving and
@@ -441,6 +415,7 @@ docs/api-v1.md
 js/packages/react/src/client.ts
 internal/cli/capsbrief.go
 internal/cli/offline_help_manifest.json
+design/bp-graph-copies.mjs
 docs/api/error-codes.md
 docs/openapi.json
 internal/chat/testdata/**

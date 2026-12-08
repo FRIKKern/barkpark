@@ -51,6 +51,7 @@ import { spawnSync } from "node:child_process";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { join } from "node:path";
+import { CANONICAL_REL, GRAPH_MIRRORS, compareGraphMirror, unregisteredGraphCopies } from "./bp-graph-copies.mjs";
 import { evaluateMirror } from "./paper-editor-mirror.mjs";
 import { ASSET_MANIFEST, assembleAsset, validateFragmentSizes } from "../api/assets/paper-editor/scripts/source-assets.mjs";
 import "./derive.mjs"; // loaded here, before the modules below, as before the split
@@ -88,6 +89,11 @@ export { attribute, lostLines, MANIFEST_PATH, readManifest, regionDigest, region
 // The raw surface sink sync-barkpark owns. Named here because a bare design tree may not hold that script.
 const RAW_SURFACE_SINK = "api/assets/paper-surface/paper-surface.css";
 
+const GRAPH_PALETTE = {
+  name: "bp-graph palette", path: CANONICAL_REL, kind: "css",
+  markerBegin: GRAPH_PALETTE_MARKER_BEGIN, markerEnd: GRAPH_PALETTE_MARKER_END, build: graphPaletteBlock,
+};
+
 // ── artifact registry ────────────────────────────────────────────────────────
 // kind "css"             : splice content between a marker block. The shared
 //                          BEGIN/END GENERATED: tokens marker by default; an
@@ -95,6 +101,7 @@ const RAW_SURFACE_SINK = "api/assets/paper-surface/paper-surface.css";
 //                          own a DISTINCT marker in a file that also carries the
 //                          tokens block elsewhere (the cloud SPA's app.js).
 // kind "go"/"ts"/"elixir"/"stylesheet": the build() is the WHOLE file.
+// kind "graph-mirror"     : copy the whole canonical renderer after its palette splice.
 export const ARTIFACTS = [
   { name: "cloud SPA", path: "cloud/priv/static/app.css", kind: "css", build: cloudBlock },
   { name: "cloud SPA theme ids", path: "cloud/priv/static/app.js", kind: "css",
@@ -126,14 +133,8 @@ export const ARTIFACTS = [
     markerBegin: TEMPLATE_TOKENS_MARKER_BEGIN, markerEnd: TEMPLATE_TOKENS_MARKER_END, build: webBlock },
   { name: "astro-search-starter theme tokens", path: "templates/astro-search-starter/src/styles/globals.css", kind: "css",
     markerBegin: TEMPLATE_TOKENS_MARKER_BEGIN, markerEnd: TEMPLATE_TOKENS_MARKER_END, build: webBlock },
-  { name: "bp-graph palette (1/4)", path: "api/priv/static/assets/bp-graph.js", kind: "css",
-    markerBegin: GRAPH_PALETTE_MARKER_BEGIN, markerEnd: GRAPH_PALETTE_MARKER_END, build: graphPaletteBlock },
-  { name: "bp-graph palette (2/4)", path: "web/public/bp-graph.js", kind: "css",
-    markerBegin: GRAPH_PALETTE_MARKER_BEGIN, markerEnd: GRAPH_PALETTE_MARKER_END, build: graphPaletteBlock },
-  { name: "bp-graph palette (3/4)", path: "templates/search-starter/public/bp-graph.js", kind: "css",
-    markerBegin: GRAPH_PALETTE_MARKER_BEGIN, markerEnd: GRAPH_PALETTE_MARKER_END, build: graphPaletteBlock },
-  { name: "bp-graph palette (4/4)", path: "templates/astro-search-starter/public/bp-graph.js", kind: "css",
-    markerBegin: GRAPH_PALETTE_MARKER_BEGIN, markerEnd: GRAPH_PALETTE_MARKER_END, build: graphPaletteBlock },
+  GRAPH_PALETTE,
+  ...GRAPH_MIRRORS.map((path) => ({ name: "bp-graph mirror", path, kind: "graph-mirror" })),
   { name: "BarkUI sheet", path: "api/priv/barkui/tokens.css", kind: "stylesheet", build: barkuiSheet },
 ];
 
@@ -164,8 +165,18 @@ const htmlMarkerRe = new RegExp(
 // artifact everything outside the marker is legitimately hand-written and must not
 // affect attribution, and for a whole-file (go/ts/elixir) artifact the region IS
 // the file. Both are always the exact bytes that a --write would swap.
-export function evaluate(a) {
+export function evaluate(a, graphSource) {
   const abs = join(repoRoot, a.path);
+  if (a.kind === "graph-mirror") {
+    const source = graphSource ?? evaluate(GRAPH_PALETTE);
+    if (source.error) return { ...a, abs, error: `cannot generate ${a.path}: ${source.error}` };
+    const expectedRegion = Buffer.from(source.expected);
+    const { current: currentRegion, drift, error } = compareGraphMirror(repoRoot, a.path, expectedRegion);
+    return {
+      ...a, abs, current: currentRegion?.toString("utf8") ?? null, expected: source.expected,
+      currentRegion, expectedRegion, drift, error,
+    };
+  }
   let current;
   try { current = readFileSync(abs, "utf8"); }
   catch { current = null; }
@@ -203,7 +214,10 @@ export function evaluate(a) {
   return { ...a, abs, current, expected, currentRegion: m[2], expectedRegion: content };
 }
 
-export function evaluateAll() { return ARTIFACTS.map(evaluate); }
+export function evaluateAll() {
+  const graphSource = evaluate(GRAPH_PALETTE);
+  return ARTIFACTS.map((a) => a === GRAPH_PALETTE ? graphSource : evaluate(a, graphSource));
+}
 
 function reportUnattributed(u, label = "REFUSED") {
   console.error(`  ${label} ${u.name} (${u.path})`);
@@ -222,6 +236,12 @@ function reportUnattributed(u, label = "REFUSED") {
 }
 
 function run(mode, { force = false } = {}) {
+  const unregistered = unregisteredGraphCopies(repoRoot);
+  if (unregistered.length) {
+    for (const path of unregistered) console.error(`  UNREGISTERED MIRROR ${path}`);
+    process.exitCode = 1;
+    return;
+  }
   const results = evaluateAll();
   const regions = readManifest() ?? {};
   let changed = 0, errored = 0;
@@ -282,11 +302,12 @@ function run(mode, { force = false } = {}) {
   // some old, and a check.mjs run that cannot tell you which.
   const units = [...results, ...(mirrorUnit ? [mirrorUnit] : [])];
   for (const u of units) {
-    u.drift = !u.error && u.current !== u.expected;
+    u.drift ??= !u.error && u.current !== u.expected;
     u.attribution = u.error ? "unknown" : attribute(u, regions);
     // Only a write that REPLACES bytes can destroy them. A region already equal to
     // what we would emit is not at risk, whatever the ledger says about it.
-    u.blocked = u.drift && u.attribution !== "attributed";
+    const missingGraphMirror = u.kind === "graph-mirror" && u.current === null;
+    u.blocked = u.drift && u.attribution !== "attributed" && !missingGraphMirror;
   }
   // A surface fragment has a size limit, and past it nothing can assemble the surface.
   // Refuse here, before any file is written, and name the limit.
@@ -396,7 +417,7 @@ function run(mode, { force = false } = {}) {
     process.exit(1);
   }
   if (mode !== "write" && changed) {
-    console.error(`\nemit --check: ${changed} artifact(s) DRIFTED from design/tokens.json or are UNATTRIBUTED. Fix: node design/emit.mjs --write`);
+    console.error(`\nemit --check: ${changed} artifact(s) DRIFTED or are UNATTRIBUTED. Fix: node design/emit.mjs --write`);
     process.exit(1);
   }
   const total = results.length + 1; // + paper-editor mirror
