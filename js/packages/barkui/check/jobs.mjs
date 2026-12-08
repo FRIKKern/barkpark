@@ -140,13 +140,6 @@ export function materialize(dir = partsDir, env = process.env, base = env.RUNNER
   return into
 }
 
-/** The folder for a job's final proof page, with a copy of each part it displays. */
-export function pageOf(dir, names, base = process.env.RUNNER_TEMP || tmpdir()) {
-  const into = mkdtempSync(join(base, 'barkui-job-page-'))
-  for (const name of names) cpSync(join(dir, name), join(into, name), { recursive: true })
-  return into
-}
-
 /** The fewest groups of at most perJob parts, sizes within one of each other, the heaviest parts spread apart. The
     parts are dealt out heaviest first (by `weigh`, check/part-weights.mjs; equal weights by name), in rounds: each
     part goes to the lightest group by summed weight among those holding the fewest parts so far (equal loads: the

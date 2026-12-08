@@ -2,20 +2,20 @@
 // Chromium with real input events, writes proof.json, and rebuilds the page so
 // its lights show this run. A part whose run failed in any way (a step, a
 // light, a page error, a time limit) gets no light on, and says why.
-import { copyFileSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { partsDir } from '../build/parts.mjs'
-import { buildShowroom, foundationHash, outDir, proofPath, root, skinNames, tokensPath, uiSdkVersion } from '../build/showroom.mjs'
+import { buildShowroom, outDir, proofPath, root, skinNames, tokensPath, uiSdkVersion } from '../build/showroom.mjs'
 import { AT_ONCE, capacitySentence, PER_JOB } from './capacity.mjs'
 import { unread } from './coverage.mjs'
 import { readPartCss, sameAsShipped } from './cssom.mjs'
 import { limit } from './limit.mjs'
-import { noscript, phone, pressed, skinsAndSchemes, styleBaseline, surfacesOf } from './proofs.mjs'
+import { assertFormNames, noscript, phone, pressed, skinsAndSchemes, styleBaseline, surfacesOf } from './proofs.mjs'
 import { waitLine } from '../build/sheet-waits.mjs'
 import { VIEW_PAGES } from './view-pages.mjs'
 import { launch, refusals } from './acts.mjs'
-import { pageOf, startOrder } from './jobs.mjs'
+import { startOrder } from './jobs.mjs'
 import { writePartPage } from './part-page.mjs'
 import { nearLine, timeLine } from './part-time.mjs'
 
@@ -90,20 +90,21 @@ export async function runCheck({ dir = partsDir, out = outDir, proofFile = proof
   const styles = {}
   const drop = () => written.forEach((f) => rmSync(f, { force: true }))
   try {
-    for (const [i, part] of mine.entries()) {
+    await assertFormNames(browser, pathToFileURL(built.file).href)
+    for (const part of mine) {
       pages[part.name] = writePartPage(built.file, order, part.name)
       written.push(pages[part.name])
       const base = writePartPage(bare.file, order, part.name)
       written.push(base)
-      styles[part.name] = await styleBaseline(browser, pathToFileURL(base).href, { readFormNames: i === 0 })
+      styles[part.name] = await styleBaseline(browser, pathToFileURL(base).href)
     }
   } catch (e) {
     await browser.close()
     drop()
-    log(`check: reading the showroom baseline: ${e.message}`)
+    log(`check: reading the showroom: ${e.message}`)
     return { ok: false, proof: null }
   }
-  const proof = { ranAt: new Date().toISOString(), browser: `Chromium ${browser.version()}`, uiSdk: uiSdkVersion, foundation: foundationHash(), parts: {}, errors: [] }
+  const proof = { ranAt: new Date().toISOString(), browser: `Chromium ${browser.version()}`, uiSdk: uiSdkVersion, foundation: built.foundation, parts: {}, errors: [] }
   // Parts run AT_ONCE at a time, each in its own pages of the one browser, lightest first (check/jobs.mjs startOrder),
   // so a job's heaviest part starts last, as the others end; each part's lines print together when it ends, and
   // proof.json keeps the parts in folder order.
@@ -181,13 +182,8 @@ export async function runCheck({ dir = partsDir, out = outDir, proofFile = proof
   writeFileSync(proofFile, JSON.stringify(proof, null, 2) + '\n')
   // The job's final proof page shows its own parts and their followers.
   const next = names?.map((n) => order[order.indexOf(n) + 1]).filter(Boolean)
-  const proofDir = names ? pageOf(dir, [...new Set([...names, ...next])]) : dir
-  try {
-    await buildShowroom({ dir: proofDir, out, proof: proofFile, quiet: true })
-    if (names) copyFileSync(sheet, join(out, 'barkui.css'))
-  } finally {
-    if (names) rmSync(proofDir, { recursive: true, force: true })
-  }
+  const showNames = names ? [...names, ...next] : null
+  await buildShowroom({ dir, out, proof: proofFile, quiet: true, showNames, plantCss: names ? plantCss : '' })
   for (const e of proof.errors) log(`error: ${e}`)
   log(nearLine(Object.fromEntries(mine.map((part, i) => [part.name, done[i].ms])), PART_MS))
   const failedParts = Object.entries(proof.parts).filter(([, p]) => p.failed)

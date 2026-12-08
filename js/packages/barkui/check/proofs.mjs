@@ -98,22 +98,30 @@ export async function open(ctx, { width = 1440, height = 900, js = true, mobile 
   return page
 }
 
-/** The page's styling as the build alone leaves it: the same page, built with no demo. */
-export async function styleBaseline(browser, url, { readFormNames = false } = {}) {
+async function readReadyPage(browser, url, label, read) {
   const context = await browser.newContext({ colorScheme: 'light', reducedMotion: 'reduce' })
   try {
     const page = await context.newPage()
-    await limit(page.goto(url), 15000, 'opening the baseline page')
+    await limit(page.goto(url), 15000, `opening the ${label} page`)
     await page.waitForSelector('html[data-ready]', { timeout: 15000 })
-    if (readFormNames) {
-      const shared = await page.evaluate(sharedFormNames)
-      if (shared.length) throw new Error(shared.map(([name, parts]) =>
-        `form name ${JSON.stringify(name)} is shared by ${parts.map((part) => `parts/${part}`).join(', ')}`).join('; '))
-    }
-    return await (await styleReader(page))()
+    return await read(page)
   } finally {
     await context.close()
   }
+}
+
+/** The page's styling as the build alone leaves it: the same page, built with no demo. */
+export function styleBaseline(browser, url) {
+  return readReadyPage(browser, url, 'baseline', async (page) => (await styleReader(page))())
+}
+
+/** Read form ownership on the full showroom after the SDK and demos have run. */
+export function assertFormNames(browser, url) {
+  return readReadyPage(browser, url, 'showroom', async (page) => {
+    const shared = await page.evaluate(sharedFormNames)
+    if (shared.length) throw new Error(shared.map(([name, parts]) =>
+      `form name ${JSON.stringify(name)} is shared by ${parts.map((part) => `parts/${part}`).join(', ')}`).join('; '))
+  })
 }
 
 // The browser knows which controls share a form, including SDK controls after upgrade. Controls outside a

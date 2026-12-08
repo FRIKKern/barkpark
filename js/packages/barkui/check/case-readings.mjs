@@ -103,7 +103,7 @@ export const CASE_READINGS = {
       "a part folder without press.mjs fails the run": 0.0,
     },
   },
-  // These password and state cases ran in the rest job recorded on main, outside the cross-group PR's run.
+  // These state cases ran in the rest job recorded on main, outside the cross-group PR's run.
   restOnMain: {
     job: 146992065298,
     run: 47922118038,
@@ -112,8 +112,15 @@ export const CASE_READINGS = {
       "states, a narrowed drive: the row of a control the drive leaves out is red by its name, and the driven control is read": 12.8,
       "states, a narrowed drive: a selector that matches no live control stops the part by name": 5.1,
       "states, by the press steps: pending reached by the steps, and a box open only after a press step, each fail by name": 10.9,
-      "password eye: a shown eye with a transparent slash layer fails the press check": 2.2,
-      "password eye: a shown eye drawn like the hidden eye fails the press check": 2.2,
+    },
+  },
+  restPasswordEye: {
+    job: 147276831106,
+    run: 47972050361,
+    commit: "6fee30bcd0",
+    cases: {
+      "password eye: a shown eye with a transparent slash layer fails the press check": 2.1,
+      "password eye: a shown eye drawn like the hidden eye fails the press check": 2.1,
     },
   },
   states: {

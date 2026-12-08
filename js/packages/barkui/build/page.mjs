@@ -1,6 +1,6 @@
 // The showroom page as one string. Parts arrive from discovery; proof lights
 // arrive from dist/proof.json, written by the check. A light is on only when
-// the last run proved it for this exact part folder and foundation.
+// the last run proved it for this part in the same full showroom.
 /** The sheet's surfaces; the switch sets data-surface on every part's stage. */
 export const SURFACES = ['base', 'raised', 'sunken', 'inverse']
 
@@ -20,7 +20,7 @@ export function lightState(part, proof, foundation, key) {
   const run = proof?.parts?.[part.name]
   if (!run?.lights?.[key]) return { on: false, why: 'not run yet' }
   if (run.hash !== part.hash) return { on: false, why: 'stale: the part folder changed after the run' }
-  if (proof.foundation !== foundation) return { on: false, why: 'stale: tokens, base styles, UI SDK or the check changed after the run' }
+  if (proof.foundation !== foundation) return { on: false, why: 'stale: the full showroom or its check changed after the run' }
   if (run.failed || proof.errors?.length) return { on: false, why: 'the last run failed' }
   const l = run.lights[key]
   return { on: l.pass === true, why: l.detail || (l.pass ? 'proved' : 'failed') }

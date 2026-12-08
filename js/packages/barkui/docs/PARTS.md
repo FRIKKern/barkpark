@@ -56,9 +56,10 @@ neither base.css nor a part mixes a tint of its own.
   edge is at least 3:1 on every Tab stop on the base surface), light and dark (the same, in dark), a
   390px window read in full in every skin, scheme and surface, printed and seen with no script (see
   "What part.css may condition on" for which light crosses what). The page shows a light only when the
-  last run passed and proved it for the same part folder, tokens, base styles, UI SDK version, SDK seam and check
-  code. It exits non-zero on an incomplete folder, a failed step, an unlit light, any page error or
-  network request, a step (5s) or part (120s for each part running at the same time) past its time
+  last run passed and proved it for the same full showroom, including every part folder and the bundled script,
+  plus the tokens, base styles, UI SDK version, SDK seam and check code. It exits non-zero on an incomplete folder,
+  a failed step, an unlit light, any page error or network request, a step (5s) or part (120s for each part running
+  at the same time) past its time
   limit, or more parts than one CI job holds (see "How many parts the check holds"). `node check/run.mjs
   --group k --parts …` is one CI job: it checks only that group's parts, on the page built from all of them.
 - For a part with a React face, the showroom renders the nodes of `example.html` through the
