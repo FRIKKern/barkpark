@@ -123,17 +123,7 @@ defmodule Barkpark.Tenancy.WorkspaceBundle.ImportConfinement.Rows do
     kind = Map.get(catalog.kinds, table)
     ws_id = ws_id!(manifest)
     cols = entry["columns"] || []
-    col_list = Enum.map_join(cols, ", ", &qi/1)
-    tmp = "_bp_conf_#{:erlang.unique_integer([:positive])}"
-
-    Repo.query!(
-      "CREATE TEMP TABLE #{qi(tmp)} (LIKE #{qi(table)} INCLUDING DEFAULTS) ON COMMIT DROP",
-      []
-    )
-
-    stream = Ecto.Adapters.SQL.stream(Repo, "COPY #{qi(tmp)} (#{col_list}) FROM STDIN", [])
-    Enum.into(copy_source(dump), stream)
-
+    {tmp, col_list} = stage_member!(table, cols, dump)
     ws = Catalog.uuid_literal!(ws_id)
 
     written =
@@ -169,13 +159,85 @@ defmodule Barkpark.Tenancy.WorkspaceBundle.ImportConfinement.Rows do
     keys = Catalog.order_columns(Repo, table)
     refuse_takeover!(table, tmp, keys, kind, ws)
 
+    insert!(table, col_list, tmp, upsert_clause(keys, cols))
+  end
+
+  @doc "Stage unconfined seats and drop entries whose user no longer exists."
+  # The user locks precede the DDL locks on member tables: hard deprovision
+  # takes FOR UPDATE on the user before reading or deleting seats. Keep only
+  # seats backed by a user locked in this statement, through restore commit.
+  # sobelow_skip ["SQL.Query"]
+  def prepare_seats!(%{"columns" => cols}, dump) do
+    {tmp, _} = staged = stage_member!("workspace_memberships", cols, dump)
+
+    Repo.query!(
+      """
+      WITH locked_users AS MATERIALIZED (
+        SELECT u.id FROM users u
+        WHERE EXISTS (
+          SELECT 1 FROM #{qi(tmp)} s WHERE s.principal_type = 'user' AND s.principal_id = u.id
+        )
+        ORDER BY u.id FOR KEY SHARE
+      )
+      DELETE FROM #{qi(tmp)} s
+      WHERE s.principal_type = 'user'
+        AND NOT EXISTS (SELECT 1 FROM locked_users u WHERE u.id = s.principal_id)
+      """,
+      []
+    )
+
+    staged
+  end
+
+  @doc "Write the staged seats during the bundle's member pass."
+  def restore_seats!(entry, {tmp, col_list}, mode) do
+    clause =
+      case {entry["import_strategy"], mode} do
+        {"copy", :clean} -> ""
+        {"copy", :merge} -> seat_upsert_clause(entry)
+        {"insert_on_conflict", _} -> "ON CONFLICT DO NOTHING"
+      end
+
+    %{num_rows: written} = insert!("workspace_memberships", col_list, tmp, clause)
+    Repo.query!("DROP TABLE #{qi(tmp)}", [])
+    written
+  end
+
+  defp seat_upsert_clause(%{"order_columns" => keys, "columns" => cols})
+       when is_list(keys) and keys != [],
+       do: upsert_clause(keys, cols)
+
+  defp seat_upsert_clause(entry) do
+    raise InvalidBundleError,
+      code: "invalid_bundle",
+      message:
+        "merge import needs a non-empty order_columns arbiter for workspace_memberships, " <>
+          "got #{inspect(entry["order_columns"])} — re-export the bundle with a current manifest"
+  end
+
+  # sobelow_skip ["SQL.Query", "SQL.Stream"]
+  defp stage_member!(table, cols, dump) do
+    col_list = Enum.map_join(cols, ", ", &qi/1)
+    tmp = "_bp_import_#{:erlang.unique_integer([:positive])}"
+
+    Repo.query!(
+      "CREATE TEMP TABLE #{qi(tmp)} (LIKE #{qi(table)} INCLUDING DEFAULTS) ON COMMIT DROP",
+      []
+    )
+
+    stream = Ecto.Adapters.SQL.stream(Repo, "COPY #{qi(tmp)} (#{col_list}) FROM STDIN", [])
+    Enum.into(copy_source(dump), stream)
+    {tmp, col_list}
+  end
+
+  defp upsert_clause(keys, cols) do
     action =
       case cols -- keys do
         [] -> "DO NOTHING"
         upd -> "DO UPDATE SET " <> Enum.map_join(upd, ", ", &"#{qi(&1)} = EXCLUDED.#{qi(&1)}")
       end
 
-    insert!(table, col_list, tmp, "ON CONFLICT (#{Enum.map_join(keys, ", ", &qi/1)}) #{action}")
+    "ON CONFLICT (#{Enum.map_join(keys, ", ", &qi/1)}) #{action}"
   end
 
   # See import_member!/5: quoted identifiers only.

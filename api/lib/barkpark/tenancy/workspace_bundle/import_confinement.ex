@@ -2,11 +2,12 @@ defmodule Barkpark.Tenancy.WorkspaceBundle.ImportConfinement do
   @moduledoc """
   A workspace bundle import by a caller the operator allowlist does not NAME
   stays inside the bundle's own workspace (task-1a6cde75b0adae76). A listed
-  operator's import never enters this module.
+  operator skips the confinement checks. Both paths lock users whose seats
+  can be restored.
 
   A bundle is an uploaded tar of raw `COPY` text, so every value in it is the
   uploader's choice. The engine (`WorkspaceBundle`) calls three hooks:
-  `begin!/3` before any write, `import!/5` per member, `settle!/2` after the
+  `begin!/4` before any write, `import!/5` per member, `settle!/2` after the
   members land.
 
   ## In every mode
@@ -46,7 +47,7 @@ defmodule Barkpark.Tenancy.WorkspaceBundle.ImportConfinement do
 
   require Logger
 
-  alias Barkpark.Repo
+  alias Barkpark.{Accounts, Repo}
   alias Barkpark.Tenancy.Auth, as: TenancyAuth
   alias Barkpark.Tenancy.Membership
   alias Barkpark.Tenancy.WorkspaceBundle.ImportConfinement.Rows
@@ -92,12 +93,26 @@ defmodule Barkpark.Tenancy.WorkspaceBundle.ImportConfinement do
   end
 
   @doc """
-  Hook before any write: `nil` for an unconfined import, else the state the
-  other hooks take. Reads the catalog while every member FK still exists.
+  Prepare before taking the import's DDL locks. Lock users whose seats may
+  be restored or granted until the transaction finishes.
   """
-  def begin!(%{confine: false}, _manifest, _mode), do: nil
+  def begin!(%{confine: false, grant: grant}, manifest, dumps, _mode) do
+    lock_grantee(grant)
 
-  def begin!(%{confine: true, grant: grant}, manifest, mode) do
+    entry =
+      Enum.find(manifest["tables"], fn
+        %{"name" => "workspace_memberships", "row_count" => count} -> count > 0
+        _ -> false
+      end)
+
+    if entry do
+      dump = Map.get(dumps, "workspace_memberships", "")
+      {:unconfined, Rows.prepare_seats!(entry, dump)}
+    end
+  end
+
+  def begin!(%{confine: true, grant: grant}, manifest, _dumps, mode) do
+    lock_grantee(grant)
     enforce? = mode() == :enforce
     ws_id = Rows.ws_id!(manifest)
     prior = read_operator_columns(ws_id)
@@ -119,7 +134,24 @@ defmodule Barkpark.Tenancy.WorkspaceBundle.ImportConfinement do
     }
   end
 
-  @doc "Hook per member. Unconfined, it calls the engine's own `import_member/3`."
+  defp lock_grantee({id, "user"}) do
+    if match?({:ok, _}, Ecto.UUID.dump(id)), do: Accounts.lock_user_for_reference(id)
+  end
+
+  defp lock_grantee(_), do: :ok
+
+  @doc "Hook per member. Unconfined imports use the engine for other tables."
+  def import!(state, entry, dumps, mode, import_member)
+
+  def import!({:unconfined, staged}, %{"name" => "workspace_memberships"} = entry, dumps, mode, _) do
+    written = Rows.restore_seats!(entry, staged, mode)
+    release!(dumps["workspace_memberships"])
+    written
+  end
+
+  def import!({:unconfined, _}, entry, dumps, mode, import_member),
+    do: import!(nil, entry, dumps, mode, import_member)
+
   def import!(state, %{"name" => table} = entry, dumps, mode, import_member) do
     dump = Map.get(dumps, table, "")
 
@@ -155,6 +187,7 @@ defmodule Barkpark.Tenancy.WorkspaceBundle.ImportConfinement do
   would have done (`:confinement_observed`).
   """
   def settle!(stats, nil), do: stats
+  def settle!(stats, {:unconfined, _}), do: stats
 
   def settle!(stats, state) do
     carried = settle_workspace_row!(state)
@@ -305,8 +338,14 @@ defmodule Barkpark.Tenancy.WorkspaceBundle.ImportConfinement do
 
   defp seated_users(ws_id) do
     Repo.query!(
-      "SELECT principal_id::text FROM workspace_memberships " <>
-        "WHERE workspace_id = $1::uuid AND principal_type = 'user'",
+      """
+      SELECT u.id::text FROM users u
+      WHERE EXISTS (
+        SELECT 1 FROM workspace_memberships m
+        WHERE m.workspace_id = $1::uuid AND m.principal_type = 'user' AND m.principal_id = u.id
+      )
+      ORDER BY u.id FOR KEY SHARE
+      """,
       [Ecto.UUID.dump!(ws_id)]
     ).rows
     |> List.flatten()

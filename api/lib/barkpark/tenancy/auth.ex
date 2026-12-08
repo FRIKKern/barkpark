@@ -263,6 +263,13 @@ defmodule Barkpark.Tenancy.Auth do
   defp insert_membership(%Ecto.Changeset{valid?: true, changes: %{principal_type: "user"}} = cs) do
     user_id = Ecto.Changeset.get_field(cs, :principal_id)
 
+    # The :binary_id cast accepts strings that are invalid UUIDs. Preserve
+    # the insert's change error before the user lookup can raise a cast error.
+    if Ecto.UUID.dump(user_id) == :error do
+      raise Ecto.ChangeError,
+            "value #{inspect(user_id)} for principal_id does not match type :binary_id"
+    end
+
     # Seats have a polymorphic principal ID. Hold the same lock a user
     # foreign key would take until the insert commits.
     {:ok, result} =

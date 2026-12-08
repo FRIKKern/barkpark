@@ -107,12 +107,8 @@ defmodule Barkpark.Audit do
         end
       end)
 
-    # POST-COMMIT: bridge to any auth-event webhook subscriptions (era-w7).
-    # Deliberately outside the advisory-locked transaction — a slow endpoint or
-    # a webhook error must never block or roll back the audit chain. Best-effort
-    # + isolated: dispatch spawns its own supervised tasks and can't crash emit.
     with {:ok, %Event{} = event} <- result do
-      safe_bridge(event)
+      Repo.after_commit(fn -> safe_bridge(event) end)
     end
 
     result
@@ -198,18 +194,16 @@ defmodule Barkpark.Audit do
     events = Process.delete(@flushed_key) || []
 
     if outcome == :committed and events != [] do
-      # The bridge's subscription lookup is a query per row; a batch's rows
-      # take it on a supervised task, off the request, as `emit/1`'s single
-      # row takes its delivery. Inline where the bridge itself runs inline
-      # (`:audit_dispatch_async` false, config/test.exs).
-      if Application.get_env(:barkpark, :audit_dispatch_async, true) do
-        {:ok, _} =
+      Repo.after_commit(fn ->
+        # A batch runs its per-event subscription queries off the request.
+        if Application.get_env(:barkpark, :audit_dispatch_async, true) do
           Task.Supervisor.start_child(Barkpark.TaskSupervisor, fn ->
             Enum.each(events, &safe_bridge/1)
           end)
-      else
-        Enum.each(events, &safe_bridge/1)
-      end
+        else
+          Enum.each(events, &safe_bridge/1)
+        end
+      end)
     end
 
     :ok

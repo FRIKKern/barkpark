@@ -560,9 +560,21 @@ defmodule Barkpark.Scim do
           {:ok, term()} | {:error, term()}
   def group_transaction(%Organization{} = org, fun) do
     Repo.transact(fn ->
-      scope = group_scope(org)
-      Audit.lock_chains!([nil | scope.workspace_ids])
-      fun.(scope)
+      candidate_ids = workspace_ids(org)
+      Audit.lock_chains!([nil | candidate_ids])
+
+      # A transfer may commit while the audit locks are pending. FOR SHARE
+      # rechecks ownership and prevents a transfer until these writes commit.
+      ids =
+        Repo.all(
+          from w in Workspace,
+            where: w.id in ^candidate_ids and w.organization_id == ^org.id,
+            order_by: w.id,
+            select: w.id,
+            lock: "FOR SHARE"
+        )
+
+      fun.(%GroupScope{organization: org, workspace_ids: ids})
     end)
   end
 

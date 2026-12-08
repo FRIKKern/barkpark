@@ -66,25 +66,28 @@ defmodule Barkpark.Tenancy.WorkspaceBundle.LocalOnly do
     :ok
   end
 
-  @doc """
-  Hook per member: a local-only table is left out (its extracted member file is
-  released, 0 rows written); a member naming a local-only column is refused;
-  every other member goes on to `ImportConfinement.import!/5` unchanged.
-  """
+  @doc "Refuse local-only columns before staging any member that will be restored."
+  def check_columns!(manifest) do
+    for %{"name" => table} = entry <- manifest["tables"],
+        table not in @tables,
+        carried = local_columns_in(entry),
+        carried != [] do
+      raise InvalidBundleError,
+        code: "invalid_bundle",
+        message:
+          "#{table} carries #{Enum.join(carried, ", ")}, which only this database " <>
+            "sets; a workspace bundle never holds it"
+    end
+
+    :ok
+  end
+
+  @doc "Skip local-only tables and pass other members to the import hook."
   def import!(confined, %{"name" => table} = entry, dumps, mode, import_member) do
-    cond do
-      table in @tables ->
-        release!(Map.get(dumps, table, ""))
-
-      (carried = local_columns_in(entry)) != [] ->
-        raise InvalidBundleError,
-          code: "invalid_bundle",
-          message:
-            "#{table} carries #{Enum.join(carried, ", ")}, which only this database " <>
-              "sets; a workspace bundle never holds it"
-
-      true ->
-        ImportConfinement.import!(confined, entry, dumps, mode, import_member)
+    if table in @tables do
+      release!(Map.get(dumps, table, ""))
+    else
+      ImportConfinement.import!(confined, entry, dumps, mode, import_member)
     end
   end
 

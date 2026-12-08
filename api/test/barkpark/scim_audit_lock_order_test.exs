@@ -2,10 +2,13 @@ defmodule Barkpark.ScimAuditLockOrderTest do
   use ExUnit.Case, async: false
 
   import Barkpark.AccountsFixtures
+  import Ecto.Query
 
   alias Barkpark.{Accounts, Audit, Repo, Scim, Tenancy}
+  alias Barkpark.Accounts.Privacy
+  alias Barkpark.Audit.Event
   alias Barkpark.Scim.Group
-  alias Barkpark.Tenancy.{Auth, Workspace}
+  alias Barkpark.Tenancy.{Auth, Workspace, WorkspaceBundle}
   alias Ecto.Adapters.SQL.Sandbox
 
   test "group replacement and user deprovision can contend for the same seat" do
@@ -158,6 +161,164 @@ defmodule Barkpark.ScimAuditLockOrderTest do
     assert {:error, %Ecto.Changeset{}} = seat_result
   end
 
+  test "account erasure and SCIM deprovision serialize on the same user's sessions" do
+    {org, workspace, _outside, user} = setup_seats()
+    {:ok, _token} = Accounts.create_user_session_token(user)
+    parent = self()
+    trace = {__MODULE__, make_ref()}
+    supervisor = start_supervised!(Task.Supervisor)
+    scim_pid = backend_pid()
+
+    {result, erasure} =
+      rollback_after(fn ->
+        Audit.lock_chains!([nil, workspace.id])
+
+        erasure =
+          Task.Supervisor.async_nolink(supervisor, fn ->
+            :ok = Sandbox.checkout(Repo, sandbox: false)
+            pid = backend_pid()
+            send(parent, {trace, :erase_backend, pid})
+
+            trace_queries(trace, fn query, _params ->
+              if query =~ ~s(DELETE FROM "user_sessions") do
+                send(parent, {trace, :sessions_deleted})
+                await_erasure_release(trace, scim_pid, pid, deadline())
+              end
+            end)
+
+            try do
+              rollback_after(fn -> Privacy.erase_subject(user) end)
+            after
+              :telemetry.detach(trace)
+            end
+          end)
+
+        assert_receive {^trace, :erase_backend, erase_pid}, 5_000
+        assert erase_pid != scim_pid
+        await_erasure_release(trace, erase_pid, scim_pid, deadline())
+        {Scim.deprovision_user(org, user), erasure}
+      end)
+
+    send(erasure.pid, {trace, :scim_finished})
+    assert {:ok, %{sessions_revoked: 1}} = result
+    assert {:ok, %{sessions_deleted: 1}} = Task.await(erasure, 10_000)
+  end
+
+  test "an in-flight group update cannot write a seat after the workspace transfers" do
+    {org, workspace, _outside, user} = setup_seats()
+    slug = workspace.slug <> "-destination"
+    {:ok, destination} = Tenancy.create_organization(%{slug: slug, name: slug})
+    on_exit(fn -> Sandbox.unboxed_run(Repo, fn -> Repo.delete!(destination) end) end)
+
+    group =
+      Repo.insert!(%Group{organization_id: org.id, display_name: "Admins", role_name: "admin"})
+
+    parent = self()
+    supervisor = start_supervised!(Task.Supervisor)
+    transfer_pid = backend_pid()
+
+    {:ok, sync} =
+      Repo.transaction(fn ->
+        Audit.lock_chains!([nil, workspace.id])
+
+        sync =
+          Task.Supervisor.async_nolink(supervisor, fn ->
+            :ok = Sandbox.checkout(Repo, sandbox: false)
+            send(parent, {:sync_backend, backend_pid()})
+
+            rollback_after(fn ->
+              result = Scim.replace_group_members(org, group, [user.id])
+              seat = Auth.membership(user, workspace.id)
+
+              events =
+                Repo.aggregate(
+                  from(e in Event,
+                    where:
+                      e.workspace_id == ^workspace.id and e.action == "role_changed" and
+                        e.subject == ^user.id
+                  ),
+                  :count
+                )
+
+              {result, seat.role, events}
+            end)
+          end)
+
+        assert_receive {:sync_backend, pid}, 5_000
+        assert pid != transfer_pid
+        await_blocked_by(pid, transfer_pid, deadline())
+        assert {:ok, _} = Tenancy.assign_workspace_to_organization(workspace, destination.id)
+        sync
+      end)
+
+    assert {{:ok, %{added: 0, removed: 0, unmatched: [id]}}, "member", 0} =
+             Task.await(sync, 10_000)
+
+    assert id == user.id
+    assert Repo.get!(Workspace, workspace.id).organization_id == destination.id
+  end
+
+  test "an unconfined restore racing hard deprovision cannot recreate a deleted user's seat" do
+    {org, _workspace, outside, user} = setup_seats()
+    survivor = register_user("#{outside.slug}-survivor@example.com")
+    on_exit(fn -> Sandbox.unboxed_run(Repo, fn -> Repo.delete!(survivor) end) end)
+
+    {:ok, seat} = Auth.create_membership(outside.id, user.id, "member", "user")
+    {:ok, valid_seat} = Auth.create_membership(outside.id, survivor.id, "member", "user")
+    {:ok, bundle} = WorkspaceBundle.export(outside.id)
+    Repo.delete!(seat)
+    Repo.delete!(valid_seat)
+
+    parent = self()
+    supervisor = start_supervised!(Task.Supervisor)
+    deprovision_pid = backend_pid()
+
+    {:ok, restore} =
+      Repo.transaction(fn ->
+        assert {:ok, %{hard: true}} = Scim.deprovision_user(org, user, hard: true)
+
+        restore =
+          Task.Supervisor.async_nolink(supervisor, fn ->
+            :ok = Sandbox.checkout(Repo, sandbox: false)
+            send(parent, {:restore_backend, backend_pid()})
+            WorkspaceBundle.import_bundle(bundle, mode: :merge)
+          end)
+
+        assert_receive {:restore_backend, restore_pid}, 5_000
+        assert restore_pid != deprovision_pid
+        await_blocked_by(restore_pid, deprovision_pid, deadline())
+        restore
+      end)
+
+    assert {:ok, stats} = Task.await(restore, 30_000)
+    refute Accounts.get_user(user.id)
+    refute Auth.membership(user, outside.id)
+    assert Auth.membership(survivor, outside.id).id == valid_seat.id
+    assert stats.tables["workspace_memberships"] == 1
+  end
+
+  defp await_erasure_release(trace, pid, blocker, deadline) do
+    receive do
+      {^trace, phase} when phase in [:sessions_deleted, :scim_finished] -> :ok
+    after
+      0 ->
+        unless blocker in blocking_pids(pid) do
+          assert System.monotonic_time(:millisecond) < deadline,
+                 "expected session or audit lock wait"
+
+          Process.sleep(10)
+          await_erasure_release(trace, pid, blocker, deadline)
+        end
+    end
+  end
+
+  defp backend_pid do
+    %{rows: [[pid]]} = Repo.query!("SELECT pg_backend_pid()")
+    pid
+  end
+
+  defp deadline, do: System.monotonic_time(:millisecond) + 5_000
+
   defp setup_seats do
     :ok = Sandbox.checkout(Repo, sandbox: false)
     slug = "scim-race-#{System.unique_integer([:positive])}"
@@ -235,12 +396,15 @@ defmodule Barkpark.ScimAuditLockOrderTest do
   end
 
   defp await_blocked_by(pid, blocking_pid, deadline) do
-    %{rows: [[blockers]]} = Repo.query!("SELECT pg_blocking_pids($1::integer)", [pid])
-
-    unless blocking_pid in blockers do
-      assert System.monotonic_time(:millisecond) < deadline, "deprovision never waited for sync"
+    unless blocking_pid in blocking_pids(pid) do
+      assert System.monotonic_time(:millisecond) < deadline, "expected database lock wait"
       Process.sleep(10)
       await_blocked_by(pid, blocking_pid, deadline)
     end
+  end
+
+  defp blocking_pids(pid) do
+    %{rows: [[blockers]]} = Repo.query!("SELECT pg_blocking_pids($1::integer)", [pid])
+    blockers
   end
 end

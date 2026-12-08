@@ -759,6 +759,7 @@ defmodule Barkpark.Tenancy.WorkspaceBundle do
         # COPY): only tables the export writes, and one root row, the manifest's.
         assert_member_tables!(manifest)
         __MODULE__.RootRow.check!(manifest, dumps)
+        LocalOnly.check_columns!(manifest)
 
         # THEN: drain the deferred-trigger queue, or the DDL below cannot run.
         # The epic-ledger FKs into `documents` are DEFERRABLE INITIALLY
@@ -782,7 +783,7 @@ defmodule Barkpark.Tenancy.WorkspaceBundle do
         # the members land; see assert_root_slug_not_vacant_reserved!/2.
         vacant_reserved = vacant_reserved_slugs()
         assert_root_slug_not_vacant_reserved!(manifest, vacant_reserved)
-        confined = ImportConfinement.begin!(ctx, manifest, mode)
+        confined = ImportConfinement.begin!(ctx, manifest, dumps, mode)
 
         # PDS-D9 pre-flight runs FIRST among the import's own writes, before
         # any trigger/constraint DDL, so the empty-shell delete's FK cascades

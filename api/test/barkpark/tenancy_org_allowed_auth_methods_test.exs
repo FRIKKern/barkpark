@@ -11,6 +11,8 @@ defmodule Barkpark.TenancyOrgAllowedAuthMethodsTest do
   """
   use Barkpark.DataCase, async: true
 
+  import Barkpark.AccountsFixtures
+
   alias Barkpark.Tenancy
   alias Barkpark.Tenancy.Auth, as: TenancyAuth
   alias Barkpark.Tenancy.Organization
@@ -46,7 +48,7 @@ defmodule Barkpark.TenancyOrgAllowedAuthMethodsTest do
     :ok
   end
 
-  defp user_id, do: Ecto.UUID.generate()
+  defp user_id, do: register_user("org-policy-#{Ecto.UUID.generate()}@example.com").id
 
   # ── the column + setter ────────────────────────────────────────────────────
 

@@ -6,7 +6,12 @@ defmodule Barkpark.Webhooks.AuditWebhooksTest do
   use Barkpark.DataCase, async: false
 
   import Ecto.Query
-  alias Barkpark.{Audit, Repo, Tenancy, Webhooks}
+  import Barkpark.AccountsFixtures
+
+  alias Barkpark.{Audit, Repo, Scim, Tenancy, Webhooks}
+  alias Barkpark.Audit.Event
+  alias Barkpark.Scim.Group
+  alias Barkpark.Tenancy.Auth
   alias Barkpark.Webhooks.Dispatcher
 
   # A module-based adapter whose `post/3` echoes to a pid stored in config, so a
@@ -160,6 +165,47 @@ defmodule Barkpark.Webhooks.AuditWebhooksTest do
       [d] = Repo.all(from d in Barkpark.Webhooks.Delivery, where: d.endpoint_id == ^wh.id)
       assert d.source_kind == "audit"
       assert d.status == "ok"
+    end
+
+    test "a SCIM role webhook waits for the outer commit and is discarded on rollback", %{
+      org: org
+    } do
+      {:ok, workspace} = Tenancy.create_workspace(%{slug: "scim-audit-hook", name: "SCIM"})
+      {:ok, workspace} = Tenancy.assign_workspace_to_organization(workspace, org.id)
+      user = register_user("scim-audit-hook@example.com")
+      {:ok, _} = Auth.create_membership(workspace.id, user.id, "member", "user")
+
+      group =
+        Repo.insert!(%Group{organization_id: org.id, display_name: "Admins", role_name: "admin"})
+
+      wh = sub(%{"audit_categories" => ["membership"], "audit_actions" => ["role_changed"]})
+
+      assert {:error, :later_failure} =
+               Scim.group_transaction(org, fn scope ->
+                 assert {:ok, _} = Scim.add_group_member(scope, group, user.id)
+                 {:error, :later_failure}
+               end)
+
+      refute_received {:delivered, _, _}
+      assert Auth.membership(user, workspace.id).role == "member"
+      refute Repo.exists?(from e in Event, where: e.workspace_id == ^workspace.id)
+
+      assert {:ok, _} =
+               Scim.group_transaction(org, fn scope ->
+                 result = Scim.add_group_member(scope, group, user.id)
+                 refute_received {:delivered, _, _}
+                 result
+               end)
+
+      assert_receive {:delivered, "https://sink.example/hook", body}
+      assert %{"action" => "role_changed", "id" => event_id} = Jason.decode!(body)
+      assert Repo.get!(Event, event_id).workspace_id == workspace.id
+      assert Auth.membership(user, workspace.id).role == "admin"
+
+      assert [%{status: "ok"}] =
+               Repo.all(from d in Barkpark.Webhooks.Delivery, where: d.endpoint_id == ^wh.id)
+
+      refute_received {:delivered, _, _}
     end
 
     test "an event for another org yields no targets (no cross-tenant delivery)", %{org: org} do

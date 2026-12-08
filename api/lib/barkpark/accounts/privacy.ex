@@ -370,6 +370,9 @@ defmodule Barkpark.Accounts.Privacy do
   end
 
   defp do_erase(%User{} = user) do
+    # SCIM takes this lock before revoking sessions or deleting memberships.
+    Audit.lock_chain!(nil)
+
     {sessions, _} =
       Repo.delete_all(from s in UserSession, where: s.user_id == ^user.id)
 
