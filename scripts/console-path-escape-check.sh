@@ -212,10 +212,9 @@ set -euo pipefail
 # `web/**`. Nine of them (the three `.gen.ts`, `tokens_gen.go`,
 # `chrome_gen.go` and `tokens_gen.ex` rows) are WHOLE-FILE generated artifacts: nothing but a token
 # regeneration or the hand-edit this guard exists to refuse ever touches them,
-# so their dispatch bill is near zero. Four more (the bp-graph.js canonical and
-# its three mirrors) are hand-written files carrying ONE generated palette
-# region, spliced by design/emit.mjs and held byte-identical by
-# scripts/check-bp-graph-drift.sh. The other nine are hand-written surfaces
+# so their dispatch bill is near zero. The canonical bp-graph.js carries a generated palette
+# region. design/emit.mjs splices that palette and emits the three whole-file
+# mirrors. The other nine are hand-written surfaces
 # that CARRY a generated region — the Studio and /papers layouts, the two
 # controller HTML modules, the status controller, the /sheets reader, the web
 # demo's globals.css, paper-surface.css and the paper-editor bundle — and those

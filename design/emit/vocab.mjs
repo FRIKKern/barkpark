@@ -249,21 +249,13 @@ const ACTION_LABELS_MARKER_END = "/* END GENERATED: audit action labels */";
 // bp-graph.js ships as a STATIC asset on four surfaces — two of them starter
 // templates with no Barkpark stylesheet to probe — so a runtime resolver would have
 // no governed CSS to read and would need a hand-written fallback palette, i.e. the
-// very thing this removes. One artifact per copy keeps all four byte-identical.
+// very thing this removes. The emitter splices the palette into the canonical
+// script, then writes the three mirrors from that result.
 const GRAPH_PALETTE_MARKER_BEGIN =
   "/* BEGIN GENERATED: bp-graph-palette (design/tokens.json color.graphCanvas.graph via design/emit.mjs — node design/emit.mjs --write; do not hand-edit) */";
 const GRAPH_PALETTE_MARKER_END = "/* END GENERATED: bp-graph-palette */";
 
-// Every bp-graph.js copy. scripts/check-bp-graph-drift.sh holds these four
-// byte-identical; emitting each one separately from the SAME build() is what keeps
-// that true through a token change (a single-copy artifact would red the drift
-// tripwire on the next --write).
-export const GRAPH_PALETTE_PATHS = [
-  "api/priv/static/assets/bp-graph.js",
-  "web/public/bp-graph.js",
-  "templates/search-starter/public/bp-graph.js",
-  "templates/astro-search-starter/public/bp-graph.js",
-];
+export { GRAPH_PALETTE_PATHS } from "../bp-graph-copies.mjs";
 
 // ── color helpers ───────────────────────────────────────────────────────────
 const hsl = (ch) => `hsl(${ch})`;
