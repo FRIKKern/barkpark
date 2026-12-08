@@ -9,10 +9,10 @@
       "source": "js/packages/core",
       "tarball": "barkpark-core.tgz",
       "version": "1.0.0-preview.3",
-      "source_digest": "sha256:00e91b56dc2f97df433af059dc0787095e10a897fc9a0b4f2c9496ce4d51e0df",
-      "tarball_digest": "sha256:e8b21c9d710c51554a80bacc08827ba09005fd4a397981a2330c7b3411ca4288",
+      "source_digest": "sha256:f40dcd6208298205c80472e5f3721d814a3c3ded3b3b2288500dab83f87f192d",
+      "tarball_digest": "sha256:4f4935cf698c0f885f8796c0b70d89eb71e086ec1a365822106139c881e650b0",
       "cut_at": "2026-12-08",
-      "cut_from_commit": "8ea5228102f33dcf61563d331a6acd86eafae719"
+      "cut_from_commit": "6b5edb69abd1ff90341c4660b12a57065259e1ed"
     },
     "@barkpark/react": {
       "source": "js/packages/react",
@@ -21,7 +21,7 @@
       "source_digest": "sha256:b56fc7ee148cd85540fca9b2eba19adc1fde5e4226a3b89f60b0b2eec6cada3b",
       "tarball_digest": "sha256:3f289bd2f53f78d3731ab6d6a0b8123ce3f135fc9e2debc53dbcb0cfae3e3881",
       "cut_at": "2026-12-08",
-      "cut_from_commit": "8ea5228102f33dcf61563d331a6acd86eafae719"
+      "cut_from_commit": "6b5edb69abd1ff90341c4660b12a57065259e1ed"
     }
   }
 }
