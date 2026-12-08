@@ -5,9 +5,8 @@ defmodule BarkparkWeb.Studio.DeskTasksSidebarTest do
   :127): a Tasks button in the navbar and in the phone drawer opens a
   sidebar of the workspace's tasks, with a read-only view of each.
 
-  Admins only, with the desk; nothing while the Tasks plugin is off; never
-  a task from another workspace; and, as `/v1/tasks`, only the desk's
-  project's tasks (none with no project).
+  Workspace seats can open the sidebar while the Tasks plugin is enabled.
+  The list is scoped to the current workspace and project, as `/v1/tasks` is.
   """
   use BarkparkWeb.ConnCase, async: false
 
@@ -70,6 +69,43 @@ defmodule BarkparkWeb.Studio.DeskTasksSidebarTest do
   defp open_sidebar(view) do
     view |> element(@bar) |> render_click()
     assert has_element?(view, @panel)
+  end
+
+  test "a viewer reads a task without its restricted lifecycle status", c do
+    {workspace_id, project_id} = c.scope
+
+    assert {:ok, _} =
+             Content.upsert_schema(
+               %{
+                 "name" => "task",
+                 "fields" => [
+                   %{"name" => "lifecycle_status", "type" => "string", "private" => true}
+                 ]
+               },
+               @dataset,
+               workspace_id: workspace_id,
+               project_id: project_id
+             )
+
+    id = "dts-private-#{c.n}"
+    task(id, "Hidden status task", c.scope, %{"lifecycle_status" => "done"})
+
+    raw = "desk-tasks-reader-" <> Ecto.UUID.generate()
+
+    assert {:ok, _} =
+             Auth.create_token(raw, "desk-tasks-reader", @dataset, ~w(read), workspace_id)
+
+    conn = Plug.Test.init_test_session(scoped_conn(), %{"api_token" => raw})
+    {:ok, view, _html} = live(conn, c.base)
+    open_sidebar(view)
+
+    assert has_element?(view, "ul[aria-label='Tasks'] #dk-task-#{id}", "Hidden status task")
+    refute has_element?(view, "#{@panel} [role=checkbox]")
+    refute has_element?(view, "#{@panel} [data-done]")
+
+    view |> element("#dk-task-#{id}") |> render_click()
+    assert has_element?(view, "#{@panel} .task-view-title", "Hidden status task")
+    refute has_element?(view, "#{@panel} .task-facts dt", "Status")
   end
 
   test "the bar and the drawer carry Tasks; it opens the sidebar on All, To Do and Done", c do
@@ -279,16 +315,14 @@ defmodule BarkparkWeb.Studio.DeskTasksSidebarTest do
     refute html =~ "Hidden while off"
   end
 
-  test "a workspace member who is not an admin gets no desk, so no Tasks", c do
+  test "an editor can open Tasks from Desk", c do
     raw = "desk-tasks-member-" <> Ecto.UUID.generate()
     {:ok, _} = Auth.create_token(raw, "desk-tasks-member", @dataset, ~w(read write), c.ws_id)
     conn = Plug.Test.init_test_session(scoped_conn(), %{"api_token" => raw})
 
-    assert {:error, {:live_redirect, %{to: to}}} = live(conn, c.base)
-    refute to =~ "_desk"
-    {:ok, studio, _html} = live(conn, to)
-    refute has_element?(studio, "#dk-tasks-btn")
-    refute has_element?(studio, "[data-desk-drawer-tasks]")
+    assert {:ok, view, _html} = live(conn, c.base)
+    open_sidebar(view)
+    assert has_element?(view, @panel)
   end
 
   test "the reads are held to one workspace and project, and refuse a read without one", c do

@@ -8,8 +8,7 @@ defmodule BarkparkWeb.Studio.Desk.TasksRead do
   Only on a desk with a workspace, and only while the Tasks plugin is on for
   that workspace. The plugin check is `PaperTaskSeam.resolver/1`, the same
   answer the Studio's paper editor and chat use, so the desk cannot disagree
-  with them. The desk itself is for workspace admins only (`DeskLive`), so the
-  sidebar is too.
+  with them. Workspace readers can open the sidebar.
 
   ## What it reads
 
@@ -74,13 +73,20 @@ defmodule BarkparkWeb.Studio.Desk.TasksRead do
     dataset = Keyword.fetch!(opts, :dataset)
     scope = [workspace_id: workspace!(opts), project_id: project!(opts)]
 
-    page_opts =
-      [dataset: dataset, readable?: Board.field_visibility_gate(dataset, scope)] ++ scope
+    readable? = Board.field_visibility_gate(dataset, scope)
+    page_opts = [dataset: dataset, readable?: readable?] ++ scope
 
-    todo = ListQuery.page(filters(ListQuery.statuses() -- (@done ++ @hidden), target), page_opts)
-    done = ListQuery.page(filters(@done, target), page_opts)
+    if readable?.("lifecycle_status") do
+      todo =
+        ListQuery.page(filters(ListQuery.statuses() -- (@done ++ @hidden), target), page_opts)
 
-    %{todo: todo.rows, done: done.rows, more: max(0, todo.total - length(todo.rows))}
+      done = ListQuery.page(filters(@done, target), page_opts)
+      %{todo: todo.rows, done: done.rows, more: max(0, todo.total - length(todo.rows))}
+    else
+      page = ListQuery.page(filters([], target), page_opts)
+      rows = Enum.map(page.rows, &%{&1 | status: nil})
+      %{todo: rows, done: [], more: max(0, page.total - length(rows))}
+    end
   end
 
   defp filters(statuses, target) do
@@ -151,8 +157,8 @@ defmodule BarkparkWeb.Studio.Desk.TasksRead do
 
     %{
       doc_id: DraftId.published_id(doc.doc_id),
-      title: doc.title,
-      status: Map.get(content, "lifecycle_status") || "open",
+      title: if(readable?.("title"), do: doc.title, else: DraftId.published_id(doc.doc_id)),
+      status: if(readable?.("lifecycle_status"), do: content["lifecycle_status"] || "open"),
       description: shown.("description"),
       priority: if(readable?.("priority"), do: Map.get(content, "priority")),
       due_at: shown.("due_at"),
@@ -161,7 +167,11 @@ defmodule BarkparkWeb.Studio.Desk.TasksRead do
           do: present(Map.get(content, "assignee") || get_in(content, ["claim", "worker"]))
         ),
       parent_id: shown.("parent_id"),
-      criteria: Tasks.criteria_progress(content)
+      criteria:
+        if(readable?.("acceptance_criteria"),
+          do: Tasks.criteria_progress(content),
+          else: %{met: 0, total: 0}
+        )
     }
   end
 

@@ -1,3 +1,4 @@
+<% assigns = assign_new(assigns, :shares_admin?, fn -> false end) %>
 <.studio_shell type_labels={assigns[:type_labels]} type_icons={assigns[:type_icons]} time_zone={assigns[:time_zone]}>
   <%!-- Bypass block (task-50c06dba12b3e908): the first Tab stop on every Studio
         page skips the ~15-control top bar to the page content. Visible only
@@ -67,8 +68,8 @@
               desk_base={@desk_base}
               scope_prefix={assigns[:scope_prefix] || ""}
               current_path={assigns[:current_path]}
-              admin?={assigns[:shares_admin?] == true}
-              shares?={assigns[:shares_admin?] == true}
+              admin?={@shares_admin? == true}
+              shares?={@shares_admin? == true}
               current_user={assigns[:current_user]}
               api_token={assigns[:api_token]}
               workspace={assigns[:current_workspace]}
@@ -104,7 +105,7 @@
               `:desk_base`) has it; every other page is unchanged. --%>
         <%!-- The desk's Create new (J37): a list of the ways to start a
               document, which the desk draws (`Desk.NewDocMenu`). --%>
-        <BarkparkWeb.Studio.Desk.NewDocMenu.open :if={is_binary(assigns[:desk_base])} />
+        <BarkparkWeb.Studio.Desk.NewDocMenu.open :if={is_binary(assigns[:desk_base]) and is_nil(assigns[:desk_viewer])} />
         <button
           :if={is_binary(assigns[:desk_base])}
           type="button"
@@ -130,7 +131,7 @@
         desk_base={@desk_base}
         scope_prefix={assigns[:scope_prefix] || ""}
         current_path={assigns[:current_path]}
-        admin?={assigns[:shares_admin?] == true}
+        admin?={@shares_admin? == true}
         ops?={assigns[:ops_access?] != false}
         workspace_id={assigns[:current_workspace] && assigns[:current_workspace].id}
         desk_uri={assigns[:desk_uri]}
@@ -140,10 +141,10 @@
         dataset={@dataset}
         scope_prefix={assigns[:scope_prefix] || ""}
         current_path={assigns[:current_path]}
-        admin?={assigns[:shares_admin?] == true}
+        admin?={@shares_admin? == true}
         ops?={assigns[:ops_access?] != false}
         workspace_id={assigns[:current_workspace] && assigns[:current_workspace].id}
-        desk?={BarkparkWeb.Studio.DeskDefault.on?(assigns[:current_workspace]) and assigns[:shares_admin?] == true and (assigns[:scope_prefix] || "") != "" and assigns[:desk_classic?] != true}
+        desk?={BarkparkWeb.Studio.DeskDefault.page_desk?(assigns) and (assigns[:scope_prefix] || "") != "" and assigns[:desk_classic?] != true}
       />
     </:tabs>
     <:actions>
@@ -160,16 +161,14 @@
           </form>
           <button phx-click="run-all" class="btn btn-primary btn-sm" style="height:26px;font-size:11px;padding:0 12px;" disabled={assigns[:running]}><%= if assigns[:running], do: gettext("Running…"), else: gettext("Run all") %></button>
         </div>
-        <%!-- The way to the desk from every other Studio page, for the
-              admins the desk admits (`DeskLive`'s gate). --%>
         <a
-          :if={!is_binary(assigns[:desk_base]) and assigns[:shares_admin?] == true and (assigns[:scope_prefix] || "") != ""}
+          :if={!is_binary(assigns[:desk_base]) and (@shares_admin? == true or BarkparkWeb.Studio.DeskDefault.page_desk?(assigns)) and (assigns[:scope_prefix] || "") != ""}
           href={BarkparkWeb.Studio.StudioLive.Paths.studio_path(@scope_prefix, ["_desk"], @dataset) <> "?classic=0"}
           class="btn btn-ghost btn-sm bar-focusable nav-desk"
           data-test-id="try-desk"
         >{gettext("Try the new desk")}</a>
         <button
-          :if={assigns[:shares_admin?]}
+          :if={@shares_admin?}
           type="button"
           class="btn btn-ghost btn-sm bar-focusable nav-shares"
           phx-click="shares-open"

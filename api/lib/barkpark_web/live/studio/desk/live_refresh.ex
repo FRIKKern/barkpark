@@ -25,6 +25,7 @@ defmodule BarkparkWeb.Studio.Desk.LiveRefresh do
   alias Barkpark.Content
   alias Barkpark.Content.Broadcast
   alias BarkparkWeb.Presence
+  alias BarkparkWeb.Studio.Desk.IncomingRefs
   alias BarkparkWeb.Studio.Desk.EditorHost
   alias BarkparkWeb.Studio.Desk.ItemRefs
   alias BarkparkWeb.Studio.Desk.PaneComponent
@@ -187,7 +188,7 @@ defmodule BarkparkWeb.Studio.Desk.LiveRefresh do
   defp cancel_pending_timer(_socket), do: :ok
 
   defp refresh_panes(socket, panes, active_due?) do
-    if active_due? or Enum.any?(panes, &match?({_, %{kind: :doc}}, &1)) do
+    if active_due? or Enum.any?(panes, fn {_, pane} -> pane.kind in [:doc, :list] end) do
       case fresh_viewer(socket, "desk refresh") do
         {:ok, viewer} ->
           updated = assign_viewer(socket, viewer)
@@ -203,7 +204,7 @@ defmodule BarkparkWeb.Studio.Desk.LiveRefresh do
         # so no read runs for a viewer not asked; non-doc panes still refresh,
         # and the desk stays mounted with a pending recheck for the next refresh.
         :error ->
-          {Enum.reject(panes, &match?({_, %{kind: :doc}}, &1)), :error,
+          {Enum.reject(panes, fn {_, pane} -> pane.kind in [:doc, :list] end), :error,
            socket
            |> assign_viewer(Barkpark.Content.CallerContext.anonymous())
            |> assign(:viewer_recheck_pending, true)}
@@ -708,15 +709,16 @@ defmodule BarkparkWeb.Studio.Desk.LiveRefresh do
         |> assign(:warm_next, nil)
         |> assign(:desk_opened, %{})
         |> assign(:desk_gone, gone)
-        |> assign(:desk_bulk_confirm, nil)
+        |> assign(desk_bulk_confirm: nil, desk_search_hits: [], desk_used_in: nil)
         |> EditorHost.clamp_for_viewer(viewer)
+        |> IncomingRefs.reclamp()
         |> assign_redacted_page_title(views, titles, viewer)
 
       true ->
         case EditorHost.restore_for_writer(socket, previous_viewer) do
           {:ok, restored} ->
             assign_redacted_page_title(
-              restored,
+              IncomingRefs.reclamp(restored),
               restored.assigns[:desk_panes] || [],
               restored.assigns[:titles] || %{},
               nil
@@ -768,7 +770,7 @@ defmodule BarkparkWeb.Studio.Desk.LiveRefresh do
 
   defp pane_title_viewer_matches?(assigns, id, viewer) do
     case Enum.find(assigns[:desk_panes] || [], &(&1.id == id)) do
-      %{pane: %{kind: :doc}} -> viewer == assigns[:desk_viewer]
+      %{pane: %{kind: kind}} when kind in [:doc, :list] -> viewer == assigns[:desk_viewer]
       %{} -> true
       nil -> false
     end

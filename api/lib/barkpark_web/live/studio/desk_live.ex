@@ -18,9 +18,8 @@ defmodule BarkparkWeb.Studio.DeskLive do
 
   The last document of the chain is edited by the Studio's own editor
   (`StudioLive` loads it and takes its events); the other panes are
-  read-only. Workspace admins only while it is a slice; anyone else lands on
-  the Studio, and so does an admin whose seat is cut while the desk is open
-  (`seats_rechecked/1`).
+  read-only. LiveScope admits workspace seats with read access and rechecks
+  them when a seat changes.
 
   This module is the page: the URL, the tree, the panes in order, and the
   reads kept from a hover. The rest lives beside it, and the callbacks here
@@ -148,6 +147,7 @@ defmodule BarkparkWeb.Studio.DeskLive do
         :editor_rejoin_form,
         RejoinForm.from_params(connected?(socket) && get_connect_params(socket))
       )
+      |> assign(:desk_publish?, publish_allowed?(socket.assigns))
       |> Bulk.init()
       # The navbar's Tasks sidebar (`TasksPanel`): offered while the Tasks
       # plugin is on for the workspace, closed until its button is pressed.
@@ -159,25 +159,63 @@ defmodule BarkparkWeb.Studio.DeskLive do
       |> assign(desk_search_limit: Search.limit(), desk_search_drawn: Search.step())
       |> LiveRefresh.init()
 
-    if socket.assigns[:shares_admin?], do: {:ok, socket}, else: {:ok, leave(socket)}
+    {:ok, socket}
   end
 
-  # A non-admin lands on the Studio, whose editor draws a viewer's document
-  # redacted; the desk's editor holds what it read for an admin.
-  defp leave(socket) do
-    push_navigate(socket,
-      to: Paths.studio_path(socket.assigns.scope_prefix, [], socket.assigns.dataset)
-    )
-  end
-
-  @doc """
-  A seat in the workspace changed while the desk is open
-  (`BarkparkWeb.LiveScope`, after read admission passed again): an admin
-  whose seat was cut leaves the desk, as one is sent off at mount
-  (task-7917d1c85dccfa1e).
-  """
+  @doc "Update the open Desk after LiveScope rechecks its workspace seat."
   def seats_rechecked(socket) do
-    if Caps.admin?(socket), do: socket, else: socket |> assign(:shares_admin?, false) |> leave()
+    previous_caps = socket.assigns[:caps]
+    previous_viewer = socket.assigns[:desk_viewer]
+    previous_publish? = socket.assigns[:desk_publish?]
+    caps = Caps.derive(socket)
+
+    socket =
+      socket
+      |> assign(caps: caps, shares_admin?: Caps.admin?(socket), scope: fresh_scope(socket))
+      |> then(&assign(&1, :desk_publish?, publish_allowed?(&1.assigns)))
+
+    socket =
+      case fresh_viewer(socket, "desk seat change") do
+        {:ok, viewer} -> LiveRefresh.sync_viewer_with_refs(socket, viewer)
+        :error -> LiveRefresh.sync_viewer(socket, Barkpark.Content.CallerContext.anonymous())
+      end
+
+    if caps != previous_caps or socket.assigns[:desk_viewer] != previous_viewer or
+         socket.assigns[:desk_publish?] != previous_publish? do
+      socket
+      |> VisionListen.seat_changed()
+      |> assign(
+        desk_bulk: %{},
+        desk_bulk_confirm: nil,
+        desk_used_in: nil,
+        desk_schedule: nil,
+        show_shares: false,
+        shares_rows: [],
+        item_share_open: false,
+        item_share_links: [],
+        show_delete: false,
+        show_discard: false,
+        show_unpublish_guard: false,
+        confirm_modal: nil
+      )
+      |> SchedulePublish.follow()
+      |> recheck_group_menus(previous_viewer)
+    else
+      socket
+    end
+  end
+
+  defp publish_allowed?(assigns),
+    do: Caps.write_capable?(assigns, assigns[:caps] || %{}) and not Caps.publish_refused?(assigns)
+
+  defp recheck_group_menus(%{assigns: assigns} = socket, previous_viewer) do
+    if assigns[:desk_viewer] != previous_viewer and
+         Enum.any?(assigns.desk_panes, &(&1.pane.kind == :menu)) do
+      {:noreply, socket} = route(assigns.desk_route_params, assigns.desk_uri, socket)
+      socket
+    else
+      socket
+    end
   end
 
   @impl true
@@ -187,7 +225,7 @@ defmodule BarkparkWeb.Studio.DeskLive do
     if LeaveGuard.ask?(socket) and not LeaveGuard.keeps?(socket, params) do
       {:noreply, LeaveGuard.ask(socket, {:patch, params, uri})}
     else
-      socket = assign(socket, desk_leave: nil, desk_leave_pass: false)
+      socket = assign(socket, desk_leave: nil, desk_leave_pass: false, desk_route_params: params)
       {:noreply, socket} = route(params, uri, socket)
       # Vision's Listen ends when Vision is left or the page's dataset changes.
       {:noreply, VisionListen.follow(socket)}
@@ -237,33 +275,25 @@ defmodule BarkparkWeb.Studio.DeskLive do
     # The router hands the splat over as decoded path segments; a param value
     # with a slash in it (`inspect=sanity/structure/history`) spans several.
     splat = params |> Map.get("panes", []) |> Enum.join("/") |> Text.text_only()
+    previous_viewer = socket.assigns[:desk_viewer]
+
+    {viewer, viewer_rechecked?, viewer_failed?} =
+      case fresh_viewer(socket, "desk patch") do
+        {:ok, fresh} -> {fresh, true, false}
+        :error -> {Barkpark.Content.CallerContext.anonymous(), false, true}
+      end
+
     scope = fresh_scope(socket)
-    # The workspace's locale, as the Studio puts it on every patch: the tree
-    # below is drawn, and keyed (`EditorBuild.key/3`), in it.
     BarkparkWeb.StudioLocale.put(socket.assigns[:current_workspace])
-    desk = desk(socket.assigns.desk, dataset, scope, socket.assigns)
+
+    desk =
+      desk(socket.assigns.desk, dataset, PaneComponent.with_viewer(scope, viewer), socket.assigns)
+
     # Read in the page's perspective (`?perspective=published`), as TanStack's.
     panes = splat |> Tree.parse(desk.root) |> Panes.with_perspective(Panes.perspective(uri))
     desk = expand_open(desk, panes, dataset, scope)
 
     nodes = Tree.nodes_of(panes, desk.root, desk.nodes)
-
-    # Who the panes' reads redact for (`PaneComponent.read/5`), asked on
-    # a patch whose panes include a document (both read-only panes and a
-    # final document pane). Asked before building `views` so a restricted
-    # viewer never seeds document panes — including a pending final editor
-    # frame — with cached writer titles.
-    previous_viewer = socket.assigns[:desk_viewer]
-
-    {viewer, viewer_rechecked?, viewer_failed?} =
-      if reads_doc?(panes) do
-        case fresh_viewer(socket, "desk patch") do
-          {:ok, fresh} -> {fresh, true, false}
-          :error -> {Barkpark.Content.CallerContext.anonymous(), false, true}
-        end
-      else
-        {nil, false, false}
-      end
 
     viewer_restricted? = not is_nil(viewer)
     viewer_changed? = viewer_rechecked? and viewer != previous_viewer
@@ -463,7 +493,8 @@ defmodule BarkparkWeb.Studio.DeskLive do
     with true <- String.starts_with?(path, base <> "/"),
          true <- byte_size(path) - byte_size(base) <= @splat_max,
          splat = path |> String.replace_prefix(base <> "/", "") |> Text.text_only(),
-         chain = splat |> Tree.parse(desk.root) |> Panes.with_perspective(Panes.perspective(href)),
+         chain =
+           splat |> Tree.parse(desk.root) |> Panes.with_perspective(Panes.perspective(href)),
          last = List.last(chain),
          # A list in the sort its pane will read in: the pane takes this read.
          sort = ListMenu.kept(socket.assigns.list_sorts, desk.menus, last[:type]),
@@ -914,7 +945,7 @@ defmodule BarkparkWeb.Studio.DeskLive do
       nil ->
         {:noreply, socket}
 
-      %{pane: %{kind: :doc}} = view ->
+      %{pane: %{kind: kind}} = view when kind in [:doc, :list] ->
         if viewer == socket.assigns[:desk_viewer],
           do: {:noreply, apply_pane_title(socket, panes, view, id, title)},
           else: {:noreply, socket}
@@ -1034,6 +1065,7 @@ defmodule BarkparkWeb.Studio.DeskLive do
       perspective={Panes.perspective(@desk_uri)}
       actor={BarkparkWeb.Studio.Desk.TaskStatus.actor(assigns)}
       write_authz={BarkparkWeb.Studio.Desk.TaskWriteGate.authz(assigns)}
+      writable?={is_nil(@desk_viewer)}
     />
     <%!-- The search is a dialog, as the TanStack Studio's: the navbar's
           search button (`data-desk-search-open`), Cmd+K and "/" open it
@@ -1156,11 +1188,13 @@ defmodule BarkparkWeb.Studio.DeskLive do
         viewer={@desk_viewer}
         list_sort={ListMenu.kept(@list_sorts, @desk.menus, view.pane[:type])}
         orderings={menu(@desk, view).orderings}
-        choices={@desk.new[view.pane[:type]] || []}
+        choices={if is_nil(@desk_viewer), do: @desk.new[view.pane[:type]] || [], else: []}
+        writable?={is_nil(@desk_viewer)}
+        admin?={@shares_admin?}
         sorts={menu(@desk, view).sorts}
         default={menu(@desk, view).default}
         focus={FocusMode.of(assigns, view)}
-        bulk={Bulk.of(assigns, view.id)}
+        bulk={if @shares_admin?, do: Bulk.of(assigns, view.id)}
         bulk_confirm={@desk_bulk_confirm && @desk_bulk_confirm.pane == view.id && @desk_bulk_confirm}
         held={BarkparkWeb.Studio.StudioLive.PageTitle.held(assigns, view.pane[:type])}
         frames={@desk.frames}
@@ -1232,7 +1266,7 @@ defmodule BarkparkWeb.Studio.DeskLive do
     }
   end
 
-  defp tree_scope(scope), do: Keyword.take(scope, [:workspace_id, :project_id])
+  defp tree_scope(scope), do: Keyword.take(scope, [:workspace_id, :project_id, :viewer])
 
   defp menu(desk, view),
     do: desk.menus[view.pane[:type]] || %{orderings: [], sorts: [], default: "updated"}
@@ -1268,7 +1302,7 @@ defmodule BarkparkWeb.Studio.DeskLive do
           %{deferred: {:group_by, _item, _idx}} = node ->
             open =
               node
-              |> Structure.expand(dataset, scope)
+              |> Structure.expand(dataset, group_scope(scope, dataset))
               |> StructureCopy.localize()
               |> Tree.normalize()
 
@@ -1281,6 +1315,21 @@ defmodule BarkparkWeb.Studio.DeskLive do
       _pane, desk ->
         desk
     end)
+  end
+
+  defp group_scope(scope, dataset) do
+    case scope[:viewer] do
+      nil ->
+        scope
+
+      viewer ->
+        Keyword.put(scope, :group_projection, fn type, docs ->
+          case Barkpark.Content.resolve_schema(type, dataset, scope) do
+            {:ok, schema} -> ViewerClamp.rows(docs, schema, viewer)
+            _ -> []
+          end
+        end)
+    end
   end
 
   # The earlier pane that reads the same document (a split sibling's first):

@@ -32,9 +32,7 @@ defmodule BarkparkWeb.Studio.StudioLive.ViewerClamp do
   run outside the socket's process, so they take `viewer/1`'s answer
   instead (task-27aec1c173c4e45d).
 
-  The desk views are read-only, but a viewer who reaches them (a seat
-  cut to read-only while the desk is open) must not read more there than
-  the editor shows it (task-1c01f91f5bf0c446).
+  Desk's read-only views use the same projection as its editor (task-1c01f91f5bf0c446).
   """
 
   alias Barkpark.Content
@@ -134,6 +132,24 @@ defmodule BarkparkWeb.Studio.StudioLive.ViewerClamp do
     doc
     |> Map.put(:content, content)
     |> clamp_title(raw, schema, viewer)
+  end
+
+  @doc "Project list preview rows through their schema."
+  def rows(docs, _schema, nil), do: docs
+  def rows(docs, schema, viewer), do: Enum.map(docs, &for_viewer(&1, schema, viewer))
+
+  @doc "Project hydrated preview targets through each target type's schema."
+  def clamp_preview_targets(found, nil, _dataset, _scope), do: found
+
+  def clamp_preview_targets(found, viewer, dataset, scope) do
+    schemas =
+      Map.new(MapSet.new(Map.values(found), & &1.type), fn type ->
+        {type, Content.resolve_schema(type, dataset, scope)}
+      end)
+
+    for {id, doc} <- found, {:ok, schema} <- [schemas[doc.type]], into: %{} do
+      {id, for_viewer(doc, schema, viewer)}
+    end
   end
 
   # The stored title column is redacted through Envelope.redact/4 first (for a

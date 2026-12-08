@@ -221,7 +221,8 @@ defmodule Barkpark.Content.Edges do
     # documents a disconnect rewrites. Refuse as a whole BEFORE any write when a
     # referencer is outside it — a partial strip would leave the caller's delete
     # with dangling references it cannot see.
-    with :ok <- live_referencers_allowed(sources, doc_id, pub_id, dataset, opts) do
+    with :ok <- live_referencers_allowed(sources, doc_id, pub_id, dataset, opts),
+         :ok <- writable_references(sources, doc_id, pub_id, dataset, opts) do
       case denied_sources(source_guard, sources, doc_id, pub_id, dataset, opts) do
         [] -> strip_all_referencers(sources, doc_id, pub_id, dataset, opts, source_guard)
         denied -> {:error, {:outside_write_grant, denied}}
@@ -243,6 +244,35 @@ defmodule Barkpark.Content.Edges do
         |> referencing_sources(doc_id, pub_id, dataset, opts)
         |> Enum.any?(fn {id, _type} -> Barkpark.Content.LiveWriteGate.live_row?(id) end)
         |> if(do: refused, else: :ok)
+    end
+  end
+
+  defp writable_references(sources, doc_id, pub_id, dataset, opts) do
+    if opts[:desk_field_locks] do
+      sources
+      |> referencing_sources(doc_id, pub_id, dataset, opts)
+      |> Enum.reduce_while(:ok, fn {id, type}, :ok ->
+        check =
+          with {:ok, doc} <- Content.get_document(id, type, dataset, opts),
+               {:ok, schema} <- doc_scoped_schema(doc, type, dataset) do
+            updated = strip_document_references(doc.content, schema.fields, pub_id)
+
+            Barkpark.Content.ReadOnlyFields.check_desk(
+              type,
+              doc,
+              %{"content" => updated},
+              dataset,
+              opts
+            )
+          end
+
+        case check do
+          {:error, {:read_only_fields, _}} = error -> {:halt, error}
+          _ -> {:cont, :ok}
+        end
+      end)
+    else
+      :ok
     end
   end
 
@@ -452,7 +482,7 @@ defmodule Barkpark.Content.Edges do
       # part of the source survives. The rewrite and its event commit together.
       Broadcast.write_atomically(fn ->
         case Repo.one(from d in Document, where: d.id == ^source.id, lock: "FOR UPDATE") do
-          %Document{} = doc -> rewrite_source(doc, schema.fields, target_pub_id, dataset)
+          %Document{} = doc -> rewrite_source(doc, schema.fields, target_pub_id, dataset, opts)
           nil -> :ok
         end
       end)
@@ -463,7 +493,7 @@ defmodule Barkpark.Content.Edges do
     end
   end
 
-  defp rewrite_source(doc, fields, target_pub_id, dataset) do
+  defp rewrite_source(doc, fields, target_pub_id, dataset, opts) do
     content = doc.content || %{}
     scope = [workspace_id: doc.workspace_id || :shared_only, project_id: doc.project_id]
     render_opts = Labels.paper_render_opts(dataset, content["style"], scope)
@@ -472,10 +502,14 @@ defmodule Barkpark.Content.Edges do
     if updated == content do
       {:ok, doc}
     else
-      doc
-      |> Document.changeset(%{"content" => updated, "rev" => Writer.generate_rev()})
-      |> Repo.update()
-      |> Broadcast.tap_broadcast(dataset, doc.type, "update", doc.rev)
+      attrs = %{"content" => updated, "rev" => Writer.generate_rev()}
+
+      with :ok <- Barkpark.Content.ReadOnlyFields.check_desk(doc.type, doc, attrs, dataset, opts) do
+        doc
+        |> Document.changeset(attrs)
+        |> Repo.update()
+        |> Broadcast.tap_broadcast(dataset, doc.type, "update", doc.rev)
+      end
     end
   end
 

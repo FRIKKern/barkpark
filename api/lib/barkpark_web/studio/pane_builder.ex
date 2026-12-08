@@ -17,7 +17,7 @@ defmodule BarkparkWeb.Studio.PaneBuilder do
   alias Barkpark.Content.Graph
   alias Barkpark.Content.PreviewText
   alias BarkparkWeb.Studio.{ImageRefUrl, StructureCopy}
-  alias BarkparkWeb.Studio.StudioLive.Paths
+  alias BarkparkWeb.Studio.StudioLive.{Paths, ViewerClamp}
 
   @doc """
   Build the full pane tree for `dataset` along `nav_path`. Returns
@@ -1017,6 +1017,7 @@ defmodule BarkparkWeb.Studio.PaneBuilder do
   defp row_media(nil, type_icon), do: {nil, type_icon}
 
   defp doc_items(docs, schema, dataset, opts) do
+    docs = ViewerClamp.rows(docs, schema, opts[:desk_viewer])
     preview = schema_list_preview(schema)
     media_spec = Map.get(preview, "media")
     {media_declared?, media_at} = ImageRefUrl.media(media_spec, dataset, opts)
@@ -1339,12 +1340,8 @@ defmodule BarkparkWeb.Studio.PaneBuilder do
     end
   end
 
-  # The documents a page of rows references through its preview specs: ONE
-  # scoped read per reference depth, so `parent.parent.title` costs two reads
-  # for the whole page, not one per row. The published row wins; a draft-only
-  # target still names itself. `prefer_draft_targets: true` (the desk, as
-  # Sanity's list) puts the draft first: an author being renamed shows the
-  # new name in the posts' rows.
+  # Batch preview targets per reference depth. Desk selects the draft first
+  # when its perspective shows drafts.
   defp preview_targets(docs, specs, dataset, opts) do
     rows = Enum.map(docs, &{specs, preview_root(&1)})
 
@@ -1352,7 +1349,9 @@ defmodule BarkparkWeb.Studio.PaneBuilder do
       if opts[:prefer_draft_targets], do: &["drafts." <> &1, &1], else: &[&1, "drafts." <> &1]
 
     PreviewText.targets(rows, fn ids ->
-      found = Content.get_documents_by_ids(Enum.flat_map(ids, keys), dataset, scope(opts))
+      read_scope = scope(opts)
+      found = Content.get_documents_by_ids(Enum.flat_map(ids, keys), dataset, read_scope)
+      found = ViewerClamp.clamp_preview_targets(found, opts[:desk_viewer], dataset, read_scope)
 
       for id <- ids, target = Enum.find_value(keys.(id), &found[&1]), into: %{} do
         {id, preview_root(target)}

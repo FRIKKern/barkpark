@@ -356,15 +356,19 @@ defmodule Barkpark.Plugins.Tasks.Web.ListQuery do
 
     %{
       doc_id: DraftId.published_id(doc.doc_id),
-      title: doc.title,
+      title: if(readable?.("title"), do: doc.title, else: DraftId.published_id(doc.doc_id)),
       status: Map.get(content, "lifecycle_status") || "open",
       priority: if(readable?.("priority"), do: Map.get(content, "priority")),
       worker: worker(content, readable?),
       parent_id: parent_id,
-      parent_title: parent_id && Map.get(titles, parent_id),
+      parent_title: if(parent_id && readable?.("title"), do: Map.get(titles, parent_id)),
       labels: Enum.take(labels, @label_cap),
       more_labels: max(0, length(labels) - @label_cap),
-      criteria: Tasks.criteria_progress(content),
+      criteria:
+        if(readable?.("acceptance_criteria"),
+          do: Tasks.criteria_progress(content),
+          else: %{met: 0, total: 0}
+        ),
       due_at: if(readable?.("due_at"), do: text_or_nil(Map.get(content, "due_at"))),
       updated_at: doc.updated_at
     }

@@ -318,12 +318,22 @@ defmodule Barkpark.Tasks.Board do
         _ -> nil
       end
 
-    fn field ->
-      Barkpark.Content.Envelope.field_readable?(
-        schema,
-        field,
-        Barkpark.Content.CallerContext.anonymous()
-      )
+    fn
+      "title" ->
+        %{"title" => true}
+        |> Barkpark.Content.Envelope.redact(
+          schema,
+          Barkpark.Content.CallerContext.anonymous(),
+          nil
+        )
+        |> Map.has_key?("title")
+
+      field ->
+        Barkpark.Content.Envelope.field_readable?(
+          schema,
+          field,
+          Barkpark.Content.CallerContext.anonymous()
+        )
     end
   end
 

@@ -1,12 +1,5 @@
 defmodule BarkparkWeb.Studio.DeskSeatCutTest do
-  @moduledoc """
-  `/_desk` admits only workspace admins, at mount. An admin whose seat is
-  cut while the desk is open leaves it, as one is sent off at mount
-  (`DeskLive.seats_rechecked/1`, run by `LiveScope` on the seat change it
-  hears). Before, the desk stayed open and its editor kept the form it read
-  for the admin, private fields included, through later refreshes and
-  patches.
-  """
+  @moduledoc false
   use BarkparkWeb.ConnCase, async: false
 
   import Phoenix.LiveViewTest
@@ -17,6 +10,7 @@ defmodule BarkparkWeb.Studio.DeskSeatCutTest do
   alias Barkpark.Tenancy
   alias Barkpark.Tenancy.Auth, as: TenancyAuth
   alias Barkpark.Tenancy.{Members, Role, RolePermission}
+  alias BarkparkWeb.EditorPost
 
   @dataset "production"
   @secret "draft-private@example.invalid"
@@ -47,9 +41,11 @@ defmodule BarkparkWeb.Studio.DeskSeatCutTest do
           "name" => type,
           "title" => "Seat cut #{n}",
           "visibility" => "public",
+          "list_preview" => %{"subtitle" => "email"},
           "fields" => [
             %{"name" => "title", "title" => "Title", "type" => "string"},
             %{"name" => "bio", "title" => "Bio", "type" => "string"},
+            %{"name" => "fixed", "type" => "string", "readOnly" => true},
             %{"name" => "email", "title" => "Email", "type" => "string", "private" => true}
           ]
         },
@@ -63,7 +59,11 @@ defmodule BarkparkWeb.Studio.DeskSeatCutTest do
         %{
           "doc_id" => Content.draft_id(id),
           "title" => "Ada draft",
-          "content" => %{"bio" => "Draft biography", "email" => @secret}
+          "content" => %{
+            "bio" => "Draft biography",
+            "email" => @secret,
+            "fixed" => "Locked value"
+          }
         },
         @dataset,
         scope
@@ -76,7 +76,9 @@ defmodule BarkparkWeb.Studio.DeskSeatCutTest do
      ws: ws,
      user: user,
      n: n,
-     studio: studio,
+     scope: scope,
+     type: type,
+     id: id,
      at: "#{studio}/_desk/#{type};#{id}"}
   end
 
@@ -101,38 +103,146 @@ defmodule BarkparkWeb.Studio.DeskSeatCutTest do
     reason
   end
 
-  test "an admin whose seat is cut to a read-only role leaves the desk", c do
+  test "seat changes update Share, field locks and redaction without leaving Desk", c do
     view = open(c)
-    {:ok, _} = Members.update_role(c.ws.id, %{type: :user, id: c.user.id}, "reader")
+    assert has_element?(view, ~s(button[phx-click="shares-open"]))
+    assert has_element?(view, ~s(#editor-form [name="doc[fixed]"]))
 
-    assert {:shutdown, {:live_redirect, %{to: to}}} = left?(view)
-    assert to == c.studio
+    principal = %{type: :user, id: c.user.id}
+    {:ok, _} = Members.update_role(c.ws.id, principal, "member")
+    refute :sys.get_state(view.pid).socket.assigns.shares_admin?
+    html = render(view)
+    assert html =~ @secret
+    refute html =~ ~s(phx-click="shares-open")
+    assert has_element?(view, ~s(#editor-form [data-readonly-field="fixed"]))
+
+    {:ok, _} = Members.update_role(c.ws.id, principal, "reader")
+    :sys.get_state(view.pid)
+    html = render(view)
+    assert html =~ "Draft biography"
+    refute html =~ @secret
+    assert has_element?(view, "#dk-readonly-fields[disabled]")
+
+    {:ok, _} = Members.update_role(c.ws.id, principal, "admin")
+    :sys.get_state(view.pid)
+    assert render(view) =~ @secret
+    assert has_element?(view, ~s(button[phx-click="shares-open"]))
+    assert has_element?(view, ~s(#editor-form [name="doc[fixed]"]))
   end
 
-  test "an admin made a plain member (write, no admin) leaves the desk too", c do
+  test "removing the seat sends the open Desk to login", c do
     view = open(c)
-    {:ok, _} = Members.update_role(c.ws.id, %{type: :user, id: c.user.id}, "member")
-
-    assert {:shutdown, {:live_redirect, %{to: to}}} = left?(view)
-    assert to == c.studio
+    assert {:ok, _} = Members.remove_member(c.ws.id, %{type: :user, id: c.user.id})
+    assert {:shutdown, {:redirect, %{to: "/login"}}} = left?(view)
   end
 
-  test "a token seat cut from admin leaves the desk", c do
+  test "a token seat cut from admin stays on Desk with its private field redacted", c do
     raw = "dsc-token-" <> Ecto.UUID.generate()
     {:ok, token} = Barkpark.Auth.create_token(raw, "dsc", @dataset, ~w(read write admin), c.ws.id)
-
-    case TenancyAuth.membership(token.id, c.ws.id, :api_token) do
-      nil -> {:ok, _} = TenancyAuth.create_membership(c.ws.id, token.id, "admin", "api_token")
-      _ -> :ok
-    end
-
-    {:ok, _} = Members.update_role(c.ws.id, %{type: :api_token, id: token.id}, "admin")
     conn = Plug.Test.init_test_session(scoped_conn(), %{"api_token" => raw})
     view = open(%{c | conn: conn})
     {:ok, _} = Members.update_role(c.ws.id, %{type: :api_token, id: token.id}, "reader")
 
-    assert {:shutdown, {:live_redirect, %{to: to}}} = left?(view)
-    assert to == c.studio
+    :sys.get_state(view.pid)
+    html = render(view)
+    assert html =~ "Draft biography"
+    refute html =~ @secret
+  end
+
+  test "a viewer can read the list, editor, JSON and clipboard without private content", c do
+    change_role(c, "reader")
+    {:ok, view, first} = live(c.conn, c.at)
+    refute first =~ @secret
+    html = render_async(view, 5_000)
+    assert html =~ "Draft biography"
+    assert html =~ "Ada draft"
+    refute html =~ @secret
+    assert has_element?(view, "#dk-readonly-fields[disabled]")
+
+    html = render_hook(view, "desk-inspect", %{"open" => true})
+    assert html =~ "Draft biography"
+    refute html =~ @secret
+
+    render_hook(view, "desk-field-copy", %{"field" => "bio"})
+    assert_push_event(view, "desk:field-copied", %{field: "bio", text: "Draft biography"})
+
+    render_hook(view, "desk-field-copy", %{"field" => "email"})
+    assert_push_event(view, "desk:field-copied", %{field: "email", empty: _})
+  end
+
+  test "a viewer cannot use the document and admin write events", c do
+    change_role(c, "reader")
+    {:ok, view, _} = live(c.conn, c.at)
+    render_async(view, 5_000)
+    before = draft(c)
+    assert before.content["bio"] == "Draft biography"
+
+    for {event, params} <- [
+          {"autosave", %{"doc" => %{"bio" => "Changed"}}},
+          {"save", %{}},
+          {"desk-field-paste", %{"field" => "bio", "clip" => "Changed"}},
+          {"desk-field-revert", %{"field" => "bio"}},
+          {"desk-doc-paste", %{"clip" => "Changed"}},
+          {"desk-undo", %{}},
+          {"desk-comment-post", %{"body" => "Changed"}},
+          {"restore-revision", %{}},
+          {"new-document", %{"type" => c.type}},
+          {"delete-doc", %{}},
+          {"confirm-delete", %{}},
+          {"confirm-discard", %{}},
+          {"publish", %{}},
+          {"confirm-unpublish", %{}},
+          {"desk-schedule-publish", %{}},
+          {"desk-schedule-cancel", %{}},
+          {"bulk-publish", %{}},
+          {"bulk-unpublish", %{}},
+          {"shares-open", %{}},
+          {"schema_action", %{}}
+        ] do
+      assert render_hook(view, event, params) =~ "have access to do that", event
+    end
+
+    assert draft(c).rev == before.rev
+    refute has_element?(view, ~s(button[phx-click="shares-open"]))
+  end
+
+  test "an editor can save a draft while the protected field stays locked", c do
+    change_role(c, "member")
+    {:ok, view, _} = live(c.conn, c.at)
+    render_async(view, 5_000)
+
+    assert has_element?(view, ~s(#editor-form [data-readonly-field="fixed"]))
+    refute has_element?(view, "#dk-readonly-fields[disabled]")
+
+    view |> form("#editor-form") |> render_change(%{"doc" => %{"bio" => "Edited biography"}})
+    assert draft(c).content["bio"] == "Edited biography"
+
+    params = Map.merge(EditorPost.marks(view), %{"doc" => %{"fixed" => "Overwritten"}})
+    render_hook(view, "autosave", params)
+    assert draft(c).content["fixed"] == "Locked value"
+    assert render_hook(view, "bulk-publish", %{}) =~ "have access to do that"
+    refute has_element?(view, ~s(button[phx-click="shares-open"]))
+  end
+
+  test "a contributor can open the editor but cannot publish or schedule publication", c do
+    change_role(c, "contributor")
+    {:ok, view, _} = live(c.conn, c.at)
+    render_async(view, 5_000)
+    view |> form("#editor-form") |> render_change(%{"doc" => %{"bio" => "Contributor edit"}})
+    assert draft(c).content["bio"] == "Contributor edit"
+
+    for event <- ~w(publish unpublish desk-schedule-publish) do
+      assert render_hook(view, event, %{}) =~ "Your role can edit drafts", event
+    end
+  end
+
+  defp change_role(c, role) do
+    assert {:ok, _} = Members.update_role(c.ws.id, %{type: :user, id: c.user.id}, role)
+  end
+
+  defp draft(c) do
+    assert {:ok, doc} = Content.get_document(Content.draft_id(c.id), c.type, @dataset, c.scope)
+    doc
   end
 
   test "CONTROL: another seat's change keeps the admin on the desk", c do

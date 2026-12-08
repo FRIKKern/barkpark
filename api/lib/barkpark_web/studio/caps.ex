@@ -175,6 +175,10 @@ defmodule BarkparkWeb.Studio.Caps do
     search reload-remote-doc
     select-view view-more
     desk-search desk-search-clear desk-list-more select-sort
+    warm desk-focus desk-search-more desk-search-open desk-inspect desk-edit-retry desk-leave
+    bulk-unpublish-close desk-tasks-toggle vision-listen-start vision-listen-stop
+    vision-saved-current vision-saved-search vision-saved-load vision-saved-loaded
+    vision-saved-load-unavailable vision-saved-rename vision-saved-rename-cancel
     show-history close-history close-delete close-discard
     close-unpublish-guard close-confirm-modal object-dialog-close
     open-secondary-picker close-secondary-picker secondary-search
@@ -225,7 +229,7 @@ defmodule BarkparkWeb.Studio.Caps do
     shares-open shares-add shares-remove
     item-share-open item-share-create item-share-revoke
     schema_action confirm-modal-dryrun confirm-modal-real
-    bulk-publish bulk-unpublish
+    bulk-select bulk-publish bulk-unpublish
   )
 
   # Mutations — every event that writes persisted state. Everything NOT listed
@@ -247,7 +251,8 @@ defmodule BarkparkWeb.Studio.Caps do
     pt-def-open pt-def-insert pt-inline-open pt-inline-insert object-dialog-remove
     sidebar-description-change sidebar-label-add
     paper-insert-master paper-detach-master paper-pin-master
-    desk-comment-post
+    desk-comment-post desk-field-paste desk-field-revert desk-discard-seen
+    vision-saved-save vision-saved-title vision-saved-update vision-saved-delete
   )
 
   @doc """

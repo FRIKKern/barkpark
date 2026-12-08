@@ -105,6 +105,12 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.Delete do
          |> assign(show_delete: false, delete_refs: [])
          |> put_flash(:error, Shared.outside_grant_disconnect_message(denied, "deleted"))}
 
+      {:error, reason} ->
+        {:noreply,
+         socket
+         |> assign(show_delete: false, delete_refs: [])
+         |> put_flash(:error, Content.Errors.to_envelope({:error, reason}).message)}
+
       _ ->
         do_confirm_delete(params, socket, doc, type, removed)
     end

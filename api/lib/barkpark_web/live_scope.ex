@@ -46,7 +46,7 @@ defmodule BarkparkWeb.LiveScope do
   alias Barkpark.Content
   alias Barkpark.Content.CallerContext
   alias Barkpark.Tenancy
-  alias BarkparkWeb.Studio.ReturnTo
+  alias BarkparkWeb.Studio.{Caps, DeskLive, ReturnTo}
 
   # The {workspace_slug, project_slug, dataset} triple `resolve_and_authorize/2`
   # last admitted. Written ONLY there; `reauthorize/3` compares the URL with it.
@@ -141,6 +141,9 @@ defmodule BarkparkWeb.LiveScope do
   # `resolve_and_authorize/2`. A refusal re-runs that in full, so a seat lost
   # under a share or a grant falls to that grade, and anything else to /login.
   # A share, a grant or the Default allowance holds no seat to lose here.
+  defp seat_kept?(%{view: DeskLive, assigns: assigns}),
+    do: workspace_reader?(assigns[:current_workspace], assigns)
+
   defp seat_kept?(socket) do
     with :member <- socket.assigns[@authorized_grade],
          %{id: ws_id} <- socket.assigns[:current_workspace] do
@@ -274,13 +277,30 @@ defmodule BarkparkWeb.LiveScope do
 
   defp seat_changed(_msg, socket), do: {:cont, socket}
 
-  # Read admission is the floor. A view that admits only some readers (the
-  # desk: admins) asks its own question again once the reader passed it:
-  # an optional `seats_rechecked/1` on the view, which returns the socket.
+  # A seat can change capabilities while keeping read admission.
   defp seats_rechecked(%{view: view} = socket) do
     if function_exported?(view, :seats_rechecked, 1),
       do: view.seats_rechecked(socket),
       else: socket
+  end
+
+  @doc "Whether the caller holds a readable workspace seat for Desk."
+  def workspace_reader?(%{id: ws_id}, assigns) do
+    principal =
+      case seat_principal(assigns) do
+        %Barkpark.Auth.ApiToken{} = token -> Caps.fresh_api_token(token)
+        user -> user
+      end
+
+    Tenancy.Auth.authorize(principal, ws_id, :read) == :ok
+  end
+
+  def workspace_reader?(_workspace, _assigns), do: false
+
+  # Desk admits workspace seats. Classic Studio also supports share links,
+  # grant-only sessions and the anonymous Default demo.
+  defp authorize_read(%{view: DeskLive, assigns: assigns}, ws, _proj, _dataset) do
+    if workspace_reader?(ws, assigns), do: {:ok, :member}, else: {:error, :forbidden}
   end
 
   # Membership + read permission via the canonical gate. Anonymous (nil

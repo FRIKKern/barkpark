@@ -65,6 +65,7 @@ defmodule BarkparkWeb.Studio.Desk.ValidationPanel do
     found =
       for {level, findings} <- [{"error", errors}, {"warning", warnings}],
           finding <- findings,
+          visible?(finding, schema, assigns[:desk_viewer]),
           do: problem(finding, level, fields, content)
 
     found = found ++ SlugInUse.problems(assigns)
@@ -82,6 +83,13 @@ defmodule BarkparkWeb.Studio.Desk.ValidationPanel do
   defp fields(%{fields: fields}) when is_list(fields), do: Enum.filter(fields, &is_map/1)
   defp fields(%{"fields" => fields}) when is_list(fields), do: Enum.filter(fields, &is_map/1)
   defp fields(_schema), do: []
+
+  defp visible?(_finding, _schema, nil), do: true
+
+  defp visible?(finding, schema, viewer) do
+    path = finding.path |> to_string() |> String.split("/", trim: true) |> Enum.join(".")
+    Barkpark.Content.Envelope.field_readable?(schema, path, viewer)
+  end
 
   defp top(path), do: path |> String.split([".", "["], parts: 2) |> hd()
 

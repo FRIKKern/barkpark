@@ -254,6 +254,28 @@ defmodule BarkparkWeb.Studio.DeskTasksStatusTest do
     end
   end
 
+  for {role, perms} <- [{"member", ~w(read)}, {"contributor", ~w(read write)}] do
+    test "#{role} with #{inspect(perms)} cannot change a published task's status", c do
+      id = "dts-role-#{c.n}"
+      task(id, "Read this task", c.scope, %{"lifecycle_status" => "done"})
+
+      raw = "dts-role-" <> Ecto.UUID.generate()
+      {:ok, token} = Auth.create_token(raw, "dts-role", @dataset, unquote(perms), c.ws.id)
+
+      {:ok, _} =
+        Barkpark.Tenancy.Members.update_role(
+          c.ws.id,
+          %{type: :api_token, id: token.id},
+          unquote(role)
+        )
+
+      conn = Plug.Test.init_test_session(scoped_conn(), %{"api_token" => raw})
+      view = open_view(%{c | conn: conn}, id)
+      render_click(with_target(view, "#dk-tasks"), "status", %{"id" => id})
+      assert stored(id).content["lifecycle_status"] == "done"
+    end
+  end
+
   test "a task of another project forged into status is refused and not written", c do
     {ws_id, _} = c.scope
     p2 = Barkpark.TenancyFixtures.create_project!(c.ws)

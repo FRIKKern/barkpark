@@ -1277,9 +1277,26 @@ defmodule BarkparkWeb.Studio.DeskLiveTest do
     end
   end
 
-  test "someone who is not a workspace admin lands on the Studio", %{conn: conn, base: base} do
-    studio = String.replace_suffix(base, "/_desk", "")
+  for permissions <- [~w(read write admin), ~w(read write), ~w(read)] do
+    test "a seated token with #{inspect(permissions)} mounts and navigates Desk", c do
+      conn = sign_in(c.conn, unquote(permissions))
+      {:ok, view, _html} = live(conn, c.base)
+      assert has_element?(view, "#desk-panes")
 
-    assert {:error, {:live_redirect, %{to: ^studio}}} = live(sign_in(conn, ["read"]), base)
+      path = "#{c.base}/#{@type_name};#{c.a}"
+      assert render_patch(view, path) =~ "desk-panes"
+      settle(view)
+      assert has_element?(view, "[data-pane-editing]")
+
+      {:ok, direct, _html} = live(conn, path)
+      settle(direct)
+      assert has_element?(direct, "[data-pane-editing]")
+    end
+  end
+
+  test "the anonymous Default demo does not provide a Desk seat", c do
+    for url <- [c.base, "#{c.base}/#{@type_name};#{c.a}"] do
+      assert {:error, {:redirect, %{to: "/login" <> _}}} = live(c.conn, url)
+    end
   end
 end

@@ -38,6 +38,7 @@ defmodule BarkparkWeb.Studio.Desk.VisionListen do
   alias BarkparkWeb.ListenFilter
   alias BarkparkWeb.ScopeHelpers
   alias BarkparkWeb.Studio.Desk.VisionListenStream, as: Stream
+  alias BarkparkWeb.Studio.StudioLive.ViewerClamp
 
   @event "desk-vision-listen"
   @type_name ~r/^[A-Za-z0-9_-]+$/
@@ -53,11 +54,14 @@ defmodule BarkparkWeb.Studio.Desk.VisionListen do
     case socket.assigns[:desk_tool] == :vision && request(params, socket.assigns) do
       {:ok, dataset, filter} ->
         ref = make_ref()
+        scope = ScopeHelpers.scope_opts(socket)
+        viewer = ViewerClamp.viewer(socket)
+        scope = if viewer, do: Keyword.put(scope, :caller_context, viewer), else: scope
 
         {:ok, pid} =
           Stream.start(self(), ref,
             dataset: dataset,
-            scope: ScopeHelpers.scope_opts(socket),
+            scope: scope,
             filter: filter
           )
 
@@ -137,6 +141,12 @@ defmodule BarkparkWeb.Studio.Desk.VisionListen do
         socket
     end
   end
+
+  @doc "End a stream whose caller context was captured before a seat change."
+  def seat_changed(%{assigns: %{vision_listen: %{id: id}}} = socket),
+    do: socket |> stop() |> push_event(@event, %{id: id, kind: "stopped"})
+
+  def seat_changed(socket), do: socket
 
   @doc "End this socket's Listen, if any."
   def stop(socket) do

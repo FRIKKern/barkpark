@@ -38,7 +38,7 @@ defmodule Barkpark.Content.Writer do
   alias Barkpark.Content.Papers.BlockOps
   alias Barkpark.ManagedRuntime.WriteAdmission.Door
   alias Barkpark.Content.{FixedDocuments, InsertOnly, PreWriteFences, PreWriteTransforms}
-  alias Barkpark.Content.LinkHrefFence
+  alias Barkpark.Content.{LinkHrefFence, ReadOnlyFields}
 
   alias Barkpark.PortableDoc.{FieldVocabulary, HtmlSanitizer, Projection, Render, Synthesis}
 
@@ -778,9 +778,16 @@ defmodule Barkpark.Content.Writer do
       ctx: ctx
     }
 
-    case Barkpark.Plugins.Hooks.fire(:before_save, payload) do
+    before_save =
+      with :ok <- ReadOnlyFields.check_desk(type, prev_doc, attrs, dataset, opts),
+           do: Barkpark.Plugins.Hooks.fire(:before_save, payload)
+
+    case before_save do
       {:halt, reason} ->
         {:error, {:halted, reason}}
+
+      {:error, _} = error ->
+        error
 
       :ok ->
         result =
@@ -1559,16 +1566,11 @@ defmodule Barkpark.Content.Writer do
     # too, or `POST /api/documents/task` would file an unattributable row.
     attrs = stamp_task_creator(type, attrs, prev_doc, doc_id, dataset, opts)
 
-    # The birth flag rides this door's INSERT branch for the same reason.
     attrs = flag_merge_gates_at_birth(type, attrs, prev_doc, doc_id, dataset, opts)
 
-    # The UPDATE half of the mutate-path schema check (task-41a740fd6701ec28).
-    # One call covers both branches below: `attrs` reaching here is already the
-    # FINAL whole-document content (patch merging, projection and block-id fill
-    # all ran in `upsert_document/4`), so there is no pre-merge shape to warn
-    # about. Placed before `:before_save` fires so an enforcing refusal is
-    # side-effect-free — the pre-write check position precedent.
-    with :ok <- check_document_schema(type, attrs, dataset, prev_doc) do
+    # Both checks run on the merged document, before the save hooks.
+    with :ok <- check_document_schema(type, attrs, dataset, prev_doc),
+         :ok <- ReadOnlyFields.check_desk(type, prev_doc, attrs, dataset, opts) do
       do_upsert_after_gate(type, attrs, dataset, ctx, prev_doc, opts)
     end
   end

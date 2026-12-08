@@ -1549,6 +1549,7 @@ defmodule BarkparkWeb.Studio.Desk.EditorHost do
         <SchedulePublish.pending_line
           :if={!@edit_failed and !gone?(assigns) and SchedulePublish.pending(assigns) != nil}
           row={SchedulePublish.pending(assigns)}
+          cancel?={is_nil(assigns[:desk_viewer])}
           zone={assigns[:time_zone]}
         />
       </div>
@@ -1774,7 +1775,7 @@ defmodule BarkparkWeb.Studio.Desk.EditorHost do
           menu_button={"#{@view.id}-actions-button"}
           perspective={:published}
           published?={PublishedView.published?(assigns)}
-          unpublish?={footer_perspective(assigns) == :published}
+          unpublish?={is_nil(assigns[:desk_viewer]) and footer_perspective(assigns) == :published and assigns[:desk_publish?] != false}
         />
       </div>
       <% items =

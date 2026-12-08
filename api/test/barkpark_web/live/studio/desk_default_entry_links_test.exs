@@ -67,9 +67,13 @@ defmodule BarkparkWeb.Studio.DeskDefaultEntryLinksTest do
       assert structure_href(view) == ctx.desk
     end
 
-    test "MediaLive as a member: the Structure tab opens the old Studio", ctx do
-      {:ok, view, _html} = live(member(ctx), ctx.studio <> "/media")
-      assert structure_href(view) == ctx.studio
+    test "MediaLive as an editor or viewer: Structure and Try the new desk open Desk", ctx do
+      for conn <- [member(ctx), seated(ctx, ["read"], "member")] do
+        {:ok, view, _html} = live(conn, ctx.studio <> "/media")
+        assert structure_href(view) == ctx.desk
+        assert has_element?(view, ~s(a[data-test-id="try-desk"][href="#{ctx.desk}?classic=0"]))
+        refute has_element?(view, ~s(button[phx-click="shares-open"]))
+      end
     end
 
     test "a dataset switch from MediaLive lands an admin on the desk", ctx do

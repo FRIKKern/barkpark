@@ -117,7 +117,7 @@ defmodule BarkparkWeb.Studio.Desk.PaneComponent do
       |> assign(
         Map.take(
           assigns,
-          ~w(id pane index panes base scope_prefix ops? dataset scope viewer node follows orderings sorts default hint focus bulk bulk_confirm choices held frames)a
+          ~w(id pane index panes base scope_prefix ops? dataset scope viewer node follows orderings sorts default hint focus bulk bulk_confirm choices held frames writable? admin?)a
         )
       )
       |> assign_new(:bulk, fn -> nil end)
@@ -325,6 +325,7 @@ defmodule BarkparkWeb.Studio.Desk.PaneComponent do
     %{panes: panes, index: index, limit: held, sort: sort} = socket.assigns
     step = Rows.max_rows() - held
     pane = Map.put(pane, :query, Rows.query(panes, index, step, sort, held))
+    scope = with_viewer(scope, read_viewer(socket.assigns))
 
     socket
     |> assign(:more_out, true)
@@ -363,9 +364,10 @@ defmodule BarkparkWeb.Studio.Desk.PaneComponent do
 
   defp clear_data(socket), do: assign(socket, data: AsyncResult.loading(), shown_key: nil)
 
-  # Only document panes redact for a viewer (`read/6`); a list pane's read is
-  # independent of `:viewer`, so a desk viewer change never invalidates it.
-  defp read_viewer(%{pane: %{kind: :doc}, viewer: viewer}), do: viewer
+  # Discard content reads started for the previous seat.
+  defp read_viewer(%{pane: %{kind: kind}, viewer: viewer}) when kind in [:doc, :list, :menu],
+    do: viewer
+
   defp read_viewer(_assigns), do: nil
 
   # The TanStack Studio's names for a pane: "types", or "doc:<id>".
@@ -422,7 +424,7 @@ defmodule BarkparkWeb.Studio.Desk.PaneComponent do
         <%!-- J18: Create new, its ways to start (`NewDocMenu`); the new
               document opens after this pane. --%>
         <NewDocMenu.button
-          :if={@pane.kind == :list}
+          :if={@pane.kind == :list and assigns[:writable?] != false}
           id={@id}
           index={@index}
           type={@pane.type}
@@ -438,7 +440,7 @@ defmodule BarkparkWeb.Studio.Desk.PaneComponent do
           default={ListMenu.default(@default, @node)}
           orderings={@orderings}
           named={(@data.ok? && @data.result[:sorts]) || []}
-          selecting={if Bulk.selectable?(@pane, @node), do: Bulk.active?(@bulk)}
+          selecting={if assigns[:admin?] != false and Bulk.selectable?(@pane, @node), do: Bulk.active?(@bulk)}
           myself={@myself}
         />
         <FocusMode.button :if={@focus} id={"#{@id}-focus"} index={@index} on={@focus.on} />
@@ -972,7 +974,9 @@ defmodule BarkparkWeb.Studio.Desk.PaneComponent do
 
   @doc "`scope` with the viewer a read redacts for (`read/5`), when there is one."
   def with_viewer(scope, nil), do: scope
-  def with_viewer(scope, viewer), do: [{:viewer, viewer} | scope]
+
+  def with_viewer(scope, viewer),
+    do: scope |> Keyword.put(:viewer, viewer) |> Keyword.put(:caller_context, viewer)
 
   @doc """
   The reader. `scope` may carry `viewer:` (`ViewerClamp.viewer/1`, asked by
@@ -991,7 +995,7 @@ defmodule BarkparkWeb.Studio.Desk.PaneComponent do
          dataset,
          scope,
          provisional,
-         _viewer
+         viewer
        )
        when is_binary(q),
        do:
@@ -1002,11 +1006,13 @@ defmodule BarkparkWeb.Studio.Desk.PaneComponent do
            dataset,
            scope,
            provisional,
-           pane[:perspective] || :drafts
+           pane[:perspective] || :drafts,
+           viewer
          )
 
-  defp read(%{kind: :list, type: type} = pane, node, dataset, scope, provisional, _viewer) do
-    rows = pane[:query] && Rows.read(type, pane.query, dataset, scope, node)
+  defp read(%{kind: :list, type: type} = pane, node, dataset, scope, provisional, viewer) do
+    query = pane[:query] && Map.put(pane.query, :viewer, viewer)
+    rows = query && Rows.read(type, query, dataset, scope, node)
 
     case rows || Content.resolve_schema(type, dataset, scope) do
       %{entries: entries} ->
@@ -1023,7 +1029,7 @@ defmodule BarkparkWeb.Studio.Desk.PaneComponent do
       {:ok, schema} ->
         title = if node, do: provisional, else: schema.title || type
 
-        list(schema, node, dataset, scope)
+        list(schema, node, dataset, scope, viewer)
         |> Map.put(:title, title)
         |> Map.put(:creatable, PaneBuilder.author_creatable?(schema))
         |> Map.put(:type_title, schema.title)
@@ -1063,7 +1069,7 @@ defmodule BarkparkWeb.Studio.Desk.PaneComponent do
     end
   end
 
-  defp list(schema, node, dataset, scope) do
+  defp list(schema, node, dataset, scope, viewer) do
     opts =
       [
         perspective: :drafts,
@@ -1075,7 +1081,8 @@ defmodule BarkparkWeb.Studio.Desk.PaneComponent do
     {docs, more?} = Content.list_documents_page(schema.name, dataset, opts)
 
     entries =
-      for doc <- docs do
+      for raw <- docs do
+        doc = ViewerClamp.for_viewer(raw, schema, viewer)
         next = %{kind: :doc, id: Content.published_id(doc.doc_id), type: schema.name}
         %{title: doc_title(doc, schema), header: DocTitle.header(doc, schema), next: next}
       end

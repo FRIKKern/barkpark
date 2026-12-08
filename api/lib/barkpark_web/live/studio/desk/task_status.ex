@@ -67,15 +67,31 @@ defmodule BarkparkWeb.Studio.Desk.TaskStatus do
     if is_nil(actor) do
       {:error, Errors.to_envelope({:error, :unauthorized}).message}
     else
-      with :ok <- TaskWriteGate.check(authz, {:change, id}), do: act(id, actor, opts)
+      with :ok <- TaskWriteGate.check(authz, {:change, id}), do: act(id, actor, authz, opts)
     end
   end
 
-  defp act(id, actor, opts) do
+  defp act(id, actor, authz, opts) do
     case TasksRead.row(id, opts) do
-      nil -> {:error, Params.reason_to_string(:not_found)}
-      %Document{} = doc -> if done?(doc), do: reopen(doc, actor), else: finish(doc, actor, opts)
+      nil ->
+        {:error, Params.reason_to_string(:not_found)}
+
+      %Document{} = doc ->
+        case status_allowed(doc, authz) do
+          :ok -> if done?(doc), do: reopen(doc, actor), else: finish(doc, actor, opts)
+          {:error, reason} -> {:error, Errors.to_envelope({:error, reason}).message}
+        end
     end
+  end
+
+  defp status_allowed(doc, authz) do
+    scope = BarkparkWeb.ScopeHelpers.scope_opts_from_assigns(authz)
+    opts = Keyword.put(scope, :desk_field_locks, not BarkparkWeb.Studio.Caps.admin_seat?(authz))
+    target = if done?(doc), do: "open", else: "done"
+    attrs = %{"content" => Map.put(doc.content || %{}, "lifecycle_status", target)}
+
+    with :ok <- Barkpark.Content.LiveWriteGate.check(doc.doc_id, scope),
+         do: Barkpark.Content.ReadOnlyFields.check_desk(doc.type, doc, attrs, doc.dataset, opts)
   end
 
   defp done?(%Document{content: content}), do: (content || %{})["lifecycle_status"] == "done"

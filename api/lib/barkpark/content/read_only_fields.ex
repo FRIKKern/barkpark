@@ -64,18 +64,48 @@ defmodule Barkpark.Content.ReadOnlyFields do
       {base, row} = as_read(base)
       merged = if is_map(merged), do: merged, else: %{}
 
-      # Locked when the rule holds on the content alone (main's reading) or on the row with its
-      # envelope: an envelope key can lock a field, never open one main kept shut.
-      names = for {name, rule} <- rules, locked?(rule, base) or locked?(rule, row), do: name
-
-      case Enum.filter(names, &(Map.get(base, &1) != Map.get(merged, &1))) do
-        [] -> :ok
-        changed -> {:error, {:read_only_fields, changed}}
-      end
+      check_changes(rules, base, row, merged)
     else
       _ -> :ok
     end
   end
+
+  @doc "Check a Desk write against the stored record before it reaches the writer."
+  def check_desk(type, previous, attrs, dataset, opts) do
+    with true <- opts[:desk_field_locks],
+         [_ | _] = rules <- read_only_rules(type, dataset, opts) do
+      previous = previous || published_base(type, attrs["doc_id"], dataset, opts)
+      {base, row} = as_read(previous)
+      base = with_title(base, Map.get(previous, :title, base["title"]))
+
+      merged =
+        with_title(Map.get(attrs, "content", base) || %{}, Map.get(attrs, "title", base["title"]))
+
+      check_changes(rules, base, Map.merge(row, base), merged)
+    else
+      _ -> :ok
+    end
+  end
+
+  defp check_changes(rules, base, row, merged) do
+    names = for {name, rule} <- rules, locked?(rule, base) or locked?(rule, row), do: name
+
+    case Enum.filter(names, &(Map.get(base, &1) != Map.get(merged, &1))) do
+      [] -> :ok
+      changed -> {:error, {:read_only_fields, changed}}
+    end
+  end
+
+  defp with_title(fields, title), do: Map.put(fields, "title", title)
+
+  defp published_base(type, "drafts." <> id, dataset, opts) do
+    case Content.get_document(id, type, dataset, opts) do
+      {:ok, doc} -> doc
+      _ -> %{}
+    end
+  end
+
+  defp published_base(_type, _id, _dataset, _opts), do: %{}
 
   # `{content, the row a condition reads}`: a stored row's content with its
   # envelope keys over it, as `Envelope.render/3` gives it to a client.

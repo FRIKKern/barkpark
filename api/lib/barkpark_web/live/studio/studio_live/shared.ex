@@ -818,8 +818,15 @@ defmodule BarkparkWeb.Studio.StudioLive.Shared do
 
   @doc false
   def hook_opts(socket) do
-    [source: :studio, user_id: actor_user_id(socket)] ++ ScopeHelpers.scope_opts(socket)
+    opts = [source: :studio, user_id: actor_user_id(socket)] ++ ScopeHelpers.scope_opts(socket)
+    desk_field_locks(opts, socket)
   end
+
+  defp desk_field_locks(opts, %{assigns: %{desk_base: base}} = socket) when is_binary(base) do
+    if Caps.admin?(socket), do: opts, else: Keyword.put(opts, :desk_field_locks, true)
+  end
+
+  defp desk_field_locks(opts, _socket), do: opts
 
   @doc """
   Opts for `Content.disconnect_references/3` from a Studio socket (r4a Q8,
@@ -830,7 +837,7 @@ defmodule BarkparkWeb.Studio.StudioLive.Shared do
   `Caps.grant_target_denied?/4` per referencer); any other socket is unchanged.
   """
   def disconnect_opts(socket) do
-    opts = ScopeHelpers.scope_opts(socket)
+    opts = socket |> ScopeHelpers.scope_opts() |> desk_field_locks(socket)
 
     if Caps.grant_graded?(socket.assigns) do
       assigns = socket.assigns

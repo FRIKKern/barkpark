@@ -18,9 +18,9 @@ defmodule BarkparkWeb.Studio.Desk.NavDrawer do
   it. Who you are is `UserMenu.me/1`. Network shares, a Barkpark tool the
   bar has for a shares admin, gives way on a phone and is here too.
 
-  The wrapper is `phx-update="ignore"`: a patch keeps the dialog open and
-  what the script set. What it draws does not change on the desk's own
-  patches (the tools, the principal).
+  The ignored wrapper keeps the dialog open across pane patches. A change
+  in admin access replaces the wrapper so its tools and Share action match
+  the current seat.
 
   While the Tasks plugin is on, the drawer's foot starts with Tasks, the
   button that opens the desk's Tasks sidebar (`Desk.TasksPanel`), as
@@ -72,7 +72,7 @@ defmodule BarkparkWeb.Studio.Desk.NavDrawer do
       )
 
     ~H"""
-    <div class="dk nav-drawer-wrap" id="dk-drawer-wrap" phx-update="ignore">
+    <div class="dk nav-drawer-wrap" id={if @admin?, do: "dk-drawer-wrap", else: "dk-drawer-wrap-member"} phx-update="ignore">
       <button
         id="dk-drawer-open"
         type="button"
