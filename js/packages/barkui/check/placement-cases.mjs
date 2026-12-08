@@ -73,6 +73,12 @@ const ABOVE = [
   "wrapper.append(root)",
   "wrapper.after(root)",
   "wrapper.removeAttribute(S)",
+  "const markedWrapper = document.createElement('div'), child = document.createElement('div')",
+  "markedWrapper.id = 'button-marked-wrap'; markedWrapper.append(child); root.before(markedWrapper)",
+  "markedWrapper.setAttribute(S, 'color: red')",
+  "child.setAttribute('data-part', 'button')",
+  "child.removeAttribute('data-part')",
+  "markedWrapper.removeAttribute(S)",
 ].join('\n')
 
 // The lock's order, in one task as the page loads: two dialog boxes open; the lock on the root element; one closes and
@@ -119,7 +125,7 @@ const ROOT_FAIL = /hosts a shadow root above a stage|outside the document itself
 
 // Each written as the page loads; the last is written while its box is open and taken away as it closes, in one task,
 // so no look ever finds it.
-const RANGE_CASES = ['move-after', 'move-before', 'type-after', 'type-before', 'type-removed', 'type-restored', 'track-detached', 'slider-detached', 'slider-detached-opaque']
+const RANGE_CASES = ['move-after', 'move-before', 'type-after', 'type-before', 'type-removed', 'type-restored', 'track-detached', 'track-detached-popover', 'slider-detached', 'slider-detached-opaque']
 const WRITES = [
   S,
   "root.querySelector('#button-box').setAttribute(S, 'position: fixed; opacity: 0.5')",
@@ -136,8 +142,10 @@ const WRITES = [
   "  const range = root.querySelector('#button-range-' + id)",
   "  const track = range.closest('ui-slider-track'), slider = track.parentElement",
   "  const parent = slider.parentElement",
+  "  const popover = id === 'track-detached-popover' ? root.querySelector('#button-flash') : null",
   "  if (id === 'move-before') root.append(track)",
-  "  if (id === 'track-detached') track.remove()",
+  "  if (id.startsWith('track-detached')) track.remove()",
+  "  popover?.showPopover()",
   "  if (id.startsWith('slider-detached')) slider.remove()",
   "  if (id === 'type-before') range.type = 'text'",
   "  if (id === 'type-removed' || id === 'type-restored') range.removeAttribute('type')",
@@ -145,7 +153,8 @@ const WRITES = [
   "  if (id === 'type-restored') range.setAttribute('type', 'range')",
   "  range.removeAttribute(S)",
   "  if (id === 'move-after') root.append(track)",
-  "  if (id === 'move-before' || id === 'track-detached') slider.append(track)",
+  "  if (id === 'move-before' || id.startsWith('track-detached')) slider.append(track)",
+  "  popover?.hidePopover()",
   "  if (id.startsWith('slider-detached')) parent.append(slider)",
   "  if (id === 'type-after') range.type = 'text'",
   "  if (id === 'type-before' || id === 'type-removed') range.type = 'range'",
@@ -231,6 +240,7 @@ export const PLACEMENT_CASES = [
       'opacity written and cleared while the input has no type fails': rangeFail('type-removed'),
       'opacity written while the input has no type fails even if its type is restored before clearing': rangeFail('type-restored'),
       'opacity written and cleared while the track is detached from the slider fails': rangeFail('track-detached'),
+      'opacity on a detached track fails after an unrelated popover opens before the write': rangeFail('track-detached-popover'),
       'opacity: 0 on the range input of a whole detached slider passes': rangePass('slider-detached'),
       'opacity: 1 on the range input of a whole detached slider fails with its value': has(SLOT_VALUE(inputName('slider-detached-opaque'), 'opacity', '1', inputSlot.slot, inputSlot.writes.find((w) => w.property === 'opacity'))),
     }),
@@ -262,6 +272,7 @@ export const PLACEMENT_CASES = [
       'color on a stage before its marker is removed names the original stage': has(NOT_PLACEMENT('div#button-stage-unmarked ""', 'color')),
       'color on a wrapper before its stage moves and changes name fails by name': has(ON_ANCESTOR('div#button-wrapper-moved', 'color')),
       'color on an empty wrapper fails once a stage moves in, even if it leaves before color is cleared': has(ON_ANCESTOR('div#button-prestyled-wrap', 'color')),
+      'color on a wrapper fails when its child gains and loses a stage marker before color is cleared': has(ON_ANCESTOR('div#button-marked-wrap', 'color')),
     }),
   },
   {

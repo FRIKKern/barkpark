@@ -372,6 +372,9 @@ export function placementWorld(lists, script, say, boxes, describe) {
   // UI SDK lays out a new input before setting its type. The consecutive writes from an empty style
   // qualify as setup only until the input has held its first type.
   const typedInputs = new WeakSet()
+  // A synchronous beforetoggle flush can take the removal record while the observer still sees the
+  // detached subtree. Keep its former stage across flushes and clear it when the node is added again.
+  const detachedParts = new WeakMap()
   const rangeSetupWrites = (records, after) => {
     const setup = new Set()
     for (const [index, m] of records.entries()) {
@@ -422,21 +425,21 @@ export function placementWorld(lists, script, say, boxes, describe) {
     }
     const initialOrientations = new Map(attrs.get('data-orientation'))
     const rangeSetup = rangeSetupWrites(records, after)
-    const detachedParts = new Map()
     const seen = new Set()
     const turned = new Set()
+    const seeStage = (el, part) => {
+      stage(el, part)
+      if (part === null || ancestry(el, dom).root !== document) return
+      for (let wrapper = dom.parent(el); wrapper?.nodeType === 1; wrapper = dom.parent(wrapper)) {
+        const text = dom.attribute(wrapper, 'style')
+        if (text !== null) hold(wrapper, text, dom, { at: wrapperPlacement(wrapper, [part]) })
+      }
+    }
     const arrive = (el, slider) => {
       if (el.nodeType !== 1) return
       if (el.localName === 'ui-slider') slider = el
       if (el.localName === 'input' && dom.attribute(el, 'type') !== null) typedInputs.add(el)
-      const part = dom.attribute(el, 'data-part')
-      stage(el, part)
-      if (part !== null && ancestry(el, dom).root === document) {
-        for (let wrapper = dom.parent(el); wrapper?.nodeType === 1; wrapper = dom.parent(wrapper)) {
-          const text = dom.attribute(wrapper, 'style')
-          if (text !== null) hold(wrapper, text, dom, { at: wrapperPlacement(wrapper, [part]) })
-        }
-      }
+      seeStage(el, dom.attribute(el, 'data-part'))
       seen.add(el)
       const text = dom.attribute(el, 'style')
       if (text !== null) hold(el, text, dom, { slider })
@@ -447,7 +450,7 @@ export function placementWorld(lists, script, say, boxes, describe) {
       if (m.type === 'childList') {
         const list = children.get(m.target)
         if (m.removedNodes.length) {
-          // The observer can still see writes in a removed subtree in this delivery. Keep its stage
+          // The observer can still see writes in a removed subtree. Keep its stage
           // for those writes, while the slider slot follows the actual replayed parent links.
           const { part, root } = ancestry(m.target, dom)
           for (const n of m.removedNodes) {
@@ -490,7 +493,7 @@ export function placementWorld(lists, script, say, boxes, describe) {
         turned.add(target)
       } else if (name === 'data-part') {
         stage(target, oldValue)
-        stage(target, value)
+        seeStage(target, value)
       }
     }
     for (const slider of turned) {
