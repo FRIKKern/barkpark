@@ -55,8 +55,6 @@ defmodule BarkparkWeb.Studio.Desk.FieldActions do
 
   import Phoenix.LiveView, only: [push_event: 3]
 
-  require Logger
-
   alias Barkpark.Content
   alias Barkpark.Content.DraftId
   alias BarkparkWeb.Components.Fields.Visibility
@@ -178,17 +176,17 @@ defmodule BarkparkWeb.Studio.Desk.FieldActions do
   @doc "The desk's field events: `desk-field-copy`, `desk-field-paste` and `desk-field-revert`."
   def handle_event("desk-field-copy", %{"field" => name}, %{assigns: %{editor_doc: %{}}} = socket)
       when is_binary(name) do
-    case fresh_viewer(socket) do
-      {:ok, viewer} ->
-        socket = LiveRefresh.sync_viewer_with_refs(socket, viewer)
+    case ViewerClamp.recheck_desk_viewer(socket, "desk field copy") do
+      {:ok, viewer, checked} ->
+        socket = LiveRefresh.sync_viewer_with_refs(checked, viewer)
 
         case copy(socket.assigns, name, viewer) do
           nil -> {:noreply, socket}
           answer -> {:noreply, push_event(socket, @copied, answer)}
         end
 
-      :error ->
-        {:noreply, socket}
+      {:error, checked} ->
+        {:noreply, checked}
     end
   end
 
@@ -249,17 +247,6 @@ defmodule BarkparkWeb.Studio.Desk.FieldActions do
              })}
         end
     end
-  end
-
-  defp fresh_viewer(socket) do
-    {:ok, ViewerClamp.viewer(socket)}
-  rescue
-    e in [DBConnection.ConnectionError, Postgrex.Error] ->
-      Logger.warning(
-        "desk field copy: viewer not asked, the store failed: " <> Exception.message(e)
-      )
-
-      :error
   end
 
   # What the browser is told for a copy of field `name`: its three clipboard

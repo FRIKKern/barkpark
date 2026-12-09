@@ -14,7 +14,8 @@ defmodule BarkparkWeb.ReaderWritesCommentsTest do
 
   import Phoenix.LiveViewTest
 
-  alias Barkpark.{Auth, Content, TenancyFixtures}
+  alias Barkpark.{Auth, Content, Repo, TenancyFixtures}
+  alias BarkparkWeb.{EditorPost, PageSeen}
 
   @dataset "production"
   @comment "studioComment"
@@ -334,6 +335,67 @@ defmodule BarkparkWeb.ReaderWritesCommentsTest do
       BarkparkWeb.EditorPost.change(view, %{"doc" => %{"message" => "edited"}})
       assert {:ok, d} = draft(id)
       assert d.content["message"] == "edited"
+    end
+
+    test "a named Classic save writes the allowed field on its own", %{viewer1: v1, viewer2: v2} do
+      id = new_id()
+      assert json_response(add_comment(v1, id, "original"), 200)
+      original = published(id)
+      view = studio(v2, @comment, id)
+
+      seen = accept_initial_fields(view)
+
+      EditorPost.hook(view, "save", %{
+        "_bp_seen" => seen,
+        "doc" => %{"state" => "resolved"}
+      })
+
+      assert {:ok, saved} = draft(id)
+      assert saved.content == Map.put(original.content, "state", "resolved")
+      assert published(id) == original
+    end
+
+    for event <- ~w(autosave save publish) do
+      test "Classic #{event} refuses a readerWrites token that expired after mount",
+           %{viewer1: v1, viewer2: v2} do
+        id = new_id()
+        assert json_response(add_comment(v1, id, "original"), 200)
+        original = published(id)
+        view = studio(v2, @comment, id)
+        seen = accept_initial_fields(view)
+
+        EditorPost.hook(view, "autosave", %{"_bp_seen" => seen, "doc" => %{"state" => "resolved"}})
+
+        assert {:ok, saved} = draft(id)
+        assert saved.content["state"] == "resolved"
+
+        Auth.ApiToken
+        |> Repo.get_by!(token_hash: Auth.ApiToken.hash_token(v2))
+        |> Ecto.Changeset.change(
+          expires_at: DateTime.utc_now() |> DateTime.add(-60) |> DateTime.truncate(:second)
+        )
+        |> Repo.update!()
+
+        render_hook(
+          view,
+          unquote(event),
+          EditorPost.named(view, %{"doc" => %{"state" => "triaged"}})
+        )
+
+        assert published(id) == original
+        assert draft(id) == {:ok, saved}
+      end
+    end
+
+    defp accept_initial_fields(view) do
+      assert_push_event(view, "bp:form-born", %{seqs: seqs, oks: oks})
+
+      view
+      |> PageSeen.seen()
+      |> Map.merge(seqs)
+      |> Map.put("v", 2)
+      |> PageSeen.take(oks)
+      |> Jason.encode!()
     end
 
     test "a viewer still cannot edit an unflagged type in Studio", %{viewer1: v1, writer: w} do

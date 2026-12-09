@@ -626,9 +626,23 @@ defmodule BarkparkWeb.Studio.DeskSeatCutTest do
     view |> form("#editor-form") |> render_change(%{"doc" => %{"bio" => "Contributor edit"}})
     assert draft(c).content["bio"] == "Contributor edit"
 
-    for event <- ~w(publish unpublish desk-schedule-publish) do
-      assert render_hook(view, event, %{}) =~ "Your role can edit drafts", event
+    before = draft(c)
+    params = EditorPost.mark(view)
+
+    for event <- ~w(publish unpublish desk-schedule-open) do
+      assert render_hook(view, event, params) =~ "Your role can edit drafts", event
     end
+
+    at = NaiveDateTime.utc_now() |> NaiveDateTime.add(172_800) |> NaiveDateTime.to_iso8601()
+
+    assert render_hook(view, "desk-schedule-publish", Map.put(params, "at", at)) =~
+             "Your role can edit drafts"
+
+    assert Content.ScheduledPublishes.list(@dataset, %{"id" => c.id, "status" => "all"}, c.scope) ==
+             []
+
+    assert draft(c) == before
+    assert {:error, :not_found} = Content.get_document(c.id, c.type, @dataset, c.scope)
   end
 
   defp change_role(c, role) do
