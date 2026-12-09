@@ -428,6 +428,20 @@ defmodule BarkparkWeb.Studio.Caps do
     {caps, Enum.map(seats, &elem(&1, 0))}
   end
 
+  @doc "The Desk viewer's memberships and publish affordance from one seat read."
+  def desk_viewer_seats(assigns) do
+    {caps, seats, _grants} = authorization_snapshot(assigns)
+    actor = Map.take(assigns[:api_token] || assigns[:current_user] || %{}, [:__struct__, :id])
+
+    publish? =
+      write_capable?(assigns, caps) and
+        Enum.any?(seats, fn {{principal, _}, seat} ->
+          seat.publish and Map.take(principal, [:__struct__, :id]) == actor
+        end)
+
+    {caps, Enum.map(seats, &elem(&1, 0)), publish?}
+  end
+
   defp authorization_snapshot(assigns) do
     ws = Map.get(assigns, :current_workspace)
     ws_id = ws && Map.get(ws, :id)
@@ -1040,6 +1054,12 @@ defmodule BarkparkWeb.Studio.Caps do
         ws_id
       )
   end
+
+  @doc "Whether the render should withhold publish actions."
+  def publish_affordance_refused?(%{desk_seat_only?: true} = assigns),
+    do: assigns[:desk_publish?] != true or assigns[:viewer_recheck_pending] == true
+
+  def publish_affordance_refused?(assigns), do: publish_refused?(assigns)
 
   @doc """
   The READ-seat exception to the `:write` tier (task-97702b326b8bfd6d): a

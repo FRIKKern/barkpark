@@ -1841,7 +1841,7 @@ defmodule BarkparkWeb.Studio.StudioLive.Components do
           focus_on_mount={@focus_doc_on_open}
           paper_doc={@paper_doc}
           paper_has_published={Map.get(assigns, :editor_has_published, false)}
-          publish_refused?={Caps.publish_refused?(assigns)}
+          publish_refused?={Caps.publish_affordance_refused?(assigns)}
           paper_rev={@paper_rev}
           paper_html={@paper_html}
           paper_block_mode={@paper_block_mode}
@@ -1921,7 +1921,7 @@ defmodule BarkparkWeb.Studio.StudioLive.Components do
           dataset={@dataset}
           is_draft={@editor_is_draft}
           write_capable={sheet_write_capable?(assigns)}
-          publish_refused={Caps.publish_refused?(assigns)}
+          publish_refused={Caps.publish_affordance_refused?(assigns)}
           has_published={@editor_has_published}
           write_authz={Shared.sheet_authz_ctx(assigns)}
           viewer={assigns[:sheet_viewer]}

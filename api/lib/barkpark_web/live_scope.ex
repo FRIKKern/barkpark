@@ -134,6 +134,7 @@ defmodule BarkparkWeb.LiveScope do
         "live scope: patch reauthorization skipped, the store failed: #{Exception.message(error)}"
       )
 
+      socket = if socket.view == DeskLive, do: assign(socket, :desk_publish?, false), else: socket
       {:halt, socket}
   end
 

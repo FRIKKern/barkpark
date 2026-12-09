@@ -56,7 +56,7 @@ defmodule BarkparkWeb.Studio.StudioLive.DocActions do
   end
 
   defp hide_publish_actions(actions, %{editor_doc: %{doc_id: id}} = assigns) do
-    if BarkparkWeb.Studio.Caps.publish_refused?(assigns) do
+    if BarkparkWeb.Studio.Caps.publish_affordance_refused?(assigns) do
       published? =
         assigns[:editor_has_published] == true or Barkpark.Content.LiveWriteGate.live_row?(id)
 
