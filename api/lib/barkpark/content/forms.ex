@@ -412,12 +412,26 @@ defmodule Barkpark.Content.Forms do
         coerced
         |> Enum.zip(posted_rows(posted, coerced))
         |> Enum.zip(stored)
-        |> Enum.map(fn {{p, raw}, s} -> restore_untouched(array_row_field(field, p), raw, s) end)
+        |> Enum.map(fn {{p, raw}, s} -> restore_positional_row(field, p, raw, s) end)
 
       true ->
         coerced
     end
   end
+
+  # A reference picker fills a keyed placeholder by posting only the target id.
+  defp restore_positional_row(
+         %{"of" => %{"type" => "reference"}},
+         %{"_ref" => ref, "_type" => "reference"} = picked,
+         _raw,
+         %{"_key" => key, "_type" => "reference"} = blank
+       )
+       when is_binary(ref) and is_binary(key) and not is_map_key(picked, "_key") and
+              not is_map_key(blank, "_ref"),
+       do: Map.merge(blank, picked)
+
+  defp restore_positional_row(field, row, raw, stored),
+    do: restore_untouched(array_row_field(field, row), raw, stored)
 
   # The rows as posted, beside the coerced ones, so a row is restored from what
   # the form sent (a richText subfield's HTML, see `posted_rich_text/3`). When
@@ -571,6 +585,8 @@ defmodule Barkpark.Content.Forms do
   # What the Classic input showed for a stored value — the value the browser
   # posts back when the author does not touch it.
   defp form_image(%{"type" => "reference"}, %{"_ref" => ref}) when is_binary(ref), do: ref
+  # A keyed placeholder with no target yet (`{_key, _type}`): an empty search.
+  defp form_image(%{"type" => "reference"}, %{} = v) when not is_map_key(v, "_ref"), do: ""
   defp form_image(%{"type" => "datetime"}, v) when is_binary(v), do: datetime_form_value(v)
   defp form_image(%{"type" => "date"}, v) when is_binary(v), do: date_form_value(v)
 

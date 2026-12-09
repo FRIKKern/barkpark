@@ -17103,3 +17103,28 @@ msgstr ""
 #, elixir-autogen, elixir-format
 msgid "Title is required"
 msgstr ""
+
+#: lib/barkpark_web/components/fields/array_ref_row.ex:94
+#, elixir-autogen, elixir-format
+msgid "Reference to %{types}"
+msgstr ""
+
+#: lib/barkpark_web/components/fields/array_ref_row.ex:228
+#, elixir-autogen, elixir-format
+msgid " or "
+msgstr ""
+
+#: lib/barkpark_web/components/fields/array_ref_row.ex:227
+#, elixir-autogen, elixir-format
+msgid "a document"
+msgstr ""
+
+#: lib/barkpark_web/live/studio/studio_live/handlers/array_items.ex:230
+#, elixir-autogen, elixir-format
+msgid "Not duplicated: this field may not point at that document."
+msgstr ""
+
+#: lib/barkpark_web/components/fields/array_ref_row.ex:182
+#, elixir-autogen, elixir-format
+msgid "Title hidden"
+msgstr ""
