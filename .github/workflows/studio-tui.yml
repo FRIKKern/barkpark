@@ -21,8 +21,7 @@ on:
       - "js/package.json"
       - "js/pnpm-workspace.yaml"
       - "js/pnpm-lock.yaml"
-      - "js/.npmrc"
-      - "js/.pnpmfile.cjs"
+      - "js/.*npm*"
       - ".github/workflows/studio-tui.yml"
 
 concurrency:
@@ -54,7 +53,7 @@ jobs:
           if git diff --quiet --no-renames "$PUSH_BEFORE" HEAD -- \
                js/packages/studio-tui/ js/packages/tui-kit/ api/priv/barkui/ design/barkui-tui.json \
                .tool-versions js/tsconfig.base.json package.json js/package.json js/pnpm-workspace.yaml \
-               js/pnpm-lock.yaml js/.npmrc js/.pnpmfile.cjs .github/workflows/studio-tui.yml; then
+               js/pnpm-lock.yaml ':(glob)js/.*npm*' .github/workflows/studio-tui.yml; then
             echo "run=false" >> "$GITHUB_OUTPUT"
           else
             echo "run=true" >> "$GITHUB_OUTPUT"
