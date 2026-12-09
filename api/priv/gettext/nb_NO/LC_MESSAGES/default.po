@@ -17048,3 +17048,23 @@ msgstr "Kommentaren er utilgjengelig"
 #, elixir-autogen, elixir-format
 msgid "Your workspace seat can no longer listen"
 msgstr "Rollen din i arbeidsområdet gir ikke lenger tilgang til å lytte"
+
+#: lib/barkpark_web/components/fields/array_ref_row.ex
+#, elixir-autogen, elixir-format
+msgid "Reference to %{types}"
+msgstr "Referanse til %{types}"
+
+#: lib/barkpark_web/components/fields/array_ref_row.ex
+#, elixir-autogen, elixir-format
+msgid " or "
+msgstr " eller "
+
+#: lib/barkpark_web/components/fields/array_ref_row.ex
+#, elixir-autogen, elixir-format
+msgid "a document"
+msgstr "et dokument"
+
+#: lib/barkpark_web/components/fields/array_ref_row.ex
+#, elixir-autogen, elixir-format
+msgid "Title hidden"
+msgstr "Tittel skjult"

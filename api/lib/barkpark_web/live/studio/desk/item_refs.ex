@@ -6,12 +6,19 @@ defmodule BarkparkWeb.Studio.Desk.ItemRefs do
   subtitle is its `target` shows the target's title, "Fixture post 04", not
   its id.
 
+  The rows of an array of references are named the same way
+  (`ArrayRefRow`): each row is a link named by its target's title, opening
+  the target in the next pane, as the TanStack Studio's (`RefArrayInput.tsx`).
+
   The ids are read from the editor's buffer: every reference subfield of
-  every item of the document's object arrays. The titles are read again (one
-  query, `Refs.titles/3`) only when those ids change, so typing in any other
-  field reads nothing. `EditorHost` calls `follow/1` after each event and
-  message the editor handles; the adapter hands `desk_item_refs` to the
-  array (`ref_titles`). A target that cannot be read is shown by its id.
+  every item of the document's object arrays, and every row of its arrays of
+  references. The targets are read again (one query, `Refs.targets/3`) only
+  when those ids change, so typing in any other field reads nothing.
+  `EditorHost` calls `follow/1` after each event and message the editor
+  handles; the adapter hands `desk_item_refs` (the titles) and
+  `desk_item_ref_targets` (the whole targets) to the array (`ref_titles`,
+  `ref_targets`). A target that cannot be read, or whose title the viewer
+  may not read, is shown by its id.
   """
 
   import Phoenix.Component, only: [assign: 3]
@@ -26,13 +33,15 @@ defmodule BarkparkWeb.Studio.Desk.ItemRefs do
       when is_binary(dataset) do
     case ids(assigns[:editor_form], schema) do
       [] ->
-        if assigns[:desk_item_ref_ids] == [] and assigns[:desk_item_refs] == %{} do
+        if assigns[:desk_item_ref_ids] == [] and assigns[:desk_item_refs] == %{} and
+             assigns[:desk_item_ref_targets] == %{} do
           socket
         else
           socket
           |> assign(:desk_item_ref_ids, [])
           |> assign(:desk_item_ref_viewer, nil)
           |> assign(:desk_item_refs, %{})
+          |> assign(:desk_item_ref_targets, %{})
         end
 
       ids ->
@@ -43,12 +52,13 @@ defmodule BarkparkWeb.Studio.Desk.ItemRefs do
           socket
         else
           scope = PaneComponent.with_viewer(assigns[:scope] || [], viewer)
-          titles = Refs.titles(ids, dataset, scope)
+          targets = Refs.targets(ids, dataset, scope)
 
           socket
           |> assign(:desk_item_ref_ids, ids)
           |> assign(:desk_item_ref_viewer, viewer)
-          |> assign(:desk_item_refs, titles)
+          |> assign(:desk_item_refs, Map.new(targets, fn {id, t} -> {id, t.title} end))
+          |> assign(:desk_item_ref_targets, targets)
         end
     end
   end
@@ -57,7 +67,9 @@ defmodule BarkparkWeb.Studio.Desk.ItemRefs do
 
   @doc """
   The published ids every reference subfield of every object array item of
-  `form` holds, in order, without repeats. Read from the buffer alone.
+  `form` holds, and every row of an array of references (`of` is a
+  reference, `ArrayRefRow`), in order, without repeats. Read from the buffer
+  alone.
 
   `of` is one object (`%{"fields" => ...}`) or, Sanity's way, a list of
   members: a one-member list applies to every item, a longer one gives each
@@ -68,10 +80,8 @@ defmodule BarkparkWeb.Studio.Desk.ItemRefs do
     for %{"name" => name, "type" => type, "of" => of} <- Map.get(schema, :fields) || [],
         type in ["arrayOf", "array"],
         is_map(of) or is_list(of),
-        %{} = item <- List.wrap(form[name]),
-        ref <- ref_names(member(of, item)),
-        id = ref_id(item[ref]),
-        id != nil,
+        item <- List.wrap(form[name]),
+        id <- item_ids(of, item),
         uniq: true,
         do: id
   end
@@ -94,6 +104,22 @@ defmodule BarkparkWeb.Studio.Desk.ItemRefs do
 
     Refs.target_types(%{fields: fields})
   end
+
+  # A row of an array of references is the reference itself (`{_ref}` or a
+  # bare id); an object item holds its references in its subfields.
+  defp item_ids(%{"type" => "reference"}, item), do: List.wrap(ref_id(item))
+
+  defp item_ids(of, %{} = item) do
+    case member(of, item) do
+      %{"type" => "reference"} ->
+        List.wrap(ref_id(item))
+
+      member ->
+        for ref <- ref_names(member), id = ref_id(item[ref]), id != nil, do: id
+    end
+  end
+
+  defp item_ids(_of, _item), do: []
 
   defp member([one], _item), do: one
 

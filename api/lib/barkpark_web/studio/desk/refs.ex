@@ -24,7 +24,8 @@ defmodule BarkparkWeb.Studio.Desk.Refs do
           required(:type) => String.t() | nil,
           required(:title) => String.t(),
           optional(:type_title) => String.t(),
-          optional(:icon) => String.t()
+          optional(:icon) => String.t(),
+          optional(:hidden) => boolean()
         }
 
   @doc "The reference fields of `schema`, as `{name, :one | :many}`."
@@ -165,11 +166,23 @@ defmodule BarkparkWeb.Studio.Desk.Refs do
   `scope` may carry `viewer:`, as `resolve/4` does.
   """
   @spec titles([String.t()], String.t(), keyword()) :: %{optional(String.t()) => String.t()}
-  def titles(ids, dataset, scope) do
+  def titles(ids, dataset, scope),
+    do: ids |> targets(dataset, scope) |> Map.new(fn {id, target} -> {id, target.title} end)
+
+  @doc """
+  Each of the documents `ids` (published ids) as `resolve/4` names a
+  target, by id: its type (nil when it cannot be read: deleted, never
+  there, or outside `scope`), its title, the type's name and icon. One
+  query. `scope` may carry `viewer:`, as `resolve/4` does; a target whose
+  title the viewer may not read is named by its id and says so
+  (`hidden: true`), so a caller can tell it from a target that has no title.
+  """
+  @spec targets([String.t()], String.t(), keyword()) :: %{optional(String.t()) => target()}
+  def targets(ids, dataset, scope) do
     {viewer, scope} = Keyword.pop(scope, :viewer)
     found = lookup(ids, dataset, scope)
     schemas = schemas(found, dataset, scope)
-    Map.new(ids, fn id -> {id, target(id, found[id], schemas, viewer).title} end)
+    Map.new(ids, fn id -> {id, target(id, found[id], schemas, viewer)} end)
   end
 
   @doc "The type of the document `id`, whatever it is, or nil when it cannot be read."
@@ -192,23 +205,27 @@ defmodule BarkparkWeb.Studio.Desk.Refs do
 
   defp target(id, nil, _schemas, _viewer), do: %{id: id, type: nil, title: id}
 
-  defp target(id, doc, schemas, viewer) do
-    schema = schemas[doc.type]
-    doc = ViewerClamp.for_viewer(doc, schema, viewer)
-
-    title =
-      TitleDerivation.preview_title(doc, schema) ||
-        if(is_binary(doc.title) and String.trim(doc.title) != "", do: doc.title, else: id)
+  defp target(id, raw, schemas, viewer) do
+    schema = schemas[raw.type]
+    doc = ViewerClamp.for_viewer(raw, schema, viewer)
+    title = own_title(doc, schema)
 
     # The type's name and icon, for a reference drawn as TanStack's card: the
-    # document icon for a type that has none, as a desk row.
+    # document icon for a type that has none, as a desk row. `hidden`: the
+    # viewer's clamp took the title the document has (never the title itself).
     %{
       id: id,
       type: doc.type,
-      title: title,
+      title: title || id,
       type_title: type_title(schema, doc.type),
-      icon: BarkparkWeb.Icons.row_icon(schema && Map.get(schema, :icon))
+      icon: BarkparkWeb.Icons.row_icon(schema && Map.get(schema, :icon)),
+      hidden: is_nil(title) and viewer != nil and own_title(raw, schema) != nil
     }
+  end
+
+  defp own_title(doc, schema) do
+    TitleDerivation.preview_title(doc, schema) ||
+      if(is_binary(doc.title) and String.trim(doc.title) != "", do: doc.title)
   end
 
   defp type_title(%{title: title}, _type) when is_binary(title) and title != "", do: title

@@ -17046,3 +17046,23 @@ msgstr "Comment unavailable"
 #, elixir-autogen, elixir-format
 msgid "Your workspace seat can no longer listen"
 msgstr "Your workspace seat can no longer listen"
+
+#: lib/barkpark_web/components/fields/array_ref_row.ex
+#, elixir-autogen, elixir-format
+msgid "Reference to %{types}"
+msgstr ""
+
+#: lib/barkpark_web/components/fields/array_ref_row.ex
+#, elixir-autogen, elixir-format
+msgid " or "
+msgstr ""
+
+#: lib/barkpark_web/components/fields/array_ref_row.ex
+#, elixir-autogen, elixir-format
+msgid "a document"
+msgstr ""
+
+#: lib/barkpark_web/components/fields/array_ref_row.ex
+#, elixir-autogen, elixir-format
+msgid "Title hidden"
+msgstr ""
