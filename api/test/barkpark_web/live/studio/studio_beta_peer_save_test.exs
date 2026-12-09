@@ -93,7 +93,7 @@ defmodule BarkparkWeb.Studio.StudioBetaPeerSaveTest do
     assert stored_text() == %{"p1" => "One", "p2" => "Two B then A"}
   end
 
-  test "a retry from another session keeps the original snapshot order", %{conn: conn, rev: base} do
+  test "a retry from another session omits the original snapshot order", %{conn: conn, rev: base} do
     tab_a = open_beta(conn)
     tab_b = open_beta(conn)
 
@@ -103,7 +103,7 @@ defmodule BarkparkWeb.Studio.StudioBetaPeerSaveTest do
       saved: true,
       request_id: ^first_id,
       rev: first_rev,
-      snapshot_order: [first_epoch, _] = first_order
+      snapshot_order: [first_epoch, _]
     })
 
     later_id = save(tab_b, first_rev, "p2", "Two B")
@@ -122,7 +122,7 @@ defmodule BarkparkWeb.Studio.StudioBetaPeerSaveTest do
       request_id: ^first_id,
       replayed: true,
       rev: ^first_rev,
-      snapshot_order: ^first_order
+      snapshot_order: nil
     })
 
     assert stored_text() == %{"p1" => "One A", "p2" => "Two B"}

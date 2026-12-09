@@ -2372,17 +2372,17 @@ defmodule BarkparkWeb.Studio.StudioLive.Shared.Paper do
 
     case result do
       {:ok, receipt, outcome} ->
-        socket =
-          socket
-          |> sync_editor_blocks(op["request_id"])
-          |> assign(save_status: "Auto-saved", last_paper_save_ok?: true)
+        epoch = socket.assigns.paper_snapshot_epoch
+        order = Map.get(receipt, :snapshot_order)
+        socket = sync_editor_blocks(socket, op["request_id"])
+        socket = assign(socket, save_status: "Auto-saved", last_paper_save_ok?: true)
 
         result = %{
           saved: true,
           request_id: op["request_id"],
           replayed: outcome == :replayed,
           rev: receipt.rev,
-          snapshot_order: Map.get(receipt, :snapshot_order)
+          snapshot_order: if(outcome != :replayed or match?([^epoch, _], order), do: order)
         }
 
         assign(socket,
