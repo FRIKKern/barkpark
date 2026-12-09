@@ -1,22 +1,30 @@
 export class DeadlineError extends Error {}
+export class PartCleanupError extends Error {}
 
-const pages = new WeakMap()
-function lifetime(page) {
-  if (!pages.has(page)) pages.set(page, new AbortController())
-  return pages.get(page)
+export const STEP_MS = 5000
+// Give cleanup the same time as a browser step, starting when the part runs out of time.
+const PART_CLEANUP_MS = STEP_MS
+
+const lifetimes = new WeakMap()
+function lifetime(owner) {
+  if (!lifetimes.has(owner)) lifetimes.set(owner, new AbortController())
+  return lifetimes.get(owner)
 }
 
-/** The showroom and its reference page have one owner and are closed together. */
-export function shareDeadline(page, ref) {
-  pages.set(ref, lifetime(page))
+/** The showroom and its reference page share the lifetime of their context. */
+export function shareDeadline(owner, page) {
+  lifetimes.set(page, lifetime(owner))
 }
 
-export const pageDeadline = (page) => pages.get(page)?.signal.reason
-export const checkPage = (page) => pages.get(page)?.signal.throwIfAborted()
+export const pageDeadline = (page) => lifetimes.get(page)?.signal.reason
+export const checkPage = (page) => lifetimes.get(page)?.signal.throwIfAborted()
 
 /** Start a call on a live page. The first deadline also rejects its other pending calls. */
-export async function limit(call, ms, what, page) {
-  const deadline = page ? lifetime(page) : new AbortController()
+export function limit(call, ms, what, page) {
+  return runWithDeadline(call, ms, what, page ? lifetime(page) : new AbortController())
+}
+
+async function runWithDeadline(call, ms, what, deadline) {
   const { signal } = deadline
   signal.throwIfAborted()
   let abandon
@@ -38,6 +46,56 @@ export async function limit(call, ms, what, page) {
   }
 }
 
+/** A part's own contexts, including creations the browser has yet to finish. */
+export function partPages() {
+  const deadline = new AbortController()
+  const { signal } = deadline
+  const contexts = new Map()
+  let firstDeadline
+  signal.addEventListener('abort', () => {
+    firstDeadline ??= signal.reason
+    for (const context of contexts.values()) if (context) lifetime(context).abort(signal.reason)
+  }, { once: true })
+  return {
+    get error() { return firstDeadline },
+    async open(create) {
+      signal.throwIfAborted()
+      const opening = create()
+      contexts.set(opening, null)
+      let context
+      try {
+        context = await opening
+      } catch (error) {
+        contexts.delete(opening)
+        throw error
+      }
+      contexts.set(opening, context)
+      context.once('close', () => contexts.delete(opening))
+      const pageLifetime = lifetime(context)
+      const pageSignal = pageLifetime.signal
+      pageSignal.addEventListener('abort', () => { firstDeadline ??= pageSignal.reason }, { once: true })
+      if (signal.aborted) pageLifetime.abort(signal.reason)
+      signal.throwIfAborted()
+      return context
+    },
+    async run(call, ms, what) {
+      try {
+        return await runWithDeadline(call, ms, what, deadline)
+      } finally {
+        if (signal.aborted) {
+          // A rejected creation left no context to close. Pending creations close as soon as they resolve.
+          const closeAll = () => Promise.all([...contexts.keys()].map((opening) => opening.then(closeContext, () => {})))
+          try {
+            await limit(closeAll, PART_CLEANUP_MS, 'closing browser contexts')
+          } catch (cause) {
+            throw new PartCleanupError(`${what} cleanup failed: ${cause?.message ?? cause}`, { cause })
+          }
+        }
+      }
+    },
+  }
+}
+
 /** Restore temporary changes only while the page can still answer. */
 export async function withPageCleanup(page, read, restore) {
   try {
@@ -49,10 +107,17 @@ export async function withPageCleanup(page, read, restore) {
   }
 }
 
+// The part deadline and a reading's finally block must await the same close.
+const closing = new WeakMap()
+export async function closeContext(context) {
+  if (!closing.has(context)) closing.set(context, context.close())
+  await closing.get(context)
+}
+
 /** A close failure must preserve the deadline that ended the reading. */
 export async function closePage(page, context = page.context()) {
   try {
-    await context.close()
+    await closeContext(context)
   } catch (error) {
     if (!pageDeadline(page)) throw error
   }

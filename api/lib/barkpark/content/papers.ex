@@ -36,7 +36,8 @@ defmodule Barkpark.Content.Papers do
     Envelope,
     Labels,
     PaperTaskResolver,
-    SchemaDefinition
+    SchemaDefinition,
+    ValueRefs
   }
 
   alias Barkpark.Content.Papers.{BlockOps, CacheRefresh, Hollow}
@@ -182,7 +183,7 @@ defmodule Barkpark.Content.Papers do
   og/twitter/JSON-LD head, the BPML source's description and tags, the goal
   rail's `goal_id`) reads from this map, never from raw `content`, so a field
   the tenant's schema declares private, owner_only or readable_by stays out of
-  it (task-11acb383532d6169). Pure: no statement.
+  it (task-11acb383532d6169). Valuerefs use the paper's tenant scope.
   """
   @spec anonymous_content(term(), term()) :: map()
   def anonymous_content(%Document{} = paper, schema) do
@@ -311,7 +312,10 @@ defmodule Barkpark.Content.Papers do
 
           {:stale, rendered} ->
             # A held managed instance serves the derived HTML without persisting it (C083).
-            Door.admit_or_skip(fn -> CacheRefresh.refresh(paper, blocks, dataset) end, :skipped)
+            if blocks == Projection.read_blocks(paper.content || %{}) do
+              Door.admit_or_skip(fn -> CacheRefresh.refresh(paper, blocks, dataset) end, :skipped)
+            end
+
             {:blocks, blocks, rendered}
 
           :divergent ->
@@ -1057,7 +1061,7 @@ defmodule Barkpark.Content.Papers do
   the render-opts map `%{{target, field} => rendered_string}` that
   `Render.render_html/2` threads onto the palette (`walk/3`'s `valueref/2` then
   renders the CURRENT canonical value; an absent pair degrades to the node's
-  pinned `fallback` literal — wire §3/§6: NEVER raise, NEVER blank).
+  pinned `fallback` literal when the reader may see it).
 
   Mirrors `resolve_wikilinks_in_blocks/3`: deep-walks `blocks` (the ONE shared
   `BodyWalk` walker), collects every distinct `(target, field)` pair, and
@@ -1077,7 +1081,7 @@ defmodule Barkpark.Content.Papers do
       caller-less call fails CLOSED, so the hazard is no longer a bypass, but
       `field_readable?` gates the field NAME for filter/order and does not read
       the VALUE: render-then-read is still the rule here. A redacted /
-      undeclared-invisible field is simply absent → fallback.
+      undeclared-invisible field is absent. Reader block projections also redact its pinned literal.
     * `:caller_context` DEFAULTS to the anonymous principal `%CallerContext{}`
       (fail closed). Any palette feeding body_html or broadcast delta frames
       MUST keep that default; Studio may pass its editor's context for its own
@@ -1101,125 +1105,17 @@ defmodule Barkpark.Content.Papers do
   # @canonical capability:valueref-resolve aka:valueref,live-value,value_resolver doc:docs/contracts/portable-doc-inline.md
   def resolve_values_in_blocks(blocks, dataset \\ @paper_default_dataset, opts \\ [])
       when is_list(blocks) do
-    pairs = collect_value_refs(blocks)
-
-    if pairs == [] do
-      %{}
-    else
-      caller = Keyword.get(opts, :caller_context, %CallerContext{})
-      published_only = Keyword.get(opts, :published_only, false)
-      targets = pairs |> Enum.map(&elem(&1, 0)) |> Enum.uniq()
-
-      # Each target slug is queried in its published spelling — plus the
-      # `drafts.` twin ONLY off the published_only path (the authorized Studio
-      # perspective), matching the canonical slug-resolve's twin expansion.
-      id_candidates =
-        targets
-        |> Enum.flat_map(fn t ->
-          pub = DraftId.published_id(t)
-          if published_only, do: [pub], else: [pub, DraftId.draft_id(pub)]
-        end)
-        |> Enum.uniq()
-
-      rows =
-        Content.resolve_docs_by_ids(
-          id_candidates,
-          dataset,
-          Keyword.put(opts, :caller_context, caller)
-        )
-
-      # Envelope-render each resolved target ONCE under the caller's authority
-      # (schema memoised per type — `render_many_by_type` precedent) and read
-      # every requested field off the REDACTED envelope. NO schema → NO
-      # resolution for that target (fail closed): a schema-free render drops
-      # only encrypted ciphertext, so rendering without the schema would leak
-      # non-encrypted `private`/`owner_only` fields into public prose — and
-      # wire §3 requires a DECLARED field anyway.
-      {envelopes, _cache} =
-        Enum.map_reduce(targets, %{}, fn target, cache ->
-          case pick_value_doc(target, rows) do
-            nil ->
-              {{target, nil}, cache}
-
-            doc ->
-              {schema, cache} = value_schema_cached(cache, doc.type, dataset, opts)
-
-              case schema do
-                nil -> {{target, nil}, cache}
-                schema -> {{target, Envelope.render(doc, schema, caller)}, cache}
-              end
-          end
-        end)
-
-      envelopes = Map.new(envelopes)
-
-      Enum.reduce(pairs, %{}, fn {target, field} = pair, acc ->
-        with %{} = env <- Map.get(envelopes, target),
-             {:ok, rendered} <- value_to_string(Map.get(env, field)) do
-          Map.put(acc, pair, rendered)
-        else
-          _ -> acc
-        end
-      end)
-    end
-  end
-
-  # Deep walk (the ONE shared `BodyWalk` walker): every inline `valueref`'s
-  # `(target, field)` pair, distinct, document-ordered. A malformed node
-  # (blank/missing field, dot-path, `content.` prefix) is dropped here → it
-  # renders its fallback (never an error).
-  defp collect_value_refs(blocks) do
     blocks
-    |> BodyWalk.collect_nodes(["valueref"])
-    |> Enum.flat_map(fn node ->
-      target = Map.get(node, "target")
-      field = Map.get(node, "field")
+    |> ValueRefs.with_targets(dataset, opts)
+    |> Enum.group_by(fn {{target, _field}, _doc, _schema} -> target end)
+    |> Enum.flat_map(fn {_target, [{_, doc, schema} | _] = pairs} ->
+      envelope = Envelope.render(doc, schema, Keyword.get(opts, :caller_context))
 
-      if is_binary(field) and field != "" and not String.contains?(field, ".") do
-        [{target, field}]
-      else
-        []
-      end
+      for {pair = {_target, field}, _, _} <- pairs,
+          {:ok, rendered} <- [value_to_string(Map.get(envelope, field))],
+          do: {pair, rendered}
     end)
-    |> Enum.uniq()
-  end
-
-  # Published-row preference (D3): the exact published spelling wins; the
-  # `drafts.` twin resolves only when no published row matched (and only on
-  # the non-published_only path, which is the only one that fetched twins).
-  defp pick_value_doc(target, rows) do
-    pub = DraftId.published_id(target)
-    draft = DraftId.draft_id(pub)
-
-    Enum.find(rows, &(&1.doc_id == pub)) || Enum.find(rows, &(&1.doc_id == draft))
-  end
-
-  # Per-type schema memo for the envelope render — the redaction contract
-  # NEEDS the schema (only encrypted ciphertext drops schema-free; the caller
-  # above skips the target entirely on nil). Lookup order mirrors the desk's
-  # include_global semantic: the tenant's own schema first, then the SHARED
-  # base layer — a retry without tenant scope that is trusted ONLY when the
-  # row is genuinely global (nil workspace); another workspace's same-named
-  # schema is never used to gate this tenant's visibility.
-  defp value_schema_cached(cache, type, dataset, opts) do
-    case Map.fetch(cache, type) do
-      {:ok, schema} ->
-        {schema, cache}
-
-      :error ->
-        schema = value_schema(type, dataset, opts)
-        {schema, Map.put(cache, type, schema)}
-    end
-  end
-
-  # The two-step scoped→global lookup lives in ONE place now:
-  # `Content.Schema.get_schema_for_redaction/3` (@canonical
-  # capability:schema-resolution-for-redaction).
-  defp value_schema(type, dataset, opts) do
-    case Content.Schema.get_schema_for_redaction(type, dataset, opts) do
-      {:ok, schema} -> schema
-      :error -> nil
-    end
+    |> Map.new()
   end
 
   # Only scalars resolve; the empty string counts as UNRESOLVED (the Go
@@ -1549,8 +1445,11 @@ defmodule Barkpark.Content.Papers do
   # public doc). Per-target rescue: a single bad target cannot crash the map.
   defp render_embed_target(target, dataset, opts) do
     with trimmed when trimmed != "" <- String.trim(target),
-         %Document{content: %{"blocks" => blocks}} when is_list(blocks) <-
-           Content.resolve_doc_by_title_or_alias(trimmed, @paper_type, dataset, opts) do
+         %Document{} = doc <-
+           Content.resolve_doc_by_title_or_alias(trimmed, @paper_type, dataset, opts),
+         schema = reader_schema(doc, @paper_type, dataset, opts),
+         caller = Keyword.get(opts, :caller_context) || CallerContext.anonymous(),
+         %{"blocks" => blocks} when is_list(blocks) <- Envelope.render(doc, schema, caller) do
       # `:embeds = %{}` bounds depth to one level (a nested embed in the target
       # falls back rather than recursing) — an A→B→A cycle is impossible here.
       Render.render_blocks(blocks, %{style: :article, embeds: %{}})

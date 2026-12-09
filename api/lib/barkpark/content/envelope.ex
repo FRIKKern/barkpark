@@ -83,7 +83,14 @@ defmodule Barkpark.Content.Envelope do
 
   alias Barkpark.Content
 
-  alias Barkpark.Content.{CallerContext, Forms, PreviewText, RichTextFormat, SchemaDefinition}
+  alias Barkpark.Content.{
+    BoundValues,
+    CallerContext,
+    Forms,
+    PreviewText,
+    RichTextFormat,
+    SchemaDefinition
+  }
 
   alias Barkpark.Crypto.FieldCipher
   alias Barkpark.PortableDoc.{FieldVocabulary, Projection}
@@ -106,7 +113,7 @@ defmodule Barkpark.Content.Envelope do
   defp drop_reserved(content), do: Map.drop(content, @reserved_content_keys)
 
   # @canonical capability:visibility-redaction aka:redact,render,private-field,field-visibility,owner_only doc:docs/auth-user-sessions.md
-  def render(doc, schema \\ nil, caller_context \\ nil) do
+  def render(doc, schema \\ nil, caller_context \\ nil, perspective \\ :published) do
     content = doc.content || %{}
 
     user_fields =
@@ -120,6 +127,12 @@ defmodule Barkpark.Content.Envelope do
       user_fields
       |> Map.merge(system_keys(doc))
       |> redact_by_field_visibility(schema, caller_context, owner_id)
+      |> BoundValues.redact(
+        doc,
+        caller_context,
+        bound_field_redactor(schema, caller_context, owner_id),
+        perspective
+      )
 
     if doc.type == "paper" and not is_list(user_fields["blocks"]) do
       promote_paper_blocks(rendered, schema, caller_context, owner_id)
@@ -227,8 +240,8 @@ defmodule Barkpark.Content.Envelope do
   defp blank_title?(value) when is_binary(value), do: String.trim(value) == ""
   defp blank_title?(_value), do: true
 
-  def render_many(docs, schema \\ nil, caller_context \\ nil),
-    do: Enum.map(docs, &render(&1, schema, caller_context))
+  def render_many(docs, schema \\ nil, caller_context \\ nil, perspective \\ :published),
+    do: Enum.map(docs, &render(&1, schema, caller_context, perspective))
 
   @doc """
   Variant of `render_many/3` for MULTI-TYPE result sets — the search surfaces
@@ -243,11 +256,12 @@ defmodule Barkpark.Content.Envelope do
   catches encrypted ciphertext. Resolving each doc's own schema closes the leak
   exactly as single-type search already does.
   """
-  def render_many_by_type(docs, schema_fun, caller_context) when is_function(schema_fun, 1) do
+  def render_many_by_type(docs, schema_fun, caller_context, perspective \\ :published)
+      when is_function(schema_fun, 1) do
     {rendered, _cache} =
       Enum.map_reduce(docs, %{}, fn doc, cache ->
         {schema, cache} = resolve_schema_cached(cache, doc.type, schema_fun)
-        {render(doc, schema, caller_context), cache}
+        {render(doc, schema, caller_context, perspective), cache}
       end)
 
     rendered
@@ -732,6 +746,21 @@ defmodule Barkpark.Content.Envelope do
   # Non-map payload (e.g. a delete event with no stored snapshot) — pass through.
   def redact(envelope, _schema, _caller_context, _owner_id), do: envelope
 
+  @doc "Redact a document's stored content, including its PortableDoc copies."
+  def redact_content(%{content: content} = doc, schema, caller_context) when is_map(content) do
+    owner_id = doc_owner_id(doc)
+
+    content
+    |> redact_by_field_visibility(schema, caller_context, owner_id)
+    |> BoundValues.redact(
+      doc,
+      caller_context,
+      bound_field_redactor(schema, caller_context, owner_id)
+    )
+  end
+
+  def redact_content(_doc, _schema, _caller_context), do: %{}
+
   # ── field-visibility redaction (the single chokepoint) ────────────────────
 
   # No caller context => FAIL CLOSED. A nil caller is the most restrictive
@@ -1058,6 +1087,27 @@ defmodule Barkpark.Content.Envelope do
   end
 
   def content_field_readable?(_schema, _path, _ctx), do: false
+
+  @doc "Whether a document field bound by its exact key is visible to this reader."
+  @spec content_field_readable?(term(), String.t(), CallerContext.t(), term()) :: boolean()
+  def content_field_readable?(_schema, _field, %CallerContext{is_admin: true}, _owner_id),
+    do: true
+
+  def content_field_readable?(schema, field, %CallerContext{} = caller, owner_id),
+    do: field_visible?(find_raw_field(indexed_fields(schema), field), caller, owner_id)
+
+  defp bound_field_redactor(schema, caller, owner_id) do
+    fields = indexed_fields(schema)
+    caller = caller || CallerContext.anonymous()
+
+    fn name, value ->
+      if drop_field?(name, value, fields, caller, owner_id) do
+        ""
+      else
+        redact_nested(value, find_raw_field(fields, name), caller, owner_id, 1)
+      end
+    end
+  end
 
   # Walk EVERY segment of a dotted filter/order path against the declared shape
   # (task-777b7903d79fb32e). The first undeclared segment ends the walk as

@@ -322,7 +322,7 @@ defmodule BarkparkWeb.Studio.DeskEditorStructuredTest do
     )
   end
 
-  defp move(view, :desk, "tags" = name, from, to) do
+  defp move(view, :desk, name, from, to) when name in ["refs", "tags"] do
     handle = field(name) <> ~s( [data-desk-item-handle][data-move-index="#{from}"])
     [event] = attrs(view, handle, "data-move-event")
     [path] = attrs(view, handle, "data-move-path")

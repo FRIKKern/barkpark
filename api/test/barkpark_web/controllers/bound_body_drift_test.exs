@@ -1,7 +1,7 @@
 defmodule BarkparkWeb.BoundBodyDriftTest do
   use BarkparkWeb.ConnCase, async: false
 
-  alias Barkpark.{Content, Repo}
+  alias Barkpark.{Auth, Content, Repo}
   alias Barkpark.Content.Document
   import Barkpark.TenancyFixtures
 
@@ -23,7 +23,7 @@ defmodule BarkparkWeb.BoundBodyDriftTest do
     insert!("article", "drift-public", body("drift-product"), scope)
     insert!("article", "drift-restricted", body("drift-vault"), scope)
 
-    %{base: "/w/#{ws.slug}/p/#{project.slug}/v1/data"}
+    %{base: "/w/#{ws.slug}/p/#{project.slug}/v1/data", scope: scope}
   end
 
   test "a drifted binding to a field the reader can see keeps the body", c do
@@ -53,6 +53,30 @@ defmodule BarkparkWeb.BoundBodyDriftTest do
              ],
              "matches" => 1
            }
+  end
+
+  test "a draft-only binding target is used only for callers that can see drafts", c do
+    "product"
+    |> insert!("drafts.draft-product", %{"price" => "100"}, c.scope)
+    |> Ecto.Changeset.change(status: "draft")
+    |> Repo.update!()
+
+    insert!("article", "draft-bound", body("draft-product"), c.scope)
+
+    reader = "bound-drift-reader-#{System.unique_integer([:positive])}"
+
+    {:ok, _} =
+      Auth.create_token(reader, "Drift reader", @dataset, ["read"], c.scope[:workspace_id])
+
+    query = ~s(*[_id == "draft-bound"][0]{body_html, blocks, preview})
+    hidden = %{"body_html" => nil, "blocks" => nil, "preview" => nil}
+
+    assert groq(c, query, reader, %{"perspective" => "drafts"}) ==
+             Map.take(body("draft-product"), ["body_html", "blocks", "preview"])
+
+    assert groq(c, query, reader, %{"perspective" => "published"}) == hidden
+    # Anonymous readers are pinned to the published perspective.
+    assert groq(c, query, nil, %{"perspective" => "drafts"}) == hidden
   end
 
   defp body(target) do
@@ -94,9 +118,12 @@ defmodule BarkparkWeb.BoundBodyDriftTest do
     })
   end
 
-  defp groq(c, query) do
-    scoped_conn()
-    |> get("#{c.base}/groq/#{@dataset}", %{"query" => query})
+  defp groq(c, query, token \\ nil, params \\ %{}) do
+    conn = scoped_conn()
+    conn = if token, do: put_req_header(conn, "authorization", "Bearer " <> token), else: conn
+
+    conn
+    |> get("#{c.base}/groq/#{@dataset}", Map.put(params, "query", query))
     |> json_response(200)
     |> Map.fetch!("result")
   end

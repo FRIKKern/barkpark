@@ -1,10 +1,17 @@
 defmodule Barkpark.Search.QueryPipelineTest do
-  use Barkpark.DataCase, async: true
+  use Barkpark.DataCase, async: false
 
   import Barkpark.TenancyFixtures
 
   alias Barkpark.Content
   alias Barkpark.Search.{QueryParser, QueryPipeline, SurfaceConfigs}
+
+  defmodule EmptyIndxRetriever do
+    @behaviour Barkpark.Search.Retriever
+
+    @impl true
+    def search(_scope, _parsed, _config, _opts), do: {[], 0, %{}}
+  end
 
   setup do
     SurfaceConfigs.seed_defaults!()
@@ -80,10 +87,25 @@ defmodule Barkpark.Search.QueryPipelineTest do
 
   # ── engine_used: which retriever ACTUALLY served (charter D66) ──────────
   #
-  # The client heuristic guessing this shipped dead code twice — the pipeline
-  # is the only place that knows. Indx is UNREGISTERED-equivalent in test (no
-  # live dataset pointer), so Indx.Retriever degrades to {[], 0, %{}} without
-  # throwing — exactly the silent substitution the field must expose.
+  # A ready Indx retriever can answer with zero hits. Use a stub for that
+  # state because a scope without a live index starts the search on Postgres.
+  defp use_empty_indx do
+    previous = Application.fetch_env(:barkpark, :search_retrievers)
+    engines = Application.get_env(:barkpark, :search_retrievers, %{})
+
+    Application.put_env(
+      :barkpark,
+      :search_retrievers,
+      Map.put(engines, "indx", EmptyIndxRetriever)
+    )
+
+    on_exit(fn ->
+      case previous do
+        {:ok, original} -> Application.put_env(:barkpark, :search_retrievers, original)
+        :error -> Application.delete_env(:barkpark, :search_retrievers)
+      end
+    end)
+  end
 
   test "engine_used is postgres for a plain postgres search" do
     context = %{query: "phoenix", filters: %{}, offset: 0}
@@ -147,10 +169,8 @@ defmodule Barkpark.Search.QueryPipelineTest do
   end
 
   test "engine_used reports postgres when the zero-hit recovery silently re-runs an indx query" do
-    # With a tenant scope the Indx retriever runs for real — and, with no live
-    # dataset, degrades to zero hits WITHOUT throwing. The recovery pass
-    # re-runs on Postgres (relaxed) and finds the doc, so the served answer is
-    # postgres wearing an indx request — engine_used must say so.
+    # The empty Indx response triggers recovery. Postgres finds the document.
+    use_empty_indx()
     scope = indx_scope_with_doc()
     context = %{query: "phoenix", filters: %{}, offset: 0}
 
@@ -170,6 +190,7 @@ defmodule Barkpark.Search.QueryPipelineTest do
   test "engine_used stays indx when the indx retriever served the (empty) final answer" do
     # A query nothing matches even relaxed: recovery finds nothing, so the
     # primary (indx) retriever's empty result IS the served answer.
+    use_empty_indx()
     scope = indx_scope_with_doc()
     context = %{query: "zzzznomatchxyzzy", filters: %{}, offset: 0}
 
