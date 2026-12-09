@@ -803,7 +803,7 @@ function tellRoots() {
   /** Whether markup holds what leavesTagOpen does not read: "<!" (a comment, a CDATA section, a doctype) or a start
       tag of an element whose text is not markup (RCDATA, RAWTEXT, script data, plaintext) or that holds CDATA
       sections (svg, math). */
-  const hidden = /<!|<(?:script|style|textarea|title|xmp|iframe|noembed|noframes|noscript|plaintext|svg|math)(?=[\t\n\f\r />]|$)/i
+  const hidden = /<!|<(?:script|style|textarea|title|xmp|iframe|no(?:embed|frames|script)|plaintext|svg|math)(?=[\t\n\f\r />]|$)/i
   const hidesTags = (markup) => !!apply(exec, hidden, [markup])
   for (const [k, f] of [['write', write], ['writeln', writeln]])
     fix(Document.prototype, k, function (...a) {

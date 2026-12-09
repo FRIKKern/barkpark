@@ -113,9 +113,8 @@ defmodule Barkpark.Content.Mutations do
   per-mutation Content call so lifecycle-hook context (`ctx.source`,
   `ctx.user_id`) is set correctly for each fired hook.
 
-  PubSub broadcasts queued inside the transaction are flushed AFTER a
-  successful commit, and discarded on rollback — no ghost events on
-  the SSE stream when a batch fails partway through.
+  PubSub broadcasts and lifecycle after-hooks run after a successful commit.
+  Rollback discards both. Plugin after-hooks can use a separate connection.
   """
   def apply_mutations(mutations, dataset, opts \\ []) when is_list(mutations) do
     # TIMED: the batch-mutate hot path had ZERO telemetry, so "what is p95 of a
@@ -337,37 +336,41 @@ defmodule Barkpark.Content.Mutations do
 
     try do
       result =
-        Repo.transaction(fn ->
-          Barkpark.Content.BatchFault.before_write!()
+        WriteScope.with_deferred_after_hooks(fn ->
+          Repo.transaction(fn ->
+            Barkpark.Content.BatchFault.before_write!()
 
-          :ok = CreateDestination.lock_batch_destinations!(mutations, dataset, opts)
+            :ok = CreateDestination.lock_batch_destinations!(mutations, dataset, opts)
 
-          :ok = serialize_unscoped_batch(opts)
-          tx_id = Writer.generate_rev()
+            :ok = serialize_unscoped_batch(opts)
+            tx_id = Writer.generate_rev()
 
-          # SECURITY: echo each mutated document through the REAL caller + the
-          # type's schema, NOT the `:internal` no-redaction sentinel. A `patch`
-          # op merges server-side `existing.content` the caller never supplied,
-          # so an :internal echo would leak private/owner_only/readable_by
-          # plaintext (and encrypted ciphertext) to a non-admin write or
-          # edit-share token — exactly the fields a GET redacts. Admins /
-          # admin-tokens still see all via the is_admin bypass; a writer that
-          # supplied a field it can't read simply won't see it echoed (it
-          # already knows the value it sent). Schema is memoised per type.
-          caller = Keyword.get(opts, :caller_context) || CallerContext.anonymous()
+            # SECURITY: echo each mutated document through the REAL caller + the
+            # type's schema, NOT the `:internal` no-redaction sentinel. A `patch`
+            # op merges server-side `existing.content` the caller never supplied,
+            # so an :internal echo would leak private/owner_only/readable_by
+            # plaintext (and encrypted ciphertext) to a non-admin write or
+            # edit-share token — exactly the fields a GET redacts. Admins /
+            # admin-tokens still see all via the is_admin bypass; a writer that
+            # supplied a field it can't read simply won't see it echoed (it
+            # already knows the value it sent). Schema is memoised per type.
+            caller = Keyword.get(opts, :caller_context) || CallerContext.anonymous()
 
-          results = apply_all(mutations, dataset, opts, caller)
+            results = apply_all(mutations, dataset, opts, caller)
 
-          if audit_owner? and not dry_run?, do: Barkpark.Audit.flush_deferred!()
-          # Last statement: the caller's `:in_transaction` hook commits or
-          # rolls back with this batch (the mutate door marks its key with it).
-          hook = Keyword.get(opts, :in_transaction)
-          if is_function(hook, 0) and not dry_run?, do: hook.()
+            if audit_owner? and not dry_run?, do: Barkpark.Audit.flush_deferred!()
+            # Last statement: the caller's `:in_transaction` hook commits or
+            # rolls back with this batch (the mutate door marks its key with it).
+            hook = Keyword.get(opts, :in_transaction)
+            if is_function(hook, 0), do: hook.()
 
-          # DRY RUN: every gate, fence and write above ran for real, so the
-          # results are exactly what a real batch would answer — then the whole
-          # transaction is thrown away.
-          if dry_run?, do: Repo.rollback({@dry_run_key, {tx_id, results}}), else: {tx_id, results}
+            # DRY RUN: every gate, fence and write above ran for real, so the
+            # results are exactly what a real batch would answer — then the whole
+            # transaction is thrown away.
+            if dry_run?,
+              do: Repo.rollback({@dry_run_key, {tx_id, results}}),
+              else: {tx_id, results}
+          end)
         end)
 
       result = Barkpark.Content.Mutations.CommittedRev.on_412(result, mutations, dataset, opts)

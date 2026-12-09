@@ -129,6 +129,8 @@ defmodule BarkparkWeb.RootAssets do
 
   @template Path.expand("layouts/root.html.heex", __DIR__)
   @external_resource @template
+  @barkui_tokens Path.expand("../../priv/barkui/tokens.css", __DIR__)
+  @external_resource @barkui_tokens
 
   @doc false
   def template_path, do: @template
@@ -137,19 +139,20 @@ defmodule BarkparkWeb.RootAssets do
 
   {source, assets} = BarkparkWeb.RootAssets.Splitter.split(File.read!(@template))
   @root_source source
-  @assets assets
+  @root_names Enum.map(assets, &elem(&1, 0))
+  @assets assets ++ [{"barkui-tokens.css", :css, [File.read!(@barkui_tokens)]}]
   # Part of the cache key, so a recompiled template or paper stylesheet never
   # serves the bodies built from the one before it (the dev code reloader
   # keeps the node up). Reading the stylesheet here also makes this module
   # recompile when it changes.
-  @source_digest :erlang.phash2({assets, Barkpark.PortableDoc.Render.Stylesheet.css()})
+  @source_digest :erlang.phash2({@assets, Barkpark.PortableDoc.Render.Stylesheet.css()})
 
   @doc false
   def root_source, do: @root_source
 
   @doc "The names of the extracted assets, in page order."
   @spec names() :: [String.t()]
-  def names, do: Enum.map(@assets, &elem(&1, 0))
+  def names, do: @root_names
 
   @doc """
   The asset `name`: `{content_type, body, hash}`, built on first use and kept

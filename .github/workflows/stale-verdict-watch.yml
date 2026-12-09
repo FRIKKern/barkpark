@@ -43,12 +43,11 @@
 # A CONFLICTING pull request that no pin covers and that has gone unrebased
 # for more than 6 hours reds rc 10 AGED CONFLICT, with its age; a younger one
 # is printed and does not red. A PR ages while NOTHING happens, so the */30
-# cron leg is the trigger that catches a PR crossing 6h (within ~30-45 min);
-# the push-to-main leg only adds reads when main moves. The bound is passed
-# explicitly below (`--max-conflict-age-hours 6`) so it is read here, not
-# inferred from a script default. What the age measures — the head's own
-# timestamp, an UPPER bound on how long it has conflicted — is in the header
-# of scripts/stale-verdict-watch.sh under THE AGING BOUND.
+# cron catches a PR crossing 6h. The cron overdue probe dispatches this
+# workflow when the schedule falls behind. Each read can update the existing
+# alert issue. The workflow passes the 6h bound explicitly. The head commit's
+# age is an upper bound on how long the PR has conflicted. See THE AGING BOUND
+# in scripts/stale-verdict-watch.sh.
 #
 # THE RESIDUALS, IN NUMBERS
 #
@@ -74,8 +73,6 @@ on:
     # ~30-45 minutes", never "at :00 and :30".
     - cron: "*/30 * * * *"
   workflow_dispatch:
-  push:
-    branches: [main]
   pull_request:
     # Deliberately narrow: this trigger exists ONLY so the harness below is not
     # orphaned. Being paths-filtered also keeps every name in this file out of
@@ -98,7 +95,7 @@ permissions:
 
 concurrency:
   group: stale-verdict-watch-${{ github.ref == 'refs/heads/main' && github.sha || github.ref }}
-  # NEVER a literal `true`: on push-to-main that self-cancels the watch dark.
+  # Let scheduled and manually dispatched reads finish on main.
   cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 jobs:
