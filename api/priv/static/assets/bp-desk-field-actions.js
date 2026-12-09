@@ -48,6 +48,7 @@
 
   var pending = null;
   var toastTimer = null;
+  var commentsWarningTimer = null;
   // The click handed on to LiveView is this script's own.
   var passing = false;
 
@@ -61,7 +62,13 @@
       doc.body.appendChild(el);
     }
     el.setAttribute("data-tone", tone);
-    el.setAttribute("role", tone === "critical" ? "alert" : "status");
+    if (tone === "warning") {
+      var desk = doc.getElementById("desk-panes");
+      el.setAttribute("data-skin", desk?.dataset.skin || "evergreen");
+    } else {
+      el.removeAttribute("data-skin");
+    }
+    el.setAttribute("role", tone === "critical" || tone === "warning" ? "alert" : "status");
     // Shown first, then filled: the change is what a screen reader reads.
     if (el.showPopover && !el.matches(":popover-open")) el.showPopover();
     el.textContent = "";
@@ -426,7 +433,22 @@
 
   window.addEventListener("phx:desk:field-toast", function (event) {
     var detail = event.detail || {};
-    if (detail.title) toast(detail.tone === "critical" ? "critical" : "default", detail.title, detail.description);
+    if (!detail.title) return;
+
+    // A composer can also send while the inspector is closed.
+    var warning = detail.target === "comments" &&
+      document.querySelector("[data-desk-comments-warning]");
+    if (warning) {
+      window.clearTimeout(commentsWarningTimer);
+      warning.textContent = detail.title;
+      commentsWarningTimer = window.setTimeout(function () {
+        warning.textContent = "";
+      }, TOAST_MS);
+      return;
+    }
+
+    var tone = ["critical", "warning"].includes(detail.tone) ? detail.tone : "default";
+    toast(tone, detail.title, detail.description);
   });
 
   window.addEventListener("phx:desk:field-copied", function (event) {

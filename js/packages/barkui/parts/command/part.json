@@ -12,30 +12,31 @@
   "notCovered": [
     {
       "name": "the selection highlight",
+      "case": true,
       "why": "The shared ::selection rule in base.css paints selected text. The check hides the highlight before measuring the text."
     },
     {
-      "name": "commands loaded as data",
+      "name": "items",
       "why": "A ui-command can take its commands as data (the items property), and UI SDK then writes the list itself. Every command here is composed in example.html, so the list is UI SDK's printed markup with no script."
     },
     {
-      "name": "pages",
+      "name": "ui-command-page",
       "why": "A command can open a page of further commands (ui-command-page, Backspace or Escape going back). The editor's palette here has one level, so no light reads a second page."
     },
     {
-      "name": "shortcuts",
+      "name": "ui-command-shortcut",
       "why": "A ui-command-shortcut prints a command's keys, written by UI SDK for the platform (a Mac's symbols, another's words). The stage holds none, so no light reads one."
     },
     {
-      "name": "matched text",
+      "name": "ui-command-item-text",
       "why": "A ui-command-item-text marks the letters the search matched in a <mark>. The commands here are words with no item text, so the filter shows by which commands stay, and no light reads a mark."
     },
     {
-      "name": "item icons",
+      "name": "ui-command-item-icon",
       "why": "A ui-command-item-icon holds a picture before a command's words. The stage holds none, so no light reads one."
     },
     {
-      "name": "the loading status",
+      "name": "ui-command-status",
       "why": "A ui-command-status says when commands are loading (data-loading). Nothing loads here, so no light reads it."
     }
   ]

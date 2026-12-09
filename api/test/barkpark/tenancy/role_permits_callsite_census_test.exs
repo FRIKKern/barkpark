@@ -106,6 +106,10 @@ defmodule Barkpark.Tenancy.RolePermitsCallsiteCensusTest do
         "construction; a non-member loads nil and takes the all-false catch-all. ws_id is never a " <>
         "param: the chrome passes `current_workspace.id` (a loaded struct), REST the bearer's own " <>
         "`workspace_id` column. A nil anchor never reaches the predicate.",
+    {"lib/barkpark_web/live_scope.ex", "workspace_read_seat"} =>
+      "LiveScope.workspace_read_seat/1 loads Tenancy.Auth.membership/2 for the authenticated " <>
+        "principal in the resolved current_workspace and passes that row with the same workspace ID. " <>
+        "A missing seat takes the all-false catch-all and Vision refuses admission.",
     {"lib/barkpark_web/studio/caps.ex", "derive_from_assigns"} =>
       "Caps.derive_from_assigns/1 passes the row it just loaded: `load_memberships(principals, ws_id)` -> " <>
         "Tenancy.Auth.membership/2 per principal, and the SAME ws_id is the third argument, so the " <>
@@ -130,7 +134,7 @@ defmodule Barkpark.Tenancy.RolePermitsCallsiteCensusTest do
 
   # A second call added INSIDE an already-pinned function would not change the
   # keyed set, so the raw expression count is pinned alongside it.
-  @expected_call_count 8
+  @expected_call_count 9
 
   # The two doors, named once. `role_permits?/3` answers ONE action from the
   # resolver; `seat_capabilities/3` answers all three off one resolution. Both
@@ -184,7 +188,7 @@ defmodule Barkpark.Tenancy.RolePermitsCallsiteCensusTest do
              "the scan did not reach auth.ex — the census cannot be trusted"
 
       refute Enum.empty?(sites), "the call-site scan found ZERO sites"
-      assert map_size(@expected_callsites) == 7
+      assert map_size(@expected_callsites) == 8
     end
 
     test "the raw call-expression count is pinned, so a second call in a pinned function also reds",

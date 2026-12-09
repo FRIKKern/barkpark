@@ -295,7 +295,7 @@ defmodule BarkparkWeb.StudioChromeTest do
   describe "icons-only top bar (sup-w1)" do
     test "each host tab renders an SVG glyph named by aria-label, with no visible text node",
          %{member_conn: conn, ws_a: ws_a, proj_a: proj_a} do
-      {:ok, _view, html} = live(conn, media_url(ws_a, proj_a))
+      {:ok, _view, html} = live(conn, "/w/#{ws_a.slug}/p/#{proj_a.slug}/d/#{@dataset}/studio")
 
       # The label is the accessible name AND the native tooltip — never a
       # visible text child of the tab.
@@ -354,9 +354,10 @@ defmodule BarkparkWeb.StudioChromeTest do
       assert :sys.get_state(view.pid).socket.assigns.current_path == path
 
       # …and that lit the API tab: active-state is now DERIVED everywhere.
-      assert html =~ ~s{href="#{path}" class="studio-tab active" aria-current="page"}
-      # Exactly one tab is active across the whole bar.
-      assert length(Regex.scan(~r/class="studio-tab active"/, html)) == 1
+      assert has_element?(view, ~s(.dk-nav-tab[href="#{path}"][aria-current="page"]), "API")
+
+      active = LazyHTML.query(LazyHTML.from_document(html), ".dk-nav-tab[aria-current=page]")
+      assert Enum.count(active) == 1
     end
 
     test "trailing slash is normalized away (deterministic active_when boundary)", %{

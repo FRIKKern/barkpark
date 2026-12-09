@@ -25,3 +25,20 @@ export function listChildren(item: unknown): Block[] {
           ].includes(child.type as string))),
   )
 }
+
+// Decode a list item persisted as a JSON-encoded inline array (the drifted
+// `bullet_list` authoring shape, aliased onto `list` below) into that array;
+// otherwise return it verbatim so plain-text items stay plain text. Mirrors
+// compose.ex normalize_list_item/1 + pdrender itemNodes.
+export function normalizeListItem(item: unknown): unknown {
+  if (typeof item !== 'string') return item
+  const trimmed = item.trim()
+  if (!trimmed.startsWith('[')) return item
+  try {
+    const parsed: unknown = JSON.parse(trimmed)
+    if (Array.isArray(parsed) && parsed.length > 0 && isMap(parsed[0])) return parsed
+  } catch {
+    // not JSON — keep the plain string
+  }
+  return item
+}

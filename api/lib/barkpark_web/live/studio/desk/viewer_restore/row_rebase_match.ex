@@ -109,7 +109,7 @@ defmodule BarkparkWeb.Studio.Desk.ViewerRestore.RowRebaseMatch do
             do: {oi, ni}
 
       true ->
-        {old_full, new_full, old_shallow, new_shallow} =
+        {old_full, new_full, old_shallow, new_shallow, old_raw, new_raw} =
           resolve_tag_lists(old_l, new_l, raw_l, old_prefix, tags)
 
         old_rest = RowDigest.extract_restricted_tags(old_shallow)
@@ -117,7 +117,13 @@ defmodule BarkparkWeb.Studio.Desk.ViewerRestore.RowRebaseMatch do
         restricted_tags = {old_full, new_full, old_rest, new_rest}
         ctx = {old_l, new_l, raw_l, old_prefix, tags}
 
+        {id_old, id_new} =
+          if is_list(old_raw) and is_list(new_raw),
+            do: {old_raw, new_raw},
+            else: {old_full, new_full}
+
         {%{}, MapSet.new(), MapSet.new()}
+        |> match_unique_tag_lists(old_raw, new_raw)
         |> match_unique_tag_lists(old_full, new_full)
         |> match_unique_tag_lists(
           RowDigest.extract_own_tags(old_shallow),
@@ -125,7 +131,7 @@ defmodule BarkparkWeb.Studio.Desk.ViewerRestore.RowRebaseMatch do
         )
         |> match_unique_tag_lists(old_rest, new_rest)
         |> match_child_subset_ties(ctx, old_shallow, new_shallow)
-        |> match_raw_identical(old_l, new_l, old_full, new_full, prefer_old)
+        |> match_raw_identical(old_l, new_l, id_old, id_new, prefer_old)
         |> match_rebased_unique(old_l, new_l, &row_key/1, nil)
         |> match_rebased_unique(old_l, new_l, &{:val, &1}, restricted_tags)
         |> maybe_match_shallow_visible(old_l, new_l, old_shallow, new_shallow, restricted_tags)
@@ -138,10 +144,21 @@ defmodule BarkparkWeb.Studio.Desk.ViewerRestore.RowRebaseMatch do
     has_raw? = is_binary(salt) and is_list(raw_l) and length(raw_l) == length(new_l)
     new_full = if has_raw?, do: RowDigest.tag_list(raw_l, new_l, salt)
     new_shallow = if has_raw?, do: RowDigest.shallow_tag_list(raw_l, new_l, salt)
+    new_raw = if has_raw?, do: RowDigest.raw_tag_list(raw_l, salt)
     old_full = resolve_old_full_tags(old_l, old_prefix, tags, has_raw?)
     old_shallow = is_map(tags) && get_in(tags, [:shallow_tags, old_prefix])
-    {old_full, new_full, old_shallow, new_shallow}
+    old_raw = resolve_old_raw_tags(old_l, old_prefix, tags)
+    {old_full, new_full, old_shallow, new_shallow, old_raw, new_raw}
   end
+
+  defp resolve_old_raw_tags(old_l, old_prefix, %{} = tags) do
+    case get_in(tags, [:raw_tags, old_prefix]) do
+      list when is_list(list) and length(list) == length(old_l) -> list
+      _ -> nil
+    end
+  end
+
+  defp resolve_old_raw_tags(_old_l, _old_prefix, _tags), do: nil
 
   defp resolve_old_full_tags(old_l, old_prefix, %{} = tags, has_raw?) do
     case get_in(tags, [:base_tags, old_prefix]) do
@@ -426,7 +443,9 @@ defmodule BarkparkWeb.Studio.Desk.ViewerRestore.RowRebaseMatch do
          tags,
          rebased
        ) do
-    {old_full, new_full, old_sh, new_sh} = resolve_tag_lists(old_l, new_l, raw_l, pfx, tags)
+    {old_full, new_full, old_sh, new_sh, _old_raw, _new_raw} =
+      resolve_tag_lists(old_l, new_l, raw_l, pfx, tags)
+
     old_rest = RowDigest.extract_restricted_tags(old_sh)
     new_rest = RowDigest.extract_restricted_tags(new_sh)
 

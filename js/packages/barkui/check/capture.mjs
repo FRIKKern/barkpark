@@ -30,8 +30,8 @@ function pinnedIn(c) {
     Playwright keeps the page's pixel ratio (a capture from a CDP session of our own resets the emulated ratio to 1
     for everything after it), and is told to leave the caret alone, so it adds no style of its own to the page: the
     check hides the caret itself, from its own world (caret in drawn.mjs).
-    A clip that lies inside the view, on a page drawn at its own scale, is taken as the view shows it, not as a
-    full-page capture: a full-page capture can move the page by itself (Chromium's does from most scroll spots at
+    A whole-pixel clip that lies inside the view, on a page drawn at its own scale, is taken as the view shows it.
+    A full-page capture can move the page by itself (Chromium's does from most scroll spots at
     phone width, with focus in a text box or not, the same way from the same spot every time), and a shot of the
     view leaves the page where it is. A clip that reaches beyond the view, or one on a page the phone shows zoomed out
     (a page with no viewport width of its own, as the reference tab is), needs the full page: a shot of a zoomed view
@@ -43,19 +43,43 @@ function pinnedIn(c) {
     up to TRIES times, and then the capture is red by name as the check's own. A shot of the view draws the view
     wherever the move put it, so one taken when the page moved after the view was read, whatever is in the clip, is
     taken again the same way.
-    A clip that reaches beyond the view with such a box in it (an open list over a stage taller than the phone's
-    view), on a page drawn once at its own scale, is not taken as a full-page shot at all: that shot moves the page
+    A clip with whole-pixel edges that reaches beyond the view with such a box in it (an open list over a stage taller
+    than the phone's view), on a page drawn once at its own scale, is not taken as a full-page shot at all: that shot moves the page
     the same way on every try, and lays the page out in a view as tall as the page while it is taken, so a box placed
     against the view can stand elsewhere in it. It is taken in pieces of the view (inPieces), each a shot of the view
     under the same guard, and drawn into one picture; when that is not sound, it is taken as a full-page shot. */
 export async function capture(page, world, clip) {
+  for (const [name, value] of [['left edge', clip.x], ['top edge', clip.y], ['width', clip.w], ['height', clip.h]]) {
+    if (!Number.isFinite(value)) {
+      throw new Error(`the check could not read (not a fault of the part): the capture's ${name} is ${String(value)}. It must be a finite number`)
+    }
+  }
+  // Chromium can round a side under one CSS pixel to zero and take a shot without the clip.
+  if (clip.w < 1 || clip.h < 1) {
+    throw new Error(`the check could not read (not a fault of the part): the capture clip is ${clip.w} by ${clip.h} CSS pixels. Each side must be at least one CSS pixel`)
+  }
   await world(() => window.__barkCheck.still('a capture'))
   // The view as the screen shows it (the visual viewport, without scrollbars): what a shot of the view draws.
-  const [left, top, vx, vy, vw, vh, zoom, drawn] = await world(() => {
+  const [left, top, vx, vy, vw, vh, zoom, drawn, pageW, pageH] = await world(() => {
     const v = visualViewport
-    return [scrollX, scrollY, v.pageLeft, v.pageTop, v.width, v.height, v.scale, window.__barkFullShot === true]
+    // Measure the page the same way Playwright does for a full-page shot.
+    const { body, documentElement: root } = document
+    const w = Math.max(body?.scrollWidth ?? 0, root.scrollWidth, body?.offsetWidth ?? 0, root.offsetWidth, body?.clientWidth ?? 0, root.clientWidth)
+    const h = Math.max(body?.scrollHeight ?? 0, root.scrollHeight, body?.offsetHeight ?? 0, root.offsetHeight, body?.clientHeight ?? 0, root.clientHeight)
+    return [scrollX, scrollY, v.pageLeft, v.pageTop, v.width, v.height, v.scale, window.__barkFullShot === true, w, h]
   })
-  const inView = drawn && zoom === 1 && clip.x >= vx && clip.y >= vy && clip.x + clip.w <= vx + vw && clip.y + clip.h <= vy + vh
+  const sideInsidePage = (start, size, edge) => {
+    if (start < 0) return Math.max(0, Math.min(start + size, edge))
+    return Math.max(0, Math.min(size, edge - start))
+  }
+  const w = sideInsidePage(clip.x, clip.w, pageW)
+  const h = sideInsidePage(clip.y, clip.h, pageH)
+  if (w < 1 || h < 1) {
+    throw new Error(`the check could not read (not a fault of the part): the capture is ${w} by ${h} CSS pixels inside the page. Each side must be at least one CSS pixel`)
+  }
+  // Playwright rounds the dimensions of a shot of the view before Chromium takes it.
+  const wholeSize = Number.isInteger(clip.w) && Number.isInteger(clip.h)
+  const inView = wholeSize && drawn && zoom === 1 && clip.x >= vx && clip.y >= vy && clip.x + clip.w <= vx + vw && clip.y + clip.h <= vy + vh
   // Playwright reads a clip on the full page from the page's corner, and a clip of the view from the view's.
   const shot = inView
     ? { clip: { x: clip.x - vx, y: clip.y - vy, width: clip.w, height: clip.h }, fullPage: false }
@@ -63,7 +87,9 @@ export async function capture(page, world, clip) {
   shots.taken++
   // In pieces while that is sound; `first` is where the boxes placed against the view stood on the first try in
   // pieces, which every later one is held to.
-  let pieces = !inView && drawn && zoom === 1 && (await world(pinnedIn, clip))
+  // A fractional edge would give one of the pieces a fractional size.
+  const wholeClip = wholeSize && Number.isInteger(clip.x) && Number.isInteger(clip.y)
+  let pieces = wholeClip && !inView && drawn && zoom === 1 && (await world(pinnedIn, clip))
   const first = {}
   for (let n = 1; ; n++) {
     let moved
@@ -105,6 +131,42 @@ export async function capture(page, world, clip) {
     }
     shots.again++
   }
+}
+
+/** The first full-page shot can change how the browser lays out and draws the stage. Take it once and
+    discard it so the readings that follow use the layout and paint they will be compared against. */
+export async function primeCapture(page, world, stage, who) {
+  const clip = await world(async ([selector, who]) => {
+    await window.__barkCheck.still(who)
+    if (window.__barkFullShot === true) return null
+    const r = document.querySelector(selector)?.getBoundingClientRect()
+    if (!r) return null
+    const [x, y] = [Math.floor(r.left + scrollX), Math.floor(r.top + scrollY)]
+    return { x, y, w: Math.max(1, Math.ceil(r.right + scrollX) - x), h: Math.max(1, Math.ceil(r.bottom + scrollY) - y) }
+  }, [stage, who])
+  if (!clip) return
+  await capture(page, world, clip)
+  await world((who) => window.__barkCheck.still(who), who)
+}
+
+// Read the ink against the control's ground, inside a square centred on the control.
+export async function captureInk(page, part, { selector, size }) {
+  const world = page.barkCheck
+  const stage = `[data-part="${part}"]`
+  await primeCapture(page, world, stage, 'an ink reading')
+  const reading = await world(([stage, sel, side]) => {
+    const el = document.querySelector(stage)?.querySelector(sel)
+    if (!el?.checkVisibility()) return null
+    const r = el.getBoundingClientRect()
+    if (r.width < side || r.height < side) return null
+    const x = Math.round(r.left + scrollX + (r.width - side) / 2)
+    const y = Math.round(r.top + scrollY + (r.height - side) / 2)
+    return { clip: { x, y, w: side, h: side }, ground: window.__barkCheck.effectiveBg(el).slice(0, 3) }
+  }, [stage, selector, size])
+  if (!reading) throw new Error(`${selector} has no visible ${size}px square to read`)
+  const { w, h, bpp, px } = readPng(await capture(page, world, reading.clip))
+  // The drawn reading also uses a difference of more than 16 in a channel to count a pixel as ink.
+  return Array.from({ length: w * h }, (_, i) => reading.ground.some((channel, c) => Math.abs(px[i * bpp + c] - channel) > 16))
 }
 
 /** One try at `clip` in pieces of the view, the page at `at` (its scroll, at rest) when it starts and again, at rest,

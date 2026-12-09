@@ -5,6 +5,7 @@ import { createHash } from 'node:crypto'
 import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { lintDemo } from './demo-lint.mjs'
+import { readCustomElements } from '../sdk/assets.mjs'
 import { hasBehavior } from '../sdk/registrations.mjs'
 
 export const REQUIRED_FILES = ['part.json', 'part.css', 'example.html', 'press.mjs']
@@ -87,10 +88,14 @@ function readPart(dir, name) {
   }
 }
 
-// What of its library element a part does not style or prove is a row of part.json "notCovered": { name, why },
-// the name of that thing (an element, a feature) and why. The showroom prints the list in one place under the
-// part (build/page.mjs), so a reader sees it. A sentence of the summary or of part.css's notes that says something
-// is not covered names a row of the list, so the list is the one place a reader looks.
+// What of its library element a part does not style or prove is a row of part.json "notCovered":
+// { name, why } for a thing the element or its imports have in UI SDK (a custom element, attribute,
+// attribute="value", public property, event or data-* hook, or a comma-separated list of them), or
+// { name, why, case: true } for a case rather than a thing (such as "a value longer than its box").
+// The showroom prints the list in one place under the part (build/page.mjs), marking case rows as
+// cases, so a reader sees it. A case row cannot be checked by machine against the element.
+// A sentence of the summary or of part.css's notes that says something is not covered names a row
+// of the list, so the list is the one place a reader looks.
 // The words that row reads, exactly these and no others, in any case and across line breaks: the ways the parts
 // have said "not covered" so far. Its two limits, written in docs/PARTS.md: a sentence that says it in other words
 // is not caught; and a row excuses a sentence where its name stands in it as whole words (any case, across line
@@ -102,19 +107,94 @@ const IN_WORD = '[\\p{L}\\p{N}_-]'
 const escape = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
 /** Whether `name` stands in `sentence` as whole words, in any case and across line breaks. */
 const standsIn = (name, sentence) => new RegExp(`(?<!${IN_WORD})${name.trim().split(/\s+/).map(escape).join('\\s+')}(?!${IN_WORD})`, 'iu').test(sentence)
+
+let manifestIndex
+function uiSdkIndex() {
+  if (manifestIndex) return manifestIndex
+  const byPath = new Map()
+  const byTag = new Map()
+  for (const mod of readCustomElements().modules ?? []) {
+    byPath.set(mod.path, mod)
+    for (const decl of mod.declarations ?? []) {
+      if (decl.tagName) byTag.set(decl.tagName, mod)
+    }
+  }
+  manifestIndex = { byPath, byTag }
+  return manifestIndex
+}
+
+/** Every element, attribute, attribute="value", public property, event and data-* hook a part's element and imports have in UI SDK. */
+export function elementThings(element, imports = []) {
+  const { byPath, byTag } = uiSdkIndex()
+  const mods = new Set()
+  if (byTag.has(element)) mods.add(byTag.get(element))
+  for (const imp of imports ?? []) {
+    const mod = byPath.get(`dist/entries/${imp}.js`)
+    if (mod) mods.add(mod)
+  }
+  const things = new Set()
+  for (const mod of mods) {
+    for (const decl of mod.declarations ?? []) {
+      if (decl.tagName) things.add(decl.tagName)
+      for (const attr of decl.attributes ?? []) {
+        things.add(attr.name)
+        for (const [, val] of (attr.type?.text ?? '').matchAll(/["']([^"']+)["']/g)) {
+          things.add(`${attr.name}="${val}"`)
+        }
+      }
+      for (const member of decl.members ?? []) {
+        if (member.privacy !== 'private') things.add(member.name)
+      }
+      for (const ev of decl.events ?? []) things.add(ev.name)
+      for (const [, hook] of (decl.description ?? '').matchAll(/`(data-[a-z0-9-]+)`/g)) {
+        things.add(hook)
+      }
+    }
+  }
+  return things
+}
+
+const rowNames = (row) => (row.case ? [row.name.trim()] : row.name.split(',').map((s) => s.trim()))
+
 /** What is wrong with a part's "notCovered" and the prose beside it, in one sentence; empty when nothing is. */
 export function notCoveredWrong(json, css) {
   const list = json.notCovered === undefined ? [] : json.notCovered
-  if (!(Array.isArray(list) && list.every((x) => x && typeof x === 'object' && Object.keys(x).every((k) => k === 'name' || k === 'why') && [x.name, x.why].every((v) => typeof v === 'string' && v.trim()))))
-    return 'part.json "notCovered" must be a list of { name, why }: what of its library element the part does not style or prove, and why'
+  const okRow = (x) =>
+    x &&
+    typeof x === 'object' &&
+    Object.keys(x).every((k) => k === 'name' || k === 'why' || k === 'case') &&
+    [x.name, x.why].every((v) => typeof v === 'string' && v.trim()) &&
+    (x.case === undefined || x.case === true)
+  if (!(Array.isArray(list) && list.every(okRow)))
+    return 'part.json "notCovered" must be a list of { name, why } (with optional case: true): what of its library element the part does not style or prove, or a case it does not cover, and why'
+  for (const row of list) {
+    if (!rowNames(row).every(Boolean)) return `part.json "notCovered" row "${row.name}" has an empty name`
+  }
   // Two names are one when they differ only in case or spacing.
   const same = (n) => n.trim().split(/\s+/).join(' ').toLowerCase()
-  const twice = list.map((x) => x.name).find((n, i, all) => all.findIndex((m) => same(m) === same(n)) !== i)
-  if (twice) return `part.json "notCovered" names "${twice}" twice`
+  const seen = new Set()
+  for (const row of list) {
+    for (const n of rowNames(row)) {
+      const key = same(n)
+      if (seen.has(key)) return `part.json "notCovered" names "${n}" twice`
+      seen.add(key)
+    }
+  }
+  const things = elementThings(json.element, json.imports)
+  for (const row of list) {
+    if (row.case) continue
+    for (const n of rowNames(row)) {
+      if (!things.has(n)) {
+        if (n === row.name.trim())
+          return `part.json "notCovered" row "${row.name}" is not something <${json.element}> has; name something the element has, or set "case": true if it is a case`
+        return `part.json "notCovered" row "${row.name}" names "${n}", which <${json.element}> does not have; name something the element has, or set "case": true if it is a case`
+      }
+    }
+  }
   const notes = [...css.matchAll(/\/\*([\s\S]*?)\*\//g)].map((m) => m[1]).join(' ')
   for (const [where, prose] of [['part.json "summary"', json.summary ?? ''], ["part.css's notes", notes]]) {
     for (const sentence of prose.replace(/\s+/g, ' ').split(/(?<=[.!?])\s+/)) {
-      if (NOT_COVERED.test(sentence) && !list.some((x) => standsIn(x.name, sentence)))
+      if (NOT_COVERED.test(sentence) && !list.some((x) => rowNames(x).some((n) => standsIn(n, sentence))))
         return `${where} says something is not covered ("${sentence.trim()}"), and part.json "notCovered" names none of it: what a part does not cover is a row of "notCovered", printed under the part`
     }
   }

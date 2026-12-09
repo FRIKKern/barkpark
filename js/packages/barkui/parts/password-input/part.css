@@ -95,7 +95,7 @@
 
   /* The eye is all background images on a 20px square, so the shown eye's slash can run past the oval to the
      square's corners: a border oval would clip every background inside its own curve. The oval's edge is a
-     radial ring 18 x 13px, the pupil a 3px disc, the slash a 2px band from corner to corner. */
+     radial ring 18 x 13px, the pupil a 6px disc (3px radius), the slash a 2px band from corner to corner. */
   &::before {
     width: calc(var(--ui-spacing) * 5);
     height: calc(var(--ui-spacing) * 5);

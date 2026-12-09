@@ -13,27 +13,27 @@
           "why": "The shared ::selection rule in base.css paints selected text. The check hides the highlight before measuring the text."
         },
         {
-          "name": "inline completion",
+          "name": "inline-complete",
           "why": "With inline-complete UI SDK writes the rest of the first match into the box as selected text. The stage leaves it off: the box holds only what was typed or taken."
         },
         {
-          "name": "the clear and trigger buttons",
+          "name": "ui-autocomplete-clear, ui-autocomplete-trigger",
           "why": "ui-autocomplete-clear and ui-autocomplete-trigger are optional buttons beside the box. The stage holds neither, so no light reads them."
         },
         {
-          "name": "disabled suggestions",
+          "name": "data-disabled",
           "why": "UI SDK draws a disabled suggestion (data-disabled) at half opacity, and its arrows and pointer never move the highlight onto it; the highlight here is kept off it all the same, should an app disable a suggestion while it is highlighted. Every suggestion on this stage is enabled, so no light reads a disabled one."
         },
         {
-          "name": "groups, separators, item icons and marked matches",
+          "name": "ui-autocomplete-group, ui-autocomplete-separator, ui-autocomplete-item-icon, ui-autocomplete-item-text",
           "why": "ui-autocomplete-group, -separator, -item-icon and -item-text (which marks the matched text in <mark>) are UI SDK's own looks; the stage holds none, so no light reads them."
         },
         {
-          "name": "suggestions as data and loading",
+          "name": "items, status=\"loading\"",
           "why": "Suggestions can be set as items or loaded, with a loading status. Every suggestion here is composed in example.html, so the list is UI SDK's printed markup with no script, and nothing loads."
         },
         {
-          "name": "the sheet",
+          "name": "presentation=\"sheet\"",
           "why": "presentation=\"sheet\" slides the suggestions up from the bottom with the box in its header; UI SDK writes its drawer variables into the sheet's style attribute. The stage keeps UI SDK's popover."
         }
       ]
@@ -56,7 +56,7 @@
           "why": "UI SDK draws its mark as a masked box, and a mask on the page changes how the hosted browser draws text elsewhere on it; the stage holds none, and the mark is the control's own ::after."
         },
         {
-          "name": "a checkbox group",
+          "name": "ui-checkbox-group",
           "why": "UI SDK's ui-checkbox-group and its parent checkbox keep one list of values over several boxes and draw nothing of their own; each box in one is the ui-checkbox shown here, and the stage holds no group."
         }
       ]
@@ -72,27 +72,27 @@
           "why": "The shared ::selection rule in base.css paints selected text. The check hides the highlight before measuring the text."
         },
         {
-          "name": "several values and chips",
+          "name": "multiple, ui-combobox-chips",
           "why": "With multiple, UI SDK keeps the list open as options toggle and shows each chosen one as a chip with a remove button. The stage holds one combobox that picks one option, so no chip is ever drawn."
         },
         {
-          "name": "match marks",
+          "name": "ui-combobox-item-text",
           "why": "A ui-combobox-item-text wraps what was typed in a <mark>, which the browser paints in its own colours. No option here holds one, so the options' words stay whole as they narrow."
         },
         {
-          "name": "groups, separators, icons, the clear button and the create option",
+          "name": "ui-combobox-group, ui-combobox-separator, ui-combobox-item-icon, ui-combobox-clear, ui-combobox-create",
           "why": "Their looks are UI SDK's own; the stage holds none, so no light reads them."
         },
         {
-          "name": "a disabled option",
+          "name": "data-disabled",
           "why": "A disabled option keeps UI SDK's own look, a fade to half opacity on the list's ground, and UI SDK's arrows and pointer pass over it, so it is never highlighted. The stage holds none, so no light reads that fade."
         },
         {
-          "name": "the sheet",
+          "name": "presentation=\"sheet\"",
           "why": "UI SDK can present the list as a sheet from the bottom of a small touch screen, with presentation set to sheet or auto. Here it is left at popover, so the list hangs from the box at every width, as the check reads it."
         },
         {
-          "name": "options loaded as data",
+          "name": "items, status=\"loading\"",
           "why": "A combobox's options can be data or a loader, rendered by UI SDK with a loading status. Every option here is composed in example.html, so the list is UI SDK's printed markup with no script, and nothing loads."
         }
       ]
@@ -108,27 +108,27 @@
           "why": "The shared ::selection rule in base.css paints selected text. The check hides the highlight before measuring the text."
         },
         {
-          "name": "commands loaded as data",
+          "name": "items",
           "why": "A ui-command can take its commands as data (the items property), and UI SDK then writes the list itself. Every command here is composed in example.html, so the list is UI SDK's printed markup with no script."
         },
         {
-          "name": "pages",
+          "name": "ui-command-page",
           "why": "A command can open a page of further commands (ui-command-page, Backspace or Escape going back). The editor's palette here has one level, so no light reads a second page."
         },
         {
-          "name": "shortcuts",
+          "name": "ui-command-shortcut",
           "why": "A ui-command-shortcut prints a command's keys, written by UI SDK for the platform (a Mac's symbols, another's words). The stage holds none, so no light reads one."
         },
         {
-          "name": "matched text",
+          "name": "ui-command-item-text",
           "why": "A ui-command-item-text marks the letters the search matched in a <mark>. The commands here are words with no item text, so the filter shows by which commands stay, and no light reads a mark."
         },
         {
-          "name": "item icons",
+          "name": "ui-command-item-icon",
           "why": "A ui-command-item-icon holds a picture before a command's words. The stage holds none, so no light reads one."
         },
         {
-          "name": "the loading status",
+          "name": "ui-command-status",
           "why": "A ui-command-status says when commands are loading (data-loading). Nothing loads here, so no light reads it."
         }
       ]
@@ -147,15 +147,15 @@
       "summary": "Runs one action from a list that opens over the page: the arrows move through the items and stop on a disabled one, where Enter chooses nothing; Enter on another item chooses it, and Escape closes the list, each with focus back on the trigger.",
       "notCovered": [
         {
-          "name": "submenus",
+          "name": "ui-menu-sub",
           "why": "A ui-menu-sub opens a second list from an item. The stage shows one level, so the second list and its trigger's arrow are never drawn here."
         },
         {
-          "name": "checkbox and radio items",
+          "name": "ui-menu-checkbox-item, ui-menu-radio-item",
           "why": "UI SDK draws their check as a masked box, and a mask on the page changes how the hosted browser draws text elsewhere on it. The stage holds none."
         },
         {
-          "name": "groups, separators, shortcuts and item icons",
+          "name": "ui-menu-group, ui-menu-separator, ui-menu-shortcut, ui-menu-item-icon",
           "why": "Their looks are UI SDK's own; the stage holds none, so no light reads them."
         }
       ]
@@ -167,27 +167,27 @@
       "summary": "An app's top row of menus at one Tab stop: Left and Right move between the File, Edit and disabled Share triggers, Down or Enter opens a menu over the page at its first item, Right in an open menu opens the next one, and Escape closes it with focus back on its trigger; the disabled Share takes focus, says it is disabled and opens nothing.",
       "notCovered": [
         {
-          "name": "submenus",
+          "name": "ui-menu-sub",
           "why": "A ui-menu-sub opens a second list from an item, and Right on its trigger enters it rather than the next menu. The menus here hold one level, so no second list is drawn."
         },
         {
-          "name": "checkbox and radio items",
+          "name": "ui-menu-checkbox-item, ui-menu-radio-item",
           "why": "UI SDK draws their check as a masked box, and a mask on the page changes how the hosted browser draws text elsewhere on it. The menus here hold none."
         },
         {
-          "name": "groups, separators, shortcuts and item icons",
+          "name": "ui-menu-group, ui-menu-separator, ui-menu-shortcut, ui-menu-item-icon",
           "why": "Their looks are UI SDK's own; the menus here hold none, so no light reads them."
         },
         {
-          "name": "vertical",
+          "name": "orientation=\"vertical\"",
           "why": "UI SDK's menubar can run down a column (orientation vertical, moved by Up and Down, its menus opening to the side); the stage holds only the row an app's menus are, so no light reads the column."
         },
         {
-          "name": "a disabled menubar",
+          "name": "disabled",
           "why": "UI SDK can disable the whole bar, every trigger focusable and opening nothing. The stage shows one disabled trigger, Share, and its rows; a whole disabled bar would put boxes on the page that never open, which no layer can read."
         },
         {
-          "name": "a modal menubar",
+          "name": "modal",
           "why": "With modal true UI SDK makes the page inert and locks its scroll while a menu is open; the check allows that lock only under a dialog box, and the default here, modal pointer, writes none."
         },
         {
@@ -227,7 +227,7 @@
           "why": "Under a coarse pointer UI SDK lays an empty box over each step button, 2.75rem tall, so a tap near it reaches it. It draws nothing, so no light reads its size, and the part leaves it as UI SDK sets it."
         },
         {
-          "name": "the mouse wheel",
+          "name": "wheel",
           "why": "UI SDK steps a focused number input by the wheel only when it sets wheel; no number input here sets it, so the wheel scrolls the page."
         }
       ]
@@ -251,11 +251,11 @@
           "why": "Under a coarse pointer UI SDK lays an empty box 2.75rem each way around the show button, which is 2.25rem square, so a tap near it reaches it. The box draws nothing, so no light reads its size, and the part leaves it as UI SDK sets it."
         },
         {
-          "name": "Caps Lock",
+          "name": "data-capslock",
           "why": "UI SDK marks the field with data-capslock while Caps Lock is on and the field has focus; this part gives that mark no look and the showroom shows no warning, so nothing a person sees changes with it, and the keyboard rows never press Caps Lock."
         },
         {
-          "name": "the form",
+          "name": "form",
           "why": "UI SDK hides a shown password when its form submits or resets and when the page is hidden; no field here sits in a form, and the page is never hidden while the check reads it, so only the show button shows and hides what is typed."
         }
       ]
@@ -271,19 +271,19 @@
           "why": "The shared ::selection rule in base.css paints selected text. The check hides the highlight before measuring the text."
         },
         {
-          "name": "the arrow",
+          "name": "ui-popover-arrow",
           "why": "A ui-popover-arrow points from the panel to its trigger. The stage holds none, so no light reads it."
         },
         {
-          "name": "opening on hover",
+          "name": "open-on-hover",
           "why": "UI SDK can open a popover when the pointer rests on its trigger (open-on-hover, with a delay). The stage opens it by a press only, with no delay, so the hover opening is never read."
         },
         {
-          "name": "the sheet",
+          "name": "presentation=\"sheet\"",
           "why": "With presentation set to auto or sheet, UI SDK shows the panel as a sheet from the bottom of a small touch screen. The stage keeps the plain popover, so the sheet's look and drag are never drawn here."
         },
         {
-          "name": "a modal popover",
+          "name": "modal",
           "why": "With modal set, UI SDK makes the page inert and holds Tab inside the panel. The stage's popover is not modal: Tab moves out of it and focus leaving closes it."
         }
       ]
@@ -342,7 +342,7 @@
           "why": "Under a coarse pointer UI SDK lays an empty box 2.75rem each way over each thumb, so a tap near it reaches it. It draws nothing, so no light reads its size; at phone width the slider's control, where a press lands, is 2.75rem tall whatever the pointer."
         },
         {
-          "name": "invalid and required",
+          "name": "invalid, required",
           "why": "A slider always holds a value, so UI SDK never finds it missing in a form, and UI SDK's sheet gives a slider no invalid or required look. No slider here is required or stands in an invalid field, and this part draws neither."
         }
       ]
@@ -410,7 +410,7 @@
           "why": "Past its rows the box scrolls and the browser draws a scrollbar the part does not style; every value on the stage, and the two lines the keyboard rows type, fit their box, so no reading meets one."
         },
         {
-          "name": "the submit shortcut",
+          "name": "submit-shortcut",
           "why": "With submit-shortcut UI SDK sends the form on Enter or Mod+Enter; no textarea here sets one or sits in a form, so Enter always starts a new line, as the keyboard rows read."
         }
       ]
@@ -422,7 +422,7 @@
       "summary": "The editor's format bar: toggles, buttons and a link in groups split by a separator, one Tab stop, the arrow keys, Home and End moving between its controls and stopping on a disabled one, Space turning a toggle on and off; with a disabled toolbar.",
       "notCovered": [
         {
-          "name": "vertical",
+          "name": "orientation=\"vertical\"",
           "why": "UI SDK's toolbar can run down a column (orientation vertical, moved by Up and Down); the stage holds only the row an editor's format bar is, so no light reads the column or its separator running across."
         },
         {
@@ -438,7 +438,7 @@
           "why": "UI SDK underlines a toolbar link; the check reads the line under its words as ink that is not the label's own (\"label is not drawn as itself\", 0.76), so the part takes the underline off and the link shows by its words and its role alone."
         },
         {
-          "name": "toggle groups",
+          "name": "ui-toggle-group",
           "why": "A ui-toggle-group can join the toolbar and share one value; the format bar's toggles each keep their own, so no light reads a group's joined edges."
         }
       ]
@@ -450,15 +450,15 @@
       "summary": "Names a button in a short label over the page, with its key shortcut where it has one: shown at once when the button takes focus by Tab or comes under the pointer (the showroom sets UI SDK's open delay to 0, delay=\"0\", since a layer must be open once its input settles), and hidden by Escape with focus kept on the button, or when focus or the pointer moves on.",
       "notCovered": [
         {
-          "name": "the arrow",
+          "name": "ui-tooltip-arrow",
           "why": "A ui-tooltip-arrow points from the label to its button. The stage holds none, so no light reads it."
         },
         {
-          "name": "press-to-show tooltips",
+          "name": "toggleable",
           "why": "UI SDK's toggleable tooltip opens by a press, for touch screens. The stage shows tooltips that open on focus and under the pointer only."
         },
         {
-          "name": "one tooltip for many triggers",
+          "name": "controller",
           "why": "A tooltip controller lets triggers outside the tooltip share it, each with its own payload. The stage gives each button its own tooltip."
         }
       ]
@@ -474,15 +474,15 @@
           "why": "The shared ::selection rule in base.css paints selected text. The check hides the highlight before measuring the text."
         },
         {
-          "name": "command arguments and the hint",
+          "name": "ui-trigger-menu-hint",
           "why": "A trigger item with arguments asks for each one and shows ui-trigger-menu-hint as ghost text at the caret, which UI SDK places by writing position and pointer-events into the hint's style attribute, which the check refuses off a top-layer box. No item here takes arguments and the stage holds no hint."
         },
         {
-          "name": "items loaded as data",
+          "name": "triggers, status=\"loading\"",
           "why": "A trigger's items can be data or a loader, rendered by UI SDK into the list with a loading state. Every item here is composed in example.html, so the list is UI SDK's printed markup with no script, and nothing loads."
         },
         {
-          "name": "item icons",
+          "name": "ui-trigger-menu-item-icon",
           "why": "A ui-trigger-menu-item-icon holds a picture before an item's words, and UI SDK lines the items up around it (data-has-icon, data-has-icons). The stage holds none, so no light reads them."
         },
         {
@@ -490,7 +490,7 @@
           "why": "Without words of its own, ui-trigger-menu-status gets UI SDK's count and keys (\"N suggestions. Up and Down to choose, Enter to insert\", \"No matches\") written into it 350 ms after typing stops. The check reads that write as a reader's own change to an element it measures and reds the phone light, so the showroom gives the status fixed words, written as the list opens and closes, and no light reads UI SDK's count, until the check reads a status that UI SDK writes on its timer."
         },
         {
-          "name": "a pending insert",
+          "name": "pending-announcement",
           "why": "When the menu's or an item's onSelect returns a Promise (or calls waitUntil), UI SDK counts the choice as pending until it settles and announces pendingAnnouncement after a delay; in a token editor the inserted token is also held pending. The list has no look for it, and the stage's itemselect listener returns nothing, so no light reads it."
         },
         {

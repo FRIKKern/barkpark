@@ -8,10 +8,8 @@ defmodule BarkparkWeb.Studio.DeskDefault do
   the JSON `true`, so every workspace, and every test, lands where it did
   before.
 
-  With the switch on, a caller the desk admits lands on the desk. The desk
-  admits a workspace admin only (`DeskLive` mount, `shares_admin?`), so the
-  test here is the same one: `Caps.admin_seat?/1`. Everyone else still lands
-  on the old Studio root.
+  With the switch on, a caller with a readable workspace seat lands on
+  Desk. The landing and the Desk route use LiveScope's seat check.
 
   The landing redirects all ask here: `StudioRedirectController`
   (`/`, `/studio`, `/studio/:dataset`, post-login, `/w/:ws`),
@@ -31,7 +29,7 @@ defmodule BarkparkWeb.Studio.DeskDefault do
     only: [attach_hook: 4, connected?: 1, detach_hook: 3, push_navigate: 2, redirect: 2]
 
   alias Barkpark.Tenancy.Workspace
-  alias BarkparkWeb.Studio.Caps
+  alias BarkparkWeb.LiveScope
   alias BarkparkWeb.Studio.StudioLive.Paths
 
   @doc_hook :desk_default_doc
@@ -46,20 +44,12 @@ defmodule BarkparkWeb.Studio.DeskDefault do
   def on?(_workspace), do: false
 
   @doc """
-  True when this caller lands on the desk in `workspace`: the switch is on and
-  the caller holds an admin seat there. `assigns` is a conn's (or a socket's)
-  assigns; only `:api_token` and `:current_user` are read. The switch is read
-  first, so with it off no seat is loaded.
+  True when the workspace opted in and the caller holds a readable seat.
+  With the setting off, this returns without loading the seat.
   """
   @spec desk?(Workspace.t() | nil, map()) :: boolean()
-  def desk?(workspace, assigns) when is_map(assigns) do
-    on?(workspace) and
-      Caps.admin_seat?(%{
-        current_workspace: workspace,
-        api_token: assigns[:api_token],
-        current_user: assigns[:current_user]
-      })
-  end
+  def desk?(workspace, assigns) when is_map(assigns),
+    do: on?(workspace) and LiveScope.workspace_reader?(workspace, assigns)
 
   @doc """
   The landing for `studio_root` (`/w/:ws/p/:proj/d/:ds/studio`): the desk
@@ -70,21 +60,15 @@ defmodule BarkparkWeb.Studio.DeskDefault do
     if desk?(workspace, assigns), do: studio_root <> @desk, else: studio_root
   end
 
-  @doc """
-  True when a mounted page's Structure tab and studio root open the desk: the
-  mounted workspace's switch is on and the page's admin seat holds
-  (`shares_admin?`, the desk's own gate, already read at mount).
-  """
+  @doc "Whether the mounted workspace opted in and LiveScope admitted a workspace seat."
   @spec page_desk?(map()) :: boolean()
   def page_desk?(assigns) when is_map(assigns),
-    do: on?(assigns[:current_workspace]) and assigns[:shares_admin?] == true
+    do: on?(assigns[:current_workspace]) and assigns[:live_scope_authorized_grade] == :member
 
   @doc """
-  On `StudioLive`'s own mount (not the desk's, which mounts it too): when the
-  workspace's switch is on and the page's admin seat holds (`shares_admin?`,
-  the desk's own gate), the first `handle_params` sends an old-shape document
-  URL to the same document on the desk, query kept (`Paths.desk_doc_path/4`).
-  The hook then takes itself off, so a move inside the old Studio stays there.
+  On StudioLive's initial mount, redirect an old document URL to its Desk
+  URL when the workspace opted in and the caller holds a readable seat.
+  The hook removes itself after the initial URL and keeps the query string.
 
   The Classic Studio choice turns it off. The browser's session holds it
   (`BarkparkWeb.Plugs.DeskClassic`: `?classic=1` sets it, `?classic=0`
@@ -198,14 +182,16 @@ defmodule BarkparkWeb.Studio.DeskDefault do
   @doc """
   Strips any `classic` query parameter from a raw query string while preserving
   all other parameters, encodings, duplicates, and ordering byte-for-byte.
+  When `drop_desk?` is true, also strips `structure=desk`.
   """
-  @spec strip_classic_query(String.t() | nil) :: String.t() | nil
-  def strip_classic_query(query) when query in [nil, ""], do: nil
+  @spec strip_classic_query(String.t() | nil, boolean()) :: String.t() | nil
+  def strip_classic_query(query, drop_desk? \\ false)
+  def strip_classic_query(query, _drop_desk?) when query in [nil, ""], do: nil
 
-  def strip_classic_query(query) when is_binary(query) do
+  def strip_classic_query(query, drop_desk?) when is_binary(query) do
     case query
          |> String.split("&")
-         |> Enum.reject(&classic_param?/1)
+         |> Enum.reject(&classic_toggle_param?(&1, drop_desk?))
          |> Enum.join("&") do
       "" -> nil
       stripped -> stripped
@@ -337,17 +323,15 @@ defmodule BarkparkWeb.Studio.DeskDefault do
   defp workspace_id(id) when is_binary(id) and id != "", do: id
   defp workspace_id(_), do: nil
 
-  defp classic_param?(segment) do
-    raw_key =
-      case :binary.split(segment, "=") do
-        [key, _] -> key
-        [key] -> key
-      end
+  defp classic_toggle_param?(segment, drop_desk?) do
+    [key | values] = :binary.split(segment, "=")
 
-    try do
-      URI.decode_www_form(raw_key) == "classic"
-    rescue
-      ArgumentError -> false
+    case {URI.decode_www_form(key), values} do
+      {"classic", _} -> true
+      {"structure", [value]} when drop_desk? -> URI.decode_www_form(value) == "desk"
+      _ -> false
     end
+  rescue
+    ArgumentError -> false
   end
 end

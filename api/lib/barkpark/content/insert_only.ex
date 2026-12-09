@@ -15,10 +15,11 @@ defmodule Barkpark.Content.InsertOnly do
        reads the first's row;
     3. the insert hits the documents unique index (a writer that took no lock
        got there first). The insert runs in its own savepoint so the
-       transaction can still read the row that won.
+       transaction can still read the row that won. If it has disappeared,
+       retry the exclusive insert once while still holding the lock.
 
-  Without `:insert_only` nothing here changes a write: `insert/4` is the plain
-  `Repo.insert/1`.
+  Other writes insert normally. A history restore uses a savepoint so a
+  destination collision leaves an enclosing transaction usable.
 
   Test seams. The sandbox runs one process on one connection, so a race is
   driven by order, not by time: `{site, fun}` under the same `:writer_fault`
@@ -48,30 +49,54 @@ defmodule Barkpark.Content.InsertOnly do
 
   @doc """
   Births the document row for `attrs`: the INSERT of `Content.Writer`'s upsert
-  door. Insert-only, it first takes the identity lock and reads again; a row found
-  there, or a unique-index conflict, is the refusal. Otherwise it is the plain
-  `Repo.insert/1` of the changeset.
+  door. An insert-only write takes the identity lock and checks for an occupant
+  again. If the unique index finds a competing insert, reread under the lock
+  and retry once if the destination is empty.
   """
   def insert(attrs, type, dataset, opts) do
     changeset = Document.changeset(%Document{}, attrs)
     doc_id = Map.get(attrs, "doc_id")
 
-    if requested?(opts) and is_binary(doc_id) do
-      seam!(:insert_only_before_lock)
-      published = DraftId.published_id(doc_id)
+    cond do
+      requested?(opts) and is_binary(doc_id) ->
+        seam!(:insert_only_before_lock)
+        published = DraftId.published_id(doc_id)
+        workspace_id = attrs["workspace_id"]
+        project_id = attrs["project_id"]
+        lock!(published, dataset, workspace_id)
 
-      Repo.query!("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))", [
-        "insert-only:#{dataset}:#{type}:#{published}"
-      ])
+        opts =
+          Keyword.merge(opts, workspace_id: workspace_id || :shared_only, project_id: project_id)
 
-      case current(published, type, dataset, opts) do
-        %Document{} = existing -> {:error, mismatch(existing)}
-        nil -> insert_or_refuse(changeset, published, type, dataset, opts)
-      end
-    else
-      Repo.insert(changeset)
+        case current(published, type, dataset, opts) do
+          %Document{} = existing -> {:error, mismatch(existing)}
+          nil -> insert_or_refuse(changeset, published, type, dataset, opts)
+        end
+
+      opts[:restore_revision] ->
+        Repo.insert(changeset, mode: :savepoint)
+
+      true ->
+        Repo.insert(changeset)
     end
   end
+
+  @doc "Lock the draft and published identity in this workspace for the current transaction."
+  def lock!(published_id, dataset, workspace_id) do
+    # Workspace-only reads span projects. Use the workspace and dataset slug
+    # so both scopes lock the same identity, including legacy rows with no dataset_id.
+    workspace_id = Repo.uuid_or_nil(workspace_id) || workspace_id
+    key = Jason.encode!(["document-destination", workspace_id, dataset, published_id])
+    Repo.query!("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))", [key])
+    :ok
+  end
+
+  @doc false
+  def conflict_on_duplicate({:error, %Ecto.Changeset{} = changeset} = error) do
+    if taken?(changeset), do: {:error, :conflict}, else: error
+  end
+
+  def conflict_on_duplicate(result), do: result
 
   @doc "Runs the test function configured for `site`, if any."
   def seam!(site) do
@@ -84,22 +109,32 @@ defmodule Barkpark.Content.InsertOnly do
   defp insert_or_refuse(changeset, published, type, dataset, opts) do
     seam!(:insert_only_before_insert)
 
+    insert_or_refuse(changeset, published, type, dataset, opts, true)
+  end
+
+  defp insert_or_refuse(changeset, published, type, dataset, opts, retry?) do
     case Repo.insert(changeset, mode: :savepoint) do
       {:ok, doc} ->
         {:ok, doc}
 
       {:error, %Ecto.Changeset{} = failed} = error ->
-        with true <- taken?(failed),
-             %Document{} = existing <- current(published, type, dataset, opts) do
-          {:error, mismatch(existing)}
+        if taken?(failed) do
+          case current(published, type, dataset, opts) do
+            %Document{} = existing -> {:error, mismatch(existing)}
+            nil when retry? -> insert_or_refuse(changeset, published, type, dataset, opts, false)
+            nil -> error
+          end
         else
-          _ -> error
+          error
         end
     end
   end
 
-  defp taken?(%Ecto.Changeset{errors: errors}),
-    do: Enum.any?(errors, fn {_field, {_msg, meta}} -> meta[:constraint] == :unique end)
+  defp taken?(%Ecto.Changeset{errors: errors}) do
+    Enum.any?(Keyword.get_values(errors, :doc_id), fn {_message, meta} ->
+      meta[:constraint] == :unique
+    end)
+  end
 
   defp current(published, type, dataset, opts) do
     Enum.find_value([DraftId.draft_id(published), published], fn id ->

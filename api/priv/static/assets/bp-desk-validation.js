@@ -220,10 +220,12 @@
     step();
   }
 
-  function goTo(path, item) {
+  function goTo(path, item, closeComments) {
     picking = path;
     wait(
       function () {
+        // On a phone the patch must remove the overlay before the form can take focus.
+        if (closeComments && pane().querySelector("aside[data-desk-comments-panel]")) return null;
         return targets(path, item);
       },
       function (found) {
@@ -280,7 +282,7 @@
   // server ask for it (`Desk.FieldPath`).
   var gotoField = function (e) {
     var detail = e.detail || {};
-    if (typeof detail.path === "string" && detail.path) goTo(detail.path, detail.item);
+    if (typeof detail.path === "string" && detail.path) goTo(detail.path, detail.item, detail.closeComments);
   };
   window.addEventListener("desk:goto-field", gotoField);
   window.addEventListener("phx:desk-goto-field", gotoField);

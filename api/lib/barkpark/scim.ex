@@ -18,7 +18,7 @@ defmodule Barkpark.Scim do
   alias Barkpark.Accounts.User
   alias Barkpark.Auth.ApiToken
   alias Barkpark.Scim.{Group, Token}
-  alias Barkpark.Tenancy.{Membership, Organization, Role, Workspace}
+  alias Barkpark.Tenancy.{AccessRequests, Members, Membership, Organization, Role, Workspace}
 
   @provision_role "member"
 
@@ -183,11 +183,10 @@ defmodule Barkpark.Scim do
       keeps the global kill: the identity row is destroyed and the FK nilifies
       `owner_user_id`, so any surviving token would become an orphaned live
       credential nobody could ever find again.
-    * **HARD of a user seated outside the org degrades to SOFT** (OWNER RULING
-      2026-10-03 #1). The row is deleted only when, after this org's seats are
-      dropped, the user holds no seat anywhere else; otherwise the org-scoped
-      soft path above runs and the audit records `hard_requested: true,
-      hard: false`.
+    * **HARD degrades to SOFT when the user has a seat outside the org**
+      (OWNER RULING 2026-10-03 #1) or a pending access request there. Deleting
+      the account would cascade to those requests through the user foreign
+      key. The audit records `hard_requested: true, hard: false`.
   """
   @spec deprovision_user(Organization.t(), User.t(), keyword()) :: {:ok, map()}
   def deprovision_user(%Organization{} = org, %User{} = user, opts \\ []) do
@@ -205,19 +204,13 @@ defmodule Barkpark.Scim do
     Repo.transaction(fn ->
       {:ok, sessions_revoked} = Accounts.revoke_all_user_sessions(user)
 
-      {dropped, _} =
-        Repo.delete_all(
-          from m in Membership,
-            where:
-              m.principal_type == "user" and m.principal_id == ^user.id and
-                m.workspace_id in ^ws_ids
+      {:ok, {dropped, _}} =
+        Members.delete_user_memberships(
+          user.id,
+          from(m in Membership, where: m.workspace_id in ^ws_ids)
         )
 
-      # OWNER RULING 2026-10-03 #1: a HARD delete of a user still seated
-      # OUTSIDE this org (another org's workspace, or one in no org) degrades
-      # to SOFT. This org's seats and PATs go; the account and its other seats
-      # stay. One org's IdP never destroys an identity it does not own outright.
-      hard = hard_requested and not seated_outside?(user, ws_ids)
+      hard = hard_requested and hard_delete_allowed?(user, ws_ids)
 
       # BEFORE the hard-delete nilifies owner_user_id (FK on_delete: :nilify_all).
       # Soft: org-scoped (+ NULL-workspace fail-closed). Hard: global — see
@@ -242,6 +235,14 @@ defmodule Barkpark.Scim do
         hard_requested: hard_requested
       }
     end)
+  end
+
+  defp hard_delete_allowed?(%User{id: user_id} = user, ws_ids) do
+    # Lock the foreign key target so a new request cannot race the cascade.
+    Repo.one!(from u in User, where: u.id == ^user_id, lock: "FOR UPDATE", select: u.id)
+
+    not seated_outside?(user, ws_ids) and
+      not AccessRequests.pending_outside_workspaces?(user_id, ws_ids)
   end
 
   # Any user seat in a workspace that is not one of the deprovisioning org's.

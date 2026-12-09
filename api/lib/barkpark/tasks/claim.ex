@@ -100,6 +100,8 @@ defmodule Barkpark.Tasks.Claim do
     # naming a dataset that holds no row is `not_found` — never the other
     # twin.
     dataset = Keyword.get(opts, :dataset)
+    # Desk passes the UUID of the row it authorized before claiming.
+    expected_id = Keyword.get(opts, :expected_task_id)
 
     result =
       Repo.transaction(fn ->
@@ -123,7 +125,7 @@ defmodule Barkpark.Tasks.Claim do
           _ = Repo.query!("SELECT pg_advisory_xact_lock(hashtext($1))", [LockKey.resources()])
         end
 
-        case fetch_task_by_doc_id(doc_id, workspace_id, project_id, dataset) do
+        case fetch_task_by_doc_id(doc_id, workspace_id, project_id, dataset, expected_id) do
           {:error, :not_found} = err ->
             err
 
@@ -183,13 +185,17 @@ defmodule Barkpark.Tasks.Claim do
   # a textbook deadlock (claim holds row R and waits for advisory A while a
   # close holds A and waits for R). `FOR UPDATE` is preserved — it is what
   # makes the claim a CAS.
-  defp fetch_task_by_doc_id(doc_id, workspace_id, project_id, dataset) do
+  defp fetch_task_by_doc_id(doc_id, workspace_id, project_id, dataset, expected_id) do
     with {:ok, %Document{id: task_uuid}} <-
-           resolve_task_by_doc_id(doc_id, workspace_id, project_id, dataset) do
+           resolve_task_by_doc_id(doc_id, workspace_id, project_id, dataset),
+         true <- is_nil(expected_id) or task_uuid == expected_id do
       _ = Repo.query!("SELECT pg_advisory_xact_lock(hashtext($1))", [LockKey.task(task_uuid)])
 
       # global-read: by-PK row lock inside the per-task advisory lock, on the uuid resolve_task_by_doc_id/3 just returned from a workspace/project-scoped query — the tenancy decision was made there, this re-reads the same row.
       lock_task_row(task_uuid)
+    else
+      false -> {:error, :not_found}
+      error -> error
     end
   end
 

@@ -958,15 +958,22 @@
           },
           {
             "type": "text",
-            "value": ", hermetic, and run in CI by this same"
+            "value": ", hermetic, and run on every PR as a step of "
           },
           {
             "type": "text",
-            "value": " workflow's "
+            "value": "pr-meta.yml",
+            "marks": [
+              "code"
+            ]
           },
           {
             "type": "text",
-            "value": "PR task gate self-test",
+            "value": "'s "
+          },
+          {
+            "type": "text",
+            "value": "PR meta gates",
             "marks": [
               "code",
               "strong"
@@ -974,56 +981,7 @@
           },
           {
             "type": "text",
-            "value": " job — deliberately not in"
-          },
-          {
-            "type": "text",
-            "value": " "
-          },
-          {
-            "type": "text",
-            "value": "shell-harnesses.yml",
-            "marks": [
-              "code"
-            ]
-          },
-          {
-            "type": "text",
-            "value": ", which is paths-filtered and so can never carry a"
-          },
-          {
-            "type": "text",
-            "value": " required name). The "
-          },
-          {
-            "type": "text",
-            "value": "PR task gate self-test",
-            "marks": [
-              "code"
-            ]
-          },
-          {
-            "type": "text",
-            "value": " job does not carry a required"
-          },
-          {
-            "type": "text",
-            "value": " name either and "
-          },
-          {
-            "type": "text",
-            "value": "cannot block a merge",
-            "marks": [
-              "strong"
-            ]
-          },
-          {
-            "type": "text",
-            "value": "; it lives in this path-unfiltered"
-          },
-          {
-            "type": "text",
-            "value": " workflow so that it runs on the same trigger as the gate it tests. The only"
+            "value": " job since 2026-12-06). The self-test step is advisory. The only"
           },
           {
             "type": "text",
@@ -1852,7 +1810,7 @@
         [
           {
             "type": "text",
-            "value": "reland-check",
+            "value": "PR meta gates",
             "marks": [
               "code",
               "strong"
@@ -1860,40 +1818,47 @@
           },
           {
             "type": "text",
-            "value": " CI job",
+            "value": " re-land advisory",
             "marks": [
               "strong"
             ]
           },
           {
             "type": "text",
-            "value": " — "
+            "value": " — steps of "
           },
           {
             "type": "text",
-            "value": ".github/workflows/reland-check.yml",
+            "value": ".github/workflows/pr-meta.yml",
             "marks": [
               "code"
             ]
           },
           {
             "type": "text",
-            "value": ". **Advisory"
+            "value": " (its own "
           },
           {
             "type": "text",
-            "value": " only** ("
-          },
-          {
-            "type": "text",
-            "value": "continue-on-error: true",
+            "value": "reland-check.yml",
             "marks": [
               "code"
             ]
           },
           {
             "type": "text",
-            "value": "): flags when a PR changes files a"
+            "value": " until 2026-12-06). "
+          },
+          {
+            "type": "text",
+            "value": "Advisory only",
+            "marks": [
+              "strong"
+            ]
+          },
+          {
+            "type": "text",
+            "value": ", it flags when a PR changes files a"
           },
           {
             "type": "text",

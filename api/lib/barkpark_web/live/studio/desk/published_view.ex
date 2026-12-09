@@ -231,7 +231,7 @@ defmodule BarkparkWeb.Studio.Desk.PublishedView do
   end
 
   # The header menu's items that send an event and write nothing.
-  @menu_reads ~w(desk-doc-copy)
+  @menu_reads ~w(desk-doc-copy view-graph)
 
   @doc """
   The header menu's items in the published view: only those that open
