@@ -74,6 +74,9 @@ window.fetch = (url) => {
   return Promise.resolve({ ok: status < 400, status, text: () => Promise.resolve(JSON.stringify(body)) });
 };
 window.localStorage.clear();
+// The saved queries' part (bp-desk-vision-saved.js) has its own test, __desk_vision_saved.test.mjs:
+// here it is there already, so the page starts without loading it and nothing it sends is counted.
+window.BarkparkDeskVisionSaved = {};
 for (const script of SCRIPTS) window.eval(readFileSync(script, "utf8"));
 const Vision = window.BarkparkDeskVision;
 assert.ok(Vision, "bp-desk-vision.js sets window.BarkparkDeskVision");
@@ -507,5 +510,38 @@ const fold = (name) => [...out.querySelectorAll("button.json-toggle")].find((b) 
   assert.equal(listen.hasAttribute("aria-disabled"), false);
 }
 
+// 10. A saved load must never turn into a Fetch of its query in a different scope.
+{
+  delete window.BarkparkDeskVisionSaved;
+  window.eval(readFileSync(join(here, "../../priv/static/assets/bp-desk-vision-saved.js"), "utf8"));
+  const root = $("#dk-vision");
+  const load = (detail) => window.dispatchEvent(new window.CustomEvent("phx:desk-vision-load", { detail }));
+  const saved = { key: "saved-staging", query: '*[_type == "author"]', dataset: "staging", perspective: "published" };
+
+  // On a live patch this can be the first interaction with the form. Vision
+  // restores the prior browser draft before the load applies the saved values.
+  root.__visionReady = false;
+  window.localStorage.setItem("bp-desk-vision", JSON.stringify({
+    query: "post", dataset: "production", perspective: "drafts", version: TODAY,
+  }));
+  pushed.length = 0;
+  load(saved);
+  assert.deepEqual(pushed, [["vision-saved-loaded", saved]]);
+
+  pushed.length = 0;
+  load({ key: "locked", query: "secret", dataset: "locked", perspective: "drafts" });
+  assert.deepEqual(pushed, [["vision-saved-load-unavailable", { reason: "dataset" }]]);
+
+  click($("[data-vision-fetch]"));
+  await settle();
+  const requested = asked.at(-1);
+  assert.equal(requested.pathname, `/w/a/p/b/${TODAY}/data/query/staging`);
+  assert.equal(requested.searchParams.get("perspective"), "published");
+  assert.equal(requested.searchParams.get("query"), saved.query);
+}
+
 console.log("__desk_vision: ok");
+
+// The host CI step runs this entry point directly.
+await import("./__desk_vision_saved.test.mjs");
 process.exit(0);

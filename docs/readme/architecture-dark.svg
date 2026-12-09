@@ -1,0 +1,93 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="768" height="372" viewBox="0 0 768 372" shape-rendering="crispEdges" role="img" aria-labelledby="title" aria-describedby="description">
+  <title id="title">How Barkpark works</title>
+  <desc id="description">People work in Agility Editor for Universal Block and visual pages, Barkpark Studio for editing across panes, or the bp CLI and terminal UI for deploys and operations. Agents use MCP for the shared task queue and live edits. The tools connect to one Elixir and Phoenix server on one Postgres database. The server offers the /v1 HTTP API, GROQ, live updates, media, Papers, Tasks and Sheets. GROQ passes 7,731 of 7,731 tests in a run without the external movies dataset. Run the server offline on your laptop, on your own VPS, or on Barkpark Cloud. Sites and apps use @barkpark/core, @barkpark/react and @barkpark/nextjs. PortableDoc surfaces are Web, Email and TUI in Tier 1, and Markdown, PDF, Word and EPUB in Tier 2. Barkpark apps include Barkever, Barkdown, BarkBot and MinMacs.</desc>
+  <style>
+    text { fill: #f2f2f2; font-family: Geist, -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif }
+    .frame { fill: #0d1117; stroke: #f2f2f2; stroke-width: 2 }
+    .stem { fill: none; stroke: #f2f2f2; stroke-width: 2; stroke-dasharray: 4 4 }
+    .head { fill: #f2f2f2 }
+    .rule { stroke: #8b8b93; stroke-width: 1 }
+    .stitch { fill: #e5577a }
+    .title { font-size: 16px; font-weight: 600 }
+    .server { font-size: 22px; font-weight: 600 }
+    .stack { font-size: 15px }
+    .detail { fill: #c9c9ce; font-size: 13px }
+    .lane, .code, .tier { font-family: "Geist Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace }
+    .lane, .tier { fill: #c9c9ce; font-size: 11px; font-weight: 500 }
+    .lane { letter-spacing: .08em }
+    .code { font-size: 12px }
+    .title .code { font-size: 15px }
+  </style>
+<text class="lane" x="12" y="20">PEOPLE &amp; AGENTS</text>
+<g>
+<polygon class="frame" points="12,40 16,40 16,36 20,36 20,32 178,32 178,36 182,36 182,40 186,40 186,100 182,100 182,104 178,104 178,108 20,108 20,104 16,104 16,100 12,100"/>
+<text class="title" x="28" y="57">Agility Editor</text>
+<text class="detail" x="28" y="78">Universal Block</text>
+<text class="detail" x="28" y="94">&amp; visual pages</text>
+</g>
+<path class="stem" d="M99 108V130"/>
+<path class="head" d="M92 130h14v2h-2v2h-2v2h-2v2h-2v-2h-2v-2h-2v-2h-2Z"/>
+<g>
+<polygon class="frame" points="202,40 206,40 206,36 210,36 210,32 368,32 368,36 372,36 372,40 376,40 376,100 372,100 372,104 368,104 368,108 210,108 210,104 206,104 206,100 202,100"/>
+<text class="title" x="218" y="57">Barkpark Studio</text>
+<text class="detail" x="218" y="78">Fast multi-pane desk</text>
+</g>
+<path class="stem" d="M289 108V130"/>
+<path class="head" d="M282 130h14v2h-2v2h-2v2h-2v2h-2v-2h-2v-2h-2v-2h-2Z"/>
+<g>
+<polygon class="frame" points="392,40 396,40 396,36 400,36 400,32 558,32 558,36 562,36 562,40 566,40 566,100 562,100 562,104 558,104 558,108 400,108 400,104 396,104 396,100 392,100"/>
+<text class="title" x="408" y="57"><tspan class="code">bp</tspan> CLI &amp; TUI</text>
+<text class="detail" x="408" y="78">Terminal desk</text>
+<text class="detail" x="408" y="94">Deploys &amp; operations</text>
+</g>
+<path class="stem" d="M479 108V130"/>
+<path class="head" d="M472 130h14v2h-2v2h-2v2h-2v2h-2v-2h-2v-2h-2v-2h-2Z"/>
+<g>
+<polygon class="frame" points="582,40 586,40 586,36 590,36 590,32 748,32 748,36 752,36 752,40 756,40 756,100 752,100 752,104 748,104 748,108 590,108 590,104 586,104 586,100 582,100"/>
+<text class="title" x="598" y="57">Agents (MCP)</text>
+<text class="detail" x="598" y="78">Shared task queue</text>
+<text class="detail" x="598" y="94">&amp; live edits</text>
+</g>
+<path class="stem" d="M669 108V130"/>
+<path class="head" d="M662 130h14v2h-2v2h-2v2h-2v2h-2v-2h-2v-2h-2v-2h-2Z"/>
+<g>
+<polygon class="frame" points="12,148 16,148 16,144 20,144 20,140 748,140 748,144 752,144 752,148 756,148 756,236 752,236 752,240 748,240 748,244 20,244 20,240 16,240 16,236 12,236"/>
+<path class="stitch" d="M33 135h2v2h2v2h2v-2h2v-2h2v2h-2v2h-2v2h2v2h2v2h-2v-2h-2v-2h-2v2h-2v2h-2v-2h2v-2h2v-2h-2v-2h-2Z"/>
+<text class="server" x="28" y="170">Your Barkpark server</text>
+<text class="stack" x="28" y="192">One Elixir + Phoenix server on one Postgres database</text>
+<text class="detail" x="28" y="212"><tspan class="code">/v1</tspan> HTTP API · GROQ (7,731/7,731 tests) · live updates</text>
+<text class="detail" x="28" y="229">Media · Papers, Tasks &amp; Sheets</text>
+<path class="rule" d="M552 156V228"/>
+<text class="lane" x="572" y="170">WHERE IT RUNS</text>
+<text class="detail" x="572" y="192">Offline on your laptop</text>
+<text class="detail" x="572" y="211">On your own VPS</text>
+<text class="detail" x="572" y="229">On Barkpark Cloud</text>
+</g>
+<text class="lane" x="12" y="272">CONTENT &amp; APPS</text>
+<path class="stem" d="M138 244V278"/>
+<path class="head" d="M131 278h14v2h-2v2h-2v2h-2v2h-2v-2h-2v-2h-2v-2h-2Z"/>
+<path class="stem" d="M392 244V278"/>
+<path class="head" d="M385 278h14v2h-2v2h-2v2h-2v2h-2v-2h-2v-2h-2v-2h-2Z"/>
+<path class="stem" d="M654 244V278"/>
+<path class="head" d="M647 278h14v2h-2v2h-2v2h-2v2h-2v-2h-2v-2h-2v-2h-2Z"/>
+<g>
+<polygon class="frame" points="12,296 16,296 16,292 20,292 20,288 224,288 224,292 228,292 228,296 232,296 232,352 228,352 228,356 224,356 224,360 20,360 20,356 16,356 16,352 12,352"/>
+<text class="title" x="28" y="313">Sites &amp; apps</text>
+<text class="detail code" x="28" y="333">@barkpark/core</text>
+<text class="detail code" x="28" y="349">react · nextjs</text>
+</g>
+<g>
+<polygon class="frame" points="248,296 252,296 252,292 256,292 256,288 528,288 528,292 532,292 532,296 536,296 536,352 532,352 532,356 528,356 528,360 256,360 256,356 252,356 252,352 248,352"/>
+<text class="title" x="264" y="313">Universal surfaces (PortableDoc)</text>
+<text class="tier" x="264" y="333">Tier 1</text>
+<text class="detail" x="316" y="333">Web · Email · TUI</text>
+<text class="tier" x="264" y="349">Tier 2</text>
+<text class="detail" x="316" y="349">Markdown · PDF · Word · EPUB</text>
+</g>
+<g>
+<polygon class="frame" points="552,296 556,296 556,292 560,292 560,288 748,288 748,292 752,292 752,296 756,296 756,352 752,352 752,356 748,356 748,360 560,360 560,356 556,356 556,352 552,352"/>
+<text class="title" x="568" y="313">Ecosystem apps</text>
+<text class="detail" x="568" y="333">Barkever · Barkdown</text>
+<text class="detail" x="568" y="349">BarkBot · MinMacs</text>
+</g>
+</svg>

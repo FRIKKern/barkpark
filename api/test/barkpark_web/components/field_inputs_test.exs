@@ -414,6 +414,7 @@ defmodule BarkparkWeb.Components.FieldInputsTest do
       # Neutral "No color" state + dimmed swatch + bridge hook + no Clear.
       assert html =~ "No color</span>"
       assert html =~ ~s(phx-hook="BarkparkColorField")
+      assert html =~ ~s(data-value="")
       assert html =~ "opacity:0.4;"
       assert html =~ ~s(data-color-unset="true")
       refute html =~ "data-color-clear"
@@ -423,11 +424,13 @@ defmodule BarkparkWeb.Components.FieldInputsTest do
       html =
         render_input(%{
           field: %{"type" => "color", "name" => "brand"},
-          editor_form: %{"brand" => "#ff0000"}
+          editor_form: %{"brand" => "#ff0000"},
+          doc_key: "drafts.post-1"
         })
 
       # Hidden input persists the real hex; picker shows it.
       assert html =~ ~s(name="doc[brand]" value="#ff0000")
+      assert html =~ ~s(data-value="#ff0000" data-doc="post-1")
       assert html =~ ~s(type="color")
       assert html =~ ~s(value="#ff0000")
       assert html =~ "#ff0000</span>"

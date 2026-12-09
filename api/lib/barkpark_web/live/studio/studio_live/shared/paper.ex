@@ -327,7 +327,7 @@ defmodule BarkparkWeb.Studio.StudioLive.Shared.Paper do
         |> Content.apply_paper_block_op(
           Map.drop(op, ["if_rev", "request_id", @server_minted_block]),
           dataset,
-          BarkparkWeb.ScopeHelpers.scope_opts(socket) ++ [if_rev: if_rev]
+          Shared.hook_opts(socket) ++ [if_rev: if_rev]
         )
         # Owner ruling #21: a private field bound into the body is refused with
         # the same banner as a lifecycle halt.
@@ -459,7 +459,7 @@ defmodule BarkparkWeb.Studio.StudioLive.Shared.Paper do
         {:ok, context} = context_result
 
         opts =
-          BarkparkWeb.ScopeHelpers.scope_opts(socket) ++
+          Shared.hook_opts(socket) ++
             [if_rev: if_rev] ++
             if(context, do: [canvas_run_context: context], else: []) ++
             if(is_binary(request_id), do: [contextual_history: true], else: [])
@@ -873,7 +873,7 @@ defmodule BarkparkWeb.Studio.StudioLive.Shared.Paper do
                dataset,
                request_id,
                replay_principal_key(socket),
-               ScopeHelpers.scope_opts(socket) ++ [if_rev: if_rev]
+               Shared.hook_opts(socket) ++ [if_rev: if_rev]
              ) do
           {:ok, receipt, outcome} ->
             socket =

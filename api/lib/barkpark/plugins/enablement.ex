@@ -49,16 +49,19 @@ defmodule Barkpark.Plugins.Enablement do
   @unknown %{enabled: true, placement: :plugins}
 
   @doc """
-  Resolve the effective enablement map for a workspace (or the declaration
-  defaults when `workspace_id` is `nil` or the lookup fails).
+  Resolve enablement from the workspace's settings. Accepts a resolved workspace
+  or its ID. Returns declaration defaults when the ID is absent or lookup fails.
 
   See the module doc for the full contract.
   """
-  @spec effective(binary() | nil) :: %{optional(String.t()) => entry()}
+  @spec effective(Tenancy.Workspace.t() | binary() | nil) :: %{optional(String.t()) => entry()}
+  def effective(%Tenancy.Workspace{} = workspace) do
+    merge(declaration_defaults(), Tenancy.workspace_plugin_settings(workspace))
+  end
+
   def effective(workspace_id) do
     defaults = declaration_defaults()
-    overrides = workspace_overrides(workspace_id)
-    merge(defaults, overrides)
+    merge(defaults, workspace_overrides(workspace_id))
   end
 
   @doc """
@@ -195,7 +198,7 @@ defmodule Barkpark.Plugins.Enablement do
   #
   # WHAT. A process that calls `memoize!/1` (the connected Studio LiveView, and
   # nothing else) keeps the workspace's override map in its process dictionary
-  # after the first read. It is subscribed to `topic/1`, and every workspace
+  # after the first read. It is subscribed to the catalog topic, and every workspace
   # write in `Barkpark.Tenancy` funnels through `bust_default_scope/1`, which
   # calls `workspace_changed/1` and broadcasts there — a rename, an archive, a
   # delete, a plugin toggle. The LiveView answers with `forget/1`, so the next
@@ -204,21 +207,49 @@ defmodule Barkpark.Plugins.Enablement do
   # because a request process (the dead render) is reused across keep-alive
   # requests and receives no broadcast, so it must never memoize.
 
-  @doc "Memoize this workspace's overrides in the CALLING process and subscribe to its changes."
+  @catalog_topic "workspace_plugin_catalog"
+  @other_workspaces_key {__MODULE__, :other_workspaces}
+
+  @doc "Other workspaces' labels and plugin overrides for the Studio tab menu."
+  def other_workspace_overrides(workspace_id, limit) do
+    key = {workspace_id, limit}
+
+    case Process.get(@other_workspaces_key) do
+      {^key, overrides} ->
+        overrides
+
+      _ ->
+        overrides =
+          Tenancy.list_workspaces()
+          |> Enum.reject(&(&1.id == workspace_id))
+          |> Enum.take(limit)
+          |> Enum.map(&{&1.name || &1.slug, Tenancy.workspace_plugin_settings(&1)})
+
+        if Process.get({__MODULE__, :memoized, workspace_id}) do
+          Process.put(@other_workspaces_key, {key, overrides})
+        end
+
+        overrides
+    end
+  end
+
+  @doc "Memoize the workspace's plugin settings and subscribe to catalog changes."
   @spec memoize!(binary()) :: :ok
   def memoize!(workspace_id) when is_binary(workspace_id) do
-    unless Process.get({__MODULE__, :memoized, workspace_id}) do
-      :ok = Phoenix.PubSub.subscribe(Barkpark.PubSub, topic(workspace_id))
-      Process.put({__MODULE__, :memoized, workspace_id}, true)
+    unless Process.get({__MODULE__, :catalog_subscribed}) do
+      :ok = Phoenix.PubSub.subscribe(Barkpark.PubSub, @catalog_topic)
+      Process.put({__MODULE__, :catalog_subscribed}, true)
     end
 
+    Process.put({__MODULE__, :memoized, workspace_id}, true)
     :ok
   end
 
-  @doc "Drop the calling process's memo for `workspace_id`; the next `effective/1` reads the row."
+  @doc "Forget the changed workspace and refresh the tab menu's catalog on its next read."
   @spec forget(binary()) :: :ok
   def forget(workspace_id) do
     Process.delete({__MODULE__, :memo, workspace_id})
+    Process.delete(@other_workspaces_key)
     :ok
   end
 
@@ -240,13 +271,9 @@ defmodule Barkpark.Plugins.Enablement do
   @doc "Tell every process memoizing `workspace_id` that its row changed."
   @spec announce(binary()) :: :ok
   def announce(workspace_id) when is_binary(workspace_id) do
-    _ =
-      Phoenix.PubSub.broadcast(
-        Barkpark.PubSub,
-        topic(workspace_id),
-        {:plugin_enablement_changed, workspace_id}
-      )
-
+    change = {:plugin_enablement_changed, workspace_id}
+    Phoenix.PubSub.broadcast(Barkpark.PubSub, topic(workspace_id), change)
+    Phoenix.PubSub.broadcast(Barkpark.PubSub, @catalog_topic, change)
     :ok
   end
 
