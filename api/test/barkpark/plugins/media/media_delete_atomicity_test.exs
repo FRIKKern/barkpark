@@ -62,11 +62,10 @@ defmodule Barkpark.Plugins.Media.MediaDeleteAtomicityTest do
 
     def lifecycle_hooks, do: %{before_delete: [&__MODULE__.vanish/1]}
 
-    # THE NESTED-ROLLBACK ARM. `Content.Lifecycle.do_delete_document/4` reads
-    # the published+draft variants, fires `:before_delete`, and only THEN opens
-    # its own `Repo.transaction`. Deleting the rows out from under it here makes
-    # every `fenced_delete/1` inside that transaction answer `:not_found`, so it
-    # takes its `Repo.rollback(:not_found)` branch.
+    # THE NESTED-ROLLBACK ARM. `Content.Lifecycle.do_delete_document/4` locks
+    # the published+draft variants inside its transaction before `:before_delete`.
+    # This hook removes those rows after the read, so every `fenced_delete/1`
+    # answers `:not_found` and the delete rolls back the hook's writes.
     #
     # That rollback is nested inside `Media.delete_file/2`'s transaction. Ecto
     # issues NO savepoint for a nested `Repo.transaction` (DBConnection's
@@ -123,17 +122,27 @@ defmodule Barkpark.Plugins.Media.MediaDeleteAtomicityTest do
 
     test "a PUBLISHED+DRAFT asset doc pair goes with the row — BOTH variants", ctx do
       file = upload!("published.png")
-      doc = Assets.find_by_media_file_id(file.id, @dataset)
-      published_id = String.replace_prefix(doc.doc_id, "drafts.", "")
+      %{doc_id: draft_id} = Assets.find_by_media_file_id(file.id, @dataset)
+      published_id = Content.published_id(draft_id)
 
-      {:ok, _} = Content.publish_document(published_id, "mediaAsset", @dataset)
+      {:ok, published} = Content.publish_document(published_id, "mediaAsset", @dataset)
 
-      assert doc_ids(file.id) != [],
-             "fixture guard: the publish left no mediaAsset rows to delete"
+      {:ok, _draft} =
+        Content.create_document(
+          "mediaAsset",
+          %{"doc_id" => draft_id, "title" => published.title, "content" => published.content},
+          @dataset,
+          workspace_id: published.workspace_id,
+          project_id: published.project_id
+        )
+
+      assert Enum.sort(doc_ids(file.id)) == Enum.sort([published_id, draft_id])
 
       :ok = Barkpark.PluginEnv.with_plugins([NoPluginHooks], ctx)
 
       assert {:ok, _deleted} = Media.delete_file(file.id, where_used: :cascade)
+
+      assert {:error, :not_found} = Media.get_file(file.id)
 
       assert doc_ids(file.id) == [],
              "a mediaAsset variant survived the blob delete — the published+draft pair is " <>

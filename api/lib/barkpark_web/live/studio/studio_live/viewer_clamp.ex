@@ -35,6 +35,8 @@ defmodule BarkparkWeb.Studio.StudioLive.ViewerClamp do
   Desk's read-only views use the same projection as its editor (task-1c01f91f5bf0c446).
   """
 
+  require Logger
+
   alias Barkpark.{Content, Sharing}
   alias Barkpark.Content.TitleDerivation
   alias BarkparkWeb.Studio.Caps
@@ -92,6 +94,18 @@ defmodule BarkparkWeb.Studio.StudioLive.ViewerClamp do
   def viewer(%{assigns: assigns} = socket) do
     {caps, memberships} = Caps.derive_with_memberships(assigns)
     viewer(socket, caps, memberships)
+  end
+
+  @doc "Recheck the Desk viewer and stamp its publish affordance on the socket."
+  def recheck_desk_viewer(%{assigns: assigns} = socket, context) do
+    {caps, memberships, publish?} = Caps.desk_viewer_seats(assigns)
+
+    {:ok, viewer(socket, caps, memberships),
+     Phoenix.Component.assign(socket, :desk_publish?, publish?)}
+  rescue
+    e in [DBConnection.ConnectionError, Postgrex.Error, Ecto.QueryError] ->
+      Logger.warning("#{context}: viewer not asked, the store failed: " <> Exception.message(e))
+      {:error, Phoenix.Component.assign(socket, :desk_publish?, false)}
   end
 
   @doc "Resolve the current read authority and viewer for a live sheet frame."

@@ -39,7 +39,7 @@ defmodule BarkparkWeb.SessionController do
   defp clear_stale_token_session(conn) do
     with id when is_binary(id) and id != "" <- get_session(conn, "api_token_session"),
          :error <- Barkpark.Auth.verify_token_session(id) do
-      clear_token_session(conn)
+      SessionIssuer.clear_token_session(conn)
     else
       _ -> conn
     end
@@ -605,24 +605,10 @@ defmodule BarkparkWeb.SessionController do
          match?({:ok, _}, Barkpark.Accounts.consume_recovery_code(user, recovery)))
   end
 
-  # Mint the browser user session — same token machinery as the API login
-  # (`SessionIssuer` parity: ip/ua stamped, `mfa_verified` marks step-up
-  # freshness), delivered as the `user_session` cookie + a redirect instead of
-  # the API's JSON body.
   defp mint_user_session(conn, user, return_to, opts) do
-    {:ok, token} =
-      Barkpark.Accounts.create_user_session_token(
-        user,
-        BarkparkWeb.SessionIssuer.actor_opts(conn) ++ opts
-      )
-
-    revoke_browser_token_session(conn)
+    {:ok, {conn, _token}} = SessionIssuer.mint_browser_session(conn, user, opts)
 
     conn
-    |> LoginReturn.forget()
-    |> configure_session(renew: true)
-    |> clear_token_session()
-    |> put_session("user_session", token)
     |> put_flash(:info, gettext("Signed in."))
     |> redirect(to: return_to)
   end
@@ -647,7 +633,7 @@ defmodule BarkparkWeb.SessionController do
     # the cookie itself expires or the token is separately revoked. The
     # legacy cookie carried the bearer itself. Close LiveViews using that
     # cookie without revoking the bearer used by other clients.
-    token_session_revoked = revoke_browser_token_session(conn)
+    token_session_revoked = SessionIssuer.revoke_browser_token_session(conn)
 
     # clear + renew, not `drop: true`: a dropped session deletes the cookie
     # the flash rides in, so the receipt below never reached the next page.
@@ -657,25 +643,6 @@ defmodule BarkparkWeb.SessionController do
     |> configure_session(renew: true)
     |> put_flash(:info, sign_out_flash(user_revoked + token_session_revoked))
     |> redirect(to: after_sign_out_path())
-  end
-
-  defp revoke_browser_token_session(conn) do
-    case get_session(conn, "api_token_session") do
-      session_id when is_binary(session_id) and session_id != "" ->
-        {:ok, count} = Barkpark.Auth.revoke_token_session(session_id)
-        count
-
-      _ ->
-        :ok = Barkpark.Auth.TokenSession.disconnect_legacy(get_session(conn, "api_token"))
-        0
-    end
-  end
-
-  defp clear_token_session(conn) do
-    conn
-    |> delete_session("api_token_session")
-    |> delete_session("api_token")
-    |> delete_session("live_socket_id")
   end
 
   # Where a signed-out browser lands. On a public-demo host /studio is open to

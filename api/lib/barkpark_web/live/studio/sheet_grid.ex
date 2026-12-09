@@ -357,6 +357,8 @@ defmodule BarkparkWeb.Studio.SheetGrid do
        # draft byte. `chrome` carries none, so it defaults to this component's
        # home surface; both hosts pass all three explicitly anyway.
        write_capable: false,
+       publish_refused: false,
+       has_published: false,
        # pds-w42 — the INPUTS the parent's write predicate needs, so this
        # component can re-ask it on its own seam instead of trusting a value
        # computed at the parent's last render. `nil` (the reader host, and any
@@ -486,6 +488,8 @@ defmodule BarkparkWeb.Studio.SheetGrid do
           :dataset,
           :is_draft,
           :write_capable,
+          :publish_refused,
+          :has_published,
           :write_authz,
           :viewer,
           :schema,
@@ -3032,7 +3036,7 @@ defmodule BarkparkWeb.Studio.SheetGrid do
                 other document action. Publish flushes the session first;
                 Delete discards it (handlers/doc.ex, handlers/delete.ex). --%>
           <button
-            :if={@write_capable and @is_draft}
+            :if={@write_capable and @is_draft and not @publish_refused}
             type="button"
             class="btn btn-primary btn-sm"
             phx-click="publish"
@@ -3047,7 +3051,7 @@ defmodule BarkparkWeb.Studio.SheetGrid do
                 reference guard, which keeps the session's unsaved cells on the
                 new draft (task-3b3209373291e9fd). --%>
           <button
-            :if={@write_capable and not @is_draft}
+            :if={@write_capable and not @is_draft and not @publish_refused}
             type="button"
             class="btn btn-ghost btn-sm"
             phx-click="unpublish"
@@ -3162,7 +3166,7 @@ defmodule BarkparkWeb.Studio.SheetGrid do
             <.icon name="history" size={14} /> {gettext("History")}
           </button>
           <button
-            :if={@write_capable}
+            :if={@write_capable and (not @publish_refused or (@is_draft and not @has_published))}
             type="button"
             class="btn btn-ghost btn-sm"
             style="color: var(--destructive);"
