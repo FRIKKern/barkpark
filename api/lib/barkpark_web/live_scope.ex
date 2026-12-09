@@ -134,7 +134,9 @@ defmodule BarkparkWeb.LiveScope do
         "live scope: patch reauthorization skipped, the store failed: #{Exception.message(error)}"
       )
 
-      socket = if socket.view == DeskLive, do: assign(socket, :desk_publish?, false), else: socket
+      socket =
+        if socket.view == DeskLive, do: DeskLive.set_publish_access(socket, false), else: socket
+
       {:halt, socket}
   end
 
@@ -280,6 +282,17 @@ defmodule BarkparkWeb.LiveScope do
     else
       _ -> {:halt, socket}
     end
+  rescue
+    error in [DBConnection.ConnectionError, Postgrex.Error, Ecto.QueryError] ->
+      if socket.view == DeskLive do
+        Logger.warning(
+          "live scope: Desk seat not rechecked, the store failed: #{Exception.message(error)}"
+        )
+
+        {:halt, DeskLive.seat_recheck_failed(socket)}
+      else
+        reraise error, __STACKTRACE__
+      end
   end
 
   defp seat_changed(_msg, socket), do: {:cont, socket}

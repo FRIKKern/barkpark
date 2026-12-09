@@ -236,9 +236,9 @@ defmodule BarkparkWeb.Studio.Caps do
   # The desk's Schedule publish (`Desk.SchedulePublish`): its dialog and the
   # schedule are publish-side, as Publish; cancelling one is a write.
   @desk_comment_mutations ~w(desk-comment-post desk-comment-state)
-  @publish_events ~w(publish unpublish confirm-unpublish paper-publish paper-save-master
-                     desk-schedule-open desk-schedule-publish discard-draft confirm-discard) ++
-                    @desk_comment_mutations
+  @document_publish_events ~w(publish unpublish confirm-unpublish paper-publish paper-save-master
+                             desk-schedule-open desk-schedule-publish discard-draft confirm-discard)
+  @publish_events @document_publish_events ++ @desk_comment_mutations
 
   @admin_events ~w(
     shares-open shares-add shares-remove
@@ -840,7 +840,9 @@ defmodule BarkparkWeb.Studio.Caps do
         end
 
       :publish ->
-        gate_publish(event, params, socket, derive(socket))
+        event
+        |> gate_publish(params, socket, derive(socket))
+        |> clear_refused_publish(event)
 
       # :admin and :deny (default) both require admin, enforced on ALL sockets.
       _admin_or_deny ->
@@ -856,20 +858,26 @@ defmodule BarkparkWeb.Studio.Caps do
         "studio caps gate: #{event} refused, the store failed: #{Exception.message(error)}"
       )
 
-      {:halt, deny_store_unavailable(event, socket)}
+      {:halt, deny_store_unavailable(event, socket)} |> clear_refused_publish(event)
 
     error in [Ecto.QueryError] ->
       if event in ["bulk-publish", "bulk-unpublish"] or
-           (socket.view == DeskLive and event in @desk_comment_mutations) do
+           (socket.view == DeskLive and event in @publish_events) do
         Logger.warning(
           "studio caps gate: #{event} refused, the store failed: #{Exception.message(error)}"
         )
 
-        {:halt, deny_store_unavailable(event, socket)}
+        {:halt, deny_store_unavailable(event, socket)} |> clear_refused_publish(event)
       else
         reraise error, __STACKTRACE__
       end
   end
+
+  defp clear_refused_publish({:halt, %{view: DeskLive} = socket}, event)
+       when event in @document_publish_events,
+       do: {:halt, DeskLive.set_publish_access(socket, false)}
+
+  defp clear_refused_publish(result, _event), do: result
 
   defp gate_publish(event, params, socket, caps) when event in @desk_comment_mutations do
     access = desk_comment_access(socket.assigns, caps)

@@ -35,6 +35,7 @@ defmodule BarkparkWeb.Studio.DeskLive do
 
   use BarkparkWeb, :live_view
 
+  alias Barkpark.Content.CallerContext
   alias BarkparkWeb.Studio.Caps
   alias Barkpark.Structure
   alias BarkparkWeb.ScopeHelpers
@@ -42,6 +43,7 @@ defmodule BarkparkWeb.Studio.DeskLive do
   alias BarkparkWeb.Studio.Desk.CommentsPanel
   alias BarkparkWeb.Studio.Desk.DocClip
   alias BarkparkWeb.Studio.Desk.DocFrame
+  alias BarkparkWeb.Studio.Desk.DocStatus
   alias BarkparkWeb.Studio.Desk.DocUndo
   alias BarkparkWeb.Studio.Desk.EditorBuild
   alias BarkparkWeb.Studio.Desk.EditorHost
@@ -165,47 +167,92 @@ defmodule BarkparkWeb.Studio.DeskLive do
 
   @doc "Update the open Desk after LiveScope rechecks its workspace seat."
   def seats_rechecked(socket) do
-    previous_caps = socket.assigns[:caps]
-    previous_viewer = socket.assigns[:desk_viewer]
-    previous_publish? = socket.assigns[:desk_publish?]
-    caps = Caps.derive(socket)
+    case ViewerClamp.recheck_desk_viewer(socket, "desk seat change") do
+      {:ok, viewer, checked} -> apply_seat_recheck(socket, checked, viewer)
+      {:error, checked} -> seat_recheck_failed(checked)
+    end
+  end
 
+  defp apply_seat_recheck(previous, socket, viewer) do
     socket =
-      socket
-      |> assign(caps: caps, shares_admin?: Caps.admin?(socket), scope: fresh_scope(socket))
-      |> VisionListen.recheck_seat()
-
-    socket =
-      case ViewerClamp.recheck_desk_viewer(socket, "desk seat change") do
-        {:ok, viewer, checked} ->
-          LiveRefresh.sync_viewer_with_refs(checked, viewer)
-
-        {:error, checked} ->
-          LiveRefresh.sync_viewer(checked, Barkpark.Content.CallerContext.anonymous())
-      end
-
-    if caps != previous_caps or socket.assigns[:desk_viewer] != previous_viewer or
-         socket.assigns[:desk_publish?] != previous_publish? do
       socket
       |> assign(
-        desk_bulk: %{},
-        desk_bulk_confirm: nil,
-        desk_used_in: nil,
-        desk_schedule: nil,
-        show_shares: false,
-        shares_rows: [],
-        item_share_open: false,
-        item_share_links: [],
-        show_delete: false,
-        show_discard: false,
-        show_unpublish_guard: false,
-        confirm_modal: nil
+        shares_admin?: Caps.admin?(socket),
+        scope: ScopeHelpers.scope_opts(socket),
+        viewer_recheck_pending: false
       )
+      |> VisionListen.recheck_seat()
+      |> LiveRefresh.sync_viewer_with_refs(viewer)
+
+    socket =
+      if socket.assigns[:desk_viewer] != viewer,
+        do: assign(socket, :viewer_recheck_pending, true),
+        else: socket
+
+    if Enum.any?(
+         [:caps, :shares_admin?, :desk_viewer, :desk_publish?],
+         &(socket.assigns[&1] != previous.assigns[&1])
+       ) do
+      socket
+      |> clear_seat_controls()
       |> SchedulePublish.follow()
-      |> recheck_group_menus(previous_viewer)
+      |> recheck_group_menus(previous.assigns[:desk_viewer])
     else
       socket
     end
+  end
+
+  @doc "Keep the Desk open with anonymous reads when its seat cannot be verified."
+  def seat_recheck_failed(socket) do
+    viewer = CallerContext.anonymous()
+    scope = Keyword.put(socket.assigns[:scope] || [], :caller_context, viewer)
+
+    socket
+    |> set_publish_access(false)
+    |> assign(
+      caps: %{read: false, write: false, admin: false},
+      shares_admin?: false,
+      scope: scope,
+      viewer_recheck_pending: true
+    )
+    |> clear_seat_controls()
+    |> VisionListen.seat_changed()
+    |> LiveRefresh.sync_viewer(viewer)
+  end
+
+  defp clear_seat_controls(socket) do
+    assign(socket,
+      desk_bulk: %{},
+      desk_bulk_confirm: nil,
+      desk_used_in: nil,
+      desk_schedule: nil,
+      show_shares: false,
+      shares_rows: [],
+      item_share_open: false,
+      item_share_links: [],
+      show_delete: false,
+      show_discard: false,
+      show_unpublish_guard: false,
+      confirm_modal: nil
+    )
+  end
+
+  @doc "Update the publish affordance and close actions that require it when access drops."
+  def set_publish_access(socket, true), do: assign(socket, :desk_publish?, true)
+
+  def set_publish_access(%{assigns: assigns} = socket, false) do
+    draft_delete? = assigns[:show_delete] == true and not DocStatus.state(assigns).published?
+
+    socket
+    |> assign(
+      desk_publish?: false,
+      show_unpublish_guard: false,
+      unpublish_refs: [],
+      show_discard: false,
+      show_delete: draft_delete?,
+      desk_used_in: if(draft_delete?, do: assigns[:desk_used_in])
+    )
+    |> SchedulePublish.close()
   end
 
   defp recheck_group_menus(%{assigns: assigns} = socket, previous_viewer) do

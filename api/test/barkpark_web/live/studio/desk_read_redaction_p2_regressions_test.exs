@@ -235,6 +235,107 @@ defmodule BarkparkWeb.Studio.DeskReadRedactionP2RegressionsTest do
     end
   end
 
+  describe "Desk publish controls after a permission change" do
+    setup c do
+      n = System.unique_integer([:positive])
+      type = "desk_publish_#{n}"
+      id = "desk-publish-#{n}"
+
+      {:ok, _} =
+        Content.upsert_schema(
+          %{
+            "name" => type,
+            "title" => "Story",
+            "visibility" => "public",
+            "fields" => [
+              %{"name" => "title", "title" => "Title", "type" => "string"},
+              %{"name" => "notes", "title" => "Notes", "type" => "string", "private" => true}
+            ]
+          },
+          @dataset,
+          c.scope
+        )
+
+      {:ok, _} =
+        Content.create_document(
+          type,
+          %{"doc_id" => id, "title" => "A new story", "notes" => "Private draft notes"},
+          @dataset,
+          c.scope
+        )
+
+      path = "#{c.base}/#{type};#{id}"
+      {:ok, view, _} = live(c.conn, path)
+      render_async(view, 5_000)
+      assert has_element?(view, "[data-desk-publish]:not([disabled])")
+      assert render(view) =~ "Private draft notes"
+
+      %{view: view, path: path, type: type, id: id}
+    end
+
+    test "a refused publish disables Publish until permissions can be read again", c do
+      page_repo(c.view, start_postgrex_error_repo!())
+
+      assert BarkparkWeb.EditorPost.press_on(c.view, element(c.view, "[data-desk-publish]")) =~
+               "Could not verify access right now"
+
+      assert has_element?(c.view, "[data-desk-publish][disabled]")
+
+      page_repo(c.view, Repo)
+      render_patch(c.view, c.path)
+      assert has_element?(c.view, "[data-desk-publish]:not([disabled])")
+
+      # Change the role directly so the publish request sees it before the Desk hears about it.
+      Repo.update!(Ecto.Changeset.change(c.seat, role: "contributor"))
+
+      assert BarkparkWeb.EditorPost.press_on(c.view, element(c.view, "[data-desk-publish]")) =~
+               "Your role can edit drafts"
+
+      assert has_element?(c.view, "[data-desk-publish][disabled]")
+      assert {:error, :not_found} = Content.get_document(c.id, c.type, @dataset, c.scope)
+    end
+
+    test "a seat notification during a store outage keeps the Desk up and drops privileged state",
+         c do
+      page_repo(c.view, start_postgrex_error_repo!())
+      send(c.view.pid, {:workspace_seats_changed, c.ws.id})
+
+      html = render(c.view)
+      assert has_element?(c.view, "#desk-panes")
+      assert html =~ "A new story"
+      refute html =~ "Private draft notes"
+      refute has_element?(c.view, "[data-desk-publish]:not([disabled])")
+      refute has_element?(c.view, ~s([phx-click="shares-open"]))
+
+      page_repo(c.view, Repo)
+      send(c.view.pid, {:workspace_seats_changed, c.ws.id})
+      assert has_element?(c.view, "[data-desk-publish]:not([disabled])")
+      assert render(c.view) =~ "Private draft notes"
+    end
+
+    test "a permission refresh closes the open Schedule publish dialog", c do
+      item =
+        ~s([data-pane-editing] [id$="-editor-actions"] [data-desk-doc-action="schedule-publish"])
+
+      dialog = ~s([data-desk-dialog="schedule-publish"])
+
+      c.view |> element(item) |> render_click()
+      assert has_element?(c.view, "#{dialog} button[type=submit]:not([disabled])")
+
+      Repo.update!(Ecto.Changeset.change(c.seat, role: "contributor"))
+
+      send(c.view.pid, {
+        :document_changed,
+        %{type: c.type, doc_id: c.id, workspace_id: c.ws.id, project_id: c.scope[:project_id]}
+      })
+
+      send(c.view.pid, :desk_refresh)
+
+      refute has_element?(c.view, item)
+      refute has_element?(c.view, dialog)
+    end
+  end
+
   test "P2 #1: viewer transition strips bracketed/list/tagged restricted clashes and preserves readable nested bases",
        c do
     n = System.unique_integer([:positive])
