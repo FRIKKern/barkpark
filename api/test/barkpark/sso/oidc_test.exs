@@ -4,6 +4,7 @@ defmodule Barkpark.Sso.OidcTest do
 
   alias Barkpark.{Accounts, Tenancy}
   alias Barkpark.Sso.Oidc
+  alias Barkpark.Tenancy.AccessRequests
 
   @issuer "https://idp.example.com"
   @client_id "bp-client"
@@ -607,6 +608,27 @@ defmodule Barkpark.Sso.OidcTest do
       assert event.metadata["role"] == "admin"
       assert event.metadata["connection_id"] == c.id
       assert event.metadata["reason"] == "no_mapped_group"
+    end
+
+    test "an unmapped sign-in closes requests for removed seats and keeps requests for other seats" do
+      {org, ws, c} = strict_groups_org()
+      mock_op(claims(%{"groups" => ["editors"]}))
+      assert {:ok, user, _} = callback(c)
+      assert {:ok, %{id: id}} = AccessRequests.request(user, ws.slug, nil, "owner")
+
+      {:ok, kept} = Tenancy.create_workspace(%{slug: "kept-seat", name: "Kept seat"})
+      {:ok, kept} = Tenancy.assign_workspace_to_organization(kept, org.id)
+      {:ok, _} = Tenancy.Auth.create_membership(kept.id, user.id, "contributor", "user")
+      assert {:ok, %{id: kept_id}} = AccessRequests.request(user, kept.slug, nil, "admin")
+
+      mock_op(claims(%{"groups" => ["other"]}))
+      assert {:error, :no_mapped_group} = callback(c)
+      assert seat(ws.id, user.id) == nil
+      assert seat(kept.id, user.id) == "contributor"
+
+      assert AccessRequests.list_pending(ws.id) == []
+      assert {:error, :not_found} = AccessRequests.approve(ws.id, id, nil, nil)
+      assert [%{id: ^kept_id}] = AccessRequests.list_pending(kept.id)
     end
 
     test "a new user in no mapped group is refused and gets no seat" do

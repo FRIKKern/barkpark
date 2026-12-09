@@ -21,8 +21,8 @@ defmodule Barkpark.Plugins.HookPayloadShapeTest do
 
   The population is DERIVED, never listed: the same rule
   `scripts/roster-drift-check.sh` uses (a real `use Barkpark.Plugin` at the start
-  of a line, in a maxdepth-1 file list of `api/lib/barkpark/plugins/*.ex`), and
-  an empty derivation REFUSES rather than passing vacuously.
+  of a line in `api/lib/barkpark/plugins/*.ex` or `api/priv/plugins/*/lib/*.ex`).
+  An empty derivation fails the test.
 
   The scanner is itself under control: `hook_payload_shape_fixture_plugins.exs`
   carries three handlers whose verdicts are known in advance (string-keyed only,
@@ -36,6 +36,7 @@ defmodule Barkpark.Plugins.HookPayloadShapeTest do
   alias Barkpark.Content.Document
 
   @plugins_dir Path.expand("../../../lib/barkpark/plugins", __DIR__)
+  @bundled_plugins_dir Path.expand("../../../priv/plugins", __DIR__)
   @lifecycle_source Path.expand("../../../lib/barkpark/content/lifecycle.ex", __DIR__)
   @fixture_source Path.expand("hook_payload_shape_fixture_plugins.exs", __DIR__)
 
@@ -163,7 +164,8 @@ defmodule Barkpark.Plugins.HookPayloadShapeTest do
       population = plugin_modules()
 
       refute population == [],
-             "derived ZERO plugin modules from #{@plugins_dir}. An empty population would " <>
+             "derived ZERO plugin modules from #{@plugins_dir} and #{@bundled_plugins_dir}. " <>
+               "An empty population would " <>
                "agree with an empty expectation and pass silently — the derivation went dark."
 
       registered =
@@ -238,15 +240,15 @@ defmodule Barkpark.Plugins.HookPayloadShapeTest do
 
   # ── Population derivation ────────────────────────────────────────────────
   # Same rule as scripts/roster-drift-check.sh: a REAL `use Barkpark.Plugin` at
-  # the start of a line (never one quoted inside a @moduledoc example), over a
-  # maxdepth-1 file list (never a glob that crosses `/` into plugins/registry/).
+  # the start of a line in an entry-point file.
 
   defp plugin_modules do
-    @plugins_dir
-    |> File.ls!()
+    paths =
+      Path.wildcard(Path.join(@plugins_dir, "*.ex")) ++
+        Path.wildcard(Path.join(@bundled_plugins_dir, "*/lib/*.ex"))
+
+    paths
     |> Enum.sort()
-    |> Enum.filter(&String.ends_with?(&1, ".ex"))
-    |> Enum.map(&Path.join(@plugins_dir, &1))
     |> Enum.filter(&File.regular?/1)
     |> Enum.filter(fn path ->
       File.read!(path) =~ ~r/^[[:space:]]*use Barkpark\.Plugin([,[:space:]]|$)/m

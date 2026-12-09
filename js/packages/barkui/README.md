@@ -34,13 +34,14 @@ No app moves before the step written in [0004](docs/decisions/0004-ready-before-
 The daily news run fills this block from merged work that touches BarkUI. Nothing here is written by hand.
 
 <!-- news:start -->
+**Monday 7 December.** Six merged pull requests touched BarkUI. The component showroom can compare its first six React components with their web equivalents, and it uses self-hosted Geist, Geist Mono and Source Serif 4. Keyboard focus follows the shape of the controls, and the toolbar’s pressed style has browser coverage. [The full day](../../../docs/news/2026-12-07.md)
+- **Showroom:** Compare six React and web components and see the self-hosted typefaces. ([#36155](https://github.com/FRIKKern/barkpark/pull/36155), [#35484](https://github.com/FRIKKern/barkpark/pull/35484))
+- **Keyboard and checks:** Focus follows the control outline, the toolbar checks its held state, and the test launcher loads Playwright only when needed. ([#35903](https://github.com/FRIKKern/barkpark/pull/35903), [#36162](https://github.com/FRIKKern/barkpark/pull/36162), [#36161](https://github.com/FRIKKern/barkpark/pull/36161))
+- **News:** The previous edition refreshed the README. ([#36146](https://github.com/FRIKKern/barkpark/pull/36146))
+
 **Sunday 6 December.** Two pull requests touched BarkUI's paths: the News for 5 December and a timeout fix for BarkUI's counts test, which spawns git and six node runs and had hit 5.7 s against vitest's 5 s default on a loaded runner. It now gets 60 s, matching its sibling walk tests, with a test-only empty changeset. [The full day](../../../docs/news/2026-12-06.md)
 - **Counts test timeout:** BarkUI's scratch-repo counts test gets a 60 s timeout after hitting 5.7 s against vitest's 5 s default on main ([#35841](https://github.com/FRIKKern/barkpark/pull/35841))
 - **News:** the News for 5 December ([#35795](https://github.com/FRIKKern/barkpark/pull/35795))
-
-**Saturday 5 December.** Two pull requests touched BarkUI's paths, one of them the News for 4 December. Buttons, text boxes and chips now step in at each corner in 2px stitches, set by one corner token and one switch, with soft as the default. The focus ring on those boxes is drawn inside them, because the clip that cuts the corner would cut an outside ring away, and the check holds that ring at 3:1 against its gap and its ground; no planted fault proves those new rules go red yet. [The full day](../../../docs/news/2026-12-05.md)
-- **Knit corner:** buttons, text fields, selects, comboboxes and chips step in at the corners; data-corner picks square, stitch, soft or round; the showroom has a Corner control ([#35489](https://github.com/FRIKKern/barkpark/pull/35489))
-- **News:** the News for 4 December ([#35285](https://github.com/FRIKKern/barkpark/pull/35285))
 <!-- news:end -->
 
 ## Where things stand

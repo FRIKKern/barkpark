@@ -30,6 +30,7 @@ defmodule BarkparkWeb.Studio.SheetGrid.RemapTest do
   alias BarkparkWeb.Studio.SheetGrid.Ops
 
   @dataset "production"
+  @sheet_id "remap-test"
 
   setup do
     stop_all_sessions()
@@ -342,7 +343,7 @@ defmodule BarkparkWeb.Studio.SheetGrid.RemapTest do
         )
 
       # rev jumps 1 → 5 with NO :structure key: the pure rev-gap refetch path.
-      socket = Ops.apply_delta(socket, %{rev: 5, tab: 0, changed: %{}})
+      socket = Ops.apply_delta(socket, %{sheet_id: @sheet_id, rev: 5, tab: 0, changed: %{}})
 
       assert socket.assigns.tab == 0
       assert socket.assigns.editing == nil
@@ -356,11 +357,12 @@ defmodule BarkparkWeb.Studio.SheetGrid.RemapTest do
   defp sort_delta(rect, perm, tab \\ 0, by \\ nil) do
     structure = %{op: "sort_range", at: nil, count: nil, tab: tab, rect: rect, perm: perm}
     structure = if by, do: Map.put(structure, :by, by), else: structure
-    %{rev: 1, tab: tab, changed: %{}, structure: structure}
+    %{sheet_id: @sheet_id, rev: 1, tab: tab, changed: %{}, structure: structure}
   end
 
   defp col_delta(op, at, count, tab \\ 0) do
     %{
+      sheet_id: @sheet_id,
       rev: 1,
       tab: tab,
       changed: %{},
@@ -371,7 +373,7 @@ defmodule BarkparkWeb.Studio.SheetGrid.RemapTest do
   # A structural delta carrying a tab-reordering structure map (move_tab /
   # duplicate_tab / delete_tab) — the shape `apply_delta` routes to `refetch/3`.
   defp tab_delta(structure, tab \\ 0) do
-    %{rev: 1, tab: tab, changed: %{}, structure: structure}
+    %{sheet_id: @sheet_id, rev: 1, tab: tab, changed: %{}, structure: structure}
   end
 
   # Track this test process on a unique per-sheet presence topic with an open
@@ -417,7 +419,7 @@ defmodule BarkparkWeb.Studio.SheetGrid.RemapTest do
           %{"name" => "S1", "cells" => %{}}
         ]
       },
-      slug: "rmp-nodb-#{System.unique_integer([:positive])}",
+      slug: @sheet_id,
       dataset: "remap_test_nodb",
       find_query: nil,
       find_hits: MapSet.new(),

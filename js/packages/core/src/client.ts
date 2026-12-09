@@ -18,6 +18,7 @@ import type {
   TransactionBuilder,
 } from './types'
 import { BarkparkValidationError } from './errors'
+import { createBarkifactsClient } from './barkifacts'
 import { getDoc } from './doc'
 import { searchDocuments, getSearchSuggestions } from './search'
 import { getBacklinks } from './backlinks'
@@ -361,6 +362,7 @@ export function createClient(config: BarkparkClientConfig): BarkparkClient {
 
   const client: BarkparkClientWithHandshake = {
     config: frozen,
+    barkifacts: createBarkifactsClient(frozen),
     withConfig(patch) {
       return createClient({ ...frozen, ...patch })
     },

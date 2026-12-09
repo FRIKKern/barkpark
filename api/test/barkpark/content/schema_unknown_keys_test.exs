@@ -44,6 +44,56 @@ defmodule Barkpark.Content.SchemaUnknownKeysTest do
     assert paths(attrs) == []
   end
 
+  test "uniqueBy is recognized only on arrayOf" do
+    rule = %{"uniqueBy" => "id"}
+
+    attrs = %{
+      "fields" => [
+        %{"name" => "legacy", "type" => "array", "validation" => rule},
+        %{
+          "name" => "rows",
+          "type" => "arrayOf",
+          "of" => %{"type" => "object"},
+          "validation" => rule
+        },
+        %{"name" => "title", "type" => "string", "validation" => [rule]}
+      ]
+    }
+
+    assert paths(attrs) == ["/fields/0/validation/uniqueBy", "/fields/2/validation/0/uniqueBy"]
+  end
+
+  test "jsonSchema is advised where the field walker skips it" do
+    rule = %{"jsonSchema" => %{"minItems" => 2}}
+    child = %{"name" => "label", "type" => "string", "validation" => rule}
+
+    attrs = %{
+      "fields" => [
+        %{"name" => "legacy", "type" => "array", "validation" => rule},
+        %{"name" => "rows", "type" => "arrayOf", "of" => child, "validation" => rule},
+        %{"name" => "code", "type" => "codelist", "validation" => [rule]},
+        %{"name" => "object", "type" => "object", "validation" => rule},
+        %{"name" => "group", "type" => "composite", "fields" => [child], "validation" => rule},
+        %{"name" => "localized", "type" => "localizedText", "validation" => rule},
+        %{"name" => "image", "type" => "image", "validation" => rule},
+        %{
+          "name" => "hotspot",
+          "type" => "image",
+          "options" => %{"hotspot" => true},
+          "validation" => rule
+        },
+        %{"name" => "file", "type" => "file", "fields" => [child], "validation" => rule}
+      ]
+    }
+
+    assert paths(attrs) == [
+             "/fields/1/validation/jsonSchema",
+             "/fields/2/validation/0/jsonSchema",
+             "/fields/7/validation/jsonSchema",
+             "/fields/8/validation/jsonSchema"
+           ]
+  end
+
   test "nested positions: composite fields, rule lists, arrayOf of map and list, image fields, blocks.of, blocks.inline" do
     attrs = %{
       "name" => "post",

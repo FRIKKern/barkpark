@@ -121,25 +121,17 @@ defmodule BarkparkWeb.Studio.Desk.MenuLookTest do
     assert labels(share_menu()) == ["Copy document URL", "Copy document ID"]
   end
 
-  test "the menu box: radius 6, no border, the popover shadow, in both themes" do
+  test "the menu box uses a raised surface with a boundary and knit corners" do
     box = rule(".dk .dk-menu")
 
     for want <- [
-          "border: 0",
-          "border-radius: 6px",
-          "padding: 4px",
-          "box-shadow: var(--dk-popover-shadow)",
-          "background: var(--dk-bg)"
+          "border: 1px solid var(--bark-raised-input)",
+          "border-radius: var(--bark-corner)",
+          "corner-shape: var(--bark-knit)",
+          "padding: calc(var(--bark-desk-focus-width) + var(--bark-desk-focus-offset))",
+          "background: var(--bark-raised-background)"
         ],
         do: assert(box =~ want)
-
-    refute box =~ "border: 1px"
-    # The ring is in the shadow, light and dark: a dark menu has an edge.
-    assert @css =~
-             ~r/\.dk \{ --dk-menu-fg: #383d51;[^}]*--dk-popover-shadow: 0 0 0 0\.5px rgba\(114, 120, 146, 0\.3\)/
-
-    assert @css =~
-             ~r/html\[data-theme="dark"\] \.dk \{ --dk-menu-fg: #bdbfcb;[^}]*--dk-popover-shadow: 0 0 0 0\.5px rgba\(117, 123, 150, 0\.4\)/
 
     # A popover is hidden by the browser's display: none; the flex is only for an open one.
     assert rule(".dk .dk-menu:popover-open") =~ "display: flex; flex-direction: column; gap: 4px;"
@@ -153,7 +145,7 @@ defmodule BarkparkWeb.Studio.Desk.MenuLookTest do
           "font-size: 13px",
           "line-height: 19px",
           "font-weight: 500",
-          "color: var(--dk-menu-fg)"
+          "color: var(--bark-raised-foreground)"
         ],
         do: assert(item =~ want)
 
@@ -170,7 +162,7 @@ defmodule BarkparkWeb.Studio.Desk.MenuLookTest do
 
     assert @css =~
              ~S"""
-             .dk :is(.dk-menu .dk-menu-item:hover, .dk-menu:not(:hover) .dk-menu-item:focus-visible):not(:disabled, [aria-disabled="true"]) { background: var(--dk-selected); color: var(--dk-menu-hover-fg); }
+             .dk :is(.dk-menu .dk-menu-item:hover, .dk-menu:not(:hover) .dk-menu-item:focus-visible):not(:disabled, [aria-disabled="true"]) { background: var(--bark-raised-primary); color: var(--bark-raised-primary-foreground); }
              """
              |> String.trim()
   end

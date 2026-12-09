@@ -11,7 +11,7 @@
       "why": "UI SDK draws its mark as a masked box, and a mask on the page changes how the hosted browser draws text elsewhere on it; the stage holds none, and the mark is the control's own ::after."
     },
     {
-      "name": "a checkbox group",
+      "name": "ui-checkbox-group",
       "why": "UI SDK's ui-checkbox-group and its parent checkbox keep one list of values over several boxes and draw nothing of their own; each box in one is the ui-checkbox shown here, and the stage holds no group."
     }
   ]

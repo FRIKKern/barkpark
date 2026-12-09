@@ -1,0 +1,279 @@
+defmodule Barkpark.Plugins.Barkifact.ContractTest do
+  # Plugins-off: the contract tests exercise the installed Barkifact plugin.
+  use Barkpark.DataCase, async: false
+
+  @moduletag :requires_plugins
+  @unicode_blanks ["\u3000", "\u2003", "\u00A0"]
+
+  alias Barkpark.{Content, Tenancy}
+  alias Barkpark.Content.{SchemaDefinition, Validation}
+  alias Barkpark.Plugins.{Barkifact, Bootstrap, Enablement, Manifest, Registry}
+
+  import Barkpark.TenancyFixtures, only: [create_workspace!: 0, ensure_default_scope!: 0]
+
+  test "the registry discovers one manifest and the bootstrap installs its private schema" do
+    assert {:ok, %{module: Barkifact, manifest: manifest}} = Registry.lookup("barkifact")
+    assert {:ok, ^manifest} = Manifest.validate(manifest)
+    assert Barkifact.manifest() == manifest
+    assert Barkpark.Plugin in Barkifact.__info__(:attributes)[:behaviour]
+    assert manifest["capabilities"] == ["schemas"]
+    assert manifest["workspace_capability"]
+
+    assert [%SchemaDefinition{name: "barkifact", visibility: "private"} = declared] =
+             Barkifact.register_schemas(dataset: "production")
+
+    {workspace, project} = ensure_default_scope!()
+    assert {:ok, 1} = Bootstrap.install_by_name("barkifact")
+    assert {:ok, 1} = Bootstrap.install_by_name("barkifact")
+
+    assert {:ok, installed} =
+             Content.get_schema("barkifact", "production",
+               workspace_id: workspace.id,
+               project_id: project.id
+             )
+
+    assert installed.visibility == "private"
+    assert installed.fields == declared.fields
+    assert installed.initial_values == %{"visibility" => "private"}
+    assert Barkifact.owned_schema_types() == ["barkifact"]
+  end
+
+  test "the declaration belongs to the plugin and has no routes, workers, tabs or jobs" do
+    assert Barkifact.register_routes(%{}) == []
+    assert Barkifact.register_workers(nil) == []
+    assert Barkifact.oban_crontab() == []
+    assert Barkifact.top_menu_entries() == []
+    assert Barkifact.desk_items("production") == []
+    assert Barkifact.sandbox_host_handler() == nil
+    assert Barkifact.cli_commands() == []
+  end
+
+  test "a new workspace starts with Barkifact off and can turn it on and off" do
+    workspace = create_workspace!()
+    refute Barkifact.default_enabled?()
+    refute Enablement.effective(nil)["barkifact"].enabled
+    refute Enablement.effective(workspace.id)["barkifact"].enabled
+
+    assert {:ok, _} =
+             Tenancy.set_workspace_plugin_settings(workspace.id, %{
+               "barkifact" => %{"enabled" => true}
+             })
+
+    assert Enablement.effective(workspace.id)["barkifact"].enabled
+
+    assert {:ok, _} =
+             Tenancy.set_workspace_plugin_settings(workspace.id, %{
+               "barkifact" => %{"enabled" => false}
+             })
+
+    refute Enablement.effective(workspace.id)["barkifact"].enabled
+  end
+
+  describe "document schema" do
+    setup do
+      [schema] = Barkifact.register_schemas(dataset: "test")
+      %{schema: schema}
+    end
+
+    test "rejects a title made of Unicode whitespace", %{schema: schema} do
+      for blank <- @unicode_blanks do
+        assert {:error, %{"title" => _}} = Validation.validate(document(%{}), blank, schema)
+      end
+    end
+
+    test "stores an HTML fragment in Entry", %{schema: schema} do
+      assert schema.dataset == "test"
+
+      assert Enum.map(schema.fields, & &1["name"]) ==
+               ~w(title description icon entry files capabilities contract typeRef visibility)
+
+      attrs = document(%{"entry" => "<p>Hello</p>"})
+      assert {:ok, ^attrs} = Validation.validate(attrs, "Arrivals", schema)
+      assert %{"title" => "Entry"} = Enum.find(schema.fields, &(&1["name"] == "entry"))
+
+      for invalid <- [nil, "", 42] do
+        assert {:error, %{"entry" => _}} =
+                 Validation.validate(document(%{"entry" => invalid}), "Arrivals", schema)
+      end
+    end
+
+    test "accepts a capabilities manifest with database rules", %{schema: schema} do
+      for rules <- [
+            %{"read" => ["arrivals"], "write" => []},
+            %{"write" => ["arrivals"]},
+            %{"read" => ["\u00A0arrivals\u2003"], "write" => ["ankomster_ø"]},
+            %{"read" => []},
+            %{}
+          ] do
+        attrs = document(%{"capabilities" => %{"capabilities" => ["db"], "db" => rules}})
+
+        assert {:ok, ^attrs} = Validation.validate(attrs, "Arrivals", schema)
+      end
+    end
+
+    test "rejects malformed database rules", %{schema: schema} do
+      for rules <- [
+            %{"read" => 42, "write" => []},
+            %{"read" => "arrivals"},
+            %{"write" => %{"type" => "arrivals"}},
+            %{"read" => ["arrivals", 42]},
+            %{"write" => [nil]},
+            %{"read" => [""]},
+            %{"write" => ["  "]},
+            %{"read" => [], "delete" => ["arrivals"]}
+          ] do
+        attrs = document(%{"capabilities" => %{"capabilities" => ["db"], "db" => rules}})
+
+        assert match?(
+                 {:error, %{"capabilities" => _}},
+                 Validation.validate(attrs, "Arrivals", schema)
+               ),
+               "invalid database rules were accepted: #{inspect(rules)}"
+      end
+    end
+
+    test "rejects database rules made of Unicode whitespace", %{schema: schema} do
+      for operation <- ~w(read write), blank <- ["\u00A0", "\u2003", "\u0085 \t\u202F\u3000"] do
+        db = %{operation => ["arrivals", blank]}
+        attrs = document(%{"capabilities" => %{"capabilities" => ["db"], "db" => db}})
+
+        assert match?(
+                 {:error, %{"capabilities" => _}},
+                 Validation.validate(attrs, "Arrivals", schema)
+               ),
+               "accepted a whitespace-only #{operation} rule: #{inspect(blank)}"
+      end
+    end
+
+    test "rejects invalid capabilities manifests", %{schema: schema} do
+      for invalid <- [
+            ["db"],
+            "db",
+            %{"capabilities" => "db"},
+            %{"capabilities" => [42]},
+            %{"capabilities" => [""]},
+            %{"capabilities" => ["db", "db"]},
+            %{"db" => "read"},
+            %{"unknown" => true}
+          ] do
+        assert {:error, %{"capabilities" => _}} =
+                 Validation.validate(document(%{"capabilities" => invalid}), "Arrivals", schema)
+      end
+    end
+
+    test "rejects a capability made of Unicode whitespace", %{schema: schema} do
+      for blank <- @unicode_blanks do
+        attrs = document(%{"capabilities" => %{"capabilities" => ["db", blank]}})
+
+        assert {:error, %{"capabilities" => _}} = Validation.validate(attrs, "Arrivals", schema)
+      end
+    end
+
+    test "accepts text and asset files, including a zero-byte text file", %{schema: schema} do
+      text = file(%{"size" => 0, "text" => ""})
+
+      asset =
+        file(%{
+          "path" => "images/cover.jpg",
+          "contentType" => "image/jpeg",
+          "assetRef" => "cover"
+        })
+        |> Map.delete("text")
+
+      attrs = document(%{"files" => [text, asset]})
+      assert {:ok, ^attrs} = Validation.validate(attrs, "Arrivals", schema)
+    end
+
+    test "rejects an asset reference made of Unicode whitespace", %{schema: schema} do
+      for blank <- @unicode_blanks do
+        asset = file(%{"assetRef" => blank}) |> Map.delete("text")
+        attrs = document(%{"files" => [asset]})
+
+        assert {:error, %{"files" => _}} = Validation.validate(attrs, "Arrivals", schema)
+      end
+    end
+
+    test "rejects invalid or incomplete file records", %{schema: schema} do
+      invalid_files =
+        [
+          nil,
+          file(%{"path" => "/main.js"}),
+          file(%{"path" => "scripts/../main.js"}),
+          file(%{"path" => "scripts/main\0.js"}),
+          file(%{"path" => 3}),
+          file(%{"contentType" => "javascript"}),
+          file(%{"contentType" => "text/"}),
+          file(%{"contentType" => 3}),
+          file(%{"size" => -1}),
+          file(%{"size" => 1.5}),
+          file(%{"size" => "1"}),
+          file(%{"text" => false}),
+          file(%{"text" => nil}),
+          file(%{"assetRef" => "cover"}),
+          file(%{"assetRef" => nil}),
+          file(%{"assetRef" => 3}) |> Map.delete("text")
+        ] ++ Enum.map(~w(path contentType size text), &Map.delete(file(), &1))
+
+      for invalid <- invalid_files do
+        attrs = document(%{"files" => [invalid]})
+
+        assert match?({:error, %{"files" => _}}, Validation.validate(attrs, "Arrivals", schema)),
+               "invalid file was accepted: #{inspect(invalid)}"
+      end
+    end
+
+    test "rejects duplicate paths even when file contents differ", %{schema: schema} do
+      attrs = document(%{"files" => [file(), file(%{"text" => "other"})]})
+      assert {:error, %{"files" => _}} = Validation.validate(attrs, "Arrivals", schema)
+    end
+
+    test "requires a runtime contract version", %{schema: schema} do
+      attrs = document(%{"contract" => %{"version" => "1.2.3"}})
+
+      assert {:error, %{"contract" => _}} =
+               Validation.validate(Map.delete(attrs, "contract"), "Arrivals", schema)
+
+      for invalid <- [%{}, %{"version" => ""}, %{"version" => "1.2"}, %{"version" => 1}, "1.2.3"] do
+        assert {:error, %{"contract" => _}} =
+                 Validation.validate(document(%{"contract" => invalid}), "Arrivals", schema)
+      end
+
+      assert {:ok, ^attrs} = Validation.validate(attrs, "Arrivals", schema)
+    end
+
+    test "rejects a blank title, an empty file list, and unknown visibility", %{schema: schema} do
+      attrs = document(%{"files" => [], "visibility" => "public"})
+
+      assert {:error, %{"title" => _, "files" => _, "visibility" => _}} =
+               Validation.validate(attrs, " ", schema)
+    end
+  end
+
+  defp document(overrides) do
+    Map.merge(
+      %{
+        "description" => "Transit arrivals",
+        "icon" => "train",
+        "entry" => "<p>Hello</p>",
+        "files" => [file()],
+        "capabilities" => %{},
+        "contract" => %{"version" => "1.0.0"},
+        "typeRef" => "arrivals",
+        "visibility" => "workspace"
+      },
+      overrides
+    )
+  end
+
+  defp file(overrides \\ %{}) do
+    Map.merge(
+      %{
+        "path" => "scripts/main.js",
+        "contentType" => "text/javascript",
+        "size" => 5,
+        "text" => "hello"
+      },
+      overrides
+    )
+  end
+end

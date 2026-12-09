@@ -239,6 +239,30 @@ defmodule BarkparkWeb.Studio.DeskEditorDocActionsTest do
     assert to == "#{studio}/graph/#{c.ada}", "blast radius went to #{to}"
   end
 
+  test "Published blast radius keeps the navbar's return to Desk", c do
+    view = open(c.conn, "#{c.base}/#{deep(c, c.ada)}?perspective=published")
+    studio = String.replace_suffix(c.base, "/_desk", "")
+
+    assert {:error, {:live_redirect, %{kind: :push, to: to}}} =
+             view
+             |> element(~s([data-pane-editing] [role=menuitem][phx-click=view-graph]))
+             |> render_click()
+
+    assert URI.parse(to).path == "#{studio}/graph/#{c.ada}"
+    assert URI.decode_query(URI.parse(to).query)["perspective"] == "published"
+    {:ok, graph, _html} = live(admin(c.conn), to)
+
+    assert has_element?(
+             graph,
+             ~s(.dk-nav a[aria-label="Structure"][href="#{c.base}?perspective=published"])
+           )
+
+    assert has_element?(
+             graph,
+             ~s(.dk-nav a[aria-label="Vision"][href="#{c.base}/_tools/vision?perspective=published"])
+           )
+  end
+
   # ── J18: a new document from the desk ────────────────────────────────────
 
   # "new-document", hosted by the desk: the new doc takes the open doc's

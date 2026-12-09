@@ -103,7 +103,8 @@ defmodule Barkpark.EdgeProjector.ReprojectLinkersTest do
     drain()
     assert kinds("rl-p1", scope) == ["author", "body"]
 
-    {:ok, _} = Content.unpublish_document("rl-a1", "rl_author", @ds, scope)
+    # Keep the strong link in place to exercise reprojection on republish.
+    {:ok, _} = Content.unpublish_document("rl-a1", "rl_author", @ds, [force: true] ++ scope)
     assert kinds("rl-p1", scope) == []
 
     {:ok, _} = Content.publish_document("rl-a1", "rl_author", @ds, scope)
@@ -170,7 +171,7 @@ defmodule Barkpark.EdgeProjector.ReprojectLinkersTest do
       Repo.delete_all(from(e in Edge, where: e.from_id == ^pk))
     end
 
-    {:ok, _} = Content.unpublish_document("rl-same", "rl_author", @ds, scope)
+    {:ok, _} = Content.unpublish_document("rl-same", "rl_author", @ds, [force: true] ++ scope)
     {:ok, _} = Content.publish_document("rl-same", "rl_author", @ds, scope)
     drain()
 

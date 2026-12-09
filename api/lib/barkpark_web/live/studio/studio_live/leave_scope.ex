@@ -9,7 +9,7 @@ defmodule BarkparkWeb.Studio.StudioLive.LeaveScope do
   is still open, and a save from it was written under the new scope: a copy
   of the document in the other project. While the question is open and the
   held document is not in the scope the socket now has, every press of a
-  write tier in `Caps.classify/1` (anything but `:none` and `:read`) is
+  write tier in `Caps.classify/2` (anything but `:none` and `:read`) is
   refused here, before Caps. A read lands no row; some fire with no press
   (presence, remote-value acks), and refusing them would stall the page
   behind the question. Stay and Leave are `:none`, so the question can always
@@ -84,8 +84,8 @@ defmodule BarkparkWeb.Studio.StudioLive.LeaveScope do
       event in @leave_events or not moved?(socket.assigns) -> {:cont, socket}
       event in @held_reads -> {:halt, put_flash(socket, :error, held_notice())}
       event in @held_opens -> {:halt, put_flash(socket, :error, held_opens_notice())}
-      Caps.classify(event) in [:none, :read] -> {:cont, socket}
-      true -> {:halt, refuse(socket)}
+      Caps.classify(event, socket) in [:none, :read] -> {:cont, socket}
+      true -> {:halt, Caps.refusal_notice(event, socket, notice())}
     end
   end
 

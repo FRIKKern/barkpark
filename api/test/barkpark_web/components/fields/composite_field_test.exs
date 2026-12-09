@@ -158,7 +158,7 @@ defmodule BarkparkWeb.Components.Fields.CompositeFieldTest do
       assert html =~ "Shipping Address"
     end
 
-    test "recurses into nested composite" do
+    test "marks the nesting levels of the fieldset and open details" do
       field = %Field{
         name: "outer",
         type: "composite",
@@ -174,9 +174,18 @@ defmodule BarkparkWeb.Components.Fields.CompositeFieldTest do
       html =
         render_component(&CompositeField.composite_field/1, %{
           field: field,
+          path: "doc[outer]",
           value: %{"inner" => %{"leaf" => "deeply nested"}}
         })
 
+      refute html =~ "data-depth="
+
+      doc = LazyHTML.from_fragment(html)
+      outer = LazyHTML.query(doc, ~s(fieldset[data-field-name="outer"]))
+      inner = LazyHTML.query(outer, ~s(details[open][data-field-name="inner"]))
+
+      assert LazyHTML.attribute(outer, "data-level") == ["1"]
+      assert LazyHTML.attribute(inner, "data-level") == ["2"]
       assert html =~ "deeply nested"
     end
   end

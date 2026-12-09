@@ -4,7 +4,7 @@ defmodule BarkparkWeb.Studio.DeskDefaultDocRedirectTest do
   opening an old-shape document URL (`…/studio/<type>/<id>`,
   `…/studio/<list>/<type>/<id>`, `…/studio/open/<type>/<id>`) is sent to the
   same document on the desk (`…/studio/_desk/<type>;<id>`), query kept. With
-  the setting off, or for a member, the old Studio opens it as before.
+  the setting off, the old Studio opens it as before.
   """
   use BarkparkWeb.ConnCase, async: false
 
@@ -105,8 +105,15 @@ defmodule BarkparkWeb.Studio.DeskDefaultDocRedirectTest do
       end
     end
 
-    test "a member opens the document in the old Studio", ctx do
-      assert {:ok, _view, _html} = live(member(ctx), "#{ctx.studio}/post/#{ctx.id}")
+    test "an editor and a viewer open the same document on Desk", ctx do
+      for conn <- [member(ctx), seated(ctx, ["read"], "member")] do
+        assert {:error, {:live_redirect, %{to: target}}} =
+                 live(conn, "#{ctx.studio}/post/#{ctx.id}")
+
+        assert target == "#{ctx.studio}/_desk/post;#{ctx.id}"
+        assert {:ok, view, _html} = live(conn, target)
+        assert render_async(view, 5_000) =~ "data-pane-editing"
+      end
     end
 
     test "a move inside the old Studio stays there", ctx do

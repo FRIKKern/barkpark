@@ -8,9 +8,10 @@ import { SURFACES } from '../build/page.mjs'
 import { CASE_SECONDS, CASE_SHARE, caseLimitsWrong } from '../check/capacity.mjs'
 import { CASE_READINGS } from '../check/case-readings.mjs'
 import { LIGHT_NAMES } from '../check/check.mjs'
-import { rowsMoved } from '../check/jobs.mjs'
+import { rowsMoved, selftestPick } from '../check/jobs.mjs'
 import { surfacesOf } from '../check/proofs.mjs'
 import { CASES, partOf } from '../check/selftest.mjs'
+import { TIME_CASES } from '../check/time-cases.mjs'
 import { EVERY_RUN_ROWS, STATE_CASES, SURFACE_CASES, SURFACE_PLANTS, UNFOLDED_ROWS } from '../check/unfolded-cases.mjs'
 
 // The rows of each case, as it held them before it was unfolded.
@@ -88,6 +89,20 @@ describe('every selftest case', () => {
 
   it(`runs under the one limit of ${CASE_SECONDS} s, its hosted reading under ${CASE_SHARE * 100}% of it`, () => {
     expect(caseLimitsWrong(CASES, CASE_READINGS)).toEqual([])
+  })
+
+  it('times the cross-group checks separately in rest and reads the isolated stage in views', () => {
+    expect(selftestPick(CASES, 'views')).toContain(TIME_CASES[3])
+    expect(selftestPick(CASES, 'rest', 'cross-group').map((c) => c.only)).toEqual([
+      ['pressed'], ['pressed'], ['noscript'],
+    ])
+  })
+
+  it('rejects a local timing as a missing hosted reading', () => {
+    const [c] = selftestPick(CASES, 'rest', 'cross-group')
+    const r = CASE_READINGS.rest
+    const local = { ...CASE_READINGS, rest: { ...r, cases: { ...r.cases, [c.name]: { local: 1 } } } }
+    expect(caseLimitsWrong(CASES, local)).toEqual([`the case "${c.name}" has no hosted reading in check/case-readings.mjs`])
   })
 
   it('is red by its name when it carries a limit of its own, has no reading, or reads over the share', () => {

@@ -575,6 +575,143 @@ defmodule Barkpark.Content.GraphTest do
     end
   end
 
+  test "a viewer sees only dangling references from readable fields" do
+    {:ok, _} =
+      Content.upsert_schema(
+        %{
+          "name" => "private_linker",
+          "title" => "Private linker",
+          "visibility" => "public",
+          "fields" => [
+            %{"name" => "visible", "type" => "reference", "refType" => "node"},
+            %{"name" => "hidden", "type" => "reference", "refType" => "node", "private" => true}
+          ]
+        },
+        @dataset
+      )
+
+    source = "private-linker"
+    visible = "visible-missing-target"
+    hidden = "private-missing-target"
+    draft_only!("private_linker", source, %{"visible" => visible, "hidden" => hidden})
+    {:ok, doc} = Content.publish_document(source, "private_linker", @dataset)
+    viewer = Content.CallerContext.from_user(Ecto.UUID.generate(), load_grants: false)
+
+    unrestricted = BarkparkWeb.Studio.GraphPane.payload(doc, @dataset, [], nil)
+    assert Enum.any?(unrestricted.nodes, &(&1.phantom and &1.title == hidden))
+
+    reads = [
+      BarkparkWeb.Studio.GraphPane.payload(doc, @dataset, [], viewer),
+      Graph.traverse(source, dataset: @dataset, perspective: :drafts, caller_context: viewer),
+      Graph.dangling(dataset: @dataset, caller_context: viewer)
+    ]
+
+    assert Enum.all?(reads, &(inspect(&1) =~ visible))
+    assert Enum.map(reads, &(inspect(&1) =~ hidden)) == [false, false, false]
+  end
+
+  test "a private custom rich-text block reference does not create a phantom" do
+    {:ok, _} =
+      Content.upsert_schema(
+        %{
+          "name" => "rich_linker",
+          "title" => "Rich linker",
+          "fields" => [
+            %{
+              "name" => "body",
+              "type" => "richText",
+              "blocks" => %{
+                "of" => [
+                  %{
+                    "name" => "card",
+                    "fields" => [
+                      %{"name" => "visible", "type" => "reference", "refType" => "node"},
+                      %{
+                        "name" => "hidden",
+                        "type" => "reference",
+                        "refType" => "node",
+                        "private" => true
+                      }
+                    ]
+                  }
+                ]
+              }
+            }
+          ]
+        },
+        @dataset
+      )
+
+    body = %{
+      "blocks" => [
+        %{
+          "id" => "card-1",
+          "type" => "card",
+          "visible" => "visible-ghost",
+          "hidden" => "private-ghost"
+        }
+      ]
+    }
+
+    draft_only!("rich_linker", "rich-source", %{"body" => body})
+    {:ok, doc} = Content.publish_document("rich-source", "rich_linker", @dataset)
+    opts = [dataset: @dataset, direction: :out]
+
+    assert %{nodes: nodes} = Graph.traverse(doc.id, opts)
+    assert Enum.any?(nodes, &(&1.phantom and &1.title == "private-ghost"))
+
+    assert %{nodes: nodes} =
+             Graph.traverse(doc.id, [caller_context: Content.CallerContext.anonymous()] ++ opts)
+
+    assert Enum.any?(nodes, &(&1.phantom and &1.title == "visible-ghost"))
+    refute Enum.any?(nodes, &(&1.phantom and &1.title == "private-ghost"))
+  end
+
+  test "published graph traversal follows and emits only readable field edges" do
+    {:ok, _} =
+      Content.upsert_schema(
+        %{
+          "name" => "secret_linker",
+          "title" => "Secret linker",
+          "fields" => [
+            %{"name" => "visible", "type" => "reference", "refType" => "node"},
+            %{"name" => "hidden", "type" => "reference", "refType" => "node", "private" => true}
+          ]
+        },
+        @dataset
+      )
+
+    visible = publish!("visible-target")
+    hidden = publish!("hidden-target")
+
+    draft_only!("secret_linker", "secret-source", %{
+      "visible" => visible.doc_id,
+      "hidden" => hidden.doc_id
+    })
+
+    {:ok, source} = Content.publish_document("secret-source", "secret_linker", @dataset)
+
+    assert [{:ok, _}, {:ok, _}] =
+             Content.add_edges(
+               [
+                 %{from_id: source.doc_id, to_id: visible.doc_id, kind: "visible"},
+                 %{from_id: source.doc_id, to_id: hidden.doc_id, kind: "hidden"}
+               ],
+               dataset: @dataset
+             )
+
+    viewer = Content.CallerContext.anonymous()
+    opts = [dataset: @dataset, caller_context: viewer]
+
+    assert %{nodes: outward, edges: [%{kind: "visible"}]} =
+             Graph.traverse(source.id, [direction: :out] ++ opts)
+
+    assert MapSet.new(outward, & &1.id) == MapSet.new([source.id, visible.id])
+    assert %{nodes: [%{id: id}], edges: []} = Graph.traverse(hidden.id, [direction: :in] ++ opts)
+    assert id == hidden.id
+    assert %{edges: [_, _]} = Graph.traverse(source.id, dataset: @dataset, direction: :out)
+  end
+
   describe "orphans/1" do
     test "returns docs with zero inbound and zero outbound edges" do
       _orphan = publish!("orph-1")
