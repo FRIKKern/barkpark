@@ -738,7 +738,8 @@ defmodule BarkparkWeb.Studio.DeskCommentsPanelTest do
     assert has_element?(view, @panel, "A viewer can post")
   end
 
-  test "a viewer resolves the published comment without publishing a member's draft", c do
+  test "a viewer sees a resolved draft comment and the member's next publish keeps its state",
+       c do
     comment_schema!()
     root = stored_comment!(c, "excerpt", "Published message")
     reply = stored_comment!(c, "excerpt", "Reply", parent: root)
@@ -759,21 +760,26 @@ defmodule BarkparkWeb.Studio.DeskCommentsPanelTest do
 
     make_token_read_only!(c)
     view = desk(c)
+    view |> element(@header_button) |> render_click()
+    assert_patch(view)
 
-    render_hook(
-      view,
-      "desk-comment-state",
-      Map.merge(BarkparkWeb.EditorPost.mark(view), %{
-        "id" => root,
-        "state" => "resolved",
-        "scope" => Jason.encode!([c.ws.id, c.project.id])
-      })
-    )
+    resolve(view, root)
+    view |> element(~s(#{@panel} [phx-value-status="resolved"])) |> render_click()
+
+    assert has_element?(view, ~s(#{@panel} [data-thread="#{root}"][data-status="resolved"]))
 
     assert {:ok, resolved} = Content.get_document(root, "studioComment", "production")
     assert resolved.content == Map.put(published.content, "state", "resolved")
-    assert {:ok, ^draft} = Content.get_document(draft_id, "studioComment", "production")
+    assert {:ok, resolved_draft} = Content.get_document(draft_id, "studioComment", "production")
+    assert resolved_draft.content == Map.put(draft.content, "state", "resolved")
+    refute resolved_draft.rev == draft.rev
     assert {:ok, ^original_reply} = Content.get_document(reply, "studioComment", "production")
+
+    BarkparkWeb.EditorPost.press(editor, "publish")
+
+    assert {:ok, edited} = Content.get_document(root, "studioComment", "production")
+    assert edited.content == resolved_draft.content
+    assert {:error, :not_found} = Content.get_document(draft_id, "studioComment", "production")
   end
 
   test "a viewer may resolve their own comment when the state field is reserved", c do

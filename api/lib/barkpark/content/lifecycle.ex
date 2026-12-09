@@ -1358,17 +1358,24 @@ defmodule Barkpark.Content.Lifecycle do
                {:ok, payload} <- before_delete(target, dataset, opts),
                :ok <- disconnect_for_delete(doc_id, docs, dataset, opts),
                {:ok, _} <- delete_existing(docs, type, dataset, opts) do
-            {target, payload}
+            {:deleted, target, payload}
           else
-            [] -> Repo.rollback(:not_found)
+            # A caller may already be in a transaction and accept this miss.
+            [] -> {:error, :not_found}
             {:error, reason} -> Repo.rollback(reason)
           end
         end)
       end)
 
     case result do
-      {:ok, {target, payload}} -> WriteScope.fire_after({:ok, target}, :after_delete, payload)
-      {:error, _} = error -> error
+      {:ok, {:deleted, target, payload}} ->
+        WriteScope.fire_after({:ok, target}, :after_delete, payload)
+
+      {:ok, {:error, :not_found}} ->
+        {:error, :not_found}
+
+      {:error, _} = error ->
+        error
     end
   end
 
