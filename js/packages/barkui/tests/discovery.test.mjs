@@ -109,6 +109,11 @@ describe('discoverParts', () => {
     ['a <script> element', '<script>document.body.remove()</script>'],
     ['a <font> element', '<font color="red">X</font>'],
     ['a bgcolor= attribute', '<table bgcolor="#ff0000"><tr><td>X</td></tr></table>'],
+    ['a declared shadow root', '<div><template shadowrootmode="open"><b>Ghost</b></template></div>'],
+    // The tokenizer reads a slash, or a quoted value's closing quote, as the end of the attribute before it.
+    ['a declared shadow root after a slash', '<div><template/shadowrootmode="open"><b>Ghost</b></template></div>'],
+    ['a declared shadow root right after a quoted value', '<div><template id="aa-t"shadowrootmode="open"><b>Ghost</b></template></div>'],
+    ['a declared shadow root in capitals after a tab', '<div><TEMPLATE\tSHADOWROOTMODE=open><b>Ghost</b></TEMPLATE></div>'],
     ['a <canvas> element', '<canvas width="40" height="10"></canvas>'],
     ['an <iframe> element', '<iframe src="data:text/html,x"></iframe>'],
     ['a <video> element', '<video></video>'],
@@ -120,12 +125,12 @@ describe('discoverParts', () => {
     })
   }
 
+  // The word ban reports the first line that names shadowroot, wherever the parser would put the tag.
   describe('declared shadow roots in example.html', () => {
     it.each([
       ['an open root', '<div><template shadowrootmode="open"><b>Ghost</b></template></div>'],
       ['mixed case and single quotes', "<div><TeMpLaTe ShAdOwRoOtMoDe='ClOsEd'></TeMpLaTe></div>"],
       ['an unquoted value between other attributes', '<div><template data-first shadowrootmode=OPEN data-last></template></div>'],
-      ['attributes on later lines', '<div><template\n\tdata-first\r\n\tshadowrootmode\n\t=\t"closed"\n\tdata-last></template></div>'],
       ['numeric references in a value', '<div><template shadowrootmode=&#x6f;p&#101;n></template></div>'],
       ['the first of two attributes is valid', '<div><template SHADOWROOTMODE=closed shadowrootmode=invalid></template></div>'],
       ['a greater-than sign inside a quoted attribute', '<div><template data-first=">" shadowrootmode=open></template></div>'],
@@ -136,13 +141,19 @@ describe('discoverParts', () => {
       ['a root parsed only with scripting enabled', '<noscript><textarea></noscript><div><template shadowrootmode=open></template></div>'],
       ['an HTML template inside SVG foreignObject', '<svg><foreignObject><div><template shadowrootmode=open></template></div></foreignObject></svg>'],
       ['an HTML template inside MathML annotation-xml', '<math><annotation-xml encoding=text/html><div><template shadowrootmode=open></template></div></annotation-xml></math>'],
-    ])('refuses %s by name at the template start tag', (_what, example) => {
+    ])('refuses %s by name on its line', (_what, example) => {
       const root = scratch()
       plantPart(root, 'aa', [], `<p>fine</p>\n${example}\n`)
       expect(() => discoverParts(root)).toThrow(/parts\/aa\/example\.html line 2: a declared shadow root/)
     })
 
-    it('reports the first declaration across both scripting modes with HTML line endings', () => {
+    it('reports the line that names the attribute when the start tag runs over several lines', () => {
+      const root = scratch()
+      plantPart(root, 'aa', [], '<p>fine</p>\n<div><template\n\tdata-first\r\n\tshadowrootmode\n\t=\t"closed"\n\tdata-last></template></div>\n')
+      expect(() => discoverParts(root)).toThrow(/parts\/aa\/example\.html line 4: a declared shadow root/)
+    })
+
+    it('reports the first line that names it, with HTML line endings', () => {
       const root = scratch()
       plantPart(root, 'aa', [], '<p>fine</p>\r<noscript><div><template shadowrootmode=open></template></div></noscript>\r\n<div><template shadowrootmode=closed></template></div>')
       expect(() => discoverParts(root)).toThrow(/parts\/aa\/example\.html line 2: a declared shadow root/)
@@ -166,10 +177,10 @@ describe('discoverParts', () => {
       ['the first of two attributes is invalid', '<template shadowrootmode=foo SHADOWROOTMODE=open></template>'],
       ['a slash in an unquoted value', '<template shadowrootmode=closed/>'],
       ['an unfinished start tag', '<template shadowrootmode=open'],
-    ])('accepts %s', (_what, example) => {
+    ])('refuses %s, where the parser would make no root, by the word alone', (_what, example) => {
       const root = scratch()
       plantPart(root, 'aa', [], example)
-      expect(discoverParts(root)).toHaveLength(1)
+      expect(() => discoverParts(root)).toThrow(/parts\/aa\/example\.html line 1: a declared shadow root/)
     })
 
     it.each(['script', 'style'])('refuses %s for its own rule when it contains template text', (tag) => {
