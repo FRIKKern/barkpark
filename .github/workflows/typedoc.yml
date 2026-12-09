@@ -10,9 +10,24 @@ on:
       - ".github/workflows/typedoc.yml"
   pull_request:
     paths:
-      - "js/packages/**"
+      # Match tooling/typedoc/typedoc.json and the entry packages' workspace
+      # dependencies. Currently core is their only workspace dependency.
+      - "js/packages/core/**"
+      - "js/packages/codegen/**"
+      - "js/packages/nextjs/**"
+      - "js/packages/react/**"
+      - "js/packages/groq/**"
+      - "js/packages/nextjs-query/**"
+      - "js/tsconfig.base.json"
+      - "js/package.json"
+      - "js/pnpm-workspace.yaml"
+      - "js/pnpm-lock.yaml"
+      - "js/.npmrc"
+      - "js/.pnpmfile.cjs"
       - "tooling/typedoc/**"
       - "package.json"
+      - "package-lock.json"
+      - ".npmrc"
       - ".github/workflows/typedoc.yml"
 
 concurrency:
