@@ -9,7 +9,6 @@ defmodule BarkparkWeb.SocialController do
   """
   use BarkparkWeb, :controller
 
-  alias Barkpark.Accounts
   alias Barkpark.Sso
   alias Barkpark.Sso.Social
   alias BarkparkWeb.ErrorResponse
@@ -96,15 +95,9 @@ defmodule BarkparkWeb.SocialController do
               true ->
                 Sso.record_login(user, "social:#{name}", nil)
 
-                {:ok, token} =
-                  Accounts.create_user_session_token(user, SessionIssuer.actor_opts(conn))
-
-                # Any sign-in spends a path /login kept for the Cloud ticket or magic link.
-                conn = BarkparkWeb.LoginReturn.forget(conn)
+                {:ok, {conn, token}} = SessionIssuer.mint_browser_session(conn, user)
 
                 conn
-                |> configure_session(renew: true)
-                |> put_session("user_session", token)
                 |> put_status(:created)
                 |> json(%{ok: true, token: token, user: %{id: user.id, email: user.email}})
             end

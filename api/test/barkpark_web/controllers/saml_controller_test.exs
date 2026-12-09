@@ -8,6 +8,7 @@ defmodule BarkparkWeb.SamlControllerTest do
 
   alias Barkpark.{Accounts, Repo, Sso.Saml, Tenancy}
   alias Barkpark.Tenancy.Membership
+  import BarkparkWeb.BrowserTokenSessionFixtures
   import Ecto.Query
 
   @slug "samlctrl"
@@ -195,6 +196,23 @@ defmodule BarkparkWeb.SamlControllerTest do
                  m.principal_type == "user" and m.principal_id == ^user.id and
                    m.workspace_id == ^ws.id
            )
+  end
+
+  test "SAML sign-in revokes the browser's API token session", %{conn: conn} do
+    {conn, token_session} = sign_in_with_browser_token(conn)
+    i = idp()
+    setup_conn(i.cert_pem)
+    email = "switch@samlctrl.com"
+
+    signed_in =
+      conn
+      |> put_req_header("accept", "text/html")
+      |> post("/v1/auth/saml/#{@slug}/acs", %{
+        "SAMLResponse" => signed_response(email, i.key, i.cert_der)
+      })
+
+    assert redirected_to(signed_in, 302) == "/studio"
+    assert_browser_signed_in_as_user(signed_in, token_session, email)
   end
 
   # task-6f7cd94ab61cc688: an org's IdP is tenant-controlled and can assert

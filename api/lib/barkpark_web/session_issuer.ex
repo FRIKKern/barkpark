@@ -1,16 +1,17 @@
 defmodule BarkparkWeb.SessionIssuer do
   @moduledoc """
-  The single place a user login turns into a session response. Mints a session
-  token, sets the signed `user_session` cookie (browser) alongside the bearer in
-  the body (API/JS), and 201s. Shared by password login (`AuthController`) and
-  passkey login (`WebauthnController`) so both mint identically — including the
-  `mfa_verified: true` freshness stamp when a strong factor was presented.
+  Issues the browser's account session. Every sign-in that sets a
+  `user_session` cookie uses `mint_browser_session/3` to retire the browser's
+  previous token session and install the new account session.
+
+  `issue/3` also renders the standard JSON login response for API clients.
   """
   import Plug.Conn
   import Phoenix.Controller, only: [json: 2]
 
-  alias Barkpark.Accounts
+  alias Barkpark.{Accounts, Auth, Repo}
   alias BarkparkWeb.ErrorResponse
+  alias BarkparkWeb.LoginReturn
 
   @doc """
   Issue a session for `user` and render the standard login response. `opts` are
@@ -18,21 +19,58 @@ defmodule BarkparkWeb.SessionIssuer do
   """
   @spec issue(Plug.Conn.t(), Accounts.User.t(), keyword()) :: Plug.Conn.t()
   def issue(conn, user, opts \\ []) do
-    {:ok, token} =
-      Accounts.create_user_session_token(user, actor_opts(conn) ++ opts)
+    {:ok, {conn, token}} = mint_browser_session(conn, user, opts)
 
     audit_session_mint(user, opts)
     audit_breakglass(user, Keyword.get(opts, :method))
 
-    # A path /login kept for the Cloud ticket or magic link is spent by any
-    # sign-in (BarkparkWeb.LoginReturn).
-    conn = BarkparkWeb.LoginReturn.forget(conn)
-
     conn
-    |> configure_session(renew: true)
-    |> put_session("user_session", token)
     |> put_status(:created)
     |> json(login_body(token, user))
+  end
+
+  @doc "Revoke and clear the browser's token session, then mint and install the account session."
+  @spec mint_browser_session(Plug.Conn.t(), Accounts.User.t(), keyword()) ::
+          {:ok, {Plug.Conn.t(), binary()}} | {:error, Ecto.Changeset.t()}
+  def mint_browser_session(conn, user, opts \\ []) do
+    # Commit the retirement and the replacement together. Notify open LiveViews after commit.
+    Repo.transact(fn ->
+      revoke_browser_token_session(conn)
+      conn = clear_token_session(conn)
+
+      with {:ok, token} <- Accounts.create_user_session_token(user, actor_opts(conn) ++ opts) do
+        conn =
+          conn
+          |> LoginReturn.forget()
+          |> configure_session(renew: true)
+          |> put_session("user_session", token)
+
+        {:ok, {conn, token}}
+      end
+    end)
+  end
+
+  @doc "Revoke the browser's token session and return the number of rows revoked."
+  @spec revoke_browser_token_session(Plug.Conn.t()) :: non_neg_integer()
+  def revoke_browser_token_session(conn) do
+    case get_session(conn, "api_token_session") do
+      session_id when is_binary(session_id) and session_id != "" ->
+        {:ok, count} = Auth.revoke_token_session(session_id)
+        count
+
+      _ ->
+        :ok = Auth.TokenSession.disconnect_legacy(get_session(conn, "api_token"))
+        0
+    end
+  end
+
+  @doc "Remove the browser's token credential and its LiveView socket ID from the cookie session."
+  @spec clear_token_session(Plug.Conn.t()) :: Plug.Conn.t()
+  def clear_token_session(conn) do
+    conn
+    |> delete_session("api_token_session")
+    |> delete_session("api_token")
+    |> delete_session("live_socket_id")
   end
 
   # era-w2-org-require-mfa: when a governing org requires MFA and the user has
