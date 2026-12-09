@@ -9,7 +9,7 @@
 // is the JS twin of pdrender's texToUnicode (equation.go) and
 // data_viz.ex's tex_to_mathml/1, same macro table and grammar.
 
-import { type Block, escapeHtml, str, isMap } from '../inline'
+import { type Block, escapeHtml, str } from '../inline'
 import type { RenderCtx } from './chrome'
 
 type Emit = (block: Block, ctx: RenderCtx) => string
@@ -60,138 +60,66 @@ const MACROS: Record<string, string> = {
   '\\sqrt': '√',
 }
 
-const OPERATORS = new Set(['+', '-', '=', '*', '/', '(', ')', '<', '>', ','])
+const OPERATORS = /[+\-*=\/()<>,]/
 
-type Token =
-  | { kind: 'macro'; name: string }
-  | { kind: 'lbrace' }
-  | { kind: 'rbrace' }
-  | { kind: 'caret' }
-  | { kind: 'underscore' }
-  | { kind: 'char'; value: string }
-
-function tokenize(tex: string): Token[] {
-  const tokens: Token[] = []
-  let i = 0
-  while (i < tex.length) {
-    const c = tex[i]
-    if (c === undefined) break
-    if (/\s/.test(c)) {
-      i++
-      continue
-    }
-    if (c === '\\') {
-      const m = /^\\[a-zA-Z]+/.exec(tex.slice(i))
-      if (m) {
-        tokens.push({ kind: 'macro', name: m[0] })
-        i += m[0].length
-        continue
-      }
-    }
-    if (c === '{') {
-      tokens.push({ kind: 'lbrace' })
-      i++
-      continue
-    }
-    if (c === '}') {
-      tokens.push({ kind: 'rbrace' })
-      i++
-      continue
-    }
-    if (c === '^') {
-      tokens.push({ kind: 'caret' })
-      i++
-      continue
-    }
-    if (c === '_') {
-      tokens.push({ kind: 'underscore' })
-      i++
-      continue
-    }
-    tokens.push({ kind: 'char', value: c })
-    i++
-  }
-  return tokens
-}
-
+// A token is a whole named macro or one non-whitespace character. Keep
+// whitespace out of the token stream so it does not break a digit run.
 interface Cursor {
-  tokens: Token[]
+  tokens: string[]
   pos: number
 }
 
-function peek(c: Cursor): Token | undefined {
+function peek(c: Cursor): string | undefined {
   return c.tokens[c.pos]
 }
 
-// Parses one base atom (a group, a macro, or a single char run of the same
-// class) into its MathML string. Digit runs collapse into one <mn>.
+// Read a brace group or, when the braces are omitted, a single atom.
 function parseAtom(c: Cursor): string {
-  const t = peek(c)
-  if (!t) return ''
+  const token = peek(c)
+  if (token === undefined) return ''
+  c.pos++
 
-  if (t.kind === 'lbrace') {
-    c.pos++
+  if (token === '{') {
     const inner = parseRow(c)
-    if (peek(c)?.kind === 'rbrace') c.pos++
+    if (peek(c) === '}') c.pos++
     return `<mrow>${inner}</mrow>`
   }
-
-  if (t.kind === 'macro') {
-    c.pos++
-    if (t.name === '\\frac') {
-      const num = parseGroup(c)
-      const den = parseGroup(c)
-      return `<mfrac><mrow>${num}</mrow><mrow>${den}</mrow></mfrac>`
-    }
-    const sym = MACROS[t.name]
-    if (sym !== undefined) return `<mi>${escapeHtml(sym)}</mi>`
-    // Honest fallback: an unrecognized macro renders as its raw TeX source,
-    // never a fabricated symbol.
-    return `<mtext>${escapeHtml(t.name)}</mtext>`
+  if (token === '\\frac') {
+    const num = parseAtom(c)
+    const den = parseAtom(c)
+    return `<mfrac><mrow>${num}</mrow><mrow>${den}</mrow></mfrac>`
   }
-
-  if (t.kind === 'char') {
-    if (/[0-9]/.test(t.value)) {
-      let digits = ''
-      while (peek(c)?.kind === 'char' && /[0-9.]/.test((peek(c) as { value: string }).value)) {
-        digits += (c.tokens[c.pos] as { value: string }).value
-        c.pos++
-      }
-      return `<mn>${escapeHtml(digits)}</mn>`
-    }
-    c.pos++
-    if (OPERATORS.has(t.value)) return `<mo>${escapeHtml(t.value)}</mo>`
-    return `<mi>${escapeHtml(t.value)}</mi>`
+  if (token.length > 1) {
+    const symbol = MACROS[token]
+    return symbol === undefined
+      ? `<mtext>${escapeHtml(token)}</mtext>`
+      : `<mi>${escapeHtml(symbol)}</mi>`
   }
-
-  // A stray caret/underscore/rbrace with nothing to bind to — consume it so
-  // the parser always makes progress.
-  c.pos++
-  return ''
-}
-
-// parseGroup reads one `{...}` group (or, missing braces, a single atom —
-// TeX's own tolerance for `x^2` without braces around the `2`).
-function parseGroup(c: Cursor): string {
-  if (peek(c)?.kind === 'lbrace') return parseAtom(c)
-  return parseAtom(c)
+  if (/^[0-9]$/.test(token)) {
+    let digits = token
+    while (/^[0-9.]$/.test(peek(c) ?? '')) digits += c.tokens[c.pos++]
+    return `<mn>${digits}</mn>`
+  }
+  // Stray script markers and closing braces have no atom to render.
+  if (token === '^' || token === '_' || token === '}') return ''
+  const tag = OPERATORS.test(token) ? 'mo' : 'mi'
+  return `<${tag}>${escapeHtml(token)}</${tag}>`
 }
 
 // parseRow reads atoms until a closing brace or end of input, attaching any
 // immediately-following ^/_ as an msup/msub/msubsup wrapper around the base.
 function parseRow(c: Cursor): string {
   let out = ''
-  while (c.pos < c.tokens.length && peek(c)?.kind !== 'rbrace') {
+  while (c.pos < c.tokens.length && peek(c) !== '}') {
     let base = parseAtom(c)
     let sup = ''
     let sub = ''
-    while (peek(c)?.kind === 'caret' || peek(c)?.kind === 'underscore') {
-      const t = c.tokens[c.pos] as Token
-      c.pos++
-      if (t.kind === 'caret') sup = parseGroup(c)
-      else sub = parseGroup(c)
+    while (peek(c) === '^' || peek(c) === '_') {
+      if (c.tokens[c.pos++] === '^') sup = parseAtom(c)
+      else sub = parseAtom(c)
     }
-    if (sup && sub) base = `<msubsup><mrow>${base}</mrow><mrow>${sub}</mrow><mrow>${sup}</mrow></msubsup>`
+    if (sup && sub)
+      base = `<msubsup><mrow>${base}</mrow><mrow>${sub}</mrow><mrow>${sup}</mrow></msubsup>`
     else if (sup) base = `<msup><mrow>${base}</mrow><mrow>${sup}</mrow></msup>`
     else if (sub) base = `<msub><mrow>${base}</mrow><mrow>${sub}</mrow></msub>`
     out += base
@@ -201,15 +129,15 @@ function parseRow(c: Cursor): string {
 
 /** Convert one TeX math source string to a MathML row (no outer <math>). */
 export function texToMathMlRow(tex: string): string {
-  return parseRow({ tokens: tokenize(tex), pos: 0 })
+  return parseRow({ tokens: tex.match(/\\[a-zA-Z]+|\S/g) ?? [], pos: 0 })
 }
 
 const equation: Emit = (block, ctx) => {
-  const tex = isMap(block) ? str(block.tex).trim() : ''
-  if (tex === '') return `<div class="bp-equation bp-equation--empty">${ctx.t('equation — no tex source')}</div>`
-  const display = isMap(block) && block.display === true
+  const tex = str(block.tex).trim()
+  if (tex === '')
+    return `<div class="bp-equation bp-equation--empty">${ctx.t('equation — no tex source')}</div>`
   const row = texToMathMlRow(tex)
-  const displayAttr = display ? ' display="block"' : ''
+  const displayAttr = block.display === true ? ' display="block"' : ''
   return `<div class="bp-equation"><math${displayAttr}>${row}</math></div>`
 }
 

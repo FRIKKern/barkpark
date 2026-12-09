@@ -104,8 +104,8 @@ defmodule BarkparkWeb.Studio.Desk.DocFooter do
     <%!-- TanStack's `button.publish.danger`, named "Unpublish". The dialog it
           opens gives the focus back to it on Cancel (`ModalFocus`). --%>
     <style>
-      .dk .dk-publish.danger:not(:disabled) { background: var(--dk-menu-danger-hover); color: var(--dk-bg); }
-      .dk .dk-publish.danger:not(:disabled):hover { background: var(--dk-menu-danger); }
+      .dk .dk-publish.danger:not(:disabled) { background: var(--bark-base-danger-soft); color: var(--bark-base-danger-text); box-shadow: inset 0 0 0 1px var(--bark-base-input); }
+      .dk .dk-publish.danger:not(:disabled):hover { background: var(--bark-base-danger-soft-hover); }
     </style>
     <button
       :if={@unpublish?}

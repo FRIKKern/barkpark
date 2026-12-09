@@ -15,6 +15,21 @@ import type {
 
 // --- Client factory + handshake --------------------------------------------
 export { createClient } from './client'
+export { BarkifactConflictError } from './barkifacts'
+export type {
+  BarkifactDeleteResult,
+  BarkifactDetail,
+  BarkifactFileMetadata,
+  BarkifactListOptions,
+  BarkifactListResult,
+  BarkifactPublishInput,
+  BarkifactReceipt,
+  BarkifactTextFile,
+  BarkifactUpdateInput,
+  BarkifactVersion,
+  BarkifactVisibility,
+  BarkifactsClient,
+} from './barkifacts'
 // The runtime operator array `FilterOp` is derived from — exported so a caller
 // can enumerate the ops (a `<select>`, a validator) instead of re-typing them.
 export { FILTER_OPS } from './types'

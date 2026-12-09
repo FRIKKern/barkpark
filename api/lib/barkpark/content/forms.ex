@@ -939,14 +939,16 @@ defmodule Barkpark.Content.Forms do
 
   @doc """
   The member of a several-type `arrayOf` (`of` is a list) that a row's `_type`
-  names: the member whose `name`, inlined `namedType` or `type` is that name.
+  names. Match `name` first, then inlined `namedType`, then `type`.
   `nil` when none is.
   """
   @spec member_for(list(), term()) :: map() | nil
   def member_for(members, type) when is_list(members) and is_binary(type) and type != "" do
-    Enum.find(members, fn
-      %{} = m -> type in [m["name"], m["namedType"], m["type"]]
-      _ -> false
+    Enum.find_value(~w(name namedType type), fn key ->
+      Enum.find(members, fn
+        %{} = member -> member[key] == type
+        _ -> false
+      end)
     end)
   end
 

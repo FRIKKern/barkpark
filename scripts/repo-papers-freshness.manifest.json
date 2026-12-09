@@ -46,7 +46,7 @@
     },
     "cards-plugins": {
       "source": "docs/cards/plugins.md",
-      "baseline": 6,
+      "baseline": 0,
       "exempt": []
     },
     "cards-search-media": {
@@ -201,7 +201,7 @@
     },
     "readme": {
       "source": "README.md",
-      "baseline": 50,
+      "baseline": 44,
       "exempt": []
     },
     "search-intelligence": {

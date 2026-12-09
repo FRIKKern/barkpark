@@ -2058,6 +2058,74 @@ assert.deepEqual(bubbleSubmits[1], {
   otherInput.remove();
 }
 
+// Comments uses the BarkUI palette and square or stitched corners.
+{
+  const panel = fs.readFileSync(
+    path.join(API, "lib/barkpark_web/live/studio/desk/comments_panel.ex"), "utf8"
+  );
+  const deskStyle = fs.readFileSync(
+    path.join(API, "lib/barkpark_web/live/studio/desk/style.ex"), "utf8"
+  );
+  for (const source of [panel, FIELD_COMMENTS_EX]) {
+    const css = source.split("def css do")[1];
+    assert.doesNotMatch(css, /var\(--dk-/);
+    assert.doesNotMatch(css, /border-radius:\s*(?!0;|var\(--bark-corner\);)\S/);
+    assert.doesNotMatch(css, /outline(?:-offset)?:\s*\d+px/);
+  }
+  assert.match(panel, /clip-path: var\(--bark-desk-comment-clip\)/);
+  assert.match(deskStyle, /\.dk \.dk-comments-menu, \.dk \.dk-composer,[^{}]+\{\s*--bark-desk-focus-ink: var\(--bark-raised-ring-border\)/);
+  assert.match(deskStyle, /:focus-visible\s*\{\s*outline: var\(--bark-desk-focus-width\) solid var\(--bark-desk-focus-ink\);\s*outline-offset: var\(--bark-desk-focus-offset\);/);
+}
+
+// A phone jump waits while the overlay hides the form, then focuses the field.
+{
+  const phone = new JSDOM('<div id="desk-panes" data-skin="fjord" data-pane-editing data-pane="doc">' +
+    '<form><input id="excerpt"></form><aside data-desk-comments-panel><button>Excerpt</button></aside></div>',
+    { runScripts: "outside-only", pretendToBeVisual: true });
+  const { window: win } = phone;
+  const { document: doc } = win;
+  const field = doc.getElementById("excerpt");
+  const overlay = doc.querySelector("[data-desk-comments-panel]");
+  const frames = [];
+  win.matchMedia = (query) => ({ matches: query === "(max-width: 599px)" });
+  win.setTimeout = (cb) => frames.push(cb);
+  field.getClientRects = () => overlay.isConnected ? [] : [{}];
+
+  win.eval(fs.readFileSync(path.join(ASSETS, "bp-desk-validation.js"), "utf8"));
+  const button = overlay.querySelector("button");
+  button.focus();
+  button.dispatchEvent(new win.CustomEvent("desk:goto-field", {
+    bubbles: true, detail: { path: "excerpt", closeComments: true },
+  }));
+  assert.equal(doc.activeElement, button, "focus stays on the visible control during the patch");
+  assert.equal(frames.length, 1, "the jump waits for the overlay to close");
+  overlay.remove();
+  frames.shift()();
+  assert.equal(doc.activeElement, field, "the field takes focus once the form is visible");
+
+  win.eval(FIELD_ACTIONS_SRC);
+  const title = "Could not update the comment";
+  const warn = () => win.dispatchEvent(new win.CustomEvent("phx:desk:field-toast", {
+    detail: { tone: "warning", target: "comments", title },
+  }));
+  overlay.insertAdjacentHTML("beforeend", '<div data-desk-comments-warning role="alert"></div>');
+  doc.getElementById("desk-panes").append(overlay);
+  warn();
+  const inline = overlay.querySelector("[role=alert]");
+  assert.equal(inline.textContent, title);
+  assert.equal(doc.querySelector(".dk-field-toast"), null);
+  frames.shift()();
+  assert.equal(inline.textContent, "");
+
+  overlay.remove();
+  warn();
+  const warning = doc.querySelector(".dk-field-toast");
+  assert.equal(warning.dataset.tone, "warning");
+  assert.equal(warning.dataset.skin, "fjord");
+  assert.equal(warning.getAttribute("role"), "alert");
+  phone.window.close();
+}
+
 console.log(
   "desk comments: ok (per-field drafts across dismiss, direct switch, DOM replacement, LiveView patch & morph; stale morphed composer blocked on Enter/submit/input/MutationObserver; delayed posted scoped by doc & field without stealing focus; comment-count[popovertarget] opens & anchors)"
 );

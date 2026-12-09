@@ -90,4 +90,56 @@ defmodule Barkpark.UserPrefsTest do
     assert UserPrefs.etag(value) == ~s("#{hex}")
     assert UserPrefs.etag(nil) == nil
   end
+
+  # Vision's saved queries name a row by its "key" (`Desk.VisionSaved`): a
+  # rename, an Update or a Delete changes that row only, under the lock.
+  test "apply_list_op/5 :replace_by_key and :remove_by_key touch only the row with that key" do
+    ws = create_workspace!("ctx-#{System.unique_integer([:positive])}")
+    user = user!()
+    a = %{"key" => "a", "title" => "A"}
+    b = %{"key" => "b", "title" => "B"}
+    {:ok, _} = UserPrefs.put(user.id, ws.id, @dataset, "q", %{"queries" => [a, b], "n" => 1})
+
+    assert {:ok, %{"queries" => [%{"key" => "a", "title" => "A2"}, ^b], "n" => 1}} =
+             UserPrefs.apply_list_op(
+               user.id,
+               ws.id,
+               @dataset,
+               "q",
+               {:replace_by_key, "queries", %{"key" => "a", "title" => "A2"}, nil}
+             )
+
+    assert {:ok, %{"queries" => [%{"key" => "a", "title" => "A2"}]}} =
+             UserPrefs.apply_list_op(
+               user.id,
+               ws.id,
+               @dataset,
+               "q",
+               {:remove_by_key, "queries", "b", nil}
+             )
+
+    # No row with that key: the list is left as it was.
+    assert {:ok, %{"queries" => [%{"key" => "a"}]}} =
+             UserPrefs.apply_list_op(
+               user.id,
+               ws.id,
+               @dataset,
+               "q",
+               {:replace_by_key, "queries", %{"key" => "zz", "title" => "Z"}, nil}
+             )
+  end
+
+  test "apply_list_op/5 keyed ops on an unset key write nothing" do
+    ws = create_workspace!("ctx-#{System.unique_integer([:positive])}")
+    user = user!()
+
+    for op <- [
+          {:replace_by_key, "queries", %{"key" => "a"}, nil},
+          {:remove_by_key, "queries", "a", nil}
+        ] do
+      assert {:ok, nil} = UserPrefs.apply_list_op(user.id, ws.id, @dataset, "unset", op)
+    end
+
+    assert UserPrefs.get(user.id, ws.id, @dataset, "unset") == nil
+  end
 end

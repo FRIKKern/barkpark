@@ -12,6 +12,7 @@ import type {
   Dataset,
 } from './tenancy'
 import type { ImageRef, ImageUrlOptions } from './image-url'
+import type { BarkifactsClient } from './barkifacts'
 import type { ListenOptions } from './listen'
 import type { WebhookEventKind } from './webhook'
 
@@ -1465,6 +1466,8 @@ export interface TransactionBuilder {
 export interface BarkparkClient {
   /** The frozen config this client was built from. */
   readonly config: Readonly<BarkparkClientConfig>
+  /** Publish and read Barkifacts in the configured workspace and project. */
+  readonly barkifacts: BarkifactsClient
   /** Return a new client with the given config fields merged over the current ones. */
   withConfig(patch: Partial<BarkparkClientConfig>): BarkparkClient
   /** Fetch a single document by type + id. Returns `null` on 404. Pass
@@ -1597,6 +1600,12 @@ export interface BarkparkClient {
    * project-scoped clients emit `/w/<ws>/p/<proj>`-prefixed rendition (and `/images/`)
    * URLs — the flat route is pinned to the Default workspace, so scoped renditions are
    * only reachable via the scoped route.
+   *
+   * For a reference-shape field (`{ asset: { _ref: 'image-<sha1>-<w>x<h>-<ext>' } }`),
+   * use a workspace/project-scoped client. It resolves the image in its configured
+   * dataset and applies a known preset as image transforms. A flat client returns
+   * `null` for an unresolved image reference. An expanded `asset.url` works with
+   * either client.
    */
   imageUrl(asset: ImageRef | null | undefined, opts?: ImageUrlOptions): string | null
   /** List all content schemas in the dataset (`GET /v1/schemas`) — for dynamic/generic UIs. */

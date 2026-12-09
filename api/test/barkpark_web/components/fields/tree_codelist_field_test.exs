@@ -105,6 +105,21 @@ defmodule BarkparkWeb.Components.Fields.TreeCodelistFieldTest do
       assert html =~ ~s(data-selected="true")
     end
 
+    test "marks row nesting levels and keeps the child indentation" do
+      html = render_component(TreeCodelistField, base_assigns(%{value: "FBA"}))
+
+      refute html =~ "data-depth="
+
+      doc = LazyHTML.from_fragment(html)
+      root = LazyHTML.query(doc, ~s(li[data-code="FB"]))
+      child = LazyHTML.query(doc, ~s(li[data-code="FBA"]))
+
+      assert LazyHTML.attribute(root, "data-level") == ["0"]
+      assert LazyHTML.attribute(child, "data-level") == ["1"]
+      assert LazyHTML.attribute(root, "style") == ["padding-left: 0px;"]
+      assert LazyHTML.attribute(child, "style") == ["padding-left: 16px;"]
+    end
+
     test "exposes codelist id + version on the root" do
       html = render_component(TreeCodelistField, base_assigns())
 

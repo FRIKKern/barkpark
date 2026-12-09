@@ -17,7 +17,7 @@ defmodule BarkparkWeb.Studio.Desk.Vision do
   other caller. A URL past the GROQ read's 32,753 bytes is refused here
   before it is sent.
 
-  The page is the desk's (`DeskLive`, workspace admins only) at
+  The page is the desk's (`DeskLive`) at
   `…/studio/_desk/_tools/vision`, so it keeps the desk's navbar, drawer and
   dialogs. `bp-desk-vision.js` runs it (named here for the first load, and
   loaded by the desk's hook after a live patch), with its parts
@@ -48,7 +48,8 @@ defmodule BarkparkWeb.Studio.Desk.Vision do
   runs over the desk's own LiveView socket, scoped as the socket is, so no
   token is ever in the page (`bp-desk-vision-listen.js`).
 
-  Not yet here, as TanStack has them: saved queries and Save as CSV.
+  Saved queries are in a panel beside it (`BarkparkWeb.Studio.Desk.VisionSaved`).
+  Not yet here, as TanStack has them: shared saved queries and Save as CSV.
   """
   use Phoenix.Component
   use Gettext, backend: BarkparkWeb.Gettext
@@ -60,6 +61,7 @@ defmodule BarkparkWeb.Studio.Desk.Vision do
   @example ~s(*[_type == "post"] | order(_updatedAt desc\)[0...5]{_id, title})
   # TanStack's empty Params: an object to type into.
   @no_params "{\n  \n}"
+  @perspectives ~w(raw published drafts)
 
   attr :dataset, :string, required: true
   attr :scope_prefix, :string, default: ""
@@ -73,7 +75,7 @@ defmodule BarkparkWeb.Studio.Desk.Vision do
         no_params: @no_params,
         words: words(),
         versions: api_versions(Date.utc_today()),
-        datasets: with_own(assigns.datasets, assigns.dataset)
+        perspectives: @perspectives
       )
 
     ~H"""
@@ -86,6 +88,7 @@ defmodule BarkparkWeb.Studio.Desk.Vision do
       data-vision-query-js={BarkparkWeb.StaticAssets.path("bp-desk-vision-query.js")}
       data-vision-tree-js={BarkparkWeb.StaticAssets.path("bp-desk-vision-tree.js")}
       data-vision-listen-js={BarkparkWeb.StaticAssets.path("bp-desk-vision-listen.js")}
+      data-vision-saved-js={BarkparkWeb.StaticAssets.path("bp-desk-vision-saved.js")}
       data-dataset={@dataset}
       {@words}
     >
@@ -118,12 +121,11 @@ defmodule BarkparkWeb.Studio.Desk.Vision do
         <label class="dk-vision-field">
           <span class="dk-vision-label">{gettext("Perspective")}</span>
           <select class="dk-vision-input" data-vision-perspective>
-            <option value="raw">{gettext("No perspective (raw)")}</option>
             <%!-- Sanity's names are the API's own codes, the `perspective=`
                   the query URL sends, so they read as sent in every
                   language, as TanStack's nb keeps them. --%>
-            <option :for={code <- ~w(published drafts)} value={code} selected={code == "drafts"}>
-              {code}
+            <option :for={code <- @perspectives} value={code} selected={code == "drafts"}>
+              {if code == "raw", do: gettext("No perspective (raw)"), else: code}
             </option>
           </select>
         </label>
@@ -228,6 +230,7 @@ defmodule BarkparkWeb.Studio.Desk.Vision do
       <script src={BarkparkWeb.StaticAssets.path("bp-desk-vision-query.js")}></script>
       <script src={BarkparkWeb.StaticAssets.path("bp-desk-vision-tree.js")}></script>
       <script src={BarkparkWeb.StaticAssets.path("bp-desk-vision-listen.js")}></script>
+      <script src={BarkparkWeb.StaticAssets.path("bp-desk-vision-saved.js")}></script>
       <script src={BarkparkWeb.StaticAssets.path("bp-desk-vision.js")}></script>
     </div>
     """
@@ -243,25 +246,37 @@ defmodule BarkparkWeb.Studio.Desk.Vision do
   def datasets(assigns) do
     bound = ApiToken.bound_dataset(assigns[:api_token])
 
-    case assigns[:current_project] do
-      %Tenancy.Project{id: id} ->
-        for ds <- Tenancy.list_datasets(id) do
-          name = ds.name || ds.slug
-          label = if name == ds.slug, do: ds.slug, else: "#{name} (#{ds.slug})"
-          %{slug: ds.slug, label: label, off?: is_binary(bound) and ds.slug != bound}
-        end
+    datasets =
+      case assigns[:current_project] do
+        %Tenancy.Project{id: id} ->
+          for ds <- Tenancy.list_datasets(id) do
+            name = ds.name || ds.slug
+            label = if name == ds.slug, do: ds.slug, else: "#{name} (#{ds.slug})"
+            %{slug: ds.slug, label: label, off?: is_binary(bound) and ds.slug != bound}
+          end
 
-      _ ->
-        []
-    end
+        _ ->
+          []
+      end
+
+    with_own(datasets, assigns.dataset, bound)
   end
 
   # The page's own dataset is always listed, so it is the one picked: an older
   # dataset has documents but no datasets row, and is then not in the project's list.
-  defp with_own(datasets, own) do
+  defp with_own(datasets, own, bound) do
     if Enum.any?(datasets, &(&1.slug == own)),
       do: datasets,
-      else: [%{slug: own, label: own, off?: false} | datasets]
+      else: [%{slug: own, label: own, off?: is_binary(bound) and own != bound} | datasets]
+  end
+
+  @doc "Check the saved dataset and perspective against the choices Vision offers."
+  def saved_scope(assigns, %{"dataset" => dataset, "perspective" => perspective}) do
+    cond do
+      perspective not in @perspectives -> :perspective
+      Enum.any?(datasets(assigns), &(&1.slug == dataset and not &1.off?)) -> :ok
+      true -> :dataset
+    end
   end
 
   @doc "Sanity Vision's API versions, `today`'s (UTC) last: the default."

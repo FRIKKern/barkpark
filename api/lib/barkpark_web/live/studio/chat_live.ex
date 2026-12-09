@@ -55,6 +55,7 @@ defmodule BarkparkWeb.Studio.ChatLive do
   alias BarkparkWeb.Studio.{ChatAttachmentChip, ChatHostGate, ChatReopen, ChatSteer}
   alias BarkparkWeb.Studio.ChatPlanToggle
   alias BarkparkWeb.Studio.CodexFailureLine
+  alias BarkparkWeb.Studio.Desk.Navbar
   alias BarkparkWeb.Studio.ChatTaskSeam
   alias BarkparkWeb.Studio.ChatToolRenderer
   alias BarkparkWeb.Studio.ReturnTo
@@ -3128,7 +3129,7 @@ defmodule BarkparkWeb.Studio.ChatLive do
             <.icon name="message-circle" size={15} /> <%= gettext("chats") %>
           </span>
           <.link
-            patch={ReturnTo.with_return_to(@chat_base_path, @return_to)}
+            patch={chat_patch_to(@chat_base_path, assigns)}
             class="btn btn-primary text-xs"
             style="display: inline-flex; align-items: center; gap: 4px; padding: 3px 9px;"
           >
@@ -3164,7 +3165,7 @@ defmodule BarkparkWeb.Studio.ChatLive do
           </div>
           <.link
             :for={e <- strip}
-            patch={ReturnTo.with_return_to("#{@chat_base_path}/#{e.session.id}", @return_to)}
+            patch={session_link_path(assigns, e.session.id)}
             class="bp-chat-strip-row"
             data-test-id={"chat-strip-#{e.session.id}"}
           >
@@ -4809,7 +4810,9 @@ defmodule BarkparkWeb.Studio.ChatLive do
           {:ok, _} ->
             socket
             |> assign(store_session_id: id, session_id: id, status: :working)
-            |> push_patch(to: chat_patch_to("#{socket.assigns.chat_base_path}/#{id}", socket))
+            |> push_patch(
+              to: chat_patch_to("#{socket.assigns.chat_base_path}/#{id}", socket.assigns)
+            )
             |> spawn_session(id, false)
 
           {:error, :unauthorized_workspace} ->
@@ -5813,7 +5816,7 @@ defmodule BarkparkWeb.Studio.ChatLive do
     socket = socket |> assign(open_menu_session: nil) |> refresh_sessions()
 
     if socket.assigns.store_session_id == id do
-      push_patch(socket, to: chat_patch_to(socket.assigns.chat_base_path, socket))
+      push_patch(socket, to: chat_patch_to(socket.assigns.chat_base_path, socket.assigns))
     else
       socket
     end
@@ -5826,11 +5829,8 @@ defmodule BarkparkWeb.Studio.ChatLive do
   # keyboard and the mouse drift apart (one keeps `return_to`, the other drops
   # it); the test suite asserts the sidebar link's href and the keyboard patch
   # are byte-identical for the same session.
-  #
-  # Takes `assigns` (not a socket) so the HEEx template and the event handlers
-  # call the SAME function.
   defp session_link_path(assigns, session_id) do
-    ReturnTo.with_return_to("#{assigns.chat_base_path}/#{session_id}", assigns[:return_to])
+    chat_patch_to("#{assigns.chat_base_path}/#{session_id}", assigns)
   end
 
   defp activate_session(socket, session_id) do
@@ -5866,11 +5866,10 @@ defmodule BarkparkWeb.Studio.ChatLive do
 
   defp nth_index(_), do: nil
 
-  # Carry the validated `return_to` across a self-`push_patch` (charter D5), so
-  # the flat chat surface never loses the scope it should return to as the user
-  # opens/closes sessions inside it.
-  defp chat_patch_to(path, socket) do
-    ReturnTo.with_return_to(path, socket.assigns[:return_to])
+  defp chat_patch_to(path, assigns) do
+    path
+    |> ReturnTo.with_return_to(assigns[:return_to])
+    |> Navbar.keep_context(assigns[:current_uri])
   end
 
   # ONE idempotent honest teardown for a dead/wedged subprocess (charter D18),

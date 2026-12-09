@@ -1,7 +1,7 @@
 defmodule Barkpark.Content.ReferenceIntegrity do
   @moduledoc """
-  Which documents still point at a document — the check a `delete` runs before
-  it removes one (task-c8c22ee8076535fe).
+  Which documents still point at a document before delete or unpublish
+  removes it (task-c8c22ee8076535fe).
 
   Sanity refuses to delete a document that another document references with a
   strong reference, and so does Barkpark's `/mutate` door now. A referrer is
@@ -41,6 +41,47 @@ defmodule Barkpark.Content.ReferenceIntegrity do
   @strong_ref_values_path "$.** ? (exists(@._ref) && !exists(@._weak ? (@ == true)))._ref"
 
   @default_limit 50
+
+  @doc "Checks for a removal conflict using the same referrers for delete and unpublish."
+  def check_removal(doc_id, dataset, opts) do
+    id = DraftId.published_id(doc_id)
+
+    referrers =
+      case Keyword.get(opts, :precomputed_referrers) do
+        %{^id => found} -> found
+        _ -> referrers(id, dataset, opts)
+      end
+
+    case referrers do
+      [] -> :ok
+      found -> {:error, {:document_referenced, id, found}}
+    end
+  end
+
+  @doc "Records an override in the removal transaction when strong referrers exist."
+  def audit_override(_operation, _doc, _dataset, [], _opts), do: :ok
+
+  def audit_override(operation, %Document{} = doc, dataset, referrers, opts) do
+    user_id = Keyword.get(opts, :user_id)
+
+    with {:ok, _event} <-
+           Barkpark.Audit.emit(%{
+             category: "content_mutation",
+             action: "document.#{operation}_forced",
+             subject: DraftId.published_id(doc.doc_id),
+             actor_type: if(user_id, do: "user"),
+             actor_id: user_id,
+             workspace_id: doc.workspace_id,
+             project_id: doc.project_id,
+             metadata: %{
+               "type" => doc.type,
+               "dataset" => dataset,
+               "referrer_count" => length(referrers),
+               "referrers" => Enum.map(referrers, &"#{&1.type}:#{&1.id}")
+             }
+           }),
+         do: :ok
+  end
 
   @doc """
   Documents that hold a strong reference to `doc_id`, as
@@ -99,8 +140,8 @@ defmodule Barkpark.Content.ReferenceIntegrity do
   Batched sibling of `referrers/3` (task-6b5e4b3e572d38c9): referrers for the
   WHOLE `doc_ids` set in one pass, bounded query count independent of
   `length(doc_ids)`, instead of `length(doc_ids)` × this module's own query
-  count. `Content.Mutations`'s delete batching is the one caller; see its
-  moduledoc for why one-call-per-id turned a batch of N deletes into
+  count. `Content.Mutations` uses this for consecutive removals. One call per
+  id turns a batch of N removals into
   O(N × reference fields) queries inside one transaction.
 
   Returns `%{published_id => [%{id:, type:}]}`.
@@ -112,11 +153,9 @@ defmodule Barkpark.Content.ReferenceIntegrity do
   so both vanish together regardless of processing order. The single-id
   path is order-dependent for exactly this case (a referencer already
   deleted earlier in the SAME transaction is invisible to a later
-  `referrers/3` call; one that comes LATER in the mutation list still blocks
-  the earlier delete) -- this is a tested, intentional refinement, not an
-  accident. `Content.Mutations` only reaches for this function on a RUN of
-  2+ consecutive delete mutations, so a lone delete inside a mixed batch
-  keeps the exact single-id semantics unchanged.
+  `referrers/3` call; one that comes later in the list still blocks the
+  earlier delete). `Content.Mutations` calls this for consecutive operations
+  of the same kind, so each precompute sees the writes before that run.
   """
   @spec referrers_for_ids([String.t()], String.t(), keyword()) :: %{
           optional(String.t()) => [%{id: String.t(), type: String.t()}]

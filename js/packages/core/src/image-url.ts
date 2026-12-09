@@ -1,13 +1,4 @@
-// Image URL builder — the preset-based equivalent of Sanity's `urlFor`.
-//
-// Barkpark serves a curated set of named renditions (mirroring the server's
-// `Barkpark.Media.Renditions` presets) at `/media/renditions/<id>/<preset>`,
-// rather than arbitrary on-the-fly transforms. `imageUrl` turns a stored image
-// field — a `{_ref}` reference, an expanded `{_id, url}` asset, the reference
-// shape `{asset: {_ref: "image-<sha1>-<w>x<h>-<ext>"}}`, or a bare URL string —
-// into the URL for an `<img src>`. Renditions are fixed-size named presets, not
-// width-parametric transforms, so there is no `srcSet` / `w=` (responsive-width)
-// support.
+// Build URLs for original images, named renditions, and on-demand transforms.
 
 import { isHttpUrl } from './util/guards'
 
@@ -20,6 +11,17 @@ import { isHttpUrl } from './util/guards'
  */
 export type RenditionPreset = 'thumb' | 'preview' | 'hero' | 'og' | (string & {})
 
+/** Source dimensions in pixels, before applying crop or resize. */
+type ImageDimensions = { width?: number | null; height?: number | null }
+type ReferenceAsset = {
+  _type?: string
+  _ref?: string
+  _id?: string
+  _dataset?: string
+  url?: string
+  metadata?: { dimensions?: ImageDimensions | null } | null
+}
+
 /**
  * A stored image field: an unresolved reference (`{_ref}`), an expanded asset
  * (`{_id, url}`), the Studio media picker's value (`{url, assetId, …}`), the
@@ -30,17 +32,30 @@ export type RenditionPreset = 'thumb' | 'preview' | 'hero' | 'og' | (string & {}
  */
 export type ImageRef =
   | string
-  | {
+  | (ImageDimensions & {
+      _type?: string
       _ref?: string
       _id?: string
       assetId?: string
       url?: string
-      asset?: { _ref?: string; _id?: string; _dataset?: string; url?: string } | null
-    }
+      asset?: ReferenceAsset | null
+      crop?: { _type?: string; left: number; top: number; right: number; bottom: number } | null
+      hotspot?: { _type?: string; x: number; y: number; width?: number; height?: number } | null
+    })
 
 export interface ImageUrlOptions {
-  /** A named server rendition (`thumb`/`preview`/`hero`/`og`). Omit for the original. */
+  /** A named server rendition (`thumb`/`preview`/`hero`/`og`). Takes precedence over transforms. */
   preset?: RenditionPreset
+  /** Output width in pixels, a positive integer. */
+  width?: number
+  /** Output height in pixels, a positive integer. */
+  height?: number
+  /** How to size the image within the requested dimensions. Defaults to `clip`. */
+  fit?: 'clip' | 'crop' | 'fill' | 'fillmax' | 'max' | 'min' | 'scale'
+  /** Output format. Omit to use the server's default for the source image. */
+  format?: 'jpg' | 'jpeg' | 'pjpg' | 'png' | 'webp' | 'avif'
+  /** Integer quality from 1 to 100. The server rounds it to a multiple of 5. */
+  quality?: number
   /** Origin prepended to relative paths (e.g. the project URL). */
   baseUrl?: string
   /**
@@ -66,22 +81,8 @@ const PRESET_BOUNDS: Record<string, string> = {
   og: 'w=1200&h=630&fit=crop',
 }
 
-function assetId(asset: ImageRef): string | undefined {
-  if (typeof asset === 'string') return undefined
-  if (asset._ref) return asset._ref
-  if (asset._id) return asset._id
-  // The Studio media picker stores `{url, assetId, alt, width, height, lqip}`
-  // (bp-media-picker.js, `assetId` the canonical spelling). Without this a
-  // `preset` on every Studio-authored image fell through to the full-size
-  // original (stranger walk, 2026-09-30).
-  if (typeof asset.assetId === 'string' && asset.assetId) return asset.assetId
-  return undefined
-}
-
-function assetUrl(asset: ImageRef): string | undefined {
-  if (typeof asset === 'string') return asset
-  if (typeof asset.url === 'string' && asset.url) return asset.url
-  return undefined
+function stringValue(value: unknown): string | undefined {
+  return typeof value === 'string' ? value : undefined
 }
 
 /**
@@ -89,6 +90,8 @@ function assetUrl(asset: ImageRef): string | undefined {
  *
  * - With `preset` (and a resolvable id) → the rendition route
  *   `<baseUrl>/media/renditions/<id>/<preset>`.
+ * - With transform options → query parameters on the original URL, using the
+ *   stored crop and hotspot when available. Use distinct widths to build a `srcset`.
  * - Otherwise → the original: an inline `url` if the asset carries one, else
  *   `<baseUrl>/images/<id>`.
  * - The reference shape `{asset: {_ref}}` (no top-level id or url) → its
@@ -107,9 +110,7 @@ function assetUrl(asset: ImageRef): string | undefined {
  * documented `null` return; a bad field should blank the image, not crash the
  * page. Relative paths (a single leading `/`) are still ours and pass through.
  *
- * @example
- * imageUrl(post.cover, { preset: 'hero', baseUrl: 'https://cdn.example.com' })
- * // → 'https://cdn.example.com/media/renditions/abc/hero'
+ * @example imageUrl(post.cover, { width: 800, height: 450, fit: 'crop' })
  */
 export function imageUrl(
   asset: ImageRef | null | undefined,
@@ -117,57 +118,136 @@ export function imageUrl(
 ): string | null {
   if (asset == null) return null
   const base = opts?.baseUrl ? opts.baseUrl.replace(/\/+$/, '') : ''
-  const prefix = opts?.pathPrefix ?? ''
-  const id = assetId(asset)
+  const scoped = base + (opts?.pathPrefix ?? '')
+  const image = typeof asset === 'object' ? asset : undefined
+  const id = image && (image._ref || image._id || stringValue(image.assetId))
 
   if (opts?.preset && id) {
-    return `${base}${prefix}/media/renditions/${encodeURIComponent(id)}/${encodeURIComponent(opts.preset)}`
+    return `${scoped}/media/renditions/${encodeURIComponent(id)}/${encodeURIComponent(opts.preset)}`
   }
 
-  const inline = assetUrl(asset)
-  if (inline) {
-    // A single leading '/' is a path on our own origin. '//host' is
-    // scheme-relative and escapes it, and so do '/\host' and '/<tab>/host': a
-    // browser reads a backslash as '/' and drops tabs and newlines. Those go to
-    // the scheme allowlist, which refuses them.
-    if (inline.startsWith('/') && ownPath(inline)) return `${base}${inline}`
-    return isHttpUrl(inline) ? inline : null
+  const nested = image?.asset
+  const inline =
+    typeof asset === 'string' ? asset : stringValue(image?.url) || (!id && stringValue(nested?.url))
+  const referenceId = !inline && !id ? sanityImageId(nested) : null
+  let original: string | null = null
+  if (inline) original = inlineUrl(inline, base)
+  else if (id) original = `${scoped}/images/${encodeURIComponent(id)}`
+  else if (
+    referenceId &&
+    opts?.dataset &&
+    (!nested?._dataset || nested._dataset === opts.dataset)
+  ) {
+    const [, filename, , , extension] = referenceId
+    // `typeof` keeps inherited keys such as `constructor` out of the query.
+    const query = PRESET_BOUNDS[opts.preset as string]
+    original = `${scoped}/images/barkpark/${encodeURIComponent(opts.dataset)}/${filename}.${extension}${typeof query === 'string' ? `?${query}` : ''}`
   }
-  if (id) return `${base}${prefix}/images/${encodeURIComponent(id)}`
-  return typeof asset === 'object' ? refUrl(asset.asset, base, prefix, opts) : null
+  return original && opts && !opts.preset
+    ? transformUrl(original, opts, image, referenceId)
+    : original
 }
 
-// Whether a '/'-path stays on the page's own host once a browser parses it
-// against an http(s) page (WHATWG URL: a backslash is '/', tab and newline are dropped).
 const OWN = 'http://own.invalid'
-function ownPath(path: string): boolean {
+function inlineUrl(url: string, base: string): string | null {
+  if (!url.startsWith('/')) return isHttpUrl(url) ? url : null
+  // A browser treats backslashes as slashes and ignores tabs and newlines.
   try {
-    return new URL(path, OWN).origin === OWN
+    return new URL(url, OWN).origin === OWN ? base + url : null
   } catch {
-    return false
+    return null
   }
 }
 
-// The reference shape: an expanded `asset.url` as any inline url, else the
-// Sanity image route of `opts.dataset`, whose file is `<sha1>-<w>x<h>.<ext>` of
-// the id `image-<sha1>-<w>x<h>-<ext>` (the server's rule:
-// FieldInputs.sanity_image_url/4). A ref that names another dataset
-// (`_dataset`) has no URL here.
-function refUrl(
-  a: { _ref?: string; _id?: string; _dataset?: string; url?: string } | null | undefined,
-  base: string,
-  prefix: string,
-  opts?: ImageUrlOptions,
-): string | null {
-  if (!a || typeof a !== 'object') return null
-  if (typeof a.url === 'string' && a.url) return imageUrl(a.url, opts)
-  const m = /^image-([0-9a-f]{40}-[1-9]\d*x[1-9]\d*)-([a-z0-9]+)$/.exec(
-    String(a._ref || a._id || '').toLowerCase(),
+function sanityImageId(asset?: ReferenceAsset | null): RegExpExecArray | null {
+  return /^image-([0-9a-f]{40}-([1-9]\d*)x([1-9]\d*))-([a-z0-9]+)$/.exec(
+    String(asset?._ref || asset?._id || '').toLowerCase(),
   )
-  const ds = opts?.dataset
-  // `typeof` keeps an inherited key (`constructor`, `__proto__`) out of the query.
-  const q = PRESET_BOUNDS[opts?.preset as string]
-  return m && ds && (!a._dataset || a._dataset === ds)
-    ? `${base}${prefix}/images/barkpark/${encodeURIComponent(ds)}/${m[1]}.${m[2]}${typeof q === 'string' ? `?${q}` : ''}`
-    : null
+}
+
+function positiveInt(value: number | null | undefined): value is number {
+  return value != null && value > 0 && Number.isSafeInteger(value)
+}
+
+function transformUrl(
+  original: string,
+  opts: ImageUrlOptions,
+  image: Exclude<ImageRef, string> | undefined,
+  referenceId: RegExpExecArray | null,
+): string {
+  const { width, height, fit, format, quality } = opts
+  const w = positiveInt(width) ? width : 0
+  const h = positiveInt(height) ? height : 0
+  const q = positiveInt(quality) && quality <= 100 ? quality : 0
+  if (!w && !h && !fit && !format && !q) return original
+
+  // Split off the query without normalizing the original path or fragment.
+  const [, path, query, fragment] = /^([^?#]*)(?:\?([^#]*))?(.*)$/s.exec(original)!
+  const params = new URLSearchParams(query)
+  if (format) params.delete('auto')
+  for (const [key, value] of Object.entries({ w, h, fit, fm: format, q })) {
+    if (value) params.set(key, String(value))
+  }
+  if (image) addImageGeometry(params, image, referenceId)
+
+  return `${path}?${params}${fragment}`
+}
+
+function originalSize(
+  image: Exclude<ImageRef, string>,
+  referenceId: RegExpExecArray | null,
+): [number, number] | undefined {
+  // On the Sanity route the server interprets rect in the id's pixel space.
+  if (!referenceId) {
+    const dimensions = image.asset?.metadata?.dimensions
+    for (const size of [image, dimensions]) {
+      if (positiveInt(size?.width) && positiveInt(size?.height)) return [size.width, size.height]
+    }
+  }
+  const id = referenceId ?? sanityImageId(image.asset)
+  const width = Number(id?.[2])
+  const height = Number(id?.[3])
+  if (positiveInt(width) && positiveInt(height)) return [width, height]
+}
+
+function addImageGeometry(
+  params: URLSearchParams,
+  image: Exclude<ImageRef, string>,
+  referenceId: RegExpExecArray | null,
+): void {
+  const { crop, hotspot } = image
+  let left = 0
+  let top = 0
+  let keptWidth = 1
+  let keptHeight = 1
+  if (crop) {
+    const { left: x, top: y, right, bottom } = crop
+    const w = 1 - x - right
+    const h = 1 - y - bottom
+    const size = originalSize(image, referenceId)
+    if (size && Math.min(x, y, right, bottom) >= 0 && w > 0 && h > 0) {
+      const [width, height] = size
+      const [px, pw] = cropAxis(x, w, width)
+      const [py, ph] = cropAxis(y, h, height)
+      params.set('rect', `${px},${py},${pw},${ph}`)
+      left = x
+      top = y
+      keptWidth = w
+      keptHeight = h
+    }
+  }
+  if (hotspot && Number.isFinite(hotspot.x) && Number.isFinite(hotspot.y)) {
+    params.set('fp-x', focalFraction((hotspot.x - left) / keptWidth))
+    params.set('fp-y', focalFraction((hotspot.y - top) / keptHeight))
+  }
+}
+
+function cropAxis(start: number, span: number, size: number): [number, number] {
+  const offset = Math.min(Math.round(start * size), size - 1)
+  return [offset, Math.max(1, Math.min(Math.round(span * size), size - offset))]
+}
+
+function focalFraction(value: number): string {
+  // Match the transform server's three-decimal focal point precision.
+  return String(Math.round(Math.max(0, Math.min(1, value)) * 1000) / 1000)
 }

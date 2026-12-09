@@ -177,8 +177,7 @@
       var d = drawer(doc);
       if (d && !d.open) {
         checkAppearance(doc);
-        // The drawer is the page's to keep (phx-update="ignore"): its Tasks
-        // button reads the bar's, which the server keeps pressed or not.
+        // Read the current Tasks state from the button in the bar.
         var tasks = d.querySelector("[data-desk-drawer-tasks]");
         var bar = doc.getElementById("dk-tasks-btn");
         if (tasks && bar) tasks.setAttribute("aria-pressed", bar.getAttribute("aria-pressed") || "false");
