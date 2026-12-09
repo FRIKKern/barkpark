@@ -1,8 +1,7 @@
 defmodule Barkpark.ScimGroupRoleValidationTest do
   @moduledoc """
-  SCIM group-membership role writes route through `Membership.changeset/3`
-  with the same per-workspace valid-role set `Tenancy.Auth.create_membership/4`
-  enforces (arpss-w10-bl-scim-set-member-role-unvalidated).
+  SCIM group role changes go through `Members.update_role/4`, which validates
+  the role in each workspace and records an audit event.
 
   Before this seam, `Scim.set_member_role/3` was a raw `Repo.update_all` gated
   only by the EXISTENCE check `known_role?/2` at group-CREATE time — a Role
@@ -12,6 +11,7 @@ defmodule Barkpark.ScimGroupRoleValidationTest do
   use Barkpark.DataCase, async: true
 
   alias Barkpark.{Accounts, Repo, Scim, Tenancy}
+  alias Barkpark.Audit.Event
   alias Barkpark.Scim.Group
   alias Barkpark.Tenancy.{Membership, Role}
   import Ecto.Query
@@ -71,22 +71,28 @@ defmodule Barkpark.ScimGroupRoleValidationTest do
     {:ok, ws2} = Tenancy.create_workspace(%{slug: "scim-atom-ws2", name: "WS2"})
     {:ok, _ws2} = Tenancy.assign_workspace_to_organization(ws2, org.id)
 
-    # Valid in ws1 ONLY. known_role?/2 (org-wide existence) accepts it, so
-    # group creation succeeds — but the org-wide grant must refuse rather than
-    # attach a role to a ws2 membership whose changeset rejects it.
+    # SCIM visits workspace IDs in order. The first grant is valid and the
+    # second must roll it back along with its audit event.
+    first_workspace_id = min(ws1.id, ws2.id)
+
     {:ok, _role} =
-      Repo.insert(Role.changeset(%Role{}, %{name: "ws1-editor", workspace_id: ws1.id}))
+      Repo.insert(
+        Role.changeset(%Role{}, %{name: "local-editor", workspace_id: first_workspace_id})
+      )
 
     user = provision(org, "u@scim-atom.com")
     assert stored_roles(user.id) == ["member", "member"]
 
     assert {:ok, group} =
-             Scim.create_group(org, %{"displayName" => "Editors", "role" => "ws1-editor"})
+             Scim.create_group(org, %{"displayName" => "Editors", "role" => "local-editor"})
 
     assert {:error, :invalid_role} = Scim.add_group_member(org, group, user.id)
 
-    # Transaction rollback: NEITHER membership moved — no partial grant.
     assert stored_roles(user.id) == ["member", "member"]
+
+    refute Repo.exists?(
+             from e in Event, where: e.action == "role_changed" and e.subject == ^user.id
+           )
   end
 
   test "a valid custom role still lands, and remove reverts it (positive control)" do

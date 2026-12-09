@@ -158,6 +158,13 @@ defmodule BarkparkWeb.Studio.AccountLive do
            erase_error: gettext("That password is not correct. Nothing was erased.")
          )}
 
+      {:erase, {:error, :last_owner}} ->
+        {:noreply,
+         assign(socket,
+           erase_error:
+             gettext("Transfer ownership of your workspace before erasing your account.")
+         )}
+
       {:erase, _error} ->
         {:noreply,
          assign(socket,

@@ -948,30 +948,23 @@ defmodule Barkpark.Auth do
       token is bound to or seated in — an admin of A cannot mint a live secret
       for a credential whose reach extends into B.
 
-  The successor is a copy by construction: no caller-supplied permission,
-  scope or kind reaches it, so a token cannot rotate itself wider.
+  The successor inherits its permissions, scope and kind from the old token.
 
   `{:error, :not_rotatable}` — revoked, expired, or not an `api`-kind token.
   `{:error, :invalid_grace}` — not an integer in `0..#{@rotation_max_grace}`.
 
   ## A new expiry
 
-  `expires_in_days: n` gives the successor `expires_at = now + n days` instead
-  of the old token's expiry, so rotating a token that is about to expire renews
-  it. The class max age applies (`TokenExpiry.resolve/3`). Absent, the
-  successor keeps the old expiry. `{:error, :invalid_expiry}` — not a positive
-  integer; `{:error, {:expiry_exceeds_max, class, days}}` — above the max.
+  `expires_in_days: n` renews the successor until `now + n days`. Omit it to
+  keep the old expiry. `{:error, :invalid_expiry}` means `n` was invalid.
+  `{:error, {:expiry_exceeds_max, class, days}}` means it exceeded the class limit.
 
   ## The Cloud-held credential
 
-  `{:error, :cloud_held_credential}` — the token is the instance admin
-  credential Barkpark Cloud stores (`cloud_held_admin?/1`). Rotating it would
-  leave Cloud with a secret that dies at the end of the grace window, which is
-  how the guerrilla box lost Cloud's access. `force: true` rotates it anyway;
-  the successor is then labelled `"#{@cloud_admin_label} (rotated)"`, because
-  Cloud does not hold it, and the audit row records `"forced_cloud_held"`. The
-  way to get a second admin token without touching Cloud's is the
-  admin-to-admin mint (`mint_delegated_token/3`, `bp instance admin-token`).
+  `{:error, :cloud_held_credential}` protects the admin token Barkpark Cloud
+  stores. `force: true` rotates it, labels the successor
+  `"#{@cloud_admin_label} (rotated)"`, and records `"forced_cloud_held"` in the
+  audit event. Use `mint_delegated_token/3` to mint a second admin token.
   """
   @spec rotate_token(binary(), ApiToken.t(), keyword()) ::
           {:ok, {binary(), ApiToken.t(), ApiToken.t()}}
@@ -986,15 +979,19 @@ defmodule Barkpark.Auth do
          :ok <- validate_expires_in_days(expires_in_days),
          uuid when is_binary(uuid) <- Repo.uuid_or_nil(token_id) || {:error, :not_found} do
       Repo.transaction(fn ->
-        now = DateTime.utc_now() |> DateTime.truncate(:second)
+        lock_token_tables!()
 
-        # Row lock: two concurrent rotations serialize, and the second sees the
-        # first's shortened expiry.
-        old =
-          ApiToken
-          |> where([t], t.id == ^uuid)
-          |> lock("FOR UPDATE")
-          |> Repo.one()
+        # Privacy holds the global/Default chain while revoking or redacting tokens.
+        if token = Repo.get(ApiToken, uuid) do
+          if token.owner_user_id || token.created_by || match?("app:" <> _, token.label),
+            do: Audit.lock_chain!(nil)
+
+          if token.owner_user_id,
+            do: Barkpark.Accounts.lock_user_for_reference(token.owner_user_id)
+        end
+
+        old = Repo.one(from t in ApiToken, where: t.id == ^uuid, lock: "FOR UPDATE")
+        now = DateTime.utc_now() |> DateTime.truncate(:second)
 
         seats = token_seats(uuid)
 
@@ -1639,9 +1636,7 @@ defmodule Barkpark.Auth do
 
       insert = fn ->
         if is_nil(ws_id) do
-          base
-          |> ApiToken.changeset(token_attrs)
-          |> Repo.insert()
+          insert_api_token(base, token_attrs)
         else
           insert_token_with_membership(base, token_attrs, ws_id, permissions)
         end
@@ -1991,13 +1986,31 @@ defmodule Barkpark.Auth do
     role = TenancyAuth.role_for_permissions(permissions)
 
     Repo.transaction(fn ->
-      with {:ok, token} <- base |> ApiToken.changeset(token_attrs) |> Repo.insert(),
+      with {:ok, token} <- insert_api_token(base, token_attrs),
            {:ok, _membership} <- TenancyAuth.create_membership(ws_id, token.id, role) do
         token
       else
         {:error, changeset} -> Repo.rollback(changeset)
       end
     end)
+  end
+
+  @doc false
+  @spec insert_api_token(ApiToken.t(), map()) ::
+          {:ok, ApiToken.t()} | {:error, Ecto.Changeset.t()}
+  def insert_api_token(%ApiToken{} = base, attrs) do
+    if Repo.in_transaction?() do
+      lock_token_tables!()
+      base |> ApiToken.changeset(attrs) |> Repo.insert()
+    else
+      Repo.transact(fn -> insert_api_token(base, attrs) end)
+    end
+  end
+
+  # Match workspace restore's relation order before touching api_tokens.
+  defp lock_token_tables! do
+    Repo.query!("LOCK TABLE public.users IN ROW SHARE MODE", [])
+    Tenancy.Members.lock_workspace_table_for_seats!()
   end
 
   @doc """
@@ -2171,15 +2184,12 @@ defmodule Barkpark.Auth do
 
       result =
         if is_nil(ws_id) do
-          %ApiToken{} |> ApiToken.changeset(token_attrs) |> Repo.insert()
+          insert_api_token(%ApiToken{}, token_attrs)
         else
           insert_token_with_membership(%ApiToken{}, token_attrs, ws_id, permissions)
         end
 
-      case result do
-        {:ok, token} -> {:ok, {raw, token}}
-        {:error, changeset} -> {:error, changeset}
-      end
+      with {:ok, token} <- result, do: {:ok, {raw, token}}
     end
   end
 
@@ -2330,10 +2340,7 @@ defmodule Barkpark.Auth do
         expires_at: expires_at
       }
 
-      case %ApiToken{} |> ApiToken.changeset(attrs) |> Repo.insert() do
-        {:ok, token} -> {:ok, {raw, token}}
-        {:error, changeset} -> {:error, changeset}
-      end
+      with {:ok, token} <- insert_api_token(%ApiToken{}, attrs), do: {:ok, {raw, token}}
     else
       {:error, reason} -> {:error, reason}
     end
@@ -2502,10 +2509,7 @@ defmodule Barkpark.Auth do
         expires_at: DateTime.add(now, clamp_claude_session_ttl(opts[:ttl]))
       }
 
-      case %ApiToken{} |> ApiToken.changeset(attrs) |> Repo.insert() do
-        {:ok, token} -> {:ok, {raw, token}}
-        {:error, changeset} -> {:error, changeset}
-      end
+      with {:ok, token} <- insert_api_token(%ApiToken{}, attrs), do: {:ok, {raw, token}}
     else
       {:error, reason} -> {:error, reason}
     end

@@ -63,9 +63,9 @@ defmodule Barkpark.ContentStudioHelpersTest do
       assert Content.doc_to_form(nil, nil) == %{}
     end
 
-    test "returns title + status baseline when no schema" do
+    test "returns the title baseline when no schema" do
       doc = %{title: "Hi", status: "draft", content: %{}}
-      assert Content.doc_to_form(doc, nil) == %{"title" => "Hi", "status" => "draft"}
+      assert Content.doc_to_form(doc, nil) == %{"title" => "Hi"}
     end
 
     test "merges schema fields from doc.content" do
@@ -74,7 +74,6 @@ defmodule Barkpark.ContentStudioHelpersTest do
 
       assert Content.doc_to_form(doc, schema) == %{
                "title" => "Hi",
-               "status" => "draft",
                "body" => "yo"
              }
     end
@@ -85,7 +84,6 @@ defmodule Barkpark.ContentStudioHelpersTest do
 
       assert Content.doc_to_form(doc, schema) == %{
                "title" => "Hi",
-               "status" => "draft",
                "body" => ""
              }
     end
@@ -96,7 +94,6 @@ defmodule Barkpark.ContentStudioHelpersTest do
 
       assert Content.doc_to_form(doc, schema) == %{
                "title" => "",
-               "status" => "draft",
                "body" => ""
              }
     end

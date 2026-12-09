@@ -68,10 +68,13 @@ defmodule BarkparkWeb.Studio.DeskChromeCreateFreshTokenTest do
   test "control: the token keeps write: the desk creates the project and the workspace", c do
     {p, w} = {name(), name()}
 
+    # A redirect can stop a pane reader while it holds the sandbox connection.
+    render_async(c.view, 5_000)
     assert {:error, {:live_redirect, _}} = render_submit(c.view, "create-project", %{"name" => p})
     assert project?(c, p)
 
     {:ok, view, _html} = live(c.conn, "#{c.root}/_desk/#{c.type};#{c.id}")
+    render_async(view, 5_000)
     assert {:error, {:live_redirect, _}} = render_submit(view, "create-workspace", %{"name" => w})
     assert workspace?(w)
   end

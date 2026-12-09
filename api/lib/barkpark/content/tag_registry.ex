@@ -337,9 +337,9 @@ defmodule Barkpark.Content.TagRegistry do
   end
 
   @doc """
-  The registered tag names in scope, alphabetical: what the Studio Labels
-  editor offers as suggestions (task-3a5b9cda74564d1c). Same scope rules as
-  the publish gate (workspace plus the shared base vocabulary).
+  Up to 500 registered tag names in scope, in alphabetical order, for Studio's
+  suggestions. The publish gate checks the full registry in the same scope
+  (workspace plus the shared base vocabulary).
   """
   @spec registered_names(String.t(), keyword()) :: [String.t()]
   def registered_names(dataset, opts \\ []) when is_binary(dataset) do
