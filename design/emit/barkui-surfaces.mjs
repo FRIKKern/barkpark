@@ -50,8 +50,8 @@
 // On each ground the muted fill and the soft fills sit on one side (sideOf):
 // away from the label where every one of them fits there with both its steps,
 // else on the label's side. The muted fill stays 1.025:1 to 1.35:1 off the
-// ground in both emitted HSL and 8-bit paint. Muted text on it
-// reads at 4.5:1 or better. A dark ground has no room below for the muted
+// ground as the screen paints it, in 8-bit sRGB. Muted text on it reads at
+// 4.5:1 or better. A dark ground has no room below for the muted
 // fill and both steps, so in dark mode muted sits above the page.
 //
 // The skin's own colour, its primary, marks the main action, focus and the
@@ -102,9 +102,8 @@ export const pointedName = (role) => (BARK_ROLES.has(role) ? `--bark-${role}` : 
 const SUNKEN_LIGHT = 0.028;
 const DARK_SUNKEN_STEP = 1.05; // a dark sunken ground off base; its rim does the rest
 const RIM_STEP = 1.25; // a sunken well's inset rim off the base ground it is cut into
-const MUTED_MIN = 1.025;
-const MUTED_HSL_MIN = 1.027; // keep some room above the floor in the emitted HSL
-const MUTED_MAX = 1.35;
+const MUTED_MIN = 1.025; // a disabled fill off its ground, painted: still visible
+const MUTED_MAX = 1.35; // and still quieter than a control
 const SOFT_STEP = 1.1; // a tone's soft fill off its ground: visibly tinted
 const SOFT_CHROMA = 0.06; // a soft fill's OKLCH chroma, where the gamut allows it
 const DEPTH_STEP = { light: { up: 0.02, down: 0.022 }, dark: { up: 0.045, down: 0.02 } };
@@ -199,25 +198,23 @@ function sideOf(ground, label, fills) {
   return out;
 }
 
-// Keep each candidate whose emitted HSL and 8-bit paint meet the contrast
-// limits on its side. Move its lightness if needed. Keep the muted
-// fill's hue and as much of its chroma as sRGB can show.
+// The muted fill on `ground`, one candidate on each side: the given fill and
+// its mirror across the ground, each kept if it paints 1.025:1 to 1.35:1 off the
+// ground on its side, else walked in OKLCH lightness until it does. The fill's
+// hue and as much of its chroma as sRGB can show are kept.
 function mutedSides(muted, ground) {
   const { L: l, C, h } = srgbToOklch(muted);
   const groundL = L(ground);
   const groundRgb = paint(ground);
   const mutedSide = sideOfGround(muted, ground) || (l < groundL ? -1 : 1);
-  const ratios = (color) => ({ hsl: contrast(color, ground), painted: contrast(paint(color), groundRgb) });
+  const painted = (color) => contrast(paint(color), groundRgb);
   const onSide = (candidate, side) => {
     const fits = (color) => {
-      const { hsl, painted } = ratios(color);
-      return hsl >= MUTED_HSL_MIN && hsl <= MUTED_MAX
-        && painted >= MUTED_MIN && painted <= MUTED_MAX
-        && sideOfGround(color, ground) === side;
+      const ratio = painted(color);
+      return ratio >= MUTED_MIN && ratio <= MUTED_MAX && sideOfGround(color, ground) === side;
     };
     if (fits(candidate)) return candidate;
-    const { hsl, painted } = ratios(candidate);
-    const step = (Math.max(hsl, painted) > MUTED_MAX ? -side : side) * 0.001;
+    const step = (painted(candidate) > MUTED_MAX ? -side : side) * 0.001;
     for (let x = L(candidate) + step; x >= 0 && x <= 1; x += step) {
       const color = css(oklchToSrgb(x, C, h));
       if (fits(color)) return color;
