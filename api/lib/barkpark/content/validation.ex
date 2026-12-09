@@ -237,37 +237,9 @@ defmodule Barkpark.Content.Validation do
         }
   def check_tree(content, title, schema) do
     %{
-      errors: error_tree(content, title, schema),
+      errors: run_tree(content, title, schema, :error),
       warnings: run_tree(content, title, schema, :warning)
     }
-  end
-
-  @doc "The error tree for publish, flattened into field details with paths."
-  @spec publish_errors(map() | nil, String.t() | nil, map() | nil) :: map()
-  def publish_errors(content, title, schema) do
-    content
-    |> error_tree(title, schema)
-    |> Map.new(fn {field, node} -> {field, publish_messages(node, "/#{field}")} end)
-  end
-
-  defp error_tree(content, title, schema), do: run_tree(content, title, schema, :error)
-
-  defp publish_messages(node, path) when is_map(node) do
-    {own, children} = Map.pop(node, :__self__, [])
-
-    publish_messages(own, path) ++
-      Enum.flat_map(Enum.sort(children), fn {segment, child} ->
-        publish_messages(child, "#{path}/#{segment}")
-      end)
-  end
-
-  defp publish_messages(messages, path) when is_list(messages) do
-    Enum.map(messages, fn message ->
-      # Flat schemas can already include a path for structural findings.
-      if String.starts_with?(message, [path <> "/", path <> ": "]),
-        do: message,
-        else: "#{path}: #{message}"
-    end)
   end
 
   @doc """

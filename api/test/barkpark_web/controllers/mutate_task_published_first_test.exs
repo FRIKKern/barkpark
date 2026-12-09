@@ -22,8 +22,8 @@ defmodule BarkparkWeb.MutateTaskPublishedFirstTest do
   """
   use BarkparkWeb.ConnCase, async: true
 
-  alias Barkpark.{Auth, Content, LabelFixtures, Tasks, TenancyFixtures}
-  alias Barkpark.Content.DraftId
+  alias Barkpark.{Auth, Content, LabelFixtures, Repo, Tasks, TenancyFixtures}
+  alias Barkpark.Content.{DraftId, Validation}
 
   @token "barkpark-test-mutate-task-pf"
   @dataset "production"
@@ -159,6 +159,48 @@ defmodule BarkparkWeb.MutateTaskPublishedFirstTest do
     assert message =~ "discardDraft"
 
     assert get_task(id)["content"]["note"] == "published", "a refused patch writes nothing"
+  end
+
+  test "an advisory patch can update a published task with a schema-invalid tag", %{scope: scope} do
+    refute Validation.enforce?(@dataset)
+    id = mk_published_task!(scope, %{"note" => "before"})
+    {:ok, published} = Content.get_document(id, "task", @dataset, scope)
+
+    # A legacy task can predate both schema validation and the publish wall.
+    [tag | rest] = published.content["tags"]
+    tags = [Map.put(tag, "tag", "Elixir") | rest]
+
+    published
+    |> Ecto.Changeset.change(content: Map.put(published.content, "tags", tags))
+    |> Repo.update!()
+
+    LabelFixtures.exempt!(id, @dataset, "task")
+    LabelFixtures.register_tags!(@dataset, ["Elixir"])
+
+    resp = post_patch(id, %{"note" => "after"}, published.rev)
+    assert resp.status == 200, resp.resp_body
+    assert [%{"id" => ^id}] = Jason.decode!(resp.resp_body)["results"]
+    assert %{"note" => "after", "tags" => ^tags} = get_task(id)["content"]
+
+    assert {:error, :not_found} =
+             Content.get_document(DraftId.draft_id(id), "task", @dataset, scope)
+
+    {:ok, draft} = Content.unpublish_document(id, "task", @dataset, scope)
+    assert draft.content["tags"] == tags
+
+    resp =
+      post(
+        authed(),
+        "/v1/data/mutate/#{@dataset}",
+        Jason.encode!(%{"mutations" => [%{"publish" => %{"id" => id, "type" => "task"}}]})
+      )
+
+    assert %{"error" => %{"code" => "validation_failed", "details" => %{"tags" => [message]}}} =
+             json_response(resp, 422)
+
+    assert message =~ "/tags/0/tag"
+    assert {:ok, %{rev: rev}} = Content.get_document(draft.doc_id, draft.type, @dataset, scope)
+    assert rev == draft.rev
   end
 
   # ── C2: the pr-task-gate hotfix-override record ────────────────────────────

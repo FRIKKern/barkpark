@@ -83,6 +83,7 @@ defmodule Barkpark.Content.Lifecycle do
   If no draft exists, returns error.
 
   `opts` accepts `:source` and `:user_id` for lifecycle-hook context.
+  `:implicit_patch` uses the patch writer's schema verdict, including dataset enforcement.
   Fires `:before_publish` (halt-capable) and `:after_publish` (async).
   """
   def publish_document(published_doc_id, type, dataset, opts \\ []) do
@@ -184,16 +185,20 @@ defmodule Barkpark.Content.Lifecycle do
     end
   end
 
-  # Publish uses Studio's error tree for every dataset. Advisory mode lets
-  # authors save incomplete drafts while they work on those errors.
+  # Explicit publishes require valid content on every dataset. Implicit
+  # republishes use the writer's verdict and still check for empty list rows.
   defp validate_for_publish(draft, type, dataset, opts) do
     scope = Keyword.take(opts, [:workspace_id, :project_id])
 
     with {:ok, schema} <- Content.resolve_schema(type, dataset, scope),
          [] <- EmptyListMembers.findings(draft.content, schema) do
-      case Validation.publish_errors(draft.content, draft.title, schema) do
-        errors when errors == %{} -> :ok
-        errors -> {:error, {:schema_validation_failed, errors}}
+      if Keyword.get(opts, :implicit_patch, false) do
+        :ok
+      else
+        case Validation.validate(draft.content, draft.title, schema) do
+          {:ok, _content} -> :ok
+          {:error, errors} -> {:error, {:schema_validation_failed, errors}}
+        end
       end
     else
       :error -> :ok

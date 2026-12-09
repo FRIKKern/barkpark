@@ -22,7 +22,14 @@ defmodule BarkparkWeb.Studio.StudioLive.Shared.BulkTally do
 
   alias BarkparkWeb.Studio.StudioLive.Shared
 
-  defstruct ok: 0, halted: 0, err: 0, walled: 0, wall_detail: nil, unchanged: 0, taken: []
+  defstruct ok: 0,
+            halted: 0,
+            err: 0,
+            err_detail: nil,
+            walled: 0,
+            wall_detail: nil,
+            unchanged: 0,
+            taken: []
 
   @type t :: %__MODULE__{}
 
@@ -39,6 +46,9 @@ defmodule BarkparkWeb.Studio.StudioLive.Shared.BulkTally do
 
   def add(t, {:error, {:slug_taken, %{slug: slug}}}) when is_binary(slug),
     do: %{t | taken: [slug | t.taken]}
+
+  def add(t, {:error, {:schema_validation_failed, errors}}),
+    do: %{t | err: t.err + 1, err_detail: t.err_detail || Shared.format_field_errors(errors)}
 
   # Nothing to do is not a failure: publishing a document with no draft
   # (already published, no pending changes) or unpublishing one that is not
@@ -72,16 +82,16 @@ defmodule BarkparkWeb.Studio.StudioLive.Shared.BulkTally do
             gettext("%{n} blocked by the publish wall — %{reason}",
               n: walled,
               reason: to_string(t.wall_detail)
-            ) <> paren(halted > 0 && cancelled(halted)) <> paren(err > 0 && failed(err))
+            ) <> paren(halted > 0 && cancelled(halted)) <> paren(err > 0 && failed(t))
 
         halted > 0 ->
-          head <> ". " <> cancelled(halted) <> paren(err > 0 && failed(err)) <> "."
+          head <> ". " <> cancelled(halted) <> paren(err > 0 && failed(t)) <> "."
 
         err == 0 ->
           head
 
         true ->
-          head <> paren(failed(err))
+          head <> paren(failed(t))
       end
 
     taken_note(base, Enum.reverse(t.taken))
@@ -94,7 +104,10 @@ defmodule BarkparkWeb.Studio.StudioLive.Shared.BulkTally do
     do: gettext("Unpublished %{done} of %{total}", done: ok, total: total)
 
   defp cancelled(n), do: gettext("%{n} cancelled by plugin rules", n: n)
-  defp failed(n), do: gettext("%{n} failed", n: n)
+  defp failed(%{err: n, err_detail: nil}), do: gettext("%{n} failed", n: n)
+
+  defp failed(%{err: n, err_detail: reason}),
+    do: gettext("%{n} failed: %{reason}", n: n, reason: reason)
 
   defp paren(false), do: ""
   defp paren(said), do: " (" <> said <> ")"

@@ -53,6 +53,17 @@ defmodule BarkparkWeb.Studio.StudioLive.SharedPublishWallTest do
     assert Phoenix.Flash.get(socket.assigns.flash, :error) == "Action failed"
   end
 
+  test "a schema refusal names the field in both Studio publish flashes" do
+    error = {:error, {:schema_validation_failed, %{"author" => ["Required"]}}}
+    {:noreply, socket} = Shared.do_action(socket(), fn _, _ -> error end, "Published")
+    assert Phoenix.Flash.get(socket.assigns.flash, :error) == "author: Required"
+
+    tally = Shared.BulkTally.add(%Shared.BulkTally{}, error)
+
+    assert Shared.BulkTally.flash(tally, :publish, 1) ==
+             "Published 0 of 1 (1 failed: author: Required)"
+  end
+
   # VERBATIM emitter fixture — `Barkpark.Content.TagRegistry` (tag_registry.ex:189)
   # emits exactly this shape: `%{unknown: [name], suggestions: %{name => [nearest]}}`.
   test "an unknown_tag rejection names the tag and its suggestion, not 'Action failed'" do

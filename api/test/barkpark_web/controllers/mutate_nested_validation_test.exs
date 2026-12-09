@@ -201,7 +201,14 @@ defmodule BarkparkWeb.MutateNestedValidationTest do
   @tag :gh36292_regression
   @tag mode: :advisory, require_author: true
   test "publish refuses a blank top-level required reference on an advisory dataset", ctx do
-    assert_publish_refused(ctx, %{"author" => %{}}, "author", "/author: Required")
+    assert_publish_refused(ctx, %{"author" => %{}}, "author", "Required")
+
+    Application.put_env(:barkpark, Validation, enforce_datasets: [ctx.dataset])
+
+    assert json_response(create(ctx, "invalid-write", %{"author" => %{}}), 422)["error"][
+             "details"
+           ] ==
+             %{"author" => ["Required"]}
   end
 
   @tag :gh36292_regression

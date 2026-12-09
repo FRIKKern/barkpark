@@ -12,8 +12,13 @@ defmodule BarkparkWeb.Studio.DeskListBulkTest do
   @list ~s(#{@pane} [role="list"])
   @bar ~s(#{@pane} [role="region"][aria-label="Bulk actions"])
 
-  setup do
+  setup tags do
     {workspace, project} = TenancyFixtures.ensure_default_scope!()
+
+    fields = [
+      %{"name" => "title", "title" => "Title", "type" => "string"}
+      | Map.get(tags, :extra_fields, [])
+    ]
 
     {:ok, _} =
       Content.upsert_schema(
@@ -21,7 +26,7 @@ defmodule BarkparkWeb.Studio.DeskListBulkTest do
           "name" => @type_name,
           "title" => "Bulk items",
           "visibility" => "public",
-          "fields" => [%{"name" => "title", "title" => "Title", "type" => "string"}]
+          "fields" => fields
         },
         @dataset
       )
@@ -34,6 +39,26 @@ defmodule BarkparkWeb.Studio.DeskListBulkTest do
       base: base,
       scope: [workspace_id: workspace.id, project_id: project.id]
     }
+  end
+
+  @tag extra_fields: [
+         %{"name" => "author", "type" => "reference", "validation" => %{"required" => true}}
+       ]
+  test "bulk publish shows the schema refusal and keeps the draft", c do
+    seed_rows(c, 1, [1])
+    view = open_list(c)
+    select_documents(view)
+    view |> element(checkbox(1)) |> render_click()
+    publish(view)
+
+    assert_push_event(
+      view,
+      "desk:bulk-toast",
+      %{title: "Published 0 of 1", description: "1 failed: author: Required"},
+      5_000
+    )
+
+    assert_draft(c, 1)
   end
 
   test "Select documents shows row checkboxes and Publish selected publishes the inclusive range",
