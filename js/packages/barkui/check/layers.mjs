@@ -50,6 +50,7 @@ import { HOLDER_UNREAD, HOLDERS_UNLISTED, placementSource, SHADOW_ABOVE } from '
 import { source } from './probes.mjs'
 
 const STEP_MS = 5000
+const CENSUS_TIMEOUT_MS = 5000
 
 /** Runs in the check's world, after installHelpers, installBoundary and installDrawn (it is serialised). */
 export function installLayers() {
@@ -818,11 +819,12 @@ export async function installCensus(page, own, { script = true } = {}) {
   const code = (on) => `(${source(census)})(${placementSource(source)}, ${on})`
   await cdp.send('Page.addScriptToEvaluateOnNewDocument', { source: code(script), worldName: 'barkui-census' })
   await cdp.send('Page.addScriptToEvaluateOnNewDocument', { source: `(${source(tellRoots)})()` })
-  const run = async (expression) => {
+  const evaluate = async (expression) => {
     const { result, exceptionDetails } = await cdp.send('Runtime.evaluate', { expression, contextId: id, returnByValue: true })
     if (exceptionDetails) throw new Error(`the census: ${String(exceptionDetails.exception?.description ?? exceptionDetails.text).split('\n')[0]}`)
     return result.value
   }
+  const evaluateWithin = (answer) => limit(answer, CENSUS_TIMEOUT_MS, 'barkCensus Runtime.evaluate')
   // A page the context makes that is not one of `own` is closed and counted; the next look refuses it by name, once
   // each (docs/PARTS.md "The top layer").
   let others = 0
@@ -833,9 +835,10 @@ export async function installCensus(page, own, { script = true } = {}) {
   })
   let ready = false
   const ensure = async () => {
-    if (!ready && (id === null || !(await run('typeof __barkCensus === "function"').catch(() => false)))) {
-      id = (await cdp.send('Page.createIsolatedWorld', { frameId, worldName: 'barkui-census-late' })).executionContextId
-      await run(code(script))
+    if (!ready && (id === null || !(await evaluateWithin(evaluate('typeof __barkCensus === "function"').catch(() => false))))) {
+      const world = await limit(cdp.send('Page.createIsolatedWorld', { frameId, worldName: 'barkui-census-late' }), CENSUS_TIMEOUT_MS, 'barkCensus Page.createIsolatedWorld')
+      id = world.executionContextId
+      await evaluateWithin(evaluate(code(script)))
     }
     ready = true
   }
@@ -843,11 +846,12 @@ export async function installCensus(page, own, { script = true } = {}) {
     await ensure()
     const opened = Array.from({ length: others }, () => REFUSED.page)
     others = 0
-    return [...opened, ...(await run(`__barkCensus(${JSON.stringify(part.name)}, ${JSON.stringify((part.json.layers ?? []).map((l) => l.box))})`)).map(said)]
+    const names = await evaluateWithin(evaluate(`__barkCensus(${JSON.stringify(part.name)}, ${JSON.stringify((part.json.layers ?? []).map((l) => l.box))})`))
+    return [...opened, ...names.map(said)]
   }
   look.placement = async (name) => {
     await ensure()
-    return [...(await run(`__barkPlacement(${JSON.stringify(name)})`)), ...(await shadowAbove(name))]
+    return [...(await evaluateWithin(evaluate(`__barkPlacement(${JSON.stringify(name)})`))), ...(await shadowAbove(name))]
   }
   /** Each element that holds a stage of the part and hosts a shadow root, of any mode and however it was made: asked
       of the browser's own tree, at the look, element by element. A holder the browser gives no answer for fails. */
@@ -877,7 +881,7 @@ export async function installCensus(page, own, { script = true } = {}) {
     } catch (e) {
       fails.push(HOLDERS_UNLISTED(name, e.message))
     } finally {
-      await cdp.send('Runtime.releaseObjectGroup', { objectGroup }).catch(() => {})
+      await limit(cdp.send('Runtime.releaseObjectGroup', { objectGroup }).catch(() => {}), ASK_MS, 'releasing the census holders with Runtime.releaseObjectGroup')
       holderReads.looks++
       holderReads.ms += Date.now() - t0
     }

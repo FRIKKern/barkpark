@@ -6,6 +6,7 @@
 // their rules, adopted sheets, and animations started from script. For style
 // attributes it asks the census's world for placement's fails each time it
 // looks (placement.mjs; docs/PARTS.md "Placement" says what is read and when).
+import { limit } from './limit.mjs'
 import { source } from './probes.mjs'
 
 // UI SDK's own sheets (writeStyle in foundation/platform/style.js): it writes them when a
@@ -71,6 +72,9 @@ async function snapshot([own, ms]) {
   return { sheets, adopted, animated }
 }
 
+// Bare evaluations, including the reads after a press, need a deadline beyond the page’s own timers.
+const WORLD_TIMEOUT_MS = 6000
+
 /** Runs functions in an isolated world of the page's main frame: it shares the DOM with the page but
     none of its script, so nothing the page (a demo) does to its globals or prototypes reaches it.
     `fn` is serialised; it gets one JSON argument and may return a promise. */
@@ -78,11 +82,12 @@ export async function isolate(page, name) {
   const cdp = await page.context().newCDPSession(page)
   const { frameTree } = await cdp.send('Page.getFrameTree')
   const { executionContextId } = await cdp.send('Page.createIsolatedWorld', { frameId: frameTree.frame.id, worldName: name, grantUniveralAccess: true })
-  return async (fn, arg = null) => {
+  return async (fn, arg = null, ms = WORLD_TIMEOUT_MS) => {
     // In a world with the check's helpers, every call first lets what moves and has an end come to rest, inside
     // settle's bound (toRest, probes.mjs): a call reads on a page at rest, or the gate there is red by name.
     const expression = `(async () => { await globalThis.__barkCheck?.toRest?.(); return (${source(fn)})(${JSON.stringify(arg)}) })()`
-    const { result, exceptionDetails } = await cdp.send('Runtime.evaluate', { expression, contextId: executionContextId, returnByValue: true, awaitPromise: true })
+    const answer = cdp.send('Runtime.evaluate', { expression, contextId: executionContextId, returnByValue: true, awaitPromise: true })
+    const { result, exceptionDetails } = await limit(answer, ms, `${name} Runtime.evaluate`)
     if (exceptionDetails) throw new Error(String(exceptionDetails.exception?.description ?? exceptionDetails.text).split('\n')[0])
     return result.value
   }
@@ -92,7 +97,10 @@ export async function isolate(page, name) {
     idle (null when it has not been within IDLE_MS). */
 export async function styleReader(page) {
   const run = await isolate(page, 'barkui-guard')
-  return (idle = false) => run(snapshot, [UI_SDK_SHEETS, idle ? IDLE_MS : 0])
+  return (idle = false) => {
+    const wait = idle ? IDLE_MS : 0
+    return run(snapshot, [UI_SDK_SHEETS, wait], wait + WORLD_TIMEOUT_MS)
+  }
 }
 
 /** Whether a UI SDK sheet the baseline holds is missing from the page: one UI SDK may not have written yet. */
