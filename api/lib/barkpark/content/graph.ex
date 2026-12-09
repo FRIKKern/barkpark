@@ -373,8 +373,6 @@ defmodule Barkpark.Content.Graph do
 
     state = drafts_bfs([root_slug], 1, depth, direction, index, state)
 
-    edges = Enum.reverse(state.edges)
-
     visited = MapSet.to_list(state.visited)
 
     nodes =
@@ -394,10 +392,9 @@ defmodule Barkpark.Content.Graph do
       |> Enum.filter(fn e -> e.dangling and e.from_id in visited end)
       |> Kernel.++(recovered)
 
-    # The recovered edges never reached `state.edges` (they were not in the
-    # index the BFS walked), so they are appended to the rendered edge list —
-    # the payload must show the broken reference, not only its phantom node.
-    edges = edges ++ Enum.reject(recovered, fn e -> e in edges end)
+    # Append recovered references so the payload links to their phantom nodes.
+    # Typed and untyped recovered references can also render identically.
+    edges = state.edges |> Enum.reverse(Enum.map(recovered, &render_drafts_edge/1)) |> Enum.uniq()
 
     phantoms =
       dangling_edges
@@ -422,7 +419,7 @@ defmodule Barkpark.Content.Graph do
     %{
       root: root_slug,
       nodes: nodes ++ phantoms,
-      edges: Enum.map(edges, &render_drafts_edge/1),
+      edges: edges,
       dependents: dependents,
       # A capped corpus truncates the graph just as surely as a BFS bound does,
       # so it flips the SAME flag — a consumer that only reads `truncated` is
@@ -909,17 +906,20 @@ defmodule Barkpark.Content.Graph do
         frontier
         |> drafts_frontier_edges(dir, index)
         |> Enum.reject(fn {_, edge} ->
-          MapSet.member?(state.seen_edges, strip_drafts_edge(edge))
+          MapSet.member?(state.seen_edges, render_drafts_edge(edge))
         end)
 
       {visible, cache} = visible_drafts_edges(candidates, index.opts, state.visibility)
       state = %{state | visibility: cache}
 
-      # Stored twins must pass visibility with their UUIDs before sharing a slot.
-      level_edges =
-        visible
-        |> Enum.map(fn {slug, edge} -> {slug, strip_drafts_edge(edge)} end)
-        |> Enum.uniq_by(fn {_, edge} -> edge end)
+      # Stored twins pass visibility with their UUIDs before sharing a slot.
+      # Any visible, resolved variant permits traversal. Phantom recovery uses
+      # the original live and recovered references, which still carry their metadata.
+      level_candidates =
+        Enum.map(visible, fn {slug, edge} -> {render_drafts_edge(edge), slug, edge.dangling} end)
+
+      traversable = for {edge, _, false} <- level_candidates, into: MapSet.new(), do: edge
+      level_edges = Enum.uniq_by(level_candidates, &elem(&1, 0))
 
       {kept, fanned?} =
         if length(level_edges) > @fan_out,
@@ -930,13 +930,13 @@ defmodule Barkpark.Content.Graph do
         if fanned?, do: %{state | truncated: true, reason: state.reason || :fan_out}, else: state
 
       {next_frontier, state} =
-        Enum.reduce(kept, {[], state}, fn {slug, edge}, {acc, st} ->
+        Enum.reduce(kept, {[], state}, fn {edge, slug, _dangling}, {acc, st} ->
           neighbor = drafts_other_end(edge, slug)
           st = %{st | edges: [edge | st.edges], seen_edges: MapSet.put(st.seen_edges, edge)}
 
           cond do
             # Dangling targets are phantoms, never traversable real nodes.
-            edge.dangling or is_nil(neighbor) ->
+            not MapSet.member?(traversable, edge) or is_nil(neighbor) ->
               {acc, st}
 
             MapSet.member?(st.visited, neighbor) ->
@@ -989,8 +989,6 @@ defmodule Barkpark.Content.Graph do
   end
 
   defp drafts_edge_key(edge), do: {edge.from_id, edge.to_id, edge.kind}
-
-  defp strip_drafts_edge(edge), do: Map.drop(edge, [:from_uuid, :to_uuid])
 
   defp drafts_other_end(%{from_id: from, to_id: to}, slug) do
     cond do

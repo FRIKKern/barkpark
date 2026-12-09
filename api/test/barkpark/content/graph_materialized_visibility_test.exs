@@ -324,6 +324,91 @@ defmodule Barkpark.Content.GraphMaterializedVisibilityTest do
     assert MapSet.size(edge_keys.(capped)) == 200
   end
 
+  test "draft fan-out counts typed and untyped rich-text references as one rendered edge", c do
+    linked_note = %{
+      "name" => "linkedNote",
+      "fields" => [%{"name" => "target", "type" => "reference", "refType" => @type_name}]
+    }
+
+    body_field = %{
+      "name" => "body",
+      "type" => "richText",
+      "editor" => "blocks",
+      "blocks" => %{"of" => [linked_note]}
+    }
+
+    assert {:ok, _} =
+             Content.upsert_schema(
+               %{"name" => @type_name, "title" => "Graph note", "fields" => [body_field]},
+               @dataset,
+               workspace_id: c.workspace.id
+             )
+
+    target = insert!("rich-text-shared", c.scope)
+    ordinary = for i <- 1..199, do: insert!("rich-text-target-#{i}", c.scope)
+    overflow = insert!("rich-text-overflow", c.scope)
+
+    annotation = fn doc ->
+      %{
+        "id" => doc.doc_id,
+        "type" => "paragraph",
+        "content" => [
+          %{
+            "type" => "text",
+            "value" => doc.title,
+            "marks" => [%{"_type" => "internalLink", "_ref" => doc.doc_id}]
+          }
+        ]
+      }
+    end
+
+    body = [
+      %{"id" => "typed", "type" => "linkedNote", "target" => target.doc_id}
+      | Enum.map([target | ordinary], annotation)
+    ]
+
+    root_slug = "rich-text-fan-out-root"
+    root = insert!("drafts." <> root_slug, c.scope, %{"body" => body})
+    opts = Keyword.merge(c.viewer_opts, perspective: :drafts, root_pub_id: root_slug)
+
+    expected =
+      MapSet.new([target | ordinary], fn doc ->
+        %{from_id: root_slug, to_id: doc.doc_id, kind: "body", weight: nil, plugin_source: nil}
+      end)
+
+    result = Graph.traverse(root.id, opts)
+    assert %{truncated: false, truncation_reason: nil} = result
+    assert length(result.edges) == 200
+    assert MapSet.new(result.edges) == expected
+
+    # The typed reference becomes dangling if the published document changes
+    # type. The untyped reference still reaches it and both share one slot.
+    Repo.update!(Ecto.Changeset.change(target, type: "other_graph_note"))
+    mixed = Graph.traverse(root.id, opts)
+    assert %{truncated: false, truncation_reason: nil} = mixed
+    assert mixed.edges == result.edges
+
+    slug = target.doc_id
+    assert Enum.any?(mixed.nodes, &match?(%{id: ^slug, phantom: false}, &1))
+
+    assert Enum.any?(
+             mixed.nodes,
+             &match?(
+               %{broken_id: ^slug, via_field: "body", refType: @type_name, phantom: true},
+               &1
+             )
+           )
+
+    Repo.update!(
+      Ecto.Changeset.change(root, content: %{"body" => body ++ [annotation.(overflow)]})
+    )
+
+    capped = Graph.traverse(root.id, opts)
+    assert %{truncated: true, truncation_reason: :fan_out} = capped
+    assert length(capped.edges) == 200
+    assert MapSet.size(MapSet.new(capped.edges)) == 200
+  end
+
   test "backlinks only count plugin edges supported by a visible reference", c do
     target = insert!("incoming-target", c.scope)
 
