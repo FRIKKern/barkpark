@@ -6,10 +6,19 @@ defmodule Barkpark.Plugins.Barkifact.Input do
   @title_scan_bytes 8192
   @inline_file_bytes 65_536
   @metadata ~w(description icon capabilities contract typeRef visibility)
+  @default_contract %{"version" => "1.0.0"}
+  @html_markup ~r{<!--.*?(?:-->|\z)|<(/?)([a-z][a-z0-9:-]*)(?=[\s/>])(?:"[^"]*"|'[^']*'|[^"'>])*>}is
 
   def document(params, previous) do
     content = Map.merge(previous.content, Map.take(params, @metadata))
     content = Map.put_new(content, "visibility", "private")
+
+    content =
+      Map.update(content, "contract", @default_contract, fn
+        nil -> @default_contract
+        contract -> contract
+      end)
+
     entry = Map.get(params, "entry", previous.content["entry"])
 
     validate_capabilities? = is_nil(previous.id) or Map.has_key?(params, "capabilities")
@@ -18,9 +27,15 @@ defmodule Barkpark.Plugins.Barkifact.Input do
          :ok <- validate_text([content, params["title"], params["files"]]),
          {:ok, title} <- title(params, previous.title),
          :ok <- validate_metadata(content, validate_capabilities?),
-         {:ok, files} <- merge_files(params, previous.content["files"] || [], previous.id != nil) do
+         {:ok, files} <-
+           merge_files(params, additional_files(previous.content), previous.id != nil) do
+      files = if files == [], do: [entry_file(entry)], else: files
       {:ok, title, Map.merge(content, %{"entry" => entry, "files" => files})}
     end
+  end
+
+  def additional_files(content) do
+    Enum.reject(content["files"] || [], &(&1["path"] == "index.html"))
   end
 
   def file_metadata(file), do: Map.drop(file, ["text"])
@@ -67,13 +82,46 @@ defmodule Barkpark.Plugins.Barkifact.Input do
 
   defp entry_title(entry) do
     prefix = binary_part(entry, 0, min(byte_size(entry), @title_scan_bytes))
-    prefix = Regex.replace(~r/<!--.*?(?:-->|\z)/s, prefix, "")
+    scan_title(prefix, 0)
+  end
 
-    case Regex.run(~r/<title(?:\s[^>]*)?>(.*?)<\/title\s*>/is, prefix, capture: :all_but_first) do
+  defp scan_title(html, template_depth) do
+    case Regex.run(@html_markup, html, return: :index) do
+      [{start, length}, {_, slash_length}, {tag_start, tag_length}] ->
+        tag = html |> binary_part(tag_start, tag_length) |> String.downcase()
+        scan_tag(tag, slash_length == 1, after_match(html, start + length), template_depth)
+
+      [{start, length}] ->
+        scan_title(after_match(html, start + length), template_depth)
+
+      nil ->
+        nil
+    end
+  end
+
+  defp scan_tag("title", false, html, 0) do
+    case Regex.run(~r/\A(.*?)<\/title\s*>/is, html, capture: :all_but_first) do
       [title] -> nonblank(title)
       nil -> nil
     end
   end
+
+  defp scan_tag("title", false, html, depth), do: skip_raw_text(html, ~r{</title\s*>}i, depth)
+
+  defp scan_tag("template", false, html, depth), do: scan_title(html, depth + 1)
+  defp scan_tag("template", true, html, depth), do: scan_title(html, max(depth - 1, 0))
+  defp scan_tag("script", false, html, depth), do: skip_raw_text(html, ~r{</script\s*>}i, depth)
+  defp scan_tag("style", false, html, depth), do: skip_raw_text(html, ~r{</style\s*>}i, depth)
+  defp scan_tag(_tag, _closing?, html, depth), do: scan_title(html, depth)
+
+  defp skip_raw_text(html, closing_tag, depth) do
+    case Regex.run(closing_tag, html, return: :index) do
+      [{start, length}] -> scan_title(after_match(html, start + length), depth)
+      nil -> nil
+    end
+  end
+
+  defp after_match(html, offset), do: binary_part(html, offset, byte_size(html) - offset)
 
   defp nonblank(value) when is_binary(value) do
     case String.trim(value) do

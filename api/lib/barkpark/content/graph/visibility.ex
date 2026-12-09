@@ -4,6 +4,7 @@ defmodule Barkpark.Content.Graph.Visibility do
   import Ecto.Query
   alias Barkpark.{Content, Repo}
   alias Barkpark.Content.{CallerContext, DraftId, Envelope}
+  alias Barkpark.Content.Graph.PluginEdgeVisibility
 
   # The composition root installs the plugin extractor collector so the
   # content graph can run the same pure extractors as the projector.
@@ -37,15 +38,19 @@ defmodule Barkpark.Content.Graph.Visibility do
   end
 
   def extract_edges(doc, opts) do
-    doc =
-      if caller = caller(opts) do
-        redact_source(doc, source_schema(doc, opts), caller)
-      else
-        doc
-      end
-
+    doc = redact_source(doc, opts)
     core = Content.extract_edges(doc, Keyword.delete(opts, :visible_to))
     collect_edges(core, doc)
+  end
+
+  def plugin_edges(doc), do: collect_edges([], doc)
+
+  def redact_source(doc, opts) do
+    if caller = caller(opts) do
+      redact_source(doc, source_schema(doc, opts), caller)
+    else
+      doc
+    end
   end
 
   def filter_indexed(edges, opts, docs_query) do
@@ -105,6 +110,7 @@ defmodule Barkpark.Content.Graph.Visibility do
       # order until the caller has enough visible edges to decide truncation.
       {values, docs, _checked, _remaining, _seen} =
         candidates
+        |> filter_task_dependencies()
         |> Stream.chunk_every(@payload_batch_size)
         |> Enum.reduce_while({[], cached, %{}, limit, MapSet.new()}, fn batch,
                                                                         {values, docs, checked,
@@ -126,6 +132,29 @@ defmodule Barkpark.Content.Graph.Visibility do
       {take(values, limit), cached}
     end
   end
+
+  defp filter_task_dependencies(candidates) do
+    outgoing =
+      for {_, {edge, %{type: "task"}, _}} <- candidates,
+          task_dependency?(edge),
+          do: edge
+
+    dependencies = PluginEdgeVisibility.task_dependencies([%{type: "task", outgoing: outgoing}])
+
+    Enum.reject(candidates, fn
+      {_, {edge, %{type: "task"}, _}} ->
+        task_dependency?(edge) and
+          not MapSet.member?(dependencies, {edge.from_id, edge.to_id, edge.kind})
+
+      _ ->
+        false
+    end)
+  end
+
+  defp task_dependency?(%{plugin_source: "tasks", kind: kind}),
+    do: kind in ["blocks", "discovered-from"]
+
+  defp task_dependency?(_edge), do: false
 
   defp distinct_visible(values, nil, seen), do: {values, seen}
 
@@ -179,14 +208,22 @@ defmodule Barkpark.Content.Graph.Visibility do
 
     docs = hydrate_payloads(requests, docs_query, cached)
 
-    checked =
+    readable =
       for {id, doc} <- docs,
-          {:ok, {schema, fields}} <- [Map.fetch(schemas, schema_key(doc))],
-          reduce: checked do
-        acc ->
-          keys = readable_edge_keys(doc, schema, fields, caller, opts_for.(doc))
-          Map.put(acc, id, keys)
+          {:ok, {schema, fields}} <- [Map.fetch(schemas, schema_key(doc))] do
+        {core, citations, plugin_refs} =
+          readable_edge_keys(doc, schema, fields, caller, opts_for.(doc))
+
+        source = %{plugin_refs: plugin_refs, plugin_scopes: PluginEdgeVisibility.scopes(doc)}
+        {id, core, citations, source}
       end
+
+    targets = readable |> Enum.map(&elem(&1, 3)) |> PluginEdgeVisibility.resolve_targets()
+
+    checked =
+      Enum.reduce(readable, checked, fn {id, core, citations, source}, acc ->
+        Map.put(acc, id, {core, citations, PluginEdgeVisibility.index(source, targets)})
+      end)
 
     visible =
       for {value, stored, requirement} <- batch,
@@ -337,27 +374,38 @@ defmodule Barkpark.Content.Graph.Visibility do
         |> MapSet.new(&edge_key/1)
       end
 
-    plugin = MapSet.new(collect_edges([], visible), &edge_key/1)
-    {core, plugin}
+    {citations, other_refs} =
+      visible
+      |> plugin_edges()
+      |> Enum.split_with(
+        &(Map.get(&1, :plugin_source) == "tasks" and &1.kind in ["papers", "wave_paper"])
+      )
+
+    plugin_refs =
+      for %{to_id: ref, kind: kind} = edge <- other_refs,
+          is_binary(ref),
+          do: {Map.get(edge, :plugin_source), kind, ref}
+
+    {core, MapSet.new(citations, &edge_key/1), plugin_refs}
   end
 
   defp visible_stored_edge?(_edge, _to, nil), do: false
 
-  defp visible_stored_edge?(%{plugin_source: nil} = edge, to, {core, _plugin}),
+  defp visible_stored_edge?(%{plugin_source: nil} = edge, to, {core, _citations, _plugin}),
     do: MapSet.member?(core, {Content.published_id(to), edge.kind, nil})
 
   defp visible_stored_edge?(
          %{plugin_source: "tasks", kind: kind, to_id: target_id},
          to,
-         {_core, plugin}
+         {_core, citations, _plugin}
        )
        when kind in ["papers", "wave_paper"] do
-    MapSet.member?(plugin, {Content.published_id(to), kind, "tasks"}) or
-      MapSet.member?(plugin, {target_id, kind, "tasks"})
+    MapSet.member?(citations, {Content.published_id(to), kind, "tasks"}) or
+      MapSet.member?(citations, {target_id, kind, "tasks"})
   end
 
-  defp visible_stored_edge?(edge, to, {_core, plugin}),
-    do: MapSet.member?(plugin, {Content.published_id(to), edge.kind, edge.plugin_source})
+  defp visible_stored_edge?(edge, _to, {_core, _citations, plugin}),
+    do: MapSet.member?(plugin, {edge.plugin_source, edge.kind, edge.to_id})
 
   defp edge_key(edge),
     do: {Content.published_id(edge.to_id), edge.kind, Map.get(edge, :plugin_source)}

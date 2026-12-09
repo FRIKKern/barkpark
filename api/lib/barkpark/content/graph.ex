@@ -203,7 +203,7 @@ defmodule Barkpark.Content.Graph do
 
   alias Barkpark.{Content, Repo}
   alias Barkpark.Content.{CallerContext, Document, DocumentAccess, DraftId, Edge, Envelope, Scope}
-  alias Barkpark.Content.Graph.Visibility
+  alias Barkpark.Content.Graph.{PluginEdgeVisibility, Visibility}
 
   @node_budget 1000
   @fan_out 200
@@ -396,7 +396,7 @@ defmodule Barkpark.Content.Graph do
       truncated: false,
       reason: nil,
       distance: %{root_slug => 0},
-      visibility: Map.new(live_docs, &{&1.id, &1})
+      visibility: materialised_visibility_cache(live_docs)
     }
 
     state = drafts_bfs([root_slug], 1, depth, direction, index, state)
@@ -617,6 +617,7 @@ defmodule Barkpark.Content.Graph do
       |> Enum.flat_map(fn doc ->
         drafts_edges_for_doc(doc, corpus_slugs, corpus_capped?, edge_opts)
       end)
+      |> resolve_drafts_paper_uuids(dataset, edge_opts)
       |> resolve_core_dangling(dataset, opts)
       |> filter_drafts_edges(opts)
 
@@ -657,9 +658,14 @@ defmodule Barkpark.Content.Graph do
         join: t in subquery(visible_targets),
         on: t.id == e.to_id,
         where: e.from_id in subquery(scoped_ids),
-        select:
-          {e, %{doc_id: f.doc_id, type: f.type, dataset: f.dataset, owner_id: f.owner_id},
-           t.doc_id},
+        select: %{
+          from_id: e.from_id,
+          to_id: e.to_id,
+          from_slug: f.doc_id,
+          to_slug: t.doc_id,
+          kind: e.kind,
+          plugin_source: e.plugin_source
+        },
         order_by: [asc: e.inserted_at, asc: e.id],
         limit: ^(limit + 1)
       )
@@ -671,19 +677,20 @@ defmodule Barkpark.Content.Graph do
     edges =
       rows
       # The current live extraction supersedes stored edges from the same slug.
-      |> Enum.reject(fn {_edge, source, _to} ->
-        MapSet.member?(live_slugs, Content.published_id(source.doc_id))
+      |> Enum.reject(fn row ->
+        MapSet.member?(live_slugs, Content.published_id(row.from_slug))
       end)
-      |> Enum.map(fn {edge, source, to} ->
+      |> Enum.map(fn row ->
         %{
-          from_id: Content.published_id(source.doc_id),
-          to_id: Content.published_id(to),
-          kind: edge.kind,
+          from_id: Content.published_id(row.from_slug),
+          to_id: Content.published_id(row.to_slug),
+          from_uuid: row.from_id,
+          to_uuid: row.to_id,
+          kind: row.kind,
           field: nil,
           refType: nil,
-          plugin_source: edge.plugin_source,
-          dangling: false,
-          stored: {edge, source, to}
+          plugin_source: row.plugin_source,
+          dangling: false
         }
       end)
 
@@ -695,7 +702,8 @@ defmodule Barkpark.Content.Graph do
   defp recover_visited_dangling(visited, live_edges, index, cache) do
     opts = index.opts
     dataset = opts[:dataset]
-    docs = hydrate_slugs(visited, dataset, opts, cache)
+    known_docs = Map.merge(cache.live_docs, cache.docs)
+    docs = hydrate_slugs(visited, dataset, opts, known_docs)
 
     if docs == [] do
       []
@@ -706,6 +714,7 @@ defmodule Barkpark.Content.Graph do
       recovered =
         docs
         |> Enum.flat_map(&drafts_edges_for_doc(&1, visited, false, opts))
+        |> resolve_drafts_paper_uuids(dataset, opts)
         |> resolve_core_dangling(dataset, opts)
         |> Enum.filter(& &1.dangling)
         |> filter_drafts_edges(opts)
@@ -718,12 +727,12 @@ defmodule Barkpark.Content.Graph do
 
       candidates =
         for slug <- Enum.uniq(Enum.map(recovered, & &1.from_id)),
-            %{stored: _} = edge <- Map.get(index.out, slug, []),
+            %{from_uuid: _} = edge <- Map.get(index.out, slug, []),
             MapSet.member?(keys, drafts_edge_key(edge)),
             do: {slug, edge}
 
-      cache = Map.merge(cache, Map.new(docs, &{&1.id, &1}))
-      {visible, _cache} = visible_drafts_edges(candidates, opts, cache, :all)
+      cache = %{cache | docs: Map.merge(cache.docs, Map.new(docs, &{&1.id, &1}))}
+      {visible, _cache} = visible_drafts_edges(candidates, opts, cache)
       stored_keys = MapSet.new(visible, fn {_, edge} -> drafts_edge_key(edge) end)
       Enum.reject(recovered, &MapSet.member?(stored_keys, drafts_edge_key(&1)))
     end
@@ -762,6 +771,49 @@ defmodule Barkpark.Content.Graph do
       Enum.find(group, fn d -> DraftId.draft?(d.doc_id) end) || hd(group)
     end)
   end
+
+  # Task citations may name either paper twin by UUID. Resolve those IDs
+  # inside the same scope as the drafts corpus before indexing edge endpoints.
+  defp resolve_drafts_paper_uuids(edges, dataset, opts) do
+    ids =
+      for edge <- edges,
+          paper_citation?(edge),
+          {:ok, _} <- [Ecto.UUID.dump(edge.to_id)],
+          uniq: true,
+          do: edge.to_id
+
+    case ids do
+      [] ->
+        edges
+
+      ids ->
+        owner_scoped? = Enum.any?(opts[:schemas], &(&1.name == "paper" and &1.owner_scoped))
+        paper_opts = Keyword.put(opts, :owner_scoped, owner_scoped?)
+        paper_ids = Content.corpus_scope_ids_query(["paper"], dataset, paper_opts)
+
+        slugs =
+          Document
+          |> DocumentAccess.scope_generic()
+          |> where([d], d.id in ^ids and d.id in subquery(paper_ids))
+          |> select([d], {d.id, d.doc_id})
+          |> Repo.all()
+          |> Map.new(fn {id, slug} -> {id, Content.published_id(slug)} end)
+
+        Enum.map(edges, fn edge ->
+          with true <- paper_citation?(edge),
+               {:ok, slug} <- Map.fetch(slugs, String.downcase(edge.to_id)) do
+            %{edge | to_id: slug, dangling: false}
+          else
+            _ -> edge
+          end
+        end)
+    end
+  end
+
+  defp paper_citation?(%{plugin_source: "tasks", kind: kind}),
+    do: kind in ["papers", "wave_paper"]
+
+  defp paper_citation?(_edge), do: false
 
   # THE BATCHED DANGLING PASS. Core edges leave `drafts_edges_for_doc/3` with
   # `dangling: nil` — `extract_edges/2`'s documented "NOT COMPUTED" marker under
@@ -891,8 +943,8 @@ defmodule Barkpark.Content.Graph do
         edge.dangling or MapSet.member?(state.visited, drafts_other_end(edge, slug))
       end)
 
-    {visible, docs} = visible_drafts_edges(candidates, index.opts, state.visibility, 1)
-    state = %{state | visibility: docs}
+    {visible, cache} = visible_drafts_edges(candidates, index.opts, state.visibility)
+    state = %{state | visibility: cache}
 
     if visible == [], do: state, else: %{state | truncated: true, reason: state.reason || :depth}
   end
@@ -908,27 +960,34 @@ defmodule Barkpark.Content.Graph do
           MapSet.member?(state.seen_edges, render_drafts_edge(edge))
         end)
 
-      # Visibility runs before the rendered edges share a fan-out slot.
-      {visible, docs} =
-        visible_drafts_edges(candidates, index.opts, state.visibility, @fan_out + 1)
+      {visible, cache} = visible_drafts_edges(candidates, index.opts, state.visibility)
+      state = %{state | visibility: cache}
 
-      state = %{state | visibility: docs}
-      {kept, extra} = Enum.split(visible, @fan_out)
+      # Stored twins pass visibility with their UUIDs before sharing a slot.
+      # Any visible, resolved variant permits traversal. Phantom recovery uses
+      # the original live and recovered references, which still carry their metadata.
+      level_candidates =
+        Enum.map(visible, fn {slug, edge} -> {render_drafts_edge(edge), slug, edge.dangling} end)
+
+      traversable = for {edge, _, false} <- level_candidates, into: MapSet.new(), do: edge
+      level_edges = Enum.uniq_by(level_candidates, &elem(&1, 0))
+
+      {kept, fanned?} =
+        if length(level_edges) > @fan_out,
+          do: {Enum.take(level_edges, @fan_out), true},
+          else: {level_edges, false}
 
       state =
-        if extra != [],
-          do: %{state | truncated: true, reason: state.reason || :fan_out},
-          else: state
+        if fanned?, do: %{state | truncated: true, reason: state.reason || :fan_out}, else: state
 
       {next_frontier, state} =
-        Enum.reduce(kept, {[], state}, fn {slug, edge}, {acc, st} ->
+        Enum.reduce(kept, {[], state}, fn {edge, slug, _dangling}, {acc, st} ->
           neighbor = drafts_other_end(edge, slug)
-          rendered = render_drafts_edge(edge)
-          st = %{st | edges: [rendered | st.edges], seen_edges: MapSet.put(st.seen_edges, rendered)}
+          st = %{st | edges: [edge | st.edges], seen_edges: MapSet.put(st.seen_edges, edge)}
 
           cond do
             # Dangling targets are phantoms, never traversable real nodes.
-            edge.dangling or is_nil(neighbor) ->
+            not MapSet.member?(traversable, edge) or is_nil(neighbor) ->
               {acc, st}
 
             MapSet.member?(st.visited, neighbor) ->
@@ -962,27 +1021,22 @@ defmodule Barkpark.Content.Graph do
   defp drafts_neighbor_edges(slug, :both, index),
     do: drafts_neighbor_edges(slug, :out, index) ++ drafts_neighbor_edges(slug, :in, index)
 
-  defp visible_drafts_edges(candidates, opts, cache, limit) do
-    # Live edges have already passed visibility, and stored edges have real
-    # targets. Prefer a resolving live variant when two render identically.
-    resolved_live =
-      for {_, %{dangling: false} = edge} <- candidates,
-          not Map.has_key?(edge, :stored),
-          into: %{},
-          do: {render_drafts_edge(edge), edge}
+  defp visible_drafts_edges(candidates, opts, cache) do
+    stored =
+      for {_, %{from_uuid: from, to_uuid: to} = edge} <- candidates do
+        %{from_id: from, to_id: to, kind: edge.kind, plugin_source: edge.plugin_source}
+      end
 
-    candidates =
-      Enum.map(candidates, fn
-        {slug, %{dangling: true} = edge} ->
-          {{slug, Map.get(resolved_live, render_drafts_edge(edge), edge)}, nil}
+    {visible, cache} = visible_materialised_edges(Enum.uniq(stored), opts, cache)
+    keys = MapSet.new(visible, &drafts_edge_key/1)
 
-        {_, edge} = candidate ->
-          {candidate, Map.get(edge, :stored)}
+    visible =
+      Enum.filter(candidates, fn
+        {_, %{from_uuid: from, to_uuid: to, kind: kind}} -> MapSet.member?(keys, {from, to, kind})
+        {_, _live_edge} -> true
       end)
 
-    query = maybe_published_only(scope_query(Document, opts), opts)
-    identity = fn {_, edge} -> render_drafts_edge(edge) end
-    Visibility.take_visible(candidates, opts, query, limit, cache, identity)
+    {visible, cache}
   end
 
   defp drafts_edge_key(edge), do: {edge.from_id, edge.to_id, edge.kind}
@@ -1120,6 +1174,146 @@ defmodule Barkpark.Content.Graph do
   end
 
   # Check the caller's projected source before crossing materialized edges.
+  defp visible_materialised_edges(edges, opts) do
+    {visible, _cache} = visible_materialised_edges(edges, opts, materialised_visibility_cache([]))
+    visible
+  end
+
+  defp materialised_visibility_cache(live_docs) do
+    %{docs: %{}, sources: %{}, live_docs: Map.new(live_docs, &{&1.id, &1})}
+  end
+
+  defp visible_materialised_edges([], _opts, cache), do: {[], cache}
+
+  defp visible_materialised_edges(edges, opts, cache) do
+    case Visibility.caller(opts) do
+      %CallerContext{} ->
+        docs = materialised_documents(edges, opts, cache)
+        {sources, source_cache} = materialised_sources(edges, opts, docs, cache.sources)
+        target_pks = PluginEdgeVisibility.resolve_targets(sources)
+        dependencies = PluginEdgeVisibility.task_dependencies(sources)
+
+        visible =
+          sources
+          |> Enum.flat_map(&readable_outbound_edges(&1, docs, target_pks, dependencies))
+          |> MapSet.new()
+
+        {Enum.filter(edges, &MapSet.member?(visible, &1)),
+         %{cache | docs: docs, sources: source_cache}}
+
+      _ ->
+        {edges, cache}
+    end
+  end
+
+  defp materialised_documents(edges, opts, cache) do
+    ids =
+      edges
+      |> Enum.flat_map(&[&1.from_id, &1.to_id])
+      |> Enum.uniq()
+      |> Enum.reject(&Map.has_key?(cache.docs, &1))
+
+    {live, missing} = Enum.split_with(ids, &Map.has_key?(cache.live_docs, &1))
+    fresh = Visibility.hydrate_docs(missing, scope_query(Document, opts), %{})
+
+    # A live-extracted document can be the target of a stored edge. Recheck
+    # the keyed read's scope using its UUID alone and reuse its payload.
+    live =
+      case live do
+        [] ->
+          %{}
+
+        ids ->
+          Document
+          |> where([d], d.id in ^ids)
+          |> scope_query(opts)
+          |> select([d], d.id)
+          |> Repo.all()
+          |> then(&Map.take(cache.live_docs, &1))
+      end
+
+    Enum.reduce(ids, cache.docs, fn id, acc ->
+      Map.put(acc, id, fresh[id] || live[id])
+    end)
+  end
+
+  defp materialised_sources(edges, opts, docs, cache) do
+    outgoing = Enum.group_by(edges, & &1.from_id)
+
+    fresh_docs =
+      for {id, _} <- outgoing, not Map.has_key?(cache, id), doc = docs[id], do: doc
+
+    edge_opts_for =
+      Visibility.schema_prefetch_fun(fresh_docs, Keyword.put(opts, :dangling, :skip))
+
+    Enum.flat_map_reduce(outgoing, cache, fn {id, edges}, acc ->
+      source = Map.get_lazy(acc, id, fn -> materialised_source(docs[id], edge_opts_for) end)
+
+      cond do
+        is_nil(source) ->
+          {[], Map.put(acc, id, nil)}
+
+        Enum.any?(edges, & &1.plugin_source) ->
+          source =
+            Map.put_new_lazy(source, :plugin_refs, fn -> plugin_refs(source.visible_source) end)
+
+          {[Map.put(source, :outgoing, edges)], Map.put(acc, id, source)}
+
+        true ->
+          {[Map.merge(source, %{outgoing: edges, plugin_refs: []})], Map.put(acc, id, source)}
+      end
+    end)
+  end
+
+  defp materialised_source(nil, _edge_opts_for), do: nil
+
+  defp materialised_source(doc, edge_opts_for) do
+    opts = edge_opts_for.(doc)
+
+    if schema = Enum.find(opts[:schemas], &(&1.name == doc.type)) do
+      visible_source = Visibility.redact_source(doc, opts)
+
+      %{
+        type: doc.type,
+        fields: MapSet.new(schema.fields || [], & &1["name"]),
+        visible_source: visible_source,
+        visible_refs:
+          MapSet.new(Content.extract_edges(visible_source, opts), &{&1.kind, &1.to_id}),
+        plugin_scopes: PluginEdgeVisibility.scopes(doc)
+      }
+    end
+  end
+
+  defp readable_outbound_edges(source, docs, pks_by_scope, dependencies) do
+    plugin_refs = PluginEdgeVisibility.index(source, pks_by_scope)
+
+    Enum.filter(source.outgoing, fn edge ->
+      case docs[edge.to_id] do
+        nil ->
+          false
+
+        target ->
+          if edge.plugin_source do
+            PluginEdgeVisibility.readable?(edge, plugin_refs, dependencies)
+          else
+            not MapSet.member?(source.fields, edge.kind) or
+              MapSet.member?(
+                source.visible_refs,
+                {edge.kind, Content.published_id(target.doc_id)}
+              )
+          end
+      end
+    end)
+  end
+
+  defp plugin_refs(visible_source) do
+    for %{kind: kind, to_id: ref} = edge <-
+          Visibility.plugin_edges(visible_source),
+        is_binary(ref) do
+      {Map.get(edge, :plugin_source), kind, ref}
+    end
+  end
+
   # Given an edge and the set of frontier ids, return the id on the OTHER side
   # (the neighbour we may visit). nil if neither end is in the frontier (cannot
   # happen for edges we just gathered, but keeps the reducer total).
@@ -1169,8 +1363,11 @@ defmodule Barkpark.Content.Graph do
     if opts[:dataset] do
       hydrated_docs
       |> Enum.flat_map(fn doc ->
+        edge_opts = edge_opts_for.(doc)
+
         doc
-        |> Content.extract_edges(edge_opts_for.(doc))
+        |> Visibility.redact_source(edge_opts)
+        |> Content.extract_edges(Keyword.delete(edge_opts, :visible_to))
         |> Enum.filter(& &1.dangling)
         |> cap_ghosts(doc.doc_id)
       end)
@@ -1390,10 +1587,7 @@ defmodule Barkpark.Content.Graph do
       projected =
         target.id
         |> Content.list_inbound_edges(edge_opts(opts))
-        |> Visibility.filter_indexed(
-          Keyword.put(opts, :visible_to, ctx),
-          maybe_published_only(scope_query(Document, opts), opts)
-        )
+        |> visible_materialised_edges(Keyword.put(opts, :visible_to, ctx))
         |> referencer_cards(opts)
         |> Enum.filter(fn row ->
           row.plugin_source ||
@@ -1532,8 +1726,11 @@ defmodule Barkpark.Content.Graph do
 
     rows =
       Enum.flat_map(docs, fn doc ->
+        edge_opts = edge_opts_for.(doc)
+
         doc
-        |> Content.extract_edges(edge_opts_for.(doc))
+        |> Visibility.redact_source(edge_opts)
+        |> Content.extract_edges(Keyword.delete(edge_opts, :visible_to))
         |> Enum.filter(& &1.dangling)
         |> Enum.map(fn e ->
           %{from_id: e.from_id, to_id: e.to_id, via_field: e.field, refType: e.refType}

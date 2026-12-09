@@ -83,22 +83,33 @@ defmodule Barkpark.Plugins.Barkifact.Store do
     end)
   end
 
-  def versions(doc) do
-    Repo.all(
-      from r in Revision,
-        where: r.document_id == ^doc.id and r.action == "publish",
-        where:
-          r.type == ^@type_name and r.workspace_id == ^doc.workspace_id and
-            r.project_id == ^doc.project_id and r.dataset_id == ^doc.dataset_id,
+  def versions(scope, id) do
+    # The document visibility and its history are read in one database snapshot.
+    rows =
+      from(d in scoped_id(scope, id),
+        left_join: r in Revision,
+        on:
+          r.document_id == d.id and r.action == "publish" and r.type == d.type and
+            r.workspace_id == d.workspace_id and r.project_id == d.project_id and
+            r.dataset_id == d.dataset_id,
         order_by: [desc: r.inserted_at, desc: r.id],
-        select: %{
-          rev: r.rev,
-          inserted_at: r.inserted_at,
-          actor: %{kind: r.actor_kind, id: r.actor_id, label: r.actor_label},
-          action: r.action,
-          title: r.title
-        }
-    )
+        select:
+          {r.id,
+           %{
+             rev: r.rev,
+             inserted_at: r.inserted_at,
+             actor: %{kind: r.actor_kind, id: r.actor_id, label: r.actor_label},
+             action: r.action,
+             title: r.title
+           }}
+      )
+      |> Repo.all()
+
+    case rows do
+      [] -> {:error, :not_found}
+      [{nil, _}] -> {:ok, []}
+      rows -> {:ok, Enum.map(rows, &elem(&1, 1))}
+    end
   end
 
   defp select_receipt_fields(query) do
@@ -120,6 +131,7 @@ defmodule Barkpark.Plugins.Barkifact.Store do
               SELECT file - 'text'
               FROM jsonb_array_elements(COALESCE(NULLIF(?->'files', 'null'::jsonb), '[]'::jsonb))
                 WITH ORDINALITY AS files(file, position)
+              WHERE file->>'path' IS DISTINCT FROM 'index.html'
               ORDER BY position
             )
             """,

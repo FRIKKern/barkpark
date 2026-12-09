@@ -70,6 +70,8 @@ defmodule Barkpark.Content.GraphMaterializedVisibilityTest do
   end
 
   test "hides an edge to a draft after a published twin starts winning slug resolution", c do
+    raw_opts = Keyword.put(c.opts, :perspective, :raw)
+    viewer_opts = Keyword.put(c.viewer_opts, :perspective, :raw)
     draft = insert!("drafts.archived-observatory", c.scope)
 
     source =
@@ -78,15 +80,15 @@ defmodule Barkpark.Content.GraphMaterializedVisibilityTest do
       })
 
     assert {:ok, %{added: 1}} = Projector.upsert_record(source, [dataset: @dataset] ++ c.scope)
-    assert endpoints(source, c.viewer_opts) == MapSet.new()
+    assert endpoints(source, viewer_opts) == MapSet.new()
 
     # Insert a published twin alongside the draft to model the stale edge.
     # The normal publish action consumes the draft and cascades its edges.
     twin = insert!("archived-observatory", c.scope)
     assert twin.id != draft.id
 
-    assert endpoints(source, c.opts) == MapSet.new([draft.id])
-    assert endpoints(source, c.viewer_opts) == MapSet.new()
+    assert endpoints(source, raw_opts) == MapSet.new([draft.id])
+    assert endpoints(source, viewer_opts) == MapSet.new()
   end
 
   test "hides a stale plugin edge after its private reference is removed", c do

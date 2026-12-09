@@ -134,6 +134,94 @@ defmodule Barkpark.Plugins.Barkifact.ApiTest do
       assert {:ok, _, _} = DateTime.from_iso8601(version["inserted_at"])
     end
 
+    test "publishes entry-only HTML that validates against the installed schema", ctx do
+      entry = "<main>Hällo</main>"
+      title = "Entry-only artifact"
+      receipt = publish(ctx, %{"entry" => entry, "title" => title})
+      doc = Repo.get_by!(Document, doc_id: receipt["id"], dataset_id: ctx.dataset.id)
+      [schema] = Barkifact.register_schemas(dataset: ctx.dataset.slug)
+
+      assert {:ok, _} = Validation.validate(doc.content, doc.title, schema)
+      assert doc.content["files"] == [file("index.html", entry, "text/html")]
+      assert doc.content["contract"] == %{"version" => "1.0.0"}
+
+      path = item(ctx, receipt)
+      detail = request(:get, path, ctx.token) |> json_response(200)
+      assert detail["entry"] == entry
+      assert detail["files"] == []
+
+      metadata = %{
+        "path" => "index.html",
+        "contentType" => "text/html",
+        "size" => byte_size(entry)
+      }
+
+      assert receipt["files"] == [metadata]
+
+      assert request(:get, ctx.root, ctx.token) |> json_response(200) |> Map.fetch!("barkifacts") ==
+               [receipt]
+
+      edited = "<main>Updated</main>"
+
+      updated =
+        request(:put, path, ctx.token, %{"entry" => edited, "ifRev" => receipt["rev"]})
+        |> json_response(200)
+
+      assert updated["files"] == [%{metadata | "size" => byte_size(edited)}]
+      doc = Repo.reload!(doc)
+      assert {:ok, _} = Validation.validate(doc.content, doc.title, schema)
+      assert doc.content["files"] == [file("index.html", edited, "text/html")]
+    end
+
+    test "version history uses the same snapshot as the visibility check", ctx do
+      view_token = token!(ctx.workspace, ["read"], "member")
+
+      receipt =
+        publish(ctx, %{"entry" => "<title>Shared revision</title>", "visibility" => "workspace"})
+
+      path = item(ctx, receipt)
+      handler = {__MODULE__, make_ref()}
+      test_pid = self()
+
+      # Republish after the document query completes, before any following history query.
+      :ok =
+        :telemetry.attach(
+          handler,
+          [:barkpark, :repo, :query],
+          fn _, _, metadata, _ ->
+            case metadata do
+              %{source: "documents", params: params, query: "SELECT " <> _, result: {:ok, _}}
+              when self() == test_pid ->
+                if receipt["id"] in params do
+                  :telemetry.detach(handler)
+
+                  updated =
+                    request(:put, path, ctx.token, %{
+                      "ifRev" => receipt["rev"],
+                      "title" => "Private revision",
+                      "visibility" => "private"
+                    })
+                    |> json_response(200)
+
+                  send(test_pid, {:private_revision, updated["rev"]})
+                end
+
+              _ ->
+                :ok
+            end
+          end,
+          nil
+        )
+
+      on_exit(fn -> :telemetry.detach(handler) end)
+
+      history = request(:get, path <> "/versions", view_token) |> json_response(200)
+      assert_received {:private_revision, private_rev}
+      assert [%{"rev" => ^private_rev}, _] = versions(ctx, receipt)
+      assert Enum.map(history["versions"], & &1["title"]) == ["Shared revision"]
+      request(:get, path <> "/versions", view_token) |> json_response(404)
+    end
+
     test "the ownership migration protects legacy documents and history with an empty policy registry",
          ctx do
       receipt = publish(ctx, %{"entry" => "<title>Legacy page</title>"})
@@ -562,6 +650,24 @@ defmodule Barkpark.Plugins.Barkifact.ApiTest do
       padding = "<!--" <> String.duplicate(" ", 8192) <> "-->"
       entry = padding <> "<title>Outside the scan</title>"
       assert publish(ctx, %{"entry" => entry, "title" => "Fallback"})["title"] == "Fallback"
+    end
+
+    test "ignores titles inside scripts, styles and nested templates", ctx do
+      fragments = [
+        ~s(<SCRIPT data-value=">">const example = "<title>Script</title>";</SCRIPT>),
+        ~s(<style>.example::after { content: "<title>Style</title>" }</style>),
+        "<template><template><title>Inner</title></template><title>Outer</title></template>"
+      ]
+
+      for fragment <- fragments do
+        assert publish(ctx, %{"entry" => fragment <> "<title>Real</title>"})["title"] == "Real"
+        assert publish(ctx, %{"entry" => fragment, "title" => "Fallback"})["title"] == "Fallback"
+      end
+
+      for tag <- ["script", "style", "template"] do
+        entry = "<#{tag}><title>Unclosed</title>"
+        assert publish(ctx, %{"entry" => entry, "title" => "Fallback"})["title"] == "Fallback"
+      end
     end
 
     test "accepts seated account sessions and enforces membership, write roles and CSRF", ctx do

@@ -1076,6 +1076,54 @@ defmodule Barkpark.Content.GraphTest do
     end
   end
 
+  @tag :requires_plugins
+  test "live drafts preserve inbound and outbound task citations by paper UUID" do
+    for type <- ["paper", "task"] do
+      assert {:ok, _} =
+               Content.upsert_schema(%{"name" => type, "title" => type, "fields" => []}, @dataset)
+    end
+
+    paper =
+      Repo.insert!(%Content.Document{
+        type: "paper",
+        doc_id: "uuid-cited-paper",
+        status: "published",
+        dataset: @dataset,
+        rev: Ecto.UUID.generate()
+      })
+
+    task =
+      Repo.insert!(%Content.Document{
+        type: "task",
+        doc_id: "drafts.uuid-citing-task",
+        status: "draft",
+        dataset: @dataset,
+        rev: Ecto.UUID.generate(),
+        content: %{"papers" => ["drafts." <> paper.id], "wave_paper" => paper.id}
+      })
+
+    task_slug = Content.published_id(task.doc_id)
+
+    opts = [dataset: @dataset, perspective: :drafts, visible_to: CallerContext.anonymous()]
+
+    expected =
+      for kind <- ["papers", "wave_paper"] do
+        %{
+          from_id: task_slug,
+          to_id: paper.doc_id,
+          kind: kind,
+          weight: nil,
+          plugin_source: "tasks"
+        }
+      end
+
+    for {root, direction} <- [{task, :out}, {paper, :in}] do
+      result = Graph.traverse(root, Keyword.put(opts, :direction, direction))
+      assert MapSet.new(result.nodes, & &1.id) == MapSet.new([task_slug, paper.doc_id])
+      assert Enum.sort_by(result.edges, & &1.kind) == expected
+    end
+  end
+
   test "a viewer sees only dangling references from readable fields" do
     {:ok, _} =
       Content.upsert_schema(

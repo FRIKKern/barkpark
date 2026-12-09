@@ -83,8 +83,8 @@ defmodule Barkpark.Plugins.Barkifact.Controller do
   end
 
   def versions(conn, %{"id" => id}) do
-    with {:ok, doc} <- Store.fetch(conn.assigns.barkifact_scope, id) do
-      json(conn, %{versions: Store.versions(doc)})
+    with {:ok, versions} <- Store.versions(conn.assigns.barkifact_scope, id) do
+      json(conn, %{versions: versions})
     else
       {:error, reason} -> reply_error(conn, reason)
     end
@@ -207,7 +207,7 @@ defmodule Barkpark.Plugins.Barkifact.Controller do
   defp details(doc) do
     Map.merge(receipt(doc), %{
       entry: doc.content["entry"],
-      files: doc.content["files"] || [],
+      files: Input.additional_files(doc.content),
       capabilities: doc.content["capabilities"],
       contract: doc.content["contract"],
       typeRef: doc.content["typeRef"]
@@ -220,7 +220,7 @@ defmodule Barkpark.Plugins.Barkifact.Controller do
   defp files_metadata(doc), do: Enum.map(published_files(doc), &Input.file_metadata/1)
 
   defp published_files(doc) do
-    [Input.entry_file(doc.content["entry"] || "") | doc.content["files"] || []]
+    [Input.entry_file(doc.content["entry"] || "") | Input.additional_files(doc.content)]
   end
 
   defp reply_error(conn, :not_found) do
