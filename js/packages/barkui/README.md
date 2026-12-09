@@ -65,6 +65,8 @@ Read from the sheet and pnpm-workspace.yaml. Last changed on 2026-12-07.
 |---|---|
 | ![The button in the ember skin, dark](docs/images/showroom-ember-dark.png) | ![The button in the fjord skin, light](docs/images/showroom-fjord-light.png) |
 
+[Pressed soft fills in every skin, scheme and surface](docs/images/pressed-soft.png). To retake the swatches from the built sheet, run `pnpm run shots docs/images --pressed-soft` after building the showroom.
+
 ## Where things live (one fact, one home)
 
 | What | Where |
