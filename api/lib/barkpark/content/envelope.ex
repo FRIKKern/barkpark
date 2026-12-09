@@ -1239,6 +1239,18 @@ defmodule Barkpark.Content.Envelope do
   def body_sources_readable?(schema, nil, owner_id),
     do: body_sources_readable?(schema, CallerContext.anonymous(), owner_id)
 
+  @doc false
+  def declared_body_source?(schema, name),
+    do: not is_nil(find_raw_field(raw_fields(schema), name))
+
+  @doc false
+  def bound_source_readable?(schema, name, %CallerContext{} = caller, owner_id) do
+    field = find_raw_field(raw_fields(schema), name)
+
+    not encrypted_anywhere?(field) and
+      not field_tree_any?(field, &(not field_visible?(&1, caller, owner_id)))
+  end
+
   defp restricted_anywhere?(field), do: field_tree_any?(field, &restricted?/1)
 
   defp field_tree_any?(field, predicate) when is_map(field) do

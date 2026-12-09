@@ -68,7 +68,17 @@ defmodule Barkpark.Groq.DocumentSource do
   import Ecto.Query
 
   alias Barkpark.Content
-  alias Barkpark.Content.{BoundBodyQuery, Document, DraftId, Envelope, Schema, Scope}
+
+  alias Barkpark.Content.{
+    BoundBodyQuery,
+    BoundBodyRender,
+    Document,
+    DraftId,
+    Envelope,
+    Schema,
+    Scope
+  }
+
   alias Barkpark.Content.WriteScope
   alias Barkpark.Groq.DocumentSource.BatchProbe
   alias Barkpark.Groq.{Evaluator, LimitError, Match, Pushdown, VirtualAsset}
@@ -179,7 +189,7 @@ defmodule Barkpark.Groq.DocumentSource do
 
   @impl true
   def fetch(state, constraints) do
-    key = candidate_key(state, constraints)
+    key = BoundBodyQuery.candidate_key(constraints, state.caller_context, &schema_for(&1, state))
 
     case Process.get({:groq_src_key, key}) do
       nil ->
@@ -247,7 +257,7 @@ defmodule Barkpark.Groq.DocumentSource do
   end
 
   defp scan_count_stored(state, constraints, cache, keep?) do
-    key = candidate_key(state, constraints)
+    key = BoundBodyQuery.candidate_key(constraints, state.caller_context, &schema_for(&1, state))
 
     case cache && Process.get({:groq_src_scan, key, cache}) do
       n when is_integer(n) ->
@@ -315,8 +325,7 @@ defmodule Barkpark.Groq.DocumentSource do
   # draft is then one ORDER BY ... LIMIT read, not every draft loaded).
   defp reads_no_content?(constraints, paths) do
     paths == [] and constraints.eq == [] and constraints.any == [] and
-      constraints.checks != [] and filter_paths(constraints) == [] and
-      not constraints_read_body?(constraints)
+      constraints.checks != [] and BoundBodyQuery.filter_paths(constraints) == []
   end
 
   # A `*[...]` whose filter is exact is read in SQL alone, as an exact slice
@@ -338,7 +347,7 @@ defmodule Barkpark.Groq.DocumentSource do
 
       true ->
         key = BatchProbe.cache_key(constraints)
-        fields = body_projection_fields(fields, state.caller_context)
+        fields = BoundBodyQuery.projection_fields(fields, state.caller_context)
         slot = {:groq_src_exact, key, fields}
 
         case Process.get(slot) do
@@ -394,7 +403,7 @@ defmodule Barkpark.Groq.DocumentSource do
   end
 
   defp scan_slice_stored(state, constraints, cache, keep?, rank, take) do
-    key = candidate_key(state, constraints)
+    key = BoundBodyQuery.candidate_key(constraints, state.caller_context, &schema_for(&1, state))
     slot = {:groq_src_scan_slice, key, cache}
 
     case Process.get(slot) do
@@ -418,118 +427,11 @@ defmodule Barkpark.Groq.DocumentSource do
     end
   end
 
-  # Candidate reads run the real predicate over the rendered rows. Drop raw
-  # projection tests here, including an entire OR when one branch reads one.
-  defp candidate_key(state, constraints) do
-    constraints =
-      if BoundBodyQuery.privileged?(state.caller_context) do
-        constraints
-      else
-        %{
-          constraints
-          | eq: Enum.reject(constraints.eq, fn {path, _} -> BoundBodyQuery.path?(path) end),
-            checks: Enum.reject(constraints.checks, &checks_body?/1),
-            any: Enum.reject(constraints.any, &probes_body?/1)
-        }
-      end
-
-    BatchProbe.cache_key(constraints)
-  end
-
-  defp checks_body?({:or, branches}), do: Enum.any?(branches, &constraints_read_body?/1)
-  defp checks_body?({:not, check}), do: checks_body?(check)
-  defp checks_body?({kind, _, _, _}) when kind in [:timestamp, :views], do: false
-  defp checks_body?({:id_path, _}), do: false
-  defp checks_body?(check), do: check |> check_path() |> BoundBodyQuery.path?()
-
-  defp constraints_read_body?(constraints),
+  defp reads_filter_paths?(type, constraints, state, extra \\ []),
     do:
-      Enum.any?(constraints.eq, fn {path, _value} -> BoundBodyQuery.path?(path) end) or
-        Enum.any?(constraints.checks, &checks_body?/1) or
-        Enum.any?(constraints.any, &probes_body?/1)
-
-  defp probes_body?(probes) do
-    Enum.any?(probes, fn
-      %{} = probe -> Enum.any?(Map.keys(probe), &BoundBodyQuery.path?([&1]))
-      _ -> false
-    end)
-  end
-
-  # A field-only fetch needs the full row to check the projection's sources.
-  defp body_projection_fields(fields, caller) when is_list(fields) do
-    if not BoundBodyQuery.privileged?(caller) and Enum.any?(fields, &BoundBodyQuery.path?([&1])),
-      do: :all,
-      else: fields
-  end
-
-  defp body_projection_fields(fields, _caller), do: fields
-
-  # True when rendering a document of `type` for this caller keeps every
-  # field the filter's equalities and checks read. When the type hides no
-  # field from the caller, nothing more is asked. Otherwise each path is
-  # judged by `Envelope.field_readable?/3`, which walks every segment, so a
-  # filter on another field of the same type still counts in SQL. A type
-  # that encrypts a field is never matched in SQL for a caller whose render
-  # drops the ciphertext: SQL sees the stored value, so `defined()` and `!=`
-  # on it would match documents the evaluator does not.
-  defp reads_filter_paths?(type, constraints, state, extra \\ []) do
-    caller = state.caller_context
-
-    if not BoundBodyQuery.privileged?(caller) and
-         (constraints_read_body?(constraints) or Enum.any?(extra, &BoundBodyQuery.path?/1)) do
-      false
-    else
-      reads_schema_paths?(type, constraints, state, extra)
-    end
-  end
-
-  defp reads_schema_paths?(type, constraints, state, extra) do
-    case Enum.uniq(filter_paths(constraints) ++ extra) do
-      [] ->
-        true
-
-      paths ->
-        schema = schema_for(type, state)
-
-        not Envelope.drops_ciphertext?(schema, state.caller_context) and
-          (Envelope.renders_all_fields?(schema, state.caller_context) or
-             Enum.all?(paths, &path_readable?(schema, &1, state.caller_context)))
-    end
-  end
-
-  defp filter_paths(constraints) do
-    eq = Enum.map(constraints.eq, fn {path, _value} -> path end)
-
-    {ors, plain} = Enum.split_with(constraints.checks, &match?({:or, _}, &1))
-
-    # A view count is not a content field; no schema hides it.
-    checks =
-      plain
-      |> Enum.reject(
-        &(match?({:views, _column, _op, _n}, &1) or match?({:timestamp, _, _, _}, &1) or
-            match?({:id_path, _}, &1))
-      )
-      |> Enum.map(&check_path/1)
-
-    branches = for {:or, branches} <- ors, branch <- branches, do: filter_paths(branch)
-
-    # Each branch is a list of paths, and a path is a list of segments, so the
-    # branches join one level deep: List.flatten/1 split every path into its
-    # segments, which path_readable?/3 then could not judge.
-    Enum.uniq(eq ++ checks ++ Enum.concat(branches))
-  end
-
-  defp check_path({:not, check}), do: check_path(check)
-  defp check_path({:length, path, _op, _n}), do: path
-  defp check_path({:range, path, _op, _value}), do: path
-  defp check_path({_kind, path, _arg}), do: path
-
-  # `field_readable?/3` takes a dotted name, so a segment holding a dot
-  # cannot be judged and is treated as unreadable.
-  defp path_readable?(schema, path, caller_context) do
-    Enum.all?(path, &(is_binary(&1) and not String.contains?(&1, "."))) and
-      Envelope.field_readable?(schema, Enum.join(path, "."), caller_context)
-  end
+      BoundBodyQuery.reads_exact_paths?(constraints, extra, state.caller_context, fn ->
+        schema_for(type, state)
+      end)
 
   @impl true
   def get(state, id) do
@@ -1443,6 +1345,16 @@ defmodule Barkpark.Groq.DocumentSource do
   # use. An equality tests the value at the path as `exact_condition/4` does,
   # which matches what GROQ matches, so an exact branch stays exact; `title`
   # keeps its column test.
+  defp check_condition({:body_candidate, check}, perspective) do
+    test =
+      case check do
+        {:eq, path, value} -> eq_condition(path, value)
+        _ -> check_condition(check, perspective)
+      end
+
+    dynamic(^BoundBodyQuery.external_body?() or ^test)
+  end
+
   defp check_condition({:or, []}, _perspective), do: dynamic(false)
 
   defp check_condition({:or, branches}, perspective) do
@@ -2178,21 +2090,21 @@ defmodule Barkpark.Groq.DocumentSource do
   # ── Rendering ────────────────────────────────────────────────────────────
 
   defp render(rows, state) do
-    rendered = Envelope.render_many_by_type(rows, &schema_for(&1, state), state.caller_context)
+    schema_for = &schema_for(&1, state)
     counts = if state.views, do: view_counts(rows), else: nil
 
     rows
-    |> Enum.zip(rendered)
+    |> BoundBodyRender.render(schema_for, state.caller_context, &body_targets(&1, state))
     |> Enum.map(fn {row, doc} ->
-      schema = schema_for(row.type, state)
-
-      doc
-      |> BoundBodyQuery.redact(row, schema, state.caller_context)
-      |> to_sanity()
-      |> put_item_types(schema)
-      |> put_views(row, counts)
+      doc |> to_sanity() |> put_item_types(schema_for.(row.type)) |> put_views(row, counts)
     end)
     |> apply_overlay(state.perspective)
+  end
+
+  defp body_targets(ids, state) do
+    touch_untyped()
+
+    state |> base_query() |> where([d], d.doc_id in ^ids) |> select_rendered() |> Repo.all()
   end
 
   # One read per dataset among `rows` (a query reads one dataset, so one

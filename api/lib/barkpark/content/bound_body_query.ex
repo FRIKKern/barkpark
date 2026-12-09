@@ -1,134 +1,285 @@
 defmodule Barkpark.Content.BoundBodyQuery do
   @moduledoc """
-  Query access to stored PortableDoc projections. A projection can copy any
-  field of its host document. Inline valuerefs can also carry values from
-  other documents, including snapshots whose target has since disappeared.
+  Access to stored PortableDoc projections in REST and GROQ queries. SQL
+  protects body filters and aggregates. Candidate reads in GROQ can also
+  narrow where the evaluator rechecks the rendered document.
   """
 
   import Ecto.Query
 
   alias Barkpark.Content.{CallerContext, Envelope, Schema}
-  alias Barkpark.PortableDoc.BodyWalk
+  alias Barkpark.Groq.DocumentSource.BatchProbe
+  alias Barkpark.PortableDoc.FieldVocabulary
 
   @fields ~w(body_html blocks body preview)
-  @valueref_marker "data-valueref="
 
-  def path?([root | _]), do: root in @fields
+  def projection_keys(%{fields: fields}) when is_list(fields),
+    do:
+      @fields --
+        Enum.map(
+          Enum.reject(fields, &FieldVocabulary.blocks_field?/1),
+          &(&1["name"] || &1[:name])
+        )
 
-  def path?(path) when is_binary(path),
-    do: path |> String.replace_prefix("content.", "") |> String.split(".", parts: 2) |> path?()
+  def projection_keys(_schema), do: @fields
 
-  def path?(_), do: false
+  def path?([root | _], keys), do: root in keys
+
+  def path?(path, keys) when is_binary(path),
+    do:
+      path |> String.replace_prefix("content.", "") |> String.split(".", parts: 2) |> path?(keys)
+
+  def path?(_, _), do: false
 
   def privileged?(:internal), do: true
   def privileged?(%CallerContext{is_admin: true}), do: true
   def privileged?(_), do: false
 
-  @doc """
-  Restrict the input of a REST operation on a body projection to rows whose
-  sources the reader can see. Owner-only access is evaluated on each row.
-  """
-  def scope(query, type, dataset, opts) do
-    caller = opts[:caller_context]
+  def caller(%CallerContext{} = caller), do: caller
+  def caller(:internal), do: :internal
+  def caller(_), do: CallerContext.anonymous()
 
-    if is_struct(caller, CallerContext) and not privileged?(caller) and requested?(opts) do
-      scope_type(query, type, dataset, opts, caller)
-    else
+  @doc "Guard the stored values read by one conjunction of REST filters."
+  def scope(query, type, dataset, opts) do
+    caller = caller(opts[:caller_context])
+    fields = Map.keys(opts[:filter_map] || %{})
+
+    if privileged?(caller) or not Enum.any?(fields, &path?(&1, @fields)) do
       query
+    else
+      {keys, readable} = policy(type, dataset, opts, caller)
+      if Enum.any?(fields, &path?(&1, keys)), do: where(query, ^readable), else: query
     end
   end
 
-  defp scope_type(query, type, dataset, opts, caller) when is_binary(type) do
-    schema =
-      case Schema.get_schema_for_redaction(type, dataset, opts) do
-        {:ok, schema} -> schema
-        :error -> nil
+  @doc "Body keys that are out of scope are absent from the sort and aggregate input."
+  def masked_content(type, dataset, opts, fields) do
+    caller = caller(opts[:caller_context])
+
+    if privileged?(caller) or not Enum.any?(fields, &path?(&1, @fields)) do
+      dynamic([d], d.content)
+    else
+      {keys, readable} = policy(type, dataset, opts, caller)
+
+      if Enum.any?(fields, &path?(&1, keys)) do
+        dynamic(
+          [d],
+          fragment(
+            "CASE WHEN ? THEN ? ELSE ? - ? END",
+            ^readable,
+            d.content,
+            d.content,
+            type(^keys, {:array, :string})
+          )
+        )
+      else
+        dynamic([d], d.content)
       end
-
-    scope_readable(query, schema, caller)
+    end
   end
 
-  defp scope_type(query, _type, _dataset, _opts, _caller), do: where(query, [d], false)
+  @doc "Search can span several schemas. Ignore body sort and aggregate keys for non-admins."
+  def search_options(type, dataset, opts) do
+    {order, _collation} = opts[:order] || {nil, nil}
+    fields = [opts[:collapse] | List.wrap(opts[:facet_fields])] ++ order_fields(order)
 
-  defp requested?(opts) do
-    opts[:bound_body_collapse] == true or path?(opts[:collapse]) or
-      Enum.any?(List.wrap(opts[:facet_fields]), &path?/1) or
-      Enum.any?(List.wrap(opts[:facet_ranges]), fn {field, _} -> path?(field) end) or
-      order_reads_body?(opts[:order]) or filter_reads_body?(opts[:filter_map])
+    if privileged?(opts[:caller_context]) or not Enum.any?(fields, &path?(&1, @fields)) do
+      opts
+    else
+      keys = projection_keys(schema(type, dataset, opts))
+
+      opts
+      |> reject_search_order(keys)
+      |> reject_search_collapse(keys)
+      |> Keyword.update(
+        :facet_fields,
+        [],
+        &Enum.reject(List.wrap(&1), fn field -> path?(field, keys) end)
+      )
+    end
   end
 
-  defp order_reads_body?({:field, field, _dir}), do: path?(field)
-  defp order_reads_body?({:field, field, _dir, _collation}), do: path?(field)
-  defp order_reads_body?({order, _collation}), do: order_reads_body?(order)
-  defp order_reads_body?(orders) when is_list(orders), do: Enum.any?(orders, &order_reads_body?/1)
-  defp order_reads_body?(_), do: false
-
-  defp filter_reads_body?(filters) when is_map(filters) do
-    Enum.any?(filters, fn
-      {"$or", branches} when is_list(branches) -> Enum.any?(branches, &filter_reads_body?/1)
-      {field, _} -> path?(field)
+  def order_fields(order) do
+    Enum.flat_map(List.wrap(order), fn
+      {:field, field, _dir} -> [field]
+      {:field, field, _dir, _collation} -> [field]
+      _ -> []
     end)
   end
 
-  defp filter_reads_body?(_), do: false
+  defp reject_search_order(opts, keys) do
+    case opts[:order] do
+      {order, collation} ->
+        kept =
+          Enum.reject(List.wrap(order), fn spec ->
+            Enum.any?(order_fields(spec), &path?(&1, keys))
+          end)
 
-  defp scope_readable(query, schema, caller) do
-    uid = caller.user_id
+        if kept == [],
+          do: Keyword.delete(opts, :order),
+          else: Keyword.put(opts, :order, {kept, collation})
 
-    cond do
-      Envelope.body_sources_readable?(schema, caller, nil) ->
-        without_valuerefs(query)
-
-      is_binary(uid) and Envelope.body_sources_readable?(schema, caller, uid) ->
-        query |> where([d], d.owner_id == ^uid) |> without_valuerefs()
-
-      true ->
-        where(query, [d], false)
+      nil ->
+        opts
     end
   end
 
-  # Stored blocks and cached HTML can each carry a pinned fallback. The
-  # presence of a valueref is sufficient to exclude the row for non-admins:
-  # the host schema cannot authorize the snapshot of an external field.
-  defp without_valuerefs(query) do
-    where(
-      query,
+  defp reject_search_collapse(opts, keys) do
+    if path?(opts[:collapse], keys), do: Keyword.delete(opts, :collapse), else: opts
+  end
+
+  defp policy(type, dataset, opts, caller) do
+    schema = schema(type, dataset, opts)
+    keys = projection_keys(schema)
+    uid = caller.user_id
+    external = external_body?(keys)
+
+    readable =
+      cond do
+        not is_binary(type) ->
+          dynamic(false)
+
+        Envelope.body_sources_readable?(schema, caller, nil) ->
+          dynamic(not (^external))
+
+        is_binary(uid) and Envelope.body_sources_readable?(schema, caller, uid) ->
+          dynamic([d], d.owner_id == ^uid and not (^external))
+
+        true ->
+          dynamic(false)
+      end
+
+    {keys, readable}
+  end
+
+  defp schema(type, dataset, opts) when is_binary(type) do
+    case Schema.get_schema_for_redaction(type, dataset, opts) do
+      {:ok, schema} -> schema
+      :error -> nil
+    end
+  end
+
+  defp schema(_type, _dataset, _opts), do: nil
+
+  # Either the structured body or its cached HTML can carry a snapshot.
+  def external_body?(keys \\ @fields) do
+    dynamic(
       [d],
-      not fragment(
-        ~S|coalesce(jsonb_path_exists(?, 'strict $.** \? (@.type == "valueref")', '{}', true), false)|,
-        d.content
-      ) and
-        fragment("strpos(coalesce(?->>'body_html', ''), ?) = 0", d.content, @valueref_marker) and
-        fragment("strpos(coalesce(?->>'body', ''), ?) = 0", d.content, @valueref_marker)
+      fragment(
+        ~S/coalesce(jsonb_path_exists(jsonb_build_array(?->'blocks', ?->'body'), 'strict $.** \? (@.type == "valueref" || @.type == "embed")', '{}', true), false)/,
+        fragment("? - ?", d.content, type(^(@fields -- keys), {:array, :string})),
+        fragment("? - ?", d.content, type(^(@fields -- keys), {:array, :string}))
+      ) or
+        fragment(
+          "concat(?, ?, ?) ~ 'data-(valueref|embed)='",
+          fragment("CASE WHEN ? THEN ?->>'body_html' END", ^("body_html" in keys), d.content),
+          fragment("CASE WHEN ? THEN ?->'body'->>'html' END", ^("body" in keys), d.content),
+          fragment("CASE WHEN ? THEN ?->>'body' END", ^("body" in keys), d.content)
+        )
     )
   end
 
-  @doc "Remove unreadable projections before GROQ evaluates filters and sorts."
-  def redact(rendered, row, schema, caller) do
-    cond do
-      privileged?(caller) or not Enum.any?(@fields, &Map.has_key?(rendered, &1)) ->
-        rendered
+  def candidate_key(constraints, caller, schema_for) do
+    if privileged?(caller) or not reads_body?(constraints) do
+      BatchProbe.cache_key(constraints)
+    else
+      # Push down positive tests on a stored scalar body where the schema
+      # allows it. External snapshots enter the candidate set independent of
+      # their text, so admission limits cannot depend on a hidden match.
+      public? =
+        is_list(constraints.types) and
+          Enum.all?(constraints.types, fn type ->
+            schema = schema_for.(type)
 
-      Envelope.body_sources_readable?(schema, caller, row.owner_id) and
-          not has_valuerefs?(row.content) ->
-        rendered
+            "body_html" in projection_keys(schema) and
+              Envelope.body_sources_readable?(schema, caller(caller), nil)
+          end)
 
-      true ->
-        Map.drop(rendered, @fields)
+      {eq, body_eq} =
+        Enum.split_with(constraints.eq, fn {path, _} -> not path?(path, @fields) end)
+
+      {checks, body_checks} = Enum.split_with(constraints.checks, &(not check_reads_body?(&1)))
+      any = Enum.reject(constraints.any, &probes_read_body?/1)
+
+      candidates =
+        if public? do
+          Enum.flat_map(body_eq, fn
+            {["body_html"] = path, value} -> [{:body_candidate, {:eq, path, value}}]
+            _ -> []
+          end) ++
+            for {:match, ["body_html"], _} = check <- body_checks, do: {:body_candidate, check}
+        else
+          []
+        end
+
+      BatchProbe.cache_key(%{constraints | eq: eq, checks: checks ++ candidates, any: any})
     end
   end
 
-  defp has_valuerefs?(content) do
-    has_marker?(Map.get(content, "body_html")) or
-      has_marker?(body_html(Map.get(content, "body"))) or
-      BodyWalk.collect(content, fn
-        %{"type" => "valueref"} -> [true]
-        _ -> []
-      end) != []
+  defp check_reads_body?({:or, branches}), do: Enum.any?(branches, &reads_body?/1)
+  defp check_reads_body?({:not, check}), do: check_reads_body?(check)
+  defp check_reads_body?(check), do: path?(check_path(check), @fields)
+
+  defp reads_body?(constraints),
+    do:
+      Enum.any?(constraints.eq, fn {path, _} -> path?(path, @fields) end) or
+        Enum.any?(constraints.checks, &check_reads_body?/1) or
+        Enum.any?(constraints.any, &probes_read_body?/1)
+
+  defp probes_read_body?(probes) do
+    Enum.any?(probes, fn
+      %{} = probe -> Enum.any?(Map.keys(probe), &path?([&1], @fields))
+      _ -> false
+    end)
   end
 
-  defp body_html(%{"html" => html}), do: html
-  defp body_html(body), do: body
+  def projection_fields(fields, caller) when is_list(fields) do
+    if not privileged?(caller) and Enum.any?(fields, &path?([&1], @fields)),
+      do: :all,
+      else: fields
+  end
 
-  defp has_marker?(value), do: is_binary(value) and String.contains?(value, @valueref_marker)
+  def projection_fields(fields, _caller), do: fields
+
+  def reads_exact_paths?(constraints, extra, caller, schema) do
+    if not privileged?(caller) and
+         (reads_body?(constraints) or Enum.any?(extra, &path?(&1, @fields))) do
+      false
+    else
+      case Enum.uniq(filter_paths(constraints) ++ extra) do
+        [] ->
+          true
+
+        paths ->
+          schema = schema.()
+
+          not Envelope.drops_ciphertext?(schema, caller) and
+            (Envelope.renders_all_fields?(schema, caller) or
+               Enum.all?(paths, &path_readable?(schema, &1, caller)))
+      end
+    end
+  end
+
+  def filter_paths(constraints) do
+    eq = Enum.map(constraints.eq, fn {path, _value} -> path end)
+
+    checks =
+      Enum.flat_map(constraints.checks, fn
+        {:or, branches} -> Enum.flat_map(branches, &filter_paths/1)
+        check -> if path = check_path(check), do: [path], else: []
+      end)
+
+    Enum.uniq(eq ++ checks)
+  end
+
+  defp check_path({:not, check}), do: check_path(check)
+  defp check_path({kind, path, _op, _n}) when kind in [:length, :range], do: path
+  defp check_path({_kind, path, _arg}), do: path
+  defp check_path(_check), do: nil
+
+  # Dotted names cannot represent a segment that itself contains a dot.
+  defp path_readable?(schema, path, caller) do
+    Enum.all?(path, &(is_binary(&1) and not String.contains?(&1, "."))) and
+      Envelope.field_readable?(schema, Enum.join(path, "."), caller)
+  end
 end

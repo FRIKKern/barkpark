@@ -155,14 +155,14 @@ defmodule Barkpark.Search.DocumentsRetriever do
     # so results, count, AND facets are all consistent over the same set.
     types = Keyword.get(opts, :types)
     base = if is_list(types) and types != [], do: where(base, [d], d.type in ^types), else: base
-    base = perspective_filter(base, perspective)
+    text_base = perspective_filter(base, perspective)
 
     # The query API's field filters (task-c7395e0d27e1121b). Applied to `base`,
     # so they run before the limit, and the count and every facet describe the
     # filtered match.
     filter_map = Keyword.get(opts, :filter_map)
     filtered? = is_map(filter_map) and map_size(filter_map) > 0
-    text_base = Barkpark.Content.BoundBodyQuery.scope(base, type, scope, opts)
+    opts = Barkpark.Content.BoundBodyQuery.search_options(type, scope, opts)
     base = apply_field_filters(text_base, filter_map, type, scope, opts)
 
     with_trgm_thresholds(browse?, config, relaxed, fn ->
