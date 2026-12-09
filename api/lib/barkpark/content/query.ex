@@ -1723,7 +1723,7 @@ defmodule Barkpark.Content.Query do
     "title" =>
       ~w(eq neq in nin contains notContains startsWith endsWith gt gte lt lte is has hasStrong
          neqOrMissing),
-    "status" => ~w(eq neq in nin contains startsWith endsWith is),
+    "status" => ~w(eq neq in nin contains startsWith endsWith is neqOrMissing),
     "doc_id" => ~w(eq neq in nin contains startsWith endsWith),
     "_id" => ~w(eq neq in nin contains startsWith endsWith),
     "type" => ~w(eq neq in nin contains startsWith endsWith),
@@ -2643,17 +2643,15 @@ defmodule Barkpark.Content.Query do
     do: where(query, [d], d.status not in ^vs)
 
   defp apply_field_op(query, "status", "neq", v), do: where(query, [d], d.status != ^v)
+
+  defp apply_field_op(query, "status", "neqOrMissing", v),
+    do: where(query, [d], fragment("? IS DISTINCT FROM ?", d.status, ^v))
+
   defp apply_field_op(query, "status", "is", "null"), do: where(query, [d], is_nil(d.status))
 
   defp apply_field_op(query, "status", "is", "notnull"),
     do: where(query, [d], not is_nil(d.status))
 
-  # WIDENED (gfr-w1-per-field-op-table). `status` is a PROMOTED COLUMN, so these
-  # three fell through to the generic JSONB arm and read `content->>'status'` —
-  # a key that does not exist on a column-backed field — returning 0 rows at
-  # 200 OK. Same `ilike` idiom as `title`, which has carried the full set all
-  # along; widening beats refusing here because the op is meaningful on the
-  # column and a working filter is what the caller asked for.
   defp apply_field_op(query, "status", "contains", v),
     do: where(query, [d], ilike(d.status, ^like_contains(v)))
 

@@ -7,7 +7,7 @@ defmodule BarkparkWeb.SearchMatchFilterParamsTest do
   """
   use BarkparkWeb.ConnCase, async: true
 
-  alias Barkpark.Content
+  alias Barkpark.{Auth, Content, TenancyFixtures}
 
   @ds "search-match-filter-params-test"
 
@@ -85,6 +85,46 @@ defmodule BarkparkWeb.SearchMatchFilterParamsTest do
            ]
 
     assert body["facets"]["fields"]["Format"] == [%{"label" => "Lydbok", "count" => 2}]
+  end
+
+  test "a reader can see the lifecycle facet but cannot facet on private authored status", %{
+    conn: conn
+  } do
+    type = "review_copy"
+    id = "facet-fixture"
+
+    assert {:ok, _} =
+             Content.upsert_schema(
+               %{
+                 "name" => type,
+                 "title" => "Review copy",
+                 "visibility" => "public",
+                 "fields" => [
+                   %{"name" => "status", "type" => "string", "visibility" => "private"}
+                 ]
+               },
+               @ds
+             )
+
+    assert {:ok, _} =
+             Content.create_document(
+               type,
+               %{"_id" => id, "title" => "Review copy", "status" => "advance_copy"},
+               @ds
+             )
+
+    assert {:ok, _} = Content.publish_document(id, type, @ds)
+
+    token = "search-facet-reader"
+    workspace_id = TenancyFixtures.default_workspace_id!()
+    assert {:ok, _} = Auth.create_token(token, "reader", @ds, ["read"], workspace_id)
+
+    reader = put_req_header(conn, "authorization", "Bearer " <> token)
+    body = reader |> search(q: "review copy", type: type) |> json_response(200)
+    assert body["facets"]["status"] == [%{"label" => "published", "count" => 1}]
+
+    assert %{"error" => %{"code" => "forbidden_field", "details" => %{"field" => "status"}}} =
+             reader |> search(q: "review copy", type: type, facet: "status") |> json_response(422)
   end
 
   test "suggest=true answers the same count without facets", %{conn: conn} do

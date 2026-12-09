@@ -582,6 +582,97 @@ defmodule BarkparkWeb.MutateControllerTest do
                Content.get_document("drafts." <> id, "order", "test")
     end
 
+    for verb <- ["replace", "createOrReplace"] do
+      test "#{verb} drops omitted authored status and keeps the archived lifecycle", %{conn: conn} do
+        id = "own-status-archived-omitted"
+
+        assert {:ok, _} =
+                 Content.create_document(
+                   "order",
+                   %{"_id" => id, "status" => "archived", "content" => %{"status" => "in_stock"}},
+                   "test"
+                 )
+
+        assert mutate(conn, [
+                 %{
+                   unquote(verb) => %{
+                     "_id" => "drafts." <> id,
+                     "_type" => "order",
+                     "slug" => "new"
+                   }
+                 }
+               ]).status == 200
+
+        assert {:ok, %{status: "archived", content: %{"slug" => "new"} = content}} =
+                 Content.get_document("drafts." <> id, "order", "test")
+
+        refute Map.has_key?(content, "status")
+      end
+    end
+
+    test "a nested replace without authored status keeps the archived lifecycle", %{conn: conn} do
+      id = "own-status-nested-omitted"
+
+      assert {:ok, _} =
+               Content.create_document(
+                 "order",
+                 %{"_id" => id, "status" => "archived", "content" => %{"status" => "in_stock"}},
+                 "test"
+               )
+
+      assert mutate(conn, [
+               %{
+                 "replace" => %{
+                   "_id" => "drafts." <> id,
+                   "_type" => "order",
+                   "content" => %{"slug" => "new"}
+                 }
+               }
+             ]).status == 200
+
+      assert {:ok, %{status: "archived", content: %{"slug" => "new"} = content}} =
+               Content.get_document("drafts." <> id, "order", "test")
+
+      refute Map.has_key?(content, "status")
+    end
+
+    test "REST lifecycle filters and GROQ authored status read different fields", %{conn: conn} do
+      for {id, authored, lifecycle} <- [
+            {"archived-order", "published", "archived"},
+            {"draft-order", "archived", "draft"}
+          ] do
+        assert {:ok, _} =
+                 Content.create_document(
+                   "order",
+                   %{"_id" => id, "status" => lifecycle, "content" => %{"status" => authored}},
+                   "test"
+                 )
+      end
+
+      rest = fn filter ->
+        conn
+        |> authed()
+        |> get("/v1/data/query/test/order", perspective: "raw", filter: %{"status" => filter})
+        |> json_response(200)
+      end
+
+      assert %{"result" => %{"documents" => [%{"_id" => "drafts.archived-order"}]}} =
+               rest.(%{"eq" => "archived"})
+
+      {workspace, project} = TenancyFixtures.ensure_default_scope!()
+      groq = "/w/#{workspace.slug}/p/#{project.slug}/v2025-02-19/data/query/test"
+      query = ~s(*[_type == "order" && status == "archived"]._id)
+
+      assert %{"result" => ["drafts.draft-order"]} =
+               conn
+               |> authed()
+               |> get(groq, query: query, perspective: "raw")
+               |> json_response(200)
+
+      assert %{"result" => %{"documents" => [%{"_id" => "drafts.draft-order"}]}} =
+               rest.(%{"neqOrMissing" => "archived"})
+    end
+
     # BACKWARD COMPATIBILITY, as a test rather than a claim: `post` declares no
     # `status` field, so the documented flat envelope reading is unchanged for
     # it — the lifecycle word lifts, and the off-vocabulary value is still
@@ -2824,11 +2915,7 @@ defmodule BarkparkWeb.MutateControllerTest do
       assert doc.status == "draft"
     end
 
-    # CELL 5 — NON-declaring type + `unset`. Still undeletable: a stored
-    # `content["status"]` (which a nested-content create can leave behind)
-    # survives the unset, byte-for-byte.
-    test "non-declaring type + unset: `status` is still undeletable, bytes unchanged",
-         %{conn: conn} do
+    test "unset removes a stored status even without a schema declaration", %{conn: conn} do
       seed!("post-unset", "post", %{"status" => "stored", "slug" => "s"})
 
       resp =
@@ -2838,10 +2925,33 @@ defmodule BarkparkWeb.MutateControllerTest do
 
       assert resp.status == 200
       {:ok, doc} = Content.get_document("drafts.post-unset", "post", "test")
-      assert doc.content["status"] == "stored"
-      # The sibling unset key DID go, so the survival is status-scoped.
+      refute Map.has_key?(doc.content, "status")
       refute Map.has_key?(doc.content, "slug")
       assert doc.status == "draft"
+    end
+
+    test "inc increments numeric authored status and preserves the lifecycle", %{conn: conn} do
+      type = "status_counter"
+      id = "numeric-status"
+
+      assert {:ok, _} =
+               Content.upsert_schema(
+                 %{
+                   "name" => type,
+                   "title" => "Status counter",
+                   "fields" => [%{"name" => "status", "type" => "number"}]
+                 },
+                 "test"
+               )
+
+      seed!(id, type, %{"status" => 2})
+
+      assert patch_mutate(conn, [
+               %{"patch" => %{"id" => id, "type" => type, "inc" => %{"status" => 3}}}
+             ]).status == 200
+
+      assert {:ok, %{status: "draft", content: %{"status" => 5}}} =
+               Content.get_document("drafts." <> id, type, "test")
     end
 
     # The COST gate, pinned: a patch that never mentions `status` must not be

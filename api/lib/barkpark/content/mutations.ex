@@ -1249,8 +1249,9 @@ defmodule Barkpark.Content.Mutations do
          :ok <- Writer.refuse_bare_id(Map.get(patch, "setIfMissing"), :patch),
          {:ok, existing} <- get_patch_base(id, type, dataset, opts),
          {:ok, fence_rev} <- patch_fence(existing, patch, dataset, opts),
-         protected = patch_protected_keys(patch, type, dataset, opts),
-         {:ok, applied} <- apply_patch_ops(existing.content || %{}, patch, protected) do
+         prior = existing.content || %{},
+         protected = patch_protected_keys(patch, prior, type, dataset, opts),
+         {:ok, applied} <- apply_patch_ops(prior, patch, protected) do
       set_fields = Map.get(patch, "set", %{})
       # The title is a row column, so an `unset` of it never reached the row:
       # unsetting clears it exactly as `set {title: ""}` does (task-a50bcf53bee78a53).
@@ -1269,7 +1270,7 @@ defmodule Barkpark.Content.Mutations do
         # overwritten back to the stale block value on the way to the row. Update
         # the block projection reads FROM; projection stays its sole writer. A
         # document with no block list is byte-identical. See BoundFieldSync.
-        |> BoundFieldSync.sync(existing.content || %{}, title)
+        |> BoundFieldSync.sync(prior, title)
 
       attrs = %{
         "doc_id" => id,
@@ -1309,7 +1310,7 @@ defmodule Barkpark.Content.Mutations do
            apply_patch_ops(
              prior,
              %{"set" => fields},
-             patch_protected_keys(patch, type, dataset, opts)
+             patch_protected_keys(patch, prior, type, dataset, opts)
            ) do
       warn_on_nested_content(fields)
 
@@ -2031,14 +2032,15 @@ defmodule Barkpark.Content.Mutations do
 
   defp warn_on_nested_content(_fields), do: :ok
 
-  # Keep the legacy patch behavior for types without an authored status.
-  # Ask the scoped schema only when a patch touches that field.
-  defp patch_protected_keys(patch, type, dataset, opts) do
+  # Restored documents and older rows can hold status without a current
+  # schema declaration. Check the schema only when the patch needs it.
+  defp patch_protected_keys(patch, content, type, dataset, opts) do
     protected = ["title" | Envelope.reserved_keys()]
 
-    if patch_mentions_status?(patch) and Writer.schema_declares_status?(type, dataset, opts),
-      do: protected,
-      else: ["status" | protected]
+    if patch_mentions_status?(patch) and
+         (Map.has_key?(content, "status") or Writer.schema_declares_status?(type, dataset, opts)),
+       do: protected,
+       else: ["status" | protected]
   end
 
   @keyed_patch_ops ~w(set setIfMissing inc dec append prepend)

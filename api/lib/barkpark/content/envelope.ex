@@ -1036,8 +1036,8 @@ defmodule Barkpark.Content.Envelope do
   def field_readable?(_schema, _field_name, _ctx), do: false
 
   @doc """
-  Whether a preview source is readable in stored content. The preview reader
-  accepts a literal key or a nested path, so a schema-level gate checks both.
+  Whether a preview source or named search facet is readable in stored content.
+  Preview sources can use literal keys or nested paths, so the gate checks both.
   """
   @spec content_field_readable?(term(), String.t(), CallerContext.t()) :: boolean()
   def content_field_readable?(_schema, _path, %CallerContext{is_admin: true}), do: true

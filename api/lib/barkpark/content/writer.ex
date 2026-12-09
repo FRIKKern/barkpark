@@ -502,11 +502,11 @@ defmodule Barkpark.Content.Writer do
   defp admitted_create_document(type, attrs, dataset, opts) do
     with :ok <- refuse_bare_id(attrs, :create),
          :ok <- refuse_versions_id(attrs),
-         :ok <- refuse_orphan_top_level_keys(attrs),
-         own_status? = flat_authored_status?(type, attrs, dataset, opts),
-         :ok <- refuse_colliding_status(attrs, own_status?),
+         shape = envelope_shape(type, attrs, dataset, opts),
+         :ok <- refuse_orphan_top_level_keys(attrs, shape),
+         :ok <- refuse_colliding_status(attrs, shape),
          :ok <- FixedDocuments.check_create(type, attrs, dataset, opts) do
-      do_create_document_from_attrs(type, from_envelope(attrs, own_status?), dataset, opts)
+      do_create_document_from_attrs(type, from_envelope(attrs, shape), dataset, opts)
     end
   end
 
@@ -2139,85 +2139,42 @@ defmodule Barkpark.Content.Writer do
 
   @doc false
   def from_envelope(attrs, type, dataset, opts),
-    do: from_envelope(attrs, flat_authored_status?(type, attrs, dataset, opts))
+    do: from_envelope(attrs, envelope_shape(type, attrs, dataset, opts))
 
   @doc false
-  def from_envelope(attrs, own_status? \\ false) do
-    cond do
-      # Legacy shape: honor a Sanity "_id" with no "doc_id"; drop what a read derives.
-      Map.has_key?(attrs, "content") and is_map(Map.get(attrs, "content")) ->
-        attrs = Envelope.drop_reserved_from_content(attrs)
+  def from_envelope(%{"content" => content} = attrs) when is_map(content),
+    do: from_envelope(attrs, :nested)
 
-        case {Map.get(attrs, "doc_id"), Map.get(attrs, "_id")} do
-          {nil, id} when is_binary(id) and id != "" -> Map.put(attrs, "doc_id", id)
-          _ -> attrs
-        end
+  def from_envelope(attrs), do: from_envelope(attrs, :flat_lifecycle)
 
-      true ->
-        id = Map.get(attrs, "_id") || Map.get(attrs, "doc_id")
-        title = Map.get(attrs, "title")
+  defp from_envelope(attrs, :nested) do
+    attrs = Envelope.drop_reserved_from_content(attrs)
 
-        # A declared field belongs to content. The nested envelope can carry
-        # lifecycle explicitly alongside the authored value in its content map.
-        reserved = if own_status?, do: @reserved_in -- ["status"], else: @reserved_in
-        content = attrs |> Map.drop(reserved) |> keep_own_content_field(attrs)
-        envelope = %{"doc_id" => id, "title" => title, "content" => content}
-
-        if own_status?,
-          do: envelope,
-          else: Map.put(envelope, "status", Map.get(attrs, "status", "draft"))
+    case {Map.get(attrs, "doc_id"), Map.get(attrs, "_id")} do
+      {nil, id} when is_binary(id) and id != "" -> Map.put(attrs, "doc_id", id)
+      _ -> attrs
     end
   end
 
-  # Draft ids cannot carry a published lifecycle. When the write only
-  # supplies an authored status, the changeset keeps the row's lifecycle
-  # or uses the default draft lifecycle on insert.
-  defp draft_status(%{"status" => "published"} = attrs), do: %{attrs | "status" => "draft"}
-  defp draft_status(%{"content" => %{"status" => _}} = attrs), do: attrs
-  defp draft_status(attrs), do: Map.put_new(attrs, "status", "draft")
+  defp from_envelope(attrs, shape) do
+    id = Map.get(attrs, "_id") || Map.get(attrs, "doc_id")
+    title = Map.get(attrs, "title")
+    reserved = if shape == :flat_authored, do: @reserved_in -- ["status"], else: @reserved_in
+    content = attrs |> Map.drop(reserved) |> keep_own_content_field(attrs)
+    envelope = %{"doc_id" => id, "title" => title, "content" => content}
 
-  # [own-content-field] gh-6291: a flat document's OWN field named `content`
-  # was dropped, silently, from its own content.
-  #
-  # `@reserved_in` is the flat branch's FOLD-EXCLUSION list, and it is wider
-  # than the set of keys this branch actually consumes. Audited key by key
-  # against what `Envelope.render/3` emits back (envelope.ex — its reserved set
-  # is the SEVEN `_`-prefixed keys, not these thirteen):
-  #
-  #   _id, doc_id            → consumed into `doc_id`, re-emitted as `_id`.
-  #   _type, type            → the route's `:type` wins; re-emitted as `_type`.
-  #   dataset                → the route's path segment wins.
-  #   _rev, rev              → server-generated; re-emitted as `_rev`.
-  #   _draft, _publishedId,
-  #   _createdAt, _updatedAt → derived on read; never caller data.
-  #   title                  → lifted to the column AND re-emitted by
-  #                            `render/3` as "title", so it ROUND-TRIPS. Not
-  #                            loss; do not "fix" it.
-  #   status                 → lifted to the column but NEVER re-emitted. That
-  #                            one is a real collision, handled by
-  #                            schema-aware coercion and validation above.
-  #   content                → consumed by NOTHING on this branch. The branch is
-  #                            DEFINED by `content` not being a map, so there is
-  #                            no envelope to consume it. Dropping it was pure
-  #                            loss with no beneficiary.
-  #
-  # So `content` is folded back in, exactly like every other non-reserved key.
-  # WHY THIS IS NOT THE FOLD THE [collide-refusal] BLOCK FORBIDS: that refusal
-  # protects the CONTENT-PRESENT branch, where `Content.Mutations`'
-  # `incoming_content/1` sees only the nested map and is BLIND to flat siblings.
-  # Here there is no nested map — `incoming_content/1` resolves through this
-  # SAME function and therefore sees everything folded, which is precisely why
-  # mutate_controller_test's "the FLAT Sanity envelope is not an escape" passes.
-  # Folding one more key into a map the guard already reads adds no bypass.
-  #
-  # `@reserved_in` itself is left ALONE: `@collide_exempt` is derived from it,
-  # and on the mixed branch `content` IS the envelope key and must stay exempt
-  # there. The narrowing belongs to this branch only.
-  #
-  # An explicit `"content": null` is treated as "no value supplied" (the same
-  # reading `Map.get/2` gives it everywhere else here), so it is not folded —
-  # an internal caller that builds attrs with a nil content key keeps today's
-  # shape rather than gaining a `%{"content" => nil}` entry.
+    if shape == :flat_authored,
+      do: envelope,
+      else: Map.put(envelope, "status", Map.get(attrs, "status", "draft"))
+  end
+
+  # The changeset defaults new rows and preserves an existing lifecycle when
+  # omitted. Only an explicit published lifecycle needs changing for a draft ID.
+  defp draft_status(%{"status" => "published"} = attrs), do: %{attrs | "status" => "draft"}
+  defp draft_status(attrs), do: attrs
+
+  # Flat inputs may contain their own field named content, including object
+  # values on restores (gh-6291). Treat a null as an omitted value.
   defp keep_own_content_field(folded, attrs) do
     case Map.fetch(attrs, "content") do
       {:ok, nil} -> folded
@@ -2226,63 +2183,15 @@ defmodule Barkpark.Content.Writer do
     end
   end
 
-  # [collide-refusal] The mixed-shape data loss (Gyldendal field report #3).
+  # [collide-refusal] On a nested envelope, Document.changeset/2 casts only
+  # column keys. Refuse string siblings it would silently discard (Gyldendal
+  # field report #3). Mutations inspects the same normalized content before
+  # enforcing lifecycle and read-only guards, so accepting extra fields here
+  # would let them bypass those guards.
   #
-  # `from_envelope/1` above has exactly two behaviours, and the branch it takes
-  # is decided by ONE test: "is there a map under the key `content`". On the
-  # flat branch every non-reserved top-level key is folded into `content`. On
-  # the content-present branch attrs pass through UNCHANGED — and then
-  # `Document.changeset/2`'s `cast/3` whitelist (12 column names) silently
-  # discards every top-level key that is not a column. Nobody wrote a line that
-  # says "discard this"; the write answered 200 with the fields gone.
-  #
-  # THE TRIGGER IS A FIELD-NAME COLLISION, NOT A MALFORMED REQUEST. A purely
-  # flat document whose own editorial field happens to be named `content` — a
-  # Norwegian localized body, `content: %{"nb" => "brodtekst"}` — takes the
-  # legacy-envelope branch without ever intending to use the legacy envelope,
-  # and loses `slug`, `publishedAt`, `authorRef`. A bulk migration is safe until
-  # ONE document type names a field `content`; then that type, and only that
-  # type, loses everything else, silently, at scale.
-  #
-  # WHY THIS REFUSES AND MUST NEVER FOLD — do not "improve" this into a merge.
-  # `Content.Mutations.incoming_content/1` (mutations.ex, the ledger
-  # close-bypass guard) resolves the payload through this SAME
-  # `from_envelope/1`. On a mixed shape it therefore sees only the nested
-  # `content` map and is BLIND to flat siblings. That is safe today ONLY
-  # because the cast strip stops those siblings landing. Folding orphan keys
-  # into `content` would let a flat `lifecycle_status: "done"` beside a content
-  # map land while `incoming_content` never saw it — a task-lifecycle bypass.
-  # Refuse; do not fold.
-  #
-  # Loud, not advisory: a warning in a bulk migration is precisely how the
-  # field report happened. The refusal names EVERY discarded key, taken at the
-  # line that would have thrown them away, so the caller can fix the payload in
-  # one pass. `_id` stays exempt — `from_envelope/1` legitimately consumes it
-  # into `doc_id` — as does every other member of `@reserved_in`.
-  #
-  # Only string keys are considered: `@reserved_in` is a string list and the
-  # HTTP/envelope shape this guards is always string-keyed. Internal callers
-  # that build atom-keyed attrs are out of scope for this refusal (all of them
-  # pass reserved keys only).
-  #
-  # `ifMatch` / `ifRevisionID` ride on the mutation payload as OPTIMISTIC-LOCK
-  # CONTROL, not as document data — `Content.Mutations.if_rev/1` reads them off
-  # the same map before handing it here — so they are exempt alongside
-  # `@reserved_in`. They are exempt HERE only; adding them to `@reserved_in`
-  # would change what `from_envelope/1` folds on the flat branch, which is a
-  # different question and not this refusal's to answer.
-  # The SCOPE COLUMNS. These are cast by `Document.changeset/2` exactly like
-  # `title` and `status`, so they are NOT discarded on the content-present
-  # branch — they land. Refusing them was a FALSE POSITIVE with teeth: it broke
-  # `Content.put_scope_attrs/…`'s own callers, which pass a content map plus a
-  # top-level `workspace_id`, and it was invisible to this slice's four gate
-  # files. `@reserved_in` is `from_envelope/1`'s FOLD list, not the column
-  # whitelist; the refusal must be keyed on the whitelist, because "would be
-  # silently discarded" is precisely a statement about `cast/3`.
-  #
-  # Kept as its own list rather than folded into `@reserved_in`: adding them
-  # there would change what the FLAT branch folds into `content`, which is a
-  # different question (see the note on ifMatch/ifRevisionID above).
+  # The exemption list also includes optimistic-lock controls (ifMatch and
+  # ifRevisionID) and scope columns. Keep those separate from @reserved_in,
+  # which controls what flat inputs fold into content.
   @document_columns ~w(workspace_id project_id dataset_id owner_id)
 
   @collide_exempt @reserved_in ++ ~w(ifMatch ifRevisionID) ++ @document_columns
@@ -2397,22 +2306,18 @@ defmodule Barkpark.Content.Writer do
     |> Ecto.Changeset.add_error(:unknown_fields, message)
   end
 
-  defp refuse_orphan_top_level_keys(%{} = attrs) do
-    if is_map(Map.get(attrs, "content")) do
-      case attrs
-           |> Map.drop(@collide_exempt)
-           |> Map.keys()
-           |> Enum.filter(&is_binary/1)
-           |> Enum.sort() do
-        [] -> :ok
-        orphans -> {:error, orphan_keys_changeset(orphans)}
-      end
-    else
-      :ok
+  defp refuse_orphan_top_level_keys(attrs, :nested) do
+    case attrs
+         |> Map.drop(@collide_exempt)
+         |> Map.keys()
+         |> Enum.filter(&is_binary/1)
+         |> Enum.sort() do
+      [] -> :ok
+      orphans -> {:error, orphan_keys_changeset(orphans)}
     end
   end
 
-  defp refuse_orphan_top_level_keys(_attrs), do: :ok
+  defp refuse_orphan_top_level_keys(_attrs, _shape), do: :ok
 
   # Surfaced as the canonical `validation_failed` 422 envelope
   # (`Content.Errors` already maps `{:error, %Ecto.Changeset{}}` there), keyed
@@ -2433,34 +2338,45 @@ defmodule Barkpark.Content.Writer do
     )
   end
 
-  # Flat inputs on types without an authored status still accept legacy
-  # lifecycle values. The nested envelope carries authored status in content.
-  defp refuse_colliding_status(%{"status" => value} = attrs, false) do
-    if is_map(attrs["content"]) or value in Document.statuses(),
-      do: :ok,
-      else: {:error, colliding_status_changeset(value)}
+  defp refuse_colliding_status(%{"status" => value}, :flat_lifecycle) do
+    if value in Document.statuses(), do: :ok, else: {:error, colliding_status_changeset(value)}
   end
 
-  defp refuse_colliding_status(_attrs, _own_status?), do: :ok
+  defp refuse_colliding_status(_attrs, _shape), do: :ok
 
-  # A flat export emits only the authored value, even if the destination
-  # does not have its schema yet.
-  defp flat_authored_status?(type, %{"status" => _} = attrs, dataset, opts) do
-    not is_map(attrs["content"]) and
-      (Keyword.get(opts, :restore) == true or schema_declares_status?(type, dataset, opts))
+  defp envelope_shape(type, %{"content" => content} = attrs, dataset, opts)
+       when is_map(content) do
+    if flat_export?(type, attrs, dataset, opts), do: :flat_authored, else: :nested
   end
 
-  defp flat_authored_status?(_type, _attrs, _dataset, _opts), do: false
+  defp envelope_shape(type, _attrs, dataset, opts) do
+    if opts[:restore] == true or schema_declares_status?(type, dataset, opts),
+      do: :flat_authored,
+      else: :flat_lifecycle
+  end
+
+  # The native export is flat. bp import removes its metadata, so use the
+  # schema to recognize a declared object named content in that payload.
+  defp flat_export?(type, %{"_id" => id} = attrs, dataset, opts) when is_binary(id) do
+    opts[:restore] == true and not is_map_key(attrs, "doc_id") and
+      (is_boolean(attrs["_draft"]) or schema_declares_field?(type, dataset, opts, "content"))
+  end
+
+  defp flat_export?(_type, _attrs, _dataset, _opts), do: false
 
   @doc false
-  def schema_declares_status?(type, dataset, opts) when is_binary(type) and is_binary(dataset) do
+  def schema_declares_status?(type, dataset, opts),
+    do: schema_declares_field?(type, dataset, opts, "status")
+
+  defp schema_declares_field?(type, dataset, opts, field)
+       when is_binary(type) and is_binary(dataset) do
     case Content.resolve_schema(type, dataset, opts) do
-      {:ok, schema} -> SchemaDefinition.declares_field?(schema, "status")
+      {:ok, schema} -> SchemaDefinition.declares_field?(schema, field)
       :error -> false
     end
   end
 
-  def schema_declares_status?(_type, _dataset, _opts), do: false
+  defp schema_declares_field?(_type, _dataset, _opts, _field), do: false
 
   # Same envelope as the orphan-key refusal: `Content.Errors` already maps
   # `{:error, %Ecto.Changeset{}}` to the canonical 422 `validation_failed`, and
