@@ -475,6 +475,16 @@ defmodule Barkpark.Content.EnvelopeTest do
     assert Envelope.field_readable?(schema, "_id", ctx)
   end
 
+  test "REST bare status is readable while authored status follows the schema" do
+    schema = schema_with([%{"name" => "status", "visibility" => "private"}])
+    ctx = CallerContext.anonymous()
+
+    assert Envelope.rest_field_readable?(schema, "status", ctx)
+    refute Envelope.rest_field_readable?(schema, "content.status", ctx)
+    refute Envelope.field_readable?(schema, "status", ctx)
+    refute Envelope.content_field_readable?(schema, "status", ctx)
+  end
+
   test "field_readable? resolves a nested path against its top-level parent" do
     schema = schema_with([%{"name" => "meta", "private" => true}])
     ctx = CallerContext.anonymous()

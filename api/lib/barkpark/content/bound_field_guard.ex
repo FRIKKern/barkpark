@@ -14,9 +14,8 @@ defmodule Barkpark.Content.BoundFieldGuard do
   schema declares `private`, `visibility: private | owner_only`, or a non-empty
   `readable_by` is refused with `{:error, {:private_field_bound, names}}`, a 422
   `private_field_bound` on the wire. "Restricted" is exactly what
-  `Envelope.field_readable?/3` answers for the anonymous reader, so the write
-  rule and the read redaction cannot disagree. Nested blocks (a `section`'s
-  children) are checked too.
+  `Envelope.content_field_readable?/3` answers for the anonymous reader.
+  The check includes nested blocks such as a section's children.
 
   The same rule covers an inline `valueref` (`{"target", "field"}`, see
   `docs/contracts/portable-doc-inline.md`) that points at ANOTHER document's
@@ -69,7 +68,7 @@ defmodule Barkpark.Content.BoundFieldGuard do
             anonymous = CallerContext.anonymous()
 
             names
-            |> Enum.reject(&Envelope.field_readable?(schema, &1, anonymous))
+            |> Enum.reject(&Envelope.content_field_readable?(schema, &1, anonymous))
             |> case do
               [] -> :ok
               restricted -> {:error, {:private_field_bound, restricted}}
@@ -103,9 +102,10 @@ defmodule Barkpark.Content.BoundFieldGuard do
               target_type ->
                 {schema, cache} = schema_cached(cache, target_type, dataset, opts)
 
-                if schema != nil and not Envelope.field_readable?(schema, field, anonymous),
-                  do: {["#{target}.#{field}"], cache},
-                  else: {[], cache}
+                if schema != nil and
+                     not Envelope.content_field_readable?(schema, field, anonymous),
+                   do: {["#{target}.#{field}"], cache},
+                   else: {[], cache}
             end
           end)
 

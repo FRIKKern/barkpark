@@ -3,16 +3,12 @@
 import { capture, readPng } from './capture.mjs'
 import { otherStages } from './part-page.mjs'
 import { open, view } from './proofs.mjs'
+import { TOLERANCE } from './stage-tolerance.mjs'
 import { viewList } from './view-pages.mjs'
 
-const VIEWS = [{ width: 1440, height: 900 }, { width: 390, height: 844, mobile: true }]
+export { TOLERANCE } from './stage-tolerance.mjs'
 
-/** How far a channel may move, of 255, before a pixel counts as painted over. Taking the other stages' paint out
-    changes how Chromium layers and rasterises the page, and that alone moves the part's own anti-aliased edges (glyph
-    edges, rounded corners) by 1 to 3 of 255: measured across every part, skin and scheme of the showroom at both
-    widths. A viewer cannot see that. The faintest paint the design draws, --ui-shadow's 6% and 16% black, moves the
-    pixels under a surface by about 10 to 25 of 255. 8 sits well above the noise and below the shadow. */
-export const TOLERANCE = 8
+const VIEWS = [{ width: 1440, height: 900 }, { width: 390, height: 844, mobile: true }]
 
 /** Pixels of `a` and `b`, two shots of one clip (readPng), whose largest channel difference passes `tolerance`:
     how many, the largest difference, and the box they span in shot pixels. Null when none does. */
@@ -55,6 +51,8 @@ export async function stageOverlap(ctx, order, skins) {
       await shot({ x: 0, y: 0, w: 1, h: 1 })
       for (const { skin, scheme } of viewList(skins)) {
         await view(page, skin, scheme)
+        const where = `${ctx.part}'s stage at ${options.width}px in ${skin} ${scheme}`
+        let compared = 0
         for (let from = 0; ;) {
           const clip = await world(stageClip, { name: ctx.part, from })
           if (!clip) break
@@ -63,19 +61,31 @@ export async function stageOverlap(ctx, order, skins) {
           const without = await shot(clip)
           await unpaint(world, '')
           const over = drawn === without ? null : paintedOver(readPng(drawn), readPng(without))
+          compared++
           if (over) {
-            const [x0, y0, x1, y1] = over.box
-            return `another stage paints over ${ctx.part}'s stage at ${options.width}px in ${skin} ${scheme}: ${over.count} pixel${over.count === 1 ? '' : 's'} change by up to ${over.most} of 255, more than ${TOLERANCE}, from (${x0}, ${y0}) to (${x1}, ${y1}) of the stage's shot at page y ${clip.y}`
+            // These views use a device pixel ratio of 1, so shot pixels translate directly to page coordinates.
+            const [x0, y0, x1, y1] = over.box.map((n, i) => n + (i % 2 ? clip.y : clip.x))
+            const { painter, top } = await world(paintAt, { stages, x: (x0 + x1 + 1) / 2, y: (y0 + y1 + 1) / 2 })
+            const source = painter ? `${painter}'s stage` : 'another stage'
+            return `${source} paints over ${where}: ${over.count} pixel${over.count === 1 ? '' : 's'} change by up to ${over.most} of 255, more than ${TOLERANCE}, at page coordinates (${x0}, ${y0}) to (${x1}, ${y1}) (viewport top at page y ${top})`
           }
           if (clip.last) break
           from += clip.h
         }
+        if (!compared) return `the overlap check compared no visible clips of ${where}`
       }
     } finally {
       await page.context().close()
     }
   }
   return null
+}
+
+/** A hit on the drawn page can identify the painter. Paint can also come from outside the hit stack, such as a shadow. */
+function paintAt({ stages, x, y }) {
+  const hit = document.elementsFromPoint(x - scrollX, y - scrollY)
+  const stage = hit.map((el) => el.closest(stages)).find(Boolean)
+  return { painter: stage?.id.slice('part-'.length), top: scrollY }
 }
 
 /** Read only the stage inside the viewport, bringing the next slice into view if the stage is tall. */
