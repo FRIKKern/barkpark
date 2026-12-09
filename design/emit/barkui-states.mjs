@@ -27,6 +27,12 @@
 //     chroma (inside sRGB by lowering chroma, never by turning the hue). A state
 //     moving away from the solid keeps its hue within 1 degree and the rest
 //     fill's chroma.
+//   - Pressed soft takes more chroma where the rule gives less than the pressed
+//     floor: the floor plus PRESSED_CHROMA_MARGIN, as far as sRGB reaches. It
+//     meets the floor with chroma at the first lightness that is a full step,
+//     and steps further only where the gamut cannot hold that chroma. So hover
+//     to pressed stays one step, like rest to hover, and the tone texts do not
+//     have to darken for a deeper pressed fill.
 
 import { contrast, oklchToSrgb, parseColor, srgbToOklch, toHslTriplet } from "../derive.mjs";
 
@@ -39,9 +45,12 @@ export const STATE_GROUND = 1.1;
 export const SOFT_FLOOR = 0.016;
 // Minimum OKLCH chroma for a pressed soft fill, measured after 8-bit rounding.
 // Near white the sRGB gamut narrows, so cap the floor at 38% of the remaining
-// lightness to white. Evergreen's light fills clear this and fjord's pale
-// warning, danger and info need a stronger tint.
+// lightness to white. Evergreen's light fills clear this by the fraction rule;
+// fjord's pale warning, danger and info take extra chroma to reach it.
 export const pressedSoftChromaFloor = (L) => Math.min(0.045, 0.38 * (1 - L));
+// The pressed walk asks for this much chroma above the floor, so that the
+// painted colour clears it with room to spare after 8-bit rounding.
+export const PRESSED_CHROMA_MARGIN = 0.003;
 export const GREY_GAIN = 0.002;
 // A fill under this OKLCH chroma is a grey: its hue is noise.
 export const NEUTRAL = 0.02;
@@ -86,10 +95,15 @@ function twoSteps(kind, rest, ground, dir, solid) {
     const fromL = srgbToOklch(from).L;
     let step = null;
     for (let x = fromL + dir * 0.0005; x >= 0 && x <= 1; x += dir * 0.0005) {
-      const c = paint(oklchToSrgb(x, chromaAt(r, solid, x), r.h));
+      // A pressed soft fill takes the floor's chroma at this lightness first,
+      // so it only steps further in lightness where the gamut cannot hold it.
+      const want = pressedSoft
+        ? Math.max(chromaAt(r, solid, x), pressedSoftChromaFloor(x) + PRESSED_CHROMA_MARGIN)
+        : chromaAt(r, solid, x);
+      const c = paint(oklchToSrgb(x, want, r.h));
       const { L, C } = srgbToOklch(c);
       if (contrast(c, from) < STEP || Math.abs(L - fromL) < STEP_L) continue;
-      if (pressedSoft && C < pressedSoftChromaFloor(L)) continue;
+      if (pressedSoft && C < pressedSoftChromaFloor(L) + PRESSED_CHROMA_MARGIN / 3) continue;
       if (keepsColour(kind, rest, c)) { step = c; break; }
     }
     if (!step || contrast(step, ground) < STATE_GROUND) return null;
