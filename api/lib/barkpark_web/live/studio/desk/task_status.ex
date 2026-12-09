@@ -36,11 +36,12 @@ defmodule BarkparkWeb.Studio.Desk.TaskStatus do
   alias BarkparkWeb.TasksController
   alias BarkparkWeb.TasksController.Params
 
-  @typedoc "Who acts: the desk's worker id, and the API token behind it, if any."
-  @type actor :: %{worker: String.t(), token_id: term()}
+  @typedoc "The desk's worker id and the verified principal behind it."
+  @type actor ::
+          %{worker: String.t(), user_id: String.t()} | %{worker: String.t(), token_id: String.t()}
 
   defp actor(%{current_user: %{id: id}}) when not is_nil(id),
-    do: %{worker: "desk:#{id}", token_id: nil}
+    do: %{worker: "desk:#{id}", user_id: id}
 
   defp actor(%{api_token: %{id: id}}) when not is_nil(id),
     do: %{worker: "desk:token-#{id}", token_id: id}
@@ -73,7 +74,7 @@ defmodule BarkparkWeb.Studio.Desk.TaskStatus do
   defp done?(%Document{content: content}), do: (content || %{})["lifecycle_status"] == "done"
 
   defp reopen(doc, actor) do
-    case Tasks.stage(doc.id, "open", caller(actor)) do
+    case Tasks.stage(doc.id, "open", stage_caller(actor)) do
       {:ok, _doc} -> :ok
       {:error, reason} -> {:error, words(reason, :stage)}
     end
@@ -139,8 +140,11 @@ defmodule BarkparkWeb.Studio.Desk.TaskStatus do
     end
   end
 
-  defp caller(%{token_id: nil}), do: []
+  defp stage_caller(%{user_id: id}), do: [caller_user_id: id]
+  defp stage_caller(actor), do: caller(actor)
+
   defp caller(%{token_id: id}), do: [caller_token_id: id]
+  defp caller(%{user_id: _id}), do: []
 
   defp not_ready(doc, worker) do
     body = TasksController.not_ready_arm(doc, worker)

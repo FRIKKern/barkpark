@@ -19,7 +19,7 @@ defmodule BarkparkWeb.Studio.DeskTasksStatusTest do
   import Phoenix.LiveViewTest
 
   alias Barkpark.{Accounts, Auth}
-  alias Barkpark.Content.Document
+  alias Barkpark.Content.{Document, MutationEvent}
   alias Barkpark.Repo
   alias Barkpark.Tasks
   alias Barkpark.Tenancy
@@ -44,6 +44,7 @@ defmodule BarkparkWeb.Studio.DeskTasksStatusTest do
      base: "/w/#{ws.slug}/p/#{proj.slug}/d/#{@dataset}/studio/_desk",
      ws: ws,
      scope: {ws_id, proj.id},
+     token_id: token_id(token),
      worker: "desk:token-#{token_id(token)}",
      n: System.unique_integer([:positive])}
   end
@@ -76,6 +77,12 @@ defmodule BarkparkWeb.Studio.DeskTasksStatusTest do
 
   defp stored(doc_id) do
     Repo.one!(from(d in Document, where: d.type == "task" and d.doc_id == ^doc_id))
+  end
+
+  defp staged_event(doc_id) do
+    Repo.one!(
+      from(e in MutationEvent, where: e.doc_id == ^doc_id and e.mutation == "task.staged")
+    ).document
   end
 
   defp claim_opts({ws_id, project_id}),
@@ -126,7 +133,49 @@ defmodule BarkparkWeb.Studio.DeskTasksStatusTest do
     |> render_click()
 
     assert stored(id).content["lifecycle_status"] == "open"
+    assert staged_event(id)["caller"] == %{"kind" => "api_token", "id" => c.token_id}
     assert has_element?(view, ~s(#{@panel} .task-view-title #{@toggle}[aria-checked="false"]))
+  end
+
+  for credential <- [:account_only, :revoked_token] do
+    test "reopening a task records the verified account with #{credential}", c do
+      {:ok, user} =
+        Accounts.register_user(%{
+          email: "desk-reopen-#{c.n}@example.com",
+          password: "a long test password"
+        })
+
+      {:ok, _} = Tenancy.Auth.create_membership(c.ws.id, user.id, "admin", "user")
+      {:ok, session} = Accounts.create_user_session_token(user)
+      raw = c.conn.private.plug_session["api_token"]
+      session_params = %{"user_session" => session}
+
+      session_params =
+        if unquote(credential) == :revoked_token,
+          do: Map.put(session_params, "api_token", raw),
+          else: session_params
+
+      conn = Plug.Test.init_test_session(scoped_conn(), session_params)
+      id = "dts-user-reopen-#{c.n}"
+      task(id, "Reopen as the account", c.scope, %{"lifecycle_status" => "done"})
+      view = open_view(%{c | conn: conn}, id)
+
+      if unquote(credential) == :revoked_token do
+        # Change the stored token while the socket stays open so the press
+        # must resolve its principal from the latest credentials.
+        Auth.ApiToken
+        |> Repo.get!(c.token_id)
+        |> Ecto.Changeset.change(revoked_at: ~U[2026-01-01 00:00:00Z])
+        |> Repo.update!()
+      end
+
+      view |> element("#{@panel} .task-view-title #{@toggle}") |> render_click()
+
+      assert stored(id).content["lifecycle_status"] == "open"
+      event = staged_event(id)
+      assert event["caller"] == %{"kind" => "user", "id" => user.id}
+      refute Map.has_key?(event, "caller_token_id")
+    end
   end
 
   test "a dual-credential Desk claims as the token when the account has no write seat", c do

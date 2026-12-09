@@ -1,9 +1,12 @@
 defmodule BarkparkWeb.MutateController do
   use BarkparkWeb, :controller
 
-  alias Barkpark.Content
+  alias Barkpark.{Content, Idempotency, Repo}
   alias Barkpark.Content.{Errors, Warnings, WriteScope}
+  alias Barkpark.Tenancy.Quota
   alias BarkparkWeb.ErrorEnvelope
+  alias BarkparkWeb.Plugs.Idempotency, as: IdempotencyPlug
+  alias BarkparkWeb.Plugs.RequireWithinQuota
 
   import BarkparkWeb.ScopeHelpers, only: [scope_opts: 1]
 
@@ -16,9 +19,13 @@ defmodule BarkparkWeb.MutateController do
          {:ok, mutations} <- apply_if_match_header(conn, mutations),
          mutations = auto_array_keys(mutations, conn.params["autoGenerateArrayKeys"]),
          {:ok, scope, resolved} <- resolve_write_scope(conn) do
+      workspace_id = scope[:workspace_id]
+      needed = RequireWithinQuota.mutation_demand(mutations)
+
       opts =
         [source: :api, dry_run: dry_run, visibility: visibility, restore: restore] ++
-          exact_ids(conn) ++ scope ++ [in_transaction: &Barkpark.Idempotency.mark_committed/0]
+          exact_ids(conn) ++
+          scope ++ [in_transaction: fn -> finish_batch(workspace_id, needed) end]
 
       # The advisory channel (authoring-excellence D5): the publish wall queues
       # non-blocking warnings ([{code, severity, message}]) while the batch
@@ -55,6 +62,9 @@ defmodule BarkparkWeb.MutateController do
           # broke every machine consumer. The reason becomes error.message.
           respond_with_error(conn, {:halted, reason})
 
+        {:error, {:quota_gate, reason}} ->
+          respond_with_quota_error(conn, workspace_id, reason)
+
         {:error, reason} ->
           respond_with_error(conn, reason)
       end
@@ -65,6 +75,26 @@ defmodule BarkparkWeb.MutateController do
 
   def mutate(conn, _params) do
     respond_with_error(conn, :malformed)
+  end
+
+  defp finish_batch(workspace_id, needed) do
+    case Quota.check_after_mutation(workspace_id, needed) do
+      :ok -> Idempotency.mark_committed()
+      {:error, reason} -> Repo.rollback({:quota_gate, reason})
+    end
+  end
+
+  defp respond_with_quota_error(conn, workspace_id, reason) do
+    # The failed batch has released its locks. Record the quota refusal in
+    # its own transaction so it survives the rollback.
+    case reason do
+      {:quota_exceeded, quota} -> Quota.emit_quota_exceeded(workspace_id, quota)
+      _ -> :ok
+    end
+
+    conn
+    |> IdempotencyPlug.release_on_send()
+    |> respond_with_error(reason)
   end
 
   # The Sanity-shaped route (`/v<apiVersion>/data/mutate`, which carries

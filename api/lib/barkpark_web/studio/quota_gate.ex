@@ -90,8 +90,13 @@ defmodule BarkparkWeb.Studio.QuotaGate do
 
   @doc "Recheck quota after inserting the document, with the same refusal as preflight."
   @spec check_after_create(String.t() | nil) :: :ok | {:error, String.t()}
-  def check_after_create(workspace_id),
-    do: workspace_id |> Quota.check_after_create() |> message()
+  def check_after_create(workspace_id) do
+    case Quota.check_after_mutation(workspace_id, 1) do
+      :ok -> :ok
+      {:error, {:workspace_suspended, _reason}} -> {:error, @suspended}
+      {:error, {:quota_exceeded, _quota}} -> {:error, @full}
+    end
+  end
 
   defp message(:ok), do: :ok
   defp message({:error, :suspended}), do: {:error, @suspended}

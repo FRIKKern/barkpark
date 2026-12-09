@@ -136,18 +136,19 @@ defmodule Barkpark.Tenancy.Quota do
   end
 
   @doc """
-  Recheck suspension and document quota after a transaction adds documents.
+  Recheck suspension and document quota after a mutation batch writes.
 
   Call this at the end of the mutation transaction, after destination locks
-  and deferred audit writes. The two-key advisory lock uses a distinct class
-  from those locks. After waiting for it, the workspace and count queries
-  see prior commits and this transaction's own rows under READ COMMITTED.
-  The caller rolls back on refusal.
+  and deferred audit writes, before marking idempotency. After waiting for the
+  shared workspace lock, the workspace and count queries see prior commits
+  and this transaction's own rows under READ COMMITTED. A batch with zero
+  preflight demand only checks suspension. The caller rolls back on refusal.
   """
-  @spec check_after_create(binary() | nil) :: :ok | {:error, :suspended | :quota_exceeded}
-  def check_after_create(nil), do: :ok
+  @spec check_after_mutation(binary() | nil, non_neg_integer()) ::
+          :ok | {:error, {:workspace_suspended, String.t() | nil} | {:quota_exceeded, integer()}}
+  def check_after_mutation(nil, _needed), do: :ok
 
-  def check_after_create(workspace_id) when is_binary(workspace_id) do
+  def check_after_mutation(workspace_id, needed) when is_binary(workspace_id) do
     unless Repo.in_transaction?(), do: raise(ArgumentError, "quota check needs a transaction")
 
     Repo.query!("SELECT pg_advisory_xact_lock($1::int, hashtext($2))", [
@@ -156,11 +157,11 @@ defmodule Barkpark.Tenancy.Quota do
     ])
 
     case Repo.get(Workspace, workspace_id) do
-      %Workspace{suspended: true} ->
-        {:error, :suspended}
+      %Workspace{suspended: true, suspended_reason: reason} ->
+        {:error, {:workspace_suspended, reason}}
 
-      %Workspace{quota: quota} when is_integer(quota) ->
-        if usage(workspace_id) > quota, do: {:error, :quota_exceeded}, else: :ok
+      %Workspace{quota: quota} when is_integer(quota) and needed > 0 ->
+        if usage(workspace_id) <= quota, do: :ok, else: {:error, {:quota_exceeded, quota}}
 
       _ ->
         :ok
@@ -261,7 +262,11 @@ defmodule Barkpark.Tenancy.Quota do
   an audit failure never changes the caller's control flow.
   """
   @spec emit_quota_exceeded(Workspace.t()) :: :ok
-  def emit_quota_exceeded(%Workspace{id: id, quota: quota}) do
+  def emit_quota_exceeded(%Workspace{id: id, quota: quota}), do: emit_quota_exceeded(id, quota)
+
+  @doc "Log a quota refusal using the workspace id and the cap at the time of refusal."
+  @spec emit_quota_exceeded(binary(), integer()) :: :ok
+  def emit_quota_exceeded(id, quota) do
     Audit.emit(%{
       category: @audit_category,
       action: "workspace.quota_exceeded",
