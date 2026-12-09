@@ -305,13 +305,16 @@ defmodule Barkpark.Audit do
   """
   @spec verify_chain(String.t() | nil) :: :ok | {:error, {:broken_at, term()}}
   def verify_chain(workspace_id) do
-    Repo.all(
+    query =
       from e in Event,
         where:
           fragment("? IS NOT DISTINCT FROM ?", e.workspace_id, type(^workspace_id, Ecto.UUID)),
         order_by: [asc: e.id]
-    )
-    |> Chain.verify()
+
+    # Bundle merges verify in their write transaction. Stream the chain to keep
+    # memory bounded during large restores.
+    rows = if Repo.in_transaction?(), do: Repo.stream(query), else: Repo.all(query)
+    Chain.verify(rows)
   end
 
   @doc "The most recent audit events across all workspaces (admin activity view)."

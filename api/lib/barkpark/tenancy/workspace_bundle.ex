@@ -770,7 +770,7 @@ defmodule Barkpark.Tenancy.WorkspaceBundle do
           |> Enum.filter(&table_exists?/1)
 
         member_fks = member_fks(live)
-        lock_users_for_restore!(member_fks, live, ctx.grant)
+        lock_users_for_restore!(member_fks, live, ctx)
 
         # Take the final workspace lock before reading the reserved slugs or
         # checking staged seat keys, so concurrent restores never upgrade it.
@@ -839,6 +839,8 @@ defmodule Barkpark.Tenancy.WorkspaceBundle do
             {Map.put(acc, entry["name"], n), total + n, changes ++ seat_changes}
           end)
 
+        Rows.verify_audit_merge!(manifest, mode, tables["audit_events"])
+
         # The manifest rides back out: provenance needs no second unpack.
         stats =
           %{tables: tables, total_rows: total, manifest: manifest}
@@ -868,7 +870,7 @@ defmodule Barkpark.Tenancy.WorkspaceBundle do
         # already wrote — see DefaultSeat.settle!/2.
         DefaultSeat.settle!(manifest, adopted)
 
-        # Append to the chain after all imported audit rows have landed.
+        Rows.require_remaining_owner!(manifest, role_changes)
         Rows.audit_role_changes!(role_changes)
 
         # Write the grant with the member FKs live so Postgres validates it
@@ -1109,15 +1111,26 @@ defmodule Barkpark.Tenancy.WorkspaceBundle do
     ).rows
   end
 
-  # Dropping a foreign key takes ACCESS EXCLUSIVE on its referenced table.
-  # Take that lock on users before locking member tables. Restoring or
-  # granting user seats needs the same order even in a partial bundle.
-  defp lock_users_for_restore!(member_fks, names, grant) do
-    if "workspace_memberships" in names or match?({_id, "user"}, grant) or
-         Enum.any?(member_fks, fn [_, _, _, references_users] -> references_users end) do
-      with_ddl_lock_timeout(:drop_member_fks, fn ->
-        Repo.query!("LOCK TABLE public.users IN ACCESS EXCLUSIVE MODE", [])
-      end)
+  # Take the users lock before workspaces. A confined partial import can
+  # lock seated users FOR KEY SHARE even when it carries no user tables.
+  defp lock_users_for_restore!(member_fks, names, ctx) do
+    exclusive? =
+      "workspace_memberships" in names or match?({_id, "user"}, ctx.grant) or
+        Enum.any?(member_fks, fn [_, _, _, references_users] -> references_users end)
+
+    cond do
+      exclusive? ->
+        with_ddl_lock_timeout(:drop_member_fks, fn ->
+          Repo.query!("LOCK TABLE public.users IN ACCESS EXCLUSIVE MODE", [])
+        end)
+
+      ctx.confine ->
+        with_ddl_lock_timeout(:drop_member_fks, fn ->
+          Repo.query!("LOCK TABLE public.users IN ROW SHARE MODE", [])
+        end)
+
+      true ->
+        :ok
     end
   end
 

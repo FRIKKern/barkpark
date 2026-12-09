@@ -8,7 +8,17 @@ defmodule Barkpark.Tenancy.WorkspaceRestoreRosterRaceTest do
   alias Barkpark.Accounts.Privacy
   alias Barkpark.Auth.ApiToken
   alias Barkpark.Scim.Group
-  alias Barkpark.Tenancy.{AccessRequests, Auth, Invitation, Members, Workspace, WorkspaceBundle}
+
+  alias Barkpark.Tenancy.{
+    AccessRequests,
+    Auth,
+    Invitation,
+    Members,
+    Membership,
+    Workspace,
+    WorkspaceBundle
+  }
+
   alias Barkpark.Tenancy.WorkspaceBundle.{Archive, InvalidBundleError}
 
   setup do
@@ -482,30 +492,12 @@ defmodule Barkpark.Tenancy.WorkspaceRestoreRosterRaceTest do
           end)
         end)
 
-      parent = self()
-      ref = make_ref()
-
-      :ok =
-        :telemetry.attach(
-          ref,
-          [:barkpark, :repo, :query],
-          fn _, _, %{query: query}, _ ->
-            if self() == parent and
-                 (String.contains?(query, "pg_try_advisory_xact_lock") or
-                    String.contains?(query, "DISABLE TRIGGER USER") or
-                    String.starts_with?(query, ~s(INSERT INTO "workspace_memberships"))) do
-              send(parent, {ref, query})
-            end
-          end,
-          nil
-        )
-
-      try do
-        for {manifest, staged, message} <- [
-              {manifest, String.replace(seats, workspace.id, foreign.id), "workspace_id"},
-              {manifest, String.replace(seats, seat.id, foreign_seat.id), "existing row"},
-              {no_keys, seats, "non-empty order_columns"}
-            ] do
+      for {manifest, staged, message} <- [
+            {manifest, String.replace(seats, workspace.id, foreign.id), "workspace_id"},
+            {manifest, String.replace(seats, seat.id, foreign_seat.id), "existing row"},
+            {no_keys, seats, "non-empty order_columns"}
+          ] do
+        assert_seat_preflight(fn ->
           error =
             assert_raise InvalidBundleError, fn ->
               WorkspaceBundle.import_bundle(
@@ -515,15 +507,163 @@ defmodule Barkpark.Tenancy.WorkspaceRestoreRosterRaceTest do
             end
 
           assert error.message =~ message
-          refute_received {^ref, _}
-          assert %{role: "admin", id: id} = Auth.membership(user, workspace.id)
-          assert id == seat.id
-          assert %{role: "member", id: id} = Auth.membership(user, foreign.id)
-          assert id == foreign_seat.id
-        end
-      after
-        :telemetry.detach(ref)
+        end)
+
+        assert %{role: "admin", id: id} = Auth.membership(user, workspace.id)
+        assert id == seat.id
+        assert %{role: "member", id: id} = Auth.membership(user, foreign.id)
+        assert id == foreign_seat.id
       end
+    end)
+  end
+
+  for {confinement, keys, message} <- [
+        {:operator, ["id", "workspace_id"], "order_columns"},
+        {:observe, ["id"], "workspace_id"},
+        {:enforce, ["id"], "workspace_id"}
+      ] do
+    @confinement confinement
+    @keys keys
+    @message message
+
+    @tag :r12_regression
+    test "#{confinement} rejects invalid seats before audit locking or trigger DDL", %{
+      workspace: workspace,
+      user: user
+    } do
+      Unboxed.run(fn ->
+        foreign = another_workspace(workspace)
+        {:ok, seat} = Auth.create_membership(workspace.id, user.id, "owner", "user")
+        {manifest, dumps} = Archive.unpack(partial_bundle(workspace, ["workspace_memberships"]))
+
+        {opts, dumps} =
+          if @confinement == :operator do
+            {[], dumps}
+          else
+            confinement_mode(@confinement)
+            seats = String.replace(dumps["workspace_memberships"], workspace.id, foreign.id)
+
+            {[confine: true, grant_admin_to: {user.id, "user"}],
+             Map.put(dumps, "workspace_memberships", seats)}
+          end
+
+        manifest =
+          update_in(manifest["tables"], fn entries ->
+            Enum.map(entries, fn
+              %{"name" => "workspace_memberships"} = entry ->
+                Map.put(entry, "order_columns", @keys)
+
+              entry ->
+                entry
+            end)
+          end)
+
+        bundle = pack(manifest, dumps)
+
+        assert_seat_preflight(fn ->
+          error =
+            assert_raise InvalidBundleError, fn ->
+              WorkspaceBundle.import_bundle(bundle, [mode: :merge] ++ opts)
+            end
+
+          assert error.message =~ @message
+        end)
+
+        assert %{id: id, role: "owner"} = Auth.membership(user, workspace.id)
+        assert id == seat.id
+      end)
+    end
+  end
+
+  for revocation <- [:erase_subject, :reclaim_unconfirmed] do
+    @revocation revocation
+
+    @tag :r12_regression
+    test "legacy Default token rotation waits before locking the token during #{revocation}", %{
+      user: user
+    } do
+      Unboxed.run(fn ->
+        user =
+          if @revocation == :reclaim_unconfirmed,
+            do: Repo.update!(Ecto.Changeset.change(user, confirmed_at: nil)),
+            else: user
+
+        default = Tenancy.get_default_workspace()
+        label = "app:#{user.email}"
+
+        {:ok, token} =
+          Barkpark.Auth.create_token(
+            "legacy-#{user.id}",
+            label,
+            "production",
+            ["admin"],
+            default.id
+          )
+
+        assert is_nil(token.owner_user_id)
+
+        on_exit(fn ->
+          Unboxed.run(fn ->
+            ids =
+              Repo.all(
+                from t in ApiToken,
+                  where: t.id == ^token.id or t.label == ^label,
+                  select: t.id
+              )
+
+            Repo.delete_all(from j in Oban.Job, where: fragment("?->>'token_id'", j.args) in ^ids)
+
+            Repo.delete_all(
+              from m in Membership,
+                where: m.principal_type == "api_token" and m.principal_id in ^ids
+            )
+
+            Repo.delete_all(from t in ApiToken, where: t.id in ^ids)
+          end)
+        end)
+
+        {revoked, rotation} =
+          race(
+            &String.starts_with?(&1, "SELECT pg_advisory_xact_lock("),
+            fn -> apply(Privacy, @revocation, [user]) end,
+            fn -> Barkpark.Auth.rotate_token(token.id, token, workspace_id: default.id) end,
+            &waiting_for_audit_before_token_lock/1
+          )
+
+        assert {:ok, _} = revoked
+        assert rotation == {:error, :not_rotatable}
+        assert Repo.reload!(token).revoked_at
+      end)
+    end
+  end
+
+  @tag :r12_regression
+  test "restoring a roster cannot demote the remaining owner after erasure", %{
+    workspace: workspace,
+    user: user
+  } do
+    Unboxed.run(fn ->
+      successor = register_user("successor-#{workspace.slug}@example.com")
+      on_exit(fn -> Unboxed.run(fn -> Repo.delete!(successor) end) end)
+      {:ok, _} = Auth.create_membership(workspace.id, user.id, "owner", "user")
+      {:ok, _} = Auth.create_membership(workspace.id, successor.id, "admin", "user")
+      bundle = partial_bundle(workspace, ["workspace_memberships"])
+
+      assert {:ok, _} =
+               Members.update_role(workspace.id, %{type: :user, id: successor.id}, "owner")
+
+      assert {:ok, %{memberships_deleted: 1}} = Privacy.erase_subject(user)
+      owner = Auth.membership(successor, workspace.id)
+      history = Audit.list_for_workspace(workspace.id)
+      assert owner.role == "owner"
+
+      assert_raise InvalidBundleError, ~r/at least one owner/, fn ->
+        WorkspaceBundle.import_bundle(bundle, mode: :merge)
+      end
+
+      assert Auth.membership(successor, workspace.id) == owner
+      refute Auth.membership(user, workspace.id)
+      assert Audit.list_for_workspace(workspace.id) == history
     end)
   end
 
@@ -664,6 +804,169 @@ defmodule Barkpark.Tenancy.WorkspaceRestoreRosterRaceTest do
         assert {:ok, %{attempts: 1, tables: %{"audit_events" => 1}}} = result
       end
     end)
+  end
+
+  @tag :r12_regression
+  test "a history-only restore rolls back if a live append commits before an older event", %{
+    workspace: workspace
+  } do
+    Unboxed.run(fn ->
+      previous = checkpoint(workspace)
+      historical = checkpoint(workspace)
+      history = partial_bundle(workspace, ["audit_events"])
+
+      {:ok, _} =
+        Repo.transaction(fn ->
+          Repo.query!("SET LOCAL session_replication_role = replica")
+          Repo.delete!(historical)
+        end)
+
+      supervisor = start_supervised!(Task.Supervisor)
+      ref = make_ref()
+
+      :ok =
+        :telemetry.attach(
+          ref,
+          [:barkpark, :workspace_bundle, :import, :lock_refused],
+          fn _, %{attempt: 1}, %{code: "ddl_lock_not_available"}, parent ->
+            send(parent, {ref, :refused})
+
+            receive do
+              {^ref, :retry} -> :ok
+            after
+              5_000 -> flunk("the audit append did not commit")
+            end
+          end,
+          self()
+        )
+
+      try do
+        {:ok, {append, restore}} =
+          Repo.transaction(fn ->
+            append = checkpoint(workspace)
+
+            restore =
+              Task.Supervisor.async_nolink(supervisor, fn ->
+                Unboxed.run(fn ->
+                  assert_raise InvalidBundleError, ~r/inconsistent audit chain/, fn ->
+                    WorkspaceBundle.import_bundle(history, mode: :merge)
+                  end
+                end)
+              end)
+
+            assert_receive {^ref, :refused}, 5_000
+            {append, restore}
+          end)
+
+        send(restore.pid, {ref, :retry})
+        assert %InvalidBundleError{code: "invalid_bundle"} = Task.await(restore, 15_000)
+        assert append.prev_hash == previous.hash
+        refute Repo.get(Audit.Event, historical.id)
+        assert :ok = Audit.verify_chain(workspace.id)
+      after
+        :telemetry.detach(ref)
+      end
+    end)
+  end
+
+  @tag :r12_regression
+  test "a confined history-only restore with an API-key grant locks users before workspaces", %{
+    workspace: workspace,
+    user: user
+  } do
+    Unboxed.run(fn ->
+      {:ok, _} = Auth.create_membership(workspace.id, user.id, "owner", "user")
+
+      {:ok, token} =
+        Barkpark.Auth.create_token(
+          "history-#{user.id}",
+          "history",
+          "production",
+          ["admin"],
+          workspace.id
+        )
+
+      checkpoint(workspace)
+      seats = partial_bundle(workspace, ["workspace_memberships"])
+      history = partial_bundle(workspace, ["audit_events"])
+
+      {seat_restore, history_restore} =
+        race(
+          &users_table_lock?/1,
+          fn -> WorkspaceBundle.import_bundle(seats, mode: :merge) end,
+          fn ->
+            WorkspaceBundle.import_bundle(history,
+              mode: :merge,
+              confine: true,
+              grant_admin_to: {token.id, "api_token"}
+            )
+          end,
+          &check_waiting_query(&1, fn query ->
+            query == "LOCK TABLE public.users IN ROW SHARE MODE"
+          end)
+        )
+
+      assert {:ok, %{attempts: 1}} = seat_restore
+      assert {:ok, %{attempts: 1, tables: %{"audit_events" => 1}}} = history_restore
+      assert :ok = Audit.verify_chain(workspace.id)
+    end)
+  end
+
+  defp assert_seat_preflight(reject) do
+    parent = self()
+    ref = make_ref()
+
+    :ok =
+      :telemetry.attach(
+        ref,
+        [:barkpark, :repo, :query],
+        fn _, _, %{query: query}, _ ->
+          if self() == parent and
+               (String.contains?(query, "pg_try_advisory_xact_lock") or
+                  String.contains?(query, "DISABLE TRIGGER USER") or
+                  String.starts_with?(query, ~s(INSERT INTO "workspace_memberships"))) do
+            send(parent, {ref, query})
+          end
+        end,
+        nil
+      )
+
+    try do
+      reject.()
+      refute_received {^ref, _}
+    after
+      :telemetry.detach(ref)
+    end
+  end
+
+  defp confinement_mode(mode) do
+    previous = System.get_env("BARKPARK_IMPORT_CONFINEMENT")
+    System.put_env("BARKPARK_IMPORT_CONFINEMENT", Atom.to_string(mode))
+
+    on_exit(fn ->
+      if previous,
+        do: System.put_env("BARKPARK_IMPORT_CONFINEMENT", previous),
+        else: System.delete_env("BARKPARK_IMPORT_CONFINEMENT")
+    end)
+  end
+
+  defp waiting_for_audit_before_token_lock(pid) do
+    with :ok <-
+           check_waiting_query(pid, &String.starts_with?(&1, "SELECT pg_advisory_xact_lock(")) do
+      %{rows: [[token_locked?]]} =
+        Repo.query!(
+          """
+          SELECT EXISTS (
+            SELECT 1 FROM pg_locks
+            WHERE pid = $1 AND relation = 'public.api_tokens'::regclass
+              AND mode IN ('RowShareLock', 'RowExclusiveLock') AND granted
+          )
+          """,
+          [pid]
+        )
+
+      if token_locked?, do: :token_locked, else: :ok
+    end
   end
 
   defp another_workspace(workspace) do

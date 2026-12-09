@@ -98,22 +98,10 @@ defmodule Barkpark.Tenancy.WorkspaceBundle.ImportConfinement do
   """
   def begin!(%{confine: false, grant: grant}, manifest, dumps, mode) do
     lock_grantee(grant)
-
-    entry =
-      Enum.find(manifest["tables"], fn
-        %{"name" => "workspace_memberships", "row_count" => 0} -> false
-        %{"name" => "workspace_memberships"} -> true
-        _ -> false
-      end)
-
-    staged =
-      entry &&
-        Rows.prepare_seats!(entry, Map.get(dumps, "workspace_memberships", ""), mode, manifest)
-
-    {:unconfined, manifest, staged}
+    {:unconfined, manifest, stage_seats!(manifest, dumps, mode, nil)}
   end
 
-  def begin!(%{confine: true, grant: grant}, manifest, _dumps, mode) do
+  def begin!(%{confine: true, grant: grant}, manifest, dumps, mode) do
     lock_grantee(grant)
     enforce? = mode() == :enforce
     ws_id = Rows.ws_id!(manifest)
@@ -125,15 +113,36 @@ defmodule Barkpark.Tenancy.WorkspaceBundle.ImportConfinement do
     if enforce? and issues != [], do: refuse_target!(hd(issues))
     Rows.reset_user_rows()
 
-    %{
+    state = %{
       manifest: manifest,
       enforce?: enforce?,
       prior: prior,
       issues: issues,
       # An existing target got here only through its admin (refused above).
-      seated: if(prior && is_nil(target_issue), do: seated_users(ws_id), else: []),
+      seated: if(prior, do: seated_users(ws_id), else: []),
       catalog: Rows.catalog()
     }
+
+    Map.put(state, :staged_seats, stage_seats!(manifest, dumps, mode, state))
+  end
+
+  defp stage_seats!(manifest, dumps, mode, state) do
+    entry =
+      Enum.find(manifest["tables"], fn
+        %{"name" => "workspace_memberships", "row_count" => 0} -> false
+        %{"name" => "workspace_memberships"} -> true
+        _ -> false
+      end)
+
+    if entry do
+      Rows.prepare_seats!(
+        entry,
+        Map.get(dumps, "workspace_memberships", ""),
+        mode,
+        manifest,
+        state
+      )
+    end
   end
 
   defp lock_grantee({id, "user"}) do
@@ -146,12 +155,13 @@ defmodule Barkpark.Tenancy.WorkspaceBundle.ImportConfinement do
   def import!(state, entry, dumps, mode, import_member)
 
   def import!(
-        {:unconfined, _, {_, _, _} = staged},
+        {:unconfined, _, staged},
         %{"name" => "workspace_memberships"} = entry,
         dumps,
         mode,
         _
-      ) do
+      )
+      when not is_nil(staged) do
     result = Rows.restore_seats!(entry, staged, mode)
     release!(dumps["workspace_memberships"])
     result

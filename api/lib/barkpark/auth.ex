@@ -982,21 +982,17 @@ defmodule Barkpark.Auth do
          :ok <- validate_expires_in_days(expires_in_days),
          uuid when is_binary(uuid) <- Repo.uuid_or_nil(token_id) || {:error, :not_found} do
       Repo.transaction(fn ->
-        owner_id =
-          Repo.one(
-            from u in User,
-              join: t in ApiToken,
-              on: t.owner_user_id == u.id,
-              where: t.id == ^uuid,
-              select: u.id
-          )
+        # Match restore's table order before reading the token. Privacy holds
+        # the global/Default chain while revoking tokens or redacting their labels and creators.
+        Repo.query!("LOCK TABLE public.users IN ROW SHARE MODE", [])
+        Tenancy.Members.lock_workspace_table_for_seats!()
 
-        # Match erasure's order through the workspace table and global chain
-        # before locking the owner row and then the token row.
-        if owner_id do
-          Tenancy.Members.lock_workspace_table_for_seats!()
-          Audit.lock_chain!(nil)
-          Barkpark.Accounts.lock_user_for_reference(owner_id)
+        if token = Repo.get(ApiToken, uuid) do
+          if token.owner_user_id || token.created_by || match?("app:" <> _, token.label),
+            do: Audit.lock_chain!(nil)
+
+          if token.owner_user_id,
+            do: Barkpark.Accounts.lock_user_for_reference(token.owner_user_id)
         end
 
         old = Repo.one(from t in ApiToken, where: t.id == ^uuid, lock: "FOR UPDATE")
