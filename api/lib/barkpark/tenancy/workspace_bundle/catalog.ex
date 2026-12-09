@@ -442,6 +442,52 @@ defmodule Barkpark.Tenancy.WorkspaceBundle.Catalog do
     {allow, Enum.uniq(deny ++ legacy_denied)}
   end
 
+  @doc false
+  def snapshot_predicates(table, ctx) when table in ~w(documents revisions mutation_events),
+    do: [document_visible_sql("t", ctx)]
+
+  def snapshot_predicates("webhook_deliveries", ctx) do
+    [
+      "NOT EXISTS (SELECT 1 FROM mutation_events m WHERE m.id = t.event_id " <>
+        "AND NOT (#{document_visible_sql("m", ctx)}))"
+    ]
+  end
+
+  def snapshot_predicates("sync_push_conflicts", ctx) do
+    [
+      snapshot_type_visible_sql("t.type", ctx),
+      snapshot_type_visible_sql("t.local_document->>'_type'", ctx),
+      "NOT EXISTS (SELECT 1 FROM mutation_events m WHERE m.id = t.event_id " <>
+        "AND m.workspace_id = t.workspace_id AND m.doc_id = t.doc_id " <>
+        "AND NOT (#{document_visible_sql("m", ctx)}))",
+      "NOT EXISTS (SELECT 1 FROM documents d WHERE d.workspace_id = t.workspace_id " <>
+        "AND d.dataset = t.dataset AND d.doc_id = t.doc_id AND d.type = t.type " <>
+        "AND NOT (#{document_visible_sql("d", ctx)}))"
+    ]
+  end
+
+  # Pull-side IDs name events at the source instance. Classify the retained
+  # envelope by the same type fields the pull applier reads.
+  def snapshot_predicates("sync_dead_letters", ctx) do
+    for type <- [
+          "t.envelope->>'type'",
+          "t.envelope->'result'->>'_type'",
+          "t.envelope->'document'->>'_type'"
+        ],
+        do: snapshot_type_visible_sql(type, ctx)
+  end
+
+  def snapshot_predicates(_table, _ctx), do: []
+
+  defp snapshot_type_visible_sql(type, ctx),
+    do: "COALESCE(#{type}, '') <> ALL(#{ctx.document_type_deny})"
+
+  @doc false
+  def document_visible_sql(row, ctx) do
+    "(NOT #{row}.plugin_managed OR #{row}.type = ANY(#{ctx.document_type_allow})) " <>
+      "AND #{row}.type <> ALL(#{ctx.document_type_deny})"
+  end
+
   @doc "Every base table in the public schema (live)."
   def live_base_tables(repo) do
     query_col(repo, """
