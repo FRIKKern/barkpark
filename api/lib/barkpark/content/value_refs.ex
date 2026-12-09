@@ -64,15 +64,20 @@ defmodule Barkpark.Content.ValueRefs do
   end
 
   @doc """
-  The pair a `valueref` node or mark binds, or `nil` when it is malformed. A mark
-  carries its binding in `attrs`; a node carries it at the top level.
+  The pair a `valueref` node binds, or `nil` when it is malformed. A node is
+  read at its top level, as the renderer reads it, so a node that carries its
+  binding only in `attrs` is malformed: its top-level `fallback` would render.
   """
-  def pair(%{"type" => "valueref", "attrs" => %{} = attrs} = node)
-      when not is_map_key(node, "target"),
-      do: well_formed(attrs)
+  def node_pair(%{"type" => "valueref"} = node), do: well_formed(node)
+  def node_pair(_node), do: nil
 
-  def pair(%{"type" => "valueref"} = node), do: well_formed(node)
-  def pair(_node), do: nil
+  @doc """
+  The pair a `valueref` mark (an entry of a text leaf's `marks`) binds, or
+  `nil` when it is malformed. A mark is read from `attrs` only, as the
+  renderer reads it.
+  """
+  def mark_pair(%{"type" => "valueref", "attrs" => %{} = attrs}), do: well_formed(attrs)
+  def mark_pair(_mark), do: nil
 
   @doc "The valueref marks on a text leaf."
   def valueref_marks(%{"marks" => marks}) when is_list(marks),
@@ -97,9 +102,15 @@ defmodule Barkpark.Content.ValueRefs do
     |> Enum.uniq()
   end
 
+  # A mark is also visited as a map, so a mark with a stray top-level target
+  # may add a pair no node binds. That only costs a lookup: each node and mark
+  # is still judged by its own position.
   defp bound_pairs(blocks) do
     blocks
-    |> BodyWalk.collect(&List.wrap(pair(&1)))
+    |> BodyWalk.collect(fn node ->
+      List.wrap(node_pair(node)) ++
+        Enum.flat_map(valueref_marks(node), &List.wrap(mark_pair(&1)))
+    end)
     |> Enum.uniq()
   end
 
@@ -138,7 +149,7 @@ defmodule Barkpark.Content.ValueRefs do
 
       :error ->
         schema =
-          case Schema.get_schema_for_redaction(type, dataset, opts) do
+          case Content.Schema.get_schema_for_redaction(type, dataset, opts) do
             {:ok, schema} -> schema
             :error -> nil
           end

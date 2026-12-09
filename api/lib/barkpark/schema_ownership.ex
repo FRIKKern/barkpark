@@ -126,6 +126,13 @@ defmodule Barkpark.SchemaOwnership do
     "bp_search_slots(text,text,uuid,uuid,text,jsonb)",
     "bp_search_text(jsonb)",
     "bp_search_vector_of(text,text,text,jsonb)",
+    # PortableDoc binding redaction in the search copy (gh-36279, migration
+    # 20261209110000): the predicate behind its partial index and statistics,
+    # the scrub, and the wrapped predecessor of bp_public_search_vector.
+    "bp_has_portable_doc_bindings(jsonb)",
+    "bp_document_has_portable_doc_bindings(jsonb)",
+    "bp_strip_portable_doc_bindings(jsonb)",
+    "bp_public_search_vector_before_binding_redaction(text,text,uuid,text,jsonb)",
     "media_object_address_v1(text)",
     "prepare_media_delete_v1(jsonb)",
     "reserve_media_object_v1()",

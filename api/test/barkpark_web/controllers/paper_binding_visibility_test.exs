@@ -170,7 +170,7 @@ defmodule BarkparkWeb.PaperBindingVisibilityTest do
       |> put_in(["fields", Access.at(0), "visibility"], "owner_only")
       |> Content.upsert_schema(@dataset)
 
-    refute api_doc(build_conn())["body_html"] =~ @fallback
+    refute api_doc(scoped_conn())["body_html"] =~ @fallback
     assert api_doc(bearer("binding-owner"))["body_html"] =~ @fallback
   end
 

@@ -6,8 +6,18 @@ defmodule Barkpark.Repo.Migrations.RedactPortableDocSearchCopies do
   @batch_size 500
   @index "documents_portable_doc_bindings_type_id_idx"
   @statistics "documents_portable_doc_bindings_stats"
+  # An earlier draft of this migration indexed (id) alone. A database that ran
+  # it keeps that index, which depends on the predicate function below.
+  @earlier_index "documents_portable_doc_bindings_id_idx"
+
+  # Postgres 17 runs CREATE INDEX, VACUUM and ANALYZE with search_path set to
+  # pg_catalog only, and the predicate below backs a partial index and extended
+  # statistics. So every call one of these functions makes to a function of
+  # ours names its schema (as in 20261014150000_add_documents_search_slots).
 
   def up do
+    execute("DROP INDEX CONCURRENTLY IF EXISTS #{@earlier_index}")
+
     execute("""
     CREATE OR REPLACE FUNCTION bp_has_portable_doc_bindings(blocks jsonb) RETURNS boolean
     LANGUAGE sql IMMUTABLE PARALLEL SAFE AS $$
@@ -24,10 +34,10 @@ defmodule Barkpark.Repo.Migrations.RedactPortableDocSearchCopies do
     CREATE OR REPLACE FUNCTION bp_document_has_portable_doc_bindings(content jsonb) RETURNS boolean
     LANGUAGE plpgsql IMMUTABLE PARALLEL SAFE AS $$
     BEGIN
-      RETURN bp_has_portable_doc_bindings(content->'blocks')
-          OR bp_has_portable_doc_bindings(content->'body'->'blocks')
+      RETURN public.bp_has_portable_doc_bindings(content->'blocks')
+          OR public.bp_has_portable_doc_bindings(content->'body'->'blocks')
           OR (coalesce(jsonb_typeof(content->'body') = 'array', false)
-              AND bp_has_portable_doc_bindings(content->'body'));
+              AND public.bp_has_portable_doc_bindings(content->'body'));
     END
     $$
     """)
@@ -38,7 +48,7 @@ defmodule Barkpark.Repo.Migrations.RedactPortableDocSearchCopies do
     BEGIN
       CASE jsonb_typeof(node)
         WHEN 'array' THEN
-          RETURN coalesce((SELECT jsonb_agg(bp_strip_portable_doc_bindings(value) ORDER BY ord)
+          RETURN coalesce((SELECT jsonb_agg(public.bp_strip_portable_doc_bindings(value) ORDER BY ord)
             FROM jsonb_array_elements(node) WITH ORDINALITY AS item(value, ord)), '[]'::jsonb);
         WHEN 'object' THEN
           IF node->>'type' = 'valueref' THEN
@@ -57,7 +67,7 @@ defmodule Barkpark.Repo.Migrations.RedactPortableDocSearchCopies do
             -- A text leaf with a valueref mark carries the pinned value as text.
             node := node - ARRAY['text', 'value'];
           END IF;
-          RETURN coalesce((SELECT jsonb_object_agg(key, bp_strip_portable_doc_bindings(value))
+          RETURN coalesce((SELECT jsonb_object_agg(key, public.bp_strip_portable_doc_bindings(value))
             FROM jsonb_each(node)), '{}'::jsonb);
         ELSE
           RETURN node;
@@ -88,14 +98,14 @@ defmodule Barkpark.Repo.Migrations.RedactPortableDocSearchCopies do
       slots text[];
       vector tsvector;
     BEGIN
-      IF bp_has_portable_doc_bindings(p_content->'blocks') THEN
-        clean := jsonb_set(clean, '{blocks}', bp_strip_portable_doc_bindings(clean->'blocks'));
+      IF public.bp_has_portable_doc_bindings(p_content->'blocks') THEN
+        clean := jsonb_set(clean, '{blocks}', public.bp_strip_portable_doc_bindings(clean->'blocks'));
       END IF;
 
-      IF bp_has_portable_doc_bindings(projected) THEN
+      IF public.bp_has_portable_doc_bindings(projected) THEN
         clean := CASE WHEN jsonb_typeof(p_content->'body') = 'array'
-          THEN jsonb_set(clean, '{body}', bp_strip_portable_doc_bindings(projected))
-          ELSE jsonb_set(clean #- '{body,html}', '{body,blocks}', bp_strip_portable_doc_bindings(projected))
+          THEN jsonb_set(clean, '{body}', public.bp_strip_portable_doc_bindings(projected))
+          ELSE jsonb_set(clean #- '{body,html}', '{body,blocks}', public.bp_strip_portable_doc_bindings(projected))
         END;
       END IF;
 
@@ -103,13 +113,13 @@ defmodule Barkpark.Repo.Migrations.RedactPortableDocSearchCopies do
         clean := clean - 'body_html' #- '{preview,description}';
       END IF;
 
-      vector := bp_public_search_vector_before_binding_redaction(
+      vector := public.bp_public_search_vector_before_binding_redaction(
         p_type, p_dataset, p_dataset_id, p_title, clean
       );
 
       IF vector IS NULL AND clean IS DISTINCT FROM p_content THEN
-        slots := bp_search_slots(p_type, p_dataset, p_dataset_id, NULL, p_title, clean);
-        vector := bp_search_vector_of(p_title, slots[1], slots[2], clean);
+        slots := public.bp_search_slots(p_type, p_dataset, p_dataset_id, NULL, p_title, clean);
+        vector := public.bp_search_vector_of(p_title, slots[1], slots[2], clean);
       END IF;
 
       RETURN vector;
@@ -126,14 +136,14 @@ defmodule Barkpark.Repo.Migrations.RedactPortableDocSearchCopies do
     # any bindings without testing every document of the type.
     execute("""
     CREATE INDEX CONCURRENTLY IF NOT EXISTS #{@index} ON documents(type, id)
-    WHERE bp_document_has_portable_doc_bindings(content)
+    WHERE public.bp_document_has_portable_doc_bindings(content)
     """)
 
     # Without these the planner guesses that many documents of a type have
     # bindings and reads the whole table rather than the partial index.
     execute("""
     CREATE STATISTICS IF NOT EXISTS #{@statistics} (mcv)
-    ON type, (bp_document_has_portable_doc_bindings(content)) FROM documents
+    ON type, (public.bp_document_has_portable_doc_bindings(content)) FROM documents
     """)
 
     refresh()
@@ -156,6 +166,7 @@ defmodule Barkpark.Repo.Migrations.RedactPortableDocSearchCopies do
     refresh()
 
     execute("DROP INDEX CONCURRENTLY IF EXISTS #{@index}")
+    execute("DROP INDEX CONCURRENTLY IF EXISTS #{@earlier_index}")
     execute("DROP STATISTICS IF EXISTS #{@statistics}")
     execute("DROP FUNCTION IF EXISTS bp_strip_portable_doc_bindings(jsonb)")
     execute("DROP FUNCTION IF EXISTS bp_document_has_portable_doc_bindings(jsonb)")
@@ -177,28 +188,40 @@ defmodule Barkpark.Repo.Migrations.RedactPortableDocSearchCopies do
     refresh_batch(nil)
   end
 
-  defp refresh_batch(after_id) do
-    %{rows: [[next_id]]} =
+  # Pages in (type, id) order, the order of the partial index, so each batch
+  # is a range scan of it. The UPDATE writes only the search vector, so the
+  # predicate holds for the same rows throughout and no row is seen twice.
+  defp refresh_batch(after_key) do
+    {after_clause, params} =
+      case after_key do
+        nil -> {"", [@batch_size]}
+        [type, id] -> {"AND (type, id) > ($2::text, $3::uuid)", [@batch_size, type, id]}
+      end
+
+    %{rows: rows} =
       repo().query!(
         """
         WITH batch AS MATERIALIZED (
-          SELECT id FROM documents
-          WHERE bp_document_has_portable_doc_bindings(content)
-            AND ($1::uuid IS NULL OR id > $1)
-          ORDER BY id LIMIT $2
+          SELECT type, id FROM documents
+          WHERE public.bp_document_has_portable_doc_bindings(content) #{after_clause}
+          ORDER BY type, id LIMIT $1
         ),
         updated AS (
           UPDATE documents d
-          SET public_search_vector = bp_public_search_vector(d.type, d.dataset, d.dataset_id, d.title, d.content)
+          SET public_search_vector =
+            public.bp_public_search_vector(d.type, d.dataset, d.dataset_id, d.title, d.content)
           FROM batch
-          WHERE d.id = batch.id AND bp_document_has_portable_doc_bindings(d.content)
+          WHERE d.id = batch.id AND public.bp_document_has_portable_doc_bindings(d.content)
         )
-        SELECT (SELECT id FROM batch ORDER BY id DESC LIMIT 1)
+        SELECT type, id FROM batch ORDER BY type DESC, id DESC LIMIT 1
         """,
-        [after_id, @batch_size],
+        params,
         prepare: :unnamed
       )
 
-    if next_id, do: refresh_batch(next_id)
+    case rows do
+      [[type, id]] -> refresh_batch([type, id])
+      [] -> :ok
+    end
   end
 end

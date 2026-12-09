@@ -106,7 +106,7 @@ defmodule Barkpark.Content.BoundValues do
         do: visible_pairs([blocks, body], dataset, scope, caller, perspective),
         else: MapSet.new()
 
-    scrub = &BodyWalk.map_nodes(&1, fn node -> redact_node(node, field_value, visible) end)
+    scrub = &scrub(&1, field_value, visible)
     {safe_blocks, top_hidden?} = redact_copy(blocks, rendered["blocks"], scrub)
     {safe_body, body_hidden?} = redact_copy(body, body_blocks(rendered["body"]), scrub)
 
@@ -195,10 +195,37 @@ defmodule Barkpark.Content.BoundValues do
 
   defp redact_copy(_raw, _visible, _scrub), do: {nil, false}
 
+  # A walk that knows where it is: an entry of a text leaf's `marks` is a mark
+  # and is judged by its `attrs`; any other `valueref` map is a node and is
+  # judged at its top level. The renderer draws each from those same places.
+  defp scrub(node, field_value, visible) when is_map(node) and not is_struct(node) do
+    node
+    |> redact_node(field_value, visible)
+    |> Map.new(fn
+      {"marks", marks} when is_list(marks) ->
+        {"marks", Enum.map(marks, &scrub_mark(&1, field_value, visible))}
+
+      {key, child} ->
+        {key, scrub(child, field_value, visible)}
+    end)
+  end
+
+  defp scrub(list, field_value, visible) when is_list(list),
+    do: Enum.map(list, &scrub(&1, field_value, visible))
+
+  defp scrub(other, _field_value, _visible), do: other
+
+  defp scrub_mark(%{"type" => "valueref"} = mark, field_value, visible) do
+    mark = if mark_visible?(mark, visible), do: mark, else: blank_mark(mark)
+    Map.new(mark, fn {key, child} -> {key, scrub(child, field_value, visible)} end)
+  end
+
+  defp scrub_mark(mark, field_value, visible), do: scrub(mark, field_value, visible)
+
   # A node or mark whose binding is malformed, or whose target or field this
   # reader cannot read, shows nothing rather than its pinned fallback.
   defp redact_node(%{"type" => "valueref"} = node, _field_value, visible) do
-    if visible?(node, visible), do: node, else: blank_fallback(node)
+    if node_visible?(node, visible), do: node, else: blank_node(node)
   end
 
   defp redact_node(%{"fieldName" => name, "value" => _} = node, field_value, _hidden)
@@ -212,37 +239,37 @@ defmodule Barkpark.Content.BoundValues do
   end
 
   defp redact_node(node, _field_value, visible) do
-    # The marks themselves are blanked as the walk descends into them.
-    if Enum.all?(ValueRefs.valueref_marks(node), &visible?(&1, visible)),
+    # The marks themselves are blanked as the walk reaches them.
+    if Enum.all?(ValueRefs.valueref_marks(node), &mark_visible?(&1, visible)),
       do: node,
       else: blank_text(node)
   end
 
-  defp visible?(node, visible) do
-    case ValueRefs.pair(node) do
-      nil -> false
-      pair -> MapSet.member?(visible, pair)
-    end
+  defp node_visible?(node, visible), do: member?(ValueRefs.node_pair(node), visible)
+  defp mark_visible?(mark, visible), do: member?(ValueRefs.mark_pair(mark), visible)
+
+  defp member?(nil, _visible), do: false
+  defp member?(pair, visible), do: MapSet.member?(visible, pair)
+
+  # A node keeps its pinned value at the top level. Any `attrs` copy goes too.
+  defp blank_node(node) do
+    node
+    |> Map.drop(~w(children content text value))
+    |> Map.put("fallback", "")
+    |> blank_attrs_fallback()
   end
 
-  # A mark keeps its pinned value in `attrs`; a node keeps it at the top level.
-  defp blank_fallback(node) do
-    node =
-      case Map.drop(node, ~w(children content text value)) do
-        %{"attrs" => %{"fallback" => _} = attrs} = node ->
-          %{node | "attrs" => %{attrs | "fallback" => ""}}
-
-        node ->
-          node
-      end
-
-    if mark?(node), do: node, else: Map.put(node, "fallback", "")
+  # A mark keeps its pinned value in `attrs`; nothing else on it is drawn.
+  defp blank_mark(mark) do
+    mark
+    |> Map.drop(~w(children content fallback text value))
+    |> blank_attrs_fallback()
   end
 
-  defp mark?(node),
-    do:
-      is_map(node["attrs"]) and not is_map_key(node, "target") and
-        not is_map_key(node, "fallback")
+  defp blank_attrs_fallback(%{"attrs" => %{"fallback" => _} = attrs} = node),
+    do: %{node | "attrs" => %{attrs | "fallback" => ""}}
+
+  defp blank_attrs_fallback(node), do: node
 
   defp blank_text(node) do
     Enum.reduce(~w(text value), node, fn key, acc ->

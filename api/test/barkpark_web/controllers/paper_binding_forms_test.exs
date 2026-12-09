@@ -165,6 +165,70 @@ defmodule BarkparkWeb.PaperBindingFormsTest do
     end
   end
 
+  describe "a binding is judged where the renderer reads it" do
+    test "a node with its binding only in attrs is malformed", %{paper: paper} do
+      attrs = %{"target" => "binding-target", "field" => "reading"}
+      update_inline(paper, %{"type" => "valueref", "attrs" => attrs, "fallback" => @fallback})
+
+      # The target and field are readable, but the renderer reads a node's top
+      # level, where this one names no target and would draw its fallback.
+      for conn <- [scoped_conn(), bearer("binding-reader"), bearer("binding-owner")] do
+        doc = api_doc(conn)
+        refute Jason.encode!(doc) =~ @fallback
+        assert doc["body_html"] =~ "Ordinary paper prose"
+        assert inline(doc)["fallback"] == ""
+      end
+
+      html = scoped_conn() |> get("/d/#{@dataset}/papers/binding-host") |> html_response(200)
+      refute html =~ @fallback
+      assert api_doc(bearer("binding-admin"))["body_html"] =~ @fallback
+    end
+
+    test "a mark is read from attrs, not from stray top-level keys", %{paper: paper} do
+      mark = %{
+        "type" => "valueref",
+        "target" => "binding-target",
+        "field" => "reading",
+        "attrs" => %{"fallback" => @fallback}
+      }
+
+      update_inline(paper, %{"type" => "text", "text" => @fallback, "marks" => [mark]})
+
+      doc = api_doc(scoped_conn())
+      refute Jason.encode!(doc) =~ @fallback
+      assert %{"text" => "", "marks" => [%{"attrs" => %{"fallback" => ""}}]} = inline(doc)
+    end
+  end
+
+  # Postgres 17 runs CREATE INDEX, VACUUM and ANALYZE with search_path set to
+  # pg_catalog only; the binding predicate backs a partial index and extended
+  # statistics, so it and the scrub must resolve without `public` on the path.
+  test "the search-copy functions run with search_path = pg_catalog" do
+    blocks = inline_blocks(marked_leaf())
+
+    assert {:error, :checked} =
+             Repo.transaction(fn ->
+               Repo.query!("SET LOCAL search_path = pg_catalog")
+
+               assert %{rows: [[false, true, true, true, stripped]]} =
+                        Repo.query!(
+                          """
+                          SELECT public.bp_document_has_portable_doc_bindings('{"blocks":[]}'::jsonb),
+                                 public.bp_document_has_portable_doc_bindings(
+                                   jsonb_build_object('body', jsonb_build_object('blocks', $1::jsonb))),
+                                 public.bp_document_has_portable_doc_bindings(
+                                   jsonb_build_object('body', $1::jsonb)),
+                                 public.bp_has_portable_doc_bindings($1::jsonb),
+                                 public.bp_strip_portable_doc_bindings($1::jsonb)
+                          """,
+                          [blocks]
+                        )
+
+               refute Jason.encode!(stripped) =~ @fallback
+               Repo.rollback(:checked)
+             end)
+  end
+
   test "listen previous resolves bound values in the revision's scope", %{
     paper: paper,
     metric_schema: target,
