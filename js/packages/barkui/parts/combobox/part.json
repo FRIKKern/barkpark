@@ -9,6 +9,7 @@
   ],
   "textOnly": ["[data-slot=\"combobox-item\"]:not([data-highlighted])"],
   "notCovered": [
+    { "name": "the selection highlight", "case": true, "why": "The shared ::selection rule in base.css paints selected text. The check hides the highlight before measuring the text." },
     { "name": "multiple, ui-combobox-chips", "why": "With multiple, UI SDK keeps the list open as options toggle and shows each chosen one as a chip with a remove button. The stage holds one combobox that picks one option, so no chip is ever drawn." },
     { "name": "ui-combobox-item-text", "why": "A ui-combobox-item-text wraps what was typed in a <mark>, which the browser paints in its own colours. No option here holds one, so the options' words stay whole as they narrow." },
     { "name": "ui-combobox-group, ui-combobox-separator, ui-combobox-item-icon, ui-combobox-clear, ui-combobox-create", "why": "Their looks are UI SDK's own; the stage holds none, so no light reads them." },

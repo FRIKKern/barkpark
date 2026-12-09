@@ -110,6 +110,10 @@ describe('discoverParts', () => {
     ['a <font> element', '<font color="red">X</font>'],
     ['a bgcolor= attribute', '<table bgcolor="#ff0000"><tr><td>X</td></tr></table>'],
     ['a declared shadow root', '<div><template shadowrootmode="open"><b>Ghost</b></template></div>'],
+    // The tokenizer reads a slash, or a quoted value's closing quote, as the end of the attribute before it.
+    ['a declared shadow root after a slash', '<div><template/shadowrootmode="open"><b>Ghost</b></template></div>'],
+    ['a declared shadow root right after a quoted value', '<div><template id="aa-t"shadowrootmode="open"><b>Ghost</b></template></div>'],
+    ['a declared shadow root in capitals after a tab', '<div><TEMPLATE\tSHADOWROOTMODE=open><b>Ghost</b></TEMPLATE></div>'],
     ['a <canvas> element', '<canvas width="40" height="10"></canvas>'],
     ['an <iframe> element', '<iframe src="data:text/html,x"></iframe>'],
     ['a <video> element', '<video></video>'],
@@ -120,6 +124,71 @@ describe('discoverParts', () => {
       expect(() => discoverParts(root)).toThrow(/parts\/aa\/example\.html line 2: /)
     })
   }
+
+  // The word ban reports the first line that names shadowroot, wherever the parser would put the tag.
+  describe('declared shadow roots in example.html', () => {
+    it.each([
+      ['an open root', '<div><template shadowrootmode="open"><b>Ghost</b></template></div>'],
+      ['mixed case and single quotes', "<div><TeMpLaTe ShAdOwRoOtMoDe='ClOsEd'></TeMpLaTe></div>"],
+      ['an unquoted value between other attributes', '<div><template data-first shadowrootmode=OPEN data-last></template></div>'],
+      ['numeric references in a value', '<div><template shadowrootmode=&#x6f;p&#101;n></template></div>'],
+      ['the first of two attributes is valid', '<div><template SHADOWROOTMODE=closed shadowrootmode=invalid></template></div>'],
+      ['a greater-than sign inside a quoted attribute', '<div><template data-first=">" shadowrootmode=open></template></div>'],
+      ['a template in ordinary template content', '<template><div><template shadowrootmode=open></template></div></template>'],
+      ['an empty template directly inside a template', '<template><template shadowrootmode=closed></template></template>'],
+      ['a template at the top of the stage', '<template shadowrootmode=open></template>'],
+      ['a root inside a div in noscript', '<noscript><div><template shadowrootmode=open></template></div></noscript>'],
+      ['a root parsed only with scripting enabled', '<noscript><textarea></noscript><div><template shadowrootmode=open></template></div>'],
+      ['an HTML template inside SVG foreignObject', '<svg><foreignObject><div><template shadowrootmode=open></template></div></foreignObject></svg>'],
+      ['an HTML template inside MathML annotation-xml', '<math><annotation-xml encoding=text/html><div><template shadowrootmode=open></template></div></annotation-xml></math>'],
+    ])('refuses %s by name on its line', (_what, example) => {
+      const root = scratch()
+      plantPart(root, 'aa', [], `<p>fine</p>\n${example}\n`)
+      expect(() => discoverParts(root)).toThrow(/parts\/aa\/example\.html line 2: a declared shadow root/)
+    })
+
+    it('reports the line that names the attribute when the start tag runs over several lines', () => {
+      const root = scratch()
+      plantPart(root, 'aa', [], '<p>fine</p>\n<div><template\n\tdata-first\r\n\tshadowrootmode\n\t=\t"closed"\n\tdata-last></template></div>\n')
+      expect(() => discoverParts(root)).toThrow(/parts\/aa\/example\.html line 4: a declared shadow root/)
+    })
+
+    it('reports the first line that names it, with HTML line endings', () => {
+      const root = scratch()
+      plantPart(root, 'aa', [], '<p>fine</p>\r<noscript><div><template shadowrootmode=open></template></div></noscript>\r\n<div><template shadowrootmode=closed></template></div>')
+      expect(() => discoverParts(root)).toThrow(/parts\/aa\/example\.html line 2: a declared shadow root/)
+    })
+
+    it.each([
+      ['an HTML comment', '<!-- <template shadowrootmode=open></template> -->'],
+      ['escaped markup', '&lt;template shadowrootmode=open&gt;'],
+      ['markup in another attribute', '<div data-text="<template shadowrootmode=open>"></div>'],
+      ...['textarea', 'title', 'xmp'].map((tag) => [tag, `<${tag}><template shadowrootmode=open></template></${tag}>`]),
+      ['a template directly inside noscript', '<noscript><template shadowrootmode=open></template></noscript>'],
+      ['plaintext', '<plaintext><template shadowrootmode=open></template>'],
+      ['an SVG template', '<svg><template shadowrootmode=open></template></svg>'],
+      ['a MathML template', '<math><template shadowrootmode=open></template></math>'],
+      ['a different HTML element', '<div shadowrootmode=open></div>'],
+      ['the obsolete shadowroot attribute', '<template shadowroot=open></template>'],
+      ['an invalid value', '<template shadowrootmode=foo></template>'],
+      ['a value with trailing whitespace', '<template shadowrootmode="open "></template>'],
+      ['an empty value', '<template shadowrootmode=""></template>'],
+      ['a missing value', '<template shadowrootmode></template>'],
+      ['the first of two attributes is invalid', '<template shadowrootmode=foo SHADOWROOTMODE=open></template>'],
+      ['a slash in an unquoted value', '<template shadowrootmode=closed/>'],
+      ['an unfinished start tag', '<template shadowrootmode=open'],
+    ])('refuses %s, where the parser would make no root, by the word alone', (_what, example) => {
+      const root = scratch()
+      plantPart(root, 'aa', [], example)
+      expect(() => discoverParts(root)).toThrow(/parts\/aa\/example\.html line 1: a declared shadow root/)
+    })
+
+    it.each(['script', 'style'])('refuses %s for its own rule when it contains template text', (tag) => {
+      const root = scratch()
+      plantPart(root, 'aa', [], `<${tag}><template shadowrootmode=open></template></${tag}>`)
+      expect(() => discoverParts(root)).toThrow(`parts/aa/example.html line 1: a <${tag}> element`)
+    })
+  })
 
   const withDemo = (line, css = '') => {
     const root = scratch()
@@ -194,6 +263,19 @@ describe('discoverParts', () => {
     expect(withList([{ name: 'ui-tabs-indicator', why: 'x' }])).toThrow(/parts\/aa: part\.json "notCovered" row "ui-tabs-indicator" is not something <ui-button> has/)
     expect(withList([{ name: 'disabled, ui-zzz-nothing', why: 'x' }])).toThrow(/parts\/aa: part\.json "notCovered" row "disabled, ui-zzz-nothing" names "ui-zzz-nothing", which <ui-button> does not have/)
     expect(withList([{ name: 'a value longer than its box', why: 'x' }])).toThrow(/parts\/aa: part\.json "notCovered" row "a value longer than its box" is not something <ui-button> has/)
+  })
+
+  it('names the selection highlight in notCovered for every part that takes typed text', () => {
+    const nonTextType = /\stype\s*=\s*["']?(?:button|checkbox|color|file|hidden|image|radio|range|reset|submit)(?=[\s"'/>])/i
+    const missing = discoverParts(realParts)
+      .filter(({ example }) => {
+        const html = example.replace(/<!--[\s\S]*?-->/g, '')
+        const inputs = html.match(/<input(?=[\s/>])[^>]*>/gi) ?? []
+        return /<textarea(?=[\s/>])/i.test(html) || inputs.some((tag) => !nonTextType.test(tag))
+      })
+      .filter(({ json }) => !json.notCovered?.some(({ name }) => name === 'the selection highlight'))
+      .map(({ name }) => name)
+    expect(missing).toEqual([])
   })
 
   it('excuses a sentence by a row only where the row’s name stands in it as whole words, in any case and across a line break', () => {

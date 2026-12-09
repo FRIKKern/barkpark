@@ -190,6 +190,7 @@
         <BarkparkWeb.Studio.Desk.TasksPanel.button
           :if={is_binary(assigns[:desk_base]) and assigns[:desk_tasks?] == true}
           open={assigns[:desk_tasks_open?] == true}
+          skin={Barkpark.Tenancy.workspace_theme(assigns[:current_workspace])}
         />
         <.studio_theme_toggle :if={!is_binary(assigns[:desk_base])} />
         <%!-- A token session (`:api_token`) OR an account session

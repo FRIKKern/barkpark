@@ -5,12 +5,8 @@ defmodule Barkpark.Tenancy.WorkspaceBundlePaperSlugLockOrderTest do
   that lock first and reads `documents` after it. The restore took it after
   its DDL pass, which holds `documents` in ACCESS EXCLUSIVE, so a publish
   that held the lock and then read `documents` deadlocked with it (40P01).
-  The restore now takes the lock before the DDL pass, in the publish's order.
-
-  The publisher here is a raw transaction in the publish's order: the scope
-  lock, a wait until the restore is seen waiting for that lock, then a read of
-  `documents`. Real connections (`ConcurrencyCase`), so every write commits.
-  The test deletes every row it committed, by id, and fails if any is left.
+  Restore retries if the chain is busy so a publisher can still read
+  `workspaces` and `documents`. The test uses two real connections.
   """
   use Barkpark.ConcurrencyCase, async: false
 
@@ -77,19 +73,6 @@ defmodule Barkpark.Tenancy.WorkspaceBundlePaperSlugLockOrderTest do
     committed_rows()[table] |> ids.() |> MapSet.difference(ids.(before[table])) |> Enum.to_list()
   end
 
-  defp waiting_on_advisory? do
-    Enum.any?(1..100, fn _ ->
-      %{rows: [[n]]} =
-        Repo.query!(
-          "SELECT count(*) FROM pg_stat_activity WHERE wait_event_type = 'Lock' " <>
-            "AND wait_event = 'advisory' AND datname = current_database()",
-          []
-        )
-
-      n > 0 or (Process.sleep(50) && false)
-    end)
-  end
-
   defp outcome(fun) do
     fun.()
   rescue
@@ -129,7 +112,8 @@ defmodule Barkpark.Tenancy.WorkspaceBundlePaperSlugLockOrderTest do
         })
       )
 
-    {:ok, bundle} = WorkspaceBundle.export(ws.id)
+    # The dev bundle carries the paper but no audit events or seats.
+    {:ok, bundle} = WorkspaceBundle.export(ws.id, profile: :dev)
     parent = self()
 
     publish =
@@ -140,6 +124,11 @@ defmodule Barkpark.Tenancy.WorkspaceBundlePaperSlugLockOrderTest do
               :ok = DedupWall.lock_publish_scope!("paper", ds, workspace_id: ws.id)
               send(parent, :held)
               receive do: (:go -> :ok)
+
+              Repo.query!("SELECT id FROM workspaces WHERE id = $1::uuid", [
+                Ecto.UUID.dump!(ws.id)
+              ])
+
               Repo.aggregate(from(d in Document, where: d.dataset == ^ds), :count)
             end,
             timeout: 30_000
@@ -149,15 +138,39 @@ defmodule Barkpark.Tenancy.WorkspaceBundlePaperSlugLockOrderTest do
 
     assert_receive :held, 5_000
 
-    restore =
-      Task.async(fn -> outcome(fn -> WorkspaceBundle.import_bundle(bundle, mode: :merge) end) end)
+    ref = make_ref()
 
-    # The control: the restore reached the lock the publisher holds.
-    assert waiting_on_advisory?()
-    send(publish.pid, :go)
+    :ok =
+      :telemetry.attach(
+        ref,
+        [:barkpark, :workspace_bundle, :import, :lock_refused],
+        fn _, %{attempt: attempt}, %{code: code}, _ ->
+          send(parent, {ref, attempt, code})
 
-    assert {:ok, n} = Task.await(publish, 30_000)
-    assert n > 0
-    assert {:ok, _} = Task.await(restore, 30_000)
+          receive do
+            {^ref, :retry} -> :ok
+          after
+            5_000 -> flunk("the publisher did not release its lock")
+          end
+        end,
+        nil
+      )
+
+    try do
+      restore =
+        Task.async(fn ->
+          outcome(fn -> WorkspaceBundle.import_bundle(bundle, mode: :merge) end)
+        end)
+
+      assert_receive {^ref, 1, "ddl_lock_not_available"}, 5_000
+      send(publish.pid, :go)
+
+      assert {:ok, n} = Task.await(publish, 10_000)
+      assert n > 0
+      send(restore.pid, {ref, :retry})
+      assert {:ok, %{attempts: 2}} = Task.await(restore, 15_000)
+    after
+      :telemetry.detach(ref)
+    end
   end
 end

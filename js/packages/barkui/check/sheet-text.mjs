@@ -8,8 +8,9 @@ import { choiceLists, splitList } from './selectors.mjs'
 /** The blocks of a sheet's text, in order: `{ prelude, body, blocks }`, each prelude as written with comments taken
     out and spaces collapsed, each body the text between the block's braces as written, each block's own nested
     blocks inside it. Strings, escapes and comments are skipped, so a
-    brace inside them opens nothing; a string ends at an unescaped newline, where the browser ends it too. */
-export function textBlocks(css) {
+    brace inside them opens nothing; a string ends at an unescaped newline, where the browser ends it too.
+    With `ownDeclarations`, each block also holds its own declaration text in order, excluding its children. */
+export function textBlocks(css, { ownDeclarations = false } = {}) {
   const root = { prelude: null, blocks: [] }
   const stack = [root]
   let from = 0
@@ -23,20 +24,26 @@ export function textBlocks(css) {
       for (i++; i < css.length && css[i] !== c && css[i] !== '\n'; i++) if (css[i] === '\\') i++
     } else if (c === '{') {
       const block = { prelude: clean(css.slice(from, i)), body: null, blocks: [], open: i + 1 }
+      if (ownDeclarations) block.declarations = []
       stack.at(-1).blocks.push(block)
       stack.push(block)
       from = i + 1
-    } else if (c === '}') {
+    } else if (c === '}' || c === ';') {
       if (stack.length > 1) {
-        const block = stack.pop()
-        block.body = css.slice(block.open, i)
+        const block = stack.at(-1)
+        if (ownDeclarations) block.declarations.push(css.slice(from, i))
+        if (c === '}') {
+          block.body = css.slice(block.open, i)
+          stack.pop()
+        }
       }
       from = i + 1
-    } else if (c === ';') from = i + 1
+    }
   }
   // A block the text never closes runs to its end, as the browser reads it.
   for (const block of stack.slice(1)) block.body = css.slice(block.open)
-  const bare = (blocks) => blocks.map(({ prelude, body, blocks: inner }) => ({ prelude, body, blocks: bare(inner) }))
+  if (ownDeclarations && stack.length > 1) stack.at(-1).declarations.push(css.slice(from))
+  const bare = (blocks) => blocks.map(({ open, blocks: inner, ...block }) => ({ ...block, blocks: bare(inner) }))
   return bare(root.blocks)
 }
 

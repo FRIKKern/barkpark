@@ -903,12 +903,79 @@ defmodule Barkpark.Content.WriteScope do
     end
   end
 
+  # Plugin hooks can use a separate connection. Replay the batch's events in
+  # mutation order after the transaction, including its final quota check, commits.
+  @after_hook_queue {__MODULE__, :after_hooks}
+
+  @doc false
+  def with_deferred_after_hooks(transaction) do
+    if Process.get(@after_hook_queue) do
+      transaction.()
+    else
+      Process.put(@after_hook_queue, [])
+
+      try do
+        transaction.()
+      else
+        {:ok, _} = committed ->
+          @after_hook_queue
+          |> Process.delete()
+          |> Enum.reverse()
+          |> Enum.each(&replay_after_hook/1)
+
+          committed
+
+        error ->
+          error
+      after
+        Process.delete(@after_hook_queue)
+      end
+    end
+  end
+
+  # Core hooks can raise on a fresh DB checkout. The batch has committed by
+  # now, so keep replaying and let the caller deliver its audit and broadcasts.
+  defp replay_after_hook({doc, event, payload}) do
+    do_fire_after(doc, event, payload)
+  rescue
+    error -> report_after_hook_failure(doc, event, :error, error, __STACKTRACE__)
+  catch
+    kind, reason -> report_after_hook_failure(doc, event, kind, reason, __STACKTRACE__)
+  end
+
+  defp report_after_hook_failure(doc, event, kind, reason, stacktrace) do
+    metadata = %{
+      event: event,
+      kind: kind,
+      doc_id: doc.doc_id,
+      type: doc.type,
+      dataset: doc.dataset,
+      workspace_id: doc.workspace_id,
+      project_id: doc.project_id
+    }
+
+    Logger.error(
+      "[Content] post-commit after-hook failed #{inspect(metadata)}\n" <>
+        Exception.format(kind, reason, stacktrace)
+    )
+
+    :telemetry.execute([:barkpark, :content, :after_hook, :exception], %{count: 1}, metadata)
+  end
+
   def fire_after({:ok, doc}, event, payload) do
-    # A dryRun batch rolls back, so nothing may fire for a write that never
-    # lands (see `Content.Mutations.dry_run?/0`).
-    if Barkpark.Content.Mutations.dry_run?(),
-      do: {:ok, doc},
-      else: do_fire_after(doc, event, payload)
+    queue = Process.get(@after_hook_queue)
+
+    cond do
+      Barkpark.Content.Mutations.dry_run?() ->
+        {:ok, doc}
+
+      is_list(queue) ->
+        Process.put(@after_hook_queue, [{doc, event, payload} | queue])
+        {:ok, doc}
+
+      true ->
+        do_fire_after(doc, event, payload)
+    end
   end
 
   def fire_after(other, _event, _payload), do: other
@@ -958,11 +1025,8 @@ defmodule Barkpark.Content.WriteScope do
   # hooks and the projector — exactly where the direct call sat. Two
   # installable shapes: a 1-arity fun, or a `{module, function}` pair (what
   # config.exs can write without the app having booted). Listeners are
-  # ADVISORY: the write has already committed and its response is on the wire,
-  # so a raising or exiting listener is logged and dropped — it can never fail,
-  # roll back or delay the write that just committed. UNSET, `[]`, or a garbage
-  # entry → nothing happens (the fresh-install invariant: a host with no
-  # listeners still publishes).
+  # advisory: a raising or exiting listener is logged and dropped so it can't
+  # fail the write. With no configured listeners, nothing runs here.
   @after_write_listeners_key :after_write_listeners
 
   defp dispatch_after_write_listeners(payload) do

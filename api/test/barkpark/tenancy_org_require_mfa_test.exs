@@ -9,6 +9,8 @@ defmodule Barkpark.TenancyOrgRequireMfaTest do
   """
   use Barkpark.DataCase, async: true
 
+  import Barkpark.AccountsFixtures
+
   alias Barkpark.Tenancy
   alias Barkpark.Tenancy.Auth, as: TenancyAuth
 
@@ -41,7 +43,7 @@ defmodule Barkpark.TenancyOrgRequireMfaTest do
     :ok
   end
 
-  defp user_id, do: Ecto.UUID.generate()
+  defp user_id, do: register_user("org-policy-#{Ecto.UUID.generate()}@example.com").id
 
   test "require_mfa defaults to false and is settable both ways" do
     org = org!("acme")

@@ -74,10 +74,11 @@
 // n x 0.02 up / 0.022 down (light) or n x 0.045 up / 0.02 down (dark), hue and
 // chroma held, for n in -2, -1, 1, 2, 3. In light mode a white ground cannot get
 // lighter, so positive depth there equals the ground and the elevation comes
-// from the depth shadow, as in the base.
+// from the depth shadow, as in the base. Near black, negative depths can
+// already paint black before the last rung.
 
-import { aaWalk, contrast, oklchToSrgb, onAccent, parseColor, srgbToOklch } from "../derive.mjs";
-import { css, NEUTRAL, paint, STEP, STEP_L, stateNames, statesOf, stepsFor } from "./barkui-states.mjs";
+import { aaWalk, contrast, oklchToSrgb, onAccent, parseColor, paintedContrast, paintedOklch, srgbToOklch } from "../derive.mjs";
+import { css, NEUTRAL, paint, SOFT_FLOOR, STEP, STEP_L, stateNames, statesOf, stepsFor } from "./barkui-states.mjs";
 
 export const SURFACES = ["base", "raised", "sunken", "inverse"];
 export const TONES = ["success", "warning", "danger", "info"];
@@ -105,6 +106,7 @@ const RIM_STEP = 1.25; // a sunken well's inset rim off the base ground it is cu
 const MUTED_MIN = 1.025; // a disabled fill off its ground, painted: still visible
 const MUTED_MAX = 1.35; // and still quieter than a control
 const SOFT_STEP = 1.1; // a tone's soft fill off its ground: visibly tinted
+const SOFT_MIN_L = 0.15;
 const SOFT_CHROMA = 0.06; // a soft fill's OKLCH chroma, where the gamut allows it
 const DEPTH_STEP = { light: { up: 0.02, down: 0.022 }, dark: { up: 0.045, down: 0.02 } };
 const DARK_FLOOR = 0.145;
@@ -143,20 +145,24 @@ const textSide = (ground) => (contrast("#ffffff", ground) >= contrast("#000000",
 function walkTo(color, ground, target, prefer) {
   if (Array.isArray(ground)) {
     // Several grounds: walk against each in turn until all pass.
-    for (let i = 0; i < 4 && !ground.every((g) => contrast(color, g) >= target); i++)
+    for (let i = 0; i < 4 && !ground.every((g) => paintedContrast(color, g) >= target); i++)
       for (const g of ground) color = walkTo(color, g, target, prefer);
     return color;
   }
-  if (contrast(color, ground) >= target) return color;
+  if (paintedContrast(color, ground) >= target) return color;
   const { L: l, C, h } = srgbToOklch(color);
   const first = prefer ?? (l >= L(ground) ? 1 : -1);
-  let best;
+  let best, bestRatio = 0;
   for (const dir of [first, -first]) {
     const r = aaWalk(l, C, h, ground, { target: target + 0.05, step: dir * 0.005, maxIter: 400, minL: 0, maxL: 1 });
-    if (r.hit) return css(r.rgb);
-    if (!best || r.contrast > best.contrast) best = r;
+    const candidate = css(r.rgb), ratio = paintedContrast(candidate, ground);
+    if (ratio >= target) return candidate;
+    if (ratio > bestRatio) {
+      best = candidate;
+      bestRatio = ratio;
+    }
   }
-  return css(best.rgb);
+  return best;
 }
 
 // The tone roles and destructive of base `b`, made to read on `ground`. Text
@@ -185,7 +191,6 @@ function tonesOn(b, ground) {
 // Sides are by the painted luminance, as contrast measures them; a candidate
 // that paints the same as its ground is on neither side. So on a dark ground,
 // where the muted fill has no room below, every one of them sits above.
-const lighter = (a, b) => contrast(a, "#000000") > contrast(b, "#000000");
 export const sideOfGround = (c, ground) => Math.sign(contrast(paint(c), "#000000") - contrast(paint(ground), "#000000"));
 // `fills` maps a role to [kind, candidates]; returns the role -> colour the ground's side picks.
 function sideOf(ground, label, fills) {
@@ -226,14 +231,17 @@ function mutedSides(muted, ground) {
 
 // A tone's soft fill on `ground`, one candidate on each side: the tone's own
 // OKLCH hue at chroma SOFT_CHROMA (less where the gamut ends), at the lightness
-// that stands SOFT_STEP:1 off the ground. sideOf picks the side.
+// that stands SOFT_STEP:1 off the ground and keeps the tone when painted.
+// sideOf picks the side.
 export function softSides(fill, ground) {
-  const { h } = srgbToOklch(fill);
+  const { h } = srgbToOklch(fill), solid = paintedOklch(fill);
   const at = (dir) => {
     for (let l = L(ground) + dir * 0.002; l >= 0 && l <= 1; l += dir * 0.002) {
       const rgb = oklchToSrgb(l, SOFT_CHROMA, h);
-      // the side is the side by luminance, as contrast measures it, not by OKLCH lightness
-      if (lighter(rgb, ground) === dir > 0 && contrast(rgb, ground) >= SOFT_STEP + 0.005) return css(rgb);
+      if (contrast(rgb, ground) < SOFT_STEP + 0.005) continue;
+      const candidate = css(rgb), o = paintedOklch(candidate);
+      if (o.L < SOFT_MIN_L || o.C < SOFT_FLOOR || hueOff(o.h, solid.h) > 1) continue;
+      if (sideOfGround(candidate, ground) === dir && paintedContrast(candidate, ground) >= SOFT_STEP) return candidate;
     }
     return null;
   };
@@ -270,7 +278,7 @@ function ringOf(edge, halo, grounds) {
   const m = /^hsl\(([\d.]+ [\d.]+% [\d.]+%) \/ ([\d.]+)\)$/.exec(halo);
   if (!m) throw new Error(`barkui: the focus halo ${halo} is not an hsl() at an alpha`);
   const h = paint(`hsl(${m[1]})`), a = Number(m[2]);
-  const pairs = grounds.map((g) => { const gr = paint(g); return [gr, h.map((c, i) => Math.round((c * a + gr[i] * (1 - a)) * 255) / 255)]; });
+  const pairs = grounds.map((g) => { const gr = paint(g); return [gr, paint(h.map((c, i) => c * a + gr[i] * (1 - a)))]; });
   const o = srgbToOklch(paint(edge));
   const keepsHue = (c) => { const x = srgbToOklch(c); return o.C < NEUTRAL ? x.C < NEUTRAL : hueOff(x.h, o.h) <= 1; };
   const holds = (c) => pairs.every(([g, over]) => contrast(c, g) >= RING_AIM && contrast(c, over) >= RING_AIM);

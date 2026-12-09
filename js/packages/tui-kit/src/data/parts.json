@@ -9,8 +9,12 @@
       "summary": "An editor's link box: typing in it opens the page addresses that hold the typed text over the page, with an empty line when nothing matches; the arrows move the highlight while focus stays in the box, Enter takes the highlighted address into the box, and Escape closes the list with the typed text kept, so any address may be written. The box is shown with text, with focus, invalid, read-only and disabled.",
       "notCovered": [
         {
+          "name": "the selection highlight",
+          "why": "The shared ::selection rule in base.css paints selected text. The check hides the highlight before measuring the text."
+        },
+        {
           "name": "inline-complete",
-          "why": "With inline-complete UI SDK writes the rest of the first match into the box as selected text, and the check does not read the colour of selected text. The stage leaves it off: the box holds only what was typed or taken."
+          "why": "With inline-complete UI SDK writes the rest of the first match into the box as selected text. The stage leaves it off: the box holds only what was typed or taken."
         },
         {
           "name": "ui-autocomplete-clear, ui-autocomplete-trigger",
@@ -64,6 +68,10 @@
       "summary": "Picks one option from a list that opens over the page from a text box, by the Down arrow in the box or the button beside it: typing narrows the list to the options that hold what is typed, with an empty line when nothing matches; the arrows move the highlight while focus stays in the box, Enter chooses the highlighted option so the box shows it, and Escape closes the list; a disabled combobox shows its value and is passed over. An invalid box takes a danger edge that stays under the pointer and with focus, a read-only box a muted ground, and an empty box shows its placeholder.",
       "notCovered": [
         {
+          "name": "the selection highlight",
+          "why": "The shared ::selection rule in base.css paints selected text. The check hides the highlight before measuring the text."
+        },
+        {
           "name": "multiple, ui-combobox-chips",
           "why": "With multiple, UI SDK keeps the list open as options toggle and shows each chosen one as a chip with a remove button. The stage holds one combobox that picks one option, so no chip is ever drawn."
         },
@@ -95,6 +103,10 @@
       "element": "ui-command",
       "summary": "The editor's command palette: a search box over the editor's commands in two groups, filtered by what is typed, with an empty line when nothing matches; the list scrolls past 18rem. Focus stays in the search box; the arrows move the highlight and pass over the disabled Image, and Enter runs the highlighted command. Shown at rest, highlighted, disabled and pending (its action still running), filtered, and with nothing matching.",
       "notCovered": [
+        {
+          "name": "the selection highlight",
+          "why": "The shared ::selection rule in base.css paints selected text. The check hides the highlight before measuring the text."
+        },
         {
           "name": "items",
           "why": "A ui-command can take its commands as data (the items property), and UI SDK then writes the list itself. Every command here is composed in example.html, so the list is UI SDK's printed markup with no script."
@@ -207,8 +219,8 @@
           "why": "The check does not drag; a drag changes the value as the arrow keys do, and the part gives data-scrubbing no look of its own, so the stage draws as it does at rest while the value moves."
         },
         {
-          "name": "the selected value",
-          "why": "A click on the label that does not drag puts focus in the input and selects its value; the browser draws the selection in its own colours, which no skin variable sets and the check does not read, and the part sets none."
+          "name": "the selection highlight",
+          "why": "Clicking the label without dragging puts focus in the input and selects the value. The shared ::selection rule in base.css paints selected text. The check hides the highlight before measuring the text."
         },
         {
           "name": "the touch target",
@@ -226,6 +238,10 @@
       "element": "ui-password-input",
       "summary": "A password, hidden as it is typed, with a button beside it that shows and hides it: label, hint and error, with read-only, disabled and invalid, each hidden and shown.",
       "notCovered": [
+        {
+          "name": "the selection highlight",
+          "why": "The shared ::selection rule in base.css paints selected text. The check hides the highlight before measuring the text."
+        },
         {
           "name": "the dots of a hidden password",
           "why": "A hidden password draws each character as a dot, and the check reads a field's value as words only while the field shows text, so the dots' contrast is never measured. They are drawn in the field's text colour, the same colour a shown password's words take, which every light reads."
@@ -250,6 +266,10 @@
       "element": "ui-popover",
       "summary": "Opens a small panel under its trigger, over the page but not modal: a title, a short description, an address field and a close button. Enter or Space on the trigger opens it with focus on its field, Tab moves on to the close button, and Escape or the close button closes it with focus back on the trigger.",
       "notCovered": [
+        {
+          "name": "the selection highlight",
+          "why": "The shared ::selection rule in base.css paints selected text. The check hides the highlight before measuring the text."
+        },
         {
           "name": "ui-popover-arrow",
           "why": "A ui-popover-arrow points from the panel to its trigger. The stage holds none, so no light reads it."
@@ -358,6 +378,10 @@
       "summary": "One line of text, an input inside its field: label, hint and error, with placeholder, read-only, disabled, required and invalid.",
       "notCovered": [
         {
+          "name": "the selection highlight",
+          "why": "The shared ::selection rule in base.css paints selected text. The check hides the highlight before measuring the text."
+        },
+        {
           "name": "a value longer than its box",
           "why": "The field scrolls it sideways, and the check does not yet read whether a field's value draws as itself; every value on the stage fits its box."
         }
@@ -369,6 +393,10 @@
       "element": "ui-textarea",
       "summary": "Several lines of text, a textarea inside its field: label, hint and error, Enter for a new line, with placeholder, read-only, disabled, required and invalid.",
       "notCovered": [
+        {
+          "name": "the selection highlight",
+          "why": "The shared ::selection rule in base.css paints selected text. The check hides the highlight before measuring the text."
+        },
         {
           "name": "the resize handle",
           "why": "The browser draws a textarea's resize handle in its own colours, which no skin variable sets and no light reads, so the part turns it off and each box keeps the rows it is given."
@@ -441,6 +469,10 @@
       "element": "ui-trigger-menu",
       "summary": "An editor's slash menu: typing / in the Note opens the block kinds over the page at the caret, in two groups, and typing on narrows them, with an empty line when nothing matches; the arrows move the highlight, which stops on the disabled Video, where Enter chooses nothing; Enter on another kind chooses it and takes the typed / out of the Note, and Escape closes the list with the typed text kept, focus staying in the Note throughout. A status says, for screen readers, when the list opens and which keys to use, and the text box takes the textarea's invalid, read-only and disabled looks.",
       "notCovered": [
+        {
+          "name": "the selection highlight",
+          "why": "The shared ::selection rule in base.css paints selected text. The check hides the highlight before measuring the text."
+        },
         {
           "name": "ui-trigger-menu-hint",
           "why": "A trigger item with arguments asks for each one and shows ui-trigger-menu-hint as ghost text at the caret, which UI SDK places by writing position and pointer-events into the hint's style attribute, which the check refuses off a top-layer box. No item here takes arguments and the stage holds no hint."
