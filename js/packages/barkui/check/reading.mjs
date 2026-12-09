@@ -34,10 +34,7 @@ export async function readView(page, part, waits = []) {
     const { root } = await page.barkCdp.send('DOM.getDocument', { depth: -1, pierce: true })
     const hosts = []
     const walk = (n) => {
-      for (const s of n.shadowRoots ?? []) {
-        if (s.shadowRootType === 'user-agent') continue
-        hosts.push(`${n.localName}${n.attributes?.includes('id') ? `#${n.attributes[n.attributes.indexOf('id') + 1]}` : ''}`)
-      }
+      for (const s of n.shadowRoots ?? []) if (s.shadowRootType !== 'user-agent') hosts.push(`${n.localName}${n.attributes?.includes('id') ? `#${n.attributes[n.attributes.indexOf('id') + 1]}` : ''}`)
       for (const c of [...(n.children ?? []), ...(n.shadowRoots ?? []), ...(n.contentDocument ? [n.contentDocument] : [])]) walk(c)
     }
     walk(root)
