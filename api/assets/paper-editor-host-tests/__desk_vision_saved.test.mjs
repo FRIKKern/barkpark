@@ -5,7 +5,7 @@
 // into the form as typed, so the Vision script keeps it.
 //
 // Runs the TRACKED static asset api/priv/static/assets/bp-desk-vision-saved.js
-// in jsdom as part of __desk_vision.test.mjs.
+// in jsdom. Run: cd api/assets/paper-editor && node ../paper-editor-host-tests/__desk_vision_saved.test.mjs
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
