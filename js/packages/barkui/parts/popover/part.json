@@ -8,6 +8,7 @@
     { "box": "#popover-link-content", "open": { "click": "#popover-link-trigger" }, "close": { "leave": true, "keys": ["Escape"] } }
   ],
   "notCovered": [
+    { "name": "the selection highlight", "case": true, "why": "The shared ::selection rule in base.css paints selected text. The check hides the highlight before measuring the text." },
     { "name": "ui-popover-arrow", "why": "A ui-popover-arrow points from the panel to its trigger. The stage holds none, so no light reads it." },
     { "name": "open-on-hover", "why": "UI SDK can open a popover when the pointer rests on its trigger (open-on-hover, with a delay). The stage opens it by a press only, with no delay, so the hover opening is never read." },
     { "name": "presentation=\"sheet\"", "why": "With presentation set to auto or sheet, UI SDK shows the panel as a sheet from the bottom of a small touch screen. The stage keeps the plain popover, so the sheet's look and drag are never drawn here." },
