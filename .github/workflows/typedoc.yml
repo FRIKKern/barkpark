@@ -63,9 +63,18 @@ jobs:
           cache: pnpm
           cache-dependency-path: js/pnpm-lock.yaml
 
-      - name: Install JS workspace deps
+      - name: Install TypeDoc entry package deps
         working-directory: js
-        run: pnpm install --frozen-lockfile
+        # pnpm 9's peer deduplication checks manifests across the workspace.
+        # Disable it so frozen-lockfile validation follows the package filters.
+        run: >-
+          pnpm install --frozen-lockfile --config.dedupe-peer-dependents=false
+          --filter "@barkpark/core..."
+          --filter "@barkpark/codegen..."
+          --filter "@barkpark/nextjs..."
+          --filter "@barkpark/react..."
+          --filter "@barkpark/groq..."
+          --filter "@barkpark/nextjs-query..."
 
       - name: Install root devDeps
         run: npm install --no-audit --no-fund
