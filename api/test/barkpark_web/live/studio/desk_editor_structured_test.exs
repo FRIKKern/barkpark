@@ -263,7 +263,7 @@ defmodule BarkparkWeb.Studio.DeskEditorStructuredTest do
     upload = %Plug.Upload{path: path, filename: "field-journey.png", content_type: "image/png"}
 
     %{"result" => %{"id" => id, "url" => url}} =
-      build_conn()
+      scoped_conn()
       |> put_req_header("authorization", "Bearer " <> c.token)
       |> post(c.upload_path, %{"file" => upload})
       |> json_response(201)
