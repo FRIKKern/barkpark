@@ -392,6 +392,26 @@ defmodule Barkpark.Content.ValidationTest do
                Validation.validate(content, nil, required_references_schema())
     end
 
+    test "a required reference map needs a target even with no keys or with weak metadata" do
+      content = %{
+        "authors" => [%{}, %{"_weak" => true, "_strengthenOnPublish" => %{"type" => "author"}}]
+      }
+
+      assert {:error, %{"authors" => ["/authors/0: Required", "/authors/1: Required"]}} =
+               Validation.validate(content, nil, required_references_schema())
+    end
+
+    test "a required reference field needs a target" do
+      schema = %{
+        "fields" => [
+          %{"name" => "author", "type" => "reference", "validation" => %{"required" => true}}
+        ]
+      }
+
+      assert {:error, %{"author" => ["Required"]}} =
+               Validation.validate(%{"author" => %{}}, nil, schema)
+    end
+
     test "a filled reference and a legacy bare ID satisfy the rule" do
       content = %{
         "authors" => [

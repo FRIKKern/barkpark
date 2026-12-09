@@ -124,7 +124,7 @@ defmodule Barkpark.Content.Validation do
 
   require Logger
 
-  alias Barkpark.Content.{PortableTextValidation, RichTextFormat}
+  alias Barkpark.Content.{Edges, PortableTextValidation, RichTextFormat}
   alias Barkpark.Content.SchemaDefinition
   alias Barkpark.Content.SchemaDefinition.{Field, Parsed}
   alias Barkpark.PortableDoc.{FieldVocabulary, Validate}
@@ -640,6 +640,14 @@ defmodule Barkpark.Content.Validation do
   end
 
   def rules_at(_, _), do: %{}
+
+  @doc "Whether a declared reference is missing its target under an error-level required rule."
+  @spec missing_required_reference?(term(), map() | nil) :: boolean()
+  def missing_required_reference?(value, %{"type" => "reference"} = field) do
+    required?(rules_at(field["validation"], :error)) and blank?(value, field)
+  end
+
+  def missing_required_reference?(_value, _field), do: false
 
   # Sanity's third level, `info`, never blocks: it is surfaced with the warnings
   # (task-b183e15684138399). Before, anything not "warning" read as an error.
@@ -1944,19 +1952,14 @@ defmodule Barkpark.Content.Validation do
   defp invert?(%{"options" => %{invert: true}}), do: true
   defp invert?(_rules), do: false
 
-  # A keyed object can have only optional fields. Its declared type determines
-  # whether the row's metadata represents a reference placeholder.
-  defp blank?(%{} = value, field),
-    do: get_in_field(field, "type") == "reference" and blank?(value)
+  defp blank?(value, %{"type" => "reference"}), do: blank_reference?(value)
+  defp blank?(value, %{type: "reference"}), do: blank_reference?(value)
+  defp blank?(value, _field), do: value in [nil, ""]
 
-  defp blank?(value, _field), do: blank?(value)
-
-  defp blank?(value) when value in [nil, ""], do: true
-  defp blank?(%{"_ref" => ref}), do: not is_binary(ref) or ref == ""
-  defp blank?(%{"_type" => "reference"}), do: true
-
-  defp blank?(%{} = value) when map_size(value) > 0,
-    do: Enum.all?(Map.keys(value), &(&1 in ~w(_key _type _weak)))
-
-  defp blank?(_), do: false
+  defp blank_reference?(value) do
+    case Edges.reference_target(value) do
+      nil -> true
+      target -> String.trim(target) == ""
+    end
+  end
 end
