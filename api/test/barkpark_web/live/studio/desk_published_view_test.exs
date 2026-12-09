@@ -168,6 +168,8 @@ defmodule BarkparkWeb.Studio.DeskPublishedViewTest do
     |> render_click()
 
     assert_patch(view, path)
+    # Let the published pane release the sandbox connection before redirecting.
+    render_async(view, 5_000)
     assert has_element?(view, @form)
 
     assert {:error, {:redirect, %{to: to}}} = render_click(view, "confirm-unpublish", %{})

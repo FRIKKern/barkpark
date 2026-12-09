@@ -80,7 +80,8 @@ defmodule Barkpark.Content.ReaderWrites do
     id = body["_id"] || body["id"]
 
     with {:ok, rw} <- reader_writes(type, dataset, opts),
-         true <- rw["create"] == true || {:error, "readerWrites on #{type} does not allow create"},
+         true <-
+           rw["create"] == true || {:error, "readerWrites on #{type} does not allow create"},
          true <- is_binary(id) || {:error, "a read seat must name the _id it creates"},
          :ok <- id_free(id, dataset, opts) do
       {:ok, MapSet.put(touched, {type, DraftId.published_id(id)})}
