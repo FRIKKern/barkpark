@@ -348,17 +348,21 @@ check sets in the page before any of its script tells it at once, wherever the h
 a host whose root is clonable (`cloneNode`, `importNode` or a range's `cloneContents`: the copy is told as
 the call returns, so each open root in it is watched from then); the parser meets a declared root in
 `example.html` (refused, "a declared shadow root", by the word `shadowroot` on any line); markup is written
-into the page (`document.write` or `writeln` once it is parsed, and `document.open`, refused by name; while
-it is parsing, a write that may name a declared root, `shadowroot`, the name split across two writes too,
-refused by name, and nothing is written); script parses markup that declares a root (`shadowrootmode`) with
+into a document (`document.write` or `writeln` into the page once it is parsed, and `document.open`,
+refused by name; written markup is parsed like the rest while the page is parsing, and always in a document
+`parseHTMLUnsafe` or `parseHTML` made, the empty one a refused call gives back too, or one `cloneNode`
+copied, the page included, so a write into any document that may name a declared root, `shadowroot`, the
+name split across two writes into one document too, is refused by name, and nothing is written; while the
+page is parsing, so is a write that leaves a tag open, which the page's own markup after the script would
+finish); script parses markup that declares a root (`shadowrootmode`) with
 `setHTMLUnsafe`, `setHTML`, `parseHTMLUnsafe` or `parseHTML` (the two safe calls keep a declared root when
 their sanitizer lets the template through; each is refused by name, and nothing is parsed; under Trusted
 Types the two Unsafe calls also refuse plain markup while a default policy is set, or with an options object,
 either of which can rewrite markup inside the call after the check reads it); another window attaches one
 (every frame in the page and `window.open`, refused by name; the part's context holds the check's own two
 pages and no other: any other page is refused by name). Markup with no declared root parses as usual.
-`innerHTML`, `outerHTML`, `insertAdjacentHTML`, `createContextualFragment`, `DOMParser` and a write into
-another document read a declared root as a plain template and make no root. One no layer names fails by name, once per page ("… can open in the top layer (a
+`innerHTML`, `outerHTML`, `insertAdjacentHTML`, `createContextualFragment` and `DOMParser` read a declared
+root as a plain template and make no root. One no layer names fails by name, once per page ("… can open in the top layer (a
 dialog, or it carries popover), and no layer in part.json names it"), at the first reading or look after
 real input that follows. A box open in the top layer that no layer names also fails by name ("… is open in
 the top layer during the reading, and no layer in part.json names it") at every moment the check judges or

@@ -22,17 +22,19 @@
 //     (tellRoots);
 //   - the parser meets a declared root while it parses example.html: refused as the part is read, by the word
 //     shadowroot on any line (build/parts.mjs);
-//   - markup is written into the document (document.write or writeln): once it is parsed, any write, and
-//     document.open, is refused by name; while it is parsing, written markup is parsed like the rest, so a write
-//     that may name a declared root (shadowroot, the name split across two writes too) is refused by name and
-//     writes nothing (tellRoots);
+//   - markup is written into a document (document.write or writeln): once this document is parsed, any write into
+//     it, and document.open, is refused by name. Written markup is parsed like the rest while this document is
+//     parsing, and always in a document parseHTMLUnsafe or parseHTML made or cloneNode copied, whose parser makes
+//     declared roots, so a write into any document that may name a declared root (shadowroot, the name split
+//     across two writes into one document too) is refused by name and writes nothing; and while this document is
+//     parsing, so is a write that leaves a tag open, which the page's own markup after the script would finish
+//     (tellRoots);
 //   - script parses markup that declares a root (shadowrootmode) with setHTMLUnsafe, setHTML, parseHTMLUnsafe or
 //     parseHTML, the calls that make declared roots (the two safe ones when their sanitizer lets the template
 //     through): refused by name, and nothing is parsed (tellRoots). The two Unsafe ones also refuse plain markup
 //     under Trusted Types while a default policy is set or with an options object, either of which can rewrite it
 //     inside the call. Markup with no declared root parses as usual. innerHTML, outerHTML, insertAdjacentHTML,
-//     createContextualFragment, DOMParser and a write into another document parse a declared root as a plain
-//     template and make no root;
+//     createContextualFragment and DOMParser parse a declared root as a plain template and make no root;
 //   - another window attaches one with its own attachShadow: every frame in the page and window.open are refused
 //     by name, and the part's context holds the check's own two pages and no other: any other page is refused by
 //     name.
@@ -169,7 +171,7 @@ const UNSEEN = 'a declared root comes with no attachShadow call, so the check do
     default Trusted Types policy may rewrite inside the call, after the check reads it. */
 const PARSED_ROOT = (call) => `the page called ${call} with markup that declares a shadow root (shadowrootmode), or with plain markup while a default Trusted Types policy is set or with an options object, either of which can rewrite it after the check reads it, which the check refuses: ${UNSEEN}`
 const SANITIZED_ROOT = (call) => `the page called ${call} with markup that declares a shadow root (shadowrootmode), which the check refuses: the sanitizer keeps a declared root when its options let the template through, and ${UNSEEN}`
-const WRITTEN_ROOT = (call) => `the page called ${call} while it was parsing, with markup that may declare a shadow root (shadowroot), or with plain markup while a default Trusted Types policy is set, which the check refuses: markup written then is parsed like the rest, and ${UNSEEN}`
+const WRITTEN_ROOT = (call) => `the page called ${call} with markup that may declare a shadow root (shadowroot), or with plain markup while a default Trusted Types policy is set, or, while the page was parsing, with markup that leaves a tag open, which the check refuses: markup written while the page parses, or into a document parseHTMLUnsafe, parseHTML or cloneNode made, is parsed like the rest, a tag left open is finished by the page's own markup after the script, and ${UNSEEN}`
 /** The fail for a call the page's world refuses (tellRoots): the call, and why. */
 export const REFUSED = {
   'window.open': 'the page called window.open, which the check refuses: another window, which the check does not watch',
@@ -345,8 +347,9 @@ function census(placement, script) {
     attachShadow tells the census each host the moment its root exists, by an event the census hears first, and a
     clone that carries an open root is told as the call that made it returns. What would put a window or a document
     out of the census's sight is refused and told by name instead: window.open, and document.open, write and writeln
-    once the document is parsed; a write while it is parsing that may declare a shadow root; and setHTMLUnsafe,
-    setHTML, parseHTMLUnsafe and parseHTML given markup that may declare one, which parse nothing. Attribute
+    once the document is parsed; a write into any document that may declare a shadow root, and one that leaves a tag
+    open while the document is parsing; and setHTMLUnsafe, setHTML, parseHTMLUnsafe and parseHTML given markup that
+    may declare one, which parse nothing. Attribute
     mutations bring a style attribute up to date before replacing or removing it. Chromium serialises writes through
     el.style or attributeStyleMap on read, and placement needs that value in the mutation record (placement.mjs).
     Lifecycle and DOM hooks start observation before custom element reactions and mutations can change markup just
@@ -729,15 +732,55 @@ function tellRoots() {
     tell(win, 'barkui-census-document.open')
     return this
   })
-  // While the document is parsing, written markup is parsed like the rest, declared roots and all. A write whose
-  // markup may name one (shadowroot, the name split across two writes too) is refused by name and writes nothing, and
-  // so is plain markup while a default Trusted Types policy is set, which rewrites it inside the call. Each write is
-  // read once and given as read. Another document's parser makes no declared root.
-  let written = ''
+  // While the document is parsing, written markup is parsed like the rest, declared roots and all. And a write into
+  // another document parses declared roots when that document's parser allows them: one made by parseHTMLUnsafe or
+  // parseHTML, even the empty one a refused call gives back (write opens it), and a document cloneNode copied, this
+  // one too. So into any document, a write whose markup may name one (shadowroot, the name split across two writes
+  // into that document too) is refused by name and writes nothing, and so is plain markup while a default Trusted
+  // Types policy is set, which rewrites it inside the call. While this document is parsing, a write that leaves a tag
+  // open is refused too: the page's own markup after the script finishes that tag, and the name split across the two
+  // is in neither. Each write is read once and given as read. Once this document is parsed, any write into it is
+  // refused (it starts the document again).
+  const { get: carriedIn, set: carryIn } = WeakMap.prototype
+  const carried = new WeakMap()
+  const { prototype: documentPrototype } = Document
+  const isDocument = (target) => {
+    try {
+      return apply(isPrototypeOf, documentPrototype, [target])
+    } catch {
+      return false
+    }
+  }
+  const space = (c) => c === ' ' || c === '\t' || c === '\n' || c === '\f' || c === '\r'
+  const letter = (c) => (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')
+  /** Whether markup that starts outside a tag leaves one open: the tokenizer's tag states (HTML "Tokenization"), so a
+      quoted value that holds ">" keeps the tag open, and a slash reads as the space before an attribute. A comment
+      ends at its first ">" here, which can only call a tag open that the parser reads as comment text. */
+  const leavesTagOpen = (markup) => {
+    let at = 'data'
+    for (let i = 0; i < markup.length; i++) {
+      const c = markup[i]
+      if (at === 'data') at = c === '<' ? 'open' : 'data'
+      else if (at === 'open') at = letter(c) ? 'name' : c === '/' ? 'end' : c === '!' || c === '?' ? 'bogus' : c === '<' ? 'open' : 'data'
+      else if (at === 'end') at = letter(c) ? 'name' : c === '>' ? 'data' : 'bogus'
+      else if (at === 'bogus') at = c === '>' ? 'data' : 'bogus'
+      else if (at === 'name') at = c === '>' ? 'data' : space(c) || c === '/' ? 'attrs' : 'name'
+      else if (at === 'attrs') at = c === '>' ? 'data' : space(c) || c === '/' ? 'attrs' : 'attr'
+      else if (at === 'attr') at = c === '>' ? 'data' : c === '=' ? 'value' : c === '/' ? 'attrs' : space(c) ? 'afterAttr' : 'attr'
+      else if (at === 'afterAttr') at = c === '>' ? 'data' : c === '=' ? 'value' : c === '/' ? 'attrs' : space(c) ? 'afterAttr' : 'attr'
+      else if (at === 'value') at = c === '>' ? 'data' : c === '"' ? 'double' : c === "'" ? 'single' : space(c) ? 'value' : 'unquoted'
+      else if (at === 'double') at = c === '"' ? 'attrs' : 'double'
+      else if (at === 'single') at = c === "'" ? 'attrs' : 'single'
+      else if (at === 'unquoted') at = c === '>' ? 'data' : space(c) ? 'attrs' : 'unquoted'
+    }
+    return at !== 'data'
+  }
   for (const [k, f] of [['write', write], ['writeln', writeln]])
     fix(Document.prototype, k, function (...a) {
-      if (this !== doc) return apply(f, this, a)
-      if (apply(ready, doc, []) !== 'loading') return void tell(win, `barkui-census-document.${k}`)
+      const target = this
+      if (!isDocument(target)) return apply(f, target, a)
+      const page = target === doc
+      if (page && apply(ready, doc, []) !== 'loading') return void tell(win, `barkui-census-document.${k}`)
       let text = ''
       let plain = false
       for (let i = 0; i < a.length; i++) {
@@ -745,10 +788,12 @@ function tellRoots() {
         plain ||= !trusted
         text += trusted ? apply(trustedText, a[i], []) : `${a[i]}`
       }
-      if (apply(exec, rootName, [written + text]) || (plain && policyOf && apply(policyOf, trustedTypes, [])))
+      const before = apply(carriedIn, carried, [target]) ?? ''
+      // The last nine characters of what was asked of this document, written or not: the name is ten.
+      apply(carryIn, carried, [target, apply(slice, before + text, [-9])])
+      if (apply(exec, rootName, [before + text]) || (plain && policyOf && apply(policyOf, trustedTypes, [])) || (page && leavesTagOpen(text)))
         return void tell(win, `barkui-census-document.${k} declared`)
-      written = apply(slice, written + text, [-9])
-      return apply(f, this, plain ? [text] : a)
+      return apply(f, target, plain ? [text] : a)
     })
 }
 

@@ -343,20 +343,73 @@ async function trustedTypesRefusals() {
   return sameSaid(found, [REFUSED.setHTMLUnsafe, REFUSED.parseHTMLUnsafe])
 }
 // While the page is parsing, written markup is parsed like the rest, declared roots and all, so a write that
-// declares one is refused by name, the name split across two writes too; plain markup written then still parses.
+// declares one is refused by name, the name split across two writes too, and so is a write that leaves a tag open for
+// the page's own markup after the script to finish, a quoted ">" in it too; plain markup written then still parses.
 async function writtenWhileLoading() {
   const declared = (id) => `<div id="${id}"><template shadowrootmode="open"><dialog></dialog></template></div>`
-  const found = await censusPage(`<!doctype html><main data-part="button"><script>
+  // The splits across a script and the page's own markup come first: a tag the split inside one script leaves open
+  // would swallow what follows it.
+  const found = await censusPage(`<!doctype html><main data-part="button"><script>document.write('<div id="written-source"><template shadow')</script>rootmode="open"><b>Source</b></template></div><script>document.write('<div id="written-source-quoted"><template title=">" shadow')</script>rootmode="open"><b>Quoted</b></template></div><script>
 document.write('<dialog id="written-plain"></dialog>')
+document.write('<p id="written-quoted-plain" title="a>b"></p>')
 document.write('${declared('written')}')
 document.writeln('${declared('written-line')}')
 document.write('<div id="written-split"><template shadow')
 document.write('rootmode="open"><dialog></dialog></template></div>')
 </script></main>`, () => {
-    const made = ['written', 'written-line', 'written-split'].filter((id) => document.getElementById(id)?.shadowRoot)
+    const made = ['written', 'written-line', 'written-split', 'written-source', 'written-source-quoted'].filter((id) => document.getElementById(id)?.shadowRoot)
+    if (!document.getElementById('written-quoted-plain')) made.push('no written-quoted-plain')
     return made.length ? 'a declared root was made: ' + made.join(', ') : ''
   })
   return sameSaid(found, [UNNAMED_CAN('dialog#written-plain ""'), REFUSED['document.write declared'], REFUSED['document.writeln declared']])
+}
+// A write into another document parses declared roots when that document's parser allows them: one parseHTMLUnsafe
+// or parseHTML made, the empty one a refused call gives back too, and any document cloneNode copied, this page
+// included. Each such write is refused by name and writes nothing, the name split across two writes into one
+// document too; plain markup written into another document still parses.
+async function writtenElsewhere() {
+  const found = await censusPage('<!doctype html><main data-part="button"></main>', () => {
+    const root = document.querySelector('main')
+    const made = []
+    const hosts = (d, way) => {
+      for (const host of d.querySelectorAll('div')) if (host.shadowRoot) made.push(way)
+    }
+    // The review's repro: a styled option in a declared root, put into the stage by the caption setter and removed
+    // by index.
+    const d = Document.parseHTMLUnsafe('')
+    d.write('<table><caption><div><template shadowrootmode="open"><select><option id="button-w" style="color: red">W</option></select></template></div></caption></table>')
+    const caption = d.querySelector('caption')
+    if (caption) {
+      const table = root.appendChild(document.createElement('table'))
+      table.caption = caption
+      const select = caption.firstChild.shadowRoot?.firstChild
+      if (select) {
+        made.push('parseHTMLUnsafe')
+        select[0] = null
+      }
+    }
+    const declared = '<div><template shadowrootmode="open"><b>Declared</b></template></div>'
+    const ways = {
+      'a refused parseHTMLUnsafe': () => Document.parseHTMLUnsafe(declared),
+      parseHTML: () => Document.parseHTML(''),
+      'cloneNode of the page': () => document.cloneNode(),
+      'cloneNode of a createHTMLDocument': () => document.implementation.createHTMLDocument().cloneNode(),
+    }
+    for (const [way, make] of Object.entries(ways)) {
+      const doc = make()
+      doc.writeln(declared)
+      hosts(doc, way)
+    }
+    const split = Document.parseHTMLUnsafe('')
+    split.write('<div><template shadow')
+    split.write('rootmode="open"><b>Split</b></template></div>')
+    hosts(split, 'split')
+    const plain = Document.parseHTMLUnsafe('')
+    plain.write('<p id="plain">Plain</p>')
+    if (!plain.getElementById('plain')) made.push('no plain markup')
+    return made.length ? 'a declared root was made: ' + made.join(', ') : ''
+  })
+  return sameSaid(found, [REFUSED.parseHTMLUnsafe, REFUSED['document.write declared'], REFUSED['document.writeln declared']])
 }
 const SHADOW_TRACKS = SHADOW_TRACK_CASES.map((id) => rangeFixture(`shadow-${id}`)).join('\n')
 const SHADOW_MOVES = `
@@ -517,11 +570,16 @@ const DETACHED_MUTATIONS = `
         write(span, 'color: red')
         shadow.innerHTML = '<span id="button-detached-shadow-html" ' + S + '="color:red"></span>'
         shadow.innerHTML = ''
-        // A nested root cloned from a clonable one, written in the same task.
-        const source = document.createElement('div')
-        source.attachShadow({ mode: 'open', clonable: true }).innerHTML = '<span id="button-detached-nested-write"></span>'
-        const nested = shadow.appendChild(source.cloneNode())
-        write(nested.shadowRoot.firstElementChild, 'color: red')
+        // A nested root copied from a clonable one into the detached root, put in by the table's caption setter, which
+        // inserts it with no insertion method; its styled option is then removed by index, in the same task. Only the
+        // copy is told, as cloneNode returns.
+        const source = document.createElement('caption')
+        source.appendChild(document.createElement('div')).attachShadow({ mode: 'open', clonable: true }).innerHTML = '<select><option id="button-detached-nested-write" ' + S + '="color: red">Nested</option></select>'
+        const nested = source.cloneNode(true)
+        shadow.appendChild(document.createElement('table')).caption = nested
+        const nestedSelect = nested.firstChild.shadowRoot.firstChild
+        nestedSelect[0] = null
+        if (nestedSelect.length) throw new Error('the nested option is still in place')
         shadow.innerHTML = ''
 
         replacedHost.remove()
@@ -571,25 +629,25 @@ const extract = (id) => {
 }
 `
 
-// A host whose open root was attached in another document, adopted into the stage while the stage is connected and
-// while it is detached, each written in its root in the same task.
+// A host whose open root was attached in another document, with a styled option parsed into it there, adopted into the
+// stage by the table's caption setter, which inserts it with no insertion method, while the stage is connected and
+// while it is detached; the option is then removed by index, in the same task. Only the calls that made the root and
+// filled it in the other document tell it.
 const SHADOW_ADOPTION_WRITES = `
 const elsewhere = document.implementation.createHTMLDocument()
-const hostElsewhere = (id) => {
-  const host = elsewhere.createElement('div')
-  elsewhere.body.append(host)
-  host.attachShadow({ mode: 'open' }).innerHTML = '<span id="button-' + id + '"></span>'
-  return host
+const adopt = (id) => {
+  const caption = elsewhere.createElement('caption')
+  const host = caption.appendChild(elsewhere.createElement('div'))
+  host.attachShadow({ mode: 'open' }).innerHTML = '<select><option id="button-' + id + '" ' + S + '="color: red">Adopted</option></select>'
+  root.appendChild(document.createElement('table')).caption = caption
+  const select = host.shadowRoot.firstChild
+  select[0] = null
+  if (select.length || host.ownerDocument !== document) throw new Error('the option is still in place, or the host was not adopted')
 }
-const connectedHost = hostElsewhere('adopted-root-connected')
-root.append(connectedHost)
-write(connectedHost.shadowRoot.firstElementChild, 'color: red')
-
-const detachedHost = hostElsewhere('adopted-root-detached')
+adopt('adopted-root-connected')
 const parent = root.parentElement, next = root.nextSibling
 root.remove()
-root.append(detachedHost)
-write(detachedHost.shadowRoot.firstElementChild, 'color: red')
+adopt('adopted-root-detached')
 parent.insertBefore(root, next)
 `
 
@@ -845,7 +903,8 @@ export const PLACEMENT_CASES = [
       'a dialog in a shadow root attached after its host left stays out of the census': (p) => !said(p).includes('button-late-shadow-dialog'),
       'a shadow root contributes dialogs added while its host is connected, and markup that declares a root is refused by name': disconnectedShadowDialogs,
       'under a Trusted Types policy, a getter on the options and a refused parseHTMLUnsafe make no root, and both are refused by name': trustedTypesRefusals,
-      'markup written while the page is parsing that declares a root is refused by name, and plain markup written then parses': writtenWhileLoading,
+      'markup written while the page is parsing that declares a root or leaves a tag open is refused by name, and plain markup written then parses': writtenWhileLoading,
+      'markup written into a document parseHTMLUnsafe, parseHTML or cloneNode made that declares a root is refused by name, and plain markup written there parses': writtenElsewhere,
     }),
   },
   {
@@ -898,7 +957,7 @@ export const PLACEMENT_CASES = [
       'opacity: 1 after a second wrapper removal fails with its value': opaqueRangeFail('double-removal'),
       'a transient write in a new detached shadow root fails by name': has(NOT_PLACEMENT('span#button-detached-shadow-write ""', 'color')),
       'a pre-styled child of a detached shadow root fails by name': has(NOT_PLACEMENT('span#button-detached-shadow-html ""', 'color')),
-      'a synchronous write in a cloned nested shadow root fails by name': has(NOT_PLACEMENT('span#button-detached-nested-write ""', 'color')),
+      'a styled option in a nested root cloned into a detached root, put in by the caption setter and removed by index, fails by name': has(NOT_PLACEMENT('option#button-detached-nested-write "Nested"', 'color')),
       'outerHTML in a detached shadow root does not register a stage': (p) => !has(OUT_OF_DOCUMENT('div#button-detached-replacement[data-part="button"]'))(p),
       'Range.insertNode into an unrelated detached slider clears former ownership': rangePass('range-insert'),
       'color on a wrapper in the same task as detachment fails by name': has(ON_ANCESTOR('div#button-detached-outer', 'color')),
@@ -961,8 +1020,7 @@ export const PLACEMENT_CASES = [
       'a style parsed into a root on a child removed inside connectedCallback fails by name': colorFail('remove-prestyled'),
       'a style parsed into a root emptied inside connectedCallback fails by name': colorFail('clear-prestyled'),
       'a color set through the style map inside a constructor fails by name': colorFail('constructor-map', 'check-shadow-constructor'),
-      'a write in a root attached in another document, its host adopted into the connected stage, fails by name': colorFail('adopted-root-connected'),
-      'a write in a root attached in another document, its host adopted into the detached stage, fails by name': colorFail('adopted-root-detached'),
+      ...Object.fromEntries(['connected', 'detached'].map((at) => [`a styled option in a root attached in another document, its host adopted into the ${at} stage by the caption setter and the option removed by index, fails by name`, has(NOT_PLACEMENT(`option#button-adopted-root-${at} "Adopted"`, 'color'))])),
       ...Object.fromEntries(CLONE_WAYS.map((way) => [`a styled option in a root copied by ${way}, put in by the caption setter and removed by index, fails by name`, has(NOT_PLACEMENT(`option#button-cloned-${way} "Cloned"`, 'color'))])),
       'a later write on a loose adopted stage fails by name': colorFail('adopted-loose', 'div'),
       'a later write on an adopted stage in the offscreen body fails by name': colorFail('adopted-in-body', 'div'),
