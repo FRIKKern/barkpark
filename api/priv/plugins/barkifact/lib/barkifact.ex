@@ -11,6 +11,12 @@ defmodule Barkpark.Plugins.Barkifact do
   @schema @schema_path |> File.read!() |> Jason.decode!()
   @capabilities_field Enum.find(@schema["fields"], &(&1["name"] == "capabilities"))
   @contract_field Enum.find(@schema["fields"], &(&1["name"] == "contract"))
+  @content_type_pattern @schema["fields"]
+                        |> Enum.find(&(&1["name"] == "files"))
+                        |> get_in(["of", "fields"])
+                        |> Enum.find(&(&1["name"] == "contentType"))
+                        |> get_in(["validation", "pattern"])
+                        |> Regex.compile!()
 
   @impl Barkpark.Plugin
   def default_enabled?, do: false
@@ -23,6 +29,7 @@ defmodule Barkpark.Plugins.Barkifact do
 
   def capabilities_schema, do: get_in(@capabilities_field, ["validation", "jsonSchema"])
   def contract_schema, do: get_in(@contract_field, ["validation", "jsonSchema"])
+  def valid_content_type?(value), do: Regex.match?(@content_type_pattern, value)
 
   @impl Barkpark.Plugin
   def register_routes(_ctx) do

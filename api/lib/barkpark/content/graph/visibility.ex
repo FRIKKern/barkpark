@@ -186,6 +186,15 @@ defmodule Barkpark.Content.Graph.Visibility do
   defp take(items, :all), do: Enum.to_list(items)
   defp take(items, limit), do: Enum.take(items, limit)
 
+  def stream_hydrated_doc_batches(ids, query, cached) do
+    ids
+    |> Stream.chunk_every(@payload_batch_size)
+    |> Stream.map(fn batch ->
+      docs = hydrate_docs(batch, query, cached)
+      for id <- batch, doc = docs[id], do: doc
+    end)
+  end
+
   def hydrate_docs(ids, docs_query, cached) do
     cached = Map.take(cached, ids)
     missing = Enum.reject(ids, &Map.has_key?(cached, &1))

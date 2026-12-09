@@ -8,6 +8,7 @@ defmodule Barkpark.Plugins.Barkifact.Input do
   @metadata ~w(description icon capabilities contract typeRef visibility)
   @default_contract %{"version" => "1.0.0"}
   @title_boundary "barkifact-title-scan-boundary"
+  @unfinished_title_end ~r{</title(?=[\t\n\f\r />])(?!(?:[^>"']++|"[^"]*"|'[^']*+')*+>)}i
 
   def document(params, previous) do
     content = Map.merge(previous.content, Map.take(params, @metadata))
@@ -21,12 +22,10 @@ defmodule Barkpark.Plugins.Barkifact.Input do
 
     entry = Map.get(params, "entry", previous.content["entry"])
 
-    validate_capabilities? = is_nil(previous.id) or Map.has_key?(params, "capabilities")
-
     with :ok <- validate_entry(entry),
          :ok <- validate_text([content, params["title"], params["files"]]),
          {:ok, title} <- title(params, previous.title),
-         :ok <- validate_metadata(content, validate_capabilities?),
+         :ok <- validate_metadata(content, params, is_nil(previous.id)),
          {:ok, files} <-
            merge_files(params, additional_files(previous.content), previous.id != nil) do
       files = if files == [], do: [entry_file(entry)], else: files
@@ -83,21 +82,15 @@ defmodule Barkpark.Plugins.Barkifact.Input do
   defp entry_title(entry) do
     prefix = binary_part(entry, 0, min(byte_size(entry), @title_scan_bytes))
 
-    # The HTML parser closes an open title at EOF. A trailing marker lets us
-    # detect a title that extends past the scan, including a truncated end tag.
-    case List.last(:binary.matches(prefix, ">")) do
-      {offset, 1} ->
-        prefix = binary_part(prefix, 0, offset + 1)
-        title = first_title(prefix <> @title_boundary)
+    # Lexbor closes open titles at EOF. Insert a marker before unfinished end
+    # tags as well as at EOF so a quoted attribute cannot swallow the probe.
+    marked = String.replace(prefix, @unfinished_title_end, &(@title_boundary <> &1))
+    title = first_title(marked <> @title_boundary)
 
-        if is_binary(title) and String.ends_with?(title, @title_boundary) do
-          if first_title(prefix) == title, do: nonblank(title)
-        else
-          nonblank(title)
-        end
-
-      nil ->
-        nil
+    if is_binary(title) and String.ends_with?(title, @title_boundary) do
+      if first_title(prefix) == title, do: nonblank(title)
+    else
+      nonblank(title)
     end
   end
 
@@ -118,7 +111,9 @@ defmodule Barkpark.Plugins.Barkifact.Input do
 
   defp nonblank(_value), do: nil
 
-  defp validate_metadata(content, validate_capabilities?) do
+  defp validate_metadata(content, supplied, creating?) do
+    validate_capabilities? = creating? or Map.has_key?(supplied, "capabilities")
+
     cond do
       content["visibility"] not in ["private", "workspace"] ->
         invalid("visibility must be private or workspace")
@@ -132,7 +127,8 @@ defmodule Barkpark.Plugins.Barkifact.Input do
       validate_capabilities? and not valid_capabilities?(content["capabilities"]) ->
         invalid("capabilities must be an object or a list of declared names")
 
-      ExJsonSchema.Validator.validate(Barkifact.contract_schema(), content["contract"]) != :ok ->
+      Map.has_key?(supplied, "contract") and
+          ExJsonSchema.Validator.validate(Barkifact.contract_schema(), content["contract"]) != :ok ->
         invalid("contract must be an object with a dotted numeric version string such as 1.0.0")
 
       true ->
@@ -193,10 +189,12 @@ defmodule Barkpark.Plugins.Barkifact.Input do
   defp validate_file(%{"size" => size, "text" => text, "contentType" => type} = file, _editing?)
        when is_binary(text) and is_integer(size) and size == byte_size(text) and
               size <= @inline_file_bytes and is_binary(type) do
-    if nonblank(type) do
-      {:ok, Map.take(file, ~w(path contentType size text))}
+    bare_type = type |> String.split(";", parts: 2) |> hd() |> String.trim()
+
+    if Barkifact.valid_content_type?(bare_type) do
+      {:ok, file |> Map.take(~w(path size text)) |> Map.put("contentType", bare_type)}
     else
-      invalid("each file needs a content type")
+      invalid("each file needs a valid MIME type")
     end
   end
 

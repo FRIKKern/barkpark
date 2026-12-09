@@ -182,6 +182,39 @@ defmodule Barkpark.Plugins.Barkifact.ApiTest do
       end
     end
 
+    test "keeps an inherited legacy contract when editing the title", ctx do
+      receipt = publish(ctx, %{"entry" => "<title>Before</title>"})
+      doc = Repo.get_by!(Document, doc_id: receipt["id"], dataset_id: ctx.dataset.id)
+      legacy = %{"version" => 1}
+
+      doc
+      |> Ecto.Changeset.change(content: Map.put(doc.content, "contract", legacy))
+      |> Repo.update!()
+
+      path = item(ctx, receipt)
+
+      updated =
+        request(:put, path, ctx.token, %{"ifRev" => receipt["rev"], "title" => "After"})
+        |> json_response(200)
+
+      assert updated["title"] == "After"
+      assert Repo.reload!(doc).content["contract"] == legacy
+
+      request(:put, path, ctx.token, %{"ifRev" => updated["rev"], "contract" => legacy})
+      |> json_response(422)
+    end
+
+    test "normalises parameterised inline file MIME types to the stored schema", ctx do
+      inline = file("note.txt", "hello", "text/plain; charset=utf-8")
+      receipt = publish(ctx, %{"entry" => "<title>Files</title>", "files" => [inline]})
+      doc = Repo.get_by!(Document, doc_id: receipt["id"], dataset_id: ctx.dataset.id)
+      [schema] = Barkifact.register_schemas(dataset: ctx.dataset.slug)
+
+      assert {:ok, _} = Validation.validate(doc.content, doc.title, schema)
+      assert doc.content["files"] == [%{inline | "contentType" => "text/plain"}]
+      assert List.last(receipt["files"])["contentType"] == "text/plain"
+    end
+
     test "publishes entry-only HTML that validates against the installed schema", ctx do
       entry = "<main>Hällo</main>"
       title = "Entry-only artifact"
@@ -682,6 +715,18 @@ defmodule Barkpark.Plugins.Barkifact.ApiTest do
           ] do
         request(:post, ctx.root, ctx.token, attrs) |> json_response(422)
       end
+    end
+
+    test "ignores unfinished title end tags within the scan window", ctx do
+      unfinished = ~s(<title>Candidate</title data-x=">)
+
+      for entry <- [unfinished, unfinished <> String.duplicate("x", 8192) <> ~s(">)] do
+        assert publish(ctx, %{"entry" => entry, "title" => "Fallback"})["title"] == "Fallback"
+        request(:post, ctx.root, ctx.token, %{"entry" => entry}) |> json_response(422)
+      end
+
+      assert publish(ctx, %{"entry" => unfinished <> ~s(">), "title" => "Fallback"})["title"] ==
+               "Candidate"
     end
 
     test "ignores HTML comments when extracting a title", ctx do
