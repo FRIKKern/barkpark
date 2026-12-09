@@ -605,18 +605,20 @@ defmodule Barkpark.Content.Graph do
       |> exclude(:select)
       |> select([d], map(d, [:id, :doc_id]))
 
+    # The lateral lookup keeps Postgres from pairing every source with every target.
     visible_targets =
-      Document
+      from(d in Document, where: d.id == parent_as(:edge).to_id, limit: 1)
       |> Content.WriteScope.scope_to_dataset(dataset, opts)
       |> scope_query(opts)
-      |> select([d], map(d, [:id, :doc_id]))
+      |> select([d], %{doc_id: d.doc_id})
 
     rows =
       from(e in Edge,
+        as: :edge,
         join: f in subquery(visible_sources),
         on: f.id == e.from_id,
-        join: t in subquery(visible_targets),
-        on: t.id == e.to_id,
+        inner_lateral_join: t in subquery(visible_targets),
+        on: true,
         select: %{
           from_id: e.from_id,
           to_id: e.to_id,
@@ -633,11 +635,9 @@ defmodule Barkpark.Content.Graph do
     {rows, truncated} =
       if length(rows) > limit, do: {Enum.take(rows, limit), :cap}, else: {rows, nil}
 
+    # The current live extraction supersedes stored edges from the same slug.
     edges =
-      rows
-      # The current live extraction supersedes stored edges from the same slug.
-      |> Enum.reject(&MapSet.member?(live_slugs, Content.published_id(&1.from_slug)))
-      |> Enum.map(fn row ->
+      for row <- rows, not MapSet.member?(live_slugs, Content.published_id(row.from_slug)) do
         %{
           from_id: Content.published_id(row.from_slug),
           to_id: Content.published_id(row.to_slug),
@@ -649,7 +649,7 @@ defmodule Barkpark.Content.Graph do
           plugin_source: row.plugin_source,
           dangling: false
         }
-      end)
+      end
 
     {edges, truncated}
   end
