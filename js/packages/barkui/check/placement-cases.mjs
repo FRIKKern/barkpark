@@ -1250,6 +1250,7 @@ async function setHTMLUnsafeParity() {
       (page, ref, census) => namedPolicyNoscriptParity(page, ref, census, 'head'),
       (page, ref, census) => namedPolicyNoscriptParity(page, ref, census, 'body'),
       scriptedFragmentMutationParity, largeFragmentParity,
+      shadowDisabledFragmentParity, colonFragmentParity, namedSnapshotBoxParity,
     ]) {
       if (!await check(page, ref, census)) ok = false
     }
@@ -1271,6 +1272,140 @@ async function fragmentParity(page, ref, census, name, probe, expected, expected
   console.log(`    ${name}: expected ${JSON.stringify(expected)}, native ${JSON.stringify(native)}, watched ${JSON.stringify(watched)}`)
   console.log(`    expected style findings ${JSON.stringify(expectedStyles)}, found ${JSON.stringify(styles)}`)
   return false
+}
+
+function shadowDisabledFragmentParity(page, ref, census) {
+  const inert = { noShadow: true, template: 'open', color: 'red' }
+  return fragmentParity(page, ref, census, 'declarative markup on a shadow-disabled custom element', () => {
+    class NoShadow extends HTMLElement {
+      static disabledFeatures = ['shadow']
+    }
+    customElements.define('x-no-shadow', NoShadow)
+    NoShadow.disabledFeatures = []
+    const stage = document.querySelector('main')
+    const markup = '<template shadowrootmode="open"><span style="color:red">Inert</span></template>'
+    const inspect = (host) => ({
+      noShadow: host.shadowRoot === null,
+      template: host.firstElementChild?.getAttribute('shadowrootmode'),
+      color: host.firstElementChild?.content?.firstElementChild?.style.color,
+    })
+    const inspectReceiver = (prefix) => {
+      const host = stage.appendChild(document.createElement('x-no-shadow'))
+      host.setHTMLUnsafe(markup + prefix)
+      return inspect(host)
+    }
+    const inspectDescendant = (prefix) => {
+      const container = stage.appendChild(document.createElement('div'))
+      container.setHTMLUnsafe(prefix + '<x-no-shadow>' + markup + '</x-no-shadow>')
+      return inspect(container.querySelector('x-no-shadow'))
+    }
+    const uses = [inspectReceiver(''), inspectReceiver('<noscript></noscript>'),
+      inspectDescendant(''), inspectDescendant('<noscript></noscript>')]
+
+    class BuiltInNoShadow extends HTMLDivElement {
+      static disabledFeatures = ['shadow']
+    }
+    customElements.define('x-no-shadow-div', BuiltInNoShadow, { extends: 'div' })
+    const container = stage.appendChild(document.createElement('div'))
+    container.setHTMLUnsafe('<div is="x-no-shadow-div">' + markup + '</div>')
+    uses.push(inspect(container.firstElementChild))
+
+    const registry = new CustomElementRegistry()
+    let reads = 0
+    class ScopedNoShadow extends HTMLElement {
+      static get disabledFeatures() {
+        reads++
+        return ['shadow']
+      }
+    }
+    Object.freeze(ScopedNoShadow)
+    registry.define('x-scoped-no-shadow', ScopedNoShadow)
+    registry.define('x-no-shadow', class extends HTMLElement {})
+    const scope = stage.appendChild(document.createElement('div')).attachShadow({ mode: 'open', customElementRegistry: registry })
+    scope.setHTMLUnsafe('<x-scoped-no-shadow>' + markup + '</x-scoped-no-shadow>' +
+      '<x-no-shadow><template shadowrootmode="open"><span id="scoped-shadow-allowed" style="color:red">Visible</span>' +
+      '</template></x-no-shadow>')
+    return { uses, reads, scoped: inspect(scope.firstElementChild), allowed: scope.lastElementChild.shadowRoot?.textContent }
+  }, {
+    uses: Array(5).fill(inert), reads: 1, scoped: inert, allowed: 'Visible',
+  }, [NOT_PLACEMENT('span#scoped-shadow-allowed "Visible"', 'color')])
+}
+
+async function colonFragmentParity(page, ref, census) {
+  const url = 'data:text/html,<!doctype html><main data-part="button"><xml:note></xml:note></main>'
+  await Promise.all([ref.goto(url), page.goto(url)])
+  const probe = () => {
+    const stage = document.querySelector('main')
+    const note = stage.firstElementChild
+    const container = stage.appendChild(document.createElement('div'))
+    return [[note, 'colon-context'], [container, 'colon-snapshot']].map(([target, id]) => {
+      try {
+        target.setHTMLUnsafe('<noscript></noscript><div><template shadowrootmode="open">' +
+          '<xml:note id="' + id + '" style="color:red" popover="manual">Note</xml:note></template></div>')
+        const child = target.lastElementChild.shadowRoot.firstElementChild
+        return [target.namespaceURI, target.localName, child.namespaceURI, child.localName]
+      } catch (error) {
+        return error.name
+      }
+    })
+  }
+  const native = await ref.evaluate(probe)
+  const watched = await page.evaluate(probe)
+  const part = { name: 'button', json: {} }
+  const results = await Promise.allSettled([census(part), census.placement('button')])
+  const [boxes, styles] = results.map(({ value, reason }) => value?.sort() ?? reason.message)
+  const ns = 'http://www.w3.org/1999/xhtml'
+  const expected = [[ns, 'xml:note', ns, 'xml:note'], [ns, 'div', ns, 'xml:note']]
+  const notes = ['xml:note#colon-context "Note"', 'xml:note#colon-snapshot "Note"']
+  const same = (a, b) => JSON.stringify(a) === JSON.stringify(b)
+  if (!same(native, expected) || !same(watched, native) || !same(boxes, notes.map(UNNAMED_CAN)) ||
+      !same(styles, notes.map((note) => NOT_PLACEMENT(note, 'color')))) {
+    console.log(`    HTML colon names: native ${JSON.stringify(native)}, watched ${JSON.stringify(watched)}, census ${JSON.stringify(boxes)}, placement ${JSON.stringify(styles)}`)
+    return false
+  }
+
+  // Give the census one invalid replay node and verify that the next read can proceed.
+  const cdp = await page.context().newCDPSession(page)
+  let contextId
+  cdp.on('Runtime.executionContextCreated', ({ context }) => {
+    if (context.name === 'barkui-census') contextId = context.id
+  })
+  await cdp.send('Runtime.enable')
+  await page.evaluate(() => document.querySelector('main').setHTMLUnsafe(
+    '<noscript></noscript><div><template shadowrootmode="open"></template></div>',
+  ))
+  const { result } = await cdp.send('Runtime.evaluate', {
+    contextId, returnByValue: true,
+    expression: `(() => {
+      const [[id]] = __barkPendingParses()
+      try {
+        __barkReadParse(id, [[0, "http://www.w3.org/1999/xhtml", "note", [], "xml"]])
+      } catch (error) {
+        return [error.name, __barkPendingParses().length]
+      }
+    })()`,
+  })
+  if (same(result.value, ['NamespaceError', 0]) && !(await census(part)).length) return true
+  console.log(`    failed snapshot replay: ${JSON.stringify(result.value)}`)
+  return false
+}
+
+async function namedSnapshotBoxParity(page, ref, census) {
+  const probe = () => {
+    const stage = document.querySelector('main')
+    customElements.define('x-move-menu', class extends HTMLElement {
+      connectedCallback() {
+        stage.append(this.shadowRoot.querySelector('.menu'))
+      }
+    })
+    stage.setHTMLUnsafe('<noscript></noscript><x-move-menu><template shadowrootmode="open">' +
+      '<div class="menu" data-menu popover="manual">Menu</div></template></x-move-menu>')
+    return stage.querySelector(':scope > .menu[data-menu]')?.textContent
+  }
+  const moved = await fragmentParity(page, ref, census, 'a named popover moved from a parsed shadow root', probe, 'Menu', [])
+  const boxes = await census({ name: 'button', json: { layers: [{ box: '.menu[data-menu]' }] } })
+  if (boxes.length) console.log(`    named box findings: ${JSON.stringify(boxes)}`)
+  return moved && !boxes.length
 }
 
 function foreignFormParity(page, ref, census) {

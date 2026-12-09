@@ -175,6 +175,33 @@ export function topLayerTouch(layers, proof) {
 /** What the census tells, as the fail it is. */
 const said = ({ kind, at }) => (kind === 'frame' ? FRAME(at) : kind === 'call' ? REFUSED[at] : UNNAMED_CAN(at))
 
+/** Build fragment contexts and copies with the same namespace, prefix, and local name as the DOM. */
+function fragmentElements() {
+  const apply = Reflect.apply
+  const { createElementNS } = Document.prototype
+  const parse = Element.prototype.setHTMLUnsafe
+  const { removeChild } = Node.prototype
+  const firstChild = Object.getOwnPropertyDescriptor(Node.prototype, 'firstChild').get
+  const { includes } = String.prototype
+  const htmlNS = 'http://www.w3.org/1999/xhtml'
+  return (doc, ns, name, prefix = null, options) => {
+    if (ns !== htmlNS || prefix !== null) {
+      return apply(createElementNS, doc, [ns, prefix === null ? name : prefix + ':' + name, options])
+    }
+    // The HTML parser accepts literal colons in local names. The namespace API splits them into a prefix and name.
+    if (!apply(includes, name, [':'])) {
+      try {
+        return apply(createElementNS, doc, [ns, name, options])
+      } catch (error) {
+        if (error.name !== 'InvalidCharacterError') throw error
+      }
+    }
+    const container = apply(createElementNS, doc, [htmlNS, 'div', options])
+    apply(parse, container, [`<${name}></${name}>`])
+    return apply(removeChild, container, [apply(firstChild, container, [])])
+  }
+}
+
 /** Runs in the census world from the page's first frame (it is serialised): it notes every element that can enter
     the top layer, with the part whose stage held it when it was seen (null outside every stage), in the document and
     in each open shadow root, as it arrives or gains popover, and watches each open root from the moment
@@ -183,7 +210,8 @@ const said = ({ kind, at }) => (kind === 'frame' ? FRAME(at) : kind === 'call' ?
     none of the part's layers selects. `placement` (placement.mjs placementSource) watches each document and open
     root the census watches; __barkPlacement(part) is its fails for the part. docs/PARTS.md "Placement" says what
     is read and when. `script` is false on a page with no script. */
-function census(placement, script) {
+function census(placement, script, fragmentElements) {
+  const fragmentElement = fragmentElements()
   const CAN = 'dialog, [popover]'
   const FRAMES = 'iframe, frame, object, embed, fencedframe'
   const seen = new Map()
@@ -352,26 +380,33 @@ function census(placement, script) {
   }, true)
   globalThis.__barkPendingParses = () => [...deferred].map(([id, { request }]) => [id, request])
   globalThis.__barkReadParse = (id, nodes) => {
-    const { tree, target, ancestry } = deferred.get(id)
-    const doc = tree.ownerDocument
-    const parents = [tree]
-    for (const [parent, ns, name, data] of nodes) {
-      const host = parents[parent]
-      let node
-      if (ns) {
-        node = doc.createElementNS(ns, name)
-        for (const [key, value] of data) node.setAttribute(key, value)
-        host.appendChild(node)
-      } else if (name === '#text') {
-        node = doc.createTextNode(data)
-        host.appendChild(node)
-      } else {
-        node = host.attachShadow({ mode: 'open' })
+    try {
+      if (!nodes) return
+      const { tree, target, ancestry } = deferred.get(id)
+      const doc = tree.ownerDocument
+      const parents = [tree]
+      for (const [parent, ns, name, data, prefix] of nodes) {
+        const host = parents[parent]
+        let node
+        if (ns) {
+          node = fragmentElement(doc, ns, name, prefix)
+          for (const [attrNS, key, value] of data) {
+            if (attrNS === null) node.setAttribute(key, value)
+            else node.setAttributeNS(attrNS, key, value)
+          }
+          host.appendChild(node)
+        } else if (name === '#text') {
+          node = doc.createTextNode(data)
+          host.appendChild(node)
+        } else {
+          node = host.attachShadow({ mode: 'open' })
+        }
+        parents.push(node)
       }
-      parents.push(node)
+      readParsedShadow(tree, target, ancestry)
+    } finally {
+      deferred.delete(id)
     }
-    readParsedShadow(tree, target, ancestry)
-    deferred.delete(id)
   }
   const takeConnected = (target) => {
     records(mo.takeRecords())
@@ -427,7 +462,8 @@ function census(placement, script) {
     mutation record (placement.mjs). Lifecycle and DOM hooks start observation before custom element reactions
     and mutations can change a freshly parsed root. Mutation hooks also let placement observe detached trees
     before they change. The page cannot remove or replace these hooks. */
-function tellRoots() {
+function tellRoots(fragmentElements) {
+  const fragmentElement = fragmentElements()
   const [apply, define, send, Ev, win, doc] = [Reflect.apply, Object.defineProperty, EventTarget.prototype.dispatchEvent, Event, window, document]
   const { get: read, deleteProperty } = Reflect
   const { getOwnPropertyDescriptor: descriptor, getPrototypeOf, setPrototypeOf, keys, hasOwn, isExtensible } = Object
@@ -663,6 +699,80 @@ function tellRoots() {
   const { get: ownerOf, set: setOwner } = WeakMap.prototype
   const { prototype: registry } = CustomElementRegistry
   const defineElement = registry.define
+  const getDefinition = registry.get
+  const shadowDisabled = new WeakMap()
+  let readDefining
+  const disabledIn = (registry) => {
+    readDefining?.()
+    return shadowDisabled.get(registry) ?? []
+  }
+  const canAttach = (host) => {
+    try {
+      apply(attach, host, [openRoot])
+      return true
+    } catch {
+      return false
+    }
+  }
+  // An unupgraded element can ask Chromium about the registered feature without reading the constructor again.
+  const register = (registry, args) => {
+    if (args.length < 2 || typeof args[0] === 'symbol') return apply(defineElement, registry, args)
+    const input = args[0]
+    let name, base, probe
+    const prepare = () => {
+      probe = null
+      // Chromium's scoped fragment parser does not use customized built-in definitions.
+      if (base !== undefined && registry !== globalRegistry) return
+      if (apply(getDefinition, registry, [name])) return
+      try {
+        const options = base === undefined ? { __proto__: null, customElementRegistry: registry } : { __proto__: null, is: name }
+        probe = apply(createElementNS, doc, [htmlNS, base ?? name, options])
+      } catch {
+        // The native definition validates the name and any built-in element it extends.
+      }
+    }
+    args[0] = {
+      __proto__: null,
+      toString() {
+        name = `${input}`
+        prepare()
+        return name
+      },
+    }
+    if (isObject(args[2])) {
+      args[2] = snapshotDictionary(args[2], (key, value) => {
+        if (key !== 'extends' || value === undefined || typeof value === 'symbol') return value
+        return {
+          __proto__: null,
+          toString() {
+            base = `${value}`
+            prepare()
+            return base
+          },
+        }
+      })
+    }
+    const capture = () => {
+      if (!probe || apply(getDefinition, registry, [name]) !== args[1]) return
+      const host = probe
+      probe = null
+      if ((base === undefined || canAttach(apply(createElementNS, doc, [htmlNS, base]))) && !canAttach(host)) {
+        shadowDisabled.set(registry, [...(shadowDisabled.get(registry) ?? []), [name, base ?? null]])
+      }
+    }
+    // A constructor or connected callback can parse markup before native define returns.
+    const previous = readDefining
+    readDefining = () => {
+      previous?.()
+      capture()
+    }
+    try {
+      return apply(defineElement, registry, args)
+    } finally {
+      readDefining = previous
+      capture()
+    }
+  }
   const lifecycle = [
     'connectedCallback', 'disconnectedCallback', 'connectedMoveCallback', 'adoptedCallback', 'attributeChangedCallback',
     'formAssociatedCallback', 'formDisabledCallback', 'formResetCallback', 'formStateRestoreCallback',
@@ -679,14 +789,14 @@ function tellRoots() {
     watchRoots(doc)
     const ctor = args[1]
     const prototype = typeof ctor === 'function' && ctor.prototype
-    if (!prototype || (typeof prototype !== 'object' && typeof prototype !== 'function')) return apply(defineElement, this, args)
+    if (!prototype || (typeof prototype !== 'object' && typeof prototype !== 'function')) return register(this, args)
     const parent = getPrototypeOf(prototype)
     const callbacks = []
     const extensible = isExtensible(prototype)
     for (const name of lifecycle) {
       if (!(name in prototype)) continue
       const own = descriptor(prototype, name)
-      if (own ? !own.configurable : !extensible) return apply(defineElement, this, args)
+      if (own ? !own.configurable : !extensible) return register(this, args)
       callbacks[callbacks.length] = { name, own }
     }
     // Native define saves the callbacks during registration. The original descriptors can then be restored.
@@ -701,7 +811,7 @@ function tellRoots() {
         } })
         patched++
       }
-      return apply(defineElement, this, args)
+      return register(this, args)
     } finally {
       for (let i = patched - 1; i >= 0; i--) {
         const { name, own } = callbacks[i]
@@ -885,7 +995,7 @@ function tellRoots() {
       const makeDocument = () => quirks ? parseQuirks() :
         apply(createHTMLDocument, apply(implementationOf, doc, []), [''])
       const makeTarget = (scratch) => {
-        const host = apply(createElementNS, scratch, [ns, name])
+        const host = fragmentElement(scratch, ns, name)
         const syncContext = (from = ctx) => {
           // The fragment parser uses the encoding and form ancestry after caller code has run.
           if (ns === 'http://www.w3.org/1998/Math/MathML' && name === 'annotation-xml') {
@@ -918,14 +1028,20 @@ function tellRoots() {
         (ns === htmlNS && name === 'noscript' || apply(match, noscriptTag, [html]))
       // The live document supplies scripting and the receiver's registry. A declarative root can
       // use the document registry even when the detached parser's host has a scoped registry.
-      const scoped = registryOf && apply(registryOf, this, []) !== globalRegistry
+      const registry = () => registryOf ? apply(registryOf, this, []) : globalRegistry
+      const scoped = registry() !== globalRegistry
       const mayChangeHTML = pass && defaultPolicy && apply(defaultPolicy, trustedTypes, [])
-      if (scoped || scripted(effectiveHTML()) || (scriptsAllowed && args.length === 1 && mayChangeHTML)) {
+      const needsRegistry = apply(match, shadowDeclaration, [effectiveHTML()]) && disabledIn(globalRegistry).length
+      if (scoped || scripted(effectiveHTML()) || (scriptsAllowed && args.length === 1 && (mayChangeHTML || needsRegistry))) {
         let replayTarget
         let replaySanitizer
+        let globalShadowDisabled, scopedShadowDisabled
         prepareReplay = () => {
           replayTarget ??= makeTarget(makeDocument())
           replayTarget.syncContext()
+          const current = registry()
+          globalShadowDisabled = disabledIn(globalRegistry)
+          scopedShadowDisabled = current === globalRegistry ? undefined : current ? disabledIn(current) : null
           // Capture the sanitizer before constructors or callbacks can reconfigure it.
           replaySanitizer = isObject(sanitizer) && sanitizer !== invalidSanitizer
             ? ownSanitizerConfig(apply(sanitizerGet, sanitizer, [])) : sanitizer
@@ -944,6 +1060,7 @@ function tellRoots() {
             __proto__: null, html, ns, name, inShadow, quirks, scripted: scriptsAllowed && args.length === 1,
             form: !!parentOf(host), encoding: apply(getAttributeNS, host, [null, 'encoding']),
             options: args.length > 1, sanitizer: replaySanitizer,
+            globalShadowDisabled, scopedShadowDisabled,
           }
           apply(setText, tree, [stringify(request)])
           tellParent(tree, 'barkui-live-parsed')
@@ -1037,22 +1154,40 @@ function tellRoots() {
     })
 }
 
-// The scratch page has a scripting flag and a registry with no page definitions. The caller's
-// sink already handled Trusted Types and its callbacks. Only the parsed nodes go back to the census.
-function parseSnapshot({ html, ns, name, inShadow, quirks, scripted, form, encoding, options, sanitizer }) {
+// The scratch page supplies the parser's scripting flag and the definitions that disable shadow roots.
+// The caller's sink already handled Trusted Types and its callbacks.
+function parseSnapshot(fragmentElements, request) {
+  const {
+    html, ns, name, inShadow, quirks, scripted, form, encoding, options, sanitizer,
+    globalShadowDisabled, scopedShadowDisabled,
+  } = request
   const htmlNS = 'http://www.w3.org/1999/xhtml'
   const doc = scripted ? document : quirks ? Document.parseHTML('') : document.implementation.createHTMLDocument('')
-  const host = doc.createElementNS(ns, name)
+  const define = (registry, definitions) => {
+    for (const [tag, base] of definitions) {
+      if (registry.get(tag)) continue
+      const Parent = base === null ? HTMLElement : document.createElement(base).constructor
+      const NoShadow = class extends Parent { static disabledFeatures = ['shadow'] }
+      registry.define(tag, NoShadow, base === null ? undefined : { extends: base })
+    }
+  }
+  let registry
+  if (scripted) {
+    define(customElements, globalShadowDisabled)
+    registry = scopedShadowDisabled === undefined ? customElements :
+      scopedShadowDisabled === null ? null : new CustomElementRegistry()
+    if (scopedShadowDisabled) define(registry, scopedShadowDisabled)
+  }
+  const host = fragmentElements()(doc, ns, name, null, { customElementRegistry: inShadow ? null : registry })
   if (encoding !== null) host.setAttribute('encoding', encoding)
   if (form) doc.createElementNS(htmlNS, 'form').appendChild(host)
-  const target = inShadow ? host.attachShadow({ mode: 'open' }) : host
+  const target = inShadow ? host.attachShadow({ mode: 'open', customElementRegistry: registry }) : host
   if (options) target.setHTMLUnsafe(html, { sanitizer })
   else target.setHTMLUnsafe(html)
 
   // Flat parent indexes keep large sibling lists and deeply nested fragments safe to transfer.
   const parents = [target]
   const nodes = []
-  const attributes = ['id', 'style', 'data-part', 'data-orientation', 'type', 'popover']
   for (let i = 0; i < parents.length; i++) {
     const parent = parents[i]
     if (parent.shadowRoot) {
@@ -1062,9 +1197,8 @@ function parseSnapshot({ html, ns, name, inShadow, quirks, scripted, form, encod
     for (const child of parent.childNodes) {
       if (child.nodeType === Node.TEXT_NODE) nodes.push([i, null, '#text', child.data])
       else if (child.nodeType === Node.ELEMENT_NODE) {
-        const attrs = attributes.filter((key) => child.hasAttribute(key)).map((key) => [key, child.getAttribute(key)])
-        const name = child.prefix ? child.prefix + ':' + child.localName : child.localName
-        nodes.push([i, child.namespaceURI, name, attrs])
+        const attrs = Array.from(child.attributes, ({ namespaceURI, name, value }) => [namespaceURI, name, value])
+        nodes.push([i, child.namespaceURI, child.localName, attrs, child.prefix])
       } else continue
       parents.push(child)
     }
@@ -1090,8 +1224,10 @@ export async function installCensus(page, own, { script = true } = {}) {
   await cdp.send('Runtime.enable')
   // A script to evaluate on a new document runs only for a session with the Page domain on.
   await cdp.send('Page.enable')
-  const code = (on) => `(${source(census)})(${placementSource(source)}, ${on})`
-  await cdp.send('Page.addScriptToEvaluateOnNewDocument', { source: `(${source(tellRoots)})()` })
+  const createFragmentElement = source(fragmentElements)
+  const snapshotParser = source(parseSnapshot)
+  const code = (on) => `(${source(census)})(${placementSource(source)}, ${on}, ${createFragmentElement})`
+  await cdp.send('Page.addScriptToEvaluateOnNewDocument', { source: `(${source(tellRoots)})(${createFragmentElement})` })
   await cdp.send('Page.addScriptToEvaluateOnNewDocument', { source: code(script), worldName: 'barkui-census' })
   const run = async (expression, contextId = id) => {
     const { result, exceptionDetails } = await cdp.send('Runtime.evaluate', { expression, contextId, returnByValue: true })
@@ -1125,17 +1261,21 @@ export async function installCensus(page, own, { script = true } = {}) {
       const browser = await launch()
       try {
         const scratch = await browser.newPage()
-        let mode
+        let settings
         for (const [number, request] of pending) {
           if (id !== contextId) return
-          if (mode !== request.quirks) {
-            mode = request.quirks
-            const csp = `<meta http-equiv="Content-Security-Policy" content="default-src 'none'">`
-            await scratch.goto('data:text/html,' + encodeURIComponent((mode ? '' : '<!doctype html>') + csp))
+          let nodes
+          try {
+            const nextSettings = JSON.stringify([request.quirks, request.globalShadowDisabled])
+            if (settings !== nextSettings) {
+              const csp = `<meta http-equiv="Content-Security-Policy" content="default-src 'none'">`
+              await scratch.goto('data:text/html,' + encodeURIComponent((request.quirks ? '' : '<!doctype html>') + csp))
+              settings = nextSettings
+            }
+            nodes = await scratch.evaluate(`(${snapshotParser})(${createFragmentElement}, ${JSON.stringify(request)})`)
+          } finally {
+            if (id === contextId) await run(`__barkReadParse(${number}, ${JSON.stringify(nodes ?? null)})`, contextId)
           }
-          const nodes = await scratch.evaluate(parseSnapshot, request)
-          if (id !== contextId) return
-          await run(`__barkReadParse(${number}, ${JSON.stringify(nodes)})`, contextId)
         }
       } finally {
         await browser.close()
