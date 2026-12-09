@@ -9,9 +9,11 @@ const liveView = read("../../priv/static/assets/phoenix_live_view.js");
 const pendingSwitch = read("../../priv/static/assets/bp-pending-switch.js");
 const layout = read("../../lib/barkpark_web/layouts/root.html.heex");
 const patchHook = layout.match(/onBeforeElUpdated: (\(fromEl, toEl\) => \{[\s\S]*?\n        \}),/)[1];
-const name = "doc[rows][0].flag";
+const rowName = (index) => `doc[rows][${index}].flag`;
 
-function page(t, change = "nested-change") {
+function page(t, {
+  change = "nested-change", mode = "keyed", initialRows = ["flag"], debounce = false,
+} = {}) {
   const { window } = new JSDOM('<div id="root" data-phx-session="session"></div>', {
     runScripts: "outside-only",
     url: "http://localhost/",
@@ -28,14 +30,24 @@ function page(t, change = "nested-change") {
   });
   window.BarkparkTrackSwitchDebounce(socket);
   const view = socket.newRootView(window.document.getElementById("root"));
-  const render = (checked) =>
-    `<form id="editor-form" phx-change="autosave" phx-auto-recover="ignore">
+  const render = (checked, rows = initialRows) => {
+    const inputs = rows.map((row, index) => {
+      const name = rowName(index);
+      const id = mode === "keyed" ? row : index;
+      return `<div id="row-${id}">
+        <input type="hidden" name="${name}" value="false">
+        <input id="flag-${id}" type="checkbox" name="${name}" value="true"
+          ${change ? `phx-change="${change}"` : ""} ${checked ? "checked" : ""}
+          ${debounce ? 'phx-debounce="blur"' : ""}
+          data-switch-doc="post-1" data-switch-value="${checked}"
+          data-switch-row='${mode === "keyless" ? "" : JSON.stringify([row])}' data-test-row="${row}">
+      </div>`;
+    }).join("");
+    return `<form id="editor-form" phx-change="autosave" phx-auto-recover="ignore">
       <input type="text" name="doc[title]" value="Title">
-      <input type="hidden" name="${name}" value="false">
-      <input id="flag" type="checkbox" name="${name}" value="true"
-        ${change ? `phx-change="${change}"` : ""} ${checked ? "checked" : ""}
-        data-switch-doc="post-1" data-switch-value="${checked}">
+      ${inputs}
     </form>`;
+  };
 
   const join = (checked) => {
     view.onJoin({ rendered: { s: ["", ""], 0: render(checked) }, liveview_version: socket.version() });
@@ -49,8 +61,9 @@ function page(t, change = "nested-change") {
     const handlers = {};
     posts.push({
       event: payload.event,
-      checked: new URLSearchParams(payload.value).getAll(name).at(-1),
-      reply: (checked) => handlers.ok({ diff: { 0: render(checked) } }),
+      target: payload.meta._target,
+      checked: new URLSearchParams(payload.value).getAll(payload.meta._target).at(-1),
+      reply: (checked, rows) => handlers.ok({ diff: { 0: render(checked, rows) } }),
       fail: () => handlers.error({ reason: "test refused the push" }),
     });
     const push = {
@@ -62,14 +75,21 @@ function page(t, change = "nested-change") {
     return push;
   };
 
-  const checkbox = window.document.getElementById("flag");
+  const inputAt = (index) =>
+    window.document.querySelector(`input[type="checkbox"][name="${rowName(index)}"]`);
+  const checkbox = inputAt(0);
   checkbox.focus();
-  return { checkbox, posts, view, join, patch: (checked) => view.update({ 0: render(checked) }, []) };
+  const title = window.document.querySelector('input[name="doc[title]"]');
+  const changeTitle = () => title.dispatchEvent(new window.Event("input", { bubbles: true }));
+  return {
+    checkbox, inputAt, changeTitle, posts, view, join,
+    patch: (checked) => view.update({ 0: render(checked) }, []),
+  };
 }
 
 for (const change of ["", "nested-change"]) {
   test(`an earlier reply preserves a later row-switch click (${change || "autosave"})`, async (t) => {
-    const { checkbox, posts, patch } = page(t, change);
+    const { checkbox, posts, patch } = page(t, { change });
     checkbox.click();
     checkbox.click();
     assert.deepEqual(posts.map((post) => post.checked), ["true", "false"]);
@@ -84,6 +104,53 @@ for (const change of ["", "nested-change"]) {
     patch(true);
     assert.equal(checkbox.checked, true, "a peer's later value applies after acknowledgment");
   });
+}
+
+for (const [operation, rows] of [
+  ["removes a preceding row", ["target", "after"]],
+  ["inserts a preceding row", ["inserted", "before", "target", "after"]],
+  ["reorders rows", ["before", "after", "target"]],
+]) {
+  for (const mode of ["keyed", "keyless", "positional"]) {
+    test(`an earlier reply ${operation} with a ${mode} switch pending`, async (t) => {
+      const { inputAt, changeTitle, posts } = page(t, {
+        change: "", mode, initialRows: ["before", "target", "after"], debounce: true,
+      });
+      changeTitle();
+      const checkbox = inputAt(1);
+      checkbox.focus();
+      checkbox.click();
+      assert.equal(checkbox.checked, true);
+      assert.deepEqual(posts.map((post) => post.target), ["doc[title]"]);
+
+      posts[0].reply(false, rows);
+      await Promise.resolve();
+
+      const index = rows.indexOf("target");
+      const target = inputAt(index);
+      assert.equal(target.dataset.testRow, "target");
+      if (mode === "keyed") {
+        assert.equal(target, checkbox, "the keyed checkbox moves with its row");
+        assert.equal(target.checked, true, "the moved row keeps the pending click");
+        assert.equal(inputAt(1).checked, false, "the server draws the switch in the former slot");
+        target.focus();
+        target.blur();
+        assert.equal(posts[1].target, rowName(index));
+        assert.equal(posts[1].checked, "true");
+        posts[1].reply(false, rows);
+        await Promise.resolve();
+        assert.equal(target.checked, false, "the server reply settles the pending click");
+      } else {
+        const replacement = inputAt(1);
+        assert.equal(replacement, checkbox, "LiveView reuses the checkbox in the former slot");
+        assert.equal(replacement.dataset.testRow, rows[1]);
+        assert.equal(replacement.checked, false, "the replacement switch shows the server value");
+        assert.equal(target.checked, false);
+        replacement.blur();
+        assert.equal(posts.length, 1, "the abandoned click does not post a replacement row change");
+      }
+    });
+  }
 }
 
 test("a nested click gives way to the server value on rejoin", (t) => {

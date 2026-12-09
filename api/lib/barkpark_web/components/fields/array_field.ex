@@ -53,6 +53,7 @@ defmodule BarkparkWeb.Components.Fields.ArrayField do
   attr :warnings, :map, default: %{}
   attr :on_change, :string, default: nil
   attr :switch_doc, :string, default: nil
+  attr :switch_row_keys, :list, default: []
   attr :on_reorder, :string, default: "array_op"
   attr :plugin_name, :string, default: "core"
   attr :path, :string, default: ""
@@ -164,6 +165,7 @@ defmodule BarkparkWeb.Components.Fields.ArrayField do
                   api_token_raw: assigns[:api_token_raw] || "",
                   root: assigns[:root],
                   switch_doc: assigns[:switch_doc],
+                  switch_row_keys: row.switch_row_keys,
                   row_mounts: assigns[:row_mounts] || %{}
                 })
               }
@@ -677,6 +679,7 @@ defmodule BarkparkWeb.Components.Fields.ArrayField do
           path: row_path,
           readonly: assigns.readonly,
           switch_doc: assigns[:switch_doc],
+          switch_row_keys: switch_row_keys(assigns, row_value, Map.get(assigns, :dup_keys, %{})),
           target: Map.get(assigns, :target)
         })
 
@@ -816,6 +819,7 @@ defmodule BarkparkWeb.Components.Fields.ArrayField do
       api_token_raw: assigns[:api_token_raw] || "",
       root: assigns[:root],
       switch_doc: assigns[:switch_doc],
+      switch_row_keys: switch_row_keys(assigns, row_value, Map.get(assigns, :dup_keys, %{})),
       row_mounts: assigns[:row_mounts] || %{},
       on_reorder: assigns[:on_reorder] || "array_op",
       target: assigns[:target]
@@ -961,14 +965,29 @@ defmodule BarkparkWeb.Components.Fields.ArrayField do
   # Sanity's path of an item: by its `_key` when it has one of its own, else
   # by its place.
   defp item_stem(base, row, idx, dupes) do
-    case row_key(row) do
-      key when is_binary(key) and not is_map_key(dupes, key) -> ~s(#{base}[_key=="#{key}"])
-      _ -> "#{base}[#{idx}]"
+    case unique_row_key(row, dupes) do
+      nil -> "#{base}[#{idx}]"
+      key -> ~s(#{base}[_key=="#{key}"])
     end
   end
 
   defp row_key(%{"_key" => key}) when is_binary(key) and key != "", do: key
   defp row_key(_row), do: nil
+
+  defp unique_row_key(row, dupes) do
+    case row_key(row) do
+      key when is_binary(key) and not is_map_key(dupes, key) -> key
+      _ -> nil
+    end
+  end
+
+  # A switch is only as stable as every array row that contains it.
+  defp switch_row_keys(assigns, row, dupes) do
+    case {Map.get(assigns, :switch_row_keys, []), unique_row_key(row, dupes)} do
+      {parents, key} when is_list(parents) and is_binary(key) -> [key | parents]
+      _ -> nil
+    end
+  end
 
   defp help_id(assigns),
     do: "bp-array-" <> sanitize_id("#{assigns.field.name}#{assigns.path}") <> "-dnd-help"
@@ -1216,12 +1235,12 @@ defmodule BarkparkWeb.Components.Fields.ArrayField do
   # names each outer row by its key too (`item_path/2`), so an inner item
   # keeps its id when another editor moves the outer rows.
   defp item_row_id(field_name, path, idx, row, dupes) do
-    case is_map(row) && row["_key"] do
-      key when is_binary(key) and key != "" and not is_map_key(dupes, key) ->
-        "bp-item-" <> sanitize_id("#{field_name}#{path}") <> "-k-" <> sanitize_id(key)
-
-      _ ->
+    case unique_row_key(row, dupes) do
+      nil ->
         "bp-item-" <> sanitize_id("#{field_name}#{path}[#{idx}]")
+
+      key ->
+        "bp-item-" <> sanitize_id("#{field_name}#{path}") <> "-k-" <> sanitize_id(key)
     end
   end
 
@@ -1453,6 +1472,7 @@ defmodule BarkparkWeb.Components.Fields.ArrayField do
         path: row_path,
         preview: %{preview | title: typed_title(member, row_map, preview.title)},
         row_id: item_row_id(field.name, id_path, idx, row_map, dupes),
+        switch_row_keys: switch_row_keys(assigns, row_map, dupes),
         fresh?: fresh_row?(member, row_map)
       }
     end)

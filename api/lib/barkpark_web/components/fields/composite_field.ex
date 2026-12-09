@@ -39,6 +39,7 @@ defmodule BarkparkWeb.Components.Fields.CompositeField do
   attr :warnings, :map, default: %{}
   attr :on_change, :string, default: nil
   attr :switch_doc, :string, default: nil
+  attr :switch_row_keys, :list, default: []
   attr :plugin_name, :string, default: "core"
   attr :path, :string, default: ""
   attr :readonly, :boolean, default: false
@@ -75,6 +76,7 @@ defmodule BarkparkWeb.Components.Fields.CompositeField do
       |> Map.put_new(:warnings, %{})
       |> Map.put_new(:on_change, nil)
       |> Map.put_new(:switch_doc, nil)
+      |> Map.put_new(:switch_row_keys, [])
       |> Map.put_new(:plugin_name, "core")
       |> Map.put_new(:path, "")
       |> Map.put_new(:readonly, false)
@@ -102,6 +104,7 @@ defmodule BarkparkWeb.Components.Fields.CompositeField do
           tabs_id={@tabs_id} path={@path} readonly={@readonly} on_change={@on_change} plugin_name={@plugin_name}
             dataset={@dataset} scope_prefix={@scope_prefix} api_token_raw={@api_token_raw} root={@root} row_mounts={@row_mounts}
             on_reorder={@on_reorder} target={@target} id_base={@id_base} switch_doc={@switch_doc}
+            switch_row_keys={@switch_row_keys}
         />
       <% @depth >= 2 -> %>
         <details class="bp-field bp-field-composite" data-field-type="composite" data-field-name={@field.name} data-level={@depth} open>
@@ -112,6 +115,7 @@ defmodule BarkparkWeb.Components.Fields.CompositeField do
             tabs_id={@tabs_id} path={@path} readonly={@readonly} on_change={@on_change} plugin_name={@plugin_name}
             dataset={@dataset} scope_prefix={@scope_prefix} api_token_raw={@api_token_raw} root={@root} row_mounts={@row_mounts}
             on_reorder={@on_reorder} target={@target} id_base={@id_base} switch_doc={@switch_doc}
+            switch_row_keys={@switch_row_keys}
           />
         </details>
       <% true -> %>
@@ -123,6 +127,7 @@ defmodule BarkparkWeb.Components.Fields.CompositeField do
             tabs_id={@tabs_id} path={@path} readonly={@readonly} on_change={@on_change} plugin_name={@plugin_name}
             dataset={@dataset} scope_prefix={@scope_prefix} api_token_raw={@api_token_raw} root={@root} row_mounts={@row_mounts}
             on_reorder={@on_reorder} target={@target} id_base={@id_base} switch_doc={@switch_doc}
+            switch_row_keys={@switch_row_keys}
           />
         </fieldset>
     <% end %>
@@ -167,6 +172,7 @@ defmodule BarkparkWeb.Components.Fields.CompositeField do
   attr :readonly, :boolean, required: true
   attr :on_change, :string, default: nil
   attr :switch_doc, :string, default: nil
+  attr :switch_row_keys, :list, default: []
   attr :plugin_name, :string, default: "core"
   attr :dataset, :string, default: "production"
   attr :scope_prefix, :string, default: ""
@@ -358,7 +364,8 @@ defmodule BarkparkWeb.Components.Fields.CompositeField do
       on_reorder: Map.get(assigns, :on_reorder) || "array_op",
       target: Map.get(assigns, :target),
       id_base: child_id_base(assigns, sub.name),
-      switch_doc: assigns[:switch_doc]
+      switch_doc: assigns[:switch_doc],
+      switch_row_keys: assigns.switch_row_keys
     }
 
     composite_field(sub_assigns)
@@ -382,7 +389,8 @@ defmodule BarkparkWeb.Components.Fields.CompositeField do
       on_reorder: Map.get(assigns, :on_reorder) || "array_op",
       target: Map.get(assigns, :target),
       id_base: child_id_base(assigns, sub.name),
-      switch_doc: assigns[:switch_doc]
+      switch_doc: assigns[:switch_doc],
+      switch_row_keys: assigns.switch_row_keys
     }
 
     ArrayField.array_field(sub_assigns)
@@ -539,7 +547,8 @@ defmodule BarkparkWeb.Components.Fields.CompositeField do
       input_id: row_leaf_id(assigns, sub.name),
       on_change: assigns.on_change,
       readonly: assigns.readonly,
-      switch_doc: assigns[:switch_doc]
+      switch_doc: assigns[:switch_doc],
+      switch_row_keys: assigns.switch_row_keys
     }
 
     leaf_input(leaf_assigns)
@@ -608,6 +617,7 @@ defmodule BarkparkWeb.Components.Fields.CompositeField do
         checked={@checked}
         data-switch-value={to_string(@checked)}
         data-switch-doc={@switch_doc}
+        data-switch-row={switch_row_identity(@switch_row_keys)}
         phx-change={@on_change}
         disabled={@readonly}
       />
@@ -713,6 +723,11 @@ defmodule BarkparkWeb.Components.Fields.CompositeField do
     />
     """
   end
+
+  # Switches outside arrays omit the marker. An ambiguous row draws it empty.
+  defp switch_row_identity([]), do: nil
+  defp switch_row_identity(nil), do: ""
+  defp switch_row_identity(keys), do: keys |> Enum.reverse() |> Jason.encode!()
 
   # Name-based heuristic: ONIX types numeric fields as `string` (e.g.
   # `priceAmount`, `editionNumber`, `prizeYear`, ~30 fields). Renderer

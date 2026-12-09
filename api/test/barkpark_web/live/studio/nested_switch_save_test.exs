@@ -5,12 +5,13 @@ defmodule BarkparkWeb.Studio.NestedSwitchSaveTest do
 
   alias Barkpark.Auth
   alias Barkpark.Content
+  alias BarkparkWeb.EditorPost
   alias BarkparkWeb.Studio.StudioLive.PostIdentity
 
   @dataset "production"
   @flag %{"name" => "flag", "type" => "boolean"}
 
-  setup %{conn: conn} do
+  setup %{conn: conn} = context do
     n = System.unique_integer([:positive])
     type = "nested_switch_#{n}"
     id = "nested-switch-#{n}"
@@ -42,10 +43,11 @@ defmodule BarkparkWeb.Studio.NestedSwitchSaveTest do
           "title" => "Before",
           "content" => %{
             "settings" => %{"flag" => false},
-            "rows" => [
-              %{"_key" => "first", "flag" => false},
-              %{"_key" => "second", "flag" => true}
-            ]
+            "rows" =>
+              Map.get(context, :rows, [
+                %{"_key" => "first", "flag" => false},
+                %{"_key" => "second", "flag" => true}
+              ])
           }
         },
         @dataset
@@ -109,6 +111,76 @@ defmodule BarkparkWeb.Studio.NestedSwitchSaveTest do
         end
       end
     end
+  end
+
+  for {kind, keys, action, index, row_identity} <- [
+        {"keyed", ["first", "target", "third"], "move_up", 1, ~s(["target"])},
+        {"keyless", [nil, nil, nil], "remove_row", 0, ""},
+        {"duplicate keys", ["first", "shared", "shared"], "remove_row", 0, ""}
+      ] do
+    @tag rows:
+           Enum.zip_with(keys, [false, true, false], fn
+             nil, flag -> %{"flag" => flag}
+             key, flag -> %{"_key" => key, "flag" => flag}
+           end)
+    test "#{kind}: B's #{action} redraws the row A clicked and its former slot", c do
+      a = open(c)
+      b = open(c)
+      target = "doc[rows][1].flag"
+      old_slot = switch_selector(1)
+      moved = switch_selector(0)
+      marks = EditorPost.marks(a)
+      assert has_element?(a, old_slot <> ~s([data-switch-value="true"]))
+      before_move = switch_identity(a, old_slot)
+
+      EditorPost.press(b, "array_op", %{
+        "action" => unquote(action),
+        "field" => "rows",
+        "path" => "doc[rows]",
+        "index" => to_string(unquote(index))
+      })
+
+      assert eventually(fn -> has_element?(a, old_slot <> ~s([data-switch-value="false"])) end)
+      assert has_element?(a, moved <> ~s([data-switch-value="true"]))
+      after_move = switch_identity(a, moved)
+
+      {doc, _, _} = Content.fetch_doc_with_draft(c.type, c.id, @dataset)
+
+      assert Enum.map(doc.content["rows"], & &1["flag"]) ==
+               if(unquote(action) == "move_up", do: [true, false, false], else: [true, false])
+
+      if unquote(kind) == "keyed" do
+        # Deliver A's in-flight change with the name and key from before the move.
+        EditorPost.hook(
+          a,
+          "autosave",
+          %{
+            "doc[rows][1]._key" => "target",
+            target => "false",
+            "_target" => [target]
+          },
+          marks
+        )
+
+        {doc, _, _} = Content.fetch_doc_with_draft(c.type, c.id, @dataset)
+
+        assert Enum.map(doc.content["rows"], &{&1["_key"], &1["flag"]}) ==
+                 [{"target", false}, {"first", false}, {"third", false}]
+      end
+
+      assert {before_move, after_move} == {[unquote(row_identity)], [unquote(row_identity)]}
+    end
+  end
+
+  defp switch_selector(index),
+    do: ~s(#editor-form input[type="checkbox"][name="doc[rows][#{index}].flag"])
+
+  defp switch_identity(view, selector) do
+    view
+    |> element(selector)
+    |> render()
+    |> LazyHTML.from_fragment()
+    |> LazyHTML.attribute("data-switch-row")
   end
 
   defp open(c) do

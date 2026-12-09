@@ -64,12 +64,14 @@
       if (!doc || el.form?.id !== "editor-form" || (type !== "input" && type !== "change")) {
         return debounce(el, event, type, callback);
       }
-      var intent = { doc: doc, checked: el.checked, ref: null };
+      var intent = { doc: doc, row: el.dataset.switchRow, checked: el.checked, ref: null };
       pendingSwitches.set(el, intent);
       liveSocket.withinOwners(el, trackSwitchPushes);
       // LiveView flushes this same callback on blur or when its timer expires.
       // A disconnected flush ends before LiveView assigns a lock.
       return debounce(el, event, type, function () {
+        // A patch can abandon the click before LiveView flushes it.
+        if (pendingSwitches.get(el) !== intent) return;
         callback();
         if (intent.ref === null) settleSwitch(el, intent);
       });
@@ -83,6 +85,8 @@
     var lockEnded = intent.ref !== null && fromEl.getAttribute("data-phx-ref-lock") !== intent.ref;
     if (
       intent.doc !== toEl.dataset?.switchDoc ||
+      intent.row === "" || // Keyless rows and duplicate keys have no stable identity.
+      intent.row !== toEl.dataset?.switchRow ||
       fromEl.matches(":disabled") ||
       toEl.matches(":disabled") ||
       lockEnded
