@@ -921,7 +921,7 @@ defmodule Barkpark.Content.WriteScope do
           @after_hook_queue
           |> Process.delete()
           |> Enum.reverse()
-          |> Enum.each(fn {doc, event, payload} -> do_fire_after(doc, event, payload) end)
+          |> Enum.each(&replay_after_hook/1)
 
           committed
 
@@ -931,6 +931,35 @@ defmodule Barkpark.Content.WriteScope do
         Process.delete(@after_hook_queue)
       end
     end
+  end
+
+  # Core hooks can raise on a fresh DB checkout. The batch has committed by
+  # now, so keep replaying and let the caller deliver its audit and broadcasts.
+  defp replay_after_hook({doc, event, payload}) do
+    do_fire_after(doc, event, payload)
+  rescue
+    error -> report_after_hook_failure(doc, event, :error, error, __STACKTRACE__)
+  catch
+    kind, reason -> report_after_hook_failure(doc, event, kind, reason, __STACKTRACE__)
+  end
+
+  defp report_after_hook_failure(doc, event, kind, reason, stacktrace) do
+    metadata = %{
+      event: event,
+      kind: kind,
+      doc_id: doc.doc_id,
+      type: doc.type,
+      dataset: doc.dataset,
+      workspace_id: doc.workspace_id,
+      project_id: doc.project_id
+    }
+
+    Logger.error(
+      "[Content] post-commit after-hook failed #{inspect(metadata)}\n" <>
+        Exception.format(kind, reason, stacktrace)
+    )
+
+    :telemetry.execute([:barkpark, :content, :after_hook, :exception], %{count: 1}, metadata)
   end
 
   def fire_after({:ok, doc}, event, payload) do
