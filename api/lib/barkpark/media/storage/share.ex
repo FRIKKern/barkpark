@@ -152,7 +152,12 @@ defmodule Barkpark.Media.Storage.Share do
       if DraftId.draft?(doc_id) do
         {:ok, updated}
       else
-        Content.publish_document(doc_id, @collection_type, dataset, write_opts(opts))
+        Content.publish_document(
+          doc_id,
+          @collection_type,
+          dataset,
+          write_opts(opts, implicit_patch: true)
+        )
       end
     end
   end
@@ -165,10 +170,11 @@ defmodule Barkpark.Media.Storage.Share do
 
   # `:caller_context` rides along so the follow-on publish's own seat gate
   # sees the caller too (it passed a context-less write before).
-  defp write_opts(opts) do
+  defp write_opts(opts, extra \\ []) do
     opts
     |> Keyword.take([:workspace_id, :project_id, :caller_context])
     |> Keyword.put(:source, :api)
+    |> Keyword.merge(extra)
   end
 
   defp generate_token do

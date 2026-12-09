@@ -189,10 +189,14 @@ defmodule Barkpark.Content.Lifecycle do
   # republishes use the writer's verdict and still check for empty list rows.
   defp validate_for_publish(draft, type, dataset, opts) do
     scope = Keyword.take(opts, [:workspace_id, :project_id])
+    implicit_patch? = Keyword.get(opts, :implicit_patch, false)
 
     with {:ok, schema} <- Content.resolve_schema(type, dataset, scope),
-         [] <- EmptyListMembers.findings(draft.content, schema) do
-      if Keyword.get(opts, :implicit_patch, false) do
+         [] <-
+           EmptyListMembers.findings(draft.content, schema,
+             include_mixed_references: implicit_patch?
+           ) do
+      if implicit_patch? do
         :ok
       else
         case Validation.validate(draft.content, draft.title, schema) do

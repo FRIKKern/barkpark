@@ -641,6 +641,14 @@ defmodule Barkpark.Content.Validation do
 
   def rules_at(_, _), do: %{}
 
+  @doc "Whether a declared reference is missing its target under an error-level required rule."
+  @spec missing_required_reference?(term(), map() | nil) :: boolean()
+  def missing_required_reference?(value, %{"type" => "reference"} = field) do
+    required?(rules_at(field["validation"], :error)) and blank?(value, field)
+  end
+
+  def missing_required_reference?(_value, _field), do: false
+
   # Sanity's third level, `info`, never blocks: it is surfaced with the warnings
   # (task-b183e15684138399). Before, anything not "warning" read as an error.
   defp rule_level(%{} = rules) do

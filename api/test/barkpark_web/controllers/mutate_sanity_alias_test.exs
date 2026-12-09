@@ -187,6 +187,73 @@ defmodule BarkparkWeb.MutateSanityAliasTest do
              json_response(sanity(slug, writer, [%{"patch" => patch}]), 422)
   end
 
+  @tag extra_fields: [
+         %{
+           "name" => "contributors",
+           "type" => "arrayOf",
+           "of" => [
+             %{
+               "name" => "note",
+               "type" => "composite",
+               "fields" => [%{"name" => "text", "type" => "string"}]
+             },
+             %{
+               "name" => "authorLink",
+               "type" => "reference",
+               "validation" => %{"required" => true}
+             }
+           ]
+         }
+       ]
+  test "a dated patch refuses an empty required reference in a mixed list on an advisory dataset",
+       %{slug: slug, writer: writer, scope: scope} do
+    refute Validation.enforce?(@dataset)
+    rows = [%{"_type" => "note", "_key" => "a"}]
+    attrs = Map.put(note("mixed-list"), "contributors", rows)
+    assert sanity(slug, writer, [%{"create" => attrs}]).status == 200
+
+    patch = %{
+      "id" => "mixed-list",
+      "insert" => %{
+        "after" => "contributors[-1]",
+        "items" => [%{"_type" => "authorLink", "_key" => "b"}]
+      }
+    }
+
+    assert %{
+             "code" => "validation_failed",
+             "details" => %{
+               "contributors" => ["Contributors row 2 is empty, fill it in or remove it"]
+             }
+           } = json_response(sanity(slug, writer, [%{"patch" => patch}]), 422)["error"]
+
+    assert row("mixed-list", scope).content["contributors"] == rows
+    refute row("drafts.mixed-list", scope)
+  end
+
+  for {version, flags} <- [{"1", %{"publish" => true}}, {"2025-02-19", %{}}] do
+    @tag extra_fields: [
+           %{"name" => "summary", "type" => "string", "validation" => %{"required" => true}}
+         ]
+    test "direct createOrReplace on v#{version} refuses an error-level schema violation", %{
+      slug: slug,
+      writer: writer,
+      scope: scope
+    } do
+      refute Validation.enforce?(@dataset)
+      mutation = Map.put(unquote(Macro.escape(flags)), "createOrReplace", note("invalid-direct"))
+      resp = post_m(slug, writer, unquote(version), [mutation])
+
+      assert %{
+               "code" => "validation_failed",
+               "details" => %{"summary" => ["Required"]}
+             } = json_response(resp, 422)["error"]
+
+      refute row("invalid-direct", scope)
+      refute row("drafts.invalid-direct", scope)
+    end
+  end
+
   test "delete by bare id keeps a draft twin, as on Sanity", %{
     slug: slug,
     writer: w,

@@ -30,7 +30,7 @@ defmodule Barkpark.Content.ValueWritebackTest do
   import Ecto.Query
 
   alias Barkpark.Content
-  alias Barkpark.Content.{CallerContext, Papers.ValueWriteback, Revision}
+  alias Barkpark.Content.{CallerContext, Papers.ValueWriteback, Revision, Validation}
   alias Barkpark.Repo
 
   @dataset "value_writeback_test"
@@ -415,6 +415,46 @@ defmodule Barkpark.Content.ValueWritebackTest do
                ValueWriteback.writeback("m-canon", "days_late", "21", canon.rev, @dataset, opts)
 
       assert canon_content(ws_a, proj_a)["days_late"] == 21
+    end
+
+    test "writeback republishes on an advisory dataset after a required field is added", %{
+      ws_a: ws_a,
+      proj_a: proj_a,
+      canon: canon
+    } do
+      refute Validation.enforce?(@dataset)
+      tenancy = [workspace_id: ws_a.id, project_id: proj_a.id]
+      assert {:ok, schema} = Content.resolve_schema("metric", @dataset, tenancy)
+      required = %{"name" => "region", "type" => "string", "validation" => %{"required" => true}}
+
+      assert {:ok, _schema} =
+               Content.upsert_schema(
+                 %{
+                   "name" => "metric",
+                   "title" => schema.title,
+                   "visibility" => schema.visibility,
+                   "fields" => schema.fields ++ [required]
+                 },
+                 @dataset,
+                 tenancy
+               )
+
+      opts = scope(ws_a, proj_a, writer_ctx())
+
+      assert {:ok, %{doc_id: "m-canon"}} =
+               ValueWriteback.writeback(
+                 "m-canon",
+                 "launch_delay",
+                 "21 days",
+                 canon.rev,
+                 @dataset,
+                 opts
+               )
+
+      assert %{"launch_delay" => "21 days"} = canon_content(ws_a, proj_a)
+
+      assert {:error, :not_found} =
+               Content.get_document("drafts.m-canon", "metric", @dataset, tenancy)
     end
 
     test "a stale expected_rev is a rev_mismatch and writes nothing", %{
