@@ -78,9 +78,12 @@ defmodule BarkparkWeb.Studio.Caps do
     * `:none` — safe nav / read / local-UI events (explicit allowlist).
     * `:read` — held-cap-gated share flows (the airdrop sheet; the handler +
       `Access.mint/2` re-check no-escalation).
-    * `:write` — every mutation (save/publish/delete/paper-ops/…), incl.
+    * `:write` — draft edits and other mutations that do not require publish or
+      admin authority, including
       `access-revoke` (the Access panel's one-click revoke; `Access.revoke/2`
       re-authorizes grantor-or-admin server-side regardless of this gate).
+    * `:publish` — publish, unpublish, schedule and Desk comment writes. A
+      read seat can use the schema's `readerWrites` exceptions.
     * `:admin` — share / item-share (tenant-control) events, plus STRUCTURAL
       mutation: `schema_action` + its two confirm-modal steps, and
       `bulk-publish` / `bulk-unpublish` (RULED admin-tier,
@@ -115,9 +118,12 @@ defmodule BarkparkWeb.Studio.Caps do
   alias Barkpark.Auth.ApiToken
   alias Barkpark.Content
   alias Barkpark.Content.CallerContext
+  alias Barkpark.Content.ReaderWrites
   alias Barkpark.Repo
   alias Barkpark.Tenancy
+  alias BarkparkWeb.ScopeHelpers
   alias BarkparkWeb.Studio.Desk.CommentsPanel
+  alias BarkparkWeb.Studio.Desk.FieldComments
   alias BarkparkWeb.Studio.DeskLive
 
   # ── event classification (default-DENY: unclassified ⇒ :deny) ───────────────
@@ -229,8 +235,10 @@ defmodule BarkparkWeb.Studio.Caps do
   # `paper-save-master` publishes the new master on save (task-a6307f0d04cf513d).
   # The desk's Schedule publish (`Desk.SchedulePublish`): its dialog and the
   # schedule are publish-side, as Publish; cancelling one is a write.
+  @desk_comment_mutations ~w(desk-comment-post desk-comment-state)
   @publish_events ~w(publish unpublish confirm-unpublish paper-publish paper-save-master
-                     desk-schedule-open desk-schedule-publish)
+                     desk-schedule-open desk-schedule-publish discard-draft confirm-discard) ++
+                    @desk_comment_mutations
 
   @admin_events ~w(
     shares-open shares-add shares-remove
@@ -242,12 +250,10 @@ defmodule BarkparkWeb.Studio.Caps do
   # Mutations — every event that writes persisted state. Everything NOT listed
   # in a set above ALSO falls here-or-stricter via the :deny default, so a new
   # unclassified event fails closed (require admin) until explicitly classified.
-  @desk_comment_mutations ~w(desk-comment-post desk-comment-state)
   @write_events ~w(
     create-workspace create-project new-document save slug-generate autosave
     array_op
     restore-revision save-profile delete-doc confirm-delete
-    discard-draft confirm-discard
     duplicate-doc toggle-doc-checkbox desk-doc-paste desk-undo
     paper-edit-block paper-block-autosave sidebar-slug-change
     paper-op paper-ops paper-history-step field-block-ops valueref-accept-baseline paper-add-block
@@ -261,7 +267,7 @@ defmodule BarkparkWeb.Studio.Caps do
     paper-insert-master paper-detach-master paper-pin-master
     desk-field-paste desk-field-revert desk-discard-seen
     vision-saved-save vision-saved-title vision-saved-update vision-saved-delete
-  ) ++ @desk_comment_mutations
+  )
 
   @doc """
   Classify a Studio `phx` event into its required-capability tier. DEFAULT-DENY:
@@ -286,8 +292,9 @@ defmodule BarkparkWeb.Studio.Caps do
   @doc "Classifies an event on the mounted surface."
   def classify(event, %{view: DeskLive}), do: classify(event)
 
-  def classify(event, _socket) when event in @desk_comment_reads or event == "desk-comment-state",
-    do: :deny
+  def classify(event, _socket)
+      when event in @desk_comment_reads or event in @desk_comment_mutations,
+      do: :deny
 
   def classify(event, _socket), do: classify(event)
 
@@ -419,6 +426,20 @@ defmodule BarkparkWeb.Studio.Caps do
   def derive_with_memberships(assigns) when is_map(assigns) do
     {caps, seats, _grants} = authorization_snapshot(assigns)
     {caps, Enum.map(seats, &elem(&1, 0))}
+  end
+
+  @doc "The Desk viewer's memberships and publish affordance from one seat read."
+  def desk_viewer_seats(assigns) do
+    {caps, seats, _grants} = authorization_snapshot(assigns)
+    actor = Map.take(assigns[:api_token] || assigns[:current_user] || %{}, [:__struct__, :id])
+
+    publish? =
+      write_capable?(assigns, caps) and
+        Enum.any?(seats, fn {{principal, _}, seat} ->
+          seat.publish and Map.take(principal, [:__struct__, :id]) == actor
+        end)
+
+    {caps, Enum.map(seats, &elem(&1, 0)), publish?}
   end
 
   defp authorization_snapshot(assigns) do
@@ -803,29 +824,23 @@ defmodule BarkparkWeb.Studio.Caps do
       #     intentionally-open anonymous public-demo posture (an anonymous
       #     non-demo socket never reaches a write event un-restricted).
       :write ->
-        cond do
-          write_capable?(socket.assigns, derive(socket)) -> {:cont, socket}
-          reader_write_allowed?(event, params, socket.assigns) -> {:cont, socket}
-          true -> {:halt, deny(event, socket)}
-        end
+        caps = derive(socket)
 
-      # :publish — everything :write needs, and a seat that may publish. A
-      # read seat publishing a readerWrites type it just created or patched
-      # (task-97702b326b8bfd6d) takes the same reader arm as :write; it holds
-      # no contributor seat, so publish_refused?/1 never applies to it.
-      :publish ->
         cond do
-          write_capable?(socket.assigns, derive(socket)) ->
-            if publish_refused?(socket.assigns),
+          write_capable?(socket.assigns, caps) ->
+            if published_delete_refused?(event, socket.assigns),
               do: {:halt, deny_publish(event, socket)},
               else: {:cont, socket}
 
-          reader_write_allowed?(event, params, socket.assigns) ->
+          reader_write_allowed?(event, params, socket.assigns, caps) ->
             {:cont, socket}
 
           true ->
             {:halt, deny(event, socket)}
         end
+
+      :publish ->
+        gate_publish(event, params, socket, derive(socket))
 
       # :admin and :deny (default) both require admin, enforced on ALL sockets.
       _admin_or_deny ->
@@ -855,6 +870,117 @@ defmodule BarkparkWeb.Studio.Caps do
         reraise error, __STACKTRACE__
       end
   end
+
+  defp gate_publish(event, params, socket, caps) when event in @desk_comment_mutations do
+    access = desk_comment_access(socket.assigns, caps)
+    action = desk_comment_action(event, params)
+
+    cond do
+      access == :draft_only ->
+        {:halt, deny_publish(event, socket)}
+
+      desk_comment_allowed?(access, action) ->
+        socket =
+          if event == "desk-comment-state",
+            do:
+              Phoenix.Component.assign(
+                socket,
+                :desk_comment_state_mode,
+                comment_state_mode(access)
+              ),
+            else: socket
+
+        {:cont, socket}
+
+      true ->
+        {:halt, deny(event, socket)}
+    end
+  end
+
+  defp gate_publish(event, params, socket, caps) do
+    assigns = socket.assigns
+
+    cond do
+      not write_capable?(assigns, caps) and
+          not reader_write_allowed?(event, params, assigns, caps) ->
+        {:halt, deny(event, socket)}
+
+      publish_refused?(assigns) ->
+        {:halt, deny_publish(event, socket)}
+
+      true ->
+        {:cont, socket}
+    end
+  end
+
+  defp comment_state_mode(:write), do: :write
+  defp comment_state_mode({:reader, _, _, _}), do: :reader
+
+  defp desk_comment_action("desk-comment-post", _params), do: :post
+  defp desk_comment_action("desk-comment-state", %{"id" => id}), do: {:state, id}
+  defp desk_comment_action(_event, _params), do: nil
+
+  defp published_delete_refused?(
+         event,
+         %{editor_doc: %{doc_id: id, type: type}, dataset: dataset} = assigns
+       )
+       when event in ~w(delete-doc confirm-delete) do
+    publish_refused?(assigns) and
+      match?(
+        {:ok, _},
+        Content.get_document(
+          Content.published_id(id),
+          type,
+          dataset,
+          ScopeHelpers.scope_opts_from_assigns(assigns)
+        )
+      )
+  end
+
+  defp published_delete_refused?(_event, _assigns), do: false
+
+  @doc "The mounted Desk seat's authority over the comment type."
+  def desk_comment_access(%{editing: {dataset, _, _}} = assigns, caps) do
+    write? = write_capable?(assigns, caps)
+    reader? = caps[:read] == true and has_principal?(assigns) and not restricted?(assigns)
+
+    cond do
+      not write? and not reader? -> :none
+      publish_refused?(assigns) -> :draft_only
+      write? -> :write
+      true -> desk_reader_comment_access(assigns, dataset)
+    end
+  end
+
+  def desk_comment_access(_assigns, _caps), do: :none
+
+  defp desk_reader_comment_access(assigns, dataset) do
+    opts = ScopeHelpers.scope_opts_from_assigns(assigns)
+    type = FieldComments.type_name()
+
+    case ReaderWrites.reader_writes(type, dataset, opts) do
+      {:ok, policy} -> {:reader, policy, dataset, opts}
+      {:error, _} -> :none
+    end
+  end
+
+  @doc "Whether the Desk seat may post or change a thread's state."
+  def desk_comment_allowed?(:write, _action), do: true
+  def desk_comment_allowed?({:reader, policy, _, _}, :post), do: policy["create"] == true
+
+  def desk_comment_allowed?({:reader, policy, dataset, opts}, {:state, id}) when is_binary(id) do
+    "state" in (policy["patchFields"] || []) or
+      ReaderWrites.studio_patch_allowed?(
+        opts[:caller_context],
+        FieldComments.type_name(),
+        id,
+        ["state"],
+        dataset,
+        opts
+      )
+  end
+
+  def desk_comment_allowed?(_access, _action), do: false
 
   defp deny_store_unavailable(event, socket)
        when event in ["bulk-publish", "bulk-unpublish"] do
@@ -929,6 +1055,12 @@ defmodule BarkparkWeb.Studio.Caps do
       )
   end
 
+  @doc "Whether the render should withhold publish actions."
+  def publish_affordance_refused?(%{desk_seat_only?: true} = assigns),
+    do: assigns[:desk_publish?] != true or assigns[:viewer_recheck_pending] == true
+
+  def publish_affordance_refused?(assigns), do: publish_refused?(assigns)
+
   @doc """
   The READ-seat exception to the `:write` tier (task-97702b326b8bfd6d): a
   seat that may read but not write may still make the writes a schema opens
@@ -941,12 +1073,16 @@ defmodule BarkparkWeb.Studio.Caps do
   refused for a read seat.
   """
   @spec reader_write_allowed?(String.t(), map(), map()) :: boolean
-  def reader_write_allowed?(event, params, assigns)
-      when event in ~w(autosave save publish) and is_map(assigns) do
+  def reader_write_allowed?(event, params, assigns),
+    do: reader_write_allowed?(event, params, assigns, nil)
+
+  defp reader_write_allowed?(event, params, assigns, caps)
+       when event in ~w(autosave save publish) and is_map(assigns) do
     with false <- assigns[:desk_seat_only?] == true,
          false <- readonly_posture?(assigns),
          false <- restricted?(assigns),
          true <- has_principal?(assigns),
+         %{read: true} <- caps || derive_from_assigns(assigns),
          type when is_binary(type) <- Map.get(assigns, :editor_type),
          %{doc_id: doc_id} when is_binary(doc_id) <- Map.get(assigns, :editor_doc),
          dataset when is_binary(dataset) <- Map.get(assigns, :dataset),
@@ -977,7 +1113,7 @@ defmodule BarkparkWeb.Studio.Caps do
     end
   end
 
-  def reader_write_allowed?(_event, _params, _assigns), do: false
+  defp reader_write_allowed?(_event, _params, _assigns, _caps), do: false
 
   defp project_id(%{id: id}) when is_binary(id), do: id
   defp project_id(_), do: nil
@@ -985,8 +1121,9 @@ defmodule BarkparkWeb.Studio.Caps do
   # The top-level fields an edit event changes against the open form. A
   # value the form already holds is not a change; anything not a plain map
   # counts every key it names.
-  defp edited_fields("autosave", %{"doc" => doc}, assigns) when is_map(doc),
-    do: changed_keys(doc, Map.get(assigns, :editor_form) || %{})
+  defp edited_fields(event, %{"doc" => doc}, assigns)
+       when event in ~w(autosave save) and is_map(doc),
+       do: changed_keys(doc, Map.get(assigns, :editor_form) || %{})
 
   defp edited_fields("save", _params, assigns) do
     form = Map.get(assigns, :editor_form) || %{}

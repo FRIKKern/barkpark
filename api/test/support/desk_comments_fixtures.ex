@@ -60,7 +60,11 @@ defmodule BarkparkWeb.DeskCommentsFixtures do
   end
 
   @doc "TanStack's comment schema: read seats may create comments through the API."
-  def comment_schema!(scope \\ [], field_visibility \\ %{}) do
+  def comment_schema!(
+        scope \\ [],
+        field_visibility \\ %{},
+        reader_writes \\ %{"create" => true, "patchFields" => ["state"]}
+      ) do
     fields =
       for {name, t} <- [
             {"documentId", "string"},
@@ -82,7 +86,7 @@ defmodule BarkparkWeb.DeskCommentsFixtures do
           "name" => "studioComment",
           "title" => "Studio comment",
           "visibility" => "private",
-          "readerWrites" => %{"create" => true, "patchFields" => ["state"]},
+          "readerWrites" => reader_writes,
           "fields" => fields
         },
         @dataset,

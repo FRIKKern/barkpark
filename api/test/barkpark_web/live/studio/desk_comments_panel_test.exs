@@ -713,8 +713,108 @@ defmodule BarkparkWeb.Studio.DeskCommentsPanelTest do
     assert_push_event(view, "desk:field-toast", %{title: "Could not update the comment"})
   end
 
-  test "a downgraded token cannot resolve, re-open or send comments", c do
+  test "a viewer can send, resolve and re-open when the comment schema opts in", c do
     comment_schema!()
+    root = stored_comment!(c, "excerpt", "Someone else's thread")
+    make_token_read_only!(c)
+
+    view = desk(c)
+    view |> element(@header_button) |> render_click()
+    assert_patch(view)
+
+    resolve(view, root)
+    assert state_of(root) == "resolved"
+
+    view |> element(~s(#{@panel} [phx-value-status="resolved"])) |> render_click()
+
+    view
+    |> element(~s(#{@panel} [data-thread="#{root}"] [phx-value-state="open"]))
+    |> render_click()
+
+    assert state_of(root) == "open"
+
+    assert has_element?(view, "#field-comment-composer form")
+    send_comment(view, "excerpt", "A viewer can post")
+    assert has_element?(view, @panel, "A viewer can post")
+  end
+
+  test "a viewer sees a resolved draft comment and the member's next publish keeps its state",
+       c do
+    comment_schema!()
+    root = stored_comment!(c, "excerpt", "Published message")
+    reply = stored_comment!(c, "excerpt", "Reply", parent: root)
+    {:ok, published} = Content.get_document(root, "studioComment", "production")
+    {:ok, original_reply} = Content.get_document(reply, "studioComment", "production")
+
+    raw = "comment-member-" <> Ecto.UUID.generate()
+    {:ok, _} = Auth.create_token(raw, "Comment editor", "production", ~w(read write), c.ws.id)
+    editor_conn = Plug.Test.init_test_session(build_conn(), %{"api_token" => raw})
+
+    {:ok, editor, _} =
+      live(editor_conn, scoped_studio("/d/production/studio/studioComment/#{root}"))
+
+    BarkparkWeb.EditorPost.hook(editor, "autosave", %{"doc" => %{"message" => "Pending edit"}})
+    draft_id = Content.draft_id(root)
+    assert {:ok, draft} = Content.get_document(draft_id, "studioComment", "production")
+    assert draft.content["message"] == "Pending edit"
+
+    make_token_read_only!(c)
+    view = desk(c)
+    view |> element(@header_button) |> render_click()
+    assert_patch(view)
+
+    resolve(view, root)
+    view |> element(~s(#{@panel} [phx-value-status="resolved"])) |> render_click()
+
+    assert has_element?(view, ~s(#{@panel} [data-thread="#{root}"][data-status="resolved"]))
+
+    assert {:ok, resolved} = Content.get_document(root, "studioComment", "production")
+    assert resolved.content == Map.put(published.content, "state", "resolved")
+    assert {:ok, resolved_draft} = Content.get_document(draft_id, "studioComment", "production")
+    assert resolved_draft.content == Map.put(draft.content, "state", "resolved")
+    refute resolved_draft.rev == draft.rev
+    assert {:ok, ^original_reply} = Content.get_document(reply, "studioComment", "production")
+
+    BarkparkWeb.EditorPost.press(editor, "publish")
+
+    assert {:ok, edited} = Content.get_document(root, "studioComment", "production")
+    assert edited.content == resolved_draft.content
+    assert {:error, :not_found} = Content.get_document(draft_id, "studioComment", "production")
+  end
+
+  test "a viewer may resolve their own comment when the state field is reserved", c do
+    comment_schema!([], %{}, %{"create" => true, "patchFields" => []})
+    root = stored_comment!(c, "excerpt", "Someone else's comment")
+    make_token_read_only!(c)
+
+    view = desk(c)
+    view |> element(@header_button) |> render_click()
+    assert_patch(view)
+
+    before = comment_rows()
+    push_state(view, c, root, "resolved")
+    assert_comment_denied(view, before)
+
+    refute has_element?(
+             view,
+             ~s(#{@panel} [data-thread="#{root}"] [phx-click="desk-comment-state"])
+           )
+
+    send_comment(view, "excerpt", "A comment of my own")
+    assert has_element?(view, @panel, "A comment of my own")
+    own = Enum.find(comment_rows(), &(&1.content["message"] == "A comment of my own"))
+
+    assert has_element?(
+             view,
+             ~s(#{@panel} [data-thread="#{own.doc_id}"] [phx-click="desk-comment-state"])
+           )
+
+    push_state(view, c, own.doc_id, "resolved")
+    assert state_of(own.doc_id) == "resolved"
+  end
+
+  test "a downgraded token cannot resolve, re-open or send comments without readerWrites", c do
+    comment_schema!([], %{}, nil)
     open = stored_comment!(c, "excerpt", "Open thread")
     resolved = stored_comment!(c, "title", "Resolved thread")
     view = desk(c)
@@ -725,26 +825,69 @@ defmodule BarkparkWeb.Studio.DeskCommentsPanelTest do
 
     before = comment_rows()
 
-    Auth.ApiToken
-    |> Repo.get_by!(token_hash: Auth.ApiToken.hash_token(c.raw))
-    |> Ecto.Changeset.change(permissions: ["read"])
-    |> Repo.update!()
+    make_token_read_only!(c)
 
-    resolve(view, open)
+    push_state(view, c, open, "resolved")
     assert_comment_denied(view, before)
     assert has_element?(view, ~s(#{@panel} [data-thread="#{open}"][data-status="open"]))
 
     view |> element(~s(#{@panel} [phx-value-status="resolved"])) |> render_click()
 
-    view
-    |> element(~s(#{@panel} [data-thread="#{resolved}"] [aria-label="Re-open"]))
-    |> render_click()
-
+    push_state(view, c, resolved, "open")
     assert_comment_denied(view, before)
     assert has_element?(view, ~s(#{@panel} [data-thread="#{resolved}"][data-status="resolved"]))
 
-    send_comment(view, "excerpt", "Denied send")
+    BarkparkWeb.EditorPost.press(view, "desk-comment-post", %{
+      "field" => "excerpt",
+      "message" => "Denied send"
+    })
+
     assert_comment_denied(view, before)
+  end
+
+  test "a viewer cannot see or push comment writes when readerWrites is absent", c do
+    comment_schema!([], %{}, nil)
+    root = stored_comment!(c, "excerpt", "Read this thread")
+    make_token_read_only!(c)
+
+    view = desk(c)
+    view |> element(@header_button) |> render_click()
+    assert_patch(view)
+
+    before = comment_rows()
+    mark = BarkparkWeb.EditorPost.mark(view)
+
+    render_hook(
+      view,
+      "desk-comment-post",
+      Map.merge(mark, %{"field" => "excerpt", "message" => "Denied"})
+    )
+
+    assert_comment_denied(view, before)
+
+    push_state(view, c, root, "resolved")
+    assert_comment_denied(view, before)
+    assert state_of(root) == "open"
+
+    assert has_element?(view, @panel, "Read this thread")
+    refute has_element?(view, ~s([phx-click="desk-comment-state"]))
+    refute has_element?(view, ~s(button[aria-label="Add comment"]))
+    refute has_element?(view, "#field-comment-composer")
+  end
+
+  defp push_state(view, c, id, state) do
+    BarkparkWeb.EditorPost.press(view, "desk-comment-state", %{
+      "id" => id,
+      "state" => state,
+      "scope" => Jason.encode!([c.ws.id, c.project.id])
+    })
+  end
+
+  defp make_token_read_only!(c) do
+    Auth.ApiToken
+    |> Repo.get_by!(token_hash: Auth.ApiToken.hash_token(c.raw))
+    |> Ecto.Changeset.change(permissions: ["read"])
+    |> Repo.update!()
   end
 
   test "patching projects reloads threads and rejects stale status buttons with a matching id",
@@ -811,11 +954,15 @@ defmodule BarkparkWeb.Studio.DeskCommentsPanelTest do
   end
 
   test "a custom read-and-admin seat receives redacted root and reply fields", c do
-    comment_schema!([], %{
-      "message" => %{"private" => true},
-      "authorEmail" => %{"private" => true},
-      "createdAt" => %{"visibility" => "owner_only"}
-    })
+    comment_schema!(
+      [],
+      %{
+        "message" => %{"private" => true},
+        "authorEmail" => %{"private" => true},
+        "createdAt" => %{"visibility" => "owner_only"}
+      },
+      nil
+    )
 
     root = stored_comment!(c, "excerpt", "PRIVATE ROOT", author: "hiddenroot@example.com")
 
@@ -853,7 +1000,7 @@ defmodule BarkparkWeb.Studio.DeskCommentsPanelTest do
     assert "admin" in roles
 
     before = comment_rows()
-    resolve(view, root)
+    push_state(view, c, root, "resolved")
     assert_comment_denied(view, before)
     assert state_of(root) == "open"
   end

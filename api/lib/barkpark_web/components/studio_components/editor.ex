@@ -1060,7 +1060,7 @@ defmodule BarkparkWeb.StudioComponents.Editor do
               <input type="hidden" name={BarkparkWeb.Studio.StudioLive.PostIdentity.end_key()} value={BarkparkWeb.Studio.StudioLive.PostIdentity.value(@dataset, @editor_doc.type, @editor_doc.doc_id)} />
             </form>
             <%!-- The desk's one comment composer, outside the form: its text is no field's. --%>
-            <BarkparkWeb.Studio.Desk.FieldComments.composer :if={desk?(@parent_assigns) and BarkparkWeb.Studio.Desk.FieldComments.on?(@parent_assigns)} identity={BarkparkWeb.Studio.StudioLive.PostIdentity.value(@dataset, @editor_doc.type, @editor_doc.doc_id)} />
+            <BarkparkWeb.Studio.Desk.FieldComments.composer :if={desk?(@parent_assigns) and BarkparkWeb.Studio.Desk.FieldComments.post_allowed?(@parent_assigns)} identity={BarkparkWeb.Studio.StudioLive.PostIdentity.value(@dataset, @editor_doc.type, @editor_doc.doc_id)} />
             </div>
             </BarkparkWeb.Studio.Desk.ReadonlyFields.fields>
           <% end %>
