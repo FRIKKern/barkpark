@@ -74,7 +74,7 @@ defmodule BarkparkWeb.LiveAuthRevocationTeardownTest do
     socket = %Phoenix.LiveView.Socket{
       endpoint: @endpoint,
       transport_pid: self(),
-      private: %{lifecycle: %Phoenix.LiveView.Lifecycle{}},
+      private: %{lifecycle: %Phoenix.LiveView.Lifecycle{}, live_temp: %{}},
       assigns: %{__changed__: %{}, flash: %{}}
     }
 

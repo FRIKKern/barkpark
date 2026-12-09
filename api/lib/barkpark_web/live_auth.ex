@@ -460,13 +460,18 @@ defmodule BarkparkWeb.LiveAuth do
   end
 
   defp revocation_teardown(
-         %Phoenix.Socket.Broadcast{event: "disconnect", topic: "user_socket:" <> id},
+         %Phoenix.Socket.Broadcast{event: "disconnect", topic: topic},
          %{assigns: %{api_token: %Auth.ApiToken{id: id}}} = socket
-       ) do
-    {:halt,
-     socket
-     |> put_flash(:error, gettext("Your access token was revoked — sign in again"))
-     |> redirect(to: "/login")}
+       )
+       when is_binary(id) do
+    if topic == BarkparkWeb.UserSocket.disconnect_topic(id) do
+      {:halt,
+       socket
+       |> put_flash(:error, gettext("Your access token was revoked — sign in again"))
+       |> redirect(to: "/login")}
+    else
+      {:cont, socket}
+    end
   end
 
   defp revocation_teardown(_msg, socket), do: {:cont, socket}

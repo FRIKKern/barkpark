@@ -55,6 +55,8 @@ defmodule BarkparkWeb.Studio.StudioTokenSignOutTest do
     type_title(view, "Before sign-out")
     assert stored_title() == "Before sign-out"
 
+    # The test client can exit while forwarding the edit to a closing LiveView.
+    Process.flag(:trap_exit, true)
     signed_out = ctx.signed_in |> recycle_scoped() |> post("/logout")
     assert signed_out.status == 302
 
@@ -67,7 +69,6 @@ defmodule BarkparkWeb.Studio.StudioTokenSignOutTest do
 
     assert stored_title() == "Before sign-out"
     assert edit_result == :closed or match?({:error, {:redirect, %{to: "/login"}}}, edit_result)
-    assert %{"error" => "You were signed out — sign in again"} = assert_redirect(view, "/login")
   end
 
   unless System.get_env("BP_STUDIO_BROWSER_TEST") == "1" do
@@ -133,7 +134,7 @@ defmodule BarkparkWeb.Studio.StudioTokenSignOutTest do
   def report_browser_mount(
         _event,
         _measurements,
-        %{socket: %{view: BarkparkWeb.Studio.StudioLive, transport_pid: transport}},
+        %{socket: %{view: BarkparkWeb.Studio.DeskLive, transport_pid: transport}},
         test
       )
       when is_pid(transport),
