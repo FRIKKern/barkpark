@@ -982,11 +982,9 @@ defmodule Barkpark.Auth do
          :ok <- validate_expires_in_days(expires_in_days),
          uuid when is_binary(uuid) <- Repo.uuid_or_nil(token_id) || {:error, :not_found} do
       Repo.transaction(fn ->
-        # Match restore's table order before reading the token. Privacy holds
-        # the global/Default chain while revoking tokens or redacting their labels and creators.
-        Repo.query!("LOCK TABLE public.users IN ROW SHARE MODE", [])
-        Tenancy.Members.lock_workspace_table_for_seats!()
+        lock_token_tables!()
 
+        # Privacy holds the global/Default chain while revoking or redacting tokens.
         if token = Repo.get(ApiToken, uuid) do
           if token.owner_user_id || token.created_by || match?("app:" <> _, token.label),
             do: Audit.lock_chain!(nil)
@@ -1641,9 +1639,7 @@ defmodule Barkpark.Auth do
 
       insert = fn ->
         if is_nil(ws_id) do
-          base
-          |> ApiToken.changeset(token_attrs)
-          |> Repo.insert()
+          insert_api_token(base, token_attrs)
         else
           insert_token_with_membership(base, token_attrs, ws_id, permissions)
         end
@@ -1993,13 +1989,28 @@ defmodule Barkpark.Auth do
     role = TenancyAuth.role_for_permissions(permissions)
 
     Repo.transaction(fn ->
-      with {:ok, token} <- base |> ApiToken.changeset(token_attrs) |> Repo.insert(),
+      with {:ok, token} <- insert_api_token(base, token_attrs),
            {:ok, _membership} <- TenancyAuth.create_membership(ws_id, token.id, role) do
         token
       else
         {:error, changeset} -> Repo.rollback(changeset)
       end
     end)
+  end
+
+  defp insert_api_token(base, attrs) do
+    if Repo.in_transaction?() do
+      lock_token_tables!()
+      base |> ApiToken.changeset(attrs) |> Repo.insert()
+    else
+      Repo.transact(fn -> insert_api_token(base, attrs) end)
+    end
+  end
+
+  # Match workspace restore's relation order before touching api_tokens.
+  defp lock_token_tables! do
+    Repo.query!("LOCK TABLE public.users IN ROW SHARE MODE", [])
+    Tenancy.Members.lock_workspace_table_for_seats!()
   end
 
   @doc """
@@ -2173,15 +2184,12 @@ defmodule Barkpark.Auth do
 
       result =
         if is_nil(ws_id) do
-          %ApiToken{} |> ApiToken.changeset(token_attrs) |> Repo.insert()
+          insert_api_token(%ApiToken{}, token_attrs)
         else
           insert_token_with_membership(%ApiToken{}, token_attrs, ws_id, permissions)
         end
 
-      case result do
-        {:ok, token} -> {:ok, {raw, token}}
-        {:error, changeset} -> {:error, changeset}
-      end
+      with {:ok, token} <- result, do: {:ok, {raw, token}}
     end
   end
 
@@ -2332,10 +2340,7 @@ defmodule Barkpark.Auth do
         expires_at: expires_at
       }
 
-      case %ApiToken{} |> ApiToken.changeset(attrs) |> Repo.insert() do
-        {:ok, token} -> {:ok, {raw, token}}
-        {:error, changeset} -> {:error, changeset}
-      end
+      with {:ok, token} <- insert_api_token(%ApiToken{}, attrs), do: {:ok, {raw, token}}
     else
       {:error, reason} -> {:error, reason}
     end
@@ -2504,10 +2509,7 @@ defmodule Barkpark.Auth do
         expires_at: DateTime.add(now, clamp_claude_session_ttl(opts[:ttl]))
       }
 
-      case %ApiToken{} |> ApiToken.changeset(attrs) |> Repo.insert() do
-        {:ok, token} -> {:ok, {raw, token}}
-        {:error, changeset} -> {:error, changeset}
-      end
+      with {:ok, token} <- insert_api_token(%ApiToken{}, attrs), do: {:ok, {raw, token}}
     else
       {:error, reason} -> {:error, reason}
     end

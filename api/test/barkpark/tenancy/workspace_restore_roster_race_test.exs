@@ -12,6 +12,7 @@ defmodule Barkpark.Tenancy.WorkspaceRestoreRosterRaceTest do
   alias Barkpark.Tenancy.{
     AccessRequests,
     Auth,
+    DefaultScopeCache,
     Invitation,
     Members,
     Membership,
@@ -216,6 +217,46 @@ defmodule Barkpark.Tenancy.WorkspaceRestoreRosterRaceTest do
       assert {:ok, %{confirmed_at: %DateTime{}}} = reclaimed
       assert Repo.reload!(token).revoked_at
       assert {:ok, %{attempts: 1}} = restored
+    end)
+  end
+
+  @tag :r13_regression
+  test "workspace token mint waits before touching api_tokens during the restore FK pass", %{
+    workspace: workspace
+  } do
+    Unboxed.run(fn ->
+      bundle = partial_bundle(workspace, ["api_tokens"])
+      token_id = Ecto.UUID.generate()
+
+      on_exit(fn ->
+        Unboxed.run(fn -> Repo.delete_all(from t in ApiToken, where: t.id == ^token_id) end)
+      end)
+
+      mint = fn ->
+        try do
+          Barkpark.Auth.create_token(
+            "restore-race-#{workspace.id}",
+            "restore race",
+            "production",
+            ["read"],
+            workspace.id,
+            id: token_id
+          )
+        rescue
+          error in Postgrex.Error -> {:error, error}
+        end
+      end
+
+      {restore, minted} =
+        race(
+          &(&1 == "LOCK TABLE public.workspaces IN ACCESS EXCLUSIVE MODE"),
+          fn -> WorkspaceBundle.import_bundle(bundle, mode: :merge) end,
+          mint
+        )
+
+      assert {:ok, %{attempts: 1}} = restore
+      assert {:ok, %ApiToken{id: id}} = minted
+      assert %Membership{principal_id: ^id} = Auth.membership(%ApiToken{id: id}, workspace.id)
     end)
   end
 
@@ -575,6 +616,72 @@ defmodule Barkpark.Tenancy.WorkspaceRestoreRosterRaceTest do
     end
   end
 
+  for mode <- [:clean, :merge] do
+    @mode mode
+
+    @tag :r13_regression
+    test "operator #{@mode} rejects a membership conflict strategy before audit locking or DDL",
+         %{
+           workspace: workspace,
+           user: user
+         } do
+      Unboxed.run(fn ->
+        {:ok, _} = Auth.create_membership(workspace.id, user.id, "owner", "user")
+        {manifest, dumps} = Archive.unpack(partial_bundle(workspace, ["workspace_memberships"]))
+
+        manifest =
+          update_seat_entry(manifest, &Map.put(&1, "import_strategy", "insert_on_conflict"))
+
+        assert_seat_preflight(fn ->
+          assert_raise InvalidBundleError, ~r/workspace_memberships.*import_strategy.*copy/, fn ->
+            WorkspaceBundle.import_bundle(pack(manifest, dumps), mode: @mode)
+          end
+        end)
+      end)
+    end
+  end
+
+  for confinement <- [:observe, :enforce],
+      invalid <- [:unusable_arbiter, :missing_write_key] do
+    @confinement confinement
+    @invalid invalid
+
+    @tag :r13_regression
+    test "#{confinement} rejects #{invalid} before audit locking or DDL", %{
+      workspace: workspace,
+      user: user
+    } do
+      confinement_mode(@confinement)
+
+      Unboxed.run(fn ->
+        {:ok, seat} = Auth.create_membership(workspace.id, user.id, "owner", "user")
+        {manifest, dumps} = Archive.unpack(partial_bundle(workspace, ["workspace_memberships"]))
+        keys = ~w(workspace_id principal_type principal_id)
+        manifest = update_seat_entry(manifest, &Map.put(&1, "order_columns", keys))
+
+        assert {:error, :restore_schema} =
+                 DefaultScopeCache.transaction(fn ->
+                   {manifest, dumps, message} = invalid_seat_write_key(@invalid, manifest, dumps)
+                   bundle = pack(manifest, dumps)
+
+                   assert_seat_preflight(fn ->
+                     assert_raise InvalidBundleError, message, fn ->
+                       WorkspaceBundle.import_bundle(bundle,
+                         mode: :merge,
+                         confine: true,
+                         grant_admin_to: {user.id, "user"}
+                       )
+                     end
+                   end)
+
+                   Repo.rollback(:restore_schema)
+                 end)
+
+        assert Auth.membership(user, workspace.id) == seat
+      end)
+    end
+  end
+
   for revocation <- [:erase_subject, :reclaim_unconfirmed] do
     @revocation revocation
 
@@ -924,6 +1031,7 @@ defmodule Barkpark.Tenancy.WorkspaceRestoreRosterRaceTest do
           if self() == parent and
                (String.contains?(query, "pg_try_advisory_xact_lock") or
                   String.contains?(query, "DISABLE TRIGGER USER") or
+                  String.contains?(query, " DROP CONSTRAINT ") or
                   String.starts_with?(query, ~s(INSERT INTO "workspace_memberships"))) do
             send(parent, {ref, query})
           end
@@ -937,6 +1045,46 @@ defmodule Barkpark.Tenancy.WorkspaceRestoreRosterRaceTest do
     after
       :telemetry.detach(ref)
     end
+  end
+
+  defp update_seat_entry(manifest, update) do
+    update_in(manifest["tables"], fn entries ->
+      Enum.map(entries, fn
+        %{"name" => "workspace_memberships"} = entry -> update.(entry)
+        entry -> entry
+      end)
+    end)
+  end
+
+  defp invalid_seat_write_key(:unusable_arbiter, manifest, dumps) do
+    Repo.query!("""
+    ALTER TABLE public.workspace_memberships
+      DROP CONSTRAINT workspace_memberships_pkey,
+      ADD PRIMARY KEY (id) DEFERRABLE
+    """)
+
+    {manifest, dumps, ~r/workspace_memberships.*catalog.*no usable unique index/}
+  end
+
+  defp invalid_seat_write_key(:missing_write_key, manifest, dumps) do
+    Repo.query!(
+      "ALTER TABLE public.workspace_memberships ALTER COLUMN id SET DEFAULT gen_random_uuid()"
+    )
+
+    entry = Enum.find(manifest["tables"], &(&1["name"] == "workspace_memberships"))
+    id_index = Enum.find_index(entry["columns"], &(&1 == "id"))
+
+    manifest =
+      update_seat_entry(manifest, &update_in(&1["columns"], fn cols -> cols -- ["id"] end))
+
+    seats =
+      dumps["workspace_memberships"]
+      |> String.split("\t")
+      |> List.delete_at(id_index)
+      |> Enum.join("\t")
+
+    {manifest, %{dumps | "workspace_memberships" => seats},
+     ~r/workspace_memberships.*every catalog.*key/}
   end
 
   defp confinement_mode(mode) do

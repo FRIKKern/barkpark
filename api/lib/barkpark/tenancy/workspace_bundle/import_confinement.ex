@@ -127,21 +127,21 @@ defmodule Barkpark.Tenancy.WorkspaceBundle.ImportConfinement do
   end
 
   defp stage_seats!(manifest, dumps, mode, state) do
-    entry =
-      Enum.find(manifest["tables"], fn
-        %{"name" => "workspace_memberships", "row_count" => 0} -> false
-        %{"name" => "workspace_memberships"} -> true
-        _ -> false
-      end)
+    case Enum.filter(manifest["tables"], &(&1["name"] == "workspace_memberships")) do
+      [] ->
+        nil
 
-    if entry do
-      Rows.prepare_seats!(
-        entry,
-        Map.get(dumps, "workspace_memberships", ""),
-        mode,
-        manifest,
-        state
-      )
+      [entry] ->
+        Rows.prepare_seats!(
+          entry,
+          Map.get(dumps, "workspace_memberships", ""),
+          mode,
+          manifest,
+          state
+        )
+
+      _ ->
+        Rows.refuse!("workspace_memberships", "appears more than once in the manifest")
     end
   end
 
