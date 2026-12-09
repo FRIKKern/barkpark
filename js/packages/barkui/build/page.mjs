@@ -101,7 +101,7 @@ export function renderPage({ parts, proof, skins, foundation, uiSdkVersion }) {
     : 0
   const joined = runs ? ` They join ${runs} group run${runs === 1 ? '' : 's'}, which proved ${proved} of the ${parts.length} part${parts.length === 1 ? '' : 's'} here.` : ''
   const run = errors.length
-    ? 'The check logged errors, so every proof light is off.'
+    ? `${runs > 1 ? 'A check run' : 'The last check run'} failed: it logged errors, so every proof light is off.`
     : failed
     ? `${runs > 1 ? 'A check run' : 'The last check run'} failed for ${esc(failed[0])}. ${esc(failed[1].failed)}`
     : proof
