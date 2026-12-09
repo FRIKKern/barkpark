@@ -45,12 +45,13 @@
 // it open, up to the check's last look (one made only after an input the check never gives), or one only inside a
 // closed shadow root, is not seen.
 import { click, pointTo, press } from './acts.mjs'
-import { limit } from './limit.mjs'
+import { DeadlineError, limit } from './limit.mjs'
 import { HOLDER_UNREAD, HOLDERS_UNLISTED, placementSource, SHADOW_ABOVE } from './placement.mjs'
 import { source } from './probes.mjs'
 
 const STEP_MS = 5000
 const CENSUS_TIMEOUT_MS = 5000
+const HOLDER_TIMEOUT_MS = 5000
 
 /** Runs in the check's world, after installHelpers, installBoundary and installDrawn (it is serialised). */
 export function installLayers() {
@@ -858,8 +859,9 @@ export async function installCensus(page, own, { script = true } = {}) {
   const shadowAbove = async (name) => {
     const objectGroup = 'barkui-holders'
     const t0 = Date.now()
-    const ask = (method, params) => within(cdp.send(method, params), `${method} gave no answer in ${ASK_MS / 1000} s`)
+    const ask = (method, params) => limit(cdp.send(method, params), HOLDER_TIMEOUT_MS, `reading census holders with ${method}`)
     const fails = []
+    let timedOut = false
     try {
       const { result, exceptionDetails } = await ask('Runtime.evaluate', { expression: `__barkHolders(${JSON.stringify(name)})`, contextId: id, objectGroup })
       if (exceptionDetails || !result?.objectId) throw new Error('the census did not list them')
@@ -875,13 +877,16 @@ export async function installCensus(page, own, { script = true } = {}) {
           if (!node) throw new Error('no node')
           if (node.shadowRoots?.length) fails.push(SHADOW_ABOVE(who))
         } catch (e) {
+          if (e instanceof DeadlineError) throw e
           fails.push(HOLDER_UNREAD(who, e.message))
         }
       }
     } catch (e) {
+      timedOut = e instanceof DeadlineError
+      if (timedOut) throw e
       fails.push(HOLDERS_UNLISTED(name, e.message))
     } finally {
-      await limit(cdp.send('Runtime.releaseObjectGroup', { objectGroup }).catch(() => {}), ASK_MS, 'releasing the census holders with Runtime.releaseObjectGroup')
+      if (!timedOut) await limit(cdp.send('Runtime.releaseObjectGroup', { objectGroup }).catch(() => {}), HOLDER_TIMEOUT_MS, 'releasing the census holders with Runtime.releaseObjectGroup')
       holderReads.looks++
       holderReads.ms += Date.now() - t0
     }
@@ -908,13 +913,6 @@ export const looks = { n: 0, ms: 0 }
 /** What asking the browser about the holders of stages cost, over a process: looks, holders read, and ms. */
 export const holderReads = { looks: 0, holders: 0, ms: 0 }
 export const holderSentence = () => `placement: ${holderReads.looks} looks asked the browser about ${holderReads.holders} holders of a stage, in ${(holderReads.ms / 1000).toFixed(1)} s`
-// One answer from the browser, or a fail by name after ASK_MS.
-const ASK_MS = 5000
-const within = (p, why) => {
-  let timer
-  return Promise.race([p, new Promise((_, no) => (timer = setTimeout(() => no(new Error(why)), ASK_MS)))]).finally(() => clearTimeout(timer))
-}
-
 /** The fail for a layer whose box is not open once its "open" input settles. */
 export const LATE = (name) => `${name} is not open in the top layer once its "open" input settles: it opened later than the check waits, or not at all; a layer opens at once on its input`
 

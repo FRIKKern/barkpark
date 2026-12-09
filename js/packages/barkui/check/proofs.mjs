@@ -7,7 +7,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url'
 import { SHEET_WAITS, waitsFor } from '../build/sheet-waits.mjs'
 import { SURFACES } from '../build/page.mjs'
 import { assertStyles, isolate, styleReader } from './guard.mjs'
-import { limit } from './limit.mjs'
+import { DeadlineError, limit } from './limit.mjs'
 import { installBoundary } from './boundary.mjs'
 import { installDrawn } from './drawn.mjs'
 import { eachLayer, installCensus, installLayers, unnamedNow } from './layers.mjs'
@@ -46,56 +46,61 @@ export function surfacesOf(ctx) {
 // pressed); the check's worlds keep real time.
 export async function open(ctx, { width = 1440, height = 900, js = true, mobile = false, scale = 1, motion = 'reduce', clock = false } = {}) {
   const context = await ctx.browser.newContext({ viewport: { width, height }, deviceScaleFactor: scale, javaScriptEnabled: js, colorScheme: 'light', reducedMotion: motion, isMobile: mobile, hasTouch: mobile })
-  const page = await context.newPage()
-  const where = `${ctx.part}, ${width}px${js ? '' : ', no script'}`
-  page.on('pageerror', (e) => ctx.errors.push(`${where}: ${String(e).slice(0, 200)}`))
-  page.on('console', (m) => m.type() === 'error' && ctx.errors.push(`${where}: console: ${m.text().slice(0, 200)}`))
-  page.on('request', (r) => !/^(file|data|blob):/.test(r.url()) && ctx.errors.push(`${where}: asked the network for ${r.url().slice(0, 120)}`))
-  if (clock) await page.clock.install()
-  // A blank page in the same context, where things are drawn alone for reference (see drawn.mjs). It opens before the
-  // census is set, which is given both pages (docs/PARTS.md "The top layer").
-  const ref = await context.newPage()
-  // The reference page links the same faces as the showroom. It loads them as labels are laid out (drawn.mjs).
-  await limit(ref.goto(new URL('reference.html', ctx.url).href), 15000, 'opening the reference page')
-  // What can enter the top layer is watched from the first frame (layers.mjs census).
-  page.barkCensus = await installCensus(page, [page, ref], { script: js })
-  // The placement fails for this part, from the census's world (placement.mjs; docs/PARTS.md "Placement" says what is read and when).
-  page.barkPlacement = () => page.barkCensus.placement(ctx.part)
-  await limit(page.goto(ctx.url), 15000, 'opening the showroom')
-  if (js) await page.waitForSelector('html[data-ready]', { timeout: 15000 })
-  // With no script the page has no ready mark: its faces are loaded here before anything is read.
-  else await page.evaluate(() => Promise.all([...document.fonts].map((f) => f.load())))
-  if (js && ctx.styles) {
-    page.barkStyles = await styleReader(page)
-    await assertStyles(page, ctx.styles, 'once the demo ran')
+  try {
+    const page = await context.newPage()
+    const where = `${ctx.part}, ${width}px${js ? '' : ', no script'}`
+    page.on('pageerror', (e) => ctx.errors.push(`${where}: ${String(e).slice(0, 200)}`))
+    page.on('console', (m) => m.type() === 'error' && ctx.errors.push(`${where}: console: ${m.text().slice(0, 200)}`))
+    page.on('request', (r) => !/^(file|data|blob):/.test(r.url()) && ctx.errors.push(`${where}: asked the network for ${r.url().slice(0, 120)}`))
+    if (clock) await page.clock.install()
+    // A blank page in the same context, where things are drawn alone for reference (see drawn.mjs). It opens before the
+    // census is set, which is given both pages (docs/PARTS.md "The top layer").
+    const ref = await context.newPage()
+    // The reference page links the same faces as the showroom. It loads them as labels are laid out (drawn.mjs).
+    await limit(ref.goto(new URL('reference.html', ctx.url).href), 15000, 'opening the reference page')
+    // What can enter the top layer is watched from the first frame (layers.mjs census).
+    page.barkCensus = await installCensus(page, [page, ref], { script: js })
+    // The placement fails for this part, from the census's world (placement.mjs; docs/PARTS.md "Placement" says what is read and when).
+    page.barkPlacement = () => page.barkCensus.placement(ctx.part)
+    await limit(page.goto(ctx.url), 15000, 'opening the showroom')
+    if (js) await page.waitForSelector('html[data-ready]', { timeout: 15000 })
+    // With no script the page has no ready mark: its faces are loaded here before anything is read.
+    else await page.evaluate(() => Promise.all([...document.fonts].map((f) => f.load())))
+    if (js && ctx.styles) {
+      page.barkStyles = await styleReader(page)
+      await assertStyles(page, ctx.styles, 'once the demo ran')
+    }
+    // Every reading the lights rest on runs in an isolated world: page script (a demo) cannot see or
+    // patch what the check calls. press.mjs runs in a second one, so it cannot reach the check either.
+    page.barkCheck = await isolate(page, 'barkui-check')
+    if (js && ctx.face) {
+      const face = await page.barkCheck((name) => document.querySelector(`[data-part="${name}"]`)?.dataset.reactFace, ctx.part)
+      if (face !== ctx.face) throw new Error(`${ctx.part}: expected the ${ctx.face} face, got ${face || 'no face'}`)
+    }
+    await page.barkCheck(installHelpers, LISTS)
+    await page.barkCheck(installBoundary, ROWS)
+    await page.barkCheck(installMatch)
+    await page.barkCheck(installDrawn)
+    await page.barkCheck(installLayers)
+    page.barkCdp = await page.context().newCDPSession(page)
+    page.barkScale = scale
+    page.barkRef = { page: ref, world: await isolate(ref, 'barkui-ref') }
+    await page.barkRef.world(installHelpers, LISTS)
+    for (const install of [installBoundary, installMatch, installDrawn]) await page.barkRef.world(install)
+    installCover(page, ctx)
+    page.barkPress = await isolate(page, 'barkui-press')
+    await page.barkPress(installHelpers, LISTS)
+    // Motion may be declared only where the check reads it (motion.mjs): a sheet that declares it anywhere else is red
+    // by name before any light reads.
+    const first = await page.barkCheck(() => window.__barkCheck.motionOffList())
+    const texts = Object.fromEntries(first.files.map((href) => [href, readFileSync(fileURLToPath(href), 'utf8')]))
+    const { off } = first.files.length ? await page.barkCheck((t) => window.__barkCheck.motionOffList(t), texts) : first
+    if (off.length) throw new Error(`the check could not read (not a fault of the part): motion where the check cannot see it: ${off.slice(0, 3).join('; ')}`)
+    return page
+  } catch (error) {
+    await context.close().catch(() => {})
+    throw error
   }
-  // Every reading the lights rest on runs in an isolated world: page script (a demo) cannot see or
-  // patch what the check calls. press.mjs runs in a second one, so it cannot reach the check either.
-  page.barkCheck = await isolate(page, 'barkui-check')
-  if (js && ctx.face) {
-    const face = await page.barkCheck((name) => document.querySelector(`[data-part="${name}"]`)?.dataset.reactFace, ctx.part)
-    if (face !== ctx.face) throw new Error(`${ctx.part}: expected the ${ctx.face} face, got ${face || 'no face'}`)
-  }
-  await page.barkCheck(installHelpers, LISTS)
-  await page.barkCheck(installBoundary, ROWS)
-  await page.barkCheck(installMatch)
-  await page.barkCheck(installDrawn)
-  await page.barkCheck(installLayers)
-  page.barkCdp = await page.context().newCDPSession(page)
-  page.barkScale = scale
-  page.barkRef = { page: ref, world: await isolate(ref, 'barkui-ref') }
-  await page.barkRef.world(installHelpers, LISTS)
-  for (const install of [installBoundary, installMatch, installDrawn]) await page.barkRef.world(install)
-  installCover(page, ctx)
-  page.barkPress = await isolate(page, 'barkui-press')
-  await page.barkPress(installHelpers, LISTS)
-  // Motion may be declared only where the check reads it (motion.mjs): a sheet that declares it anywhere else is red
-  // by name before any light reads.
-  const first = await page.barkCheck(() => window.__barkCheck.motionOffList())
-  const texts = Object.fromEntries(first.files.map((href) => [href, readFileSync(fileURLToPath(href), 'utf8')]))
-  const { off } = first.files.length ? await page.barkCheck((t) => window.__barkCheck.motionOffList(t), texts) : first
-  if (off.length) throw new Error(`the check could not read (not a fault of the part): motion where the check cannot see it: ${off.slice(0, 3).join('; ')}`)
-  return page
 }
 
 async function readReadyPage(browser, url, label, read) {
@@ -205,6 +210,7 @@ async function pressFace(ctx, part, skins) {
   const page = await open(ctx, { clock: true, ...(drawn ? { scale: 2, height: 1600 } : {}) })
   const waits = waitsFor(skins[0], 'light', 'base')
   const results = []
+  let timedOut = false
   try {
     if (drawn) await view(page, skins[0], 'light')
     if (setup) await inPage(page, setup, part.name, 'press.mjs setup')
@@ -253,14 +259,30 @@ async function pressFace(ctx, part, skins) {
         const fails = result === true && drawn ? verdict(await readView(page, part, waits), `drawn after this step, ${skins[0]} light on base: `, waits).fails : []
         if (fails.length) result = fails.join('; ')
       } catch (e) {
+        timedOut = e instanceof DeadlineError
         result = String(e.message).split('\n')[0]
+      }
+      // A deadline leaves the request in flight. Close the page before any further readings.
+      if (!timedOut) {
+        try {
+          await assertStyles(page, ctx.styles, `after step "${step.name}"`)
+        } catch (e) {
+          if (!(e instanceof DeadlineError)) throw e
+          timedOut = true
+          result = e.message
+        }
       }
       results.push({ name: step.name, pass: result === true, detail: result === true ? '' : String(result) })
       ctx.log(`  ${result === true ? 'pass' : 'FAIL'} ${step.name}${result === true ? '' : `: ${result}`}`)
-      await assertStyles(page, ctx.styles, `after step "${step.name}"`)
+      if (timedOut) break
     }
+  } catch (e) {
+    timedOut ||= e instanceof DeadlineError
+    throw e
   } finally {
-    await page.context().close()
+    await page.context().close().catch((e) => {
+      if (!timedOut) throw e
+    })
   }
   const failed = results.filter((r) => !r.pass)
   return { light: light(!failed.length, failed.length ? `${failed[0].name}: ${failed[0].detail}` : `${results.length} steps by real keys`), steps: results }

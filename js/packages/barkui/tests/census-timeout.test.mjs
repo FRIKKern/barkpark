@@ -1,26 +1,36 @@
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { expect, it, vi } from 'vitest'
-import { pressed } from '../check/proofs.mjs'
+import { expect, it, onTestFinished, vi } from 'vitest'
+import { open, pressed } from '../check/proofs.mjs'
 
-it('fails a press step when the top-layer census does not answer', async ({ onTestFinished }) => {
+it.each([false, true])('reports the census timeout on a stalled page (close fails: %s)', async (closeFails) => {
   const dir = mkdtempSync(join(tmpdir(), 'barkui-census-'))
   onTestFinished(() => rmSync(dir, { recursive: true, force: true }))
   const press = join(dir, 'press.mjs')
   const step = 'Tab reaches the first checkbox'
-  writeFileSync(press, `export const steps = [{ name: ${JSON.stringify(step)}, keys: ['Tab'], expect: () => true }]`)
+  writeFileSync(press, `export const steps = [
+    { name: ${JSON.stringify(step)}, keys: ['Tab'], expect: () => true },
+    { name: 'next step', keys: ['Space'], expect: () => true },
+  ]`)
 
   const styles = { sheets: [], adopted: [], animated: [] }
   const { promise: censusStarted, resolve: startCensus } = Promise.withResolvers()
+  const afterCensus = []
+  let stalled = false
   const cdp = {
     on() {},
     async send(method, { expression } = {}) {
+      if (stalled) {
+        afterCensus.push(method)
+        return new Promise(() => {})
+      }
       if (method === 'Page.getFrameTree') return { frameTree: { frame: { id: 'frame' } } }
       if (method === 'Page.createIsolatedWorld') return { executionContextId: 1 }
       if (method === 'Runtime.getProperties') return { result: [] }
       if (method !== 'Runtime.evaluate') return {}
       if (expression.startsWith('__barkCensus(')) {
+        stalled = true
         startCensus()
         return new Promise(() => {})
       }
@@ -35,7 +45,9 @@ it('fails a press step when the top-layer census does not answer', async ({ onTe
   const context = {
     pages: () => pages,
     on() {},
-    async close() {},
+    close: vi.fn(async () => {
+      if (closeFails) throw new Error('context close failed')
+    }),
     async newCDPSession() { return cdp },
     async newPage() {
       const page = {
@@ -62,13 +74,59 @@ it('fails a press step when the top-layer census does not answer', async ({ onTe
       log() {},
     }
     const result = pressed(ctx, { name: 'checkbox', json: {}, press }, ['base'])
+    void result.catch(() => {})
     await Promise.race([censusStarted, result])
-    await vi.advanceTimersByTimeAsync(5000)
+    await vi.advanceTimersByTimeAsync(10000)
     const detail = 'barkCensus Runtime.evaluate timed out after 5s'
-    await expect(result).resolves.toMatchObject({
+    await expect(result).resolves.toEqual({
       light: { pass: false, detail: `${step}: ${detail}` },
       steps: [{ name: step, pass: false, detail }],
     })
+    expect(afterCensus).toEqual([])
+    expect(context.close).toHaveBeenCalledTimes(1)
+  } finally {
+    vi.useRealTimers()
+  }
+})
+
+it('closes both pages when a setup evaluation times out', async () => {
+  const pages = []
+  const context = {
+    pages: () => pages,
+    on() {},
+    close: vi.fn(async () => { pages.length = 0 }),
+    async newPage() {
+      const page = {
+        context: () => context,
+        on() {},
+        async goto() {},
+        async waitForSelector() {},
+      }
+      pages.push(page)
+      return page
+    },
+    async newCDPSession() {
+      return {
+        on() {},
+        async send(method) {
+          if (method === 'Page.getFrameTree') return { frameTree: { frame: { id: 'frame' } } }
+          if (method === 'Page.createIsolatedWorld') return { executionContextId: 1 }
+          if (method === 'Runtime.evaluate') return new Promise(() => {})
+        },
+      }
+    },
+  }
+
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+  try {
+    const result = open({ browser: { newContext: async () => context }, url: 'file:///showroom.html', part: 'checkbox' })
+    const timedOut = expect(result).rejects.toThrow('barkui-check Runtime.evaluate timed out after 6s')
+    await vi.advanceTimersByTimeAsync(0)
+    expect(pages).toHaveLength(2)
+    await vi.advanceTimersByTimeAsync(6000)
+    await timedOut
+    expect(context.close).toHaveBeenCalledTimes(1)
+    expect(pages).toHaveLength(0)
   } finally {
     vi.useRealTimers()
   }
