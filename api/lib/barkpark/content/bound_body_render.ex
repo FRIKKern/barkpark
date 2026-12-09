@@ -98,8 +98,9 @@ defmodule Barkpark.Content.BoundBodyRender do
   defp ref_source(target, field, fallback, children)
        when is_binary(target) and target != "" and is_binary(field) and field != "" and
               is_list(children) do
-    # Legacy nodes also keep fallback text in their children. A stored snapshot
-    # can only be shown when its text agrees with the visible value today.
+    # Legacy nodes also keep fallback text in their children. Either snapshot
+    # is shown only while the caller can read the target field (see
+    # target_values/4); anything but plain text keeps the body hidden.
     child_text =
       Enum.map(children, fn
         %{"type" => "text", "text" => text} when is_binary(text) -> text
@@ -149,18 +150,18 @@ defmodule Barkpark.Content.BoundBodyRender do
 
   defp target_values(nil, _fields, _schema_for, _caller), do: %{}
 
+  # A binding is verified when this caller can read the target field on the
+  # target document now. Its pinned text may lag behind today's value (drift
+  # lasts until someone accepts a new baseline), but an older value of a field
+  # the caller can read is not private from that caller.
   defp target_values(row, fields, schema_for, caller) do
     schema = schema_for.(row.type)
-    rendered = Envelope.render(row, schema, caller)
 
     Map.new(fields, fn field ->
-      value = rendered[field]
-
-      if Envelope.declared_body_source?(schema, field) and
-           Envelope.bound_source_readable?(schema, field, caller, row.owner_id) and
-           (is_binary(value) or is_number(value) or is_boolean(value)),
-         do: {field, to_string(value)},
-         else: {field, nil}
+      {field,
+       Envelope.declared_body_source?(schema, field) and
+         Envelope.bound_source_readable?(schema, field, caller, row.owner_id) and
+         not FieldCipher.encrypted?(Map.get(row.content || %{}, field))}
     end)
   end
 
@@ -170,14 +171,8 @@ defmodule Barkpark.Content.BoundBodyRender do
         not FieldCipher.encrypted?(Map.get(row.content || %{}, name))
 
   defp readable?({:ref, {id, field}, snapshots}, values, _row, _schema, _caller) do
-    value = get_in(values, [id, field])
-
-    is_binary(value) and
-      Enum.all?(snapshots, fn
-        empty when empty in [nil, ""] -> true
-        snapshot when is_binary(snapshot) or is_number(snapshot) -> to_string(snapshot) == value
-        _ -> false
-      end)
+    get_in(values, [id, field]) == true and
+      Enum.all?(snapshots, &(is_nil(&1) or is_binary(&1) or is_number(&1)))
   end
 
   defp readable?(:unverified, _values, _row, _schema, _caller), do: false
