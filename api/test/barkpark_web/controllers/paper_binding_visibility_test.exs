@@ -178,7 +178,7 @@ defmodule BarkparkWeb.PaperBindingVisibilityTest do
     assert groq(scoped_conn())["body_html"] =~ @fallback
     {:ok, _} = restrict(target, owner)
 
-    assert_redacted(groq(scoped_conn()))
+    assert_body_hidden(groq(scoped_conn()))
     assert groq(bearer("binding-owner"))["body_html"] =~ @fallback
   end
 
@@ -190,9 +190,7 @@ defmodule BarkparkWeb.PaperBindingVisibilityTest do
     assert groq(scoped_conn(), %{"query" => query})["body_html"] =~ @fallback
     {:ok, _} = restrict(target, owner)
 
-    html = groq(scoped_conn(), %{"query" => query})["body_html"]
-    assert html =~ "Ordinary paper prose"
-    refute html =~ @fallback
+    assert_body_hidden(groq(scoped_conn(), %{"query" => query}))
   end
 
   test "the drafts perspective keeps a readable draft target's fallback", %{
@@ -208,8 +206,8 @@ defmodule BarkparkWeb.PaperBindingVisibilityTest do
     assert api_doc(bearer("binding-owner"), %{"perspective" => "drafts"})["body_html"] =~
              @fallback
 
-    assert_redacted(groq(bearer("binding-owner")))
-    assert_redacted(groq(bearer("binding-reader"), %{"perspective" => "drafts"}))
+    assert_body_hidden(groq(bearer("binding-owner")))
+    assert_body_hidden(groq(bearer("binding-reader"), %{"perspective" => "drafts"}))
     assert groq(bearer("binding-owner"), %{"perspective" => "drafts"})["body_html"] =~ @fallback
   end
 
@@ -330,6 +328,13 @@ defmodule BarkparkWeb.PaperBindingVisibilityTest do
   defp assert_redacted(doc) do
     assert get_in(doc, ["blocks", Access.at(1), "content", Access.at(1), "fallback"]) == ""
     assert doc["body_html"] =~ "Ordinary paper prose"
+    refute Jason.encode!(doc) =~ @fallback
+  end
+
+  # GROQ renders through BoundBodyRender, which hides the whole body (#36293).
+  defp assert_body_hidden(doc) do
+    assert doc["body_html"] == nil
+    assert doc["blocks"] == nil
     refute Jason.encode!(doc) =~ @fallback
   end
 
