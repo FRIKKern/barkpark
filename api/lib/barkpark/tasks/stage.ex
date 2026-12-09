@@ -793,7 +793,8 @@ defmodule Barkpark.Tasks.Stage do
       for both slots would mean a caller replacing a verdict on purpose is
       silently also licensed to destroy standing guidance, which is the exact
       collision this key exists to remove.
-    * `:caller_token_id` — audit stamp for the mutation_event.
+    * `:caller_token_id` or `:caller_user_id` — the verified principal to
+      stamp on the mutation event.
 
   Returns `{:ok, doc}`, or:
 
@@ -855,7 +856,12 @@ defmodule Barkpark.Tasks.Stage do
     supersede_instruction = Keyword.get(opts, :supersede_instruction) == true
     clear_rerun = Keyword.get(opts, :clear_rerun) == true
     keep_rerun = Keyword.get(opts, :keep_rerun) == true
-    caller_token_id = Keyword.get(opts, :caller_token_id)
+
+    caller =
+      case Keyword.get(opts, :caller_user_id) do
+        id when is_binary(id) and id != "" -> %{"caller" => %{"kind" => "user", "id" => id}}
+        _ -> caller_stamp(Keyword.get(opts, :caller_token_id))
+      end
 
     result =
       Repo.transaction(fn ->
@@ -893,7 +899,7 @@ defmodule Barkpark.Tasks.Stage do
                 instruction: instruction
               }
 
-              do_stage(doc, from, to, object, holder, adj, caller_token_id)
+              do_stage(doc, from, to, object, holder, adj, caller)
             end
         end
       end)
@@ -1206,7 +1212,7 @@ defmodule Barkpark.Tasks.Stage do
          object,
          holder,
          adj,
-         caller_token_id
+         caller
        ) do
     observed_rev = doc.rev
     new_rev = generate_rev()
@@ -1271,7 +1277,7 @@ defmodule Barkpark.Tasks.Stage do
                 superseded_note,
                 superseded_instruction
               ),
-              caller_stamp(caller_token_id)
+              caller
             )
           )
 

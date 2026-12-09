@@ -459,8 +459,7 @@ defmodule Barkpark.PortableDoc.Synthesis do
   is its block list. Rather than overwrite `content` from the field map (which
   would drop free blocks and `content["blocks"]` entirely — the data-loss bug),
   the caller maps each submitted field to the matching bound block and patches
-  just that block's `"value"`. A field with no matching bound block is ignored
-  (Classic baseline keys like `"status"` are not bound). A bound block whose
+  just that block's `"value"`. A field with no matching bound block is ignored. A bound block whose
   field is absent from `values` is left untouched.
 
   Returns the new block list — same length, same order, free blocks `===` the

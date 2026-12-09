@@ -111,8 +111,10 @@ defmodule BarkparkWeb.Studio.Caps do
   require Logger
 
   alias Barkpark.Access
+  alias Barkpark.Accounts.User
   alias Barkpark.Auth.ApiToken
   alias Barkpark.Content
+  alias Barkpark.Content.CallerContext
   alias Barkpark.Repo
   alias Barkpark.Tenancy
   alias BarkparkWeb.Studio.Desk.CommentsPanel
@@ -403,7 +405,7 @@ defmodule BarkparkWeb.Studio.Caps do
   """
   @spec derive_from_assigns(map()) :: %{read: boolean, write: boolean, admin: boolean}
   def derive_from_assigns(assigns) when is_map(assigns) do
-    assigns |> derive_from_assigns(:with_memberships) |> elem(0)
+    assigns |> authorization_snapshot() |> elem(0)
   end
 
   @doc """
@@ -415,10 +417,11 @@ defmodule BarkparkWeb.Studio.Caps do
   """
   @spec derive_with_memberships(map()) :: {map(), [{term(), map() | nil}]}
   def derive_with_memberships(assigns) when is_map(assigns) do
-    derive_from_assigns(assigns, :with_memberships)
+    {caps, seats, _grants} = authorization_snapshot(assigns)
+    {caps, Enum.map(seats, &elem(&1, 0))}
   end
 
-  defp derive_from_assigns(assigns, :with_memberships) do
+  defp authorization_snapshot(assigns) do
     ws = Map.get(assigns, :current_workspace)
     ws_id = ws && Map.get(ws, :id)
 
@@ -464,13 +467,11 @@ defmodule BarkparkWeb.Studio.Caps do
     # the pre-#16586 tree: zero callers; this loop is the first). Deleting it
     # because "nothing produces a crossed pair" removes the only thing that
     # makes that still true. Added on lead-studio-10's review.
-    memberships = load_memberships(principals, ws_id)
-
     seats =
-      for {principal, membership} <- memberships,
-          do: Tenancy.Auth.seat_capabilities(principal, membership, ws_id)
+      for {principal, membership} = pair <- load_memberships(principals, ws_id),
+          do: {pair, Tenancy.Auth.seat_capabilities(principal, membership, ws_id)}
 
-    member = fn action -> Enum.any?(seats, & &1[action]) end
+    member = fn action -> Enum.any?(seats, fn {_, seat} -> seat[action] end) end
 
     granted = fn action ->
       is_map(desk) and Enum.any?(grants, &(Access.admits_desk?(&1, action, desk) == true))
@@ -484,7 +485,7 @@ defmodule BarkparkWeb.Studio.Caps do
       admin: member.(:admin)
     }
 
-    {caps, memberships}
+    {caps, seats, grants}
   end
 
   @doc """
@@ -496,6 +497,49 @@ defmodule BarkparkWeb.Studio.Caps do
   @spec write_capable_now?(map()) :: boolean
   def write_capable_now?(assigns) when is_map(assigns),
     do: write_capable?(assigns, derive_from_assigns(assigns))
+
+  @doc """
+  Resolve the credential and caller context for a write from the same
+  snapshot used to authorize it. Prefer the requested principal type when
+  both seats can write. A grant-backed write acts as the account holding it.
+  """
+  @spec resolve_write_actor(map(), module()) :: {:ok, map()} | :error
+  def resolve_write_actor(assigns, preferred) do
+    {caps, seats, grants} = authorization_snapshot(assigns)
+
+    if write_capable?(assigns, caps) do
+      writers = Enum.filter(seats, fn {_, seat} -> seat.write end)
+
+      writer =
+        Enum.find(writers, fn {{principal, _}, _} -> is_struct(principal, preferred) end) ||
+          List.first(writers)
+
+      {:ok, write_actor(writer, assigns[:current_user], grants)}
+    else
+      :error
+    end
+  end
+
+  defp write_actor({{%ApiToken{} = token, _}, seat}, _user, _grants) do
+    ctx = %{CallerContext.from_token(token) | is_admin: seat.admin}
+    %{api_token: token, caller_context: ctx}
+  end
+
+  defp write_actor({{%User{} = user, membership}, seat}, _user, grants) do
+    ctx =
+      CallerContext.from_user(user.id,
+        roles: [membership.role],
+        is_admin: seat.admin,
+        grants: grants
+      )
+
+    %{current_user: user, caller_context: ctx}
+  end
+
+  defp write_actor(nil, %User{} = user, grants),
+    do: %{current_user: user, caller_context: CallerContext.from_user(user.id, grants: grants)}
+
+  defp write_actor(nil, _user, _grants), do: %{}
 
   # ── principal freshness (task-02925b8af783e517, 2026-09-07) ─────────────────
   #

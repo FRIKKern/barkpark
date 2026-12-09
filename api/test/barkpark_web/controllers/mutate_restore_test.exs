@@ -88,6 +88,87 @@ defmodule BarkparkWeb.MutateRestoreTest do
     assert doc.title in [nil, ""]
   end
 
+  test "a flat restore keeps authored status before its destination schema is updated", ctx do
+    id = "restored-authored-status"
+
+    body = %{
+      "restore" => true,
+      "mutations" => [
+        %{"createOrReplace" => %{"_id" => id, "_type" => ctx.type, "status" => "in_stock"}}
+      ]
+    }
+
+    assert mutate(ctx, body).status == 200
+    assert %{status: "draft", content: %{"status" => "in_stock"}} = stored(ctx, id)
+
+    assert mutate(ctx, %{
+             "mutations" => [
+               %{"patch" => %{"id" => "drafts." <> id, "type" => ctx.type, "unset" => ["status"]}}
+             ]
+           }).status == 200
+
+    assert %{status: "draft", content: content} = stored(ctx, id)
+    refute Map.has_key?(content, "status")
+  end
+
+  for value <- ["archived", "in_stock"] do
+    test "restores an exported object named content and authored status #{value}", ctx do
+      value = unquote(value)
+      ctx = %{ctx | type: ctx.type <> "_order"}
+      id = "exported-order"
+      object = %{"body" => "Notes"}
+
+      assert {:ok, _} =
+               Content.upsert_schema(
+                 %{
+                   "name" => ctx.type,
+                   "title" => "Restore product",
+                   "fields" => [
+                     %{
+                       "name" => "content",
+                       "type" => "object",
+                       "fields" => [%{"name" => "body", "type" => "string"}]
+                     },
+                     %{"name" => "status", "type" => "string"}
+                   ]
+                 },
+                 @ds
+               )
+
+      assert {:ok, _} =
+               Content.create_document(
+                 ctx.type,
+                 %{"doc_id" => id, "content" => %{"content" => object, "status" => value}},
+                 @ds
+               )
+
+      export =
+        ctx.conn
+        |> put_req_header("authorization", "Bearer " <> ctx.token)
+        |> get("/v1/data/export/#{@ds}", type: ctx.type, perspective: "raw")
+        |> response(200)
+
+      assert [%{"content" => ^object, "status" => ^value, "_draft" => true} = exported] =
+               export |> String.split("\n", trim: true) |> Enum.map(&Jason.decode!/1)
+
+      for {doc, copy_id} <- [
+            {exported, "restored-export"},
+            {Map.drop(exported, ~w(_rev _draft _publishedId _createdAt _updatedAt)), "bp-import"}
+          ] do
+        resp =
+          mutate(ctx, %{
+            "restore" => true,
+            "mutations" => [%{"createOrReplace" => %{doc | "_id" => "drafts." <> copy_id}}]
+          })
+
+        assert resp.status == 200, resp.resp_body
+
+        assert %{status: "draft", content: %{"content" => ^object, "status" => ^value}} =
+                 stored(ctx, copy_id)
+      end
+    end
+  end
+
   test "a restore value that is not a boolean is refused", ctx do
     id = "restore-bad-#{System.unique_integer([:positive])}"
     resp = mutate(ctx, Map.put(create_body(ctx, id), "restore", "yes"))

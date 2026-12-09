@@ -58,7 +58,7 @@ defmodule Barkpark.Content.Papers.ValueWriteback do
   # Keys the patch path protects; edit-through refuses them outright (they are
   # not content fields — `title` IS a content-adjacent field but flows through
   # the dedicated patch `set` semantics; keep v1 to declared content fields).
-  @protected_fields ~w(title status _id _type _rev doc_id)
+  @protected_fields ~w(title _id _type _rev doc_id)
 
   @type inspect_result :: %{
           doc_id: String.t(),

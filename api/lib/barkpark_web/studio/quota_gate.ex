@@ -20,7 +20,7 @@ defmodule BarkparkWeb.Studio.QuotaGate do
     * Hooks run in attach order, so attached after `Caps.attach/1`, an event
       Caps refuses never reaches this gate.
 
-  Caps, `LiveWriteGate`, tenancy and `Quota` are unchanged.
+  The Desk Tasks create transaction also rechecks quota just before commit.
   """
 
   import Phoenix.LiveView, only: [attach_hook: 4, put_flash: 3, push_event: 3]
@@ -84,13 +84,23 @@ defmodule BarkparkWeb.Studio.QuotaGate do
         :ok
 
       ws ->
-        case Quota.check(ws, needed) do
-          :ok -> :ok
-          {:error, :suspended} -> {:error, @suspended}
-          {:error, :quota_exceeded} -> {:error, @full}
-        end
+        ws |> Quota.check(needed) |> message()
     end
   end
+
+  @doc "Recheck quota after inserting the document, with the same refusal as preflight."
+  @spec check_after_create(String.t() | nil) :: :ok | {:error, String.t()}
+  def check_after_create(workspace_id) do
+    case Quota.check_after_mutation(workspace_id, 1) do
+      :ok -> :ok
+      {:error, {:workspace_suspended, _reason}} -> {:error, @suspended}
+      {:error, {:quota_exceeded, _quota}} -> {:error, @full}
+    end
+  end
+
+  defp message(:ok), do: :ok
+  defp message({:error, :suspended}), do: {:error, @suspended}
+  defp message({:error, :quota_exceeded}), do: {:error, @full}
 
   defp studio_event(event, _params, socket) do
     cond do
