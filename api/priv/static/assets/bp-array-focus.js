@@ -450,6 +450,19 @@
   window.addEventListener("phx:bp:form-confirmed", onConfirmed);
   window.BarkparkFormRemoteValues = onRemoteValues;
 
+  // LiveView copies the checked attribute to focused checkboxes, too.
+  // A click diverges from the server's drawn value until it is saved.
+  // Keep it across patches that still draw the same value for this document.
+  window.BarkparkKeepPendingSwitch = function (fromEl, toEl) {
+    var doc = fromEl.dataset?.switchDoc;
+    if (!doc || doc !== toEl.dataset?.switchDoc) return;
+    var drawn = fromEl.dataset.switchValue;
+    if (drawn !== toEl.dataset.switchValue || fromEl.checked === (drawn === "true")) return;
+    if (fromEl.matches(":disabled") || toEl.matches(":disabled")) return;
+    toEl.toggleAttribute("checked", fromEl.checked);
+    toEl.checked = fromEl.checked;
+  };
+
   // The connect params of each join (root.html.heex's LiveSocket `params`):
   // the document and form generation the editor was drawn at. A socket
   // that rejoins draws that generation, so the widget wrappers keep the

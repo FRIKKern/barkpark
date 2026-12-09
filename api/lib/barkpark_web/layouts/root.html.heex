@@ -7549,7 +7549,6 @@
       else within(document.body);
       return { within, day };
     })();
-
     let liveSocket = new LiveView.LiveSocket("/live", Phoenix.Socket, {
       params: () => ({
         _csrf_token: csrfToken,
@@ -7565,6 +7564,7 @@
           if (toEl.matches?.("time[data-preview-day]")) window.BarkparkPreviewDay.day(toEl);
           window.BarkparkDeskLockedValue?.(fromEl, toEl);
           window.BarkparkRejoinWords?.(fromEl, toEl);
+          window.BarkparkKeepPendingSwitch?.(fromEl, toEl);
           return window.BarkparkPaperEditorBeforeElUpdated?.(fromEl, toEl);
         },
         onNodeAdded: (node) => window.BarkparkPreviewDay.within(node),
