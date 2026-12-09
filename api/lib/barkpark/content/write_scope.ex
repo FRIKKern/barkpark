@@ -903,12 +903,48 @@ defmodule Barkpark.Content.WriteScope do
     end
   end
 
+  @after_save_queue {__MODULE__, :after_save}
+
+  @doc false
+  def with_deferred_after_saves(transaction) do
+    if Process.get(@after_save_queue) do
+      transaction.()
+    else
+      Process.put(@after_save_queue, [])
+
+      try do
+        transaction.()
+      else
+        {:ok, _} = committed ->
+          @after_save_queue
+          |> Process.delete()
+          |> Enum.reverse()
+          |> Enum.each(fn {doc, payload} -> do_fire_after(doc, :after_save, payload) end)
+
+          committed
+
+        error ->
+          error
+      after
+        Process.delete(@after_save_queue)
+      end
+    end
+  end
+
   def fire_after({:ok, doc}, event, payload) do
-    # A dryRun batch rolls back, so nothing may fire for a write that never
-    # lands (see `Content.Mutations.dry_run?/0`).
-    if Barkpark.Content.Mutations.dry_run?(),
-      do: {:ok, doc},
-      else: do_fire_after(doc, event, payload)
+    queue = Process.get(@after_save_queue)
+
+    cond do
+      Barkpark.Content.Mutations.dry_run?() ->
+        {:ok, doc}
+
+      event == :after_save and is_list(queue) ->
+        Process.put(@after_save_queue, [{doc, payload} | queue])
+        {:ok, doc}
+
+      true ->
+        do_fire_after(doc, event, payload)
+    end
   end
 
   def fire_after(other, _event, _payload), do: other

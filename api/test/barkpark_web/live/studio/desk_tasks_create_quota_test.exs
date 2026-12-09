@@ -6,8 +6,9 @@ defmodule BarkparkWeb.Studio.DeskTasksCreateQuotaTest do
   import Phoenix.ConnTest
   import Plug.Conn, only: [get_resp_header: 2, put_req_header: 3]
 
-  alias Barkpark.{Auth, Idempotency, Repo, Tenancy, TenancyFixtures, Unboxed}
+  alias Barkpark.{Auth, Idempotency, PluginEnv, Repo, Tenancy, TenancyFixtures, Unboxed}
   alias Barkpark.Content.Document
+  alias Barkpark.Plugins.Indx.{IndexerWorker, Lifecycle}
   alias Barkpark.Repo.IdempotencyStore.Key
   alias Barkpark.Tenancy.Quota
   alias BarkparkWeb.Studio.Desk.TaskCreate
@@ -15,16 +16,38 @@ defmodule BarkparkWeb.Studio.DeskTasksCreateQuotaTest do
 
   @endpoint BarkparkWeb.Endpoint
 
+  defmodule ApiIndexerHook do
+    def lifecycle_hooks, do: %{after_save: [&after_save/1]}
+
+    defp after_save(%{ctx: %{source: :api}} = payload) do
+      # Give the hook its own connection so its Oban insert can survive an API rollback.
+      :ok = Sandbox.checkout(Repo, sandbox: false)
+      Lifecycle.enqueue_rebuild(payload)
+    end
+
+    defp after_save(_payload), do: :ok
+  end
+
   setup do
     :ok = Sandbox.checkout(Repo, sandbox: false)
     workspace = TenancyFixtures.create_workspace!()
+    dataset = workspace.slug
 
     on_exit(fn ->
-      Unboxed.run(fn -> assert {:ok, _} = Tenancy.delete_workspace(workspace) end)
+      Unboxed.run(fn ->
+        assert {:ok, _} = Tenancy.delete_workspace(workspace)
+
+        # The writers commit outside the sandbox, so their jobs need explicit cleanup.
+        Repo.delete_all(
+          from(j in Oban.Job,
+            where:
+              fragment("?->>'scope' = ? OR ?->>'dataset' = ?", j.args, ^dataset, j.args, ^dataset)
+          )
+        )
+      end)
     end)
 
     project = TenancyFixtures.create_project!(workspace)
-    dataset = workspace.slug
     {:ok, _} = Tenancy.get_or_create_dataset(project, dataset)
     Barkpark.LabelFixtures.register_tags!(dataset, ["quota-task"])
     {:ok, workspace} = Quota.set_quota(workspace, Quota.usage(workspace.id) + 1)
@@ -82,42 +105,49 @@ defmodule BarkparkWeb.Studio.DeskTasksCreateQuotaTest do
     assert_only_task(c.ws, id)
   end
 
-  test "the mutate API rolls back when a concurrent Desk create fills the last slot", c do
-    path = "/w/#{c.ws.slug}/p/#{c.project.slug}/v1/data/mutate/#{c.dataset}"
-    key = Ecto.UUID.generate()
-    hash = Idempotency.hash_key(key, c.authz.api_token.id, "POST", path)
+  test "a quota-refused API batch runs no after_save hook and enqueues no INDX job", c do
+    c = with_api_probe(c)
+    {response, id} = race_api_against_desk(c, false)
 
-    on_exit(fn ->
-      Unboxed.run(fn -> Repo.delete_all(from(k in Key, where: k.key_hash == ^hash)) end)
-    end)
+    assert_quota_refused(response, c.ws.quota)
+    refute Repo.get(Key, c.hash)
+    assert_only_task(c.ws, id)
+    assert Repo.all(indexer_jobs(c.ws.id)) == []
+    refute_received {:api_after_save, _}
+  end
 
+  test "dryRun rechecks quota when Desk fills the last slot after preflight", c do
+    c = with_api_probe(c)
+    {response, id} = race_api_against_desk(c, true)
+
+    assert_quota_refused(response, c.ws.quota)
+    refute Repo.get(Key, c.hash)
+    assert_only_task(c.ws, id)
+    assert Repo.all(indexer_jobs(c.ws.id)) == []
+    refute_received {:api_after_save, _}
+  end
+
+  test "a committed API batch runs after_save once and enqueues an INDX job", c do
+    c = with_api_probe(c)
+    response = api_create(c, false)
+
+    assert %{"results" => [%{"id" => id}]} = json_response(response, 200)
+    assert Repo.get_by(Document, doc_id: id, workspace_id: c.ws.id)
+    assert Repo.get(Key, c.hash)
+    assert_received {:api_after_save, false}
+    refute_received {:api_after_save, _}
+
+    assert [%Oban.Job{args: %{"scope" => scope, "types" => ["task"]}}] =
+             Repo.all(indexer_jobs(c.ws.id))
+
+    assert scope == c.dataset
+  end
+
+  defp race_api_against_desk(c, dry_run) do
     api =
       writer(c.barrier, fn ->
         Process.put({c.barrier, :park_after_insert}, true)
-
-        scoped_conn()
-        |> put_req_header("authorization", "Bearer " <> c.raw)
-        |> put_req_header("content-type", "application/json")
-        |> put_req_header("idempotency-key", key)
-        |> post(
-          path,
-          Jason.encode!(%{
-            "mutations" => [
-              %{
-                "create" => %{
-                  "_type" => "task",
-                  "title" => "Purchase groceries",
-                  "content" => %{
-                    "kind" => "task",
-                    "lifecycle_status" => "open",
-                    "description" => "Find enough celery, onions and potatoes for soup.",
-                    "tags" => [quota_tag(80)]
-                  }
-                }
-              }
-            ]
-          })
-        )
+        api_create(c, dry_run)
       end)
 
     desk =
@@ -136,7 +166,74 @@ defmodule BarkparkWeb.Studio.DeskTasksCreateQuotaTest do
     send(desk.pid, barrier)
     assert {:ok, id} = Task.await(desk, 10_000)
     send(api_pid, barrier)
-    response = Task.await(api, 10_000)
+    {Task.await(api, 10_000), id}
+  end
+
+  defp with_api_probe(c) do
+    path = "/w/#{c.ws.slug}/p/#{c.project.slug}/v1/data/mutate/#{c.dataset}"
+    key = Ecto.UUID.generate()
+    hash = Idempotency.hash_key(key, c.authz.api_token.id, "POST", path)
+    :ok = PluginEnv.with_plugins([ApiIndexerHook], c)
+
+    parent = self()
+    probe = make_ref()
+
+    :ok =
+      :telemetry.attach(
+        probe,
+        [:barkpark, :hooks, :after_save],
+        fn _, _, _, _ ->
+          if Process.get(probe), do: send(parent, {:api_after_save, Repo.in_transaction?()})
+        end,
+        nil
+      )
+
+    on_exit(fn ->
+      :telemetry.detach(probe)
+      Unboxed.run(fn -> Repo.delete_all(from(k in Key, where: k.key_hash == ^hash)) end)
+    end)
+
+    Map.merge(c, %{path: path, key: key, hash: hash, probe: probe})
+  end
+
+  defp indexer_jobs(workspace_id) do
+    from(j in Oban.Job,
+      where:
+        j.worker == ^Oban.Worker.to_string(IndexerWorker) and
+          fragment("?->>'workspace_id' = ?", j.args, ^workspace_id)
+    )
+  end
+
+  defp api_create(c, dry_run) do
+    Process.put(c.probe, true)
+
+    scoped_conn()
+    |> put_req_header("authorization", "Bearer " <> c.raw)
+    |> put_req_header("content-type", "application/json")
+    |> put_req_header("idempotency-key", c.key)
+    |> post(
+      c.path,
+      Jason.encode!(%{
+        "dryRun" => dry_run,
+        "mutations" => [
+          %{
+            "create" => %{
+              "_type" => "task",
+              "title" => "Purchase groceries",
+              "content" => %{
+                "kind" => "task",
+                "lifecycle_status" => "open",
+                "description" => "Find enough celery, onions and potatoes for soup.",
+                "tags" => [quota_tag(80)]
+              }
+            }
+          }
+        ]
+      })
+    )
+  end
+
+  defp assert_quota_refused(response, quota) do
     [request_id] = get_resp_header(response, "x-request-id")
 
     assert json_response(response, 402) == %{
@@ -145,13 +242,10 @@ defmodule BarkparkWeb.Studio.DeskTasksCreateQuotaTest do
                "message" => "workspace write quota exceeded",
                "hint" =>
                  "This workspace has reached its write quota (details.quota). Remove documents to free capacity, or raise the workspace's quota.",
-               "details" => %{"quota" => c.ws.quota},
+               "details" => %{"quota" => quota},
                "request_id" => request_id
              }
            }
-
-    refute Repo.get(Key, hash)
-    assert_only_task(c.ws, id)
   end
 
   defp desk_params(title, description) do

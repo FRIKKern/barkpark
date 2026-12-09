@@ -25,7 +25,7 @@ defmodule BarkparkWeb.MutateController do
       opts =
         [source: :api, dry_run: dry_run, visibility: visibility, restore: restore] ++
           exact_ids(conn) ++
-          scope ++ [in_transaction: fn -> finish_batch(workspace_id, needed) end]
+          scope ++ [in_transaction: fn -> finish_batch(workspace_id, needed, dry_run) end]
 
       # The advisory channel (authoring-excellence D5): the publish wall queues
       # non-blocking warnings ([{code, severity, message}]) while the batch
@@ -77,9 +77,10 @@ defmodule BarkparkWeb.MutateController do
     respond_with_error(conn, :malformed)
   end
 
-  defp finish_batch(workspace_id, needed) do
+  defp finish_batch(workspace_id, needed, dry_run) do
     case Quota.check_after_mutation(workspace_id, needed) do
-      :ok -> Idempotency.mark_committed()
+      :ok when not dry_run -> Idempotency.mark_committed()
+      :ok -> :ok
       {:error, reason} -> Repo.rollback({:quota_gate, reason})
     end
   end
