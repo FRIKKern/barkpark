@@ -33,6 +33,7 @@ defmodule BarkparkWeb.Studio.Desk.EditorHost do
   alias Barkpark.Content.Document
   alias Barkpark.Content.Envelope
   alias Barkpark.Content.TitleDerivation
+  alias BarkparkWeb.ScopeHelpers
   alias BarkparkWeb.Studio.Desk.CommentsPanel
   alias BarkparkWeb.Studio.Desk.DeleteDialog
   alias BarkparkWeb.Studio.Desk.DiscardDialog
@@ -67,6 +68,7 @@ defmodule BarkparkWeb.Studio.Desk.EditorHost do
   alias BarkparkWeb.Studio.Desk.ValidationPanel
   alias BarkparkWeb.Studio.Desk.ViewerRestore
   alias BarkparkWeb.Studio.Desk.ViewerRestore.RowTags
+  alias BarkparkWeb.Studio.GraphPane
   alias BarkparkWeb.Studio.StudioLive
   alias BarkparkWeb.Studio.StudioLive.Components
   alias BarkparkWeb.Studio.StudioLive.DocActions
@@ -508,6 +510,7 @@ defmodule BarkparkWeb.Studio.Desk.EditorHost do
     |> ReviewChanges.clamp_for_viewer(viewer)
     |> clear_ref_caches()
     |> clamp_editor_blocks(doc)
+    |> refresh_special_editor(doc, viewer)
     |> FieldComments.follow()
     |> TextConfirmed.redrawn(socket)
   end
@@ -525,13 +528,39 @@ defmodule BarkparkWeb.Studio.Desk.EditorHost do
   def restore_for_writer(socket, previous_viewer) do
     case ViewerRestore.restore(socket, previous_viewer) do
       {:ok, restored} ->
+        doc = restored.assigns[:editor_doc]
+
         {:ok,
-         restored |> clamp_editor_blocks(restored.assigns[:editor_doc]) |> FieldComments.follow()}
+         restored
+         |> clamp_editor_blocks(doc)
+         |> refresh_special_editor(doc, nil)
+         |> FieldComments.follow()}
 
       :error ->
         :error
     end
   end
+
+  defp refresh_special_editor(%{assigns: %{editor_view: :sheet}} = socket, %{} = doc, viewer) do
+    assign(socket, sheet_doc: doc, sheet_viewer: viewer)
+  end
+
+  defp refresh_special_editor(%{assigns: %{editor_view: :graph}} = socket, %{} = doc, viewer) do
+    graph =
+      GraphPane.payload(
+        doc,
+        socket.assigns.dataset,
+        ScopeHelpers.scope_opts(socket),
+        viewer
+      )
+
+    Shared.setup_graph_view(socket, doc, graph)
+  rescue
+    _ in [DBConnection.ConnectionError, Postgrex.Error, Ecto.QueryError] ->
+      Shared.setup_graph_view(socket, doc, %{nodes: [], edges: []})
+  end
+
+  defp refresh_special_editor(socket, _doc, _viewer), do: socket
 
   @doc """
   Rebuilds a sanitized form map from `clamped_doc` while preserving in-progress
@@ -1576,6 +1605,7 @@ defmodule BarkparkWeb.Studio.Desk.EditorHost do
         <SchedulePublish.pending_line
           :if={!@edit_failed and !gone?(assigns) and SchedulePublish.pending(assigns) != nil}
           row={SchedulePublish.pending(assigns)}
+          cancel?={is_nil(assigns[:desk_viewer])}
           zone={assigns[:time_zone]}
         />
       </div>
@@ -1813,7 +1843,7 @@ defmodule BarkparkWeb.Studio.Desk.EditorHost do
           menu_button={"#{@view.id}-actions-button"}
           perspective={:published}
           published?={PublishedView.published?(assigns)}
-          unpublish?={footer_perspective(assigns) == :published}
+          unpublish?={is_nil(assigns[:desk_viewer]) and footer_perspective(assigns) == :published and assigns[:desk_publish?] != false}
         />
       </div>
       <% items =

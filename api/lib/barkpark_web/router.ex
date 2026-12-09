@@ -2265,7 +2265,7 @@ defmodule BarkparkWeb.Router do
       live("/api-tester", ApiTesterLive)
       live("/_account", AccountLive)
 
-      # The desk slice (/papers/desk-vertical-slice): read-only, admins only.
+      # Desk uses LiveScope workspace-seat admission.
       # Before the wildcard, or StudioLive takes `_desk` as a path.
       live("/_desk", DeskLive)
       live("/_desk/*panes", DeskLive)

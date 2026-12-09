@@ -139,6 +139,8 @@ defmodule BarkparkWeb.Studio.Desk.Bulk do
   last tick to this one, as the list shows them. Ids the pane does not hold
   are dropped.
   """
+  def pick(%{assigns: %{admin?: false}} = socket, _params), do: {:noreply, socket}
+
   def pick(%{assigns: assigns} = socket, %{"id" => id} = params) when is_binary(id) do
     held = for %{next: %{kind: :doc, id: doc}} <- entries(assigns), do: doc
     last = assigns[:bulk] && assigns.bulk.last

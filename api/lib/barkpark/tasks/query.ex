@@ -158,7 +158,9 @@ defmodule Barkpark.Tasks.Query do
   `parent_as(:doc)` form verbatim — the bases here do not bind `as: :doc`, and
   a named-binding reference would not compile.
   """
-  def collapse_twins(query) do
+  def collapse_twins(query, visible_twins \\ Document) do
+    visible_twins = from(twin in visible_twins, select: twin.id)
+
     from(d in query,
       where:
         fragment(
@@ -171,13 +173,15 @@ defmodule Barkpark.Tasks.Query do
               AND twin.dataset = ?
               AND twin.workspace_id IS NOT DISTINCT FROM ?
               AND twin.project_id IS NOT DISTINCT FROM ?
+              AND twin.id IN ?
           )
           """,
           d.doc_id,
           d.doc_id,
           d.dataset,
           d.workspace_id,
-          d.project_id
+          d.project_id,
+          subquery(visible_twins)
         )
     )
   end

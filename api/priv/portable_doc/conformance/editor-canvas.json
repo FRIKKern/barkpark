@@ -1,8 +1,8 @@
 {
   "renderer": "editor-canvas",
   "compare": "dom",
-  "pack_stamp": "e2d1ddfa9d2013d38055065d7c789c35e91c456d2acf9e985355533ed6275812",
-  "ran_at_sha": "7532340c2d0a5ff7ed90625de7ca2c01950f8af1",
+  "pack_stamp": "39b1e4ea6ffdc696a9260a74f4e85bfbeb5c66a29ce8fbc426d5d37098c19c69",
+  "ran_at_sha": "ee5164a3482f017725038509a8d1389563b7a501",
   "rows": [
     {
       "type": "action",

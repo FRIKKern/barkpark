@@ -809,16 +809,16 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.Lifecycle do
     end
   end
 
-  def sheets_op(payload, socket) do
-    if socket.assigns[:editor_view] == :sheet and socket.assigns[:sheet_doc] do
-      send_update(BarkparkWeb.Studio.SheetGrid,
-        id: "sheet-grid-#{Content.published_id(socket.assigns.sheet_doc.doc_id)}",
-        sheets_op: payload
-      )
+  def sheets_op(%{sheet_id: sheet_id} = payload, socket) do
+    with %{editor_view: :sheet, sheet_doc: %{doc_id: doc_id}} <- socket.assigns,
+         ^sheet_id <- Content.published_id(doc_id) do
+      send_update(BarkparkWeb.Studio.SheetGrid, id: "sheet-grid-#{sheet_id}", sheets_op: payload)
     end
 
     {:noreply, socket}
   end
+
+  def sheets_op(_payload, socket), do: {:noreply, socket}
 
   # The session's persist-outcome frame (both success and failure branches of
   # `Session.persist_result/1`). Mirrors `sheets_op/2` — relay it to the same

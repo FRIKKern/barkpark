@@ -56,7 +56,9 @@ defmodule BarkparkWeb.Studio.Desk.SchedulePublish do
     }
 
   defp offered?(assigns),
-    do: pending(assigns) == nil and Caps.write_capable?(assigns, assigns[:caps] || %{})
+    do:
+      pending(assigns) == nil and Caps.write_capable?(assigns, assigns[:caps] || %{}) and
+        assigns[:desk_publish?] != false
 
   @doc "The open document's pending schedule, nil when none."
   def pending(%{desk_schedule: %{row: row}}), do: row
@@ -227,6 +229,7 @@ defmodule BarkparkWeb.Studio.Desk.SchedulePublish do
   end
 
   attr :row, :map, required: true
+  attr :cancel?, :boolean, default: true
   attr :zone, :string, default: nil
 
   @doc "The header's line while a schedule is pending, and its Cancel schedule."
@@ -242,7 +245,7 @@ defmodule BarkparkWeb.Studio.Desk.SchedulePublish do
     ~H"""
     <p class="dk-note" role="status" data-desk-schedule-pending style="display: flex; align-items: center; gap: 8px">
       <span style="flex: 1 1 auto">{gettext("Publishes %{date} %{time}", date: @date, time: @time)}</span>
-      <button type="button" class="btn btn-sm" phx-click="desk-schedule-cancel" data-desk-schedule-cancel>
+      <button :if={@cancel?} type="button" class="btn btn-sm" phx-click="desk-schedule-cancel" data-desk-schedule-cancel>
         {gettext("Cancel schedule")}
       </button>
     </p>

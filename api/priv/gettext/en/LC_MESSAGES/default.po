@@ -17025,13 +17025,14 @@ msgstr "Mark as resolved"
 msgid "Could not update the comment"
 msgstr "Could not update the comment"
 
-#: lib/barkpark_web/studio/caps.ex:838
+#: lib/barkpark_web/studio/caps.ex:836
 #, elixir-autogen, elixir-format
 msgctxt "desk access"
 msgid "Could not verify access right now. Retry in a moment."
 msgstr "Could not verify access right now. Retry in a moment."
 
-#: lib/barkpark_web/studio/caps.ex:829
+#: lib/barkpark_web/live/studio/desk/bulk_run.ex:121
+#: lib/barkpark_web/studio/caps.ex:827
 #, elixir-autogen, elixir-format
 msgid "You don't have access to do that."
 msgstr "You don't have access to do that."
@@ -17040,3 +17041,8 @@ msgstr "You don't have access to do that."
 #, elixir-autogen, elixir-format
 msgid "Comment unavailable"
 msgstr "Comment unavailable"
+
+#: lib/barkpark_web/live/studio/desk/vision_listen.ex:95
+#, elixir-autogen, elixir-format
+msgid "Your workspace seat can no longer listen"
+msgstr "Your workspace seat can no longer listen"

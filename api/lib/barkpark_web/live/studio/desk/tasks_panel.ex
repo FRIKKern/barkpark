@@ -29,6 +29,9 @@ defmodule BarkparkWeb.Studio.Desk.TasksPanel do
   use Phoenix.LiveComponent
   use Gettext, backend: BarkparkWeb.Gettext
 
+  alias Barkpark.Auth.ApiToken
+  alias Barkpark.Content.CallerContext
+  alias BarkparkWeb.LiveScope
   alias BarkparkWeb.Studio.Desk.Panes
   alias BarkparkWeb.Studio.Desk.Search
   alias BarkparkWeb.Studio.Desk.TaskStatus
@@ -96,7 +99,7 @@ defmodule BarkparkWeb.Studio.Desk.TasksPanel do
         {:ok, socket}
 
       %{doc_id: id} ->
-        case TasksRead.get(id, read_opts(socket)) do
+        case read_task(socket, id) do
           nil -> {:ok, assign(socket, task: nil, back_to: :tab)}
           task -> {:ok, assign(socket, task: task)}
         end
@@ -121,7 +124,9 @@ defmodule BarkparkWeb.Studio.Desk.TasksPanel do
           :base,
           :root,
           :actor,
-          :write_authz
+          :write_authz,
+          :caller_context,
+          :writable?
         ])
       )
       |> assign(:perspective, assigns[:perspective] || :drafts)
@@ -184,7 +189,7 @@ defmodule BarkparkWeb.Studio.Desk.TasksPanel do
   def handle_event(_event, _params, socket), do: {:noreply, socket}
 
   defp show(socket, id, walk) do
-    case TasksRead.get(id, read_opts(socket)) do
+    case read_task(socket, id) do
       nil -> socket
       task -> assign(socket, task: task, walk: walk, refusal: keep_refusal(socket, id))
     end
@@ -194,7 +199,12 @@ defmodule BarkparkWeb.Studio.Desk.TasksPanel do
   defp keep_refusal(_socket, _id), do: nil
 
   defp load(socket) do
-    lists = TasksRead.list(socket.assigns.tab, read_opts(socket))
+    lists =
+      case seated_read_opts(socket) do
+        {:ok, opts} -> TasksRead.list(socket.assigns.tab, opts)
+        :error -> %{todo: [], done: [], more: 0}
+      end
+
     listed? = Enum.any?(lists.todo ++ lists.done, &(&1.doc_id == socket.assigns.back_to))
 
     back_to =
@@ -203,9 +213,38 @@ defmodule BarkparkWeb.Studio.Desk.TasksPanel do
     assign(socket, lists: lists, back_to: back_to)
   end
 
+  defp read_task(socket, id) do
+    case seated_read_opts(socket) do
+      {:ok, opts} -> TasksRead.get(id, opts)
+      :error -> nil
+    end
+  end
+
+  defp seated_read_opts(socket) do
+    with %{desk_seat_only?: true} = authz <- socket.assigns[:write_authz],
+         {:ok, principal, {_, seat, caps, _}} <- LiveScope.workspace_read_seat(authz) do
+      caller =
+        case principal do
+          %ApiToken{} = token ->
+            %{CallerContext.from_token(token) | is_admin: caps.admin, roles: [seat.role]}
+
+          user ->
+            CallerContext.from_user(user.id,
+              roles: [seat.role],
+              is_admin: caps.admin,
+              load_grants: false
+            )
+        end
+
+      {:ok, Keyword.put(read_opts(socket), :caller_context, caller)}
+    else
+      _ -> :error
+    end
+  end
+
   # Only the keys this update carries: an update without them moves nothing.
   defp scope_moved?(had, given) do
-    Enum.any?([:dataset, :workspace_id, :project_id], fn key ->
+    Enum.any?([:dataset, :workspace_id, :project_id, :caller_context], fn key ->
       Map.has_key?(given, key) and Map.get(had, key) != Map.fetch!(given, key)
     end)
   end
@@ -215,7 +254,8 @@ defmodule BarkparkWeb.Studio.Desk.TasksPanel do
       dataset: socket.assigns.dataset,
       workspace_id: socket.assigns.workspace_id,
       project_id: socket.assigns[:project_id],
-      target: socket.assigns.target
+      target: socket.assigns.target,
+      caller_context: socket.assigns[:caller_context]
     ]
   end
 
@@ -232,6 +272,7 @@ defmodule BarkparkWeb.Studio.Desk.TasksPanel do
           perspective={@perspective}
           refusal={@refusal}
           myself={@myself}
+          writable?={@writable?}
         />
       <% else %>
         <.task_list
@@ -241,6 +282,7 @@ defmodule BarkparkWeb.Studio.Desk.TasksPanel do
           back_to={@back_to}
           refusal={@refusal}
           myself={@myself}
+          writable?={@writable?}
         />
       <% end %>
     </aside>
@@ -253,9 +295,17 @@ defmodule BarkparkWeb.Studio.Desk.TasksPanel do
   attr :back_to, :any, default: nil
   attr :refusal, :any, default: nil
   attr :myself, :any, required: true
+  attr :writable?, :boolean, required: true
 
   defp task_list(assigns) do
-    assigns = assign(assigns, :empty?, assigns.lists.todo == [] and assigns.lists.done == [])
+    grouped? = Enum.all?(assigns.lists.todo, & &1.status)
+
+    assigns =
+      assign(assigns,
+        empty?: assigns.lists.todo == [] and assigns.lists.done == [],
+        grouped?: grouped?,
+        todo_label: if(grouped?, do: gettext("To Do"), else: gettext("Tasks"))
+      )
 
     ~H"""
     <header class="tasks-head"><h2>{gettext("Tasks")}</h2></header>
@@ -287,12 +337,16 @@ defmodule BarkparkWeb.Studio.Desk.TasksPanel do
           open
           phx-mounted={JS.ignore_attributes(["open"])}
         >
-          <summary>{gettext("To Do")}<BarkparkWeb.Icons.desk_icon name="chevron-down" size={21} /></summary>
-          <ul class="tasks-list" aria-label={gettext("To Do")}>
-            <.row :for={task <- @lists.todo} task={task} back_to={@back_to} myself={@myself} />
+          <summary>{@todo_label}<BarkparkWeb.Icons.desk_icon name="chevron-down" size={21} /></summary>
+          <ul class="tasks-list" aria-label={@todo_label}>
+            <.row :for={task <- @lists.todo} task={task} back_to={@back_to} myself={@myself} writable?={@writable?} />
           </ul>
           <p :if={@lists.more > 0} class="tasks-more">
-            {ngettext("1 more task to do is not shown", "%{count} more tasks to do are not shown", @lists.more)}
+            <%= if @grouped? do %>
+              {ngettext("1 more task to do is not shown", "%{count} more tasks to do are not shown", @lists.more)}
+            <% else %>
+              {ngettext("1 more task is not shown", "%{count} more tasks are not shown", @lists.more)}
+            <% end %>
           </p>
         </details>
         <%!-- Folded, unless the task the view came back from is in it. --%>
@@ -303,7 +357,7 @@ defmodule BarkparkWeb.Studio.Desk.TasksPanel do
         >
           <summary>{gettext("Done")}<BarkparkWeb.Icons.desk_icon name="chevron-down" size={21} /></summary>
           <ul class="tasks-list" aria-label={gettext("Done")}>
-            <.row :for={task <- @lists.done} task={task} back_to={@back_to} myself={@myself} />
+            <.row :for={task <- @lists.done} task={task} back_to={@back_to} myself={@myself} writable?={@writable?} />
           </ul>
         </details>
       <% end %>
@@ -314,11 +368,12 @@ defmodule BarkparkWeb.Studio.Desk.TasksPanel do
   attr :task, :map, required: true
   attr :back_to, :any, default: nil
   attr :myself, :any, required: true
+  attr :writable?, :boolean, required: true
 
   defp row(assigns) do
     ~H"""
     <li class="task-row" data-done={@task.status == "done"}>
-      <.toggle task={@task} myself={@myself} />
+      <.toggle :if={@task.status} task={@task} myself={@myself} writable?={@writable?} />
       <div class="task-text">
         <button
           id={"dk-task-" <> @task.doc_id}
@@ -330,10 +385,10 @@ defmodule BarkparkWeb.Studio.Desk.TasksPanel do
           phx-mounted={@back_to == @task.doc_id && JS.focus()}
         >{@task.title || @task.doc_id}</button>
         <span
-          :if={@task.status not in ["open", "done"] or @task.parent_title || @task.due_at}
+          :if={@task.status not in [nil, "open", "done"] or @task.parent_title || @task.due_at}
           class="task-meta"
         >
-          <span :if={@task.status not in ["open", "done"]}>{status_label(@task.status)}</span>
+          <span :if={@task.status not in [nil, "open", "done"]}>{status_label(@task.status)}</span>
           <span :if={@task.parent_title} class="task-meta-target">
             <BarkparkWeb.Icons.desk_icon name="document" size={21} />{@task.parent_title}
           </span>
@@ -355,6 +410,7 @@ defmodule BarkparkWeb.Studio.Desk.TasksPanel do
   attr :root, :any, required: true
   attr :refusal, :any, default: nil
   attr :myself, :any, required: true
+  attr :writable?, :boolean, required: true
 
   defp task_view(assigns) do
     at = Enum.find_index(assigns.walk, &(&1 == assigns.task.doc_id))
@@ -394,14 +450,14 @@ defmodule BarkparkWeb.Studio.Desk.TasksPanel do
     </header>
     <div class="tasks-body task-form">
       <div class="task-view-title" data-done={@task.status == "done"}>
-        <.toggle task={@task} myself={@myself} />
+        <.toggle :if={@task.status} task={@task} myself={@myself} writable?={@writable?} />
         <h3>{@task.title || @task.doc_id}</h3>
       </div>
       <.refusal refusal={@refusal} />
       <p :if={@task.description} class="task-description">{@task.description}</p>
       <dl class="task-facts">
-        <dt>{gettext("Status")}</dt>
-        <dd>{status_label(@task.status)}</dd>
+        <dt :if={@task.status}>{gettext("Status")}</dt>
+        <dd :if={@task.status}>{status_label(@task.status)}</dd>
         <%= if @task.due_at do %><dt>{gettext("Deadline")}</dt><dd>{day(@task.due_at)}</dd><% end %>
         <%= if @task.worker do %><dt>{gettext("Worker")}</dt><dd>{@task.worker}</dd><% end %>
         <%= if is_integer(@task.priority) do %><dt>{gettext("Priority")}</dt><dd>{@task.priority}</dd><% end %>
@@ -424,6 +480,7 @@ defmodule BarkparkWeb.Studio.Desk.TasksPanel do
 
   attr :task, :map, required: true
   attr :myself, :any, required: true
+  attr :writable?, :boolean, required: true
 
   # TanStack's StatusToggle: an empty circle while not done, a check when done.
   defp toggle(assigns) do
@@ -431,6 +488,7 @@ defmodule BarkparkWeb.Studio.Desk.TasksPanel do
     <button
       type="button"
       class="task-status task-state"
+      disabled={!@writable?}
       role="checkbox"
       aria-checked={to_string(@task.status == "done")}
       aria-label={gettext("Change status")}

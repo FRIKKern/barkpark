@@ -3,7 +3,7 @@ defmodule BarkparkWeb.DeskDefaultLandingTest do
   task-34f60ddf297915bf — with the workspace's `desk_default` setting on, a
   workspace admin lands on the desk (`…/studio/_desk`) from every landing:
   `/`, `/studio`, `/studio/:dataset`, post-login, `/w/:ws`, a grant claim and
-  an invitation accept. A member still lands on the old Studio root. With the
+  an invitation accept. An editor or viewer with a readable seat lands on Desk. With the
   setting off, every landing is the old Studio root, as before.
   """
   use BarkparkWeb.ConnCase, async: false
@@ -55,12 +55,12 @@ defmodule BarkparkWeb.DeskDefaultLandingTest do
   describe "desk_default on" do
     setup ctx, do: %{ws: desk_default!(ctx.ws, true)}
 
-    test "GET /studio: an admin lands on the desk, a member on the old Studio", ctx do
+    test "GET /studio: admins and editors land on Desk", ctx do
       {admin, _} = seated(ctx, "admin")
       assert redirected_to(get(admin, "/studio")) == ctx.desk
 
       {member, _} = seated(ctx, "member")
-      assert redirected_to(get(member, "/studio")) == ctx.studio
+      assert redirected_to(get(member, "/studio")) == ctx.desk
     end
 
     test "an owner is an admin too, and GET / lands on the desk", ctx do
@@ -102,13 +102,13 @@ defmodule BarkparkWeb.DeskDefaultLandingTest do
       assert redirected_to(get(recycle(login), "/studio")) == ctx.desk
     end
 
-    test "GET /w/:ws: an admin lands on the desk with the query, a member on the old Studio",
+    test "GET /w/:ws: a readable seat lands on Desk and keeps the query",
          ctx do
       {admin, _} = seated(ctx, "admin")
       assert redirected_to(get(admin, "/w/#{ctx.ws.slug}?lang=nb")) == ctx.desk <> "?lang=nb"
 
       {member, _} = seated(ctx, "member")
-      assert redirected_to(get(member, "/w/#{ctx.ws.slug}")) == ctx.studio
+      assert redirected_to(get(member, "/w/#{ctx.ws.slug}")) == ctx.desk
     end
 
     test "the landing opens: the desk mounts for the admin it sent there", ctx do
@@ -117,15 +117,18 @@ defmodule BarkparkWeb.DeskDefaultLandingTest do
       assert {:ok, _view, _html} = live(admin, target)
     end
 
-    test "an admin api token in the session lands on the desk; a write token does not", ctx do
+    test "admin, write and read tokens land on Desk", ctx do
       admin = token_conn(ctx, ["read", "write", "admin"], "admin")
       assert redirected_to(get(admin, "/studio")) == ctx.desk
 
       writer = token_conn(ctx, ["read", "write"], "member")
-      assert redirected_to(get(writer, "/studio")) == ctx.studio
+      assert redirected_to(get(writer, "/studio")) == ctx.desk
+
+      viewer = token_conn(ctx, ["read"], "member")
+      assert redirected_to(get(viewer, "/studio")) == ctx.desk
     end
 
-    test "invitation accept: an admin seat lands on the desk, a member seat on the old Studio",
+    test "invitation accept: admins and editors land on Desk",
          ctx do
       {admin_conn, admin} = home_signed_in(ctx, "inv-admin")
       inv = Repo.insert!(%Invitation{workspace_id: ctx.ws.id, user_id: admin.id, role: "admin"})
@@ -136,7 +139,7 @@ defmodule BarkparkWeb.DeskDefaultLandingTest do
       inv =
         Repo.insert!(%Invitation{workspace_id: ctx.ws.id, user_id: member.id, role: "member"})
 
-      assert redirected_to(post(member_conn, "/invitations/#{inv.id}/accept")) == ctx.studio
+      assert redirected_to(post(member_conn, "/invitations/#{inv.id}/accept")) == ctx.desk
     end
 
     test "grant claim: a claimant with an admin seat lands on the desk, a plain grantee does not",
@@ -148,7 +151,9 @@ defmodule BarkparkWeb.DeskDefaultLandingTest do
 
       grantee = register!("dd-grantee-#{ctx.n}@example.com")
       raw = mint_grant(ctx, grantee.email)
-      assert redirected_to(get(log_in(ctx.conn, grantee), "/grant/#{raw}")) == ctx.studio
+      conn = log_in(ctx.conn, grantee)
+      assert redirected_to(get(conn, "/grant/#{raw}")) == ctx.studio
+      assert {:error, {:redirect, %{to: "/login" <> _}}} = live(conn, ctx.desk)
     end
   end
 

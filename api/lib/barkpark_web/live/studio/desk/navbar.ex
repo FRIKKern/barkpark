@@ -97,16 +97,16 @@ defmodule BarkparkWeb.Studio.Desk.Navbar do
     """
   end
 
-  @doc "The scoped Desk route for an admin of the resolved workspace."
-  def desk_base(%{shares_admin?: true} = assigns, dataset) do
-    ws = assigns[:current_workspace]
-    project = assigns[:current_project]
-    prefix = Paths.scope_prefix(ws && ws.slug, project && project.slug)
+  @doc "The scoped Desk route for a caller admitted to the workspace."
+  def desk_base(assigns, dataset) do
+    if assigns[:shares_admin?] == true or assigns[:live_scope_authorized_grade] == :member do
+      ws = assigns[:current_workspace]
+      project = assigns[:current_project]
+      prefix = Paths.scope_prefix(ws && ws.slug, project && project.slug)
 
-    if prefix != "", do: Paths.studio_path(prefix, ["_desk"], dataset)
+      if prefix != "", do: Paths.studio_path(prefix, ["_desk"], dataset)
+    end
   end
-
-  def desk_base(_assigns, _dataset), do: nil
 
   @doc "Carry the Desk context over a sibling page's own navigation."
   def keep_context(target, %URI{query: query}) when is_binary(query) do
@@ -150,7 +150,10 @@ defmodule BarkparkWeb.Studio.Desk.Navbar do
       api.path => api.path
     }
 
-    vision_path = if desk_base, do: desk_base <> "/_tools/vision"
+    vision_path =
+      if desk_base && (assigns[:admin?] == true or assigns[:desk_mode] != :classic),
+        do: desk_base <> "/_tools/vision"
+
     on_vision? = vision_path != nil and assigns[:current_path] == vision_path
 
     tabs =

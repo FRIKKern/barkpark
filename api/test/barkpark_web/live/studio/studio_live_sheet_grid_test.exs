@@ -1895,6 +1895,7 @@ defmodule BarkparkWeb.Studio.StudioLiveSheetGridTest do
       assigns: %{
         __changed__: %{},
         content: %{"tabs" => post_tabs},
+        slug: "remap-sheet",
         tab: viewer_tab,
         rev: 1,
         epoch: 1,
@@ -1904,7 +1905,14 @@ defmodule BarkparkWeb.Studio.StudioLiveSheetGridTest do
       }
     }
 
-    Ops.apply_delta(socket, %{rev: 2, epoch: 1, tab: 0, changed: %{}, structure: structure}).assigns.tab
+    Ops.apply_delta(socket, %{
+      sheet_id: "remap-sheet",
+      rev: 2,
+      epoch: 1,
+      tab: 0,
+      changed: %{},
+      structure: structure
+    }).assigns.tab
   end
 
   test "move_tab remaps @tab so every viewer follows the moved tab", %{conn: _conn} do

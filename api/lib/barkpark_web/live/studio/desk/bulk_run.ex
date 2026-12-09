@@ -19,6 +19,7 @@ defmodule BarkparkWeb.Studio.Desk.BulkRun do
 
   alias Barkpark.Content
   alias Barkpark.Content.DraftId
+  alias BarkparkWeb.Studio.{Caps, QuotaGate}
   alias BarkparkWeb.Studio.Desk.PaneComponent
   alias BarkparkWeb.Studio.StudioLive.Shared
   alias BarkparkWeb.Studio.StudioLive.Shared.BulkTally
@@ -61,7 +62,8 @@ defmodule BarkparkWeb.Studio.Desk.BulkRun do
 
     work =
       PaneComponent.in_locale(fn ->
-        with :ok <- disconnect(cut, dataset, cut_opts) do
+        with :ok <- authorized(socket),
+             :ok <- disconnect(cut, dataset, cut_opts, socket) do
           # How far it is, a few times a second at most: each word redraws the list.
           {done, _told} =
             plan
@@ -76,9 +78,13 @@ defmodule BarkparkWeb.Studio.Desk.BulkRun do
                   write when write in [:write, :force] ->
                     opts = Keyword.put(opts, :force, write == :force)
 
-                    action
-                    |> outcome(write(action, id, type, dataset, opts))
-                    |> settled(fn -> there?(id, type, dataset, scope) end)
+                    with :ok <- authorized(socket) do
+                      action
+                      |> outcome(write(action, id, type, dataset, opts))
+                      |> settled(fn -> there?(id, type, dataset, scope) end)
+                    else
+                      {:refused, message} -> {:failed, message}
+                    end
 
                   :skipped ->
                     :skipped
@@ -106,16 +112,39 @@ defmodule BarkparkWeb.Studio.Desk.BulkRun do
 
   # The references go first, as the single dialog's: a refusal there stops
   # before anything is unpublished.
-  defp disconnect(ids, dataset, opts) do
-    Enum.reduce_while(ids, :ok, fn id, :ok ->
-      case Content.disconnect_references(id, dataset, opts) do
-        {:error, {:outside_write_grant, denied}} ->
-          {:halt, {:refused, Shared.outside_grant_disconnect_message(denied, "unpublished")}}
+  defp authorized(%{assigns: %{desk_base: base, current_workspace: %{id: id}}} = socket)
+       when is_binary(base) do
+    with true <- Caps.admin?(socket),
+         :ok <- QuotaGate.check(id, 0) do
+      :ok
+    else
+      false -> {:refused, gettext("You don't have access to do that.")}
+      {:error, message} -> {:refused, message}
+    end
+  end
 
-        _ ->
-          {:cont, :ok}
+  defp authorized(_internal), do: :ok
+
+  defp disconnect(ids, dataset, opts, socket) do
+    Enum.reduce_while(ids, :ok, fn id, :ok ->
+      case authorized(socket) do
+        :ok -> disconnect_one(id, dataset, opts)
+        {:refused, _message} = refusal -> {:halt, refusal}
       end
     end)
+  end
+
+  defp disconnect_one(id, dataset, opts) do
+    case Content.disconnect_references(id, dataset, opts) do
+      {:error, {:outside_write_grant, denied}} ->
+        {:halt, {:refused, Shared.outside_grant_disconnect_message(denied, "unpublished")}}
+
+      {:error, reason} ->
+        {:halt, {:refused, Content.Errors.to_envelope({:error, reason}).message}}
+
+      _ ->
+        {:cont, :ok}
+    end
   end
 
   defp outcome(_action, {:ok, _doc}), do: :done

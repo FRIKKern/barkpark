@@ -397,8 +397,12 @@ defmodule Barkpark.Plugins.Sheets.Session do
              (is_nil(workspace_id) or is_binary(workspace_id) or is_list(workspace_id) or
                 is_map(workspace_id)) do
     case length(ops) do
-      n when n > @max_ops_per_call -> {:error, :batch_too_large, n}
-      _ -> call_session(slug, dataset, workspace_id, {:apply_ops, ops, request_id})
+      n when n > @max_ops_per_call ->
+        {:error, :batch_too_large, n}
+
+      _ ->
+        guarded? = desk_field_locks?(workspace_id)
+        call_session(slug, dataset, workspace_id, {:apply_ops, ops, request_id, guarded?})
     end
   end
 
@@ -460,7 +464,12 @@ defmodule Barkpark.Plugins.Sheets.Session do
   """
   @spec set_title(String.t(), String.t(), String.t(), scope()) :: :ok | {:error, term()}
   def set_title(slug, dataset, title, workspace_id) when is_binary(title) do
-    call_session(slug, dataset, workspace_id, {:set_title, title})
+    call_session(
+      slug,
+      dataset,
+      workspace_id,
+      {:set_title, title, desk_field_locks?(workspace_id)}
+    )
   end
 
   @doc """
@@ -806,7 +815,7 @@ defmodule Barkpark.Plugins.Sheets.Session do
   end
 
   @impl true
-  def handle_call({:apply_ops, ops, request_id}, _from, state) do
+  def handle_call({:apply_ops, ops, request_id, guarded?}, _from, state) do
     ring_key = {state.dataset, state.scope_ws, state.scope_proj, state.slug}
 
     case request_id && ReplayRing.lookup(ring_key, request_id) do
@@ -835,7 +844,7 @@ defmodule Barkpark.Plugins.Sheets.Session do
         {:reply, {:error, :replay_unavailable}, schedule_idle(state)}
 
       _ ->
-        {reply, state} = do_apply_ops(ops, state)
+        {result, state} = apply_batch(ops, state, guarded?)
 
         # THE ONLY WRITER of `:sheets_ops_replay`, and it must stay that way.
         # `ReplayRing.put/3` is a lookup-then-insert on a public ETS table; it
@@ -845,8 +854,11 @@ defmodule Barkpark.Plugins.Sheets.Session do
         # the fence comment above `ReplayRing.put/3` for the measured
         # lost-update shape, and `replay_ring_single_writer_test.exs`, which
         # fails if this call ever executes off this pid.
-        if request_id, do: ReplayRing.put(ring_key, request_id, reply)
-        {:reply, {:ok, reply}, schedule_idle(state)}
+        with true <- is_binary(request_id), {:ok, reply} <- result do
+          ReplayRing.put(ring_key, request_id, reply)
+        end
+
+        {:reply, result, schedule_idle(state)}
     end
   end
 
@@ -866,7 +878,16 @@ defmodule Barkpark.Plugins.Sheets.Session do
   # The title rides every persist (`persist_result/1`), so it is set HERE and
   # persisted at once; on a failed persist the old title comes back, so the
   # reply and the state agree.
-  def handle_call({:set_title, title}, _from, state) do
+  def handle_call({:set_title, title, true}, _from, state) do
+    with {:ok, state} <- persist_result(state) do
+      {result, state} = persist_guarded(%{state | title: title, dirty?: true}, state, [])
+      {:reply, result, schedule_idle(state)}
+    else
+      {error, state} -> {:reply, error, schedule_idle(state)}
+    end
+  end
+
+  def handle_call({:set_title, title, false}, _from, state) do
     case persist_result(%{state | title: title, dirty?: true}) do
       {:ok, state} -> {:reply, :ok, schedule_idle(state)}
       {error, failed} -> {:reply, error, schedule_idle(%{failed | title: state.title})}
@@ -899,6 +920,64 @@ defmodule Barkpark.Plugins.Sheets.Session do
   # reply map (WITHOUT the additive `replayed` flag; the replay path adds it)
   # plus the settled state, so the caller can ring-cache the reply before
   # replying to the client.
+  # The session process owns this buffer. Guarded writes release their deltas
+  # only after the writer accepts the batch.
+  @doc false
+  def broadcast_delta(state, tab, changed, structure) do
+    payload = %{
+      sheet_id: state.slug,
+      rev: state.rev,
+      epoch: state.epoch,
+      tab: tab,
+      changed: changed
+    }
+
+    payload = if structure, do: Map.put(payload, :structure, structure), else: payload
+
+    case Process.get({__MODULE__, :deltas}) do
+      nil -> publish_delta(state, payload)
+      deltas -> Process.put({__MODULE__, :deltas}, [payload | deltas])
+    end
+  end
+
+  defp capture_deltas(fun) do
+    Process.put({__MODULE__, :deltas}, [])
+
+    try do
+      result = fun.()
+      {result, Enum.reverse(Process.get({__MODULE__, :deltas}))}
+    after
+      Process.delete({__MODULE__, :deltas})
+    end
+  end
+
+  defp publish_delta(state, payload) do
+    Phoenix.PubSub.broadcast(Barkpark.PubSub, state_topic(state), {:sheets_op, payload})
+  end
+
+  defp desk_field_locks?(scope) when is_list(scope), do: scope[:desk_field_locks] == true
+  defp desk_field_locks?(%{desk_field_locks: true}), do: true
+  defp desk_field_locks?(_scope), do: false
+
+  defp apply_batch(ops, state, false) do
+    {reply, state} = do_apply_ops(ops, state)
+    state = if reply.applied > 0, do: maybe_flush_or_debounce(state), else: state
+    {{:ok, reply}, state}
+  end
+
+  defp apply_batch(ops, state, true) do
+    # Settle any previously accepted writes before checking this caller's
+    # batch, so its locks are checked against the persisted baseline.
+    with {:ok, state} <- persist_result(state) do
+      {{reply, edited}, deltas} = capture_deltas(fn -> do_apply_ops(ops, state) end)
+
+      case persist_guarded(edited, state, deltas) do
+        {:ok, state} -> {{:ok, reply}, state}
+        failure -> failure
+      end
+    end
+  end
+
   defp do_apply_ops(ops, state) do
     {state, applied, errors, undo_pairs} =
       ops
@@ -935,7 +1014,6 @@ defmodule Barkpark.Plugins.Sheets.Session do
     # One undo entry per user for the whole batch (accumulated in application
     # order — the reduce prepended, so reverse it back).
     state = Ops.record_batch_undo(state, Enum.reverse(undo_pairs))
-    state = if applied > 0, do: maybe_flush_or_debounce(state), else: state
     reply = %{rev: state.rev, epoch: state.epoch, applied: applied, errors: Enum.reverse(errors)}
     {reply, state}
   end
@@ -1010,29 +1088,9 @@ defmodule Barkpark.Plugins.Sheets.Session do
   defp persist_result(%{dirty?: false} = state), do: {:ok, state}
 
   defp persist_result(state) do
-    detect_external_change(state)
-
-    attrs = %{"doc_id" => state.slug, "content" => state.content}
-    attrs = if is_binary(state.title), do: Map.put(attrs, "title", state.title), else: attrs
-
-    case Content.upsert_document(
-           "sheet",
-           attrs,
-           state.dataset,
-           [source: "sheets_session"] ++ write_scope(state)
-         ) do
+    case write_content(state, []) do
       {:ok, doc} ->
-        state =
-          cancel_debounce(%{
-            state
-            | dirty?: false,
-              ops_since_flush: 0,
-              persisted_doc_id: doc.doc_id,
-              persisted_rev: doc.rev
-          })
-
-        broadcast_persisted(state, true)
-        {:ok, state}
+        {:ok, mark_persisted(state, doc)}
 
       {:error, reason} ->
         Logger.warning(
@@ -1047,16 +1105,52 @@ defmodule Barkpark.Plugins.Sheets.Session do
     end
   end
 
-  # The save-status seam: every persist ATTEMPT (both branches — the only
-  # clean-state no-op is the `dirty?: false` head above, which never touches
-  # storage) announces its outcome on the SAME `:sheets:op` topic the deltas
-  # ride, so a subscribed Studio grid can render a live "Saving…/All changes
-  # saved/Save failed" indicator with no new subscription. `rev`/`epoch` let
-  # the client discard a stale persist frame that landed after it advanced.
+  defp persist_guarded(%{dirty?: false} = state, _previous, _deltas), do: {:ok, state}
+
+  defp persist_guarded(edited, previous, deltas) do
+    case write_content(edited, desk_field_locks: true) do
+      {:ok, doc} ->
+        Enum.each(deltas, &publish_delta(edited, &1))
+        {:ok, mark_persisted(edited, doc)}
+
+      {:error, reason} ->
+        {{:error, reason}, previous}
+    end
+  end
+
+  defp write_content(state, opts) do
+    detect_external_change(state)
+    attrs = %{"doc_id" => state.slug, "content" => state.content}
+    attrs = if is_binary(state.title), do: Map.put(attrs, "title", state.title), else: attrs
+
+    Content.upsert_document(
+      "sheet",
+      attrs,
+      state.dataset,
+      [source: "sheets_session"] ++ write_scope(state) ++ opts
+    )
+  end
+
+  defp mark_persisted(state, doc) do
+    state =
+      cancel_debounce(%{
+        state
+        | dirty?: false,
+          ops_since_flush: 0,
+          persisted_doc_id: doc.doc_id,
+          persisted_rev: doc.rev
+      })
+
+    broadcast_persisted(state, true)
+    state
+  end
+
+  # Saved and retrying frames use the delta subscription. Rev and epoch let
+  # the grid discard an outcome superseded by a newer edit.
   defp broadcast_persisted(state, ok?) do
     Phoenix.PubSub.broadcast(
       Barkpark.PubSub,
-      topic(state.slug, state.dataset, state.workspace_id),
+      state_topic(state),
       {:sheets_persisted,
        %{
          sheet_id: state.slug,
@@ -1067,6 +1161,13 @@ defmodule Barkpark.Plugins.Sheets.Session do
        }}
     )
   end
+
+  defp state_topic(state),
+    do:
+      topic(state.slug, state.dataset,
+        workspace_id: state.workspace_id,
+        project_id: state.project_id
+      )
 
   # A direct mutate to the same sheet while this session lives is a
   # DOCUMENTED conflict (M4 presence/locks territory): detect the external

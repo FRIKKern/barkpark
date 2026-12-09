@@ -17,7 +17,7 @@ defmodule BarkparkWeb.Studio.Desk.Vision do
   other caller. A URL past the GROQ read's 32,753 bytes is refused here
   before it is sent.
 
-  The page is the desk's (`DeskLive`, workspace admins only) at
+  The page is the desk's (`DeskLive`) at
   `…/studio/_desk/_tools/vision`, so it keeps the desk's navbar, drawer and
   dialogs. `bp-desk-vision.js` runs it (named here for the first load, and
   loaded by the desk's hook after a live patch), with its parts

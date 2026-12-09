@@ -35,12 +35,12 @@ defmodule BarkparkWeb.Studio.DeskWarmNewerReadTest do
     {ws, proj} = Barkpark.TenancyFixtures.ensure_default_scope!()
     raw = "dwn-token-" <> Ecto.UUID.generate()
     ws_id = Tenancy.get_default_workspace().id
-    {:ok, _} = Auth.create_token(raw, "dwn", @dataset, ~w(read write admin), ws_id)
+    {:ok, token} = Auth.create_token(raw, "dwn", @dataset, ~w(read write admin), ws_id)
     conn = Plug.Test.init_test_session(conn, %{"api_token" => raw})
     base = "/w/#{ws.slug}/p/#{proj.slug}/d/#{@dataset}/studio/_desk"
     on_exit(fn -> Application.delete_env(:barkpark, PaneComponent) end)
 
-    {:ok, conn: conn, base: base}
+    {:ok, conn: conn, base: base, ws_id: ws_id, token: token}
   end
 
   defp seed(titles) do
@@ -113,6 +113,38 @@ defmodule BarkparkWeb.Studio.DeskWarmNewerReadTest do
     render_async(view, 5_000)
 
     assert rows(view) == ["Zebra note"]
+  end
+
+  test "pagination checks a revoked seat before starting the read", c do
+    seed(List.duplicate("Note", Rows.page() + 1))
+    view = open_warm(c.conn, c.base)
+    assert length(rows(view)) == Rows.page()
+    hold(&(&1[:kind] == :list and &1.query.limit > Rows.page()))
+
+    revoke_seat(c)
+    view |> element(@list <> " [phx-viewport-bottom]") |> render_hook("more", %{})
+    refute_receive {:reading, _}, 250
+  end
+
+  test "pagination discards rows when the seat is revoked while the read is out", c do
+    seed(List.duplicate("Note", Rows.page() + 1))
+    view = open_warm(c.conn, c.base)
+    assert length(rows(view)) == Rows.page()
+    hold(&(&1[:kind] == :list and &1.query.limit > Rows.page()))
+
+    view |> element(@list <> " [phx-viewport-bottom]") |> render_hook("more", %{})
+    assert_receive {:reading, more}, 5_000
+    revoke_seat(c)
+    send(more, :go)
+    render_async(view, 5_000)
+
+    assert length(rows(view)) == Rows.page()
+  end
+
+  defp revoke_seat(c) do
+    c.token
+    |> Tenancy.Auth.membership(c.ws_id)
+    |> Barkpark.Repo.delete!()
   end
 
   test "a \"more\" read out when the page re-draws grows the list, not back to the page read ahead",

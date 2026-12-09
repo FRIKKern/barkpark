@@ -180,6 +180,10 @@ defmodule BarkparkWeb.Studio.Caps do
     search reload-remote-doc
     select-view view-more
     desk-search desk-search-clear desk-list-more select-sort
+    warm desk-focus desk-search-more desk-search-open desk-inspect desk-edit-retry desk-leave
+    bulk-unpublish-close desk-tasks-toggle vision-listen-start vision-listen-stop
+    vision-saved-current vision-saved-search vision-saved-load vision-saved-loaded
+    vision-saved-load-unavailable vision-saved-rename vision-saved-rename-cancel
     show-history close-history close-delete close-discard
     close-unpublish-guard close-confirm-modal object-dialog-close
     open-secondary-picker close-secondary-picker secondary-search
@@ -230,7 +234,7 @@ defmodule BarkparkWeb.Studio.Caps do
     shares-open shares-add shares-remove
     item-share-open item-share-create item-share-revoke
     schema_action confirm-modal-dryrun confirm-modal-real
-    bulk-publish bulk-unpublish
+    bulk-select bulk-publish bulk-unpublish
   )
 
   # Mutations — every event that writes persisted state. Everything NOT listed
@@ -253,6 +257,8 @@ defmodule BarkparkWeb.Studio.Caps do
     pt-def-open pt-def-insert pt-inline-open pt-inline-insert object-dialog-remove
     sidebar-description-change sidebar-label-add
     paper-insert-master paper-detach-master paper-pin-master
+    desk-field-paste desk-field-revert desk-discard-seen
+    vision-saved-save vision-saved-title vision-saved-update vision-saved-delete
   ) ++ @desk_comment_mutations
 
   @doc """
@@ -433,7 +439,8 @@ defmodule BarkparkWeb.Studio.Caps do
         []
       end
 
-    desk = desk_scope(assigns)
+    # Desk admits workspace seats. Classic Studio has its own grant gates.
+    desk = unless assigns[:desk_seat_only?], do: desk_scope(assigns)
     grants = if is_map(desk), do: active_grants(assigns), else: []
 
     # ONE load per principal, ONE decision per principal, made by the chokepoint
@@ -558,16 +565,7 @@ defmodule BarkparkWeb.Studio.Caps do
         nil
 
       uuid ->
-        now = DateTime.utc_now()
-
-        Repo.one(
-          from(t in ApiToken,
-            where: t.id == ^uuid,
-            where: t.kind == "api",
-            where: is_nil(t.revoked_at),
-            where: is_nil(t.expires_at) or t.expires_at > ^now
-          )
-        )
+        Repo.one(from(t in ApiToken.active_query(), where: t.id == ^uuid))
     end
   end
 
@@ -901,7 +899,8 @@ defmodule BarkparkWeb.Studio.Caps do
   @spec reader_write_allowed?(String.t(), map(), map()) :: boolean
   def reader_write_allowed?(event, params, assigns)
       when event in ~w(autosave save publish) and is_map(assigns) do
-    with false <- readonly_posture?(assigns),
+    with false <- assigns[:desk_seat_only?] == true,
+         false <- readonly_posture?(assigns),
          false <- restricted?(assigns),
          true <- has_principal?(assigns),
          type when is_binary(type) <- Map.get(assigns, :editor_type),
@@ -1020,6 +1019,7 @@ defmodule BarkparkWeb.Studio.Caps do
     cond do
       readonly_posture?(assigns) -> false
       Map.get(caps, :write) == true -> true
+      assigns[:desk_seat_only?] -> false
       restricted?(assigns) -> false
       has_principal?(assigns) -> false
       true -> true
