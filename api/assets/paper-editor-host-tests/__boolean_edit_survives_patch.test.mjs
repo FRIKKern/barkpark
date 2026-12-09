@@ -10,6 +10,7 @@ const formUpdates = read("../../priv/static/assets/bp-array-focus.js");
 const layout = read("../../lib/barkpark_web/layouts/root.html.heex");
 const callback = layout.match(/onBeforeElUpdated: (\(fromEl, toEl\) => \{[\s\S]*?\n        \}),/);
 assert.ok(callback, "the layout defines the LiveSocket patch callback");
+assert.match(layout, /window\.BarkparkTrackSwitchDebounce\?\.\(liveSocket\);\s+liveSocket\.connect\(\);/);
 
 function deferred() {
   let resolve;
@@ -32,6 +33,7 @@ function page(t, initial) {
   const socket = new window.LiveView.LiveSocket("/live", window.Phoenix.Socket, {
     dom: { onBeforeElUpdated: window.eval(`(${callback[1]})`) },
   });
+  window.BarkparkTrackSwitchDebounce(socket);
   const view = socket.newRootView(window.document.getElementById("root"));
   const render = ({ checked, title = "Before", doc = "post-1", locked = false }) =>
     `<fieldset ${locked ? "disabled" : ""}>
@@ -78,6 +80,7 @@ function page(t, initial) {
     patch: (state) => view.update({ 0: render(state) }, []),
     posts,
     firstPost: firstPost.promise,
+    view,
   };
 }
 
@@ -136,6 +139,52 @@ test("a peer patch matching the pending click does not acknowledge it", (t) => {
 
   checkbox.blur();
   assert.equal(postedFlag(posts[0]), "false");
+});
+
+test("a lost reply no longer protects the click after LiveView drops its refs", (t) => {
+  const { checkbox, patch, posts, view } = page(t, { checked: false });
+  checkbox.focus();
+  checkbox.click();
+  checkbox.blur();
+  assert.equal(postedFlag(posts[0]), "true");
+  assert.ok(checkbox.hasAttribute("data-phx-ref-lock"));
+
+  view.dropPendingRefs();
+  assert.equal(checkbox.hasAttribute("data-phx-ref-lock"), false);
+  patch({ checked: false });
+  assert.equal(checkbox.checked, false);
+});
+
+test("an autosave flushed by blur while disconnected stops protecting the click", (t) => {
+  const { checkbox, patch, posts, view } = page(t, { checked: false });
+  checkbox.focus();
+  checkbox.click();
+  view.channel.canPush = () => false;
+  checkbox.blur();
+  assert.equal(posts.length, 0);
+  assert.equal(checkbox.hasAttribute("data-phx-ref-lock"), false);
+  assert.equal(checkbox.checked, false, "a later form save cannot serialize the abandoned click");
+
+  view.channel.canPush = () => true;
+  patch({ checked: false });
+  assert.equal(checkbox.checked, false);
+});
+
+test("an autosave whose debounce expires while disconnected also gives up the click", { timeout: 2_000 }, async (t) => {
+  const { checkbox, patch, posts, view } = page(t, { checked: false });
+  checkbox.click();
+  const attempted = deferred();
+  view.channel.canPush = () => {
+    attempted.resolve();
+    return false;
+  };
+  await attempted.promise;
+  assert.equal(posts.length, 0);
+  assert.equal(checkbox.checked, false);
+
+  view.channel.canPush = () => true;
+  patch({ checked: true });
+  assert.equal(checkbox.checked, true);
 });
 
 test("a peer can turn off an acknowledged switch, and a later re-tick posts true", async (t) => {

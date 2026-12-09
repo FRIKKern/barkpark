@@ -7549,6 +7549,7 @@
       else within(document.body);
       return { within, day };
     })();
+
     let liveSocket = new LiveView.LiveSocket("/live", Phoenix.Socket, {
       params: () => ({
         _csrf_token: csrfToken,
@@ -7572,6 +7573,7 @@
         onPatchEnd: () => window.dispatchEvent(new CustomEvent("bp:patch-end", { detail: { liveSocket } }))
       }
     });
+    window.BarkparkTrackSwitchDebounce?.(liveSocket);
     liveSocket.connect();
     // Flush a pending debounced edit before the page goes away
     // (task-63aed3de024fc151). Classic inputs post `phx-change` behind a
