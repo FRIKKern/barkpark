@@ -146,13 +146,14 @@ export async function runCheck({ dir = partsDir, out = outDir, proofFile = proof
     }
     const ms = performance.now() - began
     for (const k of LIGHT_NAMES) if (!lights[k]) lights[k] = { pass: false, detail: only.includes(k) ? 'did not finish' : 'not run in this run' }
-    const offs = only.filter((k) => !lights[k].pass).map((k) => `${k}: ${lights[k].detail}`)
+    // Paint from another stage first among the reasons: no light reads it, and it is why the part is red.
+    const offs = [...(overlap ? [overlap] : []), ...only.filter((k) => !lights[k].pass).map((k) => `${k}: ${lights[k].detail}`)]
+    if (overlap) lines.push(`  ${overlap}`)
     // Coverage, once every light has read: a rule or a driven pair no judged reading saw fails the part.
     const missed = LIGHT_NAMES.every((k) => only.includes(k)) && states && !Array.isArray(states) && !ctx.errors.length ? unread(ctx) : []
-    if (overlap) lines.push(`  ${overlap}`)
     for (const m of missed) lines.push(`  ${m}`)
     // A light's own reason first: it names the cause; coverage names only what no reading saw.
-    const failed = ctx.errors[0] ?? overlap ?? offs[0] ?? missed[0]
+    const failed = ctx.errors[0] ?? offs[0] ?? missed[0]
     for (const [k, l] of Object.entries(lights)) lines.push(`  ${l.pass && !failed ? 'on ' : 'OFF'} ${k}: ${l.detail}`)
     if (viewsLine) lines.push(`  ${viewsLine}`)
     if (lights.phone?.views) lines.push(`  ${lights.phone.views}`)
