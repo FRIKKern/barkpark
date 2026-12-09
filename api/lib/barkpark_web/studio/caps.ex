@@ -123,6 +123,7 @@ defmodule BarkparkWeb.Studio.Caps do
   alias Barkpark.Tenancy
   alias BarkparkWeb.ScopeHelpers
   alias BarkparkWeb.Studio.Desk.CommentsPanel
+  alias BarkparkWeb.Studio.Desk.DocStatus
   alias BarkparkWeb.Studio.Desk.FieldComments
   alias BarkparkWeb.Studio.DeskLive
 
@@ -236,9 +237,10 @@ defmodule BarkparkWeb.Studio.Caps do
   # The desk's Schedule publish (`Desk.SchedulePublish`): its dialog and the
   # schedule are publish-side, as Publish; cancelling one is a write.
   @desk_comment_mutations ~w(desk-comment-post desk-comment-state)
-  @publish_events ~w(publish unpublish confirm-unpublish paper-publish paper-save-master
-                     desk-schedule-open desk-schedule-publish discard-draft confirm-discard) ++
-                    @desk_comment_mutations
+  @document_publish_events ~w(publish unpublish confirm-unpublish paper-publish paper-save-master
+                             desk-schedule-open desk-schedule-publish discard-draft confirm-discard)
+  @publish_events @document_publish_events ++ @desk_comment_mutations
+  @document_delete_events ~w(delete-doc confirm-delete)
 
   @admin_events ~w(
     shares-open shares-add shares-remove
@@ -253,7 +255,7 @@ defmodule BarkparkWeb.Studio.Caps do
   @write_events ~w(
     create-workspace create-project new-document save slug-generate autosave
     array_op
-    restore-revision save-profile delete-doc confirm-delete
+    restore-revision save-profile
     duplicate-doc toggle-doc-checkbox desk-doc-paste desk-undo
     paper-edit-block paper-block-autosave sidebar-slug-change
     paper-op paper-ops paper-history-step field-block-ops valueref-accept-baseline paper-add-block
@@ -267,7 +269,7 @@ defmodule BarkparkWeb.Studio.Caps do
     paper-insert-master paper-detach-master paper-pin-master
     desk-field-paste desk-field-revert desk-discard-seen
     vision-saved-save vision-saved-title vision-saved-update vision-saved-delete
-  )
+  ) ++ @document_delete_events
 
   @doc """
   Classify a Studio `phx` event into its required-capability tier. DEFAULT-DENY:
@@ -829,18 +831,21 @@ defmodule BarkparkWeb.Studio.Caps do
         cond do
           write_capable?(socket.assigns, caps) ->
             if published_delete_refused?(event, socket.assigns),
-              do: {:halt, deny_publish(event, socket)},
+              do:
+                {:halt, deny_publish(event, socket)} |> clear_refused_publish(:published_delete),
               else: {:cont, socket}
 
           reader_write_allowed?(event, params, socket.assigns, caps) ->
             {:cont, socket}
 
           true ->
-            {:halt, deny(event, socket)}
+            {:halt, deny(event, socket)} |> clear_refused_publish(event)
         end
 
       :publish ->
-        gate_publish(event, params, socket, derive(socket))
+        event
+        |> gate_publish(params, socket, derive(socket))
+        |> clear_refused_publish(event)
 
       # :admin and :deny (default) both require admin, enforced on ALL sockets.
       _admin_or_deny ->
@@ -856,20 +861,33 @@ defmodule BarkparkWeb.Studio.Caps do
         "studio caps gate: #{event} refused, the store failed: #{Exception.message(error)}"
       )
 
-      {:halt, deny_store_unavailable(event, socket)}
+      {:halt, deny_store_unavailable(event, socket)} |> clear_refused_publish(event)
 
     error in [Ecto.QueryError] ->
       if event in ["bulk-publish", "bulk-unpublish"] or
-           (socket.view == DeskLive and event in @desk_comment_mutations) do
+           (socket.view == DeskLive and event in @publish_events) do
         Logger.warning(
           "studio caps gate: #{event} refused, the store failed: #{Exception.message(error)}"
         )
 
-        {:halt, deny_store_unavailable(event, socket)}
+        {:halt, deny_store_unavailable(event, socket)} |> clear_refused_publish(event)
       else
         reraise error, __STACKTRACE__
       end
   end
+
+  defp clear_refused_publish({:halt, %{view: DeskLive} = socket}, event)
+       when event in @document_publish_events or event == :published_delete,
+       do: {:halt, DeskLive.set_publish_access(socket, false)}
+
+  defp clear_refused_publish({:halt, %{view: DeskLive, assigns: assigns}} = result, event)
+       when event in @document_delete_events do
+    if DocStatus.state(assigns).published?,
+      do: clear_refused_publish(result, :published_delete),
+      else: result
+  end
+
+  defp clear_refused_publish(result, _event), do: result
 
   defp gate_publish(event, params, socket, caps) when event in @desk_comment_mutations do
     access = desk_comment_access(socket.assigns, caps)
@@ -924,7 +942,7 @@ defmodule BarkparkWeb.Studio.Caps do
          event,
          %{editor_doc: %{doc_id: id, type: type}, dataset: dataset} = assigns
        )
-       when event in ~w(delete-doc confirm-delete) do
+       when event in @document_delete_events do
     publish_refused?(assigns) and
       match?(
         {:ok, _},

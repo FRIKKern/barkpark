@@ -40,6 +40,7 @@ defmodule BarkparkWeb.Studio.StudioLive.ViewerClamp do
   alias Barkpark.{Content, Sharing}
   alias Barkpark.Content.TitleDerivation
   alias BarkparkWeb.Studio.Caps
+  alias BarkparkWeb.Studio.DeskLive
 
   @doc """
   The editor map (`%{doc, schema, form, …}`) with its document and form
@@ -96,16 +97,20 @@ defmodule BarkparkWeb.Studio.StudioLive.ViewerClamp do
     viewer(socket, caps, memberships)
   end
 
-  @doc "Recheck the Desk viewer and stamp its publish affordance on the socket."
+  @doc "Recheck the Desk viewer and update its cached capabilities from the same seat read."
   def recheck_desk_viewer(%{assigns: assigns} = socket, context) do
     {caps, memberships, publish?} = Caps.desk_viewer_seats(assigns)
 
-    {:ok, viewer(socket, caps, memberships),
-     Phoenix.Component.assign(socket, :desk_publish?, publish?)}
+    socket =
+      socket
+      |> Phoenix.Component.assign(:caps, caps)
+      |> DeskLive.set_publish_access(publish?)
+
+    {:ok, viewer(socket, caps, memberships), socket}
   rescue
     e in [DBConnection.ConnectionError, Postgrex.Error, Ecto.QueryError] ->
       Logger.warning("#{context}: viewer not asked, the store failed: " <> Exception.message(e))
-      {:error, Phoenix.Component.assign(socket, :desk_publish?, false)}
+      {:error, DeskLive.set_publish_access(socket, false)}
   end
 
   @doc "Resolve the current read authority and viewer for a live sheet frame."
