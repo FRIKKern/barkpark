@@ -354,7 +354,9 @@ refused by name; written markup is parsed like the rest while the page is parsin
 copied, the page included, so a write into any document that may name a declared root, `shadowroot`, the
 name split across two writes into one document too, is refused by name, and nothing is written; while the
 page is parsing, so is a write that leaves a tag open, which the page's own markup after the script would
-finish); script parses markup that declares a root (`shadowrootmode`) with
+finish, and one that holds a comment or an element whose text is not read as tags, such as `textarea`,
+`script` or `svg`, which can hide such a tag; a document whose prototype was taken away is still one);
+script parses markup that declares a root (`shadowrootmode`) with
 `setHTMLUnsafe`, `setHTML`, `parseHTMLUnsafe` or `parseHTML` (the two safe calls keep a declared root when
 their sanitizer lets the template through; each is refused by name, and nothing is parsed; under Trusted
 Types the two Unsafe calls also refuse plain markup while a default policy is set, or with an options object,

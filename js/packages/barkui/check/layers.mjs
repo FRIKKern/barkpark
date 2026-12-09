@@ -27,8 +27,10 @@
 //     parsing, and always in a document parseHTMLUnsafe or parseHTML made or cloneNode copied, whose parser makes
 //     declared roots, so a write into any document that may name a declared root (shadowroot, the name split
 //     across two writes into one document too) is refused by name and writes nothing; and while this document is
-//     parsing, so is a write that leaves a tag open, which the page's own markup after the script would finish
-//     (tellRoots);
+//     parsing, so is a write that leaves a tag open, which the page's own markup after the script would finish, and
+//     one that holds a comment ("<!") or an element whose text is not read as tags (textarea, script, svg and the
+//     like), which can hide a tag left open (tellRoots). A document is known by what it is, not by its prototype,
+//     which the page can take away and still borrow write;
 //   - script parses markup that declares a root (shadowrootmode) with setHTMLUnsafe, setHTML, parseHTMLUnsafe or
 //     parseHTML, the calls that make declared roots (the two safe ones when their sanitizer lets the template
 //     through): refused by name, and nothing is parsed (tellRoots). The two Unsafe ones also refuse plain markup
@@ -171,7 +173,7 @@ const UNSEEN = 'a declared root comes with no attachShadow call, so the check do
     default Trusted Types policy may rewrite inside the call, after the check reads it. */
 const PARSED_ROOT = (call) => `the page called ${call} with markup that declares a shadow root (shadowrootmode), or with plain markup while a default Trusted Types policy is set or with an options object, either of which can rewrite it after the check reads it, which the check refuses: ${UNSEEN}`
 const SANITIZED_ROOT = (call) => `the page called ${call} with markup that declares a shadow root (shadowrootmode), which the check refuses: the sanitizer keeps a declared root when its options let the template through, and ${UNSEEN}`
-const WRITTEN_ROOT = (call) => `the page called ${call} with markup that may declare a shadow root (shadowroot), or with plain markup while a default Trusted Types policy is set, or, while the page was parsing, with markup that leaves a tag open, which the check refuses: markup written while the page parses, or into a document parseHTMLUnsafe, parseHTML or cloneNode made, is parsed like the rest, a tag left open is finished by the page's own markup after the script, and ${UNSEEN}`
+const WRITTEN_ROOT = (call) => `the page called ${call} with markup that may declare a shadow root (shadowroot), or with plain markup while a default Trusted Types policy is set, or, while the page was parsing, with markup that leaves a tag open or holds a comment or an element whose text is not read as tags (textarea, script, svg and the like), which can hide one, which the check refuses: markup written while the page parses, or into a document parseHTMLUnsafe, parseHTML or cloneNode made, is parsed like the rest, a tag left open is finished by the page's own markup after the script, and ${UNSEEN}`
 /** The fail for a call the page's world refuses (tellRoots): the call, and why. */
 export const REFUSED = {
   'window.open': 'the page called window.open, which the check refuses: another window, which the check does not watch',
@@ -348,18 +350,18 @@ function census(placement, script) {
     clone that carries an open root is told as the call that made it returns. What would put a window or a document
     out of the census's sight is refused and told by name instead: window.open, and document.open, write and writeln
     once the document is parsed; a write into any document that may declare a shadow root, and one that leaves a tag
-    open while the document is parsing; and setHTMLUnsafe, setHTML, parseHTMLUnsafe and parseHTML given markup that
-    may declare one, which parse nothing. Attribute
-    mutations bring a style attribute up to date before replacing or removing it. Chromium serialises writes through
-    el.style or attributeStyleMap on read, and placement needs that value in the mutation record (placement.mjs).
+    open, or holds a comment or an element whose text is not read as tags, while the document is parsing; and
+    setHTMLUnsafe, setHTML, parseHTMLUnsafe and parseHTML given markup that may declare one, which parse nothing.
+    Attribute mutations bring a style attribute up to date before replacing or removing it. Chromium serialises writes
+    through el.style or attributeStyleMap on read, and placement needs that value in the mutation record (placement.mjs).
     Lifecycle and DOM hooks start observation before custom element reactions and mutations can change markup just
     parsed into a root. Mutation hooks also let placement observe detached trees before they change. The page cannot
-    remove or replace these hooks. */
+    remove or replace these hooks, or pass them by taking away or swapping a prototype: what a hook is called on is
+    known by a native getter of its interface, not by its prototype. */
 function tellRoots() {
   const [apply, define, send, Ev, win, doc] = [Reflect.apply, Object.defineProperty, EventTarget.prototype.dispatchEvent, Event, window, document]
   const { get: read, deleteProperty } = Reflect
   const { getOwnPropertyDescriptor: descriptor, getPrototypeOf, isExtensible } = Object
-  const { isPrototypeOf } = Object.prototype
   const { prototype: element } = Element
   const { prototype: shadow } = ShadowRoot
   const getAttr = element.getAttribute
@@ -378,6 +380,35 @@ function tellRoots() {
   const emptyHTML = trustedTypes ? trustedTypes.emptyHTML : ''
   const [attach, write, writeln, ready] = [Element.prototype.attachShadow, Document.prototype.write, Document.prototype.writeln, descriptor(Document.prototype, 'readyState').get]
   const tell = (target, type) => apply(send, target, [new Ev(type, { bubbles: true, composed: true })])
+  // What a hooked call is made on is read by what it is, not by its prototype, which the page can take away or swap
+  // (Object.setPrototypeOf) and still borrow the method: a getter of the hooked prototype's own, saved here, throws
+  // for anything that is not of that interface. Every hooked prototype has one; a hook on one without throws at once.
+  const brands = new Map()
+  const { get: brandOf, set: setBrand } = Map.prototype
+  const is = (call, args) => (target) => {
+    try {
+      apply(call, target, args)
+      return true
+    } catch {
+      return false
+    }
+  }
+  for (const [type, name] of [
+    [Node, 'nodeType'], [Element, 'tagName'], [ShadowRoot, 'mode'], [Document, 'readyState'], [DocumentFragment, 'childElementCount'],
+    [CharacterData, 'length'], [DocumentType, 'name'], [Attr, 'name'], [NamedNodeMap, 'length'], [Range, 'commonAncestorContainer'],
+    [HTMLElement, 'dataset'], [globalThis.SVGElement, 'dataset'], [globalThis.MathMLElement, 'dataset'], [HTMLSelectElement, 'type'],
+    [HTMLOptionsCollection, 'selectedIndex'], [HTMLTableElement, 'align'], [HTMLTableSectionElement, 'align'], [HTMLTableRowElement, 'align'],
+  ]) {
+    if (type) apply(setBrand, brands, [type.prototype, is(descriptor(type.prototype, name).get, [])])
+  }
+  // A registry has no getter: get('') reads nothing and throws for anything that is not a registry.
+  apply(setBrand, brands, [CustomElementRegistry.prototype, is(CustomElementRegistry.prototype.get, [''])])
+  const brand = (prototype) => {
+    const of = apply(brandOf, brands, [prototype])
+    if (!of) throw new Error('a hooked prototype with no brand')
+    return of
+  }
+  const isNode = brand(Node.prototype)
   const fix = (o, k, value) => define(o, k, { value, writable: false, enumerable: true, configurable: false })
   const { prototype: node } = Node
   const getRootNodeFn = node.getRootNode
@@ -389,7 +420,7 @@ function tellRoots() {
   const { get: documentElementOf } = descriptor(Document.prototype, 'documentElement')
   const parentOf = (el) => apply(getParent, el, [])
   const inDoc = (el) => !!el && apply(connected, el, []) && apply(ownerDocOf, el, []) === doc
-  const isShadowRoot = (root) => apply(isPrototypeOf, shadow, [root])
+  const isShadowRoot = brand(shadow)
   const connectedRoots = new WeakSet()
   const detachedRoots = new WeakSet()
   const { has: hasRoot, add: addRoot } = WeakSet.prototype
@@ -436,18 +467,16 @@ function tellRoots() {
     watchParent(parent)
     return parent
   }
-  const watching = (prototype, method, before, after) => function (...args) {
-    let receiver
-    try {
-      receiver = apply(isPrototypeOf, prototype, [this])
-    } catch {
-      // Leave a receiver with a throwing proxy trap to the native method.
+  const watching = (prototype, method, before, after) => {
+    const receiver = brand(prototype)
+    return function (...args) {
+      // Leave what the native method refuses (a proxy too) to it.
+      if (!receiver(this)) return apply(method, this, args)
+      const parent = before(this, args)
+      const result = apply(method, this, args)
+      if (after) after(this, args, parent, result)
+      return result
     }
-    if (!receiver) return apply(method, this, args)
-    const parent = before(this, args)
-    const result = apply(method, this, args)
-    if (after) after(this, args, parent, result)
-    return result
   }
   const watchMethods = (prototype, methods, before, after) => {
     for (const name of methods) {
@@ -686,10 +715,8 @@ function tellRoots() {
   // A clone of a host whose root is clonable carries a copy of that root, made by no attachShadow call. A clone that
   // holds an open root is told as a detached parent as the call returns, so each open root in it is watched from then.
   const holdsRoot = (n) => {
-    const all = apply(isPrototypeOf, element, [n]) ? elementAll
-      : apply(isPrototypeOf, DocumentFragment.prototype, [n]) ? fragmentAll
-      : apply(isPrototypeOf, Document.prototype, [n]) ? documentAll
-      : null
+    const type = isNode(n) ? apply(nodeTypeOf, n, []) : 0
+    const all = type === 1 ? elementAll : type === 11 ? fragmentAll : type === 9 ? documentAll : null
     if (!all) return false
     if (all === elementAll && apply(rootOf, n, [])) return true
     const list = apply(all, n, ['*'])
@@ -739,23 +766,21 @@ function tellRoots() {
   // into that document too) is refused by name and writes nothing, and so is plain markup while a default Trusted
   // Types policy is set, which rewrites it inside the call. While this document is parsing, a write that leaves a tag
   // open is refused too: the page's own markup after the script finishes that tag, and the name split across the two
-  // is in neither. Each write is read once and given as read. Once this document is parsed, any write into it is
+  // is in neither; and so is one that holds what the tag scan does not read (hidesTags), which can hide such a tag. A
+  // document is known by its readyState getter, so one whose prototype was taken away is still one. Each write is
+  // read once and given as read. Once this document is parsed, any write into it is
   // refused (it starts the document again).
   const { get: carriedIn, set: carryIn } = WeakMap.prototype
   const carried = new WeakMap()
-  const { prototype: documentPrototype } = Document
-  const isDocument = (target) => {
-    try {
-      return apply(isPrototypeOf, documentPrototype, [target])
-    } catch {
-      return false
-    }
-  }
+  const isDocument = brand(Document.prototype)
   const space = (c) => c === ' ' || c === '\t' || c === '\n' || c === '\f' || c === '\r'
   const letter = (c) => (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')
   /** Whether markup that starts outside a tag leaves one open: the tokenizer's tag states (HTML "Tokenization"), so a
-      quoted value that holds ">" keeps the tag open, and a slash reads as the space before an attribute. A comment
-      ends at its first ">" here, which can only call a tag open that the parser reads as comment text. */
+      quoted value that holds ">" keeps the tag open, and a slash reads as the space before an attribute. It has no
+      comment, CDATA, RCDATA, RAWTEXT or script data states: "<!" ends at its first ">" here, and an element's text is
+      read as tags, so markup that holds a comment, a CDATA section or such an element can read as closed and leave a
+      tag open (<!-- > <x title="--><template title=">" shadow). A write that holds any of them is refused while the
+      page is parsing before this is asked (hidesTags). */
   const leavesTagOpen = (markup) => {
     let at = 'data'
     for (let i = 0; i < markup.length; i++) {
@@ -775,6 +800,11 @@ function tellRoots() {
     }
     return at !== 'data'
   }
+  /** Whether markup holds what leavesTagOpen does not read: "<!" (a comment, a CDATA section, a doctype) or a start
+      tag of an element whose text is not markup (RCDATA, RAWTEXT, script data, plaintext) or that holds CDATA
+      sections (svg, math). */
+  const hidden = /<!|<(?:script|style|textarea|title|xmp|iframe|noembed|noframes|noscript|plaintext|svg|math)(?=[\t\n\f\r />]|$)/i
+  const hidesTags = (markup) => !!apply(exec, hidden, [markup])
   for (const [k, f] of [['write', write], ['writeln', writeln]])
     fix(Document.prototype, k, function (...a) {
       const target = this
@@ -791,7 +821,7 @@ function tellRoots() {
       const before = apply(carriedIn, carried, [target]) ?? ''
       // The last nine characters of what was asked of this document, written or not: the name is ten.
       apply(carryIn, carried, [target, apply(slice, before + text, [-9])])
-      if (apply(exec, rootName, [before + text]) || (plain && policyOf && apply(policyOf, trustedTypes, [])) || (page && leavesTagOpen(text)))
+      if (apply(exec, rootName, [before + text]) || (plain && policyOf && apply(policyOf, trustedTypes, [])) || (page && (hidesTags(text) || leavesTagOpen(text))))
         return void tell(win, `barkui-census-document.${k} declared`)
       return apply(f, target, plain ? [text] : a)
     })
