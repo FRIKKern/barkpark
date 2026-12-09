@@ -6300,6 +6300,7 @@ defmodule BarkparkWeb.Studio.DeskReadRedactionP2RegressionsTest do
     writer_before = :sys.get_state(view2.pid).socket.assigns
     assert writer_before.desk_viewer == nil
     assert writer_before.page_title == secret_title
+    assert has_element?(view2, "[data-desk-publish]:not([disabled])")
     assert render(view2) =~ secret_email
 
     demote!(c)
@@ -6329,6 +6330,7 @@ defmodule BarkparkWeb.Studio.DeskReadRedactionP2RegressionsTest do
     refreshed_assigns = :sys.get_state(view2.pid).socket.assigns
     assert %CallerContext{is_admin: false} = refreshed_assigns.desk_viewer
     assert refreshed_assigns.viewer_recheck_pending == true
+    refute has_element?(view2, "[data-desk-publish]:not([disabled])")
     assert refreshed_assigns.doc_titles == %{}
     assert refreshed_assigns.warm == %{}
     refute (refreshed_assigns.page_title || "") =~ secret_title

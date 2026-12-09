@@ -157,7 +157,7 @@ const DEFINITIONS = [
   {"key":"instance:method:_insertObjectBlock","owner":"index.js","exportSymbol":null,"static":false,"kind":"method","name":"_insertObjectBlock","async":false,"runtimeLength":2,"header":"_insertObjectBlock(type, bpBlock, opts = {}) ","bodySha256":"21ace1f95ed0c6269ec24c43d0c20725fb5720067d8bf84dbd66d153eafecdd0","wrapper":null,"wrapperSha256":null},
   {"key":"instance:method:_insertDeclaredObject","owner":"index.js","exportSymbol":null,"static":false,"kind":"method","name":"_insertDeclaredObject","async":false,"runtimeLength":1,"header":"_insertDeclaredObject(type) ","bodySha256":"5146880c3824fe3cb043bb935ef31b1b2b6309b653e3d3bc63caf94b3acf76b5","wrapper":null,"wrapperSha256":null},
   {"key":"instance:method:_mastersRoot","owner":"index.js","exportSymbol":null,"static":false,"kind":"method","name":"_mastersRoot","async":false,"runtimeLength":0,"header":"_mastersRoot() ","bodySha256":"44bbccb496ef18a2d8b371ce4bec166615081df996ea20506c2f1da1cd42e1b9","wrapper":null,"wrapperSha256":null},
-  {"key":"instance:method:_canSaveMaster","owner":"index.js","exportSymbol":null,"static":false,"kind":"method","name":"_canSaveMaster","async":false,"runtimeLength":1,"header":"_canSaveMaster(node) ","bodySha256":"7b0872d644861045a7e67bbd4faaa56b2314f65072ccdae6fd2e50f5e9b47805","wrapper":null,"wrapperSha256":null},
+  {"key":"instance:method:_canSaveMaster","owner":"index.js","exportSymbol":null,"static":false,"kind":"method","name":"_canSaveMaster","async":false,"runtimeLength":1,"header":"_canSaveMaster(node) ","bodySha256":"c527abac5cb3432337d11a7fa99ba19ed4d30544b11a5e56e96bd5ed4ede74b1","wrapper":null,"wrapperSha256":null},
   {"key":"instance:method:_saveMaster","owner":"index.js","exportSymbol":null,"static":false,"kind":"method","name":"_saveMaster","async":false,"runtimeLength":1,"header":"_saveMaster(node) ","bodySha256":"23d15eeabb7336da8af5de8483ac377352c007caecf665785b8a859271acc95e","wrapper":null,"wrapperSha256":null},
   {"key":"instance:method:_insertMaster","owner":"index.js","exportSymbol":null,"static":false,"kind":"method","name":"_insertMaster","async":false,"runtimeLength":1,"header":"_insertMaster(masterId, mode = null) ","bodySha256":"6767c743f0adab311b230c27dc3c2a2c453af1ef7db3cb14d2e74e435d512d97","wrapper":null,"wrapperSha256":null},
   {"key":"instance:method:_hostBuildsInserts","owner":"index.js","exportSymbol":null,"static":false,"kind":"method","name":"_hostBuildsInserts","async":false,"runtimeLength":0,"header":"_hostBuildsInserts() ","bodySha256":"28f296da8580dcf9073afdba9f8bdf3fdc90db00b8f05616852acb0c57773aa2","wrapper":null,"wrapperSha256":null},
@@ -522,8 +522,8 @@ const FILES = {
     "8b227c2d356c8f7fe1c22080206248cb863c92957db288d19cdc0740764f7689"
   ],
   "index.js": [
-    723,
-    "8a54408a54246c0281b654bdf94925f266143e9ef146b2942680474935364e5c"
+    724,
+    "f4ba12879471a1107a7fa2bfa4d952ed0cea5b531ec6816004a0d27d40429afc"
   ]
 };
 const COMMENTS = {"count":1171,"multisetSha256":"45d7399273427002f3e736807183441cf5b051e84d9787ef59f6c957ff4ff448"};

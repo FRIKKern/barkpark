@@ -10,7 +10,6 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.Delete do
 
   alias Barkpark.Content
   alias Barkpark.Content.Edges
-  alias Barkpark.Content.FixedDocuments
   alias Barkpark.Plugins.Sheets.Session
   alias BarkparkWeb.ScopeHelpers
   alias BarkparkWeb.Studio.Desk.PaneComponent
@@ -76,49 +75,22 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.Delete do
     doc = socket.assigns[:editor_doc]
     type = socket.assigns[:editor_type]
 
-    # A listed fixed document is not deleted, so its referrers are left as
-    # they are: the delete below meets the same refusal and says so.
-    disconnect? = doc && type && params["disconnect"] == "true" && deletable?(socket, doc, type)
+    if doc && type do
+      opts = Shared.hook_opts(socket)
 
-    # What the disconnect is about to rewrite, read first: a field in each
-    # stored row, a referring draft's included (the edge index has none), so
-    # the sentence counts the references it removed.
-    removed =
-      if disconnect?,
-        do: socket |> references_held(doc) |> Enum.map(&length(&1.fields)) |> Enum.sum(),
-        else: 0
+      {opts, removed} =
+        if params["disconnect"] == "true" do
+          removed = socket |> references_held(doc) |> Enum.map(&length(&1.fields)) |> Enum.sum()
+          {Keyword.put(opts, :disconnect_references, Shared.disconnect_opts(socket)), removed}
+        else
+          {opts, 0}
+        end
 
-    disconnect =
-      if disconnect?,
-        do:
-          Content.disconnect_references(
-            doc.doc_id,
-            socket.assigns.dataset,
-            Shared.disconnect_opts(socket)
-          ),
-        else: :ok
-
-    case disconnect do
-      {:error, {:outside_write_grant, denied}} ->
-        {:noreply,
-         socket
-         |> assign(show_delete: false, delete_refs: [])
-         |> put_flash(:error, Shared.outside_grant_disconnect_message(denied, "deleted"))}
-
-      {:error, reason} ->
-        {:noreply,
-         socket
-         |> assign(show_delete: false, delete_refs: [])
-         |> put_flash(:error, Content.Errors.to_envelope({:error, reason}).message)}
-
-      :ok ->
-        do_confirm_delete(params, socket, doc, type, removed)
+      result = delete_open_doc(socket, doc, type, opts)
+      delete_result(result, socket, doc, type, removed)
+    else
+      {:noreply, socket}
     end
-  end
-
-  defp deletable?(socket, doc, type) do
-    opts = Shared.hook_opts(socket)
-    FixedDocuments.check_delete(doc.doc_id, type, socket.assigns.dataset, opts) == :ok
   end
 
   @doc false
@@ -135,43 +107,39 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.Delete do
         ScopeHelpers.scope_opts(socket)
       )
 
-  defp do_confirm_delete(params, socket, doc, type, removed) do
-    if doc && type do
-      case delete_open_doc(socket, doc, type) do
-        {:error, {:halted, reason}} ->
-          {:noreply,
-           socket
-           |> assign(show_delete: false, delete_refs: [])
-           |> put_flash(:error, gettext("Delete cancelled: %{reason}", reason: reason))}
+  defp delete_result(result, socket, doc, type, removed) do
+    socket = assign(socket, show_delete: false, delete_refs: [])
 
-        {:ok, _} ->
-          new_path = Enum.take(socket.assigns.nav_path, length(socket.assigns.nav_path) - 1)
+    case result do
+      {:ok, _} ->
+        new_path = Enum.take(socket.assigns.nav_path, length(socket.assigns.nav_path) - 1)
 
-          {:noreply,
-           socket
-           |> assign(show_delete: false, delete_refs: [])
-           |> put_flash(:info, deleted_sentence(doc, params["disconnect"] == "true", removed))
-           |> push_patch(to: Shared.studio_path(socket, new_path, socket.assigns.dataset))
-           |> focus_after_delete(doc, type)}
+        {:noreply,
+         socket
+         |> put_flash(:info, deleted_sentence(doc, removed > 0, removed))
+         |> push_patch(to: Shared.studio_path(socket, new_path, socket.assigns.dataset))
+         |> focus_after_delete(doc, type)}
 
-        # One of the type's fixed documents (409 `fixed_document`): name it.
-        {:error, {:fixed_document, :delete, _type, _id}} ->
-          {:noreply,
-           socket
-           |> assign(show_delete: false, delete_refs: [])
-           |> put_flash(:error, fixed_sentence(doc))}
+      {:error, {:halted, reason}} ->
+        {:noreply,
+         put_flash(socket, :error, gettext("Delete cancelled: %{reason}", reason: reason))}
 
-        # A generic failure (not_found, rev_mismatch, …) must NOT be mistaken
-        # for success: the doc still exists, so close the modal but stay put
-        # and surface the error instead of silently navigating away.
-        {:error, _} ->
-          {:noreply,
-           socket
-           |> assign(show_delete: false, delete_refs: [])
-           |> put_flash(:error, gettext("Failed to delete"))}
-      end
-    else
-      {:noreply, socket}
+      {:error, {:fixed_document, :delete, _type, _id}} ->
+        {:noreply, put_flash(socket, :error, fixed_sentence(doc))}
+
+      {:error, {:disconnect_failed, {:outside_write_grant, denied}}} ->
+        {:noreply,
+         put_flash(socket, :error, Shared.outside_grant_disconnect_message(denied, "deleted"))}
+
+      {:error, {:disconnect_failed, reason}} ->
+        {:noreply,
+         put_flash(socket, :error, Content.Errors.to_envelope({:error, reason}).message)}
+
+      {:error, :publish_not_permitted} = error ->
+        {:noreply, put_flash(socket, :error, Content.Errors.to_envelope(error).message)}
+
+      {:error, _} ->
+        {:noreply, put_flash(socket, :error, gettext("Failed to delete"))}
     end
   end
 
@@ -179,26 +147,20 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.Delete do
   # (debounce or terminate) and upsert the sheet back. Discard it on both
   # sides of the delete: before, so nothing is pending; after, in case a
   # collaborator's edit restarted it in between.
-  defp delete_open_doc(socket, doc, "sheet") do
+  defp delete_open_doc(socket, doc, "sheet", opts) do
     slug = Content.published_id(doc.doc_id)
     scope = GridData.session_scope(%{doc: doc})
 
     :ok = Session.discard(slug, socket.assigns.dataset, scope)
 
-    result =
-      Content.delete_document(
-        doc.doc_id,
-        "sheet",
-        socket.assigns.dataset,
-        Shared.hook_opts(socket)
-      )
+    result = Content.delete_document(doc.doc_id, "sheet", socket.assigns.dataset, opts)
 
     :ok = Session.discard(slug, socket.assigns.dataset, scope)
     result
   end
 
-  defp delete_open_doc(socket, doc, type) do
-    Content.delete_document(doc.doc_id, type, socket.assigns.dataset, Shared.hook_opts(socket))
+  defp delete_open_doc(socket, doc, type, opts) do
+    Content.delete_document(doc.doc_id, type, socket.assigns.dataset, opts)
   end
 
   # The editor that held focus is gone after a delete, so focus fell to
