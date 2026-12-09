@@ -99,7 +99,8 @@ defmodule BarkparkWeb.Studio.Desk.RevisionView do
 
   defp read(socket, key, rev_id, dataset, type, id, viewer) do
     with {:ok, rev} <- Content.get_revision(rev_id, dataset, ScopeHelpers.scope_opts(socket)),
-         true <- rev.type == type and Content.published_id(rev.doc_id) == Content.published_id(id),
+         true <-
+           rev.type == type and Content.published_id(rev.doc_id) == Content.published_id(id),
          %{} = doc <- socket.assigns[:editor_doc] do
       schema = socket.assigns[:editor_schema]
       # A viewer reads it as the editor shows it: redacted (`ViewerClamp`).
@@ -358,13 +359,13 @@ defmodule BarkparkWeb.Studio.Desk.RevisionView do
         </div>
       </div>
       <style>
-        .dk .revision-footer { margin: 4px; padding: 8px 8px 8px 12px; align-items: center; border-radius: 3px; background: var(--dk-caution-card-bg); }
-        .dk .revision-footer .save-state { display: inline-flex; align-items: center; gap: 8px; color: var(--dk-warn-fg); }
-        .dk .revision-footer .save-state strong { color: var(--dk-caution-card-fg); }
-        .dk .revision-footer .save-state svg { flex: none; color: var(--dk-caution-dot); }
+        .dk .revision-footer { margin: 4px; padding: 8px 8px 8px 12px; align-items: center; border-radius: var(--bark-corner); corner-shape: var(--bark-knit); background: var(--bark-base-warning-soft); }
+        .dk .revision-footer .save-state { display: inline-flex; align-items: center; gap: 8px; color: var(--bark-base-warning-text); }
+        .dk .revision-footer .save-state strong { color: var(--bark-base-warning-text); }
+        .dk .revision-footer .save-state svg { flex: none; color: var(--bark-base-warning-text); }
         .dk .revision-footer .dk-revert { margin-left: auto; }
         .dk .dk-confirm { width: 320px; padding: 0; }
-        .dk .dk-confirm p { margin: 0; padding: 16px; font-size: 13px; border-bottom: 1px solid var(--dk-border); }
+        .dk .dk-confirm p { margin: 0; padding: 16px; font-size: 13px; border-bottom: 1px solid var(--bark-base-border); }
         .dk .dk-confirm .confirm-actions { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; padding: 8px; }
         @media (pointer: coarse) { .dk .dk-confirm .btn { min-height: 44px; } }
       </style>

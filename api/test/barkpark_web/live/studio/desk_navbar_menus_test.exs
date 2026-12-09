@@ -98,7 +98,7 @@ defmodule BarkparkWeb.Studio.DeskNavbarMenusTest do
 
     test "the old Studio keeps its own bar: no .navbar, the old switcher, the theme toggle and Sign out",
          c do
-      {:ok, view, html} = live(c.conn, c.studio <> "/media")
+      {:ok, view, html} = live(c.conn, c.studio)
 
       assert html =~ ~s(<div class="studio-bar" id="studio-bar")
       refute has_element?(view, ".navbar")

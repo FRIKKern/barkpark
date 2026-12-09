@@ -1,7 +1,7 @@
 // One full reading of a part's stage in the view the page is in: every control's
 // boundary, and every text run and graphic read from pixels (see drawn.mjs and
 // boundary.mjs). All of it goes through the check's own isolated world and CDP.
-import { capture } from './capture.mjs'
+import { capture, primeCapture } from './capture.mjs'
 import { UNNAMED } from './layers.mjs'
 const fmt = (n) => n.toFixed(2)
 /** What this process's readings left out because nothing in them reads it: readings made, those with a named box
@@ -27,19 +27,7 @@ export async function readView(page, part, waits = []) {
   // The stage's box, widened to whole CSS pixels (so whole device pixels too): a capture's pixels are the page's own.
   // With a box of the part's layers open in the top layer, the capture covers that box too, and what the page draws
   // behind it is captured first with the open boxes hidden (layers.mjs), when anything in them stands on it.
-  // One call to the page asks both, in this order: rest first, then whether its first full-page shot is taken.
-  const shotOnce = await world(async () => (await window.__barkCheck.still('a reading'), window.__barkFullShot === true))
-  // A page's first shot is a full-page one (capture.mjs), and that shot lays the page out again: Playwright's drops a
-  // phone's coarse pointer, and text above the stage can take another height, so the stage can stand elsewhere after
-  // it. On a page with no such shot yet, one is taken of the stage first and thrown away; everything is measured after.
-  if (!shotOnce) {
-    await shoot(await world((s) => {
-      const r = document.querySelector(s).getBoundingClientRect()
-      const [x, y] = [Math.floor(r.left + scrollX), Math.floor(r.top + scrollY)]
-      return { x, y, w: Math.max(1, Math.ceil(r.right + scrollX) - x), h: Math.max(1, Math.ceil(r.bottom + scrollY) - y) }
-    }, sel))
-    await world(() => window.__barkCheck.still('a reading'))
-  }
+  await primeCapture(page, world, sel, 'a reading')
   // A checked page holds no shadow root of its own (no part makes one): one found, of any mode, is red by name, as
   // the check does not read inside it. The browser's own roots (an input's, a select's) are not the page's.
   if (page.barkCdp) {
@@ -92,7 +80,7 @@ async function readNow(page, part, waits, { sel, world, scale, shoot, clip }) {
   const bounds = await world(([s, t]) => window.__barkCheck.boundaries(document.querySelector(s), t), [sel, part.json.textOnly ?? []])
   // The things of the view and, for any not yet drawn alone, their references, drawn and measured in the
   // reference tab (see drawn.mjs) so the page under test is never laid out differently.
-  const { missing, graphics } = await world((s) => window.__barkCheck.things(document.querySelector(s)), sel)
+  const { missing, graphics, marks } = await world((s) => window.__barkCheck.things(document.querySelector(s)), sel)
   if (missing.length) {
     const specs = await world((keys) => window.__barkCheck.specs(keys), missing)
     const ref = page.barkRef
@@ -116,10 +104,12 @@ async function readNow(page, part, waits, { sel, world, scale, shoot, clip }) {
       await window.__barkCheck.frame()
     })
     drawn = await shoot(clip)
-    // The capture with every graphic unpainted is read for the reading's graphics alone (judge, drawn.mjs): a
-    // reading with none takes no such capture.
+    // Only take a capture with graphics or marks unpainted when the reading uses it (judge, drawn.mjs).
     if (!graphics) skipped.graphics++
-    for (const what of graphics ? ['glyphs', 'graphics'] : ['glyphs']) {
+    const captures = ['glyphs']
+    if (graphics) captures.push('graphics')
+    if (marks) captures.push('marks')
+    for (const what of captures) {
       await world(async (w) => (window.__barkCheck.unpaint(w), await window.__barkCheck.frame()), what)
       without[what] = await shoot(clip)
     }
@@ -132,7 +122,7 @@ async function readNow(page, part, waits, { sel, world, scale, shoot, clip }) {
     })
   }
   const pairs = waits.map((w) => [w.text, w.ground])
-  const seen = await world(([a, b, c, cl, k, s, p]) => window.__barkCheck.judge(a, b, c, cl, k, document.querySelector(s), p), [drawn, without.glyphs, without.graphics ?? null, clip, scale, sel, pairs])
+  const seen = await world(([a, b, c, m, cl, k, s, p]) => window.__barkCheck.judge(a, b, c, m, cl, k, document.querySelector(s), p), [drawn, without.glyphs, without.graphics ?? null, without.marks ?? null, clip, scale, sel, pairs])
   return { ...seen, bounds }
 }
 
@@ -154,7 +144,7 @@ export function verdict(view, where = '', waits = []) {
       const label = t.match !== undefined
       if (t.draws && label && t.match < weakest.label.match) weakest.label = { match: t.match, at: t.at }
       if (t.draws && !label && t.share !== null) weakest.share = Math.min(weakest.share, t.share)
-      if (!t.draws) fails.push(`${where}${kind} does not draw at ${t.at}`)
+      if (!t.draws) fails.push(`${where}${t.mark ? 'mark' : kind} does not draw at ${t.at}`)
       else if (label && t.match < MATCH_MIN) fails.push(`${where}label is not drawn as itself: ${fmt(t.match)} of it matches its own words drawn alone, needs ${MATCH_MIN}, at ${t.at}`)
       else if (!label && t.share !== null && t.share < 0.9) fails.push(`${where}${kind === 'text' ? 'label' : 'graphic'} is cut: ${Math.round(t.share * 100)}% of it draws at ${t.at}`)
       else if (!t.quiet) {
@@ -165,7 +155,10 @@ export function verdict(view, where = '', waits = []) {
         }
         if (t.ratio < weakest[kind].ratio) weakest[kind] = { ratio: t.ratio, at: t.at }
         if (w) fails.push(`${where}drawn text ${fmt(t.ratio)}:1 at ${t.at}, under the ${w.measured}:1 its wait on the sheet records`)
-        else if (t.ratio < NEEDS[kind]) fails.push(`${where}drawn ${kind} ${fmt(t.ratio)}:1 at ${t.at}`)
+        else if (t.ratio < NEEDS[kind]) {
+          if (t.mark) fails.push(`${where}drawn mark ${fmt(t.ratio)}:1 against its fill at ${t.at}, needs ${NEEDS.graphic}:1`)
+          else fails.push(`${where}drawn ${kind} ${fmt(t.ratio)}:1 at ${t.at}`)
+        }
       }
     }
   }

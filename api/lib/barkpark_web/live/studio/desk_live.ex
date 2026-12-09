@@ -18,9 +18,8 @@ defmodule BarkparkWeb.Studio.DeskLive do
 
   The last document of the chain is edited by the Studio's own editor
   (`StudioLive` loads it and takes its events); the other panes are
-  read-only. Workspace admins only while it is a slice; anyone else lands on
-  the Studio, and so does an admin whose seat is cut while the desk is open
-  (`seats_rechecked/1`).
+  read-only. LiveScope admits workspace seats with read access and rechecks
+  them when a seat changes.
 
   This module is the page: the URL, the tree, the panes in order, and the
   reads kept from a hover. The rest lives beside it, and the callbacks here
@@ -29,7 +28,7 @@ defmodule BarkparkWeb.Studio.DeskLive do
     * `BarkparkWeb.Studio.Desk.EditorHost`  the active document's editor
     * `BarkparkWeb.Studio.Desk.LiveRefresh` someone else saved
     * `BarkparkWeb.Studio.Desk.Style`       the desk's CSS
-    * `BarkparkWeb.Studio.Desk.DocStyle`    the document pane's look (TanStack's)
+    * `BarkparkWeb.Studio.Desk.DocStyle`    the document pane's BarkUI styles
   """
 
   require Logger
@@ -40,6 +39,7 @@ defmodule BarkparkWeb.Studio.DeskLive do
   alias Barkpark.Structure
   alias BarkparkWeb.ScopeHelpers
   alias BarkparkWeb.Studio.Desk.Bulk
+  alias BarkparkWeb.Studio.Desk.CommentsPanel
   alias BarkparkWeb.Studio.Desk.DocClip
   alias BarkparkWeb.Studio.Desk.DocFrame
   alias BarkparkWeb.Studio.Desk.DocUndo
@@ -72,6 +72,7 @@ defmodule BarkparkWeb.Studio.DeskLive do
   alias BarkparkWeb.Studio.Desk.Tree
   alias BarkparkWeb.Studio.Desk.Vision
   alias BarkparkWeb.Studio.Desk.VisionListen
+  alias BarkparkWeb.Studio.Desk.VisionSaved
   alias BarkparkWeb.Studio.Desk.WhoMenu
   alias BarkparkWeb.Studio.StructureCopy
   alias BarkparkWeb.Studio.StudioLive.Handlers.ArrayItems
@@ -102,11 +103,11 @@ defmodule BarkparkWeb.Studio.DeskLive do
     # that would carry it.
     # Nor does one longer than any name can be (the Studio's tabs would
     # compile it into a pattern: Regex.CompileError at 100,000 bytes).
-    named?(dataset) || raise NotFound
+    validate_dataset!(dataset)
 
     # The active document is edited by the Studio's own editor, so this page
     # mounts as the Studio does: the same state, capability gate and quota gate.
-    {:ok, socket} = EditorHost.mount(params, session, socket)
+    {:ok, socket} = EditorHost.mount(params, session, assign(socket, :desk_seat_only?, true))
 
     socket =
       socket
@@ -147,6 +148,7 @@ defmodule BarkparkWeb.Studio.DeskLive do
         :editor_rejoin_form,
         RejoinForm.from_params(connected?(socket) && get_connect_params(socket))
       )
+      |> assign(:desk_publish?, publish_allowed?(socket.assigns))
       |> Bulk.init()
       # The navbar's Tasks sidebar (`TasksPanel`): offered while the Tasks
       # plugin is on for the workspace, closed until its button is pressed.
@@ -158,25 +160,63 @@ defmodule BarkparkWeb.Studio.DeskLive do
       |> assign(desk_search_limit: Search.limit(), desk_search_drawn: Search.step())
       |> LiveRefresh.init()
 
-    if socket.assigns[:shares_admin?], do: {:ok, socket}, else: {:ok, leave(socket)}
+    {:ok, socket}
   end
 
-  # A non-admin lands on the Studio, whose editor draws a viewer's document
-  # redacted; the desk's editor holds what it read for an admin.
-  defp leave(socket) do
-    push_navigate(socket,
-      to: Paths.studio_path(socket.assigns.scope_prefix, [], socket.assigns.dataset)
-    )
-  end
-
-  @doc """
-  A seat in the workspace changed while the desk is open
-  (`BarkparkWeb.LiveScope`, after read admission passed again): an admin
-  whose seat was cut leaves the desk, as one is sent off at mount
-  (task-7917d1c85dccfa1e).
-  """
+  @doc "Update the open Desk after LiveScope rechecks its workspace seat."
   def seats_rechecked(socket) do
-    if Caps.admin?(socket), do: socket, else: socket |> assign(:shares_admin?, false) |> leave()
+    previous_caps = socket.assigns[:caps]
+    previous_viewer = socket.assigns[:desk_viewer]
+    previous_publish? = socket.assigns[:desk_publish?]
+    caps = Caps.derive(socket)
+
+    socket =
+      socket
+      |> assign(caps: caps, shares_admin?: Caps.admin?(socket), scope: fresh_scope(socket))
+      |> then(&assign(&1, :desk_publish?, publish_allowed?(&1.assigns)))
+      |> VisionListen.recheck_seat()
+
+    socket =
+      case fresh_viewer(socket, "desk seat change") do
+        {:ok, viewer} -> LiveRefresh.sync_viewer_with_refs(socket, viewer)
+        :error -> LiveRefresh.sync_viewer(socket, Barkpark.Content.CallerContext.anonymous())
+      end
+
+    if caps != previous_caps or socket.assigns[:desk_viewer] != previous_viewer or
+         socket.assigns[:desk_publish?] != previous_publish? do
+      socket
+      |> assign(
+        desk_bulk: %{},
+        desk_bulk_confirm: nil,
+        desk_used_in: nil,
+        desk_schedule: nil,
+        show_shares: false,
+        shares_rows: [],
+        item_share_open: false,
+        item_share_links: [],
+        show_delete: false,
+        show_discard: false,
+        show_unpublish_guard: false,
+        confirm_modal: nil
+      )
+      |> SchedulePublish.follow()
+      |> recheck_group_menus(previous_viewer)
+    else
+      socket
+    end
+  end
+
+  defp publish_allowed?(assigns),
+    do: Caps.write_capable?(assigns, assigns[:caps] || %{}) and not Caps.publish_refused?(assigns)
+
+  defp recheck_group_menus(%{assigns: assigns} = socket, previous_viewer) do
+    if assigns[:desk_viewer] != previous_viewer and
+         Enum.any?(assigns.desk_panes, &(&1.pane.kind == :menu)) do
+      {:noreply, socket} = route(assigns.desk_route_params, assigns.desk_uri, socket)
+      socket
+    else
+      socket
+    end
   end
 
   @impl true
@@ -186,7 +226,7 @@ defmodule BarkparkWeb.Studio.DeskLive do
     if LeaveGuard.ask?(socket) and not LeaveGuard.keeps?(socket, params) do
       {:noreply, LeaveGuard.ask(socket, {:patch, params, uri})}
     else
-      socket = assign(socket, desk_leave: nil, desk_leave_pass: false)
+      socket = assign(socket, desk_leave: nil, desk_leave_pass: false, desk_route_params: params)
       {:noreply, socket} = route(params, uri, socket)
       # Vision's Listen ends when Vision is left or the page's dataset changes.
       {:noreply, VisionListen.follow(socket)}
@@ -216,7 +256,8 @@ defmodule BarkparkWeb.Studio.DeskLive do
            desk_tool: :vision,
            page_title: gettext("Vision"),
            vision_datasets: Vision.datasets(socket.assigns)
-         )}
+         )
+         |> then(&assign(&1, vision_saved: VisionSaved.mount(&1)))}
 
       true ->
         follow(params, uri, socket)
@@ -224,6 +265,9 @@ defmodule BarkparkWeb.Studio.DeskLive do
   end
 
   # Joined as `follow/3` joins it, so it takes what that takes.
+  @doc false
+  def validate_dataset!(dataset), do: named?(dataset) || raise(NotFound)
+
   defp named?(dataset), do: Text.text?(dataset) and byte_size(dataset) <= @dataset_max
 
   defp reads_doc?(panes), do: Enum.any?(panes, &(&1.kind == :doc))
@@ -235,33 +279,35 @@ defmodule BarkparkWeb.Studio.DeskLive do
     # The router hands the splat over as decoded path segments; a param value
     # with a slash in it (`inspect=sanity/structure/history`) spans several.
     splat = params |> Map.get("panes", []) |> Enum.join("/") |> Text.text_only()
-    scope = fresh_scope(socket)
-    # The workspace's locale, as the Studio puts it on every patch: the tree
-    # below is drawn, and keyed (`EditorBuild.key/3`), in it.
-    BarkparkWeb.StudioLocale.put(socket.assigns[:current_workspace])
-    desk = desk(socket.assigns.desk, dataset, scope, socket.assigns)
-    # Read in the page's perspective (`?perspective=published`), as TanStack's.
-    panes = splat |> Tree.parse(desk.root) |> Panes.with_perspective(Panes.perspective(uri))
-    desk = expand_open(desk, panes, dataset, scope)
-
-    nodes = Tree.nodes_of(panes, desk.root, desk.nodes)
-
-    # Who the panes' reads redact for (`PaneComponent.read/5`), asked on
-    # a patch whose panes include a document (both read-only panes and a
-    # final document pane). Asked before building `views` so a restricted
-    # viewer never seeds document panes — including a pending final editor
-    # frame — with cached writer titles.
     previous_viewer = socket.assigns[:desk_viewer]
 
     {viewer, viewer_rechecked?, viewer_failed?} =
-      if reads_doc?(panes) do
-        case fresh_viewer(socket, "desk patch") do
-          {:ok, fresh} -> {fresh, true, false}
-          :error -> {Barkpark.Content.CallerContext.anonymous(), false, true}
-        end
-      else
-        {nil, false, false}
+      case fresh_viewer(socket, "desk patch") do
+        {:ok, fresh} -> {fresh, true, false}
+        :error -> {Barkpark.Content.CallerContext.anonymous(), false, true}
       end
+
+    scope = fresh_scope(socket)
+    BarkparkWeb.StudioLocale.put(socket.assigns[:current_workspace])
+
+    desk = desk(socket.assigns.desk, dataset, scope, socket.assigns)
+
+    # Read in the page's perspective (`?perspective=published`), as TanStack's.
+    panes = splat |> Tree.parse(desk.root) |> Panes.with_perspective(Panes.perspective(uri))
+
+    desk =
+      if viewer_failed? or desk[:group_viewer] != viewer do
+        Map.merge(desk, %{nodes: Tree.index(desk.root), group_viewer: viewer})
+      else
+        desk
+      end
+
+    desk =
+      if viewer_failed?,
+        do: desk,
+        else: expand_open(desk, panes, dataset, PaneComponent.with_viewer(scope, viewer))
+
+    nodes = Tree.nodes_of(panes, desk.root, desk.nodes)
 
     viewer_restricted? = not is_nil(viewer)
     viewer_changed? = viewer_rechecked? and viewer != previous_viewer
@@ -292,6 +338,11 @@ defmodule BarkparkWeb.Studio.DeskLive do
 
     titles = Map.take(socket.assigns.titles, keep_ids)
     last = List.last(views)
+
+    comments_opened? =
+      CommentsPanel.open?(last.pane) and
+        !CommentsPanel.open?(List.last(socket.assigns[:chain] || []))
+
     # Following a hit (or any link) puts the search away. The Inspect dialog
     # is open while the URL says so (`inspect=on` on the last document, as
     # Sanity's), so Back after closing it opens it again.
@@ -335,6 +386,7 @@ defmodule BarkparkWeb.Studio.DeskLive do
         desk_uri: uri,
         desk_tool: nil,
         vision_datasets: [],
+        vision_saved: nil,
         titles: titles,
         doc_titles: if(drop_writer_state?, do: %{}, else: socket.assigns.doc_titles),
         warm: if(drop_writer_state?, do: %{}, else: socket.assigns.warm),
@@ -394,7 +446,7 @@ defmodule BarkparkWeb.Studio.DeskLive do
           socket
       end
 
-    socket = socket |> EditorHost.follow(panes, dataset) |> left(socket.assigns)
+    socket = socket |> EditorHost.follow(panes, dataset, comments_opened?) |> left(socket.assigns)
 
     # The pane's frame goes out with this patch; the editor follows in the
     # next message, so a click is answered before the document is loaded.
@@ -460,7 +512,8 @@ defmodule BarkparkWeb.Studio.DeskLive do
     with true <- String.starts_with?(path, base <> "/"),
          true <- byte_size(path) - byte_size(base) <= @splat_max,
          splat = path |> String.replace_prefix(base <> "/", "") |> Text.text_only(),
-         chain = splat |> Tree.parse(desk.root) |> Panes.with_perspective(Panes.perspective(href)),
+         perspective = Panes.perspective(href),
+         chain = splat |> Tree.parse(desk.root) |> Panes.with_perspective(perspective),
          last = List.last(chain),
          # A list in the sort its pane will read in: the pane takes this read.
          sort = ListMenu.kept(socket.assigns.list_sorts, desk.menus, last[:type]),
@@ -693,6 +746,14 @@ defmodule BarkparkWeb.Studio.DeskLive do
   def handle_event("desk-comment-post" = event, params, socket),
     do: FieldComments.handle_event(event, params, socket)
 
+  # The Comments inspector: its Open / Resolved, the field a count opened
+  # it at, and a thread's Resolve and Re-open (`CommentsPanel`).
+  def handle_event("desk-comments-" <> _ = event, params, socket),
+    do: CommentsPanel.handle_event(event, params, socket)
+
+  def handle_event("desk-comment-state" = event, params, socket),
+    do: CommentsPanel.handle_event(event, params, socket)
+
   # The header menu's Copy document and Paste document (`DocClip`).
   def handle_event("desk-doc-" <> _ = event, params, socket),
     do: DocClip.handle_event(event, params, socket)
@@ -744,6 +805,10 @@ defmodule BarkparkWeb.Studio.DeskLive do
   # Vision's Listen and its Stop (`VisionListen`).
   def handle_event("vision-listen-" <> _ = event, params, socket),
     do: VisionListen.handle_event(event, params, socket)
+
+  # Vision's saved queries (`VisionSaved`).
+  def handle_event("vision-saved-" <> _ = event, params, socket),
+    do: VisionSaved.handle_event(event, params, socket)
 
   # The rest is the editor's; a list's buttons (`array_op`) are a step of the
   # document's undo when they landed (`DocUndo`).
@@ -907,7 +972,7 @@ defmodule BarkparkWeb.Studio.DeskLive do
       nil ->
         {:noreply, socket}
 
-      %{pane: %{kind: :doc}} = view ->
+      %{pane: %{kind: kind}} = view when kind in [:doc, :list] ->
         if viewer == socket.assigns[:desk_viewer],
           do: {:noreply, apply_pane_title(socket, panes, view, id, title)},
           else: {:noreply, socket}
@@ -999,13 +1064,19 @@ defmodule BarkparkWeb.Studio.DeskLive do
   # receipt census reads the hook (LIVEVIEW-HOOK-FN-RESOLVES).
   defp leave_follow(socket), do: LeaveGuard.follow(socket)
 
+  defp tasks_caller_context(assigns) do
+    caller = assigns.desk_viewer || assigns.scope[:caller_context]
+
+    if caller && not assigns.caps.admin,
+      do: Barkpark.Content.CallerContext.without_admin(caller),
+      else: caller
+  end
+
   @impl true
   def render(assigns) do
     ~H"""
-    <Style.sheet />
+    <Style.sheet barkui_loaded?={assigns[:desk_chrome?] == true} />
     <DocStyle.sheet />
-    <BarkparkWeb.Studio.Desk.NavbarStyle.sheet />
-    <BarkparkWeb.Studio.Desk.NavDrawerStyle.sheet />
     <BarkparkWeb.Studio.Desk.VisionStyle.sheet :if={@desk_tool == :vision} />
     <BarkparkWeb.Studio.Desk.TasksStyle.sheet :if={@desk_tasks?} />
     <div
@@ -1027,6 +1098,8 @@ defmodule BarkparkWeb.Studio.DeskLive do
       perspective={Panes.perspective(@desk_uri)}
       actor={BarkparkWeb.Studio.Desk.TaskStatus.actor(assigns)}
       write_authz={BarkparkWeb.Studio.Desk.TaskWriteGate.authz(assigns)}
+      caller_context={tasks_caller_context(assigns)}
+      writable?={is_nil(@desk_viewer)}
     />
     <%!-- The search is a dialog, as the TanStack Studio's: the navbar's
           search button (`data-desk-search-open`), Cmd+K and "/" open it
@@ -1081,6 +1154,7 @@ defmodule BarkparkWeb.Studio.DeskLive do
       class="pane-layout panes dk"
       id="desk-panes"
       data-testid="panes"
+      data-skin={Barkpark.Tenancy.workspace_theme(@current_workspace)}
       role={if is_nil(@active), do: "main"}
       data-focus-mode={@desk_focus != nil}
       data-desk-expand={gettext("Expand %{title}", title: "%{title}")}
@@ -1115,6 +1189,11 @@ defmodule BarkparkWeb.Studio.DeskLive do
         datasets={@vision_datasets}
         scope_prefix={@scope_prefix}
       />
+      <VisionSaved.panel
+        :if={@desk_tool == :vision and @vision_saved}
+        saved={@vision_saved}
+        skin={Barkpark.Tenancy.workspace_theme(@current_workspace)}
+      />
       <%!-- One loop, so the panes are in the page in chain order: the layout
             and the keys read that order. --%>
       <%= for view <- @desk_panes, @desk_tool != :vision do %>
@@ -1133,7 +1212,11 @@ defmodule BarkparkWeb.Studio.DeskLive do
         node={view.node}
         follows={view.follows}
         hint={view.title}
-        hold={view.index == length(@desk_panes) - 1 and @pending != nil}
+        hold={
+          (view.index == length(@desk_panes) - 1 and @pending != nil) or
+            (@viewer_recheck_pending and view.pane.kind in [:doc, :list] and
+               @desk_viewer == Barkpark.Content.CallerContext.anonymous())
+        }
         warm={HoverRead.pane_data(@warm, view.key, @desk_viewer)}
         panes={@chain}
         base={@base}
@@ -1142,13 +1225,17 @@ defmodule BarkparkWeb.Studio.DeskLive do
         dataset={@dataset}
         scope={@scope}
         viewer={@desk_viewer}
+        seat_authz={Map.take(assigns, [:api_token, :current_user, :current_workspace])}
+        seat_caps={Map.take(@caps, [:read, :write, :admin])}
         list_sort={ListMenu.kept(@list_sorts, @desk.menus, view.pane[:type])}
         orderings={menu(@desk, view).orderings}
-        choices={@desk.new[view.pane[:type]] || []}
+        choices={if is_nil(@desk_viewer), do: @desk.new[view.pane[:type]] || [], else: []}
+        writable?={is_nil(@desk_viewer)}
+        admin?={@shares_admin?}
         sorts={menu(@desk, view).sorts}
         default={menu(@desk, view).default}
         focus={FocusMode.of(assigns, view)}
-        bulk={Bulk.of(assigns, view.id)}
+        bulk={if @shares_admin?, do: Bulk.of(assigns, view.id)}
         bulk_confirm={@desk_bulk_confirm && @desk_bulk_confirm.pane == view.id && @desk_bulk_confirm}
         held={BarkparkWeb.Studio.StudioLive.PageTitle.held(assigns, view.pane[:type])}
         frames={@desk.frames}
@@ -1256,7 +1343,7 @@ defmodule BarkparkWeb.Studio.DeskLive do
           %{deferred: {:group_by, _item, _idx}} = node ->
             open =
               node
-              |> Structure.expand(dataset, scope)
+              |> Structure.expand(dataset, group_scope(scope, dataset))
               |> StructureCopy.localize()
               |> Tree.normalize()
 
@@ -1269,6 +1356,21 @@ defmodule BarkparkWeb.Studio.DeskLive do
       _pane, desk ->
         desk
     end)
+  end
+
+  defp group_scope(scope, dataset) do
+    case scope[:viewer] do
+      nil ->
+        scope
+
+      viewer ->
+        Keyword.put(scope, :group_projection, fn type, docs ->
+          case Barkpark.Content.resolve_schema(type, dataset, scope) do
+            {:ok, schema} -> ViewerClamp.rows(docs, schema, viewer)
+            _ -> []
+          end
+        end)
+    end
   end
 
   # The earlier pane that reads the same document (a split sibling's first):

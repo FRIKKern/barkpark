@@ -125,6 +125,7 @@ defmodule BarkparkWeb.Studio.Desk.Rows do
     [
       scope: scope,
       scope_prefix: "",
+      desk_viewer: query[:viewer],
       list_limits: %{type => limit},
       list_offsets: %{type => Map.get(query, :offset, 0)},
       # A name is one of the type's `desk.sortOrderings`; anything else the

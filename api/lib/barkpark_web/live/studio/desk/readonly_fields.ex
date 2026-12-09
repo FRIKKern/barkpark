@@ -47,8 +47,11 @@ defmodule BarkparkWeb.Studio.Desk.ReadonlyFields do
     """
   end
 
-  @doc "Whether the desk shows the published version or an old revision in the form's place."
-  def readonly?(assigns), do: RevisionView.shown?(assigns) or PublishedView.shown?(assigns)
+  @doc "Whether the fields are displayed for a viewer, a published version or an old revision."
+  def readonly?(assigns),
+    do:
+      not is_nil(assigns[:desk_viewer]) or RevisionView.shown?(assigns) or
+        PublishedView.shown?(assigns)
 
   @doc """
   Whether `event` is refused by either view, as the editor's guard refuses it

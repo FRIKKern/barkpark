@@ -154,6 +154,20 @@ defmodule BarkparkWeb.Studio.StudioEnablementMemoTest do
            "a settings write did not drop the memo: #{inspect(per)}"
   end
 
+  test "a write in another workspace invalidates the tab menu's workspace catalog", %{conn: conn} do
+    other = Barkpark.TenancyFixtures.create_workspace!()
+    {view, _} = mount_counted(conn)
+    {_html, {_n, before}} = rerender_counted(view)
+    assert Map.get(before, "workspaces", 0) == 0
+
+    {:ok, _} = Tenancy.set_workspace_plugin_settings(other, %{"tickets" => %{"enabled" => true}})
+    {_html, {_n, after_write}} = rerender_counted(view)
+    assert Map.get(after_write, "workspaces", 0) == 1
+
+    {_html, {_n, settled}} = rerender_counted(view)
+    assert Map.get(settled, "workspaces", 0) == 0
+  end
+
   test "the memo holds the SAME answer an unmemoized read gives — before and after a toggle and an archive" do
     {:ok, ws} =
       Tenancy.create_workspace(%{
