@@ -1362,19 +1362,7 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.Fields do
     do: BarkparkWeb.Studio.StudioLive.Handlers.Tags.array_op(params, socket)
 
   def array_op(%{"action" => action} = params, socket) do
-    path = StudioLive.parse_path(params["path"] || "")
-
-    {field, key_path} =
-      case path do
-        [] ->
-          case params["field"] do
-            name when is_binary(name) -> {Shared.find_field(socket, name), [name]}
-            _ -> {nil, []}
-          end
-
-        _ ->
-          {Shared.find_field_by_path(socket, path), path}
-      end
+    {field, key_path} = array_target(params, socket)
 
     if is_nil(field) or key_path == [] do
       {:noreply, socket}
@@ -1439,6 +1427,20 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.Fields do
        |> row_draws()
        |> HeldFields.restore(held)
        |> RichTextRemote.DroppedRows.settled()}
+    end
+  end
+
+  @doc false
+  def array_target(params, socket) do
+    case StudioLive.parse_path(params["path"] || "") do
+      [] ->
+        case params["field"] do
+          name when is_binary(name) -> {Shared.find_field(socket, name), [name]}
+          _ -> {nil, []}
+        end
+
+      path ->
+        {Shared.find_field_by_path(socket, path), path}
     end
   end
 

@@ -17,10 +17,13 @@ defmodule BarkparkWeb.Studio.DeskRefArrayRowsRedactionTest do
 
   alias Barkpark.Accounts
   alias Barkpark.Content
+  alias Barkpark.Content.CallerContext
   alias Barkpark.Repo
   alias Barkpark.Tenancy
   alias Barkpark.Tenancy.Auth, as: TenancyAuth
   alias Barkpark.Tenancy.{Membership, Role, RolePermission}
+  alias BarkparkWeb.EditorPost
+  alias BarkparkWeb.Studio.Desk.Refs
 
   @dataset "production"
 
@@ -96,7 +99,10 @@ defmodule BarkparkWeb.Studio.DeskRefArrayRowsRedactionTest do
               "name" => "agents",
               "title" => "Agents",
               "type" => "arrayOf",
-              "of" => %{"type" => "reference", "to" => [%{"type" => agent_type}]}
+              "of" => %{
+                "type" => "reference",
+                "to" => [%{"type" => agent_type}, %{"type" => orphan_type}]
+              }
             },
             # The single reference the editor's strip follows.
             %{
@@ -236,6 +242,53 @@ defmodule BarkparkWeb.Studio.DeskRefArrayRowsRedactionTest do
     assert_push_event(view, "desk:ref-targets", %{refs: refs})
     assert %{path: "lead", id: c.orphan, missing: true} in refs
     refute inspect(refs) =~ c.orphan_secret
+
+    assert has_element?(view, ~s(#{row(2)} [data-desk-item-action="duplicate"][disabled]))
+
+    EditorPost.press(view, "array_op", %{
+      "action" => "duplicate_row",
+      "field" => "agents",
+      "path" => "doc[agents]",
+      "index" => "2",
+      "key" => "a3"
+    })
+
+    assert has_element?(
+             view,
+             ~s(#dk-flash [data-kind="error"]),
+             "Not duplicated: this field may not point at that document."
+           )
+
+    {doc, _, _} = Content.fetch_doc_with_draft(c.type, c.id, @dataset, c.scope)
+    assert Enum.map(doc.content["agents"], & &1["_ref"]) == [c.agent, c.gone, c.orphan]
+  end
+
+  test "a public-read viewer cannot resolve a target of a private type", c do
+    assert {:ok, schema} = Content.resolve_schema(c.orphan_type, @dataset, c.scope)
+
+    assert {:ok, _} =
+             Content.upsert_schema(
+               %{
+                 "name" => c.orphan_type,
+                 "title" => schema.title,
+                 "visibility" => "private",
+                 "fields" => schema.fields
+               },
+               @dataset,
+               c.scope
+             )
+
+    scope = Keyword.put(c.scope, :caller_context, %CallerContext{principal_type: :user})
+    assert %{type: type} = Refs.targets([c.orphan], @dataset, scope)[c.orphan]
+    assert type == c.orphan_type
+
+    viewer = %CallerContext{principal_type: :api_token, roles: ["public-read", "read"]}
+    scoped = Keyword.put(scope, :viewer, viewer)
+
+    assert Refs.targets([c.orphan], @dataset, scoped)[c.orphan] ==
+             %{id: c.orphan, type: nil, title: c.orphan}
+
+    assert Refs.type_of(c.orphan, @dataset, scoped) == nil
   end
 
   test "an orphaned target is unavailable to a restricted reader", c do

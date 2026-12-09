@@ -376,14 +376,6 @@ defmodule Barkpark.Content.Forms do
       image_post?(field, posted, coerced, stored) ->
         stored
 
-      # A keyed reference row given a target (a pick in the row's search,
-      # over the `{_key, _type}` placeholder Add item made, or a new target
-      # for a stored row) keeps its `_key` and the keys the form never drew:
-      # the input posts only the id (#26340 review).
-      field["type"] == "reference" and is_map(stored) and is_binary(stored["_key"]) and
-        is_map(coerced) and is_binary(coerced["_ref"]) ->
-        Map.merge(stored, coerced)
-
       # Edited Portable Text is rebuilt from the posted HTML against the
       # stored blocks, so a block the edit did not touch is kept verbatim and
       # a mark the editor has no UI for survives. A plugin-owned type
@@ -422,12 +414,26 @@ defmodule Barkpark.Content.Forms do
         coerced
         |> Enum.zip(posted_rows(posted, coerced))
         |> Enum.zip(stored)
-        |> Enum.map(fn {{p, raw}, s} -> restore_untouched(array_row_field(field, p), raw, s) end)
+        |> Enum.map(fn {{p, raw}, s} -> restore_positional_row(field, p, raw, s) end)
 
       true ->
         coerced
     end
   end
+
+  # A reference picker fills a keyed placeholder by posting only the target id.
+  defp restore_positional_row(
+         %{"of" => %{"type" => "reference"}},
+         %{"_ref" => ref, "_type" => "reference"} = picked,
+         _raw,
+         %{"_key" => key, "_type" => "reference"} = blank
+       )
+       when is_binary(ref) and is_binary(key) and not is_map_key(picked, "_key") and
+              not is_map_key(blank, "_ref"),
+       do: Map.merge(blank, picked)
+
+  defp restore_positional_row(field, row, raw, stored),
+    do: restore_untouched(array_row_field(field, row), raw, stored)
 
   # The rows as posted, beside the coerced ones, so a row is restored from what
   # the form sent (a richText subfield's HTML, see `posted_rich_text/3`). When

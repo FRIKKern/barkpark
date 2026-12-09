@@ -206,10 +206,10 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.ArrayItems do
   # `to` narrowed since it was stored), is refused, and nothing is written.
   # An empty row, and any row that is no reference, is copied as before.
   defp duplicable?(params, socket) do
-    with {field, path} <- key_path(socket, params),
+    with {%{} = field, [_ | _] = path} <- Fields.array_target(params, socket),
          list when is_list(list) <-
            StudioLive.list_value_at(socket.assigns[:editor_form] || %{}, path),
-         idx when is_integer(idx) <-
+         idx when is_integer(idx) and idx >= 0 and idx < length(list) <-
            Fields.press_idx(
              "duplicate_row",
              list,
@@ -235,10 +235,8 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.ArrayItems do
   defp allowed_target?(member, id, assigns) do
     case Refs.type_of(id, assigns.dataset, assigns[:scope] || []) do
       type when is_binary(type) ->
-        case Refs.target_types(%{fields: [member]}) do
-          :any -> true
-          types -> MapSet.member?(types, type)
-        end
+        types = FieldInputs.reference_types(member)
+        types == [] or type in types
 
       _ ->
         false

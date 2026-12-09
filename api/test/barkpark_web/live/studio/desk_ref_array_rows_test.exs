@@ -18,6 +18,7 @@ defmodule BarkparkWeb.Studio.DeskRefArrayRowsTest do
 
   alias Barkpark.Auth
   alias Barkpark.Content
+  alias Barkpark.Content.SchemaDefinition
   alias Barkpark.Tenancy
   alias BarkparkWeb.EditorPost
 
@@ -99,13 +100,18 @@ defmodule BarkparkWeb.Studio.DeskRefArrayRowsTest do
             },
             # Sanity's list shape: one reference member, and a reference
             # beside an object member.
-            %{"name" => "listed", "title" => "Listed", "type" => "arrayOf", "of" => [ref.(cat)]},
+            %{
+              "name" => "listed",
+              "title" => "Listed",
+              "type" => "arrayOf",
+              "of" => [Map.put(ref.(cat), "name", "reference")]
+            },
             %{
               "name" => "mixed",
               "title" => "Mixed",
               "type" => "arrayOf",
               "of" => [
-                ref.(cat),
+                Map.put(ref.(cat), "name", "reference"),
                 %{
                   "type" => "object",
                   "name" => "note",
@@ -309,12 +315,23 @@ defmodule BarkparkWeb.Studio.DeskRefArrayRowsTest do
     |> element(~s(#{@form} fieldset[data-field-name="categories"] > button.bp-array-btn-add))
     |> then(&EditorPost.press_on(view, &1))
 
-    assert length(stored(c)) == 3
+    assert [c1, c2, %{"_key" => key, "_type" => "reference"} = added] = stored(c)
+    assert is_binary(key)
+    refute Map.has_key?(added, "_ref")
     assert_push_event(view, "desk:item-open", %{path: "doc[categories]", index: 2})
 
     assert has_element?(view, ~s(#{row(2)}[data-ref-state="empty"]))
     assert view |> element(~s(#{row(2)} .dk-ref-label)) |> render() =~ "Reference to #{c.cat}"
     assert has_element?(view, ~s(#{row(2)} .dk-ref-search bp-reference-picker))
+
+    press(view, 0, "add-after")
+
+    assert [^c1, %{"_key" => after_key, "_type" => "reference"} = inserted, ^c2, ^added] =
+             stored(c)
+
+    assert is_binary(after_key) and after_key != key
+    refute Map.has_key?(inserted, "_ref")
+    assert_push_event(view, "desk:item-open", %{path: "doc[categories]", index: 1})
   end
 
   test "Add item before puts a keyed empty row there; the target picked keeps its key", c do
@@ -333,12 +350,18 @@ defmodule BarkparkWeb.Studio.DeskRefArrayRowsTest do
 
     assert has_element?(view, ~s(#{row(1)}[data-row-key="c1"] a[data-desk-ref]))
 
-    # An edit of another field leaves the placeholder as it is.
+    # Exercise the recursive validator with a real form autosave while the picker is blank.
+    assert {:ok, schema} = Content.resolve_schema(c.type, @dataset)
+    assert {:ok, _} = SchemaDefinition.parse(Map.from_struct(schema))
+    assert has_element?(view, ~s(#{row(0)} input[name="doc[categories][0]"][value=""]))
+
     view
     |> form(@form, %{"doc" => %{"notes" => "typed"}})
     |> render_change(%{"_target" => ["doc", "notes"]})
 
+    assert stored(c, "notes") == "typed"
     assert stored(c) == [blank, c1, c2]
+    assert has_element?(view, ~s(#{row(0)}[data-row-key="#{key}"][data-ref-state="empty"]))
 
     # The search's pick posts the id through the row's input: the row keeps its key.
     pick(view, "categories", 0, c.news)
@@ -349,9 +372,11 @@ defmodule BarkparkWeb.Studio.DeskRefArrayRowsTest do
              c2
            ]
 
-    assert eventually(fn ->
-             has_element?(view, ~s(#{row(0)}[data-row-key="#{key}"] a[data-desk-ref]))
-           end)
+    link = ~s(#{row(0)}[data-row-key="#{key}"] a[data-desk-ref])
+    assert eventually(fn -> has_element?(view, link, "News") end)
+
+    pick(view, "categories", 0, c.news)
+    assert has_element?(view, link, "News")
   end
 
   test "an unkeyed list's new row stays unkeyed, picked or not", c do
@@ -381,15 +406,26 @@ defmodule BarkparkWeb.Studio.DeskRefArrayRowsTest do
     assert has_element?(view, ~s(#{duplicate.(0)}[disabled]))
     refute has_element?(view, ~s(#{duplicate.(1)}[disabled]))
 
-    EditorPost.press(view, "array_op", %{
-      "action" => "duplicate_row",
-      "field" => "picks",
-      "path" => "doc[picks]",
-      "index" => "0",
-      "key" => "p1"
-    })
+    for params <- [%{"path" => "doc[picks]"}, %{}] do
+      EditorPost.press(
+        view,
+        "array_op",
+        Map.merge(params, %{
+          "action" => "duplicate_row",
+          "field" => "picks",
+          "index" => "0",
+          "key" => "p1"
+        })
+      )
 
-    assert stored(c, "picks") == c.stored["picks"]
+      assert has_element?(
+               view,
+               ~s(#dk-flash [data-kind="error"]),
+               "Not duplicated: this field may not point at that document."
+             )
+
+      assert stored(c, "picks") == c.stored["picks"]
+    end
 
     # A target `to` allows is copied, without the `_weak` the member does not declare.
     EditorPost.press_on(view, element(view, duplicate.(1)))
@@ -439,10 +475,10 @@ defmodule BarkparkWeb.Studio.DeskRefArrayRowsTest do
 
   test "an array of references inside an object keeps the picker's rows", c do
     view = desk(c)
-    box = ~s(#{@form} [data-field-name="inner"])
+    inner = ~s(#{@form} [data-field-name="box"] [data-subfield-name="inner"])
 
-    assert has_element?(view, ~s(#{box} bp-reference-picker))
-    refute has_element?(view, ~s(#{box} .dk-ref-array-row))
+    assert has_element?(view, ~s(#{inner} bp-reference-picker[value="#{c.opinion}"]))
+    refute has_element?(view, ~s(#{inner} .dk-ref-array-row))
   end
 
   test "a keyboard move puts the row in its new place", c do

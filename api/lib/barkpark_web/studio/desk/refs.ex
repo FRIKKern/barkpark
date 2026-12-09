@@ -191,8 +191,14 @@ defmodule BarkparkWeb.Studio.Desk.Refs do
   @doc "The type of the document `id`, whatever it is, or nil when it cannot be read."
   @spec type_of(String.t(), String.t(), keyword()) :: String.t() | nil
   def type_of(id, dataset, scope) do
-    case lookup([id], dataset, scope)[Content.published_id(id)] do
-      %{type: type} -> type
+    id = Content.published_id(id)
+    {viewer, scope} = Keyword.pop(scope, :viewer)
+
+    with %{type: type} <- lookup([id], dataset, scope)[id],
+         {:ok, schema} <- Content.resolve_schema(type, dataset, scope),
+         true <- readable_type?(schema, viewer) do
+      type
+    else
       _ -> nil
     end
   end
