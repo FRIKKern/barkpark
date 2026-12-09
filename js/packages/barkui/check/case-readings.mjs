@@ -18,6 +18,16 @@ export const CASE_READINGS = {
       "focus: a slider's hidden thumb input is read on its thumb: the ring base.css draws there passes once, and a thumb with no ring, no fill and no edge, or nothing to show, fails by name": 16.1,
     },
   },
+  localStageOverlap: {
+    // Provisional readings from the Mac Studio (Node 22, Playwright Chromium 1243).
+    // Replace them with the first hosted readings after splitting the cases.
+    cases: {
+      "a part is read with every other stage hidden but the one that follows it: another part's stage on the job's page draws nothing on its page": 7.4,
+      "paint from a stage turns an earlier part red and leaves its immediate predecessor green": 7.9,
+      "another stage's paint, as faint as the design's faintest shadow, turns a part red": 15.0,
+      "a stage with no visible clip in one view turns its part red": 5.8,
+    },
+  },
   surfaces: {
     job: 143871102204,
     run: 46994433020,
@@ -203,7 +213,6 @@ export const CASE_READINGS = {
       "a job's page prints its parts' stages and the one that follows each of them on the page of every part, and no other stage": 3.7,
       "a job prints each part's seconds against its limit, and names the parts over two thirds of it or that none is": 1.4,
       "a job reads its parts with every part's sheet: a rule of a part outside the job that styles its stage is read": 1.2,
-      "a part is read with every other stage hidden but the one that follows it: another part's stage on the job's page draws nothing on its page": 16.0,
       "a job still builds the page of every folder: a folder it does not read that does not build refuses the job": 0.0,
       "a cross-group demo makes the button step fail by name": 1.4,
       "a cross-group UI SDK module makes the button step fail by name": 1.6,

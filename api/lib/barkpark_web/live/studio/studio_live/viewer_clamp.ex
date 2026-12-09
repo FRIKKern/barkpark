@@ -239,7 +239,7 @@ defmodule BarkparkWeb.Studio.StudioLive.ViewerClamp do
   end
 
   defp source_readable?(field, raw, content, schema, viewer) do
-    Content.Envelope.field_readable?(schema, field, viewer) and
+    Content.Envelope.content_field_readable?(schema, field, viewer) and
       TitleDerivation.preview_title(%{content: raw}, schema) ==
         TitleDerivation.preview_title(%{content: content}, schema)
   end

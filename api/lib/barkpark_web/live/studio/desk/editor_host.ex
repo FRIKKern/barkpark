@@ -573,7 +573,7 @@ defmodule BarkparkWeb.Studio.Desk.EditorHost do
 
     redacted_old =
       old_form
-      |> Map.drop(["title", "status"])
+      |> Map.delete("title")
       |> Envelope.redact(schema, viewer, owner_id)
 
     form = Map.merge(base_form, redacted_old)

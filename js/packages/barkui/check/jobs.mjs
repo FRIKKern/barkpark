@@ -31,9 +31,9 @@ export const NAMES = {
 }
 
 // The rule below assigns every case to one job (ceilings in check/capacity.mjs). Captures runs the marked
-// capture and cross-page cases and the skipped-capture fixtures. The other top-layer cases with a planted sheet
-// run in open. Views also runs the case that drives states with every light. Surfaces includes the remaining
-// direct at-rest cases, and rest includes press-only and no-script-only checks without a layer.
+// capture, cross-page and stage-overlap cases, plus the skipped-capture fixtures. The other top-layer cases
+// with a planted sheet run in open. Views also runs the case that drives states with every light. Surfaces
+// includes the remaining direct at-rest cases, and rest includes press-only and no-script-only checks without a layer.
 export const SELFTEST_JOBS = [
   { key: 'views', id: JOBS.selftest, name: NAMES.selftest },
   { key: 'rest', id: JOBS.selftestRest, name: NAMES.selftestRest },

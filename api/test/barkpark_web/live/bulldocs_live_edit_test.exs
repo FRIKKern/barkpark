@@ -1381,9 +1381,8 @@ defmodule BarkparkWeb.BulldocsLiveEditTest do
       assert stored_blocks(slug) == committed_blocks
     end
 
-    # The request-LESS op path (paper-op / paper-add-block with no request_id)
-    # checked only the :can_edit? assign set at mount, so an already-open socket
-    # kept writing after its token was revoked (r2-lane-b paper write-path audit).
+    # Revocation closes the view. The write handlers must also reject
+    # request-less events on a socket captured before that disconnect.
     test "a revoked token cannot keep writing through the request-less op path", %{
       conn: conn,
       slug: slug
@@ -1411,23 +1410,30 @@ defmodule BarkparkWeb.BulldocsLiveEditTest do
 
       assert assigns_of(view).last_save_ok? == true
       before = stored_blocks(slug)
+      socket = socket_of(view)
 
       {:ok, _revoked} = Auth.revoke_token(token)
+      assert_redirect(view, "/login", 2_000)
 
-      render_hook(view, "paper-op", %{
+      patch = %{
         "op" => "patch-block",
         "id" => "b-body",
-        "if_rev" => assigns_of(view).paper_rev,
+        "if_rev" => socket.assigns.paper_rev,
         "patch" => %{"content" => [%{"type" => "text", "value" => "After revoke"}]}
-      })
+      }
 
-      assert assigns_of(view).last_save_ok? == false
+      assert {:reply, %{saved: false}, _socket} =
+               BulldocsLive.handle_event("paper-op", patch, socket)
+
       assert stored_blocks(slug) == before
 
-      render_hook(view, "paper-add-block", %{
+      add_block = %{
         "block-type" => "paragraph",
-        "if_rev" => assigns_of(view).paper_rev
-      })
+        "if_rev" => socket.assigns.paper_rev
+      }
+
+      assert {:reply, %{saved: false}, _socket} =
+               BulldocsLive.handle_event("paper-add-block", add_block, socket)
 
       assert stored_blocks(slug) == before
     end
