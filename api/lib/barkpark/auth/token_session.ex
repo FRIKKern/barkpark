@@ -17,6 +17,7 @@ defmodule Barkpark.Auth.TokenSession do
   """
   use Ecto.Schema
   import Ecto.Changeset
+  import Ecto.Query
 
   @primary_key {:id, :binary_id, autogenerate: true}
   @foreign_key_type :binary_id
@@ -50,6 +51,29 @@ defmodule Barkpark.Auth.TokenSession do
     |> assoc_constraint(:api_token)
     |> unique_constraint(:session_hash)
   end
+
+  @doc "Phoenix socket id for one browser token session."
+  @spec socket_id(binary()) :: binary()
+  def socket_id(session_id), do: socket_topic(hash_token(session_id))
+
+  @doc false
+  def delete_and_disconnect(query) do
+    {count, hashes} =
+      Barkpark.Repo.delete_all(from session in query, select: session.session_hash)
+
+    Enum.each(hashes, &disconnect/1)
+    count
+  end
+
+  defp disconnect(hash) do
+    BarkparkWeb.Endpoint.broadcast(socket_topic(hash), "disconnect", %{})
+  rescue
+    _ -> :ok
+  catch
+    _, _ -> :ok
+  end
+
+  defp socket_topic(hash), do: "user_socket:token_session:" <> hash
 
   @doc "Hash an opaque session id for storage / lookup (SHA-256, lowercase hex)."
   @spec hash_token(binary()) :: String.t()

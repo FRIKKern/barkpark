@@ -68,12 +68,7 @@ defmodule BarkparkWeb.SessionController do
     with {:ok, api_token} <- Barkpark.Auth.verify_token(trimmed),
          nil <- SessionIssuer.policy_refusal(conn, token_owner(api_token), "api_token"),
          {:ok, session_id} <- Barkpark.Auth.create_token_session(trimmed, api_token) do
-      conn
-      |> LoginReturn.forget()
-      |> configure_session(renew: true)
-      |> put_session("api_token_session", session_id)
-      |> put_flash(:info, gettext("Signed in."))
-      |> redirect(to: return_to)
+      sign_in_token_session(conn, session_id, return_to)
     else
       %Plug.Conn{} = refused ->
         refused
@@ -89,6 +84,16 @@ defmodule BarkparkWeb.SessionController do
     conn
     |> put_flash(:error, gettext("Token is required."))
     |> render(:new, new_assigns(@default_return_to))
+  end
+
+  defp sign_in_token_session(conn, session_id, return_to) do
+    conn
+    |> LoginReturn.forget()
+    |> configure_session(renew: true)
+    |> put_session("api_token_session", session_id)
+    |> put_session("live_socket_id", Barkpark.Auth.TokenSession.socket_id(session_id))
+    |> put_flash(:info, gettext("Signed in."))
+    |> redirect(to: return_to)
   end
 
   defp token_owner(%{owner_user_id: id}) when is_binary(id), do: Barkpark.Accounts.get_user(id)
@@ -210,14 +215,7 @@ defmodule BarkparkWeb.SessionController do
              nil <- SessionIssuer.policy_refusal(conn, token_owner(api_token), "api_token") do
           {:ok, session_id} = Barkpark.Auth.create_token_session(raw_api_token, api_token)
 
-          return_to = LoginReturn.path(conn)
-
-          conn
-          |> LoginReturn.forget()
-          |> configure_session(renew: true)
-          |> put_session("api_token_session", session_id)
-          |> put_flash(:info, gettext("Signed in."))
-          |> redirect(to: return_to)
+          sign_in_token_session(conn, session_id, LoginReturn.path(conn))
         else
           %Plug.Conn{} = refused ->
             refused

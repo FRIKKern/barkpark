@@ -33,9 +33,10 @@ defmodule BarkparkWeb.PaperViewer do
       until `BulldocsLive.mount/3` resolves the paper, so the LiveView calls
       `can_edit?/3` itself once it has the paper scope and slug.
 
-  ## What it never does
+  ## Public access
 
-  It never halts. Anonymous mounts pass through with `viewer: %{kind:
+  A browser reconnecting with an ended token session is sent to sign-in.
+  Anonymous mounts pass through with `viewer: %{kind:
   :anonymous}` and every other assign `nil`/`false`, so the public reader's
   anonymous render is byte-identical to before this hook existed (the
   `LiveViewMountAuthzCensusTest` public-tier row stays true). Denials are the
@@ -132,19 +133,23 @@ defmodule BarkparkWeb.PaperViewer do
   @spec anonymous() :: viewer()
   def anonymous, do: @anonymous
 
-  def on_mount(:viewer, _params, session, socket) do
-    user = user_from_session(session)
-    {token, raw} = token_from_session(session)
-    share_grant = resolve_share_grant(session)
+  def on_mount(:viewer, params, session, socket) do
+    with {:ok, socket, credential} <-
+           BarkparkWeb.LiveAuth.resolve_browser_credential(params, session, socket) do
+      user = user_from_session(session)
+      {token, raw} = token_from_session(session, credential)
+      share_grant = resolve_share_grant(session)
 
-    {:cont,
-     socket
-     |> assign(:current_user, user)
-     |> assign(:api_token, token)
-     |> assign(:api_token_raw, raw)
-     |> assign(:viewer, principal_viewer(user, token, share_grant))
-     |> assign(:paper_share_grant, share_grant)
-     |> assign(:can_edit?, false)}
+      {:cont,
+       socket
+       |> BarkparkWeb.LiveAuth.arm_revocation_teardown(token)
+       |> assign(:current_user, user)
+       |> assign(:api_token, token)
+       |> assign(:api_token_raw, raw)
+       |> assign(:viewer, principal_viewer(user, token, share_grant))
+       |> assign(:paper_share_grant, share_grant)
+       |> assign(:can_edit?, false)}
+    end
   end
 
   # ── Scoped reader admission, re-run on every socket mount (r4a) ───────────
@@ -407,13 +412,13 @@ defmodule BarkparkWeb.PaperViewer do
   # `{token, raw}` — the verified struct and the raw string it verified from.
   # `{nil, ""}` for every absent / unverifiable credential, so the raw value is
   # never echoed back for a token the server did not accept.
-  defp token_from_session(session) do
+  defp token_from_session(session, credential) do
     session_id = session["api_token_session"]
     legacy_raw = session["api_token"]
 
     resolved =
       if Auth.session_credential_present?(session_id, legacy_raw) do
-        Auth.resolve_session_credential(session_id, legacy_raw)
+        credential
       else
         Auth.resolve_session_credential(nil, dev_browser_token_fallback())
       end

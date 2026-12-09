@@ -673,8 +673,8 @@ defmodule Barkpark.Auth do
 
   @doc """
   Mint a browser token-session for `api_token`, binding `raw_token` (the
-  bearer the caller just verified). Returns the one-time opaque session id —
-  the ONLY thing the caller may put in the cookie.
+  bearer the caller just verified). Returns the opaque session id the
+  caller uses as the browser session credential.
   """
   @spec create_token_session(binary(), ApiToken.t()) ::
           {:ok, binary()} | {:error, Ecto.Changeset.t()}
@@ -775,8 +775,9 @@ defmodule Barkpark.Auth do
   @spec revoke_token_session(binary()) :: {:ok, non_neg_integer()}
   def revoke_token_session(plaintext) when is_binary(plaintext) do
     hash = TokenSession.hash_token(plaintext)
-    {deleted, _} = from(s in TokenSession, where: s.session_hash == ^hash) |> Repo.delete_all()
-    {:ok, deleted}
+
+    {:ok,
+     TokenSession.delete_and_disconnect(from s in TokenSession, where: s.session_hash == ^hash)}
   end
 
   def revoke_token_session(_), do: {:ok, 0}
@@ -796,11 +797,8 @@ defmodule Barkpark.Auth do
   """
   @spec sweep_token_sessions(DateTime.t()) :: {:ok, non_neg_integer()}
   def sweep_token_sessions(now \\ DateTime.utc_now()) do
-    {n, _} =
-      from(s in TokenSession, where: s.expires_at <= ^now or not is_nil(s.revoked_at))
-      |> Repo.delete_all()
-
-    {:ok, n}
+    expired = from s in TokenSession, where: s.expires_at <= ^now or not is_nil(s.revoked_at)
+    {:ok, TokenSession.delete_and_disconnect(expired)}
   end
 
   @doc """
@@ -822,8 +820,7 @@ defmodule Barkpark.Auth do
         select: s.id
       )
 
-    {n, _} = from(s in TokenSession, where: s.id in subquery(victims)) |> Repo.delete_all()
-    n
+    TokenSession.delete_and_disconnect(from s in TokenSession, where: s.id in subquery(victims))
   end
 
   @default_token_session_sweep_batch_limit 5_000

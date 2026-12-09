@@ -57,7 +57,7 @@ defmodule BarkparkWeb.LiveAuth do
   `BarkparkWeb.SessionController`), where a human pastes their raw API
   token. The controller mints a `Barkpark.Auth.TokenSession` and stores only
   its opaque id under `session["api_token_session"]`. `POST /logout` deletes
-  that row and clears the session.
+  that row, disconnects its LiveViews, and clears the session.
 
   A failed `on_mount` redirects to `/studio` with an error flash. To
   recover, the user navigates to `/login` and pastes a valid token.
@@ -78,49 +78,11 @@ defmodule BarkparkWeb.LiveAuth do
   # admin surface keep the `/studio` funnel, so the gate suite stays byte-stable.
   @chat_deep_link ~r{^/studio/chat/[^/?#]+$}
 
-  def on_mount(:admin, params, session, socket) do
-    authorize(socket, session, ["admin"], fn ->
-      put_denial_locale(params, session)
-      gettext("Admin access required")
-    end)
-  end
-
-  # W26 (charter D219-D222) — authorize against the workspace IN THE URL, not a
-  # flat/Default-pinned one. The membership ROLE in the target workspace is the
-  # grant for BOTH principal arms (`workspace_admin?/2`, role-only — NOT
-  # `authorize/3(:admin)`, whose token arm folds global permissions back in and
-  # would reopen the hole). Fronts the `:scoped_plugin_admin` and
-  # `:scoped_admin_studio` live_sessions (router.ex); the flat sessions and the
-  # global-registry `:scoped_admin_studio_dataset` stay on `:admin`.
-  #
-  # The decision is RE-RUN on every live patch that moves the URL to another
-  # workspace (r4a LiveView authz sweep). `on_mount` runs once per socket, but a
-  # client may `live_patch` to any URL that routes to the SAME LiveView in the
-  # SAME live_session — and `/w/:workspace_slug/...` is a param of that route.
-  # Without the hook an owner/admin of workspace A (any workspace; they can
-  # create their own) who is a plain member of B mounted `/w/A/.../settings`
-  # and patched to `/w/B/.../settings`: `LiveScope` re-checks READ for B and
-  # passes, so the page ran as an admin page for B (B's settings, B's chat
-  # sessions). The hook attaches here, FIRST in the on_mount chain, so it runs
-  # before `LiveScope`'s own handle_params hook and before the LiveView's.
-  def on_mount(:scoped_admin, params, session, socket) do
-    case scoped_target_workspace(params) do
-      %{id: _} = ws ->
-        case scoped_admin_authorize(socket, session, ws) do
-          {:cont, socket} -> {:cont, arm_scoped_admin_reauth(socket, session, ws)}
-          halted -> halted
-        end
-
-      nil ->
-        scoped_admin_deny(socket, session)
+  def on_mount(hook, params, session, socket)
+      when hook in [:admin, :scoped_admin, :ops, :fetch_api_token] do
+    with {:ok, socket, credential} <- resolve_browser_credential(params, session, socket) do
+      mount(hook, params, session, socket, credential)
     end
-  end
-
-  def on_mount(:ops, params, session, socket) do
-    authorize(socket, session, ["ops", "admin"], fn ->
-      put_denial_locale(params, session)
-      gettext("Operator access required")
-    end)
   end
 
   def on_mount(:require_org_mfa, _params, session, socket) do
@@ -144,7 +106,52 @@ defmodule BarkparkWeb.LiveAuth do
     end
   end
 
-  def on_mount(:fetch_api_token, _params, session, socket) do
+  defp mount(:admin, params, session, socket, credential) do
+    authorize(socket, session, credential, ["admin"], fn ->
+      put_denial_locale(params, session)
+      gettext("Admin access required")
+    end)
+  end
+
+  # W26 (charter D219-D222) — authorize against the workspace IN THE URL, not a
+  # flat/Default-pinned one. The membership ROLE in the target workspace is the
+  # grant for BOTH principal arms (`workspace_admin?/2`, role-only — NOT
+  # `authorize/3(:admin)`, whose token arm folds global permissions back in and
+  # would reopen the hole). Fronts the `:scoped_plugin_admin` and
+  # `:scoped_admin_studio` live_sessions (router.ex); the flat sessions and the
+  # global-registry `:scoped_admin_studio_dataset` stay on `:admin`.
+  #
+  # The decision is RE-RUN on every live patch that moves the URL to another
+  # workspace (r4a LiveView authz sweep). `on_mount` runs once per socket, but a
+  # client may `live_patch` to any URL that routes to the SAME LiveView in the
+  # SAME live_session — and `/w/:workspace_slug/...` is a param of that route.
+  # Without the hook an owner/admin of workspace A (any workspace; they can
+  # create their own) who is a plain member of B mounted `/w/A/.../settings`
+  # and patched to `/w/B/.../settings`: `LiveScope` re-checks READ for B and
+  # passes, so the page ran as an admin page for B (B's settings, B's chat
+  # sessions). The hook attaches here, FIRST in the on_mount chain, so it runs
+  # before `LiveScope`'s own handle_params hook and before the LiveView's.
+  defp mount(:scoped_admin, params, session, socket, credential) do
+    case scoped_target_workspace(params) do
+      %{id: _} = ws ->
+        case scoped_admin_authorize(socket, session, ws, credential) do
+          {:cont, socket} -> {:cont, arm_scoped_admin_reauth(socket, session, ws)}
+          halted -> halted
+        end
+
+      nil ->
+        scoped_admin_deny(socket, session)
+    end
+  end
+
+  defp mount(:ops, params, session, socket, credential) do
+    authorize(socket, session, credential, ["ops", "admin"], fn ->
+      put_denial_locale(params, session)
+      gettext("Operator access required")
+    end)
+  end
+
+  defp mount(:fetch_api_token, _params, session, socket, credential) do
     session_id = session["api_token_session"]
     legacy_raw = session["api_token"]
     explicit_present? = Auth.session_credential_present?(session_id, legacy_raw)
@@ -169,7 +176,7 @@ defmodule BarkparkWeb.LiveAuth do
 
     resolved =
       if explicit_present? do
-        Auth.resolve_session_credential(session_id, legacy_raw)
+        credential
       else
         Auth.resolve_session_credential(nil, dev_browser_token_fallback())
       end
@@ -199,6 +206,26 @@ defmodule BarkparkWeb.LiveAuth do
        :ops_access?,
        ops_access?(socket.assigns[:api_token], socket.assigns[:current_user])
      )}
+  end
+
+  @doc false
+  def resolve_browser_credential(params, session, socket) do
+    session_id = session["api_token_session"]
+    # Subscribe before verifying so a concurrent logout either reaches this
+    # process or has already deleted the row when verification runs.
+    socket = arm_token_session_teardown(socket, session_id)
+    credential = browser_credential(session)
+
+    if credential == :error and connected?(socket) and not blank?(session_id) do
+      put_denial_locale(params, session)
+      signed_out(socket)
+    else
+      {:ok, socket, credential}
+    end
+  end
+
+  defp browser_credential(session) do
+    Auth.resolve_session_credential(session["api_token_session"], session["api_token"])
   end
 
   # studio-user-login: resolve the account session (`user_session` cookie,
@@ -312,17 +339,14 @@ defmodule BarkparkWeb.LiveAuth do
   # The same precedence `ScopeResolver.principal/1` uses: a verified session
   # token wins over the account session.
   defp denial_principal(session) do
-    case Auth.resolve_session_credential(session["api_token_session"], session["api_token"]) do
+    case browser_credential(session) do
       {:ok, api_token, _raw} -> api_token
       _ -> user_from_session(session)
     end
   end
 
-  defp authorize(socket, session, allowed_perms, denial_flash) do
-    candidates = [
-      Auth.resolve_session_credential(nil, dev_browser_token_fallback()),
-      Auth.resolve_session_credential(session["api_token_session"], session["api_token"])
-    ]
+  defp authorize(socket, session, credential, allowed_perms, denial_flash) do
+    candidates = [Auth.resolve_session_credential(nil, dev_browser_token_fallback()), credential]
 
     granted =
       Enum.find_value(candidates, fn
@@ -351,7 +375,8 @@ defmodule BarkparkWeb.LiveAuth do
   # the browser reconnected. A connected socket now subscribes to the same
   # topic and, on that broadcast, leaves through a full redirect to /login
   # (where the dead token no longer verifies). Idempotent per process.
-  defp arm_revocation_teardown(socket, %Barkpark.Auth.ApiToken{id: id}) when is_binary(id) do
+  @doc false
+  def arm_revocation_teardown(socket, %Auth.ApiToken{id: id}) when is_binary(id) do
     if connected?(socket) and not Map.get(socket.assigns, :revocation_teardown_armed?, false) do
       Phoenix.PubSub.subscribe(Barkpark.PubSub, BarkparkWeb.UserSocket.disconnect_topic(id))
 
@@ -363,7 +388,20 @@ defmodule BarkparkWeb.LiveAuth do
     end
   end
 
-  defp arm_revocation_teardown(socket, _token), do: socket
+  def arm_revocation_teardown(socket, _token), do: socket
+
+  defp arm_token_session_teardown(socket, session_id) do
+    if connected?(socket) and not blank?(session_id) and
+         not Map.get(socket.assigns, :token_session_teardown_armed?, false) do
+      socket.endpoint.subscribe(Auth.TokenSession.socket_id(session_id))
+
+      socket
+      |> assign(:token_session_teardown_armed?, true)
+      |> ensure_teardown_hook()
+    else
+      socket
+    end
+  end
 
   # The ACCOUNT-session twin (task-807307d827255d7e): logout, "sign out
   # everywhere" and SAML single logout revoke `user_sessions` rows, and
@@ -400,7 +438,7 @@ defmodule BarkparkWeb.LiveAuth do
   end
 
   # task-7efa49ea242a3e04 — unlike the on_mount denial flashes above, these
-  # two need NO locale resolution of their own: `handle_info` runs in the
+  # broadcasts need no locale resolution of their own: `handle_info` runs in the
   # SAME long-lived LiveView process as the `mount`/`handle_params` that got
   # this far, which only happens after `StudioChrome.on_mount` already put
   # the workspace's locale into THIS process's Gettext dictionary. `gettext/1`
@@ -409,10 +447,14 @@ defmodule BarkparkWeb.LiveAuth do
          %Phoenix.Socket.Broadcast{event: "disconnect", topic: "user_socket:user_session:" <> _},
          socket
        ) do
-    {:halt,
-     socket
-     |> put_flash(:error, gettext("You were signed out — sign in again"))
-     |> redirect(to: "/login")}
+    signed_out(socket)
+  end
+
+  defp revocation_teardown(
+         %Phoenix.Socket.Broadcast{event: "disconnect", topic: "user_socket:token_session:" <> _},
+         socket
+       ) do
+    signed_out(socket)
   end
 
   defp revocation_teardown(
@@ -426,6 +468,13 @@ defmodule BarkparkWeb.LiveAuth do
   end
 
   defp revocation_teardown(_msg, socket), do: {:cont, socket}
+
+  defp signed_out(socket) do
+    {:halt,
+     socket
+     |> put_flash(:error, gettext("You were signed out — sign in again"))
+     |> redirect(to: "/login")}
+  end
 
   # studio-user-login: the account-session arm of the admin/ops gates. Users
   # carry no permissions[] — the grant is the membership ROLE, and the flat
@@ -465,9 +514,9 @@ defmodule BarkparkWeb.LiveAuth do
   # instance-root credential — exempt from the membership check by design
   # ([[local-dev-host-is-admin]]); `dev_browser_token_fallback/0` is nil
   # outside :dev, so the exemption is inert in test/prod.
-  defp scoped_admin_authorize(socket, session, ws) do
+  defp scoped_admin_authorize(socket, session, ws, credential) do
     granted =
-      Enum.find_value(scoped_admin_candidates(session), fn
+      Enum.find_value(scoped_admin_candidates(credential), fn
         {kind, {:ok, api_token, _raw}} ->
           if scoped_admin_grant?(kind, api_token, ws), do: api_token
 
@@ -497,7 +546,7 @@ defmodule BarkparkWeb.LiveAuth do
       else
         case scoped_target_workspace(params) do
           %{id: _} = target ->
-            case scoped_admin_authorize(socket, session, target) do
+            case scoped_admin_authorize(socket, session, target, browser_credential(session)) do
               {:cont, socket} ->
                 {:cont, assign(socket, :scoped_admin_workspace_slug, target.slug)}
 
@@ -512,11 +561,10 @@ defmodule BarkparkWeb.LiveAuth do
     end)
   end
 
-  defp scoped_admin_candidates(session) do
+  defp scoped_admin_candidates(credential) do
     [
       {:dev_root, Auth.resolve_session_credential(nil, dev_browser_token_fallback())},
-      {:session,
-       Auth.resolve_session_credential(session["api_token_session"], session["api_token"])}
+      {:session, credential}
     ]
   end
 
