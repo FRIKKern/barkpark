@@ -1674,7 +1674,7 @@ defmodule PDS.Census do
     %{
       key: {"api/lib/barkpark_web/controllers/auth_controller.ex",
             "BarkparkWeb.AuthController.request_reset/2", "37852989", "17468236"},
-      basis_spans: [{724, 724}],
+      basis_spans: [{733, 733}],
       basis_token: "never reveal whether the email is registered",
       class: "NO-OP-ACK",
       confirmation: "declared",
@@ -1693,7 +1693,8 @@ defmodule PDS.Census do
           "body line. RE-ANCHORED again off :522 on the re-auth failure budget (owner ruling #34): " <>
           "erase/2, above this def, grew by 8 lines when it took the rate-limited branch — +8, " <>
           "the comment still sits on the def's first body line. RE-ANCHORED again on owner ruling #13 (task-f4cfc3e2ab4bd6b8): create_token/2, above this def, took the recent-auth check — +37; then login/2 took the org-MFA factor demand (owner ruling #14) — +6; then create_token/2 and resolve_caller_workspace/2 grew when the PAT mint started naming its workspace (owner ruling #7, task-a08da65bc33083d0) — +37. RE-ANCHORED again 2026-10-08 (task-cfb6ca3f5ffaf099): AuthController.update_display_name/2, a new def above this one, was inserted whole (+17), and me/2 above it grew by one field (+1) — comment slid :610 -> :629, the def's first body line, by +19. RE-ANCHORED again 2026-10-09 (task-9d2cdfae246cc486): create_token/2 took a new \"Optional expiry\" @doc section, and mint_pat/4 split into mint_pat/4 (the fetch_pat_expiry/1 dispatch) + a new do_mint_pat/5 (the mint itself, plus two new TokenExpiry error clauses) so the pre-existing changeset clause ChangesetDetailControllersTest source-anchors stayed at its old indentation depth — net +77 lines above this def — comment slid :629 -> :706, the def's first body line, by +77." <>
-          "RE-ANCHORED again 2026-11-03 (task-c828bb0a0986c94f): request_reset/2 and request_magic_link/2 took the org allowed-auth-methods mail check and register/2 the BARKPARK_SIGNUP switch — span slid :706 -> :724.",
+          "RE-ANCHORED again 2026-11-03 (task-c828bb0a0986c94f): request_reset/2 and request_magic_link/2 took the org allowed-auth-methods mail check and register/2 the BARKPARK_SIGNUP switch — span slid :706 -> :724." <>
+          " The last-owner refusal in erase/2 moved this comment to line 733.",
       why:
         "anti-enumeration. Route WRITE d1 — and the receipt asserts nothing ABOUT that write, " <>
           "which is precisely why it is honest. (It is NOT a \"no write\" site: request_reset " <>
@@ -1702,7 +1703,7 @@ defmodule PDS.Census do
     %{
       key: {"api/lib/barkpark_web/controllers/auth_controller.ex",
             "BarkparkWeb.AuthController.request_magic_link/2", "15394828", "17468236"},
-      basis_spans: [{764, 769}],
+      basis_spans: [{773, 778}],
       basis_token: "anti-enumeration",
       class: "NO-OP-ACK",
       confirmation: "declared",
@@ -1722,7 +1723,8 @@ defmodule PDS.Census do
           "on :540). RE-ANCHORED again off :537-542 on the re-auth failure budget (owner ruling " <>
           "#34): +8 lines inserted above by erase/2 taking the rate-limited branch (the token " <>
           "`anti-enumeration` now on :548). RE-ANCHORED again 2026-10-08 (task-cfb6ca3f5ffaf099): AuthController.update_display_name/2, a new def above this one, was inserted whole (+17), and me/2 above it grew by one field (+1) — doc slid :625-630 -> :644-649, the token `anti-enumeration` now on :647). RE-ANCHORED again 2026-10-09 (task-9d2cdfae246cc486): the same +77-line insertion above (create_token/2's new @doc section and the mint_pat/4 -> mint_pat/4+do_mint_pat/5 split) slid the doc :644-649 -> :721-726, the token `anti-enumeration` now on :724)." <>
-          "RE-ANCHORED again 2026-11-03 (task-c828bb0a0986c94f): request_reset/2 and request_magic_link/2 took the org allowed-auth-methods mail check and register/2 the BARKPARK_SIGNUP switch — span slid :721-726 -> :764-769.",
+          "RE-ANCHORED again 2026-11-03 (task-c828bb0a0986c94f): request_reset/2 and request_magic_link/2 took the org allowed-auth-methods mail check and register/2 the BARKPARK_SIGNUP switch — span slid :721-726 -> :764-769." <>
+          " The last-owner refusal in erase/2 moved this doc to lines 773–778.",
       why:
         "anti-enumeration, request_magic_link/2. THE SPAN IS THE FIX: charter PDS-D465 cites " <>
           ":406-410, which is the sentence's tail fragment, the closing triple-quote and the def " <>
@@ -1837,7 +1839,7 @@ defmodule PDS.Census do
     %{
       key: {"api/lib/barkpark_web/controllers/auth_controller.ex",
             "BarkparkWeb.AuthController.request_magic_link/2", "15394828", "17468236"},
-      basis_spans: [{782, 804}],
+      basis_spans: [{799, 821}],
       basis_token: "why it must merge",
       class: "PURE-ECHO",
       confirmation: "declared",
@@ -1851,11 +1853,12 @@ defmodule PDS.Census do
           "+77-line insertion above (create_token/2's new @doc section and the " <>
           "mint_pat/4 -> mint_pat/4+do_mint_pat/5 split) slid the span :655-677 -> " <>
           ":732-754, the token `WHY IT MUST MERGE` now on :749." <>
-          "RE-ANCHORED again 2026-11-03 (task-c828bb0a0986c94f): request_reset/2 and request_magic_link/2 took the org allowed-auth-methods mail check and register/2 the BARKPARK_SIGNUP switch — span slid :732-754 -> :782-804.",
+          "RE-ANCHORED again 2026-11-03 (task-c828bb0a0986c94f): request_reset/2 and request_magic_link/2 took the org allowed-auth-methods mail check and register/2 the BARKPARK_SIGNUP switch — span slid :732-754 -> :782-804." <>
+          " The rationale now spans lines 799–821, from the PURE ECHO heading through the notification test citations.",
       why:
         "A SECOND ROW ON A KEY THAT ALREADY HAS ONE, DELIBERATELY. The site carries TWO " <>
           "independent declarations now: the @doc's anti-enumeration contract (the NO-OP-ACK " <>
-          "row above, span :537-542) and #18899's ruling on the mint-failure arm below it. " <>
+          "row above, span :773-778) and #18899's ruling on the mint-failure arm below it. " <>
           "One row cannot tripwire both — DECLARED-BASIS-INTACT is satisfied by ANY span " <>
           "carrying the token, so folding the new span into the old row would let either " <>
           "block be deleted in silence. Each declaration gets its own row and its own " <>
@@ -2176,14 +2179,14 @@ defmodule PDS.Census do
       literal: "with {:ok, group} <- Scim.create_group(scope, params),",
       anchor_mfa: "BarkparkWeb.ScimGroupsController.do_create/3",
       def_fp: "94065126",
-      callee_fp: "12844404",
+      callee_fp: "100253179",
       verdict: "PROVEN",
       basis: :end_to_end,
       evidence:
         {"api/test/barkpark_web/controllers/scim_groups_controller_test.exs",
          "test \"cross-org: a token for org A cannot grant membership to a user in org B\" do"},
       note:
-        "R5: The group transaction shares the ownership check with OIDC and SCIM user deprovision. Create still reads the stored result in that transaction. R4: Create excludes workspaces whose ownership changed while it waited for the audit locks. R3: Create reads roles and applies grants against the workspace IDs whose audit chains it locked. RE-DERIVED on task-b8623182156772ad R2. The group and its initial grants commit together, and the 201 renders members read in that transaction. A sole-owner refusal rolls back the group, grants and audit rows. RE-DERIVED on task-b8623182156772ad (SCIM workspace role auditing): SCIM grants now go through Members.update_role/4, which records workspace role changes. The one-hop invalid_role_error/1 now describes a roster refusal that can also protect the last owner. callee_fp 60389870 -> 28645052, read off the census's ROSTER-VERDICT-FRESH line. The 201 still renders the stored members and the cross-org case still checks the response and stored roles. RE-DERIVED at 2b824bf75 (#18300, the SCIM request-body member bound). The verdict is UNCHANGED and the citation is unchanged: that commit adds a REFUSAL in front of this receipt and moves no byte of the rendering the row judges. THE ANCHOR MOVED ONTO `do_create/3` ON PURPOSE, NOT TO SILENCE THE ARM: `create/2` is now a four-line bound check that delegates, and the receipt this row judges lives entirely in `do_create/3`. Anchoring def_fp on the wrapper would leave a DEAD DETECTOR — every future edit to the rendering would move no byte inside `create/2` and this row would print fresh through it. The routed member `post /scim/v2/Groups -> create` stays disposed because roster_functions/2 resolves the LITERAL to its containing def and disposition is REACHABILITY (`create/2` calls `do_create/3`), not def equality. THE 201 ANSWERS OVER THE RECONCILIATION IT PERFORMED, NOT OVER THE REQUEST. The success response takes the group returned by Scim.create_group/2 and the stored member list read by Scim.group_member_ids/2, and the `unmatched` set names the member ids the write refused — so a request member that matched nobody comes back as `unmatchedMembers`, never as a granted member. The cited case drives the cross-org shape where that distinction is load-bearing and asserts BOTH the receipt and the untouched stored rows."
+        "R13b recheck. Scim.group_transaction/2 now locks the workspace table before taking audit locks. The create receipt still reads stored members within that transaction. R5: The group transaction shares the ownership check with OIDC and SCIM user deprovision. Create still reads the stored result in that transaction. R4: Create excludes workspaces whose ownership changed while it waited for the audit locks. R3: Create reads roles and applies grants against the workspace IDs whose audit chains it locked. RE-DERIVED on task-b8623182156772ad R2. The group and its initial grants commit together, and the 201 renders members read in that transaction. A sole-owner refusal rolls back the group, grants and audit rows. RE-DERIVED on task-b8623182156772ad (SCIM workspace role auditing): SCIM grants now go through Members.update_role/4, which records workspace role changes. The one-hop invalid_role_error/1 now describes a roster refusal that can also protect the last owner. callee_fp 60389870 -> 28645052, read off the census's ROSTER-VERDICT-FRESH line. The 201 still renders the stored members and the cross-org case still checks the response and stored roles. RE-DERIVED at 2b824bf75 (#18300, the SCIM request-body member bound). The verdict is UNCHANGED and the citation is unchanged: that commit adds a REFUSAL in front of this receipt and moves no byte of the rendering the row judges. THE ANCHOR MOVED ONTO `do_create/3` ON PURPOSE, NOT TO SILENCE THE ARM: `create/2` is now a four-line bound check that delegates, and the receipt this row judges lives entirely in `do_create/3`. Anchoring def_fp on the wrapper would leave a DEAD DETECTOR — every future edit to the rendering would move no byte inside `create/2` and this row would print fresh through it. The routed member `post /scim/v2/Groups -> create` stays disposed because roster_functions/2 resolves the LITERAL to its containing def and disposition is REACHABILITY (`create/2` calls `do_create/3`), not def equality. THE 201 ANSWERS OVER THE RECONCILIATION IT PERFORMED, NOT OVER THE REQUEST. The success response takes the group returned by Scim.create_group/2 and the stored member list read by Scim.group_member_ids/2, and the `unmatched` set names the member ids the write refused — so a request member that matched nobody comes back as `unmatchedMembers`, never as a granted member. The cited case drives the cross-org shape where that distinction is load-bearing and asserts BOTH the receipt and the untouched stored rows."
     },
     %{
       path: "api/lib/barkpark_web/controllers/scim_groups_controller.ex",
@@ -2204,14 +2207,14 @@ defmodule PDS.Census do
       literal: "{:ok, updated} <- Scim.update_group(org, group, params),",
       anchor_mfa: "BarkparkWeb.ScimGroupsController.do_replace/4",
       def_fp: "71418245",
-      callee_fp: "17929244",
+      callee_fp: "83066192",
       verdict: "PROVEN",
       basis: :end_to_end,
       evidence:
         {"api/test/barkpark_web/controllers/scim_groups_controller_test.exs",
          "test \"PUT: full-replace answers over the reconciliation it actually performed\" do"},
       note:
-        "R5: The group transaction calls the shared workspace locking query. PUT still reads its receipt from the locked scope. R4: PUT locks and rechecks workspace ownership before reconciling seats. R3: PUT updates the group, reconciles seats and reads the receipt in one transaction using the locked workspace IDs. A roster refusal rolls back the rename. RE-DERIVED on task-b8623182156772ad R2. The membership reconciliation now uses the shared group transaction, which takes the global and workspace audit locks before the seat writes. The PUT receipt and its evidence still describe the stored result. RE-DERIVED on task-b8623182156772ad (SCIM workspace role auditing): the one-hop Scim.replace_group_members/3 now locks the audit chains before reconciling grants and removals through Members.update_role/4. The invalid-role arm reports a roster refusal, and the 200 still reads stored members after reconciliation. callee_fp 128122846 -> 17208222, read off the census's ROSTER-VERDICT-FRESH line. The cited PUT test checks the returned member list, `unmatchedMembers`, and the stored roles of the granted and reverted users through `stored_roles/1`. RE-DERIVED at 2b824bf75 (#18300, the SCIM request-body member bound). The verdict is unchanged. That commit adds a REFUSAL in front of this receipt and moves no byte of the rendering the row judges. THE ANCHOR MOVED ONTO `do_replace/4` FOR THE SAME REASON `create` MOVED ONTO `do_create/3`: `replace/2` is now the bound check and every call this note describes lives in `do_replace/4`, so the wrapper's def_fp would detect nothing. `put /scim/v2/Groups/:id -> replace` stays disposed by reachability. PUT is a REAL def here, not a delegate: it reads the group, guards the precondition, calls `Scim.update_group/3` then `Scim.replace_group_members/3`, and renders `updated` — the struct update_group RETURNED — beside `Scim.group_member_ids(org, updated)`, a stored read, and the `unmatched` set the reconciliation refused. The `{:error, :invalid_role}` arm cannot reach a 2xx."
+        "R13b recheck. The same workspace table lock now precedes the audit locks in the PUT transaction. The response still reads the reconciled members in that transaction. R5: The group transaction calls the shared workspace locking query. PUT still reads its receipt from the locked scope. R4: PUT locks and rechecks workspace ownership before reconciling seats. R3: PUT updates the group, reconciles seats and reads the receipt in one transaction using the locked workspace IDs. A roster refusal rolls back the rename. RE-DERIVED on task-b8623182156772ad R2. The membership reconciliation now uses the shared group transaction, which takes the global and workspace audit locks before the seat writes. The PUT receipt and its evidence still describe the stored result. RE-DERIVED on task-b8623182156772ad (SCIM workspace role auditing): the one-hop Scim.replace_group_members/3 now locks the audit chains before reconciling grants and removals through Members.update_role/4. The invalid-role arm reports a roster refusal, and the 200 still reads stored members after reconciliation. callee_fp 128122846 -> 17208222, read off the census's ROSTER-VERDICT-FRESH line. The cited PUT test checks the returned member list, `unmatchedMembers`, and the stored roles of the granted and reverted users through `stored_roles/1`. RE-DERIVED at 2b824bf75 (#18300, the SCIM request-body member bound). The verdict is unchanged. That commit adds a REFUSAL in front of this receipt and moves no byte of the rendering the row judges. THE ANCHOR MOVED ONTO `do_replace/4` FOR THE SAME REASON `create` MOVED ONTO `do_create/3`: `replace/2` is now the bound check and every call this note describes lives in `do_replace/4`, so the wrapper's def_fp would detect nothing. `put /scim/v2/Groups/:id -> replace` stays disposed by reachability. PUT is a REAL def here, not a delegate: it reads the group, guards the precondition, calls `Scim.update_group/3` then `Scim.replace_group_members/3`, and renders `updated` — the struct update_group RETURNED — beside `Scim.group_member_ids(org, updated)`, a stored read, and the `unmatched` set the reconciliation refused. The `{:error, :invalid_role}` arm cannot reach a 2xx."
     },
     %{path: "api/lib/barkpark_web/controllers/session_controller.ex",
       literal: "Barkpark.Accounts.revoke_user_session_token(token)",
