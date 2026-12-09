@@ -1341,20 +1341,38 @@ defmodule Barkpark.Content.Lifecycle do
     pid = DraftId.published_id(doc_id)
     did = DraftId.draft_id(doc_id)
 
+    delete_variants(doc_id, type, dataset, opts, fn ->
+      # Recheck the live row after taking the same identity lock as publish.
+      :ok = lock_delete_destination(pid, dataset, opts)
+      lock_opts = Keyword.put(opts, :for_update, true)
+      draft = Content.get_document(did, type, dataset, lock_opts)
+      published = Content.get_document(pid, type, dataset, lock_opts)
+      docs = for {:ok, doc} <- [published, draft], do: doc
+      {docs, pid != did and match?({:ok, _}, published)}
+    end)
+  end
+
+  @doc "Delete document variants resolved and scoped by dataset maintenance."
+  def delete_resolved_document(variants, published_id, type, dataset, opts) do
+    span_write(:delete, opts, fn ->
+      delete_variants(published_id, type, dataset, opts, fn ->
+        published? =
+          published_id != DraftId.draft_id(published_id) and
+            Enum.any?(variants, &(&1.doc_id == published_id))
+
+        {variants, published?}
+      end)
+    end)
+  end
+
+  defp delete_variants(doc_id, type, dataset, opts, resolve) do
     result =
       Broadcast.with_deferred_queue(fn ->
         Repo.transaction(fn ->
-          # Publish takes the identity lock before moving the draft to its live
-          # id. Then lock the variants in publish order and read the live row in
-          # a separate statement, so a publish that just won is still visible.
-          :ok = lock_delete_destination(pid, dataset, opts)
-          lock_opts = Keyword.put(opts, :for_update, true)
-          draft = Content.get_document(did, type, dataset, lock_opts)
-          published = Content.get_document(pid, type, dataset, lock_opts)
-          docs = for {:ok, doc} <- [published, draft], do: doc
+          {docs, published?} = resolve.()
 
           with [target | _] <- docs,
-               :ok <- authorize_delete(published, pid, did, opts),
+               :ok <- authorize_delete(published?, opts),
                {:ok, payload} <- before_delete(target, dataset, opts),
                :ok <- disconnect_for_delete(doc_id, docs, dataset, opts),
                {:ok, _} <- delete_existing(docs, type, dataset, opts) do
@@ -1379,8 +1397,8 @@ defmodule Barkpark.Content.Lifecycle do
     end
   end
 
-  defp authorize_delete({:ok, _}, pid, did, opts) when pid != did, do: ensure_may_publish(opts)
-  defp authorize_delete(_published, _pid, _did, _opts), do: :ok
+  defp authorize_delete(true, opts), do: ensure_may_publish(opts)
+  defp authorize_delete(false, _opts), do: :ok
 
   defp before_delete(target, dataset, opts) do
     payload = %{
@@ -1421,8 +1439,12 @@ defmodule Barkpark.Content.Lifecycle do
   end
 
   defp delete_existing([target | _] = docs, type, dataset, opts) do
-    # Each row is already locked. The fence catches edits by a before-delete hook.
-    results = docs |> Enum.reverse() |> Enum.map(&fenced_delete/1)
+    # Delete the draft first, as publish and unpublish do. The fence also catches
+    # changes made by a before-delete hook or after maintenance resolved the rows.
+    results =
+      docs
+      |> Enum.sort_by(&(not String.starts_with?(&1.doc_id, "drafts.")))
+      |> Enum.map(&fenced_delete/1)
 
     case Enum.find(results, &match?({:error, {:rev_mismatch, _}}, &1)) do
       {:error, _} = error ->

@@ -9,7 +9,7 @@ defmodule Barkpark.Tenancy.DatasetDelete do
 
   | Class | Tables | How they go |
   |---|---|---|
-  | walked | `media_files`, `documents` | One by one through `Media.delete_file/2` (blob, CDN, renditions, hooks) and `Content.delete_document/4` (delete hooks, `mutation_events`, broadcast). |
+  | walked | `media_files`, `documents` | One by one through `Media.delete_file/2` (blob, CDN, renditions, hooks) and the document lifecycle (delete hooks, `mutation_events`, broadcast). |
   | cascade + string | `webhooks`, `schema_definitions`, `mutation_events`, `search_*` | Their writers do not always stamp `dataset_id` (webhooks never do), so the rows are deleted by workspace + project + slug, and the FK cascade takes the stamped rest. |
   | cascade | `revisions`, `paper_events`, `document_view_days`, `document_popularity` | `Repo.delete(dataset)`: the FKs are `ON DELETE CASCADE`. Revisions can only leave this way; their trigger refuses a direct delete. |
   | string only | `@swept` below | An explicit delete keyed on workspace + project + slug. No FK reaches them. |
@@ -178,9 +178,9 @@ defmodule Barkpark.Tenancy.DatasetDelete do
 
   @doc """
   Empty one dataset and keep it (task-ccb2ade789293904): its documents and
-  media go through the same doors a delete walks (`Content.delete_document/4`,
-  `Media.delete_file/2` with `where_used: :cascade`). The dataset row, its
-  schemas, webhooks, tokens, search config and revision history stay.
+  media go through the same doors a delete walks, including plugin-managed
+  documents. The dataset row, schemas, webhooks, tokens, search config, and
+  revision history stay.
   `production` may be emptied; the HTTP door asks for its name as confirmation.
 
   Unlike `delete/2` this is not one transaction. It commits `:dataset_empty_chunk`
@@ -635,18 +635,32 @@ defmodule Barkpark.Tenancy.DatasetDelete do
   end
 
   defp delete_documents(%{dataset: ds, project: p, workspace: ws} = target) do
-    # Emptying a dataset removes fixed documents too (Content.FixedDocuments).
-    opts = [workspace_id: ws.id, project_id: p.id, fixed_documents: :skip]
+    opts = [workspace_id: ws.id, project_id: p.id]
 
-    Document
-    |> in_dataset(target)
+    scoped = in_dataset(Document, target)
+
+    scoped
     |> select([d], {d.doc_id, d.type})
     |> chunk(target)
     |> Repo.all()
     |> Enum.map(fn {doc_id, type} -> {Content.published_id(doc_id), type} end)
     |> Enum.uniq()
     |> Enum.reduce_while({:ok, 0}, fn {doc_id, type}, {:ok, n} ->
-      case Content.delete_document(doc_id, type, ds.slug, opts) do
+      ids = [doc_id, Content.draft_id(doc_id)]
+
+      variants =
+        scoped
+        |> where([d], d.type == ^type and d.doc_id in ^ids)
+        |> Repo.all()
+        |> Enum.sort_by(&(&1.doc_id != doc_id))
+
+      case Barkpark.Content.Lifecycle.delete_resolved_document(
+             variants,
+             doc_id,
+             type,
+             ds.slug,
+             opts
+           ) do
         {:ok, _} -> {:cont, {:ok, n + 1}}
         {:error, :not_found} -> {:cont, {:ok, n}}
         {:error, _} = err -> {:halt, err}

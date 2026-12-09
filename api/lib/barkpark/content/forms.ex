@@ -31,6 +31,7 @@ defmodule Barkpark.Content.Forms do
     Labels,
     PatchLock,
     PortableText,
+    SchemaDefinition,
     SlugValue,
     TextRebase
   }
@@ -43,17 +44,14 @@ defmodule Barkpark.Content.Forms do
 
   @doc """
   Build a form map from a document and its schema. Returns a map keyed
-  by field name with string values, including `"title"` and `"status"`
-  baseline keys. Returns `%{}` when `doc` is nil. Used by StudioLive's
-  native editor pane — consolidated in Task #11 WI3 from prior
-  duplicates in StudioLive (`doc_to_form`, `doc_data_to_form`) and the
-  deleted plugin BookEditor.
+  by field name, with a baseline `"title"` from the document row. Returns
+  `%{}` when `doc` is nil.
   """
   @spec doc_to_form(map() | nil, map() | nil) :: map()
   def doc_to_form(nil, _schema), do: %{}
 
   def doc_to_form(doc, schema) do
-    base = %{"title" => doc.title || "", "status" => doc.status || "draft"}
+    base = %{"title" => doc.title || ""}
     content = doc.content || %{}
 
     if schema do
@@ -64,7 +62,7 @@ defmodule Barkpark.Content.Forms do
 
         val =
           cond do
-            key in ["title", "status"] ->
+            key == "title" ->
               Map.get(acc, key)
 
             # A `richText` field that opted into the block editor is read by
@@ -298,7 +296,7 @@ defmodule Barkpark.Content.Forms do
   defp preserve_untouched_fields(params, base_content, %{fields: fields})
        when is_map(params) and is_map(base_content) and is_list(fields) do
     Enum.reduce(fields, params, fn
-      %{"name" => key} = field, acc when is_binary(key) and key not in ["title", "status"] ->
+      %{"name" => key} = field, acc when is_binary(key) and key != "title" ->
         case {Map.fetch(acc, key), Map.fetch(base_content, key)} do
           {{:ok, posted}, {:ok, stored}} when not is_nil(stored) ->
             restored = restore_untouched(field, posted, stored)
@@ -414,12 +412,26 @@ defmodule Barkpark.Content.Forms do
         coerced
         |> Enum.zip(posted_rows(posted, coerced))
         |> Enum.zip(stored)
-        |> Enum.map(fn {{p, raw}, s} -> restore_untouched(array_row_field(field, p), raw, s) end)
+        |> Enum.map(fn {{p, raw}, s} -> restore_positional_row(field, p, raw, s) end)
 
       true ->
         coerced
     end
   end
+
+  # A reference picker fills a keyed placeholder by posting only the target id.
+  defp restore_positional_row(
+         %{"of" => %{"type" => "reference"}},
+         %{"_ref" => ref, "_type" => "reference"} = picked,
+         _raw,
+         %{"_key" => key, "_type" => "reference"} = blank
+       )
+       when is_binary(ref) and is_binary(key) and not is_map_key(picked, "_key") and
+              not is_map_key(blank, "_ref"),
+       do: Map.merge(blank, picked)
+
+  defp restore_positional_row(field, row, raw, stored),
+    do: restore_untouched(array_row_field(field, row), raw, stored)
 
   # The rows as posted, beside the coerced ones, so a row is restored from what
   # the form sent (a richText subfield's HTML, see `posted_rich_text/3`). When
@@ -573,6 +585,8 @@ defmodule Barkpark.Content.Forms do
   # What the Classic input showed for a stored value — the value the browser
   # posts back when the author does not touch it.
   defp form_image(%{"type" => "reference"}, %{"_ref" => ref}) when is_binary(ref), do: ref
+  # A keyed placeholder with no target yet (`{_key, _type}`): an empty search.
+  defp form_image(%{"type" => "reference"}, %{} = v) when not is_map_key(v, "_ref"), do: ""
   defp form_image(%{"type" => "datetime"}, v) when is_binary(v), do: datetime_form_value(v)
   defp form_image(%{"type" => "date"}, v) when is_binary(v), do: date_form_value(v)
 
@@ -717,8 +731,7 @@ defmodule Barkpark.Content.Forms do
 
   @doc """
   Build a `content` map from a form params map by reducing schema
-  fields. Excludes `"title"` and `"status"` (those live on the
-  document row, not under `content`). Empty-string values are dropped.
+  fields. The document row supplies `"title"`. Empty strings are dropped.
   Returns `%{}` when `schema` is nil. Used by StudioLive's native
   editor pane — consolidated in Task #11 WI3 (the plugin BookEditor
   that originally shared this helper was removed in Goal `barkpark-zdy`).
@@ -733,7 +746,7 @@ defmodule Barkpark.Content.Forms do
       key = field["name"]
       val = Map.get(params, key, "")
 
-      if key in ["title", "status"] or val == "" do
+      if key == "title" or val == "" do
         acc
       else
         Map.put(acc, key, coerce_field_value(field, val))
@@ -1239,8 +1252,9 @@ defmodule Barkpark.Content.Forms do
   @spec edited_keys(map(), String.t() | nil, map() | nil, map()) :: [term()]
   def edited_keys(base_doc, type, schema, params) when is_map(base_doc) and is_map(params) do
     params
+    |> drop_undeclared_status(schema)
     |> Map.reject(fn {key, posted} ->
-      key in ["title", "status"] and row_untouched?(posted, key, base_doc)
+      key == "title" and posted == Map.get(base_doc, :title)
     end)
     |> edits(Map.get(base_doc, :content) || %{}, CanonicalShapes.for_type(schema, type))
     |> Map.keys()
@@ -1262,7 +1276,7 @@ defmodule Barkpark.Content.Forms do
 
     base_content
     |> Map.drop(Map.keys(unbound_params))
-    |> Map.drop(["title", "status"])
+    |> Map.delete("title")
     |> Map.merge(build_content(unbound_params, schema))
     |> Map.put("blocks", new_blocks)
     # Name the screen surface here as defence in depth. Writer re-projects this
@@ -1316,7 +1330,7 @@ defmodule Barkpark.Content.Forms do
         # dropped. (The blocks branch above already preserves base_content.)
         base_content
         |> Map.drop(Map.keys(params))
-        |> Map.drop(["title", "status"])
+        |> Map.delete("title")
         |> Map.merge(build_content(params, schema))
     end
   end
@@ -1350,7 +1364,7 @@ defmodule Barkpark.Content.Forms do
       projected =
         base_content
         |> Map.drop(Map.keys(unbound_params))
-        |> Map.drop(["title", "status"])
+        |> Map.delete("title")
         |> Map.merge(build_content(unbound_params, schema))
         |> Projection.project(
           blocks,
@@ -1424,16 +1438,15 @@ defmodule Barkpark.Content.Forms do
 
     base_content
     |> Map.drop(Map.keys(safe_params))
-    |> Map.drop(["title", "status"])
+    |> Map.delete("title")
     |> Map.merge(build_content(safe_params, schema))
   end
 
   # The field => submitted-value map a Classic save patches onto bound blocks.
   # Keyed by the SCHEMA's declared field names plus the row-level "title" field
   # (post's layout binds title), so only fields the schema knows about can
-  # touch a bound block. "status" lives on the row, never in content, so it is
-  # excluded. Values are taken verbatim from the form params; a field absent
-  # from params is omitted (its bound block is left untouched).
+  # touch a bound block. Values come from the submitted params. A field
+  # absent from the post leaves its bound block untouched.
   defp classic_field_values(params, schema) do
     names =
       case schema do
@@ -1446,7 +1459,7 @@ defmodule Barkpark.Content.Forms do
 
     names
     |> Enum.uniq()
-    |> Enum.reject(&(&1 in [nil, "status"]))
+    |> Enum.reject(&is_nil/1)
     |> Enum.reduce(%{}, fn name, acc ->
       case Map.fetch(params, name) do
         {:ok, value} -> Map.put(acc, name, value)
@@ -1615,25 +1628,29 @@ defmodule Barkpark.Content.Forms do
 
   defp text_values(_current), do: %{}
 
-  # A row-level field the author did not change keeps what the store holds now.
-  defp row_field(params, key, base_doc, current) do
-    case Map.fetch(params, key) do
-      {:ok, posted} ->
-        if row_untouched?(posted, key, base_doc),
-          do: Map.get(current, String.to_existing_atom(key)) || posted,
-          else: posted
-
-      :error ->
-        Map.get(current, String.to_existing_atom(key))
-    end
+  defp drop_undeclared_status(%{"status" => _} = params, schema) do
+    if SchemaDefinition.declares_field?(schema, "status"),
+      do: params,
+      else: Map.delete(params, "status")
   end
 
-  defp row_untouched?(posted, key, base_doc),
-    do: posted == Map.get(base_doc, String.to_existing_atom(key))
+  defp drop_undeclared_status(params, _schema), do: params
+
+  defp title_for_save(params, base_doc, current) do
+    base_title = Map.get(base_doc, :title)
+    current_title = Map.get(current, :title)
+
+    case Map.fetch(params, "title") do
+      {:ok, ^base_title} -> current_title || base_title
+      {:ok, posted} -> posted
+      :error -> current_title
+    end
+  end
 
   defp upsert_draft_once(base_doc, current, type, schema, params, dataset, opts) do
     {whole, opts} = Keyword.pop(opts, :whole_fields, [])
     {seen, opts} = Keyword.pop(opts, :rich_text_seen, %{})
+    params = drop_undeclared_status(params, schema)
 
     with content when is_map(content) <-
            classic_save_content(
@@ -1645,12 +1662,12 @@ defmodule Barkpark.Content.Forms do
              dataset,
              {Keyword.take(opts, [:workspace_id, :project_id]), seen}
            ) do
-      new_title = row_field(params, "title", base_doc, current)
+      new_title = title_for_save(params, base_doc, current)
 
       attrs = %{
         "doc_id" => DraftId.draft_id(DraftId.published_id(base_doc.doc_id)),
         "title" => new_title,
-        "status" => row_field(params, "status", base_doc, current),
+        "status" => Map.get(current, :status) || "draft",
         "content" => content
       }
 

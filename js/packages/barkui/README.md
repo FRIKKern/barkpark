@@ -65,6 +65,8 @@ Read from the sheet and pnpm-workspace.yaml. Last changed on 2026-12-07.
 |---|---|
 | ![The button in the ember skin, dark](docs/images/showroom-ember-dark.png) | ![The button in the fjord skin, light](docs/images/showroom-fjord-light.png) |
 
+[Pressed soft fills in every skin, scheme and surface](docs/images/pressed-soft.png). To retake the swatches from the built sheet, run `pnpm run shots docs/images --pressed-soft` after building the showroom.
+
 ## Where things live (one fact, one home)
 
 | What | Where |
@@ -106,7 +108,7 @@ Node 22 and pnpm, from the repo root.
 ```sh
 cd js && pnpm install && cd packages/barkui
 pnpm run build             # dist/showroom/index.html; opens from disk, no server
-pnpm run check             # press every part in headless Chromium and light the page
+pnpm run check             # press every part in headless Chromium, group by group, and light the page
 pnpm test                  # the fast tests
 node build/pictures.mjs    # retake every picture these pages show (after build and check)
 gh workflow run barkui-readme-capture.yml --ref <branch>   # the same on a hosted runner; commit its artifact

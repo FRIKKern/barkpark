@@ -87,22 +87,22 @@ describe('an unfolded case', () => {
 describe('every selftest case', () => {
   const most = CASE_SHARE * CASE_SECONDS
 
-  it(`runs under the one limit of ${CASE_SECONDS} s, its hosted reading under ${CASE_SHARE * 100}% of it`, () => {
+  it(`runs under the one limit of ${CASE_SECONDS} s, its reading under ${CASE_SHARE * 100}% of it`, () => {
     expect(caseLimitsWrong(CASES, CASE_READINGS)).toEqual([])
   })
 
-  it('times the cross-group checks separately in rest and reads the isolated stage in views', () => {
-    expect(selftestPick(CASES, 'views')).toContain(TIME_CASES[3])
-    expect(selftestPick(CASES, 'rest', 'cross-group').map((c) => c.only)).toEqual([
+  it('times the stage and cross-group checks separately in captures', () => {
+    expect(selftestPick(CASES, 'captures').map((c) => c.name)).toEqual(expect.arrayContaining(TIME_CASES.map((c) => c.name)))
+    expect(selftestPick(CASES, 'captures', 'cross-group').map((c) => c.only)).toEqual([
       ['pressed'], ['pressed'], ['noscript'],
     ])
   })
 
-  it('rejects a local timing as a missing hosted reading', () => {
-    const [c] = selftestPick(CASES, 'rest', 'cross-group')
-    const r = CASE_READINGS.rest
-    const local = { ...CASE_READINGS, rest: { ...r, cases: { ...r.cases, [c.name]: { local: 1 } } } }
-    expect(caseLimitsWrong(CASES, local)).toEqual([`the case "${c.name}" has no hosted reading in check/case-readings.mjs`])
+  it('applies the same limit to provisional readings from a local run', () => {
+    const [c] = selftestPick(CASES, 'captures', 'cross-group')
+    const r = CASE_READINGS.localR2
+    const local = { ...CASE_READINGS, localR2: { ...r, cases: { ...r.cases, [c.name]: most } } }
+    expect(caseLimitsWrong(CASES, local)).toEqual([`the case "${c.name}" took ${most} s in a local run, at or over 80% of the one limit of ${CASE_SECONDS} s (${most} s): unfold it into runs`])
   })
 
   it('is red by its name when it carries a limit of its own, has no reading, or reads over the share', () => {

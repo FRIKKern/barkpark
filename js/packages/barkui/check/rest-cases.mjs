@@ -867,6 +867,7 @@ const piecesFallback = () =>
 export const REST_CASES = [
   {
     name: 'at rest: a box hidden for the capture behind it and drawn again reads at its new opacity at once; the change starts no transition and the checker adds no animation',
+    captures: true,
     direct: undone,
   },
   {
@@ -882,26 +883,32 @@ export const REST_CASES = [
   { name: 'at rest: what the check reads about motion holds in every state the checker puts a page in, under reduced motion and outside it', direct: everyState },
   {
     name: "at rest: a capture during which the page moves puts the page back; with a box fixed to the view in the clip it is taken again, and red by name as the check's own red when the page moves during every shot; with none it is read as taken; the read straight after finds the page at rest",
+    captures: true,
     direct: captureMoves,
   },
   {
     name: "at rest: a capture whose clip lies inside the view leaves the page's scroll as it was, read before and after each shot, on a page that moves under a full-page capture, and reads what a full-page shot draws, at 1440px and at 390px as a phone shows it",
+    captures: true,
     direct: captureInView,
   },
   {
     name: "at rest: a shot of the view taken when the page moved after the view was read, with no box placed against the view in the clip, is taken again, and red by name as the check's own red when the page moves before every shot",
+    captures: true,
     direct: captureViewMoves,
   },
   {
     name: 'at rest: a stage whose place moves when the first full-page shot lays the page out again is captured where it stands after that shot',
+    captures: true,
     direct: firstShotMoves,
   },
   {
     name: 'at rest: a stage taller than the phone view, with a box open in the top layer in its clip, is captured in pieces of the view without the page moving; a page that moves or closes the box during those pieces is red by name',
+    captures: true,
     direct: phonePieces,
   },
   {
     name: 'at rest: a capture not sound in pieces of the view, a box placed against the view outside the top layer standing in a piece once scrolled, is taken as a full-page shot, read as taken when the page stays and red by name when it moves during every shot',
+    captures: true,
     direct: piecesFallback,
   },
 ].map((c) => ({ ...c, atRest: true }))

@@ -415,6 +415,7 @@ defmodule BarkparkWeb.Studio.Desk.EditorHost do
       active_refs: [],
       desk_ref_ids: nil,
       desk_item_refs: %{},
+      desk_item_ref_targets: %{},
       desk_item_ref_ids: nil,
       desk_item_ref_viewer: nil
     )
@@ -573,7 +574,7 @@ defmodule BarkparkWeb.Studio.Desk.EditorHost do
 
     redacted_old =
       old_form
-      |> Map.drop(["title", "status"])
+      |> Map.delete("title")
       |> Envelope.redact(schema, viewer, owner_id)
 
     form = Map.merge(base_form, redacted_old)
@@ -858,10 +859,10 @@ defmodule BarkparkWeb.Studio.Desk.EditorHost do
         do: assigns[:active_refs] || [],
         else: []
 
-    desk_item_refs =
+    {desk_item_refs, desk_item_ref_targets} =
       if assigns[:desk_item_ref_viewer] == viewer,
-        do: assigns[:desk_item_refs] || %{},
-        else: %{}
+        do: {assigns[:desk_item_refs] || %{}, assigns[:desk_item_ref_targets] || %{}},
+        else: {%{}, %{}}
 
     desk_published =
       case assigns[:desk_published] do
@@ -884,6 +885,7 @@ defmodule BarkparkWeb.Studio.Desk.EditorHost do
         published_doc: published_doc,
         active_refs: active_refs,
         desk_item_refs: desk_item_refs,
+        desk_item_ref_targets: desk_item_ref_targets,
         desk_published: desk_published,
         desk_history: desk_history,
         desk_revision: desk_revision,

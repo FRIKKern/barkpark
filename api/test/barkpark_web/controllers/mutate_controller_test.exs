@@ -468,38 +468,75 @@ defmodule BarkparkWeb.MutateControllerTest do
       end
     end
 
-    # THE RESIDUAL, pinned as a test rather than left implicit: the refusal runs
-    # BEFORE the schema is consulted (so a refusal costs no Repo read — the
-    # property `writer_test`'s collision cases depend on), which means an
-    # OFF-vocabulary flat `status` is still refused even on a declaring type.
-    # Nothing is LOST there: the 422 names the collision and the way out. It is
-    # the silent 200 that this row exists to close.
-    test "an OFF-vocabulary value on a declaring type is still refused — the 422 names the " <>
-           "collision, and nothing is silently dropped",
-         %{conn: conn} do
-      resp =
-        mutate(conn, [
-          %{
-            "create" => %{
-              "_id" => "own-status-in-stock",
-              "_type" => "order",
-              "title" => "In stock",
-              "status" => "in_stock"
-            }
-          }
-        ])
+    test "create, patch, publish and restore keep the authored status", %{conn: conn} do
+      id = "own-status-in-stock"
 
-      assert resp.status == 422
-      body = Jason.decode!(resp.resp_body)
-      assert body["error"]["code"] == "validation_failed"
-      assert [message] = body["error"]["details"]["status"]
-      assert message =~ "lifecycle"
-      assert message =~ "content"
+      assert %{"results" => [%{"document" => %{"status" => "in_stock", "_draft" => true}}]} =
+               mutate_with_documents(conn, [
+                 %{"create" => %{"_id" => id, "_type" => "order", "status" => "in_stock"}}
+               ])
 
-      assert match?(
-               {:error, _},
-               Content.get_document("drafts.own-status-in-stock", "order", "test")
-             )
+      assert {:ok, %{status: "draft", content: %{"status" => "in_stock"}}} =
+               Content.get_document("drafts." <> id, "order", "test")
+
+      assert %{"results" => [%{"document" => %{"status" => "backordered", "_draft" => true}}]} =
+               mutate_with_documents(conn, [
+                 %{
+                   "patch" => %{
+                     "id" => "drafts." <> id,
+                     "type" => "order",
+                     "set" => %{"status" => "backordered"}
+                   }
+                 }
+               ])
+
+      assert %{"results" => [%{"document" => %{"status" => "backordered", "_draft" => false}}]} =
+               mutate_with_documents(conn, [%{"publish" => %{"id" => id, "type" => "order"}}])
+
+      assert {:ok, %{status: "published", content: %{"status" => "backordered"}}} =
+               Content.get_document(id, "order", "test")
+
+      assert %{"result" => %{"documents" => [%{"status" => "backordered"}]}} =
+               conn
+               |> authed()
+               |> get("/v1/data/query/test/order?fields=status")
+               |> json_response(200)
+
+      {workspace, project} = TenancyFixtures.ensure_default_scope!()
+      groq_path = "/w/#{workspace.slug}/p/#{project.slug}/v2025-02-19/data/query/test"
+      query = ~s(*[_type == "order" && status == "backordered"]{_id, _type, status})
+
+      assert %{"result" => [%{"status" => "backordered"} = exported]} =
+               conn
+               |> authed()
+               |> get(groq_path <> "?" <> URI.encode_query(%{"query" => query}))
+               |> json_response(200)
+
+      restored = %{exported | "_id" => "restored-order"}
+
+      assert %{
+               "results" => [_, %{"document" => %{"status" => "backordered", "_draft" => false}}]
+             } =
+               mutate_with_documents(
+                 conn,
+                 [
+                   %{"createOrReplace" => restored},
+                   %{"publish" => %{"id" => restored["_id"], "type" => restored["_type"]}}
+                 ],
+                 %{"restore" => true}
+               )
+
+      assert {:ok, %{status: "published", content: %{"status" => "backordered"}}} =
+               Content.get_document("restored-order", "order", "test")
+    end
+
+    defp mutate_with_documents(conn, mutations, extra \\ %{}) do
+      body = Map.merge(%{"mutations" => mutations, "returnDocuments" => true}, extra)
+
+      conn
+      |> authed()
+      |> post("/v1/data/mutate/test", Jason.encode!(body))
+      |> json_response(200)
     end
 
     # The create FAMILY, not one verb: `createOrReplace` funnels through the same
@@ -521,12 +558,120 @@ defmodule BarkparkWeb.MutateControllerTest do
       assert doc.status == "draft"
     end
 
-    # OUT OF SCOPE, said out loud rather than left as a silent gap: a `patch`
-    # whose `set` carries `status` is DISCARDED on a declaring type — the row
-    # keeps the value the create stored and the lifecycle is untouched. That is
-    # `Content.Mutations`' own set-key routing, a different door from the flat
-    # envelope this row is about, and it loses nothing that was already stored.
-    # Filed separately rather than smuggled in here.
+    test "replacing authored status preserves an existing archived lifecycle", %{conn: conn} do
+      id = "own-status-archived-row"
+
+      assert {:ok, _} =
+               Content.create_document(
+                 "order",
+                 %{"_id" => id, "status" => "archived", "content" => %{"status" => "in_stock"}},
+                 "test"
+               )
+
+      assert mutate(conn, [
+               %{
+                 "createOrReplace" => %{
+                   "_id" => id,
+                   "_type" => "order",
+                   "status" => "backordered"
+                 }
+               }
+             ]).status == 200
+
+      assert {:ok, %{status: "archived", content: %{"status" => "backordered"}}} =
+               Content.get_document("drafts." <> id, "order", "test")
+    end
+
+    for verb <- ["replace", "createOrReplace"] do
+      test "#{verb} drops omitted authored status and keeps the archived lifecycle", %{conn: conn} do
+        id = "own-status-archived-omitted"
+
+        assert {:ok, _} =
+                 Content.create_document(
+                   "order",
+                   %{"_id" => id, "status" => "archived", "content" => %{"status" => "in_stock"}},
+                   "test"
+                 )
+
+        assert mutate(conn, [
+                 %{
+                   unquote(verb) => %{
+                     "_id" => "drafts." <> id,
+                     "_type" => "order",
+                     "slug" => "new"
+                   }
+                 }
+               ]).status == 200
+
+        assert {:ok, %{status: "archived", content: %{"slug" => "new"} = content}} =
+                 Content.get_document("drafts." <> id, "order", "test")
+
+        refute Map.has_key?(content, "status")
+      end
+    end
+
+    test "a nested replace without authored status keeps the archived lifecycle", %{conn: conn} do
+      id = "own-status-nested-omitted"
+
+      assert {:ok, _} =
+               Content.create_document(
+                 "order",
+                 %{"_id" => id, "status" => "archived", "content" => %{"status" => "in_stock"}},
+                 "test"
+               )
+
+      assert mutate(conn, [
+               %{
+                 "replace" => %{
+                   "_id" => "drafts." <> id,
+                   "_type" => "order",
+                   "content" => %{"slug" => "new"}
+                 }
+               }
+             ]).status == 200
+
+      assert {:ok, %{status: "archived", content: %{"slug" => "new"} = content}} =
+               Content.get_document("drafts." <> id, "order", "test")
+
+      refute Map.has_key?(content, "status")
+    end
+
+    test "REST lifecycle filters and GROQ authored status read different fields", %{conn: conn} do
+      for {id, authored, lifecycle} <- [
+            {"archived-order", "published", "archived"},
+            {"draft-order", "archived", "draft"}
+          ] do
+        assert {:ok, _} =
+                 Content.create_document(
+                   "order",
+                   %{"_id" => id, "status" => lifecycle, "content" => %{"status" => authored}},
+                   "test"
+                 )
+      end
+
+      rest = fn filter ->
+        conn
+        |> authed()
+        |> get("/v1/data/query/test/order", perspective: "raw", filter: %{"status" => filter})
+        |> json_response(200)
+      end
+
+      assert %{"result" => %{"documents" => [%{"_id" => "drafts.archived-order"}]}} =
+               rest.(%{"eq" => "archived"})
+
+      {workspace, project} = TenancyFixtures.ensure_default_scope!()
+      groq = "/w/#{workspace.slug}/p/#{project.slug}/v2025-02-19/data/query/test"
+      query = ~s(*[_type == "order" && status == "archived"]._id)
+
+      assert %{"result" => ["drafts.draft-order"]} =
+               conn
+               |> authed()
+               |> get(groq, query: query, perspective: "raw")
+               |> json_response(200)
+
+      assert %{"result" => %{"documents" => [%{"_id" => "drafts.draft-order"}]}} =
+               rest.(%{"neqOrMissing" => "archived"})
+    end
 
     # BACKWARD COMPATIBILITY, as a test rather than a claim: `post` declares no
     # `status` field, so the documented flat envelope reading is unchanged for
@@ -2684,6 +2829,45 @@ defmodule BarkparkWeb.MutateControllerTest do
       assert doc.status == "draft"
     end
 
+    test "a patch path rooted at status targets the authored field", %{conn: conn} do
+      assert {:ok, _} =
+               Content.upsert_schema(
+                 %{
+                   "name" => "stock",
+                   "title" => "Stock",
+                   "fields" => [
+                     %{
+                       "name" => "status",
+                       "type" => "object",
+                       "fields" => [%{"name" => "code", "type" => "string"}]
+                     }
+                   ]
+                 },
+                 "test"
+               )
+
+      assert {:ok, _} =
+               Content.create_document(
+                 "stock",
+                 %{
+                   "_id" => "stock-path",
+                   "status" => "archived",
+                   "content" => %{"status" => %{"code" => "in_stock"}}
+                 },
+                 "test"
+               )
+
+      resp =
+        patch_mutate(conn, [
+          %{"patch" => %{"id" => "stock-path", "set" => %{"status.code" => "archived"}}}
+        ])
+
+      assert resp.status == 200
+
+      assert {:ok, %{status: "archived", content: %{"status" => %{"code" => "archived"}}}} =
+               Content.get_document("drafts.stock-path", "stock", "test")
+    end
+
     # CELL 3 — declaring type + `unset`. `unset_keys -- protected` scrubbed
     # "status" out of the unset list, so the key was undeletable: 200, nothing
     # removed.
@@ -2731,11 +2915,7 @@ defmodule BarkparkWeb.MutateControllerTest do
       assert doc.status == "draft"
     end
 
-    # CELL 5 — NON-declaring type + `unset`. Still undeletable: a stored
-    # `content["status"]` (which a nested-content create can leave behind)
-    # survives the unset, byte-for-byte.
-    test "non-declaring type + unset: `status` is still undeletable, bytes unchanged",
-         %{conn: conn} do
+    test "unset removes a stored status even without a schema declaration", %{conn: conn} do
       seed!("post-unset", "post", %{"status" => "stored", "slug" => "s"})
 
       resp =
@@ -2745,10 +2925,33 @@ defmodule BarkparkWeb.MutateControllerTest do
 
       assert resp.status == 200
       {:ok, doc} = Content.get_document("drafts.post-unset", "post", "test")
-      assert doc.content["status"] == "stored"
-      # The sibling unset key DID go, so the survival is status-scoped.
+      refute Map.has_key?(doc.content, "status")
       refute Map.has_key?(doc.content, "slug")
       assert doc.status == "draft"
+    end
+
+    test "inc increments numeric authored status and preserves the lifecycle", %{conn: conn} do
+      type = "status_counter"
+      id = "numeric-status"
+
+      assert {:ok, _} =
+               Content.upsert_schema(
+                 %{
+                   "name" => type,
+                   "title" => "Status counter",
+                   "fields" => [%{"name" => "status", "type" => "number"}]
+                 },
+                 "test"
+               )
+
+      seed!(id, type, %{"status" => 2})
+
+      assert patch_mutate(conn, [
+               %{"patch" => %{"id" => id, "type" => type, "inc" => %{"status" => 3}}}
+             ]).status == 200
+
+      assert {:ok, %{status: "draft", content: %{"status" => 5}}} =
+               Content.get_document("drafts." <> id, type, "test")
     end
 
     # The COST gate, pinned: a patch that never mentions `status` must not be

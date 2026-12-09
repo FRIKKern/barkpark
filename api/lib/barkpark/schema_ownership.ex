@@ -100,6 +100,7 @@ defmodule Barkpark.SchemaOwnership do
     "barkpark_bind_document_revision()",
     "barkpark_revision_immutable()",
     "bp_documents_public_search_vector_trg()",
+    "bp_legacy_plugin_managed_types()",
     # Norwegian search fold (task-1429eb7cfc6217ea), read by DocumentsRetriever.
     "bp_fold(text)",
     "bp_public_search_vector(text,text,uuid,text,jsonb)",

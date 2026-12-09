@@ -121,6 +121,24 @@ ExUnit.configure(
   formatters: ExUnit.configuration()[:formatters] ++ [Barkpark.BootModeLeakFormatter]
 )
 
+# Mix's --only rejects a fully excluded suite. ExUnit's total includes skipped
+# tests, so count executions separately for the browser lane.
+if :studio_browser in ExUnit.configuration()[:include] do
+  ExUnit.after_suite(fn %{total: total, excluded: excluded, skipped: skipped} ->
+    executed = total - excluded - skipped
+    IO.puts("Studio browser tests run: #{executed}")
+
+    if executed == 0 or skipped > 0 do
+      IO.puts(
+        :stderr,
+        "Expected at least one Studio browser test and zero skips (#{skipped} skipped)"
+      )
+
+      System.at_exit(fn _ -> exit({:shutdown, 1}) end)
+    end
+  end)
+end
+
 # NODE-GLOBAL LEAK PROBE — the RUNTIME arm (task-086261728f14c078).
 #
 # `scripts/test-env-leak-gate.sh` is a STATIC reader. Its rule is "an on_exit

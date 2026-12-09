@@ -47,6 +47,7 @@
 .tool-versions  .github/workflows/pds-scratch-round-trip.yml
 .tool-versions  .github/workflows/release-artifact.yml
 .tool-versions  .github/workflows/security.yml
+.tool-versions  .github/workflows/studio-browser.yml
 .tool-versions  api/scripts/sobelow-baseline-reconcile.sh
 .tool-versions  deploy/azure-base-install.sh
 .tool-versions  deploy/instance-deploy_test.sh

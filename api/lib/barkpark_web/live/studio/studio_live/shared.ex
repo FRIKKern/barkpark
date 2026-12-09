@@ -662,7 +662,7 @@ defmodule BarkparkWeb.Studio.StudioLive.Shared do
           # over a field on another group read it as absent (a new open task
           # was warned "A finished task should record an outcome summary").
           # An untouched row subfield follows what the save kept (`MergedRows`).
-          posted_form = PostedEdits.into_form(socket, params, raw_params)
+          posted_form = PostedEdits.into_form(socket, params, raw_params, saved_doc)
           form = MergedRows.follow(posted_form, doc, saved_doc, schema)
 
           assign(socket,
@@ -789,14 +789,12 @@ defmodule BarkparkWeb.Studio.StudioLive.Shared do
 
   # The stored document as the form the browser was handed. Read TOTALLY: a
   # pane doc is a `%Content.Document{}` on the live path but a bare map in the
-  # unit fixtures, and `doc_to_form/2` reaches for `.title` / `.status` /
-  # `.content` — a KeyError on a shape that has always been legal here. An
+  # unit fixtures, and `doc_to_form/2` reaches for `.title` and `.content` — a KeyError on a shape that has always been legal here. An
   # unprojectable doc (nil doc, nil schema) answers `:unprojectable`, which the
   # caller reads as "cannot tell — write".
   defp stored_form(doc, schema) when is_map(doc) and is_map(schema) do
     shim = %{
       title: Map.get(doc, :title),
-      status: Map.get(doc, :status),
       content: Map.get(doc, :content)
     }
 

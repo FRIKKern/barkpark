@@ -17,6 +17,7 @@ defmodule Barkpark.Content.Document do
   schema "documents" do
     field :doc_id, :string
     field :type, :string
+    field :plugin_managed, :boolean, default: false
     field :dataset, :string, default: "production"
     field :title, :string
     field :status, :string, default: "draft"
@@ -106,12 +107,7 @@ defmodule Barkpark.Content.Document do
     timestamps(type: :utc_datetime_usec)
   end
 
-  # The lifecycle statuses the `status` column accepts. Exposed as a function
-  # because `Content.Writer` needs the SAME list to tell an envelope lifecycle
-  # value apart from a user field that merely happens to be named `status` —
-  # see `refuse_colliding_status/1` there. Duplicating the literal would drift:
-  # adding a status here without updating the writer would make the writer
-  # refuse a value this changeset accepts.
+  # The lifecycle vocabulary shared by the row changeset and the legacy flat envelope.
   @statuses ~w(draft published archived active planning completed)
 
   def statuses, do: @statuses

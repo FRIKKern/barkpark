@@ -86,6 +86,8 @@ defmodule Barkpark.Content.Revisions do
   alias Barkpark.Content.{InsertOnly, Revision, Writer}
   alias Barkpark.Content.Papers.PushRevision
 
+  import Barkpark.Content.WriteScope, only: [scope_to_dataset: 3]
+
   import Barkpark.Content.Scope,
     only: [scope_to_workspace_or_global: 3, maybe_scope_to_grants: 2]
 
@@ -456,13 +458,9 @@ defmodule Barkpark.Content.Revisions do
   @doc """
   Restore a document to a specific revision.
 
-  Always produces a DRAFT regardless of the revision's captured status. The
-  write target is the `drafts.`-prefixed row, and `Writer.upsert_document`'s
-  `Map.put_new("status", "draft")` supplies the status. Carrying `rev.status`
-  verbatim would stamp a restored draft as `"published"` — making it satisfy
-  every status-keyed read (wikilink `published_only`, Studio status chips)
-  until the next explicit publish. Publishing stays a separate explicit action,
-  matching Sanity's restore-into-draft semantics.
+  Restore the saved title and content to the `drafts.`-prefixed row. An
+  existing row keeps its current lifecycle. A new row starts with the
+  default draft lifecycle. Publishing remains a separate action.
 
   `opts` is forwarded to `Barkpark.Content.upsert_document/4` so callers can
   supply lifecycle-hook context (`:source`, `:user_id`).
@@ -588,17 +586,4 @@ defmodule Barkpark.Content.Revisions do
   # (`revision_of_open_doc?`); the REST door now does too.
   defp assert_revision_type(%Revision{type: rev_type}, type) when rev_type == type, do: :ok
   defp assert_revision_type(_rev, _type), do: {:error, :not_found}
-
-  # Mirrors `Barkpark.Content`'s private `scope_to_dataset/3` (concern K, still
-  # on the facade). Resolves the read dataset_id through the facade's public
-  # `resolve_read_dataset_id/2`, then applies the NULL-tolerant legacy-string OR.
-  defp scope_to_dataset(query, dataset, opts) do
-    case Content.resolve_read_dataset_id(dataset, opts) do
-      id when is_binary(id) ->
-        where(query, [x], x.dataset_id == ^id or (is_nil(x.dataset_id) and x.dataset == ^dataset))
-
-      _ ->
-        where(query, [x], x.dataset == ^dataset)
-    end
-  end
 end

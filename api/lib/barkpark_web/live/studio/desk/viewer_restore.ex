@@ -198,11 +198,11 @@ defmodule BarkparkWeb.Studio.Desk.ViewerRestore do
       case previous_viewer do
         %CallerContext{} ->
           old_form
-          |> Map.drop(["title", "status"])
+          |> Map.delete("title")
           |> Envelope.redact(schema, previous_viewer, owner_id)
 
         _ ->
-          Map.drop(old_form, ["title", "status"])
+          Map.delete(old_form, "title")
       end
 
     merged =

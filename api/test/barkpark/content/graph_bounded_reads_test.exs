@@ -38,7 +38,7 @@ defmodule Barkpark.Content.GraphBoundedReadsTest do
   import Barkpark.TenancyFixtures
 
   alias Barkpark.Content
-  alias Barkpark.Content.Graph
+  alias Barkpark.Content.{CallerContext, Document, Edge, Graph}
 
   @dataset "graph_bounded_reads_test"
 
@@ -143,7 +143,282 @@ defmodule Barkpark.Content.GraphBoundedReadsTest do
     end)
   end
 
+  test "published fan-in hydrates only visited documents when source schemas are unrestricted" do
+    {graph, content_rows} = traverse_fan_in("bnode", "related", %{"body" => "fixture"})
+
+    assert content_rows == length(graph.nodes)
+  end
+
+  test "published fan-in bounds hydration when source schemas have a private field" do
+    {:ok, _} =
+      Content.upsert_schema(
+        %{
+          "name" => "restricted_linker",
+          "title" => "Restricted linker",
+          "fields" => [
+            %{"name" => "private_note", "type" => "string", "private" => true}
+          ]
+        },
+        @dataset
+      )
+
+    {graph, content_rows} =
+      traverse_fan_in("restricted_linker", "related", %{
+        "private_note" => "unrelated private value"
+      })
+
+    assert content_rows == length(graph.nodes)
+  end
+
+  @tag :requires_plugins
+  test "published fan-in skips stale citations before 200 readable edges" do
+    {graph, content_rows, sources} =
+      fan_in("task", "wave_paper", "tasks", 300, fn
+        i when i <= 50 -> %{}
+        i when i <= 100 -> %{"body" => "no citation"}
+        _ -> %{"wave_paper" => "fan-in-0"}
+      end)
+
+    assert length(graph.edges) == 200
+    assert %{truncated: false, truncation_reason: nil} = graph
+    assert Enum.map(graph.edges, & &1.from_id) == Enum.map(Enum.drop(sources, 100), & &1.id)
+    assert content_rows <= 233, "hydrated #{content_rows} document rows"
+    assert content_rows == length(graph.nodes)
+  end
+
+  for kind <- ~w(wave_paper papers) do
+    @tag :requires_plugins
+    test "published fan-in skips stale #{kind} citations to a different paper" do
+      kind = unquote(kind)
+      stale_value = if kind == "wave_paper", do: "other-paper", else: ["other-paper"]
+
+      insert_other_paper!()
+
+      {graph, content_rows, sources} =
+        fan_in("task", kind, "tasks", 300, fn
+          i when i <= 100 -> %{kind => stale_value}
+          i when rem(i, 3) == 0 -> %{kind => "fan-in-0"}
+          i when rem(i, 3) == 1 -> %{kind => ["other-paper", "\u00A0drafts.fan-in-0\u3000"]}
+          _ -> %{kind => "drafts.drafts.fan-in-0"}
+        end)
+
+      assert length(graph.nodes) == 201
+      assert %{truncated: false, truncation_reason: nil} = graph
+      assert Enum.map(graph.edges, & &1.from_id) == Enum.map(Enum.drop(sources, 100), & &1.id)
+      assert content_rows <= 233, "hydrated #{content_rows} document rows"
+      assert content_rows == length(graph.nodes)
+    end
+  end
+
+  for kind <- ~w(wave_paper papers),
+      {label, prefix} <- [{"bare", ""}, {"draft-prefixed", "drafts."}] do
+    @tag :requires_plugins
+    test "published fan-in preserves #{kind} citations by #{label} paper UUID" do
+      kind = unquote(kind)
+      paper_id = Ecto.UUID.generate()
+      citation = unquote(prefix) <> paper_id
+      insert_other_paper!()
+
+      {stale_value, valid_value} =
+        if kind == "wave_paper",
+          do: {"other-paper", citation},
+          else: {["other-paper"], [citation]}
+
+      {graph, content_rows, sources} =
+        fan_in(
+          "task",
+          kind,
+          "tasks",
+          300,
+          fn
+            i when i <= 100 -> %{kind => stale_value}
+            _ -> %{kind => valid_value}
+          end,
+          paper_id
+        )
+
+      assert %{truncated: false, truncation_reason: nil} = graph
+      assert {length(graph.nodes), content_rows} == {201, 201}
+      assert Enum.map(graph.edges, & &1.from_id) == Enum.map(Enum.drop(sources, 100), & &1.id)
+    end
+  end
+
+  test "published fan-in ignores an unreadable tail after 200 readable edges" do
+    # A tolerant reference resolves phantom targets using metadata reads.
+    {:ok, _} =
+      Content.upsert_schema(
+        %{
+          "name" => "restricted_linker",
+          "title" => "Restricted linker",
+          "fields" => [
+            %{
+              "name" => "rel",
+              "type" => "reference",
+              "refType" => "bnode",
+              "refTypeTolerant" => true
+            },
+            %{"name" => "private_ref", "type" => "reference", "private" => true}
+          ]
+        },
+        @dataset
+      )
+
+    {graph, content_rows, sources} =
+      fan_in("restricted_linker", "rel", nil, 250, fn
+        i when i <= 200 -> %{"rel" => "fan-in-0"}
+        _ -> %{"private_ref" => "fan-in-0"}
+      end)
+
+    assert length(graph.edges) == 200
+    assert %{truncated: false, truncation_reason: nil} = graph
+    assert Enum.map(graph.edges, & &1.from_id) == Enum.map(Enum.take(sources, 200), & &1.id)
+    assert content_rows == length(graph.nodes)
+  end
+
+  @tag :requires_plugins
+  test "published fan-in truncates when a 201st readable edge follows stale citations" do
+    {graph, content_rows, sources} =
+      fan_in("task", "wave_paper", "tasks", 301, fn
+        i when i <= 100 -> %{}
+        _ -> %{"wave_paper" => "fan-in-0"}
+      end)
+
+    assert length(graph.edges) == 200
+    assert %{truncated: true, truncation_reason: :fan_out} = graph
+    expected = Enum.slice(sources, 100, 200)
+    assert Enum.map(graph.edges, & &1.from_id) == Enum.map(expected, & &1.id)
+    assert content_rows == length(graph.nodes) + 1
+  end
+
+  @tag :requires_plugins
+  test "drafts fan-in stops loading old task payloads at the visible edge limit" do
+    for type <- ~w(paper task) do
+      assert {:ok, _} =
+               Content.upsert_schema(
+                 %{"name" => type, "title" => type, "visibility" => "public", "fields" => []},
+                 @dataset
+               )
+    end
+
+    paper_id = Ecto.UUID.generate()
+
+    {graph, content_rows, sources} =
+      fan_in(
+        "task",
+        "wave_paper",
+        "tasks",
+        5_000,
+        fn
+          i when i <= 10 -> %{}
+          _ -> %{"wave_paper" => "drafts." <> paper_id}
+        end,
+        paper_id,
+        perspective: :drafts,
+        root_pub_id: "fan-in-0"
+      )
+
+    assert %{truncated: true, truncation_reason: :fan_out} = graph
+    assert length(graph.edges) == 200
+    assert length(graph.nodes) == 201
+
+    assert Enum.map(graph.edges, & &1.from_id) ==
+             Enum.map(Enum.slice(sources, 10, 200), & &1.doc_id)
+
+    assert content_rows <= 225, "loaded #{content_rows} document payloads"
+  end
+
+  defp traverse_fan_in(source_type, kind, source_content) do
+    {graph, content_rows, sources} =
+      fan_in(source_type, kind, nil, 300, fn _ -> source_content end)
+
+    assert graph.truncated and graph.truncation_reason == :fan_out
+    assert length(graph.edges) == 200
+    assert length(graph.nodes) == 201
+    assert Enum.map(graph.edges, & &1.from_id) == Enum.map(Enum.take(sources, 200), & &1.id)
+
+    {graph, content_rows}
+  end
+
+  defp fan_in(
+         source_type,
+         kind,
+         plugin_source,
+         fan_in,
+         content_for,
+         root_id \\ Ecto.UUID.generate(),
+         opts \\ []
+       ) do
+    now = DateTime.utc_now()
+    root_type = if plugin_source == "tasks", do: "paper", else: "bnode"
+    old = DateTime.add(now, -(Graph.projection_lag_window_s() + 60), :second)
+
+    docs =
+      for i <- 0..fan_in do
+        %{
+          id: if(i == 0, do: root_id, else: Ecto.UUID.generate()),
+          doc_id: "fan-in-#{i}",
+          type: if(i == 0, do: root_type, else: source_type),
+          dataset: @dataset,
+          status: "published",
+          rev: Ecto.UUID.generate(),
+          content: content_for.(i),
+          inserted_at: old,
+          updated_at: old
+        }
+      end
+
+    [root | sources] = docs
+    doc_count = fan_in + 1
+    assert {^doc_count, _} = Repo.insert_all(Document, docs)
+
+    edges =
+      for {source, order} <- Enum.with_index(sources) do
+        %{
+          from_id: source.id,
+          to_id: root.id,
+          kind: kind,
+          plugin_source: plugin_source,
+          inserted_at: DateTime.add(now, order, :microsecond),
+          updated_at: now
+        }
+      end
+
+    assert {^fan_in, _} = Repo.insert_all(Edge, edges)
+
+    {graph, queries} =
+      capture_queries(fn ->
+        Graph.traverse(
+          root.id,
+          Keyword.merge(
+            [dataset: @dataset, direction: :in, depth: 1, visible_to: CallerContext.anonymous()],
+            opts
+          )
+        )
+      end)
+
+    content_rows =
+      for {sql, rows} <- queries,
+          primary_source(sql) == "documents",
+          [select | _] = String.split(sql, " FROM ", parts: 2),
+          String.contains?(select, ~s(."content")),
+          reduce: 0 do
+        sum -> sum + rows
+      end
+
+    {graph, content_rows, sources}
+  end
+
   # ── Fixture helpers ────────────────────────────────────────────────────────
+
+  defp insert_other_paper! do
+    Repo.insert!(%Document{
+      doc_id: "other-paper",
+      type: "paper",
+      dataset: @dataset,
+      status: "published",
+      rev: Ecto.UUID.generate()
+    })
+  end
 
   defp publish_broken_linkers!(prefix, n) do
     for i <- 1..n do

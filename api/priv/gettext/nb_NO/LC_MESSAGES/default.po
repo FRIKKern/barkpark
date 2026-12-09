@@ -17105,3 +17105,28 @@ msgstr "Opprett oppgave"
 #, elixir-autogen, elixir-format
 msgid "Title is required"
 msgstr "Tittel er påkrevd"
+
+#: lib/barkpark_web/components/fields/array_ref_row.ex:94
+#, elixir-autogen, elixir-format
+msgid "Reference to %{types}"
+msgstr "Referanse til %{types}"
+
+#: lib/barkpark_web/components/fields/array_ref_row.ex:228
+#, elixir-autogen, elixir-format
+msgid " or "
+msgstr " eller "
+
+#: lib/barkpark_web/components/fields/array_ref_row.ex:227
+#, elixir-autogen, elixir-format
+msgid "a document"
+msgstr "et dokument"
+
+#: lib/barkpark_web/live/studio/studio_live/handlers/array_items.ex:230
+#, elixir-autogen, elixir-format
+msgid "Not duplicated: this field may not point at that document."
+msgstr "Ikke duplisert: dette feltet kan ikke peke på det dokumentet."
+
+#: lib/barkpark_web/components/fields/array_ref_row.ex:182
+#, elixir-autogen, elixir-format
+msgid "Title hidden"
+msgstr "Tittel skjult"

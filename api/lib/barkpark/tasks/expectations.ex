@@ -131,7 +131,8 @@ defmodule Barkpark.Tasks.Expectations do
   `acceptance_criteria` are read off `Envelope.render/3` of the task as the
   ANONYMOUS caller under that schema (`nil` = no schema resolved), so a field
   the task schema declares private, owner_only or readable_by renders as
-  absent. Without the key the raw content is read, as before.
+  absent. Callers can pass `:visible_to` to apply their own field visibility to
+  both the projected citations and the task cards.
   """
   @spec driven_tasks_from_referencers([map()], keyword()) ::
           %{tasks: [driven_task()], truncated: boolean(), unhydrated: [String.t()]}
@@ -231,27 +232,34 @@ defmodule Barkpark.Tasks.Expectations do
     end
   end
 
-  # Where an entry reads its task fields from: the anonymous Envelope render
-  # under `:anonymous_task_schema` when the caller handed one (the key is
-  # popped so it never reaches the hydration read), else the raw content.
   defp task_card_fields(opts) do
     case Keyword.pop(opts, :anonymous_task_schema, :absent) do
       {:absent, opts} ->
-        {fn doc -> doc.content || %{} end, opts}
+        {caller_task_fields(opts), opts}
 
       {schema, opts} ->
         {fn doc -> Envelope.render(doc, schema, CallerContext.anonymous()) end, opts}
     end
   end
 
-  # One hydrated task entry. `content` is the field map `task_card_fields/1`
-  # chose: the raw content, or the anonymous Envelope render.
+  defp caller_task_fields(opts) do
+    case Keyword.fetch(opts, :visible_to) do
+      {:ok, caller} ->
+        dataset = Keyword.get(opts, :dataset, "production")
+        schema = Enum.find(Content.list_schemas(dataset, opts), &(&1.name == "task"))
+        fn doc -> Envelope.render(doc, schema, caller) end
+
+      :error ->
+        fn doc -> Map.put(doc.content || %{}, "title", doc.title) end
+    end
+  end
+
   defp entry(doc, content, kinds) do
     progress = Criteria.progress(content)
 
     %{
       doc_id: doc.doc_id,
-      title: doc.title,
+      title: Map.get(content, "title"),
       lifecycle_status: string_or_nil(Map.get(content, "lifecycle_status")),
       via: Enum.uniq(kinds),
       criteria: criteria_rows(content),

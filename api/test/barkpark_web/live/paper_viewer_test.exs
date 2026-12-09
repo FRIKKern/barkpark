@@ -109,6 +109,30 @@ defmodule BarkparkWeb.PaperViewerTest do
       # An unverifiable string is never echoed back as the raw credential.
       assert assigns_of(view).api_token_raw == ""
     end
+
+    test "a stale token session leaves the public reader anonymous and Studio signed out", %{
+      conn: conn,
+      slug: slug,
+      default_ws: workspace,
+      default_proj: project
+    } do
+      stale_session = %{"api_token_session" => Ecto.UUID.generate()}
+      conn = Plug.Test.init_test_session(conn, stale_session)
+
+      {:ok, view, html} = live(conn, "/papers/#{slug}")
+      assert html =~ "Viewer probe"
+      assert %{viewer: %{kind: :anonymous}, can_edit?: false, api_token: nil} = assigns_of(view)
+
+      studio = "/w/#{workspace.slug}/p/#{project.slug}/d/#{@dataset}/studio"
+      assert {:error, {:redirect, %{to: "/login", flash: flash}}} = live(conn, studio)
+
+      assert %{"error" => "You were signed out — sign in again"} =
+               Phoenix.LiveView.Utils.verify_flash(@endpoint, flash)
+
+      sign_in = get(conn, "/login")
+      assert html_response(sign_in, 200)
+      refute get_session(sign_in, "api_token_session")
+    end
   end
 
   describe "api token in the session" do

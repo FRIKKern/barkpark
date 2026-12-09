@@ -2567,7 +2567,7 @@ defmodule BarkparkWeb.TasksController do
   defp graph_traverse(conn, %Document{} = root, params) do
     opts = graph_traverse_opts(root, params, conn)
     inject_read_fault!(:graph_traverse)
-    result = Graph.traverse(root.id, opts)
+    result = Graph.traverse(root, opts)
 
     json(conn, %{
       ok: true,
@@ -2600,7 +2600,11 @@ defmodule BarkparkWeb.TasksController do
   def graph_tasks(conn, %{"id" => id}) do
     case resolve_graph_root(id, conn) do
       {:ok, %Document{} = root} ->
-        opts = scope_opts(conn) |> Keyword.put(:dataset, root.dataset)
+        scope = scope_opts(conn)
+
+        opts =
+          scope ++
+            [dataset: root.dataset, visible_to: scope[:caller_context], published_only: true]
 
         %{tasks: tasks, truncated: truncated, unhydrated: unhydrated} =
           Tasks.driven_tasks(root.doc_id, opts)
@@ -2691,7 +2695,9 @@ defmodule BarkparkWeb.TasksController do
       |> visible_schemas(conn)
       |> Enum.map(& &1.name)
 
-    Keyword.put(opts, :types, types)
+    opts
+    |> Keyword.put(:types, types)
+    |> Keyword.put(:visible_to, Barkpark.Content.CallerContext.from_conn(conn))
   end
 
   # ─── GET /v1/graph (whole-dataset corpus graph) ─────────────────────────
@@ -3300,25 +3306,8 @@ defmodule BarkparkWeb.TasksController do
   defp graph_corpus_page_size,
     do: Application.get_env(:barkpark, :graph_corpus_page_size, @graph_corpus_page_size)
 
-  # GRAPH ROOT RESOLUTION (gap #4 BOUND DECISION). Roots on ANY content doc, so
-  # we DELIBERATELY do NOT call find_task_by_doc_id/2 (which hard-filters
-  # d.type == "task" via fetch_task_exact/3 and returns not_found for every
-  # non-task root). Instead we replicate find_task_by_doc_id's tenancy
-  # discipline (workspace_id + project_id) AND reference_title/4's
-  # published-before-draft ordering, but WITHOUT the type filter. When a doc_id
-  # collides across types in one scope, the published-preferred first row wins
-  # (v1 graph roots on the published-preferred row — documented contract).
-  #
-  # PERSPECTIVE GATE (task-d223068f55efbf47, SECURITY): resolution honours the
-  # REQUESTED perspective. The old unconditional `pub OR draft` match meant a
-  # draft-only id (no published twin) fell back to its `drafts.<id>` row at the
-  # DEFAULT (published) perspective — any plain read token got a 200 confirming
-  # the draft's existence and echoing its real title through the traversal
-  # (live-proven). Now a default/published-perspective request resolves ONLY a
-  # published root (draft-only id -> not_found); the draft fallback survives
-  # solely for an explicit drafts/raw perspective from a non-anon-pinned tier.
-  # Both callers (graph_show, graph_tasks) route through here, so both are
-  # covered. Mutation proof: graph_draft_leak_test.exs.
+  # A graph root may have any visible content type. Draft-only roots are
+  # available under the explicit drafts perspective.
   defp resolve_graph_root(id, conn) do
     scope = scope_opts(conn)
     workspace_id = Keyword.get(scope, :workspace_id)
@@ -3337,38 +3326,21 @@ defmodule BarkparkWeb.TasksController do
 
           from(d in Document,
             where: d.doc_id == ^pub_id or d.doc_id == ^draft,
-            # THE THIRD FORK (task-ca05dd6a02a0b55f, closed here by
-            # task-327276db28c99818). Published-vs-draft is the CORRECT axis and
-            # it stays. The `asc: d.dataset` that used to sit under it is gone:
-            # a dataset the caller did not name may not decide which row they
-            # get (`Barkpark.Tasks.TwinResolver` rule 2), and the tie it broke
-            # is now REFUSED for a task id rather than picked — see the
-            # refuse_ambiguous_task! call below.
             order_by: [
               asc: fragment("CASE WHEN ? LIKE 'drafts.%' THEN 1 ELSE 0 END", d.doc_id),
               asc: d.id
             ]
           )
       end
+      |> Barkpark.Content.DocumentAccess.scope_generic()
       |> Params.maybe_filter_workspace(workspace_id)
       |> Params.maybe_filter_project(project_id)
       |> Params.maybe_filter_dataset(dataset)
+      |> Barkpark.Content.Scope.scope_to_owner(scope[:caller_context])
+      |> Barkpark.Content.Scope.maybe_scope_to_grants(scope)
 
     inject_read_fault!(:graph_root)
     rows = Repo.all(query)
-
-    # THE ONE RULE at the graph root (`Barkpark.Tasks.TwinResolver` — read that
-    # moduledoc; this door writes no second rule). TASK-SCOPED on purpose: the
-    # graph roots on ANY content type, and a second copy of a non-task document
-    # in another dataset is the dataset feature working, so only a `type ==
-    # "task"` id spanning datasets with no `?dataset=` refuses (409
-    # `ambiguous_dataset`, naming both). Every non-task root — and every task id
-    # with one row in scope — resolves byte-identically to before.
-    #
-    # AFTER the query, BEFORE the answer, and after the perspective filter is in
-    # the query: a draft-only id still 404s at the published perspective (the
-    # graph_draft_leak_test.exs gate), and the refusal can only name rows this
-    # caller's own scope already admitted.
     TwinResolver.refuse_ambiguous_task!(rows, pub_id, dataset)
 
     case List.first(rows) do
@@ -3400,9 +3372,7 @@ defmodule BarkparkWeb.TasksController do
   defp graph_traverse_opts(%Document{} = root, params, conn) do
     scope_opts(conn)
     |> Keyword.put(:dataset, root.dataset)
-    # The drafts live-extract path works in published-slug space (extract_edges/2),
-    # so it roots on the slug, not the UUID. The published path ignores this key.
-    |> Keyword.put(:root_pub_id, Content.published_id(root.doc_id))
+    |> Keyword.put(:visible_to, Barkpark.Content.CallerContext.from_conn(conn))
     |> Keyword.put(:depth, Params.parse_int(params["depth"], nil))
     |> Keyword.put(:direction, Params.parse_direction(params["direction"]))
     |> Keyword.put(:kinds, Params.csv_list(params["kinds"]))

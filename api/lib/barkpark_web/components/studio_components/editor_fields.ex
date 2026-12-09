@@ -181,7 +181,7 @@ defmodule BarkparkWeb.StudioComponents.EditorFields do
   defp secondary_visible_fields(nil), do: []
 
   defp secondary_visible_fields(%{fields: fields}) when is_list(fields) do
-    Enum.reject(fields, &(&1["name"] in ["title", "status"]))
+    Enum.reject(fields, &(&1["name"] == "title"))
   end
 
   defp secondary_visible_fields(_), do: []

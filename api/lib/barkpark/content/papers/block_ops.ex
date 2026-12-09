@@ -2101,6 +2101,8 @@ defmodule Barkpark.Content.Papers.BlockOps do
       rev: rev
     }
 
+    receipt = put_document_snapshot_order(receipt, stored["snapshot_order"])
+
     case Map.get(stored, "no_op", false) do
       false -> {:ok, receipt}
       true -> {:ok, Map.put(receipt, :no_op, true)}
@@ -2110,6 +2112,19 @@ defmodule Barkpark.Content.Papers.BlockOps do
 
   defp normalize_stored_document_op_receipt(_),
     do: {:error, :idempotency_receipt_invalid}
+
+  defp complete_document_op(key_hash, exact_scope, receipt, row_id, opts) do
+    maybe_before_idempotency_complete(opts)
+    receipt = put_document_snapshot_order(receipt, opts[:snapshot_order])
+
+    case IdempotencyStore.complete_exact(key_hash, exact_scope, receipt) do
+      :ok -> document_op_applied_result(receipt, row_id)
+      {:error, reason} -> Repo.rollback(reason)
+    end
+  end
+
+  defp put_document_snapshot_order(receipt, nil), do: receipt
+  defp put_document_snapshot_order(receipt, order), do: Map.put(receipt, :snapshot_order, order)
 
   defp finish_document_op_transaction(
          {:ok, {:applied, receipt, {{:ok, %Document{} = saved}, payload}}},
@@ -3039,15 +3054,7 @@ defmodule Barkpark.Content.Papers.BlockOps do
 
                   case apply_document_block_op(doc.doc_id, type, op, dataset, write_opts) do
                     {:ok, receipt} ->
-                      maybe_before_idempotency_complete(opts)
-
-                      case IdempotencyStore.complete_exact(key_hash, exact_scope, receipt) do
-                        :ok ->
-                          document_op_applied_result(receipt, current_id)
-
-                        {:error, reason} ->
-                          Repo.rollback(reason)
-                      end
+                      complete_document_op(key_hash, exact_scope, receipt, current_id, opts)
 
                     {:error, reason} ->
                       Repo.rollback(reason)
@@ -3194,15 +3201,7 @@ defmodule Barkpark.Content.Papers.BlockOps do
 
                 case apply_document_block_op(current_doc.doc_id, type, op, dataset, write_opts) do
                   {:ok, receipt} ->
-                    maybe_before_idempotency_complete(opts)
-
-                    case IdempotencyStore.complete_exact(key_hash, exact_scope, receipt) do
-                      :ok ->
-                        document_op_applied_result(receipt, current_id)
-
-                      {:error, reason} ->
-                        Repo.rollback(reason)
-                    end
+                    complete_document_op(key_hash, exact_scope, receipt, current_id, opts)
 
                   {:error, reason} ->
                     Repo.rollback(reason)

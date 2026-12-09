@@ -375,8 +375,9 @@ defmodule BarkparkWeb.WorkspaceController do
   ## Scope query params (PDS W1 — additive, both optional)
 
     * `profile=dev` — the scrubbed dev bundle (secret/credential/PII/size
-      classes are never queried, per `Catalog.dev_partition/0`). Absent or
-      `profile=full` is the unchanged full-fidelity backup.
+      classes are never queried, per `Catalog.dev_partition/0`). The default
+      profile is `full`. Both profiles exclude documents and snapshots owned
+      by plugins that the workspace cannot use.
     * `dataset=<slug>` — narrow the bundle to one dataset.
     * `source_server=<url>` — provenance passthrough stamped into the manifest.
 

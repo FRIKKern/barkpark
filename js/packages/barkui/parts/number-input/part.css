@@ -81,7 +81,8 @@
   border: 1px solid var(--ui-input);
   background: var(--bark-step-bg);
   color: var(--bark-step-fg);
-  transition: background-color 120ms ease-out, color 120ms ease-out;
+  /* The icon and fill swap brightness across schemes. Switch them together to keep the icon visible. */
+  transition: none;
 
   & svg {
     width: 1rem;
