@@ -3,7 +3,7 @@ defmodule BarkparkWeb.GroqPaperValueBindingTest do
 
   import Barkpark.TenancyFixtures
 
-  alias Barkpark.{Auth, Content, Repo, SharingFixtures}
+  alias Barkpark.{Auth, Content, LabelFixtures, Repo, SharingFixtures}
   alias Barkpark.Content.Document
   alias Barkpark.PortableDoc.Render
 
@@ -27,10 +27,20 @@ defmodule BarkparkWeb.GroqPaperValueBindingTest do
 
     {:ok, _} = put_target_schema(scope, false)
 
-    insert_published!("binding_metric", "binding-target", scope, %{
-      "delay" => @bound_text,
-      "paper" => %{"_type" => "reference", "_ref" => "binding-paper"}
-    })
+    {:ok, _} =
+      Content.create_document(
+        "binding_metric",
+        %{
+          "doc_id" => "binding-target",
+          "title" => "Binding target",
+          "delay" => @bound_text,
+          "paper" => %{"_type" => "reference", "_ref" => "binding-paper"}
+        },
+        @dataset,
+        scope
+      )
+
+    {:ok, _} = Content.publish_document("binding-target", "binding_metric", @dataset, scope)
 
     token = "groq-value-reader-#{System.unique_integer([:positive])}"
     {:ok, _} = Auth.create_token(token, "GROQ value reader", @dataset, ["read"], workspace.id)
@@ -105,25 +115,38 @@ defmodule BarkparkWeb.GroqPaperValueBindingTest do
       }
     ]
 
-    # Store the fixture verbatim so the read exercises both stored leaf spellings.
-    insert_published!("paper", "binding-paper", scope, %{
-      "blocks" => blocks,
-      "body_html" => Render.render_blocks(blocks)
-    })
-
+    store_paper!(scope, text_key, blocks)
     blocks
   end
 
-  defp insert_published!(type, id, scope, content) do
+  defp store_paper!(scope, "value", blocks) do
+    attrs =
+      scope
+      |> Map.new()
+      |> Map.merge(%{
+        slug: "binding-paper",
+        title: "Binding paper",
+        dataset: @dataset,
+        blocks: blocks
+      })
+      |> LabelFixtures.paper_attrs()
+
+    assert {:ok, %Document{status: "published", content: content}} = Content.upsert_paper(attrs)
+    assert content["blocks"] == blocks
+    assert content["body_html"] =~ ">#{@bound_text}</span>"
+  end
+
+  defp store_paper!(scope, "text", blocks) do
+    # The paper writer normalizes legacy "text" leaves to "value" on save.
     Repo.insert!(%Document{
-      type: type,
-      doc_id: id,
+      type: "paper",
+      doc_id: "binding-paper",
       dataset: @dataset,
       status: "published",
       rev: Content.Writer.generate_rev(),
       workspace_id: scope[:workspace_id],
       project_id: scope[:project_id],
-      content: content
+      content: %{"blocks" => blocks, "body_html" => Render.render_blocks(blocks)}
     })
   end
 
