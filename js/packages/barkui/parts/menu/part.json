@@ -10,8 +10,8 @@
   ],
   "textOnly": ["[data-slot=\"menu-item\"]:not([data-highlighted])", "[data-slot=\"menu-item\"][data-disabled]"],
   "notCovered": [
-    { "name": "submenus", "why": "A ui-menu-sub opens a second list from an item. The stage shows one level, so the second list and its trigger's arrow are never drawn here." },
-    { "name": "checkbox and radio items", "why": "UI SDK draws their check as a masked box, and a mask on the page changes how the hosted browser draws text elsewhere on it. The stage holds none." },
-    { "name": "groups, separators, shortcuts and item icons", "why": "Their looks are UI SDK's own; the stage holds none, so no light reads them." }
+    { "name": "ui-menu-sub", "why": "A ui-menu-sub opens a second list from an item. The stage shows one level, so the second list and its trigger's arrow are never drawn here." },
+    { "name": "ui-menu-checkbox-item, ui-menu-radio-item", "why": "UI SDK draws their check as a masked box, and a mask on the page changes how the hosted browser draws text elsewhere on it. The stage holds none." },
+    { "name": "ui-menu-group, ui-menu-separator, ui-menu-shortcut, ui-menu-item-icon", "why": "Their looks are UI SDK's own; the stage holds none, so no light reads them." }
   ]
 }

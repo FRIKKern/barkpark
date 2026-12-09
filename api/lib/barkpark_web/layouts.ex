@@ -38,8 +38,8 @@ defmodule BarkparkWeb.Layouts do
   helper maps it to the attribute value:
 
     * the DEFAULT theme (`evergreen`, the palette already baked into `:root`)
-      → `nil`, so HEEx OMITS the attribute entirely. A default-theme page is
-      therefore byte-identical to before this feature existed.
+      → `nil` on existing surfaces. Desk emits the default theme id because
+      its BarkUI palette treats an absent skin as neutral.
     * any other known theme id → the id string, so the stylesheet's
       `[data-bp-theme="…"]` skin (shipped by wave 5) wins.
 
@@ -50,8 +50,9 @@ defmodule BarkparkWeb.Layouts do
   def bp_theme_attr(assigns) do
     default = Barkpark.Tenancy.default_theme()
 
-    case assigns[:bp_theme] do
-      theme when is_binary(theme) and theme != default -> theme
+    case {assigns[:bp_theme], assigns[:live_module]} do
+      {theme, _surface} when is_binary(theme) and theme != default -> theme
+      {_, BarkparkWeb.Studio.DeskLive} -> default
       _ -> nil
     end
   end

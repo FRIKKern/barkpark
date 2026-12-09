@@ -32,6 +32,19 @@ defmodule BarkparkWeb.StaticAssets do
   """
 
   @prefix "/assets/v/"
+  @tracked_files ~w(bp-rich-text-editor.js bp-rt-remote.js)
+
+  @doc """
+  The Studio editor URLs that LiveView checks on join. The manifest keys
+  include `assets/` because LiveView matches URL suffixes against both the
+  plain and digested paths. A bare filename would also match every old hash.
+  """
+  @spec tracked_manifest() :: %{String.t() => String.t()}
+  def tracked_manifest do
+    Map.new(@tracked_files, fn name ->
+      {"assets/" <> name, String.trim_leading(path(name), "/")}
+    end)
+  end
 
   @doc "The URL prefix the hashed names are served under."
   @spec prefix() :: String.t()

@@ -111,18 +111,18 @@ const validConfig: BarkparkClientConfig = {
   apiVersion: '2026-04-01',
 }
 
-// The live SDK surface, read off a real client: top-level keys plus the nested
-// `auth.*` namespace, spelled the way the fixture spells them.
+// Include the public methods inside each namespace.
 function sdkSurface(): string[] {
-  const client = createClient(validConfig) as unknown as Record<string, unknown>
-  const names: string[] = []
-  for (const k of Object.keys(client)) {
-    if (k === 'auth') continue
-    names.push(`client.${k}`)
-  }
-  const auth = client.auth as Record<string, unknown> | undefined
-  for (const k of Object.keys(auth ?? {})) names.push(`client.auth.${k}`)
-  return names.sort()
+  const client = createClient(validConfig)
+  const namespaces = ['auth', 'barkifacts'] as const
+  return [
+    ...Object.keys(client)
+      .filter((key) => !namespaces.some((namespace) => namespace === key))
+      .map((key) => `client.${key}`),
+    ...namespaces.flatMap((namespace) =>
+      Object.keys(client[namespace]).map((key) => `client.${namespace}.${key}`),
+    ),
+  ].sort()
 }
 
 describe('SDK ↔ capabilities manifest parity', () => {

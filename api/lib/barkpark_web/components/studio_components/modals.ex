@@ -731,26 +731,8 @@ defmodule BarkparkWeb.StudioComponents.Modals do
   defp history_iso(dt), do: dt |> DateTime.truncate(:second) |> DateTime.to_iso8601()
 
   defp format_history_time(dt) do
-    Calendar.strftime(dt, gettext("%b %d, %Y at %H:%M:%S"),
-      abbreviated_month_names: fn month -> Enum.at(month_abbreviations(), month - 1) end
-    )
+    BarkparkWeb.Studio.DateFormat.strftime(dt, gettext("%b %d, %Y at %H:%M:%S"))
   end
-
-  defp month_abbreviations,
-    do: [
-      gettext("Jan"),
-      gettext("Feb"),
-      gettext("Mar"),
-      gettext("Apr"),
-      gettext("May"),
-      gettext("Jun"),
-      gettext("Jul"),
-      gettext("Aug"),
-      gettext("Sep"),
-      gettext("Oct"),
-      gettext("Nov"),
-      gettext("Dec")
-    ]
 
   @doc """
   Delete-confirmation modal, formerly inline in StudioLive, now aggregated

@@ -117,15 +117,12 @@ defmodule BarkparkWeb.Studio.DeskImageBarTest do
     css = rendered_to_string(BarkparkWeb.Studio.Desk.DocStyle.sheet(%{}))
 
     assert css =~
-             ".dk .dk-edit .bp-mp-frame { position: relative; display: grid; place-items: center; height: 270px; overflow: hidden; border-radius: 3px; background: var(--dk-bg-soft); }"
+             ".dk .dk-edit .bp-mp-frame { position: relative; display: grid; place-items: center; height: 270px; overflow: hidden; border-radius: var(--bark-corner); corner-shape: var(--bark-knit); background: var(--bark-base-muted); }"
 
     assert css =~ ".dk .dk-edit .bp-mp-frame-actions { position: absolute; top: 6px; right: 6px;"
 
     assert css =~
-             "width: 25px; height: 25px; padding: 0; border: 0; border-radius: 3px; background: var(--dk-glass);"
-
-    assert css =~ "--dk-glass: rgb(255 255 255 / 0.88);"
-    assert css =~ "--dk-glass: rgb(19 20 27 / 0.85);"
+             "width: 25px; height: 25px; padding: 0; border: 0; border-radius: var(--bark-corner); corner-shape: var(--bark-knit); background: var(--bark-raised-background);"
   end
 
   test "the bar's look is TanStack's: 43 px on the upload fill, ghost buttons, stacked under 440 px" do
@@ -135,10 +132,7 @@ defmodule BarkparkWeb.Studio.DeskImageBarTest do
              ~s|.dk .dk-edit bp-media-picker:is([data-bar-empty], [data-bar-filled]) .bp-mp-actions { display: none; }|
 
     assert css =~
-             "min-height: 43px; padding: 8px 13px 8px 12px; border-radius: 3px; background: var(--dk-upload-fill);"
-
-    assert css =~ "--dk-upload-fill: rgb(246 246 248); --dk-upload-ring: rgb(219 220 226);"
-    assert css =~ "--dk-upload-fill: rgb(13 14 18); --dk-upload-ring: rgb(37 40 55);"
+             "min-height: 43px; padding: 8px 13px 8px 12px; border-radius: var(--bark-corner); corner-shape: var(--bark-knit); background: var(--bark-sunken-background);"
 
     assert css =~
              ".dk .dk-edit .bp-mp-bar button { display: inline-flex; align-items: center; gap: 0; padding: 2px 8px 2px 4px;"

@@ -1424,6 +1424,38 @@
   "refresh": "cd api && mix run ../js/packages/core/tests/fixtures/refresh-capabilities.exs",
   "sdk_only": [
     {
+      "rationale": "The Barkifact plugin mounts this project API route outside the CLI command manifest.",
+      "sdk_method": "client.barkifacts.delete"
+    },
+    {
+      "rationale": "The Barkifact plugin mounts this project API route outside the CLI command manifest.",
+      "sdk_method": "client.barkifacts.files"
+    },
+    {
+      "rationale": "The Barkifact plugin mounts this project API route outside the CLI command manifest.",
+      "sdk_method": "client.barkifacts.list"
+    },
+    {
+      "rationale": "The Barkifact plugin mounts this project API route outside the CLI command manifest.",
+      "sdk_method": "client.barkifacts.publish"
+    },
+    {
+      "rationale": "The Barkifact plugin mounts this project API route outside the CLI command manifest.",
+      "sdk_method": "client.barkifacts.read"
+    },
+    {
+      "rationale": "The Barkifact plugin mounts this project API route outside the CLI command manifest.",
+      "sdk_method": "client.barkifacts.readFile"
+    },
+    {
+      "rationale": "The Barkifact plugin mounts this project API route outside the CLI command manifest.",
+      "sdk_method": "client.barkifacts.update"
+    },
+    {
+      "rationale": "The Barkifact plugin mounts this project API route outside the CLI command manifest.",
+      "sdk_method": "client.barkifacts.versions"
+    },
+    {
       "rationale": "Frozen config object, not a call. No HTTP.",
       "sdk_method": "client.config"
     },

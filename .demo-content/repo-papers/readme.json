@@ -40,15 +40,14 @@
 {"id":"b26","type":"heading","level":2,"text":"Deploy"},
 {"id":"b27","type":"paragraph","content":[{"type":"text","value":"One command on any Ubuntu 22.04+ box. "},{"type":"text","value":"deploy.sh","marks":["code"]},{"type":"text","value":" "},{"type":"text","value":"requires","marks":["strong"]},{"type":"text","value":" "},{"type":"text","value":"DOMAIN","marks":["code"]},{"type":"text","value":" — the public DNS hostname, never an IP (it pins Phoenix "},{"type":"text","value":"check_origin","marks":["code"]},{"type":"text","value":"):"}]},
 {"id":"b28","type":"code","value":"DOMAIN=api.barkpark.cloud ssh root@YOUR_VPS_IP \"DOMAIN=$DOMAIN bash -s\" < deploy.sh"},
-{"id":"b29","type":"paragraph","content":[{"type":"text","value":"Or let the wizard drive it: "},{"type":"text","value":"bp setup --target deploy","marks":["code"]},{"type":"text","value":". Updates: "},{"type":"text","value":"ssh","marks":["code"]},{"type":"text","value":" in, "},{"type":"text","value":"cd /opt/barkpark && git pull","marks":["code"]},{"type":"text","value":" (post-merge hook rebuilds + restarts). Ops canon: "},{"type":"text","value":"docs/ops/PROD_OPS.md","marks":["code"]},{"type":"text","value":"."}]},
+{"id":"b29","type":"paragraph","content":[{"type":"link","href":"docs/setup/SELF-HOST.md","children":[{"type":"text","value":"Self-host guide"}]}]},
 {"id":"b30","type":"heading","level":2,"text":"Documentation"},
 {"id":"b31","type":"table","head":[[{"type":"text","value":"Doc"}],[{"type":"text","value":"What"}]],"rows":[
 [[{"type":"text","value":"docs/INDEX.md","marks":["code"]}],[{"type":"text","value":"Catalog of every card, contract, and runbook"}]],
 [[{"type":"text","value":"docs/setup/TASK-SYSTEM.md","marks":["code"]}],[{"type":"text","value":"The task system — agent loop, Studio collaboration, goals"}]],
 [[{"type":"text","value":"docs/cli/HANDBOOK.md","marks":["code"]}],[{"type":"text","value":"Full "},{"type":"text","value":"bp","marks":["code"]},{"type":"text","value":" CLI manual"}]],
 [[{"type":"text","value":"docs/cheatsheets/","marks":["code"]}],[{"type":"text","value":"One-pagers: "},{"type":"text","value":"bp","marks":["code"]},{"type":"text","value":", TUI keys, tasks, HTTP API, papers"}]],
-[[{"type":"text","value":"docs/api-v1.md","marks":["code"]},{"type":"text","value":" · "},{"type":"text","value":"docs/auth.md","marks":["code"]}],[{"type":"text","value":"HTTP contract · tokens and tiers"}]],
-[[{"type":"text","value":"docs/cards/plugins.md","marks":["code"]}],[{"type":"text","value":"Build a plugin (contract: "},{"type":"text","value":"api/lib/barkpark/plugin.ex","marks":["code"]},{"type":"text","value":" moduledoc)"}]]
+[[{"type":"text","value":"docs/api-v1.md","marks":["code"]},{"type":"text","value":" · "},{"type":"text","value":"docs/auth.md","marks":["code"]}],[{"type":"text","value":"HTTP contract · tokens and tiers"}]]
 ]},
 {"id":"b32","type":"heading","level":2,"text":"License"},
 {"id":"b33","type":"paragraph","content":[{"type":"text","value":"MIT"}]}

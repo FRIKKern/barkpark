@@ -57,11 +57,8 @@ defmodule Barkpark.Plugins.Registry.ResolverChain do
     resolve_cli_commands: {:cli_commands, 0, [], :list_concat}
   }
 
-  # The three SURFACING collectors (charter Decision 5). Only these skip
-  # per-workspace-disabled plugins — and only when `ctx` carries a
-  # `:workspace_id`. Lifecycle hooks, content renderers, routes, workers, and
-  # capabilities are deliberately NOT filtered: an installed plugin's
-  # data-integrity gates and public rendering always run.
+  # These Studio collectors apply the workspace's general plugin enablement.
+  # CLI capability projection supplies its own list of hidden plugins.
   @surfacing_callbacks [:resolve_desk_items, :resolve_top_menu_entries, :resolve_doc_actions]
 
   # Upper bound on the "is this plugin enabled in some OTHER workspace?" scan
@@ -133,11 +130,13 @@ defmodule Barkpark.Plugins.Registry.ResolverChain do
   # `:persistent_term` snapshot (`Registry.all/0`, which `refresh_snapshot/1`
   # installs BEFORE driving the chain), never a `GenServer.call` to self.
   #
-  # Non-surfacing callbacks (lifecycle hooks, content renderers, routes,
-  # workers, capabilities) are NEVER filtered — an installed plugin's
-  # data-integrity gates and public rendering always run — so their returned
-  # list stays byte-identical to `load_ordered_plugins/0`.
+  # Capability projection supplies the names of workspace-gated plugins
+  # that the caller cannot see. Skip their CLI contribution at its source.
   @doc false
+  def enablement_filtered_plugins(:resolve_cli_commands, %{exclude_cli_plugins: [_ | _] = names}) do
+    Enum.reject(load_ordered_plugins(), &(&1.name in names))
+  end
+
   def enablement_filtered_plugins(callback_name, ctx) do
     plugins = load_ordered_plugins()
 
@@ -401,6 +400,11 @@ defmodule Barkpark.Plugins.Registry.ResolverChain do
       # never has to branch on whether the key exists.
       enabled_in: nil
     }
+    |> then(fn tab ->
+      if entry[:desk_tool?] == true or entry["desk_tool?"] == true,
+        do: Map.put(tab, :desk_tool?, true),
+        else: tab
+    end)
   end
 
   # ─── Disabled-but-enabled-elsewhere top-menu entries ────────────────────
@@ -493,18 +497,12 @@ defmodule Barkpark.Plugins.Registry.ResolverChain do
     end
   end
 
-  # For each hidden plugin name, the label of the FIRST other workspace that
-  # surfaces it (nil/absent when none does). One `list_workspaces/0` read per
-  # collect, never per plugin; bounded by @elsewhere_scan_limit so a large
-  # tenant roster cannot turn a nav render into an unbounded scan.
+  # Choose the first other workspace that surfaces each hidden plugin.
   defp enabled_elsewhere(hidden_names, workspace_id) do
     defaults = Barkpark.Plugins.Enablement.effective(nil)
 
     others =
-      Barkpark.Tenancy.list_workspaces()
-      |> Enum.reject(&(&1.id == workspace_id))
-      |> Enum.take(@elsewhere_scan_limit)
-      |> Enum.map(&{&1.name || &1.slug, Barkpark.Tenancy.workspace_plugin_settings(&1)})
+      Barkpark.Plugins.Enablement.other_workspace_overrides(workspace_id, @elsewhere_scan_limit)
 
     for name <- hidden_names,
         label =

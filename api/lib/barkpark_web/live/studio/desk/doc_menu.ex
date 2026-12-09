@@ -114,15 +114,26 @@ defmodule BarkparkWeb.Studio.Desk.DocMenu do
 
   defp item(%{"kind" => "modal"}, _assigns, false), do: nil
 
-  defp item(action, _assigns, _admin?) do
+  defp item(action, assigns, _admin?) do
     event =
       case action["opts"] do
         %{"event" => ev} when is_binary(ev) -> ev
         _ -> action["name"]
       end
 
-    %{label: label(action), name: action["name"], event: event}
+    if allowed?(event, assigns), do: %{label: label(action), name: action["name"], event: event}
   end
+
+  defp allowed?(event, %{caps: caps} = assigns) do
+    case Caps.classify(event) do
+      :write -> Caps.write_capable?(assigns, caps)
+      :publish -> Caps.write_capable?(assigns, caps) and assigns[:desk_publish?] != false
+      tier when tier in [:none, :read] -> true
+      _ -> Caps.admin_affordance?(caps)
+    end
+  end
+
+  defp allowed?(_event, _assigns), do: true
 
   # Sanity's name for it, as the TanStack Studio's menu says it
   # (`DiscardDialog`); the old Studio's toolbar keeps "Discard draft".

@@ -12,7 +12,7 @@
 //          by the server's capability code in api/lib (the fixture lags it)
 //   flag   every --flag on a bp line is read by the CLI or one of those sources
 //   route  every HTTP path on our server matches a route in the Phoenix and
-//          cloud routers, plugin route tuples or endpoint sockets
+//          cloud routers, plugin route tuples or endpoint mounts
 //   path   every repo file path and script exists (gitignored run-time paths
 //          such as api/uploads count)
 //   link   every relative link and #anchor resolves, and every docs/*.md link
@@ -355,6 +355,16 @@ export function loadRoutes(repo) {
       if (s) routes.push({ path: s[1], prefix: true, at: `${ep}:${i + 1}` });
       const st = /\bat:\s*"([^"]+)"/.exec(lines[i]);
       if (st && st[1] !== "/") routes.push({ path: st[1], prefix: true, at: `${ep}:${i + 1}` });
+    }
+    // The root Plug.Static mount serves the entries in its allowlist.
+    const rootStatic = /^[ \t]*plug Plug\.Static,\s*at:\s*"\/",\s*(?:\w+:[^\n]*,\s*)*only:\s*BarkparkWeb\.static_paths\(\)/m.exec(t);
+    if (rootStatic) {
+      const web = repo.read("api/lib/barkpark_web.ex") || "";
+      const paths = /^[ \t]*def static_paths,\s*do:\s*~w\(([^)]*)\)/m.exec(web)?.[1];
+      const at = `${ep}:${t.slice(0, rootStatic.index).split("\n").length}`;
+      for (const entry of paths?.match(/\S+/g) || []) {
+        routes.push({ path: `/${entry}`, prefix: posix.extname(entry) === "", at });
+      }
     }
   }
   if (routes.length < 100) return { ok: false, why: `router parse found only ${routes.length} routes`, routes };

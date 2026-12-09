@@ -19,6 +19,7 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.DeskSearch do
   alias Barkpark.Content
   alias BarkparkWeb.ScopeHelpers
   alias BarkparkWeb.Studio.Desk.Text
+  alias BarkparkWeb.Studio.StudioLive.ViewerClamp
 
   @limit 20
   @min_query 2
@@ -49,7 +50,9 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.DeskSearch do
     if String.length(trimmed) < @min_query do
       []
     else
+      viewer = if socket.assigns[:desk_base], do: ViewerClamp.viewer(socket)
       scope = ScopeHelpers.scope_opts(socket)
+      scope = if viewer, do: Keyword.put(scope, :caller_context, viewer), else: scope
 
       # A host may ask for more hits (`desk_search_limit`): the desk asks
       # for the TanStack Studio's 50 and draws them 40 at a time.
@@ -60,7 +63,9 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.DeskSearch do
 
       types = type_info(found, socket.assigns.dataset, scope)
 
-      Enum.map(found, fn d ->
+      found
+      |> visible_hits(types, viewer, trimmed)
+      |> Enum.map(fn d ->
         info = Map.get(types, d.type, %{})
 
         %{
@@ -79,6 +84,18 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.DeskSearch do
         }
       end)
     end
+  end
+
+  defp visible_hits(found, _types, nil, _query), do: found
+
+  defp visible_hits(found, types, viewer, query) do
+    needle = String.downcase(query)
+
+    for doc <- found,
+        %{schema: schema} <- [types[doc.type]],
+        clamped = ViewerClamp.for_viewer(doc, schema, viewer),
+        is_binary(clamped.title) and String.contains?(String.downcase(clamped.title), needle),
+        do: clamped
   end
 
   # One schema read per search, only when there are hits: each type's title
@@ -108,7 +125,11 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.DeskSearch do
   end
 
   defp info(schema),
-    do: %{title: title_or_name(schema), icon: BarkparkWeb.Icons.row_icon(Map.get(schema, :icon))}
+    do: %{
+      title: title_or_name(schema),
+      icon: BarkparkWeb.Icons.row_icon(Map.get(schema, :icon)),
+      schema: schema
+    }
 
   defp title_or_name(%{title: title}) when is_binary(title) and title != "", do: title
   defp title_or_name(%{name: name}), do: name
