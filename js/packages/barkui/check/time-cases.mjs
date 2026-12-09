@@ -6,14 +6,15 @@ import { partsDir } from '../build/parts.mjs'
 import { PART_MS, runCheck } from './check.mjs'
 import { copyAs, edit } from './copy.mjs'
 import { split } from './jobs.mjs'
+import { TOLERANCE } from './stage-overlap.mjs'
 
 const ONLY = ['noscript']
 const PRESSED = ['pressed']
 const OTHER = 'other-button'
 
 /** Runs a job of `names` (the button alone) over a folder of the button, a copy of it (OTHER, which follows it on the
-    page of every part) and the copies `more`; `plant` changes the copy `at`. */
-async function job(plant = () => {}, only = ONLY, more = [], at = OTHER, names = ['button']) {
+    page of every part) and the copies `more`. `plant` changes the copy `at` and `plantCss` styles the page. */
+async function job(plant = () => {}, only = ONLY, more = [], at = OTHER, names = ['button'], { plantCss = '', checkOverlap = false } = {}) {
   const scratch = mkdtempSync(join(tmpdir(), 'barkui-time-case-'))
   try {
     const dir = join(scratch, 'parts')
@@ -22,7 +23,7 @@ async function job(plant = () => {}, only = ONLY, more = [], at = OTHER, names =
     plant(join(dir, at))
     const logs = []
     const out = join(scratch, 'out')
-    const { ok, proof } = await runCheck({ dir, out, proofFile: join(scratch, 'proof.json'), names, only, surfaces: false, motion: false, states: false, log: (l) => logs.push(l) })
+    const { ok, proof } = await runCheck({ dir, out, proofFile: join(scratch, 'proof.json'), names, only, plantCss, checkOverlap, surfaces: false, motion: false, states: false, log: (l) => logs.push(l) })
     let html = ''
     try {
       html = readFileSync(join(out, 'index.html'), 'utf8')
@@ -34,6 +35,57 @@ async function job(plant = () => {}, only = ONLY, more = [], at = OTHER, names =
 }
 
 const say = (what, held) => (held ? true : (console.log(`    ${what}`), false))
+
+async function readsOverlap() {
+  // other-button follows button, but is two stages after aa-button. Its decoration can cover either stage.
+  const css = `
+[data-part="${OTHER}"]::after {
+  content: '';
+  position: fixed;
+  top: 60px;
+  left: 25vw;
+  width: 50vw;
+  height: 16px;
+  background: magenta;
+  z-index: 100;
+  pointer-events: none;
+}`
+  const { ok, proof, logs } = await job(() => {}, ONLY, ['aa-button'], OTHER, ['aa-button', 'button'], { plantCss: css, checkOverlap: true })
+  const earlier = proof?.parts?.['aa-button']
+  const next = proof?.parts?.button
+  return (
+    say(`the check missed the stage painting over aa-button: ${logs.join(' | ')}`, !ok && /paints over aa-button/.test(earlier?.failed ?? '') && earlier?.lights?.noscript?.pass === false) &&
+    say(`the check counted the stage that follows button: ${next?.failed ?? logs.join(' | ')}`, next?.lights?.noscript?.pass === true)
+  )
+}
+
+async function readsFaintOverlapOnTheShowroom() {
+  // The real showroom, every part folder. The tooltip's stage is neither the checkbox nor the stage that follows it.
+  // Its bar is as faint as the design's faintest shadow (--ui-shadow's 6% black), above the raster noise the
+  // comparison lets through (TOLERANCE in check/stage-overlap.mjs), so a viewer would see it on the checkbox.
+  const css = `
+[data-part="tooltip"]::after {
+  content: '';
+  position: fixed;
+  top: 40px;
+  left: 0;
+  width: 100vw;
+  height: 24px;
+  background: rgb(0 0 0 / 0.06);
+  z-index: 100;
+  pointer-events: none;
+}`
+  const scratch = mkdtempSync(join(tmpdir(), 'barkui-time-case-'))
+  try {
+    const logs = []
+    const { ok, proof } = await runCheck({ dir: partsDir, out: join(scratch, 'out'), proofFile: join(scratch, 'proof.json'), names: ['checkbox'], only: ONLY, plantCss: css, checkOverlap: true, surfaces: false, motion: false, states: false, log: (l) => logs.push(l) })
+    const failed = proof?.parts?.checkbox?.failed ?? ''
+    const most = Number(/change by up to (\d+) of 255/.exec(failed)?.[1])
+    return say(`the check missed the tooltip's faint bar over the checkbox on the showroom: ${failed || logs.join(' | ')}`, !ok && /^another stage paints over checkbox's stage at 1440px in neutral light: \d+ pixels change by up to \d+ of 255/.test(failed) && most > TOLERANCE && most < 32)
+  } finally {
+    rmSync(scratch, { recursive: true, force: true })
+  }
+}
 
 const FOREIGN = 'zz-button'
 const BUTTON_JOB = split(['button', OTHER, FOREIGN], 1).find((g) => g.parts.includes('button')).parts
@@ -128,7 +180,9 @@ export const TIME_CASES = [
       const phone = (n) => proof?.parts?.[n]?.lights?.phone
       return (
         say(`aa-button's phone light did not read its own stage: ${phone('aa-button')?.detail ?? logs.join(' | ')}`, !ok && phone('aa-button') && !phone('aa-button').pass && /page is \d+px wide in a 390px window/.test(phone('aa-button').detail)) &&
-        say(`the button's phone light read another part's stage: ${phone('button')?.detail ?? logs.join(' | ')}`, phone('button')?.pass === true)
+        say(`the button's phone light read another part's stage: ${phone('button')?.detail ?? logs.join(' | ')}`, phone('button')?.pass === true) &&
+        await readsOverlap() &&
+        await readsFaintOverlapOnTheShowroom()
       )
     },
   },
