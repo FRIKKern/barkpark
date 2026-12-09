@@ -2,20 +2,20 @@
 // Chromium with real input events, writes proof.json, and rebuilds the page so
 // its lights show this run. A part whose run failed in any way (a step, a
 // light, a page error, a time limit) gets no light on, and says why.
-import { copyFileSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
-import { join } from 'node:path'
+import { readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { dirname, join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { partsDir } from '../build/parts.mjs'
-import { buildShowroom, foundationHash, outDir, proofPath, root, skinNames, tokensPath, uiSdkVersion } from '../build/showroom.mjs'
+import { buildShowroom, outDir, proofPath, root, skinNames, tokensPath, uiSdkVersion } from '../build/showroom.mjs'
 import { AT_ONCE, capacitySentence, PER_JOB } from './capacity.mjs'
 import { unread } from './coverage.mjs'
 import { readPartCss, sameAsShipped } from './cssom.mjs'
 import { limit } from './limit.mjs'
-import { noscript, phone, pressed, skinsAndSchemes, styleBaseline, surfacesOf } from './proofs.mjs'
+import { assertFormNames, noscript, phone, pressed, skinsAndSchemes, styleBaseline, surfacesOf } from './proofs.mjs'
 import { waitLine } from '../build/sheet-waits.mjs'
 import { VIEW_PAGES } from './view-pages.mjs'
 import { launch, refusals } from './acts.mjs'
-import { pageOf, startOrder } from './jobs.mjs'
+import { startOrder } from './jobs.mjs'
 import { writePartPage } from './part-page.mjs'
 import { nearLine, timeLine } from './part-time.mjs'
 
@@ -36,54 +36,17 @@ function variableNames() {
 // pins. The selftest can also scope the state drive to a list of selectors or to { state, rows, cover? }, a state
 // and the selectors of its named rows (states.mjs). An explicit cover overrides the row selectors for the drive.
 // A scoped run reads wide views in the drive's skin alone (proofs.mjs).
-// `plantCss` is the selftest's planted sheet (see buildShowroom). `names` is the group one CI job checks
-// (check/jobs.mjs): the page of every part folder is built first, so each folder builds and ids stay unique
-// page-wide; then those parts are pressed and read on a page that prints their stages, and the stage that follows
-// each of them on the page of every part (a stage reads otherwise at the end of a page; a group need not be a run of
-// neighbours there, check/jobs.mjs split), built from those folders alone (pageOf), and that loads the whole page's
-// barkui.css, every part's sheet. So each stage wears
-// every rule it wears on the page of every part and has what follows it there, and a part's time does not grow with
-// the folder. Without it, every part is read, on the page of every folder. Either way, each part is read on a copy of
-// that page whose other stages are hidden but the one that follows it (check/part-page.mjs), so its time does not grow
-// with the stages beside it.
-export async function runCheck(o = {}) {
-  const { dir = partsDir, out = outDir, proofFile = proofPath, log = console.log, plantCss = '', names = null } = o
-  if (!names) return readParts(o)
-  let whole
-  try {
-    whole = await buildShowroom({ dir, out: `${out}-whole`, proof: proofFile, quiet: true, plantCss })
-  } catch (e) {
-    log(`check: ${e.message}`)
-    return { ok: false, proof: null }
-  }
-  const unknown = names.filter((n) => !whole.parts.some((p) => p.name === n))
-  if (unknown.length) {
-    log(`check: no part folder named ${unknown.join(', ')}`)
-    return { ok: false, proof: null }
-  }
-  // The stage that follows each part read, on the page of every part: printed, never pressed or read. In name order,
-  // each part's follower is then the next stage on this page too.
-  const order = whole.parts.map((p) => p.name)
-  const next = names.map((n) => order[order.indexOf(n) + 1]).filter(Boolean)
-  const page = pageOf(dir, [...new Set([...names, ...next])])
-  try {
-    return await readParts({ ...o, dir: page, sheet: join(`${out}-whole`, 'barkui.css'), every: whole.parts })
-  } finally {
-    rmSync(page, { recursive: true, force: true })
-  }
-}
-
-// `sheet` and `every` (runCheck, given `names`): the barkui.css of the page of every part, which the page read loads
-// in place of its own, and every part in it, each read alone and held to its section there (sameAsShipped).
-async function readParts({ dir = partsDir, out = outDir, proofFile = proofPath, only = LIGHT_NAMES, log = console.log, surfaces = true, motion = true, states = true, plantCss = '', names = null, viewPages = VIEW_PAGES, sheet = null, every = null } = {}) {
+// `plantCss` is the selftest's planted sheet (see buildShowroom). `names` selects which parts a CI job presses
+// and reads (check/jobs.mjs). Every reading uses the full showroom with only that part and its follower drawn
+// (check/part-page.mjs). The other stages still connect, with every SDK module and demo running in showroom order.
+export async function runCheck({ dir = partsDir, out = outDir, proofFile = proofPath, only = LIGHT_NAMES, log = console.log, surfaces = true, motion = true, states = true, plantCss = '', names = null, viewPages = VIEW_PAGES } = {}) {
   // A refusal by the wall anywhere in this run (check/acts.mjs), a timer's or a listener's too, is an error of the run.
   const before = refusals().length
   let built
   let bare
   try {
-    built = await buildShowroom({ dir, out, proof: proofFile, quiet: true, plantCss })
+    built = await buildShowroom({ dir, out: names ? `${out}-whole` : out, proof: proofFile, quiet: true, plantCss })
     bare = await buildShowroom({ dir, out: `${out}-bare`, proof: proofFile, quiet: true, plantCss, bare: true })
-    if (sheet) for (const o of [out, `${out}-bare`]) copyFileSync(sheet, join(o, 'barkui.css'))
   } catch (e) {
     log(`check: ${e.message}`)
     return { ok: false, proof: null }
@@ -105,7 +68,7 @@ async function readParts({ dir = partsDir, out = outDir, proofFile = proofPath, 
   // part.css as the browser parses it meets the same walls as its text, and the page's barkui.css holds each
   // part exactly as it was read alone (check/cssom.mjs).
   const judged = []
-  for (const part of every ?? built.parts) {
+  for (const part of built.parts) {
     const { found, rules, entries } = await readPartCss(browser, part.css)
     judged.push({ name: part.name, rules, entries })
     if (!found.length) continue
@@ -113,7 +76,8 @@ async function readParts({ dir = partsDir, out = outDir, proofFile = proofPath, 
     for (const f of found) log(`check: parts/${part.name}/part.css, as the browser reads it: ${f}`)
     return { ok: false, proof: null }
   }
-  const shipped = await sameAsShipped(browser, join(out, 'barkui.css'), judged)
+  const sheet = join(dirname(built.file), 'barkui.css')
+  const shipped = await sameAsShipped(browser, sheet, judged)
   if (shipped.length) {
     await browser.close()
     for (const f of shipped) log(`check: ${f}`)
@@ -127,6 +91,7 @@ async function readParts({ dir = partsDir, out = outDir, proofFile = proofPath, 
   const styles = {}
   const drop = () => written.forEach((f) => rmSync(f, { force: true }))
   try {
+    await assertFormNames(browser, pathToFileURL(built.file).href)
     for (const part of mine) {
       pages[part.name] = writePartPage(built.file, order, part.name)
       written.push(pages[part.name])
@@ -137,10 +102,10 @@ async function readParts({ dir = partsDir, out = outDir, proofFile = proofPath, 
   } catch (e) {
     await browser.close()
     drop()
-    log(`check: reading the build's own styles: ${e.message}`)
+    log(`check: reading the showroom: ${e.message}`)
     return { ok: false, proof: null }
   }
-  const proof = { ranAt: new Date().toISOString(), browser: `Chromium ${browser.version()}`, uiSdk: uiSdkVersion, foundation: foundationHash(), parts: {}, errors: [] }
+  const proof = { ranAt: new Date().toISOString(), browser: `Chromium ${browser.version()}`, uiSdk: uiSdkVersion, foundation: built.foundation, parts: {}, errors: [] }
   const stateScope = Array.isArray(states) ? { cover: states } : states && typeof states === 'object' ? states : null
   // Parts run AT_ONCE at a time, each in its own pages of the one browser, lightest first (check/jobs.mjs startOrder),
   // so a job's heaviest part starts last, as the others end; each part's lines print together when it ends, and
@@ -219,8 +184,10 @@ async function readParts({ dir = partsDir, out = outDir, proofFile = proofPath, 
   }
   for (const r of refusals().slice(before)) proof.errors.push(`the wall refused ${r.what}, from ${r.at}`)
   writeFileSync(proofFile, JSON.stringify(proof, null, 2) + '\n')
-  await buildShowroom({ dir, out, proof: proofFile, quiet: true })
-  if (sheet) copyFileSync(sheet, join(out, 'barkui.css'))
+  // The job's final proof page shows its own parts and their followers.
+  const next = names?.map((n) => order[order.indexOf(n) + 1]).filter(Boolean)
+  const showNames = names ? [...names, ...next] : null
+  await buildShowroom({ dir, out, proof: proofFile, quiet: true, showNames, plantCss: names ? plantCss : '' })
   for (const e of proof.errors) log(`error: ${e}`)
   log(nearLine(Object.fromEntries(mine.map((part, i) => [part.name, done[i].ms])), PART_MS))
   const failedParts = Object.entries(proof.parts).filter(([, p]) => p.failed)

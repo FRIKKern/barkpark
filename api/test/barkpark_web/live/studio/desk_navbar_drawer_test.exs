@@ -25,7 +25,7 @@ defmodule BarkparkWeb.Studio.DeskNavbarDrawerTest do
   @dataset "production"
   @picker ~s(#studio-bar button#dk-perspective[aria-label="Perspective"][popovertarget="dk-perspective-menu"])
   @menu ~s(#studio-bar #dk-perspective-menu[popover][role="menu"])
-  @drawer ~s(#studio-bar #dk-drawer-wrap[phx-update="ignore"] dialog#dk-drawer[aria-label="Menu"])
+  @drawer ~s(#studio-bar #dk-drawer-wrap dialog#dk-drawer[aria-label="Menu"])
 
   setup %{conn: conn} do
     n = System.unique_integer([:positive])
@@ -96,6 +96,12 @@ defmodule BarkparkWeb.Studio.DeskNavbarDrawerTest do
       view |> element(~s(#{@menu} [data-desk-perspective="published"])) |> render_click()
       assert_patch(view, base <> "?perspective=published")
       assert text(view, @picker) == "Published"
+
+      assert has_element?(
+               view,
+               ~s(#{@drawer} .drawer-tools a[href="#{base}?perspective=published"]),
+               "Structure"
+             )
 
       assert has_element?(
                view,
@@ -176,7 +182,7 @@ defmodule BarkparkWeb.Studio.DeskNavbarDrawerTest do
          %{conn: conn, base: base} do
       {:ok, view, _html} = live(conn, base)
 
-      tools = ~s(#{@drawer} nav[aria-label="Tools"])
+      tools = ~s(#{@drawer} nav.drawer-tools[aria-label="Tools"])
 
       assert has_element?(
                view,
@@ -224,38 +230,33 @@ defmodule BarkparkWeb.Studio.DeskNavbarDrawerTest do
       body
     end
 
-    test "under 900 px the drawer's button shows and the tools and the user menu give way" do
+    test "under 900 px the drawer opens from the bar while More stays available" do
       assert @css =~
-               ".studio-shell:has(.dk) .navbar .nav-drawer-wrap { display: none; background: none; }"
+               ".studio-bar.navbar .nav-drawer-wrap { display: none; background: none; }"
 
       narrow = block("(max-width: 899px)")
       assert narrow =~ ".navbar .nav-drawer-wrap { display: flex; }"
 
-      assert narrow =~
-               ".navbar .dk-nav, .studio-shell:has(.dk) .navbar #dk-user { display: none; }"
+      assert narrow =~ ".navbar #dk-user { display: none; }"
+      refute narrow =~ ".dk-nav { display: none; }"
     end
 
     test "under 600 px the bar is one row, search at the far right and Help in the drawer" do
       phone = block("(max-width: 599px)")
-      assert phone =~ ".studio-bar.navbar { display: flex; flex-wrap: nowrap;"
+      assert phone =~ "#studio-bar.navbar { display: flex; flex-wrap: nowrap;"
       assert phone =~ ".navbar .studio-bar-brand { display: contents; }"
       assert phone =~ ".navbar .scope-switcher { flex: 1 1 0; min-width: 64px; }"
       assert phone =~ ".navbar .nav-search { order: 3;"
       assert phone =~ ".navbar #dk-help > #help-menu { display: none; }"
     end
 
-    # The pill's ring, as TanStack's: a token the bar itself defines. The
-    # document pane's `--dk-line-strong` is not set up here, so it drew none.
-    test "the picker's ring is the bar's border token, set in both themes" do
+    test "the picker uses the shared bar's contrasting input boundary" do
       [picker] = Regex.run(~r/\.navbar \.perspective-picker \{[^}]*\}/, @css)
       assert picker =~ "box-shadow: inset 0 0 0 1px var(--dk-nav-border);"
       refute @css =~ "--dk-line-strong"
 
-      bar = rendered_to_string(BarkparkWeb.Studio.Desk.Style.sheet(%{}))
-      assert bar =~ ~r/\.studio-shell:has\(\.dk\) \.studio-bar \{[^}]*--dk-nav-border:/
-
-      assert bar =~
-               ~r/html\[data-theme="dark"\] \.studio-shell:has\(\.dk\) \.studio-bar \{[^}]*--dk-nav-border:/
+      bar = rendered_to_string(BarkparkWeb.Studio.Desk.NavbarStyle.sheet(%{}))
+      assert bar =~ "--dk-nav-border: var(--bark-base-input);"
     end
 
     test "on a touch screen the picker and the drawer's items are 44 px" do

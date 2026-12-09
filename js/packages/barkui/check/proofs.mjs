@@ -1,6 +1,7 @@
 // One function per proof light. Each opens its own page, so a light never
 // borrows state from another, and returns { pass, detail } (plus numbers).
 import { click, pointTo, press } from './acts.mjs'
+import { captureInk } from './capture.mjs'
 import { readFileSync } from 'node:fs'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { SHEET_WAITS, waitsFor } from '../build/sheet-waits.mjs'
@@ -97,27 +98,63 @@ export async function open(ctx, { width = 1440, height = 900, js = true, mobile 
   return page
 }
 
-/** The page's styling as the build alone leaves it: the same page, built with no demo. */
-export async function styleBaseline(browser, url) {
+async function readReadyPage(browser, url, label, read) {
   const context = await browser.newContext({ colorScheme: 'light', reducedMotion: 'reduce' })
   try {
     const page = await context.newPage()
-    await limit(page.goto(url), 15000, 'opening the baseline page')
+    await limit(page.goto(url), 15000, `opening the ${label} page`)
     await page.waitForSelector('html[data-ready]', { timeout: 15000 })
-    return await (await styleReader(page))()
+    return await read(page)
   } finally {
     await context.close()
   }
+}
+
+/** The page's styling as the build alone leaves it: the same page, built with no demo. */
+export function styleBaseline(browser, url) {
+  return readReadyPage(browser, url, 'baseline', async (page) => (await styleReader(page))())
+}
+
+/** Read form ownership on the full showroom after the SDK and demos have run. */
+export function assertFormNames(browser, url) {
+  return readReadyPage(browser, url, 'showroom', async (page) => {
+    const shared = await page.evaluate(sharedFormNames)
+    if (shared.length) throw new Error(shared.map(([name, parts]) =>
+      `form name ${JSON.stringify(name)} is shared by ${parts.map((part) => `parts/${part}`).join(', ')}`).join('; '))
+  })
+}
+
+// The browser knows which controls share a form, including SDK controls after upgrade. Controls outside a
+// form share the showroom's scope, while form elements themselves are named in document.forms.
+function sharedFormNames() {
+  const formOf = new Map()
+  for (const form of document.forms) {
+    for (const el of form.elements) formOf.set(el, form)
+  }
+  const namesByScope = new Map()
+  const stageSelector = '.sr-stage[data-part]'
+  for (const el of document.querySelectorAll(`${stageSelector} [name]:not([name=""])`)) {
+    const isForm = el instanceof HTMLFormElement
+    if (!isForm && !el.matches('button, fieldset, input, output, select, textarea') && !el.constructor.formAssociated) continue
+    const scope = isForm ? document : formOf.get(el) ?? el.form ?? null
+    const name = el.getAttribute('name')
+    if (!namesByScope.has(scope)) namesByScope.set(scope, new Map())
+    const names = namesByScope.get(scope)
+    if (!names.has(name)) names.set(name, new Set())
+    names.get(name).add(el.closest(stageSelector).dataset.part)
+  }
+  return [...namesByScope.values()].flatMap((names) =>
+    [...names].filter(([, parts]) => parts.size > 1).map(([name, parts]) => [name, [...parts]]))
 }
 
 /** At the end of a page's run: nothing has styled the stage since it opened. */
 const stillStyled = (ctx, page, light) => (page.barkStyles ? assertStyles(page, ctx.styles, `by the end of the ${light} run`) : null)
 
 /** Runs a function with the part's root and the helpers in one of the page's isolated worlds, under a time limit. */
-const inWorld = (run, fn, name, what, ms = STEP_MS) =>
-  limit(run(([src, n]) => (0, eval)(`(${src})`)(document.querySelector(`[data-part="${n}"]`), window.__barkCheck), [source(fn), name]), ms, what)
-/** press.mjs code: its own world. */
-const inPage = (page, fn, name, what, ms) => inWorld(page.barkPress, fn, name, what, ms)
+const inWorld = (run, fn, name, what, ms = STEP_MS, data = null) =>
+  limit(run(([src, n, d]) => (0, eval)(`(${src})`)(document.querySelector(`[data-part="${n}"]`), window.__barkCheck, d), [source(fn), name, data]), ms, what)
+/** press.mjs code: its own world, with a step's ink reading when it asks for one. */
+const inPage = (page, fn, name, what, ink) => inWorld(page.barkPress, fn, name, what, STEP_MS, ink)
 /** The check's own code: the check's world. */
 const inCheck = (page, fn, name, what, ms) => inWorld(page.barkCheck, fn, name, what, ms)
 const settle = (page) => limit(page.barkCheck(() => window.__barkCheck.settle()), STEP_MS, 'settling the page')
@@ -201,7 +238,8 @@ async function pressFace(ctx, part, skins) {
           await page.clock.runFor(step.wait ?? 50)
           await settle(page)
         })(), STEP_MS + (step.wait ?? 0), `step "${step.name}"`)
-        result = await inPage(page, step.expect, part.name, `step "${step.name}"`)
+        const ink = step.ink ? await limit(captureInk(page, part.name, step.ink), STEP_MS, `step "${step.name}" reading ink`) : null
+        result = await inPage(page, step.expect, part.name, `step "${step.name}"`, ink)
         const unnamed = await unnamedNow(page, part)
         if (result === true && unnamed.length) result = unnamed[0]
         for (const [selector, want] of Object.entries(result === true ? step.ax ?? {} : {})) {

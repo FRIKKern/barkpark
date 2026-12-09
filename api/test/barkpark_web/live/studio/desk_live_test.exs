@@ -10,7 +10,7 @@ defmodule BarkparkWeb.Studio.DeskLiveTest do
   alias Barkpark.Auth
   alias Barkpark.Content
   alias Barkpark.Tenancy
-  alias BarkparkWeb.Studio.Desk.PaneComponent
+  alias BarkparkWeb.Studio.Desk.{LiveRefresh, PaneComponent}
 
   @dataset "production"
   @type_name "desk_slice_note"
@@ -557,6 +557,16 @@ defmodule BarkparkWeb.Studio.DeskLiveTest do
     a: a,
     b: b
   } do
+    prior = Application.fetch_env(:barkpark, LiveRefresh)
+    Application.put_env(:barkpark, LiveRefresh, retry_waits_ms: [])
+
+    on_exit(fn ->
+      case prior do
+        {:ok, config} -> Application.put_env(:barkpark, LiveRefresh, config)
+        :error -> Application.delete_env(:barkpark, LiveRefresh)
+      end
+    end)
+
     swap_reader(fn
       %{kind: :doc}, _node, _dataset, _scope, _title -> raise "the document read failed"
       pane, node, dataset, scope, title -> PaneComponent.read(pane, node, dataset, scope, title)
@@ -571,8 +581,12 @@ defmodule BarkparkWeb.Studio.DeskLiveTest do
     # Retry reads again; with the fault gone the document shows.
     Application.delete_env(:barkpark, PaneComponent)
     view |> element(~s([data-pane-index="2"] button[phx-click="retry"])) |> render_click()
-    settle(view)
-    assert doc_shows?(view, 2, "About Alpha note")
+
+    # The parent refreshes the viewer before the pane starts its async read.
+    assert Enum.any?(1..200, fn _ ->
+             settle(view)
+             doc_shows?(view, 2, "About Alpha note") or (Process.sleep(10) && false)
+           end)
   end
 
   # Two documents in a chain: the first is a read-only pane, the second the editor.
@@ -1277,9 +1291,26 @@ defmodule BarkparkWeb.Studio.DeskLiveTest do
     end
   end
 
-  test "someone who is not a workspace admin lands on the Studio", %{conn: conn, base: base} do
-    studio = String.replace_suffix(base, "/_desk", "")
+  for permissions <- [~w(read write admin), ~w(read write), ~w(read)] do
+    test "a seated token with #{inspect(permissions)} mounts and navigates Desk", c do
+      conn = sign_in(c.conn, unquote(permissions))
+      {:ok, view, _html} = live(conn, c.base)
+      assert has_element?(view, "#desk-panes")
 
-    assert {:error, {:live_redirect, %{to: ^studio}}} = live(sign_in(conn, ["read"]), base)
+      path = "#{c.base}/#{@type_name};#{c.a}"
+      assert render_patch(view, path) =~ "desk-panes"
+      settle(view)
+      assert has_element?(view, "[data-pane-editing]")
+
+      {:ok, direct, _html} = live(conn, path)
+      settle(direct)
+      assert has_element?(direct, "[data-pane-editing]")
+    end
+  end
+
+  test "the anonymous Default demo does not provide a Desk seat", c do
+    for url <- [c.base, "#{c.base}/#{@type_name};#{c.a}"] do
+      assert {:error, {:redirect, %{to: "/login" <> _}}} = live(c.conn, url)
+    end
   end
 end

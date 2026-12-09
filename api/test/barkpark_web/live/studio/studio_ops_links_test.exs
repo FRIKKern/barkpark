@@ -12,6 +12,7 @@ defmodule BarkparkWeb.Studio.StudioOpsLinksTest do
   @dataset "production"
   @admin "barkpark-test-opslinks-admin"
   @writer "barkpark-test-opslinks-writer"
+  @projects_link ~s(a[href="/admin/projects"], a[href^="/admin/projects?"])
 
   setup do
     {ws, _project} = Barkpark.TenancyFixtures.ensure_default_scope!()
@@ -85,17 +86,26 @@ defmodule BarkparkWeb.Studio.StudioOpsLinksTest do
     {:ok, _} = Barkpark.Tenancy.Auth.create_membership(ws.id, token.id, "admin")
     conn = Plug.Test.init_test_session(conn, %{"api_token" => raw})
 
-    {:ok, _view, html} = live(conn, "/w/#{ws.slug}/p/#{proj.slug}/studio/settings")
+    {:ok, view, html} = live(conn, "/w/#{ws.slug}/p/#{proj.slug}/studio/settings")
     assert html =~ "Workspace Settings"
-    refute html =~ ~s(href="/admin/projects")
+    refute has_element?(view, @projects_link)
     refute html =~ ~s(href="/admin/fleet")
   end
 
   test "an ops viewer keeps the ops tabs on Settings", %{conn: conn} do
     conn = Plug.Test.init_test_session(conn, %{"api_token" => @admin})
     {ws, proj} = Barkpark.TenancyFixtures.ensure_default_scope!()
-    {:ok, _view, html} = live(conn, "/w/#{ws.slug}/p/#{proj.slug}/studio/settings")
-    assert html =~ ~s(href="/admin/projects")
+    settings = "/w/#{ws.slug}/p/#{proj.slug}/studio/settings"
+    {:ok, _view, html} = live(conn, settings)
+
+    assert [href] =
+             html
+             |> LazyHTML.from_document()
+             |> LazyHTML.query(@projects_link)
+             |> LazyHTML.attribute("href")
+
+    assert %URI{path: "/admin/projects", query: query} = URI.parse(href)
+    assert %{"return_to" => ^settings} = URI.decode_query(query || "")
   end
 
   test "an admin still sees them", %{conn: conn} do

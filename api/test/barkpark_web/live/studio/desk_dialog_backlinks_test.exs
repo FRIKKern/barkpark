@@ -240,6 +240,190 @@ defmodule BarkparkWeb.Studio.DeskDialogBacklinksTest do
     assert render(view) =~ "Deleted “Ada Referenced” and removed 4 references to it."
   end
 
+  for media_type <- ["image", "file"] do
+    @tag :disconnect_shapes
+    test "Disconnect references and delete rewrites #{media_type} fields and array members", c do
+      media_type = unquote(media_type)
+      target = %{"asset" => %{"_ref" => c.other}}
+      sibling = %{"asset" => %{"_ref" => c.ada}, "caption" => "Keep my asset"}
+      media = %{"name" => "media", "type" => media_type}
+      sibling_field = %{media | "name" => "sibling"}
+      entry = %{"media" => target, "sibling" => sibling, "caption" => c.other}
+
+      fields = [
+        media,
+        sibling_field,
+        %{"name" => "gallery", "type" => "arrayOf", "of" => %{"type" => media_type}},
+        %{
+          "name" => "entries",
+          "type" => "arrayOf",
+          "of" => %{
+            "type" => "object",
+            "fields" => [media, sibling_field, %{"name" => "caption", "type" => "string"}]
+          }
+        }
+      ]
+
+      published = %{
+        "media" => target,
+        "sibling" => sibling,
+        "gallery" => [sibling, Map.put(target, "_key", "remove"), sibling],
+        "entries" => [entry]
+      }
+
+      draft = put_in(published, ["media", "asset", "_ref"], Content.draft_id(c.other))
+      {live_doc, draft_doc} = source_twins!(c, fields, published, draft)
+
+      disconnect_and_delete!(c)
+
+      expected = %{
+        "sibling" => sibling,
+        "gallery" => [sibling, sibling],
+        "entries" => [
+          Map.delete(entry, "media")
+        ]
+      }
+
+      for original <- [live_doc, draft_doc] do
+        doc = rewritten!(original)
+        assert Map.take(doc.content, Map.keys(published)) == expected
+      end
+    end
+  end
+
+  @tag :disconnect_shapes
+  test "Disconnect references and delete unwraps wikilinks and removes reference mark definitions",
+       c do
+    target = %{
+      "type" => "wikilink",
+      "docId" => c.other,
+      "target" => "Other Author",
+      "alias" => "the other author",
+      "children" => [%{"type" => "text", "value" => "the other author", "marks" => ["italic"]}]
+    }
+
+    sibling = %{target | "docId" => c.ada, "target" => c.other, "alias" => "Ada"}
+    text = %{"type" => "text", "value" => "Lead ", "marks" => ["bold"]}
+    block = %{"id" => "paragraph", "type" => "paragraph", "content" => [text, target, sibling]}
+    body = Barkpark.PortableDoc.Projection.project_body([block])
+
+    target_def = %{
+      "_key" => "drop",
+      "_type" => "linkAnnotation",
+      "linkType" => "internal",
+      "internalLink" => %{"_ref" => c.other}
+    }
+
+    sibling_def = %{target_def | "_key" => "keep", "internalLink" => %{"_ref" => c.ada}}
+
+    span = %{
+      "_key" => "span",
+      "_type" => "span",
+      "text" => "Notes",
+      "marks" => ["strong", "drop", "keep"]
+    }
+
+    notes = %{
+      "_key" => "notes",
+      "_type" => "block",
+      "children" => [span],
+      "markDefs" => [target_def, sibling_def]
+    }
+
+    fields = [
+      %{"name" => "body", "type" => "richText", "format" => "portableDoc"},
+      %{"name" => "notes", "type" => "richText", "format" => "portableText"}
+    ]
+
+    published = %{"body" => body, "notes" => [notes]}
+    raw_target = target |> Map.delete("docId") |> Map.put("target", c.other)
+    draft_block = %{block | "content" => [text, raw_target, sibling]}
+    draft = %{published | "body" => Barkpark.PortableDoc.Projection.project_body([draft_block])}
+    {live_doc, draft_doc} = source_twins!(c, fields, published, draft)
+
+    # Project only the published wikilink, as the edge index does in production.
+    [edge] =
+      live_doc
+      |> Content.extract_edges(dangling: :skip)
+      |> Enum.filter(&(&1.field == "body" and &1.to_id == c.other))
+
+    assert {:ok, _} = Content.add_edge(edge.from_id, edge.to_id, edge.kind, dataset: @dataset)
+
+    disconnect_and_delete!(c)
+
+    expected_block = %{block | "content" => [text] ++ target["children"] ++ [sibling]}
+
+    expected_notes = %{
+      notes
+      | "children" => [%{span | "marks" => ["strong", "keep"]}],
+        "markDefs" => [sibling_def]
+    }
+
+    for original <- [live_doc, draft_doc] do
+      doc = rewritten!(original)
+
+      assert doc.content["body"] ==
+               Barkpark.PortableDoc.Projection.project_body([expected_block], %{style: :article})
+
+      assert doc.content["notes"] == [expected_notes]
+    end
+  end
+
+  defp source_twins!(c, fields, published, draft) do
+    type = "disconnect_source_#{c.n}"
+    id = "disconnect-source-#{c.n}"
+
+    assert {:ok, _} =
+             Content.upsert_schema(
+               %{
+                 "name" => type,
+                 "title" => "Disconnect source",
+                 "visibility" => "public",
+                 "fields" => fields
+               },
+               @dataset
+             )
+
+    attrs = %{"doc_id" => id, "title" => "Disconnect source", "content" => published}
+    assert {:ok, _} = Content.create_document(type, attrs, @dataset)
+    assert {:ok, live_doc} = Content.publish_document(id, type, @dataset)
+
+    assert {:ok, draft_doc} =
+             Content.create_document(
+               type,
+               %{attrs | "content" => draft, "title" => "Disconnect source draft"},
+               @dataset
+             )
+
+    {live_doc, draft_doc}
+  end
+
+  defp disconnect_and_delete!(c) do
+    view = open(c, c.other)
+    BarkparkWeb.EditorPost.press(view, "delete-doc", %{})
+    assert [title] = titles(view, @delete)
+    assert title in ["Disconnect source", "Disconnect source draft"]
+
+    BarkparkWeb.EditorPost.press_on(
+      view,
+      element(
+        view,
+        ~s(#{@delete} button[phx-value-disconnect="true"]),
+        "Disconnect references and delete"
+      )
+    )
+
+    refute exists?(c, c.other)
+  end
+
+  defp rewritten!(original) do
+    assert {:ok, doc} = Content.get_document(original.doc_id, original.type, @dataset)
+    assert doc.id == original.id
+    assert doc.status == original.status
+    assert doc.title == original.title
+    doc
+  end
+
   # task-8e8a63c36d18130e: as the Incoming references panel, the dialogs draw
   # at most its cap of rows and say how many there are.
   test "past the panel's cap the dialogs draw that many rows and a line for the rest", c do

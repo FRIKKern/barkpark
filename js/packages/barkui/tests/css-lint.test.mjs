@@ -1,3 +1,4 @@
+import { spawnSync } from 'node:child_process'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
@@ -131,15 +132,66 @@ describe('lintPartCss', () => {
 
   it('reads, apart from the skin, only a place UI SDK writes on a piece (check/placement.mjs SLOTS), with no fallback', () => {
     expect(lintPartCss('a { left: var(--active-tab-left); width: var(--segmented-control-indicator-width); }')).toEqual([])
+    expect(lintPartCss('a { left: var(--slider-indicator-start); width: var(--slider-indicator-size); } b { left: var(--slider-thumb-position); }')).toEqual([])
     expect(lintPartCss('a { left: var(--active-tab-lefts); }').join()).toMatch(/line 1: left reads --active-tab-lefts/)
     expect(lintPartCss('a { left: var(--anchor-width); }').join()).toMatch(/line 1: left reads --anchor-width/)
     expect(lintPartCss('a { left: var(--active-tab-left, 0); }').join()).toMatch(/line 1: left gives --active-tab-left a fallback/)
     for (const prop of ['color', 'background', 'border-color', 'fill', 'box-shadow'])
       expect(lintPartCss(`a { ${prop}: var(--active-tab-left); }`).join(), prop).toMatch(new RegExp(`line 1: ${prop} reads --active-tab-left, a place UI SDK writes on a piece; a colour reads only`))
   })
-  it('takes the places it allows from check/placement.mjs SLOTS itself: every custom property a slot names, and no other', () => {
-    expect([...PLACE_VARIABLES].sort()).toEqual(SLOTS.flatMap((s) => s.writes.map((w) => w.property)).filter((p) => p.startsWith('--')).sort())
+
+  for (const [value, property] of [
+    ['var(--hold-delay)', '--hold-delay'],
+    ['VAR(--hold-delay)', '--hold-delay'],
+    ['VaR(--hold-delay)', '--hold-delay'],
+    ['VaR(--HOLD-DELAY)', '--HOLD-DELAY'],
+    ['calc(1px + VAR(--hold-delay))', '--hold-delay'],
+    ['var(--active-tab-left, calc(1px + VaR(--HOLD-DELAY)))', '--HOLD-DELAY'],
+  ]) {
+    it(`refuses ${property} in width: ${value}`, () => {
+      expect(lintPartCss(`a { width: ${value}; }`).join()).toContain(`line 1: width reads ${property}.`)
+    })
+  }
+
+  it('keeps slot names case-sensitive when the var() function is capitalised', () => {
+    expect(lintPartCss('a { width: VaR(--active-tab-width); }')).toEqual([])
+    expect(lintPartCss('a { width: VAR(--ACTIVE-TAB-WIDTH); }').join()).toMatch(/line 1: width reads --ACTIVE-TAB-WIDTH/)
   })
+
+  it('reports both a fallback and the variable it reads', () => {
+    const findings = lintPartCss('a { width: VAR(--active-tab-width, var(--hold-delay)); }')
+    expect(findings.join()).toMatch(/line 1: width gives --active-tab-width a fallback/)
+    expect(findings.join()).toMatch(/line 1: width reads --hold-delay/)
+  })
+
+  it('accepts a capitalised var() for font size and checks its exact variable name', () => {
+    expect(lintPartCss('a { --bark-a-text: 0.875rem; font-size: VaR(--bark-a-text); }')).toEqual([])
+    expect(lintPartCss('a { --bark-A-text: 0; font-size: VAR(--bark-A-text); }').join()).toMatch(/line 1: --bark-A-text .*0\.75rem or more/)
+  })
+
+  it('takes the pixel lengths and percentages from check/placement.mjs SLOTS', () => {
+    const places = SLOTS.flatMap(({ writes }) => writes)
+      .filter(({ property, values }) => property.startsWith('--') && values.every((value) => /(?:px|%)$/.test(value)))
+      .map(({ property }) => property)
+    expect(PLACE_VARIABLES).toEqual(new Set(places))
+  })
+
+  for (const [kind, metadata] of [
+    ['empty', { values: [] }],
+    ['absent', {}],
+    ['non-array', { values: '{px}px' }],
+  ]) {
+    it(`ignores a slot with ${kind} values metadata when the linter loads`, () => {
+      const { status, stderr } = spawnSync(process.execPath, ['--input-type=module', '-e', `
+        import assert from 'node:assert/strict'
+        import { SLOTS } from './check/placement.mjs'
+        SLOTS.push({ writes: [{ property: '--test-slot', ...JSON.parse(process.argv[1]) }] })
+        const { PLACE_VARIABLES } = await import('./build/css-lint.mjs')
+        assert.equal(PLACE_VARIABLES.has('--test-slot'), false)
+      `, JSON.stringify(metadata)], { cwd: join(import.meta.dirname, '..'), encoding: 'utf8' })
+      expect(status, stderr).toBe(0)
+    })
+  }
 
   // R2: every view part.css can target is one the check renders.
   it('allows @media only for reduced motion (motion properties inside) and the named phone breakpoint', () => {

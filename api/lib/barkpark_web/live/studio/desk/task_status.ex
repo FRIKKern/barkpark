@@ -31,10 +31,13 @@ defmodule BarkparkWeb.Studio.Desk.TaskStatus do
   nothing is read or written.
   """
 
+  alias Barkpark.Content.CallerContext
   alias Barkpark.Content.Document
   alias Barkpark.Content.Errors
-  alias Barkpark.Content.DraftId
   alias Barkpark.Tasks
+  alias Barkpark.Tasks.Internal
+  alias BarkparkWeb.ScopeHelpers
+  alias BarkparkWeb.Studio.Caps
   alias BarkparkWeb.Studio.Desk.TaskWriteGate
   alias BarkparkWeb.Studio.Desk.TasksRead
   alias BarkparkWeb.TasksController
@@ -67,14 +70,45 @@ defmodule BarkparkWeb.Studio.Desk.TaskStatus do
     if is_nil(actor) do
       {:error, Errors.to_envelope({:error, :unauthorized}).message}
     else
-      with :ok <- TaskWriteGate.check(authz, {:change, id}), do: act(id, actor, opts)
+      with :ok <- TaskWriteGate.check(authz, {:change, id}), do: act(id, actor, authz, opts)
     end
   end
 
-  defp act(id, actor, opts) do
+  defp act(id, actor, authz, opts) do
+    scope = ScopeHelpers.scope_opts_from_assigns(authz)
+    admin? = Caps.admin_seat?(authz)
+
+    caller =
+      if admin?,
+        do: scope[:caller_context],
+        else: CallerContext.without_admin(scope[:caller_context])
+
+    opts = Keyword.put(opts, :caller_context, caller)
+
     case TasksRead.row(id, opts) do
-      nil -> {:error, Params.reason_to_string(:not_found)}
-      %Document{} = doc -> if done?(doc), do: reopen(doc, actor), else: finish(doc, actor, opts)
+      nil ->
+        {:error, Params.reason_to_string(:not_found)}
+
+      %Document{} = doc ->
+        change = fn -> if done?(doc), do: reopen(doc, actor), else: finish(doc, actor, opts) end
+
+        result =
+          with :ok <- Barkpark.Content.LiveWriteGate.check(doc.doc_id, scope) do
+            if admin?,
+              do: change.(),
+              else: Internal.with_desk_field_locks(change)
+          end
+
+        case result do
+          {:error, message} when is_binary(message) ->
+            {:error, message}
+
+          {:error, reason} ->
+            {:error, Errors.to_envelope({:error, reason}).message}
+
+          :ok ->
+            :ok
+        end
     end
   end
 
@@ -83,6 +117,7 @@ defmodule BarkparkWeb.Studio.Desk.TaskStatus do
   defp reopen(doc, actor) do
     case Tasks.stage(doc.id, "open", caller(actor)) do
       {:ok, _doc} -> :ok
+      {:error, {:read_only_fields, _}} = error -> error
       {:error, reason} -> {:error, words(reason, :stage)}
     end
   end
@@ -97,8 +132,13 @@ defmodule BarkparkWeb.Studio.Desk.TaskStatus do
         {:ok, _doc} ->
           :ok
 
+        {:error, {:read_only_fields, _}} = error ->
+          error
+
         {:error, reason} ->
-          if took?, do: release(doc, actor, opts)
+          if took?,
+            do: Tasks.release(doc.id, actor.worker, [observed_epoch: epoch] ++ caller(actor))
+
           {:error, words(reason, :close)}
       end
     end
@@ -115,12 +155,14 @@ defmodule BarkparkWeb.Studio.Desk.TaskStatus do
           [
             workspace_id: Keyword.fetch!(opts, :workspace_id),
             project_id: Keyword.fetch!(opts, :project_id),
-            dataset: Keyword.fetch!(opts, :dataset)
+            dataset: Keyword.fetch!(opts, :dataset),
+            expected_task_id: doc.id
           ] ++ caller(actor)
 
-        case Tasks.claim_by_id(DraftId.published_id(doc.doc_id), actor.worker, claim_opts) do
+        case Tasks.claim_by_id(doc.doc_id, actor.worker, claim_opts) do
           {:ok, %Document{content: %{"claim" => %{"epoch" => epoch}}}} -> {:ok, epoch, true}
           {:error, :not_ready} -> {:error, not_ready(doc, actor.worker)}
+          {:error, {:read_only_fields, _}} = error -> error
           {:error, reason} -> {:error, words(reason, :claim)}
         end
     end
@@ -135,15 +177,6 @@ defmodule BarkparkWeb.Studio.Desk.TaskStatus do
 
       _ ->
         nil
-    end
-  end
-
-  # Only the desk's own claim, at the epoch it holds now (a close may move it).
-  # The row is read again through `TasksRead.row/2`, held to the desk's scope.
-  defp release(doc, actor, opts) do
-    with %Document{} = now <- TasksRead.row(doc.doc_id, opts),
-         epoch when is_integer(epoch) <- own_epoch(now, actor.worker) do
-      Tasks.release(now.id, actor.worker, [observed_epoch: epoch] ++ caller(actor))
     end
   end
 

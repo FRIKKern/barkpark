@@ -2,9 +2,9 @@
 """plugin-code-in-core census: how much plugin code lives inside core, at a git ref.
 
 RULE (stated so the number can be argued with):
-  * The plugin roster is DERIVED: every api/lib/barkpark/plugins/*.ex whose source
-    has a line `use Barkpark.Plugin` is a plugin; its domain word is the file's
-    basename (bulldocs, tasks, media, ...).
+  * The plugin roster comes from entry modules under api/lib/barkpark/plugins/
+    and api/priv/plugins/*/lib/. Each has a line `use Barkpark.Plugin`. The
+    filename gives the plugin's domain word (bulldocs, tasks, media, ...).
   * A CORE directory is any api/lib/barkpark/<dir> (or api/lib/barkpark/content/<dir>)
     outside api/lib/barkpark/plugins/.
   * PLUGIN CODE IN CORE = a core directory whose name is a plugin domain word, or is
@@ -38,12 +38,13 @@ def main():
         ref = sys.argv[sys.argv.index("--ref") + 1]
 
     files = git("ls-tree", "-r", "--name-only", ref, "api/lib").splitlines()
-    plugins = sorted(
+    bundled = git("ls-tree", "-r", "--name-only", ref, "api/priv/plugins").splitlines()
+    plugins = sorted({
         f.rsplit("/", 1)[1][:-3]
-        for f in files
-        if re.fullmatch(r"api/lib/barkpark/plugins/[a-z_]+\.ex", f)
+        for f in files + bundled
+        if re.fullmatch(r"api/(lib/barkpark/plugins|priv/plugins/[^/]+/lib)/[a-z_]+\.ex", f)
         and re.search(r"^\s*use Barkpark\.Plugin\b", git("show", f"{ref}:{f}"), re.M)
-    )
+    })
     core = [f for f in files if f.endswith(".ex") and not f.startswith("api/lib/barkpark/plugins/")]
 
     dirs = {}

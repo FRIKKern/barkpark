@@ -302,6 +302,22 @@
     true
   );
 
+  // The inspector may arrive in the patch after the click or post event.
+  function reveal(name, identity, tries) {
+    if (docKey(composer()) !== identity) return;
+    var group = doc.querySelector("[data-desk-comments-panel] .dk-comment-group[data-focused]");
+    if (group && group.getAttribute("data-field") === name) {
+      group.scrollIntoView({ block: "nearest" });
+    } else if (tries > 0) {
+      window.setTimeout(function () { reveal(name, identity, tries - 1); }, 50);
+    }
+  }
+
+  doc.addEventListener("click", function (event) {
+    var count = event.target.closest ? event.target.closest(".field-comments > .comment-count[data-desk-comment-field]:not([popovertarget])") : null;
+    if (count) reveal(count.getAttribute("data-desk-comment-field"), docKey(composer()), 20);
+  });
+
   window.addEventListener("phx:desk:comment-posted", function (event) {
     var box = composer();
     var detail = event.detail || {};
@@ -310,6 +326,7 @@
     var postedKey = name ? postedDoc + "\0" + name : null;
     var sameDoc = Boolean(box) && (typeof detail.identity !== "string" || docKey(box) === detail.identity);
     var sameField = sameDoc && (!name || currentField(box) === name);
+    if (sameDoc && name) reveal(name, postedDoc, 20);
     var text = box && box.querySelector("textarea");
     var input = box && box.querySelector("[data-desk-comment-for]");
     var postedMsg = typeof detail.message === "string" ? detail.message.trim() : null;

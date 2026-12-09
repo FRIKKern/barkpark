@@ -12,11 +12,9 @@ defmodule BarkparkWeb.Studio.StalePostKeepsRemoteTest do
   The first post is sent as the browser sent it (old values); every later one
   is the form as the page now draws it.
 
-  The two stale-post tests run in the desk only. In the old Studio the list
-  topic's frame reloads `editor_doc` before the stale post arrives, so that
-  post is read as an edit of every field and the store takes the old values at
-  once: another cause, in the store's base and not in the form buffer
-  (task-9db9c20cd53351ab). The other two tests run in both.
+  Both editors also get posts sent before a pane rebuild or before an earlier
+  post's reply. The store and the form keep the intervening saves
+  (task-9db9c20cd53351ab).
   """
   use BarkparkWeb.ConnCase, async: false
 
@@ -58,7 +56,7 @@ defmodule BarkparkWeb.Studio.StalePostKeepsRemoteTest do
 
   @new %{"note" => "new note", "byline" => "new byline", "score" => 2, "flag" => true}
 
-  setup %{conn: conn} do
+  setup %{conn: conn} = context do
     n = System.unique_integer([:positive])
     type = "stale_post_#{n}"
     doc_id = "stale-post-#{n}"
@@ -82,10 +80,17 @@ defmodule BarkparkWeb.Studio.StalePostKeepsRemoteTest do
         @dataset
       )
 
+    original =
+      if context[:blank_inputs] do
+        %{"content" => Map.delete(@old, "flag")}
+      else
+        %{"title" => "Old title", "content" => @old}
+      end
+
     {:ok, _} =
       Content.create_document(
         type,
-        %{"doc_id" => doc_id, "title" => "Old title", "content" => @old},
+        Map.put(original, "doc_id", doc_id),
         @dataset
       )
 
@@ -141,6 +146,61 @@ defmodule BarkparkWeb.Studio.StalePostKeepsRemoteTest do
     assert Map.take(stored(c), Map.keys(@new)) == @new
     render(elem(a, 0))
     assert shown(a, "byline") == "new byline"
+    b
+  end
+
+  test "desk: a post from B's first save keeps B's second save", c do
+    a = open(c, :desk)
+    b = b_saves(c, :desk, a)
+    first = Map.merge(@old_post, @new_post)
+
+    sends(b, "byline", %{first | "byline" => "second byline", "score" => "3"})
+    assert shown(a, "byline") == "second byline"
+
+    sends(a, "g", %{first | "g" => "g typed"})
+
+    assert stored(c) ==
+             Map.merge(@new, %{
+               "title" => "New title",
+               "byline" => "second byline",
+               "score" => 3,
+               "g" => "g typed",
+               "h" => "h0"
+             })
+
+    assert shown(a, "byline") == "second byline"
+    assert shown(a, "score") == "3"
+  end
+
+  test "desk: a written target restores A's original value while a stale sibling keeps B's",
+       c do
+    {view, _sel} = a = open(c, :desk)
+    b = b_saves(c, :desk, a)
+    first = Map.merge(@old_post, @new_post)
+
+    sends(b, "byline", %{first | "byline" => "second byline"})
+    assert shown(a, "byline") == "second byline"
+    assert :sys.get_state(view.pid).socket.assigns.editor_doc.content["flag"] == false
+
+    # A unchecks the box after B's first save drew it checked. Its byline
+    # was still the first one when this post left the page.
+    sends(a, "flag", %{first | "flag" => "false"})
+
+    assert stored(c)["flag"] == false
+    assert stored(c)["byline"] == "second byline"
+  end
+
+  @tag blank_inputs: true
+  test "studio: a stale blank title and unchecked default keep B's values", c do
+    assert stored(c)["title"] in [nil, ""]
+    refute Map.has_key?(stored(c), "flag")
+    a = open(c, :studio)
+    b_saves(c, :studio, a)
+
+    sends(a, "g", %{@old_post | "title" => "", "g" => "g typed"})
+
+    assert stored(c) ==
+             Map.merge(@new, %{"title" => "New title", "g" => "g typed", "h" => "h0"})
   end
 
   test "desk: A's post from before B's save, then a change elsewhere: B's values stay",
@@ -174,6 +234,32 @@ defmodule BarkparkWeb.Studio.StalePostKeepsRemoteTest do
 
   for surface <- [:studio, :desk] do
     @surface surface
+
+    test "#{surface}: the first stale post keeps B's save", c do
+      a = open(c, @surface)
+      b_saves(c, @surface, a)
+
+      sends(a, "g", %{@old_post | "g" => "g typed"})
+
+      assert stored(c) ==
+               Map.merge(@new, %{"title" => "New title", "g" => "g typed", "h" => "h0"})
+
+      assert shown(a, "byline") == "new byline"
+    end
+
+    test "#{surface}: two posts from before either reply keep both local edits and B's save", c do
+      a = open(c, @surface)
+      b_saves(c, @surface, a)
+      # Both payloads carry the values A drew before B's save or either reply.
+      sends(a, "g", %{@old_post | "g" => "g typed"})
+      sends(a, "h", %{@old_post | "h" => "h typed"})
+
+      assert stored(c) ==
+               Map.merge(@new, %{"title" => "New title", "g" => "g typed", "h" => "h typed"})
+
+      assert shown(a, "byline") == "new byline"
+      assert shown(a, "g") == "g typed"
+    end
 
     test "#{surface}: a field A changes after B's save is A's", c do
       a = open(c, @surface)

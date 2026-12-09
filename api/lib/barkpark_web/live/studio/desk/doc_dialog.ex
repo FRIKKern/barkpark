@@ -234,34 +234,33 @@ defmodule BarkparkWeb.Studio.Desk.DocDialog do
   defp sheet(assigns) do
     ~H"""
     <style>
-      .dk .dk-dialog-backdrop { z-index: 200; background: var(--dk-backdrop); }
+      .dk .dk-dialog-backdrop { z-index: 200; background: color-mix(in srgb, var(--bark-base-background) 65%, transparent); }
       .dk .dk-dialog, .studio-leave .dk-dialog { position: fixed; top: 50%; left: 50%; transform: translate(-50%, -50%); box-sizing: border-box; width: min(420px, calc(100vw - 32px)); max-height: calc(100vh - 64px); display: flex; flex-direction: column; }
-      .dk .dk-dialog { z-index: 201; border-radius: 6px; background: var(--dk-bg); color: var(--dk-fg); box-shadow: var(--dk-popover-shadow); font-size: 13px; line-height: 19px; }
+      .dk .dk-dialog { z-index: 201; border-radius: var(--bark-corner); corner-shape: var(--bark-knit); background: var(--bark-base-background); color: var(--bark-base-foreground); box-shadow: 0 0 0 1px var(--bark-raised-input); font-size: 13px; line-height: 19px; }
       .dk .dk-dialog-head { display: flex; align-items: center; gap: 8px; padding: 12px 12px 0 20px; }
-      .dk .dk-dialog-head h2 { flex: 1 1 auto; min-width: 0; margin: 0; font-size: 13px; line-height: 19px; font-weight: 600; color: var(--dk-fg); }
-      .dk .dk-dialog-close { display: grid; place-items: center; width: 25px; height: 25px; padding: 0; border: 0; border-radius: 3px; background: none; color: var(--dk-icon-muted); cursor: pointer; }
-      .dk .dk-dialog-close:hover { background: var(--dk-icon-hover); color: var(--dk-fg); }
+      .dk .dk-dialog-head h2 { flex: 1 1 auto; min-width: 0; margin: 0; font-size: 13px; line-height: 19px; font-weight: 600; color: var(--bark-base-foreground); }
+      .dk .dk-dialog-close { display: grid; place-items: center; width: 25px; height: 25px; padding: 0; border: 0; border-radius: var(--bark-corner); corner-shape: var(--bark-knit); background: none; color: var(--bark-base-muted-foreground); cursor: pointer; }
+      .dk .dk-dialog-close:hover { background: var(--bark-base-muted-hover); color: var(--bark-base-foreground); }
       .dk .dk-dialog-body { flex: 1 1 auto; min-height: 0; overflow: auto; padding: 12px 20px 4px; }
       .dk .dk-dialog-body p { margin: 0 0 12px; overflow-wrap: anywhere; }
-      .dk .dk-dialog-body hr { margin: 4px 0 12px; border: 0; border-top: 1px solid var(--dk-border); }
-      .dk .dk-dialog-body [role="status"] { padding: 7px 12px; border-radius: 3px; background: var(--dk-fill-soft); color: var(--dk-fg); font-weight: 500; }
-      .dk .dk-dialog-preview { display: flex; align-items: center; gap: 8px; margin: 0 0 12px; padding: 7px 12px; border-radius: 3px; box-shadow: inset 0 0 0 1px var(--dk-border); font-weight: 500; }
+      .dk .dk-dialog-body hr { margin: 4px 0 12px; border: 0; border-top: 1px solid var(--bark-base-border); }
+      .dk .dk-dialog-body [role="status"] { padding: 7px 12px; border-radius: var(--bark-corner); corner-shape: var(--bark-knit); background: var(--bark-raised-selected); color: var(--bark-base-foreground); font-weight: 500; }
+      .dk .dk-dialog-preview { display: flex; align-items: center; gap: 8px; margin: 0 0 12px; padding: 7px 12px; border-radius: var(--bark-corner); corner-shape: var(--bark-knit); box-shadow: inset 0 0 0 1px var(--bark-base-border); font-weight: 500; }
       .dk .dk-dialog-preview .t { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-      .dk .dk-dialog-preview .s { flex: none; color: var(--dk-muted); font-weight: 400; }
-      .dk .dk-used-in { list-style: none; margin: 0 0 12px; padding: 4px; display: flex; flex-direction: column; gap: 2px; max-height: 240px; overflow: auto; border-radius: 4px; box-shadow: inset 0 0 0 1px var(--dk-border); }
-      .dk .dk-used-in .preview { display: flex; align-items: center; gap: 8px; box-sizing: border-box; min-height: 33px; padding: 5px 8px; border-radius: 3px; color: var(--dk-fg); text-decoration: none; }
-      .dk .dk-used-in .preview:hover { background: var(--dk-card-hover); }
-      .dk .dk-used-in .media { flex: none; display: grid; place-items: center; color: var(--dk-icon-muted); }
+      .dk .dk-dialog-preview .s { flex: none; color: var(--bark-base-muted-foreground); font-weight: 400; }
+      .dk .dk-used-in { list-style: none; margin: 0 0 12px; padding: 4px; display: flex; flex-direction: column; gap: 2px; max-height: 240px; overflow: auto; border-radius: var(--bark-corner); corner-shape: var(--bark-knit); box-shadow: inset 0 0 0 1px var(--bark-base-border); }
+      .dk .dk-used-in .preview { display: flex; align-items: center; gap: 8px; box-sizing: border-box; min-height: 33px; padding: 5px 8px; border-radius: var(--bark-corner); corner-shape: var(--bark-knit); color: var(--bark-base-foreground); text-decoration: none; }
+      .dk .dk-used-in .preview:hover { background: var(--bark-base-muted-hover); }
+      .dk .dk-used-in .media { flex: none; display: grid; place-items: center; color: var(--bark-base-muted-foreground); }
       .dk .dk-used-in .text { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; }
       .dk .dk-used-in .t { font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-      .dk .dk-used-in .s { color: var(--dk-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-      .dk .dk-dialog-body .dk-used-in-more { margin-top: -4px; color: var(--dk-muted); }
+      .dk .dk-used-in .s { color: var(--bark-base-muted-foreground); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+      .dk .dk-dialog-body .dk-used-in-more { margin-top: -4px; color: var(--bark-base-muted-foreground); }
       .dk .dk-dialog-foot { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; padding: 12px 20px 16px; }
-      .dk .dk-dialog-btn { box-sizing: border-box; min-height: 33px; padding: 6px 12px; border: 0; border-radius: 3px; background: var(--dk-bg); color: var(--dk-fg); box-shadow: inset 0 0 0 1px var(--dk-border); font: inherit; font-weight: 500; cursor: pointer; }
-      .dk .dk-dialog-btn:hover { background: var(--dk-card-hover); }
-      .dk .dk-dialog-btn.danger { background: var(--dk-menu-danger-hover); color: var(--dk-bg); box-shadow: none; }
-      .dk .dk-dialog-btn.danger:hover { background: var(--dk-menu-danger); }
-      .dk .dk-dialog-btn:focus-visible, .dk .dk-dialog-close:focus-visible, .dk .dk-used-in .preview:focus-visible { outline: 2px solid var(--dk-focus-ring); outline-offset: 2px; }
+      .dk .dk-dialog-btn { box-sizing: border-box; min-height: 33px; padding: 6px 12px; border: 0; border-radius: var(--bark-corner); corner-shape: var(--bark-knit); background: var(--bark-base-background); color: var(--bark-base-foreground); box-shadow: inset 0 0 0 1px var(--bark-base-border); font: inherit; font-weight: 500; cursor: pointer; }
+      .dk .dk-dialog-btn:hover { background: var(--bark-base-muted-hover); }
+      .dk .dk-dialog-btn.danger { background: var(--bark-base-danger-soft); color: var(--bark-base-danger-text); box-shadow: inset 0 0 0 1px var(--bark-base-input); }
+      .dk .dk-dialog-btn.danger:hover { background: var(--bark-base-danger-soft-hover); }
       @media (pointer: coarse) { .dk .dk-dialog-btn, .dk .dk-dialog-close { min-width: 44px; min-height: 44px; } }
     </style>
     """

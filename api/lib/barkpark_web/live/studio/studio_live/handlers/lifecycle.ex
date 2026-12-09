@@ -17,6 +17,7 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.Lifecycle do
   alias BarkparkWeb.Studio.StudioLive.{
     LeaveScope,
     PaperCanvas,
+    PostBases,
     PostedEdits,
     PostPath,
     RemovedRows,
@@ -52,6 +53,7 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.Lifecycle do
         nav_desk: desk
       )
       |> Shared.maybe_open_shares(params)
+      |> PostBases.reset()
       |> Shared.rebuild_panes()
       |> Shared.subscribe_to_doc()
       |> Shared.track_presence()
@@ -114,8 +116,8 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.Lifecycle do
   # behaviour; `editor_dirty` clears when an autosave lands, see
   # `Handlers.Fields.settle_dirty/2`). The browser keeps the value of the input
   # that has the focus, so typing that has not been posted yet survives, and
-  # `editor_doc` stays this tab's base, so a post of a value this tab never
-  # changed keeps the remote one (`Forms.upsert_draft/6`). `RemoteValues`
+  # `PostBases` remembers the rows the form has drawn, so a post carrying
+  # an earlier value keeps the remote one. `RemoteValues`
   # tells the focused input of the new value (task-e6ef964ac2e41d5a).
   #
   # With unsaved local edits (`editor_dirty`), the fields named in
@@ -196,6 +198,7 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.Lifecycle do
               )
           end
 
+        socket = if clashed == :all, do: socket, else: PostBases.remember(socket, doc_data)
         {:noreply, socket |> took_frame(doc_data, raw_doc_data) |> named_as_seen()}
 
       true ->
@@ -221,6 +224,7 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.Lifecycle do
          |> RichTextRemote.push(socket.assigns[:editor_form] || %{}, updated_form)
          |> PostedEdits.remote(socket.assigns[:editor_form] || %{}, updated_form)
          |> took_frame(doc_data)
+         |> PostBases.remember(doc_data)
          |> assign(
            editor_form: updated_form,
            editor_form_gen: Shared.next_form_gen(socket, changed?),
@@ -538,16 +542,14 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.Lifecycle do
 
   @doc """
   The row a post is read against (`Shared.autosave_write`): this tab's own
-  last save (`editor_doc`), with the field the post is a change of
-  (`editor_post_target`) as the newest stored version this tab saw.
+  last save (`editor_doc`), with the fields it is editing taken from the
+  newest stored version this tab saw.
 
   So a choice set back to this tab's earlier value after another editor's
   save is an edit, as TanStack sends the field typed in
-  (task-1f6d4ed8c24a821b). Every other field is still read against this
-  tab's own row: a post that left the page before another editor's save
-  carries that editor's fields at their old values, and they stay dropped
-  (`PostedEdits`, task-a4ded0be5c8ec3cb). The rev and `updated_at` stay
-  this tab's own.
+  (task-1f6d4ed8c24a821b). A browser post also uses the newest version for
+  fields held unsaved. `PostBases` recognizes old values carried by other
+  fields. The rev and `updated_at` stay this tab's own.
 
   Inside an object only the subfield changed (`editor_post_path`,
   `meta.code`) is taken from the newest version (`PostPath`): its siblings
@@ -558,15 +560,20 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.Lifecycle do
   version (`KeptPicks`, `editor_post_picks`) is read as the target is
   (task-36b1558c058a5f3b).
   """
-  def post_base(socket) do
+  def post_base(socket, origin \\ :built) do
     own = socket.assigns[:editor_doc]
     seen = base_doc(socket)
     path = {socket.assigns[:editor_post_path], PostPath.shapes(socket)}
 
-    case Enum.uniq(
-           List.wrap(socket.assigns[:editor_post_target]) ++
-             List.wrap(socket.assigns[:editor_post_picks])
-         ) do
+    keys =
+      if origin == :page do
+        PostBases.explicit_keys(socket)
+      else
+        List.wrap(socket.assigns[:editor_post_target]) ++
+          List.wrap(socket.assigns[:editor_post_picks])
+      end
+
+    case Enum.uniq(keys) do
       [_ | _] = keys when is_map(own) and is_map(seen) and seen != own ->
         Enum.reduce(keys, own, &take_seen(&2, seen, &1, path))
 
@@ -802,16 +809,16 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.Lifecycle do
     end
   end
 
-  def sheets_op(payload, socket) do
-    if socket.assigns[:editor_view] == :sheet and socket.assigns[:sheet_doc] do
-      send_update(BarkparkWeb.Studio.SheetGrid,
-        id: "sheet-grid-#{Content.published_id(socket.assigns.sheet_doc.doc_id)}",
-        sheets_op: payload
-      )
+  def sheets_op(%{sheet_id: sheet_id} = payload, socket) do
+    with %{editor_view: :sheet, sheet_doc: %{doc_id: doc_id}} <- socket.assigns,
+         ^sheet_id <- Content.published_id(doc_id) do
+      send_update(BarkparkWeb.Studio.SheetGrid, id: "sheet-grid-#{sheet_id}", sheets_op: payload)
     end
 
     {:noreply, socket}
   end
+
+  def sheets_op(_payload, socket), do: {:noreply, socket}
 
   # The session's persist-outcome frame (both success and failure branches of
   # `Session.persist_result/1`). Mirrors `sheets_op/2` — relay it to the same
