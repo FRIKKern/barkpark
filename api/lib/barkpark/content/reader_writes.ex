@@ -195,15 +195,15 @@ defmodule Barkpark.Content.ReaderWrites do
     |> Enum.reject(&(Map.get(ca, &1) == Map.get(cb, &1)))
   end
 
-  # The type's grant, or a refusal. An unflagged type grants nothing.
-  defp reader_writes(type, dataset, opts) when is_binary(type) do
+  @doc "The type's scoped readerWrites policy, or a refusal for an unflagged type."
+  def reader_writes(type, dataset, opts) when is_binary(type) do
     case Content.resolve_schema(type, dataset, Keyword.take(opts, [:workspace_id, :project_id])) do
       {:ok, %{reader_writes: %{} = rw}} -> {:ok, rw}
       _ -> {:error, "type #{type} does not allow writes from a read seat"}
     end
   end
 
-  defp reader_writes(_type, _dataset, _opts), do: {:error, "the mutation names no type"}
+  def reader_writes(_type, _dataset, _opts), do: {:error, "the mutation names no type"}
 
   defp patch_allowed(body, rw, id, type, dataset, opts, ctx) do
     touched = patched_fields(body)
@@ -266,17 +266,18 @@ defmodule Barkpark.Content.ReaderWrites do
 
   # THE SERVER'S RECORD of who created the document: the actor on its earliest
   # revision, across both the draft and the published id.
-  defp creator?(%CallerContext{} = ctx, id, _type, dataset, opts) do
+  defp creator?(%CallerContext{} = ctx, id, type, dataset, opts) do
     ids = [DraftId.published_id(id), DraftId.draft_id(id)]
 
     first =
       from(r in Revision,
-        where: r.doc_id in ^ids and r.dataset == ^dataset,
+        where: r.doc_id in ^ids and r.type == ^type and r.dataset == ^dataset,
         order_by: [asc: r.inserted_at, asc: r.id],
         limit: 1,
         select: %{kind: r.actor_kind, id: r.actor_id, user_id: r.actor_user_id}
       )
       |> in_workspace(Keyword.get(opts, :workspace_id))
+      |> in_project(Keyword.get(opts, :project_id))
       |> Repo.one()
 
     stamp = CallerContext.actor_stamp(ctx)
@@ -302,6 +303,11 @@ defmodule Barkpark.Content.ReaderWrites do
     do: from(r in query, where: r.workspace_id == ^ws)
 
   defp in_workspace(query, _ws), do: from(r in query, where: is_nil(r.workspace_id))
+
+  defp in_project(query, project) when is_binary(project),
+    do: from(r in query, where: r.project_id == ^project)
+
+  defp in_project(query, _project), do: query
 
   defp same_user?(%{user_id: uid}, %CallerContext{user_id: uid}) when is_binary(uid), do: true
   defp same_user?(_first, _ctx), do: false

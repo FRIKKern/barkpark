@@ -260,7 +260,7 @@ defmodule BarkparkWeb.ContributorSeatPublishDoorsTest do
   end
 
   describe "Studio" do
-    test "the Publish button is refused for a contributor", %{conn: conn, ws_id: ws_id} do
+    test "a contributor cannot see or push Publish", %{conn: conn, ws_id: ws_id} do
       {raw, _} = seated_token(ws_id, "contributor")
       id = new_id()
       create_draft!(id)
@@ -272,6 +272,7 @@ defmodule BarkparkWeb.ContributorSeatPublishDoorsTest do
 
       assert html =~ "cannot publish"
       refute published?(id)
+      refute has_element?(view, ~s(button[phx-click="publish"]))
     end
 
     test "the LiveView gate refuses publish and unpublish before any handler runs",
@@ -286,6 +287,11 @@ defmodule BarkparkWeb.ContributorSeatPublishDoorsTest do
       assert BarkparkWeb.Studio.Caps.classify("confirm-unpublish") == :publish
       html = BarkparkWeb.EditorPost.press(view, "confirm-unpublish")
       assert html =~ "cannot publish"
+      assert published?(id)
+      refute has_element?(view, ~s(button[phx-click="unpublish"]))
+      refute has_element?(view, ~s(button[phx-click="delete-doc"]))
+
+      assert BarkparkWeb.EditorPost.press(view, "confirm-delete") =~ "cannot publish"
       assert published?(id)
     end
 
@@ -317,16 +323,19 @@ defmodule BarkparkWeb.ContributorSeatPublishDoorsTest do
       assert draft.title == "Edited"
     end
 
-    test "the Publish button works for a member (control)", %{conn: conn, ws_id: ws_id} do
-      {raw, _} = seated_token(ws_id, "member")
-      id = new_id()
-      create_draft!(id)
+    for role <- ~w(owner admin member) do
+      test "the Publish button works for a #{role}", %{conn: conn, ws_id: ws_id} do
+        {raw, _} = seated_token(ws_id, unquote(role))
+        id = new_id()
+        create_draft!(id)
 
-      conn = init_test_session(conn, %{"api_token" => raw})
-      {:ok, view, _} = live(conn, scoped_studio("/d/#{@dataset}/studio/#{@type_name}/#{id}"))
+        conn = init_test_session(conn, %{"api_token" => raw})
+        {:ok, view, _} = live(conn, scoped_studio("/d/#{@dataset}/studio/#{@type_name}/#{id}"))
 
-      BarkparkWeb.EditorPost.press(view, "publish")
-      assert published?(id)
+        assert has_element?(view, ~s(button[phx-click="publish"]))
+        BarkparkWeb.EditorPost.press(view, "publish")
+        assert published?(id)
+      end
     end
   end
 

@@ -201,7 +201,7 @@ defmodule BarkparkWeb.Studio.Desk.CommentsPanel do
           <time :if={at = created(@comment.created_at)} datetime={@comment.created_at} title={@comment.created_at}>
             {BarkparkWeb.Studio.Desk.DocFooter.ago(at, DateTime.utc_now())}
           </time>
-          <span :if={@head} class="dk-comment-actions">
+          <span :if={@head and @comment[:change_state?]} class="dk-comment-actions">
             <button
               type="button"
               class="icon-btn"
