@@ -288,13 +288,13 @@ export function readReports(dir) {
 }
 
 // node check/jobs.mjs --matrix: prints the plan's list as JSON.
-// Add --changed-paths to read a NUL-separated git diff --name-only -z from stdin.
-// node check/jobs.mjs --judge <reports dir>: the closing check, with NEEDS (the workflow's `toJSON(needs)`) and
-// GITHUB_SHA in the environment; prints its rows and exits 1 unless green.
+// node check/jobs.mjs --judge <reports dir>: the closing check (closeRun), with NEEDS (the workflow's `toJSON(needs)`)
+// and GITHUB_SHA in the environment; prints its rows and exits 1 unless green.
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   const [mode, at] = process.argv.slice(2)
   try {
     if (mode === '--matrix') {
+      // --changed-paths reads the NUL-separated output of git diff --name-only -z.
       const changedPaths = at === '--changed-paths' ? readFileSync(0, 'utf8').split('\0').filter(Boolean) : null
       console.log(JSON.stringify(planMatrix(partsDir, process.env, changedPaths)))
       // On the log only (stderr), never in the list: the part folders the split weighed without a reading.

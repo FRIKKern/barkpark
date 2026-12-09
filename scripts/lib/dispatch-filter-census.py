@@ -13,7 +13,8 @@ THE PREDICATE, stated once so the number is readable:
              GitHub's dispatcher actually had when that head's event fired.
     NEW(pr)  the same map as of the last main commit at or before mergedAt — the
              filters that govern the merge.
-    FLAGGED  some changed path of the PR is selected by NEW and not by OLD.
+    FLAGGED  a workflow selects at least one changed path under NEW and none
+             under OLD.
 
 WHY main's timeline and not `git show <head>:`: a PR head object is often gone
 from the clone after a squash merge, and fetching a thousand of them is not a
@@ -144,12 +145,12 @@ def main():
                 p = pr_paths(blob.stdout)
             except Exception:
                 p = None
-            if p:
+            if p is not None:
                 out[os.path.basename(f)] = p
         return out
 
     state = filters_at(base)
-    if not state:
+    if not any(state.values()):
         die("ZERO path-filtered workflows at the window's base commit (%s). The "
             "parser saw nothing — check the PyYAML bare-`on:`-is-True trap." % base[:9])
     timeline = [(git("log", "-1", UTC_FMT, "--format=%cd", base).stdout.strip(), dict(state))]
@@ -168,7 +169,7 @@ def main():
                 p = pr_paths(blob.stdout)
             except Exception:
                 p = None
-            if p:
+            if p is not None:
                 state[name] = p
             else:
                 state.pop(name, None)
@@ -275,8 +276,10 @@ def main():
         hits = []
         for wf, newp in new.items():
             oldp = old.get(wf)
+            if oldp is not None and (not oldp or any(matches(p, oldp) for p in files)):
+                continue
             for p in files:
-                if matches(p, newp) and not (oldp and matches(p, oldp)):
+                if matches(p, newp):
                     hits.append((wf, p, "absent at head" if oldp is None else "filter widened"))
         if hits:
             flagged.append((n, head_oid, head_date, merged_at, hits))
