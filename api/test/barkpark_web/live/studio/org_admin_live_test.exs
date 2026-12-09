@@ -180,9 +180,9 @@ defmodule BarkparkWeb.Studio.OrgAdminLiveTest do
     # trap, one layer up). The resolver assertions are the ones that would go
     # vacuous, so the membership is what makes them real.
     defp governed_user!(ws) do
-      uid = Ecto.UUID.generate()
-      {:ok, _} = Barkpark.Tenancy.Auth.create_membership(ws.id, uid, "member", "user")
-      uid
+      user = Barkpark.AccountsFixtures.register_user("governed-#{ws.id}@example.com")
+      {:ok, _} = Tenancy.Auth.create_membership(ws.id, user.id, "member", "user")
+      user.id
     end
 
     test "checking methods writes the sorted list and narrows the resolver", %{conn: conn} do

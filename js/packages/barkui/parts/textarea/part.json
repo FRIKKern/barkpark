@@ -6,6 +6,11 @@
   "summary": "Several lines of text, a textarea inside its field: label, hint and error, Enter for a new line, with placeholder, read-only, disabled, required and invalid.",
   "notCovered": [
     {
+      "name": "the selection highlight",
+      "case": true,
+      "why": "The shared ::selection rule in base.css paints selected text. The check hides the highlight before measuring the text."
+    },
+    {
       "name": "the resize handle",
       "case": true,
       "why": "The browser draws a textarea's resize handle in its own colours, which no skin variable sets and no light reads, so the part turns it off and each box keeps the rows it is given."

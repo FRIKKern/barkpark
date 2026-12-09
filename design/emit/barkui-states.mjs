@@ -34,7 +34,7 @@
 //     to pressed stays one step, like rest to hover, and the tone texts do not
 //     have to darken for a deeper pressed fill.
 
-import { contrast, oklchToSrgb, parseColor, srgbToOklch, toHslTriplet } from "../derive.mjs";
+import { contrast, oklchToSrgb, paint, srgbToOklch, toHslTriplet } from "../derive.mjs";
 
 // A step a person sees. On dark greys 1.12:1 already takes more than 0.03 of
 // lightness; a larger lightness step (0.04) would walk the danger and info texts
@@ -56,8 +56,7 @@ export const GREY_GAIN = 0.002;
 export const NEUTRAL = 0.02;
 export const stateNames = (fill) => [`${fill}-hover`, `${fill}-pressed`];
 
-/** The 8-bit sRGB colour a screen paints for `c`. */
-export const paint = (c) => parseColor(c).map((v) => Math.round(Math.min(1, Math.max(0, v)) * 255) / 255);
+export { paint };
 // A colour with no saturation, or at white or black, has no hue. The deriver's
 // hue there is noise from the conversion, so such a colour is written as the
 // plain grey it is, hsl(0 0% L%): the same colour, without a stray hue in the text.

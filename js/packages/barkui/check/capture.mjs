@@ -390,7 +390,7 @@ const crc = (b) => {
   return (c ^ 0xffffffff) >>> 0
 }
 const COLOUR = ['sRGB', 'gAMA', 'cHRM', 'iCCP']
-function readPng(b64) {
+export function readPng(b64) {
   const buf = Buffer.from(b64, 'base64')
   const chunks = []
   for (let i = 8; i < buf.length; ) {

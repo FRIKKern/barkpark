@@ -29,7 +29,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { ARTIFACTS, loadThemes } from "./emit.mjs";
 import { barkuiSkins } from "./emit/barkui.mjs";
-import { contrast, srgbToOklch } from "./derive.mjs";
+import { paintedContrast, paintedOklch } from "./derive.mjs";
 
 const REPO = join(dirname(fileURLToPath(import.meta.url)), "..");
 const SHEET = readFileSync(join(REPO, "api/priv/barkui/tokens.css"), "utf8");
@@ -199,7 +199,7 @@ test("BarkUI sheet: surfaces and depth nest inside skin, scheme and each other",
   const bg = (skin, s, mode) => sheetValue(skin, `--bark-${s}-background`, mode);
   const fg = (skin, s, mode) => sheetValue(skin, `--bark-${s}-foreground`, mode);
   // The inverse band on a light page must be a dark ground with light text.
-  assert.ok(srgbToOklch(bg(def, "inverse", "light")).L < 0.4 && srgbToOklch(fg(def, "inverse", "light")).L > 0.7,
+  assert.ok(paintedOklch(bg(def, "inverse", "light")).L < 0.4 && paintedOklch(fg(def, "inverse", "light")).L > 0.7,
     "the default skin's inverse band on a light page is not dark with light text");
   const list = [
     ["raised under ember in a dark page", { "data-color-scheme": "dark" },
@@ -316,7 +316,7 @@ document.getElementById("out").textContent = JSON.stringify({
       assert.equal(result.rows.length, 20);
       for (const { label, outline, token, outer, inner, edge } of result.rows) {
         assert.ok(outline, `${label} has no 1px inset outline`);
-        const ratio = Math.min(contrast(edge, outer), contrast(edge, inner));
+        const ratio = Math.min(paintedContrast(edge, outer), paintedContrast(edge, inner));
         assert.ok(ratio >= 3, `${label} outline contrast is ${ratio.toFixed(2)}:1`);
         assert.equal(outline, token, `${label} outline must use --bark-base-input`);
       }

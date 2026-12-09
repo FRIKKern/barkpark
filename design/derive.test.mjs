@@ -16,7 +16,8 @@ import {
   srgbToOklch,
   oklchToSrgb,
   maxChroma,
-  contrast,
+  paintedContrast,
+  paintedOklch,
   aaWalk,
   onAccent,
   mixSrgb,
@@ -99,9 +100,9 @@ test("maxChroma: at (L,h) is in gamut, and a hair more is not", () => {
 
 // ── 3. WCAG contrast (frick :331-340) ───────────────────────────────────────
 test("contrast: white/black = 21, self = 1, is symmetric", () => {
-  assert.ok(near(contrast("#ffffff", "#000000"), 21, 1e-6));
-  assert.ok(near(contrast("#777777", "#777777"), 1, 1e-9));
-  assert.ok(near(contrast("#1e5347", "#ffffff"), contrast("#ffffff", "#1e5347"), 1e-12));
+  assert.ok(near(paintedContrast("#ffffff", "#000000"), 21, 1e-6));
+  assert.ok(near(paintedContrast("#777777", "#777777"), 1, 1e-9));
+  assert.ok(near(paintedContrast("#1e5347", "#ffffff"), paintedContrast("#ffffff", "#1e5347"), 1e-12));
 });
 
 // ── 4. AA lightness-walk — bound-terminated + miss reporting (D15) ──────────
@@ -110,6 +111,7 @@ test("aaWalk: reaches AA 4.5 for a walkable dark text on a pale bg", () => {
   const w = aaWalk(0.3, 0.1, 150, bg, { target: 4.5, step: -0.02 });
   assert.ok(w.hit, `expected a hit, got contrast ${w.contrast}`);
   assert.ok(w.contrast >= 4.5 - 1e-9);
+  assert.ok(paintedContrast(w.rgb, bg) >= 4.5);
 });
 
 test("aaWalk: pathological hue reports a MISS with the residual contrast (D15)", () => {
@@ -119,25 +121,28 @@ test("aaWalk: pathological hue reports a MISS with the residual contrast (D15)",
   const w = aaWalk(0.9, 0.15, 110, "#ffffff", { target: 4.5, step: 0.01 });
   assert.equal(w.hit, false);
   assert.ok(w.contrast < 4.5);
+  assert.ok(paintedContrast(w.rgb, "#ffffff") < 4.5);
   assert.ok(typeof w.contrast === "number" && w.contrast > 0);
   assert.ok(w.iters <= 48);
 });
 
 // ── 5. On-accent flip — NEW code, BOTH branches (D16) ───────────────────────
 test("onAccent: deep evergreen picks warm-white (light-on-dark branch)", () => {
-  const r = onAccent("163 46% 22%");
+  const accent = "163 46% 22%";
+  const r = onAccent(accent);
   assert.equal(r.pick, "warm-white");
   assert.equal(r.color, "#fbfaf6");
-  assert.ok(r.clears && r.contrast >= 4.5);
+  assert.ok(r.clears && paintedContrast(r.color, accent) >= 4.5);
 });
 
 test("onAccent: evergreen amber 30 92% 42% picks near-ink (dark-on-light branch)", () => {
-  const r = onAccent("30 92% 42%");
+  const accent = "30 92% 42%";
+  const r = onAccent(accent);
   assert.equal(r.pick, "near-ink");
   assert.equal(r.color, "#15211d");
   // the amber is the live flip candidate from the charter — near-ink clears AA
   // where warm-white would not.
-  assert.ok(r.contrast >= contrast("#fbfaf6", "30 92% 42%"));
+  assert.ok(paintedContrast(r.color, accent) >= paintedContrast("#fbfaf6", accent));
 });
 
 test("onAccent: honours custom warm-white / near-ink and flags a non-clearing mid accent", () => {
@@ -192,12 +197,12 @@ test("invertL: monotone-decreasing inside a comfortable dark band", () => {
 });
 
 test("darkInvert: preserves hue exactly, inverts lightness, can scale chroma", () => {
-  const light = srgbToOklch("30 92% 42%");
+  const light = paintedOklch("30 92% 42%");
   const dark = darkInvert(light);
   assert.equal(dark.h, light.h);
   assert.ok(dark.L < light.L); // a light-ish accent goes deeper... but see next
-  const paleDark = darkInvert(srgbToOklch("240 10% 3.9%"));
-  assert.ok(paleDark.L > srgbToOklch("240 10% 3.9%").L); // a near-black spine goes pale
+  const darkSpine = paintedOklch("240 10% 3.9%");
+  assert.ok(darkInvert(darkSpine).L > darkSpine.L); // a near-black spine goes pale
   const scaled = darkInvert(light, 0.5);
   assert.ok(near(scaled.C, light.C * 0.5, 1e-12));
 });
@@ -265,28 +270,28 @@ test("derive: on-accent flip feeds primary-fg (near-ink for the amber-free everg
 test("derive: neutral ladder chroma RAMPS bg→ink and rides the accent hue", () => {
   const out = deriveSpine(EVERGREEN, { onMiss: () => {} });
   const rungs = ["surface", "muted-surface", "border", "muted-text"];
-  const chromas = rungs.map((s) => srgbToOklch(`hsl(${out[`${s}.light`]})`).C);
+  const chromas = rungs.map((s) => paintedOklch(`hsl(${out[`${s}.light`]})`).C);
   for (let i = 1; i < chromas.length; i++) assert.ok(chromas[i] > chromas[i - 1]);
   // the tint hue sits near the accent hue
-  const accH = srgbToOklch(EVERGREEN.light.accent).h;
-  const borderH = srgbToOklch(`hsl(${out["border.light"]})`).h;
+  const accH = paintedOklch(EVERGREEN.light.accent).h;
+  const borderH = paintedOklch(`hsl(${out["border.light"]})`).h;
   assert.ok(Math.abs(((borderH - accH + 540) % 360) - 180) < 6);
 });
 
 test("derive: accent hover moves ΔL per mode (light darkens, dark lightens)", () => {
   const out = deriveSpine(EVERGREEN, { onMiss: () => {} });
-  const pL = srgbToOklch(`hsl(${out["primary.light"]})`).L;
-  const hL = srgbToOklch(`hsl(${out["primary-hover.light"]})`).L;
+  const pL = paintedOklch(`hsl(${out["primary.light"]})`).L;
+  const hL = paintedOklch(`hsl(${out["primary-hover.light"]})`).L;
   assert.ok(hL < pL, "light hover should darken");
-  const pD = srgbToOklch(`hsl(${out["primary.dark"]})`).L;
-  const hD = srgbToOklch(`hsl(${out["primary-hover.dark"]})`).L;
+  const pD = paintedOklch(`hsl(${out["primary.dark"]})`).L;
+  const hD = paintedOklch(`hsl(${out["primary-hover.dark"]})`).L;
   assert.ok(hD > pD, "dark hover should lighten");
 });
 
 test("derive: chrome ladder 8<16<22<55 is monotonic (more ink → darker in light)", () => {
   const out = deriveSpine(EVERGREEN, { onMiss: () => {} });
   const L = ["chrome-muted", "chrome-secondary", "chrome-border", "chrome-input"].map(
-    (s) => srgbToOklch(`hsl(${out[`${s}.light`]})`).L,
+    (s) => paintedOklch(`hsl(${out[`${s}.light`]})`).L,
   );
   for (let i = 1; i < L.length; i++) assert.ok(L[i] < L[i - 1], "ladder not monotone");
 });
@@ -296,7 +301,7 @@ test("derive: status roles keep their LOCKED OKLCH hue (75/150/264/27)", () => {
   const want = { ok: 150, warn: 75, danger: 27, info: 264 };
   for (const [role, hue] of Object.entries(want)) {
     for (const mode of ["light", "dark"]) {
-      const h = srgbToOklch(`hsl(${out[`status-${role}-accent.${mode}`]})`).h;
+      const h = paintedOklch(`hsl(${out[`status-${role}-accent.${mode}`]})`).h;
       const d = Math.abs(((h - hue + 540) % 360) - 180);
       assert.ok(d < 2, `${role}.${mode} hue ${h.toFixed(1)} drifted from ${hue}`);
     }
@@ -307,7 +312,7 @@ test("derive: status text clears AA 4.5 on its own bg (both modes)", () => {
   const out = deriveSpine(EVERGREEN, { onMiss: () => {} });
   for (const role of ["ok", "warn", "danger", "info"]) {
     for (const mode of ["light", "dark"]) {
-      const c = contrast(
+      const c = paintedContrast(
         `hsl(${out[`status-${role}-text.${mode}`]})`,
         `hsl(${out[`status-${role}-bg.${mode}`]})`,
       );
@@ -331,8 +336,8 @@ test("derive: chroma dial — a muted accent yields lower status chroma than a v
     { light: { bg: "0 0% 100%", ink: "240 10% 4%", accent: "210 12% 45%" }, dark: EVERGREEN.dark },
     { onMiss: () => {} },
   );
-  const cv = srgbToOklch(`hsl(${vivid["status-ok-accent.light"]})`).C;
-  const cm = srgbToOklch(`hsl(${muted["status-ok-accent.light"]})`).C;
+  const cv = paintedOklch(`hsl(${vivid["status-ok-accent.light"]})`).C;
+  const cm = paintedOklch(`hsl(${muted["status-ok-accent.light"]})`).C;
   assert.ok(cv > cm, `vivid status chroma ${cv} should exceed muted ${cm}`);
 });
 
@@ -429,8 +434,6 @@ test("seam: non-color top-level families pass through by the top-level spread", 
 const EVERGREEN_THEME = JSON.parse(
   readFileSync(new URL("./themes/evergreen.json", import.meta.url), "utf8"),
 );
-// helper: parse either a "H S% L%" triplet or a #hex through the exported OKLCH.
-const oklchOf = (v) => srgbToOklch(String(v).startsWith("#") ? v : `hsl(${v})`);
 
 test("ts-w5a: a BARE {bg,ink,accent}×2 skin resolves ALL 156 slots (no unresolved)", () => {
   // strip the overrides — the compiler alone must cover every slot (non-vacuous).
@@ -463,7 +466,7 @@ test("ts-w5a: warm (H30) vs cool (H220) skins re-skin the neutral + chrome ladde
   });
   const warm = derive(skin(30, 33)), cool = derive(skin(220, 220));
   // neutral rung hue rides the accent — a warm theme's border is warm, a cool cool.
-  const wh = oklchOf(warm.values["border.light"]).h, ch = oklchOf(cool.values["border.light"]).h;
+  const wh = paintedOklch(warm.values["border.light"]).h, ch = paintedOklch(cool.values["border.light"]).h;
   assert.ok(Math.abs(((wh - ch + 540) % 360) - 180) > 30, `neutral border hue did not re-skin (warm ${wh.toFixed(0)} vs cool ${ch.toFixed(0)})`);
   // chrome ramp carries the skin tint too (not frozen zinc for a non-evergreen skin).
   assert.notEqual(warm.values["cliChrome.chrome-dim.light"], cool.values["cliChrome.chrome-dim.light"]);
@@ -480,11 +483,11 @@ test("ts-w5a: status chroma DIALS to the accent — vivid seed → more saturate
     },
   });
   const vivid = derive(mk(20, 95)), muted = derive(mk(210, 12));
-  const cv = oklchOf(vivid.values["status.ok.light"]).C, cm = oklchOf(muted.values["status.ok.light"]).C;
+  const cv = paintedOklch(vivid.values["status.ok.light"]).C, cm = paintedOklch(muted.values["status.ok.light"]).C;
   assert.ok(cv > cm, `vivid status chroma ${cv.toFixed(4)} should exceed muted ${cm.toFixed(4)}`);
   // but the status HUE stays locked to the semantic target regardless of accent.
   for (const [role, hue] of [["ok", 150], ["danger", 27]]) {
-    const h = oklchOf(vivid.values[`status.${role}.light`]).h;
+    const h = paintedOklch(vivid.values[`status.${role}.light`]).h;
     assert.ok(Math.abs(((h - hue + 540) % 360) - 180) < 4, `status ${role} hue ${h.toFixed(0)} drifted from ${hue}`);
   }
 });
@@ -532,7 +535,7 @@ test("ts-w5a: on-accent flip is exercised on BOTH primary-fg modes (D16)", () =>
   assert.equal(bare.values["primary-fg.light"], "0 0% 100%", "deep fill → warm-white");
   // evergreen's dark accent is a mid-L green — the near-ink branch of the flip.
   const darkFg = bare.values["primary-fg.dark"];
-  assert.ok(contrast(`hsl(${darkFg})`, "160 42% 62%") >= contrast("0 0% 100%", "160 42% 62%"),
+  assert.ok(paintedContrast(`hsl(${darkFg})`, "160 42% 62%") >= paintedContrast("0 0% 100%", "160 42% 62%"),
     "dark on-accent picked the higher-contrast foreground (the flip)");
 });
 
@@ -556,12 +559,12 @@ test("sup-w1: dim-text tiers clear WCAG AA 4.5 in every theme × mode (fg-dim/bg
   for (const { name, theme } of ALL_THEMES) {
     const { values } = derive(theme);
     for (const mode of ["light", "dark"]) {
-      const fgDim = contrast(values[`studioChrome.fg-dim.${mode}`], values[`bg.${mode}`]);
+      const fgDim = paintedContrast(values[`studioChrome.fg-dim.${mode}`], values[`bg.${mode}`]);
       assert.ok(
         fgDim >= AA,
         `${name} ${mode}: contrast(--fg-dim, --bg) = ${fgDim.toFixed(3)} < ${AA} — dim hint text fails WCAG AA`,
       );
-      const muted = contrast(values[`muted-text.${mode}`], values[`muted-surface.${mode}`]);
+      const muted = paintedContrast(values[`muted-text.${mode}`], values[`muted-surface.${mode}`]);
       assert.ok(
         muted >= AA,
         `${name} ${mode}: contrast(--muted-text, --muted-surface) = ${muted.toFixed(3)} < ${AA} — muted panel text fails WCAG AA`,
@@ -576,8 +579,8 @@ test("sup-w1: --fg-dim stays the DIMMEST text tier (lower contrast on --bg than 
   for (const { name, theme } of ALL_THEMES) {
     const { values } = derive(theme);
     for (const mode of ["light", "dark"]) {
-      const cDim = contrast(values[`studioChrome.fg-dim.${mode}`], values[`bg.${mode}`]);
-      const cMuted = contrast(values[`muted-text.${mode}`], values[`bg.${mode}`]);
+      const cDim = paintedContrast(values[`studioChrome.fg-dim.${mode}`], values[`bg.${mode}`]);
+      const cMuted = paintedContrast(values[`muted-text.${mode}`], values[`bg.${mode}`]);
       assert.ok(
         cDim <= cMuted,
         `${name} ${mode}: --fg-dim (${cDim.toFixed(3)}) is not dimmer than --muted-text (${cMuted.toFixed(3)}) on --bg`,
@@ -595,8 +598,8 @@ test("paper faint ink clears AA 4.5 on bg AND bg-deep and stays below ink-soft, 
     for (const mode of ["light", "dark"]) {
       for (const g of ["bg", "bg-deep"]) {
         const ground = values[`paper.surface.${g}.${mode}`];
-        const faint = contrast(values[`paper.surface.ink-faint.${mode}`], ground);
-        const soft = contrast(values[`paper.surface.ink-soft.${mode}`], ground);
+        const faint = paintedContrast(values[`paper.surface.ink-faint.${mode}`], ground);
+        const soft = paintedContrast(values[`paper.surface.ink-soft.${mode}`], ground);
         assert.ok(faint >= 4.5, `${name} ${mode}: contrast(--paper-ink-faint, --paper-${g}) = ${faint.toFixed(3)} < 4.5`);
         assert.ok(faint < soft, `${name} ${mode}: --paper-ink-faint (${faint.toFixed(3)}) is not below --paper-ink-soft (${soft.toFixed(3)}) on --paper-${g}`);
       }
@@ -619,7 +622,7 @@ test("paper form option ring clears 3:1 non-text contrast on bg AND bg-deep, eve
       const ring = values[`paper.surface.${tok[1]}.${mode}`];
       assert.ok(ring, `${name} ${mode}: paper.surface.${tok[1]} must resolve`);
       for (const g of ["bg", "bg-deep"]) {
-        const ratio = contrast(ring, values[`paper.surface.${g}.${mode}`]);
+        const ratio = paintedContrast(ring, values[`paper.surface.${g}.${mode}`]);
         assert.ok(ratio >= 3, `${name} ${mode}: form option ring (--paper-${tok[1]}) on --paper-${g} = ${ratio.toFixed(3)} < 3`);
       }
     }
@@ -657,7 +660,7 @@ test("paper ghost-slot hint clears AA 4.5 on its tinted slot (rest and hover) ov
       const v = (role) => values[`paper.surface.${role}.${mode}`];
       for (const g of ["bg", "bg-deep"]) {
         for (const [state, tint] of [["rest", rest], ["hover", hover]]) {
-          const ratio = contrast(v(hint), over(v(tint), v(g)));
+          const ratio = paintedContrast(v(hint), over(v(tint), v(g)));
           assert.ok(
             ratio >= 4.5,
             `${name} ${mode}: ghost hint (--paper-${hint}) on the ${state} slot (--paper-${tint} over --paper-${g}) = ${ratio.toFixed(3)} < 4.5`,
@@ -684,7 +687,7 @@ test("media picker broken-image notice clears AA 4.5 at its painted opacity, eve
       const fg = parseColor(values[`status.danger.${mode}`]);
       const bg = parseColor(values[`bg.${mode}`]);
       const seen = fg.map((c, i) => c * alpha + bg[i] * (1 - alpha));
-      const ratio = contrast(seen, bg);
+      const ratio = paintedContrast(seen, bg);
       assert.ok(ratio >= 4.5, `${name} ${mode}: broken-image notice at opacity ${alpha} = ${ratio.toFixed(3)} < 4.5`);
     }
   }
@@ -692,7 +695,6 @@ test("media picker broken-image notice clears AA 4.5 at its painted opacity, eve
 
 test("every text-on-tint voice clears AA 4.5 on its own soft tint, every theme × mode (rulings on task-f6a066642fcac678, task-399a8a237f339eb1)", () => {
   const soft = JSON.parse(readFileSync(new URL("./tokens.json", import.meta.url), "utf8")).color._convention.softAlpha;
-  const q = (rgb) => rgb.map((c) => Math.round(c * 255) / 255);
   const VOICES = { "ok-text": "status.ok", "warn-text": "status.warn", "danger-text": "status.danger", "info-text": "status.info", "primary-text": "primary" };
   for (const { name, theme } of ALL_THEMES) {
     const { values, misses } = derive(theme);
@@ -702,8 +704,8 @@ test("every text-on-tint voice clears AA 4.5 on its own soft tint, every theme �
         for (const g of ["bg", "muted-surface"]) {
           const fill = parseColor(values[`${fillSlot}.${mode}`]);
           const ground = parseColor(values[`${g}.${mode}`]);
-          const tint = q(fill.map((c, i) => c * soft[mode] + ground[i] * (1 - soft[mode])));
-          const ratio = contrast(q(parseColor(values[`onTint.${voice}.${mode}`])), tint);
+          const tint = fill.map((c, i) => c * soft[mode] + ground[i] * (1 - soft[mode]));
+          const ratio = paintedContrast(values[`onTint.${voice}.${mode}`], tint);
           assert.ok(ratio >= 4.5, `${name} ${mode}: --${voice} on its tint over --${g} = ${ratio.toFixed(3)} < 4.5`);
         }
       }
@@ -751,8 +753,8 @@ test("sup-w1: --surface-raised is visibly elevated above --bg in dark for the sh
   const evergreen = ALL_THEMES.find((t) => t.name === "evergreen");
   assert.ok(evergreen, "evergreen theme must exist");
   const { values } = derive(evergreen.theme);
-  const bgL = srgbToOklch(values["bg.dark"]).L;
-  const raisedL = srgbToOklch(values["studioChrome.surface-raised.dark"]).L;
+  const bgL = paintedOklch(values["bg.dark"]).L;
+  const raisedL = paintedOklch(values["studioChrome.surface-raised.dark"]).L;
   assert.ok(
     raisedL - bgL >= 0.04,
     `--surface-raised (L ${raisedL.toFixed(3)}) must sit >= 0.04 above --bg (L ${bgL.toFixed(3)}) in dark — got Δ${(raisedL - bgL).toFixed(3)}`,
