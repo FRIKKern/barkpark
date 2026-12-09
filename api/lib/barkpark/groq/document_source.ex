@@ -74,7 +74,6 @@ defmodule Barkpark.Groq.DocumentSource do
     BoundBodyRender,
     Document,
     DraftId,
-    Envelope,
     Schema,
     Scope
   }
@@ -2330,9 +2329,8 @@ defmodule Barkpark.Groq.DocumentSource do
     Enum.flat_map(fields, fn
       %{"name" => name} = field when is_binary(name) ->
         here = path ++ [{name, false}]
-        dotted = Enum.map_join(here, ".", &elem(&1, 0))
 
-        if Envelope.field_readable?(schema, dotted, ctx),
+        if BoundBodyQuery.path_readable?(schema, Enum.map(here, &elem(&1, 0)), ctx),
           do: field_shape_paths(schema, field, here, ctx),
           else: []
 
@@ -2572,7 +2570,7 @@ defmodule Barkpark.Groq.DocumentSource do
         here = path ++ [name]
 
         cond do
-          not Envelope.field_readable?(schema, Enum.join(here, "."), ctx) ->
+          not BoundBodyQuery.path_readable?(schema, here, ctx) ->
             []
 
           match?(%{"type" => "arrayOf", "of" => %{"fields" => [_ | _]}}, field) ->

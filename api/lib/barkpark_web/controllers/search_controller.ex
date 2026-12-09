@@ -448,7 +448,7 @@ defmodule BarkparkWeb.SearchController do
            %{parameter: "type", received: nil}
          )}
 
-      not Barkpark.Content.Envelope.field_readable?(
+      not Barkpark.Content.Envelope.rest_field_readable?(
         schema_resolver(conn, dataset).(type),
         field,
         CallerContext.from_conn(conn)
@@ -503,7 +503,7 @@ defmodule BarkparkWeb.SearchController do
   defp readable_facets(conn, fields, schema, caller_context) do
     case Enum.find(
            fields,
-           &(not Barkpark.Content.Envelope.field_readable?(schema, &1, caller_context))
+           &(not Barkpark.Content.Envelope.content_field_readable?(schema, &1, caller_context))
          ) do
       nil -> :ok
       field -> {:error, error_json(conn, {:error, {:forbidden_field, field}})}

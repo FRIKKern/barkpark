@@ -73,12 +73,11 @@ defmodule BarkparkWeb.Studio.StudioLive.PostBases do
 
   def untouched_keys(_socket, _posted), do: []
 
-  # The title and status inputs draw these defaults for a nil column.
+  # The title input draws an empty string for a nil column.
   defp snapshot(doc) do
     %{
       content: Map.get(doc, :content) || %{},
-      title: Map.get(doc, :title) || "",
-      status: Map.get(doc, :status) || "draft"
+      title: Map.get(doc, :title) || ""
     }
   end
 
@@ -93,6 +92,5 @@ defmodule BarkparkWeb.Studio.StudioLive.PostBases do
   end
 
   defp value(base, "title"), do: Map.get(base, :title)
-  defp value(base, "status"), do: Map.get(base, :status)
   defp value(base, key), do: Map.fetch(base.content, key)
 end

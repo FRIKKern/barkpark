@@ -376,6 +376,88 @@ defmodule Barkpark.Content.ValidationTest do
     end
   end
 
+  describe "required array members" do
+    test "reference placeholders fail at their row paths" do
+      content = %{
+        "authors" => [
+          %{"_key" => "a", "_type" => "reference"},
+          %{"_key" => "b", "_ref" => "", "_weak" => true},
+          %{"_key" => "c", "_weak" => true}
+        ]
+      }
+
+      messages = ["/authors/0: Required", "/authors/1: Required", "/authors/2: Required"]
+
+      assert {:error, %{"authors" => ^messages}} =
+               Validation.validate(content, nil, required_references_schema())
+    end
+
+    test "a required reference map needs a target even with no keys or with weak metadata" do
+      content = %{
+        "authors" => [%{}, %{"_weak" => true, "_strengthenOnPublish" => %{"type" => "author"}}]
+      }
+
+      assert {:error, %{"authors" => ["/authors/0: Required", "/authors/1: Required"]}} =
+               Validation.validate(content, nil, required_references_schema())
+    end
+
+    test "a required reference field needs a target" do
+      schema = %{
+        "fields" => [
+          %{"name" => "author", "type" => "reference", "validation" => %{"required" => true}}
+        ]
+      }
+
+      assert {:error, %{"author" => ["Required"]}} =
+               Validation.validate(%{"author" => %{}}, nil, schema)
+    end
+
+    test "a filled reference and a legacy bare ID satisfy the rule" do
+      content = %{
+        "authors" => [
+          %{"_key" => "a", "_type" => "reference", "_ref" => "author-1", "_weak" => true},
+          "author-2"
+        ]
+      }
+
+      assert {:ok, ^content} = Validation.validate(content, nil, required_references_schema())
+    end
+
+    test "keyed composite rows with optional fields satisfy the rule" do
+      composite = %{
+        "type" => "composite",
+        "validation" => %{"required" => true},
+        "fields" => [%{"name" => "text", "type" => "string"}]
+      }
+
+      for {of, row} <- [
+            {composite, %{"_key" => "a"}},
+            {[Map.put(composite, "name", "note")], %{"_key" => "a", "_type" => "note"}}
+          ] do
+        schema = %{"fields" => [%{"name" => "notes", "type" => "arrayOf", "of" => of}]}
+        content = %{"notes" => [row]}
+
+        assert {:ok, ^content} = Validation.validate(content, nil, schema)
+      end
+    end
+
+    defp required_references_schema do
+      %{
+        "fields" => [
+          %{
+            "name" => "authors",
+            "type" => "arrayOf",
+            "of" => %{
+              "type" => "reference",
+              "refType" => "author",
+              "validation" => %{"required" => true}
+            }
+          }
+        ]
+      }
+    end
+  end
+
   describe "v2 recursion — arrayOf with several named member types (task-b3ebbd3ab1575e2a)" do
     test "an item matching its declared _type's own shape passes" do
       schema = links_schema()

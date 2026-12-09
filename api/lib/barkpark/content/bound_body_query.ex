@@ -278,8 +278,16 @@ defmodule Barkpark.Content.BoundBodyQuery do
   defp check_path(_check), do: nil
 
   # Dotted names cannot represent a segment that itself contains a dot.
-  defp path_readable?(schema, path, caller) do
+  @doc false
+  def path_readable?(schema, path, caller) do
     Enum.all?(path, &(is_binary(&1) and not String.contains?(&1, "."))) and
-      Envelope.field_readable?(schema, Enum.join(path, "."), caller)
+      groq_field_readable?(schema, path, caller)
   end
+
+  # GROQ always reads status from content. REST filters on bare status read the lifecycle.
+  defp groq_field_readable?(schema, ["status" | _] = path, %CallerContext{} = caller),
+    do: Envelope.content_field_readable?(schema, Enum.join(path, "."), caller)
+
+  defp groq_field_readable?(schema, path, caller),
+    do: Envelope.field_readable?(schema, Enum.join(path, "."), caller)
 end
