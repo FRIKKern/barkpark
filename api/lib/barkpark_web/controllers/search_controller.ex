@@ -448,7 +448,7 @@ defmodule BarkparkWeb.SearchController do
            %{parameter: "type", received: nil}
          )}
 
-      not Barkpark.Content.Envelope.field_readable?(
+      not Barkpark.Content.Envelope.rest_field_readable?(
         schema_resolver(conn, dataset).(type),
         field,
         CallerContext.from_conn(conn)

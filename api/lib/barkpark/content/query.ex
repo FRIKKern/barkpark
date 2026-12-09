@@ -599,8 +599,7 @@ defmodule Barkpark.Content.Query do
   # an inlined cut is evaluated once per reference. Each spec then turns the
   # cut into labels: a value facet its distinct values, a range facet its
   # bucket number. A query per facet kind ran the filtered match once each.
-  # `title` and `status` live in their own columns, not in `content` (the
-  # writer promotes them), so the cut reads those two from the columns.
+  # The cut takes `title` and the lifecycle `status` from their columns.
   defp facet_query(type, dataset, opts, specs) do
     keys = Enum.map(specs, &elem(&1, 0))
 
@@ -1132,7 +1131,7 @@ defmodule Barkpark.Content.Query do
        Enum.filter(
          schema.fields || [],
          &(is_binary(&1["name"]) and link_field?(&1) and
-             Barkpark.Content.Envelope.field_readable?(schema, &1["name"], ctx))
+             Barkpark.Content.Envelope.content_field_readable?(schema, &1["name"], ctx))
        )}
     end)
     |> Enum.reject(fn {_schema, fields} -> fields == [] end)
@@ -1326,7 +1325,7 @@ defmodule Barkpark.Content.Query do
       %{"name" => name} = field when is_binary(name) ->
         dotted = Enum.join(Enum.map(path, &elem(&1, 0)) ++ [name], ".")
 
-        if Barkpark.Content.Envelope.field_readable?(schema, dotted, ctx),
+        if Barkpark.Content.Envelope.content_field_readable?(schema, dotted, ctx),
           do: field_probes(schema, field, path ++ [{name, false}], ctx),
           else: []
 

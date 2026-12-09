@@ -983,8 +983,9 @@ defmodule Barkpark.Content.Envelope do
       their output still rides the `render/3` redaction boundary). A `nil`
       caller FAILS CLOSED — the most restrictive anonymous principal, mirroring
       `render/3`'s nil clause; it is NEVER an "unrestricted" signal.
-    * reserved (`_id`…) and promoted (`title`/`status`/`doc_id`) fields ⇒ always
-      allowed.
+    * reserved (`_id`…) and promoted (`title`/`doc_id`) fields are public.
+    * `status` follows the authored field's visibility. Use
+      `rest_field_readable?/3` when bare `status` reads the lifecycle column.
     * a declared `private` / `owner_only` / `readable_by` field ⇒ allowed ONLY
       when the caller is authorized (owner_only with no doc in hand ⇒ denied for
       non-admins — conservative).
@@ -1023,7 +1024,7 @@ defmodule Barkpark.Content.Envelope do
       top in @reserved ->
         true
 
-      field_name == "status" or top in @system_filterable ->
+      top in @system_filterable ->
         true
 
       true ->
@@ -1036,10 +1037,17 @@ defmodule Barkpark.Content.Envelope do
   def field_readable?(_schema, _field_name, _ctx), do: false
 
   @doc """
-  Whether a preview source or named search facet is readable in stored content.
-  Preview sources can use literal keys or nested paths, so the gate checks both.
+  Check a REST query field when bare `status` selects the public lifecycle column.
   """
-  @spec content_field_readable?(term(), String.t(), CallerContext.t()) :: boolean()
+  def rest_field_readable?(_schema, "status", %CallerContext{}), do: true
+  def rest_field_readable?(schema, field, ctx), do: field_readable?(schema, field, ctx)
+
+  @doc """
+  Whether a literal key or nested path is readable in stored content.
+  """
+  @spec content_field_readable?(term(), String.t(), CallerContext.t() | :internal | nil) ::
+          boolean()
+  def content_field_readable?(_schema, _path, :internal), do: true
   def content_field_readable?(_schema, _path, %CallerContext{is_admin: true}), do: true
 
   def content_field_readable?(schema, path, %CallerContext{} = ctx) when is_binary(path) do
@@ -1048,6 +1056,8 @@ defmodule Barkpark.Content.Envelope do
     field_visible?(find_raw_field(fields, path), ctx, nil) and
       path_readable?(PreviewText.path_segments(path), fields, ctx, 1)
   end
+
+  def content_field_readable?(_schema, _path, _ctx), do: false
 
   # Walk EVERY segment of a dotted filter/order path against the declared shape
   # (task-777b7903d79fb32e). The first undeclared segment ends the walk as

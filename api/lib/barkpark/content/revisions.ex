@@ -456,13 +456,9 @@ defmodule Barkpark.Content.Revisions do
   @doc """
   Restore a document to a specific revision.
 
-  Always produces a DRAFT regardless of the revision's captured status. The
-  write target is the `drafts.`-prefixed row, and `Writer.upsert_document`'s
-  `Map.put_new("status", "draft")` supplies the status. Carrying `rev.status`
-  verbatim would stamp a restored draft as `"published"` — making it satisfy
-  every status-keyed read (wikilink `published_only`, Studio status chips)
-  until the next explicit publish. Publishing stays a separate explicit action,
-  matching Sanity's restore-into-draft semantics.
+  Restore the saved title and content to the `drafts.`-prefixed row. An
+  existing row keeps its current lifecycle. A new row starts with the
+  default draft lifecycle. Publishing remains a separate action.
 
   `opts` is forwarded to `Barkpark.Content.upsert_document/4` so callers can
   supply lifecycle-hook context (`:source`, `:user_id`).

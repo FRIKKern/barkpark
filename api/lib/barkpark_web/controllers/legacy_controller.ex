@@ -312,10 +312,10 @@ defmodule BarkparkWeb.LegacyController do
   # WS-B MEDIUM-4 guard (legacy): the first filtered field NOT readable by this
   # caller (per schema + CallerContext), or nil when every key is allowed.
   # Mirrors QueryController.forbidden_query_field — internal/admin callers and
-  # undeclared/promoted fields pass through `Envelope.field_readable?/3`.
+  # undeclared/promoted fields pass through `Envelope.rest_field_readable?/3`.
   defp forbidden_filter_field(filter_map, schema, caller_context) do
     Map.keys(filter_map)
-    |> Enum.find(fn field -> not Envelope.field_readable?(schema, field, caller_context) end)
+    |> Enum.find(fn field -> not Envelope.rest_field_readable?(schema, field, caller_context) end)
   end
 
   # Parse legacy "field=value" filter string into a map for list_documents/3.

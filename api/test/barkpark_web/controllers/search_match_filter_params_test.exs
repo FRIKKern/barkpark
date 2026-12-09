@@ -123,6 +123,20 @@ defmodule BarkparkWeb.SearchMatchFilterParamsTest do
     body = reader |> search(q: "review copy", type: type) |> json_response(200)
     assert body["facets"]["status"] == [%{"label" => "published", "count" => 1}]
 
+    assert %{"result" => %{"documents" => [%{"_id" => ^id}]}} =
+             reader
+             |> get("/v1/data/query/#{@ds}/#{type}",
+               filter: %{"status" => "published"},
+               order: "status:asc",
+               fields: "_id"
+             )
+             |> json_response(200)
+
+    assert %{"count" => 1} =
+             reader
+             |> search(q: "review copy", type: type, filter: %{"status" => "published"})
+             |> json_response(200)
+
     assert %{"error" => %{"code" => "forbidden_field", "details" => %{"field" => "status"}}} =
              reader |> search(q: "review copy", type: type, facet: "status") |> json_response(422)
   end
