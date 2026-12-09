@@ -88,7 +88,8 @@
   border-radius: var(--ui-radius);
   background: var(--bark-password-toggle-bg);
   color: var(--bark-password-toggle-fg);
-  transition: background-color 120ms ease-out, border-color 120ms ease-out, color 120ms ease-out;
+  /* The eye and fill swap brightness across schemes. Switch them together to keep the eye visible. */
+  transition: none;
 
   /* UI SDK masks the button's ::before with --ui-icon; none leaves no mask, and the eye is drawn here instead. */
   --ui-icon: none;

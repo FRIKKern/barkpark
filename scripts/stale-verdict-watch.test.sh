@@ -1998,6 +1998,17 @@ grep -q -- '--max-conflict-age-hours 6' "$WF" \
 grep -qE '^\s*- cron: "\*/30 \* \* \* \*"' "$WF" \
   && ok "(t9) …and the */30 schedule leg is what enforces it" || bad "(t9) no */30 schedule leg"
 
+# THERE MUST BE NO push: TRIGGER. Standing stale verdicts already reach the
+# alert issue from scheduled and dispatched reads.
+if grep -qE '^  push[[:space:]]*:' "$WF"; then
+  bad "(t9) a push trigger would report standing stale verdicts on main pushes"
+else
+  ok "(t9) the watch has no push trigger"
+fi
+grep -qE '^  workflow_dispatch:' "$WF" \
+  && ok "(t9) the cron overdue probe can dispatch the watch" \
+  || bad "(t9) no workflow_dispatch trigger for the fallback"
+
 # (t10) THE LIVE PATH carries committedDate. --fixture never touches
 # ROLLUP_QUERY, so a stubbed gh serves a real page + a real per-PR rollup whose
 # ONLY timestamp is commit.committedDate.

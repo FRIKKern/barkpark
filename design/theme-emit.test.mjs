@@ -18,7 +18,7 @@ import { BARKUI_DEFAULT_SKIN, barkuiSkins } from "./emit/barkui.mjs";
 import { DEFAULT_THEME } from "./emit/source.mjs";
 import { computeMirror } from "./paper-editor-mirror.mjs";
 import { softSides } from "./emit/barkui-surfaces.mjs";
-import { stepsFor } from "./emit/barkui-states.mjs";
+import { PRESSED_CHROMA_MARGIN, pressedSoftChromaFloor, stepsFor } from "./emit/barkui-states.mjs";
 import { contrast, maxChroma, oklchToSrgb, paint, paintedContrast, paintedOklch, toHslTriplet } from "./derive.mjs";
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -790,6 +790,50 @@ test("BarkUI sheet: every control fill has a visible hover and pressed state tha
   assert.deepEqual(misses, []);
 });
 
+test("BarkUI sheet: pressed soft fills stand far enough from grey to read as their tone", async (t) => {
+  const bySkinAndMode = new Map();
+  eachSurface((at, mode, surface, get) => {
+    const group = at.slice(0, at.lastIndexOf("/"));
+    if (!bySkinAndMode.has(group)) bySkinAndMode.set(group, []);
+    const misses = bySkinAndMode.get(group);
+    for (const tone of TONES) {
+      const pressed = get(`${tone}-soft-pressed`);
+      const { L, C } = paintedOklch(pressed);
+      const margin = C - pressedSoftChromaFloor(L);
+      if (margin < 0.001) {
+        misses.push(`${surface}/${tone}: ${pressed} clears the chroma floor by ${margin.toFixed(5)}, expected at least 0.001`);
+      }
+    }
+  });
+  for (const [group, misses] of bySkinAndMode) {
+    await t.test(group, () => assert.deepEqual(misses, []));
+  }
+});
+
+// Pressed is one more step of the same kind as hover, not a different fill. A
+// soft fill's hover-to-pressed step stays within PRESSED_STEP_RATIO times its
+// rest-to-hover step. Steps are compared as ln(contrast), so that two equal
+// steps compose: 1.12:1 then 1.12:1 is a ratio of 1. Every soft fill is counted:
+// 6 skins x 2 modes x 4 surfaces x 4 tones = 192 today.
+const PRESSED_STEP_RATIO = 1.5;
+test("BarkUI sheet: a soft fill's pressed step is in proportion to its hover step", () => {
+  const misses = [];
+  let checked = 0;
+  eachSurface((at, _mode, _s, get) => {
+    for (const t of TONES) {
+      const [rest, hover, pressed] = ["", "-hover", "-pressed"].map((x) => get(`${t}-soft${x}`));
+      const toHover = Math.log(paintedContrast(rest, hover)), toPressed = Math.log(paintedContrast(hover, pressed));
+      const ratio = toPressed / toHover;
+      if (!(ratio <= PRESSED_STEP_RATIO))
+        misses.push(`${at}: ${t}-soft steps ${Math.exp(toHover).toFixed(3)}:1 to hover, then ${Math.exp(toPressed).toFixed(3)}:1 to pressed, ${ratio.toFixed(2)} times the hover step, over ${PRESSED_STEP_RATIO}`);
+      checked++;
+    }
+  });
+  assert.deepEqual(misses, []);
+  assert.equal(checked, barkuiSkins().length * 2 * SURFACES.length * TONES.length);
+  assert.equal(checked, 192, "6 skins x 2 modes x 4 surfaces x 4 tones");
+});
+
 // The main action is the skin's primary, one colour per skin (neutral's is its
 // ink): on every surface --ui-primary is the mode's primary slot (inverse: the
 // other mode's) and --ui-primary-foreground the ground it was drawn from (raised
@@ -851,6 +895,9 @@ test("BarkUI sheet: the highlighted row is a quiet step at the primary's hue, gr
 //     sRGB ends at that hue), so it is stronger than the state before;
 //   - a state moving away from it keeps its hue within 1 degree and the rest
 //     chroma.
+// Pressed takes the pressed floor plus PRESSED_CHROMA_MARGIN instead where that
+// is more (pressedSoftChromaFloor, as far as sRGB reaches at that hue), so it
+// reads as its tone without stepping further in lightness.
 // Chroma is read on the 8-bit colour; one 8-bit rounding moves it by at most
 // SOFT_ROUND. A single reading against the rule's value may be off by that
 // much (SOFT_TARGET_TOL adds a little); comparing two states reads two rounded
@@ -867,14 +914,17 @@ test("BarkUI sheet: a soft state moving away from its solid keeps its hue within
         const frac = Math.min(1, (l - o[0].L) / (solid.L - o[0].L));
         return [frac, Math.min(Math.max(o[0].C, o[0].C + frac * (solid.C - o[0].C)), maxChroma(l, o[0].h))];
       };
+      // Pressed lifts its chroma to the pressed floor where the rule gives less.
+      const lifted = (k, l, c) => (k === 2 ? Math.max(c, Math.min(pressedSoftChromaFloor(l) + PRESSED_CHROMA_MARGIN, maxChroma(l, o[0].h))) : c);
       for (const k of [1, 2]) {
         const n = k === 1 ? "hover" : "pressed";
         if (Math.sign(o[k].L - o[0].L) !== Math.sign(solid.L - o[0].L)) {
+          const kept = lifted(k, o[k].L, o[0].C);
           if (hueOff(o[k].h, o[0].h) > STATE.hue) miss(`${n} moves away from the solid and is ${hueOff(o[k].h, o[0].h).toFixed(2)} degrees off the rest hue`);
-          if (Math.abs(o[k].C - o[0].C) > SOFT_ROUND) miss(`${n} moves away from the solid with chroma ${o[k].C.toFixed(4)}, not the rest fill's ${o[0].C.toFixed(4)}`);
+          if (Math.abs(o[k].C - kept) > SOFT_ROUND) miss(`${n} moves away from the solid with chroma ${o[k].C.toFixed(4)}, not ${kept.toFixed(4)}`);
           continue;
         }
-        const [frac, target] = ruled(o[k].L);
+        const [frac, ruledC] = ruled(o[k].L), target = lifted(k, o[k].L, ruledC);
         if (Math.abs(o[k].C - target) > SOFT_TARGET_TOL) miss(`${n} has chroma ${o[k].C.toFixed(4)}, not ${target.toFixed(4)} (${frac.toFixed(2)} of the way to the solid's ${solid.C.toFixed(3)})`);
         const before = k === 1 ? o[0].C : ruled(o[1].L)[1];
         if (target - before > SOFT_BEFORE_TOL && o[k].C <= o[k - 1].C) miss(`${n} is no stronger than the state before (chroma ${o[k].C.toFixed(4)} after ${o[k - 1].C.toFixed(4)})`);
