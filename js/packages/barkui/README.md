@@ -108,7 +108,7 @@ Node 22 and pnpm, from the repo root.
 ```sh
 cd js && pnpm install && cd packages/barkui
 pnpm run build             # dist/showroom/index.html; opens from disk, no server
-pnpm run check             # press every part in headless Chromium and light the page
+pnpm run check             # press every part in headless Chromium, group by group, and light the page
 pnpm test                  # the fast tests
 node build/pictures.mjs    # retake every picture these pages show (after build and check)
 gh workflow run barkui-readme-capture.yml --ref <branch>   # the same on a hosted runner; commit its artifact

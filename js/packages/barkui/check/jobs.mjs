@@ -12,6 +12,8 @@ import { PER_JOB } from './capacity.mjs'
 import { copyAs } from './copy.mjs'
 import { unreadOf, weightOf } from './part-weights.mjs'
 import { readSelftestReports } from './selftest-report.mjs'
+import { joinReports } from './merge.mjs'
+import { LIGHTS } from './lights.mjs'
 
 // The closing check's name in .github/workflows/barkui.yml, written here once; a test holds the workflow to it.
 export const AGGREGATE = 'BarkUI showroom check'
@@ -256,6 +258,17 @@ export function judge({ needs, reports, names, sha, perJob = PER_JOB }) {
   return { ok: true, rows: [`green: ${expected.length} group(s) of ${names.length} part(s), each checked once at ${sha}, and every selftest job passed, running each of ${selftest.cases} cases once`] }
 }
 
+/** The closing check in full: judge, then, when the plan said BarkUI was touched and judge is green, every group's
+    proof (each group report carries one) joined into one (check/merge.mjs). Red unless every part folder was proved
+    by exactly one group, on one full showroom, with every light on in that one proof; so one page lights every part. */
+export function closeRun({ needs, reports, names, sha, perJob = PER_JOB }) {
+  const v = judge({ needs, reports, names, sha, perJob })
+  if (!v.ok || needs?.[JOBS.plan]?.outputs?.run !== 'true') return { ...v, proof: null }
+  const { proof, rows } = joinReports(reports, names)
+  if (!proof || rows.length) return { ok: false, rows: rows.map((r) => `RED ${r}`), proof: null }
+  return { ok: true, rows: [...v.rows, `green: one proof of ${names.length} part(s) from ${proof.runs.length} group(s), each part with all ${LIGHTS.length} lights on`], proof }
+}
+
 /** Every report file in a folder (each job uploads one), read or not. */
 export function readReports(dir) {
   if (!existsSync(dir)) return []
@@ -272,8 +285,8 @@ export function readReports(dir) {
 }
 
 // node check/jobs.mjs --matrix: prints the plan's list as JSON.
-// node check/jobs.mjs --judge <reports dir>: the closing check, with NEEDS (the workflow's `toJSON(needs)`) and
-// GITHUB_SHA in the environment; prints its rows and exits 1 unless green.
+// node check/jobs.mjs --judge <reports dir>: the closing check (closeRun), with NEEDS (the workflow's `toJSON(needs)`)
+// and GITHUB_SHA in the environment; prints its rows and exits 1 unless green.
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   const [mode, at] = process.argv.slice(2)
   try {
@@ -283,7 +296,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
       for (const n of unreadOf(folderNames())) console.error(`jobs: parts/${n} has no reading in check/part-weights.mjs, so it weighs the median, ${weightOf(n)} s; write its time: line from a hosted run there`)
     }
     else if (mode === '--judge') {
-      const verdict = judge({ needs: JSON.parse(process.env.NEEDS || '{}'), reports: readReports(at ?? ''), names: partNames(), sha: process.env.GITHUB_SHA ?? '' })
+      const verdict = closeRun({ needs: JSON.parse(process.env.NEEDS || '{}'), reports: readReports(at ?? ''), names: partNames(), sha: process.env.GITHUB_SHA ?? '' })
       for (const r of verdict.rows) console.log(r)
       process.exit(verdict.ok ? 0 : 1)
     } else throw new Error('jobs: use --matrix or --judge <reports dir>')
