@@ -2,10 +2,12 @@ defmodule Barkpark.Sso.Flow do
   @moduledoc """
   Server-side state for an OIDC or social sign-in or a validated SAML
   assertion. The callback or SAML finish takes its row once with `take/2`.
-  OIDC and social flows expire after 10 minutes. SAML finishes expire after
-  60 seconds.
+  OIDC and social flows expire after 10 minutes. SAML finish rows hold an
+  encrypted payload and expire after 60 seconds. `Barkpark.Sso.FlowSweeper`
+  removes expired rows for all three flows.
 
-  The PKCE `code_verifier` is encrypted at rest. The state is stored as a hash.
+  The PKCE `code_verifier` is encrypted at rest. State and SAML finish handles
+  are stored as hashes.
   """
   use Ecto.Schema
   import Ecto.Query
@@ -44,6 +46,9 @@ defmodule Barkpark.Sso.Flow do
       @ttl_seconds
     )
   end
+
+  @doc "The lifetime in seconds of a SAML finish row and its sealed payload."
+  def saml_finish_ttl_seconds, do: @saml_finish_ttl_seconds
 
   @doc "Store the sealed SAML finish context for this organization's slug."
   def put_saml_finish(slug, handle, sealed) do

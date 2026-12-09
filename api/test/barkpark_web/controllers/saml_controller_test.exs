@@ -34,6 +34,18 @@ defmodule BarkparkWeb.SamlControllerTest do
     now = DateTime.utc_now() |> DateTime.truncate(:second)
     death = now |> DateTime.add(300) |> DateTime.to_iso8601()
     nbf = now |> DateTime.add(-60) |> DateTime.to_iso8601()
+    name_id = Keyword.get(opts, :name_id, email)
+
+    attributes =
+      if name_id == email do
+        ""
+      else
+        """
+        <saml:AttributeStatement>
+          <saml:Attribute Name="email"><saml:AttributeValue>#{email}</saml:AttributeValue></saml:Attribute>
+        </saml:AttributeStatement>
+        """
+      end
 
     authn =
       case Keyword.get(opts, :session_index) do
@@ -48,7 +60,7 @@ defmodule BarkparkWeb.SamlControllerTest do
     <saml:Assertion xmlns:saml="urn:oasis:names:tc:SAML:2.0:assertion" Version="2.0" ID="_a1" IssueInstant="#{DateTime.to_iso8601(now)}">
       <saml:Issuer>https://idp.example.com/entity</saml:Issuer>
       <saml:Subject>
-        <saml:NameID>#{email}</saml:NameID>
+        <saml:NameID>#{name_id}</saml:NameID>
         <saml:SubjectConfirmation Method="urn:oasis:names:tc:SAML:2.0:cm:bearer">
           <saml:SubjectConfirmationData Recipient="#{Saml.acs_uri(@slug)}" NotOnOrAfter="#{death}"/>
         </saml:SubjectConfirmation>
@@ -57,6 +69,7 @@ defmodule BarkparkWeb.SamlControllerTest do
         <saml:AudienceRestriction><saml:Audience>#{Saml.entity_id(@slug)}</saml:Audience></saml:AudienceRestriction>
       </saml:Conditions>
       #{authn}
+      #{attributes}
     </saml:Assertion>
     """
 
@@ -246,13 +259,27 @@ defmodule BarkparkWeb.SamlControllerTest do
     setup %{conn: conn} do
       i = idp()
       setup_conn(i.cert_pem)
+      email = "finish@samlctrl.com"
+      name_id = "saml-finish-test-subject"
 
       acs =
         post(conn, "/v1/auth/saml/#{@slug}/acs", %{
-          "SAMLResponse" => signed_response("finish@samlctrl.com", i.key, i.cert_der)
+          "SAMLResponse" => signed_response(email, i.key, i.cert_der, name_id: name_id)
         })
 
-      %{path: redirected_to(acs, 303), cert: i.cert_pem}
+      %{path: redirected_to(acs, 303), cert: i.cert_pem, email: email, name_id: name_id}
+    end
+
+    test "the stored finish payload contains neither the NameID nor the email in plaintext", %{
+      path: path,
+      email: email,
+      name_id: name_id
+    } do
+      provider = "saml:#{@slug}"
+      sealed = Repo.one!(from f in Flow, where: f.provider == ^provider, select: f.saml_finish)
+
+      assert :binary.match(sealed, [name_id, email]) == :nomatch
+      assert %{"user" => %{"email" => ^email}} = scoped_conn() |> get(path) |> json_response(201)
     end
 
     test "a used handle is refused", %{path: path} do
@@ -283,8 +310,24 @@ defmodule BarkparkWeb.SamlControllerTest do
       assert scoped_conn() |> get(path) |> json_response(201)
     end
 
-    test "an unknown handle is refused" do
+    test "an unknown handle is refused and audited" do
       assert_finish_refused(get(scoped_conn(), "/v1/auth/saml/#{@slug}/finish?h=unknown"))
+
+      assert %{metadata: %{"provider" => "saml", "reason" => "finish_rejected"}} =
+               Repo.get_by!(Barkpark.Audit.Event, action: "sso_login_failed", subject: @slug)
+    end
+
+    test "a handle issued before the connection was replaced is refused", %{path: path} do
+      connection = Saml.connection_for_org_slug(@slug)
+      Repo.delete!(connection)
+
+      attrs =
+        Map.take(connection, [:organization_id, :idp_entity_id, :idp_sso_url, :idp_cert_pem])
+
+      assert {:ok, replacement} = Saml.create_connection(attrs)
+      assert replacement.id != connection.id
+
+      assert_finish_refused(get(scoped_conn(), path))
     end
 
     test "a HEAD request leaves the handle available", %{path: path} do

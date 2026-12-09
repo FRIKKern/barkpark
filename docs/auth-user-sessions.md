@@ -122,6 +122,7 @@ minute. Past it even the right password gets `429 reauth_rate_limited`.
 step) via `POST /login/account` + `/login/mfa`, minting the same
 `user_session` the API issues; SSO browser callbacks (OIDC/SAML) redirect
 HTML callers into `/studio` on their fresh cookie (API callers keep JSON).
+SAML ACS returns a 303 to `/v1/auth/saml/:slug/finish`, so API clients follow one extra hop.
 A user is a first-class Studio principal: workspace access flows from
 user-type memberships through `Tenancy.Auth.authorize/3`, and the flat
 admin surfaces accept a Default-workspace owner/admin. API-token paste and

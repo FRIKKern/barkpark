@@ -120,7 +120,10 @@ defmodule BarkparkWeb.SamlController do
 
     with {:ok, sealed} <- Flow.take_saml_finish(slug, handle),
          {:ok, {user_id, connection_id, name_id, session_index, return_to}} <-
-           Phoenix.Token.decrypt(conn, "saml-finish:" <> handle, sealed, cache: nil),
+           Phoenix.Token.decrypt(conn, "saml-finish:" <> handle, sealed,
+             cache: nil,
+             max_age: Flow.saml_finish_ttl_seconds()
+           ),
          %{id: ^connection_id} = c <- Saml.connection_for_org_slug(slug),
          %Accounts.User{} = user <- Accounts.get_user(user_id) do
       # Check the current policies after JIT and at the point of minting.
@@ -150,7 +153,9 @@ defmodule BarkparkWeb.SamlController do
           end
       end
     else
-      _ -> assertion_rejected(conn)
+      _ ->
+        Sso.record_login_failure("saml", slug, :finish_rejected)
+        assertion_rejected(conn)
     end
   end
 
