@@ -207,7 +207,10 @@ defmodule Barkpark.Plugins.Indx.Indexer do
       :crypto.hash(:sha256, [
         to_string(Keyword.get(opts, :workspace_id)),
         0,
-        to_string(Keyword.get(opts, :project_id))
+        to_string(Keyword.get(opts, :project_id)),
+        # Search must stop using indexes that already contain pinned literals.
+        0,
+        "portable-doc-binding-redaction"
       ])
       |> binary_part(0, 8)
       |> Base.encode16(case: :lower)

@@ -231,7 +231,7 @@ defmodule Barkpark.Search.QueryPipeline do
       if engine != "postgres" and not is_binary(Keyword.get(opts, :workspace_id)) do
         DocumentsRetriever
       else
-        Retrievers.resolve(%{"engine" => engine})
+        Retrievers.resolve(%{"engine" => engine}, scope, retriever_opts)
       end
 
     # Engine honesty: the requested engine only counts as SERVED when its own

@@ -72,6 +72,7 @@ defmodule Barkpark.Groq.DocumentSource do
   alias Barkpark.Content.{
     BoundBodyQuery,
     BoundBodyRender,
+    BoundValues,
     Document,
     DraftId,
     Schema,
@@ -932,12 +933,12 @@ defmodule Barkpark.Groq.DocumentSource do
   # whole `content` is read.
   @max_read_fields 200
   @row_fields [:id, :doc_id, :type, :title, :rev, :inserted_at, :updated_at, :owner_id] ++
-                [:dataset_id, :dataset]
+                [:workspace_id, :project_id, :dataset_id, :dataset]
 
   defp load_rows(ids, fields) when fields == :all or length(fields) > @max_read_fields,
     do: from(d in Document, where: d.id in ^ids) |> select_rendered() |> Repo.all()
 
-  defp load_rows(ids, fields), do: read_keys(ids, Enum.uniq(["title" | fields]))
+  defp load_rows(ids, fields), do: read_keys(ids, BoundValues.projection_keys(["title" | fields]))
 
   # The SQL text interpolates only the column names in `@row_fields` and the
   # placeholders `$2`..`$n`; the keys and ids are bound parameters.
@@ -2067,19 +2068,7 @@ defmodule Barkpark.Groq.DocumentSource do
 
   # The columns `render/2` and the readers here use. The search columns are
   # as large as `content` again, and the reads never need them.
-  @rendered_fields [
-    :id,
-    :doc_id,
-    :type,
-    :title,
-    :content,
-    :rev,
-    :inserted_at,
-    :updated_at,
-    :owner_id,
-    :dataset_id,
-    :dataset
-  ]
+  @rendered_fields @row_fields ++ [:content]
 
   defp select_rendered(query), do: select(query, [d], struct(d, @rendered_fields))
 
@@ -2093,7 +2082,12 @@ defmodule Barkpark.Groq.DocumentSource do
     counts = if state.views, do: view_counts(rows), else: nil
 
     rows
-    |> BoundBodyRender.render(schema_for, state.caller_context, &body_targets(&1, state))
+    |> BoundBodyRender.render(
+      schema_for,
+      state.caller_context,
+      state.perspective,
+      &body_targets(&1, state)
+    )
     |> Enum.map(fn {row, doc} ->
       doc |> to_sanity() |> put_item_types(schema_for.(row.type)) |> put_views(row, counts)
     end)
