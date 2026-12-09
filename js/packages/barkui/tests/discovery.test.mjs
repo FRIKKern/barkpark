@@ -132,6 +132,8 @@ describe('discoverParts', () => {
       ['a template in ordinary template content', '<template><div><template shadowrootmode=open></template></div></template>'],
       ['an empty template directly inside a template', '<template><template shadowrootmode=closed></template></template>'],
       ['a template at the top of the stage', '<template shadowrootmode=open></template>'],
+      ['a root inside a div in noscript', '<noscript><div><template shadowrootmode=open></template></div></noscript>'],
+      ['a root parsed only with scripting enabled', '<noscript><textarea></noscript><div><template shadowrootmode=open></template></div>'],
       ['an HTML template inside SVG foreignObject', '<svg><foreignObject><div><template shadowrootmode=open></template></div></foreignObject></svg>'],
       ['an HTML template inside MathML annotation-xml', '<math><annotation-xml encoding=text/html><div><template shadowrootmode=open></template></div></annotation-xml></math>'],
     ])('refuses %s by name at the template start tag', (_what, example) => {
@@ -140,9 +142,9 @@ describe('discoverParts', () => {
       expect(() => discoverParts(root)).toThrow(/parts\/aa\/example\.html line 2: a declared shadow root/)
     })
 
-    it('reports the first declaration in source order with HTML line endings', () => {
+    it('reports the first declaration across both scripting modes with HTML line endings', () => {
       const root = scratch()
-      plantPart(root, 'aa', [], '<p>fine</p>\r<div><template shadowrootmode=open></template></div>\r\n<div><template shadowrootmode=closed></template></div>')
+      plantPart(root, 'aa', [], '<p>fine</p>\r<noscript><div><template shadowrootmode=open></template></div></noscript>\r\n<div><template shadowrootmode=closed></template></div>')
       expect(() => discoverParts(root)).toThrow(/parts\/aa\/example\.html line 2: a declared shadow root/)
     })
 
@@ -150,7 +152,8 @@ describe('discoverParts', () => {
       ['an HTML comment', '<!-- <template shadowrootmode=open></template> -->'],
       ['escaped markup', '&lt;template shadowrootmode=open&gt;'],
       ['markup in another attribute', '<div data-text="<template shadowrootmode=open>"></div>'],
-      ...['textarea', 'title', 'xmp', 'noscript'].map((tag) => [tag, `<${tag}><template shadowrootmode=open></template></${tag}>`]),
+      ...['textarea', 'title', 'xmp'].map((tag) => [tag, `<${tag}><template shadowrootmode=open></template></${tag}>`]),
+      ['a template directly inside noscript', '<noscript><template shadowrootmode=open></template></noscript>'],
       ['plaintext', '<plaintext><template shadowrootmode=open></template>'],
       ['an SVG template', '<svg><template shadowrootmode=open></template></svg>'],
       ['a MathML template', '<math><template shadowrootmode=open></template></math>'],

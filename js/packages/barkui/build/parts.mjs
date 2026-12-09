@@ -215,12 +215,15 @@ const EXAMPLE_RULES = [
 function firstDeclaredShadowRootLine(markup) {
   // The showroom puts each example inside an HTML div. The parser keeps declarations as templates.
   const stage = defaultTreeAdapter.createElement('div', html.NS.HTML, [])
-  const pending = [parseFragment(stage, markup, { sourceCodeLocationInfo: true })]
+  // The no-script proof reads the same page with scripting disabled.
+  const pending = [true, false].map((scriptingEnabled) => parseFragment(stage, markup, { sourceCodeLocationInfo: true, scriptingEnabled }))
   let firstLine = Infinity
   while (pending.length) {
     const node = pending.pop()
     if (node.tagName === 'template' && node.namespaceURI === html.NS.HTML) {
       pending.push(node.content)
+      // A noscript element cannot host a shadow root.
+      if (node.parentNode?.tagName === 'noscript') continue
       const mode = node.attrs.find(({ name }) => name === 'shadowrootmode')?.value.toLowerCase()
       if (mode === 'open' || mode === 'closed') firstLine = Math.min(firstLine, node.sourceCodeLocation.startTag.startLine)
     }
