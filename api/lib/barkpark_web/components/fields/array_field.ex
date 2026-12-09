@@ -52,6 +52,7 @@ defmodule BarkparkWeb.Components.Fields.ArrayField do
   # Gyldendal parity E1.11 — warning subtree, same shape as `:errors`.
   attr :warnings, :map, default: %{}
   attr :on_change, :string, default: nil
+  attr :switch_doc, :string, default: nil
   attr :on_reorder, :string, default: "array_op"
   attr :plugin_name, :string, default: "core"
   attr :path, :string, default: ""
@@ -162,6 +163,7 @@ defmodule BarkparkWeb.Components.Fields.ArrayField do
                   scope_prefix: assigns[:scope_prefix] || "",
                   api_token_raw: assigns[:api_token_raw] || "",
                   root: assigns[:root],
+                  switch_doc: assigns[:switch_doc],
                   row_mounts: assigns[:row_mounts] || %{}
                 })
               }
@@ -674,6 +676,7 @@ defmodule BarkparkWeb.Components.Fields.ArrayField do
           plugin_name: assigns.plugin_name,
           path: row_path,
           readonly: assigns.readonly,
+          switch_doc: assigns[:switch_doc],
           target: Map.get(assigns, :target)
         })
 
@@ -812,6 +815,7 @@ defmodule BarkparkWeb.Components.Fields.ArrayField do
       scope_prefix: assigns[:scope_prefix] || "",
       api_token_raw: assigns[:api_token_raw] || "",
       root: assigns[:root],
+      switch_doc: assigns[:switch_doc],
       row_mounts: assigns[:row_mounts] || %{},
       on_reorder: assigns[:on_reorder] || "array_op",
       target: assigns[:target]

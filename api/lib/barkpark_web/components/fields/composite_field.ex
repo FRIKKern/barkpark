@@ -38,6 +38,7 @@ defmodule BarkparkWeb.Components.Fields.CompositeField do
   # the same subtree shape as `:errors`, rendered under the subfield it names.
   attr :warnings, :map, default: %{}
   attr :on_change, :string, default: nil
+  attr :switch_doc, :string, default: nil
   attr :plugin_name, :string, default: "core"
   attr :path, :string, default: ""
   attr :readonly, :boolean, default: false
@@ -73,6 +74,7 @@ defmodule BarkparkWeb.Components.Fields.CompositeField do
       |> Map.put_new(:errors, %{})
       |> Map.put_new(:warnings, %{})
       |> Map.put_new(:on_change, nil)
+      |> Map.put_new(:switch_doc, nil)
       |> Map.put_new(:plugin_name, "core")
       |> Map.put_new(:path, "")
       |> Map.put_new(:readonly, false)
@@ -99,7 +101,7 @@ defmodule BarkparkWeb.Components.Fields.CompositeField do
           field={@field} value={@value} errors={@errors} warnings={@warnings} subfields={@subfields} groups={@groups}
           tabs_id={@tabs_id} path={@path} readonly={@readonly} on_change={@on_change} plugin_name={@plugin_name}
             dataset={@dataset} scope_prefix={@scope_prefix} api_token_raw={@api_token_raw} root={@root} row_mounts={@row_mounts}
-            on_reorder={@on_reorder} target={@target} id_base={@id_base}
+            on_reorder={@on_reorder} target={@target} id_base={@id_base} switch_doc={@switch_doc}
         />
       <% @depth >= 2 -> %>
         <details class="bp-field bp-field-composite" data-field-type="composite" data-field-name={@field.name} data-level={@depth} open>
@@ -109,7 +111,7 @@ defmodule BarkparkWeb.Components.Fields.CompositeField do
             field={@field} value={@value} errors={@errors} warnings={@warnings} subfields={@subfields} groups={@groups}
             tabs_id={@tabs_id} path={@path} readonly={@readonly} on_change={@on_change} plugin_name={@plugin_name}
             dataset={@dataset} scope_prefix={@scope_prefix} api_token_raw={@api_token_raw} root={@root} row_mounts={@row_mounts}
-            on_reorder={@on_reorder} target={@target} id_base={@id_base}
+            on_reorder={@on_reorder} target={@target} id_base={@id_base} switch_doc={@switch_doc}
           />
         </details>
       <% true -> %>
@@ -120,7 +122,7 @@ defmodule BarkparkWeb.Components.Fields.CompositeField do
             field={@field} value={@value} errors={@errors} warnings={@warnings} subfields={@subfields} groups={@groups}
             tabs_id={@tabs_id} path={@path} readonly={@readonly} on_change={@on_change} plugin_name={@plugin_name}
             dataset={@dataset} scope_prefix={@scope_prefix} api_token_raw={@api_token_raw} root={@root} row_mounts={@row_mounts}
-            on_reorder={@on_reorder} target={@target} id_base={@id_base}
+            on_reorder={@on_reorder} target={@target} id_base={@id_base} switch_doc={@switch_doc}
           />
         </fieldset>
     <% end %>
@@ -164,6 +166,7 @@ defmodule BarkparkWeb.Components.Fields.CompositeField do
   attr :path, :string, required: true
   attr :readonly, :boolean, required: true
   attr :on_change, :string, default: nil
+  attr :switch_doc, :string, default: nil
   attr :plugin_name, :string, default: "core"
   attr :dataset, :string, default: "production"
   attr :scope_prefix, :string, default: ""
@@ -354,7 +357,8 @@ defmodule BarkparkWeb.Components.Fields.CompositeField do
       row_mounts: Map.get(assigns, :row_mounts) || %{},
       on_reorder: Map.get(assigns, :on_reorder) || "array_op",
       target: Map.get(assigns, :target),
-      id_base: child_id_base(assigns, sub.name)
+      id_base: child_id_base(assigns, sub.name),
+      switch_doc: assigns[:switch_doc]
     }
 
     composite_field(sub_assigns)
@@ -377,7 +381,8 @@ defmodule BarkparkWeb.Components.Fields.CompositeField do
       row_mounts: Map.get(assigns, :row_mounts) || %{},
       on_reorder: Map.get(assigns, :on_reorder) || "array_op",
       target: Map.get(assigns, :target),
-      id_base: child_id_base(assigns, sub.name)
+      id_base: child_id_base(assigns, sub.name),
+      switch_doc: assigns[:switch_doc]
     }
 
     ArrayField.array_field(sub_assigns)
@@ -533,7 +538,8 @@ defmodule BarkparkWeb.Components.Fields.CompositeField do
       input_name: child_path(assigns.path, sub.name),
       input_id: row_leaf_id(assigns, sub.name),
       on_change: assigns.on_change,
-      readonly: assigns.readonly
+      readonly: assigns.readonly,
+      switch_doc: assigns[:switch_doc]
     }
 
     leaf_input(leaf_assigns)
@@ -600,6 +606,8 @@ defmodule BarkparkWeb.Components.Fields.CompositeField do
         name={@input_name}
         value="true"
         checked={@checked}
+        data-switch-value={to_string(@checked)}
+        data-switch-doc={@switch_doc}
         phx-change={@on_change}
         disabled={@readonly}
       />

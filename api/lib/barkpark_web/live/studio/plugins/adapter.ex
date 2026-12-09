@@ -39,6 +39,7 @@ defmodule BarkparkWeb.Studio.Plugins.Adapter do
   alias BarkparkWeb.Studio.Desk.Panes
   alias BarkparkWeb.Studio.Plugins.FieldComponents
   alias BarkparkWeb.Studio.StudioLive.Handlers.RowMounts
+  alias BarkparkWeb.Studio.StudioLive.PostIdentity
 
   @v2_types ~w(composite arrayOf codelist localizedText)
 
@@ -97,6 +98,7 @@ defmodule BarkparkWeb.Studio.Plugins.Adapter do
           on_change: @structured_on_change,
           plugin_name: plugin,
           path: path,
+          switch_doc: PostIdentity.of(%{assigns: assigns}),
           # Picker context for reference / image subfields (Gyldendal E1.6).
           dataset: Map.get(assigns, :dataset, "production"),
           scope_prefix: Map.get(assigns, :scope_prefix, ""),
@@ -118,6 +120,7 @@ defmodule BarkparkWeb.Studio.Plugins.Adapter do
           on_reorder: "array_op",
           plugin_name: plugin,
           path: path,
+          switch_doc: PostIdentity.of(%{assigns: assigns}),
           # Picker context for reference rows (tsk-dossier-ref-picker).
           dataset: Map.get(assigns, :dataset, "production"),
           scope_prefix: Map.get(assigns, :scope_prefix, ""),
