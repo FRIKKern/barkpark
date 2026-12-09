@@ -5,7 +5,7 @@ import { fileURLToPath } from 'node:url'
 import { createContext, runInContext } from 'node:vm'
 import { afterAll, afterEach, beforeAll, beforeEach, expect, it, vi } from 'vitest'
 import { builtinEnvironments } from 'vitest/runtime'
-import { buildShowroom, root } from '../build/showroom.mjs'
+import * as showroom from '../build/showroom.mjs'
 import { launch } from '../check/acts.mjs'
 import { runCheck } from '../check/check.mjs'
 import { installedUiSdkVersion, webCssPath } from '../sdk/assets.mjs'
@@ -25,12 +25,6 @@ vi.mock('../check/proofs.mjs', async (original) => ({
   ...await original(),
   pressed: async () => ({ light: { pass: true }, steps: [] }),
 }))
-
-let dom
-beforeAll(async () => {
-  dom = await builtinEnvironments.jsdom.setupVM({ jsdom: { runScripts: 'outside-only' } })
-})
-afterAll(() => dom?.teardown())
 
 // Run the built script and the check's evaluate callback in the same DOM fixture. Each goto has
 // fresh stages and controls, like the showroom and its separate style baseline.
@@ -60,12 +54,11 @@ function showroomPage() {
   }
 }
 
-let scratch, dir, out, proofFile
-beforeEach(() => {
-  scratch = mkdtempSync(join(tmpdir(), 'barkui-cross-group-'))
-  dir = join(scratch, 'parts')
-  out = join(scratch, 'job')
-  proofFile = join(scratch, 'proof.json')
+const { buildShowroom, root } = showroom
+const buttonCheck = { names: ['button'], only: ['pressed'], log: () => {} }
+const group = ['button', 'other-button']
+
+function writeParts(dir) {
   // The first two parts form the job's visible group. The last part belongs to another group.
   for (const name of ['button', 'other-button', 'zz-button']) {
     const part = join(dir, name)
@@ -76,11 +69,51 @@ beforeEach(() => {
     writeFileSync(join(part, 'press.mjs'), 'export default async function press() {}\n')
   }
   writeFileSync(join(dir, 'zz-button', 'demo.mjs'), 'export default function (root) { root.querySelector("button").disabled = false }\n')
+}
+
+let dom, fixtures, bareBuild, receipt, receiptFile, fullWithReceipt, groupWithReceipt
+beforeAll(async () => {
+  dom = await builtinEnvironments.jsdom.setupVM({ jsdom: { runScripts: 'outside-only' } })
   launch.mockResolvedValue({
     newContext: async () => ({ newPage: async () => showroomPage(), close: async () => {} }),
     version: () => 'test',
     close: async () => {},
   })
+
+  fixtures = mkdtempSync(join(tmpdir(), 'barkui-cross-group-fixture-'))
+  const dir = join(fixtures, 'parts')
+  const out = join(fixtures, 'job')
+  receiptFile = join(fixtures, 'proof.json')
+  writeParts(dir)
+
+  // Only demos change in the form cases. The style baseline omits demos, so reuse its page.
+  // The checker still builds and reads the full showroom with each case's demos.
+  const bare = await buildShowroom({ dir, out: join(fixtures, 'bare'), proof: receiptFile, quiet: true, bare: true })
+  bareBuild = vi.spyOn(showroom, 'buildShowroom')
+    .mockImplementation(async (options) => options.bare ? bare : buildShowroom(options))
+
+  // Issue one receipt through the checker. The invalidation cases all start with that same receipt.
+  const { ok, proof } = await runCheck({ dir, out, proofFile: receiptFile, ...buttonCheck })
+  expect(ok).toBe(true)
+  expect(proof.parts.button.lights.pressed.pass).toBe(true)
+  receipt = proof
+  groupWithReceipt = join(out, 'index.html')
+  const full = await buildShowroom({ dir, out: join(fixtures, 'full'), proof: receiptFile, quiet: true })
+  fullWithReceipt = full.file
+})
+afterAll(async () => {
+  bareBuild?.mockRestore()
+  if (fixtures) rmSync(fixtures, { recursive: true, force: true })
+  await dom?.teardown()
+})
+
+let scratch, dir, out, proofFile
+beforeEach(() => {
+  scratch = mkdtempSync(join(tmpdir(), 'barkui-cross-group-'))
+  dir = join(scratch, 'parts')
+  out = join(scratch, 'job')
+  proofFile = join(scratch, 'proof.json')
+  cpSync(join(fixtures, 'parts'), dir, { recursive: true })
 })
 afterEach(() => {
   cssCopies.clear()
@@ -88,29 +121,19 @@ afterEach(() => {
 })
 
 const pressedLight = (path) => readFileSync(path, 'utf8').match(/data-light="pressed" data-on="(true|false)"/)[1]
+const buildWithReceipt = (out, showNames) => buildShowroom({ dir, out, proof: receiptFile, quiet: true, showNames })
 
 it('turns off an old button press receipt when only a foreign demo changes', async () => {
   const full = join(scratch, 'full')
-  const build = (dest, showNames) => buildShowroom({ dir, out: dest, proof: proofFile, quiet: true, showNames })
-  const { foundation, parts } = await build(full)
-  const { hash } = parts.find((part) => part.name === 'button')
-  // Seed a passing receipt for the old showroom. The other cases drive runCheck to issue one.
-  writeFileSync(proofFile, JSON.stringify({
-    ranAt: '2026-01-01T00:00:00Z',
-    browser: 'test',
-    foundation,
-    parts: { button: { hash, lights: { pressed: { pass: true } } } },
-  }))
-  const group = await build(out, ['button', 'other-button'])
-  expect(readFileSync(group.file, 'utf8')).not.toContain('data-part="zz-button"')
-  expect(pressedLight(group.file)).toBe('true')
+  expect(readFileSync(groupWithReceipt, 'utf8')).not.toContain('data-part="zz-button"')
+  expect(pressedLight(groupWithReceipt)).toBe('true')
 
   writeFileSync(join(dir, 'zz-button', 'demo.mjs'), `export default function (root) {
     document.querySelector('#button-primary').disabled = true
   }`)
-  const changed = await build(full)
+  const changed = await buildWithReceipt(full)
   expect(readFileSync(join(full, 'showroom.js'), 'utf8')).toMatch(/querySelector\(["']#button-primary["']\)\.disabled/)
-  expect(changed.parts.find((part) => part.name === 'button').hash).toBe(hash)
+  expect(changed.parts.find((part) => part.name === 'button').hash).toBe(receipt.parts.button.hash)
   expect(pressedLight(changed.file)).toBe('false')
 })
 
@@ -119,14 +142,9 @@ it.each([
   ['showroom.css', join(root, 'build', 'showroom.css'), 'showroom.css'],
 ])('turns off old press receipts on both pages when %s changes', async (_, source, output) => {
   const version = installedUiSdkVersion()
-  const { ok, proof } = await runCheck({ dir, out, proofFile, names: ['button'], only: ['pressed'], log: () => {} })
-  expect(ok).toBe(true)
-  expect(proof.parts.button.lights.pressed.pass).toBe(true)
-  const build = (out, showNames) => buildShowroom({ dir, out, proof: proofFile, quiet: true, showNames })
   const full = join(scratch, 'full')
-  const group = ['button', 'other-button']
-  expect(pressedLight((await build(full)).file)).toBe('true')
-  expect(pressedLight(join(out, 'index.html'))).toBe('true')
+  expect(pressedLight(fullWithReceipt)).toBe('true')
+  expect(pressedLight(groupWithReceipt)).toBe('true')
 
   const copy = join(scratch, 'edited.css')
   const rule = '.sr-stage { padding: 123px }'
@@ -136,19 +154,17 @@ it.each([
   expect(installedUiSdkVersion()).toBe(version)
 
   for (const [dest, names] of [[full, null], [out, group]]) {
-    const { file } = await build(dest, names)
+    const { file } = await buildWithReceipt(dest, names)
     expect(readFileSync(join(dest, output), 'utf8')).toContain(rule)
     expect.soft(pressedLight(file), dest).toBe('false')
   }
 })
 
 it('keeps press receipts when an unimported file and a part README change', async () => {
-  const { ok, proof } = await runCheck({ dir, out, proofFile, names: ['button'], only: ['pressed'], log: () => {} })
-  expect(ok).toBe(true)
   writeFileSync(join(dir, 'zz-button', 'unused.mjs'), 'export const unused = true\n')
   writeFileSync(join(dir, 'zz-button', 'README.md'), 'Extra notes\n')
-  const { foundation, file } = await buildShowroom({ dir, out, proof: proofFile, quiet: true })
-  expect(foundation).toBe(proof.foundation)
+  const { foundation, file } = await buildWithReceipt(out)
+  expect(foundation).toBe(receipt.foundation)
   expect(pressedLight(file)).toBe('true')
 })
 
@@ -166,7 +182,7 @@ it.each(['flat', 'wrapped'])('refuses an unowned hidden input name shared with a
     }`)
   }
   const logs = []
-  const result = await runCheck({ dir, out, proofFile, names: ['button'], only: ['pressed'], log: (line) => logs.push(line) })
+  const result = await runCheck({ dir, out, proofFile, ...buttonCheck, log: (line) => logs.push(line) })
   expect(result).toEqual({ ok: false, proof: null })
   expect(logs.join('\n')).toContain('form name "shipping-speed" is shared by parts/button, parts/zz-button')
 })
@@ -186,6 +202,6 @@ it('allows the same control name in distinct forms and repeated unowned names wi
       }
     }`)
   }
-  const { ok } = await runCheck({ dir, out, proofFile, names: ['button'], only: ['pressed'], log: () => {} })
+  const { ok } = await runCheck({ dir, out, proofFile, ...buttonCheck })
   expect(ok).toBe(true)
 })
