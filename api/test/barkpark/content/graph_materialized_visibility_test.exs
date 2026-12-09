@@ -279,6 +279,51 @@ defmodule Barkpark.Content.GraphMaterializedVisibilityTest do
              Map.new([root, source, leaf | hidden], &{&1.doc_id, 1})
   end
 
+  test "draft fan-out counts each readable slug edge once across frontiers", c do
+    :ok = Registry.register(Tasks, %{"plugin_name" => "tasks"})
+
+    assert {:ok, _} =
+             Content.upsert_schema(
+               %{"name" => "task", "title" => "Task", "fields" => []},
+               @dataset,
+               c.scope
+             )
+
+    root = insert!("fan-out-root", c.scope, %{}, "task")
+    ordinary = for i <- 1..199, do: insert!("fan-out-target-#{i}", c.scope, %{}, "task")
+    published = insert!("fan-out-twin", c.scope, %{}, "task")
+    draft = insert!("drafts.fan-out-twin", c.scope, %{}, "task")
+    overflow = insert!("fan-out-overflow", c.scope, %{}, "task")
+    age_documents!()
+
+    for target <- ordinary ++ [published, draft], do: insert_task_dependency!(root, target)
+
+    opts = Keyword.merge(c.viewer_opts, perspective: :drafts, root_pub_id: root.doc_id)
+    edge_keys = fn result -> MapSet.new(result.edges, &{&1.from_id, &1.to_id, &1.kind}) end
+    expected = MapSet.new(ordinary ++ [published], &{root.doc_id, &1.doc_id, "blocks"})
+
+    result = Graph.traverse(root.id, opts)
+    assert {result.truncated, result.truncation_reason} == {false, nil}
+    assert length(result.edges) == 200
+    assert edge_keys.(result) == expected
+
+    # In a bidirectional walk the second frontier sees the root's edges again.
+    leaf = hd(ordinary)
+    insert_task_dependency!(leaf, overflow)
+    result = Graph.traverse(root.id, Keyword.merge(opts, direction: :both, depth: 2))
+    assert %{truncated: false, truncation_reason: nil} = result
+    assert length(result.edges) == 201
+
+    assert edge_keys.(result) ==
+             MapSet.put(expected, {leaf.doc_id, overflow.doc_id, "blocks"})
+
+    insert_task_dependency!(root, overflow)
+    capped = Graph.traverse(root.id, opts)
+    assert %{truncated: true, truncation_reason: :fan_out} = capped
+    assert length(capped.edges) == 200
+    assert MapSet.size(edge_keys.(capped)) == 200
+  end
+
   test "backlinks only count plugin edges supported by a visible reference", c do
     target = insert!("incoming-target", c.scope)
 
@@ -338,6 +383,17 @@ defmodule Barkpark.Content.GraphMaterializedVisibilityTest do
   end
 
   defp endpoints(source, opts), do: MapSet.new(Graph.traverse(source.id, opts).edges, & &1.to_id)
+
+  defp insert_task_dependency!(source, target) do
+    Repo.insert!(%TaskEdge{from_id: source.id, to_id: target.id, kind: "blocks"})
+
+    Repo.insert!(%Edge{
+      from_id: source.id,
+      to_id: target.id,
+      kind: "blocks",
+      plugin_source: "tasks"
+    })
+  end
 
   defp age_documents! do
     older = DateTime.add(DateTime.utc_now(), -Graph.projection_lag_window_s() - 60, :second)

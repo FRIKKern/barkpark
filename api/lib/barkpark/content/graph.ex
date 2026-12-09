@@ -364,6 +364,7 @@ defmodule Barkpark.Content.Graph do
     state = %{
       visited: MapSet.new([root_slug]),
       edges: [],
+      seen_edges: MapSet.new(),
       truncated: false,
       reason: nil,
       distance: %{root_slug => 0},
@@ -372,11 +373,7 @@ defmodule Barkpark.Content.Graph do
 
     state = drafts_bfs([root_slug], 1, depth, direction, index, state)
 
-    edges =
-      state.edges
-      |> Enum.reverse()
-      |> Enum.map(&Map.drop(&1, [:from_uuid, :to_uuid]))
-      |> Enum.uniq()
+    edges = Enum.reverse(state.edges)
 
     visited = MapSet.to_list(state.visited)
 
@@ -908,9 +905,21 @@ defmodule Barkpark.Content.Graph do
     if MapSet.size(state.visited) >= @node_budget do
       %{state | truncated: true, reason: state.reason || :node_budget}
     else
-      candidates = drafts_frontier_edges(frontier, dir, index)
-      {level_edges, cache} = visible_drafts_edges(candidates, index.opts, state.visibility)
+      candidates =
+        frontier
+        |> drafts_frontier_edges(dir, index)
+        |> Enum.reject(fn {_, edge} ->
+          MapSet.member?(state.seen_edges, strip_drafts_edge(edge))
+        end)
+
+      {visible, cache} = visible_drafts_edges(candidates, index.opts, state.visibility)
       state = %{state | visibility: cache}
+
+      # Stored twins must pass visibility with their UUIDs before sharing a slot.
+      level_edges =
+        visible
+        |> Enum.map(fn {slug, edge} -> {slug, strip_drafts_edge(edge)} end)
+        |> Enum.uniq_by(fn {_, edge} -> edge end)
 
       {kept, fanned?} =
         if length(level_edges) > @fan_out,
@@ -923,7 +932,7 @@ defmodule Barkpark.Content.Graph do
       {next_frontier, state} =
         Enum.reduce(kept, {[], state}, fn {slug, edge}, {acc, st} ->
           neighbor = drafts_other_end(edge, slug)
-          st = %{st | edges: [edge | st.edges]}
+          st = %{st | edges: [edge | st.edges], seen_edges: MapSet.put(st.seen_edges, edge)}
 
           cond do
             # Dangling targets are phantoms, never traversable real nodes.
@@ -980,6 +989,8 @@ defmodule Barkpark.Content.Graph do
   end
 
   defp drafts_edge_key(edge), do: {edge.from_id, edge.to_id, edge.kind}
+
+  defp strip_drafts_edge(edge), do: Map.drop(edge, [:from_uuid, :to_uuid])
 
   defp drafts_other_end(%{from_id: from, to_id: to}, slug) do
     cond do
