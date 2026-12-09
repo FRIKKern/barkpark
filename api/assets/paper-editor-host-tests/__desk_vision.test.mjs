@@ -74,8 +74,7 @@ window.fetch = (url) => {
   return Promise.resolve({ ok: status < 400, status, text: () => Promise.resolve(JSON.stringify(body)) });
 };
 window.localStorage.clear();
-// The saved queries' part (bp-desk-vision-saved.js) has its own test, __desk_vision_saved.test.mjs:
-// here it is there already, so the page starts without loading it and nothing it sends is counted.
+// Stub the saved-query script here so these cases count only Vision's events.
 window.BarkparkDeskVisionSaved = {};
 for (const script of SCRIPTS) window.eval(readFileSync(script, "utf8"));
 const Vision = window.BarkparkDeskVision;
@@ -542,6 +541,5 @@ const fold = (name) => [...out.querySelectorAll("button.json-toggle")].find((b) 
 
 console.log("__desk_vision: ok");
 
-// The host CI step runs this entry point directly.
-await import("./__desk_vision_saved.test.mjs");
+await import("./desk-vision-saved-cases.mjs");
 process.exit(0);
