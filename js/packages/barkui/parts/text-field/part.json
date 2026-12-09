@@ -7,6 +7,11 @@
   "summary": "One line of text, an input inside its field: label, hint and error, with placeholder, read-only, disabled, required and invalid.",
   "notCovered": [
     {
+      "name": "the selection highlight",
+      "case": true,
+      "why": "The shared ::selection rule in base.css paints selected text. The check hides the highlight before measuring the text."
+    },
+    {
       "name": "a value longer than its box",
       "case": true,
       "why": "The field scrolls it sideways, and the check does not yet read whether a field's value draws as itself; every value on the stage fits its box."
