@@ -6,15 +6,17 @@ defmodule BarkparkWeb.Studio.DeskTasksCreateQuotaTest do
   import Phoenix.ConnTest
   import Plug.Conn, only: [get_resp_header: 2, put_req_header: 3]
 
-  alias Barkpark.{Auth, Idempotency, PluginEnv, Repo, Tenancy, TenancyFixtures, Unboxed}
+  alias Barkpark.{Auth, Content, Idempotency, PluginEnv, Repo, Tenancy, TenancyFixtures, Unboxed}
   alias Barkpark.Content.Document
   alias Barkpark.Plugins.Indx.{IndexerWorker, Lifecycle}
+  alias Barkpark.Plugins.OnixEdit.Bokbasen.PublishWorker
   alias Barkpark.Repo.IdempotencyStore.Key
   alias Barkpark.Tenancy.Quota
   alias BarkparkWeb.Studio.Desk.TaskCreate
   alias Ecto.Adapters.SQL.Sandbox
 
   @endpoint BarkparkWeb.Endpoint
+  @bokbasen_env "BARKPARK_BOKBASEN_WORKSPACE_IDS"
 
   defmodule ApiIndexerHook do
     def lifecycle_hooks, do: %{after_save: [&after_save/1]}
@@ -28,7 +30,18 @@ defmodule BarkparkWeb.Studio.DeskTasksCreateQuotaTest do
     defp after_save(_payload), do: :ok
   end
 
-  setup do
+  defmodule ApiBokbasenHook do
+    def lifecycle_hooks, do: %{after_publish: [&after_publish/1]}
+
+    defp after_publish(payload) do
+      # The dispatcher runs this hook in its own process. Give it a real checkout.
+      Unboxed.run(fn ->
+        Barkpark.Plugins.OnixEdit.Lifecycle.publish_to_bokbasen_if_book(payload)
+      end)
+    end
+  end
+
+  setup context do
     :ok = Sandbox.checkout(Repo, sandbox: false)
     workspace = TenancyFixtures.create_workspace!()
     dataset = workspace.slug
@@ -50,7 +63,8 @@ defmodule BarkparkWeb.Studio.DeskTasksCreateQuotaTest do
     project = TenancyFixtures.create_project!(workspace)
     {:ok, _} = Tenancy.get_or_create_dataset(project, dataset)
     Barkpark.LabelFixtures.register_tags!(dataset, ["quota-task"])
-    {:ok, workspace} = Quota.set_quota(workspace, Quota.usage(workspace.id) + 1)
+    usage = Quota.usage(workspace.id)
+    {:ok, workspace} = Quota.set_quota(workspace, usage + Map.get(context, :quota_slots, 1))
 
     raw = Ecto.UUID.generate()
     {:ok, token} = Auth.create_token(raw, "quota test", dataset, ~w(read write), workspace.id)
@@ -79,7 +93,15 @@ defmodule BarkparkWeb.Studio.DeskTasksCreateQuotaTest do
 
     on_exit(fn -> :telemetry.detach(barrier) end)
 
-    %{authz: authz, barrier: barrier, dataset: dataset, project: project, raw: raw, ws: workspace}
+    %{
+      authz: authz,
+      barrier: barrier,
+      dataset: dataset,
+      project: project,
+      raw: raw,
+      usage: usage,
+      ws: workspace
+    }
   end
 
   test "two Desk creates admitted for the last document slot commit only one task", c do
@@ -93,7 +115,7 @@ defmodule BarkparkWeb.Studio.DeskTasksCreateQuotaTest do
         end)
       end
 
-    assert_both_at_last_slot(c, writers)
+    assert_admitted_together(c, writers)
     Enum.each(writers, &send(&1.pid, c.barrier))
 
     results = Task.await_many(writers, 20_000)
@@ -107,7 +129,7 @@ defmodule BarkparkWeb.Studio.DeskTasksCreateQuotaTest do
 
   test "a quota-refused API batch runs no after_save hook and enqueues no INDX job", c do
     c = with_api_probe(c)
-    {response, id} = race_api_against_desk(c, false)
+    {response, [id]} = race_api_against_desk(c, fn -> api_create(c, false) end)
 
     assert_quota_refused(response, c.ws.quota)
     refute Repo.get(Key, c.hash)
@@ -116,9 +138,60 @@ defmodule BarkparkWeb.Studio.DeskTasksCreateQuotaTest do
     refute_received {:api_after_save, _}
   end
 
+  @tag quota_slots: 2
+  test "a quota-refused publish batch leaves no Bokbasen job, and retry after raising quota enqueues one",
+       c do
+    c = with_api_request(c)
+    :ok = PluginEnv.with_plugins([ApiBokbasenHook], c)
+
+    prior = System.get_env(@bokbasen_env)
+    System.put_env(@bokbasen_env, c.ws.id)
+
+    on_exit(fn ->
+      if prior, do: System.put_env(@bokbasen_env, prior), else: System.delete_env(@bokbasen_env)
+    end)
+
+    scope = [workspace_id: c.ws.id, project_id: c.project.id]
+
+    assert {:ok, _} =
+             Content.upsert_schema(%{"name" => "book", "title" => "Book"}, c.dataset, scope)
+
+    book_id = "quota-book"
+
+    mutations = [
+      %{"create" => %{"_id" => "drafts." <> book_id, "_type" => "book", "title" => "Quota book"}},
+      %{"publish" => %{"id" => book_id, "type" => "book"}}
+    ]
+
+    # The API preflight counts both operations, so two Desk creates fill its two slots.
+    publish = fn -> api_mutate(c, false, mutations) end
+    {response, [_first, _second]} = race_api_against_desk(c, publish)
+
+    assert_quota_refused(response, c.ws.quota)
+    refute Repo.get(Key, c.hash)
+    assert Quota.usage(c.ws.id) == c.ws.quota
+    refute Repo.get_by(Document, workspace_id: c.ws.id, type: "book")
+
+    jobs =
+      from(j in Oban.Job,
+        where:
+          j.worker == ^Oban.Worker.to_string(PublishWorker) and
+            fragment("?->>'dataset' = ?", j.args, ^c.dataset)
+      )
+
+    assert Repo.all(jobs) == []
+
+    assert {:ok, _} = Quota.set_quota(c.ws, c.ws.quota + 2)
+
+    assert %{"results" => [_, %{"operation" => "publish", "id" => ^book_id}]} =
+             json_response(publish.(), 200)
+
+    assert [%Oban.Job{args: %{"document_id" => ^book_id}}] = Repo.all(jobs)
+  end
+
   test "dryRun rechecks quota when Desk fills the last slot after preflight", c do
     c = with_api_probe(c)
-    {response, id} = race_api_against_desk(c, true)
+    {response, [id]} = race_api_against_desk(c, fn -> api_create(c, true) end)
 
     assert_quota_refused(response, c.ws.quota)
     refute Repo.get(Key, c.hash)
@@ -143,36 +216,46 @@ defmodule BarkparkWeb.Studio.DeskTasksCreateQuotaTest do
     assert scope == c.dataset
   end
 
-  defp race_api_against_desk(c, dry_run) do
+  defp race_api_against_desk(c, mutate) do
     api =
       writer(c.barrier, fn ->
         Process.put({c.barrier, :park_after_insert}, true)
-        api_create(c, dry_run)
+        mutate.()
       end)
 
-    desk =
-      writer(c.barrier, fn ->
-        params = desk_params("Repair bicycle", "Replace worn bearings and tune both derailleurs.")
-        TaskCreate.file(params, c.dataset, c.authz)
-      end)
+    desk_creates = [
+      {"Repair bicycle", "Replace worn bearings and tune both derailleurs."},
+      {"Purchase groceries", "Find enough celery, onions and potatoes for soup."}
+    ]
 
-    assert_both_at_last_slot(c, [api, desk])
+    desk_writers =
+      for {title, description} <- Enum.take(desk_creates, c.ws.quota - c.usage) do
+        writer(c.barrier, fn ->
+          TaskCreate.file(desk_params(title, description), c.dataset, c.authz)
+        end)
+      end
+
+    assert_admitted_together(c, [api | desk_writers])
 
     # Let Desk commit while the API's draft exists in its open transaction.
     %{pid: api_pid} = api
     barrier = c.barrier
     send(api_pid, barrier)
     assert_receive {^barrier, ^api_pid, :inserted}, 10_000
-    send(desk.pid, barrier)
-    assert {:ok, id} = Task.await(desk, 10_000)
+
+    ids =
+      for desk <- desk_writers do
+        send(desk.pid, barrier)
+        assert {:ok, id} = Task.await(desk, 10_000)
+        id
+      end
+
     send(api_pid, barrier)
-    {Task.await(api, 10_000), id}
+    {Task.await(api, 10_000), ids}
   end
 
   defp with_api_probe(c) do
-    path = "/w/#{c.ws.slug}/p/#{c.project.slug}/v1/data/mutate/#{c.dataset}"
-    key = Ecto.UUID.generate()
-    hash = Idempotency.hash_key(key, c.authz.api_token.id, "POST", path)
+    c = with_api_request(c)
     :ok = PluginEnv.with_plugins([ApiIndexerHook], c)
 
     parent = self()
@@ -188,12 +271,21 @@ defmodule BarkparkWeb.Studio.DeskTasksCreateQuotaTest do
         nil
       )
 
+    on_exit(fn -> :telemetry.detach(probe) end)
+
+    Map.put(c, :probe, probe)
+  end
+
+  defp with_api_request(c) do
+    path = "/w/#{c.ws.slug}/p/#{c.project.slug}/v1/data/mutate/#{c.dataset}"
+    key = Ecto.UUID.generate()
+    hash = Idempotency.hash_key(key, c.authz.api_token.id, "POST", path)
+
     on_exit(fn ->
-      :telemetry.detach(probe)
       Unboxed.run(fn -> Repo.delete_all(from(k in Key, where: k.key_hash == ^hash)) end)
     end)
 
-    Map.merge(c, %{path: path, key: key, hash: hash, probe: probe})
+    Map.merge(c, %{path: path, key: key, hash: hash})
   end
 
   defp indexer_jobs(workspace_id) do
@@ -207,30 +299,28 @@ defmodule BarkparkWeb.Studio.DeskTasksCreateQuotaTest do
   defp api_create(c, dry_run) do
     Process.put(c.probe, true)
 
+    api_mutate(c, dry_run, [
+      %{
+        "create" => %{
+          "_type" => "task",
+          "title" => "Purchase groceries",
+          "content" => %{
+            "kind" => "task",
+            "lifecycle_status" => "open",
+            "description" => "Find enough celery, onions and potatoes for soup.",
+            "tags" => [quota_tag(80)]
+          }
+        }
+      }
+    ])
+  end
+
+  defp api_mutate(c, dry_run, mutations) do
     scoped_conn()
     |> put_req_header("authorization", "Bearer " <> c.raw)
     |> put_req_header("content-type", "application/json")
     |> put_req_header("idempotency-key", c.key)
-    |> post(
-      c.path,
-      Jason.encode!(%{
-        "dryRun" => dry_run,
-        "mutations" => [
-          %{
-            "create" => %{
-              "_type" => "task",
-              "title" => "Purchase groceries",
-              "content" => %{
-                "kind" => "task",
-                "lifecycle_status" => "open",
-                "description" => "Find enough celery, onions and potatoes for soup.",
-                "tags" => [quota_tag(80)]
-              }
-            }
-          }
-        ]
-      })
-    )
+    |> post(c.path, Jason.encode!(%{"dryRun" => dry_run, "mutations" => mutations}))
   end
 
   defp assert_quota_refused(response, quota) do
@@ -269,11 +359,11 @@ defmodule BarkparkWeb.Studio.DeskTasksCreateQuotaTest do
     end)
   end
 
-  defp assert_both_at_last_slot(%{barrier: barrier, ws: workspace}, writers) do
+  defp assert_admitted_together(%{barrier: barrier, usage: expected_usage}, writers) do
     backends =
       for %{pid: pid} <- writers do
         assert_receive {^barrier, ^pid, backend, usage}, 10_000
-        assert usage == workspace.quota - 1
+        assert usage == expected_usage
         backend
       end
 
@@ -292,8 +382,8 @@ defmodule BarkparkWeb.Studio.DeskTasksCreateQuotaTest do
              )
   end
 
-  # Park each writer after the preflight count so both observe the last slot
-  # before either can start its mutation. Only these two processes opt in.
+  # Park the opted-in writers after the preflight count so they all see the
+  # same quota usage before any of them can start a mutation.
   defp park_writer(
          _event,
          _measurements,

@@ -88,9 +88,8 @@ defmodule Barkpark.EdgeProjector.Lifecycle do
   of its own to interact with. A BATCH `POST /v1/data/mutate` (or any caller
   of `Content.Mutations.apply_mutations/3`) is different: every mutation in
   the batch, including every `publish`, runs inside ONE shared
-  `Repo.transaction/1` that does not commit until the whole batch finishes —
-  so `:after_publish` fires for publish #2 of 500 while that ONE transaction
-  is still open.
+  `Repo.transaction/1` that commits once the whole batch finishes. The batch
+  dispatches its `:after_publish` hooks after that commit.
 
   MEASURED (scratch harness, not committed): a raised exception inside
   `Projector.upsert_record/2`'s own `Repo.transaction/1` call, when that call
@@ -107,19 +106,13 @@ defmodule Barkpark.EdgeProjector.Lifecycle do
   transaction already holds, and the outer transaction will not release it
   until the task — which it is synchronously awaiting — returns.
 
-  So for THIS event, inside someone else's open transaction, running it
-  inline is not just slower, it is UNSAFE: a single doc's projector hiccup
-  could poison and roll back an entire unrelated batch. `route_publish/2`
-  instead DEFERS (`defer_upsert/3`) whenever the transaction's deferred queue
-  is OWNED (`Broadcast.claim_deferred_queue/0` — every caller of
-  `apply_mutations/3`, and the paper document-op path, already claims it
-  before opening their transaction, for the SAME reason broadcasts and
-  webhooks need it). The deferred upsert runs for real in
-  `flush_deferred_upserts/0`, called from
-  `Broadcast.flush_deferred_broadcasts/0` AFTER that transaction has
-  committed — by construction, with no transaction of its own (or anyone
-  else's) open on this process, so the batch is both prompt (correct by the
-  time the batch call returns) and exactly as safe as the standalone case.
+  `route_publish/2` queues the upsert whenever `Broadcast.claim_deferred_queue/0`
+  has assigned a queue owner. The mutate batch and the paper document-op path
+  claim it before opening their transaction. The claim lasts until
+  `Broadcast.flush_deferred_broadcasts/0`, so it also covers a batch's
+  post-commit `:after_publish` hooks. The broadcast flush runs the upsert
+  with the transaction closed. A sync batch returns with its edges projected,
+  and `visibility: :async` runs the upsert in the post-commit task.
 
   The ONE remaining fallback is a transaction NOBODY claimed the deferred
   queue for (the same situation `Broadcast.record_orphan_if_unowned/2` warns
@@ -254,45 +247,26 @@ defmodule Barkpark.EdgeProjector.Lifecycle do
     end
   end
 
-  # PUBLISH: a bounded, synchronous per-doc upsert — no flag, no debounce (see
-  # moduledoc, task-3fd3c0c53d08a6bd) — UNLESS this publish is already inside
-  # someone else's open transaction (a batch mutate), in which case running it
-  # INLINE is not an optimisation question, it is a SAFETY one (see "Why batch
-  # publishes stay debounced" above). Three cases:
-  #
-  #   1. Not in a transaction (the standalone publish — by far the common
-  #      case): run `upsert_now/3` immediately, as before.
-  #   2. In a transaction whose owner CLAIMED the deferred queue
-  #      (`Broadcast.claim_deferred_queue/0` — `Content.Mutations` and
-  #      `Papers.BlockOps`'s own batch boundaries always do): DEFER. The
-  #      upsert runs for real once that transaction commits
-  #      (`flush_deferred_upserts/0`, called from
-  #      `Broadcast.flush_deferred_broadcasts/0`) — never while any
-  #      connection is still inside the risky transaction.
-  #   3. In a transaction nobody claimed (an UNOWNED deferred scope — the
-  #      same situation `Broadcast.record_orphan_if_unowned/2` warns about
-  #      for a broadcast/webhook): nothing will ever flush a deferred item
-  #      here, so take the debounced `ProjectorWorker` path instead —
-  #      byte-identical to this fix's very first (pre-defer-queue) cut.
-  #
-  # A doc with no resolvable `_id` cannot be targeted at all (deferred or
-  # not), so it always takes the debounced-rebuild fallback `:after_save`
-  # uses, regardless of which of the three cases above it would have hit.
+  # A claimed broadcast queue owns publish upserts through the post-commit
+  # flush. Batch hooks can reach here after commit while that queue still
+  # owns the work. Defer to its flush so async visibility stays off-request.
+  # An unclaimed transaction uses the debounced worker to avoid a nested
+  # upsert transaction. Standalone publishes can upsert immediately.
   defp route_publish(doc, dataset) do
     case doc_id(doc) do
       id when is_binary(id) and id != "" ->
         cond do
-          not Repo.in_transaction?() ->
+          Process.get(@deferred_owner_key) ->
+            defer_upsert(doc, id, dataset)
+
+          Repo.in_transaction?() ->
+            do_enqueue_upsert(doc, dataset)
+
+          true ->
             case upsert_now(doc, id, dataset) do
               :ok -> :ok
               :fallback -> do_enqueue_upsert(doc, dataset)
             end
-
-          Process.get(@deferred_owner_key) ->
-            defer_upsert(doc, id, dataset)
-
-          true ->
-            do_enqueue_upsert(doc, dataset)
         end
 
       _ ->
@@ -312,7 +286,7 @@ defmodule Barkpark.EdgeProjector.Lifecycle do
   end
 
   @doc """
-  Run every edge-upsert `route_publish/2` deferred during a transaction that
+  Run every edge-upsert `route_publish/2` queued for a transaction that
   just committed (task-9231839aa8f5f891 — the safe completion of
   task-3fd3c0c53d08a6bd's batch-publish gap). Called from
   `Barkpark.Content.Broadcast.flush_deferred_broadcasts/0`, AFTER it flushes

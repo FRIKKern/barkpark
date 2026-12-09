@@ -113,10 +113,8 @@ defmodule Barkpark.Content.Mutations do
   per-mutation Content call so lifecycle-hook context (`ctx.source`,
   `ctx.user_id`) is set correctly for each fired hook.
 
-  PubSub broadcasts queued inside the transaction are flushed AFTER a
-  successful commit, and discarded on rollback — no ghost events on
-  the SSE stream when a batch fails partway through. After-save hooks
-  also wait for commit because their plugin tasks use other connections.
+  PubSub broadcasts and lifecycle after-hooks run after a successful commit.
+  Rollback discards both. Plugin after-hooks can use a separate connection.
   """
   def apply_mutations(mutations, dataset, opts \\ []) when is_list(mutations) do
     # TIMED: the batch-mutate hot path had ZERO telemetry, so "what is p95 of a
@@ -338,7 +336,7 @@ defmodule Barkpark.Content.Mutations do
 
     try do
       result =
-        WriteScope.with_deferred_after_saves(fn ->
+        WriteScope.with_deferred_after_hooks(fn ->
           Repo.transaction(fn ->
             Barkpark.Content.BatchFault.before_write!()
 
