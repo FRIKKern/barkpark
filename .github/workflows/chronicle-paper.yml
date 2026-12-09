@@ -24,8 +24,9 @@ on:
       - "scripts/chronicle-paper.test.py"
 
 concurrency:
-  group: chronicle-paper-${{ github.event.inputs.date || 'today' }}
-  cancel-in-progress: false
+  # PRs only verify. Scheduled and manual runs keep their per-date publish queue.
+  group: chronicle-paper-${{ github.event_name == 'pull_request' && github.ref || format('publish-{0}', github.event.inputs.date || 'today') }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' && github.ref != 'refs/heads/main' }}
 
 jobs:
   verify:

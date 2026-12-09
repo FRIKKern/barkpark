@@ -5,6 +5,7 @@ defmodule Barkpark.Content.MutationEvent do
   schema "mutation_events" do
     field :dataset, :string
     field :type, :string
+    field :plugin_managed, :boolean, default: false
     field :doc_id, :string
     field :mutation, :string
     field :rev, :string

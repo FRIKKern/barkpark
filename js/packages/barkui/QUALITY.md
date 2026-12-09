@@ -17,7 +17,7 @@ The showroom is the scoreboard ([0004](docs/decisions/0004-ready-before-any-swit
 | Phone width | The part is read in full in a 390px window, in every skin and scheme |
 | Printed with no script | With scripts off, everything in the part that carries text or an icon is printed, seen and painted from the sheet, with text at 4.5:1 |
 
-A light is on only when the last run passed and proved it for the same part folder, tokens, base styles, UI SDK version and check code. Change any of them and every light it rests on goes off until the check runs again. A run that fails in any way, through a step, a page error, a network request or a time limit, turns off every light of that part and says why.
+A light is on only when the last run passed and proved it for the same part folder, tokens, base styles, UI SDK version and check code. One run proves only as many parts as one CI job holds, so the page reads one proof joined from every group's run, and only runs of the same full showroom are joined. Change any of them and every light it rests on goes off until the check runs again. A failed part turns off all its own lights. An error logged in the proof, such as a page error or a refused network request, turns off every light in the showroom. The header lists those errors and names the group that logged each one in a joined proof.
 
 Lights are proved on all four surfaces; [docs/PARTS.md](docs/PARTS.md#surfaces) says how, and when a "waiting on the sheet" line lets a text through.
 

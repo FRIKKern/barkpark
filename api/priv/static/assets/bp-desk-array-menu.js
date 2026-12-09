@@ -202,14 +202,17 @@
   }
 
   // An object item opens its dialog; a string row (ArrayStringRow) has none,
-  // and its input takes the caret, so what is typed next lands there.
+  // and its input takes the caret, so what is typed next lands there. A new
+  // reference row (ArrayRefRow) is its reference search: the search takes it.
   window.addEventListener("phx:desk:item-open", function (e) {
     var detail = e.detail || {};
     var row = rowAt(detail.path, detail.index);
     if (!row) return;
     var dialog = row.querySelector(":scope > " + DIALOG);
     if (dialog) return open(dialog);
-    var input = row.querySelector(":scope > .dk-string-value :is(input, textarea):not([type=\"hidden\"])");
+    var input = row.querySelector(
+      ':scope > .dk-string-value :is(input, textarea):not([type="hidden"]), :scope > .dk-ref-search input[role="combobox"]'
+    );
     if (input) input.focus();
   });
 

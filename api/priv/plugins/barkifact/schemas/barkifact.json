@@ -79,32 +79,38 @@
       "type": "object",
       "validation": {
         "jsonSchema": {
-          "type": "object",
-          "properties": {
-            "capabilities": {
+          "oneOf": [
+            {
               "type": "array",
-              "items": {
-                "type": "string",
-                "pattern": "(*UTF)[^\\p{Z}\\t-\\r\\x{85}]"
-              },
+              "items": { "type": "string", "enum": ["db"] },
               "uniqueItems": true
             },
-            "db": {
+            {
               "type": "object",
               "properties": {
-                "read": {
+                "capabilities": {
                   "type": "array",
-                  "items": { "type": "string", "pattern": "(*UTF)[^\\p{Z}\\t-\\r\\x{85}]" }
+                  "items": { "type": "string", "enum": ["db"] },
+                  "uniqueItems": true
                 },
-                "write": {
-                  "type": "array",
-                  "items": { "type": "string", "pattern": "(*UTF)[^\\p{Z}\\t-\\r\\x{85}]" }
+                "db": {
+                  "type": "object",
+                  "properties": {
+                    "read": {
+                      "type": "array",
+                      "items": { "type": "string", "pattern": "(*UTF)[^\\p{Z}\\t-\\r\\x{85}]" }
+                    },
+                    "write": {
+                      "type": "array",
+                      "items": { "type": "string", "pattern": "(*UTF)[^\\p{Z}\\t-\\r\\x{85}]" }
+                    }
+                  },
+                  "additionalProperties": false
                 }
               },
               "additionalProperties": false
             }
-          },
-          "additionalProperties": false
+          ]
         }
       }
     },

@@ -27,7 +27,7 @@ defmodule BarkparkWeb.Studio.GraphPane do
     %{
       nodes: result.nodes,
       edges: result.edges,
-      root: result.root || id,
+      root: result.root,
       corpus_truncation: Map.get(result, :corpus_truncation)
     }
   end

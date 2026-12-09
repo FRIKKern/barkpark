@@ -55,6 +55,7 @@
 .github/workflows/security.yml	CONDITIONAL
 .github/workflows/sheet-grid-js.yml	CONDITIONAL
 .github/workflows/shell-harnesses.yml	CONDITIONAL
+.github/workflows/studio-browser.yml	ALWAYS
 .github/workflows/studio-instrument-selftests.yml	CONDITIONAL
 .github/workflows/studio-journey-smoke.yml	CONDITIONAL
 .github/workflows/studio-scrim-threshold.yml	ALWAYS

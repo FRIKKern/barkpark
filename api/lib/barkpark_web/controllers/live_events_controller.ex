@@ -38,7 +38,7 @@ defmodule BarkparkWeb.LiveEventsController do
 
   import BarkparkWeb.ScopeHelpers, only: [scope_opts: 1]
 
-  alias Barkpark.Content.{Broadcast, DraftId, EventLog}
+  alias Barkpark.Content.{Broadcast, DocumentAccess, DraftId, EventLog}
   alias Barkpark.Groq.SyncTag
   alias Barkpark.Realtime.DrainSignal
   alias BarkparkWeb.{ErrorResponse, ListenController, PeerProbe, StreamCap}
@@ -234,8 +234,8 @@ defmodule BarkparkWeb.LiveEventsController do
   end
 
   defp take(state, msg) do
-    if ListenController.forward_event?(msg, state.workspace_id) and same_project?(state, msg) and
-         include?(state, msg.doc_id) do
+    if DocumentAccess.generic?(msg) and ListenController.forward_event?(msg, state.workspace_id) and
+         same_project?(state, msg) and include?(state, msg.doc_id) do
       timer = state.timer || Process.send_after(self(), :flush, @batch_ms)
 
       %{

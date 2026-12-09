@@ -32,10 +32,12 @@ defmodule Barkpark.Plugins.Barkifact.CapabilitiesTest do
     a = create_workspace!()
     b = create_workspace!()
     token_a = token!(a.id)
+    writer_a = token!(a.id, ["read", "write"])
     token_b = token!(b.id)
 
     initial = request(conn, token_a)
     refute advertised?(initial)
+    assert command_ids(initial) == []
     refute advertised?(request(conn, token_b))
     [initial_etag] = get_resp_header(initial, "etag")
 
@@ -46,7 +48,12 @@ defmodule Barkpark.Plugins.Barkifact.CapabilitiesTest do
     assert json_response(enabled, 200)["auth_tier"] == "read"
 
     assert Enum.count(json_response(enabled, 200)["nouns"], &(&1["name"] == "barkifact")) == 1
-    refute Enum.any?(json_response(enabled, 200)["commands"], &(&1["noun"] == "barkifact"))
+
+    assert command_ids(enabled) ==
+             ~w(barkifact.files barkifact.get barkifact.list barkifact.versions)
+
+    assert command_ids(request(conn, writer_a)) ==
+             ~w(barkifact.delete barkifact.files barkifact.get barkifact.list barkifact.publish barkifact.update barkifact.versions)
 
     [enabled_etag] = get_resp_header(enabled, "etag")
     refute enabled_etag == initial_etag
@@ -59,6 +66,7 @@ defmodule Barkpark.Plugins.Barkifact.CapabilitiesTest do
 
     disabled = request(conn, token_a, enabled_etag)
     refute advertised?(disabled)
+    assert command_ids(disabled) == []
     assert get_resp_header(disabled, "etag") == [initial_etag]
   end
 
@@ -129,6 +137,13 @@ defmodule Barkpark.Plugins.Barkifact.CapabilitiesTest do
     Enum.any?(json_response(conn, 200)["nouns"], fn noun ->
       noun["name"] == "barkifact" and noun["plugin"] == "barkifact"
     end)
+  end
+
+  defp command_ids(conn) do
+    json_response(conn, 200)["commands"]
+    |> Enum.filter(&(&1["noun"] == "barkifact"))
+    |> Enum.map(& &1["id"])
+    |> Enum.sort()
   end
 
   defp request(conn, token, etag \\ nil, query \\ "") do

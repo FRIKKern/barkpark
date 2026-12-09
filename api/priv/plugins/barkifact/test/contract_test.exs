@@ -16,7 +16,7 @@ defmodule Barkpark.Plugins.Barkifact.ContractTest do
     assert {:ok, ^manifest} = Manifest.validate(manifest)
     assert Barkifact.manifest() == manifest
     assert Barkpark.Plugin in Barkifact.__info__(:attributes)[:behaviour]
-    assert manifest["capabilities"] == ["schemas"]
+    assert manifest["capabilities"] == ["schemas", "routes"]
     assert manifest["workspace_capability"]
 
     assert [%SchemaDefinition{name: "barkifact", visibility: "private"} = declared] =
@@ -38,14 +38,132 @@ defmodule Barkpark.Plugins.Barkifact.ContractTest do
     assert Barkifact.owned_schema_types() == ["barkifact"]
   end
 
-  test "the declaration belongs to the plugin and has no routes, workers, tabs or jobs" do
-    assert Barkifact.register_routes(%{}) == []
+  test "the plugin advertises exactly its seven project API routes" do
+    routes = Barkifact.register_routes(%{})
+    assert length(routes) == 7
+
+    assert Enum.all?(routes, fn {_, "/barkifacts" <> _, _, _, opts} ->
+             opts[:auth] == :scoped_api_root
+           end)
+
+    commands = Barkifact.cli_commands()
+    assert length(commands) == 7
+
+    assert MapSet.new(commands, &{&1.http.method, &1.http.path_template}) ==
+             MapSet.new(routes, fn {method, path, _, _, _} ->
+               {method |> Atom.to_string() |> String.upcase(), "/v1" <> path}
+             end)
+
+    for command <- commands do
+      assert command.scoped_prefix == "/w/:workspace_slug/p/:project_slug"
+      assert command.writes == (command.http.method != "GET")
+      assert command.auth_tier == if(command.writes, do: "scoped_write", else: "scoped_read")
+    end
+  end
+
+  test "OpenAPI describes the project API's JSON bodies, dataset and returned statuses" do
+    root = "/w/{workspace_slug}/p/{project_slug}/v1/barkifacts"
+    spec = Barkpark.Api.OpenApi.spec()
+    paths = spec["paths"]
+    assert Map.keys(paths[root]) |> Enum.sort() == ~w(get post)
+    assert Map.keys(paths[root <> "/{id}"]) |> Enum.sort() == ~w(delete get put)
+
+    for {suffix, method, status, schema} <- [
+          {"", "post", "201", "Receipt"},
+          {"", "get", "200", "List"},
+          {"/{id}", "put", "200", "Receipt"},
+          {"/{id}", "delete", "200", "Deleted"},
+          {"/{id}/versions", "get", "200", "Versions"}
+        ] do
+      operation = paths[root <> suffix][method]
+
+      assert %{"$ref" => "#/components/schemas/Barkifact" <> ^schema} =
+               get_in(operation, ["responses", status, "content", "application/json", "schema"])
+    end
+
+    for {method, suffix} <- [
+          {"get", ""},
+          {"post", ""},
+          {"get", "/{id}"},
+          {"put", "/{id}"},
+          {"delete", "/{id}"},
+          {"get", "/{id}/files"},
+          {"get", "/{id}/versions"}
+        ] do
+      operation = paths[root <> suffix][method]
+      assert %{"in" => "query"} = Enum.find(operation["parameters"], &(&1["name"] == "dataset"))
+      assert operation["responses"]["404"]
+    end
+
+    assert paths[root]["get"]["responses"]["422"]
+    assert paths[root]["post"]["responses"]["422"]
+    refute paths[root]["post"]["responses"]["200"]
+
+    for {suffix, method, component, required} <- [
+          {"", "post", "PublishInput", "entry"},
+          {"/{id}", "put", "UpdateInput", "ifRev"}
+        ] do
+      assert %{"application/json" => %{"schema" => %{"$ref" => ref}}} =
+               paths[root <> suffix][method]["requestBody"]["content"]
+
+      assert ref == "#/components/schemas/Barkifact" <> component
+      schemas = spec["components"]["schemas"]
+      input = schemas["Barkifact" <> component]
+      assert input["required"] == [required]
+
+      assert input["properties"]["contract"]["anyOf"] == [
+               %{"$ref" => "#/components/schemas/BarkifactContractInput"},
+               %{"type" => "null"}
+             ]
+
+      contract = schemas["BarkifactContractInput"]
+      assert :ok = ExJsonSchema.Validator.validate(contract, %{"version" => "1.0.0"})
+      assert {:error, _} = ExJsonSchema.Validator.validate(contract, %{"version" => 1})
+      assert {:error, _} = ExJsonSchema.Validator.validate(contract, %{"version" => "1.0.0\n"})
+    end
+
+    assert %{"$ref" => "#/components/schemas/BarkifactConflict"} =
+             get_in(paths, [
+               root <> "/{id}",
+               "put",
+               "responses",
+               "409",
+               "content",
+               "application/json",
+               "schema"
+             ])
+  end
+
+  test "OpenAPI accepts legacy capability names in detail and restricts writes to db" do
+    schemas = Barkpark.Api.OpenApi.spec()["components"]["schemas"]
+
+    schema_for = fn component ->
+      [%{"$ref" => "#/components/schemas/" <> ref}, %{"type" => "null"}] =
+        schemas["Barkifact" <> component]["properties"]["capabilities"]["anyOf"]
+
+      Map.fetch!(schemas, ref)
+    end
+
+    detail = schema_for.("Detail")
+
+    for value <- [["network", "db"], %{"capabilities" => ["network", "db"], "network" => true}] do
+      assert :ok = ExJsonSchema.Validator.validate(detail, value)
+    end
+
+    for component <- ["PublishInput", "UpdateInput"] do
+      %{"oneOf" => [array, object]} = schema_for.(component)
+      items = %{"type" => "string", "enum" => ["db"]}
+      assert array["items"] == items
+      assert get_in(object, ["properties", "capabilities", "items"]) == items
+    end
+  end
+
+  test "the plugin adds no workers, tabs, or sandbox handler" do
     assert Barkifact.register_workers(nil) == []
     assert Barkifact.oban_crontab() == []
     assert Barkifact.top_menu_entries() == []
     assert Barkifact.desk_items("production") == []
     assert Barkifact.sandbox_host_handler() == nil
-    assert Barkifact.cli_commands() == []
   end
 
   test "a new workspace starts with Barkifact off and can turn it on and off" do
@@ -145,9 +263,17 @@ defmodule Barkpark.Plugins.Barkifact.ContractTest do
       end
     end
 
+    test "accepts a list of declared capability names", %{schema: schema} do
+      attrs = document(%{"capabilities" => ["db"]})
+      assert {:ok, ^attrs} = Validation.validate(attrs, "Arrivals", schema)
+    end
+
     test "rejects invalid capabilities manifests", %{schema: schema} do
       for invalid <- [
-            ["db"],
+            ["unknown"],
+            ["db", "db"],
+            [42],
+            %{"capabilities" => ["unknown"]},
             "db",
             %{"capabilities" => "db"},
             %{"capabilities" => [42]},

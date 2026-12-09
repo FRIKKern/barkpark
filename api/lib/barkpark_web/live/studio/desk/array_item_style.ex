@@ -14,6 +14,9 @@ defmodule BarkparkWeb.Studio.Desk.ArrayItemStyle do
     * A string row (`ArrayStringRow`) is the handle, the value's input and
       the "…": 5 px round its 35 px input, which ends 12 px before the
       "…", and the box 5 px in all round.
+    * A reference row (`ArrayRefRow`) is the handle, the target and the
+      "…": the target is the preview's look as a link; a target that cannot be named shows its id in mono, a gone
+      one in the danger text. An empty row is the label over the search.
     * A row being moved is ringed in the selected blue and lifted.
     * The menu opens beside its "…", as wide as its items.
     * The dialog is 640 px wide at most and 597 px tall at least, 9 px
@@ -37,6 +40,16 @@ defmodule BarkparkWeb.Studio.Desk.ArrayItemStyle do
     .dk .dk-edit .dk-string-value > input.bp-input { height: auto; min-height: 35px; padding: 6px 12px; border: 0; border-radius: var(--bark-corner); corner-shape: var(--bark-knit); background: var(--bark-base-background); box-shadow: inset 0 0 0 1px var(--bark-base-input); color: var(--bark-base-foreground); font-size: 15px; line-height: 23px; }
     .dk .dk-edit .dk-string-value > input.bp-input:hover:not(:focus, :disabled, [readonly]) { box-shadow: inset 0 0 0 1px var(--bark-base-input); }
     .dk .dk-edit .dk-string-value > input.bp-input:focus { outline: none; box-shadow: inset 0 0 0 1px var(--bark-base-ring-border); }
+    .dk .dk-edit fieldset[data-desk-items] > ol.bp-array-rows:has(> .dk-ref-array-row) { padding: 5px; }
+    .dk .dk-edit .dk-ref-value { flex: 1; display: flex; min-width: 0; outline: none; }
+    .dk .dk-edit .dk-ref-value > .dk-item-preview { box-sizing: border-box; min-height: 49px; padding: 5px 8px; }
+    .dk .dk-edit a.dk-item-preview { text-decoration: none; }
+    .dk .dk-edit .dk-ref-text, .dk .dk-edit .dk-ref-text:hover { background: none; cursor: default; }
+    .dk .dk-edit .dk-ref-id { font-family: var(--bark-font-mono, ui-monospace, SFMono-Regular, Menlo, monospace); font-size: 12px; }
+    .dk .dk-edit .dk-ref-array-row[data-ref-state="missing"] .dk-ref-text :is(.title, .media) { color: var(--bark-base-danger-text); }
+    .dk .dk-edit .dk-ref-array-row[data-ref-state="pending"] .dk-ref-text .title { color: var(--bark-base-muted-foreground); }
+    .dk .dk-edit .dk-ref-search { flex: 1; min-width: 0; margin-right: 8px; }
+    .dk .dk-edit .dk-ref-label { margin: 2px 0 6px; color: var(--bark-base-muted-foreground); font-size: 13px; font-weight: 500; line-height: 19px; }
     .dk .dk-edit .dk-array-row[data-moving] { position: relative; z-index: 1; box-shadow: 0 0 0 1px var(--bark-base-primary), 0 0 0 1px var(--bark-raised-input); }
     .dk .dk-edit .dk-array-row > :is(.error, .warning) { flex: 1 0 100%; padding: 0 8px; }
     .dk .dk-edit .dk-array-row .icon-btn { box-sizing: border-box; display: grid; place-items: center; width: 25px; height: 25px; margin: 0; padding: 0; border: 0; border-radius: var(--bark-corner); corner-shape: var(--bark-knit); background: none; color: var(--bark-base-muted-foreground); cursor: pointer; }

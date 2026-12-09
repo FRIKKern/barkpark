@@ -5,6 +5,6 @@
     "*.{ex,exs}",
     "{config,lib,test}/**/*.{ex,exs}",
     "priv/*/seeds.exs",
-    "priv/plugins/*/lib/**/*.{ex,exs}"
+    "priv/plugins/*/{lib,test}/**/*.{ex,exs}"
   ]
 ]

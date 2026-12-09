@@ -910,9 +910,23 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.Lifecycle do
          rebuilt
          |> RemoteValues.push(old_form, new_form)
          |> RemoteValues.push_rows(old_form, new_form)
-         |> RichTextRemote.push(old_form, new_form)}
+         |> RichTextRemote.push(old_form, new_form)
+         |> push_rebuilt_beta_blocks(socket.assigns[:editor_doc])}
     end
   end
+
+  # A pane rebuild updates the HTML revision carrier. Beta's ignored block
+  # editors need the stored blocks and revision delivered to their coordinator.
+  defp push_rebuilt_beta_blocks(socket, %{type: type, rev: old_rev} = previous) do
+    with %{type: ^type, rev: rev} = doc when rev != old_rev <- socket.assigns[:editor_doc],
+         true <- open_doc?(doc, previous) do
+      Paper.push_stored_doc(socket, doc, type)
+    else
+      _ -> socket
+    end
+  end
+
+  defp push_rebuilt_beta_blocks(socket, _previous), do: socket
 
   def paper_op(%{"op" => _} = op, socket) do
     {:noreply, Shared.paper_op(socket, op)}

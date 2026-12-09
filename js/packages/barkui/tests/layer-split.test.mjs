@@ -45,21 +45,21 @@ describe('the four top-layer runs', () => {
   })
 })
 
-/** Each top-layer case among `cases` that neither the layers job nor the open job split off it runs, by name. */
+/** Each top-layer case outside the jobs that run these fixtures, by name. */
 const notInLayers = (cases) => {
-  const layers = new Set(['layers', 'open'].flatMap((k) => selftestPick(cases, k)).map((c) => c.name))
-  return LAYER_CASES.filter((c) => !layers.has(c.name)).map((c) => `the top-layer case "${c.name}" is not in the layers job`)
+  const layers = new Set(['layers', 'open', 'captures'].flatMap((k) => selftestPick(cases, k)).map((c) => c.name))
+  return LAYER_CASES.filter((c) => !layers.has(c.name)).map((c) => `no top-layer job runs "${c.name}"`)
 }
 
 describe('the top-layer cases', () => {
-  it('each run in the layers job or the open job, by the runner’s own pick', () => {
+  it('each run in layers, open or captures, by the runner’s own pick', () => {
     expect(notInLayers(CASES)).toEqual([])
   })
 
   it('are red by the case’s name when one loses its `layers` flag', () => {
     for (const c of LAYER_CASES.filter((x) => x.layers)) {
       const planted = CASES.map((x) => (x === c ? { ...x, layers: undefined } : x))
-      expect(notInLayers(planted)).toEqual([`the top-layer case "${c.name}" is not in the layers job`])
+      expect(notInLayers(planted)).toEqual([`no top-layer job runs "${c.name}"`])
     }
   })
 })
@@ -83,11 +83,12 @@ describe('a case that opens a layer or holds a layer refusal', () => {
     const touch = topLayerTouch(undefined, proof(UNNAMED_CAN('div#x "X"')))
     expect(layerMisplaced(fresh, touch)).toMatch(/^"a new top-layer case" runs in the views job, but its run says "can open in the top layer/)
     expect(layerMisplaced({ ...fresh, layers: true }, touch)).toBe('')
+    expect(layerMisplaced({ ...fresh, layers: true, skippedCapture: true }, touch)).toBe('')
     expect(layerMisplaced({ ...fresh, layers: true }, '')).toBe('"a new top-layer case" is a layers case, but its run opens no layer and holds no layer refusal')
     expect(layerMisplaced(fresh, '')).toBe('')
     // A case that reads every surface reads the views too, and is red the same way.
     expect(layerMisplaced({ ...fresh, surfaces: true }, touch)).toMatch(/^"a new top-layer case" runs in the surfaces job, but its run says "can open in the top layer/)
-    // A states case runs in the rest or the states job whatever it touches.
+    // The states job can also read a layer opened by a driven state.
     expect(layerMisplaced({ ...fresh, states: true }, touch)).toBe('')
     expect(layerMisplaced({ ...fresh, states: true, css: 'x' }, touch)).toBe('')
   })
