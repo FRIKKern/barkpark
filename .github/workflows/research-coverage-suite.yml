@@ -188,8 +188,8 @@ jobs:
           fi
           exit $status
 
-      - name: report failure to a human
-        if: failure()
+      - name: Report main push failure to a human
+        if: ${{ failure() && github.event_name == 'push' && github.ref == 'refs/heads/main' }}
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           CI_FAILURE_KEY: research-coverage-suite
@@ -325,8 +325,8 @@ jobs:
           fi
           exit $status
 
-      - name: report failure to a human
-        if: failure()
+      - name: Report main push failure to a human
+        if: ${{ failure() && github.event_name == 'push' && github.ref == 'refs/heads/main' }}
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           CI_FAILURE_KEY: tooling-regression-suite
