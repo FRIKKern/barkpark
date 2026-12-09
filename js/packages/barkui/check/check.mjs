@@ -10,7 +10,7 @@ import { buildShowroom, outDir, proofPath, root, skinNames, tokensPath, uiSdkVer
 import { AT_ONCE, capacitySentence, PER_JOB } from './capacity.mjs'
 import { unread } from './coverage.mjs'
 import { readPartCss, sameAsShipped } from './cssom.mjs'
-import { partPages } from './limit.mjs'
+import { PartCleanupError, partPages } from './limit.mjs'
 import { assertFormNames, noscript, phone, pressed, skinsAndSchemes, styleBaseline, surfacesOf } from './proofs.mjs'
 import { waitLine } from '../build/sheet-waits.mjs'
 import { VIEW_PAGES } from './view-pages.mjs'
@@ -115,6 +115,7 @@ export async function runCheck({ dir = partsDir, out = outDir, proofFile = proof
   // so a job's heaviest part starts last, as the others end; each part's lines print together when it ends, and
   // proof.json keeps the parts in folder order.
   const wide = only.includes('skins') || only.includes('schemes')
+  let cleanupFailed = false
   const checkPart = async (part) => {
     const lines = []
     const ctx = { browser, url: pathToFileURL(pages[part.name]).href, part: part.name, face: part.json.react ? 'react' : null, errors: [], log, colourNames: variableNames(), styles: styles[part.name], surfaces, motion, states, stateScope, entries: judged.find((j) => j.name === part.name).entries, judged: new Set(), pairs: [] }
@@ -128,6 +129,7 @@ export async function runCheck({ dir = partsDir, out = outDir, proofFile = proof
     let undrivenRows = []
     let viewsLine = null
     let overlap = null
+    let cleanupError
     const began = performance.now()
     try {
       await ctx.partPages.run(async () => {
@@ -148,7 +150,11 @@ export async function runCheck({ dir = partsDir, out = outDir, proofFile = proof
         }
       }, PART_MS, `part ${part.name}`)
     } catch (e) {
-      if (!ctx.partPages.error) ctx.errors.push(String(e.message).split('\n')[0])
+      if (e instanceof PartCleanupError) {
+        cleanupFailed = true
+        cleanupError = e.message
+        ctx.errors.push(cleanupError)
+      } else if (!ctx.partPages.error) ctx.errors.push(String(e.message).split('\n')[0])
     }
     const deadline = ctx.partPages.error?.message
     if (deadline) ctx.errors.unshift(deadline)
@@ -162,8 +168,8 @@ export async function runCheck({ dir = partsDir, out = outDir, proofFile = proof
     // Coverage, once every light has read: a rule or a driven pair no judged reading saw fails the part.
     const missed = LIGHT_NAMES.every((k) => only.includes(k)) && states && !stateScope && !ctx.errors.length ? unread(ctx) : []
     for (const m of missed) lines.push(`  ${m}`)
-    // The first deadline wins, followed by uncovered selftest rows, page errors, light failures and full rule coverage.
-    const failed = deadline ?? undrivenRows[0] ?? ctx.errors[0] ?? offs[0] ?? missed[0]
+    // Report unconfirmed cleanup first, then the first deadline and the reasons from the part's readings.
+    const failed = cleanupError ?? deadline ?? undrivenRows[0] ?? ctx.errors[0] ?? offs[0] ?? missed[0]
     for (const [k, l] of Object.entries(lights)) lines.push(`  ${l.pass && !failed ? 'on ' : 'OFF'} ${k}: ${l.detail}`)
     if (viewsLine) lines.push(`  ${viewsLine}`)
     if (lights.phone?.views) lines.push(`  ${lights.phone.views}`)
@@ -180,19 +186,22 @@ export async function runCheck({ dir = partsDir, out = outDir, proofFile = proof
     return { ms, entry: { hash: part.hash, lights, measures, paintFree, textOnly, steps, ...(missed.length ? { unread: missed } : {}), ...(failed ? { failed } : {}) }, errors: ctx.errors }
   }
   const done = new Array(mine.length)
+  const partTimes = {}
   try {
     const queue = startOrder(mine.map((p) => p.name)).map((n) => mine.findIndex((p) => p.name === n))
     let next = 0
     const worker = async () => {
-      while (next < queue.length) {
+      while (!cleanupFailed && next < queue.length) {
         const i = queue[next++]
         done[i] = await checkPart(mine[i])
       }
     }
     await Promise.all(Array.from({ length: Math.min(AT_ONCE, mine.length) }, worker))
     mine.forEach((part, i) => {
+      if (!done[i]) return
       proof.parts[part.name] = done[i].entry
       proof.errors.push(...done[i].errors)
+      partTimes[part.name] = done[i].ms
     })
   } finally {
     await browser.close()
@@ -207,8 +216,8 @@ export async function runCheck({ dir = partsDir, out = outDir, proofFile = proof
   const showNames = names ? [...names, ...next] : null
   await buildShowroom({ dir, out, proof: proofFile, quiet: true, showNames, plantCss: names ? plantCss : '' })
   for (const e of proof.errors) log(`error: ${e}`)
-  log(nearLine(Object.fromEntries(mine.map((part, i) => [part.name, done[i].ms])), PART_MS))
+  log(nearLine(partTimes, PART_MS))
   const failedParts = Object.entries(proof.parts).filter(([, p]) => p.failed)
-  log(`${mine.length} part(s); ${failedParts.length ? `failed: ${failedParts.map(([n]) => n).join(', ')}` : 'every light on'}; ${proof.errors.length} page error(s)`)
+  log(`${Object.keys(proof.parts).length} part(s); ${failedParts.length ? `failed: ${failedParts.map(([n]) => n).join(', ')}` : 'every light on'}; ${proof.errors.length} page error(s)`)
   return { ok: !failedParts.length && !proof.errors.length, proof }
 }

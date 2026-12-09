@@ -1,5 +1,5 @@
 import { EventEmitter } from 'node:events'
-import { mkdtempSync, rmSync } from 'node:fs'
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
@@ -33,7 +33,7 @@ vi.mock('../check/proofs.mjs', async (original) => ({
 function browserWith(evaluate, close = async () => {}) {
   const commands = []
   const contexts = []
-  launch.mockResolvedValue({
+  const browser = {
     version: () => 'test',
     async close() {},
     async newContext() {
@@ -75,13 +75,15 @@ function browserWith(evaluate, close = async () => {}) {
       contexts.push(context)
       return context
     },
-  })
-  return { contexts, commands }
+  }
+  launch.mockResolvedValue(browser)
+  return { browser, contexts, commands }
 }
 
 let scratch
 beforeEach(() => {
   vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+  pressed.mockClear()
   scratch = mkdtempSync(join(tmpdir(), 'barkui-part-deadline-'))
 })
 afterEach(() => {
@@ -184,4 +186,82 @@ it.each([false, true])('reports the first page deadline despite a late console e
   expect({ failed: proof.parts.first.failed, errors: proof.errors }).toEqual({
     failed: deadline, errors: [deadline],
   })
+})
+
+it('fails the run when a context still has not closed after the cleanup deadline', async () => {
+  const { contexts } = browserWith(() => true, () => new Promise(() => {}))
+  pressed.mockImplementation(async (ctx) => {
+    if (ctx.part === 'second') return passed()
+    await open(ctx)
+    return new Promise(() => {})
+  })
+
+  let result
+  const running = run().then((value) => { result = value })
+  await vi.advanceTimersByTimeAsync(PART_MS + 4999)
+  expect(contexts[0].close).toHaveBeenCalledTimes(1)
+  expect(pressed).toHaveBeenCalledTimes(1)
+  expect(result).toBeUndefined()
+
+  await vi.advanceTimersByTimeAsync(1)
+  expect(result).toMatchObject({
+    ok: false,
+    proof: {
+      parts: { first: { failed: 'part first cleanup failed: closing browser contexts timed out after 5s' } },
+    },
+  })
+  expect(pressed).toHaveBeenCalledTimes(1)
+  expect(result.proof.parts.second).toBeUndefined()
+  expect(JSON.parse(readFileSync(join(scratch, 'proof.json'), 'utf8'))).toEqual(result.proof)
+  await running
+})
+
+it('fails the run when closing a context rejects', async () => {
+  const { contexts } = browserWith(() => true, async () => { throw new Error('close rejected') })
+  pressed.mockImplementation(async (ctx) => {
+    if (ctx.part === 'second') return passed()
+    await open(ctx)
+    return new Promise(() => {})
+  })
+
+  const result = run()
+  await vi.advanceTimersByTimeAsync(PART_MS)
+  const { ok, proof } = await result
+  expect(contexts[0].close).toHaveBeenCalledTimes(1)
+  expect(ok).toBe(false)
+  expect(proof.parts.first.failed).toBe('part first cleanup failed: close rejected')
+  expect(pressed).toHaveBeenCalledTimes(1)
+})
+
+it('waits for a pending context to open and close before starting the next part', async () => {
+  const finishOpening = Promise.withResolvers()
+  const finishClosing = Promise.withResolvers()
+  const { browser, contexts } = browserWith(() => true, () => finishClosing.promise)
+  const newContext = browser.newContext
+  const opening = vi.spyOn(browser, 'newContext').mockImplementationOnce(async () => {
+    await finishOpening.promise
+    return newContext()
+  })
+  pressed.mockImplementation(async (ctx) => {
+    if (ctx.part === 'first') await open(ctx)
+    return passed()
+  })
+
+  const result = run()
+  await vi.advanceTimersByTimeAsync(PART_MS)
+  expect(opening).toHaveBeenCalledTimes(1)
+  expect.soft(pressed).toHaveBeenCalledTimes(1)
+  expect(contexts).toHaveLength(0)
+
+  finishOpening.resolve()
+  await vi.advanceTimersByTimeAsync(0)
+  expect(contexts[0].close).toHaveBeenCalledTimes(1)
+  expect(contexts[0].pages()).toHaveLength(0)
+  expect.soft(pressed).toHaveBeenCalledTimes(1)
+
+  finishClosing.resolve()
+  const { proof } = await result
+  expect(pressed).toHaveBeenCalledTimes(2)
+  expect(proof.parts.first.failed).toBe('part first timed out after 360s')
+  expect(proof.parts.second.failed).toBeUndefined()
 })

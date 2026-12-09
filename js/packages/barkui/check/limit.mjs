@@ -1,4 +1,9 @@
 export class DeadlineError extends Error {}
+export class PartCleanupError extends Error {}
+
+export const STEP_MS = 5000
+// Give cleanup the same time as a browser step, starting when the part runs out of time.
+const PART_CLEANUP_MS = STEP_MS
 
 const lifetimes = new WeakMap()
 function lifetime(owner) {
@@ -41,31 +46,51 @@ async function runWithDeadline(call, ms, what, deadline) {
   }
 }
 
-/** A part's own contexts, including those still opening their pages. */
+/** A part's own contexts, including creations the browser has yet to finish. */
 export function partPages() {
   const deadline = new AbortController()
   const { signal } = deadline
-  const contexts = new Set()
+  const contexts = new Map()
   let firstDeadline
   signal.addEventListener('abort', () => {
     firstDeadline ??= signal.reason
-    for (const context of contexts) lifetime(context).abort(signal.reason)
+    for (const context of contexts.values()) if (context) lifetime(context).abort(signal.reason)
   }, { once: true })
   return {
     get error() { return firstDeadline },
-    check: () => signal.throwIfAborted(),
-    add(context) {
+    async open(create) {
       signal.throwIfAborted()
-      contexts.add(context)
-      context.once('close', () => contexts.delete(context))
-      const pageSignal = lifetime(context).signal
+      const opening = create()
+      contexts.set(opening, null)
+      let context
+      try {
+        context = await opening
+      } catch (error) {
+        contexts.delete(opening)
+        throw error
+      }
+      contexts.set(opening, context)
+      context.once('close', () => contexts.delete(opening))
+      const pageLifetime = lifetime(context)
+      const pageSignal = pageLifetime.signal
       pageSignal.addEventListener('abort', () => { firstDeadline ??= pageSignal.reason }, { once: true })
+      if (signal.aborted) pageLifetime.abort(signal.reason)
+      signal.throwIfAborted()
+      return context
     },
     async run(call, ms, what) {
       try {
         return await runWithDeadline(call, ms, what, deadline)
       } finally {
-        if (signal.aborted) await Promise.allSettled([...contexts].map(closeContext))
+        if (signal.aborted) {
+          // A rejected creation left no context to close. Pending creations close as soon as they resolve.
+          const closeAll = () => Promise.all([...contexts.keys()].map((opening) => opening.then(closeContext, () => {})))
+          try {
+            await limit(closeAll, PART_CLEANUP_MS, 'closing browser contexts')
+          } catch (cause) {
+            throw new PartCleanupError(`${what} cleanup failed: ${cause?.message ?? cause}`, { cause })
+          }
+        }
       }
     },
   }

@@ -7,7 +7,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url'
 import { SHEET_WAITS, waitsFor } from '../build/sheet-waits.mjs'
 import { SURFACES } from '../build/page.mjs'
 import { assertStyles, isolate, settlePage, styleReader } from './guard.mjs'
-import { checkPage, closeContext, closePage, limit, pageDeadline, shareDeadline } from './limit.mjs'
+import { checkPage, closeContext, closePage, limit, pageDeadline, shareDeadline, STEP_MS } from './limit.mjs'
 import { installBoundary } from './boundary.mjs'
 import { installDrawn } from './drawn.mjs'
 import { eachLayer, installCensus, installLayers, unnamedNow } from './layers.mjs'
@@ -22,7 +22,6 @@ import { installCover } from './coverage.mjs'
 import { LEFT_OUT_INITIAL } from '../build/vocabulary.mjs'
 import { holdsRows, keyVerdict, ROWS } from './highlight.mjs'
 
-export const STEP_MS = 5000
 const light = (pass, detail, extra = {}) => ({ pass: !!pass, detail, ...extra })
 const fmt = (n) => n.toFixed(2)
 /** How the least label and graphic draw against the same drawn alone (reading.mjs). */
@@ -45,10 +44,10 @@ export function surfacesOf(ctx) {
 // `clock`: the page's own timers (setTimeout, Date, its animation frames) run on a clock the check moves (see
 // pressed); the check's worlds keep real time.
 export async function open(ctx, { width = 1440, height = 900, js = true, mobile = false, scale = 1, motion = 'reduce', clock = false } = {}) {
-  ctx.partPages?.check()
-  const context = await ctx.browser.newContext({ viewport: { width, height }, deviceScaleFactor: scale, javaScriptEnabled: js, colorScheme: 'light', reducedMotion: motion, isMobile: mobile, hasTouch: mobile })
+  const create = () => ctx.browser.newContext({ viewport: { width, height }, deviceScaleFactor: scale, javaScriptEnabled: js, colorScheme: 'light', reducedMotion: motion, isMobile: mobile, hasTouch: mobile })
+  const context = await (ctx.partPages ? ctx.partPages.open(create) : create())
   try {
-    ctx.partPages?.add(context)
+    checkPage(context)
     const page = await context.newPage()
     shareDeadline(context, page)
     checkPage(page)
