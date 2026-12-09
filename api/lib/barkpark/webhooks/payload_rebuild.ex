@@ -17,14 +17,15 @@ defmodule Barkpark.Webhooks.PayloadRebuild do
       dataset webhook's row names it and re-signs with that live row.
 
   Returns `{:ok, webhook, body}`, `{:disabled, reason}` when the endpoint was
-  disabled by a person (the caller abandons the row), or `:gone` when the row is no longer recoverable
+  disabled by a person or policy blocks delivery (the caller abandons the row),
+  or `:gone` when the row is no longer recoverable
   — a document row whose webhook/event was cascade-deleted, or a media row with a
   malformed/absent snapshot — in which case the caller skips without delivering.
   """
 
   require Logger
 
-  alias Barkpark.Content.MutationEvent
+  alias Barkpark.Content.{DocumentAccess, MutationEvent}
   alias Barkpark.Repo
   alias Barkpark.Webhooks.{Delivery, Dispatcher, Webhook}
 
@@ -140,7 +141,8 @@ defmodule Barkpark.Webhooks.PayloadRebuild do
   def rebuild(%Delivery{event_id: event_id} = delivery) when is_integer(event_id) do
     with %Webhook{} = webhook <- Repo.get(Webhook, delivery.endpoint_id),
          :ok <- live_endpoint(webhook),
-         %MutationEvent{} = event <- Repo.get(MutationEvent, event_id) do
+         %MutationEvent{} = event <- Repo.get(MutationEvent, event_id),
+         true <- DocumentAccess.generic?(event) do
       body =
         Dispatcher.build_payload(
           event.mutation,
@@ -156,6 +158,7 @@ defmodule Barkpark.Webhooks.PayloadRebuild do
       {:ok, webhook, body}
     else
       {:disabled, _reason} = disabled -> disabled
+      false -> {:disabled, "plugin_managed: this event is private to its plugin"}
       nil -> :gone
     end
   end

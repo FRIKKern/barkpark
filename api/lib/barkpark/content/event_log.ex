@@ -20,7 +20,7 @@ defmodule Barkpark.Content.EventLog do
   import Ecto.Query
 
   alias Barkpark.Repo
-  alias Barkpark.Content.{Document, MutationEvent}
+  alias Barkpark.Content.{Document, DocumentAccess, MutationEvent}
 
   # Keyset page size for the Last-Event-ID replay. The backlog grows without
   # bound, so replay is fetched one bounded batch at a time (below) instead of a
@@ -124,19 +124,15 @@ defmodule Barkpark.Content.EventLog do
   any live event arrives still has a Last-Event-ID to resume from on
   reconnect, instead of nothing (and therefore no replay at all).
 
-  Scoped IDENTICALLY to `replay_since/4`'s own three REQUEST-reachable arms —
-  same three `workspace_id` shapes, same `type != "listener"` egress
-  exclusion (PDF-D18), same `opts[:project_id]` narrowing — on purpose: the
-  value this returns is only correct as a resume point if a FUTURE
-  `replay_since(dataset, this_id, workspace_id, opts)` call, from the exact
-  same stream, would see precisely the events written after it. A scope
-  mismatch between the two would make a client think it is caught up on
-  events it was never entitled to see, or vice versa.
+  Both this query and `replay_since/4` apply the same workspace scope,
+  project narrowing, listener exclusion, and shared document policy so a
+  client can resume from this cursor.
   """
   def head_event_id(dataset, workspace_id \\ nil, opts \\ [])
 
   def head_event_id(dataset, nil, _opts) do
     from(e in MutationEvent, where: e.dataset == ^dataset and e.type != "listener")
+    |> DocumentAccess.scope_generic()
     |> Repo.aggregate(:max, :id)
   end
 
@@ -144,6 +140,7 @@ defmodule Barkpark.Content.EventLog do
     from(e in MutationEvent,
       where: e.dataset == ^dataset and is_nil(e.workspace_id) and e.type != "listener"
     )
+    |> DocumentAccess.scope_generic()
     |> Repo.aggregate(:max, :id)
   end
 
@@ -152,6 +149,7 @@ defmodule Barkpark.Content.EventLog do
       where: e.dataset == ^dataset and e.workspace_id == ^workspace_id and e.type != "listener"
     )
     |> narrow_project(Keyword.get(opts, :project_id))
+    |> DocumentAccess.scope_generic()
     |> Repo.aggregate(:max, :id)
   end
 
@@ -171,6 +169,8 @@ defmodule Barkpark.Content.EventLog do
   # Emitting batches lazily (Stream.unfold → flat_map) keeps at most one batch of
   # structs on the heap regardless of how far back the resume cursor points.
   defp keyset_stream(base_query, since, batch) do
+    base_query = DocumentAccess.scope_generic(base_query)
+
     Stream.unfold(since, fn
       nil ->
         nil

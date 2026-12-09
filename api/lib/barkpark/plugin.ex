@@ -597,8 +597,7 @@ defmodule Barkpark.Plugin do
       `:public_root` at the host's top-level scope with the spec's own
       `root_layout:`, `:browser_root` at the host's top-level scope on the
       `:browser` pipeline (session, CSRF, the Studio CSP) for CONTROLLER
-      routes that own their response headers (the Barkifact shell at
-      `/a/:page`).
+      routes that set their own response headers.
     * `root_layout: {module, atom}` — REQUIRED for `:public_root` routes; the
       full-document root layout applied via a per-route live_session.
     * `as: atom()` — Phoenix route name (`Routes.<as>_path/2`).
@@ -997,6 +996,23 @@ defmodule Barkpark.Plugin do
   """
   @callback mutate_door_fences() :: [mutate_door_fence()]
 
+  @doc """
+  Declare types served exclusively by the plugin's own document API. The
+  shared API hides their rows even in workspaces where the plugin is disabled.
+  Writers using a plugin's API stamp `:plugin_managed` on new rows so the
+  restriction survives uninstall. Core never dispatches to the plugin to read
+  or write a document of these types.
+  """
+  @callback plugin_managed_document_types() :: [String.t()]
+
+  @doc """
+  Supplement the OpenAPI operations generated for this plugin's commands.
+  Return overrides keyed by command id and any named component schemas.
+  Each override's `parameters`, when supplied, replaces the generated query
+  parameters. The generator still supplies the required path parameters.
+  """
+  @callback openapi() :: %{operations: %{String.t() => map()}, schemas: %{String.t() => map()}}
+
   # ── Lifecycle hooks callback (Goal barkpark-9lq) ─────────────────────
 
   @doc """
@@ -1225,6 +1241,8 @@ defmodule Barkpark.Plugin do
                       pre_write_transforms: 0,
                       paper_task_resolver: 0,
                       mutate_door_fences: 0,
+                      plugin_managed_document_types: 0,
+                      openapi: 0,
                       api_tests: 0,
                       resolve_api_tests: 2,
                       cli_commands: 0,
@@ -1480,8 +1498,7 @@ defmodule Barkpark.Plugin do
       @impl Barkpark.Plugin
       def test_connection(_settings), do: {:error, :not_implemented}
 
-      # Default sandbox_host_handler: none. A plugin that serves the sandbox
-      # host (Barkifact) names its handler module here.
+      # Plugins that serve sandbox hosts supply their handler module here.
       @impl Barkpark.Plugin
       def sandbox_host_handler, do: nil
 

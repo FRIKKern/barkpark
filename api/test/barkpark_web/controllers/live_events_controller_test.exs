@@ -9,7 +9,8 @@ defmodule BarkparkWeb.LiveEventsControllerTest do
   """
   use BarkparkWeb.ConnCase, async: false
 
-  alias Barkpark.{Auth, Content, Tenancy}
+  alias Barkpark.{Auth, Content, Repo, Tenancy}
+  alias Barkpark.Content.{Broadcast, EventLog}
   alias Barkpark.Groq.SyncTag
 
   @dataset "live_events_ds"
@@ -125,6 +126,50 @@ defmodule BarkparkWeb.LiveEventsControllerTest do
     assert twin(pid, "bp:ds:#{@dataset}:_all") in tags
     refute Enum.any?(tags, &String.contains?(&1, "bp:ds"))
     assert is_binary(message.id)
+  end
+
+  test "a managed write emits no live tags", %{token: token, scope: scope} do
+    {:ok, doc} = publish!(scope, "managed-live")
+
+    frames = stream(token, fn -> record_managed_write!(doc) end)
+
+    refute Enum.any?(frames, &(&1.event == "message"))
+  end
+
+  test "a managed write does not advance the replay head or welcome cursor", %{
+    token: token,
+    scope: scope
+  } do
+    {:ok, doc} = publish!(scope, "managed-cursor")
+    {:ok, visible} = publish!(scope, "visible-cursor")
+    workspace_id = Keyword.fetch!(scope, :workspace_id)
+    project_id = Keyword.fetch!(scope, :project_id)
+    head = EventLog.head_event_id(@dataset, workspace_id, project_id: project_id)
+    assert head == visible.event_id
+
+    managed = record_managed_write!(doc)
+    assert managed.event_id > head
+
+    assert EventLog.head_event_id(@dataset, workspace_id, project_id: project_id) == head
+    assert [%{event: "welcome", id: id} | _] = stream(token, fn -> :ok end)
+    assert id == Integer.to_string(head)
+  end
+
+  defp record_managed_write!(doc) do
+    managed = doc |> Ecto.Changeset.change(plugin_managed: true) |> Repo.update!()
+
+    {:ok, written} =
+      Broadcast.tap_broadcast(
+        {:ok, managed},
+        @dataset,
+        managed.type,
+        "update",
+        doc.rev,
+        :api,
+        nil
+      )
+
+    written
   end
 
   test "the page-created case: a GROQ lookup's _all twin is in the message for the new page", %{
