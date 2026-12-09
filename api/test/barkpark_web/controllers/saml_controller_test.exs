@@ -1,17 +1,28 @@
 defmodule BarkparkWeb.SamlControllerTest do
-  @moduledoc "SAML SP HTTP surface — start redirect + ACS session mint + JIT."
+  @moduledoc "SAML service-provider routes for sign-in, provisioning, and logout."
   use BarkparkWeb.ConnCase, async: false
 
   # TOTP codes come from the window-stable helper ONLY — a code minted inline
   # can expire in the gap before the server validates it (honest-gates S1).
   import Barkpark.TotpTestHelper
 
-  alias Barkpark.{Accounts, Repo, Sso.Saml, Tenancy}
+  alias Barkpark.{Accounts, Auth, Repo, Tenancy}
+  alias Barkpark.Sso.{Flow, Saml}
   alias Barkpark.Tenancy.Membership
   import BarkparkWeb.BrowserTokenSessionFixtures
   import Ecto.Query
 
   @slug "samlctrl"
+
+  defp follow_finish(acs), do: get(recycle_scoped(acs), redirected_to(acs, 303))
+
+  defp navigation(conn, site) do
+    conn
+    |> put_req_header("accept", "text/html")
+    |> put_req_header("sec-fetch-site", site)
+    |> put_req_header("sec-fetch-mode", "navigate")
+    |> put_req_header("sec-fetch-dest", "document")
+  end
 
   defp idp do
     key = X509.PrivateKey.new_rsa(2048)
@@ -67,9 +78,9 @@ defmodule BarkparkWeb.SamlControllerTest do
     Base.encode64(resp)
   end
 
-  defp setup_conn(cert_pem, extra \\ %{}) do
-    {:ok, org} = Tenancy.create_organization(%{slug: @slug, name: "SAML Ctrl"})
-    {:ok, ws} = Tenancy.create_workspace(%{slug: @slug <> "-ws", name: "WS"})
+  defp setup_conn(cert_pem, extra \\ %{}, slug \\ @slug) do
+    {:ok, org} = Tenancy.create_organization(%{slug: slug, name: "SAML Ctrl"})
+    {:ok, ws} = Tenancy.create_workspace(%{slug: slug <> "-ws", name: "WS"})
     {:ok, ws} = Tenancy.assign_workspace_to_organization(ws, org.id)
 
     {:ok, _} =
@@ -154,6 +165,7 @@ defmodule BarkparkWeb.SamlControllerTest do
           "SAMLResponse" => signed_response("relay@samlctrl.com", i.key, i.cert_der),
           "RelayState" => "/w/pensum/studio"
         })
+        |> follow_finish()
 
       assert redirected_to(landed, 302) == "/w/pensum/studio"
     end
@@ -169,12 +181,13 @@ defmodule BarkparkWeb.SamlControllerTest do
           "SAMLResponse" => signed_response("relay2@samlctrl.com", i.key, i.cert_der),
           "RelayState" => "//evil.example/"
         })
+        |> follow_finish()
 
       assert redirected_to(offsite, 302) == "/studio"
     end
   end
 
-  test "POST ACS consumes a signed response, mints a session, and JIT-provisions", %{conn: conn} do
+  test "ACS validates the signed response and provisions access, then finish mints", %{conn: conn} do
     i = idp()
     {_org, ws} = setup_conn(i.cert_pem)
     saml_response = signed_response("newhire@samlctrl.com", i.key, i.cert_der)
@@ -182,6 +195,7 @@ defmodule BarkparkWeb.SamlControllerTest do
     body =
       conn
       |> post("/v1/auth/saml/#{@slug}/acs", %{"SAMLResponse" => saml_response})
+      |> follow_finish()
       |> json_response(201)
 
     assert body["user"]["email"] == "newhire@samlctrl.com"
@@ -198,21 +212,97 @@ defmodule BarkparkWeb.SamlControllerTest do
            )
   end
 
-  test "SAML sign-in revokes the browser's API token session", %{conn: conn} do
-    {conn, token_session} = sign_in_with_browser_token(conn)
+  test "SAML finish revokes the old API token session after the Strict cookie bounce", %{
+    conn: conn
+  } do
+    {browser, token_session} = sign_in_with_browser_token(conn)
     i = idp()
     setup_conn(i.cert_pem)
     email = "switch@samlctrl.com"
 
-    signed_in =
-      conn
-      |> put_req_header("accept", "text/html")
+    acs =
+      scoped_conn()
+      |> navigation("cross-site")
       |> post("/v1/auth/saml/#{@slug}/acs", %{
         "SAMLResponse" => signed_response(email, i.key, i.cert_der)
       })
 
+    assert path = redirected_to(acs, 303)
+    assert path =~ "/v1/auth/saml/#{@slug}/finish?h="
+    assert get_resp_header(acs, "set-cookie") == []
+    assert {:ok, _, _} = Auth.verify_token_session(token_session)
+
+    bounced = scoped_conn() |> navigation("cross-site") |> get(path)
+    assert html_response(bounced, 200) =~ "location.replace(location.href)"
+    assert get_resp_header(bounced, "set-cookie") == []
+    assert {:ok, _, _} = Auth.verify_token_session(token_session)
+
+    signed_in = browser |> navigation("same-origin") |> get(path)
     assert redirected_to(signed_in, 302) == "/studio"
     assert_browser_signed_in_as_user(signed_in, token_session, email)
+  end
+
+  describe "finish handles" do
+    setup %{conn: conn} do
+      i = idp()
+      setup_conn(i.cert_pem)
+
+      acs =
+        post(conn, "/v1/auth/saml/#{@slug}/acs", %{
+          "SAMLResponse" => signed_response("finish@samlctrl.com", i.key, i.cert_der)
+        })
+
+      %{path: redirected_to(acs, 303), cert: i.cert_pem}
+    end
+
+    test "a used handle is refused", %{path: path} do
+      assert scoped_conn() |> get(path) |> json_response(201)
+      assert_finish_refused(get(scoped_conn(), path))
+    end
+
+    test "an expired handle is refused", %{path: path} do
+      %{"h" => handle} = path |> URI.parse() |> Map.fetch!(:query) |> URI.decode_query()
+      hash = :crypto.hash(:sha256, handle)
+      flow = from f in Flow, where: f.state_hash == ^hash
+      assert %{expires_at: expires_at, inserted_at: inserted_at} = Repo.one!(flow)
+      assert DateTime.diff(expires_at, inserted_at, :millisecond) in 59_000..60_000
+
+      assert {1, _} =
+               Repo.update_all(flow, set: [expires_at: DateTime.add(DateTime.utc_now(), -1)])
+
+      assert_finish_refused(get(scoped_conn(), path))
+    end
+
+    test "another slug cannot use the handle", %{path: path, cert: cert} do
+      setup_conn(cert, %{}, "other-saml")
+
+      assert_finish_refused(
+        get(scoped_conn(), String.replace(path, "/#{@slug}/", "/other-saml/"))
+      )
+
+      assert scoped_conn() |> get(path) |> json_response(201)
+    end
+
+    test "an unknown handle is refused" do
+      assert_finish_refused(get(scoped_conn(), "/v1/auth/saml/#{@slug}/finish?h=unknown"))
+    end
+
+    test "a HEAD request leaves the handle available", %{path: path} do
+      assert head(scoped_conn(), path).status == 401
+      assert scoped_conn() |> get(path) |> json_response(201)
+    end
+  end
+
+  defp assert_finish_refused(conn) do
+    assert %{
+             "error" => %{
+               "code" => "unauthorized",
+               "message" => "SAML assertion rejected",
+               "details" => %{"reason" => "assertion_invalid"}
+             }
+           } = json_response(conn, 401)
+
+    refute get_session(conn, "user_session")
   end
 
   # task-6f7cd94ab61cc688: an org's IdP is tenant-controlled and can assert
@@ -240,7 +330,7 @@ defmodule BarkparkWeb.SamlControllerTest do
     end
   end
 
-  describe "org-require-MFA at the ACS mint (era-w8-sso-mfa-binding)" do
+  describe "org-require-MFA at SAML finish (era-w8-sso-mfa-binding)" do
     test "a governed factor-less user is refused a session (JSON caller)", %{conn: conn} do
       i = idp()
       {org, _ws} = setup_conn(i.cert_pem)
@@ -250,6 +340,7 @@ defmodule BarkparkWeb.SamlControllerTest do
         post(conn, "/v1/auth/saml/#{@slug}/acs", %{
           "SAMLResponse" => signed_response("governed@samlctrl.com", i.key, i.cert_der)
         })
+        |> follow_finish()
 
       body = json_response(resp, 403)
       assert body["error"]["code"] == "mfa_enrolment_required"
@@ -279,6 +370,7 @@ defmodule BarkparkWeb.SamlControllerTest do
         |> post("/v1/auth/saml/#{@slug}/acs", %{
           "SAMLResponse" => signed_response("browser-gov@samlctrl.com", i.key, i.cert_der)
         })
+        |> follow_finish()
 
       assert redirected_to(conn) == "/login"
       refute get_session(conn, "user_session")
@@ -306,6 +398,7 @@ defmodule BarkparkWeb.SamlControllerTest do
         |> post("/v1/auth/saml/#{@slug}/acs", %{
           "SAMLResponse" => signed_response("armed@samlctrl.com", i.key, i.cert_der)
         })
+        |> follow_finish()
         |> json_response(201)
 
       assert body["token"]
@@ -313,12 +406,12 @@ defmodule BarkparkWeb.SamlControllerTest do
     end
   end
 
-  describe "org allowed-auth-methods at the ACS mint (era-bl-allowed-auth-methods)" do
+  describe "org allowed-auth-methods at SAML finish (era-bl-allowed-auth-methods)" do
     # SAML is ENTERPRISE sso — bound to this org's own connection — so it
     # answers to the "sso" term. These tests reuse the module's real signed
     # assertion fixture, so the request genuinely reaches the mint seam and
     # the refusal is not a fixture artefact.
-    test "an org whose policy OMITS sso refuses the ACS mint with 403", %{conn: conn} do
+    test "an org whose policy OMITS sso refuses SAML finish with 403", %{conn: conn} do
       i = idp()
       {org, _ws} = setup_conn(i.cert_pem)
       {:ok, _} = Tenancy.set_organization_allowed_auth_methods(org.id, ["password"])
@@ -327,6 +420,7 @@ defmodule BarkparkWeb.SamlControllerTest do
         post(conn, "/v1/auth/saml/#{@slug}/acs", %{
           "SAMLResponse" => signed_response("ssoblocked@samlctrl.com", i.key, i.cert_der)
         })
+        |> follow_finish()
 
       body = json_response(resp, 403)
       assert body["error"]["code"] == "auth_method_not_allowed"
@@ -354,6 +448,7 @@ defmodule BarkparkWeb.SamlControllerTest do
         |> post("/v1/auth/saml/#{@slug}/acs", %{
           "SAMLResponse" => signed_response("ssook@samlctrl.com", i.key, i.cert_der)
         })
+        |> follow_finish()
         |> json_response(201)
 
       assert body["token"]
@@ -369,6 +464,7 @@ defmodule BarkparkWeb.SamlControllerTest do
         |> post("/v1/auth/saml/#{@slug}/acs", %{
           "SAMLResponse" => signed_response("nopolicy@samlctrl.com", i.key, i.cert_der)
         })
+        |> follow_finish()
         |> json_response(201)
 
       assert body["token"]
@@ -417,7 +513,7 @@ defmodule BarkparkWeb.SamlControllerTest do
       saml_response = signed_response("replay@samlctrl.com", i.key, i.cert_der)
 
       first = post(conn, "/v1/auth/saml/#{@slug}/acs", %{"SAMLResponse" => saml_response})
-      assert first.status == 201
+      assert follow_finish(first).status == 201
 
       second =
         scoped_conn() |> post("/v1/auth/saml/#{@slug}/acs", %{"SAMLResponse" => saml_response})
@@ -432,8 +528,10 @@ defmodule BarkparkWeb.SamlControllerTest do
       setup_conn(i.cert_pem)
       saml_response = signed_response("rewrap@samlctrl.com", i.key, i.cert_der)
 
-      assert post(conn, "/v1/auth/saml/#{@slug}/acs", %{"SAMLResponse" => saml_response}).status ==
-               201
+      assert conn
+             |> post("/v1/auth/saml/#{@slug}/acs", %{"SAMLResponse" => saml_response})
+             |> follow_finish()
+             |> Map.fetch!(:status) == 201
 
       # The envelope is unsigned: give it a new ID so its digest differs.
       rewrapped =
@@ -458,11 +556,15 @@ defmodule BarkparkWeb.SamlControllerTest do
       a = signed_response("first@samlctrl.com", i.key, i.cert_der)
       b = signed_response("second@samlctrl.com", i.key, i.cert_der)
 
-      assert post(conn, "/v1/auth/saml/#{@slug}/acs", %{"SAMLResponse" => a}).status == 201
+      assert conn
+             |> post("/v1/auth/saml/#{@slug}/acs", %{"SAMLResponse" => a})
+             |> follow_finish()
+             |> Map.fetch!(:status) == 201
 
       assert scoped_conn()
              |> post("/v1/auth/saml/#{@slug}/acs", %{"SAMLResponse" => b})
-             |> Map.get(:status) == 201
+             |> follow_finish()
+             |> Map.fetch!(:status) == 201
     end
   end
 
@@ -641,6 +743,7 @@ defmodule BarkparkWeb.SamlControllerTest do
           "SAMLResponse" =>
             signed_response("slo@samlctrl.com", i.key, i.cert_der, session_index: "idx-1")
         })
+        |> follow_finish()
         |> json_response(201)
         |> Map.fetch!("token")
 
@@ -695,6 +798,7 @@ defmodule BarkparkWeb.SamlControllerTest do
           "SAMLResponse" =>
             signed_response("victim@samlctrl.com", i.key, i.cert_der, session_index: "idx-2")
         })
+        |> follow_finish()
         |> json_response(201)
         |> Map.fetch!("token")
 
@@ -723,6 +827,7 @@ defmodule BarkparkWeb.SamlControllerTest do
           "SAMLResponse" =>
             signed_response("bye@samlctrl.com", i.key, i.cert_der, session_index: "idx-3")
         })
+        |> follow_finish()
         |> json_response(201)
         |> Map.fetch!("token")
 
@@ -749,6 +854,7 @@ defmodule BarkparkWeb.SamlControllerTest do
         |> post("/v1/auth/saml/#{@slug}/acs", %{
           "SAMLResponse" => signed_response("local@samlctrl.com", i.key, i.cert_der)
         })
+        |> follow_finish()
         |> json_response(201)
         |> Map.fetch!("token")
 

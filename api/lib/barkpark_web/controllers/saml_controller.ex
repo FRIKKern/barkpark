@@ -5,8 +5,9 @@ defmodule BarkparkWeb.SamlController do
   - `GET /v1/auth/saml/:org_slug/start` — SP-initiated: redirect to the org's IdP.
   - `POST /v1/auth/saml/:org_slug/acs` — Assertion Consumer Service: validate the
     signed SAML assertion (SP-initiated AND IdP-initiated/unsolicited — same
-    rigor), then find-or-create the User, JIT-provision, and mint a session
-    carrying the SAML birth context (NameID + SessionIndex) for later SLO.
+    rigor), find or create the user, provision access, and redirect to finish.
+  - `GET /v1/auth/saml/:org_slug/finish` — take the validated result once and
+    mint a session carrying the NameID and SessionIndex for later SLO.
   - `POST /v1/auth/saml/:org_slug/slo` — IdP-initiated Single Logout: validate
     the IdP's signed LogoutRequest, revoke the sessions it names, and
     front-channel a LogoutResponse back (POST binding).
@@ -14,9 +15,8 @@ defmodule BarkparkWeb.SamlController do
   use BarkparkWeb, :controller
 
   alias Barkpark.{Accounts, Audit, Sso}
-  alias Barkpark.Sso.Saml
-  alias BarkparkWeb.ErrorResponse
-  alias BarkparkWeb.SessionIssuer
+  alias Barkpark.Sso.{Flow, Saml}
+  alias BarkparkWeb.{ErrorResponse, ReturnTo, SessionIssuer}
 
   require Logger
 
@@ -33,7 +33,7 @@ defmodule BarkparkWeb.SamlController do
       c ->
         # The /login page's button keeps its same-origin `return_to` as the
         # RelayState (task-9963609c3ef5276f). Anything else sends none.
-        relay = BarkparkWeb.ReturnTo.safe_path(params["return_to"]) || ""
+        relay = ReturnTo.safe_path(params["return_to"]) || ""
         redirect(conn, external: Saml.authn_redirect_url(c, slug, relay))
     end
   end
@@ -58,48 +58,21 @@ defmodule BarkparkWeb.SamlController do
       Barkpark.Tenancy.Members.bind_sso_grants(c.organization_id, user.id)
       Sso.jit_provision(c.organization_id, user)
 
-      # era-w8-sso-mfa-binding: org-require-MFA binds at session-mint time —
-      # a governed factor-less user is refused HERE (audited), never landed
-      # in Studio. The password door already blocks this user; without this
-      # check the IdP redirect was a clean bypass. Checked AFTER JIT so a
-      # first-ever login into a require_mfa org is governed too.
-      # era-bl-allowed-auth-methods: the org allowed-methods policy binds at
-      # the SAME seam. SAML is ENTERPRISE sso (bound to this org's
-      # connection), so it answers to the "sso" term.
-      cond do
-        SessionIssuer.org_mfa_enrolment_blocked?(user) ->
-          SessionIssuer.deny_org_mfa_enrolment(conn, user, "saml", c.organization_id)
+      handle = :crypto.strong_rand_bytes(32) |> Base.url_encode64(padding: false)
+      return_to = ReturnTo.safe_path(conn.params["RelayState"]) || "/studio"
+      payload = {user.id, c.id, subject.name_id, subject.session_index, return_to}
 
-        SessionIssuer.auth_method_blocked?(user, "sso") ->
-          SessionIssuer.deny_auth_method(conn, user, "sso", "saml")
+      # NameID can contain an email and SLO needs it verbatim. Seal the
+      # context with the handle and keep the per-handle key out of the cache.
+      sealed = Phoenix.Token.encrypt(conn, "saml-finish:" <> handle, payload, cache: nil)
+      :ok = Flow.put_saml_finish(slug, handle, sealed)
 
-        true ->
-          Sso.record_login(user, "saml", c.organization_id)
-
-          {:ok, {conn, token}} =
-            SessionIssuer.mint_browser_session(
-              conn,
-              user,
-              saml_name_id: subject.name_id,
-              saml_session_index: subject.session_index,
-              saml_org_slug: slug
-            )
-
-          # studio-user-login: a BROWSER posting the IdP's auto-submit form
-          # (Accept: text/html) lands IN Studio — the cookie above is its
-          # credential. Non-HTML callers (interop suite, SDKs) keep the JSON
-          # contract byte-identical.
-          # The RelayState comes back from the IdP, and an IdP-initiated
-          # response can carry any value, so only a same-origin path is used.
-          if browser?(conn) do
-            to = BarkparkWeb.ReturnTo.safe_path(conn.params["RelayState"]) || "/studio"
-            conn |> Phoenix.Controller.redirect(to: to)
-          else
-            conn
-            |> put_status(:created)
-            |> json(%{ok: true, token: token, user: %{id: user.id, email: user.email}})
-          end
-      end
+      # The cross-site POST cannot carry a Strict cookie. The GET can be
+      # reloaded by StrictCookieBounce before it changes the session.
+      conn
+      |> no_store()
+      |> put_status(:see_other)
+      |> redirect(to: ~p"/v1/auth/saml/#{slug}/finish?h=#{handle}")
     else
       # Every failed callback lands on the audit trail (era-w8) — a forged or
       # expired assertion used to leave no trace; only successes audited.
@@ -132,13 +105,54 @@ defmodule BarkparkWeb.SamlController do
             slug <> ", request_id=" <> request_id(conn) <> "): " <> inspect(reason)
         )
 
-        ErrorResponse.emit_custom(conn, 401, "unauthorized", "SAML assertion rejected", %{
-          reason: "assertion_invalid"
-        })
+        assertion_rejected(conn)
     end
   end
 
   def acs(conn, %{"org_slug" => _}), do: refuse_missing(conn, "SAMLResponse is required")
+
+  def finish(%{private: %{head_request?: true}} = conn, _params),
+    do: conn |> no_store() |> assertion_rejected()
+
+  def finish(conn, %{"org_slug" => slug} = params) do
+    conn = no_store(conn)
+    handle = params["h"]
+
+    with {:ok, sealed} <- Flow.take_saml_finish(slug, handle),
+         {:ok, {user_id, connection_id, name_id, session_index, return_to}} <-
+           Phoenix.Token.decrypt(conn, "saml-finish:" <> handle, sealed, cache: nil),
+         %{id: ^connection_id} = c <- Saml.connection_for_org_slug(slug),
+         %Accounts.User{} = user <- Accounts.get_user(user_id) do
+      # Check the current policies after JIT and at the point of minting.
+      cond do
+        SessionIssuer.org_mfa_enrolment_blocked?(user) ->
+          SessionIssuer.deny_org_mfa_enrolment(conn, user, "saml", c.organization_id)
+
+        SessionIssuer.auth_method_blocked?(user, "sso") ->
+          SessionIssuer.deny_auth_method(conn, user, "sso", "saml")
+
+        true ->
+          {:ok, {conn, token}} =
+            SessionIssuer.mint_browser_session(conn, user,
+              saml_name_id: name_id,
+              saml_session_index: session_index,
+              saml_org_slug: slug
+            )
+
+          Sso.record_login(user, "saml", c.organization_id)
+
+          if browser?(conn) do
+            redirect(conn, to: return_to)
+          else
+            conn
+            |> put_status(:created)
+            |> json(%{ok: true, token: token, user: %{id: user.id, email: user.email}})
+          end
+      end
+    else
+      _ -> assertion_rejected(conn)
+    end
+  end
 
   @doc """
   IdP-initiated Single Logout (POST binding). The LogoutRequest's XML-dsig is
@@ -229,6 +243,18 @@ defmodule BarkparkWeb.SamlController do
   defp refuse_missing(conn, message),
     do: ErrorResponse.emit_custom(conn, 400, "malformed", message)
 
+  defp assertion_rejected(conn) do
+    ErrorResponse.emit_custom(conn, 401, "unauthorized", "SAML assertion rejected", %{
+      reason: "assertion_invalid"
+    })
+  end
+
+  defp no_store(conn) do
+    conn
+    |> put_resp_header("cache-control", "no-store")
+    |> put_resp_header("referrer-policy", "no-referrer")
+  end
+
   # The correlator that makes the redacted 401s triageable: the coarse `reason`
   # the client sees plus this id is enough for ops to find the raw term in the
   # log. Plug.RequestId (endpoint.ex) sets both the header and Logger metadata.
@@ -239,7 +265,7 @@ defmodule BarkparkWeb.SamlController do
     end
   end
 
-  # A browser's form POST / redirect chain advertises text/html; API clients
+  # A browser's redirect chain advertises text/html. API clients
   # (interop suite, SDKs) don't. Drives the redirect-vs-JSON fork above.
   defp browser?(conn) do
     conn
