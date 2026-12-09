@@ -87,7 +87,7 @@ describe('a case that opens a layer or holds a layer refusal', () => {
     expect(layerMisplaced(fresh, '')).toBe('')
     // A case that reads every surface reads the views too, and is red the same way.
     expect(layerMisplaced({ ...fresh, surfaces: true }, touch)).toMatch(/^"a new top-layer case" runs in the surfaces job, but its run says "can open in the top layer/)
-    // A states case runs in the rest or the states job whatever it touches.
+    // The states job can also read a layer opened by a driven state.
     expect(layerMisplaced({ ...fresh, states: true }, touch)).toBe('')
     expect(layerMisplaced({ ...fresh, states: true, css: 'x' }, touch)).toBe('')
   })

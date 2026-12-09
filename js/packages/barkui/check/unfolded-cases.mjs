@@ -161,6 +161,7 @@ export const STATE_CASES = [
   {
     name: 'states, as drawn: a state on any control of its kind, and a box open only while a driven state holds, each fail by name',
     only: ['skins'],
+    layers: true,
     states: { state: 'hover', rows: hoverSelectors },
     plant: all(
       // The review's: a second control of the secondary kind.
@@ -223,6 +224,7 @@ export const STATE_CASES = [
   {
     name: 'states, by the press steps: pending reached by the steps, and a box open only after a press step, each fail by name',
     only: ['pressed'],
+    layers: true,
     states: true,
     plant: all(
       PENDING,

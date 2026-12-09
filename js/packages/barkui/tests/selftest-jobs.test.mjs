@@ -36,6 +36,15 @@ describe('the selftest jobs', () => {
     expect(doc).not.toMatch(/"BarkUI selftest"/)
   })
 
+  it('routes driven views, drawn press steps and layer cases by the readings they make', () => {
+    expect(selftestJob({ states: true, only: ['skins'] })).toBe('states')
+    expect(selftestJob({ states: true })).toBe('states')
+    expect(selftestJob({ states: true, only: ['pressed'] })).toBe('rest')
+    expect(selftestJob({ states: true, only: ['noscript'] })).toBe('rest')
+    expect(selftestPick(CASES, 'layers', 'states, by the press steps')).toHaveLength(1)
+    expect(selftestPick(CASES, 'open', 'states, as drawn: a state on any control')).toHaveLength(1)
+  })
+
   it('have names that are each one case, so a name is a case id', () => {
     expect(new Set(ALL).size).toBe(ALL.length)
     // The pick is casesOf per job, and every case when no job is named.

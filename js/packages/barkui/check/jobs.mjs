@@ -31,8 +31,8 @@ export const NAMES = {
 
 // The six jobs run under their own ceilings (check/capacity.mjs). The rule below assigns every case to one job.
 // The surfaces job also runs the direct at-rest cases. The layers job includes the skipped-capture cases, while
-// open reads the other top-layer cases with a planted sheet. States runs the remaining driven state cases.
-// Direct cross-group checks use the rest job, alongside the other presses and refusals.
+// open reads the other top-layer cases with a planted sheet. States runs the remaining view cases that drive states.
+// Press-only and no-script-only checks without a layer use rest, alongside direct cross-group checks and refusals.
 export const SELFTEST_JOBS = [
   { key: 'views', id: JOBS.selftest, name: NAMES.selftest },
   { key: 'rest', id: JOBS.selftestRest, name: NAMES.selftestRest },
@@ -48,7 +48,7 @@ export const selftestJob = (c) =>
   c.direct && c.atRest ? 'surfaces'
   : c.direct ? (readsViews(c) ? 'views' : c.rest ? 'rest' : 'layers')
   : c.layers ? (c.css && !c.skippedCapture ? 'open' : 'layers')
-  : c.states ? 'states'
+  : c.states && (!c.only || readsViews(c)) ? 'states'
   : readsViews(c) ? (c.surfaces ? 'surfaces' : 'views')
   : 'rest'
 // The jobs that read the views, where no case may open a layer.
