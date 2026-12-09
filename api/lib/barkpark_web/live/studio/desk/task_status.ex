@@ -5,9 +5,8 @@ defmodule BarkparkWeb.Studio.Desk.TaskStatus do
   opens again. It goes through the task verbs, as `bp task` does, never through
   a write of `lifecycle_status` (task-e9d318ece27b4906):
 
-    * Done: the desk claims the task as its own worker (`worker/1`,
-      `desk:<principal>`) and closes it `done` on that claim's epoch. A claim
-      the desk already holds is used as it is.
+    * Done: the desk claims the task as `desk:<principal>` and closes it
+      `done` on that claim's epoch. The desk reuses a claim it already holds.
     * Open: `Tasks.stage/3` to `"open"`, the reopen edge.
 
   Every honesty gate of those verbs still applies. A refusal comes back in the
@@ -23,12 +22,9 @@ defmodule BarkparkWeb.Studio.Desk.TaskStatus do
 
   The panel is a LiveComponent, and a component's event never passes the
   LiveView's hooks (`LiveScope`'s grant gates, leave-scope, `Caps`,
-  `QuotaGate`), so nothing upstream stops a principal whose token was cut to
-  read, revoked or expired, or a suspended workspace, after the desk opened. `toggle/4` asks
-  `Desk.TaskWriteGate.check/2` at the press, which runs every check those
-  hooks run, from the plain map `DeskLive` hands the panel
-  (`TaskWriteGate.authz/1`). A refusal comes back in the hooks' own words and
-  nothing is read or written.
+  `QuotaGate`). `toggle/3` runs the same checks at the press with
+  `Desk.TaskWriteGate.check/2` and derives the worker from the principal
+  that passed them.
   """
 
   alias Barkpark.Content.CallerContext
@@ -43,21 +39,17 @@ defmodule BarkparkWeb.Studio.Desk.TaskStatus do
   alias BarkparkWeb.TasksController
   alias BarkparkWeb.TasksController.Params
 
-  @typedoc "Who acts: the desk's worker id, and the API token behind it, if any."
-  @type actor :: %{worker: String.t(), token_id: term()}
+  @typedoc "The desk's worker id and the verified principal behind it."
+  @type actor ::
+          %{worker: String.t(), user_id: String.t()} | %{worker: String.t(), token_id: String.t()}
 
-  @doc """
-  The desk's actor for the signed-in principal, or nil when there is none: an
-  account is `desk:<user id>`, an API-token session `desk:token-<token id>`.
-  """
-  @spec actor(map()) :: actor() | nil
-  def actor(%{current_user: %{id: id}}) when not is_nil(id),
-    do: %{worker: "desk:#{id}", token_id: nil}
+  defp actor(%{current_user: %{id: id}}) when not is_nil(id),
+    do: %{worker: "desk:#{id}", user_id: id}
 
-  def actor(%{api_token: %{id: id}}) when not is_nil(id),
+  defp actor(%{api_token: %{id: id}}) when not is_nil(id),
     do: %{worker: "desk:token-#{id}", token_id: id}
 
-  def actor(_assigns), do: nil
+  defp actor(_assigns), do: nil
 
   @doc """
   Turns the task `id` Done, or open again when it is Done, if
@@ -65,12 +57,13 @@ defmodule BarkparkWeb.Studio.Desk.TaskStatus do
   `:dataset`, `:workspace_id` and `:project_id`. Returns `:ok`, or
   `{:error, words}` with the refusal as the API (or the gate) words it.
   """
-  @spec toggle(String.t(), actor() | nil, map() | nil, keyword()) :: :ok | {:error, String.t()}
-  def toggle(id, actor, authz, opts) do
-    if is_nil(actor) do
+  @spec toggle(String.t(), map() | nil, keyword()) :: :ok | {:error, String.t()}
+  def toggle(id, authz, opts) do
+    if is_nil(actor(authz)) do
       {:error, Errors.to_envelope({:error, :unauthorized}).message}
     else
-      with :ok <- TaskWriteGate.check(authz, {:change, id}), do: act(id, actor, authz, opts)
+      with {:ok, resolved_authz} <- TaskWriteGate.check(authz, {:change, id}),
+           do: act(id, actor(resolved_authz), resolved_authz, opts)
     end
   end
 
@@ -115,7 +108,7 @@ defmodule BarkparkWeb.Studio.Desk.TaskStatus do
   defp done?(%Document{content: content}), do: (content || %{})["lifecycle_status"] == "done"
 
   defp reopen(doc, actor) do
-    case Tasks.stage(doc.id, "open", caller(actor)) do
+    case Tasks.stage(doc.id, "open", stage_caller(actor)) do
       {:ok, _doc} -> :ok
       {:error, {:read_only_fields, _}} = error -> error
       {:error, reason} -> {:error, words(reason, :stage)}
@@ -180,8 +173,11 @@ defmodule BarkparkWeb.Studio.Desk.TaskStatus do
     end
   end
 
-  defp caller(%{token_id: nil}), do: []
+  defp stage_caller(%{user_id: id}), do: [caller_user_id: id]
+  defp stage_caller(actor), do: caller(actor)
+
   defp caller(%{token_id: id}), do: [caller_token_id: id]
+  defp caller(%{user_id: _id}), do: []
 
   defp not_ready(doc, worker) do
     body = TasksController.not_ready_arm(doc, worker)

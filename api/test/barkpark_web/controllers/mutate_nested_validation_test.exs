@@ -13,7 +13,7 @@ defmodule BarkparkWeb.MutateNestedValidationTest do
   alias Barkpark.Content
   alias Barkpark.Content.Validation
 
-  setup do
+  setup tags do
     dataset = "e111enf_#{System.unique_integer([:positive])}"
     token = "barkpark-dev-token-e111-#{System.unique_integer([:positive])}"
 
@@ -71,6 +71,25 @@ defmodule BarkparkWeb.MutateNestedValidationTest do
                   %{"name" => "title", "type" => "string", "validation" => %{"required" => true}}
                 ]
               }
+            },
+            %{
+              "name" => "contributors",
+              "type" => "arrayOf",
+              "of" => [
+                %{
+                  "name" => "authorLink",
+                  "type" => "reference",
+                  "validation" => %{
+                    "required" => true,
+                    "level" => Map.get(tags, :required_level, "error")
+                  }
+                },
+                %{
+                  "name" => "note",
+                  "type" => "composite",
+                  "fields" => [%{"name" => "text", "type" => "string"}]
+                }
+              ]
             }
           ]
         },
@@ -78,28 +97,27 @@ defmodule BarkparkWeb.MutateNestedValidationTest do
         scope
       )
 
-    %{token: token, dataset: dataset, type: type}
+    %{token: token, dataset: dataset, type: type, scope: scope}
   end
 
   defp create(ctx, doc_id, content) do
+    mutate(ctx, [
+      %{
+        "create" => %{
+          "_id" => doc_id,
+          "_type" => ctx.type,
+          "title" => "Page",
+          "content" => content
+        }
+      }
+    ])
+  end
+
+  defp mutate(ctx, mutations) do
     scoped_conn()
     |> put_req_header("authorization", "Bearer " <> ctx.token)
     |> put_req_header("content-type", "application/json")
-    |> post(
-      "/v1/data/mutate/#{ctx.dataset}",
-      Jason.encode!(%{
-        "mutations" => [
-          %{
-            "create" => %{
-              "_id" => doc_id,
-              "_type" => ctx.type,
-              "title" => "Page",
-              "content" => content
-            }
-          }
-        ]
-      })
-    )
+    |> post("/v1/data/mutate/#{ctx.dataset}", Jason.encode!(%{"mutations" => mutations}))
   end
 
   test "a required miss inside the named seo type and inside a banners row is refused 422, keyed by the top-level field with the path in the message",
@@ -142,5 +160,48 @@ defmodule BarkparkWeb.MutateNestedValidationTest do
       })
 
     assert resp.status == 200, resp.resp_body
+  end
+
+  for mode <- [:advisory, :enforced] do
+    @tag mode: mode
+    test "publishing a stored mixed array with a blank required reference is refused in #{mode} mode",
+         ctx do
+      Application.put_env(:barkpark, Validation, enforce_datasets: [])
+      doc_id = "mixed-required"
+      rows = [%{"_type" => "note", "_key" => "a"}, %{"_type" => "authorLink", "_key" => "b"}]
+      body = json_response(create(ctx, doc_id, %{"contributors" => rows}), 200)
+
+      assert [%{"message" => message}] =
+               Enum.filter(body["warnings"], &(&1["code"] == "schema_validation"))
+
+      assert message =~ "/contributors/1: Required"
+
+      if ctx.mode == :enforced,
+        do: Application.put_env(:barkpark, Validation, enforce_datasets: [ctx.dataset])
+
+      resp = mutate(ctx, [%{"publish" => %{"id" => doc_id, "type" => ctx.type}}])
+
+      assert %{
+               "code" => "validation_failed",
+               "details" => %{"contributors" => ["Contributors row 2 is empty" <> _]}
+             } = json_response(resp, 422)["error"]
+
+      assert {:error, :not_found} = Content.get_document(doc_id, ctx.type, ctx.dataset, ctx.scope)
+
+      assert {:ok, draft} =
+               Content.get_document("drafts." <> doc_id, ctx.type, ctx.dataset, ctx.scope)
+
+      assert draft.content["contributors"] == rows
+    end
+  end
+
+  @tag required_level: "warning"
+  test "a warning-level required reference member does not block publish", ctx do
+    doc_id = "mixed-warning"
+    rows = [%{"_type" => "note", "_key" => "a"}, %{"_type" => "authorLink", "_key" => "b"}]
+    assert create(ctx, doc_id, %{"contributors" => rows}).status == 200
+    assert mutate(ctx, [%{"publish" => %{"id" => doc_id, "type" => ctx.type}}]).status == 200
+    assert {:ok, published} = Content.get_document(doc_id, ctx.type, ctx.dataset, ctx.scope)
+    assert published.content["contributors"] == rows
   end
 end

@@ -14,7 +14,10 @@ defmodule BarkparkWeb.LoginTicketExchangeTest do
   """
   use BarkparkWeb.ConnCase, async: true
 
+  import Ecto.Query
+
   alias Barkpark.Accounts
+  alias Barkpark.Audit.Event
   alias Barkpark.Auth
   alias Barkpark.Auth.LoginTicket
   alias Barkpark.Repo
@@ -87,6 +90,35 @@ defmodule BarkparkWeb.LoginTicketExchangeTest do
       |> get("/v1/auth/me")
 
     assert json_response(me, 200)["user"]["email"] == @email
+  end
+
+  test "a Cloud team role change writes one audit row when the seat is synced" do
+    assert exchange(mint!()).status == 201
+    user = Accounts.get_user_by_email(@email)
+    %{id: workspace_id} = Tenancy.get_default_workspace()
+
+    for _ <- 1..2 do
+      assert exchange(mint!(%{role: "admin"})).status == 201
+      assert %{role: "admin"} = TenancyAuth.membership(user, workspace_id)
+    end
+
+    assert [event] =
+             Repo.all(
+               from e in Event,
+                 where:
+                   e.workspace_id == ^workspace_id and e.action == "role_changed" and
+                     e.subject == ^user.id
+             )
+
+    assert event.category == "membership"
+    assert event.actor_type == "cloud"
+    assert event.actor_id == "seat_sync"
+
+    assert event.metadata == %{
+             "principal_type" => "user",
+             "from_role" => "member",
+             "to_role" => "admin"
+           }
   end
 
   test "denied: a replayed ticket" do

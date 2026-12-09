@@ -12,6 +12,7 @@ defmodule Barkpark.Seeds.Demo do
   alias Barkpark.Auth.ApiToken
   alias Barkpark.Seeds.Shared
   alias Barkpark.Tenancy.Auth, as: TenancyAuth
+  alias Barkpark.Tenancy.Members
 
   @doc "Seed the demo schemas, documents, and dev token under `scope`."
   def seed(scope) do
@@ -33,18 +34,11 @@ defmodule Barkpark.Seeds.Demo do
         visibility: "public",
         dataset: dataset,
         # surface (pd-doctrine t7, rule 4): title / excerpt / body / featured image
-        # read as the article → "body"; slug / status / dates / byline relation /
+        # read as the article → "body"; slug / dates / byline relation /
         # trade flags live in the WP-style right rail → "sidebar".
         fields: [
           %{name: "title", title: "Title", type: "string", surface: "body"},
           %{name: "slug", title: "Slug", type: "slug", surface: "sidebar"},
-          %{
-            name: "status",
-            title: "Status",
-            type: "select",
-            options: ["draft", "published", "archived"],
-            surface: "sidebar"
-          },
           %{name: "publishedAt", title: "Published At", type: "datetime", surface: "sidebar"},
           %{name: "excerpt", title: "Excerpt", type: "text", rows: 3, surface: "body"},
           %{name: "body", title: "Body", type: "richText", surface: "body"},
@@ -68,7 +62,7 @@ defmodule Barkpark.Seeds.Demo do
         # Explicit Expectation (Exp-P1, barkpark-u7q5). SOFT layout: title → slug →
         # hero → body free-content region. `featuredImage` is the post's hero field
         # (post has no field literally named "hero"). `prefill` is the create-time
-        # scaffold; `status` defaults to "draft", `featured` to false.
+        # scaffold defaults `featured` to false.
         #
         # CARDINALITY (EX1, barkpark-q39y): title / slug / featuredImage are expected
         # exactly ONCE and HARD-enforced (`max: 1, enforce: true`) — the slash menu
@@ -81,7 +75,6 @@ defmodule Barkpark.Seeds.Demo do
           %{kind: "region", name: "body"}
         ],
         prefill: %{
-          "status" => "draft",
           "featured" => false
         }
       },
@@ -634,9 +627,13 @@ defmodule Barkpark.Seeds.Demo do
         existing =
           if is_nil(existing.workspace_id) do
             {:ok, updated} =
-              existing
-              |> ApiToken.changeset(%{workspace_id: scope.workspace_id})
-              |> Repo.update()
+              Repo.transact(fn ->
+                Members.lock_workspace_table_for_seats!()
+
+                existing
+                |> ApiToken.changeset(%{workspace_id: scope.workspace_id})
+                |> Repo.update()
+              end)
 
             updated
           else

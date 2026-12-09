@@ -11,6 +11,11 @@
   ],
   "notCovered": [
     {
+      "name": "the selection highlight",
+      "case": true,
+      "why": "The shared ::selection rule in base.css paints selected text. The check hides the highlight before measuring the text."
+    },
+    {
       "name": "items",
       "why": "A ui-command can take its commands as data (the items property), and UI SDK then writes the list itself. Every command here is composed in example.html, so the list is UI SDK's printed markup with no script."
     },

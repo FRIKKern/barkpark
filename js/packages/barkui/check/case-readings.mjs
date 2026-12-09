@@ -1,4 +1,4 @@
-// Each selftest case's seconds on CI's hosted runner, as the job printed them ("pass <name> (<s>s)").
+// Each selftest case's seconds, as the job printed them ("pass <name> (<s>s)"). Hosted runs carry their job IDs.
 // check/capacity.mjs's caseLimitsWrong holds every case under its share of the one limit by these.
 // Refresh a job's readings together from its PR's hosted run and keep any cases it did not run with their source.
 export const CASE_READINGS = {
@@ -19,7 +19,15 @@ export const CASE_READINGS = {
       "two pages at once: the skins light reads line for line on two pages what it reads on one": 27.0,
       "two pages at once: a view whose reading changes on the second page alone is seen by the compare, by its name": 26.7,
       "a job reads its parts with every part's sheet: a rule of a part outside the job that styles its stage is read": 1.3,
-      "a part is read with every other stage hidden but the one that follows it: another part's stage on the job's page draws nothing on its page": 8.2,
+    },
+  },
+  localStageOverlap: {
+    // Mac Studio, Node 22, Playwright Chromium 1243. Replace with the first hosted readings after splitting the cases.
+    cases: {
+      "a part is read with every other stage hidden but the one that follows it: another part's stage on the job's page draws nothing on its page": 7.4,
+      "paint from a stage turns an earlier part red and leaves its immediate predecessor green": 7.9,
+      "another stage's paint, as faint as the design's faintest shadow, turns a part red": 15.0,
+      "a stage with no visible clip in one view turns its part red": 5.8,
     },
   },
   surfaces: {
@@ -152,7 +160,7 @@ export const CASE_READINGS = {
       "a check run that passes its ceiling stops there, failing, with the sentence": 0.6,
       "a selftest whose last case passes its ceiling stops there, failing, with the sentence": 0.6,
       "top layer: boxes no layer names that never open while the check looks fail by name, wherever they come from: late, made and gone, in a late shadow root, by a frame, parsed from markup, or at load": 16.9,
-      "top layer: what would take the page out of the census's sight is refused by name: a page the check did not open, window.open, and markup written into the parsed page (document.write)": 14.1,
+      "top layer: what would take the page out of the census's sight is refused by name: a page the check did not open, window.open, markup written into the parsed page (document.write), and markup that declares a shadow root (setHTMLUnsafe, setHTML, parseHTMLUnsafe, parseHTML)": 14.1,
       "top layer: the part's context holds the check's own two pages and no other, known by identity": 1.4,
       "the same box over two grounds of the page reads two ways: the ground is what is behind it, not its parent": 3.4,
       "skipped captures: a capture the reading needs, skipped by a wrong answer, is red by name and never green: the one behind a box with no fill, and the one with every graphic unpainted": 3.8,

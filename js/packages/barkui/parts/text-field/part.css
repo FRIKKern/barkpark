@@ -5,8 +5,7 @@
    :placeholder-shown, :user-invalid) waits for the check to read states a person changes by typing.
    The focus ring is base.css's, drawn once for every part; UI SDK's own sheet also turns the edge to
    --ui-ring-border on :focus-visible.
-   The check does not read the colour of selected text or the browser's autofill fill; this part sets
-   neither and claims neither. */
+   The check does not read the browser's autofill colours. */
 [data-slot="field"] {
   --bark-field-width: calc(var(--ui-spacing) * 64);
   --bark-field-label-text: 0.8125rem;

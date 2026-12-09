@@ -89,6 +89,49 @@ defmodule Barkpark.Repo do
     otp_app: :barkpark,
     adapter: Ecto.Adapters.Postgres
 
+  defoverridable transact: 2
+
+  @doc """
+  Runs a callback after the current transaction commits, or immediately
+  outside a transaction. Rollback discards the callback.
+  """
+  @spec after_commit((-> term())) :: :ok
+  def after_commit(callback) when is_function(callback, 0) do
+    key = {__MODULE__, :after_commit, get_dynamic_repo()}
+
+    case Process.get(key) do
+      nil -> callback.()
+      callbacks -> Process.put(key, [callback | callbacks])
+    end
+
+    :ok
+  end
+
+  # Ecto's transaction/2 delegates here, including transactions using Multi.
+  # Nested calls join the outer transaction and share its callback queue.
+  def transact(fun_or_multi, opts) do
+    key = {__MODULE__, :after_commit, get_dynamic_repo()}
+
+    if Process.get(key) do
+      super(fun_or_multi, opts)
+    else
+      Process.put(key, [])
+
+      try do
+        super(fun_or_multi, opts)
+      else
+        {:ok, _} = result ->
+          key |> Process.delete() |> Enum.reverse() |> Enum.each(& &1.())
+          result
+
+        error ->
+          error
+      after
+        Process.delete(key)
+      end
+    end
+  end
+
   # Postgres accepts a bare integer (milliseconds) or an integer plus a unit.
   # This is the ONLY thing standing between a caller-supplied value and a `SET`
   # statement — `SET` takes no bind parameters, so the value must be
