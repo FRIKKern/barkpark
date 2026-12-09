@@ -17,11 +17,22 @@
 //   is read on arrival. A root comes to exist in these ways only, each seen at once or refused by name:
 //   - a script calls attachShadow: a hook set in the page before any of its script tells the census at once,
 //     wherever the host stands (tellRoots, below; the page cannot take it away);
-//   - the parser meets a declared root while it parses example.html: refused as the part is read (build/parts.mjs);
-//   - markup is written into the parsed document (document.write, writeln or open): refused by name (tellRoots);
-//   - script parses markup that declares a root (shadowrootmode) with setHTMLUnsafe or parseHTMLUnsafe, the two
-//     calls that make declared roots: refused by name, and nothing is parsed (tellRoots). Markup with no declared
-//     root parses as usual; innerHTML and the other parsing calls never make a root;
+//   - a script clones a host whose root is clonable (cloneNode, importNode or a range's cloneContents; a range's
+//     extractContents moves it): the copy is told as the call returns, so each open root in it is watched from then
+//     (tellRoots);
+//   - the parser meets a declared root while it parses example.html: refused as the part is read, by the word
+//     shadowroot on any line (build/parts.mjs);
+//   - markup is written into the document (document.write or writeln): once it is parsed, any write, and
+//     document.open, is refused by name; while it is parsing, written markup is parsed like the rest, so a write
+//     that may name a declared root (shadowroot, the name split across two writes too) is refused by name and
+//     writes nothing (tellRoots);
+//   - script parses markup that declares a root (shadowrootmode) with setHTMLUnsafe, setHTML, parseHTMLUnsafe or
+//     parseHTML, the calls that make declared roots (the two safe ones when their sanitizer lets the template
+//     through): refused by name, and nothing is parsed (tellRoots). The two Unsafe ones also refuse plain markup
+//     under Trusted Types while a default policy is set or with an options object, either of which can rewrite it
+//     inside the call. Markup with no declared root parses as usual. innerHTML, outerHTML, insertAdjacentHTML,
+//     createContextualFragment, DOMParser and a write into another document parse a declared root as a plain
+//     template and make no root;
 //   - another window attaches one with its own attachShadow: every frame in the page and window.open are refused
 //     by name, and the part's context holds the check's own two pages and no other: any other page is refused by
 //     name.
@@ -152,16 +163,25 @@ export const UNNAMED = (at) => `${at} is open in the top layer during the readin
 export const UNNAMED_CAN = (at) => `${at} can open in the top layer (a dialog, or it carries popover), and no layer in part.json names it`
 /** The fail for a frame anywhere in the page: another window, whose attachShadow and boxes the census does not watch. */
 export const FRAME = (at) => `${at} is a frame, another window in the page, which the check does not watch; a part makes none`
-/** The fail for a parsing call given markup that declares a shadow root: such a root comes with no attachShadow call. */
-const PARSED_ROOT = (call) => `the page called ${call} with markup that declares a shadow root (shadowrootmode), or with markup a default Trusted Types policy may rewrite, which the check refuses: a declared root comes with no attachShadow call, so the check does not see it at once`
+/** Why a declared shadow root is refused: it comes with no attachShadow call. */
+const UNSEEN = 'a declared root comes with no attachShadow call, so the check does not see it at once'
+/** The fail for a parsing call given markup that declares a shadow root. The Unsafe calls take plain markup a
+    default Trusted Types policy may rewrite inside the call, after the check reads it. */
+const PARSED_ROOT = (call) => `the page called ${call} with markup that declares a shadow root (shadowrootmode), or with plain markup while a default Trusted Types policy is set or with an options object, either of which can rewrite it after the check reads it, which the check refuses: ${UNSEEN}`
+const SANITIZED_ROOT = (call) => `the page called ${call} with markup that declares a shadow root (shadowrootmode), which the check refuses: the sanitizer keeps a declared root when its options let the template through, and ${UNSEEN}`
+const WRITTEN_ROOT = (call) => `the page called ${call} while it was parsing, with markup that may declare a shadow root (shadowroot), or with plain markup while a default Trusted Types policy is set, which the check refuses: markup written then is parsed like the rest, and ${UNSEEN}`
 /** The fail for a call the page's world refuses (tellRoots): the call, and why. */
 export const REFUSED = {
   'window.open': 'the page called window.open, which the check refuses: another window, which the check does not watch',
   'document.write': 'the page called document.write after it was parsed, which the check refuses: it starts the document again, and the check\'s watch with it',
   'document.writeln': 'the page called document.writeln after it was parsed, which the check refuses: it starts the document again, and the check\'s watch with it',
+  'document.write declared': WRITTEN_ROOT('document.write'),
+  'document.writeln declared': WRITTEN_ROOT('document.writeln'),
   'document.open': 'the page called document.open, which the check refuses: it starts the document again, and the check\'s watch with it',
   setHTMLUnsafe: PARSED_ROOT('setHTMLUnsafe'),
   parseHTMLUnsafe: PARSED_ROOT('parseHTMLUnsafe'),
+  setHTML: SANITIZED_ROOT('setHTML'),
+  parseHTML: SANITIZED_ROOT('parseHTML'),
   page: 'another page came into the part\'s context, which the check refuses: the context holds the check\'s own two pages and no other',
 }
 /** The fail for a census set on a context that does not hold exactly the check's own two pages. */
@@ -294,7 +314,9 @@ function census(placement, script) {
   addEventListener('barkui-census-roots', (e) => takeConnected(e.relatedTarget), true)
   // The host, at once inside attachShadow, before the page can put anything in its new root.
   addEventListener('barkui-census-root', (e) => takeConnected(e.composedPath()[0]), true)
-  for (const at of ['window.open', 'document.write', 'document.writeln', 'document.open', 'setHTMLUnsafe', 'parseHTMLUnsafe'])
+  // Each call REFUSED names (tellRoots).
+  const calls = ['window.open', 'document.write', 'document.writeln', 'document.write declared', 'document.writeln declared', 'document.open', 'setHTMLUnsafe', 'parseHTMLUnsafe', 'setHTML', 'parseHTML']
+  for (const at of calls)
     addEventListener(`barkui-census-${at}`, () => seen.has(at) || seen.set(at, { of: null, kind: 'call' }), true)
   globalThis.__barkPlacement = (part) => {
     // Every box seen so far, even one given popover and gone again since the last delivery.
@@ -320,15 +342,16 @@ function census(placement, script) {
 }
 
 /** Runs in the page's own world before any of its script, in this window and in every frame (it is serialised).
-    attachShadow tells the census each host the moment its root exists, by an event the census hears first. What
-    would put a window or a document out of the census's sight is refused and told by name instead: window.open, and
-    document.open, write and writeln once the document is parsed (while it is parsing, written markup is parsed like
-    the rest), and setHTMLUnsafe and parseHTMLUnsafe given markup that may declare a shadow root, which parse
-    nothing. Attribute mutations bring a style attribute up to date before replacing or removing it. Chromium
-    serialises writes through el.style or attributeStyleMap on read, and placement needs that value in the
-    mutation record (placement.mjs). Lifecycle and DOM hooks start observation before custom element reactions
-    and mutations can change markup just parsed into a root. Mutation hooks also let placement observe detached
-    trees before they change. The page cannot remove or replace these hooks. */
+    attachShadow tells the census each host the moment its root exists, by an event the census hears first, and a
+    clone that carries an open root is told as the call that made it returns. What would put a window or a document
+    out of the census's sight is refused and told by name instead: window.open, and document.open, write and writeln
+    once the document is parsed; a write while it is parsing that may declare a shadow root; and setHTMLUnsafe,
+    setHTML, parseHTMLUnsafe and parseHTML given markup that may declare one, which parse nothing. Attribute
+    mutations bring a style attribute up to date before replacing or removing it. Chromium serialises writes through
+    el.style or attributeStyleMap on read, and placement needs that value in the mutation record (placement.mjs).
+    Lifecycle and DOM hooks start observation before custom element reactions and mutations can change markup just
+    parsed into a root. Mutation hooks also let placement observe detached trees before they change. The page cannot
+    remove or replace these hooks. */
 function tellRoots() {
   const [apply, define, send, Ev, win, doc] = [Reflect.apply, Object.defineProperty, EventTarget.prototype.dispatchEvent, Event, window, document]
   const { get: read, deleteProperty } = Reflect
@@ -337,6 +360,19 @@ function tellRoots() {
   const { prototype: element } = Element
   const { prototype: shadow } = ShadowRoot
   const getAttr = element.getAttribute
+  const [elementAll, fragmentAll, documentAll] = [element, DocumentFragment.prototype, Document.prototype].map((p) => p.querySelectorAll)
+  const { get: rootOf } = descriptor(element, 'shadowRoot')
+  const { get: lengthOf } = descriptor(NodeList.prototype, 'length')
+  const { slice } = String.prototype
+  const { exec } = RegExp.prototype
+  // A declared root's attribute, and the word any of its attributes starts with.
+  const [declaration, rootName] = [/shadowrootmode/i, /shadowroot/i]
+  const { trustedTypes, TrustedHTML } = win
+  const isTrustedHTML = trustedTypes?.isHTML
+  const isTrusted = (value) => !!isTrustedHTML && apply(isTrustedHTML, trustedTypes, [value])
+  const trustedText = TrustedHTML?.prototype.toString
+  const policyOf = trustedTypes && descriptor(getPrototypeOf(trustedTypes), 'defaultPolicy')?.get
+  const emptyHTML = trustedTypes ? trustedTypes.emptyHTML : ''
   const [attach, write, writeln, ready] = [Element.prototype.attachShadow, Document.prototype.write, Document.prototype.writeln, descriptor(Document.prototype, 'readyState').get]
   const tell = (target, type) => apply(send, target, [new Ev(type, { bubbles: true, composed: true })])
   const fix = (o, k, value) => define(o, k, { value, writable: false, enumerable: true, configurable: false })
@@ -497,23 +533,6 @@ function tellRoots() {
 
   const attributeOwners = new WeakMap()
   const optionOwners = new WeakMap()
-  // A frozen callback can reach a parsed shadow tree through traversal and mutate it through a native indexed setter.
-  // Start observation on the read. The cached getRootNode keeps light DOM reads out of the census.
-  for (const name of ['parentNode', 'parentElement', 'childNodes', 'firstChild', 'lastChild', 'nextSibling', 'previousSibling']) {
-    watchRootAccessor(node, name)
-  }
-  watchMethods(node, ['getRootNode'], ensureShadowRoot)
-  for (const prototype of [element, DocumentFragment.prototype]) {
-    for (const name of ['children', 'firstElementChild', 'lastElementChild']) watchRootAccessor(prototype, name)
-    watchMethods(prototype, ['querySelector', 'querySelectorAll'], ensureShadowRoot)
-  }
-  for (const name of ['nextElementSibling', 'previousElementSibling']) watchRootAccessor(element, name)
-  watchMethods(element, ['getElementsByTagName', 'getElementsByTagNameNS', 'getElementsByClassName'], ensureShadowRoot)
-  watchMethods(shadow, ['getElementById'], ensureShadowRoot)
-  watchGetter(element, 'shadowRoot', watchShadowOnce)
-  watchGetter(ElementInternals.prototype, 'shadowRoot', (root) => {
-    if (root.mode === 'open') watchShadowOnce(root)
-  })
   watchGetter(element, 'attributes', (attrs, el) => {
     watchParent(el)
     apply(setOwner, attributeOwners, [attrs, el])
@@ -596,21 +615,19 @@ function tellRoots() {
     watchRoots(el)
     watchRoots(parent)
   })
-  // setHTMLUnsafe and parseHTMLUnsafe are the calls that make declared roots after the document is parsed: given
-  // markup that declares one, each is refused by name and parses nothing. The markup is read once, as the call reads
-  // it. A default Trusted Types policy can rewrite plain markup after this read, so plain markup is refused under one.
-  const { trustedTypes, TrustedHTML } = win
-  const isTrustedHTML = trustedTypes?.isHTML
-  const trustedText = TrustedHTML?.prototype.toString
-  const policyOf = trustedTypes && descriptor(getPrototypeOf(trustedTypes), 'defaultPolicy')?.get
-  const { exec } = RegExp.prototype
-  const declaration = /shadowrootmode/i
-  const refusing = (call, parse, refused) => function (...args) {
+  // setHTMLUnsafe, setHTML, parseHTMLUnsafe and parseHTML are the calls that make declared roots after the document
+  // is parsed (the two safe ones when their sanitizer lets the template through): given markup that declares one,
+  // each is refused by name and parses nothing. The markup is read once, as the call reads it, and the call is given
+  // what was read. The two Unsafe ones take plain markup that a default Trusted Types policy can rewrite inside the
+  // call, after this read, and a getter on their options runs inside the call too, before that policy is asked, so
+  // it can set one: plain markup is refused while a default policy is set, or with an options object.
+  const object = (value) => value !== null && (typeof value === 'object' || typeof value === 'function')
+  const refusing = (call, parse, refused, rewritable) => function (...args) {
     const markup = args[0]
     if (args.length && typeof markup !== 'symbol') {
-      const trusted = !!isTrustedHTML && apply(isTrustedHTML, trustedTypes, [markup])
+      const trusted = rewritable && isTrusted(markup)
       const html = trusted ? apply(trustedText, markup, []) : `${markup}`
-      if (apply(exec, declaration, [html]) || (!trusted && policyOf && apply(policyOf, trustedTypes, []))) {
+      if (apply(exec, declaration, [html]) || (rewritable && !trusted && policyOf && (apply(policyOf, trustedTypes, []) || object(args[1])))) {
         tell(win, `barkui-census-${call}`)
         return refused()
       }
@@ -620,13 +637,16 @@ function tellRoots() {
   }
   for (const prototype of [element, shadow]) {
     watchSetter(prototype, 'innerHTML', watchParent, watchRoots)
-    watchMethods(prototype, ['setHTML'], watchParent, watchRoots)
-    const parse = prototype.setHTMLUnsafe
-    if (parse) fix(prototype, 'setHTMLUnsafe', watching(prototype, refusing('setHTMLUnsafe', parse, () => undefined), watchParent, watchRoots))
+    for (const [name, rewritable] of [['setHTMLUnsafe', true], ['setHTML', false]]) {
+      const parse = prototype[name]
+      if (parse) fix(prototype, name, watching(prototype, refusing(name, parse, () => undefined, rewritable), watchParent, watchRoots))
+    }
   }
-  const parseDocument = Document.parseHTMLUnsafe
-  // A refused parse gives back an empty document, as for empty markup.
-  if (parseDocument) fix(Document, 'parseHTMLUnsafe', refusing('parseHTMLUnsafe', parseDocument, () => apply(parseDocument, Document, [''])))
+  // A refused parse gives back an empty document, parsed from empty markup no default policy sees.
+  for (const [name, rewritable] of [['parseHTMLUnsafe', true], ['parseHTML', false]]) {
+    const parse = Document[name]
+    if (parse) fix(Document, name, refusing(name, parse, () => apply(parse, Document, [rewritable ? emptyHTML : '']), rewritable))
+  }
   watchSetter(HTMLElement.prototype, 'innerText', watchParent)
   watchSetter(HTMLElement.prototype, 'outerText', watchContainer)
 
@@ -660,6 +680,26 @@ function tellRoots() {
   watchMethods(range, ['extractContents'], watchRangeContents, (_range, _args, _parent, result) => watchParent(result))
   const watchAdoption = (_doc, [target]) => watchRoots(watchArg(target))
   watchMethods(Document.prototype, ['adoptNode'], watchAdoption, (_doc, _args, _parent, result) => watchArg(result))
+  // A clone of a host whose root is clonable carries a copy of that root, made by no attachShadow call. A clone that
+  // holds an open root is told as a detached parent as the call returns, so each open root in it is watched from then.
+  const holdsRoot = (n) => {
+    const all = apply(isPrototypeOf, element, [n]) ? elementAll
+      : apply(isPrototypeOf, DocumentFragment.prototype, [n]) ? fragmentAll
+      : apply(isPrototypeOf, Document.prototype, [n]) ? documentAll
+      : null
+    if (!all) return false
+    if (all === elementAll && apply(rootOf, n, [])) return true
+    const list = apply(all, n, ['*'])
+    for (let i = 0, k = apply(lengthOf, list, []); i < k; i++) if (apply(rootOf, list[i], [])) return true
+    return false
+  }
+  const watchClone = (_target, _args, _parent, result) => {
+    if (holdsRoot(result)) watchParent(result)
+  }
+  const nothing = () => {}
+  watchMethods(node, ['cloneNode'], nothing, watchClone)
+  watchMethods(Document.prototype, ['importNode'], nothing, watchClone)
+  watchMethods(range, ['cloneContents'], nothing, watchClone)
   fix(Element.prototype, 'attachShadow', function attachShadow(init) {
     const root = apply(attach, this, [init])
     watchParent(this)
@@ -689,10 +729,26 @@ function tellRoots() {
     tell(win, 'barkui-census-document.open')
     return this
   })
+  // While the document is parsing, written markup is parsed like the rest, declared roots and all. A write whose
+  // markup may name one (shadowroot, the name split across two writes too) is refused by name and writes nothing, and
+  // so is plain markup while a default Trusted Types policy is set, which rewrites it inside the call. Each write is
+  // read once and given as read. Another document's parser makes no declared root.
+  let written = ''
   for (const [k, f] of [['write', write], ['writeln', writeln]])
     fix(Document.prototype, k, function (...a) {
-      if (this !== doc || apply(ready, doc, []) === 'loading') return apply(f, this, a)
-      tell(win, `barkui-census-document.${k}`)
+      if (this !== doc) return apply(f, this, a)
+      if (apply(ready, doc, []) !== 'loading') return void tell(win, `barkui-census-document.${k}`)
+      let text = ''
+      let plain = false
+      for (let i = 0; i < a.length; i++) {
+        const trusted = isTrusted(a[i])
+        plain ||= !trusted
+        text += trusted ? apply(trustedText, a[i], []) : `${a[i]}`
+      }
+      if (apply(exec, rootName, [written + text]) || (plain && policyOf && apply(policyOf, trustedTypes, [])))
+        return void tell(win, `barkui-census-document.${k} declared`)
+      written = apply(slice, written + text, [-9])
+      return apply(f, this, plain ? [text] : a)
     })
 }
 

@@ -102,14 +102,14 @@ const ORDER = [
 const lock = (p) => SCROLL_LOCK.find((e) => e.property === p)
 
 // Shadow roots above the stage, as the page loads: an open one attached first and the stage moved in after; a closed
-// one declared in markup, which setHTMLUnsafe refuses, so its host is a plain element; a closed one attached after the
+// one cloned from a clonable root, so its host had no attachShadow call of its own; a closed one attached after the
 // stage is already inside its host; an open one on the section that already holds the stage. Each slots the stage on.
 const SLOT = "'<div><slot></slot></div>'"
 const ABOVE_ROOTS = [
   S,
   "const sec = root.parentElement, one = document.createElement('div'), two = document.createElement('div')",
-  "const made = document.createElement('div'); made.setHTMLUnsafe('<div id=\"button-sh3\"><template shadowrootmode=\"closed\"><b><slot></slot></b></template></div>')",
-  "const three = made.firstChild ?? document.createElement('div'); three.id = 'button-sh3'",
+  "const made = document.createElement('div'); made.attachShadow({ mode: 'closed', clonable: true }).innerHTML = '<b><slot></slot></b>'",
+  "const three = made.cloneNode(); three.id = 'button-sh3'",
   "one.id = 'button-sh1'; two.id = 'button-sh2'; root.before(two); two.append(three); three.append(one)",
   `const r1 = one.attachShadow({ mode: 'open' }); r1.innerHTML = ${SLOT}; r1.firstChild[S].letterSpacing = '6px'; one.append(root)`,
   `const r2 = two.attachShadow({ mode: 'closed' }); r2.innerHTML = ${SLOT}; r2.firstChild[S].letterSpacing = '6px'`,
@@ -249,11 +249,17 @@ async function disconnectedShadowDialogs() {
       stage.append(plain)
       plain.setHTMLUnsafe('<dialog id="plain-unsafe"></dialog>')
       stage.append(Document.parseHTMLUnsafe('<dialog id="plain-document"></dialog>').body.firstChild)
+      // The safe calls too, with a sanitizer that keeps everything it may keep.
+      const keep = { sanitizer: { removeElements: [] } }
+      const safe = document.createElement('div')
+      stage.append(safe)
+      safe.setHTML('<dialog id="plain-safe"></dialog>', keep)
+      stage.append(Document.parseHTML('<dialog id="plain-safe-document"></dialog>', keep).body.firstChild)
       await new Promise((resolve) => setTimeout(resolve, 0))
       addDialog(nextTask.shadowRoot, 'detached-next-task')
     })
     const seen = await census({ name: 'button', json: {} })
-    await page.evaluate(() => {
+    const parsed = await page.evaluate(() => {
       const stage = document.querySelector('main')
       const declared = (id) => '<div><template shadowrootmode="open"><dialog id="' + id + '"></dialog></template></div>'
       const before = stage.innerHTML
@@ -262,26 +268,95 @@ async function disconnectedShadowDialogs() {
       stage.append(host)
       host.attachShadow({ mode: 'open' }).setHTMLUnsafe(declared('declared-shadow'))
       const parsed = Document.parseHTMLUnsafe(declared('declared-document'))
+      // The safe calls keep a declared root when their sanitizer lets the template through.
+      const keep = { sanitizer: { removeElements: [] } }
+      stage.setHTML(declared('declared-safe-element'), keep)
+      host.shadowRoot.setHTML(declared('declared-safe-shadow'), keep)
+      const safeParsed = Document.parseHTML(declared('declared-safe-document'), keep)
       const policy = trustedTypes.createPolicy('check', { createHTML: (html) => html })
       stage.setHTMLUnsafe(policy.createHTML(declared('declared-trusted')))
       trustedTypes.createPolicy('default', { createHTML: (html) => html + declared('declared-by-policy') })
       stage.setHTMLUnsafe('<b>Plain</b>')
-      if (stage.innerHTML !== before + '<div></div>' || host.shadowRoot.firstChild || parsed.body.firstChild || parsed.head.firstChild) {
-        throw new Error('a refused call parsed its markup')
-      }
+      const empty = (d) => !d.body.firstChild && !d.head.firstChild
+      const wrong = { stage: stage.innerHTML !== before + '<div></div>', root: !!host.shadowRoot.firstChild, document: !empty(parsed), safeDocument: !empty(safeParsed) }
+      return Object.keys(wrong).filter((k) => wrong[k]).join(', ')
     })
     const refused = await census({ name: 'button', json: {} })
     const want = {
-      seen: ['while-connected', 'connected-before-delivery', 'plain-unsafe', 'plain-document'].map((id) => UNNAMED_CAN(`dialog#${id} ""`)),
-      refused: [REFUSED.setHTMLUnsafe, REFUSED.parseHTMLUnsafe],
+      seen: ['while-connected', 'connected-before-delivery', 'plain-unsafe', 'plain-document', 'plain-safe', 'plain-safe-document'].map((id) => UNNAMED_CAN(`dialog#${id} ""`)),
+      refused: [REFUSED.setHTMLUnsafe, REFUSED.parseHTMLUnsafe, REFUSED.setHTML, REFUSED.parseHTML],
     }
     const same = (a, b) => a.length === b.length && b.every((entry) => a.includes(entry))
-    if (same(seen, want.seen) && same(refused, want.refused)) return true
-    console.log(`    expected ${JSON.stringify(want)}, found ${JSON.stringify({ seen, refused })}`)
+    if (same(seen, want.seen) && same(refused, want.refused) && !parsed) return true
+    console.log(`    expected ${JSON.stringify({ ...want, parsed: '' })}, found ${JSON.stringify({ seen, refused, parsed })}`)
     return false
   } finally {
     await browser.close()
   }
+}
+/** The census on a page of its own, `html` loaded with the census set; `run` then runs in the page. What the
+    census says after, and what `run` gave back. */
+async function censusPage(html, run) {
+  const browser = await launch()
+  try {
+    const context = await browser.newContext()
+    const page = await context.newPage()
+    const ref = await context.newPage()
+    const census = await installCensus(page, [page, ref])
+    await page.goto('data:text/html,' + encodeURIComponent(html))
+    const ran = await page.evaluate(run)
+    return { said: await census({ name: 'button', json: {} }), ran }
+  } finally {
+    await browser.close()
+  }
+}
+const sameSaid = (found, want) => {
+  const same = found.said.length === want.length && want.every((entry) => found.said.includes(entry)) && found.ran === ''
+  if (!same) console.log(`    expected ${JSON.stringify({ said: want, ran: '' })}, found ${JSON.stringify(found)}`)
+  return same
+}
+// Under require-trusted-types-for 'script', a default policy rewrites plain markup inside the call, after the
+// check reads it. A getter on the options object runs inside the call too, so it can make that policy after the
+// check looked for one; and a refused parseHTMLUnsafe that parses an empty string instead hands that string to the
+// policy as well. Each is refused by name, and nothing is parsed.
+async function trustedTypesRefusals() {
+  const csp = `<meta http-equiv="Content-Security-Policy" content="require-trusted-types-for 'script'">`
+  const found = await censusPage(`<!doctype html>${csp}<main data-part="button"></main>`, () => {
+    const stage = document.querySelector('main')
+    const declared = (id) => '<div><template shadowrootmode="open"><dialog id="' + id + '"></dialog></template></div>'
+    const wrong = []
+    // The getter makes the default policy as the call reads its options.
+    const options = {
+      get sanitizer() {
+        trustedTypes.createPolicy('default', { createHTML: (html) => (html === '' ? declared('from-empty') : html + declared('from-plain')) })
+        return undefined
+      },
+    }
+    stage.setHTMLUnsafe('<b>Plain</b>', options)
+    if (stage.firstChild) wrong.push('setHTMLUnsafe with a getter on its options parsed ' + stage.innerHTML)
+    if (!trustedTypes.defaultPolicy) trustedTypes.createPolicy('default', { createHTML: (html) => (html === '' ? declared('from-empty') : html) })
+    const named = trustedTypes.createPolicy('check', { createHTML: (html) => html })
+    const parsed = Document.parseHTMLUnsafe(named.createHTML(declared('declared-trusted')))
+    if (parsed.body.firstChild || parsed.head.firstChild) wrong.push('a refused parseHTMLUnsafe gave back ' + parsed.documentElement.outerHTML)
+    return wrong.join('; ')
+  })
+  return sameSaid(found, [REFUSED.setHTMLUnsafe, REFUSED.parseHTMLUnsafe])
+}
+// While the page is parsing, written markup is parsed like the rest, declared roots and all, so a write that
+// declares one is refused by name, the name split across two writes too; plain markup written then still parses.
+async function writtenWhileLoading() {
+  const declared = (id) => `<div id="${id}"><template shadowrootmode="open"><dialog></dialog></template></div>`
+  const found = await censusPage(`<!doctype html><main data-part="button"><script>
+document.write('<dialog id="written-plain"></dialog>')
+document.write('${declared('written')}')
+document.writeln('${declared('written-line')}')
+document.write('<div id="written-split"><template shadow')
+document.write('rootmode="open"><dialog></dialog></template></div>')
+</script></main>`, () => {
+    const made = ['written', 'written-line', 'written-split'].filter((id) => document.getElementById(id)?.shadowRoot)
+    return made.length ? 'a declared root was made: ' + made.join(', ') : ''
+  })
+  return sameSaid(found, [UNNAMED_CAN('dialog#written-plain ""'), REFUSED['document.write declared'], REFUSED['document.writeln declared']])
 }
 const SHADOW_TRACKS = SHADOW_TRACK_CASES.map((id) => rangeFixture(`shadow-${id}`)).join('\n')
 const SHADOW_MOVES = `
@@ -442,6 +517,12 @@ const DETACHED_MUTATIONS = `
         write(span, 'color: red')
         shadow.innerHTML = '<span id="button-detached-shadow-html" ' + S + '="color:red"></span>'
         shadow.innerHTML = ''
+        // A nested root cloned from a clonable one, written in the same task.
+        const source = document.createElement('div')
+        source.attachShadow({ mode: 'open', clonable: true }).innerHTML = '<span id="button-detached-nested-write"></span>'
+        const nested = shadow.appendChild(source.cloneNode())
+        write(nested.shadowRoot.firstElementChild, 'color: red')
+        shadow.innerHTML = ''
 
         replacedHost.remove()
         replacedHost.shadowRoot.firstElementChild.outerHTML = '<div id="button-detached-replacement" data-part="button"></div>'
@@ -487,6 +568,56 @@ const extract = (id) => {
   const selection = document.createRange()
   selection.selectNode(track)
   return { input, track, slider, fragment: selection.extractContents() }
+}
+`
+
+// A host whose open root was attached in another document, adopted into the stage while the stage is connected and
+// while it is detached, each written in its root in the same task.
+const SHADOW_ADOPTION_WRITES = `
+const elsewhere = document.implementation.createHTMLDocument()
+const hostElsewhere = (id) => {
+  const host = elsewhere.createElement('div')
+  elsewhere.body.append(host)
+  host.attachShadow({ mode: 'open' }).innerHTML = '<span id="button-' + id + '"></span>'
+  return host
+}
+const connectedHost = hostElsewhere('adopted-root-connected')
+root.append(connectedHost)
+write(connectedHost.shadowRoot.firstElementChild, 'color: red')
+
+const detachedHost = hostElsewhere('adopted-root-detached')
+const parent = root.parentElement, next = root.nextSibling
+root.remove()
+root.append(detachedHost)
+write(detachedHost.shadowRoot.firstElementChild, 'color: red')
+parent.insertBefore(root, next)
+`
+
+// A caption whose host's open root is clonable, copied by each call that clones, and put into the stage by the
+// table's caption setter, which inserts it with no insertion method; its styled option is then removed by index,
+// reached by plain traversal. Only the copy itself is ever told, as the call that made it returns.
+const CLONE_WAYS = ['clone-node', 'import-node', 'clone-contents']
+const CLONED_ROOT_WRITES = `
+const copies = {
+  'clone-node': (caption) => caption.cloneNode(true),
+  'import-node': (caption) => document.importNode(caption, true),
+  'clone-contents': (caption) => {
+    const range = document.createRange()
+    range.selectNode(caption)
+    return range.cloneContents().firstChild
+  },
+}
+for (const way of ${JSON.stringify(CLONE_WAYS)}) {
+  const caption = document.createElement('caption')
+  document.createElement('div').append(caption)
+  const source = caption.appendChild(document.createElement('div'))
+  source.attachShadow({ mode: 'open', clonable: true }).innerHTML = '<select><option id="button-cloned-' + way + '" ' + S + '="color: red">Cloned</option></select>'
+  const table = root.appendChild(document.createElement('table'))
+  const copy = copies[way](caption)
+  table.caption = copy
+  const select = copy.firstChild.shadowRoot.firstChild
+  select[0] = null
+  if (select.length) throw new Error('the option is still in place')
 }
 `
 
@@ -713,6 +844,8 @@ export const PLACEMENT_CASES = [
       'a dialog in a detached shadow root stays out of the top-layer census': (p) => !said(p).includes('button-detached-shadow-dialog'),
       'a dialog in a shadow root attached after its host left stays out of the census': (p) => !said(p).includes('button-late-shadow-dialog'),
       'a shadow root contributes dialogs added while its host is connected, and markup that declares a root is refused by name': disconnectedShadowDialogs,
+      'under a Trusted Types policy, a getter on the options and a refused parseHTMLUnsafe make no root, and both are refused by name': trustedTypesRefusals,
+      'markup written while the page is parsing that declares a root is refused by name, and plain markup written then parses': writtenWhileLoading,
     }),
   },
   {
@@ -765,6 +898,7 @@ export const PLACEMENT_CASES = [
       'opacity: 1 after a second wrapper removal fails with its value': opaqueRangeFail('double-removal'),
       'a transient write in a new detached shadow root fails by name': has(NOT_PLACEMENT('span#button-detached-shadow-write ""', 'color')),
       'a pre-styled child of a detached shadow root fails by name': has(NOT_PLACEMENT('span#button-detached-shadow-html ""', 'color')),
+      'a synchronous write in a cloned nested shadow root fails by name': has(NOT_PLACEMENT('span#button-detached-nested-write ""', 'color')),
       'outerHTML in a detached shadow root does not register a stage': (p) => !has(OUT_OF_DOCUMENT('div#button-detached-replacement[data-part="button"]'))(p),
       'Range.insertNode into an unrelated detached slider clears former ownership': rangePass('range-insert'),
       'color on a wrapper in the same task as detachment fails by name': has(ON_ANCESTOR('div#button-detached-outer', 'color')),
@@ -796,7 +930,7 @@ export const PLACEMENT_CASES = [
   {
     name: 'placement: on an element that holds a stage, a property off the scroll lock on the root element, the scroll lock on body with no dialog open, and any property on a wrapper fail by name',
     only: ['pressed'],
-    plant: all((d) => inDemo(d, `${ABOVE}\n${transientWrite}\n${OFFSCREEN_STAGE_WRITES}\n${SHADOW_CALLBACK_STYLES}`)),
+    plant: all((d) => inDemo(d, `${ABOVE}\n${transientWrite}\n{\n${SHADOW_ADOPTION_WRITES}\n}\n{\n${CLONED_ROOT_WRITES}\n}\n${OFFSCREEN_STAGE_WRITES}\n${SHADOW_CALLBACK_STYLES}`)),
     expect: each({
       'color on the root element fails by name': has(NOT_LOCK('html', 'color')),
       'the scroll lock on body with no dialog open fails by name': has(NO_DIALOG('body', 'overflow-y')),
@@ -827,6 +961,9 @@ export const PLACEMENT_CASES = [
       'a style parsed into a root on a child removed inside connectedCallback fails by name': colorFail('remove-prestyled'),
       'a style parsed into a root emptied inside connectedCallback fails by name': colorFail('clear-prestyled'),
       'a color set through the style map inside a constructor fails by name': colorFail('constructor-map', 'check-shadow-constructor'),
+      'a write in a root attached in another document, its host adopted into the connected stage, fails by name': colorFail('adopted-root-connected'),
+      'a write in a root attached in another document, its host adopted into the detached stage, fails by name': colorFail('adopted-root-detached'),
+      ...Object.fromEntries(CLONE_WAYS.map((way) => [`a styled option in a root copied by ${way}, put in by the caption setter and removed by index, fails by name`, has(NOT_PLACEMENT(`option#button-cloned-${way} "Cloned"`, 'color'))])),
       'a later write on a loose adopted stage fails by name': colorFail('adopted-loose', 'div'),
       'a later write on an adopted stage in the offscreen body fails by name': colorFail('adopted-in-body', 'div'),
     }),
@@ -843,15 +980,13 @@ export const PLACEMENT_CASES = [
     }),
   },
   {
-    name: 'placement: an element that holds a stage and hosts a shadow root fails by name, whatever its mode, and whether it was made before or after the stage moved in; markup that declares one parses nothing',
+    name: 'placement: an element that holds a stage and hosts a shadow root fails by name, whatever its mode, however it was made, and whether it was made before or after the stage moved in',
     only: ['pressed'],
     plant: all((d) => inDemo(d, ABOVE_ROOTS)),
     expect: each({
       'an open root attached first, the stage moved in after': has(SHADOW_ABOVE('div#button-sh1')),
       'a closed root attached after the stage was inside its host': has(SHADOW_ABOVE('div#button-sh2')),
-      // The run stops at the roots above the stage before any census look, so the refusal itself is named in the
-      // census's own case (disconnectedShadowDialogs) and the top layer's refusal case.
-      'a closed root declared in markup through setHTMLUnsafe is not parsed, so its host holds no root': (p) => !has(SHADOW_ABOVE('div#button-sh3'))(p),
+      'a closed root cloned from a clonable one, made by no attachShadow of its own': has(SHADOW_ABOVE('div#button-sh3')),
       'an open root on the section that already holds the stage': has(SHADOW_ABOVE('section#part-button')),
     }),
   },

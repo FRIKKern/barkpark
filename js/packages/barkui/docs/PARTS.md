@@ -283,7 +283,8 @@ matches; a rule or a pair nobody judges fails the part by name.
   in a second isolated world with its own copy of the helpers, so it cannot reach the check either.
   Keys, clicks and the screen-reader tree go through the browser's own CDP domains.
 - Styled only by part.css: `example.html` is markup only (no `<style>`, `<script>`, `style=`,
-  `on*=`, `<font>`, `bgcolor=` or other colour attributes, a declared shadow root, or a `<canvas>`,
+  `on*=`, `<font>`, `bgcolor=` or other colour attributes, a declared shadow root (the word `shadowroot` on
+  any line), or a `<canvas>`,
   `<iframe>`, `<video>`, `<audio>`, `<object>` or `<embed>`), and `demo.mjs` wires behaviour only. Its
   lint refuses inline styles, style attributes, new
   `<style>`/`<link>`, stylesheet edits, adopted sheets, script animations and classes part.css does
@@ -343,14 +344,21 @@ such an element in the document at load, added later, or given `popover` later, 
 before the check looks, and in each open shadow root. Every element the check sees arrive is read with its
 open shadow root, so a host that arrives carrying one (cloned, adopted) is read on arrival. A root comes to
 exist in these ways only, each seen at once or refused by name: a script calls `attachShadow` (a hook the
-check sets in the page before any of its script tells it at once, wherever the host stands); the parser
-meets a declared root in `example.html` (refused, "a declared shadow root"); markup is written into the
-parsed page (`document.write`, `writeln`, `open`: refused by name); script parses markup that declares a
-root (`shadowrootmode`) with `setHTMLUnsafe` or `parseHTMLUnsafe` (refused by name, and nothing is parsed;
-under a default Trusted Types policy, which can rewrite markup after the check reads it, plain markup is
-refused too); another window attaches one (every frame in the page and `window.open`, refused by name; the
-part's context holds the check's own two pages and no other: any other page is refused by name). Markup
-with no declared root parses as usual, and `innerHTML` and the other parsing calls never make a root. One no layer names fails by name, once per page ("… can open in the top layer (a
+check sets in the page before any of its script tells it at once, wherever the host stands); a script clones
+a host whose root is clonable (`cloneNode`, `importNode` or a range's `cloneContents`: the copy is told as
+the call returns, so each open root in it is watched from then); the parser meets a declared root in
+`example.html` (refused, "a declared shadow root", by the word `shadowroot` on any line); markup is written
+into the page (`document.write` or `writeln` once it is parsed, and `document.open`, refused by name; while
+it is parsing, a write that may name a declared root, `shadowroot`, the name split across two writes too,
+refused by name, and nothing is written); script parses markup that declares a root (`shadowrootmode`) with
+`setHTMLUnsafe`, `setHTML`, `parseHTMLUnsafe` or `parseHTML` (the two safe calls keep a declared root when
+their sanitizer lets the template through; each is refused by name, and nothing is parsed; under Trusted
+Types the two Unsafe calls also refuse plain markup while a default policy is set, or with an options object,
+either of which can rewrite markup inside the call after the check reads it); another window attaches one
+(every frame in the page and `window.open`, refused by name; the part's context holds the check's own two
+pages and no other: any other page is refused by name). Markup with no declared root parses as usual.
+`innerHTML`, `outerHTML`, `insertAdjacentHTML`, `createContextualFragment`, `DOMParser` and a write into
+another document read a declared root as a plain template and make no root. One no layer names fails by name, once per page ("… can open in the top layer (a
 dialog, or it carries popover), and no layer in part.json names it"), at the first reading or look after
 real input that follows. A box open in the top layer that no layer names also fails by name ("… is open in
 the top layer during the reading, and no layer in part.json names it") at every moment the check judges or

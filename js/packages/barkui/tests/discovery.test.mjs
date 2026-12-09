@@ -110,6 +110,10 @@ describe('discoverParts', () => {
     ['a <font> element', '<font color="red">X</font>'],
     ['a bgcolor= attribute', '<table bgcolor="#ff0000"><tr><td>X</td></tr></table>'],
     ['a declared shadow root', '<div><template shadowrootmode="open"><b>Ghost</b></template></div>'],
+    // The tokenizer reads a slash, or a quoted value's closing quote, as the end of the attribute before it.
+    ['a declared shadow root after a slash', '<div><template/shadowrootmode="open"><b>Ghost</b></template></div>'],
+    ['a declared shadow root right after a quoted value', '<div><template id="aa-t"shadowrootmode="open"><b>Ghost</b></template></div>'],
+    ['a declared shadow root in capitals after a tab', '<div><TEMPLATE\tSHADOWROOTMODE=open><b>Ghost</b></TEMPLATE></div>'],
     ['a <canvas> element', '<canvas width="40" height="10"></canvas>'],
     ['an <iframe> element', '<iframe src="data:text/html,x"></iframe>'],
     ['a <video> element', '<video></video>'],

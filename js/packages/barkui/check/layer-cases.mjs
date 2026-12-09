@@ -546,10 +546,10 @@ export const LAYER_CASES = [
   // Its own run: were either call let through, it would take the page away and every other row with it. The first
   // focus makes three pages the check did not open, in three ways, and calls window.open: each page is refused, once.
   {
-    name: "top layer: what would take the page out of the census's sight is refused by name: a page the check did not open, window.open, markup written into the parsed page (document.write), and markup that declares a shadow root (setHTMLUnsafe, parseHTMLUnsafe)",
+    name: "top layer: what would take the page out of the census's sight is refused by name: a page the check did not open, window.open, markup written into the parsed page (document.write), and markup that declares a shadow root (setHTMLUnsafe, setHTML, parseHTMLUnsafe, parseHTML)",
     only: ['skins'],
     layers: true,
-    plant: (d) => inDemo(d, "root.querySelector('#button-primary').addEventListener('focus', () => { const a = document.createElement('a'); a.href = 'about:blank'; document.body.append(a); a.target = '_blank'; a.rel = 'opener'; a.click(); a.removeAttribute('target'); a.removeAttribute('rel'); for (const init of [{ shiftKey: true }, { button: 1 }]) a.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, ...init })); a.remove(); window.open(''); document.write('<p>Written late</p>'); const declared = '<div><template shadowrootmode=\"open\"><div id=\"button-declared\" popover=\"manual\">Declared</div></template></div>'; const host = document.createElement('div'); root.append(host); host.setHTMLUnsafe(declared); document.body.append(...Document.parseHTMLUnsafe(declared).body.childNodes) }, { once: true })"),
+    plant: (d) => inDemo(d, "root.querySelector('#button-primary').addEventListener('focus', () => { const a = document.createElement('a'); a.href = 'about:blank'; document.body.append(a); a.target = '_blank'; a.rel = 'opener'; a.click(); a.removeAttribute('target'); a.removeAttribute('rel'); for (const init of [{ shiftKey: true }, { button: 1 }]) a.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, ...init })); a.remove(); window.open(''); document.write('<p>Written late</p>'); const declared = '<div><template shadowrootmode=\"open\"><div id=\"button-declared\" popover=\"manual\">Declared</div></template></div>'; const host = document.createElement('div'); root.append(host); host.setHTMLUnsafe(declared); document.body.append(...Document.parseHTMLUnsafe(declared).body.childNodes); class Clear extends HTMLElement { connectedCallback() { const select = document.evaluate('.//select', this, null, XPathResult.FIRST_ORDERED_NODE_TYPE, null).singleNodeValue; if (select) select[0] = null } }; Object.freeze(Clear.prototype); customElements.define('x-clear', Clear); const keep = { sanitizer: { removeElements: [] } }; const holder = document.createElement('div'); root.prepend(holder); root.firstChild.setHTML('<div><template shadowrootmode=open><x-clear><select><option id=button-safe-option ' + 'sty' + 'le' + '=\"color:red\">Cleared</option></select></x-clear></template></div>', keep); document.body.append(...Document.parseHTML(declared, keep).body.childNodes) }, { once: true })"),
     expect: each({
       'window.open, refused by name': skinsSay(new RegExp(esc(REFUSED['window.open']))),
       'every page the check did not open, refused by name, once each': (p) => {
@@ -560,7 +560,9 @@ export const LAYER_CASES = [
       'document.write into the parsed page, refused by name': skinsSay(new RegExp(esc(REFUSED['document.write']))),
       'setHTMLUnsafe given markup that declares a shadow root, refused by name': skinsSay(new RegExp(esc(REFUSED.setHTMLUnsafe))),
       'parseHTMLUnsafe given markup that declares a shadow root, refused by name': skinsSay(new RegExp(esc(REFUSED.parseHTMLUnsafe))),
-      'neither refused call parsed its markup': (p) => !reasons(p, 'skins').some((f) => f.includes('button-declared')),
+      'setHTML given markup that declares a shadow root, refused by name, even with a frozen element in it that clears a styled option': skinsSay(new RegExp(esc(REFUSED.setHTML))),
+      'parseHTML given markup that declares a shadow root, refused by name': skinsSay(new RegExp(esc(REFUSED.parseHTML))),
+      'no refused call parsed its markup': (p) => !reasons(p, 'skins').some((f) => f.includes('button-declared')),
     }),
   },
   {

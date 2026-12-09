@@ -208,7 +208,9 @@ const EXAMPLE_RULES = [
   [/<[^>]*\sstyle\s*=/i, 'a style= attribute; the look belongs in part.css'],
   [/<[^>]*\son[a-z]+\s*=/i, 'an on*= handler; behaviour belongs in demo.mjs'],
   [/<font\b|<[^>]*\s(bgcolor|color|text|link|vlink|alink|background)\s*=/i, 'a presentational colour; the look belongs in part.css'],
-  [/<[^>]*\sshadowroot(mode)?\s*=/i, 'a declared shadow root; the check reads the stage, not inside a shadow root'],
+  // The word on any line, as the page's world refuses it in markup (check/layers.mjs): the tokenizer ends an attribute
+  // name at a slash or a closing quote as well as at a space, and a tag can run over several lines.
+  [/shadowroot/i, 'a declared shadow root (shadowroot…); the check reads the stage, not inside a shadow root'],
   [/<(canvas|iframe|video|audio|object|embed)\b/i, 'an element the check cannot read; draw with markup, inline SVG or an <img>'],
 ]
 
