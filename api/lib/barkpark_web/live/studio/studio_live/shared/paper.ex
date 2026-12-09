@@ -1992,9 +1992,8 @@ defmodule BarkparkWeb.Studio.StudioLive.Shared.Paper do
   end
 
   @doc """
-  Put a document a header action just rewrote (Discard draft, history Restore)
-  into the open Beta editors: its blocks and its revision
-  (task-a7a40aa124dd3c36, task-494fc7f91abd01bd).
+  Send stored blocks and their revision to the open Beta editors after a
+  peer save, revision conflict, Discard draft or history Restore.
 
   The per-block editors are `phx-update="ignore"`, so the re-render after the
   action leaves them on the old text and their save lane on the old revision:
@@ -2325,17 +2324,7 @@ defmodule BarkparkWeb.Studio.StudioLive.Shared.Paper do
             end)
 
           {:error, {:rev_mismatch, current_rev}} ->
-            socket
-            |> sync_editor_blocks()
-            |> assign(last_paper_save_ok?: false)
-            |> assign(
-              last_paper_save_result: %{
-                saved: false,
-                request_id: op["request_id"],
-                conflict: true,
-                current_rev: current_revision(current_rev)
-              }
-            )
+            document_conflict(socket, op["request_id"], current_rev)
 
           {:error, {:private_field_bound, names}} ->
             document_bound_field_refused(socket, op, names)
@@ -2445,8 +2434,11 @@ defmodule BarkparkWeb.Studio.StudioLive.Shared.Paper do
   defp document_table_confirmation(_socket, result, _op), do: result
 
   defp document_conflict(socket, request_id, current_rev) do
+    socket = sync_editor_blocks(socket)
+    doc = socket.assigns[:editor_doc]
+
     socket
-    |> sync_editor_blocks()
+    |> push_stored_doc(doc, socket.assigns[:editor_type])
     |> assign(last_paper_save_ok?: false)
     |> assign(
       last_paper_save_result: %{
