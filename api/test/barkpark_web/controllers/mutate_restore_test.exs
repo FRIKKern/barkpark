@@ -88,6 +88,20 @@ defmodule BarkparkWeb.MutateRestoreTest do
     assert doc.title in [nil, ""]
   end
 
+  test "a flat restore keeps authored status before its destination schema is updated", ctx do
+    id = "restored-authored-status"
+
+    body = %{
+      "restore" => true,
+      "mutations" => [
+        %{"createOrReplace" => %{"_id" => id, "_type" => ctx.type, "status" => "in_stock"}}
+      ]
+    }
+
+    assert mutate(ctx, body).status == 200
+    assert %{status: "draft", content: %{"status" => "in_stock"}} = stored(ctx, id)
+  end
+
   test "a restore value that is not a boolean is refused", ctx do
     id = "restore-bad-#{System.unique_integer([:positive])}"
     resp = mutate(ctx, Map.put(create_body(ctx, id), "restore", "yes"))

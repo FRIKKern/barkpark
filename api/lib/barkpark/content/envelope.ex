@@ -967,7 +967,7 @@ defmodule Barkpark.Content.Envelope do
 
   # System fields that are always filterable / orderable — real columns or
   # reserved keys, never carriers of per-field visibility metadata.
-  @system_filterable ~w(title status doc_id)
+  @system_filterable ~w(title doc_id)
 
   @doc """
   May this caller reference `field_name` in a FILTER or ORDER clause?
@@ -1023,7 +1023,7 @@ defmodule Barkpark.Content.Envelope do
       top in @reserved ->
         true
 
-      top in @system_filterable ->
+      field_name == "status" or top in @system_filterable ->
         true
 
       true ->

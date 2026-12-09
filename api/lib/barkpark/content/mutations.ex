@@ -919,10 +919,10 @@ defmodule Barkpark.Content.Mutations do
         end
 
       _ ->
-        with :ok <-
-               run_mutate_door_fences(:before_rev, type, nil, attrs, dataset, opts),
+        with incoming = incoming_content(attrs, type, dataset, opts),
              :ok <-
-               ensure_read_only_unchanged(type, nil, incoming_content(attrs), id, dataset, opts),
+               run_mutate_door_fences(:before_rev, type, nil, incoming, attrs, dataset, opts),
+             :ok <- ensure_read_only_unchanged(type, nil, incoming, id, dataset, opts),
              # exclusive: a create racing this one may land between the read above and
              # the write; it is a 409 then, never an update over it (task-b6f9ff71d96c42aa).
              {:ok, doc} <-
@@ -983,13 +983,15 @@ defmodule Barkpark.Content.Mutations do
     # case structurally (see their heads), so the importer shape
     # (migration 20260528100000 seeds already-`done` rows) keeps working while
     # a write ONTO a live claimed/open task is fenced exactly like a patch.
-    with :ok <- run_mutate_door_fences(:before_rev, type, existing, attrs, dataset, opts),
-         :ok <- ensure_rev(existing, expected, id && DraftId.draft_id(id)),
-         :ok <- ensure_task_close_is_cas(type, existing, incoming_content(attrs), attrs, opts),
-         :ok <- ensure_claim_not_dropped(type, existing, incoming_content(attrs), opts),
-         :ok <- run_mutate_door_fences(:after_claim, type, existing, attrs, dataset, opts),
+    with incoming = incoming_content(attrs, type, dataset, opts),
          :ok <-
-           ensure_read_only_unchanged(type, existing, incoming_content(attrs), id, dataset, opts),
+           run_mutate_door_fences(:before_rev, type, existing, incoming, attrs, dataset, opts),
+         :ok <- ensure_rev(existing, expected, id && DraftId.draft_id(id)),
+         :ok <- ensure_task_close_is_cas(type, existing, incoming, attrs, opts),
+         :ok <- ensure_claim_not_dropped(type, existing, incoming, opts),
+         :ok <-
+           run_mutate_door_fences(:after_claim, type, existing, incoming, attrs, dataset, opts),
+         :ok <- ensure_read_only_unchanged(type, existing, incoming, id, dataset, opts),
          attrs = TitleDerivation.follow_on_replace(attrs, type, dataset, id, existing, opts),
          {:ok, doc} <- Content.create_document(type, attrs, dataset, with_if_rev(opts, expected)) do
       {:ok, doc, "createOrReplace"}
@@ -1029,9 +1031,10 @@ defmodule Barkpark.Content.Mutations do
           create_if_not_exists_noop(existing, attrs)
 
         _ ->
-          with :ok <- run_mutate_door_fences(:before_rev, type, nil, attrs, dataset, opts),
+          with incoming = incoming_content(attrs, type, dataset, opts),
                :ok <-
-                 ensure_read_only_unchanged(type, nil, incoming_content(attrs), id, dataset, opts),
+                 run_mutate_door_fences(:before_rev, type, nil, incoming, attrs, dataset, opts),
+               :ok <- ensure_read_only_unchanged(type, nil, incoming, id, dataset, opts),
                {:ok, doc, op} <-
                  CreateDestination.create_if_not_exists(type, attrs, dataset, id, opts) do
             if op == "create" do
@@ -1211,11 +1214,12 @@ defmodule Barkpark.Content.Mutations do
     # `test "replace against a non-existent id is 404"` pins the contract.
     with {:ok, existing} <- Content.get_document(id && DraftId.draft_id(id), type, dataset, opts),
          :ok <- ensure_rev(existing, if_rev(attrs)),
-         :ok <- ensure_task_close_is_cas(type, existing, incoming_content(attrs), attrs, opts),
-         :ok <- ensure_claim_not_dropped(type, existing, incoming_content(attrs), opts),
-         :ok <- run_mutate_door_fences(:after_claim, type, existing, attrs, dataset, opts),
+         incoming = incoming_content(attrs, type, dataset, opts),
+         :ok <- ensure_task_close_is_cas(type, existing, incoming, attrs, opts),
+         :ok <- ensure_claim_not_dropped(type, existing, incoming, opts),
          :ok <-
-           ensure_read_only_unchanged(type, existing, incoming_content(attrs), id, dataset, opts),
+           run_mutate_door_fences(:after_claim, type, existing, incoming, attrs, dataset, opts),
+         :ok <- ensure_read_only_unchanged(type, existing, incoming, id, dataset, opts),
          {:ok, doc} <-
            Content.create_document(type, attrs, dataset, with_if_rev(opts, if_rev(attrs))) do
       {:ok, doc, "replace"}
@@ -1228,10 +1232,9 @@ defmodule Barkpark.Content.Mutations do
   # `set` and silently ignore them; a pure-set patch carries none of these keys
   # and falls through to it. Order: setIfMissing fills absent defaults → set
   # merges (overriding) → inc/dec adjust the merged numeric values →
-  # append/prepend extend list fields → unset removes. Promoted/system fields
-  # (title/status/_id/_type/_rev, and _draft/_publishedId/_createdAt/_updatedAt,
-  # which a read derives from the row) stay protected in `content`; an unset of
-  # `title` clears the title COLUMN, as `set {title: ""}` does; malformed ops (a
+  # append/prepend extend list fields → unset removes. System keys stay protected
+  # in content. A declared status is patchable, and an unset of `title` clears
+  # the title column, as `set {title: ""}` does. Malformed ops (a
   # non-map setIfMissing/inc/dec/append/prepend, a non-list unset, a non-numeric
   # delta, non-list append/prepend items) are ignored, not fatal.
   defp apply_one(%{"patch" => %{"id" => id, "type" => type} = patch}, dataset, opts)
@@ -1271,6 +1274,7 @@ defmodule Barkpark.Content.Mutations do
       attrs = %{
         "doc_id" => id,
         "title" => title || existing.title,
+        "status" => existing.status,
         "content" => merged
       }
 
@@ -1318,6 +1322,7 @@ defmodule Barkpark.Content.Mutations do
       attrs = %{
         "doc_id" => id,
         "title" => fields["title"] || existing.title,
+        "status" => existing.status,
         "content" => merged
       }
 
@@ -1383,11 +1388,13 @@ defmodule Barkpark.Content.Mutations do
   defp apply_one(_, _, _), do: {:error, :malformed}
 
   defp direct_publish(type, attrs, id, existing, dataset, opts) do
-    with :ok <- run_mutate_door_fences(:before_rev, type, existing, attrs, dataset, opts),
-         :ok <- ensure_rev(existing, if_rev(attrs), id && DraftId.published_id(id)),
-         :ok <- run_mutate_door_fences(:after_claim, type, existing, attrs, dataset, opts),
+    with incoming = incoming_content(attrs, type, dataset, opts),
          :ok <-
-           ensure_read_only_unchanged(type, existing, incoming_content(attrs), id, dataset, opts),
+           run_mutate_door_fences(:before_rev, type, existing, incoming, attrs, dataset, opts),
+         :ok <- ensure_rev(existing, if_rev(attrs), id && DraftId.published_id(id)),
+         :ok <-
+           run_mutate_door_fences(:after_claim, type, existing, incoming, attrs, dataset, opts),
+         :ok <- ensure_read_only_unchanged(type, existing, incoming, id, dataset, opts),
          attrs = TitleDerivation.follow_on_publish(attrs, type, dataset, id, existing, opts),
          {:ok, draft} <- Writer.build_document(type, attrs, dataset, opts) do
       case Content.publish_built_draft(draft, type, dataset, [incumbent: existing] ++ opts) do
@@ -1699,19 +1706,16 @@ defmodule Barkpark.Content.Mutations do
     }
   end
 
-  # The content the write will ACTUALLY land, resolved through the same
-  # `Writer.from_envelope/1` the create path uses — so a create-family op in the
-  # FLAT Sanity shape (`%{"_id" => …, "_type" => "task", "lifecycle_status" =>
-  # "done"}`, no nested `content` map) is read exactly as it will be stored,
-  # rather than appearing to carry no content at all and slipping both guards.
-  defp incoming_content(%{} = attrs) do
-    case Writer.from_envelope(attrs) do
+  # Check the same content the writer will store, including fields supplied
+  # in a flat envelope.
+  defp incoming_content(%{} = attrs, type, dataset, opts) do
+    case Writer.from_envelope(attrs, type, dataset, opts) do
       %{"content" => %{} = content} -> content
       _ -> %{}
     end
   end
 
-  defp incoming_content(_attrs), do: %{}
+  defp incoming_content(_attrs, _type, _dataset, _opts), do: %{}
 
   # Merge base for a patch MUST be the row the write will actually target. The
   # create/replace siblings read draft-first via DraftId.draft_id/1, and
@@ -1784,7 +1788,7 @@ defmodule Barkpark.Content.Mutations do
   #   * `:after_claim` — after `ensure_claim_not_dropped/4`, before the writer,
   #     on `createOrReplace`, `replace` and both `patch` clauses.
   #
-  # The create family passes its attrs as `op` and `incoming_content/1` as
+  # The create family passes its attrs as `op` and `incoming_content/4` as
   # `merged` (what the guards read today); `patch` passes the patch map and the
   # merged content it computed.
   # ── readOnly fields (ruling #35 item 5), Portable Text strings (2026-12-06) ─
@@ -1810,18 +1814,6 @@ defmodule Barkpark.Content.Mutations do
 
     ClientFieldChecks.check(type, base, merged, dataset, opts)
   end
-
-  defp run_mutate_door_fences(phase, type, existing, attrs, dataset, opts),
-    do:
-      run_mutate_door_fences(
-        phase,
-        type,
-        existing,
-        incoming_content(attrs),
-        attrs,
-        dataset,
-        opts
-      )
 
   defp run_mutate_door_fences(phase, type, existing, merged, op, dataset, opts) do
     MutateDoorFences.run(MutateDoorFences.list(), phase, [
@@ -1889,7 +1881,7 @@ defmodule Barkpark.Content.Mutations do
           keyword()
         ) :: :ok | term()
   def ensure_create_not_forking_published_task(type, id, dataset, opts),
-    do: run_mutate_door_fences(:before_rev, type, nil, %{"doc_id" => id}, dataset, opts)
+    do: run_mutate_door_fences(:before_rev, type, nil, %{}, %{"doc_id" => id}, dataset, opts)
 
   defp published_first_patch_base(id, type, dataset, opts) do
     case Content.get_document(id, type, dataset, opts) do
@@ -2039,67 +2031,25 @@ defmodule Barkpark.Content.Mutations do
 
   defp warn_on_nested_content(_fields), do: :ok
 
-  # [declaring-type-status] task-949bee3f1fb1d304 — the PATCH counterpart of
-  # #17346's CREATE/UPSERT fix (`Writer.declared_status_field?/4`).
-  #
-  # THE DEFECT. `status` sits in the patch path's hard `protected` list, so
-  # every patch verb DROPS it: `set` merges a map it was removed from, `unset`
-  # cannot name it, `inc`/`dec`/`append`/`prepend`/`setIfMissing` skip it. On a
-  # type that does NOT declare a `status` field that is correct — `status` is
-  # the document's LIFECYCLE word there and a caller must move it with
-  # `publish`/`archive`, never by writing a content key. But on a type whose
-  # SchemaDefinition declares its own `status` field (Tickets ships one), the
-  # key is the caller's ordinary field, and dropping it returned HTTP 2xx while
-  # writing nothing at all: no field write, no lifecycle write, no error. A
-  # silent no-op is the one failure a write API cannot let the caller detect.
-  #
-  # THE SHAPE, AND THE ONE WE REFUSED. Removing `status` from `protected`
-  # outright would let any caller rewrite any document's lifecycle through
-  # `content`, on every type. #17346 already settled how this repo tells the
-  # two cases apart: ASK THE TYPE. `Writer.schema_declares_status?/3` is that
-  # question, and it is now called from both doors instead of one.
-  #
-  # COST. One `Content.resolve_schema/3` read, and only when the patch actually
-  # MENTIONS `status` in some verb — `patch_mentions_status?/1` gates it, the
-  # same way #17346 gated its read behind a present top-level `status` key. A
-  # patch that never says `status` costs exactly what it cost before.
-  #
-  # BACKWARD COMPATIBILITY. A type that does not declare `status` keeps the
-  # byte-identical old list, so its patches are unchanged down to the stored
-  # map. The only behaviour that moves belongs to declaring types, where the
-  # previous behaviour stored nothing — there is no working caller to migrate,
-  # because nobody was reading back a value that was never written. A missing
-  # schema or any resolver error reads as NOT DECLARED, so the predicate can
-  # only ever move a patch from the silent reading to the stored one.
-  #
-  # `title` is deliberately NOT part of this. It is protected here but it is
-  # not silently discarded: the clauses below lift `set["title"]` into the
-  # document's `title` COLUMN, which is what a read renders. Its story is a
-  # different one (a declaring type's `content["title"]` shadowing the column)
-  # with a different remedy, and it is not this row.
+  # Keep the legacy patch behavior for types without an authored status.
+  # Ask the scoped schema only when a patch touches that field.
   defp patch_protected_keys(patch, type, dataset, opts) do
-    base = ~w(title status) ++ Envelope.reserved_keys()
+    protected = ["title" | Envelope.reserved_keys()]
 
-    if patch_mentions_status?(patch) and is_binary(type) and
-         Writer.schema_declares_status?(type, dataset, opts) do
-      base -- ["status"]
-    else
-      base
-    end
+    if patch_mentions_status?(patch) and Writer.schema_declares_status?(type, dataset, opts),
+      do: protected,
+      else: ["status" | protected]
   end
 
-  @status_bearing_ops ~w(set setIfMissing inc dec append prepend)
+  @keyed_patch_ops ~w(set setIfMissing inc dec append prepend)
 
-  defp patch_mentions_status?(patch) when is_map(patch) do
-    Enum.any?(@status_bearing_ops, fn op ->
-      case Map.get(patch, op) do
-        m when is_map(m) -> Map.has_key?(m, "status")
-        _ -> false
-      end
-    end) or "status" in list_or_empty(Map.get(patch, "unset"))
+  defp patch_mentions_status?(patch) do
+    paths = patch_paths(patch) ++ patch_keys(patch["diffMatchPatch"])
+    Enum.any?(paths, &(PatchPath.root(&1) == "status"))
   end
 
-  defp patch_mentions_status?(_), do: false
+  defp patch_keys(fields) when is_map(fields), do: Enum.filter(Map.keys(fields), &is_binary/1)
+  defp patch_keys(_fields), do: []
 
   defp list_or_empty(l) when is_list(l), do: l
   defp list_or_empty(_), do: []
@@ -2478,25 +2428,21 @@ defmodule Barkpark.Content.Mutations do
   # `diffMatchPatch` path is not one: it merges into whatever the text is now, so a
   # change to it since `ifRevisionID` is what it is for.
   defp patch_fields(patch, content) do
-    keyed =
-      ~w(set setIfMissing inc dec append prepend)
-      |> Enum.flat_map(fn op -> if is_map(patch[op]), do: Map.keys(patch[op]), else: [] end)
+    blocks = if Map.has_key?(content, "blocks"), do: ["blocks"], else: []
+    Enum.uniq(Enum.map(patch_paths(patch), &PatchPath.root/1) ++ blocks)
+  end
 
+  defp patch_paths(patch) do
+    keyed = Enum.flat_map(@keyed_patch_ops, &patch_keys(patch[&1]))
     unset = list_or_empty(patch["unset"])
 
     insert =
       case patch["insert"] do
-        %{} = ins -> Enum.filter([ins["before"], ins["after"], ins["replace"]], &is_binary/1)
+        %{} = ins -> [ins["before"], ins["after"], ins["replace"]]
         _ -> []
       end
 
-    blocks = if Map.has_key?(content, "blocks"), do: ["blocks"], else: []
-
-    (keyed ++ unset ++ insert)
-    |> Enum.filter(&is_binary/1)
-    |> Enum.map(&(&1 |> String.split(~r/[.\[]/, parts: 2) |> hd()))
-    |> Kernel.++(blocks)
-    |> Enum.uniq()
+    Enum.filter(keyed ++ unset ++ insert, &is_binary/1)
   end
 
   defp ensure_any_rev(rows, expected, id) do

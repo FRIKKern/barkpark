@@ -583,7 +583,7 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.Lifecycle do
   end
 
   defp take_seen(doc, seen, key, {[key, sub | _] = path, shapes})
-       when is_binary(sub) and key not in ["title", "status"] do
+       when is_binary(sub) and key != "title" do
     own = doc.content || %{}
     theirs = seen.content || %{}
 
@@ -595,10 +595,7 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.Lifecycle do
 
   defp take_seen(doc, seen, key, _path), do: take_seen(doc, seen, key)
 
-  defp take_seen(doc, seen, key) when key in ["title", "status"] do
-    atom = String.to_existing_atom(key)
-    Map.put(doc, atom, Map.get(seen, atom))
-  end
+  defp take_seen(doc, seen, "title"), do: Map.put(doc, :title, Map.get(seen, :title))
 
   defp take_seen(doc, seen, key) do
     own = doc.content || %{}
