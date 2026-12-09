@@ -184,6 +184,10 @@ defmodule BarkparkWeb.HistoryController do
       type: rev.type,
       rev: rev.rev,
       title: rev.title,
+      dataset: rev.dataset,
+      dataset_id: rev.dataset_id,
+      workspace_id: rev.workspace_id,
+      project_id: rev.project_id,
       content: rev.content || %{},
       inserted_at: created_at,
       updated_at: rev.inserted_at

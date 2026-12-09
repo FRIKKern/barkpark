@@ -1,9 +1,13 @@
 defmodule Barkpark.Repo.Migrations.RedactPortableDocSearchCopies do
   use Ecto.Migration
 
+  @disable_ddl_transaction true
+  @disable_migration_lock true
+  @batch_size 500
+
   def up do
     execute("""
-    CREATE FUNCTION bp_has_portable_doc_bindings(blocks jsonb) RETURNS boolean
+    CREATE OR REPLACE FUNCTION bp_has_portable_doc_bindings(blocks jsonb) RETURNS boolean
     LANGUAGE sql IMMUTABLE PARALLEL SAFE AS $$
       SELECT coalesce(jsonb_path_exists(
         blocks,
@@ -13,7 +17,7 @@ defmodule Barkpark.Repo.Migrations.RedactPortableDocSearchCopies do
     """)
 
     execute("""
-    CREATE FUNCTION bp_document_has_portable_doc_bindings(content jsonb) RETURNS boolean
+    CREATE OR REPLACE FUNCTION bp_document_has_portable_doc_bindings(content jsonb) RETURNS boolean
     LANGUAGE sql IMMUTABLE PARALLEL SAFE AS $$
       SELECT bp_has_portable_doc_bindings(content->'blocks')
           OR bp_has_portable_doc_bindings(content->'body'->'blocks')
@@ -23,7 +27,7 @@ defmodule Barkpark.Repo.Migrations.RedactPortableDocSearchCopies do
     """)
 
     execute("""
-    CREATE FUNCTION bp_strip_portable_doc_bindings(node jsonb) RETURNS jsonb
+    CREATE OR REPLACE FUNCTION bp_strip_portable_doc_bindings(node jsonb) RETURNS jsonb
     LANGUAGE plpgsql IMMUTABLE PARALLEL SAFE AS $$
     BEGIN
       CASE jsonb_typeof(node)
@@ -45,16 +49,19 @@ defmodule Barkpark.Repo.Migrations.RedactPortableDocSearchCopies do
     $$
     """)
 
-    execute("""
-    ALTER FUNCTION bp_public_search_vector(text, text, uuid, text, jsonb)
-      RENAME TO bp_public_search_vector_before_binding_redaction
-    """)
-
     # Bound fields also have a canonical content key subject to the existing
     # schema policy. Pinned copies are omitted even while the target is public
     # so changes to another type do not require reindexing the referencing type.
+    # Install the wrapper and preserve its predecessor in one statement.
     execute("""
-    CREATE FUNCTION bp_public_search_vector(
+    DO $install$
+    BEGIN
+      IF to_regprocedure('bp_public_search_vector_before_binding_redaction(text,text,uuid,text,jsonb)') IS NULL THEN
+        ALTER FUNCTION bp_public_search_vector(text, text, uuid, text, jsonb)
+          RENAME TO bp_public_search_vector_before_binding_redaction;
+      END IF;
+
+    CREATE OR REPLACE FUNCTION bp_public_search_vector(
       p_type text, p_dataset text, p_dataset_id uuid, p_title text, p_content jsonb
     ) RETURNS tsvector LANGUAGE plpgsql STABLE AS $$
     DECLARE
@@ -90,11 +97,16 @@ defmodule Barkpark.Repo.Migrations.RedactPortableDocSearchCopies do
 
       RETURN vector;
     END
-    $$
+    $$;
+    END
+    $install$
     """)
 
+    flush()
+    drop_invalid_index()
+
     execute("""
-    CREATE INDEX documents_portable_doc_bindings_type_idx ON documents(type)
+    CREATE INDEX CONCURRENTLY IF NOT EXISTS documents_portable_doc_bindings_id_idx ON documents(id)
     WHERE bp_document_has_portable_doc_bindings(content)
     """)
 
@@ -102,25 +114,64 @@ defmodule Barkpark.Repo.Migrations.RedactPortableDocSearchCopies do
   end
 
   def down do
-    execute("DROP INDEX documents_portable_doc_bindings_type_idx")
-    execute("DROP FUNCTION bp_public_search_vector(text, text, uuid, text, jsonb)")
-
     execute("""
-    ALTER FUNCTION bp_public_search_vector_before_binding_redaction(text, text, uuid, text, jsonb)
-      RENAME TO bp_public_search_vector
+    DO $$
+    BEGIN
+      IF to_regprocedure('bp_public_search_vector_before_binding_redaction(text,text,uuid,text,jsonb)') IS NOT NULL THEN
+        DROP FUNCTION IF EXISTS bp_public_search_vector(text, text, uuid, text, jsonb);
+        ALTER FUNCTION bp_public_search_vector_before_binding_redaction(text, text, uuid, text, jsonb)
+          RENAME TO bp_public_search_vector;
+      END IF;
+    END
+    $$
     """)
 
     refresh()
-    execute("DROP FUNCTION bp_strip_portable_doc_bindings(jsonb)")
-    execute("DROP FUNCTION bp_document_has_portable_doc_bindings(jsonb)")
-    execute("DROP FUNCTION bp_has_portable_doc_bindings(jsonb)")
+
+    execute("DROP INDEX CONCURRENTLY IF EXISTS documents_portable_doc_bindings_id_idx")
+    execute("DROP FUNCTION IF EXISTS bp_strip_portable_doc_bindings(jsonb)")
+    execute("DROP FUNCTION IF EXISTS bp_document_has_portable_doc_bindings(jsonb)")
+    execute("DROP FUNCTION IF EXISTS bp_has_portable_doc_bindings(jsonb)")
+  end
+
+  defp drop_invalid_index do
+    %{rows: invalid} =
+      repo().query!("""
+      SELECT 1 FROM pg_index
+      WHERE indexrelid = to_regclass('documents_portable_doc_bindings_id_idx') AND NOT indisvalid
+      """)
+
+    if invalid != [],
+      do: execute("DROP INDEX CONCURRENTLY documents_portable_doc_bindings_id_idx")
   end
 
   defp refresh do
-    execute("""
-    UPDATE documents
-    SET public_search_vector = bp_public_search_vector(type, dataset, dataset_id, title, content)
-    WHERE bp_document_has_portable_doc_bindings(content)
-    """)
+    flush()
+    refresh_batch(nil)
+  end
+
+  defp refresh_batch(after_id) do
+    %{rows: [[next_id]]} =
+      repo().query!(
+        """
+        WITH batch AS MATERIALIZED (
+          SELECT id FROM documents
+          WHERE bp_document_has_portable_doc_bindings(content)
+            AND ($1::uuid IS NULL OR id > $1)
+          ORDER BY id LIMIT $2
+        ),
+        updated AS (
+          UPDATE documents d
+          SET public_search_vector = bp_public_search_vector(d.type, d.dataset, d.dataset_id, d.title, d.content)
+          FROM batch
+          WHERE d.id = batch.id AND bp_document_has_portable_doc_bindings(d.content)
+        )
+        SELECT (SELECT id FROM batch ORDER BY id DESC LIMIT 1)
+        """,
+        [after_id, @batch_size],
+        prepare: :unnamed
+      )
+
+    if next_id, do: refresh_batch(next_id)
   end
 end

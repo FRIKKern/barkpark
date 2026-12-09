@@ -12,9 +12,10 @@ defmodule BarkparkWeb.PaperBindingVisibilityTest do
 
   setup do
     owner = register_user("binding-owner@example.com").id
+    workspace = Tenancy.get_default_workspace()
 
     {:ok, _} =
-      Tenancy.Auth.create_membership(Tenancy.get_default_workspace().id, owner, "member", "user")
+      Tenancy.Auth.create_membership(workspace.id, owner, "member", "user")
 
     paper_schema = %{
       "name" => "paper",
@@ -69,10 +70,11 @@ defmodule BarkparkWeb.PaperBindingVisibilityTest do
         })
       )
 
-    {:ok, reader} = Auth.create_token("binding-reader", "Binding reader", @dataset, ["read"])
+    {:ok, reader} =
+      Auth.create_token("binding-reader", "Binding reader", @dataset, ["read"], workspace.id)
 
     {:ok, _} =
-      Auth.create_token("binding-owner", "Binding owner", @dataset, ["read"], nil,
+      Auth.create_token("binding-owner", "Binding owner", @dataset, ["read"], workspace.id,
         owner_user_id: owner
       )
 
@@ -172,7 +174,164 @@ defmodule BarkparkWeb.PaperBindingVisibilityTest do
     assert api_doc(bearer("binding-owner"))["body_html"] =~ @fallback
   end
 
-  defp bearer(token), do: put_req_header(build_conn(), "authorization", "Bearer " <> token)
+  test "GROQ redacts pinned text for anonymous readers", %{metric_schema: target, owner: owner} do
+    assert groq(scoped_conn())["body_html"] =~ @fallback
+    {:ok, _} = restrict(target, owner)
+
+    assert_redacted(groq(scoped_conn()))
+    assert groq(bearer("binding-owner"))["body_html"] =~ @fallback
+  end
+
+  test "GROQ retains the source needed to redact a sliced HTML projection", %{
+    metric_schema: target,
+    owner: owner
+  } do
+    query = ~s'*[_type == "paper"] | order(_id asc)[0...1]{body_html}'
+    assert groq(scoped_conn(), %{"query" => query})["body_html"] =~ @fallback
+    {:ok, _} = restrict(target, owner)
+
+    html = groq(scoped_conn(), %{"query" => query})["body_html"]
+    assert html =~ "Ordinary paper prose"
+    refute html =~ @fallback
+  end
+
+  test "the drafts perspective keeps a readable draft target's fallback", %{
+    metric_schema: target,
+    owner: owner
+  } do
+    {:ok, _} = Content.unpublish_document("binding-target", "binding_metric", @dataset)
+    {:ok, _} = restrict(target, owner)
+
+    assert_redacted(api_doc(bearer("binding-owner")))
+    assert_redacted(api_doc(bearer("binding-reader"), %{"perspective" => "drafts"}))
+
+    assert api_doc(bearer("binding-owner"), %{"perspective" => "drafts"})["body_html"] =~
+             @fallback
+
+    assert_redacted(groq(bearer("binding-owner")))
+    assert_redacted(groq(bearer("binding-reader"), %{"perspective" => "drafts"}))
+    assert groq(bearer("binding-owner"), %{"perspective" => "drafts"})["body_html"] =~ @fallback
+  end
+
+  test "historical documents use current target visibility", %{
+    metric_schema: target,
+    owner: owner,
+    paper: paper
+  } do
+    assert historical_doc("binding-reader", paper.rev)["body_html"] =~ @fallback
+    {:ok, _} = restrict(target, owner)
+
+    assert_redacted(historical_doc("binding-reader", paper.rev))
+    assert historical_doc("binding-owner", paper.rev)["body_html"] =~ @fallback
+  end
+
+  test "transaction snapshots use current target visibility", %{
+    metric_schema: target,
+    owner: owner
+  } do
+    assert transaction_doc("binding-reader")["body_html"] =~ @fallback
+    {:ok, _} = restrict(target, owner)
+
+    assert_redacted(transaction_doc("binding-reader"))
+    assert transaction_doc("binding-owner")["body_html"] =~ @fallback
+  end
+
+  test "an envelope with unknown scope clears pinned text", %{paper: paper} do
+    for field <- [:dataset, :workspace_id] do
+      assert_redacted(Envelope.render(Map.put(paper, field, nil)))
+    end
+  end
+
+  test "search redacts a preview-only projection", %{
+    paper: paper,
+    metric_schema: target,
+    owner: owner
+  } do
+    preview = %{"description" => "Ordinary paper prose " <> @fallback}
+
+    content =
+      paper.content
+      |> Map.drop(~w(excerpt description summary))
+      |> Map.put("preview", preview)
+
+    Repo.update!(Ecto.Changeset.change(paper, content: content))
+    assert preview_hit(scoped_conn())["preview"] == preview
+    {:ok, _} = restrict(target, owner)
+
+    assert preview_hit(scoped_conn())["preview"]["description"] == "Ordinary paper prose"
+    assert preview_hit(bearer("binding-owner"))["preview"] == preview
+  end
+
+  test "the reader changes its ETag when the target field becomes private", %{
+    metric_schema: target,
+    owner: owner
+  } do
+    path = "/d/#{@dataset}/papers/binding-host"
+    first = get(scoped_conn(), path)
+    assert html_response(first, 200) =~ @fallback
+    assert [etag] = get_resp_header(first, "etag")
+    {:ok, _} = restrict(target, owner)
+
+    refreshed = scoped_conn() |> put_req_header("if-none-match", etag) |> get(path)
+    refute html_response(refreshed, 200) =~ @fallback
+    assert [new_etag] = get_resp_header(refreshed, "etag")
+    refute new_etag == etag
+  end
+
+  defp bearer(token), do: put_req_header(scoped_conn(), "authorization", "Bearer " <> token)
+
+  defp groq(conn, params \\ %{}) do
+    params = Map.put_new(params, "query", ~s(*[_type == "paper"]{blocks, body_html}))
+
+    assert %{"result" => [doc]} =
+             conn
+             |> get("/v1/data/groq/#{@dataset}", params)
+             |> json_response(200)
+
+    doc
+  end
+
+  defp historical_doc(token, revision) do
+    assert %{"documents" => [doc]} =
+             bearer(token)
+             |> get(history_path("documents"), %{"revision" => revision})
+             |> json_response(200)
+
+    doc
+  end
+
+  defp transaction_doc(token) do
+    [line | _] =
+      bearer(token)
+      |> get(history_path("transactions"), %{"reverse" => "true", "limit" => "1"})
+      |> response(200)
+      |> String.split("\n", trim: true)
+
+    assert %{"mutations" => [%{"createOrReplace" => doc}]} = Jason.decode!(line)
+    doc
+  end
+
+  defp history_path(kind),
+    do: scoped_studio("/v2025-02-19/data/history/#{@dataset}/#{kind}/binding-host")
+
+  defp preview_hit(conn) do
+    assert %{"documents" => [doc]} =
+             conn
+             |> get("/v1/data/search/#{@dataset}", %{
+               "q" => "ordinary",
+               "type" => "paper",
+               "fields" => "preview"
+             })
+             |> json_response(200)
+
+    doc
+  end
+
+  defp assert_redacted(doc) do
+    assert get_in(doc, ["blocks", Access.at(1), "content", Access.at(1), "fallback"]) == ""
+    assert doc["body_html"] =~ "Ordinary paper prose"
+    refute Jason.encode!(doc) =~ @fallback
+  end
 
   defp restrict(schema, owner) do
     schema
@@ -181,9 +340,9 @@ defmodule BarkparkWeb.PaperBindingVisibilityTest do
     |> Content.upsert_schema(@dataset)
   end
 
-  defp api_doc(conn) do
+  defp api_doc(conn, params \\ %{}) do
     conn
-    |> get("/v1/data/doc/#{@dataset}/paper/binding-host")
+    |> get("/v1/data/doc/#{@dataset}/paper/binding-host", params)
     |> json_response(200)
     |> Map.fetch!("result")
   end

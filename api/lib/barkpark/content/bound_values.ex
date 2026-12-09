@@ -64,15 +64,21 @@ defmodule Barkpark.Content.BoundValues do
 
   defp drop_index_preview(content), do: content
 
-  def redact(rendered, _doc, :internal, _field_value), do: rendered
-  def redact(rendered, _doc, %CallerContext{is_admin: true}, _field_value), do: rendered
+  def redact(rendered, doc, caller, field_value, perspective \\ :published)
+  def redact(rendered, _doc, :internal, _field_value, _perspective), do: rendered
 
-  def redact(rendered, doc, caller, field_value) do
+  def redact(rendered, _doc, %CallerContext{is_admin: true}, _field_value, _perspective),
+    do: rendered
+
+  def redact(rendered, doc, caller, field_value, perspective) do
     content = doc.content || %{}
 
     case {top_blocks(content["blocks"]), body_blocks(content["body"])} do
-      {nil, nil} -> rendered
-      {blocks, body} -> redact_copies(rendered, doc, caller, field_value, blocks, body)
+      {nil, nil} ->
+        rendered
+
+      {blocks, body} ->
+        redact_copies(rendered, doc, caller, field_value, blocks, body, perspective)
     end
   end
 
@@ -83,31 +89,38 @@ defmodule Barkpark.Content.BoundValues do
   defp body_blocks(blocks) when is_list(blocks), do: blocks
   defp body_blocks(_), do: nil
 
-  defp redact_copies(rendered, doc, caller, field_value, blocks, body) do
+  defp redact_copies(rendered, doc, caller, field_value, blocks, body, perspective) do
+    dataset = Map.get(doc, :dataset)
+    workspace = Map.get(doc, :workspace_id)
+
     scope = [
-      workspace_id: Map.get(doc, :workspace_id) || :shared_only,
+      workspace_id: workspace,
       project_id: Map.get(doc, :project_id),
-      dataset_id: Map.get(doc, :dataset_id),
-      published_only: true
+      dataset_id: Map.get(doc, :dataset_id)
     ]
 
-    dataset = Map.get(doc, :dataset)
     caller = caller || CallerContext.anonymous()
+    scoped? = is_binary(dataset) and dataset != "" and is_binary(workspace) and workspace != ""
 
     hidden =
-      if is_binary(dataset),
-        do: ValueRefs.hidden_pairs([blocks, body], dataset, scope, caller),
-        else: MapSet.new()
+      if scoped? do
+        published_only = perspective not in [:drafts, :raw] or caller.principal_type == :anonymous
+
+        ValueRefs.hidden_pairs(
+          [blocks, body],
+          dataset,
+          Keyword.put(scope, :published_only, published_only),
+          caller
+        )
+      else
+        :all
+      end
 
     scrub = &BodyWalk.map_nodes(&1, fn node -> redact_node(node, field_value, hidden) end)
     {safe_blocks, top_hidden?} = redact_copy(blocks, rendered["blocks"], scrub)
     {safe_body, body_hidden?} = redact_copy(body, body_blocks(rendered["body"]), scrub)
 
-    render_opts = fn ->
-      if doc.type == "paper",
-        do: Labels.paper_render_opts(dataset, doc.content["style"], scope),
-        else: Map.put(Labels.render_opts(dataset, scope), :style, :article)
-    end
+    render_opts = fn -> render_opts(doc, dataset, scope, scoped?) end
 
     rendered =
       rendered
@@ -125,6 +138,14 @@ defmodule Barkpark.Content.BoundValues do
     end
   end
 
+  defp render_opts(_doc, _dataset, _scope, false), do: %{style: :article}
+
+  defp render_opts(%{type: "paper", content: content}, dataset, scope, true),
+    do: Labels.paper_render_opts(dataset, content["style"], scope)
+
+  defp render_opts(_doc, dataset, scope, true),
+    do: Map.put(Labels.render_opts(dataset, scope), :style, :article)
+
   defp redact_copy(raw, raw, scrub) when is_list(raw) do
     safe = scrub.(raw)
     {safe, safe != raw}
@@ -137,13 +158,16 @@ defmodule Barkpark.Content.BoundValues do
 
   defp redact_copy(_raw, _visible, _scrub), do: {nil, false}
 
+  defp redact_node(%{"type" => "valueref"} = node, _field_value, :all),
+    do: blank_fallback(node)
+
   defp redact_node(
          %{"type" => "valueref", "target" => target, "field" => field} = node,
          _,
          hidden
        ) do
     if MapSet.member?(hidden, {target, field}) do
-      node |> Map.put("fallback", "") |> Map.drop(~w(children content text value))
+      blank_fallback(node)
     else
       node
     end
@@ -160,6 +184,9 @@ defmodule Barkpark.Content.BoundValues do
   end
 
   defp redact_node(node, _field_value, _hidden), do: node
+
+  defp blank_fallback(node),
+    do: node |> Map.put("fallback", "") |> Map.drop(~w(children content text value))
 
   defp put_body(%{"body" => %{} = body} = rendered, blocks, hidden?, render_opts) do
     body = put_blocks(body, blocks)

@@ -113,7 +113,7 @@ defmodule Barkpark.Content.Envelope do
   defp drop_reserved(content), do: Map.drop(content, @reserved_content_keys)
 
   # @canonical capability:visibility-redaction aka:redact,render,private-field,field-visibility,owner_only doc:docs/auth-user-sessions.md
-  def render(doc, schema \\ nil, caller_context \\ nil) do
+  def render(doc, schema \\ nil, caller_context \\ nil, perspective \\ :published) do
     content = doc.content || %{}
 
     user_fields =
@@ -130,7 +130,8 @@ defmodule Barkpark.Content.Envelope do
       |> BoundValues.redact(
         doc,
         caller_context,
-        bound_field_redactor(schema, caller_context, owner_id)
+        bound_field_redactor(schema, caller_context, owner_id),
+        perspective
       )
 
     if doc.type == "paper" and not is_list(user_fields["blocks"]) do
@@ -239,8 +240,8 @@ defmodule Barkpark.Content.Envelope do
   defp blank_title?(value) when is_binary(value), do: String.trim(value) == ""
   defp blank_title?(_value), do: true
 
-  def render_many(docs, schema \\ nil, caller_context \\ nil),
-    do: Enum.map(docs, &render(&1, schema, caller_context))
+  def render_many(docs, schema \\ nil, caller_context \\ nil, perspective \\ :published),
+    do: Enum.map(docs, &render(&1, schema, caller_context, perspective))
 
   @doc """
   Variant of `render_many/3` for MULTI-TYPE result sets — the search surfaces
@@ -255,11 +256,12 @@ defmodule Barkpark.Content.Envelope do
   catches encrypted ciphertext. Resolving each doc's own schema closes the leak
   exactly as single-type search already does.
   """
-  def render_many_by_type(docs, schema_fun, caller_context) when is_function(schema_fun, 1) do
+  def render_many_by_type(docs, schema_fun, caller_context, perspective \\ :published)
+      when is_function(schema_fun, 1) do
     {rendered, _cache} =
       Enum.map_reduce(docs, %{}, fn doc, cache ->
         {schema, cache} = resolve_schema_cached(cache, doc.type, schema_fun)
-        {render(doc, schema, caller_context), cache}
+        {render(doc, schema, caller_context, perspective), cache}
       end)
 
     rendered

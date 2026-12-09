@@ -12,7 +12,7 @@ defmodule Barkpark.Search.DocumentsRetriever do
       maybe_scope_to_grants: 2
     ]
 
-  alias Barkpark.Content.Document
+  alias Barkpark.Content.{BoundValues, Document}
   alias Barkpark.Repo
   alias Barkpark.Search.{Fold, IdOnlyHits, SearchRefresh, TypoPolicy}
 
@@ -36,7 +36,7 @@ defmodule Barkpark.Search.DocumentsRetriever do
   # needs NONE of these keys, `maybe_light_select/2` drops them at the DB so only
   # the scalar content the envelope keeps crosses the wire. The DB detoast itself
   # is already paid by the ranking ORDER BY on the keyword path, so this is pure
-  # ship+decode savings there. MUST stay in sync with the drop fragment below.
+  # ship+decode savings there.
   @heavy_content_keys ~w(body body_html blocks cells)
 
   # A search query carries its words as values, so it is prepared unnamed and
@@ -652,8 +652,8 @@ defmodule Barkpark.Search.DocumentsRetriever do
   # NONE of the heavy keys. A `fields=blocks` / `fields=body` caller (or the
   # no-`fields=` full-envelope caller) keeps the full `%Document{}` struct, so
   # `Envelope.render`'s paper block-promotion (which reads `content["body"]`/
-  # `["blocks"]`) is never silently starved. Every scalar in the allowlist is
-  # SELECTed verbatim, so the rendered+projected envelope is byte-identical.
+  # `["blocks"]`) is never silently starved. A derived preview retains its source
+  # blocks so the envelope can rebuild its description after redaction.
   defp maybe_light_select(query, fields) when is_binary(fields) do
     requested =
       fields
@@ -662,6 +662,8 @@ defmodule Barkpark.Search.DocumentsRetriever do
       |> Enum.reject(&(&1 == ""))
 
     if requested != [] and Enum.all?(@heavy_content_keys, &(&1 not in requested)) do
+      dropped = @heavy_content_keys -- BoundValues.projection_keys(requested)
+
       select(query, [d], %{
         id: d.id,
         doc_id: d.doc_id,
@@ -676,11 +678,7 @@ defmodule Barkpark.Search.DocumentsRetriever do
         project_id: d.project_id,
         inserted_at: d.inserted_at,
         updated_at: d.updated_at,
-        content:
-          type(
-            fragment("(? - 'body' - 'body_html' - 'blocks' - 'cells')", d.content),
-            :map
-          )
+        content: type(fragment("(? - ?::text[])", d.content, ^dropped), :map)
       })
     else
       query

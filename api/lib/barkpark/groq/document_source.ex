@@ -68,7 +68,7 @@ defmodule Barkpark.Groq.DocumentSource do
   import Ecto.Query
 
   alias Barkpark.Content
-  alias Barkpark.Content.{Document, DraftId, Envelope, Schema, Scope}
+  alias Barkpark.Content.{BoundValues, Document, DraftId, Envelope, Schema, Scope}
   alias Barkpark.Content.WriteScope
   alias Barkpark.Groq.DocumentSource.BatchProbe
   alias Barkpark.Groq.{Evaluator, LimitError, Match, Pushdown, VirtualAsset}
@@ -972,12 +972,12 @@ defmodule Barkpark.Groq.DocumentSource do
   # whole `content` is read.
   @max_read_fields 200
   @row_fields [:id, :doc_id, :type, :title, :rev, :inserted_at, :updated_at, :owner_id] ++
-                [:dataset_id, :dataset]
+                [:workspace_id, :project_id, :dataset_id, :dataset]
 
   defp load_rows(ids, fields) when fields == :all or length(fields) > @max_read_fields,
     do: from(d in Document, where: d.id in ^ids) |> select_rendered() |> Repo.all()
 
-  defp load_rows(ids, fields), do: read_keys(ids, Enum.uniq(["title" | fields]))
+  defp load_rows(ids, fields), do: read_keys(ids, BoundValues.projection_keys(["title" | fields]))
 
   # The SQL text interpolates only the column names in `@row_fields` and the
   # placeholders `$2`..`$n`; the keys and ids are bound parameters.
@@ -2097,19 +2097,7 @@ defmodule Barkpark.Groq.DocumentSource do
 
   # The columns `render/2` and the readers here use. The search columns are
   # as large as `content` again, and the reads never need them.
-  @rendered_fields [
-    :id,
-    :doc_id,
-    :type,
-    :title,
-    :content,
-    :rev,
-    :inserted_at,
-    :updated_at,
-    :owner_id,
-    :dataset_id,
-    :dataset
-  ]
+  @rendered_fields @row_fields ++ [:content]
 
   defp select_rendered(query), do: select(query, [d], struct(d, @rendered_fields))
 
@@ -2119,7 +2107,14 @@ defmodule Barkpark.Groq.DocumentSource do
   # ── Rendering ────────────────────────────────────────────────────────────
 
   defp render(rows, state) do
-    rendered = Envelope.render_many_by_type(rows, &schema_for(&1, state), state.caller_context)
+    rendered =
+      Envelope.render_many_by_type(
+        rows,
+        &schema_for(&1, state),
+        state.caller_context,
+        state.perspective
+      )
+
     counts = if state.views, do: view_counts(rows), else: nil
 
     rows

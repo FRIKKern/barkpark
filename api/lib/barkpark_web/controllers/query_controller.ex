@@ -412,7 +412,7 @@ defmodule BarkparkWeb.QueryController do
             ] ++ collapse_opts(collapse) ++ scope_opts(conn)
           )
 
-        base_rendered = Envelope.render_many(docs, schema, caller_context)
+        base_rendered = Envelope.render_many(docs, schema, caller_context, perspective)
         # A collapsed set's representatives depend on the order, so the total,
         # facets and group counts read it too.
         read_opts =
@@ -1110,15 +1110,16 @@ defmodule BarkparkWeb.QueryController do
     t0 = System.monotonic_time(:microsecond)
     expand_spec = parse_expand(params["expand"])
     schema = fetch_schema(conn, type, dataset)
+    perspective = AnonPerspective.resolve(conn, params)
 
     # Owner ruling #53: an `?expand=` naming a non-reference field is a 400. It
     # depends on the type's schema only, never on whether `doc_id` exists, so
     # answering it before the lookup reveals nothing about the document.
     with nil <- expand_refusal(conn, params["expand"], expand_spec, type, dataset, schema),
-         {:ok, doc} <- get_document_for_perspective(conn, doc_id, type, dataset, params) do
+         {:ok, doc} <- get_document_for_perspective(conn, doc_id, type, dataset, perspective) do
       caller_context = CallerContext.from_conn(conn)
 
-      base_rendered = Envelope.render(doc, schema, caller_context)
+      base_rendered = Envelope.render(doc, schema, caller_context, perspective)
 
       # Captured BETWEEN Expand.expand/4 and project_fields/maybe_resolve_tasks
       # (task-0e0cb2167c6fcdea) — `source_map` needs the post-expand,
@@ -1247,8 +1248,8 @@ defmodule BarkparkWeb.QueryController do
   # honouring the flag reaches the SAME row by a different spelling. Pinned both
   # ways in query_controller_perspective_test.exs, and for `:raw` in
   # doc_get_id_parity_test.exs.
-  defp get_document_for_perspective(conn, doc_id, type, dataset, params) do
-    case AnonPerspective.resolve(conn, params) do
+  defp get_document_for_perspective(conn, doc_id, type, dataset, perspective) do
+    case perspective do
       :drafts -> first_hit(conn, [DraftId.draft_id(doc_id), doc_id], type, dataset)
       :raw -> first_hit(conn, [doc_id, DraftId.draft_id(doc_id)], type, dataset)
       _ -> Content.get_document(doc_id, type, dataset, scope_opts(conn))
