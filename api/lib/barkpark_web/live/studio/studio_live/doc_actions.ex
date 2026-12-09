@@ -52,7 +52,24 @@ defmodule BarkparkWeb.Studio.StudioLive.DocActions do
     |> Barkpark.Plugins.Registry.collect_doc_actions()
     |> Enum.reject(&MapSet.member?(disabled, &1["name"]))
     |> Enum.reject(&(&1["name"] in withheld))
+    |> hide_publish_actions(assigns)
   end
+
+  defp hide_publish_actions(actions, %{editor_doc: %{doc_id: id}} = assigns) do
+    if BarkparkWeb.Studio.Caps.publish_affordance_refused?(assigns) do
+      published? =
+        assigns[:editor_has_published] == true or Barkpark.Content.LiveWriteGate.live_row?(id)
+
+      Enum.reject(actions, fn action ->
+        event = get_in(action, ["opts", "event"]) || action["name"]
+        event in ~w(publish unpublish discard-draft) or (event == "delete-doc" and published?)
+      end)
+    else
+      actions
+    end
+  end
+
+  defp hide_publish_actions(actions, _assigns), do: actions
 
   # ── Singleton actions (task-1141bc9aa8bdff34) ───────────────────────────────
   #

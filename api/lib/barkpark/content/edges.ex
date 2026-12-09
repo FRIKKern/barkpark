@@ -209,8 +209,7 @@ defmodule Barkpark.Content.Edges do
   def disconnect_references(doc_id, dataset, opts \\ []),
     do: Door.admit!(fn -> admitted_disconnect_references(doc_id, dataset, opts) end)
 
-  # C083: the referencer strip is a door; it runs before the Lifecycle door in the
-  # Studio delete and unpublish handlers, so a hold must refuse it on its own.
+  # The reference strip has its own write admission for standalone callers.
   defp admitted_disconnect_references(doc_id, dataset, opts) do
     {source_guard, opts} = Keyword.pop(opts, :source_guard)
     pub_id = DraftId.published_id(doc_id)
@@ -316,7 +315,9 @@ defmodule Barkpark.Content.Edges do
       doc_id |> find_referencing_docs(dataset, opts) |> Enum.map(&{&1.doc_id, &1.type})
 
     (sources ++ scalar_refs ++ find_array_referencing_docs(pub_id, dataset, opts))
-    |> Enum.reject(fn {id, type} -> is_nil(id) or is_nil(type) end)
+    |> Enum.reject(fn {id, type} = source ->
+      is_nil(id) or is_nil(type) or source in (opts[:deleting] || [])
+    end)
     |> Enum.uniq()
   end
 
@@ -382,7 +383,9 @@ defmodule Barkpark.Content.Edges do
   end
 
   defp disconnect_sources(sources, pub_id, dataset, opts) do
-    Enum.reduce_while(sources, :ok, fn {id, type}, :ok ->
+    sources
+    |> Enum.reject(&(&1 in (opts[:deleting] || [])))
+    |> Enum.reduce_while(:ok, fn {id, type}, :ok ->
       case disconnect_one_source(id, type, pub_id, dataset, opts) do
         {:ok, _} -> {:cont, :ok}
         :ok -> {:cont, :ok}

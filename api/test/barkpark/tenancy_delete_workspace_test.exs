@@ -70,6 +70,23 @@ defmodule Barkpark.TenancyDeleteWorkspaceTest do
       :ok
     end
 
+    # Both drafts were in the workspace's deletion list. Removing the other
+    # draft here makes its later delete encounter an already-absent row.
+    def before_delete(%{doc: %{doc_id: id, workspace_id: ws_id, dataset: dataset, type: type}})
+        when id in ["drafts.delete-peer-a", "drafts.delete-peer-b"] do
+      {removed, _} =
+        Repo.delete_all(
+          from(d in Document,
+            where:
+              d.workspace_id == ^ws_id and d.dataset == ^dataset and d.type == ^type and
+                d.doc_id in ["drafts.delete-peer-a", "drafts.delete-peer-b"] and d.doc_id != ^id
+          )
+        )
+
+      send(self(), {:peer_removed, removed})
+      :ok
+    end
+
     # Match BOTH variants — Content.create_document persists the row as
     # the draft variant (`drafts.<base>`) and Content.delete_document
     # resolves both the published and the draft form.
@@ -333,6 +350,26 @@ defmodule Barkpark.TenancyDeleteWorkspaceTest do
   # ── 3. Atomicity ──────────────────────────────────────────────────────────
 
   describe "delete_workspace/1 atomicity" do
+    test "a document already removed during teardown leaves the transaction usable" do
+      ws = create_workspace!()
+      project = create_project!(ws)
+
+      for id <- ["delete-peer-a", "delete-peer-b"] do
+        assert {:ok, _} =
+                 Content.create_document(
+                   "post",
+                   %{"doc_id" => id, "title" => id},
+                   @dataset,
+                   workspace_id: ws.id,
+                   project_id: project.id
+                 )
+      end
+
+      assert {:ok, %Workspace{}} = Tenancy.delete_workspace(ws)
+      assert_received {:peer_removed, 1}
+      refute Repo.get(Workspace, ws.id)
+    end
+
     test "a mid-delete failure rolls everything back; nothing partial-deletes" do
       ws = create_workspace!()
       project = create_project!(ws)

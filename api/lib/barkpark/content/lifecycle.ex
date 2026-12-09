@@ -1345,10 +1345,11 @@ defmodule Barkpark.Content.Lifecycle do
   @doc """
   Delete both the published and draft variants of a document.
 
-  `opts` accepts `:source` and `:user_id`. Fires `:before_delete`
-  (halt-capable) and `:after_delete` (async). The payload's `:doc` and
-  `:prev_doc` carry the about-to-be-deleted document (the published row
-  if present, otherwise the draft).
+  Pass `:disconnect_references` with the reference writer's options to
+  remove inbound references in the same transaction as the delete.
+  Fires `:before_delete` (halt-capable) and `:after_delete` (async).
+  The payload's `:doc` and `:prev_doc` carry the published row if one
+  exists and the draft otherwise.
   """
   def delete_document(doc_id, type, dataset, opts \\ []) do
     # A listed fixed document is not deleted (Content.FixedDocuments); bulk
@@ -1362,114 +1363,130 @@ defmodule Barkpark.Content.Lifecycle do
     pid = DraftId.published_id(doc_id)
     did = DraftId.draft_id(doc_id)
 
-    existing =
-      [pid, did]
-      |> Enum.map(fn id -> Content.get_document(id, type, dataset, opts) end)
-      |> Enum.filter(&match?({:ok, _}, &1))
-      |> Enum.map(fn {:ok, doc} -> doc end)
-
-    delete_variants(existing, pid, did, type, dataset, opts)
-  end
-
-  @doc "Delete document variants resolved by the dataset maintenance scope."
-  def delete_resolved_document(variants, published_id, type, dataset, opts) do
-    span_write(:delete, opts, fn ->
-      delete_variants(variants, published_id, DraftId.draft_id(published_id), type, dataset, opts)
+    delete_variants(doc_id, type, dataset, opts, fn ->
+      # Recheck the live row after taking the same identity lock as publish.
+      :ok = lock_delete_destination(pid, dataset, opts)
+      lock_opts = Keyword.put(opts, :for_update, true)
+      draft = Content.get_document(did, type, dataset, lock_opts)
+      published = Content.get_document(pid, type, dataset, lock_opts)
+      docs = for {:ok, doc} <- [published, draft], do: doc
+      {docs, pid != did and match?({:ok, _}, published)}
     end)
   end
 
-  defp delete_variants(existing, pid, did, type, dataset, opts) do
-    published? = Enum.any?(existing, &(&1.doc_id == pid))
+  @doc "Delete document variants resolved and scoped by dataset maintenance."
+  def delete_resolved_document(variants, published_id, type, dataset, opts) do
+    span_write(:delete, opts, fn ->
+      delete_variants(published_id, type, dataset, opts, fn ->
+        published? =
+          published_id != DraftId.draft_id(published_id) and
+            Enum.any?(variants, &(&1.doc_id == published_id))
 
-    case existing do
-      [] ->
+        {variants, published?}
+      end)
+    end)
+  end
+
+  defp delete_variants(doc_id, type, dataset, opts, resolve) do
+    result =
+      Broadcast.with_deferred_queue(fn ->
+        Repo.transaction(fn ->
+          {docs, published?} = resolve.()
+
+          with [target | _] <- docs,
+               :ok <- authorize_delete(published?, opts),
+               {:ok, payload} <- before_delete(target, dataset, opts),
+               :ok <- disconnect_for_delete(doc_id, docs, dataset, opts),
+               {:ok, _} <- delete_existing(docs, type, dataset, opts) do
+            {:deleted, target, payload}
+          else
+            # A caller may already be in a transaction and accept this miss.
+            [] -> {:error, :not_found}
+            {:error, reason} -> Repo.rollback(reason)
+          end
+        end)
+      end)
+
+    case result do
+      {:ok, {:deleted, target, payload}} ->
+        WriteScope.fire_after({:ok, target}, :after_delete, payload)
+
+      {:ok, {:error, :not_found}} ->
         {:error, :not_found}
 
-      # Deleting a document that has a published version takes it off the
-      # published side, so a draft-only seat is refused here as it is on
-      # unpublish. A draft-only document stays deletable.
-      [_ | _] when published? and pid != did ->
-        with :ok <- ensure_may_publish(opts),
-             do: delete_existing(existing, type, dataset, opts)
-
-      [_ | _] ->
-        delete_existing(existing, type, dataset, opts)
+      {:error, _} = error ->
+        error
     end
   end
 
-  defp delete_existing([target | _] = docs, type, dataset, opts) do
-    ctx = WriteScope.build_ctx(opts)
+  defp authorize_delete(true, opts), do: ensure_may_publish(opts)
+  defp authorize_delete(false, _opts), do: :ok
 
+  defp before_delete(target, dataset, opts) do
     payload = %{
       event: :before_delete,
       doc: target,
       dataset: dataset,
       prev_doc: target,
-      ctx: ctx
+      ctx: WriteScope.build_ctx(opts)
     }
 
     case Barkpark.Plugins.Hooks.fire(:before_delete, payload) do
-      {:halt, reason} ->
-        {:error, {:halted, reason}}
+      {:halt, reason} -> {:error, {:halted, reason}}
+      :ok -> {:ok, payload}
+    end
+  end
 
-      :ok ->
-        # [event-atomicity, unpublish/delete/discard] Same boundary as the
-        # publish path (acrc-publish-atomicity-txn-boundary): the row change and
-        # its `mutation_events` row land or fail TOGETHER. Before this wrap the
-        # write COMMITTED and only then did `tap_broadcast` insert the event, so a
-        # fault there left the change with no event — no webhook, no SSE frame,
-        # no cache revalidation — and a 500 on a write that had happened.
-        result =
-          Broadcast.write_atomically(fn ->
-            txn =
-              Repo.transaction(fn ->
-                # Each variant is fenced against ITS OWN read rev — a concurrent
-                # write to either row aborts the whole delete with a rev_mismatch
-                # (412) rather than dropping a row the caller no longer intends.
-                # Draft row first: the lock order publish and unpublish keep
-                # (task-bb3d759d9354bae9). `target` (the published row when
-                # there is one) still names the delete.
-                results =
-                  docs
-                  |> Enum.sort_by(&(not String.starts_with?(&1.doc_id, "drafts.")))
-                  |> Enum.map(&fenced_delete/1)
+  defp lock_delete_destination(pid, dataset, opts) do
+    case WriteScope.resolve_write_scope(opts) do
+      {:ok, {workspace_id, _}} -> InsertOnly.lock!(pid, dataset, workspace_id)
+      {:error, _} -> :ok
+    end
+  end
 
-                # A rev_mismatch means a variant was concurrently edited — delete
-                # must not report success while a live row remains, so roll back.
-                case Enum.find(results, &match?({:error, {:rev_mismatch, _}}, &1)) do
-                  {:error, {:rev_mismatch, _} = reason} ->
-                    Repo.rollback(reason)
+  defp disconnect_for_delete(doc_id, docs, dataset, opts) do
+    case Keyword.fetch(opts, :disconnect_references) do
+      {:ok, disconnect_opts} ->
+        deleting = Enum.map(docs, &{&1.doc_id, &1.type})
+        disconnect_opts = Keyword.put(disconnect_opts, :deleting, deleting)
 
-                  nil ->
-                    # A :not_found on ONE variant while the other deleted is
-                    # overall success (the rows are gone). Only if EVERY delete
-                    # was :not_found was the doc already fully gone → :not_found.
-                    case Enum.find(results, &(&1 == :ok)) do
-                      nil -> Repo.rollback(:not_found)
-                      :ok -> {{:ok, target}, target.rev}
-                    end
-                end
-              end)
+        case Content.disconnect_references(doc_id, dataset, disconnect_opts) do
+          :ok -> :ok
+          {:error, reason} -> {:error, {:disconnect_failed, reason}}
+        end
 
-            case txn do
-              {:ok, {ok, prev_rev}} ->
-                Broadcast.tap_broadcast(
-                  ok,
-                  dataset,
-                  type,
-                  "delete",
-                  prev_rev,
-                  Keyword.get(opts, :source, :api),
-                  Keyword.get(opts, :user_id),
-                  caller_context: Keyword.get(opts, :caller_context)
-                )
+      :error ->
+        :ok
+    end
+  end
 
-              {:error, reason} ->
-                {:error, reason}
-            end
-          end)
+  defp delete_existing([target | _] = docs, type, dataset, opts) do
+    # Delete the draft first, as publish and unpublish do. The fence also catches
+    # changes made by a before-delete hook or after maintenance resolved the rows.
+    results =
+      docs
+      |> Enum.sort_by(&(not String.starts_with?(&1.doc_id, "drafts.")))
+      |> Enum.map(&fenced_delete/1)
 
-        WriteScope.fire_after(result, :after_delete, payload)
+    case Enum.find(results, &match?({:error, {:rev_mismatch, _}}, &1)) do
+      {:error, _} = error ->
+        error
+
+      nil ->
+        if :ok in results do
+          Broadcast.tap_broadcast(
+            {:ok, target},
+            dataset,
+            type,
+            "delete",
+            target.rev,
+            Keyword.get(opts, :source, :api),
+            Keyword.get(opts, :user_id),
+            caller_context: Keyword.get(opts, :caller_context)
+          )
+        else
+          {:error, :not_found}
+        end
     end
   end
 
