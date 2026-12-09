@@ -189,13 +189,33 @@ export function cover(groups, names, perJob = PER_JOB) {
 
 const toMatrix = (groups) => groups.map((g) => ({ group: g.group, of: g.of, parts: g.parts.join(',') }))
 
-/** The plan job's list: one matrix entry per group. Throws on no parts or a split that does not cover them. */
-export function planMatrix(dir = partsDir, env = process.env) {
+const INPUT_DIRS = [
+  'api/priv/barkui/',
+  ...['parts', 'build', 'check', 'sdk', 'react', 'css', 'base-sheet', 'fonts']
+    .map((dir) => `js/packages/barkui/${dir}/`),
+]
+const INPUT_FILES = new Set([
+  'js/packages/barkui/docs/PARTS.md', // The selftest reads its ladder claim.
+  'js/packages/barkui/package.json',
+  'package.json', // pnpm/action-setup reads the root packageManager.
+  'js/package.json',
+  'js/.npmrc',
+  'js/.pnpmfile.cjs',
+  'js/pnpm-workspace.yaml',
+  'js/pnpm-lock.yaml', // Transitive dependencies can change without moving the direct pins.
+  '.github/workflows/barkui.yml',
+])
+
+/** The plan job's list: one entry per group when an input changed or the diff is unknown.
+    Each job builds the shared showroom, so changes to any part can affect other groups. */
+export function planMatrix(dir = partsDir, env = process.env, changedPaths = null) {
   const names = partNames(dir, env)
   const groups = split(names)
   const wrong = cover(groups, names)
   if (wrong.length) throw new Error(`jobs: the split does not cover the parts: ${wrong.join('; ')}`)
-  return toMatrix(groups)
+  const touched = changedPaths === null ||
+    changedPaths.some((file) => INPUT_FILES.has(file) || INPUT_DIRS.some((prefix) => file.startsWith(prefix)))
+  return touched ? toMatrix(groups) : []
 }
 
 /** A job's own group, split again from its checkout; refuses when the plan handed it another list. */
@@ -291,7 +311,9 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   const [mode, at] = process.argv.slice(2)
   try {
     if (mode === '--matrix') {
-      console.log(JSON.stringify(planMatrix()))
+      // --changed-paths reads the NUL-separated output of git diff --name-only -z.
+      const changedPaths = at === '--changed-paths' ? readFileSync(0, 'utf8').split('\0').filter(Boolean) : null
+      console.log(JSON.stringify(planMatrix(partsDir, process.env, changedPaths)))
       // On the log only (stderr), never in the list: the part folders the split weighed without a reading.
       for (const n of unreadOf(folderNames())) console.error(`jobs: parts/${n} has no reading in check/part-weights.mjs, so it weighs the median, ${weightOf(n)} s; write its time: line from a hosted run there`)
     }

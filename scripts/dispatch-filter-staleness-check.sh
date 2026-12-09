@@ -34,8 +34,8 @@
 #   OLD  the file as it exists at the PR HEAD commit — what GitHub's dispatcher
 #        actually had in hand when it evaluated that head's event.
 #   NEW  the file as it exists at main's tip — what the merge will be governed by.
-# A finding is a changed path in the PR's diff that NEW matches and OLD does not.
-# That is precisely "a job that will run on main was never given this head."
+# A finding is a workflow that matches at least one PR path under NEW and
+# none under OLD. One matching path is enough to dispatch the whole workflow.
 #
 # It does NOT make any filtered workflow required. It cannot: a workflow-level
 # `paths:` filter emits no check run on a non-matching head, so a name pinned
@@ -272,13 +272,10 @@ for name in sorted(os.listdir(new_dir)):
             old_paths = None
     else:
         old_paths = None
-    newly = []
-    for p in changed:
-        hit_new = matches(p, new_paths)
-        hit_old = (old_paths is not None and old_paths != [] and matches(p, old_paths)) or (old_paths == [])
-        if hit_new and not hit_old:
-            newly.append(p)
-    if newly:
+    newly = [p for p in changed if matches(p, new_paths)]
+    dispatched = old_paths is not None and (
+        not old_paths or any(matches(p, old_paths) for p in changed))
+    if newly and not dispatched:
         findings.append((name, newly, 'absent at head' if old_paths is None else 'filter widened'))
 
 if filtered == 0:
@@ -383,10 +380,10 @@ YEOF
   grep -q '^OK: no workflow filter widened' "$fx/o2" || { fail=$((fail+1)); echo "  FAIL ARM2 prints the OK line"; }
   grep -q 'subject: 2 changed paths x 1 path-filtered workflows' "$fx/o2" || { fail=$((fail+1)); echo "  FAIL ARM2 prints both counts (a zero must show what it measured)"; }
 
-  # ARM 3 — an already-present filter entry is NOT a finding (no widening).
-  printf '%s\n' 'scripts/doctor.sh' > "$fx/pold"
+  # ARM 3 — an existing match already dispatched a PR that also gained a match.
+  printf '%s\n' 'scripts/doctor.sh' '.claude/workflows/bp-pds-charter.md' > "$fx/pold"
   bash "$0" --head HEAD --tip HEAD --paths-from "$fx/pold" --workflow-dir "$fx/wf" >/dev/null 2>&1
-  t "ARM3 a path the OLD filter already matched is clean" 0 $?
+  t "ARM3 a workflow already dispatched by another changed path is clean" 0 $?
 
   # ARM 4 — a workflow that did not exist at the head at all.
   mkdir -p "$fx/wf2/old" "$fx/wf2/new"
@@ -470,7 +467,7 @@ print('  ok   ARM11 bare \`on:\` reads as boolean True and the parser still find
   trap 'rm -f "$MUT"' RETURN
 
   # M1: the widening comparison is neutered — every new match counts as old.
-  sed 's/^        if hit_new and not hit_old:$/        if False:/' "$SUT" > "$MUT"
+  sed 's/^    if newly and not dispatched:$/    if False:/' "$SUT" > "$MUT"
   cmp -s "$SUT" "$MUT" && { fail=$((fail+1)); echo "  FAIL ARM12 mutation M1 changed nothing (the anchor line moved)"; }
   bash "$MUT" --head HEAD --tip HEAD --paths-from "$fx/p17933" --workflow-dir "$fx/wf" >/dev/null 2>&1
   t "ARM12 M1 (widening comparison gutted) makes ARM1 go GREEN — ARM1 is load-bearing" 0 $?
