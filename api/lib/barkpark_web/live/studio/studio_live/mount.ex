@@ -357,6 +357,7 @@ defmodule BarkparkWeb.Studio.StudioLive.Mount do
       # persisted on the first Beta edit). `editor_blocks_synth?` records
       # whether that list was synthesized (nothing on disk yet).
       editor_mode: :classic,
+      paper_snapshot_epoch: Ecto.UUID.generate(),
       editor_blocks: [],
       editor_blocks_synth?: false,
       # ── Concurrent-edit guard (studio-concurrent-edit) ────────────────

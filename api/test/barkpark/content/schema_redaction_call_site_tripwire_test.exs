@@ -157,7 +157,9 @@ defmodule Barkpark.Content.SchemaRedactionCallSiteTripwireTest do
   #    resolves its schema HERE, through the one two-step helper.
   @redaction_resolver_sites MapSet.new([
                               # the five pre-existing two-step sites, now delegating
-                              "barkpark/content/papers.ex:value_schema",
+                              # a bound value's target schema (the live-value
+                              # resolve and the reader's binding redaction)
+                              "barkpark/content/value_refs.ex:schema_for",
                               "barkpark/content/papers/value_writeback.ex:target_schema",
                               "barkpark/content/expand.ex:ref_schema",
                               "barkpark_web/controllers/query_controller.ex:fetch_schema",

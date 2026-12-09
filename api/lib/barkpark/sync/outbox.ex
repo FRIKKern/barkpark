@@ -46,6 +46,7 @@ defmodule Barkpark.Sync.Outbox do
       order_by: [asc: e.id],
       limit: ^limit
     )
+    |> Barkpark.Content.DocumentAccess.scope_generic()
     |> maybe_scope_workspace(workspace_id)
     |> Repo.all()
   end

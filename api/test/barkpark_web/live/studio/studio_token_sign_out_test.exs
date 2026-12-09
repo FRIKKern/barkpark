@@ -105,6 +105,7 @@ defmodule BarkparkWeb.Studio.StudioTokenSignOutTest do
     @tag skip: "Set BP_STUDIO_BROWSER_TEST=1 and install Playwright to run the browser test"
   end
 
+  @tag :studio_browser
   test "the browser receives the sign-out flash while its LiveView handles logout", ctx do
     server = start_supervised!({Bandit, plug: @endpoint, ip: {127, 0, 0, 1}, port: 0})
     assert {:ok, {_, port}} = ThousandIsland.listener_info(server)

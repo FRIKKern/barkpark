@@ -57,6 +57,7 @@ defmodule BarkparkWeb.Components.FieldInputs do
 
   alias BarkparkWeb.Studio.Desk.FieldLock
   alias BarkparkWeb.Studio.Desk.ImageParts
+  alias BarkparkWeb.Studio.StudioLive.PostIdentity
 
   attr :field, :map, required: true
   attr :editor_form, :map, required: true
@@ -264,12 +265,17 @@ defmodule BarkparkWeb.Components.FieldInputs do
         v -> v in [true, "true"]
       end
 
-    assigns = assign(assigns, n: name, c: checked)
+    assigns =
+      assign(assigns,
+        n: name,
+        c: checked,
+        switch_doc: PostIdentity.value(assigns.dataset, assigns.doc_type, assigns.doc_key)
+      )
 
     ~H"""
     <label class="form-switch">
       <input type="hidden" name={"doc[#{@n}]"} value="false" />
-      <input id={@id_prefix && @id_prefix <> @n} type="checkbox" name={"doc[#{@n}]"} value="true" checked={@c} phx-debounce="100" />
+      <input id={@id_prefix && @id_prefix <> @n} type="checkbox" name={"doc[#{@n}]"} value="true" checked={@c} phx-debounce="100" data-switch-value={to_string(@c)} data-switch-doc={@switch_doc} />
       <span class="form-switch-track" aria-hidden="true"></span>
       <%!-- Both words ship and CSS `:checked` shows the true one, so the word
             follows a click before any re-render, in the Studio language

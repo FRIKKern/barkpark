@@ -65,6 +65,15 @@ defmodule BarkparkWeb.Studio.GraphViewTruncatedTest do
     render_component(GraphView, id: "studio-graph", doc: %{id: "doc-a"}, graph: graph(extra))
   end
 
+  test "omits an unhydrated root id from the canvas" do
+    hidden_id = Ecto.UUID.generate()
+
+    html = render_graph(%{root: hidden_id, nodes: [], edges: []})
+
+    assert html =~ ~s(data-root="")
+    refute html =~ hidden_id
+  end
+
   describe "a corpus truncation" do
     test "renders a named notice carrying both numbers and the dangling-edge caveat" do
       html =

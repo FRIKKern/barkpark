@@ -25,7 +25,7 @@ defmodule Barkpark.Content.GraphTest do
   use Barkpark.DataCase, async: true
 
   alias Barkpark.Content
-  alias Barkpark.Content.Graph
+  alias Barkpark.Content.{CallerContext, Edge, Graph}
 
   @dataset "graph_engine_test"
 
@@ -83,6 +83,35 @@ defmodule Barkpark.Content.GraphTest do
     doc
   end
 
+  defp store_edge!(source, target, kind, plugin_source \\ nil) do
+    Repo.insert!(
+      %Edge{from_id: source.id, to_id: target.id, kind: kind, plugin_source: plugin_source},
+      on_conflict: :nothing,
+      conflict_target: [:from_id, :to_id, :kind]
+    )
+  end
+
+  defp register_linker_with_ref_type!(ref_type) do
+    field = %{"name" => "rel", "type" => "reference"}
+    field = if is_nil(ref_type), do: field, else: Map.put(field, "refType", ref_type)
+
+    {:ok, _} =
+      Content.upsert_schema(
+        %{
+          "name" => "untyped_linker",
+          "title" => "Untyped linker",
+          "fields" => [field]
+        },
+        @dataset
+      )
+  end
+
+  defp age!(doc) do
+    doc
+    |> Ecto.Changeset.change(updated_at: DateTime.add(DateTime.utc_now(), -3600, :second))
+    |> Repo.update!()
+  end
+
   describe "resolve_doc/3 (canonical slug→Document resolver; collapses resolve_pk + resolve_graph_doc)" do
     test "resolves a published doc's slug to its Document within the dataset" do
       doc = publish!("rd-target")
@@ -117,6 +146,30 @@ defmodule Barkpark.Content.GraphTest do
   end
 
   describe "traverse/2" do
+    test "a managed neighbor cannot connect a visible root to another visible node" do
+      root = publish!("visible-root")
+      managed = publish!("managed-bridge")
+      publish!("visible-leaf")
+
+      assert [{:ok, _}, {:ok, _}] =
+               Content.add_edges(
+                 [
+                   %{from_id: root.doc_id, to_id: managed.doc_id, kind: "references"},
+                   %{from_id: managed.doc_id, to_id: "visible-leaf", kind: "references"}
+                 ],
+                 dataset: @dataset
+               )
+
+      managed |> Ecto.Changeset.change(plugin_managed: true) |> Repo.update!()
+
+      for {slug, direction} <- [{root.doc_id, :out}, {"visible-leaf", :in}] do
+        start = Graph.resolve_doc(slug, @dataset, [])
+
+        assert %{nodes: [%{doc_id: ^slug}], edges: [], dependents: [], truncated: false} =
+                 Graph.traverse(start.id, dataset: @dataset, depth: 2, direction: direction)
+      end
+    end
+
     test "walks outbound edges and always carries truncated + truncation_reason" do
       root = publish!("g-root")
       child = publish!("g-child")
@@ -212,7 +265,207 @@ defmodule Barkpark.Content.GraphTest do
     end
   end
 
+  describe "traverse/2 with a hidden target" do
+    for {path, perspective} <- [
+          {"live drafts", :drafts},
+          {"aged drafts", :drafts},
+          {"published", :published}
+        ],
+        ref_type <- ["node", nil, ""] do
+      test "renders managed-only and missing targets identically in #{path} with refType=#{inspect(ref_type)}" do
+        ref_type = unquote(ref_type)
+        register_linker_with_ref_type!(ref_type)
+        slug = "hidden-target"
+        source = "visible-source"
+        draft = draft_only!("untyped_linker", source, %{"rel" => slug})
+
+        root =
+          case unquote(path) do
+            "live drafts" ->
+              draft
+
+            path ->
+              {:ok, published} = Content.publish_document(source, "untyped_linker", @dataset)
+              if path == "aged drafts", do: age!(published), else: published
+          end
+
+        opts = [
+          dataset: @dataset,
+          direction: :out,
+          perspective: unquote(perspective),
+          workspace_id: root.workspace_id
+        ]
+
+        expected = Graph.traverse(root, opts)
+
+        assert %{
+                 nodes: [
+                   %{doc_id: root_id, phantom: false},
+                   %{broken_id: ^slug, refType: ^ref_type, phantom: true}
+                 ],
+                 dependents: []
+               } = expected
+
+        assert Content.published_id(root_id) == source
+
+        if unquote(perspective) == :drafts do
+          assert [%{from_id: ^source, to_id: ^slug, kind: "rel"}] = expected.edges
+        end
+
+        publish!(slug) |> Ecto.Changeset.change(plugin_managed: true) |> Repo.update!()
+
+        assert Graph.traverse(root, opts) == expected
+      end
+    end
+
+    for ref_type <- [nil, "", "untyped_linker"] do
+      test "a visible target resolves with refType=#{inspect(ref_type)} when a managed type shares its slug" do
+        register_linker_with_ref_type!(unquote(ref_type))
+        slug = "shared-target"
+        source_id = "visible-source"
+        typed_id = "managed-typed-source"
+        draft_only!("untyped_linker", slug, %{})
+        {:ok, visible} = Content.publish_document(slug, "untyped_linker", @dataset)
+        source = draft_only!("untyped_linker", source_id, %{"rel" => slug})
+        typed_source = draft_only!("linker", typed_id, %{"rel" => slug})
+        opts = [dataset: @dataset, perspective: :drafts, workspace_id: visible.workspace_id]
+
+        walks = [{visible, :in}, {visible, :both}, {source, :out}]
+
+        resolved =
+          for {root, direction} <- walks do
+            result = Graph.traverse(root, Keyword.put(opts, :direction, direction))
+
+            assert Enum.any?(
+                     result.edges,
+                     &match?(%{from_id: ^source_id, to_id: ^slug, kind: "rel"}, &1)
+                   )
+
+            assert Enum.any?(result.nodes, &match?(%{doc_id: ^slug, phantom: false}, &1))
+            assert Enum.any?(result.nodes, &match?(%{doc_id: ^source_id, phantom: false}, &1))
+            result
+          end
+
+        typed_opts = Keyword.put(opts, :direction, :out)
+        dangling = Graph.traverse(typed_source, typed_opts)
+
+        assert %{
+                 nodes: [
+                   %{doc_id: ^typed_id},
+                   %{broken_id: ^slug, refType: "node", phantom: true}
+                 ],
+                 dependents: []
+               } = dangling
+
+        publish!(slug) |> Ecto.Changeset.change(plugin_managed: true) |> Repo.update!()
+
+        for {{root, direction}, expected} <- Enum.zip(walks, resolved) do
+          assert Graph.traverse(root, Keyword.put(opts, :direction, direction)) == expected
+        end
+
+        assert Graph.traverse(typed_source, typed_opts) == dangling
+      end
+    end
+  end
+
+  test "published traversal ignores stored edges bound to a draft-only document" do
+    root = publish!("published-root")
+    draft = draft_only!("node", "draft-only-neighbor", %{"title" => "Unpublished title"})
+    store_edge!(root, draft, "references")
+    store_edge!(draft, root, "references")
+
+    for direction <- [:out, :in, :both] do
+      assert %{nodes: [%{id: id}], edges: [], dependents: [], truncated: false} =
+               Graph.traverse(root, dataset: @dataset, direction: direction)
+
+      assert id == root.id
+    end
+  end
+
   describe "traverse/2 perspective: :drafts (live-extract path)" do
+    test "a bare managed-only slug and a missing slug have the same draft traversal" do
+      doc = publish!("scoped-managed-root")
+      opts = [dataset: @dataset, perspective: :drafts, workspace_id: doc.workspace_id]
+      doc |> Ecto.Changeset.change(plugin_managed: true) |> Repo.update!()
+      managed = Graph.traverse(doc.doc_id, opts)
+      Repo.delete!(doc)
+      missing = Graph.traverse(doc.doc_id, opts)
+
+      assert %{root: "scoped-managed-root", nodes: [%{id: "scoped-managed-root"}]} = missing
+      assert managed == missing
+    end
+
+    test "a materialised draft-view edge cannot expose its managed target" do
+      root = publish!("drafts-visible-root")
+      target = publish!("drafts-managed-target")
+
+      assert [{:ok, _}] =
+               Content.add_edges(
+                 [%{from_id: root.doc_id, to_id: target.doc_id, kind: "references"}],
+                 dataset: @dataset
+               )
+
+      root
+      |> Ecto.Changeset.change(updated_at: DateTime.add(DateTime.utc_now(), -3600, :second))
+      |> Repo.update!()
+
+      opts = [dataset: @dataset, perspective: :drafts, direction: :out]
+      assert %{nodes: [_, _], edges: [_]} = Graph.traverse(root.doc_id, opts)
+
+      target |> Ecto.Changeset.change(plugin_managed: true) |> Repo.update!()
+
+      slug = root.doc_id
+      assert %{nodes: [%{doc_id: ^slug}], edges: [], dependents: []} = Graph.traverse(slug, opts)
+    end
+
+    test "stored edges to two rows with the same slug count as one rendered edge" do
+      source = publish!("collapsed-source") |> age!()
+      target = publish!("collapsed-target")
+      twin = draft_only!("node", target.doc_id, %{})
+
+      assert twin.id != target.id
+      store_edge!(source, target, "references")
+      store_edge!(source, twin, "references")
+
+      graph = Graph.traverse(source, dataset: @dataset, perspective: :drafts, direction: :out)
+
+      assert [%{from_id: "collapsed-source", to_id: "collapsed-target", kind: "references"}] =
+               graph.edges
+
+      assert [%{doc_id: "collapsed-target", inbound_count: 1}] = graph.dependents
+    end
+
+    test "draft fan-out counts distinct visible edges to published and draft twins" do
+      source = publish!("fan-out-source") |> age!()
+      target = publish!("fan-out-target-1")
+      twin = draft_only!("node", target.doc_id, %{})
+      store_edge!(source, target, "references")
+      store_edge!(source, twin, "references")
+
+      for i <- 2..200 do
+        store_edge!(source, publish!("fan-out-target-#{i}"), "references")
+      end
+
+      opts = [
+        dataset: @dataset,
+        perspective: :drafts,
+        direction: :out,
+        depth: 1,
+        visible_to: CallerContext.anonymous()
+      ]
+
+      graph = Graph.traverse(source, opts)
+      expected = Enum.map(1..200, &"fan-out-target-#{&1}")
+      assert Enum.map(graph.edges, & &1.to_id) == expected
+      assert %{truncated: false, truncation_reason: nil} = graph
+
+      store_edge!(source, publish!("fan-out-target-201"), "references")
+
+      graph = Graph.traverse(source, opts)
+      assert Enum.map(graph.edges, & &1.to_id) == expected
+      assert %{truncated: true, truncation_reason: :fan_out} = graph
+    end
+
     test "a draft-only edge appears under :drafts and is ABSENT under :published" do
       # `dn-target` is a published node; `dn-src` is a DRAFT-ONLY linker whose
       # `rel` reference points at it. The published materialised table holds no
@@ -575,6 +828,302 @@ defmodule Barkpark.Content.GraphTest do
     end
   end
 
+  describe "field visibility on graph extraction" do
+    setup do
+      public_targets = ["public-missing", "public-managed"]
+      private_targets = ["private-missing", "private-managed"]
+      reference = %{"type" => "arrayOf", "of" => %{"type" => "reference", "refType" => "node"}}
+
+      {:ok, _} =
+        Content.upsert_schema(
+          %{
+            "name" => "restricted_linker",
+            "title" => "Restricted linker",
+            "fields" => [
+              Map.put(reference, "name", "links"),
+              Map.merge(reference, %{"name" => "secret_links", "private" => true})
+            ]
+          },
+          @dataset
+        )
+
+      for slug <- ["public-managed", "private-managed"] do
+        publish!(slug) |> Ecto.Changeset.change(plugin_managed: true) |> Repo.update!()
+      end
+
+      draft_only!("restricted_linker", "restricted-source", %{
+        "links" => public_targets,
+        "secret_links" => private_targets
+      })
+
+      {:ok, root} = Content.publish_document("restricted-source", "restricted_linker", @dataset)
+      reader = %CallerContext{principal_type: :api_token}
+      admin = %CallerContext{reader | is_admin: true}
+
+      %{
+        root: root,
+        opts: [dataset: @dataset, workspace_id: root.workspace_id],
+        reader: reader,
+        admin: admin,
+        public: public_targets,
+        all: Enum.sort(public_targets ++ private_targets)
+      }
+    end
+
+    test "dangling defaults field visibility to the caller context", ctx do
+      targets = fn opts ->
+        opts |> Graph.dangling() |> Enum.map(& &1.to_id) |> Enum.sort()
+      end
+
+      assert targets.(ctx.opts ++ [caller_context: ctx.reader]) == Enum.sort(ctx.public)
+      assert targets.(ctx.opts ++ [caller_context: ctx.admin]) == ctx.all
+      assert targets.(ctx.opts ++ [caller_context: ctx.reader, visible_to: ctx.admin]) == ctx.all
+    end
+
+    for {path, perspective, aged?} <- [
+          {"live drafts", :drafts, false},
+          {"aged drafts", :drafts, true},
+          {"published", :published, false}
+        ] do
+      test "#{path} traversal defaults field visibility to the caller context", ctx do
+        root = if unquote(aged?), do: age!(ctx.root), else: ctx.root
+        opts = ctx.opts ++ [direction: :out, perspective: unquote(perspective)]
+
+        for {caller, expected} <- [{ctx.reader, Enum.sort(ctx.public)}, {ctx.admin, ctx.all}] do
+          result = Graph.traverse(root, Keyword.put(opts, :caller_context, caller))
+          assert Enum.sort(for %{broken_id: slug} <- result.nodes, do: slug) == expected
+
+          if unquote(perspective) == :drafts do
+            assert Enum.sort(Enum.map(result.edges, & &1.to_id)) == expected
+          end
+        end
+      end
+    end
+  end
+
+  describe "visibility of projected edges" do
+    @describetag :requires_plugins
+
+    setup do
+      reference = %{"type" => "reference", "refType" => "node"}
+
+      {:ok, _} =
+        Content.upsert_schema(
+          %{
+            "name" => "projected_graph_source",
+            "title" => "Projected source",
+            "fields" => [
+              Map.put(reference, "name", "rel"),
+              Map.merge(reference, %{"name" => "secret_rel", "private" => true}),
+              %{"name" => "secret_body", "type" => "richText", "private" => true}
+            ]
+          },
+          @dataset
+        )
+
+      public = publish!("readable-edge-target")
+      secret_core = publish!("hidden-core-target")
+      secret_plugin = publish!("hidden-plugin-target")
+
+      draft_only!("projected_graph_source", "projected-source", %{
+        "rel" => public.doc_id,
+        "secret_rel" => secret_core.doc_id,
+        "body" => [%{"type" => "valueref", "target" => public.doc_id}],
+        "secret_body" => [%{"type" => "valueref", "target" => secret_plugin.doc_id}]
+      })
+
+      {:ok, source} =
+        Content.publish_document("projected-source", "projected_graph_source", @dataset)
+
+      store_edge!(source, public, "rel")
+      store_edge!(source, public, "valueref", "bulldocs")
+      store_edge!(source, secret_core, "secret_rel")
+      store_edge!(source, secret_plugin, "valueref", "bulldocs")
+      reader = %CallerContext{principal_type: :api_token}
+      admin = %CallerContext{reader | is_admin: true}
+
+      %{
+        source: source,
+        public: public,
+        hidden: [secret_core, secret_plugin],
+        reader: reader,
+        admin: admin
+      }
+    end
+
+    for lens <- [:live_drafts, :stored_drafts, :published] do
+      test "#{lens} traverses readable core and plugin refs only", ctx do
+        assert_projection_visibility(ctx, unquote(lens))
+      end
+    end
+
+    defp assert_projection_visibility(ctx, lens) do
+      perspective = if lens == :published, do: :published, else: :drafts
+      source = if lens == :stored_drafts, do: age!(ctx.source), else: ctx.source
+      opts = [dataset: @dataset, perspective: perspective, direction: :out]
+
+      for {caller, targets} <-
+            [{ctx.reader, [ctx.public]}, {ctx.admin, [ctx.public | ctx.hidden]}] do
+        graph = Graph.traverse(source, opts ++ [visible_to: caller])
+
+        assert MapSet.new(graph.nodes, & &1.doc_id) ==
+                 MapSet.new([source | targets], & &1.doc_id)
+
+        assert length(graph.edges) == length(targets) + 1
+
+        assert MapSet.new(graph.edges, & &1.kind) ==
+                 MapSet.new(
+                   if caller.is_admin,
+                     do: ["rel", "valueref", "secret_rel"],
+                     else: ["rel", "valueref"]
+                 )
+      end
+
+      for target <- ctx.hidden do
+        graph =
+          Graph.traverse(
+            target,
+            Keyword.merge(opts, direction: :in, caller_context: ctx.reader)
+          )
+
+        assert %{nodes: [%{doc_id: slug}], edges: [], dependents: []} = graph
+        assert slug == target.doc_id
+      end
+    end
+  end
+
+  describe "visibility of stored task citations" do
+    @describetag :requires_plugins
+
+    setup do
+      {:ok, _} =
+        Content.upsert_schema(
+          %{
+            "name" => "task",
+            "title" => "Task",
+            "fields" => [
+              %{"name" => "papers", "type" => "array", "private" => true},
+              %{"name" => "private_note", "type" => "string", "private" => true}
+            ]
+          },
+          @dataset
+        )
+
+      stale = insert_published!("paper", "removed-private-paper")
+      current = insert_published!("paper", "current-private-paper")
+      public = insert_published!("paper", "public-wave-paper")
+      dependency = insert_published!("task", "citation-source-dependency")
+
+      source =
+        insert_published!("task", "citation-source", %{
+          "papers" => [stale.doc_id, current.doc_id],
+          "wave_paper" => public.doc_id,
+          "private_note" => "unrelated private value"
+        })
+
+      for {target, kind} <- [{stale, "papers"}, {current, "papers"}, {public, "wave_paper"}] do
+        store_edge!(source, target, kind, "tasks")
+      end
+
+      for kind <- ["blocks", "discovered-from"] do
+        Repo.insert!(%Barkpark.Tasks.Edge{from_id: source.id, to_id: dependency.id, kind: kind})
+        store_edge!(source, dependency, kind, "tasks")
+      end
+
+      source =
+        source
+        |> Ecto.Changeset.change(content: Map.put(source.content, "papers", [current.doc_id]))
+        |> Repo.update!()
+        |> age!()
+
+      %{source: source, public: public, dependency: dependency, hidden: [stale, current]}
+    end
+
+    for perspective <- [:published, :drafts] do
+      test "#{perspective} traversal drops stale and private citations but keeps task dependencies",
+           ctx do
+        opts = [dataset: @dataset, perspective: unquote(perspective), direction: :out]
+        reader = %CallerContext{principal_type: :api_token}
+
+        # The stored arm is in use even in drafts: live extraction alone
+        # cannot produce dependencies whose source is the task_edges table.
+        assert Graph.traverse(ctx.source, opts).edges |> Enum.count(&(&1.kind == "papers")) == 2
+
+        graph = Graph.traverse(ctx.source, opts ++ [visible_to: reader])
+
+        assert Enum.sort(Enum.map(graph.edges, & &1.kind)) ==
+                 ~w(blocks discovered-from wave_paper)
+
+        assert MapSet.new(graph.nodes, & &1.doc_id) ==
+                 MapSet.new([ctx.source, ctx.public, ctx.dependency], & &1.doc_id)
+
+        for target <- ctx.hidden do
+          graph = Graph.traverse(target, Keyword.merge(opts, direction: :in, visible_to: reader))
+          assert %{edges: [], dependents: []} = graph
+        end
+      end
+    end
+
+    defp insert_published!(type, slug, content \\ %{}) do
+      Repo.insert!(%Content.Document{
+        doc_id: slug,
+        type: type,
+        status: "published",
+        dataset: @dataset,
+        content: content,
+        rev: Ecto.UUID.generate()
+      })
+    end
+  end
+
+  @tag :requires_plugins
+  test "live drafts preserve inbound and outbound task citations by paper UUID" do
+    for type <- ["paper", "task"] do
+      assert {:ok, _} =
+               Content.upsert_schema(%{"name" => type, "title" => type, "fields" => []}, @dataset)
+    end
+
+    paper =
+      Repo.insert!(%Content.Document{
+        type: "paper",
+        doc_id: "uuid-cited-paper",
+        status: "published",
+        dataset: @dataset,
+        rev: Ecto.UUID.generate()
+      })
+
+    task =
+      Repo.insert!(%Content.Document{
+        type: "task",
+        doc_id: "drafts.uuid-citing-task",
+        status: "draft",
+        dataset: @dataset,
+        rev: Ecto.UUID.generate(),
+        content: %{"papers" => ["drafts." <> paper.id], "wave_paper" => paper.id}
+      })
+
+    task_slug = Content.published_id(task.doc_id)
+
+    opts = [dataset: @dataset, perspective: :drafts, visible_to: CallerContext.anonymous()]
+
+    expected =
+      for kind <- ["papers", "wave_paper"] do
+        %{
+          from_id: task_slug,
+          to_id: paper.doc_id,
+          kind: kind,
+          weight: nil,
+          plugin_source: "tasks"
+        }
+      end
+
+    for {root, direction} <- [{task, :out}, {paper, :in}] do
+      result = Graph.traverse(root, Keyword.put(opts, :direction, direction))
+      assert MapSet.new(result.nodes, & &1.id) == MapSet.new([task_slug, paper.doc_id])
+      assert Enum.sort_by(result.edges, & &1.kind) == expected
+    end
+  end
+
   test "a viewer sees only dangling references from readable fields" do
     {:ok, _} =
       Content.upsert_schema(
@@ -741,8 +1290,6 @@ defmodule Barkpark.Content.GraphTest do
   # api_token still see it. Non-owner_scoped nodes are unchanged.
   # ════════════════════════════════════════════════════════════════════════
   describe "owner-ACL on graph reads (MEDIUM-5 / LOW-12)" do
-    alias Barkpark.Content.CallerContext
-
     setup do
       Content.upsert_schema(
         %{
@@ -870,6 +1417,54 @@ defmodule Barkpark.Content.GraphTest do
       refute secret_pk in edge_endpoints.(anon_ctx())
     end
 
+    test "stored draft traversal scopes the target by owner", %{user_a: owner, user_b: reader} do
+      root = age!(publish!("aged-owner-source"))
+      target = owned_publish!("owned-stored-target", owner)
+      store_edge!(root, target, "references")
+
+      opts = [dataset: @dataset, perspective: :drafts, direction: :out]
+
+      assert %{edges: [%{to_id: "owned-stored-target"}]} =
+               Graph.traverse(root, opts ++ user_ctx(owner))
+
+      assert %{nodes: [%{doc_id: "aged-owner-source"}], edges: [], dependents: []} =
+               Graph.traverse(root, opts ++ user_ctx(reader))
+    end
+
+    test "stored draft traversal and orphans ignore cross-tenant edges" do
+      root = age!(publish!("aged-tenant-source"))
+      ws = Barkpark.TenancyFixtures.create_workspace!()
+      project = Barkpark.TenancyFixtures.create_project!(ws)
+      {:ok, _} = Barkpark.Tenancy.create_dataset(project, %{slug: @dataset, name: @dataset})
+      other_scope = [workspace_id: ws.id, project_id: project.id]
+
+      {:ok, _} =
+        Content.upsert_schema(
+          %{"name" => "node", "title" => "Node", "fields" => []},
+          @dataset,
+          other_scope
+        )
+
+      {:ok, _} =
+        Content.create_document(
+          "node",
+          %{"_id" => "other-tenant-target", "title" => "Other tenant"},
+          @dataset,
+          other_scope
+        )
+
+      {:ok, target} =
+        Content.publish_document("other-tenant-target", "node", @dataset, other_scope)
+
+      store_edge!(root, target, "references")
+      opts = [dataset: @dataset, workspace_id: root.workspace_id, project_id: root.project_id]
+
+      assert %{nodes: [%{doc_id: "aged-tenant-source"}], edges: [], dependents: []} =
+               Graph.traverse(root, opts ++ [perspective: :drafts, direction: :out])
+
+      assert root.id in Enum.map(Graph.orphans(opts), & &1.id)
+    end
+
     test "orphans hides an owner_scoped orphan owned by another user",
          %{user_a: a, user_b: b} do
       _secret = owned_publish!("oo-secret", a)
@@ -929,7 +1524,6 @@ defmodule Barkpark.Content.GraphTest do
     import Barkpark.AccessFixtures
 
     alias Barkpark.Accounts
-    alias Barkpark.Content.CallerContext
 
     @granted_ds "granted"
     @other_ds "other"
@@ -985,24 +1579,18 @@ defmodule Barkpark.Content.GraphTest do
       %{ws: ws, project: project, target_in: target_in}
     end
 
-    # A CallerContext folding the grantee's ONE active read grant, scoped to
-    # (project, dataset "granted", type "post") — the exact shape ResolveWorkspace
-    # / AssignGrantScope fold in prod. The grantor is a live admin (AccessFixtures).
-    defp grantee_ctx(ws, project) do
+    defp grantee_ctx(ws, project, scopes \\ [%{type: "post"}]) do
       email = "gr-grantee-#{System.unique_integer([:positive])}@example.com"
       {:ok, user} = Accounts.register_user(%{email: email, password: @password})
 
-      bind_grant!(ws, user, %{
-        project_id: project.id,
-        dataset: @granted_ds,
-        type: "post",
-        capabilities: ["read"]
-      })
+      for scope <- scopes do
+        bind_grant!(ws, user, Map.merge(%{project_id: project.id, dataset: @granted_ds}, scope))
+      end
 
       ctx = CallerContext.from_user(user.id)
       # Non-vacuous: the grant actually loaded, else every read fails closed for
       # the wrong reason (and the byte-identical no-flag control would still pass).
-      assert length(ctx.grants) == 1
+      assert length(ctx.grants) == length(scopes)
       ctx
     end
 
@@ -1104,6 +1692,52 @@ defmodule Barkpark.Content.GraphTest do
 
       assert Graph.resolve_doc("gr-target-in", @granted_ds, opts) == nil
       assert Graph.reverse_referencers("gr-target-in", opts) == []
+    end
+
+    @tag :requires_plugins
+    test "live drafts traversal only returns slugs and edges covered by the grants",
+         %{ws: ws, project: project, target_in: root} do
+      for type <- ["post", "task"] do
+        assert {:ok, _} =
+                 Content.upsert_schema(
+                   %{"name" => type, "title" => type, "visibility" => "public", "fields" => []},
+                   @granted_ds
+                 )
+      end
+
+      for {slug, type, papers} <- [
+            {"gr-allowed-draft", "task", [root.doc_id, "gr-hidden-draft"]},
+            {"gr-hidden-draft", "post", [root.doc_id]}
+          ] do
+        Repo.insert!(%Content.Document{
+          doc_id: Content.draft_id(slug),
+          type: type,
+          dataset: @granted_ds,
+          dataset_id: root.dataset_id,
+          workspace_id: ws.id,
+          project_id: project.id,
+          content: %{"papers" => papers},
+          rev: Ecto.UUID.generate()
+        })
+      end
+
+      ctx = grantee_ctx(ws, project, [%{type: "post", doc_id: root.doc_id}, %{type: "task"}])
+      opts = grant_opts(ctx, ws, @granted_ds, project_id: project.id, perspective: :drafts)
+
+      plain = Graph.traverse(root, Keyword.delete(opts, :grant_scoped))
+      assert Enum.any?(plain.nodes, &(&1.doc_id == "gr-hidden-draft"))
+      assert Enum.any?(plain.edges, &(&1.from_id == "gr-hidden-draft"))
+
+      scoped = Graph.traverse(root, opts)
+      assert Enum.sort(Enum.map(scoped.nodes, & &1.doc_id)) == ["gr-allowed-draft", root.doc_id]
+
+      assert [%{from_id: "gr-allowed-draft", to_id: "gr-target-in", kind: "papers"}] =
+               scoped.edges
+
+      # Only the granted root and task may count toward either corpus read.
+      assert %{corpus_truncation: nil} = Graph.traverse(root, Keyword.put(opts, :corpus_limit, 2))
+
+      assert %{root: nil, nodes: [], edges: []} = Graph.traverse("gr-hidden-draft", opts)
     end
   end
 end

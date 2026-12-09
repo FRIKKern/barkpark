@@ -55,6 +55,15 @@ defmodule Barkpark.PortableDoc.BodyWalk do
     end)
   end
 
+  @doc "Transform each node before descending into its remaining children."
+  @spec map_nodes(term(), (map() -> map())) :: term()
+  def map_nodes(node, fun) when is_map(node) and not is_struct(node) do
+    Map.new(fun.(node), fn {key, child} -> {key, map_nodes(child, fun)} end)
+  end
+
+  def map_nodes(list, fun) when is_list(list), do: Enum.map(list, &map_nodes(&1, fun))
+  def map_nodes(other, _fun), do: other
+
   defp do_collect(node, collector, acc) when is_map(node) and not is_struct(node) do
     acc =
       case collector.(node) do

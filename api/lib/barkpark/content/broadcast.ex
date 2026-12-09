@@ -95,6 +95,7 @@ defmodule Barkpark.Content.Broadcast do
     msg = %{
       event_id: event_id,
       type: doc.type,
+      plugin_managed: doc.plugin_managed,
       mutation: mutation,
       action: :mutate,
       doc_id: doc.doc_id,
@@ -136,7 +137,8 @@ defmodule Barkpark.Content.Broadcast do
       {:doc_updated, msg}
     )
 
-    if Keyword.get(opts, :webhooks, false) and is_integer(event_id) do
+    if Keyword.get(opts, :webhooks, false) and is_integer(event_id) and
+         Barkpark.Content.DocumentAccess.generic?(doc) do
       maybe_dispatch_webhook(dataset, mutation, doc.type, doc.doc_id, msg.document, event_id,
         workspace_id: doc.workspace_id,
         project_id: doc.project_id
@@ -196,6 +198,7 @@ defmodule Barkpark.Content.Broadcast do
         msg = %{
           event_id: ev.id,
           type: type,
+          plugin_managed: Map.get(doc, :plugin_managed, false),
           mutation: action,
           action: :mutate,
           doc_id: doc.doc_id,
@@ -244,10 +247,12 @@ defmodule Barkpark.Content.Broadcast do
 
         maybe_broadcast(doc_topic, {:doc_updated, msg})
 
-        maybe_dispatch_webhook(dataset, action, type, doc.doc_id, msg.document, ev.id,
-          workspace_id: doc.workspace_id,
-          project_id: doc.project_id
-        )
+        if Barkpark.Content.DocumentAccess.generic?(doc) do
+          maybe_dispatch_webhook(dataset, action, type, doc.doc_id, msg.document, ev.id,
+            workspace_id: doc.workspace_id,
+            project_id: doc.project_id
+          )
+        end
 
         # The writer learns the save's place in commit order, as the frame
         # carries it (task-52abb7dd314336e1).
@@ -769,6 +774,7 @@ defmodule Barkpark.Content.Broadcast do
       dataset: dataset,
       type: type,
       doc_id: doc.doc_id,
+      plugin_managed: Map.get(doc, :plugin_managed, false),
       mutation: action,
       rev: doc.rev,
       previous_rev: prev_rev,
@@ -819,6 +825,7 @@ defmodule Barkpark.Content.Broadcast do
       # current/released revision pointers in the database trigger.
       document_id: if(action in ["delete", "discardDraft"], do: nil, else: doc.id),
       doc_id: DraftId.published_id(doc.doc_id),
+      plugin_managed: Map.get(doc, :plugin_managed, false),
       type: type,
       dataset: dataset,
       dataset_id: doc.dataset_id,

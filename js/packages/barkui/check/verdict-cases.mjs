@@ -2,7 +2,7 @@
 // combination, under every plan result and run output, is decided by the one rule. Green only when the plan said
 // BarkUI was touched and every leg passed, or said it was not and every leg was skipped; every other combination is
 // red with its rows. A fault that shows only when several legs are off at once is red here too. It runs as a direct
-// case in its own job's process, where the 781,250 calls have the runner to themselves.
+// case in the layers job's process, where the calls have the runner to themselves.
 import { JOBS, judge, SELFTEST_JOBS, split } from './jobs.mjs'
 import { reportFile, selftestReport } from './selftest-report.mjs'
 

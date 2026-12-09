@@ -35,6 +35,11 @@ defmodule BarkparkWeb.Plugs.PaperRevisionHeaders do
   compiled reader must still invalidate HTML containing the previous build's
   inline bootstrap and asset references.
 
+  For papers with bindings, the content digest also includes the result of
+  anonymous field redaction and the set of bound fields an anonymous reader may
+  see. A field restriction can invalidate the cached reader even when the paper
+  row hasn't changed.
+
   ## Cache policy (second-review condition 1)
 
   Every matched published-paper response carries
@@ -102,14 +107,23 @@ defmodule BarkparkWeb.Plugs.PaperRevisionHeaders do
   import Plug.Conn
 
   alias Barkpark.Content
-  alias Barkpark.Content.Document
-  alias Barkpark.Content.DraftId
+  alias Barkpark.Content.{BoundValues, Document, DraftId, Envelope, Papers}
   alias Barkpark.EpicFleet
   alias Barkpark.Repo
   alias Barkpark.Tenancy.Workspace
   alias BarkparkWeb.Http.IfNoneMatch
 
   @bucket_seconds 604_800
+  @validator_fields [
+    :released_revision_id,
+    :content,
+    :type,
+    :dataset,
+    :dataset_id,
+    :workspace_id,
+    :project_id,
+    :owner_id
+  ]
 
   # Reimplemented from BarkparkWeb.BulldocsLive (bulldocs_live.ex:766) — that
   # module is fenced (cch); never import from it. Keep in sync by hand.
@@ -150,10 +164,7 @@ defmodule BarkparkWeb.Plugs.PaperRevisionHeaders do
             document.type == "paper" and document.dataset == "production" and
             document.doc_id == ^slug and document.status == "published" and
             not like(document.doc_id, ^drafts_prefix),
-        select: %{
-          released_revision_id: document.released_revision_id,
-          content: document.content
-        }
+        select: struct(document, @validator_fields)
     )
   end
 
@@ -192,10 +203,7 @@ defmodule BarkparkWeb.Plugs.PaperRevisionHeaders do
             not like(document.doc_id, ^drafts_prefix),
         order_by: [asc: document.inserted_at, asc: document.id],
         limit: 1,
-        select: %{
-          released_revision_id: document.released_revision_id,
-          content: document.content
-        }
+        select: struct(document, @validator_fields)
     )
   end
 
@@ -205,7 +213,7 @@ defmodule BarkparkWeb.Plugs.PaperRevisionHeaders do
 
   defp respond(conn, nil), do: conn
 
-  defp respond(conn, %{released_revision_id: revision, content: content}) do
+  defp respond(conn, %Document{released_revision_id: revision, content: content} = paper) do
     conn =
       conn
       |> maybe_put_revision(revision)
@@ -214,7 +222,7 @@ defmodule BarkparkWeb.Plugs.PaperRevisionHeaders do
     if has_live_task_blocks?(content) do
       conn
     else
-      etag = weak_etag(content)
+      etag = weak_etag(validator_content(paper))
       conn = put_resp_header(conn, "etag", etag)
 
       if if_none_match?(conn, etag) do
@@ -225,6 +233,21 @@ defmodule BarkparkWeb.Plugs.PaperRevisionHeaders do
       else
         conn
       end
+    end
+  end
+
+  defp validator_content(%Document{content: content} = paper) do
+    if BoundValues.reader_refetch?([content["blocks"], content["body"]]) do
+      schema = Papers.reader_schema(paper, paper.type, paper.dataset)
+      # The visible set changes with a target's field policy even when the
+      # redacted copy does not, e.g. a live value over a blank fallback.
+      [
+        content,
+        Envelope.redact_content(paper, schema, nil),
+        BoundValues.visible_pairs(paper, nil)
+      ]
+    else
+      content
     end
   end
 

@@ -72,7 +72,7 @@ defmodule BarkparkWeb.Plugs.PluginRouteGuard do
 
   The set is the UNION over every auth bucket, collected with the same ctx
   shape the macro passes at each callsite. That is deliberate: it is by
-  construction exactly what the twelve `plugin_routes/1` callsites would have
+  construction exactly what the host's `plugin_routes/1` callsites would have
   emitted under the current plugin set, so a plugin whose `register_routes/1`
   ever branched on `ctx.scope` could not desynchronise the guard from the
   router.
@@ -104,7 +104,8 @@ defmodule BarkparkWeb.Plugs.PluginRouteGuard do
     :public_root,
     :public_api,
     :github_webhook,
-    :browser_root
+    :browser_root,
+    :scoped_api_root
   ]
 
   @private_key :barkpark_plugin_route

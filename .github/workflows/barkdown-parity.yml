@@ -23,8 +23,9 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: barkdown-parity-${{ github.ref }}
-  cancel-in-progress: true
+  # Manual runs can choose different Barkdown refs or rows for the same SHA.
+  group: barkdown-parity-${{ github.event_name == 'pull_request' && github.ref || format('{0}-{1}', github.sha, github.run_id) }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' && github.ref != 'refs/heads/main' }}
 jobs:
   parity:
     name: Barkdown parity rows

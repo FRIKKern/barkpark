@@ -180,6 +180,7 @@ defmodule BarkparkWeb.Router.Plugins do
     * `:public_root`     — routes that opted in to `auth: :public_root`
                            (carry a `root_layout:` opt; each is wrapped in its
                            own live_session applying that layout)
+    * `:scoped_api_root` — project API routes that check workspace settings before auth
     * `:github_webhook`  — routes that opted in to `auth: :github_webhook`
                            (HMAC-gated inbound GitHub webhook, under `/v1/plugins`)
     * `:browser_root`    — routes that opted in to `auth: :browser_root`
@@ -215,10 +216,11 @@ defmodule BarkparkWeb.Router.Plugins do
              :public_root,
              :public_api,
              :github_webhook,
-             :browser_root
+             :browser_root,
+             :scoped_api_root
            ] do
       raise ArgumentError,
-            "plugin_routes(scope: ...) requires :admin | :ops | :public | :api | :token | :token_root | :session_token_root | :ticket_key | :ingest | :public_root | :public_api | :github_webhook | :browser_root, got #{inspect(scope)}"
+            "plugin_routes(scope: ...) requires :admin | :ops | :public | :api | :token | :token_root | :session_token_root | :ticket_key | :ingest | :public_root | :public_api | :github_webhook | :browser_root | :scoped_api_root, got #{inspect(scope)}"
     end
 
     ctx = %{scope: scope, phase: :compile}

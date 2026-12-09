@@ -27,8 +27,10 @@
 //     parsing, and always in a document parseHTMLUnsafe or parseHTML made or cloneNode copied, whose parser makes
 //     declared roots, so a write into any document that may name a declared root (shadowroot, the name split
 //     across two writes into one document too) is refused by name and writes nothing; and while this document is
-//     parsing, so is a write that leaves a tag open, which the page's own markup after the script would finish
-//     (tellRoots);
+//     parsing, so is a write that leaves a tag open, which the page's own markup after the script would finish, and
+//     one that holds a comment ("<!") or an element whose text is not read as tags (textarea, script, svg and the
+//     like), which can hide a tag left open (tellRoots). A document is known by what it is, not by its prototype,
+//     which the page can take away and still borrow write;
 //   - script parses markup that declares a root (shadowrootmode) with setHTMLUnsafe, setHTML, parseHTMLUnsafe or
 //     parseHTML, the calls that make declared roots (the two safe ones when their sanitizer lets the template
 //     through): refused by name, and nothing is parsed (tellRoots). The two Unsafe ones also refuse plain markup
@@ -45,11 +47,13 @@
 // it open, up to the check's last look (one made only after an input the check never gives), or one only inside a
 // closed shadow root, is not seen.
 import { click, pointTo, press } from './acts.mjs'
-import { limit } from './limit.mjs'
+import { settlePage } from './guard.mjs'
+import { checkPage, limit, pageDeadline, withPageCleanup } from './limit.mjs'
 import { HOLDER_UNREAD, HOLDERS_UNLISTED, placementSource, SHADOW_ABOVE } from './placement.mjs'
 import { source } from './probes.mjs'
 
-const STEP_MS = 5000
+const CENSUS_TIMEOUT_MS = 5000
+const HOLDER_TIMEOUT_MS = 5000
 
 /** Runs in the check's world, after installHelpers, installBoundary and installDrawn (it is serialised). */
 export function installLayers() {
@@ -94,18 +98,16 @@ export function installLayers() {
   const layersHidden = () => hide !== null
   // The elements whose ground was read from a capture behind the open boxes that was not taken (skipUnder).
   let unseen = []
-  /** Keeps the page as drawn behind the open boxes; state.under(el) is then its colour where el stands (the middle
-      of the samples across its box), and null outside the capture. `null` forgets it. */
-  const under = async (png, clip, scale) => {
-    unseen = []
-    if (!png) return void (h.state.under = null)
+  // The check publishes decoded pixels in a separate call once the decode has answered within its deadline.
+  let decodedUnder = null
+  const decodeUnder = async (png, clip, scale) => {
     const bytes = Uint8Array.from(atob(png), (c) => c.charCodeAt(0))
     const bitmap = await createImageBitmap(new Blob([bytes], { type: 'image/png' }))
     const canvas = new OffscreenCanvas(bitmap.width, bitmap.height)
     const g = canvas.getContext('2d', { willReadFrequently: true })
     g.drawImage(bitmap, 0, 0)
     const { data } = g.getImageData(0, 0, bitmap.width, bitmap.height)
-    h.state.under = (el) => {
+    decodedUnder = (el) => {
       const r = page(el.getBoundingClientRect())
       const seen = []
       for (let i = 1; i < 6; i++)
@@ -120,6 +122,12 @@ export function installLayers() {
       return [mid(0), mid(1), mid(2), 1]
     }
   }
+  /** Keeps the page as drawn behind the open boxes. state.under(el) samples the colour where el stands. */
+  const under = (keep) => {
+    unseen = []
+    h.state.under = keep ? decodedUnder : null
+    decodedUnder = null
+  }
   /** No capture behind the open boxes, as nothing in them stands on it (seeThrough, probes.mjs): a ground read from
       it all the same reads as no colour, as with no capture, and is noted by its element; unseenUnder() names each. */
   const skipUnder = () => {
@@ -127,7 +135,7 @@ export function installLayers() {
     h.state.under = (el) => (unseen.push(h.describe(el)), null)
   }
   const unseenUnder = () => [...new Set(unseen)]
-  Object.assign(h, { layers, unnamed, behind, hideLayers, layersHidden, under, skipUnder, unseenUnder })
+  Object.assign(h, { layers, unnamed, behind, hideLayers, layersHidden, decodeUnder, under, skipUnder, unseenUnder })
 }
 
 /** Real input on the page: focus, the pointer moved away (`leave`), a click or the pointer at a control's centre
@@ -156,7 +164,7 @@ async function drive(page, part, step, what) {
     else await pointTo(page, at.x, at.y)
   }
   for (const key of step.keys ?? []) await press(page, key)
-  await page.barkCheck(() => window.__barkCheck.settle())
+  await settlePage(page)
 }
 
 /** The fail for a box open in the top layer that no layer names, the same at every judged moment. */
@@ -171,7 +179,7 @@ const UNSEEN = 'a declared root comes with no attachShadow call, so the check do
     default Trusted Types policy may rewrite inside the call, after the check reads it. */
 const PARSED_ROOT = (call) => `the page called ${call} with markup that declares a shadow root (shadowrootmode), or with plain markup while a default Trusted Types policy is set or with an options object, either of which can rewrite it after the check reads it, which the check refuses: ${UNSEEN}`
 const SANITIZED_ROOT = (call) => `the page called ${call} with markup that declares a shadow root (shadowrootmode), which the check refuses: the sanitizer keeps a declared root when its options let the template through, and ${UNSEEN}`
-const WRITTEN_ROOT = (call) => `the page called ${call} with markup that may declare a shadow root (shadowroot), or with plain markup while a default Trusted Types policy is set, or, while the page was parsing, with markup that leaves a tag open, which the check refuses: markup written while the page parses, or into a document parseHTMLUnsafe, parseHTML or cloneNode made, is parsed like the rest, a tag left open is finished by the page's own markup after the script, and ${UNSEEN}`
+const WRITTEN_ROOT = (call) => `the page called ${call} with markup that may declare a shadow root (shadowroot), or with plain markup while a default Trusted Types policy is set, or, while the page was parsing, with markup that leaves a tag open or holds a comment or an element whose text is not read as tags (textarea, script, svg and the like), which can hide one, which the check refuses: markup written while the page parses, or into a document parseHTMLUnsafe, parseHTML or cloneNode made, is parsed like the rest, a tag left open is finished by the page's own markup after the script, and ${UNSEEN}`
 /** The fail for a call the page's world refuses (tellRoots): the call, and why. */
 export const REFUSED = {
   'window.open': 'the page called window.open, which the check refuses: another window, which the check does not watch',
@@ -348,18 +356,18 @@ function census(placement, script) {
     clone that carries an open root is told as the call that made it returns. What would put a window or a document
     out of the census's sight is refused and told by name instead: window.open, and document.open, write and writeln
     once the document is parsed; a write into any document that may declare a shadow root, and one that leaves a tag
-    open while the document is parsing; and setHTMLUnsafe, setHTML, parseHTMLUnsafe and parseHTML given markup that
-    may declare one, which parse nothing. Attribute
-    mutations bring a style attribute up to date before replacing or removing it. Chromium serialises writes through
-    el.style or attributeStyleMap on read, and placement needs that value in the mutation record (placement.mjs).
+    open, or holds a comment or an element whose text is not read as tags, while the document is parsing; and
+    setHTMLUnsafe, setHTML, parseHTMLUnsafe and parseHTML given markup that may declare one, which parse nothing.
+    Attribute mutations bring a style attribute up to date before replacing or removing it. Chromium serialises writes
+    through el.style or attributeStyleMap on read, and placement needs that value in the mutation record (placement.mjs).
     Lifecycle and DOM hooks start observation before custom element reactions and mutations can change markup just
     parsed into a root. Mutation hooks also let placement observe detached trees before they change. The page cannot
-    remove or replace these hooks. */
+    remove or replace these hooks, or pass them by taking away or swapping a prototype: what a hook is called on is
+    known by a native getter of its interface, not by its prototype. */
 function tellRoots() {
   const [apply, define, send, Ev, win, doc] = [Reflect.apply, Object.defineProperty, EventTarget.prototype.dispatchEvent, Event, window, document]
   const { get: read, deleteProperty } = Reflect
   const { getOwnPropertyDescriptor: descriptor, getPrototypeOf, isExtensible } = Object
-  const { isPrototypeOf } = Object.prototype
   const { prototype: element } = Element
   const { prototype: shadow } = ShadowRoot
   const getAttr = element.getAttribute
@@ -378,6 +386,35 @@ function tellRoots() {
   const emptyHTML = trustedTypes ? trustedTypes.emptyHTML : ''
   const [attach, write, writeln, ready] = [Element.prototype.attachShadow, Document.prototype.write, Document.prototype.writeln, descriptor(Document.prototype, 'readyState').get]
   const tell = (target, type) => apply(send, target, [new Ev(type, { bubbles: true, composed: true })])
+  // What a hooked call is made on is read by what it is, not by its prototype, which the page can take away or swap
+  // (Object.setPrototypeOf) and still borrow the method: a getter of the hooked prototype's own, saved here, throws
+  // for anything that is not of that interface. Every hooked prototype has one; a hook on one without throws at once.
+  const brands = new Map()
+  const { get: brandOf, set: setBrand } = Map.prototype
+  const is = (call, args) => (target) => {
+    try {
+      apply(call, target, args)
+      return true
+    } catch {
+      return false
+    }
+  }
+  for (const [type, name] of [
+    [Node, 'nodeType'], [Element, 'tagName'], [ShadowRoot, 'mode'], [Document, 'readyState'], [DocumentFragment, 'childElementCount'],
+    [CharacterData, 'length'], [DocumentType, 'name'], [Attr, 'name'], [NamedNodeMap, 'length'], [Range, 'commonAncestorContainer'],
+    [HTMLElement, 'dataset'], [globalThis.SVGElement, 'dataset'], [globalThis.MathMLElement, 'dataset'], [HTMLSelectElement, 'type'],
+    [HTMLOptionsCollection, 'selectedIndex'], [HTMLTableElement, 'align'], [HTMLTableSectionElement, 'align'], [HTMLTableRowElement, 'align'],
+  ]) {
+    if (type) apply(setBrand, brands, [type.prototype, is(descriptor(type.prototype, name).get, [])])
+  }
+  // A registry has no getter: get('') reads nothing and throws for anything that is not a registry.
+  apply(setBrand, brands, [CustomElementRegistry.prototype, is(CustomElementRegistry.prototype.get, [''])])
+  const brand = (prototype) => {
+    const of = apply(brandOf, brands, [prototype])
+    if (!of) throw new Error('a hooked prototype with no brand')
+    return of
+  }
+  const isNode = brand(Node.prototype)
   const fix = (o, k, value) => define(o, k, { value, writable: false, enumerable: true, configurable: false })
   const { prototype: node } = Node
   const getRootNodeFn = node.getRootNode
@@ -389,7 +426,7 @@ function tellRoots() {
   const { get: documentElementOf } = descriptor(Document.prototype, 'documentElement')
   const parentOf = (el) => apply(getParent, el, [])
   const inDoc = (el) => !!el && apply(connected, el, []) && apply(ownerDocOf, el, []) === doc
-  const isShadowRoot = (root) => apply(isPrototypeOf, shadow, [root])
+  const isShadowRoot = brand(shadow)
   const connectedRoots = new WeakSet()
   const detachedRoots = new WeakSet()
   const { has: hasRoot, add: addRoot } = WeakSet.prototype
@@ -436,18 +473,16 @@ function tellRoots() {
     watchParent(parent)
     return parent
   }
-  const watching = (prototype, method, before, after) => function (...args) {
-    let receiver
-    try {
-      receiver = apply(isPrototypeOf, prototype, [this])
-    } catch {
-      // Leave a receiver with a throwing proxy trap to the native method.
+  const watching = (prototype, method, before, after) => {
+    const receiver = brand(prototype)
+    return function (...args) {
+      // Leave what the native method refuses (a proxy too) to it.
+      if (!receiver(this)) return apply(method, this, args)
+      const parent = before(this, args)
+      const result = apply(method, this, args)
+      if (after) after(this, args, parent, result)
+      return result
     }
-    if (!receiver) return apply(method, this, args)
-    const parent = before(this, args)
-    const result = apply(method, this, args)
-    if (after) after(this, args, parent, result)
-    return result
   }
   const watchMethods = (prototype, methods, before, after) => {
     for (const name of methods) {
@@ -686,10 +721,8 @@ function tellRoots() {
   // A clone of a host whose root is clonable carries a copy of that root, made by no attachShadow call. A clone that
   // holds an open root is told as a detached parent as the call returns, so each open root in it is watched from then.
   const holdsRoot = (n) => {
-    const all = apply(isPrototypeOf, element, [n]) ? elementAll
-      : apply(isPrototypeOf, DocumentFragment.prototype, [n]) ? fragmentAll
-      : apply(isPrototypeOf, Document.prototype, [n]) ? documentAll
-      : null
+    const type = isNode(n) ? apply(nodeTypeOf, n, []) : 0
+    const all = type === 1 ? elementAll : type === 11 ? fragmentAll : type === 9 ? documentAll : null
     if (!all) return false
     if (all === elementAll && apply(rootOf, n, [])) return true
     const list = apply(all, n, ['*'])
@@ -739,23 +772,21 @@ function tellRoots() {
   // into that document too) is refused by name and writes nothing, and so is plain markup while a default Trusted
   // Types policy is set, which rewrites it inside the call. While this document is parsing, a write that leaves a tag
   // open is refused too: the page's own markup after the script finishes that tag, and the name split across the two
-  // is in neither. Each write is read once and given as read. Once this document is parsed, any write into it is
+  // is in neither; and so is one that holds what the tag scan does not read (hidesTags), which can hide such a tag. A
+  // document is known by its readyState getter, so one whose prototype was taken away is still one. Each write is
+  // read once and given as read. Once this document is parsed, any write into it is
   // refused (it starts the document again).
   const { get: carriedIn, set: carryIn } = WeakMap.prototype
   const carried = new WeakMap()
-  const { prototype: documentPrototype } = Document
-  const isDocument = (target) => {
-    try {
-      return apply(isPrototypeOf, documentPrototype, [target])
-    } catch {
-      return false
-    }
-  }
+  const isDocument = brand(Document.prototype)
   const space = (c) => c === ' ' || c === '\t' || c === '\n' || c === '\f' || c === '\r'
   const letter = (c) => (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')
   /** Whether markup that starts outside a tag leaves one open: the tokenizer's tag states (HTML "Tokenization"), so a
-      quoted value that holds ">" keeps the tag open, and a slash reads as the space before an attribute. A comment
-      ends at its first ">" here, which can only call a tag open that the parser reads as comment text. */
+      quoted value that holds ">" keeps the tag open, and a slash reads as the space before an attribute. It has no
+      comment, CDATA, RCDATA, RAWTEXT or script data states: "<!" ends at its first ">" here, and an element's text is
+      read as tags, so markup that holds a comment, a CDATA section or such an element can read as closed and leave a
+      tag open (<!-- > <x title="--><template title=">" shadow). A write that holds any of them is refused while the
+      page is parsing before this is asked (hidesTags). */
   const leavesTagOpen = (markup) => {
     let at = 'data'
     for (let i = 0; i < markup.length; i++) {
@@ -775,6 +806,11 @@ function tellRoots() {
     }
     return at !== 'data'
   }
+  /** Whether markup holds what leavesTagOpen does not read: "<!" (a comment, a CDATA section, a doctype) or a start
+      tag of an element whose text is not markup (RCDATA, RAWTEXT, script data, plaintext) or that holds CDATA
+      sections (svg, math). */
+  const hidden = /<!|<(?:script|style|textarea|title|xmp|iframe|no(?:embed|frames|script)|plaintext|svg|math)(?=[\t\n\f\r />]|$)/i
+  const hidesTags = (markup) => !!apply(exec, hidden, [markup])
   for (const [k, f] of [['write', write], ['writeln', writeln]])
     fix(Document.prototype, k, function (...a) {
       const target = this
@@ -791,7 +827,7 @@ function tellRoots() {
       const before = apply(carriedIn, carried, [target]) ?? ''
       // The last nine characters of what was asked of this document, written or not: the name is ten.
       apply(carryIn, carried, [target, apply(slice, before + text, [-9])])
-      if (apply(exec, rootName, [before + text]) || (plain && policyOf && apply(policyOf, trustedTypes, [])) || (page && leavesTagOpen(text)))
+      if (apply(exec, rootName, [before + text]) || (plain && policyOf && apply(policyOf, trustedTypes, [])) || (page && (hidesTags(text) || leavesTagOpen(text))))
         return void tell(win, `barkui-census-document.${k} declared`)
       return apply(f, target, plain ? [text] : a)
     })
@@ -805,21 +841,22 @@ function tellRoots() {
 export async function installCensus(page, own, { script = true } = {}) {
   const held = page.context().pages()
   if (own?.length !== 2 || own[0] === own[1] || !own.includes(page) || held.length !== 2 || held.some((p) => !own.includes(p))) throw new Error(NOT_OWN)
-  const cdp = await page.context().newCDPSession(page)
-  const { frameTree } = await cdp.send('Page.getFrameTree')
+  const cdp = await limit(() => page.context().newCDPSession(page), CENSUS_TIMEOUT_MS, 'opening the barkCensus CDP session', page)
+  const send = (method, params) => limit(() => cdp.send(method, params), CENSUS_TIMEOUT_MS, `barkCensus ${method}`, page)
+  const { frameTree } = await send('Page.getFrameTree')
   const frameId = frameTree.frame.id
   let id = null
   cdp.on('Runtime.executionContextCreated', ({ context: c }) => {
-    if (c.name === 'barkui-census' && c.auxData?.frameId === frameId) id = c.id
+    if (!pageDeadline(page) && c.name === 'barkui-census' && c.auxData?.frameId === frameId) id = c.id
   })
-  await cdp.send('Runtime.enable')
+  await send('Runtime.enable')
   // A script to evaluate on a new document runs only for a session with the Page domain on.
-  await cdp.send('Page.enable')
+  await send('Page.enable')
   const code = (on) => `(${source(census)})(${placementSource(source)}, ${on})`
-  await cdp.send('Page.addScriptToEvaluateOnNewDocument', { source: code(script), worldName: 'barkui-census' })
-  await cdp.send('Page.addScriptToEvaluateOnNewDocument', { source: `(${source(tellRoots)})()` })
-  const run = async (expression) => {
-    const { result, exceptionDetails } = await cdp.send('Runtime.evaluate', { expression, contextId: id, returnByValue: true })
+  await send('Page.addScriptToEvaluateOnNewDocument', { source: code(script), worldName: 'barkui-census' })
+  await send('Page.addScriptToEvaluateOnNewDocument', { source: `(${source(tellRoots)})()` })
+  const evaluate = async (expression) => {
+    const { result, exceptionDetails } = await send('Runtime.evaluate', { expression, contextId: id, returnByValue: true })
     if (exceptionDetails) throw new Error(`the census: ${String(exceptionDetails.exception?.description ?? exceptionDetails.text).split('\n')[0]}`)
     return result.value
   }
@@ -827,34 +864,41 @@ export async function installCensus(page, own, { script = true } = {}) {
   // each (docs/PARTS.md "The top layer").
   let others = 0
   page.context().on('page', (p) => {
-    if (own.includes(p)) return
+    if (pageDeadline(page) || own.includes(p)) return
     others++
     p.close().catch(() => {})
   })
   let ready = false
   const ensure = async () => {
-    if (!ready && (id === null || !(await run('typeof __barkCensus === "function"').catch(() => false)))) {
-      id = (await cdp.send('Page.createIsolatedWorld', { frameId, worldName: 'barkui-census-late' })).executionContextId
-      await run(code(script))
+    checkPage(page)
+    if (!ready && (id === null || !(await evaluate('typeof __barkCensus === "function"').catch(() => {
+      checkPage(page)
+      return false
+    })))) {
+      const world = await send('Page.createIsolatedWorld', { frameId, worldName: 'barkui-census-late' })
+      id = world.executionContextId
+      await evaluate(code(script))
     }
     ready = true
   }
   const look = async (part) => {
     await ensure()
+    checkPage(page)
     const opened = Array.from({ length: others }, () => REFUSED.page)
     others = 0
-    return [...opened, ...(await run(`__barkCensus(${JSON.stringify(part.name)}, ${JSON.stringify((part.json.layers ?? []).map((l) => l.box))})`)).map(said)]
+    const names = await evaluate(`__barkCensus(${JSON.stringify(part.name)}, ${JSON.stringify((part.json.layers ?? []).map((l) => l.box))})`)
+    return [...opened, ...names.map(said)]
   }
   look.placement = async (name) => {
     await ensure()
-    return [...(await run(`__barkPlacement(${JSON.stringify(name)})`)), ...(await shadowAbove(name))]
+    return [...(await evaluate(`__barkPlacement(${JSON.stringify(name)})`)), ...(await shadowAbove(name))]
   }
   /** Each element that holds a stage of the part and hosts a shadow root, of any mode and however it was made: asked
       of the browser's own tree, at the look, element by element. A holder the browser gives no answer for fails. */
   const shadowAbove = async (name) => {
     const objectGroup = 'barkui-holders'
     const t0 = Date.now()
-    const ask = (method, params) => within(cdp.send(method, params), `${method} gave no answer in ${ASK_MS / 1000} s`)
+    const ask = (method, params) => limit(() => cdp.send(method, params), HOLDER_TIMEOUT_MS, `reading census holders with ${method}`, page)
     const fails = []
     try {
       const { result, exceptionDetails } = await ask('Runtime.evaluate', { expression: `__barkHolders(${JSON.stringify(name)})`, contextId: id, objectGroup })
@@ -871,15 +915,20 @@ export async function installCensus(page, own, { script = true } = {}) {
           if (!node) throw new Error('no node')
           if (node.shadowRoots?.length) fails.push(SHADOW_ABOVE(who))
         } catch (e) {
+          checkPage(page)
           fails.push(HOLDER_UNREAD(who, e.message))
         }
       }
     } catch (e) {
+      checkPage(page)
       fails.push(HOLDERS_UNLISTED(name, e.message))
     } finally {
-      await cdp.send('Runtime.releaseObjectGroup', { objectGroup }).catch(() => {})
-      holderReads.looks++
-      holderReads.ms += Date.now() - t0
+      if (!pageDeadline(page)) {
+        await limit(() => cdp.send('Runtime.releaseObjectGroup', { objectGroup }).catch(() => {}), HOLDER_TIMEOUT_MS, 'releasing the census holders with Runtime.releaseObjectGroup', page)
+        checkPage(page)
+        holderReads.looks++
+        holderReads.ms += Date.now() - t0
+      }
     }
     return fails
   }
@@ -895,8 +944,10 @@ export async function unnamedNow(page, part) {
     const can = page.barkCensus ? await page.barkCensus(part) : []
     return [...open.map(UNNAMED), ...can]
   } finally {
-    looks.n++
-    looks.ms += Date.now() - t0
+    if (!pageDeadline(page)) {
+      looks.n++
+      looks.ms += Date.now() - t0
+    }
   }
 }
 /** How many of those looks this process made, and how long they took: the selftest prints what they cost. */
@@ -904,13 +955,6 @@ export const looks = { n: 0, ms: 0 }
 /** What asking the browser about the holders of stages cost, over a process: looks, holders read, and ms. */
 export const holderReads = { looks: 0, holders: 0, ms: 0 }
 export const holderSentence = () => `placement: ${holderReads.looks} looks asked the browser about ${holderReads.holders} holders of a stage, in ${(holderReads.ms / 1000).toFixed(1)} s`
-// One answer from the browser, or a fail by name after ASK_MS.
-const ASK_MS = 5000
-const within = (p, why) => {
-  let timer
-  return Promise.race([p, new Promise((_, no) => (timer = setTimeout(() => no(new Error(why)), ASK_MS)))]).finally(() => clearTimeout(timer))
-}
-
 /** The fail for a layer whose box is not open once its "open" input settles. */
 export const LATE = (name) => `${name} is not open in the top layer once its "open" input settles: it opened later than the check waits, or not at all; a layer opens at once on its input`
 
@@ -922,25 +966,29 @@ export async function eachLayer(page, part, read) {
   const fails = []
   for (const layer of part.json.layers ?? []) {
     const name = `the layer ${layer.box}`
-    try {
-      await limit(drive(page, part, layer.open, `opening ${name}`), STEP_MS, `opening ${name}`)
-      for (const f of await unnamedNow(page, part)) fails.push(`after opening ${name}: ${f}`)
-      if (!(await isOpen(page, part, layer.box))) {
-        fails.push(LATE(name))
-        continue
-      }
-      fails.push(...(await read(layer)))
-    } catch (e) {
-      fails.push(String(e.message).split('\n')[0])
-    } finally {
+    await withPageCleanup(page, async () => {
       try {
-        await limit(drive(page, part, layer.close, `closing ${name}`), STEP_MS, `closing ${name}`)
+        await drive(page, part, layer.open, `opening ${name}`)
+        for (const f of await unnamedNow(page, part)) fails.push(`after opening ${name}: ${f}`)
+        if (!(await isOpen(page, part, layer.box))) {
+          fails.push(LATE(name))
+          return
+        }
+        fails.push(...(await read(layer)))
+      } catch (e) {
+        checkPage(page)
+        fails.push(String(e.message).split('\n')[0])
+      }
+    }, async () => {
+      try {
+        await drive(page, part, layer.close, `closing ${name}`)
         if (await isOpen(page, part, layer.box)) fails.push(`${name} is still open after its "close" input`)
         for (const f of await unnamedNow(page, part)) fails.push(`after closing ${name}: ${f}`)
       } catch (e) {
+        checkPage(page)
         fails.push(String(e.message).split('\n')[0])
       }
-    }
+    })
   }
   return fails
 }

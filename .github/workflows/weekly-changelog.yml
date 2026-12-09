@@ -37,7 +37,8 @@ on:
 
 concurrency:
   group: weekly-changelog-${{ github.ref == 'refs/heads/main' && github.sha || github.ref }}-${{ github.event.inputs.week_start || 'previous' }}
-  cancel-in-progress: false
+  # The PR arm only validates. Schedule, push and dispatch can write issues.
+  cancel-in-progress: ${{ github.event_name == 'pull_request' && github.ref != 'refs/heads/main' }}
 
 jobs:
   verify:
