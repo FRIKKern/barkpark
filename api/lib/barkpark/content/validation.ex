@@ -951,7 +951,7 @@ defmodule Barkpark.Content.Validation do
     rules = field_rules(f, level)
 
     cond do
-      (blank?(value) or value == %{}) and required?(rules) ->
+      (blank?(value, f) or value == %{}) and required?(rules) ->
         Enum.map(apply_message([f("Required", :required)], rules), &pair(path, &1))
 
       is_nil(value) ->
@@ -981,7 +981,7 @@ defmodule Barkpark.Content.Validation do
     typed? = is_map(of_types) and map_size(of_types) > 0
 
     cond do
-      (blank?(value) or value == []) and required?(rules) ->
+      (blank?(value, f) or value == []) and required?(rules) ->
         Enum.map(apply_message([f("Required", :required)], rules), &pair(path, &1))
 
       is_nil(value) ->
@@ -1027,7 +1027,7 @@ defmodule Barkpark.Content.Validation do
     rules = field_rules(f, level)
 
     cond do
-      blank?(value) and required?(rules) ->
+      blank?(value, f) and required?(rules) ->
         Enum.map(apply_message([f("Required", :required)], rules), &pair(path, &1))
 
       is_nil(value) ->
@@ -1067,7 +1067,7 @@ defmodule Barkpark.Content.Validation do
     rules = field_rules(f, level)
 
     cond do
-      (blank?(value) or (is_map(value) and not localized_filled?(value))) and required?(rules) ->
+      (blank?(value, f) or (is_map(value) and not localized_filled?(value))) and required?(rules) ->
         Enum.map(apply_message([f("Required", :required)], rules), &pair(path, &1))
 
       is_nil(value) ->
@@ -1326,7 +1326,7 @@ defmodule Barkpark.Content.Validation do
     # a warning: stored documents may hold one, so it never refuses a save
     # or a publish. An unset value is not a choice.
     in_list =
-      if level == :warning and not blank?(value),
+      if level == :warning and not blank?(value, f),
         do: list_option_findings(f, value, path),
         else: []
 
@@ -1338,7 +1338,7 @@ defmodule Barkpark.Content.Validation do
   # kind of value is a shape finding, so it rides the error pass only: refused
   # where error findings refuse, a warning on an advise-only write. An unset
   # value (nil, or the "" Studio writes when an editor clears a number box)
-  # is not judged here, the same as `blank?/1`; `required` owns that.
+  # is left to the `required` rule.
   defp number_type_findings(_f, value, _path, _level) when value in [nil, ""], do: []
 
   defp number_type_findings(%Field{type: type}, value, path, level)
@@ -1440,7 +1440,7 @@ defmodule Barkpark.Content.Validation do
     rules = field_rules(f, level)
 
     cond do
-      blank?(value) and required?(rules) ->
+      blank?(value, f) and required?(rules) ->
         Enum.map(apply_message([f("Required", :required)], rules), &pair(path, &1))
 
       is_nil(value) ->
@@ -1503,7 +1503,7 @@ defmodule Barkpark.Content.Validation do
     rules = field_rules(f, level)
 
     cond do
-      blank?(value) and required?(rules) ->
+      blank?(value, f) and required?(rules) ->
         Enum.map(apply_message([f("Required", :required)], rules), &pair(path, &1))
 
       is_nil(value) ->
@@ -1782,7 +1782,7 @@ defmodule Barkpark.Content.Validation do
     value = unwrap_slug(value, field)
 
     []
-    |> check_required(value, rules)
+    |> check_required(value, rules, field)
     |> check_min(value, rules, field)
     |> check_max(value, rules, field)
     |> check_length(value, rules)
@@ -1823,15 +1823,15 @@ defmodule Barkpark.Content.Validation do
 
   defp unwrap_slug(value, _field), do: value
 
-  defp check_required(errors, value, %{"required" => true}) do
-    if blank?(value) do
+  defp check_required(errors, value, %{"required" => true}, field) do
+    if blank?(value, field) do
       [f("Required", :required) | errors]
     else
       errors
     end
   end
 
-  defp check_required(errors, _value, _rules), do: errors
+  defp check_required(errors, _value, _rules, _field), do: errors
 
   # `is_number(min)` guards a malformed rule (`"min": null` or a JSON string):
   # without it, `String.length(value) < min` fires via Elixir term ordering
@@ -1944,7 +1944,19 @@ defmodule Barkpark.Content.Validation do
   defp invert?(%{"options" => %{invert: true}}), do: true
   defp invert?(_rules), do: false
 
-  defp blank?(nil), do: true
-  defp blank?(""), do: true
+  # A keyed object can have only optional fields. Its declared type determines
+  # whether the row's metadata represents a reference placeholder.
+  defp blank?(%{} = value, field),
+    do: get_in_field(field, "type") == "reference" and blank?(value)
+
+  defp blank?(value, _field), do: blank?(value)
+
+  defp blank?(value) when value in [nil, ""], do: true
+  defp blank?(%{"_ref" => ref}), do: not is_binary(ref) or ref == ""
+  defp blank?(%{"_type" => "reference"}), do: true
+
+  defp blank?(%{} = value) when map_size(value) > 0,
+    do: Enum.all?(Map.keys(value), &(&1 in ~w(_key _type _weak)))
+
   defp blank?(_), do: false
 end
