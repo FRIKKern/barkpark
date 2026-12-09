@@ -11,6 +11,14 @@ const layout = read("../../lib/barkpark_web/layouts/root.html.heex");
 const callback = layout.match(/onBeforeElUpdated: (\(fromEl, toEl\) => \{[\s\S]*?\n        \}),/);
 assert.ok(callback, "the layout defines the LiveSocket patch callback");
 
+function deferred() {
+  let resolve;
+  const promise = new Promise((done) => {
+    resolve = done;
+  });
+  return { promise, resolve };
+}
+
 function page(t, initial) {
   const { window } = new JSDOM('<div id="root" data-phx-session="session"></div>', {
     runScripts: "outside-only",
@@ -44,15 +52,25 @@ function page(t, initial) {
   view.channel.canPush = () => true;
   socket.bindForms();
   const posts = [];
-  const firstPost = Promise.withResolvers();
-  view.pushWithReply = (_ref, kind, payload) => {
+  const firstPost = deferred();
+  view.channel.push = (kind, payload) => {
     assert.equal(kind, "event");
     assert.equal(payload.event, "autosave");
     assert.equal(payload.meta._target, "doc[flag]");
     const params = new URLSearchParams(payload.value);
-    posts.push(params);
+    const callbacks = {};
+    posts.push({
+      params,
+      acknowledge: (state) => callbacks.ok(state ? { diff: { 0: render(state) } } : {}),
+    });
     firstPost.resolve(params);
-    return Promise.resolve({ resp: {} });
+    const push = {
+      receive(status, callback) {
+        callbacks[status] = callback;
+        return push;
+      },
+    };
+    return push;
   };
 
   return {
@@ -62,6 +80,8 @@ function page(t, initial) {
     firstPost: firstPost.promise,
   };
 }
+
+const postedFlag = ({ params }) => params.getAll("doc[flag]").at(-1);
 
 for (const checked of [false, true]) {
   test(`a peer's title save during debounce preserves the click to ${!checked}`, { timeout: 2_000 }, async (t) => {
@@ -82,20 +102,57 @@ for (const checked of [false, true]) {
   });
 }
 
-test("a peer can turn off an acknowledged switch, and a later re-tick posts true", (t) => {
+test("an earlier autosave reply preserves a later click during debounce", async (t) => {
   const { checkbox, patch, posts } = page(t, { checked: false });
   checkbox.focus();
   checkbox.click();
   checkbox.blur();
-  assert.equal(posts[0].getAll("doc[flag]").at(-1), "true");
-  patch({ checked: true });
+  assert.equal(postedFlag(posts[0]), "true");
+
+  checkbox.focus();
+  checkbox.click();
+  assert.equal(posts.length, 1, "the second click is still debouncing");
+  posts[0].acknowledge({ checked: true });
+  await Promise.resolve();
+  assert.equal(checkbox.checked, false, "the first reply cannot redraw the second click");
+
+  checkbox.blur();
+  assert.equal(postedFlag(posts[1]), "false");
+  posts[1].acknowledge({ checked: false });
+  await Promise.resolve();
+  patch({ checked: true, title: "Saved later by B" });
+  assert.equal(checkbox.checked, true, "a peer's later save applies");
+});
+
+test("a peer patch matching the pending click does not acknowledge it", (t) => {
+  const { checkbox, patch, posts } = page(t, { checked: true });
+  checkbox.focus();
+  checkbox.click();
+  assert.equal(posts.length, 0, "the click is still debouncing");
+
+  patch({ checked: false, title: "First save by B" });
+  patch({ checked: true, title: "Delayed save by B" });
+  assert.equal(checkbox.checked, false, "the delayed peer patch cannot undo the click");
+
+  checkbox.blur();
+  assert.equal(postedFlag(posts[0]), "false");
+});
+
+test("a peer can turn off an acknowledged switch, and a later re-tick posts true", async (t) => {
+  const { checkbox, patch, posts } = page(t, { checked: false });
+  checkbox.focus();
+  checkbox.click();
+  checkbox.blur();
+  assert.equal(postedFlag(posts[0]), "true");
+  posts[0].acknowledge({ checked: true });
+  await Promise.resolve();
 
   checkbox.focus();
   patch({ checked: false });
   assert.equal(checkbox.checked, false);
   checkbox.click();
   checkbox.blur();
-  assert.equal(posts[1].getAll("doc[flag]").at(-1), "true");
+  assert.equal(postedFlag(posts[1]), "true");
 });
 
 test("a click does not follow a reused checkbox to another document", (t) => {

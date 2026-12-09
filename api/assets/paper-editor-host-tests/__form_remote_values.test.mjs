@@ -12,6 +12,9 @@
 import assert from "node:assert/strict";
 import { JSDOM } from "./jsdom.mjs";
 
+// The switch scenarios exercise the same form refresh through LiveView.
+import "./__boolean_edit_survives_patch.test.mjs";
+
 const dom = new JSDOM("<!doctype html><html><body></body></html>", { url: "http://localhost/" });
 const { window } = dom;
 for (const name of ["document", "Element", "Event", "MouseEvent", "HTMLElement", "Node", "MutationObserver"]) {

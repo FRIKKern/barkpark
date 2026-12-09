@@ -450,17 +450,51 @@
   window.addEventListener("phx:bp:form-confirmed", onConfirmed);
   window.BarkparkFormRemoteValues = onRemoteValues;
 
-  // LiveView copies the checked attribute to focused checkboxes, too.
-  // A click diverges from the server's drawn value until it is saved.
-  // Keep it across patches that still draw the same value for this document.
+  // Remember each click even if it returns the switch to the drawn value.
+  // An earlier autosave or a peer can redraw the form before this click posts.
+  var pendingSwitches = new WeakMap();
+  window.addEventListener(
+    "input",
+    function (e) {
+      var el = e.target;
+      var doc = el.dataset?.switchDoc;
+      if (doc && el.form?.id === "editor-form") {
+        pendingSwitches.set(el, { doc: doc, checked: el.checked });
+      }
+    },
+    true,
+  );
+
+  function drawSwitch(el, checked) {
+    el.toggleAttribute("checked", checked);
+    el.checked = checked;
+  }
+
+  window.addEventListener("phx:push:autosave", function (e) {
+    var el = e.target;
+    var intent = pendingSwitches.get(el);
+    if (!intent) return;
+    // LiveView emits this on the input that triggered the post. Keep the
+    // click through the reply's patch, then show the last server draw.
+    e.detail.lockComplete.then(function () {
+      if (pendingSwitches.get(el) !== intent) return;
+      pendingSwitches.delete(el);
+      drawSwitch(el, el.dataset.switchValue === "true");
+    });
+  });
+
   window.BarkparkKeepPendingSwitch = function (fromEl, toEl) {
-    var doc = fromEl.dataset?.switchDoc;
-    if (!doc || doc !== toEl.dataset?.switchDoc) return;
-    var drawn = fromEl.dataset.switchValue;
-    if (drawn !== toEl.dataset.switchValue || fromEl.checked === (drawn === "true")) return;
-    if (fromEl.matches(":disabled") || toEl.matches(":disabled")) return;
-    toEl.toggleAttribute("checked", fromEl.checked);
-    toEl.checked = fromEl.checked;
+    var intent = pendingSwitches.get(fromEl);
+    if (!intent) return;
+    if (
+      intent.doc !== toEl.dataset?.switchDoc ||
+      fromEl.matches(":disabled") ||
+      toEl.matches(":disabled")
+    ) {
+      pendingSwitches.delete(fromEl);
+      return;
+    }
+    drawSwitch(toEl, intent.checked);
   };
 
   // The connect params of each join (root.html.heex's LiveSocket `params`):
