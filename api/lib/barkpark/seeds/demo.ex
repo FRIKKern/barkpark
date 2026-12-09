@@ -12,6 +12,7 @@ defmodule Barkpark.Seeds.Demo do
   alias Barkpark.Auth.ApiToken
   alias Barkpark.Seeds.Shared
   alias Barkpark.Tenancy.Auth, as: TenancyAuth
+  alias Barkpark.Tenancy.Members
 
   @doc "Seed the demo schemas, documents, and dev token under `scope`."
   def seed(scope) do
@@ -634,9 +635,13 @@ defmodule Barkpark.Seeds.Demo do
         existing =
           if is_nil(existing.workspace_id) do
             {:ok, updated} =
-              existing
-              |> ApiToken.changeset(%{workspace_id: scope.workspace_id})
-              |> Repo.update()
+              Repo.transact(fn ->
+                Members.lock_workspace_table_for_seats!()
+
+                existing
+                |> ApiToken.changeset(%{workspace_id: scope.workspace_id})
+                |> Repo.update()
+              end)
 
             updated
           else

@@ -1998,7 +1998,10 @@ defmodule Barkpark.Auth do
     end)
   end
 
-  defp insert_api_token(base, attrs) do
+  @doc false
+  @spec insert_api_token(ApiToken.t(), map()) ::
+          {:ok, ApiToken.t()} | {:error, Ecto.Changeset.t()}
+  def insert_api_token(%ApiToken{} = base, attrs) do
     if Repo.in_transaction?() do
       lock_token_tables!()
       base |> ApiToken.changeset(attrs) |> Repo.insert()

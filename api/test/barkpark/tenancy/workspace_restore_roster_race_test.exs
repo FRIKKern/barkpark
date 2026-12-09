@@ -7,6 +7,7 @@ defmodule Barkpark.Tenancy.WorkspaceRestoreRosterRaceTest do
   alias Barkpark.{Accounts, Audit, Repo, Scim, Sso, Tenancy, Unboxed}
   alias Barkpark.Accounts.Privacy
   alias Barkpark.Auth.ApiToken
+  alias Barkpark.Plugins.Tickets.Keys
   alias Barkpark.Scim.Group
 
   alias Barkpark.Tenancy.{
@@ -257,6 +258,43 @@ defmodule Barkpark.Tenancy.WorkspaceRestoreRosterRaceTest do
       assert {:ok, %{attempts: 1}} = restore
       assert {:ok, %ApiToken{id: id}} = minted
       assert %Membership{principal_id: ^id} = Auth.membership(%ApiToken{id: id}, workspace.id)
+    end)
+  end
+
+  @tag :ticket_key_mint_regression
+  test "ticket key mint waits before touching api_tokens during the restore FK pass", %{
+    workspace: workspace
+  } do
+    Unboxed.run(fn ->
+      bundle = partial_bundle(workspace, ["api_tokens"])
+      name = "ticket key for #{workspace.id}"
+
+      on_exit(fn ->
+        Unboxed.run(fn ->
+          Repo.delete_all(from t in ApiToken, where: t.kind == "ticket" and t.name == ^name)
+        end)
+      end)
+
+      mint = fn ->
+        try do
+          Keys.mint(%{name: name, workspace_id: workspace.id})
+        rescue
+          error in Postgrex.Error -> {:error, error}
+        end
+      end
+
+      {restored, minted} =
+        race(
+          &(&1 == "LOCK TABLE public.workspaces IN ACCESS EXCLUSIVE MODE"),
+          fn -> WorkspaceBundle.import_bundle(bundle, mode: :merge) end,
+          mint
+        )
+
+      assert {:ok, %{attempts: 1}} = restored
+      assert {:ok, %{key: %ApiToken{kind: "ticket"} = key, raw: "bptk_" <> _ = raw}} = minted
+      assert key.workspace_id == workspace.id
+      assert {:ok, ^key} = Keys.verify(raw)
+      refute Auth.membership(key, workspace.id)
     end)
   end
 
