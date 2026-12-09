@@ -214,9 +214,10 @@ const EXAMPLE_RULES = [
   [/<(canvas|iframe|video|audio|object|embed)\b/i, 'an element the check cannot read; draw with markup, inline SVG or an <img>'],
 ]
 
-/** The first line of an example that holds a look or a behaviour, or null. */
-export function lintExample(html) {
-  const lines = html.split('\n')
+/** The first line of an example that breaks a markup rule, or null. */
+export function lintExample(markup) {
+  // HTML line endings: a lone CR ends a line as well.
+  const lines = markup.split(/\r\n?|\n/)
   for (let i = 0; i < lines.length; i++) {
     for (const [re, why] of EXAMPLE_RULES) if (re.test(lines[i])) return { line: i + 1, why }
   }
