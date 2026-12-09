@@ -7,6 +7,36 @@ import { viewList } from './view-pages.mjs'
 
 const VIEWS = [{ width: 1440, height: 900 }, { width: 390, height: 844, mobile: true }]
 
+/** How far a channel may move, of 255, before a pixel counts as painted over. Taking the other stages' paint out
+    changes how Chromium layers and rasterises the page, and that alone moves the part's own anti-aliased edges (glyph
+    edges, rounded corners) by 1 to 3 of 255: measured across every part, skin and scheme of the showroom at both
+    widths. A viewer cannot see that. The faintest paint the design draws, --ui-shadow's 6% and 16% black, moves the
+    pixels under a surface by about 10 to 25 of 255. 8 sits well above the noise and below the shadow. */
+export const TOLERANCE = 8
+
+/** Pixels of `a` and `b`, two shots of one clip (readPng), whose largest channel difference passes `tolerance`:
+    how many, the largest difference, and the box they span in shot pixels. Null when none does. */
+export function paintedOver(a, b, tolerance = TOLERANCE) {
+  if (a.w !== b.w || a.h !== b.h || a.bpp !== b.bpp) return { count: a.w * a.h, most: 255, box: [0, 0, a.w - 1, a.h - 1] }
+  let count = 0
+  let most = 0
+  const box = [a.w, a.h, -1, -1]
+  for (let y = 0; y < a.h; y++) {
+    for (let x = 0; x < a.w; x++) {
+      const o = (y * a.w + x) * a.bpp
+      const d = Math.max(Math.abs(a.px[o] - b.px[o]), Math.abs(a.px[o + 1] - b.px[o + 1]), Math.abs(a.px[o + 2] - b.px[o + 2]))
+      if (d <= tolerance) continue
+      count++
+      if (d > most) most = d
+      if (x < box[0]) box[0] = x
+      if (y < box[1]) box[1] = y
+      if (x > box[2]) box[2] = x
+      if (y > box[3]) box[3] = y
+    }
+  }
+  return count ? { count, most, box } : null
+}
+
 export async function stageOverlap(ctx, order, skins) {
   const others = otherStages(order, ctx.part)
   if (!others.length) return null
@@ -32,8 +62,10 @@ export async function stageOverlap(ctx, order, skins) {
           await unpaint(world, css)
           const without = await shot(clip)
           await unpaint(world, '')
-          if (drawn !== without && !readPng(drawn).px.equals(readPng(without).px)) {
-            return `another stage paints over ${ctx.part}'s stage at ${options.width}px in ${skin} ${scheme}`
+          const over = drawn === without ? null : paintedOver(readPng(drawn), readPng(without))
+          if (over) {
+            const [x0, y0, x1, y1] = over.box
+            return `another stage paints over ${ctx.part}'s stage at ${options.width}px in ${skin} ${scheme}: ${over.count} pixel${over.count === 1 ? '' : 's'} change by up to ${over.most} of 255, more than ${TOLERANCE}, from (${x0}, ${y0}) to (${x1}, ${y1}) of the stage's shot at page y ${clip.y}`
           }
           if (clip.last) break
           from += clip.h
