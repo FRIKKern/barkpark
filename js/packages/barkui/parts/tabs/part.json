@@ -8,6 +8,7 @@
   "notCovered": [
     {
       "name": "the indicator with no script",
+      "case": true,
       "why": "UI SDK places the indicator by measuring the selected tab at run time, so with no script it has no box, and the selected tab shows by its words alone."
     }
   ],

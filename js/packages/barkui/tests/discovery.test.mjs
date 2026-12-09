@@ -217,7 +217,7 @@ describe('discoverParts', () => {
     expect(() => discoverParts(root)).toThrow(/parts\/aa: part\.json "textOnly" must be a list of selectors/)
   })
 
-  it('takes a notCovered list of { name, why }, and refuses any other shape, null, or a name given twice in any case', () => {
+  it('takes a notCovered list of { name, why } (or case: true), and refuses any other shape, null, or a name given twice in any case', () => {
     const root = scratch()
     const dir = plantPart(root, 'aa')
     const json = JSON.parse(readFileSync(join(dir, 'part.json'), 'utf8'))
@@ -225,11 +225,30 @@ describe('discoverParts', () => {
       writeFileSync(join(dir, 'part.json'), JSON.stringify({ ...json, notCovered }))
       return () => discoverParts(root)
     }
-    expect(withList([{ name: 'ui-badge', why: 'Not on the stage.' }])).not.toThrow()
-    for (const bad of [null, 'ui-badge', [{ name: 'ui-badge' }], [{ name: 'ui-badge', why: 'x', more: 1 }], [{ name: ' ', why: 'x' }], [{ name: 'ui-badge', why: '' }]])
+    expect(withList([{ name: 'pending-announcement', why: 'Not on the stage.' }])).not.toThrow()
+    expect(withList([{ name: 'disabled, focusable-when-disabled', why: 'Not on the stage.' }])).not.toThrow()
+    expect(withList([{ name: 'data-pending', why: 'Not on the stage.' }])).not.toThrow()
+    expect(withList([{ name: 'a value longer than its box', case: true, why: 'Every value fits.' }])).not.toThrow()
+    for (const bad of [null, 'ui-button', [{ name: 'ui-button' }], [{ name: 'ui-button', why: 'x', more: 1 }], [{ name: 'ui-button', why: 'x', case: false }], [{ name: 'ui-button', why: 'x', case: 'yes' }], [{ name: ' ', why: 'x' }], [{ name: 'ui-button', why: '' }]])
       expect(withList(bad), JSON.stringify(bad)).toThrow(/parts\/aa: part\.json "notCovered" must be a list of \{ name, why \}/)
-    expect(withList([{ name: 'a', why: 'x' }, { name: 'a', why: 'y' }])).toThrow(/part\.json "notCovered" names "a" twice/)
-     expect(withList([{ name: 'ui-tabs-indicator', why: 'x' }, { name: 'UI-TABS-INDICATOR', why: 'y' }])).toThrow(/part\.json "notCovered" names "UI-TABS-INDICATOR" twice/)
+    expect(withList([{ name: 'disabled, ', why: 'x' }])).toThrow(/part\.json "notCovered" row "disabled, " has an empty name/)
+    expect(withList([{ name: 'a', case: true, why: 'x' }, { name: 'a', case: true, why: 'y' }])).toThrow(/part\.json "notCovered" names "a" twice/)
+    expect(withList([{ name: 'pending-announcement', why: 'x' }, { name: 'PENDING-ANNOUNCEMENT', why: 'y' }])).toThrow(/part\.json "notCovered" names "PENDING-ANNOUNCEMENT" twice/)
+    expect(withList([{ name: 'disabled', why: 'x' }, { name: 'disabled, focusable-when-disabled', why: 'y' }])).toThrow(/part\.json "notCovered" names "disabled" twice/)
+  })
+
+  it('refuses a notCovered row that neither names something the part’s element has nor marks a case, naming the row', () => {
+    const root = scratch()
+    const dir = plantPart(root, 'aa')
+    const json = JSON.parse(readFileSync(join(dir, 'part.json'), 'utf8'))
+    const withList = (notCovered) => {
+      writeFileSync(join(dir, 'part.json'), JSON.stringify({ ...json, notCovered }))
+      return () => discoverParts(root)
+    }
+    expect(withList([{ name: 'ui-zzz-nothing', why: 'x' }])).toThrow(/parts\/aa: part\.json "notCovered" row "ui-zzz-nothing" is not something <ui-button> has/)
+    expect(withList([{ name: 'ui-tabs-indicator', why: 'x' }])).toThrow(/parts\/aa: part\.json "notCovered" row "ui-tabs-indicator" is not something <ui-button> has/)
+    expect(withList([{ name: 'disabled, ui-zzz-nothing', why: 'x' }])).toThrow(/parts\/aa: part\.json "notCovered" row "disabled, ui-zzz-nothing" names "ui-zzz-nothing", which <ui-button> does not have/)
+    expect(withList([{ name: 'a value longer than its box', why: 'x' }])).toThrow(/parts\/aa: part\.json "notCovered" row "a value longer than its box" is not something <ui-button> has/)
   })
 
   it('excuses a sentence by a row only where the row’s name stands in it as whole words, in any case and across a line break', () => {
@@ -237,17 +256,18 @@ describe('discoverParts', () => {
     const dir = plantPart(root, 'aa')
     const json = JSON.parse(readFileSync(join(dir, 'part.json'), 'utf8'))
     const css = readFileSync(join(dir, 'part.css'), 'utf8')
-    const read = (name, note) => {
-      writeFileSync(join(dir, 'part.json'), JSON.stringify({ ...json, notCovered: [{ name, why: 'x' }] }))
+    const read = (row, note) => {
+      writeFileSync(join(dir, 'part.json'), JSON.stringify({ ...json, notCovered: [{ ...row, why: 'x' }] }))
       writeFileSync(join(dir, 'part.css'), `${css}\n/* ${note} */\n`)
       return () => discoverParts(root)
     }
-    expect(read('ui-tabs', 'The ui-tabs-indicator is not styled.')).toThrow(/part\.css's notes says something is not covered/)
-    expect(read('rip', 'The ripple is not styled.')).toThrow(/part\.css's notes says something is not covered/)
-    expect(read('ui-tabs-indicator', 'The ui-tabs-indicator is not styled.')).not.toThrow()
-    expect(read('tabs indicator', 'The Tabs\n   Indicator is not styled.')).not.toThrow()
+    expect(read({ name: 'ui-button' }, 'The ui-button-group is not styled.')).toThrow(/part\.css's notes says something is not covered/)
+    expect(read({ name: 'rip', case: true }, 'The ripple is not styled.')).toThrow(/part\.css's notes says something is not covered/)
+    expect(read({ name: 'pending-announcement' }, 'The pending-announcement is not styled.')).not.toThrow()
+    expect(read({ name: 'disabled, focusable-when-disabled' }, 'The focusable-when-disabled is not styled.')).not.toThrow()
+    expect(read({ name: 'tabs indicator', case: true }, 'The Tabs\n   Indicator is not styled.')).not.toThrow()
     // The row's second limit (docs/PARTS.md): the name stands in the sentence; the row does not read what it is about.
-    expect(read('the', 'The ripple is not styled.')).not.toThrow()
+    expect(read({ name: 'the', case: true }, 'The ripple is not styled.')).not.toThrow()
   })
 
   it('reads exactly the words of NOT_COVERED_WORDS in the notes, in any case and across a line break, and not a sentence in other words', () => {

@@ -18,9 +18,8 @@ defmodule BarkparkWeb.Studio.Desk.NavDrawer do
   it. Who you are is `UserMenu.me/1`. Network shares, a Barkpark tool the
   bar has for a shares admin, gives way on a phone and is here too.
 
-  The wrapper is `phx-update="ignore"`: a patch keeps the dialog open and
-  what the script set. What it draws does not change on the desk's own
-  patches (the tools, the principal).
+  Live patches refresh the tool links. The browser keeps the dialog open
+  and owns the expanded and appearance state.
 
   While the Tasks plugin is on, the drawer's foot starts with Tasks, the
   button that opens the desk's Tasks sidebar (`Desk.TasksPanel`), as
@@ -37,12 +36,15 @@ defmodule BarkparkWeb.Studio.Desk.NavDrawer do
 
   alias BarkparkWeb.Studio.Desk.Navbar
   alias BarkparkWeb.Studio.Desk.UserMenu
+  alias Phoenix.LiveView.JS
 
   attr :dataset, :string, required: true
   attr :desk_base, :string, required: true
+  attr :desk_mode, :atom, required: true
   attr :scope_prefix, :string, default: ""
   attr :current_path, :string, default: nil
   attr :admin?, :boolean, default: false
+  attr :ops?, :boolean, default: true
 
   attr :shares?, :boolean,
     default: false,
@@ -62,7 +64,8 @@ defmodule BarkparkWeb.Studio.Desk.NavDrawer do
 
   @doc "The menu button and its drawer."
   def drawer(assigns) do
-    {main, more} = Navbar.split(assigns)
+    workspace_id = assigns.workspace && assigns.workspace.id
+    {main, more} = Navbar.split(Map.put(assigns, :workspace_id, workspace_id))
 
     assigns =
       assign(assigns,
@@ -72,7 +75,7 @@ defmodule BarkparkWeb.Studio.Desk.NavDrawer do
       )
 
     ~H"""
-    <div class="dk nav-drawer-wrap" id="dk-drawer-wrap" phx-update="ignore">
+    <div class="dk nav-drawer-wrap" id="dk-drawer-wrap">
       <button
         id="dk-drawer-open"
         type="button"
@@ -81,12 +84,13 @@ defmodule BarkparkWeb.Studio.Desk.NavDrawer do
         data-tip={gettext("Open menu")}
         aria-haspopup="dialog"
         aria-expanded="false"
+        phx-mounted={JS.ignore_attributes("aria-expanded")}
         aria-controls="dk-drawer"
         data-desk-drawer-open
       >
         <BarkparkWeb.Icons.desk_icon name="menu" size={21} />
       </button>
-      <dialog id="dk-drawer" class="nav-drawer" aria-label={gettext("Menu")}>
+      <dialog id="dk-drawer" class="nav-drawer" aria-label={gettext("Menu")} phx-mounted={JS.ignore_attributes("open")}>
         <header>
           <span :if={@me} class="avatar" aria-hidden="true">{UserMenu.initials(@me.name)}</span>
           <span :if={!@me} class="logo" aria-hidden="true">B</span>
@@ -95,7 +99,7 @@ defmodule BarkparkWeb.Studio.Desk.NavDrawer do
             <BarkparkWeb.Icons.desk_icon name="close" size={21} />
           </button>
         </header>
-        <nav aria-label={gettext("Tools")}>
+        <nav class="drawer-tools" aria-label={gettext("Tools")}>
           <%= for tool <- @tools do %>
             <span
               :if={tool.disabled}
@@ -115,7 +119,7 @@ defmodule BarkparkWeb.Studio.Desk.NavDrawer do
         </nav>
         <div class="drawer-foot">
           <BarkparkWeb.Studio.Desk.TasksPanel.drawer_item :if={@tasks?} />
-          <button :if={@shares?} type="button" class="drawer-item" phx-click="shares-open" data-desk-drawer-pick>
+          <button :if={@shares?} type="button" class="drawer-item drawer-shares" phx-click="shares-open" data-desk-drawer-pick>
             <span class="menu-icon-text">
               <BarkparkWeb.Icons.desk_icon name="share-2" size={21} />{gettext("Network shares")}
             </span>
@@ -131,6 +135,7 @@ defmodule BarkparkWeb.Studio.Desk.NavDrawer do
             type="button"
             class="drawer-item check"
             aria-pressed="false"
+            phx-mounted={JS.ignore_attributes("aria-pressed")}
             aria-label={appearance_name(value)}
             data-desk-appearance={value}
           >

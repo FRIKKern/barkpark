@@ -141,7 +141,9 @@ defmodule BarkparkWeb.Studio.DeskNavbarWhoMenuTest do
     [row] = desk |> LazyHTML.query("#dk-who-menu .who-row[disabled]") |> Enum.to_list()
     assert LazyHTML.attribute(row, "phx-click") == []
     assert row |> LazyHTML.query(".who-name") |> LazyHTML.text() == "grace"
-    assert row |> LazyHTML.query(".avatar") |> LazyHTML.text() |> String.trim() == "G"
+    avatar = LazyHTML.query(row, ".avatar")
+    assert avatar |> LazyHTML.text() |> String.trim() == "G"
+    assert LazyHTML.attribute(avatar, "style") == []
     assert row |> LazyHTML.query(".who-doc") |> LazyHTML.text() == "Not in a document"
 
     studio = render_component(&EditorFields.presence_nav/1, assigns) |> LazyHTML.from_fragment()
@@ -175,6 +177,6 @@ defmodule BarkparkWeb.Studio.DeskNavbarWhoMenuTest do
     css = render_component(&NavbarStyle.sheet/1, %{})
     [_, phone] = String.split(css, "@media (max-width: 599px) {", parts: 2)
     phone = phone |> String.split("}\n      }", parts: 2) |> hd()
-    assert phone =~ ".studio-shell:has(.dk) .navbar .presence-me-group { display: none; }"
+    assert phone =~ ".studio-bar.navbar .presence-me-group { display: none; }"
   end
 end

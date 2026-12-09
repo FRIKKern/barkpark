@@ -28,32 +28,31 @@ defmodule BarkparkWeb.Studio.Desk.DatetimeStyle do
     .dk .dk-edit .datetime { position: relative; }
     .dk .dk-edit .datetime-box { position: relative; }
     .dk .dk-edit .datetime-box .form-input { width: 100%; box-sizing: border-box; padding-right: 40px; }
-    .dk .dk-edit .datetime-box .icon-btn { position: absolute; right: 1px; top: 1px; bottom: 1px; width: 34px; display: grid; place-items: center; padding: 0; border: 0; border-radius: 0 3px 3px 0; background: none; color: var(--dk-icon-muted); box-shadow: inset 1px 0 0 var(--dk-line); cursor: pointer; }
-    .dk .dk-edit .datetime-box .icon-btn::before { content: ""; position: absolute; inset: 4px 4px 4px 5px; border-radius: 3px; }
-    .dk .dk-edit .datetime-box .icon-btn:hover::before { background: var(--dk-icon-btn-hover); }
+    .dk .dk-edit .datetime-box .icon-btn { position: absolute; right: 1px; top: 1px; bottom: 1px; width: 34px; display: grid; place-items: center; padding: 0; border: 0; border-radius: 0 var(--bark-corner) var(--bark-corner) 0; corner-shape: var(--bark-knit); background: none; color: var(--bark-base-muted-foreground); box-shadow: inset 1px 0 0 var(--bark-base-input); cursor: pointer; }
+    .dk .dk-edit .datetime-box .icon-btn::before { content: ""; position: absolute; inset: 4px 4px 4px 5px; border-radius: var(--bark-corner); corner-shape: var(--bark-knit); }
+    .dk .dk-edit .datetime-box .icon-btn:hover::before { background: var(--bark-base-muted-hover); }
     .dk .dk-edit .datetime-box .icon-btn > svg { position: relative; }
-    .dk .dk-edit .datetime[data-invalid] .form-input { background: var(--dk-diff-bg); }
-    .dk .dk-edit .datetime .field-error { margin: 6px 0 0; font-size: 13px; line-height: 19px; color: var(--dk-danger-text); }
-    .dk .dk-edit .datepicker { position: absolute; z-index: 20; top: calc(100% + 4px); left: max(-16px, calc((100% - 35px) / 2 - 181px)); width: 362px; box-sizing: border-box; padding: 8px; border-radius: 6px; background: var(--dk-bg); color: var(--dk-fg); box-shadow: var(--dk-popover-shadow); font-size: 13px; }
+    .dk .dk-edit .datetime[data-invalid] .form-input { background: var(--bark-base-warning-soft); }
+    .dk .dk-edit .datetime .field-error { margin: 6px 0 0; font-size: 13px; line-height: 19px; color: var(--bark-base-danger-text); }
+    .dk .dk-edit .datepicker { position: absolute; z-index: 20; top: calc(100% + 4px); left: max(-16px, calc((100% - 35px) / 2 - 181px)); width: 362px; box-sizing: border-box; padding: 8px; border-radius: var(--bark-corner); corner-shape: var(--bark-knit); background: var(--bark-base-background); color: var(--bark-base-foreground); box-shadow: 0 0 0 1px var(--bark-raised-input); font-size: 13px; }
     .dk .dk-edit .dp-head { display: flex; align-items: center; gap: 4px; margin-bottom: 8px; }
-    .dk .dk-edit .dp-head .icon-btn { display: inline-grid; place-items: center; width: 25px; height: 25px; padding: 0; border: 0; border-radius: 3px; background: none; color: var(--dk-icon-muted); cursor: pointer; }
-    .dk .dk-edit .dp-head .icon-btn:hover { background: var(--dk-icon-btn-hover); }
+    .dk .dk-edit .dp-head .icon-btn { display: inline-grid; place-items: center; width: 25px; height: 25px; padding: 0; border: 0; border-radius: var(--bark-corner); corner-shape: var(--bark-knit); background: none; color: var(--bark-base-muted-foreground); cursor: pointer; }
+    .dk .dk-edit .dp-head .icon-btn:hover { background: var(--bark-base-muted-hover); }
     .dk .dk-edit .dp-month { position: relative; flex: 1; margin-right: 4px; }
-    .dk .dk-edit .dp-month select { width: 100%; appearance: none; font: inherit; font-size: 13px; line-height: 19px; padding: 3px 29px 3px 8px; border: 0; border-radius: 3px; box-shadow: inset 0 0 0 1px var(--dk-line); background: var(--dk-bg); color: var(--dk-input-fg); }
-    .dk .dk-edit .dp-month svg { position: absolute; right: 2px; top: 50%; width: 21px; height: 21px; transform: translateY(-50%); color: var(--dk-muted); pointer-events: none; }
-    .dk .dk-edit .dp-year { width: 48px; font: inherit; font-size: 13px; line-height: 19px; text-align: center; padding: 3px 8px; border: 0; border-radius: 3px; box-shadow: inset 0 0 0 1px var(--dk-line); background: var(--dk-bg); color: var(--dk-input-fg); }
+    .dk .dk-edit .dp-month select { width: 100%; appearance: none; font: inherit; font-size: 13px; line-height: 19px; padding: 3px 29px 3px 8px; border: 0; border-radius: var(--bark-corner); corner-shape: var(--bark-knit); box-shadow: inset 0 0 0 1px var(--bark-base-input); background: var(--bark-base-background); color: var(--bark-base-foreground); }
+    .dk .dk-edit .dp-month svg { position: absolute; right: 2px; top: 50%; width: 21px; height: 21px; transform: translateY(-50%); color: var(--bark-base-muted-foreground); pointer-events: none; }
+    .dk .dk-edit .dp-year { width: 48px; font: inherit; font-size: 13px; line-height: 19px; text-align: center; padding: 3px 8px; border: 0; border-radius: var(--bark-corner); corner-shape: var(--bark-knit); box-shadow: inset 0 0 0 1px var(--bark-base-input); background: var(--bark-base-background); color: var(--bark-base-foreground); }
     .dk .dk-edit .dp-grid { display: grid; grid-template-columns: repeat(7, 46px); grid-auto-rows: 25px; gap: 4px; }
-    .dk .dk-edit .dp-weekday { display: grid; place-items: center; font-weight: 500; line-height: 19px; color: var(--dk-fg); }
-    .dk .dk-edit .dp-grid button { font: inherit; font-size: 13px; font-weight: 500; height: 25px; padding: 0; border: 0; border-radius: 3px; background: none; color: var(--dk-fg); cursor: pointer; }
-    .dk .dk-edit .dp-grid button:hover { background: var(--dk-card-hover); }
-    .dk .dk-edit .dp-grid button[data-outside] { font-weight: 400; color: var(--dk-muted); }
-    .dk .dk-edit .dp-grid button[data-today] { background: var(--dk-hover-strong); color: var(--dk-fg-strong); }
-    .dk .dk-edit .dp-grid button[data-selected] { background: var(--dk-selected); color: var(--dk-on-selected); }
-    .dk .dk-edit .dp-grid button:focus-visible { outline: none; box-shadow: inset 0 0 0 2px var(--dk-selected); }
-    .dk .dk-edit .dp-foot { display: flex; align-items: center; gap: 8px; margin: 16px -8px -8px; padding: 8px; border-top: 1px solid var(--dk-border); }
-    .dk .dk-edit .dp-time input { width: 99px; height: 34px; box-sizing: border-box; font: inherit; font-size: 15px; line-height: 22px; padding: 6px 12px; border: 0; border-radius: 3px; box-shadow: inset 0 0 0 1px var(--dk-line); background: var(--dk-bg); color: var(--dk-input-fg); }
-    .dk .dk-edit .dp-foot .btn-text { padding: 3px 8px; font: inherit; font-size: 13px; line-height: 19px; border: 0; border-radius: 3px; background: none; color: var(--dk-menu-fg); cursor: pointer; }
-    .dk .dk-edit .dp-foot .btn-text:hover { background: var(--dk-icon-btn-hover); }
+    .dk .dk-edit .dp-weekday { display: grid; place-items: center; font-weight: 500; line-height: 19px; color: var(--bark-base-foreground); }
+    .dk .dk-edit .dp-grid button { font: inherit; font-size: 13px; font-weight: 500; height: 25px; padding: 0; border: 0; border-radius: var(--bark-corner); corner-shape: var(--bark-knit); background: none; color: var(--bark-base-foreground); cursor: pointer; }
+    .dk .dk-edit .dp-grid button:hover { background: var(--bark-base-muted-hover); }
+    .dk .dk-edit .dp-grid button[data-outside] { font-weight: 400; color: var(--bark-base-muted-foreground); }
+    .dk .dk-edit .dp-grid button[data-today] { background: var(--bark-base-muted-pressed); color: var(--bark-base-foreground); }
+    .dk .dk-edit .dp-grid button[data-selected] { background: var(--bark-base-primary); color: var(--bark-base-primary-foreground); }
+    .dk .dk-edit .dp-foot { display: flex; align-items: center; gap: 8px; margin: 16px -8px -8px; padding: 8px; border-top: 1px solid var(--bark-base-border); }
+    .dk .dk-edit .dp-time input { width: 99px; height: 34px; box-sizing: border-box; font: inherit; font-size: 15px; line-height: 22px; padding: 6px 12px; border: 0; border-radius: var(--bark-corner); corner-shape: var(--bark-knit); box-shadow: inset 0 0 0 1px var(--bark-base-input); background: var(--bark-base-background); color: var(--bark-base-foreground); }
+    .dk .dk-edit .dp-foot .btn-text { padding: 3px 8px; font: inherit; font-size: 13px; line-height: 19px; border: 0; border-radius: var(--bark-corner); corner-shape: var(--bark-knit); background: none; color: var(--bark-raised-foreground); cursor: pointer; }
+    .dk .dk-edit .dp-foot .btn-text:hover { background: var(--bark-base-muted-hover); }
     @media (pointer: coarse) {
       .dk .dk-edit .datetime-box .form-input { min-height: 44px; padding-right: 50px; }
       .dk .dk-edit .datetime-box .icon-btn { width: 44px; top: 0; bottom: 0; }

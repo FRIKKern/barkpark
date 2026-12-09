@@ -35,7 +35,9 @@ defmodule BarkparkWeb.Studio.Desk.VisionListen do
   import Phoenix.LiveView, only: [push_event: 3]
 
   alias Barkpark.Auth.ApiToken
+  alias Barkpark.Content.CallerContext
   alias BarkparkWeb.ListenFilter
+  alias BarkparkWeb.LiveScope
   alias BarkparkWeb.ScopeHelpers
   alias BarkparkWeb.Studio.Desk.VisionListenStream, as: Stream
 
@@ -50,34 +52,50 @@ defmodule BarkparkWeb.Studio.Desk.VisionListen do
     socket = stop(socket)
     id = listen_id(params)
 
-    case socket.assigns[:desk_tool] == :vision && request(params, socket.assigns) do
-      {:ok, dataset, filter} ->
-        ref = make_ref()
+    with :vision <- socket.assigns[:desk_tool],
+         {:ok, principal, seat} <- read_seat(socket.assigns),
+         assigns = fresh_assigns(socket.assigns, principal),
+         {:ok, dataset, filter} <- request(params, assigns) do
+      ref = make_ref()
 
-        {:ok, pid} =
-          Stream.start(self(), ref,
-            dataset: dataset,
-            scope: ScopeHelpers.scope_opts(socket),
-            filter: filter
-          )
+      scope =
+        assigns
+        |> ScopeHelpers.scope_opts_from_assigns()
+        |> Keyword.put(:caller_context, seat_context(principal, seat))
 
-        listening = %{
-          pid: pid,
-          ref: ref,
-          monitor: Process.monitor(pid),
-          id: id,
-          page_dataset: socket.assigns.dataset
-        }
+      seat_assigns = Map.take(assigns, [:api_token, :current_user, :current_workspace])
 
-        {:noreply,
-         socket
-         |> assign(:vision_listen, listening)
-         |> push_event(@event, %{id: id, kind: "open"})}
+      {:ok, pid} =
+        Stream.start(self(), ref,
+          dataset: dataset,
+          scope: scope,
+          filter: filter,
+          seat_current?: fn -> same_seat?(seat_assigns, seat) end
+        )
 
+      listening = %{
+        pid: pid,
+        ref: ref,
+        monitor: Process.monitor(pid),
+        id: id,
+        page_dataset: assigns.dataset,
+        project_id: Keyword.get(scope, :project_id),
+        seat: seat
+      }
+
+      {:noreply,
+       socket
+       |> assign(:vision_listen, listening)
+       |> push_event(@event, %{id: id, kind: "open"})}
+    else
       {:error, message} ->
         {:noreply, push_event(socket, @event, %{id: id, kind: "error", message: message})}
 
-      false ->
+      :error ->
+        message = gettext("Your workspace seat can no longer listen")
+        {:noreply, push_event(socket, @event, %{id: id, kind: "error", message: message})}
+
+      _ ->
         {:noreply, socket}
     end
   end
@@ -86,11 +104,38 @@ defmodule BarkparkWeb.Studio.Desk.VisionListen do
 
   def handle_event(_event, _params, socket), do: {:noreply, socket}
 
+  defp read_seat(assigns) do
+    LiveScope.workspace_read_seat(assigns)
+  rescue
+    _ in [DBConnection.ConnectionError, Postgrex.Error, Ecto.QueryError] -> :error
+  end
+
+  defp same_seat?(assigns, seat), do: match?({:ok, _, ^seat}, read_seat(assigns))
+
+  defp fresh_assigns(assigns, %ApiToken{} = token), do: Map.put(assigns, :api_token, token)
+  defp fresh_assigns(assigns, _user), do: assigns
+
+  defp seat_context(%ApiToken{} = token, {_ws, _membership, caps, _token_access}) do
+    %{CallerContext.from_token(token) | is_admin: caps.admin}
+  end
+
+  defp seat_context(user, {_ws, %{role: role}, caps, _token_access}) do
+    CallerContext.from_user(user.id, roles: [role], is_admin: caps.admin, load_grants: false)
+  end
+
   @doc "A message from this socket's Listen; one from an ended Listen is dropped."
   def handle_info({:vision_listen, ref, message}, socket) do
     case socket.assigns[:vision_listen] do
-      %{ref: ^ref, id: id} -> {:noreply, tell(socket, id, message)}
-      _ -> {:noreply, socket}
+      %{ref: ^ref, id: id} = listening ->
+        socket =
+          if message == :seat_changed or not seat_current?(socket, listening),
+            do: seat_changed(socket),
+            else: tell(socket, id, message)
+
+        {:noreply, socket}
+
+      _ ->
+        {:noreply, socket}
     end
   end
 
@@ -130,13 +175,28 @@ defmodule BarkparkWeb.Studio.Desk.VisionListen do
             socket |> stop() |> push_event(@event, %{id: id, kind: "stopped"})
 
           true ->
-            socket
+            recheck_seat(socket)
         end
 
       _ ->
         socket
     end
   end
+
+  @doc "Recheck an open subscription after a workspace seat change."
+  def recheck_seat(%{assigns: %{vision_listen: %{} = listening}} = socket) do
+    if seat_current?(socket, listening), do: socket, else: seat_changed(socket)
+  end
+
+  def recheck_seat(socket), do: socket
+
+  defp seat_current?(%{assigns: assigns}, listening) do
+    get_in(assigns, [:current_project, Access.key(:id)]) == listening.project_id and
+      same_seat?(assigns, listening.seat)
+  end
+
+  defp seat_changed(%{assigns: %{vision_listen: %{id: id}}} = socket),
+    do: socket |> stop() |> push_event(@event, %{id: id, kind: "stopped"})
 
   @doc "End this socket's Listen, if any."
   def stop(socket) do

@@ -76,7 +76,7 @@ defmodule BarkparkWeb.Studio.Desk.WhoMenu do
           disabled={is_nil(p.doc_title)}
           title={if is_nil(p.doc_title), do: gettext("Not in a document")}
         >
-          <span class="avatar" style={"background: #{p.color}"} aria-hidden="true">
+          <span class="avatar" aria-hidden="true">
             {initial(p)}
           </span>
           <span class="who-name">{name(p)}</span>

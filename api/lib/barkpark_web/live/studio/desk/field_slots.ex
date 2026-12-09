@@ -11,9 +11,9 @@ defmodule BarkparkWeb.Studio.Desk.FieldSlots do
     (`FieldActions`: copy, paste). Drawn for a field with a name. `of/2`
     is what the shared wrapper is handed: the field and the editor's
     capabilities in one value.
-  - `.field-comments` right after it, with "Add comment" or the count of
-    the field's open threads (`FieldComments`), where the dataset has the
-    comment schema.
+  - `.field-comments` right after it, with "Add comment" and an inspector
+    button for the field's open threads (`FieldComments`), where the dataset
+    has the comment schema.
 
   And in the field's label, `mark/1`: the mark of a slug already in use
   (`SlugInUse`), TanStack's `ProblemMark` beside the title.

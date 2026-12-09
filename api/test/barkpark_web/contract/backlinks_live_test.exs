@@ -180,7 +180,7 @@ defmodule BarkparkWeb.Contract.BacklinksLiveTest do
     assert row["title"] == "Draft title"
   end
 
-  test "projected plugin links without a schema field remain visible" do
+  test "projected plugin links need a readable source reference for non-admins" do
     draft!("plugin-source", %{})
 
     {:ok, _} =
@@ -189,7 +189,10 @@ defmodule BarkparkWeb.Contract.BacklinksLiveTest do
         plugin_source: "example"
       )
 
-    assert %{"count" => 1, "backlinks" => [row]} = backlinks("target")
+    assert %{"count" => 0, "backlinks" => []} = backlinks("target")
+
+    Auth.create_token("backlinks-admin", "admin", @ds, ["read", "admin"])
+    assert %{"count" => 1, "backlinks" => [row]} = backlinks("target", "backlinks-admin")
     assert row["from_doc_id"] == "plugin-source"
     assert row["plugin_source"] == "example"
   end

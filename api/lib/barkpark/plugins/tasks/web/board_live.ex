@@ -182,6 +182,7 @@ defmodule Barkpark.Plugins.Tasks.Web.BoardLive do
   alias Barkpark.Content.Document
   alias Barkpark.Content.MutationEvent
   alias Barkpark.Content.Scope
+  alias Barkpark.Plugins.Tasks.Web.ListLive
   alias Barkpark.Repo
   alias Barkpark.Tasks
   alias Barkpark.Tasks.Board
@@ -280,7 +281,8 @@ defmodule Barkpark.Plugins.Tasks.Web.BoardLive do
   def handle_params(params, uri, socket) do
     socket =
       socket
-      |> assign(:list_path, Barkpark.Plugins.Tasks.Web.ListLive.list_path(uri))
+      |> assign(:return_to, BarkparkWeb.Studio.ReturnTo.sanitize(params["return_to"]))
+      |> assign(:list_path, ListLive.list_path(uri))
       |> assign(:group_by, parse_group(params["group"]))
       |> assign(:filters, parse_filters(params))
 
@@ -469,7 +471,7 @@ defmodule Barkpark.Plugins.Tasks.Web.BoardLive do
   end
 
   def handle_event("clear-filters", _params, socket) do
-    {:noreply, push_patch(socket, to: ~p"/admin/projects")}
+    {:noreply, push_patch(socket, to: ListLive.board_path(socket.assigns.list_path))}
   end
 
   # ── wave 13: the task peek panel ────────────────────────────────────────────
@@ -1474,10 +1476,8 @@ defmodule Barkpark.Plugins.Tasks.Web.BoardLive do
   end
 
   defp patch_to(socket, group_by, filters, task_id, expand_id) do
-    case board_query(group_by, filters, task_id, expand_id) do
-      [] -> push_patch(socket, to: ~p"/admin/projects")
-      query -> push_patch(socket, to: ~p"/admin/projects?#{query}")
-    end
+    query = board_query(group_by, filters, task_id, expand_id)
+    push_patch(socket, to: ListLive.board_path(socket.assigns.list_path, Enum.sort(query)))
   end
 
   defp board_query(group_by, filters, task_id, expand_id) do
