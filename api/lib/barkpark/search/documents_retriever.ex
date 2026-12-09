@@ -75,11 +75,10 @@ defmodule Barkpark.Search.DocumentsRetriever do
       terms == [] and Map.get(parsed, :phrases, []) == [] and
         Map.get(parsed, :prefixes, []) == []
 
-    # Browse (empty query) enumerates the scoped published set — mirrors Indx's
-    # empty-query browse so the finder's landing has docs + facets on Postgres
-    # too. A real query adds the full-text/trigram match.
+    # Browse enumerates the scoped published set. Search adds the text match.
     base =
       from(d in Document, as: :search_doc)
+      |> Barkpark.Content.DocumentAccess.scope_generic()
       |> scope_to_dataset(scope, project_id, workspace_id, Keyword.get(opts, :memoize, false))
       |> scope_to_workspace_or_global(workspace_id, project_id)
       # Row/ownership ACL (Phase 4, core-auth). Applied UNCONDITIONALLY: it is
@@ -155,15 +154,15 @@ defmodule Barkpark.Search.DocumentsRetriever do
     # so results, count, AND facets are all consistent over the same set.
     types = Keyword.get(opts, :types)
     base = if is_list(types) and types != [], do: where(base, [d], d.type in ^types), else: base
-    base = perspective_filter(base, perspective)
+    text_base = perspective_filter(base, perspective)
 
     # The query API's field filters (task-c7395e0d27e1121b). Applied to `base`,
     # so they run before the limit, and the count and every facet describe the
     # filtered match.
     filter_map = Keyword.get(opts, :filter_map)
     filtered? = is_map(filter_map) and map_size(filter_map) > 0
-    text_base = base
-    base = apply_field_filters(base, filter_map, type, scope, opts)
+    opts = Barkpark.Content.BoundBodyQuery.search_options(type, scope, opts)
+    base = apply_field_filters(text_base, filter_map, type, scope, opts)
 
     with_trgm_thresholds(browse?, config, relaxed, fn ->
       # Count + all four facet dimensions in ONE round trip over the match set

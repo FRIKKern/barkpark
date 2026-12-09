@@ -25,6 +25,8 @@ defmodule Barkpark.Content.Analytics do
   alias Barkpark.Content
   alias Barkpark.Content.{CallerContext, Document, MutationEvent, TypeCensusCache}
 
+  import Barkpark.Content.WriteScope, only: [scope_to_dataset: 3]
+
   import Barkpark.Content.Scope,
     only: [
       scope_to_workspace_or_global: 3,
@@ -309,18 +311,5 @@ defmodule Barkpark.Content.Analytics do
       timestamp: e.inserted_at
     })
     |> Repo.all()
-  end
-
-  # Mirrors `Barkpark.Content`'s private `scope_to_dataset/3` (concern K, still
-  # on the facade). Resolves the read dataset_id through the facade's public
-  # `resolve_read_dataset_id/2`, then applies the NULL-tolerant legacy-string OR.
-  defp scope_to_dataset(query, dataset, opts) do
-    case Content.resolve_read_dataset_id(dataset, opts) do
-      id when is_binary(id) ->
-        where(query, [x], x.dataset_id == ^id or (is_nil(x.dataset_id) and x.dataset == ^dataset))
-
-      _ ->
-        where(query, [x], x.dataset == ^dataset)
-    end
   end
 end

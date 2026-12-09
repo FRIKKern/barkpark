@@ -117,11 +117,10 @@ permissions:
   pull-requests: write
 
 concurrency:
-  # Per PR, and NOT cancel-in-progress: two runs for the same PR must serialise
-  # rather than race, because both would read the same un-stamped body and the
-  # second append would create the two-distinct-ids state the gate REFUSES.
-  group: dependabot-task-trailer-${{ github.event.pull_request.number }}
-  cancel-in-progress: false
+  # The self-test supersedes by PR ref. The writer uses the original per-PR
+  # number group so body edits stay serial and the self-test cannot evict one.
+  group: dependabot-task-trailer-${{ github.event_name == 'pull_request' && github.ref || github.event.pull_request.number }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' && github.ref != 'refs/heads/main' }}
 
 jobs:
   trailer:

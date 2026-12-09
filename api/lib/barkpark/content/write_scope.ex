@@ -801,7 +801,13 @@ defmodule Barkpark.Content.WriteScope do
   # `x.dataset` STRING filter (the mirror still works for datasets that predate
   # a row or live outside the resolved project).
   def scope_to_dataset(query, dataset, opts) do
-    case resolve_read_dataset_id(dataset, opts) do
+    query
+    |> scope_read_dataset(dataset, resolve_read_dataset_id(dataset, opts))
+    |> Barkpark.Content.DocumentAccess.scope_generic()
+  end
+
+  defp scope_read_dataset(query, dataset, dataset_id) do
+    case dataset_id do
       id when is_binary(id) ->
         where(query, [x], x.dataset_id == ^id or (is_nil(x.dataset_id) and x.dataset == ^dataset))
 

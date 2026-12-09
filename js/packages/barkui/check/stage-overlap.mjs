@@ -1,6 +1,7 @@
 // The part's lights use its own page. Check for paint from the stages hidden there on the job's original page,
 // comparing the same stage at the same scroll with and without the other stages' paint.
 import { capture, readPng } from './capture.mjs'
+import { closePage } from './limit.mjs'
 import { otherStages } from './part-page.mjs'
 import { open, view } from './proofs.mjs'
 import { TOLERANCE } from './stage-tolerance.mjs'
@@ -75,7 +76,7 @@ export async function stageOverlap(ctx, order, skins) {
         if (!compared) return `the overlap check compared no visible clips of ${where}`
       }
     } finally {
-      await page.context().close()
+      await closePage(page)
     }
   }
   return null

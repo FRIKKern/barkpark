@@ -2421,6 +2421,7 @@ FIXARGS=(--workflows "$REPO_ROOT/.github/workflows" --fixture-dir "$FIXP"
 # simulator of that step body, and the spec-authority marker) and stopped there.
 # ADDING A BLOCKING JOB TO security.yml? Add its rendered name below.
 ACK_EX=(--expect-unrendered "Dispatch (changed-path sets)"
+        --expect-unrendered "BarkUI selftest, captures and cross-page checks"
         --expect-unrendered "Dispatch (compose-smoke paths)"
         --expect-unrendered "Elixir path-escape ratchet"
         --expect-unrendered "gofmt drift ceiling (blocking)"
@@ -2859,6 +2860,7 @@ ACK_EX=(--expect-unrendered "Dispatch (changed-path sets)"
         --expect-unrendered "BarkUI README pictures, retaken"
         --expect-unrendered "Studio TUI plan (does this change touch it)"
         --expect-unrendered "Studio TUI walks (8 jobs × keyboard and mouse × 2 sizes, hit-test)"
+        --expect-unrendered "Studio browser regressions"
         # ── 2026-12-02 (task-feb33889f4c33ce3): groq-bench.yml is dispatch-only,
         # so no sampled head renders its two job names; their .exclusions rows
         # landed with the workflow.

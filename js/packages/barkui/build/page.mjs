@@ -4,13 +4,9 @@
 /** The sheet's surfaces; the switch sets data-surface on every part's stage. */
 export const SURFACES = ['base', 'raised', 'sunken', 'inverse']
 
-export const LIGHTS = [
-  ['pressed', 'Pressed by real keys'],
-  ['skins', 'Every skin'],
-  ['schemes', 'Light and dark'],
-  ['phone', 'Phone width'],
-  ['noscript', 'Printed with no script'],
-]
+// The lights, by key and label (check/lights.mjs).
+import { LIGHTS } from '../check/lights.mjs'
+export { LIGHTS }
 
 import { waitLine } from './sheet-waits.mjs'
 
@@ -95,11 +91,21 @@ ${part.example}
 
 export function renderPage({ parts, proof, skins, foundation, uiSdkVersion }) {
   const ctx = { proof, skins, foundation }
-  const failed = proof && [...Object.entries(proof.parts ?? {}).filter(([, r]) => r.failed).map(([n, r]) => `${n}: ${r.failed}`), ...(proof.errors ?? [])]
-  const run = failed?.length
-    ? `The last check run failed at <time datetime="${esc(proof.ranAt)}">${esc(proof.ranAt.replace('T', ' ').slice(0, 16))} UTC</time>, so no light is on: ${esc(failed[0])}.`
+  const errors = proof?.errors ?? []
+  const failed = Object.entries(proof?.parts ?? {}).find(([, r]) => r.failed)
+  const at = proof && `<time datetime="${esc(proof.ranAt)}">${esc(proof.ranAt.replace('T', ' ').slice(0, 16))} UTC</time>`
+  // Count the entries in a joined proof that still match the parts and full showroom on this page.
+  const runs = proof?.runs?.length
+  const proved = proof && proof.foundation === foundation
+    ? parts.filter((p) => proof.parts?.[p.name]?.hash === p.hash).length
+    : 0
+  const joined = runs ? ` They join ${runs} group run${runs === 1 ? '' : 's'}, which proved ${proved} of the ${parts.length} part${parts.length === 1 ? '' : 's'} here.` : ''
+  const run = errors.length
+    ? `${runs > 1 ? 'A check run' : 'The last check run'} failed: it logged errors, so every proof light is off.`
+    : failed
+    ? `${runs > 1 ? 'A check run' : 'The last check run'} failed for ${esc(failed[0])}. ${esc(failed[1].failed)}`
     : proof
-    ? `Proof lights from the check run at <time datetime="${esc(proof.ranAt)}">${esc(proof.ranAt.replace('T', ' ').slice(0, 16))} UTC</time> in ${esc(proof.browser)}.`
+    ? `Proof lights from the ${runs > 1 ? 'check runs ending' : 'check run'} at ${at} in ${esc(proof.browser)}.${joined}`
     : 'No check run yet, so every proof light is off. Run <code>pnpm run check</code>.'
   // Wait for the DOM and hold the first paint so UI SDK writes its initial sheets during startup.
   return `<!doctype html>
@@ -119,6 +125,7 @@ export function renderPage({ parts, proof, skins, foundation, uiSdkVersion }) {
   <div class="sr-title">
     <h1>BarkUI</h1>
     <p>${parts.length} part${parts.length === 1 ? '' : 's'} on UI SDK ${esc(uiSdkVersion)}. ${run}</p>
+    ${errors.length ? `<ul>${errors.map((error) => `<li>${esc(error)}</li>`).join('')}</ul>` : ''}
   </div>
   <form class="sr-controls" data-controls hidden aria-label="View">
     ${parts.some((p) => p.json.react) ? radios('face', 'Face', ['react', 'web'], 'react') : ''}

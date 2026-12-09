@@ -8,10 +8,13 @@ defmodule Barkpark.Webhooks.DisabledEndpointResumeTest do
   """
   use Barkpark.DataCase, async: false
 
-  alias Barkpark.Content.MutationEvent
+  import Barkpark.TenancyFixtures, only: [create_workspace!: 0]
+
+  alias Barkpark.Content.{DocumentAccess, MutationEvent}
+  alias Barkpark.Plugins.Registry
   alias Barkpark.Repo
   alias Barkpark.Webhooks
-  alias Barkpark.Webhooks.{Delivery, PayloadRebuild, RetryWorker, Webhook}
+  alias Barkpark.Webhooks.{Console, Delivery, Dispatcher, PayloadRebuild, RetryWorker, Webhook}
 
   defmodule RecordingHTTP do
     def post(url, _body, _headers) do
@@ -44,14 +47,20 @@ defmodule Barkpark.Webhooks.DisabledEndpointResumeTest do
     :ok
   end
 
-  defp pending_delivery(attrs) do
+  defp pending_delivery(attrs, event_attrs \\ %{}) do
+    workspace_opts =
+      if workspace_id = event_attrs[:workspace_id], do: [workspace_id: workspace_id], else: []
+
     {:ok, wh} =
-      Webhooks.create_webhook(%{
-        "name" => "resume",
-        "url" => "http://example.test/resume",
-        "dataset" => "production",
-        "secret" => "s3cr3t-value-long"
-      })
+      Webhooks.create_webhook(
+        %{
+          "name" => "resume",
+          "url" => "http://example.test/resume",
+          "dataset" => "production",
+          "secret" => "s3cr3t-value-long"
+        },
+        workspace_opts
+      )
 
     {:ok, ev} =
       %MutationEvent{}
@@ -64,6 +73,7 @@ defmodule Barkpark.Webhooks.DisabledEndpointResumeTest do
         document: %{"_id" => "r", "title" => "T"},
         inserted_at: DateTime.utc_now()
       })
+      |> Ecto.Changeset.change(event_attrs)
       |> Repo.insert()
 
     {:ok, d} = Webhooks.claim_delivery(wh.id, ev.id)
@@ -79,6 +89,68 @@ defmodule Barkpark.Webhooks.DisabledEndpointResumeTest do
         "fence" => DateTime.to_iso8601(d.updated_at)
       }
     })
+  end
+
+  describe "plugin-managed webhooks" do
+    setup do
+      DocumentAccess.publish(%{})
+      on_exit(&Registry.reset/0)
+      [workspace_id: create_workspace!().id]
+    end
+
+    test "manual replay refuses the managed snapshot with an empty registry", ctx do
+      {wh, delivery} =
+        pending_delivery(%{}, %{plugin_managed: true, workspace_id: ctx.workspace_id})
+
+      assert {:error, :event_not_found} = Console.replay(wh, delivery.event_id)
+      refute_received {:webhook_post, _}
+    end
+
+    test "scheduled retries abandon the managed snapshot with an empty registry", ctx do
+      {_wh, delivery} =
+        pending_delivery(%{}, %{plugin_managed: true, workspace_id: ctx.workspace_id})
+
+      assert {:disabled, "plugin_managed" <> _} = PayloadRebuild.rebuild(delivery)
+      assert :ok = run_retry(delivery)
+      refute_received {:webhook_post, _}
+      assert Repo.get!(Delivery, delivery.id).status == "failed_giveup"
+    end
+
+    test "scheduled rebuild refuses an unstamped event of a registered type", ctx do
+      DocumentAccess.publish(%{"example" => ["managed"]})
+      {_wh, delivery} = pending_delivery(%{}, %{type: "managed", workspace_id: ctx.workspace_id})
+
+      assert {:disabled, "plugin_managed" <> _} = PayloadRebuild.rebuild(delivery)
+    end
+
+    test "the initial dispatcher skips a managed event before fan-out", ctx do
+      {wh, delivery} =
+        pending_delivery(%{}, %{plugin_managed: true, workspace_id: ctx.workspace_id})
+
+      Repo.delete!(delivery)
+      event = Repo.get!(MutationEvent, delivery.event_id)
+
+      case Dispatcher.dispatch_async(
+             event.dataset,
+             event.mutation,
+             event.type,
+             event.doc_id,
+             event.document,
+             event.id,
+             workspace_id: ctx.workspace_id,
+             selected_webhooks: [wh]
+           ) do
+        :ok ->
+          :ok
+
+        {:ok, pid} ->
+          ref = Process.monitor(pid)
+          assert_receive {:DOWN, ^ref, :process, ^pid, _}, 2_000
+      end
+
+      refute_received {:webhook_post, _}
+      refute Repo.get_by(Delivery, event_id: event.id, endpoint_id: wh.id)
+    end
   end
 
   test "a retry for a hand-DISABLED endpoint does not POST and goes terminal" do

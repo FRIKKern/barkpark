@@ -333,7 +333,7 @@ defmodule Barkpark.Content.Related do
     # Published perspective only (the maybe_published_only idiom: status AND
     # the drafts.-prefix conjunct, belt-and-braces).
     |> where([d], d.status == "published" and not like(d.doc_id, ^prefix))
-    |> scope_to_dataset(dataset, opts)
+    |> WriteScope.scope_to_dataset(dataset, opts)
     # global-read: related-read mirrors docs_with_tag/backlinks — route callers always thread a real workspace via scope_opts; nil workspace is the documented single-tenant/direct-caller bridge.
     |> Scope.scope_to_workspace_or_global(
       Keyword.get(opts, :workspace_id),
@@ -422,17 +422,4 @@ defmodule Barkpark.Content.Related do
   end
 
   defp tenancy_opts(opts), do: Keyword.take(opts, [:workspace_id, :project_id])
-
-  # Mirrors `Content.Query`'s private dataset scope (the docs_with_tag
-  # precedent): prefer the resolved `dataset_id`, fall back to the legacy
-  # `dataset` STRING filter.
-  defp scope_to_dataset(query, dataset, opts) do
-    case WriteScope.resolve_read_dataset_id(dataset, opts) do
-      id when is_binary(id) ->
-        where(query, [x], x.dataset_id == ^id or (is_nil(x.dataset_id) and x.dataset == ^dataset))
-
-      _ ->
-        where(query, [x], x.dataset == ^dataset)
-    end
-  end
 end

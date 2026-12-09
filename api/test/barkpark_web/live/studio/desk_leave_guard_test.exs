@@ -378,6 +378,8 @@ defmodule BarkparkWeb.Studio.DeskLeaveGuardTest do
       a = open(c)
       render_patch(a, to_doc(c, c.id <> "-link"))
       refute has_element?(a, @dialog)
+      render_async(a, 5_000)
+
       # A link held back as the hold ended goes, as it would have.
       assert {:error, {:redirect, %{to: "/papers"}}} =
                render_hook(a, "desk-leave", %{"href" => "/papers", "kind" => ""})

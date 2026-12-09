@@ -17,6 +17,7 @@ defmodule Barkpark.Content.Document do
   schema "documents" do
     field :doc_id, :string
     field :type, :string
+    field :plugin_managed, :boolean, default: false
     field :dataset, :string, default: "production"
     field :title, :string
     field :status, :string, default: "draft"

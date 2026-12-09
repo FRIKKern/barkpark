@@ -22,10 +22,10 @@
 #   (a) the group must vary by push sha ON MAIN — an expression that mentions
 #       github.sha under a refs/heads/main condition — so two merges are never
 #       rivals; PR refs may keep a per-ref group so a newer push supersedes;
-#   (b) cancel-in-progress must be the literal boolean false OR the exact
-#       never-cancel-main guard `${{ github.ref != 'refs/heads/main' }}` — the
-#       shape scripts/never-cancel-main-check.sh accepts. A bare `true` would
-#       cancel a running main run and is refused here as it is there.
+#   (b) cancel-in-progress must be false, the ref guard
+#       `${{ github.ref != 'refs/heads/main' }}`, or the PR-only guard
+#       `${{ github.event_name == 'pull_request' && github.ref != 'refs/heads/main' }}`.
+#       A bare `true` would cancel a running main run and is refused here.
 #
 # EXIT CODES
 #   0  no main run of the targets can be evicted
@@ -90,8 +90,8 @@
 # exactly one thing: an intermediate sha gets no verdict from it.
 #
 # THE GUARD STAYS. cancel-in-progress is judged identically for a marked and an
-# unmarked workflow: the literal false, or the never-cancel-main guard, never a
-# bare `true`. This marker relaxes the GROUP rule and NOTHING else. A bare true
+# unmarked workflow: false or one of the guards above. This marker relaxes
+# the GROUP rule and nothing else. A bare true
 # would cancel a RUNNING main run — honest-gates D12, and the 2026-06-10
 # starvation (19 consecutive main runs cancelled, zero completions all day) —
 # and at campaign cadence (3-4 minutes between merges) a 10-40 minute harness
@@ -112,7 +112,7 @@
 #         that DEPLOYS is a skipped deploy; of a WATCHER, a blind window.
 #   (iii) the group must branch on refs/heads/main to the LITERAL main, so main
 #         pushes share one group and PR refs keep their own and still supersede.
-#   (iv)  cancel-in-progress must still be false or the guard, as above.
+#   (iv)  cancel-in-progress must still be false or use one of the guards above.
 #
 # THE DENYLIST IS NOT A SHRINK-ONLY LEDGER, and the difference matters. A
 # GRANDFATHERED line waives a defect, so it may only ever be deleted; a
@@ -381,10 +381,13 @@ if not isinstance(group, str) or not group.strip():
     sys.exit(2)
 cip = conc.get("cancel-in-progress", False)
 
-GUARD = "${{ github.ref != 'refs/heads/main' }}".replace("'", chr(39))
+GUARDS = {
+    "${{ github.ref != 'refs/heads/main' }}",
+    "${{ github.event_name == 'pull_request' && github.ref != 'refs/heads/main' }}",
+}
 findings = []
 per_sha = "github.sha" in group and "refs/heads/main" in group
-cip_ok = cip is False or (isinstance(cip, str) and cip.strip() == GUARD)
+cip_ok = cip is False or (isinstance(cip, str) and cip.strip() in GUARDS)
 
 # The collapsed group: main pushes ALL land in one group whose name is the
 # literal main, PR refs keep their own. Matched on the expression rather than on
@@ -419,11 +422,11 @@ if marked:
 # while the running run completes.
 if not cip_ok:
     findings.append(
-        "concurrency.cancel-in-progress is %r, neither the literal false nor the "
-        "never-cancel-main guard %r; a bare true cancels a RUNNING main run. The "
+        "concurrency.cancel-in-progress is %r, expected false or one of %r; "
+        "a bare true cancels a RUNNING main run. The "
         "main-collapse marker grants NO exemption here — collapsing the group is "
         "what drains the queue, cancelling a running main run only starves it."
-        % (cip, GUARD)
+        % (cip, sorted(GUARDS))
     )
 
 if not per_sha:
@@ -878,6 +881,30 @@ PYCTL
     ok "denylist positive control: $ctl"
   else
     bad "denylist positive control failed" "$ctl"
+  fi
+
+  # (21) The PR-only guard protects push, schedule, and dispatch arms.
+  local d21="$tmp/r21"
+  # shellcheck disable=SC2016
+  write_wf "$d21" "publisher.yml" "$PERSHA" \
+    '${{ github.event_name == '"'"'pull_request'"'"' && github.ref != '"'"'refs/heads/main'"'"' }}'
+  rc=0; out="$(MAIN_CONCURRENCY_ROOT="$d21" bash "$0" 2>&1)" || rc=$?
+  if [ "$rc" -eq 0 ] && grep -q '1 keep one group per main sha' <<<"$out"; then
+    ok "the PR-only guard greens for a workflow that also pushes to main"
+  else
+    bad "the PR-only guard must green (rc=$rc)" "$(head -3 <<<"$out" | tr '\n' ' ')"
+  fi
+
+  # (22) On a merged PR's closed event, github.ref can be the main ref.
+  local d22="$tmp/r22"
+  # shellcheck disable=SC2016
+  write_wf "$d22" "publisher.yml" "$PERSHA" '${{ github.event_name == '"'"'pull_request'"'"' }}' \
+    "$(printf 'on:\n  pull_request:\n    types: [closed]\n  push:\n    branches: [main]\n')"
+  rc=0; out="$(MAIN_CONCURRENCY_ROOT="$d22" bash "$0" 2>&1)" || rc=$?
+  if [ "$rc" -eq 1 ] && grep -q 'concurrency.cancel-in-progress' <<<"$out"; then
+    ok "the event guard without the main-ref exclusion is refused"
+  else
+    bad "the event guard without the main-ref exclusion must red (rc=$rc)" "$(head -3 <<<"$out" | tr '\n' ' ')"
   fi
 
   echo ""
