@@ -62,7 +62,7 @@ defmodule BarkparkWeb.Studio.StudioLive.DocActions do
 
       Enum.reject(actions, fn action ->
         event = get_in(action, ["opts", "event"]) || action["name"]
-        event in ~w(publish unpublish) or (event == "delete-doc" and published?)
+        event in ~w(publish unpublish discard-draft) or (event == "delete-doc" and published?)
       end)
     else
       actions

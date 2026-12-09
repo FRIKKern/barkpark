@@ -3656,12 +3656,16 @@ defmodule Barkpark.Content.Query do
     |> scope_to_workspace_or_global(workspace_id, project_id)
     |> maybe_scope_to_owner(type, dataset, opts)
     |> maybe_scope_to_grants(opts)
+    |> maybe_lock_document(opts[:for_update])
     |> Repo.one()
     |> case do
       nil -> {:error, :not_found}
       doc -> {:ok, doc}
     end
   end
+
+  defp maybe_lock_document(query, true), do: lock(query, "FOR UPDATE")
+  defp maybe_lock_document(query, _), do: query
 
   @doc """
   The type of the document `doc_id` names in `dataset`, under the caller's

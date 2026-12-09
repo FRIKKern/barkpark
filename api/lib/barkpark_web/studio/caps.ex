@@ -235,7 +235,8 @@ defmodule BarkparkWeb.Studio.Caps do
   # schedule are publish-side, as Publish; cancelling one is a write.
   @desk_comment_mutations ~w(desk-comment-post desk-comment-state)
   @publish_events ~w(publish unpublish confirm-unpublish paper-publish paper-save-master
-                     desk-schedule-open desk-schedule-publish) ++ @desk_comment_mutations
+                     desk-schedule-open desk-schedule-publish discard-draft confirm-discard) ++
+                    @desk_comment_mutations
 
   @admin_events ~w(
     shares-open shares-add shares-remove
@@ -251,7 +252,6 @@ defmodule BarkparkWeb.Studio.Caps do
     create-workspace create-project new-document save slug-generate autosave
     array_op
     restore-revision save-profile delete-doc confirm-delete
-    discard-draft confirm-discard
     duplicate-doc toggle-doc-checkbox desk-doc-paste desk-undo
     paper-edit-block paper-block-autosave sidebar-slug-change
     paper-op paper-ops paper-history-step field-block-ops valueref-accept-baseline paper-add-block
@@ -766,13 +766,15 @@ defmodule BarkparkWeb.Studio.Caps do
       #     intentionally-open anonymous public-demo posture (an anonymous
       #     non-demo socket never reaches a write event un-restricted).
       :write ->
+        caps = derive(socket)
+
         cond do
-          write_capable?(socket.assigns, derive(socket)) ->
+          write_capable?(socket.assigns, caps) ->
             if published_delete_refused?(event, socket.assigns),
               do: {:halt, deny_publish(event, socket)},
               else: {:cont, socket}
 
-          reader_write_allowed?(event, params, socket.assigns) ->
+          reader_write_allowed?(event, params, socket.assigns, caps) ->
             {:cont, socket}
 
           true ->
@@ -816,9 +818,24 @@ defmodule BarkparkWeb.Studio.Caps do
     action = desk_comment_action(event, params)
 
     cond do
-      access == :draft_only -> {:halt, deny_publish(event, socket)}
-      desk_comment_allowed?(access, action) -> {:cont, socket}
-      true -> {:halt, deny(event, socket)}
+      access == :draft_only ->
+        {:halt, deny_publish(event, socket)}
+
+      desk_comment_allowed?(access, action) ->
+        socket =
+          if event == "desk-comment-state",
+            do:
+              Phoenix.Component.assign(
+                socket,
+                :desk_comment_state_mode,
+                comment_state_mode(access)
+              ),
+            else: socket
+
+        {:cont, socket}
+
+      true ->
+        {:halt, deny(event, socket)}
     end
   end
 
@@ -826,7 +843,8 @@ defmodule BarkparkWeb.Studio.Caps do
     assigns = socket.assigns
 
     cond do
-      not write_capable?(assigns, caps) and not reader_write_allowed?(event, params, assigns) ->
+      not write_capable?(assigns, caps) and
+          not reader_write_allowed?(event, params, assigns, caps) ->
         {:halt, deny(event, socket)}
 
       publish_refused?(assigns) ->
@@ -836,6 +854,9 @@ defmodule BarkparkWeb.Studio.Caps do
         {:cont, socket}
     end
   end
+
+  defp comment_state_mode(:write), do: :write
+  defp comment_state_mode({:reader, _, _, _}), do: :reader
 
   defp desk_comment_action("desk-comment-post", _params), do: :post
   defp desk_comment_action("desk-comment-state", %{"id" => id}), do: {:state, id}
@@ -988,12 +1009,16 @@ defmodule BarkparkWeb.Studio.Caps do
   refused for a read seat.
   """
   @spec reader_write_allowed?(String.t(), map(), map()) :: boolean
-  def reader_write_allowed?(event, params, assigns)
-      when event in ~w(autosave save publish) and is_map(assigns) do
+  def reader_write_allowed?(event, params, assigns),
+    do: reader_write_allowed?(event, params, assigns, nil)
+
+  defp reader_write_allowed?(event, params, assigns, caps)
+       when event in ~w(autosave save publish) and is_map(assigns) do
     with false <- assigns[:desk_seat_only?] == true,
          false <- readonly_posture?(assigns),
          false <- restricted?(assigns),
          true <- has_principal?(assigns),
+         %{read: true} <- caps || derive_from_assigns(assigns),
          type when is_binary(type) <- Map.get(assigns, :editor_type),
          %{doc_id: doc_id} when is_binary(doc_id) <- Map.get(assigns, :editor_doc),
          dataset when is_binary(dataset) <- Map.get(assigns, :dataset),
@@ -1024,7 +1049,7 @@ defmodule BarkparkWeb.Studio.Caps do
     end
   end
 
-  def reader_write_allowed?(_event, _params, _assigns), do: false
+  defp reader_write_allowed?(_event, _params, _assigns, _caps), do: false
 
   defp project_id(%{id: id}) when is_binary(id), do: id
   defp project_id(_), do: nil
@@ -1032,8 +1057,9 @@ defmodule BarkparkWeb.Studio.Caps do
   # The top-level fields an edit event changes against the open form. A
   # value the form already holds is not a change; anything not a plain map
   # counts every key it names.
-  defp edited_fields("autosave", %{"doc" => doc}, assigns) when is_map(doc),
-    do: changed_keys(doc, Map.get(assigns, :editor_form) || %{})
+  defp edited_fields(event, %{"doc" => doc}, assigns)
+       when event in ~w(autosave save) and is_map(doc),
+       do: changed_keys(doc, Map.get(assigns, :editor_form) || %{})
 
   defp edited_fields("save", _params, assigns) do
     form = Map.get(assigns, :editor_form) || %{}

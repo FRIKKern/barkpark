@@ -738,6 +738,44 @@ defmodule BarkparkWeb.Studio.DeskCommentsPanelTest do
     assert has_element?(view, @panel, "A viewer can post")
   end
 
+  test "a viewer resolves the published comment without publishing a member's draft", c do
+    comment_schema!()
+    root = stored_comment!(c, "excerpt", "Published message")
+    reply = stored_comment!(c, "excerpt", "Reply", parent: root)
+    {:ok, published} = Content.get_document(root, "studioComment", "production")
+    {:ok, original_reply} = Content.get_document(reply, "studioComment", "production")
+
+    raw = "comment-member-" <> Ecto.UUID.generate()
+    {:ok, _} = Auth.create_token(raw, "Comment editor", "production", ~w(read write), c.ws.id)
+    editor_conn = Plug.Test.init_test_session(build_conn(), %{"api_token" => raw})
+
+    {:ok, editor, _} =
+      live(editor_conn, scoped_studio("/d/production/studio/studioComment/#{root}"))
+
+    BarkparkWeb.EditorPost.hook(editor, "autosave", %{"doc" => %{"message" => "Pending edit"}})
+    draft_id = Content.draft_id(root)
+    assert {:ok, draft} = Content.get_document(draft_id, "studioComment", "production")
+    assert draft.content["message"] == "Pending edit"
+
+    make_token_read_only!(c)
+    view = desk(c)
+
+    render_hook(
+      view,
+      "desk-comment-state",
+      Map.merge(BarkparkWeb.EditorPost.mark(view), %{
+        "id" => root,
+        "state" => "resolved",
+        "scope" => Jason.encode!([c.ws.id, c.project.id])
+      })
+    )
+
+    assert {:ok, resolved} = Content.get_document(root, "studioComment", "production")
+    assert resolved.content == Map.put(published.content, "state", "resolved")
+    assert {:ok, ^draft} = Content.get_document(draft_id, "studioComment", "production")
+    assert {:ok, ^original_reply} = Content.get_document(reply, "studioComment", "production")
+  end
+
   test "a viewer may resolve their own comment when the state field is reserved", c do
     comment_schema!([], %{}, %{"create" => true, "patchFields" => []})
     root = stored_comment!(c, "excerpt", "Someone else's comment")
