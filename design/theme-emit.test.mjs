@@ -733,14 +733,21 @@ test("BarkUI sheet: a raised panel without depth has a visible edge in every ski
   const css = ARTIFACTS.find((a) => a.path === BARKUI_PATH).build(barkuiSkins());
   const edge = ':where([data-surface="raised"]:not([data-depth])) {\n  box-shadow: 0 0 0 1px var(--bark-raised-edge);\n}';
   assert.ok(css.includes(edge), "the sheet does not paint a 1px edge on a raised panel without depth");
+  // eachSurface walks every surface; only raised has an edge. Count each
+  // reading, so a sweep that skips raised everywhere cannot pass.
+  let checked = 0;
   eachSurface((at, _mode, s, get) => {
     if (s !== "raised") return;
     const color = paint(get("edge"));
     for (const ground of ["base", "raised"]) {
       const ratio = contrast(color, paint(get("background", ground)));
       assert.ok(ratio >= EDGE_STEP, `${at}: edge is ${ratio.toFixed(3)}:1 off the ${ground} ground, under ${EDGE_STEP}`);
+      checked++;
     }
   });
+  const skins = barkuiSkins().length;
+  assert.ok(skins >= 6, `only ${skins} BarkUI skins`);
+  assert.equal(checked, skins * 2 * 2, "one reading per skin, mode, and ground (base and raised)");
 });
 
 // Hover and pressed come from the sheet: every fill a control can have (the
