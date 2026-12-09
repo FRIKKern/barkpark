@@ -32,15 +32,12 @@
 // late (a tooltip with a delay) cannot pass as named. The one limit: a box the page never holds while the check has
 // it open, up to the check's last look (one made only after an input the check never gives), or one only inside a
 // closed shadow root, is not seen.
-import { randomUUID } from 'node:crypto'
-import { click, pointTo, press } from './acts.mjs'
+import { click, launch, pointTo, press } from './acts.mjs'
 import { limit } from './limit.mjs'
 import { HOLDER_UNREAD, HOLDERS_UNLISTED, placementSource, SHADOW_ABOVE } from './placement.mjs'
 import { source } from './probes.mjs'
 
 const STEP_MS = 5000
-const snapshotHosts = new WeakMap()
-export const snapshotHostOf = (page) => snapshotHosts.get(page)?.()
 
 /** Runs in the check's world, after installHelpers, installBoundary and installDrawn (it is serialised). */
 export function installLayers() {
@@ -186,15 +183,12 @@ const said = ({ kind, at }) => (kind === 'frame' ? FRAME(at) : kind === 'call' ?
     none of the part's layers selects. `placement` (placement.mjs placementSource) watches each document and open
     root the census watches; __barkPlacement(part) is its fails for the part. docs/PARTS.md "Placement" says what
     is read and when. `script` is false on a page with no script. */
-function census(placement, script, snapshotEvent) {
+function census(placement, script) {
   const CAN = 'dialog, [popover]'
   const FRAMES = 'iframe, frame, object, embed, fencedframe'
   const seen = new Map()
   const told = new Set()
   const roots = new WeakSet()
-  let snapshotHost
-  addEventListener(snapshotEvent, (event) => { snapshotHost = event.relatedTarget }, { capture: true, once: true })
-  globalThis.__barkSnapshotHost = () => snapshotHost
   const live = {
     parent: (n) => n.parentNode,
     children: (n) => n.children ?? [],
@@ -344,14 +338,41 @@ function census(placement, script, snapshotEvent) {
       attribute: (node, name) => ancestors.get(node)?.attrs.has(name) ? ancestors.get(node).attrs.get(name) : live.attribute(node, name),
     } })
   }, true)
+  const deferred = new Map()
+  let nextParse = 0
   addEventListener('barkui-live-parsed', (e) => {
     const tree = e.relatedTarget
     const pending = pendingParses.get(tree)
     if (!pending) return
     e.stopImmediatePropagation()
     pendingParses.delete(tree)
-    readParsedShadow(tree, pending.target, pending.ancestry)
+    const request = JSON.parse(tree.textContent)
+    tree.textContent = ''
+    deferred.set(++nextParse, { tree, request, ...pending })
   }, true)
+  globalThis.__barkPendingParses = () => [...deferred].map(([id, { request }]) => [id, request])
+  globalThis.__barkReadParse = (id, nodes) => {
+    const { tree, target, ancestry } = deferred.get(id)
+    const doc = tree.ownerDocument
+    const parents = [tree]
+    for (const [parent, ns, name, data] of nodes) {
+      const host = parents[parent]
+      let node
+      if (ns) {
+        node = doc.createElementNS(ns, name)
+        for (const [key, value] of data) node.setAttribute(key, value)
+        host.appendChild(node)
+      } else if (name === '#text') {
+        node = doc.createTextNode(data)
+        host.appendChild(node)
+      } else {
+        node = host.attachShadow({ mode: 'open' })
+      }
+      parents.push(node)
+    }
+    readParsedShadow(tree, target, ancestry)
+    deferred.delete(id)
+  }
   const takeConnected = (target) => {
     records(mo.takeRecords())
     if (target?.isConnected && target.ownerDocument === document) take(target)
@@ -406,18 +427,17 @@ function census(placement, script, snapshotEvent) {
     mutation record (placement.mjs). Lifecycle and DOM hooks start observation before custom element reactions
     and mutations can change a freshly parsed root. Mutation hooks also let placement observe detached trees
     before they change. The page cannot remove or replace these hooks. */
-function tellRoots(snapshotEvent) {
+function tellRoots() {
   const [apply, define, send, Ev, win, doc] = [Reflect.apply, Object.defineProperty, EventTarget.prototype.dispatchEvent, Event, window, document]
   const { get: read, deleteProperty } = Reflect
   const { getOwnPropertyDescriptor: descriptor, getPrototypeOf, setPrototypeOf, keys, hasOwn, isExtensible } = Object
-  const { isArray } = Array
   const { isPrototypeOf } = Object.prototype
   const { prototype: element } = Element
   const { prototype: shadow } = ShadowRoot
   const getAttr = element.getAttribute
   const { getAttributeNS, setAttribute, removeAttribute, replaceChildren: replaceElementChildren } = element
   const { replaceChildren: replaceFragmentChildren } = DocumentFragment.prototype
-  const { createDocumentFragment, createElementNS, open: openDocument, close: closeDocument } = Document.prototype
+  const { createDocumentFragment, createElementNS } = Document.prototype
   const parseQuirks = Document.parseHTML?.bind(Document, '')
   const { createHTMLDocument } = DOMImplementation.prototype
   const [attach, write, writeln, ready] = [Element.prototype.attachShadow, Document.prototype.write, Document.prototype.writeln, descriptor(Document.prototype, 'readyState').get]
@@ -444,7 +464,7 @@ function tellRoots(snapshotEvent) {
   const sanitizerGet = Sanitizer?.prototype.get
   const ownSanitizerConfig = (value) => {
     if (!value || typeof value !== 'object') return value
-    if (!isArray(value)) setPrototypeOf(value, null)
+    setPrototypeOf(value, null)
     const names = keys(value)
     for (let i = 0; i < names.length; i++) ownSanitizerConfig(value[names[i]])
     return value
@@ -532,93 +552,17 @@ function tellRoots(snapshotEvent) {
   const { get: getParent } = descriptor(node, 'parentNode')
   const { get: nodeTypeOf } = descriptor(node, 'nodeType')
   const { get: ownerElementOf } = descriptor(Attr.prototype, 'ownerElement')
+  const { set: setText } = descriptor(node, 'textContent')
   const { get: documentElementOf } = descriptor(Document.prototype, 'documentElement')
-  const { get: headOf } = descriptor(Document.prototype, 'head')
   const { get: compatModeOf } = descriptor(Document.prototype, 'compatMode')
   const { get: implementationOf } = descriptor(Document.prototype, 'implementation')
-  const { get: frameDocumentOf } = descriptor(HTMLIFrameElement.prototype, 'contentDocument')
-  const { get: frameWindowOf } = descriptor(HTMLIFrameElement.prototype, 'contentWindow')
   const htmlNS = 'http://www.w3.org/1999/xhtml'
   const openRoot = { __proto__: null, mode: 'open' }
-  const closedRoot = { __proto__: null, mode: 'closed' }
-  const noRegistry = { __proto__: null, customElementRegistry: null }
-  // Chromium clears the execution context of a detached frame document. Use it for inert snapshots
-  // when the live receiver must run the parser and own the Trusted Types check.
-  let snapshotDocument
-  let snapshotQuirks
-  let snapshotRoot
+  const stringify = JSON.stringify
+  const defaultPolicy = TrustedTypePolicyFactory && descriptor(TrustedTypePolicyFactory.prototype, 'defaultPolicy').get
   const frameOwner = win.frameElement
   const scriptsAllowed = !(frameOwner?.localName === 'iframe' && apply(getAttr, frameOwner, ['sandbox']) !== null) ||
     frameOwner.sandbox.contains('allow-scripts')
-  if (scriptsAllowed && TrustedTypePolicyFactory && element.setHTMLUnsafe) {
-    const frame = apply(createElementNS, doc, [htmlNS, 'iframe'])
-    apply(setAttribute, frame, ['sandbox', 'allow-same-origin'])
-    const parent = apply(documentElementOf, doc, []) || doc
-    apply(node.appendChild, parent, [frame])
-    try {
-      snapshotDocument = apply(frameDocumentOf, frame, [])
-      const frameWindow = apply(frameWindowOf, frame, [])
-      const frameClass = frameWindow?.Document
-      const parseSnapshotDocument = frameClass?.parseHTML
-      if (parseSnapshotDocument) snapshotQuirks = () => apply(parseSnapshotDocument, frameClass, [''])
-    } finally {
-      apply(node.removeChild, parent, [frame])
-    }
-    // The parser creates head before the first page script. Mount once so later frame changes
-    // stay inside this closed root and outside the page's subtree observers.
-    const mountSnapshotRoot = () => {
-      const head = apply(headOf, doc, [])
-      if (!head) return false
-      const shell = apply(createElementNS, doc, [htmlNS, 'barkui-snapshot', noRegistry])
-      apply(setAttribute, shell, ['hidden', ''])
-      snapshotRoot = apply(attach, shell, [closedRoot])
-      apply(appendChild, head, [shell])
-      apply(send, win, [new MouseEvent(snapshotEvent, { relatedTarget: shell })])
-      return true
-    }
-    if (!mountSnapshotRoot() && doc.contentType === 'text/html') {
-      const observer = new MutationObserver(() => {
-        if (mountSnapshotRoot()) observer.disconnect()
-      })
-      observer.observe(doc, { __proto__: null, childList: true, subtree: true })
-    }
-  }
-  const parseScriptedSnapshot = (quirks, usePolicy, parseSnapshot) => {
-    // A frame supplies the parser's scripting flag and a registry with no page definitions.
-    if (!snapshotRoot || !apply(connected, snapshotRoot, [])) return
-    const frame = apply(createElementNS, doc, [htmlNS, 'iframe'])
-    apply(setAttribute, frame, ['sandbox', 'allow-same-origin allow-scripts'])
-    apply(appendChild, snapshotRoot, [frame])
-    try {
-      const scratch = apply(frameDocumentOf, frame, [])
-      if (!scratch) return
-      const meta = apply(createElementNS, scratch, [htmlNS, 'meta'])
-      apply(setAttribute, meta, ['http-equiv', 'Content-Security-Policy'])
-      apply(setAttribute, meta, ['content', "default-src 'none'"])
-      apply(appendChild, apply(headOf, scratch, []), [meta])
-      let trust = (html) => html
-      try {
-        if (usePolicy) {
-          // The caller's policy was checked by the sink. This policy belongs to the empty frame.
-          const factory = apply(frameWindowOf, frame, []).trustedTypes
-          const policy = apply(createPolicy, factory, ['default', { __proto__: null, createHTML: trust }])
-          trust = (html) => apply(policy.createHTML, policy, [html])
-        }
-        // Opening the empty document selects standards mode until the parser closes.
-        if (!quirks) apply(openDocument, scratch, [])
-      } catch {
-        // An inherited policy can prevent setting up the replay.
-        return
-      }
-      try {
-        return parseSnapshot(scratch, trust)
-      } finally {
-        if (!quirks) apply(closeDocument, scratch, [])
-      }
-    } finally {
-      apply(removeChild, snapshotRoot, [frame])
-    }
-  }
   const parentOf = (el) => apply(getParent, el, [])
   const inDoc = (el) => !!el && apply(connected, el, []) && apply(ownerDocOf, el, []) === doc
   const isShadowRoot = (root) => apply(isPrototypeOf, shadow, [root])
@@ -938,10 +882,8 @@ function tellRoots(snapshotEvent) {
       const ns = apply(namespaceOf, ctx, [])
       const name = apply(localNameOf, ctx, [])
       const quirks = apply(compatModeOf, doc, []) === 'BackCompat'
-      const makeDocument = (source) => {
-        if (quirks) return source === doc ? parseQuirks() : snapshotQuirks()
-        return apply(createHTMLDocument, apply(implementationOf, source, []), [''])
-      }
+      const makeDocument = () => quirks ? parseQuirks() :
+        apply(createHTMLDocument, apply(implementationOf, doc, []), [''])
       const makeTarget = (scratch) => {
         const host = apply(createElementNS, scratch, [ns, name])
         const syncContext = (from = ctx) => {
@@ -972,70 +914,48 @@ function tellRoots(snapshotEvent) {
       const htmlString = trusted ? apply(trustedHTMLString, args[0], []) : null
       const effectiveHTML = () => htmlString ?? pass.html ?? pass.input
       // Chromium's dictionary overload parses in a template document with scripting disabled.
-      const scripted = () => scriptsAllowed && args.length === 1 &&
-        (ns === htmlNS && name === 'noscript' || apply(match, noscriptTag, [effectiveHTML()]))
-      const scriptedTarget = (from) => parseScriptedSnapshot(quirks, pass?.html != null, (scratch, trust) => {
-        const copy = makeTarget(scratch)
-        copy.syncContext(from)
-        const html = trusted ? args[0] : trust(effectiveHTML())
-        parseHTML(parse, copy.target, [html])
-        return copy.target
-      })
-      // Adoption from an inert document binds the nodes to the global registry. A scoped or
-      // explicitly absent registry needs the live parser to preserve how custom elements are resolved.
+      const scripted = (html) => scriptsAllowed && args.length === 1 &&
+        (ns === htmlNS && name === 'noscript' || apply(match, noscriptTag, [html]))
+      // The live document supplies scripting and the receiver's registry. A declarative root can
+      // use the document registry even when the detached parser's host has a scoped registry.
       const scoped = registryOf && apply(registryOf, this, []) !== globalRegistry
-      const rawDirectRoot = () => {
-        if (inShadow || !apply(match, shadowDeclaration, [pass.input])) return false
-        if (scripted()) return true
-        const { target: probe, syncContext } = makeTarget(makeDocument(snapshotDocument))
-        syncContext()
-        parseHTML(parse, probe, [pass.input])
-        return !!apply(shadowOf, probe, [])
-      }
-      if (pass && snapshotDocument && (scoped || rawDirectRoot())) {
+      const mayChangeHTML = pass && defaultPolicy && apply(defaultPolicy, trustedTypes, [])
+      if (scoped || scripted(effectiveHTML()) || (scriptsAllowed && args.length === 1 && mayChangeHTML)) {
         let replayTarget
-        let replayOptions = args[1]
+        let replaySanitizer
         prepareReplay = () => {
-          replayTarget ??= makeTarget(makeDocument(snapshotDocument))
+          replayTarget ??= makeTarget(makeDocument())
           replayTarget.syncContext()
-          if (dictionaryOptions) {
-            // Live parsing can run custom element reactions that mutate the caller's sanitizer.
-            const copy = isObject(sanitizer) && sanitizer !== invalidSanitizer
-              ? new Sanitizer(ownSanitizerConfig(apply(sanitizerGet, sanitizer, []))) : sanitizer
-            replayOptions = { __proto__: args[1], sanitizer: copy }
-          }
+          // Capture the sanitizer before constructors or callbacks can reconfigure it.
+          replaySanitizer = isObject(sanitizer) && sanitizer !== invalidSanitizer
+            ? ownSanitizerConfig(apply(sanitizerGet, sanitizer, [])) : sanitizer
           const event = new ParentEvent('barkui-live-parse', { composed: true, relatedTarget: replayTarget.target })
           apply(send, inDoc(this) ? this : win, [event])
         }
         // Chromium reads the dictionary before Trusted Types. Either can move the receiver before insertion.
-        pass.afterPolicy = prepareReplay
+        if (pass) pass.afterPolicy = prepareReplay
         if (!dictionaryOptions) prepareReplay()
         const result = parseHTML(parse, this, args, pass)
-        const tree = replayTarget.target
-        if (scripted()) {
-          const context = inShadow ? apply(hostOf, tree, []) : tree
-          const copy = scriptedTarget(context)
-          if (copy) {
-            moveChildren(copy, tree)
-            const root = !inShadow && apply(shadowOf, copy, [])
-            if (root) moveChildren(root, apply(attach, tree, [openRoot]))
+        const html = effectiveHTML()
+        if (inShadow || apply(match, shadowDeclaration, [html])) {
+          const tree = replayTarget.target
+          const host = inShadow ? apply(hostOf, tree, []) : tree
+          const request = {
+            __proto__: null, html, ns, name, inShadow, quirks, scripted: scriptsAllowed && args.length === 1,
+            form: !!parentOf(host), encoding: apply(getAttributeNS, host, [null, 'encoding']),
+            options: args.length > 1, sanitizer: replaySanitizer,
           }
-        } else parseHTML(parse, tree, [effectiveHTML(), replayOptions])
-        tellParent(tree, 'barkui-live-parsed')
+          apply(setText, tree, [stringify(request)])
+          tellParent(tree, 'barkui-live-parsed')
+        }
         return result
       }
-      let { target: inertTarget, syncContext } = makeTarget(makeDocument(doc))
+      const { target: inertTarget, syncContext } = makeTarget(makeDocument())
       prepareReplay = syncContext
       if (pass) pass.afterPolicy = syncContext
       if (!dictionaryOptions) syncContext()
       parseHTML(parse, inertTarget, args, pass)
-      if (scripted()) {
-        const context = inShadow ? apply(hostOf, inertTarget, []) : inertTarget
-        inertTarget = scriptedTarget(context)
-        if (!inertTarget) return parseHTML(parse, this, args, pass)
-      }
-      const directRoot = !inShadow && apply(shadowOf, inertTarget, [])
-      if (directRoot || scoped) {
+      if (!inShadow && apply(shadowOf, inertTarget, [])) {
         const event = new ParentEvent('barkui-parsed-shadow', { composed: true, relatedTarget: inertTarget })
         apply(send, this, [event])
         return parseHTML(parse, this, args, pass)
@@ -1117,6 +1037,41 @@ function tellRoots(snapshotEvent) {
     })
 }
 
+// The scratch page has a scripting flag and a registry with no page definitions. The caller's
+// sink already handled Trusted Types and its callbacks. Only the parsed nodes go back to the census.
+function parseSnapshot({ html, ns, name, inShadow, quirks, scripted, form, encoding, options, sanitizer }) {
+  const htmlNS = 'http://www.w3.org/1999/xhtml'
+  const doc = scripted ? document : quirks ? Document.parseHTML('') : document.implementation.createHTMLDocument('')
+  const host = doc.createElementNS(ns, name)
+  if (encoding !== null) host.setAttribute('encoding', encoding)
+  if (form) doc.createElementNS(htmlNS, 'form').appendChild(host)
+  const target = inShadow ? host.attachShadow({ mode: 'open' }) : host
+  if (options) target.setHTMLUnsafe(html, { sanitizer })
+  else target.setHTMLUnsafe(html)
+
+  // Flat parent indexes keep large sibling lists and deeply nested fragments safe to transfer.
+  const parents = [target]
+  const nodes = []
+  const attributes = ['id', 'style', 'data-part', 'data-orientation', 'type', 'popover']
+  for (let i = 0; i < parents.length; i++) {
+    const parent = parents[i]
+    if (parent.shadowRoot) {
+      nodes.push([i, null, '#shadow-root'])
+      parents.push(parent.shadowRoot)
+    }
+    for (const child of parent.childNodes) {
+      if (child.nodeType === Node.TEXT_NODE) nodes.push([i, null, '#text', child.data])
+      else if (child.nodeType === Node.ELEMENT_NODE) {
+        const attrs = attributes.filter((key) => child.hasAttribute(key)).map((key) => [key, child.getAttribute(key)])
+        const name = child.prefix ? child.prefix + ':' + child.localName : child.localName
+        nodes.push([i, child.namespaceURI, name, attrs])
+      } else continue
+      parents.push(child)
+    }
+  }
+  return nodes
+}
+
 /** The census world on `page`, set before the page opens its URL, so it watches from the first frame. `own` is the
     check's own two pages, by identity: `page` and the blank reference page, both opened before the census is set.
     Returns look(part) → what census() names for the part, and look.placement(name) → the placement fails for the
@@ -1135,13 +1090,11 @@ export async function installCensus(page, own, { script = true } = {}) {
   await cdp.send('Runtime.enable')
   // A script to evaluate on a new document runs only for a session with the Page domain on.
   await cdp.send('Page.enable')
-  const snapshotEvent = JSON.stringify('barkui-snapshot-' + randomUUID())
-  const code = (on) => `(${source(census)})(${placementSource(source)}, ${on}, ${snapshotEvent})`
-  // Prepare the snapshot document before either the census or the page observes DOM mutations.
-  await cdp.send('Page.addScriptToEvaluateOnNewDocument', { source: `(${source(tellRoots)})(${snapshotEvent})` })
+  const code = (on) => `(${source(census)})(${placementSource(source)}, ${on})`
+  await cdp.send('Page.addScriptToEvaluateOnNewDocument', { source: `(${source(tellRoots)})()` })
   await cdp.send('Page.addScriptToEvaluateOnNewDocument', { source: code(script), worldName: 'barkui-census' })
-  const run = async (expression) => {
-    const { result, exceptionDetails } = await cdp.send('Runtime.evaluate', { expression, contextId: id, returnByValue: true })
+  const run = async (expression, contextId = id) => {
+    const { result, exceptionDetails } = await cdp.send('Runtime.evaluate', { expression, contextId, returnByValue: true })
     if (exceptionDetails) throw new Error(`the census: ${String(exceptionDetails.exception?.description ?? exceptionDetails.text).split('\n')[0]}`)
     return result.value
   }
@@ -1161,33 +1114,48 @@ export async function installCensus(page, own, { script = true } = {}) {
     }
     ready = true
   }
+  // Both readers can run together. Finish applying one batch before either reader takes its result.
+  let replaying = Promise.resolve()
+  const replay = () => {
+    if (!script) return
+    const next = replaying.then(async () => {
+      const contextId = id
+      const pending = await run('__barkPendingParses()', contextId)
+      if (!pending.length) return
+      const browser = await launch()
+      try {
+        const scratch = await browser.newPage()
+        let mode
+        for (const [number, request] of pending) {
+          if (id !== contextId) return
+          if (mode !== request.quirks) {
+            mode = request.quirks
+            const csp = `<meta http-equiv="Content-Security-Policy" content="default-src 'none'">`
+            await scratch.goto('data:text/html,' + encodeURIComponent((mode ? '' : '<!doctype html>') + csp))
+          }
+          const nodes = await scratch.evaluate(parseSnapshot, request)
+          if (id !== contextId) return
+          await run(`__barkReadParse(${number}, ${JSON.stringify(nodes)})`, contextId)
+        }
+      } finally {
+        await browser.close()
+      }
+    })
+    replaying = next.catch(() => {})
+    return next
+  }
   const look = async (part) => {
     await ensure()
+    await replay()
     const opened = Array.from({ length: others }, () => REFUSED.page)
     others = 0
     return [...opened, ...(await run(`__barkCensus(${JSON.stringify(part.name)}, ${JSON.stringify((part.json.layers ?? []).map((l) => l.box))})`)).map(said)]
   }
   look.placement = async (name) => {
     await ensure()
+    await replay()
     return [...(await run(`__barkPlacement(${JSON.stringify(name)})`)), ...(await shadowAbove(name))]
   }
-  let snapshotContext, snapshotHostId
-  snapshotHosts.set(page, async () => {
-    await ensure()
-    const contextId = id
-    if (snapshotContext === contextId) return snapshotHostId
-    // Identify the host by its browser node ID. A page can use the same tag name.
-    const objectGroup = 'barkui-snapshot'
-    try {
-      const { result } = await cdp.send('Runtime.evaluate', { expression: '__barkSnapshotHost()', contextId, objectGroup })
-      const node = result?.objectId && (await cdp.send('DOM.describeNode', { objectId: result.objectId, depth: 0 })).node
-      snapshotHostId = node?.backendNodeId
-      snapshotContext = contextId
-      return snapshotHostId
-    } finally {
-      await cdp.send('Runtime.releaseObjectGroup', { objectGroup }).catch(() => {})
-    }
-  })
   /** Each element that holds a stage of the part and hosts a shadow root, of any mode and however it was made: asked
       of the browser's own tree, at the look, element by element. A holder the browser gives no answer for fails. */
   const shadowAbove = async (name) => {

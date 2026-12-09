@@ -10,7 +10,8 @@ import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { partsDir } from '../build/parts.mjs'
 import { buildShowroom } from '../build/showroom.mjs'
-import { noscript } from './proofs.mjs'
+import { noscript, open } from './proofs.mjs'
+import { readView } from './reading.mjs'
 import { LOCK_VALUE, NO_DIALOG, NO_SCRIPT, NOT_A_BOX, NOT_ANCHORED, NOT_LOCK, NOT_PLACEMENT, NOT_VALUE, ON_ANCESTOR, OUT_OF_DOCUMENT, SCROLL_LOCK, SHADOW_ABOVE, SLOT_ORIENTATION, SLOT_VALUE, SLOTS, TRANSITION } from './placement.mjs'
 import { all, edit, each, inDemo, lights } from './plants.mjs'
 import { launch } from './acts.mjs'
@@ -1161,6 +1162,7 @@ async function setHTMLUnsafeParity() {
       const receiver = outer.appendChild(document.createElement('div'))
       const scopedHost = stage.appendChild(document.createElement('div'))
       const scoped = scopedHost.attachShadow({ mode: 'open', customElementRegistry: null })
+      const nested = stage.appendChild(document.createElement('div'))
       trustedTypes.createPolicy('default', {
         createHTML(input, type, sink) {
           'use strict'
@@ -1176,7 +1178,9 @@ async function setHTMLUnsafeParity() {
             outer.appendChild(scopedHost)
             return '<form id="default-policy-scoped-form" style="color:red">Kept</form>'
           }
+          if (input === 'nested noscript fragment') return '<noscript><b>Nested</b></noscript>'
           if (input === 'noscript fragment') {
+            nested.setHTMLUnsafe('nested noscript fragment')
             return '<noscript><div id="policy-noscript-hidden" style="color:red"></div></noscript>' +
               '<span id="policy-noscript-visible" style="color:blue"></span>'
           }
@@ -1207,7 +1211,8 @@ async function setHTMLUnsafeParity() {
       const noscriptChildren = [noscriptHost, noscriptRoot].map((target) => target.firstElementChild.childElementCount)
       return {
         parsed, conversions, formContents: receiver.innerHTML, scopedContents: scoped.innerHTML, scopedOptionReads, noPolicy,
-        noscriptChildren, nullResult: failure('null'), undefinedResult: failure('undefined'), thrown: failure('throw'), calls,
+        noscriptChildren, nested: nested.firstElementChild.textContent,
+        nullResult: failure('null'), undefinedResult: failure('undefined'), thrown: failure('throw'), calls,
       }
     }
     const nativePolicy = await ref.evaluate(defaultPolicyProbe)
@@ -1232,8 +1237,9 @@ async function setHTMLUnsafeParity() {
       ok = false
     }
     const noscriptStyles = (await census.placement('button')).filter((finding) => finding.includes('#policy-noscript-'))
-    if (JSON.stringify(watchedPolicy.noscriptChildren) !== '[0,0]' ||
+    if (JSON.stringify(watchedPolicy.noscriptChildren) !== '[0,0]' || watchedPolicy.nested !== '<b>Nested</b>' ||
         watchedPolicy.calls.filter(([input]) => input === 'noscript fragment').length !== 2 ||
+        watchedPolicy.calls.filter(([input]) => input === 'nested noscript fragment').length !== 2 ||
         JSON.stringify(noscriptStyles) !== JSON.stringify([NOT_PLACEMENT('span#policy-noscript-visible ""', 'color')])) {
       console.log(`    default HTML policy noscript: native ${JSON.stringify(nativePolicy.noscriptChildren)}, watched ${JSON.stringify(watchedPolicy.noscriptChildren)}, findings ${JSON.stringify(noscriptStyles)}`)
       ok = false
@@ -1241,6 +1247,8 @@ async function setHTMLUnsafeParity() {
     if (!await reportOnlyHTMLParity(page, ref)) ok = false
     for (const check of [
       foreignFormParity, quirksFragmentParity, noscriptFragmentParity, namedPolicyNoscriptParity,
+      (page, ref, census) => namedPolicyNoscriptParity(page, ref, census, 'head'),
+      (page, ref, census) => namedPolicyNoscriptParity(page, ref, census, 'body'),
       scriptedFragmentMutationParity, largeFragmentParity,
     ]) {
       if (!await check(page, ref, census)) ok = false
@@ -1252,11 +1260,11 @@ async function setHTMLUnsafeParity() {
   }
 }
 
-async function fragmentParity(page, ref, census, name, probe, expected, expectedStyles, prefix = '<!doctype html>') {
+async function fragmentParity(page, ref, census, name, probe, expected, expectedStyles, prefix = '<!doctype html>', arg) {
   const url = 'data:text/html,' + encodeURIComponent(prefix + '<main data-part="button"></main>')
   await Promise.all([ref.goto(url), page.goto(url)])
-  const native = await ref.evaluate(probe)
-  const watched = await page.evaluate(probe)
+  const native = await ref.evaluate(probe, arg)
+  const watched = await page.evaluate(probe, arg)
   const styles = (await census.placement('button')).sort()
   const same = (a, b) => JSON.stringify(a) === JSON.stringify(b)
   if (same(native, expected) && same(watched, native) && same(styles, expectedStyles.toSorted())) return true
@@ -1342,13 +1350,25 @@ function noscriptFragmentParity(page, ref, census) {
   }, [NOT_PLACEMENT('span#noscript-visible "Visible"', 'color')])
 }
 
-function namedPolicyNoscriptParity(page, ref, census) {
+function namedPolicyNoscriptParity(page, ref, census, clear) {
+  const title = 'noscript with a named HTML policy'
   return fragmentParity(
-    page, ref, census, 'noscript with a named HTML policy', () => {
-      const host = document.querySelector('main').appendChild(document.createElement('div'))
+    page, ref, census, clear ? `${title} after clearing ${clear}` : title, (clear) => {
+      const stage = document.querySelector('main')
+      if (clear === 'head') document.head.replaceChildren()
+      if (clear === 'body') {
+        document.body.replaceChildren()
+        document.body.appendChild(stage)
+      }
+      const host = stage.appendChild(document.createElement('div'))
       const target = host.attachShadow({ mode: 'open', customElementRegistry: null })
       const calls = []
+      let constructors = 0
       class ClearOption extends HTMLElement {
+        constructor() {
+          super()
+          constructors++
+        }
         connectedCallback() {
           const select = document.evaluate('descendant::select', this, null, XPathResult.FIRST_ORDERED_NODE_TYPE).singleNodeValue
           const before = select.length
@@ -1363,19 +1383,23 @@ function namedPolicyNoscriptParity(page, ref, census) {
       target.setHTMLUnsafe(policy.createHTML('<noscript>' + text + '</noscript><div><template shadowrootmode="open">' +
         '<x-clear-named-option><select><option id="named-policy-option" style="color:red"></option></select>' +
         '</x-clear-named-option></template></div>'))
-      return { mode: document.compatMode, text: target.firstElementChild.textContent, calls }
+      return { mode: document.compatMode, text: target.firstElementChild.textContent, constructors, calls }
     }, {
       mode: 'CSS1Compat',
       text: '<span style="color:blue">Hidden</span>',
+      constructors: 1,
       calls: [[1, 0]],
     }, [NOT_PLACEMENT('option#named-policy-option ""', 'color')],
     '<!doctype html><meta http-equiv="Content-Security-Policy" content="require-trusted-types-for \'script\'; trusted-types placement-test">',
+    clear,
   )
 }
 
 function scriptedFragmentMutationParity(page, ref, census) {
   return fragmentParity(
-    page, ref, census, 'noscript parse mutation records', () => {
+    page, ref, census, 'noscript parse head and mutation records', () => {
+      const head = () => [document.head.children.length, document.head.matches(':empty')]
+      const initialHead = window.initialHead
       const target = document.querySelector('main').appendChild(document.createElement('div'))
       const observers = [document, document.documentElement, document.head, document.body].map((root) => {
         const observer = new MutationObserver(() => {})
@@ -1390,9 +1414,51 @@ function scriptedFragmentMutationParity(page, ref, census) {
         observer.disconnect()
         return result
       })
-      return { text: target.firstElementChild.textContent, records }
-    }, { text: '<b>Text</b>', records: [[['receiver', 1, 0]], [['receiver', 1, 0]], [], [['receiver', 1, 0]]] }, [],
+      return { initialHead, finalHead: head(), text: target.firstElementChild.textContent, records }
+    }, {
+      initialHead: [0, true], finalHead: [0, true], text: '<b>Text</b>',
+      records: [[['receiver', 1, 0]], [['receiver', 1, 0]], [], [['receiver', 1, 0]]],
+    }, [],
+    '<!doctype html><head></head><body><script>' +
+      'window.initialHead = [document.head.children.length, document.head.matches(":empty")]</script>',
   )
+}
+
+async function subframeShadowReading() {
+  const scratch = mkdtempSync(join(tmpdir(), 'barkui-selftest-'))
+  const browser = await launch()
+  try {
+    const dir = join(scratch, 'parts')
+    cpSync(join(partsDir, 'button'), join(dir, 'button'), { recursive: true })
+    const built = await buildShowroom({ dir, out: join(scratch, 'out'), proof: join(scratch, 'proof.json'), quiet: true })
+    const part = built.parts.find((x) => x.name === 'button')
+    const page = await open({ browser, url: pathToFileURL(built.file).href, part: part.name, errors: [] })
+    const helperCount = await page.evaluate(async () => {
+      const frame = document.createElement('iframe')
+      frame.id = 'check-subframe'
+      frame.srcdoc = '<!doctype html><body></body>'
+      const loaded = new Promise((resolve) => frame.addEventListener('load', resolve, { once: true }))
+      document.body.appendChild(frame)
+      await loaded
+      return frame.contentDocument.querySelectorAll('barkui-snapshot').length
+    })
+    const read = () => readView(page, part).then(() => null, (error) => error.message)
+    const clean = await read()
+    await page.evaluate(() => {
+      const doc = document.getElementById('check-subframe').contentDocument
+      const host = doc.body.appendChild(doc.createElement('barkui-snapshot'))
+      host.id = 'page-owned-root'
+      host.attachShadow({ mode: 'closed' })
+    })
+    const withRoot = await read()
+    const held = helperCount === 0 && clean === null &&
+      withRoot === 'the check could not read (not a fault of the part): unread: shadow root at barkui-snapshot#page-owned-root'
+    if (!held) console.log(`    subframe helpers: ${helperCount}, first reading: ${clean}, reading with a page root: ${withRoot}`)
+    return held
+  } finally {
+    await browser.close()
+    rmSync(scratch, { recursive: true, force: true })
+  }
 }
 
 function largeFragmentParity(page, ref, census) {
@@ -1561,6 +1627,7 @@ export const PLACEMENT_CASES = [
       'a CSSOM color cleared through Attr.value inside connectedCallback fails by name': colorFail('cssom-attr-value'),
       'a parsed option style removed through select.options inside connectedCallback fails by name': colorFail('check-shadow-option', 'option'),
       'setHTMLUnsafe preserves native parsing, errors, and custom element registration': setHTMLUnsafeParity,
+      'same-origin subframes report only page shadow roots': subframeShadowReading,
       'custom element registration and construction work natively, even with a frozen prototype': (p) =>
         p?.errors?.every((error) => !error.includes('Uncaught ')) === true,
       'an element with a frozen prototype removes a styled option by index and its style fails by name': colorFail('check-shadow-frozen-option', 'option'),
