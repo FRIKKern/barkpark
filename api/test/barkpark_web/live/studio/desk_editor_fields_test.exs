@@ -9,12 +9,18 @@ defmodule BarkparkWeb.Studio.DeskEditorFieldsTest do
 
   alias Barkpark.{Auth, Content}
   alias BarkparkWeb.EditorPost
-  alias BarkparkWeb.Studio.{DeskLive, StudioLive}
+  alias BarkparkWeb.Studio.{DeskFieldJourneyCoverage, DeskLive, StudioLive}
 
   @dataset "production"
   @form "#editor-form"
 
-  setup %{conn: conn} do
+  setup_all do
+    DeskFieldJourneyCoverage.start(
+      ~w(field_errors field_warning groups_and_composite checkbox_list conditional_boolean select_radio_dates scalar_and_read_only)a
+    )
+  end
+
+  defp prepare_fields(%{conn: conn}) do
     {ws, project} = Barkpark.TenancyFixtures.ensure_default_scope!()
     scope = [workspace_id: ws.id, project_id: project.id]
     n = System.unique_integer([:positive])
@@ -176,6 +182,7 @@ defmodule BarkparkWeb.Studio.DeskEditorFieldsTest do
     render_async(view, 5_000)
     assert view.module == module
     assert has_element?(view, form), "#{c.surface} did not render its editor form"
+    DeskFieldJourneyCoverage.record(c)
     view
   end
 
@@ -199,40 +206,14 @@ defmodule BarkparkWeb.Studio.DeskEditorFieldsTest do
     EditorPost.press_on(view, element(view, "[data-pane-editing] button[data-desk-publish]"))
   end
 
-  test "both surfaces register all seven field journeys without skip tags" do
-    required =
-      ~w(field_errors field_warning groups_and_composite checkbox_list conditional_boolean select_radio_dates scalar_and_read_only)a
-
-    tests = __MODULE__.__ex_unit__().tests
-    filters = ExUnit.configuration()
-    include = Keyword.get(filters, :include, [])
-    exclude = Keyword.get(filters, :exclude, [])
-
-    for surface <- [:desk, :studio] do
-      journeys = Enum.filter(tests, &(&1.tags[:surface] == surface))
-      assert length(journeys) >= 7, "#{surface} must exercise at least seven field journeys"
-
-      covered = MapSet.new(journeys, & &1.tags[:journey])
-      missing = MapSet.difference(MapSet.new(required), covered)
-
-      assert MapSet.size(missing) == 0,
-             "#{surface} is missing #{inspect(MapSet.to_list(missing))}"
-
-      for journey <- journeys do
-        assert ExUnit.Filters.eval(include, exclude, journey.tags, tests) == :ok,
-               "#{journey.name} is filtered out"
-
-        refute Map.has_key?(journey.tags, :skip), "#{journey.name} is tagged skip"
-
-        refute Map.has_key?(journey.tags, :desk_editor_red),
-               "#{journey.name} is tagged desk_editor_red"
-      end
-    end
+  test "registered field journeys have no skip tags" do
+    DeskFieldJourneyCoverage.assert_no_skip_tags(__MODULE__)
   end
 
   for surface <- [:desk, :studio] do
     describe "#{surface} field journeys" do
       @describetag surface: surface
+      setup :prepare_fields
 
       @tag journey: :field_errors
       test "J13 field errors appear on their inputs and prevent publishing", c do
@@ -247,10 +228,10 @@ defmodule BarkparkWeb.Studio.DeskEditorFieldsTest do
         change(view, "email", "not-an-email")
         change(view, "count", "42")
 
-        assert has_element?(view, email_error, "Not an email."),
+        assert has_element?(view, email_error <> ":not([hidden])", "Not an email."),
                "Email must display its own format error"
 
-        assert has_element?(view, count_error, "Must be at most 10"),
+        assert has_element?(view, count_error <> ":not([hidden])", "Must be at most 10"),
                "Count must display its own maximum error"
 
         {doc, _, _} = stored(c)

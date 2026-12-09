@@ -11,12 +11,18 @@ defmodule BarkparkWeb.Studio.DeskEditorStructuredTest do
   alias Barkpark.{Auth, Content}
   alias Barkpark.Content.Codelists
   alias BarkparkWeb.EditorPost
-  alias BarkparkWeb.Studio.{DeskLive, StudioLive}
+  alias BarkparkWeb.Studio.{DeskFieldJourneyCoverage, DeskLive, StudioLive}
 
   @dataset "production"
   @form "#editor-form"
 
-  setup %{conn: conn} do
+  setup_all do
+    DeskFieldJourneyCoverage.start(
+      ~w(reference_array object_arrays string_array image_array flat_codelists tree_codelist localized_text portable_text rich_text_canvas image_upload)a
+    )
+  end
+
+  defp prepare_fields(%{conn: conn}) do
     {ws, proj} = Barkpark.TenancyFixtures.ensure_default_scope!()
     scope = [workspace_id: ws.id, project_id: proj.id]
     n = System.unique_integer([:positive])
@@ -232,6 +238,7 @@ defmodule BarkparkWeb.Studio.DeskEditorStructuredTest do
     {:ok,
      conn: conn,
      root: "#{scope_prefix}/d/#{@dataset}/studio",
+     scope_prefix: scope_prefix,
      upload_path: "#{scope_prefix}/v1/media/#{@dataset}/upload",
      token: token,
      t: t,
@@ -275,6 +282,7 @@ defmodule BarkparkWeb.Studio.DeskEditorStructuredTest do
     render_async(view, 5_000)
     assert view.module == module
     assert has_element?(view, form), "#{c.surface} did not render its editor form"
+    DeskFieldJourneyCoverage.record(c)
     view
   end
 
@@ -345,42 +353,14 @@ defmodule BarkparkWeb.Studio.DeskEditorStructuredTest do
     )
   end
 
-  test "both surfaces register all ten structured field journeys without skip tags" do
-    required =
-      ~w(reference_array object_arrays string_array image_array flat_codelists tree_codelist localized_text portable_text rich_text_canvas image_upload)a
-
-    tests = __MODULE__.__ex_unit__().tests
-    filters = ExUnit.configuration()
-    include = Keyword.get(filters, :include, [])
-    exclude = Keyword.get(filters, :exclude, [])
-
-    for surface <- [:desk, :studio] do
-      journeys = Enum.filter(tests, &(&1.tags[:surface] == surface))
-
-      assert length(journeys) >= 10,
-             "#{surface} must exercise at least ten structured field journeys"
-
-      covered = MapSet.new(journeys, & &1.tags[:journey])
-      missing = MapSet.difference(MapSet.new(required), covered)
-
-      assert MapSet.size(missing) == 0,
-             "#{surface} is missing #{inspect(MapSet.to_list(missing))}"
-
-      for journey <- journeys do
-        assert ExUnit.Filters.eval(include, exclude, journey.tags, tests) == :ok,
-               "#{journey.name} is filtered out"
-
-        refute Map.has_key?(journey.tags, :skip), "#{journey.name} is tagged skip"
-
-        refute Map.has_key?(journey.tags, :desk_editor_red),
-               "#{journey.name} is tagged desk_editor_red"
-      end
-    end
+  test "registered structured field journeys have no skip tags" do
+    DeskFieldJourneyCoverage.assert_no_skip_tags(__MODULE__)
   end
 
   for surface <- [:desk, :studio] do
     describe "#{surface} structured field journeys" do
       @describetag surface: surface
+      setup :prepare_fields
 
       @tag journey: :reference_array
       test "J09 a reference list can reorder, add, pick and remove", c do
@@ -451,7 +431,18 @@ defmodule BarkparkWeb.Studio.DeskEditorStructuredTest do
       test "J12 an uploaded image saves its alt and focal point and can be removed", c do
         image = upload_image(c)
         view = open(c)
-        assert has_element?(view, ~s(#{@form} bp-media-picker[hotspot]))
+        hero_input = ~s|input[type="hidden"][name="doc[hero]"]|
+
+        picker =
+          ~s|#{@form} [phx-hook="BarkparkFieldBridge"]:has(> #{hero_input}) > bp-media-picker[hotspot]|
+
+        assert attrs(view, picker, "scope-prefix") == [c.scope_prefix],
+               "The hero picker must upload in the current workspace and project"
+
+        assert [input_id] = attrs(view, "#{@form} #{hero_input}", "id")
+
+        assert attrs(view, picker, "data-bridge-target") == [input_id],
+               "The hero picker must bridge to the hidden doc[hero] input"
 
         bridge(view, "doc[hero]", Jason.encode!(image))
         assert Map.take(stored(c)["hero"], Map.keys(image)) == image
