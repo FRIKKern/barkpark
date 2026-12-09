@@ -54,7 +54,7 @@
   --bark-raised-muted: light-dark(hsl(0 0% 94.5%), hsl(0 0% 11.44%));
   --bark-raised-muted-foreground: light-dark(hsl(0 0% 41.09%), hsl(0 0% 60.37%));
   --bark-raised-border: light-dark(hsl(0 0% 87.75%), hsl(0 0% 7.82%));
-  --bark-raised-input: light-dark(hsl(0 0% 44.47%), hsl(0 0% 50.79%));
+  --bark-raised-input: light-dark(hsl(0 0% 44.47%), hsl(0 0% 51.37%));
   --bark-raised-primary: light-dark(hsl(0 0% 3.9%), hsl(0 0% 95%));
   --bark-raised-primary-foreground: light-dark(hsl(0 0% 100%), hsl(0 0% 3.9%));
   --bark-raised-ring: light-dark(hsl(0 0% 3.9% / 0.15), hsl(0 0% 95% / 0.15));
@@ -242,7 +242,7 @@
   --bark-raised-muted: light-dark(hsl(240 3.82% 94.86%), hsl(239.9 2.55% 18.62%));
   --bark-raised-muted-foreground: light-dark(hsl(240.01 3.84% 44.43%), hsl(240 5% 64.9%));
   --bark-raised-border: light-dark(hsl(240 5.9% 90%), hsl(240 3.7% 15.9%));
-  --bark-raised-input: light-dark(hsl(240 4% 47%), hsl(240 5% 51%));
+  --bark-raised-input: light-dark(hsl(240 4% 47%), hsl(240 5.26% 55.29%));
   --bark-raised-primary: light-dark(hsl(151.96 71.81% 29.22%), hsl(152.92 60% 52.94%));
   --bark-raised-primary-foreground: light-dark(hsl(0 0% 100%), hsl(240 10% 3.9%));
   --bark-raised-ring: light-dark(hsl(151.96 71.81% 29.22% / 0.15), hsl(152.92 60% 52.94% / 0.15));
@@ -384,7 +384,7 @@
   --bark-base-muted: light-dark(hsl(279.9 15.77% 95.84%), hsl(281.55 2.76% 21.63%));
   --bark-base-muted-foreground: light-dark(hsl(280.01 2.7% 41.61%), hsl(281.55 3.94% 63.42%));
   --bark-base-border: light-dark(hsl(279.92 7.63% 88.18%), hsl(281.64 6.45% 8.05%));
-  --bark-base-input: light-dark(hsl(279.98 2.03% 44.89%), hsl(235.39 2.93% 56%));
+  --bark-base-input: light-dark(hsl(279.98 2.03% 44.89%), hsl(240 2.83% 58.43%));
   --bark-base-primary: light-dark(hsl(282.39 44.23% 40.78%), hsl(282.56 58.11% 70.98%));
   --bark-base-primary-foreground: light-dark(hsl(250 42% 98%), hsl(249 10% 14%));
   --bark-base-ring: light-dark(hsl(282.39 44.23% 40.78% / 0.15), hsl(282.56 58.11% 70.98% / 0.15));
@@ -430,7 +430,7 @@
   --bark-raised-muted: light-dark(hsl(279.9 25.28% 97.4%), hsl(281.53 2.26% 27.42%));
   --bark-raised-muted-foreground: light-dark(hsl(280.01 2.7% 41.61%), hsl(281.54 5.15% 71.39%));
   --bark-raised-border: light-dark(hsl(279.92 7.63% 88.18%), hsl(281.64 6.45% 8.05%));
-  --bark-raised-input: light-dark(hsl(279.98 2.03% 44.89%), hsl(235.39 2.93% 56%));
+  --bark-raised-input: light-dark(hsl(279.98 2.03% 44.89%), hsl(240 3.45% 65.88%));
   --bark-raised-primary: light-dark(hsl(282.39 44.23% 40.78%), hsl(282.56 58.11% 70.98%));
   --bark-raised-primary-foreground: light-dark(hsl(250 42% 98%), hsl(249 10% 14%));
   --bark-raised-ring: light-dark(hsl(282.39 44.23% 40.78% / 0.15), hsl(282.56 58.11% 70.98% / 0.15));
@@ -522,7 +522,7 @@
   --bark-inverse-muted: light-dark(hsl(281.55 2.76% 21.63%), hsl(279.9 15.77% 95.84%));
   --bark-inverse-muted-foreground: light-dark(hsl(281.55 3.94% 63.42%), hsl(280.01 2.7% 41.61%));
   --bark-inverse-border: light-dark(hsl(281.64 6.45% 8.05%), hsl(279.92 7.63% 88.18%));
-  --bark-inverse-input: light-dark(hsl(235.39 2.93% 56%), hsl(279.98 2.03% 44.89%));
+  --bark-inverse-input: light-dark(hsl(240 2.83% 58.43%), hsl(279.98 2.03% 44.89%));
   --bark-inverse-primary: light-dark(hsl(282.56 58.11% 70.98%), hsl(282.39 44.23% 40.78%));
   --bark-inverse-primary-foreground: light-dark(hsl(249 10% 14%), hsl(250 42% 98%));
   --bark-inverse-ring: light-dark(hsl(282.56 58.11% 70.98% / 0.15), hsl(282.39 44.23% 40.78% / 0.15));
@@ -618,7 +618,7 @@
   --bark-raised-muted: light-dark(hsl(16.91 25.64% 95.56%), hsl(18.08 5.78% 17.63%));
   --bark-raised-muted-foreground: light-dark(hsl(16.98 4.69% 41.3%), hsl(18.07 6.38% 60.58%));
   --bark-raised-border: light-dark(hsl(16.93 12.99% 87.94%), hsl(18.13 11.51% 7.89%));
-  --bark-raised-input: light-dark(hsl(16.96 3.53% 44.65%), hsl(18.06 4.14% 50.97%));
+  --bark-raised-input: light-dark(hsl(16.96 3.53% 44.65%), hsl(16.36 5.12% 57.84%));
   --bark-raised-primary: light-dark(hsl(19.33 71.29% 40.98%), hsl(19.01 75.53% 63.14%));
   --bark-raised-primary-foreground: light-dark(hsl(30 40% 99%), hsl(24 22% 8%));
   --bark-raised-ring: light-dark(hsl(19.33 71.29% 40.98% / 0.15), hsl(19.01 75.53% 63.14% / 0.15));
@@ -806,7 +806,7 @@
   --bark-raised-muted: light-dark(hsl(195.16 24.33% 95.36%), hsl(194.3 6.47% 15.4%));
   --bark-raised-muted-foreground: light-dark(hsl(195.09 4.8% 40.74%), hsl(194.33 6.22% 59.89%));
   --bark-raised-border: light-dark(hsl(195.15 12.47% 87.49%), hsl(194.26 11.99% 7.63%));
-  --bark-raised-input: light-dark(hsl(195.12 3.58% 44.2%), hsl(194.33 4.06% 50.41%));
+  --bark-raised-input: light-dark(hsl(195.12 3.58% 44.2%), hsl(195 5.36% 56.08%));
   --bark-raised-primary: light-dark(hsl(191.6 80.95% 28.82%), hsl(193.27 62.43% 64.51%));
   --bark-raised-primary-foreground: light-dark(hsl(210 36% 99%), hsl(220 28% 8%));
   --bark-raised-ring: light-dark(hsl(191.6 80.95% 28.82% / 0.15), hsl(193.27 62.43% 64.51% / 0.15));
@@ -994,7 +994,7 @@
   --bark-raised-muted: light-dark(hsl(235.46 16.05% 95.05%), hsl(243.01 5.18% 11.93%));
   --bark-raised-muted-foreground: light-dark(hsl(235.74 3.22% 42.05%), hsl(242.8 4.23% 61.64%));
   --bark-raised-border: light-dark(hsl(235.51 9.55% 88.53%), hsl(243.15 7.1% 8.28%));
-  --bark-raised-input: light-dark(hsl(235.64 2.43% 45.25%), hsl(242.78 2.72% 51.82%));
+  --bark-raised-input: light-dark(hsl(235.64 2.43% 45.25%), hsl(240 2.46% 52.16%));
   --bark-raised-primary: light-dark(hsl(248.75 63.72% 55.69%), hsl(248.87 100% 77.45%));
   --bark-raised-primary-foreground: light-dark(hsl(0 0% 100%), hsl(240 10% 3.9%));
   --bark-raised-ring: light-dark(hsl(248.75 63.72% 55.69% / 0.15), hsl(248.87 100% 77.45% / 0.15));
