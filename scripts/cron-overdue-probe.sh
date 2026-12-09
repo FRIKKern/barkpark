@@ -235,6 +235,7 @@
 # exactly as the API emits it — {"path": ".github/workflows/x.yml", "status":
 # "...", "created_at": "..."} — never a pre-computed age, because a fixture that
 # arrives already judged proves only that the harness can read its own answer.
+# Stale verdict watch rows also need event and head_branch to identify live runs.
 #
 # EXIT CODES
 #   0 every critical-cadence workflow fired inside its bound
@@ -355,7 +356,7 @@ poll_sleep() { printf '%s' "${CRON_PROBE_POLL_SLEEP:-5}"; }
 DEFAULT_TABLE='absent-context-census.yml|periodic|360|2026-09-03: 6 h absence audit; 2026-09-23 (task-a0abaae6f64c0a9c): the cron is now its FLOOR, beside a workflow_run leg on the four required-context producers and a self re-arm, so a fresh run usually exists long before 6 h. Its harness (absent-context-census.test.sh §7) still forbids a pull_request arm, and it has no push arm, so a 6 h tolerance on the floor stays correct.
 breakglass-watch.yml|critical|30|2026-09-03: watches whether branch protection was broken open. Carries push: branches [main] — cron silence cannot hide an unrestored breakglass across a merge.
 chronicle-paper.yml|report|1440|2026-09-03: nightly narrative digest. A late chronicle is a late chronicle.
-cli-release-cadence.yml|periodic|10080|2026-09-13: weekly (cron 14 9 * * 4) check that the shipped `bp` has not moved past the newest installable `cli-v*` release; carries push: branches [main] AND an unfiltered pull_request arm, so a week of cron silence still leaves it running on every merge and every PR. PERIODIC, not critical: its red is cleared by an ACT OF RELEASE (`git tag cli-v<semver>`), never by a change to any PR, and its own header says so and refuses promotion to the required set. Same shape as the pipefail-sigpipe-scan/posix-vacuous-green-census rows.
+cli-release-cadence.yml|periodic|10080|2026-12-09: weekly CLI release cadence check. Pushes to main also run it when CLI setup assets, installers, or the release and cadence checks change.
 codebase-intel.yml|report|10080|2026-09-03: weekly intelligence sweep. Weekly cadence, weekly tolerance.
 core-without-owned-tables.yml|report|10080|2026-09-25 (task-19428fc715804f49): weekly (cron 43 1 * * 0) run of `mix test.core_without_owned_tables`, the ~40-minute differential that runs the api suite with the plugin/fleet tables present and then absent. REPORT, not critical: schedule + workflow_dispatch are the ONLY triggers BY DESIGN — main ruled on #20401 that it must never be a PR gate, and a push arm would buy 40 minutes on every merge. Report class is what leaves check_fallbacks satisfied without inventing that trigger (the landed-open-report.yml argument). Its red files one issue via scripts/file-ci-failure-issue.sh; a week late costs one sample.
 cron-overdue-probe.yml|critical|60|2026-09-03: this probe itself. Hourly, and it carries push: branches [main] — a silence watch delivered only by the mechanism it watches is a smoke detector wired to the fire. It appeared in this table because its own table/tree check REFUSED the first live run that did not classify it.
@@ -379,7 +380,7 @@ seal-reading.yml|periodic|1440|2026-09-13: the one MACHINE-TAKEN seal reading (c
 scheduled-arm-health.yml|report|1440|2026-09-15: daily (cron 20 7 * * *) read of every cron-declaring workflow in the tree against its real scheduled-run history (task-c1148783a9ee36e7). REPORT, not critical: schedule + workflow_dispatch are the ONLY triggers BY DESIGN - its subject is the GitHub run history, which no diff changes, so a push or pull_request arm would be ~90 gh api calls of pure noise on every PR. Report class is what leaves check_fallbacks satisfied without inventing a trigger this workflow was designed not to have - the landed-open-report.yml and release-curator-draft.yml argument again. A day late costs a day of a finding that has already sat six weeks; the reading is a standing alarm, not a safety net.
 search-starter-smoke.yml|report|1440|2026-09-03: daily starter smoke; carries push: branches [main].
 security.yml|periodic|1440|2026-11-21 (task-eb4b9903a92011cd): daily (cron 41 4 * * *) re-read of the advisory feeds over both locks, so a new advisory on a package main locks reds main within a day with no diff. PERIODIC, not critical: a late delivery costs one daily sample, and the paths-filtered push: branches [main] arm is its other trigger. A red reaches a human through its own "Report main-push failure to a human" job (issue key security-main) and main-red-owner.yml.
-stale-verdict-watch.yml|critical|30|2026-09-03: watches PRs asserting a green main has moved past. Carries push: branches [main].
+stale-verdict-watch.yml|critical|30|2026-12-09: reports stale verdicts through its issue on schedule or dispatch. push-refused:scripts/stale-verdict-watch.test.sh is enforced by the harness. This probe dispatches the watch when its schedule falls behind.
 studio-journey-smoke.yml|report|1440|2026-09-03: daily Studio journey smoke; carries push: branches [main].
 task-lease-renew.yml|critical|20|2026-09-03: the claim sweep. Ran ZERO times in 3 h on 09-03; push: branches [main] was added in #15757 and is present.
 twoslash.yml|periodic|1440|2026-09-06: nightly twoslash type-check of the documentation snippets (cron 03:30Z); carries push: branches [main]. Same 2026-09-06 c1 red as deploy-harnesses.
@@ -534,11 +535,21 @@ EOF
 }
 
 # ── 3. the overdue read ─────────────────────────────────────────────────────
-# Newest run per workflow. A queued run older than 24 h is NOT evidence of a
-# firing — see THE QUEUED-RUN TRAP above.
+# Keep other branches out of stale verdict watch's limited history and out of
+# the poll that confirms a fallback dispatch on main.
+workflow_runs_endpoint() { # <basename> <query>
+  local file="$1" query="$2"
+  if [ "$file" = "stale-verdict-watch.yml" ]; then
+    query="branch=main&$query"
+  fi
+  printf 'repos/%s/actions/workflows/%s/runs?%s\n' "$REPO" "$file" "$query"
+}
+
+# A queued run older than 24 h is NOT evidence of a firing. See the queued-run
+# trap above.
 read_runs() {
   if [ -n "$RUNS_FILE" ]; then cat "$RUNS_FILE"; return $?; fi
-  local file out grc rc=0
+  local file endpoint out grc rc=0
   while IFS='|' read -r file _class _interval _note; do
     [ -n "$file" ] || continue
     # per_page 60, and `event` is carried. 5 rows answered the AGE question and
@@ -546,8 +557,9 @@ read_runs() {
     # what tells a delivered beat (`schedule`) from a rescue this probe itself
     # fired (`workflow_dispatch`). Same endpoint, same paginated REST shape, one
     # call per workflow exactly as before — the page is wider, not extra.
-    out="$("$(gh_bin)" api "repos/$REPO/actions/workflows/$file/runs?per_page=${CRON_PROBE_RUNS_PER_PAGE:-60}" \
-             --jq ".workflow_runs[] | {path: \"$file\", status: .status, created_at: .created_at, event: .event, head_sha: .head_sha}" 2>&1)"; grc=$?
+    endpoint="$(workflow_runs_endpoint "$file" "per_page=${CRON_PROBE_RUNS_PER_PAGE:-60}")"
+    out="$("$(gh_bin)" api "$endpoint" \
+             --jq ".workflow_runs[] | {path: \"$file\", status: .status, created_at: .created_at, event: .event, head_sha: .head_sha, head_branch: .head_branch}" 2>&1)"; grc=$?
     if [ "$grc" -ne 0 ]; then
       # A 404 IS AN ANSWER, and the opposite of a read fault: GitHub has no such
       # workflow, so it has certainly not fired. Passing that through as zero
@@ -628,12 +640,20 @@ print(best[1] if best else "")
 # "in flight", it is dead — counting it would suppress the dispatch for good and
 # hand back a laundered green, which is the whole failure this file exists for.
 in_flight() { # <basename> <now-epoch> -> prints the run id, 0 if one is running
-  local file="$1" now="$2" out rid rst rts re
-  out="$("$(gh_bin)" api "repos/$REPO/actions/workflows/$file/runs?per_page=10" \
-           --jq '.workflow_runs[] | "\(.id) \(.status) \(.created_at)"' 2>/dev/null)"
-  while read -r rid rst rts; do
+  local file="$1" now="$2" endpoint out rid rst rts event branch re
+  endpoint="$(workflow_runs_endpoint "$file" "per_page=10")"
+  out="$("$(gh_bin)" api "$endpoint" \
+           --jq '.workflow_runs[] | "\(.id) \(.status) \(.created_at) \(.event) \(.head_branch)"' 2>/dev/null)"
+  while read -r rid rst rts event branch; do
     [ -n "$rid" ] || continue
     [ "$rst" = "completed" ] && continue
+    if [ "$file" = "stale-verdict-watch.yml" ]; then
+      [ "$branch" = "main" ] || continue
+      case "$event" in
+        schedule|workflow_dispatch) ;;
+        *) continue ;;
+      esac
+    fi
     re="$(iso_to_epoch "$rts")" || continue
     [ "$(( now - re ))" -gt $(( 1440 * 60 )) ] && continue
     printf '%s\n' "$rid"; return 0
@@ -650,15 +670,16 @@ EOF
 # mistake the queued-row trap above exists to refuse. 120 s of slack absorbs the
 # clock skew between the runner and GitHub, nothing more.
 try_dispatch() { # <basename> <now-epoch>
-  local file="$1" now="$2" out grc t=0 rid rts re gh tries sleep_s
+  local file="$1" now="$2" endpoint out grc t=0 rid rts re gh tries sleep_s
   gh="$(gh_bin)"; tries="$(poll_tries)"; sleep_s="$(poll_sleep)"
   out="$("$gh" workflow run "$file" --repo "$REPO" --ref main 2>&1)"; grc=$?
   if [ "$grc" -ne 0 ]; then
     printf 'the dispatch call itself failed (%s)\n' "$(printf '%s' "$out" | head -1)"
     return 1
   fi
+  endpoint="$(workflow_runs_endpoint "$file" "event=workflow_dispatch&per_page=5")"
   while [ "$t" -lt "$tries" ]; do
-    out="$("$gh" api "repos/$REPO/actions/workflows/$file/runs?event=workflow_dispatch&per_page=5" \
+    out="$("$gh" api "$endpoint" \
              --jq '.workflow_runs[] | "\(.id) \(.created_at)"' 2>/dev/null)"
     while read -r rid rts; do
       [ -n "$rid" ] || continue
@@ -762,17 +783,22 @@ check_overdue() {
     # $rc: a delivery shortfall is a second verdict, not a scream, and it must
     # not be able to mask or be masked by the age answer that follows it.
     cadence_verdict "$file" "$interval" "$rows" "$now"
-    # The newest run that is EVIDENCE of a firing: any status except a queued
-    # row older than 24 h (1440 minutes).
+    # A firing must be eligible to produce the watched verdict. The stale
+    # verdict workflow runs only its harness on PRs and reports issues on main.
     newest="$(printf '%s\n' "$rows" | grep -F "\"$file\"" | python3 -c '
 import json, sys, datetime
 now = float(sys.argv[1])
+file = sys.argv[2]
 best = None
 for line in sys.stdin:
     line = line.strip()
     if not line: continue
     try: o = json.loads(line)
     except json.JSONDecodeError: continue
+    if file == "stale-verdict-watch.yml" and (
+        o.get("head_branch") != "main" or o.get("event") not in ("schedule", "workflow_dispatch")
+    ):
+        continue
     ts = o.get("created_at")
     try:
         e = datetime.datetime.fromisoformat(ts.replace("Z", "+00:00")).timestamp()
@@ -782,7 +808,7 @@ for line in sys.stdin:
         continue
     if best is None or e > best: best = e
 print(int(best) if best is not None else "")
-' "$now" 2>/dev/null)"
+' "$now" "$file" 2>/dev/null)"
     bound=$(( interval * OVERDUE_FACTOR ))
     if [ -z "$newest" ]; then
       # THE ONE EXEMPTION, and it is not a judgement call: the workflow that is
@@ -937,13 +963,13 @@ EOF
   cat > "$tmp/fresh.ndjson" <<'FIX'
 {"path": "main-gate-watch.yml", "status": "completed", "created_at": "2026-09-03T11:40:00Z"}
 {"path": "breakglass-watch.yml", "status": "completed", "created_at": "2026-09-03T11:41:00Z"}
-{"path": "stale-verdict-watch.yml", "status": "completed", "created_at": "2026-09-03T11:42:00Z"}
+{"path": "stale-verdict-watch.yml", "status": "completed", "created_at": "2026-09-03T11:42:00Z", "event": "schedule", "head_branch": "main"}
 {"path": "main-red-owner.yml", "status": "completed", "created_at": "2026-09-03T11:43:00Z"}
 {"path": "task-lease-renew.yml", "status": "in_progress", "created_at": "2026-09-03T11:50:00Z"}
 {"path": "cron-overdue-probe.yml", "status": "completed", "created_at": "2026-09-03T11:45:00Z"}
 FIX
   out="$(RUNS_FILE="$tmp/fresh.ndjson" NOW_ISO="$NOW" check_overdue 2>&1)"; rc=$?
-  if [ "$rc" = "0" ]; then
+  if [ "$rc" = "0" ] && grep -q 'stale-verdict-watch.yml.*newest run 18m old, inside the 90m bound' <<<"$out"; then
     pass=$((pass+1)); echo "  ok   c2 every critical workflow with a run in the last 20m passes — the probe is quiet when cron is healthy"
   else
     fail=$((fail+1)); echo "  FAIL c2 a healthy fixture reddened (rc=$rc):"; printf '%s\n' "$out" | sed 's/^/       /'
@@ -959,7 +985,7 @@ FIX
   # || exit 2` and there was no cron verdict at all.
   cat > "$tmp/drift-lag.ndjson" <<'FIX'
 {"path": "breakglass-watch.yml", "status": "completed", "created_at": "2026-09-03T11:41:00Z"}
-{"path": "stale-verdict-watch.yml", "status": "completed", "created_at": "2026-09-03T11:42:00Z"}
+{"path": "stale-verdict-watch.yml", "status": "completed", "created_at": "2026-09-03T11:42:00Z", "event": "schedule", "head_branch": "main"}
 {"path": "main-red-owner.yml", "status": "completed", "created_at": "2026-09-03T11:43:00Z"}
 {"path": "task-lease-renew.yml", "status": "completed", "created_at": "2026-09-03T09:00:00Z"}
 {"path": "cron-overdue-probe.yml", "status": "completed", "created_at": "2026-09-03T11:45:00Z"}
@@ -1045,7 +1071,7 @@ FIX
   cat > "$tmp/report-gap.ndjson" <<'FIX'
 {"path": "main-gate-watch.yml", "status": "completed", "created_at": "2026-09-03T11:40:00Z"}
 {"path": "breakglass-watch.yml", "status": "completed", "created_at": "2026-09-03T11:41:00Z"}
-{"path": "stale-verdict-watch.yml", "status": "completed", "created_at": "2026-09-03T11:42:00Z"}
+{"path": "stale-verdict-watch.yml", "status": "completed", "created_at": "2026-09-03T11:42:00Z", "event": "schedule", "head_branch": "main"}
 {"path": "main-red-owner.yml", "status": "completed", "created_at": "2026-09-03T11:43:00Z"}
 {"path": "task-lease-renew.yml", "status": "completed", "created_at": "2026-09-03T11:50:00Z"}
 {"path": "cron-overdue-probe.yml", "status": "completed", "created_at": "2026-09-03T11:45:00Z"}
@@ -1092,7 +1118,7 @@ FIX
   cat > "$tmp/phantom.ndjson" <<'FIX'
 {"path": "main-gate-watch.yml", "status": "queued", "created_at": "2026-08-07T09:08:43Z"}
 {"path": "breakglass-watch.yml", "status": "completed", "created_at": "2026-09-03T11:41:00Z"}
-{"path": "stale-verdict-watch.yml", "status": "completed", "created_at": "2026-09-03T11:42:00Z"}
+{"path": "stale-verdict-watch.yml", "status": "completed", "created_at": "2026-09-03T11:42:00Z", "event": "schedule", "head_branch": "main"}
 {"path": "main-red-owner.yml", "status": "completed", "created_at": "2026-09-03T11:43:00Z"}
 {"path": "task-lease-renew.yml", "status": "completed", "created_at": "2026-09-03T11:50:00Z"}
 {"path": "cron-overdue-probe.yml", "status": "completed", "created_at": "2026-09-03T11:45:00Z"}
@@ -1131,7 +1157,7 @@ FIX
   cat > "$tmp/lag92.ndjson" <<'FIX'
 {"path": "main-gate-watch.yml", "status": "completed", "created_at": "2026-09-03T10:28:00Z"}
 {"path": "breakglass-watch.yml", "status": "completed", "created_at": "2026-09-03T11:41:00Z"}
-{"path": "stale-verdict-watch.yml", "status": "completed", "created_at": "2026-09-03T11:42:00Z"}
+{"path": "stale-verdict-watch.yml", "status": "completed", "created_at": "2026-09-03T11:42:00Z", "event": "schedule", "head_branch": "main"}
 {"path": "main-red-owner.yml", "status": "completed", "created_at": "2026-09-03T11:43:00Z"}
 {"path": "task-lease-renew.yml", "status": "completed", "created_at": "2026-09-03T11:50:00Z"}
 {"path": "cron-overdue-probe.yml", "status": "completed", "created_at": "2026-09-03T11:45:00Z"}
@@ -1308,6 +1334,52 @@ STUB
     fail=$((fail+1)); echo "  FAIL c8f2 a phantom queued row suppressed the dispatch permanently (rc=$rc, log=$(cat "$tmp/dispatch.log")):"; printf '%s\n' "$out" | sed 's/^/       /'
   fi
 
+  # c8i — Only scheduled and dispatched runs on main can fill the live verdict
+  # slot. A PR harness can have a head branch named main if it comes from a fork.
+  sed '/"path": "stale-verdict-watch.yml"/s/11:42:00Z/10:28:00Z/' \
+    "$tmp/fresh.ndjson" > "$tmp/stale-verdict-lag.ndjson"
+  cat >> "$tmp/stale-verdict-lag.ndjson" <<'FIX'
+{"path": "stale-verdict-watch.yml", "status": "completed", "created_at": "2026-09-03T11:58:00Z", "event": "pull_request", "head_branch": "main"}
+{"path": "stale-verdict-watch.yml", "status": "completed", "created_at": "2026-09-03T11:57:00Z", "event": "workflow_dispatch", "head_branch": "topic"}
+{"path": "stale-verdict-watch.yml", "status": "completed", "created_at": "2026-09-03T11:56:00Z", "event": "push", "head_branch": "main"}
+FIX
+  out="$(DISPATCH=0 RUNS_FILE="$tmp/stale-verdict-lag.ndjson" NOW_ISO="$NOW" check_overdue 2>&1)"; rc=$?
+  if [ "$rc" = "1" ] && grep -q 'OVERDUE  stale-verdict-watch.yml.*newest run is 92m old' <<<"$out"; then
+    pass=$((pass+1)); echo "  ok   c8i the age check ignores PR harnesses, topic dispatches and old push triggers"
+  else
+    fail=$((fail+1)); echo "  FAIL c8i the age check lost the 92m-old main verdict (rc=$rc):"; printf '%s\n' "$out" | sed 's/^/       /'
+  fi
+
+  local ineligible_queue
+  ineligible_queue="$(cat <<'FIX'
+10001 queued 2026-09-03T11:59:00Z pull_request main
+10002 in_progress 2026-09-03T11:59:00Z workflow_dispatch topic
+10003 queued 2026-09-03T11:59:00Z push main
+FIX
+)"
+  : > "$tmp/dispatch.log"
+  out="$(STUB_IN_FLIGHT="$ineligible_queue" STUB_LOG="$tmp/dispatch.log" \
+         RUNS_FILE="$tmp/stale-verdict-lag.ndjson" NOW_ISO="$NOW" check_overdue 2>&1)"; rc=$?
+  if [ "$rc" = "0" ] && grep -q 'stale-verdict-watch.yml.*DISPATCHED it: run 99887766' <<<"$out" \
+     && grep -q '^workflow run stale-verdict-watch.yml --repo .* --ref main$' "$tmp/dispatch.log"; then
+    pass=$((pass+1)); echo "  ok   c8i2 the in-flight guard ignores the queue entries that cannot deliver a main verdict"
+  else
+    fail=$((fail+1)); echo "  FAIL c8i2 the fallback did not dispatch on main (rc=$rc):"; printf '%s\n' "$out" | sed 's/^/       /'
+  fi
+
+  local event
+  for event in schedule workflow_dispatch; do
+    : > "$tmp/dispatch.log"
+    out="$(STUB_IN_FLIGHT="$(printf '%s\n' "$ineligible_queue" "10004 queued 2026-09-03T11:59:00Z $event main")" \
+           STUB_LOG="$tmp/dispatch.log" RUNS_FILE="$tmp/stale-verdict-lag.ndjson" NOW_ISO="$NOW" check_overdue 2>&1)"; rc=$?
+    if [ "$rc" = "0" ] && grep -q 'stale-verdict-watch.yml.*run 10004 is in flight RIGHT NOW' <<<"$out" \
+       && [ ! -s "$tmp/dispatch.log" ]; then
+      pass=$((pass+1)); echo "  ok   c8i3 a queued $event run on main suppresses the fallback"
+    else
+      fail=$((fail+1)); echo "  FAIL c8i3 the in-flight guard missed the $event run on main (rc=$rc):"; printf '%s\n' "$out" | sed 's/^/       /'
+    fi
+  done
+
   # c8d — THE MUTATION THAT MATTERS: cut the dispatch call out of a COPY of this
   # script and the 92m fixture must go back to red. Run as a whole program, so
   # the mutant's verdict is the process exit code, not an internal one.
@@ -1353,7 +1425,7 @@ STUB
   cat > "$tmp/chronic-late.ndjson" <<'FIX'
 {"path": "main-gate-watch.yml", "status": "completed", "created_at": "2026-09-03T11:40:00Z", "event": "schedule"}
 {"path": "breakglass-watch.yml", "status": "completed", "created_at": "2026-09-03T11:41:00Z", "event": "schedule"}
-{"path": "stale-verdict-watch.yml", "status": "completed", "created_at": "2026-09-03T11:42:00Z", "event": "schedule"}
+{"path": "stale-verdict-watch.yml", "status": "completed", "created_at": "2026-09-03T11:42:00Z", "event": "schedule", "head_branch": "main"}
 {"path": "main-red-owner.yml", "status": "completed", "created_at": "2026-09-03T11:43:00Z", "event": "schedule"}
 {"path": "cron-overdue-probe.yml", "status": "completed", "created_at": "2026-09-03T11:45:00Z", "event": "schedule"}
 {"path": "task-lease-renew.yml", "status": "completed", "created_at": "2026-09-03T11:58:00Z", "event": "schedule"}
