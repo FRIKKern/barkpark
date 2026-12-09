@@ -69,6 +69,7 @@ defmodule BarkparkWeb.Studio.Desk.FieldSlots do
       title={title(@field, @name)}
       count={@comments.count}
       href={@comments.href}
+      post?={@comments.post?}
     />
     """
   end

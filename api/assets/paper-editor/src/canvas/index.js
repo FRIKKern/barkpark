@@ -601,7 +601,8 @@ class BpPaperCanvas extends HTMLElement {
   }
 
   _canSaveMaster(node) {
-    return slashPaletteMethods._canSaveMaster.call(this, node);
+    return slashPaletteMethods._canSaveMaster.call(this, node) &&
+      !this._mastersRoot().querySelector("[data-paper-masters][data-publish-refused]");
   }
 
   _saveMaster(node) {

@@ -133,6 +133,7 @@ defmodule BarkparkWeb.ContributorPaperMasterTest do
           scoped_studio("/d/#{@dataset}/studio/paper/#{ctx.slug}")
         )
 
+      assert has_element?(view, "#bp-paper-masters[data-publish-refused]")
       render_hook(view, "paper-save-master", %{"block_id" => "cpm-sec"})
       assert Masters.list_for_paper(ctx.paper) == []
     end
@@ -145,6 +146,7 @@ defmodule BarkparkWeb.ContributorPaperMasterTest do
           scoped_studio("/d/#{@dataset}/studio/paper/#{ctx.slug}")
         )
 
+      assert has_element?(view, "#bp-paper-masters:not([data-publish-refused])")
       render_hook(view, "paper-save-master", %{"block_id" => "cpm-sec"})
       assert [_] = Masters.list_for_paper(ctx.paper)
     end
