@@ -7,7 +7,13 @@ const read = (path) => readFileSync(new URL(path, import.meta.url), "utf8");
 const phoenix = read("../../priv/static/assets/phoenix.js");
 const liveView = read("../../priv/static/assets/phoenix_live_view.js");
 const formUpdates = read("../../priv/static/assets/bp-array-focus.js");
+const pendingSwitch = read("../../priv/static/assets/bp-pending-switch.js");
 const layout = read("../../lib/barkpark_web/layouts/root.html.heex");
+const switchScriptAt = layout.indexOf('<script src={BarkparkWeb.StaticAssets.path("bp-pending-switch.js")}></script>');
+assert.ok(
+  switchScriptAt >= 0 && switchScriptAt < layout.indexOf("let liveSocket ="),
+  "the layout loads the pending-switch script before creating the LiveSocket",
+);
 const callback = layout.match(/onBeforeElUpdated: (\(fromEl, toEl\) => \{[\s\S]*?\n        \}),/);
 assert.ok(callback, "the layout defines the LiveSocket patch callback");
 assert.match(layout, /window\.BarkparkTrackSwitchDebounce\?\.\(liveSocket\);\s+liveSocket\.connect\(\);/);
@@ -29,6 +35,7 @@ function page(t, initial) {
   window.eval(phoenix);
   window.eval(liveView);
   window.eval(formUpdates);
+  window.eval(pendingSwitch);
 
   const socket = new window.LiveView.LiveSocket("/live", window.Phoenix.Socket, {
     dom: { onBeforeElUpdated: window.eval(`(${callback[1]})`) },
