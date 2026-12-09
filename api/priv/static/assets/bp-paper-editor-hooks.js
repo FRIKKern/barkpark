@@ -738,6 +738,11 @@
     return null;
   }
 
+  function bpPaperRevisionIsOlder(rev, order, baseRev, baseOrder) {
+    if (order != null && baseOrder != null) return order < baseOrder;
+    return typeof rev === "number" && typeof baseRev === "number" && rev < baseRev;
+  }
+
   function bpPaperReplyFrom(results) {
     if (!Array.isArray(results) || results.length === 0) return null;
     const replies = results
@@ -998,6 +1003,7 @@
       const mutationQueue = [];
       const mutationById = new Map();
       const ownRevisions = new Map();
+      const blockRevisions = new Map();
       const quarantinedEchoes = [];
       const detachedReferenceDrafts = [];
       const contextualHistory = { undo: [], redo: [] };
@@ -1012,8 +1018,8 @@
         main.querySelector("[data-paper-doc-key]");
       let documentKey = initialCarrier?.dataset.paperDocKey || null;
       let confirmedRevision = bpPaperRevisionFrom(initialCarrier);
-      // The last revision the server announced with bp:document-revision; every
-      // member hears the same push, the coordinator observes it once.
+      let confirmedOrder = null;
+      // Every hook hears the same document revision announcement.
       let announcedRevision = null;
 
       const historyStack = (direction) => contextualHistory[direction];
@@ -1194,7 +1200,28 @@
       const authoredRevisionFor = (source, record) => {
         const focused = nativeFocusBaselines.get(source);
         if (focused?.key === record.documentKey) return focused.rev;
+        const block = blockRevisions.get(source);
+        if (block?.key === record.documentKey) return block.rev;
         return record.documentKey === documentKey ? confirmedRevision : record.documentRevision;
+      };
+
+      const advanceBlockRevisions = (base, rev, savedEntry) => {
+        const savedSource = savedEntry?.source;
+        // A sibling can follow an acknowledged save only from a shared base.
+        for (const [source, block] of blockRevisions) {
+          if (block.key !== documentKey || (source !== savedSource && block.rev !== base)) continue;
+          block.rev = rev;
+          block.order = confirmedOrder;
+          const record = sources.get(source);
+          if (record?.authoredRev === base) record.authoredRev = rev;
+        }
+        for (const entry of mutationQueue) {
+          if (blockRevisions.get(entry.source)?.key === documentKey &&
+              !entry.attempted && (entry.ifRev === base ||
+                (entry.source === savedSource && entry.ifRev === savedEntry?.authoredRev))) {
+            entry.ifRev = rev;
+          }
+        }
       };
 
       coordinator = {
@@ -1225,9 +1252,7 @@
         register(member) {
           members.add(member);
           member._bpPaperExitCoordinator = coordinator;
-          // Publish moves a non-paper document's revision outside the save path
-          // (no reply carries it); the server announces it so the next save is
-          // based on it instead of pausing for review (task-904659f0c8145633).
+          // Publish announces its new revision outside the save lane.
           member.handleEvent?.("bp:document-revision", (payload) =>
             coordinator._observeAnnouncedRevision(payload, member.el));
           const carrier = member.el.closest?.("[data-paper-doc-key]");
@@ -1242,7 +1267,12 @@
           }
           return coordinator;
         },
+        registerBlock(source) {
+          const identity = identityFor(source);
+          if (typeof identity.rev === "string") blockRevisions.set(source, identity);
+        },
         release(member) {
+          blockRevisions.delete(member.el);
           members.delete(member);
           member._bpPaperExitCoordinator = null;
           if (members.size) return;
@@ -1298,9 +1328,7 @@
           }
           if (!record.dirty && record.active === 0) sources.delete(token.source);
         },
-        // The token of the newest dirty mark on `source` (null when clean). A
-        // caller that has just proven the source holds nothing to save settles
-        // with it; a newer input mints a new token, so it can never clear that.
+        // A no-op may settle only the draft represented by its dirty token.
         dirtyTokenFor(source) {
           return sources.get(source)?.dirtyToken ?? null;
         },
@@ -1494,14 +1522,17 @@
             if (record && record.authoredRev === undefined) {
               record.authoredRev = authoredRevisionFor(source, record);
             }
+            const authoredRev = record?.authoredRev ?? confirmedRevision;
+            const block = blockRevisions.get(source);
             entry = {
               source, requestId, payload, send, onResult, reviewRequired, kind,
               trackDraft, historyDirection, historyStep, terminalOnHalt, rebaseSafe,
               documentKey: record?.documentKey ?? documentKey,
-              authoredRev: record?.authoredRev ?? confirmedRevision,
-              ifRev: mutationQueue.length || (record?.documentKey ?? documentKey) !== documentKey
-                ? undefined
-                : record?.authoredRev ?? confirmedRevision,
+              authoredRev,
+              ifRev: block || (!mutationQueue.length &&
+                (record?.documentKey ?? documentKey) === documentKey)
+                ? authoredRev
+                : undefined,
               expiresAt: Date.now() + PAPER_OP_RETRY_TTL_MS,
               waiters: [],
             };
@@ -1528,8 +1559,8 @@
           return promise;
         },
         observeRevision({
-          rev, requestId, apply, observedDocumentKey, source, reloadOnLatest = false,
-          deferConflict = null,
+          rev, order = null, requestId, apply, observedDocumentKey, source, reloadOnLatest = false,
+          deferConflict = null, blockSnapshot = false,
         }) {
           if (rev == null) return false;
           if (observedDocumentKey && observedDocumentKey !== documentKey) {
@@ -1544,23 +1575,49 @@
             });
             return false;
           }
+          const block = blockSnapshot && blockRevisions.get(source);
+          if (block?.key === documentKey && apply) {
+            const install = apply;
+            apply = (mode) => {
+              if (mode === "own-stale" ||
+                  bpPaperRevisionIsOlder(rev, order, block.rev, block.order) ||
+                  (mode !== "external-resync" && !requestId &&
+                    coordinator.firstUnsavedWithin(source))) return;
+              if (install(mode) === false) return false;
+              block.rev = rev;
+              block.order = order ?? block.order;
+              return true;
+            };
+          }
           if (requestId && ownRevisions.get(requestId) === rev) {
             apply?.(rev === confirmedRevision ? "own" : "own-stale");
             return true;
           }
+          if (bpPaperRevisionIsOlder(rev, order, confirmedRevision, confirmedOrder)) return false;
           if (rev === confirmedRevision) {
-            if (!coordinator.hasUnsaved()) apply?.("current");
+            confirmedOrder = order ?? confirmedOrder;
+            if (block && !requestId && coordinator.firstUnsavedWithin(source)) {
+              quarantinedEchoes.push({ rev, order, apply, documentKey, source });
+            } else if (block || !coordinator.hasUnsaved()) {
+              apply?.("current");
+            }
             return true;
           }
           if (mutationQueue.length || coordinator.hasUnsaved()) {
+            // Clean Beta blocks can display peer edits while drafts stay pinned.
+            if (block) apply?.("external");
             quarantinedEchoes.push({
-              rev, requestId, apply, documentKey, reloadOnLatest, source,
+              rev, order, requestId, apply, documentKey, reloadOnLatest, source,
             });
-            // A source whose unsaved edits touch nothing the other session
-            // changed (the paper canvas, task-e0987185b4de61e3) shows no
-            // conflict: its save is refused on the old revision and rebased.
-            const deferred = !reloadOnLatest && typeof deferConflict === "function" &&
-              deferConflict() === true;
+            if (block && conflict?.source === source && !conflict.reloadOnLatest &&
+                !bpPaperRevisionIsOlder(rev, order, conflict.currentRev, conflict.currentOrder)) {
+              conflict.currentRev = rev;
+              conflict.currentOrder = order;
+              coordinator._renderConflict();
+            }
+            // Let the canvas try to rebase disjoint edits before showing review.
+            const deferred = block || (!reloadOnLatest && typeof deferConflict === "function" &&
+              deferConflict() === true);
             if (!mutationActive && !reloadOnLatest && !deferred) {
               for (const [fallbackSource, fallbackRecord] of sources) {
                 if (!fallbackRecord.dirty ||
@@ -1588,6 +1645,7 @@
             return false;
           }
           confirmedRevision = rev;
+          confirmedOrder = order;
           apply?.("external");
           return true;
         },
@@ -1597,11 +1655,16 @@
         const rev = payload?.rev;
         if (rev == null || rev === announcedRevision) return false;
         announcedRevision = rev;
-        return coordinator.observeRevision({
+        const previous = confirmedRevision;
+        const observed = coordinator.observeRevision({
           rev,
+          order: payload.snapshot_order,
           observedDocumentKey: payload.document_key,
           source,
+          deferConflict: () => payload.block_snapshot === true,
         });
+        if (observed && !payload.block_snapshot) advanceBlockRevisions(previous, rev);
+        return observed;
       };
       coordinator._resolveWaiters = (entry, saved) => {
         const waiters = entry.waiters.splice(0);
@@ -1797,15 +1860,7 @@
         });
         return true;
       };
-      // A PaperFieldBlock form (form[data-paper-field-flush]) writes the whole
-      // value of the one block it renders, and no other editor surface holds
-      // that block. When this page's own save lands on either side of such a
-      // form, a draft elsewhere that was authored on exactly the revision the
-      // save started from cannot overlap it: advance that draft's base to the
-      // acknowledged revision. Without this, typing a field and then a heading
-      // sends the heading on a base the author's own field save superseded and
-      // the server refuses it as a conflict (task-e9205d55fc79976e). Any echo
-      // this page does not own keeps the conservative path: nothing advances.
+      // A local save can advance a disjoint draft on the same base when no peer echo is pending.
       coordinator._advanceFieldFormPeers = (entry) => {
         if (entry.ifRev == null || confirmedRevision == null ||
             entry.documentKey !== documentKey) return;
@@ -1814,13 +1869,7 @@
           echo.requestId !== entry.requestId && echo.rev !== confirmedRevision);
         if (externalRevisionPending) return;
         const fieldForm = (source) => source?.matches?.("form[data-paper-field-flush]") === true;
-        // The canvas runs and the per-block editors split the paper's top-level
-        // blocks between them, each block owned by exactly one surface, so one
-        // surface's save cannot overlap a draft in another either. Without this,
-        // typing in a canvas paragraph and then (before that save landed) in a
-        // table cell sent the cell on the base the page's own canvas save had
-        // just superseded; the server refused it as a conflict, "Save failed"
-        // stayed up and the cell edit was never stored (dogfood 2026-10-03).
+        // Canvas runs and per-block editors own disjoint top-level blocks.
         const blockSurface = (source) => source?.matches?.(
           '[phx-hook="BarkparkPaperCanvas"], [phx-hook="BarkparkPaperEditor"]',
         ) === true;
@@ -1899,6 +1948,7 @@
       coordinator._resetIdentity = ({ key, rev }) => {
         documentKey = key || null;
         confirmedRevision = rev ?? null;
+        confirmedOrder = null;
         nativeFocusBaselines = new WeakMap();
         ownRevisions.clear();
         quarantinedEchoes.length = 0;
@@ -1932,18 +1982,18 @@
           }
         }
         const applicable = candidates.filter((echo) =>
-          typeof confirmedRevision === "number" && typeof echo.rev === "number"
-            ? echo.rev > confirmedRevision
-            : echo.rev !== confirmedRevision,
+          echo.rev !== confirmedRevision &&
+          !bpPaperRevisionIsOlder(echo.rev, echo.order, confirmedRevision, confirmedOrder),
         );
         if (!applicable.length) return false;
         const newest = applicable.reduce((current, candidate) =>
-          typeof current.rev === "number" && typeof candidate.rev === "number"
-            ? (candidate.rev > current.rev ? candidate : current)
+          bpPaperRevisionIsOlder(candidate.rev, candidate.order, current.rev, current.order)
+            ? current
             : candidate,
         );
         const latest = applicable.filter((echo) => echo.rev === newest.rev);
         confirmedRevision = newest.rev;
+        confirmedOrder = newest.order;
         latest.forEach((echo) => echo.apply?.("external"));
         return true;
       };
@@ -2227,6 +2277,8 @@
           snapshot?.countValues?.some(([name]) => PAPER_POSITIONAL_COLLECTION_PARAM.test(name)) === true;
         conflict = {
           currentRev: reply?.current_rev,
+          currentOrder: quarantinedEchoes.findLast((echo) =>
+            echo.rev === reply?.current_rev && echo.order != null)?.order,
           reply,
           source: conflictSource,
           documentKey: sourceDocumentKey || conflictEntry?.documentKey ||
@@ -2406,12 +2458,7 @@
         const openDetail = banner.querySelector("[data-conflict-detail]:not([hidden])");
         if (openDetail) renderDetail();
       };
-      // Another session saved first and the server refused this batch on the
-      // old revision (task-e0987185b4de61e3). When the batch's id-keyed ops
-      // touch nothing that session changed, resend it on the newer revision
-      // without a banner: both edits land. Bounded, so two writers racing on
-      // the same run cannot loop; past the bound, or on any overlap, the
-      // ordinary conflict (Keep mine / Use latest) is shown.
+      // Retry disjoint canvas edits at the store revision. Overlap or repeated races require review.
       coordinator._autoRebase = (entry, reply) => {
         if (reply?.conflict !== true || reply?.request_id !== entry.requestId) return false;
         const rev = reply.current_rev;
@@ -2465,6 +2512,7 @@
           return false;
         }
         const chosenRecord = sources.get(chosenSource);
+        const chosenBlock = blockRevisions.has(chosenSource);
         const reloadBoundary = conflict?.reloadOnLatest
           ? chosenSource?.closest?.("[data-paper-terminal-boundary]")
           : null;
@@ -2474,14 +2522,13 @@
             !chosenSource.matches?.('[phx-hook="BarkparkPaperCanvas"], [phx-hook="BarkparkPaperEditor"]')),
         );
         const latestRevision = conflict?.currentRev ?? quarantinedEchoes.at(-1)?.rev;
-        const latestRevisionIsCurrentOrNewer = !(
-          typeof confirmedRevision === "number" && typeof latestRevision === "number" &&
-          latestRevision < confirmedRevision
-        );
         const latest = quarantinedEchoes.filter((echo) =>
           echo.rev === latestRevision &&
           (!echo.documentKey || echo.documentKey === conflict?.documentKey),
         );
+        const latestOrder = latest.findLast((echo) => echo.order != null)?.order;
+        const latestRevisionIsCurrentOrNewer =
+          !bpPaperRevisionIsOlder(latestRevision, latestOrder, confirmedRevision, confirmedOrder);
         for (let index = mutationQueue.length - 1; index >= 0; index--) {
           const entry = mutationQueue[index];
           if (entry.source !== chosenSource) continue;
@@ -2533,20 +2580,26 @@
         let replacedChosenSource = false;
         if (latestRevision != null && latestRevisionIsCurrentOrNewer) {
           confirmedRevision = latestRevision;
+          confirmedOrder = latestOrder ?? confirmedOrder;
           if (!reloadBoundary) latest.forEach((echo) => {
-            if (typeof echo.apply !== "function") return;
-            echo.apply("external-resync");
-            if (echo.source === chosenSource) replacedChosenSource = true;
+            if ((chosenBlock && echo.source !== chosenSource) ||
+                typeof echo.apply !== "function") return;
+            if (echo.apply("external-resync") !== false && echo.source === chosenSource) {
+              replacedChosenSource = true;
+            }
           });
         }
         for (let index = quarantinedEchoes.length - 1; index >= 0; index--) {
           const echo = quarantinedEchoes[index];
+          if (chosenBlock && echo.source !== chosenSource) continue;
           if (!echo.documentKey || echo.documentKey === documentKey) {
             quarantinedEchoes.splice(index, 1);
           }
         }
         mutationQueue.forEach((entry) => {
-          if (entry.documentKey === documentKey) entry.ifRev = undefined;
+          if (!chosenBlock && entry.documentKey === documentKey && !blockRevisions.has(entry.source)) {
+            entry.ifRev = undefined;
+          }
         });
         if (requiresReload) reloadWhenClean = true;
         coordinator._renderConflict();
@@ -2556,9 +2609,7 @@
           coordinator._reloadIfClean();
           return;
         }
-        // Only an applied replacement with no other retained work resolves the
-        // authoritative failure. A revision number alone is not remote content;
-        // another source may own a terminal warning without a queued mutation.
+        // Clear the failure only after replacing its source and settling all other work.
         if (replacedChosenSource && !coordinator.hasUnsaved() &&
             !mutationActive && !mutationQueue.length) {
           setSaveStatus("", true);
@@ -2588,6 +2639,7 @@
           return;
         }
         if (entry.ifRev === undefined) entry.ifRev = confirmedRevision;
+        entry.attempted = true;
         const wire = { ...entry.payload, request_id: entry.requestId };
         if (entry.ifRev != null) wire.if_rev = entry.ifRev;
         const token = entry.trackDraft === false ? null : coordinator.beginSave(entry.source);
@@ -2627,6 +2679,8 @@
           }
           if (saved) {
             confirmedRevision = reply.rev ?? confirmedRevision;
+            confirmedOrder = reply.snapshot_order ?? confirmedOrder;
+            advanceBlockRevisions(entry.ifRev, confirmedRevision, entry);
             const focused = nativeFocusBaselines.get(entry.source);
             if (focused?.key === entry.documentKey) focused.rev = confirmedRevision;
             ownRevisions.set(entry.requestId, confirmedRevision);
@@ -2644,20 +2698,22 @@
             if (continuingSource?.dirty &&
                 continuingSource.documentKey === entry.documentKey &&
                 !entry.source.matches?.(".bp-paper-edit-form[phx-change]")) {
-              // Canvas/native adapters may synchronously enqueue work retained
-              // behind this exact batch from onResult. Give only that same source
-              // the acknowledged base before its adapter creates the next entry.
+              // Advance this source before its result handler can enqueue more edits.
               continuingSource.authoredRev = confirmedRevision;
             }
             coordinator._notifyResult(entry, true, reply);
             coordinator._resolveWaiters(entry, true);
             for (let i = quarantinedEchoes.length - 1; i >= 0; i--) {
               const echo = quarantinedEchoes[i];
-              if ((echo.requestId === entry.requestId ||
-                   (!echo.reloadOnLatest && echo.rev === confirmedRevision)) &&
-                  (!echo.documentKey || echo.documentKey === documentKey)) {
+              if (echo.documentKey && echo.documentKey !== documentKey) continue;
+              if (echo.requestId === entry.requestId ||
+                  (!echo.reloadOnLatest && echo.rev === confirmedRevision)) {
                 quarantinedEchoes.splice(i, 1);
                 echo.apply?.("own");
+              } else if (!echo.reloadOnLatest &&
+                  (bpPaperRevisionIsOlder(echo.rev, echo.order, confirmedRevision, confirmedOrder) ||
+                    (reply.snapshot_order != null && echo.order == null && echo.rev === entry.ifRev))) {
+                quarantinedEchoes.splice(i, 1);
               }
             }
             coordinator._advanceFieldFormPeers(entry);
@@ -3484,16 +3540,11 @@
     },
   };
 
-    // BarkparkPaperEditor — LV↔WC bridge for the per-block paper editor
-    // (<bp-paper-editor>). Mounted on the phx-update="ignore" wrapper that
-    // holds one custom element per rich-text block. The element emits a
-    // bubbling + composed `bp-op` CustomEvent whose detail is a portable-doc
-    // op ({op:"patch-block", id, patch}); we forward it verbatim to the
-    // server's `paper-op` handler. The server owns the model — no client
-    // state, no echo back into the WC.
+    // Routes per-block edits and stored blocks between LiveView and the ignored editor wrapper.
     Hooks.BarkparkPaperEditor = {
       mounted() {
         this._exitCoordinator = bpPaperExitCoordinator(this);
+        this._exitCoordinator?.registerBlock(this.el);
         this._pendingSaves = new Set();
         this._mutationEntries = [];
         const pushOp = (op, editor) => {
@@ -3594,11 +3645,7 @@
         };
         this.el.addEventListener("bp-flush-pending", this._onFlushPending);
 
-        // Slash menu (P3.3): the WC emits a bubbling/composed `bp-slash-insert`
-        // CustomEvent {detail:{type, afterId}} when the user picks a block type
-        // from the "/" popup. Forward it verbatim to the server's
-        // paper-slash-insert handler, which builds the block (default_block +
-        // insert-after) through the SAME paper_op pipeline patch-block uses.
+        // The slash menu inserts after the block through the same mutation pipeline.
         this._onSlash = (e) => {
           bpRunPaperAction(this._exitCoordinator, () =>
             bpPaperMutation(this, this.el, "paper-slash-insert", e.detail).promise
@@ -3606,17 +3653,7 @@
         };
         this.el.addEventListener("bp-slash-insert", this._onSlash);
 
-        // Wikilink autocomplete (P3.x): the WC owns the [[ popup and all
-        // trigger detection (parseOpenWikilink from wikilink-trigger.js).
-        // This hook only supplies candidates by round-tripping the live query
-        // to the server's `paper-wikilink-search` reply-event, which returns
-        // {results:[{title, id, type}]}. The WC property `wikilinkSource` is
-        // the injectable async source; when unset the popup never opens.
-        // Custom-element upgrade timing: the WC is server-rendered and already
-        // present in the DOM on mount (same as the bp:block-update handler
-        // below that queries it identically). We also register via
-        // customElements.whenDefined so the assignment lands even if the
-        // registry hasn't processed the tag yet, without assuming upgrade order.
+        // The editor owns the wikilink and tag menus. Wire search before or after element upgrade.
         const wc = this.el.querySelector("bp-paper-editor");
         const wireWikilinkSource = (el) => {
           el.wikilinkSource = (query) =>
@@ -3624,12 +3661,6 @@
               this.pushEvent("paper-wikilink-search", { query }, (reply) =>
                 resolve((reply && reply.results) || [])));
         };
-        // #tag autocomplete (P3.x): same shape as wikilinkSource, mirrored.
-        // The WC owns the # popup + all trigger detection (the tag sigil-
-        // boundary check); this hook only supplies candidates by round-tripping
-        // the live query to `paper-tag-search`, which replies {results:[name…]}
-        // (plain tag-name strings). `el.tagSource` is the injectable async
-        // source; unset → the popup never opens (read-mode / web embed).
         const wireTagSource = (el) => {
           el.tagSource = (query) =>
             new Promise((resolve) =>
@@ -3648,17 +3679,7 @@
           }
         });
 
-        // Inbound bridge: external broadcasts → in-place editor re-mount.
-        // The wrapper carries `phx-update="ignore"` (caret preservation), so
-        // a delta from another agent / the ingest endpoint never patches the
-        // editor on its own. StudioLive's handle_info({:paper_block,…}) pushes
-        // `bp:block-update` {block_id, block} via push_event/3; this listener
-        // filters by element id ("paper-ed-<block_id>") and calls the WC's
-        // `block` property setter, which calls `editor.commands.setContent(...)`
-        // to swap the TipTap document in place. The cursor is preserved across
-        // OTHER blocks' updates because we only touch the WC whose id matches.
-        // A self-originating echo lands here with the same content the WC just
-        // emitted, so setContent is a visual no-op.
+        // Only the matching wrapper receives the stored block or Table projection.
         this._onBlockUpdate = (payload) => {
           if (!payload || !payload.block_id) return;
           if (this.el.id !== `paper-ed-${payload.block_id}`) return; // not my block
@@ -3675,28 +3696,27 @@
           const apply = (mode) => {
             if (tableMode && typeof wc.applyTableProjection === "function") {
               if (mode === "external-resync") {
-                wc.resolveConflictWithServerBlock(nextBlock);
-              } else {
-                wc.applyTableProjection(nextBlock, {
-                  requestId: payload.request_id,
-                  rev: payload.rev,
-                });
+                return wc.resolveConflictWithServerBlock(nextBlock);
               }
-              return;
+              return wc.applyTableProjection(nextBlock, {
+                requestId: payload.request_id,
+                rev: payload.rev,
+              });
             }
             if (mode === "external-resync" &&
                 typeof wc.resolveConflictWithServerBlock === "function") {
-              wc.resolveConflictWithServerBlock(nextBlock);
-            } else {
-              wc.block = nextBlock;
+              return wc.resolveConflictWithServerBlock(nextBlock);
             }
+            wc.block = nextBlock;
           };
           this._exitCoordinator?.observeRevision({
             rev: payload.rev,
+            order: payload.snapshot_order,
             requestId: payload.request_id,
             apply,
             observedDocumentKey: this.el.closest?.("[data-paper-doc-key]")?.dataset.paperDocKey,
             source: this.el,
+            blockSnapshot: true,
           }) || (payload.rev == null && apply("legacy"));
         };
         this.handleEvent("bp:block-update", this._onBlockUpdate);
@@ -3711,25 +3731,11 @@
       }
     };
 
-    // BarkparkPaperCanvas — Phase-4 S2 LV↔WC bridge for the CONTINUOUS canvas
-    // (<bp-paper-canvas>). Mounted on the phx-update="ignore" wrapper that holds
-    // ONE custom element per maximal PROSE RUN (paragraph|heading|list). On mount
-    // it reads the run's blocks from the wrapper's `data-canvas-blocks` attribute
-    // (JSON) and assigns them to `el.blocks` (the element re-projects the whole
-    // run into its single ProseMirror document). The element emits a bubbling +
-    // composed `bp-canvas-ops` CustomEvent whose detail is {ops:[…]} — an ORDERED
-    // portable-doc op array (the run's cumulative diff). We forward detail verbatim
-    // to the server's `paper-ops` handler, which folds it through the SAME
-    // Patch.apply_patches + persist path the per-block `paper-op` uses. The server
-    // owns the model. Structure mirrors BarkparkPaperEditor; the existing editor
-    // hook is untouched (this is additive).
+    // Each ignored canvas wrapper mounts one prose run and sends ordered batches to paper-ops.
     Hooks.BarkparkPaperCanvas = {
       mounted() {
         this._exitCoordinator = bpPaperExitCoordinator(this);
-        // Seed the run into the element. Pre-upgrade-safe: assigning `el.blocks`
-        // before the custom-element definition upgrades the node lands as a plain
-        // own-property the element's connectedCallback reclaims (see the WC's
-        // _upgradeProperty). So set it whether or not the tag has upgraded yet.
+        // The element reclaims blocks set before custom element upgrade.
         const seedBlocks = (el) => {
           if (!el) return;
           const raw = this.el.dataset.canvasBlocks;
@@ -3737,17 +3743,10 @@
           try {
             el.blocks = JSON.parse(raw);
           } catch (_e) {
-            // Malformed payload — leave the element on its empty default rather
-            // than throw out of the hook's mount.
+            // Leave the empty default when the initial payload is malformed.
           }
         };
-        // PICKER FETCH-SCOPE (run-splitter tail): a field-image / field-reference
-        // riding this run mounts its client-side picker WC (bp-media-picker /
-        // bp-reference-picker) inside a canvas node-view; the node-view reads the
-        // dataset + bearer token off the <bp-paper-canvas> HOST element (data-dataset
-        // / data-token / data-scope-prefix) — the SAME scope the per-block picker
-        // render uses. Item-share-only editors carry data-picker-browse=false so
-        // they retain the current value without gaining a dataset browser.
+        // Pass the host dataset and token to embedded pickers. Item shares disable browsing.
         const seedScope = (el) => {
           if (!el) return;
           const ds = this.el.dataset.canvasDataset;

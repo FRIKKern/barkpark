@@ -93,3 +93,182 @@ edit(0, "three");
 assert.equal(calls[2].if_rev, "r-after", "a repeated announcement cannot roll the base back");
 
 console.log("ok document revision announcement: adopted, deduplicated, heard by every member");
+
+// Mount the real Beta editors so the review buttons, pending debounce, and
+// queued writes all go through the browser's save coordinator.
+for (const name of [
+  "customElements", "CustomEvent", "document", "DOMParser", "Element", "Event",
+  "EventTarget", "HTMLElement", "KeyboardEvent", "MouseEvent", "MutationObserver",
+  "Node", "NodeFilter", "Selection", "Text",
+]) globalThis[name] = window[name];
+globalThis.window = window;
+Object.defineProperty(globalThis, "navigator", { configurable: true, value: window.navigator });
+globalThis.getComputedStyle = window.getComputedStyle.bind(window);
+window.BP_PAPER_EDITOR_NO_INJECT = true;
+await import("../paper-editor/src/index.js");
+
+const { test } = await import("node:test");
+const paragraph = (id, value) => ({ id, type: "paragraph", content: [{ type: "text", value }] });
+
+function mountBeta(t) {
+  const key = "production:article:conflicts";
+  const base = "e-first";
+  const peerRev = "f-peer";
+  const retryRev = "a-retry";
+  let rev = base;
+  let order = 9;
+  const blocks = { p1: paragraph("p1", "One"), p2: paragraph("p2", "Two") };
+  const editorRoot = window.document.createElement("main");
+  editorRoot.dataset.paperDocKey = key;
+  editorRoot.dataset.documentRev = rev;
+  editorRoot.innerHTML = '<div class="bp-paper-editor"></div>';
+  window.document.body.append(editorRoot);
+  const requests = [];
+  const editors = {};
+  const hooks = {};
+  const listeners = {};
+
+  for (const id of Object.keys(blocks)) {
+    const wrapper = window.document.createElement("div");
+    wrapper.id = `paper-ed-${id}`;
+    wrapper.setAttribute("phx-hook", "BarkparkPaperEditor");
+    const editor = window.document.createElement("bp-paper-editor");
+    editor.block = blocks[id];
+    wrapper.append(editor);
+    editorRoot.firstElementChild.append(wrapper);
+    const handlers = new Map();
+    const hook = {
+      ...Hooks.BarkparkPaperEditor,
+      el: wrapper,
+      handleEvent: (name, handler) => handlers.set(name, handler),
+      pushEvent: (name, payload) => {
+        assert.equal(name, "paper-op");
+        return new Promise((resolve) => requests.push({ payload, resolve }));
+      },
+    };
+    hook.mounted();
+    editors[id] = editor;
+    hooks[id] = hook;
+    listeners[id] = handlers;
+  }
+
+  function snapshot(snapshotRev, snapshotBlocks, snapshotOrder = order) {
+    for (const block of Object.values(snapshotBlocks)) {
+      for (const handlers of Object.values(listeners)) {
+        handlers.get("bp:block-update")({
+          block_id: block.id, block, rev: snapshotRev, snapshot_order: snapshotOrder,
+          request_id: null,
+        });
+      }
+    }
+    for (const handlers of Object.values(listeners)) {
+      handlers.get("bp:document-revision")({
+        rev: snapshotRev, document_key: key, snapshot_order: snapshotOrder, block_snapshot: true,
+      });
+    }
+  }
+
+  async function settle(request, savedRev) {
+    const { payload, resolve } = request;
+    if (payload.if_rev === rev) {
+      blocks[payload.id] = { ...blocks[payload.id], ...payload.patch };
+      rev = savedRev;
+      resolve({ saved: true, request_id: payload.request_id, rev, snapshot_order: ++order });
+    } else {
+      snapshot(rev, blocks);
+      resolve({ saved: false, request_id: payload.request_id, conflict: true, current_rev: rev });
+    }
+    await tick();
+  }
+
+  t.after(() => {
+    for (const hook of Object.values(hooks)) hook.destroyed();
+    editorRoot.remove();
+  });
+
+  return {
+    base, peerRev, retryRev, requests, blocks, settle, snapshot,
+    changePeer(p1Changed = false) {
+      if (p1Changed) blocks.p1 = paragraph("p1", "One B");
+      blocks.p2 = paragraph("p2", "Two B");
+      rev = peerRev;
+      order += 1;
+      return { ...blocks };
+    },
+    type(id, suffix) {
+      const editor = editors[id]._editor;
+      editor.view.dispatch(editor.state.tr.insertText(suffix, editor.state.doc.content.size - 1));
+    },
+    flush: (id) => editors[id].flushPendingChanges(),
+    pending: (id) => editors[id].hasPendingChanges(),
+    text: (id) => editors[id]._editor.getText(),
+    banner: () => editorRoot.querySelector("[data-bp-paper-conflict]"),
+    choose(action) {
+      const button = editorRoot.querySelector(`[data-bp-paper-conflict] [data-action="${action}"]`);
+      assert.ok(button && !button.disabled, `the ${action} button is available`);
+      button.click();
+    },
+  };
+}
+
+test("Use latest replaces only p2 and keeps the unsent edit to p1", async (t) => {
+  const beta = mountBeta(t);
+  beta.type("p2", " A");
+  beta.flush("p2");
+  beta.changePeer();
+  await beta.settle(beta.requests[0]);
+  beta.type("p1", " A");
+  assert.equal(beta.pending("p1"), true);
+  beta.choose("latest");
+  assert.equal(beta.text("p2"), "Two B");
+  assert.equal(beta.text("p1"), "One A");
+  assert.equal(beta.pending("p1"), true);
+  assert.equal(beta.flush("p1"), true);
+  await beta.settle(beta.requests[1], "c-next");
+  assert.equal(beta.blocks.p1.content[0].value, "One A");
+  assert.equal(beta.banner(), null);
+});
+
+test("Keep mine on p2 leaves the queued p1 edit on its authored revision", async (t) => {
+  const beta = mountBeta(t);
+  beta.type("p2", " A");
+  beta.flush("p2");
+  beta.type("p1", " A");
+  beta.flush("p1");
+  assert.equal(beta.requests.length, 1, "p1 is queued behind p2");
+  beta.changePeer(true);
+  await beta.settle(beta.requests[0]);
+  beta.choose("keep");
+  assert.equal(beta.requests[1].payload.if_rev, beta.peerRev);
+  await beta.settle(beta.requests[1], beta.retryRev);
+  const p1 = beta.requests[2];
+  assert.equal(p1.payload.id, "p1");
+  assert.equal(p1.payload.if_rev, beta.base);
+  await beta.settle(p1, "c-next");
+  assert.ok(beta.banner());
+  assert.equal(beta.blocks.p1.content[0].value, "One B");
+  assert.equal(beta.text("p1"), "One A");
+  beta.choose("latest");
+  assert.equal(beta.text("p1"), "One B");
+  assert.equal(beta.text("p2"), "Two A");
+});
+
+test("a successful Keep mine retires queued and repeated pre-retry snapshots", async (t) => {
+  const beta = mountBeta(t);
+  beta.type("p2", " A");
+  beta.flush("p2");
+  const peer = beta.changePeer(true);
+  await beta.settle(beta.requests[0]);
+  beta.choose("keep");
+  await beta.settle(beta.requests[1], beta.retryRev);
+  assert.equal(beta.text("p2"), "Two A", "the queued peer copy is superseded");
+  beta.snapshot(beta.peerRev, peer, 10);
+  assert.equal(beta.text("p2"), "Two A", "the repeated peer copy is superseded");
+  assert.equal(beta.text("p1"), "One B", "the clean peer block shows the stored edit");
+  beta.type("p2", " again");
+  beta.flush("p2");
+  assert.equal(beta.requests[2].payload.if_rev, beta.retryRev);
+  await beta.settle(beta.requests[2], "c-next");
+  assert.equal(beta.blocks.p2.content[0].value, "Two A again");
+  assert.equal(beta.banner(), null);
+});
