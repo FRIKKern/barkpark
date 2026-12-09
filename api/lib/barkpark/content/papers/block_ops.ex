@@ -1095,16 +1095,15 @@ defmodule Barkpark.Content.Papers.BlockOps do
 
       case fenced_or_plain_paper_update(changeset, doc, opts) do
         {:ok, saved} ->
-          # Edit-on-the-link slice 4: the delta frame names WHO produced it.
-          # Server-side only (a frame is a `handle_info` payload, never bytes on
-          # the wire), and additive — a subscriber that ignores the keys sees
-          # the frame it always saw.
+          # The frame carries the edit actor and whether the reader needs a
+          # fresh projection before showing the block.
           frame =
             Map.merge(
               %{
                 op_kind: op_kind,
                 block_id: affected.block_id,
                 fragment_html: fragment_html,
+                reader_refetch?: Barkpark.Content.BoundValues.reader_refetch?(affected.block),
                 position: affected.position,
                 rev: rev
               },

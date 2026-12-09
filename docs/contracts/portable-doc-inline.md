@@ -20,7 +20,7 @@ The repo-side contract for the two net-new inline nodes (lvw-t1 valueref, lvw-t7
 
 ## Resolution (wire §5 as amended)
 
-NO per-node resolver in Elixir. `Papers.resolve_values_in_blocks/3` (grep `@canonical capability:valueref-resolve`) deep-walks via the shared `BodyWalk`, collects distinct `(target, field)` pairs, resolves targets in ONE batched typeless query (`Content.Query.resolve_docs_by_ids/3`), and threads `%{{target, field} => string}` as render opt `:values` → palette. Security (non-negotiable): render-then-read — `Envelope.render(doc, schema, caller_ctx)` then read the field off the REDACTED envelope; never `field_readable?` alone (a nil caller now fails CLOSED). `:caller_context` defaults to the anonymous `%CallerContext{}`; anything feeding body_html or delta frames stays anonymous. `published_only: true` on public surfaces (do NOT copy `Labels.reference_title`'s drafts-twin fallback — it leaks unpublished values). `_bpenc` FieldCipher envelopes stay redacted (maps never stringify).
+Elixir's `Papers.resolve_values_in_blocks/3` collects distinct `(target, field)` pairs with `BodyWalk` and resolves them in one tenant-scoped batch. The renderer receives the results as `:values`. Read live values from `Envelope.render(doc, schema, caller_ctx)`, which applies the caller's field visibility. Public surfaces use the anonymous caller and `published_only: true`; shared HTML and delta frames never use an editor's privileges. Encrypted maps cannot resolve to text.
 
 Scalar rule (all three surfaces): non-empty string / number / boolean resolve; `""` counts as UNRESOLVED; maps/lists/nil → fallback.
 
@@ -30,7 +30,7 @@ Scalar rule (all three surfaces): non-empty string / number / boolean resolve; `
 
 ## Degradation (wire §6 — non-negotiable)
 
-Nothing EVER raises or blanks. Unresolved/malformed → fallback. Explicit clauses: Elixir `compose_inline` valueref clause + `PdValueref` walk clause (the historical unknown-inline `raise` is GONE — unknown types degrade to children-or-empty); Go typed `valueref` case; React explicit case (+ unknown-inline degrades to children instead of vanishing). Sanitization: Elixir through `escape_html` (never `_raw`); Go through `sanitizeText` (strips C0/ESC); React text nodes.
+Unresolved or malformed references show the fallback. If the target exists and the reader cannot see its field, the read envelope blanks the fallback and removes its legacy child copy before returning blocks or rendering derived HTML. Explicit clauses: Elixir `compose_inline` valueref clause + `PdValueref` walk clause (the historical unknown-inline `raise` is GONE — unknown types degrade to children-or-empty); Go typed `valueref` case; React explicit case (+ unknown-inline degrades to children instead of vanishing). Sanitization: Elixir through `escape_html` (never `_raw`); Go through `sanitizeText` (strips C0/ESC); React text nodes.
 
 ## Drift + accept-baseline (lvw-t2, wire §8, D4)
 

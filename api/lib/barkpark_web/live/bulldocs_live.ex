@@ -1478,10 +1478,8 @@ defmodule BarkparkWeb.BulldocsLive do
       not socket.assigns.block_mode ->
         {:noreply, refetch(socket)}
 
-      # A canvas batch (`paper-ops`) frame has NO fragment_html: streaming it
-      # blanked the last touched block in every View-mode reader while an
-      # editor typed. Re-read the document, as the rev-gap path does.
-      is_nil(Map.get(frame, :fragment_html)) ->
+      # Batches have no fragment, and bindings need current field visibility.
+      is_nil(Map.get(frame, :fragment_html)) or Map.get(frame, :reader_refetch?, false) ->
         {:noreply, refetch(socket)}
 
       # Missed a frame — refetch the whole doc and re-stream from scratch.

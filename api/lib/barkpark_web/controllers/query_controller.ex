@@ -2492,16 +2492,13 @@ defmodule BarkparkWeb.QueryController do
 
   defp parse_fields(_), do: nil
 
-  # The top-level content keys `project_fields/2` keeps, read in SQL alone
-  # (`Content.Query`'s `:content_keys`), or nil to read all of `content`.
-  # Render and its redaction work key by key, so the kept keys come out as
-  # they would from the whole document; `title` is read because render falls
-  # back to it. A paper promotes its blocks from other keys, and an expansion
-  # or a source map reads the documents as loaded, so those read everything.
+  # Load selected top-level keys plus their render dependencies. Paper block
+  # promotion, reference expansion and source maps use the full content map.
   defp content_keys(params, [], type, conn) when type != "paper" do
     with fields when is_list(fields) <- parse_fields(params["fields"]),
          false <- source_map_requested?(conn, params) do
-      Enum.uniq(["title" | Enum.map(fields, &(&1 |> String.split(".") |> hd()))])
+      keys = ["title" | Enum.map(fields, &(&1 |> String.split(".") |> hd()))]
+      Barkpark.Content.BoundValues.projection_keys(keys)
     else
       _ -> nil
     end

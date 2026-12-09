@@ -55,6 +55,14 @@ defmodule Barkpark.Plugins.Indx.Retriever do
   alias Barkpark.Plugins.Indx.{Client, Indexer, Monitor}
 
   @impl Barkpark.Search.Retriever
+  def ready?(scope, opts) do
+    scope
+    |> Indexer.index_key(opts)
+    |> Indexer.current_dataset()
+    |> is_binary()
+  end
+
+  @impl Barkpark.Search.Retriever
   @spec search(String.t(), map(), map(), keyword()) :: {[struct()], non_neg_integer(), map()}
   def search(scope, parsed, _config, opts) when is_binary(scope) do
     text = query_text(parsed)

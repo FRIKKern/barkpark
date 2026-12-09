@@ -164,7 +164,7 @@ defmodule BarkparkWeb.Studio.StudioLive.ViewerClamp do
 
   def for_viewer(%{} = doc, schema, %Content.CallerContext{} = viewer) do
     raw = Map.get(doc, :content) || %{}
-    content = Content.Envelope.redact(raw, schema, viewer, Map.get(doc, :owner_id))
+    content = Content.Envelope.redact_content(doc, schema, viewer)
 
     doc
     |> Map.put(:content, content)

@@ -83,7 +83,14 @@ defmodule Barkpark.Content.Envelope do
 
   alias Barkpark.Content
 
-  alias Barkpark.Content.{CallerContext, Forms, PreviewText, RichTextFormat, SchemaDefinition}
+  alias Barkpark.Content.{
+    BoundValues,
+    CallerContext,
+    Forms,
+    PreviewText,
+    RichTextFormat,
+    SchemaDefinition
+  }
 
   alias Barkpark.Crypto.FieldCipher
   alias Barkpark.PortableDoc.{FieldVocabulary, Projection}
@@ -120,6 +127,11 @@ defmodule Barkpark.Content.Envelope do
       user_fields
       |> Map.merge(system_keys(doc))
       |> redact_by_field_visibility(schema, caller_context, owner_id)
+      |> BoundValues.redact(
+        doc,
+        caller_context,
+        bound_field_redactor(schema, caller_context, owner_id)
+      )
 
     if doc.type == "paper" and not is_list(user_fields["blocks"]) do
       promote_paper_blocks(rendered, schema, caller_context, owner_id)
@@ -732,6 +744,21 @@ defmodule Barkpark.Content.Envelope do
   # Non-map payload (e.g. a delete event with no stored snapshot) — pass through.
   def redact(envelope, _schema, _caller_context, _owner_id), do: envelope
 
+  @doc "Redact a document's stored content, including its PortableDoc copies."
+  def redact_content(%{content: content} = doc, schema, caller_context) when is_map(content) do
+    owner_id = doc_owner_id(doc)
+
+    content
+    |> redact_by_field_visibility(schema, caller_context, owner_id)
+    |> BoundValues.redact(
+      doc,
+      caller_context,
+      bound_field_redactor(schema, caller_context, owner_id)
+    )
+  end
+
+  def redact_content(_doc, _schema, _caller_context), do: %{}
+
   # ── field-visibility redaction (the single chokepoint) ────────────────────
 
   # No caller context => FAIL CLOSED. A nil caller is the most restrictive
@@ -1047,6 +1074,27 @@ defmodule Barkpark.Content.Envelope do
 
     field_visible?(find_raw_field(fields, path), ctx, nil) and
       path_readable?(PreviewText.path_segments(path), fields, ctx, 1)
+  end
+
+  @doc "Whether a document field bound by its exact key is visible to this reader."
+  @spec content_field_readable?(term(), String.t(), CallerContext.t(), term()) :: boolean()
+  def content_field_readable?(_schema, _field, %CallerContext{is_admin: true}, _owner_id),
+    do: true
+
+  def content_field_readable?(schema, field, %CallerContext{} = caller, owner_id),
+    do: field_visible?(find_raw_field(indexed_fields(schema), field), caller, owner_id)
+
+  defp bound_field_redactor(schema, caller, owner_id) do
+    fields = indexed_fields(schema)
+    caller = caller || CallerContext.anonymous()
+
+    fn name, value ->
+      if drop_field?(name, value, fields, caller, owner_id) do
+        ""
+      else
+        redact_nested(value, find_raw_field(fields, name), caller, owner_id, 1)
+      end
+    end
   end
 
   # Walk EVERY segment of a dotted filter/order path against the declared shape

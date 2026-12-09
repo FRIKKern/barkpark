@@ -122,10 +122,7 @@ defmodule Barkpark.Search.DocumentsRetriever do
     # task-3c68de39a19285c4). Only an admin (or the internal sentinel) may
     # match words inside private fields; everyone else matches the public
     # index, so a word that occurs only in a field they cannot read neither
-    # matches nor moves the count. A search of one type whose schemas restrict
-    # no field reads the full vector: the public vector of every such document
-    # is NULL, so the two are the same index, and only the full one is a plain
-    # GIN probe.
+    # matches nor moves the count.
     index = text_index(Keyword.get(opts, :caller_context), type, Keyword.get(opts, :types))
 
     # A schema change that made a field restricted on a large type recomputes
@@ -1152,14 +1149,16 @@ defmodule Barkpark.Search.DocumentsRetriever do
   defp text_index(:internal, _type, _types), do: :full
 
   defp text_index(_ctx, type, types) when is_binary(type) and (types == nil or types == []) do
-    # The same test the public vector's trigger makes (migration
-    # 20261003200000): a schema row of this name anywhere whose fields mention
-    # a restriction. Read over every row of the name, so it can only answer
-    # "restricted" more often than the trigger, never less.
+    # A valueref can need a public vector even if its host schema is public.
+    # Check for bindings so removing a restriction still reopens ordinary fields.
     %{rows: [[restricted?]]} =
       Repo.query!(
-        "SELECT EXISTS (SELECT 1 FROM schema_definitions sd WHERE sd.name = $1 " <>
-          "AND to_jsonb(sd.fields)::text ~ '\"(private|visibility|readable_by)\"')",
+        """
+        SELECT EXISTS (SELECT 1 FROM schema_definitions sd WHERE sd.name = $1
+                       AND to_jsonb(sd.fields)::text ~ '"(private|visibility|readable_by)"')
+            OR EXISTS (SELECT 1 FROM documents d WHERE d.type = $1
+                       AND bp_document_has_portable_doc_bindings(d.content))
+        """,
         [type]
       )
 

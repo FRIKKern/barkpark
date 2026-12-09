@@ -354,12 +354,6 @@ defmodule Barkpark.PluginFreeBootTest do
         fields: [
           %{name: "title", title: "Title", type: "string"},
           %{name: "slug", title: "Slug", type: "slug"},
-          %{
-            name: "status",
-            title: "Status",
-            type: "select",
-            options: ["draft", "published", "archived"]
-          },
           %{name: "publishedAt", title: "Published At", type: "datetime"},
           %{name: "excerpt", title: "Excerpt", type: "text", rows: 3},
           %{name: "body", title: "Body", type: "richText"},
