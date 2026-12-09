@@ -31,6 +31,7 @@ defmodule Barkpark.Content.Search do
         :match,
         :collapse
       ])
+      |> Map.put(:perspective, Keyword.get(opts, :perspective, :published))
 
     {result.hits, result.total, meta}
   end

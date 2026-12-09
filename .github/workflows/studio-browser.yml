@@ -1,0 +1,110 @@
+name: studio-browser
+
+on:
+  pull_request:
+    paths:
+      - ".github/workflows/studio-browser.yml"
+      - ".tool-versions"
+      - "api/**"
+      - "js/.npmrc"
+      - "js/package.json"
+      - "js/pnpm-lock.yaml"
+      - "js/pnpm-workspace.yaml"
+      - "scripts/studio-desk-measure.mjs"
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: studio-browser-${{ github.ref == 'refs/heads/main' && github.sha || github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
+jobs:
+  browser:
+    name: Studio browser regressions
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    services:
+      postgres:
+        image: postgres:15
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: barkpark_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 2s
+          --health-timeout 5s
+          --health-retries 5
+    env:
+      BP_STUDIO_BROWSER_TEST: "1"
+      MIX_ENV: test
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Set up BEAM
+        uses: erlef/setup-beam@v1
+        with:
+          version-file: .tool-versions
+          version-type: strict
+
+      - name: Set up pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          package_json_file: js/package.json
+
+      - name: Set up Node
+        uses: actions/setup-node@v7
+        with:
+          node-version-file: .tool-versions
+          cache: pnpm
+          cache-dependency-path: js/pnpm-lock.yaml
+
+      - name: Install Playwright from the Studio lockfile
+        id: playwright
+        working-directory: js
+        run: |
+          pnpm --filter barkpark-js install --frozen-lockfile --ignore-scripts
+          version="$(node -p "require('playwright/package.json').version")"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
+      - name: Cache Playwright Chromium
+        uses: actions/cache@v6
+        with:
+          path: ~/.cache/ms-playwright
+          key: studio-chromium-${{ runner.os }}-${{ runner.arch }}-${{ steps.playwright.outputs.version }}
+
+      - name: Install Chromium and system packages
+        working-directory: js
+        run: pnpm exec playwright install --with-deps chromium
+
+      - name: Cache Elixir dependency sources
+        uses: actions/cache@v6
+        with:
+          path: api/deps
+          key: ${{ runner.os }}-mix-test-deps-v2-${{ hashFiles('.tool-versions') }}-${{ hashFiles('api/mix.lock') }}
+
+      - name: Fetch Elixir dependencies
+        working-directory: api
+        run: mix deps.get
+
+      - name: Run only the tagged Studio browser tests
+        working-directory: api
+        run: |
+          # Load files that mention the tag. ExUnit selects individual tests.
+          test_list="$RUNNER_TEMP/studio-browser-tests"
+          if ! git grep -lzFw studio_browser -- ':(glob)test/**/*_test.exs' > "$test_list"; then
+            echo "::error::Could not find any Studio browser test files"
+            exit 1
+          fi
+          mapfile -d '' -t test_files < "$test_list"
+          mix test --only studio_browser "${test_files[@]}"

@@ -322,6 +322,7 @@ defmodule BarkparkWeb.Studio.DeskNavbarMenusTest do
       # A document that is not there closes; its list stays.
       {:ok, view, _html} = live(c.conn, "#{c.base}/#{c.type};here-#{c.n}")
       open_switcher(view)
+      render_async(view, 5_000)
 
       assert {:error, {:redirect, %{to: ^target <> "/" <> _ = to}}} =
                view

@@ -18,6 +18,7 @@
 import { click, pointTo, pointerDown, pointerUp } from './acts.mjs'
 import { waitsFor } from '../build/sheet-waits.mjs'
 import { readView, verdict } from './reading.mjs'
+import { withPageCleanup } from './limit.mjs'
 import { unnamedNow } from './layers.mjs'
 
 // Values resolved against the box's own size: a state may change them, but a longer label changes them too, so
@@ -221,7 +222,7 @@ export async function realStates(page, part, { skin, settle, title, entries, pai
     let heldRoving = null
     const before = await page.barkCheck(snap, [part.name, el])
     let down = false
-    try {
+    await withPageCleanup(page, async () => {
       const to = await page.barkCheck(([n, k]) => {
         const root = document.querySelector(`[data-part="${n}"]`)
         const x = [root, ...root.querySelectorAll('*')][k]
@@ -233,7 +234,7 @@ export async function realStates(page, part, { skin, settle, title, entries, pai
       }, [part.name, el])
       if (to.miss) {
         fails.push(`${said}: the pointer cannot reach it: ${to.miss}`)
-        continue
+        return
       }
       if (mode === 'checked') {
         // A real click, then the pointer away, so what is read is checked and nothing else.
@@ -251,7 +252,7 @@ export async function realStates(page, part, { skin, settle, title, entries, pai
       for (const f of await unnamedNow(page, part)) fails.push(`${said}: ${f}`)
       if (mode === 'checked' && !(await page.barkCheck(([n, k]) => { const r = document.querySelector(`[data-part="${n}"]`); return [r, ...r.querySelectorAll('*')][k].matches(':checked') }, [part.name, el]))) {
         fails.push(`${said}: a click at its centre does not check it`)
-        continue
+        return
       }
       const now = await page.barkCheck(snap, [part.name, el])
       if (down && found.roving) heldRoving = (await page.barkCheck(stage, stageArgs)).roving
@@ -281,7 +282,7 @@ export async function realStates(page, part, { skin, settle, title, entries, pai
         const prop = Object.keys(moved)[0]
         if (prop) fails.push(`${said}: ${u.at} ${prop} becomes ${moved[prop]}; a state may change nothing above the control, where no pin shows it`)
       })
-    } finally {
+    }, async () => {
       await pointTo(page, 0, 0)
       if (down) await pointerUp(page)
       if (ticks) await page.barkCheck(checks, [part.name, ticks])
@@ -289,7 +290,7 @@ export async function realStates(page, part, { skin, settle, title, entries, pai
       await rest()
       const left = leftChanged(found, await page.barkCheck(stage, stageArgs), heldRoving)
       if (left) fails.push(`${said}: ${left}; a judged ${mode.replace(' ', ' and ')} must leave the stage as it found it, and the check puts back only what is checked`)
-    }
+    })
   }
   // Each state once, with every control it was proven on pinned. Text-only is a fact about a control at rest
   // (docs/PARTS.md), read in every view with its pin let go; here the controls are not at rest, so that one reading is
@@ -297,7 +298,7 @@ export async function realStates(page, part, { skin, settle, title, entries, pai
   for (const [mode, list] of held) {
     await rest()
     await page.barkCheck(setPins, [part.name, list, mode])
-    try {
+    await withPageCleanup(page, async () => {
       for (const scheme of ['light', 'dark']) {
         await show(scheme)
         await settle(page)
@@ -305,10 +306,10 @@ export async function realStates(page, part, { skin, settle, title, entries, pai
         const v = await readView(page, part, w)
         fails.push(...verdict({ ...v, bounds: { ...v.bounds, misnamed: [] } }, `${mode.replace(' ', ' and ')} held on every live control it applies to, ${skin} ${scheme} on ${where}: `, w).fails)
       }
-    } finally {
+    }, async () => {
       await show('light')
       await page.barkCheck(setPins, [part.name, list, null])
-    }
+    })
   }
   await rest()
   return { fails, undrivenRows }

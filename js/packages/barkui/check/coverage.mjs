@@ -6,6 +6,8 @@
 // branch by branch: a branch that never applied fails it too ("a branch nothing read"), so a dead branch cannot hide
 // behind one that applies.
 
+import { checkPage } from './limit.mjs'
+
 /** Runs in the check's world: the (rule, element) pairs that apply now, as rule * 1e5 + element, elements by index
     in [stage, ...its descendants]; and, for a rule of more than one branch, each branch that applies now, as
     `rule.branch`. */
@@ -28,6 +30,7 @@ export function installCover(page, ctx) {
   ctx.branchesRead ??= new Set()
   page.barkCover = async () => {
     const { hits, branches } = await page.barkCheck(cover, [ctx.part, ctx.entries])
+    checkPage(page)
     for (const x of hits) ctx.judged.add(x)
     for (const b of branches) ctx.branchesRead.add(b)
   }

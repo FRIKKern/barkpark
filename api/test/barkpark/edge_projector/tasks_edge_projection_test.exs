@@ -430,7 +430,7 @@ defmodule Barkpark.EdgeProjector.TasksEdgeProjectionTest do
       assert [%{to_id: ^shared_id, kind: "references", plugin_source: "bulldocs"}] = graph.edges
     end
 
-    test "published traversal hides a private draft-twin edge without the published target",
+    test "raw traversal hides a private draft-twin edge without the published target",
          %{scope: scope} do
       :ok = Registry.register(Barkpark.Plugins.Bulldocs, %{"plugin_name" => "bulldocs"})
       {:ok, schema} = Content.resolve_schema("task", @dataset, scope)
@@ -471,13 +471,18 @@ defmodule Barkpark.EdgeProjector.TasksEdgeProjectionTest do
       draft_id = draft.id
       source_id = source.id
 
+      assert %{root: nil, edges: [], nodes: []} =
+               graph.traverse(draft_id, [direction: :in] ++ opts)
+
+      raw_opts = Keyword.put(opts, :perspective, :raw)
+
       # The inbound frontier contains only the private edge, so it cannot
       # supply the published twin used to resolve the readable slug.
       assert [%{from_id: ^source_id, to_id: ^draft_id, plugin_source: "bulldocs"}] =
-               graph.traverse(draft_id, [direction: :in] ++ opts).edges
+               graph.traverse(draft_id, [direction: :in] ++ raw_opts).edges
 
       viewer = Content.CallerContext.from_user(Ecto.UUID.generate(), load_grants: false)
-      viewer_opts = [caller_context: viewer] ++ opts
+      viewer_opts = [caller_context: viewer] ++ raw_opts
       published_id = published.id
 
       assert [%{to_id: ^published_id, kind: "references", plugin_source: "bulldocs"}] =

@@ -1095,16 +1095,15 @@ defmodule Barkpark.Content.Papers.BlockOps do
 
       case fenced_or_plain_paper_update(changeset, doc, opts) do
         {:ok, saved} ->
-          # Edit-on-the-link slice 4: the delta frame names WHO produced it.
-          # Server-side only (a frame is a `handle_info` payload, never bytes on
-          # the wire), and additive — a subscriber that ignores the keys sees
-          # the frame it always saw.
+          # The frame carries the edit actor and whether the reader needs a
+          # fresh projection before showing the block.
           frame =
             Map.merge(
               %{
                 op_kind: op_kind,
                 block_id: affected.block_id,
                 fragment_html: fragment_html,
+                reader_refetch?: Barkpark.Content.BoundValues.reader_refetch?(affected.block),
                 position: affected.position,
                 rev: rev
               },
@@ -2101,6 +2100,8 @@ defmodule Barkpark.Content.Papers.BlockOps do
       rev: rev
     }
 
+    receipt = put_document_snapshot_order(receipt, stored["snapshot_order"])
+
     case Map.get(stored, "no_op", false) do
       false -> {:ok, receipt}
       true -> {:ok, Map.put(receipt, :no_op, true)}
@@ -2110,6 +2111,19 @@ defmodule Barkpark.Content.Papers.BlockOps do
 
   defp normalize_stored_document_op_receipt(_),
     do: {:error, :idempotency_receipt_invalid}
+
+  defp complete_document_op(key_hash, exact_scope, receipt, row_id, opts) do
+    maybe_before_idempotency_complete(opts)
+    receipt = put_document_snapshot_order(receipt, opts[:snapshot_order])
+
+    case IdempotencyStore.complete_exact(key_hash, exact_scope, receipt) do
+      :ok -> document_op_applied_result(receipt, row_id)
+      {:error, reason} -> Repo.rollback(reason)
+    end
+  end
+
+  defp put_document_snapshot_order(receipt, nil), do: receipt
+  defp put_document_snapshot_order(receipt, order), do: Map.put(receipt, :snapshot_order, order)
 
   defp finish_document_op_transaction(
          {:ok, {:applied, receipt, {{:ok, %Document{} = saved}, payload}}},
@@ -3039,15 +3053,7 @@ defmodule Barkpark.Content.Papers.BlockOps do
 
                   case apply_document_block_op(doc.doc_id, type, op, dataset, write_opts) do
                     {:ok, receipt} ->
-                      maybe_before_idempotency_complete(opts)
-
-                      case IdempotencyStore.complete_exact(key_hash, exact_scope, receipt) do
-                        :ok ->
-                          document_op_applied_result(receipt, current_id)
-
-                        {:error, reason} ->
-                          Repo.rollback(reason)
-                      end
+                      complete_document_op(key_hash, exact_scope, receipt, current_id, opts)
 
                     {:error, reason} ->
                       Repo.rollback(reason)
@@ -3194,15 +3200,7 @@ defmodule Barkpark.Content.Papers.BlockOps do
 
                 case apply_document_block_op(current_doc.doc_id, type, op, dataset, write_opts) do
                   {:ok, receipt} ->
-                    maybe_before_idempotency_complete(opts)
-
-                    case IdempotencyStore.complete_exact(key_hash, exact_scope, receipt) do
-                      :ok ->
-                        document_op_applied_result(receipt, current_id)
-
-                      {:error, reason} ->
-                        Repo.rollback(reason)
-                    end
+                    complete_document_op(key_hash, exact_scope, receipt, current_id, opts)
 
                   {:error, reason} ->
                     Repo.rollback(reason)

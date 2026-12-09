@@ -623,7 +623,7 @@ defmodule Barkpark.Plugins.Indx.IndexerWorker do
   defp public_only(%{content: content} = doc, schema) when is_map(content) do
     redacted =
       Barkpark.Content.Envelope.redact(
-        content,
+        Content.BoundValues.for_index(content),
         schema,
         Barkpark.Content.CallerContext.anonymous(),
         Map.get(doc, :owner_id)

@@ -2,7 +2,7 @@
   "plugin_name": "barkifact",
   "version": "0.1.0",
   "description": "Documents that describe Barkifact pages.",
-  "capabilities": ["schemas"],
+  "capabilities": ["schemas", "routes"],
   "module": "Barkpark.Plugins.Barkifact",
   "workspace_capability": true,
   "schemas": [{ "name": "barkifact", "version": "1", "file": "schemas/barkifact.json" }]

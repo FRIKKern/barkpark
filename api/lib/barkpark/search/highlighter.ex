@@ -76,7 +76,9 @@ defmodule Barkpark.Search.Highlighter do
       # Visibility is per-document — the hit set may span many types, each with
       # its own schema field visibility — so resolve the visible highlight fields
       # against THIS doc's schema.
-      fields = visible_highlight_fields(configured, caller_context, schema_fun.(doc_type(doc)))
+      schema = schema_fun.(doc_type(doc))
+      fields = visible_highlight_fields(configured, caller_context, schema)
+      doc = redact_body_html(doc, fields, schema, caller_context)
 
       field_highlights =
         Map.new(fields, fn field ->
@@ -122,9 +124,19 @@ defmodule Barkpark.Search.Highlighter do
     configured = Map.get(config, "snippet_fields", @snippet_fields)
 
     Map.new(docs, fn doc ->
-      fields = visible_highlight_fields(configured, caller_context, schema_fun.(doc_type(doc)))
+      schema = schema_fun.(doc_type(doc))
+      fields = visible_highlight_fields(configured, caller_context, schema)
+      doc = redact_body_html(doc, fields, schema, caller_context)
       {doc.doc_id, first_snippet(doc, fields, needles)}
     end)
+  end
+
+  defp redact_body_html(doc, fields, schema, caller) do
+    if "content.body_html" in fields do
+      Map.put(doc, :content, Envelope.redact_content(doc, schema, caller))
+    else
+      doc
+    end
   end
 
   defp first_snippet(_doc, _fields, []), do: nil

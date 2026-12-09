@@ -662,7 +662,7 @@ defmodule BarkparkWeb.Studio.StudioLive.Shared do
           # over a field on another group read it as absent (a new open task
           # was warned "A finished task should record an outcome summary").
           # An untouched row subfield follows what the save kept (`MergedRows`).
-          posted_form = PostedEdits.into_form(socket, params, raw_params)
+          posted_form = PostedEdits.into_form(socket, params, raw_params, saved_doc)
           form = MergedRows.follow(posted_form, doc, saved_doc, schema)
 
           assign(socket,

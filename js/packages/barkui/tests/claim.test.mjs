@@ -44,8 +44,14 @@ describe('how many parts the check holds', () => {
     expect(steps.length).toBe(SELFTEST_JOBS.length)
     for (const step of steps) expect(step.match(/timeout-minutes: (\d+)/)[1]).toBe(String(p.SELFTEST_STEP_MINUTES))
     expect(Object.keys(p.READINGS.selftest).sort()).toEqual(SELFTEST_JOBS.map((j) => j.key).sort())
-    // Every reading names its run and commit; every ceiling has room over its own reading.
-    for (const r of [...p.READINGS.check, ...Object.values(p.READINGS.selftest)]) expect(r.run > 0 && /^[0-9a-f]{10}$/.test(r.commit) && r.seconds > 0).toBe(true)
+    // Hosted readings name a run and commit. The new split can use a projection until it runs on CI.
+    for (const r of [...p.READINGS.check, ...Object.values(p.READINGS.selftest)]) {
+      expect(r.seconds).toBeGreaterThan(0)
+      if (r.provisional) {
+        expect(r.from).toBeDefined()
+        expect(r.run).toBeUndefined()
+      } else expect(r.run > 0 && /^[0-9a-f]{10}$/.test(r.commit)).toBe(true)
+    }
     for (const r of p.READINGS.check) expect(Number.isInteger(r.folder) && r.folder >= r.parts).toBe(true)
     expect(p.HEADROOM).toBeGreaterThan(1)
     for (const r of p.READINGS.check) expect(p.ceilingFor(r.parts)).toBeGreaterThanOrEqual(p.HEADROOM * r.seconds)

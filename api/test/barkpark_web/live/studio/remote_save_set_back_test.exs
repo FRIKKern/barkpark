@@ -190,6 +190,20 @@ defmodule BarkparkWeb.Studio.RemoteSaveSetBackTest do
       assert eventually(fn -> stored(c)["flag"] == true end)
     end
 
+    test "#{surface}: a checkbox post after a peer's title refresh stores both edits", c do
+      a = open(c, @surface)
+      b = open(c, @surface)
+
+      for {title, checked} <- [{"Title from B", true}, {"Another title from B", false}] do
+        picks(b, "title", title)
+        assert eventually(fn -> assigns(a).editor_form["title"] == title end)
+
+        picks(a, "flag", to_string(checked))
+        assert eventually(fn -> stored(c)["flag"] == checked end)
+        assert title(c) == title
+      end
+    end
+
     # A conflict that keeps A's whole buffer does not draw B's save: A's
     # next save does not write A's old choice back over B's.
     test "#{surface}: control: a whole-buffer conflict keeps B's choice", c do

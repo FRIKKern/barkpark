@@ -11,7 +11,8 @@ defmodule Barkpark.Content.LifecycleDoorCensusTest do
   keys on `Document.changeset(` and cannot see these.
 
   The doors: `Content.publish_document/4`, `publish_built_draft/4`,
-  `unpublish_document/4`, `delete_document/4`, `apply_mutations/3`, and any
+  `unpublish_document/4`, `delete_document/4`, `delete_resolved_document/5`,
+  `apply_mutations/3`, and any
   `update_all` on documents. A function that hands its own opts parameter to a
   door unchanged is a door too, so its callers are censused the same way.
 
@@ -54,6 +55,7 @@ defmodule Barkpark.Content.LifecycleDoorCensusTest do
     {"Lifecycle", :publish_built_draft} => 3,
     {"Lifecycle", :unpublish_document} => 3,
     {"Lifecycle", :delete_document} => 3,
+    {"Lifecycle", :delete_resolved_document} => 4,
     {"Mutations", :apply_mutations} => 2
   }
 
@@ -140,7 +142,7 @@ defmodule Barkpark.Content.LifecycleDoorCensusTest do
       {:system, "Sync worker replays another server's listen stream"},
     "barkpark/tenancy.ex delete_workspace_documents/1 → delete_document" =>
       {:system, "workspace deletion, behind its own admin check"},
-    "barkpark/tenancy/dataset_delete.ex delete_documents/1 → delete_document" =>
+    "barkpark/tenancy/dataset_delete.ex delete_documents/1 → delete_resolved_document" =>
       {:system, "dataset deletion, behind the :scoped_admin owner/admin seat gate"},
     "barkpark/plugins/onixedit/mix_tasks/onix.import.ex handle_withdrawal/3 → delete_document" =>
       {:system, "mix task"},

@@ -435,7 +435,12 @@ defmodule BarkparkWeb.ListenController do
         content: r.content,
         rev: r.rev,
         inserted_at: r.inserted_at,
-        updated_at: r.inserted_at
+        updated_at: r.inserted_at,
+        # The scope lets bound values resolve their targets for this reader.
+        dataset: r.dataset || dataset,
+        workspace_id: r.workspace_id || Keyword.get(scope, :workspace_id),
+        project_id: r.project_id || Keyword.get(scope, :project_id),
+        dataset_id: r.dataset_id || Keyword.get(scope, :dataset_id)
       }
       |> Envelope.render(fetch_schema(ev.type, dataset, scope), ctx)
       |> within_previous_cap()
@@ -924,7 +929,9 @@ defmodule BarkparkWeb.ListenController do
   # otherwise un-assertable, same convention as `redacted_result/4`,
   # `format_event/2` and `forward_event?/2`.
   @doc false
-  def live_result(msg, _dataset, %CallerContext{is_admin: true}, _scope), do: msg.document
+  def live_result(msg, _dataset, %CallerContext{is_admin: true}, _scope) do
+    if Barkpark.Content.DocumentAccess.generic?(msg), do: msg.document, else: :drop
+  end
 
   def live_result(msg, dataset, caller_context, scope),
     do: redacted_result(msg, dataset, caller_context, scope)
@@ -1003,7 +1010,7 @@ defmodule BarkparkWeb.ListenController do
   # frozen snapshot with P1's schema (usually none) — P2's private fields went
   # out in clear. An event from another project is not this stream's business.
   def redacted_result(event, dataset, %CallerContext{} = ctx, scope) do
-    if other_project?(event, scope),
+    if other_project?(event, scope) or not Barkpark.Content.DocumentAccess.generic?(event),
       do: :drop,
       else: render_or_redact(event, dataset, ctx, scope)
   end
@@ -1029,7 +1036,17 @@ defmodule BarkparkWeb.ListenController do
         if grant_scoped_miss?(scope) or owner_scoped_denied?(event, dataset, scope) do
           :drop
         else
-          Envelope.redact(event.document, fetch_schema(event.type, dataset, scope), ctx)
+          if is_map(event.document) do
+            snapshot = %{
+              content: event.document,
+              type: event.type,
+              dataset: dataset,
+              workspace_id: Map.get(event, :workspace_id) || Keyword.get(scope, :workspace_id),
+              project_id: Map.get(event, :project_id) || Keyword.get(scope, :project_id)
+            }
+
+            Envelope.redact_content(snapshot, fetch_schema(event.type, dataset, scope), ctx)
+          end
         end
     end
   end

@@ -1472,20 +1472,10 @@ defmodule BarkparkWeb.Studio.StudioLive.Shared.Paper do
   end
 
   @doc """
-  After Publish moves the open document to a new revision outside the editor's
-  save path, tell the open Beta editors that revision (task-904659f0c8145633).
-
-  A non-paper document's editors base every save on `data-document-rev`, which
-  the client's exit coordinator reads once and then advances only from save
-  replies. Publish changes the revision without a reply, so the next edit was
-  sent against the old one and paused for review. `bp:document-revision`
-  carries the new revision and the editor's `data-paper-doc-key`; with nothing
-  unsaved the coordinator adopts it, with unsaved edits it shows the usual
-  conflict.
-
-  A paper bases its saves on the streaming `paper_rev` counter instead, which
-  Publish does not move, so a paper gets nothing. No-op unless the revision
-  actually moved.
+  Publish moves a non-paper document to a new revision without an editor save
+  reply (task-904659f0c8145633). Announce the revision under the editor's
+  document key so a clean editor can adopt it and a dirty draft can go to
+  review. A paper keeps its streaming revision across Publish.
   """
   @spec push_document_revision(Phoenix.LiveView.Socket.t(), String.t() | nil) ::
           Phoenix.LiveView.Socket.t()
@@ -1496,7 +1486,12 @@ defmodule BarkparkWeb.Studio.StudioLive.Shared.Paper do
 
     if is_binary(rev) and rev != previous_rev and is_binary(type) and type != "paper" do
       key = "#{socket.assigns.dataset}:#{type}:#{Content.published_id(doc.doc_id)}"
-      push_event(socket, "bp:document-revision", %{rev: rev, document_key: key})
+
+      push_event(socket, "bp:document-revision", %{
+        rev: rev,
+        document_key: key,
+        snapshot_order: document_snapshot_order(socket)
+      })
     else
       socket
     end
@@ -1992,20 +1987,12 @@ defmodule BarkparkWeb.Studio.StudioLive.Shared.Paper do
   end
 
   @doc """
-  Put a document a header action just rewrote (Discard draft, history Restore)
-  into the open Beta editors: its blocks and its revision
-  (task-a7a40aa124dd3c36, task-494fc7f91abd01bd).
-
-  The per-block editors are `phx-update="ignore"`, so the re-render after the
-  action leaves them on the old text and their save lane on the old revision:
-  the next edit is refused as stale, and "Keep mine" would bring the old text
-  back. One `bp:block-update` per block, carrying the stored revision and no
-  request id, is an external update: with nothing unsaved the editors adopt
-  both. `bp:document-revision` also carries the revision, for a document whose
-  editors are all fields and get no block update.
-
-  A paper's blocks ride `paper_rev` and the canvas, not this path, so a paper
-  gets nothing; nor does Classic, which mounts no block editors.
+  Beta block editors use `phx-update="ignore"`, so a re-render after Discard
+  draft or Restore left them on old text and an old save base
+  (task-a7a40aa124dd3c36, task-494fc7f91abd01bd). The next save could pause
+  for review and "Keep mine" could bring the old text back. Send the stored
+  blocks and revision after these actions, peer saves, and stale writes.
+  Field-only editors get the revision announcement. Papers use their canvas counter.
   """
   def push_stored_doc(socket, %{doc_id: doc_id, rev: rev} = doc, type) do
     dataset = socket.assigns.dataset
@@ -2014,18 +2001,23 @@ defmodule BarkparkWeb.Studio.StudioLive.Shared.Paper do
          true <- is_binary(type) and type != "paper",
          {raw, _synth?} when is_list(raw) <- Content.resolve_blocks_for_edit(doc, type, dataset),
          {blocks, _synth?, nil, _table_ids} <- resolve_editor_blocks(doc, type, dataset) do
+      order = document_snapshot_order(socket)
+
       blocks
       |> Enum.reject(&(&1["type"] == "table"))
-      |> Enum.reduce(push_table_echo(socket, raw, rev), fn block, acc ->
+      |> Enum.reduce(push_table_echo(socket, raw, rev, nil, order), fn block, acc ->
         push_event(acc, "bp:block-update", %{
           block_id: block["id"],
           block: block,
           rev: rev,
+          snapshot_order: order,
           request_id: nil
         })
       end)
       |> push_event("bp:document-revision", %{
         rev: rev,
+        snapshot_order: order,
+        block_snapshot: true,
         document_key: "#{dataset}:#{type}:#{Content.published_id(doc_id)}"
       })
     else
@@ -2037,15 +2029,22 @@ defmodule BarkparkWeb.Studio.StudioLive.Shared.Paper do
 
   @doc false
   def push_table_echo(socket, raw_blocks, rev, request_id \\ nil) do
+    push_table_echo(socket, raw_blocks, rev, request_id, nil)
+  end
+
+  defp push_table_echo(socket, raw_blocks, rev, request_id, order) do
     raw_blocks
     |> Barkpark.Content.Papers.BlockOps.table_editor_projections()
     |> Enum.reduce(socket, fn {id, projection}, current ->
-      push_event(current, "bp:block-update", %{
+      payload = %{
         block_id: id,
         table_projection: projection,
         rev: rev,
         request_id: request_id
-      })
+      }
+
+      payload = if order, do: Map.put(payload, :snapshot_order, order), else: payload
+      push_event(current, "bp:block-update", payload)
     end)
   end
 
@@ -2319,23 +2318,14 @@ defmodule BarkparkWeb.Studio.StudioLive.Shared.Paper do
                 last_paper_save_result: %{
                   saved: true,
                   request_id: op["request_id"],
-                  rev: doc_field(saved.assigns[:editor_doc], :rev)
+                  rev: doc_field(saved.assigns[:editor_doc], :rev),
+                  snapshot_order: document_snapshot_order(saved)
                 }
               )
             end)
 
           {:error, {:rev_mismatch, current_rev}} ->
-            socket
-            |> sync_editor_blocks()
-            |> assign(last_paper_save_ok?: false)
-            |> assign(
-              last_paper_save_result: %{
-                saved: false,
-                request_id: op["request_id"],
-                conflict: true,
-                current_rev: current_revision(current_rev)
-              }
-            )
+            document_conflict(socket, op["request_id"], current_rev)
 
           {:error, {:private_field_bound, names}} ->
             document_bound_field_refused(socket, op, names)
@@ -2352,7 +2342,8 @@ defmodule BarkparkWeb.Studio.StudioLive.Shared.Paper do
   defp document_op_once(socket, doc, type, dataset, op) do
     op = stable_request_op(op, op["request_id"])
     source = Map.get(op, @server_form_source)
-    opts = Shared.hook_opts(socket) ++ [if_rev: op["if_rev"]]
+    opts = [if_rev: op["if_rev"], snapshot_order: document_snapshot_order(socket)]
+    opts = Shared.hook_opts(socket) ++ opts
 
     result =
       if is_map(source) do
@@ -2381,17 +2372,17 @@ defmodule BarkparkWeb.Studio.StudioLive.Shared.Paper do
 
     case result do
       {:ok, receipt, outcome} ->
-        socket =
-          socket
-          |> sync_editor_blocks(op["request_id"])
-          |> assign(save_status: "Auto-saved")
-          |> assign(last_paper_save_ok?: true)
+        epoch = socket.assigns.paper_snapshot_epoch
+        order = Map.get(receipt, :snapshot_order)
+        socket = sync_editor_blocks(socket, op["request_id"])
+        socket = assign(socket, save_status: "Auto-saved", last_paper_save_ok?: true)
 
         result = %{
           saved: true,
           request_id: op["request_id"],
           replayed: outcome == :replayed,
-          rev: receipt.rev
+          rev: receipt.rev,
+          snapshot_order: if(outcome != :replayed or match?([^epoch, _], order), do: order)
         }
 
         assign(socket,
@@ -2445,15 +2436,21 @@ defmodule BarkparkWeb.Studio.StudioLive.Shared.Paper do
   defp document_table_confirmation(_socket, result, _op), do: result
 
   defp document_conflict(socket, request_id, current_rev) do
+    previous_rev = doc_field(socket.assigns[:editor_doc], :rev)
+    socket = sync_editor_blocks(socket)
+    doc = socket.assigns[:editor_doc]
+    rev = doc_field(doc, :rev)
+    latest_rev = if rev && rev != previous_rev, do: rev, else: current_revision(current_rev)
+
     socket
-    |> sync_editor_blocks()
+    |> push_stored_doc(doc, socket.assigns[:editor_type])
     |> assign(last_paper_save_ok?: false)
     |> assign(
       last_paper_save_result: %{
         saved: false,
         request_id: request_id,
         conflict: true,
-        current_rev: current_revision(current_rev)
+        current_rev: latest_rev
       }
     )
   end
@@ -2487,6 +2484,10 @@ defmodule BarkparkWeb.Studio.StudioLive.Shared.Paper do
   end
 
   defp paper_revision(_), do: :error
+
+  # Beta revisions are opaque. Snapshot counters are scoped to this LiveView.
+  defp document_snapshot_order(socket),
+    do: [socket.assigns[:paper_snapshot_epoch], System.unique_integer([:monotonic, :positive])]
 
   defp current_revision(%{actual: actual}), do: actual
   defp current_revision(current), do: current
