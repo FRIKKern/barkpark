@@ -9,7 +9,7 @@ defmodule BarkparkWeb.Plugs.PaperRevisionHeaders do
   `/d/:dataset/papers/:slug`, and scoped `/w/:ws/p/:proj/papers/:slug` — the
   plug emits
 
-      etag: W/"sha256:<canonical_digest(content)>.<build_digest>.<bucket>"
+      etag: W/"hmac:<content_mac(validator)>.<build_digest>.<bucket>"
 
   and answers a matching `If-None-Match` with an empty `304 Not Modified`,
   halting BEFORE the LiveView dead render. `x-barkpark-paper-revision` still
@@ -35,10 +35,23 @@ defmodule BarkparkWeb.Plugs.PaperRevisionHeaders do
   compiled reader must still invalidate HTML containing the previous build's
   inline bootstrap and asset references.
 
-  For papers with bindings, the content digest also includes the result of
+  For papers with bindings, the validator also includes the result of
   anonymous field redaction and the set of bound fields an anonymous reader may
   see. A field restriction can invalidate the cached reader even when the paper
-  row hasn't changed.
+  row hasn't changed. One `BoundValues.visible_set/3` feeds both, so the bound
+  targets and their schemas are looked up once per request.
+
+  ## Why an HMAC, not a plain hash (#36305)
+
+  The validator hashes the raw stored `content`, and that can carry values a
+  reader may not see: a pinned value of a private bound field, or a field the
+  paper's own schema hides. A plain digest let anyone who could rebuild the
+  rest of the content confirm guesses of such a value offline. The content
+  part of the tag is therefore an HMAC-SHA256 keyed from the endpoint's
+  `secret_key_base` (its own salt, through `Plug.Crypto.KeyGenerator`), so
+  only the server can compute it. Raw content stays an input on purpose: the
+  URL's validator is shared by every viewer, and a viewer who may see a private
+  value must still get a fresh page when it changes.
 
   ## Cache policy (second-review condition 1)
 
@@ -114,6 +127,7 @@ defmodule BarkparkWeb.Plugs.PaperRevisionHeaders do
   alias BarkparkWeb.Http.IfNoneMatch
 
   @bucket_seconds 604_800
+  @mac_salt "barkpark paper reader etag v1"
   @validator_fields [
     :released_revision_id,
     :content,
@@ -240,11 +254,14 @@ defmodule BarkparkWeb.Plugs.PaperRevisionHeaders do
     if BoundValues.reader_refetch?([content["blocks"], content["body"]]) do
       schema = Papers.reader_schema(paper, paper.type, paper.dataset)
       # The visible set changes with a target's field policy even when the
-      # redacted copy does not, e.g. a live value over a blank fallback.
+      # redacted copy does not, e.g. a live value over a blank fallback. It is
+      # built once and shared, so its target and schema lookups run once.
+      visible = BoundValues.visible_set(paper, nil)
+
       [
         content,
-        Envelope.redact_content(paper, schema, nil),
-        BoundValues.visible_pairs(paper, nil)
+        Envelope.redact_content(paper, schema, nil, visible: visible),
+        BoundValues.pair_list(visible)
       ]
     else
       content
@@ -323,7 +340,29 @@ defmodule BarkparkWeb.Plugs.PaperRevisionHeaders do
   defp weak_etag(content) do
     bucket = div(System.os_time(:second), @bucket_seconds)
     build_digest = EpicFleet.canonical_digest(Barkpark.BuildInfo.info())
-    ~s(W/"sha256:#{EpicFleet.canonical_digest(content)}.#{build_digest}.#{bucket}")
+    ~s(W/"hmac:#{content_mac(content)}.#{build_digest}.#{bucket}")
+  end
+
+  @doc """
+  The keyed content part of the reader ETag: HMAC-SHA256 over the canonical
+  encoding of `validator`, lowercase hex. Public for the tests only.
+  """
+  def content_mac(validator) do
+    :hmac
+    |> :crypto.mac(:sha256, mac_key(), EpicFleet.canonical_json(validator))
+    |> Base.encode16(case: :lower)
+  end
+
+  # Derived, never stored: the endpoint's secret_key_base through PBKDF2 with
+  # this plug's own salt. `Plug.Crypto.Keys` caches the derivation per
+  # (secret, salt), so a request pays for it once per boot.
+  defp mac_key do
+    secret =
+      :barkpark
+      |> Application.get_env(BarkparkWeb.Endpoint, [])
+      |> Keyword.fetch!(:secret_key_base)
+
+    Plug.Crypto.KeyGenerator.generate(secret, @mac_salt, cache: Plug.Crypto.Keys)
   end
 
   # D11 lives in BarkparkWeb.Http.IfNoneMatch now — this plug was its original source.

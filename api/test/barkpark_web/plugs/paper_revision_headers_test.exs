@@ -48,7 +48,7 @@ defmodule BarkparkWeb.Plugs.PaperRevisionHeadersTest do
 
   defp weak_etag(content),
     do:
-      ~s(W/"sha256:#{EpicFleet.canonical_digest(content)}.#{build_digest()}.#{current_bucket()}")
+      ~s(W/"hmac:#{PaperRevisionHeaders.content_mac(content)}.#{build_digest()}.#{current_bucket()}")
 
   defp replay(path, if_none_match) do
     scoped_conn()
@@ -141,8 +141,8 @@ defmodule BarkparkWeb.Plugs.PaperRevisionHeadersTest do
 
   describe "time bucket (D9)" do
     test "an adjacent bucket window flips the 304 back to 200", %{paper: paper} do
-      digest = EpicFleet.canonical_digest(stored_content(paper))
-      stale = ~s(W/"sha256:#{digest}.#{build_digest()}.#{current_bucket() - 1}")
+      mac = PaperRevisionHeaders.content_mac(stored_content(paper))
+      stale = ~s(W/"hmac:#{mac}.#{build_digest()}.#{current_bucket() - 1}")
 
       conn = replay("/papers/conditional-paper", stale)
 
@@ -153,14 +153,14 @@ defmodule BarkparkWeb.Plugs.PaperRevisionHeadersTest do
 
   describe "build identity" do
     test "a validator from an older rendered shell cannot 304 after a rebuild", %{paper: paper} do
-      content_digest = EpicFleet.canonical_digest(stored_content(paper))
+      content_mac = PaperRevisionHeaders.content_mac(stored_content(paper))
       old_build_digest = String.duplicate("0", 64)
       refute old_build_digest == build_digest()
 
       old_build_etag =
-        ~s(W/"sha256:#{content_digest}.#{old_build_digest}.#{current_bucket()}")
+        ~s(W/"hmac:#{content_mac}.#{old_build_digest}.#{current_bucket()}")
 
-      legacy_content_only_etag = ~s(W/"sha256:#{content_digest}.#{current_bucket()}")
+      legacy_content_only_etag = ~s(W/"hmac:#{content_mac}.#{current_bucket()}")
 
       conn200 = replay("/papers/conditional-paper", old_build_etag)
       assert conn200.status == 200

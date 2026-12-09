@@ -746,8 +746,16 @@ defmodule Barkpark.Content.Envelope do
   # Non-map payload (e.g. a delete event with no stored snapshot) — pass through.
   def redact(envelope, _schema, _caller_context, _owner_id), do: envelope
 
-  @doc "Redact a document's stored content, including its PortableDoc copies."
-  def redact_content(%{content: content} = doc, schema, caller_context) when is_map(content) do
+  @doc """
+  Redact a document's stored content, including its PortableDoc copies.
+
+  `opts[:visible]` is a `BoundValues.visible_set/3` already built for the same
+  document and caller; passing it skips the bound-target lookups.
+  """
+  def redact_content(doc, schema, caller_context, opts \\ [])
+
+  def redact_content(%{content: content} = doc, schema, caller_context, opts)
+      when is_map(content) do
     owner_id = doc_owner_id(doc)
 
     content
@@ -755,11 +763,13 @@ defmodule Barkpark.Content.Envelope do
     |> BoundValues.redact(
       doc,
       caller_context,
-      bound_field_redactor(schema, caller_context, owner_id)
+      bound_field_redactor(schema, caller_context, owner_id),
+      :published,
+      opts
     )
   end
 
-  def redact_content(_doc, _schema, _caller_context), do: %{}
+  def redact_content(_doc, _schema, _caller_context, _opts), do: %{}
 
   # ── field-visibility redaction (the single chokepoint) ────────────────────
 

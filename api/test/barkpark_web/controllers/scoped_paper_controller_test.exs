@@ -504,7 +504,7 @@ defmodule BarkparkWeb.ScopedPaperControllerTest do
     build_digest = EpicFleet.canonical_digest(Barkpark.BuildInfo.info())
 
     assert get_resp_header(conn, "etag") == [
-             ~s(W/"sha256:#{EpicFleet.canonical_digest(paper.content)}.#{build_digest}.#{bucket}")
+             ~s(W/"hmac:#{BarkparkWeb.Plugs.PaperRevisionHeaders.content_mac(paper.content)}.#{build_digest}.#{bucket}")
            ]
   end
 
