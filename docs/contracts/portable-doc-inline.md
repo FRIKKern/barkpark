@@ -30,7 +30,7 @@ Scalar rule (all three surfaces): non-empty string / number / boolean resolve; `
 
 ## Degradation (wire §6 — non-negotiable)
 
-Unresolved or malformed references show the fallback. For non-admin readers, the read envelope blanks the fallback and removes its legacy child copy when the host's dataset or workspace is unknown or the target field is inaccessible. This applies to returned blocks and derived HTML and previews. Explicit clauses: Elixir `compose_inline` valueref clause + `PdValueref` walk clause (the historical unknown-inline `raise` is GONE — unknown types degrade to children-or-empty); Go typed `valueref` case; React explicit case (+ unknown-inline degrades to children instead of vanishing). Sanitization: Elixir through `escape_html` (never `_raw`); Go through `sanitizeText` (strips C0/ESC); React text nodes.
+Unresolved or malformed references show the fallback. For non-admin readers, the read envelope blanks it, and its legacy child copy, unless the binding is well formed, the host's scope is known, and the target exists with a readable field. A mark-form valueref blanks `attrs.fallback` and the leaf's text. This applies to returned blocks, derived HTML and previews. Explicit clauses: Elixir `compose_inline` valueref clause + `PdValueref` walk clause (the historical unknown-inline `raise` is GONE — unknown types degrade to children-or-empty); Go typed `valueref` case; React explicit case (+ unknown-inline degrades to children instead of vanishing). Sanitization: Elixir through `escape_html` (never `_raw`); Go through `sanitizeText` (strips C0/ESC); React text nodes.
 
 ## Drift + accept-baseline (lvw-t2, wire §8, D4)
 

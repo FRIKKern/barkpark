@@ -435,7 +435,12 @@ defmodule BarkparkWeb.ListenController do
         content: r.content,
         rev: r.rev,
         inserted_at: r.inserted_at,
-        updated_at: r.inserted_at
+        updated_at: r.inserted_at,
+        # The scope lets bound values resolve their targets for this reader.
+        dataset: r.dataset || dataset,
+        workspace_id: r.workspace_id || Keyword.get(scope, :workspace_id),
+        project_id: r.project_id || Keyword.get(scope, :project_id),
+        dataset_id: r.dataset_id || Keyword.get(scope, :dataset_id)
       }
       |> Envelope.render(fetch_schema(ev.type, dataset, scope), ctx)
       |> within_previous_cap()

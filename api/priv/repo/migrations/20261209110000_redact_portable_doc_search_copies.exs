@@ -4,6 +4,8 @@ defmodule Barkpark.Repo.Migrations.RedactPortableDocSearchCopies do
   @disable_ddl_transaction true
   @disable_migration_lock true
   @batch_size 500
+  @index "documents_portable_doc_bindings_type_id_idx"
+  @statistics "documents_portable_doc_bindings_stats"
 
   def up do
     execute("""
@@ -16,13 +18,17 @@ defmodule Barkpark.Repo.Migrations.RedactPortableDocSearchCopies do
     $$
     """)
 
+    # PL/pgSQL so the planner keeps the call whole instead of inlining it into
+    # separate path tests. The statistics below can then estimate it.
     execute("""
     CREATE OR REPLACE FUNCTION bp_document_has_portable_doc_bindings(content jsonb) RETURNS boolean
-    LANGUAGE sql IMMUTABLE PARALLEL SAFE AS $$
-      SELECT bp_has_portable_doc_bindings(content->'blocks')
+    LANGUAGE plpgsql IMMUTABLE PARALLEL SAFE AS $$
+    BEGIN
+      RETURN bp_has_portable_doc_bindings(content->'blocks')
           OR bp_has_portable_doc_bindings(content->'body'->'blocks')
           OR (coalesce(jsonb_typeof(content->'body') = 'array', false)
-              AND bp_has_portable_doc_bindings(content->'body'))
+              AND bp_has_portable_doc_bindings(content->'body'));
+    END
     $$
     """)
 
@@ -36,9 +42,20 @@ defmodule Barkpark.Repo.Migrations.RedactPortableDocSearchCopies do
             FROM jsonb_array_elements(node) WITH ORDINALITY AS item(value, ord)), '[]'::jsonb);
         WHEN 'object' THEN
           IF node->>'type' = 'valueref' THEN
-            RETURN node - ARRAY['fallback', 'children', 'content', 'text', 'value'];
+            -- A node keeps its pinned value at the top level, a mark in attrs.
+            node := node - ARRAY['fallback', 'children', 'content', 'text', 'value'];
+            IF jsonb_typeof(node->'attrs') = 'object' THEN
+              node := jsonb_set(node, '{attrs}', (node->'attrs') - 'fallback');
+            END IF;
+            RETURN node;
           ELSIF jsonb_typeof(node->'fieldName') = 'string' AND node->>'fieldName' <> '' THEN
             node := node - 'value';
+          ELSIF jsonb_typeof(node->'marks') = 'array' AND EXISTS (
+            SELECT 1 FROM jsonb_array_elements(node->'marks') AS mark(value)
+            WHERE mark.value->>'type' = 'valueref'
+          ) THEN
+            -- A text leaf with a valueref mark carries the pinned value as text.
+            node := node - ARRAY['text', 'value'];
           END IF;
           RETURN coalesce((SELECT jsonb_object_agg(key, bp_strip_portable_doc_bindings(value))
             FROM jsonb_each(node)), '{}'::jsonb);
@@ -105,12 +122,22 @@ defmodule Barkpark.Repo.Migrations.RedactPortableDocSearchCopies do
     flush()
     drop_invalid_index()
 
+    # Keyed by type so a non-admin single-type search can ask whether a type has
+    # any bindings without testing every document of the type.
     execute("""
-    CREATE INDEX CONCURRENTLY IF NOT EXISTS documents_portable_doc_bindings_id_idx ON documents(id)
+    CREATE INDEX CONCURRENTLY IF NOT EXISTS #{@index} ON documents(type, id)
     WHERE bp_document_has_portable_doc_bindings(content)
     """)
 
+    # Without these the planner guesses that many documents of a type have
+    # bindings and reads the whole table rather than the partial index.
+    execute("""
+    CREATE STATISTICS IF NOT EXISTS #{@statistics} (mcv)
+    ON type, (bp_document_has_portable_doc_bindings(content)) FROM documents
+    """)
+
     refresh()
+    execute("ANALYZE documents")
   end
 
   def down do
@@ -128,7 +155,8 @@ defmodule Barkpark.Repo.Migrations.RedactPortableDocSearchCopies do
 
     refresh()
 
-    execute("DROP INDEX CONCURRENTLY IF EXISTS documents_portable_doc_bindings_id_idx")
+    execute("DROP INDEX CONCURRENTLY IF EXISTS #{@index}")
+    execute("DROP STATISTICS IF EXISTS #{@statistics}")
     execute("DROP FUNCTION IF EXISTS bp_strip_portable_doc_bindings(jsonb)")
     execute("DROP FUNCTION IF EXISTS bp_document_has_portable_doc_bindings(jsonb)")
     execute("DROP FUNCTION IF EXISTS bp_has_portable_doc_bindings(jsonb)")
@@ -138,11 +166,10 @@ defmodule Barkpark.Repo.Migrations.RedactPortableDocSearchCopies do
     %{rows: invalid} =
       repo().query!("""
       SELECT 1 FROM pg_index
-      WHERE indexrelid = to_regclass('documents_portable_doc_bindings_id_idx') AND NOT indisvalid
+      WHERE indexrelid = to_regclass('#{@index}') AND NOT indisvalid
       """)
 
-    if invalid != [],
-      do: execute("DROP INDEX CONCURRENTLY documents_portable_doc_bindings_id_idx")
+    if invalid != [], do: execute("DROP INDEX CONCURRENTLY #{@index}")
   end
 
   defp refresh do

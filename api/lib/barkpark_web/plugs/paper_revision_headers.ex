@@ -36,8 +36,9 @@ defmodule BarkparkWeb.Plugs.PaperRevisionHeaders do
   inline bootstrap and asset references.
 
   For papers with bindings, the content digest also includes the result of
-  anonymous field redaction. A field restriction can invalidate the cached
-  reader even when the paper row hasn't changed.
+  anonymous field redaction and the set of bound fields an anonymous reader may
+  see. A field restriction can invalidate the cached reader even when the paper
+  row hasn't changed.
 
   ## Cache policy (second-review condition 1)
 
@@ -238,7 +239,13 @@ defmodule BarkparkWeb.Plugs.PaperRevisionHeaders do
   defp validator_content(%Document{content: content} = paper) do
     if BoundValues.reader_refetch?([content["blocks"], content["body"]]) do
       schema = Papers.reader_schema(paper, paper.type, paper.dataset)
-      [content, Envelope.redact_content(paper, schema, nil)]
+      # The visible set changes with a target's field policy even when the
+      # redacted copy does not, e.g. a live value over a blank fallback.
+      [
+        content,
+        Envelope.redact_content(paper, schema, nil),
+        BoundValues.visible_pairs(paper, nil)
+      ]
     else
       content
     end

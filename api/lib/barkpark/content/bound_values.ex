@@ -43,12 +43,20 @@ defmodule Barkpark.Content.BoundValues do
   defp binding_entry(_node), do: []
 
   defp index_node(%{"type" => "valueref"} = node),
-    do: Map.drop(node, ~w(fallback children content text value))
+    do: node |> Map.drop(~w(fallback children content text value)) |> drop_attrs_fallback()
 
   defp index_node(%{"fieldName" => name} = node) when is_binary(name) and name != "",
     do: Map.delete(node, "value")
 
-  defp index_node(node), do: node
+  defp index_node(node) do
+    # A text leaf with a valueref mark carries the pinned value as its text.
+    if ValueRefs.valueref_marks(node) != [], do: Map.drop(node, ~w(text value)), else: node
+  end
+
+  defp drop_attrs_fallback(%{"attrs" => %{} = attrs} = node),
+    do: %{node | "attrs" => Map.delete(attrs, "fallback")}
+
+  defp drop_attrs_fallback(node), do: node
 
   defp scrub_index_body(%{"body" => %{"blocks" => blocks} = body} = content, scrub)
        when is_list(blocks),
@@ -90,33 +98,15 @@ defmodule Barkpark.Content.BoundValues do
   defp body_blocks(_), do: nil
 
   defp redact_copies(rendered, doc, caller, field_value, blocks, body, perspective) do
-    dataset = Map.get(doc, :dataset)
-    workspace = Map.get(doc, :workspace_id)
-
-    scope = [
-      workspace_id: workspace,
-      project_id: Map.get(doc, :project_id),
-      dataset_id: Map.get(doc, :dataset_id)
-    ]
-
+    {dataset, scope, scoped?} = scope_of(doc)
     caller = caller || CallerContext.anonymous()
-    scoped? = is_binary(dataset) and dataset != "" and is_binary(workspace) and workspace != ""
 
-    hidden =
-      if scoped? do
-        published_only = perspective not in [:drafts, :raw] or caller.principal_type == :anonymous
+    visible =
+      if scoped?,
+        do: visible_pairs([blocks, body], dataset, scope, caller, perspective),
+        else: MapSet.new()
 
-        ValueRefs.hidden_pairs(
-          [blocks, body],
-          dataset,
-          Keyword.put(scope, :published_only, published_only),
-          caller
-        )
-      else
-        :all
-      end
-
-    scrub = &BodyWalk.map_nodes(&1, fn node -> redact_node(node, field_value, hidden) end)
+    scrub = &BodyWalk.map_nodes(&1, fn node -> redact_node(node, field_value, visible) end)
     {safe_blocks, top_hidden?} = redact_copy(blocks, rendered["blocks"], scrub)
     {safe_body, body_hidden?} = redact_copy(body, body_blocks(rendered["body"]), scrub)
 
@@ -136,6 +126,53 @@ defmodule Barkpark.Content.BoundValues do
     else
       rendered
     end
+  end
+
+  @doc """
+  The bound `[target, field]` pairs a reader may see in a document, sorted. A
+  reader's cache validator includes it, since it changes with a target's field
+  policy even when the stored fallback text does not.
+  """
+  def visible_pairs(doc, caller, perspective \\ :published) do
+    content = doc.content || %{}
+
+    case scope_of(doc) do
+      {dataset, scope, true} ->
+        [top_blocks(content["blocks"]), body_blocks(content["body"])]
+        |> visible_pairs(dataset, scope, caller || CallerContext.anonymous(), perspective)
+        |> Enum.map(&Tuple.to_list/1)
+        |> Enum.sort()
+
+      _unscoped ->
+        []
+    end
+  end
+
+  # Without a dataset and workspace no target can be looked up, so every
+  # binding is treated as unreadable.
+  defp scope_of(doc) do
+    dataset = Map.get(doc, :dataset)
+    workspace = Map.get(doc, :workspace_id)
+
+    scope = [
+      workspace_id: workspace,
+      project_id: Map.get(doc, :project_id),
+      dataset_id: Map.get(doc, :dataset_id)
+    ]
+
+    {dataset, scope,
+     is_binary(dataset) and dataset != "" and is_binary(workspace) and workspace != ""}
+  end
+
+  defp visible_pairs(blocks, dataset, scope, caller, perspective) do
+    published_only = perspective not in [:drafts, :raw] or caller.principal_type == :anonymous
+
+    ValueRefs.visible_pairs(
+      blocks,
+      dataset,
+      Keyword.put(scope, :published_only, published_only),
+      caller
+    )
   end
 
   defp render_opts(_doc, _dataset, _scope, false), do: %{style: :article}
@@ -158,19 +195,10 @@ defmodule Barkpark.Content.BoundValues do
 
   defp redact_copy(_raw, _visible, _scrub), do: {nil, false}
 
-  defp redact_node(%{"type" => "valueref"} = node, _field_value, :all),
-    do: blank_fallback(node)
-
-  defp redact_node(
-         %{"type" => "valueref", "target" => target, "field" => field} = node,
-         _,
-         hidden
-       ) do
-    if MapSet.member?(hidden, {target, field}) do
-      blank_fallback(node)
-    else
-      node
-    end
+  # A node or mark whose binding is malformed, or whose target or field this
+  # reader cannot read, shows nothing rather than its pinned fallback.
+  defp redact_node(%{"type" => "valueref"} = node, _field_value, visible) do
+    if visible?(node, visible), do: node, else: blank_fallback(node)
   end
 
   defp redact_node(%{"fieldName" => name, "value" => _} = node, field_value, _hidden)
@@ -183,10 +211,44 @@ defmodule Barkpark.Content.BoundValues do
     end
   end
 
-  defp redact_node(node, _field_value, _hidden), do: node
+  defp redact_node(node, _field_value, visible) do
+    # The marks themselves are blanked as the walk descends into them.
+    if Enum.all?(ValueRefs.valueref_marks(node), &visible?(&1, visible)),
+      do: node,
+      else: blank_text(node)
+  end
 
-  defp blank_fallback(node),
-    do: node |> Map.put("fallback", "") |> Map.drop(~w(children content text value))
+  defp visible?(node, visible) do
+    case ValueRefs.pair(node) do
+      nil -> false
+      pair -> MapSet.member?(visible, pair)
+    end
+  end
+
+  # A mark keeps its pinned value in `attrs`; a node keeps it at the top level.
+  defp blank_fallback(node) do
+    node =
+      case Map.drop(node, ~w(children content text value)) do
+        %{"attrs" => %{"fallback" => _} = attrs} = node ->
+          %{node | "attrs" => %{attrs | "fallback" => ""}}
+
+        node ->
+          node
+      end
+
+    if mark?(node), do: node, else: Map.put(node, "fallback", "")
+  end
+
+  defp mark?(node),
+    do:
+      is_map(node["attrs"]) and not is_map_key(node, "target") and
+        not is_map_key(node, "fallback")
+
+  defp blank_text(node) do
+    Enum.reduce(~w(text value), node, fn key, acc ->
+      if Map.has_key?(acc, key), do: %{acc | key => ""}, else: acc
+    end)
+  end
 
   defp put_body(%{"body" => %{} = body} = rendered, blocks, hidden?, render_opts) do
     body = put_blocks(body, blocks)

@@ -28,58 +28,78 @@ defmodule Barkpark.Content.ValueRefs do
     resolved
   end
 
-  def hidden_pairs(blocks, dataset, opts, caller) do
-    pairs = pairs(blocks)
+  @doc """
+  The `{target, field}` pairs, in node or mark form, whose value this reader may
+  see. A malformed binding, a missing or unreadable target, and an unreadable or
+  encrypted field are all left out, so a caller blanks everything not listed.
+  """
+  def visible_pairs(blocks, dataset, opts, caller) do
+    case bound_pairs(blocks) do
+      [] ->
+        MapSet.new()
 
-    if pairs == [] do
-      MapSet.new()
-    else
-      # The second lookup only distinguishes an inaccessible row from a dangling
-      # link. It never supplies a value to the reader.
-      readable = target_rows(pairs, dataset, Keyword.put(opts, :caller_context, caller))
-      unresolved = Enum.reject(pairs, fn {target, _} -> preferred_row(readable, target) end)
+      pairs ->
+        rows = target_rows(pairs, dataset, Keyword.put(opts, :caller_context, caller))
 
-      known =
-        target_rows(
-          unresolved,
-          dataset,
-          opts
-          |> Keyword.put(:caller_context, %CallerContext{is_admin: true})
-          |> Keyword.put(:published_only, false)
-        )
+        {visible, _schemas} =
+          Enum.flat_map_reduce(pairs, %{}, fn {target, field} = pair, schemas ->
+            case preferred_row(rows, target) do
+              nil ->
+                {[], schemas}
 
-      {hidden, _schemas} =
-        Enum.flat_map_reduce(pairs, %{}, fn {target, field} = pair, schemas ->
-          case preferred_row(readable, target) do
-            nil ->
-              {if(preferred_row(known, target), do: [pair], else: []), schemas}
+              doc ->
+                {schema, schemas} = schema_for(schemas, doc.type, dataset, opts)
 
-            doc ->
-              {schema, schemas} = schema_for(schemas, doc.type, dataset, opts)
+                readable? =
+                  type_readable?(schema, caller) and
+                    Envelope.content_field_readable?(schema, field, caller, doc.owner_id) and
+                    not FieldCipher.encrypted?(Map.get(doc.content || %{}, field))
 
-              readable? =
-                type_readable?(schema, caller) and
-                  Envelope.content_field_readable?(schema, field, caller, doc.owner_id) and
-                  not FieldCipher.encrypted?(Map.get(doc.content || %{}, field))
+                {if(readable?, do: [pair], else: []), schemas}
+            end
+          end)
 
-              {if(readable?, do: [], else: [pair]), schemas}
-          end
-        end)
-
-      MapSet.new(hidden)
+        MapSet.new(visible)
     end
   end
 
+  @doc """
+  The pair a `valueref` node or mark binds, or `nil` when it is malformed. A mark
+  carries its binding in `attrs`; a node carries it at the top level.
+  """
+  def pair(%{"type" => "valueref", "attrs" => %{} = attrs} = node)
+      when not is_map_key(node, "target"),
+      do: well_formed(attrs)
+
+  def pair(%{"type" => "valueref"} = node), do: well_formed(node)
+  def pair(_node), do: nil
+
+  @doc "The valueref marks on a text leaf."
+  def valueref_marks(%{"marks" => marks}) when is_list(marks),
+    do: Enum.filter(marks, &match?(%{"type" => "valueref"}, &1))
+
+  def valueref_marks(_node), do: []
+
+  # Same rule as `BoundFieldGuard.valueref_pairs/1`: a non-empty string target
+  # and a single top-level field name.
+  defp well_formed(%{"target" => target, "field" => field})
+       when is_binary(target) and target != "" and is_binary(field) and field != "" do
+    if String.contains?(field, "."), do: nil, else: {target, field}
+  end
+
+  defp well_formed(_node), do: nil
+
+  # Node-form pairs only: the live-value pre-resolve pass reads nodes.
   defp pairs(blocks) do
     blocks
     |> BodyWalk.collect_nodes(["valueref"])
-    |> Enum.flat_map(fn
-      %{"target" => target, "field" => field} when is_binary(field) and field != "" ->
-        if String.contains?(field, "."), do: [], else: [{target, field}]
+    |> Enum.flat_map(&List.wrap(well_formed(&1)))
+    |> Enum.uniq()
+  end
 
-      _ ->
-        []
-    end)
+  defp bound_pairs(blocks) do
+    blocks
+    |> BodyWalk.collect(&List.wrap(pair(&1)))
     |> Enum.uniq()
   end
 

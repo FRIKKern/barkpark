@@ -1149,6 +1149,9 @@ defmodule Barkpark.Search.DocumentsRetriever do
   defp text_index(_ctx, type, types) when is_binary(type) and (types == nil or types == []) do
     # A valueref can need a public vector even if its host schema is public.
     # Check for bindings so removing a restriction still reopens ordinary fields.
+    # The partial index on (type, id) from migration 20261209110000, with its
+    # (type, bindings) statistics, answers that test without reading a type's
+    # documents that have no bindings.
     %{rows: [[restricted?]]} =
       Repo.query!(
         """
