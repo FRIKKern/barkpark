@@ -5,9 +5,8 @@ defmodule BarkparkWeb.Studio.DeskTasksSidebarTest do
   :127): a Tasks button in the navbar and in the phone drawer opens a
   sidebar of the workspace's tasks, with a read-only view of each.
 
-  Admins only, with the desk; nothing while the Tasks plugin is off; never
-  a task from another workspace; and, as `/v1/tasks`, only the desk's
-  project's tasks (none with no project).
+  Workspace seats can open the sidebar while the Tasks plugin is enabled.
+  The list is scoped to the current workspace and project, as `/v1/tasks` is.
   """
   use BarkparkWeb.ConnCase, async: false
 
@@ -70,6 +69,434 @@ defmodule BarkparkWeb.Studio.DeskTasksSidebarTest do
   defp open_sidebar(view) do
     view |> element(@bar) |> render_click()
     assert has_element?(view, @panel)
+  end
+
+  test "a viewer reads a task without its restricted lifecycle status", c do
+    {workspace_id, project_id} = c.scope
+
+    assert {:ok, _} =
+             Content.upsert_schema(
+               %{
+                 "name" => "task",
+                 "fields" => [
+                   %{"name" => "lifecycle_status", "type" => "string", "private" => true}
+                 ]
+               },
+               @dataset,
+               workspace_id: workspace_id,
+               project_id: project_id
+             )
+
+    id = "dts-private-#{c.n}"
+    task(id, "Hidden status task", c.scope, %{"lifecycle_status" => "done"})
+
+    raw = "desk-tasks-reader-" <> Ecto.UUID.generate()
+
+    assert {:ok, _} =
+             Auth.create_token(raw, "desk-tasks-reader", @dataset, ~w(read), workspace_id)
+
+    conn = Plug.Test.init_test_session(scoped_conn(), %{"api_token" => raw})
+    {:ok, view, _html} = live(conn, c.base)
+    open_sidebar(view)
+
+    assert has_element?(view, "ul[aria-label='Tasks'] #dk-task-#{id}", "Hidden status task")
+    refute has_element?(view, "#{@panel} [role=checkbox]")
+    refute has_element?(view, "#{@panel} [data-done]")
+
+    view |> element("#dk-task-#{id}") |> render_click()
+    assert has_element?(view, "#{@panel} .task-view-title", "Hidden status task")
+    refute has_element?(view, "#{@panel} .task-facts dt", "Status")
+  end
+
+  test "list, parent and detail omit titles derived from a private preview field", c do
+    {workspace_id, project_id} = c.scope
+    scope = [dataset: @dataset, workspace_id: workspace_id, project_id: project_id]
+
+    assert {:ok, _} =
+             Content.upsert_schema(
+               %{
+                 "name" => "task",
+                 "title" => "Tasks",
+                 "list_preview" => %{"title" => "summary.label"},
+                 "fields" => [
+                   %{
+                     "name" => "summary",
+                     "type" => "object",
+                     "fields" => [%{"name" => "label", "type" => "string", "private" => true}]
+                   }
+                 ]
+               },
+               @dataset,
+               scope
+             )
+
+    parent = task("preview-parent", "Private parent title", c.scope, %{})
+    child = task("preview-child", "Private child title", c.scope, %{"parent_id" => parent.doc_id})
+
+    assert %{title: "preview-child", parent_title: nil} =
+             Enum.find(TasksRead.list("all", scope).todo, &(&1.doc_id == child.doc_id))
+
+    assert %{title: "preview-child"} = TasksRead.get(child.doc_id, scope)
+    assert %{title: "preview-parent"} = TasksRead.get(parent.doc_id, scope)
+  end
+
+  test "list rows, parent labels and detail hide titles derived from private content status", c do
+    {workspace_id, project_id} = c.scope
+    scope = [dataset: @dataset, workspace_id: workspace_id, project_id: project_id]
+
+    assert {:ok, _} =
+             Content.upsert_schema(
+               %{
+                 "name" => "task",
+                 "title" => "Tasks",
+                 "list_preview" => %{"title" => %{"field" => "status"}},
+                 "fields" => [%{"name" => "status", "type" => "string", "private" => true}]
+               },
+               @dataset,
+               scope
+             )
+
+    parent_id = "status-title-parent"
+    child_id = "status-title-child"
+    titles = %{parent_id => "Secret glacier itinerary", child_id => "Hidden observatory schedule"}
+
+    for {id, links} <- [{parent_id, %{}}, {child_id, %{"parent_id" => parent_id}}] do
+      content =
+        Map.merge(
+          %{"kind" => "task", "lifecycle_status" => "open", "status" => titles[id]},
+          links
+        )
+
+      attrs = %{"doc_id" => id, "content" => content}
+      assert {:ok, doc} = Content.create_document("task", attrs, @dataset, scope)
+      assert doc.title == titles[id]
+    end
+
+    viewer = Content.CallerContext.from_user(Ecto.UUID.generate(), load_grants: false)
+    opts = [caller_context: viewer] ++ scope
+    rows = Map.new(TasksRead.list("all", opts).todo, &{&1.doc_id, &1})
+    detail = TasksRead.get(child_id, opts)
+
+    assert {rows[parent_id].title, rows[child_id].title, rows[child_id].parent_title,
+            detail.title} ==
+             {parent_id, child_id, nil, child_id}
+
+    assert rows[child_id].parent_id == parent_id
+  end
+
+  test "list rows, parent labels and detail hide titles derived from private inline text", c do
+    {workspace_id, project_id} = c.scope
+    scope = [dataset: @dataset, workspace_id: workspace_id, project_id: project_id]
+
+    assert {:ok, _} =
+             Content.upsert_schema(
+               %{
+                 "name" => "task",
+                 "list_preview" => %{"title" => "body.blocks.0.content.0.note"},
+                 "fields" => [
+                   %{
+                     "name" => "body",
+                     "type" => "richText",
+                     "format" => "portableDoc",
+                     "blocks" => %{
+                       "inline" => [
+                         %{
+                           "name" => "marker",
+                           "fields" => [
+                             %{"name" => "note", "type" => "string", "private" => true}
+                           ]
+                         }
+                       ]
+                     }
+                   }
+                 ]
+               },
+               @dataset,
+               scope
+             )
+
+    parent_id = "inline-title-parent"
+    child_id = "inline-title-child"
+
+    for {id, links} <- [{parent_id, %{}}, {child_id, %{"parent_id" => parent_id}}] do
+      secret = "Private title for #{id}"
+      inline = %{"type" => "marker", "note" => secret}
+      body = %{"blocks" => [%{"type" => "paragraph", "id" => "p", "content" => [inline]}]}
+
+      content =
+        Map.merge(%{"kind" => "task", "lifecycle_status" => "open", "body" => body}, links)
+
+      assert {:ok, %{title: ^secret}} =
+               Content.create_document(
+                 "task",
+                 %{"doc_id" => id, "content" => content},
+                 @dataset,
+                 scope
+               )
+    end
+
+    viewer = Content.CallerContext.from_user(Ecto.UUID.generate(), load_grants: false)
+    opts = [caller_context: viewer] ++ scope
+    rows = Map.new(TasksRead.list("all", opts).todo, &{&1.doc_id, &1})
+    parent_detail = TasksRead.get(parent_id, opts)
+    child_detail = TasksRead.get(child_id, opts)
+
+    assert {rows[parent_id].title, rows[child_id].title, rows[child_id].parent_title,
+            parent_detail.title, child_detail.title} ==
+             {parent_id, child_id, nil, parent_id, child_id}
+
+    assert rows[child_id].parent_id == parent_id
+  end
+
+  for title_path <- ~w(
+        body.blocks.0.secret
+        body.0.secret
+        blocks.+0.secret
+        items.+0.secret
+        matrix.+0.+1.secret
+        entries.+0.blocks.+1.secret
+      ) do
+    test "a viewer sees the task ID when its title is derived from #{title_path}", c do
+      {workspace_id, project_id} = c.scope
+      scope = [dataset: @dataset, workspace_id: workspace_id, project_id: project_id]
+      title_path = unquote(title_path)
+
+      secret_field = %{"name" => "secret", "type" => "string", "private" => true}
+      object = %{"type" => "object", "fields" => [secret_field]}
+      array = %{"type" => "array", "of" => object}
+
+      rich_text = %{
+        "type" => "richText",
+        "blocks" => %{"of" => [Map.put(object, "name", "card")]}
+      }
+
+      fields = [
+        Map.put(rich_text, "name", "body"),
+        Map.put(rich_text, "name", "blocks"),
+        Map.put(array, "name", "items"),
+        %{"name" => "matrix", "type" => "array", "of" => array},
+        %{"name" => "entries", "type" => "array", "of" => rich_text}
+      ]
+
+      assert {:ok, _} =
+               Content.upsert_schema(
+                 %{
+                   "name" => "task",
+                   "list_preview" => %{"title" => title_path},
+                   "fields" => fields
+                 },
+                 @dataset,
+                 scope
+               )
+
+      id = "array-preview-task"
+      secret = "Private array title"
+      card = %{"id" => "card-1", "type" => "card", "secret" => secret}
+      body = if title_path == "body.0.secret", do: [card], else: %{"blocks" => [card]}
+
+      content = %{
+        "kind" => "task",
+        "lifecycle_status" => "open",
+        "body" => body,
+        "blocks" => [card],
+        "items" => [%{"secret" => secret}],
+        "matrix" => [[%{}, %{"secret" => secret}]],
+        "entries" => [%{"blocks" => [%{}, card]}]
+      }
+
+      assert {:ok, doc} =
+               Content.create_document(
+                 "task",
+                 %{"doc_id" => id, "content" => content},
+                 @dataset,
+                 scope
+               )
+
+      assert doc.title == secret
+
+      viewer = Content.CallerContext.from_user(Ecto.UUID.generate(), load_grants: false)
+      opts = [caller_context: viewer] ++ scope
+
+      list_title = Enum.find(TasksRead.list("all", opts).todo, &(&1.doc_id == id)).title
+      detail_title = TasksRead.get(id, opts).title
+      readable? = Barkpark.Tasks.Board.field_visibility_gate(@dataset, scope)
+
+      assert {list_title, detail_title, readable?.("title")} == {id, id, false}
+    end
+  end
+
+  for key <- ["0", "+0"] do
+    test "list and detail hide a preview title from the literal object key #{key}", c do
+      {workspace_id, project_id} = c.scope
+      scope = [dataset: @dataset, workspace_id: workspace_id, project_id: project_id]
+      key = unquote(key)
+      path = "summary." <> key
+
+      assert {:ok, schema} =
+               Content.upsert_schema(
+                 %{
+                   "name" => "task",
+                   "list_preview" => %{"title" => path},
+                   "fields" => [
+                     %{
+                       "name" => "summary",
+                       "type" => "object",
+                       "fields" => [%{"name" => key, "type" => "string", "private" => true}]
+                     }
+                   ]
+                 },
+                 @dataset,
+                 scope
+               )
+
+      id = "numeric-preview-task"
+      secret = "Private numeric title"
+
+      assert {:ok, %{title: ^secret}} =
+               Content.create_document(
+                 "task",
+                 %{
+                   "doc_id" => id,
+                   "content" => %{
+                     "kind" => "task",
+                     "lifecycle_status" => "open",
+                     "summary" => %{key => secret}
+                   }
+                 },
+                 @dataset,
+                 scope
+               )
+
+      viewer = Content.CallerContext.from_user(Ecto.UUID.generate(), load_grants: false)
+      opts = [caller_context: viewer] ++ scope
+      list_title = Enum.find(TasksRead.list("all", opts).todo, &(&1.doc_id == id)).title
+      detail_title = TasksRead.get(id, opts).title
+
+      assert {list_title, detail_title,
+              Content.Envelope.content_field_readable?(schema, path, viewer)} ==
+               {id, id, false}
+    end
+  end
+
+  test "a hidden published twin cannot suppress a visible owned draft", c do
+    {workspace_id, project_id} = c.scope
+    scope = [dataset: @dataset, workspace_id: workspace_id, project_id: project_id]
+
+    assert {:ok, _} =
+             Content.upsert_schema(
+               %{"name" => "task", "title" => "Tasks", "owner_scoped" => true, "fields" => []},
+               @dataset,
+               scope
+             )
+
+    uid = Ecto.UUID.generate()
+    opts = [caller_context: Content.CallerContext.from_user(uid, load_grants: false)] ++ scope
+    twin = task("paired-task", "Foreign published twin", c.scope, %{})
+    draft = task("drafts.paired-task", "My draft", c.scope, %{})
+
+    twin |> Ecto.Changeset.change(owner_id: Ecto.UUID.generate()) |> Repo.update!()
+    draft |> Ecto.Changeset.change(owner_id: uid) |> Repo.update!()
+
+    assert [%{doc_id: "paired-task", title: "My draft"}] = TasksRead.list("all", opts).todo
+    assert %{title: "My draft"} = TasksRead.get("paired-task", opts)
+
+    twin |> Ecto.Changeset.change(owner_id: uid) |> Repo.update!()
+    assert [%{title: "Foreign published twin"}] = TasksRead.list("all", opts).todo
+    assert %{title: "Foreign published twin"} = TasksRead.get("paired-task", opts)
+  end
+
+  test "a viewer lists and opens only accessible tasks on an owner-scoped schema", c do
+    {workspace_id, project_id} = c.scope
+    scope = [dataset: @dataset, workspace_id: workspace_id, project_id: project_id]
+
+    assert {:ok, _} =
+             Content.upsert_schema(
+               %{"name" => "task", "title" => "Tasks", "owner_scoped" => true, "fields" => []},
+               @dataset,
+               scope
+             )
+
+    {:ok, viewer} =
+      Barkpark.Accounts.register_user(%{
+        email: "task-viewer-#{c.n}@example.com",
+        password: "correct-horse-battery"
+      })
+
+    role = Repo.insert!(%Barkpark.Tenancy.Role{name: "task_reader", workspace_id: workspace_id})
+    Repo.insert!(%Barkpark.Tenancy.RolePermission{role_id: role.id, action: "read"})
+
+    {:ok, _} =
+      Barkpark.Tenancy.Auth.create_membership(workspace_id, viewer.id, role.name, "user")
+
+    {:ok, raw} = Barkpark.Accounts.create_user_session_token(viewer)
+    conn = Plug.Test.init_test_session(scoped_conn(), %{"user_session" => raw})
+    other = task("other-owner", "Other owner's title", c.scope, %{"lifecycle_status" => "open"})
+    own = task("own-task", "My task", c.scope, %{"parent_id" => other.doc_id})
+
+    other |> Ecto.Changeset.change(owner_id: Ecto.UUID.generate()) |> Repo.update!()
+    own |> Ecto.Changeset.change(owner_id: viewer.id) |> Repo.update!()
+
+    opts =
+      [caller_context: Content.CallerContext.from_user(viewer.id, load_grants: false)] ++ scope
+
+    assert [%{doc_id: "own-task", parent_title: nil}] = TasksRead.list("all", opts).todo
+    assert %{doc_id: "own-task"} = TasksRead.get(own.doc_id, opts)
+    assert is_nil(TasksRead.row(other.doc_id, opts))
+    assert is_nil(TasksRead.get(other.doc_id, opts))
+
+    {:ok, view, _html} = live(conn, c.base)
+    open_sidebar(view)
+    assert has_element?(view, "#dk-task-own-task")
+    refute has_element?(view, "#dk-task-other-owner")
+    html = render_click(with_target(view, "#dk-tasks"), "open", %{"id" => other.doc_id})
+    refute html =~ "Other owner"
+    refute has_element?(view, "#{@panel} .task-view-title")
+  end
+
+  test "a personal token on a writable member seat lists and opens only its owner's tasks", c do
+    {workspace_id, project_id} = c.scope
+
+    {:ok, _} =
+      Content.upsert_schema(
+        %{"name" => "task", "title" => "Tasks", "owner_scoped" => true, "fields" => []},
+        @dataset,
+        workspace_id: workspace_id,
+        project_id: project_id
+      )
+
+    {:ok, owner} =
+      Barkpark.Accounts.register_user(%{
+        email: "task-token-owner-#{c.n}@example.com",
+        password: "correct-horse-battery"
+      })
+
+    {:ok, _} = Tenancy.Auth.create_membership(workspace_id, owner.id, "admin", "user")
+    raw = "desk-tasks-pat-" <> Ecto.UUID.generate()
+
+    {:ok, token} =
+      Auth.create_token(raw, "desk-tasks-pat", @dataset, ~w(read write admin), workspace_id,
+        owner_user_id: owner.id
+      )
+
+    {:ok, _} =
+      Tenancy.Members.update_role(workspace_id, %{type: :api_token, id: token.id}, "member")
+
+    assert :ok = Tenancy.Auth.authorize(token, workspace_id, :write)
+    assert {:error, :forbidden} = Tenancy.Auth.authorize(token, workspace_id, :admin)
+
+    own = task("pat-task-own", "Personal token's task", c.scope, %{"lifecycle_status" => "open"})
+    other = task("pat-task-other", "Foreign task title", c.scope, %{"lifecycle_status" => "open"})
+    own |> Ecto.Changeset.change(owner_id: owner.id) |> Repo.update!()
+    other |> Ecto.Changeset.change(owner_id: Ecto.UUID.generate()) |> Repo.update!()
+
+    conn = Plug.Test.init_test_session(scoped_conn(), %{"api_token" => raw})
+    {:ok, view, _} = live(conn, c.base)
+    open_sidebar(view)
+    assert has_element?(view, "#dk-task-pat-task-own")
+    other_listed? = has_element?(view, "#dk-task-pat-task-other")
+    html = render_click(with_target(view, "#dk-tasks"), "open", %{"id" => other.doc_id})
+    assert {other_listed?, html =~ "Foreign task title"} == {false, false}
+    refute has_element?(view, "#{@panel} .task-view-title")
   end
 
   test "the bar and the drawer carry Tasks; it opens the sidebar on All, To Do and Done", c do
@@ -279,16 +706,14 @@ defmodule BarkparkWeb.Studio.DeskTasksSidebarTest do
     refute html =~ "Hidden while off"
   end
 
-  test "a workspace member who is not an admin gets no desk, so no Tasks", c do
+  test "an editor can open Tasks from Desk", c do
     raw = "desk-tasks-member-" <> Ecto.UUID.generate()
     {:ok, _} = Auth.create_token(raw, "desk-tasks-member", @dataset, ~w(read write), c.ws_id)
     conn = Plug.Test.init_test_session(scoped_conn(), %{"api_token" => raw})
 
-    assert {:error, {:live_redirect, %{to: to}}} = live(conn, c.base)
-    refute to =~ "_desk"
-    {:ok, studio, _html} = live(conn, to)
-    refute has_element?(studio, "#dk-tasks-btn")
-    refute has_element?(studio, "[data-desk-drawer-tasks]")
+    assert {:ok, view, _html} = live(conn, c.base)
+    open_sidebar(view)
+    assert has_element?(view, @panel)
   end
 
   test "the reads are held to one workspace and project, and refuse a read without one", c do

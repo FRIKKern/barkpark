@@ -17031,13 +17031,14 @@ msgstr "Merk som løst"
 msgid "Could not update the comment"
 msgstr "Kunne ikke oppdatere kommentaren"
 
-#: lib/barkpark_web/studio/caps.ex:838
+#: lib/barkpark_web/studio/caps.ex:836
 #, elixir-autogen, elixir-format
 msgctxt "desk access"
 msgid "Could not verify access right now. Retry in a moment."
 msgstr "Kunne ikke sjekke tilgangen akkurat nå. Prøv igjen om litt."
 
-#: lib/barkpark_web/studio/caps.ex:829
+#: lib/barkpark_web/live/studio/desk/bulk_run.ex:121
+#: lib/barkpark_web/studio/caps.ex:827
 #, elixir-autogen, elixir-format
 msgid "You don't have access to do that."
 msgstr "Du har ikke tilgang til å gjøre det."
@@ -17046,6 +17047,11 @@ msgstr "Du har ikke tilgang til å gjøre det."
 #, elixir-autogen, elixir-format
 msgid "Comment unavailable"
 msgstr "Kommentaren er utilgjengelig"
+
+#: lib/barkpark_web/live/studio/desk/vision_listen.ex:95
+#, elixir-autogen, elixir-format
+msgid "Your workspace seat can no longer listen"
+msgstr "Rollen din i arbeidsområdet gir ikke lenger tilgang til å lytte"
 
 #: lib/barkpark_web/live/studio/desk/tasks_panel.ex:346
 #, elixir-autogen, elixir-format

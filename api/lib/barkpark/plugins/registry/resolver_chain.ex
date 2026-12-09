@@ -497,18 +497,12 @@ defmodule Barkpark.Plugins.Registry.ResolverChain do
     end
   end
 
-  # For each hidden plugin name, the label of the FIRST other workspace that
-  # surfaces it (nil/absent when none does). One `list_workspaces/0` read per
-  # collect, never per plugin; bounded by @elsewhere_scan_limit so a large
-  # tenant roster cannot turn a nav render into an unbounded scan.
+  # Choose the first other workspace that surfaces each hidden plugin.
   defp enabled_elsewhere(hidden_names, workspace_id) do
     defaults = Barkpark.Plugins.Enablement.effective(nil)
 
     others =
-      Barkpark.Tenancy.list_workspaces()
-      |> Enum.reject(&(&1.id == workspace_id))
-      |> Enum.take(@elsewhere_scan_limit)
-      |> Enum.map(&{&1.name || &1.slug, Barkpark.Tenancy.workspace_plugin_settings(&1)})
+      Barkpark.Plugins.Enablement.other_workspace_overrides(workspace_id, @elsewhere_scan_limit)
 
     for name <- hidden_names,
         label =

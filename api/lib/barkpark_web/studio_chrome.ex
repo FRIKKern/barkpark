@@ -418,8 +418,11 @@ defmodule BarkparkWeb.StudioChrome do
   defp chrome_fallback("switch-dataset", %{"dataset" => slug}, socket),
     do: nav_to_dataset(socket, slug)
 
-  defp chrome_fallback("shares-open", _params, socket),
-    do: nav_to_shares(socket)
+  defp chrome_fallback("shares-open", _params, socket) do
+    if Caps.admin?(socket),
+      do: nav_to_shares(socket),
+      else: put_flash(socket, :error, "You don't have access to do that.")
+  end
 
   # The popover's create affordances fire the same events StudioLive
   # already handles; here they get the chrome's navigation semantics —

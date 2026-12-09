@@ -7,8 +7,8 @@ defmodule BarkparkWeb.Studio.DeskTaskWriteGateTest do
     * The tripwire: a mounted desk's hooks are listed, and each must be one
       the gate runs or one placed as not bearing on a write. A new hook fails
       here until it is placed.
-    * A restricted mount pins the order of the read-only gate, memo reset,
-      leave question, capability and quota checks.
+    * A read-only Classic Studio mount pins the shared write-hook order and
+      supplies the restricted assigns for the Tasks gate.
   """
   use BarkparkWeb.ConnCase, async: false
 
@@ -63,13 +63,14 @@ defmodule BarkparkWeb.Studio.DeskTaskWriteGateTest do
              "@placed_aside with why it does not bear on a task write."
   end
 
-  test "a read-only share checks LiveScope before resetting the memo on Desk", %{conn: conn} do
+  test "a read-only share requires a Desk seat and checks LiveScope before resetting the memo",
+       %{conn: conn} do
     ws = TenancyFixtures.create_workspace!()
     proj = TenancyFixtures.create_project!(ws)
     Barkpark.SharingFixtures.snapshot_shares!()
     Barkpark.SharingFixtures.plant_shares!("#{ws.slug}/#{proj.slug}/#{@dataset}:docs:read")
 
-    # This seat admits the account to Desk. Its read access comes from the share.
+    # An admin action alone leaves the account dependent on the share for reads.
     role = Repo.insert!(Role.changeset(%Role{}, %{name: "admin-only", workspace_id: ws.id}))
 
     Repo.insert!(
@@ -83,7 +84,12 @@ defmodule BarkparkWeb.Studio.DeskTaskWriteGateTest do
     {:ok, session} = Accounts.create_user_session_token(user)
     conn = Plug.Test.init_test_session(conn, %{"user_session" => session})
 
-    {:ok, view, _html} = live(conn, "/w/#{ws.slug}/p/#{proj.slug}/d/#{@dataset}/studio/_desk")
+    studio = "/w/#{ws.slug}/p/#{proj.slug}/d/#{@dataset}/studio"
+
+    assert {:error, {:redirect, %{to: "/login?return_to=" <> _}}} =
+             live(conn, studio <> "/_desk")
+
+    {:ok, view, _html} = live(conn, studio)
     socket = :sys.get_state(view.pid).socket
 
     assert Enum.map(socket.private.lifecycle.handle_event, & &1.id) == [

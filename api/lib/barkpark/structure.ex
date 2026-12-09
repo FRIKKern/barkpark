@@ -1604,7 +1604,14 @@ defmodule Barkpark.Structure do
   def expand(%Node{deferred: {:group_by, item, idx}}, dataset, opts) do
     ctx = %{
       dataset: dataset,
-      scope: Keyword.take(opts, [:workspace_id, :memoize]),
+      scope:
+        Keyword.take(opts, [
+          :workspace_id,
+          :project_id,
+          :caller_context,
+          :memoize,
+          :group_projection
+        ]),
       defer_group_by: false
     }
 
@@ -1624,6 +1631,9 @@ defmodule Barkpark.Structure do
         [perspective: :published, limit: @group_by_fanout, filter_map: over_filter] ++
           ctx.scope
       )
+      |> then(fn docs ->
+        if project = ctx.scope[:group_projection], do: project.(over, docs), else: docs
+      end)
       |> Enum.map(fn doc ->
         key = Barkpark.Content.DraftId.published_id(doc.doc_id)
 

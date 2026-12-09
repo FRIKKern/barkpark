@@ -51,6 +51,7 @@ defmodule BarkparkWeb.Studio.Desk.TaskWriteGate do
     :current_workspace,
     :current_project,
     :dataset,
+    :desk_seat_only?,
     # LiveScope's gates (`LiveScope.write_check/2`)
     :readonly_gate?,
     :readonly_gate_message,

@@ -17026,13 +17026,14 @@ msgstr ""
 msgid "Could not update the comment"
 msgstr ""
 
-#: lib/barkpark_web/studio/caps.ex:838
+#: lib/barkpark_web/studio/caps.ex:836
 #, elixir-autogen, elixir-format
 msgctxt "desk access"
 msgid "Could not verify access right now. Retry in a moment."
 msgstr ""
 
-#: lib/barkpark_web/studio/caps.ex:829
+#: lib/barkpark_web/live/studio/desk/bulk_run.ex:121
+#: lib/barkpark_web/studio/caps.ex:827
 #, elixir-autogen, elixir-format
 msgid "You don't have access to do that."
 msgstr ""
@@ -17040,6 +17041,11 @@ msgstr ""
 #: lib/barkpark_web/live/studio/desk/comments_panel.ex:221
 #, elixir-autogen, elixir-format
 msgid "Comment unavailable"
+msgstr ""
+
+#: lib/barkpark_web/live/studio/desk/vision_listen.ex:95
+#, elixir-autogen, elixir-format
+msgid "Your workspace seat can no longer listen"
 msgstr ""
 
 #: lib/barkpark_web/live/studio/desk/tasks_panel.ex:346

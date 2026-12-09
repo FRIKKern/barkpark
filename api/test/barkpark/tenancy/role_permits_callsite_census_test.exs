@@ -106,17 +106,18 @@ defmodule Barkpark.Tenancy.RolePermitsCallsiteCensusTest do
         "construction; a non-member loads nil and takes the all-false catch-all. ws_id is never a " <>
         "param: the chrome passes `current_workspace.id` (a loaded struct), REST the bearer's own " <>
         "`workspace_id` column. A nil anchor never reaches the predicate.",
-    {"lib/barkpark_web/studio/caps.ex", "derive_from_assigns"} =>
-      "Caps.derive_from_assigns/1 passes the row it just loaded: `load_memberships(principals, ws_id)` -> " <>
+    {"lib/barkpark_web/live_scope.ex", "workspace_read_seat"} =>
+      "LiveScope.workspace_read_seat/1 loads Tenancy.Auth.membership/2 for the authenticated " <>
+        "principal in the resolved current_workspace and passes that row with the same workspace ID. " <>
+        "A missing seat takes the all-false catch-all and Vision refuses admission.",
+    {"lib/barkpark_web/studio/caps.ex", "authorization_snapshot"} =>
+      "Caps.authorization_snapshot/1 passes the row it just loaded: `load_memberships(principals, ws_id)` -> " <>
         "Tenancy.Auth.membership/2 per principal, and the SAME ws_id is the third argument, so the " <>
         "clause heads' `%Membership{workspace_id: workspace_id}` binding holds by construction. A nil " <>
         "membership (non-member) takes the all-false catch-all. ws_id is " <>
         "`assigns[:current_workspace].id` — a loaded struct, never a raw param. " <>
-        "This site was `derive/1` until pds-w42 (#16585) split the body out so a caller holding ASSIGNS " <>
-        "and no socket could ask the same oracle; `derive/1` is now a one-line delegate and calls no " <>
-        "predicate itself, so the site MOVED without the provenance moving — the same shape as " <>
-        "`authorize_with_reason` above. The load, the ws_id and the pairing are byte-identical; only the " <>
-        "enclosing function name changed.",
+        "The snapshot keeps each principal paired with its own loaded membership and computed " <>
+        "capabilities so Desk writes can use the principal that passed the check.",
     {"lib/barkpark_web/studio/caps.ex", "token_admin_seat?"} =>
       "Caps.admin?/1's token arm: `Tenancy.Auth.membership(token, ws_id)` is loaded INLINE at the call " <>
         "and handed straight in with the same ws_id. It is reached only after " <>
@@ -130,7 +131,7 @@ defmodule Barkpark.Tenancy.RolePermitsCallsiteCensusTest do
 
   # A second call added INSIDE an already-pinned function would not change the
   # keyed set, so the raw expression count is pinned alongside it.
-  @expected_call_count 8
+  @expected_call_count 9
 
   # The two doors, named once. `role_permits?/3` answers ONE action from the
   # resolver; `seat_capabilities/3` answers all three off one resolution. Both
@@ -184,7 +185,7 @@ defmodule Barkpark.Tenancy.RolePermitsCallsiteCensusTest do
              "the scan did not reach auth.ex — the census cannot be trusted"
 
       refute Enum.empty?(sites), "the call-site scan found ZERO sites"
-      assert map_size(@expected_callsites) == 7
+      assert map_size(@expected_callsites) == 8
     end
 
     test "the raw call-expression count is pinned, so a second call in a pinned function also reds",

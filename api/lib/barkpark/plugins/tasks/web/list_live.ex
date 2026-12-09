@@ -117,7 +117,12 @@ defmodule Barkpark.Plugins.Tasks.Web.ListLive do
     filters = ListQuery.parse(params, readable?)
 
     result =
-      ListQuery.page(filters, dataset: @dataset, workspace_id: ws_id, readable?: readable?)
+      ListQuery.page(filters,
+        dataset: @dataset,
+        workspace_id: ws_id,
+        readable?: readable?,
+        caller_context: %Barkpark.Content.CallerContext{is_admin: true}
+      )
 
     socket
     |> assign(:loading, false)

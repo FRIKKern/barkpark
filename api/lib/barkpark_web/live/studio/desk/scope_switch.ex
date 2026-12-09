@@ -18,7 +18,7 @@ defmodule BarkparkWeb.Studio.Desk.ScopeSwitch do
   the others greyed: it opens only its own dataset.
 
   A pick is checked again on the server (`go/2`): the workspace must be one
-  the principal reaches (`Shared.can_reach_workspace?/2`, the old
+  the principal can read (`LiveScope.workspace_reader?/2`, the old
   switcher's gate), the project in it, the dataset in that, and a bound
   token's own dataset. Then the page opens fresh there (a full load, so
   nothing read here shows there), on the same panes from the left as far as
@@ -37,7 +37,6 @@ defmodule BarkparkWeb.Studio.Desk.ScopeSwitch do
   alias BarkparkWeb.Studio.Desk.Panes
   alias BarkparkWeb.Studio.ScopeResolver
   alias BarkparkWeb.Studio.StudioLive.Paths
-  alias BarkparkWeb.Studio.StudioLive.Shared
 
   # Sanity colours each workspace's icon; a steady hue per place.
   @hues [230, 270, 0, 160, 30, 200, 320, 100]
@@ -145,7 +144,7 @@ defmodule BarkparkWeb.Studio.Desk.ScopeSwitch do
     assigns = socket.assigns
 
     with %Tenancy.Workspace{} = ws <- Tenancy.get_workspace_by_slug(ws_slug),
-         true <- Shared.can_reach_workspace?(socket, ws),
+         true <- BarkparkWeb.LiveScope.workspace_reader?(ws, assigns),
          %Tenancy.Project{} = project <- Tenancy.get_project(ws.slug, proj_slug),
          true <- Enum.any?(Tenancy.list_datasets(project.id), &(&1.slug == ds)),
          true <- bound(assigns) in [nil, ds] do
