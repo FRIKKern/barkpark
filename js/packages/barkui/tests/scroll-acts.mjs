@@ -27,6 +27,43 @@ function memberName(node) {
   if (ts.isElementAccessExpression(node)) return stringValue(node.argumentExpression)
 }
 
+function isScrollPositionWrite(node) {
+  const { SyntaxKind } = ts
+  // Follow assignment patterns outward until we reach the write or a read.
+  while (node.parent) {
+    const parent = node.parent
+    switch (parent.kind) {
+      case SyntaxKind.BinaryExpression: {
+        const operator = parent.operatorToken.kind
+        return parent.left === node && operator >= SyntaxKind.FirstAssignment && operator <= SyntaxKind.LastAssignment
+      }
+      case SyntaxKind.PrefixUnaryExpression:
+      case SyntaxKind.PostfixUnaryExpression:
+        return parent.operand === node &&
+          (parent.operator === SyntaxKind.PlusPlusToken || parent.operator === SyntaxKind.MinusMinusToken)
+      case SyntaxKind.ForInStatement:
+      case SyntaxKind.ForOfStatement:
+        return parent.initializer === node
+      case SyntaxKind.ParenthesizedExpression:
+      case SyntaxKind.NonNullExpression:
+      case SyntaxKind.ArrayLiteralExpression:
+      case SyntaxKind.SpreadElement:
+        node = parent
+        break
+      case SyntaxKind.PropertyAssignment:
+        if (parent.initializer !== node) return false
+        node = parent.parent
+        break
+      case SyntaxKind.SpreadAssignment:
+        node = parent.parent
+        break
+      default:
+        return false
+    }
+  }
+  return false
+}
+
 function methodName(node, member, getBindings) {
   if (ts.isBindingElement(node) && ts.isObjectBindingPattern(node.parent)) {
     return propertyName(node.propertyName ?? node.name)
@@ -98,7 +135,7 @@ export function scrollActs(file, source) {
       if (member !== 'scroll' || call) {
         acts.push({ kind: method.kind, line: lineAt(node.getStart(tree)), held: holdsOption(call?.args, method.option) })
       }
-    } else if (position && ts.isAssignmentTarget(node)) {
+    } else if (position && isScrollPositionWrite(node)) {
       acts.push({ kind: position, line: lineAt(node.getStart(tree)), held: false })
     }
     ts.forEachChild(node, visit)

@@ -7,10 +7,8 @@ defmodule BarkparkWeb.Studio.DeskTaskWriteGateTest do
     * The tripwire: a mounted desk's hooks are listed, and each must be one
       the gate runs or one placed as not bearing on a write. A new hook fails
       here until it is placed.
-    * The legs the desk cannot reach through a click today (the desk admits
-      admins only, so no share or grant socket mounts it): the LiveScope
-      read-only and grant gates, and the leave question, asked of the gate
-      directly.
+    * A read-only Classic Studio mount pins the shared write-hook order and
+      supplies the restricted assigns for the Tasks gate.
   """
   use BarkparkWeb.ConnCase, async: false
 
@@ -19,7 +17,11 @@ defmodule BarkparkWeb.Studio.DeskTaskWriteGateTest do
 
   alias Barkpark.Accounts
   alias Barkpark.Content.CallerContext
+  alias Barkpark.Content.WriteScope
+  alias Barkpark.Repo
   alias Barkpark.Tenancy
+  alias Barkpark.Tenancy.{Role, RolePermission}
+  alias Barkpark.TenancyFixtures
   alias BarkparkWeb.LiveScope
   alias BarkparkWeb.Studio.Desk.TaskWriteGate
   alias BarkparkWeb.Studio.StudioLive.LeaveScope
@@ -27,7 +29,7 @@ defmodule BarkparkWeb.Studio.DeskTaskWriteGateTest do
   @dataset "production"
 
   # Every hook `TaskWriteGate.check/2` runs, by its hook id.
-  @run_by_gate ~w(read_memo_reset_event live_scope_readonly live_scope_write_scope
+  @run_by_gate ~w(live_scope_readonly live_scope_write_scope read_memo_reset_event
                   studio_leave_scope studio_caps_gate studio_quota_gate)a
 
   # Hooks that do not bear on a task write, and why.
@@ -59,6 +61,56 @@ defmodule BarkparkWeb.Studio.DeskTaskWriteGateTest do
            "DeskLive carries handle_event hooks TaskWriteGate has not placed: " <>
              "#{inspect(unplaced)}. Run it in TaskWriteGate.check/2, or add it to " <>
              "@placed_aside with why it does not bear on a task write."
+  end
+
+  test "a read-only share requires a Desk seat and checks LiveScope before resetting the memo",
+       %{conn: conn} do
+    ws = TenancyFixtures.create_workspace!()
+    proj = TenancyFixtures.create_project!(ws)
+    Barkpark.SharingFixtures.snapshot_shares!()
+    Barkpark.SharingFixtures.plant_shares!("#{ws.slug}/#{proj.slug}/#{@dataset}:docs:read")
+
+    # An admin action alone leaves the account dependent on the share for reads.
+    role = Repo.insert!(Role.changeset(%Role{}, %{name: "admin-only", workspace_id: ws.id}))
+
+    Repo.insert!(
+      RolePermission.changeset(%RolePermission{}, %{role_id: role.id, action: "admin"})
+    )
+
+    {:ok, user} =
+      Accounts.register_user(%{email: "desk-share@example.com", password: "a long password 123"})
+
+    {:ok, _} = Tenancy.Auth.create_membership(ws.id, user.id, role.name, "user")
+    {:ok, session} = Accounts.create_user_session_token(user)
+    conn = Plug.Test.init_test_session(conn, %{"user_session" => session})
+
+    studio = "/w/#{ws.slug}/p/#{proj.slug}/d/#{@dataset}/studio"
+
+    assert {:error, {:redirect, %{to: "/login?return_to=" <> _}}} =
+             live(conn, studio <> "/_desk")
+
+    {:ok, view, _html} = live(conn, studio)
+    socket = :sys.get_state(view.pid).socket
+
+    assert Enum.map(socket.private.lifecycle.handle_event, & &1.id) == [
+             :live_scope_readonly,
+             :studio_chrome_nav,
+             :read_memo_reset_event,
+             :schema_watch_event,
+             :studio_leave_scope,
+             :paper_canvas_resume_halt,
+             :studio_caps_gate,
+             :studio_quota_gate
+           ]
+
+    WriteScope.with_process_memo(fn ->
+      assert WriteScope.request_memo([], :desk_gate_probe, fn -> :kept end) == :kept
+
+      assert TaskWriteGate.check(TaskWriteGate.authz(socket.assigns), :create) ==
+               {:error, "This workspace is shared read-only"}
+
+      assert WriteScope.request_memo([], :desk_gate_probe, fn -> :reset end) == :kept
+    end)
   end
 
   defp authz(ws, proj, extra) do

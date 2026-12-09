@@ -272,6 +272,7 @@ defmodule Barkpark.Tenancy.WorkspaceBundle do
   }
 
   alias Barkpark.Tenancy.WorkspaceBundle.{DefaultSeat, ImportConfinement, Janitor, LocalOnly}
+  alias Barkpark.Tenancy.WorkspaceBundle.ImportConfinement.Rows
 
   @type stats :: %{
           tables: %{optional(String.t()) => non_neg_integer()},
@@ -759,6 +760,23 @@ defmodule Barkpark.Tenancy.WorkspaceBundle do
         # COPY): only tables the export writes, and one root row, the manifest's.
         assert_member_tables!(manifest)
         __MODULE__.RootRow.check!(manifest, dumps)
+        LocalOnly.check_columns!(manifest)
+
+        # An absent member with no rows skips DDL and COPY. A row-carrying
+        # member still fails on COPY if the target schema lacks its table.
+        live =
+          manifest["tables"]
+          |> Enum.map(& &1["name"])
+          |> Enum.filter(&table_exists?/1)
+
+        member_fks = member_fks(live)
+        lock_users_for_restore!(member_fks, live, ctx)
+
+        # Take the final workspace lock before reading the reserved slugs or
+        # checking staged seat keys, so concurrent restores never upgrade it.
+        with_ddl_lock_timeout(:drop_member_fks, fn ->
+          Repo.query!("LOCK TABLE public.workspaces IN ACCESS EXCLUSIVE MODE", [])
+        end)
 
         # THEN: drain the deferred-trigger queue, or the DDL below cannot run.
         # The epic-ledger FKs into `documents` are DEFERRABLE INITIALLY
@@ -782,7 +800,7 @@ defmodule Barkpark.Tenancy.WorkspaceBundle do
         # the members land; see assert_root_slug_not_vacant_reserved!/2.
         vacant_reserved = vacant_reserved_slugs()
         assert_root_slug_not_vacant_reserved!(manifest, vacant_reserved)
-        confined = ImportConfinement.begin!(ctx, manifest, mode)
+        confined = ImportConfinement.begin!(ctx, manifest, dumps, mode)
 
         # PDS-D9 pre-flight runs FIRST among the import's own writes, before
         # any trigger/constraint DDL, so the empty-shell delete's FK cascades
@@ -793,51 +811,45 @@ defmodule Barkpark.Tenancy.WorkspaceBundle do
         adopted =
           if mode == :merge, do: adopt_or_refuse_root_slug!(manifest), else: :ok
 
-        # Only tables that exist on the target participate in the DDL passes;
-        # a manifest member the target schema lacks behaves as before — a
-        # 0-row member is skipped silently, a row-carrying one fails on its
-        # own COPY (cross-version bundles).
-        live =
-          manifest["tables"]
-          |> Enum.map(& &1["name"])
-          |> Enum.filter(&table_exists?/1)
-
-        __MODULE__.PaperSlugCheck.restore!(manifest, dumps)
-
         # No try/after: every statement below runs inside THIS transaction, so a
         # member failure rolls back DDL and data alike, and the ORIGINAL exception
         # propagates untouched (no after-clause makes it a 25P02, task-63a199c0a0ce2a06).
         # BRACKETED BY A BOUNDED lock_timeout — see with_ddl_lock_timeout/2.
-        # These two passes are the only statements in the import that need
-        # AccessExclusiveLock, and they are where a background session holding
-        # AccessShareLock on a member table used to park this transaction
-        # forever (statement_timeout is 0 here) or lose a 40P01 coin-flip.
-        member_fks =
-          with_ddl_lock_timeout(:drop_member_fks, fn ->
-            fks = drop_member_fks!(live)
-            LocalOnly.disable_user_triggers!(live, &alter_user_triggers!/2)
-            fks
-          end)
+        # A background reader holding AccessShareLock on a member table can
+        # block this DDL while the import holds locks that the reader needs.
+        with_ddl_lock_timeout(:drop_member_fks, fn ->
+          # An audit holder may still need a workspace lock. Retry the whole
+          # import before writing rows if the chain is busy.
+          if (mode == :merge and not Rows.try_lock_audit_chain(manifest)) or
+               __MODULE__.PaperSlugCheck.restore!(manifest, dumps) == :busy do
+            raise lock_error("ddl_lock_not_available", :drop_member_fks, 1, true)
+          end
 
-        stats =
-          manifest["tables"]
-          |> Enum.reduce({%{}, 0}, fn entry, {acc, total} ->
-            n = LocalOnly.import!(confined, entry, dumps, mode, &import_member/3)
+          drop_member_fks!(member_fks)
+          LocalOnly.disable_user_triggers!(live, &alter_user_triggers!/2)
+        end)
+
+        {tables, total, role_changes} =
+          Enum.reduce(manifest["tables"], {%{}, 0, []}, fn entry, {acc, total, changes} ->
+            {n, seat_changes} = LocalOnly.import!(confined, entry, dumps, mode, &import_member/3)
             # ROW-COPY TIME, deliberately: see
             # assert_no_foreign_blob_path_collision!/3 for why a push-time
             # refusal reproduces the very state it is meant to prevent.
             assert_no_foreign_blob_path_collision!(entry["name"], n, manifest)
-            {Map.put(acc, entry["name"], n), total + n}
+            {Map.put(acc, entry["name"], n), total + n, changes ++ seat_changes}
           end)
-          |> then(fn {tables, total} ->
-            # The manifest rides back out: provenance needs no second unpack.
-            %{tables: tables, total_rows: total, manifest: manifest}
-          end)
+
+        Rows.verify_audit_merge!(manifest, mode, tables["audit_events"])
+
+        # The manifest rides back out: provenance needs no second unpack.
+        stats =
+          %{tables: tables, total_rows: total, manifest: manifest}
           |> LocalOnly.settle!(confined, manifest)
 
         with_ddl_lock_timeout(:restore_member_fks, fn ->
           LocalOnly.enable_user_triggers!(live, &alter_user_triggers!/2)
           restore_member_fks!(member_fks)
+          Rows.align_audit_sequence!(role_changes, Map.get(tables, "audit_events", 0))
         end)
 
         # The manifest's declared root slug is a CLAIM; the workspaces COPY
@@ -858,9 +870,10 @@ defmodule Barkpark.Tenancy.WorkspaceBundle do
         # already wrote — see DefaultSeat.settle!/2.
         DefaultSeat.settle!(manifest, adopted)
 
-        # LAST, and deliberately AFTER restore_member_fks!/1: the grant is the
-        # only row this transaction writes through Ecto rather than COPY, and
-        # writing it with the member FKs live means Postgres validates it
+        Rows.require_remaining_owner!(manifest, role_changes)
+        Rows.audit_role_changes!(role_changes)
+
+        # Write the grant with the member FKs live so Postgres validates it
         # against the workspace the import just landed. Written INSIDE the
         # transaction, so anything that fails after this point takes the grant
         # down with it — a failed import grants nothing.
@@ -1080,41 +1093,60 @@ defmodule Barkpark.Tenancy.WorkspaceBundle do
   # writes stay enforced, and the constraint's validity flag stops overstating
   # what the data guarantees. FKs pointing INTO member tables from outside are
   # untouched — the import never deletes parents nor updates arbiter keys, so
-  # they cannot fire. Returns what to restore.
-  #
-  # Interpolated identifiers: `table`/`conname` come from pg_constraint for
-  # tables named by an admin-gated bundle manifest, quoted via qi/1;
-  # `defn` is pg_get_constraintdef output. No request-shaped input reaches
-  # the SQL string — same posture as copy_into/merge_upsert below.
-  # sobelow_skip ["SQL.Query"]
-  defp drop_member_fks!(names) do
-    member_fks =
-      Repo.query!(
-        """
-        SELECT cl.relname, c.conname, pg_get_constraintdef(c.oid)
-        FROM pg_constraint c
-        JOIN pg_class cl ON cl.oid = c.conrelid
-        JOIN pg_namespace cn ON cn.oid = cl.relnamespace
-        WHERE c.contype = 'f'
-          AND cn.nspname = 'public'
-          AND cl.relname = ANY($1)
-        ORDER BY cl.relname, c.conname
-        """,
-        [names]
-      ).rows
+  # they cannot fire.
+  defp member_fks(names) do
+    Repo.query!(
+      """
+      SELECT cl.relname, c.conname, pg_get_constraintdef(c.oid),
+             c.confrelid = 'public.users'::regclass
+      FROM pg_constraint c
+      JOIN pg_class cl ON cl.oid = c.conrelid
+      JOIN pg_namespace cn ON cn.oid = cl.relnamespace
+      WHERE c.contype = 'f'
+        AND cn.nspname = 'public'
+        AND cl.relname = ANY($1)
+      ORDER BY cl.relname, c.conname
+      """,
+      [names]
+    ).rows
+  end
 
-    Enum.each(member_fks, fn [table, conname, _defn] ->
+  # Take the users lock before workspaces. A confined partial import can
+  # lock seated users FOR KEY SHARE even when it carries no user tables.
+  defp lock_users_for_restore!(member_fks, names, ctx) do
+    exclusive? =
+      "workspace_memberships" in names or match?({_id, "user"}, ctx.grant) or
+        Enum.any?(member_fks, fn [_, _, _, references_users] -> references_users end)
+
+    cond do
+      exclusive? ->
+        with_ddl_lock_timeout(:drop_member_fks, fn ->
+          Repo.query!("LOCK TABLE public.users IN ACCESS EXCLUSIVE MODE", [])
+        end)
+
+      ctx.confine ->
+        with_ddl_lock_timeout(:drop_member_fks, fn ->
+          Repo.query!("LOCK TABLE public.users IN ROW SHARE MODE", [])
+        end)
+
+      true ->
+        :ok
+    end
+  end
+
+  # Table and constraint names come from pg_constraint and are quoted by qi/1.
+  # sobelow_skip ["SQL.Query"]
+  defp drop_member_fks!(member_fks) do
+    Enum.each(member_fks, fn [table, conname, _defn, _references_users] ->
       Repo.query!("ALTER TABLE public.#{qi(table)} DROP CONSTRAINT #{qi(conname)}", [])
     end)
-
-    member_fks
   end
 
   # Identifiers/defn straight from pg_constraint / pg_get_constraintdef (see
-  # drop_member_fks! above) — never request input.
+  # member_fks/1 above) — never request input.
   # sobelow_skip ["SQL.Query"]
   defp restore_member_fks!(member_fks) do
-    Enum.each(member_fks, fn [table, conname, defn] ->
+    Enum.each(member_fks, fn [table, conname, defn, _references_users] ->
       # An already-NOT VALID definition must not double the suffix.
       base = String.replace_suffix(defn, " NOT VALID", "")
 

@@ -4,7 +4,7 @@
 // ring there.
 import { appendFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { NOT_PLACEMENT, SLOT_VALUE, SLOTS } from './placement.mjs'
+import { NOT_PLACEMENT, SLOT_ORIENTATION, SLOT_VALUE, SLOTS } from './placement.mjs'
 import { all, edit, each, esc, inDemo, lights, skinsSay } from './plants.mjs'
 
 // demo.mjs's lint refuses the word "style" spelled out: the plants spell it in two.
@@ -41,7 +41,7 @@ steps.push({
 // Written as the page loads, a frame after the sliders are made: two of the slider's properties on a span, a width on
 // a thumb (UI SDK writes it on the indicator and the input, never the thumb), a top on a thumb other than UI SDK's
 // 50%, an inset on a thumb not in UI SDK's form, a place past 100% on a thumb and on the indicator, and the hidden
-// input made opaque.
+// input made opaque. A second row gives a horizontal thumb a vertical thumb's bottom.
 const WRITES = [
   S,
   "customElements.whenDefined('ui-slider-thumb').then(() => requestAnimationFrame(() => {",
@@ -53,6 +53,7 @@ const WRITES = [
   "  t[S]['set' + 'Property']('--slider-thumb-position', '250%')",
   "  root.querySelector('#button-slx-indicator')[S].width = '400%'",
   "  t.querySelector('input')[S].opacity = '1'",
+  "  root.querySelector('#button-sl-orientation-thumb0')[S].bottom = '30%'",
   '}))',
 ].join('\n')
 const slot = (name) => SLOTS.find((s) => s.slot === name)
@@ -80,7 +81,12 @@ export const SLIDER_CASES = [
   {
     name: "placement: a slider's properties stand only on its own pieces, as UI SDK writes them: one on a span, a width on a thumb, a top or an inset UI SDK does not write, a place past 100% and an opaque thumb input fail by name",
     only: ['pressed'],
-    plant: all((d) => row(d, `${slider('button-slx', '40')}\n<span id="button-not-slider">Not a slider</span>`), withSlider, (d) => inDemo(d, WRITES)),
+    plant: all(
+      (d) => row(d, `${slider('button-slx', '40')}\n<span id="button-not-slider">Not a slider</span>`),
+      (d) => row(d, slider('button-sl-orientation', '40')),
+      withSlider,
+      (d) => inDemo(d, WRITES),
+    ),
     expect: each({
       "--slider-thumb-position on a span fails by name": has(NOT_PLACEMENT('span#button-not-slider "Not a slider"', '--slider-thumb-position')),
       'touch-action on a span fails by name': has(NOT_PLACEMENT('span#button-not-slider "Not a slider"', 'touch-action')),
@@ -90,6 +96,7 @@ export const SLIDER_CASES = [
       'a place of 250% on a thumb fails by name, with its value': has(SLOT_VALUE(THUMB, '--slider-thumb-position', '250%', 'ui-slider-thumb', write('ui-slider-thumb', '--slider-thumb-position'))),
       'a width of 400% on the indicator fails by name, with its value': has(SLOT_VALUE(INDICATOR, 'width', '400%', 'ui-slider-indicator', write('ui-slider-indicator', 'width'))),
       "the thumb's hidden input made opaque fails by name, with its value": (p) => new RegExp(esc(JSON.stringify(SLOT_VALUE('INPUT', 'opacity', '1', INPUT, write(INPUT, 'opacity'))).slice(1, -1)).replace('INPUT', 'input#[\\w-]+ \\\\"\\\\"')).test(said(p)),
+      'bottom: 30% on the horizontal thumb fails by name': has(SLOT_ORIENTATION('ui-slider-thumb#button-sl-orientation-thumb0 ""', 'bottom', '30%', 'ui-slider-thumb', [{ orientation: 'vertical' }])),
     }),
   },
   {
