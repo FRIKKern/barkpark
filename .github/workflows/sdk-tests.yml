@@ -33,7 +33,7 @@ concurrency:
 jobs:
   test:
     name: sdk/ build + unit tests
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.BARKPARK_LINUX_RUNNER == 'colima' && fromJSON('["self-hosted","linux","ARM64","studio-linux"]') || 'ubuntu-latest' }}
     defaults:
       run:
         working-directory: sdk

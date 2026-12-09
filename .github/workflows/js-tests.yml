@@ -574,7 +574,7 @@ jobs:
   changesets:
     name: Changeset present (PRs only)
     if: github.event_name == 'pull_request'
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.BARKPARK_LINUX_RUNNER == 'colima' && fromJSON('["self-hosted","linux","ARM64","studio-linux"]') || 'ubuntu-latest' }}
     defaults:
       run:
         working-directory: js

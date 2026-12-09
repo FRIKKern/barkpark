@@ -55,7 +55,7 @@ jobs:
     # skip the entire Cloud suite and publish a green required context.
     # Never a silent false: fail, or run everything.
     name: Dispatch (cloud paths)
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.BARKPARK_LINUX_RUNNER == 'colima' && fromJSON('["self-hosted","linux","ARM64","studio-linux"]') || 'ubuntu-latest' }}
     outputs:
       cloud: ${{ steps.sets.outputs.cloud }}
       # THE SECOND, CHEAPER VERDICT (dr-w26-followup-reader-corpus-dispatch).

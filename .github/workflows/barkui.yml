@@ -32,7 +32,7 @@ concurrency:
 jobs:
   barkui-plan:
     name: "BarkUI plan (does this change touch it, and which groups)"
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.BARKPARK_LINUX_RUNNER == 'colima' && fromJSON('["self-hosted","linux","ARM64","studio-linux"]') || 'ubuntu-latest' }}
     timeout-minutes: 5
     outputs:
       run: ${{ steps.split.outputs.run }}

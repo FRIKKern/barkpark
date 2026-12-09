@@ -1191,7 +1191,7 @@ jobs:
   aesthetics:
     name: Filebase aesthetics critic (advisory, main + nightly)
     if: ${{ github.event_name != 'pull_request' }}
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.BARKPARK_LINUX_RUNNER == 'colima' && fromJSON('["self-hosted","linux","ARM64","studio-linux"]') || 'ubuntu-latest' }}
     steps:
       - name: Checkout (full history for the pinned worktrees)
         id: setup
@@ -1227,7 +1227,7 @@ jobs:
         if: ${{ !cancelled() && steps.aesthetics_scope.outputs.run == '1' }}
         uses: actions/setup-node@v7
         with:
-          node-version: "20"
+          node-version: ${{ vars.BARKPARK_LINUX_RUNNER == 'colima' && '22' || '20' }}
 
       # bp is ABSENT in CI, so the critic's TASK signal is not reliable here; only
       # the STRUCTURAL findings are diffed (compare.mjs excludes the dead-task

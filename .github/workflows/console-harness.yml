@@ -191,7 +191,7 @@ jobs:
     # skip the entire console harness and publish a green required context.
     # Never a silent false: fail, or run everything.
     name: Dispatch (console paths)
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.BARKPARK_LINUX_RUNNER == 'colima' && fromJSON('["self-hosted","linux","ARM64","studio-linux"]') || 'ubuntu-latest' }}
     # ── THE VERDICT CHANNEL, EXTENDED TO THE DISPATCHER (D776, wave 64) ─────
     # Same contract as every other channel in this file — read only to choose
     # the sentence a human reads, never consulted by anything that computes

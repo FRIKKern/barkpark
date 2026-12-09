@@ -876,7 +876,7 @@ concurrency:
 jobs:
   doc-gates:
     name: Doc budgets + anchors
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.BARKPARK_LINUX_RUNNER == 'colima' && fromJSON('["self-hosted","linux","ARM64","studio-linux"]') || 'ubuntu-latest' }}
     steps:
       - name: Checkout
         uses: actions/checkout@v7
@@ -893,7 +893,18 @@ jobs:
       - name: Set up Node
         uses: actions/setup-node@v7
         with:
-          node-version: "20"
+          node-version: ${{ vars.BARKPARK_LINUX_RUNNER == 'colima' && '22' || '20' }}
+
+      - name: Set up Python on Colima
+        if: vars.BARKPARK_LINUX_RUNNER == 'colima'
+        uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+
+      - name: Install PyYAML for workflow checks on Colima
+        if: vars.BARKPARK_LINUX_RUNNER == 'colima'
+        run: |
+          python3 -m pip install --only-binary=:all: PyYAML==6.0.4
 
       # EVERY GATE STEP BELOW CARRIES `if: ${{ !cancelled() }}` — a red gate
       # must not disarm its neighbours (task-9c2cd9e440f8ebac). These steps are
