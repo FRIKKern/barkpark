@@ -22,10 +22,14 @@ defmodule BarkparkWeb.Studio.Desk.InspectLookTest do
     end
   end
 
-  test "the card: radius 6, no border, the popover shadow" do
+  test "the card has a raised surface, a visible border and knit corners" do
     card = rule(".dk .dk-inspect")
 
-    for want <- ["border: 0", "border-radius: 6px", "box-shadow: var(--dk-popover-shadow)"],
+    for want <- [
+          "border: 1px solid var(--bark-raised-input)",
+          "corner-shape: var(--bark-knit)",
+          "background: var(--bark-raised-background)"
+        ],
         do: assert(card =~ want)
 
     assert rule(".dk .dk-inspect-head h2 em") =~ "font-style: italic"
@@ -48,7 +52,7 @@ defmodule BarkparkWeb.Studio.Desk.InspectLookTest do
           "left: anchor(left)",
           "place-items: center stretch",
           "padding: 12px",
-          "background: var(--dk-backdrop)"
+          "background: color-mix(in srgb, var(--bark-base-background) 65%, transparent)"
         ],
         do: assert(layer =~ want, "the layer has #{want}")
 
@@ -85,42 +89,34 @@ defmodule BarkparkWeb.Studio.Desk.InspectLookTest do
     assert card =~ "max-height: calc(100vh - 64px)"
   end
 
-  test "the tabs are TanStack's pills: 3 8, radius 3, the selected fill" do
+  test "the tabs keep their spacing and use the BarkUI selected fill" do
     tab = rule(~s(.dk .dk-inspect-tabs [role="tab"]))
     assert tab =~ "padding: 3px 8px"
-    assert tab =~ "border-radius: 3px"
+    assert tab =~ "corner-shape: var(--bark-knit)"
     assert tab =~ "font-weight: 500"
 
     assert rule(~s(.dk .dk-inspect-tabs [role="tab"][aria-selected="true"])) =~
-             "background: var(--dk-selected-fill); color: var(--dk-tab-selected-fg);"
+             "background: var(--bark-base-selected); color: var(--bark-base-foreground);"
   end
 
-  test "the tree in a monospace, keys, strings and the rest in TanStack's syntax colours" do
+  test "the tree uses monospace and BarkUI syntax colours" do
     assert rule(".dk .dk-inspect-body") =~
              "font-family: ui-monospace, SFMono-Regular, Menlo, monospace"
 
-    assert rule(".dk .dk-inspect-key") =~ "margin-right: 1ch; color: var(--dk-syntax-property)"
-    assert rule(~s(.dk .dk-inspect-value[data-type="string"])) =~ "color: var(--dk-syntax-string)"
+    assert rule(".dk .dk-inspect-key") =~ "margin-right: 1ch; color: var(--bark-base-info-text)"
+
+    assert rule(~s(.dk .dk-inspect-value[data-type="string"])) =~
+             "color: var(--bark-base-success-text)"
 
     assert rule(".dk .dk-inspect-count, .dk .dk-inspect-value") =~
-             "color: var(--dk-syntax-constant)"
+             "color: var(--bark-base-warning-text)"
 
     assert rule(".dk .dk-inspect-tree details[open] > summary::before") =~ ~s(content: "▾")
-
-    assert @css =~ ~r/\.dk \{[^}]*--dk-syntax-property: #4043e7; --dk-syntax-string: #965912;/
-
-    assert @css =~
-             ~r/html\[data-theme="dark"\] \.dk \{[^}]*--dk-syntax-property: #7898ff; --dk-syntax-string: #f9be1e;/
   end
 
-  test "the close and the tabs take the blue focus ring, not the green" do
-    focus =
-      rule(
-        ~s(.dk .dk-inspect-close:focus-visible, .dk .dk-inspect-tabs [role="tab"]:focus-visible)
-      )
-
-    assert focus =~ "var(--dk-focus)"
-    refute focus =~ "var(--primary)"
+  test "Inspect inherits the shared keyboard focus ring" do
+    assert @css =~ "outline: var(--bark-desk-focus-width) solid var(--bark-desk-focus-ink);"
+    assert @css =~ "outline-offset: var(--bark-desk-focus-offset);"
   end
 
   test "the search box is TanStack's: the UI font at 15/23, a ringed input, the magnifier inside" do
@@ -128,8 +124,8 @@ defmodule BarkparkWeb.Studio.Desk.InspectLookTest do
     assert rule(".dk .dk-inspect-search > svg") =~ "left: 6px"
     input = rule(".dk .dk-inspect-search-input")
     assert input =~ "padding: 6px 12px 6px 35px"
-    assert input =~ "box-shadow: inset 0 0 0 1px var(--dk-field-ring)"
-    assert rule(".dk .dk-inspect-search-input:focus") =~ "var(--dk-focus-ring)"
+    assert input =~ "box-shadow: inset 0 0 0 1px var(--bark-base-input)"
+    assert rule(".dk .dk-inspect-search-input:focus") =~ "var(--bark-base-ring-border)"
     assert rule(".dk .dk-inspect-tree li[hidden]") =~ "display: none"
   end
 end

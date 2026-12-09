@@ -111,7 +111,7 @@ defmodule BarkparkWeb.Studio.Desk.SlugInUse do
   @doc "The mark's look: TanStack's `.error-icon` in a label."
   def css do
     """
-    .dk label > .error-icon[data-desk-slug-in-use], .dk legend > .error-icon[data-desk-slug-in-use] { display: inline-grid; place-items: center; margin: -1px 0 -1px 6px; vertical-align: middle; color: var(--dk-critical-icon); }
+    .dk label > .error-icon[data-desk-slug-in-use], .dk legend > .error-icon[data-desk-slug-in-use] { display: inline-grid; place-items: center; margin: -1px 0 -1px 6px; vertical-align: middle; color: var(--bark-base-danger-text); }
     .dk label > .error-icon[data-desk-slug-in-use] svg, .dk legend > .error-icon[data-desk-slug-in-use] svg { width: 21px; height: 21px; }
     """
   end

@@ -1852,7 +1852,7 @@ defmodule Barkpark.Tenancy do
   def get_dataset(%Project{id: project_id}, slug), do: get_dataset(project_id, slug)
 
   def get_dataset(project_id, slug) when is_binary(project_id) and is_binary(slug) do
-    Repo.get_by(Dataset, project_id: project_id, slug: slug)
+    if uuid = Repo.uuid_or_nil(project_id), do: Repo.get_by(Dataset, project_id: uuid, slug: slug)
   end
 
   @doc """

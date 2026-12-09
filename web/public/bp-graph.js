@@ -1,16 +1,7 @@
-// ─────────────────────────────────────────────────────────────────────────
-// MIRROR SET — canonical lives at api/priv/static/assets/bp-graph.js
-// This file is kept BYTE-IDENTICAL across four surfaces:
-//   • api/priv/static/assets/bp-graph.js           (canonical — Studio blast-radius pane)
-//   • web/public/bp-graph.js                       (mirror — Next.js web demo landing)
-//   • templates/search-starter/public/bp-graph.js  (mirror — Next search template)
-//   • templates/astro-search-starter/public/bp-graph.js (mirror — Astro search template)
-// Edit the canonical copy, then copy it verbatim to every mirror. Never
-// hand-edit one side alone — the first two drifted to 0.79 similarity once and
-// had to be reconciled (Cody duplication finding, task-e94f519629c2dc52), and
-// the template snapshots later went 19 lines stale (missing setTheme), which
-// shipped a dead theme toggle. Verify: md5 -q <all four> | sort -u | wc -l → 1.
-// ─────────────────────────────────────────────────────────────────────────
+// Source: api/priv/static/assets/bp-graph.js
+// Edit that file and run node design/emit.mjs --write to update the web demo
+// and both search starter copies. The three copies are generated verbatim.
+
 // bp-graph.js — Obsidian-style graph renderer for the Studio blast-radius
 // pane. Self-contained vanilla Canvas2D + a hand-rolled velocity-Verlet force
 // simulation. ZERO npm, ZERO network-fetched libs, ZERO font fetch (Golden

@@ -78,9 +78,9 @@ export function attribute(r, regions) {
 // that exists nowhere in the new output is always reported.
 export function lostLines(currentRegion, expectedRegion) {
   const keep = new Map();
-  for (const l of (expectedRegion ?? "").split("\n")) keep.set(l, (keep.get(l) ?? 0) + 1);
+  for (const l of (expectedRegion?.toString() ?? "").split("\n")) keep.set(l, (keep.get(l) ?? 0) + 1);
   const lost = [];
-  for (const l of (currentRegion ?? "").split("\n")) {
+  for (const l of (currentRegion?.toString() ?? "").split("\n")) {
     const n = keep.get(l) ?? 0;
     if (n > 0) keep.set(l, n - 1);
     else if (l.trim() !== "") lost.push(l);

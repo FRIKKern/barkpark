@@ -1,14 +1,14 @@
 // node build/showroom.mjs: writes dist/showroom/, one static page that opens
 // from disk with no server and no network. Every part comes from discovery;
 // nothing here names a part.
-import { mkdirSync, readFileSync, readdirSync, writeFileSync, existsSync, copyFileSync, cpSync } from 'node:fs'
+import { mkdirSync, readFileSync, readdirSync, writeFileSync, existsSync, cpSync } from 'node:fs'
 import { createRequire } from 'node:module'
-import { join } from 'node:path'
+import { basename, join } from 'node:path'
 import * as esbuild from 'esbuild'
 import { lintPartCss, inPartsLayer } from './css-lint.mjs'
 import { discoverParts, hashFiles, partsDir } from './parts.mjs'
 import { renderPage } from './page.mjs'
-import { installedUiSdkVersion, readWebCss } from '../sdk/assets.mjs'
+import { installedUiSdkVersion, webCssPath } from '../sdk/assets.mjs'
 import { registrationCalls, registrationFiles } from '../sdk/registrations.mjs'
 import { componentForTag } from '../react/components.mjs'
 
@@ -28,14 +28,13 @@ export function skinNames(tokensCss) {
   return [...new Set([...tokensCss.matchAll(/\[data-skin="([\w-]+)"\]/g)].map((m) => m[1]))]
 }
 
-/** What every part's look and proof also rest on; a proof is stale when this moves. */
-export function foundationHash() {
+/** What every part's proof rests on, including the other stages and the script they run together. */
+function foundationHash(parts, bundle, styles) {
   const check = readdirSync(join(root, 'check')).filter((f) => f.endsWith('.mjs') && f !== 'shots.mjs')
   const sdk = readdirSync(join(root, 'sdk')).filter((f) => f.endsWith('.mjs'))
-  const fonts = readdirSync(fontsDir).filter((f) => !f.startsWith('.')).sort()
+  const fonts = readdirSync(fontsDir).filter((f) => f === 'fonts.css' || f.endsWith('.woff2'))
   return hashFiles([
-    ['tokens.css', readFileSync(tokensPath)],
-    ['base.css', readFileSync(join(root, 'css', 'base.css'))],
+    ...styles,
     ...fonts.map((f) => [`fonts/${f}`, readFileSync(join(fontsDir, f))]),
     ['ui-sdk', uiSdkVersion],
     ...['controls.mjs', 'page.mjs', 'react-face.mjs', 'sheet-waits.mjs', 'showroom.mjs'].map((f) => [`build/${f}`, readFileSync(join(root, 'build', f))]),
@@ -44,6 +43,8 @@ export function foundationHash() {
     ['react', require('react/package.json').version],
     ['react-dom', require('react-dom/package.json').version],
     ...check.map((f) => [`check/${f}`, readFileSync(join(root, 'check', f))]),
+    ...parts.map((part) => [`parts/${part.name}`, part.hash]),
+    ...bundle.map(({ path, contents }) => [`bundle/${basename(path)}`, contents]),
   ])
 }
 
@@ -54,35 +55,7 @@ export function pinStates(css) {
   return css.replace(/(?<!\(\s*(?:any-)?hover\s*):(hover|active|focus-visible|checked)(?![-\w])/gi, (_, s) => `:is(:${s.toLowerCase()}, [data-pin~="${s.toLowerCase()}"])`)
 }
 
-// `bare` leaves every demo out of the script: the check's baseline for what the
-// build itself puts on the page. `plantCss` is for the selftest alone: a sheet
-// added after the lint, so it can plant breaks in paint that part.css may not.
-export async function buildShowroom({ dir = partsDir, out = outDir, proof: proofFile = proofPath, quiet = false, bare = false, plantCss = '' } = {}) {
-  const parts = discoverParts(dir)
-  for (const part of parts) {
-    if (part.json.react && !componentForTag(part.json.element))
-      throw new Error(`parts/${part.name}: no React component for <${part.json.element}>`)
-  }
-  const lint = parts.flatMap((p) => lintPartCss(p.css).map((f) => `parts/${p.name}/part.css ${f}`))
-  if (lint.length) throw new Error(`part.css may only read --ui-* and --bark-* colours:\n  ${lint.join('\n  ')}`)
-
-  mkdirSync(out, { recursive: true })
-  const tokens = readFileSync(tokensPath, 'utf8')
-  copyFileSync(tokensPath, join(out, 'tokens.css'))
-  cpSync(fontsDir, join(out, 'fonts'), { recursive: true })
-  // The check's reference tab (check/drawn.mjs) draws labels alone in the same faces, so it loads them too.
-  writeFileSync(join(out, 'reference.html'), '<!doctype html><html><head><link rel="stylesheet" href="fonts/fonts.css"></head><body></body></html>\n')
-
-  const layered = [
-    '@layer ui-sdk, bark-base, bark-parts, bark-corner, bark-focus;',
-    readWebCss(),
-    readFileSync(join(root, 'css', 'base.css'), 'utf8'),
-    ...parts.map((p) => `/* parts/${p.name}/part.css */\n${inPartsLayer(p.css)}`),
-  ].join('\n')
-  writeFileSync(join(out, 'app.css'), layered)
-  writeFileSync(join(out, 'barkui.css'), pinStates(layered) + (plantCss ? `\n/* selftest plant */\n${plantCss}\n` : ''))
-  writeFileSync(join(out, 'showroom.css'), readFileSync(join(root, 'build', 'showroom.css')))
-
+async function bundleShowroom(parts, out, bare) {
   // Classic script so the page runs from file://. Mount React before defining
   // the custom elements, then upgrade both faces through the same UI SDK entries.
   const demos = bare ? [] : parts.filter((p) => p.demo)
@@ -102,7 +75,7 @@ export async function buildShowroom({ dir = partsDir, out = outDir, proof: proof
       '})',
     ] : start),
   ].join('\n')
-  await esbuild.build({
+  const { outputFiles } = await esbuild.build({
     stdin: { contents: entry, resolveDir: root, sourcefile: 'showroom-entry.js' },
     bundle: true,
     format: 'iife',
@@ -111,17 +84,69 @@ export async function buildShowroom({ dir = partsDir, out = outDir, proof: proof
     target: 'es2022',
     legalComments: 'none',
     outfile: join(out, 'showroom.js'),
+    write: false,
     logLevel: 'warning',
   })
+  return outputFiles
+}
+
+// `bare` leaves every demo out for the check's style baseline. `plantCss` adds a selftest sheet after lint.
+// `showNames` limits a group's proof page, whose lights still depend on the full showroom that was checked.
+export async function buildShowroom({ dir = partsDir, out = outDir, proof: proofFile = proofPath, quiet = false, bare = false, plantCss = '', showNames = null } = {}) {
+  const parts = discoverParts(dir)
+  for (const part of parts) {
+    if (part.json.react && !componentForTag(part.json.element))
+      throw new Error(`parts/${part.name}: no React component for <${part.json.element}>`)
+  }
+  const lint = parts.flatMap((p) => lintPartCss(p.css).map((f) => `parts/${p.name}/part.css ${f}`))
+  if (lint.length) throw new Error(`part.css may only read --ui-* and --bark-* colours:\n  ${lint.join('\n  ')}`)
+
+  mkdirSync(out, { recursive: true })
+  const tokens = readFileSync(tokensPath)
+  writeFileSync(join(out, 'tokens.css'), tokens)
+  cpSync(fontsDir, join(out, 'fonts'), { recursive: true })
+  // The check's reference tab (check/drawn.mjs) draws labels alone in the same faces, so it loads them too.
+  writeFileSync(join(out, 'reference.html'), '<!doctype html><html><head><link rel="stylesheet" href="fonts/fonts.css"></head><body></body></html>\n')
+
+  const shown = showNames ? parts.filter((part) => showNames.includes(part.name)) : parts
+  const projected = shown.length !== parts.length
+  const sdkCss = readFileSync(webCssPath())
+  const baseCss = readFileSync(join(root, 'css', 'base.css'))
+  const showroomCss = readFileSync(join(root, 'build', 'showroom.css'))
+  const shared = [
+    '@layer ui-sdk, bark-base, bark-parts, bark-corner, bark-focus;',
+    sdkCss.toString('utf8'),
+    baseCss.toString('utf8'),
+  ]
+  const withParts = (list) => [...shared, ...list.map((p) => `/* parts/${p.name}/part.css */\n${inPartsLayer(p.css)}`)].join('\n')
+  const appCss = withParts(parts)
+  const barkuiCss = pinStates(appCss) + (plantCss ? `\n/* selftest plant */\n${plantCss}\n` : '')
+  writeFileSync(join(out, 'app.css'), projected ? withParts(shown) : appCss)
+  writeFileSync(join(out, 'barkui.css'), barkuiCss)
+  writeFileSync(join(out, 'showroom.css'), showroomCss)
+
+  const bundle = await bundleShowroom(parts, out, bare)
+  const foundation = foundationHash(parts, bundle, [
+    ['ui-sdk/web.css', sdkCss],
+    ['base.css', baseCss],
+    ['tokens.css', tokens],
+    ['showroom.css', showroomCss],
+    ['app.css', appCss],
+    ['barkui.css', barkuiCss],
+  ])
+  const shownBundle = projected ? await bundleShowroom(shown, out, bare) : bundle
+  for (const { path, contents } of shownBundle) {
+    writeFileSync(path, contents)
+  }
 
   const proof = existsSync(proofFile) ? JSON.parse(readFileSync(proofFile, 'utf8')) : null
-  const html = renderPage({ parts, proof, skins: skinNames(tokens), foundation: foundationHash(), uiSdkVersion })
+  const html = renderPage({ parts: shown, proof, skins: skinNames(tokens.toString('utf8')), foundation, uiSdkVersion })
   const ids = [...html.matchAll(/\sid="([^"]+)"/g)].map((m) => m[1])
   const twice = ids.filter((id, i) => ids.indexOf(id) !== i)
   if (twice.length) throw new Error(`the showroom page prints id "${twice[0]}" more than once`)
   writeFileSync(join(out, 'index.html'), html)
-  if (!quiet) console.log(`showroom: ${parts.length} part(s) -> ${join(out, 'index.html')}${proof ? `, proof from ${proof.ranAt}` : ', no check run yet'}`)
-  return { parts, file: join(out, 'index.html') }
+  if (!quiet) console.log(`showroom: ${shown.length} part(s) -> ${join(out, 'index.html')}${proof ? `, proof from ${proof.ranAt}` : ', no check run yet'}`)
+  return { parts, foundation, file: join(out, 'index.html') }
 }
 
 if (process.argv[1] === import.meta.filename) {

@@ -28,6 +28,10 @@ Core has two doors. The HTTP API serves everything outside the process. The plug
 4. Switching it off leaves no routes, processes, tabs or jobs.
 5. First-party plugins and app-local plugins in another repo use the same contract.
 
+Elixir plugin tests live under `api/test/barkpark/plugins/` today. Mix discovers
+`api/test/` by default, and the Elixir CI job builds its test file list from
+that directory before passing the selected paths to Mix.
+
 `GET /v1/capabilities` stays the name of the manifest endpoint: core plus the enabled plugins.
 
 ## Three shapes, one core

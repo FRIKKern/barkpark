@@ -316,7 +316,7 @@ defmodule BarkparkWeb.Studio.DeskTagsFieldTest do
     assert render(view) =~ ".dk .dk-edit .tags-box {"
     css = BarkparkWeb.Studio.Desk.TagsStyle.css()
     refute css =~ ~r/#[0-9a-fA-F]{3,8}\b|rgba?\(|hsla?\(/
-    assert css =~ "var(--dk-tag-x)"
+    assert css =~ "var(--bark-base-muted-foreground)"
   end
 
   test "the old Studio keeps its rows for the same field", c do

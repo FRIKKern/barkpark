@@ -1,22 +1,18 @@
 defmodule BarkparkWeb.Studio.DeskSeatCutTest do
-  @moduledoc """
-  `/_desk` admits only workspace admins, at mount. An admin whose seat is
-  cut while the desk is open leaves it, as one is sent off at mount
-  (`DeskLive.seats_rechecked/1`, run by `LiveScope` on the seat change it
-  hears). Before, the desk stayed open and its editor kept the form it read
-  for the admin, private fields included, through later refreshes and
-  patches.
-  """
+  @moduledoc false
   use BarkparkWeb.ConnCase, async: false
 
+  import Barkpark.AccessFixtures
   import Phoenix.LiveViewTest
 
   alias Barkpark.Accounts
   alias Barkpark.Content
+  alias Barkpark.Plugins.Sheets.Session, as: SheetSession
   alias Barkpark.Repo
   alias Barkpark.Tenancy
   alias Barkpark.Tenancy.Auth, as: TenancyAuth
   alias Barkpark.Tenancy.{Members, Role, RolePermission}
+  alias BarkparkWeb.EditorPost
 
   @dataset "production"
   @secret "draft-private@example.invalid"
@@ -47,9 +43,11 @@ defmodule BarkparkWeb.Studio.DeskSeatCutTest do
           "name" => type,
           "title" => "Seat cut #{n}",
           "visibility" => "public",
+          "list_preview" => %{"subtitle" => "email"},
           "fields" => [
             %{"name" => "title", "title" => "Title", "type" => "string"},
             %{"name" => "bio", "title" => "Bio", "type" => "string"},
+            %{"name" => "fixed", "type" => "string", "readOnly" => true},
             %{"name" => "email", "title" => "Email", "type" => "string", "private" => true}
           ]
         },
@@ -63,7 +61,11 @@ defmodule BarkparkWeb.Studio.DeskSeatCutTest do
         %{
           "doc_id" => Content.draft_id(id),
           "title" => "Ada draft",
-          "content" => %{"bio" => "Draft biography", "email" => @secret}
+          "content" => %{
+            "bio" => "Draft biography",
+            "email" => @secret,
+            "fixed" => "Locked value"
+          }
         },
         @dataset,
         scope
@@ -76,7 +78,9 @@ defmodule BarkparkWeb.Studio.DeskSeatCutTest do
      ws: ws,
      user: user,
      n: n,
-     studio: studio,
+     scope: scope,
+     type: type,
+     id: id,
      at: "#{studio}/_desk/#{type};#{id}"}
   end
 
@@ -101,38 +105,539 @@ defmodule BarkparkWeb.Studio.DeskSeatCutTest do
     reason
   end
 
-  test "an admin whose seat is cut to a read-only role leaves the desk", c do
+  test "seat changes update Share, field locks and redaction without leaving Desk", c do
     view = open(c)
-    {:ok, _} = Members.update_role(c.ws.id, %{type: :user, id: c.user.id}, "reader")
+    assert has_element?(view, ~s(button[phx-click="shares-open"]))
+    assert has_element?(view, ~s(#editor-form [name="doc[fixed]"]))
 
-    assert {:shutdown, {:live_redirect, %{to: to}}} = left?(view)
-    assert to == c.studio
+    principal = %{type: :user, id: c.user.id}
+    {:ok, _} = Members.update_role(c.ws.id, principal, "member")
+    refute :sys.get_state(view.pid).socket.assigns.shares_admin?
+    html = render(view)
+    assert html =~ @secret
+    refute html =~ ~s(phx-click="shares-open")
+    assert has_element?(view, ~s(#editor-form [data-readonly-field="fixed"]))
+
+    {:ok, _} = Members.update_role(c.ws.id, principal, "reader")
+    :sys.get_state(view.pid)
+    html = render(view)
+    assert html =~ "Draft biography"
+    refute html =~ @secret
+    assert has_element?(view, "#dk-readonly-fields[disabled]")
+
+    {:ok, _} = Members.update_role(c.ws.id, principal, "admin")
+    :sys.get_state(view.pid)
+    assert render(view) =~ @secret
+    assert has_element?(view, ~s(button[phx-click="shares-open"]))
+    assert has_element?(view, ~s(#editor-form [name="doc[fixed]"]))
   end
 
-  test "an admin made a plain member (write, no admin) leaves the desk too", c do
+  test "removing the seat sends the open Desk to login", c do
     view = open(c)
-    {:ok, _} = Members.update_role(c.ws.id, %{type: :user, id: c.user.id}, "member")
-
-    assert {:shutdown, {:live_redirect, %{to: to}}} = left?(view)
-    assert to == c.studio
+    assert {:ok, _} = Members.remove_member(c.ws.id, %{type: :user, id: c.user.id})
+    assert {:shutdown, {:redirect, %{to: "/login"}}} = left?(view)
   end
 
-  test "a token seat cut from admin leaves the desk", c do
+  test "a token seat cut from admin stays on Desk with its private field redacted", c do
     raw = "dsc-token-" <> Ecto.UUID.generate()
     {:ok, token} = Barkpark.Auth.create_token(raw, "dsc", @dataset, ~w(read write admin), c.ws.id)
-
-    case TenancyAuth.membership(token.id, c.ws.id, :api_token) do
-      nil -> {:ok, _} = TenancyAuth.create_membership(c.ws.id, token.id, "admin", "api_token")
-      _ -> :ok
-    end
-
-    {:ok, _} = Members.update_role(c.ws.id, %{type: :api_token, id: token.id}, "admin")
     conn = Plug.Test.init_test_session(scoped_conn(), %{"api_token" => raw})
     view = open(%{c | conn: conn})
     {:ok, _} = Members.update_role(c.ws.id, %{type: :api_token, id: token.id}, "reader")
 
-    assert {:shutdown, {:live_redirect, %{to: to}}} = left?(view)
-    assert to == c.studio
+    :sys.get_state(view.pid)
+    html = render(view)
+    assert html =~ "Draft biography"
+    refute html =~ @secret
+  end
+
+  test "a viewer can read the list, editor, JSON and clipboard without private content", c do
+    change_role(c, "reader")
+    {:ok, view, first} = live(c.conn, c.at)
+    refute first =~ @secret
+    html = render_async(view, 5_000)
+    assert html =~ "Draft biography"
+    assert html =~ "Ada draft"
+    refute html =~ @secret
+    assert has_element?(view, "#dk-readonly-fields[disabled]")
+
+    html = render_hook(view, "desk-inspect", %{"open" => true})
+    assert html =~ "Draft biography"
+    refute html =~ @secret
+
+    render_hook(view, "desk-field-copy", %{"field" => "bio"})
+    assert_push_event(view, "desk:field-copied", %{field: "bio", text: "Draft biography"})
+
+    render_hook(view, "desk-field-copy", %{"field" => "email"})
+    assert_push_event(view, "desk:field-copied", %{field: "email", empty: _})
+  end
+
+  test "a viewer cannot use the document and admin write events", c do
+    change_role(c, "reader")
+    {:ok, view, _} = live(c.conn, c.at)
+    render_async(view, 5_000)
+    before = draft(c)
+    assert before.content["bio"] == "Draft biography"
+
+    for {event, params} <- [
+          {"autosave", %{"doc" => %{"bio" => "Changed"}}},
+          {"save", %{}},
+          {"desk-field-paste", %{"field" => "bio", "clip" => "Changed"}},
+          {"desk-field-revert", %{"field" => "bio"}},
+          {"desk-doc-paste", %{"clip" => "Changed"}},
+          {"desk-undo", %{}},
+          {"desk-comment-post", %{"body" => "Changed"}},
+          {"restore-revision", %{}},
+          {"new-document", %{"type" => c.type}},
+          {"delete-doc", %{}},
+          {"confirm-delete", %{}},
+          {"confirm-discard", %{}},
+          {"publish", %{}},
+          {"confirm-unpublish", %{}},
+          {"desk-schedule-publish", %{}},
+          {"desk-schedule-cancel", %{}},
+          {"bulk-publish", %{}},
+          {"bulk-unpublish", %{}},
+          {"shares-open", %{}},
+          {"schema_action", %{}}
+        ] do
+      assert render_hook(view, event, params) =~ "have access to do that", event
+    end
+
+    assert draft(c).rev == before.rev
+    refute has_element?(view, ~s(button[phx-click="shares-open"]))
+  end
+
+  test "a document grant cannot write another Desk document", c do
+    view = with_document_grant(c)
+    before = draft(c)
+    params = Map.merge(EditorPost.marks(view), %{"doc" => %{"bio" => "Changed"}})
+
+    assert render_hook(view, "autosave", params) =~ "have access to do that"
+    assert draft(c).rev == before.rev
+  end
+
+  test "a document grant cannot unredact another Desk document", c do
+    view = with_document_grant(c)
+    assert render(view) =~ "Draft biography"
+    refute render(view) =~ @secret
+    assert has_element?(view, "#dk-readonly-fields[disabled]")
+  end
+
+  for event <- ~w(save autosave publish) do
+    test "Desk refuses #{event} on a readerWrites schema", c do
+      {:ok, schema} = Content.resolve_schema(c.type, @dataset, c.scope)
+
+      {:ok, _} =
+        Content.upsert_schema(
+          %{
+            "name" => c.type,
+            "title" => schema.title,
+            "visibility" => "public",
+            "fields" => schema.fields,
+            "readerWrites" => %{"patchFields" => ~w(title bio email fixed)}
+          },
+          @dataset,
+          c.scope
+        )
+
+      original = draft(c)
+      {:ok, published} = Content.publish_document(c.id, c.type, @dataset, c.scope)
+
+      {:ok, before} =
+        Content.upsert_document(
+          c.type,
+          %{
+            "doc_id" => c.id,
+            "title" => original.title,
+            "content" => %{original.content | "bio" => "Different draft"}
+          },
+          @dataset,
+          c.scope
+        )
+
+      change_role(c, "reader")
+      {:ok, view, _} = live(c.conn, c.at)
+      render_async(view, 5_000)
+
+      event = unquote(event)
+      form = %{"bio" => "Changed"}
+      params = Map.merge(EditorPost.marks(view), %{"doc" => form})
+
+      # Save checks the held form. Supply an allowed edit so the assertion
+      # exercises the seat policy before any handler-specific refusal.
+      socket = :sys.get_state(view.pid).socket
+
+      socket =
+        if event == "save", do: Phoenix.Component.assign(socket, :editor_form, form), else: socket
+
+      gate = Enum.find(socket.private.lifecycle.handle_event, &(&1.id == :studio_caps_gate))
+      assert {:halt, _} = gate.function.(event, params, socket)
+
+      assert render_hook(view, event, params) =~ "have access to do that"
+      assert draft(c).rev == before.rev
+      assert {:ok, %{rev: rev}} = Content.get_document(c.id, c.type, @dataset, c.scope)
+      assert rev == published.rev
+    end
+  end
+
+  for {open_dialog, event} <- [
+        {"delete-doc", "confirm-delete"},
+        {"unpublish", "confirm-unpublish"}
+      ] do
+    test "Desk refuses #{event} when disconnecting would remove a nested protected reference",
+         c do
+      {:ok, schema} = Content.resolve_schema(c.type, @dataset, c.scope)
+
+      locked_reference = %{
+        "name" => "link",
+        "type" => "object",
+        "fields" => [
+          %{"name" => "target", "type" => "reference", "refType" => c.type, "readOnly" => true}
+        ]
+      }
+
+      {:ok, _} =
+        Content.upsert_schema(
+          %{
+            "name" => c.type,
+            "title" => schema.title,
+            "visibility" => "public",
+            "fields" => schema.fields ++ [locked_reference]
+          },
+          @dataset,
+          c.scope
+        )
+
+      {:ok, _} = Content.publish_document(c.id, c.type, @dataset, c.scope)
+
+      {:ok, source} =
+        Content.upsert_document(
+          c.type,
+          %{
+            "doc_id" => c.id <> "-ref",
+            "title" => "Reference source",
+            "content" => %{"link" => %{"target" => c.id}}
+          },
+          @dataset,
+          c.scope
+        )
+
+      change_role(c, "member")
+      {:ok, view, _} = live(c.conn, c.at)
+      render_async(view, 5_000)
+      EditorPost.press(view, unquote(open_dialog))
+      assert EditorPost.press(view, unquote(event), %{"disconnect" => "true"}) =~ "link.target"
+      assert {:ok, _} = Content.get_document(c.id, c.type, @dataset, c.scope)
+      assert Repo.reload!(source).content == source.content
+    end
+  end
+
+  test "a mounted sheet cannot write through an unrelated grant after its seat is cut", c do
+    change_role(c, "member")
+
+    with_sheet(c, %{}, fn sheet ->
+      bind_grant!(c.ws, c.user, %{
+        project_id: c.scope[:project_id],
+        dataset: @dataset,
+        type: c.type,
+        doc_id: c.id,
+        capabilities: ~w(read write)
+      })
+
+      {:ok, view, _} = live(c.conn, sheet_path(c, sheet))
+      assert has_element?(view, "#sheet-grid-#{sheet}")
+      target = with_target(view, "#sheet-grid-#{sheet}")
+
+      render_hook(target, "edit-commit", %{"value" => "Allowed", "move" => "none"})
+      assert {:ok, content} = SheetSession.peek(sheet, @dataset, c.scope)
+      assert get_in(content, ["tabs", Access.at(0), "cells", "A1", "v"]) == "Allowed"
+
+      # The role row has changed, while the component still holds its previous
+      # write prop. Leave the PubSub seat announcement until after the edit.
+      membership = TenancyAuth.membership(c.user.id, c.ws.id, :user)
+      membership |> Ecto.Changeset.change(role: "reader") |> Repo.update!()
+
+      assert :sys.get_state(view.pid).socket.assigns.caps.write
+      render_hook(target, "edit-commit", %{"value" => "Refused", "move" => "none"})
+      assert {:ok, ^content} = SheetSession.peek(sheet, @dataset, c.scope)
+
+      Members.announce_seats_changed(c.ws.id)
+      refute :sys.get_state(view.pid).socket.assigns.caps.write
+    end)
+  end
+
+  for event <- ["edit-commit", "bar-commit"] do
+    test "a refused #{event} never announces a fresh private value", c do
+      with_sheet(c, %{"private" => true}, fn sheet ->
+        {:ok, view, _} = live(c.conn, sheet_path(c, sheet))
+        assert render_async(view, 5_000) =~ "Initial"
+        target = with_target(view, "#sheet-grid-#{sheet}")
+
+        membership = TenancyAuth.membership(c.user.id, c.ws.id, :user)
+        membership |> Ecto.Changeset.change(role: "reader") |> Repo.update!()
+        assert {:ok, %{applied: 1}} = sheet_op(c, sheet, "Fresh private cell")
+
+        assert :sys.get_state(view.pid).socket.assigns.caps.write
+        html = render_hook(target, unquote(event), %{"value" => "Refused", "move" => "none"})
+        refute html =~ "Fresh private cell"
+        assert {:ok, content} = SheetSession.peek(sheet, @dataset, c.scope)
+        assert get_in(content, ["tabs", Access.at(0), "cells", "A1", "v"]) == "Fresh private cell"
+      end)
+    end
+  end
+
+  test "a non-admin sheet edit cannot change locked tabs", c do
+    change_role(c, "member")
+
+    with_sheet(c, %{"readOnly" => true}, fn sheet ->
+      assert {:ok, %{applied: 1}} = sheet_op(c, sheet, "Initial")
+      {:ok, view, _} = live(c.conn, sheet_path(c, sheet))
+      assert render_async(view, 5_000) =~ "Initial"
+      target = with_target(view, "#sheet-grid-#{sheet}")
+
+      assert {:ok, before} = SheetSession.peek(sheet, @dataset, c.scope)
+      Phoenix.PubSub.subscribe(Barkpark.PubSub, SheetSession.topic(sheet, @dataset, c.scope))
+      render_hook(target, "edit-commit", %{"value" => "Locked change", "move" => "none"})
+      assert :ok = SheetSession.flush(sheet, @dataset, c.scope)
+      assert {:ok, ^before} = SheetSession.peek(sheet, @dataset, c.scope)
+      refute_received {:sheets_op, %{changed: %{"A1" => %{"v" => "Locked change"}}}}
+
+      change_role(c, "admin")
+      :sys.get_state(view.pid)
+      render_hook(target, "edit-commit", %{"value" => "Admin change", "move" => "none"})
+      assert :ok = SheetSession.flush(sheet, @dataset, c.scope)
+      {:ok, stored} = Content.get_document(Content.draft_id(sheet), "sheet", @dataset, c.scope)
+      assert get_in(stored.content, ["tabs", Access.at(0), "cells", "A1", "v"]) == "Admin change"
+    end)
+  end
+
+  test "a docs share receives Classic sheet deltas and still requires a seat on Desk", c do
+    studio = c.at |> String.split("/_desk/") |> hd()
+    Barkpark.SharingFixtures.plant_shares!("#{c.ws.slug}/default/#{@dataset}:docs:read")
+
+    with_sheet(c, %{}, fn sheet ->
+      path = "#{studio}/sheet/#{sheet}"
+      {:ok, reader, _html} = live(scoped_conn(), path)
+      html = render_async(reader, 5_000)
+      assert :sys.get_state(reader.pid).socket.assigns.share_access == :read
+      assert has_element?(reader, "#sheet-grid-#{sheet}")
+      assert html =~ "Initial"
+
+      assert {:error, {:redirect, _}} =
+               live(scoped_conn(), sheet_path(c, sheet))
+
+      Phoenix.PubSub.subscribe(Barkpark.PubSub, SheetSession.topic(sheet, @dataset, c.scope))
+      assert {:ok, %{applied: 1}} = sheet_op(c, sheet, "Shared live value")
+      assert_receive {:sheets_op, %{changed: %{"A1" => %{"v" => "Shared live value"}}}}
+
+      :sys.get_state(reader.pid)
+      assert render(reader) =~ "Shared live value"
+    end)
+  end
+
+  test "a viewer's sheet hides private tabs on mount, in live deltas and after a seat cut", c do
+    with_sheet(c, %{"private" => true}, fn sheet ->
+      assert {:ok, %{applied: 1}} = sheet_op(c, sheet, "Before viewer mounted")
+
+      reader = user!(c.ws, "reader", c.n)
+      {:ok, raw} = Accounts.create_user_session_token(reader)
+      reader_conn = Plug.Test.init_test_session(scoped_conn(), %{"user_session" => raw})
+      {:ok, viewer, _} = live(reader_conn, sheet_path(c, sheet))
+      {:ok, writer, _} = live(c.conn, sheet_path(c, sheet))
+      html = render_async(viewer, 5_000)
+      writer_html = render_async(writer, 5_000)
+
+      assert has_element?(viewer, "#sheet-grid-#{sheet}")
+      assert writer_html =~ "Before viewer mounted"
+      refute html =~ "Before viewer mounted"
+
+      Phoenix.PubSub.subscribe(Barkpark.PubSub, SheetSession.topic(sheet, @dataset, c.scope))
+      assert {:ok, %{applied: 1}} = sheet_op(c, sheet, "Private live update")
+      assert_receive {:sheets_op, %{changed: %{"A1" => %{"v" => "Private live update"}}}}
+
+      # Each host relays the PubSub frame to its grid with send_update.
+      :sys.get_state(writer.pid)
+      :sys.get_state(viewer.pid)
+      assert render(writer) =~ "Private live update"
+      viewer_html = render(viewer)
+      refute viewer_html =~ "Private live update"
+      refute viewer_html =~ "A1 cleared"
+
+      change_role(c, "reader")
+      :sys.get_state(writer.pid)
+      refute render(writer) =~ "Private live update"
+
+      change_role(c, "admin")
+      :sys.get_state(writer.pid)
+      assert render(writer) =~ "Private live update"
+    end)
+  end
+
+  for seat_change <- [:demoted, :revoked] do
+    test "a #{seat_change} seat cannot read a queued sheet delta before notification", c do
+      with_sheet(c, %{"private" => true}, fn sheet ->
+        {:ok, view, _} = live(c.conn, sheet_path(c, sheet))
+        assert render_async(view, 5_000) =~ "Initial"
+
+        membership = TenancyAuth.membership(c.user.id, c.ws.id, :user)
+
+        case unquote(seat_change) do
+          :demoted -> membership |> Ecto.Changeset.change(role: "reader") |> Repo.update!()
+          :revoked -> Repo.delete!(membership)
+        end
+
+        assert {:ok, %{applied: 1}} = sheet_op(c, sheet, "Secret queued value")
+        :sys.get_state(view.pid)
+        refute render(view) =~ "Secret queued value"
+      end)
+    end
+  end
+
+  test "a queued delta from the previous sheet is ignored after navigation", c do
+    with_sheet(c, %{}, fn sheet ->
+      previous = c.id <> "-previous"
+
+      {:ok, _} =
+        Content.upsert_document(
+          "sheet",
+          %{
+            "doc_id" => previous,
+            "title" => "Previous sheet",
+            "content" => %{
+              "tabs" => [%{"name" => "Data", "cells" => %{"A1" => %{"v" => "Previous value"}}}]
+            }
+          },
+          @dataset,
+          c.scope
+        )
+
+      {:ok, view, _} = live(c.conn, sheet_path(c, previous))
+      assert render_async(view, 5_000) =~ "Previous value"
+      render_patch(view, sheet_path(c, sheet))
+      assert render_async(view, 5_000) =~ "Initial"
+
+      send(
+        view.pid,
+        {:sheets_op,
+         %{
+           sheet_id: previous,
+           rev: 1,
+           tab: 0,
+           changed: %{"A1" => %{"v" => "Stale sheet value"}}
+         }}
+      )
+
+      :sys.get_state(view.pid)
+      html = render(view)
+      refute html =~ "Stale sheet value"
+      assert html =~ "Initial"
+    end)
+  end
+
+  defp with_sheet(c, opts, fun) do
+    field =
+      Map.merge(%{"name" => "tabs", "type" => "arrayOf", "of" => %{"type" => "object"}}, opts)
+
+    {:ok, _} =
+      Content.upsert_schema(
+        %{"name" => "sheet", "title" => "Sheets", "fields" => [field]},
+        @dataset,
+        c.scope
+      )
+
+    sheet = c.id <> "-sheet"
+
+    {:ok, _} =
+      Content.upsert_document(
+        "sheet",
+        %{
+          "doc_id" => sheet,
+          "title" => "Seat cut sheet",
+          "content" => %{
+            "tabs" => [%{"name" => "Data", "cells" => %{"A1" => %{"v" => "Initial"}}}]
+          }
+        },
+        @dataset,
+        c.scope
+      )
+
+    try do
+      fun.(sheet)
+    after
+      SheetSession.stop(sheet, @dataset, c.scope)
+    end
+  end
+
+  defp sheet_path(c, sheet),
+    do: c.at |> String.split("/_desk/") |> hd() |> Kernel.<>("/_desk/sheet;#{sheet}")
+
+  defp sheet_op(c, sheet, value) do
+    op = %{"op" => "set_cell", "tab" => 0, "ref" => "A1", "raw" => value}
+    SheetSession.apply_ops(sheet, @dataset, [op], nil, c.scope)
+  end
+
+  defp with_document_grant(c) do
+    change_role(c, "reader")
+
+    {:ok, _} =
+      Content.upsert_document(
+        c.type,
+        %{"doc_id" => c.id <> "-granted", "title" => "Granted document"},
+        @dataset,
+        c.scope
+      )
+
+    bind_grant!(c.ws, c.user, %{
+      project_id: c.scope[:project_id],
+      dataset: @dataset,
+      type: c.type,
+      doc_id: c.id <> "-granted",
+      capabilities: ~w(read write)
+    })
+
+    {:ok, view, _} = live(c.conn, c.at)
+    render_async(view, 5_000)
+    view
+  end
+
+  test "an editor can save a draft while the protected field stays locked", c do
+    change_role(c, "member")
+    {:ok, view, _} = live(c.conn, c.at)
+    render_async(view, 5_000)
+
+    assert has_element?(view, ~s(#editor-form [data-readonly-field="fixed"]))
+    refute has_element?(view, "#dk-readonly-fields[disabled]")
+
+    view |> form("#editor-form") |> render_change(%{"doc" => %{"bio" => "Edited biography"}})
+    assert draft(c).content["bio"] == "Edited biography"
+
+    params = Map.merge(EditorPost.marks(view), %{"doc" => %{"fixed" => "Overwritten"}})
+    render_hook(view, "autosave", params)
+    assert draft(c).content["fixed"] == "Locked value"
+    assert render_hook(view, "bulk-publish", %{}) =~ "have access to do that"
+    refute has_element?(view, ~s(button[phx-click="shares-open"]))
+  end
+
+  test "a contributor can open the editor but cannot publish or schedule publication", c do
+    change_role(c, "contributor")
+    {:ok, view, _} = live(c.conn, c.at)
+    render_async(view, 5_000)
+    view |> form("#editor-form") |> render_change(%{"doc" => %{"bio" => "Contributor edit"}})
+    assert draft(c).content["bio"] == "Contributor edit"
+
+    for event <- ~w(publish unpublish desk-schedule-publish) do
+      assert render_hook(view, event, %{}) =~ "Your role can edit drafts", event
+    end
+  end
+
+  defp change_role(c, role) do
+    assert {:ok, _} = Members.update_role(c.ws.id, %{type: :user, id: c.user.id}, role)
+  end
+
+  defp draft(c) do
+    assert {:ok, doc} = Content.get_document(Content.draft_id(c.id), c.type, @dataset, c.scope)
+    doc
   end
 
   test "CONTROL: another seat's change keeps the admin on the desk", c do

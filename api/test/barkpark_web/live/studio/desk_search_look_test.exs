@@ -85,17 +85,17 @@ defmodule BarkparkWeb.Studio.Desk.SearchLookTest do
     d = rule(".dk-search-dialog")
     assert d =~ "margin: 12vh auto auto"
     assert d =~ "width: min(800px, calc(100vw - 32px))"
-    assert d =~ "border-radius: 6px"
-    assert d =~ "box-shadow: var(--dk-toast-shadow)"
-    assert d =~ "color: var(--dk-fg)"
+    assert d =~ "corner-shape: var(--bark-knit)"
+    assert d =~ "border: 1px solid var(--bark-raised-input)"
+    assert d =~ "color: var(--bark-raised-foreground)"
   end
 
   test "a hit is a row in the desk's ink, not grey, its badge beside the title" do
     hit = rule(".dk a.dk-search-hit")
     assert hit =~ "min-height: 49px"
     assert hit =~ "padding: 5px 8px"
-    assert hit =~ "color: var(--dk-fg)"
-    assert rule(".dk .dk-badge") =~ "color: var(--dk-badge-fg)"
+    assert hit =~ "color: var(--bark-base-foreground)"
+    assert rule(".dk .dk-badge") =~ "color: var(--bark-raised-foreground)"
 
     assert rule(".dk a.dk-search-hit .dk-status") =~ "width: 17px",
            "the dot and the ring share one column, so the badges line up"

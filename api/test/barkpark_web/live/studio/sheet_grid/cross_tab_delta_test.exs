@@ -15,6 +15,8 @@ defmodule BarkparkWeb.Studio.SheetGrid.CrossTabDeltaTest do
 
   alias BarkparkWeb.Studio.SheetGrid.Ops
 
+  @sheet_id "cross-tab-delta"
+
   defp build_socket(overrides \\ []) do
     base = %{
       rev: 0,
@@ -33,7 +35,7 @@ defmodule BarkparkWeb.Studio.SheetGrid.CrossTabDeltaTest do
           }
         ]
       },
-      slug: "ctd-nodb-#{System.unique_integer([:positive])}",
+      slug: @sheet_id,
       dataset: "cross_tab_delta_nodb",
       find_query: nil,
       find_hits: MapSet.new(),
@@ -52,8 +54,14 @@ defmodule BarkparkWeb.Studio.SheetGrid.CrossTabDeltaTest do
   test "every per-tab frame of one flush lands — the dependent tab is not left stale" do
     socket =
       build_socket()
-      |> Ops.apply_delta(%{rev: 1, tab: 0, changed: %{"A1" => %{"v" => 100}}})
       |> Ops.apply_delta(%{
+        sheet_id: @sheet_id,
+        rev: 1,
+        tab: 0,
+        changed: %{"A1" => %{"v" => 100}}
+      })
+      |> Ops.apply_delta(%{
+        sheet_id: @sheet_id,
         rev: 1,
         tab: 1,
         changed: %{"A1" => %{"f" => "'Sheet 1'!A1+1", "t" => "n", "v" => 101}}
@@ -67,16 +75,38 @@ defmodule BarkparkWeb.Studio.SheetGrid.CrossTabDeltaTest do
   test "a true duplicate (same rev, same tab) is still dropped" do
     socket =
       build_socket()
-      |> Ops.apply_delta(%{rev: 1, tab: 0, changed: %{"A1" => %{"v" => 100}}})
-      |> Ops.apply_delta(%{rev: 1, tab: 0, changed: %{"A1" => %{"v" => 999}}})
+      |> Ops.apply_delta(%{
+        sheet_id: @sheet_id,
+        rev: 1,
+        tab: 0,
+        changed: %{"A1" => %{"v" => 100}}
+      })
+      |> Ops.apply_delta(%{
+        sheet_id: @sheet_id,
+        rev: 1,
+        tab: 0,
+        changed: %{"A1" => %{"v" => 999}}
+      })
 
     assert cell(socket, 0, "A1")["v"] == 100
+  end
+
+  test "the grid discards a frame for a different sheet before adopting its epoch" do
+    socket = build_socket(slug: "current-sheet")
+
+    assert Ops.apply_delta(socket, %{
+             sheet_id: "previous-sheet",
+             rev: 1,
+             epoch: 7,
+             tab: 0,
+             changed: %{"A1" => %{"v" => 999}}
+           }) == socket
   end
 
   test "an older rev is still dropped, whichever tab it names" do
     socket =
       build_socket(rev: 5)
-      |> Ops.apply_delta(%{rev: 4, tab: 1, changed: %{"A1" => %{"v" => -1}}})
+      |> Ops.apply_delta(%{sheet_id: @sheet_id, rev: 4, tab: 1, changed: %{"A1" => %{"v" => -1}}})
 
     assert cell(socket, 1, "A1")["v"] == 11
   end
@@ -84,9 +114,24 @@ defmodule BarkparkWeb.Studio.SheetGrid.CrossTabDeltaTest do
   test "the tabs already applied reset when the rev advances" do
     socket =
       build_socket()
-      |> Ops.apply_delta(%{rev: 1, tab: 0, changed: %{"A1" => %{"v" => 100}}})
-      |> Ops.apply_delta(%{rev: 2, tab: 1, changed: %{"A1" => %{"v" => 201}}})
-      |> Ops.apply_delta(%{rev: 2, tab: 0, changed: %{"A1" => %{"v" => 200}}})
+      |> Ops.apply_delta(%{
+        sheet_id: @sheet_id,
+        rev: 1,
+        tab: 0,
+        changed: %{"A1" => %{"v" => 100}}
+      })
+      |> Ops.apply_delta(%{
+        sheet_id: @sheet_id,
+        rev: 2,
+        tab: 1,
+        changed: %{"A1" => %{"v" => 201}}
+      })
+      |> Ops.apply_delta(%{
+        sheet_id: @sheet_id,
+        rev: 2,
+        tab: 0,
+        changed: %{"A1" => %{"v" => 200}}
+      })
 
     assert cell(socket, 0, "A1")["v"] == 200
     assert cell(socket, 1, "A1")["v"] == 201

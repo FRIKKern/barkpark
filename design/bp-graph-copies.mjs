@@ -1,48 +1,79 @@
-// bp-graph-copies.mjs — THE predicate that says which files are bp-graph.js
-// copies. One rule, one implementation, imported by every gate that needs it.
-//
-// WHY A SHARED MODULE: two enumerations that disagree are worse than one.
-// design/graph-palette-authority.test.mjs already enrolled its subjects by
-// walking the tree ("every bp-graph.js the walk finds") precisely so a fifth
-// copy could not hide from it. design/bp-graph-mirror-census.test.mjs needs the
-// SAME subject set to reconcile scripts/check-bp-graph-drift.sh's hardcoded
-// MIRRORS list against reality. If each grew its own walk they would drift, and
-// a copy could fall between them. So the walk lives here, once.
-//
-// AN ENUMERATION IS A SNAPSHOT; A PREDICATE IS A RULE. The rule is: any file
-// named bp-graph.js anywhere under the repo, minus the directories below, which
-// hold vendored, generated, or throwaway trees rather than authored sources.
+// The source and destinations for the generated graph renderer.
+import { existsSync, readFileSync, readdirSync, realpathSync } from "node:fs";
+import { dirname, join, relative, sep } from "node:path";
+import { fileURLToPath } from "node:url";
 
-import { readdirSync, statSync } from "node:fs";
-import { join, relative, sep } from "node:path";
-
-// The declared canonical, repo-relative. Every other copy is a mirror of it.
-// scripts/check-bp-graph-drift.sh names the same path as CANONICAL, and
-// design/bp-graph-mirror-census.test.mjs asserts the two agree.
 export const CANONICAL_REL = "api/priv/static/assets/bp-graph.js";
+export const GRAPH_MIRRORS = [
+  "web/public/bp-graph.js",
+  "templates/search-starter/public/bp-graph.js",
+  "templates/astro-search-starter/public/bp-graph.js",
+];
+export const GRAPH_PALETTE_PATHS = [CANONICAL_REL, ...GRAPH_MIRRORS];
 
-export const SKIP_DIRS = new Set([
+const skipDirs = new Set([
   "node_modules", ".git", ".claude", "_build", "deps", "dist", ".next",
-  ".turbo", "priv/static/cache_manifest", "coverage",
+  ".turbo", "cache_manifest", "coverage",
 ]);
 
-// findCopies(dir) — absolute paths of every bp-graph.js under dir.
-export function findCopies(dir, out = []) {
-  for (const name of readdirSync(dir)) {
-    if (SKIP_DIRS.has(name)) continue;
-    const p = join(dir, name);
-    let st;
-    try { st = statSync(p); } catch { continue; }
-    if (st.isDirectory()) findCopies(p, out);
-    else if (name === "bp-graph.js") out.push(p);
+export function unregisteredGraphCopies(root) {
+  const known = new Set(GRAPH_PALETTE_PATHS);
+  const unregistered = [];
+  function walk(dir) {
+    for (const entry of readdirSync(dir, { withFileTypes: true })) {
+      const path = join(dir, entry.name);
+      if (entry.isDirectory()) {
+        if (!skipDirs.has(entry.name)) walk(path);
+      } else if (entry.name === "bp-graph.js") {
+        const rel = relative(root, path).split(sep).join("/");
+        if (!known.has(rel)) unregistered.push(rel);
+      }
+    }
   }
-  return out;
+  walk(root);
+  return unregistered.sort();
 }
 
-// copyRelPaths(repoRoot) — repo-relative, POSIX-separated, sorted. This is the
-// form both the census and the shell gate's MIRRORS list speak.
-export function copyRelPaths(repoRoot) {
-  return findCopies(repoRoot)
-    .map((p) => relative(repoRoot, p).split(sep).join("/"))
-    .sort();
+export function compareGraphMirror(root, path, expected) {
+  try {
+    const current = readFileSync(join(root, path));
+    return { current, drift: !current.equals(expected) };
+  } catch (error) {
+    if (error.code === "ENOENT") return { current: null, drift: true };
+    return { error: `cannot read ${path}: ${error.message}` };
+  }
+}
+
+// A graph-only entry point for the existing CI jobs. The emitter also uses the
+// byte comparator, with the newly generated palette spliced into the source.
+export function graphCopyProblems(root) {
+  let source;
+  try {
+    source = readFileSync(join(root, CANONICAL_REL));
+  } catch (error) {
+    return [error.code === "ENOENT" ? `MISSING CANONICAL ${CANONICAL_REL}` : error.message];
+  }
+  if (!source.length) return [`EMPTY CANONICAL ${CANONICAL_REL}`];
+
+  const problems = unregisteredGraphCopies(root).map(path => `UNREGISTERED MIRROR ${path}`);
+  for (const path of GRAPH_MIRRORS) {
+    const { current, drift, error } = compareGraphMirror(root, path, source);
+    if (error) problems.push(error);
+    else if (current === null) problems.push(`MISSING MIRROR ${path}`);
+    else if (drift) problems.push(`DRIFTED ${path} != ${CANONICAL_REL}`);
+  }
+  return problems;
+}
+
+const here = fileURLToPath(import.meta.url);
+const entry = process.argv[1];
+if (entry && existsSync(entry) && realpathSync(entry) === here) {
+  const problems = graphCopyProblems(join(dirname(here), ".."));
+  if (problems.length) {
+    console.error(problems.join("\n"));
+    console.error(`Edit ${CANONICAL_REL}, then run node design/emit.mjs --write.`);
+    process.exitCode = 1;
+  } else {
+    console.log(`All ${GRAPH_MIRRORS.length} graph mirrors match ${CANONICAL_REL}.`);
+  }
 }
