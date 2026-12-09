@@ -66,7 +66,17 @@ neither base.css nor a part mixes a tint of its own.
   a failed step, an unlit light, any page error or network request, a step (5s) or part (120s for each part running
   at the same time) past its time
   limit, or more parts than one CI job holds (see "How many parts the check holds"). `node check/run.mjs
-  --group k --parts …` is one CI job: it checks only that group's parts, on the page built from all of them.
+  --group k --parts …` is one CI job: it checks only that group's parts, on the page built from all of them, and
+  writes their proof to `dist/proofs/group-k.json`. Given more parts than one job holds, `pnpm run check` runs
+  every group of the split in turn, as CI does side by side.
+- One page for every part: no one run proves more than one job holds, so the groups' proofs are joined into one
+  `dist/proof.json` (`check/merge.mjs`), and the page built from it shows every part's lights. The join refuses
+  proofs of two different showrooms and a part two groups proved; a part no group proved stays dark. In CI the closing
+  check (`closeRun` in `check/jobs.mjs`) joins the proofs the group jobs' reports carry and is red unless every part
+  folder has all five lights on in the one proof. To see that page, download the run's `barkui-report-*` artifacts
+  into one folder, run `node check/merge.mjs --reports <folder> --out dist/proof.json` at the commit the run checked,
+  then `pnpm run build`. `node check/merge.mjs --proofs dist/proofs --out dist/proof.json` joins the group runs made
+  on one machine.
 - For a part with a React face, the showroom renders the nodes of `example.html` through the
   package's React components before registering UI SDK. It compares the full node tree and
   attributes with the printed markup. The browser check reads the React face in every view and
@@ -488,7 +498,7 @@ refused on the sheet as the browser parses it (`check/cssom.mjs`) before any lig
 
 | Axis | Values read | How part.css reaches it | Read with |
 |---|---|---|---|
-| Skin | all 5 | only through `--ui-*` / `--bark-*` values; a skin selector is refused | every scheme, surface and width: "every skin" and "light and dark" at 1440px, "phone" at 390px |
+| Skin | every skin in the sheet | only through `--ui-*` / `--bark-*` values; a skin selector is refused | every scheme, surface and width: "every skin" and "light and dark" at 1440px, "phone" at 390px |
 | Scheme | light, dark | only through those values; `prefers-color-scheme` and a scheme selector are refused | the same |
 | Surface | base, raised, sunken, inverse | those values, and `[data-surface]` selectors | every skin and scheme, at 1440px and at 390px |
 | Width | 1440px, 390px | `@media (max-width: 600px)`, inside which only layout and type may change: no paint, no decoration, no custom property | 390px with every skin, scheme and surface ("phone") |

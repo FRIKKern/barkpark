@@ -18,12 +18,13 @@ import { launch, refusals } from './acts.mjs'
 import { startOrder } from './jobs.mjs'
 import { writePartPage } from './part-page.mjs'
 import { nearLine, timeLine } from './part-time.mjs'
+import { LIGHTS } from './lights.mjs'
 
 // A part's limit: 360 s, the same whatever number of parts run at the same time (AT_ONCE in capacity.mjs). It stood
 // at 120 s for each of 3 parts that shared the machine; with fewer at once each part has the machine more to itself,
 // and the limit stays where it stood. A hang is caught sooner, by each step's own limit (STEP_MS in proofs.mjs).
 export const PART_MS = 360000
-export const LIGHT_NAMES = ['pressed', 'skins', 'schemes', 'phone', 'noscript']
+export const LIGHT_NAMES = LIGHTS.map(([key]) => key)
 
 /** Every --ui-* / --bark-* name the sheet and the base styles define. */
 function variableNames() {

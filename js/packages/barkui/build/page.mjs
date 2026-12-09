@@ -4,13 +4,9 @@
 /** The sheet's surfaces; the switch sets data-surface on every part's stage. */
 export const SURFACES = ['base', 'raised', 'sunken', 'inverse']
 
-export const LIGHTS = [
-  ['pressed', 'Pressed by real keys'],
-  ['skins', 'Every skin'],
-  ['schemes', 'Light and dark'],
-  ['phone', 'Phone width'],
-  ['noscript', 'Printed with no script'],
-]
+// The lights, by key and label (check/lights.mjs).
+import { LIGHTS } from '../check/lights.mjs'
+export { LIGHTS }
 
 import { waitLine } from './sheet-waits.mjs'
 
@@ -96,10 +92,15 @@ ${part.example}
 export function renderPage({ parts, proof, skins, foundation, uiSdkVersion }) {
   const ctx = { proof, skins, foundation }
   const failed = proof && [...Object.entries(proof.parts ?? {}).filter(([, r]) => r.failed).map(([n, r]) => `${n}: ${r.failed}`), ...(proof.errors ?? [])]
+  const at = proof && `<time datetime="${esc(proof.ranAt)}">${esc(proof.ranAt.replace('T', ' ').slice(0, 16))} UTC</time>`
+  // A proof joined from the groups' runs (check/merge.mjs) says so, and how many of the parts on the page it holds.
+  const runs = proof?.runs?.length
+  const proved = parts.filter((p) => proof?.parts?.[p.name]).length
+  const joined = runs ? ` They join ${runs} group run${runs === 1 ? '' : 's'}, which proved ${proved} of the ${parts.length} part${parts.length === 1 ? '' : 's'} here.` : ''
   const run = failed?.length
-    ? `The last check run failed at <time datetime="${esc(proof.ranAt)}">${esc(proof.ranAt.replace('T', ' ').slice(0, 16))} UTC</time>, so no light is on: ${esc(failed[0])}.`
+    ? `The last check run failed at ${at}, so no light is on: ${esc(failed[0])}.`
     : proof
-    ? `Proof lights from the check run at <time datetime="${esc(proof.ranAt)}">${esc(proof.ranAt.replace('T', ' ').slice(0, 16))} UTC</time> in ${esc(proof.browser)}.`
+    ? `Proof lights from the ${runs > 1 ? 'check runs ending' : 'check run'} at ${at} in ${esc(proof.browser)}.${joined}`
     : 'No check run yet, so every proof light is off. Run <code>pnpm run check</code>.'
   // Wait for the DOM and hold the first paint so UI SDK writes its initial sheets during startup.
   return `<!doctype html>
