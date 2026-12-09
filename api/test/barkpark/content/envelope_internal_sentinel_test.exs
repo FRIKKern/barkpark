@@ -49,7 +49,15 @@ defmodule Barkpark.Content.EnvelopeInternalSentinelTest do
   # The only sanctioned `:internal` call sites on origin/main: the immediate
   # broadcast, the deferred flush, and the stored `mutation_events` snapshot
   # (re-redacted per subscriber downstream).
-  @expected %{"barkpark/content/broadcast.ex" => 3}
+  #
+  # `bound_values.ex` carries one more, and it is a DEFINITION, not a caller:
+  # the `def redact(rendered, _doc, :internal, …)` head of the bound-value
+  # redaction `Envelope.render` delegates to. It is the same pass-through
+  # `envelope.ex` defines for the sentinel, one layer down: an `:internal`
+  # render keeps a document's own PortableDoc bindings server-side and the
+  # Broadcast sites above re-redact them per subscriber. It never mints the
+  # atom; it only receives what Envelope was handed.
+  @expected %{"barkpark/content/broadcast.ex" => 3, "barkpark/content/bound_values.ex" => 1}
 
   test "`:internal` reaches the Envelope redaction API only from the sanctioned Broadcast sites" do
     sites = sentinel_sites()

@@ -435,7 +435,12 @@ defmodule BarkparkWeb.ListenController do
         content: r.content,
         rev: r.rev,
         inserted_at: r.inserted_at,
-        updated_at: r.inserted_at
+        updated_at: r.inserted_at,
+        # The scope lets bound values resolve their targets for this reader.
+        dataset: r.dataset || dataset,
+        workspace_id: r.workspace_id || Keyword.get(scope, :workspace_id),
+        project_id: r.project_id || Keyword.get(scope, :project_id),
+        dataset_id: r.dataset_id || Keyword.get(scope, :dataset_id)
       }
       |> Envelope.render(fetch_schema(ev.type, dataset, scope), ctx)
       |> within_previous_cap()
@@ -1031,7 +1036,17 @@ defmodule BarkparkWeb.ListenController do
         if grant_scoped_miss?(scope) or owner_scoped_denied?(event, dataset, scope) do
           :drop
         else
-          Envelope.redact(event.document, fetch_schema(event.type, dataset, scope), ctx)
+          if is_map(event.document) do
+            snapshot = %{
+              content: event.document,
+              type: event.type,
+              dataset: dataset,
+              workspace_id: Map.get(event, :workspace_id) || Keyword.get(scope, :workspace_id),
+              project_id: Map.get(event, :project_id) || Keyword.get(scope, :project_id)
+            }
+
+            Envelope.redact_content(snapshot, fetch_schema(event.type, dataset, scope), ctx)
+          end
         end
     end
   end
