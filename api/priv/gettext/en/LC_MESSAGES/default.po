@@ -13105,7 +13105,7 @@ msgid "Start over"
 msgstr ""
 
 #: lib/barkpark_web/controllers/session_controller.ex:106
-#: lib/barkpark_web/controllers/session_controller.ex:626
+#: lib/barkpark_web/controllers/session_controller.ex:612
 #, elixir-autogen, elixir-format
 msgid "Signed in."
 msgstr ""
@@ -13163,12 +13163,12 @@ msgstr ""
 msgid "Sign-in expired — start again."
 msgstr ""
 
-#: lib/barkpark_web/controllers/session_controller.ex:699
+#: lib/barkpark_web/controllers/session_controller.ex:666
 #, elixir-autogen, elixir-format
 msgid "You were already signed out."
 msgstr ""
 
-#: lib/barkpark_web/controllers/session_controller.ex:700
+#: lib/barkpark_web/controllers/session_controller.ex:667
 #, elixir-autogen, elixir-format
 msgid "Signed out."
 msgstr ""

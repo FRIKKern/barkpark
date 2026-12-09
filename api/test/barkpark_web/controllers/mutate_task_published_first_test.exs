@@ -22,7 +22,7 @@ defmodule BarkparkWeb.MutateTaskPublishedFirstTest do
   """
   use BarkparkWeb.ConnCase, async: true
 
-  alias Barkpark.{Auth, Content, LabelFixtures, Repo, Tasks, TenancyFixtures}
+  alias Barkpark.{Auth, Content, LabelFixtures, Tasks, TenancyFixtures}
   alias Barkpark.Content.{DraftId, Validation}
 
   @token "barkpark-test-mutate-task-pf"
@@ -166,16 +166,26 @@ defmodule BarkparkWeb.MutateTaskPublishedFirstTest do
     id = mk_published_task!(scope, %{"note" => "before"})
     {:ok, published} = Content.get_document(id, "task", @dataset, scope)
 
-    # A legacy task can predate both schema validation and the publish wall.
-    [tag | rest] = published.content["tags"]
-    tags = [Map.put(tag, "tag", "Elixir") | rest]
+    # The label spine still accepts both tags after the task schema tightens.
+    tags = published.content["tags"]
+    [_, %{"tag" => allowed_tag}] = tags
+    {:ok, schema} = Content.get_schema("task", @dataset, scope)
 
-    published
-    |> Ecto.Changeset.change(content: Map.put(published.content, "tags", tags))
-    |> Repo.update!()
+    fields =
+      update_in(
+        schema.fields,
+        [
+          Access.filter(&(&1["name"] == "tags")),
+          "of",
+          "fields",
+          Access.filter(&(&1["name"] == "tag")),
+          "validation",
+          "pattern"
+        ],
+        fn _ -> "^" <> Regex.escape(allowed_tag) <> "$" end
+      )
 
-    LabelFixtures.exempt!(id, @dataset, "task")
-    LabelFixtures.register_tags!(@dataset, ["Elixir"])
+    {:ok, _} = Content.upsert_schema(%{"name" => "task", "fields" => fields}, @dataset, scope)
 
     resp = post_patch(id, %{"note" => "after"}, published.rev)
     assert resp.status == 200, resp.resp_body
