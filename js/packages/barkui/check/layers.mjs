@@ -45,11 +45,11 @@
 // it open, up to the check's last look (one made only after an input the check never gives), or one only inside a
 // closed shadow root, is not seen.
 import { click, pointTo, press } from './acts.mjs'
-import { DeadlineError, limit } from './limit.mjs'
+import { settlePage } from './guard.mjs'
+import { checkPage, limit, pageDeadline, withPageCleanup } from './limit.mjs'
 import { HOLDER_UNREAD, HOLDERS_UNLISTED, placementSource, SHADOW_ABOVE } from './placement.mjs'
 import { source } from './probes.mjs'
 
-const STEP_MS = 5000
 const CENSUS_TIMEOUT_MS = 5000
 const HOLDER_TIMEOUT_MS = 5000
 
@@ -96,18 +96,16 @@ export function installLayers() {
   const layersHidden = () => hide !== null
   // The elements whose ground was read from a capture behind the open boxes that was not taken (skipUnder).
   let unseen = []
-  /** Keeps the page as drawn behind the open boxes; state.under(el) is then its colour where el stands (the middle
-      of the samples across its box), and null outside the capture. `null` forgets it. */
-  const under = async (png, clip, scale) => {
-    unseen = []
-    if (!png) return void (h.state.under = null)
+  // The check publishes decoded pixels in a separate call once the decode has answered within its deadline.
+  let decodedUnder = null
+  const decodeUnder = async (png, clip, scale) => {
     const bytes = Uint8Array.from(atob(png), (c) => c.charCodeAt(0))
     const bitmap = await createImageBitmap(new Blob([bytes], { type: 'image/png' }))
     const canvas = new OffscreenCanvas(bitmap.width, bitmap.height)
     const g = canvas.getContext('2d', { willReadFrequently: true })
     g.drawImage(bitmap, 0, 0)
     const { data } = g.getImageData(0, 0, bitmap.width, bitmap.height)
-    h.state.under = (el) => {
+    decodedUnder = (el) => {
       const r = page(el.getBoundingClientRect())
       const seen = []
       for (let i = 1; i < 6; i++)
@@ -122,6 +120,12 @@ export function installLayers() {
       return [mid(0), mid(1), mid(2), 1]
     }
   }
+  /** Keeps the page as drawn behind the open boxes. state.under(el) samples the colour where el stands. */
+  const under = (keep) => {
+    unseen = []
+    h.state.under = keep ? decodedUnder : null
+    decodedUnder = null
+  }
   /** No capture behind the open boxes, as nothing in them stands on it (seeThrough, probes.mjs): a ground read from
       it all the same reads as no colour, as with no capture, and is noted by its element; unseenUnder() names each. */
   const skipUnder = () => {
@@ -129,7 +133,7 @@ export function installLayers() {
     h.state.under = (el) => (unseen.push(h.describe(el)), null)
   }
   const unseenUnder = () => [...new Set(unseen)]
-  Object.assign(h, { layers, unnamed, behind, hideLayers, layersHidden, under, skipUnder, unseenUnder })
+  Object.assign(h, { layers, unnamed, behind, hideLayers, layersHidden, decodeUnder, under, skipUnder, unseenUnder })
 }
 
 /** Real input on the page: focus, the pointer moved away (`leave`), a click or the pointer at a control's centre
@@ -158,7 +162,7 @@ async function drive(page, part, step, what) {
     else await pointTo(page, at.x, at.y)
   }
   for (const key of step.keys ?? []) await press(page, key)
-  await page.barkCheck(() => window.__barkCheck.settle())
+  await settlePage(page)
 }
 
 /** The fail for a box open in the top layer that no layer names, the same at every judged moment. */
@@ -807,61 +811,65 @@ function tellRoots() {
 export async function installCensus(page, own, { script = true } = {}) {
   const held = page.context().pages()
   if (own?.length !== 2 || own[0] === own[1] || !own.includes(page) || held.length !== 2 || held.some((p) => !own.includes(p))) throw new Error(NOT_OWN)
-  const cdp = await page.context().newCDPSession(page)
-  const { frameTree } = await cdp.send('Page.getFrameTree')
+  const cdp = await limit(() => page.context().newCDPSession(page), CENSUS_TIMEOUT_MS, 'opening the barkCensus CDP session', page)
+  const send = (method, params) => limit(() => cdp.send(method, params), CENSUS_TIMEOUT_MS, `barkCensus ${method}`, page)
+  const { frameTree } = await send('Page.getFrameTree')
   const frameId = frameTree.frame.id
   let id = null
   cdp.on('Runtime.executionContextCreated', ({ context: c }) => {
-    if (c.name === 'barkui-census' && c.auxData?.frameId === frameId) id = c.id
+    if (!pageDeadline(page) && c.name === 'barkui-census' && c.auxData?.frameId === frameId) id = c.id
   })
-  await cdp.send('Runtime.enable')
+  await send('Runtime.enable')
   // A script to evaluate on a new document runs only for a session with the Page domain on.
-  await cdp.send('Page.enable')
+  await send('Page.enable')
   const code = (on) => `(${source(census)})(${placementSource(source)}, ${on})`
-  await cdp.send('Page.addScriptToEvaluateOnNewDocument', { source: code(script), worldName: 'barkui-census' })
-  await cdp.send('Page.addScriptToEvaluateOnNewDocument', { source: `(${source(tellRoots)})()` })
+  await send('Page.addScriptToEvaluateOnNewDocument', { source: code(script), worldName: 'barkui-census' })
+  await send('Page.addScriptToEvaluateOnNewDocument', { source: `(${source(tellRoots)})()` })
   const evaluate = async (expression) => {
-    const { result, exceptionDetails } = await cdp.send('Runtime.evaluate', { expression, contextId: id, returnByValue: true })
+    const { result, exceptionDetails } = await send('Runtime.evaluate', { expression, contextId: id, returnByValue: true })
     if (exceptionDetails) throw new Error(`the census: ${String(exceptionDetails.exception?.description ?? exceptionDetails.text).split('\n')[0]}`)
     return result.value
   }
-  const evaluateWithin = (answer) => limit(answer, CENSUS_TIMEOUT_MS, 'barkCensus Runtime.evaluate')
   // A page the context makes that is not one of `own` is closed and counted; the next look refuses it by name, once
   // each (docs/PARTS.md "The top layer").
   let others = 0
   page.context().on('page', (p) => {
-    if (own.includes(p)) return
+    if (pageDeadline(page) || own.includes(p)) return
     others++
     p.close().catch(() => {})
   })
   let ready = false
   const ensure = async () => {
-    if (!ready && (id === null || !(await evaluateWithin(evaluate('typeof __barkCensus === "function"').catch(() => false))))) {
-      const world = await limit(cdp.send('Page.createIsolatedWorld', { frameId, worldName: 'barkui-census-late' }), CENSUS_TIMEOUT_MS, 'barkCensus Page.createIsolatedWorld')
+    checkPage(page)
+    if (!ready && (id === null || !(await evaluate('typeof __barkCensus === "function"').catch(() => {
+      checkPage(page)
+      return false
+    })))) {
+      const world = await send('Page.createIsolatedWorld', { frameId, worldName: 'barkui-census-late' })
       id = world.executionContextId
-      await evaluateWithin(evaluate(code(script)))
+      await evaluate(code(script))
     }
     ready = true
   }
   const look = async (part) => {
     await ensure()
+    checkPage(page)
     const opened = Array.from({ length: others }, () => REFUSED.page)
     others = 0
-    const names = await evaluateWithin(evaluate(`__barkCensus(${JSON.stringify(part.name)}, ${JSON.stringify((part.json.layers ?? []).map((l) => l.box))})`))
+    const names = await evaluate(`__barkCensus(${JSON.stringify(part.name)}, ${JSON.stringify((part.json.layers ?? []).map((l) => l.box))})`)
     return [...opened, ...names.map(said)]
   }
   look.placement = async (name) => {
     await ensure()
-    return [...(await evaluateWithin(evaluate(`__barkPlacement(${JSON.stringify(name)})`))), ...(await shadowAbove(name))]
+    return [...(await evaluate(`__barkPlacement(${JSON.stringify(name)})`)), ...(await shadowAbove(name))]
   }
   /** Each element that holds a stage of the part and hosts a shadow root, of any mode and however it was made: asked
       of the browser's own tree, at the look, element by element. A holder the browser gives no answer for fails. */
   const shadowAbove = async (name) => {
     const objectGroup = 'barkui-holders'
     const t0 = Date.now()
-    const ask = (method, params) => limit(cdp.send(method, params), HOLDER_TIMEOUT_MS, `reading census holders with ${method}`)
+    const ask = (method, params) => limit(() => cdp.send(method, params), HOLDER_TIMEOUT_MS, `reading census holders with ${method}`, page)
     const fails = []
-    let timedOut = false
     try {
       const { result, exceptionDetails } = await ask('Runtime.evaluate', { expression: `__barkHolders(${JSON.stringify(name)})`, contextId: id, objectGroup })
       if (exceptionDetails || !result?.objectId) throw new Error('the census did not list them')
@@ -877,18 +885,20 @@ export async function installCensus(page, own, { script = true } = {}) {
           if (!node) throw new Error('no node')
           if (node.shadowRoots?.length) fails.push(SHADOW_ABOVE(who))
         } catch (e) {
-          if (e instanceof DeadlineError) throw e
+          checkPage(page)
           fails.push(HOLDER_UNREAD(who, e.message))
         }
       }
     } catch (e) {
-      timedOut = e instanceof DeadlineError
-      if (timedOut) throw e
+      checkPage(page)
       fails.push(HOLDERS_UNLISTED(name, e.message))
     } finally {
-      if (!timedOut) await limit(cdp.send('Runtime.releaseObjectGroup', { objectGroup }).catch(() => {}), HOLDER_TIMEOUT_MS, 'releasing the census holders with Runtime.releaseObjectGroup')
-      holderReads.looks++
-      holderReads.ms += Date.now() - t0
+      if (!pageDeadline(page)) {
+        await limit(() => cdp.send('Runtime.releaseObjectGroup', { objectGroup }).catch(() => {}), HOLDER_TIMEOUT_MS, 'releasing the census holders with Runtime.releaseObjectGroup', page)
+        checkPage(page)
+        holderReads.looks++
+        holderReads.ms += Date.now() - t0
+      }
     }
     return fails
   }
@@ -904,8 +914,10 @@ export async function unnamedNow(page, part) {
     const can = page.barkCensus ? await page.barkCensus(part) : []
     return [...open.map(UNNAMED), ...can]
   } finally {
-    looks.n++
-    looks.ms += Date.now() - t0
+    if (!pageDeadline(page)) {
+      looks.n++
+      looks.ms += Date.now() - t0
+    }
   }
 }
 /** How many of those looks this process made, and how long they took: the selftest prints what they cost. */
@@ -924,25 +936,29 @@ export async function eachLayer(page, part, read) {
   const fails = []
   for (const layer of part.json.layers ?? []) {
     const name = `the layer ${layer.box}`
-    try {
-      await limit(drive(page, part, layer.open, `opening ${name}`), STEP_MS, `opening ${name}`)
-      for (const f of await unnamedNow(page, part)) fails.push(`after opening ${name}: ${f}`)
-      if (!(await isOpen(page, part, layer.box))) {
-        fails.push(LATE(name))
-        continue
-      }
-      fails.push(...(await read(layer)))
-    } catch (e) {
-      fails.push(String(e.message).split('\n')[0])
-    } finally {
+    await withPageCleanup(page, async () => {
       try {
-        await limit(drive(page, part, layer.close, `closing ${name}`), STEP_MS, `closing ${name}`)
+        await drive(page, part, layer.open, `opening ${name}`)
+        for (const f of await unnamedNow(page, part)) fails.push(`after opening ${name}: ${f}`)
+        if (!(await isOpen(page, part, layer.box))) {
+          fails.push(LATE(name))
+          return
+        }
+        fails.push(...(await read(layer)))
+      } catch (e) {
+        checkPage(page)
+        fails.push(String(e.message).split('\n')[0])
+      }
+    }, async () => {
+      try {
+        await drive(page, part, layer.close, `closing ${name}`)
         if (await isOpen(page, part, layer.box)) fails.push(`${name} is still open after its "close" input`)
         for (const f of await unnamedNow(page, part)) fails.push(`after closing ${name}: ${f}`)
       } catch (e) {
+        checkPage(page)
         fails.push(String(e.message).split('\n')[0])
       }
-    }
+    })
   }
   return fails
 }

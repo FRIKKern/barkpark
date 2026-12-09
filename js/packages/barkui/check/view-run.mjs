@@ -1,6 +1,7 @@
 // A light's views read on pages of the one browser at once (check/view-pages.mjs gives the rule): the skins light's
 // and the phone light's. Each page reads its share of the list in order; what a view adds to the light is kept
 // apart and made in the list's order once every page is done, so the light reads the same on one page or on two.
+import { checkPage, closePage, pageDeadline } from './limit.mjs'
 import { spread, viewsRead } from './view-pages.mjs'
 
 /** A read that ends the light at its view, as the first view to meet it would on one page. */
@@ -19,7 +20,6 @@ export async function readOnPages({ views, pages, what, open, start, read, end }
   const shares = spread(views, pages)
   const count = viewsRead(views, shares, what)
   const kept = views.map(() => [])
-  const opened = []
   // What the census tells (layers.mjs) is a fact of the page, not of the view, and each of the light's pages tells
   // it again. So each thing told is marked with its text and its place among the same texts in that view, and once
   // every page is done it is kept at the first view in the list's order that tells it, as often as that view does,
@@ -34,13 +34,16 @@ export async function readOnPages({ views, pages, what, open, start, read, end }
     const census = page.barkCensus
     if (!census) return
     const seen = new Map()
-    const told = async (p) =>
-      (await census(p)).map((s) => {
+    const told = async (p) => {
+      const names = await census(p)
+      checkPage(page)
+      return names.map((s) => {
         const here = `${viewOf[j]}\u0000${s}`
         const k = (seen.get(here) ?? 0) + 1
         seen.set(here, k)
         return `${s}${mark(`${s}\u0000${k}`)}`
       })
+    }
     told.placement = census.placement
     page.barkCensus = told
   }
@@ -57,6 +60,7 @@ export async function readOnPages({ views, pages, what, open, start, read, end }
   // Each page goes on only through the views before the first that ends the light. Before its first view a page
   // is at -1.
   const errors = []
+  const closeErrors = []
   let stopAt = Infinity
   const endAt = (i) => (stopAt = Math.min(stopAt, i))
   const onPage = async (j) => {
@@ -67,30 +71,34 @@ export async function readOnPages({ views, pages, what, open, start, read, end }
       errors.push({ i: -1, e: new Error(`${what} could not open its page ${j + 1} of ${shares.length}: ${String(e.message).split('\n')[0]}`) })
       return endAt(-1)
     }
-    opened[j] = page
-    tellOnce(page, j)
     let i = -1
     try {
+      tellOnce(page, j)
       const ready = await start?.(page)
       for (const v of shares[j]) {
         i = views.indexOf(v)
         if (i > stopAt) return
         viewOf[j] = i
-        if ((await read(page, v, (f) => kept[i]?.push(f), ready)) === STOP) return endAt(i)
+        const keep = (f) => {
+          checkPage(page)
+          kept[i]?.push(f)
+        }
+        const answer = await read(page, v, keep, ready)
+        checkPage(page)
+        if (answer === STOP) return endAt(i)
       }
       i = views.length
       await end?.(page)
     } catch (e) {
-      errors.push({ i, e })
+      errors.push({ i, e: pageDeadline(page) ?? e })
       endAt(i)
+    } finally {
+      await closePage(page).catch((e) => closeErrors.push(e))
     }
   }
-  try {
-    await Promise.all(shares.map((_, j) => onPage(j)))
-    if (errors.length) throw errors.reduce((a, b) => (b.i < a.i ? b : a)).e
-    for (const [i, k] of kept.entries()) if (i <= stopAt) for (const f of k) f()
-  } finally {
-    await Promise.all(opened.filter(Boolean).map((p) => p.context().close()))
-  }
+  await Promise.all(shares.map((_, j) => onPage(j)))
+  if (errors.length) throw errors.reduce((a, b) => (b.i < a.i ? b : a)).e
+  if (closeErrors.length) throw closeErrors[0]
+  for (const [i, k] of kept.entries()) if (i <= stopAt) for (const f of k) f()
   return { count, once, stopped: Number.isFinite(stopAt) ? views[stopAt] : null }
 }
