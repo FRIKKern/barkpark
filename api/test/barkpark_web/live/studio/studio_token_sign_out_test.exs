@@ -54,7 +54,7 @@ defmodule BarkparkWeb.Studio.StudioTokenSignOutTest do
     {:ok, view, _} = live(recycle_scoped(ctx.signed_in), ctx.path)
     render_async(view, 5_000)
     type_title(view, "Before sign-out")
-    render_async(view, 5_000)
+    settle_editor_save(view)
     assert stored_title() == "Before sign-out"
 
     Process.flag(:trap_exit, true)
@@ -74,7 +74,7 @@ defmodule BarkparkWeb.Studio.StudioTokenSignOutTest do
     stale_render = get(recycle_scoped(ctx.signed_in), ctx.path)
     render_async(view, 5_000)
     type_title(view, "Before account sign-in")
-    render_async(view, 5_000)
+    settle_editor_save(view)
     assert stored_title() == "Before account sign-in"
 
     {pending, recovery_code} = begin_account_sign_in(ctx, recycle_scoped(ctx.signed_in))
@@ -216,7 +216,7 @@ defmodule BarkparkWeb.Studio.StudioTokenSignOutTest do
     {:ok, view, _} = live(legacy, ctx.path)
     render_async(view, 5_000)
     type_title(view, "Legacy editor")
-    render_async(view, 5_000)
+    settle_editor_save(view)
     assert stored_title() == "Legacy editor"
 
     topic = "live_auth:legacy_token:" <> Auth.ApiToken.hash_token(ctx.raw)
@@ -256,7 +256,8 @@ defmodule BarkparkWeb.Studio.StudioTokenSignOutTest do
       |> post("/login/mfa", %{"recovery_code" => recovery_code, "return_to" => ctx.path})
 
     assert redirected_to(signed_in, 302) == ctx.path
-    assert {:ok, _view, _} = live(recycle_scoped(signed_in), ctx.path)
+    assert {:ok, view, _} = live(recycle_scoped(signed_in), ctx.path)
+    render_async(view, 5_000)
     refute get_session(signed_in, "api_token_session")
     refute get_session(signed_in, "api_token")
     refute get_session(signed_in, "live_socket_id")
@@ -268,8 +269,10 @@ defmodule BarkparkWeb.Studio.StudioTokenSignOutTest do
       "api_token_session" => session_id
     }
 
-    assert {:ok, _view, _} =
+    assert {:ok, mixed_view, _} =
              live(Plug.Test.init_test_session(scoped_conn(), mixed_session), ctx.path)
+
+    render_async(mixed_view, 5_000)
   end
 
   test "sign-out leaves a separate sign-in with the same token connected", ctx do
@@ -279,6 +282,7 @@ defmodule BarkparkWeb.Studio.StudioTokenSignOutTest do
 
     assert ctx.signed_in |> recycle_scoped() |> post("/logout") |> redirected_to(302)
     type_title(other_view, "Still signed in")
+    settle_editor_save(other_view)
 
     assert stored_title() == "Still signed in"
   end
@@ -349,6 +353,13 @@ defmodule BarkparkWeb.Studio.StudioTokenSignOutTest do
 
   defp type_title(view, title) do
     view |> form("#editor-form") |> render_change(%{"doc" => %{"title" => title}})
+  end
+
+  defp settle_editor_save(view) do
+    # A save schedules a refresh that can start new pane reads after render_async/2.
+    # Run it now so the reads return the shared sandbox checkout before the view exits.
+    send(view.pid, :desk_refresh)
+    BarkparkWeb.LiveSettle.settle!(view, barrier: &render_async(&1, 5_000))
   end
 
   defp assert_edit_refused(view, title) do
