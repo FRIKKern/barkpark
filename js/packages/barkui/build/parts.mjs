@@ -4,7 +4,6 @@
 import { createHash } from 'node:crypto'
 import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { defaultTreeAdapter, html, parseFragment } from 'parse5'
 import { lintDemo } from './demo-lint.mjs'
 import { readCustomElements } from '../sdk/assets.mjs'
 import { hasBehavior } from '../sdk/registrations.mjs'
@@ -209,35 +208,17 @@ const EXAMPLE_RULES = [
   [/<[^>]*\sstyle\s*=/i, 'a style= attribute; the look belongs in part.css'],
   [/<[^>]*\son[a-z]+\s*=/i, 'an on*= handler; behaviour belongs in demo.mjs'],
   [/<font\b|<[^>]*\s(bgcolor|color|text|link|vlink|alink|background)\s*=/i, 'a presentational colour; the look belongs in part.css'],
+  // The word on any line, as the page's world refuses it in markup (check/layers.mjs): the tokenizer ends an attribute
+  // name at a slash or a closing quote as well as at a space, and a tag can run over several lines.
+  [/shadowroot/i, 'a declared shadow root (shadowroot…); the check reads the stage, not inside a shadow root'],
   [/<(canvas|iframe|video|audio|object|embed)\b/i, 'an element the check cannot read; draw with markup, inline SVG or an <img>'],
 ]
 
-function firstDeclaredShadowRootLine(markup) {
-  // The showroom puts each example inside an HTML div. The parser keeps declarations as templates.
-  const stage = defaultTreeAdapter.createElement('div', html.NS.HTML, [])
-  // The no-script proof reads the same page with scripting disabled.
-  const pending = [true, false].map((scriptingEnabled) => parseFragment(stage, markup, { sourceCodeLocationInfo: true, scriptingEnabled }))
-  let firstLine = Infinity
-  while (pending.length) {
-    const node = pending.pop()
-    if (node.tagName === 'template' && node.namespaceURI === html.NS.HTML) {
-      pending.push(node.content)
-      // A noscript element cannot host a shadow root.
-      if (node.parentNode?.tagName === 'noscript') continue
-      const mode = node.attrs.find(({ name }) => name === 'shadowrootmode')?.value.toLowerCase()
-      if (mode === 'open' || mode === 'closed') firstLine = Math.min(firstLine, node.sourceCodeLocation.startTag.startLine)
-    }
-    for (const child of node.childNodes ?? []) pending.push(child)
-  }
-  return firstLine
-}
-
 /** The first line of an example that breaks a markup rule, or null. */
 export function lintExample(markup) {
-  const shadowRootLine = firstDeclaredShadowRootLine(markup)
+  // HTML line endings: a lone CR ends a line as well.
   const lines = markup.split(/\r\n?|\n/)
   for (let i = 0; i < lines.length; i++) {
-    if (i + 1 === shadowRootLine) return { line: shadowRootLine, why: 'a declared shadow root; the check reads the stage, not inside a shadow root' }
     for (const [re, why] of EXAMPLE_RULES) if (re.test(lines[i])) return { line: i + 1, why }
   }
   return null

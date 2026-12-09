@@ -18,11 +18,13 @@ defmodule Barkpark.Tenancy.WorkspaceBundleSeatChangeTest do
   import Barkpark.TenancyFixtures
   import Ecto.Query, only: [from: 2]
 
-  alias Barkpark.{Accounts, Auth, Tenancy}
+  alias Barkpark.{Accounts, Audit, Auth, Tenancy, Webhooks}
+  alias Barkpark.Audit.Event
   alias Barkpark.Tenancy.{AccessRequests, Members, Membership, Role, RolePermission}
   alias Barkpark.Tenancy.Auth, as: TenancyAuth
   alias Barkpark.Tenancy.WorkspaceBundle
   alias Barkpark.Tenancy.WorkspaceBundle.{Archive, Catalog, InvalidBundleError}
+  alias Barkpark.Webhooks.Dispatcher
 
   setup do
     prev = System.get_env("BARKPARK_IMPORT_CONFINEMENT")
@@ -151,6 +153,30 @@ defmodule Barkpark.Tenancy.WorkspaceBundleSeatChangeTest do
   for mode <- [:observe, :operator] do
     @mode mode
 
+    test "#{mode}: merge restore audits a role change once and skips unchanged seats" do
+      f = fixture()
+      seat = %{type: :user, id: f.u.id}
+      assert {:ok, _} = Members.update_role(f.ws.id, seat, "member")
+
+      for _ <- 1..2 do
+        assert {:ok, _} = WorkspaceBundle.import_bundle(f.bundle, opts(@mode, f))
+        assert seat_role(f) == "viewer"
+      end
+
+      changes =
+        for %{action: "role_changed", subject: subject} = event <-
+              Audit.list_for_workspace(f.ws.id),
+            subject == f.u.id,
+            do: event
+
+      assert [restored, _previous] = changes
+
+      assert %{actor_type: "system", metadata: %{"from_role" => "member", "to_role" => "viewer"}} =
+               restored
+
+      assert :ok = Audit.verify_chain(f.ws.id)
+    end
+
     test "#{mode}: every seat a merge import writes gets a new stamp" do
       f = fixture()
       before = stamps(f.ws.id)
@@ -163,6 +189,133 @@ defmodule Barkpark.Tenancy.WorkspaceBundleSeatChangeTest do
       for {id, stamp} <- before,
           do: assert(later[id] not in [nil, stamp], "seat #{id} kept its stamp")
     end
+  end
+
+  test "merge restore appends after a restored audit tail ahead of the local sequence" do
+    f = fixture()
+
+    {:ok, event} =
+      Audit.emit(%{category: "membership", action: "fixture_checkpoint", workspace_id: f.ws.id})
+
+    {:ok, bundle} = WorkspaceBundle.export(f.ws.id)
+    {manifest, dumps} = Archive.unpack(bundle)
+    audit = member(manifest, "audit_events")
+    id_column = Enum.find_index(audit["columns"], &(&1 == "id"))
+    restored_id = event.id + 100
+
+    audit_dump =
+      dumps["audit_events"]
+      |> String.split("\t")
+      |> List.replace_at(id_column, Integer.to_string(restored_id))
+      |> Enum.join("\t")
+
+    bundle = repack(manifest, %{dumps | "audit_events" => audit_dump})
+    drop_audit_rows!(f.ws.id)
+
+    TenancyAuth.membership(f.u, f.ws.id)
+    |> Ecto.Changeset.change(role: "member")
+    |> Repo.update!()
+
+    assert {:ok, _} = WorkspaceBundle.import_bundle(bundle, mode: :merge)
+    assert [change, %{id: ^restored_id}] = Audit.list_for_workspace(f.ws.id)
+    assert change.action == "role_changed"
+    assert change.id > restored_id
+    assert :ok = Audit.verify_chain(f.ws.id)
+  end
+
+  test "a history-only import advances the audit sequence before the next event" do
+    f = fixture()
+
+    {:ok, event} =
+      Audit.emit(%{category: "membership", action: "checkpoint", workspace_id: f.ws.id})
+
+    restored_id = event.id + 100
+    {:ok, bundle} = WorkspaceBundle.export(f.ws.id)
+    history = partial_bundle(bundle, ["audit_events"], restored_id)
+    drop_audit_rows!(f.ws.id)
+
+    assert {:ok, %{tables: %{"audit_events" => 1}}} =
+             WorkspaceBundle.import_bundle(history, mode: :merge)
+
+    assert {:ok, next} =
+             Audit.emit(%{category: "membership", action: "after_restore", workspace_id: f.ws.id})
+
+    assert next.id > restored_id
+    assert :ok = Audit.verify_chain(f.ws.id)
+  end
+
+  test "a seats-only merge appends after an audit tail left ahead of the sequence" do
+    f = fixture()
+
+    {:ok, event} =
+      Audit.emit(%{category: "membership", action: "checkpoint", workspace_id: f.ws.id})
+
+    restored_id = event.id + 100
+    drop_audit_rows!(f.ws.id)
+    Repo.insert!(%{event | id: restored_id})
+
+    TenancyAuth.membership(f.u, f.ws.id)
+    |> Ecto.Changeset.change(role: "member")
+    |> Repo.update!()
+
+    seats = partial_bundle(f.bundle, ["workspace_memberships"])
+    assert {:ok, _} = WorkspaceBundle.import_bundle(seats, mode: :merge)
+    assert [change, %{id: ^restored_id}] = Audit.list_for_workspace(f.ws.id)
+    assert change.action == "role_changed"
+    assert change.id > restored_id
+    assert :ok = Audit.verify_chain(f.ws.id)
+  end
+
+  test "an operator merge refuses an audit ID owned by another workspace" do
+    f = fixture()
+    other = create_workspace!("other-audit-#{System.unique_integer([:positive])}")
+
+    {:ok, existing} =
+      Audit.emit(%{category: "membership", action: "other", workspace_id: other.id})
+
+    {:ok, event} =
+      Audit.emit(%{category: "membership", action: "checkpoint", workspace_id: f.ws.id})
+
+    {:ok, bundle} = WorkspaceBundle.export(f.ws.id)
+    history = partial_bundle(bundle, ["audit_events"], existing.id)
+    drop_audit_rows!(f.ws.id)
+
+    assert_raise InvalidBundleError, ~r/existing row of another workspace/, fn ->
+      WorkspaceBundle.import_bundle(history, mode: :merge)
+    end
+
+    assert Repo.get!(Event, existing.id) == existing
+    refute Repo.get(Event, event.id)
+    assert :ok = Audit.verify_chain(other.id)
+  end
+
+  test "a restored role change reaches organization-scoped audit subscriptions" do
+    f = fixture()
+    {:ok, org} = Tenancy.create_organization(%{slug: "restore-role-hooks", name: "Role hooks"})
+    {:ok, _} = Tenancy.assign_workspace_to_organization(f.ws, org.id)
+    {:ok, bundle} = WorkspaceBundle.export(f.ws.id)
+    seats = partial_bundle(bundle, ["workspace_memberships"])
+
+    {:ok, webhook} =
+      Webhooks.create_webhook(%{
+        "name" => "Restored roles",
+        "url" => "https://sink.example/hook",
+        "secret" => "test-secret",
+        "audit_categories" => ["membership"],
+        "audit_actions" => ["role_changed"],
+        "organization_id" => org.id
+      })
+
+    TenancyAuth.membership(f.u, f.ws.id)
+    |> Ecto.Changeset.change(role: "member")
+    |> Repo.update!()
+
+    assert {:ok, _} = WorkspaceBundle.import_bundle(seats, mode: :merge)
+    assert [event] = Audit.list_for_workspace(f.ws.id)
+    assert event.metadata["organization_id"] == org.id
+    assert {[%{id: id}], payload} = Dispatcher.audit_targets(event)
+    assert id == webhook.id
+    assert Jason.decode!(payload)["organization_id"] == org.id
   end
 
   test "clean: every seat a restore writes gets a new stamp" do
@@ -294,6 +447,77 @@ defmodule Barkpark.Tenancy.WorkspaceBundleSeatChangeTest do
                  [Ecto.UUID.dump!(forged)]
                )
     end
+  end
+
+  test "an unconfined merge refuses a seat whose principal type is omitted" do
+    f = fixture()
+    seat = TenancyAuth.membership(f.u, f.ws.id)
+    {:ok, bundle} = WorkspaceBundle.export(f.ws.id)
+    {manifest, dumps} = Archive.unpack(bundle)
+    table = "workspace_memberships"
+    columns = member(manifest, table)["columns"]
+    cols = List.delete(columns, "principal_type")
+    missing_id = Ecto.UUID.generate()
+
+    row =
+      dumps[table]
+      |> String.split("\n", trim: true)
+      |> Enum.map(&Map.new(Enum.zip(columns, String.split(&1, "\t"))))
+      |> Enum.find(&(&1["id"] == seat.id))
+      |> Map.put("principal_id", missing_id)
+
+    body = Enum.map_join(cols, "\t", &Map.fetch!(row, &1)) <> "\n"
+
+    manifest =
+      update_in(manifest["tables"], fn tables ->
+        Enum.map(tables, fn
+          %{"name" => ^table} = m ->
+            %{
+              m
+              | "columns" => cols,
+                "row_count" => 1,
+                "md5" => Base.encode16(:erlang.md5(body), case: :lower)
+            }
+
+          m ->
+            m
+        end)
+      end)
+
+    bundle = repack(manifest, Map.put(dumps, table, body))
+
+    error =
+      assert_raise InvalidBundleError, fn ->
+        WorkspaceBundle.import_bundle(bundle, mode: :merge)
+      end
+
+    assert error.code == "invalid_bundle"
+    assert error.message =~ "principal_type"
+    assert %{principal_type: "user", principal_id: user_id} = Repo.get!(Membership, seat.id)
+    assert user_id == f.u.id
+  end
+
+  defp partial_bundle(bundle, tables, audit_id \\ nil) do
+    {manifest, dumps} = Archive.unpack(bundle)
+    names = ["workspaces" | tables]
+    manifest = update_in(manifest["tables"], &Enum.filter(&1, fn t -> t["name"] in names end))
+    dumps = Map.take(dumps, names)
+
+    dumps =
+      if audit_id do
+        id_column = Enum.find_index(member(manifest, "audit_events")["columns"], &(&1 == "id"))
+
+        update_in(dumps["audit_events"], fn dump ->
+          dump
+          |> String.split("\t")
+          |> List.replace_at(id_column, Integer.to_string(audit_id))
+          |> Enum.join("\t")
+        end)
+      else
+        dumps
+      end
+
+    repack(manifest, dumps)
   end
 
   defp repack(manifest, dumps) do

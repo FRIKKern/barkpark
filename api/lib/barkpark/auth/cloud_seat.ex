@@ -22,7 +22,7 @@ defmodule Barkpark.Auth.CloudSeat do
   # for a managed instance, so an existing BUILT-IN role is synced to it on every
   # handoff (a promoted or demoted teammate lands at their current role). Two
   # things are never touched: a CUSTOM role (an instance admin chose it), and the
-  # LAST owner of the workspace (`Members.update_role/3` refuses that demotion).
+  # LAST owner of the workspace (`Members.update_role/4` refuses that demotion).
   #
   # A pre-ruling ticket carries no role (nil): it keeps the old behaviour — an
   # absent membership gets owner, an existing one is left alone.
@@ -52,9 +52,12 @@ defmodule Barkpark.Auth.CloudSeat do
         :ok
 
       {%{role: current}, role} ->
-        # Members.update_role/3 refuses to demote the last owner on its own.
+        # Members.update_role/4 refuses to demote the last owner on its own.
         if current in Barkpark.Tenancy.Membership.roles() do
-          _ = Barkpark.Tenancy.Members.update_role(ws_id, %{type: :user, id: user.id}, role)
+          _ =
+            Barkpark.Tenancy.Members.update_role(ws_id, %{type: :user, id: user.id}, role,
+              audit_actor: {"cloud", "seat_sync"}
+            )
         end
 
         :ok

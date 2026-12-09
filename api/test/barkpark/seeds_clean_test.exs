@@ -212,5 +212,18 @@ defmodule Barkpark.SeedsCleanTest do
       run_clean()
       assert Repo.aggregate(Barkpark.Auth.ApiToken, :count) == count
     end
+
+    test "backfills an existing dev token's workspace and seat" do
+      raw = Application.fetch_env!(:barkpark, :dev_browser_token)
+
+      assert {:ok, %{id: id, workspace_id: nil}} =
+               Auth.create_token(raw, "dev-studio", "production", ["read", "write", "admin"])
+
+      run_clean()
+
+      ws_id = Barkpark.Tenancy.get_default_workspace().id
+      assert {:ok, %{id: ^id, workspace_id: ^ws_id} = token} = Auth.verify_token(raw)
+      assert TenancyAuth.member?(token, ws_id)
+    end
   end
 end
