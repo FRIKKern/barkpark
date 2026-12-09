@@ -1198,13 +1198,19 @@ defmodule BarkparkWeb.Studio.StudioLive.Shared.Paper do
   end
 
   defp register_label(socket, tag, dataset, opts) do
-    with {:ok, _draft} <-
-           Content.create_document("tag", %{"doc_id" => tag, "title" => tag}, dataset, opts),
-         {:ok, _published} <- Content.publish_document(tag, "tag", dataset, opts) do
+    result =
+      Content.write_and_publish(tag, "tag", dataset, opts, fn ->
+        Content.create_document("tag", %{"doc_id" => tag, "title" => tag}, dataset, opts)
+      end)
+
+    with {:ok, _published} <- result do
       {:ok,
        socket
        |> assign_label_suggestions()
-       |> put_flash(:info, gettext("Registered “%{tag}” as a label in this workspace.", tag: tag))}
+       |> put_flash(
+         :info,
+         gettext("Registered “%{tag}” as a label in this workspace.", tag: tag)
+       )}
     else
       _ ->
         {:error,

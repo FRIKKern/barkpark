@@ -279,8 +279,12 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.Doc do
       true ->
         attrs = %{"doc_id" => name, "title" => title, "content" => content}
 
-        with {:ok, _draft} <- Content.create_document("tag", attrs, dataset, opts),
-             {:ok, _published} <- Content.publish_document(name, "tag", dataset, opts) do
+        result =
+          Content.write_and_publish(name, "tag", dataset, opts, fn ->
+            Content.create_document("tag", attrs, dataset, opts)
+          end)
+
+        with {:ok, _published} <- result do
           _ = Content.discard_draft(pub_id, "tag", dataset, opts)
           path = rekeyed_path(socket.assigns.nav_path, pub_id, name)
 
@@ -295,8 +299,6 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.Doc do
            |> push_patch(to: Shared.studio_path(socket, path, dataset))}
         else
           error ->
-            _ = Content.discard_draft(name, "tag", dataset, opts)
-
             {:noreply,
              put_flash(
                socket,

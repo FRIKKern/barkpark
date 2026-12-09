@@ -95,6 +95,26 @@ defmodule Barkpark.Content.Lifecycle do
     end
   end
 
+  @doc false
+  def write_and_publish(id, type, dataset, opts, write) do
+    Door.admit(fn ->
+      WriteScope.with_deferred_after_hooks(fn ->
+        Broadcast.write_atomically(fn ->
+          with {:ok, {workspace_id, _}} <- WriteScope.resolve_write_scope(opts),
+               :ok <- InsertOnly.lock!(DraftId.published_id(id), dataset, workspace_id),
+               {:ok, draft} <- write.() do
+            publish_document(
+              draft.doc_id,
+              type,
+              dataset,
+              Keyword.put(opts, :implicit_patch, true)
+            )
+          end
+        end)
+      end)
+    end)
+  end
+
   # THE DRAFT-ONLY SEAT GATE (owner decision 2026-10-10, task-348a4fbe24feede6).
   # A `contributor` seat writes drafts and may not change the published row:
   # publish, unpublish, and delete of a document that has a published version

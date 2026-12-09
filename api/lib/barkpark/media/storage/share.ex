@@ -143,38 +143,28 @@ defmodule Barkpark.Media.Storage.Share do
   #
   # A published folder's share link is what anonymous visitors see, so a
   # draft-only (`contributor`) seat may not turn it on or off
-  # (task-e867294fdbcf6f55). The seat is asked BEFORE the draft write, so a
-  # refused share leaves no draft fork carrying a live token behind.
+  # (task-e867294fdbcf6f55). Check the seat before writing. Keep the draft
+  # write in the publish transaction so a publish refusal rolls back the token.
   defp write_share_link(%Document{doc_id: doc_id}, attrs, dataset, opts) do
-    with :ok <- published_seat_ok(doc_id, opts),
-         {:ok, updated} <-
-           Content.upsert_document(@collection_type, attrs, dataset, write_opts(opts)) do
-      if DraftId.draft?(doc_id) do
-        {:ok, updated}
-      else
-        Content.publish_document(
-          doc_id,
-          @collection_type,
-          dataset,
-          write_opts(opts, implicit_patch: true)
-        )
+    write_opts = write_opts(opts)
+
+    if DraftId.draft?(doc_id) do
+      Content.upsert_document(@collection_type, attrs, dataset, write_opts)
+    else
+      with :ok <- Barkpark.Content.LiveWriteGate.check_seat(opts) do
+        Content.write_and_publish(doc_id, @collection_type, dataset, write_opts, fn ->
+          Content.upsert_document(@collection_type, attrs, dataset, write_opts)
+        end)
       end
     end
   end
 
-  defp published_seat_ok(doc_id, opts) do
-    if DraftId.draft?(doc_id),
-      do: :ok,
-      else: Barkpark.Content.LiveWriteGate.check_seat(opts)
-  end
-
   # `:caller_context` rides along so the follow-on publish's own seat gate
   # sees the caller too (it passed a context-less write before).
-  defp write_opts(opts, extra \\ []) do
+  defp write_opts(opts) do
     opts
     |> Keyword.take([:workspace_id, :project_id, :caller_context])
     |> Keyword.put(:source, :api)
-    |> Keyword.merge(extra)
   end
 
   defp generate_token do

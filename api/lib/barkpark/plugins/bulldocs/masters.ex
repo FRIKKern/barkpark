@@ -116,9 +116,10 @@ defmodule Barkpark.Plugins.Bulldocs.Masters do
       # the author's choice to make it a reusable component, so the save
       # publishes it. Later edits land as drafts again (`upsert_document`) and
       # stay off the public reader until published.
-      with :ok <- Barkpark.Content.LiveWriteGate.check_seat(scope),
-           {:ok, draft} <- Content.create_document(@type_name, attrs, dataset, scope) do
-        Content.publish_document(draft.doc_id, @type_name, dataset, scope)
+      with :ok <- Barkpark.Content.LiveWriteGate.check_seat(scope) do
+        Content.write_and_publish(doc_id, @type_name, dataset, scope, fn ->
+          Content.create_document(@type_name, attrs, dataset, scope)
+        end)
       end
     else
       nil -> {:error, :paper_not_found}

@@ -358,6 +358,9 @@ defmodule Barkpark.Content.Mutations do
 
             results = apply_all(mutations, dataset, opts, caller)
 
+            # Internal follow-on writes join the batch before its audit flush.
+            if hook = opts[:after_mutations], do: hook.(results)
+
             if audit_owner? and not dry_run?, do: Barkpark.Audit.flush_deferred!()
             # Last statement: the caller's `:in_transaction` hook commits or
             # rolls back with this batch (the mutate door marks its key with it).

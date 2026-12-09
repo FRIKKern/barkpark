@@ -226,23 +226,21 @@ defmodule BarkparkWeb.Studio.StudioLiveValuerefWritebackTest do
   } do
     {:ok, view, _html} = live(conn, studio_url(ws_a, proj_a))
 
-    render_hook(view, "paper-valueref-inspect", %{
-      "target" => "vwb-canon",
-      "field" => "launch_delay"
-    })
+    inspect_value = fn ->
+      render_hook(view, "paper-valueref-inspect", %{
+        "target" => "vwb-canon",
+        "field" => "launch_delay"
+      })
+    end
 
-    # Arm the halting plugin ONLY for the confirm-time propagate-publish, then
-    # restore. The writeback patches the draft, then re-publishes the (published)
-    # canonical row → before_publish halts → {:error,{:publish_failed,{:halted,…}}}.
-    prior = Barkpark.PluginEnv.capture()
-    Barkpark.PluginEnv.put!([HaltPublishPlugin])
-
-    on_exit(fn -> Barkpark.PluginEnv.restore(prior) end)
-
-    html =
+    confirm = fn ->
       view
       |> element(~s([data-test-id="valueref-writeback-form"]))
       |> render_submit(%{"value" => "21 days"})
+    end
+
+    inspect_value.()
+    html = Barkpark.PluginEnv.run_with([HaltPublishPlugin], confirm)
 
     # The wall detail is RENDERED (D14 "render, not degrade") — the panel shows
     # the specific reason, not the content-free generic degrade.
@@ -251,8 +249,29 @@ defmodule BarkparkWeb.Studio.StudioLiveValuerefWritebackTest do
     assert html =~ "wall says no"
     refute html =~ "The write was rejected."
 
-    # The published canonical value is untouched — the failed propagate-publish
-    # never landed the edit on the published perspective.
+    scope = [workspace_id: ws_a.id, project_id: proj_a.id]
+    draft_id = "drafts.vwb-canon"
+    assert {:error, :not_found} = Content.get_document(draft_id, "vwb_metric", @dataset, scope)
     assert canon_value(ws_a, proj_a) == "14 days"
+
+    assert {:ok, canon} = Content.get_document("vwb-canon", "vwb_metric", @dataset, scope)
+
+    assert {:ok, _} =
+             Content.upsert_document(
+               "vwb_metric",
+               %{"doc_id" => canon.doc_id, "title" => canon.title, "content" => canon.content},
+               @dataset,
+               scope
+             )
+
+    assert {:ok, original} = Content.get_document(draft_id, "vwb_metric", @dataset, scope)
+    inspect_value.()
+    assert Barkpark.PluginEnv.run_with([HaltPublishPlugin], confirm) =~ "wall says no"
+    assert {:ok, ^original} = Content.get_document(draft_id, "vwb_metric", @dataset, scope)
+    assert canon_value(ws_a, proj_a) == "14 days"
+
+    confirm.()
+    assert canon_value(ws_a, proj_a) == "21 days"
+    assert {:error, :not_found} = Content.get_document(draft_id, "vwb_metric", @dataset, scope)
   end
 end
