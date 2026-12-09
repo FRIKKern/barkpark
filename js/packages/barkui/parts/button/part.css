@@ -33,14 +33,9 @@
   font-size: var(--bark-button-text);
   font-weight: 500;
   line-height: 1;
-  /* Secondary and quiet text and fills switch together with the scheme. */
+  /* Text and fill switch together, in every variant: between schemes and on being disabled they swap which is the
+     lighter, and any fade between them crosses 1:1 on the way. The shorthand also clears UI SDK's 0.3s pending fade. */
   transition: none;
-
-  &[data-variant="solid"],
-  &[data-variant="destructive"] {
-    /* The shorthand also clears UI SDK's 0.3s pending fade delay. */
-    transition: background-color 120ms ease-out, border-color 120ms ease-out, color 120ms ease-out;
-  }
 
   &[data-size="sm"] {
     --bark-button-height: calc(var(--ui-spacing) * 7);
