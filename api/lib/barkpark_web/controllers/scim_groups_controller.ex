@@ -10,7 +10,6 @@ defmodule BarkparkWeb.ScimGroupsController do
   """
   use BarkparkWeb, :controller
 
-  alias Barkpark.Repo
   alias Barkpark.Scim
   alias BarkparkWeb.ScimPatch
   alias BarkparkWeb.ScimResponse
@@ -37,18 +36,23 @@ defmodule BarkparkWeb.ScimGroupsController do
   end
 
   defp do_create(conn, org, params) do
-    case Scim.create_group(org, params) do
-      {:ok, group} ->
-        case apply_members(org, group, member_ids(params["members"])) do
-          {:error, :invalid_role} ->
-            invalid_role_error(conn)
-
-          %{unmatched: unmatched} ->
-            conn
-            |> ScimResponse.with_etag(ScimResponse.version(group.updated_at))
-            |> put_status(201)
-            |> json(render_group(conn, group, Scim.group_member_ids(org, group), unmatched))
+    result =
+      Scim.group_transaction(org, fn scope ->
+        with {:ok, group} <- Scim.create_group(scope, params),
+             %{unmatched: unmatched} <- apply_members(scope, group, member_ids(params["members"])) do
+          {:ok, {group, Scim.group_member_ids(scope, group), unmatched}}
         end
+      end)
+
+    case result do
+      {:ok, {group, members, unmatched}} ->
+        conn
+        |> ScimResponse.with_etag(ScimResponse.version(group.updated_at))
+        |> put_status(201)
+        |> json(render_group(conn, group, members, unmatched))
+
+      {:error, reason} when reason in [:invalid_role, :rollback] ->
+        invalid_role_error(conn)
 
       {:error, :unknown_role} ->
         ScimResponse.error(
@@ -130,125 +134,74 @@ defmodule BarkparkWeb.ScimGroupsController do
     # PATCH leaves no partial write behind.
     with {:ok, patch} <- ScimPatch.classify(params),
          :ok <- ScimPatch.check_member_total(patch_member_total(patch)) do
-      case Scim.get_org_group(org, id) do
-        nil ->
-          ScimResponse.error(conn, 404, "group not found in this organization")
-
-        group ->
-          with_precondition(conn, group, fn conn ->
-            apply_patch(conn, org, group, id, patch)
-          end)
-      end
+      apply_patch(conn, org, id, patch)
     else
       {:error, scim_type, detail} -> ScimResponse.error(conn, 400, detail, scim_type)
     end
   end
 
-  # Whole-resource first (same two `Barkpark.Scim` calls PUT makes — the
-  # mutation boundary is never forked for a provider shape), then whatever
-  # path-keyed member operations rode along in the same Operations array.
-  defp apply_patch(conn, org, group, id, patch) do
-    case whole_resource(org, group, patch.whole_resource) do
-      {:error, :invalid_role} ->
+  defp apply_patch(conn, org, id, patch) do
+    result =
+      Scim.group_transaction(org, fn scope ->
+        with %Scim.Group{} = group <- Scim.get_org_group(org, id),
+             :ok <- ScimResponse.if_match(conn, ScimResponse.version(group.updated_at)),
+             {:ok, group, unmatched_whole} <- whole_resource(scope, group, patch.whole_resource),
+             unmatched_ops when is_list(unmatched_ops) <-
+               member_ops_outcome(scope, group, patch.ops) do
+          members = Scim.group_member_ids(scope, group)
+          {:ok, {group, members, Enum.uniq(unmatched_whole ++ unmatched_ops)}}
+        else
+          nil -> {:error, :not_found}
+          :precondition_failed -> {:error, :precondition_failed}
+          {:error, _} = error -> error
+        end
+      end)
+
+    case result do
+      {:ok, {group, members, unmatched}} ->
+        conn
+        |> ScimResponse.with_etag(ScimResponse.version(group.updated_at))
+        |> json(render_group(conn, group, members, unmatched))
+
+      {:error, :not_found} ->
+        ScimResponse.error(conn, 404, "group not found in this organization")
+
+      {:error, :precondition_failed} ->
+        ScimResponse.error(conn, 412, "resource version mismatch (If-Match)")
+
+      {:error, reason} when reason in [:invalid_role, :rollback] ->
         invalid_role_error(conn)
 
       {:error, %Ecto.Changeset{} = cs} ->
         changeset_error(conn, cs)
-
-      {:ok, group, unmatched_whole} ->
-        case member_ops_outcome(org, group, patch.ops) do
-          {:error, :invalid_role} ->
-            invalid_role_error(conn)
-
-          unmatched_ops ->
-            # Re-read AFTER the writes: `group` was fetched before them, so
-            # rendering it would answer for the PRE-mutation resource
-            # (PDS-D551).
-            group = Scim.get_org_group(org, id) || group
-
-            conn
-            |> ScimResponse.with_etag(ScimResponse.version(group.updated_at))
-            |> json(
-              render_group(
-                conn,
-                group,
-                Scim.group_member_ids(org, group),
-                Enum.uniq(unmatched_whole ++ unmatched_ops)
-              )
-            )
-        end
     end
   end
 
-  defp whole_resource(_org, group, nil), do: {:ok, group, []}
+  defp whole_resource(_scope, group, nil), do: {:ok, group, []}
 
-  # ONE write, not two. `Scim.update_group/3` COMMITS before
-  # `Scim.replace_group_members/3` is even called, so a reconcile that refuses
-  # (`:invalid_role` — the group's mapped role fails the membership changeset in
-  # at least one of the org's workspaces) left the rename standing: a `400` over
-  # a resource the request HAD changed, which is exactly the partial write a
-  # path-less whole-resource replace must never produce. Both writes ride one
-  # transaction, so the refusal rolls the rename back too and the no-partial-
-  # write guarantee `ScimPatch.classify/1` gives the malformed shapes extends to
-  # the ones only the write layer can see. Every mutation still goes THROUGH
-  # `Barkpark.Scim`; the transaction only decides whether they all stand.
-  defp whole_resource(org, group, attrs) do
-    Repo.transaction(fn ->
-      case Scim.update_group(org, group, attrs) do
-        {:error, %Ecto.Changeset{} = cs} ->
-          Repo.rollback(cs)
+  defp whole_resource(scope, group, attrs) do
+    with {:ok, updated} <- Scim.update_group(scope.organization, group, attrs) do
+      # A path-less replace only reconciles members when it names that field.
+      case Map.fetch(attrs, "members") do
+        :error ->
+          {:ok, updated, []}
 
-        {:ok, updated} ->
-          # `members` is reconciled ONLY when the operation actually named it. A
-          # path-less replace carries "a list of attributes to be replaced" —
-          # the ones it names, not the ones it omits — so `{"displayName":"X"}`
-          # must not silently empty the group the way
-          # `member_ids(attrs["members"]) == []` would have.
-          case Map.fetch(attrs, "members") do
-            :error ->
-              {updated, []}
-
-            {:ok, members} ->
-              case Scim.replace_group_members(org, updated, member_ids(members)) do
-                {:ok, %{unmatched: unmatched}} -> {updated, unmatched}
-                # Unreachable in practice — see the `:rollback` note below —
-                # but kept so the refusal is still explicit if the inner write
-                # ever stops rolling back to signal it.
-                {:error, :invalid_role} -> Repo.rollback(:invalid_role)
-              end
+        {:ok, members} ->
+          with {:ok, %{unmatched: unmatched}} <-
+                 Scim.replace_group_members(scope, updated, member_ids(members)) do
+            {:ok, updated, unmatched}
           end
       end
-    end)
-    |> case do
-      {:ok, {updated, unmatched}} ->
-        {:ok, updated, unmatched}
-
-      # `Scim.set_member_role/3` signals an invalid role by rolling ITS OWN
-      # transaction back. Nested in ours that rollback unwinds past
-      # `replace_group_members/3` entirely, and Ecto reports the reason it
-      # cannot carry across the boundary as the atom `:rollback`. On this path
-      # that is the one and only inner rollback — `replace_group_members/3`
-      # returns `{:ok, _}` or `{:error, :invalid_role}` and nothing else — so it
-      # renders as the same `invalidValue` refusal the un-nested call produced,
-      # with the rename now rolled back alongside the grants.
-      {:error, :rollback} ->
-        {:error, :invalid_role}
-
-      {:error, reason} ->
-        {:error, reason}
     end
   end
 
-  # Every op's outcome is READ: an add/remove that matched nobody in this org is
-  # collected, never discarded into a 200 that claims it. `:invalid_role` halts
-  # the loop: the role is a property of the group, so every remaining :add would
-  # refuse for the same reason.
-  defp member_ops_outcome(org, group, ops) do
+  # Collect unmatched IDs for the receipt and stop if the roster refuses a change.
+  defp member_ops_outcome(scope, group, ops) do
     Enum.reduce_while(member_ops(ops), [], fn {op, uid}, miss ->
       result =
         case op do
-          :add -> Scim.add_group_member(org, group, uid)
-          :remove -> Scim.remove_group_member(org, group, uid)
+          :add -> Scim.add_group_member(scope, group, uid)
+          :remove -> Scim.remove_group_member(scope, group, uid)
         end
 
       case result do
@@ -271,30 +224,38 @@ defmodule BarkparkWeb.ScimGroupsController do
   end
 
   defp do_replace(conn, org, id, params) do
-    case Scim.get_org_group(org, id) do
-      nil ->
+    result =
+      Scim.group_transaction(org, fn scope ->
+        with %Scim.Group{} = group <- Scim.get_org_group(org, id),
+             :ok <- ScimResponse.if_match(conn, ScimResponse.version(group.updated_at)),
+             {:ok, updated} <- Scim.update_group(org, group, params),
+             {:ok, %{unmatched: unmatched}} <-
+               Scim.replace_group_members(scope, updated, member_ids(params["members"])) do
+          {:ok, {updated, Scim.group_member_ids(scope, updated), unmatched}}
+        else
+          nil -> {:error, :not_found}
+          :precondition_failed -> {:error, :precondition_failed}
+          {:error, _} = error -> error
+        end
+      end)
+
+    case result do
+      {:ok, {updated, members, unmatched}} ->
+        conn
+        |> ScimResponse.with_etag(ScimResponse.version(updated.updated_at))
+        |> json(render_group(conn, updated, members, unmatched))
+
+      {:error, :not_found} ->
         ScimResponse.error(conn, 404, "group not found in this organization")
 
-      group ->
-        with_precondition(conn, group, fn conn ->
-          case Scim.update_group(org, group, params) do
-            {:ok, updated} ->
-              case Scim.replace_group_members(org, updated, member_ids(params["members"])) do
-                {:ok, %{unmatched: unmatched}} ->
-                  conn
-                  |> ScimResponse.with_etag(ScimResponse.version(updated.updated_at))
-                  |> json(
-                    render_group(conn, updated, Scim.group_member_ids(org, updated), unmatched)
-                  )
+      {:error, :precondition_failed} ->
+        ScimResponse.error(conn, 412, "resource version mismatch (If-Match)")
 
-                {:error, :invalid_role} ->
-                  invalid_role_error(conn)
-              end
+      {:error, reason} when reason in [:invalid_role, :rollback] ->
+        invalid_role_error(conn)
 
-            {:error, %Ecto.Changeset{} = cs} ->
-              changeset_error(conn, cs)
-          end
-        end)
+      {:error, %Ecto.Changeset{} = cs} ->
+        changeset_error(conn, cs)
     end
   end
 
@@ -328,13 +289,10 @@ defmodule BarkparkWeb.ScimGroupsController do
 
   # ── helpers ────────────────────────────────────────────────────────────────
 
-  # Grant the group's role to each supplied member id and READ every grant's
-  # outcome — `Enum.each/2` here used to throw all of them away, so a 201 could
-  # claim a membership set the write never created. `:invalid_role` halts: the
-  # role belongs to the GROUP, so every remaining grant would refuse too.
-  defp apply_members(org, group, ids) do
+  # Collect unmatched IDs for the receipt and stop if the roster refuses a grant.
+  defp apply_members(scope, group, ids) do
     Enum.reduce_while(ids, %{granted: 0, unmatched: []}, fn id, acc ->
-      case Scim.add_group_member(org, group, id) do
+      case Scim.add_group_member(scope, group, id) do
         {:ok, _n} -> {:cont, %{acc | granted: acc.granted + 1}}
         {:error, :no_membership} -> {:cont, %{acc | unmatched: acc.unmatched ++ [id]}}
         {:error, :invalid_role} -> {:halt, {:error, :invalid_role}}
@@ -342,17 +300,13 @@ defmodule BarkparkWeb.ScimGroupsController do
     end)
   end
 
-  # The group's mapped role failed membership-changeset validation — it is not
-  # in the valid-role set of every workspace the write would touch (deleted
-  # after the group was created, or scoped to a different workspace of this
-  # org). Same 400/invalidValue family as create's :unknown_role, but a
-  # DISTINCT message: this refusal comes from the WRITE, not the existence
-  # check, and no membership was changed.
+  # The roster refused the mapped role in a workspace. A group's role can
+  # fail workspace validation or leave the workspace without an owner.
   defp invalid_role_error(conn) do
     ScimResponse.error(
       conn,
       400,
-      "the mapped role is not a valid role for this organization's workspaces; no memberships were changed",
+      "the mapped role could not be applied to this organization's workspaces; no memberships were changed",
       "invalidValue"
     )
   end

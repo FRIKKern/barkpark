@@ -33,8 +33,14 @@
   font-size: var(--bark-button-text);
   font-weight: 500;
   line-height: 1;
-  /* The shorthand on purpose: it also clears the 0.3s delay UI SDK's sheet sets for its pending fade. */
-  transition: background-color 120ms ease-out, border-color 120ms ease-out, color 120ms ease-out;
+  /* Secondary and quiet text and fills switch together with the scheme. */
+  transition: none;
+
+  &[data-variant="solid"],
+  &[data-variant="destructive"] {
+    /* The shorthand also clears UI SDK's 0.3s pending fade delay. */
+    transition: background-color 120ms ease-out, border-color 120ms ease-out, color 120ms ease-out;
+  }
 
   &[data-size="sm"] {
     --bark-button-height: calc(var(--ui-spacing) * 7);

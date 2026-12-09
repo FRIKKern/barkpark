@@ -23,6 +23,7 @@ defmodule BarkparkWeb.AccessRequestTest do
   alias Barkpark.Tenancy.AccessRequests
   alias Barkpark.Tenancy.Auth, as: TenancyAuth
   alias Barkpark.Tenancy.Members
+  alias Barkpark.Tenancy.Workspace
 
   @admin_perms ["read", "write", "admin"]
 
@@ -149,6 +150,78 @@ defmodule BarkparkWeb.AccessRequestTest do
     # A decided request is not approvable afterwards.
     assert json_response(approve(ctx.admin, ctx.base, id, "member"), 404)
     assert role_in(ctx.ws, ctx.asker.user) == nil
+  end
+
+  test "approval takes both audit chains before locking a request it will reclaim", ctx do
+    Repo.update_all(from(w in Workspace, where: w.is_default), set: [is_default: false])
+
+    default =
+      Repo.insert!(%Workspace{
+        id: "00000000-0000-4000-8000-000000000004",
+        name: "Approval default",
+        slug: "approval-default",
+        is_default: true
+      })
+
+    workspace =
+      Repo.insert!(%Workspace{
+        id: "00000000-0000-4000-8000-000000000006",
+        name: "Approval workspace",
+        slug: "approval-workspace"
+      })
+
+    project = create_project!(workspace)
+    base = "/w/#{workspace.slug}/p/#{project.slug}/v1"
+    admin = seated_token!(workspace, "admin")
+    id = json_response(ask(ctx.asker, workspace.slug), 202)["access_request"]["id"]
+    user = ctx.asker.user |> Ecto.Changeset.change(confirmed_at: nil) |> Repo.update!()
+
+    global_key = :erlang.crc32("barkpark.audit.chain:" <> default.id)
+    workspace_key = :erlang.crc32("barkpark.audit.chain:" <> workspace.id)
+    assert workspace_key < global_key
+    trace = {__MODULE__, make_ref()}
+
+    :ok =
+      :telemetry.attach(
+        trace,
+        [:barkpark, :repo, :query],
+        fn _, _, %{query: query, params: params}, {test, trace} ->
+          if self() == test do
+            cond do
+              query =~ "pg_advisory_xact_lock" ->
+                send(test, {trace, {:audit_lock, hd(params)}})
+
+              query =~ ~s(FROM "workspace_access_requests") and query =~ "FOR UPDATE" ->
+                send(test, {trace, :request_lock})
+
+              true ->
+                :ok
+            end
+          end
+        end,
+        {self(), trace}
+      )
+
+    try do
+      assert json_response(approve(admin, base, id, "member"), 200)
+    after
+      :telemetry.detach(trace)
+    end
+
+    assert Accounts.get_user(user.id).confirmed_at
+
+    assert Repo.exists?(
+             from e in Event,
+               where:
+                 is_nil(e.workspace_id) and e.action == "unconfirmed_account_reclaimed" and
+                   e.subject == ^user.id
+           )
+
+    assert_receive {^trace, first}
+    assert first == {:audit_lock, global_key}
+    assert_receive {^trace, second}
+    assert second == {:audit_lock, workspace_key}
+    assert_receive {^trace, :request_lock}
   end
 
   test "a missing workspace answers exactly like an existing one; a repeat stays one row", ctx do

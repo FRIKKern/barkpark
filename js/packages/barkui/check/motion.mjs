@@ -20,6 +20,7 @@ export const MOTION_SENTENCE = `A sheet on a checked page may declare a transiti
     next call waits for it (isolate, guard.mjs). */
 export const CHANGES = [
   'the open boxes hidden or drawn again',
+  'the other stages unpainted or drawn again',
   'glyphs or graphics unpainted or painted again',
   'the caret hidden or shown again',
   "the selection's paint made neutral or shown again",
@@ -51,16 +52,16 @@ export function motionRead(props) {
 export const MOTION = motionRead([...MOTION_ONLY])
 if (MOTION.unread.length) throw new Error(MOTION.unread.join('; '))
 
-/** The checker's acts on a page, each made so that the page is at rest before the next read. Focus and scrolls
-    are plain calls with the option that keeps them so (`holds`, read on the call's arguments). A key or the
+/** The checker's acts on a page, each made so that the page is at rest before the next read. Focus and scroll
+    calls need an option that keeps them so. Writing a scroll position has no such option. A key or the
     pointer is used only through check/acts.mjs (`through`), whose every act is followed by its rest step; the wall
     round a page the check opens (check/wall.mjs) refuses it from anywhere else. A test names each act without its
     option, at file and line. */
 export const ACTS = {
   'focus moved': { call: /\.focus\(([^)]*)\)/g, holds: /preventScroll: true/ },
-  'a box scrolled into view': { call: /\.scrollIntoView\(([^)]*)\)/g, holds: /behavior: 'instant'/ },
-  'a box scrolled to a point': { call: /\.scroll(?:To|By)?\(([^)]*)\)/g, holds: /behavior: 'instant'/ },
-  'a scroll position set': { call: /\.scroll(?:Top|Left)\s*(?:[-+]?=)(?!=)()/g, holds: /$^/ },
+  'a box scrolled into view': { methods: ['scrollIntoView'], option: 'instant' },
+  'a box scrolled to a point': { methods: ['scroll', 'scrollTo', 'scrollBy'], option: 'instant' },
+  'a scroll position set': { positions: ['scrollTop', 'scrollLeft'] },
   'a key or the pointer used': { call: /\b(?:press|click|pointTo|pointerDown|pointerUp)\(page\b()/g, through: 'acts.mjs' },
 }
 

@@ -170,16 +170,18 @@ defmodule Barkpark.AuthShareTokenTest do
         Auth.create_share_token(ws.slug, proj.slug, "production", ["docs"])
 
       assert {:ok, 2} = Auth.revoke_share_tokens(ws.slug, proj.slug, "production")
+      token_ids = [token_a.id, token_b.id]
 
       events =
         Repo.all(
           from(e in Barkpark.Audit.Event,
-            where: e.category == "token" and e.action == "token_revoked"
+            where:
+              e.category == "token" and e.action == "token_revoked" and e.subject in ^token_ids
           )
         )
 
       assert length(events) == 2
-      assert Enum.sort(Enum.map(events, & &1.subject)) == Enum.sort([token_a.id, token_b.id])
+      assert Enum.sort(Enum.map(events, & &1.subject)) == Enum.sort(token_ids)
     end
 
     test "is idempotent — a repeat revoke revokes nothing and audits nothing", %{
@@ -188,13 +190,15 @@ defmodule Barkpark.AuthShareTokenTest do
       scope: scope
     } do
       share!(scope, "docs:edit")
-      {:ok, {_raw, _}} = Auth.create_share_token(ws.slug, proj.slug, "production", ["docs"])
+      {:ok, {_raw, token}} = Auth.create_share_token(ws.slug, proj.slug, "production", ["docs"])
 
       assert {:ok, 1} = Auth.revoke_share_tokens(ws.slug, proj.slug, "production")
       assert {:ok, 0} = Auth.revoke_share_tokens(ws.slug, proj.slug, "production")
 
       assert Repo.aggregate(
-               from(e in Barkpark.Audit.Event, where: e.action == "token_revoked"),
+               from(e in Barkpark.Audit.Event,
+                 where: e.action == "token_revoked" and e.subject == ^token.id
+               ),
                :count
              ) == 1
     end

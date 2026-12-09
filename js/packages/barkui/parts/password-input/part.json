@@ -6,6 +6,11 @@
   "summary": "A password, hidden as it is typed, with a button beside it that shows and hides it: label, hint and error, with read-only, disabled and invalid, each hidden and shown.",
   "notCovered": [
     {
+      "name": "the selection highlight",
+      "case": true,
+      "why": "The shared ::selection rule in base.css paints selected text. The check hides the highlight before measuring the text."
+    },
+    {
       "name": "the dots of a hidden password",
       "case": true,
       "why": "A hidden password draws each character as a dot, and the check reads a field's value as words only while the field shows text, so the dots' contrast is never measured. They are drawn in the field's text colour, the same colour a shown password's words take, which every light reads."
