@@ -116,8 +116,9 @@ defmodule BarkparkWeb.Studio.Desk.Refs do
 
   @doc """
   The targets of every reference field of `doc`, by field name, in stored
-  order. A target that cannot be read (deleted, or outside the caller's
-  scope) keeps its id and has no type.
+  order. A target that cannot be read (deleted, outside the caller's scope,
+  or of a type with no schema here or one the viewer may not see) keeps its
+  id and has no type, and its stored title is never read.
 
   `scope` may carry `viewer:` (`ViewerClamp.viewer/1`): each target is then
   clamped for that viewer before its title is derived, so a private title or
@@ -172,7 +173,9 @@ defmodule BarkparkWeb.Studio.Desk.Refs do
   @doc """
   Each of the documents `ids` (published ids) as `resolve/4` names a
   target, by id: its type (nil when it cannot be read: deleted, never
-  there, or outside `scope`), its title, the type's name and icon. One
+  there, outside `scope`, of a type with no schema here or one the viewer
+  may not see; its title is then its id), its title, the type's name and
+  icon. One
   query. `scope` may carry `viewer:`, as `resolve/4` does; a target whose
   title the viewer may not read is named by its id and says so
   (`hidden: true`), so a caller can tell it from a target that has no title.
@@ -203,10 +206,32 @@ defmodule BarkparkWeb.Studio.Desk.Refs do
     Map.new(ids, fn id -> {id, rows["drafts." <> id] || rows[id]} end)
   end
 
-  defp target(id, nil, _schemas, _viewer), do: %{id: id, type: nil, title: id}
+  # A target that cannot be read is named by its id and has no type: the
+  # row and the strip say "Document unavailable" and are not links.
+  defp target(id, nil, _schemas, _viewer), do: unavailable(id)
 
+  # FAIL CLOSED (#26340 review). A document whose type has no schema here
+  # (force-deleted, its documents left behind) has no privacy rules to clamp
+  # it by, and no pane can open it: it is unavailable, and its stored title
+  # column is never read. So is one of a type the viewer's tier may not see.
   defp target(id, raw, schemas, viewer) do
-    schema = schemas[raw.type]
+    case schemas[raw.type] do
+      %{} = schema ->
+        if readable_type?(schema, viewer),
+          do: named(id, raw, schema, viewer),
+          else: unavailable(id)
+
+      _ ->
+        unavailable(id)
+    end
+  end
+
+  defp unavailable(id), do: %{id: id, type: nil, title: id}
+
+  defp readable_type?(_schema, nil), do: true
+  defp readable_type?(schema, viewer), do: Content.Schema.visible_schemas([schema], viewer) != []
+
+  defp named(id, raw, schema, viewer) do
     doc = ViewerClamp.for_viewer(raw, schema, viewer)
     title = own_title(doc, schema)
 
@@ -218,7 +243,7 @@ defmodule BarkparkWeb.Studio.Desk.Refs do
       type: doc.type,
       title: title || id,
       type_title: type_title(schema, doc.type),
-      icon: BarkparkWeb.Icons.row_icon(schema && Map.get(schema, :icon)),
+      icon: BarkparkWeb.Icons.row_icon(Map.get(schema, :icon)),
       hidden: is_nil(title) and viewer != nil and own_title(raw, schema) != nil
     }
   end

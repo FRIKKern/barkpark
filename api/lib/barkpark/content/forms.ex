@@ -376,6 +376,14 @@ defmodule Barkpark.Content.Forms do
       image_post?(field, posted, coerced, stored) ->
         stored
 
+      # A keyed reference row given a target (a pick in the row's search,
+      # over the `{_key, _type}` placeholder Add item made, or a new target
+      # for a stored row) keeps its `_key` and the keys the form never drew:
+      # the input posts only the id (#26340 review).
+      field["type"] == "reference" and is_map(stored) and is_binary(stored["_key"]) and
+        is_map(coerced) and is_binary(coerced["_ref"]) ->
+        Map.merge(stored, coerced)
+
       # Edited Portable Text is rebuilt from the posted HTML against the
       # stored blocks, so a block the edit did not touch is kept verbatim and
       # a mark the editor has no UI for survives. A plugin-owned type
@@ -573,6 +581,8 @@ defmodule Barkpark.Content.Forms do
   # What the Classic input showed for a stored value — the value the browser
   # posts back when the author does not touch it.
   defp form_image(%{"type" => "reference"}, %{"_ref" => ref}) when is_binary(ref), do: ref
+  # A keyed placeholder with no target yet (`{_key, _type}`): an empty search.
+  defp form_image(%{"type" => "reference"}, %{} = v) when not is_map_key(v, "_ref"), do: ""
   defp form_image(%{"type" => "datetime"}, v) when is_binary(v), do: datetime_form_value(v)
   defp form_image(%{"type" => "date"}, v) when is_binary(v), do: date_form_value(v)
 

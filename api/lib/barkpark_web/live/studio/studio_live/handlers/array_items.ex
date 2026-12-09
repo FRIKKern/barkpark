@@ -15,9 +15,13 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.ArrayItems do
       object with a `_key` gets a new one, and so does every keyed row
       inside it (a nested list, an object's list, a rich text's blocks,
       spans and markDefs, with the spans' marks following), so no `_key`
-      in the field names two rows; everything else is kept as it is.
+      in the field names two rows; everything else is kept as it is. A
+      copy of a reference row is written only for a target of a type the
+      member's `to` allows, and keeps `_weak` and `_type` only where the
+      member declares them.
     * `insert_row`: a new empty item at `index`, the one Add item makes
-      (`Fields.add_row/4`), so it has the same `_key` and `_type` rule. In
+      (`Fields.add_row/4`), so it has the same `_key` and `_type` rule (in
+      a keyed list of references, `{_key, _type: "reference"}`). In
       a list of strings it is the empty string, the TanStack Studio's
       blank row, so the list stays a list of strings.
     * `move_row`: the item at `index` taken out and put at `to`.
@@ -28,19 +32,24 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.ArrayItems do
   the new item's place. `bp-desk-array-menu.js` opens that item's dialog.
 
   COPY writes nothing. `desk-item-copy` names the array's path and the
-  item's place; the answer is the event `desk:field-copied`, the item as a
-  clipboard item (`FieldClip.item_copy/5`), which
-  `bp-desk-field-actions.js` writes to the clipboard as it writes a field's
-  copy. Only an item of an array the open document's schema declares, as
-  the editor's buffer holds it, is copied.
+  item's place, and its `_key` in a keyed list (the row with that key is
+  copied, wherever a peer's edit put it); the answer is the event
+  `desk:field-copied`, the item as a clipboard item
+  (`FieldClip.item_copy/5`), which `bp-desk-field-actions.js` writes to the
+  clipboard as it writes a field's copy. Only an item of an array the open
+  document's schema declares, as the editor's buffer holds it, is copied.
   """
-  import Phoenix.LiveView, only: [push_event: 3]
+  use Gettext, backend: BarkparkWeb.Gettext
+
+  import Phoenix.LiveView, only: [push_event: 3, put_flash: 3]
 
   require Logger
 
   alias Barkpark.Content.DraftId
   alias Barkpark.Content.Envelope
+  alias BarkparkWeb.Components.FieldInputs
   alias BarkparkWeb.Studio.Desk.FieldClip
+  alias BarkparkWeb.Studio.Desk.Refs
   alias BarkparkWeb.Studio.StudioLive
   alias BarkparkWeb.Studio.StudioLive.Handlers.Fields
   alias BarkparkWeb.Studio.StudioLive.Shared
@@ -56,9 +65,10 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.ArrayItems do
   @spec apply_op(String.t(), list(), integer() | nil, map(), map(), boolean()) :: list()
   def apply_op(action, current, idx, field, params, keyed_parent?)
 
-  def apply_op("duplicate_row", current, idx, _field, _params, _keyed?)
+  def apply_op("duplicate_row", current, idx, field, _params, _keyed?)
       when is_list(current) and idx >= 0 and idx < length(current) do
-    List.insert_at(current, idx + 1, rekey(Enum.at(current, idx)))
+    item = Enum.at(current, idx)
+    List.insert_at(current, idx + 1, item |> rekey() |> ref_copy(ref_member(field, item)))
   end
 
   def apply_op("insert_row", current, idx, field, params, keyed?)
@@ -97,6 +107,38 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.ArrayItems do
   end
 
   defp typed(row, _field, _kind), do: row
+
+  # A copy of a reference row keeps `_weak` only where the member declares
+  # the reference weak, and `_type` only when it names the member (#26340
+  # review): a copy never carries a key the field does not allow.
+  defp ref_copy(%{} = copy, %{} = member) do
+    copy
+    |> then(&if(member["weak"] == true, do: &1, else: Map.delete(&1, "_weak")))
+    |> then(&if(&1["_type"] in ref_type_names(member), do: &1, else: Map.delete(&1, "_type")))
+  end
+
+  defp ref_copy(copy, _member), do: copy
+
+  defp ref_type_names(member), do: Enum.filter(["reference", member["name"]], &is_binary/1)
+
+  # The reference member a row of `field` is, or nil when the row is no
+  # reference: the single `of`, or in a list of members the one its `_type`
+  # names (a bare id is the list's one reference member).
+  @doc false
+  def ref_member(%{"of" => %{"type" => "reference"} = of}, _row), do: of
+
+  def ref_member(%{"of" => members}, row) when is_list(members) do
+    member =
+      case row do
+        %{"_type" => type} -> Barkpark.Content.Forms.member_for(members, type)
+        id when is_binary(id) -> Enum.find(members, &match?(%{"type" => "reference"}, &1))
+        _ -> nil
+      end
+
+    if match?(%{"type" => "reference"}, member), do: member
+  end
+
+  def ref_member(_field, _row), do: nil
 
   defp blank(nil, %{"of" => %{"type" => type}}) when type in ["string", "text"], do: ""
   defp blank(row, _field), do: row
@@ -139,13 +181,67 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.ArrayItems do
   `Fields.array_op/2`, then, for a press that asked for it (`open=item`)
   and added an item whose save landed, the event that opens the new item.
   """
-  def array_op(params, socket) do
+  def array_op(%{"action" => "duplicate_row"} = params, socket) do
+    if duplicable?(params, socket),
+      do: written(params, socket),
+      else: {:noreply, put_flash(socket, :error, not_allowed())}
+  end
+
+  def array_op(params, socket), do: written(params, socket)
+
+  defp written(params, socket) do
     before = list_at(socket, params)
     {:noreply, socket} = Fields.array_op(params, socket)
 
     case opened(params, before, list_at(socket, params), socket) do
       nil -> {:noreply, socket}
       at -> {:noreply, push_event(socket, @open, %{path: params["path"], index: at})}
+    end
+  end
+
+  # DUPLICATE STAYS INSIDE `to` (#26340 review). A copy of a reference row
+  # is a new reference: it is written only when its target is read here
+  # and is of a type the member's `to` names (any type, when `to` names
+  # none). A target that cannot be read, or of another type (the field's
+  # `to` narrowed since it was stored), is refused, and nothing is written.
+  # An empty row, and any row that is no reference, is copied as before.
+  defp duplicable?(params, socket) do
+    with {field, path} <- key_path(socket, params),
+         list when is_list(list) <-
+           StudioLive.list_value_at(socket.assigns[:editor_form] || %{}, path),
+         idx when is_integer(idx) <-
+           Fields.press_idx(
+             "duplicate_row",
+             list,
+             Shared.parse_idx(params["index"]),
+             params["key"],
+             params
+           ),
+         row = Enum.at(list, idx),
+         %{} = member <- ref_member(field, row),
+         id when is_binary(id) and id != "" <- FieldInputs.reference_id(row) do
+      allowed_target?(member, id, socket.assigns)
+    else
+      _ -> true
+    end
+  end
+
+  defp not_allowed,
+    do: gettext("Not duplicated: this field may not point at that document.")
+
+  defp allowed_target?(_member, _id, %{dataset: dataset}) when not is_binary(dataset),
+    do: false
+
+  defp allowed_target?(member, id, assigns) do
+    case Refs.type_of(id, assigns.dataset, assigns[:scope] || []) do
+      type when is_binary(type) ->
+        case Refs.target_types(%{fields: [member]}) do
+          :any -> true
+          types -> MapSet.member?(types, type)
+        end
+
+      _ ->
+        false
     end
   end
 
@@ -217,7 +313,7 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.ArrayItems do
              viewer
            ),
          list when is_list(list) <- StudioLive.list_value_at(form, path),
-         idx = Shared.parse_idx(index),
+         idx when is_integer(idx) <- copy_idx(list, Shared.parse_idx(index), params["key"]),
          true <- idx >= 0 and idx < length(list) do
       id = DraftId.published_id(to_string(doc.doc_id))
       name = Enum.join(Enum.filter(path, &is_binary/1), ".")
@@ -235,6 +331,20 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.ArrayItems do
   end
 
   def copy_for_viewer(_params, socket, _viewer), do: {:noreply, socket}
+
+  # The item Copy names: by its `_key` in a keyed list, as Remove and
+  # Duplicate name theirs (`Fields.press_idx/5`), so a peer's insert above it
+  # does not copy its neighbour; none when no row holds that key any more.
+  # A keyless row, or a key two rows share, goes by the index.
+  defp copy_idx(list, idx, key) when is_binary(key) and key != "" do
+    case for({%{"_key" => ^key}, j} <- Enum.with_index(list), do: j) do
+      [j] -> j
+      [] -> nil
+      _ -> idx
+    end
+  end
+
+  defp copy_idx(_list, idx, _key), do: idx
 
   defp fresh_viewer(socket) do
     {:ok, ViewerClamp.viewer(socket)}

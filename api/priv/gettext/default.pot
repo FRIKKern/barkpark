@@ -17059,6 +17059,11 @@ msgstr ""
 msgid "a document"
 msgstr ""
 
+#: lib/barkpark_web/live/studio/studio_live/handlers/array_items.ex
+#, elixir-autogen, elixir-format
+msgid "Not duplicated: this field may not point at that document."
+msgstr ""
+
 #: lib/barkpark_web/components/fields/array_ref_row.ex
 #, elixir-autogen, elixir-format
 msgid "Title hidden"

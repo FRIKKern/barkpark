@@ -1520,12 +1520,12 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.Fields do
   end
 
   def add_row(current, field, _member, keyed_parent?) do
-    row = StudioLive.empty_for_of(field)
-
     keyed? =
       if current == [],
         do: keyed_parent?,
         else: Enum.all?(current, &match?(%{"_key" => _}, &1))
+
+    row = empty_row(field, keyed?)
 
     row =
       if is_map(row) and keyed? do
@@ -1538,6 +1538,13 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.Fields do
 
     ArrayField.add_row(current, row)
   end
+
+  # A new row of a keyed list of references is the TanStack Studio's
+  # placeholder, `{_key, _type: "reference"}` (`RefArrayInput.tsx`): the row
+  # keeps its `_key` once a target is picked (`Content.Forms`), so the list
+  # stays keyed. An unkeyed list's new row is `nil`, as before.
+  defp empty_row(%{"of" => %{"type" => "reference"}}, true), do: %{"_type" => "reference"}
+  defp empty_row(field, _keyed?), do: StudioLive.empty_for_of(field)
 
   defp maybe_put_type(row, %{"of" => %{"namedType" => t}}, current) when is_binary(t) do
     if Enum.all?(current, &match?(%{"_type" => _}, &1)), do: Map.put(row, "_type", t), else: row

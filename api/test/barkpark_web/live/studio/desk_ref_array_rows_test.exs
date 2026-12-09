@@ -31,6 +31,8 @@ defmodule BarkparkWeb.Studio.DeskRefArrayRowsTest do
     opinion = "rrows-opinion-#{n}"
     news = "rrows-news-#{n}"
     gone = "rrows-gone-#{n}"
+    other_type = "rrows_other_#{n}"
+    other = "rrows-other-#{n}"
     ref = fn to -> %{"type" => "reference", "to" => [%{"type" => to}]} end
 
     {:ok, _} =
@@ -38,6 +40,17 @@ defmodule BarkparkWeb.Studio.DeskRefArrayRowsTest do
         %{
           "name" => cat,
           "title" => "Category",
+          "visibility" => "public",
+          "fields" => [%{"name" => "title", "title" => "Title", "type" => "string"}]
+        },
+        @dataset
+      )
+
+    {:ok, _} =
+      Content.upsert_schema(
+        %{
+          "name" => other_type,
+          "title" => "Other",
           "visibility" => "public",
           "fields" => [%{"name" => "title", "title" => "Title", "type" => "string"}]
         },
@@ -71,6 +84,19 @@ defmodule BarkparkWeb.Studio.DeskRefArrayRowsTest do
               "type" => "arrayOf",
               "of" => Map.put(ref.(cat), "weak", true)
             },
+            # Rows a Duplicate must not copy as they are: a target outside
+            # `to` (stored before `to` was narrowed), and a stray `_weak` on
+            # a member that is not weak.
+            %{"name" => "picks", "title" => "Picks", "type" => "arrayOf", "of" => ref.(cat)},
+            # An array inside an object: it keeps the picker's rows.
+            %{
+              "name" => "box",
+              "title" => "Box",
+              "type" => "composite",
+              "fields" => [
+                %{"name" => "inner", "title" => "Inner", "type" => "arrayOf", "of" => ref.(cat)}
+              ]
+            },
             # Sanity's list shape: one reference member, and a reference
             # beside an object member.
             %{"name" => "listed", "title" => "Listed", "type" => "arrayOf", "of" => [ref.(cat)]},
@@ -96,6 +122,9 @@ defmodule BarkparkWeb.Studio.DeskRefArrayRowsTest do
       {:ok, _} = Content.create_document(cat, %{"doc_id" => id, "title" => title}, @dataset)
     end
 
+    {:ok, _} =
+      Content.create_document(other_type, %{"doc_id" => other, "title" => "Elsewhere"}, @dataset)
+
     stored = %{
       "categories" => [
         %{"_type" => "reference", "_ref" => opinion, "_key" => "c1"},
@@ -104,6 +133,11 @@ defmodule BarkparkWeb.Studio.DeskRefArrayRowsTest do
       "bare" => [opinion, news],
       "unkeyed" => [%{"_ref" => news, "_type" => "reference"}],
       "weak" => [%{"_type" => "reference", "_ref" => news, "_key" => "w1", "_weak" => true}],
+      "picks" => [
+        %{"_type" => "reference", "_ref" => other, "_key" => "p1"},
+        %{"_type" => "reference", "_ref" => news, "_key" => "p2", "_weak" => true}
+      ],
+      "box" => %{"inner" => [%{"_type" => "reference", "_ref" => opinion, "_key" => "b1"}]},
       "listed" => [%{"_type" => "reference", "_ref" => opinion, "_key" => "l1"}],
       "mixed" => [
         %{"_type" => "reference", "_ref" => news, "_key" => "m1"},
@@ -135,6 +169,7 @@ defmodule BarkparkWeb.Studio.DeskRefArrayRowsTest do
      opinion: opinion,
      news: news,
      gone: gone,
+     other: other,
      stored: stored,
      base: "#{root}/_desk",
      desk: "#{root}/_desk/#{type};#{id}",
@@ -172,6 +207,14 @@ defmodule BarkparkWeb.Studio.DeskRefArrayRowsTest do
 
   defp press(view, i, action),
     do: EditorPost.press_on(view, element(view, menu_item(i, action)))
+
+  # The reference search's pick: the row's input posts the id, as
+  # `bp-reference-picker` sets it and the form's change sends it.
+  defp pick(view, field, i, id) do
+    view
+    |> form(@form)
+    |> render_change(%{"doc" => %{field => %{"#{i}" => id}}, "_target" => ["doc", field, "#{i}"]})
+  end
 
   defp item_path(key), do: ~s(categories[_key=="#{key}"])
   defp enc(s), do: URI.encode(s, &(URI.char_unreserved?(&1) or &1 in ~c"!*'()"))
@@ -274,14 +317,132 @@ defmodule BarkparkWeb.Studio.DeskRefArrayRowsTest do
     assert has_element?(view, ~s(#{row(2)} .dk-ref-search bp-reference-picker))
   end
 
-  test "Add item before puts an empty row there and opens its search", c do
+  test "Add item before puts a keyed empty row there; the target picked keeps its key", c do
     view = desk(c)
     press(view, 0, "add-before")
     assert_push_event(view, "desk:item-open", %{path: "doc[categories]", index: 0})
-    # The blank a reference list's add makes (`Fields.add_row/4`), as before.
-    assert [nil, %{"_key" => "c1"}, %{"_key" => "c2"}] = stored(c)
-    assert has_element?(view, ~s(#{row(0)}[data-ref-state="empty"] .dk-ref-search))
+    # A keyed list's new row is the TanStack Studio's placeholder, `{_key, _type}`.
+    assert [%{"_key" => key, "_type" => "reference"} = blank, c1, c2] = stored(c)
+    assert is_binary(key) and key not in ["c1", "c2"]
+    refute Map.has_key?(blank, "_ref")
+
+    assert has_element?(
+             view,
+             ~s(#{row(0)}[data-row-key="#{key}"][data-ref-state="empty"] .dk-ref-search)
+           )
+
     assert has_element?(view, ~s(#{row(1)}[data-row-key="c1"] a[data-desk-ref]))
+
+    # An edit of another field leaves the placeholder as it is.
+    view
+    |> form(@form, %{"doc" => %{"notes" => "typed"}})
+    |> render_change(%{"_target" => ["doc", "notes"]})
+
+    assert stored(c) == [blank, c1, c2]
+
+    # The search's pick posts the id through the row's input: the row keeps its key.
+    pick(view, "categories", 0, c.news)
+
+    assert stored(c) == [
+             %{"_key" => key, "_type" => "reference", "_ref" => c.news},
+             c1,
+             c2
+           ]
+
+    assert eventually(fn ->
+             has_element?(view, ~s(#{row(0)}[data-row-key="#{key}"] a[data-desk-ref]))
+           end)
+  end
+
+  test "an unkeyed list's new row stays unkeyed, picked or not", c do
+    view = desk(c)
+
+    view
+    |> element(~s(#{@form} fieldset[data-field-name="unkeyed"] > button.bp-array-btn-add))
+    |> then(&EditorPost.press_on(view, &1))
+
+    assert stored(c, "unkeyed") == [%{"_ref" => c.news, "_type" => "reference"}, nil]
+
+    pick(view, "unkeyed", 1, c.opinion)
+
+    assert stored(c, "unkeyed") == [
+             %{"_ref" => c.news, "_type" => "reference"},
+             %{"_ref" => c.opinion, "_type" => "reference"}
+           ]
+  end
+
+  test "Duplicate copies only a target the field's `to` allows, and no stray `_weak`", c do
+    view = desk(c)
+    picks = fn i -> ~s(#{@form} ol[id="picks"] > li[data-row-index="#{i}"]) end
+    duplicate = fn i -> ~s(#{picks.(i)} [role="menu"] [data-desk-item-action="duplicate"]) end
+
+    # A target of a type outside `to`: its Duplicate is disabled, and refused if sent.
+    assert eventually(fn -> has_element?(view, ~s(#{picks.(0)}[data-ref-state="found"])) end)
+    assert has_element?(view, ~s(#{duplicate.(0)}[disabled]))
+    refute has_element?(view, ~s(#{duplicate.(1)}[disabled]))
+
+    EditorPost.press(view, "array_op", %{
+      "action" => "duplicate_row",
+      "field" => "picks",
+      "path" => "doc[picks]",
+      "index" => "0",
+      "key" => "p1"
+    })
+
+    assert stored(c, "picks") == c.stored["picks"]
+
+    # A target `to` allows is copied, without the `_weak` the member does not declare.
+    EditorPost.press_on(view, element(view, duplicate.(1)))
+    assert [_, p2, copy] = stored(c, "picks")
+    assert p2 == Enum.at(c.stored["picks"], 1)
+    assert %{"_type" => "reference", "_ref" => news, "_key" => key} = copy
+    assert news == c.news and key != "p2"
+    refute Map.has_key?(copy, "_weak")
+
+    # A weak member's copy keeps its `_weak`.
+    EditorPost.press(view, "array_op", %{
+      "action" => "duplicate_row",
+      "field" => "weak",
+      "path" => "doc[weak]",
+      "index" => "0",
+      "key" => "w1"
+    })
+
+    assert [_, %{"_weak" => true, "_ref" => ^news}] = stored(c, "weak")
+  end
+
+  test "Copy names its item by `_key`, so a peer's insert above it copies the same item", c do
+    view = desk(c)
+    assert has_element?(view, ~s(#{menu_item(1, "copy")}[phx-value-key="c2"]))
+
+    # A press drawn before a peer's insert above it: its index now names c1.
+    render_hook(view, "desk-item-copy", %{
+      "field" => "categories",
+      "path" => "doc[categories]",
+      "index" => "0",
+      "key" => "c2"
+    })
+
+    assert_push_event(view, "desk:field-copied", %{json: json})
+    assert %{"valuePath" => ["categories", %{"_key" => "c2"}]} = Jason.decode!(json)
+
+    # A key no row holds any more copies nothing.
+    render_hook(view, "desk-item-copy", %{
+      "field" => "categories",
+      "path" => "doc[categories]",
+      "index" => "0",
+      "key" => "zz"
+    })
+
+    refute_push_event(view, "desk:field-copied", _)
+  end
+
+  test "an array of references inside an object keeps the picker's rows", c do
+    view = desk(c)
+    box = ~s(#{@form} [data-field-name="inner"])
+
+    assert has_element?(view, ~s(#{box} bp-reference-picker))
+    refute has_element?(view, ~s(#{box} .dk-ref-array-row))
   end
 
   test "a keyboard move puts the row in its new place", c do
@@ -310,7 +471,7 @@ defmodule BarkparkWeb.Studio.DeskRefArrayRowsTest do
     {doc, _, _} = Content.fetch_doc_with_draft(c.type, c.id, @dataset)
     assert doc.content["notes"] == "typed"
 
-    for field <- ~w(categories unkeyed weak listed mixed) do
+    for field <- ~w(categories unkeyed weak picks box listed mixed) do
       assert Jason.encode!(doc.content[field]) == Jason.encode!(c.stored[field]),
              "#{field} changed: #{inspect(doc.content[field])}"
     end

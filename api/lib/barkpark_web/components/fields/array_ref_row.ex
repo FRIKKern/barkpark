@@ -32,7 +32,9 @@ defmodule BarkparkWeb.Components.Fields.ArrayRefRow do
   and a stored row, keyed, weak or a bare id, comes back as it was
   (`Content.Forms`). The handle and the menu are the object item's own
   (`ArrayItemDialog.handle/1`, `ArrayItemMenu`), so every move and menu
-  press is the same `array_op` press, with the document's mark.
+  press is the same `array_op` press, with the document's mark. Duplicate
+  is disabled for a target the field's `to` does not allow, or one that
+  cannot be read, and the server refuses such a copy too.
   """
   use Phoenix.Component
   use Gettext, backend: BarkparkWeb.Gettext
@@ -118,6 +120,7 @@ defmodule BarkparkWeb.Components.Fields.ArrayRefRow do
         on_reorder={@on_reorder}
         target={@phx_target}
         opens_copy={false}
+        duplicable={duplicable?(@state, @target, @types)}
       />
       <span :for={err <- @errors} class="error" data-error-for-row={@idx}>{err}</span>
       <span :for={warn <- @warnings} class="warning" role="note" data-warning-for-row={@idx}>{warn}</span>
@@ -212,6 +215,14 @@ defmodule BarkparkWeb.Components.Fields.ArrayRefRow do
   defp state(_value, %{type: type}) when not is_binary(type), do: "missing"
   defp state(_value, %{hidden: true}), do: "hidden"
   defp state(_value, _target), do: "found"
+
+  # Duplicate is offered for a target of a type the field's `to` allows (any,
+  # when it names none), and for one not read yet: the server checks the
+  # copy again (`Handlers.ArrayItems`). A target that cannot be read is not
+  # copied.
+  defp duplicable?("missing", _target, _types), do: false
+  defp duplicable?(_state, %{type: type}, [_ | _] = types) when is_binary(type), do: type in types
+  defp duplicable?(_state, _target, _types), do: true
 
   defp types_text([]), do: gettext("a document")
   defp types_text(types), do: Enum.join(types, gettext(" or "))

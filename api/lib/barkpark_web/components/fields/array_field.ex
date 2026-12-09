@@ -986,9 +986,17 @@ defmodule BarkparkWeb.Components.Fields.ArrayField do
   # The desk draws an array of references as the TanStack Studio's rows
   # (`ArrayRefRow`), as its `RefArrayInput` does: a link to each target. A
   # list of media references keeps the media picker's row.
-  defp desk_refs?(%{id_base: base, field: field}) when is_binary(base) do
+  #
+  # Only an array handed its targets and how to open them (`ref_link`, the
+  # adapter's, for a document's own fields) is drawn so. An array inside an
+  # object (`CompositeField`, an item's dialog) is handed neither: its
+  # targets are not read, and a row would be a bare id with no search. It
+  # keeps the picker's row, as before (#26340 review).
+  defp desk_refs?(%{id_base: base, field: field} = assigns) when is_binary(base) do
     item = element_field(field)
-    subfield_attr(item, :type) == "reference" and ref_type_of(item) != "mediaAsset"
+
+    is_function(assigns[:ref_link], 3) and subfield_attr(item, :type) == "reference" and
+      ref_type_of(item) != "mediaAsset"
   end
 
   defp desk_refs?(_assigns), do: false

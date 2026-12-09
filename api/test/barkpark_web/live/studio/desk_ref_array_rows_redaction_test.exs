@@ -49,6 +49,10 @@ defmodule BarkparkWeb.Studio.DeskRefArrayRowsRedactionTest do
     gone = "rrr-gone-#{n}"
     type = "rrr_doc_#{n}"
     id = "rrr-doc-#{n}"
+    # A target whose type's schema is force-deleted, the document left behind.
+    orphan_type = "rrr_orphan_#{n}"
+    orphan = "rrr-orphan-#{n}"
+    orphan_secret = "Orphansecretcodename#{n}"
 
     {:ok, _} =
       Content.upsert_schema(
@@ -69,6 +73,20 @@ defmodule BarkparkWeb.Studio.DeskRefArrayRowsRedactionTest do
     {:ok, _} =
       Content.upsert_schema(
         %{
+          "name" => orphan_type,
+          "title" => "Orphan #{n}",
+          "visibility" => "public",
+          "fields" => [
+            %{"name" => "title", "title" => "Title", "type" => "string", "private" => true}
+          ]
+        },
+        @dataset,
+        scope
+      )
+
+    {:ok, _} =
+      Content.upsert_schema(
+        %{
           "name" => type,
           "title" => "Doc #{n}",
           "visibility" => "public",
@@ -79,6 +97,13 @@ defmodule BarkparkWeb.Studio.DeskRefArrayRowsRedactionTest do
               "title" => "Agents",
               "type" => "arrayOf",
               "of" => %{"type" => "reference", "to" => [%{"type" => agent_type}]}
+            },
+            # The single reference the editor's strip follows.
+            %{
+              "name" => "lead",
+              "title" => "Lead",
+              "type" => "reference",
+              "to" => [%{"type" => orphan_type}]
             }
           ]
         },
@@ -96,14 +121,24 @@ defmodule BarkparkWeb.Studio.DeskRefArrayRowsRedactionTest do
 
     {:ok, _} =
       Content.create_document(
+        orphan_type,
+        %{"doc_id" => orphan, "title" => orphan_secret},
+        @dataset,
+        scope
+      )
+
+    {:ok, _} =
+      Content.create_document(
         type,
         %{
           "doc_id" => id,
           "title" => "Doc",
           "agents" => [
             %{"_type" => "reference", "_ref" => agent, "_key" => "a1"},
-            %{"_type" => "reference", "_ref" => gone, "_key" => "a2"}
-          ]
+            %{"_type" => "reference", "_ref" => gone, "_key" => "a2"},
+            %{"_type" => "reference", "_ref" => orphan, "_key" => "a3"}
+          ],
+          "lead" => %{"_type" => "reference", "_ref" => orphan}
         },
         @dataset,
         scope
@@ -117,6 +152,10 @@ defmodule BarkparkWeb.Studio.DeskRefArrayRowsRedactionTest do
      secret: secret,
      agent: agent,
      gone: gone,
+     orphan_type: orphan_type,
+     orphan: orphan,
+     orphan_secret: orphan_secret,
+     scope: scope,
      type: type,
      id: id,
      base: base}
@@ -160,5 +199,50 @@ defmodule BarkparkWeb.Studio.DeskRefArrayRowsRedactionTest do
     assert has_element?(view, ~s(#{row(1)}[data-ref-state="missing"]))
     refute has_element?(view, ~s(#{row(1)} a[data-desk-ref]))
     assert view |> element(row(1)) |> render() =~ c.gone
+  end
+
+  # FAIL CLOSED: a target whose type has no schema here has no privacy rules
+  # to clamp it by, and no pane can open it. Its row says "Document
+  # unavailable" with its id, is not a link, and its title (the stored
+  # `title` column, private under the schema that is gone) is never read:
+  # not in the row, not in the page's caches, not in the strip.
+  defp orphaned!(c) do
+    {:ok, _} = Content.delete_schema(c.orphan_type, @dataset, c.scope ++ [force: true])
+  end
+
+  defp assert_orphan_unavailable(view, c) do
+    assert eventually(fn -> has_element?(view, ~s(#{row(2)}[data-ref-state="missing"])) end)
+    refute has_element?(view, ~s(#{row(2)} a[data-desk-ref]))
+    shown = view |> element(row(2)) |> render()
+    assert shown =~ "Document unavailable"
+    assert shown =~ c.orphan
+
+    refute render(view) =~ c.orphan_secret
+    assigns = :sys.get_state(view.pid).socket.assigns
+    refute inspect(assigns.desk_item_ref_targets) =~ c.orphan_secret
+    refute inspect(assigns.desk_item_refs) =~ c.orphan_secret
+    assert assigns.desk_item_ref_targets[c.orphan].type == nil
+
+    # The strip: the single reference is a missing card, never a link with a title.
+    refute inspect(assigns.active_refs) =~ c.orphan_secret
+    refute Enum.any?(assigns.active_refs, &(&1.id == c.orphan))
+  end
+
+  test "an orphaned target (its schema force-deleted) is unavailable to the writer", c do
+    orphaned!(c)
+    {:ok, view, _} = live(c.conn, "#{c.base}/#{c.type};#{c.id}")
+    assert_orphan_unavailable(view, c)
+
+    assert_push_event(view, "desk:ref-targets", %{refs: refs})
+    assert %{path: "lead", id: c.orphan, missing: true} in refs
+    refute inspect(refs) =~ c.orphan_secret
+  end
+
+  test "an orphaned target is unavailable to a restricted reader", c do
+    orphaned!(c)
+    {:ok, view, _} = live(c.conn, "#{c.base}/#{c.type}")
+    demote!(c)
+    render_patch(view, "#{c.base}/#{c.type};#{c.id}")
+    assert_orphan_unavailable(view, c)
   end
 end
