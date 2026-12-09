@@ -1,4 +1,4 @@
 ---
 ---
 
-BarkUI discovery uses the parsed `example.html` markup to refuse declarative shadow roots and names the line where the declaration starts. BarkUI is private and takes no version bump.
+BarkUI discovery refuses the word `shadowroot` on any line of `example.html`, wherever the parser would put it, and names the first line that holds it. BarkUI is private and takes no version bump.

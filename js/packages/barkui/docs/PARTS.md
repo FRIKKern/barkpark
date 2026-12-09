@@ -283,7 +283,8 @@ matches; a rule or a pair nobody judges fails the part by name.
   in a second isolated world with its own copy of the helpers, so it cannot reach the check either.
   Keys, clicks and the screen-reader tree go through the browser's own CDP domains.
 - Styled only by part.css: `example.html` is markup only (no `<style>`, `<script>`, `style=`,
-  `on*=`, `<font>`, `bgcolor=` or other colour attributes, a declared shadow root, or a `<canvas>`,
+  `on*=`, `<font>`, `bgcolor=` or other colour attributes, a declared shadow root (the word `shadowroot` on
+  any line), or a `<canvas>`,
   `<iframe>`, `<video>`, `<audio>`, `<object>` or `<embed>`), and `demo.mjs` wires behaviour only. Its
   lint refuses inline styles, style attributes, new
   `<style>`/`<link>`, stylesheet edits, adopted sheets, script animations and classes part.css does
@@ -341,15 +342,27 @@ Every element that can open in the top layer (a `dialog`, or an element that car
 named by a layer, whether or not it ever opens. The check watches each page from its first frame, so it sees
 such an element in the document at load, added later, or given `popover` later, even one that is gone again
 before the check looks, and in each open shadow root. Every element the check sees arrive is read with its
-open shadow root, so a host that arrives carrying one (parsed by `setHTMLUnsafe`, cloned, adopted) is read
-on arrival. A root comes to exist on a host already in the page in these ways only, each seen at once or
-refused by name: a script calls `attachShadow` (a hook the check sets in the page before any of its script
-tells it at once, wherever the host stands); the parser meets a declared root in `example.html` (refused,
-"a declared shadow root"); markup is written into the parsed page (`document.write`, `writeln`, `open`:
-refused by name); another window attaches one (every frame in the page and `window.open`, refused by
-name; the part's context holds the check's own two pages and no other: any other page is refused by name). Markup parsed into a host
-already in the page (`setHTMLUnsafe`, `innerHTML`) cannot give that host a root: a declared root at the
-top of the markup stays a plain `template`, and one deeper is on a new host, read on arrival. One no layer names fails by name, once per page ("… can open in the top layer (a
+open shadow root, so a host that arrives carrying one (cloned, adopted) is read on arrival. A root comes to
+exist in these ways only, each seen at once or refused by name: a script calls `attachShadow` (a hook the
+check sets in the page before any of its script tells it at once, wherever the host stands); a script clones
+a host whose root is clonable (`cloneNode`, `importNode` or a range's `cloneContents`: the copy is told as
+the call returns, so each open root in it is watched from then); the parser meets a declared root in
+`example.html` (refused, "a declared shadow root", by the word `shadowroot` on any line); markup is written
+into a document (`document.write` or `writeln` into the page once it is parsed, and `document.open`,
+refused by name; written markup is parsed like the rest while the page is parsing, and always in a document
+`parseHTMLUnsafe` or `parseHTML` made, the empty one a refused call gives back too, or one `cloneNode`
+copied, the page included, so a write into any document that may name a declared root, `shadowroot`, the
+name split across two writes into one document too, is refused by name, and nothing is written; while the
+page is parsing, so is a write that leaves a tag open, which the page's own markup after the script would
+finish); script parses markup that declares a root (`shadowrootmode`) with
+`setHTMLUnsafe`, `setHTML`, `parseHTMLUnsafe` or `parseHTML` (the two safe calls keep a declared root when
+their sanitizer lets the template through; each is refused by name, and nothing is parsed; under Trusted
+Types the two Unsafe calls also refuse plain markup while a default policy is set, or with an options object,
+either of which can rewrite markup inside the call after the check reads it); another window attaches one
+(every frame in the page and `window.open`, refused by name; the part's context holds the check's own two
+pages and no other: any other page is refused by name). Markup with no declared root parses as usual.
+`innerHTML`, `outerHTML`, `insertAdjacentHTML`, `createContextualFragment` and `DOMParser` read a declared
+root as a plain template and make no root. One no layer names fails by name, once per page ("… can open in the top layer (a
 dialog, or it carries popover), and no layer in part.json names it"), at the first reading or look after
 real input that follows. A box open in the top layer that no layer names also fails by name ("… is open in
 the top layer during the reading, and no layer in part.json names it") at every moment the check judges or
@@ -401,22 +414,33 @@ back. In a value, `{p}` is a place on the track, a number from 0 to 100: UI SDK 
 it clamps to that range (`percentOf`, in `components/slider/slider-values.js`). `{px}` is a number of pixels, as
 JavaScript prints a number: the tabs and the segmented control measure the chosen item against its list
 (`layoutBox`, in `foundation/platform/layout.js`) and write the six sides of that box on their sliding indicator, and
-take them away while nothing is chosen. Every entry names its values; none takes any value. Which way the slider runs is not read: a piece may carry what UI SDK writes on it running across or
-running down. A number input's step button is the first `button` in its piece, the one UI SDK writes on
+take them away while nothing is chosen. Every entry names its values; none takes any value. A number input's step button is the first `button` in its piece, the one UI SDK writes on
 (`el.querySelector("button")`, in `@ui-sdk/web`); a second button there carries nothing. It holds a press for the
 400 ms `repeat.js` gives it; `hold.js` also writes `-webkit-touch-callout: none` there, which the browser the check
 runs drops, so it is not on the list.
 
 - On `ui-slider-control`: `touch-action` as `none` (179). UI SDK slider, on its pieces.
 - On `ui-slider-track`: `position` as `relative` (187). UI SDK slider, on its pieces.
-- On `ui-slider-indicator`: `position` as `absolute` (79), `inset-inline-start` as `{p}%` (80), `width` as `{p}%`
-  (81), `height` as `{p}%` (81), `top` as `0` (82), `bottom` as `0` or `{p}%` (80, 82), `left` as `0` (82), `right`
-  as `0` (82), `--slider-indicator-start` as `{p}%` (83), `--slider-indicator-size` as `{p}%` (84). UI SDK slider,
-  on its pieces.
-- On `ui-slider-thumb`: `position` as `absolute` (59), `bottom` as `{p}%` (60), `left` as `50%` (60), `translate`
-  as `-50% 50%` or `0 -50%` (60, 65), `inset-inline` as `calc({p}% - 50%) calc(50% - {p}%)` (61), `margin-inline`
-  as `auto` (62), `justify-self` as `center` (63), `top` as `50%` (64), `z-index` as `1` or `2` (67),
-  `--slider-thumb-position` as `{p}%` (68). UI SDK slider, on its pieces.
+- On `ui-slider-indicator`: `position` as `absolute` (79),
+  `inset-inline-start` as `{p}%` (80, `data-orientation="horizontal"` on the slider),
+  `width` as `{p}%` (81, `data-orientation="horizontal"` on the slider),
+  `height` as `{p}%` (81, `data-orientation="vertical"` on the slider),
+  `top` as `0` (82, `data-orientation="horizontal"` on the slider),
+  `bottom` as `0` (82, `data-orientation="horizontal"` on the slider),
+  `bottom` as `{p}%` (80, `data-orientation="vertical"` on the slider),
+  `left` as `0` (82, `data-orientation="vertical"` on the slider),
+  `right` as `0` (82, `data-orientation="vertical"` on the slider),
+  `--slider-indicator-start` as `{p}%` (83), `--slider-indicator-size` as `{p}%` (84). UI SDK slider, on its pieces.
+- On `ui-slider-thumb`: `position` as `absolute` (59),
+  `bottom` as `{p}%` (60, `data-orientation="vertical"` on the slider),
+  `left` as `50%` (60, `data-orientation="vertical"` on the slider),
+  `translate` as `-50% 50%` (60, `data-orientation="vertical"` on the slider),
+  `translate` as `0 -50%` (65, `data-orientation="horizontal"` on the slider),
+  `inset-inline` as `calc({p}% - 50%) calc(50% - {p}%)` (61, `data-orientation="horizontal"` on the slider),
+  `margin-inline` as `auto` (62, `data-orientation="horizontal"` on the slider),
+  `justify-self` as `center` (63, `data-orientation="horizontal"` on the slider),
+  `top` as `50%` (64, `data-orientation="horizontal"` on the slider),
+  `z-index` as `1` or `2` (67), `--slider-thumb-position` as `{p}%` (68). UI SDK slider, on its pieces.
 - On the range input in `ui-slider-thumb-input`: `position` as `absolute` (88), `inset` as `0` (89), `width` as
   `100%` (90), `height` as `100%` (91), `margin` as `0` (92), `padding` as `0` (93), `border` as `0` (94),
   `opacity` as `0` (95), `overflow` as `hidden` (96), `clip-path` as `inset(50%)` (97), `white-space` as `nowrap`
@@ -441,17 +465,35 @@ not placement: the look belongs in part.css"; "… was given top: 10px in a styl
 ui-slider-thumb only as "50%""). What is read is each declaration the browser applies, by its name: a shorthand by its
 longhands (`inset` is `top`, `right`, `bottom` and `left`), and `all` by its own name. From the page's first
 frame, a log in the check's own world takes each change to a `style`
-attribute in the document and in each open shadow root, however it is written (the attribute, `el.style`,
-`attributeStyleMap`), with where the element stood as the browser's record of the change shows it, and the values
-held in a stage are judged; so a property written while a box is open and taken away as it closes fails by name.
+attribute in the document and in each open shadow root, however it is written (the attribute, `el.style`, or
+`attributeStyleMap`). The check also judges transient values, such as a property written while a box is open and
+taken away as it closes.
 A hook set before any of the page's script makes `removeAttribute` bring the attribute up to date first, since the
 browser does not. On the stage with no script, any `style` attribute fails: nothing there can write one.
 
-The values the same log holds for an element that holds a stage, up to and including the root element, are judged
-too, since a stage inherits from it. Two more rules are read at every look, so the
-order in which the page attaches and moves things cannot matter: a stage whose root node is not the document fails
-by name, and so does an element that holds a stage and hosts a shadow root of any mode. For that, the check asks the
-browser's own tree, element by element, and an element it gets no answer for fails by name too.
+The check replays moves and changes to `style`, `data-part`, `data-orientation` and `type` in the browser's
+record order. When a style changes or an element arrives, the check uses the parent links and `data-part`
+markers at that point to find its stage or the stages it wraps. For slider pieces, it uses the slider
+and its orientation at that point. For the thumb's range input, it also checks the input's parent,
+grandparent and `type` at that point. During setup, UI SDK styles the input before first setting its type.
+The check accepts that sequence if the input has never had a type, starts with an empty style and receives
+consecutive style writes immediately before it gets `type="range"` in the same delivery. The check continues
+to observe a removed stage or a subtree removed from one after the browser delivers the removal record.
+A detached stage can claim ownership with a `data-part` value the check saw on that element in the document.
+The check observes detached destinations in light DOM and open shadow roots before moves and HTML insertions such as
+`append`, `insertBefore`, `innerHTML` and `setHTMLUnsafe`. Those insertions enter the same record queue as style writes,
+so replay sees each stage as it was at the time. A thumb input in a detached track keeps its former stage until the
+track moves into another tree, such as an unrelated detached slider. The check judges styles held on return in the
+stage the subtree enters. When UI SDK turns a slider, it changes the orientation before it
+finishes removing the old declarations. The check judges each changed declaration as it is written and checks
+the styles still on the slider's pieces when the browser delivers the records.
+
+The check also judges styles on elements that hold a stage, up to and including the root element, because
+a stage inherits from them. When a stage arrives or an element in the document gains or changes a
+`data-part` marker, the check judges the styles its wrappers held at that point.
+At each look, every stage the check has seen must be rooted in the document.
+The check asks the browser whether any element that currently holds a stage hosts a shadow root.
+A shadow root of either mode, or an element the browser cannot read, fails by name.
 
 In the style attribute of an element that holds a stage nothing may stand, with one closed list apart, in the same
 file, with its own reason: UI SDK stops the page scrolling behind an open dialog, which is behaviour, not look. It
@@ -529,7 +571,7 @@ is refused by name.
 <!-- capacity: made by check/capacity.mjs; run `node check/capacity.mjs` to write it -->
 On CI's hosted runner one job of the check took 570 s for 5 parts, with 14 parts in the folder; a job may take at most 1.5 times its reading, scaled linearly past the most parts read (171 s a part), and stops, failing, once it passes that, so one job's 15-minute check step in CI holds 5 parts, whose ceiling of 855 s is 95% of it. The ceilings are made from readings (`check/capacity.mjs`): each is one job's whole run on CI's hosted runner, and each ceiling is 1.5 times the slowest reading for its number of parts. The readings: the check, 1 part of 1 in 135 s (run 44623848758 at ddb4ba55b6); 4 parts of 14 in 430 s (run 44642580444 at fa14e54128); 4 parts of 14 in 432 s (run 44642580444 at fa14e54128); 3 parts of 14 in 252 s (run 44642580444 at fa14e54128); 3 parts of 14 in 211 s (run 44642580444 at fa14e54128); 5 parts of 14 in 570 s (run 44662694458 at d9d277ad73); 5 parts of 14 in 567 s (run 44662694458 at d9d277ad73); the selftest, its views job in 201 s (job 137754186448 of run 45192291440 at ff599196ef) and its rest job in 91 s (job 146992065298 of run 47922118038 at 221c4a74bb) and its layers job in 133 s (job 137754186372 of run 45192291440 at ff599196ef) and its surfaces job in 185 s (job 137754186425 of run 45192291440 at ff599196ef) and its states job in 137 s (job 137754186267 of run 45192291440 at ff599196ef) and its open job in 108 s (job 137754186386 of run 45192291440 at ff599196ef). A job checks 2 parts at a time, lightest first by the weights below (`check/jobs.mjs`, `startOrder`), so its heaviest part starts last, as the others end. A run stops, failing with its sentence, the moment it passes its ceiling, wherever it is then (`check/ceiling.mjs`, one timer for the check and the selftest; `BARKUI_CEILING_SECONDS` can lower a ceiling, down to 0 s, for a test, never raise it). Given more than 5 parts, a job refuses to run, naming that sentence, before any light is read. When a part lands, its hosted reading goes into `check/capacity.mjs` and the numbers move by measurement; a test holds the steps' minutes to `barkui.yml`, the ceiling of 5 parts under the check step and of one more over it, and this passage word for word.
 
-In CI the check runs as jobs side by side. `check/jobs.mjs` splits the part folders into the fewest groups of at most 5 parts, their sizes within one of each other, and the job matrix in `barkui.yml` reads that list; no list is written by hand. The heaviest parts are spread apart: each part weighs its seconds on CI's hosted runner in one run (`check/part-weights.mjs`, run 47001893253), a part with no reading weighs the median reading, and the parts are dealt out heaviest first (equal weights by name), each to the lightest group by summed weight among those that hold the fewest parts so far (equal loads: the lower group number), each group listing its parts in name order. So the heaviest parts go one to a group before any group takes a second, and a new part never ties them; the plan job names each part with no reading on its log, and its reading is written into `check/part-weights.mjs` by hand. The plan, each job and the closing check compute the split again from the same checkout and must agree. Every job reads its parts on the page of every part folder, with the full stylesheet, SDK modules, demos and form controls. A name shared across stages fails if it names two forms, two controls in one form, or two controls outside any form. Each part is read on a copy of that page whose other stages carry `hidden` except the one that follows it (`check/part-page.mjs`). All elements still connect and all demos still run. The browser draws only the part under check and the one that follows it. The final proof page shows the group's stages and their followers. Each part's lines give its seconds against its limit, and the job's last lines name every part that used more than two thirds of it. A job's ceiling stays where it is whatever the folder holds. One closing check (its name is `AGGREGATE` in `check/jobs.mjs`) always runs and is red when the plan, any group or any selftest job is red, cancelled, missing, or skipped while the plan said BarkUI was touched.
+In CI the check runs as jobs side by side. `check/jobs.mjs` splits the part folders into the fewest groups of at most 5 parts, their sizes within one of each other, and the job matrix in `barkui.yml` reads that list; no list is written by hand. The heaviest parts are spread apart: each part weighs its seconds on CI's hosted runner in one run (`check/part-weights.mjs`, run 47001893253), a part with no reading weighs the median reading, and the parts are dealt out heaviest first (equal weights by name), each to the lightest group by summed weight among those that hold the fewest parts so far (equal loads: the lower group number), each group listing its parts in name order. So the heaviest parts go one to a group before any group takes a second, and a new part never ties them; the plan job names each part with no reading on its log, and its reading is written into `check/part-weights.mjs` by hand. The plan, each job and the closing check compute the split again from the same checkout and must agree. Every job reads its parts on the page of every part folder, with the full stylesheet, SDK modules, demos and form controls. A name shared across stages fails if it names two forms, two controls in one form, or two controls outside any form. Each part is read on a copy of that page whose other stages carry `hidden` except the one that follows it (`check/part-page.mjs`). All elements still connect and all demos still run. The browser draws only the part under check and the one that follows it. The check then compares the part's stage on the page with every stage drawn, with and without paint from the stages hidden during its readings, keeping their layout. A pixel whose colour moves by more than 8 of 255 in any channel turns the part red (`check/stage-overlap.mjs`, `TOLERANCE`): taking the other stages' paint out moves the part's own anti-aliased edges by 1 to 3 of 255, which no viewer sees, and the design's faintest shadow moves pixels by about 10 to 25. This comparison reads the base surface at 1440px and 390px in every skin and scheme. The final proof page shows the group's stages and their followers. Each part's lines give its seconds against its limit, and the job's last lines name every part that used more than two thirds of it. A job's ceiling stays where it is whatever the folder holds. One closing check (its name is `AGGREGATE` in `check/jobs.mjs`) always runs and is red when the plan, any group or any selftest job is red, cancelled, missing, or skipped while the plan said BarkUI was touched.
 
 The selftest copies one part, so its time does not grow with the parts folder. It runs as 6 jobs side by side, and one rule in `check/jobs.mjs` (`selftestJob`) assigns each case to one job. The `views` job runs the cases that read the wide or phone views and drive no states, direct readings among them, but for those that read every surface, which the `surfaces` job runs alongside the direct at-rest cases. The `layers` job runs the other direct readings and top-layer cases, including skipped captures. The `open` job reads named boxes open with a planted sheet. The `states` job runs the remaining driven state cases. The `rest` job runs the direct cross-group checks and every other case. A test holds that the jobs together run every case, each once. On CI's hosted runner the selftest's views job took 201 s; it may take at most 1.5 times that, 302 s, 50% of its 10-minute step in CI, and stops, failing, once it passes that. On CI's hosted runner the selftest's rest job took 91 s; it may take at most 1.5 times that, 137 s, 23% of its 10-minute step in CI, and stops, failing, once it passes that. On CI's hosted runner the selftest's layers job took 133 s; it may take at most 1.5 times that, 200 s, 33% of its 10-minute step in CI, and stops, failing, once it passes that. On CI's hosted runner the selftest's surfaces job took 185 s; it may take at most 1.5 times that, 278 s, 46% of its 10-minute step in CI, and stops, failing, once it passes that. On CI's hosted runner the selftest's states job took 137 s; it may take at most 1.5 times that, 206 s, 34% of its 10-minute step in CI, and stops, failing, once it passes that. On CI's hosted runner the selftest's open job took 108 s; it may take at most 1.5 times that, 162 s, 27% of its 10-minute step in CI, and stops, failing, once it passes that. Each ceiling stays at or under 80% of its step, and no reading makes a job's ceiling higher than the one that stands (views 315 s, rest 252 s, layers 218 s; a job split off another stands under the ceiling of the job it came from): a test holds each reading to it, and a job that would pass it is split again, never given a higher ceiling or a longer step. Every case runs under one limit of 60 s (`CASE_SECONDS`), and none carries its own; each case's reading on CI's hosted runner (`check/case-readings.mjs`) sits under 80% of it, 48 s, and a test names any case that reaches it. A case that outgrows that share is unfolded into runs, each of its rows in exactly one, never given a longer limit.
 <!-- /capacity -->

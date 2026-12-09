@@ -107,12 +107,8 @@ defmodule Barkpark.Audit do
         end
       end)
 
-    # POST-COMMIT: bridge to any auth-event webhook subscriptions (era-w7).
-    # Deliberately outside the advisory-locked transaction — a slow endpoint or
-    # a webhook error must never block or roll back the audit chain. Best-effort
-    # + isolated: dispatch spawns its own supervised tasks and can't crash emit.
     with {:ok, %Event{} = event} <- result do
-      safe_bridge(event)
+      Repo.after_commit(fn -> safe_bridge(event) end)
     end
 
     result
@@ -198,18 +194,16 @@ defmodule Barkpark.Audit do
     events = Process.delete(@flushed_key) || []
 
     if outcome == :committed and events != [] do
-      # The bridge's subscription lookup is a query per row; a batch's rows
-      # take it on a supervised task, off the request, as `emit/1`'s single
-      # row takes its delivery. Inline where the bridge itself runs inline
-      # (`:audit_dispatch_async` false, config/test.exs).
-      if Application.get_env(:barkpark, :audit_dispatch_async, true) do
-        {:ok, _} =
+      Repo.after_commit(fn ->
+        # A batch runs its per-event subscription queries off the request.
+        if Application.get_env(:barkpark, :audit_dispatch_async, true) do
           Task.Supervisor.start_child(Barkpark.TaskSupervisor, fn ->
             Enum.each(events, &safe_bridge/1)
           end)
-      else
-        Enum.each(events, &safe_bridge/1)
-      end
+        else
+          Enum.each(events, &safe_bridge/1)
+        end
+      end)
     end
 
     :ok
@@ -246,11 +240,7 @@ defmodule Barkpark.Audit do
     # and the insert, not for its validation.
     prepared
     |> Enum.map(&elem(&1, 0))
-    |> Enum.uniq()
-    |> Enum.map(&lock_key/1)
-    |> Enum.uniq()
-    |> Enum.sort()
-    |> Enum.each(&advisory_lock/1)
+    |> lock_chains!()
 
     {entries, _tails} =
       Enum.map_reduce(prepared, %{}, fn {ws, canonical, entry}, tails ->
@@ -297,8 +287,12 @@ defmodule Barkpark.Audit do
     _, _ -> :ok
   end
 
-  defp safe_bridge(event) do
-    Barkpark.Webhooks.Dispatcher.dispatch_audit_async(event)
+  defp safe_bridge(%Event{id: id} = event) do
+    # A SQL savepoint rollback can remove this row without clearing the
+    # process-local callback queue when the outer transaction commits.
+    if Repo.exists?(from e in Event, where: e.id == ^id) do
+      Barkpark.Webhooks.Dispatcher.dispatch_audit_async(event)
+    end
   rescue
     _ -> :ok
   catch
@@ -311,13 +305,16 @@ defmodule Barkpark.Audit do
   """
   @spec verify_chain(String.t() | nil) :: :ok | {:error, {:broken_at, term()}}
   def verify_chain(workspace_id) do
-    Repo.all(
+    query =
       from e in Event,
         where:
           fragment("? IS NOT DISTINCT FROM ?", e.workspace_id, type(^workspace_id, Ecto.UUID)),
         order_by: [asc: e.id]
-    )
-    |> Chain.verify()
+
+    # Bundle merges verify in their write transaction. Stream the chain to keep
+    # memory bounded during large restores.
+    rows = if Repo.in_transaction?(), do: Repo.stream(query), else: Repo.all(query)
+    Chain.verify(rows)
   end
 
   @doc "The most recent audit events across all workspaces (admin activity view)."
@@ -374,6 +371,37 @@ defmodule Barkpark.Audit do
   def lock_chain!(workspace_id) do
     lock_chain(workspace_id)
     :ok
+  end
+
+  @doc "Try to take the transaction's audit-chain lock without waiting."
+  @spec try_lock_chain(String.t() | nil) :: boolean()
+  def try_lock_chain(workspace_id) do
+    %{rows: [[locked?]]} =
+      Repo.query!("SELECT pg_try_advisory_xact_lock($1::bigint)", [lock_key(workspace_id)])
+
+    locked?
+  end
+
+  @doc """
+  Lock several audit chains inside an open transaction. Take the shared
+  global and Default key first when needed, then take other workspace keys
+  in ascending order.
+  """
+  @spec lock_chains!([String.t() | nil]) :: :ok
+  def lock_chains!([]), do: :ok
+  def lock_chains!([workspace_id]), do: lock_chain!(workspace_id)
+
+  def lock_chains!(workspace_ids) do
+    global_key = lock_key(nil)
+
+    workspace_ids
+    |> Enum.map(fn
+      nil -> global_key
+      workspace_id -> lock_key(workspace_id)
+    end)
+    |> Enum.uniq()
+    |> Enum.sort_by(&{&1 != global_key, &1})
+    |> Enum.each(&advisory_lock/1)
   end
 
   # Transaction-scoped advisory lock keyed on the workspace, so concurrent

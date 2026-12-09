@@ -105,6 +105,50 @@ describe('the checker scroll count', () => {
       { kind: 'a box scrolled to a point', line: 8, held: false },
     ])
   })
+
+  it.each([
+    '=', '+=', '-=', '*=', '**=', '/=', '%=', '<<=', '>>=', '>>>=', '&=', '^=', '|=', '&&=', '||=', '??=',
+  ])('flags a scroll position written with %s', (operator) => {
+    expect(scrollActs('capture.mjs', `el.scrollTop ${operator} 1`)).toEqual([
+      { kind: 'a scroll position set', line: 1, held: false },
+    ])
+  })
+
+  it.each([
+    '++el.scrollTop',
+    '--el.scrollTop',
+    'el.scrollTop++',
+    'el.scrollTop--',
+    '(el.scrollTop) = 1',
+    '++(el.scrollTop)',
+    '[el.scrollTop] = values',
+    '[el.scrollTop = 0] = values',
+    '[...el.scrollTop] = values',
+    '({ y: [el["scrollTop"]] } = point)',
+    '({ ...el.scrollTop } = point)',
+    'for (el.scrollTop in values) {}',
+    'for (el.scrollTop of values) {}',
+    'for ({ y: el.scrollTop } of values) {}',
+  ])('flags a scroll position written in %s', (source) => {
+    expect(scrollActs('capture.mjs', source)).toEqual([
+      { kind: 'a scroll position set', line: 1, held: false },
+    ])
+  })
+
+  it.each([
+    'const position = el.scrollTop',
+    'other = el.scrollTop',
+    'el.scrollTop + 1',
+    '+el.scrollTop',
+    'const pair = [el.scrollTop]',
+    'const point = { y: el.scrollTop }',
+    '[top = el.scrollTop] = values',
+    '({ [el.scrollTop]: top } = point)',
+    'el.scrollTop.x = 1',
+    'for (const y of el.scrollTop) {}',
+  ])('ignores a scroll position read in %s', (source) => {
+    expect(scrollActs('capture.mjs', source)).toEqual([])
+  })
 })
 
 describe('the motion reader', () => {
