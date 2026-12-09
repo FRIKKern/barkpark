@@ -6,6 +6,51 @@ defmodule BarkparkWeb.Components.Fields.ArrayFieldTest do
   alias BarkparkWeb.Components.Fields.ArrayField
   alias Barkpark.Content.SchemaDefinition.Field
 
+  @switch_fixture Path.expand(
+                    "../../../../assets/paper-editor-host-tests/fixtures/nested-switch-rows.json",
+                    __DIR__
+                  )
+
+  test "the host fixture uses the typed array's rendered switch and row ids" do
+    before = %{"_type" => "row", "_key" => "first", "settings" => %{"flag" => false}}
+    target = put_in(before["_key"], "target")
+    shared = put_in(before["_key"], "k")
+
+    fixture = %{
+      "beforeMove" => switch_rows("doc[rows]", [before, target]),
+      "afterMove" => switch_rows("doc[rows]", [target]),
+      "beforeFlip" => switch_rows("doc[settings].a-b.rows", [shared]),
+      "afterFlip" => switch_rows("doc[settings].a.b.rows", [shared])
+    }
+
+    assert Jason.decode!(File.read!(@switch_fixture)) == fixture
+  end
+
+  defp switch_rows(path, rows) do
+    settings = %Field{
+      name: "settings",
+      type: "composite",
+      fields: [%Field{name: "flag", type: "boolean"}]
+    }
+
+    member = %Field{name: "row", type: "composite", fields: [settings]}
+    field = %Field{name: "rows", type: "arrayOf", of_types: %{"row" => member}}
+
+    html =
+      render_component(&ArrayField.array_field/1,
+        field: field,
+        path: path,
+        value: rows,
+        switch_doc: "post-1"
+      )
+
+    for row <- LazyHTML.query(LazyHTML.from_fragment(html), "details.bp-array-item") do
+      [id] = LazyHTML.attribute(row, "id")
+      inputs = row |> LazyHTML.query("input") |> LazyHTML.to_html()
+      %{"id" => id, "inputs" => inputs}
+    end
+  end
+
   # The task schema's acceptance_criteria shape — the checklist badge trigger.
   defp criteria_field do
     %Field{
