@@ -21,6 +21,7 @@ defmodule BarkparkWeb.ContributorSeatPublishDoorsTest do
   alias Barkpark.{Auth, Content, Repo, TenancyFixtures}
   alias Barkpark.Tenancy.Auth, as: TenancyAuth
   alias Barkpark.Tenancy.Membership
+  alias BarkparkWeb.EditorPost
 
   @dataset "production"
   @type_name "notice"
@@ -34,7 +35,10 @@ defmodule BarkparkWeb.ContributorSeatPublishDoorsTest do
           "name" => @type_name,
           "title" => "Notice",
           "visibility" => "public",
-          "fields" => [%{"name" => "title", "title" => "Title", "type" => "string"}]
+          "fields" => [
+            %{"name" => "title", "title" => "Title", "type" => "string"},
+            %{"name" => "link", "type" => "reference", "to" => [%{"type" => @type_name}]}
+          ]
         },
         @dataset
       )
@@ -74,6 +78,22 @@ defmodule BarkparkWeb.ContributorSeatPublishDoorsTest do
   defp create_published!(id) do
     create_draft!(id)
     {:ok, _} = Content.publish_document(id, @type_name, @dataset)
+  end
+
+  defp referrer!(id) do
+    {:ok, referrer} =
+      Content.create_document(
+        @type_name,
+        %{
+          "doc_id" => new_id(),
+          "title" => "Referrer",
+          "content" => %{"link" => %{"_type" => "reference", "_ref" => id}}
+        },
+        @dataset
+      )
+
+    {:ok, stored} = Content.get_document(referrer.doc_id, @type_name, @dataset)
+    stored
   end
 
   defp published?(id), do: match?({:ok, _}, Content.get_document(id, @type_name, @dataset))
@@ -260,7 +280,7 @@ defmodule BarkparkWeb.ContributorSeatPublishDoorsTest do
   end
 
   describe "Studio" do
-    test "the Publish button is refused for a contributor", %{conn: conn, ws_id: ws_id} do
+    test "a contributor cannot see or push Publish", %{conn: conn, ws_id: ws_id} do
       {raw, _} = seated_token(ws_id, "contributor")
       id = new_id()
       create_draft!(id)
@@ -272,6 +292,7 @@ defmodule BarkparkWeb.ContributorSeatPublishDoorsTest do
 
       assert html =~ "cannot publish"
       refute published?(id)
+      refute has_element?(view, ~s(button[phx-click="publish"]))
     end
 
     test "the LiveView gate refuses publish and unpublish before any handler runs",
@@ -287,6 +308,102 @@ defmodule BarkparkWeb.ContributorSeatPublishDoorsTest do
       html = BarkparkWeb.EditorPost.press(view, "confirm-unpublish")
       assert html =~ "cannot publish"
       assert published?(id)
+      refute has_element?(view, ~s(button[phx-click="unpublish"]))
+      refute has_element?(view, ~s(button[phx-click="delete-doc"]))
+
+      referrer = referrer!(id)
+      assert {:ok, published} = Content.get_document(id, @type_name, @dataset)
+
+      params = Map.put(EditorPost.mark(view), "disconnect", "true")
+      assert render_hook(view, "confirm-delete", params) =~ "cannot publish"
+      assert {:ok, ^published} = Content.get_document(id, @type_name, @dataset)
+      assert {:ok, ^referrer} = Content.get_document(referrer.doc_id, @type_name, @dataset)
+    end
+
+    test "a publish between the gate and delete leaves the referrer unchanged",
+         %{conn: conn, ws_id: ws_id} do
+      {raw, _} = seated_token(ws_id, "contributor")
+      id = new_id()
+      create_draft!(id)
+      referrer = referrer!(id)
+
+      conn = init_test_session(conn, %{"api_token" => raw})
+      {:ok, view, _} = live(conn, scoped_studio("/d/#{@dataset}/studio/#{@type_name}/#{id}"))
+      test_pid = self()
+
+      # Place the other writer's publish after the Caps preflight and before
+      # the delete handler, so the interleaving doesn't depend on timing.
+      :sys.replace_state(view.pid, fn state ->
+        socket =
+          Phoenix.LiveView.attach_hook(state.socket, :publish_before_delete, :handle_event, fn
+            "confirm-delete", _, socket ->
+              {:ok, published} = Content.publish_document(id, @type_name, @dataset)
+              send(test_pid, {:published, published})
+              {:cont, socket}
+
+            _, _, socket ->
+              {:cont, socket}
+          end)
+
+        %{state | socket: socket}
+      end)
+
+      render_hook(view, "confirm-delete", Map.put(EditorPost.mark(view), "disconnect", "true"))
+
+      assert_received {:published, published}
+      assert {:ok, ^referrer} = Content.get_document(referrer.doc_id, @type_name, @dataset)
+      assert {:ok, %{rev: rev, content: content}} = Content.get_document(id, @type_name, @dataset)
+      assert {rev, content} == {published.rev, published.content}
+
+      assert {:error, :not_found} =
+               Content.get_document(Content.draft_id(id), @type_name, @dataset)
+    end
+
+    for event <- ~w(discard-draft confirm-discard) do
+      test "a contributor cannot #{event} on a published document",
+           %{conn: conn, ws_id: ws_id} do
+        {raw, _} = seated_token(ws_id, "contributor")
+        id = new_id()
+        create_published!(id)
+        {:ok, _} = create_draft!(id)
+        {:ok, draft} = Content.get_document(Content.draft_id(id), @type_name, @dataset)
+        {:ok, published} = Content.get_document(id, @type_name, @dataset)
+
+        conn = init_test_session(conn, %{"api_token" => raw})
+
+        {:ok, view, _} =
+          live(conn, scoped_studio("/d/#{@dataset}/studio/#{@type_name}/#{draft.doc_id}"))
+
+        html = render_hook(view, unquote(event), EditorPost.mark(view))
+
+        assert {:ok, ^draft} = Content.get_document(draft.doc_id, @type_name, @dataset)
+        assert {:ok, ^published} = Content.get_document(id, @type_name, @dataset)
+        refute html =~ ~s(data-test-id="discard-draft-modal")
+        assert html =~ "cannot publish"
+      end
+    end
+
+    test "a contributor can remove their own never-published draft",
+         %{conn: conn, ws_id: ws_id} do
+      {raw, token} = seated_token(ws_id, "contributor")
+      id = new_id()
+
+      {:ok, draft} =
+        Content.create_document(@type_name, %{"doc_id" => id, "title" => "Draft"}, @dataset,
+          workspace_id: ws_id,
+          caller_context: Content.CallerContext.from_token(token)
+        )
+
+      conn = init_test_session(conn, %{"api_token" => raw})
+      {:ok, view, _} = live(conn, scoped_studio("/d/#{@dataset}/studio/#{@type_name}/#{id}"))
+
+      referrer = referrer!(id)
+      render_hook(view, "confirm-delete", Map.put(EditorPost.mark(view), "disconnect", "true"))
+      assert {:ok, disconnected} = Content.get_document(referrer.doc_id, @type_name, @dataset)
+      assert disconnected.content == Map.delete(referrer.content, "link")
+
+      assert {:error, :not_found} = Content.get_document(draft.doc_id, @type_name, @dataset)
+      assert {:error, :not_found} = Content.get_document(id, @type_name, @dataset)
     end
 
     test "the gate's own question: Caps.publish_refused?/1 on the socket assigns",
@@ -317,16 +434,19 @@ defmodule BarkparkWeb.ContributorSeatPublishDoorsTest do
       assert draft.title == "Edited"
     end
 
-    test "the Publish button works for a member (control)", %{conn: conn, ws_id: ws_id} do
-      {raw, _} = seated_token(ws_id, "member")
-      id = new_id()
-      create_draft!(id)
+    for role <- ~w(owner admin member) do
+      test "the Publish button works for a #{role}", %{conn: conn, ws_id: ws_id} do
+        {raw, _} = seated_token(ws_id, unquote(role))
+        id = new_id()
+        create_draft!(id)
 
-      conn = init_test_session(conn, %{"api_token" => raw})
-      {:ok, view, _} = live(conn, scoped_studio("/d/#{@dataset}/studio/#{@type_name}/#{id}"))
+        conn = init_test_session(conn, %{"api_token" => raw})
+        {:ok, view, _} = live(conn, scoped_studio("/d/#{@dataset}/studio/#{@type_name}/#{id}"))
 
-      BarkparkWeb.EditorPost.press(view, "publish")
-      assert published?(id)
+        assert has_element?(view, ~s(button[phx-click="publish"]))
+        BarkparkWeb.EditorPost.press(view, "publish")
+        assert published?(id)
+      end
     end
   end
 

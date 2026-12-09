@@ -150,16 +150,11 @@ defmodule BarkparkWeb.Studio.StudioLive.Components.PaperEditor do
   # neither) keeps the quiet, unhalted footer.
   attr(:save_status, :string, default: "")
   attr(:paper_halt, :string, default: nil)
-  # Paper masters (task-3b6e562e916c8ce4). A LIST (possibly empty) turns the
-  # masters affordances on: the `[data-paper-masters]` carrier the canvas slash
-  # menu reads its Masters group from, the canvas block menu's "Save as
-  # master", and the boundary toolbar's save button. `nil` (the default — the
-  # public reader, the Beta document editor, a pane that may not write) renders
-  # none of them, so those surfaces are byte-unchanged.
+  # A list of masters, possibly empty, enables inserting masters from the
+  # canvas. Saving a new master also requires permission to publish.
   attr(:masters, :any, default: nil)
-  # The masters implementation (`PaperMastersSeam.impl/1`), or nil when the
-  # plugin providing masters is off — then no Save action renders.
   attr(:masters_impl, :any, default: nil)
+  attr(:publish_refused?, :boolean, default: false)
   # Linked master instances (task-59f078a2fd248698): the open paper's
   # `%{key => prerendered_html}` render map, resolved per read in the paper's
   # tenant, or nil (then an instance shows the neutral placeholder).
@@ -348,6 +343,7 @@ defmodule BarkparkWeb.Studio.StudioLive.Components.PaperEditor do
         :if={is_list(@masters) and @canvas_on?}
         id="bp-paper-masters"
         data-paper-masters={Jason.encode!(@masters)}
+        data-publish-refused={@publish_refused?}
         data-test-id="bp-paper-masters"
         hidden
       ></div>
@@ -452,6 +448,7 @@ defmodule BarkparkWeb.Studio.StudioLive.Components.PaperEditor do
                 table_editor_target_ids={@table_editor_target_ids}
                 canvas_retained={@canvas_retained}
                 masters_impl={is_list(@masters) && @masters_impl}
+                publish_refused?={@publish_refused?}
                 master_render={@master_render}
               />
             <% {:ghosts, ghosts, anchor_id} -> %>
@@ -1051,6 +1048,7 @@ defmodule BarkparkWeb.Studio.StudioLive.Components.PaperEditor do
   attr(:table_editor_target_ids, :any, default: nil)
   attr(:canvas_retained, :any, default: nil)
   attr(:masters_impl, :any, default: nil)
+  attr(:publish_refused?, :boolean, default: false)
   attr(:master_render, :any, default: nil)
 
   def edit_block(assigns) do
@@ -1117,7 +1115,7 @@ defmodule BarkparkWeb.Studio.StudioLive.Components.PaperEditor do
                 write and masters are available (masters_impl) and the block is
                 masterable — the same refusal set `save_master/4` enforces. --%>
           <button
-            :if={@masters_impl && @masters_impl.masterable?(@block)}
+            :if={@masters_impl && !@publish_refused? && @masters_impl.masterable?(@block)}
             type="button"
             class="btn btn-ghost btn-sm"
             title={gettext("Save as master")}

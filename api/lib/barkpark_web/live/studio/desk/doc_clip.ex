@@ -42,8 +42,6 @@ defmodule BarkparkWeb.Studio.Desk.DocClip do
   import Phoenix.Component, only: [assign: 3]
   import Phoenix.LiveView, only: [push_event: 3]
 
-  require Logger
-
   alias Barkpark.Content.DraftId
   alias BarkparkWeb.Studio.Desk.DocUndo
   alias BarkparkWeb.Studio.Desk.FieldActions
@@ -104,17 +102,17 @@ defmodule BarkparkWeb.Studio.Desk.DocClip do
 
   @doc "The document's clipboard events: `desk-doc-copy` and `desk-doc-paste`."
   def handle_event("desk-doc-copy", _params, %{assigns: %{editor_doc: %{}}} = socket) do
-    case fresh_viewer(socket) do
-      {:ok, viewer} ->
-        socket = LiveRefresh.sync_viewer_with_refs(socket, viewer)
+    case ViewerClamp.recheck_desk_viewer(socket, "desk doc copy") do
+      {:ok, viewer, checked} ->
+        socket = LiveRefresh.sync_viewer_with_refs(checked, viewer)
 
         case copy(socket.assigns, viewer) do
           nil -> {:noreply, socket}
           answer -> {:noreply, push_event(socket, @copied, answer)}
         end
 
-      :error ->
-        {:noreply, socket}
+      {:error, checked} ->
+        {:noreply, checked}
     end
   end
 
@@ -131,17 +129,6 @@ defmodule BarkparkWeb.Studio.Desk.DocClip do
   def handle_event(_event, _params, socket), do: {:noreply, socket}
 
   # ── Copy ────────────────────────────────────────────────────────────────
-
-  defp fresh_viewer(socket) do
-    {:ok, ViewerClamp.viewer(socket)}
-  rescue
-    e in [DBConnection.ConnectionError, Postgrex.Error, Ecto.QueryError] ->
-      Logger.warning(
-        "desk doc copy: viewer not asked, the store failed: " <> Exception.message(e)
-      )
-
-      :error
-  end
 
   defp copy(%{editor_doc: %{}} = assigns, viewer) do
     doc =

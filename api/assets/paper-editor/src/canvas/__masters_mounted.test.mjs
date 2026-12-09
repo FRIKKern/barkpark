@@ -224,6 +224,17 @@ try {
       assert.deepEqual(saves, [{ block_id: "p-b" }]);
     });
 
+    const carrier = canvas.closest(".bp-paper-editor").querySelector("[data-paper-masters]");
+    carrier.setAttribute("data-publish-refused", "");
+    handle._index = 1;
+    handle._openMenu();
+    check("a contributor can insert masters but cannot save one", () => {
+      assert.equal(handle._menu.querySelector('[data-action="save-master"]'), null);
+      assert.equal(readMasterItems(carrier.parentElement).length, 2);
+    });
+    handle._closeMenu();
+    carrier.removeAttribute("data-publish-refused");
+
     // A just-inserted (never confirmed) block is not offered. Built with a null
     // id — the new-block signal the canvas mints an id for on emit.
     const editor = canvas._editor;
