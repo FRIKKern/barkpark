@@ -174,12 +174,8 @@ defmodule BarkparkWeb.LiveAuth do
       |> assign(:api_token_credential_present?, token_credential_present?)
       |> arm_session_teardown(session)
 
-    resolved =
-      if explicit_present? do
-        credential
-      else
-        Auth.resolve_session_credential(nil, dev_browser_token_fallback())
-      end
+    {socket, resolved} =
+      if explicit_present?, do: {socket, credential}, else: resolve_dev_credential(socket)
 
     {:cont, socket} =
       case resolved do
@@ -187,8 +183,7 @@ defmodule BarkparkWeb.LiveAuth do
           {:cont,
            socket
            |> assign(:api_token, api_token)
-           |> assign(:api_token_raw, raw)
-           |> arm_revocation_teardown(api_token)}
+           |> assign(:api_token_raw, raw)}
 
         :error ->
           {:cont,
@@ -213,10 +208,11 @@ defmodule BarkparkWeb.LiveAuth do
     session_id = session["api_token_session"]
     # Subscribe before verifying so a concurrent logout either reaches this
     # process or has already deleted the row when verification runs.
-    socket = arm_token_session_teardown(socket, session_id)
-    credential = browser_credential(session)
+    socket = arm_token_session_teardown(socket, session_id, session["api_token"])
+    {socket, credential} = watch_bearer(socket, browser_credential(session))
 
-    if credential == :error and connected?(socket) and not blank?(session_id) do
+    if credential == :error and connected?(socket) and not blank?(session_id) and
+         is_nil(user_from_session(session)) do
       put_denial_locale(params, session)
       signed_out(socket)
     else
@@ -272,7 +268,7 @@ defmodule BarkparkWeb.LiveAuth do
   #
   # Mix is a build-time tool; `mix release` does not ship it (see
   # `cloud/lib/barkpark_cloud/release.ex`, whose moduledoc says so outright).
-  # `authorize/4` and `scoped_admin_candidates/1` call this UNCONDITIONALLY, so
+  # `resolve_dev_credential/1` calls this in every environment, so
   # every `:admin`/`:ops`/`:scoped_admin` Studio mount 500'd in the Docker image
   # while both `mix phx.server` paths — local dev AND the Hetzner systemd prod
   # box, which runs `mix phx.server`, not a release — never saw it. That split
@@ -346,7 +342,8 @@ defmodule BarkparkWeb.LiveAuth do
   end
 
   defp authorize(socket, session, credential, allowed_perms, denial_flash) do
-    candidates = [Auth.resolve_session_credential(nil, dev_browser_token_fallback()), credential]
+    {socket, dev_credential} = resolve_dev_credential(socket)
+    candidates = [dev_credential, credential]
 
     granted =
       Enum.find_value(candidates, fn
@@ -362,44 +359,49 @@ defmodule BarkparkWeb.LiveAuth do
         authorize_user(socket, session, denial_flash)
 
       api_token ->
-        {:cont, socket |> assign(:api_token, api_token) |> arm_revocation_teardown(api_token)}
+        {:cont, assign(socket, :api_token, api_token)}
     end
   end
 
-  # ── Revocation reaches an OPEN LiveView too (r4a realtime authz sweep) ─────
-  #
-  # `Auth.revoke_token/1` (and SCIM's bulk revoke) broadcast "disconnect" on
-  # `UserSocket.disconnect_topic/1`, but only the search WebSocket listened. A
-  # LiveView verified its bearer once, at mount, so a revoked token kept a
-  # Studio socket reading — panes, navigation, live document pushes — until
-  # the browser reconnected. A connected socket now subscribes to the same
-  # topic and, on that broadcast, leaves through a full redirect to /login
-  # (where the dead token no longer verifies). Idempotent per process.
   @doc false
-  def arm_revocation_teardown(socket, %Auth.ApiToken{id: id}) when is_binary(id) do
-    if connected?(socket) and not Map.get(socket.assigns, :revocation_teardown_armed?, false) do
-      Phoenix.PubSub.subscribe(Barkpark.PubSub, BarkparkWeb.UserSocket.disconnect_topic(id))
+  def resolve_dev_credential(socket) do
+    watch_bearer(socket, Auth.resolve_session_credential(nil, dev_browser_token_fallback()))
+  end
 
-      socket
-      |> assign(:revocation_teardown_armed?, true)
-      |> ensure_teardown_hook()
+  defp watch_bearer(socket, {:ok, %Auth.ApiToken{id: id} = token, _raw} = credential) do
+    watched = Map.get(socket.assigns, :watched_bearer_ids, [])
+
+    if connected?(socket) and id not in watched do
+      topic = BarkparkWeb.UserSocket.disconnect_topic(id)
+      Phoenix.PubSub.subscribe(Barkpark.PubSub, topic)
+
+      # Revocation can commit between the initial verification and the
+      # subscription. Once subscribed, any later revocation reaches the view.
+      if Auth.token_live?(token) do
+        socket = socket |> assign(:watched_bearer_ids, [id | watched]) |> ensure_teardown_hook()
+        {socket, credential}
+      else
+        Phoenix.PubSub.unsubscribe(Barkpark.PubSub, topic)
+        {socket, :error}
+      end
     else
-      socket
+      {socket, credential}
     end
   end
 
-  def arm_revocation_teardown(socket, _token), do: socket
+  defp watch_bearer(socket, :error), do: {socket, :error}
 
-  defp arm_token_session_teardown(socket, session_id) do
-    if connected?(socket) and not blank?(session_id) and
-         not Map.get(socket.assigns, :token_session_teardown_armed?, false) do
-      socket.endpoint.subscribe(Auth.TokenSession.socket_id(session_id))
+  defp arm_token_session_teardown(socket, session_id, legacy_raw) do
+    with true <- connected?(socket),
+         nil <- socket.assigns[:token_sign_out_topic],
+         topic when is_binary(topic) <- Auth.TokenSession.sign_out_topic(session_id, legacy_raw) do
+      socket.endpoint.subscribe(topic)
 
       socket
-      |> assign(:token_session_teardown_armed?, true)
+      |> assign(:token_sign_out_topic, topic)
       |> ensure_teardown_hook()
     else
-      socket
+      _ -> socket
     end
   end
 
@@ -451,15 +453,15 @@ defmodule BarkparkWeb.LiveAuth do
   end
 
   defp revocation_teardown(
-         %Phoenix.Socket.Broadcast{event: "disconnect", topic: "user_socket:token_session:" <> _},
-         socket
+         %Phoenix.Socket.Broadcast{event: "signed_out", topic: topic},
+         %{assigns: %{token_sign_out_topic: topic, api_token: %Auth.ApiToken{}}} = socket
        ) do
     signed_out(socket)
   end
 
   defp revocation_teardown(
-         %Phoenix.Socket.Broadcast{event: "disconnect", topic: "user_socket:" <> _},
-         socket
+         %Phoenix.Socket.Broadcast{event: "disconnect", topic: "user_socket:" <> id},
+         %{assigns: %{api_token: %Auth.ApiToken{id: id}}} = socket
        ) do
     {:halt,
      socket
@@ -515,8 +517,10 @@ defmodule BarkparkWeb.LiveAuth do
   # ([[local-dev-host-is-admin]]); `dev_browser_token_fallback/0` is nil
   # outside :dev, so the exemption is inert in test/prod.
   defp scoped_admin_authorize(socket, session, ws, credential) do
+    {socket, dev_credential} = resolve_dev_credential(socket)
+
     granted =
-      Enum.find_value(scoped_admin_candidates(credential), fn
+      Enum.find_value([{:dev_root, dev_credential}, {:session, credential}], fn
         {kind, {:ok, api_token, _raw}} ->
           if scoped_admin_grant?(kind, api_token, ws), do: api_token
 
@@ -529,7 +533,7 @@ defmodule BarkparkWeb.LiveAuth do
         scoped_admin_authorize_user(socket, session, ws)
 
       api_token ->
-        {:cont, socket |> assign(:api_token, api_token) |> arm_revocation_teardown(api_token)}
+        {:cont, assign(socket, :api_token, api_token)}
     end
   end
 
@@ -546,7 +550,9 @@ defmodule BarkparkWeb.LiveAuth do
       else
         case scoped_target_workspace(params) do
           %{id: _} = target ->
-            case scoped_admin_authorize(socket, session, target, browser_credential(session)) do
+            {socket, credential} = watch_bearer(socket, browser_credential(session))
+
+            case scoped_admin_authorize(socket, session, target, credential) do
               {:cont, socket} ->
                 {:cont, assign(socket, :scoped_admin_workspace_slug, target.slug)}
 
@@ -559,13 +565,6 @@ defmodule BarkparkWeb.LiveAuth do
         end
       end
     end)
-  end
-
-  defp scoped_admin_candidates(credential) do
-    [
-      {:dev_root, Auth.resolve_session_credential(nil, dev_browser_token_fallback())},
-      {:session, credential}
-    ]
   end
 
   defp scoped_admin_grant?(:dev_root, api_token, _ws),

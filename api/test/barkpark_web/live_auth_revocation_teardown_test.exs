@@ -55,6 +55,54 @@ defmodule BarkparkWeb.LiveAuthRevocationTeardownTest do
     assert_redirect(view, "/login", 2_000)
   end
 
+  test "a mount refuses a bearer revoked during its verification", %{ws: ws} do
+    {raw, token} = token!(ws, ["read", "write"], "member")
+    {:ok, session_id} = Auth.create_token_session(raw, token)
+    handler = {__MODULE__, self()}
+    Process.put(handler, token)
+
+    :ok =
+      :telemetry.attach(
+        handler,
+        [:barkpark, :repo, :query],
+        &__MODULE__.revoke_after_verification/4,
+        handler
+      )
+
+    on_exit(fn -> :telemetry.detach(handler) end)
+
+    socket = %Phoenix.LiveView.Socket{
+      endpoint: @endpoint,
+      transport_pid: self(),
+      private: %{lifecycle: %Phoenix.LiveView.Lifecycle{}},
+      assigns: %{__changed__: %{}, flash: %{}}
+    }
+
+    result =
+      BarkparkWeb.LiveAuth.on_mount(
+        :fetch_api_token,
+        %{"workspace_slug" => ws.slug},
+        %{"api_token_session" => session_id},
+        socket
+      )
+
+    assert_received :revoked_during_verification
+    assert {:halt, %{redirected: {:redirect, %{to: "/login"}}}} = result
+  end
+
+  def revoke_after_verification(_event, _measurements, metadata, handler) do
+    case metadata do
+      %{source: "api_tokens", query: "SELECT " <> _, result: {:ok, %{num_rows: 1}}} ->
+        if token = Process.delete(handler) do
+          {:ok, _} = Auth.revoke_token(token)
+          send(self(), :revoked_during_verification)
+        end
+
+      _ ->
+        :ok
+    end
+  end
+
   test "a live token's Studio socket stays up (control)", %{conn: conn, ws: ws} do
     {raw, _tok} = token!(ws, ["read", "write"], "member")
     conn = Plug.Test.init_test_session(conn, %{"api_token" => raw})

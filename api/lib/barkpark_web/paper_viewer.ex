@@ -137,12 +137,11 @@ defmodule BarkparkWeb.PaperViewer do
     with {:ok, socket, credential} <-
            BarkparkWeb.LiveAuth.resolve_browser_credential(params, session, socket) do
       user = user_from_session(session)
-      {token, raw} = token_from_session(session, credential)
+      {socket, token, raw} = token_from_session(session, socket, credential)
       share_grant = resolve_share_grant(session)
 
       {:cont,
        socket
-       |> BarkparkWeb.LiveAuth.arm_revocation_teardown(token)
        |> assign(:current_user, user)
        |> assign(:api_token, token)
        |> assign(:api_token_raw, raw)
@@ -409,30 +408,22 @@ defmodule BarkparkWeb.PaperViewer do
     end
   end
 
-  # `{token, raw}` — the verified struct and the raw string it verified from.
-  # `{nil, ""}` for every absent / unverifiable credential, so the raw value is
-  # never echoed back for a token the server did not accept.
-  defp token_from_session(session, credential) do
+  # Keep the socket from dev credential resolution so it retains its
+  # revocation subscription.
+  defp token_from_session(session, socket, credential) do
     session_id = session["api_token_session"]
     legacy_raw = session["api_token"]
 
-    resolved =
+    {socket, resolved} =
       if Auth.session_credential_present?(session_id, legacy_raw) do
-        credential
+        {socket, credential}
       else
-        Auth.resolve_session_credential(nil, dev_browser_token_fallback())
+        BarkparkWeb.LiveAuth.resolve_dev_credential(socket)
       end
 
     case resolved do
-      {:ok, %ApiToken{} = token, raw} -> {token, raw}
-      :error -> {nil, ""}
-    end
-  end
-
-  defp dev_browser_token_fallback do
-    case Application.get_env(:barkpark, :dev_browser_token) do
-      raw when is_binary(raw) and raw != "" -> raw
-      _ -> nil
+      {:ok, %ApiToken{} = token, raw} -> {socket, token, raw}
+      :error -> {socket, nil, ""}
     end
   end
 end

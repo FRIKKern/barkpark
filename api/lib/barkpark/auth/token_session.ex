@@ -52,28 +52,42 @@ defmodule Barkpark.Auth.TokenSession do
     |> unique_constraint(:session_hash)
   end
 
-  @doc "Phoenix socket id for one browser token session."
-  @spec socket_id(binary()) :: binary()
-  def socket_id(session_id), do: socket_topic(hash_token(session_id))
+  @doc "LiveView sign-out topic for the browser's effective token credential."
+  @spec sign_out_topic(term(), term()) :: binary() | nil
+  def sign_out_topic(session_id, _legacy_raw) when is_binary(session_id) and session_id != "",
+    do: session_topic(hash_token(session_id))
+
+  def sign_out_topic(_session_id, legacy_raw) when is_binary(legacy_raw) and legacy_raw != "",
+    do: "live_auth:legacy_token:" <> Barkpark.Auth.ApiToken.hash_token(legacy_raw)
+
+  def sign_out_topic(_session_id, _legacy_raw), do: nil
+
+  @doc false
+  def disconnect_legacy(raw) do
+    if topic = sign_out_topic(nil, raw), do: broadcast_sign_out(topic)
+    :ok
+  end
 
   @doc false
   def delete_and_disconnect(query) do
     {count, hashes} =
       Barkpark.Repo.delete_all(from session in query, select: session.session_hash)
 
-    Enum.each(hashes, &disconnect/1)
+    Enum.each(hashes, &broadcast_sign_out(session_topic(&1)))
     count
   end
 
-  defp disconnect(hash) do
-    BarkparkWeb.Endpoint.broadcast(socket_topic(hash), "disconnect", %{})
+  # The LiveView sends its redirect before closing its channel. Disconnecting
+  # the transport here could drop that redirect and its flash.
+  defp broadcast_sign_out(topic) do
+    BarkparkWeb.Endpoint.broadcast(topic, "signed_out", %{})
   rescue
     _ -> :ok
   catch
     _, _ -> :ok
   end
 
-  defp socket_topic(hash), do: "user_socket:token_session:" <> hash
+  defp session_topic(hash), do: "live_auth:token_session:" <> hash
 
   @doc "Hash an opaque session id for storage / lookup (SHA-256, lowercase hex)."
   @spec hash_token(binary()) :: String.t()

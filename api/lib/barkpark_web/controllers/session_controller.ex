@@ -91,7 +91,8 @@ defmodule BarkparkWeb.SessionController do
     |> LoginReturn.forget()
     |> configure_session(renew: true)
     |> put_session("api_token_session", session_id)
-    |> put_session("live_socket_id", Barkpark.Auth.TokenSession.socket_id(session_id))
+    |> delete_session("live_socket_id")
+    |> delete_session("api_token")
     |> put_flash(:info, gettext("Signed in."))
     |> redirect(to: return_to)
   end
@@ -197,17 +198,7 @@ defmodule BarkparkWeb.SessionController do
         if refused = SessionIssuer.policy_refusal(conn, user, "cloud") do
           refused
         else
-          {:ok, token} =
-            Barkpark.Accounts.create_user_session_token(user, SessionIssuer.actor_opts(conn))
-
-          return_to = LoginReturn.path(conn)
-
-          conn
-          |> LoginReturn.forget()
-          |> configure_session(renew: true)
-          |> put_session("user_session", token)
-          |> put_flash(:info, gettext("Signed in."))
-          |> redirect(to: return_to)
+          mint_user_session(conn, user, LoginReturn.path(conn), [])
         end
 
       {:ok, raw_api_token} when is_binary(raw_api_token) ->
@@ -618,6 +609,9 @@ defmodule BarkparkWeb.SessionController do
     conn
     |> LoginReturn.forget()
     |> configure_session(renew: true)
+    |> delete_session("api_token_session")
+    |> delete_session("api_token")
+    |> delete_session("live_socket_id")
     |> put_session("user_session", token)
     |> put_flash(:info, gettext("Signed in."))
     |> redirect(to: return_to)
@@ -641,9 +635,8 @@ defmodule BarkparkWeb.SessionController do
     # bearer, so logout DELETES that row — a copied `_barkpark_key` cookie
     # stops authenticating the instant the user signs out, not merely when
     # the cookie itself expires or the token is separately revoked. The
-    # legacy `session["api_token"]` key (a cookie minted before this change)
-    # still needs no server-side revocation: dropping the cookie IS the whole
-    # grant for that one-release transition case, same as before.
+    # legacy cookie carried the bearer itself. Close LiveViews using that
+    # cookie without revoking the bearer used by other clients.
     token_session_revoked =
       case get_session(conn, "api_token_session") do
         session_id when is_binary(session_id) and session_id != "" ->
@@ -651,6 +644,7 @@ defmodule BarkparkWeb.SessionController do
           n
 
         _ ->
+          :ok = Barkpark.Auth.TokenSession.disconnect_legacy(get_session(conn, "api_token"))
           0
       end
 

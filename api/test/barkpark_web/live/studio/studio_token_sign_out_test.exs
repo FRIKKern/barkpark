@@ -1,9 +1,11 @@
 defmodule BarkparkWeb.Studio.StudioTokenSignOutTest do
   use BarkparkWeb.ConnCase, async: false
 
+  import Ecto.Query
   import Phoenix.LiveViewTest
+  import Barkpark.TotpTestHelper, only: [totp_code_stable!: 1]
 
-  alias Barkpark.{Auth, Content, Tenancy}
+  alias Barkpark.{Accounts, Auth, Content, Repo, Tenancy}
   alias Barkpark.Auth.TokenSession
 
   @dataset "production"
@@ -44,7 +46,7 @@ defmodule BarkparkWeb.Studio.StudioTokenSignOutTest do
     signed_in = post(conn, "/login", %{"token" => raw})
     assert redirected_to(signed_in, 302)
 
-    {:ok, signed_in: signed_in, path: path, raw: raw, token: token}
+    {:ok, signed_in: signed_in, path: path, raw: raw, token: token, workspace: workspace}
   end
 
   test "signing out in another request stops the open editor from saving", ctx do
@@ -53,18 +55,99 @@ defmodule BarkparkWeb.Studio.StudioTokenSignOutTest do
     type_title(view, "Before sign-out")
     assert stored_title() == "Before sign-out"
 
-    monitor = Process.monitor(view.pid)
     signed_out = ctx.signed_in |> recycle_scoped() |> post("/logout")
     assert signed_out.status == 302
 
-    receive do
-      {:DOWN, ^monitor, :process, _, _} -> :closed
-    after
-      1_000 -> type_title(view, "After sign-out")
-    end
+    edit_result =
+      try do
+        type_title(view, "After sign-out")
+      catch
+        :exit, {reason, _} when reason in [:noproc, :normal, :shutdown] -> :closed
+      end
 
     assert stored_title() == "Before sign-out"
+    assert edit_result == :closed or match?({:error, {:redirect, %{to: "/login"}}}, edit_result)
     assert %{"error" => "You were signed out — sign in again"} = assert_redirect(view, "/login")
+  end
+
+  unless System.get_env("BP_STUDIO_BROWSER_TEST") == "1" do
+    @tag skip: "Set BP_STUDIO_BROWSER_TEST=1 and install Playwright to run the browser test"
+  end
+
+  test "the browser receives the sign-out flash while its LiveView handles logout", ctx do
+    server = start_supervised!({Bandit, plug: @endpoint, ip: {127, 0, 0, 1}, port: 0})
+    assert {:ok, {_, port}} = ThousandIsland.listener_info(server)
+
+    handler = {__MODULE__, self()}
+
+    :ok =
+      :telemetry.attach(
+        handler,
+        [:phoenix, :live_view, :mount, :stop],
+        &__MODULE__.report_browser_mount/4,
+        self()
+      )
+
+    on_exit(fn -> :telemetry.detach(handler) end)
+
+    script = Path.expand("../../../support/studio_token_sign_out_browser.mjs", __DIR__)
+
+    browser =
+      Port.open({:spawn_executable, System.find_executable("node")}, [
+        :binary,
+        :exit_status,
+        :stderr_to_stdout,
+        args: [script, "http://localhost:#{port}", ctx.path]
+      ])
+
+    try do
+      session = fetch_cookies(recycle_scoped(ctx.signed_in)).req_cookies
+      assert Port.command(browser, Jason.encode!(session) <> "\n")
+
+      assert_receive {^browser, {:data, output}}, 15_000
+      assert output == "joined\n", output
+      assert_receive {:browser_mount, view, transport}
+      assert :ok = :sys.suspend(view)
+
+      try do
+        assert redirected_to(post(recycle_scoped(ctx.signed_in), "/logout"), 302)
+
+        # The PubSub broadcast and this system message come from the same
+        # process. The transport handles the broadcast before replying.
+        try do
+          :sys.get_state(transport)
+        catch
+          :exit, {reason, _} when reason in [:noproc, :normal, :shutdown] -> :closed
+          :exit, {{:shutdown, :disconnected}, _} -> :closed
+        end
+      after
+        if Process.alive?(view), do: :sys.resume(view)
+      end
+
+      assert browser_output(browser) == {0, ""}
+    after
+      if Port.info(browser), do: Port.close(browser)
+    end
+  end
+
+  def report_browser_mount(
+        _event,
+        _measurements,
+        %{socket: %{view: BarkparkWeb.Studio.StudioLive, transport_pid: transport}},
+        test
+      )
+      when is_pid(transport),
+      do: send(test, {:browser_mount, self(), transport})
+
+  def report_browser_mount(_event, _measurements, _metadata, _test), do: :ok
+
+  defp browser_output(browser, output \\ "") do
+    receive do
+      {^browser, {:data, data}} -> browser_output(browser, output <> data)
+      {^browser, {:exit_status, status}} -> {status, output}
+    after
+      20_000 -> flunk("Playwright did not finish: #{output}")
+    end
   end
 
   test "a stale editor cannot reconnect after sign-out", ctx do
@@ -78,14 +161,93 @@ defmodule BarkparkWeb.Studio.StudioTokenSignOutTest do
              Phoenix.LiveView.Utils.verify_flash(@endpoint, flash)
   end
 
-  test "sign-out also closes a tab from before the cookie carried a socket id", ctx do
-    old_session = %{"api_token_session" => get_session(ctx.signed_in, "api_token_session")}
+  test "sign-out closes a tab whose cookie still carries the old transport id", ctx do
+    session_id = get_session(ctx.signed_in, "api_token_session")
+
+    old_session = %{
+      "api_token_session" => session_id,
+      "live_socket_id" => "user_socket:token_session:" <> TokenSession.hash_token(session_id)
+    }
+
     conn = Plug.Test.init_test_session(scoped_conn(), old_session)
     {:ok, view, _} = live(conn, ctx.path)
 
     assert ctx.signed_in |> recycle_scoped() |> post("/logout") |> redirected_to(302)
 
     assert %{"error" => "You were signed out — sign in again"} = assert_redirect(view, "/login")
+  end
+
+  test "sign-out closes an editor using a legacy bearer cookie", ctx do
+    legacy = Plug.Test.init_test_session(scoped_conn(), %{"api_token" => ctx.raw})
+    {:ok, view, _} = live(legacy, ctx.path)
+    render_async(view, 5_000)
+    type_title(view, "Legacy editor")
+    assert stored_title() == "Legacy editor"
+
+    topic = "live_auth:legacy_token:" <> Auth.ApiToken.hash_token(ctx.raw)
+    assert :ok = @endpoint.subscribe(topic)
+
+    assert redirected_to(post(legacy, "/logout"), 302)
+    assert_received %Phoenix.Socket.Broadcast{topic: ^topic, event: "signed_out"}
+    assert %{"error" => "You were signed out — sign in again"} = assert_redirect(view, "/login")
+    assert {:ok, _} = Auth.verify_token(ctx.raw)
+  end
+
+  test "password and MFA sign-in replace expired browser token credentials", ctx do
+    session_id = get_session(ctx.signed_in, "api_token_session")
+    hash = TokenSession.hash_token(session_id)
+    expired_at = DateTime.add(DateTime.utc_now(), -1, :second)
+
+    assert {1, _} =
+             Repo.update_all(from(s in TokenSession, where: s.session_hash == ^hash),
+               set: [expires_at: expired_at]
+             )
+
+    assert :error = Auth.verify_token_session(session_id)
+
+    password = "correct-horse-battery"
+
+    {:ok, user} =
+      Accounts.register_user(%{email: "studio-sign-out@example.com", password: password})
+
+    {:ok, _} = Tenancy.Auth.create_membership(ctx.workspace.id, user.id, "admin", "user")
+    secret = NimbleTOTP.secret()
+
+    {:ok, _, [recovery_code | _]} =
+      Accounts.enable_totp(user, secret, totp_code_stable!(secret))
+
+    pending =
+      scoped_conn()
+      |> Plug.Test.init_test_session(Map.put(get_session(ctx.signed_in), "api_token", ctx.raw))
+      |> post("/login/account", %{
+        "email" => user.email,
+        "password" => password,
+        "return_to" => ctx.path
+      })
+
+    assert html_response(pending, 200) =~ "Two-step verification"
+    assert get_session(pending, "api_token_session") == session_id
+
+    signed_in =
+      pending
+      |> recycle_scoped()
+      |> post("/login/mfa", %{"recovery_code" => recovery_code, "return_to" => ctx.path})
+
+    assert redirected_to(signed_in, 302) == ctx.path
+    assert {:ok, _view, _} = live(recycle_scoped(signed_in), ctx.path)
+    refute get_session(signed_in, "api_token_session")
+    refute get_session(signed_in, "api_token")
+    refute get_session(signed_in, "live_socket_id")
+
+    # An account session minted by another sign-in door can still share an
+    # older cookie with the expired token session.
+    mixed_session = %{
+      "user_session" => get_session(signed_in, "user_session"),
+      "api_token_session" => session_id
+    }
+
+    assert {:ok, _view, _} =
+             live(Plug.Test.init_test_session(scoped_conn(), mixed_session), ctx.path)
   end
 
   test "sign-out leaves a separate sign-in with the same token connected", ctx do
@@ -112,15 +274,19 @@ defmodule BarkparkWeb.Studio.StudioTokenSignOutTest do
     end
   end
 
-  test "login registers the browser socket for a session-specific disconnect", ctx do
+  test "sign-out notifies the view without disconnecting its transport", ctx do
     session_id = get_session(ctx.signed_in, "api_token_session")
-    socket_id = "user_socket:token_session:" <> TokenSession.hash_token(session_id)
-    assert get_session(ctx.signed_in, "live_socket_id") == socket_id
-    assert :ok = @endpoint.subscribe(socket_id)
+    hash = TokenSession.hash_token(session_id)
+    topic = "live_auth:token_session:" <> hash
+    old_transport_topic = "user_socket:token_session:" <> hash
+    refute get_session(ctx.signed_in, "live_socket_id")
+    assert :ok = @endpoint.subscribe(topic)
+    assert :ok = @endpoint.subscribe(old_transport_topic)
 
     assert ctx.signed_in |> recycle_scoped() |> post("/logout") |> redirected_to(302)
 
-    assert_received %Phoenix.Socket.Broadcast{topic: ^socket_id, event: "disconnect"}
+    assert_received %Phoenix.Socket.Broadcast{topic: ^topic, event: "signed_out"}
+    refute_received %Phoenix.Socket.Broadcast{topic: ^old_transport_topic, event: "disconnect"}
   end
 
   test "the expiry sweep signs out an editor whose token session expired", ctx do

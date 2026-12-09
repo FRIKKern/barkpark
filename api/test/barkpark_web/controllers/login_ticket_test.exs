@@ -107,10 +107,7 @@ defmodule BarkparkWeb.LoginTicketTest do
       assert redirected_to(conn, 302) == "/studio"
       refute get_session(conn, "api_token")
       assert_session_resolves_to(conn, @admin_token)
-      session_id = get_session(conn, "api_token_session")
-
-      assert get_session(conn, "live_socket_id") ==
-               "user_socket:token_session:" <> Auth.TokenSession.hash_token(session_id)
+      refute get_session(conn, "live_socket_id")
 
       # One-time-link hardening headers.
       assert get_resp_header(conn, "cache-control") == ["no-store"]
