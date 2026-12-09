@@ -109,6 +109,16 @@ defmodule BarkparkWeb.PaperBindingFormsTest do
       %{paper: update_inline(paper, marked_leaf())}
     end
 
+    test "reader JSON drops stray top-level keys from a visible mark", %{paper: paper} do
+      leaf = marked_leaf()
+      stray = Map.new(~w(children content fallback text value), &{&1, "stray data"})
+      update_inline(paper, update_in(leaf, ["marks", Access.at(0)], &Map.merge(&1, stray)))
+
+      doc = api_doc(scoped_conn())
+      assert inline(doc) == leaf
+      refute Jason.encode!(doc) =~ "stray data"
+    end
+
     test "is redacted in the API and the reader HTML", %{metric_schema: target, owner: owner} do
       assert api_doc(scoped_conn())["body_html"] =~ @fallback
       {:ok, _} = restrict(target, owner)
