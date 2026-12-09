@@ -10,7 +10,7 @@ import { buildShowroom, outDir, proofPath, root, skinNames, tokensPath, uiSdkVer
 import { AT_ONCE, capacitySentence, PER_JOB } from './capacity.mjs'
 import { unread } from './coverage.mjs'
 import { readPartCss, sameAsShipped } from './cssom.mjs'
-import { limit } from './limit.mjs'
+import { partPages } from './limit.mjs'
 import { assertFormNames, noscript, phone, pressed, skinsAndSchemes, styleBaseline, surfacesOf } from './proofs.mjs'
 import { waitLine } from '../build/sheet-waits.mjs'
 import { VIEW_PAGES } from './view-pages.mjs'
@@ -118,8 +118,9 @@ export async function runCheck({ dir = partsDir, out = outDir, proofFile = proof
   const checkPart = async (part) => {
     const lines = []
     const ctx = { browser, url: pathToFileURL(pages[part.name]).href, part: part.name, face: part.json.react ? 'react' : null, errors: [], log, colourNames: variableNames(), styles: styles[part.name], surfaces, motion, states, stateScope, entries: judged.find((j) => j.name === part.name).entries, judged: new Set(), pairs: [] }
+    ctx.partPages = partPages()
     lines.push(part.name)
-    const lights = {}
+    const finishedLights = {}
     let measures = {}
     let paintFree = []
     let textOnly = []
@@ -129,26 +130,30 @@ export async function runCheck({ dir = partsDir, out = outDir, proofFile = proof
     let overlap = null
     const began = performance.now()
     try {
-      await limit(async () => {
-        if (only.includes('pressed')) ({ light: lights.pressed, steps } = await pressed(ctx, part, skins))
+      await ctx.partPages.run(async () => {
+        if (only.includes('pressed')) ({ light: finishedLights.pressed, steps } = await pressed(ctx, part, skins))
         if (wide) {
           const looks = await skinsAndSchemes(ctx, part, skins, viewPages)
           viewsLine = looks.views
-          Object.assign(lights, { skins: looks.skins, schemes: looks.schemes })
+          Object.assign(finishedLights, { skins: looks.skins, schemes: looks.schemes })
           measures = looks.measures
           paintFree = looks.paintFree
           textOnly = looks.textOnly
           undrivenRows = looks.undrivenRows
         }
-        if (only.includes('phone')) lights.phone = await phone(ctx, part, skins, viewPages)
-        if (only.includes('noscript')) lights.noscript = await noscript(ctx, part)
+        if (only.includes('phone')) finishedLights.phone = await phone(ctx, part, skins, viewPages)
+        if (only.includes('noscript')) finishedLights.noscript = await noscript(ctx, part)
         if (checkOverlap || (wide && only.includes('phone'))) {
-          overlap = await stageOverlap({ browser, part: part.name, url: pathToFileURL(built.file).href, errors: ctx.errors }, order, skins)
+          overlap = await stageOverlap({ browser, part: part.name, url: pathToFileURL(built.file).href, errors: ctx.errors, partPages: ctx.partPages }, order, skins)
         }
       }, PART_MS, `part ${part.name}`)
     } catch (e) {
-      ctx.errors.push(String(e.message).split('\n')[0])
+      if (!ctx.partPages.error) ctx.errors.push(String(e.message).split('\n')[0])
     }
+    const deadline = ctx.partPages.error?.message
+    if (deadline) ctx.errors.unshift(deadline)
+    // A timed-out proof can still finish unwinding after the contexts close.
+    const lights = { ...finishedLights }
     const ms = performance.now() - began
     for (const k of LIGHT_NAMES) if (!lights[k]) lights[k] = { pass: false, detail: only.includes(k) ? 'did not finish' : 'not run in this run' }
     // Paint from another stage first among the reasons: no light reads it, and it is why the part is red.
@@ -157,8 +162,8 @@ export async function runCheck({ dir = partsDir, out = outDir, proofFile = proof
     // Coverage, once every light has read: a rule or a driven pair no judged reading saw fails the part.
     const missed = LIGHT_NAMES.every((k) => only.includes(k)) && states && !stateScope && !ctx.errors.length ? unread(ctx) : []
     for (const m of missed) lines.push(`  ${m}`)
-    // An uncovered selftest row fails first. Then a light's own reason precedes full rule coverage.
-    const failed = undrivenRows[0] ?? ctx.errors[0] ?? offs[0] ?? missed[0]
+    // The first deadline wins, followed by uncovered selftest rows, page errors, light failures and full rule coverage.
+    const failed = deadline ?? undrivenRows[0] ?? ctx.errors[0] ?? offs[0] ?? missed[0]
     for (const [k, l] of Object.entries(lights)) lines.push(`  ${l.pass && !failed ? 'on ' : 'OFF'} ${k}: ${l.detail}`)
     if (viewsLine) lines.push(`  ${viewsLine}`)
     if (lights.phone?.views) lines.push(`  ${lights.phone.views}`)
