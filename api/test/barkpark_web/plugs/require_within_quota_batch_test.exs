@@ -170,6 +170,22 @@ defmodule BarkparkWeb.Plugs.RequireWithinQuotaBatchTest do
       assert resp.status == 200, "#{resp.status} #{resp.resp_body}"
       assert Quota.usage(ws.id) < 2
     end
+
+    test "a patch-only batch is admitted even when usage exceeds quota", ctx do
+      %{conn: conn, ws: ws, slug: slug, raw: raw} = ctx
+      seeded = mutate(conn, slug, raw, creates(2))
+      assert seeded.status == 200
+      [%{"id" => id} | _] = body(seeded)["results"]
+      assert {:ok, ws} = Quota.set_quota(ws, 1)
+
+      resp =
+        mutate(conn, slug, raw, [
+          %{"patch" => %{"id" => id, "type" => "post", "set" => %{"title" => "Edited"}}}
+        ])
+
+      assert resp.status == 200, resp.resp_body
+      assert Quota.usage(ws.id) == 2
+    end
   end
 
   describe "leg 3 — THE HARD CAP: length(mutations) is bounded" do

@@ -1,15 +1,13 @@
-import { appendFileSync, cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { appendFileSync, cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { createContext, runInContext } from 'node:vm'
 import { afterAll, afterEach, beforeAll, beforeEach, expect, it, vi } from 'vitest'
 import { builtinEnvironments } from 'vitest/runtime'
-import { partsDir } from '../build/parts.mjs'
 import { buildShowroom, root } from '../build/showroom.mjs'
 import { launch } from '../check/acts.mjs'
 import { runCheck } from '../check/check.mjs'
-import { copyAs, edit } from '../check/copy.mjs'
 import { installedUiSdkVersion, webCssPath } from '../sdk/assets.mjs'
 
 const cssCopies = vi.hoisted(() => new Map())
@@ -68,12 +66,16 @@ beforeEach(() => {
   dir = join(scratch, 'parts')
   out = join(scratch, 'job')
   proofFile = join(scratch, 'proof.json')
-  const button = join(dir, 'button')
-  cpSync(join(partsDir, 'button'), button, { recursive: true })
-  // The fixtures exercise the demo bundle without a React renderer or SDK custom elements.
-  edit(join(button, 'part.json'), (text) => JSON.stringify({ ...JSON.parse(text), imports: [], react: false }, null, 2))
-  copyAs(button, 'other-button')
-  copyAs(button, 'zz-button')
+  // The first two parts form the job's visible group. The last part belongs to another group.
+  for (const name of ['button', 'other-button', 'zz-button']) {
+    const part = join(dir, name)
+    mkdirSync(part, { recursive: true })
+    writeFileSync(join(part, 'part.json'), JSON.stringify({ name, family: 'action', element: 'button', summary: 'Runs an action.', imports: [] }))
+    writeFileSync(join(part, 'part.css'), '')
+    writeFileSync(join(part, 'example.html'), `<button id="${name}-primary" type="button">Press</button>\n`)
+    writeFileSync(join(part, 'press.mjs'), 'export default async function press() {}\n')
+  }
+  writeFileSync(join(dir, 'zz-button', 'demo.mjs'), 'export default function (root) { root.querySelector("button").disabled = false }\n')
   launch.mockResolvedValue({
     newContext: async () => ({ newPage: async () => showroomPage(), close: async () => {} }),
     version: () => 'test',
@@ -88,20 +90,27 @@ afterEach(() => {
 const pressedLight = (path) => readFileSync(path, 'utf8').match(/data-light="pressed" data-on="(true|false)"/)[1]
 
 it('turns off an old button press receipt when only a foreign demo changes', async () => {
-  const { ok, proof } = await runCheck({ dir, out, proofFile, names: ['button'], only: ['pressed'], log: () => {} })
-  expect(ok).toBe(true)
-  expect(proof.parts.button.lights.pressed.pass).toBe(true)
   const full = join(scratch, 'full')
-  const build = () => buildShowroom({ dir, out: full, proof: proofFile, quiet: true })
-  expect(pressedLight(join(out, 'index.html'))).toBe('true')
-  expect(pressedLight((await build()).file)).toBe('true')
+  const build = (dest, showNames) => buildShowroom({ dir, out: dest, proof: proofFile, quiet: true, showNames })
+  const { foundation, parts } = await build(full)
+  const { hash } = parts.find((part) => part.name === 'button')
+  // Seed a passing receipt for the old showroom. The other cases drive runCheck to issue one.
+  writeFileSync(proofFile, JSON.stringify({
+    ranAt: '2026-01-01T00:00:00Z',
+    browser: 'test',
+    foundation,
+    parts: { button: { hash, lights: { pressed: { pass: true } } } },
+  }))
+  const group = await build(out, ['button', 'other-button'])
+  expect(readFileSync(group.file, 'utf8')).not.toContain('data-part="zz-button"')
+  expect(pressedLight(group.file)).toBe('true')
 
   writeFileSync(join(dir, 'zz-button', 'demo.mjs'), `export default function (root) {
     document.querySelector('#button-primary').disabled = true
   }`)
-  const changed = await build()
+  const changed = await build(full)
   expect(readFileSync(join(full, 'showroom.js'), 'utf8')).toMatch(/querySelector\(["']#button-primary["']\)\.disabled/)
-  expect(changed.parts.find((part) => part.name === 'button').hash).toBe(proof.parts.button.hash)
+  expect(changed.parts.find((part) => part.name === 'button').hash).toBe(hash)
   expect(pressedLight(changed.file)).toBe('false')
 })
 

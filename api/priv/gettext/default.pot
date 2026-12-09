@@ -3652,6 +3652,7 @@ msgstr ""
 
 #: lib/barkpark_web/studio/plugin_schema_copy.ex:85
 #: lib/barkpark_web/studio_locale.ex:310
+#: lib/barkpark_web/live/studio/desk/task_create_form.ex:52
 #, elixir-autogen, elixir-format
 msgid "Tags"
 msgstr ""
@@ -3860,6 +3861,8 @@ msgstr ""
 
 #: lib/barkpark_web/live/studio/studio_live/components/paper_editor.ex:3909
 #: lib/barkpark_web/live/studio/studio_live/components/paper_editor.ex:3960
+#: lib/barkpark_web/live/studio/desk/task_create_form.ex:48
+#: lib/barkpark_web/live/studio/desk/task_create_form.ex:49
 #, elixir-autogen, elixir-format
 msgid "Add description"
 msgstr ""
@@ -10750,6 +10753,7 @@ msgstr ""
 #: lib/barkpark_web/live/studio/studio_live/shared/paper.ex:1257
 #: lib/barkpark_web/live/studio/studio_live/shared/paper.ex:1264
 #: lib/barkpark_web/live/studio/studio_live/shared/paper.ex:1280
+#: lib/barkpark_web/live/studio/desk/task_create.ex:136
 #, elixir-autogen, elixir-format
 msgid "Publish blocked: %{detail}"
 msgstr ""
@@ -17044,27 +17048,80 @@ msgstr ""
 msgid "Your workspace seat can no longer listen"
 msgstr ""
 
-#: lib/barkpark_web/components/fields/array_ref_row.ex
+#: lib/barkpark_web/live/studio/desk/tasks_panel.ex:346
+#, elixir-autogen, elixir-format
+msgid "New task"
+msgstr ""
+
+#: lib/barkpark_web/live/studio/desk/task_create_form.ex:27
+#: lib/barkpark_web/live/studio/desk/tasks_panel.ex:369
+#, elixir-autogen, elixir-format
+msgid "Create new task"
+msgstr ""
+
+#: lib/barkpark_web/live/studio/desk/task_create_form.ex:39
+#: lib/barkpark_web/live/studio/desk/task_create_form.ex:40
+#, elixir-autogen, elixir-format
+msgid "Task title"
+msgstr ""
+
+#: lib/barkpark_web/live/studio/desk/task_create_form.ex:61
+#, elixir-autogen, elixir-format
+msgid "Tag"
+msgstr ""
+
+#: lib/barkpark_web/live/studio/desk/task_create_form.ex:62
+#, elixir-autogen, elixir-format
+msgid "Choose a tag"
+msgstr ""
+
+#: lib/barkpark_web/live/studio/desk/task_create_form.ex:71
+#, elixir-autogen, elixir-format
+msgid "Strength"
+msgstr ""
+
+#: lib/barkpark_web/live/studio/desk/task_create_form.ex:77
+#: lib/barkpark_web/live/studio/desk/task_create_form.ex:78
+#, elixir-autogen, elixir-format
+msgid "Why this tag"
+msgstr ""
+
+#: lib/barkpark_web/live/studio/desk/task_create_form.ex:86
+#, elixir-autogen, elixir-format
+msgid "Discard"
+msgstr ""
+
+#: lib/barkpark_web/live/studio/desk/task_create_form.ex:88
+#, elixir-autogen, elixir-format
+msgid "Create Task"
+msgstr ""
+
+#: lib/barkpark_web/live/studio/desk/tasks_panel.ex:249
+#, elixir-autogen, elixir-format
+msgid "Title is required"
+msgstr ""
+
+#: lib/barkpark_web/components/fields/array_ref_row.ex:94
 #, elixir-autogen, elixir-format
 msgid "Reference to %{types}"
 msgstr ""
 
-#: lib/barkpark_web/components/fields/array_ref_row.ex
+#: lib/barkpark_web/components/fields/array_ref_row.ex:228
 #, elixir-autogen, elixir-format
 msgid " or "
 msgstr ""
 
-#: lib/barkpark_web/components/fields/array_ref_row.ex
+#: lib/barkpark_web/components/fields/array_ref_row.ex:227
 #, elixir-autogen, elixir-format
 msgid "a document"
 msgstr ""
 
-#: lib/barkpark_web/live/studio/studio_live/handlers/array_items.ex
+#: lib/barkpark_web/live/studio/studio_live/handlers/array_items.ex:230
 #, elixir-autogen, elixir-format
 msgid "Not duplicated: this field may not point at that document."
 msgstr ""
 
-#: lib/barkpark_web/components/fields/array_ref_row.ex
+#: lib/barkpark_web/components/fields/array_ref_row.ex:182
 #, elixir-autogen, elixir-format
 msgid "Title hidden"
 msgstr ""

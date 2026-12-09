@@ -32,11 +32,16 @@ defmodule Barkpark.Accounts.Privacy do
   alias Barkpark.Repo
   alias Barkpark.Accounts.{User, UserSession, UserEmailToken, WebauthnCredential}
   alias Barkpark.Sso.SocialIdentity
-  alias Barkpark.Tenancy.{AccessRequest, Invitation, Membership}
+  alias Barkpark.Tenancy.{AccessRequest, Invitation, Members, Membership, Workspace}
   alias Barkpark.UserPrefs.UserPref
   alias Barkpark.Audit.Event
 
   @erased_domain "erased.invalid"
+
+  @doc "PostgreSQL format string for the erased email, given the user's ID."
+  def erased_email_format, do: erased_email("%s")
+
+  defp erased_email(id), do: "erased-#{id}@#{@erased_domain}"
 
   @doc """
   Resolve the `actor_label` of `"user"` rows from the account, at READ time.
@@ -350,26 +355,45 @@ defmodule Barkpark.Accounts.Privacy do
   is recognised by its `app:<email>` label (owner ruling #32 item 3). Machine
   tokens the subject minted for a workspace (no `owner_user_id`) are the
   workspace's credentials and are not revoked.
+
+  Erasure returns `{:error, :last_owner}` if a non-Default workspace would
+  lose its last owner. Transfer ownership before retrying.
   """
   @spec erase_subject(User.t()) :: {:ok, map()} | {:error, term()}
   def erase_subject(%User{} = user) do
     result = Repo.transaction(fn -> do_erase(user) end)
 
-    # `revoke_token/1` broadcasts the socket teardown inside the transaction,
-    # before the revoke is visible to other connections. A socket that connects
-    # in that gap verifies a still-live row and would stay up, so the teardown
-    # is sent again once the revoke is committed.
-    with {:ok, %{revoked_token_ids: ids}} <- result do
-      Enum.each(ids, &Auth.broadcast_socket_teardown(%ApiToken{id: &1}))
-    end
-
+    # Publish teardown only after the revoked state is visible to new sockets.
     case result do
-      {:ok, summary} -> {:ok, Map.delete(summary, :revoked_token_ids)}
-      other -> other
+      {:ok, %{revoked_token_ids: ids} = summary} ->
+        Repo.after_commit(fn ->
+          Enum.each(ids, &Auth.broadcast_socket_teardown(%ApiToken{id: &1}))
+        end)
+
+        {:ok, Map.delete(summary, :revoked_token_ids)}
+
+      other ->
+        other
     end
   end
 
-  defp do_erase(%User{} = user) do
+  @doc "Before revoking credentials, lock the shared relations and global audit chain."
+  def lock_for_credential_revocation! do
+    # Restore takes users before workspaces. SCIM deprovision and approvals
+    # take the global audit lock before the user row.
+    Repo.query!("LOCK TABLE public.users IN ROW EXCLUSIVE MODE", [])
+    Members.lock_workspace_table_for_seats!()
+    Audit.lock_chain!(nil)
+  end
+
+  defp do_erase(%User{id: user_id}) do
+    lock_for_credential_revocation!()
+
+    # A request replacement locks the user before deleting its stale request.
+    user =
+      Repo.one(from u in User, where: u.id == ^user_id, lock: "FOR UPDATE") ||
+        Repo.rollback(:not_found)
+
     {sessions, _} =
       Repo.delete_all(from s in UserSession, where: s.user_id == ^user.id)
 
@@ -402,14 +426,7 @@ defmodule Barkpark.Accounts.Privacy do
     # below it.
     {invitations, _} = Repo.delete_all(from i in Invitation, where: i.user_id == ^user.id)
 
-    # The same for an access request (task-1b99ba8512bb758e): erase keeps the
-    # users row, so nothing cascades. Left alone, a pending row still shows
-    # the note to the workspace's admins, and approving it would seat the
-    # erased account. Decided rows carry the note too. Deleted outright.
-    {access_requests, _} =
-      Repo.delete_all(from r in AccessRequest, where: r.user_id == ^user.id)
-
-    erased_email = "erased-#{user.id}@#{@erased_domain}"
+    erased_email = erased_email(user.id)
 
     Repo.update_all(from(t in ApiToken, where: t.created_by == ^user.email),
       set: [created_by: erased_email]
@@ -423,11 +440,23 @@ defmodule Barkpark.Accounts.Privacy do
 
     grants_pseudonymised = pseudonymise_grants(user, erased_email)
 
-    {memberships, _} =
-      Repo.delete_all(
-        from m in Membership,
-          where: m.principal_type == "user" and m.principal_id == ^user.id
-      )
+    # Seating takes KEY SHARE on the user, so the user lock keeps new seats
+    # out of this snapshot. Include non-owners that might be promoted. Lock
+    # these chains after token writes, as token rotation does, and before
+    # requests or seats, as roster removal does.
+    user_seats =
+      from m in Membership, where: m.principal_type == "user" and m.principal_id == ^user_id
+
+    workspace_ids = Repo.all(from m in user_seats, select: m.workspace_id)
+    Audit.lock_chains!(workspace_ids)
+    prevent_ownerless_workspaces!(user_seats)
+
+    # Erase pending and decided requests, which both retain the subject's
+    # notes. Match bulk seat removal's request-before-seat order.
+    requests = from r in AccessRequest, where: r.user_id == ^user.id
+    Repo.all(from r in requests, order_by: r.id, lock: "FOR UPDATE", select: r.id)
+    {access_requests, _} = Repo.delete_all(requests)
+    {memberships, _} = Repo.delete_all(user_seats)
 
     _erased =
       user
@@ -486,6 +515,26 @@ defmodule Barkpark.Accounts.Privacy do
     }
   end
 
+  defp prevent_ownerless_workspaces!(seats) do
+    last_owner? =
+      Repo.exists?(
+        from seat in seats,
+          as: :seat,
+          join: w in Workspace,
+          on: w.id == seat.workspace_id,
+          where: seat.role == "owner" and not w.is_default,
+          where:
+            not exists(
+              from other in Membership,
+                where:
+                  other.workspace_id == parent_as(:seat).workspace_id and other.role == "owner" and
+                    other.id != parent_as(:seat).id
+            )
+      )
+
+    if last_owner?, do: Repo.rollback(:last_owner)
+  end
+
   # Access grants addressed to the subject: `grantee_email` is rewritten to the
   # pseudonym, and the row is kept.
   #
@@ -540,6 +589,12 @@ defmodule Barkpark.Accounts.Privacy do
   def reclaim_unconfirmed(%User{} = user) do
     result =
       Repo.transaction(fn ->
+        # Restore locks users before the api_tokens FK pass.
+        Repo.query!("LOCK TABLE public.users IN ROW EXCLUSIVE MODE", [])
+
+        # SCIM deprovision takes the global chain before it revokes sessions.
+        Audit.lock_chains!([nil])
+
         Repo.delete_all(from s in UserSession, where: s.user_id == ^user.id)
         Repo.delete_all(from t in UserEmailToken, where: t.user_id == ^user.id)
         Repo.delete_all(from c in WebauthnCredential, where: c.user_id == ^user.id)
@@ -637,7 +692,7 @@ defmodule Barkpark.Accounts.Privacy do
     query
     |> Repo.all()
     |> Enum.map(fn token ->
-      case Auth.revoke_token(token) do
+      case Auth.revoke_token(token, nil, %{after_commit: true}) do
         {:ok, revoked} -> revoked.id
         {:error, reason} -> Repo.rollback({:token_revoke_failed, token.id, reason})
       end

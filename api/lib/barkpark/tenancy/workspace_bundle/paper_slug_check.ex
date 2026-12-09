@@ -21,9 +21,9 @@ defmodule Barkpark.Tenancy.WorkspaceBundle.PaperSlugCheck do
       holds none. That raises `InvalidBundleError` `paper_slug_taken`. So a
       bundle that carries both rows of an old same-slug pair (written before
       the rule) still restores, and so does a backup older than such a pair.
-      `WorkspaceBundle` calls it before its DDL pass. A publish takes the
-      scope lock and then reads `documents`, so the import must not hold
-      `documents` while it waits for that lock.
+      `WorkspaceBundle` calls it before changing triggers. When a publisher
+      holds the audit chain, restore retries so the publisher can still
+      access both `workspaces` and `documents`.
 
   Nothing stored is read differently or rewritten: a refused bundle writes
   nothing, and an accepted one lands as before.
@@ -33,8 +33,7 @@ defmodule Barkpark.Tenancy.WorkspaceBundle.PaperSlugCheck do
 
   alias Barkpark.Content.{DedupWall, Document, DraftId}
   alias Barkpark.Content.Papers.SlugOwner
-  alias Barkpark.Repo
-  alias Barkpark.Tenancy
+  alias Barkpark.{Audit, Repo, Tenancy}
   alias Barkpark.Tenancy.WorkspaceBundle.{CopyText, DatasetRemapError, InvalidBundleError}
 
   @paper "paper"
@@ -73,13 +72,15 @@ defmodule Barkpark.Tenancy.WorkspaceBundle.PaperSlugCheck do
   the bundle carries is its own, so it does not count as another owner.
   Any other workspace's bundle is not checked: the rule is the Default's.
   """
-  @spec restore!(map(), map()) :: :ok
+  @spec restore!(map(), map()) :: :ok | :busy
   def restore!(manifest, dumps) do
-    with %{id: default_id} <- Tenancy.get_default_workspace(),
-         true <- same_id?(manifest["workspace_id"], default_id),
-         %{"columns" => cols} <- Enum.find(manifest["tables"] || [], &(&1["name"] == "documents")),
+    with %{"columns" => cols} <-
+           Enum.find(manifest["tables"] || [], &(&1["name"] == "documents")),
          dump when dump != nil <- Map.get(dumps, "documents"),
-         [_ | _] = rows <- published_papers(cols, source(dump)) do
+         %{id: default_id} <- Tenancy.get_default_workspace(),
+         true <- same_id?(manifest["workspace_id"], default_id),
+         [_ | _] = rows <- published_papers(cols, source(dump)),
+         :ok <- if(Audit.try_lock_chain(default_id), do: :ok, else: :busy) do
       ids = all_ids(cols, source(dump))
 
       for {{slug, dataset}, mine} <- Enum.group_by(rows, &{&1.doc_id, &1.dataset}) do
@@ -99,9 +100,12 @@ defmodule Barkpark.Tenancy.WorkspaceBundle.PaperSlugCheck do
                 "them, or move it to another slug, then import again."
         end
       end
-    end
 
-    :ok
+      :ok
+    else
+      :busy -> :busy
+      _ -> :ok
+    end
   end
 
   # The public reader's pool (`SlugOwner`): the Default workspace's published

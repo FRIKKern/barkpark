@@ -3655,6 +3655,7 @@ msgstr "Sorter resultatene"
 
 #: lib/barkpark_web/studio/plugin_schema_copy.ex:85
 #: lib/barkpark_web/studio_locale.ex:310
+#: lib/barkpark_web/live/studio/desk/task_create_form.ex:52
 #, elixir-autogen, elixir-format
 msgid "Tags"
 msgstr "Etiketter"
@@ -3863,6 +3864,8 @@ msgstr "Legg til kriterium"
 
 #: lib/barkpark_web/live/studio/studio_live/components/paper_editor.ex:3909
 #: lib/barkpark_web/live/studio/studio_live/components/paper_editor.ex:3960
+#: lib/barkpark_web/live/studio/desk/task_create_form.ex:48
+#: lib/barkpark_web/live/studio/desk/task_create_form.ex:49
 #, elixir-autogen, elixir-format
 msgid "Add description"
 msgstr "Legg til beskrivelse"
@@ -10753,6 +10756,7 @@ msgstr "Prosjektet er opprettet"
 #: lib/barkpark_web/live/studio/studio_live/shared/paper.ex:1257
 #: lib/barkpark_web/live/studio/studio_live/shared/paper.ex:1264
 #: lib/barkpark_web/live/studio/studio_live/shared/paper.ex:1280
+#: lib/barkpark_web/live/studio/desk/task_create.ex:136
 #, elixir-autogen, elixir-format
 msgid "Publish blocked: %{detail}"
 msgstr "Publisering blokkert: %{detail}"
@@ -17049,27 +17053,80 @@ msgstr "Kommentaren er utilgjengelig"
 msgid "Your workspace seat can no longer listen"
 msgstr "Rollen din i arbeidsområdet gir ikke lenger tilgang til å lytte"
 
-#: lib/barkpark_web/components/fields/array_ref_row.ex
+#: lib/barkpark_web/live/studio/desk/tasks_panel.ex:346
+#, elixir-autogen, elixir-format
+msgid "New task"
+msgstr "Ny oppgave"
+
+#: lib/barkpark_web/live/studio/desk/task_create_form.ex:27
+#: lib/barkpark_web/live/studio/desk/tasks_panel.ex:369
+#, elixir-autogen, elixir-format
+msgid "Create new task"
+msgstr "Opprett ny oppgave"
+
+#: lib/barkpark_web/live/studio/desk/task_create_form.ex:39
+#: lib/barkpark_web/live/studio/desk/task_create_form.ex:40
+#, elixir-autogen, elixir-format
+msgid "Task title"
+msgstr "Oppgavetittel"
+
+#: lib/barkpark_web/live/studio/desk/task_create_form.ex:61
+#, elixir-autogen, elixir-format
+msgid "Tag"
+msgstr "Etikett"
+
+#: lib/barkpark_web/live/studio/desk/task_create_form.ex:62
+#, elixir-autogen, elixir-format
+msgid "Choose a tag"
+msgstr "Velg en etikett"
+
+#: lib/barkpark_web/live/studio/desk/task_create_form.ex:71
+#, elixir-autogen, elixir-format
+msgid "Strength"
+msgstr "Styrke"
+
+#: lib/barkpark_web/live/studio/desk/task_create_form.ex:77
+#: lib/barkpark_web/live/studio/desk/task_create_form.ex:78
+#, elixir-autogen, elixir-format
+msgid "Why this tag"
+msgstr "Hvorfor denne etiketten"
+
+#: lib/barkpark_web/live/studio/desk/task_create_form.ex:86
+#, elixir-autogen, elixir-format
+msgid "Discard"
+msgstr "Forkast"
+
+#: lib/barkpark_web/live/studio/desk/task_create_form.ex:88
+#, elixir-autogen, elixir-format
+msgid "Create Task"
+msgstr "Opprett oppgave"
+
+#: lib/barkpark_web/live/studio/desk/tasks_panel.ex:249
+#, elixir-autogen, elixir-format
+msgid "Title is required"
+msgstr "Tittel er påkrevd"
+
+#: lib/barkpark_web/components/fields/array_ref_row.ex:94
 #, elixir-autogen, elixir-format
 msgid "Reference to %{types}"
 msgstr "Referanse til %{types}"
 
-#: lib/barkpark_web/components/fields/array_ref_row.ex
+#: lib/barkpark_web/components/fields/array_ref_row.ex:228
 #, elixir-autogen, elixir-format
 msgid " or "
 msgstr " eller "
 
-#: lib/barkpark_web/components/fields/array_ref_row.ex
+#: lib/barkpark_web/components/fields/array_ref_row.ex:227
 #, elixir-autogen, elixir-format
 msgid "a document"
 msgstr "et dokument"
 
-#: lib/barkpark_web/live/studio/studio_live/handlers/array_items.ex
+#: lib/barkpark_web/live/studio/studio_live/handlers/array_items.ex:230
 #, elixir-autogen, elixir-format
 msgid "Not duplicated: this field may not point at that document."
 msgstr "Ikke duplisert: dette feltet kan ikke peke på det dokumentet."
 
-#: lib/barkpark_web/components/fields/array_ref_row.ex
+#: lib/barkpark_web/components/fields/array_ref_row.ex:182
 #, elixir-autogen, elixir-format
 msgid "Title hidden"
 msgstr "Tittel skjult"

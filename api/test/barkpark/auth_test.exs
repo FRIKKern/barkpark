@@ -111,7 +111,13 @@ defmodule Barkpark.AuthTest do
       assert {:ok, revoked} = Auth.revoke_token(token)
 
       import Ecto.Query
-      ev = Barkpark.Repo.one(from e in Barkpark.Audit.Event, where: e.action == "token_revoked")
+
+      ev =
+        Barkpark.Repo.one(
+          from e in Barkpark.Audit.Event,
+            where: e.action == "token_revoked" and e.subject == ^token.id
+        )
+
       assert ev.category == "token"
       assert ev.subject == revoked.id
       assert ev.actor_type == "system"

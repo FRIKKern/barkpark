@@ -152,7 +152,7 @@ export const CASE_READINGS = {
       "a check run that passes its ceiling stops there, failing, with the sentence": 0.6,
       "a selftest whose last case passes its ceiling stops there, failing, with the sentence": 0.6,
       "top layer: boxes no layer names that never open while the check looks fail by name, wherever they come from: late, made and gone, in a late shadow root, by a frame, parsed from markup, or at load": 16.9,
-      "top layer: what would take the page out of the census's sight is refused by name: a page the check did not open, window.open, and markup written into the parsed page (document.write)": 14.1,
+      "top layer: what would take the page out of the census's sight is refused by name: a page the check did not open, window.open, markup written into the parsed page (document.write), and markup that declares a shadow root (setHTMLUnsafe, setHTML, parseHTMLUnsafe, parseHTML)": 14.1,
       "top layer: the part's context holds the check's own two pages and no other, known by identity": 1.4,
       "the same box over two grounds of the page reads two ways: the ground is what is behind it, not its parent": 3.4,
       "skipped captures: a capture the reading needs, skipped by a wrong answer, is red by name and never green: the one behind a box with no fill, and the one with every graphic unpainted": 3.8,
