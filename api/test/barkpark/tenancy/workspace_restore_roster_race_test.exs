@@ -2,9 +2,11 @@ defmodule Barkpark.Tenancy.WorkspaceRestoreRosterRaceTest do
   use ExUnit.Case, async: false
 
   import Barkpark.AccountsFixtures
+  import Ecto.Query, only: [from: 2]
 
   alias Barkpark.{Accounts, Audit, Repo, Scim, Sso, Tenancy, Unboxed}
   alias Barkpark.Accounts.Privacy
+  alias Barkpark.Auth.ApiToken
   alias Barkpark.Scim.Group
   alias Barkpark.Tenancy.{AccessRequests, Auth, Invitation, Members, Workspace, WorkspaceBundle}
   alias Barkpark.Tenancy.WorkspaceBundle.{Archive, InvalidBundleError}
@@ -411,6 +413,275 @@ defmodule Barkpark.Tenancy.WorkspaceRestoreRosterRaceTest do
       assert removal == {:error, :last_owner}
       assert Auth.membership(other, workspace.id).role == "owner"
     end)
+  end
+
+  @tag :r10_regression
+  test "erasure checks for the last owner after OIDC removes the other owner", %{
+    org: org,
+    workspace: workspace,
+    user: user
+  } do
+    Unboxed.run(fn ->
+      other = register_user("#{workspace.slug}-remaining-owner@example.com")
+      on_exit(fn -> Unboxed.run(fn -> Repo.delete!(Accounts.get_user(other.id)) end) end)
+
+      for owner <- [user, other],
+          do: assert({:ok, _} = Auth.create_membership(workspace.id, owner.id, "owner", "user"))
+
+      connection = %{
+        id: Ecto.UUID.generate(),
+        organization_id: org.id,
+        group_role_mappings: %{"owners" => "owner"}
+      }
+
+      {removed, erasure} =
+        race(
+          &String.starts_with?(&1, ~s(DELETE FROM "workspace_memberships")),
+          fn -> Sso.remove_unmapped_user(connection, user) end,
+          fn -> Privacy.erase_subject(other) end,
+          &check_waiting_query(&1, fn query ->
+            String.contains?(query, "pg_advisory_xact_lock")
+          end)
+        )
+
+      assert removed == 1
+      assert erasure == {:error, :last_owner}
+      refute Auth.membership(user, workspace.id)
+      assert %{role: "owner"} = Auth.membership(other, workspace.id)
+      assert Accounts.get_user(other.id).email == other.email
+    end)
+  end
+
+  @tag :r10_regression
+  test "a full bundle rejects invalid staged seats before locking its audit chain or changing triggers",
+       %{workspace: workspace, user: user} do
+    Unboxed.run(fn ->
+      foreign = another_workspace(workspace)
+      {:ok, seat} = Auth.create_membership(workspace.id, user.id, "admin", "user")
+      {:ok, foreign_seat} = Auth.create_membership(foreign.id, user.id, "member", "user")
+      checkpoint(workspace)
+
+      {:ok, bundle} = WorkspaceBundle.export(workspace.id)
+      {manifest, dumps} = Archive.unpack(bundle)
+
+      assert Enum.any?(
+               manifest["tables"],
+               &match?(%{"name" => "audit_events", "row_count" => 1}, &1)
+             )
+
+      seats = dumps["workspace_memberships"]
+
+      no_keys =
+        update_in(manifest["tables"], fn tables ->
+          Enum.map(tables, fn
+            %{"name" => "workspace_memberships"} = entry ->
+              Map.put(entry, "order_columns", [])
+
+            entry ->
+              entry
+          end)
+        end)
+
+      parent = self()
+      ref = make_ref()
+
+      :ok =
+        :telemetry.attach(
+          ref,
+          [:barkpark, :repo, :query],
+          fn _, _, %{query: query}, _ ->
+            if self() == parent and
+                 (String.contains?(query, "pg_try_advisory_xact_lock") or
+                    String.contains?(query, "DISABLE TRIGGER USER") or
+                    String.starts_with?(query, ~s(INSERT INTO "workspace_memberships"))) do
+              send(parent, {ref, query})
+            end
+          end,
+          nil
+        )
+
+      try do
+        for {manifest, staged, message} <- [
+              {manifest, String.replace(seats, workspace.id, foreign.id), "workspace_id"},
+              {manifest, String.replace(seats, seat.id, foreign_seat.id), "existing row"},
+              {no_keys, seats, "non-empty order_columns"}
+            ] do
+          error =
+            assert_raise InvalidBundleError, fn ->
+              WorkspaceBundle.import_bundle(
+                pack(manifest, %{dumps | "workspace_memberships" => staged}),
+                mode: :merge
+              )
+            end
+
+          assert error.message =~ message
+          refute_received {^ref, _}
+          assert %{role: "admin", id: id} = Auth.membership(user, workspace.id)
+          assert id == seat.id
+          assert %{role: "member", id: id} = Auth.membership(user, foreign.id)
+          assert id == foreign_seat.id
+        end
+      after
+        :telemetry.detach(ref)
+      end
+    end)
+  end
+
+  @tag :r10_regression
+  test "rotation waits before locking a token owned by a user being erased", %{user: user} do
+    Unboxed.run(fn ->
+      {:ok, token} =
+        Barkpark.Auth.create_token(Ecto.UUID.generate(), "personal", "production", ["read"], nil,
+          owner_user_id: user.id
+        )
+
+      on_exit(fn -> Unboxed.run(fn -> Repo.delete!(token) end) end)
+
+      {erasure, rotation} =
+        race(
+          &(String.contains?(&1, ~s(FROM "users")) and String.ends_with?(&1, "FOR UPDATE")),
+          fn -> Privacy.erase_subject(user) end,
+          fn -> Barkpark.Auth.rotate_token(token.id, token) end
+        )
+
+      assert {:ok, %{api_tokens_revoked: 1}} = erasure
+      assert rotation == {:error, :not_rotatable}
+      assert Repo.reload!(token).revoked_at
+    end)
+  end
+
+  test "erasure revokes the successor when an owned token rotates first", %{user: user} do
+    Unboxed.run(fn ->
+      {:ok, token} =
+        Barkpark.Auth.create_token(Ecto.UUID.generate(), "personal", "production", ["read"], nil,
+          owner_user_id: user.id
+        )
+
+      on_exit(fn ->
+        Unboxed.run(fn ->
+          {_, tokens} =
+            Repo.delete_all(from(t in ApiToken, where: t.owner_user_id == ^user.id, select: t.id))
+
+          Repo.delete_all(
+            from j in Oban.Job, where: fragment("?->>'token_id'", j.args) in ^tokens
+          )
+        end)
+      end)
+
+      {rotation, erasure} =
+        race(
+          &(String.contains?(&1, ~s(FROM "api_tokens")) and String.ends_with?(&1, "FOR UPDATE")),
+          fn -> Barkpark.Auth.rotate_token(token.id, token) end,
+          fn -> Privacy.erase_subject(user) end
+        )
+
+      assert {:ok, {_raw, successor, old}} = rotation
+      assert {:ok, %{api_tokens_revoked: 2}} = erasure
+      assert Repo.reload!(old).revoked_at
+      assert Repo.reload!(successor).revoked_at
+    end)
+  end
+
+  @tag :r10_regression
+  test "an older bundle skips the erased user after waiting for erasure to commit", %{
+    workspace: workspace,
+    user: user
+  } do
+    Unboxed.run(fn ->
+      {:ok, _} = Auth.create_membership(workspace.id, user.id, "member", "user")
+      active = register_user("erased-#{workspace.slug}@erased.invalid")
+      on_exit(fn -> Unboxed.run(fn -> Repo.delete!(active) end) end)
+      {:ok, active_seat} = Auth.create_membership(workspace.id, active.id, "member", "user")
+      bundle = partial_bundle(workspace, ["workspace_memberships"])
+      Repo.delete!(active_seat)
+
+      {erasure, restore} =
+        race(
+          &String.starts_with?(&1, ~s(DELETE FROM "workspace_memberships")),
+          fn -> Privacy.erase_subject(user) end,
+          fn -> WorkspaceBundle.import_bundle(bundle, mode: :merge) end,
+          &check_waiting_query(&1, fn query -> users_table_lock?(query) end)
+        )
+
+      assert {:ok, %{memberships_deleted: 1}} = erasure
+      assert {:ok, %{attempts: 1, tables: %{"workspace_memberships" => 1}}} = restore
+      assert Accounts.get_user(user.id).email == "erased-#{user.id}@erased.invalid"
+      refute Auth.membership(user, workspace.id)
+      assert %{id: id} = Auth.membership(active, workspace.id)
+      assert id == active_seat.id
+    end)
+  end
+
+  @tag :r10_regression
+  test "an audit append uses the tail committed by a concurrent history-only restore", %{
+    workspace: workspace
+  } do
+    Unboxed.run(fn ->
+      event = checkpoint(workspace)
+      history = partial_bundle(workspace, ["audit_events"])
+
+      {:ok, _} =
+        Repo.transaction(fn ->
+          Repo.query!("SET LOCAL session_replication_role = replica")
+          Repo.delete!(event)
+        end)
+
+      {restore, append} =
+        race(
+          &(&1 == ~s(ALTER TABLE public."audit_events" DISABLE TRIGGER USER)),
+          fn -> WorkspaceBundle.import_bundle(history, mode: :merge) end,
+          fn -> checkpoint(workspace) end
+        )
+
+      assert {:ok, %{attempts: 1, tables: %{"audit_events" => 1}}} = restore
+      assert append.prev_hash == event.hash
+      assert :ok = Audit.verify_chain(workspace.id)
+    end)
+  end
+
+  @tag :r10_regression
+  test "history-only restores acquire the workspace table without a lock upgrade", %{
+    workspace: workspace
+  } do
+    Unboxed.run(fn ->
+      other = another_workspace(workspace)
+      checkpoint(workspace)
+      checkpoint(other)
+      history = partial_bundle(workspace, ["audit_events"])
+      other_history = partial_bundle(other, ["audit_events"])
+
+      {first, second} =
+        race(
+          &String.starts_with?(&1, "SELECT slug FROM workspaces WHERE slug = ANY"),
+          fn -> WorkspaceBundle.import_bundle(history, mode: :merge) end,
+          fn -> WorkspaceBundle.import_bundle(other_history, mode: :merge) end,
+          &check_waiting_query(&1, fn query ->
+            query == "LOCK TABLE public.workspaces IN ACCESS EXCLUSIVE MODE"
+          end)
+        )
+
+      for result <- [first, second] do
+        assert {:ok, %{attempts: 1, tables: %{"audit_events" => 1}}} = result
+      end
+    end)
+  end
+
+  defp another_workspace(workspace) do
+    slug = "#{workspace.slug}-other"
+    {:ok, other} = Tenancy.create_workspace(%{slug: slug, name: slug})
+    on_exit(fn -> Unboxed.run(fn -> Tenancy.delete_workspace(other) end) end)
+    other
+  end
+
+  defp checkpoint(workspace) do
+    {:ok, event} =
+      Audit.emit(%{
+        category: "membership",
+        action: "fixture_checkpoint",
+        workspace_id: workspace.id
+      })
+
+    event
   end
 
   defp partial_bundle(workspace, members) do

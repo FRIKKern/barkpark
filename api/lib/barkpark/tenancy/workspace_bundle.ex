@@ -772,6 +772,12 @@ defmodule Barkpark.Tenancy.WorkspaceBundle do
         member_fks = member_fks(live)
         lock_users_for_restore!(member_fks, live, ctx.grant)
 
+        # Take the final workspace lock before reading the reserved slugs or
+        # checking staged seat keys, so concurrent restores never upgrade it.
+        with_ddl_lock_timeout(:drop_member_fks, fn ->
+          Repo.query!("LOCK TABLE public.workspaces IN ACCESS EXCLUSIVE MODE", [])
+        end)
+
         # THEN: drain the deferred-trigger queue, or the DDL below cannot run.
         # The epic-ledger FKs into `documents` are DEFERRABLE INITIALLY
         # DEFERRED (20260715001200/1300), so any earlier delete of documents in
@@ -805,8 +811,6 @@ defmodule Barkpark.Tenancy.WorkspaceBundle do
         adopted =
           if mode == :merge, do: adopt_or_refuse_root_slug!(manifest), else: :ok
 
-        __MODULE__.PaperSlugCheck.restore!(manifest, dumps)
-
         # No try/after: every statement below runs inside THIS transaction, so a
         # member failure rolls back DDL and data alike, and the ORIGINAL exception
         # propagates untouched (no after-clause makes it a 25P02, task-63a199c0a0ce2a06).
@@ -814,13 +818,10 @@ defmodule Barkpark.Tenancy.WorkspaceBundle do
         # A background reader holding AccessShareLock on a member table can
         # block this DDL while the import holds locks that the reader needs.
         with_ddl_lock_timeout(:drop_member_fks, fn ->
-          # The membership FK drops lock the child and then its parent.
-          # Take the parent up front to match directory sync's order.
-          Repo.query!("LOCK TABLE public.workspaces IN ACCESS EXCLUSIVE MODE", [])
-
           # An audit holder may still need a workspace lock. Retry the whole
           # import before writing rows if the chain is busy.
-          if mode == :merge and not Rows.try_lock_role_audit(manifest) do
+          if (mode == :merge and not Rows.try_lock_audit_chain(manifest)) or
+               __MODULE__.PaperSlugCheck.restore!(manifest, dumps) == :busy do
             raise lock_error("ddl_lock_not_available", :drop_member_fks, 1, true)
           end
 

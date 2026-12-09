@@ -850,6 +850,8 @@ defmodule Barkpark.Accounts do
       # never a 500. Mirrors confirm_user/1 above.
       txn =
         Repo.transaction(fn ->
+          Barkpark.Accounts.Privacy.lock_for_credential_revocation!()
+
           case do_reset_password(user, attrs, reset_mfa: true, keep_token_id: tok.id) do
             {:ok, reset_user, revoked} ->
               # The reset link proved mailbox control, and every credential a

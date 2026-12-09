@@ -951,30 +951,23 @@ defmodule Barkpark.Auth do
       token is bound to or seated in — an admin of A cannot mint a live secret
       for a credential whose reach extends into B.
 
-  The successor is a copy by construction: no caller-supplied permission,
-  scope or kind reaches it, so a token cannot rotate itself wider.
+  The successor inherits its permissions, scope and kind from the old token.
 
   `{:error, :not_rotatable}` — revoked, expired, or not an `api`-kind token.
   `{:error, :invalid_grace}` — not an integer in `0..#{@rotation_max_grace}`.
 
   ## A new expiry
 
-  `expires_in_days: n` gives the successor `expires_at = now + n days` instead
-  of the old token's expiry, so rotating a token that is about to expire renews
-  it. The class max age applies (`TokenExpiry.resolve/3`). Absent, the
-  successor keeps the old expiry. `{:error, :invalid_expiry}` — not a positive
-  integer; `{:error, {:expiry_exceeds_max, class, days}}` — above the max.
+  `expires_in_days: n` renews the successor until `now + n days`. Omit it to
+  keep the old expiry. `{:error, :invalid_expiry}` means `n` was invalid.
+  `{:error, {:expiry_exceeds_max, class, days}}` means it exceeded the class limit.
 
   ## The Cloud-held credential
 
-  `{:error, :cloud_held_credential}` — the token is the instance admin
-  credential Barkpark Cloud stores (`cloud_held_admin?/1`). Rotating it would
-  leave Cloud with a secret that dies at the end of the grace window, which is
-  how the guerrilla box lost Cloud's access. `force: true` rotates it anyway;
-  the successor is then labelled `"#{@cloud_admin_label} (rotated)"`, because
-  Cloud does not hold it, and the audit row records `"forced_cloud_held"`. The
-  way to get a second admin token without touching Cloud's is the
-  admin-to-admin mint (`mint_delegated_token/3`, `bp instance admin-token`).
+  `{:error, :cloud_held_credential}` protects the admin token Barkpark Cloud
+  stores. `force: true` rotates it, labels the successor
+  `"#{@cloud_admin_label} (rotated)"`, and records `"forced_cloud_held"` in the
+  audit event. Use `mint_delegated_token/3` to mint a second admin token.
   """
   @spec rotate_token(binary(), ApiToken.t(), keyword()) ::
           {:ok, {binary(), ApiToken.t(), ApiToken.t()}}
@@ -989,15 +982,25 @@ defmodule Barkpark.Auth do
          :ok <- validate_expires_in_days(expires_in_days),
          uuid when is_binary(uuid) <- Repo.uuid_or_nil(token_id) || {:error, :not_found} do
       Repo.transaction(fn ->
-        now = DateTime.utc_now() |> DateTime.truncate(:second)
+        owner_id =
+          Repo.one(
+            from u in User,
+              join: t in ApiToken,
+              on: t.owner_user_id == u.id,
+              where: t.id == ^uuid,
+              select: u.id
+          )
 
-        # Row lock: two concurrent rotations serialize, and the second sees the
-        # first's shortened expiry.
-        old =
-          ApiToken
-          |> where([t], t.id == ^uuid)
-          |> lock("FOR UPDATE")
-          |> Repo.one()
+        # Match erasure's order through the workspace table and global chain
+        # before locking the owner row and then the token row.
+        if owner_id do
+          Tenancy.Members.lock_workspace_table_for_seats!()
+          Audit.lock_chain!(nil)
+          Barkpark.Accounts.lock_user_for_reference(owner_id)
+        end
+
+        old = Repo.one(from t in ApiToken, where: t.id == ^uuid, lock: "FOR UPDATE")
+        now = DateTime.utc_now() |> DateTime.truncate(:second)
 
         seats = token_seats(uuid)
 

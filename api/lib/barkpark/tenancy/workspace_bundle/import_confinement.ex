@@ -96,7 +96,7 @@ defmodule Barkpark.Tenancy.WorkspaceBundle.ImportConfinement do
   Prepare before the member DDL pass. Hold locks on users whose seats may be
   restored or granted until the transaction finishes.
   """
-  def begin!(%{confine: false, grant: grant}, manifest, dumps, _mode) do
+  def begin!(%{confine: false, grant: grant}, manifest, dumps, mode) do
     lock_grantee(grant)
 
     entry =
@@ -106,7 +106,10 @@ defmodule Barkpark.Tenancy.WorkspaceBundle.ImportConfinement do
         _ -> false
       end)
 
-    staged = entry && Rows.prepare_seats!(entry, Map.get(dumps, "workspace_memberships", ""))
+    staged =
+      entry &&
+        Rows.prepare_seats!(entry, Map.get(dumps, "workspace_memberships", ""), mode, manifest)
+
     {:unconfined, manifest, staged}
   end
 
@@ -143,13 +146,13 @@ defmodule Barkpark.Tenancy.WorkspaceBundle.ImportConfinement do
   def import!(state, entry, dumps, mode, import_member)
 
   def import!(
-        {:unconfined, manifest, {_, _} = staged},
+        {:unconfined, _, {_, _, _} = staged},
         %{"name" => "workspace_memberships"} = entry,
         dumps,
         mode,
         _
       ) do
-    result = Rows.restore_seats!(entry, staged, mode, manifest)
+    result = Rows.restore_seats!(entry, staged, mode)
     release!(dumps["workspace_memberships"])
     result
   end
