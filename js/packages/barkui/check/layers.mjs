@@ -431,10 +431,18 @@ function census(placement, script, fragmentElements) {
     const named = new Set(boxes.map((s) => stage?.querySelector(s)).filter(Boolean))
     const namesSnapshot = (el) => {
       if (!stage || !boxes.length) return false
-      // A parsed box may have moved out of its shadow root and into the stage.
-      const scope = el.ownerDocument.importNode(stage, false)
-      const copy = scope.appendChild(el.cloneNode(true))
-      return boxes.some((s) => scope.querySelector(s) === copy)
+      // A parsed box may have moved out of its shadow root and into the stage, alone or inside any of its parsed
+      // ancestors: try the stage over each tail of the box's ancestry in its root.
+      const chain = []
+      for (let e = el.parentNode; e instanceof Element; e = e.parentNode) chain.unshift(e)
+      for (let i = 0; i <= chain.length; i++) {
+        const scope = el.ownerDocument.importNode(stage, false)
+        let at = scope
+        for (const e of chain.slice(i)) at = at.appendChild(e.cloneNode(false))
+        const copy = at.appendChild(el.cloneNode(true))
+        if (boxes.some((s) => scope.querySelector(s) === copy)) return true
+      }
+      return false
     }
     const out = []
     const copies = []

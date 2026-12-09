@@ -1467,21 +1467,27 @@ async function unusualAttributeSnapshotParity(page, ref, census) {
 }
 
 async function namedSnapshotBoxParity(page, ref, census) {
-  const probe = () => {
+  // The callback moves the box alone or inside a parsed wrapper: the stage-scoped selector names it either way.
+  const probe = ([move, box]) => {
     const stage = document.querySelector('main')
     customElements.define('x-move-menu', class extends HTMLElement {
       connectedCallback() {
-        stage.append(this.shadowRoot.querySelector('.menu'))
+        stage.append(this.shadowRoot.querySelector(move))
       }
     })
     stage.setHTMLUnsafe('<noscript></noscript><x-move-menu><template shadowrootmode="open">' +
-      '<div class="menu" data-menu popover="manual">Menu</div></template></x-move-menu>')
-    return stage.querySelector(':scope > .menu[data-menu]')?.textContent
+      '<div class="wrapper"><div class="menu" data-menu popover="manual">Menu</div></div></template></x-move-menu>')
+    return stage.querySelector(box)?.textContent
   }
-  const moved = await fragmentParity(page, ref, census, 'a named popover moved from a parsed shadow root', probe, 'Menu', [])
-  const boxes = await census({ name: 'button', json: { layers: [{ box: ':scope > .menu[data-menu]' }] } })
-  if (boxes.length) console.log(`    named box findings: ${JSON.stringify(boxes)}`)
-  return moved && !boxes.length
+  let ok = true
+  for (const [move, box] of [['.menu', ':scope > .menu[data-menu]'], ['.wrapper', ':scope > .wrapper > .menu[data-menu]']]) {
+    const what = `a named popover moved from a parsed shadow root by ${move}`
+    const moved = await fragmentParity(page, ref, census, what, probe, 'Menu', [], undefined, [move, box])
+    const boxes = await census({ name: 'button', json: { layers: [{ box }] } })
+    if (boxes.length) console.log(`    ${what}: named box findings ${JSON.stringify(boxes)}`)
+    if (!moved || boxes.length) ok = false
+  }
+  return ok
 }
 
 function foreignFormParity(page, ref, census) {
