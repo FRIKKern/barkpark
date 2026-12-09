@@ -1747,6 +1747,7 @@ defmodule Barkpark.Content.Mutations do
   # behaviour byte for byte.
   defp land_patch(%{doc_id: base_id}, type, doc, dataset, opts) do
     if published_first_patch?(base_id, type, opts) do
+      opts = Keyword.put(opts, :implicit_patch, true)
       Content.publish_document(DraftId.published_id(doc.doc_id), type, dataset, opts)
     else
       {:ok, doc}

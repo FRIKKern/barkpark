@@ -36,7 +36,7 @@ defmodule Barkpark.Content.ScheduledPublishes do
 
   alias Barkpark.Repo
   alias Barkpark.Content
-  alias Barkpark.Content.{Broadcast, CallerContext, DraftId, ScheduledPublish, Scope}
+  alias Barkpark.Content.{Broadcast, CallerContext, DraftId, FieldErrors, ScheduledPublish, Scope}
   alias Barkpark.Content.Workers.ScheduledPublishWorker
   alias Barkpark.Tenancy.Auth, as: TenancyAuth
 
@@ -517,6 +517,10 @@ defmodule Barkpark.Content.ScheduledPublishes do
 
   defp failure_reason({:not_found, message}) when is_binary(message), do: message
   defp failure_reason({:rev_mismatch, _}), do: "the draft changed after it was scheduled"
+
+  defp failure_reason({:schema_validation_failed, errors}),
+    do: errors |> FieldErrors.format_field_errors() |> String.slice(0, 200)
+
   defp failure_reason(reason), do: reason |> inspect() |> String.slice(0, 200)
 
   # A schedule with no workspace belongs to the shared layer; read it there and

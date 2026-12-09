@@ -11,12 +11,11 @@ defmodule Barkpark.Content.EmptyListMembers do
   `Keywords row 3 is empty, fill it in or remove it`. Drafts are untouched.
 
   Checks scalar and reference lists declared as `arrayOf` or `array` at the
-  top level and inside `composite` fields. On publish, a named reference
-  member of a mixed list also needs a target when its `required` rule is an
-  error. That publish check applies on advisory and enforcing datasets.
+  top level and inside `composite` fields. Implicit republishes also check
+  named reference members of mixed lists with an error-level required rule.
   """
 
-  alias Barkpark.Content.Validation
+  alias Barkpark.Content.{Edges, Validation}
 
   @scalar_types ~w(string text number url email date datetime slug codelist boolean)
   @list_types ~w(arrayOf array)
@@ -27,19 +26,21 @@ defmodule Barkpark.Content.EmptyListMembers do
   @doc """
   Every empty member in `content` per the schema's field list. `schema` is a
   `%Barkpark.Content.Schema{}` or any map with a `fields` (or `"fields"`) list
-  of string-keyed field maps. Pass `:editor` when the form already shows the
-  mixed members' required findings from recursive validation.
+  of string-keyed field maps. Pass `include_mixed_references: true` for an
+  implicit republish that uses the writer's schema verdict.
   """
-  @spec findings(map() | nil, map() | nil, :publish | :editor) :: [finding()]
-  def findings(content, schema, mode \\ :publish)
+  @spec findings(map() | nil, map() | nil, keyword()) :: [finding()]
+  def findings(content, schema, opts \\ [])
 
-  def findings(content, schema, mode) when is_map(content) and is_map(schema) do
+  def findings(content, schema, opts) when is_map(content) and is_map(schema) do
+    include_mixed? = Keyword.get(opts, :include_mixed_references, false)
+
     schema
     |> fields_of()
-    |> Enum.flat_map(fn field -> field_findings(field, content, nil, field, mode) end)
+    |> Enum.flat_map(fn field -> field_findings(field, content, nil, field, include_mixed?) end)
   end
 
-  def findings(_content, _schema, _mode), do: []
+  def findings(_content, _schema, _opts), do: []
 
   @doc """
   The findings as the flat error map the write doors return in a 422
@@ -56,11 +57,17 @@ defmodule Barkpark.Content.EmptyListMembers do
   defp fields_of(%{"fields" => fields}) when is_list(fields), do: fields
   defp fields_of(_), do: []
 
-  defp field_findings(%{"type" => type, "name" => name} = field, content, prefix, top, mode)
+  defp field_findings(
+         %{"type" => type, "name" => name} = field,
+         content,
+         prefix,
+         top,
+         include_mixed?
+       )
        when is_binary(name) and is_map(content) do
     value = Map.get(content, name)
     label = join_label(prefix, label(field))
-    kind = if type in @list_types and is_list(value), do: member_kind(field, mode)
+    kind = if type in @list_types and is_list(value), do: member_kind(field, include_mixed?)
 
     cond do
       kind != nil ->
@@ -76,25 +83,25 @@ defmodule Barkpark.Content.EmptyListMembers do
         end)
 
       type == "composite" and is_map(value) and is_list(field["fields"]) ->
-        Enum.flat_map(field["fields"], &field_findings(&1, value, label, top, mode))
+        Enum.flat_map(field["fields"], &field_findings(&1, value, label, top, include_mixed?))
 
       true ->
         []
     end
   end
 
-  defp field_findings(_field, _content, _prefix, _top, _mode), do: []
+  defp field_findings(_field, _content, _prefix, _top, _include_mixed?), do: []
 
-  defp member_kind(%{"of" => %{"type" => t}}, _mode), do: kind_of(t)
+  defp member_kind(%{"of" => %{"type" => t}}, _include_mixed?), do: kind_of(t)
 
-  defp member_kind(%{"of" => [_ | _] = descriptors}, mode) do
+  defp member_kind(%{"of" => [_ | _] = descriptors}, include_mixed?) do
     kinds = descriptors |> Enum.map(&(is_map(&1) && kind_of(&1["type"]))) |> Enum.uniq()
 
     case kinds do
       [kind] when kind in [:scalar, :reference] ->
         kind
 
-      _ when mode == :publish ->
+      _ when include_mixed? ->
         references =
           for %{"name" => name, "type" => "reference"} = member <- descriptors,
               is_binary(name) and name != "",
@@ -108,7 +115,7 @@ defmodule Barkpark.Content.EmptyListMembers do
     end
   end
 
-  defp member_kind(_, _), do: nil
+  defp member_kind(_field, _include_mixed?), do: nil
 
   defp kind_of("reference"), do: :reference
   defp kind_of(t) when t in @scalar_types, do: :scalar
@@ -122,9 +129,9 @@ defmodule Barkpark.Content.EmptyListMembers do
   defp empty?(s, _kind) when is_binary(s), do: String.trim(s) == ""
 
   defp empty?(%{} = ref, :reference) do
-    case Map.get(ref, "_ref") || Map.get(ref, "ref") do
-      r when is_binary(r) -> String.trim(r) == ""
-      _ -> true
+    case Edges.reference_target(ref) do
+      nil -> true
+      target -> String.trim(target) == ""
     end
   end
 

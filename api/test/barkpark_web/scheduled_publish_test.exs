@@ -18,19 +18,43 @@ defmodule BarkparkWeb.ScheduledPublishTest do
   @dataset "production"
   @type_name "notice"
 
-  setup do
+  setup tags do
+    fields = [
+      %{"name" => "title", "title" => "Title", "type" => "string"}
+      | Map.get(tags, :extra_fields, [])
+    ]
+
     {:ok, _} =
       Content.upsert_schema(
         %{
           "name" => @type_name,
           "title" => "Notice",
           "visibility" => "public",
-          "fields" => [%{"name" => "title", "title" => "Title", "type" => "string"}]
+          "fields" => fields
         },
         @dataset
       )
 
     %{ws_id: TenancyFixtures.default_workspace_id!()}
+  end
+
+  @tag extra_fields: [
+         %{"name" => "author", "type" => "reference", "validation" => %{"required" => true}}
+       ]
+  test "a scheduled publish records the schema refusal and keeps the draft", %{ws_id: ws_id} do
+    {raw, _} = token!(ws_id)
+    {id, draft} = new_draft!()
+
+    assert %{"schedule" => %{"_id" => schedule_id}} =
+             raw
+             |> schedule(%{"id" => id, "type" => @type_name, "publishAt" => future()})
+             |> json_response(201)
+
+    assert :ok = perform_job(ScheduledPublishWorker, %{"id" => schedule_id})
+    assert {:ok, %{status: "failed", reason: "author: Required"}} = fetch(schedule_id)
+    assert {:ok, %{rev: rev}} = Content.get_document(draft.doc_id, @type_name, @dataset)
+    assert rev == draft.rev
+    refute published?(id)
   end
 
   defp token!(ws_id, perms \\ ["read", "write"]) do

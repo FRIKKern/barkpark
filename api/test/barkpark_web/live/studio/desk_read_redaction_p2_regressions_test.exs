@@ -1287,21 +1287,18 @@ defmodule BarkparkWeb.Studio.DeskReadRedactionP2RegressionsTest do
               "name" => "notes",
               "title" => "Notes",
               "type" => "arrayOf",
-              "of" => [
-                %{
-                  "type" => "object",
-                  "name" => "plain_note",
-                  "fields" => [
-                    %{"name" => "public", "title" => "Public", "type" => "string"},
-                    %{
-                      "name" => "secret",
-                      "title" => "Secret",
-                      "type" => "string",
-                      "private" => true
-                    }
-                  ]
-                }
-              ]
+              "of" => %{
+                "type" => "object",
+                "fields" => [
+                  %{"name" => "public", "title" => "Public", "type" => "string"},
+                  %{
+                    "name" => "secret",
+                    "title" => "Secret",
+                    "type" => "string",
+                    "private" => true
+                  }
+                ]
+              }
             }
           ]
         },
@@ -1523,21 +1520,18 @@ defmodule BarkparkWeb.Studio.DeskReadRedactionP2RegressionsTest do
               "name" => "notes",
               "title" => "Notes",
               "type" => "arrayOf",
-              "of" => [
-                %{
-                  "type" => "object",
-                  "name" => "plain_note",
-                  "fields" => [
-                    %{"name" => "public", "title" => "Public", "type" => "string"},
-                    %{
-                      "name" => "secret",
-                      "title" => "Secret",
-                      "type" => "string",
-                      "private" => true
-                    }
-                  ]
-                }
-              ]
+              "of" => %{
+                "type" => "object",
+                "fields" => [
+                  %{"name" => "public", "title" => "Public", "type" => "string"},
+                  %{
+                    "name" => "secret",
+                    "title" => "Secret",
+                    "type" => "string",
+                    "private" => true
+                  }
+                ]
+              }
             }
           ]
         },
@@ -1725,62 +1719,53 @@ defmodule BarkparkWeb.Studio.DeskReadRedactionP2RegressionsTest do
               "name" => "notes",
               "title" => "Notes",
               "type" => "arrayOf",
-              "of" => [
-                %{
-                  "type" => "object",
-                  "name" => "plain_note",
-                  "fields" => [
-                    %{"name" => "public", "title" => "Public", "type" => "string"},
-                    %{
-                      "name" => "secret",
-                      "title" => "Secret",
-                      "type" => "string",
-                      "private" => true
-                    }
-                  ]
-                }
-              ]
+              "of" => %{
+                "type" => "object",
+                "fields" => [
+                  %{"name" => "public", "title" => "Public", "type" => "string"},
+                  %{
+                    "name" => "secret",
+                    "title" => "Secret",
+                    "type" => "string",
+                    "private" => true
+                  }
+                ]
+              }
             },
             %{
               "name" => "notes2",
               "title" => "Notes2",
               "type" => "arrayOf",
-              "of" => [
-                %{
-                  "type" => "object",
-                  "name" => "rich_note",
-                  "fields" => [
-                    %{"name" => "heading", "title" => "Heading", "type" => "string"},
-                    %{"name" => "body", "title" => "Body", "type" => "string"},
-                    %{
-                      "name" => "secret",
-                      "title" => "Secret",
-                      "type" => "string",
-                      "private" => true
-                    }
-                  ]
-                }
-              ]
+              "of" => %{
+                "type" => "object",
+                "fields" => [
+                  %{"name" => "heading", "title" => "Heading", "type" => "string"},
+                  %{"name" => "body", "title" => "Body", "type" => "string"},
+                  %{
+                    "name" => "secret",
+                    "title" => "Secret",
+                    "type" => "string",
+                    "private" => true
+                  }
+                ]
+              }
             },
             %{
               "name" => "notes3",
               "title" => "Notes3",
               "type" => "arrayOf",
-              "of" => [
-                %{
-                  "type" => "object",
-                  "name" => "single_note",
-                  "fields" => [
-                    %{"name" => "public", "title" => "Public", "type" => "string"},
-                    %{
-                      "name" => "secret",
-                      "title" => "Secret",
-                      "type" => "string",
-                      "private" => true
-                    }
-                  ]
-                }
-              ]
+              "of" => %{
+                "type" => "object",
+                "fields" => [
+                  %{"name" => "public", "title" => "Public", "type" => "string"},
+                  %{
+                    "name" => "secret",
+                    "title" => "Secret",
+                    "type" => "string",
+                    "private" => true
+                  }
+                ]
+              }
             }
           ]
         },
@@ -1983,64 +1968,55 @@ defmodule BarkparkWeb.Studio.DeskReadRedactionP2RegressionsTest do
               "name" => "cars",
               "title" => "Cars",
               "type" => "arrayOf",
-              "of" => [
-                %{
-                  "type" => "object",
-                  "name" => "car_row",
-                  "fields" => [
-                    %{"name" => "public", "title" => "Public", "type" => "string"},
-                    %{
-                      "name" => "secret",
-                      "title" => "Secret",
-                      "type" => "string",
-                      "private" => true
-                    }
-                  ]
-                }
-              ]
+              "of" => %{
+                "type" => "object",
+                "fields" => [
+                  %{"name" => "public", "title" => "Public", "type" => "string"},
+                  %{
+                    "name" => "secret",
+                    "title" => "Secret",
+                    "type" => "string",
+                    "private" => true
+                  }
+                ]
+              }
             },
             %{
               "name" => "entries",
               "title" => "Entries",
               "type" => "arrayOf",
-              "of" => [
-                %{
-                  "type" => "object",
-                  "name" => "entry_row",
-                  "fields" => [
-                    %{"name" => "heading", "title" => "Heading", "type" => "string"},
-                    %{"name" => "body", "title" => "Body", "type" => "string"},
-                    %{"name" => "marker", "title" => "Marker", "type" => "string"},
-                    %{"name" => "note", "title" => "Note", "type" => "string"},
-                    %{
-                      "name" => "secret",
-                      "title" => "Secret",
-                      "type" => "string",
-                      "private" => true
-                    }
-                  ]
-                }
-              ]
+              "of" => %{
+                "type" => "object",
+                "fields" => [
+                  %{"name" => "heading", "title" => "Heading", "type" => "string"},
+                  %{"name" => "body", "title" => "Body", "type" => "string"},
+                  %{"name" => "marker", "title" => "Marker", "type" => "string"},
+                  %{"name" => "note", "title" => "Note", "type" => "string"},
+                  %{
+                    "name" => "secret",
+                    "title" => "Secret",
+                    "type" => "string",
+                    "private" => true
+                  }
+                ]
+              }
             },
             %{
               "name" => "order_rows",
               "title" => "Order Rows",
               "type" => "arrayOf",
-              "of" => [
-                %{
-                  "type" => "object",
-                  "name" => "order_row",
-                  "fields" => [
-                    %{"name" => "public", "title" => "Public", "type" => "string"},
-                    %{
-                      "name" => "secret",
-                      "title" => "Secret",
-                      "type" => "string",
-                      "private" => true
-                    }
-                  ]
-                }
-              ]
+              "of" => %{
+                "type" => "object",
+                "fields" => [
+                  %{"name" => "public", "title" => "Public", "type" => "string"},
+                  %{
+                    "name" => "secret",
+                    "title" => "Secret",
+                    "type" => "string",
+                    "private" => true
+                  }
+                ]
+              }
             },
             %{
               "name" => "dup_items",
@@ -8830,19 +8806,17 @@ defmodule BarkparkWeb.Studio.DeskReadRedactionP2RegressionsTest do
                     %{
                       "name" => "entries",
                       "type" => "array",
-                      "of" => [
-                        %{
-                          "type" => "object",
-                          "fields" => [
-                            %{"name" => "public", "type" => "string"},
-                            %{
-                              "name" => "owner_note",
-                              "type" => "string",
-                              "visibility" => "owner_only"
-                            }
-                          ]
-                        }
-                      ]
+                      "of" => %{
+                        "type" => "object",
+                        "fields" => [
+                          %{"name" => "public", "type" => "string"},
+                          %{
+                            "name" => "owner_note",
+                            "type" => "string",
+                            "visibility" => "owner_only"
+                          }
+                        ]
+                      }
                     }
                   ]
                 }
@@ -8855,12 +8829,14 @@ defmodule BarkparkWeb.Studio.DeskReadRedactionP2RegressionsTest do
       )
 
     row_a = %{
+      "_type" => "row",
       "label" => "Same",
       "secret" => "Secret A",
       "entries" => [%{"public" => "Child", "owner_note" => "Owner A"}]
     }
 
     row_b = %{
+      "_type" => "row",
       "label" => "Same",
       "secret" => "Secret B",
       "entries" => [%{"public" => "Child", "owner_note" => "Owner B"}]
@@ -9006,20 +8982,18 @@ defmodule BarkparkWeb.Studio.DeskReadRedactionP2RegressionsTest do
                     %{
                       "name" => "entries",
                       "type" => "array",
-                      "of" => [
-                        %{
-                          "type" => "object",
-                          "fields" => [
-                            %{"name" => "public", "type" => "string"},
-                            %{"name" => "secret", "type" => "string", "private" => true},
-                            %{
-                              "name" => "owner_note",
-                              "type" => "string",
-                              "visibility" => "owner_only"
-                            }
-                          ]
-                        }
-                      ]
+                      "of" => %{
+                        "type" => "object",
+                        "fields" => [
+                          %{"name" => "public", "type" => "string"},
+                          %{"name" => "secret", "type" => "string", "private" => true},
+                          %{
+                            "name" => "owner_note",
+                            "type" => "string",
+                            "visibility" => "owner_only"
+                          }
+                        ]
+                      }
                     }
                   ]
                 }
@@ -9034,11 +9008,13 @@ defmodule BarkparkWeb.Studio.DeskReadRedactionP2RegressionsTest do
     # Parent rows have identical own fields ("label" => "Same") and differ ONLY
     # inside nested child rows' restricted fields (`secret` + `owner_note`).
     row_a = %{
+      "_type" => "row",
       "label" => "Same",
       "entries" => [%{"public" => "Child", "secret" => "Secret A", "owner_note" => "Owner A"}]
     }
 
     row_b = %{
+      "_type" => "row",
       "label" => "Same",
       "entries" => [%{"public" => "Child", "secret" => "Secret B", "owner_note" => "Owner B"}]
     }
@@ -9334,20 +9310,18 @@ defmodule BarkparkWeb.Studio.DeskReadRedactionP2RegressionsTest do
                     %{
                       "name" => "entries",
                       "type" => "array",
-                      "of" => [
-                        %{
-                          "type" => "object",
-                          "fields" => [
-                            %{"name" => "public", "type" => "string"},
-                            %{"name" => "secret", "type" => "string", "private" => true},
-                            %{
-                              "name" => "owner_note",
-                              "type" => "string",
-                              "visibility" => "owner_only"
-                            }
-                          ]
-                        }
-                      ]
+                      "of" => %{
+                        "type" => "object",
+                        "fields" => [
+                          %{"name" => "public", "type" => "string"},
+                          %{"name" => "secret", "type" => "string", "private" => true},
+                          %{
+                            "name" => "owner_note",
+                            "type" => "string",
+                            "visibility" => "owner_only"
+                          }
+                        ]
+                      }
                     }
                   ]
                 }
@@ -9360,11 +9334,13 @@ defmodule BarkparkWeb.Studio.DeskReadRedactionP2RegressionsTest do
       )
 
     row_a = %{
+      "_type" => "row",
       "label" => "Same",
       "entries" => [%{"public" => "Child", "secret" => "Secret A", "owner_note" => "Owner A"}]
     }
 
     row_b = %{
+      "_type" => "row",
       "label" => "Same",
       "entries" => [%{"public" => "Child", "secret" => "Secret B", "owner_note" => "Owner B"}]
     }

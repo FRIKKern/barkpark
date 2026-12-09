@@ -67,6 +67,8 @@ defmodule Barkpark.Content.AuthoringWall do
   alias Barkpark.Content.Papers.EpicQuality
   alias Barkpark.PortableDoc.Tiers
 
+  @typep schema_check :: (-> :ok | {:error, {:schema_validation_failed, map()}})
+
   # The publish wall enforces the label spine on Barkpark's own knowledge
   # types — the corpus the epic exists to keep findable. Deliberately a module
   # attribute, not schema-sniffing: widening the wall to a new type must be a
@@ -109,21 +111,38 @@ defmodule Barkpark.Content.AuthoringWall do
   prefix). `opts` carries the caller's scope/context (`:workspace_id` /
   `:project_id` reach the E3 registry read).
 
+  Lifecycle passes a schema check that runs after label-spine validation and
+  before the remaining wall gates. With the wall disabled, it still runs
+  before the content is returned.
+
   Returns `{:ok, content}` — the ref's content with the `main_tag` stamp
   applied (put on derivation, DROPPED when stale, passthrough for non-walled
-  types) — or one of the four raw wall error tuples.
+  types) — or the raw error tuple from the wall or schema check.
   """
-  @spec enforce(Document.t() | map(), String.t(), String.t() | nil, String.t(), keyword()) ::
+  @spec enforce(
+          Document.t() | map(),
+          String.t(),
+          String.t() | nil,
+          String.t(),
+          keyword(),
+          schema_check()
+        ) ::
           {:ok, map() | nil}
           | {:error,
-             {:label_spine | :unknown_tag | :duplicate_of | :invalid_epic_paper_quality, term()}}
-  def enforce(ref, type, pid, dataset, opts \\ []) do
-    if enabled?(),
-      do: enforce_wall(ref, type, pid, dataset, opts),
-      else: {:ok, stamp_main_tag(content_of(ref), type)}
+             {:label_spine
+              | :unknown_tag
+              | :duplicate_of
+              | :invalid_epic_paper_quality
+              | :schema_validation_failed, term()}}
+  def enforce(ref, type, pid, dataset, opts \\ [], validate_schema \\ fn -> :ok end) do
+    if enabled?() do
+      enforce_wall(ref, type, pid, dataset, opts, validate_schema)
+    else
+      with :ok <- validate_schema.(), do: {:ok, stamp_main_tag(content_of(ref), type)}
+    end
   end
 
-  defp enforce_wall(ref, type, pid, dataset, opts) do
+  defp enforce_wall(ref, type, pid, dataset, opts, validate_schema) do
     # Exemption is read ONCE at wall entry: a grandfathered (pre-wall) doc
     # passes the WHOLE wall unchanged (D6), including E4. The ledger only
     # ever holds deploy-snapshot rows, so a FRESH doc (ingest-born paper,
@@ -132,6 +151,7 @@ defmodule Barkpark.Content.AuthoringWall do
       type in @walled_types and is_binary(pid) and Exemptions.member?(pid, dataset, type, opts)
 
     with {:ok, spine_passed?} <- label_gate(ref, type, pid, exempt?),
+         :ok <- validate_schema.(),
          :ok <- epic_quality_gate(ref, type),
          :ok <- TagRegistry.validate_publish(ref, dataset, opts),
          :ok <- dedup_gate(ref, type, dataset, opts, exempt?) do
@@ -142,6 +162,9 @@ defmodule Barkpark.Content.AuthoringWall do
       if exempt? and spine_passed?, do: Exemptions.clear(pid, dataset)
       {:ok, stamp_main_tag(content_of(ref), type)}
     else
+      {:error, {:schema_validation_failed, _}} = error ->
+        error
+
       # The wall's FIRST observability (charter D28), CARRIED across the
       # extraction seam: today a label_spine 422 is indistinguishable from any
       # other 422 in prod logs (proven: a 3h live window carried 32 anonymous

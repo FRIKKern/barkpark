@@ -340,7 +340,7 @@ defmodule Barkpark.Content.Papers.ValueWriteback do
     if DraftId.draft?(doc_id) do
       :ok
     else
-      case Content.publish_document(doc_id, type, dataset, opts) do
+      case Content.publish_document(doc_id, type, dataset, [implicit_patch: true] ++ opts) do
         {:ok, _} -> :ok
         {:error, reason} -> {:error, {:publish_failed, reason}}
       end

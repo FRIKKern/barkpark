@@ -26,7 +26,8 @@ defmodule BarkparkWeb.MutateNestedValidationTest do
     )
 
     previous = Application.get_env(:barkpark, Validation, [])
-    Application.put_env(:barkpark, Validation, enforce_datasets: [dataset])
+    enforced = if tags[:mode] == :advisory, do: [], else: [dataset]
+    Application.put_env(:barkpark, Validation, enforce_datasets: enforced)
     on_exit(fn -> Application.put_env(:barkpark, Validation, previous) end)
 
     # The unscoped mutate door reads the DEFAULT workspace; the named type and
@@ -53,6 +54,32 @@ defmodule BarkparkWeb.MutateNestedValidationTest do
 
     type = "e111page_#{System.unique_integer([:positive])}"
 
+    reference = fn name, required, level ->
+      %{
+        "name" => name,
+        "type" => "reference",
+        "validation" => %{"required" => required, "level" => level}
+      }
+    end
+
+    contributors = %{
+      "name" => "contributors",
+      "type" => "arrayOf",
+      "of" => [
+        reference.("authorLink", true, Map.get(tags, :required_level, "error")),
+        %{
+          "name" => "note",
+          "type" => "composite",
+          "fields" => [%{"name" => "text", "type" => "string"}]
+        },
+        %{
+          "name" => "profile",
+          "type" => "composite",
+          "fields" => [reference.("reviewer", true, "error")]
+        }
+      ]
+    }
+
     {:ok, _} =
       Content.upsert_schema(
         %{
@@ -61,6 +88,7 @@ defmodule BarkparkWeb.MutateNestedValidationTest do
           "visibility" => "public",
           "fields" => [
             %{"name" => "title", "type" => "string"},
+            reference.("author", Map.get(tags, :require_author, false), "error"),
             %{"name" => "seo", "type" => "seo"},
             %{
               "name" => "banners",
@@ -72,24 +100,11 @@ defmodule BarkparkWeb.MutateNestedValidationTest do
                 ]
               }
             },
+            contributors,
             %{
-              "name" => "contributors",
+              "name" => "sections",
               "type" => "arrayOf",
-              "of" => [
-                %{
-                  "name" => "authorLink",
-                  "type" => "reference",
-                  "validation" => %{
-                    "required" => true,
-                    "level" => Map.get(tags, :required_level, "error")
-                  }
-                },
-                %{
-                  "name" => "note",
-                  "type" => "composite",
-                  "fields" => [%{"name" => "text", "type" => "string"}]
-                }
-              ]
+              "of" => %{"type" => "composite", "fields" => [contributors]}
             }
           ]
         },
@@ -118,6 +133,27 @@ defmodule BarkparkWeb.MutateNestedValidationTest do
     |> put_req_header("authorization", "Bearer " <> ctx.token)
     |> put_req_header("content-type", "application/json")
     |> post("/v1/data/mutate/#{ctx.dataset}", Jason.encode!(%{"mutations" => mutations}))
+  end
+
+  defp publish(ctx, doc_id) do
+    mutate(ctx, [%{"publish" => %{"id" => doc_id, "type" => ctx.type}}])
+  end
+
+  defp assert_publish_refused(ctx, content, field, message) do
+    doc_id = "invalid-draft"
+    assert create(ctx, doc_id, content).status == 200
+
+    assert %{
+             "code" => "validation_failed",
+             "details" => %{^field => [^message]}
+           } = json_response(publish(ctx, doc_id), 422)["error"]
+
+    assert {:error, :not_found} = Content.get_document(doc_id, ctx.type, ctx.dataset, ctx.scope)
+
+    assert {:ok, draft} =
+             Content.get_document("drafts." <> doc_id, ctx.type, ctx.dataset, ctx.scope)
+
+    assert Map.take(draft.content, Map.keys(content)) == content
   end
 
   test "a required miss inside the named seo type and inside a banners row is refused 422, keyed by the top-level field with the path in the message",
@@ -162,6 +198,44 @@ defmodule BarkparkWeb.MutateNestedValidationTest do
     assert resp.status == 200, resp.resp_body
   end
 
+  @tag :gh36292_regression
+  @tag mode: :advisory, require_author: true
+  test "publish refuses a blank top-level required reference on an advisory dataset", ctx do
+    assert_publish_refused(ctx, %{"author" => %{}}, "author", "Required")
+
+    Application.put_env(:barkpark, Validation, enforce_datasets: [ctx.dataset])
+
+    assert json_response(create(ctx, "invalid-write", %{"author" => %{}}), 422)["error"][
+             "details"
+           ] ==
+             %{"author" => ["Required"]}
+  end
+
+  @tag :gh36292_regression
+  @tag mode: :advisory
+  test "publish refuses a blank required reference in a mixed-list object on an advisory dataset",
+       ctx do
+    content = %{"contributors" => [%{"_type" => "profile", "_key" => "a", "reviewer" => %{}}]}
+    assert_publish_refused(ctx, content, "contributors", "/contributors/0/reviewer: Required")
+  end
+
+  @tag :gh36292_regression
+  @tag mode: :advisory
+  test "publish refuses a blank required reference in a mixed list inside an object array", ctx do
+    content = %{"sections" => [%{"contributors" => [%{"_type" => "authorLink", "_key" => "a"}]}]}
+    assert_publish_refused(ctx, content, "sections", "/sections/0/contributors/0: Required")
+  end
+
+  @tag mode: :advisory, require_author: true
+  test "publish accepts a filled required reference on an advisory dataset", ctx do
+    author = %{"_ref" => "author-1", "_weak" => true}
+    assert create(ctx, "filled-reference", %{"author" => author}).status == 200
+    assert publish(ctx, "filled-reference").status == 200
+
+    assert {:ok, doc} = Content.get_document("filled-reference", ctx.type, ctx.dataset, ctx.scope)
+    assert doc.content["author"] == author
+  end
+
   for mode <- [:advisory, :enforced] do
     @tag mode: mode
     test "publishing a stored mixed array with a blank required reference is refused in #{mode} mode",
@@ -183,7 +257,7 @@ defmodule BarkparkWeb.MutateNestedValidationTest do
 
       assert %{
                "code" => "validation_failed",
-               "details" => %{"contributors" => ["Contributors row 2 is empty" <> _]}
+               "details" => %{"contributors" => ["/contributors/1: Required"]}
              } = json_response(resp, 422)["error"]
 
       assert {:error, :not_found} = Content.get_document(doc_id, ctx.type, ctx.dataset, ctx.scope)
@@ -195,13 +269,16 @@ defmodule BarkparkWeb.MutateNestedValidationTest do
     end
   end
 
-  @tag required_level: "warning"
-  test "a warning-level required reference member does not block publish", ctx do
-    doc_id = "mixed-warning"
-    rows = [%{"_type" => "note", "_key" => "a"}, %{"_type" => "authorLink", "_key" => "b"}]
-    assert create(ctx, doc_id, %{"contributors" => rows}).status == 200
-    assert mutate(ctx, [%{"publish" => %{"id" => doc_id, "type" => ctx.type}}]).status == 200
-    assert {:ok, published} = Content.get_document(doc_id, ctx.type, ctx.dataset, ctx.scope)
-    assert published.content["contributors"] == rows
+  for mode <- [:advisory, :enforced] do
+    @tag mode: mode, required_level: "warning"
+    test "a warning-level required reference member does not block publish in #{mode} mode",
+         ctx do
+      doc_id = "mixed-warning"
+      rows = [%{"_type" => "note", "_key" => "a"}, %{"_type" => "authorLink", "_key" => "b"}]
+      assert create(ctx, doc_id, %{"contributors" => rows}).status == 200
+      assert publish(ctx, doc_id).status == 200
+      assert {:ok, published} = Content.get_document(doc_id, ctx.type, ctx.dataset, ctx.scope)
+      assert published.content["contributors"] == rows
+    end
   end
 end

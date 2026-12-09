@@ -48,6 +48,7 @@ defmodule Barkpark.Content.Lifecycle do
     ReferenceIntegrity,
     Sheets,
     StrengthenOnPublish,
+    Validation,
     Writer,
     WriteScope
   }
@@ -82,6 +83,7 @@ defmodule Barkpark.Content.Lifecycle do
   If no draft exists, returns error.
 
   `opts` accepts `:source` and `:user_id` for lifecycle-hook context.
+  `:implicit_patch` uses the patch writer's schema verdict, including dataset enforcement.
   Fires `:before_publish` (halt-capable) and `:after_publish` (async).
   """
   def publish_document(published_doc_id, type, dataset, opts \\ []) do
@@ -166,9 +168,8 @@ defmodule Barkpark.Content.Lifecycle do
 
     # The publish-door gates — immediately after the draft read, BEFORE the
     # wall and the :before_publish hook fire, so a refusal is side-effect-free
-    # (the Writer-seam gate-position precedent). The `:door` fences run last,
-    # exactly where the task publish-door lifecycle gate ran when this
-    # module named it directly; each refusal is returned verbatim.
+    # (the Writer-seam gate-position precedent). The `:door` fences run after
+    # the empty-list guard and return each refusal verbatim.
     #
     # A reference picked before its target was published waits as
     # `_weak` + `_strengthenOnPublish`; it turns strong here when the target
@@ -177,32 +178,41 @@ defmodule Barkpark.Content.Lifecycle do
     with {:ok, draft} <- prepare_paper_render_shapes(draft, type),
          draft = StrengthenOnPublish.strengthen(draft, dataset, opts),
          :ok <- ensure_bound_title_agrees(draft),
-         :ok <- ensure_no_empty_list_members(draft, type, dataset, opts),
+         {:ok, schema} <- check_publish_list_members(draft, type, dataset, opts),
          :ok <- PrePublishFences.run(fences, :door, [type, draft, published, opts]) do
-      publish_after_gate(draft, pid, type, dataset, opts, published, fences)
+      publish_after_gate(draft, pid, type, dataset, opts, published, fences, schema)
     end
   end
 
-  # EMPTY LIST ROWS DO NOT PUBLISH (owner ruling #47, task-fe2dcfc7cb681922).
-  # A draft may hold `null` in a scalar or reference list while the editor
-  # fills a new row in; publishing it would hand that `null` to every site
-  # that loops over the list. Refused for every door (Studio, mutate, CLI),
-  # before any hook fires, with one field-level message per empty row.
-  defp ensure_no_empty_list_members(%{content: content}, type, dataset, opts)
-       when is_map(content) do
+  defp check_publish_list_members(draft, type, dataset, opts) do
     scope = Keyword.take(opts, [:workspace_id, :project_id])
+    implicit_patch? = Keyword.get(opts, :implicit_patch, false)
 
-    # `resolve_schema/3` (tenant → workspace → global), so a globally declared
-    # type is checked in every workspace, as the status-field door does.
     with {:ok, schema} <- Content.resolve_schema(type, dataset, scope),
-         [_ | _] = findings <- EmptyListMembers.findings(content, schema) do
-      {:error, {:empty_list_members, EmptyListMembers.error_map(findings)}}
+         [] <-
+           EmptyListMembers.findings(draft.content, schema,
+             include_mixed_references: implicit_patch?
+           ) do
+      {:ok, schema}
     else
-      _ -> :ok
+      :error -> {:ok, nil}
+      findings -> {:error, {:empty_list_members, EmptyListMembers.error_map(findings)}}
     end
   end
 
-  defp ensure_no_empty_list_members(_draft, _type, _dataset, _opts), do: :ok
+  # Implicit republishes already use the writer's schema verdict.
+  defp validate_publish_schema(_draft, nil, _opts), do: :ok
+
+  defp validate_publish_schema(draft, schema, opts) do
+    if Keyword.get(opts, :implicit_patch, false) do
+      :ok
+    else
+      case Validation.validate(draft.content, draft.title, schema) do
+        {:ok, _content} -> :ok
+        {:error, errors} -> {:error, {:schema_validation_failed, errors}}
+      end
+    end
+  end
 
   # THE GATE'S SCOPE DESCENDS FROM THE READER, NOT FROM THE WRITER'S KEY.
   #
@@ -282,7 +292,7 @@ defmodule Barkpark.Content.Lifecycle do
   # migration can write either side, and every row that diverged BEFORE the
   # write-through is still on disk. This gate is what stops any of them being
   # COPIED ONTO THE PUBLISHED ROW, which is where it stops being recoverable:
-  # `publish_after_gate/7` builds `pub_attrs` with `"title" => draft.title` (the
+  # `publish_after_gate/8` builds `pub_attrs` with `"title" => draft.title` (the
   # column) and `"content" => pub_content` (carrying the stale block/preview
   # title), the generated `search_vector` then indexes BOTH, `doc get` answers
   # one title, and the Studio editor and every preview card read the other. A
@@ -355,7 +365,16 @@ defmodule Barkpark.Content.Lifecycle do
     end
   end
 
-  defp publish_after_gate(%Document{} = draft, pid, type, dataset, opts, published, fences) do
+  defp publish_after_gate(
+         %Document{} = draft,
+         pid,
+         type,
+         dataset,
+         opts,
+         published,
+         fences,
+         schema
+       ) do
     ctx = WriteScope.build_ctx(opts)
 
     # A built draft (`publish_built_draft/4`) has no stored row of its own to
@@ -402,7 +421,10 @@ defmodule Barkpark.Content.Lifecycle do
     # never instance-wide. Resolved here, BEFORE the `:before_publish` hook and
     # the transaction, so a refusal is side-effect-free (the gate-position
     # precedent above). A draft that HAS a workspace still inherits it verbatim.
-    with {:ok, pub_content} <- AuthoringWall.enforce(draft, type, pid, dataset, opts),
+    with {:ok, pub_content} <-
+           AuthoringWall.enforce(draft, type, pid, dataset, opts, fn ->
+             validate_publish_schema(draft, schema, opts)
+           end),
          {:ok, scope_attrs} <-
            WriteScope.inherit_or_resolve_scope_attrs(%{"dataset" => dataset}, draft, opts) do
       # Hook stays BEFORE the transaction. The rev-fenced delete below
@@ -784,7 +806,7 @@ defmodule Barkpark.Content.Lifecycle do
   # re-read of the published row AUTHORITATIVE. Every type whose published row is
   # ALSO written by a second, non-publish door needs it, and "task" is exactly
   # that: `Barkpark.Tasks.{Claim,Pulse,Stamp,...}` write the published row in
-  # place through `Internal.fenced_content_write/4` while `publish_after_gate/7`
+  # place through `Internal.fenced_content_write/4` while `publish_after_gate/8`
   # copies the draft's content over it wholesale. The published-row read at the
   # top of `do_publish_document/4` — the one the `:door` pre-publish fences
   # (the Tasks criteria fence among them) are evaluated against — happens BEFORE the authoring wall, before the `:before_publish`

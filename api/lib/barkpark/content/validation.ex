@@ -1583,9 +1583,9 @@ defmodule Barkpark.Content.Validation do
 
   # Whole-item uniqueness compares reference targets or values without the row's `_key`.
   defp unique_key(%{} = item) do
-    case Map.get(item, "_ref") || Map.get(item, "ref") do
-      ref when is_binary(ref) and ref != "" -> {:ref, ref}
-      _ -> {:value, Map.delete(item, "_key")}
+    case Edges.reference_target(item) do
+      nil -> {:value, Map.delete(item, "_key")}
+      ref -> {:ref, ref}
     end
   end
 

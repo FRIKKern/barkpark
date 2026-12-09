@@ -372,15 +372,21 @@ defmodule BarkparkWeb.Studio.PaperEditor.SearchTest do
     setup do
       ctx = two_tenants!()
 
-      seed_scoped_paper!(ctx.ws_a, ctx.proj_a, "fence-tag-a", %{
-        "title" => "Fence Tag Host A",
-        "tags" => ["fencetag-alpha"]
-      })
+      Barkpark.DocumentFixtures.insert_legacy_published!(
+        "paper",
+        %{"doc_id" => "fence-tag-a", "title" => "Fence Tag Host A", "tags" => ["fencetag-alpha"]},
+        @dataset,
+        workspace_id: ctx.ws_a.id,
+        project_id: ctx.proj_a.id
+      )
 
-      seed_scoped_paper!(ctx.ws_b, ctx.proj_b, "fence-tag-b", %{
-        "title" => "Fence Tag Host B",
-        "tags" => ["fencetag-beta"]
-      })
+      Barkpark.DocumentFixtures.insert_legacy_published!(
+        "paper",
+        %{"doc_id" => "fence-tag-b", "title" => "Fence Tag Host B", "tags" => ["fencetag-beta"]},
+        @dataset,
+        workspace_id: ctx.ws_b.id,
+        project_id: ctx.proj_b.id
+      )
 
       legacy_dataset_shape!("fence-tag-b")
       ctx

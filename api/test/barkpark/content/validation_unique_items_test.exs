@@ -55,6 +55,17 @@ defmodule Barkpark.Content.ValidationUniqueItemsTest do
     assert Map.get(errors(%{"tags" => ["a", "b"]}), "tags") == nil
   end
 
+  test "ref without an underscore is an ordinary field for uniqueness" do
+    content = %{
+      "illustrators" => [
+        %{"_key" => "a", "ref" => "p1", "role" => "lead"},
+        %{"_key" => "b", "ref" => "p1", "role" => "assistant"}
+      ]
+    }
+
+    assert errors(content) == %{}
+  end
+
   test "uniqueBy and unique report one finding when either rule detects a duplicate" do
     field = %{
       "name" => "rows",

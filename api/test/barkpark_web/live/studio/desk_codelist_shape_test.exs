@@ -24,6 +24,7 @@ defmodule BarkparkWeb.Studio.DeskCodelistShapeTest do
   alias Barkpark.Auth
   alias Barkpark.Content
   alias Barkpark.Content.Codelists
+  alias Barkpark.DocumentFixtures
   alias Barkpark.Tenancy
   alias BarkparkWeb.EditorPost
   alias BarkparkWeb.Studio.StudioLive.PostIdentity
@@ -286,14 +287,11 @@ defmodule BarkparkWeb.Studio.DeskCodelistShapeTest do
     id = "dcs-pub-#{c.n}"
     content = %{"subject" => ["A1", "B2"], "notes" => "n0"}
 
-    {:ok, _} =
-      Content.create_document(
-        c.type,
-        %{"doc_id" => id, "title" => "Book", "content" => content},
-        @dataset
-      )
-
-    {:ok, _} = Content.publish_document(id, c.type, @dataset)
+    DocumentFixtures.insert_legacy_published!(
+      c.type,
+      %{"doc_id" => id, "title" => "Book", "content" => content},
+      @dataset
+    )
 
     {:ok, _} =
       Content.upsert_document(

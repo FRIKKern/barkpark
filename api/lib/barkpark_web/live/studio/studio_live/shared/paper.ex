@@ -1215,10 +1215,7 @@ defmodule BarkparkWeb.Studio.StudioLive.Shared.Paper do
   end
 
   @doc false
-  # The paper pane's Publish action. The wall runs inside
-  # `Content.publish_document/4`; this seam translates each refusal into the
-  # plain language `Shared.do_action/3` speaks. `{:halted, reason}` carries the
-  # hollow-body copy verbatim, and `{:slug_taken, _}` `BulkTally`'s sentence.
+  # The paper pane's Publish action renders lifecycle refusals in the flash.
   def paper_publish(socket) do
     paper_meta_write(socket, fn socket, paper ->
       type = doc_field(paper, :type) || Content.paper_type()
@@ -1282,6 +1279,9 @@ defmodule BarkparkWeb.Studio.StudioLive.Shared.Paper do
 
         {:error, {:slug_taken, %{slug: slug}}} ->
           put_flash(socket, :error, Shared.BulkTally.publish_blocked(slug))
+
+        {:error, {:schema_validation_failed, errors}} ->
+          put_flash(socket, :error, Shared.format_field_errors(errors))
 
         {:error, _} ->
           put_flash(socket, :error, gettext("Publish failed"))

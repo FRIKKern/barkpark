@@ -173,6 +173,7 @@ defmodule BarkparkWeb.Studio.Desk.BulkRun do
   defp reason({:halted, why}) when is_binary(why), do: why
   # Another project owns the paper's public URL (`Papers.SlugOwner`).
   defp reason({:slug_taken, %{slug: slug}}) when is_binary(slug), do: BulkTally.taken_reason(slug)
+  defp reason({:schema_validation_failed, errors}), do: Shared.format_field_errors(errors)
   defp reason(:publish_not_permitted), do: gettext("Your role cannot publish here")
   defp reason(why) when is_binary(why), do: why
   defp reason(_why), do: gettext("Barkpark refused the change")
