@@ -62,8 +62,12 @@ export interface BarkifactDetail extends BarkifactReceipt, BarkifactMetadata {
 
 export interface BarkifactPublishInput extends Partial<Omit<BarkifactMetadata, 'capabilities'>> {
   capabilities?: BarkifactCapabilitiesInput | null
-  /** The HTML served as index.html. Supply a title here or in the HTML. */
+  /** The HTML served as index.html. */
   entry: string
+  /**
+   * Overrides the HTML title. When omitted, the API uses the first nonblank
+   * `<title>` in the first 8192 bytes.
+   */
   title?: string
   files?: BarkifactTextFile[]
 }

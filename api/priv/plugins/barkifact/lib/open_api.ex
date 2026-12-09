@@ -102,7 +102,7 @@ defmodule Barkpark.Plugins.Barkifact.OpenApi do
         |> object(["entry"])
         |> Map.put(
           "description",
-          "Provide title when the HTML has no nonblank title in its first 8192 bytes."
+          "title overrides the HTML title; if omitted, the first nonblank <title> in the first 8192 bytes is used."
         ),
       "UpdateInput" =>
         input

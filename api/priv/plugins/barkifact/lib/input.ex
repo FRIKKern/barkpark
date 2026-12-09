@@ -69,9 +69,7 @@ defmodule Barkpark.Plugins.Barkifact.Input do
   defp contains_null?(_value), do: false
 
   defp title(params, previous) do
-    title = entry_title(params["entry"]) || Map.get(params, "title", previous)
-
-    case nonblank(title) do
+    case nonblank(params["title"]) || entry_title(params["entry"]) || nonblank(previous) do
       nil -> invalid("title is required")
       title -> {:ok, title}
     end
@@ -85,21 +83,21 @@ defmodule Barkpark.Plugins.Barkifact.Input do
     # Lexbor closes open titles at EOF. Insert a marker before unfinished end
     # tags as well as at EOF so a quoted attribute cannot swallow the probe.
     marked = String.replace(prefix, @unfinished_title_end, &(@title_boundary <> &1))
-    title = first_title(marked <> @title_boundary)
+    title = first_nonblank_title(marked <> @title_boundary)
 
     if is_binary(title) and String.ends_with?(title, @title_boundary) do
-      if first_title(prefix) == title, do: nonblank(title)
+      if first_nonblank_title(prefix) == title, do: title
     else
-      nonblank(title)
+      title
     end
   end
 
-  defp first_title(html) do
+  defp first_nonblank_title(html) do
     # Lexbor's document selector does not visit template contents.
-    case html |> LazyHTML.from_document() |> LazyHTML.query("title") |> Enum.at(0) do
-      nil -> nil
-      node -> LazyHTML.text(node)
-    end
+    html
+    |> LazyHTML.from_document()
+    |> LazyHTML.query("title")
+    |> Enum.find_value(fn node -> node |> LazyHTML.text() |> nonblank() end)
   end
 
   defp nonblank(value) when is_binary(value) do

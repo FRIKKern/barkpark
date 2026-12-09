@@ -445,7 +445,7 @@
         "type": "object"
       },
       "BarkifactPublishInput": {
-        "description": "Provide title when the HTML has no nonblank title in its first 8192 bytes.",
+        "description": "title overrides the HTML title; if omitted, the first nonblank <title> in the first 8192 bytes is used.",
         "properties": {
           "capabilities": {
             "anyOf": [

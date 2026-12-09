@@ -80,7 +80,6 @@ defmodule Barkpark.Plugins.Barkifact.ApiTest do
       receipt =
         publish(ctx, %{
           "entry" => entry,
-          "title" => "Fallback",
           "description" => "A short note",
           "icon" => "star",
           "files" => [file],
@@ -248,6 +247,7 @@ defmodule Barkpark.Plugins.Barkifact.ApiTest do
         request(:put, path, ctx.token, %{"entry" => edited, "ifRev" => receipt["rev"]})
         |> json_response(200)
 
+      assert updated["title"] == title
       assert updated["files"] == [%{metadata | "size" => byte_size(edited)}]
       doc = Repo.reload!(doc)
       assert {:ok, _} = Validation.validate(doc.content, doc.title, schema)
@@ -696,13 +696,34 @@ defmodule Barkpark.Plugins.Barkifact.ApiTest do
       assert Repo.reload!(doc).content["capabilities"] == ["db"]
     end
 
-    test "uses the explicit title when the first title is blank or beyond 8 KB", ctx do
+    test "stores the explicit title when the entry also has a title", ctx do
+      receipt =
+        publish(ctx, %{"entry" => "<title>HTML title</title>", "title" => " Caller title "})
+
+      doc = Repo.get_by!(Document, doc_id: receipt["id"], dataset_id: ctx.dataset.id)
+
+      assert receipt["title"] == "Caller title"
+      assert doc.title == "Caller title"
+    end
+
+    test "publishes with an explicit title when the HTML title exceeds 255 characters", ctx do
+      entry = "<title>" <> String.duplicate("x", 256) <> "</title>"
+
+      request(:post, ctx.root, ctx.token, %{"entry" => entry}) |> json_response(422)
+      assert publish(ctx, %{"entry" => entry, "title" => "Short title"})["title"] == "Short title"
+    end
+
+    test "uses the first nonblank HTML title within 8192 bytes when title is omitted", ctx do
+      entry = "<title>  </title><title>First</title><title>Second</title>"
+      assert publish(ctx, %{"entry" => entry})["title"] == "First"
+
       for entry <- [
-            "<title>  </title><title>Ignored</title>",
+            "<title>  </title>",
             String.duplicate("å", 4096) <> "<title>Too late</title>",
             String.duplicate(" ", 8190) <> "<title>Cut off</title>"
           ] do
         assert publish(ctx, %{"entry" => entry, "title" => "Fallback"})["title"] == "Fallback"
+        request(:post, ctx.root, ctx.token, %{"entry" => entry}) |> json_response(422)
       end
 
       assert publish(ctx, %{"entry" => String.duplicate(" ", 8173) <> "<title>Here</title>"})[
@@ -725,8 +746,9 @@ defmodule Barkpark.Plugins.Barkifact.ApiTest do
         request(:post, ctx.root, ctx.token, %{"entry" => entry}) |> json_response(422)
       end
 
-      assert publish(ctx, %{"entry" => unfinished <> ~s(">), "title" => "Fallback"})["title"] ==
-               "Candidate"
+      complete = unfinished <> ~s(">)
+      assert publish(ctx, %{"entry" => complete, "title" => "Fallback"})["title"] == "Fallback"
+      assert publish(ctx, %{"entry" => complete, "title" => " "})["title"] == "Candidate"
     end
 
     test "ignores HTML comments when extracting a title", ctx do
@@ -741,11 +763,14 @@ defmodule Barkpark.Plugins.Barkifact.ApiTest do
       end
 
       padding = "<!--" <> String.duplicate(" ", 8192) <> "-->"
-      entry = padding <> "<title>Outside the scan</title>"
-      assert publish(ctx, %{"entry" => entry, "title" => "Fallback"})["title"] == "Fallback"
 
-      entry = "<title>" <> String.duplicate("x", 8178) <> "</title>"
-      assert publish(ctx, %{"entry" => entry, "title" => "Fallback"})["title"] == "Fallback"
+      for entry <- [
+            padding <> "<title>Outside the scan</title>",
+            "<title>" <> String.duplicate("x", 8178) <> "</title>"
+          ] do
+        response = request(:post, ctx.root, ctx.token, %{"entry" => entry})
+        assert %{"error" => %{"message" => "title is required"}} = json_response(response, 422)
+      end
     end
 
     test "ignores titles inside scripts, styles and nested templates", ctx do
@@ -757,17 +782,17 @@ defmodule Barkpark.Plugins.Barkifact.ApiTest do
 
       for fragment <- fragments do
         assert publish(ctx, %{"entry" => fragment <> "<title>Real</title>"})["title"] == "Real"
-        assert publish(ctx, %{"entry" => fragment, "title" => "Fallback"})["title"] == "Fallback"
+        request(:post, ctx.root, ctx.token, %{"entry" => fragment}) |> json_response(422)
       end
 
       for tag <- ["script", "style", "template"] do
         entry = "<#{tag}><title>Unclosed</title>"
-        assert publish(ctx, %{"entry" => entry, "title" => "Fallback"})["title"] == "Fallback"
+        request(:post, ctx.root, ctx.token, %{"entry" => entry}) |> json_response(422)
       end
     end
 
     test "ignores template end tags inside raw text and RCDATA", ctx do
-      for tag <- ~w(textarea title script style xmp iframe noembed noframes) do
+      for tag <- ~w(textarea title script style xmp iframe noframes) ++ ["no" <> "embed"] do
         entry =
           "<template><#{tag}></template><title>Hidden</title></#{tag}></template><title>Real</title>"
 
@@ -777,7 +802,7 @@ defmodule Barkpark.Plugins.Barkifact.ApiTest do
       entry =
         "<template><plaintext></template><title>Hidden</title></plaintext><title>Real</title>"
 
-      assert publish(ctx, %{"entry" => entry, "title" => "Fallback"})["title"] == "Fallback"
+      request(:post, ctx.root, ctx.token, %{"entry" => entry}) |> json_response(422)
     end
 
     test "accepts seated account sessions and enforces membership, write roles and CSRF", ctx do
