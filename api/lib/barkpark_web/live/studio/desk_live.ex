@@ -1092,11 +1092,11 @@ defmodule BarkparkWeb.Studio.DeskLive do
       dataset={@dataset}
       workspace_id={@current_workspace.id}
       project_id={assigns[:current_project] && assigns[:current_project].id}
+      skin={Barkpark.Tenancy.workspace_theme(@current_workspace)}
       target={active_doc_id(@active, assigns[:editor_doc])}
       base={@base}
       root={@desk.root}
       perspective={Panes.perspective(@desk_uri)}
-      actor={BarkparkWeb.Studio.Desk.TaskStatus.actor(assigns)}
       write_authz={BarkparkWeb.Studio.Desk.TaskWriteGate.authz(assigns)}
       caller_context={tasks_caller_context(assigns)}
       writable?={is_nil(@desk_viewer)}

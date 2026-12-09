@@ -17,6 +17,7 @@ import { VIEW_PAGES } from './view-pages.mjs'
 import { launch, refusals } from './acts.mjs'
 import { startOrder } from './jobs.mjs'
 import { writePartPage } from './part-page.mjs'
+import { stageOverlap } from './stage-overlap.mjs'
 import { nearLine, timeLine } from './part-time.mjs'
 
 // A part's limit: 360 s, the same whatever number of parts run at the same time (AT_ONCE in capacity.mjs). It stood
@@ -39,7 +40,9 @@ function variableNames() {
 // `plantCss` is the selftest's planted sheet (see buildShowroom). `names` selects which parts a CI job presses
 // and reads (check/jobs.mjs). Every reading uses the full showroom with only that part and its follower drawn
 // (check/part-page.mjs). The other stages still connect, with every SDK module and demo running in showroom order.
-export async function runCheck({ dir = partsDir, out = outDir, proofFile = proofPath, only = LIGHT_NAMES, log = console.log, surfaces = true, motion = true, states = true, plantCss = '', names = null, viewPages = VIEW_PAGES } = {}) {
+// The full page, every stage drawn, is used to check for paint from the hidden stages (check/stage-overlap.mjs)
+// when both wide and phone views are read. A selftest with fewer lights can request that with `checkOverlap: true`.
+export async function runCheck({ dir = partsDir, out = outDir, proofFile = proofPath, only = LIGHT_NAMES, checkOverlap = false, log = console.log, surfaces = true, motion = true, states = true, plantCss = '', names = null, viewPages = VIEW_PAGES } = {}) {
   // A refusal by the wall anywhere in this run (check/acts.mjs), a timer's or a listener's too, is an error of the run.
   const before = refusals().length
   let built
@@ -110,6 +113,7 @@ export async function runCheck({ dir = partsDir, out = outDir, proofFile = proof
   // Parts run AT_ONCE at a time, each in its own pages of the one browser, lightest first (check/jobs.mjs startOrder),
   // so a job's heaviest part starts last, as the others end; each part's lines print together when it ends, and
   // proof.json keeps the parts in folder order.
+  const wide = only.includes('skins') || only.includes('schemes')
   const checkPart = async (part) => {
     const lines = []
     const ctx = { browser, url: pathToFileURL(pages[part.name]).href, part: part.name, face: part.json.react ? 'react' : null, errors: [], log, colourNames: variableNames(), styles: styles[part.name], surfaces, motion, states, stateScope, entries: judged.find((j) => j.name === part.name).entries, judged: new Set(), pairs: [] }
@@ -121,11 +125,12 @@ export async function runCheck({ dir = partsDir, out = outDir, proofFile = proof
     let steps = []
     let undrivenRows = []
     let viewsLine = null
+    let overlap = null
     const began = performance.now()
     try {
       await limit((async () => {
         if (only.includes('pressed')) ({ light: lights.pressed, steps } = await pressed(ctx, part, skins))
-        if (only.includes('skins') || only.includes('schemes')) {
+        if (wide) {
           const looks = await skinsAndSchemes(ctx, part, skins, viewPages)
           viewsLine = looks.views
           Object.assign(lights, { skins: looks.skins, schemes: looks.schemes })
@@ -136,13 +141,18 @@ export async function runCheck({ dir = partsDir, out = outDir, proofFile = proof
         }
         if (only.includes('phone')) lights.phone = await phone(ctx, part, skins, viewPages)
         if (only.includes('noscript')) lights.noscript = await noscript(ctx, part)
+        if (checkOverlap || (wide && only.includes('phone'))) {
+          overlap = await stageOverlap({ browser, part: part.name, url: pathToFileURL(built.file).href, errors: ctx.errors }, order, skins)
+        }
       })(), PART_MS, `part ${part.name}`)
     } catch (e) {
       ctx.errors.push(String(e.message).split('\n')[0])
     }
     const ms = performance.now() - began
     for (const k of LIGHT_NAMES) if (!lights[k]) lights[k] = { pass: false, detail: only.includes(k) ? 'did not finish' : 'not run in this run' }
-    const offs = only.filter((k) => !lights[k].pass).map((k) => `${k}: ${lights[k].detail}`)
+    // Paint from another stage first among the reasons: no light reads it, and it is why the part is red.
+    const offs = [...(overlap ? [overlap] : []), ...only.filter((k) => !lights[k].pass).map((k) => `${k}: ${lights[k].detail}`)]
+    if (overlap) lines.push(`  ${overlap}`)
     // Coverage, once every light has read: a rule or a driven pair no judged reading saw fails the part.
     const missed = LIGHT_NAMES.every((k) => only.includes(k)) && states && !stateScope && !ctx.errors.length ? unread(ctx) : []
     for (const m of missed) lines.push(`  ${m}`)

@@ -48,6 +48,7 @@ defmodule Barkpark.Plugins.Tickets.Keys do
 
   import Ecto.Query
 
+  alias Barkpark.Auth
   alias Barkpark.Auth.ApiToken
   alias Barkpark.Repo
 
@@ -104,7 +105,7 @@ defmodule Barkpark.Plugins.Tickets.Keys do
           workspace_id: fetch(attrs, :workspace_id)
         }
 
-        case %ApiToken{} |> ApiToken.changeset(token_attrs) |> Repo.insert() do
+        case Auth.insert_api_token(%ApiToken{}, token_attrs) do
           {:ok, row} -> {:ok, %{key: row, raw: raw}}
           {:error, changeset} -> {:error, changeset}
         end

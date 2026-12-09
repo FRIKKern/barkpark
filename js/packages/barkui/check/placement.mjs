@@ -86,7 +86,8 @@ export const SCROLL_LOCK = [
 
 /** The third list, with its own reason, for the pieces of a UI SDK control that lays them out, or sets how they take a
     press, at run time: each slot by the element it is (`at`, a selector), and each property UI SDK writes there, by its
-    lines in the writer's file, or in `file` where another file writes it.
+    lines in the writer's file, or in `file` where another file writes it. A write with `orientation` needs that value
+    on the slider's `data-orientation`.
     `values` are the values UI SDK writes there (any one of them, as the browser gives it back), where `{p}` is a place
     on the track, a number from 0 to 100: UI SDK writes every place as a percentage it clamps to that range (percentOf
     in components/slider/slider-values.js), and `{px}` is a number of pixels, as JavaScript prints a number (a sign, a
@@ -109,13 +110,14 @@ export const SLOTS = [
     writer: SLIDER,
     writes: [
       { property: 'position', values: ['absolute'], lines: [79] },
-      { property: 'inset-inline-start', ...PLACE, lines: [80] },
-      { property: 'width', ...PLACE, lines: [81] },
-      { property: 'height', ...PLACE, lines: [81] },
-      { property: 'top', values: ['0'], lines: [82] },
-      { property: 'bottom', values: ['0', '{p}%'], lines: [80, 82] },
-      { property: 'left', values: ['0'], lines: [82] },
-      { property: 'right', values: ['0'], lines: [82] },
+      { property: 'inset-inline-start', ...PLACE, orientation: 'horizontal', lines: [80] },
+      { property: 'width', ...PLACE, orientation: 'horizontal', lines: [81] },
+      { property: 'height', ...PLACE, orientation: 'vertical', lines: [81] },
+      { property: 'top', values: ['0'], orientation: 'horizontal', lines: [82] },
+      { property: 'bottom', values: ['0'], orientation: 'horizontal', lines: [82] },
+      { property: 'bottom', ...PLACE, orientation: 'vertical', lines: [80] },
+      { property: 'left', values: ['0'], orientation: 'vertical', lines: [82] },
+      { property: 'right', values: ['0'], orientation: 'vertical', lines: [82] },
       { property: '--slider-indicator-start', ...PLACE, lines: [83] },
       { property: '--slider-indicator-size', ...PLACE, lines: [84] },
     ],
@@ -126,13 +128,14 @@ export const SLOTS = [
     writer: SLIDER,
     writes: [
       { property: 'position', values: ['absolute'], lines: [59] },
-      { property: 'bottom', ...PLACE, lines: [60] },
-      { property: 'left', values: ['50%'], lines: [60] },
-      { property: 'translate', values: ['-50% 50%', '0 -50%'], lines: [60, 65] },
-      { property: 'inset-inline', values: ['calc({p}% - 50%) calc(50% - {p}%)'], lines: [61] },
-      { property: 'margin-inline', values: ['auto'], lines: [62] },
-      { property: 'justify-self', values: ['center'], lines: [63] },
-      { property: 'top', values: ['50%'], lines: [64] },
+      { property: 'bottom', ...PLACE, orientation: 'vertical', lines: [60] },
+      { property: 'left', values: ['50%'], orientation: 'vertical', lines: [60] },
+      { property: 'translate', values: ['-50% 50%'], orientation: 'vertical', lines: [60] },
+      { property: 'translate', values: ['0 -50%'], orientation: 'horizontal', lines: [65] },
+      { property: 'inset-inline', values: ['calc({p}% - 50%) calc(50% - {p}%)'], orientation: 'horizontal', lines: [61] },
+      { property: 'margin-inline', values: ['auto'], orientation: 'horizontal', lines: [62] },
+      { property: 'justify-self', values: ['center'], orientation: 'horizontal', lines: [63] },
+      { property: 'top', values: ['50%'], orientation: 'horizontal', lines: [64] },
       { property: 'z-index', values: ['1', '2'], lines: [67] },
       { property: '--slider-thumb-position', ...PLACE, lines: [68] },
     ],
@@ -210,6 +213,9 @@ export const LOCK_VALUE = (at, prop, value, entry) => `${at} was given ${prop}: 
 /** The fail for a slot's property with a value UI SDK does not write there. */
 export const SLOT_VALUE = (at, prop, value, slot, w) =>
   `${at} was given ${prop}: ${value} in a style attribute, and UI SDK writes ${w.property} on ${slot} only as ${w.values.map((v) => `"${v}"`).join(' or ')}${w.values.some((v) => v.includes('{p}')) ? ', {p} a number from 0 to 100' : ''}${w.values.some((v) => v.includes('{px}')) ? ', {px} a number' : ''}`
+/** The fail for a write that needs a different slider orientation. */
+export const SLOT_ORIENTATION = (at, prop, value, slot, writes) =>
+  `${at} was given ${prop}: ${value} in a style attribute. UI SDK writes that on ${slot} only when its slider has ${writes.map((w) => `data-orientation="${w.orientation}"`).join(' or ')}`
 /** The fail for the scroll lock on the root element or body with no dialog open. */
 export const NO_DIALOG = (at, prop) => `${at} was given ${prop} in a style attribute while no dialog was open: the scroll lock stands there only while a dialog is open`
 /** The fail for any property on another element that holds a stage. */
@@ -227,12 +233,13 @@ export const NO_SCRIPT = (at) => `${at} carries a style attribute on the stage w
 
 /** Runs in the census's world (it is serialised): the placement log and its judge; docs/PARTS.md "Placement"
     says what is read and when. `lists` is { allowed: ALLOWED, root:
-    SCROLL_LOCK, slots: SLOTS }; `script` is false on a page with no script; `say` holds the fails' wording; `owner(el)` names the
-    part whose stage holds el (null outside every stage); `boxes(part)` the elements the census has seen can open in
+    SCROLL_LOCK, slots: SLOTS }; `script` is false on a page with no script; `say` holds the fails' wording;
+    `boxes(part)` gives the elements the census has seen can open in
     the top layer for that part, and boxes() all of them; `describe(el)` names an element. Returns { watch(root): observe a document or an open
-    shadow root from now on, look(part): the fails for that part, in the order first seen, holders(part): each
-    element that holds a stage of the part, for the check to ask the browser whether it hosts a shadow root }. */
-export function placementWorld(lists, script, say, owner, boxes, describe) {
+    shadow root from now on, watchDetachedParent(node): observe child-list changes before an insertion into a
+    detached parent, look(part): the fails for that part, in the order first seen, holders(part): each element that
+    holds a stage of the part, for the check to ask the browser whether it hosts a shadow root }. */
+export function placementWorld(lists, script, say, boxes, describe) {
   const entries = new Map()
   for (const e of lists.allowed) for (const name of [e.property, ...(e.longhands ?? [])]) entries.set(name, e)
   const lock = new Map(lists.root.map((e) => [e.property, e]))
@@ -242,16 +249,25 @@ export function placementWorld(lists, script, say, owner, boxes, describe) {
   const parse = (text) => {
     pad.setAttribute('style', text)
     const decls = []
-    for (let i = 0; i < pad.style.length; i++) decls.push({ prop: pad.style.item(i), value: pad.style.getPropertyValue(pad.style.item(i)) })
+    for (let i = 0; i < pad.style.length; i++) {
+      const prop = pad.style.item(i)
+      decls.push({ prop, value: pad.style.getPropertyValue(prop), priority: pad.style.getPropertyPriority(prop) })
+    }
     return { decls, of: (name) => pad.style.getPropertyValue(name) }
   }
   // Each slot's writes by the longhands the browser applies.
   const slots = lists.slots.map((s) => {
     const by = new Map()
-    // Where two writes come to one longhand (-webkit-user-select is user-select's other name), the first names it.
-    for (const w of s.writes) for (const { prop } of parse(`${w.property}: inherit`).decls) if (!by.has(prop)) by.set(prop, w)
+    // Keep each orientation of a write. When two names give the same longhand, use the first name.
+    for (const w of s.writes) for (const { prop } of parse(`${w.property}: inherit`).decls) {
+      const writes = by.get(prop)
+      if (!writes) by.set(prop, [w])
+      else if (writes[0].property === w.property) writes.push(w)
+    }
     return { ...s, by }
   })
+  const sliderSlots = new Map(slots.filter((s) => s.at.startsWith('ui-slider ')).map((s) => [s.at, s]))
+  const otherSlots = slots.filter((s) => !sliderSlots.has(s.at))
   // A value of a write as the browser gives it back for the longhand `prop`, on a pad of its own (parse's stays put).
   const norm = document.createElement('div')
   const given = (w, prop, v) => {
@@ -279,73 +295,283 @@ export function placementWorld(lists, script, say, owner, boxes, describe) {
   const DIALOG = 'dialog, [role="dialog"], [role="alertdialog"]'
   const dialogOpen = () => boxes().some((b) => b.isConnected && b.matches(':modal, :popover-open, dialog[open]') && (b.matches(DIALOG) || !!b.querySelector(DIALOG)))
   const toggles = () => take(so.takeRecords())
-  // Where an element stands: in a part's stage ({ part }), or holding stages ({ parts, root: the root element or
-  // body, dialog: a dialog box open }); null when neither.
-  const place = (el) => {
-    const part = owner(el)
-    if (part !== null) return { part }
-    if (el.nodeType !== 1 || !el.querySelector('[data-part]')) return null
-    return { parts: [...el.querySelectorAll('[data-part]')].map((e) => e.dataset.part), root: el === document.documentElement || el === document.body, dialog: dialogOpen() }
+  const attributes = ['style', 'data-orientation', 'data-part', 'type']
+  const live = {
+    parent: (node) => node?.parentNode ?? null,
+    children: (el) => el.children,
+    attribute: (el, name) => el?.getAttribute?.(name) ?? null,
   }
-  // Every value held, by element: each text with where the element stood then.
-  const held = new Map()
-  const hold = (el, text, at) => {
-    if (text === null || at === null) return
-    if (!held.has(el)) held.set(el, new Map())
-    const key = `${at.dialog ? 1 : 0}${text}`
-    if (!held.get(el).has(key)) held.get(el).set(key, { text, at })
-  }
-  const up = (n) => (n.parentNode instanceof ShadowRoot ? n.parentNode.host : n.parentNode)
-  // Where a node stood when record i was made: one taken out later in the same delivery stood where it was taken
-  // from. `gone` maps each node taken out in the delivery to [its record's index, the parent it left].
-  const where = (node, i, gone) => {
-    let top = node
-    for (let n = node; n; n = up(n)) top = n
-    if (top === document) return place(node)
-    const g = gone.get(top)
-    if (!g || g[0] <= i) return null
-    const from = where(g[1], g[0], gone)
-    if (from?.part !== undefined) return from
-    const p = place(node)
-    return p?.parts ? p : null
-  }
-  // Every stage seen, by part: each element that carried data-part as it arrived, or at a look.
-  const stages = new Map()
-  const stage = (e) => e.dataset?.part !== undefined && (stages.get(e.dataset.part) ?? stages.set(e.dataset.part, new Set()).get(e.dataset.part)).add(e)
-  const named = (el) => `${el.localName}${el.id ? '#' + el.id : ''}${el.dataset?.part !== undefined ? `[data-part="${el.dataset.part}"]` : ''}`
-  // An element as it arrives, with all under it and inside each open shadow root it carries.
-  const arrive = (n, i, gone) => {
-    if (n.nodeType !== 1) return
-    for (const e of [n, ...n.querySelectorAll('*')]) {
-      stage(e)
-      if (e.hasAttribute('style')) hold(e, e.getAttribute('style'), where(e, i, gone))
-      if (e.shadowRoot) for (const c of e.shadowRoot.children) arrive(c, i, gone)
+  // Find the nearest marker, recorded stage and former stage owner, crossing from a shadow root to its host.
+  const ancestry = (el, dom, detachedParts) => {
+    let part
+    let realPart = null
+    let detachedPart = null
+    let root = el
+    for (let n = el; n; n = n instanceof ShadowRoot ? n.host : dom.parent(n)) {
+      root = n
+      const marker = dom.attribute(n, 'data-part')
+      part ||= marker
+      if (realPart === null && marker !== null && stages.get(marker)?.has(n)) realPart = marker
+      if (detachedPart === null && detachedParts?.has(n)) detachedPart = detachedParts.get(n)
     }
+    return { part, realPart, detachedPart, root }
+  }
+  const wrapperPlacement = (el, parts) => ({ parts, root: el === document.documentElement || el === document.body, dialog: dialogOpen() })
+  // A wrapper's stages are its light DOM descendants at the time of the record.
+  const place = (el, dom, detachedParts) => {
+    const { part, realPart, detachedPart, root } = ancestry(el, dom, detachedParts)
+    if (root !== document) {
+      const ownerPart = realPart || detachedPart
+      if (ownerPart) return { part: ownerPart }
+    } else if (part) return { part }
+    const parts = new Set()
+    const pending = [...dom.children(el)]
+    while (pending.length) {
+      const child = pending.pop()
+      const marker = dom.attribute(child, 'data-part')
+      if (marker !== null && (root === document || stages.get(marker)?.has(child))) parts.add(marker)
+      for (const next of dom.children(child)) pending.push(next)
+    }
+    if (!parts.size) return null
+    return wrapperPlacement(el, [...parts].sort())
+  }
+  const sliderAt = (el, dom) => {
+    // Follow DOM parents so the walk stops at a shadow root, as closest() does.
+    for (let n = el; n; n = dom.parent(n)) if (n.localName === 'ui-slider') return n
+    return null
+  }
+  const sliderSlot = (el, slider, dom, settingUpRange) => {
+    if (!slider) return undefined
+    if (el.localName !== 'input') return sliderSlots.get(`ui-slider ${el.localName}`)
+    if (!settingUpRange && dom.attribute(el, 'type')?.toLowerCase() !== 'range') return undefined
+    const wrapper = dom.parent(el)
+    const thumb = dom.parent(wrapper)
+    return sliderSlots.get(`ui-slider ${thumb?.localName} > ${wrapper?.localName} > input[type="range"]`)
+  }
+  // Every value held, by element, with its stage, slider slot and orientation.
+  const held = new Map()
+  const hold = (el, text, dom = live, {
+    slider = sliderAt(el, dom),
+    orientation = dom.attribute(slider, 'data-orientation'),
+    before = null,
+    settingUpRange = false,
+    detachedParts,
+    at = null,
+  } = {}) => {
+    if (text === null) return
+    at ??= place(el, dom, detachedParts)
+    if (at === null) return
+    const slot = sliderSlot(el, slider, dom, settingUpRange)
+    if (!held.has(el)) held.set(el, new Map())
+    const key = JSON.stringify([at, slot?.at, orientation, text, before])
+    if (!held.get(el).has(key)) held.get(el).set(key, { text, at, slot, orientation, before })
+  }
+  // Every stage seen, by part, including markers changed between looks.
+  const stages = new Map()
+  const stage = (el, part = live.attribute(el, 'data-part')) => {
+    if (part === null) return
+    if (!stages.has(part)) stages.set(part, new Set())
+    stages.get(part).add(el)
+  }
+  const containsStage = (node, dom) => {
+    // After replaying the removal, stages still inside this subtree reach the removed node as their root.
+    for (const partStages of stages.values()) {
+      for (const el of partStages) if (ancestry(el, dom).root === node) return true
+    }
+    return false
+  }
+  const named = (el) => `${el.localName}${el.id ? '#' + el.id : ''}${el.dataset?.part !== undefined ? `[data-part="${el.dataset.part}"]` : ''}`
+  // UI SDK lays out a new input before setting its type. The consecutive writes from an empty style
+  // qualify as setup only until the input has held its first type.
+  const typedInputs = new WeakSet()
+  // Keep the former stage across deliveries and synchronous flushes. Clear it when the node is added again.
+  const detachedParts = new WeakMap()
+  const rangeSetupWrites = (records, after) => {
+    const setup = new Set()
+    for (const [index, m] of records.entries()) {
+      if (m.attributeName !== 'type' || m.oldValue !== null || after.get(m)?.toLowerCase() !== 'range') continue
+      let first = index
+      while (first > 0) {
+        const write = records[first - 1]
+        if (write.target !== m.target || write.attributeName !== 'style' || !after.get(write)) break
+        first--
+      }
+      if (first === index || records[first].oldValue) continue
+      for (let i = first; i < index; i++) setup.add(records[i])
+    }
+    return setup
   }
   const take = (records) => {
-    const gone = new Map()
-    records.forEach((m, i) => {
-      if (m.type === 'childList') for (const n of m.removedNodes) gone.set(n, [i, m.target])
-    })
-    records.forEach((m, i) => {
+    if (!records.length) return
+    const attrs = new Map(attributes.map((name) => [name, new Map()]))
+    const children = new Map()
+    const parents = new Map()
+    const dom = {
+      parent: (node) => parents.has(node) ? parents.get(node) : live.parent(node),
+      children: (el) => children.get(el) ?? live.children(el),
+      attribute: (el, name) => {
+        const values = attrs.get(name)
+        return values.has(el) ? values.get(el) : live.attribute(el, name)
+      },
+    }
+    const after = new Map()
+    // Rewind to the start of the delivery, then restore parent links and attributes in record order.
+    for (let i = records.length - 1; i >= 0; i--) {
+      const m = records[i]
       if (m.type === 'childList') {
-        for (const n of m.addedNodes) arrive(n, i, gone)
-        return
+        if (!children.has(m.target)) children.set(m.target, new Set(m.target.children))
+        const list = children.get(m.target)
+        for (const n of m.addedNodes) {
+          list.delete(n)
+          parents.set(n, null)
+        }
+        for (const n of m.removedNodes) {
+          if (n.nodeType === 1) list.add(n)
+          parents.set(n, m.target)
+        }
+      } else {
+        after.set(m, dom.attribute(m.target, m.attributeName))
+        attrs.get(m.attributeName).set(m.target, m.oldValue)
       }
-      // Each record holds the value before it; the value after the last one is the attribute now.
-      const at = where(m.target, i, gone)
-      hold(m.target, m.oldValue, at)
-      if (!records.some((r, k) => k > i && r.type === 'attributes' && r.target === m.target)) hold(m.target, m.target.getAttribute('style'), at)
-    })
+    }
+    const initialOrientations = new Map(attrs.get('data-orientation'))
+    const rangeSetup = rangeSetupWrites(records, after)
+    const seen = new Set()
+    const turned = new Set()
+    const seeStage = (el, part) => {
+      stage(el, part)
+      if (part === null) return
+      for (let wrapper = dom.parent(el); wrapper?.nodeType === 1; wrapper = dom.parent(wrapper)) {
+        const text = dom.attribute(wrapper, 'style')
+        if (text !== null) hold(wrapper, text, dom, { at: wrapperPlacement(wrapper, [part]) })
+      }
+    }
+    const arrive = (el, slider, connected) => {
+      if (el.nodeType !== 1) return
+      if (el.localName === 'ui-slider') slider = el
+      if (el.localName === 'input' && dom.attribute(el, 'type') !== null) typedInputs.add(el)
+      if (connected) seeStage(el, dom.attribute(el, 'data-part'))
+      seen.add(el)
+      hold(el, dom.attribute(el, 'style'), dom, { slider, detachedParts })
+      for (const c of dom.children(el)) arrive(c, slider, connected)
+      if (el.shadowRoot) for (const c of dom.children(el.shadowRoot)) arrive(c, null, connected)
+    }
+    for (const m of records) {
+      if (m.type === 'childList') {
+        const list = children.get(m.target)
+        const { part, realPart, detachedPart, root } = ancestry(m.target, dom, detachedParts)
+        const owner = root === document ? part : (realPart || detachedPart)
+        for (const n of m.removedNodes) {
+          list.delete(n)
+          parents.set(n, null)
+          if (owner) {
+            detachedParts.set(n, owner)
+            watchDetachedOwned(n)
+          } else if (m.target instanceof DocumentFragment && detachedParts.has(n)) {
+            // extractContents can move a node into its fragment before the fragment is observed.
+            watchDetachedOwned(n)
+          } else {
+            detachedParts.delete(n)
+            if (n.nodeType === 1 && containsStage(n, dom)) watchDetachedOwned(n)
+          }
+        }
+        let addedStage = false
+        for (const n of m.addedNodes) {
+          if (n.nodeType === 1) {
+            // Test the added subtree before linking it to its new parent in the replay.
+            if (root !== document && !owner && !addedStage) addedStage = containsStage(n, dom)
+            list.add(n)
+          }
+          parents.set(n, m.target)
+          detachedParts.delete(n)
+        }
+        // Only connected insertions can introduce stages. Detached insertions can bring in styles already set.
+        if (m.addedNodes.length && (root === document || owner)) {
+          const slider = sliderAt(m.target, dom)
+          for (const n of m.addedNodes) arrive(n, slider, root === document)
+        } else if (addedStage) {
+          for (let wrapper = m.target; wrapper?.nodeType === 1; wrapper = dom.parent(wrapper)) {
+            hold(wrapper, dom.attribute(wrapper, 'style'), dom, { detachedParts })
+          }
+        }
+        continue
+      }
+      const { target, attributeName: name, oldValue } = m
+      const value = after.get(m)
+      attrs.get(name).set(target, value)
+      if (name === 'style') {
+        const slider = sliderAt(target, dom)
+        if (!seen.has(target) && oldValue !== null) {
+          const orientation = initialOrientations.has(slider) ? initialOrientations.get(slider) : dom.attribute(slider, 'data-orientation')
+          hold(target, oldValue, dom, { slider, orientation, detachedParts })
+        }
+        seen.add(target)
+        // During a turn, UI SDK removes old declarations one at a time. Judge changed values here
+        // and check every survivor once the delivery is complete.
+        hold(target, value, dom, {
+          slider,
+          before: turned.has(slider) ? oldValue : null,
+          settingUpRange: rangeSetup.has(m) && !typedInputs.has(target),
+          detachedParts,
+        })
+      } else if (name === 'type' && target.localName === 'input' && (oldValue !== null || value !== null)) {
+        typedInputs.add(target)
+      } else if (name === 'data-orientation' && target.localName === 'ui-slider' && oldValue !== value) {
+        turned.add(target)
+      } else if (name === 'data-part' && ancestry(target, dom).root === document) {
+        stage(target, oldValue)
+        seeStage(target, value)
+      }
+    }
+    for (const slider of turned) {
+      for (const el of slider.querySelectorAll('[style]')) {
+        if (el.closest('ui-slider') !== slider) continue
+        hold(el, el.getAttribute('style'), live, { slider, detachedParts })
+      }
+    }
   }
   const so = new MutationObserver(take)
+  const watchedRoots = new WeakSet()
+  const detachedObserved = new WeakSet()
+  const treeOptions = { childList: true, subtree: true, attributes: true, attributeFilter: attributes, attributeOldValue: true }
+  const watchDetachedOwned = (node) => {
+    if (node.nodeType !== 1 && node.nodeType !== 11) return
+    if (node instanceof ShadowRoot && node.mode !== 'open') return
+    if (!watchedRoots.has(node) && !detachedObserved.has(node)) {
+      detachedObserved.add(node)
+      so.observe(node, treeOptions)
+      if (node instanceof ShadowRoot)
+        for (const el of node.querySelectorAll('[style]')) hold(el, el.getAttribute('style'), live, { detachedParts })
+    }
+    // A subtree we already observe can acquire new shadow roots between mutations.
+    if (node.shadowRoot) watchDetachedOwned(node.shadowRoot)
+    for (const el of node.querySelectorAll('*')) if (el.shadowRoot) watchDetachedOwned(el.shadowRoot)
+  }
+  const detachedRoot = (node) => {
+    for (let parent; (parent = node instanceof ShadowRoot ? node.host : node.parentNode);) node = parent
+    return node
+  }
+  const observeDetached = (node) => {
+    if (node instanceof Node && node.getRootNode() !== document) watchDetachedOwned(node)
+  }
+  // Put otherwise unseen moves and style writes in the same queue.
+  const watchDetachedParent = (parent) => {
+    if (!(parent instanceof Node) || parent.getRootNode() === document) return
+    const root = detachedRoot(parent)
+    observeDetached(root)
+    if (parent !== root) observeDetached(parent)
+  }
   const watch = (root) => {
-    so.observe(root, { childList: true, subtree: true, attributes: true, attributeFilter: ['style'], attributeOldValue: true })
+    watchedRoots.add(root)
+    so.observe(root, treeOptions)
+    if (root === document) for (const el of root.querySelectorAll('[data-part]')) stage(el)
+    if (root instanceof ShadowRoot)
+      for (const el of root.querySelectorAll('[style]')) hold(el, el.getAttribute('style'))
     root.addEventListener('beforetoggle', toggles, true)
   }
   const look = (part) => {
     take(so.takeRecords())
-    for (const e of document.querySelectorAll('[style]')) hold(e, e.getAttribute('style'), place(e))
+    for (const e of document.querySelectorAll('[style]')) hold(e, e.getAttribute('style'))
     for (const e of document.querySelectorAll('[data-part]')) stage(e)
     const mine = new Set(boxes(part))
     // The anchor names the part's boxes hang from: every position-anchor a box held, or holds from part.css.
@@ -359,7 +585,7 @@ export function placementWorld(lists, script, say, owner, boxes, describe) {
     // A stage of the part whose root node is not the document fails: OUT_OF_DOCUMENT. (Whether anything that holds it hosts a shadow root, the check asks the browser: holders.)
     for (const s of stages.get(part) ?? []) if (s.getRootNode() !== document) fail(say.OUT_OF_DOCUMENT(named(s)))
     for (const [el, texts] of held)
-      for (const { text, at } of texts.values()) {
+      for (const { text, at, slot, orientation, before } of texts.values()) {
         if (at.part !== undefined ? at.part !== part : !at.parts.includes(part)) continue
         // An element that holds a stage is named by its tag and id: its text is every stage's.
         const who = at.part !== undefined ? describe(el) : `${el.localName}${el.id ? '#' + el.id : ''}`
@@ -367,8 +593,9 @@ export function placementWorld(lists, script, say, owner, boxes, describe) {
           fail(say.NO_SCRIPT(who))
           continue
         }
+        const previous = before === null ? null : new Map(parse(before).decls.map((d) => [d.prop, d]))
         const p = parse(text)
-        for (const { prop, value } of p.decls) {
+        for (const { prop, value, priority } of p.decls) {
           if (at.part === undefined) {
             if (!at.root) fail(say.ON_ANCESTOR(who, prop))
             else if (!lock.has(prop)) fail(say.NOT_LOCK(who, prop))
@@ -377,10 +604,16 @@ export function placementWorld(lists, script, say, owner, boxes, describe) {
             continue
           }
           // A slot of a control UI SDK lays out at run time carries what UI SDK writes on it, as it writes it.
-          const s = slots.find((x) => el.matches(x.at) && (!x.first || el.parentElement?.querySelector(el.localName) === el))
+          const s = slot ?? otherSlots.find((x) => el.matches(x.at) && (!x.first || el.parentElement?.querySelector(el.localName) === el))
           const own = s?.by.get(prop)
           if (own) {
-            if (!slotFits(own, prop, value)) fail(say.SLOT_VALUE(who, prop, value, s.slot, own))
+            const old = previous?.get(prop)
+            if (old?.value === value && old.priority === priority && own.some((w) => w.orientation)) continue
+            const here = own.filter((w) => !w.orientation || w.orientation === orientation)
+            if (here.some((w) => slotFits(w, prop, value))) continue
+            const other = own.find((w) => w.orientation && w.orientation !== orientation && slotFits(w, prop, value))
+            if (other) fail(say.SLOT_ORIENTATION(who, prop, value, s.slot, [other]))
+            else fail(say.SLOT_VALUE(who, prop, value, s.slot, here[0] ?? own[0]))
             continue
           }
           const e = entries.get(prop)
@@ -399,13 +632,13 @@ export function placementWorld(lists, script, say, owner, boxes, describe) {
     for (const s of stages.get(part) ?? []) if (s.getRootNode() === document) for (let e = s.parentElement; e; e = e.parentElement) out.add(e)
     return [...out].flatMap((e) => [e, named(e)])
   }
-  return { watch, look, holders }
+  return { watch, watchDetachedParent, look, holders }
 }
 
 /** placementWorld as code for the census's world, the list and the fails' wording in it: a function of
-    (script, owner, boxes, describe). `source` is probes.mjs's. */
+    (script, boxes, describe). `source` is probes.mjs's. */
 export function placementSource(source) {
-  const say = { NOT_PLACEMENT, NOT_A_BOX, NOT_ANCHORED, NOT_VALUE, SLOT_VALUE, NO_SCRIPT, NOT_LOCK, LOCK_VALUE, NO_DIALOG, ON_ANCESTOR, OUT_OF_DOCUMENT, SHADOW_ABOVE }
+  const say = { NOT_PLACEMENT, NOT_A_BOX, NOT_ANCHORED, NOT_VALUE, SLOT_VALUE, SLOT_ORIENTATION, NO_SCRIPT, NOT_LOCK, LOCK_VALUE, NO_DIALOG, ON_ANCESTOR, OUT_OF_DOCUMENT, SHADOW_ABOVE }
   const said = `{ ${Object.entries(say).map(([k, f]) => `${k}: ${source(f)}`).join(', ')} }`
-  return `((script, owner, boxes, describe) => (${source(placementWorld)})(${JSON.stringify({ allowed: ALLOWED, root: SCROLL_LOCK, slots: SLOTS })}, script, ${said}, owner, boxes, describe))`
+  return `((script, boxes, describe) => (${source(placementWorld)})(${JSON.stringify({ allowed: ALLOWED, root: SCROLL_LOCK, slots: SLOTS })}, script, ${said}, boxes, describe))`
 }

@@ -12,8 +12,9 @@ defmodule BarkparkWeb.Plugs.Idempotency do
     * completed row exists  → replayed (a route may filter its cached success body)
     * concurrent pending    → 409 `idempotency_key_in_use`, handler never runs
 
-  First-time responses with status < 500 are cached; a 5xx or crashed request
-  releases the claim so a retry can re-claim, unless the write already
+  First-time responses with status < 500 are cached, except a transactional
+  quota refusal. A quota rollback, 5xx or crashed request releases the
+  claim so a retry can re-claim, unless the write already
   committed (`Barkpark.Idempotency`, "A write that committed and then answered
   a fault"): then the 5xx is cached and replayed, and it and every replay carry
   `Idempotency-Committed: true`. Requires `RequireToken` to have
@@ -106,6 +107,9 @@ defmodule BarkparkWeb.Plugs.Idempotency do
       _ -> conn
     end
   end
+
+  @doc "Release the pending claim when sending a refusal for a rolled-back mutation."
+  def release_on_send(conn), do: put_private(conn, :idempotency_release_on_send, true)
 
   defp handle(conn, raw_key, opts) do
     case conn.assigns[:api_token] do
@@ -200,6 +204,10 @@ defmodule BarkparkWeb.Plugs.Idempotency do
       Idempotency.forget_held_key()
 
       cond do
+        sent.private[:idempotency_release_on_send] ->
+          safe_release(hash)
+          sent
+
         is_nil(sent.status) ->
           settle_fault(hash, scope, sent)
 
