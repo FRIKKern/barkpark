@@ -270,9 +270,17 @@ defmodule Barkpark.Content.Graph.Visibility do
     published = Content.published_id(to)
     prefix = DraftId.drafts_prefix()
 
-    # The extractor and edge_key/1 can each remove one draft prefix.
+    # The Tasks extractor removes one draft prefix before UUID resolution.
+    # For slugs, edge_key/1 can remove a second prefix.
     targets =
-      Enum.uniq([target_id, to, published, prefix <> published, prefix <> prefix <> published])
+      Enum.uniq([
+        target_id,
+        prefix <> target_id,
+        to,
+        published,
+        prefix <> published,
+        prefix <> prefix <> published
+      ])
 
     field_payload(kind, {:citation, kind, targets}, schema, caller, source.owner_id)
   end
@@ -337,6 +345,16 @@ defmodule Barkpark.Content.Graph.Visibility do
 
   defp visible_stored_edge?(%{plugin_source: nil} = edge, to, {core, _plugin}),
     do: MapSet.member?(core, {Content.published_id(to), edge.kind, nil})
+
+  defp visible_stored_edge?(
+         %{plugin_source: "tasks", kind: kind, to_id: target_id},
+         to,
+         {_core, plugin}
+       )
+       when kind in ["papers", "wave_paper"] do
+    MapSet.member?(plugin, {Content.published_id(to), kind, "tasks"}) or
+      MapSet.member?(plugin, {target_id, kind, "tasks"})
+  end
 
   defp visible_stored_edge?(edge, to, {_core, plugin}),
     do: MapSet.member?(plugin, {Content.published_id(to), edge.kind, edge.plugin_source})

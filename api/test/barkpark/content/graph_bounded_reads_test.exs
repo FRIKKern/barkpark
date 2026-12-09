@@ -192,13 +192,7 @@ defmodule Barkpark.Content.GraphBoundedReadsTest do
       kind = unquote(kind)
       stale_value = if kind == "wave_paper", do: "other-paper", else: ["other-paper"]
 
-      Repo.insert!(%Document{
-        doc_id: "other-paper",
-        type: "paper",
-        dataset: @dataset,
-        status: "published",
-        rev: Ecto.UUID.generate()
-      })
+      insert_other_paper!()
 
       {graph, content_rows, sources} =
         fan_in("task", kind, "tasks", 300, fn
@@ -213,6 +207,39 @@ defmodule Barkpark.Content.GraphBoundedReadsTest do
       assert Enum.map(graph.edges, & &1.from_id) == Enum.map(Enum.drop(sources, 100), & &1.id)
       assert content_rows <= 233, "hydrated #{content_rows} document rows"
       assert content_rows == length(graph.nodes)
+    end
+  end
+
+  for kind <- ~w(wave_paper papers),
+      {label, prefix} <- [{"bare", ""}, {"draft-prefixed", "drafts."}] do
+    @tag :requires_plugins
+    test "published fan-in preserves #{kind} citations by #{label} paper UUID" do
+      kind = unquote(kind)
+      paper_id = Ecto.UUID.generate()
+      citation = unquote(prefix) <> paper_id
+      insert_other_paper!()
+
+      {stale_value, valid_value} =
+        if kind == "wave_paper",
+          do: {"other-paper", citation},
+          else: {["other-paper"], [citation]}
+
+      {graph, content_rows, sources} =
+        fan_in(
+          "task",
+          kind,
+          "tasks",
+          300,
+          fn
+            i when i <= 100 -> %{kind => stale_value}
+            _ -> %{kind => valid_value}
+          end,
+          paper_id
+        )
+
+      assert %{truncated: false, truncation_reason: nil} = graph
+      assert {length(graph.nodes), content_rows} == {201, 201}
+      assert Enum.map(graph.edges, & &1.from_id) == Enum.map(Enum.drop(sources, 100), & &1.id)
     end
   end
 
@@ -275,14 +302,21 @@ defmodule Barkpark.Content.GraphBoundedReadsTest do
     {graph, content_rows}
   end
 
-  defp fan_in(source_type, kind, plugin_source, fan_in, content_for) do
+  defp fan_in(
+         source_type,
+         kind,
+         plugin_source,
+         fan_in,
+         content_for,
+         root_id \\ Ecto.UUID.generate()
+       ) do
     now = DateTime.utc_now()
     root_type = if plugin_source == "tasks", do: "paper", else: "bnode"
 
     docs =
       for i <- 0..fan_in do
         %{
-          id: Ecto.UUID.generate(),
+          id: if(i == 0, do: root_id, else: Ecto.UUID.generate()),
           doc_id: "fan-in-#{i}",
           type: if(i == 0, do: root_type, else: source_type),
           dataset: @dataset,
@@ -335,6 +369,16 @@ defmodule Barkpark.Content.GraphBoundedReadsTest do
   end
 
   # ── Fixture helpers ────────────────────────────────────────────────────────
+
+  defp insert_other_paper! do
+    Repo.insert!(%Document{
+      doc_id: "other-paper",
+      type: "paper",
+      dataset: @dataset,
+      status: "published",
+      rev: Ecto.UUID.generate()
+    })
+  end
 
   defp publish_broken_linkers!(prefix, n) do
     for i <- 1..n do
