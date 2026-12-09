@@ -7,7 +7,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url'
 import { SHEET_WAITS, waitsFor } from '../build/sheet-waits.mjs'
 import { SURFACES } from '../build/page.mjs'
 import { assertStyles, isolate, settlePage, styleReader } from './guard.mjs'
-import { closePage, limit, pageDeadline, shareDeadline } from './limit.mjs'
+import { checkPage, closeContext, closePage, limit, pageDeadline, shareDeadline, STEP_MS } from './limit.mjs'
 import { installBoundary } from './boundary.mjs'
 import { installDrawn } from './drawn.mjs'
 import { eachLayer, installCensus, installLayers, unnamedNow } from './layers.mjs'
@@ -22,7 +22,6 @@ import { installCover } from './coverage.mjs'
 import { LEFT_OUT_INITIAL } from '../build/vocabulary.mjs'
 import { holdsRows, keyVerdict, ROWS } from './highlight.mjs'
 
-export const STEP_MS = 5000
 const light = (pass, detail, extra = {}) => ({ pass: !!pass, detail, ...extra })
 const fmt = (n) => n.toFixed(2)
 /** How the least label and graphic draw against the same drawn alone (reading.mjs). */
@@ -45,13 +44,18 @@ export function surfacesOf(ctx) {
 // `clock`: the page's own timers (setTimeout, Date, its animation frames) run on a clock the check moves (see
 // pressed); the check's worlds keep real time.
 export async function open(ctx, { width = 1440, height = 900, js = true, mobile = false, scale = 1, motion = 'reduce', clock = false } = {}) {
-  const context = await ctx.browser.newContext({ viewport: { width, height }, deviceScaleFactor: scale, javaScriptEnabled: js, colorScheme: 'light', reducedMotion: motion, isMobile: mobile, hasTouch: mobile })
+  const create = () => ctx.browser.newContext({ viewport: { width, height }, deviceScaleFactor: scale, javaScriptEnabled: js, colorScheme: 'light', reducedMotion: motion, isMobile: mobile, hasTouch: mobile })
+  const context = await (ctx.partPages ? ctx.partPages.open(create) : create())
   try {
+    checkPage(context)
     const page = await context.newPage()
+    shareDeadline(context, page)
+    checkPage(page)
     const where = `${ctx.part}, ${width}px${js ? '' : ', no script'}`
-    page.on('pageerror', (e) => ctx.errors.push(`${where}: ${String(e).slice(0, 200)}`))
-    page.on('console', (m) => m.type() === 'error' && ctx.errors.push(`${where}: console: ${m.text().slice(0, 200)}`))
-    page.on('request', (r) => !/^(file|data|blob):/.test(r.url()) && ctx.errors.push(`${where}: asked the network for ${r.url().slice(0, 120)}`))
+    const report = (message) => { if (!pageDeadline(page)) ctx.errors.push(`${where}: ${message}`) }
+    page.on('pageerror', (e) => report(String(e).slice(0, 200)))
+    page.on('console', (m) => m.type() === 'error' && report(`console: ${m.text().slice(0, 200)}`))
+    page.on('request', (r) => !/^(file|data|blob):/.test(r.url()) && report(`asked the network for ${r.url().slice(0, 120)}`))
     if (clock) await limit(() => page.clock.install(), STEP_MS, 'installing the press clock', page)
     // A blank page in the same context, where things are drawn alone for reference (see drawn.mjs). It opens before the
     // census is set, which is given both pages (docs/PARTS.md "The top layer").
@@ -99,7 +103,7 @@ export async function open(ctx, { width = 1440, height = 900, js = true, mobile 
     if (off.length) throw new Error(`the check could not read (not a fault of the part): motion where the check cannot see it: ${off.slice(0, 3).join('; ')}`)
     return page
   } catch (error) {
-    await context.close().catch(() => {})
+    await closeContext(context).catch(() => {})
     throw error
   }
 }

@@ -228,7 +228,7 @@ defmodule Barkpark.Search.HitEnvelope do
     snippets = Highlighter.snippet_documents(docs, meta[:parsed] || %{}, %{}, ctx, resolver)
 
     docs
-    |> Envelope.render_many_by_type(resolver, ctx)
+    |> Envelope.render_many_by_type(resolver, ctx, meta[:perspective])
     |> Enum.map(fn rendered ->
       id = rendered["_id"]
 
@@ -245,9 +245,9 @@ defmodule Barkpark.Search.HitEnvelope do
     end)
   end
 
-  defp documents(docs, _meta, _full, caller_context, schema_resolver, fields, _highlights) do
+  defp documents(docs, meta, _full, caller_context, schema_resolver, fields, _highlights) do
     docs
-    |> Envelope.render_many_by_type(schema_resolver, caller_context)
+    |> Envelope.render_many_by_type(schema_resolver, caller_context, meta[:perspective])
     |> Envelope.project(fields)
   end
 

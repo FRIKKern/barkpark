@@ -12,7 +12,7 @@ defmodule Barkpark.Search.DocumentsRetriever do
       maybe_scope_to_grants: 2
     ]
 
-  alias Barkpark.Content.Document
+  alias Barkpark.Content.{BoundValues, Document}
   alias Barkpark.Repo
   alias Barkpark.Search.{Fold, IdOnlyHits, SearchRefresh, TypoPolicy}
 
@@ -36,7 +36,7 @@ defmodule Barkpark.Search.DocumentsRetriever do
   # needs NONE of these keys, `maybe_light_select/2` drops them at the DB so only
   # the scalar content the envelope keeps crosses the wire. The DB detoast itself
   # is already paid by the ranking ORDER BY on the keyword path, so this is pure
-  # ship+decode savings there. MUST stay in sync with the drop fragment below.
+  # ship+decode savings there.
   @heavy_content_keys ~w(body body_html blocks cells)
 
   # A search query carries its words as values, so it is prepared unnamed and
@@ -121,10 +121,7 @@ defmodule Barkpark.Search.DocumentsRetriever do
     # task-3c68de39a19285c4). Only an admin (or the internal sentinel) may
     # match words inside private fields; everyone else matches the public
     # index, so a word that occurs only in a field they cannot read neither
-    # matches nor moves the count. A search of one type whose schemas restrict
-    # no field reads the full vector: the public vector of every such document
-    # is NULL, so the two are the same index, and only the full one is a plain
-    # GIN probe.
+    # matches nor moves the count.
     index = text_index(Keyword.get(opts, :caller_context), type, Keyword.get(opts, :types))
 
     # A schema change that made a field restricted on a large type recomputes
@@ -654,8 +651,8 @@ defmodule Barkpark.Search.DocumentsRetriever do
   # NONE of the heavy keys. A `fields=blocks` / `fields=body` caller (or the
   # no-`fields=` full-envelope caller) keeps the full `%Document{}` struct, so
   # `Envelope.render`'s paper block-promotion (which reads `content["body"]`/
-  # `["blocks"]`) is never silently starved. Every scalar in the allowlist is
-  # SELECTed verbatim, so the rendered+projected envelope is byte-identical.
+  # `["blocks"]`) is never silently starved. A derived preview retains its source
+  # blocks so the envelope can rebuild its description after redaction.
   defp maybe_light_select(query, fields) when is_binary(fields) do
     requested =
       fields
@@ -664,6 +661,8 @@ defmodule Barkpark.Search.DocumentsRetriever do
       |> Enum.reject(&(&1 == ""))
 
     if requested != [] and Enum.all?(@heavy_content_keys, &(&1 not in requested)) do
+      dropped = @heavy_content_keys -- BoundValues.projection_keys(requested)
+
       select(query, [d], %{
         id: d.id,
         doc_id: d.doc_id,
@@ -678,11 +677,7 @@ defmodule Barkpark.Search.DocumentsRetriever do
         project_id: d.project_id,
         inserted_at: d.inserted_at,
         updated_at: d.updated_at,
-        content:
-          type(
-            fragment("(? - 'body' - 'body_html' - 'blocks' - 'cells')", d.content),
-            :map
-          )
+        content: type(fragment("(? - ?::text[])", d.content, ^dropped), :map)
       })
     else
       query
@@ -1151,14 +1146,19 @@ defmodule Barkpark.Search.DocumentsRetriever do
   defp text_index(:internal, _type, _types), do: :full
 
   defp text_index(_ctx, type, types) when is_binary(type) and (types == nil or types == []) do
-    # The same test the public vector's trigger makes (migration
-    # 20261003200000): a schema row of this name anywhere whose fields mention
-    # a restriction. Read over every row of the name, so it can only answer
-    # "restricted" more often than the trigger, never less.
+    # A valueref can need a public vector even if its host schema is public.
+    # Check for bindings so removing a restriction still reopens ordinary fields.
+    # The partial index on (type, id) from migration 20261209110000, with its
+    # (type, bindings) statistics, answers that test without reading a type's
+    # documents that have no bindings.
     %{rows: [[restricted?]]} =
       Repo.query!(
-        "SELECT EXISTS (SELECT 1 FROM schema_definitions sd WHERE sd.name = $1 " <>
-          "AND to_jsonb(sd.fields)::text ~ '\"(private|visibility|readable_by)\"')",
+        """
+        SELECT EXISTS (SELECT 1 FROM schema_definitions sd WHERE sd.name = $1
+                       AND to_jsonb(sd.fields)::text ~ '"(private|visibility|readable_by)"')
+            OR EXISTS (SELECT 1 FROM documents d WHERE d.type = $1
+                       AND bp_document_has_portable_doc_bindings(d.content))
+        """,
         [type]
       )
 

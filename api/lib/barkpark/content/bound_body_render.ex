@@ -5,8 +5,8 @@ defmodule Barkpark.Content.BoundBodyRender do
   alias Barkpark.Crypto.FieldCipher
   alias Barkpark.PortableDoc.{BodyWalk, Projection}
 
-  def render(rows, schema_for, caller, load_targets) do
-    rendered = Envelope.render_many_by_type(rows, schema_for, caller)
+  def render(rows, schema_for, caller, perspective, load_targets) do
+    rendered = Envelope.render_many_by_type(rows, schema_for, caller, perspective)
     pairs = Enum.zip(rows, rendered)
 
     if BoundBodyQuery.privileged?(caller) do
@@ -103,7 +103,7 @@ defmodule Barkpark.Content.BoundBodyRender do
     # target_values/4); anything but plain text keeps the body hidden.
     child_text =
       Enum.map(children, fn
-        %{"type" => "text", "text" => text} when is_binary(text) -> text
+        %{"type" => "text"} = child -> leaf_text(child)
         _ -> :unverified
       end)
 
@@ -115,6 +115,15 @@ defmodule Barkpark.Content.BoundBodyRender do
   end
 
   defp ref_source(_, _, _, _), do: [:unverified]
+
+  # A text leaf keeps its words under `value`, or the legacy `text`; the
+  # renderer reads both (Render.Inline), so both count as the snapshot.
+  defp leaf_text(child) do
+    case child |> Map.take(["value", "text"]) |> Map.values() do
+      [] -> :unverified
+      words -> if Enum.all?(words, &is_binary/1), do: Enum.join(words), else: :unverified
+    end
+  end
 
   defp visible_values(bodies, schema_for, caller, load_targets) do
     fields_by_id =
