@@ -50,6 +50,7 @@ defmodule BarkparkWeb.Studio.DeskValidationPanelTest do
           ],
           "fields" => [
             %{"name" => "title", "title" => "Title", "type" => "string", "group" => "content"},
+            %{"name" => "website", "title" => "Website", "type" => "url", "group" => "content"},
             %{
               "name" => "excerpt",
               "title" => "Excerpt",
@@ -472,6 +473,15 @@ defmodule BarkparkWeb.Studio.DeskValidationPanelTest do
 
     warned |> element(@button) |> render_click()
     assert has_element?(warned, ~s(#{@panel} button.problem[data-level="warning"]))
+  end
+
+  test "a stored bad URL appears in validation and disables Publish", c do
+    id = draft(c, "bad-url", %{"website" => "not a URL"})
+    view = open(c, id, ",#{@inspect_param}")
+
+    assert has_element?(view, ~s(#{@publish}[disabled]))
+    problem = ~s(#{@panel} button.problem[data-level="error"][data-desk-problem="website"])
+    assert view |> element(problem) |> render() |> text() == "Website Not a valid URL"
   end
 
   test "a document with no problem has no button; its open panel says so", c do

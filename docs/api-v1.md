@@ -100,7 +100,7 @@ On a published task, `create`/`createOrReplace` fork a draft and warn (`create.f
 
 The next four take `{"<kind>":{"id":"my-post","type":"post"}}`. Missing id/type → 422. `delete`/`patch` can infer type.
 
-- **`publish`** — moves `drafts.<id>` to `<id>`. All explicit publishes check error-level schema rules. API refusals return 422 `validation_failed` with nested paths in `error.details`.
+- **`publish`** — moves `drafts.<id>` to `<id>`. All explicit publishes check error-level schema rules, URL values, and text in legacy flat number fields. API refusals return 422 `validation_failed` with nested paths in `error.details`.
 - **`unpublish`** — deletes `<id>`; keeps `drafts.<id>`, else copies `<id>` there.
 - **`discardDraft`** — deletes `drafts.<id>` only.
 - **`delete`** — `<id>`: both rows, at either row's rev; `drafts.<id>`: only the draft, at its rev.

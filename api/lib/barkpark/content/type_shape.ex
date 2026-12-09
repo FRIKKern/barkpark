@@ -13,13 +13,10 @@ defmodule Barkpark.Content.TypeShape do
   its `_type` names. A blank value is never checked here: `required` is
   `Validation`'s.
 
-  THIS IS NOT ON THE WRITE PATH. The TanStack Studio checks a value's shape
-  in the browser: it is listed, and an error blocks Publish, but a save is
-  never refused for it. So here: the desk's Validation panel lists these
-  findings beside `Validation.check_findings/3`'s and its Publish is
-  disabled while one is there, and nothing that saves calls this module.
-  Rows already stored with such a value keep saving as they did; refusing
-  them would be a new refusal on existing data, which is the owner's call.
+  Desk lists these problems beside its schema rule findings and disables
+  Publish when one is present. The shared validation for explicit publishes
+  uses the same findings. Draft saves and implicit republishes after a patch
+  use the dataset's write validation.
 
   A finding is `Validation.finding()`'s shape (`path`, `message`, `code`,
   `params`) with the English sentence the TanStack Studio shows, so a caller

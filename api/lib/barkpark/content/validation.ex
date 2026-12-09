@@ -124,7 +124,7 @@ defmodule Barkpark.Content.Validation do
 
   require Logger
 
-  alias Barkpark.Content.{Edges, PortableTextValidation, RichTextFormat}
+  alias Barkpark.Content.{Edges, FieldErrors, PortableTextValidation, RichTextFormat, TypeShape}
   alias Barkpark.Content.SchemaDefinition
   alias Barkpark.Content.SchemaDefinition.{Field, Parsed}
   alias Barkpark.PortableDoc.{FieldVocabulary, Validate}
@@ -173,6 +173,46 @@ defmodule Barkpark.Content.Validation do
       errors -> {:error, errors}
     end
   end
+
+  @doc "Field errors that block an explicit publish."
+  @spec publish_errors(map() | nil, String.t() | nil, map() | nil) :: map()
+  def publish_errors(content, title, schema) do
+    content
+    |> run(title, schema, :error, :publish)
+    |> FieldErrors.add_findings(TypeShape.findings(content, schema))
+  end
+
+  @doc """
+  Adds Studio's errors for nonempty text in top-level number fields.
+  Classic number inputs can save text they cannot parse. The flat schema
+  validator checks rules without checking the value's type.
+  """
+  @spec add_number_type_errors(map(), map() | nil, map() | nil) :: map()
+  def add_number_type_errors(errs, content, %{fields: fields})
+      when is_list(fields) and is_map(content) do
+    Enum.reduce(fields, errs, fn
+      %{"type" => "number", "name" => name}, acc when is_binary(name) ->
+        case Map.get(content, name) do
+          v when is_binary(v) and v != "" ->
+            case Map.get(acc, name) do
+              list when is_list(list) -> Map.put(acc, name, list ++ ["Must be a number"])
+              nil -> Map.put(acc, name, ["Must be a number"])
+              _nested -> acc
+            end
+
+          _ ->
+            acc
+        end
+
+      _field, acc ->
+        acc
+    end)
+  end
+
+  def add_number_type_errors(errs, content, %{"fields" => fields}),
+    do: add_number_type_errors(errs, content, %{fields: fields})
+
+  def add_number_type_errors(errs, _content, _schema), do: errs
 
   @doc """
   Both verdicts at once — Sanity's error/warning validation levels (Gyldendal
@@ -529,22 +569,29 @@ defmodule Barkpark.Content.Validation do
   # the level and read only the rule maps declared at it, so a warning-level
   # `required` warns and an error-level `required` blocks, from the same
   # field, in two independent passes.
-  defp run(content, title, schema, level) do
-    with_pt_level(schema, level, fn -> do_run(content, title, schema_map(schema), level) end)
+  defp run(content, title, schema, level, mode \\ :write) do
+    with_pt_level(schema, level, fn -> do_run(content, title, schema_map(schema), level, mode) end)
   end
 
-  defp do_run(content, title, schema, level) do
+  defp do_run(content, title, schema, level, mode) do
+    flat? = flat_mode?(schema)
+
     result =
-      if flat_mode?(schema) do
+      if flat? do
         validate_flat(content, title, schema, level)
       else
         validate_v2(content, title, schema, level)
       end
 
-    case result do
-      {:ok, _} -> %{}
-      {:error, errors} -> errors
-    end
+    errors =
+      case result do
+        {:ok, _} -> %{}
+        {:error, errors} -> errors
+      end
+
+    if flat? and mode == :publish,
+      do: add_number_type_errors(errors, content, schema),
+      else: errors
   end
 
   # `check_findings/3`'s own pass — mirrors `run/4` exactly, but flattens to

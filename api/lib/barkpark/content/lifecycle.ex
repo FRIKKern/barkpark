@@ -207,9 +207,9 @@ defmodule Barkpark.Content.Lifecycle do
     if Keyword.get(opts, :implicit_patch, false) do
       :ok
     else
-      case Validation.validate(draft.content, draft.title, schema) do
-        {:ok, _content} -> :ok
-        {:error, errors} -> {:error, {:schema_validation_failed, errors}}
+      case Validation.publish_errors(draft.content, draft.title, schema) do
+        errors when errors == %{} -> :ok
+        errors -> {:error, {:schema_validation_failed, errors}}
       end
     end
   end
