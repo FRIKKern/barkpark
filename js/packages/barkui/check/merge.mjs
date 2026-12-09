@@ -6,9 +6,11 @@
 // (node check/run.mjs) joins them the same way. Node only: the closing check installs nothing.
 //
 // node check/merge.mjs --reports <dir> --out <file>: the same join over a run's barkui-report-* artifacts, downloaded
-// into one folder (each group's report carries its proof). Prints its rows and exits 1 unless green.
+// into one folder (each group's report carries its proof). Warns about report commits that differ from HEAD.
+// Prints its rows and exits 1 unless green.
 // node check/merge.mjs --proofs <dir> --out <file>: joins whatever group proofs a machine holds (dist/proofs, which
 // `node check/run.mjs --group k` writes); a part no group proved stays dark on the page. Exits 1 on a conflict.
+import { execFileSync } from 'node:child_process'
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { parseArgs } from 'node:util'
@@ -47,7 +49,7 @@ export function mergeProofs(list) {
     uiSdk: first.proof.uiSdk,
     foundation: first.proof.foundation,
     parts: Object.fromEntries(names.map((n) => [n, list.find((x) => x.from === by.get(n)).proof.parts[n]])),
-    errors: list.flatMap((x) => x.proof.errors ?? []),
+    errors: list.flatMap(({ from, proof }) => (proof.errors ?? []).map((error) => `${from}: ${error}`)),
     runs: list.map(({ from, proof: p }) => ({ from, ranAt: p.ranAt ?? '', parts: Object.keys(p.parts) })),
   }
   return { proof, rows }
@@ -113,7 +115,17 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     if (!a.out || !!a.reports === !!a.proofs) throw new Error('use --reports <dir> --out <file>, or --proofs <dir> --out <file>')
     const names = partNames()
     if (a.reports) {
-      const { proof, rows } = joinReports(readReports(a.reports), names)
+      const reports = readReports(a.reports)
+      try {
+        const head = execFileSync('git', ['rev-parse', 'HEAD'], { cwd: import.meta.dirname, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim()
+        for (const { file, data, error } of reports) {
+          if (!error && data?.sha !== head)
+            console.warn(`merge: warning: report ${file} records ${data?.sha || 'no commit'}. HEAD is ${head}.`)
+        }
+      } catch {
+        console.warn('merge: warning: could not read HEAD to compare report commits')
+      }
+      const { proof, rows } = joinReports(reports, names)
       for (const r of rows) console.log(`RED ${r}`)
       if (!proof || rows.length) process.exit(1)
       writeProof(a.out, proof)

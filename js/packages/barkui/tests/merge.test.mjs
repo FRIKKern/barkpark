@@ -1,6 +1,6 @@
 // The groups' proofs joined into one (check/merge.mjs): what the closing check is red for, each planted here, and
 // the page that shows a joined proof.
-import { execFileSync } from 'node:child_process'
+import { execFileSync, spawnSync } from 'node:child_process'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -132,12 +132,10 @@ describe('the closing check, closeRun: judge, then one proof that lights every p
 })
 
 describe('node check/merge.mjs over the real part folders', () => {
+  const cwd = join(import.meta.dirname, '..')
   const cli = (args) => {
-    try {
-      return { code: 0, out: execFileSync(process.execPath, ['check/merge.mjs', ...args], { cwd: join(import.meta.dirname, '..'), encoding: 'utf8', env: { ...process.env, BARKUI_PROOF_COPIES: '' } }) }
-    } catch (e) {
-      return { code: e.status, out: String(e.stdout) }
-    }
+    const { status, stdout, stderr } = spawnSync(process.execPath, ['check/merge.mjs', ...args], { cwd, encoding: 'utf8', env: { ...process.env, BARKUI_PROOF_COPIES: '' } })
+    return { code: status, out: stdout, err: stderr }
   }
   const names = partNames(undefined, {})
   const groups = split(names)
@@ -154,8 +152,20 @@ describe('node check/merge.mjs over the real part folders', () => {
 
   it('writes one proof of every part from every group, and prints how many', () => {
     const out = join(scratch, 'green', 'proof.json')
-    const r = cli(['--reports', write('reports-green'), '--out', out])
+    const head = execFileSync('git', ['rev-parse', 'HEAD'], { cwd, encoding: 'utf8' }).trim()
+    const r = cli(['--reports', write('reports-green', ({ data }) => { data.sha = head }), '--out', out])
     expect(r.out).toContain(`green: one proof of ${names.length} part(s) from ${groups.length} group(s), each part with all ${LIGHTS.length} lights on`)
+    expect(r.code).toBe(0)
+    expect(r.err).toBe('')
+    expect(Object.keys(JSON.parse(readFileSync(out, 'utf8')).parts)).toEqual(names)
+  }, 30000)
+
+  it('warns about each report from another commit and still writes a valid proof', () => {
+    const out = join(scratch, 'other-commit', 'proof.json')
+    const r = cli(['--reports', write('reports-other-commit'), '--out', out])
+    const head = execFileSync('git', ['rev-parse', 'HEAD'], { cwd, encoding: 'utf8' }).trim()
+    for (const { group } of groups)
+      expect(r.err).toContain(`merge: warning: report group-${group}.json records abc. HEAD is ${head}.`)
     expect(r.code).toBe(0)
     expect(Object.keys(JSON.parse(readFileSync(out, 'utf8')).parts)).toEqual(names)
   }, 30000)
@@ -195,14 +205,15 @@ describe('node check/merge.mjs over the real part folders', () => {
   it('joins the proofs a machine holds, a part no group proved left dark, and refuses two showrooms', () => {
     const dir = join(scratch, 'proofs')
     mkdirSync(dir)
-    writeFileSync(join(dir, 'group-1.json'), JSON.stringify(proofOf(groups[0].parts)))
+    const [dark, ...proved] = groups[0].parts
+    writeFileSync(join(dir, 'group-1.json'), JSON.stringify(proofOf(proved)))
     const out = join(scratch, 'local', 'proof.json')
     const r = cli(['--proofs', dir, '--out', out])
     expect(r.code).toBe(0)
-    expect(r.out).toContain(`merge: ${groups[0].parts.length} of ${names.length} part(s) from 1 proof(s) written`)
-    expect(r.out).toContain(`parts/${groups[1].parts[0]}: no group proved it`)
+    expect(r.out).toContain(`merge: ${proved.length} of ${names.length} part(s) from 1 proof(s) written`)
+    if (names.length > 1) expect(r.out).toContain(`parts/${dark}: no group proved it`)
     expect(readProofs(dir).map((p) => p.from)).toEqual(['group-1.json'])
-    writeFileSync(join(dir, 'group-2.json'), JSON.stringify(proofOf(groups[1].parts, { foundation: 'G' })))
+    writeFileSync(join(dir, 'group-2.json'), JSON.stringify(proofOf(['zz'], { foundation: 'G' })))
     const two = cli(['--proofs', dir, '--out', out])
     expect(two.code).toBe(1)
     expect(two.out).toContain('merge: group-2.json proved another showroom (foundation G) than group-1.json (F)')
@@ -224,8 +235,29 @@ describe('the page from a joined proof', () => {
     expect(lit(html, 'c')).toBe(0)
     expect(html).toContain('not run yet')
     expect(html).toContain('Proof lights from the check runs ending at <time datetime="2026-12-09T11:00:00.000Z">2026-12-09 11:00 UTC</time> in Chromium 1. They join 2 group runs, which proved 2 of the 3 parts here.')
-    // The same proof checked against another showroom lights nothing.
-    const other = renderPage({ parts: ['a', 'b'].map(part), proof, skins: ['s'], foundation: 'G', uiSdkVersion: '0' })
+  })
+  it('excludes changed parts and proofs of another showroom from the header count', () => {
+    const { proof } = mergeProofs([{ from: 'group-1.json', proof: proofOf(['a', 'b']) }])
+    const parts = [part('a'), { ...part('b'), hash: 'changed' }]
+    const page = (foundation) => renderPage({ parts, proof, skins: ['s'], foundation, uiSdkVersion: '0' })
+    expect(page('F')).toContain('which proved 1 of the 2 parts here.')
+    const other = page('G')
+    expect(other).toContain('which proved 0 of the 2 parts here.')
     expect(lit(other, 'a') + lit(other, 'b')).toBe(0)
+  })
+  it('shows each error with its group in the header and turns off every proof light', () => {
+    const first = proofOf(['a'], { errors: ['console: <boom>'] })
+    first.parts.a.failed = 'a step timed out'
+    const { proof } = mergeProofs([
+      { from: 'group-1.json', proof: first },
+      { from: 'group-2.json', proof: proofOf(['b'], { errors: ['request refused'] }) },
+    ])
+    expect(proof.errors).toEqual(['group-1.json: console: <boom>', 'group-2.json: request refused'])
+    const html = renderPage({ parts: ['a', 'b'].map(part), proof, skins: ['s'], foundation: 'F', uiSdkVersion: '0' })
+    const header = html.slice(html.indexOf('<header'), html.indexOf('</header>'))
+    expect(header).toContain('every proof light is off')
+    expect(header).toContain('<li>group-1.json: console: &lt;boom&gt;</li>')
+    expect(header).toContain('<li>group-2.json: request refused</li>')
+    expect(lit(html, 'a') + lit(html, 'b')).toBe(0)
   })
 })
