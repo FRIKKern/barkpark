@@ -11,6 +11,7 @@ defmodule BarkparkWeb.Studio.DeskVisionListenTest do
 
   alias Barkpark.Auth
   alias Barkpark.Content.Broadcast
+  alias Barkpark.Repo
   alias Barkpark.Tenancy
   alias Barkpark.TenancyFixtures
   alias BarkparkWeb.Studio.Desk.VisionListen
@@ -76,48 +77,34 @@ defmodule BarkparkWeb.Studio.DeskVisionListenTest do
     refute root =~ ~r/data-token|bearer|dvl-token-/i
   end
 
-  test "Listen is TanStack's secondary button: a soft fill and a 1 px ring, a step on under the pointer",
+  test "Listen uses a BarkUI secondary surface and a 1 px boundary",
        c do
     {:ok, _view, html} = live(signed_in(c), c.vision)
 
     assert html =~
-             ".dk .dk-vision-listen { background: var(--dk-bg-soft); box-shadow: inset 0 0 0 1px var(--dk-btn2-ring); color: var(--dk-btn2-fg); }"
+             ".dk .dk-vision-listen { background: var(--bark-base-muted); box-shadow: inset 0 0 0 1px var(--bark-base-input); color: var(--bark-base-foreground); }"
 
     assert html =~
-             ~S|.dk .dk-vision-listen:hover:not([aria-disabled="true"]) { background: var(--dk-btn2-hover-bg); box-shadow: inset 0 0 0 1px var(--dk-btn2-hover-ring); color: var(--dk-btn2-hover-fg); }|
+             ~S|.dk .dk-vision-listen:hover:not([aria-disabled="true"]) { background: var(--bark-base-muted-hover); box-shadow: inset 0 0 0 1px var(--bark-base-input); color: var(--bark-base-foreground); }|
 
     # Fetch's blue under the pointer is Fetch's alone: a Listen waiting on bad
     # Params (aria-disabled) keeps its soft fill, as TanStack's.
     assert html =~ ".dk .dk-vision-fetch:not(.dk-vision-listen):hover { background: color-mix("
     refute html =~ ".dk .dk-vision-fetch:hover {"
-
-    # Defined for the whole desk, not the editing pane only: Vision is no pane.
-    assert html =~
-             ".dk { --dk-bg-soft: rgb(246 246 248); --dk-btn2-fg: rgb(78 85 109); --dk-btn2-ring: rgb(230 230 234);"
-
-    assert html =~
-             ~S|html[data-theme="dark"] .dk { --dk-bg-soft: rgb(25 26 36); --dk-btn2-fg: rgb(153 158 179); --dk-btn2-ring: rgb(38 40 55);|
   end
 
   # task-114282a27782b443: TanStack's Listen waiting on bad Params keeps
   # full opacity and greys its word and icon to chip-off-fg (styles.css
   # .vision-actions .btn:not(.btn-primary):disabled).
-  test "a disabled Listen greys its word and icon to TanStack's chip-off tokens, at full opacity",
+  test "a disabled Listen uses muted ink at full opacity",
        c do
     {:ok, _view, html} = live(signed_in(c), c.vision)
 
     assert html =~
-             ~S|.dk .dk-vision-listen[aria-disabled="true"], .dk .dk-vision-listen[aria-disabled="true"] svg { color: var(--dk-chip-off-fg); }|
+             ~S|.dk .dk-vision-listen[aria-disabled="true"], .dk .dk-vision-listen[aria-disabled="true"] svg { color: var(--bark-base-muted-foreground); }|
 
     # Neither is dimmed with opacity (task-c14b12cd6aa086ba).
     refute html =~ ~r/\.dk-vision-(fetch|listen)[^{]*\[aria-disabled="true"\][^{]*\{[^}]*opacity/
-
-    # TanStack's --chip-off-fg, its light and dark values, for the whole
-    # desk: Vision is no document pane.
-    assert html =~ ~r/\.dk \{ --dk-bg-soft: [^}]*--dk-chip-off-fg: rgb\(143 148 168\); \}/
-
-    assert html =~
-             ~r/html\[data-theme="dark"\] \.dk \{ --dk-bg-soft: [^}]*--dk-chip-off-fg: rgb\(90 96 123\); \}/
   end
 
   # task-c14b12cd6aa086ba: TanStack's Fetch waiting on bad Params greys as a
@@ -125,42 +112,29 @@ defmodule BarkparkWeb.Studio.DeskVisionListenTest do
   # --publish-disabled-bg/-fg), and its disabled Listen under the pointer
   # has no fill (`.btn:not(.danger):disabled:hover { background: none }`
   # outranks the secondary fill).
-  test "a disabled Fetch is TanStack's disabled Publish; a disabled Listen has no fill under the pointer",
+  test "a disabled Fetch uses a muted surface and a disabled Listen has no hover fill",
        c do
     {:ok, _view, html} = live(signed_in(c), c.vision)
 
     assert html =~
-             ~S|.dk .dk-vision-fetch:not(.dk-vision-listen)[aria-disabled="true"] { background: var(--dk-publish-off-bg); color: var(--dk-publish-off-fg); }|
+             ~S|.dk .dk-vision-fetch:not(.dk-vision-listen)[aria-disabled="true"] { background: var(--bark-base-muted); color: var(--bark-base-muted-foreground); }|
 
     assert html =~ ~S|.dk .dk-vision-listen[aria-disabled="true"]:hover { background: none; }|
-
-    # TanStack's --publish-disabled-bg/-fg, light and dark, for the whole
-    # desk: Vision is neither the footer nor the bulk bar.
-    assert html =~
-             ~r/\.dk \{ --dk-bg-soft: [^}]*--dk-publish-off-bg: rgb\(187 189 201\); --dk-publish-off-fg: rgb\(236 237 243\);/
-
-    assert html =~
-             ~r/html\[data-theme="dark"\] \.dk \{ --dk-bg-soft: [^}]*--dk-publish-off-bg: rgb\(85 92 117\); --dk-publish-off-fg: rgb\(33 38 57\);/
   end
 
   # task-f6ffad61b1efc426: TanStack draws the enabled Fetch's icon in its
   # --primary-btn-icon (styles.css `.btn-primary.vision-fetch svg`), a tint of
   # the blue, light #bfcbfe and dark #303c7a; a disabled Fetch's icon takes its
   # words' grey (`.vision-actions .btn-primary:disabled svg { color: inherit }`).
-  test "the enabled Fetch's icon is TanStack's tint of the blue, the disabled one its words' grey",
+  test "Fetch uses the primary foreground for its icon and inherits the label color when disabled",
        c do
     {:ok, _view, html} = live(signed_in(c), c.vision)
 
     assert html =~
-             ".dk .dk-vision-fetch:not(.dk-vision-listen) svg { color: var(--dk-primary-btn-icon); }"
+             ".dk .dk-vision-fetch:not(.dk-vision-listen) svg { color: var(--bark-base-primary-foreground); }"
 
     assert html =~
              ~S|.dk .dk-vision-fetch:not(.dk-vision-listen)[aria-disabled="true"] svg { color: inherit; }|
-
-    assert html =~ ~r/\.dk \{ --dk-bg-soft: [^}]*--dk-primary-btn-icon: rgb\(191 203 254\);/
-
-    assert html =~
-             ~r/html\[data-theme="dark"\] \.dk \{ --dk-bg-soft: [^}]*--dk-primary-btn-icon: rgb\(48 60 122\);/
   end
 
   test "a change in this workspace and project comes back as the listen stream's mutation", c do
@@ -193,6 +167,129 @@ defmodule BarkparkWeb.Studio.DeskVisionListenTest do
     )
 
     refute_push_event(view, @event, %{kind: "mutation"}, 300)
+  end
+
+  test "a personal token on a member seat hears only readable rows and fields", c do
+    scope = [workspace_id: c.ws.id, project_id: c.proj.id]
+    type = "listen_owned"
+
+    {:ok, _} =
+      Barkpark.Content.upsert_schema(
+        %{
+          "name" => type,
+          "title" => "Listen owned",
+          "owner_scoped" => true,
+          "fields" => [%{"name" => "notes", "type" => "string", "private" => true}]
+        },
+        @dataset,
+        scope
+      )
+
+    {:ok, holder} =
+      Barkpark.Accounts.register_user(%{
+        email: "listen-holder-#{c.tag}@example.com",
+        password: "correct-horse-battery"
+      })
+
+    {:ok, _} = Tenancy.Auth.create_membership(c.ws.id, holder.id, "admin", "user")
+    raw = "dvl-pat-" <> Ecto.UUID.generate()
+
+    {:ok, token} =
+      Auth.create_token(raw, "dvl", @dataset, ~w(read write admin), c.ws.id,
+        owner_user_id: holder.id
+      )
+
+    {:ok, _} = Tenancy.Members.update_role(c.ws.id, %{type: :api_token, id: token.id}, "member")
+    conn = Plug.Test.init_test_session(scoped_conn(), %{"api_token" => raw})
+    {:ok, view, _} = live(conn, c.vision)
+    assert :sys.get_state(view.pid).socket.assigns.caps.write
+    listen(view, %{"type" => type, "qs" => "perspective=drafts"})
+    assert_push_event(view, @event, %{kind: "open"})
+
+    for {id, uid} <- [{"foreign", Ecto.UUID.generate()}, {"mine", holder.id}] do
+      {:ok, _} =
+        Barkpark.Content.create_document(
+          type,
+          %{"doc_id" => id, "title" => id, "content" => %{"notes" => "Private notes"}},
+          @dataset,
+          [caller_context: Barkpark.Content.CallerContext.from_user(uid, load_grants: false)] ++
+            scope
+        )
+    end
+
+    assert_push_event(
+      view,
+      @event,
+      %{kind: "mutation", event: %{documentId: "drafts.mine", result: result}},
+      2_000
+    )
+
+    assert result["title"] == "mine"
+    refute Map.has_key?(result, "notes")
+
+    refute_push_event(
+      view,
+      @event,
+      %{kind: "mutation", event: %{documentId: "drafts.foreign"}},
+      200
+    )
+  end
+
+  test "a lost seat cannot start Listen or receive another mutation", c do
+    {view, token} = token_view(c)
+    listen(view, %{"type" => "post", "qs" => "perspective=drafts"})
+    assert_push_event(view, @event, %{kind: "open"})
+
+    pid = stream_pid(view)
+    monitor = Process.monitor(pid)
+
+    # A lost seat notification must not be required for the stream to stop.
+    c.ws.id |> then(&Tenancy.Auth.membership(token, &1)) |> Repo.delete!()
+
+    TenancyFixtures.create_document_in!(
+      c.ws,
+      c.proj,
+      "post",
+      %{"doc_id" => probe(c), "title" => "Cut seat"},
+      @dataset
+    )
+
+    assert_push_event(view, @event, %{kind: "stopped"}, 2_000)
+    refute_push_event(view, @event, %{kind: "mutation"}, 100)
+    assert_receive {:DOWN, ^monitor, :process, ^pid, _}, 2_000
+
+    listen(view, %{"type" => "post", "qs" => "perspective=drafts"})
+    assert_push_event(view, @event, %{kind: "error"})
+    assert stream_pid(view) == nil
+  end
+
+  test "an admin to owner role change stops Listen even with identical caps", c do
+    {view, token} = token_view(c)
+    listen(view, %{"type" => "post", "qs" => "perspective=drafts"})
+    assert_push_event(view, @event, %{kind: "open"})
+
+    pid = stream_pid(view)
+    monitor = Process.monitor(pid)
+    caps = :sys.get_state(view.pid).socket.assigns.caps
+
+    {:ok, _} =
+      Tenancy.Members.update_role(c.ws.id, %{type: :api_token, id: token.id}, "owner")
+
+    assert_push_event(view, @event, %{kind: "stopped"}, 2_000)
+    assert_receive {:DOWN, ^monitor, :process, ^pid, _}, 2_000
+    assert :sys.get_state(view.pid).socket.assigns.caps == caps
+
+    listen(view, %{"type" => "post", "qs" => "perspective=drafts"})
+    assert_push_event(view, @event, %{kind: "open"})
+    assert is_pid(stream_pid(view))
+  end
+
+  defp token_view(c) do
+    raw = "dvl-seat-" <> Ecto.UUID.generate()
+    {:ok, token} = Auth.create_token(raw, "dvl", @dataset, ~w(read write admin), c.ws.id)
+    conn = Plug.Test.init_test_session(scoped_conn(), %{"api_token" => raw})
+    {:ok, view, _html} = live(conn, c.vision)
+    {view, token}
   end
 
   test "workspace B's changes never reach A, even on A's own topic", c do

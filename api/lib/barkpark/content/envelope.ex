@@ -82,11 +82,28 @@ defmodule Barkpark.Content.Envelope do
   """
 
   alias Barkpark.Content
-  alias Barkpark.Content.{CallerContext, SchemaDefinition}
+
+  alias Barkpark.Content.{CallerContext, Forms, PreviewText, RichTextFormat, SchemaDefinition}
+
   alias Barkpark.Crypto.FieldCipher
-  alias Barkpark.PortableDoc.Projection
+  alias Barkpark.PortableDoc.{FieldVocabulary, Projection}
 
   @reserved ~w(_id _type _rev _draft _publishedId _createdAt _updatedAt)
+  @reserved_content_keys @reserved ++ Enum.map(@reserved, &String.to_atom/1)
+
+  @doc false
+  def reserved_keys, do: @reserved
+
+  @doc false
+  def drop_reserved_from_content(%{"content" => content} = attrs) when is_map(content),
+    do: %{attrs | "content" => drop_reserved(content)}
+
+  def drop_reserved_from_content(%{content: content} = attrs) when is_map(content),
+    do: %{attrs | content: drop_reserved(content)}
+
+  def drop_reserved_from_content(attrs), do: attrs
+
+  defp drop_reserved(content), do: Map.drop(content, @reserved_content_keys)
 
   # @canonical capability:visibility-redaction aka:redact,render,private-field,field-visibility,owner_only doc:docs/auth-user-sessions.md
   def render(doc, schema \\ nil, caller_context \\ nil) do
@@ -94,14 +111,21 @@ defmodule Barkpark.Content.Envelope do
 
     user_fields =
       content
-      |> Map.drop(@reserved)
+      |> drop_reserved()
       |> Map.put("title", emitted_title(doc.title, content))
 
-    {user_fields, derived_from_body?} = promote_paper_blocks(user_fields, doc.type)
+    owner_id = doc_owner_id(doc)
 
-    Map.merge(user_fields, system_keys(doc))
-    |> redact_by_field_visibility(schema, caller_context, doc_owner_id(doc))
-    |> maybe_drop_orphaned_promotion(derived_from_body?)
+    rendered =
+      user_fields
+      |> Map.merge(system_keys(doc))
+      |> redact_by_field_visibility(schema, caller_context, owner_id)
+
+    if doc.type == "paper" and not is_list(user_fields["blocks"]) do
+      promote_paper_blocks(rendered, schema, caller_context, owner_id)
+    else
+      rendered
+    end
   end
 
   @doc """
@@ -121,23 +145,19 @@ defmodule Barkpark.Content.Envelope do
     }
   end
 
-  defp promote_paper_blocks(fields, "paper") do
-    case Projection.read_blocks(fields) do
+  defp promote_paper_blocks(rendered, schema, caller_context, owner_id) do
+    case Projection.read_blocks(rendered) do
       blocks when is_list(blocks) ->
-        {Map.put(fields, "blocks", blocks), not is_list(fields["blocks"])}
+        # The body is already redacted. Apply the destination field's rules too.
+        promotion =
+          redact_by_field_visibility(%{"blocks" => blocks}, schema, caller_context, owner_id)
+
+        Map.merge(rendered, promotion)
 
       _ ->
-        {fields, false}
+        rendered
     end
   end
-
-  defp promote_paper_blocks(fields, _type), do: {fields, false}
-
-  defp maybe_drop_orphaned_promotion(fields, true) do
-    if Map.has_key?(fields, "body"), do: fields, else: Map.delete(fields, "blocks")
-  end
-
-  defp maybe_drop_orphaned_promotion(fields, false), do: fields
 
   # [title-collision] gh-13711 — the READ-path sibling of gh-6291 (`content`)
   # and gh-6292 (`status`), both fixed on the WRITE path in PR #13706.
@@ -839,37 +859,70 @@ defmodule Barkpark.Content.Envelope do
   defp redact_nested(value, _field, _ctx, _owner_id, depth) when depth > @max_nested_depth,
     do: value
 
-  defp redact_nested(value, field, ctx, owner_id, depth) when is_map(value) do
-    case nested_kids(field) do
-      [] ->
-        value
-
-      kids ->
-        Enum.reduce(value, %{}, fn {key, v}, acc ->
-          if drop_field?(key, v, kids, ctx, owner_id) do
-            acc
-          else
-            Map.put(
-              acc,
-              key,
-              redact_nested(v, find_raw_field(kids, key), ctx, owner_id, depth + 1)
-            )
-          end
-        end)
+  defp redact_nested(value, %{"type" => "richText"} = field, ctx, owner_id, depth) do
+    case rich_text_objects(field) do
+      objects when map_size(objects) == 0 -> value
+      objects -> redact_rich_text(value, field, objects, ctx, owner_id, depth)
     end
   end
 
+  defp redact_nested(value, field, ctx, owner_id, depth) when is_map(value),
+    do: redact_children(value, nested_kids(field), ctx, owner_id, depth)
+
   defp redact_nested(value, field, ctx, owner_id, depth) when is_list(value) do
-    case item_field(field) do
-      nil -> value
-      item -> Enum.map(value, &redact_nested(&1, item, ctx, owner_id, depth + 1))
+    case item_fields(field) do
+      [] -> value
+      members -> Enum.map(value, &redact_item(&1, members, ctx, owner_id, depth + 1))
     end
   end
 
   defp redact_nested(value, _field, _ctx, _owner_id, _depth), do: value
 
-  # Does this declaration carry ANY visibility restriction? Used to put the
-  # restrictive twin first when two array member shapes declare the same kid.
+  defp redact_item(value, [member], ctx, owner_id, depth),
+    do: redact_nested(value, member, ctx, owner_id, depth)
+
+  defp redact_item(value, members, ctx, owner_id, depth) do
+    type = if is_map(value), do: value["_type"]
+
+    case Forms.member_for(members, type) do
+      %{} = member ->
+        redact_nested(value, member, ctx, owner_id, depth)
+
+      nil ->
+        # Legacy items without a recognised type get every applicable restriction.
+        Enum.reduce(members, value, &redact_nested(&2, &1, ctx, owner_id, depth))
+    end
+  end
+
+  defp redact_children(value, [], _ctx, _owner_id, _depth), do: value
+
+  defp redact_children(value, kids, ctx, owner_id, depth) do
+    Map.reject(value, fn {key, v} -> drop_field?(key, v, kids, ctx, owner_id) end)
+    |> Map.new(fn {key, v} ->
+      {key, redact_nested(v, find_raw_field(kids, key), ctx, owner_id, depth + 1)}
+    end)
+  end
+
+  # Follow the stored block tree at any depth, as edge extraction does.
+  # The depth limit still applies when following a field's declared schema.
+  defp redact_rich_text(value, field, objects, ctx, owner_id, depth) when is_map(value) do
+    type = RichTextFormat.node_type(field, value)
+
+    value =
+      Enum.reduce(Map.get(objects, type, []), value, fn fields, node ->
+        redact_children(node, fields, ctx, owner_id, depth)
+      end)
+
+    Map.new(value, fn {key, child} ->
+      {key, redact_rich_text(child, field, objects, ctx, owner_id, depth)}
+    end)
+  end
+
+  defp redact_rich_text(value, field, objects, ctx, owner_id, depth) when is_list(value),
+    do: Enum.map(value, &redact_rich_text(&1, field, objects, ctx, owner_id, depth))
+
+  defp redact_rich_text(value, _field, _objects, _ctx, _owner_id, _depth), do: value
+
   defp restricted?(field) do
     truthy?(get_attr(field, "private")) or
       get_attr(field, "visibility") in ["private", "owner_only"] or
@@ -887,28 +940,11 @@ defmodule Barkpark.Content.Envelope do
     end
   end
 
-  # The item shape of an array field: `arrayOf`'s single `of` map, or a
-  # Sanity-style `of` LIST of member shapes, folded into one pseudo-field whose
-  # kids are the union of every member's kids (a kid private in ANY member
-  # shape is redacted — the conservative reading of an ambiguous item).
-  defp item_field(nil), do: nil
-
-  defp item_field(field) do
+  defp item_fields(field) do
     case get_attr(field, "of") do
-      %{} = of ->
-        of
-
-      members when is_list(members) ->
-        kids =
-          members
-          |> Enum.filter(&is_map/1)
-          |> Enum.flat_map(&nested_kids/1)
-          |> Enum.sort_by(&if(restricted?(&1), do: 0, else: 1))
-
-        if kids == [], do: nil, else: %{"fields" => kids}
-
-      _ ->
-        nil
+      %{} = of -> [of]
+      members when is_list(members) -> Enum.filter(members, &is_map/1)
+      _ -> []
     end
   end
 
@@ -999,6 +1035,20 @@ defmodule Barkpark.Content.Envelope do
   # — an unrecognized principal is the most restrictive, never a bypass).
   def field_readable?(_schema, _field_name, _ctx), do: false
 
+  @doc """
+  Whether a preview source is readable in stored content. The preview reader
+  accepts a literal key or a nested path, so a schema-level gate checks both.
+  """
+  @spec content_field_readable?(term(), String.t(), CallerContext.t()) :: boolean()
+  def content_field_readable?(_schema, _path, %CallerContext{is_admin: true}), do: true
+
+  def content_field_readable?(schema, path, %CallerContext{} = ctx) when is_binary(path) do
+    fields = raw_fields(schema)
+
+    field_visible?(find_raw_field(fields, path), ctx, nil) and
+      path_readable?(PreviewText.path_segments(path), fields, ctx, 1)
+  end
+
   # Walk EVERY segment of a dotted filter/order path against the declared shape
   # (task-777b7903d79fb32e). The first undeclared segment ends the walk as
   # public (legacy parity); any declared segment the caller cannot see makes
@@ -1015,21 +1065,61 @@ defmodule Barkpark.Content.Envelope do
 
       field ->
         field_visible?(field, ctx, nil) and
-          path_readable?(drop_index_segment(rest), kids_for_path(field, rest), ctx, depth + 1)
+          nested_path_readable?(field, rest, ctx, depth + 1)
     end
   end
 
-  # The kids the NEXT segment is judged against: an array field's item kids,
-  # otherwise the field's own declared kids.
-  defp kids_for_path(field, _rest) do
-    case item_field(field) do
-      nil -> nested_kids(field)
-      item -> nested_kids(item)
+  defp nested_path_readable?(_field, _rest, _ctx, depth) when depth > @max_nested_depth,
+    do: true
+
+  defp nested_path_readable?(_field, [], _ctx, _depth), do: true
+
+  defp nested_path_readable?(%{"type" => "richText"} = field, rest, ctx, depth) do
+    case rich_text_objects(field) do
+      objects when map_size(objects) == 0 ->
+        path_readable?(drop_index_segment(rest), nested_kids(field), ctx, depth)
+
+      objects ->
+        field_sets = objects |> Map.values() |> Enum.concat()
+        rich_text_path_readable?(rest, field_sets, ctx, depth)
+    end
+  end
+
+  defp nested_path_readable?(field, rest, ctx, depth) do
+    if get_attr(field, "type") in ["array", "arrayOf"] do
+      segments = drop_index_segment(rest)
+
+      case item_fields(field) do
+        [] -> path_readable?(segments, nested_kids(field), ctx, depth)
+        members -> Enum.all?(members, &array_item_path_readable?(&1, segments, ctx, depth))
+      end
+    else
+      path_readable?(rest, nested_kids(field), ctx, depth)
+    end
+  end
+
+  # Block and inline objects can occur at any depth in the stored tree. Each
+  # suffix may start at such an object, whose type the path does not identify.
+  defp rich_text_path_readable?([], _field_sets, _ctx, _depth), do: true
+
+  defp rich_text_path_readable?([_ | rest] = path, field_sets, ctx, depth) do
+    Enum.all?(field_sets, &path_readable?(path, &1, ctx, depth)) and
+      rich_text_path_readable?(rest, field_sets, ctx, depth)
+  end
+
+  defp array_item_path_readable?(item, segments, ctx, depth) do
+    if get_attr(item, "type") in ["array", "arrayOf", "richText"] do
+      nested_path_readable?(item, segments, ctx, depth + 1)
+    else
+      path_readable?(segments, nested_kids(item), ctx, depth)
     end
   end
 
   defp drop_index_segment([seg | rest]) do
-    if seg =~ ~r/\A\d+\z/, do: rest, else: [seg | rest]
+    case Integer.parse(seg) do
+      {i, ""} when i >= 0 -> rest
+      _ -> [seg | rest]
+    end
   end
 
   defp drop_index_segment([]), do: []
@@ -1134,22 +1224,30 @@ defmodule Barkpark.Content.Envelope do
     do: not Enum.any?(fields, &restricted_anywhere?/1) and Enum.all?(fields, &kidless?/1)
 
   defp kidless?(field) do
-    nested_kids(field) == [] and
-      case item_field(field) do
-        nil -> true
-        item -> kidless?(item)
-      end
+    nested_kids(field) == [] and block_fields(field) == [] and
+      Enum.all?(item_fields(field), &kidless?/1)
   end
 
   defp restricted_anywhere?(field) when is_map(field) do
     restricted?(field) or Enum.any?(nested_kids(field), &restricted_anywhere?/1) or
-      case item_field(field) do
-        nil -> false
-        item -> restricted_anywhere?(item)
-      end
+      Enum.any?(block_fields(field), &restricted_anywhere?/1) or
+      Enum.any?(item_fields(field), &restricted_anywhere?/1)
   end
 
   defp restricted_anywhere?(_field), do: false
+
+  defp block_fields(%{"type" => "richText"} = field),
+    do: field |> rich_text_objects() |> Map.values() |> List.flatten()
+
+  defp block_fields(_field), do: []
+
+  defp rich_text_objects(field) do
+    %{objects: blocks, inline_objects: inlines} = FieldVocabulary.from_field(field)
+
+    blocks
+    |> Enum.concat(inlines)
+    |> Enum.group_by(&elem(&1, 0), &elem(&1, 1))
+  end
 
   # The top-level fields by name, the first declaration of a name winning as
   # in `find_raw_field/2` over the list. Redaction looks up every key of
@@ -1221,7 +1319,7 @@ defmodule Barkpark.Content.Envelope do
   # ── field projection ──────────────────────────────────────────────────────
   # The system identity/versioning keys every projected hit keeps regardless of
   # the allowlist — a hit must stay addressable and cache-comparable.
-  @projection_always ~w(_id _type _draft _publishedId _rev _createdAt _updatedAt)
+  @projection_always @reserved
 
   @doc """
   Project rendered documents down to a caller-supplied comma-separated field

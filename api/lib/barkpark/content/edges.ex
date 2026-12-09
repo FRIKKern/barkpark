@@ -18,9 +18,23 @@ defmodule Barkpark.Content.Edges do
   alias Barkpark.Content
   alias Barkpark.ManagedRuntime.WriteAdmission.Door
   alias Barkpark.Content.Papers.BlockOps
-  alias Barkpark.Content.{Broadcast, Document, DraftId, SchemaDefinition, Validation, WriteScope}
+
+  alias Barkpark.Content.{
+    Broadcast,
+    Document,
+    DraftId,
+    Forms,
+    Labels,
+    PortableText,
+    Query,
+    RichTextFormat,
+    SchemaDefinition,
+    Validation,
+    WriteScope
+  }
+
   alias Barkpark.Content.Writer
-  alias Barkpark.PortableDoc.BodyWalk
+  alias Barkpark.PortableDoc.{BodyWalk, Projection, Render}
 
   import Barkpark.Content.Scope,
     only: [
@@ -180,33 +194,16 @@ defmodule Barkpark.Content.Edges do
   referencing-doc scan and the per-doc read so the disconnect stays inside the
   tenant boundary (barkpark-af50).
 
-  ## arrayOf-aware (the blast-radius fix)
-
-  The referencing-source set is the UNION of two probes, so it matches the
-  Studio guard modal exactly while staying robust when edges are not yet
-  materialised:
-
-    * the scalar SQL scan `find_referencing_docs/3` (`content->>field == pub_id`)
-      — finds scalar `reference` referencers WITHOUT depending on the
-      `content_edges` projection (the projector is async / `:manual` in tests);
-      and
-    * `Content.Graph.reverse_referencers/2` — the arrayOf-aware inbound-edge
-      query over `content_edges` (materialised in Phase 2) — finds referencers
-      via `arrayOf`-of-`reference` fields like `task.attachments`.
-
-  The previous path built its `ref_fields` from `field["type"] == "reference"`
-  ONLY, so it silently skipped arrayOf referencers: the guard modal warned about
-  them (it probes via `reverse_referencers`) but the disconnect never acted on
-  them, leaving those references dangling after the doc was unpublished anyway —
-  defeating the disconnect remediation for the headline arrayOf case. This
-  closes the gap: for each referencing source we strip the target from BOTH
-  scalar `reference` fields (delete the field) AND `arrayOf`-of-`reference`
-  fields (`List.delete` the element, keeping the array's other references).
+  Find sources through the inbound edge index and stored content. The stored
+  rows include drafts and writes that the edge projector has yet to index.
+  Clear matching references and media values in declared fields, including
+  nested fields and arrays. In rich text, remove matching media, reference
+  objects, and marks, and keep the text of matching wikilinks.
 
   `opts[:source_guard]`, when given, is `fun(type, doc_id) -> boolean` — may the
   caller write that referencing document? If any referencer fails it, nothing is
-  stripped and the call returns `{:error, {:outside_write_grant, [{doc_id, type}]}}`;
-  otherwise it returns `:ok`.
+  stripped and the call returns `{:error, {:outside_write_grant, [{doc_id, type}]}}`.
+  A failed rewrite rolls back the disconnect and returns its error.
   """
   def disconnect_references(doc_id, dataset, opts \\ []),
     do: Door.admit!(fn -> admitted_disconnect_references(doc_id, dataset, opts) end)
@@ -216,6 +213,7 @@ defmodule Barkpark.Content.Edges do
   defp admitted_disconnect_references(doc_id, dataset, opts) do
     {source_guard, opts} = Keyword.pop(opts, :source_guard)
     pub_id = DraftId.published_id(doc_id)
+    sources = indexed_and_structural_sources(pub_id, dataset, opts)
 
     # `:source_guard` (r4a Q8): `fun(type, doc_id) -> boolean`, true when the
     # caller may WRITE that referencing document. A grant-graded Studio socket
@@ -223,9 +221,10 @@ defmodule Barkpark.Content.Edges do
     # documents a disconnect rewrites. Refuse as a whole BEFORE any write when a
     # referencer is outside it — a partial strip would leave the caller's delete
     # with dangling references it cannot see.
-    with :ok <- live_referencers_allowed(doc_id, pub_id, dataset, opts) do
-      case denied_sources(source_guard, doc_id, pub_id, dataset, opts) do
-        [] -> strip_all_referencers(doc_id, pub_id, dataset, opts, source_guard)
+    with :ok <- live_referencers_allowed(sources, doc_id, pub_id, dataset, opts),
+         :ok <- writable_references(sources, doc_id, pub_id, dataset, opts) do
+      case denied_sources(source_guard, sources, doc_id, pub_id, dataset, opts) do
+        [] -> strip_all_referencers(sources, doc_id, pub_id, dataset, opts, source_guard)
         denied -> {:error, {:outside_write_grant, denied}}
       end
     end
@@ -235,39 +234,87 @@ defmodule Barkpark.Content.Edges do
   # A draft-only seat (`contributor`) may not change a live row, so the whole
   # disconnect is refused before any write when one referencer is live
   # (task-348a4fbe24feede6). Anyone else skips the probe entirely.
-  defp live_referencers_allowed(doc_id, pub_id, dataset, opts) do
+  defp live_referencers_allowed(sources, doc_id, pub_id, dataset, opts) do
     case Barkpark.Content.LiveWriteGate.check_seat(opts) do
       :ok ->
         :ok
 
       refused ->
-        doc_id
-        |> referencing_sources(pub_id, dataset, opts)
+        sources
+        |> referencing_sources(doc_id, pub_id, dataset, opts)
         |> Enum.any?(fn {id, _type} -> Barkpark.Content.LiveWriteGate.live_row?(id) end)
         |> if(do: refused, else: :ok)
     end
   end
 
-  defp denied_sources(nil, _doc_id, _pub_id, _dataset, _opts), do: []
+  defp writable_references(sources, doc_id, pub_id, dataset, opts) do
+    if opts[:desk_field_locks] do
+      sources
+      |> referencing_sources(doc_id, pub_id, dataset, opts)
+      |> Enum.reduce_while(:ok, fn {id, type}, :ok ->
+        check =
+          with {:ok, doc} <- Content.get_document(id, type, dataset, opts),
+               {:ok, schema} <- doc_scoped_schema(doc, type, dataset) do
+            updated = strip_document_references(doc.content, schema.fields, pub_id)
 
-  defp denied_sources(guard, doc_id, pub_id, dataset, opts) when is_function(guard, 2) do
-    doc_id
-    |> referencing_sources(pub_id, dataset, opts)
+            Barkpark.Content.ReadOnlyFields.check_desk(
+              type,
+              doc,
+              %{"content" => updated},
+              dataset,
+              opts
+            )
+          end
+
+        case check do
+          {:error, {:read_only_fields, _}} = error -> {:halt, error}
+          _ -> {:cont, :ok}
+        end
+      end)
+    else
+      :ok
+    end
+  end
+
+  defp denied_sources(nil, _sources, _doc_id, _pub_id, _dataset, _opts), do: []
+
+  defp denied_sources(guard, sources, doc_id, pub_id, dataset, opts) when is_function(guard, 2) do
+    sources
+    |> referencing_sources(doc_id, pub_id, dataset, opts)
     |> Enum.reject(fn {id, type} -> guard.(type, id) end)
   end
 
-  # `{doc_id, type}` of every document that references `pub_id`, from the same
-  # three probes the disconnect acts on (inbound edges, the scalar scan, the
-  # arrayOf document scan).
-  defp referencing_sources(doc_id, pub_id, dataset, opts) do
-    edge_refs =
+  defp indexed_and_structural_sources(pub_id, dataset, opts) do
+    indexed =
       Barkpark.Content.Graph.reverse_referencers(pub_id, [dataset: dataset] ++ opts)
-      |> Enum.map(fn ref -> {ref[:from_doc_id] || ref[:from_id], ref[:type]} end)
+      |> Enum.map(fn ref -> {ref.from_doc_id, ref.type} end)
 
+    # Check each indexed source's sibling too. The projector indexes one
+    # version, and the SQL probe covers the common wikilink spellings.
+    twins =
+      Enum.map(indexed, fn {id, type} ->
+        twin = if DraftId.draft?(id), do: DraftId.published_id(id), else: DraftId.draft_id(id)
+        {twin, type}
+      end)
+
+    candidates = Query.structural_reference_candidates(pub_id, dataset, opts) ++ twins
+
+    matching =
+      for {id, type} <- Enum.uniq(candidates),
+          {:ok, doc} <- [Content.get_document(id, type, dataset, opts)],
+          {:ok, schema} <- [doc_scoped_schema(doc, type, dataset)],
+          content = doc.content || %{},
+          strip_document_references(content, schema.fields, pub_id) != content,
+          do: {id, type}
+
+    Enum.uniq(indexed ++ matching)
+  end
+
+  defp referencing_sources(sources, doc_id, pub_id, dataset, opts) do
     scalar_refs =
       doc_id |> find_referencing_docs(dataset, opts) |> Enum.map(&{&1.doc_id, &1.type})
 
-    (edge_refs ++ scalar_refs ++ find_array_referencing_docs(pub_id, dataset, opts))
+    (sources ++ scalar_refs ++ find_array_referencing_docs(pub_id, dataset, opts))
     |> Enum.reject(fn {id, type} -> is_nil(id) or is_nil(type) end)
     |> Enum.uniq()
   end
@@ -284,53 +331,63 @@ defmodule Barkpark.Content.Edges do
         ]
   def referencing_fields(doc_id, dataset, opts \\ []) do
     pub_id = DraftId.published_id(doc_id)
+    sources = indexed_and_structural_sources(pub_id, dataset, opts)
 
-    for {id, type} <- referencing_sources(doc_id, pub_id, dataset, opts),
+    for {id, type} <- referencing_sources(sources, doc_id, pub_id, dataset, opts),
         {:ok, doc} <- [Content.get_document(id, type, dataset, opts)],
-        fields =
-          doc
-          |> extract_edges(dangling: :skip)
-          |> Enum.filter(&(&1.to_id == pub_id))
-          |> Enum.map(& &1.field)
-          |> Enum.uniq(),
+        {:ok, schema} <- [doc_scoped_schema(doc, type, dataset)],
+        content = doc.content || %{},
+        updated = strip_document_references(content, schema.fields, pub_id),
+        fields = changed_fields(content, updated, schema.fields),
         fields != [] do
       %{id: id, type: type, fields: fields}
     end
   end
 
-  defp strip_all_referencers(doc_id, pub_id, dataset, opts, source_guard) do
+  defp changed_fields(content, updated, schema_fields) do
+    declared = Enum.map(schema_fields, & &1["name"])
+
+    fields =
+      for name <- Enum.uniq(declared ++ ~w(blocks body)),
+          content[name] !== updated[name],
+          do: name
+
+    # The body projection and canonical blocks can carry the same wikilink.
+    if "body" in fields and "blocks" not in declared,
+      do: List.delete(fields, "blocks"),
+      else: fields
+  end
+
+  defp strip_all_referencers(sources, doc_id, pub_id, dataset, opts, source_guard) do
     opts = if source_guard, do: Keyword.put(opts, :source_guard, source_guard), else: opts
 
-    # arrayOf-of-reference referencers come from the materialised inbound-edge
-    # scan (`list_inbound_edges`, no row cap) — gather + disconnect them once.
-    array_refs =
-      Barkpark.Content.Graph.reverse_referencers(pub_id, [dataset: dataset] ++ opts)
-      |> Enum.map(fn ref -> {ref[:from_doc_id] || ref[:from_id], ref[:type]} end)
-      |> Enum.reject(fn {ref_doc_id, type} -> is_nil(ref_doc_id) or is_nil(type) end)
-      |> Enum.uniq()
-
-    Enum.each(array_refs, fn {ref_doc_id, type} ->
-      disconnect_one_source(ref_doc_id, type, pub_id, dataset, opts)
+    # The indexed pass and both fallback scans commit together. A refusal
+    # discovered on a locked row rolls back earlier rewrites and their events.
+    Broadcast.with_deferred_queue(fn ->
+      Repo.transaction(fn ->
+        with :ok <- disconnect_sources(sources, pub_id, dataset, opts),
+             :ok <- drain_scalar_referencers(doc_id, pub_id, dataset, opts, MapSet.new()),
+             :ok <- drain_array_referencers(pub_id, dataset, opts, MapSet.new()) do
+          :ok
+        else
+          {:error, reason} -> Repo.rollback(reason)
+        end
+      end)
     end)
+    |> case do
+      {:ok, :ok} -> :ok
+      {:error, _} = error -> error
+    end
+  end
 
-    # Scalar `reference` referencers come from `find_referencing_docs/3`, whose
-    # SQL scan is capped (`limit: 1000`). A target with >1000 scalar referencers
-    # would otherwise leave the overflow DANGLING after the doc is removed. Drain
-    # them in pages instead: each `disconnect_one_source` DELETES the matching
-    # scalar field, so that row no longer satisfies `content->>field == pub_id`
-    # and the next scan returns the following batch — no OFFSET (so no page-skip
-    # on ordering ties) and provably complete. For ≤1000 referencers this is a
-    # single disconnect pass then one empty confirming scan — the same set of
-    # docs is disconnected as before.
-    drain_scalar_referencers(doc_id, pub_id, dataset, opts, MapSet.new())
-
-    # arrayOf-of-reference holders, read from the DOCUMENTS themselves. The edge
-    # scan above sees only what the async projector has already materialised: a
-    # referrer written moments before the disconnect — or on an instance whose
-    # projector has not caught up — kept its reference, published row included.
-    # Both stored shapes (bare id, `{"_ref": id}`) are matched; drained in passes
-    # exactly like the scalar scan.
-    drain_array_referencers(pub_id, dataset, opts, MapSet.new())
+  defp disconnect_sources(sources, pub_id, dataset, opts) do
+    Enum.reduce_while(sources, :ok, fn {id, type}, :ok ->
+      case disconnect_one_source(id, type, pub_id, dataset, opts) do
+        {:ok, _} -> {:cont, :ok}
+        :ok -> {:cont, :ok}
+        {:error, _} = error -> {:halt, error}
+      end
+    end)
   end
 
   defp drain_array_referencers(pub_id, dataset, opts, attempted) do
@@ -344,16 +401,14 @@ defmodule Barkpark.Content.Edges do
         :ok
 
       _ ->
-        Enum.each(fresh, fn {ref_doc_id, type} ->
-          disconnect_one_source(ref_doc_id, type, pub_id, dataset, opts)
-        end)
-
-        drain_array_referencers(
-          pub_id,
-          dataset,
-          opts,
-          Enum.reduce(fresh, attempted, &MapSet.put(&2, &1))
-        )
+        with :ok <- disconnect_sources(fresh, pub_id, dataset, opts) do
+          drain_array_referencers(
+            pub_id,
+            dataset,
+            opts,
+            Enum.reduce(fresh, attempted, &MapSet.put(&2, &1))
+          )
+        end
     end
   end
 
@@ -404,65 +459,56 @@ defmodule Barkpark.Content.Edges do
         :ok
 
       _ ->
-        Enum.each(fresh, fn {ref_doc_id, type} ->
-          disconnect_one_source(ref_doc_id, type, pub_id, dataset, opts)
-        end)
-
-        drain_scalar_referencers(
-          doc_id,
-          pub_id,
-          dataset,
-          opts,
-          Enum.reduce(fresh, attempted, &MapSet.put(&2, &1))
-        )
+        with :ok <- disconnect_sources(fresh, pub_id, dataset, opts) do
+          drain_scalar_referencers(
+            doc_id,
+            pub_id,
+            dataset,
+            opts,
+            Enum.reduce(fresh, attempted, &MapSet.put(&2, &1))
+          )
+        end
     end
   end
 
-  # Strip every reference to `target_pub_id` out of one referencing source doc,
-  # across BOTH scalar `reference` fields and `arrayOf`-of-`reference` fields.
-  #
-  # The schema is read in the SOURCE document's own scope (task-8a0056c52a002633),
-  # not with no scope: an unscoped read resolves the dataset to the Default
-  # workspace's, so another workspace's referencer was stripped by Default's
-  # field list, or not at all, leaving its reference dangling.
   defp disconnect_one_source(ref_doc_id, type, target_pub_id, dataset, opts) do
     {source_guard, opts} = Keyword.pop(opts, :source_guard)
 
-    # The pre-pass already refused when a referencer was outside the guard; a
-    # source a later drain page surfaces is re-checked here and left untouched.
     with true <- is_nil(source_guard) or source_guard.(type, ref_doc_id),
-         {:ok, doc} <- Content.get_document(ref_doc_id, type, dataset, opts),
-         {:ok, schema} <- doc_scoped_schema(doc, type, dataset) do
-      content = doc.content || %{}
-      updated_content = strip_reference_fields(content, schema.fields, target_pub_id)
-
-      if updated_content != content do
-        prev_rev = doc.rev
-
-        # task-5e4470a96f0a2e55: the strip and its mutation_events row are ONE
-        # write. Bare, the update auto-committed before `tap_broadcast`'s
-        # save_event, so an event fault left the referencer stripped with no
-        # event (no SSE frame, webhook or revalidation). `write_atomically/1`
-        # also defers the fan-out until commit.
-        Broadcast.write_atomically(fn ->
-          doc
-          |> Document.changeset(%{"content" => updated_content, "rev" => Writer.generate_rev()})
-          |> Repo.update()
-          |> Broadcast.tap_broadcast(dataset, type, "update", prev_rev)
-        end)
+         {:ok, source} <- Content.get_document(ref_doc_id, type, dataset, opts),
+         {:ok, schema} <- doc_scoped_schema(source, type, dataset) do
+      # The transaction holds this row until every referrer has been processed.
+      case Repo.one(from d in Document, where: d.id == ^source.id, lock: "FOR UPDATE") do
+        %Document{} = doc -> rewrite_source(doc, schema.fields, target_pub_id, dataset, opts)
+        nil -> :ok
       end
-
-      :ok
     else
-      _ -> :ok
+      false -> {:error, {:outside_write_grant, [{ref_doc_id, type}]}}
+      {:error, :not_found} -> :ok
+      {:error, _} = error -> error
     end
   end
 
-  # Walk the schema fields and remove `target_pub_id` from each reference-bearing
-  # field of `content`. Scalar `reference` whose value coalesces to the target →
-  # delete the key. `arrayOf` of `reference` → keep every element that is NOT the
-  # target (published-coalesced compare), so OTHER references in the array
-  # survive. All other fields pass through untouched.
+  defp rewrite_source(doc, fields, target_pub_id, dataset, opts) do
+    content = doc.content || %{}
+    scope = [workspace_id: doc.workspace_id || :shared_only, project_id: doc.project_id]
+    render_opts = Labels.paper_render_opts(dataset, content["style"], scope)
+    updated = strip_document_references(content, fields, target_pub_id, render_opts)
+
+    if updated == content do
+      {:ok, doc}
+    else
+      attrs = %{"content" => updated, "rev" => Writer.generate_rev()}
+
+      with :ok <- Barkpark.Content.ReadOnlyFields.check_desk(doc.type, doc, attrs, dataset, opts) do
+        doc
+        |> Document.changeset(attrs)
+        |> Repo.update()
+        |> Broadcast.tap_broadcast(dataset, doc.type, "update", doc.rev)
+      end
+    end
+  end
+
   # The source document's own scope, then its workspace, then the shared
   # global layer; a document with no scope keeps the historical global read.
   defp doc_scoped_schema(%Document{workspace_id: ws, project_id: proj}, type, dataset) do
@@ -478,25 +524,248 @@ defmodule Barkpark.Content.Edges do
     end
   end
 
-  defp strip_reference_fields(content, fields, target_pub_id) do
-    Enum.reduce(fields, content, fn field, acc ->
-      name = field["name"]
-      value = Map.get(acc, name)
+  defp strip_document_references(content, fields, target, render_opts \\ nil) do
+    content = content || %{}
+    declared = Map.new(fields, &{&1["name"], &1})
 
-      cond do
-        field["type"] == "reference" and targets?(value, target_pub_id) ->
-          Map.delete(acc, name)
+    # PortableDoc also stores a canonical block list and a body projection on
+    # types whose schemas omit both fields, including papers.
+    reserved =
+      for name <- ~w(blocks body), not Map.has_key?(declared, name) do
+        %{"name" => name, "type" => "richText"}
+      end
 
-        reference_array?(field) and is_list(value) ->
-          kept = Enum.reject(value, &targets?(&1, target_pub_id))
+    content
+    |> strip_bound_references(declared, target, render_opts)
+    |> strip_reference_fields(fields ++ reserved, target, render_opts)
+    |> refresh_body_html(content, render_opts)
+  end
 
-          if kept == value, do: acc, else: Map.put(acc, name, kept)
+  defp strip_bound_references(%{"blocks" => blocks} = content, fields, target, opts)
+       when is_list(blocks) and not is_map_key(fields, "blocks") do
+    updated =
+      Enum.map(blocks, fn
+        %{"fieldName" => name, "value" => _} = block when is_map_key(fields, name) ->
+          value = Projection.projected_value(block)
 
-        true ->
+          case strip_reference_value(value, fields[name], target, opts) do
+            :remove -> Map.delete(block, "value")
+            ^value -> block
+            rewritten -> Map.put(block, "value", rewritten)
+          end
+
+        block ->
+          block
+      end)
+
+    %{content | "blocks" => updated}
+  end
+
+  defp strip_bound_references(content, _fields, _target, _opts), do: content
+
+  defp strip_reference_fields(content, fields, target, opts) do
+    Enum.reduce(fields, content, fn %{"name" => name} = field, acc ->
+      case Map.fetch(acc, name) do
+        {:ok, value} ->
+          case strip_reference_value(value, field, target, opts) do
+            :remove -> Map.delete(acc, name)
+            rewritten -> Map.put(acc, name, rewritten)
+          end
+
+        :error ->
           acc
       end
     end)
   end
+
+  defp strip_reference_value(value, %{"type" => "reference"}, target, _opts) do
+    if targets?(value, target), do: :remove, else: value
+  end
+
+  defp strip_reference_value(%{} = value, %{"type" => type} = field, target, opts)
+       when type in ["image", "file"] do
+    case value do
+      %{"asset" => %{"_ref" => _} = asset} ->
+        if targets?(asset, target),
+          do: :remove,
+          else: strip_reference_fields(value, field["fields"] || [], target, opts)
+
+      _ ->
+        strip_reference_fields(value, field["fields"] || [], target, opts)
+    end
+  end
+
+  defp strip_reference_value(%{} = value, %{"type" => type} = field, target, opts)
+       when type in ["object", "composite"] do
+    strip_reference_fields(value, field["fields"] || [], target, opts)
+  end
+
+  defp strip_reference_value(items, %{"type" => "arrayOf", "of" => of}, target, opts)
+       when is_list(items) do
+    Enum.flat_map(items, fn item ->
+      case strip_reference_value(item, array_member(item, of), target, opts) do
+        :remove -> []
+        rewritten -> [rewritten]
+      end
+    end)
+  end
+
+  defp strip_reference_value(
+         %{"blocks" => blocks} = value,
+         %{"type" => "richText"} = field,
+         target,
+         opts
+       )
+       when is_list(blocks) do
+    updated = strip_rich_blocks(blocks, field, target, opts)
+
+    if opts && updated != blocks && Map.has_key?(value, "html"),
+      do: Map.merge(value, Projection.project_body(updated, opts)),
+      else: %{value | "blocks" => updated}
+  end
+
+  defp strip_reference_value(blocks, %{"type" => "richText"} = field, target, opts)
+       when is_list(blocks),
+       do: strip_rich_blocks(blocks, field, target, opts)
+
+  defp strip_reference_value(value, _field, _target, _opts), do: value
+
+  defp array_member(_item, %{} = member), do: member
+
+  defp array_member(item, members) when is_list(members) do
+    name = if is_map(item), do: item["_type"]
+    Forms.member_for(members, name) || untyped_array_member(item, members)
+  end
+
+  defp array_member(_item, _of), do: nil
+
+  # Legacy media and reference members can be stored without a discriminator.
+  defp untyped_array_member(%{"asset" => %{"_ref" => _}}, members),
+    do: Enum.find(members, &(&1["type"] in ["image", "file"]))
+
+  defp untyped_array_member(_item, members),
+    do: Enum.find(members, &(&1["type"] == "reference"))
+
+  defp strip_rich_blocks(blocks, field, target, opts) do
+    context = %{
+      field: field,
+      objects: Validation.object_block_types(field),
+      target: target,
+      opts: opts
+    }
+
+    strip_rich_nodes(blocks, context, fn block, label ->
+      [Map.merge(Map.take(block, ["id"]), %{"type" => "paragraph", "content" => label})]
+    end)
+  end
+
+  defp strip_rich_node(%{} = node, %{target: target} = context) do
+    if targets?(node, target) or rich_media_target?(node, target) do
+      :remove
+    else
+      fields = object_block_fields(node, context.objects, context.field)
+
+      node
+      |> strip_reference_fields(fields, target, context.opts)
+      |> strip_mark_defs(target)
+      |> Enum.reduce(%{}, fn
+        {"marks", marks}, acc when is_list(marks) ->
+          Map.put(acc, "marks", Enum.reject(marks, &reference_mark?(&1, target)))
+
+        {key, value}, acc ->
+          case strip_rich_node(value, context) do
+            :remove -> acc
+            rewritten -> Map.put(acc, key, rewritten)
+          end
+      end)
+    end
+  end
+
+  defp strip_rich_node(nodes, context) when is_list(nodes),
+    do: strip_rich_nodes(nodes, context, fn _node, label -> label end)
+
+  defp strip_rich_node(value, _context), do: value
+
+  defp strip_rich_nodes(nodes, context, unwrap) do
+    Enum.flat_map(nodes, fn node ->
+      if wikilink_to?(node, context.target) do
+        unwrap.(node, wikilink_label(node, context))
+      else
+        case strip_rich_node(node, context) do
+          :remove -> []
+          rewritten -> [rewritten]
+        end
+      end
+    end)
+  end
+
+  defp rich_media_target?(%{"asset" => %{"_ref" => _} = asset} = node, target),
+    do: (node["_type"] || node["type"]) in ["image", "file"] and targets?(asset, target)
+
+  defp rich_media_target?(_node, _target), do: false
+
+  defp wikilink_to?(%{"type" => "wikilink"} = node, target),
+    do: targets?(wikilink_target(node), target)
+
+  defp wikilink_to?(_node, _target), do: false
+
+  defp strip_mark_defs(%{"markDefs" => defs} = block, target) when is_list(defs) do
+    Enum.reduce(defs, block, fn
+      %{"_key" => key} = definition, acc ->
+        if reference_mark?(definition, target),
+          do: hd(PortableText.drop_def([acc], key)),
+          else: acc
+
+      _, acc ->
+        acc
+    end)
+  end
+
+  defp strip_mark_defs(block, _target), do: block
+
+  defp reference_mark?(%{} = mark, target) do
+    mark
+    |> BodyWalk.collect(&structural_ref_targets/1)
+    |> Enum.any?(&targets?(&1, target))
+  end
+
+  defp reference_mark?(_, _target), do: false
+
+  defp wikilink_label(%{"children" => [_ | _] = children}, context),
+    do: strip_rich_node(children, context)
+
+  defp wikilink_label(%{"content" => [_ | _] = content}, context),
+    do: strip_rich_node(content, context)
+
+  defp wikilink_label(node, _context) do
+    attrs = wikilink_attrs(node)
+    label = Enum.find([attrs["alias"], attrs["target"]], &nonempty_string?/1)
+    if label, do: [%{"type" => "text", "value" => label}], else: []
+  end
+
+  defp wikilink_target(node) do
+    attrs = wikilink_attrs(node)
+    Enum.find([attrs["docId"], attrs["doc_id"], attrs["target"]], &nonempty_string?/1)
+  end
+
+  defp wikilink_attrs(%{"attrs" => %{} = attrs}), do: attrs
+  defp wikilink_attrs(node), do: node
+
+  defp nonempty_string?(value), do: is_binary(value) and value != ""
+
+  defp refresh_body_html(%{"body_html" => _} = content, original, opts) when is_map(opts) do
+    blocks = Projection.read_blocks(content)
+
+    if is_list(blocks) and blocks != Projection.read_blocks(original) do
+      content
+      |> Map.put("body_html", Render.render_blocks(blocks, opts))
+      |> Map.put("body_html_sv", Render.body_html_render_version())
+    else
+      content
+    end
+  end
+
+  defp refresh_body_html(content, _original, _opts), do: content
 
   # Either stored shape (bare id or `{"_ref": id}`) pointing at the target.
   defp targets?(value, target_pub_id) do
@@ -785,15 +1054,8 @@ defmodule Barkpark.Content.Edges do
   # what it is.
   defp structural_ref_targets(%{"_ref" => ref}) when is_binary(ref) and ref != "", do: [ref]
 
-  # A wikilink resolves by `docId` (pre-resolved) or its raw `target` —
-  # mirrors the Bulldocs body-walk extractor's own wikilink arm exactly.
-  # Deliberately does NOT read `"href"`: a plain URL link is ruled OUT.
-  defp structural_ref_targets(%{"type" => "wikilink"} = node) do
-    case node["docId"] || node["target"] do
-      t when is_binary(t) and t != "" -> [t]
-      _ -> []
-    end
-  end
+  defp structural_ref_targets(%{"type" => "wikilink"} = node),
+    do: List.wrap(wikilink_target(node))
 
   defp structural_ref_targets(_node), do: []
 
@@ -809,24 +1071,21 @@ defmodule Barkpark.Content.Edges do
   # (`RichTextFormat.node_type/2`). Matching `type` alone never found a
   # Portable Text block's reference field.
   defp typed_block_field_targets(node, objects, field) when is_map(node) do
-    block_type = Barkpark.Content.RichTextFormat.node_type(field, node)
-
-    if is_binary(block_type) and is_map_key(objects, block_type) do
-      objects
-      |> Map.fetch!(block_type)
-      |> Enum.filter(&(&1["type"] == "reference"))
-      |> Enum.flat_map(fn field_def ->
-        case node |> Map.get(field_def["name"]) |> reference_target() do
-          nil -> []
-          target -> [{target, dangling_ref_type(field_def)}]
-        end
-      end)
-    else
-      []
-    end
+    node
+    |> object_block_fields(objects, field)
+    |> Enum.filter(&(&1["type"] == "reference"))
+    |> Enum.flat_map(fn field_def ->
+      case node |> Map.get(field_def["name"]) |> reference_target() do
+        nil -> []
+        target -> [{target, dangling_ref_type(field_def)}]
+      end
+    end)
   end
 
   defp typed_block_field_targets(_node, _objects, _field), do: []
+
+  defp object_block_fields(node, objects, field),
+    do: Map.get(objects, RichTextFormat.node_type(field, node), [])
 
   # The SHARED resolve-and-dangling helper (gap #2). TWO branches that MUST
   # agree on lens (:published) + scope so a typed and an untyped ref to the same
@@ -1291,9 +1550,13 @@ defmodule Barkpark.Content.Edges do
   # `require_workspace`) and dataset scope; published row preferred over the
   # draft twin, the raw-UUID match last. Returns %{input_id => pk} (unresolved
   # ids are absent — the caller turns that into {:error, :no_target}).
-  defp resolve_doc_pks([], _dataset, _scope_opts), do: %{}
+  @doc false
+  @spec resolve_doc_pks([String.t()], String.t() | nil, keyword()) :: %{
+          String.t() => Ecto.UUID.t()
+        }
+  def resolve_doc_pks([], _dataset, _scope_opts), do: %{}
 
-  defp resolve_doc_pks(ids, dataset, scope_opts) do
+  def resolve_doc_pks(ids, dataset, scope_opts) do
     pub_by_id = Map.new(ids, fn id -> {id, DraftId.published_id(id)} end)
 
     slugs =
@@ -1414,7 +1677,7 @@ defmodule Barkpark.Content.Edges do
   end
 
   @doc """
-  Outbound edges of a document id (indexed `(from_id, kind)` scan). Ordered by
+  Outbound edges of one or more document ids (indexed `(from_id, kind)` scan). Ordered by
   `inserted_at` ASC — the forward-BFS input for Phase 4. `:kind` opt narrows to
   one kind.
 
@@ -1422,18 +1685,12 @@ defmodule Barkpark.Content.Edges do
   supplied, the scan returns only edges BOTH of whose endpoint documents sit in
   that workspace; omitted, the scan is unchanged (explicit global read).
   """
-  @spec list_outbound_edges(binary(), keyword()) :: [Barkpark.Content.Edge.t()]
-  def list_outbound_edges(from_id, opts \\ []) do
-    Barkpark.Content.Edge
-    |> where([e], e.from_id == ^from_id)
-    |> maybe_filter_edge_kind(opts)
-    |> maybe_scope_edges_to_workspace(opts)
-    |> order_by([e], asc: e.inserted_at)
-    |> Repo.all()
-  end
+  @spec list_outbound_edges(binary() | [binary()], keyword()) :: [Barkpark.Content.Edge.t()]
+  def list_outbound_edges(ids, opts \\ []),
+    do: list_adjacent_edges(:from_id, ids, opts)
 
   @doc """
-  Inbound edges of a document id (indexed `(to_id, kind)` scan). Ordered by
+  Inbound edges of one or more document ids (indexed `(to_id, kind)` scan). Ordered by
   `inserted_at` ASC — the reverse-walk input for the Studio unpublish guard
   (Phase 4/5). `:kind` opt narrows to one kind.
 
@@ -1441,15 +1698,23 @@ defmodule Barkpark.Content.Edges do
   supplied, the scan returns only edges BOTH of whose endpoint documents sit in
   that workspace; omitted, the scan is unchanged (explicit global read).
   """
-  @spec list_inbound_edges(binary(), keyword()) :: [Barkpark.Content.Edge.t()]
-  def list_inbound_edges(to_id, opts \\ []) do
+  @spec list_inbound_edges(binary() | [binary()], keyword()) :: [Barkpark.Content.Edge.t()]
+  def list_inbound_edges(ids, opts \\ []),
+    do: list_adjacent_edges(:to_id, ids, opts)
+
+  defp list_adjacent_edges(endpoint, ids, opts) do
     Barkpark.Content.Edge
-    |> where([e], e.to_id == ^to_id)
+    |> match_endpoints(endpoint, ids)
     |> maybe_filter_edge_kind(opts)
     |> maybe_scope_edges_to_workspace(opts)
     |> order_by([e], asc: e.inserted_at)
     |> Repo.all()
   end
+
+  defp match_endpoints(query, endpoint, ids) when is_list(ids),
+    do: where(query, [e], field(e, ^endpoint) in ^ids)
+
+  defp match_endpoints(query, endpoint, id), do: where(query, [e], field(e, ^endpoint) == ^id)
 
   defp maybe_filter_edge_kind(query, opts) do
     case Keyword.get(opts, :kind) do

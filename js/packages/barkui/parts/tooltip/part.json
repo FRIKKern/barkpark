@@ -9,8 +9,8 @@
     { "box": "#tooltip-italic-content", "open": { "hover": "#tooltip-italic-trigger" }, "close": { "leave": true } }
   ],
   "notCovered": [
-    { "name": "the arrow", "why": "A ui-tooltip-arrow points from the label to its button. The stage holds none, so no light reads it." },
-    { "name": "press-to-show tooltips", "why": "UI SDK's toggleable tooltip opens by a press, for touch screens. The stage shows tooltips that open on focus and under the pointer only." },
-    { "name": "one tooltip for many triggers", "why": "A tooltip controller lets triggers outside the tooltip share it, each with its own payload. The stage gives each button its own tooltip." }
+    { "name": "ui-tooltip-arrow", "why": "A ui-tooltip-arrow points from the label to its button. The stage holds none, so no light reads it." },
+    { "name": "toggleable", "why": "UI SDK's toggleable tooltip opens by a press, for touch screens. The stage shows tooltips that open on focus and under the pointer only." },
+    { "name": "controller", "why": "A tooltip controller lets triggers outside the tooltip share it, each with its own payload. The stage gives each button its own tooltip." }
   ]
 }

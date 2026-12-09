@@ -55,6 +55,41 @@ defmodule Barkpark.Content.ValidationUniqueItemsTest do
     assert Map.get(errors(%{"tags" => ["a", "b"]}), "tags") == nil
   end
 
+  test "uniqueBy and unique report one finding when either rule detects a duplicate" do
+    field = %{
+      "name" => "rows",
+      "type" => "arrayOf",
+      "of" => %{"type" => "object"},
+      "validation" => %{"uniqueBy" => "id", "unique" => true}
+    }
+
+    schema = %{"name" => "page", "fields" => [field]}
+
+    for rows <- [
+          [%{"name" => "same"}, %{"name" => "same"}, %{"id" => "different"}],
+          [%{"id" => nil, "_key" => "a"}, %{"id" => nil, "_key" => "b"}],
+          [%{"id" => "same", "name" => "first"}, %{"id" => "same", "name" => "second"}],
+          [%{"id" => "same"}, %{"id" => "same"}]
+        ] do
+      content = %{"rows" => rows}
+
+      assert {:error, %{"rows" => ["Items must be unique"]}} =
+               Validation.validate(content, "", schema)
+
+      assert %{errors: [%{path: "/rows", code: :list_not_unique}]} =
+               Validation.check_findings(content, "", schema)
+    end
+
+    content = %{"rows" => [%{"name" => "first"}, %{"id" => "a"}, %{"name" => "second"}]}
+    assert {:ok, ^content} = Validation.validate(content, "", schema)
+
+    key_only = update_in(field["validation"], &Map.delete(&1, "unique"))
+    repeated_without_id = %{"rows" => [%{"name" => "same"}, %{"name" => "same"}]}
+
+    assert {:ok, ^repeated_without_id} =
+             Validation.validate(repeated_without_id, "", %{schema | "fields" => [key_only]})
+  end
+
   test "an array without the rule is not judged for duplicates" do
     assert Map.get(errors(%{"notes" => ["same", "same"]}), "notes") == nil
   end

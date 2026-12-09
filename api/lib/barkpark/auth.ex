@@ -1304,7 +1304,8 @@ defmodule Barkpark.Auth do
   For the account with `email`:
 
     * every live user session is revoked (Studio signs them out now);
-    * every workspace seat the account holds is dropped (no Studio re-entry);
+    * every workspace seat the account holds is dropped together with its
+      pending access requests;
     * every live api token it OWNS (`owner_user_id`) is revoked — the tokens
       it minted for itself in Studio, admin-grade ones included, which is the
       escalation the ruling closes;
@@ -1324,17 +1325,12 @@ defmodule Barkpark.Auth do
         {:ok, %{found: false, sessions_revoked: 0, memberships_dropped: 0, tokens_revoked: 0}}
 
       %{id: user_id} = user ->
-        # No wrapping transaction, on purpose: each step is idempotent and the
-        # control plane retries a box until it answers, so a partial run
-        # converges on the next call. The receipt carries the counts each step
-        # actually measured.
+        # The control plane retries until the operation succeeds. Each step
+        # is idempotent, and the receipt counts the changes from this run.
         {:ok, sessions} = Barkpark.Accounts.revoke_all_user_sessions(user)
 
-        {dropped, _} =
-          Repo.delete_all(
-            from m in Barkpark.Tenancy.Membership,
-              where: m.principal_type == "user" and m.principal_id == ^user_id
-          )
+        {:ok, {dropped, _}} =
+          Tenancy.Members.delete_user_memberships(user_id, Tenancy.Membership)
 
         label = "app:" <> email
 

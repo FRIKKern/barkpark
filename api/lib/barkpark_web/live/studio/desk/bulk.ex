@@ -139,6 +139,8 @@ defmodule BarkparkWeb.Studio.Desk.Bulk do
   last tick to this one, as the list shows them. Ids the pane does not hold
   are dropped.
   """
+  def pick(%{assigns: %{admin?: false}} = socket, _params), do: {:noreply, socket}
+
   def pick(%{assigns: assigns} = socket, %{"id" => id} = params) when is_binary(id) do
     held = for %{next: %{kind: :doc, id: doc}} <- entries(assigns), do: doc
     last = assigns[:bulk] && assigns.bulk.last
@@ -277,14 +279,22 @@ defmodule BarkparkWeb.Studio.Desk.Bulk do
       state ->
         case fetch_stored(socket, state) do
           {:ok, stored} ->
-            named = MapSet.new(confirm.docs, & &1.id)
+            named = Map.new(confirm.docs, &{&1.id, &1.rows})
+            disconnect? = params["disconnect"] == "true"
 
             # Only what the dialog named, and only what is still published.
             plan =
               for id <- state.ids do
                 case stored[id] do
                   {_draft?, true} ->
-                    {id, if(MapSet.member?(named, id), do: :write, else: :skipped)}
+                    decision =
+                      case Map.fetch(named, id) do
+                        {:ok, [_ | _]} when not disconnect? -> :force
+                        {:ok, _rows} -> :write
+                        :error -> :skipped
+                      end
+
+                    {id, decision}
 
                   {true, false} ->
                     {id, :skipped}
@@ -297,7 +307,7 @@ defmodule BarkparkWeb.Studio.Desk.Bulk do
             live = for {id, :write} <- plan, do: id
 
             cut =
-              if params["disconnect"] == "true",
+              if disconnect?,
                 do: for(%{id: id, rows: [_ | _]} <- confirm.docs, id in live, do: id),
                 else: []
 

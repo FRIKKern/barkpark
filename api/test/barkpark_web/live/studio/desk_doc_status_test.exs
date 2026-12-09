@@ -132,12 +132,8 @@ defmodule BarkparkWeb.Studio.DeskDocStatusTest do
 
     refute html =~ ".dk .dk-chips { flex-shrink: 0; }"
 
-    # Round ends of 12.5 px on the drawn 25 px band, not an ellipse.
-    assert coarse =~ "border-radius: 12.5px / 22.5px;"
-
-    # The focus ring traces the drawn pill, not the 45 px box.
-    assert html =~
-             ".dk button.dk-chip:focus-visible { outline: none; box-shadow: inset 0 0 0 1px var(--dk-focus-ring); }"
+    assert coarse =~ "border-radius: 0;"
+    assert html =~ "outline-offset: var(--bark-desk-focus-offset);"
 
     # The header makes the room as TanStack's does on a phone (J42).
 
