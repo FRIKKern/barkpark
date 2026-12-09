@@ -43,11 +43,26 @@ defmodule BarkparkWeb.Studio.StudioBetaPeerSaveTest do
     tab_b = open_beta(conn)
 
     b_id = save(tab_b, base, "p2", "Two B")
-    assert_reply(tab_b, %{saved: true, request_id: ^b_id, rev: b_rev})
-    peer_order = assert_block_echo(tab_a, "p2", "Two B", b_rev)
+
+    assert_reply(tab_b, %{
+      saved: true,
+      request_id: ^b_id,
+      rev: b_rev,
+      snapshot_order: [b_epoch, _]
+    })
+
+    [a_epoch, peer_order] = assert_block_echo(tab_a, "p2", "Two B", b_rev)
+    refute a_epoch == b_epoch
 
     a_id = save(tab_a, b_rev, "p1", "One A")
-    assert_reply(tab_a, %{saved: true, request_id: ^a_id, rev: a_rev, snapshot_order: save_order})
+
+    assert_reply(tab_a, %{
+      saved: true,
+      request_id: ^a_id,
+      rev: a_rev,
+      snapshot_order: [^a_epoch, save_order]
+    })
+
     assert save_order > peer_order
     assert stored_text() == %{"p1" => "One A", "p2" => "Two B"}
 
@@ -65,11 +80,11 @@ defmodule BarkparkWeb.Studio.StudioBetaPeerSaveTest do
 
     b_id = save(tab_b, base, "p2", "Two B")
     assert_reply(tab_b, %{saved: true, request_id: ^b_id, rev: b_rev})
-    peer_order = assert_block_echo(tab_a, "p2", "Two B", b_rev)
+    [epoch, peer_order] = assert_block_echo(tab_a, "p2", "Two B", b_rev)
 
     a_id = save(tab_a, base, "p2", "Two A from stale base")
     assert_reply(tab_a, %{saved: false, request_id: ^a_id, conflict: true, current_rev: ^b_rev})
-    conflict_order = assert_block_echo(tab_a, "p2", "Two B", b_rev)
+    [^epoch, conflict_order] = assert_block_echo(tab_a, "p2", "Two B", b_rev)
     assert conflict_order > peer_order
     assert stored_text() == %{"p1" => "One", "p2" => "Two B"}
 
@@ -90,11 +105,12 @@ defmodule BarkparkWeb.Studio.StudioBetaPeerSaveTest do
       block_id: ^id,
       block: %{"content" => [%{"value" => ^text}]},
       rev: ^rev,
-      snapshot_order: order,
+      snapshot_order: [epoch, sequence] = order,
       request_id: nil
     })
 
-    assert is_integer(order)
+    assert is_binary(epoch)
+    assert is_integer(sequence)
     order
   end
 

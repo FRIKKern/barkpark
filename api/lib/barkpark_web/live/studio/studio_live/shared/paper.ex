@@ -1472,8 +1472,10 @@ defmodule BarkparkWeb.Studio.StudioLive.Shared.Paper do
   end
 
   @doc """
-  Announce the new Beta document revision after Publish so the next edit can
-  use it. A paper retains its streaming counter across Publish.
+  Publish moves a non-paper document to a new revision without an editor save
+  reply (task-904659f0c8145633). Announce the revision under the editor's
+  document key so a clean editor can adopt it and a dirty draft can go to
+  review. A paper keeps its streaming revision across Publish.
   """
   @spec push_document_revision(Phoenix.LiveView.Socket.t(), String.t() | nil) ::
           Phoenix.LiveView.Socket.t()
@@ -1488,7 +1490,7 @@ defmodule BarkparkWeb.Studio.StudioLive.Shared.Paper do
       push_event(socket, "bp:document-revision", %{
         rev: rev,
         document_key: key,
-        snapshot_order: document_snapshot_order()
+        snapshot_order: document_snapshot_order(socket)
       })
     else
       socket
@@ -1985,9 +1987,12 @@ defmodule BarkparkWeb.Studio.StudioLive.Shared.Paper do
   end
 
   @doc """
-  Send an ordered snapshot to the ignored Beta block editors after a peer
-  save, conflict, Discard draft or Restore. Field-only editors receive the
-  revision announcement. The paper canvas has its own revision counter.
+  Beta block editors use `phx-update="ignore"`, so a re-render after Discard
+  draft or Restore left them on old text and an old save base
+  (task-a7a40aa124dd3c36, task-494fc7f91abd01bd). The next save could pause
+  for review and "Keep mine" could bring the old text back. Send the stored
+  blocks and revision after these actions, peer saves, and stale writes.
+  Field-only editors get the revision announcement. Papers use their canvas counter.
   """
   def push_stored_doc(socket, %{doc_id: doc_id, rev: rev} = doc, type) do
     dataset = socket.assigns.dataset
@@ -1996,7 +2001,7 @@ defmodule BarkparkWeb.Studio.StudioLive.Shared.Paper do
          true <- is_binary(type) and type != "paper",
          {raw, _synth?} when is_list(raw) <- Content.resolve_blocks_for_edit(doc, type, dataset),
          {blocks, _synth?, nil, _table_ids} <- resolve_editor_blocks(doc, type, dataset) do
-      order = document_snapshot_order()
+      order = document_snapshot_order(socket)
 
       blocks
       |> Enum.reject(&(&1["type"] == "table"))
@@ -2314,7 +2319,7 @@ defmodule BarkparkWeb.Studio.StudioLive.Shared.Paper do
                   saved: true,
                   request_id: op["request_id"],
                   rev: doc_field(saved.assigns[:editor_doc], :rev),
-                  snapshot_order: document_snapshot_order()
+                  snapshot_order: document_snapshot_order(saved)
                 }
               )
             end)
@@ -2377,7 +2382,7 @@ defmodule BarkparkWeb.Studio.StudioLive.Shared.Paper do
           request_id: op["request_id"],
           replayed: outcome == :replayed,
           rev: receipt.rev,
-          snapshot_order: if(outcome == :applied, do: document_snapshot_order())
+          snapshot_order: if(outcome == :applied, do: document_snapshot_order(socket))
         }
 
         assign(socket,
@@ -2480,9 +2485,9 @@ defmodule BarkparkWeb.Studio.StudioLive.Shared.Paper do
 
   defp paper_revision(_), do: :error
 
-  # Beta document revisions are opaque CAS tokens. The LiveView emits its
-  # snapshots and fresh save acknowledgements in observation order.
-  defp document_snapshot_order, do: System.unique_integer([:monotonic, :positive])
+  # Beta revisions are opaque. Snapshot counters are scoped to this LiveView.
+  defp document_snapshot_order(socket),
+    do: [socket.assigns[:paper_snapshot_epoch], System.unique_integer([:monotonic, :positive])]
 
   defp current_revision(%{actual: actual}), do: actual
   defp current_revision(current), do: current

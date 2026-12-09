@@ -739,7 +739,9 @@
   }
 
   function bpPaperRevisionIsOlder(rev, order, baseRev, baseOrder) {
-    if (order != null && baseOrder != null) return order < baseOrder;
+    if (order && baseOrder) {
+      return order[0] === baseOrder[0] ? order[1] < baseOrder[1] : order[0] < baseOrder[0];
+    }
     return typeof rev === "number" && typeof baseRev === "number" && rev < baseRev;
   }
 
@@ -1019,8 +1021,15 @@
       let documentKey = initialCarrier?.dataset.paperDocKey || null;
       let confirmedRevision = bpPaperRevisionFrom(initialCarrier);
       let confirmedOrder = null;
-      // Every hook hears the same document revision announcement.
-      let announcedRevision = null;
+      let lastAnnouncement = null;
+      const snapshotEpochs = new Map();
+      const orderSnapshot = (stamp) => {
+        if (stamp == null) return null;
+        const [epoch, sequence] = Array.isArray(stamp) ? stamp : [null, stamp];
+        // A new LiveView starts a new stream even when its counter is lower.
+        if (!snapshotEpochs.has(epoch)) snapshotEpochs.set(epoch, snapshotEpochs.size);
+        return [snapshotEpochs.get(epoch), sequence];
+      };
 
       const historyStack = (direction) => contextualHistory[direction];
       const historyPendingEntry = () => mutationQueue.find((entry) => entry.kind === "history");
@@ -1252,7 +1261,8 @@
         register(member) {
           members.add(member);
           member._bpPaperExitCoordinator = coordinator;
-          // Publish announces its new revision outside the save lane.
+          // Publish changes the revision outside the save lane. Every member hears
+          // the announcement so the next edit can use it (task-904659f0c8145633).
           member.handleEvent?.("bp:document-revision", (payload) =>
             coordinator._observeAnnouncedRevision(payload, member.el));
           const carrier = member.el.closest?.("[data-paper-doc-key]");
@@ -1559,10 +1569,11 @@
           return promise;
         },
         observeRevision({
-          rev, order = null, requestId, apply, observedDocumentKey, source, reloadOnLatest = false,
+          rev, snapshotOrder, requestId, apply, observedDocumentKey, source, reloadOnLatest = false,
           deferConflict = null, blockSnapshot = false,
         }) {
           if (rev == null) return false;
+          const order = orderSnapshot(snapshotOrder);
           if (observedDocumentKey && observedDocumentKey !== documentKey) {
             if (!coordinator._hasUnsavedForDocument(documentKey) && !mutationQueue.length) {
               coordinator._resetIdentity({ key: observedDocumentKey, rev });
@@ -1582,7 +1593,7 @@
               if (mode === "own-stale" ||
                   bpPaperRevisionIsOlder(rev, order, block.rev, block.order) ||
                   (mode !== "external-resync" && !requestId &&
-                    coordinator.firstUnsavedWithin(source))) return;
+                    coordinator.firstUnsavedWithin(source))) return false;
               if (install(mode) === false) return false;
               block.rev = rev;
               block.order = order ?? block.order;
@@ -1616,9 +1627,7 @@
               coordinator._renderConflict();
             }
             // Let the canvas try to rebase disjoint edits before showing review.
-            const deferred = block || (!reloadOnLatest && typeof deferConflict === "function" &&
-              deferConflict() === true);
-            if (!mutationActive && !reloadOnLatest && !deferred) {
+            if (!mutationActive && !reloadOnLatest && !block && deferConflict?.() !== true) {
               for (const [fallbackSource, fallbackRecord] of sources) {
                 if (!fallbackRecord.dirty ||
                     !fallbackSource.matches?.(".bp-paper-edit-form[phx-change]") ||
@@ -1628,20 +1637,9 @@
                 fallbackRecord.fallbackDeferred = true;
                 fallbackRecord.fallbackUnsafe = true;
               }
-              coordinator._setConflict(
-                {
-                  current_rev: rev,
-                  ...(reloadOnLatest
-                    ? { fallback_unsafe: true, reload_on_latest: true }
-                    : {}),
-                },
-                source,
-                observedDocumentKey,
-              );
+              coordinator._setConflict({ current_rev: rev }, source, observedDocumentKey);
             }
-            if (!mutationActive && reloadOnLatest) {
-              coordinator._reviewQuarantinedReloadConflict();
-            }
+            if (reloadOnLatest) coordinator._reviewQuarantinedReloadConflict();
             return false;
           }
           confirmedRevision = rev;
@@ -1652,18 +1650,18 @@
       };
 
       coordinator._observeAnnouncedRevision = (payload, source) => {
-        const rev = payload?.rev;
-        if (rev == null || rev === announcedRevision) return false;
-        announcedRevision = rev;
+        const announcement = JSON.stringify([payload?.document_key, payload?.rev, payload?.snapshot_order]);
+        if (payload?.rev == null || announcement === lastAnnouncement) return false;
+        lastAnnouncement = announcement;
         const previous = confirmedRevision;
         const observed = coordinator.observeRevision({
-          rev,
-          order: payload.snapshot_order,
+          rev: payload.rev,
+          snapshotOrder: payload.snapshot_order,
           observedDocumentKey: payload.document_key,
           source,
           deferConflict: () => payload.block_snapshot === true,
         });
-        if (observed && !payload.block_snapshot) advanceBlockRevisions(previous, rev);
+        if (observed && !payload.block_snapshot) advanceBlockRevisions(previous, payload.rev);
         return observed;
       };
       coordinator._resolveWaiters = (entry, saved) => {
@@ -1860,7 +1858,10 @@
         });
         return true;
       };
-      // A local save can advance a disjoint draft on the same base when no peer echo is pending.
+      // A field form owns its whole block. A save on either side can advance a
+      // disjoint draft authored on the same base, unless a peer echo is pending.
+      // Without this, typing a field and then a heading pauses the heading on a
+      // revision superseded by the author's field save (task-e9205d55fc79976e).
       coordinator._advanceFieldFormPeers = (entry) => {
         if (entry.ifRev == null || confirmedRevision == null ||
             entry.documentKey !== documentKey) return;
@@ -1869,7 +1870,9 @@
           echo.requestId !== entry.requestId && echo.rev !== confirmedRevision);
         if (externalRevisionPending) return;
         const fieldForm = (source) => source?.matches?.("form[data-paper-field-flush]") === true;
-        // Canvas runs and per-block editors own disjoint top-level blocks.
+        // Canvas runs and per-block editors also own disjoint top-level blocks.
+        // A canvas save once superseded the base of a waiting table cell edit,
+        // leaving "Save failed" and the cell unsaved (dogfood 2026-10-03).
         const blockSurface = (source) => source?.matches?.(
           '[phx-hook="BarkparkPaperCanvas"], [phx-hook="BarkparkPaperEditor"]',
         ) === true;
@@ -2508,9 +2511,7 @@
       };
       coordinator._useLatest = () => {
         const chosenSource = conflict?.source;
-        if (coordinator._conflictDetachedReferenceDraft()) {
-          return false;
-        }
+        if (coordinator._conflictDetachedReferenceDraft()) return false;
         const chosenRecord = sources.get(chosenSource);
         const chosenBlock = blockRevisions.has(chosenSource);
         const reloadBoundary = conflict?.reloadOnLatest
@@ -2529,6 +2530,8 @@
         const latestOrder = latest.findLast((echo) => echo.order != null)?.order;
         const latestRevisionIsCurrentOrNewer =
           !bpPaperRevisionIsOlder(latestRevision, latestOrder, confirmedRevision, confirmedOrder);
+        if (chosenBlock && !reloadBoundary && (!latestRevisionIsCurrentOrNewer || !latest.some((echo) =>
+          echo.source === chosenSource && echo.apply?.("external-resync") === true))) return false;
         for (let index = mutationQueue.length - 1; index >= 0; index--) {
           const entry = mutationQueue[index];
           if (entry.source !== chosenSource) continue;
@@ -2557,7 +2560,7 @@
           );
           return false;
         }
-        const nextReloadEcho = reloadBoundary && [...quarantinedEchoes].reverse().find((echo) => {
+        const nextReloadEcho = reloadBoundary && quarantinedEchoes.findLast((echo) => {
           if (!echo.reloadOnLatest ||
               (echo.documentKey && echo.documentKey !== retainedDocumentKey)) return false;
           const boundary = echo.source?.closest?.("[data-paper-terminal-boundary]");
@@ -2577,13 +2580,12 @@
           );
           return false;
         }
-        let replacedChosenSource = false;
+        let replacedChosenSource = chosenBlock && !reloadBoundary;
         if (latestRevision != null && latestRevisionIsCurrentOrNewer) {
           confirmedRevision = latestRevision;
           confirmedOrder = latestOrder ?? confirmedOrder;
-          if (!reloadBoundary) latest.forEach((echo) => {
-            if ((chosenBlock && echo.source !== chosenSource) ||
-                typeof echo.apply !== "function") return;
+          if (!chosenBlock && !reloadBoundary) latest.forEach((echo) => {
+            if (typeof echo.apply !== "function") return;
             if (echo.apply("external-resync") !== false && echo.source === chosenSource) {
               replacedChosenSource = true;
             }
@@ -2591,15 +2593,13 @@
         }
         for (let index = quarantinedEchoes.length - 1; index >= 0; index--) {
           const echo = quarantinedEchoes[index];
-          if (chosenBlock && echo.source !== chosenSource) continue;
-          if (!echo.documentKey || echo.documentKey === documentKey) {
+          if ((!chosenBlock || echo.source === chosenSource) &&
+              (!echo.documentKey || echo.documentKey === documentKey)) {
             quarantinedEchoes.splice(index, 1);
           }
         }
-        mutationQueue.forEach((entry) => {
-          if (!chosenBlock && entry.documentKey === documentKey && !blockRevisions.has(entry.source)) {
-            entry.ifRev = undefined;
-          }
+        if (!chosenBlock) mutationQueue.forEach((entry) => {
+          if (entry.documentKey === documentKey && !blockRevisions.has(entry.source)) entry.ifRev = undefined;
         });
         if (requiresReload) reloadWhenClean = true;
         coordinator._renderConflict();
@@ -2679,7 +2679,7 @@
           }
           if (saved) {
             confirmedRevision = reply.rev ?? confirmedRevision;
-            confirmedOrder = reply.snapshot_order ?? confirmedOrder;
+            confirmedOrder = orderSnapshot(reply.snapshot_order) ?? confirmedOrder;
             advanceBlockRevisions(entry.ifRev, confirmedRevision, entry);
             const focused = nativeFocusBaselines.get(entry.source);
             if (focused?.key === entry.documentKey) focused.rev = confirmedRevision;
@@ -3711,7 +3711,7 @@
           };
           this._exitCoordinator?.observeRevision({
             rev: payload.rev,
-            order: payload.snapshot_order,
+            snapshotOrder: payload.snapshot_order,
             requestId: payload.request_id,
             apply,
             observedDocumentKey: this.el.closest?.("[data-paper-doc-key]")?.dataset.paperDocKey,

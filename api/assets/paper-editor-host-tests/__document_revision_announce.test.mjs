@@ -203,6 +203,11 @@ function mountBeta(t) {
     pending: (id) => editors[id].hasPendingChanges(),
     text: (id) => editors[id]._editor.getText(),
     banner: () => editorRoot.querySelector("[data-bp-paper-conflict]"),
+    reconnect() {
+      for (const hook of Object.values(hooks)) hook.disconnected?.();
+      for (const hook of Object.values(hooks)) hook.reconnected?.();
+    },
+    unsaved: (id) => hooks[id]._exitCoordinator.firstUnsavedWithin(hooks[id].el) != null,
     choose(action) {
       const button = editorRoot.querySelector(`[data-bp-paper-conflict] [data-action="${action}"]`);
       assert.ok(button && !button.disabled, `the ${action} button is available`);
@@ -271,4 +276,41 @@ test("a successful Keep mine retires queued and repeated pre-retry snapshots", a
   await beta.settle(beta.requests[2], "c-next");
   assert.equal(beta.blocks.p2.content[0].value, "Two A again");
   assert.equal(beta.banner(), null);
+});
+
+test("a lower snapshot order from a new LiveView becomes the next save base", (t) => {
+  const beta = mountBeta(t);
+  beta.snapshot("r-before-reconnect", { p2: paragraph("p2", "Before") }, ["server-z", 40]);
+  assert.equal(beta.text("p2"), "Before");
+  beta.reconnect();
+  beta.snapshot("r-after-reconnect", { p2: paragraph("p2", "After") }, ["server-a", 2]);
+  beta.snapshot("r-out-of-order", { p2: paragraph("p2", "Older") }, ["server-a", 1]);
+  beta.snapshot("r-old-session", { p2: paragraph("p2", "Before") }, ["server-z", 41]);
+  assert.equal(beta.text("p2"), "After");
+  beta.type("p2", " A");
+  beta.flush("p2");
+  assert.equal(beta.requests[0].payload.if_rev, "r-after-reconnect");
+});
+
+test("Use latest keeps the banner and draft when the block skips an older snapshot", async (t) => {
+  const beta = mountBeta(t);
+  beta.type("p1", " unsent");
+  beta.snapshot("r-current", { p2: paragraph("p2", "Current") }, 20);
+  beta.type("p2", " A");
+  beta.flush("p2");
+  beta.snapshot("r-older", { p2: paragraph("p2", "Older") }, 19);
+  const { payload, resolve } = beta.requests[0];
+  resolve({ saved: false, request_id: payload.request_id, conflict: true, current_rev: "r-older" });
+  await tick();
+  assert.ok(beta.banner());
+  assert.equal(beta.unsaved("p2"), true);
+  beta.choose("latest");
+  assert.equal(beta.text("p2"), "Current A");
+  assert.ok(beta.banner());
+  assert.equal(beta.unsaved("p2"), true);
+  beta.snapshot("r-latest", { p2: paragraph("p2", "Latest") }, 21);
+  beta.choose("latest");
+  assert.equal(beta.text("p2"), "Latest");
+  assert.equal(beta.banner(), null);
+  assert.equal(beta.unsaved("p2"), false);
 });
