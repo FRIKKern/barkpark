@@ -80,7 +80,13 @@ defmodule BarkparkWeb.LiveAuth do
 
   def on_mount(hook, params, session, socket)
       when hook in [:admin, :scoped_admin, :ops, :fetch_api_token] do
-    with {:ok, socket, credential} <- resolve_browser_credential(params, session, socket) do
+    {socket, credential} = resolve_browser_credential(session, socket)
+
+    if credential == :error and connected?(socket) and
+         not blank?(session["api_token_session"]) and is_nil(user_from_session(session)) do
+      put_denial_locale(params, session)
+      signed_out(socket)
+    else
       mount(hook, params, session, socket, credential)
     end
   end
@@ -204,20 +210,12 @@ defmodule BarkparkWeb.LiveAuth do
   end
 
   @doc false
-  def resolve_browser_credential(params, session, socket) do
+  def resolve_browser_credential(session, socket) do
     session_id = session["api_token_session"]
     # Subscribe before verifying so a concurrent logout either reaches this
     # process or has already deleted the row when verification runs.
     socket = arm_token_session_teardown(socket, session_id, session["api_token"])
-    {socket, credential} = watch_bearer(socket, browser_credential(session))
-
-    if credential == :error and connected?(socket) and not blank?(session_id) and
-         is_nil(user_from_session(session)) do
-      put_denial_locale(params, session)
-      signed_out(socket)
-    else
-      {:ok, socket, credential}
-    end
+    watch_bearer(socket, browser_credential(session))
   end
 
   defp browser_credential(session) do
@@ -369,16 +367,18 @@ defmodule BarkparkWeb.LiveAuth do
   end
 
   defp watch_bearer(socket, {:ok, %Auth.ApiToken{id: id} = token, _raw} = credential) do
-    watched = Map.get(socket.assigns, :watched_bearer_ids, [])
+    topic = BarkparkWeb.UserSocket.disconnect_topic(id)
+    watched = Map.get(socket.assigns, :watched_bearer_topics, [])
 
-    if connected?(socket) and id not in watched do
-      topic = BarkparkWeb.UserSocket.disconnect_topic(id)
+    if connected?(socket) and topic not in watched do
       Phoenix.PubSub.subscribe(Barkpark.PubSub, topic)
 
       # Revocation can commit between the initial verification and the
       # subscription. Once subscribed, any later revocation reaches the view.
       if Auth.token_live?(token) do
-        socket = socket |> assign(:watched_bearer_ids, [id | watched]) |> ensure_teardown_hook()
+        socket =
+          socket |> assign(:watched_bearer_topics, [topic | watched]) |> ensure_teardown_hook()
+
         {socket, credential}
       else
         Phoenix.PubSub.unsubscribe(Barkpark.PubSub, topic)
@@ -460,17 +460,36 @@ defmodule BarkparkWeb.LiveAuth do
   end
 
   defp revocation_teardown(
+         %Phoenix.Socket.Broadcast{event: "signed_out", topic: topic},
+         %{assigns: %{token_sign_out_topic: topic}} = socket
+       ),
+       do: {:halt, socket}
+
+  defp revocation_teardown(
          %Phoenix.Socket.Broadcast{event: "disconnect", topic: topic},
-         %{assigns: %{api_token: %Auth.ApiToken{id: id}}} = socket
+         socket
        )
-       when is_binary(id) do
-    if topic == BarkparkWeb.UserSocket.disconnect_topic(id) do
-      {:halt,
-       socket
-       |> put_flash(:error, gettext("Your access token was revoked — sign in again"))
-       |> redirect(to: "/login")}
-    else
-      {:cont, socket}
+       when is_binary(topic) do
+    active_topic =
+      case socket.assigns[:api_token] do
+        %Auth.ApiToken{id: id} when is_binary(id) -> BarkparkWeb.UserSocket.disconnect_topic(id)
+        _ -> nil
+      end
+
+    cond do
+      topic == active_topic ->
+        {:halt,
+         socket
+         |> put_flash(:error, gettext("Your access token was revoked — sign in again"))
+         |> redirect(to: "/login")}
+
+      # A view may watch a verified bearer before a workspace gate grants
+      # access through a different credential.
+      topic in Map.get(socket.assigns, :watched_bearer_topics, []) ->
+        {:halt, socket}
+
+      true ->
+        {:cont, socket}
     end
   end
 

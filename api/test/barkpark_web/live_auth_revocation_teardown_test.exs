@@ -14,7 +14,7 @@ defmodule BarkparkWeb.LiveAuthRevocationTeardownTest do
   import Phoenix.LiveViewTest
   import Barkpark.TenancyFixtures
 
-  alias Barkpark.{Auth, Tenancy}
+  alias Barkpark.{Accounts, Auth, Tenancy}
 
   setup %{conn: conn} do
     ws = create_workspace!("lv-revoke-#{System.unique_integer([:positive])}")
@@ -53,6 +53,28 @@ defmodule BarkparkWeb.LiveAuthRevocationTeardownTest do
     {:ok, _} = Auth.revoke_token(tok)
 
     assert_redirect(view, "/login", 2_000)
+  end
+
+  test "revoking a bearer that failed the admin gate keeps the account view open", %{
+    conn: conn,
+    ws: ws
+  } do
+    {raw, token} = token!(ws, ["read"], "member")
+    refute Tenancy.Auth.workspace_admin?(token, ws.id)
+
+    {:ok, user} =
+      Accounts.register_user(%{email: "revocation-admin@example.com", password: "test-password"})
+
+    {:ok, _} = Tenancy.Auth.create_membership(ws.id, user.id, "admin", "user")
+    {:ok, account_session} = Accounts.create_user_session_token(user)
+
+    conn =
+      Plug.Test.init_test_session(conn, %{"api_token" => raw, "user_session" => account_session})
+
+    {:ok, view, _} = live(conn, "/w/#{ws.slug}/p/default/studio/settings")
+
+    assert {:ok, _} = Auth.revoke_token(token)
+    assert :sys.get_state(view.pid).socket.assigns.current_user.id == user.id
   end
 
   test "a mount refuses a bearer revoked during its verification", %{ws: ws} do

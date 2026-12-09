@@ -11,6 +11,7 @@ defmodule BarkparkWeb.Studio.StudioTokenSignOutTest do
   @dataset "production"
   @type_name "sign_out_article"
   @doc_id "sign-out-article"
+  @redirect_timeout 5_000
 
   setup %{conn: conn} do
     {workspace, project} = Barkpark.TenancyFixtures.ensure_default_scope!()
@@ -53,22 +54,51 @@ defmodule BarkparkWeb.Studio.StudioTokenSignOutTest do
     {:ok, view, _} = live(recycle_scoped(ctx.signed_in), ctx.path)
     render_async(view, 5_000)
     type_title(view, "Before sign-out")
+    render_async(view, 5_000)
     assert stored_title() == "Before sign-out"
 
-    # The test client can exit while forwarding the edit to a closing LiveView.
     Process.flag(:trap_exit, true)
     signed_out = ctx.signed_in |> recycle_scoped() |> post("/logout")
     assert signed_out.status == 302
 
-    edit_result =
-      try do
-        type_title(view, "After sign-out")
-      catch
-        :exit, {reason, _} when reason in [:noproc, :normal, :shutdown] -> :closed
-      end
+    assert %{"error" => "You were signed out — sign in again"} =
+             assert_redirect(view, "/login", @redirect_timeout)
 
+    assert_edit_refused(view, "After sign-out")
     assert stored_title() == "Before sign-out"
-    assert edit_result == :closed or match?({:error, {:redirect, %{to: "/login"}}}, edit_result)
+  end
+
+  test "account sign-in retires the token session and blocks an old editor after logout", ctx do
+    token_session = get_session(ctx.signed_in, "api_token_session")
+    {:ok, view, _} = live(recycle_scoped(ctx.signed_in), ctx.path)
+    stale_render = get(recycle_scoped(ctx.signed_in), ctx.path)
+    render_async(view, 5_000)
+    type_title(view, "Before account sign-in")
+    render_async(view, 5_000)
+    assert stored_title() == "Before account sign-in"
+
+    {pending, recovery_code} = begin_account_sign_in(ctx, recycle_scoped(ctx.signed_in))
+    assert {:ok, _, _} = Auth.verify_token_session(token_session)
+
+    Process.flag(:trap_exit, true)
+
+    signed_in =
+      pending
+      |> recycle_scoped()
+      |> post("/login/mfa", %{"recovery_code" => recovery_code, "return_to" => ctx.path})
+
+    assert redirected_to(signed_in, 302) == ctx.path
+    assert get_session(signed_in, "user_session")
+
+    assert %{"error" => "You were signed out — sign in again"} =
+             assert_redirect(view, "/login", @redirect_timeout)
+
+    assert signed_in |> recycle_scoped() |> post("/logout") |> redirected_to(302)
+
+    assert_edit_refused(view, "After account logout")
+    assert stored_title() == "Before account sign-in"
+    assert :error = Auth.verify_token_session(token_session)
+    assert {:error, {:redirect, %{to: "/login"}}} = live(stale_render)
   end
 
   unless System.get_env("BP_STUDIO_BROWSER_TEST") == "1" do
@@ -172,10 +202,12 @@ defmodule BarkparkWeb.Studio.StudioTokenSignOutTest do
 
     conn = Plug.Test.init_test_session(scoped_conn(), old_session)
     {:ok, view, _} = live(conn, ctx.path)
+    render_async(view, 5_000)
 
     assert ctx.signed_in |> recycle_scoped() |> post("/logout") |> redirected_to(302)
 
-    assert %{"error" => "You were signed out — sign in again"} = assert_redirect(view, "/login")
+    assert %{"error" => "You were signed out — sign in again"} =
+             assert_redirect(view, "/login", @redirect_timeout)
   end
 
   test "sign-out closes an editor using a legacy bearer cookie", ctx do
@@ -183,6 +215,7 @@ defmodule BarkparkWeb.Studio.StudioTokenSignOutTest do
     {:ok, view, _} = live(legacy, ctx.path)
     render_async(view, 5_000)
     type_title(view, "Legacy editor")
+    render_async(view, 5_000)
     assert stored_title() == "Legacy editor"
 
     topic = "live_auth:legacy_token:" <> Auth.ApiToken.hash_token(ctx.raw)
@@ -190,7 +223,10 @@ defmodule BarkparkWeb.Studio.StudioTokenSignOutTest do
 
     assert redirected_to(post(legacy, "/logout"), 302)
     assert_received %Phoenix.Socket.Broadcast{topic: ^topic, event: "signed_out"}
-    assert %{"error" => "You were signed out — sign in again"} = assert_redirect(view, "/login")
+
+    assert %{"error" => "You were signed out — sign in again"} =
+             assert_redirect(view, "/login", @redirect_timeout)
+
     assert {:ok, _} = Auth.verify_token(ctx.raw)
   end
 
@@ -206,27 +242,11 @@ defmodule BarkparkWeb.Studio.StudioTokenSignOutTest do
 
     assert :error = Auth.verify_token_session(session_id)
 
-    password = "correct-horse-battery"
-
-    {:ok, user} =
-      Accounts.register_user(%{email: "studio-sign-out@example.com", password: password})
-
-    {:ok, _} = Tenancy.Auth.create_membership(ctx.workspace.id, user.id, "admin", "user")
-    secret = NimbleTOTP.secret()
-
-    {:ok, _, [recovery_code | _]} =
-      Accounts.enable_totp(user, secret, totp_code_stable!(secret))
-
-    pending =
+    conn =
       scoped_conn()
       |> Plug.Test.init_test_session(Map.put(get_session(ctx.signed_in), "api_token", ctx.raw))
-      |> post("/login/account", %{
-        "email" => user.email,
-        "password" => password,
-        "return_to" => ctx.path
-      })
 
-    assert html_response(pending, 200) =~ "Two-step verification"
+    {pending, recovery_code} = begin_account_sign_in(ctx, conn)
     assert get_session(pending, "api_token_session") == session_id
 
     signed_in =
@@ -266,12 +286,14 @@ defmodule BarkparkWeb.Studio.StudioTokenSignOutTest do
     other_session = post(scoped_conn(), "/login", %{"token" => ctx.raw})
     {:ok, first, _} = live(recycle_scoped(ctx.signed_in), ctx.path)
     {:ok, second, _} = live(recycle_scoped(other_session), ctx.path)
+    render_async(first, 5_000)
+    render_async(second, 5_000)
 
     assert {:ok, _} = Auth.revoke_token(ctx.token)
 
     for view <- [first, second] do
       assert %{"error" => "Your access token was revoked — sign in again"} =
-               assert_redirect(view, "/login")
+               assert_redirect(view, "/login", @redirect_timeout)
     end
   end
 
@@ -292,15 +314,51 @@ defmodule BarkparkWeb.Studio.StudioTokenSignOutTest do
 
   test "the expiry sweep signs out an editor whose token session expired", ctx do
     {:ok, view, _} = live(recycle_scoped(ctx.signed_in), ctx.path)
+    render_async(view, 5_000)
 
     assert %{deleted: 1} =
              Auth.TokenSessionSweeper.sweep(DateTime.add(DateTime.utc_now(), 31, :day))
 
-    assert %{"error" => "You were signed out — sign in again"} = assert_redirect(view, "/login")
+    assert %{"error" => "You were signed out — sign in again"} =
+             assert_redirect(view, "/login", @redirect_timeout)
+  end
+
+  defp begin_account_sign_in(ctx, conn) do
+    password = "correct-horse-battery"
+
+    {:ok, user} =
+      Accounts.register_user(%{email: "studio-sign-out@example.com", password: password})
+
+    {:ok, _} = Tenancy.Auth.create_membership(ctx.workspace.id, user.id, "admin", "user")
+    secret = NimbleTOTP.secret()
+
+    {:ok, _, [recovery_code | _]} =
+      Accounts.enable_totp(user, secret, totp_code_stable!(secret))
+
+    pending =
+      post(conn, "/login/account", %{
+        "email" => user.email,
+        "password" => password,
+        "return_to" => ctx.path
+      })
+
+    assert html_response(pending, 200) =~ "Two-step verification"
+    {pending, recovery_code}
   end
 
   defp type_title(view, title) do
     view |> form("#editor-form") |> render_change(%{"doc" => %{"title" => title}})
+  end
+
+  defp assert_edit_refused(view, title) do
+    result =
+      try do
+        type_title(view, title)
+      catch
+        :exit, {reason, _} when reason in [:noproc, :normal, :shutdown] -> :closed
+      end
+
+    assert result == :closed or match?({:error, {:redirect, %{to: "/login"}}}, result)
   end
 
   defp stored_title do

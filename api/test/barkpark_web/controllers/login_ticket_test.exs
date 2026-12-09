@@ -99,6 +99,21 @@ defmodule BarkparkWeb.LoginTicketTest do
   end
 
   describe "GET /login/ticket/:ticket (consume)" do
+    test "account tickets disconnect the previous legacy bearer session", %{conn: conn} do
+      conn = Plug.Test.init_test_session(conn, %{"api_token" => @reader_token})
+      topic = Auth.TokenSession.sign_out_topic(nil, @reader_token)
+      assert :ok = @endpoint.subscribe(topic)
+      {:ok, ticket} = Auth.mint_login_ticket(@admin_token, user_email: "ticket-user@example.com")
+
+      signed_in = get(conn, "/login/ticket/#{ticket}")
+
+      assert redirected_to(signed_in, 302) == "/studio"
+      assert get_session(signed_in, "user_session")
+      refute get_session(signed_in, "api_token")
+      assert_received %Phoenix.Socket.Broadcast{topic: ^topic, event: "signed_out"}
+      assert {:ok, _} = Auth.verify_token(@reader_token)
+    end
+
     test "sets session api_token to the bound RAW token and redirects to /studio", %{conn: conn} do
       {:ok, ticket} = Auth.mint_login_ticket(@admin_token)
 

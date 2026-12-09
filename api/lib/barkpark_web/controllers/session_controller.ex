@@ -31,8 +31,18 @@ defmodule BarkparkWeb.SessionController do
     # The Cloud ticket and the magic link come back on a new request with no
     # form, so they read return_to from the session (BarkparkWeb.LoginReturn).
     conn
+    |> clear_stale_token_session()
     |> LoginReturn.remember(params["return_to"])
     |> render(:new, new_assigns(return_to))
+  end
+
+  defp clear_stale_token_session(conn) do
+    with id when is_binary(id) and id != "" <- get_session(conn, "api_token_session"),
+         :error <- Barkpark.Auth.verify_token_session(id) do
+      clear_token_session(conn)
+    else
+      _ -> conn
+    end
   end
 
   # The sign-in pages have no workspace of their own. Their language, in order
@@ -606,12 +616,12 @@ defmodule BarkparkWeb.SessionController do
         BarkparkWeb.SessionIssuer.actor_opts(conn) ++ opts
       )
 
+    revoke_browser_token_session(conn)
+
     conn
     |> LoginReturn.forget()
     |> configure_session(renew: true)
-    |> delete_session("api_token_session")
-    |> delete_session("api_token")
-    |> delete_session("live_socket_id")
+    |> clear_token_session()
     |> put_session("user_session", token)
     |> put_flash(:info, gettext("Signed in."))
     |> redirect(to: return_to)
@@ -637,16 +647,7 @@ defmodule BarkparkWeb.SessionController do
     # the cookie itself expires or the token is separately revoked. The
     # legacy cookie carried the bearer itself. Close LiveViews using that
     # cookie without revoking the bearer used by other clients.
-    token_session_revoked =
-      case get_session(conn, "api_token_session") do
-        session_id when is_binary(session_id) and session_id != "" ->
-          {:ok, n} = Barkpark.Auth.revoke_token_session(session_id)
-          n
-
-        _ ->
-          :ok = Barkpark.Auth.TokenSession.disconnect_legacy(get_session(conn, "api_token"))
-          0
-      end
+    token_session_revoked = revoke_browser_token_session(conn)
 
     # clear + renew, not `drop: true`: a dropped session deletes the cookie
     # the flash rides in, so the receipt below never reached the next page.
@@ -656,6 +657,25 @@ defmodule BarkparkWeb.SessionController do
     |> configure_session(renew: true)
     |> put_flash(:info, sign_out_flash(user_revoked + token_session_revoked))
     |> redirect(to: after_sign_out_path())
+  end
+
+  defp revoke_browser_token_session(conn) do
+    case get_session(conn, "api_token_session") do
+      session_id when is_binary(session_id) and session_id != "" ->
+        {:ok, count} = Barkpark.Auth.revoke_token_session(session_id)
+        count
+
+      _ ->
+        :ok = Barkpark.Auth.TokenSession.disconnect_legacy(get_session(conn, "api_token"))
+        0
+    end
+  end
+
+  defp clear_token_session(conn) do
+    conn
+    |> delete_session("api_token_session")
+    |> delete_session("api_token")
+    |> delete_session("live_socket_id")
   end
 
   # Where a signed-out browser lands. On a public-demo host /studio is open to

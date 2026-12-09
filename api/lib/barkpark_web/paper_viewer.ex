@@ -35,13 +35,9 @@ defmodule BarkparkWeb.PaperViewer do
 
   ## Public access
 
-  A browser reconnecting with an ended token session is sent to sign-in.
-  Anonymous mounts pass through with `viewer: %{kind:
-  :anonymous}` and every other assign `nil`/`false`, so the public reader's
-  anonymous render is byte-identical to before this hook existed (the
-  `LiveViewMountAuthzCensusTest` public-tier row stays true). Denials are the
-  business of `BarkparkWeb.PluginScopeSession` (item-share confinement) and,
-  later, of the edit-mode event allowlist — not of this hook.
+  An ended token session has no credential on mount. The public reader still
+  renders anonymously when the browser has no other valid credential.
+  Scoped readers still enforce workspace and share admission.
 
   ## Precedence
 
@@ -95,6 +91,7 @@ defmodule BarkparkWeb.PaperViewer do
   alias Barkpark.Auth.ApiToken
   alias Barkpark.Sharing.Links
   alias Barkpark.Tenancy.Auth, as: TenancyAuth
+  alias BarkparkWeb.LiveAuth
 
   # The same keys `BarkparkWeb.PluginScopeSession.build/1` writes. Read here,
   # never written.
@@ -133,22 +130,20 @@ defmodule BarkparkWeb.PaperViewer do
   @spec anonymous() :: viewer()
   def anonymous, do: @anonymous
 
-  def on_mount(:viewer, params, session, socket) do
-    with {:ok, socket, credential} <-
-           BarkparkWeb.LiveAuth.resolve_browser_credential(params, session, socket) do
-      user = user_from_session(session)
-      {socket, token, raw} = token_from_session(session, socket, credential)
-      share_grant = resolve_share_grant(session)
+  def on_mount(:viewer, _params, session, socket) do
+    {socket, credential} = LiveAuth.resolve_browser_credential(session, socket)
+    user = user_from_session(session)
+    {socket, token, raw} = token_from_session(session, socket, credential)
+    share_grant = resolve_share_grant(session)
 
-      {:cont,
-       socket
-       |> assign(:current_user, user)
-       |> assign(:api_token, token)
-       |> assign(:api_token_raw, raw)
-       |> assign(:viewer, principal_viewer(user, token, share_grant))
-       |> assign(:paper_share_grant, share_grant)
-       |> assign(:can_edit?, false)}
-    end
+    {:cont,
+     socket
+     |> assign(:current_user, user)
+     |> assign(:api_token, token)
+     |> assign(:api_token_raw, raw)
+     |> assign(:viewer, principal_viewer(user, token, share_grant))
+     |> assign(:paper_share_grant, share_grant)
+     |> assign(:can_edit?, false)}
   end
 
   # ── Scoped reader admission, re-run on every socket mount (r4a) ───────────
@@ -418,7 +413,7 @@ defmodule BarkparkWeb.PaperViewer do
       if Auth.session_credential_present?(session_id, legacy_raw) do
         {socket, credential}
       else
-        BarkparkWeb.LiveAuth.resolve_dev_credential(socket)
+        LiveAuth.resolve_dev_credential(socket)
       end
 
     case resolved do
