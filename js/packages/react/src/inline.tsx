@@ -84,6 +84,12 @@ export function str(v: unknown): string {
   return ''
 }
 
+/** The authored inline array takes precedence over legacy flat text. */
+export function paragraphInline(block: Block): unknown[] | string {
+  const content = block.content
+  return Array.isArray(content) && content.length ? content : str(block.text)
+}
+
 /** A text leaf's payload, dual-read `value` || legacy `text`: raw mutate
  * writers persisted text leaves keyed {"type":"text","text":…}, and the Hollow
  * predicate counts BOTH spellings as content — so every reader of the leaf must

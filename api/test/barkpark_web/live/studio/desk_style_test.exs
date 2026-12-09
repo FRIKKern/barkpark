@@ -22,8 +22,9 @@ defmodule BarkparkWeb.Studio.Desk.StyleTest do
   end
 
   defp coarse_block(css) do
-    [_, after_media] = String.split(css, "@media (pointer: coarse) {", parts: 2)
-    after_media
+    css
+    |> String.split("@media (pointer: coarse) {")
+    |> Enum.find(&String.starts_with?(String.trim_leading(&1), ".dk .pane-item"))
   end
 
   # Scorecard row 7: at 640 px the TanStack Studio shows two strips and a
@@ -39,9 +40,9 @@ defmodule BarkparkWeb.Studio.Desk.StyleTest do
              ".dk .dk-edit .editor-panel .bp-paper-surface, .dk .dk-edit .editor-panel .editor-body, .dk .dk-edit .editor-panel .editor-body.editor-panel-main:not(.bp-paper-body) { min-inline-size: 0; }"
   end
 
-  test "a reference chip's resting border is --fg-dim (3:1 in both themes), not --border-subtle" do
+  test "a reference chip uses the BarkUI input token for its border" do
     body = rule(@css, ".dk .dk-ref")
-    assert body =~ "var(--fg-dim)"
+    assert body =~ "border: 1px solid var(--bark-base-input)"
     refute body =~ "--border-subtle"
   end
 
@@ -61,9 +62,9 @@ defmodule BarkparkWeb.Studio.Desk.StyleTest do
     assert rule(@css, ".dk .dk-note") =~ "overflow-wrap: anywhere"
   end
 
-  test "skeleton bones and pane separators are --border, visible in dark" do
-    assert rule(@css, ".dk .dk-bone") =~ "background: var(--border)"
-    assert rule(@css, ".dk .dk-pane") =~ "border-right-color: var(--border)"
+  test "skeletons and pane separators use the BarkUI base border" do
+    assert rule(@css, ".dk .dk-bone") =~ "background: var(--bark-base-border)"
+    assert rule(@css, ".dk .dk-pane") =~ "border-right-color: var(--bark-base-border)"
   end
 
   # LOOKS, group A (main 11-13): rows as the TanStack Studio's (styles.css
@@ -74,7 +75,7 @@ defmodule BarkparkWeb.Studio.Desk.StyleTest do
     row = rule(@css, ".dk .dk-row > .pane-item")
 
     for want <- [
-          "border-radius: 3px",
+          "corner-shape: var(--bark-knit)",
           "padding: 7px 8px",
           "min-height: 33px",
           "font-size: 13px",
@@ -95,19 +96,19 @@ defmodule BarkparkWeb.Studio.Desk.StyleTest do
   # fill (`data-selected`). No green bar.
   test "a selected row is TanStack's blue, and its soft fill once a pane is open past it" do
     assert rule(@css, ".dk .dk-row > a.pane-item.selected") =~
-             "background: var(--dk-selected); color: var(--dk-on-selected);"
+             "background: var(--bark-base-primary); color: var(--bark-base-primary-foreground);"
 
     assert rule(@css, ".dk .dk-row > a.pane-item.selected .dk-row-sub") =~
-             "color: var(--dk-on-selected-soft)"
+             "color: var(--bark-base-primary-foreground)"
 
     chain =
       ".dk [data-pane-index]:has(~ [data-pane-index]:not([data-desk-leaving]) ~ [data-pane-index]:not([data-desk-leaving]))"
 
     assert rule(@css, chain <> " .dk-row > a.pane-item.selected") =~
-             "background: var(--dk-row-chain-bg)"
+             "background: var(--bark-base-selected)"
 
     assert rule(@css, chain <> ~s( .dk-row > a.pane-item.selected[data-desk-opens="doc"])) =~
-             "background: var(--dk-hover-strong)"
+             "background: var(--bark-base-muted-pressed)"
 
     assert rule(@css, ".dk .dk-row > .pane-item") =~ "border: 0"
   end
@@ -117,13 +118,13 @@ defmodule BarkparkWeb.Studio.Desk.StyleTest do
   # published dot is; on the soft chain fill it is orange again.
   test "the draft ring shows on a selected row and on the soft chain fill" do
     assert rule(@css, ".dk .dk-row > a.pane-item.selected .dk-ring") =~
-             "box-shadow: inset 0 0 0 1.5px var(--dk-on-selected)"
+             "box-shadow: inset 0 0 0 1.5px var(--bark-base-primary-foreground)"
 
     chain =
       ".dk [data-pane-index]:has(~ [data-pane-index]:not([data-desk-leaving]) ~ [data-pane-index]:not([data-desk-leaving]))"
 
     assert rule(@css, chain <> " .dk-row > a.pane-item.selected .dk-ring") =~
-             "box-shadow: inset 0 0 0 1.5px var(--dk-caution-dot)"
+             "box-shadow: inset 0 0 0 1.5px var(--bark-base-warning-text)"
   end
 
   # Audit: the list search's clear button is TanStack's `.search-clear`: a
@@ -134,14 +135,14 @@ defmodule BarkparkWeb.Studio.Desk.StyleTest do
     assert body =~ "position: absolute; right: 2px; top: 0;"
     assert body =~ "width: 25px; height: 25px;"
     assert body =~ "border: 0;"
-    assert rule(@css, ".dk .dk-list-search .search-clear:focus-visible") =~ "var(--dk-focus-ring)"
+    assert @css =~ "outline-offset: var(--bark-desk-focus-offset);"
   end
 
-  test "reference chips and the close link have the rows' focus ring" do
-    ring = "outline: 2px solid var(--primary); outline-offset: -2px;"
-    assert rule(@css, ".dk a.pane-item:focus-visible") =~ ring
-    assert rule(@css, ".dk .dk-ref:focus-visible") =~ ring
-    assert rule(@css, ".dk .dk-close:focus-visible") =~ ring
+  test "Desk uses an offset keyboard focus outline, wider in More Contrast" do
+    assert @css =~ "outline: var(--bark-desk-focus-width) solid var(--bark-desk-focus-ink);"
+    assert @css =~ "outline-offset: var(--bark-desk-focus-offset);"
+    assert @css =~ "@media (prefers-contrast: more)"
+    assert @css =~ "--bark-desk-focus-offset: 3px;"
   end
 
   test "on a touch screen rows, the close link and reference chips are at least 44 px" do
@@ -182,8 +183,10 @@ defmodule BarkparkWeb.Studio.Desk.StyleTest do
   # A selected row keeps its own fill.
   test "the lit search row's link has the row-hover fill, not transparent" do
     lit = rule(@css, ".dk [data-lit] > a.pane-item:not(.selected)")
-    assert lit =~ "background: var(--dk-card-hover)"
-    assert rule(@css, ".dk .dk-row > a.pane-item:hover:not(.selected)") =~ "var(--dk-card-hover)"
+    assert lit =~ "background: var(--bark-base-muted-hover)"
+
+    assert rule(@css, ".dk .dk-row > a.pane-item:hover:not(.selected)") =~
+             "var(--bark-base-muted-hover)"
   end
 
   # LOOKS A4: the search is a dialog as TanStack's, 800 px at 12vh and never
@@ -200,7 +203,9 @@ defmodule BarkparkWeb.Studio.Desk.StyleTest do
   # the current sort.
   test "the List options popover is the desk's menu, with its label and a check" do
     assert rule(@css, ".dk .dk-menu .dk-menu-label") =~ "text-transform: uppercase"
-    assert rule(@css, ".dk .dk-menu-item") =~ "border: 0; border-radius: 3px; background: none;"
+
+    assert rule(@css, ".dk .dk-menu-item") =~
+             "border: 0; border-radius: var(--bark-corner); corner-shape: var(--bark-knit); background: none;"
 
     assert @css =~
              ~s(.dk .dk-menu-item[aria-checked="true"]::after { content: "✓";)
@@ -210,7 +215,7 @@ defmodule BarkparkWeb.Studio.Desk.StyleTest do
   # nothing on hover, as the TanStack Studio's list menu.
   test "a List options choice already in use is faint and has no hover" do
     assert @css =~
-             ~s|.dk .dk-menu-item[aria-disabled="true"] { background: none; cursor: default; color: color-mix(in srgb, var(--dk-menu-fg) 14%, var(--dk-bg)); }|
+             ~s|.dk .dk-menu-item[aria-disabled="true"] { background: none; cursor: default; color: var(--bark-raised-muted-foreground); }|
 
     lit =
       rule(
@@ -218,7 +223,7 @@ defmodule BarkparkWeb.Studio.Desk.StyleTest do
         ".dk :is(.dk-menu .dk-menu-item:hover, .dk-menu:not(:hover) .dk-menu-item:focus-visible):not(:disabled, [aria-disabled=\"true\"])"
       )
 
-    assert lit =~ "background: var(--dk-selected)"
+    assert lit =~ "background: var(--bark-raised-primary)"
   end
 
   # focus:165: Inspect fits the window and scrolls inside, in one place; Raw
@@ -257,11 +262,11 @@ defmodule BarkparkWeb.Studio.Desk.StyleTest do
     title = rule(@css, ".dk .dk-pane:not(.dk-doc) > .pane-header .pane-header-title")
 
     assert title =~
-             "font-size: 13px; line-height: 19px; font-weight: 600; color: var(--dk-fg-header)"
+             "font-size: 13px; line-height: 19px; font-weight: 600; color: var(--bark-base-foreground)"
 
     btn = rule(@css, ".dk .dk-pane:not(.dk-doc) > .pane-header .icon-btn")
     assert btn =~ "width: 25px; height: 25px"
-    assert btn =~ "color: var(--dk-icon-muted)"
+    assert btn =~ "color: var(--bark-base-muted-foreground)"
 
     # Out of sight but in the tab order: Tab reaches it and shows it, Enter closes.
     close =
@@ -286,7 +291,9 @@ defmodule BarkparkWeb.Studio.Desk.StyleTest do
     assert input =~ "border: 0"
     assert input =~ "background: none"
     assert input =~ "padding: 3px 8px 3px 29px"
-    assert rule(@css, ".dk .dk-list-search input::placeholder") =~ "var(--dk-placeholder)"
+
+    assert rule(@css, ".dk .dk-list-search input::placeholder") =~
+             "var(--bark-base-muted-foreground)"
   end
 
   # LOOKS A4: TanStack's `.pane.list, .pane.types` (styles.css): they share
@@ -323,47 +330,29 @@ defmodule BarkparkWeb.Studio.Desk.StyleTest do
   # TanStack's (measured: they were at 32, the inset counted twice).
   test "a divider lines up with the rows: line 12 px in, its words at the rows' x" do
     assert rule(@css, ".dk .pane-divider") =~
-             "margin: 4px 0; padding: 0; border: 0; border-top: 1px solid var(--dk-border)"
+             "margin: 4px 0; padding: 0; border: 0; border-top: 1px solid var(--bark-base-border)"
 
     titled = rule(@css, ".dk .desk-divider")
     assert titled =~ "margin: 4px 0 8px; padding: 7px 8px 6px;"
-    assert titled =~ "color: var(--dk-muted)"
+    assert titled =~ "color: var(--bark-base-muted-foreground)"
     assert rule(@css, ".dk .dk-rows") =~ "padding: 0 12px 12px"
     assert rule(@css, ".dk .dk-row > .pane-item") =~ "padding: 7px 8px"
   end
 
-  # TanStack's page and panes are one surface, --bg (#13141b dark), and a
-  # row's tile is filled with that same colour so only its ring shows.
-  test "the desk, its panes and a row's tile share one background, --dk-bg" do
-    assert @css =~ ~r/(^|\s)\.dk \{ background: var\(--dk-bg\); \}/
-    assert rule(@css, ".dk .dk-pane") =~ "background: var(--dk-bg)"
-    assert rule(@css, ".dk .dk-media") =~ "background: var(--dk-bg)"
+  test "the desk, its panes and a row’s tile share the BarkUI base surface" do
+    for selector <- [".dk", ".dk .dk-pane", ".dk .dk-media"] do
+      assert rule(@css, selector) =~ "background: var(--bark-base-background)"
+    end
   end
 
-  # The desk's own look is TanStack's measured values, declared once as
-  # `--dk-*` on `.dk` (light) and `html[data-theme="dark"] .dk`, inside the
-  # literal gate's skip region; every other rule uses var(--…) only.
-  test "literal colours live only in the --dk-* block, light and dark" do
-    [_, rest] = String.split(@css, "studio-literal-check: skip-begin", parts: 2)
-    [block, after_block] = String.split(rest, "studio-literal-check: skip-end", parts: 2)
-    [before_block, _] = String.split(@css, "studio-literal-check: skip-begin", parts: 2)
+  test "Desk uses the emitted BarkUI palette and has no literal-color exemption" do
+    assert @css =~ ~s(href="/barkui/tokens.css")
 
-    for outside <- [before_block, after_block] do
-      refute outside =~ ~r/#[0-9a-fA-F]{3,8}\b/
-      refute outside =~ ~r/\b(rgb|rgba|hsl|hsla)\(/
-    end
+    assert BarkparkWeb.Layouts.bp_theme_attr(%{live_module: BarkparkWeb.Studio.DeskLive}) ==
+             "evergreen"
 
-    assert block =~ ".dk { --dk-fg: #252837;"
-    assert block =~ "--dk-selected: #465be8; --dk-on-selected: #fff;"
-    assert block =~ ~s(html[data-theme="dark"] .dk { --dk-fg: #e4e5e9;)
-    assert block =~ "--dk-selected: #7898ff; --dk-on-selected: #0d0e12;"
-
-    [light, dark] = String.split(block, ~s(html[data-theme="dark"] .dk {), parts: 2)
-    assert light =~ "--dk-bg: #fff;"
-    assert light =~ "--dk-focus-ring: #556bfc;"
-    assert dark =~ "--dk-bg: #13141b;"
-    # TanStack's dark --focus-ring.
-    assert dark =~ "--dk-focus-ring: #596ffc;"
+    refute @css =~ "studio-literal-check: skip-"
+    refute @css =~ ~r/#[0-9a-fA-F]{3,8}\b|\brgba?\(/
   end
 
   # seat-visual: TanStack centres an empty list's words ("No documents here
@@ -380,12 +369,10 @@ defmodule BarkparkWeb.Studio.Desk.StyleTest do
     assert note =~ "font-size: 15px"
     assert note =~ "line-height: 23px"
     assert note =~ "text-align: center"
-    assert note =~ "color: var(--dk-muted)"
+    assert note =~ "color: var(--bark-base-muted-foreground)"
   end
 
-  # seat-visual: in dark, TanStack's page is #13141b; the desk's body stayed
-  # the Studio's #09090b under the panes.
-  test "in dark, the page behind the desk is the pane colour" do
-    assert rule(@css, "html[data-theme=\"dark\"] body:has(.dk)") =~ "background: #13141b"
+  test "the page behind Desk uses the base surface in both color schemes" do
+    assert rule(@css, "body:has(#desk-panes)") =~ "background: var(--bark-base-background)"
   end
 end

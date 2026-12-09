@@ -2431,12 +2431,13 @@ defmodule Barkpark.Content.Papers.BlockOps do
   # would. With NO `ifRev` the write is compare-and-set too (inside
   # `serialize_revless/2`, which retries the op on a lost race) and only the
   # last bounded attempt falls back to the plain `Repo.update`.
-  # Every paper block-op write lands on the live row (papers have no draft
-  # layer), so a draft-only seat is refused here, before any write
-  # (task-348a4fbe24feede6). Both op spines (single op and batch/history/form)
-  # write through this function.
+  # Single and batch ops persist the same projections to the live row.
   defp fenced_or_plain_paper_update(changeset, %Document{} = doc, opts) do
+    attrs = Map.new(changeset.changes, fn {key, value} -> {Atom.to_string(key), value} end)
+
     with :ok <- Barkpark.Content.LiveWriteGate.check(doc.doc_id, opts),
+         :ok <-
+           Barkpark.Content.ReadOnlyFields.check_desk(doc.type, doc, attrs, doc.dataset, opts),
          do: fenced_or_plain_paper_update_admitted(changeset, doc, opts)
   end
 

@@ -23,6 +23,7 @@ defmodule BarkparkWeb.Studio.Desk.ListSearch do
 
   alias Barkpark.Content
   alias Barkpark.Content.TitleDerivation
+  alias BarkparkWeb.Studio.StudioLive.ViewerClamp
   alias Barkpark.Structure
   alias BarkparkWeb.Studio.Desk.Panes
   alias BarkparkWeb.Studio.Desk.Rows
@@ -295,9 +296,10 @@ defmodule BarkparkWeb.Studio.Desk.ListSearch do
           String.t(),
           keyword(),
           String.t(),
-          :drafts | :published
+          :drafts | :published,
+          Barkpark.Content.CallerContext.t() | nil
         ) :: map()
-  def read(type, q, node, dataset, scope, provisional, perspective \\ :drafts) do
+  def read(type, q, node, dataset, scope, provisional, perspective \\ :drafts, viewer \\ nil) do
     case Content.resolve_schema(type, dataset, scope) do
       {:ok, schema} ->
         opts =
@@ -316,7 +318,7 @@ defmodule BarkparkWeb.Studio.Desk.ListSearch do
         # A hit is a list row: its tile and its status marks, as the list's.
         entries =
           docs
-          |> Enum.map(&entry(&1, schema))
+          |> Enum.map(&entry(ViewerClamp.for_viewer(&1, schema, viewer), schema))
           |> rank(q)
           |> Rows.published(type, dataset, scope)
 

@@ -25,10 +25,20 @@ defmodule BarkparkWeb.Studio.StudioLive.Shared do
   alias BarkparkWeb.Presence
   alias BarkparkWeb.ScopeHelpers
   alias BarkparkWeb.Studio.Caps
-  alias BarkparkWeb.Studio.{Desk.NewDoc, PaneBuilder, PresenceState}
+  alias BarkparkWeb.Studio.{Desk.NewDoc, GraphPane, PaneBuilder, PresenceState}
   alias BarkparkWeb.Studio.StudioLive.Handlers.{Lifecycle, RemoteValues, TextConfirmed}
   alias BarkparkWeb.Studio.StudioLive.Handlers.Shares, as: SharesHandler
-  alias BarkparkWeb.Studio.StudioLive.{Mount, Path, Paths, PostedEdits, PostPath, RefusedSave}
+
+  alias BarkparkWeb.Studio.StudioLive.{
+    Mount,
+    Path,
+    Paths,
+    PostBases,
+    PostedEdits,
+    PostPath,
+    RefusedSave
+  }
+
   alias BarkparkWeb.Studio.StudioLive.MergedRows
   alias BarkparkWeb.Studio.StudioLive.Shared.{BulkTally, Paper, WallText}
   alias BarkparkWeb.Studio.StudioLive.ViewerClamp
@@ -485,7 +495,7 @@ defmodule BarkparkWeb.Studio.StudioLive.Shared do
   # other type, so it must not shadow the two refusals that carry their own
   # user-facing wording.
   @doc false
-  def do_autosave(socket, params, trigger \\ :unknown) do
+  def do_autosave(socket, params, trigger \\ :unknown, origin \\ :built) do
     # Whether this write landed (`:editor_write_landed`), for the desk's undo.
     socket = assign(socket, :editor_write_landed, nil)
     doc = socket.assigns[:editor_doc]
@@ -519,7 +529,7 @@ defmodule BarkparkWeb.Studio.StudioLive.Shared do
         |> assign(save_status: "Read-only")
 
       true ->
-        RefusedSave.write(socket, params, trigger, &autosave_write/3)
+        RefusedSave.write(socket, params, trigger, &autosave_write(&1, &2, &3, origin))
     end
   end
 
@@ -559,9 +569,9 @@ defmodule BarkparkWeb.Studio.StudioLive.Shared do
 
   defp sanity_asset_ids(_doc, _schema), do: []
 
-  defp autosave_write(socket, params, trigger) do
+  defp autosave_write(socket, params, trigger, origin) do
     # This tab's row, the post's own field as the store last showed it.
-    doc = Lifecycle.post_base(socket)
+    doc = Lifecycle.post_base(socket, origin)
     schema = socket.assigns[:editor_schema]
     type = socket.assigns[:editor_type]
 
@@ -589,6 +599,10 @@ defmodule BarkparkWeb.Studio.StudioLive.Shared do
     # what the page drew (`PostPath`, task-04e50efa8405b956).
     params = PostPath.only_changed(params, socket, doc)
     raw_params = PostPath.only_changed(raw_params, socket, doc)
+    posted = Forms.with_posted_rich_text(params, raw_params, schema)
+    untouched = if origin == :page, do: PostBases.untouched_keys(socket, posted), else: []
+    params = Map.drop(params, untouched)
+    raw_params = Map.drop(raw_params, untouched)
 
     changed? = autosave_changes_something?(doc, schema, params)
 
@@ -619,7 +633,7 @@ defmodule BarkparkWeb.Studio.StudioLive.Shared do
              doc,
              type,
              schema,
-             Barkpark.Content.Forms.with_posted_rich_text(params, raw_params, schema),
+             Map.drop(posted, untouched),
              socket.assigns.dataset,
              RemoteValues.write_opts(socket) ++ hook_opts(socket)
            ) do
@@ -664,6 +678,7 @@ defmodule BarkparkWeb.Studio.StudioLive.Shared do
             validation_warnings: findings.warnings,
             cross_violations: compute_cross_violations(schema, form)
           )
+          |> PostBases.remember(saved_doc)
           |> RemoteValues.push_rows(posted_form, form)
           |> maybe_refresh_content_preview()
           |> assign_page_title()
@@ -803,8 +818,15 @@ defmodule BarkparkWeb.Studio.StudioLive.Shared do
 
   @doc false
   def hook_opts(socket) do
-    [source: :studio, user_id: actor_user_id(socket)] ++ ScopeHelpers.scope_opts(socket)
+    opts = [source: :studio, user_id: actor_user_id(socket)] ++ ScopeHelpers.scope_opts(socket)
+    desk_field_locks(opts, socket)
   end
+
+  defp desk_field_locks(opts, %{assigns: %{desk_base: base}} = socket) when is_binary(base) do
+    if Caps.admin?(socket), do: opts, else: Keyword.put(opts, :desk_field_locks, true)
+  end
+
+  defp desk_field_locks(opts, _socket), do: opts
 
   @doc """
   Opts for `Content.disconnect_references/3` from a Studio socket (r4a Q8,
@@ -815,7 +837,7 @@ defmodule BarkparkWeb.Studio.StudioLive.Shared do
   `Caps.grant_target_denied?/4` per referencer); any other socket is unchanged.
   """
   def disconnect_opts(socket) do
-    opts = ScopeHelpers.scope_opts(socket)
+    opts = socket |> ScopeHelpers.scope_opts() |> desk_field_locks(socket)
 
     if Caps.grant_graded?(socket.assigns) do
       assigns = socket.assigns
@@ -1576,6 +1598,7 @@ defmodule BarkparkWeb.Studio.StudioLive.Shared do
 
     build_opts = [
       desk: socket.assigns[:nav_desk],
+      defer_graph: true,
       list_limits: socket.assigns[:desk_list_limits] || %{},
       list_sorts: socket.assigns[:desk_list_sorts] || %{},
       scope: scope_opts,
@@ -1706,6 +1729,7 @@ defmodule BarkparkWeb.Studio.StudioLive.Shared do
           socket.assigns[:diff_visible] &&
             editor_doc != nil && is_draft && has_published
       )
+      |> PostBases.remember(editor_doc)
       |> maybe_refresh_content_preview()
       |> clear_secondary_on_doc_change(same_doc?)
       |> Paper.push_document_table_echo()
@@ -1721,13 +1745,17 @@ defmodule BarkparkWeb.Studio.StudioLive.Shared do
         socket
         |> clear_paper_view()
         |> clear_graph_view()
+        |> assign(:sheet_viewer, editor[:viewer])
         |> setup_sheet_view(editor[:doc])
 
       :graph ->
+        graph =
+          GraphPane.payload(editor[:doc], socket.assigns.dataset, scope_opts, editor[:viewer])
+
         socket
         |> clear_paper_view()
         |> clear_sheet_view()
-        |> setup_graph_view(editor[:doc], editor[:graph])
+        |> setup_graph_view(editor[:doc], graph)
 
       :media_explorer ->
         socket
@@ -2069,7 +2097,7 @@ defmodule BarkparkWeb.Studio.StudioLive.Shared do
   def clear_sheet_view(socket) do
     socket
     |> ensure_sheet_subscription(nil)
-    |> assign(sheet_doc: nil)
+    |> assign(sheet_doc: nil, sheet_viewer: nil)
   end
 
   @doc false
@@ -2499,6 +2527,7 @@ defmodule BarkparkWeb.Studio.StudioLive.Shared do
     :current_project,
     :dataset,
     :sheet_doc,
+    :desk_seat_only?,
     :caller_context,
     :write_gate?,
     :readonly_gate?,
@@ -2559,8 +2588,26 @@ defmodule BarkparkWeb.Studio.StudioLive.Shared do
   """
   @spec sheet_write_capable?(map()) :: boolean
   def sheet_write_capable?(assigns) when is_map(assigns) do
-    Caps.write_capable_now?(assigns) and
-      not sheet_grant_target_denied?(assigns, fresh_sheet_grants(assigns))
+    {write?, _desk_field_locks?} = sheet_write_authority(assigns)
+    write?
+  end
+
+  @doc false
+  def sheet_write_authority(assigns) do
+    desk? = assigns[:desk_seat_only?] == true
+
+    assigns =
+      if desk? and not is_nil(assigns[:api_token]),
+        do: Map.delete(assigns, :current_user),
+        else: assigns
+
+    caps = Caps.derive_from_assigns(assigns)
+
+    write? =
+      Caps.write_capable?(assigns, caps) and
+        not sheet_grant_target_denied?(assigns, fresh_sheet_grants(assigns))
+
+    {write?, desk? and not caps.admin}
   end
 
   @doc """

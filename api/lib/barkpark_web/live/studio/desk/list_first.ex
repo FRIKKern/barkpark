@@ -52,11 +52,14 @@ defmodule BarkparkWeb.Studio.Desk.ListFirst do
       for view <- lists, do: Map.put(view, :sort, ListMenu.kept(sorts, menus, view.pane[:type]))
 
     queries = for view <- lists, do: {view.key, with_query(view, chain).query}
-    args = {:desk_first, dataset, queries, Gettext.get_locale(BarkparkWeb.Gettext)}
+    viewer = socket.assigns[:desk_viewer]
+    args = {:desk_first, dataset, queries, Gettext.get_locale(BarkparkWeb.Gettext), viewer}
 
     ConnectHandoff.build(socket, scope, args, fn ->
       # Connected and nothing handed over: the panes read, as before.
-      if Phoenix.LiveView.connected?(socket), do: %{}, else: read(lists, chain, dataset, scope)
+      if Phoenix.LiveView.connected?(socket),
+        do: %{},
+        else: read(lists, chain, dataset, PaneComponent.with_viewer(scope, viewer), viewer)
     end)
   end
 
@@ -67,12 +70,12 @@ defmodule BarkparkWeb.Studio.Desk.ListFirst do
     do: PaneComponent.with_query(view.pane, chain, view.index, Rows.page(), view.sort)
 
   # A list that fails to read is left to its pane, which says so.
-  defp read(lists, chain, dataset, scope) do
+  defp read(lists, chain, dataset, scope, viewer) do
     for view <- lists,
         pane = with_query(view, chain),
         %{} = data <- [safe_read(pane, view.node, dataset, scope)],
         into: %{},
-        do: {view.key, data}
+        do: {view.key, Map.put(data, :viewer, viewer)}
   end
 
   defp safe_read(pane, node, dataset, scope) do

@@ -279,7 +279,8 @@ defmodule Barkpark.Content.PreviewText do
 
   @doc "The value at `path` on `root`, following references through `deref`."
   @spec value(String.t(), map(), deref()) :: term()
-  def value(path, root, deref), do: path |> segments() |> walk(root, deref, @max_hops) |> elem(0)
+  def value(path, root, deref),
+    do: path |> path_segments() |> walk(root, deref, @max_hops) |> elem(0)
 
   @doc """
   The value at `path` inside `content`, without following any reference
@@ -341,7 +342,7 @@ defmodule Barkpark.Content.PreviewText do
 
   defp part(%{"each" => path} = spec, root, deref, hops, o) when is_binary(path) do
     items =
-      case path |> segments() |> walk(root, deref, 0) do
+      case path |> path_segments() |> walk(root, deref, 0) do
         {list, _} when is_list(list) -> list
         _ -> []
       end
@@ -427,7 +428,7 @@ defmodule Barkpark.Content.PreviewText do
 
   defp slot(text, root, deref, hops, o) do
     [path | mods] = text |> String.split("|") |> Enum.map(&String.trim/1)
-    {value, _} = path |> segments() |> walk(root, deref, hops)
+    {value, _} = path |> path_segments() |> walk(root, deref, hops)
 
     text =
       cond do
@@ -550,10 +551,12 @@ defmodule Barkpark.Content.PreviewText do
 
   # ── the walk ───────────────────────────────────────────────────────────
 
-  defp segments(path) when is_binary(path),
+  @doc false
+  @spec path_segments(term()) :: [String.t()]
+  def path_segments(path) when is_binary(path),
     do: path |> String.split(".") |> Enum.map(&String.trim/1) |> Enum.reject(&(&1 == ""))
 
-  defp segments(_), do: []
+  def path_segments(_), do: []
 
   # Returns {value, hops left}.
   defp walk([], value, _deref, hops), do: {value, hops}
@@ -608,7 +611,7 @@ defmodule Barkpark.Content.PreviewText do
 
   defp part_ids(%{"each" => path} = spec, root, deref, hops) when is_binary(path) do
     items =
-      case path |> segments() |> walk(root, fn _ -> nil end, 0) do
+      case path |> path_segments() |> walk(root, fn _ -> nil end, 0) do
         {list, _} when is_list(list) -> list
         _ -> []
       end
@@ -661,7 +664,7 @@ defmodule Barkpark.Content.PreviewText do
   defp part_ids_at(text, root, deref, hops) when is_binary(text) do
     text
     |> slot_paths()
-    |> Enum.flat_map(&(&1 |> segments() |> collect(root, deref, hops)))
+    |> Enum.flat_map(&(&1 |> path_segments() |> collect(root, deref, hops)))
   end
 
   defp part_ids_at(_, _root, _deref, _hops), do: []

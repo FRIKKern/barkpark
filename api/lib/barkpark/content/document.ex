@@ -10,6 +10,8 @@ defmodule Barkpark.Content.Document do
   use Ecto.Schema
   import Ecto.Changeset
 
+  alias Barkpark.Content.Envelope
+
   @primary_key {:id, :binary_id, autogenerate: true}
 
   schema "documents" do
@@ -122,6 +124,9 @@ defmodule Barkpark.Content.Document do
   def scope_sources, do: @scope_sources
 
   def changeset(document, attrs) do
+    # Projection can add fields after input parsing, and publish copies stored content.
+    attrs = Envelope.drop_reserved_from_content(attrs)
+
     document
     |> cast(attrs, [
       :doc_id,

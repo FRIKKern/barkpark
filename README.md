@@ -2,14 +2,9 @@
 <h1>
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/readme/wordmark-dark.svg">
-    <img src="docs/readme/wordmark-light.svg" width="644" alt="Barkpark">
+    <img src="docs/readme/wordmark-light.svg" width="760" alt="Barkpark">
   </picture>
 </h1>
-
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/readme/park-scene-dark.svg">
-  <img src="docs/readme/park-scene-light.svg" width="384" height="96" alt="Maske trots through a Nordic park and sits beside a rose.">
-</picture>
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/readme/milestones-dark.svg">
@@ -100,15 +95,15 @@ In a [ten-query benchmark](tooling/groq-bench/README.md) on 203 documents, media
 ## News
 
 <!-- news:start -->
+**Monday 7 December.** 27 pull requests merged in Barkpark outside BarkUI. The Desk, Barkpark’s document editor, gained field comments, collaborator cues and read-only published views for papers and sheets. Fixes kept private values out of read-only views and preserved stored fields during paper cache refreshes. [The full day](docs/news/2026-12-07.md)
+- **Desk editing:** Comment on a field, jump to a collaborator’s field, and switch between Desk and Classic Studio. ([#36132](https://github.com/FRIKKern/barkpark/pull/36132), [#36140](https://github.com/FRIKKern/barkpark/pull/36140), [#36015](https://github.com/FRIKKern/barkpark/pull/36015), [#36071](https://github.com/FRIKKern/barkpark/pull/36071))
+- **Published views and privacy:** Follow links in the published view, open read-only papers and sheets, and keep private fields protected in previews and diffs. ([#35899](https://github.com/FRIKKern/barkpark/pull/35899), [#35912](https://github.com/FRIKKern/barkpark/pull/35912), [#35907](https://github.com/FRIKKern/barkpark/pull/35907), [#35937](https://github.com/FRIKKern/barkpark/pull/35937), [#36128](https://github.com/FRIKKern/barkpark/pull/36128))
+- **Portable content:** Keep layouts compatible with 1.19, validate nested Portable Text, and render terminal checklists with checkboxes. ([#36144](https://github.com/FRIKKern/barkpark/pull/36144), [#36137](https://github.com/FRIKKern/barkpark/pull/36137), [#35993](https://github.com/FRIKKern/barkpark/pull/35993))
+
 **Sunday 6 December.** Besides BarkUI's own, 108 pull requests merged. Barkpark gained a terminal UI stack on tui 0.2.1 — @barkpark/tui-kit, Studio TUI with 32 walks in CI, and the terminal desk redrawn with BarkUI's shared tokens — while the web desk added a calendar picker, Publish tooltips, Discard changes dialog, focused-field presence, published perspective and desk_default landing. Security fixes closed a high-severity Bulldocs draft-copy gap, locked down desk seats and redactions, and hardened Sheets exports and Next.js CSP; CI workflows folded into fewer jobs and a real next-sanity site now builds against Barkpark on main. [The full day](docs/news/2026-12-06.md)
 - **Terminal UI stack and Studio TUI:** BarkUI's 22 parts ported as @barkpark/tui-kit with API.md; Studio TUI runs the structure tool in a terminal with 32 CI walks; the terminal desk shares BarkUI's neutral skin and 1,110 tokens; bp doc groq --explain prints query plans ([#35812](https://github.com/FRIKKern/barkpark/pull/35812), [#35858](https://github.com/FRIKKern/barkpark/pull/35858), [#35905](https://github.com/FRIKKern/barkpark/pull/35905), [#35830](https://github.com/FRIKKern/barkpark/pull/35830), [#35734](https://github.com/FRIKKern/barkpark/pull/35734))
 - **Web desk, security and Sanity parity:** desk gets Open calendar, Publish tooltip, Discard changes, field presence, published perspective and desk_default; Bulldocs detached inserts copy published masters only; cut admin seats leave the desk and old views redact; /v1 refuses strings in Portable Text; range patch paths and next-sanity CI land ([#35800](https://github.com/FRIKKern/barkpark/pull/35800), [#35811](https://github.com/FRIKKern/barkpark/pull/35811), [#35998](https://github.com/FRIKKern/barkpark/pull/35998), [#36061](https://github.com/FRIKKern/barkpark/pull/36061), [#36076](https://github.com/FRIKKern/barkpark/pull/36076), [#35898](https://github.com/FRIKKern/barkpark/pull/35898), [#35988](https://github.com/FRIKKern/barkpark/pull/35988), [#35825](https://github.com/FRIKKern/barkpark/pull/35825), [#35896](https://github.com/FRIKKern/barkpark/pull/35896), [#35888](https://github.com/FRIKKern/barkpark/pull/35888), [#36037](https://github.com/FRIKKern/barkpark/pull/36037), [#35863](https://github.com/FRIKKern/barkpark/pull/35863), [#35948](https://github.com/FRIKKern/barkpark/pull/35948))
 - **Sheets, ONIX and lighter CI:** Sheets adds XMATCH, XLOOKUP search_mode, ISOWEEKNUM and OWASP CSV/Markdown hardening; 11 ONIX PRs carry DRM, cited content, ISNI and cover metadata; PR meta and four advisory workflows fold into single jobs ([#35626](https://github.com/FRIKKern/barkpark/pull/35626), [#35716](https://github.com/FRIKKern/barkpark/pull/35716), [#35854](https://github.com/FRIKKern/barkpark/pull/35854), [#35855](https://github.com/FRIKKern/barkpark/pull/35855), [#35758](https://github.com/FRIKKern/barkpark/pull/35758), [#35722](https://github.com/FRIKKern/barkpark/pull/35722), [#35805](https://github.com/FRIKKern/barkpark/pull/35805), [#35982](https://github.com/FRIKKern/barkpark/pull/35982), [#35987](https://github.com/FRIKKern/barkpark/pull/35987), [#35838](https://github.com/FRIKKern/barkpark/pull/35838), [#35839](https://github.com/FRIKKern/barkpark/pull/35839))
-
-**Saturday 5 December.** Besides BarkUI's own, 60 pull requests merged. The README is now Barkpark's full front door, with a status line per part, measured numbers and a quick start. Sanity's listen answers effectFormat=mendoza and its mutate route keys array items itself, and the terminal desk opens a singleton's own document, sorts lists as Studio does and saves numbers as numbers. Twelve pull requests bring Sheets formulas and Excel files closer to Excel, and ONIX export writes a book's languages, page counts, audiences, sales rights and edition. [The full day](docs/news/2026-12-05.md)
-- **Sanity's ways:** listen sends Mendoza apply and revert effects; mutate fills missing array _keys; a set through a cleared object builds it; the doc read takes a perspective stack; webhook and listen filters read before() and after() ([#35380](https://github.com/FRIKKern/barkpark/pull/35380), [#35301](https://github.com/FRIKKern/barkpark/pull/35301), [#35385](https://github.com/FRIKKern/barkpark/pull/35385), [#35459](https://github.com/FRIKKern/barkpark/pull/35459), [#35394](https://github.com/FRIKKern/barkpark/pull/35394))
-- **Terminal desk and bp:** a singleton opens its declared document; lists sort by the desk's orderings; number and date fields save typed; bulk unpublish asks for U twice; bp tinker runs GROQ; bp seed meets each field's bounds ([#35274](https://github.com/FRIKKern/barkpark/pull/35274), [#35340](https://github.com/FRIKKern/barkpark/pull/35340), [#35430](https://github.com/FRIKKern/barkpark/pull/35430), [#35354](https://github.com/FRIKKern/barkpark/pull/35354), [#35395](https://github.com/FRIKKern/barkpark/pull/35395), [#35577](https://github.com/FRIKKern/barkpark/pull/35577))
-- **Sheets, books and the front door:** TEXTSPLIT, Excel's SORT, wildcards in VLOOKUP and ROUND on the decimal view; ONIX writes languages, page counts, audiences, sales rights and edition; the README rewritten ([#35420](https://github.com/FRIKKern/barkpark/pull/35420), [#35408](https://github.com/FRIKKern/barkpark/pull/35408), [#35499](https://github.com/FRIKKern/barkpark/pull/35499), [#35552](https://github.com/FRIKKern/barkpark/pull/35552), [#35386](https://github.com/FRIKKern/barkpark/pull/35386), [#35480](https://github.com/FRIKKern/barkpark/pull/35480), [#35550](https://github.com/FRIKKern/barkpark/pull/35550), [#35555](https://github.com/FRIKKern/barkpark/pull/35555), [#33516](https://github.com/FRIKKern/barkpark/pull/33516))
 <!-- news:end -->
 
 [Earlier editions](CHANGELOG.md)
@@ -124,7 +119,7 @@ Start with [the docs](docs/INDEX.md), [AGENTS.md](AGENTS.md) and [CLAUDE.md](CLA
 | Project | What it does |
 |---|---|
 | [Barkpark](https://github.com/FRIKKern/barkpark) | The server, API and CLI. |
-| [Agility Editor](https://github.com/FRIKKern/agility-editor) | Visual page editing with blocks that carry their content across surfaces. |
+| [Agility Editor](https://github.com/FRIKKern/agility-editor) | True 1:1 visual editing built as web and adapted with taste for email, terminal, and documents. |
 | [Barkpark Studio](https://github.com/FRIKKern/barkpark-studio) | A browser desk for editing content side by side. |
 | [PortableDoc](https://github.com/FRIKKern/portable-doc) | One document format for apps and renderers. |
 | [Fluid Editor](https://github.com/FRIKKern/fluid-editor) | A responsive grid for moving and resizing page blocks. |
@@ -133,5 +128,12 @@ Start with [the docs](docs/INDEX.md), [AGENTS.md](AGENTS.md) and [CLAUDE.md](CLA
 | [Barkdown](https://github.com/FRIKKern/barkdown) | Notes, agents and browsing in one desktop app. |
 | [MinMacs](https://github.com/FRIKKern/minmacs) | A macOS menu bar app for Macs that run coding agents. |
 | [Supervision](https://github.com/FRIKKern/barkpark-supervision) | News, planning and oversight for the Barkpark family. |
+
+<p><picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/readme/park-scene-dark.svg">
+  <img src="docs/readme/park-scene-light.svg" width="768" alt="Maske trots through a Nordic park and sits beside a rose.">
+</picture></p>
+
+---
 
 Barkpark is licensed under [Apache-2.0](LICENSE). Maske and the knitted letters with their rose stitch are Barkpark house art.

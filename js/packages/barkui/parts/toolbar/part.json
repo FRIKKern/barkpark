@@ -11,7 +11,7 @@
   ],
   "notCovered": [
     {
-      "name": "vertical",
+      "name": "orientation=\"vertical\"",
       "why": "UI SDK's toolbar can run down a column (orientation vertical, moved by Up and Down); the stage holds only the row an editor's format bar is, so no light reads the column or its separator running across."
     },
     {
@@ -20,14 +20,16 @@
     },
     {
       "name": "menus and selects in the toolbar",
+      "case": true,
       "why": "A menu or select trigger can join the toolbar through ui-toolbar-button and open over the page; the format bar holds none, so the stage opens nothing in the top layer."
     },
     {
       "name": "the link's underline",
+      "case": true,
       "why": "UI SDK underlines a toolbar link; the check reads the line under its words as ink that is not the label's own (\"label is not drawn as itself\", 0.76), so the part takes the underline off and the link shows by its words and its role alone."
     },
     {
-      "name": "toggle groups",
+      "name": "ui-toggle-group",
       "why": "A ui-toggle-group can join the toolbar and share one value; the format bar's toggles each keep their own, so no light reads a group's joined edges."
     }
   ]
