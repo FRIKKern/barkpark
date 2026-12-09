@@ -12,8 +12,8 @@
    element holding an svg for one. Read-only takes no hover on the field; its button still works.
    At phone width the text is 1rem, the size UI SDK gives a coarse pointer, since this sheet's own size would win
    over UI SDK's there. Its states key only on markup the field and the password input write (data-visible,
-   data-readonly, data-disabled, data-invalid) and on :hover and :active. The check does not read the colour of
-   selected text or the browser's autofill fill; this part sets neither and claims neither. */
+   data-readonly, data-disabled, data-invalid) and on :hover and :active.
+   The check does not read the browser's autofill colours. */
 
 [data-password-row] {
   display: flex;

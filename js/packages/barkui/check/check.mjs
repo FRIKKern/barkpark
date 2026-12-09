@@ -33,9 +33,10 @@ function variableNames() {
 }
 
 // `surfaces: false` skips measuring the four unproved surfaces (a list of them measures base and those),
-// `motion: false` the reading with motion allowed, and `states: false` the real states held to their pins (the selftest skips each, except in the cases
-// that plant there; a list of selectors drives only the live controls they match, states.mjs, and the wide views are
-// then read in the drive's own skins alone, proofs.mjs's driveSkins);
+// `motion: false` skips the reading with motion allowed. `states: false` skips reading real states against their
+// pins. The selftest can also scope the state drive to a list of selectors or to { state, rows, cover? }, a state
+// and the selectors of its named rows (states.mjs). An explicit cover overrides the row selectors for the drive.
+// A scoped run reads wide views in the drive's skin alone (proofs.mjs).
 // `plantCss` is the selftest's planted sheet (see buildShowroom). `names` selects which parts a CI job presses
 // and reads (check/jobs.mjs). Every reading uses the full showroom with only that part and its follower drawn
 // (check/part-page.mjs). The other stages still connect, with every SDK module and demo running in showroom order.
@@ -108,19 +109,21 @@ export async function runCheck({ dir = partsDir, out = outDir, proofFile = proof
     return { ok: false, proof: null }
   }
   const proof = { ranAt: new Date().toISOString(), browser: `Chromium ${browser.version()}`, uiSdk: uiSdkVersion, foundation: built.foundation, parts: {}, errors: [] }
+  const stateScope = Array.isArray(states) ? { cover: states } : states && typeof states === 'object' ? states : null
   // Parts run AT_ONCE at a time, each in its own pages of the one browser, lightest first (check/jobs.mjs startOrder),
   // so a job's heaviest part starts last, as the others end; each part's lines print together when it ends, and
   // proof.json keeps the parts in folder order.
   const wide = only.includes('skins') || only.includes('schemes')
   const checkPart = async (part) => {
     const lines = []
-    const ctx = { browser, url: pathToFileURL(pages[part.name]).href, part: part.name, face: part.json.react ? 'react' : null, errors: [], log, colourNames: variableNames(), styles: styles[part.name], surfaces, motion, states, entries: judged.find((j) => j.name === part.name).entries, judged: new Set(), pairs: [] }
+    const ctx = { browser, url: pathToFileURL(pages[part.name]).href, part: part.name, face: part.json.react ? 'react' : null, errors: [], log, colourNames: variableNames(), styles: styles[part.name], surfaces, motion, states, stateScope, entries: judged.find((j) => j.name === part.name).entries, judged: new Set(), pairs: [] }
     lines.push(part.name)
     const lights = {}
     let measures = {}
     let paintFree = []
     let textOnly = []
     let steps = []
+    let undrivenRows = []
     let viewsLine = null
     let overlap = null
     const began = performance.now()
@@ -134,6 +137,7 @@ export async function runCheck({ dir = partsDir, out = outDir, proofFile = proof
           measures = looks.measures
           paintFree = looks.paintFree
           textOnly = looks.textOnly
+          undrivenRows = looks.undrivenRows
         }
         if (only.includes('phone')) lights.phone = await phone(ctx, part, skins, viewPages)
         if (only.includes('noscript')) lights.noscript = await noscript(ctx, part)
@@ -150,10 +154,10 @@ export async function runCheck({ dir = partsDir, out = outDir, proofFile = proof
     const offs = [...(overlap ? [overlap] : []), ...only.filter((k) => !lights[k].pass).map((k) => `${k}: ${lights[k].detail}`)]
     if (overlap) lines.push(`  ${overlap}`)
     // Coverage, once every light has read: a rule or a driven pair no judged reading saw fails the part.
-    const missed = LIGHT_NAMES.every((k) => only.includes(k)) && states && !Array.isArray(states) && !ctx.errors.length ? unread(ctx) : []
+    const missed = LIGHT_NAMES.every((k) => only.includes(k)) && states && !stateScope && !ctx.errors.length ? unread(ctx) : []
     for (const m of missed) lines.push(`  ${m}`)
-    // A light's own reason first: it names the cause; coverage names only what no reading saw.
-    const failed = ctx.errors[0] ?? offs[0] ?? missed[0]
+    // An uncovered selftest row fails first. Then a light's own reason precedes full rule coverage.
+    const failed = undrivenRows[0] ?? ctx.errors[0] ?? offs[0] ?? missed[0]
     for (const [k, l] of Object.entries(lights)) lines.push(`  ${l.pass && !failed ? 'on ' : 'OFF'} ${k}: ${l.detail}`)
     if (viewsLine) lines.push(`  ${viewsLine}`)
     if (lights.phone?.views) lines.push(`  ${lights.phone.views}`)
