@@ -93,6 +93,41 @@ defmodule BarkparkWeb.Studio.StudioBetaPeerSaveTest do
     assert stored_text() == %{"p1" => "One", "p2" => "Two B then A"}
   end
 
+  test "a retry from another session keeps the original snapshot order", %{conn: conn, rev: base} do
+    tab_a = open_beta(conn)
+    tab_b = open_beta(conn)
+
+    first_id = save(tab_a, base, "p1", "One A")
+
+    assert_reply(tab_a, %{
+      saved: true,
+      request_id: ^first_id,
+      rev: first_rev,
+      snapshot_order: [first_epoch, _] = first_order
+    })
+
+    later_id = save(tab_b, first_rev, "p2", "Two B")
+
+    assert_reply(tab_b, %{
+      saved: true,
+      request_id: ^later_id,
+      snapshot_order: [later_epoch, _]
+    })
+
+    refute first_epoch == later_epoch
+    save(tab_b, base, "p1", "One A", first_id)
+
+    assert_reply(tab_b, %{
+      saved: true,
+      request_id: ^first_id,
+      replayed: true,
+      rev: ^first_rev,
+      snapshot_order: ^first_order
+    })
+
+    assert stored_text() == %{"p1" => "One A", "p2" => "Two B"}
+  end
+
   defp open_beta(conn) do
     {:ok, view, _} = live(conn, scoped_studio("/d/#{@dataset}/studio/#{@type_name}/#{@doc_id}"))
     view |> element(~s([data-test-id="editor-mode-beta"])) |> render_click()
@@ -114,9 +149,7 @@ defmodule BarkparkWeb.Studio.StudioBetaPeerSaveTest do
     order
   end
 
-  defp save(view, rev, id, text) do
-    request_id = Ecto.UUID.generate()
-
+  defp save(view, rev, id, text, request_id \\ Ecto.UUID.generate()) do
     render_hook(view, "paper-op", %{
       "request_id" => request_id,
       "if_rev" => rev,

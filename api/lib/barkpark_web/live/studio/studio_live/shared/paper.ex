@@ -2342,7 +2342,8 @@ defmodule BarkparkWeb.Studio.StudioLive.Shared.Paper do
   defp document_op_once(socket, doc, type, dataset, op) do
     op = stable_request_op(op, op["request_id"])
     source = Map.get(op, @server_form_source)
-    opts = Shared.hook_opts(socket) ++ [if_rev: op["if_rev"]]
+    opts = [if_rev: op["if_rev"], snapshot_order: document_snapshot_order(socket)]
+    opts = Shared.hook_opts(socket) ++ opts
 
     result =
       if is_map(source) do
@@ -2374,15 +2375,14 @@ defmodule BarkparkWeb.Studio.StudioLive.Shared.Paper do
         socket =
           socket
           |> sync_editor_blocks(op["request_id"])
-          |> assign(save_status: "Auto-saved")
-          |> assign(last_paper_save_ok?: true)
+          |> assign(save_status: "Auto-saved", last_paper_save_ok?: true)
 
         result = %{
           saved: true,
           request_id: op["request_id"],
           replayed: outcome == :replayed,
           rev: receipt.rev,
-          snapshot_order: if(outcome == :applied, do: document_snapshot_order(socket))
+          snapshot_order: Map.get(receipt, :snapshot_order)
         }
 
         assign(socket,
