@@ -12,7 +12,8 @@ defmodule Barkpark.PortableDoc.HtmlSanitizerFixedPointTest do
   The corpus is the review's: the 81 hand-picked fragments and 4,000 random
   nestings over kept, unwrapped and void elements, with the review's seed.
   """
-  use ExUnit.Case, async: true
+  # The log absence assertion needs a capture free of logs from concurrent tests.
+  use ExUnit.Case, async: false
 
   import ExUnit.CaptureLog
 
