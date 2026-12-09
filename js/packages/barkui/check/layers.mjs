@@ -178,10 +178,7 @@ const said = ({ kind, at }) => (kind === 'frame' ? FRAME(at) : kind === 'call' ?
 /** Build fragment contexts and copies with the same namespace, prefix, and local name as the DOM. */
 function fragmentElements() {
   const apply = Reflect.apply
-  const { createElementNS } = Document.prototype
-  const parse = Element.prototype.setHTMLUnsafe
-  const { removeChild } = Node.prototype
-  const firstChild = Object.getOwnPropertyDescriptor(Node.prototype, 'firstChild').get
+  const { createElement, createElementNS } = Document.prototype
   const { includes } = String.prototype
   const htmlNS = 'http://www.w3.org/1999/xhtml'
   return (doc, ns, name, prefix = null, options) => {
@@ -196,9 +193,7 @@ function fragmentElements() {
         if (error.name !== 'InvalidCharacterError') throw error
       }
     }
-    const container = apply(createElementNS, doc, [htmlNS, 'div', options])
-    apply(parse, container, [`<${name}></${name}>`])
-    return apply(removeChild, container, [apply(firstChild, container, [])])
+    return apply(createElement, doc, [name, options])
   }
 }
 
@@ -391,8 +386,13 @@ function census(placement, script, fragmentElements) {
         if (ns) {
           node = fragmentElement(doc, ns, name, prefix)
           for (const [attrNS, key, value] of data) {
-            if (attrNS === null) node.setAttribute(key, value)
-            else node.setAttributeNS(attrNS, key, value)
+            try {
+              if (attrNS === null) node.setAttribute(key, value)
+              else node.setAttributeNS(attrNS, key, value)
+            } catch (error) {
+              // The HTML tokenizer accepts names such as =marker that the attribute APIs reject.
+              if (error.name !== 'InvalidCharacterError') throw error
+            }
           }
           host.appendChild(node)
         } else if (name === '#text') {
@@ -429,11 +429,19 @@ function census(placement, script, fragmentElements) {
     if (document.documentElement) take(document.documentElement)
     const stage = document.querySelector(`[data-part="${CSS.escape(part)}"]`)
     const named = new Set(boxes.map((s) => stage?.querySelector(s)).filter(Boolean))
+    const namesSnapshot = (el) => {
+      if (!stage || !boxes.length) return false
+      // A parsed box may have moved out of its shadow root and into the stage.
+      const scope = el.ownerDocument.importNode(stage, false)
+      const copy = scope.appendChild(el.cloneNode(true))
+      return boxes.some((s) => scope.querySelector(s) === copy)
+    }
     const out = []
     const copies = []
     for (const [el, { of, kind, snapshot }] of seen) {
       if (told.has(el) || (of !== null && of !== part) || named.has(el)) continue
-      if (kind === 'can' && !el.isConnected && of === part && boxes.some((s) => el.matches(s))) continue
+      if (kind === 'can' && !el.isConnected && of === part &&
+          (snapshot ? namesSnapshot(el) : boxes.some((s) => el.matches(s)))) continue
       told.add(el)
       const finding = { kind, at: kind === 'call' ? el : describe(el) }
       if (snapshot) copies.push(finding)
@@ -1023,16 +1031,15 @@ function tellRoots(fragmentElements) {
       }
       const htmlString = trusted ? apply(trustedHTMLString, args[0], []) : null
       const effectiveHTML = () => htmlString ?? pass.html ?? pass.input
-      // Chromium's dictionary overload parses in a template document with scripting disabled.
-      const scripted = (html) => scriptsAllowed && args.length === 1 &&
-        (ns === htmlNS && name === 'noscript' || apply(match, noscriptTag, [html]))
       // The live document supplies scripting and the receiver's registry. A declarative root can
       // use the document registry even when the detached parser's host has a scoped registry.
       const registry = () => registryOf ? apply(registryOf, this, []) : globalRegistry
       const scoped = registry() !== globalRegistry
       const mayChangeHTML = pass && defaultPolicy && apply(defaultPolicy, trustedTypes, [])
-      const needsRegistry = apply(match, shadowDeclaration, [effectiveHTML()]) && disabledIn(globalRegistry).length
-      if (scoped || scripted(effectiveHTML()) || (scriptsAllowed && args.length === 1 && (mayChangeHTML || needsRegistry))) {
+      const hasNoscript = ns === htmlNS && name === 'noscript' || apply(match, noscriptTag, [effectiveHTML()])
+      const needsRegistry = apply(match, shadowDeclaration, [effectiveHTML()]) &&
+        (dictionaryOptions || disabledIn(globalRegistry).length)
+      if (scoped || (scriptsAllowed && (hasNoscript || mayChangeHTML || needsRegistry))) {
         let replayTarget
         let replaySanitizer
         let globalShadowDisabled, scopedShadowDisabled
@@ -1057,7 +1064,7 @@ function tellRoots(fragmentElements) {
           const tree = replayTarget.target
           const host = inShadow ? apply(hostOf, tree, []) : tree
           const request = {
-            __proto__: null, html, ns, name, inShadow, quirks, scripted: scriptsAllowed && args.length === 1,
+            __proto__: null, html, ns, name, inShadow, quirks, scripted: scriptsAllowed,
             form: !!parentOf(host), encoding: apply(getAttributeNS, host, [null, 'encoding']),
             options: args.length > 1, sanitizer: replaySanitizer,
             globalShadowDisabled, scopedShadowDisabled,
@@ -1182,6 +1189,7 @@ function parseSnapshot(fragmentElements, request) {
   if (encoding !== null) host.setAttribute('encoding', encoding)
   if (form) doc.createElementNS(htmlNS, 'form').appendChild(host)
   const target = inShadow ? host.attachShadow({ mode: 'open', customElementRegistry: registry }) : host
+  // Keep the caller's overload. Chromium decides whether its sanitizer requires an inert document.
   if (options) target.setHTMLUnsafe(html, { sanitizer })
   else target.setHTMLUnsafe(html)
 

@@ -1250,12 +1250,18 @@ async function setHTMLUnsafeParity() {
       (page, ref, census) => namedPolicyNoscriptParity(page, ref, census, 'head'),
       (page, ref, census) => namedPolicyNoscriptParity(page, ref, census, 'body'),
       scriptedFragmentMutationParity, largeFragmentParity,
-      shadowDisabledFragmentParity, colonFragmentParity, namedSnapshotBoxParity,
+      shadowDisabledFragmentParity, colonFragmentParity,
+      namedPolicyColonFragmentParity, unusualAttributeSnapshotParity, namedSnapshotBoxParity,
     ]) {
       if (!await check(page, ref, census)) ok = false
     }
-    if (errors.length) console.log(`    page errors: ${JSON.stringify(errors)}`)
-    return ok && !errors.length
+    if (errors.length) {
+      console.log(`    page errors: ${JSON.stringify(errors)}`)
+      ok = false
+    }
+    // This probe compares upgrade errors with the native page.
+    if (!await emptyOptionsShadowDisabledParity(page, ref, census)) ok = false
+    return ok
   } finally {
     await browser.close()
   }
@@ -1331,6 +1337,39 @@ function shadowDisabledFragmentParity(page, ref, census) {
   }, [NOT_PLACEMENT('span#scoped-shadow-allowed "Visible"', 'color')])
 }
 
+async function emptyOptionsShadowDisabledParity(page, ref, census) {
+  const probe = (scoped) => {
+    const stage = document.querySelector('main')
+    const registry = scoped ? new CustomElementRegistry() : customElements
+    registry.define('x-no-shadow', class extends HTMLElement {
+      static disabledFeatures = ['shadow']
+    })
+    const errors = []
+    window.addEventListener('error', (event) => errors.push(event.message))
+    const target = scoped ? stage.attachShadow({ mode: 'open', customElementRegistry: registry }) : stage
+    target.setHTMLUnsafe('<x-no-shadow><template shadowrootmode="open">' +
+      '<span id="inert-with-options" style="color:red">Inert</span></template></x-no-shadow>', {})
+    const host = target.firstElementChild
+    const content = host.shadowRoot ?? host.firstElementChild?.content
+    return [host.shadowRoot === null, content?.firstElementChild?.style.color, errors]
+  }
+  const url = 'data:text/html,<!doctype html><main data-part="button"></main>'
+  const same = (a, b) => JSON.stringify(a) === JSON.stringify(b)
+  let ok = true
+  for (const scoped of [false, true]) {
+    await Promise.all([ref.goto(url), page.goto(url)])
+    const native = await ref.evaluate(probe, scoped)
+    const watched = await page.evaluate(probe, scoped)
+    // Chromium 153 defaults the dictionary's sanitizer to an empty config.
+    const expectedStyles = native[0] ? [] : [NOT_PLACEMENT('span#inert-with-options "Inert"', 'color')]
+    const styles = await census.placement('button')
+    if (native[1] === 'red' && same(watched, native) && same(styles, expectedStyles)) continue
+    console.log(`    empty options with a ${scoped ? 'scoped' : 'global'} shadow-disabled definition: native ${JSON.stringify(native)}, watched ${JSON.stringify(watched)}, placement ${JSON.stringify(styles)}`)
+    ok = false
+  }
+  return ok
+}
+
 async function colonFragmentParity(page, ref, census) {
   const url = 'data:text/html,<!doctype html><main data-part="button"><xml:note></xml:note></main>'
   await Promise.all([ref.goto(url), page.goto(url)])
@@ -1390,6 +1429,43 @@ async function colonFragmentParity(page, ref, census) {
   return false
 }
 
+async function namedPolicyColonFragmentParity(page, ref, census) {
+  const csp = '<meta http-equiv="Content-Security-Policy" content="require-trusted-types-for \'script\'; trusted-types placement-test">'
+  const probe = () => {
+    const target = document.querySelector('main').appendChild(document.createElement('xml:note'))
+    const policy = trustedTypes.createPolicy('placement-test', { createHTML: (html) => html })
+    try {
+      target.setHTMLUnsafe(policy.createHTML('<div><template shadowrootmode="open">' +
+        '<span id="policy-colon" style="color:red" popover="manual">Note</span></template></div>'))
+      return [target.localName, target.firstElementChild.shadowRoot.firstElementChild.textContent]
+    } catch (error) {
+      return error.name
+    }
+  }
+  const at = 'span#policy-colon "Note"'
+  const parsed = await fragmentParity(page, ref, census, 'colon context with a named HTML policy', probe,
+    ['xml:note', 'Note'], [NOT_PLACEMENT(at, 'color')], '<!doctype html>' + csp)
+  const boxes = await census({ name: 'button', json: {} })
+  const found = JSON.stringify(boxes) === JSON.stringify([UNNAMED_CAN(at)])
+  if (!found) console.log(`    colon context layer findings: ${JSON.stringify(boxes)}`)
+  return parsed && found
+}
+
+async function unusualAttributeSnapshotParity(page, ref, census) {
+  try {
+    return await fragmentParity(page, ref, census, 'tokenizer-only attribute name in a shadow snapshot', () => {
+      const stage = document.querySelector('main')
+      stage.setHTMLUnsafe('<noscript></noscript><div><template shadowrootmode="open">' +
+        '<span =marker id="odd-attribute" style="color:red">Styled</span></template></div>')
+      const span = stage.lastElementChild.shadowRoot.firstElementChild
+      return [span.getAttribute('=marker'), span.style.color]
+    }, ['', 'red'], [NOT_PLACEMENT('span#odd-attribute "Styled"', 'color')])
+  } catch (error) {
+    console.log(`    tokenizer-only attribute name in a shadow snapshot: ${error.message}`)
+    return false
+  }
+}
+
 async function namedSnapshotBoxParity(page, ref, census) {
   const probe = () => {
     const stage = document.querySelector('main')
@@ -1403,7 +1479,7 @@ async function namedSnapshotBoxParity(page, ref, census) {
     return stage.querySelector(':scope > .menu[data-menu]')?.textContent
   }
   const moved = await fragmentParity(page, ref, census, 'a named popover moved from a parsed shadow root', probe, 'Menu', [])
-  const boxes = await census({ name: 'button', json: { layers: [{ box: '.menu[data-menu]' }] } })
+  const boxes = await census({ name: 'button', json: { layers: [{ box: ':scope > .menu[data-menu]' }] } })
   if (boxes.length) console.log(`    named box findings: ${JSON.stringify(boxes)}`)
   return moved && !boxes.length
 }
