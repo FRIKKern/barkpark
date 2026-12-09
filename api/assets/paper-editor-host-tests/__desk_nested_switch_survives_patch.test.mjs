@@ -9,10 +9,19 @@ const liveView = read("../../priv/static/assets/phoenix_live_view.js");
 const pendingSwitch = read("../../priv/static/assets/bp-pending-switch.js");
 const layout = read("../../lib/barkpark_web/layouts/root.html.heex");
 const patchHook = layout.match(/onBeforeElUpdated: (\(fromEl, toEl\) => \{[\s\S]*?\n        \}),/)[1];
+const typedRows = JSON.parse(read("./fixtures/nested-switch-rows.json"));
 const rowName = (index) => `doc[rows][${index}].flag`;
+
+// ArrayFieldTest checks these row IDs and inputs against the Phoenix render.
+function renderTypedRows(checked, rows) {
+  return rows.map(({ id, inputs }) => `<details open id="${id}">${
+    checked ? inputs.replace('data-switch-value="false"', 'checked data-switch-value="true"') : inputs
+  }</details>`).join("");
+}
 
 function page(t, {
   change = "nested-change", mode = "keyed", initialRows = ["flag"], debounce = false,
+  renderRows,
 } = {}) {
   const { window } = new JSDOM('<div id="root" data-phx-session="session"></div>', {
     runScripts: "outside-only",
@@ -31,7 +40,7 @@ function page(t, {
   window.BarkparkTrackSwitchDebounce(socket);
   const view = socket.newRootView(window.document.getElementById("root"));
   const render = (checked, rows = initialRows) => {
-    const inputs = rows.map((row, index) => {
+    const inputs = renderRows ? renderRows(checked, rows) : rows.map((row, index) => {
       const name = rowName(index);
       const id = mode === "keyed" ? row : index;
       return `<div id="row-${id}">
@@ -59,10 +68,12 @@ function page(t, {
   view.channel.push = (kind, payload) => {
     assert.equal(kind, "event");
     const handlers = {};
+    const values = new URLSearchParams(payload.value);
     posts.push({
       event: payload.event,
       target: payload.meta._target,
-      checked: new URLSearchParams(payload.value).getAll(payload.meta._target).at(-1),
+      checked: values.getAll(payload.meta._target).at(-1),
+      values,
       reply: (checked, rows) => handlers.ok({ diff: { 0: render(checked, rows) } }),
       fail: () => handlers.error({ reason: "test refused the push" }),
     });
@@ -75,17 +86,63 @@ function page(t, {
     return push;
   };
 
-  const inputAt = (index) =>
-    window.document.querySelector(`input[type="checkbox"][name="${rowName(index)}"]`);
+  const inputAt = (index) => window.document.querySelectorAll('input[type="checkbox"]')[index];
   const checkbox = inputAt(0);
   checkbox.focus();
   const title = window.document.querySelector('input[name="doc[title]"]');
   const changeTitle = () => title.dispatchEvent(new window.Event("input", { bubbles: true }));
   return {
     checkbox, inputAt, changeTitle, posts, view, join,
-    patch: (checked) => view.update({ 0: render(checked) }, []),
+    patch: (checked, rows) => view.update({ 0: render(checked, rows) }, []),
   };
 }
+
+test("a typed row's nested switch keeps its pending display through a peer's removal", async (t) => {
+  const { inputAt, posts, patch } = page(t, {
+    initialRows: typedRows.beforeMove, renderRows: renderTypedRows,
+  });
+  const target = inputAt(1);
+  target.setAttribute("phx-debounce", "blur");
+  target.focus();
+  target.click();
+  assert.equal(posts.length, 0);
+
+  patch(false, typedRows.afterMove);
+  const moved = inputAt(0);
+  assert.equal(moved.name, "doc[rows][0].settings.flag");
+  assert.equal(moved.checked, true, "the pending click follows the moved row");
+  assert.equal(moved, target);
+
+  moved.focus();
+  moved.blur();
+  assert.deepEqual(posts.map(({ target, checked }) => [target, checked]), [
+    ["doc[rows][0].settings.flag", "true"],
+  ]);
+  assert.equal(posts[0].values.get("doc[rows][0]._key"), "target");
+  posts[0].reply(true, typedRows.afterMove);
+  await Promise.resolve();
+  assert.equal(moved.dataset.switchValue, "true");
+  assert.equal(moved.checked, true, "the save lands on the moved row");
+  patch(false, typedRows.afterMove);
+  assert.equal(moved.checked, false, "the pending click settles on acknowledgment");
+});
+
+test("a visibility flip keeps a pending click off an array at a colliding sanitized path", (t) => {
+  const { checkbox, inputAt, posts, patch } = page(t, {
+    initialRows: typedRows.beforeFlip, renderRows: renderTypedRows,
+  });
+  checkbox.setAttribute("phx-debounce", "blur");
+  checkbox.click();
+  assert.equal(checkbox.checked, true);
+  assert.equal(posts.length, 0);
+
+  patch(false, typedRows.afterFlip);
+  const revealed = inputAt(0);
+  assert.equal(revealed.name, "doc[settings].a.b.rows[0].settings.flag");
+  assert.equal(revealed.checked, false, "the other array shows its own value");
+  checkbox.blur();
+  assert.equal(posts.length, 0);
+});
 
 for (const change of ["", "nested-change"]) {
   test(`an earlier reply preserves a later row-switch click (${change || "autosave"})`, async (t) => {

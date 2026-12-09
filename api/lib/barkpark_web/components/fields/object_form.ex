@@ -37,7 +37,7 @@ defmodule BarkparkWeb.Components.Fields.ObjectForm do
   attr :warnings, :map, default: %{}
   attr :on_change, :string, default: nil
   attr :switch_doc, :string, default: nil
-  attr :switch_row_keys, :list, default: []
+  attr :switch_id_base, :list, default: []
   attr :on_reorder, :string, default: "array_op"
   attr :plugin_name, :string, default: "core"
   attr :readonly, :boolean, default: false
@@ -62,7 +62,7 @@ defmodule BarkparkWeb.Components.Fields.ObjectForm do
       |> Map.put_new(:warnings, %{})
       |> Map.put_new(:on_change, nil)
       |> Map.put_new(:switch_doc, nil)
-      |> Map.put_new(:switch_row_keys, [])
+      |> Map.put_new(:switch_id_base, [])
       |> Map.put_new(:on_reorder, "array_op")
       |> Map.put_new(:target, nil)
       |> Map.put_new(:plugin_name, "core")
@@ -88,7 +88,7 @@ defmodule BarkparkWeb.Components.Fields.ObjectForm do
           warnings={@warnings}
           on_change={@on_change}
           switch_doc={@switch_doc}
-          switch_row_keys={@switch_row_keys}
+          switch_id_base={@switch_id_base}
           on_reorder={@on_reorder}
           target={@target}
           plugin_name={@plugin_name}

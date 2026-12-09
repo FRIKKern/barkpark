@@ -16,6 +16,16 @@ defmodule BarkparkWeb.Studio.NestedSwitchSaveTest do
     type = "nested_switch_#{n}"
     id = "nested-switch-#{n}"
 
+    row = %{"name" => "row", "type" => "composite", "fields" => [@flag]}
+
+    of =
+      if context[:typed] do
+        settings = %{"name" => "settings", "type" => "composite", "fields" => [@flag]}
+        [Map.put(row, "fields", [settings])]
+      else
+        row
+      end
+
     {:ok, _} =
       Content.upsert_schema(
         %{
@@ -28,7 +38,7 @@ defmodule BarkparkWeb.Studio.NestedSwitchSaveTest do
             %{
               "name" => "rows",
               "type" => "arrayOf",
-              "of" => %{"name" => "row", "type" => "composite", "fields" => [@flag]}
+              "of" => of
             }
           ]
         },
@@ -63,6 +73,48 @@ defmodule BarkparkWeb.Studio.NestedSwitchSaveTest do
      type: type,
      id: id,
      path: path}
+  end
+
+  @tag typed: true,
+       rows: [
+         %{"_key" => "first", "_type" => "row", "settings" => %{"flag" => false}},
+         %{"_key" => "target", "_type" => "row", "settings" => %{"flag" => false}}
+       ]
+  test "a switch inside a typed row's keyless object keeps its id when B removes a preceding row",
+       c do
+    a = open(c)
+    b = open(c)
+    old_name = "doc[rows][1].settings.flag"
+    new_name = "doc[rows][0].settings.flag"
+    [id] = switch_attribute(a, checkbox_named(old_name), "id")
+    marks = EditorPost.marks(a)
+
+    EditorPost.press(b, "array_op", %{
+      "action" => "remove_row",
+      "field" => "rows",
+      "path" => "doc[rows]",
+      "index" => "0",
+      "key" => "first"
+    })
+
+    assert eventually(fn -> not has_element?(a, checkbox_named(old_name)) end)
+    assert has_element?(a, checkbox_named(new_name) <> ~s([data-switch-value="false"]))
+    moved_id = switch_attribute(a, checkbox_named(new_name), "id")
+
+    EditorPost.hook(
+      a,
+      "autosave",
+      %{
+        "doc[rows][1]._key" => "target",
+        old_name => "true",
+        "_target" => [old_name]
+      },
+      marks
+    )
+
+    {doc, _, _} = Content.fetch_doc_with_draft(c.type, c.id, @dataset)
+    assert [%{"_key" => "target", "settings" => %{"flag" => true}}] = doc.content["rows"]
+    assert [id] == moved_id
   end
 
   for {field, name} <- [{"settings", "doc[settings].flag"}, {"rows", "doc[rows][0].flag"}] do
@@ -114,7 +166,8 @@ defmodule BarkparkWeb.Studio.NestedSwitchSaveTest do
   end
 
   for {kind, keys, action, index, row_identity} <- [
-        {"keyed", ["first", "target", "third"], "move_up", 1, ~s(["target"])},
+        {"keyed", ["first", "target", "third"], "move_up", 1,
+         ~s(["doc[rows]",["target"],"flag"])},
         {"keyless", [nil, nil, nil], "remove_row", 0, ""},
         {"duplicate keys", ["first", "shared", "shared"], "remove_row", 0, ""}
       ] do
@@ -173,14 +226,18 @@ defmodule BarkparkWeb.Studio.NestedSwitchSaveTest do
   end
 
   defp switch_selector(index),
-    do: ~s(#editor-form input[type="checkbox"][name="doc[rows][#{index}].flag"])
+    do: checkbox_named("doc[rows][#{index}].flag")
 
-  defp switch_identity(view, selector) do
+  defp checkbox_named(name), do: ~s(#editor-form input[type="checkbox"][name="#{name}"])
+
+  defp switch_identity(view, selector), do: switch_attribute(view, selector, "data-switch-row")
+
+  defp switch_attribute(view, selector, attribute) do
     view
     |> element(selector)
     |> render()
     |> LazyHTML.from_fragment()
-    |> LazyHTML.attribute("data-switch-row")
+    |> LazyHTML.attribute(attribute)
   end
 
   defp open(c) do

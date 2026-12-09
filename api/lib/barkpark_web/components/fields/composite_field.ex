@@ -39,7 +39,7 @@ defmodule BarkparkWeb.Components.Fields.CompositeField do
   attr :warnings, :map, default: %{}
   attr :on_change, :string, default: nil
   attr :switch_doc, :string, default: nil
-  attr :switch_row_keys, :list, default: []
+  attr :switch_id_base, :list, default: []
   attr :plugin_name, :string, default: "core"
   attr :path, :string, default: ""
   attr :readonly, :boolean, default: false
@@ -76,7 +76,7 @@ defmodule BarkparkWeb.Components.Fields.CompositeField do
       |> Map.put_new(:warnings, %{})
       |> Map.put_new(:on_change, nil)
       |> Map.put_new(:switch_doc, nil)
-      |> Map.put_new(:switch_row_keys, [])
+      |> Map.put_new(:switch_id_base, [])
       |> Map.put_new(:plugin_name, "core")
       |> Map.put_new(:path, "")
       |> Map.put_new(:readonly, false)
@@ -104,7 +104,7 @@ defmodule BarkparkWeb.Components.Fields.CompositeField do
           tabs_id={@tabs_id} path={@path} readonly={@readonly} on_change={@on_change} plugin_name={@plugin_name}
             dataset={@dataset} scope_prefix={@scope_prefix} api_token_raw={@api_token_raw} root={@root} row_mounts={@row_mounts}
             on_reorder={@on_reorder} target={@target} id_base={@id_base} switch_doc={@switch_doc}
-            switch_row_keys={@switch_row_keys}
+            switch_id_base={@switch_id_base}
         />
       <% @depth >= 2 -> %>
         <details class="bp-field bp-field-composite" data-field-type="composite" data-field-name={@field.name} data-level={@depth} open>
@@ -115,7 +115,7 @@ defmodule BarkparkWeb.Components.Fields.CompositeField do
             tabs_id={@tabs_id} path={@path} readonly={@readonly} on_change={@on_change} plugin_name={@plugin_name}
             dataset={@dataset} scope_prefix={@scope_prefix} api_token_raw={@api_token_raw} root={@root} row_mounts={@row_mounts}
             on_reorder={@on_reorder} target={@target} id_base={@id_base} switch_doc={@switch_doc}
-            switch_row_keys={@switch_row_keys}
+            switch_id_base={@switch_id_base}
           />
         </details>
       <% true -> %>
@@ -127,7 +127,7 @@ defmodule BarkparkWeb.Components.Fields.CompositeField do
             tabs_id={@tabs_id} path={@path} readonly={@readonly} on_change={@on_change} plugin_name={@plugin_name}
             dataset={@dataset} scope_prefix={@scope_prefix} api_token_raw={@api_token_raw} root={@root} row_mounts={@row_mounts}
             on_reorder={@on_reorder} target={@target} id_base={@id_base} switch_doc={@switch_doc}
-            switch_row_keys={@switch_row_keys}
+            switch_id_base={@switch_id_base}
           />
         </fieldset>
     <% end %>
@@ -172,7 +172,7 @@ defmodule BarkparkWeb.Components.Fields.CompositeField do
   attr :readonly, :boolean, required: true
   attr :on_change, :string, default: nil
   attr :switch_doc, :string, default: nil
-  attr :switch_row_keys, :list, default: []
+  attr :switch_id_base, :list, default: []
   attr :plugin_name, :string, default: "core"
   attr :dataset, :string, default: "production"
   attr :scope_prefix, :string, default: ""
@@ -365,7 +365,7 @@ defmodule BarkparkWeb.Components.Fields.CompositeField do
       target: Map.get(assigns, :target),
       id_base: child_id_base(assigns, sub.name),
       switch_doc: assigns[:switch_doc],
-      switch_row_keys: assigns.switch_row_keys
+      switch_id_base: switch_child_base(assigns.switch_id_base, sub.name)
     }
 
     composite_field(sub_assigns)
@@ -390,7 +390,7 @@ defmodule BarkparkWeb.Components.Fields.CompositeField do
       target: Map.get(assigns, :target),
       id_base: child_id_base(assigns, sub.name),
       switch_doc: assigns[:switch_doc],
-      switch_row_keys: assigns.switch_row_keys
+      switch_id_base: switch_child_base(assigns.switch_id_base, sub.name)
     }
 
     ArrayField.array_field(sub_assigns)
@@ -544,11 +544,11 @@ defmodule BarkparkWeb.Components.Fields.CompositeField do
       field: sub,
       value: get_value(assigns.value, sub.name, ""),
       input_name: child_path(assigns.path, sub.name),
-      input_id: row_leaf_id(assigns, sub.name),
+      input_id: leaf_id(assigns, sub),
       on_change: assigns.on_change,
       readonly: assigns.readonly,
       switch_doc: assigns[:switch_doc],
-      switch_row_keys: assigns.switch_row_keys
+      switch_id_base: assigns.switch_id_base
     }
 
     leaf_input(leaf_assigns)
@@ -617,7 +617,7 @@ defmodule BarkparkWeb.Components.Fields.CompositeField do
         checked={@checked}
         data-switch-value={to_string(@checked)}
         data-switch-doc={@switch_doc}
-        data-switch-row={switch_row_identity(@switch_row_keys)}
+        data-switch-row={switch_row_identity(@switch_id_base, @field.name)}
         phx-change={@on_change}
         disabled={@readonly}
       />
@@ -724,10 +724,13 @@ defmodule BarkparkWeb.Components.Fields.CompositeField do
     """
   end
 
+  defp switch_child_base([_ | _] = base, child), do: [child | base]
+  defp switch_child_base(base, _child), do: base
+
   # Switches outside arrays omit the marker. An ambiguous row draws it empty.
-  defp switch_row_identity([]), do: nil
-  defp switch_row_identity(nil), do: ""
-  defp switch_row_identity(keys), do: keys |> Enum.reverse() |> Jason.encode!()
+  defp switch_row_identity([], _field), do: nil
+  defp switch_row_identity(nil, _field), do: ""
+  defp switch_row_identity(base, field), do: [field | base] |> Enum.reverse() |> Jason.encode!()
 
   # Name-based heuristic: ONIX types numeric fields as `string` (e.g.
   # `priceAmount`, `editionNumber`, `prizeYear`, ~30 fields). Renderer
@@ -993,13 +996,23 @@ defmodule BarkparkWeb.Components.Fields.CompositeField do
   defp row_leaf_id(assigns, child),
     do: rt_input_id(assigns, child, get_value(assigns.value, "_key", nil))
 
-  # The label's `for`: the input's id, for the subfields drawn under
-  # `row_leaf_id/2`.
+  # Typed rows have no desk id_base. Give their tracked switches a DOM id
+  # that survives moves and distinguishes paths that sanitize to the same id.
+  defp leaf_id(
+         %{id_base: nil, switch_doc: doc, switch_id_base: [_ | _] = base},
+         %{type: "boolean", name: name}
+       )
+       when is_binary(doc),
+       do: "bp-switch-" <> Base.url_encode64(switch_row_identity(base, name), padding: false)
+
+  defp leaf_id(assigns, sub), do: row_leaf_id(assigns, sub.name)
+
+  # The label's `for` matches the id rendered by the subfield.
   defp label_for(assigns, %{type: type} = sub)
        when type in ~w(composite arrayOf codelist localizedText image reference),
        do: sub_id(assigns, sub.name)
 
-  defp label_for(assigns, sub), do: row_leaf_id(assigns, sub.name)
+  defp label_for(assigns, sub), do: leaf_id(assigns, sub)
 
   # A row's rich text editor. In the desk's dialog a key rows share was
   # named by the row's index (`ArrayField.item_stem/4`), so another editor's
