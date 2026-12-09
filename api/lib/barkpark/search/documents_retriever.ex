@@ -162,8 +162,8 @@ defmodule Barkpark.Search.DocumentsRetriever do
     # filtered match.
     filter_map = Keyword.get(opts, :filter_map)
     filtered? = is_map(filter_map) and map_size(filter_map) > 0
-    text_base = base
-    base = apply_field_filters(base, filter_map, type, scope, opts)
+    text_base = Barkpark.Content.BoundBodyQuery.scope(base, type, scope, opts)
+    base = apply_field_filters(text_base, filter_map, type, scope, opts)
 
     with_trgm_thresholds(browse?, config, relaxed, fn ->
       # Count + all four facet dimensions in ONE round trip over the match set

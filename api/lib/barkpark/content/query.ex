@@ -18,7 +18,7 @@ defmodule Barkpark.Content.Query do
 
   import Ecto.Query
   alias Barkpark.Repo
-  alias Barkpark.Content.{Document, DraftId, Schema, TagDocsPage, Today}
+  alias Barkpark.Content.{BoundBodyQuery, Document, DraftId, Schema, TagDocsPage, Today}
   alias Barkpark.Content.Query.{DraftShadow, StructuralReferences}
 
   import Barkpark.Content.WriteScope, only: [scope_to_dataset: 3]
@@ -763,14 +763,13 @@ defmodule Barkpark.Content.Query do
 
   # The matched rows, one per logical document, as a plain `Document` query.
   defp collapse_rows(type, dataset, opts) do
-    case Keyword.get(opts, :perspective, :raw) do
-      :drafts ->
-        merged = matched_query(type, dataset, Keyword.delete(opts, :collapse))
-        from(d in Document, where: d.id in subquery(select(merged, [m], m.id)))
+    {collapse, opts} = Keyword.pop(opts, :collapse)
+    opts = Keyword.put(opts, :bound_body_collapse, BoundBodyQuery.path?(collapse))
+    matched = matched_query(type, dataset, opts)
 
-      _ ->
-        matched_query(type, dataset, Keyword.delete(opts, :collapse))
-    end
+    if Keyword.get(opts, :perspective) == :drafts,
+      do: from(d in Document, where: d.id in subquery(select(matched, [m], m.id))),
+      else: matched
   end
 
   # The group representatives. `distinct` on an expression makes Ecto emit
@@ -1510,7 +1509,11 @@ defmodule Barkpark.Content.Query do
     |> maybe_scope_to_owner(type, dataset, opts)
     |> maybe_scope_to_grants(opts)
     |> maybe_only_doc_ids(Keyword.get(opts, :only_doc_ids))
-    |> DraftShadow.filter(filter_map, opts, &apply_filter_map(&1, &2, type, dataset, opts))
+    |> DraftShadow.filter(filter_map, opts, fn query, filters ->
+      query
+      |> BoundBodyQuery.scope(type, dataset, Keyword.put(opts, :filter_map, filter_map))
+      |> apply_filter_map(filters, type, dataset, opts)
+    end)
   end
 
   # A preview token that names documents (owner ruling #17) lists only those,

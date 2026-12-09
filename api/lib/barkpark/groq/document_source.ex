@@ -68,7 +68,7 @@ defmodule Barkpark.Groq.DocumentSource do
   import Ecto.Query
 
   alias Barkpark.Content
-  alias Barkpark.Content.{Document, DraftId, Envelope, Schema, Scope}
+  alias Barkpark.Content.{BoundBodyQuery, Document, DraftId, Envelope, Schema, Scope}
   alias Barkpark.Content.WriteScope
   alias Barkpark.Groq.DocumentSource.BatchProbe
   alias Barkpark.Groq.{Evaluator, LimitError, Match, Pushdown, VirtualAsset}
@@ -179,7 +179,7 @@ defmodule Barkpark.Groq.DocumentSource do
 
   @impl true
   def fetch(state, constraints) do
-    key = BatchProbe.cache_key(constraints)
+    key = candidate_key(state, constraints)
 
     case Process.get({:groq_src_key, key}) do
       nil ->
@@ -247,7 +247,7 @@ defmodule Barkpark.Groq.DocumentSource do
   end
 
   defp scan_count_stored(state, constraints, cache, keep?) do
-    key = BatchProbe.cache_key(constraints)
+    key = candidate_key(state, constraints)
 
     case cache && Process.get({:groq_src_scan, key, cache}) do
       n when is_integer(n) ->
@@ -315,7 +315,8 @@ defmodule Barkpark.Groq.DocumentSource do
   # draft is then one ORDER BY ... LIMIT read, not every draft loaded).
   defp reads_no_content?(constraints, paths) do
     paths == [] and constraints.eq == [] and constraints.any == [] and
-      constraints.checks != [] and filter_paths(constraints) == []
+      constraints.checks != [] and filter_paths(constraints) == [] and
+      not constraints_read_body?(constraints)
   end
 
   # A `*[...]` whose filter is exact is read in SQL alone, as an exact slice
@@ -337,6 +338,7 @@ defmodule Barkpark.Groq.DocumentSource do
 
       true ->
         key = BatchProbe.cache_key(constraints)
+        fields = body_projection_fields(fields, state.caller_context)
         slot = {:groq_src_exact, key, fields}
 
         case Process.get(slot) do
@@ -392,7 +394,7 @@ defmodule Barkpark.Groq.DocumentSource do
   end
 
   defp scan_slice_stored(state, constraints, cache, keep?, rank, take) do
-    key = BatchProbe.cache_key(constraints)
+    key = candidate_key(state, constraints)
     slot = {:groq_src_scan_slice, key, cache}
 
     case Process.get(slot) do
@@ -416,6 +418,52 @@ defmodule Barkpark.Groq.DocumentSource do
     end
   end
 
+  # Candidate reads run the real predicate over the rendered rows. Drop raw
+  # projection tests here, including an entire OR when one branch reads one.
+  defp candidate_key(state, constraints) do
+    constraints =
+      if BoundBodyQuery.privileged?(state.caller_context) do
+        constraints
+      else
+        %{
+          constraints
+          | eq: Enum.reject(constraints.eq, fn {path, _} -> BoundBodyQuery.path?(path) end),
+            checks: Enum.reject(constraints.checks, &checks_body?/1),
+            any: Enum.reject(constraints.any, &probes_body?/1)
+        }
+      end
+
+    BatchProbe.cache_key(constraints)
+  end
+
+  defp checks_body?({:or, branches}), do: Enum.any?(branches, &constraints_read_body?/1)
+  defp checks_body?({:not, check}), do: checks_body?(check)
+  defp checks_body?({kind, _, _, _}) when kind in [:timestamp, :views], do: false
+  defp checks_body?({:id_path, _}), do: false
+  defp checks_body?(check), do: check |> check_path() |> BoundBodyQuery.path?()
+
+  defp constraints_read_body?(constraints),
+    do:
+      Enum.any?(constraints.eq, fn {path, _value} -> BoundBodyQuery.path?(path) end) or
+        Enum.any?(constraints.checks, &checks_body?/1) or
+        Enum.any?(constraints.any, &probes_body?/1)
+
+  defp probes_body?(probes) do
+    Enum.any?(probes, fn
+      %{} = probe -> Enum.any?(Map.keys(probe), &BoundBodyQuery.path?([&1]))
+      _ -> false
+    end)
+  end
+
+  # A field-only fetch needs the full row to check the projection's sources.
+  defp body_projection_fields(fields, caller) when is_list(fields) do
+    if not BoundBodyQuery.privileged?(caller) and Enum.any?(fields, &BoundBodyQuery.path?([&1])),
+      do: :all,
+      else: fields
+  end
+
+  defp body_projection_fields(fields, _caller), do: fields
+
   # True when rendering a document of `type` for this caller keeps every
   # field the filter's equalities and checks read. When the type hides no
   # field from the caller, nothing more is asked. Otherwise each path is
@@ -425,6 +473,17 @@ defmodule Barkpark.Groq.DocumentSource do
   # drops the ciphertext: SQL sees the stored value, so `defined()` and `!=`
   # on it would match documents the evaluator does not.
   defp reads_filter_paths?(type, constraints, state, extra \\ []) do
+    caller = state.caller_context
+
+    if not BoundBodyQuery.privileged?(caller) and
+         (constraints_read_body?(constraints) or Enum.any?(extra, &BoundBodyQuery.path?/1)) do
+      false
+    else
+      reads_schema_paths?(type, constraints, state, extra)
+    end
+  end
+
+  defp reads_schema_paths?(type, constraints, state, extra) do
     case Enum.uniq(filter_paths(constraints) ++ extra) do
       [] ->
         true
@@ -2125,7 +2184,13 @@ defmodule Barkpark.Groq.DocumentSource do
     rows
     |> Enum.zip(rendered)
     |> Enum.map(fn {row, doc} ->
-      doc |> to_sanity() |> put_item_types(schema_for(row.type, state)) |> put_views(row, counts)
+      schema = schema_for(row.type, state)
+
+      doc
+      |> BoundBodyQuery.redact(row, schema, state.caller_context)
+      |> to_sanity()
+      |> put_item_types(schema)
+      |> put_views(row, counts)
     end)
     |> apply_overlay(state.perspective)
   end
