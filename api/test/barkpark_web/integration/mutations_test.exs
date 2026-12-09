@@ -24,8 +24,11 @@ defmodule BarkparkWeb.Integration.MutationsTest do
   """
 
   use BarkparkWeb.ConnCase, async: false
+  use Oban.Testing, repo: Barkpark.Repo
 
-  alias Barkpark.Content
+  alias Barkpark.{Audit, Content, Repo, Webhooks}
+  alias Barkpark.Content.Broadcast
+  alias Barkpark.EdgeProjector.ReprojectLinkersWorker
 
   setup do
     Barkpark.Auth.create_token(
@@ -104,6 +107,76 @@ defmodule BarkparkWeb.Integration.MutationsTest do
       assert {:ok, %{doc_id: "pub-1", status: "published"}} =
                Content.get_document("pub-1", "post", "test")
     end
+  end
+
+  test "a post-commit enqueue raise preserves the response, audit bridge, broadcasts and later hooks",
+       %{conn: conn} do
+    first = "publish-enqueue-fails"
+    second = "publish-after-enqueue-fails"
+    draft = create_draft!(first)
+    create_draft!(second)
+
+    topic = Broadcast.workspace_list_topic("test", draft.workspace_id)
+    :ok = Phoenix.PubSub.subscribe(Barkpark.PubSub, topic)
+
+    bypass = Bypass.open()
+    parent = self()
+
+    Bypass.expect(bypass, "POST", "/audit", fn conn ->
+      {:ok, body, conn} = Plug.Conn.read_body(conn)
+      send(parent, {:audit_delivery, Jason.decode!(body)})
+      Plug.Conn.resp(conn, 200, "")
+    end)
+
+    assert {:ok, _} =
+             Webhooks.create_webhook(%{
+               name: "publish audit",
+               url: "http://127.0.0.1:#{bypass.port}/audit",
+               secret: "publish-audit-test-secret",
+               audit_categories: ["content_mutation"],
+               audit_actions: ["document.publish"]
+             })
+
+    # Fail the actual Oban insert for the first publish only. The trigger is
+    # rolled back with the test sandbox.
+    Repo.query!("""
+    CREATE FUNCTION pg_temp.fail_first_linker_enqueue() RETURNS trigger AS $$
+    BEGIN
+      IF NEW.worker = 'Barkpark.EdgeProjector.ReprojectLinkersWorker'
+         AND NEW.args->>'_id' = 'publish-enqueue-fails' THEN
+        RAISE EXCEPTION 'synthetic post-commit enqueue failure' USING ERRCODE = '57014';
+      END IF;
+      RETURN NEW;
+    END;
+    $$ LANGUAGE plpgsql;
+    """)
+
+    Repo.query!("""
+    CREATE TRIGGER fail_first_linker_enqueue
+    BEFORE INSERT ON oban_jobs
+    FOR EACH ROW EXECUTE FUNCTION pg_temp.fail_first_linker_enqueue();
+    """)
+
+    failure_event = [:barkpark, :content, :after_hook, :exception]
+    handler = :telemetry_test.attach_event_handlers(self(), [failure_event])
+    on_exit(fn -> :telemetry.detach(handler) end)
+
+    mutations = for id <- [first, second], do: %{"publish" => %{"id" => id, "type" => "post"}}
+    response = mutate(conn, %{"mutations" => mutations})
+    assert %{"results" => [%{"id" => ^first}, %{"id" => ^second}]} = json_response(response, 200)
+
+    assert_received {^failure_event, ^handler, %{count: 1},
+                     %{event: :after_publish, kind: :error, doc_id: ^first, dataset: "test"}}
+
+    for id <- [first, second] do
+      assert {:ok, %{status: "published"}} = Content.get_document(id, "post", "test")
+      assert_received {:audit_delivery, %{"id" => audit_id, "subject" => ^id}}
+      assert Repo.get!(Audit.Event, audit_id).subject == id
+      assert_received {:document_changed, %{mutation: "publish", doc_id: ^id}}
+    end
+
+    refute_enqueued(worker: ReprojectLinkersWorker, args: %{"_id" => first})
+    assert_enqueued(worker: ReprojectLinkersWorker, args: %{"_id" => second})
   end
 
   describe "unpublish — sole mutation success path" do

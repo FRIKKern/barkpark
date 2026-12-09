@@ -90,6 +90,8 @@ defmodule Barkpark.Content.LifecycleDoorCensusTest do
     "barkpark_web/live/studio/desk/comments_panel.ex state/2 → update_state" => :caller,
     "barkpark_web/live/studio/desk/comments_panel.ex update_state/4 → apply_mutations" => :caller,
     "barkpark_web/live/studio/desk/field_comments.ex post/2 → apply_mutations" => :caller,
+    "barkpark_web/live/studio/desk/task_create.ex file/3 → write" => :caller,
+    "barkpark_web/live/studio/desk/task_create.ex write/4 → apply_mutations" => :caller,
     "barkpark_web/live/studio/studio_live/handlers/doc.ex publish_open_doc/1 → publish_document" =>
       :caller,
     "barkpark_web/live/studio/studio_live/handlers/doc.ex publish_tag_under_name/4 → publish_document" =>
