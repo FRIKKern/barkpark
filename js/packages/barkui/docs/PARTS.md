@@ -283,7 +283,8 @@ matches; a rule or a pair nobody judges fails the part by name.
   in a second isolated world with its own copy of the helpers, so it cannot reach the check either.
   Keys, clicks and the screen-reader tree go through the browser's own CDP domains.
 - Styled only by part.css: `example.html` is markup only (no `<style>`, `<script>`, `style=`,
-  `on*=`, `<font>`, `bgcolor=` or other colour attributes, a declared shadow root, or a `<canvas>`,
+  `on*=`, `<font>`, `bgcolor=` or other colour attributes, a declared shadow root (the word `shadowroot` on
+  any line), or a `<canvas>`,
   `<iframe>`, `<video>`, `<audio>`, `<object>` or `<embed>`), and `demo.mjs` wires behaviour only. Its
   lint refuses inline styles, style attributes, new
   `<style>`/`<link>`, stylesheet edits, adopted sheets, script animations and classes part.css does
@@ -341,15 +342,27 @@ Every element that can open in the top layer (a `dialog`, or an element that car
 named by a layer, whether or not it ever opens. The check watches each page from its first frame, so it sees
 such an element in the document at load, added later, or given `popover` later, even one that is gone again
 before the check looks, and in each open shadow root. Every element the check sees arrive is read with its
-open shadow root, so a host that arrives carrying one (parsed by `setHTMLUnsafe`, cloned, adopted) is read
-on arrival. A root comes to exist on a host already in the page in these ways only, each seen at once or
-refused by name: a script calls `attachShadow` (a hook the check sets in the page before any of its script
-tells it at once, wherever the host stands); the parser meets a declared root in `example.html` (refused,
-"a declared shadow root"); markup is written into the parsed page (`document.write`, `writeln`, `open`:
-refused by name); another window attaches one (every frame in the page and `window.open`, refused by
-name; the part's context holds the check's own two pages and no other: any other page is refused by name). Markup parsed into a host
-already in the page (`setHTMLUnsafe`, `innerHTML`) cannot give that host a root: a declared root at the
-top of the markup stays a plain `template`, and one deeper is on a new host, read on arrival. One no layer names fails by name, once per page ("… can open in the top layer (a
+open shadow root, so a host that arrives carrying one (cloned, adopted) is read on arrival. A root comes to
+exist in these ways only, each seen at once or refused by name: a script calls `attachShadow` (a hook the
+check sets in the page before any of its script tells it at once, wherever the host stands); a script clones
+a host whose root is clonable (`cloneNode`, `importNode` or a range's `cloneContents`: the copy is told as
+the call returns, so each open root in it is watched from then); the parser meets a declared root in
+`example.html` (refused, "a declared shadow root", by the word `shadowroot` on any line); markup is written
+into a document (`document.write` or `writeln` into the page once it is parsed, and `document.open`,
+refused by name; written markup is parsed like the rest while the page is parsing, and always in a document
+`parseHTMLUnsafe` or `parseHTML` made, the empty one a refused call gives back too, or one `cloneNode`
+copied, the page included, so a write into any document that may name a declared root, `shadowroot`, the
+name split across two writes into one document too, is refused by name, and nothing is written; while the
+page is parsing, so is a write that leaves a tag open, which the page's own markup after the script would
+finish); script parses markup that declares a root (`shadowrootmode`) with
+`setHTMLUnsafe`, `setHTML`, `parseHTMLUnsafe` or `parseHTML` (the two safe calls keep a declared root when
+their sanitizer lets the template through; each is refused by name, and nothing is parsed; under Trusted
+Types the two Unsafe calls also refuse plain markup while a default policy is set, or with an options object,
+either of which can rewrite markup inside the call after the check reads it); another window attaches one
+(every frame in the page and `window.open`, refused by name; the part's context holds the check's own two
+pages and no other: any other page is refused by name). Markup with no declared root parses as usual.
+`innerHTML`, `outerHTML`, `insertAdjacentHTML`, `createContextualFragment` and `DOMParser` read a declared
+root as a plain template and make no root. One no layer names fails by name, once per page ("… can open in the top layer (a
 dialog, or it carries popover), and no layer in part.json names it"), at the first reading or look after
 real input that follows. A box open in the top layer that no layer names also fails by name ("… is open in
 the top layer during the reading, and no layer in part.json names it") at every moment the check judges or
@@ -401,22 +414,33 @@ back. In a value, `{p}` is a place on the track, a number from 0 to 100: UI SDK 
 it clamps to that range (`percentOf`, in `components/slider/slider-values.js`). `{px}` is a number of pixels, as
 JavaScript prints a number: the tabs and the segmented control measure the chosen item against its list
 (`layoutBox`, in `foundation/platform/layout.js`) and write the six sides of that box on their sliding indicator, and
-take them away while nothing is chosen. Every entry names its values; none takes any value. Which way the slider runs is not read: a piece may carry what UI SDK writes on it running across or
-running down. A number input's step button is the first `button` in its piece, the one UI SDK writes on
+take them away while nothing is chosen. Every entry names its values; none takes any value. A number input's step button is the first `button` in its piece, the one UI SDK writes on
 (`el.querySelector("button")`, in `@ui-sdk/web`); a second button there carries nothing. It holds a press for the
 400 ms `repeat.js` gives it; `hold.js` also writes `-webkit-touch-callout: none` there, which the browser the check
 runs drops, so it is not on the list.
 
 - On `ui-slider-control`: `touch-action` as `none` (179). UI SDK slider, on its pieces.
 - On `ui-slider-track`: `position` as `relative` (187). UI SDK slider, on its pieces.
-- On `ui-slider-indicator`: `position` as `absolute` (79), `inset-inline-start` as `{p}%` (80), `width` as `{p}%`
-  (81), `height` as `{p}%` (81), `top` as `0` (82), `bottom` as `0` or `{p}%` (80, 82), `left` as `0` (82), `right`
-  as `0` (82), `--slider-indicator-start` as `{p}%` (83), `--slider-indicator-size` as `{p}%` (84). UI SDK slider,
-  on its pieces.
-- On `ui-slider-thumb`: `position` as `absolute` (59), `bottom` as `{p}%` (60), `left` as `50%` (60), `translate`
-  as `-50% 50%` or `0 -50%` (60, 65), `inset-inline` as `calc({p}% - 50%) calc(50% - {p}%)` (61), `margin-inline`
-  as `auto` (62), `justify-self` as `center` (63), `top` as `50%` (64), `z-index` as `1` or `2` (67),
-  `--slider-thumb-position` as `{p}%` (68). UI SDK slider, on its pieces.
+- On `ui-slider-indicator`: `position` as `absolute` (79),
+  `inset-inline-start` as `{p}%` (80, `data-orientation="horizontal"` on the slider),
+  `width` as `{p}%` (81, `data-orientation="horizontal"` on the slider),
+  `height` as `{p}%` (81, `data-orientation="vertical"` on the slider),
+  `top` as `0` (82, `data-orientation="horizontal"` on the slider),
+  `bottom` as `0` (82, `data-orientation="horizontal"` on the slider),
+  `bottom` as `{p}%` (80, `data-orientation="vertical"` on the slider),
+  `left` as `0` (82, `data-orientation="vertical"` on the slider),
+  `right` as `0` (82, `data-orientation="vertical"` on the slider),
+  `--slider-indicator-start` as `{p}%` (83), `--slider-indicator-size` as `{p}%` (84). UI SDK slider, on its pieces.
+- On `ui-slider-thumb`: `position` as `absolute` (59),
+  `bottom` as `{p}%` (60, `data-orientation="vertical"` on the slider),
+  `left` as `50%` (60, `data-orientation="vertical"` on the slider),
+  `translate` as `-50% 50%` (60, `data-orientation="vertical"` on the slider),
+  `translate` as `0 -50%` (65, `data-orientation="horizontal"` on the slider),
+  `inset-inline` as `calc({p}% - 50%) calc(50% - {p}%)` (61, `data-orientation="horizontal"` on the slider),
+  `margin-inline` as `auto` (62, `data-orientation="horizontal"` on the slider),
+  `justify-self` as `center` (63, `data-orientation="horizontal"` on the slider),
+  `top` as `50%` (64, `data-orientation="horizontal"` on the slider),
+  `z-index` as `1` or `2` (67), `--slider-thumb-position` as `{p}%` (68). UI SDK slider, on its pieces.
 - On the range input in `ui-slider-thumb-input`: `position` as `absolute` (88), `inset` as `0` (89), `width` as
   `100%` (90), `height` as `100%` (91), `margin` as `0` (92), `padding` as `0` (93), `border` as `0` (94),
   `opacity` as `0` (95), `overflow` as `hidden` (96), `clip-path` as `inset(50%)` (97), `white-space` as `nowrap`
@@ -441,17 +465,35 @@ not placement: the look belongs in part.css"; "… was given top: 10px in a styl
 ui-slider-thumb only as "50%""). What is read is each declaration the browser applies, by its name: a shorthand by its
 longhands (`inset` is `top`, `right`, `bottom` and `left`), and `all` by its own name. From the page's first
 frame, a log in the check's own world takes each change to a `style`
-attribute in the document and in each open shadow root, however it is written (the attribute, `el.style`,
-`attributeStyleMap`), with where the element stood as the browser's record of the change shows it, and the values
-held in a stage are judged; so a property written while a box is open and taken away as it closes fails by name.
+attribute in the document and in each open shadow root, however it is written (the attribute, `el.style`, or
+`attributeStyleMap`). The check also judges transient values, such as a property written while a box is open and
+taken away as it closes.
 A hook set before any of the page's script makes `removeAttribute` bring the attribute up to date first, since the
 browser does not. On the stage with no script, any `style` attribute fails: nothing there can write one.
 
-The values the same log holds for an element that holds a stage, up to and including the root element, are judged
-too, since a stage inherits from it. Two more rules are read at every look, so the
-order in which the page attaches and moves things cannot matter: a stage whose root node is not the document fails
-by name, and so does an element that holds a stage and hosts a shadow root of any mode. For that, the check asks the
-browser's own tree, element by element, and an element it gets no answer for fails by name too.
+The check replays moves and changes to `style`, `data-part`, `data-orientation` and `type` in the browser's
+record order. When a style changes or an element arrives, the check uses the parent links and `data-part`
+markers at that point to find its stage or the stages it wraps. For slider pieces, it uses the slider
+and its orientation at that point. For the thumb's range input, it also checks the input's parent,
+grandparent and `type` at that point. During setup, UI SDK styles the input before first setting its type.
+The check accepts that sequence if the input has never had a type, starts with an empty style and receives
+consecutive style writes immediately before it gets `type="range"` in the same delivery. The check continues
+to observe a removed stage or a subtree removed from one after the browser delivers the removal record.
+A detached stage can claim ownership with a `data-part` value the check saw on that element in the document.
+The check observes detached destinations in light DOM and open shadow roots before moves and HTML insertions such as
+`append`, `insertBefore`, `innerHTML` and `setHTMLUnsafe`. Those insertions enter the same record queue as style writes,
+so replay sees each stage as it was at the time. A thumb input in a detached track keeps its former stage until the
+track moves into another tree, such as an unrelated detached slider. The check judges styles held on return in the
+stage the subtree enters. When UI SDK turns a slider, it changes the orientation before it
+finishes removing the old declarations. The check judges each changed declaration as it is written and checks
+the styles still on the slider's pieces when the browser delivers the records.
+
+The check also judges styles on elements that hold a stage, up to and including the root element, because
+a stage inherits from them. When a stage arrives or an element in the document gains or changes a
+`data-part` marker, the check judges the styles its wrappers held at that point.
+At each look, every stage the check has seen must be rooted in the document.
+The check asks the browser whether any element that currently holds a stage hosts a shadow root.
+A shadow root of either mode, or an element the browser cannot read, fails by name.
 
 In the style attribute of an element that holds a stage nothing may stand, with one closed list apart, in the same
 file, with its own reason: UI SDK stops the page scrolling behind an open dialog, which is behaviour, not look. It
