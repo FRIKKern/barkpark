@@ -32,12 +32,10 @@ defmodule BarkparkWeb.Studio.StudioLive.ViewerClamp do
   run outside the socket's process, so they take `viewer/1`'s answer
   instead (task-27aec1c173c4e45d).
 
-  The desk views are read-only, but a viewer who reaches them (a seat
-  cut to read-only while the desk is open) must not read more there than
-  the editor shows it (task-1c01f91f5bf0c446).
+  Desk's read-only views use the same projection as its editor (task-1c01f91f5bf0c446).
   """
 
-  alias Barkpark.Content
+  alias Barkpark.{Content, Sharing}
   alias Barkpark.Content.TitleDerivation
   alias BarkparkWeb.Studio.Caps
 
@@ -46,12 +44,16 @@ defmodule BarkparkWeb.Studio.StudioLive.ViewerClamp do
   redacted for a viewer; unchanged for a write-capable socket.
   """
   def editor(%{doc: %{} = doc} = editor, socket) do
-    if viewer?(socket) do
-      schema = editor[:schema]
-      doc = redact(doc, schema, socket)
-      %{editor | doc: doc, form: (schema && Content.doc_to_form(doc, schema)) || %{}}
-    else
-      editor
+    case viewer(socket) do
+      nil ->
+        editor
+
+      viewer ->
+        schema = editor[:schema]
+        doc = for_viewer(doc, schema, viewer)
+
+        %{editor | doc: doc, form: (schema && Content.doc_to_form(doc, schema)) || %{}}
+        |> Map.put(:viewer, viewer)
     end
   end
 
@@ -62,7 +64,10 @@ defmodule BarkparkWeb.Studio.StudioLive.ViewerClamp do
   redacted for a viewer, unchanged for a write-capable socket.
   """
   def doc(%{} = doc, schema, socket) do
-    if viewer?(socket), do: redact(doc, schema, socket), else: doc
+    case viewer(socket) do
+      nil -> doc
+      viewer -> for_viewer(doc, schema, viewer)
+    end
   end
 
   def doc(doc, _schema, _socket), do: doc
@@ -72,9 +77,10 @@ defmodule BarkparkWeb.Studio.StudioLive.ViewerClamp do
   (no published version) stays `nil`.
   """
   def docs(docs, schema, socket) when is_list(docs) do
-    if viewer?(socket),
-      do: Enum.map(docs, &(&1 && redact(&1, schema, socket))),
-      else: docs
+    case viewer(socket) do
+      nil -> docs
+      viewer -> Enum.map(docs, &(&1 && for_viewer(&1, schema, viewer)))
+    end
   end
 
   @doc """
@@ -83,8 +89,47 @@ defmodule BarkparkWeb.Studio.StudioLive.ViewerClamp do
   caller context (`context/1`), for `for_viewer/3`. Asked when the read is
   started.
   """
-  def viewer(socket) do
-    if viewer?(socket), do: context(socket)
+  def viewer(%{assigns: assigns} = socket) do
+    {caps, memberships} = Caps.derive_with_memberships(assigns)
+    viewer(socket, caps, memberships)
+  end
+
+  @doc "Resolve the current read authority and viewer for a live sheet frame."
+  def live_sheet_viewer(assigns) do
+    # Desk's admission checks the token first on a dual-principal socket.
+    assigns =
+      if assigns[:desk_seat_only?] == true and not is_nil(assigns[:api_token]),
+        do: Map.delete(assigns, :current_user),
+        else: assigns
+
+    socket = %{assigns: assigns}
+    {caps, memberships} = Caps.derive_with_memberships(assigns)
+
+    if caps.read or classic_docs_share?(assigns) or anonymous_demo?(assigns, caps),
+      do: {:ok, viewer(socket, caps, memberships)},
+      else: :error
+  end
+
+  defp viewer(%{assigns: assigns} = socket, caps, memberships) do
+    unless Caps.write_capable?(assigns, caps), do: context_from_memberships(socket, memberships)
+  end
+
+  defp classic_docs_share?(
+         %{
+           share_access: :read,
+           current_workspace: %{slug: workspace},
+           current_project: %{slug: project},
+           dataset: dataset
+         } = assigns
+       ) do
+    assigns[:desk_seat_only?] != true and Sharing.shared?(workspace, project, dataset, :docs)
+  end
+
+  defp classic_docs_share?(_assigns), do: false
+
+  defp anonymous_demo?(assigns, caps) do
+    is_nil(assigns[:api_token]) and is_nil(assigns[:current_user]) and
+      Caps.write_capable?(assigns, caps)
   end
 
   @doc """
@@ -126,6 +171,42 @@ defmodule BarkparkWeb.Studio.StudioLive.ViewerClamp do
     |> clamp_title(raw, schema, viewer)
   end
 
+  @doc "Project list preview rows through their schema."
+  def rows(docs, _schema, nil), do: docs
+  def rows(docs, schema, viewer), do: Enum.map(docs, &for_viewer(&1, schema, viewer))
+
+  @doc "Project hydrated graph titles through each node's schema."
+  def graph_titles(docs, viewer, scope) do
+    schemas =
+      Map.new(MapSet.new(docs, &{&1.dataset, &1.type}), fn {dataset, type} = key ->
+        {key, Content.resolve_schema(type, dataset, scope)}
+      end)
+
+    Map.new(docs, fn doc ->
+      title =
+        case schemas[{doc.dataset, doc.type}] do
+          {:ok, schema} -> for_viewer(doc, schema, viewer).title
+          _ -> nil
+        end
+
+      {doc.id, title}
+    end)
+  end
+
+  @doc "Project hydrated preview targets through each target type's schema."
+  def clamp_preview_targets(found, nil, _dataset, _scope), do: found
+
+  def clamp_preview_targets(found, viewer, dataset, scope) do
+    schemas =
+      Map.new(MapSet.new(Map.values(found), & &1.type), fn type ->
+        {type, Content.resolve_schema(type, dataset, scope)}
+      end)
+
+    for {id, doc} <- found, {:ok, schema} <- [schemas[doc.type]], into: %{} do
+      {id, for_viewer(doc, schema, viewer)}
+    end
+  end
+
   # The stored title column is redacted through Envelope.redact/4 first (for a
   # declared restricted `title` field or encrypted value), then — for a type
   # with no `title` field — re-derived from redacted content when its preview
@@ -163,8 +244,60 @@ defmodule BarkparkWeb.Studio.StudioLive.ViewerClamp do
         TitleDerivation.preview_title(%{content: content}, schema)
   end
 
-  # Not write-capable, read fresh (`Caps.derive/1`); the leave hold is not asked.
-  defp viewer?(socket), do: not Caps.write_capable?(socket.assigns, Caps.derive(socket))
+  # Build the viewer's CallerContext from the exact membership snapshot that
+  # `Caps.derive_with_memberships/1` just read, closing the TOCTOU window where
+  # a concurrent seat promotion/demotion between `Caps.derive/1` and
+  # `CallerContext.from_conn/1` produced a mismatched `%CallerContext{}`
+  # (e.g. `roles: ["admin"], is_admin: false`).
+  defp context_from_memberships(%{assigns: assigns} = socket, memberships) do
+    case {Map.get(assigns, :caller_context), Map.get(assigns, :api_token),
+          Map.get(assigns, :current_user)} do
+      {%Content.CallerContext{} = ctx, _, _} ->
+        Content.CallerContext.without_admin(ctx)
 
-  defp redact(doc, schema, socket), do: for_viewer(doc, schema, context(socket))
+      {_, %{id: id, permissions: perms} = token, _} when is_list(perms) ->
+        fresh =
+          Enum.find_value(memberships, token, fn
+            {%Barkpark.Auth.ApiToken{id: ^id} = fresh, _seat} -> fresh
+            _ -> nil
+          end)
+
+        fresh
+        |> Content.CallerContext.from_token()
+        |> Content.CallerContext.without_admin()
+
+      {_, _, %{id: uid}} when is_binary(uid) ->
+        case user_roles_from_memberships(uid, assigns, memberships) do
+          {:ok, roles} ->
+            uid
+            |> Content.CallerContext.from_user(roles: roles, load_grants: false)
+            |> Content.CallerContext.without_admin()
+
+          :fallback ->
+            context(socket)
+        end
+
+      _ ->
+        Content.CallerContext.anonymous()
+    end
+  end
+
+  defp user_roles_from_memberships(uid, assigns, memberships) do
+    case Enum.find(memberships, fn
+           {%Barkpark.Accounts.User{id: ^uid}, _membership} -> true
+           _ -> false
+         end) do
+      {_, %{role: role}} when is_binary(role) ->
+        {:ok, [role]}
+
+      {_, _no_membership} ->
+        {:ok, []}
+
+      nil ->
+        case Map.get(assigns, :current_workspace) do
+          %{id: id} when is_binary(id) -> :fallback
+          _ -> {:ok, []}
+        end
+    end
+  end
 end

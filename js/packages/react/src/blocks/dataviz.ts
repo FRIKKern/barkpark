@@ -7,7 +7,7 @@
 // never author-controlled inline colour. Empty/absent data → the honest
 // `bp-dataviz bp-dataviz--empty` box (the browser twin of pdrender's placeholder).
 
-import { type Block, escapeHtml, escapeAttr, isMap, safeUrl } from '../inline'
+import { type Block, escapeHtml, escapeAttr, isMap, safeUrl, asList } from '../inline'
 import type { RenderCtx } from './chrome'
 
 type Emit = (block: Block, ctx: RenderCtx) => string
@@ -16,9 +16,6 @@ type Emit = (block: Block, ctx: RenderCtx) => string
 
 function get(m: unknown, k: string): unknown {
   return isMap(m) ? m[k] : undefined
-}
-function asArr(v: unknown): unknown[] {
-  return Array.isArray(v) ? v : []
 }
 const drawable = (v: number) => v === 0 || (Math.abs(v) >= 1e-100 && Math.abs(v) <= 1e100)
 
@@ -39,12 +36,12 @@ function displayString(v: unknown): string {
   return ''
 }
 function numberList(v: unknown): number[] {
-  return asArr(v)
+  return asList(v)
     .map(numeric)
     .filter((n): n is number => n !== null)
 }
 function stringList(v: unknown): string[] {
-  return asArr(v).map(displayString)
+  return asList(v).map(displayString)
 }
 function clamp(v: number, lo: number, hi: number): number {
   return Math.min(Math.max(v, lo), hi)
@@ -58,8 +55,7 @@ function fmt3(v: number): string {
   return v.toFixed(3)
 }
 function tick(v: number): string {
-  const r = Math.round(v * 10) / 10
-  return Number.isInteger(r) ? wholeDigits(r) : r.toFixed(1)
+  return fmt(Math.round(v * 10) / 10)
 }
 function tickCompact(v: number): string {
   if (Math.abs(v) < 10000) return tick(v)
@@ -110,21 +106,21 @@ const VERDICTS = ['loss', 'peace']
 
 const stat: Emit = (block, ctx) => statHtml(block, ctx)
 
-function statHtml(block: unknown, ctx: RenderCtx): string {
+function statHtml(block: Record<string, unknown>, ctx: RenderCtx): string {
   if (!isMap(block)) return empty('stat', ctx)
-  const value = displayString(get(block, 'value'))
+  const value = displayString(block.value)
   if (value === '') return empty('stat', ctx)
-  const label = displayString(get(block, 'label'))
-  const max = numeric(get(block, 'max'))
-  const spark = numberList(get(block, 'spark'))
-  const denom = displayString(get(block, 'denom'))
+  const label = displayString(block.label)
+  const max = numeric(block.max)
+  const spark = numberList(block.spark)
+  const denom = displayString(block.denom)
   const denomHtml = denom === '' ? '' : `<span class="bp-stat__denom">/${escapeHtml(denom)}</span>`
   // Unit/qualifier riding after the number ("%", "USD", "dager") — a separate
   // span, never fused into the display string (jarl figure family).
-  const unit = displayString(get(block, 'unit'))
+  const unit = displayString(block.unit)
   const unitHtml = unit === '' ? '' : `<span class="bp-stat__unit">${escapeHtml(unit)}</span>`
   // One-sentence prose under the label — what the tile's number means.
-  const body = displayString(get(block, 'body'))
+  const body = displayString(block.body)
   const bodyHtml = body === '' ? '' : `<div class="bp-stat__body">${escapeHtml(body)}</div>`
   let bar = ''
   if (max !== null && max > 0) {
@@ -134,7 +130,7 @@ function statHtml(block: unknown, ctx: RenderCtx): string {
   }
   const labelHtml = label === '' ? '' : `<div class="bp-stat__l">${escapeHtml(label)}</div>`
   // THE KILDE LAW: a stat is a datum, and a datum carries its provenance.
-  const ref = parseSourceRef(displayString(get(block, 'source')))
+  const ref = parseSourceRef(displayString(block.source))
   const kilde = kildeHtml(ref === null ? [] : [ref], ctx)
   // THE VERDICT: 'loss' or 'peace' paints the DIGITS in the verdict ink
   // (design/tokens.json color.verdict; paper-surface.css .bp-stat__v--loss /
@@ -143,8 +139,8 @@ function statHtml(block: unknown, ctx: RenderCtx): string {
   // box. Off-vocabulary or absent → the bare class, byte-identical to before.
   // MIRROR of data_viz.ex stat_html/1; tests/stat-verdict.parity.test.ts holds
   // the two halves together.
-  const verdictMod = VERDICTS.includes(displayString(get(block, 'verdict')))
-    ? ` bp-stat__v--${displayString(get(block, 'verdict'))}`
+  const verdictMod = VERDICTS.includes(displayString(block.verdict))
+    ? ` bp-stat__v--${displayString(block.verdict)}`
     : ''
   return `<div class="bp-stat">${bar}<div class="bp-stat__v${verdictMod}">${escapeHtml(value)}${denomHtml}${unitHtml}</div>${dotsHtml(block, ctx)}${labelHtml}${bodyHtml}${sparkSvg(spark)}${kilde}</div>`
 }
@@ -166,8 +162,8 @@ function whole(v: unknown): number | null {
       : null
 }
 
-function dotsHtml(block: unknown, ctx: RenderCtx): string {
-  const d = get(block, 'dots')
+function dotsHtml(block: Record<string, unknown>, ctx: RenderCtx): string {
+  const d = block.dots
   const of = whole(get(d, 'of'))
   let on = whole(get(d, 'on'))
   if (of === null || of < 1 || of > MAX_DOTS || on === null) return ''
@@ -178,12 +174,12 @@ function dotsHtml(block: unknown, ctx: RenderCtx): string {
 }
 
 const stats: Emit = (block, ctx) => {
-  const items = asArr(get(block, 'items')).filter(isMap)
+  const items = asList(block.items).filter(isMap)
   if (items.length === 0) return empty('stats', ctx)
   // Kilde law, aggregated: per-cell `source` (fallback `sourceDefault`) rolls
   // into ONE deduped footer — cells never stamp their own.
-  const dflt = displayString(get(block, 'sourceDefault'))
-  const refs = figureRefs(items, dflt, (it) => displayString(get(it, 'value')) !== '')
+  const dflt = displayString(block.sourceDefault)
+  const refs = figureRefs(items, dflt, (it) => displayString(it.value) !== '')
   const cells = items.map((it) => statHtml(omitSource(it), ctx)).join('')
   return `<div class="bp-stats">${cells}${kildeHtml(refs, ctx)}</div>`
 }
@@ -220,15 +216,15 @@ export function parseSourceRef(ref: unknown): SourceRef | null {
 // each takes its own `source` or the figure's `sourceDefault`; invalid refs
 // drop; dedup by raw ref in first-use order (authored order is never sorted).
 function figureRefs(
-  items: unknown[],
+  items: Record<string, unknown>[],
   dflt: string,
-  isDatum: (it: unknown) => boolean,
+  isDatum: (it: Record<string, unknown>) => boolean,
 ): SourceRef[] {
   const out: SourceRef[] = []
   const seen = new Set<string>()
   for (const it of items) {
     if (!isDatum(it)) continue
-    const own = displayString(get(it, 'source'))
+    const own = displayString(it.source)
     const ref = parseSourceRef(own === '' ? dflt : own)
     if (ref === null || seen.has(ref.raw)) continue
     seen.add(ref.raw)
@@ -260,8 +256,7 @@ function kildeHtml(refs: SourceRef[], ctx: RenderCtx): string {
   return `<p class="bp-kilde"><span class="bp-kilde__word">${word}</span>${spans}</p>`
 }
 
-function omitSource(it: unknown): unknown {
-  if (!isMap(it)) return it
+function omitSource(it: Record<string, unknown>): Record<string, unknown> {
   const rest = { ...it }
   delete rest.source
   return rest
@@ -276,12 +271,12 @@ function omitSource(it: unknown): unknown {
 // honest empty box. Kilde law: every row is a datum; per-row `source`
 // (fallback `sourceDefault`) aggregates into the stamp.
 
-function duelRowHtml(r: unknown): string {
-  const label = displayString(get(r, 'label'))
-  const delta = displayString(get(r, 'delta'))
-  const unit = displayString(get(r, 'unit'))
-  const va = displayString(get(r, 'valueA'))
-  const vb = displayString(get(r, 'valueB'))
+function duelRowHtml(r: Record<string, unknown>): string {
+  const label = displayString(r.label)
+  const delta = displayString(r.delta)
+  const unit = displayString(r.unit)
+  const va = displayString(r.valueA)
+  const vb = displayString(r.valueB)
   const deltaHtml = delta === '' ? '' : `<span class="bp-duel__delta">${escapeHtml(delta)}</span>`
   const unitHtml = unit === '' ? '' : `<span class="bp-duel__unit">${escapeHtml(unit)}</span>`
   return (
@@ -292,17 +287,17 @@ function duelRowHtml(r: unknown): string {
 }
 
 const duel: Emit = (block, ctx) => {
-  const legendA = displayString(get(block, 'legendA'))
-  const legendB = displayString(get(block, 'legendB'))
-  const rows = asArr(get(block, 'rows'))
+  const legendA = displayString(block.legendA)
+  const legendB = displayString(block.legendB)
+  const rows = asList(block.rows)
     .filter(isMap)
-    .filter((r) => ['label', 'valueA', 'valueB'].some((k) => displayString(get(r, k)) !== ''))
+    .filter((r) => ['label', 'valueA', 'valueB'].some((k) => displayString(r[k]) !== ''))
   if (rows.length === 0 || legendA === '' || legendB === '') return empty('duel', ctx)
-  const dflt = displayString(get(block, 'sourceDefault'))
+  const dflt = displayString(block.sourceDefault)
   const refs = figureRefs(
     rows,
     dflt,
-    (r) => displayString(get(r, 'valueA')) !== '' || displayString(get(r, 'valueB')) !== '',
+    (r) => displayString(r.valueA) !== '' || displayString(r.valueB) !== '',
   )
   const head =
     `<thead><tr><th class="bp-duel__th"></th>` +
@@ -331,30 +326,28 @@ function toneClass(base: string, tone: unknown): string {
     : base
 }
 
-function lineageNodeHtml(n: unknown): string {
-  const overline = displayString(get(n, 'overline'))
-  const title = displayString(get(n, 'title'))
-  const value = displayString(get(n, 'value'))
-  const unit = displayString(get(n, 'unit'))
-  const body = displayString(get(n, 'body'))
+function lineageNodeHtml(n: Record<string, unknown>): string {
+  const overline = displayString(n.overline)
+  const title = displayString(n.title)
+  const value = displayString(n.value)
+  const unit = displayString(n.unit)
+  const body = displayString(n.body)
   const unitHtml = unit === '' ? '' : `<span class="bp-lineage__unit">${escapeHtml(unit)}</span>`
   const parts =
     (overline === '' ? '' : `<div class="bp-lineage__overline">${escapeHtml(overline)}</div>`) +
     (title === '' ? '' : `<div class="bp-lineage__title">${escapeHtml(title)}</div>`) +
     (value === '' ? '' : `<div class="bp-lineage__value">${escapeHtml(value)}${unitHtml}</div>`) +
     (body === '' ? '' : `<div class="bp-lineage__body">${escapeHtml(body)}</div>`)
-  return `<li class="${toneClass('bp-lineage__node', get(n, 'tone'))}">${parts}</li>`
+  return `<li class="${toneClass('bp-lineage__node', n.tone)}">${parts}</li>`
 }
 
 const lineage: Emit = (block, ctx) => {
-  const nodes = asArr(get(block, 'nodes'))
+  const nodes = asList(block.nodes)
     .filter(isMap)
-    .filter((n) =>
-      ['overline', 'title', 'body', 'value'].some((k) => displayString(get(n, k)) !== ''),
-    )
+    .filter((n) => ['overline', 'title', 'body', 'value'].some((k) => displayString(n[k]) !== ''))
   if (nodes.length === 0) return empty('lineage', ctx)
-  const dflt = displayString(get(block, 'sourceDefault'))
-  const refs = figureRefs(nodes, dflt, (n) => displayString(get(n, 'value')) !== '')
+  const dflt = displayString(block.sourceDefault)
+  const refs = figureRefs(nodes, dflt, (n) => displayString(n.value) !== '')
   const lis = nodes.map(lineageNodeHtml).join('')
   return `<div class="bp-lineage"><ol class="bp-lineage__nodes">${lis}</ol>${kildeHtml(refs, ctx)}</div>`
 }
@@ -397,9 +390,9 @@ function quantileBins(grid: number[][]): number[][] {
   )
 }
 
-function normGrid(block: unknown): number[][] {
-  return asArr(get(block, 'cells'))
-    .map((row) => asArr(row).map((v) => numeric(v) ?? 0.0))
+function normGrid(block: Record<string, unknown>): number[][] {
+  return asList(block.cells)
+    .map((row) => asList(row).map((v) => numeric(v) ?? 0.0))
     .filter((row) => row.length > 0)
 }
 
@@ -415,137 +408,110 @@ function heatWidths(grid: number[][], cols: number): Array<[number, number]> {
 
 const heatGap = (pad: number) => (pad > 0 ? `<i style="grid-column:span ${pad}"></i>` : '')
 
-function heatGridHtml(grid: number[][], block: unknown, ctx: RenderCtx): string {
-  const maxNum = numeric(get(block, 'max'))
-  // Mirror data_viz.ex heat_grid_html/2: with no explicit `max`, the divisor is
-  // the actual grid max (NOT floored at 1.0 — that would flatten all intensities),
-  // with 1.0 only as the empty-grid default and 1e-9 as the divide-by-zero floor.
-  const flat = grid.flat()
-  const maxVal =
-    maxNum !== null && maxNum > 0 ? maxNum : Math.max(flat.length ? Math.max(...flat) : 1.0, 1e-9)
-  const rowLabels = stringList(get(block, 'rowLabels'))
-  const colLabels = stringList(get(block, 'colLabels'))
-  const cols = Math.max(...grid.map((r) => r.length), 0)
+interface HeatLabels {
+  cols: number
+  rows: string[]
+  columns: string[]
+}
 
-  let head = ''
-  if (colLabels.length > 0) {
-    const corner = rowLabels.length === 0 ? '' : '<span class="bp-heat__rl"></span>'
-    let cells = ''
-    for (let j = 0; j < cols; j++)
-      cells += `<span class="bp-heat__cl">${escapeHtml(colLabels[j] ?? '')}</span>`
-    head = corner + cells
+function heatHeader(
+  labels: HeatLabels,
+  gutter: boolean,
+  columnClass = 'bp-heat__cl',
+  total = '',
+): string {
+  if (labels.columns.length === 0 && total === '') return ''
+  let head = gutter ? '<span class="bp-heat__rl"></span>' : ''
+  for (let j = 0; j < labels.cols; j++) {
+    head += `<span class="${columnClass}">${escapeHtml(labels.columns[j] ?? '')}</span>`
   }
+  return head + total
+}
 
-  const widths = heatWidths(grid, cols)
+function heatRows(
+  grid: number[][],
+  labels: HeatLabels,
+  gutter: boolean,
+  cell: (value: number, row: number, col: number) => string,
+  total?: (row: number) => string,
+): string {
+  const widths = heatWidths(grid, labels.cols)
   let body = ''
   grid.forEach((row, i) => {
-    const label =
-      rowLabels.length === 0
-        ? ''
-        : `<span class="bp-heat__rl">${escapeHtml(rowLabels[i] ?? '')}</span>`
+    if (gutter) body += `<span class="bp-heat__rl">${escapeHtml(labels.rows[i] ?? '')}</span>`
     const [width, gap] = widths[i]!
-    let cells = ''
-    for (let j = 0; j < width; j++) {
-      const v = row[j] ?? 0.0
-      const iNorm = clamp(v / maxVal, 0.0, 1.0)
-      cells += `<i class="bp-heat__c" style="--i:${fmt3(iNorm)}" title="${fmt(v)}"></i>`
-    }
-    body += label + cells + heatGap(gap)
+    for (let j = 0; j < width; j++) body += cell(row[j] ?? 0, i, j)
+    body += heatGap(gap)
+    if (total) body += total(i)
+  })
+  return body
+}
+
+function heatGridHtml(grid: number[][], labels: HeatLabels, block: Block, ctx: RenderCtx): string {
+  const maxNum = numeric(block.max)
+  // With no positive explicit max, use the grid max with a divide-by-zero floor.
+  // The heatmap dispatcher has already ruled out an empty grid.
+  const maxVal = maxNum !== null && maxNum > 0 ? maxNum : Math.max(...grid.flat(), 1e-9)
+  const gutter = labels.rows.length > 0
+  const head = heatHeader(labels, gutter)
+  const body = heatRows(grid, labels, gutter, (v) => {
+    const intensity = clamp(v / maxVal, 0, 1)
+    return `<i class="bp-heat__c" style="--i:${fmt3(intensity)}" title="${fmt(v)}"></i>`
   })
 
-  const track = rowLabels.length === 0 ? '' : 'auto '
+  const track = gutter ? 'auto ' : ''
   let legend = `<div class="bp-heat__legend">${ctx.t('less')} `
   for (const i of [0.15, 0.35, 0.55, 0.75, 1.0])
     legend += `<i class="bp-heat__c" style="--i:${fmt3(i)}"></i>`
   legend += ` ${ctx.t('more')}</div>`
-  return `<div class="bp-heat"><div class="bp-heat__grid" style="grid-template-columns:${track}repeat(${cols},minmax(10px,44px))">${head}${body}</div>${legend}</div>`
+  return `<div class="bp-heat"><div class="bp-heat__grid" style="grid-template-columns:${track}repeat(${labels.cols},minmax(10px,44px))">${head}${body}</div>${legend}</div>`
 }
 
-function heatCalendarHtml(grid: number[][], block: unknown, ctx: RenderCtx): string {
+function heatCalendarHtml(grid: number[][], labels: HeatLabels, ctx: RenderCtx): string {
   const bins = quantileBins(grid)
-  const rowLabels = stringList(get(block, 'rowLabels'))
-  const colLabels = stringList(get(block, 'colLabels'))
-  const weeks = Math.max(...grid.map((r) => r.length), 0)
-
-  let head = ''
-  if (colLabels.length > 0) {
-    const corner = rowLabels.length === 0 ? '' : '<span class="bp-heat__rl"></span>'
-    let cells = ''
-    for (let w = 0; w < weeks; w++)
-      cells += `<span class="bp-heat__ml">${escapeHtml(colLabels[w] ?? '')}</span>`
-    head = corner + cells
-  }
-
-  const widths = heatWidths(grid, weeks)
-  let body = ''
-  grid.forEach((row, i) => {
-    const label =
-      rowLabels.length === 0
-        ? ''
-        : `<span class="bp-heat__rl">${escapeHtml(rowLabels[i] ?? '')}</span>`
-    const binRow = bins[i] ?? []
-    const [width, gap] = widths[i]!
-    let cells = ''
-    for (let w = 0; w < width; w++) {
-      const v = row[w] ?? 0.0
-      const bin = binRow[w] ?? -1
-      cells += `<i class="bp-heat__c ${binClass(bin)}" title="${fmt(v)}"></i>`
-    }
-    body += label + cells + heatGap(gap)
-  })
-
-  const track = rowLabels.length === 0 ? '' : 'auto '
-  return `<div class="bp-heat bp-heat--cal"><div class="bp-heat__scroll"><div class="bp-heat__grid" style="grid-template-columns:${track}repeat(${weeks},12px)">${head}${body}</div></div>${dualLegend(ctx)}</div>`
+  const gutter = labels.rows.length > 0
+  const head = heatHeader(labels, gutter, 'bp-heat__ml')
+  const body = heatRows(grid, labels, gutter, (v, i, j) => matrixCell(bins[i]?.[j] ?? -1, v, false))
+  const track = gutter ? 'auto ' : ''
+  return `<div class="bp-heat bp-heat--cal"><div class="bp-heat__scroll"><div class="bp-heat__grid" style="grid-template-columns:${track}repeat(${labels.cols},12px)">${head}${body}</div></div>${dualLegend(ctx)}</div>`
 }
 
 function matrixCell(bin: number, v: number, showVals: boolean): string {
-  if (showVals)
-    return `<i class="bp-heat__c ${binClass(bin)} bp-heat__c--v" title="${fmt(v)}">${fmt(v)}</i>`
-  return `<i class="bp-heat__c ${binClass(bin)}" title="${fmt(v)}"></i>`
+  const value = fmt(v)
+  const cls = showVals ? ' bp-heat__c--v' : ''
+  return `<i class="bp-heat__c ${binClass(bin)}${cls}" title="${value}">${showVals ? value : ''}</i>`
 }
 
-function heatMatrixExtrasHtml(grid: number[][], block: unknown, ctx: RenderCtx): string {
+function heatMatrixExtrasHtml(
+  grid: number[][],
+  labels: HeatLabels,
+  block: Block,
+  ctx: RenderCtx,
+): string {
   const bins = quantileBins(grid)
-  const showVals = get(block, 'values') === true
-  const showMarg = get(block, 'marginals') === true
-  const rowLabels = stringList(get(block, 'rowLabels'))
-  const colLabels = stringList(get(block, 'colLabels'))
-  const cols = Math.max(...grid.map((r) => r.length), 0)
+  const showVals = block.values === true
+  const showMarg = block.marginals === true
+  const gutter = labels.rows.length !== 0 || showMarg
   const rowSums = grid.map((row) => row.reduce((a, b) => a + b, 0))
-  const colSums: number[] = new Array(cols).fill(0)
-  for (const row of grid) row.forEach((v, j) => (colSums[j] = colSums[j]! + v))
-  const grand = rowSums.reduce((a, b) => a + b, 0)
-  const gutter = rowLabels.length !== 0 || showMarg
-
-  let head = ''
-  if (!(colLabels.length === 0 && !showMarg)) {
-    const corner = gutter ? '<span class="bp-heat__rl"></span>' : ''
-    let labels = ''
-    for (let j = 0; j < cols; j++)
-      labels += `<span class="bp-heat__cl">${escapeHtml(colLabels[j] ?? '')}</span>`
-    const sumHead = showMarg ? '<span class="bp-heat__cl bp-heat__cl--sum">Σ</span>' : ''
-    head = corner + labels + sumHead
-  }
-
-  const widths = heatWidths(grid, cols)
-  let body = ''
-  grid.forEach((row, i) => {
-    const label = gutter ? `<span class="bp-heat__rl">${escapeHtml(rowLabels[i] ?? '')}</span>` : ''
-    const binRow = bins[i] ?? []
-    const [width, gap] = widths[i]!
-    let cells = ''
-    for (let j = 0; j < width; j++) {
-      const v = row[j] ?? 0.0
-      const bin = binRow[j] ?? -1
-      cells += matrixCell(bin, v, showVals)
-    }
-    cells += heatGap(gap)
-    const rowSum = showMarg ? `<span class="bp-heat__sum">${fmt(rowSums[i]!)}</span>` : ''
-    body += label + cells + rowSum
-  })
+  const head = heatHeader(
+    labels,
+    gutter,
+    'bp-heat__cl',
+    showMarg ? '<span class="bp-heat__cl bp-heat__cl--sum">Σ</span>' : '',
+  )
+  const body = heatRows(
+    grid,
+    labels,
+    gutter,
+    (v, i, j) => matrixCell(bins[i]?.[j] ?? -1, v, showVals),
+    showMarg ? (i) => `<span class="bp-heat__sum">${fmt(rowSums[i]!)}</span>` : undefined,
+  )
 
   let foot = ''
   if (showMarg) {
+    const colSums: number[] = new Array(labels.cols).fill(0)
+    for (const row of grid) row.forEach((v, j) => (colSums[j] = colSums[j]! + v))
+    const grand = rowSums.reduce((a, b) => a + b, 0)
     foot =
       '<span class="bp-heat__rl">Σ</span>' +
       colSums.map((s) => `<span class="bp-heat__sum">${fmt(s)}</span>`).join('') +
@@ -555,16 +521,21 @@ function heatMatrixExtrasHtml(grid: number[][], block: unknown, ctx: RenderCtx):
   const track = gutter ? 'auto ' : ''
   const cellTrack = showVals ? 'minmax(28px,auto)' : 'minmax(10px,44px)'
   const sumTrack = showMarg ? ' auto' : ''
-  return `<div class="bp-heat bp-heat--mtx"><div class="bp-heat__grid" style="grid-template-columns:${track}repeat(${cols},${cellTrack})${sumTrack}">${head}${body}${foot}</div>${dualLegend(ctx)}</div>`
+  return `<div class="bp-heat bp-heat--mtx"><div class="bp-heat__grid" style="grid-template-columns:${track}repeat(${labels.cols},${cellTrack})${sumTrack}">${head}${body}${foot}</div>${dualLegend(ctx)}</div>`
 }
 
 const heatmap: Emit = (block, ctx) => {
   const grid = normGrid(block)
   if (grid.length === 0) return empty('heatmap', ctx)
-  if (displayString(get(block, 'mode')) === 'calendar') return heatCalendarHtml(grid, block, ctx)
-  if (get(block, 'marginals') === true || get(block, 'values') === true)
-    return heatMatrixExtrasHtml(grid, block, ctx)
-  return heatGridHtml(grid, block, ctx)
+  const labels = {
+    cols: Math.max(...grid.map((r) => r.length), 0),
+    rows: stringList(block.rowLabels),
+    columns: stringList(block.colLabels),
+  }
+  if (displayString(block.mode) === 'calendar') return heatCalendarHtml(grid, labels, ctx)
+  if (block.marginals === true || block.values === true)
+    return heatMatrixExtrasHtml(grid, labels, block, ctx)
+  return heatGridHtml(grid, labels, block, ctx)
 }
 
 /* ── chart (inline SVG) ────────────────────────────────────────────────────── */
@@ -595,8 +566,8 @@ function span(series: Series[], axes: Record<string, unknown>): [number, number]
   const data = series.flatMap((s) => s.points)
   const dmin = Math.min(...data)
   const dmax = Math.max(...data)
-  const pmin = numeric(get(axes, 'min'))
-  const pmax = numeric(get(axes, 'max'))
+  const pmin = numeric(axes.min)
+  const pmax = numeric(axes.max)
   let minV: number
   let maxV: number
   if (pmin !== null && pmax !== null && pmin >= pmax) {
@@ -675,19 +646,19 @@ function legendHtml(series: Series[], ctx: RenderCtx): string {
 }
 
 const chart: Emit = (block, ctx) => {
-  const series: Series[] = asArr(get(block, 'series'))
+  const series: Series[] = asList(block.series)
     .map((s) => ({ label: displayString(get(s, 'label')), points: numberList(get(s, 'points')) }))
     .filter((s) => s.points.length > 0)
     .slice(0, 4)
   if (series.length === 0) return empty('chart', ctx)
 
-  const kind = displayString(get(block, 'kind')) === 'bars' ? 'bars' : 'line'
-  const axes = isMap(get(block, 'axes')) ? (get(block, 'axes') as Record<string, unknown>) : {}
+  const kind = displayString(block.kind) === 'bars' ? 'bars' : 'line'
+  const axes = isMap(block.axes) ? block.axes : {}
   let [minV, maxV] = span(series, axes)
-  if (kind === 'bars' && numeric(get(axes, 'min')) === null) minV = Math.min(0.0, minV)
+  if (kind === 'bars' && numeric(axes.min) === null) minV = Math.min(0.0, minV)
 
-  const xLabels = stringList(get(axes, 'xLabels'))
-  const caption = displayString(get(block, 'caption'))
+  const xLabels = stringList(axes.xLabels)
+  const caption = displayString(block.caption)
   const n = Math.max(...series.map((s) => s.points.length))
   const capHtml = caption === '' ? '' : `<div class="bp-chart__t">${escapeHtml(caption)}</div>`
   const plot = kind === 'bars' ? plotBars(series, minV, maxV, n) : plotLine(series, minV, maxV, n)
@@ -717,8 +688,8 @@ interface Gauge {
 
 // share | count, mirroring data_viz.ex gauge_mode/1: explicit "mode" wins, else
 // `rows` present without `snapshot` → share (a hand-authored share list), else count.
-function gaugeMode(block: unknown): 'share' | 'count' {
-  const m = displayString(get(block, 'mode')).toLowerCase()
+function gaugeMode(block: Record<string, unknown>): 'share' | 'count' {
+  const m = displayString(block.mode).toLowerCase()
   if (m === 'count') return 'count'
   if (m === 'share') return 'share'
   if (isMap(block) && 'rows' in block && !('snapshot' in block)) return 'share'
@@ -726,42 +697,42 @@ function gaugeMode(block: unknown): 'share' | 'count' {
 }
 
 // share_gauges/1: each row's value as a proportion of `max` (or the summed total).
-function shareGauges(block: unknown): Gauge[] {
-  const items = asArr(get(block, 'rows')).filter(isMap)
+function shareGauges(block: Record<string, unknown>): Gauge[] {
+  const items = asList(block.rows).filter(isMap)
   if (items.length === 0) return []
-  const sum = items.reduce((a, it) => a + (numeric(get(it, 'value')) ?? 0.0), 0)
-  const max = numeric(get(block, 'max'))
+  const sum = items.reduce((a, it) => a + (numeric(it.value) ?? 0.0), 0)
+  const max = numeric(block.max)
   let denom = max !== null && max > 0 ? max : sum
   if (denom <= 0) denom = 1.0
   return items.map((it) => {
-    const prop = clamp((numeric(get(it, 'value')) ?? 0.0) / denom, 0.0, 1.0)
+    const prop = clamp((numeric(it.value) ?? 0.0) / denom, 0.0, 1.0)
     return {
-      label: displayString(get(it, 'label')),
+      label: displayString(it.label),
       prop,
       digit: `${Math.round(prop * 100)}%`,
-      note: displayString(get(it, 'note')),
+      note: displayString(it.note),
     }
   })
 }
 
 // A task row's bucket label (gauge_bucket_key/2): priority via its P<n> label,
 // every other field by its trimmed string; missing/empty → "(none)".
-function gaugeBucketKey(row: unknown, groupBy: string, ctx: RenderCtx): string {
+function gaugeBucketKey(row: Record<string, unknown>, groupBy: string, ctx: RenderCtx): string {
   if (groupBy === 'priority') {
-    const p = displayString(get(row, 'priority'))
+    const p = displayString(row.priority)
     return p === '' ? ctx.t('(none)') : 'P' + p
   }
-  const key = displayString(get(row, groupBy))
+  const key = displayString(row[groupBy])
   return key === '' ? ctx.t('(none)') : key
 }
 
 // count_gauges/1: frequency of a `snapshot` grouped by a field; the unbacked
 // "epic" groupBy signals with the 'epic' sentinel (the note the renderer shows).
-function countGauges(block: unknown, ctx: RenderCtx): 'epic' | Gauge[] {
-  const raw = displayString(get(block, 'groupBy'))
+function countGauges(block: Record<string, unknown>, ctx: RenderCtx): 'epic' | Gauge[] {
+  const raw = displayString(block.groupBy)
   const groupBy = raw === '' ? 'status' : raw
   if (groupBy === 'epic') return 'epic'
-  const rows = asArr(get(block, 'snapshot')).filter(isMap)
+  const rows = asList(block.snapshot).filter(isMap)
   if (rows.length === 0) return []
   const counts = new Map<string, number>()
   for (const r of rows) {
@@ -780,7 +751,7 @@ function countGauges(block: unknown, ctx: RenderCtx): 'epic' | Gauge[] {
   }))
 }
 
-function gaugeRows(block: unknown, ctx: RenderCtx): 'epic' | Gauge[] {
+function gaugeRows(block: Record<string, unknown>, ctx: RenderCtx): 'epic' | Gauge[] {
   return gaugeMode(block) === 'share' ? shareGauges(block) : countGauges(block, ctx)
 }
 
@@ -812,7 +783,7 @@ function barRow(
 
 const gaugeList: Emit = (block, ctx) => {
   if (!isMap(block)) return empty('gauge-list', ctx)
-  const title = displayString(get(block, 'title'))
+  const title = displayString(block.title)
   const titleHtml = title === '' ? '' : `<div class="bp-gauge__t">${escapeHtml(title)}</div>`
   const rows = gaugeRows(block, ctx)
   if (rows === 'epic') {
@@ -838,17 +809,17 @@ const gaugeList: Emit = (block, ctx) => {
 // a filled track), but denominated by the DATA MAX (never the sum — bars
 // are categorical counts, not shares) unless an explicit `max` is given.
 const barChart: Emit = (block, ctx) => {
-  const bars = asArr(get(block, 'bars')).filter(isMap)
+  const bars = asList(block.bars).filter(isMap)
   if (bars.length === 0) return empty('bar-chart', ctx)
-  const values = bars.map((b) => numeric(get(b, 'value')) ?? 0.0)
-  const explicitMax = numeric(get(block, 'max'))
+  const values = bars.map((b) => numeric(b.value) ?? 0.0)
+  const explicitMax = numeric(block.max)
   let denom = explicitMax !== null && explicitMax > 0 ? explicitMax : Math.max(...values)
   if (denom <= 0) denom = 1.0
-  const showValues = get(block, 'values') === true
+  const showValues = block.values === true
 
   const rows = bars
     .map((b, i) => {
-      const label = displayString(get(b, 'label'))
+      const label = displayString(b.label)
       const value = values[i] ?? 0.0
       const prop = clamp(value / denom, 0.0, 1.0)
       return barRow('bp-bar-chart', label, prop, showValues ? escapeHtml(fmt(value)) : null)
@@ -865,27 +836,31 @@ const barChart: Emit = (block, ctx) => {
 // row's own `total` (a fraction, not a shared max) and the digit is always
 // shown (met/total IS the datum). `detail: 'total'` collapses all rows into
 // one aggregate bar (summed met/total, label "Total").
-function effectiveCriteriaRows(rows: unknown[], detail: unknown, ctx: RenderCtx): unknown[] {
+function effectiveCriteriaRows(
+  rows: Record<string, unknown>[],
+  detail: unknown,
+  ctx: RenderCtx,
+): Record<string, unknown>[] {
   if (detail !== 'total') return rows
   let met = 0
   let total = 0
   for (const row of rows) {
-    met += numeric(get(row, 'met')) ?? 0
-    total += numeric(get(row, 'total')) ?? 0
+    met += numeric(row.met) ?? 0
+    total += numeric(row.total) ?? 0
   }
   return [{ label: ctx.t('Total'), met, total }]
 }
 
 const criteriaProgress: Emit = (block, ctx) => {
-  const rows = asArr(get(block, 'rows')).filter(isMap)
+  const rows = asList(block.rows).filter(isMap)
   if (rows.length === 0) return empty('criteria-progress', ctx)
 
-  const body = effectiveCriteriaRows(rows, get(block, 'detail'), ctx)
+  const body = effectiveCriteriaRows(rows, block.detail, ctx)
     .map((row) => {
-      const met = numeric(get(row, 'met')) ?? 0
-      const total = numeric(get(row, 'total')) ?? 0
+      const met = numeric(row.met) ?? 0
+      const total = numeric(row.total) ?? 0
       const prop = total > 0 ? clamp(met / total, 0.0, 1.0) : 0.0
-      const label = displayString(get(row, 'label'))
+      const label = displayString(row.label)
       return barRow(
         'bp-criteria-progress',
         label,
@@ -954,7 +929,7 @@ export function decodePolyline(s: string): Array<[number, number]> {
 const fmt2 = (v: number): string => v.toFixed(2)
 
 const route: Emit = (block, ctx) => {
-  const points = decodePolyline(displayString(get(block, 'polyline')))
+  const points = decodePolyline(displayString(block.polyline))
   if (points.length < 2) return empty('route', ctx)
 
   const midLat = points.reduce((a, p) => a + p[0], 0) / points.length
@@ -990,7 +965,7 @@ const route: Emit = (block, ctx) => {
     `</svg>`
 
   const meta = ['sport', 'distance', 'elevation', 'duration']
-    .map((key) => displayString(get(block, key)))
+    .map((key) => displayString(block[key]))
     .filter((v) => v !== '')
 
   const metaHtml =
@@ -1000,7 +975,7 @@ const route: Emit = (block, ctx) => {
         meta.map(escapeHtml).join(` <span class="bp-route__sep">·</span> `) +
         '</div>'
 
-  const caption = displayString(get(block, 'caption'))
+  const caption = displayString(block.caption)
   const captionHtml =
     caption === ''
       ? ''

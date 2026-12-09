@@ -300,55 +300,54 @@ defmodule BarkparkWeb.Studio.Desk.ReviewDiff do
       .dk .review { margin: 0 8px; line-height: 19px; }
       .dk .review-range { display: grid; grid-template-columns: 48px 1fr; align-items: center; gap: 4px; margin: 24px 0 16px; }
       .dk .review-range > div { display: contents; }
-      .dk .review-range dt { color: var(--dk-muted); }
+      .dk .review-range dt { color: var(--bark-base-muted-foreground); }
       .dk .review-range dd { margin: 0; min-width: 0; }
       .dk .review .menu-wrap { display: block; position: relative; }
-      .dk .review-pick { display: flex; align-items: center; justify-content: space-between; gap: 4px; width: 100%; padding: 3px 2px 3px 8px; border: 0; border-radius: 3px; background: var(--dk-card-hover); box-shadow: inset 0 0 0 1px var(--dk-border); color: var(--dk-fg); font: inherit; font-size: 13px; font-weight: 500; line-height: 19px; text-align: left; }
+      .dk .review-pick { display: flex; align-items: center; justify-content: space-between; gap: 4px; width: 100%; padding: 3px 2px 3px 8px; border: 0; border-radius: var(--bark-corner); corner-shape: var(--bark-knit); background: var(--bark-base-muted-hover); box-shadow: inset 0 0 0 1px var(--bark-base-border); color: var(--bark-base-foreground); font: inherit; font-size: 13px; font-weight: 500; line-height: 19px; text-align: left; }
       .dk .review-pick > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-      .dk .review-pick svg { flex: none; margin: -1px 0; color: var(--dk-icon-muted); }
+      .dk .review-pick svg { flex: none; margin: -1px 0; color: var(--bark-base-muted-foreground); }
       .dk .review-empty { padding: 15px 0 32px; }
       .dk .review-empty h3 { margin: 0 0 2px; font-size: 13px; font-weight: 500; }
-      .dk .review-empty p { margin: 0; color: var(--dk-muted); }
+      .dk .review-empty p { margin: 0; color: var(--bark-base-muted-foreground); }
       .dk .review-list { display: flex; flex-direction: column; gap: 15px; margin: 0; padding: 7px 0 0; list-style: none; }
       .dk .review-list li { padding: 4px 0; }
       .dk .review-head { display: flex; align-items: center; gap: 8px; }
       .dk .review-field { flex: 1; font-weight: 500; }
-      .dk .review-body { display: flex; align-items: flex-start; gap: 4px; padding-left: 7px; border-left: 1px solid var(--dk-border); }
+      .dk .review-body { display: flex; align-items: flex-start; gap: 4px; padding-left: 7px; border-left: 1px solid var(--bark-base-border); }
       .dk .review-body > .review-diff { flex: 1; min-width: 0; }
       .dk .review-diff { margin: 6px 0 0; font-size: 16px; line-height: 22px; white-space: pre-wrap; word-break: break-word; }
-      .dk .review-diff del, .dk .review-diff ins { border-radius: 1px; background: var(--dk-diff-bg); color: var(--dk-diff-fg); }
+      .dk .review-diff del, .dk .review-diff ins { border-radius: 0; background: var(--bark-base-warning-soft); color: var(--bark-base-warning-text); }
       .dk .review-diff del { text-decoration: line-through; }
       .dk .review-diff ins { text-decoration: none; }
-      .dk .review-diff.muted, .dk .review .muted { color: var(--dk-muted); }
+      .dk .review-diff.muted, .dk .review .muted { color: var(--bark-base-muted-foreground); }
       .dk .review-fromto { display: flex; flex-wrap: wrap; align-items: center; }
-      .dk .review-fromto del, .dk .review-fromto ins { padding: 3px 8px; border-radius: 3px; }
-      .dk .review-arrow { flex: none; width: 14px; text-align: center; font-size: 13px; color: var(--dk-muted); }
+      .dk .review-fromto del, .dk .review-fromto ins { padding: 3px 8px; border-radius: var(--bark-corner); corner-shape: var(--bark-knit); }
+      .dk .review-arrow { flex: none; width: 14px; text-align: center; font-size: 13px; color: var(--bark-base-muted-foreground); }
       .dk .review-blocks { white-space: normal; }
       .dk .review-blocks > * { margin: 0 0 8px; }
       .dk .review-blocks :is(h1, h2) { font-size: 21px; line-height: 27px; font-weight: 700; }
       .dk .review-blocks :is(h3, h4) { font-size: 18px; line-height: 24px; font-weight: 700; }
       .dk .review-blocks :is(h5, h6) { font-size: 16px; line-height: 22px; font-weight: 700; }
       .dk .review-blocks li { margin-left: 20px; display: list-item; }
-      .dk .review-blocks blockquote { padding-left: 12px; border-left: 2px solid var(--dk-border); }
+      .dk .review-blocks blockquote { padding-left: 12px; border-left: 2px solid var(--bark-base-border); }
       .dk .review-blocks [data-change=removed] { opacity: 0.7; }
       .dk .review-formatted { text-decoration: underline dotted currentColor; text-decoration-thickness: 2px; text-underline-offset: 3px; }
       .dk .review-attr { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: 4px 0 0; font-size: 12px; }
-      .dk .review-attr-name { color: var(--dk-muted); }
-      .dk .review-attr :is(del, ins) { padding: 0 4px; border-radius: 3px; }
+      .dk .review-attr-name { color: var(--bark-base-muted-foreground); }
+      .dk .review-attr :is(del, ins) { padding: 0 4px; border-radius: var(--bark-corner); corner-shape: var(--bark-knit); }
       .dk .review-array { display: flex; flex-direction: column; gap: 4px; margin: 6px 0 0; padding: 0; list-style: none; }
       .dk .review-array li { display: flex; align-items: center; gap: 8px; padding: 0; }
-      .dk .review-array :is(del, ins) { padding: 1px 6px; border-radius: 3px; }
-      .dk .review-moved { font-size: 12px; color: var(--dk-muted); }
+      .dk .review-array :is(del, ins) { padding: 1px 6px; border-radius: var(--bark-corner); corner-shape: var(--bark-knit); }
+      .dk .review-moved { font-size: 12px; color: var(--bark-base-muted-foreground); }
       .dk .review-img { display: flex; align-items: center; gap: 8px; }
-      .dk .review-img :is(img, .review-img-none) { width: 96px; height: 64px; object-fit: cover; border-radius: 3px; background: var(--dk-card-hover); box-shadow: inset 0 0 0 1px var(--dk-border); }
-      .dk .review-img-none { display: grid; place-items: center; font-size: 12px; color: var(--dk-muted); }
-      .dk .review .revert-one { flex: none; display: grid; place-items: center; width: 33px; height: 33px; margin-top: 1px; padding: 0; border: 0; border-radius: 3px; background: none; color: var(--dk-icon-muted); cursor: pointer; }
-      .dk .review .revert-one:hover { background: var(--dk-icon-btn-hover); color: var(--dk-icon-btn-hover-fg); }
-      .dk .review .revert-all { display: inline-flex; align-items: center; gap: 6px; margin: 16px 0 0; padding: 7px 12px 7px 8px; border: 0; border-radius: 3px; background: none; box-shadow: inset 0 0 0 1px var(--dk-border); color: var(--dk-fg); font: inherit; font-size: 13px; font-weight: 500; cursor: pointer; }
-      .dk .review .revert-all:hover { background: var(--dk-card-hover); }
-      .dk .review :is(.revert-one, .revert-all):focus-visible { outline: 2px solid var(--dk-focus-ring); outline-offset: -2px; }
+      .dk .review-img :is(img, .review-img-none) { width: 96px; height: 64px; object-fit: cover; border-radius: var(--bark-corner); corner-shape: var(--bark-knit); background: var(--bark-base-muted-hover); box-shadow: inset 0 0 0 1px var(--bark-base-border); }
+      .dk .review-img-none { display: grid; place-items: center; font-size: 12px; color: var(--bark-base-muted-foreground); }
+      .dk .review .revert-one { flex: none; display: grid; place-items: center; width: 33px; height: 33px; margin-top: 1px; padding: 0; border: 0; border-radius: var(--bark-corner); corner-shape: var(--bark-knit); background: none; color: var(--bark-base-muted-foreground); cursor: pointer; }
+      .dk .review .revert-one:hover { background: var(--bark-base-muted-hover); color: var(--bark-base-foreground); }
+      .dk .review .revert-all { display: inline-flex; align-items: center; gap: 6px; margin: 16px 0 0; padding: 7px 12px 7px 8px; border: 0; border-radius: var(--bark-corner); corner-shape: var(--bark-knit); background: none; box-shadow: inset 0 0 0 1px var(--bark-base-border); color: var(--bark-base-foreground); font: inherit; font-size: 13px; font-weight: 500; cursor: pointer; }
+      .dk .review .revert-all:hover { background: var(--bark-base-muted-hover); }
       .dk .review .dk-confirm { width: 320px; padding: 0; }
-      .dk .review .dk-confirm p { margin: 0; padding: 16px; font-size: 13px; border-bottom: 1px solid var(--dk-border); }
+      .dk .review .dk-confirm p { margin: 0; padding: 16px; font-size: 13px; border-bottom: 1px solid var(--bark-base-border); }
       .dk .review .dk-confirm .confirm-actions { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; padding: 8px; }
       @media (pointer: coarse) { .dk .review .dk-confirm .btn, .dk .review .revert-one { min-height: 44px; min-width: 44px; } }
     </style>

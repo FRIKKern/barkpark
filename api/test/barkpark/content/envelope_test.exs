@@ -3,6 +3,7 @@ defmodule Barkpark.Content.EnvelopeTest do
   alias Barkpark.Content
   alias Barkpark.Content.{CallerContext, Envelope, SchemaDefinition}
   alias Barkpark.Crypto.FieldCipher
+  alias BarkparkWeb.Studio.StudioLive.ViewerClamp
 
   setup do
     {:ok, doc} =
@@ -110,6 +111,236 @@ defmodule Barkpark.Content.EnvelopeTest do
 
     rendered = Envelope.render(paper, schema, CallerContext.anonymous())
     refute Map.has_key?(rendered, "blocks")
+  end
+
+  test "Paper promotion redacts the source and destination block fields", %{doc: doc} do
+    source_secret = %{"name" => "body_note", "type" => "string", "private" => true}
+    destination_secret = %{"name" => "blocks_note", "type" => "string", "private" => true}
+
+    schema =
+      schema_with([
+        %{
+          "name" => "body",
+          "type" => "richText",
+          "blocks" => %{"of" => [%{"name" => "card", "fields" => [source_secret]}]}
+        },
+        %{
+          "name" => "blocks",
+          "type" => "arrayOf",
+          "of" => %{"type" => "object", "fields" => [destination_secret]}
+        }
+      ])
+
+    public_block = %{"id" => "card-1", "type" => "card", "label" => "Public"}
+    block = Map.merge(public_block, %{"body_note" => "source", "blocks_note" => "destination"})
+    paper = %{doc | type: "paper", content: %{"body" => %{"blocks" => [block]}}}
+
+    rendered = Envelope.render(paper, schema)
+    assert rendered["body"]["blocks"] == [Map.put(public_block, "blocks_note", "destination")]
+    assert rendered["blocks"] == [public_block]
+
+    assert Envelope.render(paper, schema, %CallerContext{is_admin: true})["blocks"] == [block]
+    assert Envelope.render(paper, schema, :internal)["blocks"] == [block]
+  end
+
+  test "preview paths honor every rich-text block type and polymorphic array member" do
+    public_fields = [
+      %{"name" => "label", "type" => "string"},
+      %{"name" => "secret", "type" => "string", "readable_by" => ["preview-reader"]}
+    ]
+
+    private_fields = [
+      %{"name" => "label", "type" => "string"},
+      %{"name" => "secret", "type" => "string", "private" => true}
+    ]
+
+    members = [
+      %{"name" => "card", "type" => "object", "fields" => public_fields},
+      %{"name" => "note", "type" => "object", "fields" => private_fields}
+    ]
+
+    schema =
+      schema_with([
+        %{"name" => "body", "type" => "richText", "blocks" => %{"of" => members}},
+        %{"name" => "items", "type" => "arrayOf", "of" => members}
+      ])
+
+    viewer = %CallerContext{user_id: "preview-reader"}
+
+    for prefix <- ["body.blocks.0", "body.0", "items.0"] do
+      refute Envelope.content_field_readable?(schema, prefix <> ".secret", viewer)
+      assert Envelope.content_field_readable?(schema, prefix <> ".label", viewer)
+    end
+  end
+
+  for prefix <- ~w(blocks.+0 items.+0 matrix.0.1 matrix.+0.+1 entries.+0.blocks.+1) do
+    test "preview path #{prefix} checks the visibility of the indexed field" do
+      fields = [
+        %{"name" => "secret", "type" => "string", "private" => true},
+        %{"name" => "label", "type" => "string"}
+      ]
+
+      item = %{"name" => "card", "type" => "object", "fields" => fields}
+      array = %{"type" => "array", "of" => item}
+      rich_text = %{"type" => "richText", "blocks" => %{"of" => [item]}}
+
+      schema =
+        schema_with([
+          Map.put(rich_text, "name", "blocks"),
+          Map.put(array, "name", "items"),
+          %{"name" => "matrix", "type" => "array", "of" => array},
+          %{"name" => "entries", "type" => "arrayOf", "of" => [rich_text]}
+        ])
+
+      viewer = CallerContext.anonymous()
+      prefix = unquote(prefix)
+
+      refute Envelope.content_field_readable?(schema, prefix <> ".secret", viewer)
+      assert Envelope.content_field_readable?(schema, prefix <> ".label", viewer)
+    end
+  end
+
+  test "polymorphic rich text members redact private block fields on Envelope and Desk" do
+    secret = %{"name" => "note", "type" => "string", "private" => true}
+
+    rich_text = %{
+      "name" => "story",
+      "type" => "richText",
+      "format" => "portableDoc",
+      "blocks" => %{"of" => [%{"name" => "card", "fields" => [secret]}]}
+    }
+
+    object = %{
+      "name" => "summary",
+      "type" => "object",
+      "fields" => [%{"name" => "note", "type" => "string"}]
+    }
+
+    schema = schema_with([%{"name" => "items", "type" => "arrayOf", "of" => [object, rich_text]}])
+    block = %{"type" => "card", "id" => "card-1", "label" => "Public label"}
+    story = %{"_type" => "story", "_key" => "rich-1", "blocks" => [block]}
+    summary = %{"_type" => "summary", "_key" => "obj-1", "note" => "Public note"}
+
+    content = %{
+      "items" => [summary, put_in(story["blocks"], [Map.put(block, "note", "Private note")])]
+    }
+
+    expected = %{"items" => [summary, story]}
+    viewer = CallerContext.anonymous()
+    projected = ViewerClamp.for_viewer(%{content: content}, schema, viewer)
+
+    assert {Envelope.redact(content, schema, viewer, nil), projected.content} ==
+             {expected, expected}
+  end
+
+  test "an object with stray of metadata still checks its numeric child keys" do
+    secret = %{"name" => "secret", "type" => "string", "private" => true}
+    public = %{"name" => "label", "type" => "string"}
+
+    schema =
+      schema_with([
+        %{
+          "name" => "rooms",
+          "type" => "object",
+          "fields" => [%{"name" => "0", "type" => "object", "fields" => [secret, public]}],
+          "of" => %{"type" => "object"}
+        }
+      ])
+
+    viewer = CallerContext.anonymous()
+    refute Envelope.content_field_readable?(schema, "rooms.0.secret", viewer)
+    assert Envelope.content_field_readable?(schema, "rooms.0.label", viewer)
+  end
+
+  test "redaction prefers an exact array member name to an earlier type alias" do
+    secret = %{"name" => "note", "type" => "string", "private" => true}
+
+    schema =
+      schema_with([
+        %{
+          "name" => "items",
+          "type" => "arrayOf",
+          "of" => [
+            %{"name" => "public", "type" => "object"},
+            %{"name" => "object", "type" => "object", "fields" => [secret]}
+          ]
+        }
+      ])
+
+    public = %{"_type" => "public", "note" => "Public note"}
+    protected = %{"_type" => "object", "note" => "Private note"}
+    content = %{"items" => [public, protected]}
+
+    assert Envelope.redact(content, schema, CallerContext.anonymous(), nil) ==
+             %{"items" => [public, %{"_type" => "object"}]}
+  end
+
+  test "API and Desk projection strip private fields from inline rich text objects", %{doc: doc} do
+    secret = %{"name" => "note", "type" => "string", "private" => true}
+
+    schema =
+      schema_with([
+        %{
+          "name" => "story",
+          "type" => "richText",
+          "format" => "portableDoc",
+          "blocks" => %{
+            "of" => [%{"name" => "card", "fields" => [secret]}],
+            "inline" => [%{"name" => "marker", "fields" => [secret]}]
+          }
+        }
+      ])
+
+    inline = %{"type" => "marker", "label" => "Public inline"}
+    prose = %{"type" => "paragraph", "id" => "p", "content" => [inline]}
+    card = %{"type" => "card", "id" => "c", "label" => "Public card"}
+    story = %{"blocks" => [prose, card]}
+
+    stored = %{
+      "blocks" => [
+        %{prose | "content" => [Map.put(inline, "note", "Private inline")]},
+        Map.put(card, "note", "Private card")
+      ]
+    }
+
+    viewer = CallerContext.anonymous()
+    doc = %{doc | content: %{"story" => stored}}
+
+    assert Envelope.redact(doc.content, schema, viewer, nil)["story"] == story
+    assert Envelope.render(doc, schema, viewer)["story"] == story
+    assert ViewerClamp.for_viewer(doc, schema, viewer).content["story"] == story
+
+    [field] = schema.fields
+    inline_only = schema_with([update_in(field["blocks"], &Map.delete(&1, "of"))])
+    [rendered] = Envelope.render_many_by_type([doc], fn _type -> inline_only end, viewer)
+    assert hd(rendered["story"]["blocks"]) == prose
+  end
+
+  test "preview paths honor inline rich text field visibility" do
+    fields = [
+      %{"name" => "note", "type" => "string", "private" => true},
+      %{"name" => "label", "type" => "string"}
+    ]
+
+    schema =
+      schema_with([
+        %{
+          "name" => "story",
+          "type" => "richText",
+          "format" => "portableDoc",
+          "blocks" => %{
+            "of" => [%{"name" => "card", "fields" => []}],
+            "inline" => [%{"name" => "marker", "fields" => fields}]
+          }
+        }
+      ])
+
+    viewer = CallerContext.anonymous()
+
+    for prefix <- ~w(story.blocks.0.content.0 story.0.children.+0 story.0) do
+      refute Envelope.content_field_readable?(schema, prefix <> ".note", viewer)
+      assert Envelope.content_field_readable?(schema, prefix <> ".label", viewer)
+    end
   end
 
   # ── Phase 3: field-visibility redaction ─────────────────────────────────────

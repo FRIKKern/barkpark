@@ -164,8 +164,7 @@ export const STATE_CASES = [
       inCss('#button-after:hover { --bark-button-hover-fg: var(--bark-button-hover-bg); --bark-button-hover-edge: var(--bark-button-hover-bg); }'),
       // A later control reached by structure alone.
       inCss('[data-demo-row]:nth-child(4) > ui-button:nth-child(3) > [data-slot="button"]:hover { --bark-button-hover-fg: var(--bark-button-hover-bg); }'),
-      // The round-10 review's: a token colour on hover that computes like the pin in light and draws about 2:1 in dark.
-      inCss('#button-save:hover { color: var(--bark-success-foreground); }'),
+      inCss('#button-save:hover { color: var(--bark-selftest-hover-fg); }'),
       // A box no layer names, open only while the pointer is on the Duplicate button (a driven state).
       (d) => appendFileSync(join(d, 'example.html'), '\n<div data-demo-row><div id="button-hover-tip" popover="manual">Shown on hover</div></div>\n'),
       (d) => inDemo(d, "{ const b = root.querySelector('#button-after'), t = root.querySelector('#button-hover-tip'); b.addEventListener('mouseenter', () => t.showPopover()); b.addEventListener('mouseleave', () => t.hidePopover()) }"),
@@ -174,6 +173,8 @@ export const STATE_CASES = [
       // Beyond the walls (this sheet is the selftest's own, and never pinned): the round-8 review's two hover rules,
       // the first kept off the save button, which the dark-only plant above needs proven and held.
       '[data-slot="button"][data-variant="solid"]:HOVER:not([data-disabled], #button-save) { --bark-button-hover-fg: var(--bark-button-hover-bg); }',
+      // The live hover matches its pin in light. In dark, its text takes the hover fill's colour.
+      '#button-save { --bark-selftest-hover-fg: light-dark(var(--bark-button-hover-fg), var(--bark-button-hover-bg)); }',
       'ui-button:hover > #button-destructive { --bark-button-hover-fg: var(--bark-button-hover-bg); --bark-button-hover-edge: var(--bark-button-hover-bg); }',
       UNREAD_PLANT,
     ].join('\n'),

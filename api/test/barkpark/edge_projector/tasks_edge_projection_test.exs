@@ -305,6 +305,188 @@ defmodule Barkpark.EdgeProjector.TasksEdgeProjectionTest do
       assert kinds == ["papers", "wave_paper"]
     end
 
+    test "published traversal hides private Tasks citations by slug, draft slug and UUID",
+         %{scope: scope} do
+      {:ok, schema} = Content.resolve_schema("task", @dataset, scope)
+
+      fields =
+        Enum.map(schema.fields, fn
+          %{"name" => "papers"} = field -> Map.put(field, "private", true)
+          field -> field
+        end)
+
+      assert {:ok, _} =
+               Content.upsert_schema(
+                 %{"name" => "task", "visibility" => "public", "fields" => fields},
+                 @dataset,
+                 scope
+               )
+
+      {:ok, _} =
+        Content.upsert_schema(%{"name" => "paper", "visibility" => "public"}, @dataset, scope)
+
+      papers =
+        for id <- ~w(private-slug private-draft private-uuid shared-citation), into: %{} do
+          attrs =
+            Barkpark.LabelFixtures.paper_attrs(%{
+              slug: id,
+              body_html: "<p>#{id}</p>",
+              event_type: "plan-written"
+            })
+
+          {:ok, paper} = Content.upsert_paper(attrs, scope)
+          {id, paper}
+        end
+
+      private_refs = [
+        papers["private-slug"].doc_id,
+        "drafts." <> papers["private-draft"].doc_id,
+        papers["private-uuid"].id
+      ]
+
+      visible = papers["shared-citation"]
+
+      source =
+        publish_task!("citation-source", scope, %{
+          "papers" => private_refs ++ [visible.id],
+          "wave_paper" => visible.doc_id
+        })
+
+      dependency = publish_task!("dependency-target", scope)
+      {:ok, _} = Tasks.add_dep(source.id, dependency.id, :blocks)
+      opts = [dataset: @dataset] ++ scope
+
+      assert {:ok, %{added: 6}} =
+               Barkpark.EdgeProjector.Projector.upsert_record(
+                 TasksPlugin.hydrate_edges(source),
+                 opts
+               )
+
+      graph = Barkpark.Content.Graph
+      unrestricted = graph.traverse(source.id, [direction: :out] ++ opts)
+
+      assert MapSet.new(
+               Enum.filter(
+                 unrestricted.edges,
+                 &(&1.kind == "papers" and &1.plugin_source == "tasks")
+               ),
+               & &1.to_id
+             ) == MapSet.new(Map.values(papers), & &1.id)
+
+      viewer = Content.CallerContext.from_user(Ecto.UUID.generate(), load_grants: false)
+      restricted_opts = [caller_context: viewer] ++ opts
+      outward = graph.traverse(source.id, [direction: :out] ++ restricted_opts)
+
+      assert MapSet.new(outward.edges, &{&1.kind, &1.to_id}) ==
+               MapSet.new([{"wave_paper", visible.id}, {"blocks", dependency.id}])
+
+      assert MapSet.new(outward.nodes, & &1.id) ==
+               MapSet.new([source.id, visible.id, dependency.id])
+
+      for paper <- Map.values(Map.delete(papers, "shared-citation")) do
+        assert %{nodes: [%{id: id}], edges: []} =
+                 graph.traverse(paper.id, [direction: :in] ++ restricted_opts)
+
+        assert id == paper.id
+      end
+    end
+
+    test "published traversal keeps a plugin edge with a readable slug and a private UUID",
+         %{scope: scope} do
+      :ok = Registry.register(Barkpark.Plugins.Bulldocs, %{"plugin_name" => "bulldocs"})
+      {:ok, schema} = Content.resolve_schema("task", @dataset, scope)
+
+      private_field = %{"name" => "private_links", "type" => "object", "private" => true}
+
+      assert {:ok, _} =
+               Content.upsert_schema(
+                 %{"name" => "task", "fields" => [private_field | schema.fields]},
+                 @dataset,
+                 scope
+               )
+
+      shared = publish_task!("reference-atlas", scope)
+      hidden = publish_task!("winter-glacier", scope)
+
+      source =
+        publish_task!("alias-observatory", scope, %{
+          "private_links" => %{
+            "same" => %{"ref" => shared.id},
+            "other" => %{"href" => "/papers/drafts.#{hidden.doc_id}"}
+          },
+          "visible_link" => %{"ref" => shared.doc_id}
+        })
+
+      opts = [dataset: @dataset, direction: :out] ++ scope
+
+      assert {:ok, _} = Barkpark.EdgeProjector.Projector.upsert_record(source, opts)
+
+      assert MapSet.new(Barkpark.Content.Graph.traverse(source.id, opts).edges, & &1.to_id) ==
+               MapSet.new([shared.id, hidden.id])
+
+      viewer = Content.CallerContext.from_user(Ecto.UUID.generate(), load_grants: false)
+      graph = Barkpark.Content.Graph.traverse(source.id, [caller_context: viewer] ++ opts)
+      shared_id = shared.id
+      assert [%{to_id: ^shared_id, kind: "references", plugin_source: "bulldocs"}] = graph.edges
+    end
+
+    test "published traversal hides a private draft-twin edge without the published target",
+         %{scope: scope} do
+      :ok = Registry.register(Barkpark.Plugins.Bulldocs, %{"plugin_name" => "bulldocs"})
+      {:ok, schema} = Content.resolve_schema("task", @dataset, scope)
+      private_field = %{"name" => "private_link", "type" => "object", "private" => true}
+
+      assert {:ok, _} =
+               Content.upsert_schema(
+                 %{"name" => "task", "fields" => [private_field | schema.fields]},
+                 @dataset,
+                 scope
+               )
+
+      published = publish_task!("frontier-atlas", scope)
+
+      assert {:ok, draft} =
+               Content.create_document(
+                 "task",
+                 %{
+                   "doc_id" => "drafts." <> published.doc_id,
+                   "title" => "Unpublished cartography",
+                   "content" => published.content
+                 },
+                 @dataset,
+                 scope
+               )
+
+      source =
+        publish_task!("ceramic-observatory", scope, %{
+          "visible_link" => %{"ref" => published.doc_id},
+          "private_link" => %{"ref" => draft.id}
+        })
+
+      opts = [dataset: @dataset, depth: 1] ++ scope
+
+      assert {:ok, %{added: 2}} = Barkpark.EdgeProjector.Projector.upsert_record(source, opts)
+
+      graph = Barkpark.Content.Graph
+      draft_id = draft.id
+      source_id = source.id
+
+      # The inbound frontier contains only the private edge, so it cannot
+      # supply the published twin used to resolve the readable slug.
+      assert [%{from_id: ^source_id, to_id: ^draft_id, plugin_source: "bulldocs"}] =
+               graph.traverse(draft_id, [direction: :in] ++ opts).edges
+
+      viewer = Content.CallerContext.from_user(Ecto.UUID.generate(), load_grants: false)
+      viewer_opts = [caller_context: viewer] ++ opts
+      published_id = published.id
+
+      assert [%{to_id: ^published_id, kind: "references", plugin_source: "bulldocs"}] =
+               graph.traverse(source_id, [direction: :out] ++ viewer_opts).edges
+
+      assert %{edges: [], nodes: [%{id: ^draft_id}]} =
+               graph.traverse(draft_id, [direction: :in] ++ viewer_opts)
+    end
+
     test "a task with neither key projects no paper edge", %{scope: scope} do
       src = publish_task!("t-none", scope)
 

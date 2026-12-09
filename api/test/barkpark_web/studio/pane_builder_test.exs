@@ -36,6 +36,43 @@ defmodule BarkparkWeb.Studio.PaneBuilderTest do
     {:ok, _} = Content.create_document("post", %{"_id" => "p2", "title" => "Post 2"}, dataset)
   end
 
+  test "a clamped graph keeps visible titles and hides restricted node titles" do
+    dataset = "pb_graph_redaction"
+    seed_basic(dataset)
+
+    insert_schema!(%{
+      name: "graph",
+      title: "Graphs",
+      visibility: "public",
+      dataset: dataset,
+      fields: [%{"name" => "title", "type" => "string", "private" => true}]
+    })
+
+    {:ok, _} =
+      Content.create_document(
+        "graph",
+        %{"_id" => "graph-root", "title" => "Hidden root"},
+        dataset
+      )
+
+    {:ok, root} = Content.publish_document("graph-root", "graph", dataset)
+    {:ok, other} = Content.publish_document("p1", "post", dataset)
+
+    [{:ok, _}] =
+      Content.add_edges([%{from_id: root.doc_id, to_id: other.doc_id, kind: "references"}],
+        dataset: dataset
+      )
+
+    {_panes, editor} = PaneBuilder.build(dataset, ["graph", root.doc_id])
+    assert Enum.any?(editor.graph.nodes, &(&1.title == "Hidden root"))
+
+    viewer = Content.CallerContext.anonymous()
+    {_panes, editor} = PaneBuilder.build(dataset, ["graph", root.doc_id], desk_viewer: viewer)
+    nodes = Map.new(editor.graph.nodes, &{&1.doc_id, &1.title})
+
+    assert nodes == %{"graph-root" => nil, "p1" => "Post 1"}
+  end
+
   describe "build/2" do
     test "empty path → root pane only" do
       seed_basic("pb_empty")

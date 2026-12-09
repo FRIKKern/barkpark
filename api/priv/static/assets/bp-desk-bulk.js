@@ -4,9 +4,8 @@
 // (Desk.Bulk); this script is the part only a browser can do.
 //
 //   - A Cmd or Ctrl-click on a row ticks it instead of opening it; a
-//     Shift-click ticks every row from the last tick to it. Both press the
-//     row's own tick, so the server hears one event either way (`bulk-pick`,
-//     with `range` for the Shift-click).
+//     Shift-click on a row or its checkbox ticks from the last tick to it.
+//     The server hears one `bulk-pick` event, with `range` for a Shift-click.
 //   - Escape in a list that is selecting stops it: the list menu's "Stop
 //     selecting" is pressed (the page's `bulk-select`).
 //   - A tick shows what the server holds. A box the editor pressed keeps its
@@ -81,7 +80,7 @@
     return dialog ? dialog.querySelector("[data-modal-focus]") : null;
   }
 
-  // A modified click on a row, not on its tick: the tick is pressed for it.
+  // Send the same range event from a row, checkbox, or checkbox label.
   function onClick(e) {
     var start = e.target && e.target.closest ? e.target.closest('.dk-list-menu [phx-click="bulk-select"][phx-value-on="true"]') : null;
     if (start) return startNow(start);
@@ -91,7 +90,7 @@
     if (!(e.metaKey || e.ctrlKey || e.shiftKey) || e.button !== 0) return;
     var target = e.target;
     var row = target && target.closest ? target.closest(".dk .bulk-row") : null;
-    if (!row || target.closest(".bulk-check")) return;
+    if (!row || (!e.shiftKey && target.closest(".bulk-check"))) return;
     var box = boxOf(row);
     if (!box) return;
     e.preventDefault();

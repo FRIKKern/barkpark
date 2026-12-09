@@ -76,12 +76,25 @@ export const CASES = [
     only: ['skins', 'schemes'],
     motion: true,
     plant: all(wrap, inCss('#button-after > span { color: var(--ui-background); }'), (d) =>
-      appendFileSync(join(d, 'example.html'), `\n<div data-demo-row>\n${['ok', 'low', 'cut', 'clear'].map((v) => `  <input id="button-val-${v}" value="Typed ${v}">`).join('\n')}\n</div>\n`)),
+      appendFileSync(join(d, 'example.html'), `
+<div data-demo-row>
+${['ok', 'low', 'cut', 'clear'].map((v) => `  <input id="button-val-${v}" value="Typed ${v}">`).join('\n')}
+</div>
+<div data-demo-row inert>
+  <span id="button-faint-tick" data-slot="checkbox" role="checkbox" aria-checked="true" data-checked>Tick</span>
+  <span id="button-faint-dot" data-slot="radio" role="radio" aria-checked="true" data-checked>Dot</span>
+</div>
+`)),
     css: [
       '[id^="button-val-"] { font: inherit; padding: 4px 8px; border: 1px solid var(--ui-foreground); background: var(--ui-background); color: var(--ui-foreground); }',
       '#button-val-low { color: var(--ui-border); }',
       '#button-val-cut { box-sizing: border-box; height: 8px; padding: 0 8px; }',
       '#button-val-clear { color: transparent; }',
+      // Both boxes stand out against the page. Their marks are faint against the fills inside them.
+      '#button-faint-tick, #button-faint-dot { position: relative; width: auto; height: auto; gap: 8px; color: var(--ui-foreground); background: transparent; }',
+      '#button-faint-tick::before { content: ""; width: 16px; height: 16px; background: var(--ui-primary); }',
+      '#button-faint-tick::after { content: ""; position: absolute; top: calc(50% - 1px); left: 4px; width: 8px; height: 2px; background: var(--ui-primary-foreground); opacity: 0.3; }',
+      '#button-faint-dot::before { content: ""; width: 14px; height: 14px; border: 1px solid var(--ui-primary); border-radius: 50%; background: var(--ui-background) radial-gradient(circle, var(--ui-ring) 3px, transparent 4px); }',
       '[data-slot="button"][data-size="sm"] { font-size: 0; }',
       'ui-button:has(> #button-secondary) { display: inline-flex; opacity: 0.15; }',
       'button:not(#button-more) > svg { opacity: 0.1; }',
@@ -98,6 +111,8 @@ export const CASES = [
       'a typed value under 4.5:1 on its ground': both(/drawn text [\d.]+:1 at input#button-val-low "" value/),
       'a typed value cut by a box too low for it': both(/label is cut: \d+% of it draws at input#button-val-cut "" value/),
       'a typed value painted transparent': both(/text does not draw at input#button-val-clear "" value/),
+      'a tick under 3:1 against its fill': both(/drawn mark [\d.]+:1 against its fill at span#button-faint-tick "Tick", needs 3:1/),
+      'a dot under 3:1 against its fill': both(/drawn mark [\d.]+:1 against its fill at span#button-faint-dot "Dot", needs 3:1/),
       'a typed value that draws in full stays on': (p) => !['skins', 'schemes'].some((l) => reasons(p, l).some((f) => /at input#button-val-ok "" value/.test(f))),
       'a size with no font': drawnOff('button "Small"'),
       'opacity on an ancestor': drawnOff('button#button-secondary "Save draft"'),
@@ -397,9 +412,10 @@ steps.push({
           }
         }
         const said = [
-          /^parts\/button: part\.json "summary" says something is not covered \("Its ui-badge is not styled\."\), and part\.json "notCovered" names none of it/.test(plant('Its ui-badge is not styled.', 'Nothing more.')),
+          /^parts\/button: part\.json "summary" says something is not covered \("Its pending-announcement is not styled\."\), and part\.json "notCovered" names none of it/.test(plant('Its pending-announcement is not styled.', 'Nothing more.')),
           /^parts\/button: part\.css's notes says something is not covered \("The ripple is not proved\."\)/.test(plant('', 'The ripple is not proved.')),
-          plant('Its ui-badge is not styled.', 'The ripple is not proved.', [{ name: 'ui-badge', why: 'A planted reason.' }, { name: 'ripple', why: 'A planted reason.' }]) === '',
+          /^parts\/button: part\.json "notCovered" row "ui-zzz-nothing" is not something <ui-button> has/.test(plant('', 'Nothing more.', [{ name: 'ui-zzz-nothing', why: 'A planted reason.' }])),
+          plant('Its pending-announcement is not styled.', 'The ripple is not proved.', [{ name: 'pending-announcement', why: 'A planted reason.' }, { name: 'ripple', case: true, why: 'A planted reason.' }]) === '',
         ]
         if (!said.every(Boolean)) console.log(`    not as wanted: input ${said.flatMap((ok, k) => (ok ? [] : [k + 1])).join(', ')}`)
         return said.every(Boolean)
@@ -630,6 +646,20 @@ steps.push({
   ...WALL_CASES,
   ...TIME_CASES,
   ...HIGHLIGHT_CASES,
+  ...[
+    ['with a transparent slash layer', (slash) => slash.replaceAll('currentColor', 'transparent')],
+    ['drawn like the hidden eye', () => ''],
+  ].map(([plant, replace]) => ({
+    name: 'password eye: a shown eye ' + plant + ' fails the press check',
+    part: 'password-input',
+    only: ['pressed'],
+    plant: (d) => edit(join(d, 'part.css'), (s) => s.replace(/^[^\S\n]*linear-gradient\(to top right, [^\n]+\),\n/m, replace)),
+    expect: (p) => {
+      const part = p?.parts['password-input']
+      const failed = part?.steps.filter((s) => !s.pass) ?? []
+      return part?.lights.pressed?.pass === false && failed.length === 1 && failed[0].detail.startsWith('the shown eye is drawn like the hidden eye')
+    },
+  })),
   {
     name: 'one part more than one CI job holds is refused, with the sentence that says how many it holds',
     plant: (d) => {

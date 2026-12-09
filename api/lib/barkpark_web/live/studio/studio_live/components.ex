@@ -1927,6 +1927,8 @@ defmodule BarkparkWeb.Studio.StudioLive.Components do
           is_draft={@editor_is_draft}
           write_capable={sheet_write_capable?(assigns)}
           write_authz={Shared.sheet_authz_ctx(assigns)}
+          viewer={assigns[:sheet_viewer]}
+          schema={@editor_schema}
           live_session={true}
           chrome={:studio}
           user_id={@user_id}

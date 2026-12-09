@@ -226,13 +226,18 @@ defmodule Barkpark.Plugin do
 
   Built-in host tabs use `:order` values 10/20/30; plugin tabs default
   to 100 so they sort after the host's tabs unless overridden.
+
+  Set `:desk_tool?` to mount a tool link in the Desk navbar's More menu for
+  admins of a workspace where the plugin is enabled. Use the plugin's own
+  route for `:path`; that route still owns admission.
   """
   @type top_menu_entry :: %{
           required(:label) => String.t(),
           required(:path) => String.t(),
           optional(:icon) => String.t(),
           optional(:order) => integer(),
-          optional(:active_when) => String.t() | Regex.t()
+          optional(:active_when) => String.t() | Regex.t(),
+          optional(:desk_tool?) => boolean()
         }
 
   @typedoc """

@@ -41,6 +41,22 @@ defmodule BarkparkWeb.StudioComponents.Nav do
     """
   end
 
+  @doc "Prompts for a full reload after a deploy so editors can finish their work first."
+  attr :changed?, :boolean, required: true
+
+  def studio_asset_update(assigns) do
+    ~H"""
+    <div :if={@changed?} id="studio-asset-update-status" role="status">
+      <div id="studio-asset-update" class="bp-update-bar">
+        <div class="bp-update-bar-main">
+          <span class="bp-update-msg">{gettext("Studio has been updated. Finish editing before reloading.")}</span>
+          <a class="btn btn-ghost btn-sm" href="">{gettext("Reload")}</a>
+        </div>
+      </div>
+    </div>
+    """
+  end
+
   # The update script's status words, keyed by the English it falls back to;
   # %{slots} are left for the script to fill.
   defp update_strings do
@@ -530,7 +546,9 @@ defmodule BarkparkWeb.StudioComponents.Nav do
         do: Enum.reject(tabs, &BarkparkWeb.LiveAuth.ops_gated_path?(&1[:path])),
         else: tabs
 
-    tabs
+    Enum.reject(tabs, fn tab ->
+      tab[:desk_tool?] == true and (assigns[:desk_tools?] != true or tab[:disabled] == true)
+    end)
   end
 
   @doc """
@@ -927,7 +945,8 @@ defmodule BarkparkWeb.StudioComponents.Nav do
   rig J63): a labelled navigation landmark, so its avatars still sit in one.
   """
   attr :class, :any, default: nil, doc: "a class beside `studio-bar` (the desk's `navbar`)"
-  attr :tag, :string, default: "div", values: ~w(div nav), doc: "`nav` on the desk"
+  attr :tag, :string, default: "div", values: ~w(div nav), doc: "`nav` for Desk navigation"
+  attr :skin, :string, default: nil
   attr :perspective, :atom, default: nil, doc: "the desk's perspective (`Panes.perspective/1`)"
   slot :brand
   slot :tabs
@@ -940,6 +959,8 @@ defmodule BarkparkWeb.StudioComponents.Nav do
       id="studio-bar"
       aria-label={gettext("Studio")}
       data-perspective={@perspective == :published && "published"}
+      data-skin={@skin}
+      data-corner="square"
       phx-hook="PressAnswer"
       data-press-strings={press_answer_strings()}
     >

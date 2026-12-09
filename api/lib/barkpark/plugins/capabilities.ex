@@ -113,16 +113,23 @@ defmodule Barkpark.Plugins.Capabilities do
     * `:server` — override the `server` block (a map). Defaults to
       `default_server/0` (read from app config).
     * `:generated_at` — override the RFC-3339 timestamp string. Defaults to now.
+    * `:workspace_caller` — resolved workspace and principal for workspace plugin capabilities.
   """
   @spec manifest(tier()) :: map()
   @spec manifest(tier(), keyword()) :: map()
   def manifest(caller_tier, opts \\ []) when is_binary(caller_tier) and is_list(opts) do
-    superset = build_superset(caller_tier, opts)
+    plugins = safe_registry(&Registry.all/0, [])
 
     if Keyword.get(opts, :project, true) do
-      project(superset, caller_tier)
+      {workspace_nouns, hidden_plugins} =
+        __MODULE__.WorkspaceNouns.collect(plugins, opts[:workspace_caller])
+
+      plugins = Enum.reject(plugins, &(&1.name in hidden_plugins))
+
+      build_superset(caller_tier, opts, plugins, %{exclude_cli_plugins: hidden_plugins})
+      |> project(caller_tier, workspace_nouns)
     else
-      superset
+      build_superset(caller_tier, opts, plugins, %{})
     end
   end
 
@@ -180,7 +187,10 @@ defmodule Barkpark.Plugins.Capabilities do
   No app, no DB, no registry access — safe to call on any plain map.
   """
   @spec project(map(), tier()) :: map()
-  def project(%{} = manifest, caller_tier) when is_binary(caller_tier) do
+  def project(%{} = manifest, caller_tier) when is_binary(caller_tier),
+    do: project(manifest, caller_tier, [])
+
+  defp project(manifest, caller_tier, workspace_nouns) do
     # The rank the caller is ranked by; the `+chat` capability (if any) rides
     # alongside and is consulted ONLY by the orthogonal chat side-branch.
     base = base_tier(caller_tier)
@@ -197,13 +207,15 @@ defmodule Barkpark.Plugins.Capabilities do
       |> Enum.map(&command_noun/1)
       |> MapSet.new()
 
-    visible_nouns =
-      Enum.filter(nouns, fn noun -> MapSet.member?(visible_noun_names, noun_name(noun)) end)
+    visible_nouns = Enum.filter(nouns, &MapSet.member?(visible_noun_names, noun_name(&1)))
+
+    workspace_nouns =
+      Enum.reject(workspace_nouns, &MapSet.member?(visible_noun_names, noun_name(&1)))
 
     projected =
       manifest
       |> Map.put("auth_tier", base)
-      |> Map.put("nouns", visible_nouns)
+      |> Map.put("nouns", visible_nouns ++ workspace_nouns)
       |> Map.put("commands", visible_commands)
 
     Map.put(projected, "etag", etag_for(projected))
@@ -298,23 +310,15 @@ defmodule Barkpark.Plugins.Capabilities do
 
   # ── Superset assembly ────────────────────────────────────────────────────
 
-  defp build_superset(caller_tier, opts) do
+  defp build_superset(caller_tier, opts, plugins, cli_ctx) do
     server = Keyword.get(opts, :server, default_server())
 
     generated_at =
       Keyword.get(opts, :generated_at, DateTime.utc_now() |> DateTime.to_iso8601())
 
-    # Plugin set + the routes they mounted (folded in as a path-sanity
-    # cross-check — see §4.2 of the contract). collect_routes/1 is called for
-    # its side-of-truth value even though v1 does not strip on it.
-    plugins = safe_registry(fn -> Registry.all() end, [])
+    # Route inventory is independent of workspace capability visibility.
     _routes = safe_registry(fn -> Registry.collect_routes(%{}) end, [])
-    plugin_commands_raw = safe_registry(fn -> Registry.collect_cli_commands([]) end, [])
-
-    {plugin_module_to_name, _} =
-      Enum.reduce(plugins, {%{}, nil}, fn entry, {acc, _} ->
-        {Map.put(acc, entry.module, entry.name), nil}
-      end)
+    plugin_commands_raw = safe_registry(fn -> Registry.collect_cli_commands(ctx: cli_ctx) end, [])
 
     # Stamp provenance on every plugin-contributed command. Plugins do NOT
     # self-declare `source`; we derive `plugin:<name>` from the owning plugin.
@@ -339,8 +343,6 @@ defmodule Barkpark.Plugins.Capabilities do
     core_commands = core_commands()
 
     plugin_nouns = plugin_nouns(plugins, plugin_commands)
-
-    _ = plugin_module_to_name
 
     # Echo the base rank only — the orthogonal `+chat` capability suffix never
     # appears on the wire (it is an internal projection input, not a tier).

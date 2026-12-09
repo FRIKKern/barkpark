@@ -34,7 +34,7 @@ defmodule BarkparkWeb.Studio.AuditLive do
   alias Barkpark.Audit.Feed
   alias BarkparkWeb.Studio.AuditLive.View
   alias BarkparkWeb.Studio.Caps
-  alias BarkparkWeb.Studio.Desk.Text
+  alias BarkparkWeb.Studio.Desk.{Navbar, Text}
 
   on_mount {BarkparkWeb.WriteAdmissionLive, :refuse_while_held}
 
@@ -134,7 +134,8 @@ defmodule BarkparkWeb.Studio.AuditLive do
   # admin again and loads the first page.
   defp patch(socket, filters) do
     query = if filters == %{}, do: "", else: "?" <> URI.encode_query(filters)
-    push_patch(socket, to: (socket.assigns.path || "") <> query)
+    target = (socket.assigns.path || "") <> query
+    push_patch(socket, to: Navbar.keep_context(target, socket.assigns[:current_uri]))
   end
 
   defp load_first(socket) do

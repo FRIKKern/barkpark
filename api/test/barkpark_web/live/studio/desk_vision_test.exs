@@ -128,12 +128,23 @@ defmodule BarkparkWeb.Studio.DeskVisionTest do
     assert touch =~ ".dk .json-toggle, .dk .json-more { min-height: 44px; }"
   end
 
-  test "Vision is the desk's: anyone but a workspace admin lands on the Studio", c do
+  test "a viewer can open Vision and read, but cannot save a query", c do
     raw = "dvis-read-" <> Ecto.UUID.generate()
     {:ok, _} = Auth.create_token(raw, "dvis-read", @dataset, ["read"], c.workspace.id)
     conn = Plug.Test.init_test_session(scoped_conn(), %{"api_token" => raw})
 
-    assert {:error, {:live_redirect, %{to: to}}} = live(conn, c.vision)
-    refute to =~ "_desk"
+    assert {:ok, view, _html} = live(conn, c.vision)
+    assert has_element?(view, "#dk-vision")
+    refute has_element?(view, ~s(button[phx-click="shares-open"]))
+
+    render_hook(view, "vision-listen-start", %{
+      "id" => 7,
+      "dataset" => @dataset,
+      "query" => ~s(*[_type == "post"])
+    })
+
+    assert_push_event(view, "desk-vision-listen", %{kind: "open"})
+
+    assert render_hook(view, "vision-saved-save", %{"query" => "*[]"}) =~ "have access to do that"
   end
 end

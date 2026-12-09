@@ -22,7 +22,26 @@ defmodule BarkparkWeb.Studio.SheetGrid.Ops do
 
   # ── delta application ───────────────────────────────────────────────────
 
-  def apply_delta(socket, %{rev: rev} = payload) do
+  # Project with current authority for this frame. The host's viewer prop still
+  # identifies when a regular update must reload the document after a seat change.
+  def project_delta(socket, payload, viewer) do
+    host_viewer = socket.assigns.viewer
+
+    socket =
+      socket
+      |> assign(save_state: :saving, viewer: viewer)
+      |> apply_delta(payload)
+
+    socket =
+      if viewer != host_viewer,
+        do: GridData.assign_content(socket, socket.assigns.content),
+        else: socket
+
+    assign(socket, viewer: host_viewer)
+  end
+
+  def apply_delta(%{assigns: %{slug: slug}} = socket, %{sheet_id: slug, rev: rev} = payload)
+      when is_binary(slug) do
     epoch = Map.get(payload, :epoch)
 
     # First frame from any incarnation: adopt its epoch before judging revs.
@@ -67,6 +86,8 @@ defmodule BarkparkWeb.Studio.SheetGrid.Ops do
     end
   end
 
+  def apply_delta(socket, _payload), do: socket
+
   defp merge_changed(socket, %{rev: rev, tab: tab_idx, changed: changed}) do
     content = socket.assigns.content
     tabs = Map.get(content, "tabs") || []
@@ -91,7 +112,9 @@ defmodule BarkparkWeb.Studio.SheetGrid.Ops do
             do: MapSet.put(rev_tabs(socket), tab_idx),
             else: MapSet.new([tab_idx])
 
-        assign(socket, content: Map.put(content, "tabs", tabs), rev: rev, rev_tabs: applied)
+        socket
+        |> GridData.assign_content(Map.put(content, "tabs", tabs))
+        |> assign(rev: rev, rev_tabs: applied)
     end
   end
 
@@ -132,7 +155,7 @@ defmodule BarkparkWeb.Studio.SheetGrid.Ops do
                  socket.assigns.dataset,
                  GridData.session_scope(socket)
                ) do
-            {:ok, content} -> assign(socket, content: content, rev: rev)
+            {:ok, content} -> socket |> GridData.assign_content(content) |> assign(rev: rev)
             {:error, :no_session} -> assign(socket, rev: rev)
           end
       end
@@ -487,7 +510,7 @@ defmodule BarkparkWeb.Studio.SheetGrid.Ops do
                socket.assigns.dataset,
                chunk,
                nil,
-               GridData.session_scope(socket)
+               GridData.write_scope(socket)
              ) do
           {:ok, %{errors: chunk_errors}} ->
             acc = errors ++ chunk_errors

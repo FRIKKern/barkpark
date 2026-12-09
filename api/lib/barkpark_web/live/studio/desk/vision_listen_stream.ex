@@ -39,8 +39,9 @@ defmodule BarkparkWeb.Studio.Desk.VisionListenStream do
 
   @doc """
   Start a Listen for `lv`, subscribed before this returns, so a change written
-  after it is seen. `opts`: `:dataset`, `:scope` (the socket's `scope_opts`)
-  and `:filter` (a `ListenFilter`, already narrowed to the scope).
+  after it is seen. `opts`: `:dataset`, `:scope` (the socket's `scope_opts`),
+  `:filter` (a `ListenFilter`, already narrowed to the scope), and
+  `:seat_current?` (a fresh admission check).
   """
   @spec start(pid(), reference(), keyword()) :: {:ok, pid()}
   def start(lv, ref, opts) when is_pid(lv) and is_reference(ref) do
@@ -57,6 +58,7 @@ defmodule BarkparkWeb.Studio.Desk.VisionListenStream do
       workspace: workspace,
       caller_context: Keyword.get(scope, :caller_context),
       filter: Keyword.fetch!(opts, :filter),
+      seat_current?: Keyword.fetch!(opts, :seat_current?),
       window: now(),
       sent: 0,
       skipped: 0,
@@ -123,7 +125,10 @@ defmodule BarkparkWeb.Studio.Desk.VisionListenStream do
         run(state)
 
       :vision_listen_flush ->
-        state |> flush() |> run()
+        case state.seat_current?.() do
+          true -> state |> flush() |> run()
+          false -> seat_changed(state)
+        end
 
       _ ->
         run(state)
@@ -132,6 +137,9 @@ defmodule BarkparkWeb.Studio.Desk.VisionListenStream do
 
   defp change(state, msg) do
     case decide(state, msg) do
+      :seat_changed ->
+        seat_changed(state)
+
       {:send, event, filter} ->
         state |> Map.put(:filter, filter) |> pass(event)
 
@@ -150,16 +158,23 @@ defmodule BarkparkWeb.Studio.Desk.VisionListenStream do
   def decide(state, msg) do
     with true <- ListenController.forward_event?(msg, state.workspace),
          true <- ListenFilter.pass_meta?(state.filter, msg),
+         :ok <- if(state.seat_current?.(), do: :ok, else: :seat_changed),
          result when result != :drop <-
            ListenController.live_result(msg, state.dataset, state.caller_context, state.scope),
          true <- ListenFilter.pass_result?(state.filter, result),
          {:send, _transition, filter} <- ListenFilter.query_step(state.filter, msg.doc_id, result) do
       {:send, event(msg, result), filter}
     else
+      :seat_changed -> :seat_changed
       {:drop, filter} -> {:drop, filter}
       {:limit, _message, _filter} = limit -> limit
       _ -> {:drop, state.filter}
     end
+  end
+
+  defp seat_changed(state) do
+    tell(state, :seat_changed)
+    exit(:normal)
   end
 
   # As the listen stream's `mutation` event (`ListenController.format_event/2`).

@@ -13,15 +13,15 @@ defmodule Barkpark.Content.Query do
   delegating facade for the four public reads so every external caller still
   calls `Barkpark.Content.<fn>` unchanged.
 
-  Reads `Repo` + `Document`. Scope resolution (`resolve_read_dataset_id/2`) is
-  borrowed through the facade until the scope concern (K) is itself extracted —
-  the private `scope_to_dataset/3` query helper below is byte-identical to the
-  facade's private copy, so behaviour is unchanged.
+  Reads `Repo` + `Document` and uses `Barkpark.Content.WriteScope` for dataset scoping.
   """
 
   import Ecto.Query
   alias Barkpark.Repo
-  alias Barkpark.Content.{Document, DraftId, Query.DraftShadow, Schema, TagDocsPage, Today}
+  alias Barkpark.Content.{Document, DraftId, Schema, TagDocsPage, Today}
+  alias Barkpark.Content.Query.{DraftShadow, StructuralReferences}
+
+  import Barkpark.Content.WriteScope, only: [scope_to_dataset: 3]
 
   import Barkpark.Content.Scope,
     only: [
@@ -729,9 +729,9 @@ defmodule Barkpark.Content.Query do
     )
   end
 
-  # The rows `count_documents/3` counts. Under `:drafts` one row per logical
-  # document, the draft when there is one, as the merged list reads it.
-  defp matched_query(type, dataset, opts) do
+  # The scoped rows the list would read before paging or sorting.
+  @doc false
+  def matched_query(type, dataset, opts) do
     base = base_query(type, dataset, Keyword.get(opts, :filter_map, %{}), opts)
 
     perspective = Keyword.get(opts, :perspective, :raw)
@@ -889,6 +889,9 @@ defmodule Barkpark.Content.Query do
     |> limit(^Keyword.get(opts, :limit, 1000))
     |> Repo.all()
   end
+
+  @doc false
+  defdelegate structural_reference_candidates(pub_id, dataset, opts), to: StructuralReferences
 
   @doc """
   Live reference holders for the authenticated backlinks read, including both
@@ -4393,19 +4396,6 @@ defmodule Barkpark.Content.Query do
       end
 
     {doc, is_draft, match?({:ok, _}, pub_r)}
-  end
-
-  # Byte-identical to `Barkpark.Content`'s private `scope_to_dataset/3` (concern
-  # K, not yet extracted). Borrows the public `resolve_read_dataset_id/2`
-  # through the facade so behaviour stays unchanged until K moves out.
-  defp scope_to_dataset(query, dataset, opts) do
-    case Barkpark.Content.resolve_read_dataset_id(dataset, opts) do
-      id when is_binary(id) ->
-        where(query, [x], x.dataset_id == ^id or (is_nil(x.dataset_id) and x.dataset == ^dataset))
-
-      _ ->
-        where(query, [x], x.dataset == ^dataset)
-    end
   end
 
   defp json_scalar_text(v) when is_boolean(v), do: to_string(v)
