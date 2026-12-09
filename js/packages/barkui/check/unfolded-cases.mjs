@@ -236,6 +236,7 @@ export const STATE_CASES = [
   },
   {
     name: 'states, once every light has read: a rule nothing reads, and a branch nothing reads beside one that is read, each fail by name',
+    views: true,
     part: 'tabs',
     only: ['pressed', 'skins', 'schemes', 'phone', 'noscript'],
     states: true,

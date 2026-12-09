@@ -17,7 +17,7 @@ import { readSelftestReports } from './selftest-report.mjs'
 export const AGGREGATE = 'BarkUI showroom check'
 // The jobs it reads, by their ids in barkui.yml, and the names they render. Every name here and every group
 // name the split can make has a row in .github/required-checks.json (a test holds that too).
-export const JOBS = { plan: 'barkui-plan', check: 'barkui-check', selftest: 'barkui-selftest', selftestRest: 'barkui-selftest-rest', selftestLayers: 'barkui-selftest-layers', selftestSurfaces: 'barkui-selftest-surfaces', selftestStates: 'barkui-selftest-states', selftestOpen: 'barkui-selftest-open' }
+export const JOBS = { plan: 'barkui-plan', check: 'barkui-check', selftest: 'barkui-selftest', selftestRest: 'barkui-selftest-rest', selftestLayers: 'barkui-selftest-layers', selftestSurfaces: 'barkui-selftest-surfaces', selftestStates: 'barkui-selftest-states', selftestOpen: 'barkui-selftest-open', selftestCaptures: 'barkui-selftest-captures' }
 export const NAMES = {
   plan: 'BarkUI plan (does this change touch it, and which groups)',
   selftest: 'BarkUI selftest, views',
@@ -26,13 +26,14 @@ export const NAMES = {
   selftestSurfaces: 'BarkUI selftest, surfaces',
   selftestStates: 'BarkUI selftest, states with their own sheet or part',
   selftestOpen: 'BarkUI selftest, named boxes read open',
+  selftestCaptures: 'BarkUI selftest, captures and cross-page checks',
   group: (k) => `BarkUI check, group ${k}`,
 }
 
-// The six jobs run under their own ceilings (check/capacity.mjs). The rule below assigns every case to one job.
-// The surfaces job also runs the direct at-rest cases. The layers job includes the skipped-capture cases, while
-// open reads the other top-layer cases with a planted sheet. States runs the remaining view cases that drive states.
-// Press-only and no-script-only checks without a layer use rest, alongside direct cross-group checks and refusals.
+// The rule below assigns every case to one job (ceilings in check/capacity.mjs). Captures runs the marked
+// capture and cross-page cases and the skipped-capture fixtures. The other top-layer cases with a planted sheet
+// run in open. Views also runs the case that drives states with every light. Surfaces includes the remaining
+// direct at-rest cases, and rest includes press-only and no-script-only checks without a layer.
 export const SELFTEST_JOBS = [
   { key: 'views', id: JOBS.selftest, name: NAMES.selftest },
   { key: 'rest', id: JOBS.selftestRest, name: NAMES.selftestRest },
@@ -40,26 +41,29 @@ export const SELFTEST_JOBS = [
   { key: 'surfaces', id: JOBS.selftestSurfaces, name: NAMES.selftestSurfaces },
   { key: 'states', id: JOBS.selftestStates, name: NAMES.selftestStates },
   { key: 'open', id: JOBS.selftestOpen, name: NAMES.selftestOpen },
+  { key: 'captures', id: JOBS.selftestCaptures, name: NAMES.selftestCaptures },
 ]
 const VIEWS = ['skins', 'schemes', 'phone']
 /** The selftest job that runs a case, by its key. */
 const readsViews = (c) => (c.only ?? []).some((l) => VIEWS.includes(l))
 export const selftestJob = (c) =>
-  c.direct && c.atRest ? 'surfaces'
+  c.captures ? 'captures'
+  : c.direct && c.atRest ? 'surfaces'
   : c.direct ? (readsViews(c) ? 'views' : c.rest ? 'rest' : 'layers')
-  : c.layers ? (c.css && !c.skippedCapture ? 'open' : 'layers')
+  : c.layers ? (c.skippedCapture ? 'captures' : c.css ? 'open' : 'layers')
+  : c.views ? 'views'
   : c.states && (!c.only || readsViews(c)) ? 'states'
   : readsViews(c) ? (c.surfaces ? 'surfaces' : 'views')
   : 'rest'
 // The jobs that read the views, where no case may open a layer.
 const VIEW_JOBS = ['views', 'surfaces']
 /** Why case `c` sits in the wrong job, given how its run touched the top layer (`touch`, layers.mjs topLayerTouch):
-    a case that opens a layer or holds a layer refusal is a `layers` case and runs in the layers job, and a `layers`
-    case does one of the two. Empty when it sits where it belongs. The selftest runner asks this of every case it
+    a case whose run opens a layer or holds a layer refusal belongs outside the views and surfaces jobs,
+    and a `layers` case does one of the two. Empty when it sits where it belongs. The selftest runner asks this of every case it
     runs, so a new case that forgets the flag is caught by what it does, not by its name. */
 export const layerMisplaced = (c, touch) =>
   touch && VIEW_JOBS.includes(selftestJob(c))
-    ? `"${c.name}" runs in the ${selftestJob(c)} job, but ${touch}: a case that opens a layer or holds a layer refusal is a layers case and runs in the layers job (check/jobs.mjs)`
+    ? `"${c.name}" runs in the ${selftestJob(c)} job, but ${touch}: layer cases run outside the views and surfaces jobs (check/jobs.mjs)`
     : c.layers && !touch
       ? `"${c.name}" is a layers case, but its run opens no layer and holds no layer refusal`
       : ''

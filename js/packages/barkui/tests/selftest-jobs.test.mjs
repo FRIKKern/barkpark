@@ -29,7 +29,7 @@ describe('the selftest jobs', () => {
 
   it('are each named by what they run, and docs/PARTS.md names them as check/jobs.mjs does', () => {
     // No job keeps the bare name "BarkUI selftest": a green job of that name would read as the whole selftest.
-    expect(SELFTEST_JOBS.map((j) => j.name)).toEqual([NAMES.selftest, NAMES.selftestRest, NAMES.selftestLayers, NAMES.selftestSurfaces, NAMES.selftestStates, NAMES.selftestOpen])
+    expect(SELFTEST_JOBS.map((j) => j.name)).toEqual([NAMES.selftest, NAMES.selftestRest, NAMES.selftestLayers, NAMES.selftestSurfaces, NAMES.selftestStates, NAMES.selftestOpen, NAMES.selftestCaptures])
     for (const j of SELFTEST_JOBS) expect(j.name, j.key).toMatch(/^BarkUI selftest, \S/)
     const doc = readFileSync(new URL('../docs/PARTS.md', import.meta.url), 'utf8').replace(/\s+/g, ' ')
     for (const j of SELFTEST_JOBS) expect(doc, j.key).toContain(`"${j.name}" runs \`--job ${j.key}\``)
@@ -41,6 +41,8 @@ describe('the selftest jobs', () => {
     expect(selftestJob({ states: true })).toBe('states')
     expect(selftestJob({ states: true, only: ['pressed'] })).toBe('rest')
     expect(selftestJob({ states: true, only: ['noscript'] })).toBe('rest')
+    expect(selftestJob({ states: true, views: true, only: ['pressed', 'skins'] })).toBe('views')
+    expect(selftestJob({ layers: true, css: 'x', skippedCapture: true })).toBe('captures')
     expect(selftestPick(CASES, 'layers', 'states, by the press steps')).toHaveLength(1)
     expect(selftestPick(CASES, 'open', 'states, as drawn: a state on any control')).toHaveLength(1)
   })
