@@ -589,32 +589,34 @@ defmodule Barkpark.Content.Graph do
     {index, live_edges, live_docs, corpus_truncation}
   end
 
-  # ── THE MATERIALISED ARM ───────────────────────────────────────────────────
-  #
-  # Scope both endpoints before walking stored edges. Keep their UUIDs and
-  # source metadata for visibility checks before coalescing to rendered edges.
   defp materialised_drafts_edges(types, live_slugs, dataset, opts) do
     limit = Keyword.get(opts, :materialised_edge_limit, materialised_edge_limit())
-    scoped_ids = Content.corpus_scope_ids_query(types, dataset, opts)
 
-    # Edges accepted from metadata also need the scope used to hydrate sources.
-    visible_sources =
+    # Apply the hydration filters to both schema classes for restricted callers.
+    source_opts =
       if Visibility.caller(opts),
-        do: maybe_published_only(scope_query(Document, opts), opts),
-        else: Document
+        do: Keyword.put(opts, :owner_scoped, true),
+        else: Keyword.delete(opts, :published_only)
+
+    visible_sources =
+      types
+      |> Content.corpus_scope_ids_query(dataset, source_opts)
+      |> maybe_published_only(source_opts)
+      |> exclude(:select)
+      |> select([d], map(d, [:id, :doc_id]))
 
     visible_targets =
       Document
       |> Content.WriteScope.scope_to_dataset(dataset, opts)
       |> scope_query(opts)
+      |> select([d], map(d, [:id, :doc_id]))
 
     rows =
       from(e in Edge,
-        join: f in ^visible_sources,
+        join: f in subquery(visible_sources),
         on: f.id == e.from_id,
         join: t in subquery(visible_targets),
         on: t.id == e.to_id,
-        where: e.from_id in subquery(scoped_ids),
         select: %{
           from_id: e.from_id,
           to_id: e.to_id,
@@ -634,9 +636,7 @@ defmodule Barkpark.Content.Graph do
     edges =
       rows
       # The current live extraction supersedes stored edges from the same slug.
-      |> Enum.reject(fn row ->
-        MapSet.member?(live_slugs, Content.published_id(row.from_slug))
-      end)
+      |> Enum.reject(&MapSet.member?(live_slugs, Content.published_id(&1.from_slug)))
       |> Enum.map(fn row ->
         %{
           from_id: Content.published_id(row.from_slug),
