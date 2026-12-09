@@ -5,44 +5,60 @@ defmodule BarkparkWeb.Components.Fields.ArrayFieldTest do
 
   alias BarkparkWeb.Components.Fields.ArrayField
   alias Barkpark.Content.SchemaDefinition.Field
+  alias BarkparkWeb.Studio.Plugins.Adapter
 
   @switch_fixture Path.expand(
                     "../../../../assets/paper-editor-host-tests/fixtures/nested-switch-rows.json",
                     __DIR__
                   )
 
-  test "the host fixture uses the typed array's rendered switch and row ids" do
+  test "the host fixture keeps literal dotted field names distinct from nested paths" do
+    settings = object("settings", [%{"name" => "flag", "type" => "boolean"}])
+    rows = %{"name" => "rows", "type" => "arrayOf", "of" => [object("row", [settings])]}
     before = %{"_type" => "row", "_key" => "first", "settings" => %{"flag" => false}}
     target = put_in(before["_key"], "target")
-    shared = put_in(before["_key"], "k")
+    shared = %{"rows" => [put_in(before["_key"], "k")]}
+
+    settings_with_arrays =
+      object("settings", [object("a.b", [rows]), object("a", [object("b", [rows])])])
+
+    [literal, nested] =
+      switch_rows(settings_with_arrays, %{"a.b" => shared, "a" => %{"b" => shared}})
+
+    assert switch_identity(literal) == ["settings", "a.b", "rows", ["k"], "settings", "flag"]
+    assert switch_identity(nested) == ["settings", "a", "b", "rows", ["k"], "settings", "flag"]
 
     fixture = %{
-      "beforeMove" => switch_rows("doc[rows]", [before, target]),
-      "afterMove" => switch_rows("doc[rows]", [target]),
-      "beforeFlip" => switch_rows("doc[settings].a-b.rows", [shared]),
-      "afterFlip" => switch_rows("doc[settings].a.b.rows", [shared])
+      "beforeMove" => switch_rows(rows, [before, target]),
+      "afterMove" => switch_rows(rows, [target]),
+      "beforeFlip" => [literal],
+      "afterFlip" => [nested]
     }
 
     assert Jason.decode!(File.read!(@switch_fixture)) == fixture
   end
 
-  defp switch_rows(path, rows) do
-    settings = %Field{
-      name: "settings",
-      type: "composite",
-      fields: [%Field{name: "flag", type: "boolean"}]
+  defp object(name, fields), do: %{"name" => name, "type" => "composite", "fields" => fields}
+
+  defp switch_identity(%{"inputs" => html}) do
+    [identity] =
+      html
+      |> LazyHTML.from_fragment()
+      |> LazyHTML.query("input[type=checkbox]")
+      |> LazyHTML.attribute("data-switch-row")
+
+    Jason.decode!(identity)
+  end
+
+  defp switch_rows(field, value) do
+    assigns = %{
+      dataset: "production",
+      editor_doc: %{doc_id: "post-1", type: "post"},
+      editor_form: %{field["name"] => value}
     }
 
-    member = %Field{name: "row", type: "composite", fields: [settings]}
-    field = %Field{name: "rows", type: "arrayOf", of_types: %{"row" => member}}
-
     html =
-      render_component(&ArrayField.array_field/1,
-        field: field,
-        path: path,
-        value: rows,
-        switch_doc: "post-1"
-      )
+      Adapter.render(assigns, field) |> Phoenix.HTML.Safe.to_iodata() |> IO.iodata_to_binary()
 
     for row <- LazyHTML.query(LazyHTML.from_fragment(html), "details.bp-array-item") do
       [id] = LazyHTML.attribute(row, "id")

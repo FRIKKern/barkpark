@@ -127,9 +127,11 @@ test("a typed row's nested switch keeps its pending display through a peer's rem
   assert.equal(moved.checked, false, "the pending click settles on acknowledgment");
 });
 
-test("a visibility flip keeps a pending click off an array at a colliding sanitized path", (t) => {
+test("a visibility flip from a dotted field to a nested path drops a reused switch's click", (t) => {
   const { checkbox, inputAt, posts, patch } = page(t, {
-    initialRows: typedRows.beforeFlip, renderRows: renderTypedRows,
+    initialRows: typedRows.beforeFlip,
+    renderRows: (checked, rows) =>
+      renderTypedRows(checked, rows).replace(/id="bp-switch-[\w-]+"/g, 'id="reused-switch"'),
   });
   checkbox.setAttribute("phx-debounce", "blur");
   checkbox.click();
@@ -138,6 +140,7 @@ test("a visibility flip keeps a pending click off an array at a colliding saniti
 
   patch(false, typedRows.afterFlip);
   const revealed = inputAt(0);
+  assert.equal(revealed, checkbox, "LiveView reuses the checkbox");
   assert.equal(revealed.name, "doc[settings].a.b.rows[0].settings.flag");
   assert.equal(revealed.checked, false, "the other array shows its own value");
   checkbox.blur();
