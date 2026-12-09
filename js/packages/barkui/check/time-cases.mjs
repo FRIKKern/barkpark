@@ -194,16 +194,19 @@ export const TIME_CASES = [
   {
     name: 'paint from a stage turns an earlier part red and leaves its immediate predecessor green',
     only: ONLY,
+    rest: true,
     direct: readsOverlap,
   },
   {
     name: "another stage's paint, as faint as the design's faintest shadow, turns a part red",
     only: ONLY,
+    rest: true,
     direct: readsFaintOverlapOnTheShowroom,
   },
   {
     name: 'a stage with no visible clip in one view turns its part red',
     only: ONLY,
+    rest: true,
     direct: async () => {
       const css = `@media (max-width: 390px) {
         [data-color-scheme="dark"] [data-part="button"] { display: none; }
