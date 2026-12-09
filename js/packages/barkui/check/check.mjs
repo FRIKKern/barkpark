@@ -2,7 +2,7 @@
 // Chromium with real input events, writes proof.json, and rebuilds the page so
 // its lights show this run. A part whose run failed in any way (a step, a
 // light, a page error, a time limit) gets no light on, and says why.
-import { readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { partsDir } from '../build/parts.mjs'
@@ -184,6 +184,8 @@ export async function runCheck({ dir = partsDir, out = outDir, proofFile = proof
     drop()
   }
   for (const r of refusals().slice(before)) proof.errors.push(`the wall refused ${r.what}, from ${r.at}`)
+  // A group's proof goes to dist/proofs/, which no build makes (check/merge.mjs).
+  mkdirSync(dirname(proofFile), { recursive: true })
   writeFileSync(proofFile, JSON.stringify(proof, null, 2) + '\n')
   // The job's final proof page shows its own parts and their followers.
   const next = names?.map((n) => order[order.indexOf(n) + 1]).filter(Boolean)
