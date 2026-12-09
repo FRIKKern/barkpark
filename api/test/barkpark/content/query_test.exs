@@ -13,7 +13,7 @@ defmodule Barkpark.Content.QueryTest do
   use Barkpark.DataCase, async: true
 
   alias Barkpark.Content
-  alias Barkpark.Content.Query
+  alias Barkpark.Content.{CallerContext, Query}
 
   @dataset "query_unit_test"
   @type_name "qpost"
@@ -135,6 +135,62 @@ defmodule Barkpark.Content.QueryTest do
              perspective: :raw,
              filter_map: %{"title" => "A"}
            ) == 2
+  end
+
+  test "reference lists and counts honor the visibility of authored status" do
+    assert {:ok, schema} =
+             Content.upsert_schema(
+               %{
+                 "name" => @type_name,
+                 "title" => "QPost",
+                 "visibility" => "public",
+                 "fields" => [
+                   %{
+                     "name" => "status",
+                     "type" => "reference",
+                     "refType" => @type_name,
+                     "visibility" => "private"
+                   }
+                 ]
+               },
+               @dataset
+             )
+
+    doc!("status-target", "Target")
+
+    assert {:ok, referrer} =
+             Content.create_document(
+               @type_name,
+               %{
+                 "_id" => "status-referrer",
+                 "content" => %{"status" => %{"_ref" => "status-target"}}
+               },
+               @dataset
+             )
+
+    readers = [CallerContext.anonymous(), CallerContext.from_user("reader", load_grants: false)]
+
+    for reader <- readers do
+      opts = [schemas: [schema], caller_context: reader]
+
+      assert {[], %{"status-target" => 0}} ==
+               {Query.list_reference_holders("status-target", @dataset, opts),
+                Query.count_reference_holders(["status-target"], @dataset, opts)}
+    end
+
+    opts = [
+      schemas: [schema],
+      caller_context: CallerContext.from_user("admin", is_admin: true, load_grants: false)
+    ]
+
+    assert [%{doc_id: id, via_field: "status"}] =
+             Query.list_reference_holders("status-target", @dataset, opts)
+
+    assert id == referrer.doc_id
+
+    assert Query.count_reference_holders(["status-target"], @dataset, opts) == %{
+             "status-target" => 1
+           }
   end
 
   test "_createdAt / _updatedAt filter on the timestamp columns" do

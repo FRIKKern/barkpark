@@ -74,7 +74,7 @@ defmodule BarkparkWeb.Studio.Desk.ViewerRestore.RowTags do
 
       redacted_old =
         old_form
-        |> Map.drop(["title", "status"])
+        |> Map.delete("title")
         |> Envelope.redact(schema, viewer, owner_id)
 
       {base_tags, shallow_tags, raw_tags, local_indices} =

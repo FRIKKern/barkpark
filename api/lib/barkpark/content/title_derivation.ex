@@ -56,7 +56,7 @@ defmodule Barkpark.Content.TitleDerivation do
 
   @doc """
   The write-path entry: resolve the schema (tenant → workspace → global, the
-  same resolver `declared_status_field?` uses) ONLY when a derivation could
+  same resolver the writer uses) ONLY when a derivation could
   apply, then `derive/2`.
   """
   @spec maybe_derive(map(), String.t(), String.t(), keyword()) :: map()
@@ -193,7 +193,7 @@ defmodule Barkpark.Content.TitleDerivation do
         ) ::
           map()
   def follow_on_replace(attrs, type, dataset, id, existing, opts) when is_map(attrs) do
-    view = Barkpark.Content.Writer.from_envelope(attrs)
+    view = Barkpark.Content.Writer.from_envelope(attrs, type, dataset, opts)
     followed = follow_on_upsert(view, type, dataset, id, existing, opts)
 
     if Map.get(followed, "title") == Map.get(view, "title"),
