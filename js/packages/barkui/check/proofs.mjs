@@ -158,7 +158,7 @@ const inPage = (page, fn, name, what, ink) => inWorld(page.barkPress, fn, name, 
 /** The check's own code: the check's world. */
 const inCheck = (page, fn, name, what, ms) => inWorld(page.barkCheck, fn, name, what, ms)
 const settle = (page) => limit(page.barkCheck(() => window.__barkCheck.settle()), STEP_MS, 'settling the page')
-const view = (page, skin, scheme) =>
+export const view = (page, skin, scheme) =>
   page.barkCheck(([k, s]) =>
     window.__barkCheck.restyle('a skin and scheme set', () => {
       document.documentElement.setAttribute('data-skin', k)

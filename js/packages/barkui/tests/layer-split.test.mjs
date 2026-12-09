@@ -23,7 +23,7 @@ const ONE_RUN = [
   'a box in a shadow root attached after its host is in the page, gone before the next look',
   'a dialog in a shadow root attached late inside another late root',
   "a box in a shadow root attached by a frame's attachShadow",
-  'a box in a shadow root parsed from markup, with no attachShadow call',
+  'a box parsed by setHTMLUnsafe from markup that declares no shadow root',
   'a frame in the page, refused by name',
   "a box made as the page loads and gone before the check's first look",
   'a named box that opens 400 ms after its input',
