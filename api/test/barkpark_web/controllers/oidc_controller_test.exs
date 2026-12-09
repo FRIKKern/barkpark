@@ -2,6 +2,7 @@ defmodule BarkparkWeb.OidcControllerTest do
   @moduledoc "OIDC RP HTTP surface — start redirect + callback session mint (era-w3-oidc-rp)."
   use BarkparkWeb.ConnCase, async: false
 
+  import BarkparkWeb.BrowserTokenSessionFixtures
   import Ecto.Query
 
   alias Barkpark.{Accounts, Repo, Tenancy}
@@ -854,5 +855,20 @@ defmodule BarkparkWeb.OidcControllerTest do
 
       assert body["error"]["details"]["reason"] == "no_session_state"
     end
+  end
+
+  test "OIDC sign-in revokes the browser's API token session", %{conn: conn} do
+    {conn, token_session} = sign_in_with_browser_token(conn)
+    {started, state, nonce} = start_state(conn)
+    sign_in_token(nonce)
+
+    signed_in =
+      started
+      |> recycle_scoped()
+      |> put_req_header("accept", "text/html")
+      |> get("/v1/auth/oidc/octrl/callback?code=abc&state=#{state}")
+
+    assert redirected_to(signed_in, 302) == "/studio"
+    assert_browser_signed_in_as_user(signed_in, token_session, "two@octrl.com")
   end
 end

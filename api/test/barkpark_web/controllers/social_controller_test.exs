@@ -2,6 +2,7 @@ defmodule BarkparkWeb.SocialControllerTest do
   @moduledoc "Social login HTTP surface — start redirect + callback session mint."
   use BarkparkWeb.ConnCase, async: false
 
+  import BarkparkWeb.BrowserTokenSessionFixtures
   import Ecto.Query
 
   alias Barkpark.{Accounts, Repo, Tenancy, Sso.Social}
@@ -54,6 +55,24 @@ defmodule BarkparkWeb.SocialControllerTest do
     assert body["user"]["email"] == "dave@example.com"
     assert body["token"]
     assert Accounts.verify_user_session_token(body["token"])
+  end
+
+  test "social sign-in revokes the browser's API token session", %{conn: conn} do
+    {conn, token_session} = sign_in_with_browser_token(conn)
+    email = "switch@example.com"
+    Application.put_env(:barkpark, :social_test, %{"email" => email, "sub" => "g-switch"})
+
+    started = get(conn, "/v1/auth/social/google/start")
+    location = URI.parse(redirected_to(started, 302))
+    %{"state" => state} = URI.decode_query(location.query)
+
+    signed_in =
+      started
+      |> recycle_scoped()
+      |> get("/v1/auth/social/google/callback?code=abc&state=#{state}")
+
+    assert json_response(signed_in, 201)
+    assert_browser_signed_in_as_user(signed_in, token_session, email)
   end
 
   test "GET callback with a mismatched state is rejected and audited", %{conn: conn} do

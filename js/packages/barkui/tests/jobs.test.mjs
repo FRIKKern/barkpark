@@ -78,6 +78,51 @@ describe('the job split covers every part folder exactly once', () => {
   })
 })
 
+describe('the plan schedules browser groups for showroom inputs', () => {
+  const full = planMatrix(partsDir, {})
+  const plan = (...changed) => planMatrix(partsDir, {}, changed)
+
+  it('schedules no browser groups for a PR that only changes the package README', () => {
+    expect(plan('js/packages/barkui/README.md')).toEqual([])
+  })
+
+  it('schedules no browser groups for changeset, changelog and other docs edits', () => {
+    expect(plan('js/.changeset/release.md', 'js/packages/barkui/CHANGELOG.md',
+      'js/packages/barkui/docs/ROADMAP.md', 'docs/news/release.md')).toEqual([])
+  })
+
+  it('runs the group for a changed part.css and the other groups that load the same stylesheet', () => {
+    const groups = plan('js/packages/barkui/parts/button/part.css')
+    expect(groups.filter((g) => g.parts.split(',').includes('button'))).toHaveLength(1)
+    expect(groups).toEqual(full)
+  })
+
+  it.each([
+    'design/derive.mjs',
+    'design/emit/barkui-states.mjs',
+    'design/emit/barkui-surfaces.mjs',
+    'js/packages/barkui/check/check.mjs',
+    'js/packages/barkui/build/showroom.mjs',
+    'js/packages/barkui/base-sheet/barkui.css',
+    'js/packages/barkui/css/base.css',
+    'js/packages/barkui/docs/PARTS.md',
+    'js/packages/barkui/fonts/fonts.css',
+    'js/packages/barkui/react/components.mjs',
+    'js/packages/barkui/sdk/action/button.mjs',
+    'js/packages/barkui/package.json',
+    'package.json',
+    'api/priv/barkui/tokens.css',
+    'js/package.json',
+    'js/.npmrc',
+    'js/.pnpmfile.cjs',
+    'js/pnpm-workspace.yaml',
+    'js/pnpm-lock.yaml',
+    '.github/workflows/barkui.yml',
+  ])('runs every group when %s changes', (path) => {
+    expect(plan(path)).toEqual(full)
+  })
+})
+
 describe('the split spreads the heaviest parts apart, by their hosted readings', () => {
   const weights = { a: 10, b: 9, c: 8, d: 1, e: 1, f: 1, g: 1 }
   const weigh = (n) => weightOf(n, weights)
@@ -241,7 +286,7 @@ describe(`the closing check, "${AGGREGATE}"`, () => {
 
   it('"not touched" is green only with the groups and every selftest job skipped', () => {
     const skipped = { [JOBS.check]: { result: 'skipped' }, ...Object.fromEntries(SELFTEST_JOBS.map((j) => [j.id, { result: 'skipped' }])) }
-    const plan = { result: 'success', outputs: { run: 'false', groups: MATRIX } }
+    const plan = { result: 'success', outputs: { run: 'false', groups: '[]' } }
     expect(verdict(needsWith(MATRIX, { ...skipped, [JOBS.plan]: plan }), []).ok).toBe(true)
     for (const j of SELFTEST_JOBS) expect(redWith(verdict(needsWith(MATRIX, { ...skipped, [JOBS.plan]: plan, [j.id]: { result: 'success' } }), []), /though the plan said BarkUI was not touched/), j.id).toBe(true)
     expect(redWith(verdict(needsWith(MATRIX, { ...skipped, [JOBS.plan]: plan, [JOBS.check]: { result: 'failure' } }), []), /the check jobs is red, though the plan said BarkUI was not touched/)).toBe(true)
