@@ -9,6 +9,7 @@ defmodule Barkpark.Auth.ApiToken do
   """
   use Ecto.Schema
   import Ecto.Changeset
+  import Ecto.Query, only: [from: 2]
 
   @primary_key {:id, :binary_id, autogenerate: true}
 
@@ -131,6 +132,17 @@ defmodule Barkpark.Auth.ApiToken do
     do: bound
 
   def bound_dataset(_principal), do: nil
+
+  @doc "The active API bearer rows at the time of the check."
+  def active_query do
+    now = DateTime.utc_now()
+
+    from(t in __MODULE__,
+      where: t.kind == "api",
+      where: is_nil(t.revoked_at),
+      where: is_nil(t.expires_at) or t.expires_at > ^now
+    )
+  end
 
   @doc "Hash a raw token string for storage/lookup."
   def hash_token(raw_token) do

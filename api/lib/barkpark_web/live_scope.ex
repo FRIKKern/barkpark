@@ -40,13 +40,17 @@ defmodule BarkparkWeb.LiveScope do
   import Phoenix.LiveView,
     only: [attach_hook: 4, redirect: 2, put_flash: 3, get_connect_info: 2]
 
+  import Ecto.Query, only: [from: 2]
+
   require Logger
 
   alias Barkpark.Access
+  alias Barkpark.Auth.ApiToken
   alias Barkpark.Content
   alias Barkpark.Content.CallerContext
+  alias Barkpark.Repo
   alias Barkpark.Tenancy
-  alias BarkparkWeb.Studio.ReturnTo
+  alias BarkparkWeb.Studio.{DeskLive, ReturnTo}
 
   # The {workspace_slug, project_slug, dataset} triple `resolve_and_authorize/2`
   # last admitted. Written ONLY there; `reauthorize/3` compares the URL with it.
@@ -61,6 +65,8 @@ defmodule BarkparkWeb.LiveScope do
   @admitted_at_mount :live_scope_admitted_at_mount
 
   def on_mount(:resolve, params, _session, socket) do
+    if socket.view == DeskLive, do: DeskLive.validate_dataset!(params["dataset"])
+
     case resolve_and_authorize(socket, params) do
       {:ok, socket} ->
         {:cont,
@@ -141,6 +147,9 @@ defmodule BarkparkWeb.LiveScope do
   # `resolve_and_authorize/2`. A refusal re-runs that in full, so a seat lost
   # under a share or a grant falls to that grade, and anything else to /login.
   # A share, a grant or the Default allowance holds no seat to lose here.
+  defp seat_kept?(%{view: DeskLive, assigns: assigns}),
+    do: workspace_reader?(assigns[:current_workspace], assigns)
+
   defp seat_kept?(socket) do
     with :member <- socket.assigns[@authorized_grade],
          %{id: ws_id} <- socket.assigns[:current_workspace] do
@@ -274,13 +283,84 @@ defmodule BarkparkWeb.LiveScope do
 
   defp seat_changed(_msg, socket), do: {:cont, socket}
 
-  # Read admission is the floor. A view that admits only some readers (the
-  # desk: admins) asks its own question again once the reader passed it:
-  # an optional `seats_rechecked/1` on the view, which returns the socket.
+  # A seat can change capabilities while keeping read admission.
   defp seats_rechecked(%{view: view} = socket) do
     if function_exported?(view, :seats_rechecked, 1),
       do: view.seats_rechecked(socket),
       else: socket
+  end
+
+  @doc "Whether the caller holds a readable workspace seat for Desk."
+  def workspace_reader?(%{id: ws_id} = workspace, assigns) do
+    case seat_principal(assigns) do
+      %ApiToken{} ->
+        match?(
+          {:ok, _, _},
+          workspace_read_seat(Map.put(assigns, :current_workspace, workspace), :admit)
+        )
+
+      user ->
+        Tenancy.Auth.authorize(user, ws_id, :read) == :ok
+    end
+  end
+
+  def workspace_reader?(_workspace, _assigns), do: false
+
+  @doc "The current readable seat and its authorization state for a Desk subscription."
+  def workspace_read_seat(assigns), do: workspace_read_seat(assigns, :subscribe)
+
+  defp workspace_read_seat(%{current_workspace: %{id: ws_id}} = assigns, mode) do
+    with {principal, membership} <- live_seat(assigns, ws_id),
+         %{read: true} = caps <- Tenancy.Auth.seat_capabilities(principal, membership, ws_id) do
+      token_access =
+        case {mode, principal} do
+          {:subscribe, %ApiToken{} = token} ->
+            holder = Tenancy.Auth.membership(token.owner_user_id, ws_id, :user)
+            {token.permissions, Barkpark.Auth.ApiToken.bound_dataset(token), seat_stamp(holder)}
+
+          _ ->
+            nil
+        end
+
+      {:ok, principal, {ws_id, seat_stamp(membership), caps, token_access}}
+    else
+      _ -> :error
+    end
+  end
+
+  defp workspace_read_seat(_assigns, _mode), do: :error
+
+  defp seat_stamp(nil), do: nil
+  defp seat_stamp(seat), do: Map.take(seat, [:id, :role, :updated_at])
+
+  defp live_seat(assigns, ws_id) do
+    case seat_principal(assigns) do
+      %ApiToken{} = token -> live_token_seat(token, ws_id)
+      user -> {user, Tenancy.Auth.membership(user, ws_id)}
+    end
+  end
+
+  defp live_token_seat(%ApiToken{id: id}, workspace_id) do
+    with id when is_binary(id) <- Repo.uuid_or_nil(id),
+         ws_id when is_binary(ws_id) <- Repo.uuid_or_nil(workspace_id) do
+      tokens = ApiToken.active_query()
+
+      Repo.one(
+        from(m in Tenancy.Membership,
+          join: t in subquery(tokens),
+          on: t.id == m.principal_id,
+          where: m.workspace_id == ^ws_id and m.principal_id == ^id,
+          where: m.principal_type == "api_token",
+          select: {t, m}
+        )
+      )
+    end
+  end
+
+  # Desk admits workspace seats. Classic Studio also supports share links,
+  # grant-only sessions and the anonymous Default demo.
+  defp authorize_read(%{view: DeskLive, assigns: assigns}, ws, _proj, _dataset) do
+    if workspace_reader?(ws, assigns), do: {:ok, :member}, else: {:error, :forbidden}
   end
 
   # Membership + read permission via the canonical gate. Anonymous (nil

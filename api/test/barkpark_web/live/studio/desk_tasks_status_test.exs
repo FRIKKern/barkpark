@@ -19,6 +19,7 @@ defmodule BarkparkWeb.Studio.DeskTasksStatusTest do
   import Phoenix.LiveViewTest
 
   alias Barkpark.Auth
+  alias Barkpark.Content
   alias Barkpark.Content.Document
   alias Barkpark.Repo
   alias Barkpark.Tasks
@@ -44,6 +45,7 @@ defmodule BarkparkWeb.Studio.DeskTasksStatusTest do
      base: "/w/#{ws.slug}/p/#{proj.slug}/d/#{@dataset}/studio/_desk",
      ws: ws,
      scope: {ws_id, proj.id},
+     token_id: token_id(token),
      worker: "desk:token-#{token_id(token)}",
      n: System.unique_integer([:positive])}
   end
@@ -149,6 +151,124 @@ defmodule BarkparkWeb.Studio.DeskTasksStatusTest do
     assert has_element?(view, ~s(#{@panel} ul[aria-label="To Do"] #dk-task-#{id}))
   end
 
+  test "an editor cannot toggle another owner's task on an owner-scoped schema", c do
+    opts = claim_opts(c.scope)
+
+    assert {:ok, _} =
+             Content.upsert_schema(
+               %{"name" => "task", "title" => "Tasks", "owner_scoped" => true, "fields" => []},
+               @dataset,
+               opts
+             )
+
+    {:ok, user} =
+      Barkpark.Accounts.register_user(%{
+        email: "task-editor-#{c.n}@example.com",
+        password: "correct-horse-battery"
+      })
+
+    {:ok, _} = Barkpark.Tenancy.Auth.create_membership(c.ws.id, user.id, "member", "user")
+    {:ok, raw} = Barkpark.Accounts.create_user_session_token(user)
+    conn = Plug.Test.init_test_session(scoped_conn(), %{"user_session" => raw})
+
+    doc = task("another-owner", "Another owner's task", c.scope, %{"lifecycle_status" => "done"})
+    doc |> Ecto.Changeset.change(owner_id: Ecto.UUID.generate()) |> Repo.update!()
+
+    {:ok, view, _html} = live(conn, c.base)
+    view |> element(@bar) |> render_click()
+    assert has_element?(view, @panel)
+
+    render_click(with_target(view, "#dk-tasks"), "status", %{"id" => doc.doc_id})
+
+    assert stored(doc.doc_id).content["lifecycle_status"] == "done"
+    assert stored(doc.doc_id).rev == doc.rev
+  end
+
+  test "closing an owned draft leaves another owner's published twin untouched", c do
+    {:ok, _} =
+      Content.upsert_schema(
+        %{"name" => "task", "title" => "Tasks", "owner_scoped" => true, "fields" => []},
+        @dataset,
+        claim_opts(c.scope)
+      )
+
+    {:ok, editor} =
+      Barkpark.Accounts.register_user(%{
+        email: "task-draft-owner-#{c.n}@example.com",
+        password: "correct-horse-battery"
+      })
+
+    {:ok, _} = Tenancy.Auth.create_membership(c.ws.id, editor.id, "member", "user")
+    {:ok, raw} = Barkpark.Accounts.create_user_session_token(editor)
+    conn = Plug.Test.init_test_session(scoped_conn(), %{"user_session" => raw})
+
+    {:ok, publisher} =
+      Barkpark.Accounts.register_user(%{
+        email: "task-published-owner-#{c.n}@example.com",
+        password: "correct-horse-battery"
+      })
+
+    slug = "task-with-two-owners"
+    content = %{"lifecycle_status" => "open", "acceptance_criteria" => criterion(true)}
+
+    draft =
+      task("drafts." <> slug, "Editor's draft task", c.scope, content)
+      |> Ecto.Changeset.change(owner_id: editor.id, status: "draft")
+      |> Repo.update!()
+
+    view = open_view(%{c | conn: conn}, slug)
+    assert has_element?(view, "#{@panel} .task-view-title", "Editor's draft task")
+
+    # A published twin appears after the status handler authorizes the draft.
+    ref = make_ref()
+    test_pid = self()
+    view_pid = view.pid
+
+    :ok =
+      :telemetry.attach(
+        ref,
+        [:barkpark, :repo, :query],
+        fn _, _, meta, _ ->
+          if self() == view_pid and meta[:source] == "documents" and
+               String.contains?(meta.query, "NOT EXISTS") and not Process.get(ref, false) do
+            Process.put(ref, true)
+            send(test_pid, {:draft_read, ref})
+
+            receive do
+              {:twin_inserted, ^ref} -> :ok
+            after
+              5_000 -> raise "published twin was not inserted"
+            end
+          end
+        end,
+        nil
+      )
+
+    published =
+      try do
+        click =
+          Task.async(fn ->
+            render_click(with_target(view, "#dk-tasks"), "status", %{"id" => slug})
+          end)
+
+        assert_receive {:draft_read, ^ref}, 5_000
+
+        published =
+          task(slug, "Another owner's published task", c.scope, content)
+          |> Ecto.Changeset.change(owner_id: publisher.id)
+          |> Repo.update!()
+
+        send(view_pid, {:twin_inserted, ref})
+        Task.await(click)
+        published
+      after
+        :telemetry.detach(ref)
+      end
+
+    assert Repo.reload!(published) == published
+    assert Repo.reload!(draft).content["lifecycle_status"] == "done"
+  end
+
   test "an unmet criterion refuses the close in the API's words and releases the desk's claim",
        c do
     id = "dts-u-#{c.n}"
@@ -191,6 +311,41 @@ defmodule BarkparkWeb.Studio.DeskTasksStatusTest do
     assert row.rev == before.rev
     assert row.content["claim"] == before.content["claim"]
     assert row.content["lifecycle_status"] == "in_progress"
+  end
+
+  for field <- ~w(assignee close_reason) do
+    test "an editor cannot change protected task #{field}", c do
+      field = unquote(field)
+      id = "dts-lock-#{c.n}"
+      opts = claim_opts(c.scope)
+
+      {:ok, _} =
+        Content.upsert_schema(
+          %{
+            "name" => "task",
+            "title" => "Tasks",
+            "fields" => [%{"name" => field, "type" => "string", "readOnly" => true}]
+          },
+          @dataset,
+          opts
+        )
+
+      task(id, "Protected task", c.scope, %{
+        "lifecycle_status" => "open",
+        "acceptance_criteria" => criterion(true)
+      })
+
+      {:ok, _} =
+        Tenancy.Members.update_role(c.ws.id, %{type: :api_token, id: c.token_id}, "member")
+
+      before = stored(id)
+      view = open_view(c, id)
+      view |> element("#{@panel} .task-view-title #{@toggle}") |> render_click()
+
+      assert has_element?(view, "#{@panel} [role=alert]", field)
+      assert stored(id).rev == before.rev
+      assert stored(id).content == before.content
+    end
   end
 
   # As DeskChromeCreateFreshTokenTest: a token cut to read, revoked or expired while
@@ -251,6 +406,28 @@ defmodule BarkparkWeb.Studio.DeskTasksStatusTest do
       refute row.content["lifecycle_status"] == unquote(to)
       assert is_nil(row.content["claim"])
       assert has_element?(view, "#{@panel} [role=alert]", "suspended")
+    end
+  end
+
+  for {role, perms} <- [{"member", ~w(read)}, {"contributor", ~w(read write)}] do
+    test "#{role} with #{inspect(perms)} cannot change a published task's status", c do
+      id = "dts-role-#{c.n}"
+      task(id, "Read this task", c.scope, %{"lifecycle_status" => "done"})
+
+      raw = "dts-role-" <> Ecto.UUID.generate()
+      {:ok, token} = Auth.create_token(raw, "dts-role", @dataset, unquote(perms), c.ws.id)
+
+      {:ok, _} =
+        Barkpark.Tenancy.Members.update_role(
+          c.ws.id,
+          %{type: :api_token, id: token.id},
+          unquote(role)
+        )
+
+      conn = Plug.Test.init_test_session(scoped_conn(), %{"api_token" => raw})
+      view = open_view(%{c | conn: conn}, id)
+      render_click(with_target(view, "#dk-tasks"), "status", %{"id" => id})
+      assert stored(id).content["lifecycle_status"] == "done"
     end
   end
 

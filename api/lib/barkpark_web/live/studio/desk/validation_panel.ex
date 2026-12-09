@@ -65,6 +65,7 @@ defmodule BarkparkWeb.Studio.Desk.ValidationPanel do
     found =
       for {level, findings} <- [{"error", errors}, {"warning", warnings}],
           finding <- findings,
+          visible?(finding, schema, assigns[:desk_viewer]),
           do: problem(finding, level, fields, content)
 
     found = found ++ SlugInUse.problems(assigns)
@@ -82,6 +83,13 @@ defmodule BarkparkWeb.Studio.Desk.ValidationPanel do
   defp fields(%{fields: fields}) when is_list(fields), do: Enum.filter(fields, &is_map/1)
   defp fields(%{"fields" => fields}) when is_list(fields), do: Enum.filter(fields, &is_map/1)
   defp fields(_schema), do: []
+
+  defp visible?(_finding, _schema, nil), do: true
+
+  defp visible?(finding, schema, viewer) do
+    path = finding.path |> to_string() |> String.split("/", trim: true) |> Enum.join(".")
+    Barkpark.Content.Envelope.field_readable?(schema, path, viewer)
+  end
 
   defp top(path), do: path |> String.split([".", "["], parts: 2) |> hd()
 
@@ -378,7 +386,7 @@ defmodule BarkparkWeb.Studio.Desk.ValidationPanel do
             class="problem"
             data-level={problem.level}
             data-desk-problem={problem.path}
-            phx-click={pick(problem, assigns)}
+            phx-click={goto(problem, assigns)}
           >
             <span class="error-icon" data-level={problem.level} aria-hidden="true"><.glyph level={problem.level} /></span>
             <span>
@@ -392,19 +400,19 @@ defmodule BarkparkWeb.Studio.Desk.ValidationPanel do
     """
   end
 
-  # Picking a problem, as the TanStack Studio's `goTo`: the field's own group
-  # when a group is chosen and it is another one (All fields for a field in
-  # none), the field's path in the URL, and the jump itself in the browser
-  # once the field is drawn.
-  defp pick(problem, assigns) do
-    to =
-      patch(
-        assigns.chain,
-        assigns.index,
-        %{path: problem.path},
-        assigns.base,
-        assigns.perspective
-      )
+  @doc """
+  The jump to a field, as the TanStack Studio's `goTo`: the field's own
+  group when a group is chosen and it is another one (All fields for a field
+  in none), the field's path in the URL, and the jump itself in the browser
+  once the field is drawn. `assigns` carries the pane's `chain`, `index`,
+  `base`, `perspective` and chosen `group`. Picking a problem here, and a
+  comment's field in `CommentsPanel`.
+  """
+  def goto(problem, assigns, opts \\ []) do
+    close_comments? = Keyword.get(opts, :close_comments, false)
+    params = %{path: problem.path}
+    params = if close_comments?, do: Map.put(params, :inspect, nil), else: params
+    to = patch(assigns.chain, assigns.index, params, assigns.base, assigns.perspective)
 
     js =
       if assigns.group && assigns.group != problem.group,
@@ -414,7 +422,9 @@ defmodule BarkparkWeb.Studio.Desk.ValidationPanel do
     # A field inside an array item replaces the URL, as TanStack's.
     js
     |> JS.patch(to, replace: problem.item != nil)
-    |> JS.dispatch("desk:goto-field", detail: %{path: problem.path, item: problem.item})
+    |> JS.dispatch("desk:goto-field",
+      detail: %{path: problem.path, item: problem.item, closeComments: close_comments?}
+    )
   end
 
   defp patch(chain, index, params, base, perspective),

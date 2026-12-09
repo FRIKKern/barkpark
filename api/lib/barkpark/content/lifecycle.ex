@@ -43,6 +43,7 @@ defmodule Barkpark.Content.Lifecycle do
     Document,
     DraftId,
     EmptyListMembers,
+    InsertOnly,
     PrePublishFences,
     ReferenceIntegrity,
     Sheets,
@@ -52,6 +53,7 @@ defmodule Barkpark.Content.Lifecycle do
   }
 
   alias Barkpark.Content.Papers.{BlockOps, SlugOwner}
+  alias Barkpark.Content.Writer.CreateDestination
   alias Barkpark.PortableDoc.Projection
 
   # TIMED: the publish/lifecycle hot path had ZERO telemetry, so "what is p95 of
@@ -83,7 +85,8 @@ defmodule Barkpark.Content.Lifecycle do
   Fires `:before_publish` (halt-capable) and `:after_publish` (async).
   """
   def publish_document(published_doc_id, type, dataset, opts \\ []) do
-    with :ok <- ensure_may_publish(opts) do
+    with :ok <- Writer.refuse_repeated_draft_prefix(published_doc_id),
+         :ok <- ensure_may_publish(opts) do
       span_write(:publish, opts, fn ->
         do_publish_document(published_doc_id, type, dataset, opts)
       end)
@@ -106,15 +109,19 @@ defmodule Barkpark.Content.Lifecycle do
   event and audit row. When `draft.id` names an existing draft row, that row is
   deleted, as a publish deletes its draft. Called by the mutate door's direct
   publish (task-6e2552cdeb223fa2).
+
+  With `:insert_only`, an existing published row returns `{:noop, existing}`
+  and a draft twin causes a refusal. Both rows are preserved.
   """
   @spec publish_built_draft(Document.t(), String.t(), String.t(), keyword()) ::
-          {:ok, Document.t()} | {:error, term()}
+          {:ok, Document.t()} | {:noop, Document.t()} | {:error, term()}
   def publish_built_draft(%Document{} = draft, type, dataset, opts \\ []) do
     opts = Keyword.put(opts, :built_draft, true)
 
     # The draft-only seat gate, as publish_document/4 runs it: a direct
     # publish changes the published row too (task-0d5ac677450d4c8c).
-    with :ok <- ensure_may_publish(opts) do
+    with :ok <- Writer.refuse_repeated_draft_prefix(draft.doc_id),
+         :ok <- ensure_may_publish(opts) do
       span_write(:publish, opts, fn ->
         publish_draft(draft, DraftId.published_id(draft.doc_id), type, dataset, opts)
       end)
@@ -438,13 +445,23 @@ defmodule Barkpark.Content.Lifecycle do
           # The `Repo.transaction` below simply JOINS it; its `Repo.rollback/1`
           # arms (a changeset error, a `:rev_mismatch` from `fenced_delete`)
           # surface as the same `{:error, reason}` this code returned before.
+
+          # A standalone publish takes the same destination lock as a clone
+          # or create-if-absent batch before it moves the draft. A batch locks
+          # its destinations up front, before touching any document rows.
+          standalone? = not Repo.in_transaction?()
+
           result =
             Broadcast.write_atomically(fn ->
               txn =
                 Repo.transaction(fn ->
+                  if standalone? do
+                    InsertOnly.lock!(pid, dataset, pub_attrs["workspace_id"])
+                  end
+
                   # ── THE CROSS-doc_id TOCTOU CLOSE (acrc-dedup-toctou-serialize) ──
                   #
-                  # FIRST STATEMENT IN THE TRANSACTION, and it must stay first.
+                  # Take the scope lock before reading or writing any document rows here.
                   # `AuthoringWall.enforce/5` above ran E4 BEFORE this
                   # transaction existed, so its verdict describes a corpus that
                   # nothing holds still. Two publishes carrying DIFFERENT
@@ -459,10 +476,7 @@ defmodule Barkpark.Content.Lifecycle do
                   # So the scope is locked and E4 is recomputed inside the lock,
                   # held to commit. The loser blocks on the lock, then scans a
                   # corpus that now contains the winner, and is refused with the
-                  # ORDINARY `{:duplicate_of, _}` shape — routed below into the
-                  # same `discard_draft_refused_as_duplicate/5` the pre-txn
-                  # refusal takes, so a caller cannot tell which of the two
-                  # gates refused it.
+                  # same `{:duplicate_of, _}` shape as the pre-transaction check.
                   #
                   # The ref carries the DESTINATION workspace, not the draft's.
                   # The re-check pre-locks the audit chain of `ref.workspace_id`
@@ -483,8 +497,17 @@ defmodule Barkpark.Content.Lifecycle do
                          dataset,
                          opts
                        ) do
-                    :ok -> :ok
-                    {:error, reason} -> Repo.rollback(reason)
+                    :ok ->
+                      :ok
+
+                    {:error, {:duplicate_of, dup_payload}}
+                    when not standalone? and not built_draft ->
+                      Repo.rollback(
+                        {:duplicate_of, deferred_duplicate_payload(draft, dup_payload)}
+                      )
+
+                    {:error, reason} ->
+                      Repo.rollback(reason)
                   end
 
                   # One project owns a public /papers/<slug> (task-cac83d1d04df31c4):
@@ -501,25 +524,33 @@ defmodule Barkpark.Content.Lifecycle do
                     {:error, reason} -> Repo.rollback(reason)
                   end
 
-                  # Draft row first, then the published row: the lock order every
-                  # two-row write keeps (see `do_unpublish_document/4`).
-                  :ok = lock_draft_row(draft, opts)
-
                   {pub_result, prev_pub_rev} =
-                    case Content.get_document(pid, type, dataset, opts) do
-                      {:ok, existing} ->
-                        existing = lock_published_row(existing, type)
-                        :ok = run_in_transaction_fences(fences, type, existing, pub_attrs, opts)
-                        pub_attrs = advance_paper_publish_revision(pub_attrs, existing, type)
-                        {existing |> Document.changeset(pub_attrs) |> Repo.update(), existing.rev}
+                    if InsertOnly.requested?(opts) do
+                      {insert_published_if_missing(pid, type, dataset, pub_attrs, opts), nil}
+                    else
+                      # Keep the two-row lock order used by unpublish.
+                      :ok = lock_draft_row(draft, opts)
 
-                      _ ->
-                        {%Document{} |> Document.changeset(pub_attrs) |> Repo.insert(), nil}
+                      case Content.get_document(pid, type, dataset, opts) do
+                        {:ok, existing} ->
+                          existing = lock_published_row(existing, type)
+                          :ok = run_in_transaction_fences(fences, type, existing, pub_attrs, opts)
+                          pub_attrs = advance_paper_publish_revision(pub_attrs, existing, type)
+
+                          {existing |> Document.changeset(pub_attrs) |> Repo.update(),
+                           existing.rev}
+
+                        _ ->
+                          {%Document{} |> Document.changeset(pub_attrs) |> Repo.insert(), nil}
+                      end
                     end
 
                   case pub_result do
-                    {:error, cs} ->
-                      Repo.rollback(cs)
+                    {:noop, _} = noop ->
+                      noop
+
+                    {:error, reason} ->
+                      Repo.rollback(reason)
 
                     {:ok, published} ->
                       # Rev-fenced: if a concurrent write bumped the draft since
@@ -534,6 +565,9 @@ defmodule Barkpark.Content.Lifecycle do
                 end)
 
               case txn do
+                {:ok, {:noop, _} = noop} ->
+                  noop
+
                 {:ok, {published, prev_pub_rev}} ->
                   Broadcast.tap_broadcast(
                     {:ok, published},
@@ -551,13 +585,13 @@ defmodule Barkpark.Content.Lifecycle do
               end
             end)
 
-          # A `duplicate_of` refused by the IN-TRANSACTION re-check above is
-          # the same verdict as one refused before the transaction opened, and
-          # it must end the same way: the rolled-back transaction left the
-          # draft in place, so the terminal-refusal draft discard runs here.
-          # Nothing else below applies — no row was published.
+          # A joined transaction is still rolling back here. Return its refusal
+          # so Mutations can discard the draft once the transaction unwinds.
           case result do
-            {:error, {:duplicate_of, _}} = refused when built_draft ->
+            {:noop, _} = noop ->
+              noop
+
+            {:error, {:duplicate_of, _}} = refused when built_draft or not standalone? ->
               refused
 
             {:error, {:duplicate_of, dup_payload}} ->
@@ -594,17 +628,17 @@ defmodule Barkpark.Content.Lifecycle do
       #     bounded scan could not RUN) — the remedy is to resend, which needs
       #     the draft to still be there.
       #
-      # Under `Content.Mutations` this delete is inside the batch transaction
-      # and is rolled back with it; `Mutations.compensating_discard/4` re-runs
-      # it after the rollback off `payload.refused_draft_id`, so both doors
-      # (a direct `publish_document/4` and `POST /v1/data/mutate`) end with no
-      # draft. A batch that CREATED the draft in the same transaction needs
-      # neither: the rollback already removed it.
+      # A batch publish defers the discard until its rollback has finished.
+      # If the batch created the draft, the rollback already removed it.
       {:error, {:duplicate_of, _}} = refused when built_draft ->
         refused
 
       {:error, {:duplicate_of, payload}} ->
-        discard_draft_refused_as_duplicate(draft, payload, type, dataset, opts)
+        if opts[:defer_duplicate_discard] do
+          {:error, {:duplicate_of, deferred_duplicate_payload(draft, payload)}}
+        else
+          discard_draft_refused_as_duplicate(draft, payload, type, dataset, opts)
+        end
 
       # Every other wall rejection ({:label_spine,…}/{:unknown_tag,…}/
       # {:invalid_epic_paper_quality,…}/{:dedup_unavailable,…}) falls straight
@@ -613,6 +647,41 @@ defmodule Barkpark.Content.Lifecycle do
       # to 422/422/422/503.
       {:error, _reason} = error ->
         error
+    end
+  end
+
+  defp insert_published_if_missing(pid, type, dataset, attrs, opts, retry? \\ true) do
+    scoped_opts = CreateDestination.destination_opts(attrs, opts)
+
+    case read_incumbent(pid, type, dataset, scoped_opts) do
+      %Document{} = existing ->
+        {:noop, existing}
+
+      nil ->
+        with :ok <- CreateDestination.check_draft_twin(pid, type, dataset, attrs) do
+          # The unique index can still find a writer that skipped the lock.
+          # The savepoint keeps the batch usable so it can read the winner.
+          %Document{}
+          |> Document.changeset(attrs)
+          |> Repo.insert(mode: :savepoint)
+          |> InsertOnly.conflict_on_duplicate()
+          |> case do
+            {:error, :conflict} = conflict ->
+              case read_incumbent(pid, type, dataset, scoped_opts) do
+                nil when retry? ->
+                  insert_published_if_missing(pid, type, dataset, attrs, opts, false)
+
+                nil ->
+                  conflict
+
+                existing ->
+                  {:noop, existing}
+              end
+
+            result ->
+              result
+          end
+        end
     end
   end
 
@@ -638,12 +707,9 @@ defmodule Barkpark.Content.Lifecycle do
   end
 
   # Rev-fenced discard of the draft a `duplicate_of` refusal just rejected.
-  # The refusal tuple is returned UNCHANGED except for two additions, both of
-  # which `Content.Errors.build/1` keeps out of the wire body
-  # (`Map.take(payload, [:duplicate_of, :similar, :advise])`) EXCEPT the
-  # message: `:refused_draft_id` is the compensation key `Mutations` reads
-  # after a batch rollback, and the message gains the sentence that names what
-  # happened to the draft alongside the incumbent that survived.
+  # The payload records the draft id for compensation after a batch rollback.
+  # `Content.Errors` exposes the message, which names what happened to the
+  # draft alongside the incumbent that survived.
   #
   # A fenced-delete refusal (a concurrent write bumped the draft, or it already
   # vanished) does NOT become the caller's error: the publish was refused on its
@@ -690,6 +756,20 @@ defmodule Barkpark.Content.Lifecycle do
 
       worker ->
         {:error, {:duplicate_of, annotate_claimed_survivor(payload, draft, worker)}}
+    end
+  end
+
+  defp deferred_duplicate_payload(draft, payload) do
+    case claim_holder(draft) do
+      nil ->
+        Map.merge(payload, %{
+          refused_draft_id: draft.doc_id,
+          refused_draft_rev: draft.rev,
+          refused_draft_type: draft.type
+        })
+
+      worker ->
+        annotate_claimed_survivor(payload, draft, worker)
     end
   end
 
@@ -852,8 +932,9 @@ defmodule Barkpark.Content.Lifecycle do
     end
   end
 
-  defp annotate_discard(%{message: message} = payload, %Document{} = draft)
-       when is_binary(message) do
+  @doc false
+  def annotate_discard(%{message: message} = payload, %Document{} = draft)
+      when is_binary(message) do
     Map.put(
       payload,
       :message,
@@ -863,7 +944,7 @@ defmodule Barkpark.Content.Lifecycle do
     )
   end
 
-  defp annotate_discard(payload, _draft), do: payload
+  def annotate_discard(payload, _draft), do: payload
 
   # ── Supersession stamp (the DedupWall pairwise exemption's other half) ─────
   #
@@ -986,7 +1067,8 @@ defmodule Barkpark.Content.Lifecycle do
   (halt-capable) and `:after_unpublish` (async).
   """
   def unpublish_document(published_doc_id, type, dataset, opts \\ []) do
-    with :ok <- ensure_may_publish(opts) do
+    with :ok <- Writer.refuse_repeated_draft_prefix(published_doc_id),
+         :ok <- ensure_may_publish(opts) do
       span_write(:unpublish, opts, fn ->
         do_unpublish_document(published_doc_id, type, dataset, opts)
       end)
@@ -1160,11 +1242,13 @@ defmodule Barkpark.Content.Lifecycle do
   `{:error, {:rev_mismatch, %{expected, actual, id}}}`. The Studio passes the
   rev its editor shows (task-1c2abacebe9e2402); `/v1` callers do not.
   """
-  def discard_draft(published_doc_id, type, dataset, opts \\ []),
-    do:
+  def discard_draft(published_doc_id, type, dataset, opts \\ []) do
+    with :ok <- Writer.refuse_repeated_draft_prefix(published_doc_id) do
       span_write(:discard_draft, opts, fn ->
         do_discard_draft(published_doc_id, type, dataset, opts)
       end)
+    end
+  end
 
   defp do_discard_draft(published_doc_id, type, dataset, opts) do
     did = DraftId.draft_id(published_doc_id)
@@ -1247,7 +1331,8 @@ defmodule Barkpark.Content.Lifecycle do
   def delete_document(doc_id, type, dataset, opts \\ []) do
     # A listed fixed document is not deleted (Content.FixedDocuments); bulk
     # dataset/workspace removal and the sync mirror pass `fixed_documents: :skip`.
-    with :ok <- Barkpark.Content.FixedDocuments.check_delete(doc_id, type, dataset, opts),
+    with :ok <- Writer.refuse_repeated_draft_prefix(doc_id),
+         :ok <- Barkpark.Content.FixedDocuments.check_delete(doc_id, type, dataset, opts),
          do: span_write(:delete, opts, fn -> do_delete_document(doc_id, type, dataset, opts) end)
   end
 
@@ -1370,6 +1455,7 @@ defmodule Barkpark.Content.Lifecycle do
   Remove only the explicitly named draft at the caller's revision. The published
   twin is never read or removed. Recovery history is required for this operation:
   deleting the row, its revision snapshot and its mutation event commit together.
+  The revision fence also allows cleanup of legacy IDs with repeated draft prefixes.
   """
   def delete_exact_draft(doc_id, type, dataset, expected_rev, opts \\ [])
 
@@ -1463,6 +1549,9 @@ defmodule Barkpark.Content.Lifecycle do
   # deleted as the two-step publish would; with no row there is nothing to do.
   defp remove_draft(%Document{} = draft, opts) do
     cond do
+      InsertOnly.requested?(opts) ->
+        :ok
+
       not Keyword.get(opts, :built_draft, false) ->
         fenced_delete(draft)
 

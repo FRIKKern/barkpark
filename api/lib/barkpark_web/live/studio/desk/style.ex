@@ -21,104 +21,39 @@ defmodule BarkparkWeb.Studio.Desk.Style do
         html:has(#desk-panes)[data-corner="square"], #desk-panes [data-corner="square"] { --bark-corner: 0px; }
       }
 
-      /* The current navbar sheets read these on the top bar. The panes read BarkUI directly. */
-      .studio-shell:has(#desk-panes) .studio-bar.navbar:not([data-corner]) {
-        --dk-nav-bg: var(--bark-base-background);
-        --dk-nav-fg: var(--bark-base-foreground);
-        --dk-nav-border: var(--bark-base-input);
-        --dk-nav-focus: var(--bark-base-ring-border);
-        --dk-nav-hover: var(--bark-base-muted-hover);
-        --dk-nav-hover-fg: var(--bark-base-foreground);
-        --dk-nav-selected: var(--bark-base-selected);
-        --dk-nav-selected-fg: var(--bark-base-foreground);
-        --dk-bg: var(--bark-raised-background);
-        --dk-fg: var(--bark-raised-foreground);
-        --dk-muted: var(--bark-raised-foreground);
-        --dk-border: var(--bark-raised-border);
-        --dk-icon-muted: var(--bark-raised-foreground);
-        --dk-icon-hover: var(--bark-raised-muted-hover);
-        --dk-menu-fg: var(--bark-raised-foreground);
-        --dk-avatar-fg: var(--bark-raised-primary-foreground);
-        --dk-selected: var(--bark-raised-primary);
-        --dk-on-selected: var(--bark-raised-primary-foreground);
-        --dk-published: var(--bark-base-success-text);
-        --dk-caution-dot: var(--bark-base-warning-text);
-        --dk-popover-shadow: 0 0 0 1px var(--bark-raised-input);
-        --dk-backdrop: color-mix(in srgb, var(--bark-base-background) 65%, transparent);
-      }
-
-      /* The older navbar uses these layout rules until the shared navbar takes over. */
-      .studio-shell:has(#desk-panes) .studio-bar.navbar:not([data-corner]) { height: 52px; min-height: 52px; padding-inline: 12px; font-size: 13px; line-height: 19px; font-weight: 500; background: var(--bark-base-background); border-bottom: 1px solid var(--bark-base-input); }
-      html[data-width-bucket="narrow"] .studio-shell:has(#desk-panes) .studio-bar.navbar:not([data-corner]), html[data-width-bucket="phone"] .studio-shell:has(#desk-panes) .studio-bar.navbar:not([data-corner]) { height: auto; }
-      .studio-shell:has(#desk-panes) .studio-bar.navbar:not([data-corner]) .dk-nav { align-items: center; gap: 4px; }
-      .studio-shell:has(#desk-panes) .studio-bar.navbar:not([data-corner]) .dk-nav .dk-nav-tab { width: auto; height: auto; padding: 3px 8px; border-radius: var(--bark-corner); corner-shape: var(--bark-knit); color: var(--bark-base-foreground); text-decoration: none; transition: none; }
-      .studio-shell:has(#desk-panes) .studio-bar.navbar:not([data-corner]) .dk-nav .dk-nav-tab:hover { background: var(--bark-base-muted-hover); color: var(--bark-base-foreground); }
-      .studio-shell:has(#desk-panes) .studio-bar.navbar:not([data-corner]) .dk-nav .dk-nav-tab.active, .studio-shell:has(#desk-panes) .studio-bar.navbar:not([data-corner]) .dk-nav .dk-nav-tab.active:hover { background: var(--bark-base-selected); color: var(--bark-base-foreground); }
-      .studio-shell:has(#desk-panes) .studio-bar.navbar:not([data-corner]) .dk-nav .dk-nav-more { box-sizing: border-box; width: 25px; height: 25px; margin: 0; padding: 0; display: grid; place-items: center; border: 0; border-radius: var(--bark-corner); corner-shape: var(--bark-knit); background: none; color: var(--bark-base-foreground); cursor: pointer; }
-      .studio-shell:has(#desk-panes) .studio-bar.navbar:not([data-corner]) .dk-nav .dk-nav-more:hover { background: var(--bark-base-muted-hover); color: var(--bark-base-foreground); }
-      .studio-shell:has(#desk-panes) .studio-bar.navbar:not([data-corner]) .dk-nav .dk-nav-more svg { display: block; width: 21px; height: 21px; }
-      .studio-shell:has(#desk-panes) .studio-bar.navbar:not([data-corner]) .dk-nav-more-list { min-width: 180px; padding: 4px; background: var(--bark-raised-background); color: var(--bark-raised-foreground); border: 1px solid var(--bark-raised-input); border-radius: var(--bark-corner); corner-shape: var(--bark-knit); }
-      .studio-shell:has(#desk-panes) .studio-bar.navbar:not([data-corner]) .dk-nav-more-list .dk-nav-item { display: flex; align-items: center; justify-content: flex-start; width: auto; height: auto; padding: 6px 10px; border-radius: var(--bark-corner); corner-shape: var(--bark-knit); color: inherit; text-decoration: none; }
-      .studio-shell:has(#desk-panes) .studio-bar.navbar:not([data-corner]) .dk-nav-more-list .dk-nav-item:hover, .studio-shell:has(#desk-panes) .studio-bar.navbar:not([data-corner]) .dk-nav-more-list .dk-nav-item.active { background: var(--bark-raised-selected); }
-      .studio-shell:has(#desk-panes) .studio-bar.navbar:not([data-corner]) .dk-nav-more-list .studio-tab-disabled { opacity: 0.45; cursor: not-allowed; }
-      @media (pointer: coarse) {
-        .studio-shell:has(#desk-panes) .studio-bar.navbar:not([data-corner]) .dk-nav .dk-nav-tab { min-height: 44px; display: inline-flex; align-items: center; }
-        .studio-shell:has(#desk-panes) .studio-bar.navbar:not([data-corner]) .dk-nav .dk-nav-more { width: 44px; height: 44px; }
-        .studio-shell:has(#desk-panes) .studio-bar.navbar:not([data-corner]) .dk-nav-more-list .dk-nav-item { min-height: 44px; }
-      }
-      /* The More menu carries the tabs below 900 px. */
-      .studio-shell:has(#desk-panes) .studio-bar.navbar:not([data-corner]) .dk-nav-more-list .dk-nav-item.dk-nav-narrow { display: none; }
-      @media (max-width: 899px) {
-        .studio-shell:has(#desk-panes) .studio-bar.navbar:not([data-corner]) .dk-nav .dk-nav-tab { display: none; }
-        .studio-shell:has(#desk-panes) .studio-bar.navbar:not([data-corner]) .dk-nav-more-list .dk-nav-item.dk-nav-narrow { display: flex; }
-      }
-
-      /* The navbar components on main still use rounded corners. */
-      .studio-shell:has(#desk-panes) .studio-bar.navbar:not([data-corner])
-        :where(.logo, .btn, .scope-button, .scope-place, .scope-place-icon, .scope-popover,
-               .icon-btn, .version-badge, .dk-nav-dialog, .drawer-item, .perspective-picker) {
-        border-radius: var(--bark-corner);
-        corner-shape: var(--bark-knit);
-      }
-
-      .studio-shell:has(#desk-panes) .studio-bar.navbar:not([data-corner])
-        :is(.presence-me, .presence-avatar, .who-row .avatar) {
-        background: var(--bark-base-selected) !important;
-        color: var(--bark-base-foreground);
-      }
-
       /* Shared buttons animate all properties. Paint focus as soon as the key lands. */
-      body:has(#desk-panes) :is(.dk, .dk-search-dialog, .dk-toasts, .studio-bar.navbar) .btn {
+      body:has(#desk-panes) :is(.dk, .dk-search-dialog, .dk-toasts) .btn {
         transition-property: background-color, border-color, color, box-shadow;
       }
 
-      :is(.dk, .dk-search-dialog, .dk-toasts, .studio-bar.navbar:not([data-corner])) {
+      :is(.dk, .dk-search-dialog, .dk-toasts) {
         --bark-desk-focus-width: 2px;
         --bark-desk-focus-offset: 2px;
         --bark-desk-focus-ink: var(--bark-base-ring-border);
       }
-      :is(.dk .dk-menu, .dk .dk-inspector, .dk dialog, .dk-search-dialog,
+      :is(.dk .dk-menu, .dk .dk-inspector, .dk .dk-comments-menu, .dk .dk-composer,
+          .dk dialog, .dk-search-dialog,
           .dk-search-dialog .dk, .dk-toasts) {
         --bark-desk-focus-ink: var(--bark-raised-ring-border);
       }
       @media (prefers-contrast: more) {
-        :is(.dk, .dk-search-dialog, .dk-toasts, .studio-bar.navbar:not([data-corner])) {
+        :is(.dk, .dk-search-dialog, .dk-toasts) {
           --bark-desk-focus-width: 3px;
           --bark-desk-focus-offset: 3px;
           --bark-desk-focus-ink: var(--bark-base-foreground);
         }
       }
-      [data-contrast="more"] :is(.dk, .dk-search-dialog, .dk-toasts, .studio-bar.navbar:not([data-corner])) {
+      [data-contrast="more"] :is(.dk, .dk-search-dialog, .dk-toasts) {
         --bark-desk-focus-width: 3px;
         --bark-desk-focus-offset: 3px;
         --bark-desk-focus-ink: var(--bark-base-foreground);
       }
-      body:has(#desk-panes) :is(.dk, .dk-search-dialog, .dk-toasts, .studio-bar.navbar:not([data-corner])) :focus-visible {
+      body:has(#desk-panes) :is(.dk, .dk-search-dialog, .dk-toasts) :focus-visible {
         outline: var(--bark-desk-focus-width) solid var(--bark-desk-focus-ink);
         outline-offset: var(--bark-desk-focus-offset);
       }
       @media (forced-colors: active) {
-        body:has(#desk-panes) :is(.dk, .dk-search-dialog, .dk-toasts, .studio-bar.navbar:not([data-corner])) :focus-visible { outline-color: Highlight; }
+        body:has(#desk-panes) :is(.dk, .dk-search-dialog, .dk-toasts) :focus-visible { outline-color: Highlight; }
       }
 
       body:has(#desk-panes) { background: var(--bark-base-background); }
@@ -429,6 +364,7 @@ defmodule BarkparkWeb.Studio.Desk.Style do
       <%= Phoenix.HTML.raw(BarkparkWeb.Studio.Desk.BulkBar.css()) %>
       <%= Phoenix.HTML.raw(BarkparkWeb.Studio.Desk.SlugInUse.css()) %>
       <%= Phoenix.HTML.raw(BarkparkWeb.Studio.Desk.FieldComments.css()) %>
+      <%= Phoenix.HTML.raw(BarkparkWeb.Studio.Desk.CommentsPanel.css()) %>
     </style>
     """
   end

@@ -40,6 +40,7 @@ defmodule BarkparkWeb.Studio.Desk.IncomingRefs do
   require Logger
 
   alias Barkpark.Content
+  alias BarkparkWeb.Studio.StudioLive.ViewerClamp
   alias BarkparkWeb.Studio.Desk.Panes
   alias BarkparkWeb.Studio.DocTitle
   alias Phoenix.LiveView.JS
@@ -113,6 +114,12 @@ defmodule BarkparkWeb.Studio.Desk.IncomingRefs do
     # The page's scope, always set before a document is edited: without it
     # the read would not be fenced, so its absence raises.
     scope = Map.fetch!(assigns, :scope)
+
+    scope =
+      if viewer = assigns[:desk_viewer],
+        do: Keyword.put(scope, :caller_context, viewer),
+        else: scope
+
     here = Content.published_id(id)
 
     here
@@ -127,7 +134,7 @@ defmodule BarkparkWeb.Studio.Desk.IncomingRefs do
   defp read(id, dataset, assigns) do
     scope = Map.fetch!(assigns, :scope)
     all = referrers(id, dataset, assigns)
-    rows = Enum.take(all, @cap)
+    rows = all |> Enum.take(@cap) |> clamp_titles(dataset, scope, assigns[:desk_viewer])
 
     groups =
       for type <- rows |> Enum.map(& &1.type) |> Enum.uniq() do
@@ -139,6 +146,49 @@ defmodule BarkparkWeb.Studio.Desk.IncomingRefs do
       end
 
     %{groups: groups, total: length(all)}
+  end
+
+  defp clamp_titles(rows, _dataset, _scope, nil), do: rows
+
+  defp clamp_titles(rows, dataset, scope, viewer) do
+    scope = Keyword.put(scope, :caller_context, viewer)
+    ids = Enum.flat_map(rows, &[&1.from_doc_id, Content.draft_id(&1.from_doc_id)])
+    documents = Content.get_documents_by_ids(ids, dataset, scope)
+
+    schemas =
+      Map.new(MapSet.new(rows, & &1.type), fn type ->
+        {type, Content.resolve_schema(type, dataset, scope)}
+      end)
+
+    Enum.map(rows, fn row ->
+      id = row.from_doc_id
+
+      title =
+        with {:ok, schema} <- schemas[row.type],
+             doc when not is_nil(doc) <-
+               Enum.find(
+                 [documents[Content.draft_id(id)], documents[id]],
+                 &(&1 && &1.id == row.from_id)
+               ) do
+          ViewerClamp.for_viewer(doc, schema, viewer).title
+        else
+          _ -> nil
+        end
+
+      %{row | title: title || id, description: nil, event_type: nil}
+    end)
+  end
+
+  @doc "Replace the open panel after a change in read permissions."
+  def reclamp(socket) do
+    load(socket)
+  rescue
+    error in [DBConnection.ConnectionError, Postgrex.Error, Ecto.QueryError] ->
+      Logger.warning(
+        "desk: incoming references could not be rechecked: #{Exception.message(error)}"
+      )
+
+      Phoenix.Component.assign(socket, :desk_incoming, nil)
   end
 
   defp type_title(type, dataset, scope) do

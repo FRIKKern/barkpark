@@ -8,8 +8,9 @@ defmodule BarkparkWeb.Plugs.DeskClassic do
   (the desk's "Classic Studio" link) sets the choice for the resolved workspace
   and `?classic=0` (the old Studio's "Try the new desk" link) clears it for
   that workspace, then redirects to the same local path with `classic` stripped
-  (preserving all other printable ASCII query parameters byte-for-byte) so
-  browser reloads cannot replay the toggle. Non-`GET` requests, `HEAD` requests,
+  so browser reloads cannot replay the toggle. Choosing Classic also clears
+  a carried `structure=desk` return target. Other printable ASCII query
+  parameters are preserved byte-for-byte. Non-`GET` requests, `HEAD` requests,
   requests without a resolved workspace, invalid `classic` values, and unsafe
   paths are never redirected.
   """
@@ -18,6 +19,7 @@ defmodule BarkparkWeb.Plugs.DeskClassic do
 
   import Plug.Conn
 
+  alias BarkparkWeb.Plugs.{OptionalSessionToken, ResolveProject, ResolveWorkspace}
   alias BarkparkWeb.Studio.DeskDefault
 
   @impl true
@@ -26,18 +28,38 @@ defmodule BarkparkWeb.Plugs.DeskClassic do
   @impl true
   def call(%Plug.Conn{method: "GET", private: %{head_request?: true}} = conn, _opts), do: conn
 
-  def call(%Plug.Conn{method: "GET"} = conn, _opts) do
+  def call(%Plug.Conn{method: "GET"} = conn, opts) do
     conn = fetch_query_params(conn)
-    workspace = conn.assigns[:current_workspace]
 
     case conn.query_params["classic"] do
-      "1" -> set(conn, workspace)
-      "0" -> clear(conn, workspace)
-      _ -> conn
+      toggle when toggle in ["1", "0"] ->
+        conn
+        |> resolve_project_scope(opts)
+        |> apply_toggle(toggle)
+
+      _ ->
+        conn
     end
   end
 
   def call(conn, _opts), do: conn
+
+  # The project-level admin pages resolve scope at LiveView mount. Resolve it
+  # here on toggle requests so the preference can be saved before the mount.
+  defp resolve_project_scope(conn, resolve_project_scope: true) do
+    conn =
+      conn
+      |> OptionalSessionToken.call([])
+      |> ResolveWorkspace.call(allow_anonymous_default: :studio_demo)
+
+    if conn.halted, do: conn, else: ResolveProject.call(conn, [])
+  end
+
+  defp resolve_project_scope(conn, _opts), do: conn
+
+  defp apply_toggle(%Plug.Conn{halted: true} = conn, _toggle), do: conn
+  defp apply_toggle(conn, "1"), do: set(conn, conn.assigns[:current_workspace])
+  defp apply_toggle(conn, "0"), do: clear(conn, conn.assigns[:current_workspace])
 
   defp set(conn, workspace) do
     key = DeskDefault.classic_key()
@@ -81,7 +103,10 @@ defmodule BarkparkWeb.Plugs.DeskClassic do
   defp redirect_stripped(%Plug.Conn{halted: true} = conn), do: conn
 
   defp redirect_stripped(%Plug.Conn{request_path: path} = conn) do
-    case DeskDefault.safe_local_target(path, DeskDefault.strip_classic_query(conn.query_string)) do
+    drop_desk? = conn.query_params["classic"] == "1" and conn.query_params["structure"] == "desk"
+    query = DeskDefault.strip_classic_query(conn.query_string, drop_desk?)
+
+    case DeskDefault.safe_local_target(path, query) do
       {:ok, to} ->
         conn
         |> put_resp_header("location", to)
