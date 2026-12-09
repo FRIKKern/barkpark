@@ -7,7 +7,7 @@ defmodule Barkpark.Plugins.Barkifact.Input do
   @inline_file_bytes 65_536
   @metadata ~w(description icon capabilities contract typeRef visibility)
   @default_contract %{"version" => "1.0.0"}
-  @html_markup ~r{<!--.*?(?:-->|\z)|<(/?)([a-z][a-z0-9:-]*)(?=[\s/>])(?:"[^"]*"|'[^']*'|[^"'>])*>}is
+  @title_boundary "barkifact-title-scan-boundary"
 
   def document(params, previous) do
     content = Map.merge(previous.content, Map.take(params, @metadata))
@@ -82,46 +82,32 @@ defmodule Barkpark.Plugins.Barkifact.Input do
 
   defp entry_title(entry) do
     prefix = binary_part(entry, 0, min(byte_size(entry), @title_scan_bytes))
-    scan_title(prefix, 0)
-  end
 
-  defp scan_title(html, template_depth) do
-    case Regex.run(@html_markup, html, return: :index) do
-      [{start, length}, {_, slash_length}, {tag_start, tag_length}] ->
-        tag = html |> binary_part(tag_start, tag_length) |> String.downcase()
-        scan_tag(tag, slash_length == 1, after_match(html, start + length), template_depth)
+    # The HTML parser closes an open title at EOF. A trailing marker lets us
+    # detect a title that extends past the scan, including a truncated end tag.
+    case List.last(:binary.matches(prefix, ">")) do
+      {offset, 1} ->
+        prefix = binary_part(prefix, 0, offset + 1)
+        title = first_title(prefix <> @title_boundary)
 
-      [{start, length}] ->
-        scan_title(after_match(html, start + length), template_depth)
+        if is_binary(title) and String.ends_with?(title, @title_boundary) do
+          if first_title(prefix) == title, do: nonblank(title)
+        else
+          nonblank(title)
+        end
 
       nil ->
         nil
     end
   end
 
-  defp scan_tag("title", false, html, 0) do
-    case Regex.run(~r/\A(.*?)<\/title\s*>/is, html, capture: :all_but_first) do
-      [title] -> nonblank(title)
+  defp first_title(html) do
+    # Lexbor's document selector does not visit template contents.
+    case html |> LazyHTML.from_document() |> LazyHTML.query("title") |> Enum.at(0) do
       nil -> nil
+      node -> LazyHTML.text(node)
     end
   end
-
-  defp scan_tag("title", false, html, depth), do: skip_raw_text(html, ~r{</title\s*>}i, depth)
-
-  defp scan_tag("template", false, html, depth), do: scan_title(html, depth + 1)
-  defp scan_tag("template", true, html, depth), do: scan_title(html, max(depth - 1, 0))
-  defp scan_tag("script", false, html, depth), do: skip_raw_text(html, ~r{</script\s*>}i, depth)
-  defp scan_tag("style", false, html, depth), do: skip_raw_text(html, ~r{</style\s*>}i, depth)
-  defp scan_tag(_tag, _closing?, html, depth), do: scan_title(html, depth)
-
-  defp skip_raw_text(html, closing_tag, depth) do
-    case Regex.run(closing_tag, html, return: :index) do
-      [{start, length}] -> scan_title(after_match(html, start + length), depth)
-      nil -> nil
-    end
-  end
-
-  defp after_match(html, offset), do: binary_part(html, offset, byte_size(html) - offset)
 
   defp nonblank(value) when is_binary(value) do
     case String.trim(value) do
@@ -146,8 +132,8 @@ defmodule Barkpark.Plugins.Barkifact.Input do
       validate_capabilities? and not valid_capabilities?(content["capabilities"]) ->
         invalid("capabilities must be an object or a list of declared names")
 
-      not (is_nil(content["contract"]) or is_map(content["contract"])) ->
-        invalid("contract must be an object")
+      ExJsonSchema.Validator.validate(Barkifact.contract_schema(), content["contract"]) != :ok ->
+        invalid("contract must be an object with a dotted numeric version string such as 1.0.0")
 
       true ->
         :ok

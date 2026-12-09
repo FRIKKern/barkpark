@@ -246,6 +246,18 @@
         ],
         "type": "object"
       },
+      "BarkifactContractInput": {
+        "properties": {
+          "version": {
+            "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+(?![\\s\\S])",
+            "type": "string"
+          }
+        },
+        "required": [
+          "version"
+        ],
+        "type": "object"
+      },
       "BarkifactDeleted": {
         "properties": {
           "deleted": {
@@ -446,9 +458,13 @@
             ]
           },
           "contract": {
-            "type": [
-              "object",
-              "null"
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/BarkifactContractInput"
+              },
+              {
+                "type": "null"
+              }
             ]
           },
           "description": {
@@ -622,9 +638,13 @@
             ]
           },
           "contract": {
-            "type": [
-              "object",
-              "null"
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/BarkifactContractInput"
+              },
+              {
+                "type": "null"
+              }
             ]
           },
           "description": {

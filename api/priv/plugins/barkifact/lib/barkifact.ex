@@ -10,6 +10,7 @@ defmodule Barkpark.Plugins.Barkifact do
   @external_resource @schema_path
   @schema @schema_path |> File.read!() |> Jason.decode!()
   @capabilities_field Enum.find(@schema["fields"], &(&1["name"] == "capabilities"))
+  @contract_field Enum.find(@schema["fields"], &(&1["name"] == "contract"))
 
   @impl Barkpark.Plugin
   def default_enabled?, do: false
@@ -21,6 +22,7 @@ defmodule Barkpark.Plugins.Barkifact do
   defdelegate openapi(), to: OpenApi, as: :spec
 
   def capabilities_schema, do: get_in(@capabilities_field, ["validation", "jsonSchema"])
+  def contract_schema, do: get_in(@contract_field, ["validation", "jsonSchema"])
 
   @impl Barkpark.Plugin
   def register_routes(_ctx) do

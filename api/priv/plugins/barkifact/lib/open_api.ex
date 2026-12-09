@@ -70,6 +70,7 @@ defmodule Barkpark.Plugins.Barkifact.OpenApi do
       |> Map.take(~w(title description icon visibility))
       |> Map.merge(metadata)
       |> Map.put("capabilities", %{"anyOf" => [ref("CapabilitiesInput"), %{"type" => "null"}]})
+      |> Map.put("contract", %{"anyOf" => [ref("ContractInput"), %{"type" => "null"}]})
       |> Map.put("title", @string)
       |> Map.put("entry", @nonempty)
 
@@ -94,6 +95,7 @@ defmodule Barkpark.Plugins.Barkifact.OpenApi do
       "Versions" => object(%{"versions" => array(version())}),
       "Capabilities" => read_capabilities_schema(),
       "CapabilitiesInput" => portable_capabilities_schema(),
+      "ContractInput" => portable_contract_schema(),
       "PublishInput" =>
         input
         |> Map.put("files", array(ref("TextFileInput")))
@@ -159,6 +161,13 @@ defmodule Barkpark.Plugins.Barkifact.OpenApi do
         }
       ]
     }
+  end
+
+  defp portable_contract_schema do
+    # Translate the installed version pattern's anchors to ECMA-262.
+    update_in(Barkifact.contract_schema(), ["properties", "version", "pattern"], fn pattern ->
+      pattern |> String.replace_prefix("\\A", "^") |> String.replace_suffix("\\z", "(?![\\s\\S])")
+    end)
   end
 
   defp portable_capabilities_schema do

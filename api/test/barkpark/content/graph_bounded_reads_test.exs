@@ -290,6 +290,43 @@ defmodule Barkpark.Content.GraphBoundedReadsTest do
     assert content_rows == length(graph.nodes) + 1
   end
 
+  @tag :requires_plugins
+  test "drafts fan-in stops loading old task payloads at the visible edge limit" do
+    for type <- ~w(paper task) do
+      assert {:ok, _} =
+               Content.upsert_schema(
+                 %{"name" => type, "title" => type, "visibility" => "public", "fields" => []},
+                 @dataset
+               )
+    end
+
+    paper_id = Ecto.UUID.generate()
+
+    {graph, content_rows, sources} =
+      fan_in(
+        "task",
+        "wave_paper",
+        "tasks",
+        5_000,
+        fn
+          i when i <= 10 -> %{}
+          _ -> %{"wave_paper" => "drafts." <> paper_id}
+        end,
+        paper_id,
+        perspective: :drafts,
+        root_pub_id: "fan-in-0"
+      )
+
+    assert %{truncated: true, truncation_reason: :fan_out} = graph
+    assert length(graph.edges) == 200
+    assert length(graph.nodes) == 201
+
+    assert Enum.map(graph.edges, & &1.from_id) ==
+             Enum.map(Enum.slice(sources, 10, 200), & &1.doc_id)
+
+    assert content_rows <= 225, "loaded #{content_rows} document payloads"
+  end
+
   defp traverse_fan_in(source_type, kind, source_content) do
     {graph, content_rows, sources} =
       fan_in(source_type, kind, nil, 300, fn _ -> source_content end)
@@ -308,10 +345,12 @@ defmodule Barkpark.Content.GraphBoundedReadsTest do
          plugin_source,
          fan_in,
          content_for,
-         root_id \\ Ecto.UUID.generate()
+         root_id \\ Ecto.UUID.generate(),
+         opts \\ []
        ) do
     now = DateTime.utc_now()
     root_type = if plugin_source == "tasks", do: "paper", else: "bnode"
+    old = DateTime.add(now, -(Graph.projection_lag_window_s() + 60), :second)
 
     docs =
       for i <- 0..fan_in do
@@ -323,8 +362,8 @@ defmodule Barkpark.Content.GraphBoundedReadsTest do
           status: "published",
           rev: Ecto.UUID.generate(),
           content: content_for.(i),
-          inserted_at: now,
-          updated_at: now
+          inserted_at: old,
+          updated_at: old
         }
       end
 
@@ -348,11 +387,12 @@ defmodule Barkpark.Content.GraphBoundedReadsTest do
 
     {graph, queries} =
       capture_queries(fn ->
-        Graph.traverse(root.id,
-          dataset: @dataset,
-          direction: :in,
-          depth: 1,
-          visible_to: CallerContext.anonymous()
+        Graph.traverse(
+          root.id,
+          Keyword.merge(
+            [dataset: @dataset, direction: :in, depth: 1, visible_to: CallerContext.anonymous()],
+            opts
+          )
         )
       end)
 

@@ -4,7 +4,7 @@ defmodule Barkpark.Plugins.Barkifact.ApiTest do
   # Plugins-off: these requests exercise Barkifact's registered routes.
   @moduletag :requires_plugins
 
-  alias Barkpark.{Accounts, Auth, Repo, Tenancy}
+  alias Barkpark.{Accounts, Auth, Content, Repo, Tenancy}
 
   alias Barkpark.Content.{
     Document,
@@ -17,7 +17,7 @@ defmodule Barkpark.Plugins.Barkifact.ApiTest do
     Validation
   }
 
-  alias Barkpark.Plugins.Registry
+  alias Barkpark.Plugins.{Bootstrap, Registry}
   alias Barkpark.Sync.{DeadLetter, PushConflict}
   alias Barkpark.Tenancy.WorkspaceBundle
   alias Barkpark.Tenancy.WorkspaceBundle.Archive
@@ -27,7 +27,9 @@ defmodule Barkpark.Plugins.Barkifact.ApiTest do
   alias Barkpark.Tenancy.Auth, as: TenancyAuth
 
   import Ecto.Query
-  import Barkpark.TenancyFixtures, only: [create_workspace!: 0, create_project!: 1]
+
+  import Barkpark.TenancyFixtures,
+    only: [create_workspace!: 0, create_project!: 1, ensure_default_scope!: 0]
 
   setup do
     workspace = create_workspace!()
@@ -83,7 +85,7 @@ defmodule Barkpark.Plugins.Barkifact.ApiTest do
           "icon" => "star",
           "files" => [file],
           "capabilities" => %{"db" => %{"read" => ["post"]}},
-          "contract" => %{"version" => 1},
+          "contract" => %{"version" => "2.1.0"},
           "typeRef" => "example"
         })
 
@@ -121,7 +123,7 @@ defmodule Barkpark.Plugins.Barkifact.ApiTest do
       assert read["entry"] == entry
       assert read["files"] == [file]
       assert read["capabilities"] == %{"db" => %{"read" => ["post"]}}
-      assert read["contract"] == %{"version" => 1}
+      assert read["contract"] == %{"version" => "2.1.0"}
       assert read["typeRef"] == "example"
       assert read["rev"] == doc.rev
       assert read["visibility"] == "private"
@@ -132,6 +134,52 @@ defmodule Barkpark.Plugins.Barkifact.ApiTest do
       assert version["title"] == receipt["title"]
       assert version["actor"]["kind"] == "api_token"
       assert {:ok, _, _} = DateTime.from_iso8601(version["inserted_at"])
+    end
+
+    test "requires dotted string contract versions on create and update", ctx do
+      ensure_default_scope!()
+      assert {:ok, 1} = Bootstrap.install_by_name("barkifact")
+
+      entry = "<title>Contract version</title>"
+      receipt = publish(ctx, %{"entry" => entry, "contract" => %{"version" => "2.1.0"}})
+      path = item(ctx, receipt)
+
+      for contract <- [
+            %{"version" => 1},
+            %{"version" => "1.0"},
+            %{"version" => "1.0.0\n"},
+            %{},
+            []
+          ] do
+        request(:post, ctx.root, ctx.token, %{"entry" => entry, "contract" => contract})
+        |> json_response(422)
+
+        request(:put, path, ctx.token, %{"ifRev" => receipt["rev"], "contract" => contract})
+        |> json_response(422)
+      end
+
+      assert {:ok, schema} =
+               Content.get_schema("barkifact", ctx.dataset.slug,
+                 workspace_id: ctx.workspace.id,
+                 project_id: ctx.project.id
+               )
+
+      doc = Repo.get_by!(Document, doc_id: receipt["id"], dataset_id: ctx.dataset.id)
+      assert doc.rev == receipt["rev"]
+      assert doc.content["contract"] == %{"version" => "2.1.0"}
+
+      request(:put, path, ctx.token, %{"ifRev" => doc.rev, "contract" => %{"version" => "3.0.1"}})
+      |> json_response(200)
+
+      defaulted = publish(ctx, %{"entry" => entry, "contract" => nil})
+      rows = Repo.all(from(d in Document, where: d.dataset_id == ^ctx.dataset.id))
+
+      assert Map.new(rows, &{&1.doc_id, &1.content["contract"]["version"]}) ==
+               %{receipt["id"] => "3.0.1", defaulted["id"] => "1.0.0"}
+
+      for row <- rows do
+        assert {:ok, _} = Validation.validate(row.content, row.title, schema)
+      end
     end
 
     test "publishes entry-only HTML that validates against the installed schema", ctx do
@@ -650,6 +698,9 @@ defmodule Barkpark.Plugins.Barkifact.ApiTest do
       padding = "<!--" <> String.duplicate(" ", 8192) <> "-->"
       entry = padding <> "<title>Outside the scan</title>"
       assert publish(ctx, %{"entry" => entry, "title" => "Fallback"})["title"] == "Fallback"
+
+      entry = "<title>" <> String.duplicate("x", 8178) <> "</title>"
+      assert publish(ctx, %{"entry" => entry, "title" => "Fallback"})["title"] == "Fallback"
     end
 
     test "ignores titles inside scripts, styles and nested templates", ctx do
@@ -668,6 +719,20 @@ defmodule Barkpark.Plugins.Barkifact.ApiTest do
         entry = "<#{tag}><title>Unclosed</title>"
         assert publish(ctx, %{"entry" => entry, "title" => "Fallback"})["title"] == "Fallback"
       end
+    end
+
+    test "ignores template end tags inside raw text and RCDATA", ctx do
+      for tag <- ~w(textarea title script style xmp iframe noembed noframes) do
+        entry =
+          "<template><#{tag}></template><title>Hidden</title></#{tag}></template><title>Real</title>"
+
+        assert publish(ctx, %{"entry" => entry})["title"] == "Real", "inside <#{tag}>"
+      end
+
+      entry =
+        "<template><plaintext></template><title>Hidden</title></plaintext><title>Real</title>"
+
+      assert publish(ctx, %{"entry" => entry, "title" => "Fallback"})["title"] == "Fallback"
     end
 
     test "accepts seated account sessions and enforces membership, write roles and CSRF", ctx do

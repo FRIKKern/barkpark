@@ -107,7 +107,19 @@ defmodule Barkpark.Plugins.Barkifact.ContractTest do
                paths[root <> suffix][method]["requestBody"]["content"]
 
       assert ref == "#/components/schemas/Barkifact" <> component
-      assert spec["components"]["schemas"]["Barkifact" <> component]["required"] == [required]
+      schemas = spec["components"]["schemas"]
+      input = schemas["Barkifact" <> component]
+      assert input["required"] == [required]
+
+      assert input["properties"]["contract"]["anyOf"] == [
+               %{"$ref" => "#/components/schemas/BarkifactContractInput"},
+               %{"type" => "null"}
+             ]
+
+      contract = schemas["BarkifactContractInput"]
+      assert :ok = ExJsonSchema.Validator.validate(contract, %{"version" => "1.0.0"})
+      assert {:error, _} = ExJsonSchema.Validator.validate(contract, %{"version" => 1})
+      assert {:error, _} = ExJsonSchema.Validator.validate(contract, %{"version" => "1.0.0\n"})
     end
 
     assert %{"$ref" => "#/components/schemas/BarkifactConflict"} =

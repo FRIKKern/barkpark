@@ -626,6 +626,8 @@ defmodule Barkpark.Content.Graph do
     index = %{
       out: Enum.group_by(edges, & &1.from_id),
       in: Enum.group_by(edges, & &1.to_id),
+      resolved_live:
+        live_edges |> Enum.reject(& &1.dangling) |> MapSet.new(&render_drafts_edge/1),
       opts: edge_opts
     }
 
@@ -935,15 +937,19 @@ defmodule Barkpark.Content.Graph do
   # boundary frontier still has an unvisited, NON-dangling neighbour to expand).
   defp drafts_bfs([], _level, _max, _dir, _index, state), do: state
 
+  defp drafts_bfs(_frontier, level, max, _dir, _index, %{truncated: true} = state)
+       when level > max,
+       do: state
+
   defp drafts_bfs(frontier, level, max, dir, index, state) when level > max do
     candidates =
       frontier
       |> drafts_frontier_edges(dir, index)
-      |> Enum.reject(fn {slug, edge} ->
+      |> Stream.reject(fn {slug, edge} ->
         edge.dangling or MapSet.member?(state.visited, drafts_other_end(edge, slug))
       end)
 
-    {visible, cache} = visible_drafts_edges(candidates, index.opts, state.visibility)
+    {visible, cache} = take_visible_drafts_edges(candidates, index.opts, state.visibility, 1)
     state = %{state | visibility: cache}
 
     if visible == [], do: state, else: %{state | truncated: true, reason: state.reason || :depth}
@@ -956,38 +962,39 @@ defmodule Barkpark.Content.Graph do
       candidates =
         frontier
         |> drafts_frontier_edges(dir, index)
-        |> Enum.reject(fn {_, edge} ->
+        |> Stream.reject(fn {_, edge} ->
           MapSet.member?(state.seen_edges, render_drafts_edge(edge))
         end)
 
-      {visible, cache} = visible_drafts_edges(candidates, index.opts, state.visibility)
+      {level_edges, cache} =
+        take_visible_drafts_edges(candidates, index.opts, state.visibility, @fan_out + 1)
+
       state = %{state | visibility: cache}
-
-      # Stored twins pass visibility with their UUIDs before sharing a slot.
-      # Any visible, resolved variant permits traversal. Phantom recovery uses
-      # the original live and recovered references, which still carry their metadata.
-      level_candidates =
-        Enum.map(visible, fn {slug, edge} -> {render_drafts_edge(edge), slug, edge.dangling} end)
-
-      traversable = for {edge, _, false} <- level_candidates, into: MapSet.new(), do: edge
-      level_edges = Enum.uniq_by(level_candidates, &elem(&1, 0))
-
-      {kept, fanned?} =
-        if length(level_edges) > @fan_out,
-          do: {Enum.take(level_edges, @fan_out), true},
-          else: {level_edges, false}
+      {kept, extra} = Enum.split(level_edges, @fan_out)
 
       state =
-        if fanned?, do: %{state | truncated: true, reason: state.reason || :fan_out}, else: state
+        if extra != [],
+          do: %{state | truncated: true, reason: state.reason || :fan_out},
+          else: state
 
       {next_frontier, state} =
-        Enum.reduce(kept, {[], state}, fn {edge, slug, _dangling}, {acc, st} ->
+        Enum.reduce(kept, {[], state}, fn {slug, edge}, {acc, st} ->
           neighbor = drafts_other_end(edge, slug)
-          st = %{st | edges: [edge | st.edges], seen_edges: MapSet.put(st.seen_edges, edge)}
+          rendered = render_drafts_edge(edge)
+
+          st = %{
+            st
+            | edges: [rendered | st.edges],
+              seen_edges: MapSet.put(st.seen_edges, rendered)
+          }
+
+          # Live extraction can yield typed and untyped references with the
+          # same rendering. A resolved variant permits traversal even when
+          # the first variant was dangling.
+          dangling? = edge.dangling and not MapSet.member?(index.resolved_live, rendered)
 
           cond do
-            # Dangling targets are phantoms, never traversable real nodes.
-            not MapSet.member?(traversable, edge) or is_nil(neighbor) ->
+            dangling? or is_nil(neighbor) ->
               {acc, st}
 
             MapSet.member?(st.visited, neighbor) ->
@@ -1012,7 +1019,9 @@ defmodule Barkpark.Content.Graph do
   end
 
   defp drafts_frontier_edges(frontier, dir, index) do
-    for slug <- frontier, edge <- drafts_neighbor_edges(slug, dir, index), do: {slug, edge}
+    Stream.flat_map(frontier, fn slug ->
+      Stream.map(drafts_neighbor_edges(slug, dir, index), &{slug, &1})
+    end)
   end
 
   defp drafts_neighbor_edges(slug, :out, index), do: Map.get(index.out, slug, [])
@@ -1020,6 +1029,14 @@ defmodule Barkpark.Content.Graph do
 
   defp drafts_neighbor_edges(slug, :both, index),
     do: drafts_neighbor_edges(slug, :out, index) ++ drafts_neighbor_edges(slug, :in, index)
+
+  # Check UUID-level visibility in batches before coalescing twins into a
+  # rendered edge. The extra distinct edge proves fan-out without loading the tail.
+  defp take_visible_drafts_edges(candidates, opts, cache, limit) do
+    check_batch = fn batch, cache -> visible_drafts_edges(batch, opts, cache) end
+    distinct_by = fn {_, edge} -> render_drafts_edge(edge) end
+    Visibility.take_visible_batches(candidates, limit, cache, check_batch, distinct_by)
+  end
 
   defp visible_drafts_edges(candidates, opts, cache) do
     stored =

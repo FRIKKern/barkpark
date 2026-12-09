@@ -106,31 +106,43 @@ defmodule Barkpark.Content.Graph.Visibility do
           {schema_key(source), {schema, MapSet.new(fields, & &1["name"])}}
         end)
 
-      # A traversal limit counts visible edges. Read payloads in candidate
-      # order until the caller has enough visible edges to decide truncation.
-      {values, docs, _checked, _remaining, _seen} =
+      check_batch = fn batch, {docs, checked} ->
+        {visible, docs, checked} =
+          inspect_batch(batch, docs_query, docs, checked, schemas, caller, opts_for)
+
+        {visible, {docs, checked}}
+      end
+
+      {values, {docs, _checked}} =
         candidates
         |> filter_task_dependencies()
-        |> Stream.chunk_every(@payload_batch_size)
-        |> Enum.reduce_while({[], cached, %{}, limit, MapSet.new()}, fn batch,
-                                                                        {values, docs, checked,
-                                                                         remaining, seen} ->
-          {visible, docs, checked} =
-            inspect_batch(batch, docs_query, docs, checked, schemas, caller, opts_for)
+        |> take_visible_batches(limit, {cached, %{}}, check_batch, distinct_by)
 
-          {visible, seen} = distinct_visible(visible, distinct_by, seen)
-          visible = take(visible, remaining)
-          remaining = if remaining == :all, do: :all, else: remaining - length(visible)
-          acc = {Enum.reverse(visible, values), docs, checked, remaining, seen}
-          if remaining == 0, do: {:halt, acc}, else: {:cont, acc}
-        end)
-
-      {Enum.reverse(values), docs}
+      {values, docs}
     else
       values = Stream.map(candidates, &elem(&1, 0))
       values = if distinct_by, do: Stream.uniq_by(values, distinct_by), else: values
       {take(values, limit), cached}
     end
+  end
+
+  # Read payloads in candidate order until enough visible edges prove truncation.
+  # A caller can coalesce candidates by a key only after visibility is checked.
+  def take_visible_batches(candidates, limit, cache, check_batch, distinct_by) do
+    {values, cache, _remaining, _seen} =
+      candidates
+      |> Stream.chunk_every(@payload_batch_size)
+      |> Enum.reduce_while({[], cache, limit, MapSet.new()}, fn batch,
+                                                                {values, cache, remaining, seen} ->
+        {visible, cache} = check_batch.(batch, cache)
+        {visible, seen} = distinct_visible(visible, distinct_by, seen)
+        visible = take(visible, remaining)
+        remaining = if remaining == :all, do: :all, else: remaining - length(visible)
+        acc = {Enum.reverse(visible, values), cache, remaining, seen}
+        if remaining == 0, do: {:halt, acc}, else: {:cont, acc}
+      end)
+
+    {Enum.reverse(values), cache}
   end
 
   defp filter_task_dependencies(candidates) do
