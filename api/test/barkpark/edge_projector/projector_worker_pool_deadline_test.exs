@@ -297,7 +297,7 @@ defmodule Barkpark.EdgeProjector.ProjectorWorkerPoolDeadlineTest do
   # ── Pool helpers ─────────────────────────────────────────────────────────────
 
   # A real pool (pool: DBConnection.ConnectionPool, NEVER the sandbox) whose
-  # cancel path is dead. Mirrors `Repo.start_export_pool/1` (`repo.ex:323-355`)
+  # cancel path is dead. Mirrors `repo.ex:Repo.start_export_pool/1`
   # — unnamed, pid-as-handle — but routes through the relay so the peer can be
   # made unreachable.
   defp start_dead_cancel_pool, do: start_relayed_pool(:drop)

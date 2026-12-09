@@ -65,6 +65,46 @@ defmodule Barkpark.Accounts.PrivacyTest do
     {grant, raw}
   end
 
+  test "standalone reclaim takes the audit chain before deleting sessions" do
+    user = subject()
+    {:ok, _token} = Accounts.create_user_session_token(user)
+    trace = {__MODULE__, make_ref()}
+
+    scope =
+      case Tenancy.get_default_workspace() do
+        %{id: id} -> id
+        nil -> "\x00global"
+      end
+
+    global_key = :erlang.crc32("barkpark.audit.chain:" <> scope)
+
+    :ok =
+      :telemetry.attach(
+        trace,
+        [:barkpark, :repo, :query],
+        fn _, _, %{query: query, params: params}, {test, trace} ->
+          if self() == test do
+            cond do
+              query =~ "pg_advisory_xact_lock" -> send(test, {trace, {:audit_lock, hd(params)}})
+              query =~ ~s(DELETE FROM "user_sessions") -> send(test, {trace, :session_delete})
+              true -> :ok
+            end
+          end
+        end,
+        {self(), trace}
+      )
+
+    try do
+      assert {:ok, %{confirmed_at: %DateTime{}}} = Privacy.reclaim_unconfirmed(user)
+    after
+      :telemetry.detach(trace)
+    end
+
+    assert_receive {^trace, first}
+    assert first == {:audit_lock, global_key}
+    assert_receive {^trace, :session_delete}
+  end
+
   describe "export_subject/1" do
     test "lists passkeys and social identities with non-secret fields only" do
       user = subject("export-creds@example.com")

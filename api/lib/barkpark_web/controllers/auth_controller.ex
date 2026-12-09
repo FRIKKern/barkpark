@@ -209,11 +209,20 @@ defmodule BarkparkWeb.AuthController do
 
     case reauth(user, password) do
       :ok ->
-        {:ok, summary} = Barkpark.Accounts.Privacy.erase_subject(user)
+        case Barkpark.Accounts.Privacy.erase_subject(user) do
+          {:ok, summary} ->
+            conn
+            |> configure_session(drop: true)
+            |> json(%{ok: true, erased: summary})
 
-        conn
-        |> configure_session(drop: true)
-        |> json(%{ok: true, erased: summary})
+          {:error, :last_owner} ->
+            error(
+              conn,
+              409,
+              "last_owner",
+              "Transfer ownership of your workspace before erasing your account."
+            )
+        end
 
       {:error, :reauth_rate_limited} ->
         reauth_rate_limited(conn)

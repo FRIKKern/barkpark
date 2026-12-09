@@ -68,11 +68,11 @@ defmodule Barkpark.Audit.Chain do
   end
 
   @doc """
-  Verify a workspace's chain: a list of rows in ascending id order. Returns
+  Verify a workspace's chain from rows in ascending id order. Returns
   `:ok` when every row's `hash` recomputes and every `prev_hash` links to its
   predecessor; `{:error, {:broken_at, id}}` at the first divergence.
   """
-  @spec verify([map()]) :: :ok | {:error, {:broken_at, term()}}
+  @spec verify(Enumerable.t()) :: :ok | {:error, {:broken_at, term()}}
   def verify(rows) do
     Enum.reduce_while(rows, {:ok, @genesis}, fn row, {:ok, expected_prev} ->
       fields = %{
