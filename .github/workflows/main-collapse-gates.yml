@@ -51,7 +51,7 @@ concurrency:
 jobs:
   gates:
     name: main-collapse criterion + runs-window gates
-    runs-on: ${{ vars.BARKPARK_LINUX_RUNNER == 'colima' && fromJSON('["self-hosted","linux","ARM64","studio-linux"]') || 'ubuntu-latest' }}
+    runs-on: ${{ vars.BARKPARK_LINUX_RUNNER == 'colima' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted","linux","ARM64","studio-linux"]') || 'ubuntu-latest' }}
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v7

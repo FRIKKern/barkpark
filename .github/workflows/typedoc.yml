@@ -57,7 +57,7 @@ concurrency:
 jobs:
   generate:
     name: Generate reference
-    runs-on: ${{ vars.BARKPARK_LINUX_RUNNER == 'colima' && fromJSON('["self-hosted","linux","ARM64","studio-linux"]') || 'ubuntu-latest' }}
+    runs-on: ${{ vars.BARKPARK_LINUX_RUNNER == 'colima' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted","linux","ARM64","studio-linux"]') || 'ubuntu-latest' }}
     steps:
       - uses: actions/checkout@v7
 
@@ -69,7 +69,7 @@ jobs:
       - name: Setup Node (pnpm store cached on the lockfile)
         uses: actions/setup-node@v7
         with:
-          node-version: ${{ vars.BARKPARK_LINUX_RUNNER == 'colima' && '22' || '20' }}
+          node-version: ${{ runner.environment == 'self-hosted' && '22' || '20' }}
           # cache: pnpm needs pnpm on PATH first, hence the reorder above
           cache: pnpm
           cache-dependency-path: js/pnpm-lock.yaml
