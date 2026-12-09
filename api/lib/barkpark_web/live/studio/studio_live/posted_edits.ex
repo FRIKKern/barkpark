@@ -36,6 +36,7 @@ defmodule BarkparkWeb.Studio.StudioLive.PostedEdits do
   import Phoenix.Component, only: [assign: 2, assign: 3]
 
   alias Barkpark.Content.Forms
+  alias BarkparkWeb.Components.FieldInputs
   alias BarkparkWeb.Studio.StudioLive.PostPath
 
   @doc """
@@ -64,10 +65,13 @@ defmodule BarkparkWeb.Studio.StudioLive.PostedEdits do
   before the save, `params` the post in storage shape and `raw_params` the
   post as the browser sent it, both as `Forms.upsert_draft/6` was given them.
   """
-  def into_form(socket, params, raw_params) do
+  def into_form(socket, params, raw_params, saved_doc) do
     waiting = waiting(socket, socket.assigns[:editor_form] || %{}) -- target(socket)
     kept = old_values(socket, params, raw_params, waiting)
-    merge(socket, PostPath.into_buffer(params, socket), kept)
+
+    socket
+    |> merge(PostPath.into_buffer(params, socket), kept)
+    |> keep_reference_rows(saved_doc.content || %{}, socket.assigns[:editor_schema])
   end
 
   @doc """
@@ -78,13 +82,36 @@ defmodule BarkparkWeb.Studio.StudioLive.PostedEdits do
   def unchanged(socket, params) do
     form = socket.assigns[:editor_form] || %{}
     values = Map.drop(waiting_values(socket), target(socket))
+    posted_form = merge(socket, PostPath.into_buffer(params, socket), waiting(socket, form))
 
     assign(socket,
       save_status: "Saved",
-      editor_form: merge(socket, PostPath.into_buffer(params, socket), waiting(socket, form)),
+      editor_form: keep_reference_rows(posted_form, form, socket.assigns[:editor_schema]),
       editor_remote_waiting: {base(socket), values}
     )
   end
+
+  # The picker posts each target id. When the buffer shows the same references
+  # in the same order, keep their store shape, including the key on a blank row.
+  defp keep_reference_rows(form, stored, %{fields: fields}) when is_list(fields) do
+    Enum.reduce(fields, form, fn
+      %{"name" => name, "type" => "arrayOf", "of" => %{"type" => "reference"}}, acc ->
+        with rows when is_list(rows) <- acc[name],
+             saved when is_list(saved) <- stored[name],
+             true <-
+               Enum.map(rows, &FieldInputs.reference_id/1) ==
+                 Enum.map(saved, &FieldInputs.reference_id/1) do
+          Map.put(acc, name, saved)
+        else
+          _ -> acc
+        end
+
+      _, acc ->
+        acc
+    end)
+  end
+
+  defp keep_reference_rows(form, _stored, _schema), do: form
 
   @doc """
   `values` (coerced posted fields) put into the form buffer. Every path

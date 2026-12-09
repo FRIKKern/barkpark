@@ -363,6 +363,7 @@ defmodule BarkparkWeb.Components.FieldInputsTest do
 
       assert hidden_idx < checkbox_idx
       assert html =~ ~s(phx-debounce="100")
+      assert html =~ ~s(data-switch-value="false")
       refute html =~ "checked"
     end
 
@@ -374,22 +375,28 @@ defmodule BarkparkWeb.Components.FieldInputsTest do
         })
 
       assert html =~ ~s(value="true" checked phx-debounce="100")
+      assert html =~ ~s(data-switch-value="true")
 
       assert html =~
                ~s(<span class="form-switch-state" aria-hidden="true"><span class="form-switch-state-off">Off</span><span class="form-switch-state-on">On</span></span>)
     end
 
-    test "id_prefix lands on the checkbox only" do
+    test "checkbox has the field id and the published document identity" do
       html =
         render_input(%{
           field: %{"type" => "boolean", "name" => "featured"},
           editor_form: %{},
-          id_prefix: "f-"
+          id_prefix: "f-",
+          doc_key: "drafts.post-1",
+          doc_type: "post"
         })
 
       # checkbox carries the id; the hidden input does not
       assert html =~ ~s(id="f-featured" type="checkbox")
       refute html =~ ~s(id="f-featured" type="hidden")
+
+      assert html =~
+               ~s(data-switch-doc="[&quot;production&quot;,&quot;post&quot;,&quot;post-1&quot;]")
     end
   end
 

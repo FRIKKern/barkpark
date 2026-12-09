@@ -3,9 +3,8 @@ defmodule BarkparkWeb.SandboxHost do
   The sandbox host: a family of hostnames that serve untrusted bytes and never
   Studio.
 
-  Barkifact pages (user-written HTML) run in a sandboxed frame on their own
-  origin, one per page: `<label>.media.<host>` by default, for example
-  `k3x9….media.guerrilla.barkpark.cloud` (Barkifact decision, 2026-12-06).
+  Plugins can serve untrusted pages in sandboxed frames, with a separate
+  origin for each page. The default hostname is `<label>.media.<host>`.
   The bare parent, `media.<host>`, is reserved the same way for the planned
   media-file host. A request for any of these hosts must never reach Studio,
   the API, the static files or the session: `BarkparkWeb.Plugs.SandboxHost`

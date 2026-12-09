@@ -7,6 +7,7 @@
 //   step, afterAct in check/probes.mjs: a frame is drawn, so what the input started shows, then the page comes to
 //   rest inside the bound before the next read (after a key, the browser's scroll of the element with focus into
 //   view included), or the act is red there, named with the file and line the checker made it from.
+import { limit, withPageCleanup } from './limit.mjs'
 import { fileURLToPath } from 'node:url'
 import { ALLOWED, CDP_ALLOWED, EVERY, PAGE_FIELDS, PLAIN, WALL } from './wall.mjs'
 
@@ -199,6 +200,7 @@ export async function launch(options) {
 
 /** The library's own page behind a wall page, for the input below. */
 const own = (page) => TARGET.get(page) ?? page
+const input = (page, call, what) => limit(call, 5000, what, page)
 
 /** Where the checker made the act: the first caller outside this file, as check/<file>.mjs:<line>. */
 function where() {
@@ -214,7 +216,7 @@ const rested = (page, act, at, kind = 'pointer') => page.barkCheck((a) => window
 /** A key pressed and let go. */
 export async function press(page, key) {
   const at = where()
-  await own(page).keyboard.press(key)
+  await input(page, () => own(page).keyboard.press(key), `pressing ${key}`)
   await rested(page, `the key ${key}`, at, 'key')
 }
 
@@ -222,12 +224,10 @@ export async function press(page, key) {
 export async function click(page, x, y, { modifiers = [] } = {}) {
   const at = where()
   const { keyboard, mouse } = own(page)
-  for (const k of modifiers) await keyboard.down(k)
-  try {
-    await mouse.click(x, y)
-  } finally {
-    for (const k of [...modifiers].reverse()) await keyboard.up(k)
-  }
+  for (const k of modifiers) await input(page, () => keyboard.down(k), `holding ${k}`)
+  await withPageCleanup(page, () => input(page, () => mouse.click(x, y), 'clicking the pointer'), async () => {
+    for (const k of [...modifiers].reverse()) await input(page, () => keyboard.up(k), `releasing ${k}`)
+  })
   await rested(page, modifiers.length ? `a ${modifiers.join('+')} click` : 'a click', at)
 }
 
@@ -245,20 +245,20 @@ export async function clickOn(page, selector, options) {
 /** The pointer moved to a point. */
 export async function pointTo(page, x, y) {
   const at = where()
-  await own(page).mouse.move(x, y)
+  await input(page, () => own(page).mouse.move(x, y), 'moving the pointer')
   await rested(page, 'the pointer moved', at)
 }
 
 /** The pointer's button held down where the pointer is. */
 export async function pointerDown(page) {
   const at = where()
-  await own(page).mouse.down()
+  await input(page, () => own(page).mouse.down(), 'holding the pointer button')
   await rested(page, 'the pointer pressed', at)
 }
 
 /** The pointer's button let go. */
 export async function pointerUp(page) {
   const at = where()
-  await own(page).mouse.up()
+  await input(page, () => own(page).mouse.up(), 'releasing the pointer button')
   await rested(page, 'the pointer let go', at)
 }

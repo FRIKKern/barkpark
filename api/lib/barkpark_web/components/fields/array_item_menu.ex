@@ -20,7 +20,8 @@ defmodule BarkparkWeb.Components.Fields.ArrayItemMenu do
   string row's input takes the caret instead; a string's Duplicate opens
   nothing, `opens_copy`).
 
-  Copy writes nothing: it sends `desk-item-copy` and the server answers
+  Copy writes nothing: it sends `desk-item-copy`, naming the item by its
+  `_key` too (a peer's insert above it moves its index), and the server answers
   with the item as a clipboard item, as a field's Copy field is answered
   (`Desk.FieldActions`). The menu carries what `bp-desk-field-actions.js`
   reads for that (`data-desk-field`, `data-desk-copy-failed`), and the item
@@ -46,6 +47,10 @@ defmodule BarkparkWeb.Components.Fields.ArrayItemMenu do
   attr :readonly, :boolean, default: false
   attr :on_reorder, :string, default: "array_op"
   attr :target, :any, default: nil
+
+  attr :duplicable, :boolean,
+    default: true,
+    doc: "whether Duplicate is offered: not for a target outside `to` (`ArrayRefRow`)"
 
   attr :opens_copy, :boolean,
     default: true,
@@ -110,6 +115,7 @@ defmodule BarkparkWeb.Components.Fields.ArrayItemMenu do
           phx-click="desk-item-copy"
           phx-value-path={@path}
           phx-value-index={@index}
+          phx-value-key={@key}
           data-desk-field-copy
           data-desk-item-action="copy"
         >{gettext("Copy")}</Menu.item>
@@ -127,6 +133,7 @@ defmodule BarkparkWeb.Components.Fields.ArrayItemMenu do
           phx-value-index={@index}
           phx-value-key={@key}
           phx-value-open={@opens_copy && "item"}
+          disabled={!@duplicable}
           data-desk-item-action="duplicate"
         >{gettext("Duplicate")}</Menu.item>
         <Menu.item

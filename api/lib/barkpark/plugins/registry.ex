@@ -554,6 +554,7 @@ defmodule Barkpark.Plugins.Registry do
     publish_paper_task_resolvers(plugins)
     publish_mutate_door_fences(plugins)
     publish_canonical_shape_exemptions(plugins)
+    publish_document_access(plugins)
 
     state
   end
@@ -743,6 +744,17 @@ defmodule Barkpark.Plugins.Registry do
             "#{inspect(other)}; expected {:before_rev | :after_claim, module, function}"
   end
 
+  defp publish_document_access(plugins) do
+    types =
+      for %{module: mod, name: name} <- plugins,
+          Code.ensure_loaded?(mod) and function_exported?(mod, :plugin_managed_document_types, 0),
+          into: %{} do
+        {name, mod.plugin_managed_document_types()}
+      end
+
+    Barkpark.Content.DocumentAccess.publish(types)
+  end
+
   # ─── GenServer ──────────────────────────────────────────────────────────
 
   @impl true
@@ -763,6 +775,7 @@ defmodule Barkpark.Plugins.Registry do
     publish_pre_write_transforms([])
     publish_paper_task_resolvers([])
     publish_mutate_door_fences([])
+    publish_document_access([])
     {:ok, %{plugins: %{}, baseline_plugins: nil}}
   end
 

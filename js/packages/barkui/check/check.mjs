@@ -2,7 +2,7 @@
 // Chromium with real input events, writes proof.json, and rebuilds the page so
 // its lights show this run. A part whose run failed in any way (a step, a
 // light, a page error, a time limit) gets no light on, and says why.
-import { readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { partsDir } from '../build/parts.mjs'
@@ -20,12 +20,13 @@ import { startOrder } from './jobs.mjs'
 import { writePartPage } from './part-page.mjs'
 import { stageOverlap } from './stage-overlap.mjs'
 import { nearLine, timeLine } from './part-time.mjs'
+import { LIGHTS } from './lights.mjs'
 
 // A part's limit: 360 s, the same whatever number of parts run at the same time (AT_ONCE in capacity.mjs). It stood
 // at 120 s for each of 3 parts that shared the machine; with fewer at once each part has the machine more to itself,
-// and the limit stays where it stood. A hang is caught sooner, by each step's own limit (STEP_MS in proofs.mjs).
+// and the limit stays where it stood. A hang is caught sooner, by the deadlines on individual browser calls.
 export const PART_MS = 360000
-export const LIGHT_NAMES = ['pressed', 'skins', 'schemes', 'phone', 'noscript']
+export const LIGHT_NAMES = LIGHTS.map(([key]) => key)
 
 /** Every --ui-* / --bark-* name the sheet and the base styles define. */
 function variableNames() {
@@ -131,7 +132,7 @@ export async function runCheck({ dir = partsDir, out = outDir, proofFile = proof
     let overlap = null
     const began = performance.now()
     try {
-      await limit((async () => {
+      await limit(async () => {
         if (only.includes('pressed')) ({ light: lights.pressed, steps } = await pressed(ctx, part, skins))
         if (wide) {
           const looks = await skinsAndSchemes(ctx, part, skins, viewPages)
@@ -147,7 +148,7 @@ export async function runCheck({ dir = partsDir, out = outDir, proofFile = proof
         if (checkOverlap || (wide && only.includes('phone'))) {
           overlap = await stageOverlap({ browser, part: part.name, url: pathToFileURL(built.file).href, errors: ctx.errors }, order, skins)
         }
-      })(), PART_MS, `part ${part.name}`)
+      }, PART_MS, `part ${part.name}`)
     } catch (e) {
       ctx.errors.push(String(e.message).split('\n')[0])
     }
@@ -196,6 +197,8 @@ export async function runCheck({ dir = partsDir, out = outDir, proofFile = proof
     drop()
   }
   for (const r of refusals().slice(before)) proof.errors.push(`the wall refused ${r.what}, from ${r.at}`)
+  // A group's proof goes to dist/proofs/, which no build makes (check/merge.mjs).
+  mkdirSync(dirname(proofFile), { recursive: true })
   writeFileSync(proofFile, JSON.stringify(proof, null, 2) + '\n')
   // The job's final proof page shows its own parts and their followers.
   const next = names?.map((n) => order[order.indexOf(n) + 1]).filter(Boolean)

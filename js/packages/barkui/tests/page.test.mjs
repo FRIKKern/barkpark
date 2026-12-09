@@ -38,8 +38,14 @@ describe('renderPage proof lights', () => {
     expect(html).toContain('The last check run failed')
   })
 
-  it('lights nothing when the run logged page errors', () => {
-    expect(lit(page({ hash: 'h1', lights: allOn }, { errors: ['console: boom'] }))).toBe(0)
+  it('lights nothing when the run logged page errors, says the run failed and lists each error', () => {
+    const html = page({ hash: 'h1', lights: allOn, failed: 'page error: boom' }, { errors: ['aa, 1440px: console: boom'] })
+    expect(lit(html)).toBe(0)
+    expect(html).toContain('The last check run failed')
+    expect(html).toContain('<li>aa, 1440px: console: boom</li>')
+    const joined = page({ hash: 'h1', lights: allOn }, { errors: ['group 1: console: boom'], runs: [{}, {}] })
+    expect(lit(joined)).toBe(0)
+    expect(joined).toContain('A check run failed')
   })
 
   it('prints each wait on the sheet the run measured short, bound to its view and tokens, and drops it when the sheet delivers', () => {

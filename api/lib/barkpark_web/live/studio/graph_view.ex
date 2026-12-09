@@ -185,6 +185,11 @@ defmodule BarkparkWeb.Studio.GraphView do
   # dependents by BFS depth around it. Emitting it as a bare data-root attr
   # (string id, NOT JSON) keeps the wire trivial and the client robust.
   defp derive_graph(socket, nodes, edges, root, corpus_truncation) do
+    root =
+      if is_list(nodes) and
+           Enum.any?(nodes, &(Map.get(&1, :id) == root and not Map.get(&1, :phantom, false))),
+         do: root
+
     assign(socket,
       nodes_json: Jason.encode!(nodes),
       edges_json: Jason.encode!(edges),

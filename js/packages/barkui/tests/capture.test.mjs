@@ -24,6 +24,7 @@ it.each([
     fullPage: true,
     scale: 'device',
     caret: 'initial',
+    timeout: 0,
   }]])
 })
 

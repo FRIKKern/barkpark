@@ -8,6 +8,7 @@ defmodule Barkpark.Content.Revision do
     belongs_to :document, Barkpark.Content.Document, type: :binary_id
     field :doc_id, :string
     field :type, :string
+    field :plugin_managed, :boolean, default: false
     field :dataset, :string, default: "production"
     field :title, :string
     field :status, :string
@@ -60,6 +61,7 @@ defmodule Barkpark.Content.Revision do
     |> cast(attrs, [
       :doc_id,
       :type,
+      :plugin_managed,
       :dataset,
       :dataset_id,
       :title,

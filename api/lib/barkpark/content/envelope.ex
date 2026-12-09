@@ -1238,13 +1238,39 @@ defmodule Barkpark.Content.Envelope do
       Enum.all?(item_fields(field), &kidless?/1)
   end
 
-  defp restricted_anywhere?(field) when is_map(field) do
-    restricted?(field) or Enum.any?(nested_kids(field), &restricted_anywhere?/1) or
-      Enum.any?(block_fields(field), &restricted_anywhere?/1) or
-      Enum.any?(item_fields(field), &restricted_anywhere?/1)
+  @doc "Whether the caller can read all fields that a stored body may copy."
+  def body_sources_readable?(schema, %CallerContext{} = ctx, owner_id) do
+    not drops_ciphertext?(schema, ctx) and
+      not Enum.any?(raw_fields(schema), fn field ->
+        field_tree_any?(field, &(not field_visible?(&1, ctx, owner_id)))
+      end)
   end
 
-  defp restricted_anywhere?(_field), do: false
+  def body_sources_readable?(schema, nil, owner_id),
+    do: body_sources_readable?(schema, CallerContext.anonymous(), owner_id)
+
+  @doc false
+  def declared_body_source?(schema, name),
+    do: not is_nil(find_raw_field(raw_fields(schema), name))
+
+  @doc false
+  def bound_source_readable?(schema, name, %CallerContext{} = caller, owner_id) do
+    field = find_raw_field(raw_fields(schema), name)
+
+    not encrypted_anywhere?(field) and
+      not field_tree_any?(field, &(not field_visible?(&1, caller, owner_id)))
+  end
+
+  defp restricted_anywhere?(field), do: field_tree_any?(field, &restricted?/1)
+
+  defp field_tree_any?(field, predicate) when is_map(field) do
+    predicate.(field) or
+      Enum.any?(nested_kids(field), &field_tree_any?(&1, predicate)) or
+      Enum.any?(block_fields(field), &field_tree_any?(&1, predicate)) or
+      Enum.any?(item_fields(field), &field_tree_any?(&1, predicate))
+  end
+
+  defp field_tree_any?(_field, _predicate), do: false
 
   defp block_fields(%{"type" => "richText"} = field),
     do: field |> rich_text_objects() |> Map.values() |> List.flatten()

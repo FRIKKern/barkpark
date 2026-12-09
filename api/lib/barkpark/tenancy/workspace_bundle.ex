@@ -103,11 +103,10 @@ defmodule Barkpark.Tenancy.WorkspaceBundle do
 
   ## Export profiles + dataset grain (PDS-D3/PDS-D4/PDS-D5/PDS-D7 · D27/D28/D29/D31)
 
-  `export/2` takes two scope opts, both defaulting to today's behavior so the
-  full-fidelity backup path is BYTE-IDENTICAL to before (the md5-parity suite
-  plus an explicit omitted-vs-`:full` equality assertion are the tripwires):
+  All profiles carry plugin-managed documents and snapshots only for plugins
+  enabled in the workspace.
 
-    * `:profile` — `:full` (default) carries every reachable table verbatim;
+    * `:profile` — `:full` (default) covers every reachable table.
       `:dev` carries only the reviewed `Catalog.dev_partition/0` `:copy` set.
       The deny is a SKIP, not a post-filter (PDS-D31): denied tables are
       dropped from the spec list BEFORE the COPY loop, so their bytes are
@@ -288,8 +287,7 @@ defmodule Barkpark.Tenancy.WorkspaceBundle do
   when the id is missing / not a UUID (fail-closed — never a nil-scoped
   all-tenant read), or `{:error, :workspace_not_found}`.
 
-  ## Options (all optional; omitting every one reproduces today's bundle byte
-  for byte)
+  ## Options
 
     * `:profile` — `:full` (default) | `:dev` (`"full"` / `"dev"` accepted so a
       controller can pass a query param straight through).
@@ -845,6 +843,8 @@ defmodule Barkpark.Tenancy.WorkspaceBundle do
         stats =
           %{tables: tables, total_rows: total, manifest: manifest}
           |> LocalOnly.settle!(confined, manifest)
+
+        Barkpark.Content.DocumentAccess.restamp_import!(manifest["workspace_id"], stats.tables)
 
         with_ddl_lock_timeout(:restore_member_fks, fn ->
           LocalOnly.enable_user_triggers!(live, &alter_user_triggers!/2)
@@ -1601,6 +1601,9 @@ defmodule Barkpark.Tenancy.WorkspaceBundle do
   end
 
   defp export_ctx(%Workspace{} = ws, slugs, profile, target) do
+    {managed_allow, managed_deny} = Catalog.plugin_document_types(ws)
+    dev_deny = if profile == :dev, do: Catalog.dev_doc_type_deny(), else: []
+
     %{
       ws_lit: Catalog.uuid_literal!(ws.id),
       # PDS-D74: the tenant key for the ATTRIBUTED E3-dataset arm. Safe precisely
@@ -1618,8 +1621,9 @@ defmodule Barkpark.Tenancy.WorkspaceBundle do
       # workspace-whole under a dataset-scoped pull.
       dataset_id_tables:
         if(target, do: MapSet.new(Catalog.live_dataset_id_tables(Repo)), else: MapSet.new()),
-      # PDS-D28: read the type deny EXPLICITLY — `dev_action/1` flattens it away.
-      doc_type_deny: if(profile == :dev, do: Catalog.dev_doc_type_deny(), else: [])
+      document_type_allow: Catalog.text_array_literal(managed_allow),
+      document_type_deny: Catalog.text_array_literal(managed_deny ++ dev_deny),
+      document_fks: Catalog.document_fk_columns(Repo)
     }
   end
 
@@ -1893,24 +1897,15 @@ defmodule Barkpark.Tenancy.WorkspaceBundle do
   # in Wave 5 Slice A — it is now a plain E1 workspace_id table, charter D45/D49).
   defp copy_where(table, :allowlist, ctx), do: tenant_scope_where(table, :allowlist, ctx)
 
-  # Both narrowings are "" on the default full/whole-workspace path, so the
-  # emitted SQL — and therefore every dump byte — is identical to before.
   defp doc_anchor_narrowing(ctx) do
     dataset = if ctx.dataset, do: " AND d.dataset_id = #{ctx.dataset_lit}", else: ""
-
-    types =
-      case ctx.doc_type_deny do
-        [] -> ""
-        deny -> " AND d.#{qi("type")} <> ALL(#{Catalog.text_array_literal(deny)})"
-      end
-
-    dataset <> types
+    dataset <> " AND " <> Catalog.document_visible_sql("d", ctx)
   end
 
   # ── Profile / dataset predicates (appended to the base scope WHERE) ──────────
 
   defp extra_predicates(table, kind, ctx) do
-    (dataset_predicates(table, kind, ctx) ++ doc_type_predicates(table, kind, ctx))
+    (dataset_predicates(table, kind, ctx) ++ document_predicates(table, kind, ctx))
     |> Enum.map_join("", &" AND #{&1}")
   end
 
@@ -1957,26 +1952,16 @@ defmodule Barkpark.Tenancy.WorkspaceBundle do
     end
   end
 
-  defp doc_type_predicates(_table, _kind, %{doc_type_deny: []}), do: []
+  defp document_predicates(_table, :e3_doc, _ctx), do: []
 
-  defp doc_type_predicates(_table, :e3_doc, _ctx), do: []
-
-  defp doc_type_predicates("documents", _kind, ctx) do
-    ["t.#{qi("type")} <> ALL(#{Catalog.text_array_literal(ctx.doc_type_deny)})"]
-  end
-
-  defp doc_type_predicates(table, _kind, ctx) do
-    # PDS-D27, THE CASCADE: `copy_where/3`'s doc semi-join and every E2
-    # parent-join are type-BLIND, so a denied document's children would travel
-    # as FK-violating orphans. Every FK column pointing at `documents.id` is
-    # derived LIVE from pg_constraint, so a future child table inherits the
-    # cascade instead of quietly shipping orphans.
-    deny = Catalog.text_array_literal(ctx.doc_type_deny)
-
-    for col <- Catalog.document_fk_columns(Repo, table) do
-      "NOT EXISTS (SELECT 1 FROM documents dtd " <>
-        "WHERE dtd.id = t.#{qi(col)} AND dtd.#{qi("type")} = ANY(#{deny}))"
-    end
+  defp document_predicates(table, _kind, ctx) do
+    # Foreign-key children travel only when their referenced documents do.
+    # An edge can reference two documents, so check each FK.
+    Catalog.snapshot_predicates(table, ctx) ++
+      for col <- Map.get(ctx.document_fks, table, []) do
+        "NOT EXISTS (SELECT 1 FROM documents dtd " <>
+          "WHERE dtd.id = t.#{qi(col)} AND NOT (#{Catalog.document_visible_sql("dtd", ctx)}))"
+      end
   end
 
   # PDS-D42, THE ASYMMETRY THIS CLOSES. `import_bundle/2`'s transaction has

@@ -6,7 +6,8 @@
 // their rules, adopted sheets, and animations started from script. For style
 // attributes it asks the census's world for placement's fails each time it
 // looks (placement.mjs; docs/PARTS.md "Placement" says what is read and when).
-import { source } from './probes.mjs'
+import { limit } from './limit.mjs'
+import { REST_WAIT_MS, source } from './probes.mjs'
 
 // UI SDK's own sheets (writeStyle in foundation/platform/style.js): it writes them when a
 // popup is prepared or first wakes, which may come after the baseline was read, and grows its reset as more popups
@@ -71,18 +72,26 @@ async function snapshot([own, ms]) {
   return { sheets, adopted, animated }
 }
 
+// Each evaluation gets up to 2 s for the initial rest gate, then 4 s for the read, its frames and CDP overhead.
+const WORLD_TIMEOUT_MS = REST_WAIT_MS + 4000
+// settle() can wait another 2 s for rest and 2 s for colours. Leave 2 s for its frames and CDP.
+const SETTLE_TIMEOUT_MS = 2 * REST_WAIT_MS + 2000 + 2000
+
+export const settlePage = (page) => page.barkCheck(() => window.__barkCheck.settle(), null, SETTLE_TIMEOUT_MS, 'settling the page')
+
 /** Runs functions in an isolated world of the page's main frame: it shares the DOM with the page but
     none of its script, so nothing the page (a demo) does to its globals or prototypes reaches it.
     `fn` is serialised; it gets one JSON argument and may return a promise. */
 export async function isolate(page, name) {
-  const cdp = await page.context().newCDPSession(page)
-  const { frameTree } = await cdp.send('Page.getFrameTree')
-  const { executionContextId } = await cdp.send('Page.createIsolatedWorld', { frameId: frameTree.frame.id, worldName: name, grantUniveralAccess: true })
-  return async (fn, arg = null) => {
+  const cdp = await limit(() => page.context().newCDPSession(page), WORLD_TIMEOUT_MS, `opening the ${name} CDP session`, page)
+  const ask = (method, params, ms = WORLD_TIMEOUT_MS, what = name) => limit(() => cdp.send(method, params), ms, `${what} ${method}`, page)
+  const { frameTree } = await ask('Page.getFrameTree')
+  const { executionContextId } = await ask('Page.createIsolatedWorld', { frameId: frameTree.frame.id, worldName: name, grantUniveralAccess: true })
+  return async (fn, arg = null, ms = WORLD_TIMEOUT_MS, what = name) => {
     // In a world with the check's helpers, every call first lets what moves and has an end come to rest, inside
     // settle's bound (toRest, probes.mjs): a call reads on a page at rest, or the gate there is red by name.
     const expression = `(async () => { await globalThis.__barkCheck?.toRest?.(); return (${source(fn)})(${JSON.stringify(arg)}) })()`
-    const { result, exceptionDetails } = await cdp.send('Runtime.evaluate', { expression, contextId: executionContextId, returnByValue: true, awaitPromise: true })
+    const { result, exceptionDetails } = await ask('Runtime.evaluate', { expression, contextId: executionContextId, returnByValue: true, awaitPromise: true }, ms, what)
     if (exceptionDetails) throw new Error(String(exceptionDetails.exception?.description ?? exceptionDetails.text).split('\n')[0])
     return result.value
   }
@@ -92,7 +101,11 @@ export async function isolate(page, name) {
     idle (null when it has not been within IDLE_MS). */
 export async function styleReader(page) {
   const run = await isolate(page, 'barkui-guard')
-  return (idle = false) => run(snapshot, [UI_SDK_SHEETS, idle ? IDLE_MS : 0])
+  return (idle = false) => {
+    const wait = idle ? IDLE_MS : 0
+    // The idle retry adds its full 10 s wait to the ordinary evaluation budget.
+    return run(snapshot, [UI_SDK_SHEETS, wait], wait + WORLD_TIMEOUT_MS)
+  }
 }
 
 /** Whether a UI SDK sheet the baseline holds is missing from the page: one UI SDK may not have written yet. */

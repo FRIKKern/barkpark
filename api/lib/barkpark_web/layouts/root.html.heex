@@ -5588,6 +5588,7 @@
         socket was down (task-293499f7e5ae7607), via onBeforeElUpdated below. Bottom of <body>, never <head> (Golden Rule #4). --%>
   <script src={BarkparkWeb.StaticAssets.path("bp-array-focus.js")}></script>
   <script src={BarkparkWeb.StaticAssets.path("bp-rejoin-words.js")}></script>
+  <script src={BarkparkWeb.StaticAssets.path("bp-pending-switch.js")}></script>
   <%!-- Arrow keys for the editor's group tab bar (task-9bf415c3d78b42d6), the same document-level listener shape. Bottom of <body> (Golden Rule #4). --%>
   <script src={BarkparkWeb.StaticAssets.path("bp-tab-keys.js")}></script>
   <%!-- The desk slice's browser half (/papers/desk-vertical-slice): a click
@@ -7565,6 +7566,7 @@
           if (toEl.matches?.("time[data-preview-day]")) window.BarkparkPreviewDay.day(toEl);
           window.BarkparkDeskLockedValue?.(fromEl, toEl);
           window.BarkparkRejoinWords?.(fromEl, toEl);
+          window.BarkparkKeepPendingSwitch?.(fromEl, toEl);
           return window.BarkparkPaperEditorBeforeElUpdated?.(fromEl, toEl);
         },
         onNodeAdded: (node) => window.BarkparkPreviewDay.within(node),
@@ -7572,15 +7574,13 @@
         onPatchEnd: () => window.dispatchEvent(new CustomEvent("bp:patch-end", { detail: { liveSocket } }))
       }
     });
+    window.BarkparkTrackSwitchDebounce?.(liveSocket);
     liveSocket.connect();
-    // Flush a pending debounced edit before the page goes away
-    // (task-63aed3de024fc151). Classic inputs post `phx-change` behind a
-    // 300–500 ms `phx-debounce`, which LiveView flushes on blur. A click
-    // inside the page blurs first, but a reload, Back, a typed URL or a
-    // closed tab never does, so the last half-second of typing was dropped.
-    // Blurring the focused form control (or bridged widget, whose focusout
-    // flushes its hidden input) on beforeunload hands that pending change to
-    // the still-open socket.
+    // Flush pending Classic edits before navigation or tab close
+    // (task-63aed3de024fc151). LiveView flushes the 300–500 ms debounce on
+    // blur, which leaving the page can skip. Blur the focused control or
+    // bridged widget (whose focusout flushes its hidden input) to send the
+    // pending change while the socket is still open.
     window.addEventListener("beforeunload", () => {
       const el = document.activeElement;
       const debounced = el && ((el.form && el.form.hasAttribute("phx-change")) ||

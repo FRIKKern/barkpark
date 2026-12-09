@@ -8,6 +8,20 @@ import { request, type TransportRequestOptions } from './transport'
 import type { BarkparkClientConfig } from './types'
 import { assertSegment } from './util/guards'
 
+export type BarkifactCapabilityName = 'db'
+
+export type BarkifactCapabilities =
+  | string[]
+  | {
+      capabilities?: string[]
+      db?: { read?: string[]; write?: string[]; [key: string]: unknown }
+      [key: string]: unknown
+    }
+
+export type BarkifactCapabilitiesInput =
+  | BarkifactCapabilityName[]
+  | { capabilities?: BarkifactCapabilityName[]; db?: { read?: string[]; write?: string[] } }
+
 export type BarkifactVisibility = 'private' | 'workspace'
 
 export interface BarkifactFileMetadata {
@@ -23,7 +37,7 @@ export interface BarkifactTextFile extends BarkifactFileMetadata {
 interface BarkifactMetadata {
   description: string | null
   icon: string | null
-  capabilities: string[] | Record<string, unknown> | null
+  capabilities: BarkifactCapabilities | null
   contract: Record<string, unknown> | null
   typeRef: string | null
   visibility: BarkifactVisibility
@@ -46,9 +60,14 @@ export interface BarkifactDetail extends BarkifactReceipt, BarkifactMetadata {
   files: Array<BarkifactFileMetadata & { text?: string; assetRef?: string }>
 }
 
-export interface BarkifactPublishInput extends Partial<BarkifactMetadata> {
-  /** The HTML served as index.html. Supply a title here or in the HTML. */
+export interface BarkifactPublishInput extends Partial<Omit<BarkifactMetadata, 'capabilities'>> {
+  capabilities?: BarkifactCapabilitiesInput | null
+  /** The HTML served as index.html. */
   entry: string
+  /**
+   * Overrides the HTML title. When omitted, the API uses the first nonblank
+   * `<title>` in the first 8192 bytes.
+   */
   title?: string
   files?: BarkifactTextFile[]
 }

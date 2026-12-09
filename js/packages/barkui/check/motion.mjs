@@ -7,6 +7,7 @@
 //     motion reader's rule for it; a property with no rule is red by name when this module loads.
 //   - ACTS: the checker's acts on a page, each made with the option that leaves the page at rest before a read.
 import { MOTION_ONLY } from '../build/vocabulary.mjs'
+import { REST_WAIT_MS } from './probes.mjs'
 
 /** Where a transition or an animation may be declared: an element itself, its ::before, ::after or ::backdrop. */
 export const PLACES = ['', '::before', '::after', '::backdrop']
@@ -66,4 +67,4 @@ export const ACTS = {
 }
 
 /** What installHelpers is given in each world. */
-export const LISTS = { places: PLACES, changes: CHANGES, motion: MOTION.read }
+export const LISTS = { places: PLACES, changes: CHANGES, motion: MOTION.read, restWaitMs: REST_WAIT_MS }

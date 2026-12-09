@@ -22,6 +22,7 @@ defmodule Barkpark.Content.Edges do
   alias Barkpark.Content.{
     Broadcast,
     Document,
+    DocumentAccess,
     DraftId,
     Forms,
     Labels,
@@ -1706,7 +1707,8 @@ defmodule Barkpark.Content.Edges do
     |> match_endpoints(endpoint, ids)
     |> maybe_filter_edge_kind(opts)
     |> maybe_scope_edges_to_workspace(opts)
-    |> order_by([e], asc: e.inserted_at)
+    |> maybe_scope_generic_endpoints(opts)
+    |> order_by([e], asc: e.inserted_at, asc: e.id)
     |> Repo.all()
   end
 
@@ -1714,6 +1716,22 @@ defmodule Barkpark.Content.Edges do
     do: where(query, [e], field(e, ^endpoint) in ^ids)
 
   defp match_endpoints(query, endpoint, id), do: where(query, [e], field(e, ^endpoint) == ^id)
+
+  defp maybe_scope_generic_endpoints(query, opts) do
+    ids = Keyword.get(opts, :endpoint_scope)
+
+    cond do
+      ids ->
+        where(query, [e], e.from_id in subquery(ids) and e.to_id in subquery(ids))
+
+      Keyword.get(opts, :generic_only, false) ->
+        ids = DocumentAccess.scope_generic(from d in Document, select: d.id)
+        where(query, [e], e.from_id in subquery(ids) and e.to_id in subquery(ids))
+
+      true ->
+        query
+    end
+  end
 
   defp maybe_filter_edge_kind(query, opts) do
     case Keyword.get(opts, :kind) do

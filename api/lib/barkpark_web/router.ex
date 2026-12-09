@@ -2059,29 +2059,14 @@ defmodule BarkparkWeb.Router do
     plugin_routes(scope: :ingest)
   end
 
-  # ── Plugin-contributed routes — workspace/project-scoped mirrors ──────
-  # Task barkpark-4tuu (Goal barkpark-G… W1). The four flat plugin mounts
-  # above keep working as the Default-scoped back-compat alias (mirroring
-  # how the rest of W1 left the flat `/v1/data`, `/media`, etc. in place);
-  # these mirrors mount the SAME plugin routes under the path-based tenant
-  # prefix `/w/:workspace_slug/p/:project_slug/{studio,admin,v1/plugins}` so
-  # plugin routes participate in the hard tenant boundary.
-  #
-  # Pipelines:
-  #   * browser scopes (admin/public/ops) use :scoped_browser — base
-  #     :browser plugs + ResolveWorkspace/ResolveProject so the workspace +
-  #     project land in conn assigns (ScopeHelpers.scope_opts/1 then reads
-  #     them in the plugin LVs). The LV's own on_mount admin/ops hook stays
-  #     the UI auth gate; ResolveWorkspace's membership gate enforces tenant
-  #     isolation (tokenless scoped browser access → 403; the flat /studio,
-  #     /admin paths remain the cookie-only back-compat surface).
-  #   * the :api scope uses :scoped_api + :require_admin — identical to the
-  #     flat /v1/plugins mount but with the resolvers replacing
-  #     AssignDefaultScope, so the export controller is workspace-scoped.
-  #
-  # live_session names MUST be unique across the router, hence the
-  # `scoped_plugin_*` prefix. Same no-alias rationale as the flat plugin
-  # scopes — plugin modules are fully qualified by their route specs.
+  # Project APIs that need to check workspace settings before resolving credentials.
+  scope "/w/:workspace_slug/p/:project_slug/v1" do
+    pipe_through(BarkparkWeb.Plugs.ApiSecurityHeaders)
+    plugin_routes(scope: :scoped_api_root)
+  end
+
+  # The scoped Studio and API plugin mounts reuse the flat routes. Their
+  # pipelines resolve the workspace and project from the URL.
   scope "/w/:workspace_slug/p/:project_slug/studio" do
     pipe_through(:scoped_browser)
 

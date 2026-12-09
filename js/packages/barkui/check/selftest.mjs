@@ -232,6 +232,7 @@ ${['ok', 'low', 'cut', 'clear'].map((v) => `  <input id="button-val-${v}" value=
   // and a sheet of the fixture's own turns it out, or back on, only while the reading has the glyphs unpainted.
   {
     name: 'a reading is the same whether or not the caret is drawn',
+    captures: true,
     only: ['pressed'],
     states: true,
     green: true,
@@ -641,10 +642,10 @@ steps.push({
   ...GUARD_CASES,
   ...REST_CASES,
   ...POINTER_CASES,
-  ...PAGE_CASES,
+  ...PAGE_CASES.map((c) => ({ ...c, captures: true })),
   ...VERDICT_CASES,
   ...WALL_CASES,
-  ...TIME_CASES,
+  ...TIME_CASES.map((c) => ({ ...c, captures: true })),
   ...HIGHLIGHT_CASES,
   ...[
     ['with a transparent slash layer', (slash) => slash.replaceAll('currentColor', 'transparent')],

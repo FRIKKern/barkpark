@@ -1,7 +1,7 @@
 defmodule BarkparkWeb.QueryController do
   use BarkparkWeb, :controller
 
-  import Ecto.Query, only: [from: 2, where: 3]
+  import Ecto.Query, only: [from: 2]
 
   alias Barkpark.Content
   alias Barkpark.Content.CallerContext
@@ -835,22 +835,9 @@ defmodule BarkparkWeb.QueryController do
     # dataset in the workspace, outside the grant it holds.
     |> Scope.scope_to_owner(Keyword.get(opts, :caller_context))
     |> Scope.maybe_scope_to_grants(opts)
-    |> scope_counts_to_dataset(dataset, opts)
+    |> Barkpark.Content.WriteScope.scope_to_dataset(dataset, opts)
     |> Repo.all()
     |> Map.new()
-  end
-
-  # Same dataset discriminator `Content.Query.list_documents` applies (resolve
-  # the dataset_id, else fall back to the dataset string), so counts see exactly
-  # the rows a list read of the same dataset would.
-  defp scope_counts_to_dataset(query, dataset, opts) do
-    case Content.resolve_read_dataset_id(dataset, opts) do
-      id when is_binary(id) ->
-        where(query, [d], d.dataset_id == ^id or (is_nil(d.dataset_id) and d.dataset == ^dataset))
-
-      _ ->
-        where(query, [d], d.dataset == ^dataset)
-    end
   end
 
   @doc """
