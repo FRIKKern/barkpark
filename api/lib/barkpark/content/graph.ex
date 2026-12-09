@@ -543,13 +543,7 @@ defmodule Barkpark.Content.Graph do
         do: %{
           truncated: true,
           limit: Keyword.get(opts, :corpus_limit, corpus_limit()),
-          # `read` is THE MEMBERSHIP SET's size, not a sum of three arms. The
-          # number a consumer needs is "how many documents the phantom lens
-          # saw", because that is the set whose truncation turns a real target
-          # into a reported phantom — the exact lie `corpus_truncation` exists
-          # to deny. The live-extract and materialised arms have their own
-          # bounds and flip the same flag, but their sizes answer a different
-          # question and summing them would answer none.
+          # Count the slug rows that determine whether a target looks missing.
           read: length(slug_rows)
         },
         else: nil
@@ -605,9 +599,15 @@ defmodule Barkpark.Content.Graph do
       |> exclude(:select)
       |> select([d], map(d, [:id, :doc_id]))
 
-    # The lateral lookup keeps Postgres from pairing every source with every target.
+    # Bound the UUID lookup before applying tenancy filters so it uses the PK.
     visible_targets =
       from(d in Document, where: d.id == parent_as(:edge).to_id, limit: 1)
+      |> DocumentAccess.scope_generic()
+      |> select(
+        [d],
+        map(d, [:doc_id, :type, :dataset, :dataset_id, :workspace_id, :project_id, :owner_id])
+      )
+      |> subquery()
       |> Content.WriteScope.scope_to_dataset(dataset, opts)
       |> scope_query(opts)
       |> select([d], %{doc_id: d.doc_id})
