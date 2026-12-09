@@ -296,7 +296,7 @@ defmodule BarkparkWeb.Plugs.RequireWithinQuota do
           _ ->
             case count_deletes(mutations) do
               d when d > @max_delete_mutations -> {:error, {:delete_batch_too_large, d}}
-              _ -> {:ok, count_room_consuming(mutations)}
+              _ -> {:ok, mutation_demand(mutations)}
             end
         end
 
@@ -326,7 +326,9 @@ defmodule BarkparkWeb.Plugs.RequireWithinQuota do
         conn.host
       )
 
-  defp count_room_consuming(mutations) do
+  @doc "Count mutations that can consume document quota, before or after a batch writes."
+  @spec mutation_demand(list()) :: non_neg_integer()
+  def mutation_demand(mutations) do
     Enum.count(mutations, fn
       m when is_map(m) -> Enum.any?(@room_consuming_ops, &Map.has_key?(m, &1))
       _ -> false
