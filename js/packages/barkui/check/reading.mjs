@@ -2,7 +2,7 @@
 // boundary, and every text run and graphic read from pixels (see drawn.mjs and
 // boundary.mjs). All of it goes through the check's own isolated world and CDP.
 import { capture, primeCapture } from './capture.mjs'
-import { UNNAMED } from './layers.mjs'
+import { snapshotHostOf, UNNAMED } from './layers.mjs'
 const fmt = (n) => n.toFixed(2)
 /** What this process's readings left out because nothing in them reads it: readings made, those with a named box
     open, those that took no capture with every graphic unpainted, and those that took no capture behind the open
@@ -31,10 +31,14 @@ export async function readView(page, part, waits = []) {
   // A checked page holds no shadow root of its own (no part makes one): one found, of any mode, is red by name, as
   // the check does not read inside it. The browser's own roots (an input's, a select's) are not the page's.
   if (page.barkCdp) {
+    const snapshotHost = await snapshotHostOf(page)
     const { root } = await page.barkCdp.send('DOM.getDocument', { depth: -1, pierce: true })
     const hosts = []
     const walk = (n) => {
-      for (const s of n.shadowRoots ?? []) if (s.shadowRootType !== 'user-agent') hosts.push(`${n.localName}${n.attributes?.includes('id') ? `#${n.attributes[n.attributes.indexOf('id') + 1]}` : ''}`)
+      for (const s of n.shadowRoots ?? []) {
+        if (s.shadowRootType === 'user-agent' || (snapshotHost != null && n.backendNodeId === snapshotHost)) continue
+        hosts.push(`${n.localName}${n.attributes?.includes('id') ? `#${n.attributes[n.attributes.indexOf('id') + 1]}` : ''}`)
+      }
       for (const c of [...(n.children ?? []), ...(n.shadowRoots ?? []), ...(n.contentDocument ? [n.contentDocument] : [])]) walk(c)
     }
     walk(root)

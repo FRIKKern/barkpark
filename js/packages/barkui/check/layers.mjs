@@ -32,12 +32,15 @@
 // late (a tooltip with a delay) cannot pass as named. The one limit: a box the page never holds while the check has
 // it open, up to the check's last look (one made only after an input the check never gives), or one only inside a
 // closed shadow root, is not seen.
+import { randomUUID } from 'node:crypto'
 import { click, pointTo, press } from './acts.mjs'
 import { limit } from './limit.mjs'
 import { HOLDER_UNREAD, HOLDERS_UNLISTED, placementSource, SHADOW_ABOVE } from './placement.mjs'
 import { source } from './probes.mjs'
 
 const STEP_MS = 5000
+const snapshotHosts = new WeakMap()
+export const snapshotHostOf = (page) => snapshotHosts.get(page)?.()
 
 /** Runs in the check's world, after installHelpers, installBoundary and installDrawn (it is serialised). */
 export function installLayers() {
@@ -183,12 +186,15 @@ const said = ({ kind, at }) => (kind === 'frame' ? FRAME(at) : kind === 'call' ?
     none of the part's layers selects. `placement` (placement.mjs placementSource) watches each document and open
     root the census watches; __barkPlacement(part) is its fails for the part. docs/PARTS.md "Placement" says what
     is read and when. `script` is false on a page with no script. */
-function census(placement, script) {
+function census(placement, script, snapshotEvent) {
   const CAN = 'dialog, [popover]'
   const FRAMES = 'iframe, frame, object, embed, fencedframe'
   const seen = new Map()
   const told = new Set()
   const roots = new WeakSet()
+  let snapshotHost
+  addEventListener(snapshotEvent, (event) => { snapshotHost = event.relatedTarget }, { capture: true, once: true })
+  globalThis.__barkSnapshotHost = () => snapshotHost
   const live = {
     parent: (n) => n.parentNode,
     children: (n) => n.children ?? [],
@@ -400,7 +406,7 @@ function census(placement, script) {
     mutation record (placement.mjs). Lifecycle and DOM hooks start observation before custom element reactions
     and mutations can change a freshly parsed root. Mutation hooks also let placement observe detached trees
     before they change. The page cannot remove or replace these hooks. */
-function tellRoots() {
+function tellRoots(snapshotEvent) {
   const [apply, define, send, Ev, win, doc] = [Reflect.apply, Object.defineProperty, EventTarget.prototype.dispatchEvent, Event, window, document]
   const { get: read, deleteProperty } = Reflect
   const { getOwnPropertyDescriptor: descriptor, getPrototypeOf, setPrototypeOf, keys, hasOwn, isExtensible } = Object
@@ -411,7 +417,7 @@ function tellRoots() {
   const getAttr = element.getAttribute
   const { getAttributeNS, setAttribute, removeAttribute, replaceChildren: replaceElementChildren } = element
   const { replaceChildren: replaceFragmentChildren } = DocumentFragment.prototype
-  const { createDocumentFragment, createElementNS, close: closeDocument } = Document.prototype
+  const { createDocumentFragment, createElementNS, open: openDocument, close: closeDocument } = Document.prototype
   const parseQuirks = Document.parseHTML?.bind(Document, '')
   const { createHTMLDocument } = DOMImplementation.prototype
   const [attach, write, writeln, ready] = [Element.prototype.attachShadow, Document.prototype.write, Document.prototype.writeln, descriptor(Document.prototype, 'readyState').get]
@@ -535,10 +541,12 @@ function tellRoots() {
   const htmlNS = 'http://www.w3.org/1999/xhtml'
   const openRoot = { __proto__: null, mode: 'open' }
   const closedRoot = { __proto__: null, mode: 'closed' }
+  const noRegistry = { __proto__: null, customElementRegistry: null }
   // Chromium clears the execution context of a detached frame document. Use it for inert snapshots
   // when the live receiver must run the parser and own the Trusted Types check.
   let snapshotDocument
   let snapshotQuirks
+  let snapshotRoot
   const frameOwner = win.frameElement
   const scriptsAllowed = !(frameOwner?.localName === 'iframe' && apply(getAttr, frameOwner, ['sandbox']) !== null) ||
     frameOwner.sandbox.contains('allow-scripts')
@@ -556,21 +564,38 @@ function tellRoots() {
     } finally {
       apply(node.removeChild, parent, [frame])
     }
+    // The parser creates head before the first page script. Mount once so later frame changes
+    // stay inside this closed root and outside the page's subtree observers.
+    const mountSnapshotRoot = () => {
+      const head = apply(headOf, doc, [])
+      if (!head) return false
+      const shell = apply(createElementNS, doc, [htmlNS, 'barkui-snapshot', noRegistry])
+      apply(setAttribute, shell, ['hidden', ''])
+      snapshotRoot = apply(attach, shell, [closedRoot])
+      apply(appendChild, head, [shell])
+      apply(send, win, [new MouseEvent(snapshotEvent, { relatedTarget: shell })])
+      return true
+    }
+    if (!mountSnapshotRoot() && doc.contentType === 'text/html') {
+      const observer = new MutationObserver(() => {
+        if (mountSnapshotRoot()) observer.disconnect()
+      })
+      observer.observe(doc, { __proto__: null, childList: true, subtree: true })
+    }
   }
   const parseScriptedSnapshot = (quirks, usePolicy, parseSnapshot) => {
     // A frame supplies the parser's scripting flag and a registry with no page definitions.
-    // Keep it outside the census and block fetches while parsing its detached tree.
-    const shell = apply(createElementNS, doc, [htmlNS, 'div'])
-    apply(setAttribute, shell, ['hidden', ''])
-    const root = apply(attach, shell, [closedRoot])
+    if (!snapshotRoot || !apply(connected, snapshotRoot, [])) return
     const frame = apply(createElementNS, doc, [htmlNS, 'iframe'])
     apply(setAttribute, frame, ['sandbox', 'allow-same-origin allow-scripts'])
-    apply(appendChild, root, [frame])
-    const parent = apply(documentElementOf, doc, []) || doc
-    apply(appendChild, parent, [shell])
+    apply(appendChild, snapshotRoot, [frame])
     try {
       const scratch = apply(frameDocumentOf, frame, [])
       if (!scratch) return
+      const meta = apply(createElementNS, scratch, [htmlNS, 'meta'])
+      apply(setAttribute, meta, ['http-equiv', 'Content-Security-Policy'])
+      apply(setAttribute, meta, ['content', "default-src 'none'"])
+      apply(appendChild, apply(headOf, scratch, []), [meta])
       let trust = (html) => html
       try {
         if (usePolicy) {
@@ -579,21 +604,19 @@ function tellRoots() {
           const policy = apply(createPolicy, factory, ['default', { __proto__: null, createHTML: trust }])
           trust = (html) => apply(policy.createHTML, policy, [html])
         }
-        if (!quirks) {
-          apply(write, scratch, [trust('<!doctype html>')])
-          apply(closeDocument, scratch, [])
-        }
+        // Opening the empty document selects standards mode until the parser closes.
+        if (!quirks) apply(openDocument, scratch, [])
       } catch {
-        // An inherited policy can prevent initialising the frame.
+        // An inherited policy can prevent setting up the replay.
         return
       }
-      const meta = apply(createElementNS, scratch, [htmlNS, 'meta'])
-      apply(setAttribute, meta, ['http-equiv', 'Content-Security-Policy'])
-      apply(setAttribute, meta, ['content', "default-src 'none'"])
-      apply(appendChild, apply(headOf, scratch, []), [meta])
-      return parseSnapshot(scratch, trust)
+      try {
+        return parseSnapshot(scratch, trust)
+      } finally {
+        if (!quirks) apply(closeDocument, scratch, [])
+      }
     } finally {
-      apply(removeChild, parent, [shell])
+      apply(removeChild, snapshotRoot, [frame])
     }
   }
   const parentOf = (el) => apply(getParent, el, [])
@@ -951,7 +974,7 @@ function tellRoots() {
       // Chromium's dictionary overload parses in a template document with scripting disabled.
       const scripted = () => scriptsAllowed && args.length === 1 &&
         (ns === htmlNS && name === 'noscript' || apply(match, noscriptTag, [effectiveHTML()]))
-      const scriptedTarget = (from) => parseScriptedSnapshot(quirks, trusted ? !quirks : pass.html != null, (scratch, trust) => {
+      const scriptedTarget = (from) => parseScriptedSnapshot(quirks, pass?.html != null, (scratch, trust) => {
         const copy = makeTarget(scratch)
         copy.syncContext(from)
         const html = trusted ? args[0] : trust(effectiveHTML())
@@ -1112,9 +1135,10 @@ export async function installCensus(page, own, { script = true } = {}) {
   await cdp.send('Runtime.enable')
   // A script to evaluate on a new document runs only for a session with the Page domain on.
   await cdp.send('Page.enable')
-  const code = (on) => `(${source(census)})(${placementSource(source)}, ${on})`
+  const snapshotEvent = JSON.stringify('barkui-snapshot-' + randomUUID())
+  const code = (on) => `(${source(census)})(${placementSource(source)}, ${on}, ${snapshotEvent})`
   // Prepare the snapshot document before either the census or the page observes DOM mutations.
-  await cdp.send('Page.addScriptToEvaluateOnNewDocument', { source: `(${source(tellRoots)})()` })
+  await cdp.send('Page.addScriptToEvaluateOnNewDocument', { source: `(${source(tellRoots)})(${snapshotEvent})` })
   await cdp.send('Page.addScriptToEvaluateOnNewDocument', { source: code(script), worldName: 'barkui-census' })
   const run = async (expression) => {
     const { result, exceptionDetails } = await cdp.send('Runtime.evaluate', { expression, contextId: id, returnByValue: true })
@@ -1147,6 +1171,23 @@ export async function installCensus(page, own, { script = true } = {}) {
     await ensure()
     return [...(await run(`__barkPlacement(${JSON.stringify(name)})`)), ...(await shadowAbove(name))]
   }
+  let snapshotContext, snapshotHostId
+  snapshotHosts.set(page, async () => {
+    await ensure()
+    const contextId = id
+    if (snapshotContext === contextId) return snapshotHostId
+    // Identify the host by its browser node ID. A page can use the same tag name.
+    const objectGroup = 'barkui-snapshot'
+    try {
+      const { result } = await cdp.send('Runtime.evaluate', { expression: '__barkSnapshotHost()', contextId, objectGroup })
+      const node = result?.objectId && (await cdp.send('DOM.describeNode', { objectId: result.objectId, depth: 0 })).node
+      snapshotHostId = node?.backendNodeId
+      snapshotContext = contextId
+      return snapshotHostId
+    } finally {
+      await cdp.send('Runtime.releaseObjectGroup', { objectGroup }).catch(() => {})
+    }
+  })
   /** Each element that holds a stage of the part and hosts a shadow root, of any mode and however it was made: asked
       of the browser's own tree, at the look, element by element. A holder the browser gives no answer for fails. */
   const shadowAbove = async (name) => {

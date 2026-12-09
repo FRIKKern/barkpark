@@ -1239,7 +1239,10 @@ async function setHTMLUnsafeParity() {
       ok = false
     }
     if (!await reportOnlyHTMLParity(page, ref)) ok = false
-    for (const check of [foreignFormParity, quirksFragmentParity, noscriptFragmentParity, largeFragmentParity]) {
+    for (const check of [
+      foreignFormParity, quirksFragmentParity, noscriptFragmentParity, namedPolicyNoscriptParity,
+      scriptedFragmentMutationParity, largeFragmentParity,
+    ]) {
       if (!await check(page, ref, census)) ok = false
     }
     if (errors.length) console.log(`    page errors: ${JSON.stringify(errors)}`)
@@ -1249,8 +1252,8 @@ async function setHTMLUnsafeParity() {
   }
 }
 
-async function fragmentParity(page, ref, census, name, probe, expected, expectedStyles, doctype = '<!doctype html>') {
-  const url = 'data:text/html,' + encodeURIComponent(doctype + '<main data-part="button"></main>')
+async function fragmentParity(page, ref, census, name, probe, expected, expectedStyles, prefix = '<!doctype html>') {
+  const url = 'data:text/html,' + encodeURIComponent(prefix + '<main data-part="button"></main>')
   await Promise.all([ref.goto(url), page.goto(url)])
   const native = await ref.evaluate(probe)
   const watched = await page.evaluate(probe)
@@ -1294,13 +1297,15 @@ function quirksFragmentParity(page, ref, census) {
     const host = stage.appendChild(document.createElement('div'))
     const shadow = host.attachShadow({ mode: 'open', customElementRegistry: null })
     const contents = [host, shadow].map((target) => {
-      target.setHTMLUnsafe('<p>Before<table id="quirks-table" style="color:red"><tr><td>Cell</td></tr></table>After')
+      target.setHTMLUnsafe('<noscript><b>Text</b></noscript>' +
+        '<p>Before<table id="quirks-table" style="color:red"><tr><td>Cell</td></tr></table>After')
       return target.innerHTML
     })
     return { mode: document.compatMode, contents }
   }, {
     mode: 'BackCompat',
-    contents: Array(2).fill('<p>Before<table id="quirks-table" style="color:red"><tbody><tr><td>Cell</td></tr></tbody></table>After</p>'),
+    contents: Array(2).fill('<noscript><b>Text</b></noscript>' +
+      '<p>Before<table id="quirks-table" style="color:red"><tbody><tr><td>Cell</td></tr></tbody></table>After</p>'),
   }, [NOT_PLACEMENT('table#quirks-table "Cell"', 'color')], '')
 }
 
@@ -1335,6 +1340,59 @@ function noscriptFragmentParity(page, ref, census) {
     calls: [true],
     reads: 0,
   }, [NOT_PLACEMENT('span#noscript-visible "Visible"', 'color')])
+}
+
+function namedPolicyNoscriptParity(page, ref, census) {
+  return fragmentParity(
+    page, ref, census, 'noscript with a named HTML policy', () => {
+      const host = document.querySelector('main').appendChild(document.createElement('div'))
+      const target = host.attachShadow({ mode: 'open', customElementRegistry: null })
+      const calls = []
+      class ClearOption extends HTMLElement {
+        connectedCallback() {
+          const select = document.evaluate('descendant::select', this, null, XPathResult.FIRST_ORDERED_NODE_TYPE).singleNodeValue
+          const before = select.length
+          select[0] = null
+          calls.push([before, select.length])
+        }
+      }
+      Object.freeze(ClearOption.prototype)
+      customElements.define('x-clear-named-option', ClearOption)
+      const text = '<span style="color:blue">Hidden</span>'
+      const policy = trustedTypes.createPolicy('placement-test', { createHTML: (html) => html })
+      target.setHTMLUnsafe(policy.createHTML('<noscript>' + text + '</noscript><div><template shadowrootmode="open">' +
+        '<x-clear-named-option><select><option id="named-policy-option" style="color:red"></option></select>' +
+        '</x-clear-named-option></template></div>'))
+      return { mode: document.compatMode, text: target.firstElementChild.textContent, calls }
+    }, {
+      mode: 'CSS1Compat',
+      text: '<span style="color:blue">Hidden</span>',
+      calls: [[1, 0]],
+    }, [NOT_PLACEMENT('option#named-policy-option ""', 'color')],
+    '<!doctype html><meta http-equiv="Content-Security-Policy" content="require-trusted-types-for \'script\'; trusted-types placement-test">',
+  )
+}
+
+function scriptedFragmentMutationParity(page, ref, census) {
+  return fragmentParity(
+    page, ref, census, 'noscript parse mutation records', () => {
+      const target = document.querySelector('main').appendChild(document.createElement('div'))
+      const observers = [document, document.documentElement, document.head, document.body].map((root) => {
+        const observer = new MutationObserver(() => {})
+        observer.observe(root, { childList: true, subtree: true })
+        return observer
+      })
+      const markup = '<b>Text</b>'
+      target.setHTMLUnsafe('<noscript>' + markup + '</noscript>')
+      const records = observers.map((observer) => {
+        const result = observer.takeRecords().map(({ target: changed, addedNodes, removedNodes }) =>
+          [changed === target ? 'receiver' : changed.nodeName, addedNodes.length, removedNodes.length])
+        observer.disconnect()
+        return result
+      })
+      return { text: target.firstElementChild.textContent, records }
+    }, { text: '<b>Text</b>', records: [[['receiver', 1, 0]], [['receiver', 1, 0]], [], [['receiver', 1, 0]]] }, [],
+  )
 }
 
 function largeFragmentParity(page, ref, census) {
