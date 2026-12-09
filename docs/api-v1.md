@@ -100,7 +100,7 @@ The create kinds write the **draft** row. On a **published `task`** id, `create`
 
 The next four take `{"<kind>":{"id":"my-post","type":"post"}}`; missing `id`/`type` → 422 (`delete`/`patch` read missing `type` from the row):
 
-- **`publish`** — copies `drafts.<id>` to `<id>`, deletes the draft.
+- **`publish`** — copies `drafts.<id>` to `<id>`, deletes the draft. Schema errors return 422 `validation_failed` on every dataset, with paths in `error.details`. Warnings allow publish. Direct publish uses the same check.
 - **`unpublish`** — deletes `<id>`; keeps `drafts.<id>`, else copies `<id>` there.
 - **`discardDraft`** — deletes `drafts.<id>` only.
 - **`delete`** — `<id>`: both rows, at either row's rev; `drafts.<id>`: only the draft, at its rev.
@@ -158,7 +158,7 @@ Immutable Epic/Legendary ledger; scoped routes canonical, flat = projectless leg
 
 ## 9. Error Codes
 
-All errors: `{"error":{"code","message","request_id"}}`; `request_id` = `x-request-id`; `details` on `validation_failed`; optional `hint`. §6 schema `validation_failed` adds `findings:[{path,message,code,params}]`.
+All errors: `{"error":{"code","message","request_id"}}`; `request_id` = `x-request-id`; `details` on `validation_failed`; optional `hint`. Enforcing draft writes can also return `findings:[{path,message,code,params}]`.
 
 Core: `not_found` 404 · `unauthorized` 401 · `forbidden` 403 · `precondition_failed` 412 (`details.expected`/`.actual`; mutate: `.index`, row `.id`) · `invalid_filter` 400 · `conflict` 409 · `malformed` 400 · `validation_failed` 422 · `bad_request` 400/422 · `internal_error` 500 · `rate_limited` 429 (`Retry-After`).
 

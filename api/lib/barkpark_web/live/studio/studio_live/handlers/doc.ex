@@ -130,7 +130,7 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.Doc do
   # the same finding lands under the row itself, before anything is sent.
   defp empty_row_errors(errs, schema, content) when is_map(schema) and is_map(content) do
     content
-    |> Barkpark.Content.EmptyListMembers.findings(schema, :editor)
+    |> Barkpark.Content.EmptyListMembers.findings(schema)
     |> Enum.reduce(errs, fn %{field: field, index: idx, message: msg}, acc ->
       node =
         case Map.get(acc, field) do

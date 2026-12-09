@@ -87,14 +87,18 @@ defmodule Barkpark.Content.PublishEmptyListRowsTest do
   test "a blank string row and a reference with no target are empty too" do
     draft!("ev4", %{
       "keywords" => ["  "],
-      "speakers" => [%{"_ref" => "a1"}, %{"_ref" => ""}, "a2"]
+      "speakers" => [%{"_ref" => "a1"}, %{"_ref" => ""}, "a2", %{"ref" => "a3"}]
     })
 
     assert {:error, {:empty_list_members, errors}} =
              Content.publish_document("ev4", @type_name, @dataset)
 
     assert errors["keywords"] == ["Keywords row 1 is empty, fill it in or remove it"]
-    assert errors["speakers"] == ["Speakers row 2 is empty, fill it in or remove it"]
+
+    assert errors["speakers"] == [
+             "Speakers row 2 is empty, fill it in or remove it",
+             "Speakers row 4 is empty, fill it in or remove it"
+           ]
   end
 
   test "a list inside a composite is checked and named through its parent" do

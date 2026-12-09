@@ -237,9 +237,37 @@ defmodule Barkpark.Content.Validation do
         }
   def check_tree(content, title, schema) do
     %{
-      errors: run_tree(content, title, schema, :error),
+      errors: error_tree(content, title, schema),
       warnings: run_tree(content, title, schema, :warning)
     }
+  end
+
+  @doc "The error tree for publish, flattened into field details with paths."
+  @spec publish_errors(map() | nil, String.t() | nil, map() | nil) :: map()
+  def publish_errors(content, title, schema) do
+    content
+    |> error_tree(title, schema)
+    |> Map.new(fn {field, node} -> {field, publish_messages(node, "/#{field}")} end)
+  end
+
+  defp error_tree(content, title, schema), do: run_tree(content, title, schema, :error)
+
+  defp publish_messages(node, path) when is_map(node) do
+    {own, children} = Map.pop(node, :__self__, [])
+
+    publish_messages(own, path) ++
+      Enum.flat_map(Enum.sort(children), fn {segment, child} ->
+        publish_messages(child, "#{path}/#{segment}")
+      end)
+  end
+
+  defp publish_messages(messages, path) when is_list(messages) do
+    Enum.map(messages, fn message ->
+      # Flat schemas can already include a path for structural findings.
+      if String.starts_with?(message, [path <> "/", path <> ": "]),
+        do: message,
+        else: "#{path}: #{message}"
+    end)
   end
 
   @doc """
@@ -640,14 +668,6 @@ defmodule Barkpark.Content.Validation do
   end
 
   def rules_at(_, _), do: %{}
-
-  @doc "Whether a declared reference is missing its target under an error-level required rule."
-  @spec missing_required_reference?(term(), map() | nil) :: boolean()
-  def missing_required_reference?(value, %{"type" => "reference"} = field) do
-    required?(rules_at(field["validation"], :error)) and blank?(value, field)
-  end
-
-  def missing_required_reference?(_value, _field), do: false
 
   # Sanity's third level, `info`, never blocks: it is surfaced with the warnings
   # (task-b183e15684138399). Before, anything not "warning" read as an error.
@@ -1583,9 +1603,9 @@ defmodule Barkpark.Content.Validation do
 
   # Whole-item uniqueness compares reference targets or values without the row's `_key`.
   defp unique_key(%{} = item) do
-    case Map.get(item, "_ref") || Map.get(item, "ref") do
-      ref when is_binary(ref) and ref != "" -> {:ref, ref}
-      _ -> {:value, Map.delete(item, "_key")}
+    case Edges.reference_target(item) do
+      nil -> {:value, Map.delete(item, "_key")}
+      ref -> {:ref, ref}
     end
   end
 
