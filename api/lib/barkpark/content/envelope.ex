@@ -996,7 +996,7 @@ defmodule Barkpark.Content.Envelope do
 
   # System fields that are always filterable / orderable — real columns or
   # reserved keys, never carriers of per-field visibility metadata.
-  @system_filterable ~w(title status doc_id)
+  @system_filterable ~w(title doc_id)
 
   @doc """
   May this caller reference `field_name` in a FILTER or ORDER clause?
@@ -1012,8 +1012,9 @@ defmodule Barkpark.Content.Envelope do
       their output still rides the `render/3` redaction boundary). A `nil`
       caller FAILS CLOSED — the most restrictive anonymous principal, mirroring
       `render/3`'s nil clause; it is NEVER an "unrestricted" signal.
-    * reserved (`_id`…) and promoted (`title`/`status`/`doc_id`) fields ⇒ always
-      allowed.
+    * reserved (`_id`…) and promoted (`title`/`doc_id`) fields are public.
+    * `status` follows the authored field's visibility. Use
+      `rest_field_readable?/3` when bare `status` reads the lifecycle column.
     * a declared `private` / `owner_only` / `readable_by` field ⇒ allowed ONLY
       when the caller is authorized (owner_only with no doc in hand ⇒ denied for
       non-admins — conservative).
@@ -1065,10 +1066,17 @@ defmodule Barkpark.Content.Envelope do
   def field_readable?(_schema, _field_name, _ctx), do: false
 
   @doc """
-  Whether a preview source is readable in stored content. The preview reader
-  accepts a literal key or a nested path, so a schema-level gate checks both.
+  Check a REST query field when bare `status` selects the public lifecycle column.
   """
-  @spec content_field_readable?(term(), String.t(), CallerContext.t()) :: boolean()
+  def rest_field_readable?(_schema, "status", %CallerContext{}), do: true
+  def rest_field_readable?(schema, field, ctx), do: field_readable?(schema, field, ctx)
+
+  @doc """
+  Whether a literal key or nested path is readable in stored content.
+  """
+  @spec content_field_readable?(term(), String.t(), CallerContext.t() | :internal | nil) ::
+          boolean()
+  def content_field_readable?(_schema, _path, :internal), do: true
   def content_field_readable?(_schema, _path, %CallerContext{is_admin: true}), do: true
 
   def content_field_readable?(schema, path, %CallerContext{} = ctx) when is_binary(path) do
@@ -1077,6 +1085,8 @@ defmodule Barkpark.Content.Envelope do
     field_visible?(find_raw_field(fields, path), ctx, nil) and
       path_readable?(PreviewText.path_segments(path), fields, ctx, 1)
   end
+
+  def content_field_readable?(_schema, _path, _ctx), do: false
 
   @doc "Whether a document field bound by its exact key is visible to this reader."
   @spec content_field_readable?(term(), String.t(), CallerContext.t(), term()) :: boolean()

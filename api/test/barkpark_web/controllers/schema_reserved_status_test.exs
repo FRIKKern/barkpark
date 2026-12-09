@@ -1,12 +1,4 @@
 defmodule BarkparkWeb.SchemaReservedStatusTest do
-  @moduledoc """
-  Owner ruling #45 (task-e427940a663dc687): rename the demo `status` field and
-  guard schemas against the reserved name.
-
-  `status` is the document's draft/published state. A project select named
-  `status` (planning/active/completed) was written to the row status and lost
-  on publish, and the desk's status lists stayed empty.
-  """
   use BarkparkWeb.ConnCase, async: false
 
   import Phoenix.LiveViewTest
@@ -48,16 +40,13 @@ defmodule BarkparkWeb.SchemaReservedStatusTest do
     )
   end
 
-  test "schema apply refuses a status select whose options are not lifecycle states",
-       %{conn: conn} do
-    resp = apply_schema(conn, "rs_project", ["planning", "active", "completed", "archived"])
+  test "schema apply accepts authored status options", %{conn: conn} do
+    options = ~w(planning active completed archived)
+    resp = apply_schema(conn, "rs_project", options)
 
-    assert resp.status == 422, resp.resp_body
-    message = Jason.decode!(resp.resp_body)["error"]["message"]
-    assert message =~ "status"
-    assert message =~ "planning, active, completed"
-    assert message =~ "phase"
-    assert {:error, :not_found} = Content.get_schema("rs_project", @dataset)
+    assert resp.status == 201, resp.resp_body
+    assert {:ok, schema} = Content.get_schema("rs_project", @dataset)
+    assert %{"options" => ^options} = Enum.find(schema.fields, &(&1["name"] == "status"))
   end
 
   test "a status select limited to draft/published/archived is still accepted", %{conn: conn} do

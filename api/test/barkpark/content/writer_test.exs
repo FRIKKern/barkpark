@@ -287,18 +287,13 @@ defmodule Barkpark.Content.WriterTest do
     end
   end
 
-  # ── [status-collision] gh-6292: the OTHER half of the same collision ──────
-  #
-  # `status` is the one `@reserved_in` member the flat branch CONSUMES without
-  # giving back: lifted to the lifecycle column, never re-emitted by
-  # `Envelope.render/3`. A caller's own `status` field therefore cannot be
-  # stored from the flat shape, and the error they used to get —
-  # `status: ["is invalid"]` from `Document.changeset/2` — never said why.
-  #
-  # These are unit-level: the refusal is a clause of `create_document/4` and
-  # fires before any Repo access, so no sandbox is needed. The HTTP proof (422,
-  # the envelope, nothing written) lives in mutate_controller_test.exs.
   describe "create_document/4 status collision refusal" do
+    setup tags do
+      Barkpark.DataCase.setup_sandbox(tags)
+      Barkpark.DataCase.ensure_default_tenancy()
+      :ok
+    end
+
     test "a flat status outside the lifecycle vocabulary is refused, naming the collision" do
       attrs = %{"_id" => "st-1", "title" => "T", "status" => "in_stock", "slug" => "s"}
 
