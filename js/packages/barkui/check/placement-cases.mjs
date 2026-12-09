@@ -294,9 +294,9 @@ async function disconnectedShadowDialogs() {
     await browser.close()
   }
 }
-/** The census on a page of its own, `html` loaded with the census set; `run` then runs in the page. What the
+/** The census on a page of its own, `html` loaded with the census set; `run(arg)` then runs in the page. What the
     census says after, and what `run` gave back. */
-async function censusPage(html, run) {
+async function censusPage(html, run, arg) {
   const browser = await launch()
   try {
     const context = await browser.newContext()
@@ -304,7 +304,7 @@ async function censusPage(html, run) {
     const ref = await context.newPage()
     const census = await installCensus(page, [page, ref])
     await page.goto('data:text/html,' + encodeURIComponent(html))
-    const ran = await page.evaluate(run)
+    const ran = await page.evaluate(run, arg)
     return { said: await census({ name: 'button', json: {} }), ran }
   } finally {
     await browser.close()
@@ -344,29 +344,42 @@ async function trustedTypesRefusals() {
 }
 // While the page is parsing, written markup is parsed like the rest, declared roots and all, so a write that
 // declares one is refused by name, the name split across two writes too, and so is a write that leaves a tag open for
-// the page's own markup after the script to finish, a quoted ">" in it too; plain markup written then still parses.
+// the page's own markup after the script to finish, a quoted ">" in it too, or one a comment, RCDATA, RAWTEXT, script
+// data or a CDATA section hides from a scan of tags; plain markup written then still parses.
+const HIDDEN_SPLITS = {
+  comment: '<!-- > <x title="--><template title=">" shadow',
+  textarea: '<textarea><x title="</textarea><template title=">" shadow',
+  title: '<title><x title="</title><template title=">" shadow',
+  xmp: '<xmp><x title="</xmp><template title=">" shadow',
+  script: '<script type="text/plain"><x title="</script><template title=">" shadow',
+  style: '<style><x title="</style><template title=">" shadow',
+  cdata: '<svg><![CDATA[ > <x title="]]></svg><template title=">" shadow',
+}
+// A string literal for a page's script that holds no "<", so no markup in it ends or escapes the script.
+const literal = (text) => JSON.stringify(text).replace(/</g, '\\x3c')
 async function writtenWhileLoading() {
   const declared = (id) => `<div id="${id}"><template shadowrootmode="open"><dialog></dialog></template></div>`
+  const hidden = Object.entries(HIDDEN_SPLITS).map(([way, split]) => `<script>document.write(${literal(`<div id="written-hidden-${way}">${split}`)})</script>rootmode="open"><b>Hidden</b></template></div>`).join('')
   // The splits across a script and the page's own markup come first: a tag the split inside one script leaves open
   // would swallow what follows it.
-  const found = await censusPage(`<!doctype html><main data-part="button"><script>document.write('<div id="written-source"><template shadow')</script>rootmode="open"><b>Source</b></template></div><script>document.write('<div id="written-source-quoted"><template title=">" shadow')</script>rootmode="open"><b>Quoted</b></template></div><script>
+  const found = await censusPage(`<!doctype html><main data-part="button">${hidden}<script>document.write('<div id="written-source"><template shadow')</script>rootmode="open"><b>Source</b></template></div><script>document.write('<div id="written-source-quoted"><template title=">" shadow')</script>rootmode="open"><b>Quoted</b></template></div><script>
 document.write('<dialog id="written-plain"></dialog>')
 document.write('<p id="written-quoted-plain" title="a>b"></p>')
 document.write('${declared('written')}')
 document.writeln('${declared('written-line')}')
 document.write('<div id="written-split"><template shadow')
 document.write('rootmode="open"><dialog></dialog></template></div>')
-</script></main>`, () => {
-    const made = ['written', 'written-line', 'written-split', 'written-source', 'written-source-quoted'].filter((id) => document.getElementById(id)?.shadowRoot)
+</script></main>`, (ways) => {
+    const made = ['written', 'written-line', 'written-split', 'written-source', 'written-source-quoted', ...ways.map((way) => `written-hidden-${way}`)].filter((id) => document.getElementById(id)?.shadowRoot)
     if (!document.getElementById('written-quoted-plain')) made.push('no written-quoted-plain')
     return made.length ? 'a declared root was made: ' + made.join(', ') : ''
-  })
+  }, Object.keys(HIDDEN_SPLITS))
   return sameSaid(found, [UNNAMED_CAN('dialog#written-plain ""'), REFUSED['document.write declared'], REFUSED['document.writeln declared']])
 }
 // A write into another document parses declared roots when that document's parser allows them: one parseHTMLUnsafe
 // or parseHTML made, the empty one a refused call gives back too, and any document cloneNode copied, this page
-// included. Each such write is refused by name and writes nothing, the name split across two writes into one
-// document too; plain markup written into another document still parses.
+// included, and one whose prototype was taken away. Each such write is refused by name and writes nothing, the name
+// split across two writes into one document too; plain markup written into another document still parses.
 async function writtenElsewhere() {
   const found = await censusPage('<!doctype html><main data-part="button"></main>', () => {
     const root = document.querySelector('main')
@@ -400,6 +413,11 @@ async function writtenElsewhere() {
       doc.writeln(declared)
       hosts(doc, way)
     }
+    // A document with no prototype is still a document: Document.prototype.write, borrowed, writes into it.
+    const bare = Document.parseHTMLUnsafe('')
+    Object.setPrototypeOf(bare, null)
+    Document.prototype.write.call(bare, declared)
+    for (const host of Document.prototype.querySelectorAll.call(bare, 'div')) if (host.shadowRoot) made.push('a document with no prototype')
     const split = Document.parseHTMLUnsafe('')
     split.write('<div><template shadow')
     split.write('rootmode="open"><b>Split</b></template></div>')
@@ -654,10 +672,15 @@ parent.insertBefore(root, next)
 // A caption whose host's open root is clonable, copied by each call that clones, and put into the stage by the
 // table's caption setter, which inserts it with no insertion method; its styled option is then removed by index,
 // reached by plain traversal. Only the copy itself is ever told, as the call that made it returns.
-const CLONE_WAYS = ['clone-node', 'import-node', 'clone-contents']
+const CLONE_WAYS = ['clone-node', 'import-node', 'clone-contents', 'clone-node-bare']
 const CLONED_ROOT_WRITES = `
 const copies = {
   'clone-node': (caption) => caption.cloneNode(true),
+  // A node whose prototype was taken away is still a node: Node.prototype.cloneNode, borrowed, copies it.
+  'clone-node-bare': (caption) => {
+    Object.setPrototypeOf(caption, null)
+    return Node.prototype.cloneNode.call(caption, true)
+  },
   'import-node': (caption) => document.importNode(caption, true),
   'clone-contents': (caption) => {
     const range = document.createRange()
