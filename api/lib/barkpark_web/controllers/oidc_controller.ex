@@ -230,21 +230,15 @@ defmodule BarkparkWeb.OidcController do
 
                 mfa_opts = if idp_mfa?, do: [mfa_verified: true, idp_mfa: true], else: []
 
-                {:ok, token} =
-                  Accounts.create_user_session_token(
-                    user,
-                    SessionIssuer.actor_opts(conn) ++ mfa_opts
-                  )
-
                 case flow.studio do
                   %{"path" => path} ->
-                    conn |> put_private(:sso_return_path, path) |> signed_in(token, user)
+                    conn |> put_private(:sso_return_path, path) |> signed_in(user, mfa_opts)
 
                   %{} = studio ->
-                    to_studio(conn, studio, token, user)
+                    to_studio(conn, studio, user, mfa_opts)
 
                   _ ->
-                    signed_in(conn, token, user)
+                    signed_in(conn, user, mfa_opts)
                 end
             end
 
@@ -392,7 +386,10 @@ defmodule BarkparkWeb.OidcController do
 
   # The Studio that started the flow gets the session as a ticket; Barkpark's
   # own browser session is not signed in.
-  defp to_studio(conn, studio, token, user) do
+  defp to_studio(conn, studio, user, opts) do
+    {:ok, token} =
+      Accounts.create_user_session_token(user, SessionIssuer.actor_opts(conn) ++ opts)
+
     {:ok, ticket} =
       Barkpark.Auth.mint_sso_ticket(token, user.email, studio["origin"], studio["challenge"])
 
@@ -404,11 +401,9 @@ defmodule BarkparkWeb.OidcController do
     |> redirect(external: studio["to"] <> sep <> query)
   end
 
-  defp signed_in(conn, token, user) do
+  defp signed_in(conn, user, opts) do
     path = conn.private[:sso_return_path]
-    # Any sign-in spends a path /login kept for the Cloud ticket or magic link.
-    conn = BarkparkWeb.LoginReturn.forget(conn)
-    conn = conn |> configure_session(renew: true) |> put_session("user_session", token)
+    {:ok, {conn, token}} = SessionIssuer.mint_browser_session(conn, user, opts)
 
     # studio-user-login: a browser completing the code flow
     # (Accept: text/html) lands IN Studio on its new session cookie, or on the

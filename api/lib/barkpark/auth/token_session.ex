@@ -80,11 +80,15 @@ defmodule Barkpark.Auth.TokenSession do
   # The LiveView sends its redirect before closing its channel. Disconnecting
   # the transport here could drop that redirect and its flash.
   defp broadcast_sign_out(topic) do
-    BarkparkWeb.Endpoint.broadcast(topic, "signed_out", %{})
-  rescue
-    _ -> :ok
-  catch
-    _, _ -> :ok
+    Barkpark.Repo.after_commit(fn ->
+      try do
+        BarkparkWeb.Endpoint.broadcast(topic, "signed_out", %{})
+      rescue
+        _ -> :ok
+      catch
+        _, _ -> :ok
+      end
+    end)
   end
 
   defp session_topic(hash), do: "live_auth:token_session:" <> hash

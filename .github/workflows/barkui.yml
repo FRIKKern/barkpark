@@ -17,8 +17,8 @@ name: barkui
 #
 # THIS WORKFLOW HAS NO `on: … paths:` FILTER AND MUST NEVER GAIN ONE. A paths filter emits no run and no check
 # on a head it does not match, so the closing name would be absent exactly where it must say "not touched"
-# (scripts/shim-trigger-filter-check.sh). The path decision is the plan job's. On a head that touches no BarkUI
-# path only the plan and the closing job run.
+# (scripts/shim-trigger-filter-check.sh). The path decision is the plan job's. On a head that changes no check
+# input only the plan and the closing job run.
 
 on:
   push:
@@ -35,7 +35,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     outputs:
-      run: ${{ steps.barkui.outputs.run }}
+      run: ${{ steps.split.outputs.run }}
       groups: ${{ steps.split.outputs.groups }}
     defaults:
       run:
@@ -54,58 +54,37 @@ jobs:
       - name: Check UI SDK imports across the repository
         run: node packages/barkui/check/sdk-imports.mjs
 
-      # Whether this change touches BarkUI: its showroom check and selftest run only
-      # then, on a change to js/packages/barkui/**, the tokens sheet
-      # (api/priv/barkui/**), this workflow, js/package.json (pnpm overrides), js/pnpm-workspace.yaml (the UI SDK pin), or
-      # js/pnpm-lock.yaml where the changed lines name one of BarkUI's own
-      # dependencies (a Playwright bump brings a new Chromium, which can move the
-      # pixel readings). PR: the diff from the merge base (fetch-depth 0).
-      # Push: the diff from the previous head, fetched here (the clone is
-      # shallow). --no-renames lists both sides of a move, so moving a BarkUI file
-      # out counts. Any failure to work out the diff RUNS both.
-      - name: "BarkUI: did this change touch it?"
-        id: barkui
-        run: |
-          set +e
-          if [ "${{ github.event_name }}" = "pull_request" ]; then
-            files=$(git -C .. diff --name-only --no-renames "origin/${{ github.base_ref }}...HEAD")
-            status=$?
-          elif [ "${{ github.event_name }}" = "push" ] && [ "${{ github.event.before }}" != "0000000000000000000000000000000000000000" ]; then
-            git -C .. fetch --quiet --depth=1 origin "${{ github.event.before }}" &&
-              files=$(git -C .. diff --name-only --no-renames "${{ github.event.before }}" "${{ github.sha }}")
-            status=$?
-          else
-            status=1
-          fi
-          set -e
-          if [ "$status" -ne 0 ]; then
-            echo "run=true" >> "$GITHUB_OUTPUT"; echo "barkui: diff unknown (status $status), running the check and the selftest"; exit 0
-          fi
-          deps=$(node -e "const p = require('./packages/barkui/package.json'); console.log(Object.keys({ ...p.dependencies, ...p.devDependencies }).join('|'))")
-          if [ "${{ github.event_name }}" = "pull_request" ]; then range="origin/${{ github.base_ref }}...HEAD"; else range="${{ github.event.before }} ${{ github.sha }}"; fi
-          lockstatus=0
-          if printf '%s\n' "$files" | grep -qx 'js/pnpm-lock.yaml'; then
-            lock=$(git -C .. diff --no-renames $range -- js/pnpm-lock.yaml) || lockstatus=$?
-          else
-            lock=""
-          fi
-          if printf '%s\n' "$files" | grep -qE '^(js/packages/barkui/|api/priv/barkui/|js/package\.json$|js/pnpm-workspace\.yaml$|\.github/workflows/barkui\.yml$)'; then
-            echo "run=true" >> "$GITHUB_OUTPUT"; echo "barkui: touched, running the check and the selftest"
-          elif [ "$lockstatus" -ne 0 ]; then
-            echo "run=true" >> "$GITHUB_OUTPUT"; echo "barkui: lockfile diff unknown (status $lockstatus), running the check and the selftest"
-          elif printf '%s\n' "$lock" | grep -E '^[-+]' | grep -qE "($deps)"; then
-            echo "run=true" >> "$GITHUB_OUTPUT"; echo "barkui: the lockfile moves one of its dependencies, running the check and the selftest"
-          else
-            echo "run=false" >> "$GITHUB_OUTPUT"; echo "barkui: not touched, skipping the check and the selftest"
-          fi
-
-      # The groups, split from the part folders. Made on every run, touched or not, so the list is never empty
-      # by accident; no part folders at all is a refusal here, never zero groups and a green close.
-      - name: "BarkUI: the groups, split from the part folders"
+      # PRs compare against the merge base. Main pushes compare against the
+      # previous head. --no-renames lists both sides of a move. An unavailable
+      # diff runs the full check.
+      - name: "BarkUI: plan the checks from the changed paths"
         id: split
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          PR_BASE: ${{ github.event.pull_request.base.sha }}
+          PUSH_BEFORE: ${{ github.event.before }}
         run: |
-          groups=$(node packages/barkui/check/jobs.mjs --matrix)
+          changes="$RUNNER_TEMP/barkui-changes"
+          range=
+          if [ "$EVENT_NAME" = "pull_request" ] && [ -n "$PR_BASE" ]; then
+            range="$PR_BASE...HEAD"
+          elif [ "$EVENT_NAME" = "push" ] &&
+               [ "$PUSH_BEFORE" != "0000000000000000000000000000000000000000" ] &&
+               git -C .. fetch --quiet --depth=1 origin "$PUSH_BEFORE"; then
+            range="$PUSH_BEFORE..HEAD"
+          fi
+          if [ -n "$range" ] && git -C .. diff --name-only --no-renames -z "$range" -- > "$changes"; then
+            groups=$(node packages/barkui/check/jobs.mjs --matrix --changed-paths < "$changes")
+          else
+            echo "barkui: diff unavailable, running the check and all selftests"
+            groups=$(node packages/barkui/check/jobs.mjs --matrix)
+          fi
+          run=true
+          if [ "$groups" = '[]' ]; then
+            run=false
+          fi
           echo "groups=$groups" >> "$GITHUB_OUTPUT"
+          echo "run=$run" >> "$GITHUB_OUTPUT"
           echo "barkui: $groups"
 
   barkui-check:

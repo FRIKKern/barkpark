@@ -20,12 +20,9 @@ defmodule BarkparkWeb.LoginReturn do
     * it was stored less than 15 minutes ago. Asking for a
       magic link restamps it, so it lasts as long as the link does.
 
-  Anything else lands on `/studio`. Every door that mints a browser session
-  calls `forget/1` (SessionController, `BarkparkWeb.SessionIssuer.issue/3`
-  for passkey and JSON password, and the OIDC, SAML and social callbacks;
-  `LoginReturnToTicketTest` checks that every file storing a `user_session`
-  does), and sign-out clears the whole session, so the next person on
-  the same browser does not inherit it.
+  Anything else lands on `/studio`. `BarkparkWeb.SessionIssuer.mint_browser_session/3`
+  forgets the stored path when it installs an account session. The token
+  sign-in forgets it as well, and sign-out clears the whole session.
   """
 
   import Plug.Conn, only: [get_session: 2, put_session: 3, delete_session: 2]
