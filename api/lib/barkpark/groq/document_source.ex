@@ -68,7 +68,7 @@ defmodule Barkpark.Groq.DocumentSource do
   import Ecto.Query
 
   alias Barkpark.Content
-  alias Barkpark.Content.{Document, DraftId, Envelope, Schema, Scope}
+  alias Barkpark.Content.{CallerContext, Document, DraftId, Envelope, Schema, Scope}
   alias Barkpark.Content.WriteScope
   alias Barkpark.Groq.DocumentSource.BatchProbe
   alias Barkpark.Groq.{Evaluator, LimitError, Match, Pushdown, VirtualAsset}
@@ -416,14 +416,8 @@ defmodule Barkpark.Groq.DocumentSource do
     end
   end
 
-  # True when rendering a document of `type` for this caller keeps every
-  # field the filter's equalities and checks read. When the type hides no
-  # field from the caller, nothing more is asked. Otherwise each path is
-  # judged by `Envelope.field_readable?/3`, which walks every segment, so a
-  # filter on another field of the same type still counts in SQL. A type
-  # that encrypts a field is never matched in SQL for a caller whose render
-  # drops the ciphertext: SQL sees the stored value, so `defined()` and `!=`
-  # on it would match documents the evaluator does not.
+  # Push down a filter only if rendering keeps every field it reads. SQL
+  # sees ciphertext the rendered document may drop, so such filters stay in memory.
   defp reads_filter_paths?(type, constraints, state, extra \\ []) do
     case Enum.uniq(filter_paths(constraints) ++ extra) do
       [] ->
@@ -465,12 +459,17 @@ defmodule Barkpark.Groq.DocumentSource do
   defp check_path({:range, path, _op, _value}), do: path
   defp check_path({_kind, path, _arg}), do: path
 
-  # `field_readable?/3` takes a dotted name, so a segment holding a dot
-  # cannot be judged and is treated as unreadable.
   defp path_readable?(schema, path, caller_context) do
     Enum.all?(path, &(is_binary(&1) and not String.contains?(&1, "."))) and
-      Envelope.field_readable?(schema, Enum.join(path, "."), caller_context)
+      groq_field_readable?(schema, path, caller_context)
   end
+
+  # GROQ always reads status from content. REST filters on bare status read the lifecycle.
+  defp groq_field_readable?(schema, ["status" | _] = path, %CallerContext{} = ctx),
+    do: Envelope.content_field_readable?(schema, Enum.join(path, "."), ctx)
+
+  defp groq_field_readable?(schema, path, ctx),
+    do: Envelope.field_readable?(schema, Enum.join(path, "."), ctx)
 
   @impl true
   def get(state, id) do
@@ -2353,9 +2352,8 @@ defmodule Barkpark.Groq.DocumentSource do
     Enum.flat_map(fields, fn
       %{"name" => name} = field when is_binary(name) ->
         here = path ++ [{name, false}]
-        dotted = Enum.map_join(here, ".", &elem(&1, 0))
 
-        if Envelope.field_readable?(schema, dotted, ctx),
+        if path_readable?(schema, Enum.map(here, &elem(&1, 0)), ctx),
           do: field_shape_paths(schema, field, here, ctx),
           else: []
 
@@ -2595,7 +2593,7 @@ defmodule Barkpark.Groq.DocumentSource do
         here = path ++ [name]
 
         cond do
-          not Envelope.field_readable?(schema, Enum.join(here, "."), ctx) ->
+          not path_readable?(schema, here, ctx) ->
             []
 
           match?(%{"type" => "arrayOf", "of" => %{"fields" => [_ | _]}}, field) ->

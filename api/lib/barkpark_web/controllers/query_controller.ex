@@ -383,7 +383,7 @@ defmodule BarkparkWeb.QueryController do
       collapse == :error ->
         refuse_collapse(conn, params["collapse"])
 
-      is_binary(collapse) and not Envelope.field_readable?(schema, collapse, caller_context) ->
+      is_binary(collapse) and not Envelope.rest_field_readable?(schema, collapse, caller_context) ->
         {:error, {:forbidden_field, collapse}}
 
       true ->
@@ -732,7 +732,7 @@ defmodule BarkparkWeb.QueryController do
   end
 
   defp gate_backlink_field(row, key, field, schema, ctx) do
-    if Map.get(row, key) != nil and not Envelope.field_readable?(schema, field, ctx),
+    if Map.get(row, key) != nil and not Envelope.content_field_readable?(schema, field, ctx),
       do: Map.put(row, key, nil),
       else: row
   end
@@ -1696,10 +1696,10 @@ defmodule BarkparkWeb.QueryController do
   # WS-B MEDIUM-4 guard: the first filter/order field NOT readable by this
   # caller (per the type schema + CallerContext), or nil when every referenced
   # field is allowed. Internal/admin callers and undeclared/promoted fields pass
-  # through `Envelope.field_readable?/3` unrestricted.
+  # through `Envelope.rest_field_readable?/3` unrestricted.
   defp forbidden_query_field(filter_map, order, schema, caller_context) do
     (filter_fields(filter_map) ++ order_fields(order))
-    |> Enum.find(fn field -> not Envelope.field_readable?(schema, field, caller_context) end)
+    |> Enum.find(fn field -> not Envelope.rest_field_readable?(schema, field, caller_context) end)
   end
 
   # Every field a filter reads, the ones inside `$or` branches included, so a
@@ -2204,7 +2204,7 @@ defmodule BarkparkWeb.QueryController do
   defp forbidden_facet_field({:ok, %{fields: fields, ranges: ranges}}, schema, caller_context) do
     Enum.find(
       fields ++ Enum.map(ranges, &elem(&1, 0)),
-      &(not Envelope.field_readable?(schema, &1, caller_context))
+      &(not Envelope.rest_field_readable?(schema, &1, caller_context))
     )
   end
 
@@ -2412,7 +2412,7 @@ defmodule BarkparkWeb.QueryController do
     expandable =
       type
       |> Expand.expandable_fields(dataset, scope_opts(conn))
-      |> Enum.filter(&Envelope.field_readable?(schema, &1, caller_context))
+      |> Enum.filter(&Envelope.content_field_readable?(schema, &1, caller_context))
 
     case spec do
       :malformed ->

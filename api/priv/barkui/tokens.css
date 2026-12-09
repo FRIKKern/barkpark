@@ -97,7 +97,7 @@
   --bark-raised-depth-3: light-dark(hsl(0 0% 100%), hsl(0 0% 22.8%));
   --bark-sunken-background: light-dark(hsl(0 0% 96.32%), hsl(0 0% 0.32%));
   --bark-sunken-foreground: light-dark(hsl(0 0% 3.9%), hsl(0 0% 95%));
-  --bark-sunken-muted: light-dark(hsl(0 0% 91.89%), hsl(0 0% 0.67%));
+  --bark-sunken-muted: light-dark(hsl(0 0% 91.89%), hsl(0 0% 2.2%));
   --bark-sunken-muted-foreground: light-dark(hsl(0 0% 41.09%), hsl(0 0% 60.37%));
   --bark-sunken-border: light-dark(hsl(0 0% 87.75%), hsl(0 0% 7.82%));
   --bark-sunken-input: light-dark(hsl(0 0% 44.47%), hsl(0 0% 50.79%));
@@ -106,7 +106,7 @@
   --bark-sunken-ring: light-dark(hsl(0 0% 3.9% / 0.15), hsl(0 0% 95% / 0.15));
   --bark-sunken-ring-border: light-dark(hsl(0 0% 3.9%), hsl(0 0% 95%));
   --bark-sunken-selected: light-dark(hsl(0 0% 88.01%), hsl(0 0% 0.77%));
-  --bark-sunken-highlight: light-dark(hsl(0 0% 81.96%), hsl(0 0% 12.55%));
+  --bark-sunken-highlight: light-dark(hsl(0 0% 81.96%), hsl(0 0% 13.33%));
   --bark-sunken-success: light-dark(hsl(142 72% 26%), hsl(142 52% 52%));
   --bark-sunken-success-foreground: light-dark(hsl(0 0% 100%), hsl(142 45% 8%));
   --bark-sunken-success-text: light-dark(hsl(145.44 95.9% 20.92%), hsl(142 52% 52%));
@@ -126,8 +126,8 @@
   --bark-sunken-destructive: light-dark(hsl(0 68% 42%), hsl(0 82% 66%));
   --bark-sunken-primary-hover: light-dark(hsl(0 0% 9.8%), hsl(0 0% 89.8%));
   --bark-sunken-primary-pressed: light-dark(hsl(0 0% 14.12%), hsl(0 0% 85.1%));
-  --bark-sunken-muted-hover: light-dark(hsl(0 0% 86.67%), hsl(0 0% 7.84%));
-  --bark-sunken-muted-pressed: light-dark(hsl(0 0% 81.96%), hsl(0 0% 12.55%));
+  --bark-sunken-muted-hover: light-dark(hsl(0 0% 86.67%), hsl(0 0% 9.02%));
+  --bark-sunken-muted-pressed: light-dark(hsl(0 0% 81.96%), hsl(0 0% 13.33%));
   --bark-sunken-success-soft-hover: light-dark(hsl(131.16 48.31% 82.55%), hsl(141.82 89.19% 7.25%));
   --bark-sunken-success-soft-pressed: light-dark(hsl(130.43 40.35% 77.65%), hsl(144.29 84% 9.8%));
   --bark-sunken-warning-soft-hover: light-dark(hsl(29.52 79.75% 84.51%), hsl(35.45 100% 8.63%));
@@ -427,8 +427,8 @@
   --bark-base-depth-3: light-dark(hsl(0 0% 100%), hsl(248.52 5.7% 27.46%));
   --bark-raised-background: light-dark(hsl(279.89 65.59% 99.2%), hsl(281.64 4.89% 20.11%));
   --bark-raised-foreground: light-dark(hsl(249 10% 14%), hsl(249 15% 93%));
-  --bark-raised-muted: light-dark(hsl(279.9 25.28% 97.4%), hsl(281.53 2.17% 28.78%));
-  --bark-raised-muted-foreground: light-dark(hsl(280.01 2.7% 41.61%), hsl(281.54 5.53% 73.25%));
+  --bark-raised-muted: light-dark(hsl(279.9 25.28% 97.4%), hsl(281.53 2.26% 27.42%));
+  --bark-raised-muted-foreground: light-dark(hsl(280.01 2.7% 41.61%), hsl(281.54 5.15% 71.39%));
   --bark-raised-border: light-dark(hsl(279.92 7.63% 88.18%), hsl(281.64 6.45% 8.05%));
   --bark-raised-input: light-dark(hsl(279.98 2.03% 44.89%), hsl(235.39 2.93% 56%));
   --bark-raised-primary: light-dark(hsl(282.39 44.23% 40.78%), hsl(282.56 58.11% 70.98%));
@@ -436,7 +436,7 @@
   --bark-raised-ring: light-dark(hsl(282.39 44.23% 40.78% / 0.15), hsl(282.56 58.11% 70.98% / 0.15));
   --bark-raised-ring-border: light-dark(hsl(282.39 44.23% 40.78%), hsl(282.76 81.31% 79.02%));
   --bark-raised-selected: light-dark(hsl(279.91 9.75% 92%), hsl(281.67 8.5% 5.9%));
-  --bark-raised-highlight: light-dark(hsl(280 79.59% 90.39%), hsl(281.82 16.92% 38.24%));
+  --bark-raised-highlight: light-dark(hsl(280 79.59% 90.39%), hsl(283.64 18.03% 35.88%));
   --bark-raised-success: light-dark(hsl(137.37 45.8% 35.72%), hsl(133.37 34.29% 57.81%));
   --bark-raised-success-foreground: light-dark(hsl(0 0% 100%), hsl(133.37 45% 8%));
   --bark-raised-success-text: light-dark(hsl(138.18 50.44% 27.76%), hsl(132.89 41.22% 64.66%));
@@ -456,8 +456,8 @@
   --bark-raised-destructive: light-dark(hsl(4.01 48.12% 48.54%), hsl(5.58 76.29% 69.57%));
   --bark-raised-primary-hover: light-dark(hsl(282.86 48.15% 37.06%), hsl(282.56 67.19% 74.9%));
   --bark-raised-primary-pressed: light-dark(hsl(283.04 54.12% 33.33%), hsl(282.76 81.31% 79.02%));
-  --bark-raised-muted-hover: light-dark(hsl(280 7.69% 92.35%), hsl(280 1.82% 32.35%));
-  --bark-raised-muted-pressed: light-dark(hsl(280 4.62% 87.25%), hsl(280 1.64% 35.88%));
+  --bark-raised-muted-hover: light-dark(hsl(280 7.69% 92.35%), hsl(276 3.18% 30.78%));
+  --bark-raised-muted-pressed: light-dark(hsl(280 4.62% 87.25%), hsl(288 2.89% 33.92%));
   --bark-raised-success-soft-hover: light-dark(hsl(131.16 57.33% 85.29%), hsl(132.97 33.94% 21.37%));
   --bark-raised-success-soft-pressed: light-dark(hsl(131.25 47.06% 80%), hsl(133.5 32.26% 24.31%));
   --bark-raised-warning-soft-hover: light-dark(hsl(35.22 69.7% 87.06%), hsl(36.72 62.62% 20.98%));
@@ -1037,7 +1037,7 @@
   --bark-raised-depth-3: light-dark(hsl(0 0% 100%), hsl(243.09 4.88% 23.28%));
   --bark-sunken-background: light-dark(hsl(0 0% 96.32%), hsl(241.7 31.89% 0.11%));
   --bark-sunken-foreground: light-dark(hsl(240 10% 3.9%), hsl(0 0% 95%));
-  --bark-sunken-muted: light-dark(hsl(235.46 10.47% 92.45%), hsl(244.12 29.06% 0.39%));
+  --bark-sunken-muted: light-dark(hsl(235.46 10.47% 92.45%), hsl(243.41 17.58% 1.87%));
   --bark-sunken-muted-foreground: light-dark(hsl(235.74 3.22% 42.05%), hsl(242.8 4.23% 61.64%));
   --bark-sunken-border: light-dark(hsl(235.51 9.55% 88.53%), hsl(243.15 7.1% 8.28%));
   --bark-sunken-input: light-dark(hsl(235.64 2.43% 45.25%), hsl(242.78 2.72% 51.82%));
@@ -1046,7 +1046,7 @@
   --bark-sunken-ring: light-dark(hsl(248.75 63.72% 55.69% / 0.15), hsl(248.87 100% 77.45% / 0.15));
   --bark-sunken-ring-border: light-dark(hsl(248.75 63.72% 55.69%), hsl(248.87 100% 77.45%));
   --bark-sunken-selected: light-dark(hsl(235.49 8.31% 88.68%), hsl(244.03 27.5% 0.46%));
-  --bark-sunken-highlight: light-dark(hsl(237.39 79.31% 88.63%), hsl(249.38 39.02% 16.08%));
+  --bark-sunken-highlight: light-dark(hsl(237.39 79.31% 88.63%), hsl(249.38 37.21% 16.86%));
   --bark-sunken-success: light-dark(hsl(145.96 92.95% 27.76%), hsl(134.5 39.04% 56.2%));
   --bark-sunken-success-foreground: light-dark(hsl(0 0% 100%), hsl(134.5 45% 8%));
   --bark-sunken-success-text: light-dark(hsl(146.4 100% 20.22%), hsl(134.5 39.04% 56.2%));
@@ -1066,8 +1066,8 @@
   --bark-sunken-destructive: light-dark(hsl(2.06 59.77% 48.31%), hsl(5.1 88.03% 69.88%));
   --bark-sunken-primary-hover: light-dark(hsl(250 58.06% 51.37%), hsl(247.65 100% 80%));
   --bark-sunken-primary-pressed: light-dark(hsl(251.67 60% 47.06%), hsl(247.33 100% 82.35%));
-  --bark-sunken-muted-hover: light-dark(hsl(240 6.25% 87.45%), hsl(0 0% 7.45%));
-  --bark-sunken-muted-pressed: light-dark(hsl(240 4.55% 82.75%), hsl(0 0% 12.16%));
+  --bark-sunken-muted-hover: light-dark(hsl(240 6.25% 87.45%), hsl(240 6.67% 8.82%));
+  --bark-sunken-muted-pressed: light-dark(hsl(240 4.55% 82.75%), hsl(240 4.48% 13.14%));
   --bark-sunken-success-soft-hover: light-dark(hsl(131.74 51.11% 82.35%), hsl(137.42 79.49% 7.65%));
   --bark-sunken-success-soft-pressed: light-dark(hsl(131.76 43.59% 77.06%), hsl(138.33 64.29% 10.98%));
   --bark-sunken-warning-soft-hover: light-dark(hsl(34.15 76.47% 83.33%), hsl(35.45 100% 8.63%));

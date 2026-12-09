@@ -250,6 +250,17 @@ defmodule Barkpark.Content.SchemaDefinition do
   # Sanity chip this feature exists for.
   @inline_reserved_field_names ~w(type _type _key marks children content)
 
+  @doc false
+  def declares_field?(%{fields: fields}, name) when is_list(fields) do
+    Enum.any?(fields, fn
+      %{"name" => ^name} -> true
+      %{name: ^name} -> true
+      _ -> false
+    end)
+  end
+
+  def declares_field?(_schema, _name), do: false
+
   @doc "Field names an inline object (`blocks.inline`) may not declare."
   def inline_reserved_field_names, do: @inline_reserved_field_names
 

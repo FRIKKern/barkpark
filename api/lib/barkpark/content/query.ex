@@ -599,8 +599,7 @@ defmodule Barkpark.Content.Query do
   # an inlined cut is evaluated once per reference. Each spec then turns the
   # cut into labels: a value facet its distinct values, a range facet its
   # bucket number. A query per facet kind ran the filtered match once each.
-  # `title` and `status` live in their own columns, not in `content` (the
-  # writer promotes them), so the cut reads those two from the columns.
+  # The cut takes `title` and the lifecycle `status` from their columns.
   defp facet_query(type, dataset, opts, specs) do
     keys = Enum.map(specs, &elem(&1, 0))
 
@@ -1132,7 +1131,7 @@ defmodule Barkpark.Content.Query do
        Enum.filter(
          schema.fields || [],
          &(is_binary(&1["name"]) and link_field?(&1) and
-             Barkpark.Content.Envelope.field_readable?(schema, &1["name"], ctx))
+             Barkpark.Content.Envelope.content_field_readable?(schema, &1["name"], ctx))
        )}
     end)
     |> Enum.reject(fn {_schema, fields} -> fields == [] end)
@@ -1326,7 +1325,7 @@ defmodule Barkpark.Content.Query do
       %{"name" => name} = field when is_binary(name) ->
         dotted = Enum.join(Enum.map(path, &elem(&1, 0)) ++ [name], ".")
 
-        if Barkpark.Content.Envelope.field_readable?(schema, dotted, ctx),
+        if Barkpark.Content.Envelope.content_field_readable?(schema, dotted, ctx),
           do: field_probes(schema, field, path ++ [{name, false}], ctx),
           else: []
 
@@ -1723,7 +1722,7 @@ defmodule Barkpark.Content.Query do
     "title" =>
       ~w(eq neq in nin contains notContains startsWith endsWith gt gte lt lte is has hasStrong
          neqOrMissing),
-    "status" => ~w(eq neq in nin contains startsWith endsWith is),
+    "status" => ~w(eq neq in nin contains startsWith endsWith is neqOrMissing),
     "doc_id" => ~w(eq neq in nin contains startsWith endsWith),
     "_id" => ~w(eq neq in nin contains startsWith endsWith),
     "type" => ~w(eq neq in nin contains startsWith endsWith),
@@ -2643,17 +2642,15 @@ defmodule Barkpark.Content.Query do
     do: where(query, [d], d.status not in ^vs)
 
   defp apply_field_op(query, "status", "neq", v), do: where(query, [d], d.status != ^v)
+
+  defp apply_field_op(query, "status", "neqOrMissing", v),
+    do: where(query, [d], fragment("? IS DISTINCT FROM ?", d.status, ^v))
+
   defp apply_field_op(query, "status", "is", "null"), do: where(query, [d], is_nil(d.status))
 
   defp apply_field_op(query, "status", "is", "notnull"),
     do: where(query, [d], not is_nil(d.status))
 
-  # WIDENED (gfr-w1-per-field-op-table). `status` is a PROMOTED COLUMN, so these
-  # three fell through to the generic JSONB arm and read `content->>'status'` —
-  # a key that does not exist on a column-backed field — returning 0 rows at
-  # 200 OK. Same `ilike` idiom as `title`, which has carried the full set all
-  # along; widening beats refusing here because the op is meaningful on the
-  # column and a working filter is what the caller asked for.
   defp apply_field_op(query, "status", "contains", v),
     do: where(query, [d], ilike(d.status, ^like_contains(v)))
 

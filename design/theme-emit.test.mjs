@@ -698,13 +698,19 @@ test("BarkUI sheet: every tone's soft fill keeps its tone, is visibly tinted, an
 // clearly weaker than the foreground, and the fill can never be taken for the
 // primary fill.
 test("BarkUI sheet: the muted fill reads as inactive on every surface", () => {
+  const min = 1.025, max = 1.35;
+  const misses = [];
   eachSurface((at, mode, s, get) => {
-    const muted = get("muted");
+    const muted = get("muted"), ground = get("background");
+    const step = paintedContrast(muted, ground);
+    if (step < min || step > max) misses.push(`${at}: disabled fill paints ${step.toFixed(5)}:1 off the ground, outside ${min}:1 to ${max}:1`);
     const quiet = paintedContrast(get("muted-foreground"), muted), loud = paintedContrast(get("foreground"), muted);
+    if (quiet < 4.5) misses.push(`${at}: disabled text on the fill is ${quiet.toFixed(3)}:1, under 4.5:1`);
     assert.ok(loud >= 1.2 * quiet, `${at}: muted-foreground ${quiet.toFixed(2)}:1 is not clearly weaker than the foreground ${loud.toFixed(2)}:1 on the muted fill`);
     const vsPrimary = paintedContrast(get("primary"), muted);
     assert.ok(vsPrimary >= 3, `${at}: the muted fill is ${vsPrimary.toFixed(2)}:1 from --ui-primary, under 3`);
   });
+  assert.deepEqual(misses, []);
 });
 
 // A sunken well stands SUNKEN_STEP off base in both modes and is marked by an
