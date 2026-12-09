@@ -1616,7 +1616,7 @@ defmodule Barkpark.Content.Graph do
         |> referencer_cards(opts)
         |> Enum.filter(fn row ->
           row.plugin_source ||
-            Envelope.field_readable?(Map.get(schemas_by_type, row.type), row.via_field, ctx)
+            Envelope.content_field_readable?(schemas_by_type[row.type], row.via_field, ctx)
         end)
         |> Enum.map(&Map.update!(&1, :from_doc_id, fn id -> Content.published_id(id) end))
 

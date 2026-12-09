@@ -18,7 +18,7 @@ defmodule Barkpark.Content.BoundFieldGuardTest do
 
   alias Barkpark.Auth
   alias Barkpark.Content
-  alias Barkpark.Content.{BoundFieldGuard, SchemaDefinition}
+  alias Barkpark.Content.{BoundFieldGuard, CallerContext, Envelope, Papers, SchemaDefinition}
   alias Barkpark.Repo
 
   defp dataset, do: "bound_guard_#{System.unique_integer([:positive])}"
@@ -46,6 +46,9 @@ defmodule Barkpark.Content.BoundFieldGuardTest do
     %{"name" => "vault", "type" => "string", "encrypted" => true}
   ]
 
+  @private_status %{"name" => "status", "type" => "string", "visibility" => "private"}
+  @public_blocks [%{"id" => "public", "type" => "paragraph", "text" => "Public copy"}]
+
   defp bound(id, field, value),
     do: %{"id" => id, "type" => "field-string", "fieldName" => field, "value" => value}
 
@@ -53,6 +56,22 @@ defmodule Barkpark.Content.BoundFieldGuardTest do
     Content.upsert_paper(
       Barkpark.LabelFixtures.paper_attrs(%{"slug" => slug, "dataset" => ds, "blocks" => blocks})
     )
+  end
+
+  defp assert_public_paper(ds, slug, schema) do
+    assert paper = Content.get_public_paper(slug, ds)
+    assert {:blocks, @public_blocks} = Papers.reader_source(paper, ds)
+
+    for reader <- [
+          CallerContext.anonymous(),
+          CallerContext.from_user("reader", load_grants: false)
+        ] do
+      assert %{"blocks" => @public_blocks, "body_html" => html} =
+               Envelope.render(paper, schema, reader)
+
+      assert html =~ "Public copy"
+      refute html =~ "Private status"
+    end
   end
 
   describe "check/4" do
@@ -149,6 +168,25 @@ defmodule Barkpark.Content.BoundFieldGuardTest do
       assert :ok = BoundFieldGuard.check(blocks, "paper", ds, nil)
     end
 
+    test "a private authored status cannot be pinned into a public paper", %{ds: ds} do
+      schema!("status_memo", ds, [@private_status])
+      schema = schema!("paper", ds, [])
+      slug = "status-valueref"
+
+      assert {:ok, _} =
+               Content.create_document(
+                 "status_memo",
+                 %{"doc_id" => "status-target", "content" => %{"status" => "Private status"}},
+                 ds
+               )
+
+      assert {:ok, _} = paper!(ds, slug, @public_blocks)
+      result = paper!(ds, slug, [valueref("status-target", "status", "Private status")])
+
+      assert_public_paper(ds, slug, schema)
+      assert {:error, {:private_field_bound, ["status-target.status"]}} = result
+    end
+
     test "upsert_paper refuses the paper and writes nothing", %{ds: ds} do
       assert {:error, {:private_field_bound, ["q3-memo.budget"]}} =
                paper!(ds, "vr-leak", [valueref("q3-memo", "budget", "1M")])
@@ -175,6 +213,18 @@ defmodule Barkpark.Content.BoundFieldGuardTest do
                paper!(ds, "leaky", [bound("b1", "budget", "1M")])
 
       assert {:error, :not_found} = Content.get_document("leaky", "paper", ds)
+    end
+
+    test "a private authored status cannot be bound into a public paper" do
+      ds = dataset()
+      schema = schema!("paper", ds, [@private_status])
+      slug = "status-bound"
+
+      assert {:ok, _} = paper!(ds, slug, @public_blocks)
+      result = paper!(ds, slug, [bound("status-block", "status", "Private status")])
+
+      assert_public_paper(ds, slug, schema)
+      assert {:error, {:private_field_bound, ["status"]}} = result
     end
 
     test "upsert_paper still binds a public field" do

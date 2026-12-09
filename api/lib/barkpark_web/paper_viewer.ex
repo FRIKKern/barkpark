@@ -33,14 +33,11 @@ defmodule BarkparkWeb.PaperViewer do
       until `BulldocsLive.mount/3` resolves the paper, so the LiveView calls
       `can_edit?/3` itself once it has the paper scope and slug.
 
-  ## What it never does
+  ## Public access
 
-  It never halts. Anonymous mounts pass through with `viewer: %{kind:
-  :anonymous}` and every other assign `nil`/`false`, so the public reader's
-  anonymous render is byte-identical to before this hook existed (the
-  `LiveViewMountAuthzCensusTest` public-tier row stays true). Denials are the
-  business of `BarkparkWeb.PluginScopeSession` (item-share confinement) and,
-  later, of the edit-mode event allowlist — not of this hook.
+  An ended token session has no credential on mount. The public reader still
+  renders anonymously when the browser has no other valid credential.
+  Scoped readers still enforce workspace and share admission.
 
   ## Precedence
 
@@ -94,6 +91,7 @@ defmodule BarkparkWeb.PaperViewer do
   alias Barkpark.Auth.ApiToken
   alias Barkpark.Sharing.Links
   alias Barkpark.Tenancy.Auth, as: TenancyAuth
+  alias BarkparkWeb.LiveAuth
 
   # The same keys `BarkparkWeb.PluginScopeSession.build/1` writes. Read here,
   # never written.
@@ -133,8 +131,9 @@ defmodule BarkparkWeb.PaperViewer do
   def anonymous, do: @anonymous
 
   def on_mount(:viewer, _params, session, socket) do
+    {socket, credential} = LiveAuth.resolve_browser_credential(session, socket)
     user = user_from_session(session)
-    {token, raw} = token_from_session(session)
+    {socket, token, raw} = token_from_session(session, socket, credential)
     share_grant = resolve_share_grant(session)
 
     {:cont,
@@ -404,30 +403,22 @@ defmodule BarkparkWeb.PaperViewer do
     end
   end
 
-  # `{token, raw}` — the verified struct and the raw string it verified from.
-  # `{nil, ""}` for every absent / unverifiable credential, so the raw value is
-  # never echoed back for a token the server did not accept.
-  defp token_from_session(session) do
+  # Keep the socket from dev credential resolution so it retains its
+  # revocation subscription.
+  defp token_from_session(session, socket, credential) do
     session_id = session["api_token_session"]
     legacy_raw = session["api_token"]
 
-    resolved =
+    {socket, resolved} =
       if Auth.session_credential_present?(session_id, legacy_raw) do
-        Auth.resolve_session_credential(session_id, legacy_raw)
+        {socket, credential}
       else
-        Auth.resolve_session_credential(nil, dev_browser_token_fallback())
+        LiveAuth.resolve_dev_credential(socket)
       end
 
     case resolved do
-      {:ok, %ApiToken{} = token, raw} -> {token, raw}
-      :error -> {nil, ""}
-    end
-  end
-
-  defp dev_browser_token_fallback do
-    case Application.get_env(:barkpark, :dev_browser_token) do
-      raw when is_binary(raw) and raw != "" -> raw
-      _ -> nil
+      {:ok, %ApiToken{} = token, raw} -> {socket, token, raw}
+      :error -> {socket, nil, ""}
     end
   end
 end

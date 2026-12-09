@@ -974,14 +974,13 @@ defmodule Barkpark.Content.Edges do
   # field's name and its target IS the field's value, so an edge over a field
   # declared `private` / `owner_only` / `readable_by` told a public-read
   # `/v1/graph` caller (and the anonymous `/finder`) what `/v1/data/doc` redacts
-  # from the same document. Same predicate as the filter/order gate
-  # (`Envelope.field_readable?/3`). ABSENT ⇒ every field: the EdgeProjector
-  # stores the full graph for internal reads and passes no caller.
+  # from the same document. Without `:visible_to`, the EdgeProjector stores
+  # every field for internal reads.
   defp readable_fields(fields, _schema, :error), do: fields
 
   defp readable_fields(fields, schema, {:ok, ctx}) do
     Enum.filter(fields, fn field ->
-      Barkpark.Content.Envelope.field_readable?(schema, field["name"] || "", ctx)
+      Barkpark.Content.Envelope.content_field_readable?(schema, field["name"] || "", ctx)
     end)
   end
 

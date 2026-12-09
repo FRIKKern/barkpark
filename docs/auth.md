@@ -81,9 +81,8 @@ writes ([sessions](auth-user-sessions.md)).
 `live_auth.ex`: `:admin` → `"admin"`; `:ops` → `"ops"` or `"admin"`;
 `:scoped_admin` → `workspace_admin?/2` on the URL's workspace (membership axis);
 all halt: flash + redirect to `/studio`.
-`paper_viewer.ex` `:viewer`: never halts; assigns
-`:current_user`/`:api_token`/`:viewer` + fail-closed `:can_edit?` (`authorize/3`
-`:write`, in `BulldocsLive.mount/3`).
+Studio redirects stale token sessions to `/login` without a valid account
+session. Public papers still open anonymously. Token editing requires `:write`.
 
 ## Plug pipelines (HTTP)
 

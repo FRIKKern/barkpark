@@ -7,7 +7,7 @@ defmodule BarkparkWeb.LegacyController do
   import BarkparkWeb.ParamCoercion, only: [bin: 1]
 
   alias Barkpark.Content
-  alias Barkpark.Content.{CallerContext, Envelope, Schema}
+  alias Barkpark.Content.{CallerContext, ClientFieldChecks, Envelope, Schema}
   alias BarkparkWeb.AnonPerspective
   alias BarkparkWeb.ErrorResponse
 
@@ -214,30 +214,42 @@ defmodule BarkparkWeb.LegacyController do
   end
 
   defp do_create_write(conn, type, attrs, doc_id, opts) do
-    internal_attrs = %{
-      "doc_id" => doc_id,
-      "title" => Map.get(attrs, "title"),
-      "status" => Map.get(attrs, "status", "draft"),
-      "content" => Map.drop(attrs, ["id", "doc_id", "title", "status", "updatedAt"])
-    }
+    content = Map.drop(attrs, ["id", "doc_id", "title", "status", "updatedAt"])
 
-    case Content.upsert_document(type, internal_attrs, @dataset, opts) do
-      {:ok, doc} ->
-        # Echo the created doc through the REAL caller (same redaction boundary
-        # as a read), not the :internal no-redaction sentinel — uniform with the
-        # mutation echo. The caller supplied this content, so redaction only
-        # hides schema-default private values it never set; admins see all.
-        conn
-        |> put_status(:created)
-        |> json(render_legacy_doc(doc, fetch_schema(conn, type), CallerContext.from_conn(conn)))
+    own_status? =
+      Map.has_key?(attrs, "status") and
+        Content.Writer.schema_declares_status?(type, @dataset, opts)
 
-      # Both a plugin lifecycle veto ({:halted, reason}) and an Ecto changeset
-      # error route through action_fallback → FallbackController → the canonical
-      # error envelope. (The halt used to be a bare %{error: "halted", reason:
-      # reason} with no code/request_id — invisible to the bp CLI + SDK.)
-      {:error, _} = err ->
-        err
+    internal_attrs = %{"doc_id" => doc_id, "title" => attrs["title"], "content" => content}
+
+    internal_attrs =
+      if own_status?,
+        do: put_in(internal_attrs, ["content", "status"], attrs["status"]),
+        else: Map.put(internal_attrs, "status", Map.get(attrs, "status", "draft"))
+
+    with :ok <- check_authored_status(own_status?, type, internal_attrs, opts),
+         {:ok, doc} <- Content.upsert_document(type, internal_attrs, @dataset, opts) do
+      # Echo the created doc through the REAL caller (same redaction boundary
+      # as a read), not the :internal no-redaction sentinel — uniform with the
+      # mutation echo. The caller supplied this content, so redaction only
+      # hides schema-default private values it never set; admins see all.
+      conn
+      |> put_status(:created)
+      |> json(render_legacy_doc(doc, fetch_schema(conn, type), CallerContext.from_conn(conn)))
     end
+  end
+
+  defp check_authored_status(false, _type, _attrs, _opts), do: :ok
+
+  defp check_authored_status(true, type, attrs, opts) do
+    base = fn ->
+      if is_binary(attrs["doc_id"]) do
+        {doc, _, _} = Content.fetch_doc_with_draft(type, attrs["doc_id"], @dataset, opts)
+        doc
+      end
+    end
+
+    ClientFieldChecks.check(type, base, attrs["content"], @dataset, opts)
   end
 
   # ANCHORED DELETE/REVOKE ROW — EDITING THIS BODY REDS A GATE IN scripts/.
@@ -300,10 +312,10 @@ defmodule BarkparkWeb.LegacyController do
   # WS-B MEDIUM-4 guard (legacy): the first filtered field NOT readable by this
   # caller (per schema + CallerContext), or nil when every key is allowed.
   # Mirrors QueryController.forbidden_query_field — internal/admin callers and
-  # undeclared/promoted fields pass through `Envelope.field_readable?/3`.
+  # undeclared/promoted fields pass through `Envelope.rest_field_readable?/3`.
   defp forbidden_filter_field(filter_map, schema, caller_context) do
     Map.keys(filter_map)
-    |> Enum.find(fn field -> not Envelope.field_readable?(schema, field, caller_context) end)
+    |> Enum.find(fn field -> not Envelope.rest_field_readable?(schema, field, caller_context) end)
   end
 
   # Parse legacy "field=value" filter string into a map for list_documents/3.

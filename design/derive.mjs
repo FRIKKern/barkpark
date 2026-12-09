@@ -187,16 +187,18 @@ export function maxChroma(L, h) {
 // ─────────────────────────────────────────────────────────────────────────────
 // 5. WCAG contrast (frick :331-340, verbatim).
 // ─────────────────────────────────────────────────────────────────────────────
-function relLum([r, g, b]) {
-  const a = [r, g, b].map(toLin);
-  return 0.2126 * a[0] + 0.7152 * a[1] + 0.0722 * a[2];
+/** WCAG relative luminance of sRGB channels in 0..1. */
+export function relativeLuminance(r, g, b) {
+  return 0.2126 * toLin(r) + 0.7152 * toLin(g) + 0.0722 * toLin(b);
+}
+const relLum = ([r, g, b]) => relativeLuminance(r, g, b);
+
+export function contrastFromLuminance(l1, l2) {
+  return (Math.max(l1, l2) + 0.05) / (Math.min(l1, l2) + 0.05);
 }
 /** WCAG 2.x contrast ratio between two colours (strings or [r,g,b]). 1..21. */
 export function contrast(fg, bg) {
-  const l1 = relLum(parseColor(fg)),
-    l2 = relLum(parseColor(bg));
-  const [hi, lo] = l1 >= l2 ? [l1, l2] : [l2, l1];
-  return (hi + 0.05) / (lo + 0.05);
+  return contrastFromLuminance(relLum(parseColor(fg)), relLum(parseColor(bg)));
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
