@@ -1035,6 +1035,10 @@
     {
       "context": "Studio TUI walks (8 jobs × keyboard and mouse × 2 sizes, hit-test)",
       "reason": "S7 EXCLUDED BY DECISION — HELD FOR THE OWNER: studio-tui.yml job `walks`, the Studio TUI usability walks (js/packages/studio-tui/test/walk.test.ts): eight user jobs by keyboard and by mouse at 120x40 and 80x24 and a hit-test, about a minute. Its job-level `if:` skips it when the plan says nothing it reads changed, and a skip reads as green, so requiring it would need an aggregator first; js-tests also runs the same tests through turbo. Whether to gate merges on it is the owner's call. ADDED BY HAND 2026-12-06 (task-11b460db229eb45c)."
+    },
+    {
+      "context": "Studio browser regressions",
+      "reason": "S4 PATHS-FILTERED: studio-browser.yml runs on matching pull requests and all pushes to main. GitHub publishes the check only for those events. The job runs the Studio Playwright regressions and fails if none execute."
     }
   ]
 }
