@@ -22,7 +22,7 @@ import { nearLine, timeLine } from './part-time.mjs'
 
 // A part's limit: 360 s, the same whatever number of parts run at the same time (AT_ONCE in capacity.mjs). It stood
 // at 120 s for each of 3 parts that shared the machine; with fewer at once each part has the machine more to itself,
-// and the limit stays where it stood. A hang is caught sooner, by each step's own limit (STEP_MS in proofs.mjs).
+// and the limit stays where it stood. A hang is caught sooner, by the deadlines on individual browser calls.
 export const PART_MS = 360000
 export const LIGHT_NAMES = ['pressed', 'skins', 'schemes', 'phone', 'noscript']
 
@@ -128,7 +128,7 @@ export async function runCheck({ dir = partsDir, out = outDir, proofFile = proof
     let overlap = null
     const began = performance.now()
     try {
-      await limit((async () => {
+      await limit(async () => {
         if (only.includes('pressed')) ({ light: lights.pressed, steps } = await pressed(ctx, part, skins))
         if (wide) {
           const looks = await skinsAndSchemes(ctx, part, skins, viewPages)
@@ -144,7 +144,7 @@ export async function runCheck({ dir = partsDir, out = outDir, proofFile = proof
         if (checkOverlap || (wide && only.includes('phone'))) {
           overlap = await stageOverlap({ browser, part: part.name, url: pathToFileURL(built.file).href, errors: ctx.errors }, order, skins)
         }
-      })(), PART_MS, `part ${part.name}`)
+      }, PART_MS, `part ${part.name}`)
     } catch (e) {
       ctx.errors.push(String(e.message).split('\n')[0])
     }

@@ -1,3 +1,5 @@
+export const REST_WAIT_MS = 2000
+
 // In-page helpers for the check. installHelpers runs inside the page (it is
 // serialised), so it may not reach anything outside its own body: the lists it reads come in as its argument
 // (LISTS, motion.mjs).
@@ -507,7 +509,7 @@ export function installHelpers(lists) {
       animation advances only when a frame runs), and for `also` (a condition read, empty when it holds). What has
       no end never comes to rest; waiting for it changes nothing. */
   const toRest = async (also = () => null) => {
-    const until = performance.now() + 2000
+    const until = performance.now() + lists.restWaitMs
     while ((moving(true).length || scrolling().length || also()) && performance.now() < until) {
       const was = scroll.count
       // A frame's scroll events come before its animation frame callbacks, so one frame tells a scroll that goes on.

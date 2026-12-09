@@ -3,6 +3,17 @@
 // bound, or the capture is red by name (still, in probes.mjs).
 
 import { deflateSync, inflateSync } from 'node:zlib'
+import { checkPage, limit, withPageCleanup } from './limit.mjs'
+import { REST_WAIT_MS } from './probes.mjs'
+
+// The isolated world waits for rest before the call. Each sample then waits a frame and settles again.
+const TILED_RESTORE_SAMPLES = 11
+const CAPTURE_SAMPLE_TIMEOUT_MS = REST_WAIT_MS + 1000
+const TILED_PLACEMENT_TIMEOUT_MS = REST_WAIT_MS + 2 * CAPTURE_SAMPLE_TIMEOUT_MS
+const TILED_RESTORE_TIMEOUT_MS = REST_WAIT_MS + TILED_RESTORE_SAMPLES * CAPTURE_SAMPLE_TIMEOUT_MS
+const SCREENSHOT_TIMEOUT_MS = 30000
+const screenshot = (page, options) =>
+  limit(() => page.screenshot({ ...options, scale: 'device', caret: 'initial', timeout: 0 }), SCREENSHOT_TIMEOUT_MS, 'capturing a screenshot', page)
 
 /** How many times a capture is taken before the check gives up on it: the first and two more. */
 export const TRIES = 3
@@ -84,6 +95,7 @@ export async function capture(page, world, clip) {
   const shot = inView
     ? { clip: { x: clip.x - vx, y: clip.y - vy, width: clip.w, height: clip.h }, fullPage: false }
     : { clip: { x: clip.x, y: clip.y, width: clip.w, height: clip.h }, fullPage: true }
+  checkPage(page)
   shots.taken++
   // In pieces while that is sound; `first` is where the boxes placed against the view stood on the first try in
   // pieces, which every later one is held to.
@@ -96,6 +108,7 @@ export async function capture(page, world, clip) {
     if (pieces) {
       const t = performance.now()
       const got = await inPieces(page, world, clip, [left, top], first)
+      checkPage(page)
       shots.ms += performance.now() - t
       if (got.unsound) {
         // Not sound in pieces: this try and the ones left are full-page ones, under the same guard.
@@ -109,7 +122,7 @@ export async function capture(page, world, clip) {
       }
       moved = got
     } else {
-      const png = await page.screenshot({ ...shot, scale: 'device', caret: 'initial' })
+      const png = await screenshot(page, shot)
       if (!inView && !drawn) await world(() => (window.__barkFullShot = true))
       const was = await world(async ([left, top]) => {
         if (scrollX === left && scrollY === top) return null
@@ -120,6 +133,7 @@ export async function capture(page, world, clip) {
       }, [left, top])
       if (!was) return png.toString('base64')
       if (!inView && !(await world(pinnedIn, clip))) {
+        checkPage(page)
         shots.moved++
         return png.toString('base64')
       }
@@ -129,6 +143,7 @@ export async function capture(page, world, clip) {
       if (moved.stood) throw new Error(`the check could not read (not a fault of the part): the capture was taken ${TRIES} times, and the last time, taken in pieces of the view, a box placed against the view stood elsewhere once the page was put back: ${moved.stood}`)
       throw new Error(`the check could not read (not a fault of the part): the page moved during the capture ${TRIES} times, from scroll ${left}, ${top} to ${moved.was.join(', ')}`)
     }
+    checkPage(page)
     shots.again++
   }
 }
@@ -184,7 +199,7 @@ export async function captureInk(page, part, { selector, size }) {
     every box placed against the view has stood still for a frame, each stands where it stood on the first try (`first`), and the same top-layer boxes are
     open, or the try ends naming the box (`stood`). Otherwise the pieces are drawn into one PNG of the clip (`png`). */
 async function inPieces(page, world, clip, at, first) {
-  const plan = await world(async ([c, at, keep]) => {
+  const plan = await world(async ([c, at, keep, restoreSamples]) => {
     const h = window.__barkCheck
     const v = visualViewport
     if (v.scale !== 1 || window.__barkFullShot !== true) return { unsound: 'the view is zoomed or not yet drawn' }
@@ -269,7 +284,7 @@ async function inPieces(page, world, clip, at, first) {
     const steady = async (first) => {
       let was = await now()
       if (!stood(first, was)) return was
-      for (let i = 0; i < 10; i++) {
+      for (let i = 1; i < restoreSamples; i++) {
         const here = await now()
         if (!stood(was, here) && was.backdrop === here.backdrop) return here
         was = here
@@ -301,12 +316,12 @@ async function inPieces(page, world, clip, at, first) {
         pieces.push(p)
       }
     return { pieces, view: [v.pageLeft, v.pageTop], most: [root.scrollWidth - innerWidth, root.scrollHeight - innerHeight], hidden: h.layersHidden?.() ?? false }
-  }, [clip, at, !first.kept])
+  }, [clip, at, !first.kept, TILED_RESTORE_SAMPLES])
   first.kept ||= Boolean(plan.pieces || plan.stood)
   if (plan.unsound || plan.was || plan.stood) return plan
   const taken = []
   let ended = null
-  try {
+  await withPageCleanup(page, async () => {
     // The pieces inside the view first, where the page is; then each other one.
     for (const p of [...plan.pieces.filter((p) => p.home), ...plan.pieces.filter((p) => !p.home)]) {
       const place = p.home
@@ -346,12 +361,12 @@ async function inPieces(page, world, clip, at, first) {
               await k.settled()
             }
             return { view: [v.pageLeft, v.pageTop], scroll: [scrollX, scrollY] }
-          }, [p, plan.most, plan.hidden])
+          }, [p, plan.most, plan.hidden], TILED_PLACEMENT_TIMEOUT_MS, 'placing a capture tile')
       if (place.unsound || place.stood) {
         ended = place
         break
       }
-      const png = await page.screenshot({ clip: { x: p.x - place.view[0], y: p.y - place.view[1], width: p.w, height: p.h }, fullPage: false, scale: 'device', caret: 'initial' })
+      const png = await screenshot(page, { clip: { x: p.x - place.view[0], y: p.y - place.view[1], width: p.w, height: p.h }, fullPage: false })
       const was = await world((scroll) => (scrollX === scroll[0] && scrollY === scroll[1] ? null : [scrollX, scrollY]), place.scroll ?? at)
       if (was) {
         ended = { was }
@@ -359,7 +374,7 @@ async function inPieces(page, world, clip, at, first) {
       }
       taken.push({ ...p, png: png.toString('base64') })
     }
-  } finally {
+  }, async () => {
     // The page back where it was, at rest, and every box placed against the view where it stood on the first try.
     const back = await world(async (at) => {
       const k = window.__barkPieces
@@ -369,9 +384,9 @@ async function inPieces(page, world, clip, at, first) {
       }
       if (scrollX !== at[0] || scrollY !== at[1]) scrollTo({ left: at[0], top: at[1], behavior: 'instant' })
       return k.stood(k.first, await k.steady(k.first))
-    }, at)
+    }, at, TILED_RESTORE_TIMEOUT_MS, 'restoring scroll after a tiled capture')
     if (back && !ended?.was) ended = { stood: back }
-  }
+  })
   if (ended) return ended
   // The pieces drawn into one picture of the clip, at the scale they were taken at.
   return { png: join(clip, taken) }
