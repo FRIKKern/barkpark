@@ -1208,6 +1208,7 @@ defmodule Barkpark.Plugins.Capabilities do
         default_output: "table",
         scoped_prefix: "/w/:workspace_slug/p/:project_slug"
       ),
+      Barkpark.Plugins.Capabilities.SyncCommands.changes(),
       core_cmd(
         "doc.revision",
         "doc",

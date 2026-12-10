@@ -364,7 +364,7 @@ deploy: ## Deploy: pull main — the .githooks/post-merge hook does the clean re
 	    echo ">> Pulled, but the outcome record is unreadable ('$$outcome'). Refusing to claim a deploy."; \
 	    exit 1 ;; \
 	esac; \
-	echo ">> Pulled. The post-merge hook cleaned _build/prod, recompiled and restarted (recorded outcome: $$outcome)."; \
+	echo ">> Pulled. The post-merge hook rebuilt aside in api/_build_next, swapped it into api/_build/prod and restarted (recorded outcome: $$outcome)."; \
 	code=000; i=0; \
 	while [ "$$i" -lt "$(BP_DEPLOY_POLL_ATTEMPTS)" ]; do \
 	  code="$$(bash -c '. scripts/lib/bp-curl.sh; bp_curl_code -s -o /dev/null --max-time 5 http://localhost:4000/status.json' 2>/dev/null || echo 000)"; \

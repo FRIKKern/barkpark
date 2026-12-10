@@ -2814,6 +2814,8 @@ defmodule BarkparkWeb.Router do
     pipe_through([:api, :require_token, :api_grant_read])
 
     get("/listen/:dataset", ListenController, :listen)
+    # The changed-since cursor (#36447): listen's replay as one JSON page, same gates.
+    get("/changes/:dataset", ChangesController, :index)
   end
 
   scope "/v1/data", BarkparkWeb do
@@ -3989,6 +3991,7 @@ defmodule BarkparkWeb.Router do
     get("/v1/data/schedules/:dataset", ScheduleController, :index)
 
     get("/v1/data/listen/:dataset", ListenController, :listen)
+    get("/v1/data/changes/:dataset", ChangesController, :index)
     # @sanity/client's listen() at its own dated apiVersion (`/v2025-02-19/…`,
     # `/vX/…`): the same stream, the same gates (task-e5af22d327a92a44).
     get("/v:api_version/data/listen/:dataset", ListenController, :listen)

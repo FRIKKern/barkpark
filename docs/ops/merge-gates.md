@@ -381,7 +381,9 @@ push-to-main run.
 
 `barkdown-parity.yml` uses the same pattern. Its dispatcher selects the parity
 rows for Paper editor source, bundle or PortableDoc changes and edits to the
-workflow itself.
+workflow itself. The rows run the committed bundle, so the job first runs
+`npm run sync:barkpark:check`: an editor source change without a rebuilt
+bundle turns the gate red (#36457).
 
 **The dispatcher pays for it.** Every PR starts the workflow, so it must be cheap
 and must never publish a silent `false`: two exits, no third — FAIL on an

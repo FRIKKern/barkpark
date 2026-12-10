@@ -25,7 +25,7 @@
 //
 // Run: node ../paper-editor-host-tests/__desk_presence_hints.test.mjs
 import assert from "node:assert/strict";
-import { dumpChromeDom } from "../paper-editor/hosts/chrome-process.mjs";
+import { dumpChromeDom } from "../../../tooling/chrome/process.mjs";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import http from "node:http";
 import { homedir } from "node:os";

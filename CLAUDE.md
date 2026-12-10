@@ -55,7 +55,7 @@ Content instance: guerrilla `157.180.90.121` · control plane: barkpark-cp `178.
 
 ## Quick commands
 
-`make update` (**local**: pull + diff-driven refresh of bp/deps/migrations + digest — use instead of bare `git pull`) · `make doctor` (**local**: read-only staleness report — behind? bp stale? migrations pending?) · `make dev` (local tmux: Phoenix + TUI) · `make deploy` (server: `git pull` — the `.githooks/post-merge` hook does the clean rebuild + restart) · `make rebuild` (nuke `_build/prod` + recompile + restart) · `make logs`. Local setup: `docs/setup/SETUP.md`.
+`make update` (**local**: pull + diff-driven refresh of bp/deps/migrations + digest — use instead of bare `git pull`) · `make doctor` (**local**: read-only staleness report — behind? bp stale? migrations pending?) · `make dev` (local tmux: Phoenix + TUI) · `make deploy` (server: `git pull` — the `.githooks/post-merge` hook does the clean rebuild + restart) · `make rebuild` (build aside in `api/_build_next`, migrate, swap, restart) · `make logs`. Local setup: `docs/setup/SETUP.md`.
 
 Smoke test. A 200 proves the box ANSWERS, never that your merge shipped — ask which commit:
 

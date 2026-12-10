@@ -45,6 +45,7 @@ on:
       # they read, and reds when one is not matched here, or when an entry
       # here matches nothing they read. Both arms must stay identical.
       # (#16022: a sink moved without this list and main was red for 14 h.)
+      - "tooling/chrome/process.mjs"
       - "api/assets/paper-surface/**"
       - "design/paper-editor-mirror.mjs"
       # __modal_focus_guard.test.mjs scans every script in this folder, so a
@@ -87,6 +88,7 @@ on:
       # they read, and reds when one is not matched here, or when an entry
       # here matches nothing they read. Both arms must stay identical.
       # (#16022: a sink moved without this list and main was red for 14 h.)
+      - "tooling/chrome/process.mjs"
       - "api/assets/paper-surface/**"
       - "design/paper-editor-mirror.mjs"
       # __modal_focus_guard.test.mjs scans every script in this folder, so a

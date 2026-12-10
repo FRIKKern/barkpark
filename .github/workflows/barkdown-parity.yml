@@ -126,6 +126,17 @@ jobs:
           node-version: '22'
       - name: npm 11 (the lockfiles are written by npm 11; npm 10's ci demands optional peers it never installs)
         run: npm install -g npm@11
+      # The rows run the editor from the committed bundle that Phoenix serves, never from
+      # api/assets/paper-editor. Without this step a PR that changed only the editor source ran
+      # every row against the old bundle and stayed green (#36457). The check builds the package
+      # into a temporary directory and fails when any committed sink differs, so the rows below
+      # only ever see a bundle that matches the source. Fix a red here with
+      # `cd api/assets/paper-editor && npm run sync:barkpark:write` and commit the result.
+      - name: Editor bundle matches its source (npm run sync:barkpark:check)
+        working-directory: barkpark/api/assets/paper-editor
+        run: |
+          npm ci --no-audit --no-fund
+          npm run sync:barkpark:check
       - name: Cache deps and build
         uses: actions/cache@v6
         with:

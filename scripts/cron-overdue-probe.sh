@@ -353,7 +353,7 @@ poll_sleep() { printf '%s' "${CRON_PROBE_POLL_SLEEP:-5}"; }
 # three of them deliberately carry no push: arm (pds-scratch-round-trip and
 # release-curator-draft have none at all), which is exactly the case
 # check_fallbacks would wrongly demand a trigger for if they were critical.
-DEFAULT_TABLE='absent-context-census.yml|periodic|360|2026-09-03: 6 h absence audit; 2026-09-23 (task-a0abaae6f64c0a9c): the cron is now its FLOOR, beside a workflow_run leg on the four required-context producers and a self re-arm, so a fresh run usually exists long before 6 h. Its harness (absent-context-census.test.sh §7) still forbids a pull_request arm, and it has no push arm, so a 6 h tolerance on the floor stays correct.
+DEFAULT_TABLE='absent-context-census.yml|periodic|15|2026-12-10 (#36324): the 15-minute schedule seeds or restarts the absence audit. A self-dispatch after the hold keeps the audit running between cron deliveries.
 breakglass-watch.yml|critical|30|2026-09-03: watches whether branch protection was broken open. Carries push: branches [main] — cron silence cannot hide an unrestored breakglass across a merge.
 chronicle-paper.yml|report|1440|2026-09-03: nightly narrative digest. A late chronicle is a late chronicle.
 cli-release-cadence.yml|periodic|1440|2026-12-10: daily CLI release cadence check at 09:14 UTC and manual dispatch. A late delivery delays the advisory reminder.

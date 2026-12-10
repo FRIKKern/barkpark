@@ -149,7 +149,7 @@
 #   scripts/absent-context-census.sh --fixtures <dir> --now <iso>   # hermetic
 #
 # HERMETIC MODE reads these files from --fixtures and touches no network:
-#   prs.json              gh pr list --json number,headRefOid,updatedAt
+#   prs.json              gh pr list --json number,headRefOid,updatedAt,mergeable,title,isDraft,author,createdAt
 #   checkruns-<sha>.json  repos/:o/:r/commits/<sha>/check-runs
 #   runs-<sha>.json       repos/:o/:r/actions/runs?head_sha=<sha>
 #   jobs-<run id>.json    repos/:o/:r/actions/runs/<id>/jobs
@@ -229,17 +229,8 @@ ABSENT_ROWS=0
 STALE_ROWS=0
 UNKNOWN_ROWS=0
 PENDING_ROWS=0
-# THE RE-ARM SIGNAL (task-a0abaae6f64c0a9c). The in-flight rows whose producing
-# run was created and has dispatched NOTHING yet. Every other in-flight row ends
-# in a producer COMPLETION, and a completion is an event the workflow's
-# `workflow_run` leg already listens to. This population is the one that can
-# leave in silence: it concludes `startup_failure` (measured: GitHub creates NO
-# workflow_run event for that conclusion) or it never leaves the queue at all
-# and ages into ZOMBIED. No event will ever announce either, so the workflow
-# reads this count and, while it is non-zero, dispatches the census again one
-# cycle later — the census re-checks a condition for as long as it holds, which
-# is a level trigger built out of the only thing that knows the condition
-# exists. It is never a finding and never moves the exit code.
+# Diagnostic count of non-terminal producer runs that have started no jobs.
+# A later scan can see them conclude startup_failure or age into ZOMBIED.
 UNDISPATCHED_YOUNG_ROWS=0
 # THE NOTIFY KEY'S INPUT (task-a0abaae6f64c0a9c). One token per head carrying an
 # ABSENT row: `pr<N>` for an open pull request, `sha<9 hex>` under --sha. The
@@ -388,13 +379,35 @@ fixture() { # <name> — path, or empty if absent
 # absence of the field can only make the census LOUDER, never quieter.
 read_open_prs() {
   local f
-  if [ -n "$FIXTURES" ]; then
-    f="$(fixture prs.json)" || { warn "fixtures mode: missing prs.json"; return 1; }
-    jq -c '.[] | {number, sha: .headRefOid, updated_at: .updatedAt, mergeable: (.mergeable // "UNKNOWN")}' "$f"
+  {
+    if [ -n "$FIXTURES" ]; then
+      f="$(fixture prs.json)" || { warn "fixtures mode: missing prs.json"; return 1; }
+      cat "$f"
+    else
+      gh pr list --repo "$REPO" --state open --limit 100 \
+        --json number,headRefOid,updatedAt,mergeable,title,isDraft,author,createdAt 2>/dev/null
+    fi
+  } | jq -c '.[] | {number, sha: .headRefOid, updated_at: .updatedAt,
+    mergeable: (.mergeable // "UNKNOWN"), title, isDraft, author: .author.login, createdAt}'
+}
+
+parked_class() { # <pr row>
+  local row="$1" created_at created
+  if [ "$(jq -r '.isDraft' <<<"$row")" = "true" ]; then
+    echo DRAFT
+  elif [[ "$(jq -r '.title // empty' <<<"$row")" == HOLD* ]]; then
+    echo HOLD
   else
-    gh pr list --repo "$REPO" --state open --limit 100 \
-      --json number,headRefOid,updatedAt,mergeable 2>/dev/null \
-      | jq -c '.[] | {number, sha: .headRefOid, updated_at: .updatedAt, mergeable: (.mergeable // "UNKNOWN")}'
+    case "$(jq -r '.author // empty' <<<"$row")" in
+      app/dependabot|'dependabot[bot]')
+        created_at="$(jq -r '.createdAt // empty' <<<"$row")"
+        if [[ "$created_at" == ????-??-??T??:??:??Z ]] \
+           && created="$(iso_to_epoch "$created_at")" \
+           && [ "$((NOW_EPOCH - created))" -gt "$((7 * 24 * 3600))" ]; then
+          echo DEPENDABOT_OLDER_THAN_7_DAYS
+        fi
+        ;;
+    esac
   fi
 }
 
@@ -676,8 +689,8 @@ class_remedy() { # <class>
   esac
 }
 
-census_head() { # <sha> <label> <pr-updated-at> <mergeable>
-  local sha="$1" label="$2" mergeable="${4:-UNKNOWN}"
+census_head() { # <sha> <label> <pr-updated-at> <mergeable> [parked class]
+  local sha="$1" label="$2" mergeable="${4:-UNKNOWN}" parked="${5:-}"
   local checks runs names oldest_queued anchor anchor_label
 
   if ! checks="$(read_check_runs "$sha")"; then
@@ -854,6 +867,7 @@ census_head() { # <sha> <label> <pr-updated-at> <mergeable>
         [ "$class" = "UNDISPATCHED_YOUNG" ] && UNDISPATCHED_YOUNG_ROWS=$((UNDISPATCHED_YOUNG_ROWS + 1))
         ;;
       *)
+        [ -z "$parked" ] || continue
         say "ABSENT   $label  head $sha"
         say "         context \"$ctx\" renders nowhere on this head"
         say "         class   $class"
@@ -939,11 +953,16 @@ else
     else
       LIVE_HEADS="$LIVE_HEADS $(jq -r '.sha' <<<"$row")"
     fi
+    pr_label="PR #$(jq -r '.number' <<<"$row")"
+    parked="$(parked_class "$row")"
+    if [ -n "$parked" ]; then
+      say "NOTICE   $pr_label  class $parked — required-context absences are advisory"
+    fi
     census_head \
       "$(jq -r '.sha' <<<"$row")" \
-      "PR #$(jq -r '.number' <<<"$row")" \
+      "$pr_label" \
       "$(jq -r '.updated_at' <<<"$row")" \
-      "$(jq -r '.mergeable // "UNKNOWN"' <<<"$row")"
+      "$(jq -r '.mergeable // "UNKNOWN"' <<<"$row")" "$parked"
   done <<<"$PRS"
   MAIN_HEAD="$(read_main_head)" || MAIN_HEAD=""
   if [ -n "$MAIN_HEAD" ]; then
@@ -1100,7 +1119,7 @@ fi
 if [ "$ABSENT_ROWS" -gt 0 ]; then
   say "VERDICT  absence limb : SCREAM — $ABSENT_ROWS required context(s) render nowhere on an open head and are not self-resolving"
 else
-  say "VERDICT  absence limb : clean — every required context is rendered, or its producing run is still working on it"
+  say "VERDICT  absence limb : clean — no actionable required-context absences"
 fi
 if [ "$STALE_ROWS" -gt 0 ]; then
   say "VERDICT  queue limb   : SCREAM — $STALE_ROWS queued run(s) older than ${STALE_QUEUE_HOURS}h with a live remedy (re-run or cancel)"
@@ -1116,7 +1135,7 @@ fi
 say ""
 say "SUMMARY  absent=$ABSENT_ROWS  stale-queued=$STALE_ROWS  unknown=$UNKNOWN_ROWS  in-flight=$PENDING_ROWS  orphaned=$ORPHAN_ROWS  phantom-queued=$PHANTOM_ROWS"
 # Its own line, not a seventh SUMMARY field: readers already parse SUMMARY.
-say "CADENCE  undispatched-young=$UNDISPATCHED_YOUNG_ROWS  (non-zero = re-arm: a producer run exists that can end without emitting any event)"
+say "CADENCE  undispatched-young=$UNDISPATCHED_YOUNG_ROWS  (producer runs created with no jobs dispatched)"
 
 # ── the notify keys ──────────────────────────────────────────────────────────
 # THE KEY IDENTIFIES THE FINDING, NOT THE WORKFLOW. scripts/file-ci-failure-issue.sh
@@ -1158,12 +1177,10 @@ notify_keys
 say "NOTIFY   absence-key=${ABSENT_KEY:-none}  queue-key=${QUEUE_KEY:-none}"
 
 # The workflow reads these as step outputs. Opt-in, so a hermetic harness run
-# inside a CI step never writes into that step's outputs by accident. ALL THREE
-# are written on every run, empty included, so a retried census overwrites the
-# first attempt's values rather than inheriting them.
+# inside a CI step never writes into that step's outputs by accident. Write
+# both keys even when empty so a retry overwrites the first attempt's values.
 if [ "${ABSENT_CENSUS_EMIT_OUTPUT:-}" = "1" ] && [ -n "${GITHUB_OUTPUT:-}" ]; then
   {
-    echo "undispatched_young=$UNDISPATCHED_YOUNG_ROWS"
     echo "absent_key=$ABSENT_KEY"
     echo "queue_key=$QUEUE_KEY"
   } >> "$GITHUB_OUTPUT"

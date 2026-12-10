@@ -38,16 +38,37 @@ defmodule Barkpark.Plugins.Barkifact.ContractTest do
     assert Barkifact.owned_schema_types() == ["barkifact"]
   end
 
-  test "the plugin advertises exactly its seven project API routes" do
-    routes = Barkifact.register_routes(%{})
-    assert length(routes) == 7
+  test "the plugin advertises exactly its eight project API routes" do
+    {routes, browser} =
+      Enum.split_with(Barkifact.register_routes(%{}), fn {_, _, _, _, opts} ->
+        opts[:auth] == :scoped_api_root
+      end)
+
+    assert length(routes) == 8
+
+    # Studio confirmation and the shell use the browser pipelines.
+    assert [
+             {:get, "/barkifacts", Barkifact.DeleteConfirmation, :index, [auth: :public]},
+             {:get, "/barkifacts/:id/delete", Barkifact.DeleteConfirmation, :show,
+              [auth: :public]},
+             {:post, "/barkifacts/:id/delete", Barkifact.DeleteConfirmation, :confirm,
+              [auth: :public]},
+             {:get, "/a/:id", Barkifact.Shell, :show, [auth: :browser_root]},
+             # `log: false`: the frame path carries a capability token.
+             {:get, "/a/:id/frame/:token/*path", Barkifact.Shell, :frame,
+              [auth: :browser_root, log: false]}
+           ] = browser
+
+    for route <- browser, elem(route, 4)[:auth] == :browser_root do
+      assert BarkparkWeb.Router.Plugins.check_browser_root!(route) == :ok
+    end
 
     assert Enum.all?(routes, fn {_, "/barkifacts" <> _, _, _, opts} ->
              opts[:auth] == :scoped_api_root
            end)
 
     commands = Barkifact.cli_commands()
-    assert length(commands) == 7
+    assert length(commands) == 8
 
     assert MapSet.new(commands, &{&1.http.method, &1.http.path_template}) ==
              MapSet.new(routes, fn {method, path, _, _, _} ->
@@ -56,8 +77,9 @@ defmodule Barkpark.Plugins.Barkifact.ContractTest do
 
     for command <- commands do
       assert command.scoped_prefix == "/w/:workspace_slug/p/:project_slug"
-      assert command.writes == (command.http.method != "GET")
-      assert command.auth_tier == if(command.writes, do: "scoped_write", else: "scoped_read")
+      assert command.writes == command.http.method in ["POST", "PUT"]
+      write_tier = command.writes || command.verb == "delete"
+      assert command.auth_tier == if(write_tier, do: "scoped_write", else: "scoped_read")
     end
   end
 
@@ -72,7 +94,8 @@ defmodule Barkpark.Plugins.Barkifact.ContractTest do
           {"", "post", "201", "Receipt"},
           {"", "get", "200", "List"},
           {"/{id}", "put", "200", "Receipt"},
-          {"/{id}", "delete", "200", "Deleted"},
+          {"/{id}", "delete", "202", "DeleteConfirmation"},
+          {"/{id}/rollback", "post", "200", "Receipt"},
           {"/{id}/versions", "get", "200", "Versions"}
         ] do
       operation = paths[root <> suffix][method]
@@ -88,7 +111,8 @@ defmodule Barkpark.Plugins.Barkifact.ContractTest do
           {"put", "/{id}"},
           {"delete", "/{id}"},
           {"get", "/{id}/files"},
-          {"get", "/{id}/versions"}
+          {"get", "/{id}/versions"},
+          {"post", "/{id}/rollback"}
         ] do
       operation = paths[root <> suffix][method]
       assert %{"in" => "query"} = Enum.find(operation["parameters"], &(&1["name"] == "dataset"))
@@ -97,11 +121,12 @@ defmodule Barkpark.Plugins.Barkifact.ContractTest do
 
     assert paths[root]["get"]["responses"]["422"]
     assert paths[root]["post"]["responses"]["422"]
-    refute paths[root]["post"]["responses"]["200"]
+    assert paths[root]["post"]["responses"]["200"]
+    assert paths[root <> "/{id}/rollback"]["post"]["responses"]["409"]
 
     for {suffix, method, component, required} <- [
-          {"", "post", "PublishInput", "entry"},
-          {"/{id}", "put", "UpdateInput", "ifRev"}
+          {"", "post", "PublishInput", []},
+          {"/{id}", "put", "UpdateInput", ["ifRev"]}
         ] do
       assert %{"application/json" => %{"schema" => %{"$ref" => ref}}} =
                paths[root <> suffix][method]["requestBody"]["content"]
@@ -109,7 +134,7 @@ defmodule Barkpark.Plugins.Barkifact.ContractTest do
       assert ref == "#/components/schemas/Barkifact" <> component
       schemas = spec["components"]["schemas"]
       input = schemas["Barkifact" <> component]
-      assert input["required"] == [required]
+      assert input["required"] == required
 
       assert input["properties"]["contract"]["anyOf"] == [
                %{"$ref" => "#/components/schemas/BarkifactContractInput"},
@@ -158,12 +183,12 @@ defmodule Barkpark.Plugins.Barkifact.ContractTest do
     end
   end
 
-  test "the plugin adds no workers, tabs, or sandbox handler" do
+  test "the plugin adds no workers or tabs, and serves the sandbox host with its frame" do
     assert Barkifact.register_workers(nil) == []
     assert Barkifact.oban_crontab() == []
     assert Barkifact.top_menu_entries() == []
     assert Barkifact.desk_items("production") == []
-    assert Barkifact.sandbox_host_handler() == nil
+    assert Barkifact.sandbox_host_handler() == Barkifact.Frame
   end
 
   test "a new workspace starts with Barkifact off and can turn it on and off" do

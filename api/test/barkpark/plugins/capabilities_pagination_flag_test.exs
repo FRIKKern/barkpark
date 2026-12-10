@@ -559,6 +559,9 @@ defmodule Barkpark.Plugins.CapabilitiesPaginationFlagTest do
     "BarkparkWeb.AuditController.index" =>
       {:signalled,
        "keyset: next_cursor (null on the last page), passed back as ?cursor=; walked in audit_controller_test.exs"},
+    "BarkparkWeb.ChangesController.index" =>
+      {:signalled,
+       "keyset: has_more + cursor (the last event scanned), passed back as ?since=; walked in changes_controller_test.exs"},
     "BarkparkWeb.PulseController.recent" =>
       {:signalled, "keyset: Pulse.recent/3 returns next (pass back as since) and total"},
     "BarkparkWeb.ScheduleController.index" =>
