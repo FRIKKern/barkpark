@@ -7,7 +7,8 @@ defmodule BarkparkWeb.ChatRegisteredHostSeatTest do
 
   The rule now (owner ruling on #28693): a create or a turn on a
   registered-host session passes for an owner or admin seat in the session's
-  workspace, or for an api token whose `owner_user_id` is a workspace owner.
+  workspace, or for an api token whose `owner_user_id` is a workspace owner and
+  who minted it for itself (`self_minted`).
   Everything else is a 403 `host_admin_required`. A token with no
   `owner_user_id` gets nothing from the second arm; a Connector (chat) token is
   minted with none today. Every session also records who created it (`created_by`).
@@ -201,9 +202,15 @@ defmodule BarkparkWeb.ChatRegisteredHostSeatTest do
 
   # ── a member-seat token held for a user ────────────────────────────────────
 
-  test "a member-seat token whose owner_user_id is a workspace owner creates and sends",
+  test "a member-seat token a workspace owner minted for itself creates and sends",
        %{ws: ws, host: host, owner_user: owner_user} do
-    {raw, token} = mint!(["read", "chat"], ws.id, owner_user_id: owner_user.id)
+    {raw, token} =
+      mint!(["read", "chat"], ws.id,
+        owner_user_id: owner_user.id,
+        minted_by_user_id: owner_user.id
+      )
+
+    assert token.self_minted
     assert TenancyAuth.membership_role(token, ws.id) == "member"
 
     assert_drives!(raw, token, host)
@@ -227,6 +234,78 @@ defmodule BarkparkWeb.ChatRegisteredHostSeatTest do
 
     # The token's session is owned by `other`, where the user holds no seat.
     assert refused?(create(raw, host_body(host)))
+  end
+
+  # ── whose token it is: the owner's own, or one minted for the owner ─────────
+
+  defp mint_app_token!(bearer_raw, email, ws) do
+    json_conn(bearer_raw)
+    |> post("/v1/auth/app-tokens", Jason.encode!(%{email: email, workspace: ws.slug}))
+    |> json_response(201)
+    |> Map.fetch!("token")
+  end
+
+  defp host_session(ws), do: %{execution_target: "registered_host", owner_workspace_id: ws.id}
+
+  test "a token minted by another caller is not the owner's own token",
+       %{ws: ws, host: host, owner_user: owner_user} do
+    # A listed operator may mint for another user; the token it mints is still
+    # not that user's own.
+    {minter_raw, minter} = mint!(["read", "write", "admin"], default_workspace_id!())
+    Application.put_env(:barkpark, :operator_token_ids, [minter.id])
+
+    raw = mint_app_token!(minter_raw, owner_user.email, ws)
+    {:ok, token} = Auth.verify_token(raw)
+    assert token.owner_user_id == owner_user.id
+    assert TenancyAuth.membership_role(token, ws.id) == "member"
+
+    assert HostExecutionGate.authorize_turn(token, host_session(ws)) ==
+             {:error, :host_admin_required}
+
+    assert refused?(create(raw, host_body(host)))
+    assert sessions_on(host) == 0
+  end
+
+  test "a token stamped with an owner but no record of who minted it is not the owner's own",
+       %{ws: ws, owner_user: owner_user} do
+    {_raw, token} = mint!(["read", "chat"], ws.id, owner_user_id: owner_user.id)
+
+    assert HostExecutionGate.authorize_turn(token, host_session(ws)) ==
+             {:error, :host_admin_required}
+  end
+
+  test "an app token the owner minted for itself creates and sends",
+       %{ws: ws, host: host, owner_user: owner_user} do
+    {own_admin_raw, _} =
+      mint!(["read", "write", "admin"], default_workspace_id!(), owner_user_id: owner_user.id)
+
+    raw = mint_app_token!(own_admin_raw, owner_user.email, ws)
+    {:ok, token} = Auth.verify_token(raw)
+    assert token.owner_user_id == owner_user.id
+
+    assert_drives!(raw, token, host)
+  end
+
+  test "the owner's own personal access token passes the gate",
+       %{ws: ws, owner_user: owner_user} do
+    {:ok, session_raw} = Accounts.create_user_session_token(owner_user)
+
+    body =
+      json_conn(session_raw)
+      |> post(
+        "/v1/auth/tokens",
+        Jason.encode!(%{
+          name: "laptop",
+          workspace: ws.slug,
+          current_password: "correct-horse-battery"
+        })
+      )
+      |> json_response(201)
+
+    {:ok, pat} = Auth.verify_token(body["token"])
+    assert pat.owner_user_id == owner_user.id
+    assert TenancyAuth.membership_role(pat, ws.id) == "member"
+    assert HostExecutionGate.authorize_turn(pat, host_session(ws)) == :ok
   end
 
   # ── the seats that pass ────────────────────────────────────────────────────

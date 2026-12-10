@@ -18,7 +18,16 @@ defmodule BarkparkWeb.AppTokenOperatorLabelTest do
 
   setup do
     admin_raw = "app-label-admin-#{System.unique_integer([:positive])}"
-    {:ok, _} = Auth.create_token(admin_raw, "admin", "production", ["read", "write", "admin"])
+    # An admin seat in the Default workspace: its no-workspace mint for another
+    # user lands where it administers by its own seat.
+    {:ok, _} =
+      Auth.create_token(
+        admin_raw,
+        "admin",
+        "production",
+        ["read", "write", "admin"],
+        Barkpark.Tenancy.get_default_workspace().id
+      )
 
     op_raw = "app-label-op-#{System.unique_integer([:positive])}"
     {:ok, op} = Auth.create_token(op_raw, "operator", "production", ["read", "write", "admin"])

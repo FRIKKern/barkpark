@@ -1136,7 +1136,9 @@ defmodule Barkpark.Auth do
   defp insert_successor(%ApiToken{} = old, raw, forced_cloud?, expires_at) do
     label = if forced_cloud?, do: @cloud_admin_label <> " (rotated)", else: old.label
 
-    %ApiToken{dataset_id: old.dataset_id}
+    # Rotation is owner-only for an owned token (`owner_may_rotate/2`), so the
+    # successor keeps the predecessor's `self_minted`.
+    %ApiToken{dataset_id: old.dataset_id, self_minted: old.self_minted}
     |> ApiToken.changeset(%{
       token_hash: ApiToken.hash_token(raw),
       label: label,
@@ -1600,6 +1602,10 @@ defmodule Barkpark.Auth do
     * `:id` — the row id to use instead of a generated one. The seed admin
       token takes it from `BARKPARK_SEED_ADMIN_TOKEN_ID`, so the operator can
       list the id in `BARKPARK_OPERATOR_TOKEN_IDS` before the first boot.
+    * `:owner_user_id` — the user this credential is FOR.
+    * `:minted_by_user_id` — the user who performed the mint, when a user did.
+      The row's `self_minted` is true only when it equals `:owner_user_id`
+      (`self_minted?/1`).
   """
   def create_token(raw_token, label, dataset, permissions, workspace_id \\ nil, opts \\ []) do
     ws_id = workspace_id
@@ -1628,7 +1634,7 @@ defmodule Barkpark.Auth do
         owner_user_id: Keyword.get(opts, :owner_user_id)
       }
 
-      base = %ApiToken{id: Keyword.get(opts, :id)}
+      base = %ApiToken{id: Keyword.get(opts, :id), self_minted: self_minted?(opts)}
 
       insert = fn ->
         if is_nil(ws_id) do
@@ -1978,6 +1984,15 @@ defmodule Barkpark.Auth do
     |> Repo.update()
   end
 
+  # A token is SELF-MINTED only when a user minted it for that same user. Both
+  # ids come from the server side of the mint (the session user, the bearer's
+  # owner), never from a request body. Anything else, a missing minter
+  # included, is false.
+  defp self_minted?(opts) do
+    owner = Keyword.get(opts, :owner_user_id)
+    is_binary(owner) and Keyword.get(opts, :minted_by_user_id) == owner
+  end
+
   defp insert_token_with_membership(base, token_attrs, ws_id, permissions) do
     role = SeatTokens.membership_role(token_attrs[:seat_scope], permissions)
 
@@ -2126,7 +2141,8 @@ defmodule Barkpark.Auth do
   (default `"production"`), `:created_by`, `:ttl` (seconds; `nil` = never;
   default 30 days; over 365 days is refused, never clamped), `:owner_user_id` (bind the token to a
   USER identity — set ONLY by the session-gated self-mint, hard-bound to the
-  authenticated caller; never a client-supplied value).
+  authenticated caller; never a client-supplied value), `:minted_by_user_id`
+  (the session user; the row is `self_minted` when it equals `:owner_user_id`).
 
   `:expires_at` (task-9d2cdfae246cc486) — a caller-REQUESTED expiry
   (`TokenExpiry.request()`: `nil` | a `DateTime.t()`), taking precedence over
@@ -2180,11 +2196,13 @@ defmodule Barkpark.Auth do
         owner_user_id: Keyword.get(opts, :owner_user_id)
       }
 
+      base = %ApiToken{self_minted: self_minted?(opts)}
+
       result =
         if is_nil(ws_id) do
-          insert_api_token(%ApiToken{}, token_attrs)
+          insert_api_token(base, token_attrs)
         else
-          insert_token_with_membership(%ApiToken{}, token_attrs, ws_id, permissions)
+          insert_token_with_membership(base, token_attrs, ws_id, permissions)
         end
 
       with {:ok, token} <- result, do: {:ok, {raw, token}}

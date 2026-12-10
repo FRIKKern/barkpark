@@ -25,6 +25,7 @@ defmodule BarkparkWeb.AppTokenRevokeTest do
   # rest of the run. Start from an unspent table.
   setup :reset_rate_limiter!
 
+  import Barkpark.OperatorAllowlistFixtures
   import Barkpark.TenancyFixtures
 
   alias Barkpark.Auth
@@ -38,8 +39,15 @@ defmodule BarkparkWeb.AppTokenRevokeTest do
 
     admin = "revoke-admin-#{System.unique_integer([:positive])}"
     reader = "revoke-reader-#{System.unique_integer([:positive])}"
-    {:ok, _} = Auth.create_token(admin, "revoke-admin", @dataset, ["read", "write", "admin"])
+
+    {:ok, admin_tok} =
+      Auth.create_token(admin, "revoke-admin", @dataset, ["read", "write", "admin"])
+
     {:ok, _} = Auth.create_token(reader, "revoke-reader", @dataset, ["read"])
+    # This admin stands in for the Cloud control plane's stored credential,
+    # which mints for other users into workspaces it holds no seat in: the
+    # platform operator's mint, so it is on the operator allowlist.
+    list_operator!(admin_tok)
 
     %{admin: admin, reader: reader}
   end
