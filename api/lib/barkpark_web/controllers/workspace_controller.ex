@@ -555,7 +555,10 @@ defmodule BarkparkWeb.WorkspaceController do
   # an arm that returned before the release would strand the slot until the
   # request process died.
   defp stream_bundle(conn, %Tenancy.Workspace{} = workspace, params) do
-    with {:ok, path} <- export_bundle(workspace, params) do
+    # Credentials ride only an export a listed operator asked for (#36451 R5).
+    credentials? = RequirePlatformOperator.listed?(conn.assigns[:api_token])
+
+    with {:ok, path} <- export_bundle(workspace, params, credentials?) do
       deliver_bundle(conn, path, export_filename(params, workspace))
     else
       {:error, {:export_scope, reason, message}} ->
@@ -664,7 +667,7 @@ defmodule BarkparkWeb.WorkspaceController do
   # The engine RAISES on an unresolvable scope opt (a scope mistake must never
   # resolve silently into a wrong bundle); the HTTP edge turns that into an
   # honest 422 envelope instead of a 500.
-  defp export_bundle(workspace, params) do
+  defp export_bundle(workspace, params, credentials?) do
     opts =
       [
         profile: params["profile"],
@@ -672,6 +675,7 @@ defmodule BarkparkWeb.WorkspaceController do
         source_server: params["source_server"]
       ]
       |> Enum.reject(fn {_k, v} -> is_nil(v) end)
+      |> Keyword.put(:credentials, credentials?)
 
     # Test-only fault seam (mirrors `:export_copy_fault` / `:import_fault` in the
     # engine): when configured, the export RETURNS the given `{:error, term}`
