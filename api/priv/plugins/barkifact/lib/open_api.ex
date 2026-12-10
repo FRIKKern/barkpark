@@ -17,7 +17,8 @@ defmodule Barkpark.Plugins.Barkifact.OpenApi do
     %{
       operations: %{
         "barkifact.publish" =>
-          operation("201", ref("Receipt"), errors: ~w(400 402 413 422 503))
+          operation("201", ref("Receipt"), errors: ~w(400 402 409 413 422 503))
+          |> put_in(["responses", "200"], response("Published a new revision.", ref("Receipt")))
           |> Map.put("requestBody", body("PublishInput")),
         "barkifact.list" =>
           operation("200", ref("List"),
@@ -31,7 +32,7 @@ defmodule Barkpark.Plugins.Barkifact.OpenApi do
               query("cursor", @string, "Continue from the previous nextCursor.")
             ]
           ),
-        "barkifact.get" =>
+        "barkifact.read" =>
           operation("200", %{"oneOf" => [ref("Detail"), ref("TextFile"), ref("BinaryFile")]},
             errors: ["503"],
             parameters: [
@@ -45,9 +46,13 @@ defmodule Barkpark.Plugins.Barkifact.OpenApi do
         "barkifact.update" =>
           operation("200", ref("Receipt"), errors: ~w(400 409 413 422 503))
           |> Map.put("requestBody", body("UpdateInput")),
-        "barkifact.delete" => operation("200", ref("Deleted"), errors: ["503"]),
+        "barkifact.delete" => operation("202", ref("DeleteConfirmation")),
+        "barkifact.rollback" =>
+          operation("200", ref("Receipt"), errors: ~w(400 409 413 422 503))
+          |> Map.put("requestBody", body("RollbackInput")),
         "barkifact.versions" => operation("200", ref("Versions")),
-        "barkifact.files" => operation("200", object(%{"files" => array(ref("FileMetadata"))}))
+        "barkifact.files" =>
+          operation("200", untrusted_object(%{"files" => array(ref("FileMetadata"))}))
       },
       schemas: Map.new(schemas(), fn {name, schema} -> {"Barkifact" <> name, schema} end)
     }
@@ -92,8 +97,8 @@ defmodule Barkpark.Plugins.Barkifact.OpenApi do
 
     %{
       "FileMetadata" => object(file),
-      "TextFile" => object(Map.put(file, "text", @string)),
-      "BinaryFile" => object(Map.put(file, "base64", @string)),
+      "TextFile" => untrusted_object(Map.put(file, "text", @string)),
+      "BinaryFile" => untrusted_object(Map.put(file, "base64", @string)),
       "TextFileInput" =>
         object(Map.merge(file, %{"text" => @string, "size" => @text_size}))
         |> Map.put(
@@ -122,20 +127,37 @@ defmodule Barkpark.Plugins.Barkifact.OpenApi do
             )
           )
         )
-        |> object(),
-      "Receipt" => object(receipt),
+        |> untrusted_object(),
+      "Receipt" => untrusted_object(receipt),
+      "ReceiptMetadata" => object(receipt),
       "List" =>
-        object(%{"barkifacts" => array(ref("Receipt")), "nextCursor" => @nullable_string}),
-      "Deleted" =>
-        object(%{"id" => @nonempty, "rev" => @nonempty, "deleted" => %{"const" => true}}),
-      "Versions" => object(%{"versions" => array(version())}),
+        untrusted_object(%{
+          "barkifacts" => array(ref("ReceiptMetadata")),
+          "nextCursor" => @nullable_string
+        }),
+      "DeleteConfirmation" =>
+        untrusted_object(%{
+          "id" => @nonempty,
+          "deleted" => %{"const" => false},
+          "needsHuman" => %{"const" => true},
+          "confirmUrl" => %{"type" => "string", "format" => "uri"}
+        }),
+      "RollbackInput" => object(%{"ifRev" => @nonempty, "toRev" => @nonempty}),
+      "Versions" => untrusted_object(%{"versions" => array(version())}),
       "Capabilities" => read_capabilities_schema(),
       "CapabilitiesInput" => portable_capabilities_schema(),
       "ContractInput" => portable_contract_schema(),
       "PublishInput" =>
         input
-        |> Map.put("files", array(file_input()) |> Map.put("maxItems", @publish_files))
-        |> object(["entry"])
+        |> Map.merge(%{"id" => @nonempty, "ifRev" => @nonempty, "files" => file_changes(file)})
+        |> object([])
+        |> Map.put("if", %{"required" => ["id"]})
+        |> Map.put("then", %{"required" => ["ifRev"]})
+        |> Map.put("else", %{
+          "required" => ["entry"],
+          "not" => %{"required" => ["ifRev"]},
+          "properties" => %{"files" => array(file_input()) |> Map.put("maxItems", @publish_files)}
+        })
         |> Map.put(
           "description",
           "title overrides the HTML title; if omitted, the first nonblank <title> in the first 8192 bytes is used."
@@ -145,7 +167,7 @@ defmodule Barkpark.Plugins.Barkifact.OpenApi do
         |> Map.put("ifRev", @nonempty)
         |> Map.put("files", file_changes(file))
         |> object(["ifRev"]),
-      "Conflict" => object(Map.put(receipt, "error", error_details("rev_mismatch")))
+      "Conflict" => untrusted_object(Map.put(receipt, "error", error_details("rev_mismatch")))
     }
   end
 
@@ -272,7 +294,9 @@ defmodule Barkpark.Plugins.Barkifact.OpenApi do
   defp error_response("422") do
     schema = %{
       "anyOf" => [
-        error(~w(invalid_input too_many_files version_too_many_files)),
+        untrusted_object(%{
+          "error" => error_details(~w(invalid_input too_many_files version_too_many_files))
+        }),
         shared_error()
       ]
     }
@@ -288,7 +312,12 @@ defmodule Barkpark.Plugins.Barkifact.OpenApi do
     do: {"402", response("Workspace document quota reached.", shared_error())}
 
   defp error_response("413") do
-    schema = %{"anyOf" => [error(~w(file_too_large version_too_large)), shared_error()]}
+    schema = %{
+      "anyOf" => [
+        untrusted_object(%{"error" => error_details(~w(file_too_large version_too_large))}),
+        shared_error()
+      ]
+    }
 
     {"413",
      response(
@@ -321,6 +350,10 @@ defmodule Barkpark.Plugins.Barkifact.OpenApi do
 
   defp ref(name), do: %{"$ref" => "#/components/schemas/Barkifact#{name}"}
   defp array(items), do: %{"type" => "array", "items" => items}
+
+  defp untrusted_object(properties),
+    do: object(Map.merge(properties, %{"untrusted" => %{"const" => true}, "notice" => @string}))
+
   defp object(properties), do: object(properties, properties |> Map.keys() |> Enum.sort())
 
   defp object(properties, required),
