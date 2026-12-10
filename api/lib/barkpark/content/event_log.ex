@@ -158,7 +158,8 @@ defmodule Barkpark.Content.EventLog do
   @doc """
   One page of the changed-since cursor (`GET /v1/data/changes/:dataset`,
   barkpark#36447): the events after `since`, oldest first, at most `limit` of
-  them, collapsed to the LAST event per `doc_id`.
+  them, collapsed to the LAST event per document: `(project, dataset leaf,
+  type, doc_id)`, not `doc_id` alone.
 
   Same row filter as `replay_since/4` on its two request arms — the
   denormalised `workspace_id` (so delete tombstones survive), `type !=
