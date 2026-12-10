@@ -353,6 +353,8 @@ tooling-harnesses scripts/cp-ops.sh
 tooling-harnesses scripts/cp-ops.test.sh
 tooling-harnesses scripts/cp-ops-operator-inventory.remote.sh
 tooling-harnesses api/lib/barkpark_web/router.ex
+tooling-harnesses scripts/cp-ops-bundle-import.remote.sh
+tooling-harnesses api/config/runtime.exs
 tooling-harnesses scripts/fixtures/cp-ops/golden.txt
 tooling-harnesses .github/workflows/cp-ops.yml
 launcher-boot-selftest bin/barkpark

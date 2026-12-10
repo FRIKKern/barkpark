@@ -28,6 +28,10 @@
 #      Every choice option must also be exercised by at least one case.
 #   D  guerrilla-operator-inventory (gh-36444): its ROUTES == the router's
 #      operator routes; its remote body on a fixture box; the secret guard.
+#   E  guerrilla-disable-bundle-import / guerrilla-restore-bundle-import
+#      (gh-36444, STANDBY): their remote body on a fixture box — the key from
+#      runtime.exs, backups, only the key's lines rewritten, already-off,
+#      restore, refusals — and the same secret guard.
 #
 # Hermetic: no network, no ssh, no secrets; mktemp only. Exit 0 = all green.
 # shellcheck disable=SC2016 # literal $(…) inputs and a literal "$OP" pattern are the point
@@ -103,7 +107,7 @@ i=0
 for a in "$@"; do printf -- '--- argv[%d]\n%s\n' "$i" "$a"; i=$((i + 1)); done
 in=$(mktemp); cat > "$in"
 known=""
-for f in deploy/site-runtime-install.sh scripts/cp-ops-operator-inventory.remote.sh; do
+for f in deploy/site-runtime-install.sh scripts/cp-ops-operator-inventory.remote.sh scripts/cp-ops-bundle-import.remote.sh; do
   if [ -s "$in" ] && cmp -s "$in" "$f"; then known="$f"; break; fi
 done
 if [ -n "$known" ]; then
@@ -146,6 +150,8 @@ all_cases() {
   run_case guerrilla-logs-grep/empty guerrilla-logs-grep
   run_case guerrilla-db-probe/ok guerrilla-db-probe NEEDLE='$(ignored)'
   run_case guerrilla-operator-inventory/ok guerrilla-operator-inventory NEEDLE='$(ignored)' UNIT='x;id'
+  run_case guerrilla-disable-bundle-import/ok guerrilla-disable-bundle-import NEEDLE='$(ignored)' UNIT='x;id' TEAM="$UUID"
+  run_case guerrilla-restore-bundle-import/ok guerrilla-restore-bundle-import NEEDLE='$(ignored)' UNIT='x;id' TEAM="$UUID"
   run_case site-runtime-install/ok site-runtime-install BOX_IP=10.0.0.7
   run_case site-runtime-install/bad-ip site-runtime-install 'BOX_IP=10.0.0.7;id'
   run_case site-artifact-fetch/ok site-artifact-fetch BOX_IP=10.0.0.7 ARTIFACT_REPO=acme/site.web ARTIFACT_REF=feature/x-1
@@ -644,6 +650,311 @@ if grep -qx "$FORGED" <<< "$r_out"; then
 else
   fail "D4 control: a raw label did not forge a line — the stub does not reproduce psql -A"
 fi
+
+# ── E: guerrilla-disable-bundle-import / guerrilla-restore-bundle-import ────
+# STANDBY arms (gh-36444). The remote body runs on a fixture box
+# (CP_OPS_BI_ROOT) whose api/config/runtime.exs is THIS repo's, with stub
+# systemctl (a restart re-reads the slot env + .env into a new pid's environ,
+# as start.sh would), curl, flock:
+# E1 the key comes from runtime.exs, not a guess: the repo's file names
+#    BARKPARK_ALLOW_BUNDLE_IMPORT; a runtime.exs without the mapping stops the
+#    arm before any write.
+# E2 disable, before true: before=true, 0600 backups of .env + the slot file
+#    that sets the key (dir 0700, bytes identical), the live slot restarted,
+#    after=false from the NEW pid's environ, health=200.
+# E3 no other line changed: only the lines that assign the key differ, a
+#    commented-out assignment and the other slot's file are untouched, mode
+#    0600 kept; no env value leaks into the output.
+# E4 already-off: a second disable changes nothing, restarts nothing.
+# E5 restore puts the original lines back byte for byte, restarts, after=true.
+# E6 refusals (deploy lock held, both slots active, unparseable runtime.exs,
+#    a restore whose file changed shape) write nothing and restart nothing.
+# E7 the guard: every line the arms print passes it; through the real arms a
+#    token-shaped line is withheld; dispatch inputs never reach the argv.
+BI_REMOTE="${CP_OPS_BI_REMOTE:-scripts/cp-ops-bundle-import.remote.sh}"
+BX="$WORK/bi"
+bi_fixture() { # the box: blue live on :4000 with the key ON from .env and blue.env
+  mkdir -p "$BX/state" "$BX/root/opt/barkpark/api/config" "$BX/root/opt/barkpark/.slots" \
+    "$BX/root/etc/caddy" "$BX/root/var/lock" "$BX/root/proc"
+  cp "$ROOT/api/config/runtime.exs" "$BX/root/opt/barkpark/api/config/runtime.exs"
+  printf '%s\n' 'DATABASE_URL=postgres://bp:fixturepw@localhost/barkpark_prod' \
+    'SECRET_KEY_BASE=fixtureskb' \
+    '# BARKPARK_ALLOW_BUNDLE_IMPORT=on  (commented out: not an assignment)' \
+    '  export BARKPARK_ALLOW_BUNDLE_IMPORT="1"  # W1 pull target' \
+    'BARKPARK_KEK=fixturekek' \
+    'BARKPARK_ALLOW_BUNDLE_IMPORT_NOTE=keep' > "$BX/root/opt/barkpark/.env"
+  chmod 0600 "$BX/root/opt/barkpark/.env"
+  printf '%s\n' 'BARKPARK_PORT_OVERRIDE=4000' 'MIX_BUILD_ROOT=/opt/barkpark/api/_build_blue' \
+    'BARKPARK_ALLOW_BUNDLE_IMPORT=on' > "$BX/root/opt/barkpark/.slots/blue.env"
+  printf '%s\n' 'BARKPARK_PORT_OVERRIDE=4001' 'MIX_BUILD_ROOT=/opt/barkpark/api/_build_green' \
+    > "$BX/root/opt/barkpark/.slots/green.env"
+  printf '%s\n' 'guerrilla.barkpark.cloud {' '  handle /mcp* { reverse_proxy localhost:4010 }' \
+    '  reverse_proxy localhost:4000' '}' > "$BX/root/etc/caddy/Caddyfile"
+  echo blue > "$BX/state/active"
+  : > "$BX/state/log"
+  BI_FX="$BX" "$BX/bin/boot" 4242
+}
+# boot PID — what start.sh leaves in the BEAM's environ: the slot's
+# EnvironmentFile=, then .env sourced over it.
+cat > "$WORK/bi-boot" <<'SEOF'
+#!/usr/bin/env bash
+r="$BI_FX/root"; s=$(cat "$BI_FX/state/active")
+mkdir -p "$r/proc/$1"
+v=$( set +u -a; . "$r/opt/barkpark/.slots/$s.env"; . "$r/opt/barkpark/.env"; printf '%s' "${BARKPARK_ALLOW_BUNDLE_IMPORT-<unset>}" )
+{ printf 'DATABASE_URL=postgres://bp:fixturepw@localhost/barkpark_prod\0'
+  [ "$v" = '<unset>' ] || printf 'BARKPARK_ALLOW_BUNDLE_IMPORT=%s\0' "$v"
+  printf 'SECRET_KEY_BASE=fixtureskb\0'; } > "$r/proc/$1/environ"
+echo "$1" > "$BI_FX/state/pid"
+SEOF
+cat > "$WORK/bi-systemctl" <<'SEOF'
+#!/usr/bin/env bash
+echo "systemctl $*" >> "$BI_FX/state/log"
+act=$(cat "$BI_FX/state/active")
+case "$*" in
+  "is-active barkpark-slot@$act") echo active ;;
+  "is-active barkpark-slot@"*) if [ -n "${BI_BOTH_ACTIVE:-}" ]; then echo active; else echo inactive; exit 3; fi ;;
+  "show -p MainPID --value barkpark-slot@$act") cat "$BI_FX/state/pid" ;;
+  "restart barkpark-slot@$act") "$BI_FX/bin/boot" $(( $(cat "$BI_FX/state/pid") + 1 )) ;;
+  *) echo "STUB-SYSTEMCTL-UNEXPECTED: $*"; exit 9 ;;
+esac
+SEOF
+cat > "$WORK/bi-curl" <<'SEOF'
+#!/usr/bin/env bash
+echo "curl $*" >> "$BI_FX/state/log"
+printf '%s' "${BI_CURL_CODE:-200}"
+SEOF
+cat > "$WORK/bi-flock" <<'SEOF'
+#!/usr/bin/env bash
+[ "$*" = "-n 9" ] || { echo "STUB-FLOCK-UNEXPECTED: $*"; exit 9; }
+[ -z "${BI_LOCK_HELD:-}" ]
+SEOF
+bi_run() { # bi_run MODE [VAR=value ...] — the remote body on the fixture box
+  local mode="$1"; shift
+  (cd "$WORK" && env -i PATH="$BX/bin:$PATH" HOME="$WORK" LC_ALL=C \
+    BI_FX="$BX" CP_OPS_BI_ROOT="$BX/root" CP_OPS_BI_SLEEP=0 "$@" \
+    bash -c "$(cat "$ROOT/$BI_REMOTE")" "guerrilla-$mode-bundle-import" "$mode" 2>&1)
+}
+bi_install_stubs() {
+  cp "$WORK/bi-boot" "$BX/bin/boot"; cp "$WORK/bi-systemctl" "$BX/bin/systemctl"
+  cp "$WORK/bi-curl" "$BX/bin/curl"; cp "$WORK/bi-flock" "$BX/bin/flock"
+  chmod +x "$BX/bin/"*
+}
+bi_fresh() { rm -rf "$BX"; mkdir -p "$BX/bin"; bi_install_stubs; bi_fixture; }
+mode_is() { [ -n "$(find "$1" -prune -perm "$2" 2>/dev/null)" ]; } # mode_is PATH OCTAL — exactly those bits
+snap() { # snap DIR — the box's env files, for before/after comparisons
+  rm -rf "$1"; mkdir -p "$1"
+  cp -p "$BX/root/opt/barkpark/.env" "$1/env"
+  cp -p "$BX/root/opt/barkpark/.slots/blue.env" "$1/blue"
+  cp -p "$BX/root/opt/barkpark/.slots/green.env" "$1/green"
+}
+same_box() { # same_box SNAPDIR — the env files are byte-identical to the snapshot
+  cmp -s "$1/env" "$BX/root/opt/barkpark/.env" && cmp -s "$1/blue" "$BX/root/opt/barkpark/.slots/blue.env" \
+    && cmp -s "$1/green" "$BX/root/opt/barkpark/.slots/green.env"
+}
+restarts() { grep -c '^systemctl restart' "$BX/state/log" || true; }
+
+# E1 — the key is read from runtime.exs.
+bi_fresh
+sed -E 's/BARKPARK_ALLOW_BUNDLE_IMPORT/BARKPARK_RENAMED_IMPORT_FLAG/' "$ROOT/api/config/runtime.exs" \
+  > "$BX/root/opt/barkpark/api/config/runtime.exs"
+printf '%s\n' 'BARKPARK_RENAMED_IMPORT_FLAG=yes' >> "$BX/root/opt/barkpark/.env"
+printf 'BARKPARK_RENAMED_IMPORT_FLAG=yes\0' >> "$BX/root/proc/4242/environ"
+rc=0; out=$(bi_run disable) || rc=$?
+if [ "$rc" = 0 ] && grep -qx 'BARKPARK_RENAMED_IMPORT_FLAG=false' "$BX/root/opt/barkpark/.env" \
+   && grep -qx '  export BARKPARK_ALLOW_BUNDLE_IMPORT="1"  # W1 pull target' "$BX/root/opt/barkpark/.env"; then
+  pass "E1 the key is the one runtime.exs names (a renamed var is the one rewritten; the old name is left alone)"
+else
+  fail "E1 the arm did not follow runtime.exs's var name (exit $rc): $(tr '\n' ' ' <<< "$out")"
+fi
+bi_fresh; snap "$WORK/bi-s0"
+grep -v 'allow_bundle_import, true' "$ROOT/api/config/runtime.exs" > "$BX/root/opt/barkpark/api/config/runtime.exs"
+rc=0; out=$(bi_run disable) || rc=$?
+if [ "$rc" = 1 ] && [ "$out" = "error=runtime-exs-unparsed" ] && same_box "$WORK/bi-s0" && [ "$(restarts)" = 0 ]; then
+  pass "E1 control: a runtime.exs without the mapping -> error=runtime-exs-unparsed, nothing written or restarted"
+else
+  fail "E1 control: unparseable runtime.exs (exit $rc): $(tr '\n' ' ' <<< "$out")"
+fi
+
+# E2 — disable, before true.
+bi_fresh; snap "$WORK/bi-orig"
+rc=0; out=$(bi_run disable) || rc=$?
+bdir=""; for d in "$BX/root/var/backups/barkpark-bundle-import/off-"*; do [ -d "$d" ] && bdir=$d; done
+ts=${bdir##*/off-}
+want="before=true
+backup=/var/backups/barkpark-bundle-import/off-$ts/env
+backup=/var/backups/barkpark-bundle-import/off-$ts/slot-blue.env
+warning=restarting the LIVE slot blue: a short outage (an idle-slot flip needs a full deploy build)
+restarted=blue
+after=false
+health=200"
+if [ "$rc" = 0 ] && [[ "$ts" =~ ^[0-9]{8}T[0-9]{6}Z$ ]] && [ "$out" = "$want" ]; then
+  pass "E2 before=true -> after=false: backups named, live slot restarted, health=200"
+else
+  fail "E2 disable output (exit $rc) differs"; diff -u <(printf '%s\n' "$want") <(printf '%s\n' "$out") || true
+fi
+env4243=$(tr '\0' '\n' < "$BX/root/proc/4243/environ")
+if grep -qx 'BARKPARK_ALLOW_BUNDLE_IMPORT=false' <<< "$env4243" \
+   && [ "$(restarts)" = 1 ] && grep -qx 'systemctl restart barkpark-slot@blue' "$BX/state/log" \
+   && grep -q -- '--resolve guerrilla.barkpark.cloud:443:127.0.0.1 https://guerrilla.barkpark.cloud/status.json' "$BX/state/log"; then
+  pass "E2 exactly one restart, of the live slot; the new pid's environ has the key false; the public URL was probed"
+else
+  fail "E2 restart/verify trail wrong: $(tr '\n' '|' < "$BX/state/log")"
+fi
+if [ -n "$bdir" ] && mode_is "$bdir" 700 && mode_is "$bdir/env" 600 \
+   && mode_is "$bdir/slot-blue.env" 600 && [ ! -e "$bdir/slot-green.env" ] \
+   && cmp -s "$bdir/env" "$WORK/bi-orig/env" && cmp -s "$bdir/slot-blue.env" "$WORK/bi-orig/blue"; then
+  pass "E2 backups exist: dir 0700, files 0600, byte-identical to the originals; the slot file without the key is not copied"
+else
+  fail "E2 backups missing or wrong in ${bdir:-<no off-* dir>}"
+fi
+
+# E3 — no other line changed.
+d_env=$(diff "$WORK/bi-orig/env" "$BX/root/opt/barkpark/.env" | grep '^[<>]' || true)
+d_blue=$(diff "$WORK/bi-orig/blue" "$BX/root/opt/barkpark/.slots/blue.env" | grep '^[<>]' || true)
+if [ "$d_env" = '<   export BARKPARK_ALLOW_BUNDLE_IMPORT="1"  # W1 pull target
+>   export BARKPARK_ALLOW_BUNDLE_IMPORT=false' ] \
+   && [ "$d_blue" = '< BARKPARK_ALLOW_BUNDLE_IMPORT=on
+> BARKPARK_ALLOW_BUNDLE_IMPORT=false' ] \
+   && cmp -s "$WORK/bi-orig/green" "$BX/root/opt/barkpark/.slots/green.env" \
+   && mode_is "$BX/root/opt/barkpark/.env" 600; then
+  pass "E3 only the assigning lines changed (prefix kept; comment, look-alike key and green.env untouched; .env still 0600)"
+else
+  fail "E3 other lines changed: .env diff [$d_env] blue diff [$d_blue]"
+fi
+left=""; for t in "$BX/root/opt/barkpark/".bundle-import.* "$BX/root/opt/barkpark/.slots/".bundle-import.*; do
+  [ -e "$t" ] && left="$left ${t##*/}"
+done
+if [ -z "$left" ]; then
+  pass "E3 no temp file left beside the env files"
+else
+  fail "E3 a .bundle-import.* temp file was left behind"
+fi
+leak=""
+for s in fixturepw fixtureskb fixturekek 'W1 pull' '"1"'; do case "$out" in *"$s"*) leak="$leak $s" ;; esac; done
+if [ -z "$leak" ]; then pass "E3 no env value or env line in the output"; else fail "E3 output leaked:$leak"; fi
+E2_OUT="$out"
+
+# E4 — already-off.
+snap "$WORK/bi-off"; : > "$BX/state/log"
+rc=0; out=$(bi_run disable) || rc=$?
+if [ "$rc" = 0 ] && [ "$out" = "before=false
+already-off" ] && same_box "$WORK/bi-off" && [ "$(restarts)" = 0 ] \
+   && [ "$(find "$BX/root/var/backups/barkpark-bundle-import" -mindepth 1 -maxdepth 1 | wc -l | tr -d ' ')" = 1 ]; then
+  pass "E4 already-off: no change, no backup, no restart"
+else
+  fail "E4 already-off (exit $rc): $(tr '\n' ' ' <<< "$out")"
+fi
+
+# E5 — restore.
+rc=0; out=$(bi_run restore) || rc=$?
+odir=""; for d in "$BX/root/var/backups/barkpark-bundle-import/on-"*; do [ -d "$d" ] && odir=$d; done
+ots=${odir##*/on-}
+want="before=false
+backup=/var/backups/barkpark-bundle-import/on-$ots/env
+backup=/var/backups/barkpark-bundle-import/on-$ots/slot-blue.env
+warning=restarting the LIVE slot blue: a short outage (an idle-slot flip needs a full deploy build)
+restarted=blue
+after=true
+health=200"
+env4244=$(tr '\0' '\n' < "$BX/root/proc/4244/environ" 2>/dev/null || true)
+if [ "$rc" = 0 ] && [ "$out" = "$want" ] && same_box "$WORK/bi-orig" \
+   && grep -qx 'BARKPARK_ALLOW_BUNDLE_IMPORT=1' <<< "$env4244"; then
+  pass "E5 restore: the original lines back byte for byte, live slot restarted, after=true"
+else
+  fail "E5 restore (exit $rc) differs"; diff -u <(printf '%s\n' "$want") <(printf '%s\n' "$out") || true
+fi
+if cmp -s "$odir/env" "$WORK/bi-off/env" && mode_is "$odir/env" 600; then
+  pass "E5 restore backed up the pre-restore files first (0600)"
+else
+  fail "E5 restore made no usable backup"
+fi
+rc=0; out=$(bi_run restore) || rc=$?
+if [ "$rc" = 0 ] && [ "$out" = "before=true
+already-restored" ]; then
+  pass "E5 a second restore: already-restored, nothing done"
+else
+  fail "E5 second restore (exit $rc): $(tr '\n' ' ' <<< "$out")"
+fi
+# Restore keeps lines added since the disable (a deploy appending a secret).
+bi_fresh; bi_run disable > /dev/null || true
+printf '%s\n' 'BARKPARK_CLOAK_KEY=fixturecloak' >> "$BX/root/opt/barkpark/.env"
+rc=0; out=$(bi_run restore) || rc=$?
+if [ "$rc" = 0 ] && grep -qx 'BARKPARK_CLOAK_KEY=fixturecloak' "$BX/root/opt/barkpark/.env" \
+   && grep -qx '  export BARKPARK_ALLOW_BUNDLE_IMPORT="1"  # W1 pull target' "$BX/root/opt/barkpark/.env"; then
+  pass "E5 restore touches only the key's lines: a line added after the disable survives"
+else
+  fail "E5 restore clobbered a later line (exit $rc): $(tr '\n' ' ' <<< "$out")"
+fi
+
+# E6 — refusals: nothing written, nothing restarted.
+for c in 'deploy-lock-held:BI_LOCK_HELD=1' 'both-slots-active:BI_BOTH_ACTIVE=1'; do
+  bi_fresh; snap "$WORK/bi-s1"
+  rc=0; out=$(bi_run disable "${c#*:}") || rc=$?
+  if [ "$rc" = 1 ] && [ "$out" = "error=${c%%:*}" ] && same_box "$WORK/bi-s1" && [ "$(restarts)" = 0 ] \
+     && [ ! -d "$BX/root/var/backups" ]; then
+    pass "E6 ${c%%:*}: refused before any write or restart"
+  else
+    fail "E6 ${c%%:*} (exit $rc): $(tr '\n' ' ' <<< "$out")"
+  fi
+done
+bi_fresh; bi_run disable > /dev/null || true
+printf '%s\n' 'BARKPARK_ALLOW_BUNDLE_IMPORT=false' >> "$BX/root/opt/barkpark/.env"
+snap "$WORK/bi-s2"; : > "$BX/state/log"
+rc=0; out=$(bi_run restore) || rc=$?
+if [ "$rc" = 1 ] && [ "$out" = "before=false
+error=restore-shape-changed file=env" ] && same_box "$WORK/bi-s2" && [ "$(restarts)" = 0 ]; then
+  pass "E6 restore refuses a file whose assignments changed since the backup"
+else
+  fail "E6 restore-shape-changed (exit $rc): $(tr '\n' ' ' <<< "$out")"
+fi
+bi_fresh
+rc=0; out=$(bi_run disable BI_CURL_CODE=503) || rc=$?
+if [ "$rc" = 1 ] && grep -qx 'health=503' <<< "$out" && grep -qx 'error=slot-unhealthy file=barkpark-slot@blue' <<< "$out"; then
+  pass "E6 an unhealthy slot after the restart fails the arm (health=503)"
+else
+  fail "E6 unhealthy slot (exit $rc): $(tr '\n' ' ' <<< "$out")"
+fi
+rc=0; out=$(cd "$WORK" && env -i PATH="$BX/bin:$PATH" LC_ALL=C bash -c "$(cat "$ROOT/$BI_REMOTE")" x 'disable;id' 2>&1) || rc=$?
+if [ "$rc" = 2 ] && [ "$out" = "error=bad-mode" ]; then
+  pass "E6 any mode but disable|restore exits 2 before reading anything"
+else
+  fail "E6 bad mode (exit $rc): $out"
+fi
+
+# E7 — the guard.
+die_codes=$(grep -oE 'die "?[a-z0-9$-]+' "$ROOT/$BI_REMOTE" || true)
+if [ -n "$E2_OUT" ] && [ -n "$die_codes" ] && ! LC_ALL=C grep -nE '(bpk|bpapp|bppat|bplt|bpts|bpshare|bp_admin)_[A-Za-z0-9_-]{8,}|[A-Za-z0-9_+-]{32,}|[A-Za-z0-9+/]{40,}' <<< "$E2_OUT" \
+   && ! grep -qE '[A-Za-z0-9_+-]{32,}' <<< "$die_codes"; then
+  pass "E7 the arm's lines (and every error code) stay under the guard's token patterns"
+else
+  fail "E7 an arm output line would trip the secret guard"
+fi
+for op in guerrilla-disable-bundle-import guerrilla-restore-bundle-import; do
+  rc=0; out=$(env -i PATH="$STUB:$PATH" HOME="${HOME:-/tmp}" LC_ALL=C CP_OPS_DRY_RUN=1 \
+    DEPLOY_SSH_KEY=dummy-key CP_HOST=cp.example.invalid GUERRILLA_HOST=guerrilla.example.invalid \
+    CP_OPS_STUB_EMIT="before=true
+backup=/var/backups/x bpk_AbCdEfGh12345678" bash "$RUNNER" "$op" < /dev/null 2>&1) || rc=$?
+  if [ "$rc" = 1 ] && grep -q '^SECRET-GUARD: output withheld' <<< "$out" && [[ "$out" != *AbCdEfGh12345678* ]]; then
+    pass "E7 $op: a token-shaped line is withheld and fails the job"
+  else
+    fail "E7 $op: the guard let a token through (exit $rc)"
+  fi
+  rc=0; out=$(env -i PATH="$STUB:$PATH" HOME="${HOME:-/tmp}" LC_ALL=C CP_OPS_DRY_RUN=1 \
+    DEPLOY_SSH_KEY=dummy-key CP_HOST=cp.example.invalid GUERRILLA_HOST=guerrilla.example.invalid \
+    CP_OPS_STUB_EMIT="$E2_OUT" bash "$RUNNER" "$op" < /dev/null 2>&1) || rc=$?
+  if [ "$rc" = 0 ] && [[ "$out" == *"$E2_OUT" ]]; then
+    pass "E7 $op: the real disable output passes the guard unchanged"
+  else
+    fail "E7 $op: the guard withheld the arm's own output (exit $rc)"
+  fi
+  a=$(run_case x "$op" | sed 1d); b=$(run_case x "$op" NEEDLE='$(id)' TEAM="$UUID" UNIT='a;b' FILE_PATH=/etc/shadow \
+    BOX_IP=10.0.0.7 ARTIFACT_REPO=a/b ARTIFACT_REF=main | sed 1d)
+  if [ "$a" = "$b" ]; then
+    pass "E7 $op: every dispatch input set or empty, the ssh argv and stdin are identical (no input reaches the shell)"
+  else
+    fail "E7 $op: a dispatch input changed what reaches ssh"
+  fi
+done
 
 if [ "$FAILS" -gt 0 ]; then
   echo "cp-ops.test.sh: $FAILS FAILED"; exit 1

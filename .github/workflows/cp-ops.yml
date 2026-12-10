@@ -22,6 +22,8 @@ on:
           - guerrilla-logs-grep
           - guerrilla-db-probe
           - guerrilla-operator-inventory
+          - guerrilla-disable-bundle-import
+          - guerrilla-restore-bundle-import
           - site-runtime-install
           - site-artifact-fetch
           - box-logs

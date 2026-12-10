@@ -37,6 +37,64 @@ if [ "${CP_OPS_DRY_RUN:-}" != 1 ]; then
   chmod 600 /tmp/deploy_key
 fi
 SSH="ssh -i /tmp/deploy_key -o StrictHostKeyChecking=accept-new -o UserKnownHostsFile=/tmp/known"
+# guarded_remote FILE NAME [MODE] — stream the remote body FILE to guerrilla
+# over ssh stdin, run it there as `bash -c "$(cat)" NAME [MODE]` (nothing lands
+# on disk remotely), and print its output ONLY if it passes the SECRET GUARD.
+# NAME and MODE are literals from an arm, never input; they are shape-checked
+# here anyway. $GUARD_SSH_OPTS (an arm's literal ssh -o options) goes before
+# the host.
+#
+# SECRET GUARD. The remote output is CAPTURED, scanned, and printed
+# only if no line looks like a secret: a Barkpark token prefix
+# (bpk_ bpapp_ bppat_ bplt_ bpts_ bpshare_ bp_admin_) with a body,
+# a 32+ run of base64url/hex (UUIDs — the token ids the inventory arm
+# exists to print — are masked before the scan), or a 40+ run of standard
+# base64. A hit withholds the WHOLE output, names only the line
+# numbers, and fails the job. Fail-closed on a false positive.
+#
+# FAIL-CLOSED, ALSO ON THE SCANNER. Any control character in the output
+# (a NUL, CR, ESC, tab — anything but the line feed) is itself a hit: the
+# remote bodies print none, so one means the output is not what this
+# guard was written for, and a NUL would turn grep's view of the file
+# into "binary". The scan copy has them stripped, grep runs as
+# `LC_ALL=C grep -a` (text, bytewise — never "binary file matches" on
+# stderr with exit 0), and a grep exit >= 2 (it could not scan) withholds
+# exactly like a match.
+GUARD_SSH_OPTS=""
+guarded_remote() {
+  local file="$1" name="$2" mode="${3:-}"
+  [[ "$name" =~ ^[a-z][a-z-]*$ ]] && [[ "$mode" =~ ^[a-z]*$ ]] && [ -f "$file" ] \
+    || { echo "guarded_remote: bad arm literal"; exit 2; }
+  INV_OUT="$(mktemp)"
+  INV_SCAN="$(mktemp)"
+  INV_HITF="$(mktemp)"
+  inv_rc=0
+  # shellcheck disable=SC2086 # GUARD_SSH_OPTS is an arm's literal option list
+  $SSH $GUARD_SSH_OPTS "root@${GUERRILLA_HOST}" "bash -c \"\$(cat)\" $name${mode:+ $mode}" \
+    < "$file" > "$INV_OUT" 2>&1 || inv_rc=$?
+  INV_CTRL=$(LC_ALL=C tr -d '\n' < "$INV_OUT" | LC_ALL=C tr -cd '\000-\037\177' | wc -c | tr -d ' ')
+  LC_ALL=C tr -d '\000-\011\013-\037\177' < "$INV_OUT" \
+    | sed -E 's/[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}/<uuid>/g' \
+    > "$INV_SCAN"
+  # grep -n on a FILE into a FILE, never -q on a pipe: nothing here can
+  # SIGPIPE, and grep's own exit status is the one read.
+  inv_grep=0
+  LC_ALL=C grep -anE '(bpk|bpapp|bppat|bplt|bpts|bpshare|bp_admin)_[A-Za-z0-9_-]{8,}|[A-Za-z0-9_+-]{32,}|[A-Za-z0-9+/]{40,}' \
+    "$INV_SCAN" > "$INV_HITF" 2>/dev/null || inv_grep=$?
+  INV_HITS=$(cut -d: -f1 "$INV_HITF" | tr '\n' ' ')
+  inv_why=""
+  [ "$INV_CTRL" = 0 ] || inv_why="${inv_why}${INV_CTRL} control character(s) in the output; "
+  [ "$inv_grep" -le 1 ] || inv_why="${inv_why}the scan itself failed (grep exit $inv_grep); "
+  [ -z "$INV_HITS" ] || inv_why="${inv_why}line(s) ${INV_HITS}match a token/base64 pattern; "
+  if [ -n "$inv_why" ]; then
+    echo "SECRET-GUARD: output withheld — ${inv_why%; }"
+    rm -f "$INV_OUT" "$INV_SCAN" "$INV_HITF"
+    exit 1
+  fi
+  cat "$INV_OUT"
+  rm -f "$INV_OUT" "$INV_SCAN" "$INV_HITF"
+  exit "$inv_rc"
+}
 case "$OP" in
   box-probe)
     # Fixed read-only diagnostics: disk, memory, docker state, units.
@@ -417,53 +475,30 @@ case "$OP" in
     # and as a file it is linted and selftested — scripts/cp-ops.test.sh
     # clause D), run by `bash -c "$(cat)"` so nothing lands on disk
     # remotely. Exactly what it prints and why each read is safe is in
-    # that file's header.
-    #
-    # SECRET GUARD. The remote output is CAPTURED, scanned, and printed
-    # only if no line looks like a secret: a Barkpark token prefix
-    # (bpk_ bpapp_ bppat_ bplt_ bpts_ bpshare_ bp_admin_) with a body,
-    # a 32+ run of base64url/hex (UUIDs — the token ids this arm exists
-    # to print — are masked before the scan), or a 40+ run of standard
-    # base64. A hit withholds the WHOLE output, names only the line
-    # numbers, and fails the job. Fail-closed on a false positive.
-    #
-    # FAIL-CLOSED, ALSO ON THE SCANNER. Any control character in the output
-    # (a NUL, CR, ESC, tab — anything but the line feed) is itself a hit: the
-    # remote body prints none, so one means the output is not what this
-    # guard was written for, and a NUL would turn grep's view of the file
-    # into "binary". The scan copy has them stripped, grep runs as
-    # `LC_ALL=C grep -a` (text, bytewise — never "binary file matches" on
-    # stderr with exit 0), and a grep exit >= 2 (it could not scan) withholds
-    # exactly like a match.
-    INV_OUT="$(mktemp)"
-    INV_SCAN="$(mktemp)"
-    INV_HITF="$(mktemp)"
-    inv_rc=0
-    # shellcheck disable=SC2016 # $(cat) must expand on guerrilla, not here
-    $SSH "root@${GUERRILLA_HOST}" 'bash -c "$(cat)" guerrilla-operator-inventory' \
-      < scripts/cp-ops-operator-inventory.remote.sh > "$INV_OUT" 2>&1 || inv_rc=$?
-    INV_CTRL=$(LC_ALL=C tr -d '\n' < "$INV_OUT" | LC_ALL=C tr -cd '\000-\037\177' | wc -c | tr -d ' ')
-    LC_ALL=C tr -d '\000-\011\013-\037\177' < "$INV_OUT" \
-      | sed -E 's/[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}/<uuid>/g' \
-      > "$INV_SCAN"
-    # grep -n on a FILE into a FILE, never -q on a pipe: nothing here can
-    # SIGPIPE, and grep's own exit status is the one read.
-    inv_grep=0
-    LC_ALL=C grep -anE '(bpk|bpapp|bppat|bplt|bpts|bpshare|bp_admin)_[A-Za-z0-9_-]{8,}|[A-Za-z0-9_+-]{32,}|[A-Za-z0-9+/]{40,}' \
-      "$INV_SCAN" > "$INV_HITF" 2>/dev/null || inv_grep=$?
-    INV_HITS=$(cut -d: -f1 "$INV_HITF" | tr '\n' ' ')
-    inv_why=""
-    [ "$INV_CTRL" = 0 ] || inv_why="${inv_why}${INV_CTRL} control character(s) in the output; "
-    [ "$inv_grep" -le 1 ] || inv_why="${inv_why}the scan itself failed (grep exit $inv_grep); "
-    [ -z "$INV_HITS" ] || inv_why="${inv_why}line(s) ${INV_HITS}match a token/base64 pattern; "
-    if [ -n "$inv_why" ]; then
-      echo "SECRET-GUARD: output withheld — ${inv_why%; }"
-      rm -f "$INV_OUT" "$INV_SCAN" "$INV_HITF"
-      exit 1
-    fi
-    cat "$INV_OUT"
-    rm -f "$INV_OUT" "$INV_SCAN" "$INV_HITF"
-    exit "$inv_rc"
+    # that file's header. The output goes through guarded_remote's
+    # SECRET GUARD (above the case).
+    guarded_remote scripts/cp-ops-operator-inventory.remote.sh guerrilla-operator-inventory
+    ;;
+  guerrilla-disable-bundle-import)
+    # STANDBY mitigation (gh-36444): turn allow_bundle_import OFF on
+    # guerrilla — merge and dispatch ONLY if guerrilla-operator-inventory
+    # shows it on. Backs up the env files (0600), rewrites only the lines
+    # that assign the key runtime.exs names, restarts the LIVE slot (a
+    # short outage — the remote file's header says why the zero-downtime
+    # idle-slot flip is not available outside a full deploy), verifies
+    # the new BEAM's environ and the public health URL. Takes NO input:
+    # the mode is the literal below. Output through the SECRET GUARD.
+    # Keepalives: a stop drain (60s) plus the deploy's 40x5s health gate
+    # can outlast the runner NAT's idle timeout (instance-deploy.sh).
+    GUARD_SSH_OPTS="-o ServerAliveInterval=30 -o ServerAliveCountMax=20"
+    guarded_remote scripts/cp-ops-bundle-import.remote.sh guerrilla-disable-bundle-import disable
+    ;;
+  guerrilla-restore-bundle-import)
+    # The rollback of guerrilla-disable-bundle-import: puts back, from the
+    # NEWEST backup that arm made, only the lines that assign the key,
+    # then restarts and verifies the same way. Takes NO input.
+    GUARD_SSH_OPTS="-o ServerAliveInterval=30 -o ServerAliveCountMax=20"
+    guarded_remote scripts/cp-ops-bundle-import.remote.sh guerrilla-restore-bundle-import restore
     ;;
   grant-forever)
     # UUID only — the rpc string below is built from validated parts.

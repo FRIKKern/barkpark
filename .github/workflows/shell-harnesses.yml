@@ -755,6 +755,11 @@ on:
       # ROUTES list equal to — a new operator route must red the census.
       - "scripts/cp-ops-operator-inventory.remote.sh"
       - "api/lib/barkpark_web/router.ex"
+      # guerrilla-disable/restore-bundle-import (gh-36444, STANDBY): their
+      # remote body, and the runtime.exs it reads the env var name from —
+      # clause E runs the body against the repo's own runtime.exs.
+      - "scripts/cp-ops-bundle-import.remote.sh"
+      - "api/config/runtime.exs"
       # ── SUNSET-ROUTE CONSUMERS (task-a6613aa3eddb3c80) ─────────────────────
       # scripts/sunset-route-consumers.test.sh landed in #17772 wired to
       # NOTHING: `selftest-wiring-census` printed
@@ -1491,6 +1496,11 @@ on:
       # ROUTES list equal to — a new operator route must red the census.
       - "scripts/cp-ops-operator-inventory.remote.sh"
       - "api/lib/barkpark_web/router.ex"
+      # guerrilla-disable/restore-bundle-import (gh-36444, STANDBY): their
+      # remote body, and the runtime.exs it reads the env var name from —
+      # clause E runs the body against the repo's own runtime.exs.
+      - "scripts/cp-ops-bundle-import.remote.sh"
+      - "api/config/runtime.exs"
       # ── SUNSET-ROUTE CONSUMERS (task-a6613aa3eddb3c80) ─────────────────────
       # scripts/sunset-route-consumers.test.sh landed in #17772 wired to
       # NOTHING: `selftest-wiring-census` printed

@@ -706,7 +706,7 @@
       },
       {
         "name": "cp-ops: choice list == scripts/cp-ops.sh arms (both ways) and every arm's ssh argv matches its golden",
-        "run": "bash -n scripts/cp-ops.sh\nbash -n scripts/cp-ops-operator-inventory.remote.sh\nbash scripts/cp-ops.test.sh\n",
+        "run": "bash -n scripts/cp-ops.sh\nbash -n scripts/cp-ops-operator-inventory.remote.sh\nbash -n scripts/cp-ops-bundle-import.remote.sh\nbash scripts/cp-ops.test.sh\n",
         "env": {}
       },
       {
