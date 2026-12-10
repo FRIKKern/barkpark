@@ -1241,7 +1241,7 @@ case "$(cat "$b/mode" 2>/dev/null)" in
   hang) cat > /dev/null; exit 124 ;;
   garbage) cat > /dev/null; printf '%s\n' "fbi-flag=true $host" 'fbi-calls=7' 'fbi-oldest=2026-11-02' 'fbi-end' 'extra' ;;
   badcalls) cat > /dev/null; printf '%s\n' 'fbi-flag=true' 'fbi-calls=7x' 'fbi-oldest=2026-11-02' 'fbi-withtok=unlogged' 'fbi-opown=1' \
-               'fbi-arm=yes' 'fbi-np=0' 'fbi-signup=yes' 'fbi-end' ;;
+               'fbi-arm=yes' 'fbi-np=0' 'fbi-signup=yes' 'fbi-ids=yes' 'fbi-host-turns=2' 'fbi-end' ;;
   ok) env -i PATH="$FBI/boxbin:$PATH" HOME="$b" LC_ALL=C FBI="$FBI" FBI_BOX="$b" CP_OPS_INV_ROOT="$b/root" \
         bash -c "$(cat)" fleet-box ;;
   *) cat > /dev/null; echo "ssh: no fixture for this host" >> "$FBI/violations"; exit 255 ;;
@@ -1294,6 +1294,14 @@ first=${sql%%$'\n'*}; last=${sql##*$'\n'}
 printf '%s\n' "$sql" > "$FBI/sql.one"
 if grep -Eiq '(^|[^a-z_])(insert|update|delete|alter|drop|create|truncate|grant|revoke|copy|call|do)([^a-z_]|$)' "$FBI/sql.one"; then v "write verb"; fi
 case "$sql" in
+  *"attname = 'api_token_id'"*)
+    if [ -f "$FBI_BOX/chat.schema" ]; then cat "$FBI_BOX/chat.schema"; else echo unknown; fi ;;
+  *"FROM host_turns h;"*)
+    case "$sql" in
+      *"s.execution_target = 'registered_host'"*"e.kind = 'turn_started'"*"INTERVAL '14 days'"*"a.action = 'app_token_minted' AND a.subject = h.api_token_id::text"*)
+        cat "$FBI_BOX/chat.count" ;;
+      *) v "unexpected host turn query" ;;
+    esac ;;
   *"FROM api_tokens t LEFT JOIN prov p ON p.id = t.workspace_id LEFT JOIN users u"*)
     if [ -f "$FBI_BOX/rows.txt" ]; then cat "$FBI_BOX/rows.txt"; exit 0; fi
     [ -f "$FBI_BOX/tokens.tsv" ] && [ -f "$FBI_BOX/prov.tsv" ] || exit 3
@@ -1409,6 +1417,17 @@ printf '%s\n' 'BARKPARK_ALLOW_BUNDLE_IMPORT=1' > "$B/root/opt/barkpark/.env"
 printf '%s\n' "$BOOTS" > "$B/boots.txt"
 : > "$B/prov.tsv"
 tok "$B" 22222222-0000-4000-8000-000000000001 "$OPID" ops@example.invalid "$WS1" 2026-11-01T00:00:00Z -
+# The app-token turn count fixtures cover attributed rows and absent tables.
+B="$FBI/boxes/192.0.2.11"
+printf 'BARKPARK_OPERATOR_TOKEN_IDS= , %s ,\0' "fixture-token-ids-canary" >> "$B/root/proc/501/environ"
+echo attributed > "$B/chat.schema"
+echo 2 > "$B/chat.count"
+B="$FBI/boxes/192.0.2.19"
+printf 'BARKPARK_OPERATOR_TOKEN_IDS= , , \0' >> "$B/root/proc/509/environ"
+echo attributed > "$B/chat.schema"
+echo 0 > "$B/chat.count"
+B="$FBI/boxes/192.0.2.20"
+echo n/a > "$B/chat.schema"
 cat > "$FBI/registry.all" <<'REOF'
 cp-ops-box aaaaaaaa-0000-4000-8000-000000000001 192.0.2.11
 cp-ops-box aaaaaaaa-0000-4000-8000-000000000002 192.0.2.12
@@ -1432,27 +1451,27 @@ fbi_run() {
 : > "$FBI/violations"
 cp "$FBI/registry.all" "$FBI/registry.txt"
 f_rc=0; f_out=$(fbi_run) || f_rc=$?
-U3='operator_email_arm=unknown operator_email_nonprintable=unknown signup_open=unknown'
+U3='operator_email_arm=unknown operator_email_nonprintable=unknown signup_open=unknown operator_token_ids_armed=unknown host_turns_app_tokens_14d=unknown'
 U6="imports_with_api_tokens_14d=unknown imported_operator_owned_tokens=unknown $U3"
-FBI_WANT="instance=aaaaaaaa-0000-4000-8000-000000000001 allow_bundle_import=true import_calls_14d=3 journal_oldest=2026-11-02 imports_with_api_tokens_14d=unlogged imported_operator_owned_tokens=1 operator_email_arm=yes operator_email_nonprintable=0 signup_open=yes
-instance=aaaaaaaa-0000-4000-8000-000000000002 allow_bundle_import=false import_calls_14d=0 journal_oldest=2026-11-20 imports_with_api_tokens_14d=n/a imported_operator_owned_tokens=n/a operator_email_arm=no operator_email_nonprintable=0 signup_open=yes
+FBI_WANT="instance=aaaaaaaa-0000-4000-8000-000000000001 allow_bundle_import=true import_calls_14d=3 journal_oldest=2026-11-02 imports_with_api_tokens_14d=unlogged imported_operator_owned_tokens=1 operator_email_arm=yes operator_email_nonprintable=0 signup_open=yes operator_token_ids_armed=yes host_turns_app_tokens_14d=2
+instance=aaaaaaaa-0000-4000-8000-000000000002 allow_bundle_import=false import_calls_14d=0 journal_oldest=2026-11-20 imports_with_api_tokens_14d=n/a imported_operator_owned_tokens=n/a operator_email_arm=no operator_email_nonprintable=0 signup_open=yes operator_token_ids_armed=no host_turns_app_tokens_14d=unknown
 instance=aaaaaaaa-0000-4000-8000-000000000003 allow_bundle_import=unknown import_calls_14d=unknown journal_oldest=unknown $U6
-instance=aaaaaaaa-0000-4000-8000-000000000004 allow_bundle_import=unknown import_calls_14d=1 journal_oldest=2026-11-02 imports_with_api_tokens_14d=unlogged imported_operator_owned_tokens=unknown operator_email_arm=no operator_email_nonprintable=0 signup_open=yes
+instance=aaaaaaaa-0000-4000-8000-000000000004 allow_bundle_import=unknown import_calls_14d=1 journal_oldest=2026-11-02 imports_with_api_tokens_14d=unlogged imported_operator_owned_tokens=unknown operator_email_arm=no operator_email_nonprintable=0 signup_open=yes operator_token_ids_armed=no host_turns_app_tokens_14d=unknown
 instance=aaaaaaaa-0000-4000-8000-000000000005 allow_bundle_import=unknown import_calls_14d=unknown journal_oldest=unknown $U6
 instance=? allow_bundle_import=unknown import_calls_14d=0 journal_oldest=2026-11-02 imports_with_api_tokens_14d=0 imported_operator_owned_tokens=unknown $U3
 instance=aaaaaaaa-0000-4000-8000-000000000007 allow_bundle_import=unknown import_calls_14d=unknown journal_oldest=unknown $U6
 instance=aaaaaaaa-0000-4000-8000-000000000008 allow_bundle_import=unknown import_calls_14d=unknown journal_oldest=unknown $U6
-instance=aaaaaaaa-0000-4000-8000-000000000009 allow_bundle_import=false import_calls_14d=1 journal_oldest=2026-11-02 imports_with_api_tokens_14d=unlogged imported_operator_owned_tokens=0 operator_email_arm=yes operator_email_nonprintable=0 signup_open=no
-instance=aaaaaaaa-0000-4000-8000-000000000010 allow_bundle_import=true import_calls_14d=0 journal_oldest=2026-11-02 imports_with_api_tokens_14d=0 imported_operator_owned_tokens=unknown operator_email_arm=yes operator_email_nonprintable=0 signup_open=yes
-instances=10 true=2 unknown=6 email_arm=3 email_arm_and_signup=2"
+instance=aaaaaaaa-0000-4000-8000-000000000009 allow_bundle_import=false import_calls_14d=1 journal_oldest=2026-11-02 imports_with_api_tokens_14d=unlogged imported_operator_owned_tokens=0 operator_email_arm=yes operator_email_nonprintable=0 signup_open=no operator_token_ids_armed=no host_turns_app_tokens_14d=0
+instance=aaaaaaaa-0000-4000-8000-000000000010 allow_bundle_import=true import_calls_14d=0 journal_oldest=2026-11-02 imports_with_api_tokens_14d=0 imported_operator_owned_tokens=unknown operator_email_arm=yes operator_email_nonprintable=0 signup_open=yes operator_token_ids_armed=no host_turns_app_tokens_14d=n/a
+instances=10 true=2 unknown=6 email_arm=3 email_arm_and_signup=2 token_ids_armed=1 host_turns_app_tokens=2"
 if [ "$f_rc" = 0 ] && [ "$f_out" = "$FBI_WANT" ]; then
   pass "F1 10 live rows -> 10 golden rows (true, false, unreachable, unparseable .env, garbage answer, bad id, ssh-option host, hang, false-with-a-200 and signup off, true-with-an-unstamped-operator-token) + summary, exit 0"
 else
   fail "F1 fleet on fixtures: exit $f_rc, output differs"
   diff -u <(printf '%s\n' "$FBI_WANT") <(printf '%s\n' "$f_out") | head -30 || true
 fi
-ROW_RE='^instance=([a-z0-9-]{1,63}|\?) allow_bundle_import=(true|false|unknown) import_calls_14d=([0-9]+|unknown) journal_oldest=([0-9]{4}-[0-9]{2}-[0-9]{2}|unknown) imports_with_api_tokens_14d=([0-9]+|unlogged|unknown|n/a) imported_operator_owned_tokens=([0-9]+|unknown|n/a) operator_email_arm=(yes|no|unknown) operator_email_nonprintable=([0-9]+|unknown) signup_open=(yes|no|unknown)$'
-if [ "$(grep -Ecvx "$ROW_RE|instances=[0-9]+ true=[0-9]+ unknown=[0-9]+ email_arm=[0-9]+ email_arm_and_signup=[0-9]+" <<< "$f_out")" = 0 ]; then
+ROW_RE='^instance=([a-z0-9-]{1,63}|\?) allow_bundle_import=(true|false|unknown) import_calls_14d=([0-9]+|unknown) journal_oldest=([0-9]{4}-[0-9]{2}-[0-9]{2}|unknown) imports_with_api_tokens_14d=([0-9]+|unlogged|unknown|n/a) imported_operator_owned_tokens=([0-9]+|unknown|n/a) operator_email_arm=(yes|no|unknown) operator_email_nonprintable=([0-9]+|unknown) signup_open=(yes|no|unknown) operator_token_ids_armed=(yes|no|unknown) host_turns_app_tokens_14d=([0-9]+|unknown|n/a)$'
+if [ "$(grep -Ecvx "$ROW_RE|instances=[0-9]+ true=[0-9]+ unknown=[0-9]+ email_arm=[0-9]+ email_arm_and_signup=[0-9]+ token_ids_armed=[0-9]+ host_turns_app_tokens=[0-9]+" <<< "$f_out")" = 0 ]; then
   pass "F1 every line is the fixed row shape or the summary"
 else
   fail "F1 a line is neither the row shape nor the summary"
@@ -1463,7 +1482,7 @@ else
   fail "F1 the import count from the stub journal is not 3"
 fi
 leak=""
-for s in "$CANARY_ENV" "$CANARY_EMAIL" "$CANARY_TOKEN_ID" "$CANARY_LABEL" cafecafe example.invalid Ops 192.0.2 box-3 ProxyCommand /opt/barkpark /root barkpark_indx fixtureacme AAA1 \
+for s in fixture-token-ids-canary "$CANARY_ENV" "$CANARY_EMAIL" "$CANARY_TOKEN_ID" "$CANARY_LABEL" cafecafe example.invalid Ops 192.0.2 box-3 ProxyCommand /opt/barkpark /root barkpark_indx fixtureacme AAA1 \
          a1b2c3d4e5f6 0123456789abcdef postgres 11111111-0000 22222222-0000 33333333-0000; do
   case "$f_out" in *"$s"*) leak="$leak $s" ;; esac
 done
@@ -1720,18 +1739,46 @@ m_rc=0; m_out=$(fbi_run) || m_rc=$?
 sed 's/fbi-calls=(\[0-9\]{1,9}|unknown)\$/fbi-calls=([^ ]+)$/' "$FBI_REMOTE" > "$WORK/fbi-loose.sh"
 l_out=$(FBI_BODY="$WORK/fbi-loose.sh" fbi_run) || true
 if [ "$m_rc" = 0 ] && [ "$m_out" = "$E9_ROW
-instances=1 true=0 unknown=1 email_arm=0 email_arm_and_signup=0" ] && ! cmp -s "$FBI_REMOTE" "$WORK/fbi-loose.sh" \
+instances=1 true=0 unknown=1 email_arm=0 email_arm_and_signup=0 token_ids_armed=0 host_turns_app_tokens=0" ] && ! cmp -s "$FBI_REMOTE" "$WORK/fbi-loose.sh" \
    && grep -q ' import_calls_14d=7x ' <<< "$l_out"; then
   pass "F9 only fbi-calls malformed (7x): import_calls_14d=unknown, the answer not taken (control: a loosened calls pattern prints 7x)"
 else
   fail "F9 a malformed fbi-calls: got '$(head -1 <<< "$m_out")'; loosened control '$(head -1 <<< "$l_out")'"
 fi
 cp "$FBI/registry.all" "$FBI/registry.txt"
+# F11 — the token-id list in the running environ.
+envf open "BARKPARK_OPERATOR_TOKEN_IDS= , fixture-token-ids-canary , "
+envf blank "BARKPARK_OPERATOR_TOKEN_IDS= , , "
+envf np "BARKPARK_OPERATOR_TOKEN_IDS=fixture-token-ids-canary,"$'\n'
+for spec in "open|yes" "blank|no" "none|no" "np|unknown" "unread|unknown"; do
+  answer=$(fbi_box_on "$FBI/a-${spec%%|*}")
+  if grep -qx "fbi-ids=${spec#*|}" <<< "$answer" && ! grep -q 'fixture-token-ids-canary' <<< "$answer"; then
+    pass "F11 token-id list on ${spec%%|*}: ${spec#*|}"
+  else
+    fail "F11 token-id list on ${spec%%|*}: expected ${spec#*|} and no canary"
+  fi
+done
+
+# F12 — the host turn count from the box database.
+for spec in "11|2" "19|0" "20|n/a" "14|unknown"; do
+  answer=$(fbi_box_on "$FBI/boxes/192.0.2.${spec%%|*}")
+  if grep -qx "fbi-host-turns=${spec#*|}" <<< "$answer"; then
+    pass "F12 host app-token turns on fixture ${spec%%|*}: ${spec#*|}"
+  else
+    fail "F12 host app-token turns on fixture ${spec%%|*}: expected ${spec#*|}"
+  fi
+done
+if grep -qx 'instances=10 true=2 unknown=6 email_arm=3 email_arm_and_signup=2 token_ids_armed=1 host_turns_app_tokens=2' <<< "$f_out"; then
+  pass "F12 fleet summary counts one armed token-id list and two host turns"
+else
+  fail "F12 fleet summary counts"
+fi
+
 # F5 — the budget: every row still prints (unknown), nothing is dialled, red.
 b_rc=0; b_out=$(fbi_run CP_OPS_FBI_BUDGET=3) || b_rc=$?
 if [ "$b_rc" = 1 ] && [ "$(grep -c '^instance=.* allow_bundle_import=unknown import_calls_14d=unknown journal_oldest=unknown imports_with_api_tokens_14d=unknown imported_operator_owned_tokens=unknown '"$U3"'$' <<< "$b_out")" = 10 ] \
    && grep -qx 'fleet-bundle-import-inventory: BUDGET-SPENT (3s; the rows after it print unknown)' <<< "$b_out" \
-   && [ "$(tail -1 <<< "$b_out")" = 'instances=10 true=0 unknown=10 email_arm=0 email_arm_and_signup=0' ] && [ ! -s "$FBI/ssh.log" ]; then
+   && [ "$(tail -1 <<< "$b_out")" = 'instances=10 true=0 unknown=10 email_arm=0 email_arm_and_signup=0 token_ids_armed=0 host_turns_app_tokens=0' ] && [ ! -s "$FBI/ssh.log" ]; then
   pass "F5 budget spent: all 10 rows print unknown (none skipped), BUDGET-SPENT, summary, exit 1"
 else
   fail "F5 budget (exit $b_rc): $(tail -3 <<< "$b_out" | tr '\n' ' ')"
@@ -1766,7 +1813,7 @@ fi
 echo 'cp-ops-box-count 0' > "$FBI/registry.txt"
 e_rc=0; e_out=$(fbi_run) || e_rc=$?
 if [ "$e_rc" = 1 ] && [ "$e_out" = 'fleet-bundle-import-inventory: NO-LIVE-INSTANCES (nothing to check)
-instances=0 true=0 unknown=0 email_arm=0 email_arm_and_signup=0' ]; then
+instances=0 true=0 unknown=0 email_arm=0 email_arm_and_signup=0 token_ids_armed=0 host_turns_app_tokens=0' ]; then
   pass "F6 zero live rows is red (nothing to check is not a pass)"
 else
   fail "F6 zero live rows (exit $e_rc): $e_out"
@@ -1795,6 +1842,7 @@ if [ "$rc" = 1 ] && [[ "$out" != *KMQV* ]] && shapes_ok "$out" \
 else
   fail "F7 canary through the arm (exit $rc): $(grep 'SECRET-GUARD' <<< "$out" | tail -1)"
 fi
+# F11 the running token-id list. F12 the host turn counts and schema states.
 
 if [ "$FAILS" -gt 0 ]; then
   echo "cp-ops.test.sh: $FAILS FAILED"; exit 1
