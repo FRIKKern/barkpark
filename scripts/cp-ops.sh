@@ -756,8 +756,15 @@ case "$OP" in
     #     (printf is a builtin: in no argv), then the file; the same box body.
     #
     # OUTPUT: the CP's rows, then guerrilla's, then the summary this arm counts:
-    #   instance=<id> result=<added|already-set|unknown|refused:<word>>
-    #   instances=<N> added=<N> already=<N> unknown=<N> refused=<N>
+    #   instance=<id> result=<added|already-set|unknown|refused:<word>> other_admin_tokens_used_14d=<N|unknown>
+    #   instances=<N> added=<N> already=<N> unknown=<N> refused=<N> other_admin_used=<sum> other_admin_unknown=<N>
+    # other_admin_tokens_used_14d is a COUNT read on the box in the same
+    # read-only session that resolves Cloud's row: live admin api_tokens rows
+    # that are not Cloud's token and were used within 14 days. An UPPER BOUND on
+    # the tokens that could need the operator routes once the list is set
+    # (last_used_at does not say which route); never an id, label or hash.
+    # other_admin_used sums the known counts; other_admin_unknown counts the
+    # rows whose count is `unknown`, so the sum is a bound only when it is 0.
     # A row that is not `added` or `already-set` (or a CP failure line) fails
     # the job, so red means "look". Stdout and stderr then go through the same
     # per-line secret guard as the inventories, stderr in its strict form: a
@@ -768,7 +775,7 @@ case "$OP" in
     OTI=scripts/cp-ops-fleet-operator-token-ids.remote.sh
     INV_DIR="$(mktemp -d)"
     trap 'rm -rf "$INV_DIR"' EXIT
-    oti_rc=0 oti_h="" oti_g=unknown oti_ans=""
+    oti_rc=0 oti_h="" oti_g=unknown oti_go=unknown oti_ans=""
     # shellcheck disable=SC2016,SC2086 # $(cat) expands on the CP; $SSH splits into its argv, as in every arm
     timeout -k 30 1800 $SSH "root@${CP_HOST}" 'bash -c "$(cat)" fleet-list-cloud-admin-token' \
       < "$OTI" > "$INV_DIR/fleet" 2> "$INV_DIR/err" || oti_rc=$?
@@ -783,24 +790,26 @@ case "$OP" in
           # shellcheck disable=SC2016,SC2086 # the remote command expands on guerrilla; $SSH splits
           oti_ans=$({ printf '%s\n' "$oti_h"; cat "$OTI"; } | timeout -k 10 300 $SSH "root@${GUERRILLA_HOST}" \
             'bash -c '\''IFS= read -r H || H=""; eval "$(cat)"'\'' guerrilla-box' 2>/dev/null) || oti_ans=""
-          # Exactly two lines: `oti-result=<word>` and `oti-end`; else unknown.
-          if [ "${oti_ans#*$'\n'}" = oti-end ] \
-             && [[ "${oti_ans%%$'\n'*}" =~ ^oti-result=(added|already-set|unknown|refused:[a-z-]{1,32})$ ]]; then
-            oti_g=${BASH_REMATCH[1]}
+          # Exactly three lines: `oti-result=<word>`, `oti-other=<N|unknown>`
+          # and `oti-end`; else both unknown (the count only as 1-6 digits).
+          oti_re="^oti-result=(added|already-set|unknown|refused:[a-z-]{1,32})"$'\n'"oti-other=([0-9]{1,6}|unknown)"$'\n'"oti-end\$"
+          if [[ "$oti_ans" =~ $oti_re ]]; then
+            oti_g=${BASH_REMATCH[1]} oti_go=${BASH_REMATCH[2]}
           fi
         fi ;;
     esac
     oti_h="" oti_ans=""
     {
       cat "$INV_DIR/fleet"
-      echo "instance=guerrilla result=$oti_g"
+      echo "instance=guerrilla result=$oti_g other_admin_tokens_used_14d=$oti_go"
     } > "$INV_DIR/out"
     LC_ALL=C awk '
-      /^instance=([a-z0-9-]+|\?) result=(added|already-set|unknown|refused:[a-z-]+)$/ {
-        n++; r = substr($2, 8)
+      /^instance=([a-z0-9-]+|\?) result=(added|already-set|unknown|refused:[a-z-]+) other_admin_tokens_used_14d=([0-9]+|unknown)$/ {
+        n++; r = substr($2, 8); o = substr($3, 29)
         if (r == "added") a++; else if (r == "already-set") s++; else if (r == "unknown") u++; else f++
+        if (o == "unknown") ou++; else os += o
       }
-      END { printf "instances=%d added=%d already=%d unknown=%d refused=%d\n", n, a, s, u, f }' \
+      END { printf "instances=%d added=%d already=%d unknown=%d refused=%d other_admin_used=%d other_admin_unknown=%d\n", n, a, s, u, f, os, ou }' \
       "$INV_DIR/out" >> "$INV_DIR/out.sum"
     cat "$INV_DIR/out.sum" >> "$INV_DIR/out"; rm -f "$INV_DIR/out.sum"
     case "$oti_g" in added|already-set) ;; *) [ "$oti_rc" != 0 ] || oti_rc=1 ;; esac

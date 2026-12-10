@@ -162,7 +162,7 @@ if [ "$hop" = cp ]; then
   exit 0
 fi
 if [ "$hop" = guerrilla ]; then printf '%s\n' "${CP_OPS_STUB_G_OUT:-yes}"; exit 0; fi
-if [ "$hop" = guerrilla-box ]; then printf 'oti-result=%s\noti-end\n' "${CP_OPS_STUB_OTI_G:-added}"; exit 0; fi
+if [ "$hop" = guerrilla-box ]; then printf 'oti-result=%s\noti-other=%s\noti-end\n' "${CP_OPS_STUB_OTI_G:-added}" "${CP_OPS_STUB_OTI_GO:-0}"; exit 0; fi
 # clause D: CP_OPS_STUB_EMIT is printed as if the remote side had said it;
 # CP_OPS_STUB_EMIT_ESC the same through printf %b, so a test can emit the
 # bytes an env var cannot carry (a NUL, an ESC, a CR); CP_OPS_STUB_EMIT_RAW
@@ -254,7 +254,7 @@ all_cases() {
   run_case box-migrate/ok box-migrate BOX_IP=10.0.0.7
   run_case fleet-bundle-import-inventory/ok fleet-bundle-import-inventory NEEDLE='$(ignored)' BOX_IP='10.0.0.7;id' UNIT='x;id'
   run_case fleet-list-cloud-admin-token/ok fleet-list-cloud-admin-token NEEDLE='$(ignored)' BOX_IP='10.0.0.7;id' UNIT='x;id'
-  run_case fleet-list-cloud-admin-token/guerrilla-refused fleet-list-cloud-admin-token CP_OPS_STUB_OTI_G=refused:no-unique-row
+  run_case fleet-list-cloud-admin-token/guerrilla-refused fleet-list-cloud-admin-token CP_OPS_STUB_OTI_G=refused:no-unique-row CP_OPS_STUB_OTI_GO=2
   run_case unknown-op nope
 }
 
@@ -1847,6 +1847,11 @@ fi
 #   G4 a second run writes nothing and still says `added` where the id is in.
 #   G5 guerrilla's own failures; G6 the budget; G7 the strict stderr guard;
 #   G8 the box body alone refuses a malformed hash before psql.
+#   G10 the count of OTHER admin tokens used within 14 days, per box and summed:
+#      0, 2, stale / revoked / expired / non-admin / Cloud's own rows not
+#      counted, read for an already-set and a refused box, `unknown` where the
+#      database is not read; a box answer carrying anything but digits there
+#      (an id) is withheld whole; guerrilla's count on the runner's path.
 OTI_REMOTE="$ROOT/scripts/cp-ops-fleet-operator-token-ids.remote.sh"
 G="$WORK/oti"
 mkdir -p "$G/bin" "$G/cp/root/.ssh" "$G/boxes" "$G/cloud" "$G/log" "$G/home" "$G/tmp"
@@ -1880,6 +1885,7 @@ case "$(cat "$b/mode" 2>/dev/null)" in
   ok) exec env -i PATH="$PATH" HOME="$G/home" LC_ALL=C G="$G" G_BOX="$b" CP_OPS_INV_ROOT="$b/root" \
         bash -c "$cmd" 2>> "$G/log/box-stderr" ;;
   unreachable) cat > /dev/null; echo "ssh: connect to host $host port 22: Connection refused" >&2; exit 255 ;;
+  hostile) cat > /dev/null; printf '%b' "$(cat "$b/answer")" ;;
   *) cat > /dev/null; echo "ssh: no fixture for $host" >> "$G/log/violations"; exit 255 ;;
 esac
 SEOF
@@ -1941,7 +1947,9 @@ SEOF
 # psql: pins argv, the read-only session with statement logging off, and the
 # SQL text with the hash masked (the SQL itself is never logged: it carries the
 # hash). Answers from $G_BOX/tokens.tsv: id, token, admin, revoked, expired
-# (TAB-separated, 1/0), at most two rows, as the LIMIT 2 does.
+# (TAB-separated, 1/0), days since last use (`-` = never): at most two rows
+# with the hash, as the LIMIT 2 does, then the count of the other live admin
+# rows used within 14 days. $G_BOX/psql-fail: the read fails (exit 2).
 cat > "$G/bin/psql" <<'SEOF'
 #!/usr/bin/env bash
 { printf 'psql'; printf ' %q' "$@"; echo; } >> "$G/log/argv"
@@ -1954,14 +1962,20 @@ done
 sql=$(cat)
 want='BEGIN READ ONLY;
 SELECT id::text FROM api_tokens WHERE token_hash = $h$<H>$h$ AND revoked_at IS NULL AND (expires_at IS NULL OR expires_at > now()) AND '"'admin'"' = ANY(permissions) LIMIT 2;
+SELECT '"'oti-other '"' || count(*)::text FROM api_tokens WHERE token_hash <> $h$<H>$h$ AND revoked_at IS NULL AND (expires_at IS NULL OR expires_at > now()) AND '"'admin'"' = ANY(permissions) AND last_used_at > now() - interval '"'14 days'"';
 COMMIT;'
-[ "$(printf '%s\n' "$sql" | sed -E 's/\$h\$[0-9a-f]{64}\$h\$/$h$<H>$h$/')" = "$want" ] || v "unexpected SQL"
+[ "$(printf '%s\n' "$sql" | sed -E 's/\$h\$[0-9a-f]{64}\$h\$/$h$<H>$h$/g')" = "$want" ] || v "unexpected SQL"
 h=${sql#*\$h\$}; h=${h%%\$h\$*}
-n=0
-while IFS=$'\t' read -r id tok adm rev exp; do
+# Both SELECTs carry the same hash.
+[ "$(printf '%s\n' "$sql" | grep -oE '\$h\$[0-9a-f]{64}\$h\$' | sort -u | wc -l | tr -d ' ')" = 1 ] || v "two hashes"
+[ ! -f "$G_BOX/psql-fail" ] || { echo "psql: error: connection to server failed" >&2; exit 2; }
+n=0; o=0
+while IFS=$'\t' read -r id tok adm rev exp used; do
   th=$(printf '%s' "$tok" | sha256sum); th=${th%% *}
   if [ "$th" = "$h" ] && [ "$adm" = 1 ] && [ "$rev" = 0 ] && [ "$exp" = 0 ] && [ "$n" -lt 2 ]; then echo "$id"; n=$((n + 1)); fi
+  if [ "$th" != "$h" ] && [ "$adm" = 1 ] && [ "$rev" = 0 ] && [ "$exp" = 0 ] && [ "$used" != - ] && [ "$used" -lt 14 ]; then o=$((o + 1)); fi
 done < "$G_BOX/tokens.tsv"
+echo "oti-other $o"
 SEOF
 chmod +x "$G/bin/"*
 G_ENV=CanaryOtiEnvValue
@@ -1979,14 +1993,20 @@ obox() {
     printf 'DATABASE_URL=postgres://bp:%s@localhost/barkpark_prod\0SECRET_KEY_BASE=%s\0' "$G_ENV" "$G_ENV" > "$b/root/proc/$4/environ"
   fi
 }
-# orow HOST TOKEN-NAME ID ADMIN REVOKED EXPIRED — one api_tokens row on HOST.
-orow() { printf '%s\t%s\t%s\t%s\t%s\n' "$3" "$(gtok "$2")" "$4" "$5" "$6" >> "$G/boxes/$1/tokens.tsv"; }
+# orow HOST TOKEN-NAME ID ADMIN REVOKED EXPIRED [DAYS-SINCE-USED|-] — one
+# api_tokens row on HOST (last used today unless given; `-` = never).
+orow() { printf '%s\t%s\t%s\t%s\t%s\t%s\n' "$3" "$(gtok "$2")" "$4" "$5" "$6" "${7:-0}" >> "$G/boxes/$1/tokens.tsv"; }
 slots() { mkdir -p "$1/.slots"; printf 'BARKPARK_PORT_OVERRIDE=4001\nMIX_BUILD_ROOT=/opt/barkpark/api/_build_blue\n' > "$1/.slots/blue.env"
           printf 'BARKPARK_PORT_OVERRIDE=4002\nMIX_BUILD_ROOT=/opt/barkpark/api/_build_green\nBARKPARK_SITE_DEPLOY_APPLY=1\n' > "$1/.slots/green.env"; }
 # a1 — UNSET, slot layout, lock free: added. .env carries every line shape that
 # must survive byte for byte, and no trailing line feed.
 obox 192.0.2.31 a1 barkpark-slot@blue 601; A="$G/boxes/192.0.2.31/root/opt/barkpark"
-orow 192.0.2.31 a1 "$(gid 1)" 1 0 0; orow 192.0.2.31 other "$(gid 91)" 1 0 0
+orow 192.0.2.31 a1 "$(gid 1)" 1 0 0; orow 192.0.2.31 other "$(gid 91)" 1 0 0 1
+# Its OTHER admin rows: 2 used within 14 days (counted); one stale (30 days),
+# one revoked, one expired, one not admin, one never used (none counted).
+orow 192.0.2.31 other2 "$(gid 94)" 1 0 0 13; orow 192.0.2.31 stale "$(gid 95)" 1 0 0 30
+orow 192.0.2.31 revoked "$(gid 96)" 1 1 0 1; orow 192.0.2.31 expired "$(gid 97)" 1 0 1 1
+orow 192.0.2.31 notadmin "$(gid 98)" 0 0 0 1; orow 192.0.2.31 never "$(gid 99)" 1 0 0 -
 printf 'SECRET_KEY_BASE=%s\n# BARKPARK_OPERATOR_TOKEN_IDS= is set per box\nDATABASE_URL="postgres://bp:%s@localhost/barkpark_prod"\nPOOL_SIZE=10   \nWEIRD=a\tb\r\n\nBARKPARK_OPERATOR_EMAILS=\nLAST=no-line-feed' \
   "$G_ENV" "$G_ENV" > "$A/.env"
 chmod 600 "$A/.env"; slots "$A"
@@ -1996,7 +2016,7 @@ obox 192.0.2.32 a2 barkpark-slot@green 602; B2="$G/boxes/192.0.2.32"
 echo 'barkpark-slot@blue 612' >> "$B2/units"; mkdir -p "$B2/root/proc/612"
 printf 'DATABASE_URL=postgres://bp:x@localhost/barkpark_prod\0' > "$B2/root/proc/612/environ"
 printf 'BARKPARK_OPERATOR_TOKEN_IDS= %s ,\0DATABASE_URL=postgres://bp:x@localhost/barkpark_prod\0' "$(gid 92)" > "$B2/root/proc/602/environ"
-orow 192.0.2.32 a2 "$(gid 2)" 1 0 0
+orow 192.0.2.32 a2 "$(gid 2)" 1 0 0; orow 192.0.2.32 other "$(gid 82)" 1 0 0 2
 printf 'A=1\n' > "$B2/root/opt/barkpark/.env"
 # a3 — the only row with Cloud's token is REVOKED, one is not admin, one is
 # EXPIRED: no live admin row.
@@ -2034,16 +2054,24 @@ mkdir -p "$G/boxes/192.0.2.42/root/var/lock"; : > "$G/boxes/192.0.2.42/root/var/
 # a13 — nothing running.
 obox 192.0.2.43 a13; orow 192.0.2.43 a13 "$(gid 13)" 1 0 0
 printf 'A=1\n' > "$G/boxes/192.0.2.43/root/opt/barkpark/.env"
+# a14 — already set, the database unreadable: already-set, count unknown.
+# a15 — not set, the database unreadable: refused, count unknown.
+obox 192.0.2.44 a14 barkpark 644; orow 192.0.2.44 a14 "$(gid 14)" 1 0 0; orow 192.0.2.44 other "$(gid 84)" 1 0 0
+printf 'BARKPARK_OPERATOR_TOKEN_IDS=%s\0DATABASE_URL=postgres://bp:x@localhost/barkpark_prod\0' "$(gid 85)" > "$G/boxes/192.0.2.44/root/proc/644/environ"
+obox 192.0.2.45 a15 barkpark 645; orow 192.0.2.45 a15 "$(gid 15)" 1 0 0; orow 192.0.2.45 other "$(gid 86)" 1 0 0
+for o in 44 45; do printf 'A=1\n' > "$G/boxes/192.0.2.$o/root/opt/barkpark/.env"; : > "$G/boxes/192.0.2.$o/psql-fail"; done
 # guerrilla — slot layout with ONE slot file, unset: added.
 obox guerrilla.example.invalid guerrilla barkpark-slot@green 700; GA="$G/boxes/guerrilla.example.invalid/root/opt/barkpark"
-orow guerrilla.example.invalid guerrilla "$(gid 700)" 1 0 0
+orow guerrilla.example.invalid guerrilla "$(gid 700)" 1 0 0; orow guerrilla.example.invalid other "$(gid 701)" 1 0 0 5
+orow guerrilla.example.invalid stale "$(gid 702)" 1 0 0 30
 printf 'GUERRILLA=1\n' > "$GA/.env"; mkdir -p "$GA/.slots"; printf 'BARKPARK_PORT_OVERRIDE=4002\n' > "$GA/.slots/green.env"
 : > "$G/registry.txt"
 for spec in a1:192.0.2.31 a2:192.0.2.32 a3:192.0.2.33 a4:192.0.2.34 a5:box-5.fleet.example.invalid a6:192.0.2.36 \
-            a7:192.0.2.37 a8:192.0.2.38 a9:192.0.2.39 a10:192.0.2.40 a11:192.0.2.41 a12:192.0.2.42 a13:192.0.2.43; do
+            a7:192.0.2.37 a8:192.0.2.38 a9:192.0.2.39 a10:192.0.2.40 a11:192.0.2.41 a12:192.0.2.42 a13:192.0.2.43 \
+            a14:192.0.2.44 a15:192.0.2.45; do
   echo "cp-ops-box ${spec%%:*} ${spec#*:}" >> "$G/registry.txt"
 done
-echo 'cp-ops-box-count 13' >> "$G/registry.txt"
+echo 'cp-ops-box-count 15' >> "$G/registry.txt"
 for f in "$A/.env" "$A/.slots/blue.env" "$A/.slots/green.env" "$A6/.env" "$GA/.env" "$GA/.slots/green.env"; do cp -p "$f" "$f.orig-fixture"; done
 # gmode FILE — FILE's mode string (-rw-------); portable across GNU and BSD.
 # shellcheck disable=SC2012 # only the mode column is read, of a fixture path
@@ -2068,46 +2096,49 @@ oti_run() {
 osnap > "$G/snap.before"
 g_rc=0; g_out=$(oti_run) || g_rc=$?
 osnap > "$G/snap.after"
-G_WANT='instance=a1 result=added
-instance=a2 result=already-set
-instance=a3 result=refused:no-unique-row
-instance=a4 result=refused:no-unique-row
-instance=a5 result=unknown
-instance=a6 result=added
-instance=a7 result=refused:export-form
-instance=a8 result=refused:symlink
-instance=a9 result=refused:duplicate
-instance=a10 result=refused:pending-value
-instance=a11 result=refused:cloud-no-token
-instance=a12 result=refused:deploy-running
-instance=a13 result=unknown
-instance=guerrilla result=added
-instances=14 added=3 already=1 unknown=2 refused=8'
+G_WANT='instance=a1 result=added other_admin_tokens_used_14d=2
+instance=a2 result=already-set other_admin_tokens_used_14d=1
+instance=a3 result=refused:no-unique-row other_admin_tokens_used_14d=0
+instance=a4 result=refused:no-unique-row other_admin_tokens_used_14d=0
+instance=a5 result=unknown other_admin_tokens_used_14d=unknown
+instance=a6 result=added other_admin_tokens_used_14d=0
+instance=a7 result=refused:export-form other_admin_tokens_used_14d=0
+instance=a8 result=refused:symlink other_admin_tokens_used_14d=0
+instance=a9 result=refused:duplicate other_admin_tokens_used_14d=0
+instance=a10 result=refused:pending-value other_admin_tokens_used_14d=0
+instance=a11 result=refused:cloud-no-token other_admin_tokens_used_14d=unknown
+instance=a12 result=refused:deploy-running other_admin_tokens_used_14d=0
+instance=a13 result=unknown other_admin_tokens_used_14d=unknown
+instance=a14 result=already-set other_admin_tokens_used_14d=unknown
+instance=a15 result=refused:psql-failed other_admin_tokens_used_14d=unknown
+instance=guerrilla result=added other_admin_tokens_used_14d=1
+instances=16 added=3 already=2 unknown=2 refused=9 other_admin_used=4 other_admin_unknown=5'
 if [ "$g_rc" = 1 ] && [ "$g_out" = "$G_WANT" ]; then
-  pass "G1 13 registry rows + guerrilla -> 14 fixed-shape rows (added x3, already-set, no live admin row, two rows, unreachable, export, symlink, duplicate, pending value, no Cloud token, deploy lock, nothing running) + summary, exit 1"
+  pass "G1 15 registry rows + guerrilla -> 16 fixed-shape rows (added x3, already-set x2, no live admin row, two rows, unreachable, export, symlink, duplicate, pending value, no Cloud token, deploy lock, nothing running, unreadable database) + summary, exit 1"
 else
   fail "G1 the fleet on fixtures: exit $g_rc, output differs"
   diff -u <(printf '%s\n' "$G_WANT") <(printf '%s\n' "$g_out") | head -30 || true
 fi
-if [ "$(grep -Ecvx '^instance=([a-z0-9-]{1,63}|\?) result=(added|already-set|unknown|refused:[a-z-]+)$|^instances=[0-9]+ added=[0-9]+ already=[0-9]+ unknown=[0-9]+ refused=[0-9]+$' <<< "$g_out")" = 0 ]; then
+if [ "$(grep -Ecvx '^instance=([a-z0-9-]{1,63}|\?) result=(added|already-set|unknown|refused:[a-z-]+) other_admin_tokens_used_14d=([0-9]{1,6}|unknown)$|^instances=[0-9]+ added=[0-9]+ already=[0-9]+ unknown=[0-9]+ refused=[0-9]+ other_admin_used=[0-9]+ other_admin_unknown=[0-9]+$' <<< "$g_out")" = 0 ]; then
   pass "G1 every line is the row shape or the summary"
 else
   fail "G1 a line is neither the row shape nor the summary"
 fi
 hops=$(sort "$G/log/hops" | uniq -c | awk '{print $2 "=" $1}' | tr '\n' ' ')
 if [ ! -s "$G/log/violations" ] && [[ "$hops" == *"cp=2 "* ]] && [[ "$hops" != *192.0.2.41* ]] \
-   && [ "$(wc -l < "$G/log/psql-calls" | tr -d ' ')" = 10 ] && ! grep -qx 192.0.2.32 "$G/log/psql-calls" \
-   && [ "$(grep -c ' ssh$' "$G/log/timeout")" = 15 ]; then
-  pass "G1 2 CP hops, 12 boxes + guerrilla dialled (the no-token row never), psql once per box that got past the environ (the already-set box never), every ssh under timeout"
+   && [ "$(wc -l < "$G/log/psql-calls" | tr -d ' ')" = 13 ] && [ "$(LC_ALL=C sort "$G/log/psql-calls" | uniq -d | wc -l | tr -d ' ')" = 0 ] \
+   && grep -qx 192.0.2.32 "$G/log/psql-calls" && ! grep -qx 192.0.2.43 "$G/log/psql-calls" \
+   && [ "$(grep -c ' ssh$' "$G/log/timeout")" = 17 ]; then
+  pass "G1 2 CP hops, 14 boxes + guerrilla dialled (the no-token row never), ONE psql session per box whose database is known (the already-set boxes too; the box with nothing running never), every ssh under timeout"
 else
   fail "G1 hops/psql/timeouts: hops '$hops' psql $(wc -l < "$G/log/psql-calls" | tr -d ' ') violations: $(head -3 "$G/log/violations" | tr '\n' ' ')"
 fi
 # G2 — no secret anywhere.
 G_SECRETS=""
-for k in a1 a2 a3 a4 a5 a6 a7 a8 a9 a10 a11 a12 a13 guerrilla other; do
+for k in a1 a2 a3 a4 a5 a6 a7 a8 a9 a10 a11 a12 a13 a14 a15 guerrilla other other2 stale revoked expired notadmin never; do
   t=$(gtok "$k"); th=$(printf '%s' "$t" | sha256sum); G_SECRETS="$G_SECRETS $t ${th%% *}"
 done
-for i in 1 2 3 4 6 12 13 33 37 38 39 40 44 66 91 92 93 333 666 700; do G_SECRETS="$G_SECRETS $(gid "$i")"; done
+for i in 1 2 3 4 6 12 13 14 15 16 33 37 38 39 40 44 66 82 84 85 86 91 92 93 94 95 96 97 98 99 333 666 700 701 702; do G_SECRETS="$G_SECRETS $(gid "$i")"; done
 G_SECRETS="$G_SECRETS $G_ENV 192.0.2 box-5 example.invalid /opt/barkpark barkpark_indx barkpark_prod"
 leak=""
 for s in $G_SECRETS; do
@@ -2161,7 +2192,7 @@ fi
 g4_rc=0; g4_out=$(oti_run) || g4_rc=$?
 osnap > "$G/snap.again"
 if [ "$g4_rc" = 1 ] && [ "$g4_out" = "$G_WANT" ] && cmp -s "$G/snap.after" "$G/snap.again"; then
-  pass "G4 a second run: the same 14 rows (added where the id is already in), and not one byte written"
+  pass "G4 a second run: the same 16 rows and counts (added where the id is already in), and not one byte written"
 else
   diff "$G/snap.after" "$G/snap.again" > "$G/snap.diff" || true   # a FILE, then head: no SIGPIPE
   fail "G4 the second run (exit $g4_rc) differs or wrote: $(head -3 "$G/snap.diff" | tr '\n' ' ')"
@@ -2172,32 +2203,33 @@ mv "$G/cloud/guerrilla.token" "$G/cloud/guerrilla.away"
 for spec in "|refused:cloud-no-row|unknown=0 refused=1" "NO-ADMIN-TOKEN|refused:cloud-no-token|unknown=0 refused=1" \
             "TOKEN-WITHHELD|refused:cloud-token-withheld|unknown=0 refused=1" "garbage|unknown|unknown=1 refused=0"; do
   IFS='|' read -r word want sum <<< "$spec"
+  sum="$sum other_admin_used=1 other_admin_unknown=1"
   rm -f "$G/cloud/guerrilla.word"; [ -z "$word" ] || echo "$word" > "$G/cloud/guerrilla.word"
   r_rc=0; r_out=$(oti_run) || r_rc=$?
-  if [ "$r_rc" = 1 ] && [ "$r_out" = "instance=a2 result=already-set
-instance=guerrilla result=$want
+  if [ "$r_rc" = 1 ] && [ "$r_out" = "instance=a2 result=already-set other_admin_tokens_used_14d=1
+instance=guerrilla result=$want other_admin_tokens_used_14d=unknown
 instances=2 added=0 already=1 $sum" ] && ! grep -qx guerrilla.example.invalid "$G/log/hops"; then
-    pass "G5 Cloud answers '${word:-no guerrilla row}' for guerrilla -> instance=guerrilla result=$want, guerrilla never dialled, exit 1"
+    pass "G5 Cloud answers '${word:-no guerrilla row}' for guerrilla -> instance=guerrilla result=$want, count unknown, guerrilla never dialled, exit 1"
   else
     fail "G5 guerrilla '$word' (exit $r_rc): $(tr '\n' ' ' <<< "$r_out")"
   fi
 done
 rm -f "$G/cloud/guerrilla.word"; mv "$G/cloud/guerrilla.away" "$G/cloud/guerrilla.token"
 r_rc=0; r_out=$(oti_run) || r_rc=$?
-if [ "$r_rc" = 0 ] && [ "$r_out" = 'instance=a2 result=already-set
-instance=guerrilla result=added
-instances=2 added=1 already=1 unknown=0 refused=0' ]; then
-  pass "G5 every row added or already-set -> exit 0"
+if [ "$r_rc" = 0 ] && [ "$r_out" = 'instance=a2 result=already-set other_admin_tokens_used_14d=1
+instance=guerrilla result=added other_admin_tokens_used_14d=1
+instances=2 added=1 already=1 unknown=0 refused=0 other_admin_used=2 other_admin_unknown=0' ]; then
+  pass "G5 every row added or already-set -> exit 0; guerrilla's count (1 recent other admin row, a stale one not counted) on the runner's path"
 else
   fail "G5 all-good run (exit $r_rc): $(tr '\n' ' ' <<< "$r_out")"
 fi
 # G6 — the budget: every fleet row still prints unknown, no box is dialled.
 cp "$G/registry.all" "$G/registry.txt"
 b_rc=0; b_out=$(oti_run G_BUDGET=3) || b_rc=$?
-if [ "$b_rc" = 1 ] && [ "$(grep -c '^instance=a[0-9]* result=unknown$' <<< "$b_out")" = 13 ] \
+if [ "$b_rc" = 1 ] && [ "$(grep -c '^instance=a[0-9]* result=unknown other_admin_tokens_used_14d=unknown$' <<< "$b_out")" = 15 ] \
    && grep -qx 'fleet-list-cloud-admin-token: BUDGET-SPENT (3s; the rows after it print unknown)' <<< "$b_out" \
    && ! grep -q '^192\.0\.2\.\|^box-5' "$G/log/hops"; then
-  pass "G6 budget spent: all 13 fleet rows still print, unknown (none skipped, no rpc, no box dialled), BUDGET-SPENT, exit 1"
+  pass "G6 budget spent: all 15 fleet rows still print, unknown and count unknown (none skipped, no rpc, no box dialled), BUDGET-SPENT, exit 1"
 else
   fail "G6 budget (exit $b_rc): $(tail -3 <<< "$b_out" | tr '\n' ' ')"
 fi
@@ -2233,6 +2265,7 @@ for bad in "${CANARY_HASH%?}" "$(printf '%s' "$CANARY_HASH" | tr 'a-f' 'A-F')" "
     G_BOX="$G/boxes/192.0.2.31" CP_OPS_INV_ROOT="$G/boxes/192.0.2.31/root" \
     bash -c 'IFS= read -r H || H=""; eval "$(cat)"' guerrilla-box 2>/dev/null) || true
   if [ "$out" = 'oti-result=refused:hash-malformed
+oti-other=unknown
 oti-end' ] && [ ! -e "$G/log/psql-calls" ]; then
     pass "G8 box body: a malformed hash line (${#bad} chars) -> refused:hash-malformed, psql never called"
   else
@@ -2246,6 +2279,44 @@ if grep -qF 'and b.mode != "self_hosted"' "$OTI_REMOTE"; then
 else
   fail "G9 the registry rpc does not filter self_hosted rows"
 fi
+# G10 — the count. G1 pins each row's count; here: the guerrilla box answer
+# carries it, and a box answer whose count is anything but 1-6 digits (an id,
+# a hash, a long number, an extra line) is withheld whole.
+rm -f "$G/log/psql-calls"
+out=$( { sha256sum < "$G/cloud/guerrilla.token" | cut -d' ' -f1; cat "$OTI_REMOTE"; } | env -i PATH="$G/bin:$PATH" HOME="$G/home" LC_ALL=C G="$G" \
+  G_BOX="$G/boxes/guerrilla.example.invalid" CP_OPS_INV_ROOT="$G/boxes/guerrilla.example.invalid/root" \
+  bash -c 'IFS= read -r H || H=""; eval "$(cat)"' guerrilla-box 2>/dev/null) || true
+if [ "$out" = 'oti-result=added
+oti-other=1
+oti-end' ] && [ "$(wc -l < "$G/log/psql-calls" | tr -d ' ')" = 1 ]; then
+  pass "G10 guerrilla's box body: added, oti-other=1 (one recent other admin row; Cloud's own and a stale one not counted), one psql session"
+else
+  fail "G10 guerrilla's box body: $(tr '\n' ' ' <<< "$out")"
+fi
+printf 'cp-ops-box a16 192.0.2.46\ncp-ops-box-count 1\n' > "$G/registry.txt"
+obox 192.0.2.46 a16; echo hostile > "$G/boxes/192.0.2.46/mode"
+for spec in "a token id|oti-result=added\\noti-other=$(gid 16)\\noti-end\\n" "a 64-hex hash|oti-result=added\\noti-other=$CANARY_HASH\\noti-end\\n" \
+            "7 digits|oti-result=added\\noti-other=1234567\\noti-end\\n" "a negative number|oti-result=added\\noti-other=-1\\noti-end\\n" \
+            "on two lines|oti-result=added\\noti-other=3\\noti-other=4\\noti-end\\n" "missing|oti-result=added\\noti-end\\n"; do
+  IFS='|' read -r what ans <<< "$spec"
+  printf '%s' "$ans" > "$G/boxes/192.0.2.46/answer"
+  r_rc=0; r_out=$(oti_run) || r_rc=$?
+  if [ "$r_rc" = 1 ] && [ "$(head -n 1 <<< "$r_out")" = 'instance=a16 result=unknown other_admin_tokens_used_14d=unknown' ] \
+     && [[ "$r_out" != *"$(gid 16)"* ]] && [[ "$r_out" != *"$CANARY_HASH"* ]] && [[ "$r_out" != *1234567* ]]; then
+    pass "G10 a box whose count is $what -> result and count unknown, nothing of it printed"
+  else
+    fail "G10 a box whose count is $what: the answer got through (exit $r_rc)"
+  fi
+done
+printf '%s' 'oti-result=added\noti-other=7\noti-end\n' > "$G/boxes/192.0.2.46/answer"
+r_rc=0; r_out=$(oti_run) || r_rc=$?
+if [ "$(head -n 1 <<< "$r_out")" = 'instance=a16 result=added other_admin_tokens_used_14d=7' ] \
+   && grep -qx 'instances=2 added=2 already=0 unknown=0 refused=0 other_admin_used=8 other_admin_unknown=0' <<< "$r_out"; then
+  pass "G10 control: a well-formed box answer's count passes and is summed with guerrilla's"
+else
+  fail "G10 control: $(tr '\n' ' ' <<< "$r_out")"
+fi
+cp "$G/registry.all" "$G/registry.txt"
 if [ ! -s "$G/log/violations" ]; then
   pass "G  no stub saw an unexpected argv, remote command, rpc or SQL in any run"
 else

@@ -36,12 +36,22 @@
 #    a. Each running barkpark unit's environ (/proc/<pid>/environ, read the
 #       inventory's newline-safe way). If BARKPARK_OPERATOR_TOKEN_IDS has an
 #       entry there (runtime.exs: split on ",", trim, drop blanks) ->
-#       `already-set` and NOTHING changes. No unit running, or one whose environ
-#       cannot be read -> `unknown`, nothing changes.
-#    b. One read-only SQL (a read-only session AND BEGIN READ ONLY, statement
-#       logging off, as the match arm) finds the api_tokens row with that
-#       token_hash that is not revoked, not expired and has `admin` in its
-#       permissions. Not exactly one row -> `refused:no-unique-row`.
+#       `already-set` and NO env source changes. No unit running, or one whose
+#       environ cannot be read -> `unknown`, nothing changes.
+#    b. One read-only SQL session (a read-only session AND BEGIN READ ONLY,
+#       statement logging off, as the match arm), run whenever the database
+#       name is known, so also for an `already-set` box and one refused later,
+#       holds two SELECTs:
+#       - the api_tokens row with that token_hash that is not revoked, not
+#         expired and has `admin` in its permissions. Not exactly one row ->
+#         `refused:no-unique-row` (an `already-set` box ignores it);
+#       - a COUNT, never a row: the non-revoked, non-expired admin rows whose
+#         token_hash is NOT Cloud's (so neither the row above nor any other row
+#         holding Cloud's token) and whose last_used_at is within 14 days. It is
+#         an UPPER BOUND on the other admin tokens that could need the operator
+#         routes once the list is set: last_used_at does not say which route.
+#       A failed read -> the count is `unknown` (and `refused:psql-failed` where
+#       the row was still needed).
 #    c. The env sources, all checked BEFORE any is written: /opt/barkpark/.env
 #       (api/start.sh sources it at every boot of every unit, after the unit's
 #       EnvironmentFile, so it is the value that boots), plus .slots/blue.env and
@@ -59,12 +69,15 @@
 #       A source that already holds exactly this id is left alone, so a second
 #       run writes nothing. NOTHING RESTARTS: the id takes effect at the next
 #       restart or update.
-#    d. The id stays in the box shell. The box answers two fixed lines,
-#       `oti-result=<word>` and `oti-end`, and its stderr goes to /dev/null.
+#    d. The id stays in the box shell. The box answers three fixed lines,
+#       `oti-result=<word>`, `oti-other=<N|unknown>` and `oti-end`, and its
+#       stderr goes to /dev/null. No token id, label or hash ever leaves it.
 # 4. OUTPUT, one fixed-shape line per live row, never skipping one:
-#      instance=<registry id, forced ^[a-z0-9-]{1,63}$, else ?> result=<added|already-set|unknown|refused:<word>>
+#      instance=<registry id, forced ^[a-z0-9-]{1,63}$, else ?> result=<added|already-set|unknown|refused:<word>> other_admin_tokens_used_14d=<N|unknown>
 #    `added` means this id is now in every boot env source (written by this run,
-#    or by an earlier one). The runner appends guerrilla's row and the summary.
+#    or by an earlier one). The count is `unknown` wherever the box's database
+#    was not read (never dialled, unreachable, no unit, a failed read, a
+#    malformed answer). The runner appends guerrilla's row and the summary.
 #    A failure before the fan-out prints ONE line and no rows.
 #
 # CP_OPS_OTI_ROOT prefixes the CP-side key paths and CP_OPS_OTI_BUDGET overrides
@@ -186,48 +199,69 @@ oti_write() {
   rm -f "$tmp"
   return 1
 }
-oti_say() { printf 'oti-result=%s\noti-end\n' "$1"; }
+# oti_say WORD — the box answer. The count is oti_box's local `oth` (bash's
+# dynamic scope), `unknown` until the read in (b) sets it.
+oti_say() { printf 'oti-result=%s\noti-other=%s\noti-end\n' "$1" "${oth:-unknown}"; }
 oti_box() {
   { set +x; } 2>/dev/null
   # A dropped ssh must not cut a write in half: the body runs to its end.
   trap '' HUP PIPE
   local R="${CP_OPS_INV_ROOT:-}" h="${H:-}" APP u pid rc v running=0 db="" ids n id line
-  local files="" f w todo="" done_files="" stamp lock
+  local files="" f w todo="" done_files="" stamp lock word="" oth=unknown c sql_ok=0
   H=""
   APP="$R/opt/barkpark"
   cd / 2>/dev/null || true
   umask 077
   [[ "$h" =~ ^[0-9a-f]{64}$ ]] || { h=""; oti_say refused:hash-malformed; return 0; }
-  # (a) the running units: already set anywhere -> leave the box alone.
+  # (a) the running units: already set anywhere -> no env source is touched
+  # (the count in (b) is still read). The first unit that decides it wins.
   for u in barkpark-slot@blue barkpark-slot@green barkpark; do
     rc=0; pid=$(oti_unit_pid "$u") || rc=$?
     [ "$rc" = 2 ] && continue
-    [ "$rc" = 0 ] || { h=""; oti_say unknown; return 0; }
+    [ "$rc" = 0 ] || { word=unknown; break; }
     running=1
     rc=0; v=$(oti_env "$pid" "$OTI_KEY") || rc=$?
     case "$rc" in
-      0) if oti_listed "$v"; then h=""; v=""; oti_say already-set; return 0; fi ;;
+      0) if oti_listed "$v"; then word=already-set; fi ;;
       1) ;;
-      *) h=""; oti_say unknown; return 0 ;;
+      *) word=unknown; break ;;
     esac
     if [ -z "$db" ]; then
       rc=0; v=$(oti_env "$pid" DATABASE_URL) || rc=$?
       if [ "$rc" = 0 ]; then db=${v##*/}; db=${db%%\?*}; fi
     fi
+    v=""
+    [ -z "$word" ] || break
   done
   v=""
-  [ "$running" = 1 ] || { h=""; oti_say unknown; return 0; }
-  [[ "$db" =~ ^[A-Za-z0-9_]{1,63}$ ]] || { h=""; oti_say refused:db-unresolved; return 0; }
-  # (b) the one live admin row with this hash.
-  ids=$(printf '%s\n' "SELECT id::text FROM api_tokens WHERE token_hash = \$h\$${h}\$h\$ AND revoked_at IS NULL AND (expires_at IS NULL OR expires_at > now()) AND 'admin' = ANY(permissions) LIMIT 2;" \
-    | oti_ro_sql "$db" 2>/dev/null) || { h=""; ids=""; oti_say refused:psql-failed; return 0; }
+  [ "$running" = 1 ] || word=unknown
+  # (b) ONE read-only session, two SELECTs: the one live admin row with this
+  # hash, and the COUNT of other live admin rows used within 14 days (no id,
+  # label or hash of theirs is selected). Read whenever the database is known.
+  if [[ "$db" =~ ^[A-Za-z0-9_]{1,63}$ ]]; then
+    rc=0
+    ids=$(printf '%s\n' "SELECT id::text FROM api_tokens WHERE token_hash = \$h\$${h}\$h\$ AND revoked_at IS NULL AND (expires_at IS NULL OR expires_at > now()) AND 'admin' = ANY(permissions) LIMIT 2;" \
+      "SELECT 'oti-other ' || count(*)::text FROM api_tokens WHERE token_hash <> \$h\$${h}\$h\$ AND revoked_at IS NULL AND (expires_at IS NULL OR expires_at > now()) AND 'admin' = ANY(permissions) AND last_used_at > now() - interval '14 days';" \
+      | oti_ro_sql "$db" 2>/dev/null) || rc=$?
+    h=""
+    n=0; id=""; c=""; sql_ok=1
+    [ "$rc" = 0 ] || sql_ok=0
+    while IFS= read -r line; do
+      case "$line" in
+        "") ;;
+        "oti-other "*) if [ -z "$c" ]; then c=${line#oti-other }; else sql_ok=0; fi ;;
+        *) n=$((n + 1)); id=$line ;;
+      esac
+    done < <(printf '%s\n' "$ids")
+    ids=""
+    # The count only as plain digits, from a read that ended well.
+    if [ "$sql_ok" = 1 ] && [[ "$c" =~ ^[0-9]{1,6}$ ]]; then oth=$c; else sql_ok=0; fi
+    c=""
+  fi
   h=""
-  n=0; id=""
-  while IFS= read -r line; do
-    [ -n "$line" ] || continue
-    n=$((n + 1)); id=$line
-  done < <(printf '%s\n' "$ids")
-  ids=""
+  [ -z "$word" ] || { id=""; oti_say "$word"; return 0; }
+  [[ "$db" =~ ^[A-Za-z0-9_]{1,63}$ ]] || { id=""; oti_say refused:db-unresolved; return 0; }
+  [ "$sql_ok" = 1 ] || { id=""; oti_say refused:psql-failed; return 0; }
   [ "$n" = 1 ] || { id=""; oti_say refused:no-unique-row; return 0; }
   [[ "$id" =~ ^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$ ]] \
     || { id=""; oti_say refused:id-malformed; return 0; }
@@ -288,18 +322,21 @@ oti_payload() {
   declare -f oti_unit_pid oti_env oti_listed oti_ro_sql oti_check oti_write oti_say oti_box
   echo "oti_box"
 }
-# oti_parse FILE — the box answer: exactly `oti-result=<word>` then `oti-end`.
-# Anything else (a timeout's truncation, a garbled or hostile answer) is unknown.
+# oti_parse FILE — the box answer: exactly `oti-result=<word>`, then
+# `oti-other=<N|unknown>`, then `oti-end`; echoes `<word> <N|unknown>`.
+# Anything else (a timeout's truncation, a garbled or hostile answer) is
+# `unknown unknown`: the count passes only as 1-6 digits.
 oti_parse() {
-  local l nl=0 r="" e=""
+  local l nl=0 r="" o="" e=""
   while IFS= read -r l; do
     nl=$((nl + 1))
     case "$nl" in
       1) [[ "$l" =~ ^oti-result=(added|already-set|unknown|refused:[a-z-]{1,32})$ ]] && r=${BASH_REMATCH[1]} ;;
-      2) [ "$l" = oti-end ] && e=1 ;;
+      2) [[ "$l" =~ ^oti-other=([0-9]{1,6}|unknown)$ ]] && o=${BASH_REMATCH[1]} ;;
+      3) [ "$l" = oti-end ] && e=1 ;;
     esac
   done < "$1"
-  if [ "$nl" = 2 ] && [ -n "$r" ] && [ -n "$e" ]; then echo "$r"; else echo unknown; fi
+  if [ "$nl" = 3 ] && [ -n "$r" ] && [ -n "$o" ] && [ -n "$e" ]; then echo "$r $o"; else echo "unknown unknown"; fi
 }
 # oti_hash_rpc CONTAINER ROW-EXPR — the sha256 of the admin token Cloud holds
 # for the row ROW-EXPR loads, or NO-BARKPARK-ROW / NO-ADMIN-TOKEN /
@@ -373,7 +410,7 @@ while IFS=' ' read -r tag id host extra; do
   [ "$tag" = cp-ops-box ] || continue
   n=$((n + 1))
   [[ "$id" =~ ^[a-z0-9-]{1,63}$ ]] || id="?"
-  res=unknown
+  res=unknown oth=unknown
   left=$((BUDGET - SECONDS))
   if [ "$id" = "?" ] || [ -n "$extra" ] || ! [[ "$host" =~ ^[A-Za-z0-9][A-Za-z0-9.:_-]{0,252}$ ]]; then
     :   # no id to look the token up by, or not an address @host_format admits: never dialled
@@ -394,6 +431,7 @@ while IFS=' ' read -r tag id host extra; do
           -o StrictHostKeyChecking=accept-new -o "UserKnownHostsFile=$T/known_hosts $KNOWN" \
           -o LogLevel=ERROR "root@$host" 'bash -c '\''IFS= read -r H || H=""; eval "$(cat)"'\'' oti-box' > "$T/answer" 2>/dev/null
         res=$(oti_parse "$T/answer")
+        oth=${res#* }; res=${res%% *}
         rm -f "$T/answer"
       fi
     else
@@ -402,7 +440,7 @@ while IFS=' ' read -r tag id host extra; do
     h=""
   fi
   [ "$res" = added ] || [ "$res" = already-set ] || rc=1
-  echo "instance=$id result=$res"
+  echo "instance=$id result=$res other_admin_tokens_used_14d=$oth"
 done < "$T/registry"
 unset host
 if [ "$n" != "$want" ]; then
