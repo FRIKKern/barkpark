@@ -402,6 +402,7 @@ docs/decisions/success-claim-census.md
 docs/ledgers/deploy-reliability-exit-2026-08-10.md
 docs/ledgers/deploy-reliability-exit-2026-08-17.md
 scripts/check-doc-budgets.sh
+Makefile
 .github/unreachable-assert-message.allow
 .github/workflows/deploy.yml
 api/assets/sheet-grid/**
