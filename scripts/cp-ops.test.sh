@@ -32,7 +32,7 @@
 #      operator routes; its remote body on a fixture box; the secret guard.
 #   E  cloud-admin-token-match (gh-36474): one answer line, end to end through
 #      executing stubs, with a canary token whose value and hash never print.
-#   E  fleet-bundle-import-inventory (gh-36474): its CP body on a fixture
+#   F  fleet-bundle-import-inventory (gh-36474): its CP body on a fixture
 #      fleet (stub docker, ssh, systemctl, journalctl); read-only; the guard.
 #
 # Hermetic: no network, no ssh, no secrets; mktemp only. Exit 0 = all green.
@@ -1172,27 +1172,27 @@ else
   fail "E  golden: leaks '$gl' or no stdin hash-shape line"
 fi
 
-# ── E: fleet-bundle-import-inventory (gh-36474) ─────────────────────────────
-# E1 THE FLEET ON FIXTURES. The CP body runs against a stub `docker` (the
+# ── F: fleet-bundle-import-inventory (gh-36474) ─────────────────────────────
+# F1 THE FLEET ON FIXTURES. The CP body runs against a stub `docker` (the
 #    registry rpc answers from a fixture) and a stub CP-side `ssh` that runs
 #    each box's payload on that box's fixture tree (CP_OPS_INV_ROOT) with stub
 #    systemctl/journalctl. A true box, a false box, an unreachable one, one
 #    whose .env cannot be parsed, one that answers garbage, one with a bad id,
 #    one whose host is an ssh option, one that hangs: one golden row each,
 #    none skipped, then the summary — exactly.
-# E2 NOTHING LEAKS: no canary env value, IP, hostname or path in the output.
-# E3 READ-ONLY: the stubs answer only read verbs and log anything else; the
+# F2 NOTHING LEAKS: no canary env value, IP, hostname or path in the output.
+# F3 READ-ONLY: the stubs answer only read verbs and log anything else; the
 #    rpc is exactly the one read; the box functions hold no write verb; every
 #    box ssh is BatchMode, under timeout, with new host keys to a temp file.
-# E4 SAME RULE AS SECTION 4: the box body and the inventory's section 4 agree
+# F4 SAME RULE AS SECTION 4: the box body and the inventory's section 4 agree
 #    on every fixture tree both can read (D2's two included).
-# E5 the budget, E6 the registry failures, E7 through the real arm's guard,
-# E8 imported_operator_owned_tokens: a number only when every operator-
+# F5 the budget, F6 the registry failures, F7 through the real arm's guard,
+# F8 imported_operator_owned_tokens: a number only when every operator-
 #    matching token's provenance is known — stamped and unstamped workspaces,
 #    the token-id key on an ownerless token, a true zero, no allowlist, a
 #    broken row, a non-ASCII owner email or list entry (unknown; a plain ASCII
 #    one still counts), and that no id or email ever reaches the SQL.
-# E9 the CP's answer parser: one malformed field is never taken.
+# F9 the CP's answer parser: one malformed field is never taken.
 FBI_REMOTE="${CP_OPS_FBI_REMOTE:-scripts/cp-ops-fleet-bundle-import.remote.sh}"
 case "$FBI_REMOTE" in /*) ;; *) FBI_REMOTE="$ROOT/$FBI_REMOTE" ;; esac   # the runs below cd away
 FBI="$WORK/fbi"
@@ -1437,21 +1437,21 @@ instance=aaaaaaaa-0000-4000-8000-000000000009 allow_bundle_import=false import_c
 instance=aaaaaaaa-0000-4000-8000-000000000010 allow_bundle_import=true import_calls_14d=0 journal_oldest=2026-11-02 imports_with_api_tokens_14d=0 imported_operator_owned_tokens=unknown
 instances=10 true=2 unknown=6"
 if [ "$f_rc" = 0 ] && [ "$f_out" = "$FBI_WANT" ]; then
-  pass "E1 10 live rows -> 10 golden rows (true, false, unreachable, unparseable .env, garbage answer, bad id, ssh-option host, hang, false-with-a-200, true-with-an-unstamped-operator-token) + summary, exit 0"
+  pass "F1 10 live rows -> 10 golden rows (true, false, unreachable, unparseable .env, garbage answer, bad id, ssh-option host, hang, false-with-a-200, true-with-an-unstamped-operator-token) + summary, exit 0"
 else
-  fail "E1 fleet on fixtures: exit $f_rc, output differs"
+  fail "F1 fleet on fixtures: exit $f_rc, output differs"
   diff -u <(printf '%s\n' "$FBI_WANT") <(printf '%s\n' "$f_out") | head -30 || true
 fi
 ROW_RE='^instance=([a-z0-9-]{1,63}|\?) allow_bundle_import=(true|false|unknown) import_calls_14d=([0-9]+|unknown) journal_oldest=([0-9]{4}-[0-9]{2}-[0-9]{2}|unknown) imports_with_api_tokens_14d=([0-9]+|unlogged|unknown|n/a) imported_operator_owned_tokens=([0-9]+|unknown|n/a)$'
 if [ "$(grep -Ecvx "$ROW_RE|instances=[0-9]+ true=[0-9]+ unknown=[0-9]+" <<< "$f_out")" = 0 ]; then
-  pass "E1 every line is the fixed row shape or the summary"
+  pass "F1 every line is the fixed row shape or the summary"
 else
-  fail "E1 a line is neither the row shape nor the summary"
+  fail "F1 a line is neither the row shape nor the summary"
 fi
 if grep -q '^instance=aaaaaaaa-0000-4000-8000-000000000001 allow_bundle_import=true import_calls_14d=3 ' <<< "$f_out"; then
-  pass "E1 the stub journal counts 3 import requests (a trailing slash included; GET, /import/extra, playground, no request_id and a trailing word not)"
+  pass "F1 the stub journal counts 3 import requests (a trailing slash included; GET, /import/extra, playground, no request_id and a trailing word not)"
 else
-  fail "E1 the import count from the stub journal is not 3"
+  fail "F1 the import count from the stub journal is not 3"
 fi
 leak=""
 for s in "$CANARY_ENV" "$CANARY_EMAIL" "$CANARY_TOKEN_ID" "$CANARY_LABEL" cafecafe example.invalid Ops 192.0.2 box-3 ProxyCommand /opt/barkpark /root barkpark_indx fixtureacme AAA1 \
@@ -1459,23 +1459,23 @@ for s in "$CANARY_ENV" "$CANARY_EMAIL" "$CANARY_TOKEN_ID" "$CANARY_LABEL" cafeca
   case "$f_out" in *"$s"*) leak="$leak $s" ;; esac
 done
 if [ -z "$leak" ]; then
-  pass "E2 no canary env value, email, token id or label, operator email, IP, hostname, path, key name, slug, request/boot id, user, workspace or token id in the output"
+  pass "F2 no canary env value, email, token id or label, operator email, IP, hostname, path, key name, slug, request/boot id, user, workspace or token id in the output"
 else
-  fail "E2 output leaked:$leak"
+  fail "F2 output leaked:$leak"
 fi
 if [ ! -s "$FBI/violations" ]; then
-  pass "E3 read-only: docker ps + the one rpc, systemctl is-active/show, journalctl reads, psql only in a read-only session inside BEGIN READ ONLY … COMMIT with no write verb"
+  pass "F3 read-only: docker ps + the one rpc, systemctl is-active/show, journalctl reads, psql only in a read-only session inside BEGIN READ ONLY … COMMIT with no write verb"
 else
-  fail "E3 a non-read call reached a stub: $(head -3 "$FBI/violations" | tr '\n' ' ')"
+  fail "F3 a non-read call reached a stub: $(head -3 "$FBI/violations" | tr '\n' ' ')"
 fi
 nd=$(wc -l < "$FBI/ssh.log" | tr -d ' ')
 if [ "$nd" = 9 ] && ! grep -q 'ProxyCommand' "$FBI/ssh.log" \
    && [ "$(grep -c -- '-o BatchMode=yes -o ConnectTimeout=10 -o StrictHostKeyChecking=accept-new -o UserKnownHostsFile=/[^ ]*/known_hosts '"$FBI"'/cproot/root/.ssh/known_hosts -o LogLevel=ERROR root@' "$FBI/ssh.log")" = 9 ] \
    && ! grep -q "UserKnownHostsFile=$FBI/cproot" "$FBI/ssh.log" \
    && [ "$(grep -cx '45 ssh' "$FBI/timeout.log")" = 9 ]; then
-  pass "E3 9 boxes dialled (the ssh-option host never), each BatchMode under timeout 45, new host keys to a temp file before the CP's known_hosts"
+  pass "F3 9 boxes dialled (the ssh-option host never), each BatchMode under timeout 45, new host keys to a temp file before the CP's known_hosts"
 else
-  fail "E3 box ssh: $nd dialled; $(head -2 "$FBI/ssh.log" | tr '\n' ' ')"
+  fail "F3 box ssh: $nd dialled; $(head -2 "$FBI/ssh.log" | tr '\n' ' ')"
 fi
 sed -n '/^# ── the box body/,/^# ── the CP side/p' "$FBI_REMOTE" > "$WORK/fbi-box.sh"
 # A FILE into a FILE, counted (no grep -q on a pipe: under pipefail its early
@@ -1494,11 +1494,11 @@ np=$(fbi_writes "$WORK/fbi-box.planted")
 sed -n '/^fbi_ro_sql() {$/,/^}$/p' "$WORK/fbi-box.sh" > "$WORK/fbi-ro.sh"
 if [ "$(grep -c '^fbi_box() {$' "$WORK/fbi-box.sh.code")" = 1 ] && [ "$nw" = 0 ] && [ "$np" = 3 ] \
    && grep -q 'BEGIN READ ONLY;' "$WORK/fbi-ro.sh" && grep -q 'default_transaction_read_only=on' "$WORK/fbi-ro.sh"; then
-  pass "E3 the box functions carry no write verb, no SQL write and no file redirect; fbi_ro_sql pins BEGIN READ ONLY + a read-only session (control: 3 of 3 planted writes caught)"
+  pass "F3 the box functions carry no write verb, no SQL write and no file redirect; fbi_ro_sql pins BEGIN READ ONLY + a read-only session (control: 3 of 3 planted writes caught)"
 else
-  fail "E3 the box-function write scan: $nw hit(s) in the box body, $np of 3 in the planted control"
+  fail "F3 the box-function write scan: $nw hit(s) in the box body, $np of 3 in the planted control"
 fi
-# E4 — the box body alone on a tree, against the inventory's section 4.
+# F4 — the box body alone on a tree, against the inventory's section 4.
 fbi_box_on() { # fbi_box_on BOXDIR [ROOT]
   (cd "$WORK" && env -i PATH="$FBI/boxbin:$PATH" HOME="$WORK" LC_ALL=C FBI="$FBI" FBI_BOX="$1" \
     CP_OPS_INV_ROOT="${2:-$1/root}" bash -c "set -uo pipefail
@@ -1522,13 +1522,13 @@ for spec in "192.0.2.11|$FBI/boxes/192.0.2.11|" "192.0.2.12|$FBI/boxes/192.0.2.1
     CP_OPS_INV_ROOT="${broot:-$bdir/root}" bash -c "$(cat "$ROOT/$INV_REMOTE")" guerrilla-operator-inventory 2>&1) || true
   theirs=$(sec4_verdict "$theirs")
   if [ -n "$mine" ] && [ "$mine" = "$theirs" ]; then
-    pass "E4 $label: box body says $mine, the inventory's section 4 folds to $theirs"
+    pass "F4 $label: box body says $mine, the inventory's section 4 folds to $theirs"
   else
-    fail "E4 $label: box body '$mine', section 4 '$theirs'"
+    fail "F4 $label: box body '$mine', section 4 '$theirs'"
   fi
 done
 : > "$FBI/violations"   # the inventory's own psql/sudo reads hit the refusing stubs above; not this arm's
-# E4 control: the inventory reads a directory .env as "key unset" (false); the
+# F4 control: the inventory reads a directory .env as "key unset" (false); the
 # box body says unknown — the one deliberate difference, fail-closed.
 mkdir -p "$FBI/dirbox/root/opt/barkpark/.env" "$FBI/dirbox/root/proc/9"
 echo 'barkpark 9' > "$FBI/dirbox/units"; printf 'PORT=1\0' > "$FBI/dirbox/root/proc/9/environ"
@@ -1537,9 +1537,9 @@ d_inv=$(cd "$WORK" && env -i PATH="$FBI/boxbin:$PATH" HOME="$WORK" LC_ALL=C FBI=
 : > "$FBI/violations"
 if [ "$(fbi_box_on "$FBI/dirbox" | sed -n 's/^fbi-flag=//p')" = unknown ] \
    && grep -qx 'allow_bundle_import\[next boot, barkpark.service\]=false (from .env)' <<< "$d_inv"; then
-  pass "E4 a .env grep cannot read is unknown in the box body; the inventory's dotenv_of reads the same tree as unset (false)"
+  pass "F4 a .env grep cannot read is unknown in the box body; the inventory's dotenv_of reads the same tree as unset (false)"
 else
-  fail "E4 a .env grep cannot read did not come out unknown"
+  fail "F4 a .env grep cannot read did not come out unknown"
 fi
 # A .env that IS a regular file but grep cannot read (exit 2, an I/O error):
 # unknown too, not "key unset". The false box's tree, a grep that fails on .env.
@@ -1552,11 +1552,11 @@ g_flag=$(cd "$WORK" && env -i PATH="$FBI/grep2:$FBI/boxbin:$PATH" HOME="$WORK" L
 $(cat "$WORK/fbi-box.sh")
 fbi_box" 2>&1 | sed -n 's/^fbi-flag=//p')
 if [ "$g_flag" = unknown ] && [ "$(fbi_box_on "$FBI/boxes/192.0.2.12" | sed -n 's/^fbi-flag=//p')" = false ]; then
-  pass "E4 grep exit 2 on a regular .env: unknown (the same tree reads false when grep can read it)"
+  pass "F4 grep exit 2 on a regular .env: unknown (the same tree reads false when grep can read it)"
 else
-  fail "E4 grep exit 2 on a regular .env gave '$g_flag', want unknown"
+  fail "F4 grep exit 2 on a regular .env gave '$g_flag', want unknown"
 fi
-# E8 — imported_operator_owned_tokens, the box body alone on variants of box 1.
+# F8 — imported_operator_owned_tokens, the box body alone on variants of box 1.
 # A number only when every operator-matching token's provenance is known.
 opown_on() { fbi_box_on "$1" | tee -a "$FBI/e8.out" | sed -n 's/^fbi-opown=//p'; }
 E8V="mixed tokid tokoff zero newer nows unset hostile ascii emsp nbsp listuc listnbsp idnbsp"
@@ -1621,9 +1621,9 @@ for spec in "v-mixed|unknown" "v-tokid|1" "v-tokoff|0" "v-zero|0" "v-newer|unkno
             "v-listuc|unknown" "v-listnbsp|unknown" "v-idnbsp|unknown" "boxes/192.0.2.11|1" "boxes/192.0.2.19|0" "boxes/192.0.2.20|unknown"; do
   got=$(opown_on "$FBI/${spec%%|*}")
   if [ -d "$FBI/${spec%%|*}/root" ] && [ "$got" = "${spec#*|}" ]; then
-    pass "E8 imported_operator_owned_tokens on ${spec%%|*}: ${spec#*|}"
+    pass "F8 imported_operator_owned_tokens on ${spec%%|*}: ${spec#*|}"
   else
-    fail "E8 imported_operator_owned_tokens on ${spec%%|*}: got '$got', want ${spec#*|}"
+    fail "F8 imported_operator_owned_tokens on ${spec%%|*}: got '$got', want ${spec#*|}"
   fi
 done
 e8_leaks() { # e8_leaks FILE — the canaries and ids found in FILE, and any line off the answer shape
@@ -1636,20 +1636,20 @@ e8_leaks() { # e8_leaks FILE — the canaries and ids found in FILE, and any lin
 leak=$(e8_leaks "$FBI/e8.out")
 { cat "$FBI/e8.out"; echo "fbi-opown=$CANARY_TOKEN_ID"; } > "$FBI/e8.planted"
 if [ -s "$FBI/e8.out" ] && [ -z "$leak" ] && [ "$(e8_leaks "$FBI/e8.planted")" = " $CANARY_TOKEN_ID cafecafe" ]; then
-  pass "E8 no canary email, token id or label, operator email, user, workspace or token id in any box answer (control: a planted canary id is caught)"
+  pass "F8 no canary email, token id or label, operator email, user, workspace or token id in any box answer (control: a planted canary id is caught)"
 else
-  fail "E8 a box answer leaked:$leak"
+  fail "F8 a box answer leaked:$leak"
 fi
 if [ -s "$FBI/sql.log" ] && ! grep -Eq "22222222|junk|example\.invalid|'[0-9a-f-]{36}'" "$FBI/sql.log" \
    && [ ! -s "$FBI/violations" ]; then
-  pass "E8 no operator id, email or list entry ever reaches the SQL; every batch read-only"
+  pass "F8 no operator id, email or list entry ever reaches the SQL; every batch read-only"
 else
-  fail "E8 SQL inlining/read-only: $(head -2 "$FBI/violations" 2>/dev/null | tr '\n' ' ')"
+  fail "F8 SQL inlining/read-only: $(head -2 "$FBI/violations" 2>/dev/null | tr '\n' ' ')"
 fi
-# E9 — the CP's answer parser, one field at a time: a box answer where ONLY
+# F9 — the CP's answer parser, one field at a time: a box answer where ONLY
 # fbi-calls is malformed (7x; every other line valid) must not be taken. The
 # control loosens that one field's pattern in a copy of the CP body and shows
-# the same answer then prints 7x — so a loosened single-field parser reds E9.
+# the same answer then prints 7x — so a loosened single-field parser reds F9.
 box 192.0.2.21 badcalls
 printf '%s\n' 'cp-ops-box aaaaaaaa-0000-4000-8000-000000000021 192.0.2.21' 'cp-ops-box-count 1' > "$FBI/registry.txt"
 E9_ROW="instance=aaaaaaaa-0000-4000-8000-000000000021 allow_bundle_import=unknown import_calls_14d=unknown journal_oldest=unknown $U6"
@@ -1659,21 +1659,21 @@ l_out=$(FBI_BODY="$WORK/fbi-loose.sh" fbi_run) || true
 if [ "$m_rc" = 0 ] && [ "$m_out" = "$E9_ROW
 instances=1 true=0 unknown=1" ] && ! cmp -s "$FBI_REMOTE" "$WORK/fbi-loose.sh" \
    && grep -q ' import_calls_14d=7x ' <<< "$l_out"; then
-  pass "E9 only fbi-calls malformed (7x): import_calls_14d=unknown, the answer not taken (control: a loosened calls pattern prints 7x)"
+  pass "F9 only fbi-calls malformed (7x): import_calls_14d=unknown, the answer not taken (control: a loosened calls pattern prints 7x)"
 else
-  fail "E9 a malformed fbi-calls: got '$(head -1 <<< "$m_out")'; loosened control '$(head -1 <<< "$l_out")'"
+  fail "F9 a malformed fbi-calls: got '$(head -1 <<< "$m_out")'; loosened control '$(head -1 <<< "$l_out")'"
 fi
 cp "$FBI/registry.all" "$FBI/registry.txt"
-# E5 — the budget: every row still prints (unknown), nothing is dialled, red.
+# F5 — the budget: every row still prints (unknown), nothing is dialled, red.
 b_rc=0; b_out=$(fbi_run CP_OPS_FBI_BUDGET=3) || b_rc=$?
 if [ "$b_rc" = 1 ] && [ "$(grep -c '^instance=.* allow_bundle_import=unknown import_calls_14d=unknown journal_oldest=unknown imports_with_api_tokens_14d=unknown imported_operator_owned_tokens=unknown$' <<< "$b_out")" = 10 ] \
    && grep -qx 'fleet-bundle-import-inventory: BUDGET-SPENT (3s; the rows after it print unknown)' <<< "$b_out" \
    && [ "$(tail -1 <<< "$b_out")" = 'instances=10 true=0 unknown=10' ] && [ ! -s "$FBI/ssh.log" ]; then
-  pass "E5 budget spent: all 10 rows print unknown (none skipped), BUDGET-SPENT, summary, exit 1"
+  pass "F5 budget spent: all 10 rows print unknown (none skipped), BUDGET-SPENT, summary, exit 1"
 else
-  fail "E5 budget (exit $b_rc): $(tail -3 <<< "$b_out" | tr '\n' ' ')"
+  fail "F5 budget (exit $b_rc): $(tail -3 <<< "$b_out" | tr '\n' ' ')"
 fi
-# E6 — registry failures: one line, no summary of zero, exit 1.
+# F6 — registry failures: one line, no summary of zero, exit 1.
 for spec in "no-container|fleet-bundle-import-inventory: NO-CONTROL-PLANE-CONTAINER" \
             "no-key|fleet-bundle-import-inventory: WARM-POOL-KEY-MISSING (the CP has no barkpark_indx)" \
             "no-count|fleet-bundle-import-inventory: REGISTRY-UNPARSED (no row count)"; do
@@ -1686,9 +1686,9 @@ for spec in "no-container|fleet-bundle-import-inventory: NO-CONTROL-PLANE-CONTAI
   e_rc=0; e_out=$(fbi_run) || e_rc=$?
   [ ! -f "$FBI/indx.away" ] || mv "$FBI/indx.away" "$FBI/cproot/root/.ssh/barkpark_indx"
   if [ "$e_rc" = 1 ] && [ "$e_out" = "${spec#*|}" ]; then
-    pass "E6 ${spec%%|*}: '${spec#*|}', no rows, no summary, exit 1"
+    pass "F6 ${spec%%|*}: '${spec#*|}', no rows, no summary, exit 1"
   else
-    fail "E6 ${spec%%|*} (exit $e_rc): $e_out"
+    fail "F6 ${spec%%|*} (exit $e_rc): $e_out"
   fi
 done
 rm -f "$FBI/no-container"
@@ -1696,19 +1696,19 @@ sed 's/^cp-ops-box-count 10$/cp-ops-box-count 11/' "$FBI/registry.all" > "$FBI/r
 e_rc=0; e_out=$(fbi_run) || e_rc=$?
 if [ "$e_rc" = 1 ] && [ "$(grep -c '^instance=' <<< "$e_out")" = 10 ] \
    && grep -qx 'fleet-bundle-import-inventory: REGISTRY-INCOMPLETE (rows read 10, row count says 11)' <<< "$e_out"; then
-  pass "E6 a row count above the rows read: every row read still prints, REGISTRY-INCOMPLETE, exit 1"
+  pass "F6 a row count above the rows read: every row read still prints, REGISTRY-INCOMPLETE, exit 1"
 else
-  fail "E6 row count mismatch (exit $e_rc): $(tail -2 <<< "$e_out" | tr '\n' ' ')"
+  fail "F6 row count mismatch (exit $e_rc): $(tail -2 <<< "$e_out" | tr '\n' ' ')"
 fi
 echo 'cp-ops-box-count 0' > "$FBI/registry.txt"
 e_rc=0; e_out=$(fbi_run) || e_rc=$?
 if [ "$e_rc" = 1 ] && [ "$e_out" = 'fleet-bundle-import-inventory: NO-LIVE-INSTANCES (nothing to check)
 instances=0 true=0 unknown=0' ]; then
-  pass "E6 zero live rows is red (nothing to check is not a pass)"
+  pass "F6 zero live rows is red (nothing to check is not a pass)"
 else
-  fail "E6 zero live rows (exit $e_rc): $e_out"
+  fail "F6 zero live rows (exit $e_rc): $e_out"
 fi
-# E7 — the real arm: E1's report passes the guard verbatim; a canary does not.
+# F7 — the real arm: F1's report passes the guard verbatim; a canary does not.
 fleet_emit() {
   env -i PATH="$STUB:$PATH" HOME="${HOME:-/tmp}" LC_ALL=C CP_OPS_DRY_RUN=1 \
     DEPLOY_SSH_KEY=dummy-key CP_HOST=cp.example.invalid GUERRILLA_HOST=guerrilla.example.invalid \
@@ -1720,17 +1720,17 @@ FPRE=$(fleet_emit '') || true
 rc=0; out=$(fleet_emit "$f_out") || rc=$?
 if [ "$rc" = 0 ] && [ "$out" = "$FPRE
 $f_out" ] && grep -q '^--- stdin: scripts/cp-ops-fleet-bundle-import.remote.sh (byte-identical)$' <<< "$FPRE"; then
-  pass "E7 the arm streams the CP body byte-identical; E1's report passes the real guard verbatim, exit 0"
+  pass "F7 the arm streams the CP body byte-identical; F1's report passes the real guard verbatim, exit 0"
 else
-  fail "E7 E1's report through the arm (exit $rc)"; grep '^SECRET-GUARD' <<< "$out" | head -3 || true
+  fail "F7 F1's report through the arm (exit $rc)"; grep '^SECRET-GUARD' <<< "$out" | head -3 || true
 fi
 FCANARY='instance=KMQVWXYZgjqvyzKMQVWXYZgjqvyzKMQVWXYZgjqvyz allow_bundle_import=true'
 rc=0; out=$(fleet_emit "$FCANARY" "stderr $CANARY") || rc=$?
 if [ "$rc" = 1 ] && [[ "$out" != *KMQV* ]] && shapes_ok "$out" \
    && grep -Eq '^SECRET-GUARD: 2 line\(s\) withheld \(stdout 1 of [0-9]+, stderr 1 of 1\); remote exit 0$' <<< "$out"; then
-  pass "E7 a 32+ run on stdout and on stderr: both withheld by the shared guard, no canary byte, exit 1"
+  pass "F7 a 32+ run on stdout and on stderr: both withheld by the shared guard, no canary byte, exit 1"
 else
-  fail "E7 canary through the arm (exit $rc): $(grep 'SECRET-GUARD' <<< "$out" | tail -1)"
+  fail "F7 canary through the arm (exit $rc): $(grep 'SECRET-GUARD' <<< "$out" | tail -1)"
 fi
 
 if [ "$FAILS" -gt 0 ]; then

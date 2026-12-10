@@ -64,7 +64,7 @@
 # CP_OPS_FBI_ROOT prefixes the CP-side key path, CP_OPS_FBI_BUDGET overrides
 # the fan-out budget, and on the box CP_OPS_INV_ROOT prefixes every filesystem
 # path (as in the inventory). All are unset in production (ssh forwards no such
-# variable); scripts/cp-ops.test.sh (clause E) sets them to run on fixtures.
+# variable); scripts/cp-ops.test.sh (clause F) sets them to run on fixtures.
 # shellcheck disable=SC2329 # the fbi_* box functions are invoked on the box, shipped by declare -f
 # Interpreter guard (posix-vacuous-green census): the box body reads process
 # substitutions, which sh and bash --posix parse differently. cp-ops.sh always
