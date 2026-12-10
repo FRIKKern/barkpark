@@ -985,7 +985,7 @@ defmodule BarkparkWeb.Components.Fields.ArrayField do
   # row makes the whole path unstable.
   defp switch_id_base(assigns, row, dupes) do
     case {Map.get(assigns, :switch_id_base, []), unique_row_key(row, dupes)} do
-      {[], _key} -> []
+      {[], key} when is_binary(key) -> []
       {parents, key} when is_list(parents) and is_binary(key) -> [[key] | parents]
       _ -> nil
     end

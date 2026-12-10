@@ -1195,7 +1195,7 @@ jobs:
   aesthetics:
     name: Filebase aesthetics critic (advisory, main + nightly)
     if: ${{ github.event_name != 'pull_request' }}
-    runs-on: ${{ vars.BARKPARK_LINUX_RUNNER == 'colima' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted","linux","ARM64","studio-linux"]') || 'ubuntu-latest' }}
+    runs-on: ubuntu-latest
     steps:
       - name: Checkout (full history for the pinned worktrees)
         id: setup

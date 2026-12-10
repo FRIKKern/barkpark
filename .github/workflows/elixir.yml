@@ -70,57 +70,10 @@ on:
     branches: [main]
 
 concurrency:
-  # One group per push SHA on main and per PR ref and head SHA. GitHub keeps ONE
-  # not-yet-started run per group, so a shared main group meant every merge
-  # evicted the previous main run before a runner picked it up — measured
-  # 2026-09-02: 37 of 40 main runs since 10:27Z cancelled, 1 completed. A
-  # per-sha group lets every main run complete; the cost is one run per merge,
-  # which is what this workflow already intends. The sweep cancels older PR heads.
+  # Use one group per push SHA on main and per PR ref and head SHA.
+  # The supersede sweep cancels runs for older PR heads.
   group: elixir-${{ github.ref == 'refs/heads/main' && github.sha || format('{0}-{1}', github.ref, github.event.pull_request.head.sha) }}
-  # Cancel competing runs of the same PR head. Cancelling main runs under fast
-  # push cadence starved the suite on 2026-06-10 (19 cancellations, zero completions).
-  #
-  # WHAT THIS GUARD DOES NOT BUY, MEASURED 2026-08-23 (hg-pending-run-collapse).
-  # `cancel-in-progress: false` suppresses ACTIVE cancellation of a main run
-  # that has STARTED. It does not stop GitHub collapsing the PENDING queue:
-  # a concurrency group holds at most one running plus one pending run, and the
-  # arrival of a newer push evicts the older pending one, which is recorded as
-  # `cancelled`. That is a NON-PASS (charter D12) on a run nobody cancelled.
-  #
-  # PROVEN PENDING, NOT IN-PROGRESS — this is the discriminating evidence, and
-  # the earlier comment ("Queued main runs collapse to one") asserted the
-  # mechanism without it:
-  #   * 36 of the last 100 elixir.yml runs on main concluded `cancelled`, and
-  #     36 of 36 materialized ZERO jobs (`/actions/runs/<id>/jobs` total_count
-  #     = 0) — they never started.
-  #   * 35 of 35 of those with a successor in the window died within 5 seconds
-  #     of the NEXT run's created_at. Eviction by arrival, not by a signal.
-  #   * CONTROL, same query: non-main cancelled runs, where cancel-in-progress
-  #     is true, report 7 jobs with all 7 started. The instrument can tell the
-  #     two shapes apart, and an impossible run id 404s rather than reading 0.
-  #
-  # AND IT IS NOT A MERGE BLOCK. A collapsed run publishes NO check-run at all,
-  # so `Elixir gate` is ABSENT on that sha, never `failure` — verified on five
-  # collapsed shas. The cost is a VERIFICATION HOLE, not an unexplainable red:
-  # those main commits were never Elixir-verified at their own sha. The newest
-  # push in a burst always survives (collapse only evicts OLDER pending runs)
-  # and it verifies the cumulative tree, so main's CURRENT health is still
-  # measured; what is lost is per-commit granularity for bisection.
-  #
-  # THE REMEDY IS DELIBERATELY NOT TAKEN, and the reasoning is recorded here so
-  # the next reader does not re-litigate it. `group: elixir-${{ github.sha }}`
-  # removes collapse entirely, but it is the wrong trade at this cadence: the
-  # bursts that cause collapse are 3-4 pushes inside 60 seconds, so it would put
-  # 3-4 concurrent 7-job suites (21-28 jobs) against an account concurrency cap,
-  # where they queue at the ACCOUNT level instead — reproducing the 2026-04-26
-  # "queued forever" condition that cancel-in-progress used to mask, and risking
-  # the 2026-06-10 starvation this guard exists to prevent. Queue-with-no-
-  # collapse is not expressible in GitHub concurrency today. Collapse is
-  # load-shedding that keeps the newest tree verified; per-sha grouping buys
-  # bisection granularity at the price of the suite completing at all.
-  #
-  # scripts/never-cancel-main-check.sh forbids the ACTIVE-cancel shape and
-  # cannot see this one — do not read its green as covering collapse.
+  # Keep main runs active. On 2026-06-10, 19 consecutive main runs were cancelled and none completed.
   cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 jobs:
@@ -135,7 +88,7 @@ jobs:
     # skip the entire Elixir suite and publish a green required context.
     # Never a silent false: fail, or run everything.
     name: Dispatch (changed-path sets)
-    runs-on: ${{ vars.BARKPARK_LINUX_RUNNER == 'colima' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted","linux","ARM64","studio-linux"]') || 'ubuntu-latest' }}
+    runs-on: ubuntu-latest
     outputs:
       compile: ${{ steps.sets.outputs.compile }}
       test: ${{ steps.sets.outputs.test }}
@@ -2349,13 +2302,10 @@ jobs:
         # it this step prints a notice and does nothing; the drift check above
         # still fails the job exactly as before.
         #
-        # LOOP GUARD. It never pushes when (a) the regenerated file already
-        # matches the head branch (another push got there first), or (b) the
-        # head commit is this bot's own commit and the file is still stale —
-        # a regeneration that does not converge is a bug for a human, not a
-        # reason to push again. Forks never get here (no secret, and the
-        # head-repo condition). A concurrent push to the branch makes this push
-        # fail as non-fast-forward, which is harmless: the newer head runs CI.
+        # Only update the triggering PR head. The fetch checks whether that head
+        # is still current, and the push lease checks it again when publishing.
+        # Skip if the regenerated file already matches. If the head is this
+        # bot's own commit and the file is still stale, report the loop and stop.
         #
         # ROLLBACK: delete this step (or the secret). The drift check is
         # untouched, so the gate's strength does not depend on this step.
@@ -2364,6 +2314,7 @@ jobs:
         env:
           OPENAPI_BOT_TOKEN: ${{ secrets.OPENAPI_BOT_TOKEN }}
           HEAD_REF: ${{ github.event.pull_request.head.ref }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
           REPO: ${{ github.repository }}
           BOT_NAME: barkpark-openapi-bot
           BOT_EMAIL: barkpark-openapi-bot@users.noreply.github.com
@@ -2376,10 +2327,14 @@ jobs:
           remote="https://x-access-token:${OPENAPI_BOT_TOKEN}@github.com/${REPO}.git"
           cp docs/openapi.json "$RUNNER_TEMP/openapi.json"
           git fetch --no-tags --depth=2 "$remote" "+refs/heads/${HEAD_REF}:refs/remotes/openapi-bot/head"
-          git worktree add --detach "$RUNNER_TEMP/head" refs/remotes/openapi-bot/head
+          fetched_sha="$(git rev-parse refs/remotes/openapi-bot/head)"
+          if [ "$fetched_sha" != "$HEAD_SHA" ]; then
+            echo "PR head moved from $HEAD_SHA to $fetched_sha. The OpenAPI bot skipped the regeneration commit."
+            exit 0
+          fi
+          git worktree add --detach "$RUNNER_TEMP/head" "$fetched_sha"
           cd "$RUNNER_TEMP/head"
-          cp "$RUNNER_TEMP/openapi.json" docs/openapi.json
-          if git diff --quiet -- docs/openapi.json; then
+          if cmp -s -- "$RUNNER_TEMP/openapi.json" docs/openapi.json; then
             echo "The head branch already carries these bytes; nothing to push."
             exit 0
           fi
@@ -2387,11 +2342,12 @@ jobs:
             echo "::warning title=OpenAPI bot stopped::The head commit is already this bot's regeneration and docs/openapi.json is still stale, so regeneration is not converging. Not pushing again; a human needs to look."
             exit 0
           fi
+          cp "$RUNNER_TEMP/openapi.json" docs/openapi.json
           git -c user.name="$BOT_NAME" -c user.email="$BOT_EMAIL" commit -q \
             -m "chore(openapi): regenerate docs/openapi.json from this branch's routes" \
             -m "Pushed by the elixir.yml OpenAPI bot step (owner ruling #65): the drift check found the committed descriptor stale on run ${GITHUB_RUN_ID}." \
             -- docs/openapi.json
-          git push "$remote" "HEAD:refs/heads/${HEAD_REF}"
+          git push --force-with-lease="refs/heads/${HEAD_REF}:${HEAD_SHA}" "$remote" "HEAD:refs/heads/${HEAD_REF}"
           echo "Pushed the regenerated docs/openapi.json to ${HEAD_REF}; CI re-runs on the new head." >> "$GITHUB_STEP_SUMMARY"
 
       - name: Paper-component golden-parity freshness (3 mirrors must match the emitter)

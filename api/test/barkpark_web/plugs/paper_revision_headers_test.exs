@@ -14,7 +14,7 @@ defmodule BarkparkWeb.Plugs.PaperRevisionHeadersTest do
   use BarkparkWeb.ConnCase, async: false
 
   alias Barkpark.{Content, EpicFleet, Repo}
-  alias Barkpark.Content.{Document, Revision}
+  alias Barkpark.Content.{Document, Papers, Revision}
   alias BarkparkWeb.Plugs.PaperRevisionHeaders
 
   import Barkpark.TenancyFixtures
@@ -41,14 +41,18 @@ defmodule BarkparkWeb.Plugs.PaperRevisionHeadersTest do
     {:ok, Map.merge(ctx, %{conn: conn, ws: default_ws, project: default_project, paper: paper})}
   end
 
-  defp stored_content(paper), do: Repo.get!(Document, paper.id).content
+  # The validator input: the stored paper as the anonymous reader sees it.
+  defp stored_content(paper) do
+    doc = Repo.get!(Document, paper.id)
+    Papers.anonymous_content(doc, Papers.reader_schema(doc, doc.type, doc.dataset))
+  end
 
   defp current_bucket, do: div(System.os_time(:second), @bucket_seconds)
   defp build_digest, do: EpicFleet.canonical_digest(Barkpark.BuildInfo.info())
 
   defp weak_etag(content),
     do:
-      ~s(W/"sha256:#{EpicFleet.canonical_digest(content)}.#{build_digest()}.#{current_bucket()}")
+      ~s(W/"hmac:#{PaperRevisionHeaders.content_mac(content)}.#{build_digest()}.#{current_bucket()}")
 
   defp replay(path, if_none_match) do
     scoped_conn()
@@ -83,6 +87,10 @@ defmodule BarkparkWeb.Plugs.PaperRevisionHeadersTest do
 
       assert get_resp_header(conn304, "cache-control") ==
                ["private, max-age=0, must-revalidate"]
+
+      # #36305: never reuse a cached page or a 304 across login and logout.
+      assert get_resp_header(conn200, "vary") == ["cookie"]
+      assert get_resp_header(conn304, "vary") == ["cookie"]
 
       # D10: a 304 carrying a fresh nonce would permanently kill the cached
       # reader in every conforming browser — the 304 branch DELETES the policy.
@@ -141,8 +149,8 @@ defmodule BarkparkWeb.Plugs.PaperRevisionHeadersTest do
 
   describe "time bucket (D9)" do
     test "an adjacent bucket window flips the 304 back to 200", %{paper: paper} do
-      digest = EpicFleet.canonical_digest(stored_content(paper))
-      stale = ~s(W/"sha256:#{digest}.#{build_digest()}.#{current_bucket() - 1}")
+      mac = PaperRevisionHeaders.content_mac(stored_content(paper))
+      stale = ~s(W/"hmac:#{mac}.#{build_digest()}.#{current_bucket() - 1}")
 
       conn = replay("/papers/conditional-paper", stale)
 
@@ -153,14 +161,14 @@ defmodule BarkparkWeb.Plugs.PaperRevisionHeadersTest do
 
   describe "build identity" do
     test "a validator from an older rendered shell cannot 304 after a rebuild", %{paper: paper} do
-      content_digest = EpicFleet.canonical_digest(stored_content(paper))
+      content_mac = PaperRevisionHeaders.content_mac(stored_content(paper))
       old_build_digest = String.duplicate("0", 64)
       refute old_build_digest == build_digest()
 
       old_build_etag =
-        ~s(W/"sha256:#{content_digest}.#{old_build_digest}.#{current_bucket()}")
+        ~s(W/"hmac:#{content_mac}.#{old_build_digest}.#{current_bucket()}")
 
-      legacy_content_only_etag = ~s(W/"sha256:#{content_digest}.#{current_bucket()}")
+      legacy_content_only_etag = ~s(W/"hmac:#{content_mac}.#{current_bucket()}")
 
       conn200 = replay("/papers/conditional-paper", old_build_etag)
       assert conn200.status == 200

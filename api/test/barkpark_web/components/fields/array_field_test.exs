@@ -25,8 +25,16 @@ defmodule BarkparkWeb.Components.Fields.ArrayFieldTest do
     [literal, nested] =
       switch_rows(settings_with_arrays, %{"a.b" => shared, "a" => %{"b" => shared}})
 
-    assert switch_identity(literal) == ["settings", "a.b", "rows", ["k"], "settings", "flag"]
-    assert switch_identity(nested) == ["settings", "a", "b", "rows", ["k"], "settings", "flag"]
+    literal_identity = switch_identity(literal)
+    nested_identity = switch_identity(nested)
+
+    assert literal_identity == ["settings", "a.b", "rows", ["k"], "settings", "flag"]
+    assert nested_identity == ["settings", "a", "b", "rows", ["k"], "settings", "flag"]
+    refute literal_identity == nested_identity
+
+    assert ["bp-switch-" <> _ = literal_id] = switch_attribute(literal, "id")
+    assert ["bp-switch-" <> _ = nested_id] = switch_attribute(nested, "id")
+    refute literal_id == nested_id
 
     fixture = %{
       "beforeMove" => switch_rows(rows, [before, target]),
@@ -40,14 +48,16 @@ defmodule BarkparkWeb.Components.Fields.ArrayFieldTest do
 
   defp object(name, fields), do: %{"name" => name, "type" => "composite", "fields" => fields}
 
-  defp switch_identity(%{"inputs" => html}) do
-    [identity] =
-      html
-      |> LazyHTML.from_fragment()
-      |> LazyHTML.query("input[type=checkbox]")
-      |> LazyHTML.attribute("data-switch-row")
-
+  defp switch_identity(row) do
+    [identity] = switch_attribute(row, "data-switch-row")
     Jason.decode!(identity)
+  end
+
+  defp switch_attribute(%{"inputs" => html}, attribute) do
+    html
+    |> LazyHTML.from_fragment()
+    |> LazyHTML.query("input[type=checkbox]")
+    |> LazyHTML.attribute(attribute)
   end
 
   defp switch_rows(field, value) do
@@ -147,6 +157,29 @@ defmodule BarkparkWeb.Components.Fields.ArrayFieldTest do
   end
 
   describe "array_field/1 — render" do
+    test "unseeded switches in keyless and duplicate-key rows have empty markers" do
+      field = %Field{
+        name: "rows",
+        type: "arrayOf",
+        of: %Field{
+          name: "row",
+          type: "composite",
+          fields: [%Field{name: "flag", type: "boolean"}]
+        }
+      }
+
+      switches =
+        render_component(&ArrayField.array_field/1, %{
+          field: field,
+          switch_doc: "post-1",
+          value: [%{"flag" => false}, %{"_key" => "dup"}, %{"_key" => "dup"}]
+        })
+        |> LazyHTML.from_fragment()
+        |> LazyHTML.query(~s(input[type=checkbox][data-switch-doc="post-1"]))
+
+      assert Enum.map(switches, &LazyHTML.attribute(&1, "data-switch-row")) == [[""], [""], [""]]
+    end
+
     test "ordered:true renders up/down buttons with phx-click events" do
       field = %Field{
         name: "tags",

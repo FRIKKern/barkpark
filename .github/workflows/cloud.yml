@@ -54,7 +54,7 @@ jobs:
     # skip the entire Cloud suite and publish a green required context.
     # Never a silent false: fail, or run everything.
     name: Dispatch (cloud paths)
-    runs-on: ${{ vars.BARKPARK_LINUX_RUNNER == 'colima' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted","linux","ARM64","studio-linux"]') || 'ubuntu-latest' }}
+    runs-on: ubuntu-latest
     outputs:
       cloud: ${{ steps.sets.outputs.cloud }}
       # THE SECOND, CHEAPER VERDICT (dr-w26-followup-reader-corpus-dispatch).
