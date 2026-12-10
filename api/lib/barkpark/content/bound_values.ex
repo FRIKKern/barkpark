@@ -216,7 +216,9 @@ defmodule Barkpark.Content.BoundValues do
   defp scrub(other, _field_value, _visible), do: other
 
   defp scrub_mark(%{"type" => "valueref"} = mark, field_value, visible) do
-    mark = if mark_visible?(mark, visible), do: mark, else: blank_mark(mark)
+    # The renderer reads a mark's pinned value from attrs.
+    mark = Map.drop(mark, ~w(children content fallback text value))
+    mark = if mark_visible?(mark, visible), do: mark, else: blank_attrs_fallback(mark)
     Map.new(mark, fn {key, child} -> {key, scrub(child, field_value, visible)} end)
   end
 
@@ -256,13 +258,6 @@ defmodule Barkpark.Content.BoundValues do
     node
     |> Map.drop(~w(children content text value))
     |> Map.put("fallback", "")
-    |> blank_attrs_fallback()
-  end
-
-  # A mark keeps its pinned value in `attrs`; nothing else on it is drawn.
-  defp blank_mark(mark) do
-    mark
-    |> Map.drop(~w(children content fallback text value))
     |> blank_attrs_fallback()
   end
 
