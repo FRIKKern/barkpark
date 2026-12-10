@@ -286,7 +286,7 @@ func TestRolloutJSONPathAndAuth(t *testing.T) {
 // TestRolloutForbiddenNamesTheAllowlist pins the honest 403: the caller IS signed
 // in (the session bearer went out — asserted, not assumed), the control plane
 // refused on the platform-operator allowlist, and the message must name
-// PLATFORM_ADMIN_EMAILS. The anti-assertion is the point: telling this operator
+// PLATFORM_ADMIN_USER_IDS. The anti-assertion is the point: telling this operator
 // to "log in again" is a lie that costs them a login loop during the incident
 // the brake exists for, because a fresh session produces the identical 403.
 func TestRolloutForbiddenNamesTheAllowlist(t *testing.T) {
@@ -299,7 +299,7 @@ func TestRolloutForbiddenNamesTheAllowlist(t *testing.T) {
 		if rec.auth != "Bearer sess-abc" {
 			t.Fatalf("%s: 403 path sent auth %q — the refusal must be of a SIGNED request", verb, rec.auth)
 		}
-		if !strings.Contains(stderr, "PLATFORM_ADMIN_EMAILS") {
+		if !strings.Contains(stderr, "PLATFORM_ADMIN_USER_IDS") {
 			t.Fatalf("%s: 403 message must name the allowlist knob, got %q", verb, stderr)
 		}
 		if !strings.Contains(stderr, "not a platform operator") {

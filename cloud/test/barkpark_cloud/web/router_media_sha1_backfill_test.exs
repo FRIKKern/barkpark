@@ -73,12 +73,12 @@ defmodule BarkparkCloud.Web.RouterMediaSha1BackfillTest do
 
   setup do
     prior_client = Application.get_env(:barkpark_cloud, :studio_link_http_client)
-    prior_ops = Application.get_env(:barkpark_cloud, :platform_admin_emails, [])
+    prior_ops = Application.get_env(:barkpark_cloud, :platform_admin_user_ids, [])
     Application.put_env(:barkpark_cloud, :studio_link_http_client, FakeBox)
 
     on_exit(fn ->
       Application.put_env(:barkpark_cloud, :studio_link_http_client, prior_client)
-      Application.put_env(:barkpark_cloud, :platform_admin_emails, prior_ops)
+      Application.put_env(:barkpark_cloud, :platform_admin_user_ids, prior_ops)
     end)
 
     :ok
@@ -94,7 +94,7 @@ defmodule BarkparkCloud.Web.RouterMediaSha1BackfillTest do
     n = System.unique_integer([:positive])
     {:ok, team} = Accounts.create_team(%{name: "Team #{n}", slug: "team-#{n}"})
     {:ok, _} = Accounts.add_member(team, user, "owner")
-    if operator?, do: Application.put_env(:barkpark_cloud, :platform_admin_emails, [user.email])
+    if operator?, do: Application.put_env(:barkpark_cloud, :platform_admin_user_ids, [user.id])
     {:ok, token} = Accounts.create_user_session_token(user)
     {team, token}
   end

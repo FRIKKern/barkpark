@@ -84,8 +84,8 @@ defmodule BarkparkCloud.Web.RouterOperatorTest do
 
   setup do
     # Each test owns the allowlist explicitly; restore the config default after.
-    prior = Application.get_env(:barkpark_cloud, :platform_admin_emails, [])
-    on_exit(fn -> Application.put_env(:barkpark_cloud, :platform_admin_emails, prior) end)
+    prior = Application.get_env(:barkpark_cloud, :platform_admin_user_ids, [])
+    on_exit(fn -> Application.put_env(:barkpark_cloud, :platform_admin_user_ids, prior) end)
     :ok
   end
 
@@ -114,7 +114,7 @@ defmodule BarkparkCloud.Web.RouterOperatorTest do
   # must exist AND be listed).
   defp operator_fixture do
     {user, team} = user_with_team()
-    Application.put_env(:barkpark_cloud, :platform_admin_emails, [user.email])
+    Application.put_env(:barkpark_cloud, :platform_admin_user_ids, [user.id])
     {user, team}
   end
 
@@ -210,7 +210,7 @@ defmodule BarkparkCloud.Web.RouterOperatorTest do
     token = session_token(user)
 
     # ARM A — allowlist has population ZERO (nobody on earth could look).
-    Application.put_env(:barkpark_cloud, :platform_admin_emails, [])
+    Application.put_env(:barkpark_cloud, :platform_admin_user_ids, [])
     assert Notifications.platform_admin_emails() == []
     unconfigured = call(:get, "/v1/operator/autoupdate", token)
     assert unconfigured.status == 403
@@ -219,7 +219,7 @@ defmodule BarkparkCloud.Web.RouterOperatorTest do
     # ARM B — allowlist is POPULATED (with someone else) and this caller is not
     # on it. The control: a registered OTHER user, so the list truly resolves.
     other = user_fixture()
-    Application.put_env(:barkpark_cloud, :platform_admin_emails, [other.email])
+    Application.put_env(:barkpark_cloud, :platform_admin_user_ids, [other.id])
     assert Notifications.platform_admin_emails() == [other.email]
     not_listed = call(:get, "/v1/operator/autoupdate", token)
     assert not_listed.status == 403
