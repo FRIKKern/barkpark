@@ -1269,6 +1269,8 @@ section "7b. the cadence: event leg derived from the spec, re-arm wired, latency
 #       (CANCELLED_CURRENT on "PR references an active task" — first filed
 #       NAME_NOT_IN_RUN, see §9) ends in a
 #       pr-task-gate COMPLETION, and that completion is what fires the census.
+#       The trigger excludes main and the job accepts PR and manual producer
+#       runs, alongside the census's own schedule and dispatch.
 #   (b) the re-arm is wired end to end: census step id + opt-in env ->
 #       job output -> cadence job reads it -> dispatches this file.
 #   (c) the worst-case latency, recomputed from HOLD_MINUTES (P) and the census
@@ -1289,21 +1291,20 @@ producer_names() {
   done | sort -u
 }
 
-# The `workflows:` list under the workflow-level `workflow_run:` trigger, one
-# per line. Same `on:` spellings as shape_report.
-wr_workflows() { # <yml>
+# The workflow-level `workflow_run` trigger. Same `on:` spellings as shape_report.
+wr_trigger() { # <yml>
   awk '/^("on"|\047on\047|on)[ \t]*:/ {inon=1; next} /^[A-Za-z"\047]/ {inon=0}
        inon && /^  workflow_run:/ {inwr=1; next}
        inon && /^  [A-Za-z_]/ {inwr=0}
-       inon && inwr {print}' "$1" | sed 's/#.*//' \
+       inon && inwr {print}' "$1" | sed 's/#.*//'
+}
+wr_workflows() { # <yml>
+  wr_trigger "$1" \
     | sed -n 's/^[[:space:]]*workflows:[[:space:]]*\[\(.*\)\].*/\1/p' \
     | tr ',' '\n' | sed 's/^[[:space:]]*//; s/[[:space:]]*$//' | tr -d "\"'" | grep . | sort -u
 }
 wr_types() { # <yml>
-  awk '/^("on"|\047on\047|on)[ \t]*:/ {inon=1; next} /^[A-Za-z"\047]/ {inon=0}
-       inon && /^  workflow_run:/ {inwr=1; next}
-       inon && /^  [A-Za-z_]/ {inwr=0}
-       inon && inwr {print}' "$1" | sed 's/#.*//' \
+  wr_trigger "$1" \
     | sed -n 's/^[[:space:]]*types:[[:space:]]*\[\(.*\)\].*/\1/p' | tr -d ' "'"'"
 }
 # A key inside one job block: <yml> <job id> <key regex>
@@ -1320,13 +1321,17 @@ cadence_report() { # <yml> -> findings, empty when the cadence is intact
   [ -n "$got" ] || echo "NO WORKFLOW_RUN LEG"
   [ "$want" = "$got" ] || echo "EVENT LEG != SPEC PRODUCERS (want: $(tr '\n' ' ' <<<"$want")got: $(tr '\n' ' ' <<<"$got"))"
   [ "$(wr_types "$f")" = "completed" ] || echo "WORKFLOW_RUN TYPES ARE NOT [completed]"
+  grep -qxF '    branches-ignore: [main]' <<<"$(wr_trigger "$f")" || echo "WORKFLOW_RUN DOES NOT EXCLUDE JUST MAIN"
+  grep -qxF "    if: github.event_name != 'workflow_run' || github.event.workflow_run.event == 'pull_request' || github.event.workflow_run.event == 'workflow_dispatch'" \
+    <<<"$(job_key "$f" absent-context-census '^    if:')" || echo "CENSUS JOB HAS NO PRODUCER EVENT FILTER"
   # (b) the re-arm wiring, link by link.
   grep -q . <<<"$(job_key "$f" absent-context-census 'id:[[:space:]]*census$')" || echo "CENSUS STEP HAS NO id: census"
   grep -q . <<<"$(job_key "$f" absent-context-census 'ABSENT_CENSUS_EMIT_OUTPUT:[[:space:]]*"1"')" || echo "CENSUS STEP DOES NOT OPT IN TO THE OUTPUT"
   grep -q . <<<"$(job_key "$f" absent-context-census 'undispatched_young:[[:space:]]*\$\{\{ steps\.census\.outputs\.undispatched_young \}\}')" || echo "CENSUS JOB DOES NOT EXPORT undispatched_young"
   grep -q . <<<"$(job_key "$f" cadence 'needs\.absent-context-census\.outputs\.undispatched_young')" || echo "CADENCE JOB DOES NOT READ undispatched_young"
   grep -q . <<<"$(job_key "$f" cadence 'gh workflow run absent-context-census\.yml --ref main')" || echo "CADENCE JOB DOES NOT RE-ARM"
-  grep -q . <<<"$(job_key "$f" cadence 'if:[[:space:]]*always\(\)')" || echo "CADENCE JOB IS NOT always() — a red census would skip the hold and the re-arm"
+  grep -qxF "    if: always() && needs.absent-context-census.result != 'skipped'" \
+    <<<"$(job_key "$f" cadence '^    if:')" || echo "CADENCE JOB MUST HOLD ON RED AND SKIP WHEN THE CENSUS IS SKIPPED"
   # (d) the hold: a wait timer first, the sleep only as its fallback.
   grep -q . <<<"$(job_key "$f" cadence '^    environment:[[:space:]]*census-cadence[[:space:]]*$')" || echo "CADENCE JOB NAMES NO census-cadence ENVIRONMENT — the hold is back on a sleeping runner"
   grep -q . <<<"$(job_key "$f" cadence 'rem=\$\(\( started \+ HOLD_MINUTES \* 60 - now \)\)')" || echo "CADENCE JOB DOES NOT COMPUTE THE REST OF P FROM HOLD_MINUTES"
@@ -1401,6 +1406,15 @@ cad_fires "7.14b [mutation] the cadence job's environment removed (the hold slee
 C7H="$TMP/canary-no-fallback.yml"
 grep -v 'sleep "\$rem"' "$WF" > "$C7H"
 cad_fires "7.14c [mutation] the fallback sleep removed (a deleted wait timer would uncap census starts)" "$C7H" "CADENCE JOB HAS NO FALLBACK SLEEP"
+C7I="$TMP/canary-main-completions.yml"
+sed '/^    branches-ignore: /d' "$WF" > "$C7I"
+cad_fires "7.14d [mutation] the main branch exclusion removed" "$C7I" "WORKFLOW_RUN DOES NOT EXCLUDE JUST MAIN"
+C7J="$TMP/canary-unfiltered-job.yml"
+sed '/^    if: github.event_name != /d' "$WF" > "$C7J"
+cad_fires "7.14e [mutation] the census job's producer event filter removed" "$C7J" "CENSUS JOB HAS NO PRODUCER EVENT FILTER"
+C7K="$TMP/canary-hold-when-skipped.yml"
+sed "s/^    if: always() && needs.absent-context-census.result != 'skipped'$/    if: always()/" "$WF" > "$C7K"
+cad_fires "7.14f [mutation] the cadence job holds after a skipped census" "$C7K" "CADENCE JOB MUST HOLD ON RED AND SKIP WHEN THE CENSUS IS SKIPPED"
 # Reason 2 still holds with the new legs: the §7.3 planted-pull_request canary
 # is re-run over the CURRENT file (which now carries workflow_run).
 grep -q 'PULL_REQUEST TRIGGER' <<<"$(shape_report "$CANARY")" \

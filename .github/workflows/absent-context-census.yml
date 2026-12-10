@@ -55,11 +55,12 @@
 # this repository can promise to see it. Two legs below can.
 #
 # THE EVENT LEG — `workflow_run: completed` on the workflows that
-# produce the committed required set. Every census reads EVERY open head live, so any one
-# completion anywhere re-censuses all of them; the event is a doorbell, never
-# a payload. The test derives the list from .github/required-checks.json, so
-# the list cannot drift from the spec: a new context there reds the harness
-# until its producer is named here.
+# produce the committed required set. PR and manual producer completions on
+# topic branches prompt a fresh read of every open head. Main-branch producer
+# completions cannot change a topic branch's required contexts. The schedule
+# still watches the repo-wide queue and all open PRs, including a fork PR
+# whose head branch is named main. Completions on other branches also read
+# those PRs. The test derives the producer list from .github/required-checks.json.
 #
 # THE RE-ARM — the `cadence` job. While the census counts a producer run
 # that was created and has dispatched nothing (UNDISPATCHED_YOUNG), it
@@ -97,7 +98,8 @@
 # trigger definition bounds and which the census cannot observe from inside
 # its own queue (the outage residual below). ONLY THE CRON'S BOUND remains
 # for a head on which NO producer dispatched at all and no producer completed
-# anywhere else in the repository — an Actions outage or a dead-quiet night.
+# on another branch — an Actions outage or a dead-quiet night. The same
+# applies to PRs from a fork's main branch when no other census trigger arrives.
 #
 # RUNNER COST: NONE WHILE IT WAITS (task-ba7a891a65899409). Until 2026-11-14
 # the cadence job SLEPT on a runner for the rest of P: measured 2026-11-13, a
@@ -161,6 +163,7 @@ on:
   workflow_run:
     workflows: [Barkdown parity, elixir, cloud, console-harness, pr-task-gate]
     types: [completed]
+    branches-ignore: [main]
   # Also the RE-ARM's door: the cadence job dispatches this file on main.
   workflow_dispatch:
 
@@ -174,8 +177,7 @@ permissions:
   pull-requests: read
   # The ONLY write. The final step files this census's red as a GitHub issue
   # through scripts/file-ci-failure-issue.sh, and that needs `issues: write`.
-  # Granted at workflow level because this file has exactly one job and the
-  # filer runs in it (scheduled-arm-health.yml is the same shape).
+  # The cadence job overrides these permissions with its own narrower set.
   issues: write
 
 concurrency:
@@ -202,7 +204,7 @@ jobs:
   cadence:
     name: Census cadence (hold, re-arm)
     needs: absent-context-census
-    if: always()
+    if: always() && needs.absent-context-census.result != 'skipped'
     runs-on: ubuntu-latest
     # THE HOLD. This environment carries a 20-minute wait timer (a repository
     # setting): the job waits for it before it is given a runner, and the run
@@ -271,6 +273,10 @@ jobs:
 
   absent-context-census:
     name: Absent required-context census
+    # PR runs and manual reruns on a topic branch can update a PR head. Skip
+    # producer push events before allocating a runner, even if a producer
+    # gains a push trigger on another branch later.
+    if: github.event_name != 'workflow_run' || github.event.workflow_run.event == 'pull_request' || github.event.workflow_run.event == 'workflow_dispatch'
     runs-on: ubuntu-latest
     # T in the header's latency table. Measured 2026-11-14 over the last 100
     # runs: 2 to 3.5 minutes when green, at most 6.5 when red, so a timeout
