@@ -411,12 +411,18 @@ domain-cutover: ## Update prod PHX_HOST=<DOMAIN> + PHX_SCHEME=https, restart, ve
 # Mirrors .github/workflows/elixir.yml `mix-prod-compile`. Run before pushing.
 # See docs/ops/merge-gates.md for the full rationale (PR #42 lessons-learned).
 
-precheck: ## Run the prod-compile merge gate locally (mirrors CI)
-	@echo ">> Pre-merge gate: clean prod build + warnings-as-errors compile"
-	rm -rf api/_build/prod
-	cd api && MIX_ENV=prod mix deps.get && \
-	  MIX_ENV=prod mix deps.compile --force && \
-	  MIX_ENV=prod mix compile --warnings-as-errors
+# Builds ASIDE in api/_build_precheck: fresh at the start, removed on exit
+# (pass, fail or Ctrl-C). api/_build/prod is the LIVE build on the prod box and
+# precheck never touches it, so it is safe to run anywhere.
+# Guarded by api/test/barkpark/precheck_build_aside_test.exs.
+precheck: ## Run the prod-compile merge gate locally (mirrors CI; builds aside, never touches _build/prod)
+	@echo ">> Pre-merge gate: clean prod build + warnings-as-errors compile (aside in api/_build_precheck)"
+	cd api && rm -rf _build_precheck && \
+	  trap 'rm -rf _build_precheck' EXIT && trap 'exit 130' INT TERM && \
+	  export MIX_ENV=prod MIX_BUILD_ROOT=_build_precheck && \
+	  mix deps.get && \
+	  mix deps.compile --force && \
+	  mix compile --warnings-as-errors
 	@echo ">> precheck OK — safe to push"
 
 # ── Format enforcement ───────────────────────────────────────────────────────
