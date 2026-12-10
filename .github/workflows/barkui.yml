@@ -88,6 +88,7 @@ jobs:
           echo "run=$run" >> "$GITHUB_OUTPUT"
           echo "barkui: $groups"
 
+  # time ceilings are calibrated on hosted runners (check/capacity.mjs); move with Colima readings
   barkui-check:
     name: "BarkUI check, group ${{ matrix.group }}"
     needs: barkui-plan
