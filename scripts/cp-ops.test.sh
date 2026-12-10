@@ -67,7 +67,26 @@ RUNNER="${CP_OPS_RUNNER:-$SCRIPT}"
 GOLDEN="scripts/fixtures/cp-ops/golden.txt"
 
 WORK="$(mktemp -d)"
-trap 'rm -rf "$WORK"' EXIT
+# EXIT: a run that stops before one of its two deliberate ends (the --regen
+# write, the final verdict) is a CRASH and exits 70, whatever $? says. bash 3.2
+# (macOS /bin/bash) under `set -eu` runs this trap with $? = 0 after an unbound
+# variable and then exits 0, so keeping $? alone would still mask that crash.
+# A non-zero $? is kept as it is.
+CP_OPS_TEST_END=0
+cp_ops_test_exit() {
+  local rc=$?
+  rm -rf "$WORK"
+  if [ "$rc" = 0 ] && [ "$CP_OPS_TEST_END" != 1 ]; then
+    echo "cp-ops.test.sh: CRASHED before the end (exit status lost; an unbound variable under set -u?) — failing" >&2
+    rc=70
+  fi
+  exit "$rc"
+}
+trap cp_ops_test_exit EXIT
+# The self-check below runs this file with CP_OPS_TEST_SELF_CRASH=1: it must
+# crash right here, on an unbound variable, and exit non-zero.
+# shellcheck disable=SC2154 # unset on purpose
+if [ "${CP_OPS_TEST_SELF_CRASH:-}" = 1 ]; then : "$cp_ops_test_unbound_on_purpose"; fi
 FAILS=0
 pass() { printf 'PASS  %s\n' "$1"; }
 fail() { printf 'FAIL  %s\n' "$1"; FAILS=$((FAILS + 1)); }
@@ -287,9 +306,20 @@ if [ "${1:-}" = --regen ]; then
   mkdir -p "$(dirname "$GOLDEN")"
   all_cases > "$GOLDEN"
   echo "wrote $GOLDEN ($(grep -c '^=== case ' "$GOLDEN") cases, $(wc -c < "$GOLDEN" | tr -d ' ') bytes)"
+  CP_OPS_TEST_END=1
   exit 0
 fi
 [ $# -eq 0 ] || { echo "usage: $0 [--regen]" >&2; exit 2; }
+
+# ── 0: a crash exits non-zero ───────────────────────────────────────────────
+# This file again, made to hit an unbound variable just after the EXIT trap:
+# its status must be non-zero (70 under bash 3.2's lost status, 1 elsewhere).
+sc_rc=0; sc_err=$(CP_OPS_TEST_SELF_CRASH=1 "$BASH" "$ROOT/scripts/${0##*/}" 2>&1 >/dev/null) || sc_rc=$?
+if [ "$sc_rc" != 0 ] && [[ "$sc_err" == *cp_ops_test_unbound_on_purpose* ]]; then
+  pass "0  a crash on an unbound variable exits non-zero ($sc_rc), not 0"
+else
+  fail "0  a crash on an unbound variable exited $sc_rc: the exit status is masked"
+fi
 
 # ── A: parity, both ways ────────────────────────────────────────────────────
 if out=$(parity "$WORKFLOW" "$SCRIPT"); then
@@ -2770,4 +2800,5 @@ fi
 if [ "$FAILS" -gt 0 ]; then
   echo "cp-ops.test.sh: $FAILS FAILED"; exit 1
 fi
+CP_OPS_TEST_END=1
 echo "cp-ops.test.sh: all green"
