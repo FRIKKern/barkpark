@@ -90,25 +90,12 @@ defmodule Barkpark.Plugins.Barkifact.Store do
         %{doc | plugin_managed: true} |> Repo.delete() |> record(scope, "delete", doc.rev)
       end
     end)
-    |> case do
-      {:ok, deleted} = ok ->
-        Files.delete_document(deleted, scope)
-        ok
-
-      error ->
-        error
-    end
   end
 
   def versions(scope, id) do
     # The document visibility and its history are read in one database snapshot.
     rows =
-      from(d in scoped_id(scope, id),
-        left_join: r in Revision,
-        on:
-          r.document_id == d.id and r.action == "publish" and r.type == d.type and
-            r.workspace_id == d.workspace_id and r.project_id == d.project_id and
-            r.dataset_id == d.dataset_id,
+      from([_d, r] in published_revisions(scope, id),
         order_by: [desc: r.inserted_at, desc: r.id],
         select:
           {r.id,
@@ -127,6 +114,31 @@ defmodule Barkpark.Plugins.Barkifact.Store do
       [{nil, _}] -> {:ok, []}
       rows -> {:ok, Enum.map(rows, &elem(&1, 1))}
     end
+  end
+
+  def revision_content(scope, id, rev) do
+    with true <- String.valid?(rev) and not String.contains?(rev, <<0>>),
+         %{} = content <-
+           published_revisions(scope, id)
+           |> where([_d, r], r.rev == ^rev)
+           |> order_by([_d, r], desc: r.inserted_at, desc: r.id)
+           |> limit(1)
+           |> select([_d, r], r.content)
+           |> Repo.one() do
+      {:ok, content}
+    else
+      _ -> {:error, :not_found}
+    end
+  end
+
+  defp published_revisions(scope, id) do
+    from(d in scoped_id(scope, id),
+      left_join: r in Revision,
+      on:
+        r.document_id == d.id and r.action == "publish" and r.type == d.type and
+          r.workspace_id == d.workspace_id and r.project_id == d.project_id and
+          r.dataset_id == d.dataset_id
+    )
   end
 
   defp select_receipt_fields(query) do

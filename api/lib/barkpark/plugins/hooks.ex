@@ -24,11 +24,19 @@ defmodule Barkpark.Plugins.Hooks do
 
   require Logger
 
-  @before_events ~w(before_save before_publish before_unpublish before_delete)a
+  @before_events ~w(before_save before_publish before_unpublish before_delete before_delete_scope)a
   @after_events ~w(after_save after_publish after_unpublish after_delete)a
 
   @hook_timeout_ms 5_000
   @slow_hook_threshold_ms 100
+
+  @doc "Runs scope teardown hooks before the workspace or dataset cascade."
+  def before_delete_scope(scope) do
+    case fire(:before_delete_scope, %{event: :before_delete_scope, scope: scope}) do
+      :ok -> :ok
+      {:halt, reason} -> {:error, {:halted, reason}}
+    end
+  end
 
   @doc """
   Fire a lifecycle event.

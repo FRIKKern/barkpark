@@ -4,7 +4,7 @@ defmodule Barkpark.Plugins.Barkifact.Controller do
   alias Barkpark.{Auth, Tenancy}
   alias Barkpark.Auth.ApiToken
   alias Barkpark.Content.LiveWriteGate
-  alias Barkpark.Plugins.Barkifact.{Files, Input, Store}
+  alias Barkpark.Plugins.Barkifact.{Files, Input, RevisionFile, Store}
   alias Barkpark.Plugins.Enablement
   alias Barkpark.Tenancy.Auth, as: TenancyAuth
   alias Barkpark.Tenancy.Dataset
@@ -59,7 +59,7 @@ defmodule Barkpark.Plugins.Barkifact.Controller do
     with {:ok, doc} <- Store.fetch(conn.assigns.barkifact_scope, id) do
       case Map.fetch(conn.query_params, "path") do
         :error -> show_details(conn, doc, conn.assigns.barkifact_scope)
-        {:ok, path} -> read_file(conn, doc, path, conn.assigns.barkifact_scope)
+        {:ok, path} -> read_file(conn, doc, path)
       end
     else
       {:error, reason} -> reply_error(conn, reason)
@@ -95,6 +95,21 @@ defmodule Barkpark.Plugins.Barkifact.Controller do
       json(conn, %{files: files_metadata(doc)})
     else
       {:error, reason} -> reply_error(conn, reason)
+    end
+  end
+
+  def revision_file(conn, %{"id" => id, "rev" => rev, "path" => path}) do
+    scope = conn.assigns.barkifact_scope
+    path = Enum.join(path, "/")
+
+    with true <- Input.valid_path?(path),
+         {:ok, content} <- Store.revision_content(scope, id, rev),
+         %{} = file <- file_at(content, path),
+         {:ok, streamed} <- RevisionFile.send(conn, file, scope) do
+      streamed
+    else
+      {:error, reason} -> reply_error(conn, reason)
+      _ -> reply_error(conn, :not_found)
     end
   end
 
@@ -189,16 +204,21 @@ defmodule Barkpark.Plugins.Barkifact.Controller do
     end
   end
 
-  defp read_file(conn, doc, path, scope) do
+  defp read_file(conn, doc, path) do
     with true <- Input.valid_path?(path),
          %{} = file <- Enum.find(published_files(doc), &(&1["path"] == path)),
-         {:ok, file} <- Files.read(file, scope) do
+         {:ok, file} <- Files.read(file, conn.assigns.barkifact_scope) do
       json(conn, file)
     else
       {:error, :storage_unavailable} -> reply_error(conn, :storage_unavailable)
       _ -> reply_error(conn, :not_found)
     end
   end
+
+  defp file_at(content, "index.html"), do: Input.index_file(content)
+
+  defp file_at(content, path),
+    do: Enum.find(Input.additional_files(content), &(&1["path"] == path))
 
   defp receipt(doc) do
     %{

@@ -686,6 +686,11 @@
       "path_template": "/v1/barkifacts/:id/files"
     },
     {
+      "command": "barkifact.revision-file",
+      "method": "GET",
+      "path_template": "/v1/barkifacts/:id/revisions/:rev/files/:path"
+    },
+    {
       "command": "barkifact.versions",
       "method": "GET",
       "path_template": "/v1/barkifacts/:id/versions"

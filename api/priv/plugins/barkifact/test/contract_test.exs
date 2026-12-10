@@ -38,20 +38,21 @@ defmodule Barkpark.Plugins.Barkifact.ContractTest do
     assert Barkifact.owned_schema_types() == ["barkifact"]
   end
 
-  test "the plugin advertises exactly its seven project API routes" do
+  test "the plugin advertises exactly its eight project API routes" do
     routes = Barkifact.register_routes(%{})
-    assert length(routes) == 7
+    assert length(routes) == 8
 
     assert Enum.all?(routes, fn {_, "/barkifacts" <> _, _, _, opts} ->
              opts[:auth] == :scoped_api_root
            end)
 
     commands = Barkifact.cli_commands()
-    assert length(commands) == 7
+    assert length(commands) == 8
 
     assert MapSet.new(commands, &{&1.http.method, &1.http.path_template}) ==
              MapSet.new(routes, fn {method, path, _, _, _} ->
-               {method |> Atom.to_string() |> String.upcase(), "/v1" <> path}
+               {method |> Atom.to_string() |> String.upcase(),
+                "/v1" <> String.replace_suffix(path, "/*path", "/:path")}
              end)
 
     for command <- commands do
@@ -88,7 +89,8 @@ defmodule Barkpark.Plugins.Barkifact.ContractTest do
           {"put", "/{id}"},
           {"delete", "/{id}"},
           {"get", "/{id}/files"},
-          {"get", "/{id}/versions"}
+          {"get", "/{id}/versions"},
+          {"get", "/{id}/revisions/{rev}/files/{path}"}
         ] do
       operation = paths[root <> suffix][method]
       assert %{"in" => "query"} = Enum.find(operation["parameters"], &(&1["name"] == "dataset"))

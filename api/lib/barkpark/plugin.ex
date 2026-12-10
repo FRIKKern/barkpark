@@ -400,6 +400,7 @@ defmodule Barkpark.Plugin do
           | :before_unpublish
           | :after_unpublish
           | :before_delete
+          | :before_delete_scope
           | :after_delete
 
   @typedoc """
@@ -412,14 +413,20 @@ defmodule Barkpark.Plugin do
   * `:prev_doc`  — previous on-disk shape, or `nil` for creates
   * `:ctx`       — call-site metadata; `:source` lets workers bail out
                     of their own re-fired hooks via the recursion guard
+
+  The `:before_delete_scope` hook gets only `:event` and `:scope` (a
+  `{:workspace, id}` or `{:dataset, id}` tuple) just before scope teardown
+  cascades to retained revision history, inside the teardown transaction.
   """
-  @type hook_payload :: %{
-          event: lifecycle_event(),
-          doc: map(),
-          dataset: String.t(),
-          prev_doc: map() | nil,
-          ctx: %{source: :studio | :api | :cli | :worker, user_id: String.t() | nil}
-        }
+  @type hook_payload ::
+          %{
+            event: lifecycle_event(),
+            doc: map(),
+            dataset: String.t(),
+            prev_doc: map() | nil,
+            ctx: %{source: :studio | :api | :cli | :worker, user_id: String.t() | nil}
+          }
+          | %{event: :before_delete_scope, scope: {:workspace | :dataset, String.t()}}
 
   @typedoc """
   Return value of a `before_*` hook. `:ok` lets the operation proceed;

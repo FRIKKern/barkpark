@@ -16,6 +16,12 @@ defmodule Barkpark.Plugins.Barkifact.OpenApi do
   def spec do
     %{
       operations: %{
+        "barkifact.revision-file" =>
+          operation("200", %{"oneOf" => [ref("TextFile"), ref("BinaryFile")]}, errors: ["503"])
+          |> put_in(
+            ["responses", "404", "description"],
+            "Document, revision or file unavailable."
+          ),
         "barkifact.publish" =>
           operation("201", ref("Receipt"), errors: ~w(400 402 413 422 503))
           |> Map.put("requestBody", body("PublishInput")),

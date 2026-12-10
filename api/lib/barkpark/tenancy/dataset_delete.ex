@@ -83,6 +83,7 @@ defmodule Barkpark.Tenancy.DatasetDelete do
   alias Barkpark.Media.Storage.MediaFile
   alias Barkpark.Media.WhereUsed
   alias Barkpark.OwnedTables
+  alias Barkpark.Plugins.Hooks
   alias Barkpark.Repo
   alias Barkpark.Tenancy.{Dataset, Membership, Project, Workspace}
 
@@ -428,6 +429,7 @@ defmodule Barkpark.Tenancy.DatasetDelete do
          swept =
            target |> sweep_strings(exclusive?) |> Map.merge(sweep_fk_strings(target, exclusive?)),
          {:ok, revoked} <- revoke_bound_tokens(target),
+         :ok <- Hooks.before_delete_scope({:dataset, dataset.id}),
          {:ok, deleted} <- Repo.delete(dataset, stale_error_field: :id),
          receipt = %{
            dataset: deleted,

@@ -28,11 +28,11 @@ defmodule Barkpark.Plugins.Barkifact do
   defdelegate openapi(), to: OpenApi, as: :spec
 
   @doc """
-  Core deletes, such as workspace and dataset deletion, queue the removal of a
-  Barkifact's asset blobs. Its own DELETE route removes them directly.
+  Workspace and dataset teardown queue cleanup for Barkifact blobs, including
+  blobs from documents whose revision history outlived their deletion.
   """
   @impl Barkpark.Plugin
-  def lifecycle_hooks, do: %{before_delete: [&PurgeJob.enqueue_for_delete/1]}
+  def lifecycle_hooks, do: %{before_delete_scope: [&PurgeJob.enqueue_for_scope/1]}
 
   def capabilities_schema, do: get_in(@capabilities_field, ["validation", "jsonSchema"])
   def contract_schema, do: get_in(@contract_field, ["validation", "jsonSchema"])
@@ -44,6 +44,8 @@ defmodule Barkpark.Plugins.Barkifact do
       {:post, "/barkifacts", Controller, :create, auth: :scoped_api_root},
       {:get, "/barkifacts", Controller, :index, auth: :scoped_api_root},
       {:get, "/barkifacts/:id", Controller, :show, auth: :scoped_api_root},
+      {:get, "/barkifacts/:id/revisions/:rev/files/*path", Controller, :revision_file,
+       auth: :scoped_api_root},
       {:put, "/barkifacts/:id", Controller, :update, auth: :scoped_api_root},
       {:delete, "/barkifacts/:id", Controller, :delete, auth: :scoped_api_root},
       {:get, "/barkifacts/:id/versions", Controller, :versions, auth: :scoped_api_root},
@@ -74,7 +76,13 @@ defmodule Barkpark.Plugins.Barkifact do
         "Delete a Barkifact as its owner or a workspace admin."
       ),
       command("versions", "GET", "/:id/versions", "List published revisions of a Barkifact."),
-      command("files", "GET", "/:id/files", "List file metadata for a Barkifact.")
+      command("files", "GET", "/:id/files", "List file metadata for a Barkifact."),
+      command(
+        "revision-file",
+        "GET",
+        "/:id/revisions/:rev/files/:path",
+        "Read a historical file."
+      )
     ]
   end
 
@@ -83,8 +91,21 @@ defmodule Barkpark.Plugins.Barkifact do
 
     args =
       case suffix do
-        "/:id" <> _ -> [%{name: "id", required: true, type: "string", summary: "Barkifact ID."}]
-        "" -> []
+        "/:id/revisions/" <> _ ->
+          [
+            arg("id", "Barkifact ID."),
+            arg("rev", "Published revision hash."),
+            arg(
+              "path",
+              "Relative file path. URL-encode it as one segment or send each directory as its own segment."
+            )
+          ]
+
+        "/:id" <> _ ->
+          [arg("id", "Barkifact ID.")]
+
+        "" ->
+          []
       end
 
     %{
@@ -104,6 +125,8 @@ defmodule Barkpark.Plugins.Barkifact do
       scoped_prefix: "/w/:workspace_slug/p/:project_slug"
     }
   end
+
+  defp arg(name, summary), do: %{name: name, required: true, type: "string", summary: summary}
 
   defp json_file_flag(summary),
     do: %{name: "file", type: "file", summary: summary <> " Use - to read from stdin."}
