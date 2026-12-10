@@ -295,6 +295,9 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.Doc do
           {:error, {:draft_twin_exists, _}} ->
             tag_name_taken(socket, name)
 
+          {:error, :conflict} ->
+            tag_name_taken(socket, name)
+
           {:noop, _} ->
             tag_name_taken(socket, name)
 

@@ -127,6 +127,23 @@ defmodule Barkpark.Plugins.Bulldocs.MastersTest do
                Content.get_document(Content.draft_id(id), "paper_master", @dataset, scope)
     end
 
+    test "an exhausted insert conflict reports a taken master id", ctx do
+      {slug, paper} =
+        seed_paper!([@section], workspace_id: ctx.ws.id, project_id: ctx.project.id)
+
+      scope = scope_opts(paper)
+      id = "conflicting-master"
+      Barkpark.PublishConflict.inject!(id)
+
+      assert {:error, :doc_id_taken} =
+               Masters.save_master(slug, "sec", @dataset, [doc_id: id] ++ scope)
+
+      assert {:error, :not_found} = Content.get_document(id, "paper_master", @dataset, scope)
+
+      assert {:error, :not_found} =
+               Content.get_document(Content.draft_id(id), "paper_master", @dataset, scope)
+    end
+
     test "a master draft created after the id check survives the refused save", ctx do
       {slug, paper} =
         seed_paper!([@section], workspace_id: ctx.ws.id, project_id: ctx.project.id)

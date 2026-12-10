@@ -5,9 +5,7 @@ defmodule Barkpark.Media.Storage.Share do
 
   import Ecto.Query
   alias Barkpark.Content
-  alias Barkpark.Content.Document
-  alias Barkpark.Content.DraftId
-  alias Barkpark.Content.Writer
+  alias Barkpark.Content.{Broadcast, Document, DraftId, LiveWriteGate, Writer, WriteScope}
   alias Barkpark.Media.Storage.Collections
   alias Barkpark.Repo
 
@@ -29,34 +27,14 @@ defmodule Barkpark.Media.Storage.Share do
     expires_at = DateTime.utc_now() |> DateTime.add(ttl, :second) |> DateTime.to_iso8601()
     token = generate_token()
 
-    with {:ok, doc} <- Collections.get(collection_id, dataset, opts) do
-      content = doc.content || %{}
+    share_link = %{
+      "enabled" => true,
+      "token" => token,
+      "expiresAt" => expires_at
+    }
 
-      share_link = %{
-        "enabled" => true,
-        "token" => token,
-        "expiresAt" => expires_at
-      }
-
-      attrs = %{
-        "doc_id" => doc.doc_id,
-        "title" => doc.title,
-        "status" => doc.status,
-        "content" => Map.put(content, "shareLink", share_link)
-      }
-
-      case write_share_link(doc, attrs, dataset, opts) do
-        {:ok, _updated} ->
-          {:ok,
-           %{
-             token: token,
-             shareUrl: share_path(dataset, token),
-             expiresAt: expires_at
-           }}
-
-        error ->
-          error
-      end
+    with {:ok, _updated} <- write_share_link(collection_id, dataset, opts, fn _ -> share_link end) do
+      {:ok, %{token: token, shareUrl: share_path(dataset, token), expiresAt: expires_at}}
     end
   end
 
@@ -69,19 +47,9 @@ defmodule Barkpark.Media.Storage.Share do
   """
   @spec revoke(String.t(), String.t(), keyword()) :: {:ok, Document.t()} | {:error, term()}
   def revoke(collection_id, dataset, opts \\ []) do
-    with {:ok, doc} <- Collections.get(collection_id, dataset, opts) do
-      content = doc.content || %{}
-      share_link = Map.get(content, "shareLink", %{})
-
-      attrs = %{
-        "doc_id" => doc.doc_id,
-        "title" => doc.title,
-        "status" => doc.status,
-        "content" => Map.put(content, "shareLink", Map.merge(share_link, %{"enabled" => false}))
-      }
-
-      write_share_link(doc, attrs, dataset, opts)
-    end
+    write_share_link(collection_id, dataset, opts, fn link ->
+      Map.put(link, "enabled", false)
+    end)
   end
 
   @doc "Resolve a share token to a collection document."
@@ -129,42 +97,57 @@ defmodule Barkpark.Media.Storage.Share do
 
   defp share_active?(_), do: false
 
-  # Carry the caller's tenancy scope into the follow-on `upsert_document` write
-  # so the share-link mutation lands on the SAME row the scoped
-  # `Collections.get/3` read resolved — never a Default-scoped duplicate
-  # (barkpark-ukzs). Without the scope keys the write would resolve to the
-  # seeded Default workspace and either overwrite the wrong tenant's row or
-  # insert a fresh one, leaving the resolved collection's shareLink untouched.
-  # `:ttl` (create's own opt) is dropped — only the tenancy keys + `source`
-  # belong on the write.
-  # Visitors use the published folder's share link. Check the seat before
-  # publishing it, and copy the link into any draft in the same transaction
-  # so publishing that draft later keeps the current link.
-  defp write_share_link(%Document{doc_id: doc_id}, attrs, dataset, opts) do
+  defp write_share_link(collection_id, dataset, opts, update_link) do
     write_opts =
       opts
       |> Keyword.take([:workspace_id, :project_id, :caller_context])
       |> Keyword.put(:source, :api)
 
-    if DraftId.draft?(doc_id) do
-      Content.upsert_document(@collection_type, attrs, dataset, write_opts)
+    if DraftId.draft?(collection_id) do
+      # Hold the draft row until the upsert so an author save or publish cannot move it.
+      WriteScope.with_deferred_after_hooks(fn ->
+        Broadcast.write_atomically(fn ->
+          with {:ok, doc} <- Collections.get(collection_id, dataset, [for_update: true] ++ opts) do
+            Content.upsert_document(
+              @collection_type,
+              share_attrs(doc, update_link),
+              dataset,
+              write_opts
+            )
+          end
+        end)
+      end)
     else
-      with :ok <- Barkpark.Content.LiveWriteGate.check_seat(opts) do
-        after_publish = fn published ->
-          sync_draft_share_link(published, attrs["content"]["shareLink"], dataset, write_opts)
+      with {:ok, doc} <- Collections.get(collection_id, dataset, opts),
+           :ok <- LiveWriteGate.check_seat(opts) do
+        attrs = share_attrs(doc, update_link)
+
+        sync_draft = fn published ->
+          sync_draft_share_link(published, published.content["shareLink"], dataset, write_opts)
         end
 
+        # The publish transaction checks this snapshot against the locked published row.
         Content.write_and_publish(
-          doc_id,
+          doc.doc_id,
           @collection_type,
           dataset,
-          [after_publish: after_publish] ++ write_opts,
-          fn ->
-            Writer.build_document(@collection_type, attrs, dataset, write_opts)
-          end
+          [share_link_update_rev: doc.rev, in_txn_after_publish: sync_draft] ++ write_opts,
+          fn -> Writer.build_document(@collection_type, attrs, dataset, write_opts) end
         )
       end
     end
+  end
+
+  defp share_attrs(doc, update_link) do
+    content = doc.content || %{}
+    share_link = update_link.(content["shareLink"] || %{})
+
+    %{
+      "doc_id" => doc.doc_id,
+      "title" => doc.title,
+      "status" => doc.status,
+      "content" => Map.put(content, "shareLink", share_link)
+    }
   end
 
   defp sync_draft_share_link(published, share_link, dataset, opts) do

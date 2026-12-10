@@ -109,6 +109,19 @@ defmodule BarkparkWeb.Studio.StudioNewTagPublishesByNameTest do
     assert tag_rows(generated) == [Content.draft_id(generated)]
   end
 
+  test "an exhausted insert conflict reports a taken tag name and keeps the draft", %{conn: conn} do
+    {view, generated} = new_tag(conn, "Conflicting Tag")
+    draft_id = Content.draft_id(generated)
+    assert {:ok, original} = Content.get_document(draft_id, "tag", @dataset)
+    Barkpark.PublishConflict.inject!("conflicting-tag")
+
+    html = BarkparkWeb.EditorPost.press(view, "publish")
+
+    assert html =~ "A tag named “conflicting-tag” already exists"
+    assert {:ok, ^original} = Content.get_document(draft_id, "tag", @dataset)
+    assert tag_rows("conflicting-tag") == []
+  end
+
   test "a named tag draft created after the name check survives the refused publish", %{
     conn: conn
   } do

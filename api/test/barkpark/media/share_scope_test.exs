@@ -319,6 +319,94 @@ defmodule Barkpark.Media.Storage.ShareScopeTest do
              Content.list_revisions(id, @collection_type, @dataset, scope)
   end
 
+  test "publishing a draft saved from an older copy keeps the link revoked" do
+    ws = create_workspace!()
+    proj = create_project!(ws)
+    scope = [workspace_id: ws.id, project_id: proj.id]
+    id = "col-stale-draft"
+    create_collection!(ws, proj, id, "Published title")
+    assert {:ok, _} = Content.publish_document(id, @collection_type, @dataset, scope)
+    assert {:ok, %{token: token}} = Share.create(id, @dataset, scope)
+    stale = raw_collection(id, ws.id)
+    assert {:ok, revoked} = Share.revoke(id, @dataset, scope)
+
+    assert {:ok, _} =
+             Content.upsert_document(
+               @collection_type,
+               %{"doc_id" => id, "title" => "Author edit", "content" => stale.content},
+               @dataset,
+               scope
+             )
+
+    assert {:ok, %{title: "Author edit"} = published} =
+             Content.publish_document(id, @collection_type, @dataset, scope)
+
+    assert share_link(published) == share_link(revoked)
+    assert {:error, :expired} = Share.resolve(token, @dataset)
+  end
+
+  for operation <- [:create, :revoke] do
+    test "#{operation} refuses a stale collection after an author publishes" do
+      ws = create_workspace!()
+      proj = create_project!(ws)
+      scope = [workspace_id: ws.id, project_id: proj.id]
+      id = "col-share-publish-race"
+      create_collection!(ws, proj, id, "Published title")
+      assert {:ok, _} = Content.publish_document(id, @collection_type, @dataset, scope)
+      assert {:ok, _} = Share.create(id, @dataset, scope)
+      original = raw_collection(id, ws.id)
+      create_collection!(ws, proj, id, "Author edit")
+
+      handler_id = {__MODULE__, make_ref()}
+
+      :ok =
+        :telemetry.attach(
+          handler_id,
+          [:barkpark, :repo, :query],
+          &__MODULE__.publish_after_read/4,
+          %{
+            handler_id: handler_id,
+            pid: self(),
+            id: id,
+            scope: scope
+          }
+        )
+
+      result =
+        try do
+          apply(Share, unquote(operation), [id, @dataset, scope])
+        after
+          :telemetry.detach(handler_id)
+        end
+
+      assert_received {:author_published, {:ok, %{title: "Author edit"} = published}}
+      assert {:error, {:rev_mismatch, %{expected: expected, actual: actual}}} = result
+      assert expected == original.rev
+      assert actual == published.rev
+      assert share_link(published) == share_link(original)
+      assert %{rev: ^actual, title: "Author edit", content: content} = raw_collection(id, ws.id)
+      assert content == published.content
+    end
+  end
+
+  @doc false
+  def publish_after_read(
+        _event,
+        _measurements,
+        %{source: "documents", params: [id, @collection_type | _]},
+        %{pid: pid, handler_id: handler_id, id: id, scope: scope}
+      )
+      when pid == self() do
+    :ok = :telemetry.detach(handler_id)
+
+    send(
+      pid,
+      {:author_published, Content.publish_document(id, @collection_type, @dataset, scope)}
+    )
+  end
+
+  def publish_after_read(_event, _measurements, _metadata, _config), do: :ok
+
   test "a refusal to update the draft share link rolls back the published share" do
     ws = create_workspace!()
     proj = create_project!(ws)
