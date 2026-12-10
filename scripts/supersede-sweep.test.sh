@@ -40,6 +40,7 @@ gh() {
       case "${10}" in
         status=queued) status_id=1 ;;
         status=in_progress) status_id=2 ;;
+        status=pending) status_id=3 ;;
         *) return 2 ;;
       esac
       [[ "$2 $3 $5 $6 $7 $8 $9 ${11} ${12} ${13}" == \
@@ -65,6 +66,9 @@ gh() {
       local attempts
       attempts=$(grep -Fxc "cancel $run_id" "$CANCEL_LOG" || true)
       printf 'cancel %s\n' "$run_id" >> "$CANCEL_LOG"
+      if [[ "$run_id" == 111 && "${FAIL_FIRST_CANCEL:-0}" == 1 ]]; then
+        return 1
+      fi
       # Simulate a transient failure and a separate run that already finished.
       [[ "$run_id $attempts" != '111 0' && "$run_id" != 121 ]]
       ;;
@@ -83,11 +87,20 @@ sleep() { :; }
 export -f gh sleep
 bash -c "$sweep"
 
-[[ "$(sed -n 's/^list //p' "$CANCEL_LOG")" == $'11\n12\n21\n22\n31\n32' ]] || fail "expected both statuses for each workflow"
-echo 'ok - lists queued and in-progress PR runs in all three workflows'
-[[ "$(sed -n 's/^cancel //p' "$CANCEL_LOG" | sort -u)" == $'111\n121\n211\n221\n311\n321' ]] || fail "expected only stale runs from the PR head repository to be cancelled"
+[[ "$(sed -n 's/^list //p' "$CANCEL_LOG")" == $'11\n12\n13\n21\n22\n23\n31\n32\n33' ]] || fail "expected all three statuses for each workflow"
+echo 'ok - lists queued, in-progress, and pending PR runs in all three workflows'
+stale_runs=$'111\n121\n131\n211\n221\n231\n311\n321\n331'
+[[ "$(sed -n 's/^cancel //p' "$CANCEL_LOG" | sort -u)" == "$stale_runs" ]] || fail "expected only stale runs from the PR head repository to be cancelled"
 echo 'ok - cancels only superseded runs using the live PR head and head repository'
 [[ "$(grep -Fxc 'cancel 111' "$CANCEL_LOG")" == 2 ]] || fail "expected a retry after a transient cancellation failure"
 [[ "$(grep -Fxc 'cancel 121' "$CANCEL_LOG")" == 1 ]] || fail "expected an already completed run to settle without a retry"
 echo 'ok - retries transient failures and accepts a run that already completed'
-echo '6 scenarios passed'
+
+: > "$CANCEL_LOG"
+rc=0
+FAIL_FIRST_CANCEL=1 bash -c "$sweep" || rc=$?
+[[ "$rc" -ne 0 ]] || fail "expected a permanent cancellation failure to make the sweep fail"
+[[ "$(grep -Fxc 'cancel 111' "$CANCEL_LOG")" == 4 ]] || fail "expected all retries on the first run"
+[[ "$(sed -n 's/^cancel //p' "$CANCEL_LOG" | sort -u)" == "$stale_runs" ]] || fail "expected later stale runs to be cancelled despite the first failure"
+echo 'ok - sweeps later workflows and exits non-zero when the first cancellation keeps failing'
+echo '7 scenarios passed'

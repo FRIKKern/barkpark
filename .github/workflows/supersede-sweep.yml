@@ -11,6 +11,8 @@ permissions:
 jobs:
   sweep:
     name: Cancel superseded PR runs
+    # Fork PRs skip the sweep. Their head-SHA groups let superseded runs finish.
+    # This is acceptable because this repository uses same-repo PRs.
     if: github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -37,6 +39,8 @@ jobs:
             "$@"
           }
 
+          # retry invokes this function indirectly.
+          # shellcheck disable=SC2329
           cancel_if_superseded() {
             local run_id=$1 run_sha=$2 live_head
             live_head=$(gh api "repos/$REPO/pulls/$PR_NUMBER" --jq .head.sha) || return 1
@@ -59,15 +63,16 @@ jobs:
           }
 
           for workflow in elixir.yml cloud.yml console-harness.yml; do
-            for status in queued in_progress; do
+            for status in queued in_progress pending; do
               # List first so a newly created run cannot be compared with an earlier head read.
               runs=$(retry gh api --paginate --method GET "repos/$REPO/actions/workflows/$workflow/runs" \
                 -f branch="$HEAD_BRANCH" -f event=pull_request -f status="$status" -F per_page=100 \
                 --jq '.workflow_runs[] | [.id, .head_sha, .head_repository.full_name] | @tsv')
               while IFS=$'\t' read -r run_id run_sha head_repo; do
                 if [[ "$head_repo" == "$REPO" ]]; then
-                  retry cancel_if_superseded "$run_id" "$run_sha"
+                  retry cancel_if_superseded "$run_id" "$run_sha" || failed=1
                 fi
               done <<< "$runs"
             done
           done
+          exit "${failed:-0}"
