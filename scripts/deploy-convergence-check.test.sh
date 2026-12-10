@@ -23,6 +23,10 @@
 # regression: a `check` step whose last statement is an unconditional `exit 0`
 # has thrown the verdict away, and this file must red on it.
 #
+# PART E (`--replay-gh-36429`) replays three production comparisons from local
+# Git history with the main snapshot, served SHAs and cutoff in each run's log.
+# It requires the historical commits in the checkout.
+#
 # Nothing here reaches the network, a credential, or a box.
 #
 # EXIT CODES
@@ -463,3 +467,34 @@ if [ "$PASS" -eq 0 ]; then
   exit 2
 fi
 [ "$FAIL" -eq 0 ] || exit 1
+
+if [ "${1:-}" = --replay-gh-36429 ]; then
+  echo ""
+  echo "PART E — replay the three false strands from #36429"
+  PASS=0; FAIL=0
+  while read -r run trigger tip cutoff cp instance; do
+    # Read the filters the workflow used at the time of each run.
+    replay_yml="$TMP/replay-deploy.yml"
+    if ! git show "${trigger}:.github/workflows/deploy.yml" > "$replay_yml"; then
+      echo "HARNESS-UNAVAILABLE: missing workflow at $trigger for run $run" >&2
+      exit 2
+    fi
+    cp_rc=0; instance_rc=0
+    cp_out="$(bash "$SUBJECT" converged --deploy-yml "$replay_yml" --target cp \
+      --served "$cp" --tip "$tip" --owed-before "$cutoff" 2>&1)" || cp_rc=$?
+    instance_out="$(bash "$SUBJECT" converged --deploy-yml "$replay_yml" --target instance \
+      --served "$instance" --tip "$tip" --owed-before "$cutoff" 2>&1)" || instance_rc=$?
+    if [ "$cp_rc" -eq 0 ] && [ "$instance_rc" -eq 0 ]; then
+      ok "$trigger (run $run): both hosts converged"
+    else
+      bad "$trigger (run $run): control plane rc=$cp_rc, instance rc=$instance_rc"
+      printf '%s\n%s\n' "$cp_out" "$instance_out" >&2
+    fi
+  done <<'RUNS'
+48492000714 70ec4b2f e373d2ca8ccbe6e34d781e8b5f79c070a78ac1ac 2026-12-10T07:10:15Z 8b2289169ea940ed72d0586689d8a6e47cc50041 70ec4b2fee120902661a89bb55582b0021110725
+48495974335 4e7d0a8d 1ca21f9d2e1c51c61046610d6e969f70a2e4544e 2026-12-10T07:42:19Z 8b2289169ea940ed72d0586689d8a6e47cc50041 8539cd61d54bd2a45f04869ebb3ee5cba40e4aef
+48501778162 1ca21f9d 1ca21f9d2e1c51c61046610d6e969f70a2e4544e 2026-12-10T08:24:39Z 8b2289169ea940ed72d0586689d8a6e47cc50041 1ca21f9d2e1c51c61046610d6e969f70a2e4544e
+RUNS
+  printf '#36429 replays: %d passed, %d failed\n' "$PASS" "$FAIL"
+  [ "$FAIL" -eq 0 ] || exit 1
+fi

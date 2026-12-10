@@ -246,11 +246,13 @@ defmodule BarkparkWeb.WorkspaceAdminTokenTest do
 
   test "owner demotion caps all forms of workspace admin and blocks re-promotion", ctx do
     {raw, token, _} = mint!(ctx)
-    assert TenancyAuth.workspace_admin?(token, ctx.ws.id)
-    assert TenancyAuth.workspace_admin?(token.id, ctx.ws.id)
-    assert TenancyAuth.workspace_admin?(token.id, ctx.ws.id, :api_token)
+    assert TenancyAuth.workspace_admin_on_seat_route?(token, ctx.ws.id)
+    refute TenancyAuth.workspace_admin?(token, ctx.ws.id)
+    refute TenancyAuth.workspace_admin?(token.id, ctx.ws.id)
+    refute TenancyAuth.workspace_admin?(token.id, ctx.ws.id, :api_token)
 
     assert {:ok, _} = Members.update_role(ctx.ws.id, user_ref(ctx), "member")
+    refute TenancyAuth.workspace_admin_on_seat_route?(token, ctx.ws.id)
     refute TenancyAuth.workspace_admin?(token, ctx.ws.id)
     refute TenancyAuth.workspace_admin?(token.id, ctx.ws.id)
     refute TenancyAuth.workspace_admin?(token.id, ctx.ws.id, :api_token)

@@ -71,6 +71,7 @@ defmodule Barkpark.Tasks.StampConcurrencyTest do
 
   alias Barkpark.{Content, Tasks}
   alias Barkpark.Tasks.Stamp
+  alias Barkpark.Workers.FindabilityPosttest
 
   # Six writers, six criteria slots: enough pairs (15) that a serialised
   # harness cannot pass the overlap control by luck, and well inside the test
@@ -278,7 +279,17 @@ defmodule Barkpark.Tasks.StampConcurrencyTest do
       task = mk_task!(doc_id, dataset, scope)
       {:ok, _} = Tasks.claim_by_id(doc_id, "w-teardown", scope)
 
+      job = Oban.insert!(FindabilityPosttest.new(%{"dataset" => dataset, "doc_id" => doc_id}))
+
+      other_job =
+        Oban.insert!(
+          FindabilityPosttest.new(%{"dataset" => unique_dataset(), "doc_id" => doc_id})
+        )
+
+      on_exit(fn -> Repo.delete_all(from j in Oban.Job, where: j.id == ^other_job.id) end)
+
       before = count_dataset_rows(dataset)
+      assert before["oban_jobs"] >= 1
 
       assert before["documents"] >= 1,
              "the fixture did not commit — this test would prove the purge works on an empty set. counts: #{inspect(before)}"
@@ -297,6 +308,8 @@ defmodule Barkpark.Tasks.StampConcurrencyTest do
 
       # Re-read rather than trust the DELETE's own report.
       assert %{} == count_dataset_rows(dataset)
+      refute Repo.get(Oban.Job, job.id)
+      assert Repo.get(Oban.Job, other_job.id)
 
       assert %{rows: []} =
                Repo.query!("SELECT id FROM documents WHERE id = $1", [Ecto.UUID.dump!(task.id)])

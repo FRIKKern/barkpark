@@ -1038,22 +1038,27 @@ defmodule BarkparkWeb.Studio.DeskReadRedactionP2RegressionsTest do
              "secret" => "Draft secret"
            }
 
-    # Zero extra DB queries when the viewer did not transition.
+    # Count queries issued by the direct call. The connected LiveView can
+    # issue its own queries while this assertion runs.
     ref = make_ref()
-    parent = self()
-    handler_id = "p2-repro-no-transition-#{n}"
+    caller = self()
 
-    :telemetry.attach(
-      handler_id,
-      [:barkpark, :repo, :query],
-      fn _event, _meas, _meta, _cfg -> send(parent, {:repo_query, ref}) end,
-      nil
-    )
+    :ok =
+      :telemetry.attach(
+        ref,
+        [:barkpark, :repo, :query],
+        fn _event, _meas, _meta, _cfg ->
+          if self() == caller, do: send(caller, {:repo_query, ref})
+        end,
+        nil
+      )
 
-    on_exit(fn -> :telemetry.detach(handler_id) end)
-
-    _ = LiveRefresh.sync_viewer(restored_socket, nil)
-    refute_received {:repo_query, ^ref}
+    try do
+      _ = LiveRefresh.sync_viewer(restored_socket, nil)
+      refute_received {:repo_query, ^ref}
+    after
+      :telemetry.detach(ref)
+    end
   end
 
   test "P2 #6: bulk unpublish and bulk publish capability-gate DB outages close confirm, keep selection, push desk:bulk-toast, and halt writes",

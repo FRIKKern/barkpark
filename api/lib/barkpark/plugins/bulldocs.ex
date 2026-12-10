@@ -102,6 +102,11 @@ defmodule Barkpark.Plugins.Bulldocs do
   # door. The ids come from `Masters.live_instances/1`, which searches only the
   # master's own workspace, project and dataset — a paper in another tenant can
   # never resolve this master, so its id is never listed.
+  # Workspace and dataset teardown remove the master and its instances together.
+  defp refuse_master_with_live_instances(%{ctx: %{source: source}})
+       when source in [:workspace_delete, :dataset_delete],
+       do: :ok
+
   defp refuse_master_with_live_instances(%{doc: %Barkpark.Content.Document{} = doc}) do
     if doc.type == Barkpark.Plugins.Bulldocs.Masters.type_name() do
       case Barkpark.Plugins.Bulldocs.Masters.live_instances(doc) do
