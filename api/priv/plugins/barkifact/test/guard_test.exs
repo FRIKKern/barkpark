@@ -175,7 +175,7 @@ defmodule Barkpark.Plugins.Barkifact.GuardTest do
       end
     end
 
-    test "keeps the token out of the request log", ctx do
+    test "keeps the token out of the GET and HEAD request logs", ctx do
       without_sandbox_host()
       url = Frame.url(page(ctx, ctx.receipt), ctx.receipt["rev"])
       [_, token] = Regex.run(~r{/frame/([^/]+)/}, url)
@@ -188,17 +188,36 @@ defmodule Barkpark.Plugins.Barkifact.GuardTest do
       log =
         ExUnit.CaptureLog.capture_log([level: :info], fn ->
           assert frame_get(url).status == 200
+
+          conn =
+            build_conn()
+            |> put_req_header("sec-fetch-dest", "iframe")
+            |> put_req_header("sec-fetch-mode", "navigate")
+            |> head(url)
+
+          assert conn.status == 200
+
           # A control request on the same pipeline, so the capture is live.
           assert shell(ctx.receipt["id"], ctx.session).status == 200
         end)
 
-      assert log =~ "GET /a/#{ctx.receipt["id"]}"
-      refute log =~ token
-      refute log =~ "/frame/"
+      logged_shell? = log =~ "GET /a/#{ctx.receipt["id"]}"
+      logged_token? = log =~ token
+      logged_frame_path? = log =~ "/frame/"
 
-      for {path, level} <- [{"/a/x/frame/t/index.html", false}, {"/a/x", :info}] do
-        conn = Phoenix.ConnTest.build_conn(:get, path)
-        assert BarkparkWeb.Endpoint.request_log_level(conn) == level, path
+      assert logged_shell?
+      refute logged_token?
+      refute logged_frame_path?
+    end
+
+    test "uses the route log level for both GET and HEAD" do
+      for {method, path, level} <- [
+            {"GET", "/a/x/frame/t/index.html", false},
+            {"HEAD", "/a/x/frame/t/index.html", false},
+            {"GET", "/a/x", :info}
+          ] do
+        conn = Phoenix.ConnTest.build_conn(method, path)
+        assert BarkparkWeb.Endpoint.request_log_level(conn) == level, "#{method} #{path}"
       end
     end
 

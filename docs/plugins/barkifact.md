@@ -35,8 +35,7 @@ the shell's iframe, so a script tag on a Studio page can't load a page's file.
   - The token is never written to the request log.
 - **`connect-src` is not an exfiltration barrier.**
   - It limits `fetch`/XHR to the page's own files.
-  - A script can still leak what it sees through image URLs, CDN script URLs,
-    links opened as popups, or DNS prefetch.
+  - A script can still leak what it sees through popups or CDN URLs.
   - The page sees only its own bytes, never Studio data.
 - **Errors inside the frame** are a short fixed text that Studio may frame
   (`frame-ancestors <Studio>`), so an expired link reads as a message rather

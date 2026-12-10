@@ -399,7 +399,10 @@ defmodule BarkparkWeb.Endpoint do
   plugin's capability token, for one).
   """
   def request_log_level(%Plug.Conn{} = conn) do
-    case Phoenix.Router.route_info(BarkparkWeb.Router, conn.method, conn.path_info, conn.host) do
+    # Request telemetry runs before the Head plug rewrites HEAD to GET.
+    method = if conn.method == "HEAD", do: "GET", else: conn.method
+
+    case Phoenix.Router.route_info(BarkparkWeb.Router, method, conn.path_info, conn.host) do
       %{log: false} -> false
       _ -> :info
     end
