@@ -2163,7 +2163,8 @@ osnap > "$G/snap.again"
 if [ "$g4_rc" = 1 ] && [ "$g4_out" = "$G_WANT" ] && cmp -s "$G/snap.after" "$G/snap.again"; then
   pass "G4 a second run: the same 14 rows (added where the id is already in), and not one byte written"
 else
-  fail "G4 the second run (exit $g4_rc) differs or wrote: $(diff "$G/snap.after" "$G/snap.again" | head -3 | tr '\n' ' ')"
+  diff "$G/snap.after" "$G/snap.again" > "$G/snap.diff" || true   # a FILE, then head: no SIGPIPE
+  fail "G4 the second run (exit $g4_rc) differs or wrote: $(head -3 "$G/snap.diff" | tr '\n' ' ')"
 fi
 # G5 — guerrilla's own failures: one row, guerrilla never dialled.
 cp "$G/registry.txt" "$G/registry.all"; printf 'cp-ops-box a2 192.0.2.32\ncp-ops-box-count 1\n' > "$G/registry.txt"
