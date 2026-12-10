@@ -1,0 +1,379 @@
+#!/usr/bin/env bash
+# cp-ops-fleet-bundle-import.remote.sh — the CONTROL-PLANE body of cp-ops'
+# fleet-bundle-import-inventory arm (gh-36474). scripts/cp-ops.sh streams this
+# file over ssh stdin to the CP, where `bash -c "$(cat)"` runs it; it takes NO
+# input of any kind (no argv is read, no dispatch input reaches it, no
+# runner-side variable expands into it).
+#
+# THE QUESTION. On which live Cloud-managed instances is allow_bundle_import
+# true, and how many POST /api/workspaces/:workspace_slug/import calls did each
+# serve in the last 14 days? (guerrilla, not Cloud-managed, is answered by
+# guerrilla-operator-inventory sections 1 and 4.)
+#
+# 1. THE BOX LIST is the control plane's own registry, read from the running
+#    release with `bin/barkpark_cloud rpc`: every `barkparks` row
+#    (Registry.all_barkparks/0, cloud/lib/barkpark_cloud/registry.ex) whose
+#    `host` is set — the registry's own definition of LIVE ("a live box (`host`
+#    set)", checkable_scope/1). Billing-suspended rows are KEPT: a suspended
+#    box still runs, so it can still serve an import. The rpc ends with the row
+#    count, so a truncated read is caught, not taken for a smaller fleet.
+# 2. EACH BOX is reached the way box-probe reaches one: CP -> box as root with
+#    the CP's warm-pool key /root/.ssh/barkpark_indx. The box body (fbi_box
+#    below, shipped with `declare -f`) is read-only: systemctl is-active/show,
+#    /proc/<pid>/environ, /opt/barkpark/.env, /opt/barkpark/.slots/<slot>.env,
+#    journalctl, and (for the counts in 3) read-only SELECTs. It writes nothing, restarts nothing, edits nothing. New
+#    host keys go to a temp file only (the CP's known_hosts is read, never
+#    written), and every ssh runs under `timeout`; the whole fan-out has a
+#    budget, after which the remaining boxes print `unknown`.
+# 3. IT PRINTS ONE FIXED-SHAPE LINE PER LIVE ROW, never skipping one:
+#      instance=<id> allow_bundle_import=<true|false|unknown> import_calls_14d=<N|unknown> journal_oldest=<YYYY-MM-DD|unknown> imports_with_api_tokens_14d=<N|unlogged|unknown|n/a> imported_operator_owned_tokens=<N|unknown|n/a>
+#    then  instances=<N> true=<N> unknown=<N>.
+#    The last two fields are counted only where the flag is not false or an
+#    import was answered 2xx in the window (else n/a) — see fbi_box (e) and
+#    fbi_operator_tokens for what they read and what each `unknown` means.
+#    That count reads the box's DB read-only (psql as postgres, a read-only
+#    session AND BEGIN READ ONLY, fixed SELECTs); emails, ids and the
+#    allowlists stay in the box shell and only a count leaves it.
+#    <id> is the registry row's id forced through ^[a-z0-9-]{1,63}$, else `?`.
+#    No IP, hostname, env value, token or path is ever printed: every printed
+#    value is a fixed word, a count, a shape-checked date, or the forced id. The
+#    box's answer is parsed here, field by field, against those shapes; anything
+#    else is `unknown`. ssh's and docker's own stderr (which names hosts) goes to
+#    /dev/null. The runner (scripts/cp-ops.sh) still passes every line through
+#    its per-line secret guard — this file is the first boundary, not the only.
+#
+# allow_bundle_import, PER BOX, by api/config/runtime.exs's exact rule
+# (BARKPARK_ALLOW_BUNDLE_IMPORT in 1|true|yes|on, case-sensitive; anything else,
+# unset included, is false), over the sources guerrilla-operator-inventory's
+# section 4 reads: each RUNNING barkpark unit's boot environ, and the NEXT boot
+# of each installed slot (.slots/<slot>.env, then .env sourced over it) and of
+# the plain unit (.env). `true` when ANY source says true; else `unknown` when
+# any source could not be read (or no barkpark unit is running); else `false`.
+# Unlike the inventory's dotenv_of, an env file grep cannot read (a directory, an
+# I/O error) is `unknown` here, never "key unset" — fail closed.
+#
+# import_calls_14d counts REQUEST lines for the route TEMPLATE in the barkpark
+# units' journal, as section 1 does (Phoenix's `[info] POST <path>` line with a
+# request_id; the path matched as ^/api/workspaces/[^/]+/import/?$ and never
+# printed). journal_oldest is the oldest retained entry, any unit, from
+# --list-boots by SHAPE: if it is younger than 14 days the count covers less.
+#
+# CP_OPS_FBI_ROOT prefixes the CP-side key path, CP_OPS_FBI_BUDGET overrides
+# the fan-out budget, and on the box CP_OPS_INV_ROOT prefixes every filesystem
+# path (as in the inventory). All are unset in production (ssh forwards no such
+# variable); scripts/cp-ops.test.sh (clause E) sets them to run on fixtures.
+# shellcheck disable=SC2329 # the fbi_* box functions are invoked on the box, shipped by declare -f
+# Interpreter guard (posix-vacuous-green census): the box body reads process
+# substitutions, which sh and bash --posix parse differently. cp-ops.sh always
+# runs this file as `bash -c`; anything else refuses here.
+if [ -z "${BASH_VERSION:-}" ]; then
+  echo "cp-ops-fleet-bundle-import.remote.sh: needs bash" >&2; exit 2
+fi
+case ":${SHELLOPTS:-}:" in
+  *:posix:*) echo "cp-ops-fleet-bundle-import.remote.sh: refuses to run in POSIX mode" >&2; exit 2 ;;
+esac
+set -uo pipefail
+KEY="${CP_OPS_FBI_ROOT:-}/root/.ssh/barkpark_indx"
+KNOWN="${CP_OPS_FBI_ROOT:-}/root/.ssh/known_hosts"
+BUDGET="${CP_OPS_FBI_BUDGET:-1200}"
+PER_BOX=45
+cd /tmp 2>/dev/null || cd /
+
+# ── the box body: shipped to each box with declare -f, run there ──────────────
+# fbi_unit_pid UNIT — 2: not active; 3: active but its MainPID or environ is
+# unusable; 0: the pid on stdout.
+fbi_unit_pid() {
+  local st pid
+  st=$(systemctl is-active "$1" 2>/dev/null)
+  [ "$st" = active ] || return 2
+  pid=$(systemctl show -p MainPID --value "$1" 2>/dev/null)
+  [[ "$pid" =~ ^[0-9]+$ ]] && [ "$pid" != 0 ] && [ -f "$R/proc/$pid/environ" ] && [ -r "$R/proc/$pid/environ" ] || return 3
+  printf '%s' "$pid"
+}
+# fbi_env PID KEY — KEY's value in the process environ (captured, never echoed);
+# 1: no such key; 2: unreadable.
+fbi_env() {
+  local line g=0
+  line=$(tr '\0' '\n' < "$R/proc/$1/environ" | grep -E "^$2=") || g=$?
+  [ "$g" = 0 ] || { [ "$g" = 1 ] && return 1; return 2; }
+  line=${line%%$'\n'*}
+  printf '%s' "${line#*=}"
+}
+# fbi_dotenv KEY FILE — the inventory's dotenv_of (last line wins, export and
+# quotes and a trailing comment stripped), but fail-closed: 2 when FILE is not
+# a readable regular file OR grep could not read it; 1 when the key is unset.
+fbi_dotenv() {
+  local line v g=0
+  [ -f "$2" ] && [ -r "$2" ] || return 2
+  line=$(grep -E "^[[:space:]]*(export[[:space:]]+)?$1=" "$2") || g=$?
+  [ "$g" = 0 ] || { [ "$g" = 1 ] && return 1; return 2; }
+  line=${line##*$'\n'}
+  v=${line#*=}
+  v=${v%%[[:space:]]#*}
+  v=${v%"${v##*[![:space:]]}"}
+  v=${v#\"}; v=${v%\"}; v=${v#\'}; v=${v%\'}
+  printf '%s' "$v"
+}
+# runtime.exs: System.get_env("BARKPARK_ALLOW_BUNDLE_IMPORT") in ~w(1 true yes on)
+fbi_bool() {
+  case "$1" in 1|true|yes|on) echo true ;; *) echo false ;; esac
+}
+# fbi_ro_sql DB — the SQL on stdin against DB, read-only twice over (the
+# session default AND BEGIN READ ONLY), as the inventory's ro_sql. Callers pipe
+# FIXED SQL in with printf; the one runtime value ever inlined is a list of
+# operator token ids, each shape-checked to a lowercase uuid first.
+fbi_ro_sql() {
+  { echo "BEGIN READ ONLY;"; cat; echo "COMMIT;"; } \
+    | sudo -u postgres env PGOPTIONS="-c default_transaction_read_only=on" \
+        psql -X -q -A -t -F ' | ' -v ON_ERROR_STOP=1 -d "$1"
+}
+# fbi_list VALUE — a comma list trimmed, downcased and blank-rejected, one per
+# line (RequirePlatformOperator.allowlist/0's normalisation). Captured only.
+fbi_list() {
+  printf '%s\n' "$1" | tr ',' '\n' | tr '[:upper:]' '[:lower:]' \
+    | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//' | grep -v '^$' || true
+}
+# fbi_operator_tokens — on stdout, the number of non-revoked api_tokens rows
+# that came in through a bundle import AND whose owner user is a platform
+# operator; returns 1 (the caller prints `unknown`) when any input is missing.
+#
+# PROVENANCE, the only kind that exists: no api_tokens column records an import
+# (no import_id), and the import COPYs the SOURCE's inserted_at verbatim, so a
+# row's own timestamps cannot tell. What every clean or merge import DOES leave
+# is the workspace's settings.pull_provenance stamp (WorkspaceController's
+# stamp_provenance -> Tenancy.set_pull_provenance, one {pulled_at, ...} per
+# dataset slug). A token counts as imported when its workspace carries such a
+# stamp and its inserted_at is no later than that workspace's latest pulled_at.
+# That is a PROXY: a token minted locally before a merge import into an
+# existing workspace counts too, and an import whose manifest named no dataset
+# slug stamps nothing. No stamp on any workspace -> 1 (unknown: no import
+# provenance), never 0.
+#
+# PLATFORM OPERATOR, RequirePlatformOperator's two keys, from the RUNNING unit's
+# environ: the owner's email (trimmed, downcased) on BARKPARK_OPERATOR_EMAILS,
+# or the owner also owning a token whose id is on BARKPARK_OPERATOR_TOKEN_IDS.
+# Both unset (the legacy "admin suffices" mode) -> 1: no operator set to match.
+# Emails and ids stay in this shell; only the count leaves.
+fbi_operator_tokens() {
+  local u pid db rc emails ids opown prov rows line owner email n=0 q nl=$'\n'
+  for u in barkpark-slot@blue barkpark-slot@green barkpark; do
+    pid=$(fbi_unit_pid "$u") && break
+    pid=""
+  done
+  [ -n "$pid" ] || return 1
+  rc=0; db=$(fbi_env "$pid" DATABASE_URL) || rc=$?
+  [ "$rc" = 0 ] || return 1
+  db=${db##*/}; db=${db%%\?*}
+  [[ "$db" =~ ^[A-Za-z0-9_]{1,63}$ ]] || return 1
+  rc=0; emails=$(fbi_env "$pid" BARKPARK_OPERATOR_EMAILS) || rc=$?
+  [ "$rc" -le 1 ] || return 1
+  emails=$(fbi_list "${emails:-}")
+  rc=0; ids=$(fbi_env "$pid" BARKPARK_OPERATOR_TOKEN_IDS) || rc=$?
+  [ "$rc" -le 1 ] || return 1
+  ids=$(fbi_list "${ids:-}")
+  [ -n "$emails$ids" ] || return 1
+  # The stamped workspaces, each with its latest pulled_at.
+  local PROV="WITH prov AS (SELECT w.id, max((e.value->>'pulled_at')::timestamptz) AS pulled_at FROM workspaces w, jsonb_each(CASE WHEN jsonb_typeof(w.settings->'pull_provenance') = 'object' THEN w.settings->'pull_provenance' ELSE '{}'::jsonb END) e WHERE jsonb_typeof(e.value) = 'object' AND coalesce(e.value->>'pulled_at', '') ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}' GROUP BY w.id)"
+  prov=$(printf '%s\n' "$PROV SELECT count(*) FROM prov;" | fbi_ro_sql "$db") || return 1
+  [[ "$prov" =~ ^[0-9]+$ ]] && [ "$prov" -gt 0 ] || return 1
+  opown=""
+  q=""
+  while IFS= read -r line; do
+    [[ "$line" =~ ^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$ ]] && q="$q${q:+, }'$line'"
+  done < <(printf '%s\n' "$ids")
+  if [ -n "$q" ]; then
+    opown=$(printf '%s\n' "SELECT DISTINCT owner_user_id::text FROM api_tokens WHERE owner_user_id IS NOT NULL AND id::text IN ($q);" \
+      | fbi_ro_sql "$db") || return 1
+  fi
+  rows=$(printf '%s\n' "$PROV SELECT t.id::text, coalesce(t.owner_user_id::text, '-'), coalesce(lower(btrim(u.email)), '-') FROM api_tokens t JOIN prov p ON p.id = t.workspace_id LEFT JOIN users u ON u.id = t.owner_user_id WHERE t.revoked_at IS NULL AND (t.inserted_at AT TIME ZONE 'UTC') <= p.pulled_at ORDER BY t.id;" \
+    | fbi_ro_sql "$db") || return 1
+  while IFS= read -r line; do
+    [ -n "$line" ] || continue
+    # id | owner | email — an email carrying ' | ' or a newline breaks the
+    # shape, and a row that does not parse makes the whole count unknown.
+    [[ "$line" =~ ^[0-9a-f-]{36}\ \|\ ([0-9a-f-]{36}|-)\ \|\ (.+)$ ]] || return 1
+    owner=${BASH_REMATCH[1]}; email=${BASH_REMATCH[2]}
+    [ "$owner" != - ] || continue
+    # Whole-line membership by string match (no grep -q on a pipe, no
+    # here-string: an older bash backs one with a temp file).
+    case "$nl$emails$nl" in *"$nl$email$nl"*) [ "$email" = - ] || { n=$((n + 1)); continue; } ;; esac
+    case "$nl$opown$nl" in *"$nl$owner$nl"*) n=$((n + 1)) ;; esac
+  done < <(printf '%s\n' "$rows")
+  unset emails ids rows email
+  printf '%s' "$n"
+}
+fbi_box() {
+  local R="${CP_OPS_INV_ROOT:-}" K=BARKPARK_ALLOW_BUNDLE_IMPORT
+  local APP u s pid v rc sv sst env_v env_st running=0 t=0 unk=0 flag calls oldest jr ok withtok opown
+  APP="$R/opt/barkpark"
+  cd /tmp 2>/dev/null || cd /
+  # (a) each running unit's boot environ
+  for u in barkpark-slot@blue barkpark-slot@green barkpark; do
+    rc=0; pid=$(fbi_unit_pid "$u") || rc=$?
+    [ "$rc" = 2 ] && continue
+    running=1
+    [ "$rc" = 0 ] || { unk=1; continue; }
+    rc=0; v=$(fbi_env "$pid" "$K") || rc=$?
+    case "$rc" in
+      0) [ "$(fbi_bool "$v")" = true ] && t=1 ;;
+      1) ;;
+      *) unk=1 ;;
+    esac
+  done
+  [ "$running" = 1 ] || unk=1
+  # (b) next boot, the section-4 rule: per installed slot, .env sourced over
+  # .slots/<slot>.env; the plain unit from .env alone.
+  env_st=0; env_v=$(fbi_dotenv "$K" "$APP/.env") || env_st=$?
+  for s in blue green; do
+    if [ "$env_st" = 0 ]; then
+      [ "$(fbi_bool "$env_v")" = true ] && t=1
+    elif [ ! -e "$APP/.slots/$s.env" ]; then
+      [ "$env_st" = 1 ] || unk=1
+    else
+      sst=0; sv=$(fbi_dotenv "$K" "$APP/.slots/$s.env") || sst=$?
+      if [ "$sst" = 2 ] || [ "$env_st" = 2 ]; then
+        unk=1   # an unreadable .env may override the slot file: its true is not yet a true
+      elif [ "$sst" = 0 ] && [ "$(fbi_bool "$sv")" = true ]; then
+        t=1
+      fi
+    fi
+  done
+  case "$env_st" in
+    0) [ "$(fbi_bool "$env_v")" = true ] && t=1 ;;
+    1) ;;
+    *) unk=1 ;;
+  esac
+  unset v sv env_v
+  if [ "$t" = 1 ]; then flag=true; elif [ "$unk" = 1 ]; then flag=unknown; else flag=false; fi
+  # (c) the import route's request lines, 14 days, the barkpark units; and
+  # how many of them were answered 2xx (the request's own `Sent <status>` line).
+  # shellcheck disable=SC2016 # awk program: its $fields are awk's
+  jr=$(journalctl -u barkpark-slot@blue -u barkpark-slot@green -u barkpark --since "14 days ago" -o short-iso -q --no-pager 2>/dev/null \
+    | awk '
+        {
+          rid = ""; lvl = 0
+          for (i = 2; i <= NF; i++) {
+            if (substr($i, 1, 11) == "request_id=") rid = substr($i, 12)
+            else if ($i == "[info]") { lvl = i; break }
+          }
+          if (rid == "" || lvl == 0) next
+          m = $(lvl + 1)
+          if (m == "Sent" || m == "Chunked") {
+            if ((rid in pend) && $(lvl + 2) ~ /^2[0-9][0-9]$/) ok++
+            delete pend[rid]
+            next
+          }
+          if (NF != lvl + 2) next
+          if (m == "POST" && $(lvl + 2) ~ /^\/api\/workspaces\/[^\/]+\/import\/?$/) { n++; pend[rid] = 1 }
+        }
+        END { print n + 0, ok + 0 }') || jr=""
+  calls=${jr% *}; ok=${jr#* }
+  [[ "$calls" =~ ^[0-9]+$ ]] && [[ "$ok" =~ ^[0-9]+$ ]] || { calls=unknown; ok=unknown; }
+  # (d) the journal's oldest entry, any unit: the first --list-boots row's
+  # first YYYY-MM-DD field (by shape, never by column: a row also carries a
+  # 32-hex boot id). awk reads to the end (no exit), so journalctl cannot die
+  # of SIGPIPE; no awk {n} intervals (an older mawk may not honour them).
+  oldest=$(journalctl --list-boots --no-pager 2>/dev/null \
+    | awk '$1 ~ /^-?[0-9]+$/ && !done {
+             done = 1
+             for (i = 2; i <= NF; i++) if ($i ~ /^[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]$/) { print $i; break }
+           }') || oldest=unknown
+  [[ "$oldest" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}$ ]] || oldest=unknown
+  # (e) the counts, only where the flag is true now or MAY have been in the
+  # window: flag not false, or the journal unreadable, or an import answered
+  # 2xx (a merge import needs the flag; a clean one does not, and the journal
+  # line cannot tell them apart, so a 2xx counts as a sign). Boot environs of
+  # earlier boots are not kept anywhere readable. Elsewhere: n/a.
+  if [ "$flag" = false ] && [ "$ok" = 0 ]; then
+    withtok=n/a; opown=n/a
+  else
+    # The importer journals no member names or row counts for an import it
+    # does not confine (only ImportConfinement.record's withheld/would-
+    # withhold tables, for a confined one), so a nonzero count is unlogged.
+    case "$calls" in 0) withtok=0 ;; unknown) withtok=unknown ;; *) withtok=unlogged ;; esac
+    opown=$(fbi_operator_tokens 2>/dev/null) || opown=unknown
+    [[ "$opown" =~ ^[0-9]+$ ]] || opown=unknown
+  fi
+  echo "fbi-flag=$flag"
+  echo "fbi-calls=$calls"
+  echo "fbi-oldest=$oldest"
+  echo "fbi-withtok=$withtok"
+  echo "fbi-opown=$opown"
+  echo "fbi-end"
+}
+# What one box receives on stdin: the functions above and the call.
+fbi_payload() {
+  echo "set -uo pipefail"
+  declare -f fbi_unit_pid fbi_env fbi_dotenv fbi_bool fbi_ro_sql fbi_list fbi_operator_tokens fbi_box
+  echo "fbi_box"
+}
+
+# ── the CP side ───────────────────────────────────────────────────────────────
+T=$(mktemp -d) || { echo "fleet-bundle-import-inventory: NO-TEMP-DIR"; exit 1; }
+trap 'rm -rf "$T"' EXIT
+# A failure before the fan-out prints ONE line and no summary: a summary of
+# zero would read as "no instance has it on".
+fail() { echo "fleet-bundle-import-inventory: $1"; exit 1; }
+[ -f "$KEY" ] || fail "WARM-POOL-KEY-MISSING (the CP has no barkpark_indx)"
+# No pipe into head (SIGPIPE under pipefail): docker writes a FILE, head reads it.
+docker ps -q --filter ancestor=cloud-control_plane:latest > "$T/cid" 2>/dev/null
+c=$(head -1 "$T/cid")
+[[ "$c" =~ ^[0-9a-f]{12,64}$ ]] || fail "NO-CONTROL-PLANE-CONTAINER"
+# The rpc prints `cp-ops-box <id> <host>` per live row, then the row count.
+# It only READS (Registry.all_barkparks/0 is one SELECT). Its output holds
+# hosts: it goes to a file in $T and is never printed.
+RPC='rows = Enum.filter(BarkparkCloud.Registry.all_barkparks(), fn b -> is_binary(b.host) and b.host != "" end); Enum.each(rows, fn b -> IO.puts("cp-ops-box " <> to_string(b.id) <> " " <> b.host) end); IO.puts("cp-ops-box-count " <> Integer.to_string(length(rows)))'
+timeout 120 docker exec "$c" bin/barkpark_cloud rpc "$RPC" > "$T/registry" 2>/dev/null \
+  || fail "REGISTRY-RPC-FAILED"
+want=$(sed -n 's/^cp-ops-box-count \([0-9][0-9]*\)$/\1/p' "$T/registry")
+[[ "$want" =~ ^[0-9]+$ ]] || fail "REGISTRY-UNPARSED (no row count)"
+
+n=0; nt=0; nu=0; rc=0; spent=0
+while IFS=' ' read -r tag id host extra; do
+  [ "$tag" = cp-ops-box ] || continue
+  n=$((n + 1))
+  [[ "$id" =~ ^[a-z0-9-]{1,63}$ ]] || id="?"
+  flag=unknown; calls=unknown; oldest=unknown; withtok=unknown; opown=unknown
+  left=$((BUDGET - SECONDS))
+  if [ -n "$extra" ] || ! [[ "$host" =~ ^[A-Za-z0-9][A-Za-z0-9.:_-]{0,252}$ ]]; then
+    :   # not an address the registry's own @host_format admits: never dialled
+  elif [ "$left" -le 5 ]; then
+    spent=1; rc=1  # budget spent: this and every later row print unknown, none is skipped
+  else
+    [ "$left" -lt "$PER_BOX" ] || left=$PER_BOX
+    # shellcheck disable=SC2016 # $(cat) expands on the box, not here
+    fbi_payload | timeout -k 5 "$left" ssh -i "$KEY" -o BatchMode=yes -o ConnectTimeout=10 \
+      -o StrictHostKeyChecking=accept-new -o "UserKnownHostsFile=$T/known_hosts $KNOWN" \
+      -o LogLevel=ERROR "root@$host" 'bash -c "$(cat)" fleet-box' > "$T/answer" 2>/dev/null
+    # The answer, line by line: exactly the six lines fbi_box prints, in its
+    # order and shapes. Anything else (a timeout's truncation, a garbled or
+    # hostile answer) leaves every field unknown.
+    f=""; k=""; o=""; w=""; p=""; e=""; nl=0
+    while IFS= read -r l; do
+      nl=$((nl + 1))
+      case "$nl" in
+        1) [[ "$l" =~ ^fbi-flag=(true|false|unknown)$ ]] && f=${BASH_REMATCH[1]} ;;
+        2) [[ "$l" =~ ^fbi-calls=([0-9]{1,9}|unknown)$ ]] && k=${BASH_REMATCH[1]} ;;
+        3) [[ "$l" =~ ^fbi-oldest=([0-9]{4}-[0-9]{2}-[0-9]{2}|unknown)$ ]] && o=${BASH_REMATCH[1]} ;;
+        4) [[ "$l" =~ ^fbi-withtok=([0-9]{1,9}|unlogged|unknown|n/a)$ ]] && w=${BASH_REMATCH[1]} ;;
+        5) [[ "$l" =~ ^fbi-opown=([0-9]{1,9}|unknown|n/a)$ ]] && p=${BASH_REMATCH[1]} ;;
+        6) [ "$l" = fbi-end ] && e=1 ;;
+      esac
+    done < "$T/answer"
+    if [ "$nl" = 6 ] && [ -n "$e" ] && [ -n "$f" ] && [ -n "$k" ] && [ -n "$o" ] && [ -n "$w" ] && [ -n "$p" ]; then
+      flag=$f; calls=$k; oldest=$o; withtok=$w; opown=$p
+    fi
+    rm -f "$T/answer"
+  fi
+  [ "$flag" = true ] && nt=$((nt + 1))
+  [ "$flag" = unknown ] && nu=$((nu + 1))
+  echo "instance=$id allow_bundle_import=$flag import_calls_14d=$calls journal_oldest=$oldest imports_with_api_tokens_14d=$withtok imported_operator_owned_tokens=$opown"
+done < "$T/registry"
+unset host
+if [ "$n" != "$want" ]; then
+  echo "fleet-bundle-import-inventory: REGISTRY-INCOMPLETE (rows read $n, row count says $want)"; rc=1
+fi
+[ "$n" -gt 0 ] || { echo "fleet-bundle-import-inventory: NO-LIVE-INSTANCES (nothing to check)"; rc=1; }
+[ "$spent" = 0 ] || echo "fleet-bundle-import-inventory: BUDGET-SPENT (${BUDGET}s; the rows after it print unknown)"
+echo "instances=$n true=$nt unknown=$nu"
+exit "$rc"
