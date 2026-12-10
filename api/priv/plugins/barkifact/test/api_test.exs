@@ -210,7 +210,8 @@ defmodule Barkpark.Plugins.Barkifact.ApiTest do
       [schema] = Barkifact.register_schemas(dataset: ctx.dataset.slug)
 
       assert {:ok, _} = Validation.validate(doc.content, doc.title, schema)
-      assert doc.content["files"] == [%{inline | "contentType" => "text/plain"}]
+      index = file("index.html", "<title>Files</title>", "text/html")
+      assert doc.content["files"] == [index, %{inline | "contentType" => "text/plain"}]
       assert List.last(receipt["files"])["contentType"] == "text/plain"
     end
 
@@ -1183,7 +1184,7 @@ defmodule Barkpark.Plugins.Barkifact.ApiTest do
       generic_mutation(ctx, writer, mutation.(receipt["id"])) |> json_response(404)
       doc = Repo.get_by!(Document, doc_id: receipt["id"], dataset_id: ctx.dataset.id)
       assert doc.rev == receipt["rev"]
-      assert doc.content["entry"] == entry
+      assert hd(doc.content["files"])["text"] == entry
       refute Repo.get_by(Document, doc_id: "drafts." <> doc.doc_id, dataset_id: ctx.dataset.id)
     end
   end

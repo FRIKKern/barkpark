@@ -2,9 +2,11 @@ defmodule Barkpark.Plugins.Barkifact.Files do
   @moduledoc false
 
   # File entries and their storage. UTF-8 text up to 64 KB stays inline as
-  # `text`. Larger text and every binary file go to the media blobstore and the
-  # entry keeps its `assetRef`. The blobs have no `media_files` row, so the
-  # public media routes never serve them; reads go through this plugin's scope.
+  # `text` while the version's inline budget lasts. Larger text, text past the
+  # budget and every binary file go to the media blobstore and the entry keeps
+  # its `assetRef`. index.html is stored the same way, as the first entry. The
+  # blobs have no `media_files` row, so the public media routes never serve
+  # them; reads go through this plugin's scope.
 
   import Ecto.Query, only: [from: 2]
 
@@ -20,6 +22,13 @@ defmodule Barkpark.Plugins.Barkifact.Files do
   @publish_files 255
   @version_files 511
   @version_bytes 256 * @mb
+  # Inline text of one version, measured as encoded JSON, so that a document
+  # stays well under the 10 MB document cap however its text escapes.
+  @inline_budget 4 * @mb
+  # base64 grows by 4/3. Allow about 3 % whitespace on top, which covers
+  # line breaks every 76 characters.
+  @base64_bytes div(@binary_bytes + 2, 3) * 4
+  @base64_slack div(@base64_bytes, 32)
 
   @doc "Refuses a request that names more files than one publish may carry."
   def check_publish_count(files) when is_map(files), do: check_publish_count(Map.keys(files))
@@ -54,15 +63,43 @@ defmodule Barkpark.Plugins.Barkifact.Files do
     end
   end
 
-  @doc "Checks the caps of one whole version: the entry plus every other file."
-  def check_version(entry, files) do
-    total = byte_size(entry) + Enum.reduce(files, 0, &(&1["size"] + &2))
+  @doc """
+  Refuses base64 before it is decoded when its declared size or its own length
+  shows the bytes cannot fit the binary cap.
+  """
+  def check_base64(path, size, data) do
+    if size > @binary_bytes or byte_size(data) > @base64_bytes + @base64_slack,
+      do: too_large(path, "binary files", @binary_bytes),
+      else: :ok
+  end
+
+  @doc """
+  Moves inline text to pending assets once the version's inline budget is
+  spent. Entries keep their order; earlier ones stay inline first.
+  """
+  def apply_inline_budget(files) do
+    {files, _left} =
+      Enum.map_reduce(files, @inline_budget, fn
+        %{"text" => text} = entry, left ->
+          cost = text |> Jason.encode_to_iodata!() |> IO.iodata_length()
+
+          if cost <= left,
+            do: {entry, left - cost},
+            else: {pending(entry["path"], entry["contentType"], text), left}
+
+        entry, left ->
+          {entry, left}
+      end)
+
+    files
+  end
+
+  @doc "Checks the caps of one whole version, index.html included."
+  def check_version(files) do
+    total = Enum.reduce(files, 0, &(&1["size"] + &2))
 
     cond do
-      byte_size(entry) > @text_bytes ->
-        too_large("index.html", "text files", @text_bytes)
-
-      length(files) + 1 > @version_files ->
+      length(files) > @version_files ->
         limit(422, "version_too_many_files", "a version may hold at most #{@version_files} files")
 
       total > @version_bytes ->
@@ -116,7 +153,10 @@ defmodule Barkpark.Plugins.Barkifact.Files do
   end
 
   @doc "Deletes the blobs of a deleted document and of every revision it had."
-  def delete_document(doc, scope) do
+  def delete_document(doc, scope), do: delete(asset_refs(doc), scope)
+
+  @doc "Every asset key a document and its revisions name, while they still exist."
+  def asset_refs(doc) do
     history =
       from(r in Revision,
         where:
@@ -136,8 +176,8 @@ defmodule Barkpark.Plugins.Barkifact.Files do
       |> Repo.all()
       |> List.flatten()
 
-    current = for %{"assetRef" => ref} <- doc.content["files"] || [], do: ref
-    delete(Enum.uniq(current ++ history), scope)
+    current = for %{"assetRef" => ref} <- (doc.content || %{})["files"] || [], do: ref
+    Enum.uniq(current ++ history)
   end
 
   @doc """
@@ -147,7 +187,7 @@ defmodule Barkpark.Plugins.Barkifact.Files do
   def read(%{"text" => _} = entry, _scope), do: {:ok, entry}
 
   def read(%{"assetRef" => ref} = entry, scope) do
-    with true <- owned?(ref, scope),
+    with true <- owned?(ref, scope.dataset.id),
          {:ok, path} <- Blobstore.ensure_local(ref),
          {:ok, bytes} <- File.read(path) do
       entry = Map.delete(entry, "assetRef")
@@ -168,17 +208,17 @@ defmodule Barkpark.Plugins.Barkifact.Files do
   def read(_entry, _scope), do: {:error, :not_found}
 
   defp delete(refs, scope) do
-    for ref <- refs, owned?(ref, scope), do: Blobstore.delete(ref)
+    for ref <- refs, owned?(ref, scope.dataset.id), do: Blobstore.delete(ref)
     :ok
   end
 
-  # A stored entry can only name a blob this dataset's Barkifacts wrote.
-  defp owned?(ref, scope) when is_binary(ref) do
-    prefix = "barkifact/#{scope.dataset.id}/"
+  @doc "Whether a key names a blob this dataset's Barkifacts wrote."
+  def owned?(ref, dataset_id) when is_binary(ref) do
+    prefix = "barkifact/#{dataset_id}/"
     String.starts_with?(ref, prefix) and Media.valid_blob_path?(ref)
   end
 
-  defp owned?(_ref, _scope), do: false
+  def owned?(_ref, _dataset_id), do: false
 
   defp pending(path, type, bytes),
     do: %{"path" => path, "contentType" => type, "size" => byte_size(bytes), bytes: bytes}

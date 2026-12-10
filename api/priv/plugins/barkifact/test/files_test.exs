@@ -4,10 +4,14 @@ defmodule Barkpark.Plugins.Barkifact.FilesTest do
   # Plugins-off: these requests exercise Barkifact's registered routes.
   @moduletag :requires_plugins
 
+  use Oban.Testing, repo: Barkpark.Repo
+
   alias Barkpark.{Auth, Repo, Tenancy}
-  alias Barkpark.Content.Document
+  alias Barkpark.Content.{Document, DocumentSize}
   alias Barkpark.Media.Blobstore
+  alias Barkpark.Plugins.Barkifact.PurgeJob
   alias Barkpark.Tenancy.Auth, as: TenancyAuth
+  alias Barkpark.Tenancy.DefaultScopeCache
 
   import Barkpark.TenancyFixtures, only: [create_workspace!: 0, create_project!: 1]
 
@@ -37,6 +41,7 @@ defmodule Barkpark.Plugins.Barkifact.FilesTest do
       })
 
     %{
+      workspace: workspace,
       dataset: dataset,
       dir: dir,
       token: token!(workspace),
@@ -61,7 +66,7 @@ defmodule Barkpark.Plugins.Barkifact.FilesTest do
     assert read_path(ctx, receipt, "asset.txt") |> json_response(200) == asset
 
     detail = request(:get, item(ctx, receipt), ctx.token) |> json_response(200)
-    assert detail["files"] == [inline, stored_asset]
+    assert detail["files"] == [inline, Map.delete(stored_asset, "assetRef")]
 
     metadata = [index(receipt), Map.delete(inline, "text"), Map.delete(asset, "text")]
     assert receipt["files"] == metadata
@@ -183,7 +188,11 @@ defmodule Barkpark.Plugins.Barkifact.FilesTest do
       end
 
     doc = document(ctx, receipt)
-    Repo.update!(Ecto.Changeset.change(doc, content: Map.put(doc.content, "files", seeded)))
+    [index] = doc.content["files"]
+
+    Repo.update!(
+      Ecto.Changeset.change(doc, content: %{doc.content | "files" => [index | seeded]})
+    )
 
     at_cap = update(ctx, receipt, %{"description" => "exactly at the cap"})
     assert Enum.sum(Enum.map(at_cap["files"], & &1["size"])) == @version_cap
@@ -319,6 +328,138 @@ defmodule Barkpark.Plugins.Barkifact.FilesTest do
     end
   end
 
+  test "stores a large index.html as an asset and caps it at 16 MB", ctx do
+    title = "<title>Big page</title>"
+    entry = title <> String.duplicate("a", @text_cap - byte_size(title))
+
+    receipt =
+      request(:post, ctx.root, ctx.token, %{"entry" => entry}) |> json_response(201)
+
+    index = %{"path" => "index.html", "contentType" => "text/html", "size" => @text_cap}
+    assert receipt["title"] == "Big page"
+    assert receipt["files"] == [index]
+    assert list_receipt(ctx, receipt)["files"] == [index]
+    assert files(ctx, receipt) == [index]
+
+    [stored] = document(ctx, receipt).content["files"]
+    assert Map.delete(stored, "assetRef") == index
+    assert blobs(ctx) == [stored["assetRef"]]
+    refute Map.has_key?(document(ctx, receipt).content, "entry")
+
+    detail = request(:get, item(ctx, receipt), ctx.token) |> json_response(200)
+    assert detail["entry"] == entry
+
+    assert read_path(ctx, receipt, "index.html")
+           |> json_response(200)
+           |> Map.fetch!("text") == entry
+
+    # Other files may still change while the large entry stays where it is.
+    updated = update(ctx, receipt, %{"files" => [file("a.txt", "a")]})
+    assert hd(document(ctx, updated).content["files"]) == stored
+
+    error =
+      request(:post, ctx.root, ctx.token, %{"entry" => entry <> "a"}) |> json_response(413)
+
+    assert error["error"]["code"] == "file_too_large"
+    assert error["error"]["message"] =~ "index.html"
+    assert blobs(ctx) == [stored["assetRef"]]
+  end
+
+  test "spends at most 4 MB inline, so 255 files of 64 KB fit one document", ctx do
+    files = for n <- 1..256, do: file("f#{n}.txt", String.duplicate("x", @inline))
+
+    receipt = publish(ctx, Enum.take(files, 255))
+    doc = document(ctx, receipt)
+    {inline, assets} = Enum.split_with(doc.content["files"], &Map.has_key?(&1, "text"))
+
+    # index.html stays inline, then as many 64 KB files as the budget allows.
+    assert length(inline) == 64
+    assert length(assets) == 192
+    assert DocumentSize.measure(doc.title, doc.content) < 4 * @mb + 65_536
+    assert read_path(ctx, receipt, "f255.txt") |> json_response(200) == Enum.at(files, 254)
+
+    error = request(:post, ctx.root, ctx.token, body(files)) |> json_response(422)
+    assert error["error"]["code"] == "too_many_files"
+  end
+
+  test "refuses base64 past the binary cap before decoding it", ctx do
+    declared = %{binary("declared.bin", <<1, 2, 3>>) | "size" => @binary_cap + 1}
+    encoded_cap = div(@binary_cap + 2, 3) * 4
+    too_long = encoded_cap + div(encoded_cap, 32) + 4
+    long = %{binary("long.bin", <<1>>) | "base64" => String.duplicate("A", too_long)}
+
+    for over <- [declared, long] do
+      error = request(:post, ctx.root, ctx.token, body([over])) |> json_response(413)
+      assert error["error"]["code"] == "file_too_large"
+      assert error["error"]["message"] =~ over["path"]
+    end
+
+    # Line-wrapped base64 of a file at the cap still fits the whitespace slack.
+    bytes = :binary.copy(<<0>>, @binary_cap)
+    wrapped = bytes |> Base.encode64() |> wrap(76)
+    at_cap = %{binary("wrapped.bin", bytes) | "base64" => wrapped}
+    receipt = publish(ctx, [at_cap])
+    assert Enum.map(stored_files(ctx, receipt), & &1["size"]) == [@binary_cap]
+  end
+
+  test "no response names an asset key", ctx do
+    receipt =
+      publish(ctx, [
+        file("large.txt", String.duplicate("l", @inline + 1)),
+        binary("b.bin", <<1, 2, 3>>)
+      ])
+
+    assert Enum.all?(stored_files(ctx, receipt), &Map.has_key?(&1, "assetRef"))
+
+    detail = request(:get, item(ctx, receipt), ctx.token)
+    refute detail.resp_body =~ "assetRef"
+    assert Enum.all?(json_response(detail, 200)["files"], &(not Map.has_key?(&1, "assetRef")))
+
+    for path <- [ctx.root, item(ctx, receipt) <> "/files", item(ctx, receipt) <> "/versions"] do
+      response = request(:get, path, ctx.token)
+      assert response.status == 200
+      refute response.resp_body =~ "assetRef"
+    end
+
+    for path <- ["large.txt", "b.bin", "index.html"] do
+      refute read_path(ctx, receipt, path).resp_body =~ "assetRef"
+    end
+  end
+
+  test "deleting the workspace queues the removal of every asset", ctx do
+    receipt =
+      publish(ctx, [
+        file("large.txt", String.duplicate("1", @inline + 1)),
+        binary("b.bin", <<1, 2, 3>>)
+      ])
+
+    update(ctx, receipt, %{"files" => [file("large.txt", String.duplicate("2", @inline + 1))]})
+    refs = blobs(ctx)
+    assert length(refs) == 3
+    assert Enum.all?(refs, &String.starts_with?(&1, "barkifact/#{ctx.dataset.id}/"))
+
+    # A delete that rolls back queues nothing and keeps every blob.
+    {:error, :rolled_back} =
+      DefaultScopeCache.transaction(fn ->
+        {:ok, _} = Tenancy.delete_workspace(ctx.workspace)
+        Repo.rollback(:rolled_back)
+      end)
+
+    refute_enqueued(worker: PurgeJob)
+    assert Enum.sort(blobs(ctx)) == Enum.sort(refs)
+
+    assert {:ok, _} = Tenancy.delete_workspace(ctx.workspace)
+    assert_enqueued(worker: PurgeJob, args: %{"dataset_id" => ctx.dataset.id})
+    assert Enum.sort(blobs(ctx)) == Enum.sort(refs)
+
+    assert %{success: 1, failure: 0} = Oban.drain_queue(queue: :plugins)
+    assert blobs(ctx) == []
+
+    for ref <- refs do
+      assert {:error, :not_found} = Blobstore.stat_blob(ref)
+    end
+  end
+
   test "OpenAPI documents base64 input, the caps and their error codes" do
     spec = Barkpark.Api.OpenApi.spec()
     schemas = spec["components"]["schemas"]
@@ -329,6 +470,7 @@ defmodule Barkpark.Plugins.Barkifact.FilesTest do
     assert schemas["BarkifactBinaryFileInput"]["properties"]["size"]["maximum"] == @binary_cap
     assert schemas["BarkifactBinaryFileInput"]["required"] == ~w(base64 contentType path size)
     assert schemas["BarkifactPublishInput"]["properties"]["files"]["maxItems"] == 255
+    refute Jason.encode!(schemas["BarkifactDetail"]) =~ "assetRef"
 
     assert %{"$ref" => "#/components/schemas/BarkifactBinaryFile"} in get_in(item, [
              "get",
@@ -408,6 +550,15 @@ defmodule Barkpark.Plugins.Barkifact.FilesTest do
       "size" => byte_size(bytes),
       "base64" => Base.encode64(bytes)
     }
+  end
+
+  defp wrap(text, width), do: text |> wrap_lines(width) |> IO.iodata_to_binary()
+
+  defp wrap_lines(text, width) when byte_size(text) <= width, do: [text]
+
+  defp wrap_lines(text, width) do
+    <<line::binary-size(width), rest::binary>> = text
+    [line, "\r\n" | wrap_lines(rest, width)]
   end
 
   defp token!(workspace) do

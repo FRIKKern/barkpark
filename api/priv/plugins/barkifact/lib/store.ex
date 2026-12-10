@@ -136,7 +136,21 @@ defmodule Barkpark.Plugins.Barkifact.Store do
       title: d.title,
       inserted_at: d.inserted_at,
       updated_at: d.updated_at,
-      entry_size: fragment("COALESCE(octet_length(?->>'entry'), 0)", d.content),
+      entry_size:
+        fragment(
+          """
+          COALESCE(
+            (SELECT (file->>'size')::bigint
+             FROM jsonb_array_elements(COALESCE(NULLIF(?->'files', 'null'::jsonb), '[]'::jsonb)) AS file
+             WHERE file->>'path' = 'index.html'
+             LIMIT 1),
+            octet_length(?->>'entry'),
+            0
+          )
+          """,
+          d.content,
+          d.content
+        ),
       content: %{
         "description" => fragment("?->>'description'", d.content),
         "icon" => fragment("?->>'icon'", d.content),

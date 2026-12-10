@@ -58,7 +58,7 @@ defmodule Barkpark.Plugins.Barkifact.Controller do
   def show(conn, %{"id" => id}) do
     with {:ok, doc} <- Store.fetch(conn.assigns.barkifact_scope, id) do
       case Map.fetch(conn.query_params, "path") do
-        :error -> json(conn, details(doc))
+        :error -> show_details(conn, doc, conn.assigns.barkifact_scope)
         {:ok, path} -> read_file(conn, doc, path, conn.assigns.barkifact_scope)
       end
     else
@@ -181,6 +181,14 @@ defmodule Barkpark.Plugins.Barkifact.Controller do
     %{checked | body_params: body}
   end
 
+  defp show_details(conn, doc, scope) do
+    case Files.read(Input.index_file(doc.content) || %{}, scope) do
+      {:ok, %{"text" => entry}} -> json(conn, details(doc, entry))
+      {:error, :storage_unavailable} -> reply_error(conn, :storage_unavailable)
+      _ -> reply_error(conn, :not_found)
+    end
+  end
+
   defp read_file(conn, doc, path, scope) do
     with true <- Input.valid_path?(path),
          %{} = file <- Enum.find(published_files(doc), &(&1["path"] == path)),
@@ -206,10 +214,11 @@ defmodule Barkpark.Plugins.Barkifact.Controller do
     }
   end
 
-  defp details(doc) do
+  # Asset entries list their metadata only; their bytes are read by path.
+  defp details(doc, entry) do
     Map.merge(receipt(doc), %{
-      entry: doc.content["entry"],
-      files: Input.additional_files(doc.content),
+      entry: entry,
+      files: Enum.map(Input.additional_files(doc.content), &Map.delete(&1, "assetRef")),
       capabilities: doc.content["capabilities"],
       contract: doc.content["contract"],
       typeRef: doc.content["typeRef"]
@@ -222,7 +231,8 @@ defmodule Barkpark.Plugins.Barkifact.Controller do
   defp files_metadata(doc), do: Enum.map(published_files(doc), &Input.file_metadata/1)
 
   defp published_files(doc) do
-    [Input.entry_file(doc.content["entry"] || "") | Input.additional_files(doc.content)]
+    index = Input.index_file(doc.content) || Input.entry_file("")
+    [index | Input.additional_files(doc.content)]
   end
 
   defp reply_error(conn, :not_found) do

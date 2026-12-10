@@ -20,17 +20,25 @@ defmodule Barkpark.Plugins.Barkifact.Input do
         contract -> contract
       end)
 
-    entry = Map.get(params, "entry", previous.content["entry"])
-
-    with :ok <- validate_entry(entry),
+    # index.html is the first file and is stored like the others, inline or
+    # as an asset. Older versions kept the HTML in `entry`; new ones do not.
+    with {:ok, index} <- index_file(params, previous.content),
          :ok <- validate_text([content, params["title"], params["files"]]),
          {:ok, title} <- title(params, previous.title),
          :ok <- validate_metadata(content, params, is_nil(previous.id)),
          {:ok, files} <-
            merge_files(params, additional_files(previous.content), previous.id != nil),
-         :ok <- Files.check_version(entry, files) do
-      files = if files == [], do: [entry_file(entry)], else: files
-      {:ok, title, Map.merge(content, %{"entry" => entry, "files" => files})}
+         files = Files.apply_inline_budget([index | files]),
+         :ok <- Files.check_version(files) do
+      {:ok, title, content |> Map.delete("entry") |> Map.put("files", files)}
+    end
+  end
+
+  @doc "The stored index.html entry, or one built from a legacy `entry`."
+  def index_file(content) do
+    case Enum.find(content["files"] || [], &(&1["path"] == "index.html")) do
+      nil -> if is_binary(content["entry"]), do: entry_file(content["entry"])
+      index -> index
     end
   end
 
@@ -52,10 +60,16 @@ defmodule Barkpark.Plugins.Barkifact.Input do
 
   def valid_path?(_path), do: false
 
-  defp validate_entry(entry) when is_binary(entry) and byte_size(entry) > 0,
-    do: validate_text(entry)
+  defp index_file(%{"entry" => entry}, _previous) when is_binary(entry) and entry != "" do
+    with :ok <- validate_text(entry), do: Files.text_entry("index.html", entry, "text/html")
+  end
 
-  defp validate_entry(_entry), do: invalid("entry must contain HTML text")
+  defp index_file(params, previous) do
+    case !Map.has_key?(params, "entry") && index_file(previous) do
+      %{} = index -> {:ok, index}
+      _ -> invalid("entry must contain HTML text")
+    end
+  end
 
   defp validate_text(value) do
     if contains_null?(value), do: invalid("text cannot contain null bytes"), else: :ok
@@ -196,6 +210,7 @@ defmodule Barkpark.Plugins.Barkifact.Input do
     with true <-
            Barkifact.valid_content_type?(bare_type) ||
              invalid("each file needs a valid MIME type"),
+         :ok <- check_encoded(file),
          {:ok, kind, bytes} <- file_bytes(file),
          true <-
            size == byte_size(bytes) || invalid("#{path} does not have the byte size it declares") do
@@ -208,6 +223,11 @@ defmodule Barkpark.Plugins.Barkifact.Input do
 
   defp validate_file(_file, _editing?),
     do: invalid("each file needs a content type, its byte size, and either text or base64")
+
+  defp check_encoded(%{"path" => path, "size" => size, "base64" => data}) when is_binary(data),
+    do: Files.check_base64(path, size, data)
+
+  defp check_encoded(_file), do: :ok
 
   defp file_bytes(%{"text" => text} = file)
        when is_binary(text) and not is_map_key(file, "base64"),
