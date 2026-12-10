@@ -30,13 +30,12 @@
 # returns to zero the moment a tag is cut and STAYS zero for most of a cycle.
 # That is what makes "red" mean "cut a tag", instead of "yes, the CLI changed".
 #
-# ADVISORY BY CONSTRUCTION. The required set in .github/required-checks.json
-# excludes this gate. This script's caller in
-# .github/workflows/go-tests.yml says so in its own comment. Nothing here blocks
-# a merge. It is a signal a human reads and answers with `git tag cli-vX.Y.Z`.
+# The scheduled workflow runs --report-drift to file or update an issue and
+# return 0 on drift. A failure to measure cadence or report drift is an
+# instrument fault.
 #
-# EXITS: 0 in cadence · 1 DRIFT (a tag is owed) · 2 the instrument is broken
-# (no tags visible, scope path gone, not a git repo) — never a silent green.
+# EXITS: 0 in cadence or drift reported · 1 DRIFT in the offline mode
+# · 2 instrument fault (for example, no visible tags or issue delivery failed).
 #
 # Self-check: `bash scripts/cli-release-cadence-gate.sh --selftest` drives both
 # directions against scratch repos in a tmpdir. It is a SUBCOMMAND, not a
@@ -55,11 +54,12 @@ die_instrument() {
   exit 2
 }
 
-# run_gate [repo] — the repo argument exists for --selftest, which must be able
+# run_gate [repo] [mode] — the repo argument exists for --selftest, which must be able
 # to point the SAME code path at a scratch repo. Overriding CLI_CADENCE_REPO as
 # a command prefix cannot work: $REPO is bound once, at script start.
 run_gate() {
   local REPO="${1:-$REPO}"
+  local mode="${2:-}"
   git -C "$REPO" rev-parse --git-dir >/dev/null 2>&1 \
     || die_instrument "$REPO is not a git repository, so this gate measured nothing."
 
@@ -68,8 +68,9 @@ run_gate() {
   # string: `git rev-list --count ..HEAD` over an empty left side counts every
   # commit ever, or the command errors. Either way a caller that swallowed it
   # would read as informative. Refuse instead, and name the fix.
-  local tags newest count
-  tags="$(git -C "$REPO" tag -l "$TAG_GLOB" --sort=v:refname || true)"
+  local tags newest count release_commit
+  tags="$(git -C "$REPO" tag -l "$TAG_GLOB" --sort=v:refname)" \
+    || die_instrument "could not list release tags in $REPO."
   if [ -z "$tags" ]; then
     die_instrument "no tag matches '$TAG_GLOB' in $REPO. Either the release namespace was renamed, or this is a shallow/tagless checkout — in CI that means the checkout step needs 'fetch-depth: 0'. A cadence gate with no tag to compare against cannot be green."
   fi
@@ -84,10 +85,13 @@ run_gate() {
     die_instrument "the scope path '$SCOPE' does not exist at $REF. A count of 0 over a path that is gone is not 'in cadence', it is a gate that stopped looking. Re-point CLI_CADENCE_SCOPE in this script."
   fi
 
-  count="$(git -C "$REPO" rev-list --count "$newest..$REF" -- "$SCOPE")"
+  count="$(git -C "$REPO" rev-list --count "$newest..$REF" -- "$SCOPE")" \
+    || die_instrument "could not count commits under $SCOPE between $newest and $REF."
+  release_commit="$(git -C "$REPO" show -s --abbrev=9 --format='%h, %cs' "$newest^{commit}")" \
+    || die_instrument "could not read the commit for $newest."
 
   echo "cli-release-cadence-gate"
-  echo "  newest tag ($TAG_GLOB)   : $newest ($(git -C "$REPO" rev-list -n1 "$newest" | cut -c1-9), $(git -C "$REPO" log -1 --format=%cs "$newest^{commit}"))"
+  echo "  newest tag ($TAG_GLOB)   : $newest ($release_commit)"
   echo "  scope                  : $SCOPE"
   echo "  commits since that tag : $count   ($newest..$REF -- $SCOPE)"
 
@@ -97,10 +101,23 @@ run_gate() {
   fi
 
   echo "  commits a curl|sh user does NOT have:"
-  git -C "$REPO" log --oneline "$newest..$REF" -- "$SCOPE" | sed 's/^/    /'
-  echo "::error title=bp CLI release cadence::$count commit(s) under $SCOPE landed after $newest. Every 'curl -fsSL .../install-cli.sh | sh' installs the $newest bytes, so those commits reach nobody. THE FIX IS A TAG: cut the next cli-v<semver> (cli-release.yml builds and publishes it on the tag push). This check is ADVISORY — it is not in .github/required-checks.json and blocks no merge."
-  echo "  VERDICT: DRIFT — a cli-v tag is owed."
-  return 1
+  git -C "$REPO" log --oneline "$newest..$REF" -- "$SCOPE" | sed 's/^/    /' \
+    || die_instrument "could not list commits under $SCOPE between $newest and $REF."
+  local owed_tag="a cli-v release after $newest"
+  if [[ "$newest" =~ ^cli-v([0-9]+)\.([0-9]+)\.([0-9]+)$ ]]; then
+    owed_tag="cli-v${BASH_REMATCH[1]}.${BASH_REMATCH[2]}.$((10#${BASH_REMATCH[3]} + 1))"
+  fi
+  local detail="$count commit(s) under $SCOPE landed after $newest. Cut $owed_tag to ship the updated setup assets. The cli-release workflow publishes the release on the tag push."
+  echo "::warning title=bp CLI release cadence::$detail"
+  echo "  VERDICT: DRIFT — $owed_tag is owed."
+
+  if [ "$mode" != "--report-drift" ]; then
+    return 1
+  fi
+
+  CI_FAILURE_KEY=cli-release-cadence CI_FAILURE_DETAIL="$detail" \
+    bash "$(dirname "$0")/file-ci-failure-issue.sh" \
+    || die_instrument "could not report release drift for $owed_tag."
 }
 
 # ---------------------------------------------------------------------------
@@ -114,6 +131,18 @@ selftest() {
   SELFTEST_TMP="$(mktemp -d)"
   local tmp="$SELFTEST_TMP"
   trap 'rm -rf "$SELFTEST_TMP"' EXIT
+  # Exercise the same command CI runs with a notifier that records the issue.
+  cp -f "$0" "$tmp/cadence.sh"
+  cat > "$tmp/file-ci-failure-issue.sh" <<'EOF'
+#!/usr/bin/env bash
+printf '%s\t%s\n' "$CI_FAILURE_KEY" "$CI_FAILURE_DETAIL" >> "$SELFTEST_ISSUES"
+EOF
+  local issues="$tmp/issues"
+  : > "$issues"
+
+  run_report() {
+    SELFTEST_ISSUES="$issues" CLI_CADENCE_REPO="$1" bash "$tmp/cadence.sh" --report-drift
+  }
 
   mk_repo() { # $1 = dir
     local d="$1"
@@ -143,22 +172,18 @@ selftest() {
   # A — tagged tip, nothing after it: GREEN.
   mk_repo "$tmp/a"
   git -C "$tmp/a" tag cli-v1.0.0
-  out="$(run_gate "$tmp/a" 2>&1)" && rc=0 || rc=$?
+  out="$(run_report "$tmp/a" 2>&1)" && rc=0 || rc=$?
   judge "in-cadence repo is green" 0 "$rc" "$out"
 
-  # B — one commit IN SCOPE after the tag: RED. This is the mutation that must
-  # flip A's green; if it does not, A proved nothing.
+  # B — one commit in scope after the tag. The offline oracle reports drift
+  # with exit 1, and CI files an issue and returns 0.
   cp -R "$tmp/a" "$tmp/b"
   printf 'b\n' >> "$tmp/b/internal/cli/setup/assets/deploy.sh"
   git -C "$tmp/b" commit -qam "asset change after the tag"
   out="$(run_gate "$tmp/b" 2>&1)" && rc=0 || rc=$?
-  judge "one post-tag commit IN SCOPE reds" 1 "$rc" "$out"
-  if ! printf '%s\n' "$out" | grep -q "THE FIX IS A TAG"; then
-    echo "  FAIL the red names no remedy — a cadence red that does not say 'cut a tag' gets muted"
-    fails=$((fails + 1))
-  else
-    echo "  ok   the red prescribes the tag"
-  fi
+  judge "offline check identifies drift" 1 "$rc" "$out"
+  out="$(run_report "$tmp/b" 2>&1)" && rc=0 || rc=$?
+  judge "reporting cadence drift stays green" 0 "$rc" "$out"
 
   # C — DISCRIMINATION. A commit OUTSIDE the scope must NOT red, or the gate is
   # just "the CLI changed" and is the always-red c1 forbids.
@@ -185,32 +210,46 @@ selftest() {
 
   # E — NO TAGS AT ALL (the shallow-checkout shape): exit 2, never 0.
   mk_repo "$tmp/e"
-  out="$(run_gate "$tmp/e" 2>&1)" && rc=0 || rc=$?
+  out="$(run_report "$tmp/e" 2>&1)" && rc=0 || rc=$?
   judge "a tagless (shallow) checkout is an INSTRUMENT FAULT, not a green" 2 "$rc" "$out"
 
   # F — THE CORPUS EVAPORATES: scope path gone => exit 2, never a vacuous 0.
   cp -R "$tmp/a" "$tmp/f"
   git -C "$tmp/f" rm -rq internal/cli/setup/assets
   git -C "$tmp/f" commit -qm "assets moved house"
-  out="$(run_gate "$tmp/f" 2>&1)" && rc=0 || rc=$?
+  out="$(run_report "$tmp/f" 2>&1)" && rc=0 || rc=$?
   judge "a vanished scope path is an INSTRUMENT FAULT, not a green" 2 "$rc" "$out"
+
+  if [ "$(wc -l < "$issues")" -eq 1 ] &&
+    grep -Eq $'^cli-release-cadence\t.*Cut cli-v1\\.0\\.1 ' "$issues"; then
+    echo "  ok   only drift files an issue, with the cadence key and the owed tag"
+  else
+    echo "  FAIL expected one cadence issue naming cli-v1.0.1"
+    cat "$issues"
+    fails=$((fails + 1))
+  fi
+
+  printf 'exit 1\n' > "$tmp/file-ci-failure-issue.sh"
+  out="$(run_report "$tmp/b" 2>&1)" && rc=0 || rc=$?
+  judge "a failed drift notification is an INSTRUMENT FAULT" 2 "$rc" "$out"
 
   if [ "$fails" -ne 0 ]; then
     echo "cli-release-cadence-gate --selftest: $fails check(s) FAILED"
     return 1
   fi
-  echo "cli-release-cadence-gate --selftest: 7/7 checks passed (green arm, red arm, discrimination, version sort, 2 instrument-fault arms)"
+  echo "cli-release-cadence-gate --selftest: 9/9 checks passed"
   return 0
 }
 
 case "${1-}" in
   --selftest) selftest ;;
+  --report-drift) run_gate "$REPO" --report-drift ;;
   "") run_gate ;;
   -h | --help)
     sed -n '2,40p' "$0"
     ;;
   *)
-    echo "usage: $0 [--selftest]" >&2
+    echo "usage: $0 [--report-drift | --selftest]" >&2
     exit 64
     ;;
 esac

@@ -1,8 +1,8 @@
 name: cli-release-cadence
 
 # The cadence script compares the newest cli-v* tag with HEAD for changes to
-# internal/cli/setup/assets. Release drift is advisory and clears when a new
-# tag includes those changes.
+# internal/cli/setup/assets. Release drift files an issue and clears when a
+# new tag includes those changes.
 
 on:
   schedule:
@@ -11,6 +11,7 @@ on:
 
 permissions:
   contents: read
+  issues: write
 
 concurrency:
   group: cli-release-cadence-${{ github.ref == 'refs/heads/main' && github.sha || github.ref }}
@@ -33,13 +34,20 @@ jobs:
       - name: oracle syntax check
         run: bash -n scripts/cli-release-cadence-gate.sh
 
-      # The oracle's own discrimination matrix, and it runs BEFORE the verdict:
-      # a green verdict from an instrument that cannot red means nothing. Seven
-      # checks against scratch repos in a tmpdir — green arm, red arm, the
-      # out-of-scope commit that must NOT red, version sort (lexical order would
-      # pick cli-v1.9.0 over cli-v1.21.0), and two instrument-fault arms.
-      - name: oracle selftest (fails this job)
+      # Exercise drift reporting and instrument faults in scratch repositories
+      # before running the verdict against the checked-out revision.
+      - name: oracle selftest
         run: bash scripts/cli-release-cadence-gate.sh --selftest
 
-      - name: cadence verdict (fails this job — ADVISORY, blocks no merge)
-        run: bash scripts/cli-release-cadence-gate.sh
+      - name: Check cadence and report drift
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: bash scripts/cli-release-cadence-gate.sh --report-drift
+
+      - name: Report a failed run to a human
+        if: failure()
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          CI_FAILURE_KEY: cli-release-cadence
+          CI_FAILURE_DETAIL: The CLI release cadence selftest or instrument failed. Check the failed step in this run.
+        run: bash scripts/file-ci-failure-issue.sh

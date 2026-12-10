@@ -13,7 +13,7 @@ name: engine-release
 #
 # WHY IT EXISTS: plan work for the App shape (task-03d94dbc4ad7b160, paper
 # /papers/the-engine-2026-10-05). The build runs on demand and on main pushes
-# that change the engine build scripts or this workflow, which pins Postgres.
+# that change the engine build scripts, JS package, tool versions or this workflow.
 # The jobs are advisory.
 on:
   push:
@@ -21,6 +21,8 @@ on:
     paths:
       - "scripts/engine/**"
       - ".github/workflows/engine-release.yml"
+      - ".tool-versions"
+      - "js/packages/engine/**"
   workflow_dispatch:
     inputs:
       npm:
