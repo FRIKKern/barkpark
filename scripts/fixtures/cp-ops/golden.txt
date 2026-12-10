@@ -911,6 +911,27 @@ root@cp.example.invalid
     
 --- stdin: 0 bytes
 === exit 0
+=== case fleet-bundle-import-inventory/ok: op=fleet-bundle-import-inventory [NEEDLE=$(ignored)] [BOX_IP=10.0.0.7;id] [UNIT=x;id]
+>>> timeout -k 30 1800
+>>> ssh argc=8
+--- argv[0]
+-i
+--- argv[1]
+/tmp/deploy_key
+--- argv[2]
+-o
+--- argv[3]
+StrictHostKeyChecking=yes
+--- argv[4]
+-o
+--- argv[5]
+UserKnownHostsFile=deploy/known_hosts
+--- argv[6]
+root@cp.example.invalid
+--- argv[7]
+bash -c "$(cat)" fleet-bundle-import-inventory
+--- stdin: scripts/cp-ops-fleet-bundle-import.remote.sh (byte-identical)
+=== exit 0
 === case unknown-op: op=nope
 unknown operation: nope
 === exit 1

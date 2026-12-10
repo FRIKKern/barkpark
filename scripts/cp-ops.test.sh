@@ -6,7 +6,7 @@
 #                                               CURRENT script (an arm edit)
 #
 # task-2ea65cb8f1c71a2a. Before this file, deleting a cp-ops arm (menu option +
-# case branch) reddened nothing. Five clauses:
+# case branch) reddened nothing. The clauses:
 #
 #   A  PARITY, BOTH WAYS. The workflow_dispatch choice list and the script's
 #      top-level case arms are the same set. An option with no arm dispatches
@@ -32,6 +32,8 @@
 #      operator routes; its remote body on a fixture box; the secret guard.
 #   E  cloud-admin-token-match (gh-36474): one answer line, end to end through
 #      executing stubs, with a canary token whose value and hash never print.
+#   F  fleet-bundle-import-inventory (gh-36474): its CP body on a fixture
+#      fleet (stub docker, ssh, systemctl, journalctl); read-only; the guard.
 #
 # Hermetic: no network, no ssh, no secrets; mktemp only. Exit 0 = all green.
 # shellcheck disable=SC2016 # literal $(…) inputs and a literal "$OP" pattern are the point
@@ -117,7 +119,8 @@ i=0
 for a in "$@"; do printf -- '--- argv[%d]\n%s\n' "$i" "$a" >&3; i=$((i + 1)); done
 in=$(mktemp); cat > "$in"
 known=""
-for f in deploy/site-runtime-install.sh scripts/cp-ops-operator-inventory.remote.sh; do
+for f in deploy/site-runtime-install.sh scripts/cp-ops-operator-inventory.remote.sh \
+         scripts/cp-ops-fleet-bundle-import.remote.sh; do
   if [ -s "$in" ] && cmp -s "$in" "$f"; then known="$f"; break; fi
 done
 if [ -n "$known" ]; then
@@ -160,6 +163,17 @@ chmod +x "$STUB/ssh"
 CANARY_TOKEN=bpk_canaryCloudHeldAdminTokenQ7Zx0x9Lm3Vt
 printf '%s' "$CANARY_TOKEN" > "$STUB/canary-token"
 CANARY_HASH=$(printf '%s' "$CANARY_TOKEN" | sha256sum); CANARY_HASH=${CANARY_HASH%% *}
+# Stub timeout (fleet-bundle-import-inventory caps its hop with one): prints
+# its own argv up to the command, then runs the command — the stub ssh above.
+cat > "$STUB/timeout" <<'STUBEOF'
+#!/usr/bin/env bash
+pre=""
+[ "$1" != -k ] || { pre="-k $2 "; shift 2; }
+printf '>>> timeout %s%s\n' "$pre" "$1"
+shift
+exec "$@"
+STUBEOF
+chmod +x "$STUB/timeout"
 
 UUID=0123abcd-4567-89ab-cdef-0123456789ab
 # run_case NAME OP [VAR=value ...] — one golden record.
@@ -215,6 +229,7 @@ all_cases() {
   run_case box-unit-repair/unit box-unit-repair BOX_IP=10.0.0.7 UNIT=barkpark-slot@b
   run_case box-unit-repair/bad-unit box-unit-repair BOX_IP=10.0.0.7 'UNIT=caddy;id'
   run_case box-migrate/ok box-migrate BOX_IP=10.0.0.7
+  run_case fleet-bundle-import-inventory/ok fleet-bundle-import-inventory NEEDLE='$(ignored)' BOX_IP='10.0.0.7;id' UNIT='x;id'
   run_case unknown-op nope
 }
 
@@ -1155,6 +1170,630 @@ if [ -z "$gl" ] && grep -q '^--- stdin: 1 line(s); line 1 is 64 lowercase hex (v
   pass "E  the golden shows the hash went over guerrilla's stdin as 64 lowercase hex, and holds no canary, hash or uuid"
 else
   fail "E  golden: leaks '$gl' or no stdin hash-shape line"
+fi
+
+# ── F: fleet-bundle-import-inventory (gh-36474) ─────────────────────────────
+# F1 THE FLEET ON FIXTURES. The CP body runs against a stub `docker` (the
+#    registry rpc answers from a fixture) and a stub CP-side `ssh` that runs
+#    each box's payload on that box's fixture tree (CP_OPS_INV_ROOT) with stub
+#    systemctl/journalctl. A true box, a false box, an unreachable one, one
+#    whose .env cannot be parsed, one that answers garbage, one with a bad id,
+#    one whose host is an ssh option, one that hangs: one golden row each,
+#    none skipped, then the summary — exactly.
+# F2 NOTHING LEAKS: no canary env value, IP, hostname or path in the output.
+# F3 READ-ONLY: the stubs answer only read verbs and log anything else; the
+#    rpc is exactly the one read; the box functions hold no write verb; every
+#    box ssh is BatchMode, under timeout, with new host keys to a temp file.
+# F4 SAME RULE AS SECTION 4: the box body and the inventory's section 4 agree
+#    on every fixture tree both can read (D2's two included).
+# F5 the budget, F6 the registry failures, F7 through the real arm's guard,
+# F8 imported_operator_owned_tokens: a number only when every operator-
+#    matching token's provenance is known — stamped and unstamped workspaces,
+#    the token-id key on an ownerless token, a true zero, no allowlist, a
+#    broken row, a non-ASCII owner email or list entry (unknown; a plain ASCII
+#    one still counts), an environ value holding a newline (read whole, so
+#    unknown), and that no id or email ever reaches the SQL.
+# F9 the CP's answer parser: one malformed field is never taken.
+# F10 operator_email_arm, operator_email_nonprintable and signup_open, from
+#    each running unit's environ: armed with signup open, armed with signup
+#    off, signup off but an OIDC org set at boot, not armed, entries holding
+#    bytes outside printable ASCII counted, an environ that cannot be read
+#    (unknown, all three), and a flag value holding a newline (false).
+FBI_REMOTE="${CP_OPS_FBI_REMOTE:-scripts/cp-ops-fleet-bundle-import.remote.sh}"
+case "$FBI_REMOTE" in /*) ;; *) FBI_REMOTE="$ROOT/$FBI_REMOTE" ;; esac   # the runs below cd away
+FBI="$WORK/fbi"
+mkdir -p "$FBI/cpbin" "$FBI/boxbin" "$FBI/cproot/root/.ssh" "$FBI/boxes"
+printf 'synthetic fixture key, not a key\n' > "$FBI/cproot/root/.ssh/barkpark_indx"
+CANARY_ENV=CanaryFleetEnvValue
+CANARY_EMAIL=tenant-canary@example.invalid
+CANARY_TOKEN_ID=cafecafe-0000-4000-8000-00000000c0de
+CANARY_LABEL=CanaryTokenLabelValue
+FBI_RPC='rows = Enum.filter(BarkparkCloud.Registry.all_barkparks(), fn b -> is_binary(b.host) and b.host != "" end); Enum.each(rows, fn b -> IO.puts("cp-ops-box " <> to_string(b.id) <> " " <> b.host) end); IO.puts("cp-ops-box-count " <> Integer.to_string(length(rows)))'
+printf '%s' "$FBI_RPC" > "$FBI/rpc.want"
+cat > "$FBI/cpbin/docker" <<'SEOF'
+#!/usr/bin/env bash
+case "$1" in
+  ps) [ "$*" = "ps -q --filter ancestor=cloud-control_plane:latest" ] || { echo "docker $*" >> "$FBI/violations"; exit 9; }
+      [ -f "$FBI/no-container" ] || echo 0123456789ab ;;
+  exec) [ "$2 $3 $4" = "0123456789ab bin/barkpark_cloud rpc" ] && [ "$#" = 5 ] && [ "$5" = "$(cat "$FBI/rpc.want")" ] \
+          || { echo "docker exec: unexpected argv" >> "$FBI/violations"; exit 9; }
+        echo "warning: a log line the rpc parser must ignore"
+        cat "$FBI/registry.txt" ;;
+  *) echo "docker $*" >> "$FBI/violations"; exit 9 ;;
+esac
+SEOF
+cat > "$FBI/cpbin/timeout" <<'SEOF'
+#!/usr/bin/env bash
+[ "$1" != -k ] || shift 2
+echo "$1 $2" >> "$FBI/timeout.log"
+shift; exec "$@"
+SEOF
+# CP -> box ssh: logs its argv, then plays the box named by root@<host>.
+cat > "$FBI/cpbin/ssh" <<'SEOF'
+#!/usr/bin/env bash
+printf '%s\n' "$*" >> "$FBI/ssh.log"
+host=""
+for a in "$@"; do case "$a" in root@*) host=${a#root@} ;; esac; done
+[ "${*: -1}" = 'bash -c "$(cat)" fleet-box' ] || { echo "ssh: unexpected remote command" >> "$FBI/violations"; exit 9; }
+b="$FBI/boxes/$host"
+case "$(cat "$b/mode" 2>/dev/null)" in
+  unreachable) cat > /dev/null; echo "ssh: connect to host $host port 22: Connection refused" >&2; exit 255 ;;
+  hang) cat > /dev/null; exit 124 ;;
+  garbage) cat > /dev/null; printf '%s\n' "fbi-flag=true $host" 'fbi-calls=7' 'fbi-oldest=2026-11-02' 'fbi-end' 'extra' ;;
+  badcalls) cat > /dev/null; printf '%s\n' 'fbi-flag=true' 'fbi-calls=7x' 'fbi-oldest=2026-11-02' 'fbi-withtok=unlogged' 'fbi-opown=1' \
+               'fbi-arm=yes' 'fbi-np=0' 'fbi-signup=yes' 'fbi-end' ;;
+  ok) env -i PATH="$FBI/boxbin:$PATH" HOME="$b" LC_ALL=C FBI="$FBI" FBI_BOX="$b" CP_OPS_INV_ROOT="$b/root" \
+        bash -c "$(cat)" fleet-box ;;
+  *) cat > /dev/null; echo "ssh: no fixture for this host" >> "$FBI/violations"; exit 255 ;;
+esac
+SEOF
+cat > "$FBI/boxbin/systemctl" <<'SEOF'
+#!/usr/bin/env bash
+pid=$(awk -v u="${*: -1}" '$1 == u { print $2 }' "$FBI_BOX/units" 2>/dev/null)
+case "$*" in
+  "is-active "*) [ -n "$pid" ] && { echo active; exit 0; }; echo inactive; exit 3 ;;
+  "show -p MainPID --value "*) echo "${pid:-0}" ;;
+  *) echo "systemctl $*" >> "$FBI/violations"; exit 9 ;;
+esac
+SEOF
+cat > "$FBI/boxbin/journalctl" <<'SEOF'
+#!/usr/bin/env bash
+case " $* " in
+  " --list-boots --no-pager ") [ -f "$FBI_BOX/boots.txt" ] || exit 1; cat "$FBI_BOX/boots.txt" ;;
+  " -u barkpark-slot@blue -u barkpark-slot@green -u barkpark --since 14 days ago -o short-iso -q --no-pager ")
+    [ -f "$FBI_BOX/journal.txt" ] && cat "$FBI_BOX/journal.txt"; exit 0 ;;
+  *) echo "journalctl $*" >> "$FBI/violations"; exit 9 ;;
+esac
+SEOF
+printf '#!/usr/bin/env bash\necho "docker $*" >> "$FBI/violations"; exit 9\n' > "$FBI/boxbin/docker"
+cat > "$FBI/boxbin/sudo" <<'SEOF'
+#!/usr/bin/env bash
+[ "$1 $2" = "-u postgres" ] || { echo "sudo $*" >> "$FBI/violations"; exit 9; }
+shift 2; exec "$@"
+SEOF
+# psql: refuses anything but a read-only session + BEGIN READ ONLY … COMMIT with
+# no write verb on barkpark_prod, then answers the box body's one query from
+# the box's token table, evaluated as the SQL would: tokens.tsv (TAB-separated
+# id, owner, email, workspace, inserted_at, revoked_at, label; `-` is NULL)
+# and prov.tsv (workspace, latest pulled_at; ISO UTC, so they compare as
+# strings). A token is `stamped` when its workspace is in prov.tsv and its
+# inserted_at <= that pulled_at, else `unproven`; revoked rows are left out;
+# the email is lower(btrim()), and `!` instead when the SQL asks for that
+# marker and the stored email has any byte outside printable ASCII. rows.txt, when present, is answered raw instead
+# (a hostile row). The SQL itself was checked against a real Postgres 15.20 on
+# synthetic tables when it was written; this stub holds its semantics, shape
+# and the read-only contract.
+cat > "$FBI/boxbin/psql" <<'SEOF'
+#!/usr/bin/env bash
+sql=$(cat); printf '%s\n----\n' "$sql" >> "$FBI/sql.log"
+v() { echo "psql: $1" >> "$FBI/violations"; exit 3; }
+case "$PGOPTIONS" in *default_transaction_read_only=on*) ;; *) v "session not read-only" ;; esac
+case " $* " in *" -d barkpark_prod "*) ;; *) v "wrong db: $*" ;; esac
+first=${sql%%$'\n'*}; last=${sql##*$'\n'}
+[ "$first" = "BEGIN READ ONLY;" ] && [ "$last" = "COMMIT;" ] || v "not BEGIN READ ONLY … COMMIT"
+printf '%s\n' "$sql" > "$FBI/sql.one"
+if grep -Eiq '(^|[^a-z_])(insert|update|delete|alter|drop|create|truncate|grant|revoke|copy|call|do)([^a-z_]|$)' "$FBI/sql.one"; then v "write verb"; fi
+case "$sql" in
+  *"FROM api_tokens t LEFT JOIN prov p ON p.id = t.workspace_id LEFT JOIN users u"*)
+    if [ -f "$FBI_BOX/rows.txt" ]; then cat "$FBI_BOX/rows.txt"; exit 0; fi
+    [ -f "$FBI_BOX/tokens.tsv" ] && [ -f "$FBI_BOX/prov.tsv" ] || exit 3
+    mark=0; case "$sql" in *"CASE WHEN u.email !~ '^[ -~]*\$' THEN '!'"*) mark=1 ;; esac
+    awk -F '\t' -v mark="$mark" 'FILENAME == ARGV[1] { p[$1] = $2; next }
+      $6 == "-" {
+        e = ($3 == "-") ? "" : tolower($3); gsub(/^ +| +$/, "", e); if (e == "") e = "-"
+        if (mark && $3 != "-" && $3 ~ /[^ -~]/) e = "!"
+        st = (($4 in p) && $5 <= p[$4]) ? "stamped" : "unproven"
+        print $1 " | " st " | " e
+      }' "$FBI_BOX/prov.tsv" "$FBI_BOX/tokens.tsv" | sort ;;
+  *) v "unexpected query" ;;
+esac
+SEOF
+chmod +x "$FBI/cpbin/"* "$FBI/boxbin/"*
+# tok DIR ID OWNER EMAIL WORKSPACE INSERTED_AT REVOKED_AT — one token row.
+tok() { local d=$1; shift; printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$@" "$CANARY_LABEL" >> "$d/tokens.tsv"; }
+WS1=33333333-0000-4000-8000-000000000001   # stamped
+WS2=33333333-0000-4000-8000-000000000002   # no stamp
+OPID=11111111-0000-4000-8000-000000000001  # the operator user
+TNID=11111111-0000-4000-8000-000000000002  # a tenant user
+# box HOST MODE — a fixture box; its tree under boxes/HOST/root.
+box() { mkdir -p "$FBI/boxes/$1/root/opt/barkpark/.slots" "$FBI/boxes/$1/root/proc"; echo "$2" > "$FBI/boxes/$1/mode"; }
+BOOTS=' -1 0123456789abcdef0123456789abcdef Mon 2026-11-02 08:00:00 UTC Thu 2026-11-19 09:00:00 UTC
+  0 fedcba9876543210fedcba9876543210 Thu 2026-11-19 09:01:00 UTC Thu 2026-12-10 12:00:00 UTC'
+# 1: TRUE — the running slot's environ says yes; .env leaves the key unset.
+box 192.0.2.11 ok
+B="$FBI/boxes/192.0.2.11"
+echo 'barkpark-slot@blue 501' > "$B/units"
+mkdir -p "$B/root/proc/501"
+printf 'BARKPARK_ALLOW_BUNDLE_IMPORT=yes\0SECRET_KEY_BASE=%s\0DATABASE_URL=postgres://bp:%s@localhost/barkpark_prod\0BARKPARK_OPERATOR_EMAILS= Ops@Example.invalid ,\0' \
+  "$CANARY_ENV" "$CANARY_ENV" > "$B/root/proc/501/environ"
+# One imported token owned by the operator (email, matched trimmed and
+# downcased), one by a tenant (the canary email), one with no owner and an id
+# off the list, all in the stamped workspace; an operator token in the
+# unstamped one that is REVOKED (left out): 1.
+printf '%s\t%s\n' "$WS1" 2026-11-27T10:00:01Z > "$B/prov.tsv"
+tok "$B" 22222222-0000-4000-8000-000000000001 "$OPID" ' OPS@example.invalid ' "$WS1" 2026-11-01T00:00:00Z -
+tok "$B" "$CANARY_TOKEN_ID" "$TNID" "$CANARY_EMAIL" "$WS1" 2026-11-01T00:00:00Z -
+tok "$B" 22222222-0000-4000-8000-000000000009 - - "$WS1" 2026-11-01T00:00:00Z -
+tok "$B" 22222222-0000-4000-8000-000000000003 "$OPID" ops@example.invalid "$WS2" 2026-12-01T00:00:00Z 2026-12-02T00:00:00Z
+printf '%s\n' "DATABASE_URL=postgres://bp:$CANARY_ENV@localhost/barkpark_prod" > "$B/root/opt/barkpark/.env"
+printf '%s\n' 'BARKPARK_PORT_OVERRIDE=4001' > "$B/root/opt/barkpark/.slots/blue.env"
+printf '%s\n' "$BOOTS" > "$B/boots.txt"
+cat > "$B/journal.txt" <<'JEOF'
+2026-11-27T10:00:00+0000 box start.sh[11]: 10:00:00.000 request_id=AAA1 workspace_slug=fixtureacme [info] POST /api/workspaces/fixtureacme/import
+2026-11-27T10:00:00+0000 box start.sh[11]: 10:00:00.001 request_id=AAA1 workspace_slug=fixtureacme [info] Sent 201 in 1ms
+2026-11-28T10:00:00+0000 box start.sh[11]: 10:00:00.000 request_id=BBB2 [info] POST /api/workspaces/fixturebeta/import/
+2026-11-28T10:00:00+0000 box start.sh[11]: 10:00:00.000 request_id=CCC3 [info] POST /api/workspaces/fixtureacme/import
+2026-11-28T10:00:00+0000 box start.sh[11]: 10:00:00.002 request_id=CCC3 [info] Sent 403 in 1ms
+2026-11-29T10:00:00+0000 box start.sh[11]: 10:00:00.000 request_id=DDD4 [info] GET /api/workspaces/fixtureacme/import
+2026-11-29T10:00:00+0000 box start.sh[11]: 10:00:00.000 request_id=EEE5 [info] POST /api/workspaces/fixtureacme/import/extra
+2026-11-29T10:00:00+0000 box start.sh[11]: 10:00:00.000 request_id=FFF6 [info] POST /api/playground
+2026-11-29T10:00:00+0000 box start.sh[11]: 10:00:00.000 [info] POST /api/workspaces/no-request-id/import
+2026-11-29T10:00:00+0000 box start.sh[11]: 10:00:00.000 request_id=GGG7 [info] POST /api/workspaces/fixtureacme/import trailing
+JEOF
+# 2: FALSE — environ says TRUE (case-sensitive: false); .env says 0 and wins
+# over .slots/blue.env's `on`; the boot list is the wide layout.
+box 192.0.2.12 ok
+B="$FBI/boxes/192.0.2.12"
+echo 'barkpark-slot@blue 502' > "$B/units"
+mkdir -p "$B/root/proc/502"
+printf 'BARKPARK_ALLOW_BUNDLE_IMPORT=TRUE\0' > "$B/root/proc/502/environ"
+printf '%s\n' 'BARKPARK_ALLOW_BUNDLE_IMPORT=0' > "$B/root/opt/barkpark/.env"
+printf '%s\n' 'BARKPARK_ALLOW_BUNDLE_IMPORT=on' > "$B/root/opt/barkpark/.slots/blue.env"
+printf '%s\n' 'IDX OFFSET BOOT ID FIRST ENTRY LAST ENTRY' \
+  ' -1 7 a1b2c3d4e5f60718293a4b5c6d7e8f90 Fri 2026-11-20 08:00:00 UTC Thu 2026-12-10 09:00:00 UTC' > "$B/boots.txt"
+# 3: UNREACHABLE.
+box box-3.fleet.example.invalid unreachable
+# 4: UNPARSEABLE ENV — .env is a directory grep cannot read; the running
+# unit leaves the key unset; one import call.
+box 192.0.2.14 ok
+B="$FBI/boxes/192.0.2.14"
+echo 'barkpark 504' > "$B/units"
+mkdir -p "$B/root/proc/504" "$B/root/opt/barkpark/.env"
+printf 'PORT=4000\0' > "$B/root/proc/504/environ"
+printf '%s\n' "$BOOTS" > "$B/boots.txt"
+printf '%s\n' '2026-12-01T10:00:00+0000 box start.sh[11]: 10:00:00.000 request_id=HHH8 [info] POST /api/workspaces/fixtureacme/import' > "$B/journal.txt"
+# 5: GARBAGE — an answer of five lines, one carrying its own address.
+box 192.0.2.15 garbage
+# 6: a BAD ID, and nothing running (next boot says false): unknown.
+box 192.0.2.16 ok
+B="$FBI/boxes/192.0.2.16"
+: > "$B/units"
+printf '%s\n' 'BARKPARK_ALLOW_BUNDLE_IMPORT=false' > "$B/root/opt/barkpark/.env"
+printf '%s\n' "$BOOTS" > "$B/boots.txt"
+# 7: a HOST that is an ssh option (never dialled). 8: HANGS (timeout's 124).
+box 192.0.2.18 hang
+# 9: FALSE now, but an import was answered 200 in the window (a sign): the
+# counts run; provenance exists, no imported token is operator-owned: 0.
+# Its email allowlist is armed and BARKPARK_SIGNUP is off.
+box 192.0.2.19 ok
+B="$FBI/boxes/192.0.2.19"
+echo 'barkpark-slot@green 509' > "$B/units"
+mkdir -p "$B/root/proc/509"
+printf 'DATABASE_URL=postgres://bp:%s@localhost/barkpark_prod\0BARKPARK_OPERATOR_EMAILS=ops@example.invalid\0BARKPARK_SIGNUP=off\0' "$CANARY_ENV" > "$B/root/proc/509/environ"
+printf '%s\n' 'BARKPARK_ALLOW_BUNDLE_IMPORT=off' > "$B/root/opt/barkpark/.env"
+printf '%s\n' "$BOOTS" > "$B/boots.txt"
+printf '%s\n' '2026-12-02T10:00:00+0000 box start.sh[11]: 10:00:00.000 request_id=JJJ1 [info] POST /api/workspaces/fixtureacme/import' \
+  '2026-12-02T10:00:01+0000 box start.sh[11]: 10:00:01.000 request_id=JJJ1 [info] Sent 200 in 900ms' > "$B/journal.txt"
+printf '%s\t%s\n' "$WS1" 2026-12-02T10:00:01Z > "$B/prov.tsv"
+tok "$B" "$CANARY_TOKEN_ID" "$TNID" "$CANARY_EMAIL" "$WS1" 2026-11-01T00:00:00Z -
+tok "$B" 22222222-0000-4000-8000-000000000009 - - "$WS2" 2026-11-01T00:00:00Z -
+# 10: TRUE (.env), no import in the window (0), and NO workspace carries a
+# pull_provenance stamp while an operator token exists: its provenance is
+# unknown -> unknown, never 0.
+box 192.0.2.20 ok
+B="$FBI/boxes/192.0.2.20"
+echo 'barkpark-slot@blue 510' > "$B/units"
+mkdir -p "$B/root/proc/510"
+printf 'DATABASE_URL=postgres://bp:%s@localhost/barkpark_prod\0BARKPARK_ALLOW_BUNDLE_IMPORT=1\0BARKPARK_OPERATOR_EMAILS=ops@example.invalid\0' "$CANARY_ENV" > "$B/root/proc/510/environ"
+printf '%s\n' 'BARKPARK_ALLOW_BUNDLE_IMPORT=1' > "$B/root/opt/barkpark/.env"
+printf '%s\n' "$BOOTS" > "$B/boots.txt"
+: > "$B/prov.tsv"
+tok "$B" 22222222-0000-4000-8000-000000000001 "$OPID" ops@example.invalid "$WS1" 2026-11-01T00:00:00Z -
+cat > "$FBI/registry.all" <<'REOF'
+cp-ops-box aaaaaaaa-0000-4000-8000-000000000001 192.0.2.11
+cp-ops-box aaaaaaaa-0000-4000-8000-000000000002 192.0.2.12
+cp-ops-box aaaaaaaa-0000-4000-8000-000000000003 box-3.fleet.example.invalid
+cp-ops-box aaaaaaaa-0000-4000-8000-000000000004 192.0.2.14
+cp-ops-box aaaaaaaa-0000-4000-8000-000000000005 192.0.2.15
+cp-ops-box BAD_ID;rm 192.0.2.16
+cp-ops-box aaaaaaaa-0000-4000-8000-000000000007 -oProxyCommand=id
+cp-ops-box aaaaaaaa-0000-4000-8000-000000000008 192.0.2.18
+cp-ops-box aaaaaaaa-0000-4000-8000-000000000009 192.0.2.19
+cp-ops-box aaaaaaaa-0000-4000-8000-000000000010 192.0.2.20
+cp-ops-box-count 10
+REOF
+# fbi_run [VAR=value ...] — the CP body (FBI_BODY, else FBI_REMOTE) on the
+# fixture fleet; output + exit.
+fbi_run() {
+  rm -f "$FBI/ssh.log" "$FBI/timeout.log"
+  (cd "$WORK" && env -i PATH="$FBI/cpbin:$PATH" HOME="$WORK" LC_ALL=C FBI="$FBI" \
+    CP_OPS_FBI_ROOT="$FBI/cproot" "$@" bash -c "$(cat "${FBI_BODY:-$FBI_REMOTE}")" fleet-bundle-import-inventory 2>&1)
+}
+: > "$FBI/violations"
+cp "$FBI/registry.all" "$FBI/registry.txt"
+f_rc=0; f_out=$(fbi_run) || f_rc=$?
+U3='operator_email_arm=unknown operator_email_nonprintable=unknown signup_open=unknown'
+U6="imports_with_api_tokens_14d=unknown imported_operator_owned_tokens=unknown $U3"
+FBI_WANT="instance=aaaaaaaa-0000-4000-8000-000000000001 allow_bundle_import=true import_calls_14d=3 journal_oldest=2026-11-02 imports_with_api_tokens_14d=unlogged imported_operator_owned_tokens=1 operator_email_arm=yes operator_email_nonprintable=0 signup_open=yes
+instance=aaaaaaaa-0000-4000-8000-000000000002 allow_bundle_import=false import_calls_14d=0 journal_oldest=2026-11-20 imports_with_api_tokens_14d=n/a imported_operator_owned_tokens=n/a operator_email_arm=no operator_email_nonprintable=0 signup_open=yes
+instance=aaaaaaaa-0000-4000-8000-000000000003 allow_bundle_import=unknown import_calls_14d=unknown journal_oldest=unknown $U6
+instance=aaaaaaaa-0000-4000-8000-000000000004 allow_bundle_import=unknown import_calls_14d=1 journal_oldest=2026-11-02 imports_with_api_tokens_14d=unlogged imported_operator_owned_tokens=unknown operator_email_arm=no operator_email_nonprintable=0 signup_open=yes
+instance=aaaaaaaa-0000-4000-8000-000000000005 allow_bundle_import=unknown import_calls_14d=unknown journal_oldest=unknown $U6
+instance=? allow_bundle_import=unknown import_calls_14d=0 journal_oldest=2026-11-02 imports_with_api_tokens_14d=0 imported_operator_owned_tokens=unknown $U3
+instance=aaaaaaaa-0000-4000-8000-000000000007 allow_bundle_import=unknown import_calls_14d=unknown journal_oldest=unknown $U6
+instance=aaaaaaaa-0000-4000-8000-000000000008 allow_bundle_import=unknown import_calls_14d=unknown journal_oldest=unknown $U6
+instance=aaaaaaaa-0000-4000-8000-000000000009 allow_bundle_import=false import_calls_14d=1 journal_oldest=2026-11-02 imports_with_api_tokens_14d=unlogged imported_operator_owned_tokens=0 operator_email_arm=yes operator_email_nonprintable=0 signup_open=no
+instance=aaaaaaaa-0000-4000-8000-000000000010 allow_bundle_import=true import_calls_14d=0 journal_oldest=2026-11-02 imports_with_api_tokens_14d=0 imported_operator_owned_tokens=unknown operator_email_arm=yes operator_email_nonprintable=0 signup_open=yes
+instances=10 true=2 unknown=6 email_arm=3 email_arm_and_signup=2"
+if [ "$f_rc" = 0 ] && [ "$f_out" = "$FBI_WANT" ]; then
+  pass "F1 10 live rows -> 10 golden rows (true, false, unreachable, unparseable .env, garbage answer, bad id, ssh-option host, hang, false-with-a-200 and signup off, true-with-an-unstamped-operator-token) + summary, exit 0"
+else
+  fail "F1 fleet on fixtures: exit $f_rc, output differs"
+  diff -u <(printf '%s\n' "$FBI_WANT") <(printf '%s\n' "$f_out") | head -30 || true
+fi
+ROW_RE='^instance=([a-z0-9-]{1,63}|\?) allow_bundle_import=(true|false|unknown) import_calls_14d=([0-9]+|unknown) journal_oldest=([0-9]{4}-[0-9]{2}-[0-9]{2}|unknown) imports_with_api_tokens_14d=([0-9]+|unlogged|unknown|n/a) imported_operator_owned_tokens=([0-9]+|unknown|n/a) operator_email_arm=(yes|no|unknown) operator_email_nonprintable=([0-9]+|unknown) signup_open=(yes|no|unknown)$'
+if [ "$(grep -Ecvx "$ROW_RE|instances=[0-9]+ true=[0-9]+ unknown=[0-9]+ email_arm=[0-9]+ email_arm_and_signup=[0-9]+" <<< "$f_out")" = 0 ]; then
+  pass "F1 every line is the fixed row shape or the summary"
+else
+  fail "F1 a line is neither the row shape nor the summary"
+fi
+if grep -q '^instance=aaaaaaaa-0000-4000-8000-000000000001 allow_bundle_import=true import_calls_14d=3 ' <<< "$f_out"; then
+  pass "F1 the stub journal counts 3 import requests (a trailing slash included; GET, /import/extra, playground, no request_id and a trailing word not)"
+else
+  fail "F1 the import count from the stub journal is not 3"
+fi
+leak=""
+for s in "$CANARY_ENV" "$CANARY_EMAIL" "$CANARY_TOKEN_ID" "$CANARY_LABEL" cafecafe example.invalid Ops 192.0.2 box-3 ProxyCommand /opt/barkpark /root barkpark_indx fixtureacme AAA1 \
+         a1b2c3d4e5f6 0123456789abcdef postgres 11111111-0000 22222222-0000 33333333-0000; do
+  case "$f_out" in *"$s"*) leak="$leak $s" ;; esac
+done
+if [ -z "$leak" ]; then
+  pass "F2 no canary env value, email, token id or label, operator email, IP, hostname, path, key name, slug, request/boot id, user, workspace or token id in the output"
+else
+  fail "F2 output leaked:$leak"
+fi
+if [ ! -s "$FBI/violations" ]; then
+  pass "F3 read-only: docker ps + the one rpc, systemctl is-active/show, journalctl reads, psql only in a read-only session inside BEGIN READ ONLY … COMMIT with no write verb"
+else
+  fail "F3 a non-read call reached a stub: $(head -3 "$FBI/violations" | tr '\n' ' ')"
+fi
+nd=$(wc -l < "$FBI/ssh.log" | tr -d ' ')
+if [ "$nd" = 9 ] && ! grep -q 'ProxyCommand' "$FBI/ssh.log" \
+   && [ "$(grep -c -- '-o BatchMode=yes -o ConnectTimeout=10 -o StrictHostKeyChecking=accept-new -o UserKnownHostsFile=/[^ ]*/known_hosts '"$FBI"'/cproot/root/.ssh/known_hosts -o LogLevel=ERROR root@' "$FBI/ssh.log")" = 9 ] \
+   && ! grep -q "UserKnownHostsFile=$FBI/cproot" "$FBI/ssh.log" \
+   && [ "$(grep -cx '45 ssh' "$FBI/timeout.log")" = 9 ]; then
+  pass "F3 9 boxes dialled (the ssh-option host never), each BatchMode under timeout 45, new host keys to a temp file before the CP's known_hosts"
+else
+  fail "F3 box ssh: $nd dialled; $(head -2 "$FBI/ssh.log" | tr '\n' ' ')"
+fi
+sed -n '/^# ── the box body/,/^# ── the CP side/p' "$FBI_REMOTE" > "$WORK/fbi-box.sh"
+# A FILE into a FILE, counted (no grep -q on a pipe: under pipefail its early
+# exit SIGPIPEs the producer and the 141 would read as "no match"). sudo/psql
+# are allowed in fbi_ro_sql ALONE, which must pin both read-only switches; a
+# `>` that is not >/dev/null, >&2 or SQL's json -> / ->> is a write.
+FBI_WRITE_RE='(^|[^a-z_])(rm|mv|cp|tee|dd|install|mkdir|touch|chmod|chown|kill|psql|sudo|docker|curl|sed -i)( |$)|systemctl (start|stop|restart|reload|enable|disable|kill)|(^|[^A-Za-z_])(INSERT|UPDATE|DELETE|ALTER|DROP|CREATE|TRUNCATE|GRANT|COPY)([^A-Za-z_]|$)'
+fbi_writes() { # fbi_writes FILE — hit count over FILE's code, fbi_ro_sql excluded
+  grep -v '^ *#' "$1" | sed '/^fbi_ro_sql() {$/,/^}$/d' \
+    | sed -e 's#[0-9]*>/dev/null##g' -e 's#>&2##g' -e 's#->>##g' -e 's#->##g' > "$1.code" || true
+  grep -Ec "$FBI_WRITE_RE|>" "$1.code" || true
+}
+nw=$(fbi_writes "$WORK/fbi-box.sh")
+printf '%s\n' 'fbi_x() {' '  systemctl restart barkpark' '  echo x > "$R/opt/barkpark/.env"' "  echo 'UPDATE api_tokens SET x = 1;' | fbi_ro_sql db" '}' > "$WORK/fbi-box.planted"
+np=$(fbi_writes "$WORK/fbi-box.planted")
+sed -n '/^fbi_ro_sql() {$/,/^}$/p' "$WORK/fbi-box.sh" > "$WORK/fbi-ro.sh"
+if [ "$(grep -c '^fbi_box() {$' "$WORK/fbi-box.sh.code")" = 1 ] && [ "$nw" = 0 ] && [ "$np" = 3 ] \
+   && grep -q 'BEGIN READ ONLY;' "$WORK/fbi-ro.sh" && grep -q 'default_transaction_read_only=on' "$WORK/fbi-ro.sh"; then
+  pass "F3 the box functions carry no write verb, no SQL write and no file redirect; fbi_ro_sql pins BEGIN READ ONLY + a read-only session (control: 3 of 3 planted writes caught)"
+else
+  fail "F3 the box-function write scan: $nw hit(s) in the box body, $np of 3 in the planted control"
+fi
+# F4 — the box body alone on a tree, against the inventory's section 4.
+fbi_box_on() { # fbi_box_on BOXDIR [ROOT]
+  (cd "$WORK" && env -i PATH="$FBI/boxbin:$PATH" HOME="$WORK" LC_ALL=C FBI="$FBI" FBI_BOX="$1" \
+    CP_OPS_INV_ROOT="${2:-$1/root}" bash -c "set -uo pipefail
+$(cat "$WORK/fbi-box.sh")
+fbi_box" 2>&1)
+}
+# The section-4 lines of an inventory run, folded by the box body's rule. A
+# slot with no .slots/<slot>.env is not a source (its unit cannot boot without
+# its EnvironmentFile=): section 4 prints it unknown, the box body skips it.
+sec4_verdict() {
+  sed -n '/^== 4\. /,$p' <<< "$1" | grep '^allow_bundle_import\[' | grep -v 'slot not installed)$' | awk '
+    / *=true / || /=true$/ { t = 1 } /=unknown/ { u = 1 } END { print (t ? "true" : (u ? "unknown" : "false")) }'
+}
+mkdir -p "$FBI/d2box"
+echo 'barkpark-slot@blue 4242' > "$FBI/d2box/units"
+for spec in "192.0.2.11|$FBI/boxes/192.0.2.11|" "192.0.2.12|$FBI/boxes/192.0.2.12|" "192.0.2.16|$FBI/boxes/192.0.2.16|" \
+            "D2 root|$FBI/d2box|$FX/root" "D2 root4|$FBI/d2box|$FX/root4"; do
+  IFS='|' read -r label bdir broot <<< "$spec"
+  mine=$(fbi_box_on "$bdir" "${broot:-$bdir/root}" | sed -n 's/^fbi-flag=//p')
+  theirs=$(cd "$WORK" && env -i PATH="$FBI/boxbin:$PATH" HOME="$WORK" LC_ALL=C FBI="$FBI" FBI_BOX="$bdir" \
+    CP_OPS_INV_ROOT="${broot:-$bdir/root}" bash -c "$(cat "$ROOT/$INV_REMOTE")" guerrilla-operator-inventory 2>&1) || true
+  theirs=$(sec4_verdict "$theirs")
+  if [ -n "$mine" ] && [ "$mine" = "$theirs" ]; then
+    pass "F4 $label: box body says $mine, the inventory's section 4 folds to $theirs"
+  else
+    fail "F4 $label: box body '$mine', section 4 '$theirs'"
+  fi
+done
+: > "$FBI/violations"   # the inventory's own psql/sudo reads hit the refusing stubs above; not this arm's
+# F4 control: the inventory reads a directory .env as "key unset" (false); the
+# box body says unknown — the one deliberate difference, fail-closed.
+mkdir -p "$FBI/dirbox/root/opt/barkpark/.env" "$FBI/dirbox/root/proc/9"
+echo 'barkpark 9' > "$FBI/dirbox/units"; printf 'PORT=1\0' > "$FBI/dirbox/root/proc/9/environ"
+d_inv=$(cd "$WORK" && env -i PATH="$FBI/boxbin:$PATH" HOME="$WORK" LC_ALL=C FBI="$FBI" FBI_BOX="$FBI/dirbox" \
+  CP_OPS_INV_ROOT="$FBI/dirbox/root" bash -c "$(cat "$ROOT/$INV_REMOTE")" guerrilla-operator-inventory 2>&1) || true
+: > "$FBI/violations"
+if [ "$(fbi_box_on "$FBI/dirbox" | sed -n 's/^fbi-flag=//p')" = unknown ] \
+   && grep -qx 'allow_bundle_import\[next boot, barkpark.service\]=false (from .env)' <<< "$d_inv"; then
+  pass "F4 a .env grep cannot read is unknown in the box body; the inventory's dotenv_of reads the same tree as unset (false)"
+else
+  fail "F4 a .env grep cannot read did not come out unknown"
+fi
+# A .env that IS a regular file but grep cannot read (exit 2, an I/O error):
+# unknown too, not "key unset". The false box's tree, a grep that fails on .env.
+mkdir -p "$FBI/grep2"
+REAL_GREP=$(command -v grep)
+printf '#!/usr/bin/env bash\ncase "${*: -1}" in */.env) echo "grep: simulated I/O error" >&2; exit 2 ;; esac\nexec "%s" "$@"\n' "$REAL_GREP" > "$FBI/grep2/grep"
+chmod +x "$FBI/grep2/grep"
+g_flag=$(cd "$WORK" && env -i PATH="$FBI/grep2:$FBI/boxbin:$PATH" HOME="$WORK" LC_ALL=C FBI="$FBI" FBI_BOX="$FBI/boxes/192.0.2.12" \
+  CP_OPS_INV_ROOT="$FBI/boxes/192.0.2.12/root" bash -c "set -uo pipefail
+$(cat "$WORK/fbi-box.sh")
+fbi_box" 2>&1 | sed -n 's/^fbi-flag=//p')
+if [ "$g_flag" = unknown ] && [ "$(fbi_box_on "$FBI/boxes/192.0.2.12" | sed -n 's/^fbi-flag=//p')" = false ]; then
+  pass "F4 grep exit 2 on a regular .env: unknown (the same tree reads false when grep can read it)"
+else
+  fail "F4 grep exit 2 on a regular .env gave '$g_flag', want unknown"
+fi
+# F8 — imported_operator_owned_tokens, the box body alone on variants of box 1.
+# A number only when every operator-matching token's provenance is known.
+opown_on() { fbi_box_on "$1" | tee -a "$FBI/e8.out" | sed -n 's/^fbi-opown=//p'; }
+E8V="mixed tokid tokoff zero newer nows unset hostile ascii emsp nbsp listuc listnbsp idnbsp nlafter nlbefore nlnone"
+for v in $E8V; do
+  rm -rf "$FBI/v-$v"; cp -R "$FBI/boxes/192.0.2.11" "$FBI/v-$v"; : > "$FBI/v-$v/tokens.tsv"
+done
+# env_of V [KEY=VALUE ...] — box variant V's running environ: the flag, the DB, then these.
+env_of() { local d="$FBI/v-$1/root/proc/501/environ"; shift
+  printf '%s\0' BARKPARK_ALLOW_BUNDLE_IMPORT=yes DATABASE_URL=postgres://bp:x@localhost/barkpark_prod "$@" > "$d"; }
+# mixed: one stamped and one UNSTAMPED workspace (an import that stamped
+# nothing: no dataset in its manifest, or a failed stamp write), an operator
+# token in each -> unknown, never 1.
+tok "$FBI/v-mixed" 22222222-0000-4000-8000-000000000001 "$OPID" ops@example.invalid "$WS1" 2026-11-01T00:00:00Z -
+tok "$FBI/v-mixed" 22222222-0000-4000-8000-000000000004 "$OPID" ops@example.invalid "$WS2" 2026-11-01T00:00:00Z -
+tok "$FBI/v-mixed" "$CANARY_TOKEN_ID" "$TNID" "$CANARY_EMAIL" "$WS1" 2026-11-01T00:00:00Z -
+# tokid: an OWNERLESS token whose own id is on BARKPARK_OPERATOR_TOKEN_IDS
+# (listed upper-case, beside a junk entry), in the stamped workspace with
+# inserted_at <= pulled_at -> counted: 1. tokoff: the same token, the list
+# naming another id -> 0.
+for v in tokid tokoff; do
+  tok "$FBI/v-$v" 22222222-0000-4000-8000-00000000000f - - "$WS1" 2026-11-27T10:00:00Z -
+  tok "$FBI/v-$v" "$CANARY_TOKEN_ID" "$TNID" "$CANARY_EMAIL" "$WS2" 2026-11-01T00:00:00Z -
+done
+env_of tokid "BARKPARK_OPERATOR_TOKEN_IDS= 22222222-0000-4000-8000-00000000000F ,junk'id"
+env_of tokoff BARKPARK_OPERATOR_TOKEN_IDS=22222222-0000-4000-8000-0000000000aa
+# zero: no workspace stamped anywhere and NO operator-matching token (a tenant
+# token, an ownerless one off the id list) -> 0, a true zero.
+: > "$FBI/v-zero/prov.tsv"
+tok "$FBI/v-zero" "$CANARY_TOKEN_ID" "$TNID" "$CANARY_EMAIL" "$WS2" 2026-11-01T00:00:00Z -
+tok "$FBI/v-zero" 22222222-0000-4000-8000-000000000009 - - "$WS2" 2026-11-01T00:00:00Z -
+env_of zero BARKPARK_OPERATOR_EMAILS=ops@example.invalid BARKPARK_OPERATOR_TOKEN_IDS=22222222-0000-4000-8000-0000000000aa
+# newer: an operator token in the stamped workspace but NEWER than its latest
+# stamp (a later import may have stamped nothing) -> unknown. nows: an
+# operator token in no workspace -> unknown.
+tok "$FBI/v-newer" 22222222-0000-4000-8000-000000000001 "$OPID" ops@example.invalid "$WS1" 2026-11-28T00:00:00Z -
+tok "$FBI/v-nows" 22222222-0000-4000-8000-000000000001 "$OPID" ops@example.invalid - 2026-11-01T00:00:00Z -
+for v in mixed newer nows; do env_of "$v" BARKPARK_OPERATOR_EMAILS=ops@example.invalid; done
+# unset: both allowlists unset (legacy "admin suffices"): no operator set -> unknown.
+env_of unset
+cp "$FBI/boxes/192.0.2.11/tokens.tsv" "$FBI/v-unset/tokens.tsv"
+# hostile: a row whose email carried a newline (psql -A prints it raw):
+# unknown, not a guess.
+printf '%s\n' "22222222-0000-4000-8000-000000000001 | stamped | ops@example" \
+  ".invalid" > "$FBI/v-hostile/rows.txt"
+# Fail closed on non-ASCII: an owner email or an allowlist entry with any byte
+# outside printable ASCII -> unknown. ascii is the control: the same operator
+# token, plain ASCII email, counted: 1.
+EMSP=$'\xe2\x80\x83'; NBSP=$'\xc2\xa0'; AUC=$'\xc3\x85'; ALC=$'\xc3\xa5'
+tok "$FBI/v-ascii" 22222222-0000-4000-8000-000000000001 "$OPID" ops@example.invalid "$WS1" 2026-11-01T00:00:00Z -
+tok "$FBI/v-emsp" 22222222-0000-4000-8000-000000000001 "$OPID" "ops@example.invalid$EMSP" "$WS1" 2026-11-01T00:00:00Z -
+tok "$FBI/v-nbsp" 22222222-0000-4000-8000-000000000001 "$OPID" "ops@example.invalid$NBSP" "$WS1" 2026-11-01T00:00:00Z -
+tok "$FBI/v-listuc" 22222222-0000-4000-8000-000000000001 "$OPID" "${ALC}se@example.invalid" "$WS1" 2026-11-01T00:00:00Z -
+tok "$FBI/v-listnbsp" 22222222-0000-4000-8000-000000000001 "$OPID" ops@example.invalid "$WS1" 2026-11-01T00:00:00Z -
+tok "$FBI/v-idnbsp" 22222222-0000-4000-8000-00000000000f - - "$WS1" 2026-11-27T10:00:00Z -
+for v in ascii emsp nbsp; do env_of "$v" BARKPARK_OPERATOR_EMAILS=ops@example.invalid; done
+env_of listuc "BARKPARK_OPERATOR_EMAILS=${AUC}SE@example.invalid"
+env_of listnbsp "BARKPARK_OPERATOR_EMAILS=ops@example.invalid$NBSP"
+env_of idnbsp "BARKPARK_OPERATOR_TOKEN_IDS=22222222-0000-4000-8000-00000000000f$NBSP"
+# An environ value holding a newline is read whole (runtime.exs splits it on
+# "," and trims each entry, so boss is listed): boss owns an UNPROVEN token, so
+# nlafter (`ops@…,⏎boss@…`) and nlbefore (`ops@…⏎,boss@…`) are unknown, never
+# 0 from a value cut at its newline. nlnone is the control: the same list with
+# no newline and no boss, the same tokens -> 0.
+BOSS=11111111-0000-4000-8000-000000000003
+for v in nlafter nlbefore nlnone; do
+  tok "$FBI/v-$v" 22222222-0000-4000-8000-000000000005 "$BOSS" boss@example.invalid "$WS2" 2026-11-01T00:00:00Z -
+done
+env_of nlafter "BARKPARK_OPERATOR_EMAILS=ops@example.invalid,"$'\n'"boss@example.invalid"
+env_of nlbefore "BARKPARK_OPERATOR_EMAILS=ops@example.invalid"$'\n'",boss@example.invalid"
+env_of nlnone BARKPARK_OPERATOR_EMAILS=ops@example.invalid
+rm -f "$FBI/sql.log" "$FBI/e8.out"
+for spec in "v-mixed|unknown" "v-tokid|1" "v-tokoff|0" "v-zero|0" "v-newer|unknown" "v-nows|unknown" \
+            "v-unset|unknown" "v-hostile|unknown" "v-ascii|1" "v-emsp|unknown" "v-nbsp|unknown" \
+            "v-listuc|unknown" "v-listnbsp|unknown" "v-idnbsp|unknown" \
+            "v-nlafter|unknown" "v-nlbefore|unknown" "v-nlnone|0" "boxes/192.0.2.11|1" "boxes/192.0.2.19|0" "boxes/192.0.2.20|unknown"; do
+  got=$(opown_on "$FBI/${spec%%|*}")
+  if [ -d "$FBI/${spec%%|*}/root" ] && [ "$got" = "${spec#*|}" ]; then
+    pass "F8 imported_operator_owned_tokens on ${spec%%|*}: ${spec#*|}"
+  else
+    fail "F8 imported_operator_owned_tokens on ${spec%%|*}: got '$got', want ${spec#*|}"
+  fi
+done
+e8_leaks() { # e8_leaks FILE — the canaries and ids found in FILE, and any line off the answer shape
+  local s
+  for s in "$CANARY_EMAIL" "$CANARY_TOKEN_ID" "$CANARY_LABEL" cafecafe example.invalid 11111111-0000 22222222-0000 33333333-0000 junk; do
+    grep -qF -- "$s" "$1" && printf ' %s' "$s"
+  done
+  [ "$(grep -Ecv '^fbi-(flag|calls|oldest|withtok|opown|arm|np|signup)=[a-z0-9/-]+$|^fbi-end$' "$1")" = 0 ] || printf ' off-shape'
+}
+leak=$(e8_leaks "$FBI/e8.out")
+{ cat "$FBI/e8.out"; echo "fbi-opown=$CANARY_TOKEN_ID"; } > "$FBI/e8.planted"
+if [ -s "$FBI/e8.out" ] && [ -z "$leak" ] && [ "$(e8_leaks "$FBI/e8.planted")" = " $CANARY_TOKEN_ID cafecafe" ]; then
+  pass "F8 no canary email, token id or label, operator email, user, workspace or token id in any box answer (control: a planted canary id is caught)"
+else
+  fail "F8 a box answer leaked:$leak"
+fi
+if [ -s "$FBI/sql.log" ] && ! grep -Eq "22222222|junk|example\.invalid|'[0-9a-f-]{36}'" "$FBI/sql.log" \
+   && [ ! -s "$FBI/violations" ]; then
+  pass "F8 no operator id, email or list entry ever reaches the SQL; every batch read-only"
+else
+  fail "F8 SQL inlining/read-only: $(head -2 "$FBI/violations" 2>/dev/null | tr '\n' ' ')"
+fi
+# F10 — operator_email_arm, operator_email_nonprintable, signup_open: the box
+# body alone on variants of box 1, one running unit each (blue, pid 501).
+F10V="open off oidc none blank np nponly unread flagnl"
+for v in $F10V; do
+  rm -rf "$FBI/a-$v"; cp -R "$FBI/boxes/192.0.2.11" "$FBI/a-$v"
+done
+# envf V [KEY=VALUE ...] — box variant V's running environ: these keys only.
+envf() { local d="$FBI/a-$1/root/proc/501/environ"; shift; : > "$d"; [ "$#" = 0 ] || printf '%s\0' "$@" > "$d"; }
+envf open BARKPARK_OPERATOR_EMAILS=ops@example.invalid
+envf off BARKPARK_OPERATOR_EMAILS=ops@example.invalid BARKPARK_SIGNUP=off
+envf oidc BARKPARK_OPERATOR_EMAILS=ops@example.invalid BARKPARK_SIGNUP=0 BARKPARK_OIDC_BOOTSTRAP_ORG=fixtureorg
+envf none BARKPARK_SIGNUP=false
+envf blank "BARKPARK_OPERATOR_EMAILS= , ," BARKPARK_SIGNUP=Off
+# np: two entries of three hold a byte outside printable ASCII (a control
+# byte, a high byte); the third is plain, so the list is armed.
+envf np "BARKPARK_OPERATOR_EMAILS=ops@example.invalid,x"$'\x7f'"@example.invalid, y"$'\xff'"@example.invalid "
+# nponly: the only entry holds a newline: armed or not cannot be told.
+envf nponly "BARKPARK_OPERATOR_EMAILS="$'\n'
+# unread: the unit runs but its environ is not a readable file.
+rm -f "$FBI/a-unread/root/proc/501/environ"; mkdir -p "$FBI/a-unread/root/proc/501/environ"
+# flagnl: a flag value holding a newline is not one of 1|true|yes|on (false,
+# as runtime.exs reads it), where a read cut at the newline would say true.
+envf flagnl "BARKPARK_ALLOW_BUNDLE_IMPORT=yes"$'\n'"1"
+auth_on() { fbi_box_on "$1" | sed -n -e 's/^fbi-arm=/arm=/p' -e 's/^fbi-np=/np=/p' -e 's/^fbi-signup=/signup=/p' | tr '\n' ' '; }
+for spec in "open|arm=yes np=0 signup=yes" "off|arm=yes np=0 signup=no" "oidc|arm=yes np=0 signup=yes" \
+            "none|arm=no np=0 signup=no" "blank|arm=no np=0 signup=yes" "np|arm=yes np=2 signup=yes" \
+            "nponly|arm=unknown np=1 signup=yes" "unread|arm=unknown np=unknown signup=unknown"; do
+  got=$(auth_on "$FBI/a-${spec%%|*}")
+  if [ "$got" = "${spec#*|} " ]; then
+    pass "F10 ${spec%%|*}: ${spec#*|}"
+  else
+    fail "F10 ${spec%%|*}: got '$got', want '${spec#*|}'"
+  fi
+done
+got=$(fbi_box_on "$FBI/a-flagnl" | sed -n 's/^fbi-flag=//p')
+if [ "$got" = false ] && [ "$(fbi_box_on "$FBI/a-open" | sed -n 's/^fbi-flag=//p')" = false ] \
+   && [ "$(fbi_box_on "$FBI/boxes/192.0.2.11" | sed -n 's/^fbi-flag=//p')" = true ]; then
+  pass "F10 a flag value holding a newline reads false (control: box 1's yes reads true)"
+else
+  fail "F10 a flag value holding a newline gave '$got', want false"
+fi
+# F9 — the CP's answer parser, one field at a time: a box answer where ONLY
+# fbi-calls is malformed (7x; every other line valid) must not be taken. The
+# control loosens that one field's pattern in a copy of the CP body and shows
+# the same answer then prints 7x — so a loosened single-field parser reds F9.
+box 192.0.2.21 badcalls
+printf '%s\n' 'cp-ops-box aaaaaaaa-0000-4000-8000-000000000021 192.0.2.21' 'cp-ops-box-count 1' > "$FBI/registry.txt"
+E9_ROW="instance=aaaaaaaa-0000-4000-8000-000000000021 allow_bundle_import=unknown import_calls_14d=unknown journal_oldest=unknown $U6"
+m_rc=0; m_out=$(fbi_run) || m_rc=$?
+sed 's/fbi-calls=(\[0-9\]{1,9}|unknown)\$/fbi-calls=([^ ]+)$/' "$FBI_REMOTE" > "$WORK/fbi-loose.sh"
+l_out=$(FBI_BODY="$WORK/fbi-loose.sh" fbi_run) || true
+if [ "$m_rc" = 0 ] && [ "$m_out" = "$E9_ROW
+instances=1 true=0 unknown=1 email_arm=0 email_arm_and_signup=0" ] && ! cmp -s "$FBI_REMOTE" "$WORK/fbi-loose.sh" \
+   && grep -q ' import_calls_14d=7x ' <<< "$l_out"; then
+  pass "F9 only fbi-calls malformed (7x): import_calls_14d=unknown, the answer not taken (control: a loosened calls pattern prints 7x)"
+else
+  fail "F9 a malformed fbi-calls: got '$(head -1 <<< "$m_out")'; loosened control '$(head -1 <<< "$l_out")'"
+fi
+cp "$FBI/registry.all" "$FBI/registry.txt"
+# F5 — the budget: every row still prints (unknown), nothing is dialled, red.
+b_rc=0; b_out=$(fbi_run CP_OPS_FBI_BUDGET=3) || b_rc=$?
+if [ "$b_rc" = 1 ] && [ "$(grep -c '^instance=.* allow_bundle_import=unknown import_calls_14d=unknown journal_oldest=unknown imports_with_api_tokens_14d=unknown imported_operator_owned_tokens=unknown '"$U3"'$' <<< "$b_out")" = 10 ] \
+   && grep -qx 'fleet-bundle-import-inventory: BUDGET-SPENT (3s; the rows after it print unknown)' <<< "$b_out" \
+   && [ "$(tail -1 <<< "$b_out")" = 'instances=10 true=0 unknown=10 email_arm=0 email_arm_and_signup=0' ] && [ ! -s "$FBI/ssh.log" ]; then
+  pass "F5 budget spent: all 10 rows print unknown (none skipped), BUDGET-SPENT, summary, exit 1"
+else
+  fail "F5 budget (exit $b_rc): $(tail -3 <<< "$b_out" | tr '\n' ' ')"
+fi
+# F6 — registry failures: one line, no summary of zero, exit 1.
+for spec in "no-container|fleet-bundle-import-inventory: NO-CONTROL-PLANE-CONTAINER" \
+            "no-key|fleet-bundle-import-inventory: WARM-POOL-KEY-MISSING (the CP has no barkpark_indx)" \
+            "no-count|fleet-bundle-import-inventory: REGISTRY-UNPARSED (no row count)"; do
+  cp "$FBI/registry.all" "$FBI/registry.txt"; rm -f "$FBI/no-container"
+  case "${spec%%|*}" in
+    no-container) : > "$FBI/no-container" ;;
+    no-key) mv "$FBI/cproot/root/.ssh/barkpark_indx" "$FBI/indx.away" ;;
+    no-count) grep -v '^cp-ops-box-count' "$FBI/registry.all" > "$FBI/registry.txt" ;;
+  esac
+  e_rc=0; e_out=$(fbi_run) || e_rc=$?
+  [ ! -f "$FBI/indx.away" ] || mv "$FBI/indx.away" "$FBI/cproot/root/.ssh/barkpark_indx"
+  if [ "$e_rc" = 1 ] && [ "$e_out" = "${spec#*|}" ]; then
+    pass "F6 ${spec%%|*}: '${spec#*|}', no rows, no summary, exit 1"
+  else
+    fail "F6 ${spec%%|*} (exit $e_rc): $e_out"
+  fi
+done
+rm -f "$FBI/no-container"
+sed 's/^cp-ops-box-count 10$/cp-ops-box-count 11/' "$FBI/registry.all" > "$FBI/registry.txt"
+e_rc=0; e_out=$(fbi_run) || e_rc=$?
+if [ "$e_rc" = 1 ] && [ "$(grep -c '^instance=' <<< "$e_out")" = 10 ] \
+   && grep -qx 'fleet-bundle-import-inventory: REGISTRY-INCOMPLETE (rows read 10, row count says 11)' <<< "$e_out"; then
+  pass "F6 a row count above the rows read: every row read still prints, REGISTRY-INCOMPLETE, exit 1"
+else
+  fail "F6 row count mismatch (exit $e_rc): $(tail -2 <<< "$e_out" | tr '\n' ' ')"
+fi
+echo 'cp-ops-box-count 0' > "$FBI/registry.txt"
+e_rc=0; e_out=$(fbi_run) || e_rc=$?
+if [ "$e_rc" = 1 ] && [ "$e_out" = 'fleet-bundle-import-inventory: NO-LIVE-INSTANCES (nothing to check)
+instances=0 true=0 unknown=0 email_arm=0 email_arm_and_signup=0' ]; then
+  pass "F6 zero live rows is red (nothing to check is not a pass)"
+else
+  fail "F6 zero live rows (exit $e_rc): $e_out"
+fi
+# F7 — the real arm: F1's report passes the guard verbatim; a canary does not.
+fleet_emit() {
+  env -i PATH="$STUB:$PATH" HOME="${HOME:-/tmp}" LC_ALL=C CP_OPS_DRY_RUN=1 \
+    DEPLOY_SSH_KEY=dummy-key CP_HOST=cp.example.invalid GUERRILLA_HOST=guerrilla.example.invalid \
+    TEAM= NEEDLE= BOX_IP= ARTIFACT_REPO= ARTIFACT_REF= UNIT= FILE_PATH= \
+    CP_OPS_STUB_EMIT="$1" CP_OPS_STUB_EMIT_ERR="${2:-}" \
+    bash "$RUNNER" fleet-bundle-import-inventory < /dev/null 2>&1
+}
+FPRE=$(fleet_emit '') || true
+rc=0; out=$(fleet_emit "$f_out") || rc=$?
+if [ "$rc" = 0 ] && [ "$out" = "$FPRE
+$f_out" ] && grep -q '^--- stdin: scripts/cp-ops-fleet-bundle-import.remote.sh (byte-identical)$' <<< "$FPRE"; then
+  pass "F7 the arm streams the CP body byte-identical; F1's report passes the real guard verbatim, exit 0"
+else
+  fail "F7 F1's report through the arm (exit $rc)"; grep '^SECRET-GUARD' <<< "$out" | head -3 || true
+fi
+FCANARY='instance=KMQVWXYZgjqvyzKMQVWXYZgjqvyzKMQVWXYZgjqvyz allow_bundle_import=true'
+rc=0; out=$(fleet_emit "$FCANARY" "stderr $CANARY") || rc=$?
+if [ "$rc" = 1 ] && [[ "$out" != *KMQV* ]] && shapes_ok "$out" \
+   && grep -Eq '^SECRET-GUARD: 2 line\(s\) withheld \(stdout 1 of [0-9]+, stderr 1 of 1\); remote exit 0$' <<< "$out"; then
+  pass "F7 a 32+ run on stdout and on stderr: both withheld by the shared guard, no canary byte, exit 1"
+else
+  fail "F7 canary through the arm (exit $rc): $(grep 'SECRET-GUARD' <<< "$out" | tail -1)"
 fi
 
 if [ "$FAILS" -gt 0 ]; then
