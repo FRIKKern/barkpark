@@ -617,7 +617,7 @@ jobs:
     name: "BarkUI showroom check"
     needs: [barkui-plan, barkui-check, barkui-selftest, barkui-selftest-rest, barkui-selftest-layers, barkui-selftest-surfaces, barkui-selftest-states, barkui-selftest-open, barkui-selftest-captures]
     if: always()
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.BARKPARK_LINUX_RUNNER == 'colima' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted","linux","ARM64","studio-linux"]') || 'ubuntu-latest' }}
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@v7
