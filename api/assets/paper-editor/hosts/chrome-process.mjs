@@ -77,7 +77,7 @@ function exitWithSignal(signal, handler) {
   cleanupOnExit();
   owned.clear();
   process.removeListener(signal, handler);
-  process.kill(process.pid, signal);
+  if (!process.listenerCount(signal)) process.kill(process.pid, signal);
 }
 
 /** @param {import("node:child_process").ChildProcess} child */
@@ -185,10 +185,13 @@ export function openChromeProcess(path, args, stdio) {
 }
 
 export async function dumpChromeDom(path, args, { maxBuffer, timeout = 60_000 }) {
-  const browser = openChromeProcess(path, ["--headless", "--dump-dom", ...args], ["ignore", "pipe", "ignore"]);
+  const browser = openChromeProcess(path, ["--headless", "--dump-dom", ...args], ["ignore", "pipe", "pipe"]);
   const { child, exited } = browser;
   const chunks = [];
   let bytes = 0;
+  let stderr = "";
+  child.stderr.setEncoding("utf8");
+  child.stderr.on("data", (text) => { stderr = (stderr + text).slice(-16_384); });
   let timer;
   try {
     const limited = new Promise((_, reject) => {
@@ -201,7 +204,7 @@ export async function dumpChromeDom(path, args, { maxBuffer, timeout = 60_000 })
     });
     const { code, signal, error } = await Promise.race([exited, limited]);
     if (error) throw error;
-    if (code !== 0) throw new Error(`Chrome dump failed (${signal ?? code})`);
+    if (code !== 0) throw new Error(`Chrome dump failed (${signal ?? code})\n${stderr}`.trimEnd());
     return Buffer.concat(chunks).toString("utf8");
   } finally {
     clearTimeout(timer);

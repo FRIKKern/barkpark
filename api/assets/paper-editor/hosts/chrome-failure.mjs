@@ -19,7 +19,7 @@ function running(profile, group) {
 }
 
 const chrome = process.env.BP_CHROME || resolveChrome().path;
-test("an uncaught assertion after opening Chrome leaves no group or profile", { timeout: 25_000 }, async (t) => {
+async function expectChromeExit(t, action, expectedCode, signal, diagnostic) {
   const fixture = mkdtempSync("/tmp/paper-chrome-failure-test-");
   t.after(() => rmSync(fixture, { recursive: true, force: true }));
   const path = join(fixture, "chrome");
@@ -31,9 +31,10 @@ test("an uncaught assertion after opening Chrome leaves no group or profile", { 
     "import { launchChrome } from " + JSON.stringify(browser) + ";",
     "const { cdp } = await launchChrome({ chrome: { path: process.env.CHROME_WRAPPER } });",
     "assert.ok(await cdp.send('Browser.getVersion'));",
+    signal ? action : "",
     "await new Promise((resolve) => process.send('ready', resolve));",
     "await new Promise((resolve) => process.once('message', resolve));",
-    "assert.fail('intentional browser assertion');",
+    signal ? "" : action,
   ].join("\n");
   const driver = spawn(process.execPath, ["--input-type=module", "-e", source], {
     env: { ...process.env, CHROME_FOR_TEST: chrome, CHROME_WRAPPER: path }, stdio: ["ignore", "ignore", "pipe", "ipc"],
@@ -68,12 +69,30 @@ test("an uncaught assertion after opening Chrome leaves no group or profile", { 
       try { process.kill(-group, "SIGKILL"); } catch (error) { if (error.code !== "ESRCH") throw error; }
     }
   });
-  driver.send("fail");
-  const [code] = await exit;
-  assert.equal(code, 1);
-  assert.match(errorOutput, /intentional browser assertion/);
+  if (signal) driver.kill(signal);
+  else driver.send("finish");
+  const [code, exitSignal] = await exit;
+  assert.equal(code, expectedCode);
+  assert.equal(exitSignal, expectedCode === null ? signal : null);
+  if (diagnostic) assert.match(errorOutput, diagnostic);
   const deadline = Date.now() + 5000;
   while (running(profile, group) && Date.now() < deadline) await pause(50);
   assert.equal(running(profile, group), false);
   assert.equal(existsSync(profile), false);
-});
+}
+
+const outcomes = [
+  ["explicit exit", "process.exit(7)", 7],
+  ["uncaught assertion", "assert.fail('intentional browser assertion')", 1, null, /intentional browser assertion/],
+  ["unhandled rejection", "Promise.reject(new Error('intentional browser rejection'))", 1, null, /intentional browser rejection/],
+  ["SIGINT", "", null, "SIGINT"],
+  ["SIGTERM", "", null, "SIGTERM"],
+  ["SIGTERM with another listener",
+    "process.on('SIGTERM', () => { console.error('signal received'); setTimeout(() => process.exit(143), 100); });",
+    143, "SIGTERM", /^signal received\n$/],
+];
+
+for (const [name, action, expectedCode, signal = null, diagnostic] of outcomes) {
+  test(`${name} leaves no Chrome group or profile`, { timeout: 25_000 }, (t) =>
+    expectChromeExit(t, action, expectedCode, signal, diagnostic));
+}
