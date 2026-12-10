@@ -1,0 +1,322 @@
+defmodule BarkparkWeb.ChangesControllerTest do
+  @moduledoc """
+  barkpark#36447 slice 1 — `GET /v1/data/changes/:dataset`, the changed-since
+  cursor per dataset (the server half of barkdown#7).
+
+  The walk test drives the cursor across a create, an update and a delete the
+  way an offline client would: resume from the last cursor, see only what
+  changed since. The scoping tests pin that the route inherits the existing
+  gates unchanged — a dataset-bound token on another dataset keeps its 403
+  `dataset_not_bound`, a workspace admin seat token on another workspace keeps
+  its 403 `not_a_member` — and that what the caller cannot see inside its own
+  scope (another workspace's or project's documents) is never listed.
+  """
+  use BarkparkWeb.ConnCase, async: false
+
+  import Barkpark.RateLimiterSandbox
+  import Barkpark.TenancyFixtures
+
+  alias Barkpark.{Accounts, Auth, Content}
+  alias Barkpark.Content.CallerContext
+  alias Barkpark.Tenancy.Auth, as: TenancyAuth
+
+  @dataset "sync_ds"
+  @other "sync_other_ds"
+  @password "synthetic-changes-cursor-password"
+
+  setup :reset_rate_limiter!
+
+  setup do
+    {ws_a, proj_a, tok_a} = workspace_with_token("a")
+    {ws_b, proj_b, tok_b} = workspace_with_token("b")
+
+    for ds <- [@dataset, @other] do
+      {:ok, _} = Content.upsert_schema(post_schema(), ds, scope(ws_a, proj_a))
+    end
+
+    %{ws_a: ws_a, proj_a: proj_a, tok_a: tok_a, ws_b: ws_b, proj_b: proj_b, tok_b: tok_b}
+  end
+
+  describe "walking the cursor" do
+    test "create, update and delete each show up once, after the cursor that preceded them",
+         ctx do
+      # An empty dataset: no changes, and the cursor stays where it was.
+      empty = changes(ctx.tok_a, ctx.ws_a, ctx.proj_a)
+      assert empty["changes"] == []
+      assert empty["since"] == "0"
+      assert empty["cursor"] == "0"
+      assert empty["has_more"] == false
+
+      # Insert two documents.
+      {:ok, _} = create_doc(ctx.ws_a, ctx.proj_a, "p1", "one")
+      {:ok, _} = create_doc(ctx.ws_a, ctx.proj_a, "p2", "two")
+
+      page1 = changes(ctx.tok_a, ctx.ws_a, ctx.proj_a)
+      assert ids(page1) == ["drafts.p1", "drafts.p2"]
+      assert Enum.all?(page1["changes"], &(&1["mutation"] == "create" and &1["deleted"] == false))
+      assert Enum.all?(page1["changes"], &is_binary(&1["rev"]))
+      assert page1["cursor"] == List.last(page1["changes"])["cursor"]
+      c1 = page1["cursor"]
+
+      # Nothing new since c1.
+      assert changes(ctx.tok_a, ctx.ws_a, ctx.proj_a, since: c1)["changes"] == []
+      assert changes(ctx.tok_a, ctx.ws_a, ctx.proj_a, since: c1)["cursor"] == c1
+
+      # Update p1: only p1 comes back after c1, at its new rev, naming the old one.
+      [%{"rev" => p1_rev}] = Enum.filter(page1["changes"], &(&1["doc_id"] == "drafts.p1"))
+      {:ok, updated} = update_doc(ctx.ws_a, ctx.proj_a, "drafts.p1", "one, edited")
+
+      page2 = changes(ctx.tok_a, ctx.ws_a, ctx.proj_a, since: c1)
+      assert [%{"doc_id" => "drafts.p1"} = change] = page2["changes"]
+      assert change["mutation"] == "update"
+      assert change["rev"] == updated.rev
+      assert change["previous_rev"] == p1_rev
+      assert change["deleted"] == false
+      c2 = page2["cursor"]
+      assert String.to_integer(c2) > String.to_integer(c1)
+
+      # Delete p2: it comes back after c2, flagged deleted.
+      {:ok, _} =
+        Content.delete_document("drafts.p2", "post", @dataset, scope(ctx.ws_a, ctx.proj_a))
+
+      page3 = changes(ctx.tok_a, ctx.ws_a, ctx.proj_a, since: c2)
+      assert [%{"doc_id" => "drafts.p2", "deleted" => true}] = page3["changes"]
+      c3 = page3["cursor"]
+
+      assert changes(ctx.tok_a, ctx.ws_a, ctx.proj_a, since: c3)["changes"] == []
+
+      # From the start, each document appears once, at its latest state.
+      all = changes(ctx.tok_a, ctx.ws_a, ctx.proj_a)
+      assert ids(all) == ["drafts.p1", "drafts.p2"]
+      assert %{"deleted" => false, "rev" => rev} = by_id(all, "drafts.p1")
+      assert rev == updated.rev
+      assert %{"deleted" => true} = by_id(all, "drafts.p2")
+      assert all["cursor"] == c3
+    end
+
+    test "a publish lists the new published document and flags the folded draft deleted", ctx do
+      {:ok, _} = create_doc(ctx.ws_a, ctx.proj_a, "pub", "to publish")
+      c0 = changes(ctx.tok_a, ctx.ws_a, ctx.proj_a)["cursor"]
+
+      {:ok, published} =
+        Content.publish_document("pub", "post", @dataset, scope(ctx.ws_a, ctx.proj_a))
+
+      after_publish = changes(ctx.tok_a, ctx.ws_a, ctx.proj_a, since: c0)
+      assert %{"deleted" => false, "rev" => rev} = by_id(after_publish, "pub")
+      assert rev == published.rev
+      # The draft row is gone whether or not its own event was in this page.
+      all = changes(ctx.tok_a, ctx.ws_a, ctx.proj_a)
+      assert %{"deleted" => true} = by_id(all, "drafts.pub")
+    end
+
+    test "?limit pages the events; has_more and the cursor walk them all", ctx do
+      for n <- 1..3, do: {:ok, _} = create_doc(ctx.ws_a, ctx.proj_a, "l#{n}", "#{n}")
+
+      walk = fn walk, since, acc ->
+        page = changes(ctx.tok_a, ctx.ws_a, ctx.proj_a, since: since, limit: 1)
+        assert page["limit"] == 1
+        assert page["count"] <= 1
+        acc = acc ++ ids(page)
+        if page["has_more"], do: walk.(walk, page["cursor"], acc), else: {acc, page["cursor"]}
+      end
+
+      {seen, last} = walk.(walk, "0", [])
+      assert seen == ["drafts.l1", "drafts.l2", "drafts.l3"]
+      assert changes(ctx.tok_a, ctx.ws_a, ctx.proj_a, since: last)["changes"] == []
+    end
+
+    test "the flat route reads the token's own workspace", ctx do
+      {:ok, _} = create_doc(ctx.ws_a, ctx.proj_a, "flat-a", "flat")
+
+      body =
+        ctx.tok_a
+        |> as()
+        |> get("/v1/data/changes/#{@dataset}")
+        |> json_response(200)
+
+      assert "drafts.flat-a" in ids(body)
+    end
+
+    test "a non-integer ?since or ?limit is a 400 naming it", ctx do
+      for {key, q} <- [{"since", "since=abc"}, {"limit", "limit=x"}] do
+        conn = ctx.tok_a |> as() |> get(changes_path(ctx.ws_a, ctx.proj_a) <> "?" <> q)
+        body = json_response(conn, 400)
+        assert body["error"]["code"] == "malformed"
+        assert body["error"]["details"]["parameter"] == key
+      end
+    end
+  end
+
+  describe "scoping" do
+    test "another workspace's documents in a same-named dataset are never listed", ctx do
+      {:ok, _} = create_doc(ctx.ws_a, ctx.proj_a, "only-a", "a")
+
+      assert "drafts.only-a" in ids(changes(ctx.tok_a, ctx.ws_a, ctx.proj_a))
+
+      b = changes(ctx.tok_b, ctx.ws_b, ctx.proj_b)
+      refute "drafts.only-a" in ids(b)
+
+      flat_b = ctx.tok_b |> as() |> get("/v1/data/changes/#{@dataset}") |> json_response(200)
+      refute "drafts.only-a" in ids(flat_b)
+    end
+
+    test "a sibling project's documents are not listed on a project URL", ctx do
+      proj_a2 = create_project!(ctx.ws_a)
+      {:ok, _} = create_doc(ctx.ws_a, ctx.proj_a, "in-p1", "p1")
+      {:ok, _} = create_doc(ctx.ws_a, proj_a2, "in-p2", "p2")
+
+      assert ids(changes(ctx.tok_a, ctx.ws_a, ctx.proj_a)) == ["drafts.in-p1"]
+      assert ids(changes(ctx.tok_a, ctx.ws_a, proj_a2)) == ["drafts.in-p2"]
+    end
+
+    test "a token of another workspace keeps the existing 403 not_a_member", ctx do
+      conn = ctx.tok_b |> as() |> get(changes_path(ctx.ws_a, ctx.proj_a))
+      assert json_response(conn, 403)["error"]["reason"] == "not_a_member"
+    end
+
+    test "a dataset-bound token keeps the existing 403 dataset_not_bound on another dataset",
+         ctx do
+      raw = "changes-bound-#{System.unique_integer([:positive])}"
+
+      {:ok, _} =
+        Auth.create_token(raw, "bound", @dataset, ["read"], ctx.ws_a.id, dataset_bound: true)
+
+      {:ok, _} = create_doc(ctx.ws_a, ctx.proj_a, "bound-own", "own")
+
+      # Positive control: its own dataset answers, so the 403 is the binding.
+      assert "drafts.bound-own" in ids(changes(raw, ctx.ws_a, ctx.proj_a))
+
+      conn = raw |> as() |> get(changes_path(ctx.ws_a, ctx.proj_a, @other))
+      assert json_response(conn, 403)["error"]["reason"] == "dataset_not_bound"
+
+      flat = raw |> as() |> get("/v1/data/changes/#{@other}")
+      assert json_response(flat, 403)["error"]["reason"] == "dataset_not_bound"
+    end
+
+    test "a workspace admin seat token reads its workspace and keeps 403 not_a_member elsewhere",
+         ctx do
+      seat = seat_token!(ctx.ws_a)
+      {:ok, _} = create_doc(ctx.ws_a, ctx.proj_a, "seat-a", "a")
+      {:ok, _} = create_doc(ctx.ws_b, ctx.proj_b, "seat-b", "b")
+
+      own = changes(seat, ctx.ws_a, ctx.proj_a)
+      assert "drafts.seat-a" in ids(own)
+      refute "drafts.seat-b" in ids(own)
+
+      conn = seat |> as() |> get(changes_path(ctx.ws_b, ctx.proj_b))
+      assert json_response(conn, 403)["error"]["reason"] == "not_a_member"
+    end
+  end
+
+  describe "rows the caller cannot read" do
+    test "another member's owner_scoped document is left out, not reported as deleted", ctx do
+      {:ok, _} =
+        Content.upsert_schema(
+          %{"name" => "note", "title" => "Note", "owner_scoped" => true, "fields" => []},
+          @dataset,
+          scope(ctx.ws_a, ctx.proj_a)
+        )
+
+      {user_a, _} = member!(ctx.ws_a)
+      {user_b, session_b} = member!(ctx.ws_a)
+
+      for {user, id} <- [{user_a, "note-a"}, {user_b, "note-b"}] do
+        {:ok, _} =
+          Content.create_document(
+            "note",
+            %{"_id" => id, "title" => id},
+            @dataset,
+            scope(ctx.ws_a, ctx.proj_a) ++ [caller_context: CallerContext.from_user(user.id)]
+          )
+      end
+
+      # The machine token sees every owner's row; the member sees only her own.
+      assert ids(changes(ctx.tok_a, ctx.ws_a, ctx.proj_a)) == ["drafts.note-a", "drafts.note-b"]
+      assert ids(changes(session_b, ctx.ws_a, ctx.proj_a)) == ["drafts.note-b"]
+    end
+  end
+
+  # ── helpers ────────────────────────────────────────────────────────────────
+
+  defp workspace_with_token(seed) do
+    ws = create_workspace!()
+    proj = create_project!(ws)
+    raw = "changes-#{seed}-#{System.unique_integer([:positive])}"
+    {:ok, _} = Auth.create_token(raw, "changes #{seed}", @dataset, ["read", "write"], ws.id)
+    {ws, proj, raw}
+  end
+
+  # A workspace admin seat token, minted the way #36375 mints one: a seated
+  # admin's login session asks `POST /v1/auth/tokens` for `seat: "admin"`.
+  defp seat_token!(ws) do
+    email = "changes-#{Ecto.UUID.generate()}@example.test"
+    {:ok, user} = Accounts.register_user(%{email: email, password: @password})
+    Accounts.confirm_provisioned_user(user)
+    {:ok, _} = TenancyAuth.create_membership(ws.id, user.id, "admin", "user")
+
+    session =
+      post(scoped_conn(), "/v1/auth/login", %{"email" => email, "password" => @password})
+      |> json_response(201)
+      |> Map.fetch!("token")
+
+    session
+    |> as()
+    |> post(
+      "/v1/auth/tokens",
+      Jason.encode!(%{
+        "workspace" => ws.slug,
+        "seat" => "admin",
+        "name" => "changes seat",
+        "ttl_seconds" => 3600,
+        "current_password" => @password
+      })
+    )
+    |> json_response(201)
+    |> Map.fetch!("token")
+  end
+
+  defp member!(ws) do
+    email = "changes-#{Ecto.UUID.generate()}@example.test"
+    {:ok, user} = Accounts.register_user(%{email: email, password: @password})
+    Accounts.confirm_provisioned_user(user)
+    {:ok, _} = TenancyAuth.create_membership(ws.id, user.id, "member", "user")
+
+    session =
+      post(scoped_conn(), "/v1/auth/login", %{"email" => email, "password" => @password})
+      |> json_response(201)
+      |> Map.fetch!("token")
+
+    {user, session}
+  end
+
+  defp post_schema,
+    do: %{"name" => "post", "title" => "Post", "visibility" => "private", "fields" => []}
+
+  defp scope(ws, proj), do: [workspace_id: ws.id, project_id: proj.id]
+
+  defp create_doc(ws, proj, id, title),
+    do:
+      Content.create_document("post", %{"_id" => id, "title" => title}, @dataset, scope(ws, proj))
+
+  defp update_doc(ws, proj, id, title),
+    do:
+      Content.upsert_document("post", %{"_id" => id, "title" => title}, @dataset, scope(ws, proj))
+
+  defp as(raw) do
+    scoped_conn()
+    |> put_req_header("authorization", "Bearer #{raw}")
+    |> put_req_header("content-type", "application/json")
+  end
+
+  defp changes_path(ws, proj, ds \\ @dataset),
+    do: "/w/#{ws.slug}/p/#{proj.slug}/v1/data/changes/#{ds}"
+
+  defp changes(raw, ws, proj, opts \\ []) do
+    query = URI.encode_query(opts)
+    url = if query == "", do: changes_path(ws, proj), else: changes_path(ws, proj) <> "?" <> query
+    raw |> as() |> get(url) |> json_response(200)
+  end
+
+  defp ids(body), do: Enum.map(body["changes"], & &1["doc_id"])
+  defp by_id(body, id), do: Enum.find(body["changes"], &(&1["doc_id"] == id))
+end

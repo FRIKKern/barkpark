@@ -155,6 +155,62 @@ defmodule Barkpark.Content.EventLog do
 
   def head_event_id(_dataset, _workspace_id, _opts), do: nil
 
+  @doc """
+  One page of the changed-since cursor (`GET /v1/data/changes/:dataset`,
+  barkpark#36447): the events after `since`, oldest first, at most `limit` of
+  them, collapsed to the LAST event per `doc_id`.
+
+  Same row filter as `replay_since/4` on its two request arms — the
+  denormalised `workspace_id` (so delete tombstones survive), `type !=
+  "listener"`, `opts[:project_id]` narrowing and `DocumentAccess.scope_generic/1`
+  — so the cursor and a listen stream's `Last-Event-ID` are one id space. A
+  `nil` workspace is refused (`[]`): only an internal caller could send it and
+  this read has none.
+
+  Returns `%{events: [...], cursor: id, has_more: bool}`. `cursor` is the id of
+  the last event SCANNED (visible to the caller or not), or `since` when the
+  page is empty, so the next page starts after everything this one looked at.
+  """
+  def changes_page(dataset, since, workspace_id, opts \\ [])
+
+  def changes_page(dataset, since, workspace_id, opts)
+      when is_integer(since) and (is_binary(workspace_id) or workspace_id == :shared_only) do
+    limit = Keyword.fetch!(opts, :limit)
+
+    rows =
+      from(e in MutationEvent,
+        where: e.dataset == ^dataset and e.type != "listener" and e.id > ^since,
+        order_by: e.id,
+        limit: ^(limit + 1)
+      )
+      |> narrow_workspace(workspace_id)
+      |> narrow_project(Keyword.get(opts, :project_id))
+      |> DocumentAccess.scope_generic()
+      |> Repo.all()
+
+    page = Enum.take(rows, limit)
+
+    events =
+      page
+      |> Enum.reduce(%{}, fn e, acc -> Map.put(acc, e.doc_id, e) end)
+      |> Map.values()
+      |> Enum.sort_by(& &1.id)
+
+    %{
+      events: events,
+      cursor: if(page == [], do: since, else: List.last(page).id),
+      has_more: length(rows) > limit
+    }
+  end
+
+  def changes_page(_dataset, since, _workspace_id, _opts),
+    do: %{events: [], cursor: since, has_more: false}
+
+  defp narrow_workspace(query, :shared_only), do: where(query, [e], is_nil(e.workspace_id))
+
+  defp narrow_workspace(query, ws) when is_binary(ws),
+    do: where(query, [e], e.workspace_id == ^ws)
+
   # `opts[:project_id]` narrows the replay to one project (owner ruling #50:
   # a listen stream opened on a project URL). Absent keeps the workspace-wide
   # replay.
@@ -193,5 +249,26 @@ defmodule Barkpark.Content.EventLog do
   """
   def document_present?(doc_id, dataset) do
     Repo.exists?(from(d in Document, where: d.doc_id == ^doc_id and d.dataset == ^dataset))
+  end
+
+  @doc """
+  `document_present?/2` held to one workspace (`nil`: the shared layer), so a
+  same-named document in another tenant's same-named dataset never answers for
+  this one. The changes cursor's `deleted` flag reads it.
+  """
+  def document_present?(doc_id, dataset, nil) do
+    Repo.exists?(
+      from(d in Document,
+        where: d.doc_id == ^doc_id and d.dataset == ^dataset and is_nil(d.workspace_id)
+      )
+    )
+  end
+
+  def document_present?(doc_id, dataset, workspace_id) do
+    Repo.exists?(
+      from(d in Document,
+        where: d.doc_id == ^doc_id and d.dataset == ^dataset and d.workspace_id == ^workspace_id
+      )
+    )
   end
 end
