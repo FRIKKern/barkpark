@@ -118,19 +118,19 @@ minute. Past it even the right password gets `429 reauth_rate_limited`.
 
 ### Studio sign-in rides these accounts
 
-`GET /login` signs into Studio with email+password (+ TOTP/recovery second
-step) via `POST /login/account` + `/login/mfa`, minting the same
-`user_session` the API issues; SSO browser callbacks (OIDC/SAML) redirect
-HTML callers into `/studio` on their fresh cookie (API callers keep JSON;
-SAML ACS first 303s to `/v1/auth/saml/:slug/finish`).
-A user is a first-class Studio principal: workspace access flows from
-user-type memberships through `Tenancy.Auth.authorize/3`, and the flat
-admin surfaces accept a Default-workspace owner/admin. API-token paste and
-login tickets remain as the machine paths. **Production Studio requires a
-sign-in**: the anonymous Default-workspace demo posture is gated by
-`config :barkpark, :public_demo_studio` (dev/test true; prod opt-in via
-`BARKPARK_PUBLIC_DEMO_STUDIO=1`) — flag-off anonymous browsers redirect to
-`/login`; published papers stay world-readable regardless.
+Studio's `GET /login` uses `POST /login/account` and `/login/mfa` for
+email, password and TOTP or recovery. It issues the same `user_session`
+as the API. OIDC and SAML redirect HTML callers to Studio and return JSON
+to API callers. The SAML ACS sets a 60-second binding cookie on its 303 to
+`/v1/auth/saml/:slug/finish`. Finish consumes the handle and checks the
+cookie's hash in the encrypted payload. Following the 303 without a cookie
+jar returns 401.
+Studio uses user-type memberships (`Tenancy.Auth.authorize/3`). Flat admin
+surfaces accept Default-workspace owners and admins. API-token paste and
+login tickets serve machine callers. **Production Studio requires sign-in.**
+`config :barkpark, :public_demo_studio` enables the anonymous Default-workspace
+demo (dev/test true; prod opt-in via `BARKPARK_PUBLIC_DEMO_STUDIO=1`).
+Otherwise anonymous browsers go to `/login`. Published papers stay public.
 
 The machine path is the one-click login ticket (dwb-7):
 `POST /v1/auth/login-tickets` (bearer) mints a single-use 60s ticket bound
