@@ -3539,6 +3539,7 @@ defmodule Barkpark.Content.Query do
     |> where([d], d.doc_id == ^doc_id and d.type == ^type)
     |> scope_to_dataset(dataset, opts)
     |> scope_to_workspace_or_global(workspace_id, project_id)
+    |> maybe_match_exact_project(opts[:exact_project], project_id)
     |> maybe_scope_to_owner(type, dataset, opts)
     |> maybe_scope_to_grants(opts)
     |> maybe_lock_document(opts[:for_update])
@@ -3548,6 +3549,13 @@ defmodule Barkpark.Content.Query do
       doc -> {:ok, doc}
     end
   end
+
+  defp maybe_match_exact_project(query, true, nil), do: where(query, [d], is_nil(d.project_id))
+
+  defp maybe_match_exact_project(query, true, project_id),
+    do: where(query, [d], d.project_id == ^project_id)
+
+  defp maybe_match_exact_project(query, _exact_project, _project_id), do: query
 
   defp maybe_lock_document(query, true), do: lock(query, "FOR UPDATE")
   defp maybe_lock_document(query, _), do: query

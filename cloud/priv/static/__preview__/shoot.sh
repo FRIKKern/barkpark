@@ -15,28 +15,10 @@
 # Bare ./shoot.sh keeps the ORIGINAL full-matrix behavior (every scenario ×
 # light/dark × 1440/768, evergreen identity, evergreen filenames unchanged).
 #
-# WHY the poll-kill wrapper: this host's Chrome reliably WRITES each PNG and then
-# HANGS instead of exiting, so the old synchronous `--timeout=15000` path paid
-# the full 15s per shot even though the screenshot landed in ~3.6s. shot() now
-# backgrounds Chrome, polls for the PNG to SETTLE (two equal non-zero sizes),
-# and force-kills the moment it does — measured 89s→17s for a 4-shot batch,
-# ~3.6s for a single shot. (macOS has no timeout(1), so this is hand-rolled.)
-#
-# WHY the reap watchdog (charter GR99): the poll-kill above bounded only the
-# PNG-settle poll, never the REAP, and this harness wedged FOUR times across
-# waves — ~28min, 7h18m, 7h46m, 10h30m+ — always in the same place. `sample` on
-# a live wedged run: 2395 of ~2400 stack frames in __wait4, i.e. blocked in
-# `wait "$cpid"`, PAST the SIGTERM, so the following `kill -9` this file used to
-# call "a guaranteed KILL" was unreachable code. bash `wait` has no timeout, so
-# only an EXTERNAL watchdog can bound it — see the reap block in shot().
-#
-# CLEANING UP AFTER A WEDGE — USE reap-orphans.sh, NOT A pkill SWEEP. The
-# watchdog above is scoped to processes THIS run spawned. For the leftovers a
-# wedged or killed run leaves on the host, run ./reap-orphans.sh (dry run by
-# default, --kill to act). It matches on a SIGNATURE plus PPID=1 plus an
-# elapsed floor, never on a name or a port: a broad `headless|serve.mjs` sweep
-# once killed a two-minute-old serve.mjs belonging to a CONCURRENT sibling
-# worktree, silently corrupting that run. Many sessions share this checkout.
+# Chrome can finish writing the PNG and then hang. shoot-chrome.mjs polls for
+# two equal, non-zero sizes, then closes the detached Chrome group. Both the
+# screenshot poll and the reap are bounded. For orphans from an externally
+# killed run, use reap-orphans.sh, which checks the command, parent and age.
 #
 # THE HARNESS'S OWN FALSE-GREEN CLASSES, now guarded (charter GR98). Each of
 # these shipped a full-looking matrix that was wrong:
@@ -60,7 +42,7 @@
 #           mock.js — `grep -n 'BP_THEME_KEY, accent' mock.js`) and -<name>
 #           to the filename. Unset ⇒ one pass, no ?accent=, filenames unchanged.
 #   REAP_BUDGET  seconds the watchdog gives one Chrome reap before killing the
-#           process TREE (default: 10).
+#           process group (default: 10).
 #   OUT_REUSE=1  silence the "$OUT already holds N PNGs" notice. It is only a
 #           notice — a CONCURRENT run is refused by the lock, always.
 #
@@ -205,7 +187,7 @@ SCEN_MODAL="$(printf '%s\n' "$SCEN_TABLE" | cut -d$'\x1f' -f6 | grep -c . || tru
 ORPHANED="$(printf '%s\n' "$SCEN_TABLE" | awk -F$'\x1f' '$1 ~ /^account-modal/ && $6 == "" { print $1 }')"
 if [[ -n "$ORPHANED" ]]; then
   echo "!! shoot.sh: scenario(s) named account-modal* declare NO \`modal\` field in scenarios.mjs:" >&2
-  printf '   %s\n' $ORPHANED >&2
+  printf '%s\n' "$ORPHANED" | sed 's/^/   /' >&2
   echo "   Before task-5ffdec2b609404bc this script opened the account modal for every" >&2
   echo "   account-modal* name. It no longer does — the field is the contract. Without it" >&2
   echo "   these scenarios shoot the BARE SHELL under a filename promising a dialog." >&2
@@ -227,7 +209,7 @@ if [[ -n "${SCEN:-}" ]]; then
   WANT_SCEN=" ${SCEN//,/ } "
   unknown=""
   for want in ${SCEN//,/ }; do
-    if [[ " $(printf '%s ' $ALL_SCEN)" != *" $want "* ]]; then unknown="$unknown $want"; fi
+    if [[ " ${ALL_SCEN//$'\n'/ } " != *" $want "* ]]; then unknown="$unknown $want"; fi
   done
   if [[ -n "$unknown" ]]; then
     echo "!! shoot.sh: SCEN names match no scenario:$unknown" >&2
@@ -297,12 +279,18 @@ echo $$ > "$LOCK"
 # The lock and the server both have to be released however we exit — including
 # the loud aborts below, which are new exit paths.
 cleanup() {
+  if [[ -n "${SHOT_PID:-}" ]]; then
+    kill "$SHOT_PID" 2>/dev/null || true
+    wait "$SHOT_PID" 2>/dev/null || true
+  fi
   # kill + wait, so bash's "Terminated" job notice never lands in a consumer's
   # captured output (the wait reaps the child inside cleanup, silently).
   if [[ -n "${SERVER_PID:-}" ]]; then kill "$SERVER_PID" 2>/dev/null || true; wait "$SERVER_PID" 2>/dev/null || true; fi
   if [[ "$(cat "$LOCK" 2>/dev/null || true)" == "$$" ]]; then rm -f "$LOCK"; fi
 }
 trap cleanup EXIT
+trap 'cleanup; trap - EXIT INT; kill -s INT "$$"' INT
+trap 'cleanup; trap - EXIT TERM; kill -s TERM "$$"' TERM
 
 # Not a refusal — a disclosure. Stale PNGs in $OUT are fine, but you should know
 # they are there, because THIS run only reports the shots it actually took.
@@ -370,14 +358,6 @@ echo ">> browser axis  Blink — 1 of 3 engine families (Blink · Gecko · WebKi
 echo ">> Shooting into: $OUT"
 echo ">> Census (derived from scenarios.mjs): $SCEN_DEEP of $SCEN_TOTAL scenarios carry a deepLink; $SCEN_MODAL declare a modal driver"
 
-# Portable file size (macOS `stat -f%z`, GNU `stat -c%s`), 0 if absent.
-# GNU FIRST, BSD second — never the reverse. On GNU coreutils `-f` means
-# FILESYSTEM status, so `stat -f %s` SUCCEEDS on Linux with a block-count
-# report instead of failing, and a BSD-first `||` chain never reaches the
-# GNU form. BSD stat rejects `-c` outright, so GNU-first fails loudly on the
-# wrong platform instead of quietly.
-png_size() { stat -c%s "$1" 2>/dev/null || stat -f%z "$1" 2>/dev/null || echo 0; }
-
 # Is the preview server still answering? Checked ONCE at boot was not enough:
 # when node died mid-run every remaining shot captured Chrome's
 # ERR_CONNECTION_REFUSED page — non-zero bytes, so the old size-only gate
@@ -391,12 +371,6 @@ server_alive() {
 SHOTS_OK=0
 SHOTS_FAILED=0
 
-# fd 3 is the REAL stderr. The reap watchdog silences its own fd 2 so bash's
-# "Terminated: 15 sleep" job notice — emitted every single shot, once the
-# watchdog is retired early — does not bury the honest failures in this log.
-# Its own alarm still has to be seen, so that goes to fd 3.
-exec 3>&2
-
 shot() {
   local scen="$1" theme="$2" width="$3" deep="${4:-}" accent="${5:-}" spath="${6:-}" ssearch="${7:-}" sheight="${8:-}" smodal="${9:-}"
   # The viewport HEIGHT. 1000 is the shipped default and stays the default for
@@ -406,7 +380,7 @@ shot() {
   # field-shift would otherwise hand this a scenario NAME and shoot 1000 anyway.
   if [[ -n "$sheight" && ! "$sheight" =~ ^[0-9]+$ ]]; then
     echo "!! shoot.sh: scenario '$scen' produced shotHeight '$sheight' (not a number)." >&2
-    echo "!! The scenario table split misaligned — check the \\x1f join, not a tab." >&2
+    printf '%s\n' '!! The scenario table split misaligned — check the \x1f join, not a tab.' >&2
     exit 1
   fi
   local height="${sheight:-1000}"
@@ -448,7 +422,7 @@ shot() {
   # script would print "ok". Abort instead of shipping a lying PNG.
   if [[ -n "$spath" && "$spath" != /* ]]; then
     echo "!! shoot.sh: scenario '$scen' produced pathname '$spath' (no leading /)." >&2
-    echo "!! The scenario table split misaligned — check the \\x1f join, not a tab." >&2
+    printf '%s\n' '!! The scenario table split misaligned — check the \x1f join, not a tab.' >&2
     exit 1
   fi
   if [[ -n "$accent_q" && "${url%%#*}" != *"accent=$accent"* ]]; then
@@ -458,14 +432,8 @@ shot() {
     exit 1
   fi
   local png="$OUT/${scen}-${theme}-${width}${accent_sfx}.png"
-  # Fresh --user-data-dir per shot dodges the shared-profile lock (the local
-  # Chrome-drive gotcha) and keeps runs hermetic.
-  local profile
-  profile="$(mktemp -d)"
   rm -f "$png"
-  # Background Chrome, then poll — it writes the PNG and HANGS, so we can't wait
-  # on it exiting. See the header note for the measured win.
-  "$CHROME_BIN" \
+  node "$HERE/shoot-chrome.mjs" "$CHROME_BIN" "$png" 15000 "$REAP_BUDGET" \
     --headless=new \
     --disable-gpu \
     --no-sandbox \
@@ -473,60 +441,16 @@ shot() {
     --hide-scrollbars \
     --no-first-run \
     --no-default-browser-check \
-    --user-data-dir="$profile" \
     --force-device-scale-factor=2 \
     --window-size="${width},${height}" \
     --virtual-time-budget=5000 \
     --timeout=15000 \
     --screenshot="$png" \
-    "$url" >/dev/null 2>&1 &
-  local cpid=$!
-  # Poll every 100ms; kill Chrome the instant the PNG has SETTLED (two equal,
-  # non-zero sizes — so we never grab a half-flushed file). Hard cap at 15s so a
-  # genuinely stuck shot can't wedge the whole run.
-  local waited=0 last=-1 cur
-  while (( waited < 15000 )); do
-    if [[ -f "$png" ]]; then
-      cur="$(png_size "$png")"
-      if [[ "$cur" -gt 0 && "$cur" == "$last" ]]; then break; fi
-      last="$cur"
-    fi
-    # Chrome exited on its own (rare on this host, but honor it).
-    kill -0 "$cpid" 2>/dev/null || break
-    sleep 0.1
-    waited=$((waited + 100))
-  done
-  # ── Reap, WATCHDOGGED ──────────────────────────────────────────────────────
-  # TERM, then wait. The `wait` is the wedge: bash has no wait-with-timeout, and
-  # a Chrome that ignores TERM parks this script in __wait4 forever (four
-  # measured wedges, up to 10h30m — the `kill -9` below is unreachable until
-  # `wait` returns, so it never saved anyone). macOS has no timeout(1), so the
-  # bound has to come from OUTSIDE the wait: a watchdog that outlives it.
-  #
-  # It kills the process TREE. `pkill -9 -P` is NOT optional — a version that
-  # killed only $cpid demonstrably left an orphaned renderer behind. Both kills
-  # are scoped to a pid THIS script launched; never a broad pattern, because a
-  # foreign shoot.sh may be running on the same host.
-  kill "$cpid" 2>/dev/null || true
-  (
-    exec 2>/dev/null # only bash's job notice for our own sleep; alarm goes to fd 3
-    sleep "$REAP_BUDGET"
-    if kill -0 "$cpid"; then
-      echo "  !! watchdog: chrome $cpid ignored TERM for ${REAP_BUDGET}s — killing tree" >&3
-      echo "  !!   binary: $CHROME_BIN" >&3
-      echo "  !!   shot:   ${scen}/${theme}/${width}${accent_sfx}" >&3
-      pkill -9 -P "$cpid" || true
-      kill -9 "$cpid" || true
-    fi
-  ) &
-  local wd=$!
-  wait "$cpid" 2>/dev/null || true
-  # Retire the watchdog and its own sleep, so a fast shot leaves nothing behind.
-  pkill -P "$wd" 2>/dev/null || true
-  kill "$wd" 2>/dev/null || true
-  wait "$wd" 2>/dev/null || true
-  kill -9 "$cpid" 2>/dev/null || true
-  rm -rf "$profile"
+    "$url" &
+  SHOT_PID=$!
+  local captured=0
+  if wait "$SHOT_PID"; then captured=1; fi
+  SHOT_PID=
   # Size alone is NOT proof: an ERR_CONNECTION_REFUSED page is a perfectly
   # healthy non-empty PNG. Re-check the server before calling this shot good.
   if ! server_alive; then
@@ -536,7 +460,7 @@ shot() {
     echo "!! Aborting: $SHOTS_OK shot(s) before this point are usable, this one is not." >&2
     exit 1
   fi
-  if [[ "$(png_size "$png")" -gt 0 ]]; then
+  if (( captured )); then
     SHOTS_OK=$((SHOTS_OK + 1))
     echo "  ok  $(basename "$png")"
   else
@@ -547,10 +471,10 @@ shot() {
     # and the log said only `!! failed: <scenario>` eight times — which reads as
     # "the app is broken" and sent a whole wave looking at app.js. Which binary
     # wrote nothing, and for how long, is the fact that ends that search.
-    echo "  !! failed: ${scen}/${theme}/${width}${accent_sfx} — no PNG after ${waited}ms"
+    echo "  !! failed: ${scen}/${theme}/${width}${accent_sfx} — no usable PNG"
     echo "  !!   binary: $CHROME_BIN"
     if (( SHOTS_FAILED == 1 )); then
-      echo "  !!   This binary wrote NO PNG inside the ${waited}ms poll — a hang, not a crash."
+      echo "  !!   This shot produced no usable PNG within the 15s capture budget."
       echo "  !!   Measured on macOS 2026-09-20: /Applications/Google Chrome.app and"
       echo "  !!   playwright's FULL chromium-* Chrome for Testing both hang here under"
       echo "  !!   --headless=new --screenshot; only the playwright HEADLESS SHELL writes."

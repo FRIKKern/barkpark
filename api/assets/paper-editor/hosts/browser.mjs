@@ -2,7 +2,7 @@ import { execFileSync } from "node:child_process";
 import { once } from "node:events";
 import { homedir } from "node:os";
 import { join } from "node:path";
-import { openChromeProcess } from "./chrome-process.mjs";
+import { openChromeProcess } from "../../../../tooling/chrome/process.mjs";
 import { DevtoolsSocket } from "./devtools-socket.mjs";
 
 export const CHROME_VERSION = "148.0.7778.167";

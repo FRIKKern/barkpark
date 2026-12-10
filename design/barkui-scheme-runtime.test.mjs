@@ -22,7 +22,6 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { spawn } from "node:child_process";
 import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -30,6 +29,8 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { ARTIFACTS, loadThemes } from "./emit.mjs";
 import { barkuiSkins } from "./emit/barkui.mjs";
 import { paintedContrast, paintedOklch } from "./derive.mjs";
+import { chromeProfile, closeChrome, spawnChrome } from "../tooling/chrome/process.mjs";
+import { proveChromeFailure } from "../tooling/chrome/failure-proof.mjs";
 
 const REPO = join(dirname(fileURLToPath(import.meta.url)), "..");
 const SHEET = readFileSync(join(REPO, "api/priv/barkui/tokens.css"), "utf8");
@@ -122,32 +123,51 @@ document.getElementById("out").textContent = JSON.stringify({ systemDark: matchM
 </script></body></html>`;
 }
 
-function dumpDom(chrome, file, systemDark, preferredContrast = 2, forcedColors = false) {
-  const dir = mkdtempSync(join(tmpdir(), "barkui-scheme-"));
-  const args = [
+async function withDumpChrome(chrome, args, run) {
+  const profile = chromeProfile("barkui-scheme-");
+  const child = spawnChrome(chrome, [
     "--headless=new", "--disable-gpu", "--no-sandbox", "--no-first-run", "--no-default-browser-check",
-    `--user-data-dir=${dir}`, `--blink-settings=preferredColorScheme=${systemDark ? 0 : 1},preferredContrast=${preferredContrast}`,
+    ...args,
+  ], { profile, stdio: ["ignore", "pipe", "ignore"] });
+  try {
+    return await run(child, profile);
+  } finally {
+    await closeChrome(child);
+  }
+}
+
+async function dumpDom(chrome, file, systemDark, preferredContrast = 2, forcedColors = false) {
+  return withDumpChrome(chrome, [
+    `--blink-settings=preferredColorScheme=${systemDark ? 0 : 1},preferredContrast=${preferredContrast}`,
     ...(forcedColors ? ["--force-high-contrast"] : []),
     "--dump-dom", pathToFileURL(file).href,
-  ];
-  return new Promise((resolve, reject) => {
-    const child = spawn(chrome, args, { stdio: ["ignore", "pipe", "ignore"] });
+  ], async (child) => {
     let out = "";
+    child.stdout.setEncoding("utf8");
     child.stdout.on("data", (d) => { out += d; });
-    const timer = setTimeout(() => { child.kill("SIGKILL"); reject(new Error(`Chrome did not finish in 60 s (${chrome})`)); }, 60_000);
-    child.on("error", (e) => { clearTimeout(timer); reject(e); });
-    child.on("close", () => {
+    let timer;
+    try {
+      await new Promise((resolve, reject) => {
+        timer = setTimeout(() => reject(new Error(`Chrome did not finish in 60 s (${chrome})`)), 60_000);
+        child.once("error", reject);
+        child.once("close", resolve);
+      });
+    } finally {
       clearTimeout(timer);
-      rmSync(dir, { recursive: true, force: true });
-      const m = /<pre id="out">([^<]*)<\/pre>/.exec(out);
-      if (!m) return reject(new Error(`no result in Chrome's DOM dump (${out.length} bytes)`));
-      resolve(JSON.parse(m[1].replace(/&quot;/g, '"').replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&amp;/g, "&")));
-    });
+    }
+    const m = /<pre id="out">([^<]*)<\/pre>/.exec(out);
+    if (!m) throw new Error(`no result in Chrome's DOM dump (${out.length} bytes)`);
+    return JSON.parse(m[1].replace(/&quot;/g, '"').replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&amp;/g, "&"));
   });
 }
 
 const chrome = findChrome();
 const skip = !chrome && !process.env.CI ? "no Chrome found; set BARKUI_CHROME to run this locally" : false;
+
+test("BarkUI releases Chrome and its profile when a run throws", { skip }, async () => {
+  assert.ok(chrome, "no Chrome found under CI: install google-chrome or set BARKUI_CHROME");
+  await proveChromeFailure((fail, wrapChrome) => withDumpChrome(wrapChrome(chrome), ["about:blank"], fail));
+});
 
 test("BarkUI sheet: the scheme reaches skins on any element, under both namings, and the system setting is the default", { skip }, async () => {
   assert.ok(chrome, "no Chrome found under CI: install google-chrome or set BARKUI_CHROME");

@@ -17,11 +17,14 @@ import type {
 export { createClient } from './client'
 export { BarkifactConflictError } from './barkifacts'
 export type {
+  BarkifactBinaryFile,
   BarkifactCapabilities,
   BarkifactCapabilitiesInput,
   BarkifactCapabilityName,
   BarkifactDeleteResult,
   BarkifactDetail,
+  BarkifactFileContent,
+  BarkifactFileInput,
   BarkifactFileMetadata,
   BarkifactListOptions,
   BarkifactListResult,

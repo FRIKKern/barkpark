@@ -13,7 +13,6 @@
 .github/workflows/bp-graph-drift.yml	CONDITIONAL
 .github/workflows/breakglass-watch.yml	ALWAYS
 .github/workflows/ci.yml	CONDITIONAL
-.github/workflows/cli-release-cadence.yml	CONDITIONAL
 .github/workflows/cloud.yml	ALWAYS
 .github/workflows/compose-smoke.yml	ALWAYS
 .github/workflows/connectors.yml	CONDITIONAL

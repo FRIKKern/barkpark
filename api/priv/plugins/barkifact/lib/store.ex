@@ -6,7 +6,7 @@ defmodule Barkpark.Plugins.Barkifact.Store do
   alias Barkpark.Repo
   alias Barkpark.Content.{Broadcast, Document, Revision, Writer}
   alias Barkpark.ManagedRuntime.WriteAdmission.Door
-  alias Barkpark.Plugins.Barkifact.Input
+  alias Barkpark.Plugins.Barkifact.{Files, Input}
 
   @type_name "barkifact"
   @cursor_salt "barkifact list"
@@ -32,7 +32,8 @@ defmodule Barkpark.Plugins.Barkifact.Store do
   def fetch(scope, id), do: scoped_id(scope, id) |> find()
 
   def publish(scope, params) do
-    with {:ok, title, content} <- Input.document(params, %Document{}) do
+    with {:ok, title, content} <- Input.document(params, %Document{}),
+         {:ok, content, refs} <- Files.store(content, scope) do
       id = :crypto.strong_rand_bytes(16) |> Base.url_encode64(padding: false)
 
       attrs = %{
@@ -57,21 +58,29 @@ defmodule Barkpark.Plugins.Barkifact.Store do
         |> Repo.insert()
         |> record(scope, "publish", nil)
       end)
+      |> Files.keep_or_discard(refs, scope)
     end
   end
 
   def update(scope, id, params) do
-    write(fn ->
-      with {:ok, doc} <- lock_document(scope, id),
-           :ok <- check_revision(doc, params["ifRev"]),
-           {:ok, title, content} <- Input.document(params, doc) do
-        doc
-        |> Document.changeset(%{title: title, content: content, rev: Writer.generate_rev()})
-        |> Ecto.Changeset.put_change(:plugin_managed, true)
-        |> Repo.update()
-        |> record(scope, "publish", doc.rev)
-      end
-    end)
+    # Blobs are written before the transaction, from a read at the same
+    # revision; the locked read below must still hold that revision.
+    with {:ok, doc} <- fetch(scope, id),
+         :ok <- check_revision(doc, params["ifRev"]),
+         {:ok, title, content} <- Input.document(params, doc),
+         {:ok, content, refs} <- Files.store(content, scope) do
+      write(fn ->
+        with {:ok, doc} <- lock_document(scope, id),
+             :ok <- check_revision(doc, params["ifRev"]) do
+          doc
+          |> Document.changeset(%{title: title, content: content, rev: Writer.generate_rev()})
+          |> Ecto.Changeset.put_change(:plugin_managed, true)
+          |> Repo.update()
+          |> record(scope, "publish", doc.rev)
+        end
+      end)
+      |> Files.keep_or_discard(refs, scope)
+    end
   end
 
   def delete(scope, id) do
@@ -81,6 +90,14 @@ defmodule Barkpark.Plugins.Barkifact.Store do
         %{doc | plugin_managed: true} |> Repo.delete() |> record(scope, "delete", doc.rev)
       end
     end)
+    |> case do
+      {:ok, deleted} = ok ->
+        Files.delete_document(deleted, scope)
+        ok
+
+      error ->
+        error
+    end
   end
 
   def versions(scope, id) do
@@ -119,7 +136,21 @@ defmodule Barkpark.Plugins.Barkifact.Store do
       title: d.title,
       inserted_at: d.inserted_at,
       updated_at: d.updated_at,
-      entry_size: fragment("COALESCE(octet_length(?->>'entry'), 0)", d.content),
+      entry_size:
+        fragment(
+          """
+          COALESCE(
+            (SELECT (file->>'size')::bigint
+             FROM jsonb_array_elements(COALESCE(NULLIF(?->'files', 'null'::jsonb), '[]'::jsonb)) AS file
+             WHERE file->>'path' = 'index.html'
+             LIMIT 1),
+            octet_length(?->>'entry'),
+            0
+          )
+          """,
+          d.content,
+          d.content
+        ),
       content: %{
         "description" => fragment("?->>'description'", d.content),
         "icon" => fragment("?->>'icon'", d.content),
@@ -128,7 +159,7 @@ defmodule Barkpark.Plugins.Barkifact.Store do
           fragment(
             """
             ARRAY(
-              SELECT file - 'text'
+              SELECT file - 'text' - 'assetRef'
               FROM jsonb_array_elements(COALESCE(NULLIF(?->'files', 'null'::jsonb), '[]'::jsonb))
                 WITH ORDINALITY AS files(file, position)
               WHERE file->>'path' IS DISTINCT FROM 'index.html'

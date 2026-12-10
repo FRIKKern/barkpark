@@ -65,6 +65,8 @@
 #
 # Exit: 0 = a human-visible issue now exists (created or commented).
 #       1 = the alert could NOT be delivered (loudly).
+# With --resolve, post CI_FAILURE_DETAIL as a comment and close the matching
+# open issue. Exit 0 if there is no match, or 1 if lookup, comment or close fails.
 #
 # Env: GITHUB_TOKEN GITHUB_REPOSITORY (required)
 #      CI_FAILURE_ASSIGNEE (login to route to — a NEW issue, or an existing one
@@ -87,6 +89,12 @@ die() { # die <message> — the LOUD degrade path
 warn() { # warn <message> — the alarm exists but did not reach a named human
   printf '::warning title=CI failure filed but NOT routed::%s\n' "$1" >&2
 }
+
+case "$#:${1-}" in
+  0:) mode=report ;;
+  1:--resolve) mode=resolve ;;
+  *) die "usage: $0 [--resolve]" ;;
+esac
 
 api_url="${GITHUB_API_URL:-https://api.github.com}"
 server_url="${GITHUB_SERVER_URL:-https://github.com}"
@@ -158,23 +166,6 @@ api() { # api <method> <path> [json_body] → echoes HTTP status, body in $body_
   curl "${args[@]}" "$api_url$path" 2>/dev/null || printf '000'
 }
 
-context="$(jq -n \
-  --arg workflow "$workflow" \
-  --arg job "${GITHUB_JOB:-}" \
-  --arg event "${GITHUB_EVENT_NAME:-}" \
-  --arg ref "${GITHUB_REF_NAME:-}" \
-  --arg sha "${GITHUB_SHA:-}" \
-  --arg run_url "$run_url" \
-  --arg detail "$detail" \
-  -r '
-    "- workflow: `\($workflow)`\n" +
-    "- job: `\($job)`\n" +
-    "- trigger: `\($event)`\n" +
-    "- ref: `\($ref)` @ `\($sha)`\n" +
-    "- run: \($run_url)\n" +
-    (if $detail == "" then "" else "\n\($detail)\n" end)
-  ')"
-
 # ---------------------------------------------------------------------------
 # Is this condition already reported? One open issue per key.
 # ---------------------------------------------------------------------------
@@ -201,11 +192,44 @@ existing_row="$(jq -r --arg title "$title" --arg esc "$escalated_label" \
           | select((.title // "") == $title
                    or ((.title // "") | startswith($title + " [ESCALATED")))
           | "\(.number)\t\((.assignees // []) | length)\t\(.comments // 0)\t\(.created_at // "")\t\(if ((.labels // []) | map(.name // .) | index($esc)) == null then "no" else "yes" end)\t\(((.labels // []) | map(.name // .) | join(",")))" ] | first // empty
-   else empty end' "$body_file" 2>/dev/null)"
+   else error("expected an issue list") end' "$body_file" 2>/dev/null)" \
+  || die "could not parse the GitHub API response listing open '$label' issues"
 IFS=$'\t' read -r existing existing_assignees existing_comments existing_created \
   existing_escalated existing_labels <<<"$existing_row"
 existing_comments="${existing_comments:-0}"
 existing_escalated="${existing_escalated:-no}"
+
+if [ "$mode" = resolve ]; then
+  [ -n "$existing" ] || exit 0
+
+  # Comment first so a failed comment leaves the open issue available to retry.
+  comment="$(jq -n --arg body "${detail:-The condition has cleared.}" '{body: $body}')" \
+    || die "could not build the resolution comment for issue #$existing"
+  status="$(api POST "/repos/$repo/issues/$existing/comments" "$comment")"
+  [ "$status" = 201 ] || die "GitHub API returned HTTP $status posting the resolution comment on issue #$existing: $(head -c 400 "$body_file")"
+
+  status="$(api PATCH "/repos/$repo/issues/$existing" '{"state":"closed","state_reason":"completed"}')"
+  [ "$status" = 200 ] || die "GitHub API returned HTTP $status closing issue #$existing: $(head -c 400 "$body_file")"
+  printf 'closed issue #%s (%s)\n' "$existing" "$title"
+  exit 0
+fi
+
+context="$(jq -n \
+  --arg workflow "$workflow" \
+  --arg job "${GITHUB_JOB:-}" \
+  --arg event "${GITHUB_EVENT_NAME:-}" \
+  --arg ref "${GITHUB_REF_NAME:-}" \
+  --arg sha "${GITHUB_SHA:-}" \
+  --arg run_url "$run_url" \
+  --arg detail "$detail" \
+  -r '
+    "- workflow: `\($workflow)`\n" +
+    "- job: `\($job)`\n" +
+    "- trigger: `\($event)`\n" +
+    "- ref: `\($ref)` @ `\($sha)`\n" +
+    "- run: \($run_url)\n" +
+    (if $detail == "" then "" else "\n\($detail)\n" end)
+  ')"
 
 if [ -n "$existing" ] && [ "$existing_escalated" = yes ]; then
   # ALREADY ESCALATED — the terminal state. The issue is open, retitled with the

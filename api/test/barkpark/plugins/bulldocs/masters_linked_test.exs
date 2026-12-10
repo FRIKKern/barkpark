@@ -12,6 +12,7 @@ defmodule Barkpark.Plugins.Bulldocs.MastersLinkedTest do
   alias Barkpark.Plugins.Bulldocs.Masters
   alias Barkpark.PortableDoc.Render
   alias Barkpark.QueryCounter
+  alias Barkpark.Tenancy
   alias Barkpark.TenancyFixtures
 
   @dataset "production"
@@ -25,11 +26,11 @@ defmodule Barkpark.Plugins.Bulldocs.MastersLinkedTest do
     ]
   }
 
-  defp seed_paper!(blocks, scope) do
+  defp seed_paper!(blocks, scope, dataset \\ @dataset) do
     slug = "linked-#{System.unique_integer([:positive])}"
 
     attrs =
-      Barkpark.LabelFixtures.paper_attrs(%{slug: slug, blocks: blocks})
+      Barkpark.LabelFixtures.paper_attrs(%{slug: slug, blocks: blocks, dataset: dataset})
       |> Map.merge(Map.new(scope, fn {k, v} -> {Atom.to_string(k), v} end))
 
     {:ok, paper} = Content.upsert_paper(attrs)
@@ -46,12 +47,12 @@ defmodule Barkpark.Plugins.Bulldocs.MastersLinkedTest do
   defp request_id, do: Ecto.UUID.generate()
 
   # A master saved from a real paper (the editor's own door).
-  defp master!(ctx, node \\ @section, title \\ "Pricing") do
+  defp master!(ctx, node \\ @section, title \\ "Pricing", dataset \\ @dataset) do
     {slug, paper} =
-      seed_paper!([node], workspace_id: ctx.ws.id, project_id: ctx.project.id)
+      seed_paper!([node], [workspace_id: ctx.ws.id, project_id: ctx.project.id], dataset)
 
     {:ok, master} =
-      Masters.save_master(slug, node["id"], @dataset, [title: title] ++ scope_opts(paper))
+      Masters.save_master(slug, node["id"], dataset, [title: title] ++ scope_opts(paper))
 
     master
   end
@@ -609,6 +610,39 @@ defmodule Barkpark.Plugins.Bulldocs.MastersLinkedTest do
   end
 
   describe "master delete refusal" do
+    @tag :requires_plugins
+    test "dataset teardown deletes a master and its live instances", ctx do
+      {:ok, dataset} = Tenancy.create_dataset(ctx.project, %{slug: "preview", name: "Preview"})
+      master = master!(ctx, @section, "Pricing", dataset.slug)
+      scope = scope_opts(master)
+      blocks = [ref("r1", Masters.master_id(master))]
+      {slug_a, instance_a} = seed_paper!(blocks, scope, dataset.slug)
+      {slug_b, instance_b} = seed_paper!(blocks, scope, dataset.slug)
+      assert Masters.live_instances(master) == Enum.sort([slug_a, slug_b])
+
+      assert {:error, {:halted, _} = reason} =
+               Content.delete_document(master.doc_id, master.type, dataset.slug, scope)
+
+      assert %{status: 409} = Errors.to_envelope({:error, reason})
+      assert {:ok, %{documents: 4}} = Tenancy.delete_dataset(dataset)
+      refute Repo.get(Tenancy.Dataset, dataset.id)
+      refute Repo.get(Content.Document, master.id)
+      refute Repo.get(Content.Document, instance_a.id)
+      refute Repo.get(Content.Document, instance_b.id)
+    end
+
+    @tag :requires_plugins
+    test "workspace teardown deletes a master and its live instance", ctx do
+      master = master!(ctx)
+      {slug, instance} = seed_paper!([ref("r1", Masters.master_id(master))], scope_opts(master))
+      assert Masters.live_instances(master) == [slug]
+
+      assert {:ok, _} = Tenancy.delete_workspace(ctx.ws)
+      refute Repo.get(Tenancy.Workspace, ctx.ws.id)
+      refute Repo.get(Content.Document, master.id)
+      refute Repo.get(Content.Document, instance.id)
+    end
+
     # Plugins-off: the bulldocs plugin owns the paper schema, its fences and its routes
     @tag :requires_plugins
     test "deleting a master with live instances is refused 409 listing the instance ids", ctx do

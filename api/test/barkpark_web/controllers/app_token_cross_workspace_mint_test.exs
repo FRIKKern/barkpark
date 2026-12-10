@@ -51,7 +51,8 @@ defmodule BarkparkWeb.AppTokenCrossWorkspaceMintTest do
   test "an admin token bound to B cannot mint into A, and seats nobody there",
        %{ws_a: ws_a, admin_b: admin_b} do
     mail = email()
-    conn = mint(admin_b, %{email: mail, workspace: ws_a.slug})
+    # Declaring the seat changes nothing: the bearer's own reach comes first.
+    conn = mint(admin_b, %{email: mail, workspace: ws_a.slug, provision_seat: true})
 
     assert conn.status == 422, conn.resp_body
     assert tokens_in(ws_a.id) == []
@@ -60,7 +61,7 @@ defmodule BarkparkWeb.AppTokenCrossWorkspaceMintTest do
 
   test "the same bearer still mints into the workspace it administers (positive control)",
        %{ws_b: ws_b, admin_b: admin_b} do
-    conn = mint(admin_b, %{email: email(), workspace: ws_b.slug})
+    conn = mint(admin_b, %{email: email(), workspace: ws_b.slug, provision_seat: true})
 
     assert conn.status == 201, conn.resp_body
     assert Jason.decode!(conn.resp_body)["workspace_id"] == ws_b.id

@@ -62,7 +62,7 @@
 // Opt-in, not in `npm test`, for the same reason.
 
 import { readFileSync, readdirSync, writeFileSync, mkdtempSync, existsSync } from "node:fs";
-import { dumpChromeDom } from "../paper-editor/hosts/chrome-process.mjs";
+import { dumpChromeDom } from "../../../tooling/chrome/process.mjs";
 import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
 import { tmpdir, homedir } from "node:os";

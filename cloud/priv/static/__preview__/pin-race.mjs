@@ -94,9 +94,8 @@
 import http from "node:http";
 import net from "node:net";
 import fs from "node:fs";
-import os from "node:os";
 import path from "node:path";
-import { spawn } from "node:child_process";
+import { chromeProfile, closeChrome, spawnChrome } from "./chrome-process.mjs";
 import { fileURLToPath } from "node:url";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -331,12 +330,11 @@ async function main() {
   const chromeBin = findChrome();
   const out = { instrument: "pin-race", startedAt: new Date().toISOString(), port, legs: {} };
 
-  let server = null, chrome = null, profile = null, cdp = null;
+  let server = null, chrome = null, cdp = null;
   const teardown = async () => {
     if (cdp) cdp.close();
-    if (chrome && chrome.pid != null) { try { chrome.kill("SIGKILL"); } catch { /* gone */ } }
+    await closeChrome(chrome);
     if (server) await new Promise((r) => server.close(r));
-    if (profile) { try { fs.rmSync(profile, { recursive: true, force: true }); } catch { /* best effort */ } }
   };
   const refuse = async (why) => {
     await teardown();
@@ -368,13 +366,13 @@ async function main() {
     process.stdout.write(">> server   http://127.0.0.1:" + port + " (app.js " + out.appJsBytes + " B, verbatim)\n");
     process.stdout.write(">> chrome   " + chromeBin + "\n");
 
-    profile = fs.mkdtempSync(path.join(os.tmpdir(), "pin-race-"));
-    chrome = spawn(chromeBin, [
+    const profile = chromeProfile("pin-race-");
+    chrome = spawnChrome(chromeBin, [
       "--headless=new", "--disable-gpu", "--no-sandbox", "--disable-dev-shm-usage",
       "--no-first-run", "--no-default-browser-check", "--disable-extensions",
-      "--disable-background-networking", "--user-data-dir=" + profile,
+      "--disable-background-networking",
       "--window-size=1440,900", "--remote-debugging-port=0", "about:blank",
-    ], { stdio: ["ignore", "ignore", "pipe"] });
+    ], { profile, stdio: ["ignore", "ignore", "pipe"] });
     let spawnErr = null;
     chrome.on("error", (e) => { spawnErr = e; });
 

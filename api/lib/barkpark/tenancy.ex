@@ -16,14 +16,13 @@ defmodule Barkpark.Tenancy do
   alias Barkpark.Auth.ApiToken
   alias Barkpark.Content
   alias Barkpark.Content.Broadcast
-  alias Barkpark.Content.Document
   alias Barkpark.Media
   alias Barkpark.Media.Storage.MediaFile
   alias Barkpark.OwnedTables
   alias Barkpark.Tenancy.{Workspace, Project, Dataset, Membership, Organization}
   alias Barkpark.Tenancy.{DefaultScopeCache, SlugText}
   alias Barkpark.Tenancy.Auth, as: TenancyAuth
-  alias Barkpark.Tenancy.WorkspaceBundle
+  alias Barkpark.Tenancy.{WorkspaceBundle, WorkspaceDocuments}
   alias Barkpark.Tenancy.WorkspaceBundle.Catalog
 
   @default_slug "default"
@@ -2528,35 +2527,7 @@ defmodule Barkpark.Tenancy do
     end)
   end
 
-  # Walk every document scoped to the workspace (BOTH drafts and published
-  # rows — list_documents would skip drafts on its default perspective, so
-  # we drive a raw query that picks every row up). Each unique `doc_id` is
-  # routed through `Content.delete_document/4`, which deletes BOTH variants
-  # and fires `:before_delete` / `:after_delete` plugin hooks.
-  defp delete_workspace_documents(ws_id) do
-    docs =
-      Document
-      |> where([d], d.workspace_id == ^ws_id)
-      |> select([d], {d.doc_id, d.type, d.dataset})
-      |> Repo.all()
-      |> Enum.map(fn {doc_id, type, dataset} ->
-        # `delete_document/4` strips the drafts prefix internally; normalising
-        # here lets us dedupe a doc that exists as BOTH a draft and published row.
-        {Content.published_id(doc_id), type, dataset}
-      end)
-      |> Enum.uniq()
-
-    opts = [workspace_id: ws_id, fixed_documents: :skip]
-
-    Enum.reduce_while(docs, :ok, fn {base_id, type, dataset}, :ok ->
-      case Content.delete_document(base_id, type, dataset, opts) do
-        {:ok, _} -> {:cont, :ok}
-        # Fixed documents go too. :not_found: both rows gone (a race, an earlier pass).
-        {:error, :not_found} -> {:cont, :ok}
-        # Halted plugin hook bubbles up so the surrounding transaction
-        # rolls back rather than partial-deleting.
-        {:error, _} = err -> {:halt, err}
-      end
-    end)
-  end
+  # Every document, managed ones included, through the delete hooks. See
+  # `Barkpark.Tenancy.WorkspaceDocuments`.
+  defp delete_workspace_documents(ws_id), do: WorkspaceDocuments.delete_all(ws_id)
 end
