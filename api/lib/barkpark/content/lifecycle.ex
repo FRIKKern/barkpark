@@ -97,7 +97,7 @@ defmodule Barkpark.Content.Lifecycle do
   end
 
   @doc false
-  def write_and_publish(id, type, dataset, opts, write) do
+  def write_and_publish(id, type, dataset, opts, build) do
     Door.admit(fn ->
       # Broadcast.write_atomically/1 leaves rollback to the caller when it joins a transaction.
       nested? = Repo.in_transaction?()
@@ -109,13 +109,24 @@ defmodule Barkpark.Content.Lifecycle do
             result =
               with {:ok, {workspace_id, _}} <- WriteScope.resolve_write_scope(opts),
                    :ok <- InsertOnly.lock!(DraftId.published_id(id), dataset, workspace_id),
-                   {:ok, draft} <- write.() do
-                publish_document(
-                  draft.doc_id,
-                  type,
-                  dataset,
-                  [implicit_patch: true] ++ opts
-                )
+                   {:ok, %Document{} = built} <- build.(),
+                   {:ok, published} <-
+                     publish_built_draft(
+                       %{built | id: nil},
+                       type,
+                       dataset,
+                       [implicit_patch: true] ++ opts
+                     ) do
+                case opts[:after_publish] do
+                  nil ->
+                    {:ok, published}
+
+                  callback ->
+                    case callback.(published) do
+                      {:error, reason} -> Repo.rollback(reason)
+                      _ -> {:ok, published}
+                    end
+                end
               end
 
             case result do
