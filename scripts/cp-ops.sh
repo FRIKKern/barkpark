@@ -179,8 +179,8 @@ oti_fleet_arm() {
   # `unknown`: the mode a box ran in is checked, not assumed.
   #
   # OUTPUT: the CP's rows, then guerrilla's, then the summary this arm counts:
-  #   instance=<id> result=<added|already-set|unknown|refused:<word>> other_admin_tokens_used_14d=<N|unknown>
-  #   instances=<N> added=<N> already=<N> unknown=<N> refused=<N> other_admin_used=<sum> other_admin_unknown=<N>
+  #   instance=<id> result=<added|already-set|unknown|refused:<word>|skipped> other_admin_tokens_used_14d=<N|unknown|skipped>
+  #   instances=<N> added=<N> already=<N> unknown=<N> refused=<N> other_admin_used=<sum> other_admin_unknown=<N> skipped=<N>
   # (plan mode: result=would-add in place of added, and would_add=<N>.)
   # other_admin_tokens_used_14d is a COUNT read on the box in the same
   # read-only session that resolves Cloud's row: live admin api_tokens rows
@@ -189,8 +189,8 @@ oti_fleet_arm() {
   # (last_used_at does not say which route); never an id, label or hash.
   # other_admin_used sums the known counts; other_admin_unknown counts the
   # rows whose count is `unknown`, so the sum is a bound only when it is 0.
-  # A row that is not `added` (plan: `would-add`) or `already-set` (or a CP failure line) fails
-  # the job, so red means "look". Stdout and stderr then go through the same
+  # Unknown and refused rows and CP failures fail the job. Skipped rows
+  # count toward instances and skipped. Stdout and stderr go through the same
   # per-line secret guard as the inventories, stderr in its strict form: a
   # stderr line holding a uuid or a 64-hex run is withheld as well.
   # TIME CAP: each box ssh runs under `timeout` on the CP inside a fan-out
@@ -234,12 +234,13 @@ oti_fleet_arm() {
     echo "instance=guerrilla result=$oti_g other_admin_tokens_used_14d=$oti_go"
   } > "$INV_DIR/out"
   LC_ALL=C awk -v ok="$oti_ok" -v key="$oti_key" '
+    /^instance=[a-z0-9-]+ result=skipped other_admin_tokens_used_14d=skipped$/ { n++; k++; next }
     $0 ~ ("^instance=([a-z0-9-]+|[?]) result=(" ok "|already-set|unknown|refused:[a-z-]+) other_admin_tokens_used_14d=([0-9]+|unknown)$") {
       n++; r = substr($2, 8); o = substr($3, 29)
       if (r == ok) a++; else if (r == "already-set") s++; else if (r == "unknown") u++; else f++
       if (o == "unknown") ou++; else os += o
     }
-    END { printf "instances=%d %s=%d already=%d unknown=%d refused=%d other_admin_used=%d other_admin_unknown=%d\n", n, key, a, s, u, f, os, ou }' \
+    END { printf "instances=%d %s=%d already=%d unknown=%d refused=%d other_admin_used=%d other_admin_unknown=%d skipped=%d\n", n, key, a, s, u, f, os, ou, k }' \
     "$INV_DIR/out" >> "$INV_DIR/out.sum"
   cat "$INV_DIR/out.sum" >> "$INV_DIR/out"; rm -f "$INV_DIR/out.sum"
   case "$oti_g" in "$oti_ok"|already-set) ;; *) [ "$oti_rc" != 0 ] || oti_rc=1 ;; esac

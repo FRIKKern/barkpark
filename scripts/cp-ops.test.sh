@@ -2640,7 +2640,7 @@ instance=a13 result=unknown other_admin_tokens_used_14d=unknown
 instance=a14 result=already-set other_admin_tokens_used_14d=unknown
 instance=a15 result=refused:psql-failed other_admin_tokens_used_14d=unknown
 instance=guerrilla result=would-add other_admin_tokens_used_14d=1
-instances=16 would_add=4 already=2 unknown=2 refused=8 other_admin_used=4 other_admin_unknown=5'
+instances=16 would_add=4 already=2 unknown=2 refused=8 other_admin_used=4 other_admin_unknown=5 skipped=0'
 if [ "$p_rc" = 1 ] && [ "$p_out" = "$P_WANT" ]; then
   pass "H11 plan: the 16 rows and summary, would-add where a write run adds (a1 unset in a slot layout, a6, guerrilla) and where a deploy holds the lock (a12: only a write run takes it), every other word as a write run's, exit 1"
 else
@@ -2704,14 +2704,14 @@ instance=a13 result=unknown other_admin_tokens_used_14d=unknown
 instance=a14 result=already-set other_admin_tokens_used_14d=unknown
 instance=a15 result=refused:psql-failed other_admin_tokens_used_14d=unknown
 instance=guerrilla result=added other_admin_tokens_used_14d=1
-instances=16 added=3 already=2 unknown=2 refused=9 other_admin_used=4 other_admin_unknown=5'
+instances=16 added=3 already=2 unknown=2 refused=9 other_admin_used=4 other_admin_unknown=5 skipped=0'
 if [ "$g_rc" = 1 ] && [ "$g_out" = "$G_WANT" ]; then
   pass "H1 15 registry rows + guerrilla -> 16 fixed-shape rows (added x3, already-set x2, no live admin row, two rows, unreachable, export, symlink, duplicate, pending value, no Cloud token, deploy lock, nothing running, unreadable database) + summary, exit 1"
 else
   fail "H1 the fleet on fixtures: exit $g_rc, output differs"
   diff -u <(printf '%s\n' "$G_WANT") <(printf '%s\n' "$g_out") | head -30 || true
 fi
-if [ "$(grep -Ecvx '^instance=([a-z0-9-]{1,63}|\?) result=(added|already-set|unknown|refused:[a-z-]+) other_admin_tokens_used_14d=([0-9]{1,6}|unknown)$|^instances=[0-9]+ added=[0-9]+ already=[0-9]+ unknown=[0-9]+ refused=[0-9]+ other_admin_used=[0-9]+ other_admin_unknown=[0-9]+$' <<< "$g_out")" = 0 ]; then
+if [ "$(grep -Ecvx '^instance=([a-z0-9-]{1,63}|\?) result=(added|already-set|unknown|refused:[a-z-]+) other_admin_tokens_used_14d=([0-9]{1,6}|unknown)$|^instances=[0-9]+ added=[0-9]+ already=[0-9]+ unknown=[0-9]+ refused=[0-9]+ other_admin_used=[0-9]+ other_admin_unknown=[0-9]+ skipped=[0-9]+$' <<< "$g_out")" = 0 ]; then
   pass "H1 every line is the row shape or the summary"
 else
   fail "H1 a line is neither the row shape nor the summary"
@@ -2795,7 +2795,7 @@ mv "$G/cloud/guerrilla.token" "$G/cloud/guerrilla.away"
 for spec in "|refused:cloud-no-row|unknown=0 refused=1" "NO-ADMIN-TOKEN|refused:cloud-no-token|unknown=0 refused=1" \
             "TOKEN-WITHHELD|refused:cloud-token-withheld|unknown=0 refused=1" "garbage|unknown|unknown=1 refused=0"; do
   IFS='|' read -r word want sum <<< "$spec"
-  sum="$sum other_admin_used=1 other_admin_unknown=1"
+  sum="$sum other_admin_used=1 other_admin_unknown=1 skipped=0"
   rm -f "$G/cloud/guerrilla.word"; [ -z "$word" ] || echo "$word" > "$G/cloud/guerrilla.word"
   r_rc=0; r_out=$(oti_run) || r_rc=$?
   if [ "$r_rc" = 1 ] && [ "$r_out" = "instance=a2 result=already-set other_admin_tokens_used_14d=1
@@ -2810,7 +2810,7 @@ rm -f "$G/cloud/guerrilla.word"; mv "$G/cloud/guerrilla.away" "$G/cloud/guerrill
 r_rc=0; r_out=$(oti_run) || r_rc=$?
 if [ "$r_rc" = 0 ] && [ "$r_out" = 'instance=a2 result=already-set other_admin_tokens_used_14d=1
 instance=guerrilla result=added other_admin_tokens_used_14d=1
-instances=2 added=1 already=1 unknown=0 refused=0 other_admin_used=2 other_admin_unknown=0' ]; then
+instances=2 added=1 already=1 unknown=0 refused=0 other_admin_used=2 other_admin_unknown=0 skipped=0' ]; then
   pass "H5 every row added or already-set -> exit 0; guerrilla's count (1 recent other admin row, a stale one not counted) on the runner's path"
 else
   fail "H5 all-good run (exit $r_rc): $(tr '\n' ' ' <<< "$r_out")"
@@ -2903,7 +2903,7 @@ done
 printf '%s' 'oti-result=added\noti-other=7\noti-end\n' > "$G/boxes/192.0.2.46/answer"
 r_rc=0; r_out=$(oti_run) || r_rc=$?
 if [ "$(head -n 1 <<< "$r_out")" = 'instance=a16 result=added other_admin_tokens_used_14d=7' ] \
-   && grep -qx 'instances=2 added=2 already=0 unknown=0 refused=0 other_admin_used=8 other_admin_unknown=0' <<< "$r_out"; then
+   && grep -qx 'instances=2 added=2 already=0 unknown=0 refused=0 other_admin_used=8 other_admin_unknown=0 skipped=0' <<< "$r_out"; then
   pass "H10 control: a well-formed box answer's count passes and is summed with guerrilla's"
 else
   fail "H10 control: $(tr '\n' ' ' <<< "$r_out")"
@@ -2917,7 +2917,7 @@ printf '%s' 'oti-result=added\noti-other=7\noti-end\n' > "$G/boxes/192.0.2.46/an
 r_rc=0; r_out=$(oti_plan) || r_rc=$?
 [ "$r_rc" = 1 ] && [ "$(head -n 1 <<< "$r_out")" = 'instance=a16 result=unknown other_admin_tokens_used_14d=unknown' ] \
   && grep -qx 'instance=guerrilla result=would-add other_admin_tokens_used_14d=1' <<< "$r_out" \
-  && grep -qx 'instances=2 would_add=1 already=0 unknown=1 refused=0 other_admin_used=1 other_admin_unknown=1' <<< "$r_out" || h11m="$h11m cp-plan-got-added"
+  && grep -qx 'instances=2 would_add=1 already=0 unknown=1 refused=0 other_admin_used=1 other_admin_unknown=1 skipped=0' <<< "$r_out" || h11m="$h11m cp-plan-got-added"
 printf '%s' 'oti-result=would-add\noti-other=7\noti-end\n' > "$G/boxes/192.0.2.46/answer"
 r_rc=0; r_out=$(oti_run) || r_rc=$?
 [ "$r_rc" = 1 ] && [ "$(head -n 1 <<< "$r_out")" = 'instance=a16 result=unknown other_admin_tokens_used_14d=unknown' ] || h11m="$h11m cp-write-got-would-add"
@@ -2933,6 +2933,36 @@ if [ -z "$h11m" ]; then
 else
   fail "H11 mode mismatch got through:$h11m"
 fi
+# H12 — held rows take no ssh hop or hash RPC in either mode.
+held_a=e587de28-2071-4844-82cb-8f3a35dd933b
+held_b=b1ed9b5d-247f-4122-98ea-f4af7f317576
+# Give both held rows a token so an accidental RPC could lead to an ssh hop.
+cp "$G/cloud/a6.token" "$G/cloud/$held_a.token"
+cp "$G/cloud/a6.token" "$G/cloud/$held_b.token"
+printf 'cp-ops-box %s %s\n' "$held_a" 192.0.2.47 "$held_b" 192.0.2.48 a6 192.0.2.36 > "$G/registry.txt"
+echo 'cp-ops-box-count 3' >> "$G/registry.txt"
+cp "$A6/.env.orig-fixture" "$A6/.env"
+for spec in 'oti_plan|would-add|would_add' 'oti_run|added|added'; do
+  IFS='|' read -r run result key <<< "$spec"
+  r_rc=0; r_out=$("$run") || r_rc=$?
+  if ! grep -Eq "$held_a|$held_b" "$G/log/argv" &&
+     ! grep -Eq '^192[.]0[.]2[.]4[78]$' "$G/log/hops" &&
+     grep -qx '192.0.2.36' "$G/log/hops" && grep -q 'get_barkpark.*a6' "$G/log/argv"; then
+    pass "H12 $run skips both held rows before ssh and hash RPC"
+  else
+    fail "H12 $run ssh and hash RPC calls differ"
+  fi
+  if [ "$r_out" = "instance=$held_a result=skipped other_admin_tokens_used_14d=skipped
+instance=$held_b result=skipped other_admin_tokens_used_14d=skipped
+instance=a6 result=$result other_admin_tokens_used_14d=0
+instance=guerrilla result=$result other_admin_tokens_used_14d=1
+instances=4 $key=2 already=0 unknown=0 refused=0 other_admin_used=1 other_admin_unknown=0 skipped=2" ] &&
+     [ "$r_rc" = 0 ]; then
+    pass "H12 $run reports both skips, processes a6 and exits 0"
+  else
+    fail "H12 $run output differs (exit $r_rc): $(tr '\n' ' ' <<< "$r_out")"
+  fi
+done
 cp "$G/registry.all" "$G/registry.txt"
 if [ ! -s "$G/log/violations" ]; then
   pass "H  no stub saw an unexpected argv, remote command, rpc or SQL in any run"
