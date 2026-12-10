@@ -32,7 +32,7 @@ defmodule BarkparkWeb.EmptyScopeSharedLayerTest do
   black-box arm here, and the PR says so rather than implying otherwise.
 
   `counts/:ds` is the RESOLVED NEGATIVE: it already uses the fail-closed
-  `Scope.scope_to_workspace/3` (`scope.ex:118` -> `where(query, false)`), which is
+  `Scope.scope_to_workspace/3` (`scope.ex:Scope.scope_to_workspace/3` nil -> `where(query, false)`), which is
   why it never leaked. It must STAY not-a-door — that arm is what catches a fix
   that over-reaches.
   """

@@ -596,6 +596,131 @@ case "$OP" in
       echo guerrilla-agent-health-token complete
     '
     ;;
+  cloud-admin-token-match)
+    # gh-36474: is the token Cloud HOLDS for guerrilla the api_tokens row
+    # labelled `barkpark cloud admin`? Cloud stores no token id, only the
+    # Vault-encrypted token, and a label is tenant-writable; only the token's
+    # hash ties the two. STRICTLY READ-ONLY, takes NO input (no dispatch input
+    # is read), and prints EXACTLY ONE line:
+    #   cloud_holds_labelled_admin_row=yes|no
+    # or, on any failure, `refused=<word>` (a fixed word chosen HERE) and exit 1.
+    # No remote byte is ever printed: each hop's stdout is matched EXACTLY
+    # against fixed strings and the runner prints its own constant. Both hops'
+    # stderr goes to /dev/null, nothing goes to $GITHUB_STEP_SUMMARY, and the
+    # arm writes no file, here or remotely.
+    #
+    #   runner --ssh--> CP: in the running Cloud container, an rpc loads the
+    #     guerrilla row (Registry.get_barkpark_by_public_host, the hostname-claim
+    #     arbiter first) and decrypts its token through
+    #     Registry.reveal_admin_token/1 (the same withholding rule every
+    #     instance call obeys). The BEAM emits only the sha256, lowercase hex,
+    #     exactly as ApiToken.hash_token/1 computes it. The token never leaves
+    #     the BEAM. The hash comes back over ssh stdout into a VARIABLE.
+    #   runner --ssh--> guerrilla: the hash goes as the ONLY line of ssh STDIN
+    #     (printf is a builtin: never in argv, ps, a file or a log). The remote
+    #     body reads it into an unexported shell variable, checks the shape
+    #     ^[0-9a-f]{64}$ AGAIN, and asks one fixed read-only SQL whose answer is
+    #     a boolean, so the row id never leaves the database.
+    #
+    # Both remote bodies are SINGLE-QUOTED literals: nothing expands here.
+    # Inside them, a ' cannot occur, so the rpc's Elixir strings are ~s()
+    # sigils and the SQL literals are Postgres dollar-quotes ($l$...$l$).
+    # set +x first, here and in both bodies: no trace (bash -x, SHELLOPTS)
+    # can print the hash. The arm reads no DEBUG/VERBOSE variable of any kind.
+    # psql's session also turns statement logging off (PGOPTIONS), so the
+    # hash in the SQL text cannot reach the Postgres log.
+    { set +x; } 2>/dev/null
+    tm_refuse() { echo "refused=$1"; exit 1; }
+    tm_cp="" tm_cprc=0 tm_g="" tm_grc=0
+    # shellcheck disable=SC2016 # the single quotes ARE the boundary: nothing expands runner-side
+    tm_cp=$($SSH "root@${CP_HOST}" '
+      # cloud-admin-token-match: control-plane hop
+      set +x
+      set -uo pipefail
+      c=$(docker ps -q --filter ancestor=cloud-control_plane:latest 2>/dev/null) || c=""
+      c=${c%%[!0-9a-f]*}
+      [ -n "$c" ] || { echo NO-CONTAINER; exit 1; }
+      out=$(docker exec "$c" bin/barkpark_cloud rpc "
+        bp = BarkparkCloud.Registry.get_barkpark_by_public_host(~s(guerrilla.barkpark.cloud))
+        answer =
+          case bp && BarkparkCloud.Registry.reveal_admin_token(bp) do
+            nil -> ~s(NO-BARKPARK-ROW)
+            {:ok, t} when is_binary(t) and t != ~s() -> Base.encode16(:crypto.hash(:sha256, t), case: :lower)
+            {:ok, _} -> ~s(NO-ADMIN-TOKEN)
+            _ -> ~s(TOKEN-WITHHELD)
+          end
+        IO.puts(answer)
+        :ok
+      " 2>/dev/null) || { out=""; echo RPC-FAILED; exit 1; }
+      case "$out" in
+        NO-BARKPARK-ROW|NO-ADMIN-TOKEN|TOKEN-WITHHELD) echo "$out"; exit 1 ;;
+      esac
+      if [[ "$out" =~ ^[0-9a-f]{64}$ ]]; then printf "%s\n" "$out"; out=""; exit 0; fi
+      out=""; echo RPC-MALFORMED; exit 1
+    ' < /dev/null 2>/dev/null) || tm_cprc=$?
+    case "$tm_cp" in
+      NO-CONTAINER) tm_refuse cp-no-container ;;
+      RPC-FAILED) tm_refuse cp-rpc-failed ;;
+      RPC-MALFORMED) tm_refuse cp-rpc-malformed ;;
+      NO-BARKPARK-ROW) tm_refuse cloud-no-guerrilla-row ;;
+      NO-ADMIN-TOKEN) tm_refuse cloud-no-admin-token ;;
+      TOKEN-WITHHELD) tm_refuse cloud-token-withheld ;;
+      "") tm_refuse cp-hop-failed ;;
+    esac
+    if ! [[ "$tm_cp" =~ ^[0-9a-f]{64}$ ]]; then tm_cp=""; tm_refuse hash-malformed; fi
+    if [ "$tm_cprc" != 0 ]; then tm_cp=""; tm_refuse cp-hop-failed; fi
+    # shellcheck disable=SC2016 # the single quotes ARE the boundary: nothing expands runner-side
+    tm_g=$(printf '%s\n' "$tm_cp" | $SSH "root@${GUERRILLA_HOST}" '
+      # cloud-admin-token-match: guerrilla hop
+      set +x
+      set -uo pipefail
+      H=""
+      IFS= read -r H || H=""
+      [[ "$H" =~ ^[0-9a-f]{64}$ ]] || { H=""; echo HASH-MALFORMED; exit 1; }
+      cd / 2>/dev/null
+      R="${CP_OPS_TM_ROOT:-}"
+      # The DB name, from the RUNNING unit DATABASE_URL, else the last
+      # /opt/barkpark/.env line: the inventory arm rule. Only the name is kept.
+      url=""
+      for u in barkpark-slot@blue barkpark-slot@green barkpark; do
+        [ "$(systemctl is-active "$u" 2>/dev/null)" = active ] || continue
+        pid=$(systemctl show -p MainPID --value "$u" 2>/dev/null)
+        case "$pid" in ""|0|*[!0-9]*) continue ;; esac
+        url=$(tr "\0" "\n" < "$R/proc/$pid/environ" 2>/dev/null | grep -E "^DATABASE_URL=") && break
+        url=""
+      done
+      if [ -z "$url" ]; then
+        url=$(grep -E "^[[:space:]]*(export[[:space:]]+)?DATABASE_URL=" "$R/opt/barkpark/.env" 2>/dev/null | tail -n 1) || url=""
+      fi
+      url=$(printf "%s\n" "$url" | tail -n 1)
+      DB=${url##*/}; DB=${DB%%[!A-Za-z0-9_]*}; url=""
+      [ -n "$DB" ] || { H=""; echo DB-UNRESOLVED; exit 1; }
+      ans=$(printf "%s\n" \
+        "BEGIN READ ONLY;" \
+        "SELECT EXISTS (SELECT 1 FROM api_tokens WHERE token_hash = \$h\$${H}\$h\$ AND label = \$l\$barkpark cloud admin\$l\$ AND revoked_at IS NULL);" \
+        "COMMIT;" \
+        | sudo -u postgres env PGOPTIONS="-c default_transaction_read_only=on -c log_statement=none -c log_min_duration_statement=-1 -c log_min_error_statement=panic" \
+            psql -X -q -A -t -v ON_ERROR_STOP=1 -d "$DB" 2>/dev/null) || ans=PSQL-FAILED
+      H=""
+      case "$ans" in
+        t) echo yes ;;
+        f) echo no ;;
+        PSQL-FAILED) echo PSQL-FAILED; exit 1 ;;
+        *) echo ANSWER-MALFORMED; exit 1 ;;
+      esac
+    ' 2>/dev/null) || tm_grc=$?
+    tm_cp=""
+    case "$tm_g" in
+      yes|no) [ "$tm_grc" = 0 ] || tm_refuse guerrilla-hop-failed
+              echo "cloud_holds_labelled_admin_row=$tm_g"; exit 0 ;;
+      HASH-MALFORMED) tm_refuse guerrilla-hash-malformed ;;
+      DB-UNRESOLVED) tm_refuse guerrilla-db-unresolved ;;
+      PSQL-FAILED) tm_refuse guerrilla-psql-failed ;;
+      ANSWER-MALFORMED) tm_refuse guerrilla-answer-malformed ;;
+      "") tm_refuse guerrilla-hop-failed ;;
+      *) tm_refuse guerrilla-output-malformed ;;
+    esac
+    ;;
   grant-forever)
     # UUID only — the rpc string below is built from validated parts.
     [[ "$TEAM" =~ ^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$ ]] \

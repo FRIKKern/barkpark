@@ -202,6 +202,28 @@ else
   bad "1.4 the absence carries no positive age (got '${AGE:-none}')"
 fi
 
+section "Parked pull requests with a missing required context"
+PARKED="$(derive parked)"
+drop_victim_checkrun "$PARKED"
+parked_probe() { # <name> <PR mutation> <exit> <expected line>
+  local name="$1" mutation="$2" expected_rc="$3" expected_line="$4" out rc
+  jq "$mutation" "$BASE/prs.json" > "$PARKED/prs.json"
+  out="$(run_census "$PARKED")"; rc=$?
+  if [ "$rc" = "$expected_rc" ] && grep -Fq "$expected_line" <<<"$out"; then
+    ok "$name — exit $rc, $(grep -F "$expected_line" <<<"$out")"
+  else
+    bad "$name — expected exit $expected_rc and '$expected_line', got exit $rc"
+    printf '%s\n' "$out" | sed 's/^/       /' >&2
+  fi
+}
+parked_probe "HOLD" '.[0].title = "HOLD until review"' 0 'NOTICE   PR #9887  class HOLD'
+parked_probe "draft" '.[0].isDraft = true' 0 'NOTICE   PR #9887  class DRAFT'
+parked_probe "old Dependabot" '.[0] += {author: {login: "app/dependabot"}, createdAt: "2026-07-30T00:00:00Z"}' \
+  0 'NOTICE   PR #9887  class DEPENDABOT_OLDER_THAN_7_DAYS'
+parked_probe "unparked control" '.' 1 'VERDICT  absence limb : SCREAM'
+parked_probe "two-day-old Dependabot" '.[0] += {author: {login: "dependabot[bot]"}, createdAt: "2026-08-05T00:00:00Z"}' \
+  1 'VERDICT  absence limb : SCREAM'
+
 # THE MUTATION THAT PROVES 1.1 CAN LOSE: put the check run back, change nothing
 # else, and the same fixture must go green. Without this, 1.1 is satisfied by a
 # script that fails on everything.
