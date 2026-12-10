@@ -33,7 +33,9 @@ defmodule BarkparkWeb.ChangesController do
   workspace and project filter as listen's replay, and each document passes
   `ListenController.redacted_result/4`, the chokepoint listen's replay uses.
   A document the caller cannot read (owner row, out of grant, sibling project,
-  plugin-managed) is left out, never reported as deleted.
+  plugin-managed) is left out, never reported as deleted; that includes the
+  tombstone of another owner's `owner_scoped` row, and every tombstone for a
+  grant-scoped caller.
   """
 
   use BarkparkWeb, :controller
@@ -46,10 +48,19 @@ defmodule BarkparkWeb.ChangesController do
   @default_limit 100
   @max_limit 200
 
+  # The largest `mutation_events.id` (bigint). A larger `since` is no cursor
+  # this server ever minted; past it Postgres would raise, so it is a 400.
+  @max_cursor 9_223_372_036_854_775_807
+
   def index(conn, %{"dataset" => dataset} = params) do
     case StrictReadParams.malformed_int(params, ["since", "limit"]) do
-      nil -> page(conn, dataset, params)
-      bad -> StrictReadParams.refuse_int(conn, bad)
+      nil ->
+        if to_int(params["since"], 0) > @max_cursor,
+          do: StrictReadParams.refuse_int(conn, {"since", params["since"]}),
+          else: page(conn, dataset, params)
+
+      bad ->
+        StrictReadParams.refuse_int(conn, bad)
     end
   end
 
@@ -72,7 +83,7 @@ defmodule BarkparkWeb.ChangesController do
     changes =
       for ev <- events,
           ListenController.redacted_result(ev, dataset, caller_context, scope) != :drop,
-          do: render_change(ev, dataset)
+          do: render_change(ev)
 
     json(conn, %{
       changes: changes,
@@ -84,16 +95,20 @@ defmodule BarkparkWeb.ChangesController do
     })
   end
 
-  defp render_change(ev, dataset) do
+  defp render_change(ev) do
     %{
       doc_id: ev.doc_id,
       type: ev.type,
+      # The project the document lives in: a flat feed spans the workspace, and
+      # the same id may live in two projects.
+      project_id: ev.project_id,
       mutation: ev.mutation,
       rev: ev.rev,
       previous_rev: ev.previous_rev,
-      # Row gone in the event's own workspace: a delete, a discarded draft, or
-      # a draft folded into its published twin. Unreadable rows never get here.
-      deleted: not EventLog.document_present?(ev.doc_id, dataset, ev.workspace_id),
+      # Row gone (same id, type, workspace, project and dataset leaf): a
+      # delete, a discarded draft, or a draft folded into its published twin.
+      # Unreadable rows never get here.
+      deleted: not EventLog.event_document_present?(ev),
       cursor: Integer.to_string(ev.id),
       timestamp: ev.inserted_at
     }

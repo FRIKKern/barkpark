@@ -1061,12 +1061,25 @@ defmodule BarkparkWeb.ListenController do
 
   defp grant_scoped_miss?(_scope), do: false
 
-  # True when the unreadable event is an owner-row ACL denial (not a delete):
-  # the type is `owner_scoped` AND the row is still present — so `get_document`
-  # filtered it out for ownership, not because it is gone.
+  # True when the unreadable event is an owner-row ACL denial on an
+  # `owner_scoped` type. Two shapes:
+  #
+  #   * the row is still present — `get_document` filtered it out for
+  #     ownership, not because it is gone;
+  #   * the row is GONE (a delete, a discard, or a draft folded into its
+  #     published twin) and the caller may not see the owner the event
+  #     recorded (barkpark#36447 R2). Before this, any member received another
+  #     member's tombstone: type, id and, for a publish, the published id.
+  #     `Scope.owner_visible?/2` is `scope_to_owner/2`'s rule for one row; an
+  #     event from before `mutation_events.owner_id` reads as owner-unknown and
+  #     only a caller who sees every owner gets it.
   defp owner_scoped_denied?(event, dataset, scope) do
     Content.owner_scoped?(event.type, dataset, scope) and
-      EventLog.document_present?(event.doc_id, dataset)
+      (EventLog.document_present?(event.doc_id, dataset) or
+         not Barkpark.Content.Scope.owner_visible?(
+           Keyword.get(scope, :caller_context),
+           Map.get(event, :owner_id)
+         ))
   end
 
   defp fetch_schema(type, dataset, scope) do
