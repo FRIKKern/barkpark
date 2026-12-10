@@ -15,7 +15,9 @@ defmodule Barkpark.Plugins.Barkifact.Shell do
 
   No `allow-same-origin`, forms, top navigation, downloads or modals. The src
   is the sandbox host, or the opaque-origin fallback path while none is
-  configured (`Barkpark.Plugins.Barkifact.Frame`).
+  configured and the fallback is switched on (dev and test,
+  `Barkpark.Plugins.Barkifact.Frame`). With neither, a page the viewer may see
+  answers 503 «Barkifact pages need the sandbox host».
 
   Theme sync: a nonce'd script reads Studio's `barkpark_theme` choice (or the
   system scheme), sets the shell's theme and the frame's `color-scheme`, and
@@ -82,7 +84,9 @@ defmodule Barkpark.Plugins.Barkifact.Shell do
              %Document{} = doc <- find(user, id),
              true <- enabled?(doc.workspace_id),
              true <- may_view?(user, doc) do
-          render_shell(conn, doc, params["v"])
+          if Frame.servable?(),
+            do: render_shell(conn, doc, params["v"]),
+            else: no_sandbox_host(conn)
         else
           _ -> not_found(conn)
         end
@@ -234,6 +238,13 @@ defmodule Barkpark.Plugins.Barkifact.Shell do
 
   defp esc(value),
     do: value |> to_string() |> Phoenix.HTML.html_escape() |> Phoenix.HTML.safe_to_string()
+
+  defp no_sandbox_host(conn) do
+    conn
+    |> put_resp_header("cache-control", "no-store")
+    |> put_resp_content_type("text/plain", "utf-8")
+    |> send_resp(503, "Barkifact pages need the sandbox host.")
+  end
 
   defp not_found(conn) do
     conn

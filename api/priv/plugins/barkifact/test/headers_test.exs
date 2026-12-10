@@ -117,6 +117,66 @@ defmodule Barkpark.Plugins.Barkifact.HeadersTest do
     end
   end
 
+  describe "an error inside the frame" do
+    # Errors carry a short fixed text, never page bytes. Inside the shell's
+    # iframe Studio may frame them, so the viewer reads the text instead of
+    # the browser's "refused to connect"; they still load nothing.
+    @expired "This view expired. Reload the page to see it again."
+
+    defp error_csp do
+      "sandbox; default-src 'none'; base-uri 'none'; form-action 'none'; " <>
+        "frame-ancestors #{BarkparkWeb.Endpoint.url()}"
+    end
+
+    test "an expired link shows its text, framable by Studio only", ctx do
+      expired = aged_url(ctx.url, ctx, ctx.receipt, 3601)
+      conn = frame_get(expired)
+
+      assert conn.status == 403
+      assert conn.resp_body == @expired
+      assert get_resp_header(conn, "content-security-policy") == [error_csp()]
+      assert get_resp_header(conn, "content-type") == ["text/plain; charset=utf-8"]
+      assert get_resp_header(conn, "x-frame-options") == []
+      assert get_resp_header(conn, "cache-control") == ["no-store"]
+
+      # Within the hour the same claims are served.
+      assert frame_get(aged_url(ctx.url, ctx, ctx.receipt, 3500)).status == 200
+    end
+
+    test "a missing version, a missing file and a refused type are framable too", ctx do
+      sub = [{"sec-fetch-dest", "empty"}, {"sec-fetch-mode", "cors"}]
+
+      for conn <- [
+            frame_get(Frame.url(page(ctx, ctx.receipt), "no-such-rev")),
+            frame_get(sibling(ctx.url, "missing.js"), sub),
+            frame_get(sibling(ctx.url, "doc.pdf"), sub)
+          ] do
+        assert conn.status in [404, 415]
+        assert get_resp_header(conn, "content-security-policy") == [error_csp()]
+        refute conn.resp_body =~ "PDF"
+      end
+    end
+
+    test "the opaque-origin fallback frames its errors the same way", ctx do
+      without_sandbox_host()
+      url = Frame.url(page(ctx, ctx.receipt), ctx.receipt["rev"])
+      conn = frame_get(aged_url(url, ctx, ctx.receipt, 3601))
+
+      assert conn.status == 403
+      assert conn.resp_body == @expired
+      assert get_resp_header(conn, "content-security-policy") == [error_csp()]
+    end
+
+    test "a top-level refusal is never framed", ctx do
+      conn = frame_get(ctx.url, [{"sec-fetch-dest", "document"}, {"sec-fetch-mode", "navigate"}])
+      assert conn.status == 403
+
+      assert get_resp_header(conn, "content-security-policy") == [
+               BarkparkWeb.Plugs.SandboxHost.floor_csp()
+             ]
+    end
+  end
+
   test "the allow-list holds no type a browser runs script in besides HTML and SVG" do
     for type <- Frame.allowed_types(), type != "image/svg+xml" do
       refute type =~ ~r/xml|xhtml|pdf|octet-stream|x-shockwave|java-archive/, type

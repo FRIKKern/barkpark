@@ -130,6 +130,51 @@ defmodule Barkpark.Plugins.Barkifact.FrameTest do
     assert conn.status == 405
   end
 
+  describe "the stored files[] shape" do
+    test "an inline index.html in files[0] is served in full", ctx do
+      content = stored(ctx, ctx.receipt).content
+      refute Map.has_key?(content, "entry")
+
+      assert [%{"path" => "index.html", "text" => "<title>Hello</title><h1>Hello</h1>"} | _] =
+               content["files"]
+
+      body = frame_get(Frame.url(page(ctx, ctx.receipt), ctx.receipt["rev"])).resp_body
+      assert body =~ "<title>Hello</title><h1>Hello</h1>"
+    end
+
+    test "an index.html over 64 KB, kept in the blobstore, is served in full", ctx do
+      html = "<!doctype html><h1>Big</h1>" <> String.duplicate("<p>x</p>", 9000)
+      assert byte_size(html) > 65_536
+      receipt = publish(ctx, %{"entry" => html})
+
+      assert [%{"path" => "index.html", "assetRef" => ref} = index] =
+               stored(ctx, receipt).content["files"]
+
+      assert is_binary(ref) and not Map.has_key?(index, "text")
+
+      conn = frame_get(Frame.url(page(ctx, receipt), receipt["rev"]))
+      assert conn.status == 200
+      assert conn.resp_body == html
+    end
+
+    test "a legacy document with only an entry is still served", ctx do
+      doc = stored(ctx, ctx.receipt)
+
+      legacy =
+        doc.content |> Map.delete("files") |> Map.put("entry", "<h1>Legacy</h1>")
+
+      doc |> Ecto.Changeset.change(content: legacy) |> Barkpark.Repo.update!()
+
+      conn = frame_get(Frame.url(page(ctx, ctx.receipt), ctx.receipt["rev"]))
+      assert conn.status == 200
+      assert conn.resp_body =~ "<h1>Legacy</h1>"
+
+      assert frame_get(sibling(Frame.url(page(ctx, ctx.receipt), ctx.receipt["rev"]), "app.js"), [
+               {"sec-fetch-dest", "script"}
+             ]).status == 404
+    end
+  end
+
   describe "the skeleton" do
     test "leaves a full document alone and can drop the sheet" do
       assert Frame.skeleton("<!doctype html><p>x</p>") == "<!doctype html><p>x</p>"
@@ -140,4 +185,11 @@ defmodule Barkpark.Plugins.Barkifact.FrameTest do
       assert off =~ "<!doctype html>"
     end
   end
+
+  defp stored(ctx, receipt),
+    do:
+      Barkpark.Repo.get_by!(Barkpark.Content.Document,
+        doc_id: receipt["id"],
+        dataset_id: ctx.dataset.id
+      )
 end

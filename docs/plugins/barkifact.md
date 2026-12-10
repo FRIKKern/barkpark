@@ -1,0 +1,44 @@
+<!-- doc-tier: human | canonical-for: barkifact-sandbox | budget: 700tok -->
+
+# Barkifact: sandbox serving
+
+A Barkifact page is someone's HTML, CSS and JS. Barkpark never runs it on
+Studio's origin.
+
+- **The shell** `GET /a/:id` checks the viewer: the owner, any member when the
+  page is shared with the workspace, or a workspace admin. It then frames one
+  version of the page.
+- **The frame** comes from the sandbox host `{label}.media.<host>`, under a
+  `sandbox` CSP without `allow-same-origin`.
+
+Code: `api/priv/plugins/barkifact/lib/{shell,frame}.ex`.
+
+## Rollout
+
+Keep Barkifact off in production workspaces until the owner's DNS and Caddy
+step for `*.media.<host>` lands. Without a sandbox host, the shell answers 503
+«Barkifact pages need the sandbox host».
+
+The opaque-origin fallback (`/a/:id/frame/:token/*path` on Studio) is for
+development only. Turn it on with
+`config :barkpark, :barkifact_opaque_fallback, true`, as `dev.exs` and
+`test.exs` do. It refuses every `Sec-Fetch-Site: same-origin` request except
+the shell's iframe, so a script tag on a Studio page can't load a page's file.
+
+## Limits to know
+
+- **The frame token is a bearer capability.**
+  - It is not bound to a viewer and can't be revoked. A member removed from
+    the workspace keeps an open link for up to one hour, the token's lifetime.
+  - Unpublishing or deleting the page, or turning Barkifact off, takes effect
+    at once: every request reloads the document.
+  - The token is never written to the request log.
+- **`connect-src` is not an exfiltration barrier.**
+  - It limits `fetch`/XHR to the page's own files.
+  - A script can still leak what it sees through image URLs, CDN script URLs,
+    links opened as popups, or DNS prefetch.
+  - The page sees only its own bytes, never Studio data.
+- **Errors inside the frame** are a short fixed text that Studio may frame
+  (`frame-ancestors <Studio>`), so an expired link reads as a message rather
+  than a blocked frame. A top-level open still gets 403 with
+  `frame-ancestors 'none'`.

@@ -109,6 +109,99 @@ defmodule Barkpark.Plugins.Barkifact.GuardTest do
       assert frame_get(url).status == 404
     end
 
+    test "is off without the opt-in: the shell answers 503 and the frame route 404", ctx do
+      without_sandbox_host()
+      url = Frame.url(page(ctx, ctx.receipt), ctx.receipt["rev"])
+      without_opaque_fallback()
+
+      refute Frame.servable?()
+      conn = shell(ctx.receipt["id"], ctx.session)
+      assert conn.status == 503
+      assert conn.resp_body =~ "Barkifact pages need the sandbox host"
+      assert get_resp_header(conn, "cache-control") == ["no-store"]
+
+      assert frame_get(url).status == 404
+      assert frame_get(sibling(url, "app.js"), [{"sec-fetch-dest", "script"}]).status == 404
+
+      # A viewer who may not see the page still gets 404, not the 503.
+      {_user, other} = member!(ctx.workspace, "member")
+      assert shell(ctx.receipt["id"], other).status == 404
+    end
+
+    test "refuses a same-origin subresource: only the shell's frame loads from Studio", ctx do
+      without_sandbox_host()
+      url = Frame.url(page(ctx, ctx.receipt), ctx.receipt["rev"])
+      js = sibling(url, "app.js")
+
+      # A `<script src>` injected into a Studio page.
+      for dest <- ~w(script style empty image document) do
+        conn =
+          frame_get(js, [
+            {"sec-fetch-site", "same-origin"},
+            {"sec-fetch-dest", dest},
+            {"sec-fetch-mode", "no-cors"}
+          ])
+
+        assert conn.status == 403, dest
+        refute conn.resp_body == "1"
+
+        assert get_resp_header(conn, "content-security-policy") == [
+                 BarkparkWeb.Plugs.SandboxHost.floor_csp()
+               ]
+      end
+
+      # The opaque frame's own script: cross-site (Origin: null).
+      served =
+        frame_get(js, [
+          {"sec-fetch-site", "cross-site"},
+          {"sec-fetch-dest", "script"},
+          {"sec-fetch-mode", "cors"},
+          {"origin", "null"}
+        ])
+
+      assert served.status == 200 and served.resp_body == "1"
+
+      # The shell's iframe navigation is same-origin and is served.
+      for dest <- ~w(iframe frame) do
+        frame =
+          frame_get(url, [
+            {"sec-fetch-site", "same-origin"},
+            {"sec-fetch-dest", dest},
+            {"sec-fetch-mode", "navigate"}
+          ])
+
+        assert frame.status == 200, dest
+        assert frame.resp_body =~ "<h1>Hi</h1>"
+      end
+    end
+
+    test "keeps the token out of the request log", ctx do
+      without_sandbox_host()
+      url = Frame.url(page(ctx, ctx.receipt), ctx.receipt["rev"])
+      [_, token] = Regex.run(~r{/frame/([^/]+)/}, url)
+
+      # Phoenix's request log lines come from Phoenix.Logger; test config
+      # logs warnings only, so let that module log at info for this test.
+      Logger.put_module_level(Phoenix.Logger, :info)
+      on_exit(fn -> Logger.delete_module_level(Phoenix.Logger) end)
+
+      log =
+        ExUnit.CaptureLog.capture_log([level: :info], fn ->
+          assert frame_get(url).status == 200
+          # A control request on the same pipeline, so the capture is live.
+          assert shell(ctx.receipt["id"], ctx.session).status == 200
+        end)
+
+      assert log =~ "GET /a/#{ctx.receipt["id"]}"
+      refute log =~ token
+      refute log =~ "/frame/"
+
+      for {path, level} <- [{"/a/x/frame/t/index.html", false}, {"/a/x", :info}] do
+        conn = Phoenix.ConnTest.build_conn(:get, path)
+        assert BarkparkWeb.Endpoint.request_log_level(conn) == level, path
+      end
+    end
+
     test "names one page: its token does not open another id", ctx do
       without_sandbox_host()
       other = publish(ctx, %{"entry" => "<p>other</p>"})

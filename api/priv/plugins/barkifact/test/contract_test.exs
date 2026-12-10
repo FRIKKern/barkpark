@@ -49,7 +49,9 @@ defmodule Barkpark.Plugins.Barkifact.ContractTest do
     # The shell and its opaque-origin frame fallback are browser pages, not API.
     assert [
              {:get, "/a/:id", Barkifact.Shell, :show, [auth: :browser_root]},
-             {:get, "/a/:id/frame/:token/*path", Barkifact.Shell, :frame, [auth: :browser_root]}
+             # `log: false`: the frame path carries a capability token.
+             {:get, "/a/:id/frame/:token/*path", Barkifact.Shell, :frame,
+              [auth: :browser_root, log: false]}
            ] = browser
 
     for route <- browser, do: assert(BarkparkWeb.Router.Plugins.check_browser_root!(route) == :ok)

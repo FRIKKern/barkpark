@@ -11,14 +11,24 @@ defmodule Barkpark.Plugins.Barkifact.Frame do
       the CSP's `sandbox` directive first without `allow-same-origin`. Studio
       cookies are host-only `__Host-` (decision 0012), so the browser never
       sends them here.
-    * **The opaque-origin fallback**, only while no sandbox host is configured:
+    * **The opaque-origin fallback**, a development aid that is off unless
+      `config :barkpark, :barkifact_opaque_fallback, true` (dev and test set
+      it) and only while no sandbox host is configured:
       `/a/<id>/frame/<token>/<path>` on the Studio host (`serve_opaque/3`).
       The response's CSP starts with `sandbox` (no `allow-same-origin`) and the
       shell's iframe carries the same `sandbox` attribute, so the page runs in
       an opaque origin: no `document.cookie`, no storage and no same-origin
       reads of Studio, and its own requests carry `Origin: null` and no
       SameSite=Strict cookie. The session is ignored and any `set-cookie` is
-      dropped. The route answers 404 while a sandbox host exists.
+      dropped. The route answers 404 while a sandbox host exists or the
+      fallback is off, and the shell then answers 503.
+
+      The bytes are still on Studio's origin, which Studio's own CSP trusts
+      (`script-src 'self'`). So the fallback refuses (403) every request that
+      says `Sec-Fetch-Site: same-origin` unless it is the shell's frame
+      (`Sec-Fetch-Dest` `iframe` or `frame`): a `<script src>` injected into
+      a Studio page can't load a Barkifact file. The opaque frame's own
+      requests say `cross-site`, so the page itself is unaffected.
 
   ## The capability token
 
@@ -44,6 +54,11 @@ defmodule Barkpark.Plugins.Barkifact.Frame do
       not exist, or Barkifact off for the workspace (404);
     * a file whose content type is not on the allow-list (415).
 
+  A top-level refusal gets core's floor CSP (`frame-ancestors 'none'`). Every
+  other error on a frame route is a short, fixed text that Studio may frame
+  (`error_csp/0`), so an expired link or a missing version reads as a message
+  inside the shell rather than the browser's "refused to connect".
+
   Files are looked up in the version's manifest by exact path, never joined
   onto a filesystem path.
   """
@@ -52,58 +67,32 @@ defmodule Barkpark.Plugins.Barkifact.Frame do
   import Plug.Conn
 
   alias Barkpark.Content.{Document, Revision}
-  alias Barkpark.Plugins.Barkifact.{Files, Input, Skeleton}
+  alias Barkpark.Plugins.Barkifact.{Files, FramePolicy, Input, Skeleton}
   alias Barkpark.Plugins.Enablement
   alias Barkpark.Repo
   alias BarkparkWeb.SandboxHost
 
   @salt "barkifact frame v1"
   @max_age 3600
-  @sandbox "allow-scripts allow-popups allow-popups-to-escape-sandbox"
   @refusal "Open this page in Barkpark."
-
-  @cdns "https://cdnjs.cloudflare.com https://cdn.jsdelivr.net/npm/ https://unpkg.com " <>
-          "https://cdn.tailwindcss.com https://code.jquery.com"
-
-  @permissions "accelerometer=(), bluetooth=(), camera=(), clipboard-read=(), " <>
-                 "display-capture=(), geolocation=(), gyroscope=(), hid=(), magnetometer=(), " <>
-                 "microphone=(), midi=(), payment=(), publickey-credentials-create=(), " <>
-                 "publickey-credentials-get=(), serial=(), usb=(), xr-spatial-tracking=()"
-
-  # The content types served, and the header each is served with. Anything
-  # else (PDF, XHTML, XML, archives, octet-stream) is refused: a browser may
-  # run script in it or hand it to a plugin, and a download is not a page.
-  @text_types ~w(text/html text/css text/plain text/markdown text/csv application/json image/svg+xml)
-  @types Map.new(@text_types, &{&1, &1 <> "; charset=utf-8"})
-         |> Map.merge(%{
-           "text/javascript" => "text/javascript; charset=utf-8",
-           "application/javascript" => "text/javascript; charset=utf-8",
-           "image/png" => "image/png",
-           "image/jpeg" => "image/jpeg",
-           "image/gif" => "image/gif",
-           "image/webp" => "image/webp",
-           "image/avif" => "image/avif",
-           "image/x-icon" => "image/x-icon",
-           "image/vnd.microsoft.icon" => "image/x-icon",
-           "font/woff" => "font/woff",
-           "font/woff2" => "font/woff2",
-           "font/ttf" => "font/ttf",
-           "font/otf" => "font/otf",
-           "audio/mpeg" => "audio/mpeg",
-           "audio/ogg" => "audio/ogg",
-           "audio/wav" => "audio/wav",
-           "audio/webm" => "audio/webm",
-           "video/mp4" => "video/mp4",
-           "video/webm" => "video/webm"
-         })
 
   @service_worker ~r/(?:\A|[-_.])(?:sw|service-?worker)(?:[-_.][a-z0-9]+)*\.m?js\z/i
 
-  @doc "The iframe `sandbox` attribute: no `allow-same-origin`, forms, top navigation or downloads."
-  def sandbox_attr, do: @sandbox
+  defdelegate sandbox_attr, to: FramePolicy
+  defdelegate allowed_types, to: FramePolicy
+  defdelegate csp(own), to: FramePolicy
+  defdelegate error_csp, to: FramePolicy
+  @doc false
+  defdelegate studio_origin, to: FramePolicy
 
-  @doc "The content types the frame serves."
-  def allowed_types, do: Map.keys(@types)
+  @doc """
+  Whether this instance can show a page at all: a sandbox host is configured,
+  or the opaque-origin fallback is switched on (dev and test only).
+  """
+  def servable?, do: is_binary(SandboxHost.suffix()) or opaque_fallback?()
+
+  @doc "Whether the opaque-origin fallback is switched on (`:barkifact_opaque_fallback`)."
+  def opaque_fallback?, do: Application.get_env(:barkpark, :barkifact_opaque_fallback) == true
 
   @doc "Wrap a page fragment in the skeleton (`Barkpark.Plugins.Barkifact.Skeleton`)."
   defdelegate skeleton(html), to: Skeleton, as: :wrap
@@ -131,17 +120,17 @@ defmodule Barkpark.Plugins.Barkifact.Frame do
         "/a/#{encode(id)}/frame/#{sign(claims, "opaque")}/index.html"
 
       host ->
-        "#{host_origin(host)}/t/#{sign(claims, "host")}/index.html"
+        "#{FramePolicy.host_origin(host)}/t/#{sign(claims, "host")}/index.html"
     end
   end
 
   @doc "The shell's `frame-src` for a frame URL: its origin, or its path on Studio."
   def frame_src("/" <> _ = path),
-    do: studio_origin() <> String.replace(path, ~r{[^/]+/[^/]+\z}, "")
+    do: FramePolicy.studio_origin() <> String.replace(path, ~r{[^/]+/[^/]+\z}, "")
 
   def frame_src(url) do
     %URI{scheme: scheme, host: host, port: port} = URI.parse(url)
-    origin(scheme, host, port)
+    FramePolicy.origin(scheme, host, port)
   end
 
   defp sign(claims, mode),
@@ -156,17 +145,17 @@ defmodule Barkpark.Plugins.Barkifact.Frame do
   def serve(conn, label) do
     case segments(conn) do
       ["t", token | rest] ->
-        own = host_origin(conn.host) <> "/t/" <> token <> "/"
+        own = FramePolicy.host_origin(conn.host) <> "/t/" <> token <> "/"
         respond(conn, "host", token, rest, own, &(label(&1["d"], &1["i"]) == label))
 
       _ ->
-        plain(conn, 404, "Not found.")
+        refuse(conn, 404, "Not found.")
     end
   end
 
   @doc """
   The opaque-origin fallback on the Studio host (`/a/:id/frame/:token/*path`).
-  Closed (404) while a sandbox host is configured.
+  Closed (404) while a sandbox host is configured or the fallback is off.
   """
   def serve_opaque(conn, id, token) do
     conn =
@@ -174,19 +163,22 @@ defmodule Barkpark.Plugins.Barkifact.Frame do
       |> configure_session(ignore: true)
       |> register_before_send(&strip_studio/1)
 
-    case {SandboxHost.suffix(), conn.method, segments(conn)} do
-      {suffix, _, _} when is_binary(suffix) ->
-        plain(conn, 404, "Not found.")
+    cond do
+      is_binary(SandboxHost.suffix()) or not opaque_fallback?() ->
+        refuse(conn, 404, "Not found.")
 
-      {_, method, _} when method not in ["GET", "HEAD"] ->
+      conn.method not in ["GET", "HEAD"] ->
         plain(conn, 405, "Method not allowed.")
 
-      {nil, _, ["a", _id, "frame", ^token | rest]} ->
-        own = studio_origin() <> "/a/" <> encode(id) <> "/frame/" <> token <> "/"
-        respond(conn, "opaque", token, rest, own, &(&1["i"] == id))
+      true ->
+        case segments(conn) do
+          ["a", _id, "frame", ^token | rest] ->
+            own = FramePolicy.studio_origin() <> "/a/" <> encode(id) <> "/frame/" <> token <> "/"
+            respond(conn, "opaque", token, rest, own, &(&1["i"] == id))
 
-      _ ->
-        plain(conn, 404, "Not found.")
+          _ ->
+            refuse(conn, 404, "Not found.")
+        end
     end
   end
 
@@ -210,6 +202,7 @@ defmodule Barkpark.Plugins.Barkifact.Frame do
 
     with :ok <- no_service_worker(conn, path),
          :ok <- framed_only(conn),
+         :ok <- not_from_studio(conn, mode),
          {:ok, claims} <- verify(token, mode),
          :ok <- names_page(claims, names_page?),
          :ok <- valid_path(path),
@@ -222,6 +215,7 @@ defmodule Barkpark.Plugins.Barkifact.Frame do
       send_page(conn, own, type, body)
     else
       {:status, status, text} -> plain(conn, status, text)
+      {:refuse, status, text} -> refuse(conn, status, text)
     end
   end
 
@@ -244,13 +238,27 @@ defmodule Barkpark.Plugins.Barkifact.Frame do
 
     cond do
       dest in ["iframe", "frame"] -> :ok
-      dest in ["document", "embed", "object", "fencedframe"] -> {:status, 403, @refusal}
-      mode == "navigate" -> {:status, 403, @refusal}
+      dest in ["document", "embed", "object", "fencedframe"] -> {:refuse, 403, @refusal}
+      mode == "navigate" -> {:refuse, 403, @refusal}
       is_binary(dest) -> :ok
-      navigation?(conn) and not studio_referer?(conn) -> {:status, 403, @refusal}
+      navigation?(conn) and not studio_referer?(conn) -> {:refuse, 403, @refusal}
       true -> :ok
     end
   end
+
+  # The fallback serves from Studio's own origin. Only the shell's frame may
+  # load from it same-origin; a script, style or fetch from a Studio page is
+  # refused, so HTML injected into Studio can't run a Barkifact file there.
+  defp not_from_studio(conn, "opaque") do
+    if header(conn, "sec-fetch-site") == "same-origin" and
+         header(conn, "sec-fetch-dest") not in ["iframe", "frame"] do
+      {:refuse, 403, "Barkifact files are not served to Barkpark itself."}
+    else
+      :ok
+    end
+  end
+
+  defp not_from_studio(_conn, _mode), do: :ok
 
   # No Sec-Fetch-*: a navigation asks to upgrade insecure requests or accepts
   # HTML first; a subresource does neither.
@@ -266,7 +274,7 @@ defmodule Barkpark.Plugins.Barkifact.Frame do
 
       referer ->
         %URI{scheme: scheme, host: host, port: port} = URI.parse(referer)
-        is_binary(host) and origin(scheme, host, port) == studio_origin()
+        is_binary(host) and FramePolicy.origin(scheme, host, port) == FramePolicy.studio_origin()
     end
   end
 
@@ -276,7 +284,7 @@ defmodule Barkpark.Plugins.Barkifact.Frame do
         {:ok, claims}
 
       {:error, :expired} ->
-        {:status, 403, "This link expired. Reopen the page in Barkpark."}
+        {:status, 403, "This view expired. Reload the page to see it again."}
 
       _ ->
         {:status, 403, "This link is not valid here."}
@@ -334,8 +342,10 @@ defmodule Barkpark.Plugins.Barkifact.Frame do
 
   defp find(_content, "_bark/barkui.css"), do: {:ok, :barkui}
 
+  # `index.html` is `files[0]` (inline or in the blobstore, read like any other
+  # file); a document stored before that keeps it in `entry`.
   defp find(content, path) do
-    files = [Input.entry_file(content["entry"] || "") | Input.additional_files(content)]
+    files = Enum.reject([Input.index_file(content) | Input.additional_files(content)], &is_nil/1)
 
     case Enum.find(files, &(&1["path"] == path)) do
       nil -> {:status, 404, "Not found."}
@@ -343,17 +353,10 @@ defmodule Barkpark.Plugins.Barkifact.Frame do
     end
   end
 
-  defp allowed(:barkui), do: {:ok, @types["text/css"]}
+  defp allowed(:barkui), do: FramePolicy.served_type("text/css")
 
   defp allowed(file) do
-    bare =
-      (file["contentType"] || "")
-      |> String.split(";", parts: 2)
-      |> hd()
-      |> String.trim()
-      |> String.downcase()
-
-    case Map.fetch(@types, bare) do
+    case FramePolicy.served_type(file["contentType"]) do
       {:ok, type} -> {:ok, type}
       :error -> {:status, 415, "This file type is not served here."}
     end
@@ -377,7 +380,7 @@ defmodule Barkpark.Plugins.Barkifact.Frame do
     html? = String.starts_with?(type, "text/html")
 
     conn
-    |> harden(csp(own))
+    |> FramePolicy.harden(csp(own))
     |> put_resp_header("content-type", type)
     |> put_resp_header(
       "cross-origin-resource-policy",
@@ -393,73 +396,20 @@ defmodule Barkpark.Plugins.Barkifact.Frame do
   defp cors(conn, true), do: conn
   defp cors(conn, false), do: put_resp_header(conn, "access-control-allow-origin", "*")
 
-  defp harden(conn, csp) do
-    conn
-    |> delete_resp_header("service-worker-allowed")
-    |> put_resp_header("content-security-policy", csp)
-    |> put_resp_header("x-content-type-options", "nosniff")
-    |> put_resp_header("referrer-policy", "no-referrer")
-    |> put_resp_header("cache-control", "no-store")
-    |> put_resp_header("cross-origin-opener-policy", "same-origin")
-    |> put_resp_header("permissions-policy", @permissions)
-    |> put_resp_header("origin-agent-cluster", "?1")
-    |> put_resp_header("x-robots-tag", "noindex")
-  end
+  # An error never carries page bytes, only a short fixed text. Inside the
+  # shell's frame it is framable by Studio, so the viewer reads it.
+  defp plain(conn, status, text), do: send_text(conn, error_csp(), status, text)
 
-  @doc """
-  The page CSP. `own` is the page's token base (`<origin>/t/<token>/` or the
-  fallback's frame path): the page loads only its own files, the listed CDNs
-  and fonts, and may be framed only by Studio.
-  """
-  def csp(own) do
-    Enum.join(
-      [
-        "sandbox #{@sandbox}",
-        "default-src 'none'",
-        "script-src #{own} 'unsafe-inline' #{@cdns}",
-        "style-src #{own} 'unsafe-inline' https://fonts.googleapis.com",
-        "font-src #{own} https://fonts.gstatic.com data:",
-        "img-src #{own} data: blob:",
-        "media-src #{own} data: blob:",
-        "connect-src #{own}",
-        "worker-src 'none'",
-        "manifest-src 'none'",
-        "frame-src 'none'",
-        "child-src 'none'",
-        "object-src 'none'",
-        "form-action 'none'",
-        "base-uri 'none'",
-        "frame-ancestors #{studio_origin()}"
-      ],
-      "; "
-    )
-  end
+  # A top-level refusal, or a path that is no frame route, is never framed:
+  # core's floor CSP, the same as a page host with no handler.
+  defp refuse(conn, status, text),
+    do: send_text(conn, BarkparkWeb.Plugs.SandboxHost.floor_csp(), status, text)
 
-  # An error never carries page bytes and is never framed: it gets core's
-  # floor CSP, the same as a page host with no handler.
-  defp plain(conn, status, text) do
+  defp send_text(conn, csp, status, text) do
     conn
-    |> harden(BarkparkWeb.Plugs.SandboxHost.floor_csp())
+    |> FramePolicy.harden(csp)
     |> put_resp_content_type("text/plain", "utf-8")
     |> send_resp(status, text)
-  end
-
-  # ── Origins ───────────────────────────────────────────────────────────
-
-  @doc false
-  def studio_origin do
-    %URI{scheme: scheme, host: host, port: port} = URI.parse(BarkparkWeb.Endpoint.url())
-    origin(scheme, host, port)
-  end
-
-  defp host_origin(host) do
-    %URI{scheme: scheme, port: port} = URI.parse(BarkparkWeb.Endpoint.url())
-    origin(scheme, host, port)
-  end
-
-  defp origin(scheme, host, port) do
-    default? = {scheme, port} in [{"http", 80}, {"https", 443}] or is_nil(port)
-    "#{scheme}://#{String.downcase(host)}" <> if(default?, do: "", else: ":#{port}")
   end
 
   defp header(conn, name) do

@@ -49,7 +49,9 @@ defmodule Barkpark.Plugins.Barkifact do
       {:get, "/barkifacts/:id/versions", Controller, :versions, auth: :scoped_api_root},
       {:get, "/barkifacts/:id/files", Controller, :files, auth: :scoped_api_root},
       {:get, "/a/:id", Shell, :show, auth: :browser_root},
-      {:get, "/a/:id/frame/:token/*path", Shell, :frame, auth: :browser_root}
+      # `log: false`: the path carries a capability token, so neither the
+      # router nor the endpoint logs it (`BarkparkWeb.Endpoint.request_log_level/1`).
+      {:get, "/a/:id/frame/:token/*path", Shell, :frame, auth: :browser_root, log: false}
     ]
   end
 

@@ -145,6 +145,39 @@ defmodule Barkpark.Plugins.Barkifact.WebHelpers do
     end)
   end
 
+  @doc "Turns the opaque-origin fallback off for one test (it is on in test config)."
+  def without_opaque_fallback do
+    prior = Application.fetch_env(:barkpark, :barkifact_opaque_fallback)
+    Application.put_env(:barkpark, :barkifact_opaque_fallback, false)
+
+    ExUnit.Callbacks.on_exit(fn ->
+      case prior do
+        {:ok, value} -> Application.put_env(:barkpark, :barkifact_opaque_fallback, value)
+        :error -> Application.delete_env(:barkpark, :barkifact_opaque_fallback)
+      end
+    end)
+  end
+
+  @doc "A frame URL whose token was signed `age` seconds ago (an expired link)."
+  def aged_url(url, ctx, receipt, age) do
+    mode = if String.starts_with?(url, "/"), do: "opaque", else: "host"
+
+    claims = %{
+      "w" => ctx.workspace.id,
+      "d" => ctx.dataset.id,
+      "i" => receipt["id"],
+      "r" => receipt["rev"],
+      "m" => mode
+    }
+
+    token =
+      Phoenix.Token.sign(@endpoint, "barkifact frame v1", claims,
+        signed_at: System.system_time(:second) - age
+      )
+
+    Regex.replace(~r{/(t|frame)/[^/]+/}, url, "/\\1/#{token}/")
+  end
+
   def csp_directives(conn) do
     [csp] = get_resp_header(conn, "content-security-policy")
 
