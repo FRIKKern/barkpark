@@ -12,6 +12,7 @@ defmodule Barkpark.Plugins.Bulldocs.MastersLinkedTest do
   alias Barkpark.Plugins.Bulldocs.Masters
   alias Barkpark.PortableDoc.Render
   alias Barkpark.QueryCounter
+  alias Barkpark.Tenancy
   alias Barkpark.TenancyFixtures
 
   @dataset "production"
@@ -609,6 +610,18 @@ defmodule Barkpark.Plugins.Bulldocs.MastersLinkedTest do
   end
 
   describe "master delete refusal" do
+    @tag :requires_plugins
+    test "workspace teardown deletes a master and its live instance", ctx do
+      master = master!(ctx)
+      {slug, instance} = seed_paper!([ref("r1", Masters.master_id(master))], scope_opts(master))
+      assert Masters.live_instances(master) == [slug]
+
+      assert {:ok, _} = Tenancy.delete_workspace(ctx.ws)
+      refute Repo.get(Tenancy.Workspace, ctx.ws.id)
+      refute Repo.get(Content.Document, master.id)
+      refute Repo.get(Content.Document, instance.id)
+    end
+
     # Plugins-off: the bulldocs plugin owns the paper schema, its fences and its routes
     @tag :requires_plugins
     test "deleting a master with live instances is refused 409 listing the instance ids", ctx do
