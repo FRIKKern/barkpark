@@ -3,8 +3,10 @@ defmodule Barkpark.Sso.Flow do
   Server-side state for an OIDC or social sign-in or a validated SAML
   assertion. The callback or SAML finish takes its row once with `take/2`.
   OIDC and social flows expire after 10 minutes. SAML finish rows hold an
-  encrypted payload and expire after 60 seconds. `Barkpark.Sso.FlowSweeper`
-  removes expired rows for all three flows.
+  encrypted payload with the hash of the browser's binding cookie. Both the
+  row and cookie expire after 60 seconds. Finish consumes the row and checks
+  the cookie before minting a session. `Barkpark.Sso.FlowSweeper` removes
+  expired rows for all three flows.
 
   The PKCE `code_verifier` is encrypted at rest. State and SAML finish handles
   are stored as hashes.
