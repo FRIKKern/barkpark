@@ -1,11 +1,13 @@
 defmodule Barkpark.Sso.Flow do
   @moduledoc """
-  A started OIDC or social sign-in, kept on the server and keyed by its
-  `state`. The callback takes it once with `take/2`. A flow expires after 10
-  minutes. Each start has its own row, so a second start in the same browser,
-  such as a second tab or a retry, does not break the first.
+  Server-side state for an OIDC or social sign-in or a validated SAML
+  assertion. The callback or SAML finish takes its row once with `take/2`.
+  OIDC and social flows expire after 10 minutes. SAML finish rows hold an
+  encrypted payload and expire after 60 seconds. `Barkpark.Sso.FlowSweeper`
+  removes expired rows for all three flows.
 
-  The PKCE `code_verifier` is encrypted at rest. The state is stored as a hash.
+  The PKCE `code_verifier` is encrypted at rest. State and SAML finish handles
+  are stored as hashes.
   """
   use Ecto.Schema
   import Ecto.Query
@@ -14,6 +16,7 @@ defmodule Barkpark.Sso.Flow do
 
   @primary_key {:id, :binary_id, autogenerate: true}
   @ttl_seconds 600
+  @saml_finish_ttl_seconds 60
 
   @type t :: %__MODULE__{}
 
@@ -23,6 +26,7 @@ defmodule Barkpark.Sso.Flow do
     field :nonce, :string
     field :code_verifier, Barkpark.EncryptedBinary, redact: true
     field :studio, :map
+    field :saml_finish, :string, redact: true
     field :expires_at, :utc_datetime_usec
 
     timestamps(type: :utc_datetime_usec, updated_at: false)
@@ -31,17 +35,39 @@ defmodule Barkpark.Sso.Flow do
   @doc "Store a started flow for `provider` under `state`. Drops expired flows."
   @spec put(String.t(), String.t(), map()) :: :ok | {:error, term()}
   def put(provider, state, attrs \\ %{}) when is_binary(provider) and is_binary(state) do
+    store(
+      %__MODULE__{
+        state_hash: hash(state),
+        provider: provider,
+        nonce: attrs[:nonce],
+        code_verifier: attrs[:code_verifier],
+        studio: attrs[:studio]
+      },
+      @ttl_seconds
+    )
+  end
+
+  @doc "The lifetime in seconds of a SAML finish row and its sealed payload."
+  def saml_finish_ttl_seconds, do: @saml_finish_ttl_seconds
+
+  @doc "Store the sealed SAML finish context for this organization's slug."
+  def put_saml_finish(slug, handle, sealed) do
+    store(
+      %__MODULE__{state_hash: hash(handle), provider: "saml:" <> slug, saml_finish: sealed},
+      @saml_finish_ttl_seconds
+    )
+  end
+
+  @doc "Take the SAML finish context once for the slug that issued it."
+  def take_saml_finish(slug, handle) do
+    with {:ok, flow} <- take("saml:" <> slug, handle), do: {:ok, flow.saml_finish}
+  end
+
+  defp store(flow, ttl_seconds) do
     now = DateTime.utc_now()
     Repo.delete_all(from f in __MODULE__, where: f.expires_at < ^now)
 
-    %__MODULE__{
-      state_hash: hash(state),
-      provider: provider,
-      nonce: attrs[:nonce],
-      code_verifier: attrs[:code_verifier],
-      studio: attrs[:studio],
-      expires_at: DateTime.add(now, @ttl_seconds)
-    }
+    %{flow | expires_at: DateTime.add(now, ttl_seconds)}
     |> Repo.insert()
     |> case do
       {:ok, _} -> :ok

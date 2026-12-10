@@ -109,8 +109,8 @@ confirms it with a current six-digit code before MFA is armed. The secret is
 **encrypted at rest** via the field-encryption envelope (below), never stored in
 the clear. Enrolment also issues one-time **recovery codes** — single-use
 fallbacks accepted by `auth.login`'s `recovery_code` when the authenticator is
-unavailable; each code is consumed on use. `mfa_disable` (SDK `client.auth.disableMfa(password)`)
-turns MFA back off — it requires the account password and clears the secret + recovery codes.
+unavailable. `mfa_disable` (SDK `client.auth.disableMfa(password)`)
+turns MFA off; it needs the account password and clears the secret + recovery codes.
 Every door that re-checks the current password (erase, password change, TOTP
 enrol/verify/disable, passkey add/remove, Studio's erase form) shares one
 per-user budget, `Accounts.reauthenticate/2`: five attempts, refilled at one a
@@ -121,7 +121,8 @@ minute. Past it even the right password gets `429 reauth_rate_limited`.
 `GET /login` signs into Studio with email+password (+ TOTP/recovery second
 step) via `POST /login/account` + `/login/mfa`, minting the same
 `user_session` the API issues; SSO browser callbacks (OIDC/SAML) redirect
-HTML callers into `/studio` on their fresh cookie (API callers keep JSON).
+HTML callers into `/studio` on their fresh cookie (API callers keep JSON;
+SAML ACS first 303s to `/v1/auth/saml/:slug/finish`).
 A user is a first-class Studio principal: workspace access flows from
 user-type memberships through `Tenancy.Auth.authorize/3`, and the flat
 admin surfaces accept a Default-workspace owner/admin. API-token paste and
