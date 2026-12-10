@@ -306,6 +306,8 @@ defmodule BarkparkWeb.SamlController do
            max_age: Flow.saml_finish_ttl_seconds()
          ) do
       # An in-flight handle from the previous release has an ACS-issued cookie.
+      # Remove this branch in the release after #36370, once #36370 has been
+      # deployed for longer than the 60-second handle TTL.
       {:ok, {_, _, _, _, _, _} = payload} -> {:ok, Tuple.insert_at(payload, 6, false)}
       result -> result
     end

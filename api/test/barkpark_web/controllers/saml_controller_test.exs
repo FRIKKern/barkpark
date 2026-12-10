@@ -429,11 +429,24 @@ defmodule BarkparkWeb.SamlControllerTest do
     @impl true
     def call(%{host: "127.0.0.1", request_path: "/test-idp"} = conn, {_owner, idp}) do
       params = fetch_query_params(conn).query_params
-      request_id = SamlFixtures.request_id(params)
+
+      {subject, opts} =
+        case params do
+          %{"initiated" => "1"} ->
+            {Ecto.UUID.generate(), []}
+
+          _ ->
+            request_id = SamlFixtures.request_id(params)
+            {request_id, [in_response_to: request_id]}
+        end
 
       assertion =
-        SamlFixtures.signed_response(@slug, "#{request_id}@samlctrl.com", idp.key, idp.cert_der,
-          in_response_to: request_id
+        SamlFixtures.signed_response(
+          @slug,
+          "#{subject}@samlctrl.com",
+          idp.key,
+          idp.cert_der,
+          opts
         )
 
       acs = "https://localhost:#{conn.port}/v1/auth/saml/#{@slug}/acs"
@@ -470,7 +483,8 @@ defmodule BarkparkWeb.SamlControllerTest do
   end
 
   @tag :saml_browser
-  @tag timeout: 90_000
+  @tag timeout: 180_000
+  @tag ownership_timeout: 180_000
   @tag :tmp_dir
   test "a cross-site ACS form carries the Lax binding through the bounce", %{tmp_dir: dir} do
     set_session_secure(true)
@@ -511,7 +525,11 @@ defmodule BarkparkWeb.SamlControllerTest do
       )
 
     assert {:ok, {_, port}} = ThousandIsland.listener_info(server)
-    setup_conn(i.cert_pem, %{idp_sso_url: "https://127.0.0.1:#{port}/test-idp"})
+
+    setup_conn(i.cert_pem, %{
+      idp_sso_url: "https://127.0.0.1:#{port}/test-idp",
+      allow_idp_initiated: true
+    })
 
     start_path = "/v1/auth/saml/#{@slug}/start"
     acs_path = "/v1/auth/saml/#{@slug}/acs"
@@ -525,16 +543,21 @@ defmodule BarkparkWeb.SamlControllerTest do
 
     assert status == 0, output
 
+    binding_attrs = %{same_site: "Lax", max_age: 300}
+    cleared_attrs = %{same_site: "Lax", max_age: 0}
+
     for _ <- 1..3 do
-      assert_receive {:browser_response, ^start_path, "GET", 302, _, false, start_cookies}
-      assert start_cookies == %{same_site: "Lax", max_age: 300}
-      assert_receive {:browser_response, ^acs_path, "POST", 303, ["cross-site"], false, %{}}
-      assert_receive {:browser_response, ^finish_path, "GET", 200, ["cross-site"], _, %{}}
+      assert_receive {:browser_response, ^start_path, "GET", 302, _, false, ^binding_attrs}
 
-      assert_receive {:browser_response, ^finish_path, "GET", 302, ["same-origin"], true,
-                      final_cookies}
+      for acs_attrs <- [%{}, binding_attrs] do
+        assert_receive {:browser_response, ^acs_path, "POST", 303, ["cross-site"], false,
+                        ^acs_attrs}
 
-      assert final_cookies == %{same_site: "Lax", max_age: 0}
+        assert_receive {:browser_response, ^finish_path, "GET", 200, ["cross-site"], _, %{}}
+
+        assert_receive {:browser_response, ^finish_path, "GET", 302, ["same-origin"], true,
+                        ^cleared_attrs}
+      end
     end
 
     IO.write(output)
@@ -619,25 +642,35 @@ defmodule BarkparkWeb.SamlControllerTest do
     end
 
     test "a finish payload issued before cookie binding is refused", %{path: path, cookie: cookie} do
+      flow = truncate_finish_payload(path, 5)
+      assert_finish_refused(finish(path, cookie))
+      refute Repo.exists?(flow)
+    end
+
+    test "a six-element finish payload is accepted with its cookie", %{path: path, cookie: cookie} do
+      truncate_finish_payload(path, 6)
+      assert json_response(finish(path, cookie), 201)
+    end
+
+    test "a six-element finish payload is refused without its cookie", %{path: path} do
+      flow = truncate_finish_payload(path, 6)
+      assert_finish_refused(finish(path, nil))
+      refute Repo.exists?(flow)
+    end
+
+    defp truncate_finish_payload(path, size) do
       %{"h" => handle} = path |> URI.parse() |> Map.fetch!(:query) |> URI.decode_query()
       salt = "saml-finish:" <> handle
       flow = finish_query(path)
       sealed = Repo.one!(from(f in flow, select: f.saml_finish))
 
-      assert {:ok, {user, connection, name_id, session_index, return_to, _, _}} =
+      assert {:ok, {_, _, _, _, _, _, _} = payload} =
                Phoenix.Token.decrypt(Endpoint, salt, sealed, cache: nil)
 
-      legacy =
-        Phoenix.Token.encrypt(
-          Endpoint,
-          salt,
-          {user, connection, name_id, session_index, return_to},
-          cache: nil
-        )
-
+      legacy_payload = payload |> Tuple.to_list() |> Enum.take(size) |> List.to_tuple()
+      legacy = Phoenix.Token.encrypt(Endpoint, salt, legacy_payload, cache: nil)
       assert {1, _} = Repo.update_all(flow, set: [saml_finish: legacy])
-      assert_finish_refused(finish(path, cookie))
-      refute Repo.exists?(flow)
+      flow
     end
 
     test "an expired handle is refused", %{path: path, cookie: cookie} do
