@@ -14,8 +14,7 @@
 # it — scripts/workflow-run-block-length-check.sh), so an edit to either
 # triggers the leg that runs it. Be exact about
 # what that buys: shell-harnesses.yml is NOT one of main's required contexts
-# (those are exactly Elixir gate, PR references an active task, Cloud gate,
-# Console gate), so wiring makes this harness RUN, not BLOCK. Running is the
+# (see .github/required-checks.json), so wiring makes this harness RUN, not BLOCK. Running is the
 # prerequisite; registering is a separate, evidence-gated decision. Wiring row:
 # task-b92409dc562dc20c. Baseline at authoring: 4 passed, 0 failed.
 #

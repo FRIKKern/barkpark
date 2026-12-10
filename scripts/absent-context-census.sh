@@ -111,7 +111,7 @@
 # is a green that can only pass.
 #
 # THE CONFLICTED HEAD. A pull request GitHub cannot compute a merge commit for
-# runs no `pull_request` workflow at all, so all four required contexts go
+# runs no `pull_request` workflow at all, so all required contexts go
 # missing together. That is a merge conflict — already reported by GitHub's own
 # UI and by `mergeable` — and this census exists for things NOTHING ELSE
 # reports. It is classified PR_CONFLICTED and carried in the in-flight column.

@@ -4143,7 +4143,7 @@ section "18. no UNPINNED in-repo text still claims this repo's \`main\` is unpro
 #
 # WHY THIS IS A NEW SIBLING CLAUSE AND NOT A WIDENING OF `advisory_prose_check`
 # (required-checks-verify.sh:374). That clause is anchored on SPEC'D CONTEXT
-# NAMES: it walks the four required names and looks for a disclaimer within 200
+# NAMES: it walks the required names and looks for a disclaimer within 200
 # chars AFTER one of them. A blanket claim about protection AS A WHOLE names no
 # context, so it is not merely unmatched — it is structurally unreachable.
 # Measured: `.github/workflows/bp-graph-drift.yml` already sits INSIDE that
@@ -4232,7 +4232,7 @@ section "18. no UNPINNED in-repo text still claims this repo's \`main\` is unpro
 # and the only thing that tells those apart is a reader. A detector that guesses
 # would red truths or be tuned until it cannot fire; either is worse than a
 # census that states its blind spot. The claim it hunts is also now checkable at
-# its source rather than in prose: main requires four contexts under
+# its source rather than in prose: main requires these contexts under
 # enforce_admins (scripts/required-checks-verify.sh reads live protection), and
 # scripts/merge-authority-claim-check.sh reds the OPPOSITE phantom on a required
 # context. So the escape sentence above stays green on purpose, and the term
@@ -4504,7 +4504,7 @@ section "19. docs/ops/merge-gates.md never calls a TRANSITIVE UPSTREAM of a requ
 # said they "do not block". The spec is right: elixir.yml:667 declares
 # `needs: [changes, mix-test, mix-prod-compile, validation-perf, path-escape]`
 # and the aggregator's Decide body fails closed over every upstream result, so a
-# red in either one reds `Elixir gate`, which is one of exactly four required
+# red in either one reds `Elixir gate`, which is one of the required
 # contexts under `enforce_admins: true`.
 #
 # WHY A GUARD AND NOT JUST A COMMIT. The doc was not wrong about topology it
@@ -5131,7 +5131,7 @@ else
 fi
 
 # MUTATION 8 — THE OTHER DIRECTION, which is what keeps this section alive. The
-# four required contexts really ARE blocking, and docs say so constantly. A
+# required contexts really ARE blocking, and docs say so constantly. A
 # guard that reddened on a doc CORRECTLY stating a requirement would be disabled
 # within a day, and the 184-hit charter measurement above is what that failure
 # looks like at scale. A true sentence about a true blocking upstream must stay
@@ -6259,9 +6259,9 @@ rc21_prose_report() {
     || printf 'PROSE\t%s\tthe page does not carry this derived transition off a required set of %s\n' "$want" "$req_total"
   # 4. THE ORDINAL, which the three phrases above do not reach. The sentence
   # naming the one required context that does NOT emit calls it by its POSITION
-  # among the required rows — `The fourth, \`PR references an active task\`, is
+  # among the required rows — `The fifth, \`PR references an active task\`, is
   # **exempt by construction**`. That is a count word beneath the table with the
-  # same shape as the one dr-w29-s8 repaired by hand: promote a fifth required
+  # same shape as the one dr-w29-s8 repaired by hand: promote another required
   # context above it and the ordinal is silently wrong, while every clause above
   # stays green because none of them reads an ordinal. The position is derived
   # from the roster's own order intersected with the spec, never typed.
@@ -6443,7 +6443,7 @@ else
 fi
 
 # CLAUSE 7 — the `—` row is a CLAIM, not a blank. `PR references an active task`
-# is the exempt fourth: path-unfiltered, always dispatched, so its green is a
+# is the exempt task gate: path-unfiltered, always dispatched, so its green is a
 # verdict. Flip its cell to name a workflow and the row becomes an emission claim
 # no workflow supports.
 RC21_DOC_FAKE="$TMP/rc21-doc-fake.md"
@@ -6457,14 +6457,14 @@ else
 fi
 
 # CLAUSE 8 — the required column and the roster's completeness are read from the
-# SPEC. Grow a copy to five contexts: the new one is not on the page, so it must
+# SPEC. Add a fixture context to a copy: the new one is not on the page, so it must
 # come back UNLISTED. This is what forces a future required context to be
 # disclosed as ran-something or ran-nothing before it can sit next to a merge
 # button.
-RC21_SPEC5="$TMP/rc21-spec5.json"
-jq '.protection.required_status_checks.checks += [{"context": "Fifth gate", "app_id": 15368}]' "$SPEC" > "$RC21_SPEC5"
-if grep -q '^UNLISTED	Fifth gate	' \
-     <<<"$(rc21_report "$REPO_ROOT/.github/workflows" "$RC21_SPEC5" "$MERGE_GATES_DOC")"; then
+RC21_GROWN_SPEC="$TMP/rc21-grown-spec.json"
+jq '.protection.required_status_checks.checks += [{"context": "Fixture gate", "app_id": 15368}]' "$SPEC" > "$RC21_GROWN_SPEC"
+if grep -q '^UNLISTED	Fixture gate	' \
+     <<<"$(rc21_report "$REPO_ROOT/.github/workflows" "$RC21_GROWN_SPEC" "$MERGE_GATES_DOC")"; then
   ok "…and adding a context to a COPY of the spec makes the page's roster come back incomplete — the required set is parsed, never typed here"
 else
   bad "growing the spec changed nothing — the required-context side of this section is hardcoded"

@@ -22,7 +22,7 @@ defmodule Barkpark.JsCoreErrorPredicateMirrorTest do
   (`api/test/barkpark/sheets_parity_test.exs` reads
   `js/packages/react/src/blocks/sheet.ts` the same way). VENUE: workflow
   `.github/workflows/elixir.yml`, job `Test (Elixir 1.18.4 / OTP 27.0)`,
-  aggregated into the REQUIRED context `Elixir gate` (one of the four in
+  aggregated into the REQUIRED context `Elixir gate` (listed in
   `.github/required-checks.json`). Both source paths are declared in
   `ELIXIR_TEST_ONLY_PATHS` in `scripts/elixir-path-escape-check.sh`, whose
   `--match test` output IS that workflow's dispatch predicate. Declaring them

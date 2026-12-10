@@ -16,10 +16,9 @@
 #
 # WHY THIS IS NOT A REQUIRED CONTEXT, AND MUST NEVER BECOME ONE
 #
-# main's required set is exactly ["Elixir gate", "PR references an active task",
-# "Cloud gate", "Console gate"], and all four are PR-head gates over an ephemeral
-# CI database. None of them can see a production row or a production Actions
-# history, so this verdict is not expressible as a required context — it reds
+# The required contexts in .github/required-checks.json judge PR heads.
+# Crown reconcile reads live production rows and Actions history, so its verdict
+# is not expressible as a required context — it reds
 # its own check-run and cannot stop a merge, because it is a LEVEL check over
 # the live population rather than a verdict about one PR head. The product job
 # is fenced with

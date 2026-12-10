@@ -4,7 +4,7 @@
 # only question that matters about the PRs already in flight: does registering
 # this name take a PR that GitHub would merge RIGHT NOW and make it unmergeable?
 #
-# WHY THIS IS NOT "does every open PR render the four contexts"
+# WHY THIS IS NOT "does every open PR render every required context"
 # ------------------------------------------------------------
 # That one-sided test is the obvious one and it is wrong, measurably. Run it on
 # this repo today and it refuses on #6086, #6057 and #2907 — three PRs that are

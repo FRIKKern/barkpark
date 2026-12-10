@@ -41,8 +41,7 @@ name: Shell harnesses
 # ratchet shells `bp task get`, and `bp` is not on GitHub runners — it would
 # print `UNKNOWN: bp is not on PATH` and exit 2 on every PR forever, so it is
 # deliberately NOT wired here. Note this workflow is NOT one of main's required
-# contexts (those are exactly: Elixir gate, PR references an active task, Cloud
-# gate, Console gate) — wiring the census makes it RUN, not BLOCK.
+# contexts (see .github/required-checks.json) — wiring the census makes it run.
 #
 # Fifth tenant: scripts/webhook-fanout-watch.test.sh, the mutation matrix for
 # scripts/webhook-fanout-watch.sh — the LEVEL check over live `site-autodeploy-*`
@@ -116,10 +115,8 @@ name: Shell harnesses
 # refuses to fake a verdict when the ref is unresolvable and says so by name.
 #
 # The honest limit, stated once for every tenant here: this workflow is NOT
-# one of main's required contexts (those are exactly: Elixir gate, PR references
-# an active task, Cloud gate, Console gate). Wiring makes a harness RUN, not
-# BLOCK. Running is the prerequisite; registering is a separate, evidence-gated
-# decision that scripts/registration-sample.sh exists to adjudicate.
+# one of main's required contexts (see .github/required-checks.json).
+# scripts/registration-sample.sh covers the separate decision to require a check.
 
 on:
   # MANUAL LANE (task-bd8bd3dbff7b75aa). An operator can produce a COMPLETED
@@ -371,8 +368,8 @@ on:
       # is the TREE, not a watched set: every .github/workflows/ file, its
       # newest completed conclusion on main, and REQUIRED vs ADVISORY derived
       # from .github/required-checks.json. The last entry is an INPUT, not the
-      # harness: the harness reads the committed spec live to prove the four
-      # required contexts label their four workflows and that no context name
+      # harness: the harness reads the committed spec live to prove the
+      # required contexts label their producing workflows and that no context name
       # is spelled out in the script body, so a spec edit can invalidate this
       # matrix without touching either script.
       - "scripts/main-workflow-rollup.sh"
@@ -891,7 +888,7 @@ on:
       # it ON ITS EXTENSION ALONE — a path in a lane that believes itself covered.
       #
       # This WIDENS a trigger, it does not add a gate: shell-harnesses.yml is not
-      # one of main's four required contexts.
+      # one of main's required contexts.
       #
       # THE PREDICATE, NOT THIS LIST, IS THE GUARD. Arm E of
       # scripts/pds-charter-anchors-check.sh re-derives the cited set from the
@@ -1148,8 +1145,8 @@ on:
       # is the TREE, not a watched set: every .github/workflows/ file, its
       # newest completed conclusion on main, and REQUIRED vs ADVISORY derived
       # from .github/required-checks.json. The last entry is an INPUT, not the
-      # harness: the harness reads the committed spec live to prove the four
-      # required contexts label their four workflows and that no context name
+      # harness: the harness reads the committed spec live to prove the
+      # required contexts label their producing workflows and that no context name
       # is spelled out in the script body, so a spec edit can invalidate this
       # matrix without touching either script.
       - "scripts/main-workflow-rollup.sh"
@@ -1844,9 +1841,8 @@ jobs:
   # still publishes exactly it, offline, on a shallow checkout, in the
   # `dispatch-selftest` leg of this very workflow.
   #
-  # WHAT IS NOT REQUIRED HERE: .github/required-checks.json requires exactly
-  # Cloud gate / Console gate / Elixir gate / PR references an active task.
-  # This workflow publishes none of them and is upstream `needs:` of none, so a
+  # This workflow publishes no context in the required set in
+  # .github/required-checks.json and is upstream `needs:` of none, so a
   # name that stops rendering here cannot deadlock main. Checked, not assumed.
   #
   # ARM SEMANTICS ARE PRESERVED BY scripts/shell-harness-run.sh, not by luck.

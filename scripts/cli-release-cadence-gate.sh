@@ -30,8 +30,8 @@
 # returns to zero the moment a tag is cut and STAYS zero for most of a cycle.
 # That is what makes "red" mean "cut a tag", instead of "yes, the CLI changed".
 #
-# ADVISORY BY CONSTRUCTION. .github/required-checks.json requires exactly four
-# contexts; this gate is not one of them and this script's caller in
+# ADVISORY BY CONSTRUCTION. The required set in .github/required-checks.json
+# excludes this gate. This script's caller in
 # .github/workflows/go-tests.yml says so in its own comment. Nothing here blocks
 # a merge. It is a signal a human reads and answers with `git tag cli-vX.Y.Z`.
 #

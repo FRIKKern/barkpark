@@ -8,11 +8,10 @@
 
 ## Making `pr-task-gate` binding (required-by-name)
 
-**This gate is now BINDING** — `PR references an active task` is one of the four
-required contexts live on `main` (2026-07-28; the roster and its count are
-[merge-gates.md](merge-gates.md) *Pre-merge gates*). The
-bootstrap below is kept as the account of how a context becomes required, not
-as pending work. A check becomes binding only when added to the
+**This gate is binding.** `PR references an active task` became required on
+`main` on 2026-07-28. See [merge-gates.md](merge-gates.md) for the current
+roster. The bootstrap below records how the task gate became required.
+A check becomes binding only when added to the
 required-status-checks list **by name**. Required-by-name is load-bearing (D3):
 a workflow that silently never runs on a conflicting PR must read as
 "not satisfied", not as an absent/passing check.

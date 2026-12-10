@@ -1455,9 +1455,8 @@ EOF
 # ITS OWN AUTHORITY CEILING, stated rather than left for a reader to assume.
 # This clause runs in --full and --ci, whose CI homes are `Required-check spec
 # gate` (a committed EXCLUSION row, S7 — excluded by decision) and
-# `Required-check spec drift (advisory)` (continue-on-error). main requires
-# exactly four contexts: Cloud gate, Console gate, Elixir gate, PR references an
-# active task. So a red from THIS clause is visible on every PR and BLOCKS
+# `Required-check spec drift (advisory)` (continue-on-error). The required roster is in
+# .github/required-checks.json. A red from this clause is visible on every PR and BLOCKS
 # NOTHING today. That is not an argument for softening it — it is the reason to
 # say it out loud, since a tripwire whose teeth are assumed is the same class of
 # defect it exists to catch.

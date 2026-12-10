@@ -228,6 +228,7 @@ conclusion. `.github/required-checks.json` on `origin/main` now carries
 
 The spec lists five required contexts with `app_id: 15368`. The lead applies
 `Barkdown parity gate` to live branch protection after the workflow is in place.
+The protection read-back above predates that change.
 With `strict: false`, a PR can merge without rebasing
 onto the current tip of `main`. To make another check binding, add its context
 to `.github/required-checks.json` and apply it through the repo script.
@@ -550,8 +551,8 @@ promoted to a required context, its `no` above must flip to `yes` in the same PR
 clause 3 of §21 parses the required set from `.github/required-checks.json` and
 reds on any disagreement in either direction.
 
-**The fourth had its own vacuous green, by a different mechanism, and until
-2026-08-08 it disclosed nothing.** `pr-task-gate.yml` grandfathers a PR whose
+**The task gate has its own vacuous green.** It started disclosing it on
+2026-08-08. `pr-task-gate.yml` grandfathers a PR whose
 base commit predates the gate, and every evaluating step below carries
 `if: enforced == '1'` — so a grandfathered run concludes SUCCESS having verified
 no task at all, byte-identical on the check-run API to a proven live claim. It

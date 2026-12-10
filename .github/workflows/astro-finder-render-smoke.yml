@@ -23,9 +23,7 @@ name: astro-finder-render-smoke
 # `render-smoke` check therefore appears on every PR, saying either "ran" or
 # "this diff does not touch the finder surface", never nothing.
 #
-# ADVISORY, NOT REQUIRED. `.github/required-checks.json` holds the required set
-# (Cloud gate / Console gate / Elixir gate / PR references an active task) and
-# this PR does not touch it. A red here reds the PR page and cannot block a
+# ADVISORY, NOT REQUIRED. `.github/required-checks.json` holds the required set. A red here reds the PR page and cannot block a
 # merge until a human registers it in branch protection.
 
 on:

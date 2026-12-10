@@ -183,9 +183,8 @@ jobs:
       # authority the committed spec denies. This job publishes the context
       # `Cloud shim confinement + session-sandbox proofs (black-box, no real
       # Vercel)`, and that string appears in NEITHER of the two places that
-      # decide anything in .github/required-checks.json: not among the four
-      # required contexts (`Cloud gate`, `Console gate`, `Elixir gate`, `PR
-      # references an active task`), and not among the exclusion rows that
+      # decide anything in .github/required-checks.json: not among the
+      # required contexts or among the exclusion rows that
       # classify the rest (`jq '.exclusions[].context'` over that file — the
       # count is not written down here, because a figure typed into a comment
       # has no producer and goes stale in its own commit). Stated negatively: a
@@ -266,7 +265,7 @@ jobs:
       # in order to tell the reader that this one really blocks — about a
       # context branch protection has never heard of. The deciding structure:
       # this job's name, `Typecheck + tests (real Postgres, zero skips)`,
-      # appears in neither the four required contexts nor the exclusion rows
+      # appears in neither the required contexts nor the exclusion rows
       # of .github/required-checks.json. Said negatively: a red here reds THIS
       # JOB on the PRs whose paths render it; it stops no merge. What survives
       # the correction is the STRICTNESS claim, which is real and is about this
