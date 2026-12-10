@@ -26,9 +26,14 @@
 #    written), and every ssh runs under `timeout`; the whole fan-out has a
 #    budget, after which the remaining boxes print `unknown`.
 # 3. IT PRINTS ONE FIXED-SHAPE LINE PER LIVE ROW, never skipping one:
-#      instance=<id> allow_bundle_import=<true|false|unknown> import_calls_14d=<N|unknown> journal_oldest=<YYYY-MM-DD|unknown> imports_with_api_tokens_14d=<N|unlogged|unknown|n/a> imported_operator_owned_tokens=<N|unknown|n/a>
-#    then  instances=<N> true=<N> unknown=<N>.
-#    The last two fields are counted only where the flag is not false or an
+#      instance=<id> allow_bundle_import=<true|false|unknown> import_calls_14d=<N|unknown> journal_oldest=<YYYY-MM-DD|unknown> imports_with_api_tokens_14d=<N|unlogged|unknown|n/a> imported_operator_owned_tokens=<N|unknown|n/a> operator_email_arm=<yes|no|unknown> operator_email_nonprintable=<N|unknown> signup_open=<yes|no|unknown>
+#    then  instances=<N> true=<N> unknown=<N> email_arm=<N> email_arm_and_signup=<N>
+#    (email_arm: rows with operator_email_arm=yes; email_arm_and_signup: of
+#    those, rows with signup_open=yes). The last three row fields are read
+#    from every running unit's environ (fbi_unit_auth) on every box; no
+#    field name is 32 characters or longer, so the runner's guard passes it.
+#    imports_with_api_tokens_14d and imported_operator_owned_tokens are
+#    counted only where the flag is not false or an
 #    import was answered 2xx in the window (else n/a) — see fbi_box (e) and
 #    fbi_operator_tokens for what they read and what each `unknown` means.
 #    imported_operator_owned_tokens is a number only when the provenance of
@@ -229,17 +234,78 @@ fbi_operator_tokens() {
   [ "$unproven" = 0 ] || return 1
   printf '%s' "$n"
 }
+# fbi_entries VALUE — "P Q" for a comma list: P entries of printable ASCII
+# that are non-empty once spaces are trimmed, Q entries holding any byte
+# outside printable ASCII (counted whole, never trimmed). An empty or
+# all-space entry is neither (runtime.exs drops it). No entry is printed.
+fbi_entries() {
+  local rest="$1," e p=0 q=0
+  while [ -n "$rest" ]; do
+    e=${rest%%,*}; rest=${rest#*,}
+    if ! fbi_printable "$e"; then q=$((q + 1)); continue; fi
+    e=${e//' '/}
+    [ -z "$e" ] || p=$((p + 1))
+  done
+  printf '%s %s' "$p" "$q"
+}
+# fbi_unit_auth PID — three words for one running unit, from its environ:
+#   EMAIL-ARM: yes when BARKPARK_OPERATOR_EMAILS has a non-empty printable-ASCII
+#     entry (runtime.exs: split on ",", trim, drop blanks); unknown when its only
+#     entries hold bytes outside printable ASCII; else no.
+#   NONPRINTABLE: the number of its entries with such a byte.
+#   SIGNUP: no only when BARKPARK_SIGNUP is 0|false|no|off (runtime.exs's rule,
+#     case-sensitive) AND BARKPARK_OIDC_BOOTSTRAP_ORG is unset or empty
+#     (runtime.exs connects an OIDC sign-in at boot when it is not); else yes.
+# A key whose read fails makes its word unknown.
+fbi_unit_auth() {
+  local v rc p q arm np sig org
+  rc=0; v=$(fbi_env "$1" BARKPARK_OPERATOR_EMAILS) || rc=$?
+  case "$rc" in
+    0) q=$(fbi_entries "$v"); p=${q% *}; q=${q#* }
+       np=$q
+       if [ "$p" -gt 0 ]; then arm=yes; elif [ "$q" -gt 0 ]; then arm=unknown; else arm=no; fi ;;
+    1) arm=no; np=0 ;;
+    *) arm=unknown; np=unknown ;;
+  esac
+  rc=0; v=$(fbi_env "$1" BARKPARK_SIGNUP) || rc=$?
+  case "$rc" in
+    0) case "$v" in 0|false|no|off) sig=no ;; *) sig=yes ;; esac ;;
+    1) sig=yes ;;
+    *) sig=unknown ;;
+  esac
+  if [ "$sig" != yes ]; then
+    rc=0; org=$(fbi_env "$1" BARKPARK_OIDC_BOOTSTRAP_ORG) || rc=$?
+    case "$rc" in
+      0) [ -z "$org" ] || sig=yes ;;
+      1) ;;
+      *) sig=unknown ;;
+    esac
+  fi
+  unset v org
+  printf '%s %s %s' "$arm" "$np" "$sig"
+}
 fbi_box() {
   local R="${CP_OPS_INV_ROOT:-}" K=BARKPARK_ALLOW_BUNDLE_IMPORT
   local APP u s pid v rc sv sst env_v env_st running=0 t=0 unk=0 flag calls oldest jr ok withtok opown
+  local ua ua_arm ua_np ua_sig arm=no np=0 sig=no
   APP="$R/opt/barkpark"
   cd /tmp 2>/dev/null || cd /
-  # (a) each running unit's boot environ
+  # (a) each running unit's boot environ, for the flag and for each unit's
+  # fbi_unit_auth words, folded: yes when any unit says yes, else unknown when any
+  # unit (or its environ) could not be read or none runs, else no; the
+  # nonprintable count is the largest over the units, unknown on any unknown.
   for u in barkpark-slot@blue barkpark-slot@green barkpark; do
     rc=0; pid=$(fbi_unit_pid "$u") || rc=$?
     [ "$rc" = 2 ] && continue
     running=1
-    [ "$rc" = 0 ] || { unk=1; continue; }
+    [ "$rc" = 0 ] || { unk=1; [ "$arm" = yes ] || arm=unknown; np=unknown; [ "$sig" = yes ] || sig=unknown; continue; }
+    ua=$(fbi_unit_auth "$pid")
+    ua_arm=${ua%% *}; ua_sig=${ua##* }; ua_np=${ua#* }; ua_np=${ua_np% *}
+    case "$ua_arm" in yes) arm=yes ;; unknown) [ "$arm" = yes ] || arm=unknown ;; esac
+    case "$ua_sig" in yes) sig=yes ;; unknown) [ "$sig" = yes ] || sig=unknown ;; esac
+    if [ "$np" != unknown ]; then
+      if [[ "$ua_np" =~ ^[0-9]+$ ]]; then [ "$ua_np" -le "$np" ] || np=$ua_np; else np=unknown; fi
+    fi
     rc=0; v=$(fbi_env "$pid" "$K") || rc=$?
     case "$rc" in
       0) [ "$(fbi_bool "$v")" = true ] && t=1 ;;
@@ -247,7 +313,8 @@ fbi_box() {
       *) unk=1 ;;
     esac
   done
-  [ "$running" = 1 ] || unk=1
+  [ "$running" = 1 ] || { unk=1; arm=unknown; np=unknown; sig=unknown; }
+  unset ua
   # (b) next boot, the section-4 rule: per installed slot, .env sourced over
   # .slots/<slot>.env; the plain unit from .env alone.
   env_st=0; env_v=$(fbi_dotenv "$K" "$APP/.env") || env_st=$?
@@ -326,12 +393,16 @@ fbi_box() {
   echo "fbi-oldest=$oldest"
   echo "fbi-withtok=$withtok"
   echo "fbi-opown=$opown"
+  echo "fbi-arm=$arm"
+  echo "fbi-np=$np"
+  echo "fbi-signup=$sig"
   echo "fbi-end"
 }
 # What one box receives on stdin: the functions above and the call.
 fbi_payload() {
   echo "set -uo pipefail"
-  declare -f fbi_unit_pid fbi_env fbi_dotenv fbi_bool fbi_ro_sql fbi_list fbi_printable fbi_operator_tokens fbi_box
+  declare -f fbi_unit_pid fbi_env fbi_dotenv fbi_bool fbi_ro_sql fbi_list fbi_printable fbi_operator_tokens \
+    fbi_entries fbi_unit_auth fbi_box
   echo "fbi_box"
 }
 
@@ -355,12 +426,12 @@ timeout 120 docker exec "$c" bin/barkpark_cloud rpc "$RPC" > "$T/registry" 2>/de
 want=$(sed -n 's/^cp-ops-box-count \([0-9][0-9]*\)$/\1/p' "$T/registry")
 [[ "$want" =~ ^[0-9]+$ ]] || fail "REGISTRY-UNPARSED (no row count)"
 
-n=0; nt=0; nu=0; rc=0; spent=0
+n=0; nt=0; nu=0; na=0; nas=0; rc=0; spent=0
 while IFS=' ' read -r tag id host extra; do
   [ "$tag" = cp-ops-box ] || continue
   n=$((n + 1))
   [[ "$id" =~ ^[a-z0-9-]{1,63}$ ]] || id="?"
-  flag=unknown; calls=unknown; oldest=unknown; withtok=unknown; opown=unknown
+  flag=unknown; calls=unknown; oldest=unknown; withtok=unknown; opown=unknown; arm=unknown; np=unknown; sig=unknown
   left=$((BUDGET - SECONDS))
   if [ -n "$extra" ] || ! [[ "$host" =~ ^[A-Za-z0-9][A-Za-z0-9.:_-]{0,252}$ ]]; then
     :   # not an address the registry's own @host_format admits: never dialled
@@ -372,10 +443,10 @@ while IFS=' ' read -r tag id host extra; do
     fbi_payload | timeout -k 5 "$left" ssh -i "$KEY" -o BatchMode=yes -o ConnectTimeout=10 \
       -o StrictHostKeyChecking=accept-new -o "UserKnownHostsFile=$T/known_hosts $KNOWN" \
       -o LogLevel=ERROR "root@$host" 'bash -c "$(cat)" fleet-box' > "$T/answer" 2>/dev/null
-    # The answer, line by line: exactly the six lines fbi_box prints, in its
+    # The answer, line by line: exactly the nine lines fbi_box prints, in its
     # order and shapes. Anything else (a timeout's truncation, a garbled or
     # hostile answer) leaves every field unknown.
-    f=""; k=""; o=""; w=""; p=""; e=""; nl=0
+    f=""; k=""; o=""; w=""; p=""; a=""; q=""; g=""; e=""; nl=0
     while IFS= read -r l; do
       nl=$((nl + 1))
       case "$nl" in
@@ -384,17 +455,23 @@ while IFS=' ' read -r tag id host extra; do
         3) [[ "$l" =~ ^fbi-oldest=([0-9]{4}-[0-9]{2}-[0-9]{2}|unknown)$ ]] && o=${BASH_REMATCH[1]} ;;
         4) [[ "$l" =~ ^fbi-withtok=([0-9]{1,9}|unlogged|unknown|n/a)$ ]] && w=${BASH_REMATCH[1]} ;;
         5) [[ "$l" =~ ^fbi-opown=([0-9]{1,9}|unknown|n/a)$ ]] && p=${BASH_REMATCH[1]} ;;
-        6) [ "$l" = fbi-end ] && e=1 ;;
+        6) [[ "$l" =~ ^fbi-arm=(yes|no|unknown)$ ]] && a=${BASH_REMATCH[1]} ;;
+        7) [[ "$l" =~ ^fbi-np=([0-9]{1,9}|unknown)$ ]] && q=${BASH_REMATCH[1]} ;;
+        8) [[ "$l" =~ ^fbi-signup=(yes|no|unknown)$ ]] && g=${BASH_REMATCH[1]} ;;
+        9) [ "$l" = fbi-end ] && e=1 ;;
       esac
     done < "$T/answer"
-    if [ "$nl" = 6 ] && [ -n "$e" ] && [ -n "$f" ] && [ -n "$k" ] && [ -n "$o" ] && [ -n "$w" ] && [ -n "$p" ]; then
-      flag=$f; calls=$k; oldest=$o; withtok=$w; opown=$p
+    if [ "$nl" = 9 ] && [ -n "$e" ] && [ -n "$f" ] && [ -n "$k" ] && [ -n "$o" ] && [ -n "$w" ] && [ -n "$p" ] \
+       && [ -n "$a" ] && [ -n "$q" ] && [ -n "$g" ]; then
+      flag=$f; calls=$k; oldest=$o; withtok=$w; opown=$p; arm=$a; np=$q; sig=$g
     fi
     rm -f "$T/answer"
   fi
   [ "$flag" = true ] && nt=$((nt + 1))
   [ "$flag" = unknown ] && nu=$((nu + 1))
-  echo "instance=$id allow_bundle_import=$flag import_calls_14d=$calls journal_oldest=$oldest imports_with_api_tokens_14d=$withtok imported_operator_owned_tokens=$opown"
+  [ "$arm" = yes ] && na=$((na + 1))
+  [ "$arm" = yes ] && [ "$sig" = yes ] && nas=$((nas + 1))
+  echo "instance=$id allow_bundle_import=$flag import_calls_14d=$calls journal_oldest=$oldest imports_with_api_tokens_14d=$withtok imported_operator_owned_tokens=$opown operator_email_arm=$arm operator_email_nonprintable=$np signup_open=$sig"
 done < "$T/registry"
 unset host
 if [ "$n" != "$want" ]; then
@@ -402,5 +479,5 @@ if [ "$n" != "$want" ]; then
 fi
 [ "$n" -gt 0 ] || { echo "fleet-bundle-import-inventory: NO-LIVE-INSTANCES (nothing to check)"; rc=1; }
 [ "$spent" = 0 ] || echo "fleet-bundle-import-inventory: BUDGET-SPENT (${BUDGET}s; the rows after it print unknown)"
-echo "instances=$n true=$nt unknown=$nu"
+echo "instances=$n true=$nt unknown=$nu email_arm=$na email_arm_and_signup=$nas"
 exit "$rc"
