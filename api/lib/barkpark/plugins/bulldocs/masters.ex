@@ -114,6 +114,7 @@ defmodule Barkpark.Plugins.Bulldocs.Masters do
                Writer.build_document(@type_name, attrs, dataset, publish_opts)
              end) do
           {:error, {:draft_twin_exists, _}} -> {:error, :doc_id_taken}
+          {:error, :conflict} -> {:error, :doc_id_taken}
           {:noop, _} -> {:error, :doc_id_taken}
           result -> result
         end

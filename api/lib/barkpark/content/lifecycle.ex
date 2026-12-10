@@ -119,7 +119,7 @@ defmodule Barkpark.Content.Lifecycle do
                        dataset,
                        [implicit_patch: true] ++ opts
                      ) do
-                case opts[:after_publish] do
+                case opts[:in_txn_after_publish] do
                   nil ->
                     {:ok, published}
 
@@ -633,12 +633,16 @@ defmodule Barkpark.Content.Lifecycle do
                         {:ok, existing} ->
                           existing = lock_published_row(existing, type)
                           :ok = run_in_transaction_fences(fences, type, existing, pub_attrs, opts)
-                          pub_attrs = advance_paper_publish_revision(pub_attrs, existing, type)
+                          pub_attrs = merge_published_content(pub_attrs, existing, type, opts)
 
                           {existing |> Document.changeset(pub_attrs) |> Repo.update(),
                            existing.rev}
 
                         _ ->
+                          if type == "mediaCollection" and
+                               Keyword.has_key?(opts, :share_link_update_rev),
+                             do: Repo.rollback(:not_found)
+
                           {%Document{} |> Document.changeset(pub_attrs) |> Repo.insert(), nil}
                       end
                     end
@@ -895,9 +899,9 @@ defmodule Barkpark.Content.Lifecycle do
   # onto a row nothing can move until this transaction ends. THIS LOCK STAYS IN
   # CORE: it is also the paper arm's revision fence, so it is not task-only.
   #
-  # The "paper" arm is byte-identical to what it was: same query, same
-  # `Repo.rollback(:not_found)`, same passthrough for every other type.
-  defp lock_published_row(%Document{id: id}, type) when type in ["paper", "task"] do
+  # Media collection publishes also need the current share link and revision.
+  defp lock_published_row(%Document{id: id}, type)
+       when type in ["paper", "task", "mediaCollection"] do
     Repo.one(from(d in Document, where: d.id == ^id, lock: "FOR UPDATE")) ||
       Repo.rollback(:not_found)
   end
@@ -936,14 +940,35 @@ defmodule Barkpark.Content.Lifecycle do
     end
   end
 
-  defp advance_paper_publish_revision(attrs, %Document{content: current}, "paper") do
+  defp merge_published_content(attrs, %Document{content: current}, "paper", _opts) do
     Map.update!(attrs, "content", fn content ->
       rev = max(paper_stream_revision(content), paper_stream_revision(current)) + 1
       Map.put(content, "rev", rev)
     end)
   end
 
-  defp advance_paper_publish_revision(attrs, _existing, _type), do: attrs
+  defp merge_published_content(attrs, existing, "mediaCollection", opts) do
+    case Keyword.fetch(opts, :share_link_update_rev) do
+      {:ok, expected} when expected == existing.rev ->
+        attrs
+
+      {:ok, expected} ->
+        Repo.rollback(
+          {:rev_mismatch, %{id: existing.doc_id, expected: expected, actual: existing.rev}}
+        )
+
+      :error ->
+        # Published share state takes precedence. Legacy links lived only on drafts.
+        Map.update!(attrs, "content", fn content ->
+          case Map.fetch(existing.content || %{}, "shareLink") do
+            {:ok, link} -> Map.put(content || %{}, "shareLink", link)
+            :error -> content
+          end
+        end)
+    end
+  end
+
+  defp merge_published_content(attrs, _existing, _type, _opts), do: attrs
 
   defp paper_stream_revision(%{"rev" => rev}) when is_integer(rev) and rev >= 0, do: rev
   defp paper_stream_revision(_content), do: 0

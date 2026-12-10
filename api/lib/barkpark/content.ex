@@ -301,8 +301,8 @@ defmodule Barkpark.Content do
   @doc """
   Build and implicitly publish a document in one transaction, preserving any
   stored draft. The callback builds the document with `Writer.build_document/4`.
-  An optional `:after_publish` callback receives the published document in the
-  same transaction. A publish refusal or a callback error rolls back the transaction.
+  An optional `:in_txn_after_publish` callback receives the published document
+  in the same transaction. A publish refusal or callback error rolls it back.
   """
   defdelegate write_and_publish(id, type, dataset, opts, build), to: Lifecycle
 

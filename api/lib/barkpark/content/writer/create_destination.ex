@@ -166,10 +166,13 @@ defmodule Barkpark.Content.Writer.CreateDestination do
   def insert(attrs, type, dataset, doc_id, opts) do
     changeset = Document.changeset(%Document{}, attrs)
 
+    # A new tag or master draft must serialize with an insert-only publish.
+    if opts[:exclusive] == :clone or type in ["tag", "paper_master"] do
+      InsertOnly.lock!(DraftId.published_id(doc_id), dataset, attrs["workspace_id"])
+    end
+
     case opts[:exclusive] do
       :clone ->
-        InsertOnly.lock!(DraftId.published_id(doc_id), dataset, attrs["workspace_id"])
-
         with :ok <- check_clone_destination(attrs, type, dataset, doc_id) do
           Repo.insert(changeset, mode: :savepoint)
         end

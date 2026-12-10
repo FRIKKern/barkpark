@@ -319,6 +319,166 @@ defmodule Barkpark.Media.Storage.ShareScopeTest do
              Content.list_revisions(id, @collection_type, @dataset, scope)
   end
 
+  test "publishing a draft saved from an older copy keeps the link revoked" do
+    ws = create_workspace!()
+    proj = create_project!(ws)
+    scope = [workspace_id: ws.id, project_id: proj.id]
+    id = "col-stale-draft"
+    create_collection!(ws, proj, id, "Published title")
+    assert {:ok, _} = Content.publish_document(id, @collection_type, @dataset, scope)
+    assert {:ok, %{token: token}} = Share.create(id, @dataset, scope)
+    stale = raw_collection(id, ws.id)
+    assert {:ok, revoked} = Share.revoke(id, @dataset, scope)
+
+    assert {:ok, _} =
+             Content.upsert_document(
+               @collection_type,
+               %{"doc_id" => id, "title" => "Author edit", "content" => stale.content},
+               @dataset,
+               scope
+             )
+
+    assert {:ok, %{title: "Author edit"} = published} =
+             Content.publish_document(id, @collection_type, @dataset, scope)
+
+    assert share_link(published) == share_link(revoked)
+    assert {:error, :expired} = Share.resolve(token, @dataset)
+  end
+
+  test "publishing a twin keeps a legacy link minted only on the draft" do
+    ws = create_workspace!()
+    proj = create_project!(ws)
+    scope = [workspace_id: ws.id, project_id: proj.id]
+    id = "col-draft-only-link"
+    draft_id = create_collection!(ws, proj, id, "Published folder")
+    assert {:ok, published} = Content.publish_document(id, @collection_type, @dataset, scope)
+    refute Map.has_key?(published.content, "shareLink")
+
+    assert ^draft_id = create_collection!(ws, proj, id, "Edited folder")
+    assert {:ok, %{token: token}} = Share.create(draft_id, @dataset, scope)
+    assert {:ok, %{doc_id: ^draft_id}} = Share.resolve(token, @dataset)
+
+    assert {:ok, _} = Content.publish_document(id, @collection_type, @dataset, scope)
+    assert {:ok, %{doc_id: ^id, title: "Edited folder"}} = Share.resolve(token, @dataset)
+  end
+
+  for operation <- [:create, :revoke] do
+    test "#{operation} retries after an author publishes and preserves the edit" do
+      ws = create_workspace!()
+      proj = create_project!(ws)
+      scope = [workspace_id: ws.id, project_id: proj.id]
+      id = "col-share-publish-race"
+      create_collection!(ws, proj, id, "Published title")
+      assert {:ok, _} = Content.publish_document(id, @collection_type, @dataset, scope)
+      assert {:ok, %{token: original_token}} = Share.create(id, @dataset, scope)
+
+      result =
+        with_author_publishes(id, scope, ["Author edit"], fn ->
+          apply(Share, unquote(operation), [id, @dataset, scope])
+        end)
+
+      assert_received {:author_published, {:ok, %{title: "Author edit"} = published}}
+      assert published.content["description"] == "Author edit"
+      assert %{title: "Author edit", content: content} = raw_collection(id, ws.id)
+      assert Map.delete(content, "shareLink") == Map.delete(published.content, "shareLink")
+
+      case unquote(operation) do
+        :create ->
+          assert {:ok, %{token: token}} = result
+          assert {:ok, %{doc_id: ^id}} = Share.resolve(token, @dataset)
+
+        :revoke ->
+          assert {:ok, _} = result
+          assert {:error, :expired} = Share.resolve(original_token, @dataset)
+      end
+    end
+  end
+
+  test "sharing returns a revision mismatch when the retry also races an author publish" do
+    ws = create_workspace!()
+    proj = create_project!(ws)
+    scope = [workspace_id: ws.id, project_id: proj.id]
+    id = "col-share-retry-exhausted"
+    create_collection!(ws, proj, id, "Published title")
+    assert {:ok, _} = Content.publish_document(id, @collection_type, @dataset, scope)
+
+    result =
+      with_author_publishes(id, scope, ["First edit", "Second edit"], fn ->
+        Share.create(id, @dataset, scope)
+      end)
+
+    assert_received {:author_published, {:ok, %{title: "First edit", rev: first_rev}}}
+    assert_received {:author_published, {:ok, %{title: "Second edit"} = latest}}
+    assert {:error, {:rev_mismatch, %{expected: ^first_rev, actual: actual}}} = result
+    assert actual == latest.rev
+    assert %{rev: ^actual, title: "Second edit", content: content} = raw_collection(id, ws.id)
+    assert content == latest.content
+    refute Map.has_key?(content, "shareLink")
+  end
+
+  defp with_author_publishes(id, scope, edits, operation) do
+    handler = %{
+      handler_id: {__MODULE__, make_ref()},
+      pid: self(),
+      id: id,
+      scope: scope,
+      edits: edits
+    }
+
+    :ok = attach_author_publish(handler)
+
+    try do
+      operation.()
+    after
+      :telemetry.detach(handler.handler_id)
+    end
+  end
+
+  defp attach_author_publish(handler) do
+    :telemetry.attach(
+      handler.handler_id,
+      [:barkpark, :repo, :query],
+      &__MODULE__.publish_after_read/4,
+      handler
+    )
+  end
+
+  @doc false
+  def publish_after_read(
+        _event,
+        _measurements,
+        %{source: "documents", params: [id, @collection_type | _]},
+        %{pid: pid, handler_id: handler_id, id: id, scope: scope, edits: [edit | remaining]} =
+          handler
+      )
+      when pid == self() do
+    # Only the read that supplies the share snapshot can start an author publish.
+    unless Repo.in_transaction?() do
+      :ok = :telemetry.detach(handler_id)
+
+      {:ok, _} =
+        Content.upsert_document(
+          @collection_type,
+          %{
+            "doc_id" => id,
+            "title" => edit,
+            "content" => %{"kind" => "folder", "description" => edit}
+          },
+          @dataset,
+          scope
+        )
+
+      send(
+        pid,
+        {:author_published, Content.publish_document(id, @collection_type, @dataset, scope)}
+      )
+
+      if remaining != [], do: attach_author_publish(%{handler | edits: remaining})
+    end
+  end
+
+  def publish_after_read(_event, _measurements, _metadata, _config), do: :ok
+
   test "a refusal to update the draft share link rolls back the published share" do
     ws = create_workspace!()
     proj = create_project!(ws)
