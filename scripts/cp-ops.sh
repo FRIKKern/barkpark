@@ -15,6 +15,7 @@
 # choice list and the secrets/inputs plumbing; it passes everything as step
 # env, unchanged names: DEPLOY_SSH_KEY CP_HOST GUERRILLA_HOST TEAM NEEDLE
 # BOX_IP ARTIFACT_REPO ARTIFACT_REF UNIT FILE_PATH, and the operation as $1.
+# PLATFORM_ADMIN_USER_IDS (a secret, cp-set-platform-admin-ids) came later.
 # Every arm below is the workflow's text moved VERBATIM (the YAML scalar after
 # folding, byte for byte): same validation, same ssh argv, same quoting, same
 # runner-side vs remote-side expansion sites.
@@ -173,7 +174,8 @@ case "$OP" in
     #
     # It prints one fixed-shape line per live instance, never skipping one —
     #   instance=<id> allow_bundle_import=<true|false|unknown> import_calls_14d=<N|unknown> journal_oldest=<YYYY-MM-DD|unknown> …
-    # (every field is listed in the CP body's header) — then
+    # The row ends with host_turns_app_tokens_14d and host_turns_14d.
+    # The CP body lists every field. The summary starts with
     # `instances=<N> true=<N> unknown=<N> …`. No IP, hostname, env value,
     # token or path. Its stdout and stderr then go through the SAME per-line
     # secret guard as guerrilla-operator-inventory (inv_report above).
@@ -814,6 +816,165 @@ case "$OP" in
     cat "$INV_DIR/out.sum" >> "$INV_DIR/out"; rm -f "$INV_DIR/out.sum"
     case "$oti_g" in added|already-set) ;; *) [ "$oti_rc" != 0 ] || oti_rc=1 ;; esac
     inv_report "$INV_DIR" "$oti_rc" strict
+    ;;
+  cp-set-platform-admin-ids)
+    # Copies the PLATFORM_ADMIN_USER_IDS secret (production environment, step
+    # env) into the control plane's env file, the one line
+    # PLATFORM_ADMIN_USER_IDS=<value>. Takes NO dispatch input. The Cloud app
+    # reads it on its next deploy: deploy/cp-deploy.sh (APP=/opt/barkpark, as
+    # deploy.yml runs it) cds to $APP, sources cloud/.env with `set -a`, and
+    # cloud/docker-compose.yml passes the bare name through to the container.
+    # This arm restarts NOTHING.
+    #
+    #   runner: the value must be comma-separated hyphenated UUIDs, nothing
+    #     else (no blanks, no spaces, no empty entries). Empty or anything else
+    #     is refused HERE, and nothing is sent.
+    #   runner --ssh--> CP: the value is the ONLY line of ssh STDIN (printf is a
+    #     builtin: never in argv, ps, a file or a log). The body is a
+    #     SINGLE-QUOTED literal: nothing expands here. It checks the shape
+    #     again, then in /opt/barkpark/cloud/.env sets or replaces exactly the
+    #     PLATFORM_ADMIN_USER_IDS= line; every other line is copied byte for
+    #     byte. An identical line is `unchanged` and nothing is written. Before
+    #     a write the file is copied next to itself as
+    #     .env.pre-admin-ids.<UTC timestamp> (mode and owner kept). The new
+    #     file is built beside the old one and moved over it. A second
+    #     assignment of the name (a duplicate, an `export` or spaced form) is
+    #     refused untouched: under `set -a` the LAST one wins, so editing only
+    #     one would be a guess.
+    #
+    # OUTPUT: four fixed-shape lines, built HERE from constants; the CP's stdout
+    # is matched exactly and never printed:
+    #   ids=<N>  env_line=<added|replaced|unchanged|unknown>  backup=<yes|no|unknown>
+    #   result=<ok|refused:<word>>
+    # A refusal leaves the file as it was (env_line=unchanged), except when
+    # the CP's answer could not be read at all (unknown). The lines and the
+    # CP's stderr (kept apart) then go through the per-line secret guard
+    # (inv_report). That guard lets UUIDs through, so before it a stderr that
+    # carries any of the ids is dropped whole and the run is refused.
+    # set +x first, here and in the body: no trace can print the value.
+    { set +x; } 2>/dev/null
+    PAI_DIR="$(mktemp -d)"
+    trap 'rm -rf "$PAI_DIR"' EXIT
+    pai_v="${PLATFORM_ADMIN_USER_IDS:-}"
+    # Out of the environment: no child (ssh included) inherits the value.
+    unset PLATFORM_ADMIN_USER_IDS
+    pai_u='[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}'
+    pai_re="^${pai_u}(,${pai_u})*\$"
+    # pai_report IDS ENV_LINE BACKUP RESULT RC — the four lines, through the guard.
+    # Once a stderr naming an id was seen (pai_leak=1), no report prints it.
+    pai_leak=0
+    pai_report() {
+      pai_v=""
+      [ "$pai_leak" != 1 ] || : > "$PAI_DIR/err"
+      printf 'ids=%s\nenv_line=%s\nbackup=%s\nresult=%s\n' "$1" "$2" "$3" "$4" > "$PAI_DIR/out"
+      inv_report "$PAI_DIR" "$5"
+    }
+    : > "$PAI_DIR/err"
+    if ! [[ "$pai_v" =~ $pai_re ]]; then
+      pai_report 0 unchanged no refused:invalid-secret 1
+    fi
+    pai_ids=${pai_v//[!,]/}; pai_n=$(( ${#pai_ids} + 1 ))
+    pai_out="" pai_rc=0
+    # The body's CP_OPS_PAI_ROOT (the test fixture root) is read on the CP:
+    # the body is single-quoted and $SSH has no SendEnv/SetEnv, so only root
+    # on the control plane could set it. No runner input moves the file.
+    # shellcheck disable=SC2016 # the single quotes ARE the boundary: nothing expands runner-side
+    pai_out=$(printf '%s\n' "$pai_v" | $SSH "root@${CP_HOST}" '
+      # cp-set-platform-admin-ids: control-plane hop
+      set +x
+      exec 2>/dev/null
+      set -uo pipefail
+      umask 077
+      V=""
+      IFS= read -r V || V=""
+      BK=no T=""
+      refuse() {
+        V=""; W=""; [ -z "$T" ] || rm -f "$T"
+        printf "env_line=unchanged\nbackup=%s\nresult=refused:%s\n" "$BK" "$1"; exit 1
+      }
+      U="[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}"
+      re="^${U}(,${U})*\$"
+      [[ "$V" =~ $re ]] || refuse cp-invalid-value
+      F="${CP_OPS_PAI_ROOT:-}/opt/barkpark/cloud/.env"
+      W="PLATFORM_ADMIN_USER_IDS=$V"
+      V=""
+      [ ! -L "$F" ] || refuse env-file-is-symlink
+      [ -f "$F" ] && [ -r "$F" ] && [ -w "$F" ] || refuse no-env-file
+      g=0; n_any=$(LC_ALL=C grep -acE "^[[:space:]]*(export[[:space:]]+)?PLATFORM_ADMIN_USER_IDS[[:space:]]*=" "$F") || g=$?
+      [ "$g" -le 1 ] || refuse env-file-unreadable
+      g=0; n=$(LC_ALL=C grep -acE "^PLATFORM_ADMIN_USER_IDS=" "$F") || g=$?
+      [ "$g" -le 1 ] || refuse env-file-unreadable
+      [ "$n_any" = "$n" ] || refuse nonstandard-line
+      [ "$n" -le 1 ] || refuse duplicate-lines
+      T="$F.cp-ops-tmp.$$"
+      rm -f "$T"
+      cp -p "$F" "$T" || refuse tmp-failed
+      if [ "$n" = 1 ]; then
+        N=$(LC_ALL=C awk "/^PLATFORM_ADMIN_USER_IDS=/ { print NR; exit }" "$F") || refuse env-file-unreadable
+        case "$N" in ""|*[!0-9]*) refuse env-file-unreadable ;; esac
+        cur=$(LC_ALL=C sed -n "${N}p" "$F") || refuse env-file-unreadable
+        if [ "$cur" = "$W" ]; then
+          cur=""; W=""; rm -f "$T"
+          printf "env_line=unchanged\nbackup=no\nresult=ok\n"; exit 0
+        fi
+        cur=""; act=replaced
+        {
+          [ "$N" -le 1 ] || head -n "$((N - 1))" "$F"
+          printf "%s\n" "$W"
+          tail -n "+$((N + 1))" "$F"
+        } > "$T" || refuse tmp-failed
+      else
+        act=added
+        {
+          # A last line with no line feed gets one, or the new line would join it.
+          [ ! -s "$F" ] || [ -z "$(tail -c 1 "$F")" ] || printf "\n"
+          printf "%s\n" "$W"
+        } >> "$T" || refuse tmp-failed
+      fi
+      W=""
+      g=0; n=$(LC_ALL=C grep -acE "^PLATFORM_ADMIN_USER_IDS=" "$T") || g=$?
+      [ "$g" -le 1 ] && [ "$n" = 1 ] || refuse tmp-check-failed
+      B="$F.pre-admin-ids.$(date -u +%Y%m%dT%H%M%SZ)"
+      [ ! -e "$B" ] || refuse backup-exists
+      cp -p "$F" "$B" || refuse backup-failed
+      BK=yes
+      mv -f "$T" "$F" || refuse write-failed
+      T=""
+      printf "env_line=%s\nbackup=yes\nresult=ok\n" "$act"
+    ' 2> "$PAI_DIR/err") || pai_rc=$?
+    # A stderr that names any id is dropped whole (the guard passes UUIDs).
+    # Parameter expansion only: no here-string (bash may back one with a temp
+    # file), no argv. Either case of hex counts.
+    pai_err=$(cat "$PAI_DIR/err")
+    pai_leak=0 pai_rest="$pai_v,"
+    shopt -s nocasematch
+    while [ -n "$pai_rest" ]; do
+      pai_id=${pai_rest%%,*}; pai_rest=${pai_rest#*,}
+      [[ "$pai_err" != *"$pai_id"* ]] || pai_leak=1
+    done
+    shopt -u nocasematch
+    pai_err="" pai_id=""
+    # Dropped HERE, before any report or early exit below: the refusals for a
+    # bad stdout shape or an inconsistent answer report too, and would print it.
+    [ "$pai_leak" != 1 ] || : > "$PAI_DIR/err"
+    pai_ans=$'^env_line=(added|replaced|unchanged)\nbackup=(yes|no)\nresult=(ok|refused:[a-z][a-z-]{0,39})$'
+    if ! [[ "$pai_out" =~ $pai_ans ]]; then
+      pai_report "$pai_n" unknown unknown refused:cp-hop-failed 1
+    fi
+    pai_line=${BASH_REMATCH[1]} pai_bk=${BASH_REMATCH[2]} pai_res=${BASH_REMATCH[3]}
+    # The answer must agree with itself and with the hop's exit status.
+    case "$pai_res/$pai_line/$pai_bk/$pai_rc" in
+      ok/unchanged/no/0|ok/added/yes/0|ok/replaced/yes/0) ;;
+      refused:*/unchanged/*/[!0]*) ;;
+      *) pai_report "$pai_n" unknown unknown refused:cp-answer-inconsistent 1 ;;
+    esac
+    if [ "$pai_leak" = 1 ]; then
+      pai_report "$pai_n" "$pai_line" "$pai_bk" refused:stderr-withheld 1
+    fi
+    if [ "$pai_res" = ok ]; then
+      pai_report "$pai_n" "$pai_line" "$pai_bk" ok 0
+    fi
+    pai_report "$pai_n" "$pai_line" "$pai_bk" "$pai_res" 1
     ;;
   grant-forever)
     # UUID only — the rpc string below is built from validated parts.

@@ -38,6 +38,9 @@
 #      fleet and guerrilla (executing stub ssh, docker, systemctl, psql, flock):
 #      one row per box, exactly the env-source writes it may make (with
 #      backups, every other byte kept), no token, hash or id anywhere.
+#   G  cp-set-platform-admin-ids: the one env line on a fixture control plane,
+#      added / unchanged / replaced, everything else byte-identical, a backup;
+#      refusals; the guard; a canary id that never prints.
 #
 # Hermetic: no network, no ssh, no secrets; mktemp only. Exit 0 = all green.
 # shellcheck disable=SC2016 # literal $(…) inputs and a literal "$OP" pattern are the point
@@ -118,6 +121,7 @@ case "${!#}" in
   *"# cloud-admin-token-match: guerrilla hop"*) hop=guerrilla ;;
   'bash -c "$(cat)" guerrilla-hash') hop=cp ;;
   *"' guerrilla-box") hop=guerrilla-box ;;
+  *"# cp-set-platform-admin-ids: control-plane hop"*) hop=pai ;;
 esac
 if [ -n "$hop" ]; then exec 3>> "$CP_OPS_STUB_SIDE"; else exec 3>&1; fi
 printf '>>> ssh argc=%d\n' "$#" >&3
@@ -145,6 +149,12 @@ elif [ "$hop" = guerrilla ]; then
   l1=$(head -n 1 "$in"); shape="NOT 64 lowercase hex"
   [[ "$l1" =~ ^[0-9a-f]{64}$ ]] && shape="64 lowercase hex"
   printf -- '--- stdin: %d line(s); line 1 is %s (value not shown)\n' "$(wc -l < "$in" | tr -d ' ')" "$shape" >&3
+elif [ "$hop" = pai ]; then
+  # The id list: its SHAPE and count only, never a value.
+  l1=$(head -n 1 "$in"); u='[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}'
+  shape="NOT comma-separated UUIDs"
+  if [[ "$l1" =~ ^$u(,$u)*$ ]]; then c=${l1//[!,]/}; shape="comma-separated UUIDs ($(( ${#c} + 1 )) id(s))"; fi
+  printf -- '--- stdin: %d line(s); line 1 is %s (value not shown)\n' "$(wc -l < "$in" | tr -d ' ')" "$shape" >&3
 else
   printf -- '--- stdin: %d bytes\n' "$(wc -c < "$in" | tr -d ' ')" >&3
 fi
@@ -163,6 +173,14 @@ if [ "$hop" = cp ]; then
 fi
 if [ "$hop" = guerrilla ]; then printf '%s\n' "${CP_OPS_STUB_G_OUT:-yes}"; exit 0; fi
 if [ "$hop" = guerrilla-box ]; then printf 'oti-result=%s\noti-other=%s\noti-end\n' "${CP_OPS_STUB_OTI_G:-added}" "${CP_OPS_STUB_OTI_GO:-0}"; exit 0; fi
+# cp-set-platform-admin-ids: the control plane's answer, CP_OPS_STUB_PAI_OUT
+# through printf %b (default: a fresh line added), exit CP_OPS_STUB_PAI_RC;
+# CP_OPS_STUB_EMIT_ERR on stderr as below.
+if [ "$hop" = pai ]; then
+  printf '%b\n' "${CP_OPS_STUB_PAI_OUT:-env_line=added\nbackup=yes\nresult=ok}"
+  [ -z "${CP_OPS_STUB_EMIT_ERR:-}" ] || printf '%b\n' "$CP_OPS_STUB_EMIT_ERR" >&2
+  exit "${CP_OPS_STUB_PAI_RC:-0}"
+fi
 # clause D: CP_OPS_STUB_EMIT is printed as if the remote side had said it;
 # CP_OPS_STUB_EMIT_ESC the same through printf %b, so a test can emit the
 # bytes an env var cannot carry (a NUL, an ESC, a CR); CP_OPS_STUB_EMIT_RAW
@@ -211,7 +229,7 @@ run_case() {
     CP_OPS_DRY_RUN=1 DEPLOY_SSH_KEY=dummy-key \
     CP_HOST=cp.example.invalid GUERRILLA_HOST=guerrilla.example.invalid \
     TEAM= NEEDLE= BOX_IP= ARTIFACT_REPO= ARTIFACT_REF= UNIT= FILE_PATH= \
-    CP_OPS_STUB_SIDE="$WORK/side.txt" \
+    PLATFORM_ADMIN_USER_IDS= CP_OPS_STUB_SIDE="$WORK/side.txt" \
     OP="$op" "$@" bash "$RUNNER" "$op" < /dev/null 2>&1 || rc=$?
   if [ -s "$WORK/side.txt" ]; then
     echo "--- side channel: the stub ssh's report (the arm itself prints none of it)"
@@ -235,6 +253,13 @@ all_cases() {
   run_case cloud-admin-token-match/cp-uppercase-hash cloud-admin-token-match \
     CP_OPS_STUB_CP_OUT=ABCDEF0123456789ABCDEF0123456789ABCDEF0123456789ABCDEF0123456789
   run_case cloud-admin-token-match/cp-withheld cloud-admin-token-match CP_OPS_STUB_CP_OUT=TOKEN-WITHHELD
+  run_case cp-set-platform-admin-ids/added cp-set-platform-admin-ids NEEDLE='$(ignored)' UNIT='x;id' \
+    PLATFORM_ADMIN_USER_IDS=0a1b2c3d-0000-4000-8000-00000000c0de,0a1b2c3d-0000-4000-8000-00000000beef
+  run_case cp-set-platform-admin-ids/unchanged cp-set-platform-admin-ids \
+    PLATFORM_ADMIN_USER_IDS=0a1b2c3d-0000-4000-8000-00000000c0de 'CP_OPS_STUB_PAI_OUT=env_line=unchanged\nbackup=no\nresult=ok'
+  run_case cp-set-platform-admin-ids/empty cp-set-platform-admin-ids
+  run_case cp-set-platform-admin-ids/trailing-comma cp-set-platform-admin-ids \
+    PLATFORM_ADMIN_USER_IDS=0a1b2c3d-0000-4000-8000-00000000c0de,
   run_case site-runtime-install/ok site-runtime-install BOX_IP=10.0.0.7
   run_case site-runtime-install/bad-ip site-runtime-install 'BOX_IP=10.0.0.7;id'
   run_case site-artifact-fetch/ok site-artifact-fetch BOX_IP=10.0.0.7 ARTIFACT_REPO=acme/site.web ARTIFACT_REF=feature/x-1
@@ -1266,7 +1291,7 @@ case "$(cat "$b/mode" 2>/dev/null)" in
   hang) cat > /dev/null; exit 124 ;;
   garbage) cat > /dev/null; printf '%s\n' "fbi-flag=true $host" 'fbi-calls=7' 'fbi-oldest=2026-11-02' 'fbi-end' 'extra' ;;
   badcalls) cat > /dev/null; printf '%s\n' 'fbi-flag=true' 'fbi-calls=7x' 'fbi-oldest=2026-11-02' 'fbi-withtok=unlogged' 'fbi-opown=1' \
-               'fbi-arm=yes' 'fbi-np=0' 'fbi-signup=yes' 'fbi-end' ;;
+               'fbi-arm=yes' 'fbi-np=0' 'fbi-signup=yes' 'fbi-ids=yes' 'fbi-host-turns=2' 'fbi-host-turns-all=3' 'fbi-end' ;;
   ok) env -i PATH="$FBI/boxbin:$PATH" HOME="$b" LC_ALL=C FBI="$FBI" FBI_BOX="$b" CP_OPS_INV_ROOT="$b/root" \
         bash -c "$(cat)" fleet-box ;;
   *) cat > /dev/null; echo "ssh: no fixture for this host" >> "$FBI/violations"; exit 255 ;;
@@ -1319,6 +1344,18 @@ first=${sql%%$'\n'*}; last=${sql##*$'\n'}
 printf '%s\n' "$sql" > "$FBI/sql.one"
 if grep -Eiq '(^|[^a-z_])(insert|update|delete|alter|drop|create|truncate|grant|revoke|copy|call|do)([^a-z_]|$)' "$FBI/sql.one"; then v "write verb"; fi
 case "$sql" in
+  *"attname = 'api_token_id'"*)
+    if [ -f "$FBI_BOX/chat.schema" ]; then cat "$FBI_BOX/chat.schema"; else echo unknown; fi ;;
+  *"FROM host_turns h;"*)
+    case "$sql" in
+      *"s.execution_target = 'registered_host'"*"e.kind = 'turn_started'"*"INTERVAL '14 days'"*"a.action = 'app_token_minted' AND a.subject = h.api_token_id::text"*)
+        cat "$FBI_BOX/chat.count" ;;
+      *"api_token_id"*|*"audit_events"*) v "unexpected token or audit filter" ;;
+      *"s.execution_target = 'registered_host'"*"e.kind = 'turn_started'"*"INTERVAL '14 days'"*"SELECT count(*)"*)
+        [ -r "$FBI_BOX/chat.total" ] || exit 3
+        cat "$FBI_BOX/chat.total" ;;
+      *) v "unexpected host turn query" ;;
+    esac ;;
   *"FROM api_tokens t LEFT JOIN prov p ON p.id = t.workspace_id LEFT JOIN users u"*)
     if [ -f "$FBI_BOX/rows.txt" ]; then cat "$FBI_BOX/rows.txt"; exit 0; fi
     [ -f "$FBI_BOX/tokens.tsv" ] && [ -f "$FBI_BOX/prov.tsv" ] || exit 3
@@ -1434,6 +1471,20 @@ printf '%s\n' 'BARKPARK_ALLOW_BUNDLE_IMPORT=1' > "$B/root/opt/barkpark/.env"
 printf '%s\n' "$BOOTS" > "$B/boots.txt"
 : > "$B/prov.tsv"
 tok "$B" 22222222-0000-4000-8000-000000000001 "$OPID" ops@example.invalid "$WS1" 2026-11-01T00:00:00Z -
+# Host turn fixtures cover counts, absent tables and a failed query.
+B="$FBI/boxes/192.0.2.11"
+printf 'BARKPARK_OPERATOR_TOKEN_IDS= , %s ,\0' "fixture-token-ids-canary" >> "$B/root/proc/501/environ"
+echo attributed > "$B/chat.schema"
+echo 2 > "$B/chat.count"
+echo 3 > "$B/chat.total"
+B="$FBI/boxes/192.0.2.19"
+printf 'BARKPARK_OPERATOR_TOKEN_IDS= , , \0' >> "$B/root/proc/509/environ"
+echo attributed > "$B/chat.schema"
+echo 0 > "$B/chat.count"
+echo 0 > "$B/chat.total"
+B="$FBI/boxes/192.0.2.20"
+echo n/a > "$B/chat.schema"
+echo present > "$FBI/boxes/192.0.2.14/chat.schema"
 cat > "$FBI/registry.all" <<'REOF'
 cp-ops-box aaaaaaaa-0000-4000-8000-000000000001 192.0.2.11
 cp-ops-box aaaaaaaa-0000-4000-8000-000000000002 192.0.2.12
@@ -1457,27 +1508,27 @@ fbi_run() {
 : > "$FBI/violations"
 cp "$FBI/registry.all" "$FBI/registry.txt"
 f_rc=0; f_out=$(fbi_run) || f_rc=$?
-U3='operator_email_arm=unknown operator_email_nonprintable=unknown signup_open=unknown'
+U3='operator_email_arm=unknown operator_email_nonprintable=unknown signup_open=unknown operator_token_ids_armed=unknown host_turns_app_tokens_14d=unknown host_turns_14d=unknown'
 U6="imports_with_api_tokens_14d=unknown imported_operator_owned_tokens=unknown $U3"
-FBI_WANT="instance=aaaaaaaa-0000-4000-8000-000000000001 allow_bundle_import=true import_calls_14d=3 journal_oldest=2026-11-02 imports_with_api_tokens_14d=unlogged imported_operator_owned_tokens=1 operator_email_arm=yes operator_email_nonprintable=0 signup_open=yes
-instance=aaaaaaaa-0000-4000-8000-000000000002 allow_bundle_import=false import_calls_14d=0 journal_oldest=2026-11-20 imports_with_api_tokens_14d=n/a imported_operator_owned_tokens=n/a operator_email_arm=no operator_email_nonprintable=0 signup_open=yes
+FBI_WANT="instance=aaaaaaaa-0000-4000-8000-000000000001 allow_bundle_import=true import_calls_14d=3 journal_oldest=2026-11-02 imports_with_api_tokens_14d=unlogged imported_operator_owned_tokens=1 operator_email_arm=yes operator_email_nonprintable=0 signup_open=yes operator_token_ids_armed=yes host_turns_app_tokens_14d=2 host_turns_14d=3
+instance=aaaaaaaa-0000-4000-8000-000000000002 allow_bundle_import=false import_calls_14d=0 journal_oldest=2026-11-20 imports_with_api_tokens_14d=n/a imported_operator_owned_tokens=n/a operator_email_arm=no operator_email_nonprintable=0 signup_open=yes operator_token_ids_armed=no host_turns_app_tokens_14d=unknown host_turns_14d=unknown
 instance=aaaaaaaa-0000-4000-8000-000000000003 allow_bundle_import=unknown import_calls_14d=unknown journal_oldest=unknown $U6
-instance=aaaaaaaa-0000-4000-8000-000000000004 allow_bundle_import=unknown import_calls_14d=1 journal_oldest=2026-11-02 imports_with_api_tokens_14d=unlogged imported_operator_owned_tokens=unknown operator_email_arm=no operator_email_nonprintable=0 signup_open=yes
+instance=aaaaaaaa-0000-4000-8000-000000000004 allow_bundle_import=unknown import_calls_14d=1 journal_oldest=2026-11-02 imports_with_api_tokens_14d=unlogged imported_operator_owned_tokens=unknown operator_email_arm=no operator_email_nonprintable=0 signup_open=yes operator_token_ids_armed=no host_turns_app_tokens_14d=unknown host_turns_14d=unknown
 instance=aaaaaaaa-0000-4000-8000-000000000005 allow_bundle_import=unknown import_calls_14d=unknown journal_oldest=unknown $U6
 instance=? allow_bundle_import=unknown import_calls_14d=0 journal_oldest=2026-11-02 imports_with_api_tokens_14d=0 imported_operator_owned_tokens=unknown $U3
 instance=aaaaaaaa-0000-4000-8000-000000000007 allow_bundle_import=unknown import_calls_14d=unknown journal_oldest=unknown $U6
 instance=aaaaaaaa-0000-4000-8000-000000000008 allow_bundle_import=unknown import_calls_14d=unknown journal_oldest=unknown $U6
-instance=aaaaaaaa-0000-4000-8000-000000000009 allow_bundle_import=false import_calls_14d=1 journal_oldest=2026-11-02 imports_with_api_tokens_14d=unlogged imported_operator_owned_tokens=0 operator_email_arm=yes operator_email_nonprintable=0 signup_open=no
-instance=aaaaaaaa-0000-4000-8000-000000000010 allow_bundle_import=true import_calls_14d=0 journal_oldest=2026-11-02 imports_with_api_tokens_14d=0 imported_operator_owned_tokens=unknown operator_email_arm=yes operator_email_nonprintable=0 signup_open=yes
-instances=10 true=2 unknown=6 email_arm=3 email_arm_and_signup=2"
+instance=aaaaaaaa-0000-4000-8000-000000000009 allow_bundle_import=false import_calls_14d=1 journal_oldest=2026-11-02 imports_with_api_tokens_14d=unlogged imported_operator_owned_tokens=0 operator_email_arm=yes operator_email_nonprintable=0 signup_open=no operator_token_ids_armed=no host_turns_app_tokens_14d=0 host_turns_14d=0
+instance=aaaaaaaa-0000-4000-8000-000000000010 allow_bundle_import=true import_calls_14d=0 journal_oldest=2026-11-02 imports_with_api_tokens_14d=0 imported_operator_owned_tokens=unknown operator_email_arm=yes operator_email_nonprintable=0 signup_open=yes operator_token_ids_armed=no host_turns_app_tokens_14d=n/a host_turns_14d=n/a
+instances=10 true=2 unknown=6 email_arm=3 email_arm_and_signup=2 token_ids_armed=1 host_turns_app_tokens=2 host_turns=3"
 if [ "$f_rc" = 0 ] && [ "$f_out" = "$FBI_WANT" ]; then
   pass "F1 10 live rows -> 10 golden rows (true, false, unreachable, unparseable .env, garbage answer, bad id, ssh-option host, hang, false-with-a-200 and signup off, true-with-an-unstamped-operator-token) + summary, exit 0"
 else
   fail "F1 fleet on fixtures: exit $f_rc, output differs"
   diff -u <(printf '%s\n' "$FBI_WANT") <(printf '%s\n' "$f_out") | head -30 || true
 fi
-ROW_RE='^instance=([a-z0-9-]{1,63}|\?) allow_bundle_import=(true|false|unknown) import_calls_14d=([0-9]+|unknown) journal_oldest=([0-9]{4}-[0-9]{2}-[0-9]{2}|unknown) imports_with_api_tokens_14d=([0-9]+|unlogged|unknown|n/a) imported_operator_owned_tokens=([0-9]+|unknown|n/a) operator_email_arm=(yes|no|unknown) operator_email_nonprintable=([0-9]+|unknown) signup_open=(yes|no|unknown)$'
-if [ "$(grep -Ecvx "$ROW_RE|instances=[0-9]+ true=[0-9]+ unknown=[0-9]+ email_arm=[0-9]+ email_arm_and_signup=[0-9]+" <<< "$f_out")" = 0 ]; then
+ROW_RE='^instance=([a-z0-9-]{1,63}|\?) allow_bundle_import=(true|false|unknown) import_calls_14d=([0-9]+|unknown) journal_oldest=([0-9]{4}-[0-9]{2}-[0-9]{2}|unknown) imports_with_api_tokens_14d=([0-9]+|unlogged|unknown|n/a) imported_operator_owned_tokens=([0-9]+|unknown|n/a) operator_email_arm=(yes|no|unknown) operator_email_nonprintable=([0-9]+|unknown) signup_open=(yes|no|unknown) operator_token_ids_armed=(yes|no|unknown) host_turns_app_tokens_14d=([0-9]+|unknown|n/a) host_turns_14d=([0-9]+|unknown|n/a)$'
+if [ "$(grep -Ecvx "$ROW_RE|instances=[0-9]+ true=[0-9]+ unknown=[0-9]+ email_arm=[0-9]+ email_arm_and_signup=[0-9]+ token_ids_armed=[0-9]+ host_turns_app_tokens=[0-9]+ host_turns=[0-9]+" <<< "$f_out")" = 0 ]; then
   pass "F1 every line is the fixed row shape or the summary"
 else
   fail "F1 a line is neither the row shape nor the summary"
@@ -1488,7 +1539,7 @@ else
   fail "F1 the import count from the stub journal is not 3"
 fi
 leak=""
-for s in "$CANARY_ENV" "$CANARY_EMAIL" "$CANARY_TOKEN_ID" "$CANARY_LABEL" cafecafe example.invalid Ops 192.0.2 box-3 ProxyCommand /opt/barkpark /root barkpark_indx fixtureacme AAA1 \
+for s in fixture-token-ids-canary "$CANARY_ENV" "$CANARY_EMAIL" "$CANARY_TOKEN_ID" "$CANARY_LABEL" cafecafe example.invalid Ops 192.0.2 box-3 ProxyCommand /opt/barkpark /root barkpark_indx fixtureacme AAA1 \
          a1b2c3d4e5f6 0123456789abcdef postgres 11111111-0000 22222222-0000 33333333-0000; do
   case "$f_out" in *"$s"*) leak="$leak $s" ;; esac
 done
@@ -1675,10 +1726,10 @@ for spec in "v-mixed|unknown" "v-tokid|1" "v-tokoff|0" "v-zero|0" "v-newer|unkno
 done
 e8_leaks() { # e8_leaks FILE — the canaries and ids found in FILE, and any line off the answer shape
   local s
-  for s in "$CANARY_EMAIL" "$CANARY_TOKEN_ID" "$CANARY_LABEL" cafecafe example.invalid 11111111-0000 22222222-0000 33333333-0000 junk; do
+  for s in fixture-token-ids-canary "$CANARY_EMAIL" "$CANARY_TOKEN_ID" "$CANARY_LABEL" cafecafe example.invalid 11111111-0000 22222222-0000 33333333-0000 junk; do
     grep -qF -- "$s" "$1" && printf ' %s' "$s"
   done
-  [ "$(grep -Ecv '^fbi-(flag|calls|oldest|withtok|opown|arm|np|signup)=[a-z0-9/-]+$|^fbi-end$' "$1")" = 0 ] || printf ' off-shape'
+  [ "$(grep -Ecv '^fbi-(flag|calls|oldest|withtok|opown|arm|np|signup|ids|host-turns(-all)?)=[a-z0-9/-]+$|^fbi-end$' "$1")" = 0 ] || printf ' off-shape'
 }
 leak=$(e8_leaks "$FBI/e8.out")
 { cat "$FBI/e8.out"; echo "fbi-opown=$CANARY_TOKEN_ID"; } > "$FBI/e8.planted"
@@ -1745,18 +1796,63 @@ m_rc=0; m_out=$(fbi_run) || m_rc=$?
 sed 's/fbi-calls=(\[0-9\]{1,9}|unknown)\$/fbi-calls=([^ ]+)$/' "$FBI_REMOTE" > "$WORK/fbi-loose.sh"
 l_out=$(FBI_BODY="$WORK/fbi-loose.sh" fbi_run) || true
 if [ "$m_rc" = 0 ] && [ "$m_out" = "$E9_ROW
-instances=1 true=0 unknown=1 email_arm=0 email_arm_and_signup=0" ] && ! cmp -s "$FBI_REMOTE" "$WORK/fbi-loose.sh" \
+instances=1 true=0 unknown=1 email_arm=0 email_arm_and_signup=0 token_ids_armed=0 host_turns_app_tokens=0 host_turns=0" ] && ! cmp -s "$FBI_REMOTE" "$WORK/fbi-loose.sh" \
    && grep -q ' import_calls_14d=7x ' <<< "$l_out"; then
   pass "F9 only fbi-calls malformed (7x): import_calls_14d=unknown, the answer not taken (control: a loosened calls pattern prints 7x)"
 else
   fail "F9 a malformed fbi-calls: got '$(head -1 <<< "$m_out")'; loosened control '$(head -1 <<< "$l_out")'"
 fi
 cp "$FBI/registry.all" "$FBI/registry.txt"
+# F11 — the token-id list in the running environ.
+envf open "BARKPARK_OPERATOR_TOKEN_IDS= , fixture-token-ids-canary , "
+envf blank "BARKPARK_OPERATOR_TOKEN_IDS= , , "
+envf np "BARKPARK_OPERATOR_TOKEN_IDS=fixture-token-ids-canary,"$'\n'
+for spec in "open|yes" "blank|no" "none|no" "np|unknown" "unread|unknown"; do
+  answer=$(fbi_box_on "$FBI/a-${spec%%|*}")
+  if grep -qx "fbi-ids=${spec#*|}" <<< "$answer" && ! grep -q 'fixture-token-ids-canary' <<< "$answer"; then
+    pass "F11 token-id list on ${spec%%|*}: ${spec#*|}"
+  else
+    fail "F11 token-id list on ${spec%%|*}: expected ${spec#*|} and no canary"
+  fi
+done
+
+# F12 — the host turn count from the box database.
+for spec in "11|2" "19|0" "20|n/a" "14|unknown"; do
+  answer=$(fbi_box_on "$FBI/boxes/192.0.2.${spec%%|*}")
+  if grep -qx "fbi-host-turns=${spec#*|}" <<< "$answer"; then
+    pass "F12 host app-token turns on fixture ${spec%%|*}: ${spec#*|}"
+  else
+    fail "F12 host app-token turns on fixture ${spec%%|*}: expected ${spec#*|}"
+  fi
+done
+for spec in "11|3" "19|0" "20|n/a" "14|unknown"; do
+  answer=$(fbi_box_on "$FBI/boxes/192.0.2.${spec%%|*}")
+  if grep -qx "fbi-host-turns-all=${spec#*|}" <<< "$answer"; then
+    pass "F13 registered-host turns on fixture ${spec%%|*}: ${spec#*|}"
+  else
+    fail "F13 registered-host turns on fixture ${spec%%|*}: expected ${spec#*|}"
+  fi
+done
+B="$FBI/boxes/192.0.2.19"
+echo present > "$B/chat.schema"
+answer=$(fbi_box_on "$B")
+echo attributed > "$B/chat.schema"
+if grep -qx 'fbi-host-turns-all=0' <<< "$answer" && grep -qx 'fbi-host-turns=unknown' <<< "$answer"; then
+  pass "F13 registered-host turns on a lease schema without token attribution: 0"
+else
+  fail "F13 registered-host turns on a lease schema without token attribution: expected 0"
+fi
+if grep -qx 'instances=10 true=2 unknown=6 email_arm=3 email_arm_and_signup=2 token_ids_armed=1 host_turns_app_tokens=2 host_turns=3' <<< "$f_out"; then
+  pass "F13 fleet summary counts one armed token-id list, two app-token turns and three registered-host turns"
+else
+  fail "F13 fleet summary counts"
+fi
+
 # F5 — the budget: every row still prints (unknown), nothing is dialled, red.
 b_rc=0; b_out=$(fbi_run CP_OPS_FBI_BUDGET=3) || b_rc=$?
 if [ "$b_rc" = 1 ] && [ "$(grep -c '^instance=.* allow_bundle_import=unknown import_calls_14d=unknown journal_oldest=unknown imports_with_api_tokens_14d=unknown imported_operator_owned_tokens=unknown '"$U3"'$' <<< "$b_out")" = 10 ] \
    && grep -qx 'fleet-bundle-import-inventory: BUDGET-SPENT (3s; the rows after it print unknown)' <<< "$b_out" \
-   && [ "$(tail -1 <<< "$b_out")" = 'instances=10 true=0 unknown=10 email_arm=0 email_arm_and_signup=0' ] && [ ! -s "$FBI/ssh.log" ]; then
+   && [ "$(tail -1 <<< "$b_out")" = 'instances=10 true=0 unknown=10 email_arm=0 email_arm_and_signup=0 token_ids_armed=0 host_turns_app_tokens=0 host_turns=0' ] && [ ! -s "$FBI/ssh.log" ]; then
   pass "F5 budget spent: all 10 rows print unknown (none skipped), BUDGET-SPENT, summary, exit 1"
 else
   fail "F5 budget (exit $b_rc): $(tail -3 <<< "$b_out" | tr '\n' ' ')"
@@ -1791,7 +1887,7 @@ fi
 echo 'cp-ops-box-count 0' > "$FBI/registry.txt"
 e_rc=0; e_out=$(fbi_run) || e_rc=$?
 if [ "$e_rc" = 1 ] && [ "$e_out" = 'fleet-bundle-import-inventory: NO-LIVE-INSTANCES (nothing to check)
-instances=0 true=0 unknown=0 email_arm=0 email_arm_and_signup=0' ]; then
+instances=0 true=0 unknown=0 email_arm=0 email_arm_and_signup=0 token_ids_armed=0 host_turns_app_tokens=0 host_turns=0' ]; then
   pass "F6 zero live rows is red (nothing to check is not a pass)"
 else
   fail "F6 zero live rows (exit $e_rc): $e_out"
@@ -1819,6 +1915,354 @@ if [ "$rc" = 1 ] && [[ "$out" != *KMQV* ]] && shapes_ok "$out" \
   pass "F7 a 32+ run on stdout and on stderr: both withheld by the shared guard, no canary byte, exit 1"
 else
   fail "F7 canary through the arm (exit $rc): $(grep 'SECRET-GUARD' <<< "$out" | tail -1)"
+fi
+# F11 the running token-id list. F12 the host turn counts and schema states.
+
+# ── G: cp-set-platform-admin-ids ────────────────────────────────────────────
+# The real arm, end to end, through an EXECUTING ssh (the remote body runs
+# under bash with stdin passed through) on a fixture control plane:
+# $CP_OPS_PAI_ROOT/opt/barkpark/cloud/.env. Stub docker/systemctl/service/
+# docker-compose log any call (none may happen: the arm restarts nothing) and a
+# stub date pins the backup's timestamp. A CANARY id is the secret; it must
+# appear in no output, no stub log and not in the golden.
+#   G1 added: a fresh line; every original byte kept; a backup equal to before.
+#   G2 the same value again: unchanged, no backup, the file not rewritten.
+#   G3 replaced: a different value, the line in the middle among CRLF, tab,
+#      quote and non-ASCII lines; the rest byte-identical; a backup.
+#   G4 an invalid or empty secret: refused at the runner, ssh never called.
+#   G5 refusals on the control plane leave the file and the directory alone.
+#   G6 the guard: ssh failure, an inconsistent answer, an id or a 32+ run on
+#      stderr; the body re-checks the value itself.
+#   G7 the canary is nowhere: outputs (bash -x and remote xtrace included),
+#      stub logs, the golden; nothing restarted; the output shape is fixed.
+PAI="$WORK/pai"
+mkdir -p "$PAI/bin" "$PAI/root/opt/barkpark/cloud"
+PAI_ENV="$PAI/root/opt/barkpark/cloud/.env"
+PAI_CANARY=c4a11a7e-5e1f-4d1d-9c0d-ca7a12ee0001
+PAI_OTHER1=0f0e0d0c-0b0a-4909-8807-060504030201
+PAI_OTHER2=AABBCCDD-EEFF-4011-8022-334455667788
+PAI_STAMP=20261210T120000Z
+cat > "$PAI/bin/ssh" <<'SEOF'
+#!/usr/bin/env bash
+# Executing ssh: runs the remote command under bash, stdin passed through.
+{ printf 'ssh'; printf ' %q' "$@"; echo; } >> "$PAI_LOG/argv"
+env >> "$PAI_LOG/env"
+[ ! -f "$PAI_FX/ssh-fail" ] || { echo "ssh: connect to host cp.example.invalid port 22: refused" >&2; exit 255; }
+if [ "${PAI_REMOTE_XTRACE:-}" = 1 ]; then exec bash -x -c "${!#}"; fi
+exec bash -c "${!#}"
+SEOF
+for b in docker docker-compose systemctl service; do
+  printf '#!/usr/bin/env bash\necho "%s $*" >> "$PAI_LOG/restart"\nexit 0\n' "$b" > "$PAI/bin/$b"
+done
+cat > "$PAI/bin/date" <<'SEOF'
+#!/usr/bin/env bash
+[ "$*" = "-u +%Y%m%dT%H%M%SZ" ] || { echo "STUB-DATE-UNEXPECTED $*"; exit 9; }
+cat "$PAI_FX/stamp"
+SEOF
+chmod +x "$PAI/bin/"*
+mkdir -p "$PAI/fx"
+printf '%s\n' "$PAI_STAMP" > "$PAI/fx/stamp"
+# The fixture env file's lines that are NOT ours: a comment naming the key, a
+# quoted value, a tab, a CRLF line, non-ASCII, a blank line — and no line feed
+# after the last one.
+printf '%s\n' '# control plane env (fixture)' '# PLATFORM_ADMIN_USER_IDS=11111111-1111-1111-1111-111111111111' \
+  'DATABASE_URL="ecto://u:fixturepw@db/cp"' 'PLATFORM_ADMIN_EMAILS=' > "$PAI/pre.txt"
+printf 'X_TAB=a\tb\r\nX_UTF8=bl\303\245b\303\246r\n\nPORT_BLUE=4101' > "$PAI/post.txt"
+pai_fresh() {
+  rm -rf "${PAI:?}/log" "${PAI:?}/tmp" "${PAI:?}/home"
+  mkdir -p "$PAI/log" "$PAI/tmp" "$PAI/home"
+  rm -f "$PAI/fx/ssh-fail"
+}
+ALL_PAI_OUT="$WORK/pai-all-out.txt"; : > "$ALL_PAI_OUT"
+ALL_PAI_LOG="$WORK/pai-all-log.txt"; : > "$ALL_PAI_LOG"
+# pai_run [VAR=value ...] — the real arm through the executing stubs.
+pai_run() {
+  local rc=0 out
+  pai_fresh
+  # shellcheck disable=SC2086 # PAI_BASH_FLAGS is a flag list, split on purpose
+  out=$(env -i PATH="$PAI/bin:$PATH" HOME="$PAI/home" TMPDIR="$PAI/tmp" LC_ALL=C \
+    CP_OPS_DRY_RUN=1 DEPLOY_SSH_KEY=dummy-key \
+    CP_HOST=cp.example.invalid GUERRILLA_HOST=guerrilla.example.invalid \
+    TEAM= NEEDLE= BOX_IP= ARTIFACT_REPO= ARTIFACT_REF= UNIT= FILE_PATH= \
+    PAI_FX="$PAI/fx" PAI_LOG="$PAI/log" CP_OPS_PAI_ROOT="$PAI/root" "$@" \
+    bash ${PAI_BASH_FLAGS:-} "$RUNNER" cp-set-platform-admin-ids < /dev/null 2>&1) || rc=$?
+  printf '%s\n' "$out" >> "$ALL_PAI_OUT"
+  cat "$PAI/log/"* >> "$ALL_PAI_LOG" 2>/dev/null || true
+  printf '%s\n=== exit %d' "$out" "$rc"
+}
+pai_want() { printf 'ids=%s\nenv_line=%s\nbackup=%s\nresult=%s\n=== exit %s' "$@"; }
+# pai_backups — the backup files beside the env file, one per line.
+pai_backups() { (cd "$PAI/root/opt/barkpark/cloud" && for f in .env.pre-admin-ids.*; do [ -e "$f" ] && echo "$f"; done; true); }
+pai_clear_backups() { rm -f "$PAI/root/opt/barkpark/cloud/.env.pre-admin-ids."*; }
+# pai_dir — every name in the env file's directory, one per line (dotfiles too).
+pai_dir() { (cd "$PAI/root/opt/barkpark/cloud" && for f in .[!.]* *; do [ -e "$f" ] || [ -L "$f" ] && echo "$f"; done; true); }
+# pai_mode FILE — the permission bits, octal (GNU stat, else BSD stat).
+pai_mode() { stat -c %a "$1" 2>/dev/null || stat -f %Lp "$1"; }
+
+# G1 — added.
+cat "$PAI/pre.txt" "$PAI/post.txt" > "$PAI_ENV"; chmod 640 "$PAI_ENV"
+cp "$PAI_ENV" "$PAI/orig1"
+{ cat "$PAI/orig1"; printf '\nPLATFORM_ADMIN_USER_IDS=%s\n' "$PAI_CANARY"; } > "$PAI/want1"
+out=$(pai_run PLATFORM_ADMIN_USER_IDS="$PAI_CANARY")
+if [ "$out" = "$(pai_want 1 added yes ok 0)" ] && cmp -s "$PAI_ENV" "$PAI/want1" \
+   && [ "$(pai_backups)" = ".env.pre-admin-ids.$PAI_STAMP" ] \
+   && cmp -s "$PAI_ENV.pre-admin-ids.$PAI_STAMP" "$PAI/orig1"; then
+  pass "G1 one valid id -> env_line=added, the line appended after a line feed for the unterminated last line, a backup equal to before"
+else
+  fail "G1 added: $(tr '\n' ' ' <<< "$out") backups=[$(pai_backups | tr '\n' ' ')]"
+  diff <(od -c "$PAI/want1") <(od -c "$PAI_ENV") | head -10 || true
+fi
+if [ "$(head -c "$(wc -c < "$PAI/orig1")" "$PAI_ENV" | cksum)" = "$(cksum < "$PAI/orig1")" ]; then
+  pass "G1 every original byte kept, in place (CRLF, tab, quotes, non-ASCII)"
+else
+  fail "G1 an original byte changed"
+fi
+m1=$(pai_mode "$PAI_ENV"); mb=$(pai_mode "$PAI_ENV.pre-admin-ids.$PAI_STAMP")
+if [ "$m1" = 640 ] && [ "$mb" = 640 ]; then
+  pass "G1 the env file and its backup keep the file's mode ($m1)"
+else
+  fail "G1 modes: env $m1, backup $mb (want 640)"
+fi
+g1_dir=$(pai_dir)
+if grep -qv -E '^\.env(\.pre-admin-ids\.[0-9TZ]+)?$' <<< "$g1_dir"; then
+  fail "G1 left a stray file beside the env file: $(pai_dir | tr '\n' ' ')"
+else
+  pass "G1 no temp file left beside the env file"
+fi
+
+# G2 — the same value again: unchanged, nothing written, no backup.
+pai_clear_backups
+cp -p "$PAI_ENV" "$PAI/after1"
+touch -t 202001010000 "$PAI_ENV"; touch -t 202001010001 "$PAI/mtime-ref"
+out=$(pai_run PLATFORM_ADMIN_USER_IDS="$PAI_CANARY")
+if [ "$out" = "$(pai_want 1 unchanged no ok 0)" ] && cmp -s "$PAI_ENV" "$PAI/after1" \
+   && [ -z "$(pai_backups)" ] && [ -z "$(find "$PAI_ENV" -newer "$PAI/mtime-ref")" ] \
+   && [ "$(pai_mode "$PAI_ENV")" = 640 ]; then
+  pass "G2 the same id again -> env_line=unchanged, backup=no, the file not rewritten (mtime kept)"
+else
+  fail "G2 unchanged: $(tr '\n' ' ' <<< "$out") backups=[$(pai_backups | tr '\n' ' ')]"
+fi
+
+# G3 — replaced, the line in the middle.
+pai_clear_backups
+{ cat "$PAI/pre.txt"; printf 'PLATFORM_ADMIN_USER_IDS=%s\n' "$PAI_CANARY"; cat "$PAI/post.txt"; } > "$PAI_ENV"
+cp "$PAI_ENV" "$PAI/orig3"
+{ cat "$PAI/pre.txt"; printf 'PLATFORM_ADMIN_USER_IDS=%s,%s\n' "$PAI_OTHER1" "$PAI_OTHER2"; cat "$PAI/post.txt"; } > "$PAI/want3"
+out=$(pai_run PLATFORM_ADMIN_USER_IDS="$PAI_OTHER1,$PAI_OTHER2")
+if [ "$out" = "$(pai_want 2 replaced yes ok 0)" ] && cmp -s "$PAI_ENV" "$PAI/want3" \
+   && [ "$(pai_backups)" = ".env.pre-admin-ids.$PAI_STAMP" ] \
+   && cmp -s "$PAI_ENV.pre-admin-ids.$PAI_STAMP" "$PAI/orig3"; then
+  pass "G3 a different value (2 ids, mixed case) -> env_line=replaced; every other line byte-identical; a backup equal to before"
+else
+  fail "G3 replaced: $(tr '\n' ' ' <<< "$out")"
+  diff <(od -c "$PAI/want3") <(od -c "$PAI_ENV") | head -10 || true
+fi
+# And back to the canary: the line replaced again, the old value gone.
+pai_clear_backups
+out=$(pai_run PLATFORM_ADMIN_USER_IDS="$PAI_CANARY")
+if [ "$out" = "$(pai_want 1 replaced yes ok 0)" ] && cmp -s "$PAI_ENV" "$PAI/orig3"; then
+  pass "G3 replaced back -> the file equals its first state byte for byte"
+else
+  fail "G3 replaced back: $(tr '\n' ' ' <<< "$out")"
+fi
+pai_clear_backups
+
+# G4 — invalid secrets: refused at the runner, ssh never called.
+cp -p "$PAI_ENV" "$PAI/before4"
+g4_bad=0
+for spec in "empty|" "word|admin" "trailing-comma|$PAI_CANARY," "leading-comma|,$PAI_CANARY" \
+            "double-comma|$PAI_CANARY,,$PAI_OTHER1" "space|$PAI_CANARY, $PAI_OTHER1" \
+            "padded| $PAI_CANARY" "no-hyphens|c4a11a7e5e1f4d1d9c0dca7a12ee0001" \
+            "braces|{$PAI_CANARY}" "short|c4a11a7e-5e1f-4d1d-9c0d-ca7a12ee000" \
+            "long|${PAI_CANARY}0" "not-hex|g4a11a7e-5e1f-4d1d-9c0d-ca7a12ee0001" \
+            "inject|$PAI_CANARY;id" "subst|\$(id)" "newline|$PAI_CANARY
+$PAI_OTHER1" "trailing-newline|$PAI_CANARY
+" "semicolon-list|$PAI_CANARY;$PAI_OTHER1"; do
+  out=$(pai_run "PLATFORM_ADMIN_USER_IDS=${spec#*|}")
+  if [ "$out" != "$(pai_want 0 unchanged no refused:invalid-secret 1)" ] || [ -e "$PAI/log/argv" ] \
+     || ! cmp -s "$PAI_ENV" "$PAI/before4" || [ -n "$(pai_backups)" ]; then
+    fail "G4 ${spec%%|*}: $(tr '\n' ' ' <<< "$out") ssh-called=$([ -e "$PAI/log/argv" ] && echo yes || echo no)"
+    g4_bad=1
+  fi
+done
+out=$(pai_fresh; env -i PATH="$PAI/bin:$PATH" HOME="$PAI/home" LC_ALL=C CP_OPS_DRY_RUN=1 DEPLOY_SSH_KEY=dummy-key \
+  CP_HOST=cp.example.invalid PAI_FX="$PAI/fx" PAI_LOG="$PAI/log" CP_OPS_PAI_ROOT="$PAI/root" \
+  bash "$RUNNER" cp-set-platform-admin-ids < /dev/null 2>&1; echo "=== exit $?")
+if [ "$out" != "$(pai_want 0 unchanged no refused:invalid-secret 1)" ] || [ -e "$PAI/log/argv" ]; then
+  fail "G4 unset (not in the env at all): $(tr '\n' ' ' <<< "$out")"; g4_bad=1
+fi
+[ "$g4_bad" = 1 ] || pass "G4 18 invalid/empty/unset secrets -> ids=0 env_line=unchanged backup=no result=refused:invalid-secret, exit 1, ssh never called, file untouched"
+
+# G5 — refusals on the control plane: the file and its directory untouched.
+g5_bad=0 TAB=$'\t'
+for spec in "duplicate-lines|PLATFORM_ADMIN_USER_IDS=$PAI_OTHER1
+PLATFORM_ADMIN_USER_IDS=$PAI_OTHER2" \
+            "nonstandard-line|export PLATFORM_ADMIN_USER_IDS=$PAI_OTHER1" \
+            "nonstandard-line|PLATFORM_ADMIN_USER_IDS=$PAI_OTHER1
+  PLATFORM_ADMIN_USER_IDS = $PAI_OTHER2" \
+            "nonstandard-line|${TAB}export PLATFORM_ADMIN_USER_IDS=x"; do
+  { cat "$PAI/pre.txt"; printf '%s\n' "${spec#*|}"; cat "$PAI/post.txt"; } > "$PAI_ENV"
+  cp -p "$PAI_ENV" "$PAI/before5"
+  out=$(pai_run PLATFORM_ADMIN_USER_IDS="$PAI_CANARY")
+  if [ "$out" != "$(pai_want 1 unchanged no "refused:${spec%%|*}" 1)" ] || ! cmp -s "$PAI_ENV" "$PAI/before5" \
+     || [ -n "$(pai_backups)" ] || [ "$(pai_dir)" != .env ]; then
+    fail "G5 ${spec%%|*}: $(tr '\n' ' ' <<< "$out")"; g5_bad=1
+  fi
+done
+cp "$PAI/orig1" "$PAI_ENV"
+: > "$PAI_ENV.pre-admin-ids.$PAI_STAMP"
+out=$(pai_run PLATFORM_ADMIN_USER_IDS="$PAI_CANARY")
+if [ "$out" != "$(pai_want 1 unchanged no refused:backup-exists 1)" ] || ! cmp -s "$PAI_ENV" "$PAI/orig1" \
+   || [ -s "$PAI_ENV.pre-admin-ids.$PAI_STAMP" ] || [ "$(pai_dir | wc -l | tr -d ' ')" != 2 ]; then
+  fail "G5 backup-exists: $(tr '\n' ' ' <<< "$out")"; g5_bad=1
+fi
+pai_clear_backups
+mv "$PAI_ENV" "$PAI/real.env"; ln -s "$PAI/real.env" "$PAI_ENV"
+out=$(pai_run PLATFORM_ADMIN_USER_IDS="$PAI_CANARY")
+if [ "$out" != "$(pai_want 1 unchanged no refused:env-file-is-symlink 1)" ] || ! cmp -s "$PAI/real.env" "$PAI/orig1" || [ ! -L "$PAI_ENV" ]; then
+  fail "G5 env-file-is-symlink: $(tr '\n' ' ' <<< "$out")"; g5_bad=1
+fi
+rm -f "$PAI_ENV"
+out=$(pai_run PLATFORM_ADMIN_USER_IDS="$PAI_CANARY")
+if [ "$out" != "$(pai_want 1 unchanged no refused:no-env-file 1)" ] || [ -e "$PAI_ENV" ] || [ -n "$(pai_dir)" ]; then
+  fail "G5 no-env-file: $(tr '\n' ' ' <<< "$out")"; g5_bad=1
+fi
+mv "$PAI/real.env" "$PAI_ENV"
+[ "$g5_bad" = 1 ] || pass "G5 duplicate, export, spaced, indented, backup-exists, symlink, missing -> refused:<word>, exit 1, nothing written or created"
+
+# G6 — the hop and the guard.
+pai_fresh; touch "$PAI/fx/ssh-fail"
+rc=0; out=$(env -i PATH="$PAI/bin:$PATH" HOME="$PAI/home" LC_ALL=C CP_OPS_DRY_RUN=1 DEPLOY_SSH_KEY=dummy-key \
+  CP_HOST=cp.example.invalid PAI_FX="$PAI/fx" PAI_LOG="$PAI/log" CP_OPS_PAI_ROOT="$PAI/root" \
+  PLATFORM_ADMIN_USER_IDS="$PAI_CANARY" bash "$RUNNER" cp-set-platform-admin-ids < /dev/null 2>&1) || rc=$?
+rm -f "$PAI/fx/ssh-fail"
+printf '%s\n' "$out" >> "$ALL_PAI_OUT"; cat "$PAI/log/"* >> "$ALL_PAI_LOG"
+out=$(printf '%s\n=== exit %d' "$out" "$rc")
+want="$(printf 'ids=1\nenv_line=unknown\nbackup=unknown\nresult=refused:cp-hop-failed\n== stderr (ssh and the remote body; line numbers count from 1 again) ==\nssh: connect to host cp.example.invalid port 22: refused\n=== exit 1')"
+if [ "$out" = "$want" ] && cmp -s "$PAI_ENV" "$PAI/orig1"; then
+  pass "G6 ssh fails -> env_line=unknown backup=unknown result=refused:cp-hop-failed, ssh's stderr under its own heading, exit 1"
+else
+  fail "G6 ssh failure: $(tr '\n' ' ' <<< "$out")"
+fi
+# The report stub (the golden's ssh) answers what a test asks for.
+pai_stub() {
+  local rc=0 out
+  out=$(env -i PATH="$STUB:$PATH" HOME="${HOME:-/tmp}" LC_ALL=C CP_OPS_DRY_RUN=1 DEPLOY_SSH_KEY=dummy-key \
+    CP_HOST=cp.example.invalid CP_OPS_STUB_SIDE="$WORK/side.txt" PLATFORM_ADMIN_USER_IDS="$PAI_CANARY,$PAI_OTHER1" "$@" \
+    bash "$RUNNER" cp-set-platform-admin-ids < /dev/null 2>&1) || rc=$?
+  printf '%s\n' "$out" >> "$ALL_PAI_OUT"
+  printf '%s\n=== exit %d' "$out" "$rc"
+}
+g6_bad=0
+for spec in "added-without-backup|env_line=added\nbackup=no\nresult=ok|0|cp-answer-inconsistent" \
+            "ok-with-nonzero-exit|env_line=added\nbackup=yes\nresult=ok|1|cp-answer-inconsistent" \
+            "refused-with-zero-exit|env_line=unchanged\nbackup=no\nresult=refused:no-env-file|0|cp-answer-inconsistent" \
+            "refused-claiming-a-change|env_line=added\nbackup=yes\nresult=refused:write-failed|1|cp-answer-inconsistent" \
+            "extra-line|env_line=added\nbackup=yes\nresult=ok\n$PAI_CANARY|0|cp-hop-failed" \
+            "value-echoed|$PAI_CANARY|0|cp-hop-failed"; do
+  IFS='|' read -r name ans arc word <<< "$spec"
+  out=$(pai_stub CP_OPS_STUB_PAI_OUT="$ans" CP_OPS_STUB_PAI_RC="$arc")
+  [ "$out" = "$(pai_want 2 unknown unknown "refused:$word" 1)" ] || { fail "G6 $name: $(tr '\n' ' ' <<< "$out")"; g6_bad=1; }
+done
+out=$(pai_stub CP_OPS_STUB_PAI_OUT='env_line=unchanged\nbackup=yes\nresult=refused:write-failed' CP_OPS_STUB_PAI_RC=1)
+[ "$out" = "$(pai_want 2 unchanged yes refused:write-failed 1)" ] || { fail "G6 refused after the backup: $(tr '\n' ' ' <<< "$out")"; g6_bad=1; }
+[ "$g6_bad" = 1 ] || pass "G6 an answer that disagrees with itself or the exit status, an extra or echoed line -> refused, the CP's stdout never printed"
+UPPER_CANARY=$(printf '%s' "$PAI_CANARY" | tr 'a-f' 'A-F')
+for e in "warning: $PAI_CANARY" "warning: $UPPER_CANARY"; do
+  out=$(pai_stub CP_OPS_STUB_EMIT_ERR="$e")
+  if [ "$out" = "$(pai_want 2 added yes refused:stderr-withheld 1)" ]; then
+    pass "G6 an id on stderr ($( [ "$e" = "warning: $PAI_CANARY" ] && echo lower || echo upper) case) -> stderr dropped whole, result=refused:stderr-withheld, exit 1"
+  else
+    fail "G6 id on stderr: $(tr '\n' ' ' <<< "$out")"
+  fi
+done
+# An id on stderr AND an answer that is refused before the stderr-withheld
+# step (a motd on stdout; an answer that disagrees with itself): the early
+# report must not print the stderr either.
+for spec in "unexpected stdout|garbage|0|cp-hop-failed" \
+            "an answer that does not match|env_line=added\nbackup=no\nresult=ok|0|cp-answer-inconsistent"; do
+  IFS='|' read -r name ans arc word <<< "$spec"
+  out=$(pai_stub CP_OPS_STUB_PAI_OUT="$ans" CP_OPS_STUB_PAI_RC="$arc" CP_OPS_STUB_EMIT_ERR="warning: $PAI_CANARY")
+  if [ "$out" = "$(pai_want 2 unknown unknown "refused:$word" 1)" ] && [[ "$out" != *"$PAI_CANARY"* ]]; then
+    pass "G6 an id on stderr with $name -> stderr dropped before the early report, result=refused:$word, exit 1"
+  else
+    fail "G6 id on stderr with $name: the early report printed stderr or the wrong lines: $(grep -c . <<< "$out") lines, canary $([[ "$out" == *"$PAI_CANARY"* ]] && echo PRINTED || echo absent)"
+  fi
+done
+out=$(pai_stub CP_OPS_STUB_EMIT_ERR='token KMQVWXYZgjqvyzKMQVWXYZgjqvyzKMQVWXYZgjqvyz')
+if grep -Eq '^SECRET-GUARD: line 1 withheld \(stderr; len [0-9]+; ctrl 0; reasons: b64url32,b64std40\)$' <<< "$out" \
+   && grep -Eq '^SECRET-GUARD: 1 line\(s\) withheld \(stdout 0 of 4, stderr 1 of 1\); remote exit 0$' <<< "$out" \
+   && [[ "$out" != *KMQV* ]] && [[ "$out" == *"=== exit 1" ]] && shapes_ok "$out"; then
+  pass "G6 a 32+ run on stderr -> withheld by the shared per-line guard (stderr kept apart), exit 1"
+else
+  fail "G6 guard on stderr: $(tr '\n' ' ' <<< "$out")"
+fi
+out=$(pai_stub CP_OPS_STUB_EMIT_ERR='Warning: Permanently added the host key.')
+if [ "$out" = "$(printf 'ids=2\nenv_line=added\nbackup=yes\nresult=ok\n== stderr (ssh and the remote body; line numbers count from 1 again) ==\nWarning: Permanently added the host key.\n=== exit 0')" ]; then
+  pass "G6 a clean stderr line prints under its own heading, after the four lines"
+else
+  fail "G6 clean stderr: $(tr '\n' ' ' <<< "$out")"
+fi
+# The body alone re-checks the value it reads.
+PAI_BODY="$WORK/pai-body.sh"
+awk '/^  cp-set-platform-admin-ids\)$/ {a=1} a && /# cp-set-platform-admin-ids: control-plane hop/ {b=1} b && /^    . 2> "\$PAI_DIR\/err"\) \|\| pai_rc=\$\?$/ {exit} b {print}' "$SCRIPT" > "$PAI_BODY"
+g6b_bad=0
+[ "$(wc -l < "$PAI_BODY" | tr -d ' ')" -gt 40 ] || { fail "G6 could not extract the CP body ($(wc -l < "$PAI_BODY") lines)"; g6b_bad=1; }
+cp "$PAI/orig1" "$PAI_ENV"
+for v in "" "x" "$PAI_CANARY," "$PAI_CANARY;id"; do
+  out=$(printf '%s\n' "$v" | env -i PATH="$PAI/bin:$PATH" PAI_FX="$PAI/fx" PAI_LOG="$PAI/log" CP_OPS_PAI_ROOT="$PAI/root" bash -c "$(cat "$PAI_BODY")"; echo "=== exit $?")
+  if [ "$out" != "$(printf 'env_line=unchanged\nbackup=no\nresult=refused:cp-invalid-value\n=== exit 1')" ] || ! cmp -s "$PAI_ENV" "$PAI/orig1"; then
+    fail "G6 body fed [$v]: $(tr '\n' ' ' <<< "$out")"; g6b_bad=1
+  fi
+done
+[ "$g6b_bad" = 1 ] || pass "G6 the CP body alone refuses an empty or malformed line 1 (cp-invalid-value), file untouched"
+
+# G7 — nowhere: the canary, restarts; and the output's shape.
+for flags in "-x" ""; do
+  cp "$PAI/orig1" "$PAI_ENV"; pai_clear_backups
+  if [ -n "$flags" ]; then out=$(PAI_BASH_FLAGS=-x pai_run PLATFORM_ADMIN_USER_IDS="$PAI_CANARY")
+  else out=$(pai_run PLATFORM_ADMIN_USER_IDS="$PAI_CANARY" SHELLOPTS=xtrace PAI_REMOTE_XTRACE=1); fi
+  if [[ "$out" == *"result=ok"* ]] && [[ "$out" != *"$PAI_CANARY"* ]] && cmp -s "$PAI_ENV" "$PAI/want1"; then
+    pass "G7 under ${flags:-SHELLOPTS=xtrace + remote bash -x}: result=ok, the canary in no trace line"
+  else
+    fail "G7 trace (${flags:-SHELLOPTS}): canary or result missing: $(grep -c . <<< "$out") lines"
+  fi
+done
+pai_clear_backups
+leak=""
+LC_ALL=C grep -aqiF -- "$PAI_CANARY" "$ALL_PAI_OUT" && leak="$leak outputs"
+LC_ALL=C grep -aqiF -- "$PAI_CANARY" "$ALL_PAI_LOG" && leak="$leak stub-logs(argv/env)"
+LC_ALL=C grep -aqiF -- "$PAI_CANARY" "$GOLDEN" && leak="$leak golden"
+LC_ALL=C grep -aqiF -- "$PAI_CANARY" "$WORK/actual.txt" && leak="$leak this-run's-golden-cases"
+if [ -z "$leak" ] && [ -s "$ALL_PAI_OUT" ] && [ -s "$ALL_PAI_LOG" ]; then
+  pass "G7 the canary id is in no output, no ssh argv or env log, not in the golden"
+else
+  fail "G7 the canary id leaked into:${leak:- (nothing captured: the check measured nothing)}"
+fi
+# The control for the line above: the env log DOES hold the runner's env, so
+# grep would see a value that reached it.
+if LC_ALL=C grep -aqF -- "CP_OPS_PAI_ROOT=$PAI/root" "$ALL_PAI_LOG"; then
+  pass "G7 control: the stub env log carries the run's env (a leaked value would be found)"
+else
+  fail "G7 control: the stub env log is empty of the run's env"
+fi
+if [ ! -e "$PAI/log/restart" ] && ! LC_ALL=C grep -aqE '^(docker|docker-compose|systemctl|service) ' "$ALL_PAI_LOG"; then
+  pass "G7 nothing restarted: no docker, docker-compose, systemctl or service call in any run"
+else
+  fail "G7 a restart-class command was called"
+fi
+if grep -v '^ *#' "$PAI_BODY" | LC_ALL=C grep -nwE '(docker|systemctl|service|compose|kill|reboot)' > /dev/null; then
+  fail "G7 the CP body names a restart-class command"
+else
+  pass "G7 the CP body names no docker/systemctl/service/compose/kill/reboot"
+fi
+bad_lines=$(grep -vE '^(ids=[0-9]+|env_line=(added|replaced|unchanged|unknown)|backup=(yes|no|unknown)|result=(ok|refused:[a-z][a-z-]*))$' "$ALL_PAI_OUT" \
+  | grep -vE '^(== stderr \(ssh and the remote body; line numbers count from 1 again\) ==|ssh: connect to host cp\.example\.invalid port 22: refused|Warning: Permanently added the host key\.|SECRET-GUARD: .*)$' \
+  | grep -vE '^\+' || true)
+if [ -z "$bad_lines" ]; then
+  pass "G7 every output line of every run is one of the fixed shapes (or a stderr/guard line a test planted)"
+else
+  fail "G7 unexpected output lines: $(head -3 <<< "$bad_lines" | tr '\n' ' ')"
 fi
 
 # ── G: fleet-list-cloud-admin-token ─────────────────────────────────────────
