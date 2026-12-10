@@ -1,9 +1,9 @@
 <!-- doc-tier: agent | canonical-for: core-auth-model | budget: 4000tok -->
 # User accounts, sessions, MFA, encryption & visibility
 
-Core auth adds user accounts, sessions, MFA, field encryption and redaction,
-and row ownership. Reads and writes are byte-identical to tokens-only Barkpark
-unless fields opt in. [API-token auth, roles, and tenancy](auth.md).
+Core auth adds user accounts, sessions, MFA, field encryption, redaction,
+and row ownership. Without encrypted, private, or owner-scoped fields, reads
+and writes are byte-identical to tokens-only Barkpark. See [Auth & roles](auth.md).
 
 ## User accounts
 
@@ -16,33 +16,33 @@ Emails are lower-cased on write; duplicates are rejected by a unique constraint.
 Email confirmation and password reset run through single-use, context-bound
 tokens (`build_email_token/2` with context `"confirm"` / `"reset"`): a confirm
 token cannot drive a reset, and consuming a token invalidates it. A consumed
-reset also revokes every live session of that user, and the JSON door reports
-the count: `POST /v1/auth/reset` answers `{ok: true, sessionsRevoked: n}`
-(`AuthController`, PDS-D503) — a receipt, not a promise; `n` is what the revoke
-actually stamped.
-The reset also deletes the user's passkeys and social links and revokes every
-personal API token they own (`Privacy.strip_added_credentials!/1`, owner ruling
-#13), so nothing a session thief added survives recovery. Tokens nobody owns,
-such as the credential Barkpark Cloud holds, are untouched. Minting a personal
-token (`POST /v1/auth/tokens`) needs `current_password` in the body or a
-session that presented an MFA factor within the step-up window; otherwise it
-answers 401 `reauth_required`.
+reset revokes all live sessions. `POST /v1/auth/reset` reports the actual count
+as `{ok: true, sessionsRevoked: n}` (`AuthController`, PDS-D503). Reset also
+deletes the user's passkeys and social links and revokes their personal API
+tokens (`Privacy.strip_added_credentials!/1`, ruling #13). Unowned tokens,
+including Barkpark Cloud's credential, survive. `POST /v1/auth/tokens` requires
+`current_password` in the body or MFA within the session's step-up window.
+Otherwise it returns 401 `reauth_required`.
 
-**Seat consent (ruling #7, 2026-10-03).** `POST /w/:ws/p/:p/v1/members` for a
-confirmed existing account stores a `workspace_invitations` row and answers
-`202 {invitation}`; nothing is seated until the user accepts
-(`GET /v1/auth/invitations`, `POST …/:id/accept`, `DELETE …/:id` declines;
-admins list/withdraw at `…/v1/invitations`). New emails and unconfirmed
-accounts are still seated at once. An unconfirmed one is reclaimed first, by
-design (`Privacy.reclaim_unconfirmed/1`): password replaced, sessions deleted,
-no mail sent. The `201` says so (`reclaimed: true` plus an `account_reclaimed`
-warning, which `bp` prints). To keep a seeded editor's password, confirm it
-first: `mix barkpark.user.confirm <email>`, or in a release
-`bin/barkpark eval 'Barkpark.Release.confirm_email("<email>")'`
-(`Accounts.confirm_user_by_operator/1`). A user-owned token is rotated only by its
-owner (`403 owner_only`); admins revoke instead. `POST /v1/auth/tokens` takes
-`workspace` (slug/id); a user in several workspaces without it gets `422
-workspace_required` listing them.
+Scoped `POST /v1/members` returns `202 {invitation}` for confirmed accounts.
+Invitees list with `GET /v1/auth/invitations`, gain a seat on
+`POST /v1/auth/invitations/:id/accept`, and decline with
+`DELETE /v1/auth/invitations/:id`. Admins list and withdraw at scoped
+`/v1/invitations`. New or unconfirmed accounts gain seats immediately.
+Reclaiming an unconfirmed account replaces its password, deletes sessions,
+and sends no mail. The `201` includes `reclaimed: true` and
+`account_reclaimed`. To preserve a seeded password, confirm first with
+`mix barkpark.user.confirm <email>` or
+`bin/barkpark eval 'Barkpark.Release.confirm_email("<email>")'` in a release.
+Only the owner can rotate a user-owned token (`403 owner_only`). Admins can revoke it.
+For users in multiple workspaces, PAT minting requires a `workspace` slug or
+ID. A `422 workspace_required` lists the choices.
+
+For CI, mint a workspace admin seat with `POST /v1/auth/tokens` and
+`seat: "admin"`. Send a workspace slug or ID you administer, a non-blank
+`name`, and either `ttl_seconds` or ISO-8601 `expires_at` within 90 days.
+The same session step-up applies. The mint writes a
+`workspace_admin_token_minted` audit event in that workspace.
 
 ## Sessions
 
@@ -81,12 +81,9 @@ workspace_required` listing them.
 | `active?(session, now)` | not revoked AND not expired AND not idle-expired |
 | `idle_timeout_seconds/0` | idle window in seconds, or `nil` when disabled |
 
-**Idle-logout is intentionally NOT wired in.** `idle_timeout_seconds/0` ships
-`nil` (disabled), so `idle_expired?/2` is always `false` today and
-`verify_user_session_token/1` is untouched. Wiring idle-logout into the verify
-path would evict currently-valid sessions — a behaviour regression. The
-predicates exist so enforcement is a one-line, reviewed change later, not a
-silent flip.
+Idle logout is disabled. `idle_timeout_seconds/0` returns `nil`, so
+`idle_expired?/2` returns `false`. Enforcing idle expiry in
+`verify_user_session_token/1` could evict valid sessions and requires review.
 
 ### Login rate-limit
 

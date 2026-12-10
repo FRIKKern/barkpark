@@ -629,8 +629,7 @@ defmodule BarkparkWeb.MemberController do
       forbidden(
         conn,
         "role_exceeds_token",
-        "this token lacks the admin permission, so its seat cannot hold a role with admin " <>
-          "authority — mint a token with admin instead"
+        "this token cannot hold the requested admin or owner role in this workspace"
       )
 
   defp deny(conn, :invalid_principal),

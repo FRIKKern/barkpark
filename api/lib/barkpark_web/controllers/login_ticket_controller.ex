@@ -16,6 +16,8 @@ defmodule BarkparkWeb.LoginTicketController do
   """
   use BarkparkWeb, :controller
 
+  plug(BarkparkWeb.Plugs.RefuseScopedAdminToken when action == :create)
+
   alias Barkpark.Auth.CloudSeat
   alias BarkparkWeb.Plugs.RequirePlatformOperator
   alias BarkparkWeb.SessionIssuer

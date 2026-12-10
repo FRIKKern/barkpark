@@ -7,6 +7,7 @@ defmodule Barkpark.Auth do
   alias Barkpark.Repo
   alias Barkpark.Auth.ApiToken
   alias Barkpark.Auth.LoginTicket
+  alias Barkpark.Auth.SeatTokens
   alias Barkpark.Auth.TokenExpiry
   alias Barkpark.Auth.TokenSession
   alias Barkpark.Sharing
@@ -56,11 +57,8 @@ defmodule Barkpark.Auth do
     # further edits. Revocation-style (WHERE, not post-filter) so a ticket key is
     # indistinguishable from a missing token. `Tickets.Keys.verify/1`
     # (kind == "ticket") is the ONLY resolver that accepts one.
-    ApiToken
+    SeatTokens.live_api_tokens(now)
     |> where([t], t.token_hash == ^hash)
-    |> where([t], t.kind == "api")
-    |> where([t], is_nil(t.revoked_at))
-    |> where([t], is_nil(t.expires_at) or t.expires_at > ^now)
     |> Repo.one()
     |> case do
       nil -> {:error, :unauthorized}
@@ -69,14 +67,13 @@ defmodule Barkpark.Auth do
   end
 
   @doc """
-  Is this ALREADY-VERIFIED token still live — the same predicate as
-  `verify_token/1` (`kind == "api"`, not revoked, not expired), re-asked by row
-  id for a long-lived connection that verified once at connect.
+  Recheck an already-verified token by row id with the `verify_token/1`
+  liveness rules for a long-lived connection.
 
   A socket cannot rely on the revocation teardown broadcast alone: bulk
   revokers (`Barkpark.Scim` deprovision, `Repo.update_all` paths) set
   `revoked_at` without one, and natural expiry has no event at all. Callers
-  re-ask this per frame (r4a realtime authz sweep).
+  recheck each frame.
   """
   @spec token_live?(term()) :: boolean()
   def token_live?(%ApiToken{id: id}) when is_binary(id) do
@@ -85,13 +82,9 @@ defmodule Barkpark.Auth do
         false
 
       uuid ->
-        now = DateTime.utc_now()
-
-        ApiToken
+        DateTime.utc_now()
+        |> SeatTokens.live_api_tokens()
         |> where([t], t.id == ^uuid)
-        |> where([t], t.kind == "api")
-        |> where([t], is_nil(t.revoked_at))
-        |> where([t], is_nil(t.expires_at) or t.expires_at > ^now)
         |> Repo.exists?()
     end
   end
@@ -975,7 +968,8 @@ defmodule Barkpark.Auth do
     force? = Keyword.get(opts, :force, false) == true
     expires_in_days = Keyword.get(opts, :expires_in_days)
 
-    with :ok <- validate_grace(grace),
+    with :ok <- SeatTokens.authorize_rotation(actor),
+         :ok <- validate_grace(grace),
          :ok <- validate_expires_in_days(expires_in_days),
          uuid when is_binary(uuid) <- Repo.uuid_or_nil(token_id) || {:error, :not_found} do
       Repo.transaction(fn ->
@@ -1045,7 +1039,8 @@ defmodule Barkpark.Auth do
   defp successor_expiry(%ApiToken{expires_at: exp}, nil, _now), do: {:ok, exp}
 
   defp successor_expiry(%ApiToken{} = old, days, now) do
-    TokenExpiry.class_for_permissions(old.permissions)
+    old
+    |> SeatTokens.expiry_class()
     |> TokenExpiry.resolve(DateTime.add(now, days * 86_400, :second), now: now)
   end
 
@@ -1152,6 +1147,7 @@ defmodule Barkpark.Auth do
       permissions: old.permissions,
       workspace_id: old.workspace_id,
       share_scope: old.share_scope,
+      seat_scope: old.seat_scope,
       owner_user_id: old.owner_user_id,
       created_by: old.created_by,
       expires_at: expires_at
@@ -1983,7 +1979,7 @@ defmodule Barkpark.Auth do
   end
 
   defp insert_token_with_membership(base, token_attrs, ws_id, permissions) do
-    role = TenancyAuth.role_for_permissions(permissions)
+    role = SeatTokens.membership_role(token_attrs[:seat_scope], permissions)
 
     Repo.transaction(fn ->
       with {:ok, token} <- insert_api_token(base, token_attrs),
@@ -2079,9 +2075,8 @@ defmodule Barkpark.Auth do
 
   defp pat_token_prefix, do: @pat_token_prefix
 
-  # Roles that may mint an ELEVATED (write-tier) token. A `member` may only
-  # mint a read token (Coolify's ApiTokenPolicy: only admin/owner mint elevated
-  # tokens — app/Policies/ApiTokenPolicy.php).
+  # Members mint read tokens. Only admins and owners mint write tokens
+  # (Coolify's ApiTokenPolicy, app/Policies/ApiTokenPolicy.php).
   #
   # THE CEILING IS `write`, NEVER `admin` (ruling 2026-09-02; orchestrator
   # ruling A, delegated, owner informed 2026-09-01). WHY: a token's `"admin"`
@@ -2157,13 +2152,15 @@ defmodule Barkpark.Auth do
   """
   @spec create_personal_access_token(binary(), [binary()], keyword()) ::
           {:ok, {binary(), ApiToken.t()}}
-          | {:error, :forbidden | TokenExpiry.reason() | Ecto.Changeset.t()}
+          | {:error, :forbidden | :expiry_required | TokenExpiry.reason() | Ecto.Changeset.t()}
   def create_personal_access_token(name, permissions, opts \\ [])
       when is_binary(name) and is_list(permissions) do
+    seat_scope = opts[:seat_scope]
     role = Keyword.get(opts, :role, "member")
 
     with :ok <- authorize_pat_permissions(role, permissions),
-         {:ok, expires_at} <- pat_expires_at(opts) do
+         :ok <- SeatTokens.authorize_mint(seat_scope, opts),
+         {:ok, expires_at} <- pat_expires_at(seat_scope, opts) do
       raw = @pat_token_prefix <> Base.url_encode64(:crypto.strong_rand_bytes(32), padding: false)
       ws_id = Keyword.get(opts, :workspace_id)
 
@@ -2174,6 +2171,7 @@ defmodule Barkpark.Auth do
         dataset: Keyword.get(opts, :dataset, "production"),
         permissions: permissions,
         workspace_id: ws_id,
+        seat_scope: seat_scope,
         created_by: Keyword.get(opts, :created_by),
         expires_at: expires_at,
         # ag-bp-user-identity-auth: optional owner USER binding. NULL for a
@@ -2237,7 +2235,7 @@ defmodule Barkpark.Auth do
 
   NO ROLE REACHES `"admin"` (ruling 2026-09-02). A workspace role is a
   WORKSPACE fact; the `"admin"` permission is the INSTANCE-wide bit
-  `RequireAdmin` reads workspace-blind. Mapping one onto the other is the
+  `RequireAdmin` checks before the seat. Mapping one onto the other is the
   escalation this cap closes — an owner of any workspace, including one they
   created a second ago, otherwise walked out of this function holding the
   instance. Workspace-admin authority is `Tenancy.Auth.workspace_admin?/2`
@@ -2266,13 +2264,15 @@ defmodule Barkpark.Auth do
     end
   end
 
+  defp pat_expires_at("workspace_admin", opts), do: SeatTokens.mint_expiry(opts)
+
   # `:expires_at` (task-9d2cdfae246cc486) takes precedence when the caller
   # supplied one — resolved through the SAME TokenExpiry policy every other
   # mint route uses, so it is capped (REFUSED over the :api max, never
   # clamped) exactly like them. Absent, falls through to the pre-existing
   # :ttl-based 30-day default, byte-identical to every caller before this
   # option existed (none of them pass :expires_at).
-  defp pat_expires_at(opts) do
+  defp pat_expires_at(nil, opts) do
     case Keyword.fetch(opts, :expires_at) do
       {:ok, request} -> TokenExpiry.resolve(:api, request)
       :error -> pat_ttl_expires_at(Keyword.get(opts, :ttl, @pat_default_ttl))

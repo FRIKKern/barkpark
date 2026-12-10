@@ -95,6 +95,22 @@ defmodule Barkpark.Auth.TokenExpiryTest do
       assert {:error, :expiry_not_in_future} = TokenExpiry.resolve(:api, now(), now: now())
     end
 
+    test "only the workspace admin cap rejects a fraction of a second beyond the max" do
+      for class <- [:api, :share] do
+        at = DateTime.add(now(), 365 * @day)
+        requested = DateTime.add(at, 1, :millisecond)
+        assert {:ok, ^at} = TokenExpiry.resolve(class, requested, now: now())
+      end
+
+      at = DateTime.add(now(), 90 * @day)
+      assert {:ok, ^at} = TokenExpiry.resolve(:workspace_admin, at, now: now())
+
+      assert {:error, {:expiry_exceeds_max, :workspace_admin, 90}} =
+               TokenExpiry.resolve(:workspace_admin, DateTime.add(at, 1, :millisecond),
+                 now: now()
+               )
+    end
+
     test ":no_expiry is admin-only" do
       assert {:ok, nil} = TokenExpiry.resolve(:api, :no_expiry, admin?: true)
       assert {:error, :no_expiry_requires_admin} = TokenExpiry.resolve(:api, :no_expiry, [])

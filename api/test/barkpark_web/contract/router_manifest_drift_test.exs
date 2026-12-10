@@ -361,7 +361,7 @@ defmodule BarkparkWeb.Contract.RouterManifestDriftTest do
     # /v1/auth/app-tokens, DELETE /v1/auth/app-tokens/:id and DELETE
     # /v1/auth/app-tokens/current.
 
-    # BarkparkWeb.AuthController (9)
+    # BarkparkWeb.AuthController (8)
     {"POST", "/v1/auth/erase"} => @census_task,
     {"GET", "/v1/auth/export"} => @census_task,
     {"POST", "/v1/auth/magic-login"} => @census_task,
@@ -370,7 +370,6 @@ defmodule BarkparkWeb.Contract.RouterManifestDriftTest do
     {"POST", "/v1/auth/request-magic-link"} => @census_task,
     {"GET", "/v1/auth/sessions"} => @census_task,
     {"DELETE", "/v1/auth/sessions/:*"} => @census_task,
-    {"POST", "/v1/auth/tokens"} => @census_task,
 
     # BarkparkWeb.BulldocsIngestController (5)
     {"POST", "/v1/paperflow/papers"} => @census_task,
