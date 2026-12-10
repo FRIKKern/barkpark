@@ -16,7 +16,7 @@ defmodule BarkparkWeb.SamlController do
 
   alias Barkpark.{Accounts, Audit, Sso}
   alias Barkpark.Sso.{Flow, Saml}
-  alias BarkparkWeb.{ErrorResponse, ReturnTo, SessionIssuer}
+  alias BarkparkWeb.{Endpoint, ErrorResponse, ReturnTo, SessionIssuer}
 
   require Logger
 
@@ -59,8 +59,10 @@ defmodule BarkparkWeb.SamlController do
       Sso.jit_provision(c.organization_id, user)
 
       handle = :crypto.strong_rand_bytes(32) |> Base.url_encode64(padding: false)
+      binding = :crypto.strong_rand_bytes(32) |> Base.url_encode64(padding: false)
+      bind_hash = :crypto.hash(:sha256, binding)
       return_to = ReturnTo.safe_path(conn.params["RelayState"]) || "/studio"
-      payload = {user.id, c.id, subject.name_id, subject.session_index, return_to}
+      payload = {user.id, c.id, subject.name_id, subject.session_index, return_to, bind_hash}
 
       # NameID can contain an email and SLO needs it verbatim. Seal the
       # context with the handle and keep the per-handle key out of the cache.
@@ -71,6 +73,7 @@ defmodule BarkparkWeb.SamlController do
       # reloaded by StrictCookieBounce before it changes the session.
       conn
       |> no_store()
+      |> Endpoint.put_saml_binding_cookie(binding)
       |> put_status(:see_other)
       |> redirect(to: ~p"/v1/auth/saml/#{slug}/finish?h=#{handle}")
     else
@@ -115,15 +118,24 @@ defmodule BarkparkWeb.SamlController do
     do: conn |> no_store() |> assertion_rejected()
 
   def finish(conn, %{"org_slug" => slug} = params) do
-    conn = no_store(conn)
+    {name, _opts} = Endpoint.saml_binding_cookie_options()
+    conn = fetch_cookies(conn)
+    binding = conn.req_cookies[name]
+
+    conn =
+      conn
+      |> Endpoint.clear_saml_binding_cookie()
+      |> no_store()
+
     handle = params["h"]
 
     with {:ok, sealed} <- Flow.take_saml_finish(slug, handle),
-         {:ok, {user_id, connection_id, name_id, session_index, return_to}} <-
+         {:ok, {user_id, connection_id, name_id, session_index, return_to, bind_hash}} <-
            Phoenix.Token.decrypt(conn, "saml-finish:" <> handle, sealed,
              cache: nil,
              max_age: Flow.saml_finish_ttl_seconds()
            ),
+         true <- bound?(binding, bind_hash),
          %{id: ^connection_id} = c <- Saml.connection_for_org_slug(slug),
          %Accounts.User{} = user <- Accounts.get_user(user_id) do
       # Check the current policies after JIT and at the point of minting.
@@ -253,6 +265,11 @@ defmodule BarkparkWeb.SamlController do
       reason: "assertion_invalid"
     })
   end
+
+  defp bound?(binding, bind_hash) when is_binary(binding) and is_binary(bind_hash),
+    do: Plug.Crypto.secure_compare(:crypto.hash(:sha256, binding), bind_hash)
+
+  defp bound?(_, _), do: false
 
   defp no_store(conn) do
     conn

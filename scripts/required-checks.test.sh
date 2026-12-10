@@ -2880,6 +2880,10 @@ ACK_EX=(--expect-unrendered "Dispatch (changed-path sets)"
         # them LOST. The rows stay (a name leaves the ledger only once no
         # sampled head can render it); these two lines acknowledge them.
         --expect-unrendered "PR task gate self-test"
+        # ── 2026-12-10 (#36347): supersede-sweep.yml's job `Cancel superseded PR runs`
+        # runs only on pull_request synchronize, so no settled main head renders it.
+        # DERIVED, not remembered: the ACK_EX gap report named exactly this one.
+        --expect-unrendered "Cancel superseded PR runs"
         --expect-unrendered "Re-land advisory (already-landed overlap)")
 ACK=(--expect-unrendered "Elixir gate" --expect-unrendered "PR references an active task"
      "${ACK_EX[@]}")

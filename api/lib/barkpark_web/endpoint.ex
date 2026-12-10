@@ -280,6 +280,34 @@ defmodule BarkparkWeb.Endpoint do
   """
   def session_key, do: if(session_secure?(), do: @session_key_secure, else: @session_key_plain)
 
+  @doc """
+  The cookie name and attributes for the browser that posted the SAML assertion.
+  Lax carries it on the top-level GET after the ACS redirects the IdP's POST.
+  """
+  def saml_binding_cookie_options do
+    secure = session_secure?()
+    name = if secure, do: "__Host-bp_saml_bind", else: "bp_saml_bind"
+
+    {name,
+     [
+       secure: secure,
+       http_only: true,
+       path: "/",
+       same_site: "Lax",
+       max_age: Barkpark.Sso.Flow.saml_finish_ttl_seconds()
+     ]}
+  end
+
+  def put_saml_binding_cookie(conn, value) do
+    {name, opts} = saml_binding_cookie_options()
+    Plug.Conn.put_resp_cookie(conn, name, value, opts)
+  end
+
+  def clear_saml_binding_cookie(conn) do
+    {name, opts} = saml_binding_cookie_options()
+    Plug.Conn.put_resp_cookie(conn, name, "", Keyword.put(opts, :max_age, 0))
+  end
+
   defp session_secure?, do: Application.get_env(:barkpark, :session_secure, false) == true
 
   # ── Low-trust doors cap the body AT THE PARSER (Run-4 Lane B) ─────────────

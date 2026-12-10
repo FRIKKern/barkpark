@@ -1,5 +1,5 @@
 <!-- doc-tier: agent | canonical-for: workspace-admin-token-seats | budget: 450tok -->
-# 0012 — Workspace admin token seats
+# 0013 — Workspace admin token seats
 
 CI needs to manage schemas and disposable datasets in one workspace.
 The instance `admin` permission also opens instance operations.

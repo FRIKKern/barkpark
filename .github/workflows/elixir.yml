@@ -70,8 +70,9 @@ on:
     branches: [main]
 
 concurrency:
-  # Use one group per push SHA on main and supersede older PR runs by ref.
-  group: elixir-${{ github.ref == 'refs/heads/main' && github.sha || github.ref }}
+  # Use one group per push SHA on main and per PR ref and head SHA.
+  # The supersede sweep cancels runs for older PR heads.
+  group: elixir-${{ github.ref == 'refs/heads/main' && github.sha || format('{0}-{1}', github.ref, github.event.pull_request.head.sha) }}
   # Keep main runs active. On 2026-06-10, 19 consecutive main runs were cancelled and none completed.
   cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 

@@ -1,10 +1,9 @@
 <!-- doc-tier: agent | canonical-for: core-auth-model | budget: 4000tok -->
 # User accounts, sessions, MFA, encryption & visibility
 
-Core auth adds user accounts, sessions, MFA, field encryption, visibility
-redaction, and row ownership. Without encrypted, private, or owner-scoped
-fields, reads and writes match a tokens-only instance. See
-[Auth & roles](auth.md) for API-token auth, roles, and tenancy.
+Core auth adds user accounts, sessions, MFA, field encryption, redaction,
+and row ownership. Without encrypted, private, or owner-scoped fields, reads
+and writes are byte-identical to tokens-only Barkpark. See [Auth & roles](auth.md).
 
 ## User accounts
 
@@ -17,17 +16,13 @@ Emails are lower-cased on write; duplicates are rejected by a unique constraint.
 Email confirmation and password reset run through single-use, context-bound
 tokens (`build_email_token/2` with context `"confirm"` / `"reset"`): a confirm
 token cannot drive a reset, and consuming a token invalidates it. A consumed
-reset also revokes every live session of that user, and the JSON door reports
-the count: `POST /v1/auth/reset` answers `{ok: true, sessionsRevoked: n}`
-(`AuthController`, PDS-D503) — a receipt, not a promise; `n` is what the revoke
-actually stamped.
-The reset also deletes the user's passkeys and social links and revokes every
-personal API token they own (`Privacy.strip_added_credentials!/1`, owner ruling
-#13), so nothing a session thief added survives recovery. Tokens nobody owns,
-such as the credential Barkpark Cloud holds, are untouched. Minting a personal
-token (`POST /v1/auth/tokens`) needs `current_password` in the body or a
-session that presented an MFA factor within the step-up window; otherwise it
-answers 401 `reauth_required`.
+reset revokes all live sessions. `POST /v1/auth/reset` reports the actual count
+as `{ok: true, sessionsRevoked: n}` (`AuthController`, PDS-D503). Reset also
+deletes the user's passkeys and social links and revokes their personal API
+tokens (`Privacy.strip_added_credentials!/1`, ruling #13). Unowned tokens,
+including Barkpark Cloud's credential, survive. `POST /v1/auth/tokens` requires
+`current_password` in the body or MFA within the session's step-up window.
+Otherwise it returns 401 `reauth_required`.
 
 Scoped `POST /v1/members` returns `202 {invitation}` for confirmed accounts.
 Invitees list with `GET /v1/auth/invitations`, gain a seat on
@@ -86,23 +81,16 @@ The same session step-up applies. The mint writes a
 | `active?(session, now)` | not revoked AND not expired AND not idle-expired |
 | `idle_timeout_seconds/0` | idle window in seconds, or `nil` when disabled |
 
-**Idle-logout is intentionally NOT wired in.** `idle_timeout_seconds/0` ships
-`nil` (disabled), so `idle_expired?/2` is always `false` today and
-`verify_user_session_token/1` is untouched. Wiring idle-logout into the verify
-path would evict currently-valid sessions — a behaviour regression. The
-predicates exist so enforcement is a one-line, reviewed change later, not a
-silent flip.
+Idle logout is disabled. `idle_timeout_seconds/0` returns `nil`, so
+`idle_expired?/2` returns `false`. Enforcing idle expiry in
+`verify_user_session_token/1` could evict valid sessions and requires review.
 
 ### Login rate-limit
 
-Brute-force defense lives in the router, not the controller. The `:user_auth`
-pipeline (`api/lib/barkpark_web/router.ex`) runs `BarkparkWeb.Plugs.RateLimit`
-keyed on the client **IP** before any `/v1/auth/*` handler — anonymous by
-design, since login is pre-auth. No per-account counter; the IP key is the
-chokepoint. The four browser auth form POSTs (`/login/account`, `/login/mfa`,
-`/login/reset`, `/login/magic`) draw on the same per-IP write budget (60 a
-minute) through `:browser_auth_write_meter`; the sign-in pages themselves stay
-unmetered.
+The router's `:user_auth` pipeline runs `BarkparkWeb.Plugs.RateLimit` by
+client IP before `/v1/auth/*` handlers. Browser form POSTs to `/login/account`,
+`/login/mfa`, `/login/reset`, and `/login/magic` share the same 60 writes
+per IP per minute through `:browser_auth_write_meter`. Sign-in pages are unmetered.
 
 ## MFA (TOTP)
 
@@ -120,19 +108,21 @@ minute. Past it even the right password gets `429 reauth_rate_limited`.
 
 ### Studio sign-in rides these accounts
 
-`GET /login` signs into Studio with email+password (+ TOTP/recovery second
-step) via `POST /login/account` + `/login/mfa`, minting the same
-`user_session` the API issues; SSO browser callbacks (OIDC/SAML) redirect
-HTML callers into `/studio` on their fresh cookie (API callers keep JSON;
-SAML ACS first 303s to `/v1/auth/saml/:slug/finish`).
-A user is a first-class Studio principal: workspace access flows from
-user-type memberships through `Tenancy.Auth.authorize/3`, and the flat
-admin surfaces accept a Default-workspace owner/admin. API-token paste and
-login tickets remain as the machine paths. **Production Studio requires a
-sign-in**: the anonymous Default-workspace demo posture is gated by
-`config :barkpark, :public_demo_studio` (dev/test true; prod opt-in via
-`BARKPARK_PUBLIC_DEMO_STUDIO=1`) — flag-off anonymous browsers redirect to
-`/login`; published papers stay world-readable regardless.
+Studio's `GET /login` uses `POST /login/account` and `/login/mfa` for
+email, password and TOTP or recovery. It issues the same `user_session`
+as the API. OIDC and SAML redirect HTML callers to Studio and return JSON
+to API callers. The SAML ACS sets a 60-second binding cookie on its 303 to
+`/v1/auth/saml/:slug/finish`. Finish consumes the handle and checks the
+cookie's hash in the encrypted payload. Following the 303 without a cookie
+jar returns 401. Two SAML sign-ins in one browser within 60 seconds collide
+if the second replaces the first tab's cookie before finish. The first tab
+then fails safely with a 401.
+Studio uses user-type memberships (`Tenancy.Auth.authorize/3`). Flat admin
+surfaces accept Default-workspace owners and admins. API-token paste and
+login tickets serve machine callers. **Production Studio requires sign-in.**
+`config :barkpark, :public_demo_studio` enables the anonymous Default-workspace
+demo (dev/test true; prod opt-in via `BARKPARK_PUBLIC_DEMO_STUDIO=1`).
+Otherwise anonymous browsers go to `/login`. Published papers stay public.
 
 The machine path is the one-click login ticket (dwb-7):
 `POST /v1/auth/login-tickets` (bearer) mints a single-use 60s ticket bound
