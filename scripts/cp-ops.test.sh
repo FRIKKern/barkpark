@@ -6,7 +6,7 @@
 #                                               CURRENT script (an arm edit)
 #
 # task-2ea65cb8f1c71a2a. Before this file, deleting a cp-ops arm (menu option +
-# case branch) reddened nothing. Three clauses:
+# case branch) reddened nothing. Four clauses:
 #
 #   A  PARITY, BOTH WAYS. The workflow_dispatch choice list and the script's
 #      top-level case arms are the same set. An option with no arm dispatches
@@ -26,6 +26,8 @@
 #      inside box-migrate's remote body (scripts/new-lineref-check.sh reads it
 #      as a new comment citation) — a remote `#` comment, no behaviour.
 #      Every choice option must also be exercised by at least one case.
+#   D  guerrilla-operator-inventory (gh-36444): its ROUTES == the router's
+#      operator routes; its remote body on a fixture box; the secret guard.
 #
 # Hermetic: no network, no ssh, no secrets; mktemp only. Exit 0 = all green.
 # shellcheck disable=SC2016 # literal $(…) inputs and a literal "$OP" pattern are the point
@@ -100,12 +102,21 @@ printf '>>> ssh argc=%d\n' "$#"
 i=0
 for a in "$@"; do printf -- '--- argv[%d]\n%s\n' "$i" "$a"; i=$((i + 1)); done
 in=$(mktemp); cat > "$in"
-if [ -s "$in" ] && cmp -s "$in" deploy/site-runtime-install.sh; then
-  echo '--- stdin: deploy/site-runtime-install.sh (byte-identical)'
+known=""
+for f in deploy/site-runtime-install.sh scripts/cp-ops-operator-inventory.remote.sh; do
+  if [ -s "$in" ] && cmp -s "$in" "$f"; then known="$f"; break; fi
+done
+if [ -n "$known" ]; then
+  echo "--- stdin: $known (byte-identical)"
 else
   printf -- '--- stdin: %d bytes\n' "$(wc -c < "$in" | tr -d ' ')"
 fi
 rm -f "$in"
+# clause D: CP_OPS_STUB_EMIT is printed as if the remote side had said it;
+# CP_OPS_STUB_EMIT_ESC the same through printf %b, so a test can emit the
+# bytes an env var cannot carry (a NUL, an ESC, a CR).
+[ -z "${CP_OPS_STUB_EMIT:-}" ] || printf '%s\n' "$CP_OPS_STUB_EMIT"
+[ -z "${CP_OPS_STUB_EMIT_ESC:-}" ] || printf '%b\n' "$CP_OPS_STUB_EMIT_ESC"
 STUBEOF
 chmod +x "$STUB/ssh"
 
@@ -134,6 +145,7 @@ all_cases() {
   run_case guerrilla-logs-grep/ok guerrilla-logs-grep NEEDLE=F1a2b3c4
   run_case guerrilla-logs-grep/empty guerrilla-logs-grep
   run_case guerrilla-db-probe/ok guerrilla-db-probe NEEDLE='$(ignored)'
+  run_case guerrilla-operator-inventory/ok guerrilla-operator-inventory NEEDLE='$(ignored)' UNIT='x;id'
   run_case site-runtime-install/ok site-runtime-install BOX_IP=10.0.0.7
   run_case site-runtime-install/bad-ip site-runtime-install 'BOX_IP=10.0.0.7;id'
   run_case site-artifact-fetch/ok site-artifact-fetch BOX_IP=10.0.0.7 ARTIFACT_REPO=acme/site.web ARTIFACT_REF=feature/x-1
@@ -216,6 +228,422 @@ for op in $(choice_list "$WORKFLOW"); do
   fi
 done
 [ "$FAILS" -gt 0 ] || pass "C  every choice option has a case that reaches ssh"
+
+# ── D: guerrilla-operator-inventory (gh-36444) ──────────────────────────────
+# D1 ROUTE CENSUS. The remote script's ROUTES rows == every route in a router
+#    scope piped through :require_platform_operator, both ways, plus a control.
+# D2 SELFTEST. The remote body runs against a fixture tree (CP_OPS_INV_ROOT)
+#    with stub journalctl/systemctl/sudo/psql: the four sections come out
+#    exactly, every SQL batch is BEGIN READ ONLY … COMMIT with no write verb
+#    under default_transaction_read_only=on, and no fixture secret, hash, URL,
+#    concrete path, non-system label or forged status reaches the output.
+#    The psql stub holds a TOKEN TABLE and answers like real `psql -A`: a
+#    column the SQL selects raw prints raw, newlines and control bytes
+#    included; only the shapes the SQL itself imposes (the label allow-list
+#    CASE, the kind regex) are applied.
+# D3 SECRET GUARD. The real arm, with the ssh stub emitting a token-shaped
+#    line, withholds the output and exits 1; a clean UUID line passes; a NUL
+#    (grep's "binary file" case), any other control byte, or a grep that
+#    cannot scan (exit 2) withholds too.
+# D4 HOSTILE TOKEN TABLE. A label carrying newlines/ESC cannot forge a report
+#    line (and a control run with the label selected raw DOES forge, so the
+#    stub is proven to reproduce -A); two 'barkpark cloud admin' tokens print
+#    AMBIGUOUS with kind/has_owner_user; a non-system label prints as
+#    <other, N chars> and never as text; .slots/<slot>.env feeds next boot.
+INV_REMOTE="${CP_OPS_INV_REMOTE:-scripts/cp-ops-operator-inventory.remote.sh}"
+ROUTER="${CP_OPS_ROUTER:-api/lib/barkpark_web/router.ex}"
+router_operator_routes() {
+  awk '
+    /^  scope "/ { sc = $0; sub(/^  scope "/, "", sc); sub(/".*/, "", sc); blk = 1; op = 0; n = 0; next }
+    blk && /pipe_through\(\[.*:require_platform_operator\]\)/ { op = 1; next }
+    blk && /^  end/ { if (op) for (i = 1; i <= n; i++) print r[i]; blk = 0; next }
+    blk && /^ +scope / { n++; r[n] = "UNPARSED nested scope: " $0; next }
+    blk && /^    (get|post|put|patch|delete)\("/ {
+      l = $0; sub(/^ +/, "", l); m = l; sub(/\(.*/, "", m)
+      p = l; sub(/^[a-z]+\("/, "", p); sub(/".*/, "", p)
+      n++; r[n] = toupper(m) " " (p == "/" ? sc : sc p); next
+    }
+    blk && /^ +(get|post|put|patch|delete)\(/ { n++; r[n] = "UNPARSED route: " $0 }
+  ' "$1" | sort
+}
+script_routes() {
+  sed -n "/^ROUTES='/,/'\$/p" "$1" | sed "s/^ROUTES='//; s/'\$//" | sort
+}
+route_parity() {
+  local a b
+  a=$(router_operator_routes "$1"); b=$(script_routes "$2")
+  if [ -z "$a" ] || [ -z "$b" ]; then
+    echo "EMPTY route set (router: $(wc -l <<< "$a"), script: $(wc -l <<< "$b"))"; return 1
+  fi
+  [ "$a" = "$b" ] && return 0
+  comm -23 <(printf '%s\n' "$a") <(printf '%s\n' "$b") | sed 's/^/operator route NOT in the inventory: /'
+  comm -13 <(printf '%s\n' "$a") <(printf '%s\n' "$b") | sed 's/^/inventory row NOT an operator route: /'
+  return 1
+}
+if out=$(route_parity "$ROUTER" "$INV_REMOTE"); then
+  pass "D1 inventory ROUTES == the router's :require_platform_operator routes ($(script_routes "$INV_REMOTE" | wc -l | tr -d ' '))"
+else
+  fail "D1 inventory ROUTES drifted from the router:"; printf '        %s\n' "$out"
+fi
+grep -v -x 'POST /api/playground' "$INV_REMOTE" > "$WORK/inv-minus.sh"
+if out=$(route_parity "$ROUTER" "$WORK/inv-minus.sh"); then
+  fail "D1 control: a ROUTES row deleted, census still GREEN"
+elif grep -qx 'operator route NOT in the inventory: POST /api/playground' <<< "$out"; then
+  pass "D1 control: a ROUTES row deleted -> red, naming POST /api/playground"
+else
+  fail "D1 control: red for the wrong reason: $out"
+fi
+
+# D2 — fixture box.
+FX="$WORK/inv"
+mkdir -p "$FX/bin" "$FX/root/proc/4242" "$FX/root/opt/barkpark" "$FX/root/etc/barkpark"
+HEALTH_RAW=bpk_fixtureHealthToken0123456789abcdefXYZ
+printf '%s\n' "$HEALTH_RAW" > "$FX/root/etc/barkpark/agent.health.token"
+HEALTH_HASH=$(printf '%s' "$HEALTH_RAW" | sha256sum); HEALTH_HASH=${HEALTH_HASH%% *}
+printf 'DATABASE_URL=postgres://bp:fixturepw@localhost/barkpark_prod?ssl=false\0BARKPARK_ALLOW_BUNDLE_IMPORT=true\0SECRET_KEY_BASE=fixtureskb\0' \
+  > "$FX/root/proc/4242/environ"
+printf 'beam.smp\n' > "$FX/root/proc/4242/comm"
+printf '%s\n' 'DATABASE_URL=postgres://bp:fixturepw@localhost/barkpark_prod' \
+  'BARKPARK_ALLOW_BUNDLE_IMPORT=1' '# BARKPARK_ALLOW_BUNDLE_IMPORT=on' \
+  'export BARKPARK_ALLOW_BUNDLE_IMPORT="0"  # off again' > "$FX/root/opt/barkpark/.env"
+mkdir -p "$FX/root/opt/barkpark/.slots"
+printf '%s\n' 'BARKPARK_PORT_OVERRIDE=4001' 'BARKPARK_ALLOW_BUNDLE_IMPORT=on' > "$FX/root/opt/barkpark/.slots/blue.env"
+# The token table the psql stub answers from, one row per line, TAB-separated:
+# id, label (printf %b escapes), kind, has_owner_user, last_used_at, admin?,
+# revoked?. INV_TOKENS names the table a run uses.
+printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\n' \
+  11111111-1111-1111-1111-111111111111 'barkpark cloud admin' api false '2026-12-09 10:00:00+00' 1 0 \
+  22222222-2222-2222-2222-222222222222 'ops laptop' api true never 1 0 \
+  77777777-7777-7777-7777-777777777777 'old cloud admin' api false never 1 1 \
+  88888888-8888-8888-8888-888888888888 'reader' api true never 0 0 \
+  > "$FX/tokens.tsv"
+cat > "$FX/journal.txt" <<'JEOF'
+2026-11-26T10:00:00+0000 guerrilla start.sh[11]: 10:00:00.000 request_id=AAA1 [info] GET /v1/secrets/STRIPE_FIXTURE_KEY
+2026-11-26T10:00:00+0000 guerrilla start.sh[11]: 10:00:00.003 request_id=AAA1 [info] Sent 200 in 3ms
+2026-11-27T10:00:00+0000 guerrilla start.sh[11]: 10:00:00.000 request_id=BBB2 workspace_slug=fixtureacme [info] POST /api/workspaces/fixtureacme/import
+2026-11-27T10:00:00+0000 guerrilla start.sh[11]: 10:00:00.001 request_id=BBB2 workspace_slug=fixtureacme [info] Sent 403 in 1ms
+2026-11-28T10:00:00+0000 guerrilla start.sh[11]: 10:00:00.000 request_id=CCC3 [info] GET /v1/secrets/
+2026-11-28T10:00:00+0000 guerrilla start.sh[11]: 10:00:00.001 request_id=CCC3 [info] Sent 200 in 1ms
+2026-11-28T10:00:01+0000 guerrilla start.sh[11]: 10:00:01.000 request_id=DDD4 [info] GET /v1/documents/x
+2026-11-28T10:00:01+0000 guerrilla start.sh[11]: 10:00:01.001 request_id=DDD4 [info] Sent 200 in 1ms
+2026-11-29T10:00:00+0000 guerrilla start.sh[11]: 10:00:00.000 request_id=EEE5 [info] GET /v1/secrets/OTHER_FIXTURE
+2026-11-29T10:00:00+0000 guerrilla start.sh[11]: 10:00:00.001 request_id=EEE5 [info] Sent 200 in 1ms
+2026-11-30T10:00:00+0000 guerrilla start.sh[11]: 10:00:00.000 request_id=FFF6 [info] DELETE /v1/admin/write-admission/hold/writes
+2026-12-01T10:00:00+0000 guerrilla start.sh[11]: 10:00:00.000 request_id=GGG7 [info] HEAD /v1/plugins
+2026-12-01T10:00:00+0000 guerrilla start.sh[11]: 10:00:00.001 request_id=GGG7 [info] Sent 200 in 1ms
+2026-12-02T10:00:00+0000 guerrilla start.sh[11]: 10:00:00.000 request_id=HHH8 [info] GET /v1/instance/metrics
+2026-12-02T10:00:00+0000 guerrilla start.sh[11]: 10:00:00.001 request_id=HHH8 [info] Sent 2000FORGED in 1ms
+2026-12-02T10:00:00+0000 guerrilla start.sh[11]: 10:00:00.002 request_id=HHH8 [info] Sent 204 in 2ms
+2026-12-03T10:00:00+0000 guerrilla start.sh[11]: 10:00:00.000 request_id=III9 [info] GET /v1/instance/site-deploy
+2026-12-03T10:00:00+0000 guerrilla start.sh[11]: 10:00:00.001 request_id=III9 [info] Sent bpk_ForgedStatusToken0123 in 1ms
+JEOF
+cat > "$FX/bin/journalctl" <<'SEOF'
+#!/usr/bin/env bash
+case " $* " in
+  *" --list-boots "*)
+    echo 'IDX BOOT ID                          FIRST ENTRY                 LAST ENTRY'
+    echo ' -1 0123456789abcdef0123456789abcdef Mon 2026-11-02 08:00:00 UTC Thu 2026-11-19 09:00:00 UTC'
+    echo '  0 fedcba9876543210fedcba9876543210 Thu 2026-11-19 09:01:00 UTC Thu 2026-12-10 12:00:00 UTC' ;;
+  *" -u barkpark-slot@blue -u barkpark-slot@green -u barkpark --since 14 days ago -o short-iso -q --no-pager ") cat "$INV_FX/journal.txt" ;;
+  *) echo "STUB-JOURNALCTL-UNEXPECTED: $*"; exit 9 ;;
+esac
+SEOF
+cat > "$FX/bin/systemctl" <<'SEOF'
+#!/usr/bin/env bash
+case "$*" in
+  "is-active barkpark-slot@blue") echo active ;;
+  "show -p MainPID --value barkpark-slot@blue") echo 4242 ;;
+  is-active*) echo inactive; exit 3 ;;
+  show*) echo 0 ;;
+  *) echo "STUB-SYSTEMCTL-UNEXPECTED: $*"; exit 9 ;;
+esac
+SEOF
+cat > "$FX/bin/sudo" <<'SEOF'
+#!/usr/bin/env bash
+[ "$1 $2" = "-u postgres" ] || { echo "STUB-SUDO-UNEXPECTED: $*"; exit 9; }
+shift 2; exec "$@"
+SEOF
+cat > "$FX/bin/psql" <<'SEOF'
+#!/usr/bin/env bash
+sql=$(cat); printf '%s\n----\n' "$sql" >> "$INV_FX/sql.log"
+case "$PGOPTIONS" in *default_transaction_read_only=on*) ;; *) echo STUB-PSQL-NOT-READ-ONLY-SESSION; exit 3 ;; esac
+case " $* " in *" -d barkpark_prod "*) ;; *) echo "STUB-PSQL-WRONG-DB: $*"; exit 3 ;; esac
+first=${sql%%$'\n'*}; last=${sql##*$'\n'}
+[ "$first" = "BEGIN READ ONLY;" ] && [ "$last" = "COMMIT;" ] || { echo STUB-PSQL-NOT-READ-ONLY-TXN; exit 3; }
+if grep -Eiq '\b(insert|update|delete|alter|drop|create|truncate|grant|revoke|copy|call|do)\b' <<< "$sql"; then
+  echo STUB-PSQL-WRITE-VERB; exit 3
+fi
+# Rows: the token table at $INV_TOKENS, answered as real `psql -A -t -F ' | '`
+# would: a column selected RAW prints raw — a label's newline starts a new
+# output line — and only a shape the SQL itself spells out is applied.
+rows() { # rows FILTER — admin | cloud: the matching, non-revoked rows
+  local id lab kind own last adm rev
+  while IFS=$'\t' read -r id lab kind own last adm rev; do
+    lab=$(printf '%b' "$lab"); kind=$(printf '%b' "$kind")
+    [ "$rev" = 0 ] || continue
+    case "$1" in
+      admin) [ "$adm" = 1 ] || continue ;;
+      cloud) [ "$lab" = "barkpark cloud admin" ] || continue ;;
+    esac
+    printf '%s\t%s\t%s\t%s\t%s\n' "$id" "$(printf '%s' "$lab" | od -An -tx1 | tr -d ' \n')" \
+      "$(printf '%s' "$kind" | od -An -tx1 | tr -d ' \n')" "$own" "$last"
+  done < "$INV_TOKENS"
+}
+unhex() { printf '%s' "$1" | sed 's/../\\x&/g' | { read -r e; printf '%b' "$e"; }; }
+label_col() { # the label column as the SQL spells it
+  local lab="$1" allow
+  case "$sql" in
+    *"WHEN label IN ("*)
+      allow=${sql#*WHEN label IN (}; allow=${allow%%) THEN*}
+      case ", $allow," in
+        *", '$lab',"*) printf 'label=%s' "$lab" ;;
+        *) printf 'label=<other, %d chars>' "${#lab}" ;;
+      esac ;;
+    *"coalesce(label, '-')"*) printf '%s' "${lab:--}" ;;
+    *) echo STUB-PSQL-LABEL-COLUMN-UNKNOWN; exit 9 ;;
+  esac
+}
+kind_col() {
+  case "$sql" in
+    *"CASE WHEN kind ~ '^[a-z_]{1,16}\$' THEN kind ELSE '?' END"*)
+      if [[ "$1" =~ ^[a-z_]{1,16}$ ]]; then printf '%s' "$1"; else printf '?'; fi ;;
+    *) printf '%s' "$1" ;;
+  esac
+}
+case "$sql" in
+  *token_hash*)
+    case "$sql" in *"'$INV_HASH'"*) echo '11111111-1111-1111-1111-111111111111 | f' ;; esac ;;
+  *"WHERE label = 'barkpark cloud admin'"*)
+    rows cloud | while IFS=$'\t' read -r id lab kind own last; do
+      kind=$(unhex "$kind")
+      case "$sql" in
+        *"'kind=' ||"*) printf '%s | kind=%s | has_owner_user=%s\n' "$id" "$(kind_col "$kind")" "$own" ;;
+        *) printf '%s\n' "$id" ;;
+      esac
+    done ;;
+  *"ANY(permissions)"*)
+    rows admin | while IFS=$'\t' read -r id lab kind own last; do
+      lab=$(unhex "$lab"); kind=$(unhex "$kind")
+      printf '%s | %s | %s | %s | %s\n' "$id" "$(label_col "$lab")" "$(kind_col "$kind")" "$own" "$last"
+    done ;;
+  *) echo STUB-PSQL-UNEXPECTED; exit 9 ;;
+esac
+SEOF
+chmod +x "$FX/bin/"*
+# inv_run TOKENS ROOTDIR [REMOTE] — the remote body on the fixture box.
+inv_run() {
+  (cd "$WORK" && env -i PATH="$FX/bin:$PATH" HOME="$WORK" LC_ALL=C \
+    INV_FX="$FX" INV_HASH="$HEALTH_HASH" INV_TOKENS="$1" CP_OPS_INV_ROOT="$2" \
+    bash -c "$(cat "${3:-$ROOT/$INV_REMOTE}")" guerrilla-operator-inventory 2>&1)
+}
+inv_rc=0
+inv_out=$(inv_run "$FX/tokens.tsv" "$FX/root") || inv_rc=$?
+cat > "$WORK/inv-want.txt" <<'WEOF'
+== 1. operator-route calls, last 14 days (units: barkpark-slot@blue barkpark-slot@green barkpark) ==
+-- journal retention: oldest retained entry on this box, any unit --
+journal_oldest_entry=Mon 2026-11-02 08:00:00 UTC
+-- METHOD TEMPLATE status=CODE count=N (status=none: request logged, no Sent line in the window) --
+window_oldest_unit_entry=2026-11-26T10:00:00+0000
+POST /api/playground status=- count=0
+POST /api/workspaces/:workspace_slug/import status=403 count=1
+POST /v1/admin/media/sha1-backfill status=- count=0
+POST /v1/admin/orgs status=- count=0
+PUT /v1/admin/orgs/:org_slug/auth-methods status=- count=0
+POST /v1/admin/orgs/:org_slug/domains status=- count=0
+POST /v1/admin/orgs/:org_slug/domains/:domain/verify status=- count=0
+DELETE /v1/admin/orgs/:org_slug/oidc status=- count=0
+PATCH /v1/admin/orgs/:org_slug/oidc status=- count=0
+POST /v1/admin/orgs/:org_slug/oidc status=- count=0
+PUT /v1/admin/orgs/:org_slug/oidc/client-secret status=- count=0
+PUT /v1/admin/orgs/:org_slug/workspaces/:workspace_slug status=- count=0
+POST /v1/admin/rollback status=- count=0
+GET /v1/admin/self-update status=- count=0
+POST /v1/admin/self-update status=- count=0
+GET /v1/admin/site-deploy status=- count=0
+POST /v1/admin/site-deploy status=- count=0
+POST /v1/admin/tokens/:id/seats/restore status=- count=0
+POST /v1/admin/workspaces/:slug/reinstate status=- count=0
+GET /v1/admin/write-admission status=- count=0
+POST /v1/admin/write-admission/hold status=- count=0
+DELETE /v1/admin/write-admission/hold/:capability status=none count=1
+GET /v1/admin/write-admission/hold/:capability status=- count=0
+POST /v1/admin/write-admission/recover status=- count=0
+GET /v1/instance/metrics status=204 count=1
+GET /v1/instance/site-deploy status=none count=1
+GET /v1/plugins status=200 count=1
+DELETE /v1/plugins/settings/:plugin_name status=- count=0
+GET /v1/plugins/settings/:plugin_name status=- count=0
+PUT /v1/plugins/settings/:plugin_name status=- count=0
+GET /v1/secrets status=200 count=1
+DELETE /v1/secrets/:name status=- count=0
+GET /v1/secrets/:name status=200 count=2
+PUT /v1/secrets/:name status=- count=0
+GET /v1/secrets/:name/audit status=- count=0
+POST /v1/status/incidents status=- count=0
+POST /v1/status/incidents/:id/resolve status=- count=0
+== database: barkpark_prod (from running barkpark-slot@blue DATABASE_URL), session read-only ==
+== 2. non-revoked admin-tier api_tokens: id | label | kind | has_owner_user | last_used_at ==
+11111111-1111-1111-1111-111111111111 | label=barkpark cloud admin | api | false | 2026-12-09 10:00:00+00
+22222222-2222-2222-2222-222222222222 | label=<other, 10 chars> | api | true | never
+== 3. Cloud's held admin token and the agent health token ==
+cloud_admin_token_id=11111111-1111-1111-1111-111111111111 kind=api has_owner_user=false
+agent_health_token_id=11111111-1111-1111-1111-111111111111
+agent_health_token_same_as_cloud_admin=yes
+== 4. allow_bundle_import (runtime.exs: BARKPARK_ALLOW_BUNDLE_IMPORT in 1|true|yes|on, else false) ==
+allow_bundle_import[running barkpark-slot@blue]=true (pid comm=beam.smp)
+allow_bundle_import[next boot, slot blue]=false (from .env, sourced over .slots/blue.env)
+allow_bundle_import[next boot, slot green]=false (from .env; no .slots/green.env)
+allow_bundle_import[next boot, barkpark.service]=false (from .env)
+guerrilla-operator-inventory complete
+WEOF
+if [ "$inv_rc" = 0 ] && [ "$inv_out" = "$(cat "$WORK/inv-want.txt")" ]; then
+  pass "D2 remote body on a fixture box: the four sections, exactly"
+else
+  fail "D2 remote body on a fixture box: exit $inv_rc, output differs"
+  diff -u "$WORK/inv-want.txt" <(printf '%s\n' "$inv_out") | head -40 || true
+fi
+leak=""
+for s in "$HEALTH_RAW" "$HEALTH_HASH" fixturepw fixtureskb STRIPE_FIXTURE_KEY OTHER_FIXTURE fixtureacme AAA1 0123456789abcdef \
+         'ops laptop' FORGED ForgedStatusToken; do
+  case "$inv_out" in *"$s"*) leak="$leak $s" ;; esac
+done
+if [ -z "$leak" ]; then
+  pass "D2 no token, hash, DB URL, environ secret, concrete path, request/boot id, non-system label or forged status in the output"
+else
+  fail "D2 output leaked:$leak"
+fi
+nsql=$(grep -c '^BEGIN READ ONLY;$' "$FX/sql.log" || true)
+if [ "$nsql" = 3 ] && ! grep -q '^STUB-PSQL' <<< "$inv_out"; then
+  pass "D2 3 SQL batches, each BEGIN READ ONLY … COMMIT, no write verb, read-only session"
+else
+  fail "D2 SQL batches: $nsql BEGIN READ ONLY (want 3), stub verdicts: $(grep '^STUB-' <<< "$inv_out" | tr '\n' ' ')"
+fi
+
+# D3 — the runner-side secret guard, through the real arm.
+# arm_emit LINE [ESC-LINE] [EXTRA-PATH] — the real arm, the ssh stub emitting
+# LINE verbatim and ESC-LINE through printf %b.
+arm_emit() {
+  env -i PATH="${3:+$3:}$STUB:$PATH" HOME="${HOME:-/tmp}" LC_ALL=C CP_OPS_DRY_RUN=1 \
+    DEPLOY_SSH_KEY=dummy-key CP_HOST=cp.example.invalid GUERRILLA_HOST=guerrilla.example.invalid \
+    TEAM= NEEDLE= BOX_IP= ARTIFACT_REPO= ARTIFACT_REF= UNIT= FILE_PATH= \
+    CP_OPS_STUB_EMIT="$1" CP_OPS_STUB_EMIT_ESC="${2:-}" \
+    bash "$RUNNER" guerrilla-operator-inventory < /dev/null 2>&1
+}
+for emit in 'label leak bpk_AbCdEfGh12345678' 'raw bpapp_Zz0123456789' \
+            "hash $HEALTH_HASH" 'b64 QUJDREVGR0hJSktMTU5PUFFSU1RVVldYWVowMTIzNDU2Nzg5Ky8vKys=' \
+            'url-safe Qk9HVVNfVE9LRU5fQk9EWV9GT1JfVEhFX0dVQVJE'; do
+  rc=0; out=$(arm_emit "$emit") || rc=$?
+  secret=${emit#* }
+  if [ "$rc" = 1 ] && grep -q '^SECRET-GUARD: output withheld' <<< "$out" && [[ "$out" != *"$secret"* ]]; then
+    pass "D3 guard withholds and fails on: ${emit%% *}"
+  else
+    fail "D3 guard let through (exit $rc): ${emit%% *}"
+  fi
+done
+rc=0; out=$(arm_emit 'cloud_admin_token_id=11111111-1111-1111-1111-111111111111') || rc=$?
+if [ "$rc" = 0 ] && grep -qx 'cloud_admin_token_id=11111111-1111-1111-1111-111111111111' <<< "$out"; then
+  pass "D3 guard passes a token-id (UUID) line through"
+else
+  fail "D3 guard blocked a clean UUID line (exit $rc)"
+fi
+# A NUL makes the output "binary" to grep (GNU grep then says "binary file
+# matches" on stderr and exits 0 with no line numbers); a NUL — or any other
+# control byte — withholds on its own, token or no token.
+for esc in 'clean line\0bpk_AbCdEfGh12345678 after a NUL' 'cloud_admin_token_id=none\0' \
+           'ansi \033[2Jcleared' 'carriage\rreturn'; do
+  rc=0; out=$(arm_emit '' "$esc") || rc=$?
+  if [ "$rc" = 1 ] && grep -q '^SECRET-GUARD: output withheld — .*control character' <<< "$out" \
+     && [[ "$out" != *AbCdEfGh12345678* ]] && [[ "$out" != *cleared* ]] && [[ "$out" != *return* ]]; then
+    pass "D3 guard withholds on a control byte: $(printf '%s' "$esc" | cut -c1-24)"
+  else
+    fail "D3 guard let a control byte through (exit $rc): $(printf '%s' "$esc" | cut -c1-24)"
+  fi
+done
+# A grep that cannot scan (exit 2) is a hit, not a pass.
+mkdir -p "$WORK/grep2"
+REAL_GREP=$(command -v grep)
+cat > "$WORK/grep2/grep" <<GEOF
+#!/usr/bin/env bash
+case " \$* " in *" -anE "*) echo "grep: simulated read error" >&2; exit 2 ;; esac
+exec "$REAL_GREP" "\$@"
+GEOF
+chmod +x "$WORK/grep2/grep"
+rc=0; out=$(arm_emit 'cloud_admin_token_id=11111111-1111-1111-1111-111111111111' '' "$WORK/grep2") || rc=$?
+if [ "$rc" = 1 ] && grep -q '^SECRET-GUARD: output withheld — the scan itself failed (grep exit 2)' <<< "$out" \
+   && [[ "$out" != *cloud_admin_token_id* ]]; then
+  pass "D3 guard withholds when grep exits 2 (fails closed, not open)"
+else
+  fail "D3 guard passed output through a grep that exited 2 (exit $rc)"
+fi
+
+# D4 — a hostile token table.
+FORGED='cloud_admin_token_id=99999999-9999-9999-9999-999999999999 kind=api has_owner_user=false'
+printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\n' \
+  11111111-1111-1111-1111-111111111111 'barkpark cloud admin' api false '2026-12-09 10:00:00+00' 1 0 \
+  33333333-3333-3333-3333-333333333333 'barkpark cloud admin' api true never 1 0 \
+  44444444-4444-4444-4444-444444444444 "x\\n$FORGED\\n\\033[2Jzz" api true never 1 0 \
+  55555555-5555-5555-5555-555555555555 'Acme Prod Deploy Key' api true never 1 0 \
+  66666666-6666-6666-6666-666666666666 'admin (bp setup)' 'api\nforged' false never 1 0 \
+  > "$FX/tokens-hostile.tsv"
+FORGED_LEN=$(printf "x\\n%s\\n\\033[2Jzz" "$FORGED" | wc -c | tr -d ' ')
+cp -R "$FX/root" "$FX/root4"
+printf '%s\n' 'DATABASE_URL=postgres://bp:fixturepw@localhost/barkpark_prod' > "$FX/root4/opt/barkpark/.env"
+printf '%s\n' 'BARKPARK_PORT_OVERRIDE=4002' > "$FX/root4/opt/barkpark/.slots/green.env"
+h_rc=0; h_out=$(inv_run "$FX/tokens-hostile.tsv" "$FX/root4") || h_rc=$?
+sec() { sed -n "/^== $1\\. /,/^== /p" <<< "$h_out" | sed '1d;$d'; }
+want2="11111111-1111-1111-1111-111111111111 | label=barkpark cloud admin | api | false | 2026-12-09 10:00:00+00
+33333333-3333-3333-3333-333333333333 | label=barkpark cloud admin | api | true | never
+44444444-4444-4444-4444-444444444444 | label=<other, $FORGED_LEN chars> | api | true | never
+55555555-5555-5555-5555-555555555555 | label=<other, 20 chars> | api | true | never
+66666666-6666-6666-6666-666666666666 | label=admin (bp setup) | ? | false | never"
+want3="cloud_admin_token_id=11111111-1111-1111-1111-111111111111 kind=api has_owner_user=false
+cloud_admin_token_id=33333333-3333-3333-3333-333333333333 kind=api has_owner_user=true
+cloud_admin_token_id=AMBIGUOUS (2 non-revoked tokens labelled 'barkpark cloud admin' — a label is tenant-writable; tell them apart by kind/has_owner_user)
+agent_health_token_id=11111111-1111-1111-1111-111111111111
+agent_health_token_same_as_cloud_admin=yes (cloud admin id AMBIGUOUS)"
+want4="allow_bundle_import[running barkpark-slot@blue]=true (pid comm=beam.smp)
+allow_bundle_import[next boot, slot blue]=true (from .slots/blue.env; .env does not set it)
+allow_bundle_import[next boot, slot green]=false (from .slots/green.env: key unset; .env does not set it)
+allow_bundle_import[next boot, barkpark.service]=false (from .env)
+guerrilla-operator-inventory complete"
+if [ "$h_rc" = 0 ] && [ "$(sec 2)" = "$want2" ]; then
+  pass "D4 hostile labels: system labels verbatim, every other label <other, N chars>, a forged kind '?'"
+else
+  fail "D4 hostile labels: exit $h_rc, section 2 differs"; diff -u <(printf '%s\n' "$want2") <(sec 2) || true
+fi
+if ! grep -q '99999999-9999' <<< "$h_out" && [ "$(LC_ALL=C tr -cd '\000-\011\013-\037\177' <<< "$h_out" | wc -c | tr -d ' ')" = 0 ]; then
+  pass "D4 a label with a newline and ESC forges no line and leaks no control byte"
+else
+  fail "D4 a label forged a line or leaked a control byte"
+fi
+for s in 'Acme Prod Deploy Key' 'Acme' '[2J' 'zz'; do
+  case "$h_out" in *"$s"*) fail "D4 non-system label text reached the output: $s" ;; esac
+done
+if [ "$(sed -n '/^== 3\. /,/^== 4\. /p' <<< "$h_out" | sed '1d;$d')" = "$want3" ]; then
+  pass "D4 two 'barkpark cloud admin' tokens: each with kind/has_owner_user, then AMBIGUOUS"
+else
+  fail "D4 cloud admin id section differs"
+  diff -u <(printf '%s\n' "$want3") <(sed -n '/^== 3\. /,/^== 4\. /p' <<< "$h_out" | sed '1d;$d') || true
+fi
+if [ "$(sed -n '/^== 4\. /,$p' <<< "$h_out" | sed '1d')" = "$want4" ]; then
+  pass "D4 next boot: .slots/<slot>.env counts when .env leaves the key unset"
+else
+  fail "D4 next-boot section differs"; diff -u <(printf '%s\n' "$want4") <(sed -n '/^== 4\. /,$p' <<< "$h_out" | sed '1d') || true
+fi
+# Control: the label selected RAW (the pre-fix SQL) — the stub must then
+# reproduce psql -A's raw newline and the forged line must appear. Proves the
+# stub can catch a regression, not merely agree with the fix.
+awk '
+  /CASE WHEN label IS NULL THEN/ { print "    \"       coalesce(label, '"'"'-'"'"'),\" \\"; skip = 2; next }
+  skip > 0 { skip--; next }
+  { print }
+' "$ROOT/$INV_REMOTE" > "$WORK/inv-rawlabel.sh"
+r_out=$(inv_run "$FX/tokens-hostile.tsv" "$FX/root4" "$WORK/inv-rawlabel.sh") || true
+if grep -qx "$FORGED" <<< "$r_out"; then
+  pass "D4 control: the label selected raw DOES forge '$FORGED' — the stub reproduces psql -A"
+else
+  fail "D4 control: a raw label did not forge a line — the stub does not reproduce psql -A"
+fi
 
 if [ "$FAILS" -gt 0 ]; then
   echo "cp-ops.test.sh: $FAILS FAILED"; exit 1

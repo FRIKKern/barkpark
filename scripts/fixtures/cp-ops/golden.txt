@@ -199,6 +199,26 @@ root@guerrilla.example.invalid
     
 --- stdin: 0 bytes
 === exit 0
+=== case guerrilla-operator-inventory/ok: op=guerrilla-operator-inventory [NEEDLE=$(ignored)] [UNIT=x;id]
+>>> ssh argc=8
+--- argv[0]
+-i
+--- argv[1]
+/tmp/deploy_key
+--- argv[2]
+-o
+--- argv[3]
+StrictHostKeyChecking=accept-new
+--- argv[4]
+-o
+--- argv[5]
+UserKnownHostsFile=/tmp/known
+--- argv[6]
+root@guerrilla.example.invalid
+--- argv[7]
+bash -c "$(cat)" guerrilla-operator-inventory
+--- stdin: scripts/cp-ops-operator-inventory.remote.sh (byte-identical)
+=== exit 0
 === case site-runtime-install/ok: op=site-runtime-install [BOX_IP=10.0.0.7]
 >>> ssh argc=8
 --- argv[0]
