@@ -176,7 +176,7 @@ jobs:
     name: pipefail SIGPIPE scan
     needs: changes
     if: github.event_name != 'pull_request' || needs.changes.outputs.hit == 'true'
-    runs-on: ${{ vars.BARKPARK_LINUX_RUNNER == 'colima' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted","linux","ARM64","studio-linux"]') || 'ubuntu-latest' }}
+    runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
 
