@@ -143,6 +143,108 @@ inv_report() {
   fi
   exit "$rc"
 }
+# oti_fleet_arm — fleet-list-cloud-admin-token and its -plan twin, ONE body;
+# OTI_MODE (write|plan) is set by the arm, never by an input.
+oti_fleet_arm() {
+  # Puts BARKPARK_OPERATOR_TOKEN_IDS=<id> into the boot env sources of every
+  # live Cloud-managed instance whose running unit has no such list, where <id>
+  # is the api_tokens.id of the admin token Cloud ITSELF holds for that
+  # instance; and the same on guerrilla, reached over the runner's pinned
+  # GUERRILLA_HOST. Takes NO input (no dispatch input is read). Restarts
+  # nothing: the list takes effect at the next restart or update.
+  #
+  # Cloud stores no token id, only the Vault-encrypted token, so the id is
+  # resolved ON EACH BOX by token hash, as cloud-admin-token-match does, and
+  # never leaves the box. What each box reads and writes, and why, is in the
+  # header of scripts/cp-ops-fleet-operator-token-ids.remote.sh, the ONE file
+  # every hop below runs (its role is the fixed word after `bash -c`):
+  #
+  #   runner --ssh--> CP, `fleet-list-cloud-admin-token`: the fleet inventory's
+  #     box list and per-box hop. Per row, an rpc yields only the token's
+  #     sha256 and the box gets it as stdin line 1. One row per instance.
+  #   runner --ssh--> CP, `guerrilla-hash`: ONE line, the sha256 of the token
+  #     Cloud holds for guerrilla (its row found as cloud-admin-token-match
+  #     finds it), or a fixed word. Into a variable, never printed.
+  #   runner --ssh--> guerrilla, `guerrilla-box`: the hash as stdin line 1
+  #     (printf is a builtin: in no argv), then the file; the same box body.
+  #
+  # PLAN MODE (fleet-list-cloud-admin-token-plan, OTI_MODE=plan): this same
+  # function, every hop and read above, with role words that carry a fixed
+  # flag (`fleet-plan-cloud-admin-token`, `guerrilla-box-plan`; a fleet
+  # box gets it as one fixed payload line). Each box stops after its check
+  # pass: no lock is opened or taken, no backup made, no env source written.
+  # `would-add` stands where a write run says `added`, and the summary names
+  # it `would_add=`; every other word and every count is what a write run
+  # reads. A plan run answering `added` (or a write run `would-add`) is
+  # `unknown`: the mode a box ran in is checked, not assumed.
+  #
+  # OUTPUT: the CP's rows, then guerrilla's, then the summary this arm counts:
+  #   instance=<id> result=<added|already-set|unknown|refused:<word>> other_admin_tokens_used_14d=<N|unknown>
+  #   instances=<N> added=<N> already=<N> unknown=<N> refused=<N> other_admin_used=<sum> other_admin_unknown=<N>
+  # (plan mode: result=would-add in place of added, and would_add=<N>.)
+  # other_admin_tokens_used_14d is a COUNT read on the box in the same
+  # read-only session that resolves Cloud's row: live admin api_tokens rows
+  # that are not Cloud's token and were used within 14 days. An UPPER BOUND on
+  # the tokens that could need the operator routes once the list is set
+  # (last_used_at does not say which route); never an id, label or hash.
+  # other_admin_used sums the known counts; other_admin_unknown counts the
+  # rows whose count is `unknown`, so the sum is a bound only when it is 0.
+  # A row that is not `added` (plan: `would-add`) or `already-set` (or a CP failure line) fails
+  # the job, so red means "look". Stdout and stderr then go through the same
+  # per-line secret guard as the inventories, stderr in its strict form: a
+  # stderr line holding a uuid or a 64-hex run is withheld as well.
+  # TIME CAP: each box ssh runs under `timeout` on the CP inside a fan-out
+  # budget, and every hop from here is capped as well.
+  { set +x; } 2>/dev/null
+  # The role words and success word, constants picked by the arm (OTI_MODE).
+  case "${OTI_MODE:-}" in
+    write) oti_cp=fleet-list-cloud-admin-token oti_gb=guerrilla-box oti_ok=added oti_key=added ;;
+    plan) oti_cp=fleet-plan-cloud-admin-token oti_gb=guerrilla-box-plan oti_ok=would-add oti_key=would_add ;;
+    *) echo "fleet-list-cloud-admin-token: no mode"; exit 1 ;;
+  esac
+  OTI=scripts/cp-ops-fleet-operator-token-ids.remote.sh
+  INV_DIR="$(mktemp -d)"
+  trap 'rm -rf "$INV_DIR"' EXIT
+  oti_rc=0 oti_h="" oti_g=unknown oti_go=unknown oti_ans=""
+  # shellcheck disable=SC2016,SC2086 # $(cat) expands on the CP; $SSH splits into its argv, as in every arm
+  timeout -k 30 1800 $SSH "root@${CP_HOST}" 'bash -c "$(cat)" '"$oti_cp" \
+    < "$OTI" > "$INV_DIR/fleet" 2> "$INV_DIR/err" || oti_rc=$?
+  # shellcheck disable=SC2016,SC2086 # as above
+  oti_h=$(timeout -k 10 300 $SSH "root@${CP_HOST}" 'bash -c "$(cat)" guerrilla-hash' < "$OTI" 2>/dev/null) || oti_h=""
+  case "$oti_h" in
+    NO-BARKPARK-ROW) oti_g=refused:cloud-no-row ;;
+    NO-ADMIN-TOKEN) oti_g=refused:cloud-no-token ;;
+    TOKEN-WITHHELD) oti_g=refused:cloud-token-withheld ;;
+    *)
+      if [[ "$oti_h" =~ ^[0-9a-f]{64}$ ]]; then
+        # shellcheck disable=SC2016,SC2086 # the remote command expands on guerrilla; $SSH splits
+        oti_ans=$({ printf '%s\n' "$oti_h"; cat "$OTI"; } | timeout -k 10 300 $SSH "root@${GUERRILLA_HOST}" \
+          'bash -c '\''IFS= read -r H || H=""; eval "$(cat)"'\'' '"$oti_gb" 2>/dev/null) || oti_ans=""
+        # Exactly three lines: `oti-result=<word>`, `oti-other=<N|unknown>`
+        # and `oti-end`; else both unknown (the count only as 1-6 digits).
+        oti_re="^oti-result=($oti_ok|already-set|unknown|refused:[a-z-]{1,32})"$'\n'"oti-other=([0-9]{1,6}|unknown)"$'\n'"oti-end\$"
+        if [[ "$oti_ans" =~ $oti_re ]]; then
+          oti_g=${BASH_REMATCH[1]} oti_go=${BASH_REMATCH[2]}
+        fi
+      fi ;;
+  esac
+  oti_h="" oti_ans=""
+  {
+    cat "$INV_DIR/fleet"
+    echo "instance=guerrilla result=$oti_g other_admin_tokens_used_14d=$oti_go"
+  } > "$INV_DIR/out"
+  LC_ALL=C awk -v ok="$oti_ok" -v key="$oti_key" '
+    $0 ~ ("^instance=([a-z0-9-]+|[?]) result=(" ok "|already-set|unknown|refused:[a-z-]+) other_admin_tokens_used_14d=([0-9]+|unknown)$") {
+      n++; r = substr($2, 8); o = substr($3, 29)
+      if (r == ok) a++; else if (r == "already-set") s++; else if (r == "unknown") u++; else f++
+      if (o == "unknown") ou++; else os += o
+    }
+    END { printf "instances=%d %s=%d already=%d unknown=%d refused=%d other_admin_used=%d other_admin_unknown=%d\n", n, key, a, s, u, f, os, ou }' \
+    "$INV_DIR/out" >> "$INV_DIR/out.sum"
+  cat "$INV_DIR/out.sum" >> "$INV_DIR/out"; rm -f "$INV_DIR/out.sum"
+  case "$oti_g" in "$oti_ok"|already-set) ;; *) [ "$oti_rc" != 0 ] || oti_rc=1 ;; esac
+  inv_report "$INV_DIR" "$oti_rc" strict
+}
 case "$OP" in
   box-probe)
     # Fixed read-only diagnostics: disk, memory, docker state, units.
@@ -735,87 +837,15 @@ case "$OP" in
     esac
     ;;
   fleet-list-cloud-admin-token)
-    # Puts BARKPARK_OPERATOR_TOKEN_IDS=<id> into the boot env sources of every
-    # live Cloud-managed instance whose running unit has no such list, where <id>
-    # is the api_tokens.id of the admin token Cloud ITSELF holds for that
-    # instance; and the same on guerrilla, reached over the runner's pinned
-    # GUERRILLA_HOST. Takes NO input (no dispatch input is read). Restarts
-    # nothing: the list takes effect at the next restart or update.
-    #
-    # Cloud stores no token id, only the Vault-encrypted token, so the id is
-    # resolved ON EACH BOX by token hash, as cloud-admin-token-match does, and
-    # never leaves the box. What each box reads and writes, and why, is in the
-    # header of scripts/cp-ops-fleet-operator-token-ids.remote.sh, the ONE file
-    # every hop below runs (its role is the fixed word after `bash -c`):
-    #
-    #   runner --ssh--> CP, `fleet-list-cloud-admin-token`: the fleet inventory's
-    #     box list and per-box hop. Per row, an rpc yields only the token's
-    #     sha256 and the box gets it as stdin line 1. One row per instance.
-    #   runner --ssh--> CP, `guerrilla-hash`: ONE line, the sha256 of the token
-    #     Cloud holds for guerrilla (its row found as cloud-admin-token-match
-    #     finds it), or a fixed word. Into a variable, never printed.
-    #   runner --ssh--> guerrilla, `guerrilla-box`: the hash as stdin line 1
-    #     (printf is a builtin: in no argv), then the file; the same box body.
-    #
-    # OUTPUT: the CP's rows, then guerrilla's, then the summary this arm counts:
-    #   instance=<id> result=<added|already-set|unknown|refused:<word>> other_admin_tokens_used_14d=<N|unknown>
-    #   instances=<N> added=<N> already=<N> unknown=<N> refused=<N> other_admin_used=<sum> other_admin_unknown=<N>
-    # other_admin_tokens_used_14d is a COUNT read on the box in the same
-    # read-only session that resolves Cloud's row: live admin api_tokens rows
-    # that are not Cloud's token and were used within 14 days. An UPPER BOUND on
-    # the tokens that could need the operator routes once the list is set
-    # (last_used_at does not say which route); never an id, label or hash.
-    # other_admin_used sums the known counts; other_admin_unknown counts the
-    # rows whose count is `unknown`, so the sum is a bound only when it is 0.
-    # A row that is not `added` or `already-set` (or a CP failure line) fails
-    # the job, so red means "look". Stdout and stderr then go through the same
-    # per-line secret guard as the inventories, stderr in its strict form: a
-    # stderr line holding a uuid or a 64-hex run is withheld as well.
-    # TIME CAP: each box ssh runs under `timeout` on the CP inside a fan-out
-    # budget, and every hop from here is capped as well.
-    { set +x; } 2>/dev/null
-    OTI=scripts/cp-ops-fleet-operator-token-ids.remote.sh
-    INV_DIR="$(mktemp -d)"
-    trap 'rm -rf "$INV_DIR"' EXIT
-    oti_rc=0 oti_h="" oti_g=unknown oti_go=unknown oti_ans=""
-    # shellcheck disable=SC2016,SC2086 # $(cat) expands on the CP; $SSH splits into its argv, as in every arm
-    timeout -k 30 1800 $SSH "root@${CP_HOST}" 'bash -c "$(cat)" fleet-list-cloud-admin-token' \
-      < "$OTI" > "$INV_DIR/fleet" 2> "$INV_DIR/err" || oti_rc=$?
-    # shellcheck disable=SC2016,SC2086 # as above
-    oti_h=$(timeout -k 10 300 $SSH "root@${CP_HOST}" 'bash -c "$(cat)" guerrilla-hash' < "$OTI" 2>/dev/null) || oti_h=""
-    case "$oti_h" in
-      NO-BARKPARK-ROW) oti_g=refused:cloud-no-row ;;
-      NO-ADMIN-TOKEN) oti_g=refused:cloud-no-token ;;
-      TOKEN-WITHHELD) oti_g=refused:cloud-token-withheld ;;
-      *)
-        if [[ "$oti_h" =~ ^[0-9a-f]{64}$ ]]; then
-          # shellcheck disable=SC2016,SC2086 # the remote command expands on guerrilla; $SSH splits
-          oti_ans=$({ printf '%s\n' "$oti_h"; cat "$OTI"; } | timeout -k 10 300 $SSH "root@${GUERRILLA_HOST}" \
-            'bash -c '\''IFS= read -r H || H=""; eval "$(cat)"'\'' guerrilla-box' 2>/dev/null) || oti_ans=""
-          # Exactly three lines: `oti-result=<word>`, `oti-other=<N|unknown>`
-          # and `oti-end`; else both unknown (the count only as 1-6 digits).
-          oti_re="^oti-result=(added|already-set|unknown|refused:[a-z-]{1,32})"$'\n'"oti-other=([0-9]{1,6}|unknown)"$'\n'"oti-end\$"
-          if [[ "$oti_ans" =~ $oti_re ]]; then
-            oti_g=${BASH_REMATCH[1]} oti_go=${BASH_REMATCH[2]}
-          fi
-        fi ;;
-    esac
-    oti_h="" oti_ans=""
-    {
-      cat "$INV_DIR/fleet"
-      echo "instance=guerrilla result=$oti_g other_admin_tokens_used_14d=$oti_go"
-    } > "$INV_DIR/out"
-    LC_ALL=C awk '
-      /^instance=([a-z0-9-]+|\?) result=(added|already-set|unknown|refused:[a-z-]+) other_admin_tokens_used_14d=([0-9]+|unknown)$/ {
-        n++; r = substr($2, 8); o = substr($3, 29)
-        if (r == "added") a++; else if (r == "already-set") s++; else if (r == "unknown") u++; else f++
-        if (o == "unknown") ou++; else os += o
-      }
-      END { printf "instances=%d added=%d already=%d unknown=%d refused=%d other_admin_used=%d other_admin_unknown=%d\n", n, a, s, u, f, os, ou }' \
-      "$INV_DIR/out" >> "$INV_DIR/out.sum"
-    cat "$INV_DIR/out.sum" >> "$INV_DIR/out"; rm -f "$INV_DIR/out.sum"
-    case "$oti_g" in added|already-set) ;; *) [ "$oti_rc" != 0 ] || oti_rc=1 ;; esac
-    inv_report "$INV_DIR" "$oti_rc" strict
+    # Writes: see oti_fleet_arm above.
+    OTI_MODE="write"
+    oti_fleet_arm
+    ;;
+  fleet-list-cloud-admin-token-plan)
+    # The read-only plan of the arm above: the same body, no lock, backup or
+    # write on any box (oti_fleet_arm's PLAN MODE).
+    OTI_MODE="plan"
+    oti_fleet_arm
     ;;
   cp-set-platform-admin-ids)
     # Copies the PLATFORM_ADMIN_USER_IDS secret (production environment, step

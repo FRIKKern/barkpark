@@ -26,6 +26,7 @@ on:
           - cp-set-platform-admin-ids
           - fleet-bundle-import-inventory
           - fleet-list-cloud-admin-token
+          - fleet-list-cloud-admin-token-plan
           - site-runtime-install
           - site-artifact-fetch
           - box-logs

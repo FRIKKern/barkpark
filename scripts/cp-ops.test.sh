@@ -139,7 +139,7 @@ case "${!#}" in
   *"# cloud-admin-token-match: control-plane hop"*) hop=cp ;;
   *"# cloud-admin-token-match: guerrilla hop"*) hop=guerrilla ;;
   'bash -c "$(cat)" guerrilla-hash') hop=cp ;;
-  *"' guerrilla-box") hop=guerrilla-box ;;
+  *"' guerrilla-box"|*"' guerrilla-box-plan") hop=guerrilla-box ;;
   *"# cp-set-platform-admin-ids: control-plane hop"*) hop=pai ;;
 esac
 if [ -n "$hop" ]; then exec 3>> "$CP_OPS_STUB_SIDE"; else exec 3>&1; fi
@@ -191,7 +191,12 @@ if [ "$hop" = cp ]; then
   exit 0
 fi
 if [ "$hop" = guerrilla ]; then printf '%s\n' "${CP_OPS_STUB_G_OUT:-yes}"; exit 0; fi
-if [ "$hop" = guerrilla-box ]; then printf 'oti-result=%s\noti-other=%s\noti-end\n' "${CP_OPS_STUB_OTI_G:-added}" "${CP_OPS_STUB_OTI_GO:-0}"; exit 0; fi
+# fleet-list-cloud-admin-token's guerrilla box: CP_OPS_STUB_OTI_G, default the
+# success word of the mode its role word names (added, or would-add for -plan).
+if [ "$hop" = guerrilla-box ]; then
+  d=added; case "${!#}" in *-plan) d=would-add ;; esac
+  printf 'oti-result=%s\noti-other=%s\noti-end\n' "${CP_OPS_STUB_OTI_G:-$d}" "${CP_OPS_STUB_OTI_GO:-0}"; exit 0
+fi
 # cp-set-platform-admin-ids: the control plane's answer, CP_OPS_STUB_PAI_OUT
 # through printf %b (default: a fresh line added), exit CP_OPS_STUB_PAI_RC;
 # CP_OPS_STUB_EMIT_ERR on stderr as below.
@@ -225,7 +230,7 @@ cat > "$STUB/timeout" <<'STUBEOF'
 pre=""
 [ "$1" != -k ] || { pre="-k $2 "; shift 2; }
 case "${!#}" in
-  'bash -c "$(cat)" guerrilla-hash'|*"' guerrilla-box") exec 3>> "$CP_OPS_STUB_SIDE" ;;
+  'bash -c "$(cat)" guerrilla-hash'|*"' guerrilla-box"|*"' guerrilla-box-plan") exec 3>> "$CP_OPS_STUB_SIDE" ;;
   *) exec 3>&1 ;;
 esac
 printf '>>> timeout %s%s\n' "$pre" "$1" >&3
@@ -299,6 +304,7 @@ all_cases() {
   run_case fleet-bundle-import-inventory/ok fleet-bundle-import-inventory NEEDLE='$(ignored)' BOX_IP='10.0.0.7;id' UNIT='x;id'
   run_case fleet-list-cloud-admin-token/ok fleet-list-cloud-admin-token NEEDLE='$(ignored)' BOX_IP='10.0.0.7;id' UNIT='x;id'
   run_case fleet-list-cloud-admin-token/guerrilla-refused fleet-list-cloud-admin-token CP_OPS_STUB_OTI_G=refused:no-unique-row CP_OPS_STUB_OTI_GO=2
+  run_case fleet-list-cloud-admin-token-plan/ok fleet-list-cloud-admin-token-plan NEEDLE='$(ignored)' BOX_IP='10.0.0.7;id' UNIT='x;id' CP_OPS_STUB_OTI_GO=3
   run_case unknown-op nope
 }
 
@@ -2326,6 +2332,10 @@ fi
 #      counted, read for an already-set and a refused box, `unknown` where the
 #      database is not read; a box answer carrying anything but digits there
 #      (an id) is withheld whole; guerrilla's count on the runner's path.
+#   H11 fleet-list-cloud-admin-token-plan, run FIRST on the unwritten fleet:
+#      would-add where a write run adds, every env source byte-identical, no
+#      backup, the lock never taken, the counts equal to the write run's; and
+#      a box answering the other mode's word is unknown.
 OTI_REMOTE="$ROOT/scripts/cp-ops-fleet-operator-token-ids.remote.sh"
 G="$WORK/oti"
 mkdir -p "$G/bin" "$G/cp/root/.ssh" "$G/boxes" "$G/cloud" "$G/log" "$G/home" "$G/tmp"
@@ -2341,7 +2351,7 @@ for a in "$@"; do case "$a" in root@*) host=${a#root@} ;; esac; done
 cmd=${!#}
 if [ "$host" = cp.example.invalid ]; then
   case "$cmd" in
-    'bash -c "$(cat)" fleet-list-cloud-admin-token'|'bash -c "$(cat)" guerrilla-hash') ;;
+    'bash -c "$(cat)" fleet-list-cloud-admin-token'|'bash -c "$(cat)" fleet-plan-cloud-admin-token'|'bash -c "$(cat)" guerrilla-hash') ;;
     *) echo "ssh cp: unexpected remote command" >> "$G/log/violations"; exit 9 ;;
   esac
   echo cp >> "$G/log/hops"
@@ -2352,6 +2362,7 @@ case "$host" in
   guerrilla.example.invalid) want='bash -c '\''IFS= read -r H || H=""; eval "$(cat)"'\'' guerrilla-box' ;;
   *) want='bash -c '\''IFS= read -r H || H=""; eval "$(cat)"'\'' oti-box' ;;
 esac
+[ "$cmd" = "$want" ] || [ "$host" != guerrilla.example.invalid ] || [ "$cmd" != "$want-plan" ] || want=$cmd
 [ "$cmd" = "$want" ] || { echo "ssh $host: unexpected remote command" >> "$G/log/violations"; exit 9; }
 echo "$host" >> "$G/log/hops"
 b="$G/boxes/$host"
@@ -2416,6 +2427,7 @@ SEOF
 cat > "$G/bin/flock" <<'SEOF'
 #!/usr/bin/env bash
 [ "$*" = "-n 9" ] || { echo "flock $*" >> "$G/log/violations"; exit 9; }
+echo "${G_BOX##*/}" >> "$G/log/flock-calls"
 [ ! -f "$G_BOX/locked" ]
 SEOF
 # psql: pins argv, the read-only session with statement logging off, and the
@@ -2557,19 +2569,92 @@ osnap() {
     if [ -L "$f" ]; then echo "$f link"; else echo "$f $(cksum < "$f" | tr -s ' ' '-') $(gmode "$f")"; fi
   done) | sed -E 's/\.pre-operator-token-ids\.[0-9]{8}T[0-9]{6}Z/.pre-operator-token-ids.<stamp>/'
 }
-# oti_run [VAR=value ...] — the real arm on the fixture fleet; output + exit.
-oti_run() {
-  rm -f "$G/log/argv" "$G/log/hops" "$G/log/timeout" "$G/log/psql-calls"
+# oti_run_op OP [VAR=value ...] — the real arm OP on the fixture fleet; output
+# + exit. oti_run is the write arm, oti_plan the plan arm.
+oti_run_op() {
+  local op="$1"; shift
+  rm -f "$G/log/argv" "$G/log/hops" "$G/log/timeout" "$G/log/psql-calls" "$G/log/flock-calls"
   env -i PATH="$G/bin:$PATH" HOME="$G/home" TMPDIR="$G/tmp" LC_ALL=C G="$G" \
     CP_OPS_DRY_RUN=1 DEPLOY_SSH_KEY=dummy-key \
     CP_HOST=cp.example.invalid GUERRILLA_HOST=guerrilla.example.invalid \
     TEAM= NEEDLE= BOX_IP= ARTIFACT_REPO= ARTIFACT_REF= UNIT= FILE_PATH= "$@" \
-    bash "$RUNNER" fleet-list-cloud-admin-token < /dev/null 2>&1
+    bash "$RUNNER" "$op" < /dev/null 2>&1
 }
+oti_run() { oti_run_op fleet-list-cloud-admin-token "$@"; }
+oti_plan() { oti_run_op fleet-list-cloud-admin-token-plan; }
 : > "$G/log/violations"; : > "$G/log/box-stderr"
+# H11 — PLAN MODE, first, on the fleet as nothing has written it yet. Every
+# box file's mtime is set in the past, so any write, backup or temp file (even
+# one put back) shows as newer than the marker.
+find "$G/boxes" -exec touch -h -t 202001010000 {} + 2>/dev/null || find "$G/boxes" -exec touch -t 202001010000 {} +
+touch -t 202101010000 "$G/mtime-marker"
+osnap > "$G/snap.plan-before"
+p_rc=0; p_out=$(oti_plan) || p_rc=$?
+osnap > "$G/snap.plan-after"
+P_WANT='instance=a1 result=would-add other_admin_tokens_used_14d=2
+instance=a2 result=already-set other_admin_tokens_used_14d=1
+instance=a3 result=refused:no-unique-row other_admin_tokens_used_14d=0
+instance=a4 result=refused:no-unique-row other_admin_tokens_used_14d=0
+instance=a5 result=unknown other_admin_tokens_used_14d=unknown
+instance=a6 result=would-add other_admin_tokens_used_14d=0
+instance=a7 result=refused:export-form other_admin_tokens_used_14d=0
+instance=a8 result=refused:symlink other_admin_tokens_used_14d=0
+instance=a9 result=refused:duplicate other_admin_tokens_used_14d=0
+instance=a10 result=refused:pending-value other_admin_tokens_used_14d=0
+instance=a11 result=refused:cloud-no-token other_admin_tokens_used_14d=unknown
+instance=a12 result=would-add other_admin_tokens_used_14d=0
+instance=a13 result=unknown other_admin_tokens_used_14d=unknown
+instance=a14 result=already-set other_admin_tokens_used_14d=unknown
+instance=a15 result=refused:psql-failed other_admin_tokens_used_14d=unknown
+instance=guerrilla result=would-add other_admin_tokens_used_14d=1
+instances=16 would_add=4 already=2 unknown=2 refused=8 other_admin_used=4 other_admin_unknown=5'
+if [ "$p_rc" = 1 ] && [ "$p_out" = "$P_WANT" ]; then
+  pass "H11 plan: the 16 rows and summary, would-add where a write run adds (a1 unset in a slot layout, a6, guerrilla) and where a deploy holds the lock (a12: only a write run takes it), every other word as a write run's, exit 1"
+else
+  fail "H11 plan on the fixture fleet: exit $p_rc, output differs"
+  diff -u <(printf '%s\n' "$P_WANT") <(printf '%s\n' "$p_out") | head -30 || true
+fi
+p_hops=$(sort "$G/log/hops" | uniq -c | awk '{print $2 "=" $1}' | tr '\n' ' ')
+if [ "$(wc -l < "$G/log/psql-calls" | tr -d ' ')" = 13 ] && [[ "$p_hops" == *"cp=2 "* ]] && [[ "$p_hops" != *192.0.2.41* ]] \
+   && [ "$(grep -c ' ssh$' "$G/log/timeout")" = 17 ] \
+   && grep -q "guerrilla-box-plan\$" "$G/log/argv" && ! grep -q "guerrilla-box\$" "$G/log/argv" \
+   && grep -q 'fleet-plan-cloud-admin-token$' "$G/log/argv" && ! grep -q 'fleet-list-cloud-admin-token$' "$G/log/argv"; then
+  pass "H11 plan: the same hops and reads as a write run (2 CP hops, 14 boxes + guerrilla dialled, 13 read-only psql sessions, every ssh under timeout), the CP and guerrilla reached with the plan role words"
+else
+  fail "H11 plan hops/reads: hops '$p_hops' psql $(wc -l < "$G/log/psql-calls" | tr -d ' ')"
+fi
+p_bad=""
+for f in "$A/.env" "$A/.slots/blue.env" "$A/.slots/green.env" "$A6/.env" "$GA/.env" "$GA/.slots/green.env"; do
+  cmp -s "$f" "$f.orig-fixture" || p_bad="$p_bad ${f#"$G"/boxes/}"
+done
+p_new=$(find "$G/boxes" -newer "$G/mtime-marker" | sed "s|^$G/boxes/||" | tr '\n' ' ')
+p_bak=$(find "$G/boxes" \( -name '*.pre-operator-token-ids.*' -o -name '*.oti-tmp.*' \) | wc -l | tr -d ' ')
+if [ -z "$p_bad" ] && [ -z "$p_new" ] && [ "$p_bak" = 0 ] && cmp -s "$G/snap.plan-before" "$G/snap.plan-after"; then
+  pass "H11 plan: every env source byte-identical (the would-add boxes' too), no backup or temp file, no file or directory under any box touched"
+else
+  fail "H11 plan wrote: changed [$p_bad] newer [$p_new] backups/temps $p_bak"
+fi
+if [ ! -e "$G/log/flock-calls" ]; then
+  pass "H11 plan: the deploy lock is never taken (flock never called; a1 and a12 have a lock file)"
+else
+  fail "H11 plan: flock called on $(tr '\n' ' ' < "$G/log/flock-calls")"
+fi
 osnap > "$G/snap.before"
 g_rc=0; g_out=$(oti_run) || g_rc=$?
 osnap > "$G/snap.after"
+if [ "$(LC_ALL=C sort "$G/log/flock-calls" 2>/dev/null | tr '\n' ' ')" = '192.0.2.31 192.0.2.42 ' ]; then
+  pass "H11 control: the write run does take the lock where a lock file is (a1 free, a12 held), so the plan's 'never' measures something"
+else
+  fail "H11 control: the write run's flock calls: $(tr '\n' ' ' < "$G/log/flock-calls" 2>/dev/null)"
+fi
+# The counts: every row's other_admin_tokens_used_14d, and the summary's two
+# count fields, equal the write run's; the words differ only as documented.
+if [ "$(sed 's/.* other_admin_tokens_used_14d=//; s/.* other_admin_used=/s /' <<< "$p_out")" = "$(sed 's/.* other_admin_tokens_used_14d=//; s/.* other_admin_used=/s /' <<< "$g_out")" ] \
+   && [ "$(sed 's/result=would-add /result=added /; s/^instance=a12 result=added /instance=a12 result=refused:deploy-running /' <<< "$p_out" | sed '$d')" = "$(sed '$d' <<< "$g_out")" ]; then
+  pass "H11 plan vs write: the same count per row and in the summary (other_admin_used, other_admin_unknown); the words are the write run's with added -> would-add (and a12's held lock, which only a write run sees)"
+else
+  fail "H11 plan vs write: the counts or words differ"
+fi
 G_WANT='instance=a1 result=added other_admin_tokens_used_14d=2
 instance=a2 result=already-set other_admin_tokens_used_14d=1
 instance=a3 result=refused:no-unique-row other_admin_tokens_used_14d=0
@@ -2789,6 +2874,31 @@ if [ "$(head -n 1 <<< "$r_out")" = 'instance=a16 result=added other_admin_tokens
   pass "H10 control: a well-formed box answer's count passes and is summed with guerrilla's"
 else
   fail "H10 control: $(tr '\n' ' ' <<< "$r_out")"
+fi
+# H11 — the mode is checked, not assumed: a box that answers the other mode's
+# success word (a plan run that got `added`, so a box that may have WRITTEN; a
+# write run that got `would-add`) prints unknown, on the CP's path and on the
+# runner's (guerrilla).
+h11m=""
+printf '%s' 'oti-result=added\noti-other=7\noti-end\n' > "$G/boxes/192.0.2.46/answer"
+r_rc=0; r_out=$(oti_plan) || r_rc=$?
+[ "$r_rc" = 1 ] && [ "$(head -n 1 <<< "$r_out")" = 'instance=a16 result=unknown other_admin_tokens_used_14d=unknown' ] \
+  && grep -qx 'instance=guerrilla result=would-add other_admin_tokens_used_14d=1' <<< "$r_out" \
+  && grep -qx 'instances=2 would_add=1 already=0 unknown=1 refused=0 other_admin_used=1 other_admin_unknown=1' <<< "$r_out" || h11m="$h11m cp-plan-got-added"
+printf '%s' 'oti-result=would-add\noti-other=7\noti-end\n' > "$G/boxes/192.0.2.46/answer"
+r_rc=0; r_out=$(oti_run) || r_rc=$?
+[ "$r_rc" = 1 ] && [ "$(head -n 1 <<< "$r_out")" = 'instance=a16 result=unknown other_admin_tokens_used_14d=unknown' ] || h11m="$h11m cp-write-got-would-add"
+for spec in "fleet-list-cloud-admin-token-plan|added" "fleet-list-cloud-admin-token|would-add"; do
+  IFS='|' read -r op word <<< "$spec"
+  rc=0; out=$(env -i PATH="$STUB:$PATH" HOME="${HOME:-/tmp}" LC_ALL=C CP_OPS_DRY_RUN=1 DEPLOY_SSH_KEY=dummy-key \
+    CP_HOST=cp.example.invalid GUERRILLA_HOST=guerrilla.example.invalid CP_OPS_STUB_SIDE="$WORK/side.txt" \
+    CP_OPS_STUB_OTI_G="$word" bash "$RUNNER" "$op" < /dev/null 2>&1) || rc=$?
+  [ "$rc" = 1 ] && grep -qx 'instance=guerrilla result=unknown other_admin_tokens_used_14d=unknown' <<< "$out" || h11m="$h11m runner-$op-got-$word"
+done
+if [ -z "$h11m" ]; then
+  pass "H11 a box answering the other mode's word (plan got added, write got would-add) -> unknown, count unknown, exit 1, on the CP's path and the runner's"
+else
+  fail "H11 mode mismatch got through:$h11m"
 fi
 cp "$G/registry.all" "$G/registry.txt"
 if [ ! -s "$G/log/violations" ]; then

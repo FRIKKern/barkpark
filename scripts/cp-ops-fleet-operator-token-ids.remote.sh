@@ -2,7 +2,7 @@
 # cp-ops-fleet-operator-token-ids.remote.sh — the remote bodies of cp-ops'
 # fleet-list-cloud-admin-token arm. scripts/cp-ops.sh streams this ONE file over
 # ssh stdin; it never runs on the runner. `$0` picks the role, and the runner
-# passes only one of three fixed words, so no dispatch input reaches the file:
+# passes only one of five fixed words, so no dispatch input reaches the file:
 #
 #   fleet-list-cloud-admin-token  on the CONTROL PLANE, run by `bash -c "$(cat)"`:
 #       the fan-out below, one row per live registry row.
@@ -14,6 +14,10 @@
 #       `bash -c 'IFS= read -r H || H=""; eval "$(cat)"' guerrilla-box`: stdin
 #       line 1 is the hash (read into the unexported H, so it is in no argv, ps
 #       line or file), the rest is this file. It runs the box body (oti_box).
+#   fleet-plan-cloud-admin-token, guerrilla-box-plan: the fan-out and the
+#       guerrilla box, in PLAN MODE (below): every read, no write. (The CP word
+#       is not the operation's name: 33 name bytes in a row would trip the
+#       secret guard's 32-run rule wherever the word is echoed.)
 #
 # WHAT A BOX GETS. BARKPARK_OPERATOR_TOKEN_IDS=<id> in the env sources the app
 # reads at boot, where <id> is the api_tokens.id of the admin token CLOUD holds
@@ -72,10 +76,21 @@
 #    d. The id stays in the box shell. The box answers three fixed lines,
 #       `oti-result=<word>`, `oti-other=<N|unknown>` and `oti-end`, and its
 #       stderr goes to /dev/null. No token id, label or hash ever leaves it.
+#
+# PLAN MODE (the operation fleet-list-cloud-admin-token-plan). The roles
+# `fleet-plan-cloud-admin-token` and `guerrilla-box-plan` run EVERY step
+# above, the same functions in the same order, with OTI_PLAN=1 (a constant the
+# role word sets; on a fleet box the payload carries it as one fixed line). The
+# box body then stops right after the check pass of (c): no lock is opened or
+# taken, no backup made, no env source written. Where a write run would answer
+# `added` (whether it would write, or the id is already in every source), a
+# plan run answers `would-add`; every other answer, and the count, is the one a
+# write run reads. The parsers accept `would-add` only in plan mode and `added`
+# only in write mode, so a box that ran the other mode prints `unknown`.
 # 4. OUTPUT, one fixed-shape line per live row, never skipping one:
 #      instance=<registry id, forced ^[a-z0-9-]{1,63}$, else ?> result=<added|already-set|unknown|refused:<word>> other_admin_tokens_used_14d=<N|unknown>
 #    `added` means this id is now in every boot env source (written by this run,
-#    or by an earlier one). The count is `unknown` wherever the box's database
+#    or by an earlier one); in plan mode `would-add` stands in its place. The count is `unknown` wherever the box's database
 #    was not read (never dialled, unreachable, no unit, a failed read, a
 #    malformed answer). The runner appends guerrilla's row and the summary.
 #    A failure before the fan-out prints ONE line and no rows.
@@ -199,6 +214,9 @@ oti_write() {
   rm -f "$tmp"
   return 1
 }
+# OTI_PLAN — 1 in plan mode (set from the role word, or by the payload's fixed
+# line on a fleet box), else 0. Never read from any input.
+OTI_PLAN=0
 # oti_say WORD — the box answer. The count is oti_box's local `oth` (bash's
 # dynamic scope), `unknown` until the read in (b) sets it.
 oti_say() { printf 'oti-result=%s\noti-other=%s\noti-end\n' "$1" "${oth:-unknown}"; }
@@ -207,7 +225,8 @@ oti_box() {
   # A dropped ssh must not cut a write in half: the body runs to its end.
   trap '' HUP PIPE
   local R="${CP_OPS_INV_ROOT:-}" h="${H:-}" APP u pid rc v running=0 db="" ids n id line
-  local files="" f w todo="" done_files="" stamp lock word="" oth=unknown c sql_ok=0
+  local files="" f w todo="" done_files="" stamp lock word="" oth=unknown c sql_ok=0 ok=added
+  [ "${OTI_PLAN:-0}" != 1 ] || ok=would-add
   H=""
   APP="$R/opt/barkpark"
   cd / 2>/dev/null || true
@@ -284,7 +303,10 @@ $f" ;;
       *) id=""; oti_say "refused:$w"; return 0 ;;
     esac
   done < <(printf '%s\n' "$files")
-  if [ -z "$todo" ]; then id=""; oti_say added; return 0; fi
+  if [ -z "$todo" ]; then id=""; oti_say "$ok"; return 0; fi
+  # PLAN MODE stops here: every source was checked above exactly as a write
+  # run checks it; no lock, no backup, no write.
+  if [ "$ok" = would-add ]; then id=""; oti_say would-add; return 0; fi
   # The deploy lock: instance-deploy.sh rewrites .env and the slot files; never
   # race it. Opened for reading, and only when the file exists (no new file).
   lock="$R/var/lock/barkpark-instance-deploy.lock"
@@ -319,11 +341,13 @@ $f"
 oti_payload() {
   echo "set -uo pipefail"
   echo "OTI_KEY=$OTI_KEY"
+  echo "OTI_PLAN=$OTI_PLAN"
   declare -f oti_unit_pid oti_env oti_listed oti_ro_sql oti_check oti_write oti_say oti_box
   echo "oti_box"
 }
 # oti_parse FILE — the box answer: exactly `oti-result=<word>`, then
-# `oti-other=<N|unknown>`, then `oti-end`; echoes `<word> <N|unknown>`.
+# `oti-other=<N|unknown>`, then `oti-end`; echoes `<word> <N|unknown>`. The
+# success word is OTI_OK: `added` in write mode, `would-add` in plan mode.
 # Anything else (a timeout's truncation, a garbled or hostile answer) is
 # `unknown unknown`: the count passes only as 1-6 digits.
 oti_parse() {
@@ -331,7 +355,7 @@ oti_parse() {
   while IFS= read -r l; do
     nl=$((nl + 1))
     case "$nl" in
-      1) [[ "$l" =~ ^oti-result=(added|already-set|unknown|refused:[a-z-]{1,32})$ ]] && r=${BASH_REMATCH[1]} ;;
+      1) [[ "$l" =~ ^oti-result=($OTI_OK|already-set|unknown|refused:[a-z-]{1,32})$ ]] && r=${BASH_REMATCH[1]} ;;
       2) [[ "$l" =~ ^oti-other=([0-9]{1,6}|unknown)$ ]] && o=${BASH_REMATCH[1]} ;;
       3) [ "$l" = oti-end ] && e=1 ;;
     esac
@@ -373,11 +397,15 @@ oti_hash_word() {
 
 case "$0" in
   guerrilla-box) oti_box; exit 0 ;;
+  guerrilla-box-plan) OTI_PLAN=1; oti_box; exit 0 ;;
+  fleet-plan-cloud-admin-token) OTI_PLAN=1 ;;
   guerrilla-hash|fleet-list-cloud-admin-token) ;;
   *) echo "cp-ops-fleet-operator-token-ids.remote.sh: unknown role"; exit 2 ;;
 esac
 
 # ── the CP side ───────────────────────────────────────────────────────────────
+OTI_OK=added
+[ "$OTI_PLAN" != 1 ] || OTI_OK=would-add
 KEY="${CP_OPS_OTI_ROOT:-}/root/.ssh/barkpark_indx"
 KNOWN="${CP_OPS_OTI_ROOT:-}/root/.ssh/known_hosts"
 BUDGET="${CP_OPS_OTI_BUDGET:-1200}"
@@ -439,7 +467,7 @@ while IFS=' ' read -r tag id host extra; do
     fi
     h=""
   fi
-  [ "$res" = added ] || [ "$res" = already-set ] || rc=1
+  [ "$res" = "$OTI_OK" ] || [ "$res" = already-set ] || rc=1
   echo "instance=$id result=$res other_admin_tokens_used_14d=$oth"
 done < "$T/registry"
 unset host

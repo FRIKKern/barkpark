@@ -1242,6 +1242,68 @@ root@guerrilla.example.invalid
 bash -c 'IFS= read -r H || H=""; eval "$(cat)"' guerrilla-box
 --- stdin: line 1 is 64 lowercase hex (value not shown); the rest is scripts/cp-ops-fleet-operator-token-ids.remote.sh (byte-identical)
 === exit 1
+=== case fleet-list-cloud-admin-token-plan/ok: op=fleet-list-cloud-admin-token-plan [NEEDLE=$(ignored)] [BOX_IP=10.0.0.7;id] [UNIT=x;id] [CP_OPS_STUB_OTI_GO=3]
+>>> timeout -k 30 1800
+>>> ssh argc=8
+--- argv[0]
+-i
+--- argv[1]
+/tmp/deploy_key
+--- argv[2]
+-o
+--- argv[3]
+StrictHostKeyChecking=yes
+--- argv[4]
+-o
+--- argv[5]
+UserKnownHostsFile=deploy/known_hosts
+--- argv[6]
+root@cp.example.invalid
+--- argv[7]
+bash -c "$(cat)" fleet-plan-cloud-admin-token
+--- stdin: scripts/cp-ops-fleet-operator-token-ids.remote.sh (byte-identical)
+instance=guerrilla result=would-add other_admin_tokens_used_14d=3
+instances=1 would_add=1 already=0 unknown=0 refused=0 other_admin_used=3 other_admin_unknown=0
+--- side channel: the stub ssh's report (the arm itself prints none of it)
+>>> timeout -k 10 300
+>>> ssh argc=8
+--- argv[0]
+-i
+--- argv[1]
+/tmp/deploy_key
+--- argv[2]
+-o
+--- argv[3]
+StrictHostKeyChecking=yes
+--- argv[4]
+-o
+--- argv[5]
+UserKnownHostsFile=deploy/known_hosts
+--- argv[6]
+root@cp.example.invalid
+--- argv[7]
+bash -c "$(cat)" guerrilla-hash
+--- stdin: scripts/cp-ops-fleet-operator-token-ids.remote.sh (byte-identical)
+>>> timeout -k 10 300
+>>> ssh argc=8
+--- argv[0]
+-i
+--- argv[1]
+/tmp/deploy_key
+--- argv[2]
+-o
+--- argv[3]
+StrictHostKeyChecking=yes
+--- argv[4]
+-o
+--- argv[5]
+UserKnownHostsFile=deploy/known_hosts
+--- argv[6]
+root@guerrilla.example.invalid
+--- argv[7]
+bash -c 'IFS= read -r H || H=""; eval "$(cat)"' guerrilla-box-plan
+--- stdin: line 1 is 64 lowercase hex (value not shown); the rest is scripts/cp-ops-fleet-operator-token-ids.remote.sh (byte-identical)
+=== exit 0
 === case unknown-op: op=nope
 unknown operation: nope
 === exit 1
