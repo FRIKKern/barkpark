@@ -31,6 +31,8 @@
 #    The last two fields are counted only where the flag is not false or an
 #    import was answered 2xx in the window (else n/a) — see fbi_box (e) and
 #    fbi_operator_tokens for what they read and what each `unknown` means.
+#    imported_operator_owned_tokens is a number only when the provenance of
+#    every operator-matching token is known; otherwise it is `unknown`.
 #    That count reads the box's DB read-only (psql as postgres, a read-only
 #    session AND BEGIN READ ONLY, fixed SELECTs); emails, ids and the
 #    allowlists stay in the box shell and only a count leaves it.
@@ -120,8 +122,7 @@ fbi_bool() {
 }
 # fbi_ro_sql DB — the SQL on stdin against DB, read-only twice over (the
 # session default AND BEGIN READ ONLY), as the inventory's ro_sql. Callers pipe
-# FIXED SQL in with printf; the one runtime value ever inlined is a list of
-# operator token ids, each shape-checked to a lowercase uuid first.
+# FIXED SQL in with printf; no runtime value is ever inlined into it.
 fbi_ro_sql() {
   { echo "BEGIN READ ONLY;"; cat; echo "COMMIT;"; } \
     | sudo -u postgres env PGOPTIONS="-c default_transaction_read_only=on" \
@@ -134,28 +135,37 @@ fbi_list() {
     | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//' | grep -v '^$' || true
 }
 # fbi_operator_tokens — on stdout, the number of non-revoked api_tokens rows
-# that came in through a bundle import AND whose owner user is a platform
-# operator; returns 1 (the caller prints `unknown`) when any input is missing.
+# that match a platform operator and came in through a bundle import; returns
+# 1 (the caller prints `unknown`) when that number is not known. It is a number
+# ONLY when the provenance of EVERY operator-matching token is known; one
+# token whose provenance is not makes the whole field unknown, never 0.
 #
-# PROVENANCE, the only kind that exists: no api_tokens column records an import
-# (no import_id), and the import COPYs the SOURCE's inserted_at verbatim, so a
-# row's own timestamps cannot tell. What every clean or merge import DOES leave
-# is the workspace's settings.pull_provenance stamp (WorkspaceController's
-# stamp_provenance -> Tenancy.set_pull_provenance, one {pulled_at, ...} per
-# dataset slug). A token counts as imported when its workspace carries such a
-# stamp and its inserted_at is no later than that workspace's latest pulled_at.
-# That is a PROXY: a token minted locally before a merge import into an
-# existing workspace counts too, and an import whose manifest named no dataset
-# slug stamps nothing. No stamp on any workspace -> 1 (unknown: no import
-# provenance), never 0.
+# OPERATOR-MATCHING, RequirePlatformOperator's two keys (operator?/3), from the
+# RUNNING unit's environ: the token's OWN id on BARKPARK_OPERATOR_TOKEN_IDS
+# (id_match?, whatever the owner, ownerless included — an import keeps ids),
+# or its owner user's email (trimmed, downcased) on BARKPARK_OPERATOR_EMAILS
+# (email_match?). Both lists unset (the legacy "admin suffices" mode) -> 1: no
+# operator set to match. Emails and ids stay in this shell; only the count
+# leaves, and neither is ever inlined into SQL.
 #
-# PLATFORM OPERATOR, RequirePlatformOperator's two keys, from the RUNNING unit's
-# environ: the owner's email (trimmed, downcased) on BARKPARK_OPERATOR_EMAILS,
-# or the owner also owning a token whose id is on BARKPARK_OPERATOR_TOKEN_IDS.
-# Both unset (the legacy "admin suffices" mode) -> 1: no operator set to match.
-# Emails and ids stay in this shell; only the count leaves.
+# PROVENANCE. No api_tokens column records an import (no import_id), and the
+# import COPYs the SOURCE's inserted_at verbatim, so a row's own timestamps
+# cannot tell. The one record an import leaves is the workspace's
+# settings.pull_provenance stamp (WorkspaceController's stamp_provenance ->
+# Tenancy.set_pull_provenance, one {pulled_at, ...} per dataset slug). A token
+# is `stamped` — counted as imported — when its workspace carries a stamp and
+# its inserted_at is no later than that workspace's latest pulled_at; a token
+# minted on the box before a merge import into the same workspace is counted
+# too (counted, never dropped). Every other token is `unproven`: an import can
+# leave NO stamp (stamp_provenance's no_dataset_in_manifest, e.g. a whole-
+# workspace bundle with no datasets, or a set_pull_provenance write that
+# failed), so an unstamped workspace, a token newer than its workspace's latest
+# stamp, or a token with no workspace may still have come in through one.
+# Nothing on the box proves a workspace was never imported into, so an
+# operator-matching `unproven` token -> 1 (unknown). No operator-matching token
+# at all -> 0, a true zero.
 fbi_operator_tokens() {
-  local u pid db rc emails ids opown prov rows line owner email n=0 q nl=$'\n'
+  local u pid db rc emails ids rows line id st email hit n=0 unproven=0 nl=$'\n'
   for u in barkpark-slot@blue barkpark-slot@green barkpark; do
     pid=$(fbi_unit_pid "$u") && break
     pid=""
@@ -172,34 +182,29 @@ fbi_operator_tokens() {
   [ "$rc" -le 1 ] || return 1
   ids=$(fbi_list "${ids:-}")
   [ -n "$emails$ids" ] || return 1
-  # The stamped workspaces, each with its latest pulled_at.
+  # prov: the stamped workspaces, each with its latest pulled_at. Every
+  # non-revoked token, stamped or not, with its provenance and owner email.
   local PROV="WITH prov AS (SELECT w.id, max((e.value->>'pulled_at')::timestamptz) AS pulled_at FROM workspaces w, jsonb_each(CASE WHEN jsonb_typeof(w.settings->'pull_provenance') = 'object' THEN w.settings->'pull_provenance' ELSE '{}'::jsonb END) e WHERE jsonb_typeof(e.value) = 'object' AND coalesce(e.value->>'pulled_at', '') ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}' GROUP BY w.id)"
-  prov=$(printf '%s\n' "$PROV SELECT count(*) FROM prov;" | fbi_ro_sql "$db") || return 1
-  [[ "$prov" =~ ^[0-9]+$ ]] && [ "$prov" -gt 0 ] || return 1
-  opown=""
-  q=""
-  while IFS= read -r line; do
-    [[ "$line" =~ ^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$ ]] && q="$q${q:+, }'$line'"
-  done < <(printf '%s\n' "$ids")
-  if [ -n "$q" ]; then
-    opown=$(printf '%s\n' "SELECT DISTINCT owner_user_id::text FROM api_tokens WHERE owner_user_id IS NOT NULL AND id::text IN ($q);" \
-      | fbi_ro_sql "$db") || return 1
-  fi
-  rows=$(printf '%s\n' "$PROV SELECT t.id::text, coalesce(t.owner_user_id::text, '-'), coalesce(lower(btrim(u.email)), '-') FROM api_tokens t JOIN prov p ON p.id = t.workspace_id LEFT JOIN users u ON u.id = t.owner_user_id WHERE t.revoked_at IS NULL AND (t.inserted_at AT TIME ZONE 'UTC') <= p.pulled_at ORDER BY t.id;" \
+  rows=$(printf '%s\n' "$PROV SELECT t.id::text, CASE WHEN p.pulled_at IS NOT NULL AND (t.inserted_at AT TIME ZONE 'UTC') <= p.pulled_at THEN 'stamped' ELSE 'unproven' END, coalesce(nullif(lower(btrim(u.email)), ''), '-') FROM api_tokens t LEFT JOIN prov p ON p.id = t.workspace_id LEFT JOIN users u ON u.id = t.owner_user_id WHERE t.revoked_at IS NULL ORDER BY t.id;" \
     | fbi_ro_sql "$db") || return 1
   while IFS= read -r line; do
     [ -n "$line" ] || continue
-    # id | owner | email — an email carrying ' | ' or a newline breaks the
-    # shape, and a row that does not parse makes the whole count unknown.
-    [[ "$line" =~ ^[0-9a-f-]{36}\ \|\ ([0-9a-f-]{36}|-)\ \|\ (.+)$ ]] || return 1
-    owner=${BASH_REMATCH[1]}; email=${BASH_REMATCH[2]}
-    [ "$owner" != - ] || continue
+    # id | stamped|unproven | email — an email carrying ' | ' or a newline
+    # breaks the shape, and a row that does not parse makes the count unknown.
+    [[ "$line" =~ ^([0-9a-f-]{36})\ \|\ (stamped|unproven)\ \|\ (.+)$ ]] || return 1
+    id=${BASH_REMATCH[1]}; st=${BASH_REMATCH[2]}; email=${BASH_REMATCH[3]}
     # Whole-line membership by string match (no grep -q on a pipe, no
     # here-string: an older bash backs one with a temp file).
-    case "$nl$emails$nl" in *"$nl$email$nl"*) [ "$email" = - ] || { n=$((n + 1)); continue; } ;; esac
-    case "$nl$opown$nl" in *"$nl$owner$nl"*) n=$((n + 1)) ;; esac
+    hit=0
+    case "$nl$ids$nl" in *"$nl$id$nl"*) hit=1 ;; esac
+    if [ "$email" != - ]; then
+      case "$nl$emails$nl" in *"$nl$email$nl"*) hit=1 ;; esac
+    fi
+    [ "$hit" = 1 ] || continue
+    if [ "$st" = stamped ]; then n=$((n + 1)); else unproven=1; fi
   done < <(printf '%s\n' "$rows")
-  unset emails ids rows email
+  unset emails ids rows email id
+  [ "$unproven" = 0 ] || return 1
   printf '%s' "$n"
 }
 fbi_box() {
