@@ -1191,7 +1191,8 @@ fi
 #    matching token's provenance is known — stamped and unstamped workspaces,
 #    the token-id key on an ownerless token, a true zero, no allowlist, a
 #    broken row, a non-ASCII owner email or list entry (unknown; a plain ASCII
-#    one still counts), and that no id or email ever reaches the SQL.
+#    one still counts), an environ value holding a newline (read whole, so
+#    unknown), and that no id or email ever reaches the SQL.
 # F9 the CP's answer parser: one malformed field is never taken.
 FBI_REMOTE="${CP_OPS_FBI_REMOTE:-scripts/cp-ops-fleet-bundle-import.remote.sh}"
 case "$FBI_REMOTE" in /*) ;; *) FBI_REMOTE="$ROOT/$FBI_REMOTE" ;; esac   # the runs below cd away
@@ -1559,7 +1560,7 @@ fi
 # F8 — imported_operator_owned_tokens, the box body alone on variants of box 1.
 # A number only when every operator-matching token's provenance is known.
 opown_on() { fbi_box_on "$1" | tee -a "$FBI/e8.out" | sed -n 's/^fbi-opown=//p'; }
-E8V="mixed tokid tokoff zero newer nows unset hostile ascii emsp nbsp listuc listnbsp idnbsp"
+E8V="mixed tokid tokoff zero newer nows unset hostile ascii emsp nbsp listuc listnbsp idnbsp nlafter nlbefore nlnone"
 for v in $E8V; do
   rm -rf "$FBI/v-$v"; cp -R "$FBI/boxes/192.0.2.11" "$FBI/v-$v"; : > "$FBI/v-$v/tokens.tsv"
 done
@@ -1615,10 +1616,23 @@ for v in ascii emsp nbsp; do env_of "$v" BARKPARK_OPERATOR_EMAILS=ops@example.in
 env_of listuc "BARKPARK_OPERATOR_EMAILS=${AUC}SE@example.invalid"
 env_of listnbsp "BARKPARK_OPERATOR_EMAILS=ops@example.invalid$NBSP"
 env_of idnbsp "BARKPARK_OPERATOR_TOKEN_IDS=22222222-0000-4000-8000-00000000000f$NBSP"
+# An environ value holding a newline is read whole (runtime.exs splits it on
+# "," and trims each entry, so boss is listed): boss owns an UNPROVEN token, so
+# nlafter (`ops@…,⏎boss@…`) and nlbefore (`ops@…⏎,boss@…`) are unknown, never
+# 0 from a value cut at its newline. nlnone is the control: the same list with
+# no newline and no boss, the same tokens -> 0.
+BOSS=11111111-0000-4000-8000-000000000003
+for v in nlafter nlbefore nlnone; do
+  tok "$FBI/v-$v" 22222222-0000-4000-8000-000000000005 "$BOSS" boss@example.invalid "$WS2" 2026-11-01T00:00:00Z -
+done
+env_of nlafter "BARKPARK_OPERATOR_EMAILS=ops@example.invalid,"$'\n'"boss@example.invalid"
+env_of nlbefore "BARKPARK_OPERATOR_EMAILS=ops@example.invalid"$'\n'",boss@example.invalid"
+env_of nlnone BARKPARK_OPERATOR_EMAILS=ops@example.invalid
 rm -f "$FBI/sql.log" "$FBI/e8.out"
 for spec in "v-mixed|unknown" "v-tokid|1" "v-tokoff|0" "v-zero|0" "v-newer|unknown" "v-nows|unknown" \
             "v-unset|unknown" "v-hostile|unknown" "v-ascii|1" "v-emsp|unknown" "v-nbsp|unknown" \
-            "v-listuc|unknown" "v-listnbsp|unknown" "v-idnbsp|unknown" "boxes/192.0.2.11|1" "boxes/192.0.2.19|0" "boxes/192.0.2.20|unknown"; do
+            "v-listuc|unknown" "v-listnbsp|unknown" "v-idnbsp|unknown" \
+            "v-nlafter|unknown" "v-nlbefore|unknown" "v-nlnone|0" "boxes/192.0.2.11|1" "boxes/192.0.2.19|0" "boxes/192.0.2.20|unknown"; do
   got=$(opown_on "$FBI/${spec%%|*}")
   if [ -d "$FBI/${spec%%|*}/root" ] && [ "$got" = "${spec#*|}" ]; then
     pass "F8 imported_operator_owned_tokens on ${spec%%|*}: ${spec#*|}"

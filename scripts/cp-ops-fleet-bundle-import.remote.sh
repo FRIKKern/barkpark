@@ -94,10 +94,15 @@ fbi_unit_pid() {
   printf '%s' "$pid"
 }
 # fbi_env PID KEY — KEY's value in the process environ (captured, never echoed);
-# 1: no such key; 2: unreadable.
+# 1: no such key; 2: unreadable. The environ is NUL-separated and a value may
+# hold a newline: each newline is read as the byte 0x01 first, so a value is
+# never cut short at one and still carries a byte outside printable ASCII
+# (fbi_printable rejects it; the flag reads it as false, as runtime.exs does).
+# Both run in the C locale, where every byte is a character: grep never
+# withholds a matching line as binary.
 fbi_env() {
   local line g=0
-  line=$(tr '\0' '\n' < "$R/proc/$1/environ" | grep -E "^$2=") || g=$?
+  line=$(LC_ALL=C tr '\n\0' '\001\n' < "$R/proc/$1/environ" | LC_ALL=C grep -E "^$2=") || g=$?
   [ "$g" = 0 ] || { [ "$g" = 1 ] && return 1; return 2; }
   line=${line%%$'\n'*}
   printf '%s' "${line#*=}"
