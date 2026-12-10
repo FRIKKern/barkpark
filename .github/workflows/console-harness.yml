@@ -116,6 +116,7 @@ on:
     paths:
       - ".github/workflows/console-harness.yml"
       - "cloud/priv/static/**"
+      - "tooling/chrome/process.mjs"
       - "cloud/priv/audit-actions.json"
       - "cloud/lib/**"
       - "cloud/test/barkpark_cloud/web/**"
@@ -2584,6 +2585,15 @@ jobs:
         uses: actions/setup-node@v7
         with:
           node-version: 22
+
+      - name: Verify Chrome teardown helper copies match
+        shell: bash
+        run: diff <(sed '1,2d' tooling/chrome/process.mjs) <(sed '1,2d' cloud/priv/static/__preview__/chrome-process.mjs)
+
+      - name: Chrome teardown under failure
+        env:
+          CHROME: /usr/bin/google-chrome
+        run: node --test cloud/priv/static/__preview__/chrome-process.test.mjs
 
       # No setup-chrome action (D18). ubuntu-latest already ships Google Chrome
       # (measured: 150.0.7871.114, executable at all four of findChrome()'s Linux

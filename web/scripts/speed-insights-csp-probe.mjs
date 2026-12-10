@@ -29,28 +29,23 @@
 //
 // Usage (from web/):  pnpm build && node scripts/speed-insights-csp-probe.mjs
 //   CHROME=/path/to/chrome overrides the browser.
+//   --self-test proves teardown after a browser failure without a Next build.
 
 import { spawn } from "node:child_process";
 import fs from "node:fs";
 import net from "node:net";
-import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { chromeProfile, closeChrome, spawnChrome } from "../../tooling/chrome/process.mjs";
+import { proveChromeFailure } from "../../tooling/chrome/failure-proof.mjs";
 
 const WEB = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-const children = [];
+let server;
 
 function guard(msg) {
   process.stderr.write(`!! GUARD (exit 2): ${msg}\n`);
-  cleanup();
   process.exit(2);
-}
-
-function cleanup() {
-  for (const c of children) {
-    try { c.kill("SIGKILL"); } catch { /* gone */ }
-  }
 }
 
 function freePort() {
@@ -100,37 +95,57 @@ class Cdp {
 
   static async connect(url) {
     const ws = new WebSocket(url);
-    await new Promise((resolve, reject) => {
-      ws.addEventListener("open", resolve, { once: true });
-      ws.addEventListener("error", () => reject(new Error(`CDP connect failed: ${url}`)), { once: true });
-    });
-    return new Cdp(ws);
+    const connected = Promise.withResolvers();
+    const timer = setTimeout(() => connected.reject(new Error(`CDP connect timed out: ${url}`)), 5000);
+    ws.addEventListener("open", connected.resolve, { once: true });
+    ws.addEventListener("error", () => connected.reject(new Error(`CDP connect failed: ${url}`)), { once: true });
+    try {
+      await connected.promise;
+      return new Cdp(ws);
+    } catch (error) {
+      ws.close();
+      throw error;
+    } finally {
+      clearTimeout(timer);
+    }
   }
 
-  send(method, params = {}, sessionId) {
+  async send(method, params = {}, sessionId) {
     const id = ++this.seq;
-    return new Promise((resolve, reject) => {
-      this.pending.set(id, { resolve, reject });
+    const result = Promise.withResolvers();
+    this.pending.set(id, result);
+    const timer = setTimeout(() => result.reject(new Error(`CDP timed out: ${method}`)), 10_000);
+    try {
       this.ws.send(JSON.stringify({ id, method, params, ...(sessionId ? { sessionId } : {}) }));
-    });
+      return await result.promise;
+    } finally {
+      clearTimeout(timer);
+      this.pending.delete(id);
+    }
   }
 }
 
 async function main() {
-  if (!fs.existsSync(path.join(WEB, ".next", "BUILD_ID"))) guard("no production build — run `pnpm build` in web/ first");
+  const selfTest = process.argv.includes("--self-test");
+  if (!selfTest && !fs.existsSync(path.join(WEB, ".next", "BUILD_ID"))) guard("no production build — run `pnpm build` in web/ first");
   const chromeBin = findChrome();
   if (!chromeBin) guard("no Chrome found (set CHROME=/path/to/chrome)");
+  if (selfTest) {
+    await proveChromeFailure((fail, wrapChrome) =>
+      withChrome(wrapChrome(chromeBin), (_cdp, child, profile) => fail(child, profile)));
+    return 0;
+  }
 
   // ── the app ──────────────────────────────────────────────────────────────
   const port = await freePort();
   const nextBin = path.join(WEB, "node_modules", ".bin", "next");
   if (!fs.existsSync(nextBin)) guard("web/node_modules missing — run `pnpm install` in web/");
-  const server = spawn(nextBin, ["start", "-p", String(port), "-H", "127.0.0.1"], {
+  server = spawn(nextBin, ["start", "-p", String(port), "-H", "127.0.0.1"], {
     cwd: WEB,
     env: { ...process.env, NEXT_TELEMETRY_DISABLED: "1" },
     stdio: ["ignore", "ignore", "pipe"],
   });
-  children.push(server);
+  server.stderr.resume();
   const base = `http://127.0.0.1:${port}`;
   const probePath = "/__csp-runtime-probe"; // must NOT itself match /speed-insights/
   let up = false;
@@ -143,24 +158,39 @@ async function main() {
   const policy = head.headers.get("content-security-policy") || "";
   const scriptSrc = (policy.split(";").find((d) => d.trim().startsWith("script-src")) || "").trim();
 
-  // ── the browser ──────────────────────────────────────────────────────────
-  const profile = fs.mkdtempSync(path.join(os.tmpdir(), "si-csp-probe-"));
-  const chrome = spawn(chromeBin, [
+  return withChrome(chromeBin, (cdp) => probe(cdp, base + probePath, scriptSrc));
+}
+
+async function withChrome(chromeBin, run) {
+  const profile = chromeProfile("si-csp-probe-");
+  const chrome = spawnChrome(chromeBin, [
     "--headless=new", "--disable-gpu", "--no-sandbox", "--no-first-run",
     "--no-default-browser-check", "--disable-extensions", "--disable-background-networking",
-    `--user-data-dir=${profile}`, "--remote-debugging-port=0", "about:blank",
-  ], { stdio: ["ignore", "ignore", "ignore"] });
-  children.push(chrome);
-  let devPort = null;
-  for (let i = 0; i < 150 && !devPort; i++) {
-    try {
-      const n = Number(fs.readFileSync(path.join(profile, "DevToolsActivePort"), "utf8").split("\n")[0]);
-      if (n) devPort = n;
-    } catch { await sleep(100); }
+    "--remote-debugging-port=0", "about:blank",
+  ], { profile, stdio: "ignore" });
+  let spawnError;
+  chrome.once("error", (error) => { spawnError = error; });
+  let cdp;
+  try {
+    let devPort = null;
+    for (let i = 0; i < 150 && !devPort; i++) {
+      if (spawnError) throw spawnError;
+      try {
+        devPort = Number(fs.readFileSync(path.join(profile, "DevToolsActivePort"), "utf8").split("\n")[0]);
+      } catch { /* still starting */ }
+      if (!devPort) await sleep(100);
+    }
+    if (!devPort) throw new Error("Chrome never wrote DevToolsActivePort");
+    const version = await (await fetch(`http://127.0.0.1:${devPort}/json/version`, { signal: AbortSignal.timeout(5000) })).json();
+    cdp = await Cdp.connect(version.webSocketDebuggerUrl);
+    return await run(cdp, chrome, profile);
+  } finally {
+    cdp?.ws.close();
+    await closeChrome(chrome);
   }
-  if (!devPort) guard("Chrome never wrote DevToolsActivePort");
-  const version = await (await fetch(`http://127.0.0.1:${devPort}/json/version`)).json();
-  const cdp = await Cdp.connect(version.webSocketDebuggerUrl);
+}
+
+async function probe(cdp, url, scriptSrc) {
   const { targetId } = await cdp.send("Target.createTarget", { url: "about:blank" });
   const { sessionId } = await cdp.send("Target.attachToTarget", { targetId, flatten: true });
 
@@ -181,7 +211,7 @@ async function main() {
   await cdp.send("Page.addScriptToEvaluateOnNewDocument", {
     source: "window.__cspv=[];document.addEventListener('securitypolicyviolation',e=>window.__cspv.push({d:e.violatedDirective,u:e.blockedURI}));",
   }, sessionId);
-  await cdp.send("Page.navigate", { url: base + probePath }, sessionId);
+  await cdp.send("Page.navigate", { url }, sessionId);
   await sleep(6000); // hydration + the component's injection effect
 
   const evalJson = async (expr) => {
@@ -208,12 +238,20 @@ async function main() {
     if (!ok) failed++;
     process.stdout.write(`${ok ? "PASS" : "FAIL"}  ${name}\n      ${detail}\n`);
   }
-  await cdp.send("Browser.close").catch(() => {});
-  cleanup();
-  try { fs.rmSync(profile, { recursive: true, force: true }); } catch { /* best effort */ }
   process.stdout.write(failed ? `\n${failed} check(s) FAILED\n` : "\nALL PASS\n");
-  process.exit(failed ? 1 : 0);
+  return failed ? 1 : 0;
 }
 
-process.on("SIGINT", () => { cleanup(); process.exit(130); });
-main().catch((e) => guard(e.stack || String(e)));
+const stopServer = () => server?.kill("SIGKILL");
+process.once("exit", stopServer);
+for (const signal of ["SIGINT", "SIGTERM"]) {
+  process.once(signal, () => {
+    stopServer();
+    process.kill(process.pid, signal);
+  });
+}
+try {
+  process.exit(await main());
+} catch (error) {
+  guard(error.stack || String(error));
+}

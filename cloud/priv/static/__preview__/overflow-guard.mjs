@@ -233,9 +233,9 @@
 // ─────────────────────────────────────────────────────────────────────────────
 
 import fs from "node:fs";
-import os from "node:os";
 import path from "node:path";
 import { spawn } from "node:child_process";
+import { chromeProfile, closeChrome, spawnChrome } from "./chrome-process.mjs";
 import { fileURLToPath } from "node:url";
 import { FONT_PIN_JS, fontPinRefusal } from "./font-pin.mjs";
 import { BRINGUP_ATTEMPTS, bringUpChrome, captureStderr, formatStderrTail } from "./bringup-retry.mjs";
@@ -1195,7 +1195,6 @@ async function main() {
   // process.exit(); kill(0-args-sync) is all that is allowed here.
   process.once("exit", () => {
     try { serveChild.kill("SIGKILL"); } catch { /* gone */ }
-    try { if (chrome) chrome.kill("SIGKILL"); } catch { /* gone */ }
   });
   process.stdout.write(
     `>> caps: server ${SERVER_CAP}ms` +
@@ -1220,15 +1219,13 @@ async function main() {
     }
   };
 
-  let profile = null;
   const teardown = async () => {
     if (cdp) {
       await Promise.race([cdp.send("Browser.close").catch(() => {}), sleep(BROWSER_CLOSE_CAP)]);
       cdp.close();
     }
-    await reap(chrome);
+    await closeChrome(chrome);
     await reap(serveChild);
-    if (profile) { try { fs.rmSync(profile, { recursive: true, force: true }); } catch { /* best effort */ } }
   };
 
   // Default 2 = REFUSED TO MEASURE (environment fault), not 1 = a measured
@@ -1353,10 +1350,10 @@ async function main() {
   const brought = await bringUpChrome({
     label: "overflow-guard",
     attempts: BRINGUP_ATTEMPTS,
-    newProfile: () => fs.mkdtempSync(path.join(os.tmpdir(), "overflow-guard-")),
+    newProfile: () => chromeProfile("overflow-guard-"),
     launch: (dir) => {
       attemptSpawnError = null;
-      const child = spawn(
+      const child = spawnChrome(
         chromeBin,
         [
           "--headless=new",
@@ -1370,11 +1367,10 @@ async function main() {
           // classic-macOS overlay parity: clientWidth == emulated width. Dropped
           // only under OVERFLOW_GUARD_CLASSIC_SCROLLBARS=1 (see the header).
           ...(CLASSIC_SCROLLBARS ? [] : ["--hide-scrollbars"]),
-          `--user-data-dir=${dir}`,
           "--remote-debugging-port=0",
           "about:blank",
         ],
-        { stdio: ["ignore", "ignore", "pipe"] },
+        { profile: dir, stdio: ["ignore", "ignore", "pipe"] },
       );
       child.on("error", (e) => { attemptSpawnError = e; });
       return { child, readStderr: captureStderr(child) };
@@ -1394,10 +1390,7 @@ async function main() {
       }
       return null;
     },
-    abandon: async ({ profile: dir, child }) => {
-      await reap(child);
-      try { fs.rmSync(dir, { recursive: true, force: true }); } catch { /* best effort */ }
-    },
+    abandon: ({ child }) => closeChrome(child),
     log: (s) => process.stderr.write(s),
   }).catch((err) => (err && err.refused ? { refusal: err } : Promise.reject(err)));
 
@@ -1405,7 +1398,6 @@ async function main() {
   // Environment, not CSS. `die` defaults to 2 — a refusal is not a defect.
   if (brought.refusal) return die(brought.refusal.message);
   chrome = brought.child;
-  profile = brought.profile;
   const devPort = brought.devPort;
 
   let sessionId;
