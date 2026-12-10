@@ -30,9 +30,24 @@ export interface BarkifactFileMetadata {
   size: number
 }
 
+/** UTF-8 text. Up to 64 KB is stored inline; larger text, up to 16 MB, as a media asset. */
 export interface BarkifactTextFile extends BarkifactFileMetadata {
   text: string
 }
+
+/** Bytes in standard padded base64, up to 15 MB. Always stored as a media asset. */
+export interface BarkifactBinaryFile extends BarkifactFileMetadata {
+  base64: string
+}
+
+/** A file to publish. `size` is the byte length of the text or of the decoded bytes. */
+export type BarkifactFileInput = BarkifactTextFile | BarkifactBinaryFile
+
+/**
+ * One file read by path. UTF-8 text without null bytes comes back as `text`,
+ * whether it is stored inline or as an asset; other bytes come back as `base64`.
+ */
+export type BarkifactFileContent = BarkifactTextFile | BarkifactBinaryFile
 
 interface BarkifactMetadata {
   description: string | null
@@ -69,15 +84,28 @@ export interface BarkifactPublishInput extends Partial<Omit<BarkifactMetadata, '
    * `<title>` in the first 8192 bytes.
    */
   title?: string
-  files?: BarkifactTextFile[]
+  /**
+   * At most 255 files per request. A version holds at most 511 files, counting
+   * index.html, and 256 MB in all.
+   */
+  files?: BarkifactFileInput[]
 }
 
 export interface BarkifactUpdateInput extends Partial<Omit<BarkifactPublishInput, 'files'>> {
   ifRev: string
-  /** Add or replace files. Use null in the map or text: null in the list to remove a file. */
+  /**
+   * Add or replace files; omitted files are kept. Use null in the map or text: null
+   * in the list to remove a file. Replacing a file may switch it between inline
+   * text and an asset.
+   */
   files?:
-    | Array<BarkifactTextFile | { path: string; text: null }>
-    | Record<string, (Omit<BarkifactTextFile, 'path'> & { path?: string }) | null>
+    | Array<BarkifactFileInput | { path: string; text: null }>
+    | Record<
+        string,
+        | (Omit<BarkifactTextFile, 'path'> & { path?: string })
+        | (Omit<BarkifactBinaryFile, 'path'> & { path?: string })
+        | null
+      >
 }
 
 export interface BarkifactListOptions {
@@ -110,7 +138,7 @@ export interface BarkifactsClient {
   /** Throws BarkifactConflictError with the live receipt if ifRev is stale. */
   update(id: string, input: BarkifactUpdateInput): Promise<BarkifactReceipt>
   read(id: string): Promise<BarkifactDetail>
-  readFile(id: string, path: string): Promise<BarkifactTextFile>
+  readFile(id: string, path: string): Promise<BarkifactFileContent>
   list(opts?: BarkifactListOptions): Promise<BarkifactListResult>
   versions(id: string): Promise<{ versions: BarkifactVersion[] }>
   files(id: string): Promise<{ files: BarkifactFileMetadata[] }>

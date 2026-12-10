@@ -7,7 +7,9 @@ defmodule Barkpark.Plugins.Barkifact.OpenApi do
   @nullable_string %{"type" => ["string", "null"]}
   @nonempty %{"type" => "string", "minLength" => 1}
   @size %{"type" => "integer", "minimum" => 0}
-  @inline_size Map.put(@size, "maximum", 65_536)
+  @text_size Map.put(@size, "maximum", 16 * 1_048_576)
+  @binary_size Map.put(@size, "maximum", 15 * 1_048_576)
+  @publish_files 255
   @datetime %{"type" => "string", "format" => "date-time"}
   @json "application/json"
 
@@ -30,8 +32,15 @@ defmodule Barkpark.Plugins.Barkifact.OpenApi do
             ]
           ),
         "barkifact.get" =>
-          operation("200", %{"oneOf" => [ref("Detail"), ref("TextFile")]},
-            parameters: [query("path", @nonempty, "Return one file at this relative path.")]
+          operation("200", %{"oneOf" => [ref("Detail"), ref("TextFile"), ref("BinaryFile")]},
+            errors: ["503"],
+            parameters: [
+              query(
+                "path",
+                @nonempty,
+                "Return one file at this relative path. UTF-8 text without null bytes comes back as text, other bytes as base64."
+              )
+            ]
           ),
         "barkifact.update" =>
           operation("200", ref("Receipt"), errors: ~w(400 409 413 422 503))
@@ -77,7 +86,19 @@ defmodule Barkpark.Plugins.Barkifact.OpenApi do
     %{
       "FileMetadata" => object(file),
       "TextFile" => object(Map.put(file, "text", @string)),
-      "TextFileInput" => object(Map.merge(file, %{"text" => @string, "size" => @inline_size})),
+      "BinaryFile" => object(Map.put(file, "base64", @string)),
+      "TextFileInput" =>
+        object(Map.merge(file, %{"text" => @string, "size" => @text_size}))
+        |> Map.put(
+          "description",
+          "UTF-8 text. Up to 64 KB is stored inline, larger text as a media asset."
+        ),
+      "BinaryFileInput" =>
+        object(Map.merge(file, %{"base64" => @string, "size" => @binary_size}))
+        |> Map.put(
+          "description",
+          "Standard padded base64. size is the decoded byte length. Stored as a media asset."
+        ),
       "Detail" =>
         receipt
         |> Map.merge(metadata)
@@ -98,7 +119,7 @@ defmodule Barkpark.Plugins.Barkifact.OpenApi do
       "ContractInput" => portable_contract_schema(),
       "PublishInput" =>
         input
-        |> Map.put("files", array(ref("TextFileInput")))
+        |> Map.put("files", array(file_input()) |> Map.put("maxItems", @publish_files))
         |> object(["entry"])
         |> Map.put(
           "description",
@@ -113,20 +134,33 @@ defmodule Barkpark.Plugins.Barkifact.OpenApi do
     }
   end
 
+  defp file_input, do: %{"oneOf" => [ref("TextFileInput"), ref("BinaryFileInput")]}
+
   defp file_changes(file) do
     null = %{"type" => "null"}
 
-    upsert =
-      file
-      |> Map.merge(%{"text" => @string, "size" => @inline_size})
-      |> object(~w(contentType size text))
+    upserts =
+      for {key, size} <- [{"text", @text_size}, {"base64", @binary_size}] do
+        file
+        |> Map.merge(%{key => @string, "size" => size})
+        |> object(["contentType", "size", key])
+      end
 
     %{
       "oneOf" => [
         array(%{
-          "oneOf" => [ref("TextFileInput"), object(%{"path" => @nonempty, "text" => null})]
-        }),
-        %{"type" => "object", "additionalProperties" => %{"oneOf" => [upsert, null]}}
+          "oneOf" => [
+            ref("TextFileInput"),
+            ref("BinaryFileInput"),
+            object(%{"path" => @nonempty, "text" => null})
+          ]
+        })
+        |> Map.put("maxItems", @publish_files),
+        %{
+          "type" => "object",
+          "maxProperties" => @publish_files,
+          "additionalProperties" => %{"oneOf" => upserts ++ [null]}
+        }
       ]
     }
   end
@@ -221,20 +255,43 @@ defmodule Barkpark.Plugins.Barkifact.OpenApi do
        )}
 
   defp error_response("422") do
-    schema = %{"anyOf" => [error("invalid_input"), shared_error()]}
-    {"422", response("Invalid request body or pagination parameters.", schema)}
+    schema = %{
+      "anyOf" => [
+        error(~w(invalid_input too_many_files version_too_many_files)),
+        shared_error()
+      ]
+    }
+
+    {"422",
+     response(
+       "Invalid request body or pagination parameters, more than 255 files in one request, or more than 511 files in one version.",
+       schema
+     )}
   end
 
   defp error_response("402"),
     do: {"402", response("Workspace document quota reached.", shared_error())}
 
-  defp error_response("413"),
-    do: {"413", response("Document or request body is too large.", shared_error())}
+  defp error_response("413") do
+    schema = %{"anyOf" => [error(~w(file_too_large version_too_large)), shared_error()]}
 
-  defp error_response("503"),
-    do: {"503", response("Document storage is temporarily unavailable.", shared_error())}
+    {"413",
+     response(
+       "A text file over 16 MB, a binary file over 15 MB, a version over 256 MB, or a document or request body that is too large.",
+       schema
+     )}
+  end
+
+  defp error_response("503") do
+    schema = %{"anyOf" => [error("storage_unavailable"), shared_error()]}
+    {"503", response("Document or file storage is temporarily unavailable.", schema)}
+  end
 
   defp error(code), do: object(%{"error" => error_details(code)})
+
+  defp error_details(codes) when is_list(codes),
+    do: object(%{"code" => %{"enum" => codes}, "message" => @string})
+
   defp error_details(code), do: object(%{"code" => %{"const" => code}, "message" => @string})
   defp shared_error, do: %{"$ref" => "#/components/schemas/Error"}
 

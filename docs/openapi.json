@@ -81,6 +81,60 @@
       }
     },
     "schemas": {
+      "BarkifactBinaryFile": {
+        "properties": {
+          "base64": {
+            "type": "string"
+          },
+          "contentType": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "path": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "size": {
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "base64",
+          "contentType",
+          "path",
+          "size"
+        ],
+        "type": "object"
+      },
+      "BarkifactBinaryFileInput": {
+        "description": "Standard padded base64. size is the decoded byte length. Stored as a media asset.",
+        "properties": {
+          "base64": {
+            "type": "string"
+          },
+          "contentType": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "path": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "size": {
+            "maximum": 15728640,
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "base64",
+          "contentType",
+          "path",
+          "size"
+        ],
+        "type": "object"
+      },
       "BarkifactCapabilities": {
         "oneOf": [
           {
@@ -479,8 +533,16 @@
           },
           "files": {
             "items": {
-              "$ref": "#/components/schemas/BarkifactTextFileInput"
+              "oneOf": [
+                {
+                  "$ref": "#/components/schemas/BarkifactTextFileInput"
+                },
+                {
+                  "$ref": "#/components/schemas/BarkifactBinaryFileInput"
+                }
+              ]
             },
+            "maxItems": 255,
             "type": "array"
           },
           "icon": {
@@ -599,6 +661,7 @@
         "type": "object"
       },
       "BarkifactTextFileInput": {
+        "description": "UTF-8 text. Up to 64 KB is stored inline, larger text as a media asset.",
         "properties": {
           "contentType": {
             "minLength": 1,
@@ -609,7 +672,7 @@
             "type": "string"
           },
           "size": {
-            "maximum": 65536,
+            "maximum": 16777216,
             "minimum": 0,
             "type": "integer"
           },
@@ -666,6 +729,9 @@
                       "$ref": "#/components/schemas/BarkifactTextFileInput"
                     },
                     {
+                      "$ref": "#/components/schemas/BarkifactBinaryFileInput"
+                    },
+                    {
                       "properties": {
                         "path": {
                           "minLength": 1,
@@ -683,6 +749,7 @@
                     }
                   ]
                 },
+                "maxItems": 255,
                 "type": "array"
               },
               {
@@ -699,7 +766,7 @@
                           "type": "string"
                         },
                         "size": {
-                          "maximum": 65536,
+                          "maximum": 16777216,
                           "minimum": 0,
                           "type": "integer"
                         },
@@ -715,10 +782,37 @@
                       "type": "object"
                     },
                     {
+                      "properties": {
+                        "base64": {
+                          "type": "string"
+                        },
+                        "contentType": {
+                          "minLength": 1,
+                          "type": "string"
+                        },
+                        "path": {
+                          "minLength": 1,
+                          "type": "string"
+                        },
+                        "size": {
+                          "maximum": 15728640,
+                          "minimum": 0,
+                          "type": "integer"
+                        }
+                      },
+                      "required": [
+                        "contentType",
+                        "size",
+                        "base64"
+                      ],
+                      "type": "object"
+                    },
+                    {
                       "type": "null"
                     }
                   ]
                 },
+                "maxProperties": 255,
                 "type": "object"
               }
             ]
@@ -3810,7 +3904,11 @@
                         "error": {
                           "properties": {
                             "code": {
-                              "const": "invalid_input"
+                              "enum": [
+                                "invalid_input",
+                                "too_many_files",
+                                "version_too_many_files"
+                              ]
                             },
                             "message": {
                               "type": "string"
@@ -3835,7 +3933,7 @@
                 }
               }
             },
-            "description": "Invalid request body or pagination parameters."
+            "description": "Invalid request body or pagination parameters, more than 255 files in one request, or more than 511 files in one version."
           },
           "429": {
             "$ref": "#/components/responses/RateLimited"
@@ -3984,23 +4082,16 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            },
-            "description": "Document or request body is too large."
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
                   "anyOf": [
                     {
                       "properties": {
                         "error": {
                           "properties": {
                             "code": {
-                              "const": "invalid_input"
+                              "enum": [
+                                "file_too_large",
+                                "version_too_large"
+                              ]
                             },
                             "message": {
                               "type": "string"
@@ -4025,7 +4116,48 @@
                 }
               }
             },
-            "description": "Invalid request body or pagination parameters."
+            "description": "A text file over 16 MB, a binary file over 15 MB, a version over 256 MB, or a document or request body that is too large."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "properties": {
+                        "error": {
+                          "properties": {
+                            "code": {
+                              "enum": [
+                                "invalid_input",
+                                "too_many_files",
+                                "version_too_many_files"
+                              ]
+                            },
+                            "message": {
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "code",
+                            "message"
+                          ],
+                          "type": "object"
+                        }
+                      },
+                      "required": [
+                        "error"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "$ref": "#/components/schemas/Error"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Invalid request body or pagination parameters, more than 255 files in one request, or more than 511 files in one version."
           },
           "429": {
             "$ref": "#/components/responses/RateLimited"
@@ -4034,11 +4166,38 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/Error"
+                  "anyOf": [
+                    {
+                      "properties": {
+                        "error": {
+                          "properties": {
+                            "code": {
+                              "const": "storage_unavailable"
+                            },
+                            "message": {
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "code",
+                            "message"
+                          ],
+                          "type": "object"
+                        }
+                      },
+                      "required": [
+                        "error"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "$ref": "#/components/schemas/Error"
+                    }
+                  ]
                 }
               }
             },
-            "description": "Document storage is temporarily unavailable."
+            "description": "Document or file storage is temporarily unavailable."
           }
         },
         "security": [
@@ -6526,11 +6685,38 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/Error"
+                  "anyOf": [
+                    {
+                      "properties": {
+                        "error": {
+                          "properties": {
+                            "code": {
+                              "const": "storage_unavailable"
+                            },
+                            "message": {
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "code",
+                            "message"
+                          ],
+                          "type": "object"
+                        }
+                      },
+                      "required": [
+                        "error"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "$ref": "#/components/schemas/Error"
+                    }
+                  ]
                 }
               }
             },
-            "description": "Document storage is temporarily unavailable."
+            "description": "Document or file storage is temporarily unavailable."
           }
         },
         "security": [
@@ -6583,7 +6769,7 @@
             }
           },
           {
-            "description": "Return one file at this relative path.",
+            "description": "Return one file at this relative path. UTF-8 text without null bytes comes back as text, other bytes as base64.",
             "in": "query",
             "name": "path",
             "required": false,
@@ -6604,6 +6790,9 @@
                     },
                     {
                       "$ref": "#/components/schemas/BarkifactTextFile"
+                    },
+                    {
+                      "$ref": "#/components/schemas/BarkifactBinaryFile"
                     }
                   ]
                 }
@@ -6649,6 +6838,43 @@
           },
           "429": {
             "$ref": "#/components/responses/RateLimited"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "properties": {
+                        "error": {
+                          "properties": {
+                            "code": {
+                              "const": "storage_unavailable"
+                            },
+                            "message": {
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "code",
+                            "message"
+                          ],
+                          "type": "object"
+                        }
+                      },
+                      "required": [
+                        "error"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "$ref": "#/components/schemas/Error"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Document or file storage is temporarily unavailable."
           }
         },
         "security": [
@@ -6802,23 +7028,16 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            },
-            "description": "Document or request body is too large."
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
                   "anyOf": [
                     {
                       "properties": {
                         "error": {
                           "properties": {
                             "code": {
-                              "const": "invalid_input"
+                              "enum": [
+                                "file_too_large",
+                                "version_too_large"
+                              ]
                             },
                             "message": {
                               "type": "string"
@@ -6843,7 +7062,48 @@
                 }
               }
             },
-            "description": "Invalid request body or pagination parameters."
+            "description": "A text file over 16 MB, a binary file over 15 MB, a version over 256 MB, or a document or request body that is too large."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "properties": {
+                        "error": {
+                          "properties": {
+                            "code": {
+                              "enum": [
+                                "invalid_input",
+                                "too_many_files",
+                                "version_too_many_files"
+                              ]
+                            },
+                            "message": {
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "code",
+                            "message"
+                          ],
+                          "type": "object"
+                        }
+                      },
+                      "required": [
+                        "error"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "$ref": "#/components/schemas/Error"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Invalid request body or pagination parameters, more than 255 files in one request, or more than 511 files in one version."
           },
           "429": {
             "$ref": "#/components/responses/RateLimited"
@@ -6852,11 +7112,38 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/Error"
+                  "anyOf": [
+                    {
+                      "properties": {
+                        "error": {
+                          "properties": {
+                            "code": {
+                              "const": "storage_unavailable"
+                            },
+                            "message": {
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "code",
+                            "message"
+                          ],
+                          "type": "object"
+                        }
+                      },
+                      "required": [
+                        "error"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "$ref": "#/components/schemas/Error"
+                    }
+                  ]
                 }
               }
             },
-            "description": "Document storage is temporarily unavailable."
+            "description": "Document or file storage is temporarily unavailable."
           }
         },
         "security": [

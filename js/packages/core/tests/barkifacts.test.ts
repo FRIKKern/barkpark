@@ -9,7 +9,10 @@ import {
   BarkparkValidationError,
   createClient,
   isBarkparkError,
+  type BarkifactBinaryFile,
   type BarkifactDetail,
+  type BarkifactFileContent,
+  type BarkifactFileInput,
   type BarkifactPublishInput,
   type BarkifactUpdateInput,
   type BarkifactsClient,
@@ -191,6 +194,34 @@ it('reads details and encodes the file path as one query parameter', async () =>
     ['dataset', 'production'],
   ])
   expect(fetch.mock.calls[1]![1]?.method).toBe('GET')
+})
+
+it('publishes base64 files and reads either text or base64 back', async () => {
+  const { client, fetch } = setup()
+  const binary = { path: 'img/dot.png', contentType: 'image/png', size: 3, base64: 'AQID' }
+  const input = { entry, files: [file, binary] }
+  fetch
+    .mockResolvedValueOnce(Response.json(receipt, { status: 201 }))
+    .mockResolvedValueOnce(Response.json(binary))
+
+  expectTypeOf(input).toExtend<BarkifactPublishInput>()
+  expectTypeOf<{
+    ifRev: string
+    files: { 'a.bin': Omit<BarkifactBinaryFile, 'path'> }
+  }>().toExtend<BarkifactUpdateInput>()
+  expectTypeOf<{
+    path: string
+    contentType: string
+    size: number
+    assetRef: string
+  }>().not.toExtend<BarkifactFileInput>()
+  expectTypeOf<
+    BarkifactsClient['readFile']
+  >().returns.resolves.toEqualTypeOf<BarkifactFileContent>()
+
+  await expect(client.barkifacts.publish(input)).resolves.toEqual(receipt)
+  expect(JSON.parse(String(fetch.mock.calls[0]![1]?.body))).toEqual(input)
+  await expect(client.barkifacts.readFile(id, binary.path)).resolves.toEqual(binary)
 })
 
 it('lists a default page, then sends the requested limit and opaque cursor', async () => {
