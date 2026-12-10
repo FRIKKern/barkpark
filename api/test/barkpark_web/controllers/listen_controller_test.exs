@@ -314,22 +314,43 @@ defmodule BarkparkWeb.ListenControllerTest do
       assert admin_result["_id"] == doc.doc_id
     end
 
-    test "a genuine delete (row gone) of an owner_scoped doc still redacts the snapshot, not :drop",
-         %{user_b: b} do
+    # barkpark#36447 R2: a genuine delete (row gone) of an owner_scoped doc
+    # reaches ONLY its owner (the event's `owner_id`) and callers who see every
+    # owner. It used to reach every subscriber as a redacted snapshot, which
+    # told another member the type, the id and, for a publish, the published id.
+    test "a genuine delete (row gone) of an owner_scoped doc reaches its owner, and no one else",
+         %{user_a: a, user_b: b} do
       snapshot = %{"_id" => "drafts.gone-owned", "_type" => @owned_type, "title" => "G"}
-      ev = %{doc_id: "drafts.gone-owned", type: @owned_type, document: snapshot}
+      ev = %{doc_id: "drafts.gone-owned", type: @owned_type, document: snapshot, owner_id: a}
 
-      # No row exists for this id → it's a delete, not an ACL denial → redact +
-      # forward (owner_scoped_denied?/3 requires the row to still be present).
-      result =
+      as = fn user ->
         ListenController.redacted_result(
           ev,
           @dataset,
-          CallerContext.from_user(b),
-          caller_context: CallerContext.from_user(b)
+          CallerContext.from_user(user),
+          caller_context: CallerContext.from_user(user)
         )
+      end
 
-      assert result["title"] == "G"
+      # The owner still learns of their own delete (redacted snapshot).
+      assert as.(a)["title"] == "G"
+      # Another member gets nothing.
+      assert as.(b) == :drop
+      # A caller who sees every owner still gets it.
+      assert ListenController.redacted_result(ev, @dataset, admin(), caller_context: admin())[
+               "title"
+             ] == "G"
+
+      # An event from before mutation_events.owner_id existed: owner unknown,
+      # so only the see-all caller gets it (fail closed).
+      legacy = Map.delete(ev, :owner_id)
+
+      assert ListenController.redacted_result(
+               legacy,
+               @dataset,
+               CallerContext.from_user(a),
+               caller_context: CallerContext.from_user(a)
+             ) == :drop
     end
   end
 

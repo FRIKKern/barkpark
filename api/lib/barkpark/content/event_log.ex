@@ -190,9 +190,14 @@ defmodule Barkpark.Content.EventLog do
 
     page = Enum.take(rows, limit)
 
+    # A document is unique by (doc_id, type, dataset leaf), and a flat feed
+    # spans every project of the workspace, so the collapse key carries all of
+    # them: the same id in two projects, or with two types, is two documents.
     events =
       page
-      |> Enum.reduce(%{}, fn e, acc -> Map.put(acc, e.doc_id, e) end)
+      |> Enum.reduce(%{}, fn e, acc ->
+        Map.put(acc, {e.project_id, e.dataset_id, e.type, e.doc_id}, e)
+      end)
       |> Map.values()
       |> Enum.sort_by(& &1.id)
 
@@ -252,23 +257,22 @@ defmodule Barkpark.Content.EventLog do
   end
 
   @doc """
-  `document_present?/2` held to one workspace (`nil`: the shared layer), so a
-  same-named document in another tenant's same-named dataset never answers for
-  this one. The changes cursor's `deleted` flag reads it.
+  Whether the document an event describes still exists: the same `doc_id`
+  and `type` in the event's own workspace, project and dataset leaf (`nil`
+  workspace or project: the shared layer or a project-less row). Never
+  answered by a same-named document of another tenant, project or type. The
+  changes cursor's `deleted` flag reads it (barkpark#36447).
   """
-  def document_present?(doc_id, dataset, nil) do
-    Repo.exists?(
-      from(d in Document,
-        where: d.doc_id == ^doc_id and d.dataset == ^dataset and is_nil(d.workspace_id)
-      )
+  def event_document_present?(%MutationEvent{} = e) do
+    from(d in Document,
+      where: d.doc_id == ^e.doc_id and d.dataset == ^e.dataset and d.type == ^e.type
     )
+    |> match_column(:workspace_id, e.workspace_id)
+    |> match_column(:project_id, e.project_id)
+    |> then(fn q -> if e.dataset_id, do: match_column(q, :dataset_id, e.dataset_id), else: q end)
+    |> Repo.exists?()
   end
 
-  def document_present?(doc_id, dataset, workspace_id) do
-    Repo.exists?(
-      from(d in Document,
-        where: d.doc_id == ^doc_id and d.dataset == ^dataset and d.workspace_id == ^workspace_id
-      )
-    )
-  end
+  defp match_column(query, field, nil), do: where(query, [d], is_nil(field(d, ^field)))
+  defp match_column(query, field, value), do: where(query, [d], field(d, ^field) == ^value)
 end

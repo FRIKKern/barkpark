@@ -571,6 +571,17 @@ defmodule Barkpark.Api.OpenApi do
     |> put_in(["201", "description"], "Personal access token created.")
   end
 
+  defp responses_for(%{"id" => "doc.changes"} = cmd, template) do
+    cmd
+    |> default_responses(template)
+    |> Map.put(
+      "400",
+      err_resp(
+        "malformed: ?since or ?limit is not a whole number, or ?since is past the largest cursor."
+      )
+    )
+  end
+
   defp responses_for(cmd, template), do: default_responses(cmd, template)
 
   defp default_responses(cmd, template, status \\ "200") do
@@ -596,6 +607,49 @@ defmodule Barkpark.Api.OpenApi do
   # field the manifest never declared. Keyed by command id; add a row when a
   # verb answers a receipt shape, never widen the default.
   @receipt_schemas %{
+    "doc.changes" => %{
+      "type" => "object",
+      "required" => ["changes", "count", "limit", "since", "cursor", "has_more"],
+      "properties" => %{
+        "changes" => %{
+          "type" => "array",
+          "items" => %{
+            "type" => "object",
+            "required" => [
+              "doc_id",
+              "type",
+              "project_id",
+              "mutation",
+              "rev",
+              "previous_rev",
+              "deleted",
+              "cursor",
+              "timestamp"
+            ],
+            "properties" => %{
+              "doc_id" => %{"type" => "string"},
+              "type" => %{"type" => "string"},
+              "project_id" => %{"type" => ["string", "null"], "format" => "uuid"},
+              "mutation" => %{"type" => "string"},
+              "rev" => %{"type" => ["string", "null"]},
+              "previous_rev" => %{"type" => ["string", "null"]},
+              "deleted" => %{"type" => "boolean"},
+              "cursor" => %{"type" => "string"},
+              "timestamp" => %{"type" => "string", "format" => "date-time"}
+            }
+          }
+        },
+        "count" => %{"type" => "integer", "minimum" => 0},
+        "limit" => %{"type" => "integer", "minimum" => 1, "maximum" => 200},
+        "since" => %{"type" => "string"},
+        "cursor" => %{
+          "type" => "string",
+          "description" => "The last event this page scanned; send it back as ?since=."
+        },
+        "has_more" => %{"type" => "boolean"}
+      },
+      "additionalProperties" => false
+    },
     "bulldocs.render" => %{
       "type" => "object",
       "required" => ["html"],

@@ -11,6 +11,10 @@ defmodule Barkpark.Content.MutationEvent do
     field :rev, :string
     field :previous_rev, :string
     field :document, :map
+    # The row's owner on an `owner_scoped` type (nil otherwise, and on events
+    # written before the column). The only record of it once the row is gone:
+    # `ListenController.redacted_result/4` holds a tombstone to it.
+    field :owner_id, :binary_id
 
     # Origin tag (P2 push). Local writes carry "api"/"studio"/"cli"/"worker";
     # PULL-applied writes carry "sync" so the push outbox EXCLUDES them

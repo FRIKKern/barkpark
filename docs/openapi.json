@@ -5664,11 +5664,108 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/Document"
+                  "additionalProperties": false,
+                  "properties": {
+                    "changes": {
+                      "items": {
+                        "properties": {
+                          "cursor": {
+                            "type": "string"
+                          },
+                          "deleted": {
+                            "type": "boolean"
+                          },
+                          "doc_id": {
+                            "type": "string"
+                          },
+                          "mutation": {
+                            "type": "string"
+                          },
+                          "previous_rev": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
+                          "project_id": {
+                            "format": "uuid",
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
+                          "rev": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
+                          "timestamp": {
+                            "format": "date-time",
+                            "type": "string"
+                          },
+                          "type": {
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "doc_id",
+                          "type",
+                          "project_id",
+                          "mutation",
+                          "rev",
+                          "previous_rev",
+                          "deleted",
+                          "cursor",
+                          "timestamp"
+                        ],
+                        "type": "object"
+                      },
+                      "type": "array"
+                    },
+                    "count": {
+                      "minimum": 0,
+                      "type": "integer"
+                    },
+                    "cursor": {
+                      "description": "The last event this page scanned; send it back as ?since=.",
+                      "type": "string"
+                    },
+                    "has_more": {
+                      "type": "boolean"
+                    },
+                    "limit": {
+                      "maximum": 200,
+                      "minimum": 1,
+                      "type": "integer"
+                    },
+                    "since": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "changes",
+                    "count",
+                    "limit",
+                    "since",
+                    "cursor",
+                    "has_more"
+                  ],
+                  "type": "object"
                 }
               }
             },
             "description": "Success."
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "malformed: ?since or ?limit is not a whole number, or ?since is past the largest cursor."
           },
           "401": {
             "$ref": "#/components/responses/Unauthorized"
@@ -25174,11 +25271,108 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/Document"
+                  "additionalProperties": false,
+                  "properties": {
+                    "changes": {
+                      "items": {
+                        "properties": {
+                          "cursor": {
+                            "type": "string"
+                          },
+                          "deleted": {
+                            "type": "boolean"
+                          },
+                          "doc_id": {
+                            "type": "string"
+                          },
+                          "mutation": {
+                            "type": "string"
+                          },
+                          "previous_rev": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
+                          "project_id": {
+                            "format": "uuid",
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
+                          "rev": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
+                          "timestamp": {
+                            "format": "date-time",
+                            "type": "string"
+                          },
+                          "type": {
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "doc_id",
+                          "type",
+                          "project_id",
+                          "mutation",
+                          "rev",
+                          "previous_rev",
+                          "deleted",
+                          "cursor",
+                          "timestamp"
+                        ],
+                        "type": "object"
+                      },
+                      "type": "array"
+                    },
+                    "count": {
+                      "minimum": 0,
+                      "type": "integer"
+                    },
+                    "cursor": {
+                      "description": "The last event this page scanned; send it back as ?since=.",
+                      "type": "string"
+                    },
+                    "has_more": {
+                      "type": "boolean"
+                    },
+                    "limit": {
+                      "maximum": 200,
+                      "minimum": 1,
+                      "type": "integer"
+                    },
+                    "since": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "changes",
+                    "count",
+                    "limit",
+                    "since",
+                    "cursor",
+                    "has_more"
+                  ],
+                  "type": "object"
                 }
               }
             },
             "description": "Success."
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "malformed: ?since or ?limit is not a whole number, or ?since is past the largest cursor."
           },
           "401": {
             "$ref": "#/components/responses/Unauthorized"
