@@ -18,8 +18,8 @@ defmodule Barkpark.Content.Query do
 
   import Ecto.Query
   alias Barkpark.Repo
-  alias Barkpark.Content.{Document, DraftId, Schema, TagDocsPage, Today}
-  alias Barkpark.Content.Query.{DraftShadow, StructuralReferences}
+  alias Barkpark.Content.{BoundBodyQuery, Document, DraftId, Schema, TagDocsPage, Today}
+  alias Barkpark.Content.Query.{DraftShadow, Order, StructuralReferences}
 
   import Barkpark.Content.WriteScope, only: [scope_to_dataset: 3]
 
@@ -135,9 +135,16 @@ defmodule Barkpark.Content.Query do
     perspective = Keyword.get(opts, :perspective, :raw)
     filter_map = Keyword.get(opts, :filter_map, %{})
     offset = opts |> Keyword.get(:offset, 0) |> max(0) |> min(@max_offset)
-    order = opts |> Keyword.get(:order, :updated_at_desc) |> with_collation(opts[:collation])
+
+    order =
+      opts |> Keyword.get(:order, :updated_at_desc) |> Order.with_collation(opts[:collation])
 
     keys = Keyword.get(opts, :content_keys)
+
+    order =
+      {order,
+       BoundBodyQuery.masked_content(type, dataset, opts, BoundBodyQuery.order_fields(order))}
+
     base = base_query(type, dataset, filter_map, opts)
 
     cond do
@@ -599,26 +606,27 @@ defmodule Barkpark.Content.Query do
   # an inlined cut is evaluated once per reference. Each spec then turns the
   # cut into labels: a value facet its distinct values, a range facet its
   # bucket number. A query per facet kind ran the filtered match once each.
-  # `title` and `status` live in their own columns, not in `content` (the
-  # writer promotes them), so the cut reads those two from the columns.
+  # The cut takes `title` and the lifecycle `status` from their columns.
   defp facet_query(type, dataset, opts, specs) do
     keys = Enum.map(specs, &elem(&1, 0))
 
-    cut =
-      type
-      |> matched_query(dataset, opts)
-      |> select([d], %{
-        c:
-          fragment(
-            "(SELECT coalesce(jsonb_object_agg(k, s.c -> k) FILTER (WHERE jsonb_exists(s.c, k)), '{}'::jsonb) FROM (SELECT ? #> '{}' AS c OFFSET 0) AS s, unnest(?::text[]) AS k) || jsonb_strip_nulls(jsonb_build_object('title', CASE WHEN 'title' = ANY(?) THEN ? END, 'status', CASE WHEN 'status' = ANY(?) THEN ? END))",
-            d.content,
-            type(^Enum.uniq(keys), {:array, :string}),
-            type(^keys, {:array, :string}),
-            d.title,
-            type(^keys, {:array, :string}),
-            d.status
-          )
-      })
+    content = BoundBodyQuery.masked_content(type, dataset, opts, keys)
+
+    facet_content =
+      dynamic(
+        [d],
+        fragment(
+          "(SELECT coalesce(jsonb_object_agg(k, s.c -> k) FILTER (WHERE jsonb_exists(s.c, k)), '{}'::jsonb) FROM (SELECT ? #> '{}' AS c OFFSET 0) AS s, unnest(?::text[]) AS k) || jsonb_strip_nulls(jsonb_build_object('title', CASE WHEN 'title' = ANY(?) THEN ? END, 'status', CASE WHEN 'status' = ANY(?) THEN ? END))",
+          ^content,
+          type(^Enum.uniq(keys), {:array, :string}),
+          type(^keys, {:array, :string}),
+          d.title,
+          type(^keys, {:array, :string}),
+          d.status
+        )
+      )
+
+    cut = select(matched_query(type, dataset, opts), ^%{c: facet_content})
 
     # One branch per spec over the cut, so a scalar value never pays for the
     # per-row array walk: scalars group directly, only array values go
@@ -763,39 +771,31 @@ defmodule Barkpark.Content.Query do
 
   # The matched rows, one per logical document, as a plain `Document` query.
   defp collapse_rows(type, dataset, opts) do
-    case Keyword.get(opts, :perspective, :raw) do
-      :drafts ->
-        merged = matched_query(type, dataset, Keyword.delete(opts, :collapse))
-        from(d in Document, where: d.id in subquery(select(merged, [m], m.id)))
+    matched = matched_query(type, dataset, Keyword.delete(opts, :collapse))
 
-      _ ->
-        matched_query(type, dataset, Keyword.delete(opts, :collapse))
-    end
+    if opts[:perspective] == :drafts,
+      do: from(d in Document, where: d.id in subquery(select(matched, [m], m.id))),
+      else: matched
   end
 
   # The group representatives. `distinct` on an expression makes Ecto emit
   # DISTINCT ON (key) and prepend the same key, with the same parameter, to the
   # ORDER BY, so the first row of each group by `order` is the one kept.
   defp collapsed_query(type, dataset, opts, field) do
-    order = opts |> Keyword.get(:order, :updated_at_desc) |> with_collation(opts[:collation])
+    order =
+      opts |> Keyword.get(:order, :updated_at_desc) |> Order.with_collation(opts[:collation])
+
+    content =
+      BoundBodyQuery.masked_content(type, dataset, opts, BoundBodyQuery.order_fields(order))
+
+    key = collapse_key(type, dataset, opts, field)
 
     reps =
       type
       |> collapse_rows(dataset, opts)
-      |> apply_order(order)
+      |> Order.sort({order, content})
       |> order_by([d], asc: d.id)
-      |> distinct(
-        [d],
-        fragment(
-          "coalesce(CASE ? WHEN 'title' THEN ? WHEN 'status' THEN ? ELSE ? ->> ? END, ?::text)",
-          ^field,
-          d.title,
-          d.status,
-          d.content,
-          ^field,
-          d.id
-        )
-      )
+      |> distinct(^[asc: key])
       |> select([d], d.id)
 
     from(d in Document, where: d.id in subquery(reps))
@@ -814,41 +814,35 @@ defmodule Barkpark.Content.Query do
   def collapse_counts(type, dataset, opts, ids) do
     field = Keyword.fetch!(opts, :collapse)
 
-    keyed =
-      type
-      |> collapse_rows(dataset, opts)
-      |> select([d], %{
-        key:
-          fragment(
-            "coalesce(CASE ? WHEN 'title' THEN ? WHEN 'status' THEN ? ELSE ? ->> ? END, ?::text)",
-            ^field,
-            d.title,
-            d.status,
-            d.content,
-            ^field,
-            d.id
-          )
-      })
+    key = collapse_key(type, dataset, opts, field)
+    keyed = select(collapse_rows(type, dataset, opts), ^%{key: key})
 
     from(p in Document,
       where: p.id in ^ids,
       join: r in subquery(keyed),
-      on:
-        r.key ==
-          fragment(
-            "coalesce(CASE ? WHEN 'title' THEN ? WHEN 'status' THEN ? ELSE ? ->> ? END, ?::text)",
-            ^field,
-            p.title,
-            p.status,
-            p.content,
-            ^field,
-            p.id
-          ),
+      on: ^dynamic([p, r], r.key == ^key),
       group_by: p.id,
       select: {p.id, count()}
     )
     |> Repo.all()
     |> Map.new()
+  end
+
+  defp collapse_key(type, dataset, opts, field) do
+    content = BoundBodyQuery.masked_content(type, dataset, opts, [field])
+
+    dynamic(
+      [d],
+      fragment(
+        "coalesce('value:' || CASE ? WHEN 'title' THEN ? WHEN 'status' THEN ? ELSE ? ->> ? END, 'id:' || ?::text)",
+        ^field,
+        d.title,
+        d.status,
+        ^content,
+        ^field,
+        d.id
+      )
+    )
   end
 
   @doc """
@@ -1132,7 +1126,7 @@ defmodule Barkpark.Content.Query do
        Enum.filter(
          schema.fields || [],
          &(is_binary(&1["name"]) and link_field?(&1) and
-             Barkpark.Content.Envelope.field_readable?(schema, &1["name"], ctx))
+             Barkpark.Content.Envelope.content_field_readable?(schema, &1["name"], ctx))
        )}
     end)
     |> Enum.reject(fn {_schema, fields} -> fields == [] end)
@@ -1326,7 +1320,7 @@ defmodule Barkpark.Content.Query do
       %{"name" => name} = field when is_binary(name) ->
         dotted = Enum.join(Enum.map(path, &elem(&1, 0)) ++ [name], ".")
 
-        if Barkpark.Content.Envelope.field_readable?(schema, dotted, ctx),
+        if Barkpark.Content.Envelope.content_field_readable?(schema, dotted, ctx),
           do: field_probes(schema, field, path ++ [{name, false}], ctx),
           else: []
 
@@ -1549,7 +1543,7 @@ defmodule Barkpark.Content.Query do
   defp list_linear(query, perspective, order, limit, offset, keys) do
     query
     |> apply_perspective(perspective)
-    |> apply_order(order)
+    |> Order.sort(order)
     # Stable pagination: append the binary_id PK as a final unique tiebreaker so
     # the sort is TOTAL. Without it, rows that tie on the primary sort key (common
     # for low-cardinality sorts — status, a category, even title) have an
@@ -1590,7 +1584,7 @@ defmodule Barkpark.Content.Query do
 
     page_ids =
       from(d in subquery(inner))
-      |> apply_order(order)
+      |> Order.sort(order)
       # Stable pagination — same total-order tiebreaker as list_linear. The inner
       # DISTINCT collapses each logical doc to a single row, so its `id` is unique
       # here; appending it makes the outer sort total so LIMIT/OFFSET pages never
@@ -1601,7 +1595,7 @@ defmodule Barkpark.Content.Query do
       |> select([d], d.id)
 
     from(d in Document, where: d.id in subquery(page_ids))
-    |> apply_order(order)
+    |> Order.sort(order)
     |> order_by([d], asc: d.id)
     |> select_content_keys(keys)
     |> Repo.all()
@@ -1612,9 +1606,9 @@ defmodule Barkpark.Content.Query do
   # `content` only when the order names a content field.
   @merge_sort_base [:id, :doc_id, :dataset_id, :updated_at, :inserted_at, :title, :status]
 
-  defp merge_sort_fields(order) do
+  defp merge_sort_fields({order, _content}) do
     if order |> List.wrap() |> Enum.any?(&content_order?/1),
-      do: [:content | @merge_sort_base],
+      do: [:content, :owner_id | @merge_sort_base],
       else: @merge_sort_base
   end
 
@@ -1628,7 +1622,7 @@ defmodule Barkpark.Content.Query do
   caller adds its own tiebreak.
   """
   def apply_list_order(query, order, collation),
-    do: apply_order(query, with_collation(order, collation))
+    do: Order.sort(query, {Order.with_collation(order, collation), dynamic([d], d.content)})
 
   defp apply_perspective(query, :published) do
     prefix = DraftId.drafts_prefix() <> "%"
@@ -1723,7 +1717,7 @@ defmodule Barkpark.Content.Query do
     "title" =>
       ~w(eq neq in nin contains notContains startsWith endsWith gt gte lt lte is has hasStrong
          neqOrMissing),
-    "status" => ~w(eq neq in nin contains startsWith endsWith is),
+    "status" => ~w(eq neq in nin contains startsWith endsWith is neqOrMissing),
     "doc_id" => ~w(eq neq in nin contains startsWith endsWith),
     "_id" => ~w(eq neq in nin contains startsWith endsWith),
     "type" => ~w(eq neq in nin contains startsWith endsWith),
@@ -1976,7 +1970,11 @@ defmodule Barkpark.Content.Query do
     end
 
     {groups, map} = Map.pop(map, "$or")
-    query = apply_or_groups(query, groups, type, dataset, opts)
+
+    query =
+      query
+      |> BoundBodyQuery.scope(type, dataset, Keyword.put(opts, :filter_map, map))
+      |> apply_or_groups(groups, type, dataset, opts)
 
     map =
       Today.in_filter(map, opts)
@@ -2643,17 +2641,15 @@ defmodule Barkpark.Content.Query do
     do: where(query, [d], d.status not in ^vs)
 
   defp apply_field_op(query, "status", "neq", v), do: where(query, [d], d.status != ^v)
+
+  defp apply_field_op(query, "status", "neqOrMissing", v),
+    do: where(query, [d], fragment("? IS DISTINCT FROM ?", d.status, ^v))
+
   defp apply_field_op(query, "status", "is", "null"), do: where(query, [d], is_nil(d.status))
 
   defp apply_field_op(query, "status", "is", "notnull"),
     do: where(query, [d], not is_nil(d.status))
 
-  # WIDENED (gfr-w1-per-field-op-table). `status` is a PROMOTED COLUMN, so these
-  # three fell through to the generic JSONB arm and read `content->>'status'` —
-  # a key that does not exist on a column-backed field — returning 0 rows at
-  # 200 OK. Same `ilike` idiom as `title`, which has carried the full set all
-  # along; widening beats refusing here because the op is meaningful on the
-  # column and a working filter is what the caller asked for.
   defp apply_field_op(query, "status", "contains", v),
     do: where(query, [d], ilike(d.status, ^like_contains(v)))
 
@@ -3497,118 +3493,7 @@ defmodule Barkpark.Content.Query do
     |> String.split(".")
   end
 
-  # Locale-aware text order (task-4973be61eff3bbe5). Without `:collation` the
-  # database collation decides `title:asc`; on the Gyldendal instance
-  # (gyl.barkpark.cloud) that files Å under A and Ø under O and skips leading
-  # punctuation, which is wrong for a Norwegian catalogue, and a client cannot
-  # re-sort across server-side pages. A
-  # collation is a SQL identifier, never a bound parameter, so the accepted
-  # values are this allowlist and each compiles to its own literal fragment in
-  # `apply_order/2`. The ICU collations ship with any PostgreSQL built with ICU.
-  @order_collations [{"nb", "nb-x-icu"}, {"nn", "nn-x-icu"}]
-
-  @doc "The accepted `:collation` values, as `?collation=` spells them."
-  def order_collations, do: Enum.map(@order_collations, &elem(&1, 0))
-
-  # Only content-field terms are text; `_updatedAt`, `_createdAt` and the view
-  # counts keep their order whatever the collation.
-  defp with_collation(order, nil), do: order
-
-  defp with_collation(specs, collation) when is_list(specs),
-    do: Enum.map(specs, &with_collation(&1, collation))
-
-  # An id is an identifier, not language: no collation (task-7432da7989196de0).
-  defp with_collation({:field, "_id", _dir} = spec, _collation), do: spec
-  defp with_collation({:field, field, dir}, collation), do: {:field, field, dir, collation}
-  defp with_collation(other, _collation), do: other
-
-  # Multi-field sort: a list of specs applied in order. Ecto's order_by accumulates
-  # across calls, so reducing builds primary, then secondary tiebreak, etc.
-  defp apply_order(q, specs) when is_list(specs),
-    do: Enum.reduce(specs, q, fn spec, acc -> apply_order(acc, spec) end)
-
-  defp apply_order(q, :updated_at_desc), do: order_by(q, [d], desc: d.updated_at)
-  defp apply_order(q, :updated_at_asc), do: order_by(q, [d], asc: d.updated_at)
-  defp apply_order(q, :created_at_desc), do: order_by(q, [d], desc: d.inserted_at)
-  defp apply_order(q, :created_at_asc), do: order_by(q, [d], asc: d.inserted_at)
-
-  # View counts (task-5feac4e826cff9a5): `_views7d`, `_views30d` and
-  # `_popularity` (alias `popularity`) sort by the document's row in
-  # `document_popularity`, 0 without one. A draft sorts by its published id.
-  defp apply_order(q, {:views, column, dir}) do
-    q
-    |> Barkpark.Search.Views.join_popularity(false)
-    |> order_by(^[{dir, Barkpark.Search.Views.joined_value(column)}])
-  end
-
-  # Content-field ordering: `title`/`status` are promoted columns (mirroring the
-  # filter ops above); every other field sorts by its JSONB value. `field` rides
-  # as a bound parameter in the fragment, so it is injection-safe.
-  # `_id` sorts by the `doc_id` column (task-7432da7989196de0): the stable key
-  # a caller pages by, as in Sanity's `order(_id asc)`.
-  defp apply_order(q, {:field, "_id", dir}), do: order_by(q, [d], [{^dir, d.doc_id}])
-  defp apply_order(q, {:field, "title", dir}), do: order_by(q, [d], [{^dir, d.title}])
-  defp apply_order(q, {:field, "status", dir}), do: order_by(q, [d], [{^dir, d.status}])
-
-  # Numeric-aware: a JSONB `->>` value is TEXT, so ordering it sorts lexically
-  # ("10" before "9"). The primary key casts JSON-number values to numeric (NULL
-  # for non-numbers, via the typeof-guarded CASE — no cast errors), so number
-  # fields sort numerically; the text secondary orders everything else (a string
-  # field's primary key is all-NULL, so it falls through to text — no regression).
-  defp apply_order(q, {:field, field, dir}) do
-    segs = nested_segments(field)
-
-    order_by(q, [d], [
-      {^dir,
-       fragment(
-         "CASE WHEN jsonb_typeof(jsonb_extract_path(?, VARIADIC ?)) = 'number' THEN (jsonb_extract_path_text(?, VARIADIC ?))::numeric END",
-         d.content,
-         ^segs,
-         d.content,
-         ^segs
-       )},
-      {^dir, fragment("jsonb_extract_path_text(?, VARIADIC ?)", d.content, ^segs)}
-    ])
-  end
-
-  # The same three shapes under a named collation: the promoted columns and the
-  # text key of a content field are collated; the numeric key is not text.
-  for {name, collation} <- @order_collations do
-    collated = "(?) COLLATE \"#{collation}\""
-    collated_path = "(jsonb_extract_path_text(?, VARIADIC ?)) COLLATE \"#{collation}\""
-
-    defp apply_order(q, {:field, "title", dir, unquote(name)}),
-      do: order_by(q, [d], [{^dir, fragment(unquote(collated), d.title)}])
-
-    defp apply_order(q, {:field, "status", dir, unquote(name)}),
-      do: order_by(q, [d], [{^dir, fragment(unquote(collated), d.status)}])
-
-    defp apply_order(q, {:field, field, dir, unquote(name)}) do
-      segs = nested_segments(field)
-
-      order_by(q, [d], [
-        {^dir,
-         fragment(
-           "CASE WHEN jsonb_typeof(jsonb_extract_path(?, VARIADIC ?)) = 'number' THEN (jsonb_extract_path_text(?, VARIADIC ?))::numeric END",
-           d.content,
-           ^segs,
-           d.content,
-           ^segs
-         )},
-        {^dir, fragment(unquote(collated_path), d.content, ^segs)}
-      ])
-    end
-  end
-
-  # Fail LOUD on an unsupported order term, mirroring InvalidFilterError's
-  # precedent for an unsupported FILTER (an unsupported SORT is the same
-  # defect class) and the identical-shaped fail-loud catch-all already at
-  # `Barkpark.Tasks.Queue.apply_order/2`. This catch-all used to silently
-  # default to `updated_at desc` for ANY unrecognised term — unreachable from
-  # the HTTP door (QueryController normalises `?order=` and 422s a bad spec
-  # before the query is ever built), but latent for any other caller that
-  # passes a raw `:order` option straight through `list_documents_page/3`.
-  defp apply_order(_q, other), do: raise(ArgumentError, "unsupported order: #{inspect(other)}")
+  defdelegate order_collations(), to: Order
 
   @doc """
   Fetch a single document by `{doc_id, type, dataset}`.
@@ -3656,12 +3541,16 @@ defmodule Barkpark.Content.Query do
     |> scope_to_workspace_or_global(workspace_id, project_id)
     |> maybe_scope_to_owner(type, dataset, opts)
     |> maybe_scope_to_grants(opts)
+    |> maybe_lock_document(opts[:for_update])
     |> Repo.one()
     |> case do
       nil -> {:error, :not_found}
       doc -> {:ok, doc}
     end
   end
+
+  defp maybe_lock_document(query, true), do: lock(query, "FOR UPDATE")
+  defp maybe_lock_document(query, _), do: query
 
   @doc """
   The type of the document `doc_id` names in `dataset`, under the caller's

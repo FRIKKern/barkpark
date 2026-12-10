@@ -35,6 +35,7 @@ defmodule BarkparkWeb.Studio.DeskLive do
 
   use BarkparkWeb, :live_view
 
+  alias Barkpark.Content.CallerContext
   alias BarkparkWeb.Studio.Caps
   alias Barkpark.Structure
   alias BarkparkWeb.ScopeHelpers
@@ -42,6 +43,7 @@ defmodule BarkparkWeb.Studio.DeskLive do
   alias BarkparkWeb.Studio.Desk.CommentsPanel
   alias BarkparkWeb.Studio.Desk.DocClip
   alias BarkparkWeb.Studio.Desk.DocFrame
+  alias BarkparkWeb.Studio.Desk.DocStatus
   alias BarkparkWeb.Studio.Desk.DocUndo
   alias BarkparkWeb.Studio.Desk.EditorBuild
   alias BarkparkWeb.Studio.Desk.EditorHost
@@ -148,7 +150,7 @@ defmodule BarkparkWeb.Studio.DeskLive do
         :editor_rejoin_form,
         RejoinForm.from_params(connected?(socket) && get_connect_params(socket))
       )
-      |> assign(:desk_publish?, publish_allowed?(socket.assigns))
+      |> assign(:desk_publish?, false)
       |> Bulk.init()
       # The navbar's Tasks sidebar (`TasksPanel`): offered while the Tasks
       # plugin is on for the workspace, closed until its button is pressed.
@@ -165,49 +167,93 @@ defmodule BarkparkWeb.Studio.DeskLive do
 
   @doc "Update the open Desk after LiveScope rechecks its workspace seat."
   def seats_rechecked(socket) do
-    previous_caps = socket.assigns[:caps]
-    previous_viewer = socket.assigns[:desk_viewer]
-    previous_publish? = socket.assigns[:desk_publish?]
-    caps = Caps.derive(socket)
+    case ViewerClamp.recheck_desk_viewer(socket, "desk seat change") do
+      {:ok, viewer, checked} -> apply_seat_recheck(socket, checked, viewer)
+      {:error, checked} -> seat_recheck_failed(checked)
+    end
+  end
 
+  defp apply_seat_recheck(previous, socket, viewer) do
     socket =
-      socket
-      |> assign(caps: caps, shares_admin?: Caps.admin?(socket), scope: fresh_scope(socket))
-      |> then(&assign(&1, :desk_publish?, publish_allowed?(&1.assigns)))
-      |> VisionListen.recheck_seat()
-
-    socket =
-      case fresh_viewer(socket, "desk seat change") do
-        {:ok, viewer} -> LiveRefresh.sync_viewer_with_refs(socket, viewer)
-        :error -> LiveRefresh.sync_viewer(socket, Barkpark.Content.CallerContext.anonymous())
-      end
-
-    if caps != previous_caps or socket.assigns[:desk_viewer] != previous_viewer or
-         socket.assigns[:desk_publish?] != previous_publish? do
       socket
       |> assign(
-        desk_bulk: %{},
-        desk_bulk_confirm: nil,
-        desk_used_in: nil,
-        desk_schedule: nil,
-        show_shares: false,
-        shares_rows: [],
-        item_share_open: false,
-        item_share_links: [],
-        show_delete: false,
-        show_discard: false,
-        show_unpublish_guard: false,
-        confirm_modal: nil
+        shares_admin?: Caps.admin?(socket),
+        scope: ScopeHelpers.scope_opts(socket),
+        viewer_recheck_pending: false
       )
+      |> VisionListen.recheck_seat()
+      |> LiveRefresh.sync_viewer_with_refs(viewer)
+
+    socket =
+      if socket.assigns[:desk_viewer] != viewer,
+        do: assign(socket, :viewer_recheck_pending, true),
+        else: socket
+
+    if Enum.any?(
+         [:caps, :shares_admin?, :desk_viewer, :desk_publish?],
+         &(socket.assigns[&1] != previous.assigns[&1])
+       ) do
+      socket
+      |> clear_seat_controls()
       |> SchedulePublish.follow()
-      |> recheck_group_menus(previous_viewer)
+      |> recheck_group_menus(previous.assigns[:desk_viewer])
     else
       socket
     end
   end
 
-  defp publish_allowed?(assigns),
-    do: Caps.write_capable?(assigns, assigns[:caps] || %{}) and not Caps.publish_refused?(assigns)
+  @doc "Keep the Desk open with anonymous reads when its seat cannot be verified."
+  def seat_recheck_failed(socket) do
+    viewer = CallerContext.anonymous()
+    scope = Keyword.put(socket.assigns[:scope] || [], :caller_context, viewer)
+
+    socket
+    |> set_publish_access(false)
+    |> assign(
+      caps: %{read: false, write: false, admin: false},
+      shares_admin?: false,
+      scope: scope,
+      viewer_recheck_pending: true
+    )
+    |> clear_seat_controls()
+    |> VisionListen.seat_changed()
+    |> LiveRefresh.sync_viewer(viewer)
+  end
+
+  defp clear_seat_controls(socket) do
+    assign(socket,
+      desk_bulk: %{},
+      desk_bulk_confirm: nil,
+      desk_used_in: nil,
+      desk_schedule: nil,
+      show_shares: false,
+      shares_rows: [],
+      item_share_open: false,
+      item_share_links: [],
+      show_delete: false,
+      show_discard: false,
+      show_unpublish_guard: false,
+      confirm_modal: nil
+    )
+  end
+
+  @doc "Update the publish affordance and close actions that require it when access drops."
+  def set_publish_access(socket, true), do: assign(socket, :desk_publish?, true)
+
+  def set_publish_access(%{assigns: assigns} = socket, false) do
+    draft_delete? = assigns[:show_delete] == true and not DocStatus.state(assigns).published?
+
+    socket
+    |> assign(
+      desk_publish?: false,
+      show_unpublish_guard: false,
+      unpublish_refs: [],
+      show_discard: false,
+      show_delete: draft_delete?,
+      desk_used_in: if(draft_delete?, do: assigns[:desk_used_in])
+    )
+    |> SchedulePublish.close()
+  end
 
   defp recheck_group_menus(%{assigns: assigns} = socket, previous_viewer) do
     if assigns[:desk_viewer] != previous_viewer and
@@ -281,10 +327,10 @@ defmodule BarkparkWeb.Studio.DeskLive do
     splat = params |> Map.get("panes", []) |> Enum.join("/") |> Text.text_only()
     previous_viewer = socket.assigns[:desk_viewer]
 
-    {viewer, viewer_rechecked?, viewer_failed?} =
-      case fresh_viewer(socket, "desk patch") do
-        {:ok, fresh} -> {fresh, true, false}
-        :error -> {Barkpark.Content.CallerContext.anonymous(), false, true}
+    {viewer, viewer_rechecked?, viewer_failed?, socket} =
+      case ViewerClamp.recheck_desk_viewer(socket, "desk patch") do
+        {:ok, fresh, checked} -> {fresh, true, false, checked}
+        {:error, checked} -> {Barkpark.Content.CallerContext.anonymous(), false, true, checked}
       end
 
     scope = fresh_scope(socket)
@@ -542,8 +588,8 @@ defmodule BarkparkWeb.Studio.DeskLive do
           build = EditorBuild.key(dataset, scope, socket.assigns)
           # Asked now: a read-ahead is redacted for who hovers (`ViewerClamp`),
           # and a pane takes it only for that viewer (`HoverRead.pane_data/3`).
-          case fresh_hover_viewer(socket) do
-            {:ok, viewer} ->
+          case ViewerClamp.recheck_desk_viewer(hovered, "desk hover") do
+            {:ok, viewer, hovered} ->
               scope = PaneComponent.with_viewer(scope, viewer)
 
               read =
@@ -554,8 +600,8 @@ defmodule BarkparkWeb.Studio.DeskLive do
 
               {:noreply, hovered |> assign(:warm_out, key) |> start_async({:warm, key}, read)}
 
-            :error ->
-              {:noreply, assign(socket, warm: %{}, warm_next: nil)}
+            {:error, checked} ->
+              {:noreply, assign(checked, warm: %{}, warm_next: nil)}
           end
       end
     else
@@ -760,13 +806,13 @@ defmodule BarkparkWeb.Studio.DeskLive do
 
   # An array item's Copy (`Handlers.ArrayItems`): it writes nothing.
   def handle_event("desk-item-copy", params, %{assigns: %{editor_doc: %{}}} = socket) do
-    case fresh_viewer(socket, "desk item copy") do
-      {:ok, viewer} ->
-        socket = LiveRefresh.sync_viewer_with_refs(socket, viewer)
+    case ViewerClamp.recheck_desk_viewer(socket, "desk item copy") do
+      {:ok, viewer, checked} ->
+        socket = LiveRefresh.sync_viewer_with_refs(checked, viewer)
         ArrayItems.copy_for_viewer(params, socket, viewer)
 
-      :error ->
-        {:noreply, socket}
+      {:error, checked} ->
+        {:noreply, checked}
     end
   end
 
@@ -827,8 +873,6 @@ defmodule BarkparkWeb.Studio.DeskLive do
     end
   end
 
-  defp fresh_hover_viewer(socket), do: fresh_viewer(socket, "desk hover")
-
   defp fresh_scope(socket) do
     ScopeHelpers.scope_opts(socket)
   rescue
@@ -842,14 +886,6 @@ defmodule BarkparkWeb.Studio.DeskLive do
       else
         reraise e, __STACKTRACE__
       end
-  end
-
-  defp fresh_viewer(socket, context) do
-    {:ok, ViewerClamp.viewer(socket)}
-  rescue
-    e in [DBConnection.ConnectionError, Postgrex.Error, Ecto.QueryError] ->
-      Logger.warning("#{context}: viewer not asked, the store failed: " <> Exception.message(e))
-      :error
   end
 
   @impl true
@@ -1092,11 +1128,11 @@ defmodule BarkparkWeb.Studio.DeskLive do
       dataset={@dataset}
       workspace_id={@current_workspace.id}
       project_id={assigns[:current_project] && assigns[:current_project].id}
+      skin={Barkpark.Tenancy.workspace_theme(@current_workspace)}
       target={active_doc_id(@active, assigns[:editor_doc])}
       base={@base}
       root={@desk.root}
       perspective={Panes.perspective(@desk_uri)}
-      actor={BarkparkWeb.Studio.Desk.TaskStatus.actor(assigns)}
       write_authz={BarkparkWeb.Studio.Desk.TaskWriteGate.authz(assigns)}
       caller_context={tasks_caller_context(assigns)}
       writable?={is_nil(@desk_viewer)}

@@ -9,16 +9,18 @@ defmodule BarkparkWeb.MutateSanityAliasTest do
   use BarkparkWeb.ConnCase, async: false
 
   alias Barkpark.{Auth, Content, Repo, Tenancy}
+  alias Barkpark.Content.Validation
   alias Barkpark.Tenancy.Auth, as: TenancyAuth
   alias Barkpark.Tenancy.Membership
 
   @dataset "production"
 
-  setup do
+  setup tags do
     suffix = System.unique_integer([:positive])
     {:ok, ws} = Tenancy.create_workspace(%{slug: "msa-ws-#{suffix}", name: "Sanity alias"})
     {:ok, proj} = Tenancy.create_project(ws, %{slug: "default", name: "Default"})
     scope = [workspace_id: ws.id, project_id: proj.id]
+    fields = [%{"name" => "title", "type" => "string"} | Map.get(tags, :extra_fields, [])]
 
     {:ok, _} =
       Content.upsert_schema(
@@ -26,7 +28,7 @@ defmodule BarkparkWeb.MutateSanityAliasTest do
           "name" => "note",
           "title" => "Note",
           "visibility" => "public",
-          "fields" => [%{"name" => "title", "type" => "string"}]
+          "fields" => fields
         },
         @dataset,
         scope
@@ -148,6 +150,108 @@ defmodule BarkparkWeb.MutateSanityAliasTest do
 
     assert sanity(slug, w, [%{"patch" => %{"id" => "nope", "set" => %{"title" => "x"}}}]).status ==
              404
+  end
+
+  @tag extra_fields: [
+         %{"name" => "summary", "type" => "string", "validation" => %{"required" => true}}
+       ]
+  test "a dated patch that republishes uses the dataset's write validation", %{
+    slug: slug,
+    writer: writer,
+    scope: scope
+  } do
+    previous = Application.get_env(:barkpark, Validation, [])
+    on_exit(fn -> Application.put_env(:barkpark, Validation, previous) end)
+    Application.put_env(:barkpark, Validation, enforce_datasets: [])
+
+    attrs = Map.put(note("e2", "before"), "summary", "A summary")
+    assert sanity(slug, writer, [%{"create" => attrs}]).status == 200
+
+    patch = %{"id" => "e2", "set" => %{"title" => "after"}, "unset" => ["summary"]}
+
+    assert %{"warnings" => [%{"code" => "schema_validation"}]} =
+             json_response(sanity(slug, writer, [%{"patch" => patch}]), 200)
+
+    assert %{title: "after", content: content} = row("e2", scope)
+    refute Map.has_key?(content, "summary")
+    refute row("drafts.e2", scope)
+
+    Application.put_env(:barkpark, Validation, enforce_datasets: [@dataset])
+
+    assert %{
+             "error" => %{
+               "code" => "validation_failed",
+               "details" => %{"summary" => ["Required"]}
+             }
+           } =
+             json_response(sanity(slug, writer, [%{"patch" => patch}]), 422)
+  end
+
+  @tag extra_fields: [
+         %{
+           "name" => "contributors",
+           "type" => "arrayOf",
+           "of" => [
+             %{
+               "name" => "note",
+               "type" => "composite",
+               "fields" => [%{"name" => "text", "type" => "string"}]
+             },
+             %{
+               "name" => "authorLink",
+               "type" => "reference",
+               "validation" => %{"required" => true}
+             }
+           ]
+         }
+       ]
+  test "a dated patch refuses an empty required reference in a mixed list on an advisory dataset",
+       %{slug: slug, writer: writer, scope: scope} do
+    refute Validation.enforce?(@dataset)
+    rows = [%{"_type" => "note", "_key" => "a"}]
+    attrs = Map.put(note("mixed-list"), "contributors", rows)
+    assert sanity(slug, writer, [%{"create" => attrs}]).status == 200
+
+    patch = %{
+      "id" => "mixed-list",
+      "insert" => %{
+        "after" => "contributors[-1]",
+        "items" => [%{"_type" => "authorLink", "_key" => "b"}]
+      }
+    }
+
+    assert %{
+             "code" => "validation_failed",
+             "details" => %{
+               "contributors" => ["Contributors row 2 is empty, fill it in or remove it"]
+             }
+           } = json_response(sanity(slug, writer, [%{"patch" => patch}]), 422)["error"]
+
+    assert row("mixed-list", scope).content["contributors"] == rows
+    refute row("drafts.mixed-list", scope)
+  end
+
+  for {version, flags} <- [{"1", %{"publish" => true}}, {"2025-02-19", %{}}] do
+    @tag extra_fields: [
+           %{"name" => "summary", "type" => "string", "validation" => %{"required" => true}}
+         ]
+    test "direct createOrReplace on v#{version} refuses an error-level schema violation", %{
+      slug: slug,
+      writer: writer,
+      scope: scope
+    } do
+      refute Validation.enforce?(@dataset)
+      mutation = Map.put(unquote(Macro.escape(flags)), "createOrReplace", note("invalid-direct"))
+      resp = post_m(slug, writer, unquote(version), [mutation])
+
+      assert %{
+               "code" => "validation_failed",
+               "details" => %{"summary" => ["Required"]}
+             } = json_response(resp, 422)["error"]
+
+      refute row("invalid-direct", scope)
+      refute row("drafts.invalid-direct", scope)
+    end
   end
 
   test "delete by bare id keeps a draft twin, as on Sanity", %{

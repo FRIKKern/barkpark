@@ -153,6 +153,46 @@ defmodule BarkparkWeb.Integration.LegacyCrudTest do
     end
   end
 
+  test "legacy create returns the authored status in values and the draft state at the top level",
+       %{conn: conn} do
+    type = "legacy_stock"
+    dataset = "production"
+    id = "legacy-stock-record"
+
+    assert {:ok, _} =
+             Content.upsert_schema(
+               %{
+                 "name" => type,
+                 "title" => "Stock record",
+                 "fields" => [%{"name" => "status", "type" => "string", "readOnly" => true}]
+               },
+               dataset
+             )
+
+    resp =
+      conn
+      |> authed()
+      |> post("/api/documents/#{type}", %{"id" => id, "status" => "archived"})
+
+    assert %{"status" => "draft", "values" => %{"status" => "archived"}} =
+             json_response(resp, 201)
+
+    writer = "legacy-status-writer"
+
+    assert {:ok, _} =
+             Auth.create_token(writer, writer, dataset, ~w(read write), default_workspace_id!())
+
+    refusal =
+      conn
+      |> put_req_header("authorization", "Bearer " <> writer)
+      |> post("/api/documents/#{type}", %{"id" => id, "status" => "in_stock"})
+
+    assert %{"error" => %{"details" => %{"status" => [_]}}} = json_response(refusal, 422)
+
+    assert {:ok, %{status: "draft", content: %{"status" => "archived"}}} =
+             Content.get_document("drafts." <> id, type, dataset)
+  end
+
   describe "GET /api/documents/:type/:id" do
     test "returns the legacy doc shape + headers for an existing draft", %{conn: conn} do
       {:ok, _} =

@@ -2,7 +2,7 @@ defmodule Barkpark.Plugins.HookPayloadShapeTest do
   @moduledoc """
   THE SHAPE CONTRACT BETWEEN THE DISPATCHER AND EVERY `before_publish` HEAD.
 
-  `Content.Lifecycle.publish_after_gate/5` fires `:before_publish` with
+  `Content.Lifecycle.publish_after_gate/8` fires `:before_publish` with
   `doc: %Content.Document{}` — a STRUCT, atom keys. A handler headed on
   `%{doc: %{"type" => "task"}}` — a STRING-keyed map — never matches, so every
   publish falls through to the `_payload -> :ok` catch-all and the gate is
@@ -135,8 +135,8 @@ defmodule Barkpark.Plugins.HookPayloadShapeTest do
     test "lifecycle.ex still fires :before_publish with the struct-bound doc this test builds" do
       source = File.read!(@lifecycle_source)
 
-      assert source =~ "defp publish_after_gate(%Document{} = draft",
-             "publish_after_gate/5 no longer heads on %Document{} = draft — re-derive the " <>
+      assert source =~ ~r/defp publish_after_gate\(\s*%Document\{\}\s*=\s*draft\b/,
+             "publish_after_gate/8 no longer heads on %Document{} = draft — re-derive the " <>
                "payload this test builds from whatever it heads on now"
 
       payload_block =

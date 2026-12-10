@@ -31,8 +31,18 @@ defmodule BarkparkWeb.SessionController do
     # The Cloud ticket and the magic link come back on a new request with no
     # form, so they read return_to from the session (BarkparkWeb.LoginReturn).
     conn
+    |> clear_stale_token_session()
     |> LoginReturn.remember(params["return_to"])
     |> render(:new, new_assigns(return_to))
+  end
+
+  defp clear_stale_token_session(conn) do
+    with id when is_binary(id) and id != "" <- get_session(conn, "api_token_session"),
+         :error <- Barkpark.Auth.verify_token_session(id) do
+      SessionIssuer.clear_token_session(conn)
+    else
+      _ -> conn
+    end
   end
 
   # The sign-in pages have no workspace of their own. Their language, in order
@@ -68,12 +78,7 @@ defmodule BarkparkWeb.SessionController do
     with {:ok, api_token} <- Barkpark.Auth.verify_token(trimmed),
          nil <- SessionIssuer.policy_refusal(conn, token_owner(api_token), "api_token"),
          {:ok, session_id} <- Barkpark.Auth.create_token_session(trimmed, api_token) do
-      conn
-      |> LoginReturn.forget()
-      |> configure_session(renew: true)
-      |> put_session("api_token_session", session_id)
-      |> put_flash(:info, gettext("Signed in."))
-      |> redirect(to: return_to)
+      sign_in_token_session(conn, session_id, return_to)
     else
       %Plug.Conn{} = refused ->
         refused
@@ -89,6 +94,17 @@ defmodule BarkparkWeb.SessionController do
     conn
     |> put_flash(:error, gettext("Token is required."))
     |> render(:new, new_assigns(@default_return_to))
+  end
+
+  defp sign_in_token_session(conn, session_id, return_to) do
+    conn
+    |> LoginReturn.forget()
+    |> configure_session(renew: true)
+    |> put_session("api_token_session", session_id)
+    |> delete_session("live_socket_id")
+    |> delete_session("api_token")
+    |> put_flash(:info, gettext("Signed in."))
+    |> redirect(to: return_to)
   end
 
   defp token_owner(%{owner_user_id: id}) when is_binary(id), do: Barkpark.Accounts.get_user(id)
@@ -192,17 +208,7 @@ defmodule BarkparkWeb.SessionController do
         if refused = SessionIssuer.policy_refusal(conn, user, "cloud") do
           refused
         else
-          {:ok, token} =
-            Barkpark.Accounts.create_user_session_token(user, SessionIssuer.actor_opts(conn))
-
-          return_to = LoginReturn.path(conn)
-
-          conn
-          |> LoginReturn.forget()
-          |> configure_session(renew: true)
-          |> put_session("user_session", token)
-          |> put_flash(:info, gettext("Signed in."))
-          |> redirect(to: return_to)
+          mint_user_session(conn, user, LoginReturn.path(conn), [])
         end
 
       {:ok, raw_api_token} when is_binary(raw_api_token) ->
@@ -210,14 +216,7 @@ defmodule BarkparkWeb.SessionController do
              nil <- SessionIssuer.policy_refusal(conn, token_owner(api_token), "api_token") do
           {:ok, session_id} = Barkpark.Auth.create_token_session(raw_api_token, api_token)
 
-          return_to = LoginReturn.path(conn)
-
-          conn
-          |> LoginReturn.forget()
-          |> configure_session(renew: true)
-          |> put_session("api_token_session", session_id)
-          |> put_flash(:info, gettext("Signed in."))
-          |> redirect(to: return_to)
+          sign_in_token_session(conn, session_id, LoginReturn.path(conn))
         else
           %Plug.Conn{} = refused ->
             refused
@@ -606,21 +605,10 @@ defmodule BarkparkWeb.SessionController do
          match?({:ok, _}, Barkpark.Accounts.consume_recovery_code(user, recovery)))
   end
 
-  # Mint the browser user session — same token machinery as the API login
-  # (`SessionIssuer` parity: ip/ua stamped, `mfa_verified` marks step-up
-  # freshness), delivered as the `user_session` cookie + a redirect instead of
-  # the API's JSON body.
   defp mint_user_session(conn, user, return_to, opts) do
-    {:ok, token} =
-      Barkpark.Accounts.create_user_session_token(
-        user,
-        BarkparkWeb.SessionIssuer.actor_opts(conn) ++ opts
-      )
+    {:ok, {conn, _token}} = SessionIssuer.mint_browser_session(conn, user, opts)
 
     conn
-    |> LoginReturn.forget()
-    |> configure_session(renew: true)
-    |> put_session("user_session", token)
     |> put_flash(:info, gettext("Signed in."))
     |> redirect(to: return_to)
   end
@@ -643,18 +631,9 @@ defmodule BarkparkWeb.SessionController do
     # bearer, so logout DELETES that row — a copied `_barkpark_key` cookie
     # stops authenticating the instant the user signs out, not merely when
     # the cookie itself expires or the token is separately revoked. The
-    # legacy `session["api_token"]` key (a cookie minted before this change)
-    # still needs no server-side revocation: dropping the cookie IS the whole
-    # grant for that one-release transition case, same as before.
-    token_session_revoked =
-      case get_session(conn, "api_token_session") do
-        session_id when is_binary(session_id) and session_id != "" ->
-          {:ok, n} = Barkpark.Auth.revoke_token_session(session_id)
-          n
-
-        _ ->
-          0
-      end
+    # legacy cookie carried the bearer itself. Close LiveViews using that
+    # cookie without revoking the bearer used by other clients.
+    token_session_revoked = SessionIssuer.revoke_browser_token_session(conn)
 
     # clear + renew, not `drop: true`: a dropped session deletes the cookie
     # the flash rides in, so the receipt below never reached the next page.

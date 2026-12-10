@@ -11,7 +11,8 @@ defmodule Barkpark.Content.LifecycleDoorCensusTest do
   keys on `Document.changeset(` and cannot see these.
 
   The doors: `Content.publish_document/4`, `publish_built_draft/4`,
-  `unpublish_document/4`, `delete_document/4`, `apply_mutations/3`, and any
+  `unpublish_document/4`, `delete_document/4`, `delete_resolved_document/5`,
+  `apply_mutations/3`, and any
   `update_all` on documents. A function that hands its own opts parameter to a
   door unchanged is a door too, so its callers are censused the same way.
 
@@ -54,6 +55,7 @@ defmodule Barkpark.Content.LifecycleDoorCensusTest do
     {"Lifecycle", :publish_built_draft} => 3,
     {"Lifecycle", :unpublish_document} => 3,
     {"Lifecycle", :delete_document} => 3,
+    {"Lifecycle", :delete_resolved_document} => 4,
     {"Mutations", :apply_mutations} => 2
   }
 
@@ -80,7 +82,11 @@ defmodule Barkpark.Content.LifecycleDoorCensusTest do
     "barkpark_web/controllers/sanity_actions_controller.ex create/2 → apply_mutations" => :caller,
     "barkpark_web/controllers/v1/media_collections_controller.ex create/2 → create_folder" =>
       :caller,
-    "barkpark_web/live/studio/studio_live/handlers/delete.ex delete_open_doc/3 → delete_document" =>
+    "barkpark/content/comment_state.ex publish/4 → publish_locked" => :caller,
+    "barkpark/content/comment_state.ex publish_locked/6 → publish_built_draft" => :caller,
+    "barkpark_web/live/studio/studio_live/handlers/delete.ex confirm_delete/2 → delete_open_doc" =>
+      :caller,
+    "barkpark_web/live/studio/studio_live/handlers/delete.ex delete_open_doc/4 → delete_document" =>
       :caller,
     # The desk's bulk bar (task-4224c3aa5a788cd9): `work/6` builds its opts
     # from the page's socket (`Shared.hook_opts/1`), `write/5` passes them on.
@@ -88,8 +94,11 @@ defmodule Barkpark.Content.LifecycleDoorCensusTest do
     "barkpark_web/live/studio/desk/bulk_run.ex write/5 → publish_document" => :caller,
     "barkpark_web/live/studio/desk/bulk_run.ex write/5 → unpublish_document" => :caller,
     "barkpark_web/live/studio/desk/comments_panel.ex state/2 → update_state" => :caller,
-    "barkpark_web/live/studio/desk/comments_panel.ex update_state/4 → apply_mutations" => :caller,
+    "barkpark_web/live/studio/desk/comments_panel.ex update_state/5 → apply_mutations" => :caller,
+    "barkpark_web/live/studio/desk/comments_panel.ex update_state/5 → publish" => :caller,
     "barkpark_web/live/studio/desk/field_comments.ex post/2 → apply_mutations" => :caller,
+    "barkpark_web/live/studio/desk/task_create.ex file/3 → write" => :caller,
+    "barkpark_web/live/studio/desk/task_create.ex write/4 → apply_mutations" => :caller,
     "barkpark_web/live/studio/studio_live/handlers/doc.ex publish_open_doc/1 → publish_document" =>
       :caller,
     "barkpark_web/live/studio/studio_live/handlers/doc.ex publish_tag_under_name/4 → publish_document" =>
@@ -138,7 +147,7 @@ defmodule Barkpark.Content.LifecycleDoorCensusTest do
       {:system, "Sync worker replays another server's listen stream"},
     "barkpark/tenancy.ex delete_workspace_documents/1 → delete_document" =>
       {:system, "workspace deletion, behind its own admin check"},
-    "barkpark/tenancy/dataset_delete.ex delete_documents/1 → delete_document" =>
+    "barkpark/tenancy/dataset_delete.ex delete_documents/1 → delete_resolved_document" =>
       {:system, "dataset deletion, behind the :scoped_admin owner/admin seat gate"},
     "barkpark/plugins/onixedit/mix_tasks/onix.import.ex handle_withdrawal/3 → delete_document" =>
       {:system, "mix task"},

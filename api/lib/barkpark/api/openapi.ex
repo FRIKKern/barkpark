@@ -30,7 +30,7 @@ defmodule Barkpark.Api.OpenApi do
   """
 
   alias Barkpark.Content.Errors
-  alias Barkpark.Plugins.Capabilities
+  alias Barkpark.Plugins.{Capabilities, Registry}
 
   @openapi_version "3.1.0"
 
@@ -42,18 +42,34 @@ defmodule Barkpark.Api.OpenApi do
   """
   @spec spec() :: map()
   def spec do
-    "admin"
-    |> Capabilities.manifest(project: false)
-    |> spec()
+    manifest = Capabilities.manifest("admin", project: false)
+
+    plugins =
+      Enum.reduce(Registry.all(), %{operations: %{}, schemas: %{}}, fn %{module: mod}, acc ->
+        if Code.ensure_loaded?(mod) and function_exported?(mod, :openapi, 0) do
+          Map.merge(acc, mod.openapi(), fn _key, base, plugin -> Map.merge(base, plugin) end)
+        else
+          acc
+        end
+      end)
+
+    build_spec(manifest, plugins)
   end
 
   @doc """
   Transform a capabilities manifest map into an OpenAPI 3.1 document. Pure.
   """
   @spec spec(map()) :: map()
-  def spec(%{} = manifest) do
+  def spec(%{} = manifest), do: build_spec(manifest, %{operations: %{}, schemas: %{}})
+
+  defp build_spec(manifest, plugins) do
     server = Map.get(manifest, "server", %{})
-    commands = Map.get(manifest, "commands", [])
+
+    commands =
+      Enum.map(Map.get(manifest, "commands", []), fn cmd ->
+        Map.put(cmd, "openapi", Map.get(plugins.operations, cmd["id"], %{}))
+      end)
+
     nouns = Map.get(manifest, "nouns", [])
 
     %{
@@ -65,7 +81,7 @@ defmodule Barkpark.Api.OpenApi do
       "components" => %{
         "securitySchemes" => security_schemes(),
         "responses" => shared_error_responses(),
-        "schemas" => shared_schemas()
+        "schemas" => Map.merge(shared_schemas(), plugins.schemas)
       }
     }
   end
@@ -186,6 +202,18 @@ defmodule Barkpark.Api.OpenApi do
       "responses" => responses_for(cmd, template)
     }
     |> maybe_put_request_body(cmd, template)
+    |> merge_plugin_operation(cmd["openapi"])
+  end
+
+  defp merge_plugin_operation(operation, plugin) do
+    case Map.pop(plugin, "parameters") do
+      {nil, overrides} ->
+        Map.merge(operation, overrides)
+
+      {query_params, overrides} ->
+        params = Enum.reject(operation["parameters"], &(&1["in"] == "query"))
+        operation |> Map.put("parameters", params ++ query_params) |> Map.merge(overrides)
+    end
   end
 
   # The flat path uses the bare command id (`doc.get`); the scoped mirror gets a

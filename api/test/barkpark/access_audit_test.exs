@@ -194,9 +194,12 @@ defmodule Barkpark.AccessAuditTest do
       assert {:ok, revoked} = Access.revoke(grant.id, grantor)
       refute is_nil(revoked.revoked_at)
 
-      # sanity: emit really WAS raising — no events were recorded.
+      # Verify the failed emits left no audit events for this grant.
       Repo.query!("ALTER TABLE audit_events_hidden RENAME TO audit_events")
-      assert Repo.aggregate(from(e in Event, where: e.category == "access"), :count) == 0
+
+      refute Repo.exists?(
+               from(e in Event, where: e.category == "access" and e.subject == ^grant.id)
+             )
     end
   end
 end

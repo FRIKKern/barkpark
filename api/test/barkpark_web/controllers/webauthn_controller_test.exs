@@ -7,6 +7,7 @@ defmodule BarkparkWeb.WebauthnControllerTest do
   """
   use BarkparkWeb.ConnCase, async: false
 
+  import BarkparkWeb.BrowserTokenSessionFixtures
   import Ecto.Query, only: [from: 2]
   alias Barkpark.{Accounts, Audit, Repo}
   alias Barkpark.Audit.Event
@@ -140,6 +141,21 @@ defmodule BarkparkWeb.WebauthnControllerTest do
 
     assert resp["token"]
     assert resp["user"]["email"] == "pk@example.com"
+  end
+
+  test "passkey sign-in revokes the browser's API token session", %{
+    conn: conn,
+    token: token,
+    user: user
+  } do
+    cred = register!(token)
+    {conn, token_session} = sign_in_with_browser_token(conn)
+    body = login_body(cred, challenge!(), 1)
+
+    signed_in = conn |> json_conn() |> post("/v1/auth/webauthn/login", body)
+
+    assert json_response(signed_in, 201)
+    assert_browser_signed_in_as_user(signed_in, token_session, user.email)
   end
 
   test "a passkey registered before GDPR erasure no longer signs in after it", %{token: token} do

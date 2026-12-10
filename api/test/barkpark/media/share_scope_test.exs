@@ -40,7 +40,7 @@ defmodule Barkpark.Media.Storage.ShareScopeTest do
   import Barkpark.TenancyFixtures
 
   alias Barkpark.Content
-  alias Barkpark.Content.Document
+  alias Barkpark.Content.{Document, Validation}
   alias Barkpark.Media.Storage.Share
 
   @collection_type "mediaCollection"
@@ -226,6 +226,38 @@ defmodule Barkpark.Media.Storage.ShareScopeTest do
       assert resolved.workspace_id == ws_a.id
       assert resolved.title == "Workspace A collection"
     end
+  end
+
+  test "sharing a published collection republishes on an advisory dataset with a missing required field" do
+    refute Validation.enforce?(@dataset)
+    ws = create_workspace!()
+    proj = create_project!(ws)
+    scope = [workspace_id: ws.id, project_id: proj.id]
+    id = "col-advisory"
+    draft_id = create_collection!(ws, proj, id, "Advisory collection")
+    assert {:ok, _} = Content.publish_document(id, @collection_type, @dataset, scope)
+
+    assert {:ok, _} =
+             Content.upsert_schema(
+               %{
+                 "name" => @collection_type,
+                 "title" => "Collection",
+                 "fields" => [
+                   %{"name" => "kind", "type" => "string"},
+                   %{
+                     "name" => "region",
+                     "type" => "string",
+                     "validation" => %{"required" => true}
+                   }
+                 ]
+               },
+               @dataset,
+               scope
+             )
+
+    assert {:ok, %{token: token}} = Share.create(id, @dataset, scope)
+    assert %{"token" => ^token, "enabled" => true} = share_link(raw_collection(id, ws.id))
+    refute raw_collection(draft_id, ws.id)
   end
 
   describe "EXPIRY — a share link whose expiresAt is in the past is refused" do

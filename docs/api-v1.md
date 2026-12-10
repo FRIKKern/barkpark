@@ -25,7 +25,7 @@ Markers: **[public]** = no token (schema visibility) · **[token]** = any · **[
 
 ## 3. Document Envelope
 
-Payload under `result`, plus four outer keys: `schemaHash` · `etag` (change token = doc `_rev`; send back as `ifMatch`) — the `ETag` header DIFFERS: a cache validator folding `schemaHash`, 304 only on anonymous unshaped reads (no `?fields`/`?expand`/`?resolve`/`?count`) · `ms` (int) · `syncTags` (string[] ISR cache-tag hints, e.g. `bp:ds:production:type:post`).
+`result` plus `schemaHash`, `etag` (doc `_rev`, usable as `ifMatch`), `ms` (int), `syncTags` (ISR tags, e.g. `bp:ds:production:type:post`). The HTTP `ETag` folds in `schemaHash` and allows 304 on anonymous reads without `fields`/`expand`/`resolve`/`count`.
 
 **Read-envelope `syncTags` are metadata-only here** (webhook `sync_tags` are not; pin: `js/packages/core/tests/synctags-read-envelope-pin.test.ts`).
 
@@ -37,9 +37,7 @@ Other keys = stored content + `title`; user fields shadowing reserved keys drop 
 
 ## 4. `GET /w/:ws/p/:proj/v1/data/query/:dataset/:type` [public]
 
-List documents. 404 if the schema is `"private"`; 404/403 per §2.
-
-**Query parameters:**
+List documents. Private schemas return 404. See §2 for tenancy.
 
 | Param | Default | Notes |
 |---|---|---|
@@ -51,10 +49,12 @@ List documents. 404 if the schema is `"private"`; 404/403 per §2.
 | `count` | `false` | `true` adds `result.total` |
 | `filter[<field>]` | — | Exact match: `filter[title]=Alpha` |
 | `filter[<field>][<op>]` | — | `eq` `neq` `in` `nin` `nbetween` (`A,B`) `has` `nhas` `hasStrong` (`tag:min`) `contains` `notContains` `startsWith` `endsWith` `gt` `gte` `lt` `lte` `is` (`null`/`notnull`) `count{Eq,Neq,Gt,Gte,Lt,Lte}` `neqOrMissing`. `neq`/`nin`/`nbetween` drop NULL; `neqOrMissing` keeps it (`!=`). `filter[_references]=<id>`: refs `id` |
-| `filter[]` (repeated) | — | `filter[]=status=published&filter[]=price>10` — each parses as `filter=`; clauses **AND** (OR: `filter[$or][i][f][op]`, any branch, ≤16); ops on one field compose; **same field+op twice → 400** (use `in`); **an unparseable element → 400** |
+| `filter[]` (repeated) | — | `filter[]=status=published&filter[]=price>10`. Clauses AND. For OR use `filter[$or][i][f][op]` (≤16 branches). Duplicate field+op or invalid clause → 400 (use `in` for multiple values). |
 | `expand` | — | `true` (all refs) \| `field1,field2` (named refs, §5a) |
 
-**Response:** `result` + outer keys per §3; `count` = page rows; `hasMore` = a row exists past this page — so **never infer truncation from `count == limit`**.
+`count` is the page size. Use `hasMore` to tell whether more rows exist.
+
+Use REST `filter[status]=published` for lifecycle. All accepted REST `status` operators, including `neqOrMissing`, read that column. For authored status use GROQ (§4a), for example `*[_type == "order" && status == "in_stock"]`.
 
 ## 4a. `GET|POST /w/:ws/p/:proj/v{apiVersion}/data/query/:dataset` [token]
 
@@ -76,38 +76,40 @@ One document; 404 if missing or schema `"private"`. Takes `?fields=`/`?expand=` 
 
 ## 6. `POST /w/:ws/p/:proj/v1/data/mutate/:dataset` [token]
 
-Atomic: one failure rolls back all. Body: `{"mutations":[…]}`. `"dryRun":true`: runs, rolls back, answers `results`. `"restore":true`: no initial values or derived title. Non-boolean → `400`. `"visibility":"async"`/`deferred` answers at commit, edges follow. Unknown keys → `mutate.unknown_key` warning.
+`{"mutations":[…]}` is atomic. `"dryRun":true` returns `results` and rolls back. `"restore":true` skips initial values and derived titles. Both flags require booleans (400). `visibility` of `async`/`deferred` answers at commit, edges follow. Unknown keys warn (`mutate.unknown_key`).
 
-**Write gate.** Needs `write` (read-only → `403`, own workspace too); tenancy first (§2). **Unscoped** (flat + workspace-less token): infers its ONE workspace into `resolvedScope`, else `422 workspace_scope_required`, no write.
+**Write gate.** Tenancy first (§2), then `write` (read-only → 403). A flat request with a workspace-less token infers its sole workspace into `resolvedScope`, else 422 `workspace_scope_required`.
 
 **`Idempotency-Key`** (optional; chat send too): exact repeat replays, else `422 idempotency_key_reused`; concurrent `409 idempotency_key_in_use`. Per token, 24h.
 
 ### Mutation kinds
 
-**`deleteExactDraft`** — `{"id":"drafts.<id>","type","ifRevisionID"}`: exact id + rev (missing →404, stale →412); removes only that draft, keeping history. Lost reply: reconcile, never retry.
+**`deleteExactDraft`** — `{"id":"drafts.<id>","type","ifRevisionID"}`. Deletes only that draft and keeps history. Missing → 404, stale → 412. Reconcile lost replies. Never retry.
 
 **`create`** — new draft (`conflict` if one exists): `{"create":{"_type":"post","_id":"my-post","title":"New Post"}}`.
 
-**`createOrReplace`** — upserts the draft; **`createIfNotExists`** — creates only if no draft or published row holds the id, else `operation: "noop"` (`drafts.<id>` checks the draft only). Both shaped as `create`.
+**`createOrReplace`** upserts the draft. **`createIfNotExists`** returns `operation: "noop"` if either row exists (`drafts.<id>` checks only the draft). Both take the `create` shape.
 
-**Direct publish** — `{"createOrReplace":{…},"publish":true}` is one write to `<id>` (one revision, event, audit row); publish gates run; drafts deleted; `ifRevisionID` checks `<id>`; `task`/`paper`/system types → 422.
+**Direct publish** — `{"createOrReplace":{…},"publish":true}` runs publish gates, writes `<id>` once (one revision, event, audit row) and deletes drafts. `ifRevisionID` checks `<id>`. Task, paper and system types → 422.
 
-**`replace`** — overwrites an *existing* draft (`not_found` if none); honors `ifRevisionID`. Same shape (`doc_id` = `_id` alias).
+**`replace`** overwrites a draft (`not_found` if absent). Honors `ifRevisionID`. Same shape (`doc_id` aliases `_id`).
 
-The create kinds write the **draft** row. On a **published `task`** id, `create`/`createOrReplace` fork a `drafts.<id>` twin: **refused** while the task holds a live claim (422 `validation_failed`), else a `create.forked_published` warning. `patch` edits a published task in place.
+On a published task, `create`/`createOrReplace` fork a draft and warn (`create.forked_published`). A live claim blocks the fork (422 `validation_failed`). `patch` updates the published row.
 
-**`patch`** — `{"patch":{"id":"drafts.my-post","type":"post","set":{…},"ifRevisionID":"<rev>"}}` merges `set`. `ifRevisionID`: mismatch → `412` (`ifMatch` alias; a 1-mutation batch inherits `If-Match`). Composes `setIfMissing`/`unset`/`inc`/`dec`/`append`/`prepend`/`insert`; server-owned `status`/`_id`/`_type`/`_rev` dropped; `title` promoted. Keys with `.`/`[` are paths: `seo.metaTitle`, `body[_key=="b1"].text`, `tags[-1]` (unmatched → no-op + `patch.path_unmatched` warning; bad path → 422). `insert: {"after"|"before"|"replace": path, "items": […]}`; one doc's patches serialize.
+**`patch`** — `{"patch":{"id":"drafts.my-post","type":"post","set":{…},"ifRevisionID":"<rev>"}}` merges `set`. `ifRevisionID`: mismatch → `412` (`ifMatch` alias; a 1-mutation batch inherits `If-Match`). Composes `setIfMissing`/`unset`/`inc`/`dec`/`append`/`prepend`/`insert`; system keys protected. Declared `status` is content. `title` promoted. Keys with `.`/`[` are paths: `seo.metaTitle`, `body[_key=="b1"].text`, `tags[-1]` (unmatched → no-op + `patch.path_unmatched` warning; bad path → 422). `insert: {"after"|"before"|"replace": path, "items": […]}`; one doc's patches serialize.
 
-The next four take `{"<kind>":{"id":"my-post","type":"post"}}`; missing `id`/`type` → 422 (`delete`/`patch` read missing `type` from the row):
+The next four take `{"<kind>":{"id":"my-post","type":"post"}}`. Missing id/type → 422. `delete`/`patch` can infer type.
 
-- **`publish`** — copies `drafts.<id>` to `<id>`, deletes the draft.
+- **`publish`** — moves `drafts.<id>` to `<id>`. All explicit publishes check error-level schema rules. API refusals return 422 `validation_failed` with nested paths in `error.details`.
 - **`unpublish`** — deletes `<id>`; keeps `drafts.<id>`, else copies `<id>` there.
 - **`discardDraft`** — deletes `drafts.<id>` only.
 - **`delete`** — `<id>`: both rows, at either row's rev; `drafts.<id>`: only the draft, at its rev.
 
-**Success:** `{"transactionId":"<hex>","results":[{"id":"drafts.my-post","operation":"create","document":{…envelope}}]}`. May add non-blocking `warnings:[{code,severity,message}]` (`label_norm`, `schema_validation`).
+Implicit republishes from task patches or dated-route patches follow dataset write validation. Advisory datasets warn. Enforcing datasets reject schema errors. Empty list rows can still block publish.
 
-Failures: §9. Searchable text over the **1 048 575-byte** tsvector cap → `422 searchable_text_too_large` (`details.limit_bytes`/`.field`/`.field_bytes`), nothing written. A document's JSON over `BARKPARK_MAX_DOCUMENT_BYTES` (default 10 MB) → `413 document_too_large` (`details.limit_bytes`/`.size_bytes`); `/v1/data` bodies cap at 3x that. `content.dedup_bypass: true` skips the duplicate scan.
+**Success** — `{"transactionId":"<hex>","results":[{"id":"drafts.my-post","operation":"create","document":{…envelope}}]}`. Optional `warnings:[{code,severity,message}]` include `label_norm` and `schema_validation`.
+
+Searchable text over **1 048 575 bytes** → 422 `searchable_text_too_large` (`details.limit_bytes`/`.field`/`.field_bytes`). JSON over `BARKPARK_MAX_DOCUMENT_BYTES` (default 10 MB) → 413 `document_too_large` (`details.limit_bytes`/`.size_bytes`). `/v1/data` bodies cap at 3× that. `content.dedup_bypass: true` skips duplicate scans.
 
 ### 6a. `POST /w/:ws/p/:proj/v1/data/doc/:dataset/:type/:doc_id/ops` [token]
 
@@ -158,7 +160,7 @@ Immutable Epic/Legendary ledger; scoped routes canonical, flat = projectless leg
 
 ## 9. Error Codes
 
-All errors: `{"error":{"code","message","request_id"}}`; `request_id` = `x-request-id`; `details` on `validation_failed`; optional `hint`. §6 schema `validation_failed` adds `findings:[{path,message,code,params}]`.
+All errors: `{"error":{"code","message","request_id"}}`; `request_id` = `x-request-id`; `details` on `validation_failed`; optional `hint`. Enforcing draft writes can also return `findings:[{path,message,code,params}]`.
 
 Core: `not_found` 404 · `unauthorized` 401 · `forbidden` 403 · `precondition_failed` 412 (`details.expected`/`.actual`; mutate: `.index`, row `.id`) · `invalid_filter` 400 · `conflict` 409 · `malformed` 400 · `validation_failed` 422 · `bad_request` 400/422 · `internal_error` 500 · `rate_limited` 429 (`Retry-After`).
 

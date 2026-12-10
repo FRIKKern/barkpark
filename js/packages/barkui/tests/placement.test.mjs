@@ -32,11 +32,13 @@ const shown = (list) => list.map(({ property, on, writer, value, length }) => ({
 const listed = () => shown([...ALLOWED, ...SCROLL_LOCK])
 
 /** A slot as the passage prints it: its pieces' names in code, each write with its values and its lines (after the
-    file's name where another file writes it), then the writer without its source file. */
+    file's name where another file writes it), the slider orientation where given, then the writer without its source file. */
 const slotLine = (s) =>
   `- On ${s.slot.replace(/ui-[\w-]+/g, '`$&`')}: ${s.writes
     .map((w) => {
-      return `\`${w.property}\` as ${w.values.map((v) => `\`${v}\``).join(' or ')} (${w.file ? `${w.file.split('/').pop()} ` : ''}${w.lines.join(', ')})`
+      const file = w.file ? `${w.file.split('/').pop()} ` : ''
+      const orientation = w.orientation ? `, \`data-orientation="${w.orientation}"\` on the slider` : ''
+      return `\`${w.property}\` as ${w.values.map((v) => `\`${v}\``).join(' or ')} (${file}${w.lines.join(', ')}${orientation})`
     })
     .join(', ')}. ${s.writer.replace(/ \([^)]*\)$/, '')}.`
 /** The passage's slot bullets, each on one line. */
@@ -55,7 +57,7 @@ const CONTROLS = [
 ]
 
 describe("a control's pieces, the third list", () => {
-  it('is the same in check/placement.mjs and in docs/PARTS.md "Placement": piece, property, value, lines and writer', () => {
+  it('is the same in check/placement.mjs and in docs/PARTS.md "Placement": piece, property, value, lines, orientation and writer', () => {
     expect(passageSlots()).toEqual(SLOTS.map(slotLine))
   })
   it('keeps its own reason, holds each piece to the inside of its control, names the file and the lines that write each entry, and gives every entry its values', () => {
@@ -99,6 +101,7 @@ describe("a control's pieces, the third list", () => {
   it('is red when the two differ, either way', () => {
     const text = PARTS()
     const plants = [text.replace('`touch-action` as `none` (179)', '`touch-action` as `auto` (179)'), text.replace('`z-index` as `1` or `2` (67)', '`z-index` as `1` or `2` (66)'), text.replace('- On `ui-slider-track`', '- On `ui-slider-tracks`'), text.replace('`--hold-delay` as `400ms` (hold.js 9)', '`--hold-delay` as `500ms` (hold.js 9)'), text.replace('`--hold-delay` as `400ms` (hold.js 9)', '`--hold-delay` as `400ms` (9)'), text.replace('`--active-tab-top` as `{px}px` (47)', '`--active-tab-top` as `{p}%` (47)'), text.replace('- On `ui-segmented-control-indicator`', '- On `ui-segmented-control-item`')]
+    plants.push(text.replace('`data-orientation="horizontal"` on the slider', '`data-orientation="vertical"` on the slider'))
     for (const t of plants) {
       expect(t).not.toBe(text)
       expect(passageSlots(t)).not.toEqual(SLOTS.map(slotLine))

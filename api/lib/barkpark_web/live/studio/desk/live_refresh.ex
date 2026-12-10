@@ -201,9 +201,9 @@ defmodule BarkparkWeb.Studio.Desk.LiveRefresh do
 
   defp refresh_panes(socket, panes, active_due?) do
     if active_due? or Enum.any?(panes, fn {_, pane} -> pane.kind in [:doc, :list] end) do
-      case fresh_viewer(socket, "desk refresh") do
-        {:ok, viewer} ->
-          updated = assign_viewer(socket, viewer)
+      case ViewerClamp.recheck_desk_viewer(socket, "desk refresh") do
+        {:ok, viewer, checked} ->
+          updated = assign_viewer(checked, viewer)
 
           if updated.assigns[:desk_viewer] == viewer do
             {panes, {:ok, viewer}, assign(updated, :viewer_recheck_pending, false)}
@@ -215,9 +215,9 @@ defmodule BarkparkWeb.Studio.Desk.LiveRefresh do
         # dropping writer-era viewer state and skipping document pane refreshes
         # so no read runs for a viewer not asked; non-doc panes still refresh,
         # and the desk stays mounted with a pending recheck for the next refresh.
-        :error ->
+        {:error, checked} ->
           {Enum.reject(panes, fn {_, pane} -> pane.kind in [:doc, :list] end), :error,
-           socket
+           checked
            |> assign_viewer(Barkpark.Content.CallerContext.anonymous())
            |> assign(:viewer_recheck_pending, true)}
       end
@@ -249,9 +249,9 @@ defmodule BarkparkWeb.Studio.Desk.LiveRefresh do
   defp refresh_editor_refs(socket, :error), do: socket
 
   defp refresh_editor_refs(socket, :unasked) do
-    case fresh_viewer(socket, "desk refresh") do
-      {:ok, viewer} ->
-        updated = assign_viewer(socket, viewer)
+    case ViewerClamp.recheck_desk_viewer(socket, "desk refresh") do
+      {:ok, viewer, checked} ->
+        updated = assign_viewer(checked, viewer)
 
         if updated.assigns[:desk_viewer] == viewer do
           updated
@@ -261,8 +261,8 @@ defmodule BarkparkWeb.Studio.Desk.LiveRefresh do
           assign(updated, :viewer_recheck_pending, true)
         end
 
-      :error ->
-        socket
+      {:error, checked} ->
+        checked
         |> assign_viewer(Barkpark.Content.CallerContext.anonymous())
         |> assign(:viewer_recheck_pending, true)
     end
@@ -617,11 +617,11 @@ defmodule BarkparkWeb.Studio.Desk.LiveRefresh do
         # while the failed read waited to retry. The page's render hands it
         # to the pane before the queued refresh runs; a change drops the
         # pane's old data and reads for the new viewer.
-        case fresh_viewer(socket, "desk pane retry") do
-          {:ok, viewer} ->
+        case ViewerClamp.recheck_desk_viewer(socket, "desk pane retry") do
+          {:ok, viewer, checked} ->
             before_viewer = socket.assigns[:desk_viewer]
             send_update(PaneComponent, id: id, refresh: how)
-            socket = assign_viewer(socket, viewer)
+            socket = assign_viewer(checked, viewer)
 
             if socket.assigns[:desk_viewer] != before_viewer,
               do: refresh_editor_refs(socket, {:ok, socket.assigns[:desk_viewer]}),
@@ -631,8 +631,8 @@ defmodule BarkparkWeb.Studio.Desk.LiveRefresh do
           # outage the read failed on). No read is started, so none runs for
           # a viewer not asked; the pane keeps its card and Retry, and the
           # next automatic try is counted as if this one had failed.
-          :error ->
-            failed(socket, id)
+          {:error, checked} ->
+            failed(checked, id)
         end
 
       %{} ->
@@ -642,19 +642,6 @@ defmodule BarkparkWeb.Studio.Desk.LiveRefresh do
       nil ->
         assign(socket, :desk_retries, Map.delete(socket.assigns.desk_retries, id))
     end
-  end
-
-  # `ViewerClamp.viewer/1` reads the seat (membership, token, grants) in this,
-  # the page's, process. A store outage raises there, and raised here it took
-  # the whole desk down, every pane with it (#35937 rounds 3–4). Only the
-  # store's failures are caught (the connection, or Postgres refusing the
-  # query): anything else is a bug and still raises.
-  defp fresh_viewer(socket, context) do
-    {:ok, ViewerClamp.viewer(socket)}
-  rescue
-    e in [DBConnection.ConnectionError, Postgrex.Error, Ecto.QueryError] ->
-      Logger.warning("#{context}: viewer not asked, the store failed: " <> Exception.message(e))
-      :error
   end
 
   @doc """
@@ -826,11 +813,11 @@ defmodule BarkparkWeb.Studio.Desk.LiveRefresh do
     raw_doc = msg[:doc]
 
     title =
-      case fresh_viewer(socket, "desk delete notice") do
-        {:ok, nil} ->
+      case ViewerClamp.recheck_desk_viewer(socket, "desk delete notice") do
+        {:ok, nil, _checked} ->
           get_in(msg, [:doc, :title])
 
-        {:ok, viewer} when is_map(raw_doc) ->
+        {:ok, viewer, _checked} when is_map(raw_doc) ->
           %{dataset: dataset, scope: scope} = socket.assigns
 
           case Content.resolve_schema(type, dataset, scope) do

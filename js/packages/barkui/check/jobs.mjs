@@ -12,12 +12,14 @@ import { PER_JOB } from './capacity.mjs'
 import { copyAs } from './copy.mjs'
 import { unreadOf, weightOf } from './part-weights.mjs'
 import { readSelftestReports } from './selftest-report.mjs'
+import { joinReports } from './merge.mjs'
+import { LIGHTS } from './lights.mjs'
 
 // The closing check's name in .github/workflows/barkui.yml, written here once; a test holds the workflow to it.
 export const AGGREGATE = 'BarkUI showroom check'
 // The jobs it reads, by their ids in barkui.yml, and the names they render. Every name here and every group
 // name the split can make has a row in .github/required-checks.json (a test holds that too).
-export const JOBS = { plan: 'barkui-plan', check: 'barkui-check', selftest: 'barkui-selftest', selftestRest: 'barkui-selftest-rest', selftestLayers: 'barkui-selftest-layers', selftestSurfaces: 'barkui-selftest-surfaces', selftestStates: 'barkui-selftest-states', selftestOpen: 'barkui-selftest-open' }
+export const JOBS = { plan: 'barkui-plan', check: 'barkui-check', selftest: 'barkui-selftest', selftestRest: 'barkui-selftest-rest', selftestLayers: 'barkui-selftest-layers', selftestSurfaces: 'barkui-selftest-surfaces', selftestStates: 'barkui-selftest-states', selftestOpen: 'barkui-selftest-open', selftestCaptures: 'barkui-selftest-captures' }
 export const NAMES = {
   plan: 'BarkUI plan (does this change touch it, and which groups)',
   selftest: 'BarkUI selftest, views',
@@ -26,13 +28,14 @@ export const NAMES = {
   selftestSurfaces: 'BarkUI selftest, surfaces',
   selftestStates: 'BarkUI selftest, states with their own sheet or part',
   selftestOpen: 'BarkUI selftest, named boxes read open',
+  selftestCaptures: 'BarkUI selftest, captures and cross-page checks',
   group: (k) => `BarkUI check, group ${k}`,
 }
 
-// The six jobs run under their own ceilings (check/capacity.mjs). The rule below assigns every case to one job.
-// The surfaces job also runs the direct at-rest cases. The layers job includes the skipped-capture cases, while
-// open reads the other top-layer cases with a planted sheet. States runs the remaining driven state cases.
-// Direct cross-group checks use the rest job, alongside the other presses and refusals.
+// The rule below assigns every case to one job (ceilings in check/capacity.mjs). Captures runs the marked
+// capture, cross-page and stage-overlap cases, plus the skipped-capture fixtures. The other top-layer cases
+// with a planted sheet run in open. Views also runs the case that drives states with every light. Surfaces
+// includes the remaining direct at-rest cases, and rest includes press-only and no-script-only checks without a layer.
 export const SELFTEST_JOBS = [
   { key: 'views', id: JOBS.selftest, name: NAMES.selftest },
   { key: 'rest', id: JOBS.selftestRest, name: NAMES.selftestRest },
@@ -40,26 +43,29 @@ export const SELFTEST_JOBS = [
   { key: 'surfaces', id: JOBS.selftestSurfaces, name: NAMES.selftestSurfaces },
   { key: 'states', id: JOBS.selftestStates, name: NAMES.selftestStates },
   { key: 'open', id: JOBS.selftestOpen, name: NAMES.selftestOpen },
+  { key: 'captures', id: JOBS.selftestCaptures, name: NAMES.selftestCaptures },
 ]
 const VIEWS = ['skins', 'schemes', 'phone']
 /** The selftest job that runs a case, by its key. */
 const readsViews = (c) => (c.only ?? []).some((l) => VIEWS.includes(l))
 export const selftestJob = (c) =>
-  c.direct && c.atRest ? 'surfaces'
+  c.captures ? 'captures'
+  : c.direct && c.atRest ? 'surfaces'
   : c.direct ? (readsViews(c) ? 'views' : c.rest ? 'rest' : 'layers')
-  : c.layers ? (c.css && !c.skippedCapture ? 'open' : 'layers')
-  : c.states ? 'states'
+  : c.layers ? (c.skippedCapture ? 'captures' : c.css ? 'open' : 'layers')
+  : c.views ? 'views'
+  : c.states && (!c.only || readsViews(c)) ? 'states'
   : readsViews(c) ? (c.surfaces ? 'surfaces' : 'views')
   : 'rest'
 // The jobs that read the views, where no case may open a layer.
 const VIEW_JOBS = ['views', 'surfaces']
 /** Why case `c` sits in the wrong job, given how its run touched the top layer (`touch`, layers.mjs topLayerTouch):
-    a case that opens a layer or holds a layer refusal is a `layers` case and runs in the layers job, and a `layers`
-    case does one of the two. Empty when it sits where it belongs. The selftest runner asks this of every case it
+    a case whose run opens a layer or holds a layer refusal belongs outside the views and surfaces jobs,
+    and a `layers` case does one of the two. Empty when it sits where it belongs. The selftest runner asks this of every case it
     runs, so a new case that forgets the flag is caught by what it does, not by its name. */
 export const layerMisplaced = (c, touch) =>
   touch && VIEW_JOBS.includes(selftestJob(c))
-    ? `"${c.name}" runs in the ${selftestJob(c)} job, but ${touch}: a case that opens a layer or holds a layer refusal is a layers case and runs in the layers job (check/jobs.mjs)`
+    ? `"${c.name}" runs in the ${selftestJob(c)} job, but ${touch}: layer cases run outside the views and surfaces jobs (check/jobs.mjs)`
     : c.layers && !touch
       ? `"${c.name}" is a layers case, but its run opens no layer and holds no layer refusal`
       : ''
@@ -183,13 +189,37 @@ export function cover(groups, names, perJob = PER_JOB) {
 
 const toMatrix = (groups) => groups.map((g) => ({ group: g.group, of: g.of, parts: g.parts.join(',') }))
 
-/** The plan job's list: one matrix entry per group. Throws on no parts or a split that does not cover them. */
-export function planMatrix(dir = partsDir, env = process.env) {
+const INPUT_DIRS = [
+  'api/priv/barkui/',
+  ...['parts', 'build', 'check', 'sdk', 'react', 'css', 'base-sheet', 'fonts']
+    .map((dir) => `js/packages/barkui/${dir}/`),
+]
+const INPUT_FILES = new Set([
+  // The field-frame preflight imports these to read painted contrast and surface depths.
+  'design/derive.mjs',
+  'design/emit/barkui-states.mjs',
+  'design/emit/barkui-surfaces.mjs',
+  'js/packages/barkui/docs/PARTS.md', // The selftest reads its ladder claim.
+  'js/packages/barkui/package.json',
+  'package.json', // pnpm/action-setup reads the root packageManager.
+  'js/package.json',
+  'js/.npmrc',
+  'js/.pnpmfile.cjs',
+  'js/pnpm-workspace.yaml',
+  'js/pnpm-lock.yaml', // Transitive dependencies can change without moving the direct pins.
+  '.github/workflows/barkui.yml',
+])
+
+/** The plan job's list: one entry per group when an input changed or the diff is unknown.
+    Each job builds the shared showroom, so changes to any part can affect other groups. */
+export function planMatrix(dir = partsDir, env = process.env, changedPaths = null) {
   const names = partNames(dir, env)
   const groups = split(names)
   const wrong = cover(groups, names)
   if (wrong.length) throw new Error(`jobs: the split does not cover the parts: ${wrong.join('; ')}`)
-  return toMatrix(groups)
+  const touched = changedPaths === null ||
+    changedPaths.some((file) => INPUT_FILES.has(file) || INPUT_DIRS.some((prefix) => file.startsWith(prefix)))
+  return touched ? toMatrix(groups) : []
 }
 
 /** A job's own group, split again from its checkout; refuses when the plan handed it another list. */
@@ -252,6 +282,17 @@ export function judge({ needs, reports, names, sha, perJob = PER_JOB }) {
   return { ok: true, rows: [`green: ${expected.length} group(s) of ${names.length} part(s), each checked once at ${sha}, and every selftest job passed, running each of ${selftest.cases} cases once`] }
 }
 
+/** The closing check in full: judge, then, when the plan said BarkUI was touched and judge is green, every group's
+    proof (each group report carries one) joined into one (check/merge.mjs). Red unless every part folder was proved
+    by exactly one group, on one full showroom, with every light on in that one proof; so one page lights every part. */
+export function closeRun({ needs, reports, names, sha, perJob = PER_JOB }) {
+  const v = judge({ needs, reports, names, sha, perJob })
+  if (!v.ok || needs?.[JOBS.plan]?.outputs?.run !== 'true') return { ...v, proof: null }
+  const { proof, rows } = joinReports(reports, names)
+  if (!proof || rows.length) return { ok: false, rows: rows.map((r) => `RED ${r}`), proof: null }
+  return { ok: true, rows: [...v.rows, `green: one proof of ${names.length} part(s) from ${proof.runs.length} group(s), each part with all ${LIGHTS.length} lights on`], proof }
+}
+
 /** Every report file in a folder (each job uploads one), read or not. */
 export function readReports(dir) {
   if (!existsSync(dir)) return []
@@ -268,18 +309,20 @@ export function readReports(dir) {
 }
 
 // node check/jobs.mjs --matrix: prints the plan's list as JSON.
-// node check/jobs.mjs --judge <reports dir>: the closing check, with NEEDS (the workflow's `toJSON(needs)`) and
-// GITHUB_SHA in the environment; prints its rows and exits 1 unless green.
+// node check/jobs.mjs --judge <reports dir>: the closing check (closeRun), with NEEDS (the workflow's `toJSON(needs)`)
+// and GITHUB_SHA in the environment; prints its rows and exits 1 unless green.
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   const [mode, at] = process.argv.slice(2)
   try {
     if (mode === '--matrix') {
-      console.log(JSON.stringify(planMatrix()))
+      // --changed-paths reads the NUL-separated output of git diff --name-only -z.
+      const changedPaths = at === '--changed-paths' ? readFileSync(0, 'utf8').split('\0').filter(Boolean) : null
+      console.log(JSON.stringify(planMatrix(partsDir, process.env, changedPaths)))
       // On the log only (stderr), never in the list: the part folders the split weighed without a reading.
       for (const n of unreadOf(folderNames())) console.error(`jobs: parts/${n} has no reading in check/part-weights.mjs, so it weighs the median, ${weightOf(n)} s; write its time: line from a hosted run there`)
     }
     else if (mode === '--judge') {
-      const verdict = judge({ needs: JSON.parse(process.env.NEEDS || '{}'), reports: readReports(at ?? ''), names: partNames(), sha: process.env.GITHUB_SHA ?? '' })
+      const verdict = closeRun({ needs: JSON.parse(process.env.NEEDS || '{}'), reports: readReports(at ?? ''), names: partNames(), sha: process.env.GITHUB_SHA ?? '' })
       for (const r of verdict.rows) console.log(r)
       process.exit(verdict.ok ? 0 : 1)
     } else throw new Error('jobs: use --matrix or --judge <reports dir>')

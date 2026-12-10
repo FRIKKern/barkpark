@@ -6,8 +6,8 @@ import { readFileSync } from 'node:fs'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { SHEET_WAITS, waitsFor } from '../build/sheet-waits.mjs'
 import { SURFACES } from '../build/page.mjs'
-import { assertStyles, isolate, styleReader } from './guard.mjs'
-import { limit } from './limit.mjs'
+import { assertStyles, isolate, settlePage, styleReader } from './guard.mjs'
+import { checkPage, closeContext, closePage, limit, pageDeadline, shareDeadline, STEP_MS } from './limit.mjs'
 import { installBoundary } from './boundary.mjs'
 import { installDrawn } from './drawn.mjs'
 import { eachLayer, installCensus, installLayers, unnamedNow } from './layers.mjs'
@@ -22,7 +22,6 @@ import { installCover } from './coverage.mjs'
 import { LEFT_OUT_INITIAL } from '../build/vocabulary.mjs'
 import { holdsRows, keyVerdict, ROWS } from './highlight.mjs'
 
-export const STEP_MS = 5000
 const light = (pass, detail, extra = {}) => ({ pass: !!pass, detail, ...extra })
 const fmt = (n) => n.toFixed(2)
 /** How the least label and graphic draw against the same drawn alone (reading.mjs). */
@@ -45,68 +44,81 @@ export function surfacesOf(ctx) {
 // `clock`: the page's own timers (setTimeout, Date, its animation frames) run on a clock the check moves (see
 // pressed); the check's worlds keep real time.
 export async function open(ctx, { width = 1440, height = 900, js = true, mobile = false, scale = 1, motion = 'reduce', clock = false } = {}) {
-  const context = await ctx.browser.newContext({ viewport: { width, height }, deviceScaleFactor: scale, javaScriptEnabled: js, colorScheme: 'light', reducedMotion: motion, isMobile: mobile, hasTouch: mobile })
-  const page = await context.newPage()
-  const where = `${ctx.part}, ${width}px${js ? '' : ', no script'}`
-  page.on('pageerror', (e) => ctx.errors.push(`${where}: ${String(e).slice(0, 200)}`))
-  page.on('console', (m) => m.type() === 'error' && ctx.errors.push(`${where}: console: ${m.text().slice(0, 200)}`))
-  page.on('request', (r) => !/^(file|data|blob):/.test(r.url()) && ctx.errors.push(`${where}: asked the network for ${r.url().slice(0, 120)}`))
-  if (clock) await page.clock.install()
-  // A blank page in the same context, where things are drawn alone for reference (see drawn.mjs). It opens before the
-  // census is set, which is given both pages (docs/PARTS.md "The top layer").
-  const ref = await context.newPage()
-  // The reference page links the same faces as the showroom. It loads them as labels are laid out (drawn.mjs).
-  await limit(ref.goto(new URL('reference.html', ctx.url).href), 15000, 'opening the reference page')
-  // What can enter the top layer is watched from the first frame (layers.mjs census).
-  page.barkCensus = await installCensus(page, [page, ref], { script: js })
-  // The placement fails for this part, from the census's world (placement.mjs; docs/PARTS.md "Placement" says what is read and when).
-  page.barkPlacement = () => page.barkCensus.placement(ctx.part)
-  await limit(page.goto(ctx.url), 15000, 'opening the showroom')
-  if (js) await page.waitForSelector('html[data-ready]', { timeout: 15000 })
-  // With no script the page has no ready mark: its faces are loaded here before anything is read.
-  else await page.evaluate(() => Promise.all([...document.fonts].map((f) => f.load())))
-  if (js && ctx.styles) {
-    page.barkStyles = await styleReader(page)
-    await assertStyles(page, ctx.styles, 'once the demo ran')
+  const create = () => ctx.browser.newContext({ viewport: { width, height }, deviceScaleFactor: scale, javaScriptEnabled: js, colorScheme: 'light', reducedMotion: motion, isMobile: mobile, hasTouch: mobile })
+  const context = await (ctx.partPages ? ctx.partPages.open(create) : create())
+  try {
+    checkPage(context)
+    const page = await context.newPage()
+    shareDeadline(context, page)
+    checkPage(page)
+    const where = `${ctx.part}, ${width}px${js ? '' : ', no script'}`
+    const report = (message) => { if (!pageDeadline(page)) ctx.errors.push(`${where}: ${message}`) }
+    page.on('pageerror', (e) => report(String(e).slice(0, 200)))
+    page.on('console', (m) => m.type() === 'error' && report(`console: ${m.text().slice(0, 200)}`))
+    page.on('request', (r) => !/^(file|data|blob):/.test(r.url()) && report(`asked the network for ${r.url().slice(0, 120)}`))
+    if (clock) await limit(() => page.clock.install(), STEP_MS, 'installing the press clock', page)
+    // A blank page in the same context, where things are drawn alone for reference (see drawn.mjs). It opens before the
+    // census is set, which is given both pages (docs/PARTS.md "The top layer").
+    const ref = await context.newPage()
+    // The reference page links the same faces as the showroom. It loads them as labels are laid out (drawn.mjs).
+    shareDeadline(page, ref)
+    await limit(() => ref.goto(new URL('reference.html', ctx.url).href), 15000, 'opening the reference page', ref)
+    // What can enter the top layer is watched from the first frame (layers.mjs census).
+    page.barkCensus = await installCensus(page, [page, ref], { script: js })
+    // The placement fails for this part, from the census's world (placement.mjs; docs/PARTS.md "Placement" says what is read and when).
+    page.barkPlacement = () => page.barkCensus.placement(ctx.part)
+    await limit(() => page.goto(ctx.url), 15000, 'opening the showroom', page)
+    if (js) await page.waitForSelector('html[data-ready]', { timeout: 15000 })
+    // With no script the page has no ready mark: its faces are loaded here before anything is read.
+    else await limit(() => page.evaluate(() => Promise.all([...document.fonts].map((f) => f.load()))), 15000, 'loading the showroom fonts', page)
+    if (js && ctx.styles) {
+      page.barkStyles = await styleReader(page)
+      await assertStyles(page, ctx.styles, 'once the demo ran')
+    }
+    // Every reading the lights rest on runs in an isolated world: page script (a demo) cannot see or
+    // patch what the check calls. press.mjs runs in a second one, so it cannot reach the check either.
+    page.barkCheck = await isolate(page, 'barkui-check')
+    if (js && ctx.face) {
+      const face = await page.barkCheck((name) => document.querySelector(`[data-part="${name}"]`)?.dataset.reactFace, ctx.part)
+      if (face !== ctx.face) throw new Error(`${ctx.part}: expected the ${ctx.face} face, got ${face || 'no face'}`)
+    }
+    await page.barkCheck(installHelpers, LISTS)
+    await page.barkCheck(installBoundary, ROWS)
+    await page.barkCheck(installMatch)
+    await page.barkCheck(installDrawn)
+    await page.barkCheck(installLayers)
+    page.barkCdp = await limit(() => page.context().newCDPSession(page), STEP_MS, 'opening the shadow-root CDP session', page)
+    page.barkScale = scale
+    page.barkRef = { page: ref, world: await isolate(ref, 'barkui-ref') }
+    await page.barkRef.world(installHelpers, LISTS)
+    for (const install of [installBoundary, installMatch, installDrawn]) await page.barkRef.world(install)
+    installCover(page, ctx)
+    page.barkPress = await isolate(page, 'barkui-press')
+    await page.barkPress(installHelpers, LISTS)
+    // Motion may be declared only where the check reads it (motion.mjs): a sheet that declares it anywhere else is red
+    // by name before any light reads.
+    const first = await page.barkCheck(() => window.__barkCheck.motionOffList())
+    const texts = Object.fromEntries(first.files.map((href) => [href, readFileSync(fileURLToPath(href), 'utf8')]))
+    const { off } = first.files.length ? await page.barkCheck((t) => window.__barkCheck.motionOffList(t), texts) : first
+    if (off.length) throw new Error(`the check could not read (not a fault of the part): motion where the check cannot see it: ${off.slice(0, 3).join('; ')}`)
+    return page
+  } catch (error) {
+    await closeContext(context).catch(() => {})
+    throw error
   }
-  // Every reading the lights rest on runs in an isolated world: page script (a demo) cannot see or
-  // patch what the check calls. press.mjs runs in a second one, so it cannot reach the check either.
-  page.barkCheck = await isolate(page, 'barkui-check')
-  if (js && ctx.face) {
-    const face = await page.barkCheck((name) => document.querySelector(`[data-part="${name}"]`)?.dataset.reactFace, ctx.part)
-    if (face !== ctx.face) throw new Error(`${ctx.part}: expected the ${ctx.face} face, got ${face || 'no face'}`)
-  }
-  await page.barkCheck(installHelpers, LISTS)
-  await page.barkCheck(installBoundary, ROWS)
-  await page.barkCheck(installMatch)
-  await page.barkCheck(installDrawn)
-  await page.barkCheck(installLayers)
-  page.barkCdp = await page.context().newCDPSession(page)
-  page.barkScale = scale
-  page.barkRef = { page: ref, world: await isolate(ref, 'barkui-ref') }
-  await page.barkRef.world(installHelpers, LISTS)
-  for (const install of [installBoundary, installMatch, installDrawn]) await page.barkRef.world(install)
-  installCover(page, ctx)
-  page.barkPress = await isolate(page, 'barkui-press')
-  await page.barkPress(installHelpers, LISTS)
-  // Motion may be declared only where the check reads it (motion.mjs): a sheet that declares it anywhere else is red
-  // by name before any light reads.
-  const first = await page.barkCheck(() => window.__barkCheck.motionOffList())
-  const texts = Object.fromEntries(first.files.map((href) => [href, readFileSync(fileURLToPath(href), 'utf8')]))
-  const { off } = first.files.length ? await page.barkCheck((t) => window.__barkCheck.motionOffList(t), texts) : first
-  if (off.length) throw new Error(`the check could not read (not a fault of the part): motion where the check cannot see it: ${off.slice(0, 3).join('; ')}`)
-  return page
 }
 
 async function readReadyPage(browser, url, label, read) {
   const context = await browser.newContext({ colorScheme: 'light', reducedMotion: 'reduce' })
+  let page
   try {
-    const page = await context.newPage()
-    await limit(page.goto(url), 15000, `opening the ${label} page`)
+    page = await context.newPage()
+    await limit(() => page.goto(url), 15000, `opening the ${label} page`, page)
     await page.waitForSelector('html[data-ready]', { timeout: 15000 })
     return await read(page)
   } finally {
-    await context.close()
+    if (page) await closePage(page, context)
+    else await context.close()
   }
 }
 
@@ -118,7 +130,7 @@ export function styleBaseline(browser, url) {
 /** Read form ownership on the full showroom after the SDK and demos have run. */
 export function assertFormNames(browser, url) {
   return readReadyPage(browser, url, 'showroom', async (page) => {
-    const shared = await page.evaluate(sharedFormNames)
+    const shared = await limit(() => page.evaluate(sharedFormNames), STEP_MS, 'reading form ownership', page)
     if (shared.length) throw new Error(shared.map(([name, parts]) =>
       `form name ${JSON.stringify(name)} is shared by ${parts.map((part) => `parts/${part}`).join(', ')}`).join('; '))
   })
@@ -152,13 +164,12 @@ const stillStyled = (ctx, page, light) => (page.barkStyles ? assertStyles(page, 
 
 /** Runs a function with the part's root and the helpers in one of the page's isolated worlds, under a time limit. */
 const inWorld = (run, fn, name, what, ms = STEP_MS, data = null) =>
-  limit(run(([src, n, d]) => (0, eval)(`(${src})`)(document.querySelector(`[data-part="${n}"]`), window.__barkCheck, d), [source(fn), name, data]), ms, what)
+  run(([src, n, d]) => (0, eval)(`(${src})`)(document.querySelector(`[data-part="${n}"]`), window.__barkCheck, d), [source(fn), name, data], ms, what)
 /** press.mjs code: its own world, with a step's ink reading when it asks for one. */
 const inPage = (page, fn, name, what, ink) => inWorld(page.barkPress, fn, name, what, STEP_MS, ink)
 /** The check's own code: the check's world. */
 const inCheck = (page, fn, name, what, ms) => inWorld(page.barkCheck, fn, name, what, ms)
-const settle = (page) => limit(page.barkCheck(() => window.__barkCheck.settle()), STEP_MS, 'settling the page')
-const view = (page, skin, scheme) =>
+export const view = (page, skin, scheme) =>
   page.barkCheck(([k, s]) =>
     window.__barkCheck.restyle('a skin and scheme set', () => {
       document.documentElement.setAttribute('data-skin', k)
@@ -167,16 +178,17 @@ const view = (page, skin, scheme) =>
 
 /** What the browser hands a screen reader for one element (role, name, states). */
 async function ax(page, selector) {
-  const cdp = await page.context().newCDPSession(page)
+  const cdp = await limit(() => page.context().newCDPSession(page), STEP_MS, 'opening an accessibility CDP session', page)
+  const ask = (method, params) => limit(() => cdp.send(method, params), STEP_MS, `reading ${selector} with ${method}`, page)
   try {
-    const { root } = await cdp.send('DOM.getDocument', { depth: 0 })
-    const { nodeId } = await cdp.send('DOM.querySelector', { nodeId: root.nodeId, selector })
+    const { root } = await ask('DOM.getDocument', { depth: 0 })
+    const { nodeId } = await ask('DOM.querySelector', { nodeId: root.nodeId, selector })
     if (!nodeId) return null
-    const { nodes } = await cdp.send('Accessibility.getPartialAXTree', { nodeId, fetchRelatives: false })
+    const { nodes } = await ask('Accessibility.getPartialAXTree', { nodeId, fetchRelatives: false })
     const n = nodes[0]
     return { role: n.role?.value, name: n.name?.value ?? '', ...Object.fromEntries((n.properties ?? []).map((p) => [p.name, p.value.value])) }
   } finally {
-    await cdp.detach()
+    if (!pageDeadline(page)) await limit(() => cdp.detach(), STEP_MS, 'detaching the accessibility CDP session', page)
   }
 }
 
@@ -208,7 +220,7 @@ async function pressFace(ctx, part, skins) {
   try {
     if (drawn) await view(page, skins[0], 'light')
     if (setup) await inPage(page, setup, part.name, 'press.mjs setup')
-    await page.clock.pauseAt(Date.now() + 1000)
+    await limit(() => page.clock.pauseAt(Date.now() + 1000), STEP_MS, 'pausing the press clock', page)
     await page.barkCheck((id) => {
       const el = document.getElementById(id)
       el.focus({ preventScroll: true })
@@ -217,33 +229,31 @@ async function pressFace(ctx, part, skins) {
     for (const step of steps) {
       let result
       try {
-        await limit((async () => {
-          if (step.click) {
-            // A real pointer press at the control's centre, only once the control is what is on top there: a
-            // cover or anything else in the way fails the step. (Playwright's own click would wait for a
-            // disabled control to become enabled, and a forced one skips the hit test.)
-            const at = await page.barkCheck(([n, s]) => {
-              const el = document.querySelector(`[data-part="${n}"] ${s}`)
-              if (!el) return { miss: 'is not in the stage' }
-              el.scrollIntoView({ block: 'center', inline: 'center', behavior: 'instant' })
-              const r = el.getBoundingClientRect()
-              const [x, y] = [r.left + r.width / 2, r.top + r.height / 2]
-              const top = document.elementFromPoint(x, y)
-              return el === top || el.contains(top) ? { x, y } : { miss: `is not what a click at its centre reaches: ${window.__barkCheck.describe(top)} is on top` }
-            }, [part.name, step.click])
-            if (at.miss) throw new Error(`${step.click} ${at.miss}`)
-            await click(page, at.x, at.y)
-          }
-          for (const key of step.keys ?? []) await press(page, key)
-          await page.clock.runFor(step.wait ?? 50)
-          await settle(page)
-        })(), STEP_MS + (step.wait ?? 0), `step "${step.name}"`)
-        const ink = step.ink ? await limit(captureInk(page, part.name, step.ink), STEP_MS, `step "${step.name}" reading ink`) : null
+        if (step.click) {
+          // A real pointer press at the control's centre, only once the control is what is on top there: a
+          // cover or anything else in the way fails the step. (Playwright's own click would wait for a
+          // disabled control to become enabled, and a forced one skips the hit test.)
+          const at = await page.barkCheck(([n, s]) => {
+            const el = document.querySelector(`[data-part="${n}"] ${s}`)
+            if (!el) return { miss: 'is not in the stage' }
+            el.scrollIntoView({ block: 'center', inline: 'center', behavior: 'instant' })
+            const r = el.getBoundingClientRect()
+            const [x, y] = [r.left + r.width / 2, r.top + r.height / 2]
+            const top = document.elementFromPoint(x, y)
+            return el === top || el.contains(top) ? { x, y } : { miss: `is not what a click at its centre reaches: ${window.__barkCheck.describe(top)} is on top` }
+          }, [part.name, step.click])
+          if (at.miss) throw new Error(`${step.click} ${at.miss}`)
+          await click(page, at.x, at.y)
+        }
+        for (const key of step.keys ?? []) await press(page, key)
+        await limit(() => page.clock.runFor(step.wait ?? 50), STEP_MS + (step.wait ?? 50), `running the press clock for step "${step.name}"`, page)
+        await settlePage(page)
+        const ink = step.ink ? await captureInk(page, part.name, step.ink) : null
         result = await inPage(page, step.expect, part.name, `step "${step.name}"`, ink)
         const unnamed = await unnamedNow(page, part)
         if (result === true && unnamed.length) result = unnamed[0]
         for (const [selector, want] of Object.entries(result === true ? step.ax ?? {} : {})) {
-          const got = await limit(ax(page, `[data-part="${part.name}"] ${selector}`), STEP_MS, `step "${step.name}" reading ${selector}`)
+          const got = await ax(page, `[data-part="${part.name}"] ${selector}`)
           const off = got ? Object.entries(want).find(([k, v]) => !(got[k] === v || (v === true && (got[k] === 1 || got[k] === 'true')))) : ['element', 'present']
           if (off) {
             result = `screen reader gets ${selector} ${off[0]}=${JSON.stringify(got?.[off[0]])}, want ${JSON.stringify(off[1])}`
@@ -253,17 +263,27 @@ async function pressFace(ctx, part, skins) {
         const fails = result === true && drawn ? verdict(await readView(page, part, waits), `drawn after this step, ${skins[0]} light on base: `, waits).fails : []
         if (fails.length) result = fails.join('; ')
       } catch (e) {
-        result = String(e.message).split('\n')[0]
+        result = String((pageDeadline(page) ?? e).message).split('\n')[0]
+      }
+      // A deadline leaves the request in flight. Close the page before any further readings.
+      if (!pageDeadline(page)) {
+        try {
+          await assertStyles(page, ctx.styles, `after step "${step.name}"`)
+        } catch (e) {
+          const deadline = pageDeadline(page)
+          if (!deadline) throw e
+          result = deadline.message
+        }
       }
       results.push({ name: step.name, pass: result === true, detail: result === true ? '' : String(result) })
       ctx.log(`  ${result === true ? 'pass' : 'FAIL'} ${step.name}${result === true ? '' : `: ${result}`}`)
-      await assertStyles(page, ctx.styles, `after step "${step.name}"`)
+      if (pageDeadline(page)) break
     }
   } finally {
-    await page.context().close()
+    await closePage(page)
   }
-  const failed = results.filter((r) => !r.pass)
-  return { light: light(!failed.length, failed.length ? `${failed[0].name}: ${failed[0].detail}` : `${results.length} steps by real keys`), steps: results }
+  const failed = pageDeadline(page) ? results.at(-1) : results.find((r) => !r.pass)
+  return { light: light(!failed, failed ? `${failed.name}: ${failed.detail}` : `${results.length} steps by real keys`), steps: results }
 }
 
 /** Every element must be explained by one colour variable that is the same name in every skin and scheme. */
@@ -303,7 +323,7 @@ export async function keyFails(ctx, part) {
     const down = async () => {
       await root((r) => window.__barkCheck.keyMark(r))
       await press(page, 'ArrowDown')
-      await settle(page)
+      await settlePage(page)
       seen.push(...(await root((r) => window.__barkCheck.keyLook(r))))
     }
     if (part.json.layers?.length) fails.push(...(await eachLayer(page, part, async () => (await down(), []))))
@@ -317,14 +337,14 @@ export async function keyFails(ctx, part) {
     await stillStyled(ctx, page, 'keys')
     fails.push(...placed)
   } finally {
-    await page.context().close()
+    await closePage(page)
   }
   const phonePage = await open(ctx, { width: 390, height: 844, mobile: true })
   try {
     fails.push(...(await rowMoves(ctx, part, phonePage, 390)))
     await stillStyled(ctx, phonePage, 'keys')
   } finally {
-    await phonePage.context().close()
+    await closePage(phonePage)
   }
   return fails.map((f) => `the keys on the highlight: ${f}`)
 }
@@ -336,7 +356,7 @@ async function rowMoves(ctx, part, page, width) {
   await pointTo(page, 0, 0)
   for (const surface of surfacesOf(ctx)) {
     await page.barkCheck(([n, v]) => window.__barkCheck.restyle('a surface set', () => document.querySelector(`[data-part="${n}"]`).setAttribute('data-surface', v)), [part.name, surface])
-    await settle(page)
+    await settlePage(page)
     for (const f of await page.barkCheck((n) => window.__barkCheck.moves(document.querySelector(`[data-part="${n}"]`)), part.name)) fails.push(`at ${width}px on ${surface}: ${f}`)
   }
   return fails
@@ -344,9 +364,8 @@ async function rowMoves(ctx, part, page, width) {
 
 /** The skins the state drive runs in: the first. */
 export const driveSkins = (skins) => skins.slice(0, 1)
-/** The skins whose wide views a run reads: every skin, or, when the state drive is given a list of selectors (a
-    narrowed drive, states.mjs), the drive's own skins alone. No other setting reads fewer. */
-export const viewSkins = (ctx, skins) => (Array.isArray(ctx.states) ? driveSkins(skins) : skins)
+/** The skins whose wide views a run reads: every skin, or the drive's own skin for a scoped state drive. */
+export const viewSkins = (ctx, skins) => (ctx.stateScope ? driveSkins(skins) : skins)
 /** One stop of the focus walk, as it stands after a Tab: `done` once focus has left the stage, or the ring on the
     control a person sees (probes.mjs ring), a slider thumb for the input UI SDK hides in it (shownAs). */
 export const readStop = (page, name) =>
@@ -405,11 +424,11 @@ export async function skinsAndSchemes(ctx, part, skins, pages = VIEW_PAGES) {
   const readAView = async (page, names, { skin, scheme }, keep) => {
     const surfaceTo = async (x) => {
       await page.barkCheck(([n, v]) => window.__barkCheck.restyle('a surface set', () => document.querySelector(`[data-part="${n}"]`).setAttribute('data-surface', v)), [part.name, x])
-      await settle(page)
+      await settlePage(page)
     }
     const at = `${skin} ${scheme}`
     await view(page, skin, scheme)
-    await settle(page)
+    await settlePage(page)
     const freeNow = await page.barkCheck((n) => window.__barkCheck.paintFree(document.querySelector(`[data-part="${n}"]`)), part.name)
     keep(() => {
       for (const f of freeNow) {
@@ -468,7 +487,7 @@ export async function skinsAndSchemes(ctx, part, skins, pages = VIEW_PAGES) {
     }, `part-${part.name}-title`)
     for (let i = 0; i < 60; i++) {
       await press(page, 'Tab')
-      await limit(page.barkCheck(() => window.__barkCheck.frame()), STEP_MS, 'a frame')
+      await page.barkCheck(() => window.__barkCheck.frame(), null, STEP_MS, 'waiting for a frame')
       const r2 = await readStop(page, part.name)
       // Real keys can open a box in the top layer (a tooltip on focus) and close it before any reading.
       const unnamed = await unnamedNow(page, part)
@@ -503,7 +522,10 @@ export async function skinsAndSchemes(ctx, part, skins, pages = VIEW_PAGES) {
   // Motion allowed: the same drawn readings, so a rule that applies only with motion on cannot hide from them.
   if (ctx.motion !== false) bad.light.push(...(await motionFails(ctx, part, skins[0])))
   // Real states against their pins (states.mjs).
-  if (ctx.states !== false) bad.light.push(...(await stateFails(ctx, part, driveSkins(skins)[0])))
+  const stateRead = ctx.states === false
+    ? { fails: [], undrivenRows: [] }
+    : await readStates(ctx, part, driveSkins(skins)[0])
+  bad.light.push(...stateRead.fails)
   const still = frozen(traces)
   const measures = { focusEdge: focus.max ? { min: +fmt(focus.min), max: +fmt(focus.max) } : null }
   for (const [surface, b] of Object.entries(bounds)) if (b.max) measures[surface === 'base' ? 'boundary' : `boundary:${surface}`] = { min: +fmt(b.min), max: +fmt(b.max), at: b.at }
@@ -528,7 +550,10 @@ export async function skinsAndSchemes(ctx, part, skins, pages = VIEW_PAGES) {
   const on = surfacesOf(ctx)
   const where = on.length > 1 ? ` on all ${on.length} surfaces` : ` on ${on[0]}`
   // Every reason a light is off, in order, so a run can be read in full (the selftest asserts on them).
-  const fails = { light: [...still, ...bad.light], dark: [...still, ...bad.dark] }
+  const fails = {
+    light: [...stateRead.undrivenRows, ...still, ...bad.light],
+    dark: [...stateRead.undrivenRows, ...still, ...bad.dark],
+  }
   const off = (scheme, extra) => light(false, fails[scheme][0] ?? extra, { fails: fails[scheme].length ? fails[scheme] : [extra] })
   const skinsLight = fails.light.length
     ? off('light')
@@ -540,19 +565,19 @@ export async function skinsAndSchemes(ctx, part, skins, pages = VIEW_PAGES) {
     : sameAcross.length
       ? off('dark', `light and dark paint the same in ${sameAcross.join(', ')}`)
       : light(true, `dark paints its own values in every skin${where}; weakest drawn text ${fmt(drawnWeakest.dark)}:1; ${drawsAll(fullest.dark)}${boundNote}${highNote}${focusNote}`)
-  return { skins: skinsLight, schemes: schemesLight, views: count.line, measures, paintFree: [...free].map(([selector, why]) => ({ selector, why })), textOnly: [...bare].map(([selector, list]) => ({ selector, controls: list })) }
+  return { skins: skinsLight, schemes: schemesLight, views: count.line, measures, undrivenRows: stateRead.undrivenRows, paintFree: [...free].map(([selector, why]) => ({ selector, why })), textOnly: [...bare].map(([selector, list]) => ({ selector, controls: list })) }
 }
 
 /** Pinned equals real, in one skin, light, on base at 1440px, and each state read as drawn in light and dark (states.mjs). */
-async function stateFails(ctx, part, skin) {
+async function readStates(ctx, part, skin) {
   const page = await open(ctx, { scale: 2, height: 1600 })
   try {
     const show = (scheme) => view(page, skin, scheme)
-    const fails = await realStates(page, part, { skin, settle, title: `part-${part.name}-title`, entries: ctx.entries ?? [], pairs: ctx.pairs ?? [], show, cover: Array.isArray(ctx.states) ? ctx.states : null })
+    const read = await realStates(page, part, { skin, settle: settlePage, title: `part-${part.name}-title`, entries: ctx.entries ?? [], pairs: ctx.pairs ?? [], show, scope: ctx.stateScope })
     await stillStyled(ctx, page, 'states')
-    return fails
+    return read
   } finally {
-    await page.context().close()
+    await closePage(page)
   }
 }
 
@@ -596,17 +621,17 @@ async function motionFails(ctx, part, skin) {
       await view(page, skin, 'light')
       for (const surface of surfaces) {
         await page.barkCheck(([n, v]) => window.__barkCheck.restyle('a surface set', () => document.querySelector(`[data-part="${n}"]`).setAttribute('data-surface', v)), [part.name, surface])
-        await settle(page)
+        await settlePage(page)
         for (const when of ['finished', 'halfway']) {
           await hold(page, when)
-          await limit(page.barkCheck(() => window.__barkCheck.frame()), STEP_MS, 'a frame')
+          await page.barkCheck(() => window.__barkCheck.frame(), null, STEP_MS, 'waiting for a frame')
           const waits = waitsFor(skin, 'light', surface)
           fails.push(...verdict(await readView(page, part, waits), `motion allowed, ${skin} light on ${surface} at ${width}px, animations ${when}: `, waits).fails)
         }
       }
       await stillStyled(ctx, page, 'motion')
     } finally {
-      await page.context().close()
+      await closePage(page)
     }
   }
   return fails
@@ -633,7 +658,7 @@ export async function phone(ctx, part, skins, pages = VIEW_PAGES) {
     await view(page, skin, scheme)
     for (const surface of surfacesOf(ctx)) {
       await page.barkCheck(([n, v]) => window.__barkCheck.restyle('a surface set', () => document.querySelector(`[data-part="${n}"]`).setAttribute('data-surface', v)), [part.name, surface])
-      await settle(page)
+      await settlePage(page)
       const where = `${at} on ${surface}`
       const r = await sideways(page)
       if (r !== true) {
@@ -699,6 +724,6 @@ export async function noscript(ctx, part) {
     if (d.fails.length) return light(false, d.fails[0])
     return light(true, `${shown} elements printed, seen and painted with no script; weakest drawn text ${fmt(d.weakest.text.ratio)}:1; ${drawsAll(d.weakest)}`)
   } finally {
-    await page.context().close()
+    await closePage(page)
   }
 }

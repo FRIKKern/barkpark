@@ -25,6 +25,7 @@ defmodule Barkpark.Content.EdgeExtractTest do
 
   alias Barkpark.Content
   alias Barkpark.Content.Edge
+  alias Barkpark.DocumentFixtures
 
   @dataset "edge_extract_test"
 
@@ -251,7 +252,13 @@ defmodule Barkpark.Content.EdgeExtractTest do
 
     test "a single bare-id (non-list) attachment still produces one edge" do
       publish!("mediaAsset", "media-solo")
-      src = publish!("article", "art-solo", %{"attachments" => "media-solo"})
+
+      src =
+        DocumentFixtures.insert_legacy_published!(
+          "article",
+          %{"doc_id" => "art-solo", "title" => "art-solo", "attachments" => "media-solo"},
+          @dataset
+        )
 
       arr_edges = Content.extract_edges(src) |> Enum.filter(&(&1.field == "attachments"))
       assert [%{to_id: "media-solo", dangling: false}] = arr_edges

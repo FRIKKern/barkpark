@@ -53,7 +53,7 @@ defmodule BarkparkWeb.Studio.DeskFieldCommentsTest do
 
   # TanStack's comment schema (fixtures/barkpark-schema/studioComment.json):
   # read seats may create comments through the API.
-  defp comment_schema! do
+  defp comment_schema!(reader_writes \\ %{"create" => true, "patchFields" => ["state"]}) do
     fields =
       for {name, t} <- [
             {"documentId", "string"},
@@ -75,7 +75,7 @@ defmodule BarkparkWeb.Studio.DeskFieldCommentsTest do
           "name" => "studioComment",
           "title" => "Studio comment",
           "visibility" => "private",
-          "readerWrites" => %{"create" => true, "patchFields" => ["state"]},
+          "readerWrites" => reader_writes,
           "fields" => fields
         },
         @dataset
@@ -309,8 +309,8 @@ defmodule BarkparkWeb.Studio.DeskFieldCommentsTest do
     assert has_element?(view, "#field-comments-excerpt-button.comment-add")
   end
 
-  test "a read seat cannot post, even where the comment schema lets readers write", c do
-    comment_schema!()
+  test "a read seat cannot post when the comment schema only allows status changes", c do
+    comment_schema!(%{"patchFields" => ["state"]})
     view = desk(c)
 
     hash = Barkpark.Auth.ApiToken.hash_token(c.raw)
@@ -321,7 +321,11 @@ defmodule BarkparkWeb.Studio.DeskFieldCommentsTest do
       |> Ecto.Changeset.change(permissions: ["read"])
       |> Barkpark.Repo.update()
 
-    send_comment(view, "excerpt", "Hello")
+    BarkparkWeb.EditorPost.press(view, "desk-comment-post", %{
+      "field" => "excerpt",
+      "message" => "Hello"
+    })
+
     assert_comment_warning(view, "You don't have access to do that.")
     assert comments(c) == []
   end

@@ -141,21 +141,17 @@ defmodule BarkparkWeb.LoginReturnToTicketTest do
     assert redirected_to(later) == "/studio"
   end
 
-  # Every door that mints a browser session must spend the stored path, or it
-  # survives one person's sign-in into the next. OIDC, SAML and social need an
-  # IdP to drive end to end, so this holds the line on the source instead.
-  test "every file that puts a user_session also forgets the stored path" do
+  test "SessionIssuer is the sole writer of user_session and forgets the stored path" do
     minting =
       Path.wildcard("lib/**/*.ex")
-      |> Enum.filter(&(File.read!(&1) =~ ~s|put_session("user_session"|))
+      |> Enum.filter(
+        &(File.read!(&1) =~
+            ~r/\bput_session\(\s*(?:\w+\s*,\s*)?(?:"user_session"|:user_session)\s*,/)
+      )
 
-    assert "lib/barkpark_web/session_issuer.ex" in minting
-    assert length(minting) >= 5
-
-    for file <- minting do
-      assert File.read!(file) =~ "LoginReturn.forget(",
-             "#{file} mints a session without forgetting"
-    end
+    assert [issuer] = minting
+    assert issuer == "lib/barkpark_web/session_issuer.ex"
+    assert File.read!(issuer) =~ "LoginReturn.forget("
   end
 
   test "a used ticket sends the browser back to /login with the path kept" do

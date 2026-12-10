@@ -1,0 +1,30 @@
+{
+  "afterFlip": [
+    {
+      "id": "bp-item-rowsdoc-settings-a-b-rows-k-k",
+      "inputs": "<input type=\"hidden\" name=\"doc[settings].a.b.rows[0]._type\" value=\"row\"/><input type=\"hidden\" name=\"doc[settings].a.b.rows[0]._key\" value=\"k\"/><input type=\"hidden\" name=\"doc[settings].a.b.rows[0].settings.flag\" value=\"false\"/><input type=\"checkbox\" id=\"bp-switch-WyJkb2Nbc2V0dGluZ3NdLmEuYi5yb3dzIixbImsiXSwic2V0dGluZ3MiLCJmbGFnIl0\" name=\"doc[settings].a.b.rows[0].settings.flag\" value=\"true\" data-switch-value=\"false\" data-switch-doc=\"post-1\" data-switch-row=\"[&quot;doc[settings].a.b.rows&quot;,[&quot;k&quot;],&quot;settings&quot;,&quot;flag&quot;]\"/>"
+    }
+  ],
+  "afterMove": [
+    {
+      "id": "bp-item-rowsdoc-rows-k-target",
+      "inputs": "<input type=\"hidden\" name=\"doc[rows][0]._type\" value=\"row\"/><input type=\"hidden\" name=\"doc[rows][0]._key\" value=\"target\"/><input type=\"hidden\" name=\"doc[rows][0].settings.flag\" value=\"false\"/><input type=\"checkbox\" id=\"bp-switch-WyJkb2Nbcm93c10iLFsidGFyZ2V0Il0sInNldHRpbmdzIiwiZmxhZyJd\" name=\"doc[rows][0].settings.flag\" value=\"true\" data-switch-value=\"false\" data-switch-doc=\"post-1\" data-switch-row=\"[&quot;doc[rows]&quot;,[&quot;target&quot;],&quot;settings&quot;,&quot;flag&quot;]\"/>"
+    }
+  ],
+  "beforeFlip": [
+    {
+      "id": "bp-item-rowsdoc-settings-a-b-rows-k-k",
+      "inputs": "<input type=\"hidden\" name=\"doc[settings].a-b.rows[0]._type\" value=\"row\"/><input type=\"hidden\" name=\"doc[settings].a-b.rows[0]._key\" value=\"k\"/><input type=\"hidden\" name=\"doc[settings].a-b.rows[0].settings.flag\" value=\"false\"/><input type=\"checkbox\" id=\"bp-switch-WyJkb2Nbc2V0dGluZ3NdLmEtYi5yb3dzIixbImsiXSwic2V0dGluZ3MiLCJmbGFnIl0\" name=\"doc[settings].a-b.rows[0].settings.flag\" value=\"true\" data-switch-value=\"false\" data-switch-doc=\"post-1\" data-switch-row=\"[&quot;doc[settings].a-b.rows&quot;,[&quot;k&quot;],&quot;settings&quot;,&quot;flag&quot;]\"/>"
+    }
+  ],
+  "beforeMove": [
+    {
+      "id": "bp-item-rowsdoc-rows-k-first",
+      "inputs": "<input type=\"hidden\" name=\"doc[rows][0]._type\" value=\"row\"/><input type=\"hidden\" name=\"doc[rows][0]._key\" value=\"first\"/><input type=\"hidden\" name=\"doc[rows][0].settings.flag\" value=\"false\"/><input type=\"checkbox\" id=\"bp-switch-WyJkb2Nbcm93c10iLFsiZmlyc3QiXSwic2V0dGluZ3MiLCJmbGFnIl0\" name=\"doc[rows][0].settings.flag\" value=\"true\" data-switch-value=\"false\" data-switch-doc=\"post-1\" data-switch-row=\"[&quot;doc[rows]&quot;,[&quot;first&quot;],&quot;settings&quot;,&quot;flag&quot;]\"/>"
+    },
+    {
+      "id": "bp-item-rowsdoc-rows-k-target",
+      "inputs": "<input type=\"hidden\" name=\"doc[rows][1]._type\" value=\"row\"/><input type=\"hidden\" name=\"doc[rows][1]._key\" value=\"target\"/><input type=\"hidden\" name=\"doc[rows][1].settings.flag\" value=\"false\"/><input type=\"checkbox\" id=\"bp-switch-WyJkb2Nbcm93c10iLFsidGFyZ2V0Il0sInNldHRpbmdzIiwiZmxhZyJd\" name=\"doc[rows][1].settings.flag\" value=\"true\" data-switch-value=\"false\" data-switch-doc=\"post-1\" data-switch-row=\"[&quot;doc[rows]&quot;,[&quot;target&quot;],&quot;settings&quot;,&quot;flag&quot;]\"/>"
+    }
+  ]
+}

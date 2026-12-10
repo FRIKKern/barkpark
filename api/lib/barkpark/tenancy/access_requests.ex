@@ -70,6 +70,7 @@ defmodule Barkpark.Tenancy.AccessRequests do
 
   alias Barkpark.Accounts
   alias Barkpark.Accounts.User
+  alias Barkpark.Audit
   alias Barkpark.Auth.ApiToken
   alias Barkpark.Repo
   alias Barkpark.Tenancy
@@ -194,11 +195,21 @@ defmodule Barkpark.Tenancy.AccessRequests do
     ws_id = ws && ws.id
 
     Repo.transaction(fn ->
-      if stale,
-        do:
-          Repo.delete_all(
-            from r in AccessRequest, where: r.id == ^stale.id and r.status == "pending"
-          )
+      # Erasure keeps the user row and clears confirmation. Recheck after
+      # waiting for the user lock, before replacing or inserting a request.
+      unless Repo.exists?(
+               from u in User,
+                 where: u.id == ^user_id and not is_nil(u.confirmed_at),
+                 lock: "FOR SHARE"
+             ) do
+        Repo.rollback(:email_unconfirmed)
+      end
+
+      if stale do
+        Repo.delete_all(
+          from r in AccessRequest, where: r.id == ^stale.id and r.status == "pending"
+        )
+      end
 
       case changeset |> Ecto.Changeset.put_change(:workspace_id, ws_id) |> Repo.insert() do
         {:ok, row} -> row
@@ -215,6 +226,9 @@ defmodule Barkpark.Tenancy.AccessRequests do
           %AccessRequest{} = row -> {:ok, own_row(row)}
           nil -> {:error, cs}
         end
+
+      {:error, :email_unconfirmed} = error ->
+        error
     end
   end
 
@@ -345,6 +359,7 @@ defmodule Barkpark.Tenancy.AccessRequests do
   `Members.add_user_member/4`. A member's role request changes their seat to
   `role` (`nil` means the role they asked for) through `Members.update_role/4`.
   Either way the approver is the `actor:`, so the roster's role ceiling holds.
+  A role approval references the roster's role-change audit event.
 
   `{:ok, %{access_request: row, member: member_row}}`. A request of another
   workspace, a decided one or a missing id answers `{:error, :not_found}` and
@@ -356,7 +371,8 @@ defmodule Barkpark.Tenancy.AccessRequests do
           {:ok, map()} | {:error, term()}
   def approve(workspace_id, id, role, actor) when is_nil(role) or is_binary(role) do
     Repo.transaction(fn ->
-      with %AccessRequest{} = row <- lock_pending(workspace_id, id),
+      # Seating can reclaim an unconfirmed account and write to the global chain.
+      with %AccessRequest{} = row <- lock_pending(workspace_id, id, [nil]),
            %User{email: email} = user <- Repo.get(User, row.user_id),
            :ok <- not_self(row, actor),
            seat <- lock_seat(row),
@@ -405,9 +421,12 @@ defmodule Barkpark.Tenancy.AccessRequests do
     with true <- is_binary(granted) || {:error, :unknown_role},
          true <- granted in TenancyAuth.valid_role_names(ws) || {:error, :unknown_role},
          true <- outranks?(granted, current, ws) || {:error, :role_not_higher},
-         {:ok, member} <-
-           Members.update_role(ws, %{type: :user, id: row.user_id}, granted, actor: actor) do
-      {:ok, member, granted, %{"role" => granted, "from_role" => current}}
+         {:ok, {member, audit_id}} <-
+           Members.update_role(ws, %{type: :user, id: row.user_id}, granted,
+             actor: actor,
+             return_audit_id: true
+           ) do
+      {:ok, member, granted, %{"role_change_audit_id" => audit_id}}
     end
   end
 
@@ -444,9 +463,18 @@ defmodule Barkpark.Tenancy.AccessRequests do
     end)
   end
 
-  defp lock_pending(workspace_id, id) do
+  defp lock_pending(workspace_id, id, other_chains \\ []) do
     with ws when is_binary(ws) <- Repo.uuid_or_nil(workspace_id),
          uuid when is_binary(uuid) <- Repo.uuid_or_nil(id) do
+      # Restore takes ACCESS EXCLUSIVE on users before touching workspaces or
+      # dropping member-table FKs (including workspace_access_requests). Lock
+      # users first so approval/denial and restore serialize on users.
+      Repo.query!("LOCK TABLE public.users IN ROW EXCLUSIVE MODE", [])
+      Members.lock_workspace_table_for_seats!()
+
+      # SCIM deprovision also locks the workspace chain before pending requests.
+      Audit.lock_chains!([ws | other_chains])
+
       Repo.one(
         from r in AccessRequest,
           where: r.id == ^uuid and r.workspace_id == ^ws and r.status == "pending",
@@ -491,7 +519,7 @@ defmodule Barkpark.Tenancy.AccessRequests do
   defp audit(action, row, user, actor, metadata) do
     {actor_type, actor_id} = actor_fields(actor)
 
-    case Barkpark.Audit.emit(%{
+    case Audit.emit(%{
            category: "membership",
            action: action,
            subject: user.id,

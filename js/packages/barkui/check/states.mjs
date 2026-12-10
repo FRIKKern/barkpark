@@ -12,12 +12,13 @@
 // in dark: a value that computes alike in light can draw otherwise in dark. That reading records what applies
 // (coverage.mjs), so each pair is judged as drawn while its rule applies. Two readings per state instead of one
 // per control: a reading costs about a second, a driven control a few frames.
-// The states are driven in one skin, light, base surface, 1440px. The selftest may give the drive a list of selectors
-// (`states` as a list, check.mjs): then only the live controls one of them matches are driven, and a selector that
-// matches no live control of the stage stops the run by name.
+// The states are driven in one skin, light, base surface, 1440px. A selftest can scope the drive to a state
+// and the selectors its rows read (check.mjs). A selector that matches no live control stops the run by name,
+// and each row whose controls are missing from the drive is reported before the readings' failures.
 import { click, pointTo, pointerDown, pointerUp } from './acts.mjs'
 import { waitsFor } from '../build/sheet-waits.mjs'
 import { readView, verdict } from './reading.mjs'
+import { withPageCleanup } from './limit.mjs'
 import { unnamedNow } from './layers.mjs'
 
 // Values resolved against the box's own size: a state may change them, but a longer label changes them too, so
@@ -26,25 +27,37 @@ const SIZED = ['width', 'height', 'inline-size', 'block-size', 'transform-origin
 const MODES = { hover: 'hover', active: 'hover active', checked: 'checked' }
 
 /** Runs in the check's world: the pinned rows, and the (rule, live control) pairs a state must be driven for. */
-function plan([n, entries, cover]) {
+function plan([n, entries, scope]) {
   const h = window.__barkCheck
   const root = document.querySelector(`[data-part="${n}"]`)
   const els = [root, ...root.querySelectorAll('*')]
-  const pins = els.flatMap((el, i) => (el.hasAttribute('data-pin') ? [{ el: i, states: el.getAttribute('data-pin').split(/\s+/).filter(Boolean).sort().join(' '), at: h.describe(el) }] : []))
+  const { state, pin, rows = {}, cover = Object.values(rows) } = scope ?? {}
+  const pinStates = (value) => value.split(/\s+/).filter(Boolean).sort().join(' ')
+  const wantedPin = pin && pinStates(pin)
+  const pins = els.flatMap((el, i) => {
+    if (!el.hasAttribute('data-pin')) return []
+    const states = pinStates(el.getAttribute('data-pin'))
+    return wantedPin && states !== wantedPin ? [] : [{ el: i, states, at: h.describe(el) }]
+  })
   const pairs = []
   entries.forEach((e, rule) => {
-    if (!e.states.length) return
+    if (state ? !e.states.includes(state) : !e.states.length) return
     els.forEach((el, i) => {
       if (!i || el.closest('[inert]') || el.hasAttribute('data-pin') || !el.matches(e.rest)) return
-      if (cover && !cover.some((s) => el.matches(s))) return
+      if (scope && !cover.some((s) => el.matches(s))) return
       // A control already checked at rest is read in every view as it is; only the others are driven to it.
-      const states = e.states.filter((s) => s !== 'checked' || !el.matches(':checked'))
+      const states = e.states.filter((s) => (!state || s === state) && (s !== 'checked' || !el.matches(':checked')))
       pairs.push({ rule, el: i, at: h.describe(el), states, kind: el.localName === 'input' ? el.type : el.localName })
     })
   })
   const live = els.filter((el, i) => i && !el.closest('[inert]') && !el.hasAttribute('data-pin'))
-  const uncovered = (cover ?? []).filter((s) => !live.some((el) => el.matches(s)))
-  return { pins, pairs, uncovered }
+  const uncovered = cover.filter((s) => !live.some((el) => el.matches(s)))
+  const driven = new Set(pairs.filter((p) => p.states.length).map((p) => els[p.el]))
+  const undrivenRows = Object.entries(rows).flatMap(([name, selector]) => {
+    const matches = els.filter((el) => el.matches(selector))
+    return matches.length && matches.every((el) => driven.has(el)) ? [] : [`the state drive does not cover the row "${name}" (${state} on ${selector})`]
+  })
+  return { pins, pairs, uncovered, undrivenRows }
 }
 
 /** Runs in the check's world: sets data-pin on stage elements (`pin` a value, or null to take it off), through
@@ -174,7 +187,7 @@ function differ(real, pin) {
 }
 
 /** Every way a real state differs from what the lights read, in plain words; `pairs` gets the pairs it drove. */
-export async function realStates(page, part, { skin, settle, title, entries, pairs, show, cover = null }) {
+export async function realStates(page, part, { skin, settle, title, entries, pairs, show, scope }) {
   const fails = []
   const where = 'base'
   await show('light')
@@ -188,7 +201,7 @@ export async function realStates(page, part, { skin, settle, title, entries, pai
     await settle(page)
   }
   await rest()
-  const { pins, pairs: todo, uncovered } = await page.barkCheck(plan, [part.name, entries, cover])
+  const { pins, pairs: todo, uncovered, undrivenRows } = await page.barkCheck(plan, [part.name, entries, scope && { ...scope, pin: MODES[scope.state] }])
   if (uncovered.length) throw new Error(`the state drive is given ${uncovered.join(', ')}, which matches no live control of the stage`)
   pairs.push(...todo)
   for (const p of pins) p.change = changes(await page.barkCheck(snap, [part.name, p.el, null]), await page.barkCheck(snap, [part.name, p.el]))
@@ -209,7 +222,7 @@ export async function realStates(page, part, { skin, settle, title, entries, pai
     let heldRoving = null
     const before = await page.barkCheck(snap, [part.name, el])
     let down = false
-    try {
+    await withPageCleanup(page, async () => {
       const to = await page.barkCheck(([n, k]) => {
         const root = document.querySelector(`[data-part="${n}"]`)
         const x = [root, ...root.querySelectorAll('*')][k]
@@ -221,7 +234,7 @@ export async function realStates(page, part, { skin, settle, title, entries, pai
       }, [part.name, el])
       if (to.miss) {
         fails.push(`${said}: the pointer cannot reach it: ${to.miss}`)
-        continue
+        return
       }
       if (mode === 'checked') {
         // A real click, then the pointer away, so what is read is checked and nothing else.
@@ -239,7 +252,7 @@ export async function realStates(page, part, { skin, settle, title, entries, pai
       for (const f of await unnamedNow(page, part)) fails.push(`${said}: ${f}`)
       if (mode === 'checked' && !(await page.barkCheck(([n, k]) => { const r = document.querySelector(`[data-part="${n}"]`); return [r, ...r.querySelectorAll('*')][k].matches(':checked') }, [part.name, el]))) {
         fails.push(`${said}: a click at its centre does not check it`)
-        continue
+        return
       }
       const now = await page.barkCheck(snap, [part.name, el])
       if (down && found.roving) heldRoving = (await page.barkCheck(stage, stageArgs)).roving
@@ -269,7 +282,7 @@ export async function realStates(page, part, { skin, settle, title, entries, pai
         const prop = Object.keys(moved)[0]
         if (prop) fails.push(`${said}: ${u.at} ${prop} becomes ${moved[prop]}; a state may change nothing above the control, where no pin shows it`)
       })
-    } finally {
+    }, async () => {
       await pointTo(page, 0, 0)
       if (down) await pointerUp(page)
       if (ticks) await page.barkCheck(checks, [part.name, ticks])
@@ -277,7 +290,7 @@ export async function realStates(page, part, { skin, settle, title, entries, pai
       await rest()
       const left = leftChanged(found, await page.barkCheck(stage, stageArgs), heldRoving)
       if (left) fails.push(`${said}: ${left}; a judged ${mode.replace(' ', ' and ')} must leave the stage as it found it, and the check puts back only what is checked`)
-    }
+    })
   }
   // Each state once, with every control it was proven on pinned. Text-only is a fact about a control at rest
   // (docs/PARTS.md), read in every view with its pin let go; here the controls are not at rest, so that one reading is
@@ -285,7 +298,7 @@ export async function realStates(page, part, { skin, settle, title, entries, pai
   for (const [mode, list] of held) {
     await rest()
     await page.barkCheck(setPins, [part.name, list, mode])
-    try {
+    await withPageCleanup(page, async () => {
       for (const scheme of ['light', 'dark']) {
         await show(scheme)
         await settle(page)
@@ -293,11 +306,11 @@ export async function realStates(page, part, { skin, settle, title, entries, pai
         const v = await readView(page, part, w)
         fails.push(...verdict({ ...v, bounds: { ...v.bounds, misnamed: [] } }, `${mode.replace(' ', ' and ')} held on every live control it applies to, ${skin} ${scheme} on ${where}: `, w).fails)
       }
-    } finally {
+    }, async () => {
       await show('light')
       await page.barkCheck(setPins, [part.name, list, null])
-    }
+    })
   }
   await rest()
-  return fails
+  return { fails, undrivenRows }
 }

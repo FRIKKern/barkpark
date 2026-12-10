@@ -20,10 +20,12 @@ const folderOf = (n, tag = `n${n}`) => {
 const flat = (groups) => groups.flatMap((g) => (typeof g.parts === 'string' ? g.parts.split(',') : g.parts))
 
 // Every selftest job's report, as it is when the jobs ran every case once and each held (check/selftest-report.mjs).
+const selftestCases = SELFTEST_JOBS.map((j, i) => i === 0 ? [`${j.key}-one`, `${j.key}-two`] : [`${j.key}-one`])
+const allSelftestCases = selftestCases.flat()
 const selftestOk = (sha) =>
   SELFTEST_JOBS.map((j, i) => {
-    const ran = [['c1', 'c2'], ['c3'], ['c4'], ['c5'], ['c6'], ['c7']][i]
-    return { file: reportFile(j.key), data: selftestReport({ key: j.key, sha, all: ['c1', 'c2', 'c3', 'c4', 'c5', 'c6', 'c7'], ran, held: ran, count: { held: ran.length, of: ran.length } }) }
+    const ran = selftestCases[i]
+    return { file: reportFile(j.key), data: selftestReport({ key: j.key, sha, all: allSelftestCases, ran, held: ran, count: { held: ran.length, of: ran.length } }) }
   })
 
 describe('the job split covers every part folder exactly once', () => {
@@ -73,6 +75,51 @@ describe('the job split covers every part folder exactly once', () => {
       const reports = [...m.map((g) => ({ file: `${g.group}.json`, data: { group: g.group, of: g.of, parts: g.parts.split(','), sha: 's', ok: true } })), ...selftestOk('s')]
       expect(judge({ needs: needsWith(JSON.stringify(m)), reports, names: partNames(dir, {}), sha: 's' }).ok, `n=${n}`).toBe(true)
     }
+  })
+})
+
+describe('the plan schedules browser groups for showroom inputs', () => {
+  const full = planMatrix(partsDir, {})
+  const plan = (...changed) => planMatrix(partsDir, {}, changed)
+
+  it('schedules no browser groups for a PR that only changes the package README', () => {
+    expect(plan('js/packages/barkui/README.md')).toEqual([])
+  })
+
+  it('schedules no browser groups for changeset, changelog and other docs edits', () => {
+    expect(plan('js/.changeset/release.md', 'js/packages/barkui/CHANGELOG.md',
+      'js/packages/barkui/docs/ROADMAP.md', 'docs/news/release.md')).toEqual([])
+  })
+
+  it('runs the group for a changed part.css and the other groups that load the same stylesheet', () => {
+    const groups = plan('js/packages/barkui/parts/button/part.css')
+    expect(groups.filter((g) => g.parts.split(',').includes('button'))).toHaveLength(1)
+    expect(groups).toEqual(full)
+  })
+
+  it.each([
+    'design/derive.mjs',
+    'design/emit/barkui-states.mjs',
+    'design/emit/barkui-surfaces.mjs',
+    'js/packages/barkui/check/check.mjs',
+    'js/packages/barkui/build/showroom.mjs',
+    'js/packages/barkui/base-sheet/barkui.css',
+    'js/packages/barkui/css/base.css',
+    'js/packages/barkui/docs/PARTS.md',
+    'js/packages/barkui/fonts/fonts.css',
+    'js/packages/barkui/react/components.mjs',
+    'js/packages/barkui/sdk/action/button.mjs',
+    'js/packages/barkui/package.json',
+    'package.json',
+    'api/priv/barkui/tokens.css',
+    'js/package.json',
+    'js/.npmrc',
+    'js/.pnpmfile.cjs',
+    'js/pnpm-workspace.yaml',
+    'js/pnpm-lock.yaml',
+    '.github/workflows/barkui.yml',
+  ])('runs every group when %s changes', (path) => {
+    expect(plan(path)).toEqual(full)
   })
 })
 
@@ -204,7 +251,7 @@ describe(`the closing check, "${AGGREGATE}"`, () => {
 
   it('is green when the plan, every group and every selftest job passed, and names them', () => {
     const v = verdict(needsWith(MATRIX))
-    expect(v).toEqual({ ok: true, rows: ['green: 3 group(s) of 9 part(s), each checked once at abc, and every selftest job passed, running each of 7 cases once'] })
+    expect(v).toEqual({ ok: true, rows: [`green: 3 group(s) of 9 part(s), each checked once at abc, and every selftest job passed, running each of ${allSelftestCases.length} cases once`] })
   })
 
   it('is red for a red, cancelled, skipped-by-mistake or missing group job, even when every report says ok', () => {
@@ -217,7 +264,7 @@ describe(`the closing check, "${AGGREGATE}"`, () => {
   })
 
   it('is red for each selftest job red, cancelled, skipped by mistake or missing, by its name', () => {
-    expect(SELFTEST_JOBS.length).toBe(6)
+    expect(SELFTEST_JOBS.length).toBe(7)
     for (const j of SELFTEST_JOBS) {
       const who = `the selftest job "${j.name}"`
       for (const [result, said] of [['failure', 'is red'], ['cancelled', 'was cancelled'], ['skipped', 'was skipped by mistake']])
@@ -239,7 +286,7 @@ describe(`the closing check, "${AGGREGATE}"`, () => {
 
   it('"not touched" is green only with the groups and every selftest job skipped', () => {
     const skipped = { [JOBS.check]: { result: 'skipped' }, ...Object.fromEntries(SELFTEST_JOBS.map((j) => [j.id, { result: 'skipped' }])) }
-    const plan = { result: 'success', outputs: { run: 'false', groups: MATRIX } }
+    const plan = { result: 'success', outputs: { run: 'false', groups: '[]' } }
     expect(verdict(needsWith(MATRIX, { ...skipped, [JOBS.plan]: plan }), []).ok).toBe(true)
     for (const j of SELFTEST_JOBS) expect(redWith(verdict(needsWith(MATRIX, { ...skipped, [JOBS.plan]: plan, [j.id]: { result: 'success' } }), []), /though the plan said BarkUI was not touched/), j.id).toBe(true)
     expect(redWith(verdict(needsWith(MATRIX, { ...skipped, [JOBS.plan]: plan, [JOBS.check]: { result: 'failure' } }), []), /the check jobs is red, though the plan said BarkUI was not touched/)).toBe(true)
@@ -266,8 +313,8 @@ describe(`the closing check, "${AGGREGATE}"`, () => {
     expect(redWith(verdict(needsWith(JSON.stringify([{ group: 1, of: 1, parts: NAMES.join(',') }]))), /the plan's groups .* differ from this checkout's split/)).toBe(true)
   })
 
-  // Every combination of every result on every leg is the selftest's (check/verdict-cases.mjs), where its 781,250
-  // calls have a runner to themselves. Here: every set of legs off, each set with each result, under every plan
+  // The exhaustive check has a runner to itself (check/verdict-cases.mjs). Here: every set of legs off,
+  // each set with each result, under every plan
   // result and run output, so a fault that shows only when several legs are off at once is red here as well.
   it('decides by one rule wherever any set of legs is off with one result: nothing else is green', () => {
     const results = ['success', 'failure', 'cancelled', 'skipped', 'missing']

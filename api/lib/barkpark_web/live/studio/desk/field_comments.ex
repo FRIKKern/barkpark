@@ -20,8 +20,8 @@ defmodule BarkparkWeb.Studio.Desk.FieldComments do
   against the open document's schema, and the document, type and dataset
   are the pane's (`PostIdentity`), never the page's.
 
-  The post is a `:write` event (`Caps`): a read seat cannot post here, even
-  where the schema's `readerWrites` would let it through the API.
+  Caps authorizes the post and its publication, including a schema's
+  `readerWrites` permission to create comments.
 
   Threads are read when the document or inspector opens and when comments
   change.
@@ -38,6 +38,7 @@ defmodule BarkparkWeb.Studio.Desk.FieldComments do
   alias Barkpark.Content.FieldVisibility
   alias Barkpark.Content.Schema
   alias BarkparkWeb.ScopeHelpers
+  alias BarkparkWeb.Studio.Caps
   alias BarkparkWeb.Studio.Desk.CommentsPanel
   alias BarkparkWeb.Studio.Desk.FieldComments.OpenCounts
   alias BarkparkWeb.Studio.Desk.HistoryPanel
@@ -67,6 +68,7 @@ defmodule BarkparkWeb.Studio.Desk.FieldComments do
   attr :title, :string, required: true, doc: "the field's title, for the composer's label"
   attr :count, :integer, default: 0, doc: "the field's open threads"
   attr :href, :string, default: nil, doc: "where the count leads: the Comments inspector"
+  attr :post?, :boolean, default: true
 
   @doc """
   A field's Add comment button and, when the inspector is available, its
@@ -89,7 +91,7 @@ defmodule BarkparkWeb.Studio.Desk.FieldComments do
         data-desk-comment-field={@name}
       ><svg width="21" height="21" viewBox="0 0 25 25" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linejoin="round" aria-hidden="true"><path d="M7.5 16.5H9.5V20.5L13.5 16.5H17.5C18.6046 16.5 19.5 15.6046 19.5 14.5V8.5C19.5 7.39543 18.6046 6.5 17.5 6.5H7.5C6.39543 6.5 5.5 7.39543 5.5 8.5V14.5C5.5 15.6046 6.39543 16.5 7.5 16.5Z" /></svg>{@count}</button>
       <button
-        :if={@count > 0 and is_nil(@href)}
+        :if={@post? and @count > 0 and is_nil(@href)}
         type="button"
         id={"field-comments-#{@name}-button"}
         class="comment-count"
@@ -101,7 +103,7 @@ defmodule BarkparkWeb.Studio.Desk.FieldComments do
         data-desk-comment-title={@title}
       ><svg width="21" height="21" viewBox="0 0 25 25" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linejoin="round" aria-hidden="true"><path d="M7.5 16.5H9.5V20.5L13.5 16.5H17.5C18.6046 16.5 19.5 15.6046 19.5 14.5V8.5C19.5 7.39543 18.6046 6.5 17.5 6.5H7.5C6.39543 6.5 5.5 7.39543 5.5 8.5V14.5C5.5 15.6046 6.39543 16.5 7.5 16.5Z" /></svg>{@count}</button>
       <button
-        :if={@count == 0 or is_binary(@href)}
+        :if={@post? and (@count == 0 or is_binary(@href))}
         type="button"
         id={if @count > 0, do: "field-comment-add-#{@name}", else: "field-comments-#{@name}-button"}
         class="icon-btn comment-add"
@@ -163,15 +165,23 @@ defmodule BarkparkWeb.Studio.Desk.FieldComments do
   @spec of(map(), String.t() | nil) :: map() | nil
   def of(assigns, name) when is_binary(name) do
     case current(assigns) do
-      %{on: true, open: open} -> %{count: Map.get(open, name, 0), href: href(assigns)}
-      _ -> nil
+      %{on: true, open: open, post?: post?} ->
+        count = Map.get(open, name, 0)
+        href = href(assigns)
+        if post? or (count > 0 and is_binary(href)), do: %{count: count, href: href, post?: post?}
+
+      _ ->
+        nil
     end
   end
 
   def of(_assigns, _name), do: nil
 
-  @doc "Whether the open document takes comments: the composer is drawn."
+  @doc "Whether the open document takes comments."
   def on?(assigns), do: match?(%{on: true}, current(assigns))
+
+  @doc "Whether to draw the composer for this seat."
+  def post_allowed?(assigns), do: match?(%{post?: true}, current(assigns))
 
   @doc "The workspace and project stamped on a comment action."
   def scope(%{current_workspace: %{id: ws}, current_project: %{id: project}})
@@ -192,7 +202,8 @@ defmodule BarkparkWeb.Studio.Desk.FieldComments do
 
   defp key(%{editing: {_dataset, _type, _id} = doc} = assigns) do
     if scope = scope(assigns) do
-      {{scope, doc}, schema?(assigns), assigns[:desk_viewer], assigns[:editor_schema]}
+      authority = {assigns[:caps], assigns[:desk_publish?]}
+      {{scope, doc}, schema?(assigns), assigns[:desk_viewer], assigns[:editor_schema], authority}
     end
   end
 
@@ -236,7 +247,7 @@ defmodule BarkparkWeb.Studio.Desk.FieldComments do
       {key, %{key: key}} when not refresh? ->
         socket
 
-      {{target, _, _, _} = key, _} ->
+      {{target, _, _, _, _} = key, _} ->
         {socket, ids} =
           case socket.assigns[:desk_comment_posts] do
             {^target, ids} -> {socket, ids}
@@ -264,12 +275,12 @@ defmodule BarkparkWeb.Studio.Desk.FieldComments do
   defp schema?(%{desk: %{menus: %{@type_name => _}}}), do: true
   defp schema?(_assigns), do: false
 
-  defp read(_socket, {_target, false, _viewer, _editor_schema} = key, _posted_ids),
-    do: %{key: key, on: false, open: %{}, threads: []}
+  defp read(_socket, {_target, false, _, _, _} = key, _posted_ids),
+    do: %{key: key, on: false, open: %{}, threads: [], post?: false}
 
   defp read(
          socket,
-         {{_scope, {dataset, type, id}}, true, viewer, editor_schema} = key,
+         {{_scope, {dataset, type, id}}, true, viewer, editor_schema, {caps, _}} = key,
          posted_ids
        ) do
     document_id = DraftId.published_id(id)
@@ -284,10 +295,17 @@ defmodule BarkparkWeb.Studio.Desk.FieldComments do
           filter_map: %{"documentId" => document_id, "documentType" => type}
         ]
 
+    access = Caps.desk_comment_access(socket.assigns, caps || %{})
+    post? = Caps.desk_comment_allowed?(access, :post)
+
     with {:ok, schema} <- comment_schema(dataset, scope, viewer) do
       {rows, truncated} = comment_rows(dataset, opts, posted_ids)
 
-      threads = threads_of(rows, type, document_id, schema, viewer)
+      threads =
+        for thread <- threads_of(rows, type, document_id, schema, viewer) do
+          Map.put(thread, :change_state?, Caps.desk_comment_allowed?(access, {:state, thread.id}))
+        end
+
       field_names = badge_fields(editor_schema)
 
       open =
@@ -296,9 +314,9 @@ defmodule BarkparkWeb.Studio.Desk.FieldComments do
           nil -> open_badges(threads, MapSet.new(field_names))
         end
 
-      %{key: key, on: true, open: open, threads: threads}
+      %{key: key, on: true, open: open, threads: threads, post?: post?}
     else
-      :error -> %{key: key, on: true, open: %{}, threads: []}
+      :error -> %{key: key, on: true, open: %{}, threads: [], post?: post?}
     end
   end
 

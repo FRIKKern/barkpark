@@ -83,7 +83,14 @@ defmodule Barkpark.Content.Envelope do
 
   alias Barkpark.Content
 
-  alias Barkpark.Content.{CallerContext, Forms, PreviewText, RichTextFormat, SchemaDefinition}
+  alias Barkpark.Content.{
+    BoundValues,
+    CallerContext,
+    Forms,
+    PreviewText,
+    RichTextFormat,
+    SchemaDefinition
+  }
 
   alias Barkpark.Crypto.FieldCipher
   alias Barkpark.PortableDoc.{FieldVocabulary, Projection}
@@ -106,7 +113,7 @@ defmodule Barkpark.Content.Envelope do
   defp drop_reserved(content), do: Map.drop(content, @reserved_content_keys)
 
   # @canonical capability:visibility-redaction aka:redact,render,private-field,field-visibility,owner_only doc:docs/auth-user-sessions.md
-  def render(doc, schema \\ nil, caller_context \\ nil) do
+  def render(doc, schema \\ nil, caller_context \\ nil, perspective \\ :published) do
     content = doc.content || %{}
 
     user_fields =
@@ -120,6 +127,12 @@ defmodule Barkpark.Content.Envelope do
       user_fields
       |> Map.merge(system_keys(doc))
       |> redact_by_field_visibility(schema, caller_context, owner_id)
+      |> BoundValues.redact(
+        doc,
+        caller_context,
+        bound_field_redactor(schema, caller_context, owner_id),
+        perspective
+      )
 
     if doc.type == "paper" and not is_list(user_fields["blocks"]) do
       promote_paper_blocks(rendered, schema, caller_context, owner_id)
@@ -227,8 +240,8 @@ defmodule Barkpark.Content.Envelope do
   defp blank_title?(value) when is_binary(value), do: String.trim(value) == ""
   defp blank_title?(_value), do: true
 
-  def render_many(docs, schema \\ nil, caller_context \\ nil),
-    do: Enum.map(docs, &render(&1, schema, caller_context))
+  def render_many(docs, schema \\ nil, caller_context \\ nil, perspective \\ :published),
+    do: Enum.map(docs, &render(&1, schema, caller_context, perspective))
 
   @doc """
   Variant of `render_many/3` for MULTI-TYPE result sets — the search surfaces
@@ -243,11 +256,12 @@ defmodule Barkpark.Content.Envelope do
   catches encrypted ciphertext. Resolving each doc's own schema closes the leak
   exactly as single-type search already does.
   """
-  def render_many_by_type(docs, schema_fun, caller_context) when is_function(schema_fun, 1) do
+  def render_many_by_type(docs, schema_fun, caller_context, perspective \\ :published)
+      when is_function(schema_fun, 1) do
     {rendered, _cache} =
       Enum.map_reduce(docs, %{}, fn doc, cache ->
         {schema, cache} = resolve_schema_cached(cache, doc.type, schema_fun)
-        {render(doc, schema, caller_context), cache}
+        {render(doc, schema, caller_context, perspective), cache}
       end)
 
     rendered
@@ -732,6 +746,21 @@ defmodule Barkpark.Content.Envelope do
   # Non-map payload (e.g. a delete event with no stored snapshot) — pass through.
   def redact(envelope, _schema, _caller_context, _owner_id), do: envelope
 
+  @doc "Redact a document's stored content, including its PortableDoc copies."
+  def redact_content(%{content: content} = doc, schema, caller_context) when is_map(content) do
+    owner_id = doc_owner_id(doc)
+
+    content
+    |> redact_by_field_visibility(schema, caller_context, owner_id)
+    |> BoundValues.redact(
+      doc,
+      caller_context,
+      bound_field_redactor(schema, caller_context, owner_id)
+    )
+  end
+
+  def redact_content(_doc, _schema, _caller_context), do: %{}
+
   # ── field-visibility redaction (the single chokepoint) ────────────────────
 
   # No caller context => FAIL CLOSED. A nil caller is the most restrictive
@@ -967,7 +996,7 @@ defmodule Barkpark.Content.Envelope do
 
   # System fields that are always filterable / orderable — real columns or
   # reserved keys, never carriers of per-field visibility metadata.
-  @system_filterable ~w(title status doc_id)
+  @system_filterable ~w(title doc_id)
 
   @doc """
   May this caller reference `field_name` in a FILTER or ORDER clause?
@@ -983,8 +1012,9 @@ defmodule Barkpark.Content.Envelope do
       their output still rides the `render/3` redaction boundary). A `nil`
       caller FAILS CLOSED — the most restrictive anonymous principal, mirroring
       `render/3`'s nil clause; it is NEVER an "unrestricted" signal.
-    * reserved (`_id`…) and promoted (`title`/`status`/`doc_id`) fields ⇒ always
-      allowed.
+    * reserved (`_id`…) and promoted (`title`/`doc_id`) fields are public.
+    * `status` follows the authored field's visibility. Use
+      `rest_field_readable?/3` when bare `status` reads the lifecycle column.
     * a declared `private` / `owner_only` / `readable_by` field ⇒ allowed ONLY
       when the caller is authorized (owner_only with no doc in hand ⇒ denied for
       non-admins — conservative).
@@ -1036,10 +1066,17 @@ defmodule Barkpark.Content.Envelope do
   def field_readable?(_schema, _field_name, _ctx), do: false
 
   @doc """
-  Whether a preview source is readable in stored content. The preview reader
-  accepts a literal key or a nested path, so a schema-level gate checks both.
+  Check a REST query field when bare `status` selects the public lifecycle column.
   """
-  @spec content_field_readable?(term(), String.t(), CallerContext.t()) :: boolean()
+  def rest_field_readable?(_schema, "status", %CallerContext{}), do: true
+  def rest_field_readable?(schema, field, ctx), do: field_readable?(schema, field, ctx)
+
+  @doc """
+  Whether a literal key or nested path is readable in stored content.
+  """
+  @spec content_field_readable?(term(), String.t(), CallerContext.t() | :internal | nil) ::
+          boolean()
+  def content_field_readable?(_schema, _path, :internal), do: true
   def content_field_readable?(_schema, _path, %CallerContext{is_admin: true}), do: true
 
   def content_field_readable?(schema, path, %CallerContext{} = ctx) when is_binary(path) do
@@ -1047,6 +1084,29 @@ defmodule Barkpark.Content.Envelope do
 
     field_visible?(find_raw_field(fields, path), ctx, nil) and
       path_readable?(PreviewText.path_segments(path), fields, ctx, 1)
+  end
+
+  def content_field_readable?(_schema, _path, _ctx), do: false
+
+  @doc "Whether a document field bound by its exact key is visible to this reader."
+  @spec content_field_readable?(term(), String.t(), CallerContext.t(), term()) :: boolean()
+  def content_field_readable?(_schema, _field, %CallerContext{is_admin: true}, _owner_id),
+    do: true
+
+  def content_field_readable?(schema, field, %CallerContext{} = caller, owner_id),
+    do: field_visible?(find_raw_field(indexed_fields(schema), field), caller, owner_id)
+
+  defp bound_field_redactor(schema, caller, owner_id) do
+    fields = indexed_fields(schema)
+    caller = caller || CallerContext.anonymous()
+
+    fn name, value ->
+      if drop_field?(name, value, fields, caller, owner_id) do
+        ""
+      else
+        redact_nested(value, find_raw_field(fields, name), caller, owner_id, 1)
+      end
+    end
   end
 
   # Walk EVERY segment of a dotted filter/order path against the declared shape
@@ -1228,13 +1288,39 @@ defmodule Barkpark.Content.Envelope do
       Enum.all?(item_fields(field), &kidless?/1)
   end
 
-  defp restricted_anywhere?(field) when is_map(field) do
-    restricted?(field) or Enum.any?(nested_kids(field), &restricted_anywhere?/1) or
-      Enum.any?(block_fields(field), &restricted_anywhere?/1) or
-      Enum.any?(item_fields(field), &restricted_anywhere?/1)
+  @doc "Whether the caller can read all fields that a stored body may copy."
+  def body_sources_readable?(schema, %CallerContext{} = ctx, owner_id) do
+    not drops_ciphertext?(schema, ctx) and
+      not Enum.any?(raw_fields(schema), fn field ->
+        field_tree_any?(field, &(not field_visible?(&1, ctx, owner_id)))
+      end)
   end
 
-  defp restricted_anywhere?(_field), do: false
+  def body_sources_readable?(schema, nil, owner_id),
+    do: body_sources_readable?(schema, CallerContext.anonymous(), owner_id)
+
+  @doc false
+  def declared_body_source?(schema, name),
+    do: not is_nil(find_raw_field(raw_fields(schema), name))
+
+  @doc false
+  def bound_source_readable?(schema, name, %CallerContext{} = caller, owner_id) do
+    field = find_raw_field(raw_fields(schema), name)
+
+    not encrypted_anywhere?(field) and
+      not field_tree_any?(field, &(not field_visible?(&1, caller, owner_id)))
+  end
+
+  defp restricted_anywhere?(field), do: field_tree_any?(field, &restricted?/1)
+
+  defp field_tree_any?(field, predicate) when is_map(field) do
+    predicate.(field) or
+      Enum.any?(nested_kids(field), &field_tree_any?(&1, predicate)) or
+      Enum.any?(block_fields(field), &field_tree_any?(&1, predicate)) or
+      Enum.any?(item_fields(field), &field_tree_any?(&1, predicate))
+  end
+
+  defp field_tree_any?(_field, _predicate), do: false
 
   defp block_fields(%{"type" => "richText"} = field),
     do: field |> rich_text_objects() |> Map.values() |> List.flatten()

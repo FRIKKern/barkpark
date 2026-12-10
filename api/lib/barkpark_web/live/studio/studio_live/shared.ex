@@ -662,7 +662,7 @@ defmodule BarkparkWeb.Studio.StudioLive.Shared do
           # over a field on another group read it as absent (a new open task
           # was warned "A finished task should record an outcome summary").
           # An untouched row subfield follows what the save kept (`MergedRows`).
-          posted_form = PostedEdits.into_form(socket, params, raw_params)
+          posted_form = PostedEdits.into_form(socket, params, raw_params, saved_doc)
           form = MergedRows.follow(posted_form, doc, saved_doc, schema)
 
           assign(socket,
@@ -789,14 +789,12 @@ defmodule BarkparkWeb.Studio.StudioLive.Shared do
 
   # The stored document as the form the browser was handed. Read TOTALLY: a
   # pane doc is a `%Content.Document{}` on the live path but a bare map in the
-  # unit fixtures, and `doc_to_form/2` reaches for `.title` / `.status` /
-  # `.content` — a KeyError on a shape that has always been legal here. An
+  # unit fixtures, and `doc_to_form/2` reaches for `.title` and `.content` — a KeyError on a shape that has always been legal here. An
   # unprojectable doc (nil doc, nil schema) answers `:unprojectable`, which the
   # caller reads as "cannot tell — write".
   defp stored_form(doc, schema) when is_map(doc) and is_map(schema) do
     shim = %{
       title: Map.get(doc, :title),
-      status: Map.get(doc, :status),
       content: Map.get(doc, :content)
     }
 
@@ -1092,7 +1090,8 @@ defmodule BarkparkWeb.Studio.StudioLive.Shared do
         # the stale-claim race — so it is rendered directly, not re-derived. NOTE
         # the field is NOT always "lifecycle_status": "claim" and
         # "acceptance_criteria" emit the same family.
-        {:error, {:invalid_task_content, errors}} when is_map(errors) ->
+        {:error, {reason, errors}}
+        when reason in [:invalid_task_content, :schema_validation_failed] and is_map(errors) ->
           {:noreply, put_flash(socket, :error, format_field_errors(errors))}
 
         # 4. A RAW changeset, from `Repo.rollback(cs)` on the published-row
@@ -1125,26 +1124,11 @@ defmodule BarkparkWeb.Studio.StudioLive.Shared do
     end
   end
 
-  # `%{field => [message]}` → one flash line. Shared by the
-  # `invalid_task_content` family and the traversed changeset, because both
-  # arrive in exactly that shape. Field-prefixed so a multi-field rejection says
-  # WHICH field, and bounded so a changeset with many errors cannot fill the
-  # screen.
-  @max_error_fields 4
-
-  defp format_field_errors(errors) when is_map(errors) do
-    fields = errors |> Map.to_list() |> Enum.sort_by(&to_string(elem(&1, 0)))
-    shown = Enum.take(fields, @max_error_fields)
-
-    line =
-      Enum.map_join(shown, " · ", fn {field, messages} ->
-        "#{field}: #{messages |> List.wrap() |> Enum.join("; ")}"
-      end)
-
-    case length(fields) - length(shown) do
-      0 -> line
-      n -> line <> " " <> ngettext("(+1 more)", "(+%{count} more)", n)
-    end
+  @doc false
+  def format_field_errors(errors) do
+    Barkpark.Content.FieldErrors.format_field_errors(errors, fn count ->
+      ngettext("(+1 more)", "(+%{count} more)", count)
+    end)
   end
 
   # `traverse_errors/2` hands each error as `{message, opts}` with `%{count}`

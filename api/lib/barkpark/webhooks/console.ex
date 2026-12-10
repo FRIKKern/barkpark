@@ -13,7 +13,7 @@ defmodule Barkpark.Webhooks.Console do
   `Barkpark.Webhooks.get_webhook/2`.
   """
 
-  alias Barkpark.Content.MutationEvent
+  alias Barkpark.Content.{DocumentAccess, MutationEvent}
   alias Barkpark.Repo
   alias Barkpark.Webhooks
   alias Barkpark.Webhooks.{Dispatcher, Webhook}
@@ -156,7 +156,7 @@ defmodule Barkpark.Webhooks.Console do
   # A workspace-less event replays only to a shared-layer (NULL-workspace)
   # webhook, the same fail-closed rule dispatch applies (owner ruling #51, RQ2).
   defp event_in_scope?(ev, wh) do
-    ev.dataset == wh.dataset and
+    DocumentAccess.generic?(ev) and ev.dataset == wh.dataset and
       ((is_nil(ev.workspace_id) and is_nil(wh.workspace_id)) or
          (is_binary(ev.workspace_id) and ev.workspace_id == wh.workspace_id and
             (is_nil(ev.project_id) or is_nil(wh.project_id) or ev.project_id == wh.project_id)))

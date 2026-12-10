@@ -18,6 +18,7 @@ defmodule BarkparkWeb.Studio.ArrayCodelistValueTest do
   alias Barkpark.Auth
   alias Barkpark.Content
   alias Barkpark.Content.Codelists
+  alias Barkpark.DocumentFixtures
   alias Barkpark.Tenancy
 
   @dataset "production"
@@ -143,18 +144,15 @@ defmodule BarkparkWeb.Studio.ArrayCodelistValueTest do
     defp versions!(c, published, draft) do
       id = "ac-rev-#{System.unique_integer([:positive])}"
 
-      {:ok, _} =
-        Content.create_document(
-          c.type,
-          %{
-            "doc_id" => id,
-            "title" => "Book",
-            "content" => %{"codes" => published, "notes" => "p"}
-          },
-          @dataset
-        )
-
-      {:ok, _} = Content.publish_document(id, c.type, @dataset)
+      DocumentFixtures.insert_legacy_published!(
+        c.type,
+        %{
+          "doc_id" => id,
+          "title" => "Book",
+          "content" => %{"codes" => published, "notes" => "p"}
+        },
+        @dataset
+      )
 
       {:ok, _} =
         Content.upsert_document(

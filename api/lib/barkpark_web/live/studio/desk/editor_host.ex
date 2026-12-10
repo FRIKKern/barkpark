@@ -415,6 +415,7 @@ defmodule BarkparkWeb.Studio.Desk.EditorHost do
       active_refs: [],
       desk_ref_ids: nil,
       desk_item_refs: %{},
+      desk_item_ref_targets: %{},
       desk_item_ref_ids: nil,
       desk_item_ref_viewer: nil
     )
@@ -573,7 +574,7 @@ defmodule BarkparkWeb.Studio.Desk.EditorHost do
 
     redacted_old =
       old_form
-      |> Map.drop(["title", "status"])
+      |> Map.delete("title")
       |> Envelope.redact(schema, viewer, owner_id)
 
     form = Map.merge(base_form, redacted_old)
@@ -858,10 +859,10 @@ defmodule BarkparkWeb.Studio.Desk.EditorHost do
         do: assigns[:active_refs] || [],
         else: []
 
-    desk_item_refs =
+    {desk_item_refs, desk_item_ref_targets} =
       if assigns[:desk_item_ref_viewer] == viewer,
-        do: assigns[:desk_item_refs] || %{},
-        else: %{}
+        do: {assigns[:desk_item_refs] || %{}, assigns[:desk_item_ref_targets] || %{}},
+        else: {%{}, %{}}
 
     desk_published =
       case assigns[:desk_published] do
@@ -884,6 +885,7 @@ defmodule BarkparkWeb.Studio.Desk.EditorHost do
         published_doc: published_doc,
         active_refs: active_refs,
         desk_item_refs: desk_item_refs,
+        desk_item_ref_targets: desk_item_ref_targets,
         desk_published: desk_published,
         desk_history: desk_history,
         desk_revision: desk_revision,
@@ -984,7 +986,7 @@ defmodule BarkparkWeb.Studio.Desk.EditorHost do
           |> after_restore(event, before)
           |> LeaveGuard.done(event)
         else
-          :error -> {:noreply, socket}
+          {:error, checked} -> {:noreply, checked}
           {:halt, socket} -> {:noreply, socket}
         end
     end
@@ -992,14 +994,10 @@ defmodule BarkparkWeb.Studio.Desk.EditorHost do
 
   defp maybe_recheck_viewer(event, %{assigns: %{editor_doc: %{}}} = socket)
        when event in @viewer_checked_toggles do
-    {:ok, LiveRefresh.sync_viewer_with_refs(socket, ViewerClamp.viewer(socket))}
-  rescue
-    e in [DBConnection.ConnectionError, Postgrex.Error, Ecto.QueryError] ->
-      Logger.warning(
-        "desk #{event}: viewer not asked, the store failed: " <> Exception.message(e)
-      )
-
-      :error
+    case ViewerClamp.recheck_desk_viewer(socket, "desk #{event}") do
+      {:ok, viewer, checked} -> {:ok, LiveRefresh.sync_viewer_with_refs(checked, viewer)}
+      {:error, _checked} = error -> error
+    end
   end
 
   defp maybe_recheck_viewer(_event, socket), do: {:ok, socket}
@@ -1843,7 +1841,7 @@ defmodule BarkparkWeb.Studio.Desk.EditorHost do
           menu_button={"#{@view.id}-actions-button"}
           perspective={:published}
           published?={PublishedView.published?(assigns)}
-          unpublish?={is_nil(assigns[:desk_viewer]) and footer_perspective(assigns) == :published and assigns[:desk_publish?] != false}
+          unpublish?={is_nil(assigns[:desk_viewer]) and footer_perspective(assigns) == :published and !BarkparkWeb.Studio.Caps.publish_affordance_refused?(assigns)}
         />
       </div>
       <% items =

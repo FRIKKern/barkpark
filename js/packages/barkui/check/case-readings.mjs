@@ -1,4 +1,4 @@
-// Each selftest case's seconds on CI's hosted runner, as the job printed them ("pass <name> (<s>s)").
+// Each selftest case's seconds, as the job printed them ("pass <name> (<s>s)"). Hosted runs carry their job IDs.
 // check/capacity.mjs's caseLimitsWrong holds every case under its share of the one limit by these.
 // Refresh a job's readings together from its PR's hosted run and keep any cases it did not run with their source.
 export const CASE_READINGS = {
@@ -16,10 +16,16 @@ export const CASE_READINGS = {
       "an uppercase :HOVER in part.css is pinned like any other, and a longhand left out but set through a variable is read as computed": 14.4,
       "states, as drawn: pending held at rest fails by name in both wide views": 14.3,
       "focus: a slider's hidden thumb input is read on its thumb: the ring base.css draws there passes once, and a thumb with no ring, no fill and no edge, or nothing to show, fails by name": 16.1,
-      "two pages at once: the skins light reads line for line on two pages what it reads on one": 27.0,
-      "two pages at once: a view whose reading changes on the second page alone is seen by the compare, by its name": 26.7,
-      "a job reads its parts with every part's sheet: a rule of a part outside the job that styles its stage is read": 1.3,
-      "a part is read with every other stage hidden but the one that follows it: another part's stage on the job's page draws nothing on its page": 8.2,
+    },
+  },
+  localStageOverlap: {
+    // Provisional readings from the Mac Studio (Node 22, Playwright Chromium 1243).
+    // Replace them with the first hosted readings after splitting the cases.
+    cases: {
+      "a part is read with every other stage hidden but the one that follows it: another part's stage on the job's page draws nothing on its page": 7.4,
+      "paint from a stage turns an earlier part red and leaves its immediate predecessor green": 7.9,
+      "another stage's paint, as faint as the design's faintest shadow, turns a part red": 15.0,
+      "a stage with no visible clip in one view turns its part red": 5.8,
     },
   },
   surfaces: {
@@ -94,9 +100,6 @@ export const CASE_READINGS = {
       "placement: an indicator's places stand only on its own part's indicator, as a number of pixels: one on a tab, the tab list or an item, one part's on the other's indicator, a place that is not a number of pixels, and pixels on a slider's piece fail by name": 0.9,
       "the style guard: a <style> of the page's own in UI SDK's reset form, one value changed, fails by name": 0.8,
       "the style guard: a UI SDK reset the page removes is still gone once the guard has waited for an idle moment, and fails by name": 0.9,
-      "a cross-group demo makes the button step fail by name": 1.2,
-      "a cross-group UI SDK module makes the button step fail by name": 1.2,
-      "a cross-group form name is refused by name": 0.6,
       "one part more than one CI job holds is refused, with the sentence that says how many it holds": 0.1,
       "a part.json that names a property to allow is refused at discovery": 0.0,
       "a <style> in example.html fails the run": 0.0,
@@ -110,7 +113,6 @@ export const CASE_READINGS = {
     cases: {
       "states, a narrowed drive: the row of a control the drive leaves out is red by its name, and the driven control is read": 10.8,
       "states, a narrowed drive: a selector that matches no live control stops the part by name": 4.3,
-      "states, by the press steps: pending reached by the steps, and a box open only after a press step, each fail by name": 8.6,
     },
   },
   restPasswordEye: {
@@ -127,12 +129,8 @@ export const CASE_READINGS = {
     run: 47911790084,
     commit: "f05d7b235f",
     cases: {
-      "a reading is the same whether or not the caret is drawn": 12.4,
       "a held press on a roving toolbar can show its active look": 21.5,
       "a held press on a roving toolbar that changes another attribute stays red": 21.0,
-      "states, as drawn: a state on any control of its kind, and a box open only while a driven state holds, each fail by name": 19.2,
-      "states, once every light has read: a rule nothing reads, and a branch nothing reads beside one that is read, each fail by name": 28.9,
-      "states, with one light: a run without every light names no rule unread": 1.4,
       "a checked box drawn blank, at rest and in its pinned row, fails by name": 19.6,
       "a checked change no pinned row shows, and a click that leaves the stage changed, each fail by name": 22.3,
       "highlighted rows, no bar: a command row that draws a bar as its left edge fails by name": 4.3,
@@ -152,7 +150,7 @@ export const CASE_READINGS = {
       "a check run that passes its ceiling stops there, failing, with the sentence": 0.6,
       "a selftest whose last case passes its ceiling stops there, failing, with the sentence": 0.6,
       "top layer: boxes no layer names that never open while the check looks fail by name, wherever they come from: late, made and gone, in a late shadow root, by a frame, parsed from markup, or at load": 16.9,
-      "top layer: what would take the page out of the census's sight is refused by name: a page the check did not open, window.open, and markup written into the parsed page (document.write)": 14.1,
+      "top layer: what would take the page out of the census's sight is refused by name: a page the check did not open, window.open, markup written into the parsed page (document.write), and markup that declares a shadow root (setHTMLUnsafe, setHTML, parseHTMLUnsafe, parseHTML)": 14.1,
       "top layer: the part's context holds the check's own two pages and no other, known by identity": 1.4,
       "the same box over two grounds of the page reads two ways: the ground is what is behind it, not its parent": 3.4,
       "skipped captures: a capture the reading needs, skipped by a wrong answer, is red by name and never green: the one behind a box with no fill, and the one with every graphic unpainted": 3.8,
@@ -164,7 +162,6 @@ export const CASE_READINGS = {
       "the style guard: a rule the page writes into UI SDK's reset sheet once UI SDK grew it fails by the sheet's name": 3.3,
       "the style guard: UI SDK's popover reset, put off to an idle moment that comes after the page is ready, is waited for, and the page's first read passes": 2.6,
       "the style guard: a <style> of the page's own beside UI SDK's reset not yet written fails at once by its name, and is not waited past": 0.6,
-      "at rest: a box hidden for the capture behind it and drawn again reads at its new opacity at once; the change starts no transition and the checker adds no animation": 0.7,
       "at rest: a box held at opacity 0 by its own style reads so and is red; a page still moving by its own rule is red by name as the check's own red": 7.9,
       "at rest: every way the checker reads a look is gated, and on a moving page each is red by name": 4.5,
       "at rest: twelve ways to change a look outside restyle each leave the next read red by name, never mid-way": 5.4,
@@ -173,19 +170,10 @@ export const CASE_READINGS = {
       "at rest: every motion property of the vocabulary is read under its own rule, and is red by name where the check cannot see it": 1.4,
       "at rest: a key the checker presses leaves the page at rest before the next read, under reduced motion and outside it": 24.8,
       "at rest: what the check reads about motion holds in every state the checker puts a page in, under reduced motion and outside it": 14.0,
-      "at rest: a capture during which the page moves puts the page back; with a box fixed to the view in the clip it is taken again, and red by name as the check's own red when the page moves during every shot; with none it is read as taken; the read straight after finds the page at rest": 0.5,
-      "at rest: a capture whose clip lies inside the view leaves the page's scroll as it was, read before and after each shot, on a page that moves under a full-page capture, and reads what a full-page shot draws, at 1440px and at 390px as a phone shows it": 1.6,
-      "at rest: a shot of the view taken when the page moved after the view was read, with no box placed against the view in the clip, is taken again, and red by name as the check's own red when the page moves before every shot": 0.7,
-      "at rest: a stage whose place moves when the first full-page shot lays the page out again is captured where it stands after that shot": 1.9,
-      "at rest: a stage taller than the phone view, with a box open in the top layer in its clip, is captured in pieces of the view without the page moving; a page that moves or closes the box during those pieces is red by name": 7.5,
-      "at rest: a capture not sound in pieces of the view, a box placed against the view outside the top layer standing in a piece once scrolled, is taken as a full-page shot, read as taken when the page stays and red by name when it moves during every shot": 3.2,
       "at rest: after a change under a still pointer, a move to the same point is made and the hover events of what is now under it are read, on each of two pages at once": 0.7,
       "two pages at once: a key or a pointer move goes to its own page alone, and each page reads focus and hover as if in front": 0.9,
       "the closing check's verdict: every result on every leg, in every combination, is decided by the one rule": 3.6,
       "the checker's input: on a wall page every name off the wall's list is refused by name and file, from a timer or a listener too, and no refusal ends the run; the browser library loads for check/acts.mjs alone": 4.1,
-      "a job's page prints its parts' stages and the one that follows each of them on the page of every part, and no other stage": 5.3,
-      "a job prints each part's seconds against its limit, and names the parts over two thirds of it or that none is": 2.0,
-      "a job still builds the page of every folder: a folder it does not read that does not build refuses the job": 0.0,
       "a Tab stop whose ground cannot be read: its ring is red on the focus light by name, never left unmeasured": 0.6,
     },
   },
@@ -197,11 +185,38 @@ export const CASE_READINGS = {
       "top layer: a named popover is read open, in every view": 22.1,
       "top layer: a box open from the start and a tooltip open only at a Tab stop, named by no layer, fail by name; a named box that opens late fails by name": 18.0,
       "top layer: a named hover hint is read open, in every view": 23.7,
-      "skipped captures: in the menu with its list open, a graphic no reading counts, a CSS background image or a picture loaded from a URL, and a list at opacity under 1, are each red by name": 13.2,
-      "skipped captures: in the menu, a list with no fill or a fill half see-through, over a faint item fill, is red by name against what the page draws behind it": 13.7,
-      "skipped captures: in the menu, a list with no fill in one skin alone, over a faint item fill there, is red by name in that skin and no other": 12.9,
       "highlighted rows, quiet: a fill under one step, a second shaded row, a row that moves, a faint label and a plain button on the quiet fill each fail by name": 5.7,
       "highlighted rows, no bar: a combobox row that draws a bar in its ::before, and a text box that drops aria-controls once its list opens, each fail by name": 9.8,
+    },
+  },
+  localR2: {
+    // Provisional readings from the Mac Studio (Node 22, Playwright Chromium 1243).
+    // Replace them with readings from this PR's first hosted run.
+    cases: {
+      "a reading is the same whether or not the caret is drawn": 12.3,
+      "states, as drawn: a state on any control of its kind, and a box open only while a driven state holds, each fail by name": 10.3,
+      "states, by the press steps: pending reached by the steps, and a box open only after a press step, each fail by name": 7.2,
+      "states, once every light has read: a rule nothing reads, and a branch nothing reads beside one that is read, each fail by name": 26.9,
+      "states, with one light: a run without every light names no rule unread": 1.2,
+      "skipped captures: in the menu with its list open, a graphic no reading counts, a CSS background image or a picture loaded from a URL, and a list at opacity under 1, are each red by name": 12.2,
+      "skipped captures: in the menu, a list with no fill or a fill half see-through, over a faint item fill, is red by name against what the page draws behind it": 12.8,
+      "skipped captures: in the menu, a list with no fill in one skin alone, over a faint item fill there, is red by name in that skin and no other": 12.2,
+      "at rest: a box hidden for the capture behind it and drawn again reads at its new opacity at once; the change starts no transition and the checker adds no animation": 0.7,
+      "at rest: a capture during which the page moves puts the page back; with a box fixed to the view in the clip it is taken again, and red by name as the check's own red when the page moves during every shot; with none it is read as taken; the read straight after finds the page at rest": 0.5,
+      "at rest: a capture whose clip lies inside the view leaves the page's scroll as it was, read before and after each shot, on a page that moves under a full-page capture, and reads what a full-page shot draws, at 1440px and at 390px as a phone shows it": 1.9,
+      "at rest: a shot of the view taken when the page moved after the view was read, with no box placed against the view in the clip, is taken again, and red by name as the check's own red when the page moves before every shot": 0.7,
+      "at rest: a stage whose place moves when the first full-page shot lays the page out again is captured where it stands after that shot": 1.4,
+      "at rest: a stage taller than the phone view, with a box open in the top layer in its clip, is captured in pieces of the view without the page moving; a page that moves or closes the box during those pieces is red by name": 5.5,
+      "at rest: a capture not sound in pieces of the view, a box placed against the view outside the top layer standing in a piece once scrolled, is taken as a full-page shot, read as taken when the page stays and red by name when it moves during every shot": 2.5,
+      "two pages at once: the skins light reads line for line on two pages what it reads on one": 25.2,
+      "two pages at once: a view whose reading changes on the second page alone is seen by the compare, by its name": 25.1,
+      "a job's page prints its parts' stages and the one that follows each of them on the page of every part, and no other stage": 3.7,
+      "a job prints each part's seconds against its limit, and names the parts over two thirds of it or that none is": 1.4,
+      "a job reads its parts with every part's sheet: a rule of a part outside the job that styles its stage is read": 1.2,
+      "a job still builds the page of every folder: a folder it does not read that does not build refuses the job": 0.0,
+      "a cross-group demo makes the button step fail by name": 1.4,
+      "a cross-group UI SDK module makes the button step fail by name": 1.6,
+      "a cross-group form name is refused by name": 0.6,
     },
   },
 }

@@ -399,8 +399,8 @@ defmodule Barkpark.Tenancy.WorkspaceBundle.Catalog do
   end
 
   @doc """
-  The columns of `table` that FK-reference `documents.id` (live) — the seam the
-  dev-profile document type-deny CASCADES through (PDS-D27).
+  Group columns that reference `documents.id` by table so export can omit
+  foreign-key children of excluded documents.
 
   A denied document type (today `ticket`) is filtered out of the `documents`
   member, but every child keyed to it — `content_edges` (BOTH endpoints),
@@ -414,20 +414,78 @@ defmodule Barkpark.Tenancy.WorkspaceBundle.Catalog do
   it would either compare mismatched types (a loud SQL error) or, worse, join
   the wrong row. What this returns is exactly what that predicate is valid for.
   """
-  def document_fk_columns(repo, table) do
-    query_col(repo, """
-    SELECT a.attname
+  def document_fk_columns(repo) do
+    sql = """
+    SELECT cl.relname, a.attname
     FROM pg_constraint c
     JOIN pg_class cl ON cl.oid = c.conrelid
-    JOIN pg_class pl ON pl.oid = c.confrelid
     JOIN unnest(c.conkey) WITH ORDINALITY k(attnum, ord) ON true
     JOIN unnest(c.confkey) WITH ORDINALITY r(attnum, ord) ON r.ord = k.ord
     JOIN pg_attribute a ON a.attrelid = c.conrelid AND a.attnum = k.attnum
     JOIN pg_attribute ra ON ra.attrelid = c.confrelid AND ra.attnum = r.attnum
-    WHERE c.contype = 'f' AND cl.relname = '#{sql_ident(table)}'
-      AND pl.relname = 'documents' AND ra.attname = 'id'
-    ORDER BY a.attname
-    """)
+    WHERE c.contype = 'f' AND c.confrelid = 'public.documents'::regclass
+      AND cl.relnamespace = 'public'::regnamespace AND ra.attname = 'id'
+    ORDER BY cl.relname, a.attname
+    """
+
+    repo.query!(sql).rows
+    |> Enum.group_by(fn [table, _] -> table end, fn [_, col] -> col end)
+  end
+
+  @doc false
+  def plugin_document_types(workspace) do
+    enabled_plugins =
+      for {name, %{enabled: true}} <- Barkpark.Plugins.Enablement.effective(workspace), do: name
+
+    {allow, deny} = Barkpark.Content.DocumentAccess.export_types(enabled_plugins)
+    legacy_denied = Barkpark.Content.DocumentAccess.legacy_types() -- allow
+    {allow, Enum.uniq(deny ++ legacy_denied)}
+  end
+
+  @doc false
+  def snapshot_predicates(table, ctx) when table in ~w(documents revisions mutation_events),
+    do: [document_visible_sql("t", ctx)]
+
+  def snapshot_predicates("webhook_deliveries", ctx) do
+    [
+      "NOT EXISTS (SELECT 1 FROM mutation_events m WHERE m.id = t.event_id " <>
+        "AND NOT (#{document_visible_sql("m", ctx)}))"
+    ]
+  end
+
+  def snapshot_predicates("sync_push_conflicts", ctx) do
+    [
+      snapshot_type_visible_sql("t.type", ctx),
+      snapshot_type_visible_sql("t.local_document->>'_type'", ctx),
+      "NOT EXISTS (SELECT 1 FROM mutation_events m WHERE m.id = t.event_id " <>
+        "AND m.workspace_id = t.workspace_id AND m.doc_id = t.doc_id " <>
+        "AND NOT (#{document_visible_sql("m", ctx)}))",
+      "NOT EXISTS (SELECT 1 FROM documents d WHERE d.workspace_id = t.workspace_id " <>
+        "AND d.dataset = t.dataset AND d.doc_id = t.doc_id AND d.type = t.type " <>
+        "AND NOT (#{document_visible_sql("d", ctx)}))"
+    ]
+  end
+
+  # Pull-side IDs name events at the source instance. Classify the retained
+  # envelope by the same type fields the pull applier reads.
+  def snapshot_predicates("sync_dead_letters", ctx) do
+    for type <- [
+          "t.envelope->>'type'",
+          "t.envelope->'result'->>'_type'",
+          "t.envelope->'document'->>'_type'"
+        ],
+        do: snapshot_type_visible_sql(type, ctx)
+  end
+
+  def snapshot_predicates(_table, _ctx), do: []
+
+  defp snapshot_type_visible_sql(type, ctx),
+    do: "COALESCE(#{type}, '') <> ALL(#{ctx.document_type_deny})"
+
+  @doc false
+  def document_visible_sql(row, ctx) do
+    "(NOT #{row}.plugin_managed OR #{row}.type = ANY(#{ctx.document_type_allow})) " <>
+      "AND #{row}.type <> ALL(#{ctx.document_type_deny})"
   end
 
   @doc "Every base table in the public schema (live)."

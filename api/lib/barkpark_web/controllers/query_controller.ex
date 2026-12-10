@@ -1,7 +1,7 @@
 defmodule BarkparkWeb.QueryController do
   use BarkparkWeb, :controller
 
-  import Ecto.Query, only: [from: 2, where: 3]
+  import Ecto.Query, only: [from: 2]
 
   alias Barkpark.Content
   alias Barkpark.Content.CallerContext
@@ -383,7 +383,7 @@ defmodule BarkparkWeb.QueryController do
       collapse == :error ->
         refuse_collapse(conn, params["collapse"])
 
-      is_binary(collapse) and not Envelope.field_readable?(schema, collapse, caller_context) ->
+      is_binary(collapse) and not Envelope.rest_field_readable?(schema, collapse, caller_context) ->
         {:error, {:forbidden_field, collapse}}
 
       true ->
@@ -412,7 +412,7 @@ defmodule BarkparkWeb.QueryController do
             ] ++ collapse_opts(collapse) ++ scope_opts(conn)
           )
 
-        base_rendered = Envelope.render_many(docs, schema, caller_context)
+        base_rendered = Envelope.render_many(docs, schema, caller_context, perspective)
         # A collapsed set's representatives depend on the order, so the total,
         # facets and group counts read it too.
         read_opts =
@@ -732,7 +732,7 @@ defmodule BarkparkWeb.QueryController do
   end
 
   defp gate_backlink_field(row, key, field, schema, ctx) do
-    if Map.get(row, key) != nil and not Envelope.field_readable?(schema, field, ctx),
+    if Map.get(row, key) != nil and not Envelope.content_field_readable?(schema, field, ctx),
       do: Map.put(row, key, nil),
       else: row
   end
@@ -835,22 +835,9 @@ defmodule BarkparkWeb.QueryController do
     # dataset in the workspace, outside the grant it holds.
     |> Scope.scope_to_owner(Keyword.get(opts, :caller_context))
     |> Scope.maybe_scope_to_grants(opts)
-    |> scope_counts_to_dataset(dataset, opts)
+    |> Barkpark.Content.WriteScope.scope_to_dataset(dataset, opts)
     |> Repo.all()
     |> Map.new()
-  end
-
-  # Same dataset discriminator `Content.Query.list_documents` applies (resolve
-  # the dataset_id, else fall back to the dataset string), so counts see exactly
-  # the rows a list read of the same dataset would.
-  defp scope_counts_to_dataset(query, dataset, opts) do
-    case Content.resolve_read_dataset_id(dataset, opts) do
-      id when is_binary(id) ->
-        where(query, [d], d.dataset_id == ^id or (is_nil(d.dataset_id) and d.dataset == ^dataset))
-
-      _ ->
-        where(query, [d], d.dataset == ^dataset)
-    end
   end
 
   @doc """
@@ -1110,15 +1097,16 @@ defmodule BarkparkWeb.QueryController do
     t0 = System.monotonic_time(:microsecond)
     expand_spec = parse_expand(params["expand"])
     schema = fetch_schema(conn, type, dataset)
+    perspective = AnonPerspective.resolve(conn, params)
 
     # Owner ruling #53: an `?expand=` naming a non-reference field is a 400. It
     # depends on the type's schema only, never on whether `doc_id` exists, so
     # answering it before the lookup reveals nothing about the document.
     with nil <- expand_refusal(conn, params["expand"], expand_spec, type, dataset, schema),
-         {:ok, doc} <- get_document_for_perspective(conn, doc_id, type, dataset, params) do
+         {:ok, doc} <- get_document_for_perspective(conn, doc_id, type, dataset, perspective) do
       caller_context = CallerContext.from_conn(conn)
 
-      base_rendered = Envelope.render(doc, schema, caller_context)
+      base_rendered = Envelope.render(doc, schema, caller_context, perspective)
 
       # Captured BETWEEN Expand.expand/4 and project_fields/maybe_resolve_tasks
       # (task-0e0cb2167c6fcdea) — `source_map` needs the post-expand,
@@ -1247,8 +1235,8 @@ defmodule BarkparkWeb.QueryController do
   # honouring the flag reaches the SAME row by a different spelling. Pinned both
   # ways in query_controller_perspective_test.exs, and for `:raw` in
   # doc_get_id_parity_test.exs.
-  defp get_document_for_perspective(conn, doc_id, type, dataset, params) do
-    case AnonPerspective.resolve(conn, params) do
+  defp get_document_for_perspective(conn, doc_id, type, dataset, perspective) do
+    case perspective do
       :drafts -> first_hit(conn, [DraftId.draft_id(doc_id), doc_id], type, dataset)
       :raw -> first_hit(conn, [doc_id, DraftId.draft_id(doc_id)], type, dataset)
       _ -> Content.get_document(doc_id, type, dataset, scope_opts(conn))
@@ -1696,10 +1684,10 @@ defmodule BarkparkWeb.QueryController do
   # WS-B MEDIUM-4 guard: the first filter/order field NOT readable by this
   # caller (per the type schema + CallerContext), or nil when every referenced
   # field is allowed. Internal/admin callers and undeclared/promoted fields pass
-  # through `Envelope.field_readable?/3` unrestricted.
+  # through `Envelope.rest_field_readable?/3` unrestricted.
   defp forbidden_query_field(filter_map, order, schema, caller_context) do
     (filter_fields(filter_map) ++ order_fields(order))
-    |> Enum.find(fn field -> not Envelope.field_readable?(schema, field, caller_context) end)
+    |> Enum.find(fn field -> not Envelope.rest_field_readable?(schema, field, caller_context) end)
   end
 
   # Every field a filter reads, the ones inside `$or` branches included, so a
@@ -2204,7 +2192,7 @@ defmodule BarkparkWeb.QueryController do
   defp forbidden_facet_field({:ok, %{fields: fields, ranges: ranges}}, schema, caller_context) do
     Enum.find(
       fields ++ Enum.map(ranges, &elem(&1, 0)),
-      &(not Envelope.field_readable?(schema, &1, caller_context))
+      &(not Envelope.rest_field_readable?(schema, &1, caller_context))
     )
   end
 
@@ -2412,7 +2400,7 @@ defmodule BarkparkWeb.QueryController do
     expandable =
       type
       |> Expand.expandable_fields(dataset, scope_opts(conn))
-      |> Enum.filter(&Envelope.field_readable?(schema, &1, caller_context))
+      |> Enum.filter(&Envelope.content_field_readable?(schema, &1, caller_context))
 
     case spec do
       :malformed ->
@@ -2492,16 +2480,13 @@ defmodule BarkparkWeb.QueryController do
 
   defp parse_fields(_), do: nil
 
-  # The top-level content keys `project_fields/2` keeps, read in SQL alone
-  # (`Content.Query`'s `:content_keys`), or nil to read all of `content`.
-  # Render and its redaction work key by key, so the kept keys come out as
-  # they would from the whole document; `title` is read because render falls
-  # back to it. A paper promotes its blocks from other keys, and an expansion
-  # or a source map reads the documents as loaded, so those read everything.
+  # Load selected top-level keys plus their render dependencies. Paper block
+  # promotion, reference expansion and source maps use the full content map.
   defp content_keys(params, [], type, conn) when type != "paper" do
     with fields when is_list(fields) <- parse_fields(params["fields"]),
          false <- source_map_requested?(conn, params) do
-      Enum.uniq(["title" | Enum.map(fields, &(&1 |> String.split(".") |> hd()))])
+      keys = ["title" | Enum.map(fields, &(&1 |> String.split(".") |> hd()))]
+      Barkpark.Content.BoundValues.projection_keys(keys)
     else
       _ -> nil
     end

@@ -124,7 +124,15 @@ defmodule BarkparkWeb.Studio.DeskPaneAuditTest do
   end
 
   test "a published document with edits is read as published, its draft as changed", c do
-    id = doc!(c)
+    id =
+      doc!(c, %{
+        "content" => %{
+          "subtitle" => "A subtitle",
+          "agree" => true,
+          "cover" => "https://example.com/cover.png"
+        }
+      })
+
     {:ok, _} = Content.publish_document(id, c.type, @dataset)
     view = open(c, id)
     assert pills(view) == "Published Draft: no changes"

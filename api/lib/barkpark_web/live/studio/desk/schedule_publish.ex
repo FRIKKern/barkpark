@@ -68,6 +68,12 @@ defmodule BarkparkWeb.Studio.Desk.SchedulePublish do
   def open?(%{desk_schedule: %{open: open}}), do: open
   def open?(_assigns), do: false
 
+  @doc "Close the dialog while keeping any pending schedule."
+  def close(%{assigns: %{desk_schedule: %{open: true}}} = socket),
+    do: update_state(socket, open: false, error: nil)
+
+  def close(socket), do: socket
+
   @doc "Reads the pending schedule again when the open document changed."
   def follow(socket) do
     key = key(socket.assigns)
@@ -107,8 +113,7 @@ defmodule BarkparkWeb.Studio.Desk.SchedulePublish do
   def handle_event("desk-schedule-open", _params, socket),
     do: {:noreply, update_state(socket, open: true, error: nil)}
 
-  def handle_event("desk-schedule-close", _params, socket),
-    do: {:noreply, update_state(socket, open: false, error: nil)}
+  def handle_event("desk-schedule-close", _params, socket), do: {:noreply, close(socket)}
 
   def handle_event("desk-schedule-publish", params, socket) do
     with %{key: {dataset, type, id, _draft?}} <- socket.assigns[:desk_schedule],

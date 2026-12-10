@@ -32,4 +32,7 @@ defmodule Barkpark.Search.Retriever do
               config :: map(),
               opts :: keyword()
             ) :: {list(), non_neg_integer(), map()}
+  @doc "Whether this engine has an index ready for the scope."
+  @callback ready?(String.t(), keyword()) :: boolean()
+  @optional_callbacks ready?: 2
 end

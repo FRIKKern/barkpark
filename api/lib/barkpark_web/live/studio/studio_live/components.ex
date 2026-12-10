@@ -98,6 +98,7 @@ defmodule BarkparkWeb.Studio.StudioLive.Components do
   # UNASSIGNED on a fresh paper open (the outer call site Map.get-guards it).
   attr(:save_status, :string, default: "")
   attr(:paper_halt, :string, default: nil)
+  attr(:publish_refused?, :boolean, default: false)
   # spd-w19 / D257 — the `/w/:ws/p/:proj` scope prefix, threaded from the shell.
   # It was MISSING (a third instance of the b39 missing-thread class): every URL
   # this component emits fell to `assigns[:scope_prefix] || ""`, which on a
@@ -223,17 +224,9 @@ defmodule BarkparkWeb.Studio.StudioLive.Components do
           <span class="badge badge-published">{BarkparkWeb.Studio.PaneBuilder.type_word(@doc_type)}</span>
         </:status_pill>
         <:actions>
-          <%!-- spd-bl-publish-affordance-triple — the hand path's missing
-                Publish. The doc-actions Publish CTA reaches the DOM only
-                through the studio_editor_shell branch, and papers do not take
-                that branch BY DESIGN (the ruling above `studio_paper_view/1`),
-                so the fix was to give this header its own control rather than
-                to thread the classic bar in. That is the pattern for every
-                future paper affordance. Draft-only (see paper_draft? above);
-                the handler re-guards server-side and the publish wall itself
-                is untouched (charter D229/D230). --%>
+          <%!-- The paper header owns Publish. Caps checks the seat again on the event. --%>
           <button
-            :if={@slug && @paper_draft?}
+            :if={@slug && @paper_draft? && !@publish_refused?}
             type="button"
             class="btn btn-primary btn-sm"
             phx-click="paper-publish"
@@ -367,6 +360,7 @@ defmodule BarkparkWeb.Studio.StudioLive.Components do
                   paper_links={@paper_links}
                   masters={@paper_masters}
                   masters_impl={@paper_masters_impl}
+                  publish_refused?={@publish_refused?}
                   master_render={@paper_master_render}
                   save_status={@save_status}
                   paper_halt={@paper_halt}
@@ -1847,6 +1841,7 @@ defmodule BarkparkWeb.Studio.StudioLive.Components do
           focus_on_mount={@focus_doc_on_open}
           paper_doc={@paper_doc}
           paper_has_published={Map.get(assigns, :editor_has_published, false)}
+          publish_refused?={Caps.publish_affordance_refused?(assigns)}
           paper_rev={@paper_rev}
           paper_html={@paper_html}
           paper_block_mode={@paper_block_mode}
@@ -1926,6 +1921,8 @@ defmodule BarkparkWeb.Studio.StudioLive.Components do
           dataset={@dataset}
           is_draft={@editor_is_draft}
           write_capable={sheet_write_capable?(assigns)}
+          publish_refused={Caps.publish_affordance_refused?(assigns)}
+          has_published={@editor_has_published}
           write_authz={Shared.sheet_authz_ctx(assigns)}
           viewer={assigns[:sheet_viewer]}
           schema={@editor_schema}

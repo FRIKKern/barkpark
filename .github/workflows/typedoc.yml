@@ -4,15 +4,41 @@ on:
   push:
     branches: [main]
     paths:
-      - "js/packages/**"
+      - "js/packages/core/**"
+      - "js/packages/codegen/**"
+      - "js/packages/nextjs/**"
+      - "js/packages/react/**"
+      - "js/packages/groq/**"
+      - "js/packages/nextjs-query/**"
+      - "js/tsconfig.base.json"
+      - "js/package.json"
+      - "js/pnpm-workspace.yaml"
+      - "js/pnpm-lock.yaml"
+      - "js/.*npm*"
       - "tooling/typedoc/**"
       - "package.json"
+      - "package-lock.json"
+      - "**.npmrc"
       - ".github/workflows/typedoc.yml"
   pull_request:
     paths:
-      - "js/packages/**"
+      # Match tooling/typedoc/typedoc.json and the entry packages' workspace
+      # dependencies. Currently core is their only workspace dependency.
+      - "js/packages/core/**"
+      - "js/packages/codegen/**"
+      - "js/packages/nextjs/**"
+      - "js/packages/react/**"
+      - "js/packages/groq/**"
+      - "js/packages/nextjs-query/**"
+      - "js/tsconfig.base.json"
+      - "js/package.json"
+      - "js/pnpm-workspace.yaml"
+      - "js/pnpm-lock.yaml"
+      - "js/.*npm*"
       - "tooling/typedoc/**"
       - "package.json"
+      - "package-lock.json"
+      - "**.npmrc"
       - ".github/workflows/typedoc.yml"
 
 concurrency:
@@ -48,9 +74,18 @@ jobs:
           cache: pnpm
           cache-dependency-path: js/pnpm-lock.yaml
 
-      - name: Install JS workspace deps
+      - name: Install TypeDoc entry package deps
         working-directory: js
-        run: pnpm install --frozen-lockfile
+        # pnpm 9's peer deduplication checks manifests across the workspace.
+        # Disable it so frozen-lockfile validation follows the package filters.
+        run: >-
+          pnpm install --frozen-lockfile --config.dedupe-peer-dependents=false
+          --filter "@barkpark/core..."
+          --filter "@barkpark/codegen..."
+          --filter "@barkpark/nextjs..."
+          --filter "@barkpark/react..."
+          --filter "@barkpark/groq..."
+          --filter "@barkpark/nextjs-query..."
 
       - name: Install root devDeps
         run: npm install --no-audit --no-fund

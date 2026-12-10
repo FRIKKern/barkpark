@@ -56,6 +56,8 @@ function copyWith(scratch, n) {
   const at = join(root, below)
   cpSync(pkg, at, { recursive: true, filter: (src) => ![join(pkg, 'node_modules'), join(pkg, 'parts')].includes(src) })
   mirror(join(pkg, 'node_modules'), join(at, 'node_modules'))
+  // Contrast tests for named controls still read their shipped CSS in a copy made of buttons.
+  symlinkSync(join(pkg, 'parts'), join(at, 'tests', 'source-parts'))
   cpSync(join(pkg, 'parts', 'button'), join(at, 'parts', 'button'), { recursive: true })
   for (let i = 2; i <= n; i++) copyAs(join(at, 'parts', 'button'), `grown${String(i).padStart(2, '0')}-button`)
   return root

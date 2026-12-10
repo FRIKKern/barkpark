@@ -16,7 +16,8 @@
 //     and at least STEP_L in OKLCH lightness. The step is fixed; the label
 //     gives way (design/emit/barkui-surfaces.mjs walks it to 4.5:1 on all three).
 //   - A state keeps its fill's colour: a soft fill's states keep its OKLCH hue
-//     within 1 degree and at least SOFT_FLOOR chroma; a coloured primary
+//     within 1 degree and at least SOFT_FLOOR chroma, with a stronger floor
+//     for pressed (pressedSoftChromaFloor); a coloured primary
 //     fill's keep its hue within 1 degree; a grey muted fill's, and a neutral
 //     primary fill's (ink, under NEUTRAL chroma, whose hue is not stable once
 //     painted to 8 bits), gain at most GREY_GAIN chroma.
@@ -26,8 +27,14 @@
 //     chroma (inside sRGB by lowering chroma, never by turning the hue). A state
 //     moving away from the solid keeps its hue within 1 degree and the rest
 //     fill's chroma.
+//   - Pressed soft takes more chroma where the rule gives less than the pressed
+//     floor: the floor plus PRESSED_CHROMA_MARGIN, as far as sRGB reaches. It
+//     meets the floor with chroma at the first lightness that is a full step,
+//     and steps further only where the gamut cannot hold that chroma. So hover
+//     to pressed stays one step, like rest to hover, and the tone texts do not
+//     have to darken for a deeper pressed fill.
 
-import { contrast, oklchToSrgb, parseColor, srgbToOklch, toHslTriplet } from "../derive.mjs";
+import { contrast, oklchToSrgb, paint, srgbToOklch, toHslTriplet } from "../derive.mjs";
 
 // A step a person sees. On dark greys 1.12:1 already takes more than 0.03 of
 // lightness; a larger lightness step (0.04) would walk the danger and info texts
@@ -36,13 +43,20 @@ export const STEP = 1.12;
 export const STEP_L = 0.03;
 export const STATE_GROUND = 1.1;
 export const SOFT_FLOOR = 0.016;
+// Minimum OKLCH chroma for a pressed soft fill, measured after 8-bit rounding.
+// Near white the sRGB gamut narrows, so cap the floor at 38% of the remaining
+// lightness to white. Evergreen's light fills clear this by the fraction rule;
+// fjord's pale warning, danger and info take extra chroma to reach it.
+export const pressedSoftChromaFloor = (L) => Math.min(0.045, 0.38 * (1 - L));
+// The pressed walk asks for this much chroma above the floor, so that the
+// painted colour clears it with room to spare after 8-bit rounding.
+export const PRESSED_CHROMA_MARGIN = 0.003;
 export const GREY_GAIN = 0.002;
 // A fill under this OKLCH chroma is a grey: its hue is noise.
 export const NEUTRAL = 0.02;
 export const stateNames = (fill) => [`${fill}-hover`, `${fill}-pressed`];
 
-/** The 8-bit sRGB colour a screen paints for `c`. */
-export const paint = (c) => parseColor(c).map((v) => Math.round(Math.min(1, Math.max(0, v)) * 255) / 255);
+export { paint };
 // A colour with no saturation, or at white or black, has no hue. The deriver's
 // hue there is noise from the conversion, so such a colour is written as the
 // plain grey it is, hsl(0 0% L%): the same colour, without a stray hue in the text.
@@ -76,10 +90,19 @@ function twoSteps(kind, rest, ground, dir, solid) {
   const out = [];
   let from = paint(rest);
   for (let k = 0; k < 2; k++) {
+    const pressedSoft = kind === "soft" && k === 1;
+    const fromL = srgbToOklch(from).L;
     let step = null;
-    for (let x = srgbToOklch(from).L + dir * 0.0005; x >= 0 && x <= 1; x += dir * 0.0005) {
-      const c = paint(oklchToSrgb(x, chromaAt(r, solid, x), r.h));
-      if (contrast(c, from) < STEP || Math.abs(srgbToOklch(c).L - srgbToOklch(from).L) < STEP_L) continue;
+    for (let x = fromL + dir * 0.0005; x >= 0 && x <= 1; x += dir * 0.0005) {
+      // A pressed soft fill takes the floor's chroma at this lightness first,
+      // so it only steps further in lightness where the gamut cannot hold it.
+      const want = pressedSoft
+        ? Math.max(chromaAt(r, solid, x), pressedSoftChromaFloor(x) + PRESSED_CHROMA_MARGIN)
+        : chromaAt(r, solid, x);
+      const c = paint(oklchToSrgb(x, want, r.h));
+      const { L, C } = srgbToOklch(c);
+      if (contrast(c, from) < STEP || Math.abs(L - fromL) < STEP_L) continue;
+      if (pressedSoft && C < pressedSoftChromaFloor(L) + PRESSED_CHROMA_MARGIN / 3) continue;
       if (keepsColour(kind, rest, c)) { step = c; break; }
     }
     if (!step || contrast(step, ground) < STATE_GROUND) return null;
@@ -105,28 +128,29 @@ export function stepsFor(kind, rest, ground, solid) {
 export const RING_FLOOR = 3;
 
 /**
- * The focus ring for an accent: the accent itself where its weakest contrast
- * over `grounds` already reaches `floor`, else the accent walked in OKLCH
- * lightness, keeping its hue (oklchToSrgb eases chroma only to stay in gamut),
- * by the smallest step either way that brings every ground to `floor`, read on
- * the painted colour. An ink accent already clears the floor, so ink comes back
- * unchanged, byte for byte. `accent` and the return are HSL channels
- * ("H S% L%"); `grounds` are HSL channels or any colour parseColor reads.
+ * Keep `color` when its painted contrast over every ground reaches `floor`.
+ * Otherwise walk its OKLCH lightness by the smallest step that reaches it,
+ * keeping its hue and only easing chroma to stay in gamut. The input color
+ * and result are CSS hsl() colours. Grounds can be any colour paint reads.
  */
-export function ringFor(accent, grounds, floor = RING_FLOOR) {
-  const asCss = (c) => (/^[\d.]+ [\d.]+% [\d.]+%$/.test(c) ? `hsl(${c})` : c);
-  const painted = grounds.map((g) => paint(asCss(g)));
+export function walkToPaintedContrast(color, grounds, floor) {
+  const painted = grounds.map(paint);
   const weakest = (c) => Math.min(...painted.map((g) => contrast(paint(c), g)));
-  if (weakest(asCss(accent)) >= floor) return accent;
-  const o = ok(asCss(accent));
+  if (weakest(color) >= floor) return color;
+  const o = ok(color);
   for (let d = 0.0005; d <= 1; d += 0.0005)
     for (const dir of [-1, 1]) {
       const l = o.L + dir * d;
       if (l < 0 || l > 1) continue;
-      const ch = toHslTriplet(paint(oklchToSrgb(l, o.C, o.h)));
-      if (weakest(`hsl(${ch})`) >= floor) return ch;
+      const c = css(paint(oklchToSrgb(l, o.C, o.h)));
+      if (weakest(c) >= floor) return c;
     }
-  throw new Error(`barkui: no lightness of ${accent} stands ${floor}:1 on every ground`);
+  throw new Error(`barkui: no lightness of ${color} stands ${floor}:1 on every ground`);
+}
+
+// The Studio focus ring takes and returns bare HSL channels.
+export function ringFor(accent, grounds, floor = RING_FLOOR) {
+  return walkToPaintedContrast(`hsl(${accent})`, grounds, floor).slice(4, -1);
 }
 
 /** stepsFor, throwing and naming the case where no step fits. */

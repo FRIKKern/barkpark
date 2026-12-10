@@ -559,6 +559,30 @@ defmodule Barkpark.Tenancy.DatasetDeleteTest do
       assert Audit.verify_chain(ws.id) == :ok
     end
 
+    test "empties a dataset containing only managed documents", %{ws: ws, project: project} do
+      {:ok, dataset} = Tenancy.get_or_create_dataset(project, "managed-only")
+      {:ok, doc} = create_document_in!(ws, project, "post", %{}, dataset.slug)
+      doc |> Ecto.Changeset.change(plugin_managed: true) |> Repo.update!()
+
+      assert {:ok, %{documents: 1, media_files: 0}} = DatasetDelete.empty(dataset)
+      assert DatasetDelete.remaining(dataset) == %{documents: 0, media_files: 0}
+      refute Repo.get(Document, doc.id)
+    end
+
+    test "empties mixed managed and generic document chunks", %{ws: ws, project: project} do
+      {:ok, dataset} = Tenancy.get_or_create_dataset(project, "managed-mixed")
+
+      docs =
+        for managed? <- [false, true, false, true] do
+          {:ok, doc} = create_document_in!(ws, project, "post", %{}, dataset.slug)
+          doc |> Ecto.Changeset.change(plugin_managed: managed?) |> Repo.update!()
+        end
+
+      assert {:ok, %{documents: 4, media_files: 0}} = DatasetDelete.empty(dataset)
+      assert DatasetDelete.remaining(dataset) == %{documents: 0, media_files: 0}
+      assert Enum.all?(docs, &(Repo.get(Document, &1.id) == nil))
+    end
+
     test "empties production and leaves the other datasets alone",
          %{ws: ws, project: project, user: user} do
       production = seed(ws, project, "production", user)

@@ -70,6 +70,8 @@ defmodule Barkpark.Content.GraphMaterializedVisibilityTest do
   end
 
   test "hides an edge to a draft after a published twin starts winning slug resolution", c do
+    raw_opts = Keyword.put(c.opts, :perspective, :raw)
+    viewer_opts = Keyword.put(c.viewer_opts, :perspective, :raw)
     draft = insert!("drafts.archived-observatory", c.scope)
 
     source =
@@ -78,15 +80,15 @@ defmodule Barkpark.Content.GraphMaterializedVisibilityTest do
       })
 
     assert {:ok, %{added: 1}} = Projector.upsert_record(source, [dataset: @dataset] ++ c.scope)
-    assert endpoints(source, c.viewer_opts) == MapSet.new()
+    assert endpoints(source, viewer_opts) == MapSet.new()
 
     # Insert a published twin alongside the draft to model the stale edge.
     # The normal publish action consumes the draft and cascades its edges.
     twin = insert!("archived-observatory", c.scope)
     assert twin.id != draft.id
 
-    assert endpoints(source, c.opts) == MapSet.new([draft.id])
-    assert endpoints(source, c.viewer_opts) == MapSet.new()
+    assert endpoints(source, raw_opts) == MapSet.new([draft.id])
+    assert endpoints(source, viewer_opts) == MapSet.new()
   end
 
   test "hides a stale plugin edge after its private reference is removed", c do
@@ -322,6 +324,67 @@ defmodule Barkpark.Content.GraphMaterializedVisibilityTest do
     assert %{truncated: true, truncation_reason: :fan_out} = capped
     assert length(capped.edges) == 200
     assert MapSet.size(edge_keys.(capped)) == 200
+  end
+
+  test "draft fan-out caps recovered dangling edges and their phantoms", c do
+    links = for i <- 1..200, do: %{"ref" => "missing-#{i}"}
+    root = insert!("aged-dangling-root", c.scope, %{"public_links" => links ++ [hd(links)]})
+    age_documents!()
+
+    opts = Keyword.merge(c.viewer_opts, perspective: :drafts, root_pub_id: root.doc_id)
+    complete = Graph.traverse(root.id, opts)
+    assert %{truncated: false, truncation_reason: nil} = complete
+    assert length(complete.edges) == 200
+
+    Repo.update!(
+      Ecto.Changeset.change(root, %{
+        content: %{"public_links" => links ++ [%{"ref" => "missing-201"}]}
+      })
+    )
+
+    age_documents!()
+    capped = Graph.traverse(root.id, opts)
+    assert %{truncated: true, truncation_reason: :fan_out} = capped
+    assert length(capped.edges) == 200
+
+    assert Enum.sort(Enum.map(capped.edges, & &1.to_id)) ==
+             Enum.sort(for %{phantom: true, broken_id: id} <- capped.nodes, do: id)
+  end
+
+  test "draft recovery stops reading payloads once a frontier proves fan-out", c do
+    root = insert!("aged-root", c.scope)
+    links = for i <- 1..201, do: %{"ref" => "missing-#{i}"}
+    first = insert!("aged-leaf-000", c.scope, %{"public_links" => links})
+    tail = for i <- 101..170, do: insert!("aged-leaf-#{i}", c.scope)
+
+    for leaf <- [first | tail] do
+      Repo.insert!(%Edge{from_id: root.id, to_id: leaf.id, kind: "public_links"})
+    end
+
+    age_documents!()
+    opts = Keyword.merge(c.opts, perspective: :drafts, root_pub_id: root.doc_id)
+    {graph, reads} = count_reads(fn -> Graph.traverse(root.id, opts) end)
+
+    assert List.last(tail).doc_id not in reads.hydrated
+    assert first.doc_id in reads.hydrated
+    assert %{truncated: true, truncation_reason: :fan_out} = graph
+    assert Enum.count(graph.edges, &(&1.from_id == first.doc_id)) == 200
+    assert Enum.count(graph.edges, &(&1.from_id == root.doc_id)) == length(tail) + 1
+  end
+
+  test "draft recovery uses the same frontier slots as stored edges", c do
+    links = for i <- 1..200, do: %{"ref" => "missing-#{i}"}
+    root = insert!("aged-mixed-root", c.scope, %{"public_links" => links})
+    leaf = insert!("aged-mixed-leaf", c.scope)
+    Repo.insert!(%Edge{from_id: root.id, to_id: leaf.id, kind: "public_links"})
+    age_documents!()
+
+    opts = Keyword.merge(c.opts, perspective: :drafts, root_pub_id: root.doc_id)
+    graph = Graph.traverse(root.id, opts)
+
+    assert %{truncated: true, truncation_reason: :fan_out} = graph
+    assert length(graph.edges) == 200
+    assert Enum.any?(graph.edges, &(&1.to_id == leaf.doc_id))
   end
 
   test "draft fan-out counts typed and untyped rich-text references as one rendered edge", c do

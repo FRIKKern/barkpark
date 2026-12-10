@@ -36,8 +36,10 @@ defmodule BarkparkWeb.Studio.Plugins.Adapter do
   use Phoenix.Component
 
   alias Barkpark.Content.SchemaDefinition.Field
+  alias BarkparkWeb.Studio.Desk.Panes
   alias BarkparkWeb.Studio.Plugins.FieldComponents
   alias BarkparkWeb.Studio.StudioLive.Handlers.RowMounts
+  alias BarkparkWeb.Studio.StudioLive.PostIdentity
 
   @v2_types ~w(composite arrayOf codelist localizedText)
 
@@ -96,6 +98,7 @@ defmodule BarkparkWeb.Studio.Plugins.Adapter do
           on_change: @structured_on_change,
           plugin_name: plugin,
           path: path,
+          switch_doc: PostIdentity.of(%{assigns: assigns}),
           # Picker context for reference / image subfields (Gyldendal E1.6).
           dataset: Map.get(assigns, :dataset, "production"),
           scope_prefix: Map.get(assigns, :scope_prefix, ""),
@@ -117,6 +120,7 @@ defmodule BarkparkWeb.Studio.Plugins.Adapter do
           on_reorder: "array_op",
           plugin_name: plugin,
           path: path,
+          switch_doc: PostIdentity.of(%{assigns: assigns}),
           # Picker context for reference rows (tsk-dossier-ref-picker).
           dataset: Map.get(assigns, :dataset, "production"),
           scope_prefix: Map.get(assigns, :scope_prefix, ""),
@@ -127,7 +131,11 @@ defmodule BarkparkWeb.Studio.Plugins.Adapter do
           row_mounts: RowMounts.drawn(assigns),
           id_base: id_base,
           # The desk's titles of the items' reference targets (`Desk.ItemRefs`).
-          ref_titles: visible_ref_titles(assigns)
+          ref_titles: visible_ref_titles(assigns),
+          # And the whole targets, for the rows of an array of references,
+          # which link to them in the next pane (`ArrayRefRow`).
+          ref_targets: visible_ref_targets(assigns),
+          ref_link: ref_link(assigns)
         })
 
       "codelist" ->
@@ -172,6 +180,29 @@ defmodule BarkparkWeb.Studio.Plugins.Adapter do
   end
 
   defp visible_ref_titles(assigns), do: Map.get(assigns, :desk_item_refs) || %{}
+
+  # The same guard for the targets: none read for another viewer.
+  defp visible_ref_targets(%{desk_viewer: %Barkpark.Content.CallerContext{} = viewer} = assigns) do
+    if Map.get(assigns, :desk_item_ref_viewer) == viewer,
+      do: Map.get(assigns, :desk_item_ref_targets) || %{},
+      else: %{}
+  end
+
+  defp visible_ref_targets(assigns), do: Map.get(assigns, :desk_item_ref_targets) || %{}
+
+  # In a desk document pane (`EditorHost.pane/2`), where a reference row's
+  # target opens: the pane after this one, from this row (`parentRefPath`),
+  # in the page's perspective. nil in any other host: the row is then not a
+  # link.
+  defp ref_link(%{chain: [_ | _] = chain, view: %{index: index}, base: base})
+       when is_integer(index) and is_binary(base) do
+    fn id, type, path ->
+      next = %{kind: :doc, id: id, type: type, parent_ref_path: path}
+      chain |> Panes.open_after(index, next, base) |> Panes.in_perspective(chain)
+    end
+  end
+
+  defp ref_link(_assigns), do: nil
 
   # ─── plugin owner resolution ────────────────────────────────────────────
 

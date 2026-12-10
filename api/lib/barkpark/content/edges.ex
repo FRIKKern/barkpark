@@ -22,6 +22,7 @@ defmodule Barkpark.Content.Edges do
   alias Barkpark.Content.{
     Broadcast,
     Document,
+    DocumentAccess,
     DraftId,
     Forms,
     Labels,
@@ -208,8 +209,7 @@ defmodule Barkpark.Content.Edges do
   def disconnect_references(doc_id, dataset, opts \\ []),
     do: Door.admit!(fn -> admitted_disconnect_references(doc_id, dataset, opts) end)
 
-  # C083: the referencer strip is a door; it runs before the Lifecycle door in the
-  # Studio delete and unpublish handlers, so a hold must refuse it on its own.
+  # The reference strip has its own write admission for standalone callers.
   defp admitted_disconnect_references(doc_id, dataset, opts) do
     {source_guard, opts} = Keyword.pop(opts, :source_guard)
     pub_id = DraftId.published_id(doc_id)
@@ -315,7 +315,9 @@ defmodule Barkpark.Content.Edges do
       doc_id |> find_referencing_docs(dataset, opts) |> Enum.map(&{&1.doc_id, &1.type})
 
     (sources ++ scalar_refs ++ find_array_referencing_docs(pub_id, dataset, opts))
-    |> Enum.reject(fn {id, type} -> is_nil(id) or is_nil(type) end)
+    |> Enum.reject(fn {id, type} = source ->
+      is_nil(id) or is_nil(type) or source in (opts[:deleting] || [])
+    end)
     |> Enum.uniq()
   end
 
@@ -381,7 +383,9 @@ defmodule Barkpark.Content.Edges do
   end
 
   defp disconnect_sources(sources, pub_id, dataset, opts) do
-    Enum.reduce_while(sources, :ok, fn {id, type}, :ok ->
+    sources
+    |> Enum.reject(&(&1 in (opts[:deleting] || [])))
+    |> Enum.reduce_while(:ok, fn {id, type}, :ok ->
       case disconnect_one_source(id, type, pub_id, dataset, opts) do
         {:ok, _} -> {:cont, :ok}
         :ok -> {:cont, :ok}
@@ -973,14 +977,13 @@ defmodule Barkpark.Content.Edges do
   # field's name and its target IS the field's value, so an edge over a field
   # declared `private` / `owner_only` / `readable_by` told a public-read
   # `/v1/graph` caller (and the anonymous `/finder`) what `/v1/data/doc` redacts
-  # from the same document. Same predicate as the filter/order gate
-  # (`Envelope.field_readable?/3`). ABSENT ⇒ every field: the EdgeProjector
-  # stores the full graph for internal reads and passes no caller.
+  # from the same document. Without `:visible_to`, the EdgeProjector stores
+  # every field for internal reads.
   defp readable_fields(fields, _schema, :error), do: fields
 
   defp readable_fields(fields, schema, {:ok, ctx}) do
     Enum.filter(fields, fn field ->
-      Barkpark.Content.Envelope.field_readable?(schema, field["name"] || "", ctx)
+      Barkpark.Content.Envelope.content_field_readable?(schema, field["name"] || "", ctx)
     end)
   end
 
@@ -1707,7 +1710,8 @@ defmodule Barkpark.Content.Edges do
     |> match_endpoints(endpoint, ids)
     |> maybe_filter_edge_kind(opts)
     |> maybe_scope_edges_to_workspace(opts)
-    |> order_by([e], asc: e.inserted_at)
+    |> maybe_scope_generic_endpoints(opts)
+    |> order_by([e], asc: e.inserted_at, asc: e.id)
     |> Repo.all()
   end
 
@@ -1715,6 +1719,22 @@ defmodule Barkpark.Content.Edges do
     do: where(query, [e], field(e, ^endpoint) in ^ids)
 
   defp match_endpoints(query, endpoint, id), do: where(query, [e], field(e, ^endpoint) == ^id)
+
+  defp maybe_scope_generic_endpoints(query, opts) do
+    ids = Keyword.get(opts, :endpoint_scope)
+
+    cond do
+      ids ->
+        where(query, [e], e.from_id in subquery(ids) and e.to_id in subquery(ids))
+
+      Keyword.get(opts, :generic_only, false) ->
+        ids = DocumentAccess.scope_generic(from d in Document, select: d.id)
+        where(query, [e], e.from_id in subquery(ids) and e.to_id in subquery(ids))
+
+      true ->
+        query
+    end
+  end
 
   defp maybe_filter_edge_kind(query, opts) do
     case Keyword.get(opts, :kind) do

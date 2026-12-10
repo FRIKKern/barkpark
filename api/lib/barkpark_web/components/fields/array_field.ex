@@ -34,6 +34,7 @@ defmodule BarkparkWeb.Components.Fields.ArrayField do
   alias BarkparkWeb.Components.Fields.{
     ArrayItemDialog,
     ArrayItemMenu,
+    ArrayRefRow,
     ArrayStringRow,
     CodelistField,
     CompositeField,
@@ -51,6 +52,8 @@ defmodule BarkparkWeb.Components.Fields.ArrayField do
   # Gyldendal parity E1.11 — warning subtree, same shape as `:errors`.
   attr :warnings, :map, default: %{}
   attr :on_change, :string, default: nil
+  attr :switch_doc, :string, default: nil
+  attr :switch_id_base, :list, default: []
   attr :on_reorder, :string, default: "array_op"
   attr :plugin_name, :string, default: "core"
   attr :path, :string, default: ""
@@ -81,6 +84,11 @@ defmodule BarkparkWeb.Components.Fields.ArrayField do
   # The desk's titles of the documents the items point at, by id
   # (`Desk.ItemRefs`): an item preview's reference reads as its title.
   attr :ref_titles, :map, default: %{}
+  # The desk's reads of those targets, by id (`Refs.targets/3`), and how a
+  # row of an array of references opens its target (`fn id, type, item_path
+  # -> path`), nil outside a desk pane (`ArrayRefRow`).
+  attr :ref_targets, :map, default: %{}
+  attr :ref_link, :any, default: nil
 
   def array_field(assigns) do
     cond do
@@ -156,6 +164,8 @@ defmodule BarkparkWeb.Components.Fields.ArrayField do
                   scope_prefix: assigns[:scope_prefix] || "",
                   api_token_raw: assigns[:api_token_raw] || "",
                   root: assigns[:root],
+                  switch_doc: assigns[:switch_doc],
+                  switch_id_base: row.switch_id_base,
                   row_mounts: assigns[:row_mounts] || %{}
                 })
               }
@@ -410,8 +420,14 @@ defmodule BarkparkWeb.Components.Fields.ArrayField do
       assigns
       |> Map.put(:desk_items?, desk_items?(assigns))
       |> Map.put(:desk_strings?, desk_strings?(assigns))
+      |> Map.put(:desk_refs?, desk_refs?(assigns))
 
-    assigns = Map.put(assigns, :desk_rows?, assigns.desk_items? or assigns.desk_strings?)
+    assigns =
+      Map.put(
+        assigns,
+        :desk_rows?,
+        assigns.desk_items? or assigns.desk_strings? or assigns.desk_refs?
+      )
 
     assigns =
       Map.put(
@@ -438,6 +454,8 @@ defmodule BarkparkWeb.Components.Fields.ArrayField do
             <%= desk_item(assigns, row_value, idx) %>
           <% @desk_strings? -> %>
             <%= desk_string(assigns, row_value, idx) %>
+          <% @desk_refs? -> %>
+            <%= desk_ref(assigns, row_value, idx) %>
           <% true -> %>
           <li class={"bp-array-row " <> if(composite_rows?(@field), do: "bp-array-row-item", else: "")} data-row-index={idx} data-row-key={row_key(row_value)}>
             <div class="bp-array-row-body">
@@ -520,7 +538,7 @@ defmodule BarkparkWeb.Components.Fields.ArrayField do
         phx-value-action="add_row"
         phx-value-field={@field.name}
         phx-value-path={@path}
-        phx-value-open={@desk_items? && "item"}
+        phx-value-open={(@desk_items? or @desk_refs?) && "item"}
         disabled={@readonly}
       ><%= if @id_base do %><span aria-hidden="true">+ </span><%= gettext("Add item") %><% else %>+ <%= gettext("Add") %><% end %></button>
     </fieldset>
@@ -660,6 +678,8 @@ defmodule BarkparkWeb.Components.Fields.ArrayField do
           plugin_name: assigns.plugin_name,
           path: row_path,
           readonly: assigns.readonly,
+          switch_doc: assigns[:switch_doc],
+          switch_id_base: switch_id_base(assigns, row_value, Map.get(assigns, :dup_keys, %{})),
           target: Map.get(assigns, :target)
         })
 
@@ -798,6 +818,8 @@ defmodule BarkparkWeb.Components.Fields.ArrayField do
       scope_prefix: assigns[:scope_prefix] || "",
       api_token_raw: assigns[:api_token_raw] || "",
       root: assigns[:root],
+      switch_doc: assigns[:switch_doc],
+      switch_id_base: switch_id_base(assigns, row_value, Map.get(assigns, :dup_keys, %{})),
       row_mounts: assigns[:row_mounts] || %{},
       on_reorder: assigns[:on_reorder] || "array_op",
       target: assigns[:target]
@@ -851,6 +873,54 @@ defmodule BarkparkWeb.Components.Fields.ArrayField do
     })
   end
 
+  # The desk's reference row (`ArrayRefRow`): handle, the target as a link
+  # (or its id, when it cannot be read or named), and menu. An empty row is
+  # the reference search, the picker's own row.
+  defp desk_ref(assigns, row_value, idx) do
+    item = element_field(assigns.field)
+    dupes = Map.get(assigns, :dup_keys, %{})
+    stem = item_stem(assigns.id_base, row_value, idx, dupes)
+    value = BarkparkWeb.Components.FieldInputs.reference_id(row_value)
+    id = if value != "", do: Barkpark.Content.published_id(value)
+    target = id && Map.get(assigns[:ref_targets] || %{}, id)
+    link = assigns[:ref_link]
+
+    ArrayRefRow.row(%{
+      stem: stem,
+      idx: idx,
+      key: row_key(row_value),
+      count: length(assigns.rows),
+      field: assigns.field.name,
+      path: assigns.path,
+      input_name: "#{assigns.path}[#{idx}]",
+      value: value,
+      target: target,
+      link: ref_open(link, id, target, stem),
+      types: ref_types(item),
+      search: if(value == "", do: render_element(assigns, row_value, idx)),
+      readonly: assigns.readonly,
+      on_reorder: assigns.on_reorder,
+      phx_target: assigns.target,
+      help_id: help_id(assigns),
+      errors: row_errors(assigns.errors, idx),
+      warnings: row_errors(assigns.warnings, idx)
+    })
+  end
+
+  # Where a row's target opens: only a target read and there.
+  defp ref_open(link, id, %{type: type}, stem)
+       when is_function(link, 3) and is_binary(id) and is_binary(type),
+       do: link.(id, type, stem)
+
+  defp ref_open(_link, _id, _target, _stem), do: nil
+
+  defp ref_types(item) do
+    case ref_type_of(item) do
+      "" -> []
+      types -> String.split(types, ",")
+    end
+  end
+
   # Several item types in one object member (barkpark-studio decision 0005,
   # `post.links`): `options.typeField` names the select that says which type
   # an item is, `options.fieldsByType` the fields each type has. The desk's
@@ -895,14 +965,31 @@ defmodule BarkparkWeb.Components.Fields.ArrayField do
   # Sanity's path of an item: by its `_key` when it has one of its own, else
   # by its place.
   defp item_stem(base, row, idx, dupes) do
-    case row_key(row) do
-      key when is_binary(key) and not is_map_key(dupes, key) -> ~s(#{base}[_key=="#{key}"])
-      _ -> "#{base}[#{idx}]"
+    case unique_row_key(row, dupes) do
+      nil -> "#{base}[#{idx}]"
+      key -> ~s(#{base}[_key=="#{key}"])
     end
   end
 
   defp row_key(%{"_key" => key}) when is_binary(key) and key != "", do: key
   defp row_key(_row), do: nil
+
+  defp unique_row_key(row, dupes) do
+    case row_key(row) do
+      key when is_binary(key) and not is_map_key(dupes, key) -> key
+      _ -> nil
+    end
+  end
+
+  # Start with the unsanitized array path. A nested list distinguishes a
+  # row key from a field name. An ambiguous row makes the whole path unstable.
+  defp switch_id_base(assigns, row, dupes) do
+    case {Map.get(assigns, :switch_id_base, []), unique_row_key(row, dupes)} do
+      {[], key} when is_binary(key) -> [[key], assigns[:path] || ""]
+      {parents, key} when is_list(parents) and is_binary(key) -> [[key] | parents]
+      _ -> nil
+    end
+  end
 
   defp help_id(assigns),
     do: "bp-array-" <> sanitize_id("#{assigns.field.name}#{assigns.path}") <> "-dnd-help"
@@ -920,6 +1007,24 @@ defmodule BarkparkWeb.Components.Fields.ArrayField do
     do: subfield_attr(element_field(field), :type) in ["string", "text"]
 
   defp desk_strings?(_assigns), do: false
+
+  # The desk draws an array of references as the TanStack Studio's rows
+  # (`ArrayRefRow`), as its `RefArrayInput` does: a link to each target. A
+  # list of media references keeps the media picker's row.
+  #
+  # Only an array handed its targets and how to open them (`ref_link`, the
+  # adapter's, for a document's own fields) is drawn so. An array inside an
+  # object (`CompositeField`, an item's dialog) is handed neither: its
+  # targets are not read, and a row would be a bare id with no search. It
+  # keeps the picker's row, as before (#26340 review).
+  defp desk_refs?(%{id_base: base, field: field} = assigns) when is_binary(base) do
+    item = element_field(field)
+
+    is_function(assigns[:ref_link], 3) and subfield_attr(item, :type) == "reference" and
+      ref_type_of(item) != "mediaAsset"
+  end
+
+  defp desk_refs?(_assigns), do: false
 
   # task-7f47b7ad78b08048: whether a row is open is the person's, as Sanity's.
   # `open` is the row's state when it is first drawn (a new or empty row, one
@@ -1132,12 +1237,12 @@ defmodule BarkparkWeb.Components.Fields.ArrayField do
   # names each outer row by its key too (`item_path/2`), so an inner item
   # keeps its id when another editor moves the outer rows.
   defp item_row_id(field_name, path, idx, row, dupes) do
-    case is_map(row) && row["_key"] do
-      key when is_binary(key) and key != "" and not is_map_key(dupes, key) ->
-        "bp-item-" <> sanitize_id("#{field_name}#{path}") <> "-k-" <> sanitize_id(key)
-
-      _ ->
+    case unique_row_key(row, dupes) do
+      nil ->
         "bp-item-" <> sanitize_id("#{field_name}#{path}[#{idx}]")
+
+      key ->
+        "bp-item-" <> sanitize_id("#{field_name}#{path}") <> "-k-" <> sanitize_id(key)
     end
   end
 
@@ -1369,6 +1474,7 @@ defmodule BarkparkWeb.Components.Fields.ArrayField do
         path: row_path,
         preview: %{preview | title: typed_title(member, row_map, preview.title)},
         row_id: item_row_id(field.name, id_path, idx, row_map, dupes),
+        switch_id_base: switch_id_base(assigns, row_map, dupes),
         fresh?: fresh_row?(member, row_map)
       }
     end)

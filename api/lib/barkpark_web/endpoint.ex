@@ -24,8 +24,8 @@ defmodule BarkparkWeb.Endpoint do
   # more after the deploy. Making logout revoke the credential itself is the
   # follow-up the ruling names (revocable session token).
   #
-  # The cookie is HOST-ONLY and SameSite=Strict (Barkifact decision, 2026-12-06).
-  # Barkifact frames run user-written pages on `<page>.media.<host>`, a
+  # The cookie is HOST-ONLY and SameSite=Strict.
+  # Plugins can frame user-written pages on `<page>.media.<host>`, a
   # subdomain of the Studio host and so the SAME SITE. Two rules follow:
   #
   #   * `__Host-` prefix (on HTTPS): the browser refuses the cookie unless it
@@ -165,7 +165,7 @@ defmodule BarkparkWeb.Endpoint do
   # FIRST: a request for the sandbox host family (`<label>.media.<host>`,
   # `BarkparkWeb.SandboxHost`) is answered here and halts, before the static
   # files, the session, the request log or the router can run. Those hosts
-  # serve untrusted bytes (Barkifact pages) and must never serve Studio.
+  # serve untrusted plugin pages and must never serve Studio.
   plug BarkparkWeb.Plugs.SandboxHost
 
   # The root layout's stylesheets and body scripts, cut out of the template

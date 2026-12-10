@@ -1399,7 +1399,9 @@ defmodule Barkpark.Content.CreateExclusiveTest do
 
     assert_receive {:competing, {:ok, competing}}
     Application.delete_env(:barkpark, :writer_fault)
-    assert {:ok, _} = Content.delete_document(competing.doc_id, @type_name, dataset, scope)
+    # Lifecycle delete shares the destination lock held by the parked restore.
+    # A direct row delete models the disappearance without taking that lock.
+    assert {:ok, _} = Repo.delete(competing)
     send(restore.pid, :resume_write)
 
     assert %{status: 200} = Task.await(restore, 15_000)

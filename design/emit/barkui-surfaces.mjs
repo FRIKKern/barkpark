@@ -20,10 +20,8 @@
 //            1px rim in every skin and mode, the mirror of raised's shadow: its
 //            own rim role, the hairline walked until it stands 1.25:1 off the
 //            base ground (the hairline alone is 1.01:1 there on two dark
-//            skins). Its muted and selected fills keep base's lightness offsets
-//            from the ground, its muted-foreground is walked until it reads at
-//            4.5:1 on that muted fill, and its control edge until 3:1 on the
-//            ground; every other role is base's.
+//            skins). Its muted and selected fills start at base's lightness
+//            offsets from the ground.
 //   inverse  the other mode's base, role for role: a dark band on a light page
 //            and a light band on a dark page, in the skin's own designed values.
 //            (The BarkUI base uses the ink as the ground instead; the other
@@ -51,9 +49,10 @@
 //
 // On each ground the muted fill and the soft fills sit on one side (sideOf):
 // away from the label where every one of them fits there with both its steps,
-// else on the label's side. A dark ground has no room below for the muted fill,
-// so in dark mode muted sits above the page (not Studio's muted-surface, which
-// sits below it), with its muted-foreground walked on it.
+// else on the label's side. The muted fill stays 1.025:1 to 1.35:1 off the
+// ground as the screen paints it, in 8-bit sRGB. Muted text on it reads at
+// 4.5:1 or better. A dark ground has no room below for the muted
+// fill and both steps, so in dark mode muted sits above the page.
 //
 // The skin's own colour, its primary, marks the main action, focus and the
 // highlighted row (the owner, 2026-12-04); the neutral skin's primary is its ink.
@@ -75,10 +74,14 @@
 // n x 0.02 up / 0.022 down (light) or n x 0.045 up / 0.02 down (dark), hue and
 // chroma held, for n in -2, -1, 1, 2, 3. In light mode a white ground cannot get
 // lighter, so positive depth there equals the ground and the elevation comes
-// from the depth shadow, as in the base.
+// from the depth shadow, as in the base. Near black, negative depths can
+// already paint black before the last rung.
+// The field frame (--ui-input) starts at Studio's dim neutral. It must read
+// at 3:1 on every depth of its surface and on the muted fills that meet it
+// inside read-only fields and secondary buttons.
 
-import { aaWalk, contrast, oklchToSrgb, onAccent, parseColor, srgbToOklch } from "../derive.mjs";
-import { css, NEUTRAL, paint, STEP, STEP_L, stateNames, statesOf, stepsFor } from "./barkui-states.mjs";
+import { aaWalk, contrast, oklchToSrgb, onAccent, parseColor, paintedContrast, paintedOklch, srgbToOklch } from "../derive.mjs";
+import { css, NEUTRAL, paint, SOFT_FLOOR, STEP, STEP_L, stateNames, statesOf, stepsFor, walkToPaintedContrast } from "./barkui-states.mjs";
 
 export const SURFACES = ["base", "raised", "sunken", "inverse"];
 export const TONES = ["success", "warning", "danger", "info"];
@@ -103,7 +106,10 @@ export const pointedName = (role) => (BARK_ROLES.has(role) ? `--bark-${role}` : 
 const SUNKEN_LIGHT = 0.028;
 const DARK_SUNKEN_STEP = 1.05; // a dark sunken ground off base; its rim does the rest
 const EDGE_STEP = 1.25; // the raised edge and sunken rim off the base ground
+const MUTED_MIN = 1.025; // a disabled fill off its ground, painted: still visible
+const MUTED_MAX = 1.35; // and still quieter than a control
 const SOFT_STEP = 1.1; // a tone's soft fill off its ground: visibly tinted
+const SOFT_MIN_L = 0.15;
 const SOFT_CHROMA = 0.06; // a soft fill's OKLCH chroma, where the gamut allows it
 const DEPTH_STEP = { light: { up: 0.02, down: 0.022 }, dark: { up: 0.045, down: 0.02 } };
 const DARK_FLOOR = 0.145;
@@ -142,20 +148,24 @@ const textSide = (ground) => (contrast("#ffffff", ground) >= contrast("#000000",
 function walkTo(color, ground, target, prefer) {
   if (Array.isArray(ground)) {
     // Several grounds: walk against each in turn until all pass.
-    for (let i = 0; i < 4 && !ground.every((g) => contrast(color, g) >= target); i++)
+    for (let i = 0; i < 4 && !ground.every((g) => paintedContrast(color, g) >= target); i++)
       for (const g of ground) color = walkTo(color, g, target, prefer);
     return color;
   }
-  if (contrast(color, ground) >= target) return color;
+  if (paintedContrast(color, ground) >= target) return color;
   const { L: l, C, h } = srgbToOklch(color);
   const first = prefer ?? (l >= L(ground) ? 1 : -1);
-  let best;
+  let best, bestRatio = 0;
   for (const dir of [first, -first]) {
     const r = aaWalk(l, C, h, ground, { target: target + 0.05, step: dir * 0.005, maxIter: 400, minL: 0, maxL: 1 });
-    if (r.hit) return css(r.rgb);
-    if (!best || r.contrast > best.contrast) best = r;
+    const candidate = css(r.rgb), ratio = paintedContrast(candidate, ground);
+    if (ratio >= target) return candidate;
+    if (ratio > bestRatio) {
+      best = candidate;
+      bestRatio = ratio;
+    }
   }
-  return css(best.rgb);
+  return best;
 }
 
 // The tone roles and destructive of base `b`, made to read on `ground`. Text
@@ -184,7 +194,6 @@ function tonesOn(b, ground) {
 // Sides are by the painted luminance, as contrast measures them; a candidate
 // that paints the same as its ground is on neither side. So on a dark ground,
 // where the muted fill has no room below, every one of them sits above.
-const lighter = (a, b) => contrast(a, "#000000") > contrast(b, "#000000");
 export const sideOfGround = (c, ground) => Math.sign(contrast(paint(c), "#000000") - contrast(paint(ground), "#000000"));
 // `fills` maps a role to [kind, candidates]; returns the role -> colour the ground's side picks.
 function sideOf(ground, label, fills) {
@@ -197,16 +206,45 @@ function sideOf(ground, label, fills) {
   return out;
 }
 
+// The muted fill on `ground`, one candidate on each side: the given fill and
+// its mirror across the ground, each kept if it paints 1.025:1 to 1.35:1 off the
+// ground on its side, else walked in OKLCH lightness until it does. The fill's
+// hue and as much of its chroma as sRGB can show are kept.
+function mutedSides(muted, ground) {
+  const { L: l, C, h } = srgbToOklch(muted);
+  const groundL = L(ground);
+  const groundRgb = paint(ground);
+  const mutedSide = sideOfGround(muted, ground) || (l < groundL ? -1 : 1);
+  const painted = (color) => contrast(paint(color), groundRgb);
+  const onSide = (candidate, side) => {
+    const fits = (color) => {
+      const ratio = painted(color);
+      return ratio >= MUTED_MIN && ratio <= MUTED_MAX && sideOfGround(color, ground) === side;
+    };
+    if (fits(candidate)) return candidate;
+    const step = (painted(candidate) > MUTED_MAX ? -side : side) * 0.001;
+    for (let x = L(candidate) + step; x >= 0 && x <= 1; x += step) {
+      const color = css(oklchToSrgb(x, C, h));
+      if (fits(color)) return color;
+    }
+    return null;
+  };
+  return [onSide(muted, mutedSide), onSide(atL(muted, 2 * groundL - l), -mutedSide)];
+}
+
 // A tone's soft fill on `ground`, one candidate on each side: the tone's own
 // OKLCH hue at chroma SOFT_CHROMA (less where the gamut ends), at the lightness
-// that stands SOFT_STEP:1 off the ground. sideOf picks the side.
+// that stands SOFT_STEP:1 off the ground and keeps the tone when painted.
+// sideOf picks the side.
 export function softSides(fill, ground) {
-  const { h } = srgbToOklch(fill);
+  const { h } = srgbToOklch(fill), solid = paintedOklch(fill);
   const at = (dir) => {
     for (let l = L(ground) + dir * 0.002; l >= 0 && l <= 1; l += dir * 0.002) {
       const rgb = oklchToSrgb(l, SOFT_CHROMA, h);
-      // the side is the side by luminance, as contrast measures it, not by OKLCH lightness
-      if (lighter(rgb, ground) === dir > 0 && contrast(rgb, ground) >= SOFT_STEP + 0.005) return css(rgb);
+      if (contrast(rgb, ground) < SOFT_STEP + 0.005) continue;
+      const candidate = css(rgb), o = paintedOklch(candidate);
+      if (o.L < SOFT_MIN_L || o.C < SOFT_FLOOR || hueOff(o.h, solid.h) > 1) continue;
+      if (sideOfGround(candidate, ground) === dir && paintedContrast(candidate, ground) >= SOFT_STEP) return candidate;
     }
     return null;
   };
@@ -243,7 +281,7 @@ function ringOf(edge, halo, grounds) {
   const m = /^hsl\(([\d.]+ [\d.]+% [\d.]+%) \/ ([\d.]+)\)$/.exec(halo);
   if (!m) throw new Error(`barkui: the focus halo ${halo} is not an hsl() at an alpha`);
   const h = paint(`hsl(${m[1]})`), a = Number(m[2]);
-  const pairs = grounds.map((g) => { const gr = paint(g); return [gr, h.map((c, i) => Math.round((c * a + gr[i] * (1 - a)) * 255) / 255)]; });
+  const pairs = grounds.map((g) => { const gr = paint(g); return [gr, paint(h.map((c, i) => c * a + gr[i] * (1 - a)))]; });
   const o = srgbToOklch(paint(edge));
   const keepsHue = (c) => { const x = srgbToOklch(c); return o.C < NEUTRAL ? x.C < NEUTRAL : hueOff(x.h, o.h) <= 1; };
   const holds = (c) => pairs.every(([g, over]) => contrast(c, g) >= RING_AIM && contrast(c, over) >= RING_AIM);
@@ -287,16 +325,17 @@ function walkLabel(label, on, dir) {
   }
   return walked;
 }
-// Surface `s` with its muted fill and each tone's -soft on the side sideOf
-// picks for its ground (the muted fill as given, or mirrored across the ground
-// by the same lightness). A muted fill that moves has its muted-foreground
-// walked on it; on a computed surface (`walk`) a -text that does not read at
-// 4.5:1 on its soft fill is walked until it does.
+// Give the muted fill and soft fills the same side of the ground. Walk muted
+// text on its fill. On a computed surface, also walk tone text on its soft
+// fill and the ground.
 function withSofts(s, walk) {
-  const fills = { muted: ["muted", [s.muted, atL(s.muted, 2 * L(s.background) - L(s.muted))]] };
+  const fills = { muted: ["muted", mutedSides(s.muted, s.background)] };
   for (const t of TONES) fills[`${t}-soft`] = ["soft", softSides(s[t], s.background), s[t]];
   const out = { ...s, ...sideOf(s.background, s.foreground, fills) };
-  if (out.muted !== s.muted) out["muted-foreground"] = walkTo(s["muted-foreground"], out.muted, 4.5);
+  const mutedText = walkTo(s["muted-foreground"], out.muted, 4.5);
+  out["muted-foreground"] = contrast(paint(mutedText), paint(out.muted)) >= 4.5
+    ? mutedText
+    : walkTo(mutedText, out.muted, 4.6);
   if (walk) for (const t of TONES)
     out[`${t}-text`] = walkTo(s[`${t}-text`], [s.background, out[`${t}-soft`]], 4.5, L(s[`${t}-text`]) >= L(s.background) ? 1 : -1);
   return out;
@@ -321,7 +360,6 @@ export function surfaceValues(base, raisedGround) {
       background: sunkGround,
       muted: sunkMuted,
       "muted-foreground": walkTo(b["muted-foreground"], sunkMuted, 4.5),
-      input: walkTo(b.input, sunkGround, 3),
       // The inset rim that marks the well: the hairline, walked off the base
       // ground the well is cut into until it stands EDGE_STEP:1 there.
       rim: walkTo(b.border, b.background, EDGE_STEP, textSide(b.background)),
@@ -333,12 +371,17 @@ export function surfaceValues(base, raisedGround) {
     const rMuted = atL(b.muted, L(rg) + offset("muted"));
     const raised = {
       ...b, background: rg, muted: rMuted, "muted-foreground": walkTo(b["muted-foreground"], rMuted, 4.5),
-      input: walkTo(b.input, rg, 3), ...tonesOn(b, rg),
+      ...tonesOn(b, rg),
       // Leave room for 8-bit rounding when the edge and grounds are painted.
       edge: walkTo(b.border, [b.background, rg], EDGE_STEP + 0.01, textSide(b.background)),
     };
     const out = { base: withSofts(b, false), raised: withSofts(raised, true), sunken: withSofts(sunken, true) };
-    for (const s of Object.keys(out)) out[s] = { ...withStates(out[s], `${mode}/${s}`), depth: depths(out[s].background, mode) };
+    for (const [name, surface] of Object.entries(out)) {
+      const s = withStates(surface, `${mode}/${name}`);
+      const depth = depths(s.background, mode);
+      const input = walkToPaintedContrast(s.input, [s.background, ...Object.values(depth), s.muted, s["muted-hover"], s["muted-pressed"]], 3);
+      out[name] = { ...s, depth, input };
+    }
     const grounds = Object.values(out).flatMap((x) => [x.background, ...Object.values(x.depth)]);
     const ring = ringOf(b["ring-border"], b.ring, grounds);
     for (const x of Object.values(out)) x["ring-border"] = ring;

@@ -33,6 +33,17 @@ defmodule Barkpark.Search.Retrievers do
     Map.get(registry(), engine, DocumentsRetriever)
   end
 
+  @doc "Resolve a retriever that is ready to serve the given scope."
+  @spec resolve(map(), String.t(), keyword()) :: module()
+  def resolve(config, scope, opts) do
+    retriever = resolve(config)
+
+    if Code.ensure_loaded?(retriever) and function_exported?(retriever, :ready?, 2) and
+         not retriever.ready?(scope, opts),
+       do: DocumentsRetriever,
+       else: retriever
+  end
+
   @doc """
   The full engine → module registry (built-ins merged with plugin-registered
   engines from `config :barkpark, :search_retrievers`).

@@ -55,6 +55,7 @@ defmodule Barkpark.Tenancy.Members do
 
   alias Barkpark.Accounts
   alias Barkpark.Accounts.User
+  alias Barkpark.Audit
   alias Barkpark.Auth.ApiToken
   alias Barkpark.Repo
   alias Barkpark.Sso
@@ -62,6 +63,7 @@ defmodule Barkpark.Tenancy.Members do
   alias Barkpark.Tenancy.Auth, as: TenancyAuth
   alias Barkpark.Tenancy.Invitation
   alias Barkpark.Tenancy.Membership
+  alias Barkpark.Tenancy.Workspace
 
   @owner_role "owner"
 
@@ -362,9 +364,12 @@ defmodule Barkpark.Tenancy.Members do
   @spec accept_invitation(binary(), binary()) :: {:ok, member_row()} | {:error, term()}
   def accept_invitation(user_id, invitation_id) do
     Repo.transaction(fn ->
-      with %Invitation{user_id: ^user_id} = i <- get_invitation(invitation_id),
-           {:ok, _} <- Repo.delete(i),
-           {:ok, membership} <- accept_seat(i) do
+      # Match restore and hard deprovision before touching invitations or seats.
+      with uid when is_binary(uid) <- Repo.uuid_or_nil(user_id),
+           true <- Accounts.lock_user_for_reference(uid),
+           %Invitation{user_id: ^uid} = i <- get_invitation(invitation_id),
+           {:ok, membership} <- accept_seat(i),
+           {:ok, _} <- Repo.delete(i) do
         membership
       else
         {:error, reason} -> Repo.rollback(reason)
@@ -441,45 +446,108 @@ defmodule Barkpark.Tenancy.Members do
   workspace's custom roles — so a typo is a changeset error, not a silent
   no-role seat.
 
-  With `actor:` (every HTTP door passes one) the role ceiling applies: only an
-  owner moves a seat onto or off `owner` (`{:error, :owner_required}`), and a
-  token seat is never given admin authority its token's permissions lack
-  (`{:error, :role_exceeds_token}`). See the ceiling section below.
+  With `actor:`, only an owner moves a seat onto or off `owner`
+  (`{:error, :owner_required}`). A token seat is never given admin authority
+  its token's permissions lack (`{:error, :role_exceeds_token}`).
+
+  Each transition and its audit event commit together. Trusted synchronizers
+  identify their service with `audit_actor: {type, id}`. Pass
+  `return_audit_id: true` to receive `{:ok, {member, audit_id}}` so a related
+  event can reference the transition. Setting the current role returns a nil audit ID.
+  Pass `return: :membership` for the stored seat without loading the principal's identity.
   """
   @spec update_role(binary(), principal_ref(), String.t(), keyword()) ::
-          {:ok, member_row()} | {:error, atom() | Ecto.Changeset.t()}
+          {:ok, member_row() | Membership.t() | {member_row() | Membership.t(), integer() | nil}}
+          | {:error, atom() | Ecto.Changeset.t()}
   def update_role(workspace_id, %{type: type, id: principal_id}, role, opts \\ [])
       when is_binary(workspace_id) and is_binary(role) do
-    case TenancyAuth.membership(principal_id, workspace_id, type) do
-      nil ->
-        {:error, :not_found}
-
-      %Membership{} = membership ->
-        with :ok <- role_ceiling(opts[:actor], workspace_id, membership.role, role),
-             {:ok, updated} <- apply_role(membership, workspace_id, role, type) do
-          announce_seats_changed(updated.workspace_id)
-          {:ok, decorate_one(updated)}
-        end
-    end
-  end
-
-  defp apply_role(membership, workspace_id, role, type) do
-    if demotes_last_owner?(membership, role) do
-      {:error, :last_owner}
+    with ws when is_binary(ws) <- Repo.uuid_or_nil(workspace_id),
+         {:ok, result} <-
+           Repo.transaction(fn ->
+             # Keep the audit lock ahead of the seat lock, including when
+             # approval or directory sync updates seats in a larger transaction.
+             lock_workspace_table_for_seats!()
+             Audit.lock_chain!(ws)
+             change_role(ws, type, principal_id, role, opts)
+           end),
+         {:ok, updated, audit_id} <- result do
+      announce_seats_changed(updated.workspace_id)
+      member = if opts[:return] == :membership, do: updated, else: decorate_one(updated)
+      if opts[:return_audit_id], do: {:ok, {member, audit_id}}, else: {:ok, member}
     else
-      Repo.transaction(fn ->
-        with {:ok, updated} <-
-               membership
-               |> Membership.changeset(%{role: role}, valid_role_names(workspace_id))
-               |> Repo.update(),
-             :ok <- token_ceiling(type, updated) do
-          updated
-        else
-          {:error, reason} -> Repo.rollback(reason)
-        end
-      end)
+      nil -> {:error, :not_found}
+      {:error, _} = error -> error
     end
   end
+
+  defp change_role(ws, type, principal_id, role, opts) do
+    with %Membership{} = seat <- lock_role_seat(ws, type, principal_id),
+         :ok <- role_ceiling(opts[:actor], ws, seat.role, role),
+         false <- demotes_last_owner?(seat, role),
+         {:ok, updated} <-
+           seat
+           |> Membership.changeset(%{role: role}, valid_role_names(ws))
+           |> Repo.update() do
+      with :ok <- token_ceiling(type, updated),
+           {:ok, audit_id} <- audit_role_change(seat, updated.role, opts) do
+        {:ok, updated, audit_id}
+      else
+        {:error, reason} -> Repo.rollback(reason)
+      end
+    else
+      nil -> {:error, :not_found}
+      true -> {:error, :last_owner}
+      {:error, _} = error -> error
+    end
+  end
+
+  defp lock_role_seat(ws, type, principal_id) do
+    with %Membership{id: id} <- TenancyAuth.membership(principal_id, ws, type) do
+      Repo.one(from m in Membership, where: m.id == ^id, lock: "FOR UPDATE")
+    end
+  end
+
+  @doc """
+  Append a role transition inside the transaction that updates the locked seat.
+  OIDC uses this entry point because its organization mappings apply their own
+  owner policy.
+  """
+  @spec audit_role_change(Membership.t(), String.t(), keyword()) ::
+          {:ok, integer() | nil} | {:error, term()}
+  def audit_role_change(%Membership{role: role}, role, _opts), do: {:ok, nil}
+
+  def audit_role_change(%Membership{} = seat, role, opts) do
+    {actor_type, actor_id} = role_audit_actor(opts[:actor], opts[:audit_actor])
+
+    metadata = %{
+      "principal_type" => seat.principal_type,
+      "from_role" => seat.role,
+      "to_role" => role
+    }
+
+    metadata =
+      if org_id = opts[:organization_id],
+        do: Map.put(metadata, "organization_id", org_id),
+        else: metadata
+
+    with {:ok, event} <-
+           Audit.emit(%{
+             category: "membership",
+             action: "role_changed",
+             subject: seat.principal_id,
+             actor_type: actor_type,
+             actor_id: actor_id,
+             workspace_id: seat.workspace_id,
+             metadata: metadata
+           }) do
+      {:ok, event.id}
+    end
+  end
+
+  defp role_audit_actor(%ApiToken{id: id}, _), do: {"token", id}
+  defp role_audit_actor(%User{id: id}, _), do: {"user", id}
+  defp role_audit_actor(nil, {type, id}), do: {type, id}
+  defp role_audit_actor(_, _), do: {"system", nil}
 
   @doc """
   Remove a seat and close any pending access requests from that user in the workspace.
@@ -494,25 +562,60 @@ defmodule Barkpark.Tenancy.Members do
           {:ok, member_row()} | {:error, atom()}
   def remove_member(workspace_id, %{type: type, id: principal_id}, opts \\ [])
       when is_binary(workspace_id) do
-    case TenancyAuth.membership(principal_id, workspace_id, type) do
-      nil ->
-        {:error, :not_found}
+    with ws when is_binary(ws) <- Repo.uuid_or_nil(workspace_id),
+         id when is_binary(id) <- Repo.uuid_or_nil(principal_id),
+         {:ok, result} <-
+           Repo.transaction(fn ->
+             lock_workspace_table_for_seats!()
+             Audit.lock_chain!(ws)
 
-      %Membership{role: @owner_role} = membership ->
-        cond do
-          role_ceiling(opts[:actor], workspace_id, @owner_role, nil) != :ok ->
-            {:error, :owner_required}
+             if type == :user do
+               memberships =
+                 from m in Membership,
+                   where:
+                     m.workspace_id == ^ws and m.principal_type == "user" and
+                       m.principal_id == ^id
 
-          last_owner?(membership) ->
-            {:error, :last_owner}
+               AccessRequests.lock_pending_for_removal(id, memberships)
+             end
 
-          true ->
-            delete_membership(membership)
-        end
-
-      %Membership{} = membership ->
-        delete_membership(membership)
+             with %Membership{} = seat <- lock_role_seat(ws, type, id),
+                  :ok <- role_ceiling(opts[:actor], ws, seat.role, nil),
+                  false <- demotes_last_owner?(seat, nil) do
+               delete_with_pending_requests(seat)
+             else
+               nil -> {:error, :not_found}
+               true -> {:error, :last_owner}
+               {:error, _} = error -> error
+             end
+           end),
+         {:ok, deleted} <- result do
+      announce_seats_changed(deleted.workspace_id)
+      {:ok, decorate_one(deleted)}
+    else
+      nil -> {:error, :not_found}
+      {:error, %Ecto.Changeset{}} -> {:error, :delete_failed}
+      {:error, _} = error -> error
     end
+  end
+
+  @doc "Acquire the workspace relation lock before audit chains and seat relations."
+  @spec lock_workspace_table_for_seats!() :: :ok
+  def lock_workspace_table_for_seats! do
+    Repo.query!("LOCK TABLE public.workspaces IN ROW SHARE MODE", [])
+    :ok
+  end
+
+  @doc "After locking the candidate audit chains, lock the workspaces still in the organization."
+  @spec lock_org_workspaces!(binary(), [binary()]) :: [binary()]
+  def lock_org_workspaces!(organization_id, candidate_ids) do
+    Repo.all(
+      from w in Workspace,
+        where: w.id in ^candidate_ids and w.organization_id == ^organization_id,
+        order_by: w.id,
+        select: w.id,
+        lock: "FOR SHARE"
+    )
   end
 
   @doc """
@@ -751,27 +854,20 @@ defmodule Barkpark.Tenancy.Members do
 
   # ── internals ──────────────────────────────────────────────────────────────
 
-  defp delete_membership(%Membership{} = membership) do
-    case delete_with_pending_requests(membership) do
+  defp delete_with_pending_requests(membership) do
+    case Repo.delete(membership) do
       {:ok, deleted} ->
-        announce_seats_changed(deleted.workspace_id)
-        {:ok, decorate_one(deleted)}
+        if membership.principal_type == "user" do
+          {:ok, _} =
+            AccessRequests.close_pending(membership.principal_id, [membership.workspace_id])
+        end
 
-      {:error, _changeset} ->
-        {:error, :delete_failed}
+        {:ok, deleted}
+
+      {:error, changeset} ->
+        Repo.rollback(changeset)
     end
   end
-
-  defp delete_with_pending_requests(%Membership{principal_type: "user"} = membership) do
-    Repo.transact(fn ->
-      {:ok, _closed_count} =
-        AccessRequests.close_pending(membership.principal_id, [membership.workspace_id])
-
-      Repo.delete(membership)
-    end)
-  end
-
-  defp delete_with_pending_requests(membership), do: Repo.delete(membership)
 
   @doc """
   Tell every open LiveView mounted in `workspace_id` that its seat roster

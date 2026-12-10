@@ -195,8 +195,11 @@ defmodule BarkparkWeb.Studio.Desk.VisionListen do
       same_seat?(assigns, listening.seat)
   end
 
-  defp seat_changed(%{assigns: %{vision_listen: %{id: id}}} = socket),
+  @doc "Stop listening when the current seat is lost or cannot be verified."
+  def seat_changed(%{assigns: %{vision_listen: %{id: id}}} = socket),
     do: socket |> stop() |> push_event(@event, %{id: id, kind: "stopped"})
+
+  def seat_changed(socket), do: socket
 
   @doc "End this socket's Listen, if any."
   def stop(socket) do

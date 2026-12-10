@@ -35,9 +35,12 @@ defmodule BarkparkWeb.Studio.StudioLive.ViewerClamp do
   Desk's read-only views use the same projection as its editor (task-1c01f91f5bf0c446).
   """
 
+  require Logger
+
   alias Barkpark.{Content, Sharing}
   alias Barkpark.Content.TitleDerivation
   alias BarkparkWeb.Studio.Caps
+  alias BarkparkWeb.Studio.DeskLive
 
   @doc """
   The editor map (`%{doc, schema, form, …}`) with its document and form
@@ -92,6 +95,22 @@ defmodule BarkparkWeb.Studio.StudioLive.ViewerClamp do
   def viewer(%{assigns: assigns} = socket) do
     {caps, memberships} = Caps.derive_with_memberships(assigns)
     viewer(socket, caps, memberships)
+  end
+
+  @doc "Recheck the Desk viewer and update its cached capabilities from the same seat read."
+  def recheck_desk_viewer(%{assigns: assigns} = socket, context) do
+    {caps, memberships, publish?} = Caps.desk_viewer_seats(assigns)
+
+    socket =
+      socket
+      |> Phoenix.Component.assign(:caps, caps)
+      |> DeskLive.set_publish_access(publish?)
+
+    {:ok, viewer(socket, caps, memberships), socket}
+  rescue
+    e in [DBConnection.ConnectionError, Postgrex.Error, Ecto.QueryError] ->
+      Logger.warning("#{context}: viewer not asked, the store failed: " <> Exception.message(e))
+      {:error, DeskLive.set_publish_access(socket, false)}
   end
 
   @doc "Resolve the current read authority and viewer for a live sheet frame."
@@ -164,7 +183,7 @@ defmodule BarkparkWeb.Studio.StudioLive.ViewerClamp do
 
   def for_viewer(%{} = doc, schema, %Content.CallerContext{} = viewer) do
     raw = Map.get(doc, :content) || %{}
-    content = Content.Envelope.redact(raw, schema, viewer, Map.get(doc, :owner_id))
+    content = Content.Envelope.redact_content(doc, schema, viewer)
 
     doc
     |> Map.put(:content, content)
@@ -239,7 +258,7 @@ defmodule BarkparkWeb.Studio.StudioLive.ViewerClamp do
   end
 
   defp source_readable?(field, raw, content, schema, viewer) do
-    Content.Envelope.field_readable?(schema, field, viewer) and
+    Content.Envelope.content_field_readable?(schema, field, viewer) and
       TitleDerivation.preview_title(%{content: raw}, schema) ==
         TitleDerivation.preview_title(%{content: content}, schema)
   end

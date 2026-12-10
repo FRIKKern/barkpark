@@ -9,17 +9,16 @@ defmodule BarkparkWeb.Studio.Desk.TaskWriteGate do
   and `check/2` runs every one that bears on a write, in the same order, at
   the press:
 
-    0. `StudioLive`'s `:read_memo_reset_event`: the per-callback read memo
-       (`Content.WriteScope.request_memo/4`) is dropped, so the checks and the
-       write after them read fresh, not what the last callback memoized.
     1. `LiveScope` (on_mount `:resolve`): a share-read or read-only-grant
        socket refuses every write; a write-grant socket refuses a write whose
        target is outside its live write grants (`LiveScope.write_check/2`).
-    2. `StudioLive.LeaveScope`: no write while the leave question is open
+    2. `StudioLive`'s `:read_memo_reset_event` drops the per-callback read memo
+       for the remaining checks and write.
+    3. `StudioLive.LeaveScope`: no write while the leave question is open
        over a patch into another project or workspace.
-    3. `Studio.Caps`: the principal may write now (a fresh derive: a token cut
-       to read, revoked or expired, a membership removed, all deny).
-    4. `Studio.QuotaGate`: the workspace is not suspended, and has room for
+    4. `Studio.Caps` selects the principal allowed to write from the fresh
+       credentials and seats, and supplies its caller context.
+    5. `Studio.QuotaGate`: the workspace is not suspended, and has room for
        a new document.
 
   The LiveScope and leave states are this socket's own, so `authz/1` carries
@@ -35,6 +34,8 @@ defmodule BarkparkWeb.Studio.Desk.TaskWriteGate do
   gate on `DeskLive` cannot be missed here.
   """
 
+  alias Barkpark.Accounts.User
+  alias Barkpark.Auth.ApiToken
   alias Barkpark.Content.DraftId
   alias Barkpark.Content.Errors
   alias Barkpark.Content.WriteScope
@@ -76,23 +77,31 @@ defmodule BarkparkWeb.Studio.Desk.TaskWriteGate do
   end
 
   @doc """
-  `:ok`, or `{:error, words}` with the refusal `DeskLive`'s own gate would
-  show. A missing `authz` is refused.
+  Return `{:ok, resolved_authz}` with the checked principal and its caller
+  context, or `{:error, words}` with the refusal `DeskLive`'s gate would show.
   """
-  @spec check(map() | nil, write()) :: :ok | {:error, String.t()}
+  @spec check(map() | nil, write()) :: {:ok, map()} | {:error, String.t()}
   def check(authz, write) when is_map(authz) do
-    WriteScope.reset_request_memo()
-
-    with :ok <- LiveScope.write_check(authz, target(authz, write)) do
-      cond do
-        authz[:leave_held?] == true -> {:error, LeaveScope.notice()}
-        not Caps.write_capable_now?(authz) -> {:error, forbidden()}
-        true -> QuotaGate.check(workspace_id(authz), needed(write))
-      end
+    with :ok <- LiveScope.write_check(authz, target(authz, write)),
+         :ok <- WriteScope.reset_request_memo(),
+         :ok <- check_leave(authz),
+         {:ok, actor} <- Caps.resolve_write_actor(authz, preferred_principal(write)),
+         :ok <- QuotaGate.check(workspace_id(authz), needed(write)) do
+      {:ok, authz |> Map.drop([:api_token, :current_user, :caller_context]) |> Map.merge(actor)}
+    else
+      :error -> {:error, forbidden()}
+      {:error, _} = refusal -> refusal
     end
   end
 
   def check(_authz, _write), do: {:error, forbidden()}
+
+  defp check_leave(%{leave_held?: true}), do: {:error, LeaveScope.notice()}
+  defp check_leave(_authz), do: :ok
+
+  # Preserve the principal each surface used when both are allowed to write.
+  defp preferred_principal(:create), do: ApiToken
+  defp preferred_principal({:change, _id}), do: User
 
   # The scope the write lands in, as `LiveScope`'s hook resolves an event's
   # target: a change acts on one task, a create on the type (`new-document`).

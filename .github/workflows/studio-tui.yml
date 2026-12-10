@@ -3,14 +3,26 @@ name: studio-tui
 # The Studio TUI's usability walks: the eight jobs a new user does (open, edit the title, switch
 # field group, publish, back, search, new post, switch dataset), each by keyboard alone and by mouse
 # alone at 120x40 and 80x24, plus a hit-test that every visible control takes a click
-# (js/packages/studio-tui/test/walk.test.ts, CONTRACT in its README). Fast: one package, about a
-# minute. The path decision is made at job level by a plan step, never by a workflow-level `paths:`
-# key, so the check renders on every PR (see go-tests.yml, THE SKIP SHIM).
+# (js/packages/studio-tui/test/walk.test.ts, CONTRACT in its README). The check is advisory.
+# GitHub filters PRs before allocating a runner. Main pushes use the plan job below.
 
 on:
   push:
     branches: [main]
   pull_request:
+    paths:
+      - "js/packages/studio-tui/**"
+      - "js/packages/tui-kit/**"
+      - "api/priv/barkui/**"
+      - "design/barkui-tui.json"
+      - ".tool-versions"
+      - "js/tsconfig.base.json"
+      - "package.json"
+      - "js/package.json"
+      - "js/pnpm-workspace.yaml"
+      - "js/pnpm-lock.yaml"
+      - "js/.*npm*"
+      - ".github/workflows/studio-tui.yml"
 
 concurrency:
   group: studio-tui-${{ github.ref == 'refs/heads/main' && github.sha || github.ref }}
@@ -22,6 +34,7 @@ permissions:
 jobs:
   plan:
     name: "Studio TUI plan (does this change touch it)"
+    if: github.event_name == 'push'
     runs-on: ubuntu-latest
     timeout-minutes: 5
     outputs:
@@ -29,31 +42,32 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
-          fetch-depth: ${{ github.event_name == 'pull_request' && '0' || '2' }}
-      - name: "Studio TUI: did this change touch it or the kit under it?"
+          fetch-depth: 2
+      - name: "Studio TUI: did this change touch its inputs?"
         id: touch
+        env:
+          PUSH_BEFORE: ${{ github.event.before }}
         run: |
-          set +e
-          if [ "${{ github.event_name }}" = "pull_request" ]; then
-            files=$(git diff --name-only --no-renames "origin/${{ github.base_ref }}...HEAD")
+          # Keep these inputs in sync with the PR paths above. A missing
+          # previous head also runs the walks (git fails, so the test is false).
+          # --name-only on purpose: this asks "did inputs change"; it does not
+          # check a regenerated artifact, so Barkpark.CoupledArtifacts must not
+          # read it as a regenerate-then-diff step.
+          if changed=$(git diff --name-only --no-renames "$PUSH_BEFORE" HEAD -- \
+               js/packages/studio-tui/ js/packages/tui-kit/ api/priv/barkui/ design/barkui-tui.json \
+               .tool-versions js/tsconfig.base.json package.json js/package.json js/pnpm-workspace.yaml \
+               js/pnpm-lock.yaml ':(glob)js/.*npm*' .github/workflows/studio-tui.yml) && [ -z "$changed" ]; then
+            echo "run=false" >> "$GITHUB_OUTPUT"
           else
-            files=$(git diff --name-only --no-renames HEAD^ HEAD)
-          fi
-          status=$?
-          set -e
-          if [ "$status" -ne 0 ]; then
-            echo "run=true" >> "$GITHUB_OUTPUT"; echo "studio-tui: diff unknown (status $status), running the walks"; exit 0
-          fi
-          if printf '%s\n' "$files" | grep -qE '^(js/packages/studio-tui/|js/packages/tui-kit/|api/priv/barkui/|design/barkui-tui\.json$|js/pnpm-lock\.yaml$|\.github/workflows/studio-tui\.yml$)'; then
-            echo "run=true" >> "$GITHUB_OUTPUT"; echo "studio-tui: touched, running the walks"
-          else
-            echo "run=false" >> "$GITHUB_OUTPUT"; echo "studio-tui: not touched, skipping the walks"
+            echo "run=true" >> "$GITHUB_OUTPUT"
           fi
 
   walks:
     name: "Studio TUI walks (8 jobs × keyboard and mouse × 2 sizes, hit-test)"
     needs: plan
-    if: needs.plan.outputs.run == 'true'
+    if: >-
+      ${{ !cancelled() && (github.event_name == 'pull_request' ||
+          (needs.plan.result == 'success' && needs.plan.outputs.run == 'true')) }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     defaults:

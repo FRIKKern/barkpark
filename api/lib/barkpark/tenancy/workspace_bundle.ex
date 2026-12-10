@@ -103,11 +103,10 @@ defmodule Barkpark.Tenancy.WorkspaceBundle do
 
   ## Export profiles + dataset grain (PDS-D3/PDS-D4/PDS-D5/PDS-D7 · D27/D28/D29/D31)
 
-  `export/2` takes two scope opts, both defaulting to today's behavior so the
-  full-fidelity backup path is BYTE-IDENTICAL to before (the md5-parity suite
-  plus an explicit omitted-vs-`:full` equality assertion are the tripwires):
+  All profiles carry plugin-managed documents and snapshots only for plugins
+  enabled in the workspace.
 
-    * `:profile` — `:full` (default) carries every reachable table verbatim;
+    * `:profile` — `:full` (default) covers every reachable table.
       `:dev` carries only the reviewed `Catalog.dev_partition/0` `:copy` set.
       The deny is a SKIP, not a post-filter (PDS-D31): denied tables are
       dropped from the spec list BEFORE the COPY loop, so their bytes are
@@ -272,6 +271,7 @@ defmodule Barkpark.Tenancy.WorkspaceBundle do
   }
 
   alias Barkpark.Tenancy.WorkspaceBundle.{DefaultSeat, ImportConfinement, Janitor, LocalOnly}
+  alias Barkpark.Tenancy.WorkspaceBundle.ImportConfinement.Rows
 
   @type stats :: %{
           tables: %{optional(String.t()) => non_neg_integer()},
@@ -287,8 +287,7 @@ defmodule Barkpark.Tenancy.WorkspaceBundle do
   when the id is missing / not a UUID (fail-closed — never a nil-scoped
   all-tenant read), or `{:error, :workspace_not_found}`.
 
-  ## Options (all optional; omitting every one reproduces today's bundle byte
-  for byte)
+  ## Options
 
     * `:profile` — `:full` (default) | `:dev` (`"full"` / `"dev"` accepted so a
       controller can pass a query param straight through).
@@ -759,6 +758,23 @@ defmodule Barkpark.Tenancy.WorkspaceBundle do
         # COPY): only tables the export writes, and one root row, the manifest's.
         assert_member_tables!(manifest)
         __MODULE__.RootRow.check!(manifest, dumps)
+        LocalOnly.check_columns!(manifest)
+
+        # An absent member with no rows skips DDL and COPY. A row-carrying
+        # member still fails on COPY if the target schema lacks its table.
+        live =
+          manifest["tables"]
+          |> Enum.map(& &1["name"])
+          |> Enum.filter(&table_exists?/1)
+
+        member_fks = member_fks(live)
+        lock_users_for_restore!(member_fks, live, ctx)
+
+        # Take the final workspace lock before reading the reserved slugs or
+        # checking staged seat keys, so concurrent restores never upgrade it.
+        with_ddl_lock_timeout(:drop_member_fks, fn ->
+          Repo.query!("LOCK TABLE public.workspaces IN ACCESS EXCLUSIVE MODE", [])
+        end)
 
         # THEN: drain the deferred-trigger queue, or the DDL below cannot run.
         # The epic-ledger FKs into `documents` are DEFERRABLE INITIALLY
@@ -782,7 +798,7 @@ defmodule Barkpark.Tenancy.WorkspaceBundle do
         # the members land; see assert_root_slug_not_vacant_reserved!/2.
         vacant_reserved = vacant_reserved_slugs()
         assert_root_slug_not_vacant_reserved!(manifest, vacant_reserved)
-        confined = ImportConfinement.begin!(ctx, manifest, mode)
+        confined = ImportConfinement.begin!(ctx, manifest, dumps, mode)
 
         # PDS-D9 pre-flight runs FIRST among the import's own writes, before
         # any trigger/constraint DDL, so the empty-shell delete's FK cascades
@@ -793,51 +809,47 @@ defmodule Barkpark.Tenancy.WorkspaceBundle do
         adopted =
           if mode == :merge, do: adopt_or_refuse_root_slug!(manifest), else: :ok
 
-        # Only tables that exist on the target participate in the DDL passes;
-        # a manifest member the target schema lacks behaves as before — a
-        # 0-row member is skipped silently, a row-carrying one fails on its
-        # own COPY (cross-version bundles).
-        live =
-          manifest["tables"]
-          |> Enum.map(& &1["name"])
-          |> Enum.filter(&table_exists?/1)
-
-        __MODULE__.PaperSlugCheck.restore!(manifest, dumps)
-
         # No try/after: every statement below runs inside THIS transaction, so a
         # member failure rolls back DDL and data alike, and the ORIGINAL exception
         # propagates untouched (no after-clause makes it a 25P02, task-63a199c0a0ce2a06).
         # BRACKETED BY A BOUNDED lock_timeout — see with_ddl_lock_timeout/2.
-        # These two passes are the only statements in the import that need
-        # AccessExclusiveLock, and they are where a background session holding
-        # AccessShareLock on a member table used to park this transaction
-        # forever (statement_timeout is 0 here) or lose a 40P01 coin-flip.
-        member_fks =
-          with_ddl_lock_timeout(:drop_member_fks, fn ->
-            fks = drop_member_fks!(live)
-            LocalOnly.disable_user_triggers!(live, &alter_user_triggers!/2)
-            fks
-          end)
+        # A background reader holding AccessShareLock on a member table can
+        # block this DDL while the import holds locks that the reader needs.
+        with_ddl_lock_timeout(:drop_member_fks, fn ->
+          # An audit holder may still need a workspace lock. Retry the whole
+          # import before writing rows if the chain is busy.
+          if (mode == :merge and not Rows.try_lock_audit_chain(manifest)) or
+               __MODULE__.PaperSlugCheck.restore!(manifest, dumps) == :busy do
+            raise lock_error("ddl_lock_not_available", :drop_member_fks, 1, true)
+          end
 
-        stats =
-          manifest["tables"]
-          |> Enum.reduce({%{}, 0}, fn entry, {acc, total} ->
-            n = LocalOnly.import!(confined, entry, dumps, mode, &import_member/3)
+          drop_member_fks!(member_fks)
+          LocalOnly.disable_user_triggers!(live, &alter_user_triggers!/2)
+        end)
+
+        {tables, total, role_changes} =
+          Enum.reduce(manifest["tables"], {%{}, 0, []}, fn entry, {acc, total, changes} ->
+            {n, seat_changes} = LocalOnly.import!(confined, entry, dumps, mode, &import_member/3)
             # ROW-COPY TIME, deliberately: see
             # assert_no_foreign_blob_path_collision!/3 for why a push-time
             # refusal reproduces the very state it is meant to prevent.
             assert_no_foreign_blob_path_collision!(entry["name"], n, manifest)
-            {Map.put(acc, entry["name"], n), total + n}
+            {Map.put(acc, entry["name"], n), total + n, changes ++ seat_changes}
           end)
-          |> then(fn {tables, total} ->
-            # The manifest rides back out: provenance needs no second unpack.
-            %{tables: tables, total_rows: total, manifest: manifest}
-          end)
+
+        Rows.verify_audit_merge!(manifest, mode, tables["audit_events"])
+
+        # The manifest rides back out: provenance needs no second unpack.
+        stats =
+          %{tables: tables, total_rows: total, manifest: manifest}
           |> LocalOnly.settle!(confined, manifest)
+
+        Barkpark.Content.DocumentAccess.restamp_import!(manifest["workspace_id"], stats.tables)
 
         with_ddl_lock_timeout(:restore_member_fks, fn ->
           LocalOnly.enable_user_triggers!(live, &alter_user_triggers!/2)
           restore_member_fks!(member_fks)
+          Rows.align_audit_sequence!(role_changes, Map.get(tables, "audit_events", 0))
         end)
 
         # The manifest's declared root slug is a CLAIM; the workspaces COPY
@@ -858,9 +870,10 @@ defmodule Barkpark.Tenancy.WorkspaceBundle do
         # already wrote — see DefaultSeat.settle!/2.
         DefaultSeat.settle!(manifest, adopted)
 
-        # LAST, and deliberately AFTER restore_member_fks!/1: the grant is the
-        # only row this transaction writes through Ecto rather than COPY, and
-        # writing it with the member FKs live means Postgres validates it
+        Rows.require_remaining_owner!(manifest, role_changes)
+        Rows.audit_role_changes!(role_changes)
+
+        # Write the grant with the member FKs live so Postgres validates it
         # against the workspace the import just landed. Written INSIDE the
         # transaction, so anything that fails after this point takes the grant
         # down with it — a failed import grants nothing.
@@ -1080,41 +1093,60 @@ defmodule Barkpark.Tenancy.WorkspaceBundle do
   # writes stay enforced, and the constraint's validity flag stops overstating
   # what the data guarantees. FKs pointing INTO member tables from outside are
   # untouched — the import never deletes parents nor updates arbiter keys, so
-  # they cannot fire. Returns what to restore.
-  #
-  # Interpolated identifiers: `table`/`conname` come from pg_constraint for
-  # tables named by an admin-gated bundle manifest, quoted via qi/1;
-  # `defn` is pg_get_constraintdef output. No request-shaped input reaches
-  # the SQL string — same posture as copy_into/merge_upsert below.
-  # sobelow_skip ["SQL.Query"]
-  defp drop_member_fks!(names) do
-    member_fks =
-      Repo.query!(
-        """
-        SELECT cl.relname, c.conname, pg_get_constraintdef(c.oid)
-        FROM pg_constraint c
-        JOIN pg_class cl ON cl.oid = c.conrelid
-        JOIN pg_namespace cn ON cn.oid = cl.relnamespace
-        WHERE c.contype = 'f'
-          AND cn.nspname = 'public'
-          AND cl.relname = ANY($1)
-        ORDER BY cl.relname, c.conname
-        """,
-        [names]
-      ).rows
+  # they cannot fire.
+  defp member_fks(names) do
+    Repo.query!(
+      """
+      SELECT cl.relname, c.conname, pg_get_constraintdef(c.oid),
+             c.confrelid = 'public.users'::regclass
+      FROM pg_constraint c
+      JOIN pg_class cl ON cl.oid = c.conrelid
+      JOIN pg_namespace cn ON cn.oid = cl.relnamespace
+      WHERE c.contype = 'f'
+        AND cn.nspname = 'public'
+        AND cl.relname = ANY($1)
+      ORDER BY cl.relname, c.conname
+      """,
+      [names]
+    ).rows
+  end
 
-    Enum.each(member_fks, fn [table, conname, _defn] ->
+  # Take the users lock before workspaces. A confined partial import can
+  # lock seated users FOR KEY SHARE even when it carries no user tables.
+  defp lock_users_for_restore!(member_fks, names, ctx) do
+    exclusive? =
+      "workspace_memberships" in names or match?({_id, "user"}, ctx.grant) or
+        Enum.any?(member_fks, fn [_, _, _, references_users] -> references_users end)
+
+    cond do
+      exclusive? ->
+        with_ddl_lock_timeout(:drop_member_fks, fn ->
+          Repo.query!("LOCK TABLE public.users IN ACCESS EXCLUSIVE MODE", [])
+        end)
+
+      ctx.confine ->
+        with_ddl_lock_timeout(:drop_member_fks, fn ->
+          Repo.query!("LOCK TABLE public.users IN ROW SHARE MODE", [])
+        end)
+
+      true ->
+        :ok
+    end
+  end
+
+  # Table and constraint names come from pg_constraint and are quoted by qi/1.
+  # sobelow_skip ["SQL.Query"]
+  defp drop_member_fks!(member_fks) do
+    Enum.each(member_fks, fn [table, conname, _defn, _references_users] ->
       Repo.query!("ALTER TABLE public.#{qi(table)} DROP CONSTRAINT #{qi(conname)}", [])
     end)
-
-    member_fks
   end
 
   # Identifiers/defn straight from pg_constraint / pg_get_constraintdef (see
-  # drop_member_fks! above) — never request input.
+  # member_fks/1 above) — never request input.
   # sobelow_skip ["SQL.Query"]
   defp restore_member_fks!(member_fks) do
-    Enum.each(member_fks, fn [table, conname, defn] ->
+    Enum.each(member_fks, fn [table, conname, defn, _references_users] ->
       # An already-NOT VALID definition must not double the suffix.
       base = String.replace_suffix(defn, " NOT VALID", "")
 
@@ -1569,6 +1601,9 @@ defmodule Barkpark.Tenancy.WorkspaceBundle do
   end
 
   defp export_ctx(%Workspace{} = ws, slugs, profile, target) do
+    {managed_allow, managed_deny} = Catalog.plugin_document_types(ws)
+    dev_deny = if profile == :dev, do: Catalog.dev_doc_type_deny(), else: []
+
     %{
       ws_lit: Catalog.uuid_literal!(ws.id),
       # PDS-D74: the tenant key for the ATTRIBUTED E3-dataset arm. Safe precisely
@@ -1586,8 +1621,9 @@ defmodule Barkpark.Tenancy.WorkspaceBundle do
       # workspace-whole under a dataset-scoped pull.
       dataset_id_tables:
         if(target, do: MapSet.new(Catalog.live_dataset_id_tables(Repo)), else: MapSet.new()),
-      # PDS-D28: read the type deny EXPLICITLY — `dev_action/1` flattens it away.
-      doc_type_deny: if(profile == :dev, do: Catalog.dev_doc_type_deny(), else: [])
+      document_type_allow: Catalog.text_array_literal(managed_allow),
+      document_type_deny: Catalog.text_array_literal(managed_deny ++ dev_deny),
+      document_fks: Catalog.document_fk_columns(Repo)
     }
   end
 
@@ -1861,24 +1897,15 @@ defmodule Barkpark.Tenancy.WorkspaceBundle do
   # in Wave 5 Slice A — it is now a plain E1 workspace_id table, charter D45/D49).
   defp copy_where(table, :allowlist, ctx), do: tenant_scope_where(table, :allowlist, ctx)
 
-  # Both narrowings are "" on the default full/whole-workspace path, so the
-  # emitted SQL — and therefore every dump byte — is identical to before.
   defp doc_anchor_narrowing(ctx) do
     dataset = if ctx.dataset, do: " AND d.dataset_id = #{ctx.dataset_lit}", else: ""
-
-    types =
-      case ctx.doc_type_deny do
-        [] -> ""
-        deny -> " AND d.#{qi("type")} <> ALL(#{Catalog.text_array_literal(deny)})"
-      end
-
-    dataset <> types
+    dataset <> " AND " <> Catalog.document_visible_sql("d", ctx)
   end
 
   # ── Profile / dataset predicates (appended to the base scope WHERE) ──────────
 
   defp extra_predicates(table, kind, ctx) do
-    (dataset_predicates(table, kind, ctx) ++ doc_type_predicates(table, kind, ctx))
+    (dataset_predicates(table, kind, ctx) ++ document_predicates(table, kind, ctx))
     |> Enum.map_join("", &" AND #{&1}")
   end
 
@@ -1925,26 +1952,16 @@ defmodule Barkpark.Tenancy.WorkspaceBundle do
     end
   end
 
-  defp doc_type_predicates(_table, _kind, %{doc_type_deny: []}), do: []
+  defp document_predicates(_table, :e3_doc, _ctx), do: []
 
-  defp doc_type_predicates(_table, :e3_doc, _ctx), do: []
-
-  defp doc_type_predicates("documents", _kind, ctx) do
-    ["t.#{qi("type")} <> ALL(#{Catalog.text_array_literal(ctx.doc_type_deny)})"]
-  end
-
-  defp doc_type_predicates(table, _kind, ctx) do
-    # PDS-D27, THE CASCADE: `copy_where/3`'s doc semi-join and every E2
-    # parent-join are type-BLIND, so a denied document's children would travel
-    # as FK-violating orphans. Every FK column pointing at `documents.id` is
-    # derived LIVE from pg_constraint, so a future child table inherits the
-    # cascade instead of quietly shipping orphans.
-    deny = Catalog.text_array_literal(ctx.doc_type_deny)
-
-    for col <- Catalog.document_fk_columns(Repo, table) do
-      "NOT EXISTS (SELECT 1 FROM documents dtd " <>
-        "WHERE dtd.id = t.#{qi(col)} AND dtd.#{qi("type")} = ANY(#{deny}))"
-    end
+  defp document_predicates(table, _kind, ctx) do
+    # Foreign-key children travel only when their referenced documents do.
+    # An edge can reference two documents, so check each FK.
+    Catalog.snapshot_predicates(table, ctx) ++
+      for col <- Map.get(ctx.document_fks, table, []) do
+        "NOT EXISTS (SELECT 1 FROM documents dtd " <>
+          "WHERE dtd.id = t.#{qi(col)} AND NOT (#{Catalog.document_visible_sql("dtd", ctx)}))"
+      end
   end
 
   # PDS-D42, THE ASYMMETRY THIS CLOSES. `import_bundle/2`'s transaction has

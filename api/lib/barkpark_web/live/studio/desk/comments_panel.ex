@@ -21,7 +21,7 @@ defmodule BarkparkWeb.Studio.Desk.CommentsPanel do
   import Phoenix.LiveView, only: [push_event: 3]
 
   alias Barkpark.Content
-  alias Barkpark.Content.DraftId
+  alias Barkpark.Content.{CommentState, DraftId}
   alias BarkparkWeb.Studio.Desk.FieldComments
   alias BarkparkWeb.Studio.Desk.FieldGroups
   alias BarkparkWeb.Studio.Desk.Panes
@@ -201,7 +201,7 @@ defmodule BarkparkWeb.Studio.Desk.CommentsPanel do
           <time :if={at = created(@comment.created_at)} datetime={@comment.created_at} title={@comment.created_at}>
             {BarkparkWeb.Studio.Desk.DocFooter.ago(at, DateTime.utc_now())}
           </time>
-          <span :if={@head} class="dk-comment-actions">
+          <span :if={@head and @comment[:change_state?]} class="dk-comment-actions">
             <button
               type="button"
               class="icon-btn"
@@ -253,7 +253,13 @@ defmodule BarkparkWeb.Studio.Desk.CommentsPanel do
     with ^scope <- scope_marker(socket.assigns),
          {_, _, _} = target <- socket.assigns[:editing],
          true <- Enum.any?(threads(socket.assigns), &(&1.id == id)) do
-      case update_state(id, state, target, Shared.hook_opts(socket)) do
+      case update_state(
+             socket.assigns[:desk_comment_state_mode],
+             id,
+             state,
+             target,
+             Shared.hook_opts(socket)
+           ) do
         {:ok, _} ->
           {:noreply, FieldComments.refresh(socket)}
 
@@ -267,7 +273,7 @@ defmodule BarkparkWeb.Studio.Desk.CommentsPanel do
 
   defp state(_params, socket), do: {:noreply, socket}
 
-  defp update_state(id, state, {dataset, document_type, document_id}, opts) do
+  defp update_state(:write, id, state, {dataset, document_type, document_id}, opts) do
     type = FieldComments.type_name()
     document_id = DraftId.published_id(document_id)
 
@@ -290,6 +296,11 @@ defmodule BarkparkWeb.Studio.Desk.CommentsPanel do
   rescue
     _error in [DBConnection.ConnectionError, Postgrex.Error, Ecto.QueryError] -> :error
   end
+
+  defp update_state(:reader, id, state, target, opts),
+    do: CommentState.publish(id, state, target, opts)
+
+  defp update_state(_, _, _, _, _), do: :error
 
   defp current_comment(id, type, dataset, opts) do
     case Content.get_document(DraftId.draft_id(id), type, dataset, opts) do

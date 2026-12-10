@@ -21,6 +21,7 @@ defmodule BarkparkWeb.Studio.StudioOpenTwinShapesTest do
 
   alias Barkpark.Auth
   alias Barkpark.Content
+  alias Barkpark.DocumentFixtures
   alias Barkpark.Tenancy
   alias Barkpark.Tenancy.Auth, as: TenancyAuth
 
@@ -165,10 +166,14 @@ defmodule BarkparkWeb.Studio.StudioOpenTwinShapesTest do
       )
 
     page =
-      publish!(
+      DocumentFixtures.insert_legacy_published!(
         "page",
-        "salto-landing",
-        %{"title" => "Salto", "landingPageSections" => @sections},
+        %{
+          "doc_id" => "salto-landing",
+          "title" => "Salto",
+          "content" => %{"title" => "Salto", "landingPageSections" => @sections}
+        },
+        @dataset,
         scope
       )
 
