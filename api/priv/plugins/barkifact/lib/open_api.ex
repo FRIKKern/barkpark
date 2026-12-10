@@ -81,7 +81,14 @@ defmodule Barkpark.Plugins.Barkifact.OpenApi do
       |> Map.put("capabilities", %{"anyOf" => [ref("CapabilitiesInput"), %{"type" => "null"}]})
       |> Map.put("contract", %{"anyOf" => [ref("ContractInput"), %{"type" => "null"}]})
       |> Map.put("title", @string)
-      |> Map.put("entry", @nonempty)
+      |> Map.put(
+        "entry",
+        Map.put(
+          @nonempty,
+          "description",
+          "The HTML served as index.html, up to 16 MB. Larger than 64 KB, it is stored as a media asset."
+        )
+      )
 
     %{
       "FileMetadata" => object(file),
@@ -105,7 +112,15 @@ defmodule Barkpark.Plugins.Barkifact.OpenApi do
         |> Map.put("entry", @nonempty)
         |> Map.put(
           "files",
-          array(%{"oneOf" => [ref("TextFile"), object(Map.put(file, "assetRef", @nonempty))]})
+          array(
+            file
+            |> Map.put("text", @string)
+            |> object(~w(contentType path size))
+            |> Map.put(
+              "description",
+              "text is present for inline text. Read other files by path."
+            )
+          )
         )
         |> object(),
       "Receipt" => object(receipt),

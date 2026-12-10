@@ -4,7 +4,7 @@ defmodule Barkpark.Plugins.Barkifact do
   use Barkpark.Plugin
 
   alias Barkpark.Content.SchemaDefinition
-  alias Barkpark.Plugins.Barkifact.{Controller, Frame, OpenApi, Shell}
+  alias Barkpark.Plugins.Barkifact.{Controller, Frame, OpenApi, PurgeJob, Shell}
 
   @schema_path Path.expand("../schemas/barkifact.json", __DIR__)
   @external_resource @schema_path
@@ -26,6 +26,13 @@ defmodule Barkpark.Plugins.Barkifact do
 
   @impl Barkpark.Plugin
   defdelegate openapi(), to: OpenApi, as: :spec
+
+  @doc """
+  Core deletes, such as workspace and dataset deletion, queue the removal of a
+  Barkifact's asset blobs. Its own DELETE route removes them directly.
+  """
+  @impl Barkpark.Plugin
+  def lifecycle_hooks, do: %{before_delete: [&PurgeJob.enqueue_for_delete/1]}
 
   def capabilities_schema, do: get_in(@capabilities_field, ["validation", "jsonSchema"])
   def contract_schema, do: get_in(@contract_field, ["validation", "jsonSchema"])

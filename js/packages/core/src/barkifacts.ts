@@ -72,7 +72,8 @@ export interface BarkifactReceipt extends Pick<
 
 export interface BarkifactDetail extends BarkifactReceipt, BarkifactMetadata {
   entry: string
-  files: Array<BarkifactFileMetadata & { text?: string; assetRef?: string }>
+  /** `text` is present for inline text. Read other files with `readFile`. */
+  files: Array<BarkifactFileMetadata & { text?: string }>
 }
 
 export interface BarkifactPublishInput extends Partial<Omit<BarkifactMetadata, 'capabilities'>> {

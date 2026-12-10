@@ -367,38 +367,30 @@
           },
           "files": {
             "items": {
-              "oneOf": [
-                {
-                  "$ref": "#/components/schemas/BarkifactTextFile"
+              "description": "text is present for inline text. Read other files by path.",
+              "properties": {
+                "contentType": {
+                  "minLength": 1,
+                  "type": "string"
                 },
-                {
-                  "properties": {
-                    "assetRef": {
-                      "minLength": 1,
-                      "type": "string"
-                    },
-                    "contentType": {
-                      "minLength": 1,
-                      "type": "string"
-                    },
-                    "path": {
-                      "minLength": 1,
-                      "type": "string"
-                    },
-                    "size": {
-                      "minimum": 0,
-                      "type": "integer"
-                    }
-                  },
-                  "required": [
-                    "assetRef",
-                    "contentType",
-                    "path",
-                    "size"
-                  ],
-                  "type": "object"
+                "path": {
+                  "minLength": 1,
+                  "type": "string"
+                },
+                "size": {
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "text": {
+                  "type": "string"
                 }
-              ]
+              },
+              "required": [
+                "contentType",
+                "path",
+                "size"
+              ],
+              "type": "object"
             },
             "type": "array"
           },
@@ -528,6 +520,7 @@
             ]
           },
           "entry": {
+            "description": "The HTML served as index.html, up to 16 MB. Larger than 64 KB, it is stored as a media asset.",
             "minLength": 1,
             "type": "string"
           },
@@ -717,6 +710,7 @@
             ]
           },
           "entry": {
+            "description": "The HTML served as index.html, up to 16 MB. Larger than 64 KB, it is stored as a media asset.",
             "minLength": 1,
             "type": "string"
           },

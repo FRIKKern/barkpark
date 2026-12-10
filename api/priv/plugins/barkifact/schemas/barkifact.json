@@ -16,9 +16,9 @@
       "name": "entry",
       "title": "Entry",
       "type": "text",
+      "description": "Legacy index.html. New versions store index.html as the first file.",
       "validation": {
-        "required": true,
-        "jsonSchema": { "type": "string" }
+        "jsonSchema": { "type": "string", "minLength": 1 }
       }
     },
     {

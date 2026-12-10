@@ -218,6 +218,7 @@ it('publishes base64 files and reads either text or base64 back', async () => {
   expectTypeOf<
     BarkifactsClient['readFile']
   >().returns.resolves.toEqualTypeOf<BarkifactFileContent>()
+  expectTypeOf<BarkifactDetail['files'][number]>().not.toHaveProperty('assetRef')
 
   await expect(client.barkifacts.publish(input)).resolves.toEqual(receipt)
   expect(JSON.parse(String(fetch.mock.calls[0]![1]?.body))).toEqual(input)
