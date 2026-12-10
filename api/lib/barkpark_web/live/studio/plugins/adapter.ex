@@ -99,6 +99,7 @@ defmodule BarkparkWeb.Studio.Plugins.Adapter do
           plugin_name: plugin,
           path: path,
           switch_doc: PostIdentity.of(%{assigns: assigns}),
+          switch_id_base: [name],
           # Picker context for reference / image subfields (Gyldendal E1.6).
           dataset: Map.get(assigns, :dataset, "production"),
           scope_prefix: Map.get(assigns, :scope_prefix, ""),
@@ -121,6 +122,7 @@ defmodule BarkparkWeb.Studio.Plugins.Adapter do
           plugin_name: plugin,
           path: path,
           switch_doc: PostIdentity.of(%{assigns: assigns}),
+          switch_id_base: [name],
           # Picker context for reference rows (tsk-dossier-ref-picker).
           dataset: Map.get(assigns, :dataset, "production"),
           scope_prefix: Map.get(assigns, :scope_prefix, ""),

@@ -389,6 +389,10 @@ this shape must record that choice and its reason where it is documented
 (`docs/contracts/canonical-impl-markers.md` is the worked example). What the rule
 forbids is advisory while read as blocking.
 
+For a path-filtered workflow, cancellation by a newer push applies only when
+that push triggers the workflow. If the PR's changed paths stop matching the
+filter, the previous run can finish.
+
 ### The required set governs the MERGE, not main's health afterwards
 
 **These are two different properties and nothing above distinguishes them.** The

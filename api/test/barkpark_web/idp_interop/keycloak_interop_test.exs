@@ -32,6 +32,8 @@ defmodule BarkparkWeb.KeycloakInteropTest do
   @password "interop-pass"
   @email "alice@interop.example"
 
+  defp follow_saml_finish(acs), do: get(recycle_scoped(acs), redirected_to(acs, 303))
+
   setup do
     case Req.get(@realm_url, retry: false) do
       {:ok, %{status: 200}} ->
@@ -146,13 +148,14 @@ defmodule BarkparkWeb.KeycloakInteropTest do
     saml_response = kc_saml_login(redirect_url)
 
     # 3. Our ACS: XML-dsig verification against the descriptor cert +
-    #    recipient/audience/conditions validation (esaml) + JIT + session.
+    #    recipient/audience/conditions validation (esaml) + JIT.
+    #    The finish GET mints the session.
     acs =
       start
       |> recycle()
       |> post("/v1/auth/saml/#{@slug}/acs", %{"SAMLResponse" => saml_response})
 
-    body = json_response(acs, 201)
+    body = acs |> follow_saml_finish() |> json_response(201)
     assert body["ok"] == true
     assert body["user"]["email"] == @email
     assert is_binary(body["token"])
@@ -170,7 +173,7 @@ defmodule BarkparkWeb.KeycloakInteropTest do
 
     acs = post(conn, "/v1/auth/saml/#{@slug}/acs", %{"SAMLResponse" => saml_response})
 
-    body = json_response(acs, 201)
+    body = acs |> follow_saml_finish() |> json_response(201)
     assert body["ok"] == true
     assert body["user"]["email"] == @email
     assert is_binary(body["token"])
@@ -188,6 +191,7 @@ defmodule BarkparkWeb.KeycloakInteropTest do
       start
       |> recycle()
       |> post("/v1/auth/saml/#{@slug}/acs", %{"SAMLResponse" => saml_response})
+      |> follow_saml_finish()
       |> json_response(201)
       |> Map.fetch!("token")
 
@@ -288,7 +292,7 @@ defmodule BarkparkWeb.KeycloakInteropTest do
       |> recycle()
       |> post("/v1/auth/saml/#{@slug}/acs", %{"SAMLResponse" => saml_response})
 
-    body = json_response(acs, 403)
+    body = acs |> follow_saml_finish() |> json_response(403)
     assert body["error"]["code"] == "mfa_enrolment_required"
     refute body["token"]
 

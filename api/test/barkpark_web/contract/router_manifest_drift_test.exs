@@ -190,6 +190,7 @@ defmodule BarkparkWeb.Contract.RouterManifestDriftTest do
     {"GET", "/v1/auth/oidc/:*/callback"} => "OIDC IdP redirect target — browser only",
     {"GET", "/v1/auth/saml/:*/start"} => "SAML redirect leg — browser only",
     {"POST", "/v1/auth/saml/:*/acs"} => "SAML assertion consumer — the IdP POSTs here",
+    {"GET", "/v1/auth/saml/:*/finish"} => "SAML browser sign-in completion",
     {"POST", "/v1/auth/saml/:*/slo"} => "SAML single logout — the IdP POSTs here",
     {"GET", "/v1/auth/social/:*/start"} => "social OAuth redirect leg — browser only",
     {"GET", "/v1/auth/social/:*/callback"} => "social OAuth redirect target — browser only",

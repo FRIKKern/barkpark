@@ -294,9 +294,8 @@ function markName(m: unknown): string {
 }
 
 function markAttr(m: unknown, key: string): string {
-  if (!isMap(m)) return ''
-  const attrs = isMap(m.attrs) ? m.attrs : undefined
-  const v = (attrs && attrs[key]) ?? m[key]
+  if (!isMap(m) || !isMap(m.attrs)) return ''
+  const v = m.attrs[key]
   return typeof v === 'string' ? v : ''
 }
 
@@ -344,7 +343,9 @@ function applyMarks(escaped: string, marks: unknown[]): string {
         }
         break
       case 'link': {
-        const href = markAttr(m, 'href')
+        // The server also accepts a top-level href on legacy link marks.
+        const attrs = isMap(m) && isMap(m.attrs) ? m.attrs : undefined
+        const href = attrs?.href ?? (isMap(m) ? m.href : undefined)
         acc = `<a href="${safeUrl(href)}">${acc}</a>`
         bare = false
         break
