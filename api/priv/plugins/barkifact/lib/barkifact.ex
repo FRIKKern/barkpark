@@ -4,7 +4,7 @@ defmodule Barkpark.Plugins.Barkifact do
   use Barkpark.Plugin
 
   alias Barkpark.Content.SchemaDefinition
-  alias Barkpark.Plugins.Barkifact.{Controller, OpenApi}
+  alias Barkpark.Plugins.Barkifact.{Controller, Frame, OpenApi, Shell}
 
   @schema_path Path.expand("../schemas/barkifact.json", __DIR__)
   @external_resource @schema_path
@@ -40,9 +40,14 @@ defmodule Barkpark.Plugins.Barkifact do
       {:put, "/barkifacts/:id", Controller, :update, auth: :scoped_api_root},
       {:delete, "/barkifacts/:id", Controller, :delete, auth: :scoped_api_root},
       {:get, "/barkifacts/:id/versions", Controller, :versions, auth: :scoped_api_root},
-      {:get, "/barkifacts/:id/files", Controller, :files, auth: :scoped_api_root}
+      {:get, "/barkifacts/:id/files", Controller, :files, auth: :scoped_api_root},
+      {:get, "/a/:id", Shell, :show, auth: :browser_root},
+      {:get, "/a/:id/frame/:token/*path", Shell, :frame, auth: :browser_root}
     ]
   end
+
+  @impl Barkpark.Plugin
+  def sandbox_host_handler, do: Frame
 
   @impl Barkpark.Plugin
   def cli_commands do

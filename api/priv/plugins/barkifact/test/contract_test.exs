@@ -39,8 +39,20 @@ defmodule Barkpark.Plugins.Barkifact.ContractTest do
   end
 
   test "the plugin advertises exactly its seven project API routes" do
-    routes = Barkifact.register_routes(%{})
+    {routes, browser} =
+      Enum.split_with(Barkifact.register_routes(%{}), fn {_, _, _, _, opts} ->
+        opts[:auth] == :scoped_api_root
+      end)
+
     assert length(routes) == 7
+
+    # The shell and its opaque-origin frame fallback are browser pages, not API.
+    assert [
+             {:get, "/a/:id", Barkifact.Shell, :show, [auth: :browser_root]},
+             {:get, "/a/:id/frame/:token/*path", Barkifact.Shell, :frame, [auth: :browser_root]}
+           ] = browser
+
+    for route <- browser, do: assert(BarkparkWeb.Router.Plugins.check_browser_root!(route) == :ok)
 
     assert Enum.all?(routes, fn {_, "/barkifacts" <> _, _, _, opts} ->
              opts[:auth] == :scoped_api_root
@@ -158,12 +170,12 @@ defmodule Barkpark.Plugins.Barkifact.ContractTest do
     end
   end
 
-  test "the plugin adds no workers, tabs, or sandbox handler" do
+  test "the plugin adds no workers or tabs, and serves the sandbox host with its frame" do
     assert Barkifact.register_workers(nil) == []
     assert Barkifact.oban_crontab() == []
     assert Barkifact.top_menu_entries() == []
     assert Barkifact.desk_items("production") == []
-    assert Barkifact.sandbox_host_handler() == nil
+    assert Barkifact.sandbox_host_handler() == Barkifact.Frame
   end
 
   test "a new workspace starts with Barkifact off and can turn it on and off" do
