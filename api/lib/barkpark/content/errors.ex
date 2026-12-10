@@ -171,6 +171,9 @@ defmodule Barkpark.Content.Errors do
                          # or admin seat in the named workspace, or an unknown
                          # workspace (403). `bp instance studio-token` reads it.
                          "studio_token_forbidden",
+                         # tasks_controller/override_gate.ex (gh-36513): a task
+                         # override sent by a token without the admin permission (403).
+                         "override_requires_admin",
                          # Herd-s6 fenced state report (chat_host_controller.ex
                          # report_state): an off-vocabulary state or a
                          # missing/non-integer lease epoch — refused before the

@@ -382,6 +382,11 @@ var codeExit = map[string]int{
 	// only by its owner; a workspace admin revokes it instead.
 	"owner_only": exitAuth,
 
+	// 403, tasks_controller/override_gate.ex (gh-36513): a task override
+	// (holder/criteria/ack/close_reason/criteria_unstated/execution_policy
+	// override, or stamp --merge-gated) sent by a token without "admin".
+	"override_requires_admin": exitAuth,
+
 	// 422, auth_controller.ex create_token (owner ruling #7): the caller sits in
 	// several workspaces and must name the PAT's workspace.
 	"workspace_required": exitValidation,

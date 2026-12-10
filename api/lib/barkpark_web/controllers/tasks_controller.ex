@@ -116,7 +116,7 @@ defmodule BarkparkWeb.TasksController do
   # therefore in `docs/openapi.json`. NARROWER than the document reads on
   # purpose: `raw` is not offered on this surface.
   @graph_perspectives ["published", "drafts"]
-  alias BarkparkWeb.TasksController.{CountScope, Params}
+  alias BarkparkWeb.TasksController.{CountScope, OverrideGate, Params}
 
   import BarkparkWeb.ScopeHelpers, only: [scope_opts: 1]
 
@@ -916,7 +916,8 @@ defmodule BarkparkWeb.TasksController do
   def claim(conn, params) do
     case params["worker_id"] do
       worker_id when is_binary(worker_id) and byte_size(worker_id) > 0 ->
-        with {:ok, order} <- Params.parse_ready_order(params["order"]),
+        with :ok <- OverrideGate.check(conn, :claim, params),
+             {:ok, order} <- Params.parse_ready_order(params["order"]),
              {:ok, priming_start} <- flight_recorder_param(params, "priming_start") do
           opts =
             []
@@ -968,6 +969,9 @@ defmodule BarkparkWeb.TasksController do
         else
           {:error, :invalid_ready_order} ->
             bad_request(conn, "order must be closure_nearest when set")
+
+          {:error, :override_requires_admin, sent} ->
+            OverrideGate.refuse(conn, :claim, sent)
 
           {:error, code} when is_atom(code) ->
             flight_recorder_refusal(conn, code)
@@ -1140,7 +1144,8 @@ defmodule BarkparkWeb.TasksController do
   def claim_by_id(conn, %{"doc_id" => doc_id} = params) do
     case params["worker_id"] do
       worker_id when is_binary(worker_id) and byte_size(worker_id) > 0 ->
-        with {:ok, priming_start} <- flight_recorder_param(params, "priming_start") do
+        with :ok <- OverrideGate.check(conn, :claim_by_id, params),
+             {:ok, priming_start} <- flight_recorder_param(params, "priming_start") do
           # `resources` rides as a JSON list (curl) or a comma-separated string
           # (the bp `--set resources=a.go,b.go` path) — Tasks normalizes both.
           opts =
@@ -1251,7 +1256,11 @@ defmodule BarkparkWeb.TasksController do
               |> json(%{ok: false, reason: Params.reason_to_string(reason)})
           end
         else
-          {:error, code} when is_atom(code) -> flight_recorder_refusal(conn, code)
+          {:error, :override_requires_admin, sent} ->
+            OverrideGate.refuse(conn, :claim_by_id, sent)
+
+          {:error, code} when is_atom(code) ->
+            flight_recorder_refusal(conn, code)
         end
 
       _ ->
@@ -1464,6 +1473,7 @@ defmodule BarkparkWeb.TasksController do
          # honesty gate, so a refused close touches no row and the rev is
          # unchanged by construction rather than by inspection.
          {:ok, context_compact} <- flight_recorder_param(params, "context_compact"),
+         :ok <- OverrideGate.check(conn, :close, params),
          {:ok, task} <- find_task_by_doc_id(doc_id, conn) do
       opts =
         [observed_epoch: observed_epoch]
@@ -1575,6 +1585,9 @@ defmodule BarkparkWeb.TasksController do
 
       {:error, :invalid_criteria, msg} ->
         bad_request(conn, msg)
+
+      {:error, :override_requires_admin, sent} ->
+        OverrideGate.refuse(conn, :close, sent)
 
       # A malformed land digest is a TYPED refusal that NAMES THE FIELD, not a
       # bare 400: the caller has to be able to tell "my `landed` map is the
@@ -2013,6 +2026,7 @@ defmodule BarkparkWeb.TasksController do
          # direct POST, the same argument that put the merge-gate verdict itself
          # on this side of the wire.
          {:ok, merge_gated} <- Params.stamp_merge_gated(params),
+         :ok <- OverrideGate.check(conn, :stamp, params),
          {:ok, task} <- find_task_by_doc_id(doc_id, conn) do
       opts =
         [observed_epoch: observed_epoch, criterion: index, outcome: outcome]
@@ -2058,6 +2072,9 @@ defmodule BarkparkWeb.TasksController do
 
       {:error, :invalid_stamp, msg} ->
         bad_request(conn, msg)
+
+      {:error, :override_requires_admin, sent} ->
+        OverrideGate.refuse(conn, :stamp, sent)
 
       {:error, :not_found} ->
         not_found(conn, "task not found")
