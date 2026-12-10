@@ -10,7 +10,8 @@ defmodule BarkparkWeb.AppTokenMintForOtherTest do
   nothing. Minting for yourself is unchanged.
 
   Every mint also records whether its owner user minted it
-  (`api_tokens.self_minted`).
+  (`api_tokens.self_minted`): only a mint for the bearer's own owner user, by
+  a bearer that is itself self-minted, comes out true.
 
   `async: false`: the allowlist is node-global Application env.
   """
@@ -180,7 +181,8 @@ defmodule BarkparkWeb.AppTokenMintForOtherTest do
 
     test "a user's own admin token mints for that user's own email anywhere it is seated",
          ctx do
-      {raw, _} = admin!(ctx.default.id, owner_user_id: ctx.owner.id)
+      {raw, bearer} = admin!(ctx.default.id, owner_user_id: ctx.owner.id)
+      refute bearer.self_minted
 
       body =
         mint(raw, %{email: String.upcase(ctx.owner.email), workspace: ctx.ws.slug})
@@ -188,7 +190,25 @@ defmodule BarkparkWeb.AppTokenMintForOtherTest do
 
       row = row!(body["token"])
       assert row.owner_user_id == ctx.owner.id
-      assert row.self_minted
+      # The bearer was minted for the owner by someone else, so its mint is not
+      # self-minted either.
+      refute row.self_minted
+    end
+
+    test "a mint for the bearer's own user is self-minted only when the bearer is", ctx do
+      for minted_by <- [ctx.owner.id, nil] do
+        {raw, bearer} =
+          admin!(ctx.default.id, owner_user_id: ctx.owner.id, minted_by_user_id: minted_by)
+
+        assert bearer.self_minted == (minted_by == ctx.owner.id)
+
+        body =
+          mint(raw, %{email: ctx.owner.email, workspace: ctx.ws.slug}) |> json_response(201)
+
+        row = row!(body["token"])
+        assert row.owner_user_id == ctx.owner.id
+        assert row.self_minted == bearer.self_minted
+      end
     end
 
     test "a user's own admin token is still refused for someone else's email", ctx do
@@ -202,7 +222,7 @@ defmodule BarkparkWeb.AppTokenMintForOtherTest do
   end
 
   describe "self_minted on rotation" do
-    test "a successor keeps its predecessor's value, whoever rotates it", ctx do
+    test "a token that rotates itself passes its value on", ctx do
       for minted_by <- [ctx.owner.id, nil] do
         {_raw, old} = admin!(ctx.ws.id, owner_user_id: ctx.owner.id, minted_by_user_id: minted_by)
         assert old.self_minted == (minted_by == ctx.owner.id)
@@ -211,6 +231,22 @@ defmodule BarkparkWeb.AppTokenMintForOtherTest do
         {:ok, {_new_raw, successor, _old}} = Auth.rotate_token(old.id, old, grace_seconds: 0)
         assert successor.owner_user_id == ctx.owner.id
         assert successor.self_minted == old.self_minted
+      end
+    end
+
+    test "a successor is self-minted only when the rotating token is too", ctx do
+      for minted_by <- [nil, ctx.owner.id] do
+        {_raw, actor} =
+          admin!(ctx.ws.id, owner_user_id: ctx.owner.id, minted_by_user_id: minted_by)
+
+        {_raw, old} =
+          admin!(ctx.ws.id, owner_user_id: ctx.owner.id, minted_by_user_id: ctx.owner.id)
+
+        assert old.self_minted
+
+        {:ok, {_new_raw, successor, _old}} = Auth.rotate_token(old.id, actor, grace_seconds: 0)
+        assert successor.owner_user_id == ctx.owner.id
+        assert successor.self_minted == actor.self_minted
       end
     end
   end

@@ -52,7 +52,7 @@ defmodule BarkparkWeb.HostExecutionGate do
       (`Tenancy.Auth.workspace_admin?/2`), and for an api token whose
       `owner_user_id` holds the OWNER seat there AND that the owner minted for
       itself (`self_minted`: the session self-mint, or an app-token mint by
-      the owner's own token). A token someone else minted for the owner is
+      the owner's own self-minted token; `Barkpark.Auth.SelfMinted`). A token someone else minted for the owner is
       not the owner's own token and gets nothing from that second arm; nor
       does a row from before `self_minted` was recorded. A Connector (chat)
       token is minted with no `owner_user_id`, so it gets nothing from that

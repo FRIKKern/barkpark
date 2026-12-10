@@ -48,6 +48,7 @@ defmodule BarkparkWeb.AppTokenController do
   plug(BarkparkWeb.Plugs.RefuseScopedAdminToken when action != :delete_current)
 
   alias Barkpark.{Accounts, Audit, Auth, RateLimiter, Sso, Tenancy}
+  alias Barkpark.Auth.SelfMinted
   alias Barkpark.Tenancy.Auth, as: TenancyAuth
   alias BarkparkWeb.ErrorResponse
 
@@ -529,9 +530,10 @@ defmodule BarkparkWeb.AppTokenController do
       case Auth.create_token(raw, label, dataset, permissions, workspace.id,
              class: :app,
              owner_user_id: user.id,
-             # The bearer's own user, if it has one: the row is `self_minted`
-             # only when that is the user the token is for.
-             minted_by_user_id: conn.assigns.api_token.owner_user_id,
+             # The bearer's own user, only when the bearer is itself
+             # self-minted: the row is `self_minted` only when that is the
+             # user the token is for.
+             minted_by_user_id: SelfMinted.minted_by(conn.assigns.api_token),
              dataset_bound: dataset_named?(params),
              actor: conn.assigns.api_token
            ) do
@@ -769,8 +771,9 @@ defmodule BarkparkWeb.AppTokenController do
   # Default workspace) is NOT enough here on its own. The refusal is the same
   # 422 as an unresolvable workspace, as `may_mint_into/2` answers.
   #
-  # Minting for yourself (the bearer's own owner user) is unchanged, and it is
-  # the only mint whose token comes out `self_minted`.
+  # Minting for yourself (the bearer's own owner user) is unchanged. Only such
+  # a mint by a bearer that is itself self-minted comes out `self_minted`
+  # (`Barkpark.Auth.SelfMinted.minted_by/1`).
   defp may_mint_for_user(bearer, email, %{id: ws_id}) do
     cond do
       own_user?(bearer, email) -> :ok

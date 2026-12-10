@@ -2637,8 +2637,7 @@ defmodule Barkpark.Tenancy.WorkspaceBundle do
           "DO NOTHING"
 
         updatable ->
-          "DO UPDATE SET " <>
-            (updatable |> Enum.map(&"#{qi(&1)} = EXCLUDED.#{qi(&1)}") |> Enum.join(", "))
+          "DO UPDATE SET " <> LocalOnly.update_set(table, updatable, &qi/1)
       end
 
     Repo.query!(

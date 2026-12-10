@@ -65,10 +65,11 @@ defmodule Barkpark.Auth.ApiToken do
     # `bp access claim` / `bp access mine` carries a user identity.
     belongs_to :owner_user, Barkpark.Accounts.User, type: :binary_id
 
-    # True only when `owner_user` minted this token for itself: the session
-    # self-mint, or an app-token mint whose bearer belongs to the same user.
-    # Set at mint time from the base struct, never cast, so no request param
-    # can set it. Rows from before the column read false.
+    # True only when `owner_user` minted this token for itself, through a
+    # credential of its own (`Barkpark.Auth.SelfMinted`). Set from the base
+    # struct when the row is written, never cast, so no request param can set
+    # it; a workspace bundle never carries it. Rows from before the column
+    # read false.
     field :self_minted, :boolean, default: false
 
     belongs_to :workspace, Barkpark.Tenancy.Workspace, type: :binary_id

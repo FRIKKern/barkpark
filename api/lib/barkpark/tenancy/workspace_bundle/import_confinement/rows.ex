@@ -37,7 +37,7 @@ defmodule Barkpark.Tenancy.WorkspaceBundle.ImportConfinement.Rows do
   alias Barkpark.Tenancy.{Members, Membership}
   alias Barkpark.Tenancy.Workspace
   alias Barkpark.Tenancy.WorkspaceBundle
-  alias Barkpark.Tenancy.WorkspaceBundle.{Catalog, DefaultSeat, InvalidBundleError}
+  alias Barkpark.Tenancy.WorkspaceBundle.{Catalog, DefaultSeat, InvalidBundleError, LocalOnly}
 
   @user_tables ~w(api_tokens token_sessions workspace_memberships)
   @user_key {__MODULE__, :withheld_user_rows}
@@ -309,7 +309,7 @@ defmodule Barkpark.Tenancy.WorkspaceBundle.ImportConfinement.Rows do
         do: changed_roles!(tmp, keys),
         else: []
 
-    %{num_rows: written} = insert!(table, col_list, tmp, upsert_clause(keys, cols))
+    %{num_rows: written} = insert!(table, col_list, tmp, upsert_clause(table, keys, cols))
     {written, changes}
   end
 
@@ -437,11 +437,11 @@ defmodule Barkpark.Tenancy.WorkspaceBundle.ImportConfinement.Rows do
     {tmp, col_list}
   end
 
-  defp upsert_clause(keys, cols) do
+  defp upsert_clause(table, keys, cols) do
     action =
       case cols -- keys do
         [] -> "DO NOTHING"
-        upd -> "DO UPDATE SET " <> Enum.map_join(upd, ", ", &"#{qi(&1)} = EXCLUDED.#{qi(&1)}")
+        upd -> "DO UPDATE SET " <> LocalOnly.update_set(table, upd, &qi/1)
       end
 
     "ON CONFLICT (#{Enum.map_join(keys, ", ", &qi/1)}) #{action}"

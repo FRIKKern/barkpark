@@ -276,14 +276,39 @@ defmodule BarkparkWeb.ChatRegisteredHostSeatTest do
 
   test "an app token the owner minted for itself creates and sends",
        %{ws: ws, host: host, owner_user: owner_user} do
-    {own_admin_raw, _} =
-      mint!(["read", "write", "admin"], default_workspace_id!(), owner_user_id: owner_user.id)
+    {own_admin_raw, own_admin} =
+      mint!(["read", "write", "admin"], default_workspace_id!(),
+        owner_user_id: owner_user.id,
+        minted_by_user_id: owner_user.id
+      )
+
+    assert own_admin.self_minted
 
     raw = mint_app_token!(own_admin_raw, owner_user.email, ws)
     {:ok, token} = Auth.verify_token(raw)
     assert token.owner_user_id == owner_user.id
+    assert token.self_minted
 
     assert_drives!(raw, token, host)
+  end
+
+  test "an app token minted through a token someone else minted for the owner is not the owner's own",
+       %{ws: ws, host: host, owner_user: owner_user} do
+    {bearer_raw, bearer} =
+      mint!(["read", "write", "admin"], default_workspace_id!(), owner_user_id: owner_user.id)
+
+    refute bearer.self_minted
+
+    raw = mint_app_token!(bearer_raw, owner_user.email, ws)
+    {:ok, token} = Auth.verify_token(raw)
+    assert token.owner_user_id == owner_user.id
+    refute token.self_minted
+
+    assert HostExecutionGate.authorize_turn(token, host_session(ws)) ==
+             {:error, :host_admin_required}
+
+    assert refused?(create(raw, host_body(host)))
+    assert sessions_on(host) == 0
   end
 
   test "the owner's own personal access token passes the gate",
