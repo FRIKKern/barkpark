@@ -6,5 +6,5 @@
 # scripts/toolchain-drift-check.sh reds when they part. asdf only reads files
 # named exactly `.tool-versions`, so no box ever resolves this one.
 # Owners and consumers: scripts/toolchain-owners.tsv.
-erlang 27.3.4.13
+erlang 27.3.4.16
 elixir 1.18.4-otp-27
