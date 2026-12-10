@@ -2816,13 +2816,6 @@ defmodule BarkparkCloud.Web.Router do
     end
   end
 
-  # DELETE /v1/barkparks/:id → 200 {ok: true} — remove an instance from the
-  # dashboard. Team-scoped: a wrong-team / nonexistent id is the same 404 (no
-  # existence leak). Guard: a LIVE managed box (host set) is NOT removable here —
-  # deleting only the registry row would strand a billed server (deprovisioning
-  # the actual box is a Go-worker follow-up). Failed / never-provisioned rows are
-  # safe to remove (a failed provision already tore its box down). 409 with a
-  # clear reason for the blocked live case.
   # DELETE /v1/barkparks/:id — remove an instance. Team-scoped (wrong-team /
   # nonexistent → 404, no existence leak). LIVE box (host set) → enqueue a
   # DEPROVISION job, 202 {status: "deprovisioning"} (the worker tears the real box
@@ -5608,53 +5601,8 @@ defmodule BarkparkCloud.Web.Router do
     end
   end
 
-  # A dedicated route keeps older control planes from treating a detach as
-  # ordinary removal and enqueueing provider teardown.
   delete "/v1/operator/barkparks/:id/registry" do
-    conn = Auth.require_platform_operator(conn, [])
-
-    if conn.halted do
-      conn
-    else
-      force_live = fetch_query_params(conn).query_params["force_live"] == "true"
-
-      result =
-        Accounts.audit(
-          %{actor_user_id: conn.assigns.current_user.id, action: "barkpark.deleted"},
-          fn -> Registry.detach_registry_only(conn.path_params["id"], force_live) end,
-          fn bp ->
-            %{
-              team_id: bp.team_id,
-              target_type: "barkpark",
-              target_id: bp.id,
-              metadata: %{name: bp.name, lane: "registry_only_detach", force_live: force_live}
-            }
-          end
-        )
-
-      case result do
-        {:ok, bp} ->
-          push_event(bp.team_id, "fleet")
-          push_event(bp.team_id, "audit")
-          json(conn, 200, %{ok: true, status: "removed"})
-
-        {:error, :not_found} ->
-          json(conn, 404, %{error: "not_found"})
-
-        {:error, :live_heartbeat} ->
-          json(conn, 409, %{
-            error: "live_heartbeat",
-            detail:
-              "This instance reported a heartbeat in the last 24 hours. Use --force-live to detach it."
-          })
-
-        {:error, :job_in_progress} ->
-          json(conn, 409, %{error: "job_in_progress"})
-
-        {:error, %Ecto.Changeset{} = cs} ->
-          json(conn, 422, %{error: "invalid", details: errors(cs)})
-      end
-    end
+    BarkparkCloud.Web.RegistryDetach.call(conn)
   end
 
   # POST /v1/operator/barkparks/:id/enable-apply → 202 {job_id} — re-run the
