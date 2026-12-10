@@ -63,6 +63,10 @@ jobs:
     # the UI — on the step below, where it cannot enter the workflow index.
     name: cp-ops operator command
     runs-on: ubuntu-latest
+    # #36455: the Production environment allows main only (deployment branch
+    # policy), so a dispatch from any other branch cannot reach DEPLOY_SSH_KEY
+    # once the key lives in the environment's secrets.
+    environment: production
     steps:
       - uses: actions/checkout@v7
 

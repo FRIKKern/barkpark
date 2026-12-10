@@ -25,7 +25,9 @@
 # sent, and compared against scripts/fixtures/cp-ops/golden.txt, which was
 # captured from the ORIGINAL workflow block (origin/main 6d6804020) before
 # the move; the one later delta is a `lineref-ok` hatch on a comment line in
-# box-migrate's remote body. An arm edit is a golden edit, in the same diff.
+# box-migrate's remote body, and the runner-side $SSH host-key options
+# (accept-new + /tmp/known -> yes + deploy/known_hosts, #36455). An arm edit is
+# a golden edit, in the same diff.
 #
 # ADDING AN ARM: a choice option in cp-ops.yml AND a case arm here AND a golden
 # row (scripts/cp-ops.test.sh --regen). The test reds on either half alone.
@@ -36,7 +38,11 @@ if [ "${CP_OPS_DRY_RUN:-}" != 1 ]; then
   printf '%s\n' "$DEPLOY_SSH_KEY" > /tmp/deploy_key
   chmod 600 /tmp/deploy_key
 fi
-SSH="ssh -i /tmp/deploy_key -o StrictHostKeyChecking=accept-new -o UserKnownHostsFile=/tmp/known"
+# Runner -> CP / guerrilla is pinned (#36455): deploy/known_hosts, relative to
+# the repo root this script cds to above. An unlisted host key is refused. The
+# nested CP -> managed-box hops below keep the CP's own known_hosts: that fleet is
+# provisioned dynamically, so it has no fixed key set to commit.
+SSH="ssh -i /tmp/deploy_key -o StrictHostKeyChecking=yes -o UserKnownHostsFile=deploy/known_hosts"
 case "$OP" in
   box-probe)
     # Fixed read-only diagnostics: disk, memory, docker state, units.
