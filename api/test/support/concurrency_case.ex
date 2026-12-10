@@ -34,10 +34,9 @@ defmodule Barkpark.ConcurrencyCase do
      write COMMITS**.
   3. **Every fixture lives under a per-test dataset string** handed to the
      test as `%{dataset: dataset}`, of the form `cxtest-<pid>-<n>`. `documents`,
-     `revisions`, `mutation_events` and `schema_definitions` all carry a
-     `dataset` column, so "everything this test created" is a PREDICATE
-     (`dataset = $1`), not a list someone has to remember to append to. An
-     enumeration is a snapshot; a predicate is a rule.
+     `revisions`, `mutation_events` and `schema_definitions` carry a
+     `dataset` column. Oban jobs such as the post-publish findability check
+     carry the dataset in their args. Teardown matches these rows by dataset.
   4. **`on_exit/1` purges that predicate and then RE-READS it**, raising if a
      single row survives. The purge runs BEFORE the mode is restored to
      `:manual`, because after that a query from this process would need a
@@ -129,7 +128,8 @@ defmodule Barkpark.ConcurrencyCase do
     {"documents", "dataset"},
     {"revisions", "dataset"},
     {"mutation_events", "dataset"},
-    {"schema_definitions", "dataset"}
+    {"schema_definitions", "dataset"},
+    {"oban_jobs", "args->>'dataset'"}
   ]
 
   @doc """
@@ -164,8 +164,8 @@ defmodule Barkpark.ConcurrencyCase do
         Repo.query!("ALTER TABLE revisions DISABLE TRIGGER revisions_immutable")
 
         try do
-          for {table, col} <- @purge_tables do
-            Repo.query!("DELETE FROM #{table} WHERE #{col} = $1", [dataset])
+          for {table, dataset_expr} <- @purge_tables do
+            Repo.query!("DELETE FROM #{table} WHERE #{dataset_expr} = $1", [dataset])
           end
         after
           Repo.query!("ALTER TABLE revisions ENABLE TRIGGER revisions_immutable")
@@ -180,8 +180,9 @@ defmodule Barkpark.ConcurrencyCase do
   are omitted, so `%{}` is the clean verdict.
   """
   def count_dataset_rows(dataset) do
-    for {table, col} <- @purge_tables,
-        %{rows: [[n]]} = Repo.query!("SELECT count(*) FROM #{table} WHERE #{col} = $1", [dataset]),
+    for {table, dataset_expr} <- @purge_tables,
+        %{rows: [[n]]} =
+          Repo.query!("SELECT count(*) FROM #{table} WHERE #{dataset_expr} = $1", [dataset]),
         n > 0,
         into: %{},
         do: {table, n}
