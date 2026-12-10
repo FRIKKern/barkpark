@@ -1,16 +1,9 @@
 <!-- doc-tier: agent | canonical-for: ci-workflow-venue-verdicts | budget: 2000tok -->
 # CI workflow venue verdicts
 
-Companion to `docs/ops/ci-cost-baseline.md` (method, totals, census). Policy: **a PR runs only what
-can block it or finishes under 60 s.** Owner of every verdict is lead-gates unless stated.
-
-**Do not optimise by duration.** Cost is `duration x frequency`; frequency spans three orders of
-magnitude here (1,428 to 0), duration one (3.82 to 0.05 min). Sorting by `min/exec` starts you on
-the cheapest half.
-
-`PR` is an exact census of **four days** (2026-08-30..09-02) — a count, never a workflow property:
-see the 2026-09-06 correction. `min/exec` is sampled from six recent PR runs, thin for anything that
-skips often. `push` counts live with the census in `ci-cost-baseline.md`.
+See `docs/ops/ci-cost-baseline.md` for the method, totals and push counts. Owner is lead-gates unless stated.
+A PR runs only work that can block it or finishes under 60 s. Prioritize cost by duration × frequency.
+`PR` counts 2026-08-30 through 09-02 (see the 2026-09-06 correction). `min/exec` uses six recent PR runs.
 
 | verdict | means |
 |---|---|
@@ -116,12 +109,10 @@ a paths-filtered leaf job name** — one that emits no check run on a filtered-o
 `bash scripts/recut-vendor-tarballs.sh`, then commit the re-cut `templates/*/vendor/*.tgz` and
 `templates/VENDOR-STAMP.json` **in the same PR**. A lane fenced out of `templates/**` cannot green it.
 
-## Release workflows updated 2026-12-10
+## Release workflows
 
-| workflow | venue now | owner |
-|---|---|---|
-| `cli-release-cadence.yml` | Daily at 09:14 UTC and manual dispatch. A red reports that the CLI needs a new release tag. | cli |
-| `engine-release.yml` | Manual dispatch and main pushes that change `scripts/engine/**` or the workflow, which pins Postgres. Builds and boots release artifacts. | cli |
+CLI cadence runs daily at 09:14 UTC and on demand. Engine release runs on demand and when
+`scripts/engine/**` or `engine-release.yml` changes on main. Both are advisory and owned by cli.
 
 ## The three that need words
 
