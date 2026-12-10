@@ -34,15 +34,15 @@ No app moves before the step written in [0004](docs/decisions/0004-ready-before-
 The daily news run fills this block from merged work that touches BarkUI. Nothing here is written by hand.
 
 <!-- news:start -->
+**Wednesday 9 December.** BarkUI buttons, password toggles and number steppers keep labels and icons readable as light and dark schemes change. One showroom page now combines the browser results for every component, and checks name overlap or timeouts when a demo fails. [The full day](../../../docs/news/2026-12-09.md)
+- **Readable controls:** Switch labels and fills together, keep pressed fills visibly tinted, and measure painted colors. ([#36182](https://github.com/FRIKKern/barkpark/pull/36182), [#36266](https://github.com/FRIKKern/barkpark/pull/36266), [#36283](https://github.com/FRIKKern/barkpark/pull/36283), [#36184](https://github.com/FRIKKern/barkpark/pull/36184), [#36217](https://github.com/FRIKKern/barkpark/pull/36217), [#36188](https://github.com/FRIKKern/barkpark/pull/36188))
+- **One showroom report:** See every component on one proof page and identify paint from neighboring stages. ([#36258](https://github.com/FRIKKern/barkpark/pull/36258), [#36170](https://github.com/FRIKKern/barkpark/pull/36170), [#36291](https://github.com/FRIKKern/barkpark/pull/36291))
+- **Browser checks:** Check slider orientation and scroll behavior, put deadlines on stalled pages, and trim work on unrelated changes. ([#36219](https://github.com/FRIKKern/barkpark/pull/36219), [#36166](https://github.com/FRIKKern/barkpark/pull/36166), [#36295](https://github.com/FRIKKern/barkpark/pull/36295), [#36320](https://github.com/FRIKKern/barkpark/pull/36320), [#36316](https://github.com/FRIKKern/barkpark/pull/36316))
+
 **Tuesday 8 December.** 14 merges touched BarkUI. Status chips choose light or dark text to reach 4.5:1, and the component checks measure checkbox and radio marks against a 3:1 floor. Desk tools share navigation that carries the active workspace, dataset and view. [The full day](../../../docs/news/2026-12-08.md)
 - **Contrast and controls:** Measure the marks on filled controls and compare the live checkbox with its checked example. ([#33263](https://github.com/FRIKKern/barkpark/pull/33263), [#36168](https://github.com/FRIKKern/barkpark/pull/36168), [#36169](https://github.com/FRIKKern/barkpark/pull/36169), [#36167](https://github.com/FRIKKern/barkpark/pull/36167))
 - **Navigation and defaults:** Switch among Desk tools without losing scope. A base sheet gives Barkifacts defaults for text, tables, forms and code. ([#36239](https://github.com/FRIKKern/barkpark/pull/36239), [#36230](https://github.com/FRIKKern/barkpark/pull/36230))
 - **Component checks:** Run checks against the whole showroom and capture fractional screenshot crops from the full page. ([#36172](https://github.com/FRIKKern/barkpark/pull/36172), [#36220](https://github.com/FRIKKern/barkpark/pull/36220), [#36218](https://github.com/FRIKKern/barkpark/pull/36218))
-
-**Monday 7 December.** Six merged pull requests touched BarkUI. The component showroom can compare its first six React components with their web equivalents, and it uses self-hosted Geist, Geist Mono and Source Serif 4. Keyboard focus follows the shape of the controls, and the toolbar’s pressed style has browser coverage. [The full day](../../../docs/news/2026-12-07.md)
-- **Showroom:** Compare six React and web components and see the self-hosted typefaces. ([#36155](https://github.com/FRIKKern/barkpark/pull/36155), [#35484](https://github.com/FRIKKern/barkpark/pull/35484))
-- **Keyboard and checks:** Focus follows the control outline, the toolbar checks its held state, and the test launcher loads Playwright only when needed. ([#35903](https://github.com/FRIKKern/barkpark/pull/35903), [#36162](https://github.com/FRIKKern/barkpark/pull/36162), [#36161](https://github.com/FRIKKern/barkpark/pull/36161))
-- **News:** The previous edition refreshed the README. ([#36146](https://github.com/FRIKKern/barkpark/pull/36146))
 <!-- news:end -->
 
 ## Where things stand
@@ -54,11 +54,11 @@ The showroom is the one home for which parts exist and what is proven for each: 
 |---|---|
 | Skins in the sheet | 6: neutral, evergreen, charple, ember, fjord, iris |
 | Surfaces a part can sit on | 4: base, raised, sunken, inverse |
-| Colour names in the sheet | 15 `--ui-*` (UI SDK's), 216 `--bark-*` (BarkUI's own) |
+| Colour names in the sheet | 15 `--ui-*` (UI SDK's), 217 `--bark-*` (BarkUI's own) |
 | UI SDK | `@ui-sdk/core` and `@ui-sdk/web` 0.1.0-beta.10, pinned to that exact version |
 
-Read from the sheet and pnpm-workspace.yaml. Last changed on 2026-12-07.
-<!-- stamp: d05d222d110025ad -->
+Read from the sheet and pnpm-workspace.yaml. Last changed on 2026-12-10.
+<!-- stamp: 01c02585d5891153 -->
 <!-- status:end -->
 
 | ember, dark | fjord, light |
