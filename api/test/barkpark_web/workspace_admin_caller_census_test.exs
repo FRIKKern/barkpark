@@ -161,11 +161,19 @@ defmodule BarkparkWeb.WorkspaceAdminCallerCensusTest do
   test "the census reds on a new caller it has not classified" do
     src = """
     defmodule Barkpark.NewAdminSurface do
+      alias Barkpark.Auth.SeatTokens, as: ST
+
       @doc "`workspace_admin?/2` in a doc does not count."
       @spec allowed?(term(), binary()) :: boolean()
       def allowed?(token, ws_id), do: Barkpark.Tenancy.Auth.workspace_admin?(token, ws_id)
       defp sneaky(token, ws_id), do: TenancyAuth.workspace_admin_on_seat_route?(token, ws_id)
       defp held(token), do: Enum.filter([token], &SeatTokens.admin_seat?(&1, "admin", "ws"))
+      defp local_capture, do: &workspace_admin?/2
+      defp workspace_admin?(_token, _ws_id), do: false
+      defp remote_capture, do: &ST.admin_seat?/3
+      defp via_apply(args), do: apply(TenancyAuth, :workspace_admin?, args)
+      defp seat_via_apply(args), do: apply(ST, :admin_seat?, args)
+      defp aliased_seat(token, role, ws_id), do: ST.admin_seat?(token, role, ws_id)
       defp unrelated(conn, token), do: RequireAdmin.admin_seat?(conn, token)
     end
     """
@@ -173,15 +181,18 @@ defmodule BarkparkWeb.WorkspaceAdminCallerCensusTest do
     assert scan_source("barkpark/new_admin_surface.ex", src) == [
              {"barkpark/new_admin_surface.ex", :allowed?, :workspace_admin?},
              {"barkpark/new_admin_surface.ex", :sneaky, :workspace_admin_on_seat_route?},
-             {"barkpark/new_admin_surface.ex", :held, :admin_seat?}
+             {"barkpark/new_admin_surface.ex", :held, :admin_seat?},
+             {"barkpark/new_admin_surface.ex", :local_capture, :workspace_admin?},
+             {"barkpark/new_admin_surface.ex", :remote_capture, :admin_seat?},
+             {"barkpark/new_admin_surface.ex", :via_apply, :workspace_admin?},
+             {"barkpark/new_admin_surface.ex", :seat_via_apply, :admin_seat?},
+             {"barkpark/new_admin_surface.ex", :aliased_seat, :admin_seat?}
            ]
 
     refute Map.has_key?(@classified, {"barkpark/new_admin_surface.ex", :allowed?})
   end
 
   # ── the scan ──────────────────────────────────────────────────────────────
-
-  @predicates [:workspace_admin?, :workspace_admin_on_seat_route?]
 
   defp scan_lib do
     for path <- Path.wildcard(Path.join(@lib, "**/*.ex")),
@@ -206,27 +217,42 @@ defmodule BarkparkWeb.WorkspaceAdminCallerCensusTest do
        when kind in [:def, :defp] and body != [],
        do: {body, {def_name(head), calls}}
 
-  defp visit(path, {{:., _, [receiver, callee]}, _, args} = node, {fun, calls})
+  defp visit(path, {:&, _, [{:/, _, [{callee, _, context}, arity]}]} = node, {fun, calls})
+       when is_atom(callee) and is_atom(context) and is_integer(arity),
+       do: {node, {fun, record(path, fun, callee, arity, calls)}}
+
+  defp visit(
+         path,
+         {:&, _, [{:/, _, [{{:., _, [_, callee]}, _, []}, arity]}]} = node,
+         {fun, calls}
+       )
+       when is_integer(arity),
+       do: {node, {fun, record(path, fun, callee, arity, calls)}}
+
+  defp visit(path, {:apply, _, [_, callee, _]} = node, {fun, calls}) when is_atom(callee),
+    do: {node, {fun, record(path, fun, callee, :unknown, calls)}}
+
+  defp visit(path, {{:., _, [_, callee]}, _, args} = node, {fun, calls})
        when is_list(args),
-       do: {node, {fun, record(path, fun, receiver, callee, calls)}}
+       do: {node, {fun, record(path, fun, callee, length(args), calls)}}
 
   defp visit(path, {callee, _, args} = node, {fun, calls})
        when is_atom(callee) and is_list(args),
-       do: {node, {fun, record(path, fun, :local, callee, calls)}}
+       do: {node, {fun, record(path, fun, callee, length(args), calls)}}
 
   defp visit(_path, node, acc), do: {node, acc}
 
-  defp record(path, fun, receiver, callee, calls) do
-    if counted?(path, receiver, callee), do: [{path, fun, callee} | calls], else: calls
+  defp record(path, fun, callee, arity, calls) do
+    if counted?(callee, arity), do: [{path, fun, callee} | calls], else: calls
   end
 
-  defp counted?(_path, _receiver, callee) when callee in @predicates, do: true
+  defp counted?(callee, _arity)
+       when callee in [:workspace_admin?, :workspace_admin_on_seat_route?],
+       do: true
 
-  defp counted?(_path, {:__aliases__, _, parts}, :admin_seat?),
-    do: List.last(parts) == :SeatTokens
-
-  defp counted?(path, :local, :admin_seat?), do: path == "barkpark/auth/seat_tokens.ex"
-  defp counted?(_path, _receiver, _callee), do: false
+  # SeatTokens uses arity 3. RequireAdmin and Studio.Caps use arities 2 and 1.
+  defp counted?(:admin_seat?, arity), do: arity in [3, :unknown]
+  defp counted?(_callee, _arity), do: false
 
   defp def_name({:when, _, [head | _]}), do: def_name(head)
   defp def_name({name, _, _}) when is_atom(name), do: name

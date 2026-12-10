@@ -3,6 +3,8 @@ defmodule BarkparkWeb.ScopedAdminTokenRouteCoverageTest do
 
   alias BarkparkWeb.Router
 
+  @api Path.expand("../..", __DIR__)
+  @router "lib/barkpark_web/router.ex"
   @scope "/w/:workspace_slug/p/:project_slug"
   @allowed MapSet.new([
              {:post, "/v1/schemas/:dataset"},
@@ -41,15 +43,38 @@ defmodule BarkparkWeb.ScopedAdminTokenRouteCoverageTest do
       assert MapSet.disjoint?(refused, allowed), "#{pipe} overlaps the allowlist"
     end
 
-    router = File.read!(Path.expand("../../lib/barkpark_web/router.ex", __DIR__))
+    router = File.read!(Path.join(@api, @router))
 
-    assert [_] = Regex.scan(~r/seat: :admit/, router)
+    assert seat_admissions(@api) == [@router]
 
     assert router =~
              ~r/pipeline :scoped_seat_admin do\s+plug\(BarkparkWeb\.Plugs\.RequireToken\)\s+plug\(BarkparkWeb\.Plugs\.RequireWorkspaceRole, seat: :admit\)/
 
     assert router =~
              ~r/pipeline :scoped_roster_admin do\s+plug\(BarkparkWeb\.Plugs\.RefuseScopedAdminToken\)/
+  end
+
+  @tag :tmp_dir
+  test "the source scan finds seat admission outside the router", %{tmp_dir: api} do
+    paths = ["lib/extra_plug.ex", "priv/plugins/example/lib/nested/extra_plug.ex"]
+
+    for path <- paths do
+      file = Path.join(api, path)
+      File.mkdir_p!(Path.dirname(file))
+      File.write!(file, "plug(BarkparkWeb.Plugs.RequireWorkspaceRole, seat: :admit)")
+    end
+
+    assert seat_admissions(api) == paths
+  end
+
+  defp seat_admissions(api) do
+    for glob <- ["lib/**/*.ex", "priv/plugins/**/lib/**/*.ex"],
+        file <- Path.wildcard(Path.join(api, glob)),
+        relative = Path.relative_to(file, api),
+        ast = Code.string_to_quoted!(File.read!(file), file: relative),
+        {:seat, :admit} <- Macro.prewalker(ast) do
+      relative
+    end
   end
 
   defp pipes(route) do
