@@ -10,8 +10,7 @@ defmodule BarkparkWeb.HostExecutionGate do
   (`RequirePlatformOperator`).
 
   An INSTANCE PRINCIPAL is: when the platform operator allowlist
-  (`BARKPARK_OPERATOR_EMAILS` / `BARKPARK_OPERATOR_TOKEN_IDS`) is armed, only a
-  principal it names; when it is unset (single-tenant), an `admin` token of the
+  (`BARKPARK_OPERATOR_TOKEN_IDS`) is armed, only a token it names; when it is unset (single-tenant), an `admin` token of the
   Default workspace or of no workspace, an owner/admin of the Default workspace,
   or a chat token bound to the Default workspace (only a Default admin can mint
   one). An `admin` token of any other workspace is not one.
@@ -182,12 +181,7 @@ defmodule BarkparkWeb.HostExecutionGate do
     end
   end
 
-  @doc "True when the platform operator allowlist names at least one principal."
+  @doc "True when the platform operator allowlist is armed (`RequirePlatformOperator.armed?/0`)."
   @spec allowlist_armed?() :: boolean()
-  def allowlist_armed? do
-    case RequirePlatformOperator.allowlist() do
-      %{emails: [], token_ids: []} -> false
-      _ -> true
-    end
-  end
+  def allowlist_armed?, do: RequirePlatformOperator.armed?()
 end

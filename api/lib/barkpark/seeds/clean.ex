@@ -255,8 +255,7 @@ defmodule Barkpark.Seeds.Clean do
     end)
   end
 
-  # This token has no owner user, so BARKPARK_OPERATOR_EMAILS can never match
-  # it. Once the operator allowlist is armed, its row id on
+  # Once the operator allowlist is armed, this token's row id on
   # BARKPARK_OPERATOR_TOKEN_IDS is the only way it reaches the operator routes
   # (`bp org`, secrets, self-update). The id is not a secret; printing it here
   # means nobody has to find it with SQL.
