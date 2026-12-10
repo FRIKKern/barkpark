@@ -489,6 +489,43 @@ defmodule Barkpark.Plugins.Barkifact.FilesTest do
     assert {:ok, _} = Blobstore.stat_blob(ref)
   end
 
+  test "a failed Barkifact purge job insert rolls back dataset teardown", ctx do
+    {:ok, dataset} =
+      Tenancy.create_dataset(ctx.dataset.project_id, %{slug: "preview", name: "Preview"})
+
+    {:ok, post} =
+      Content.create_document("post", %{"title" => "Keep this post"}, dataset.slug,
+        workspace_id: ctx.workspace.id,
+        project_id: dataset.project_id
+      )
+
+    ctx = %{ctx | dataset: dataset, root: ctx.root <> "?dataset=" <> dataset.slug}
+    receipt = publish(ctx, [binary("b.bin", <<1, 2, 3>>)])
+    barkifact = document(ctx, receipt)
+    [%{"assetRef" => ref}] = stored_files(ctx, receipt)
+
+    # Oban's job changeset recognizes priority_range and returns an insert error.
+    Repo.query!("""
+    ALTER TABLE oban_jobs
+      ADD CONSTRAINT priority_range
+        CHECK (worker <> 'Barkpark.Plugins.Barkifact.PurgeJob') NOT VALID
+    """)
+
+    assert {:error, {:halted, "could not queue Barkifact file cleanup"}} =
+             Tenancy.delete_dataset(dataset)
+
+    assert Repo.get(Tenancy.Dataset, dataset.id)
+    assert Repo.get(Document, post.id)
+    assert Repo.get(Document, barkifact.id)
+    refute_enqueued(worker: PurgeJob)
+    assert {:ok, _} = Blobstore.stat_blob(ref)
+
+    Repo.query!("ALTER TABLE oban_jobs DROP CONSTRAINT priority_range")
+
+    assert {:ok, _} = Tenancy.delete_dataset(dataset)
+    assert_enqueued(worker: PurgeJob, args: %{"dataset_id" => dataset.id})
+  end
+
   test "OpenAPI documents base64 input, the caps and their error codes" do
     spec = Barkpark.Api.OpenApi.spec()
     schemas = spec["components"]["schemas"]
