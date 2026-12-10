@@ -651,7 +651,7 @@ defmodule BarkparkWeb.MediaShareImportDropTest do
     assert share_get(ds, token).status == 200
   end
 
-  defp share_get(ds, token), do: build_conn() |> get("/v1/media/#{ds}/share/#{token}")
+  defp share_get(ds, token), do: scoped_conn() |> get("/v1/media/#{ds}/share/#{token}")
 
   # The bundle as a copy of its content in a NEW workspace: every row id and
   # the workspace's slug replaced, as an admin could build one by hand. Only

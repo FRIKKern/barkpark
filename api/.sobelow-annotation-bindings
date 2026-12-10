@@ -170,6 +170,7 @@ lib/barkpark/tenancy/workspace_bundle/archive.ex	unpack_to_dir
 lib/barkpark/tenancy/workspace_bundle/dataset_remap.ex	reference_counts!
 lib/barkpark/tenancy/workspace_bundle/dataset_remap.ex	tenancy_counts!
 lib/barkpark/tenancy/workspace_bundle/import_confinement.ex	carried_columns
+lib/barkpark/tenancy/workspace_bundle/import_confinement.ex	carries_bytes?
 lib/barkpark/tenancy/workspace_bundle/import_confinement.ex	read_operator_columns
 lib/barkpark/tenancy/workspace_bundle/import_confinement.ex	release!
 lib/barkpark/tenancy/workspace_bundle/import_confinement.ex	settle_workspace_row!
@@ -181,7 +182,9 @@ lib/barkpark/tenancy/workspace_bundle/import_confinement/rows.ex	import_member!
 lib/barkpark/tenancy/workspace_bundle/import_confinement/rows.ex	insert!
 lib/barkpark/tenancy/workspace_bundle/import_confinement/rows.ex	prepare_seats!
 lib/barkpark/tenancy/workspace_bundle/import_confinement/rows.ex	refuse_if!
+lib/barkpark/tenancy/workspace_bundle/import_confinement/rows.ex	refuse_rows!
 lib/barkpark/tenancy/workspace_bundle/import_confinement/rows.ex	restore_seats!
+lib/barkpark/tenancy/workspace_bundle/import_confinement/rows.ex	restore_tokens!
 lib/barkpark/tenancy/workspace_bundle/import_confinement/rows.ex	stage_member!
 lib/barkpark/tenancy/workspace_bundle/janitor.ex	disown
 lib/barkpark/tenancy/workspace_bundle/janitor.ex	os_process_alive?
