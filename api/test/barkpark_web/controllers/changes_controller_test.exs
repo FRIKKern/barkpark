@@ -15,6 +15,7 @@ defmodule BarkparkWeb.ChangesControllerTest do
 
   import Barkpark.RateLimiterSandbox
   import Barkpark.TenancyFixtures
+  import Ecto.Query, only: [from: 2]
 
   alias Barkpark.{Accounts, Auth, Content}
   alias Barkpark.Content.CallerContext
@@ -293,7 +294,7 @@ defmodule BarkparkWeb.ChangesControllerTest do
         )
 
       {user_a, session_a} = member!(ctx.ws_a)
-      {_user_b, session_b} = member!(ctx.ws_a)
+      {user_b, session_b} = member!(ctx.ws_a)
       owner = scope(ctx.ws_a, ctx.proj_a) ++ [caller_context: CallerContext.from_user(user_a.id)]
 
       for id <- ["secret-del", "secret-pub"] do
@@ -303,7 +304,7 @@ defmodule BarkparkWeb.ChangesControllerTest do
       {:ok, _} = Content.delete_document("drafts.secret-del", "note", @dataset, owner)
       {:ok, _} = Content.publish_document("secret-pub", "note", @dataset, owner)
 
-      %{session_a: session_a, session_b: session_b}
+      %{session_a: session_a, session_b: session_b, user_b: user_b}
     end
 
     test "another member sees none of the owner's deletes or publishes", ctx do
@@ -319,6 +320,48 @@ defmodule BarkparkWeb.ChangesControllerTest do
       assert %{"deleted" => true} = by_id(a, "drafts.secret-del")
       assert %{"deleted" => true} = by_id(a, "drafts.secret-pub")
       assert %{"deleted" => false} = by_id(a, "secret-pub")
+    end
+
+    test "an UNOWNED owner_scoped row's delete reaches every member, on /changes and on listen",
+         ctx do
+      # A service token writes with no user behind it, so the row is unowned
+      # (owner_id NULL), which scope_to_owner/2 shows every member.
+      mutate = fn body ->
+        ctx.tok_a
+        |> as()
+        |> post(
+          "/w/#{ctx.ws_a.slug}/p/#{ctx.proj_a.slug}/v1/data/mutate/#{@dataset}",
+          Jason.encode!(%{"mutations" => [body]})
+        )
+        |> json_response(200)
+      end
+
+      mutate.(%{"create" => %{"_id" => "shared-note", "_type" => "note", "title" => "s"}})
+
+      # Positive control: B reads the live row.
+      assert %{"deleted" => false} =
+               by_id(changes(ctx.session_b, ctx.ws_a, ctx.proj_a), "drafts.shared-note")
+
+      mutate.(%{"delete" => %{"id" => "drafts.shared-note", "type" => "note"}})
+
+      # /changes: B learns of the delete; an offline copy does not live on.
+      assert %{"deleted" => true} =
+               by_id(changes(ctx.session_b, ctx.ws_a, ctx.proj_a), "drafts.shared-note")
+
+      # listen: the stored delete event reaches B through the same chokepoint.
+      ev =
+        Barkpark.Repo.one!(
+          from(e in Barkpark.Content.MutationEvent,
+            where: e.doc_id == "drafts.shared-note" and e.mutation == "delete"
+          )
+        )
+
+      assert ev.owner_recorded == true and is_nil(ev.owner_id)
+      b_ctx = CallerContext.from_user(ctx.user_b.id)
+      b_scope = scope(ctx.ws_a, ctx.proj_a) ++ [caller_context: b_ctx]
+
+      assert %{"_id" => "drafts.shared-note"} =
+               BarkparkWeb.ListenController.redacted_result(ev, @dataset, b_ctx, b_scope)
     end
 
     test "a token that sees every owner sees all three", ctx do

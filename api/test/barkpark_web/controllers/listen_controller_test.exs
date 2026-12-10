@@ -321,7 +321,14 @@ defmodule BarkparkWeb.ListenControllerTest do
     test "a genuine delete (row gone) of an owner_scoped doc reaches its owner, and no one else",
          %{user_a: a, user_b: b} do
       snapshot = %{"_id" => "drafts.gone-owned", "_type" => @owned_type, "title" => "G"}
-      ev = %{doc_id: "drafts.gone-owned", type: @owned_type, document: snapshot, owner_id: a}
+
+      ev = %{
+        doc_id: "drafts.gone-owned",
+        type: @owned_type,
+        document: snapshot,
+        owner_id: a,
+        owner_recorded: true
+      }
 
       as = fn user ->
         ListenController.redacted_result(
@@ -341,16 +348,33 @@ defmodule BarkparkWeb.ListenControllerTest do
                "title"
              ] == "G"
 
-      # An event from before mutation_events.owner_id existed: owner unknown,
-      # so only the see-all caller gets it (fail closed).
-      legacy = Map.delete(ev, :owner_id)
+      # A recorded nil owner is an UNOWNED row: every member gets its delete,
+      # as scope_to_owner/2 shows every member the live row.
+      unowned = %{ev | owner_id: nil}
 
       assert ListenController.redacted_result(
-               legacy,
+               unowned,
                @dataset,
-               CallerContext.from_user(a),
-               caller_context: CallerContext.from_user(a)
-             ) == :drop
+               CallerContext.from_user(b),
+               caller_context: CallerContext.from_user(b)
+             )["title"] == "G"
+
+      # An event from before mutation_events.owner_recorded existed: owner
+      # unknown, so only the see-all caller gets it (fail closed).
+      legacy = ev |> Map.delete(:owner_id) |> Map.delete(:owner_recorded)
+
+      for user <- [a, b] do
+        assert ListenController.redacted_result(
+                 legacy,
+                 @dataset,
+                 CallerContext.from_user(user),
+                 caller_context: CallerContext.from_user(user)
+               ) == :drop
+      end
+
+      assert ListenController.redacted_result(legacy, @dataset, admin(), caller_context: admin())[
+               "title"
+             ] == "G"
     end
   end
 

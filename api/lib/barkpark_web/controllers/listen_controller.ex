@@ -1070,15 +1070,17 @@ defmodule BarkparkWeb.ListenController do
   #     published twin) and the caller may not see the owner the event
   #     recorded (barkpark#36447 R2). Before this, any member received another
   #     member's tombstone: type, id and, for a publish, the published id.
-  #     `Scope.owner_visible?/2` is `scope_to_owner/2`'s rule for one row; an
-  #     event from before `mutation_events.owner_id` reads as owner-unknown and
-  #     only a caller who sees every owner gets it.
+  #     `Scope.owner_visible?/3` is `scope_to_owner/2`'s rule for one row: a
+  #     recorded nil owner is an unowned row every member sees; an event from
+  #     before `mutation_events.owner_recorded` is owner-unknown and only a
+  #     caller who sees every owner gets it.
   defp owner_scoped_denied?(event, dataset, scope) do
     Content.owner_scoped?(event.type, dataset, scope) and
       (EventLog.document_present?(event.doc_id, dataset) or
          not Barkpark.Content.Scope.owner_visible?(
            Keyword.get(scope, :caller_context),
-           Map.get(event, :owner_id)
+           Map.get(event, :owner_id),
+           Map.get(event, :owner_recorded, false) == true
          ))
   end
 
