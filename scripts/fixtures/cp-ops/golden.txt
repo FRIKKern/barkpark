@@ -208,16 +208,66 @@ root@guerrilla.example.invalid
 --- argv[2]
 -o
 --- argv[3]
-StrictHostKeyChecking=accept-new
+StrictHostKeyChecking=yes
 --- argv[4]
 -o
 --- argv[5]
-UserKnownHostsFile=/tmp/known
+UserKnownHostsFile=deploy/known_hosts
 --- argv[6]
 root@guerrilla.example.invalid
 --- argv[7]
 bash -c "$(cat)" guerrilla-operator-inventory
 --- stdin: scripts/cp-ops-operator-inventory.remote.sh (byte-identical)
+=== exit 0
+=== case guerrilla-agent-health-token/ok: op=guerrilla-agent-health-token [NEEDLE=$(ignored)] [UNIT=x;id]
+>>> ssh argc=8
+--- argv[0]
+-i
+--- argv[1]
+/tmp/deploy_key
+--- argv[2]
+-o
+--- argv[3]
+StrictHostKeyChecking=yes
+--- argv[4]
+-o
+--- argv[5]
+UserKnownHostsFile=deploy/known_hosts
+--- argv[6]
+root@guerrilla.example.invalid
+--- argv[7]
+
+      set -uo pipefail
+      S=/opt/barkpark/api/start.sh
+      F=/etc/barkpark/agent.health.token
+      if ! grep -Eq "^  agent-health-token\)$" "$S"; then
+        echo "REFUSED: $S has no agent-health-token arm (the checkout predates gh-36474); self-update guerrilla first. Nothing changed."
+        exit 1
+      fi
+      rc=0
+      out=$("$S" agent-health-token --file "$F" 2>&1) || rc=$?
+      shown=0; held=0
+      while IFS= read -r l; do
+        if [[ "$l" =~ ^Agent\ health\ token\ id:\ [0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$ ]] \
+          || [[ "$l" =~ ^Earlier\ agent\ health\ tokens\ revoked:\ [0-9]+\.$ ]]; then
+          echo "$l"; shown=$((shown + 1))
+        elif [ -n "$l" ]; then
+          held=$((held + 1))
+        fi
+      done <<< "$out"
+      unset out
+      echo "mint: exit $rc; $shown line(s) shown, $held other line(s) withheld"
+      [ "$rc" -eq 0 ] && [ "$shown" -eq 2 ] || { echo "MINT-FAILED: barkpark-agent not restarted"; exit 1; }
+      [ -s "$F" ] && [ "$(stat -c %a "$F")" = 600 ] || { echo "FILE-CHECK-FAILED: $F missing, empty or not 0600"; exit 1; }
+      echo "file: $F present, mode 600"
+      systemctl restart barkpark-agent || { echo "RESTART-FAILED: barkpark-agent"; exit 1; }
+      sleep 5
+      echo "barkpark-agent: $(systemctl is-active barkpark-agent 2>/dev/null)"
+      n=$(journalctl -u barkpark-agent --since "-1 min" --no-pager -o cat 2>/dev/null | grep -c "^barkpark-agent: health token \(read from\|from --health-token\)") || n=0
+      echo "agent startup lines naming a health token source in the last minute: $n"
+      echo guerrilla-agent-health-token complete
+    
+--- stdin: 0 bytes
 === exit 0
 === case site-runtime-install/ok: op=site-runtime-install [BOX_IP=10.0.0.7]
 >>> ssh argc=8

@@ -534,6 +534,64 @@ case "$OP" in
     fi
     exit "$inv_rc"
     ;;
+  guerrilla-agent-health-token)
+    # gh-36474. Replace guerrilla's dead agent health token with a
+    # HEALTH-ONLY one, minted by the box's own normal path
+    # (`api/start.sh agent-health-token`, Barkpark.Auth.InstanceHealthToken —
+    # the same command the provisioner's agentInstallStep runs), then restart
+    # barkpark-agent so it loads the file. Before this, the file held a
+    # REVOKED admin bearer and GET /v1/instance/site-deploy drew a 401 every
+    # beat (10,951 in the journal's window, run 48570824692).
+    #
+    # MUTATES exactly three things: one new api_tokens row (kind
+    # instance_health, permission instance:health, no owner), the file
+    # /etc/barkpark/agent.health.token (0600, temp file renamed into place),
+    # and earlier instance_health rows revoked AFTER the file is in place. No
+    # admin token is read, minted or revoked. Takes NO input: the remote
+    # body is a SINGLE-QUOTED literal, so nothing expands into it runner-side.
+    #
+    # NO SECRET IS EVER PRINTED. The token is generated, hashed and written
+    # on the box by the app; it is never on a command line, in an env var or
+    # on stdout. The mint's own output is captured and only lines of a FIXED
+    # SHAPE are echoed (the row id, the revoked count); anything else prints
+    # as a count of withheld lines. REFUSES, changing nothing, when the
+    # checkout predates the arm in api/start.sh (self-update guerrilla
+    # first). Verify afterwards with guerrilla-operator-inventory:
+    # agent_health_token_scope=instance_health, and the 401 count stops
+    # growing.
+    # shellcheck disable=SC2016 # the single quotes ARE the boundary: nothing expands runner-side
+    $SSH "root@${GUERRILLA_HOST}" '
+      set -uo pipefail
+      S=/opt/barkpark/api/start.sh
+      F=/etc/barkpark/agent.health.token
+      if ! grep -Eq "^  agent-health-token\)$" "$S"; then
+        echo "REFUSED: $S has no agent-health-token arm (the checkout predates gh-36474); self-update guerrilla first. Nothing changed."
+        exit 1
+      fi
+      rc=0
+      out=$("$S" agent-health-token --file "$F" 2>&1) || rc=$?
+      shown=0; held=0
+      while IFS= read -r l; do
+        if [[ "$l" =~ ^Agent\ health\ token\ id:\ [0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$ ]] \
+          || [[ "$l" =~ ^Earlier\ agent\ health\ tokens\ revoked:\ [0-9]+\.$ ]]; then
+          echo "$l"; shown=$((shown + 1))
+        elif [ -n "$l" ]; then
+          held=$((held + 1))
+        fi
+      done <<< "$out"
+      unset out
+      echo "mint: exit $rc; $shown line(s) shown, $held other line(s) withheld"
+      [ "$rc" -eq 0 ] && [ "$shown" -eq 2 ] || { echo "MINT-FAILED: barkpark-agent not restarted"; exit 1; }
+      [ -s "$F" ] && [ "$(stat -c %a "$F")" = 600 ] || { echo "FILE-CHECK-FAILED: $F missing, empty or not 0600"; exit 1; }
+      echo "file: $F present, mode 600"
+      systemctl restart barkpark-agent || { echo "RESTART-FAILED: barkpark-agent"; exit 1; }
+      sleep 5
+      echo "barkpark-agent: $(systemctl is-active barkpark-agent 2>/dev/null)"
+      n=$(journalctl -u barkpark-agent --since "-1 min" --no-pager -o cat 2>/dev/null | grep -c "^barkpark-agent: health token \(read from\|from --health-token\)") || n=0
+      echo "agent startup lines naming a health token source in the last minute: $n"
+      echo guerrilla-agent-health-token complete
+    '
+    ;;
   grant-forever)
     # UUID only — the rpc string below is built from validated parts.
     [[ "$TEAM" =~ ^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$ ]] \

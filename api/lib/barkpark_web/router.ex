@@ -1471,6 +1471,16 @@ defmodule BarkparkWeb.Router do
     plug(BarkparkWeb.Plugs.RequirePlatformOperator)
   end
 
+  # The on-box agent's health token (gh-36474, `Barkpark.Auth.InstanceHealthToken`).
+  # FIRST in the gate list of exactly two routes, GET /v1/instance/site-deploy
+  # and GET /v1/instance/request-stats; `AdmitInstanceHealthTest` reds on a
+  # third. It marks a request carrying that token, and RequireToken,
+  # RequireAdmin and RequirePlatformOperator let a marked request through. Any
+  # other request passes it untouched and meets the same gates as before.
+  pipeline :instance_health do
+    plug(BarkparkWeb.Plugs.AdmitInstanceHealth)
+  end
+
   # Bare /studio and / redirect to the session-resolved SCOPED Studio
   # (P3 cutover — see PageController.redirect_to_studio for the
   # resolution rule). The :soft_token pipeline supplies the optional
@@ -2598,7 +2608,7 @@ defmodule BarkparkWeb.Router do
   end
 
   scope "/v1", BarkparkWeb do
-    pipe_through([:api, :require_token, :scoped_roster_admin])
+    pipe_through([:api, :instance_health, :require_token, :scoped_roster_admin])
 
     # STAYS on `:require_token`, and it is the ONLY one of the three that may
     # (task-d7ac954aa57aa522). Its payload is the five-class route ENUM
@@ -2626,15 +2636,20 @@ defmodule BarkparkWeb.Router do
   #
   # `:require_admin` is the same gate the narrower twin `GET /v1/admin/site-
   # deploy` has always had, and the same one the only real callers already
-  # present: the on-box agent's health gate curls these with the instance admin
-  # token (`/etc/barkpark/agent.health.token`). Neither route has a non-test
-  # caller in-tree.
+  # present: the on-box agent's health gate curls these with the token in
+  # `/etc/barkpark/agent.health.token` — the instance admin token until
+  # gh-36474, a health-only token (`:instance_health` below) since. Neither
+  # route has a non-test caller in-tree.
   # RULING group 8 (task-c7e2b87f1bbca815): both reads below are INSTANCE-GLOBAL —
   # no tenant selector, tenant identifiers in the payload — so they ride the
   # operator allowlist like the seven groups above it. Prometheus scrapes this
   # instance with a token whose id is on BARKPARK_OPERATOR_TOKEN_IDS.
+  #
+  # Two scopes, one gate: site-deploy alone also admits the agent's health
+  # token (`:instance_health`, gh-36474) — the agent polls it every beat.
+  # /instance/metrics does not; its scraper holds an operator admin token.
   scope "/v1", BarkparkWeb do
-    pipe_through([:api, :require_admin, :require_platform_operator])
+    pipe_through([:api, :instance_health, :require_admin, :require_platform_operator])
 
     # Can this box deploy sites? Answered WITHOUT spending a deploy (dr-w15-s1).
     # {"configured": bool, "runner_alive": bool, "door": {…}, "serving": {…}}
@@ -2654,6 +2669,10 @@ defmodule BarkparkWeb.Router do
     # identifiers, by name, not a count. `door.observed_in_flight` is the count;
     # the slugs are beside it.
     get("/instance/site-deploy", InstanceSiteDeployController, :show)
+  end
+
+  scope "/v1", BarkparkWeb do
+    pipe_through([:api, :require_admin, :require_platform_operator])
 
     # Prometheus scrape of the telemetry aggregates (p95 Ecto query, per-route
     # latency, VM memory/run-queue). NOT the public `/metrics` convention.

@@ -12,9 +12,11 @@ Other units here are installed **by the deploy**, not by hand: `barkpark-slot@` 
 | File | Mode | Written by | Missing ⇒ |
 |---|---|---|---|
 | `/etc/barkpark/agent.token` | 0600 | provision (`agentInstallStep`) | unit exits — no beat at all |
-| `/etc/barkpark/agent.health.token` | 0600 | provision (`agentInstallStep`) | `req_per_s` / `p95_ms` / `err_5xx_per_s` stay `-1` (unmetered); the beat runs |
+| `/etc/barkpark/agent.health.token` | 0600 | the box itself: `api/start.sh agent-health-token`, run by provision (`agentInstallStep`) | `req_per_s` / `p95_ms` / `err_5xx_per_s` stay `-1` and `site_deploy` is absent (unmetered); the beat runs |
 
-The unit passes `--health-token-file` (a **path**, never a value). The health token is the box's own admin bearer — the same credential the health gate already presents to the same box's `GET /v1/instance/request-stats`. Backfill on a box provisioned before this existed: write that box's admin bearer to `/etc/barkpark/agent.health.token`, `chmod 600`, `systemctl restart barkpark-agent`. Confirm with `journalctl -u barkpark-agent | grep 'health token'` — the agent prints which source answered.
+The unit passes `--health-token-file` (a **path**, never a value). The health token is a **health-only** token the box mints for itself (gh-36474, `Barkpark.Auth.InstanceHealthToken`): kind `instance_health`, permission `instance:health`, no owner, no expiry. It is accepted by exactly two routes on the same box, `GET /v1/instance/site-deploy` and `GET /v1/instance/request-stats`, and refused by every other door. It used to be an admin bearer — Cloud's own — which died whenever that token was rotated and left the agent drawing 401s.
+
+Mint it, or replace a dead one, on the box: `sudo /opt/barkpark/api/start.sh agent-health-token`, then `systemctl restart barkpark-agent`. It writes the file (0600), revokes earlier health tokens once the file is in place, and prints only the row id and the path. On guerrilla, cp-ops' `guerrilla-agent-health-token` arm runs exactly that. Confirm with `journalctl -u barkpark-agent | grep 'health token'` — the agent prints which source answered — and with cp-ops' `guerrilla-operator-inventory` (`agent_health_token_scope=instance_health`).
 
 ## Site plane — `barkpark-builder` + `barkpark-runtime`
 

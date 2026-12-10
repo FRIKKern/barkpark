@@ -152,6 +152,7 @@ all_cases() {
   run_case guerrilla-logs-grep/empty guerrilla-logs-grep
   run_case guerrilla-db-probe/ok guerrilla-db-probe NEEDLE='$(ignored)'
   run_case guerrilla-operator-inventory/ok guerrilla-operator-inventory NEEDLE='$(ignored)' UNIT='x;id'
+  run_case guerrilla-agent-health-token/ok guerrilla-agent-health-token NEEDLE='$(ignored)' UNIT='x;id'
   run_case site-runtime-install/ok site-runtime-install BOX_IP=10.0.0.7
   run_case site-runtime-install/bad-ip site-runtime-install 'BOX_IP=10.0.0.7;id'
   run_case site-artifact-fetch/ok site-artifact-fetch BOX_IP=10.0.0.7 ARTIFACT_REPO=acme/site.web ARTIFACT_REF=feature/x-1
@@ -422,11 +423,26 @@ kind_col() {
 }
 case "$sql" in
   *token_hash*)
-    case "$sql" in *"'$INV_HASH'"*) echo '11111111-1111-1111-1111-111111111111 | f' ;; esac ;;
-  *"WHERE label = 'barkpark cloud admin'"*)
+    # id | revoked? | scope word | revoked_at — INV_HEALTH_ROW overrides the row.
+    case "$sql" in
+      *"THEN 'instance_health'"*) ;;
+      *) echo STUB-PSQL-HEALTH-SCOPE-COLUMN-MISSING; exit 9 ;;
+    esac
+    case "$sql" in *"'$INV_HASH'"*) printf '%s\n' "${INV_HEALTH_ROW:-11111111-1111-1111-1111-111111111111 | f | admin | -}" ;; esac ;;
+  *"label = 'barkpark cloud admin' AND"*)
     rows cloud | while IFS=$'\t' read -r id lab kind own last; do
       kind=$(unhex "$kind")
       case "$sql" in
+        *"'inserted=' ||"*)
+          # The origin columns (gh-36474), as the SQL shapes them: an
+          # owner-bearing row reads like a PAT self-mint, an ownerless one
+          # like Cloud's elevated mint.
+          if [ "$own" = true ]; then
+            origin='inserted=2026-08-20T09:00:00 | pat_shaped=true | seat_scope=- | owner_created=2026-08-19T08:00:00 | mint_audit=personal_access_token_minted'
+          else
+            origin='inserted=2026-10-03T12:00:00 | pat_shaped=false | seat_scope=- | owner_created=- | mint_audit=token_minted'
+          fi
+          printf '%s | kind=%s | has_owner_user=%s | %s\n' "$id" "$(kind_col "$kind")" "$own" "$origin" ;;
         *"'kind=' ||"*) printf '%s | kind=%s | has_owner_user=%s\n' "$id" "$(kind_col "$kind")" "$own" ;;
         *) printf '%s\n' "$id" ;;
       esac
@@ -444,6 +460,7 @@ chmod +x "$FX/bin/"*
 inv_run() {
   (cd "$WORK" && env -i PATH="$FX/bin:$PATH" HOME="$WORK" LC_ALL=C \
     INV_FX="$FX" INV_HASH="$HEALTH_HASH" INV_TOKENS="$1" CP_OPS_INV_ROOT="$2" \
+    INV_HEALTH_ROW="${INV_HEALTH_ROW:-}" \
     bash -c "$(cat "${3:-$ROOT/$INV_REMOTE}")" guerrilla-operator-inventory 2>&1)
 }
 inv_rc=0
@@ -496,8 +513,10 @@ POST /v1/status/incidents/:id/resolve status=- count=0
 11111111-1111-1111-1111-111111111111 | label=barkpark cloud admin | api | false | 2026-12-09 10:00:00+00
 22222222-2222-2222-2222-222222222222 | label=<other, 10 chars> | api | true | never
 == 3. Cloud's held admin token and the agent health token ==
-cloud_admin_token_id=11111111-1111-1111-1111-111111111111 kind=api has_owner_user=false
+cloud_admin_token_id=11111111-1111-1111-1111-111111111111 kind=api has_owner_user=false inserted=2026-10-03T12:00:00 pat_shaped=false seat_scope=- owner_created=- mint_audit=token_minted
 agent_health_token_id=11111111-1111-1111-1111-111111111111
+agent_health_token_scope=admin
+agent_health_token_revoked_at=-
 agent_health_is_cloud_admin=yes
 == 4. allow_bundle_import (runtime.exs: BARKPARK_ALLOW_BUNDLE_IMPORT in 1|true|yes|on, else false) ==
 allow_bundle_import[running barkpark-slot@blue]=true (pid comm=beam.smp)
@@ -528,6 +547,32 @@ if [ "$nsql" = 3 ] && ! grep -q '^STUB-PSQL' <<< "$inv_out"; then
 else
   fail "D2 SQL batches: $nsql BEGIN READ ONLY (want 3), stub verdicts: $(grep '^STUB-' <<< "$inv_out" | tr '\n' ' ')"
 fi
+# D2 HEALTH SCOPE (gh-36474). The health token's row prints as one fixed
+# scope word and a revoked_at; a live instance_health row is the fixed state,
+# the revoked admin row is guerrilla's state in run 48570824692, and a scope or
+# timestamp column the SQL did not shape prints `?`, never its text.
+for spec in \
+  "live#aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa | f | instance_health | -#agent_health_token_id=aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa
+agent_health_token_scope=instance_health
+agent_health_token_revoked_at=-
+agent_health_is_cloud_admin=no" \
+  "revoked#11111111-1111-1111-1111-111111111111 | t | admin | 2026-11-30T12:00:00#agent_health_token_id=11111111-1111-1111-1111-111111111111 (REVOKED)
+agent_health_token_scope=admin
+agent_health_token_revoked_at=2026-11-30T12:00:00
+agent_health_is_cloud_admin=yes" \
+  "hostile#cccccccc-cccc-cccc-cccc-cccccccccccc | f | admin x | 2026-11-30 12:00:00; bpk_Forged#agent_health_token_id=cccccccc-cccc-cccc-cccc-cccccccccccc
+agent_health_token_scope=?
+agent_health_token_revoked_at=?
+agent_health_is_cloud_admin=no"; do
+  name=${spec%%#*}; rest=${spec#*#}; row=${rest%%#*}; want=${rest#*#}
+  hs_out=$(INV_HEALTH_ROW="$row" inv_run "$FX/tokens.tsv" "$FX/root") || true
+  got=$(grep '^agent_health_' <<< "$hs_out" || true)
+  if [ "$got" = "$want" ] && [[ "$hs_out" != *bpk_Forged* ]]; then
+    pass "D2 health scope, $name row: $(grep '^agent_health_token_scope=' <<< "$got")"
+  else
+    fail "D2 health scope, $name row differs"; diff -u <(printf '%s\n' "$want") <(printf '%s\n' "$got") || true
+  fi
+done
 # D2 BOOT LIST BY SHAPE. journal_oldest_entry is read by the date's SHAPE,
 # not by column: a layout with one more column (the 32-hex boot id where $3
 # was) still prints the date and never the id; a row with no date prints
@@ -745,10 +790,12 @@ want2="11111111-1111-1111-1111-111111111111 | label=barkpark cloud admin | api |
 44444444-4444-4444-4444-444444444444 | label=<other, $FORGED_LEN chars> | api | true | never
 55555555-5555-5555-5555-555555555555 | label=<other, 20 chars> | api | true | never
 66666666-6666-6666-6666-666666666666 | label=admin (bp setup) | ? | false | never"
-want3="cloud_admin_token_id=11111111-1111-1111-1111-111111111111 kind=api has_owner_user=false
-cloud_admin_token_id=33333333-3333-3333-3333-333333333333 kind=api has_owner_user=true
+want3="cloud_admin_token_id=11111111-1111-1111-1111-111111111111 kind=api has_owner_user=false inserted=2026-10-03T12:00:00 pat_shaped=false seat_scope=- owner_created=- mint_audit=token_minted
+cloud_admin_token_id=33333333-3333-3333-3333-333333333333 kind=api has_owner_user=true inserted=2026-08-20T09:00:00 pat_shaped=true seat_scope=- owner_created=2026-08-19T08:00:00 mint_audit=personal_access_token_minted
 cloud_admin_token_id=AMBIGUOUS (2 non-revoked tokens labelled 'barkpark cloud admin' — a label is tenant-writable; tell them apart by kind/has_owner_user)
 agent_health_token_id=11111111-1111-1111-1111-111111111111
+agent_health_token_scope=admin
+agent_health_token_revoked_at=-
 agent_health_is_cloud_admin=yes (cloud admin id AMBIGUOUS)"
 want4="allow_bundle_import[running barkpark-slot@blue]=true (pid comm=beam.smp)
 allow_bundle_import[next boot, slot blue]=true (from .slots/blue.env; .env does not set it)
