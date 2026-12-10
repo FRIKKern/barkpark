@@ -55,6 +55,7 @@ defmodule Barkpark.Content.Lifecycle do
   }
 
   alias Barkpark.Content.Papers.{BlockOps, SlugOwner}
+  alias Barkpark.Content.Validation.ApiPublish
   alias Barkpark.Content.Writer.CreateDestination
   alias Barkpark.PortableDoc.Projection
 
@@ -85,6 +86,7 @@ defmodule Barkpark.Content.Lifecycle do
 
   `opts` accepts `:source` and `:user_id` for lifecycle-hook context.
   `:implicit_patch` uses the patch writer's schema verdict, including dataset enforcement.
+  `:api_shape_checks` also checks URL and legacy flat number fields on explicit API publishes.
   Fires `:before_publish` (halt-capable) and `:after_publish` (async).
   """
   def publish_document(published_doc_id, type, dataset, opts \\ []) do
@@ -270,13 +272,21 @@ defmodule Barkpark.Content.Lifecycle do
   defp validate_publish_schema(_draft, nil, _opts), do: :ok
 
   defp validate_publish_schema(draft, schema, opts) do
-    if Keyword.get(opts, :implicit_patch, false) do
-      :ok
-    else
-      case Validation.validate(draft.content, draft.title, schema) do
-        {:ok, _content} -> :ok
-        {:error, errors} -> {:error, {:schema_validation_failed, errors}}
-      end
+    cond do
+      Keyword.get(opts, :implicit_patch, false) ->
+        :ok
+
+      Keyword.get(opts, :api_shape_checks, false) ->
+        case ApiPublish.errors(draft.content, draft.title, schema) do
+          errors when errors == %{} -> :ok
+          errors -> {:error, {:schema_validation_failed, errors}}
+        end
+
+      true ->
+        case Validation.validate(draft.content, draft.title, schema) do
+          {:ok, _content} -> :ok
+          {:error, errors} -> {:error, {:schema_validation_failed, errors}}
+        end
     end
   end
 

@@ -47,6 +47,7 @@ merge-verb-table
 migration version collision matrix
 mix-test-strict.sh refusal + pass-through matrix
 node-test-floor.mjs mutation matrix
+openapi-bot.test.sh PR head and push lease
 orchestrate-tasks launch recipe + per-session lane files
 orphan harnesses (local-update · pdf-efficiency-proof · refute-on-absence)
 pds-live-hetzner-placement-group.sh --selftest-offline

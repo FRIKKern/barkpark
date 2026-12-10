@@ -23,7 +23,13 @@ defmodule BarkparkWeb.MutateController do
       needed = RequireWithinQuota.mutation_demand(mutations)
 
       opts =
-        [source: :api, dry_run: dry_run, visibility: visibility, restore: restore] ++
+        [
+          source: :api,
+          api_shape_checks: true,
+          dry_run: dry_run,
+          visibility: visibility,
+          restore: restore
+        ] ++
           exact_ids(conn) ++
           scope ++ [in_transaction: fn -> finish_batch(workspace_id, needed, dry_run) end]
 

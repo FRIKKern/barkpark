@@ -725,6 +725,36 @@ describe('PortableDoc — the type-keyed renderer', () => {
     expect(html).not.toContain('<em>')
   })
 
+  it.each([
+    {
+      name: 'without an attrs fallback',
+      attrs: { target: 'paper-1', field: 'title' },
+      text: '',
+    },
+    {
+      name: 'with an attrs fallback',
+      attrs: { target: 'paper-1', field: 'title', fallback: 'Pinned title' },
+      text: 'Pinned title',
+    },
+  ])('renders a valueref mark $name', ({ attrs, text }) => {
+    const html = renderPortableDocument([
+      {
+        type: 'paragraph',
+        content: [
+          {
+            type: 'text',
+            value: 'Stored display text',
+            marks: [{ type: 'valueref', attrs, fallback: 'Top-level fallback' }],
+          },
+        ],
+      },
+    ])
+
+    expect(html).toContain(
+      `<span data-valueref="paper-1" data-field="title" data-valueref-state="dangling">${text}</span>`,
+    )
+  })
+
   it('is type-keyed, NOT Sanity PortableText (a `_type:block` node degrades)', () => {
     // A Sanity-shaped block is not a registered type-keyed block → visible degrade,
     // proving PortableDoc does not double as the PortableText shim.

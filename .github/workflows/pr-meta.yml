@@ -561,6 +561,10 @@ jobs:
         if: ${{ !cancelled() && steps.setup.outcome == 'success' && github.event_name == 'pull_request' }}
         run: bash scripts/pr-task-gate.test.sh
 
+      - name: Self-test PR concurrency and the superseded-run sweep
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' && github.event_name == 'pull_request' }}
+        run: bash scripts/supersede-sweep.test.sh
+
       # ── Required contexts cannot conclude cancelled, from required-checks-drift.yml
       # The scan is a single PyYAML pass over .github/workflows. It must run on
       # every pull request: the hazard it forbids arrives by editing a
@@ -1227,7 +1231,7 @@ jobs:
         if: ${{ !cancelled() && steps.aesthetics_scope.outputs.run == '1' }}
         uses: actions/setup-node@v7
         with:
-          node-version: "20"
+          node-version: ${{ runner.environment == 'self-hosted' && '22' || '20' }}
 
       # bp is ABSENT in CI, so the critic's TASK signal is not reliable here; only
       # the STRUCTURAL findings are diffed (compare.mjs excludes the dead-task

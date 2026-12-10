@@ -174,6 +174,12 @@ defmodule Barkpark.Content.Validation do
     end
   end
 
+  @doc false
+  @spec errors_with_schema_mode(map() | nil, String.t() | nil, map() | nil) ::
+          {map(), :flat | :v2}
+  def errors_with_schema_mode(content, title, schema),
+    do: run_with_schema_mode(content, title, schema, :error)
+
   @doc """
   Both verdicts at once — Sanity's error/warning validation levels (Gyldendal
   parity E1.6, task-cd8e10ca44ccb932 criterion 3).
@@ -530,20 +536,25 @@ defmodule Barkpark.Content.Validation do
   # `required` warns and an error-level `required` blocks, from the same
   # field, in two independent passes.
   defp run(content, title, schema, level) do
+    {errors, _mode} = run_with_schema_mode(content, title, schema, level)
+    errors
+  end
+
+  defp run_with_schema_mode(content, title, schema, level) do
     with_pt_level(schema, level, fn -> do_run(content, title, schema_map(schema), level) end)
   end
 
   defp do_run(content, title, schema, level) do
-    result =
+    {result, mode} =
       if flat_mode?(schema) do
-        validate_flat(content, title, schema, level)
+        {validate_flat(content, title, schema, level), :flat}
       else
-        validate_v2(content, title, schema, level)
+        {validate_v2(content, title, schema, level), :v2}
       end
 
     case result do
-      {:ok, _} -> %{}
-      {:error, errors} -> errors
+      {:ok, _} -> {%{}, mode}
+      {:error, errors} -> {errors, mode}
     end
   end
 

@@ -728,9 +728,11 @@ defmodule BarkparkWeb.Components.Fields.CompositeField do
   defp switch_child_base(base, _child), do: base
 
   # Switches outside arrays omit the marker. An ambiguous row draws it empty.
-  defp switch_row_identity([], _field), do: nil
   defp switch_row_identity(nil, _field), do: ""
-  defp switch_row_identity(base, field), do: [field | base] |> Enum.reverse() |> Jason.encode!()
+
+  defp switch_row_identity(base, field) do
+    if Enum.any?(base, &is_list/1), do: [field | base] |> Enum.reverse() |> Jason.encode!()
+  end
 
   # Name-based heuristic: ONIX types numeric fields as `string` (e.g.
   # `priceAmount`, `editionNumber`, `prizeYear`, ~30 fields). Renderer
@@ -999,11 +1001,15 @@ defmodule BarkparkWeb.Components.Fields.CompositeField do
   # Typed rows have no desk id_base. Give their tracked switches a DOM id
   # that survives moves and distinguishes paths that sanitize to the same id.
   defp leaf_id(
-         %{id_base: nil, switch_doc: doc, switch_id_base: [_ | _] = base},
+         %{id_base: nil, switch_doc: doc, switch_id_base: [_ | _] = base} = assigns,
          %{type: "boolean", name: name}
        )
-       when is_binary(doc),
-       do: "bp-switch-" <> Base.url_encode64(switch_row_identity(base, name), padding: false)
+       when is_binary(doc) do
+    case switch_row_identity(base, name) do
+      nil -> row_leaf_id(assigns, name)
+      identity -> "bp-switch-" <> Base.url_encode64(identity, padding: false)
+    end
+  end
 
   defp leaf_id(assigns, sub), do: row_leaf_id(assigns, sub.name)
 

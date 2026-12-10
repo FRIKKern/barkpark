@@ -166,8 +166,7 @@ defmodule BarkparkWeb.Studio.NestedSwitchSaveTest do
   end
 
   for {kind, keys, action, index, row_identity} <- [
-        {"keyed", ["first", "target", "third"], "move_up", 1,
-         ~s(["doc[rows]",["target"],"flag"])},
+        {"keyed", ["first", "target", "third"], "move_up", 1, ~s(["rows",["target"],"flag"])},
         {"keyless", [nil, nil, nil], "remove_row", 0, ""},
         {"duplicate keys", ["first", "shared", "shared"], "remove_row", 0, ""}
       ] do

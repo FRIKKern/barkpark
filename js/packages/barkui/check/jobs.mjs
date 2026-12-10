@@ -195,6 +195,10 @@ const INPUT_DIRS = [
     .map((dir) => `js/packages/barkui/${dir}/`),
 ]
 const INPUT_FILES = new Set([
+  // The field-frame preflight imports these to read painted contrast and surface depths.
+  'design/derive.mjs',
+  'design/emit/barkui-states.mjs',
+  'design/emit/barkui-surfaces.mjs',
   'js/packages/barkui/docs/PARTS.md', // The selftest reads its ladder claim.
   'js/packages/barkui/package.json',
   'package.json', // pnpm/action-setup reads the root packageManager.

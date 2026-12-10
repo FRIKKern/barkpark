@@ -10,6 +10,7 @@ import { buildShowroom, outDir, proofPath, root, skinNames, tokensPath, uiSdkVer
 import { AT_ONCE, capacitySentence, PER_JOB } from './capacity.mjs'
 import { unread } from './coverage.mjs'
 import { readPartCss, sameAsShipped } from './cssom.mjs'
+import { checkFrame } from './frame.mjs'
 import { PartCleanupError, partPages } from './limit.mjs'
 import { assertFormNames, noscript, phone, pressed, skinsAndSchemes, styleBaseline, surfacesOf } from './proofs.mjs'
 import { waitLine } from '../build/sheet-waits.mjs'
@@ -44,6 +45,8 @@ function variableNames() {
 // The full page, every stage drawn, is used to check for paint from the hidden stages (check/stage-overlap.mjs)
 // when both wide and phone views are read. A selftest with fewer lights can request that with `checkOverlap: true`.
 export async function runCheck({ dir = partsDir, out = outDir, proofFile = proofPath, only = LIGHT_NAMES, checkOverlap = false, log = console.log, surfaces = true, motion = true, states = true, plantCss = '', names = null, viewPages = VIEW_PAGES } = {}) {
+  if (!checkFrame(readFileSync(tokensPath, 'utf8'), log)) return { ok: false, proof: null }
+
   // A refusal by the wall anywhere in this run (check/acts.mjs), a timer's or a listener's too, is an error of the run.
   const before = refusals().length
   let built
