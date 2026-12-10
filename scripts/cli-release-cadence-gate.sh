@@ -30,9 +30,8 @@
 # returns to zero the moment a tag is cut and STAYS zero for most of a cycle.
 # That is what makes "red" mean "cut a tag", instead of "yes, the CLI changed".
 #
-# The scheduled workflow runs --report-drift to file or update an issue and
-# return 0 on drift. A failure to measure cadence or report drift is an
-# instrument fault.
+# The scheduled workflow runs --report-drift to report drift and resolve its
+# issue when a release restores cadence. Successful issue handling returns 0.
 #
 # EXITS: 0 in cadence or drift reported · 1 DRIFT in the offline mode
 # · 2 instrument fault (for example, no visible tags or issue delivery failed).
@@ -60,6 +59,7 @@ die_instrument() {
 run_gate() {
   local REPO="${1:-$REPO}"
   local mode="${2:-}"
+  local drift_key=cli-release-cadence-drift
   git -C "$REPO" rev-parse --git-dir >/dev/null 2>&1 \
     || die_instrument "$REPO is not a git repository, so this gate measured nothing."
 
@@ -97,6 +97,11 @@ run_gate() {
 
   if [ "$count" -eq 0 ]; then
     echo "  VERDICT: IN CADENCE — everything under $SCOPE that exists on $REF also shipped in $newest."
+    if [ "$mode" = "--report-drift" ]; then
+      CI_FAILURE_KEY="$drift_key" CI_FAILURE_DETAIL="Tag \`$newest\` restored CLI release cadence." \
+        bash "$(dirname "$0")/file-ci-failure-issue.sh" --resolve \
+        || die_instrument "could not resolve release drift after $newest."
+    fi
     return 0
   fi
 
@@ -115,7 +120,7 @@ run_gate() {
     return 1
   fi
 
-  CI_FAILURE_KEY=cli-release-cadence CI_FAILURE_DETAIL="$detail" \
+  CI_FAILURE_KEY="$drift_key" CI_FAILURE_DETAIL="$detail" \
     bash "$(dirname "$0")/file-ci-failure-issue.sh" \
     || die_instrument "could not report release drift for $owed_tag."
 }
@@ -131,17 +136,53 @@ selftest() {
   SELFTEST_TMP="$(mktemp -d)"
   local tmp="$SELFTEST_TMP"
   trap 'rm -rf "$SELFTEST_TMP"' EXIT
-  # Exercise the same command CI runs with a notifier that records the issue.
+  # Exercise the gate and the real notifier against a synthetic GitHub API.
   cp -f "$0" "$tmp/cadence.sh"
-  cat > "$tmp/file-ci-failure-issue.sh" <<'EOF'
+  cp -f "$(dirname "$0")/file-ci-failure-issue.sh" "$tmp/"
+  cat > "$tmp/curl" <<'EOF'
 #!/usr/bin/env bash
-printf '%s\t%s\n' "$CI_FAILURE_KEY" "$CI_FAILURE_DETAIL" >> "$SELFTEST_ISSUES"
+set -eu
+body=''
+while [ "$#" -gt 1 ]; do
+  case "$1" in
+    -X) method="$2"; shift ;;
+    -o) response="$2"; shift ;;
+    -d) body="$(jq -c . <<< "$2")"; shift ;;
+  esac
+  shift
+done
+path="${1#https://api.example.invalid/repos/example/repo/issues}"
+printf '%s %s %s\n' "$method" "$path" "$body" >> "$SELFTEST_REQUESTS"
+case "$method $path" in
+  'GET ?state=open&labels=ci-failure&per_page=100')
+    case "$SELFTEST_API" in
+      open|close-fails)
+        printf '%s\n' '[{"number":42,"title":"CI failure: cli-release-cadence-drift [ESCALATED after 3 repeats]","labels":[{"name":"ci-failure-escalated"}]}]' > "$response" ;;
+      *)
+        printf '%s\n' '[{"number":7,"title":"CI failure: cli-release-cadence"}]' > "$response" ;;
+    esac
+    printf 200 ;;
+  'POST ')
+    printf '{"number":42}' > "$response"
+    if [ "$SELFTEST_API" = report-fails ]; then printf 500; else printf 201; fi ;;
+  'POST /42/comments')
+    printf '{"id":1}' > "$response"
+    printf 201 ;;
+  'PATCH /42')
+    printf '{}' > "$response"
+    if [ "$SELFTEST_API" = close-fails ]; then printf 500; else printf 200; fi ;;
+  *) printf 404 ;;
+esac
 EOF
-  local issues="$tmp/issues"
-  : > "$issues"
+  chmod +x "$tmp/curl"
+  local requests="$tmp/requests"
 
-  run_report() {
-    SELFTEST_ISSUES="$issues" CLI_CADENCE_REPO="$1" bash "$tmp/cadence.sh" --report-drift
+  run_check() { # <repo> <API fixture> [--report-drift]
+    : > "$requests"
+    PATH="$tmp:$PATH" SELFTEST_REQUESTS="$requests" SELFTEST_API="$2" \
+      GITHUB_API_URL=https://api.example.invalid GITHUB_REPOSITORY=example/repo \
+      GITHUB_TOKEN=fake-token CI_FAILURE_LABEL=ci-failure CI_FAILURE_ASSIGNEE= \
+      CLI_CADENCE_REPO="$1" bash "$tmp/cadence.sh" "${@:3}"
   }
 
   mk_repo() { # $1 = dir
@@ -172,7 +213,8 @@ EOF
   # A — tagged tip, nothing after it: GREEN.
   mk_repo "$tmp/a"
   git -C "$tmp/a" tag cli-v1.0.0
-  out="$(run_report "$tmp/a" 2>&1)" && rc=0 || rc=$?
+  out="$(run_check "$tmp/a" open 2>&1)" && rc=0 || rc=$?
+  [ ! -s "$requests" ] || rc=unexpected-api-call
   judge "in-cadence repo is green" 0 "$rc" "$out"
 
   # B — one commit in scope after the tag. The offline oracle reports drift
@@ -180,17 +222,28 @@ EOF
   cp -R "$tmp/a" "$tmp/b"
   printf 'b\n' >> "$tmp/b/internal/cli/setup/assets/deploy.sh"
   git -C "$tmp/b" commit -qam "asset change after the tag"
-  out="$(run_gate "$tmp/b" 2>&1)" && rc=0 || rc=$?
+  out="$(run_check "$tmp/b" empty 2>&1)" && rc=0 || rc=$?
+  [ ! -s "$requests" ] || rc=unexpected-api-call
   judge "offline check identifies drift" 1 "$rc" "$out"
-  out="$(run_report "$tmp/b" 2>&1)" && rc=0 || rc=$?
+  out="$(run_check "$tmp/b" empty --report-drift 2>&1)" && rc=0 || rc=$?
   judge "reporting cadence drift stays green" 0 "$rc" "$out"
+  if [ "$(wc -l < "$requests")" -eq 2 ] &&
+    grep -q '^GET ' "$requests" &&
+    grep -Eq '^POST  .*"title":"CI failure: cli-release-cadence-drift".*Cut cli-v1\.0\.1 ' "$requests"; then
+    echo "  ok   drift files one issue with its own key and the owed tag"
+  else
+    echo "  FAIL expected one drift issue naming cli-v1.0.1"
+    cat "$requests"
+    fails=$((fails + 1))
+  fi
 
   # C — DISCRIMINATION. A commit OUTSIDE the scope must NOT red, or the gate is
   # just "the CLI changed" and is the always-red c1 forbids.
   cp -R "$tmp/a" "$tmp/c"
   printf 'c\n' >> "$tmp/c/internal/cli/other.go"
   git -C "$tmp/c" commit -qam "non-asset CLI change after the tag"
-  out="$(run_gate "$tmp/c" 2>&1)" && rc=0 || rc=$?
+  out="$(run_check "$tmp/c" empty 2>&1)" && rc=0 || rc=$?
+  [ ! -s "$requests" ] || rc=unexpected-api-call
   judge "a post-tag commit OUTSIDE the scope stays green" 0 "$rc" "$out"
 
   # D — VERSION SORT, not lexical. `sort`/refname order puts cli-v1.9.0 AFTER
@@ -199,8 +252,9 @@ EOF
   cp -R "$tmp/a" "$tmp/d"
   git -C "$tmp/d" tag cli-v1.9.0
   git -C "$tmp/d" tag cli-v1.21.0
-  out="$(run_gate "$tmp/d" 2>&1)" && rc=0 || rc=$?
-  if printf '%s\n' "$out" | grep -Fq "newest tag (cli-v*)   : cli-v1.21.0"; then
+  out="$(run_check "$tmp/d" empty 2>&1)" && rc=0 || rc=$?
+  if [ "$rc" -eq 0 ] && [ ! -s "$requests" ] &&
+    grep -Fq "newest tag (cli-v*)   : cli-v1.21.0" <<< "$out"; then
     echo "  ok   version sort picks cli-v1.21.0 over cli-v1.9.0"
   else
     echo "  FAIL version sort picked the wrong tag (lexical order would say cli-v1.9.0)"
@@ -210,34 +264,46 @@ EOF
 
   # E — NO TAGS AT ALL (the shallow-checkout shape): exit 2, never 0.
   mk_repo "$tmp/e"
-  out="$(run_report "$tmp/e" 2>&1)" && rc=0 || rc=$?
+  out="$(run_check "$tmp/e" empty --report-drift 2>&1)" && rc=0 || rc=$?
+  [ ! -s "$requests" ] || rc=unexpected-api-call
   judge "a tagless (shallow) checkout is an INSTRUMENT FAULT, not a green" 2 "$rc" "$out"
 
   # F — THE CORPUS EVAPORATES: scope path gone => exit 2, never a vacuous 0.
   cp -R "$tmp/a" "$tmp/f"
   git -C "$tmp/f" rm -rq internal/cli/setup/assets
   git -C "$tmp/f" commit -qm "assets moved house"
-  out="$(run_report "$tmp/f" 2>&1)" && rc=0 || rc=$?
+  out="$(run_check "$tmp/f" empty --report-drift 2>&1)" && rc=0 || rc=$?
+  [ ! -s "$requests" ] || rc=unexpected-api-call
   judge "a vanished scope path is an INSTRUMENT FAULT, not a green" 2 "$rc" "$out"
 
-  if [ "$(wc -l < "$issues")" -eq 1 ] &&
-    grep -Eq $'^cli-release-cadence\t.*Cut cli-v1\\.0\\.1 ' "$issues"; then
-    echo "  ok   only drift files an issue, with the cadence key and the owed tag"
-  else
-    echo "  FAIL expected one cadence issue naming cli-v1.0.1"
-    cat "$issues"
-    fails=$((fails + 1))
-  fi
-
-  printf 'exit 1\n' > "$tmp/file-ci-failure-issue.sh"
-  out="$(run_report "$tmp/b" 2>&1)" && rc=0 || rc=$?
+  out="$(run_check "$tmp/b" report-fails --report-drift 2>&1)" && rc=0 || rc=$?
+  grep -q '^POST  ' "$requests" || rc=missing-report-attempt
   judge "a failed drift notification is an INSTRUMENT FAULT" 2 "$rc" "$out"
+
+  git -C "$tmp/b" tag cli-v1.0.1
+  out="$(run_check "$tmp/b" open --report-drift 2>&1)" && rc=0 || rc=$?
+  if [ "$(wc -l < "$requests")" -ne 3 ] ||
+    ! grep -Fxq 'POST /42/comments {"body":"Tag `cli-v1.0.1` restored CLI release cadence."}' "$requests" ||
+    ! grep -Fxq 'PATCH /42 {"state":"closed","state_reason":"completed"}' "$requests"; then
+    rc=missing-resolution
+  fi
+  judge "the new tag resolves the open drift issue" 0 "$rc" "$out"
+
+  out="$(run_check "$tmp/b" empty --report-drift 2>&1)" && rc=0 || rc=$?
+  if [ "$(wc -l < "$requests")" -ne 1 ] || ! grep -q '^GET ' "$requests"; then
+    rc=unexpected-api-calls
+  fi
+  judge "in cadence with no drift issue makes no GitHub writes" 0 "$rc" "$out"
+
+  out="$(run_check "$tmp/b" close-fails --report-drift 2>&1)" && rc=0 || rc=$?
+  grep -q '^PATCH /42 ' "$requests" || rc=missing-close-attempt
+  judge "a failed close is an INSTRUMENT FAULT" 2 "$rc" "$out"
 
   if [ "$fails" -ne 0 ]; then
     echo "cli-release-cadence-gate --selftest: $fails check(s) FAILED"
     return 1
   fi
-  echo "cli-release-cadence-gate --selftest: 9/9 checks passed"
+  echo "cli-release-cadence-gate --selftest: 12/12 checks passed"
   return 0
 }
 

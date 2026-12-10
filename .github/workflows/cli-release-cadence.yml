@@ -11,7 +11,6 @@ on:
 
 permissions:
   contents: read
-  issues: write
 
 concurrency:
   group: cli-release-cadence-${{ github.ref == 'refs/heads/main' && github.sha || github.ref }}
@@ -21,6 +20,9 @@ jobs:
   cadence:
     name: bp CLI release cadence
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      issues: write
     steps:
       # fetch-depth: 0 IS LOAD-BEARING. actions/checkout's default fetches no
       # tags at all, and a tag-vs-HEAD oracle with no tags in sight would have
@@ -40,12 +42,17 @@ jobs:
         run: bash scripts/cli-release-cadence-gate.sh --selftest
 
       - name: Check cadence and report drift
+        if: github.ref == 'refs/heads/main'
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: bash scripts/cli-release-cadence-gate.sh --report-drift
 
+      - name: Check cadence offline
+        if: github.ref != 'refs/heads/main'
+        run: bash scripts/cli-release-cadence-gate.sh
+
       - name: Report a failed run to a human
-        if: failure()
+        if: (failure() || cancelled()) && github.ref == 'refs/heads/main'
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           CI_FAILURE_KEY: cli-release-cadence
