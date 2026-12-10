@@ -72,13 +72,20 @@ defmodule Barkpark.Content.BoundValues do
 
   defp drop_index_preview(content), do: content
 
-  def redact(rendered, doc, caller, field_value, perspective \\ :published)
-  def redact(rendered, _doc, :internal, _field_value, _perspective), do: rendered
+  @doc """
+  Blank the bound values `caller` may not see in a rendered copy of `doc`.
 
-  def redact(rendered, _doc, %CallerContext{is_admin: true}, _field_value, _perspective),
+  `opts[:visible]` is a set `visible_set/3` already built for the same doc,
+  caller and perspective. A caller that needs both the redacted copy and the
+  visible pairs passes it, so the target and schema lookups run once.
+  """
+  def redact(rendered, doc, caller, field_value, perspective \\ :published, opts \\ [])
+  def redact(rendered, _doc, :internal, _field_value, _perspective, _opts), do: rendered
+
+  def redact(rendered, _doc, %CallerContext{is_admin: true}, _field_value, _perspective, _opts),
     do: rendered
 
-  def redact(rendered, doc, caller, field_value, perspective) do
+  def redact(rendered, doc, caller, field_value, perspective, opts) do
     content = doc.content || %{}
 
     case {top_blocks(content["blocks"]), body_blocks(content["body"])} do
@@ -86,7 +93,7 @@ defmodule Barkpark.Content.BoundValues do
         rendered
 
       {blocks, body} ->
-        redact_copies(rendered, doc, caller, field_value, blocks, body, perspective)
+        redact_copies(rendered, doc, caller, field_value, blocks, body, perspective, opts)
     end
   end
 
@@ -97,14 +104,11 @@ defmodule Barkpark.Content.BoundValues do
   defp body_blocks(blocks) when is_list(blocks), do: blocks
   defp body_blocks(_), do: nil
 
-  defp redact_copies(rendered, doc, caller, field_value, blocks, body, perspective) do
+  defp redact_copies(rendered, doc, caller, field_value, blocks, body, perspective, opts) do
     {dataset, scope, scoped?} = scope_of(doc)
-    caller = caller || CallerContext.anonymous()
 
     visible =
-      if scoped?,
-        do: visible_pairs([blocks, body], dataset, scope, caller, perspective),
-        else: MapSet.new()
+      Keyword.get_lazy(opts, :visible, fn -> visible_set(doc, caller, perspective) end)
 
     scrub = &scrub(&1, field_value, visible)
     {safe_blocks, top_hidden?} = redact_copy(blocks, rendered["blocks"], scrub)
@@ -133,20 +137,35 @@ defmodule Barkpark.Content.BoundValues do
   reader's cache validator includes it, since it changes with a target's field
   policy even when the stored fallback text does not.
   """
-  def visible_pairs(doc, caller, perspective \\ :published) do
+  def visible_pairs(doc, caller, perspective \\ :published),
+    do: doc |> visible_set(caller, perspective) |> pair_list()
+
+  @doc """
+  The bound `{target, field}` pairs a reader may see in a document, as a set.
+  It looks up every bound target and its schema. Hand it to `redact/6` (or
+  `Envelope.redact_content/4`) as `visible:` and to `pair_list/1`, so one
+  request makes those lookups once.
+  """
+  def visible_set(doc, caller, perspective \\ :published) do
     content = doc.content || %{}
 
     case scope_of(doc) do
       {dataset, scope, true} ->
-        [top_blocks(content["blocks"]), body_blocks(content["body"])]
-        |> visible_pairs(dataset, scope, caller || CallerContext.anonymous(), perspective)
-        |> Enum.map(&Tuple.to_list/1)
-        |> Enum.sort()
+        visible_pairs(
+          [top_blocks(content["blocks"]), body_blocks(content["body"])],
+          dataset,
+          scope,
+          caller || CallerContext.anonymous(),
+          perspective
+        )
 
       _unscoped ->
-        []
+        MapSet.new()
     end
   end
+
+  @doc "A `visible_set/3` as the sorted `[target, field]` list `visible_pairs/3` returns."
+  def pair_list(visible), do: visible |> Enum.map(&Tuple.to_list/1) |> Enum.sort()
 
   # Without a dataset and workspace no target can be looked up, so every
   # binding is treated as unreadable.
