@@ -6,7 +6,7 @@
 #                                               CURRENT script (an arm edit)
 #
 # task-2ea65cb8f1c71a2a. Before this file, deleting a cp-ops arm (menu option +
-# case branch) reddened nothing. Three clauses:
+# case branch) reddened nothing. Four clauses:
 #
 #   A  PARITY, BOTH WAYS. The workflow_dispatch choice list and the script's
 #      top-level case arms are the same set. An option with no arm dispatches
@@ -26,6 +26,8 @@
 #      inside box-migrate's remote body (scripts/new-lineref-check.sh reads it
 #      as a new comment citation) — a remote `#` comment, no behaviour.
 #      Every choice option must also be exercised by at least one case.
+#   D  guerrilla-operator-inventory (gh-36444): its ROUTES == the router's
+#      operator routes; its remote body on a fixture box; the secret guard.
 #
 # Hermetic: no network, no ssh, no secrets; mktemp only. Exit 0 = all green.
 # shellcheck disable=SC2016 # literal $(…) inputs and a literal "$OP" pattern are the point
@@ -100,12 +102,18 @@ printf '>>> ssh argc=%d\n' "$#"
 i=0
 for a in "$@"; do printf -- '--- argv[%d]\n%s\n' "$i" "$a"; i=$((i + 1)); done
 in=$(mktemp); cat > "$in"
-if [ -s "$in" ] && cmp -s "$in" deploy/site-runtime-install.sh; then
-  echo '--- stdin: deploy/site-runtime-install.sh (byte-identical)'
+known=""
+for f in deploy/site-runtime-install.sh scripts/cp-ops-operator-inventory.remote.sh; do
+  if [ -s "$in" ] && cmp -s "$in" "$f"; then known="$f"; break; fi
+done
+if [ -n "$known" ]; then
+  echo "--- stdin: $known (byte-identical)"
 else
   printf -- '--- stdin: %d bytes\n' "$(wc -c < "$in" | tr -d ' ')"
 fi
 rm -f "$in"
+# clause D: CP_OPS_STUB_EMIT is printed as if the remote side had said it.
+[ -z "${CP_OPS_STUB_EMIT:-}" ] || printf '%s\n' "$CP_OPS_STUB_EMIT"
 STUBEOF
 chmod +x "$STUB/ssh"
 
@@ -134,6 +142,7 @@ all_cases() {
   run_case guerrilla-logs-grep/ok guerrilla-logs-grep NEEDLE=F1a2b3c4
   run_case guerrilla-logs-grep/empty guerrilla-logs-grep
   run_case guerrilla-db-probe/ok guerrilla-db-probe NEEDLE='$(ignored)'
+  run_case guerrilla-operator-inventory/ok guerrilla-operator-inventory NEEDLE='$(ignored)' UNIT='x;id'
   run_case site-runtime-install/ok site-runtime-install BOX_IP=10.0.0.7
   run_case site-runtime-install/bad-ip site-runtime-install 'BOX_IP=10.0.0.7;id'
   run_case site-artifact-fetch/ok site-artifact-fetch BOX_IP=10.0.0.7 ARTIFACT_REPO=acme/site.web ARTIFACT_REF=feature/x-1
@@ -216,6 +225,240 @@ for op in $(choice_list "$WORKFLOW"); do
   fi
 done
 [ "$FAILS" -gt 0 ] || pass "C  every choice option has a case that reaches ssh"
+
+# ── D: guerrilla-operator-inventory (gh-36444) ──────────────────────────────
+# D1 ROUTE CENSUS. The remote script's ROUTES rows == every route in a router
+#    scope piped through :require_platform_operator, both ways, plus a control.
+# D2 SELFTEST. The remote body runs against a fixture tree (CP_OPS_INV_ROOT)
+#    with stub journalctl/systemctl/sudo/psql: the four sections come out
+#    exactly, every SQL batch is BEGIN READ ONLY … COMMIT with no write verb
+#    under default_transaction_read_only=on, and no fixture secret, hash, URL
+#    or concrete path reaches the output.
+# D3 SECRET GUARD. The real arm, with the ssh stub emitting a token-shaped
+#    line, withholds the output and exits 1; a clean UUID line passes.
+INV_REMOTE="${CP_OPS_INV_REMOTE:-scripts/cp-ops-operator-inventory.remote.sh}"
+ROUTER="${CP_OPS_ROUTER:-api/lib/barkpark_web/router.ex}"
+router_operator_routes() {
+  awk '
+    /^  scope "/ { sc = $0; sub(/^  scope "/, "", sc); sub(/".*/, "", sc); blk = 1; op = 0; n = 0; next }
+    blk && /pipe_through\(\[.*:require_platform_operator\]\)/ { op = 1; next }
+    blk && /^  end/ { if (op) for (i = 1; i <= n; i++) print r[i]; blk = 0; next }
+    blk && /^ +scope / { n++; r[n] = "UNPARSED nested scope: " $0; next }
+    blk && /^    (get|post|put|patch|delete)\("/ {
+      l = $0; sub(/^ +/, "", l); m = l; sub(/\(.*/, "", m)
+      p = l; sub(/^[a-z]+\("/, "", p); sub(/".*/, "", p)
+      n++; r[n] = toupper(m) " " (p == "/" ? sc : sc p); next
+    }
+    blk && /^ +(get|post|put|patch|delete)\(/ { n++; r[n] = "UNPARSED route: " $0 }
+  ' "$1" | sort
+}
+script_routes() {
+  sed -n "/^ROUTES='/,/'\$/p" "$1" | sed "s/^ROUTES='//; s/'\$//" | sort
+}
+route_parity() {
+  local a b
+  a=$(router_operator_routes "$1"); b=$(script_routes "$2")
+  if [ -z "$a" ] || [ -z "$b" ]; then
+    echo "EMPTY route set (router: $(wc -l <<< "$a"), script: $(wc -l <<< "$b"))"; return 1
+  fi
+  [ "$a" = "$b" ] && return 0
+  comm -23 <(printf '%s\n' "$a") <(printf '%s\n' "$b") | sed 's/^/operator route NOT in the inventory: /'
+  comm -13 <(printf '%s\n' "$a") <(printf '%s\n' "$b") | sed 's/^/inventory row NOT an operator route: /'
+  return 1
+}
+if out=$(route_parity "$ROUTER" "$INV_REMOTE"); then
+  pass "D1 inventory ROUTES == the router's :require_platform_operator routes ($(script_routes "$INV_REMOTE" | wc -l | tr -d ' '))"
+else
+  fail "D1 inventory ROUTES drifted from the router:"; printf '        %s\n' "$out"
+fi
+grep -v -x 'POST /api/playground' "$INV_REMOTE" > "$WORK/inv-minus.sh"
+if out=$(route_parity "$ROUTER" "$WORK/inv-minus.sh"); then
+  fail "D1 control: a ROUTES row deleted, census still GREEN"
+elif grep -qx 'operator route NOT in the inventory: POST /api/playground' <<< "$out"; then
+  pass "D1 control: a ROUTES row deleted -> red, naming POST /api/playground"
+else
+  fail "D1 control: red for the wrong reason: $out"
+fi
+
+# D2 — fixture box.
+FX="$WORK/inv"
+mkdir -p "$FX/bin" "$FX/root/proc/4242" "$FX/root/opt/barkpark" "$FX/root/etc/barkpark"
+HEALTH_RAW=bpk_fixtureHealthToken0123456789abcdefXYZ
+printf '%s\n' "$HEALTH_RAW" > "$FX/root/etc/barkpark/agent.health.token"
+HEALTH_HASH=$(printf '%s' "$HEALTH_RAW" | sha256sum); HEALTH_HASH=${HEALTH_HASH%% *}
+printf 'DATABASE_URL=postgres://bp:fixturepw@localhost/barkpark_prod?ssl=false\0BARKPARK_ALLOW_BUNDLE_IMPORT=true\0SECRET_KEY_BASE=fixtureskb\0' \
+  > "$FX/root/proc/4242/environ"
+printf '%s\n' 'DATABASE_URL=postgres://bp:fixturepw@localhost/barkpark_prod' \
+  'BARKPARK_ALLOW_BUNDLE_IMPORT=1' '# BARKPARK_ALLOW_BUNDLE_IMPORT=on' \
+  'export BARKPARK_ALLOW_BUNDLE_IMPORT="0"  # off again' > "$FX/root/opt/barkpark/.env"
+cat > "$FX/journal.txt" <<'JEOF'
+2026-11-26T10:00:00+0000 guerrilla start.sh[11]: 10:00:00.000 request_id=AAA1 [info] GET /v1/secrets/STRIPE_FIXTURE_KEY
+2026-11-26T10:00:00+0000 guerrilla start.sh[11]: 10:00:00.003 request_id=AAA1 [info] Sent 200 in 3ms
+2026-11-27T10:00:00+0000 guerrilla start.sh[11]: 10:00:00.000 request_id=BBB2 workspace_slug=fixtureacme [info] POST /api/workspaces/fixtureacme/import
+2026-11-27T10:00:00+0000 guerrilla start.sh[11]: 10:00:00.001 request_id=BBB2 workspace_slug=fixtureacme [info] Sent 403 in 1ms
+2026-11-28T10:00:00+0000 guerrilla start.sh[11]: 10:00:00.000 request_id=CCC3 [info] GET /v1/secrets/
+2026-11-28T10:00:00+0000 guerrilla start.sh[11]: 10:00:00.001 request_id=CCC3 [info] Sent 200 in 1ms
+2026-11-28T10:00:01+0000 guerrilla start.sh[11]: 10:00:01.000 request_id=DDD4 [info] GET /v1/documents/x
+2026-11-28T10:00:01+0000 guerrilla start.sh[11]: 10:00:01.001 request_id=DDD4 [info] Sent 200 in 1ms
+2026-11-29T10:00:00+0000 guerrilla start.sh[11]: 10:00:00.000 request_id=EEE5 [info] GET /v1/secrets/OTHER_FIXTURE
+2026-11-29T10:00:00+0000 guerrilla start.sh[11]: 10:00:00.001 request_id=EEE5 [info] Sent 200 in 1ms
+2026-11-30T10:00:00+0000 guerrilla start.sh[11]: 10:00:00.000 request_id=FFF6 [info] DELETE /v1/admin/write-admission/hold/writes
+2026-12-01T10:00:00+0000 guerrilla start.sh[11]: 10:00:00.000 request_id=GGG7 [info] HEAD /v1/plugins
+2026-12-01T10:00:00+0000 guerrilla start.sh[11]: 10:00:00.001 request_id=GGG7 [info] Sent 200 in 1ms
+JEOF
+cat > "$FX/bin/journalctl" <<'SEOF'
+#!/usr/bin/env bash
+case " $* " in
+  *" --list-boots "*)
+    echo 'IDX BOOT ID                          FIRST ENTRY                 LAST ENTRY'
+    echo ' -1 0123456789abcdef0123456789abcdef Mon 2026-11-02 08:00:00 UTC Thu 2026-11-19 09:00:00 UTC'
+    echo '  0 fedcba9876543210fedcba9876543210 Thu 2026-11-19 09:01:00 UTC Thu 2026-12-10 12:00:00 UTC' ;;
+  *" -u barkpark-slot@blue -u barkpark-slot@green -u barkpark --since 14 days ago -o short-iso -q --no-pager ") cat "$INV_FX/journal.txt" ;;
+  *) echo "STUB-JOURNALCTL-UNEXPECTED: $*"; exit 9 ;;
+esac
+SEOF
+cat > "$FX/bin/systemctl" <<'SEOF'
+#!/usr/bin/env bash
+case "$*" in
+  "is-active barkpark-slot@blue") echo active ;;
+  "show -p MainPID --value barkpark-slot@blue") echo 4242 ;;
+  is-active*) echo inactive; exit 3 ;;
+  show*) echo 0 ;;
+  *) echo "STUB-SYSTEMCTL-UNEXPECTED: $*"; exit 9 ;;
+esac
+SEOF
+cat > "$FX/bin/sudo" <<'SEOF'
+#!/usr/bin/env bash
+[ "$1 $2" = "-u postgres" ] || { echo "STUB-SUDO-UNEXPECTED: $*"; exit 9; }
+shift 2; exec "$@"
+SEOF
+cat > "$FX/bin/psql" <<'SEOF'
+#!/usr/bin/env bash
+sql=$(cat); printf '%s\n----\n' "$sql" >> "$INV_FX/sql.log"
+case "$PGOPTIONS" in *default_transaction_read_only=on*) ;; *) echo STUB-PSQL-NOT-READ-ONLY-SESSION; exit 3 ;; esac
+case " $* " in *" -d barkpark_prod "*) ;; *) echo "STUB-PSQL-WRONG-DB: $*"; exit 3 ;; esac
+first=${sql%%$'\n'*}; last=${sql##*$'\n'}
+[ "$first" = "BEGIN READ ONLY;" ] && [ "$last" = "COMMIT;" ] || { echo STUB-PSQL-NOT-READ-ONLY-TXN; exit 3; }
+if grep -Eiq '\b(insert|update|delete|alter|drop|create|truncate|grant|revoke|copy|call|do)\b' <<< "$sql"; then
+  echo STUB-PSQL-WRITE-VERB; exit 3
+fi
+case "$sql" in
+  *token_hash*)
+    case "$sql" in *"'$INV_HASH'"*) echo '11111111-1111-1111-1111-111111111111 | f' ;; esac ;;
+  *"barkpark cloud admin"*) echo '11111111-1111-1111-1111-111111111111' ;;
+  *"ANY(permissions)"*)
+    echo '11111111-1111-1111-1111-111111111111 | barkpark cloud admin | api | false | 2026-12-09 10:00:00+00'
+    echo '22222222-2222-2222-2222-222222222222 | ops laptop | api | true | never' ;;
+  *) echo STUB-PSQL-UNEXPECTED; exit 9 ;;
+esac
+SEOF
+chmod +x "$FX/bin/"*
+inv_rc=0
+inv_out=$(cd "$WORK" && env -i PATH="$FX/bin:$PATH" HOME="$WORK" LC_ALL=C \
+  INV_FX="$FX" INV_HASH="$HEALTH_HASH" CP_OPS_INV_ROOT="$FX/root" \
+  bash -c "$(cat "$ROOT/$INV_REMOTE")" guerrilla-operator-inventory 2>&1) || inv_rc=$?
+cat > "$WORK/inv-want.txt" <<'WEOF'
+== 1. operator-route calls, last 14 days (units: barkpark-slot@blue barkpark-slot@green barkpark) ==
+-- journal retention: oldest retained entry on this box, any unit --
+journal_oldest_entry=Mon 2026-11-02 08:00:00 UTC
+-- METHOD TEMPLATE status=CODE count=N (status=none: request logged, no Sent line in the window) --
+window_oldest_unit_entry=2026-11-26T10:00:00+0000
+POST /api/playground status=- count=0
+POST /api/workspaces/:workspace_slug/import status=403 count=1
+POST /v1/admin/media/sha1-backfill status=- count=0
+POST /v1/admin/orgs status=- count=0
+PUT /v1/admin/orgs/:org_slug/auth-methods status=- count=0
+POST /v1/admin/orgs/:org_slug/domains status=- count=0
+POST /v1/admin/orgs/:org_slug/domains/:domain/verify status=- count=0
+DELETE /v1/admin/orgs/:org_slug/oidc status=- count=0
+PATCH /v1/admin/orgs/:org_slug/oidc status=- count=0
+POST /v1/admin/orgs/:org_slug/oidc status=- count=0
+PUT /v1/admin/orgs/:org_slug/oidc/client-secret status=- count=0
+PUT /v1/admin/orgs/:org_slug/workspaces/:workspace_slug status=- count=0
+POST /v1/admin/rollback status=- count=0
+GET /v1/admin/self-update status=- count=0
+POST /v1/admin/self-update status=- count=0
+GET /v1/admin/site-deploy status=- count=0
+POST /v1/admin/site-deploy status=- count=0
+POST /v1/admin/tokens/:id/seats/restore status=- count=0
+POST /v1/admin/workspaces/:slug/reinstate status=- count=0
+GET /v1/admin/write-admission status=- count=0
+POST /v1/admin/write-admission/hold status=- count=0
+DELETE /v1/admin/write-admission/hold/:capability status=none count=1
+GET /v1/admin/write-admission/hold/:capability status=- count=0
+POST /v1/admin/write-admission/recover status=- count=0
+GET /v1/instance/metrics status=- count=0
+GET /v1/instance/site-deploy status=- count=0
+GET /v1/plugins status=200 count=1
+DELETE /v1/plugins/settings/:plugin_name status=- count=0
+GET /v1/plugins/settings/:plugin_name status=- count=0
+PUT /v1/plugins/settings/:plugin_name status=- count=0
+GET /v1/secrets status=200 count=1
+DELETE /v1/secrets/:name status=- count=0
+GET /v1/secrets/:name status=200 count=2
+PUT /v1/secrets/:name status=- count=0
+GET /v1/secrets/:name/audit status=- count=0
+POST /v1/status/incidents status=- count=0
+POST /v1/status/incidents/:id/resolve status=- count=0
+== database: barkpark_prod (from running barkpark-slot@blue DATABASE_URL), session read-only ==
+== 2. non-revoked admin-tier api_tokens: id | label | kind | has_owner_user | last_used_at ==
+11111111-1111-1111-1111-111111111111 | barkpark cloud admin | api | false | 2026-12-09 10:00:00+00
+22222222-2222-2222-2222-222222222222 | ops laptop | api | true | never
+== 3. Cloud's held admin token and the agent health token ==
+cloud_admin_token_id=11111111-1111-1111-1111-111111111111
+agent_health_token_id=11111111-1111-1111-1111-111111111111
+agent_health_token_same_as_cloud_admin=yes
+== 4. allow_bundle_import (runtime.exs: BARKPARK_ALLOW_BUNDLE_IMPORT in 1|true|yes|on, else false) ==
+allow_bundle_import[running barkpark-slot@blue]=true
+allow_bundle_import[.env, next boot]=false
+guerrilla-operator-inventory complete
+WEOF
+if [ "$inv_rc" = 0 ] && [ "$inv_out" = "$(cat "$WORK/inv-want.txt")" ]; then
+  pass "D2 remote body on a fixture box: the four sections, exactly"
+else
+  fail "D2 remote body on a fixture box: exit $inv_rc, output differs"
+  diff -u "$WORK/inv-want.txt" <(printf '%s\n' "$inv_out") | head -40 || true
+fi
+leak=""
+for s in "$HEALTH_RAW" "$HEALTH_HASH" fixturepw fixtureskb STRIPE_FIXTURE_KEY OTHER_FIXTURE fixtureacme AAA1 0123456789abcdef; do
+  case "$inv_out" in *"$s"*) leak="$leak $s" ;; esac
+done
+if [ -z "$leak" ]; then
+  pass "D2 no token, hash, DB URL, environ secret, concrete path or request/boot id in the output"
+else
+  fail "D2 output leaked:$leak"
+fi
+nsql=$(grep -c '^BEGIN READ ONLY;$' "$FX/sql.log" || true)
+if [ "$nsql" = 3 ] && ! grep -q '^STUB-PSQL' <<< "$inv_out"; then
+  pass "D2 3 SQL batches, each BEGIN READ ONLY … COMMIT, no write verb, read-only session"
+else
+  fail "D2 SQL batches: $nsql BEGIN READ ONLY (want 3), stub verdicts: $(grep '^STUB-' <<< "$inv_out" | tr '\n' ' ')"
+fi
+
+# D3 — the runner-side secret guard, through the real arm.
+arm_emit() {
+  env -i PATH="$STUB:$PATH" HOME="${HOME:-/tmp}" LC_ALL=C CP_OPS_DRY_RUN=1 \
+    DEPLOY_SSH_KEY=dummy-key CP_HOST=cp.example.invalid GUERRILLA_HOST=guerrilla.example.invalid \
+    TEAM= NEEDLE= BOX_IP= ARTIFACT_REPO= ARTIFACT_REF= UNIT= FILE_PATH= \
+    CP_OPS_STUB_EMIT="$1" bash "$RUNNER" guerrilla-operator-inventory < /dev/null 2>&1
+}
+for emit in 'label leak bpk_AbCdEfGh12345678' 'raw bpapp_Zz0123456789' \
+            "hash $HEALTH_HASH" 'b64 QUJDREVGR0hJSktMTU5PUFFSU1RVVldYWVowMTIzNDU2Nzg5Ky8vKys=' \
+            'url-safe Qk9HVVNfVE9LRU5fQk9EWV9GT1JfVEhFX0dVQVJE'; do
+  rc=0; out=$(arm_emit "$emit") || rc=$?
+  secret=${emit#* }
+  if [ "$rc" = 1 ] && grep -q '^SECRET-GUARD: output withheld' <<< "$out" && [[ "$out" != *"$secret"* ]]; then
+    pass "D3 guard withholds and fails on: ${emit%% *}"
+  else
+    fail "D3 guard let through (exit $rc): ${emit%% *}"
+  fi
+done
+rc=0; out=$(arm_emit 'cloud_admin_token_id=11111111-1111-1111-1111-111111111111') || rc=$?
+if [ "$rc" = 0 ] && grep -qx 'cloud_admin_token_id=11111111-1111-1111-1111-111111111111' <<< "$out"; then
+  pass "D3 guard passes a token-id (UUID) line through"
+else
+  fail "D3 guard blocked a clean UUID line (exit $rc)"
+fi
 
 if [ "$FAILS" -gt 0 ]; then
   echo "cp-ops.test.sh: $FAILS FAILED"; exit 1
