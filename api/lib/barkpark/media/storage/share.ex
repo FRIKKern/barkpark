@@ -5,7 +5,8 @@ defmodule Barkpark.Media.Storage.Share do
 
   import Ecto.Query
   alias Barkpark.Content
-  alias Barkpark.Content.{Broadcast, Document, DraftId, LiveWriteGate, Writer, WriteScope}
+  alias Barkpark.Content.{Document, DraftId, LiveWriteGate, Writer, WriteScope}
+  alias Barkpark.Content.Writer.CollectionShare
   alias Barkpark.Media.Storage.Collections
   alias Barkpark.Repo
 
@@ -101,12 +102,11 @@ defmodule Barkpark.Media.Storage.Share do
     write_opts =
       opts
       |> Keyword.take([:workspace_id, :project_id, :caller_context])
-      |> Keyword.put(:source, :api)
+      |> Keyword.merge(source: :api, share_link_write: true)
 
     if DraftId.draft?(collection_id) do
-      # Hold the draft row until the upsert so an author save or publish cannot move it.
-      WriteScope.with_deferred_after_hooks(fn ->
-        Broadcast.write_atomically(fn ->
+      with {:ok, {workspace_id, _}} <- WriteScope.resolve_write_scope(write_opts) do
+        CollectionShare.with_draft_lock(collection_id, dataset, workspace_id, fn ->
           with {:ok, doc} <- Collections.get(collection_id, dataset, [for_update: true] ++ opts) do
             Content.upsert_document(
               @collection_type,
@@ -116,7 +116,7 @@ defmodule Barkpark.Media.Storage.Share do
             )
           end
         end)
-      end)
+      end
     else
       publish = fn ->
         with {:ok, doc} <- Collections.get(collection_id, dataset, opts),
