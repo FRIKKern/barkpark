@@ -167,6 +167,7 @@ defmodule Barkpark.Tenancy.DatasetDelete do
           dataset: dataset,
           project: project,
           workspace: workspace,
+          source: :dataset_delete,
           actor: Keyword.get(opts, :actor)
         },
         @contended_attempts
@@ -212,6 +213,8 @@ defmodule Barkpark.Tenancy.DatasetDelete do
         project: project,
         workspace: workspace,
         actor: Keyword.get(opts, :actor),
+        # Empty commits each chunk separately, so its deletes keep integrity checks.
+        source: :api,
         chunk: Application.get_env(:barkpark, :dataset_empty_chunk, 200)
       }
 
@@ -635,7 +638,7 @@ defmodule Barkpark.Tenancy.DatasetDelete do
   end
 
   defp delete_documents(%{dataset: ds, project: p, workspace: ws} = target) do
-    opts = [workspace_id: ws.id, project_id: p.id]
+    opts = [workspace_id: ws.id, project_id: p.id, source: target.source]
 
     scoped = in_dataset(Document, target)
 
