@@ -1,14 +1,15 @@
 defmodule BarkparkWeb.Plugs.PaperEtagPrivateValueTest do
   @moduledoc """
-  #36305: the paper reader's ETag must not let an anonymous reader confirm a
-  guess of a private pinned value offline.
+  #36305: the paper reader's ETag must not tell an anonymous reader anything
+  about a private pinned value.
 
-  The tag's content part hashes the raw stored content, which carries the
-  pinned fallback of a bound field even when an anonymous reader may not see
-  it. These pins show that the tag is keyed with a server-side secret (no
-  offline hash of a candidate content matches it), that it still follows
-  visible changes and stays stable otherwise, and that one request looks the
-  bound targets up once.
+  The stored content carries the pinned fallback of a bound field even when an
+  anonymous reader may not see it. These pins show that the tag keys only what
+  the anonymous reader sees (two papers that differ only in the private value
+  share a tag, so it is no change oracle), that it is keyed with a server-side
+  secret (no offline hash of a candidate matches it), that it still follows
+  visible changes, including a schema change that hides a field, and that one
+  request looks the bound targets up once.
   """
 
   use BarkparkWeb.ConnCase, async: false
@@ -113,42 +114,82 @@ defmodule BarkparkWeb.Plugs.PaperEtagPrivateValueTest do
   test "the mac depends on the server's secret_key_base", %{paper: paper} do
     input = validator(paper)
     mac = PaperRevisionHeaders.content_mac(input)
-    endpoint = Application.get_env(:barkpark, BarkparkWeb.Endpoint)
+    secret = BarkparkWeb.Endpoint.config(:secret_key_base)
 
-    try do
-      Application.put_env(
-        :barkpark,
-        BarkparkWeb.Endpoint,
-        Keyword.put(endpoint, :secret_key_base, String.duplicate("x", 64))
-      )
-
-      refute PaperRevisionHeaders.content_mac(input) == mac
-    after
-      Application.put_env(:barkpark, BarkparkWeb.Endpoint, endpoint)
-    end
-
-    assert PaperRevisionHeaders.content_mac(input) == mac
+    assert is_binary(secret)
+    assert PaperRevisionHeaders.content_mac(input, secret) == mac
+    refute PaperRevisionHeaders.content_mac(input, String.duplicate("x", 64)) == mac
   end
 
-  test "papers that differ only in the private pinned value expose nothing an anonymous reader can compare offline",
+  test "papers that differ only in the private pinned value give the anonymous reader the same tag",
        %{paper: paper} do
     [first] = get_resp_header(get(scoped_conn(), @path), "etag")
 
     swapped = update_content!(paper, content_with(paper, @other_guess))
     [second] = get_resp_header(get(scoped_conn(), @path), "etag")
 
+    refute paper.content == swapped.content
+
     # What an anonymous reader can see is identical...
     assert redacted(paper) == redacted(swapped)
     assert BoundValues.visible_pairs(paper, nil) == BoundValues.visible_pairs(swapped, nil)
 
-    # ...and the tags move only because raw content is a keyed input (a viewer
-    # who may see the value still gets a fresh page). Neither tag carries a
-    # plain digest of either candidate.
-    refute first == second
+    # ...so is the tag: it is no oracle for when a hidden value changes, or
+    # whether it went back to an earlier one.
+    assert first == second
 
-    for etag <- [first, second], content <- [paper.content, swapped.content] do
-      refute etag =~ EpicFleet.canonical_digest(content)
+    # It is the keyed mac of that shared anonymous view, never a plain digest.
+    assert ["W/\"hmac:" <> content_part, _build, _bucket] = String.split(first, ".")
+    assert content_part == PaperRevisionHeaders.content_mac(validator(swapped))
+
+    for p <- [paper, swapped] do
+      refute first =~ EpicFleet.canonical_digest(validator(p))
     end
+  end
+
+  test "a schema change that hides a field changes the tag of a paper without bindings" do
+    slug = "etag-plain-host"
+    path = "/d/#{@dataset}/papers/#{slug}"
+
+    {:ok, plain} =
+      Content.upsert_paper(
+        Barkpark.LabelFixtures.paper_attrs(%{
+          slug: slug,
+          dataset: @dataset,
+          blocks: [
+            %{
+              "id" => "plain",
+              "type" => "paragraph",
+              "content" => [%{"type" => "text", "value" => "Plain prose"}]
+            }
+          ]
+        })
+      )
+
+    plain = Repo.get!(Document, plain.id)
+    plain = update_content!(plain, Map.put(plain.content, "note", "a note"))
+    refute BoundValues.reader_refetch?([plain.content["blocks"], plain.content["body"]])
+    assert Papers.anonymous_content(plain, schema(plain))["note"] == "a note"
+
+    [before] = get_resp_header(get(scoped_conn(), path), "etag")
+
+    {:ok, _} =
+      Content.upsert_schema(
+        %{
+          "name" => "paper",
+          "title" => "Paper",
+          "visibility" => "public",
+          "fields" => [%{"name" => "note", "type" => "string", "private" => true}]
+        },
+        @dataset
+      )
+
+    refute Map.has_key?(Papers.anonymous_content(plain, schema(plain)), "note")
+
+    changed = scoped_conn() |> put_req_header("if-none-match", before) |> get(path)
+    assert changed.status == 200
+    assert [later] = get_resp_header(changed, "etag")
+    refute later == before
   end
 
   test "a visible change changes the ETag; unchanged content keeps it and 304s",
@@ -225,8 +266,9 @@ defmodule BarkparkWeb.Plugs.PaperEtagPrivateValueTest do
 
   defp redacted(paper), do: Envelope.redact_content(paper, schema(paper), nil)
 
+  # What the plug keys for a paper with bindings: the anonymous view only.
   defp validator(paper),
-    do: [paper.content, redacted(paper), BoundValues.visible_pairs(paper, nil)]
+    do: [redacted(paper), BoundValues.visible_pairs(paper, nil)]
 
   defp sha256_hex(bin), do: :sha256 |> :crypto.hash(bin) |> Base.encode16(case: :lower)
 end
