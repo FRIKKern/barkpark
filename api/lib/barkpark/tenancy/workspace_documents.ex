@@ -2,8 +2,9 @@ defmodule Barkpark.Tenancy.WorkspaceDocuments do
   @moduledoc """
   Deletes every document of a workspace that `Tenancy.delete_workspace/1` is
   tearing down, inside its transaction, so each delete fires the plugin
-  `:before_delete` / `:after_delete` hooks. A halted hook returns its error and
-  the whole teardown rolls back.
+  `:before_delete` / `:after_delete` hooks with `source: :workspace_delete`.
+  Integrity checks step aside. Cleanup hooks still run, and a before-delete
+  cleanup failure rolls back the whole teardown.
 
   Shared documents (BOTH drafts and published rows) go through
   `Content.delete_document/4`, which deletes both variants. That reader hides
@@ -43,7 +44,7 @@ defmodule Barkpark.Tenancy.WorkspaceDocuments do
       |> Enum.map(&%{&1 | doc_id: Content.published_id(&1.doc_id)})
 
     {managed, shared} = Enum.split_with(rows, &(not DocumentAccess.generic?(&1)))
-    opts = [workspace_id: ws_id, fixed_documents: :skip]
+    opts = [workspace_id: ws_id, fixed_documents: :skip, source: :workspace_delete]
 
     shared
     |> Enum.map(&{&1.doc_id, &1.type, &1.dataset})

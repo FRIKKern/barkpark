@@ -95,7 +95,7 @@ class H(BaseHTTPRequestHandler):
             }])
         if m == "list-500":
             return self._send(500, {"message": "Internal Server Error"})
-        if m in ("issue-already-open", "assign-patch-rejected"):
+        if m in ("issue-already-open", "assign-patch-rejected", "close-rejected", "resolution-comment-rejected"):
             # The shape #5658 has: open, labelled, and nobody assigned. The
             # list response is where the comment path learns that.
             return self._send(200, [{"number": 42, "title": TITLE,
@@ -109,7 +109,9 @@ class H(BaseHTTPRequestHandler):
                 {"number": 7, "title": TITLE, "pull_request": {"url": "x"}}
             ])
         if m == "unrelated-issue-open":
-            return self._send(200, [{"number": 9, "title": "CI failure: other"}])
+            return self._send(200, [{"number": 9,
+                "title": "CI failure: other [ESCALATED after 3 repeats]",
+                "labels": [{"name": "ci-failure-escalated"}]}])
         return self._send(200, [])
 
     def _read_body(self):
@@ -133,6 +135,8 @@ class H(BaseHTTPRequestHandler):
         body = self._read_body()
         if mode() == "sequence":
             st = state()
+            if body.get("state") == "closed":
+                st["open"] = False
             if "labels" in body:
                 st["labels"] = list(body["labels"])
             if "title" in body:
@@ -145,6 +149,8 @@ class H(BaseHTTPRequestHandler):
         if mode() == "assign-patch-rejected":
             return self._send(422, {"message": "Validation Failed",
                                     "errors": [{"field": "assignees"}]})
+        if mode() == "close-rejected":
+            return self._send(500, {"message": "Internal Server Error"})
         return self._send(200, {"number": 42, "assignees": [
             {"login": a} for a in (body.get("assignees") or [])]})
 
@@ -174,6 +180,8 @@ class H(BaseHTTPRequestHandler):
         if m == "create-422":
             return self._send(422, {"message": "Validation Failed"})
         if self.path.endswith("/comments"):
+            if m == "resolution-comment-rejected":
+                return self._send(500, {"message": "Internal Server Error"})
             return self._send(201, {"id": 999})
         # GitHub rejects the WHOLE create when an assignee cannot be assigned.
         if m == "assignee-rejected" and assignees:
@@ -213,8 +221,10 @@ API="http://127.0.0.1:$port"
 pass=0 fail=0
 out=""; err=""; got=0
 
-run() { # run <mode> [env overrides...]
+run() { # run <mode> [--resolve] [env overrides...]
   printf '%s' "$1" >"$MODE_FILE"; shift
+  local option=''
+  if [ "${1-}" = --resolve ]; then option="$1"; shift; fi
   : >"$LOG_FILE"
   : >"$BODY_FILE"
   out="$work/out"; err="$work/err"
@@ -226,7 +236,7 @@ run() { # run <mode> [env overrides...]
           GITHUB_RUN_ID=555 \
           GITHUB_JOB=audit \
           GITHUB_EVENT_NAME=schedule \
-          $* bash \"$SCRIPT\"" ) >"$out" 2>"$err"
+          $* bash \"$SCRIPT\" $option" ) >"$out" 2>"$err"
   got=$?
 }
 
@@ -376,10 +386,34 @@ want_body_field  "the mention survives the rejection" "/comments" last '.body | 
 want_body_field  "the comment names the HTTP status that rejected it" "/comments" last '.body | test("HTTP 422")' "true"
 
 echo
-echo "--- an unrelated open ci-failure issue must not suppress this one"
+echo "--- an unrelated escalated issue must not suppress this failure"
 run unrelated-issue-open
 want_exit      "different key still files" 0
 want_requests  "different key POSTs its own issue" 1 "POST /repos/acme/widgets/issues$"
+
+echo
+echo "--- resolution: the matching escalated issue closes with a comment"
+printf '%s\n' '{"open":true,"title":"CI failure: recovered-check [ESCALATED after 3 repeats]","labels":["ci-failure","ci-failure-escalated"]}' >"$STATE_FILE"
+run sequence --resolve 'CI_FAILURE_KEY=recovered-check' "CI_FAILURE_DETAIL='The service recovered.'"
+want_exit       "resolution exits 0" 0
+want_requests   "resolution posts one comment" 1 '^POST .*/issues/42/comments$'
+want_body_field "resolution comment carries the detail" '/comments' last '.body' 'The service recovered.'
+want_body_field "resolution closes the matching issue" '/issues/42' last '.state' 'closed'
+run sequence --resolve 'CI_FAILURE_KEY=recovered-check'
+want_exit       "resolution with no open issue exits 0" 0
+want_requests   "resolution with no open issue only checks for a match" 1 '^GET '
+want_requests   "resolution with no open issue makes no writes" 0 '^P'
+
+echo
+echo "--- resolution: API errors leave the issue available for retry"
+run resolution-comment-rejected --resolve
+want_exit      "rejected resolution comment exits non-zero" 1
+want_loud      "rejected resolution comment is loud"
+want_requests  "rejected resolution comment prevents closing" 0 '^PATCH '
+run close-rejected --resolve
+want_exit      "rejected close exits non-zero" 1
+want_loud      "rejected close is loud"
+want_requests  "close was attempted once" 1 '^PATCH .*/issues/42$'
 
 echo
 echo "--- a same-titled PULL REQUEST must not be mistaken for the issue"

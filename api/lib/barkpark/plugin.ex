@@ -387,10 +387,10 @@ defmodule Barkpark.Plugin do
   # ── Lifecycle hook types (Goal barkpark-9lq) ─────────────────────────
 
   @typedoc """
-  Document lifecycle event a plugin may listen to. The eight events
-  bracket the four mutating Content operations (save/publish/unpublish/
-  delete) — `before_*` runs synchronously and may halt the operation,
-  `after_*` runs asynchronously and its return value is discarded.
+  Lifecycle event a plugin may listen to. Document events bracket save,
+  publish, unpublish, and delete. `:before_delete_scope` runs during workspace
+  and dataset teardown. `before_*` hooks run synchronously and may halt the
+  operation. `after_*` hooks run asynchronously and discard their return values.
   """
   @type lifecycle_event ::
           :before_save
@@ -404,7 +404,7 @@ defmodule Barkpark.Plugin do
           | :after_delete
 
   @typedoc """
-  The payload passed to every lifecycle hook function.
+  The payload passed to a per-document lifecycle hook function.
 
   * `:event`     — which lifecycle event fired
   * `:doc`       — the document being acted on (post-change for after_*,
@@ -413,19 +413,30 @@ defmodule Barkpark.Plugin do
   * `:prev_doc`  — previous on-disk shape, or `nil` for creates
   * `:ctx`       — call-site metadata; `:source` lets workers bail out
                     of their own re-fired hooks via the recursion guard
+  """
+  @type document_hook_payload :: %{
+          event: lifecycle_event(),
+          doc: map(),
+          dataset: String.t(),
+          prev_doc: map() | nil,
+          ctx: %{
+            source: :studio | :api | :cli | :worker | :workspace_delete,
+            user_id: String.t() | nil
+          }
+        }
 
-  The `:before_delete_scope` hook gets only `:event` and `:scope` (a
-  `{:workspace, id}` or `{:dataset, id}` tuple) just before scope teardown
-  cascades to retained revision history, inside the teardown transaction.
+  @typedoc """
+  The payload passed to a document or scope lifecycle hook function.
+
+  The `:before_delete_scope` hook receives `:event` and `:scope` (a
+  `{:workspace, id}` or `{:dataset, id}` tuple). It runs inside the teardown
+  transaction after the document deletes and before the cascade removes
+  retained revisions. Use it to queue cleanup that depends on those revisions,
+  such as Barkifact blob cleanup. Returning `{:halt, reason}` rolls back the
+  teardown.
   """
   @type hook_payload ::
-          %{
-            event: lifecycle_event(),
-            doc: map(),
-            dataset: String.t(),
-            prev_doc: map() | nil,
-            ctx: %{source: :studio | :api | :cli | :worker, user_id: String.t() | nil}
-          }
+          document_hook_payload()
           | %{event: :before_delete_scope, scope: {:workspace | :dataset, String.t()}}
 
   @typedoc """
@@ -1034,6 +1045,10 @@ defmodule Barkpark.Plugin do
 
   `after_*` hooks run asynchronously via `Task.async_stream` (5s timeout)
   and their return values are discarded.
+
+  On `before_delete` with `payload.ctx.source == :workspace_delete`,
+  integrity checks should return `:ok`. Cleanup hooks should still run
+  and halt the delete if cleanup cannot be arranged.
 
   Recursion guard: the plugin's hook function should inspect
   `payload.ctx.source` and bail when it equals `:worker` — this prevents

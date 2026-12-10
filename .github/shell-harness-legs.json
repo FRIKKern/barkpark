@@ -253,7 +253,7 @@
     "slug": "deploy-convergence",
     "name": "deploy-convergence-check.sh ancestry + strand matrix",
     "timeout": 15,
-    "fetch_depth": 1,
+    "fetch_depth": 0,
     "node": "",
     "arms": [
       {
@@ -272,8 +272,8 @@
         "env": {}
       },
       {
-        "name": "the convergence job CONCLUDES on its verdict (task-103b5cc5ec4a8ccd)",
-        "run": "bash scripts/deploy-convergence-check.test.sh",
+        "name": "the convergence job concludes on its verdict and passes the #36429 replays",
+        "run": "bash scripts/deploy-convergence-check.test.sh --replay-gh-36429",
         "env": {}
       }
     ]
