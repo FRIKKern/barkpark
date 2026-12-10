@@ -14,17 +14,32 @@ defmodule BarkparkWeb.MediaShareImportDropTest do
   a backslash-newline, carried another workspace's token past it. Two layers
   close that, each proven alone here: `CopyText` refuses such a member, and
   with that refusal off the SQL strip after the write still drops the link.
+
+  #36451 R3: Postgres also reads a backslash before a raw tab as a tab inside
+  the value, so a remap row could land with its fields shifted, in another
+  workspace. Four layers close it, each proven here with the others off:
+  `CopyText` refuses the member, the remap refuses a row whose field count is
+  not the member's, refuses rows written outside the destination, and strips
+  links only from the rows it wrote.
   """
   use BarkparkWeb.ConnCase, async: false
 
   import Barkpark.TenancyFixtures
+  import Ecto.Query, only: [from: 2]
 
   alias Barkpark.{Auth, Content}
   alias Barkpark.Media.Storage.Share
   alias Barkpark.Repo
   alias Barkpark.Tenancy.Auth, as: TenancyAuth
   alias Barkpark.Tenancy.WorkspaceBundle
-  alias Barkpark.Tenancy.WorkspaceBundle.{Archive, CopyText, InvalidBundleError, ShareLinkStrip}
+
+  alias Barkpark.Tenancy.WorkspaceBundle.{
+    Archive,
+    CopyText,
+    DatasetRemapError,
+    InvalidBundleError,
+    ShareLinkStrip
+  }
 
   @type_name "mediaCollection"
   @uuid ~r/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/
@@ -163,6 +178,76 @@ defmodule BarkparkWeb.MediaShareImportDropTest do
     end
   end
 
+  describe "a remap row Postgres splits at fewer tabs (#36451 R3)" do
+    # The reviewer's repro. Five fields end in one backslash, so Postgres reads
+    # each backslash-tab as a tab inside `doc_id` and every later field shifts
+    # five places left. The remap rewrites the tenancy columns where CopyText
+    # sees them; Postgres loads the row into the victim's workspace with NULL
+    # project and dataset, the victim's live token in `document`.
+    setup %{dataset: ds} do
+      ws_v = create_workspace!()
+      scope_v = [workspace_id: ws_v.id, project_id: create_project!(ws_v).id]
+      victim = shared_folder!(scope_v, ds, "folder-v")
+      ws_b = create_workspace!()
+      proj_b = create_project!(ws_b)
+
+      on_exit(fn ->
+        Application.delete_env(:barkpark, :copy_text_accept_ambiguous_rows)
+        Application.delete_env(:barkpark, :dataset_remap_test_layers_off)
+      end)
+
+      %{ws_v: ws_v, victim: victim, victim_scope: scope_v, ws_b: ws_b, proj_b: proj_b}
+    end
+
+    test "every layer on: CopyText refuses the member and nothing lands", ctx do
+      assert_refused(ctx, [], InvalidBundleError, "copy_rows_unreadable")
+    end
+
+    test "CopyText alone refuses it, with every remap layer off", ctx do
+      layers_off(~w(field_count destination_assert scoped_strip)a)
+      assert_refused(ctx, [], InvalidBundleError, "copy_rows_unreadable")
+    end
+
+    test "the field count alone refuses it, with CopyText's refusal off", ctx do
+      accept_ambiguous()
+      layers_off(~w(destination_assert scoped_strip)a)
+
+      e = assert_refused(ctx, [], DatasetRemapError, "field_count_mismatch")
+      assert e.table == "mutation_events"
+      assert e.details.fields == 19 and e.details.columns == 14
+    end
+
+    test "the destination assert alone refuses it and rolls back", ctx do
+      accept_ambiguous()
+      layers_off(~w(field_count scoped_strip)a)
+
+      e = assert_refused(ctx, [], DatasetRemapError, "written_outside_destination")
+      assert e.table == "mutation_events"
+      assert e.details.count == 1
+    end
+
+    test "the scoped strip alone drops the token from the row Postgres wrote", ctx do
+      accept_ambiguous()
+      layers_off(~w(field_count destination_assert)a)
+      before = victim_events(ctx.ws_v.id)
+
+      assert {:ok, _} = remap(ctx, [])
+
+      # Without the assert the row DOES land in the victim's workspace (the
+      # hole older than #36451), so this proves only the strip: no token.
+      assert [{nil, nil, doc}] = victim_events(ctx.ws_v.id) -- before
+      refute Map.has_key?(doc, "shareLink")
+      assert holders(ctx.victim) == [ctx.ws_v.id]
+      assert_source_resolves(ctx.dataset, ctx.victim, ctx.ws_v.id)
+    end
+
+    test "a row with one field too many is refused before Postgres reads it", ctx do
+      e = assert_refused(ctx, [extra_field: true], DatasetRemapError, "field_count_mismatch")
+      assert e.table == "mutation_events"
+      assert e.details.fields == 15 and e.details.columns == 14
+    end
+  end
+
   test "put_back! matches the whole row, so a reused id does not carry the link",
        %{dataset: ds, ws_a: ws_a, token: token} do
     kept = ShareLinkStrip.keep(%{"workspace_id" => ws_a.id}, :merge)
@@ -203,6 +288,113 @@ defmodule BarkparkWeb.MediaShareImportDropTest do
     assert [0, 0] = history_links(ws_b.id)
     assert revision_count(ws_b.id) > 0
     assert_source_resolves(ds, token, ws_a.id)
+  end
+
+  # mutation_events as this schema lays it out; the crafted row depends on it.
+  @event_cols ~w(id dataset type doc_id mutation rev previous_rev document inserted_at
+                 workspace_id project_id dataset_id source plugin_managed)
+
+  defp accept_ambiguous,
+    do: Application.put_env(:barkpark, :copy_text_accept_ambiguous_rows, true)
+
+  defp layers_off(layers),
+    do: Application.put_env(:barkpark, :dataset_remap_test_layers_off, layers)
+
+  defp remap(ctx, opts) do
+    {:ok, bundle} = WorkspaceBundle.export(ctx.ws_a.id, dataset: ctx.dataset)
+    {manifest, dumps} = Archive.unpack(bundle)
+
+    entry = Enum.find(manifest["tables"], &(&1["name"] == "mutation_events"))
+    assert entry["columns"] == @event_cols
+
+    row = if opts[:extra_field], do: wide_event(ctx), else: shifted_event(ctx)
+
+    manifest =
+      Map.update!(manifest, "tables", fn tables ->
+        Enum.map(tables, fn
+          %{"name" => "mutation_events"} = e -> Map.update!(e, "row_count", &(&1 + 1))
+          e -> e
+        end)
+      end)
+
+    dumps = Map.update(dumps, "mutation_events", row, &(&1 <> row))
+
+    WorkspaceBundle.import_bundle(repack(manifest, dumps),
+      into_dataset: [workspace_id: ctx.ws_b.id, project_id: ctx.proj_b.id, slug: "dest-r3"]
+    )
+  end
+
+  # 19 fields to CopyText, 14 to Postgres. CopyText reads `dataset_id` (11) as
+  # the source dataset, so the remap's checks pass and it overwrites 9..11 with
+  # the destination; Postgres reads those as `mutation`, `rev`, `previous_rev`,
+  # and takes `workspace_id` from field 14.
+  defp shifted_event(ctx) do
+    link = victim_link(ctx)
+    doc = CopyText.escape(Jason.encode!(%{"kind" => "folder", "shareLink" => link}))
+
+    Enum.join(
+      ["1", ctx.dataset, @type_name, "a\\", "b\\", "c\\", "d\\", "e\\", "f"] ++
+        ["\\N", "\\N", source_dataset_id(ctx), doc, "2026-01-01 00:00:00", ctx.ws_v.id] ++
+        ["\\N", "\\N", "api", "f"],
+      "\t"
+    ) <> "\n"
+  end
+
+  # A well-formed event with one field more than the member has columns.
+  defp wide_event(ctx) do
+    Enum.join(
+      ["1", ctx.dataset, @type_name, "folder-a", "{}", "r1", "\\N", "{}"] ++
+        ["2026-01-01 00:00:00", ctx.ws_a.id, ctx.scope[:project_id], source_dataset_id(ctx)] ++
+        ["api", "f", "extra"],
+      "\t"
+    ) <> "\n"
+  end
+
+  defp source_dataset_id(ctx) do
+    Repo.one!(
+      from d in Barkpark.Tenancy.Dataset,
+        where: d.project_id == ^ctx.scope[:project_id] and d.slug == ^ctx.dataset,
+        select: d.id
+    )
+  end
+
+  defp victim_link(ctx) do
+    Repo.query!(
+      "SELECT content->'shareLink' FROM documents WHERE workspace_id = $1::text::uuid " <>
+        "AND doc_id = 'folder-v'",
+      [ctx.ws_v.id]
+    ).rows
+    |> List.flatten()
+    |> hd()
+  end
+
+  # Refused with `kind`/`code`, and nothing landed: no new dataset, no row in
+  # the victim's workspace, the victim's link still its own.
+  defp assert_refused(ctx, opts, kind, code) do
+    before = victim_events(ctx.ws_v.id)
+    e = assert_raise kind, fn -> remap(ctx, opts) end
+    assert e.code == code
+
+    assert Repo.all(
+             from d in Barkpark.Tenancy.Dataset,
+               where: d.project_id == ^ctx.proj_b.id,
+               select: d.slug
+           ) == []
+
+    assert victim_events(ctx.ws_v.id) == before
+    assert holders(ctx.victim) == [ctx.ws_v.id]
+    assert_source_resolves(ctx.dataset, ctx.victim, ctx.ws_v.id)
+    e
+  end
+
+  # The victim workspace's mutation events: project, dataset and document.
+  defp victim_events(ws_id) do
+    Repo.query!(
+      "SELECT project_id::text, dataset_id::text, document FROM mutation_events " <>
+        "WHERE workspace_id = $1::text::uuid AND project_id IS NULL ORDER BY id",
+      [ws_id]
+    ).rows
+    |> Enum.map(&List.to_tuple/1)
   end
 
   # The bundle the test names, with the victim's link planted in every folder

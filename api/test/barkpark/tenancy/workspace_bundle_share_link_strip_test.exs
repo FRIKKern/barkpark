@@ -97,6 +97,30 @@ defmodule Barkpark.Tenancy.WorkspaceBundleShareLinkStripTest do
       end
     end
 
+    test "reads an escaped backslash at the end of a field before the last" do
+      # As COPY TO writes the value `a\` in the middle of a row: `a\\`, then a tab.
+      rows = ["1\ta\\\\\tz\n"] |> CopyText.rows() |> Enum.to_list()
+      assert [["1", "a\\\\", "z"]] = rows
+      assert CopyText.value(hd(rows), 1) == "a\\"
+    end
+
+    # R3: Postgres reads a backslash before a raw tab as a tab inside the value,
+    # so it would see one field where this splits two, and shift every later one.
+    for {name, bytes} <- [
+          {"one backslash before a tab", "1\ta\\\tb\tc\n"},
+          {"three backslashes before a tab", "1\ta\\\\\\\tb\n"},
+          {"a backslash before the first tab", "1\\\ta\tb\n"}
+        ] do
+      test "refuses #{name}" do
+        e =
+          assert_raise InvalidBundleError, ~r/backslash before a tab/, fn ->
+            [unquote(bytes)] |> CopyText.rows() |> Enum.to_list()
+          end
+
+        assert e.code == "copy_rows_unreadable"
+      end
+    end
+
     test "a return split across chunks is refused too" do
       assert_raise InvalidBundleError, fn ->
         ["1\ta", "\r", "2\tb\n"] |> CopyText.rows() |> Enum.to_list()

@@ -17,6 +17,13 @@ defmodule Barkpark.Tenancy.WorkspaceBundle.CopyText do
   shape: it escapes a carriage return as `\\r` and a newline as `\\n`. So
   `rows/1` refuses a member holding a bare carriage return, or a line that
   ends in an odd number of backslashes, with `InvalidBundleError`.
+
+  The same holds between fields (R3). Postgres reads a backslash before a
+  bare tab as a tab inside the value, so it sees one field where this
+  splits two, and every later field shifts. `COPY … TO STDOUT` escapes a tab
+  as `\\t` and a backslash as `\\\\`, so a field it writes never ends in an
+  odd number of backslashes. `rows/1` refuses any field that does, which
+  closes the shape for every reader of these rows.
   """
 
   alias Barkpark.Tenancy.WorkspaceBundle.InvalidBundleError
@@ -53,8 +60,9 @@ defmodule Barkpark.Tenancy.WorkspaceBundle.CopyText do
     |> Stream.reject(&(&1 == ""))
     |> Stream.with_index(1)
     |> Stream.map(fn {line, n} ->
-      if refuse?, do: unambiguous!(line, n)
-      String.split(line, "\t")
+      fields = String.split(line, "\t")
+      if refuse?, do: unambiguous!(line, fields, n)
+      fields
     end)
   end
 
@@ -65,13 +73,18 @@ defmodule Barkpark.Tenancy.WorkspaceBundle.CopyText do
     defp refuse_ambiguous?, do: true
   end
 
-  defp unambiguous!(line, n) do
+  defp unambiguous!(line, fields, n) do
+    last = length(fields) - 1
+
     cond do
       String.contains?(line, "\r") ->
         ambiguous!(n, "a raw carriage return, which ends a row for Postgres")
 
-      odd_backslashes_at_end?(line) ->
+      odd_backslashes_at_end?(List.last(fields)) ->
         ambiguous!(n, "a backslash before its newline, which Postgres reads as part of the value")
+
+      Enum.any?(Enum.take(fields, last), &odd_backslashes_at_end?/1) ->
+        ambiguous!(n, "a backslash before a tab, which Postgres reads as a tab inside the value")
 
       true ->
         :ok

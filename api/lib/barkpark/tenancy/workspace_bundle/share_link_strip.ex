@@ -25,14 +25,22 @@ defmodule Barkpark.Tenancy.WorkspaceBundle.ShareLinkStrip do
       Postgres reads another way could carry a link past it. `CopyText`
       refuses the shapes known to read two ways; this does not rely on that.
       The restore scopes it to the bundle's workspace (a clean restore owns
-      every row there; a merge puts the target's links back right after),
-      the remap to the new dataset.
+      every row there; a merge puts the target's links back right after).
+      The remap scopes it to the ids it assigned (R3), so it reaches a row
+      wherever Postgres put it, and `DatasetRemap` then refuses any of those
+      rows that landed outside the new dataset.
     * In `:merge` mode the target can already hold the same folder, with a
       link it minted itself. `keep/2` reads those links before the members
       land and `put_back!/1` writes them back after, onto the same row
       (id, workspace, dataset and doc id), so a merge never takes a link from
       the bundle, never removes one the target had, and never moves one onto
       another folder.
+
+  Known gap, left on purpose: in a merge, `strip_written!/1` also drops the
+  link from the target's OWN `revisions` and `mutation_events` rows in that
+  workspace, and `put_back!/1` restores `documents` only. That loses history,
+  not a working link: no resolver reads those tables, and a revision restore
+  goes through the Writer, which keeps the folder's current link.
 
   Dropped, not re-minted: a fresh token would be a new public link nobody
   asked for. The history tables lose theirs too, so imported history cannot
@@ -85,12 +93,16 @@ defmodule Barkpark.Tenancy.WorkspaceBundle.ShareLinkStrip do
 
   @doc """
   After the members land: drop `shareLink` from every folder row the import
-  wrote, as Postgres parsed it. `{:workspace, id}` for a restore,
-  `{:dataset, id}` for a remap. `tables` narrows it: the remap strips
-  `revisions` while that table's triggers are off. An `UPDATE` on a revision
-  needs them off, as the restore's member loop has them.
+  wrote, as Postgres parsed it. `{:workspace, id}` for a restore;
+  `{:rows, %{table => ids}}` for a remap, the row ids it assigned, as text.
+  `tables` narrows it: the remap strips `revisions` while that table's
+  triggers are off. An `UPDATE` on a revision needs them off, as the
+  restore's member loop has them.
   """
-  @spec strip_written!({:workspace | :dataset, String.t()}, [String.t()]) :: non_neg_integer()
+  @spec strip_written!(
+          {:workspace, String.t()} | {:rows, %{optional(String.t()) => [String.t()]}},
+          [String.t()]
+        ) :: non_neg_integer()
   def strip_written!(scope, tables \\ Enum.map(@members, &elem(&1, 0))) do
     @members
     |> Enum.filter(fn {table, _} -> table in tables end)
@@ -98,18 +110,30 @@ defmodule Barkpark.Tenancy.WorkspaceBundle.ShareLinkStrip do
     |> Enum.sum()
   end
 
-  # `table`, `column` and the scope column come from `@members` and the clause
-  # heads here, never from the bundle; the values are bound parameters.
-  # sobelow_skip ["SQL.Query"]
-  defp strip_table!(table, column, {kind, id}) when kind in [:workspace, :dataset] do
-    scope_column = if kind == :workspace, do: "workspace_id", else: "dataset_id"
+  defp strip_table!(table, column, {:workspace, id}),
+    do: strip_where!(table, column, "workspace_id = $1::text::uuid", id)
 
+  defp strip_table!(table, column, {:rows, ids}) do
+    case Map.get(ids, table, []) do
+      [] -> 0
+      ids -> strip_where!(table, column, "id = ANY($1::text[]::#{id_type(table)}[])", ids)
+    end
+  end
+
+  defp id_type("mutation_events"), do: "bigint"
+  defp id_type(_documents_or_revisions), do: "uuid"
+
+  # `table`, `column`, the `where` clause and its id type come from `@members`
+  # and the clause heads above, never from the bundle; the values are bound
+  # parameters.
+  # sobelow_skip ["SQL.Query"]
+  defp strip_where!(table, column, where, param) do
     %{num_rows: n} =
       Repo.query!(
         "UPDATE #{table} SET #{column} = #{column} - 'shareLink' " <>
-          "WHERE #{scope_column} = $1::text::uuid AND type = $2 " <>
+          "WHERE #{where} AND type = $2 " <>
           "AND jsonb_typeof(#{column}) = 'object' AND #{column} ? 'shareLink'",
-        [id, @type_name]
+        [param, @type_name]
       )
 
     if n > 0,
