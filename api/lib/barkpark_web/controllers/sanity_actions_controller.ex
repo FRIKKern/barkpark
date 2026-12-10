@@ -26,7 +26,7 @@ defmodule BarkparkWeb.SanityActionsController do
          {:ok, actions} <- action_list(params["actions"]),
          {:ok, mutations} <- to_mutations(actions, dataset, opts) do
       opts =
-        [source: :api, dry_run: dry_run] ++
+        [source: :api, api_shape_checks: true, dry_run: dry_run] ++
           opts ++ [in_transaction: &Barkpark.Idempotency.mark_committed/0]
 
       # The publish wall queues advisories in this process; this answer has no

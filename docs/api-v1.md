@@ -76,40 +76,44 @@ One document; 404 if missing or schema `"private"`. Takes `?fields=`/`?expand=` 
 
 ## 6. `POST /w/:ws/p/:proj/v1/data/mutate/:dataset` [token]
 
-`{"mutations":[…]}` is atomic. `"dryRun":true` returns `results` and rolls back. `"restore":true` skips initial values and derived titles. Both flags require booleans (400). `visibility` of `async`/`deferred` answers at commit, edges follow. Unknown keys warn (`mutate.unknown_key`).
+`{"mutations":[…]}` is atomic. `dryRun:true` returns results and rolls back. `restore:true` skips defaults and derived titles. Both require booleans (400). `visibility:async|deferred` responds at commit, before edges. Unknown keys warn (`mutate.unknown_key`).
 
-**Write gate.** Tenancy first (§2), then `write` (read-only → 403). A flat request with a workspace-less token infers its sole workspace into `resolvedScope`, else 422 `workspace_scope_required`.
+**Write gate.** Tenancy (§2), then `write` (403). Flat workspace-less tokens infer their sole workspace (`resolvedScope`) or get 422 `workspace_scope_required`.
 
-**`Idempotency-Key`** (optional; chat send too): exact repeat replays, else `422 idempotency_key_reused`; concurrent `409 idempotency_key_in_use`. Per token, 24h.
+**`Idempotency-Key`** (optional, chat send too) lasts 24h per token. Exact repeats replay. Changes → 422 `idempotency_key_reused`. Concurrent reuse → 409 `idempotency_key_in_use`.
 
 ### Mutation kinds
 
-**`deleteExactDraft`** — `{"id":"drafts.<id>","type","ifRevisionID"}`. Deletes only that draft and keeps history. Missing → 404, stale → 412. Reconcile lost replies. Never retry.
+**`deleteExactDraft`** takes `id`, `type` and `ifRevisionID`. Deletes only `drafts.<id>`, keeps history. Missing → 404, stale → 412. Reconcile lost replies. Never retry.
 
-**`create`** — new draft (`conflict` if one exists): `{"create":{"_type":"post","_id":"my-post","title":"New Post"}}`.
+**`create`** writes a draft (`conflict` if present). `{"create":{"_type":"post","_id":"my-post","title":"New Post"}}`
 
-**`createOrReplace`** upserts the draft. **`createIfNotExists`** returns `operation: "noop"` if either row exists (`drafts.<id>` checks only the draft). Both take the `create` shape.
+**`createOrReplace`** upserts a draft. **`createIfNotExists`** returns `operation: "noop"` if either row exists (`drafts.<id>` checks only the draft). Both take `create` attributes.
 
-**Direct publish** — `{"createOrReplace":{…},"publish":true}` runs publish gates, writes `<id>` once (one revision, event, audit row) and deletes drafts. `ifRevisionID` checks `<id>`. Task, paper and system types → 422.
+**Direct publish** (`{"createOrReplace":{…},"publish":true}`) writes `<id>` once (revision, event, audit row) and deletes the draft. `ifRevisionID` checks `<id>`. Task, paper and system types get 422.
 
-**`replace`** overwrites a draft (`not_found` if absent). Honors `ifRevisionID`. Same shape (`doc_id` aliases `_id`).
+**`replace`** overwrites a draft (`not_found` if absent). Takes `create` attributes (`doc_id` aliases `_id`) and honors `ifRevisionID`.
 
-On a published task, `create`/`createOrReplace` fork a draft and warn (`create.forked_published`). A live claim blocks the fork (422 `validation_failed`). `patch` updates the published row.
+On published tasks, `create`/`createOrReplace` fork a draft (`create.forked_published`). Live claims block forks (422 `validation_failed`). `patch` writes the published row.
 
-**`patch`** — `{"patch":{"id":"drafts.my-post","type":"post","set":{…},"ifRevisionID":"<rev>"}}` merges `set`. `ifRevisionID`: mismatch → `412` (`ifMatch` alias; a 1-mutation batch inherits `If-Match`). Composes `setIfMissing`/`unset`/`inc`/`dec`/`append`/`prepend`/`insert`; system keys protected. Declared `status` is content. `title` promoted. Keys with `.`/`[` are paths: `seo.metaTitle`, `body[_key=="b1"].text`, `tags[-1]` (unmatched → no-op + `patch.path_unmatched` warning; bad path → 422). `insert: {"after"|"before"|"replace": path, "items": […]}`; one doc's patches serialize.
+**`patch`** merges `set` (`{"patch":{"id":"drafts.my-post","type":"post",…}}`) and composes `setIfMissing/unset/inc/dec/append/prepend/insert`. Stale `ifRevisionID` (`ifMatch` alias) gives 412. Single mutations inherit `If-Match`. It protects system keys, keeps declared `status` as content and promotes `title`. Paths include `seo.metaTitle`, `body[_key=="b1"].text`, `tags[-1]` (unmatched → `patch.path_unmatched` noop, malformed → 422). `insert` takes `{"after"|"before"|"replace":path,"items":[…]}`. Patches serialize per doc.
 
-The next four take `{"<kind>":{"id":"my-post","type":"post"}}`. Missing id/type → 422. `delete`/`patch` can infer type.
+These take `id` and `type` (missing → 422). `delete` and `patch` can infer `type`.
 
-- **`publish`** — moves `drafts.<id>` to `<id>`. All explicit publishes check error-level schema rules. API refusals return 422 `validation_failed` with nested paths in `error.details`.
-- **`unpublish`** — deletes `<id>`; keeps `drafts.<id>`, else copies `<id>` there.
-- **`discardDraft`** — deletes `drafts.<id>` only.
-- **`delete`** — `<id>`: both rows, at either row's rev; `drafts.<id>`: only the draft, at its rev.
+- **`publish`** moves `drafts.<id>` to `<id>`.
+- **`unpublish`** deletes `<id>` and keeps or creates `drafts.<id>`.
+- **`discardDraft`** deletes only `drafts.<id>`.
+- **`delete`** removes both rows for `<id>` (either rev) or just the draft for `drafts.<id>` (its rev).
 
-Implicit republishes from task patches or dated-route patches follow dataset write validation. Advisory datasets warn. Enforcing datasets reject schema errors. Empty list rows can still block publish.
+**Publish validation.** Mutate (flat/scoped) and [Sanity data/mutate](contracts/sanity-mutate.md) check error-level rules and fields on explicit publishes. The alias also checks bare-ID `create`, `createOrReplace` and new `createIfNotExists`. Sanity data/actions checks each publish.
 
-**Success** — `{"transactionId":"<hex>","results":[{"id":"drafts.my-post","operation":"create","document":{…envelope}}]}`. Optional `warnings:[{code,severity,message}]` include `label_norm` and `schema_validation`.
+URL fields reject /about, #top, www.example.com, `mailto:` and `tel:`. Legacy flat numbers reject strings like `"42"`. Both allow `""` and `null` when optional. 422 `validation_failed` lists paths in `error.details`.
 
-Searchable text over **1 048 575 bytes** → 422 `searchable_text_too_large` (`details.limit_bytes`/`.field`/`.field_bytes`). JSON over `BARKPARK_MAX_DOCUMENT_BYTES` (default 10 MB) → 413 `document_too_large` (`details.limit_bytes`/`.size_bytes`). `/v1/data` bodies cap at 3× that. `content.dedup_bypass: true` skips duplicate scans.
+Patch republishes use dataset validation (advisory warns, enforcing rejects). Empty list rows can block publish.
+
+**Success** `{"transactionId":"<hex>","results":[{"id":"drafts.my-post","operation":"create","document":{…}}]}`. Optional `warnings:[{code,severity,message}]`.
+
+Searchable text over **1 048 575 bytes** → 422 `searchable_text_too_large` (`details.limit_bytes`/`.field`/`.field_bytes`). JSON over `BARKPARK_MAX_DOCUMENT_BYTES` (default 10 MB) → 413 `document_too_large` (`details.limit_bytes`/`.size_bytes`). `/v1/data` caps bodies at 3× that. `content.dedup_bypass:true` skips duplicate scans.
 
 ### 6a. `POST /w/:ws/p/:proj/v1/data/doc/:dataset/:type/:doc_id/ops` [token]
 
