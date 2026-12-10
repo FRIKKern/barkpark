@@ -8,7 +8,7 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.Doc do
   use Gettext, backend: BarkparkWeb.Gettext
 
   alias Barkpark.Content
-  alias Barkpark.Content.Validation
+  alias Barkpark.Content.{TypeShape, Validation}
   alias Barkpark.Plugins.Sheets.Session
   alias BarkparkWeb.ScopeHelpers
   alias BarkparkWeb.Studio.SheetGrid.GridData
@@ -65,7 +65,7 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.Doc do
             Validation.check_tree(content, title, schema)
         end
 
-      errs = Validation.add_number_type_errors(errs, content, socket.assigns[:editor_schema])
+      errs = TypeShape.add_number_type_errors(errs, content, socket.assigns[:editor_schema])
       errs = empty_row_errors(errs, socket.assigns[:editor_schema], content)
 
       # The workspace's language, once, before any render site (E7, #87).

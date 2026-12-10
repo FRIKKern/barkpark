@@ -5,6 +5,9 @@ defmodule Barkpark.Content.TypeShape do
   `url` field must hold an absolute http or https address with no user name
   or password in it.
 
+  Classic Studio also uses this module to flag nonempty text in top-level
+  number fields. Explicit API publishes use that check for flat schemas.
+
   The walk is the TanStack Studio's: every field of the document, the fields
   of an object, and every item of an array. An object item is checked under
   its kind (`options.typeField`), so only the fields that kind shows
@@ -38,6 +41,38 @@ defmodule Barkpark.Content.TypeShape do
     do: Enum.flat_map(fields(schema), &check(&1, Map.get(content, &1["name"]), "/" <> &1["name"]))
 
   def findings(_content, _schema), do: []
+
+  # [number-fields-hold-numbers] task-63c17c67c6644377. A Classic `number`
+  # input is a text input, and Forms.coerce_params keeps a value it cannot
+  # parse as the typed string. The flat validator checks rules without checking
+  # the leaf type, so Studio and explicit API publishes check for strings here.
+  @doc "Adds errors for nonempty text in top-level number fields."
+  @spec add_number_type_errors(map(), map() | nil, map() | nil) :: map()
+  def add_number_type_errors(errs, content, %{fields: fields})
+      when is_list(fields) and is_map(content) do
+    Enum.reduce(fields, errs, fn
+      %{"type" => "number", "name" => name}, acc when is_binary(name) ->
+        case Map.get(content, name) do
+          v when is_binary(v) and v != "" ->
+            case Map.get(acc, name) do
+              list when is_list(list) -> Map.put(acc, name, list ++ ["Must be a number"])
+              nil -> Map.put(acc, name, ["Must be a number"])
+              _nested -> acc
+            end
+
+          _ ->
+            acc
+        end
+
+      _field, acc ->
+        acc
+    end)
+  end
+
+  def add_number_type_errors(errs, content, %{"fields" => fields}),
+    do: add_number_type_errors(errs, content, %{fields: fields})
+
+  def add_number_type_errors(errs, _content, _schema), do: errs
 
   @doc """
   What is wrong with `value` as an address, or nil: `:url_invalid` when it

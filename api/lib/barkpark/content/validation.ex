@@ -124,7 +124,7 @@ defmodule Barkpark.Content.Validation do
 
   require Logger
 
-  alias Barkpark.Content.{Edges, FieldErrors, PortableTextValidation, RichTextFormat, TypeShape}
+  alias Barkpark.Content.{Edges, PortableTextValidation, RichTextFormat}
   alias Barkpark.Content.SchemaDefinition
   alias Barkpark.Content.SchemaDefinition.{Field, Parsed}
   alias Barkpark.PortableDoc.{FieldVocabulary, Validate}
@@ -174,45 +174,11 @@ defmodule Barkpark.Content.Validation do
     end
   end
 
-  @doc "Field errors that block an explicit API publish."
-  @spec api_publish_errors(map() | nil, String.t() | nil, map() | nil) :: map()
-  def api_publish_errors(content, title, schema) do
-    content
-    |> run(title, schema, :error, :api_publish)
-    |> FieldErrors.add_findings(TypeShape.findings(content, schema))
-  end
-
-  # [number-fields-hold-numbers] task-63c17c67c6644377. A Classic `number`
-  # input is a text input, and Forms.coerce_params keeps a value it cannot
-  # parse as the typed string. The flat validator checks rules without checking
-  # the leaf type, so Studio and explicit API publishes check for strings here.
-  @doc "Adds errors for nonempty text in top-level number fields."
-  @spec add_number_type_errors(map(), map() | nil, map() | nil) :: map()
-  def add_number_type_errors(errs, content, %{fields: fields})
-      when is_list(fields) and is_map(content) do
-    Enum.reduce(fields, errs, fn
-      %{"type" => "number", "name" => name}, acc when is_binary(name) ->
-        case Map.get(content, name) do
-          v when is_binary(v) and v != "" ->
-            case Map.get(acc, name) do
-              list when is_list(list) -> Map.put(acc, name, list ++ ["Must be a number"])
-              nil -> Map.put(acc, name, ["Must be a number"])
-              _nested -> acc
-            end
-
-          _ ->
-            acc
-        end
-
-      _field, acc ->
-        acc
-    end)
-  end
-
-  def add_number_type_errors(errs, content, %{"fields" => fields}),
-    do: add_number_type_errors(errs, content, %{fields: fields})
-
-  def add_number_type_errors(errs, _content, _schema), do: errs
+  @doc false
+  @spec errors_with_schema_mode(map() | nil, String.t() | nil, map() | nil) ::
+          {map(), :flat | :v2}
+  def errors_with_schema_mode(content, title, schema),
+    do: run_with_schema_mode(content, title, schema, :error)
 
   @doc """
   Both verdicts at once — Sanity's error/warning validation levels (Gyldendal
@@ -569,29 +535,27 @@ defmodule Barkpark.Content.Validation do
   # the level and read only the rule maps declared at it, so a warning-level
   # `required` warns and an error-level `required` blocks, from the same
   # field, in two independent passes.
-  defp run(content, title, schema, level, mode \\ :write) do
-    with_pt_level(schema, level, fn -> do_run(content, title, schema_map(schema), level, mode) end)
+  defp run(content, title, schema, level) do
+    {errors, _mode} = run_with_schema_mode(content, title, schema, level)
+    errors
   end
 
-  defp do_run(content, title, schema, level, mode) do
-    flat? = flat_mode?(schema)
+  defp run_with_schema_mode(content, title, schema, level) do
+    with_pt_level(schema, level, fn -> do_run(content, title, schema_map(schema), level) end)
+  end
 
-    result =
-      if flat? do
-        validate_flat(content, title, schema, level)
+  defp do_run(content, title, schema, level) do
+    {result, mode} =
+      if flat_mode?(schema) do
+        {validate_flat(content, title, schema, level), :flat}
       else
-        validate_v2(content, title, schema, level)
+        {validate_v2(content, title, schema, level), :v2}
       end
 
-    errors =
-      case result do
-        {:ok, _} -> %{}
-        {:error, errors} -> errors
-      end
-
-    if flat? and mode == :api_publish,
-      do: add_number_type_errors(errors, content, schema),
-      else: errors
+    case result do
+      {:ok, _} -> {%{}, mode}
+      {:error, errors} -> {errors, mode}
+    end
   end
 
   # `check_findings/3`'s own pass — mirrors `run/4` exactly, but flattens to

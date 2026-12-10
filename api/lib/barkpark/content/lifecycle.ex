@@ -54,6 +54,7 @@ defmodule Barkpark.Content.Lifecycle do
   }
 
   alias Barkpark.Content.Papers.{BlockOps, SlugOwner}
+  alias Barkpark.Content.Validation.ApiPublish
   alias Barkpark.Content.Writer.CreateDestination
   alias Barkpark.PortableDoc.Projection
 
@@ -210,7 +211,7 @@ defmodule Barkpark.Content.Lifecycle do
         :ok
 
       Keyword.get(opts, :api_shape_checks, false) ->
-        case Validation.api_publish_errors(draft.content, draft.title, schema) do
+        case ApiPublish.errors(draft.content, draft.title, schema) do
           errors when errors == %{} -> :ok
           errors -> {:error, {:schema_validation_failed, errors}}
         end
