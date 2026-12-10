@@ -167,6 +167,8 @@ lib/barkpark/tenancy/workspace_bundle/archive.ex	open_scratch_dir!
 lib/barkpark/tenancy/workspace_bundle/archive.ex	pack
 lib/barkpark/tenancy/workspace_bundle/archive.ex	spill_dir
 lib/barkpark/tenancy/workspace_bundle/archive.ex	unpack_to_dir
+lib/barkpark/tenancy/workspace_bundle/dataset_remap.ex	reference_counts!
+lib/barkpark/tenancy/workspace_bundle/dataset_remap.ex	tenancy_counts!
 lib/barkpark/tenancy/workspace_bundle/import_confinement.ex	carried_columns
 lib/barkpark/tenancy/workspace_bundle/import_confinement.ex	read_operator_columns
 lib/barkpark/tenancy/workspace_bundle/import_confinement.ex	release!
@@ -191,6 +193,9 @@ lib/barkpark/tenancy/workspace_bundle/link_href_check.ex	write!
 lib/barkpark/tenancy/workspace_bundle/local_only.ex	release!
 lib/barkpark/tenancy/workspace_bundle/paper_slug_check.ex	source
 lib/barkpark/tenancy/workspace_bundle/root_row.ex	source
+lib/barkpark/tenancy/workspace_bundle/share_link_strip.ex	source
+lib/barkpark/tenancy/workspace_bundle/share_link_strip.ex	strip_where!
+lib/barkpark/tenancy/workspace_bundle/share_link_strip.ex	write!
 lib/barkpark_web/controllers/cycle_fleet_controller.ex	release_paper_render
 lib/barkpark_web/controllers/ecosystem_panel_frame_controller.ex	serve
 lib/barkpark_web/controllers/error_html.ex	render
