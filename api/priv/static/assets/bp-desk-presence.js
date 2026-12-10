@@ -287,10 +287,20 @@
     for (var i = 0; i < hosts.length; i++) if (hosts[i].getAttribute("data-field") === path) return hosts[i];
     if (path.indexOf("[") >= 0) {
       var items = pane.querySelectorAll("[data-item-path]");
-      for (var m = 0; m < items.length; m++) if (items[m].getAttribute("data-item-path") === path) return items[m];
+      var escapedItem = null;
+      for (var m = 0; m < items.length; m++) {
+        var itemPath = items[m].getAttribute("data-item-path");
+        if (itemPath === path) return items[m];
+        if (!escapedItem && itemPath.replace(/%(?:25|2E|5B|5D)/g, decodeURIComponent) === path) escapedItem = items[m];
+      }
+      if (escapedItem) return escapedItem;
     }
     var inputs = pane.querySelectorAll(FIELD);
     for (var j = 0; j < inputs.length; j++) if (toPath(inputs[j].getAttribute("name"), pane) === path) return inputs[j];
+    var escaped = pane.querySelectorAll('[id*="%"]');
+    for (var k = 0; k < escaped.length; k++) {
+      if (escaped[k].id.replace(/%(?:25|2E|5B|5D)/g, decodeURIComponent) === path) return escaped[k];
+    }
     return null;
   }
 

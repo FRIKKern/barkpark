@@ -33,6 +33,9 @@ defmodule BarkparkWeb.Studio.DeskFieldIdsKindsTest do
             f.("cover", "image", %{}),
             f.("related", "reference", %{"refType" => type}),
             f.("body", "richText", %{"editor" => "blocks"}),
+            f.("related.post", "reference", %{"refType" => type}),
+            f.("body.blocks", "richText", %{"editor" => "blocks"}),
+            f.("published.at", "datetime", %{}),
             f.("tags", "arrayOf", %{"of" => [%{"type" => "string"}]}),
             # The rig's shape: `of` one member, not a list (the plain row list).
             f.("highlights", "arrayOf", %{"ordered" => true, "of" => %{"type" => "string"}}),
@@ -159,6 +162,15 @@ defmodule BarkparkWeb.Studio.DeskFieldIdsKindsTest do
     html = c |> desk() |> render()
     dupes = html |> ids() |> Enum.frequencies() |> Enum.filter(fn {_id, n} -> n > 1 end)
     assert dupes == []
+  end
+
+  test "dotted field names are escaped in the canvas holder, datetime input and reference picker",
+       c do
+    view = desk(c)
+
+    assert has_element?(view, ~s(#{@form} div[id="body%2Eblocks"] [id^="bp-fc-wrap-"]))
+    assert has_element?(view, ~s(#{@form} input[id="published%2Eat"][data-datetime-text]))
+    assert has_element?(view, ~s(#{@form} bp-reference-picker[data-input-id="related%2Epost"]))
   end
 
   test "the old Studio has none of the desk's path ids", c do
