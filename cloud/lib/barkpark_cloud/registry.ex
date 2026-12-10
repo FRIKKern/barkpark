@@ -1358,6 +1358,33 @@ defmodule BarkparkCloud.Registry do
     Repo.delete(barkpark)
   end
 
+  @doc """
+  Detach a registry entry without contacting the instance, provider, or DNS.
+  Must run inside the caller's audit transaction so the heartbeat check and
+  delete share the row lock.
+  """
+  def detach_registry_only(id, force_live) do
+    with {:ok, uuid} <- Ecto.UUID.cast(id),
+         %Barkpark{} = bp <-
+           Repo.one(from(b in Barkpark, where: b.id == ^uuid, lock: "FOR UPDATE")) do
+      cutoff = DateTime.add(DateTime.utc_now(), -24 * 60 * 60, :second)
+
+      cond do
+        not force_live and not is_nil(bp.last_seen_at) and
+            DateTime.compare(bp.last_seen_at, cutoff) == :gt ->
+          {:error, :live_heartbeat}
+
+        active_job_except_kinds?(bp.id, ["push_agent_key"]) ->
+          {:error, :job_in_progress}
+
+        true ->
+          Repo.delete(bp)
+      end
+    else
+      _ -> {:error, :not_found}
+    end
+  end
+
   # The empty report — the shape `deregister_barkpark_content_webhooks/1` returns
   # for an instance with no sites. An EMPTY report and an ALL-`:ok` report are
   # different facts.

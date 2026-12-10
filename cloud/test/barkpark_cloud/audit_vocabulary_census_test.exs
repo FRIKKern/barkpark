@@ -748,7 +748,7 @@ defmodule BarkparkCloud.AuditVocabularyCensusTest do
   #     having: the audited path is the only path, and leaving it is visible.
   #   * `Repo.delete_all` inside an Ecto `Multi`, or a delete issued as raw SQL,
   #     matches nothing here. Neither shape exists in `cloud/lib` today.
-  @destructive ~r/Repo\.delete\(|Repo\.delete_all\(|Registry\.delete_barkpark\(|Registry\.delete_site\(/
+  @destructive ~r/Repo\.delete\(|Repo\.delete_all\(|Registry\.delete_barkpark\(|Registry\.detach_registry_only\(|Registry\.delete_site\(/
   @unit_def ~r/^\s{0,4}defp?\s+([a-z_][A-Za-z0-9_?!]*)/
   @unit_route ~r/^\s{0,4}(get|post|put|patch|delete|match)\s+"([^"]+)"/
   @audit_producer ~r/Accounts\.audit\(|record_audit\(|audit_lifecycle_trigger\(|record_deprovision_audit\(/
@@ -779,6 +779,14 @@ defmodule BarkparkCloud.AuditVocabularyCensusTest do
           "inside Accounts.audit/3 so the row and barkpark.deleted commit together.",
       producer: ~r/Accounts\.audit\(audit_attrs/
     },
+    "barkpark_cloud/web/router.ex|DELETE /v1/operator/barkparks/:id/registry" => %{
+      kind: :audited,
+      count: 1,
+      reason:
+        "The operator route commits the registry-only detach and its barkpark.deleted " <>
+          "event together. The audit records the operator and the registry_only_detach lane.",
+      producer: ~r/action: "barkpark\.deleted"/
+    },
     "barkpark_cloud/web/router.ex|audited_delete_barkpark" => %{
       kind: :audited,
       count: 1,
@@ -798,6 +806,14 @@ defmodule BarkparkCloud.AuditVocabularyCensusTest do
           "which is where the audit obligation is answered — putting the producer here " <>
           "instead would make one row for six different acts and lose which happened.",
       anchor: ~r/audited_delete_barkpark\(/
+    },
+    "barkpark_cloud/registry.ex|detach_registry_only" => %{
+      kind: :allowlisted,
+      count: 1,
+      reason:
+        "The operator route calls this helper inside Accounts.audit/3, which holds the " <>
+          "row lock through the heartbeat check, deletion, and audit insert.",
+      anchor: ~r/fn -> Registry\.detach_registry_only\(/
     },
     "barkpark_cloud/registry.ex|delete_site" => %{
       kind: :allowlisted,

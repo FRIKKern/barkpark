@@ -111,6 +111,7 @@ defmodule BarkparkCloud.Web.Router do
       GET     /v1/operator/fleet   operator  fleet snapshot for the session-gated operator console
       GET     /v1/operator/autoupdate operator  fleet-autoupdate policy snapshot (console read)
       POST    /v1/operator/autoupdate/halt operator  halt fleet autoupdate (console brake)
+      DELETE  /v1/operator/barkparks/:id/registry operator  detach the registry entry without provider or DNS calls (force_live=true overrides a recent heartbeat)
       POST    /v1/operator/barkparks/:id/enable-apply operator  re-run the enable-apply job on one ARMED box (re-arms + restores box-side go.mod/go.sum churn; consent-gated on autoupdate_enabled)
       POST    /v1/operator/barkparks/:id/admin-token/rotate operator  replace the admin token Cloud holds for one box: mint a successor, store it, check it, then revoke the old one (no secret returned)
       POST    /v1/operator/barkparks/:id/token-seats/restore operator  give a token on one box back the workspace seats its revoked predecessor held (dry run unless apply)
@@ -5604,6 +5605,55 @@ defmodule BarkparkCloud.Web.Router do
     else
       {:ok, _} = Registry.set_autoupdate_halted(true)
       json(conn, 200, rollout_state_json(true))
+    end
+  end
+
+  # A dedicated route keeps older control planes from treating a detach as
+  # ordinary removal and enqueueing provider teardown.
+  delete "/v1/operator/barkparks/:id/registry" do
+    conn = Auth.require_platform_operator(conn, [])
+
+    if conn.halted do
+      conn
+    else
+      force_live = fetch_query_params(conn).query_params["force_live"] == "true"
+
+      result =
+        Accounts.audit(
+          %{actor_user_id: conn.assigns.current_user.id, action: "barkpark.deleted"},
+          fn -> Registry.detach_registry_only(conn.path_params["id"], force_live) end,
+          fn bp ->
+            %{
+              team_id: bp.team_id,
+              target_type: "barkpark",
+              target_id: bp.id,
+              metadata: %{name: bp.name, lane: "registry_only_detach", force_live: force_live}
+            }
+          end
+        )
+
+      case result do
+        {:ok, bp} ->
+          push_event(bp.team_id, "fleet")
+          push_event(bp.team_id, "audit")
+          json(conn, 200, %{ok: true, status: "removed"})
+
+        {:error, :not_found} ->
+          json(conn, 404, %{error: "not_found"})
+
+        {:error, :live_heartbeat} ->
+          json(conn, 409, %{
+            error: "live_heartbeat",
+            detail:
+              "This instance reported a heartbeat in the last 24 hours. Use --force-live to detach it."
+          })
+
+        {:error, :job_in_progress} ->
+          json(conn, 409, %{error: "job_in_progress"})
+
+        {:error, %Ecto.Changeset{} = cs} ->
+          json(conn, 422, %{error: "invalid", details: errors(cs)})
+      end
     end
   end
 
