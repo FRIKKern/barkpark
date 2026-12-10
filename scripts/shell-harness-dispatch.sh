@@ -352,6 +352,8 @@ tooling-harnesses scripts/reach.mjs
 tooling-harnesses scripts/cp-ops.sh
 tooling-harnesses scripts/cp-ops.test.sh
 tooling-harnesses scripts/cp-ops-operator-inventory.remote.sh
+tooling-harnesses scripts/cp-ops-fleet-bundle-import.remote.sh
+tooling-harnesses scripts/cp-ops-box-bundle-import.remote.sh
 tooling-harnesses api/lib/barkpark_web/router.ex
 tooling-harnesses scripts/fixtures/cp-ops/golden.txt
 tooling-harnesses .github/workflows/cp-ops.yml

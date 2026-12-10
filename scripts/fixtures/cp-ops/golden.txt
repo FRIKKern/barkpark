@@ -932,6 +932,48 @@ root@cp.example.invalid
 bash -c "$(cat)" fleet-bundle-import-inventory
 --- stdin: scripts/cp-ops-fleet-bundle-import.remote.sh (byte-identical)
 === exit 0
+=== case box-disable-bundle-import/allowed: op=box-disable-bundle-import [INSTANCE_ID=8974b239-6dcf-45f1-b1ff-479bc023291b] [BOX_IP=10.0.0.7;id] [NEEDLE=$(ignored)]
+>>> timeout -k 30 900
+>>> ssh argc=8
+--- argv[0]
+-i
+--- argv[1]
+/tmp/deploy_key
+--- argv[2]
+-o
+--- argv[3]
+StrictHostKeyChecking=yes
+--- argv[4]
+-o
+--- argv[5]
+UserKnownHostsFile=deploy/known_hosts
+--- argv[6]
+root@cp.example.invalid
+--- argv[7]
+bash -c "$(cat)" box-disable-bundle-import
+--- stdin: scripts/cp-ops-box-bundle-import.remote.sh (byte-identical)
+=== exit 0
+=== case box-disable-bundle-import/other-id: op=box-disable-bundle-import [INSTANCE_ID=0123abcd-4567-89ab-cdef-0123456789ab]
+box_bundle_import_before=unknown
+edited 0 file(s)
+box_bundle_import_after=unknown
+box_version_http=000
+result=refused:not-allowed
+=== exit 1
+=== case box-disable-bundle-import/invalid-id: op=box-disable-bundle-import [INSTANCE_ID=8974B239-6DCF-45F1-B1FF-479BC023291B;id]
+box_bundle_import_before=unknown
+edited 0 file(s)
+box_bundle_import_after=unknown
+box_version_http=000
+result=refused:invalid-id
+=== exit 1
+=== case box-disable-bundle-import/empty: op=box-disable-bundle-import
+box_bundle_import_before=unknown
+edited 0 file(s)
+box_bundle_import_after=unknown
+box_version_http=000
+result=refused:invalid-id
+=== exit 1
 === case unknown-op: op=nope
 unknown operation: nope
 === exit 1

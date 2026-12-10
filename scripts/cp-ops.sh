@@ -14,7 +14,8 @@
 # THE CONTRACT WITH THE WORKFLOW. The workflow keeps the workflow_dispatch
 # choice list and the secrets/inputs plumbing; it passes everything as step
 # env, unchanged names: DEPLOY_SSH_KEY CP_HOST GUERRILLA_HOST TEAM NEEDLE
-# BOX_IP ARTIFACT_REPO ARTIFACT_REF UNIT FILE_PATH, and the operation as $1.
+# BOX_IP ARTIFACT_REPO ARTIFACT_REF UNIT FILE_PATH INSTANCE_ID, and the operation
+# as $1.
 # Every arm below is the workflow's text moved VERBATIM (the YAML scalar after
 # folding, byte for byte): same validation, same ssh argv, same quoting, same
 # runner-side vs remote-side expansion sites.
@@ -44,8 +45,9 @@ fi
 # provisioned dynamically, so it has no fixed key set to commit.
 SSH="ssh -i /tmp/deploy_key -o StrictHostKeyChecking=yes -o UserKnownHostsFile=deploy/known_hosts"
 # ── the per-line SECRET GUARD (gh-36444) ───────────────────────────────────
-# Used by guerrilla-operator-inventory and fleet-bundle-import-inventory; what
-# it withholds and why is in guerrilla-operator-inventory's comment below.
+# Used by guerrilla-operator-inventory, fleet-bundle-import-inventory and
+# box-disable-bundle-import; what it withholds and why is in
+# guerrilla-operator-inventory's comment below.
 # inv_scan RAW — RAW's derived files: .strip (control characters gone),
 # .ctrl (per line, one `C` per control character, nothing else), and
 # .tp/.u32/.s40 (the line numbers each pattern hits). Returns the worst
@@ -175,6 +177,37 @@ case "$OP" in
     # shellcheck disable=SC2016,SC2086 # $(cat) expands on the CP; $SSH splits into its argv, as in every arm
     timeout -k 30 1800 $SSH "root@${CP_HOST}" 'bash -c "$(cat)" fleet-bundle-import-inventory' \
       < scripts/cp-ops-fleet-bundle-import.remote.sh > "$INV_DIR/out" 2> "$INV_DIR/err" || inv_rc=$?
+    inv_report "$INV_DIR" "$inv_rc"
+    ;;
+  box-disable-bundle-import)
+    # gh-36474: turn BARKPARK_ALLOW_BUNDLE_IMPORT OFF on ONE Cloud-managed
+    # instance and verify it (the Executive's decision; it closes an open P1).
+    # A one-box operation, not a general tool: the allow-list below holds ONE
+    # id, and the CP body hard-codes the same id, so no dispatch input reaches
+    # the CP at all — INSTANCE_ID is only checked here. What it does on the box
+    # (edit the env sources with backups beside them, restart the serving
+    # unit, verify the environ and /v1/version) is in the CP body's header.
+    #
+    # Output: exactly five fixed-shape lines —
+    #   box_bundle_import_before=<true|false|unknown>
+    #   edited <N|unknown> file(s)
+    #   box_bundle_import_after=<true|false|unknown>
+    #   box_version_http=<3 digits>
+    #   result=<ok|refused:<word>>
+    # through the SAME per-line secret guard as the inventory arms.
+    bdi_refuse() {
+      printf '%s\n' box_bundle_import_before=unknown 'edited 0 file(s)' box_bundle_import_after=unknown \
+        box_version_http=000 "result=refused:$1"
+      exit 1
+    }
+    [[ "${INSTANCE_ID:-}" =~ ^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$ ]] || bdi_refuse invalid-id
+    [ "$INSTANCE_ID" = 8974b239-6dcf-45f1-b1ff-479bc023291b ] || bdi_refuse not-allowed
+    INV_DIR="$(mktemp -d)"
+    trap 'rm -rf "$INV_DIR"' EXIT
+    inv_rc=0
+    # shellcheck disable=SC2016,SC2086 # $(cat) expands on the CP; $SSH splits into its argv, as in every arm
+    timeout -k 30 900 $SSH "root@${CP_HOST}" 'bash -c "$(cat)" box-disable-bundle-import' \
+      < scripts/cp-ops-box-bundle-import.remote.sh > "$INV_DIR/out" 2> "$INV_DIR/err" || inv_rc=$?
     inv_report "$INV_DIR" "$inv_rc"
     ;;
   box-prune)

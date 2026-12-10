@@ -34,6 +34,8 @@
 #      executing stubs, with a canary token whose value and hash never print.
 #   F  fleet-bundle-import-inventory (gh-36474): its CP body on a fixture
 #      fleet (stub docker, ssh, systemctl, journalctl); read-only; the guard.
+#   G  box-disable-bundle-import (gh-36474): the allow-list, its CP body on a
+#      fixture box (edit, backups, restart, verify), its refusals, the guard.
 #
 # Hermetic: no network, no ssh, no secrets; mktemp only. Exit 0 = all green.
 # shellcheck disable=SC2016 # literal $(…) inputs and a literal "$OP" pattern are the point
@@ -120,7 +122,7 @@ for a in "$@"; do printf -- '--- argv[%d]\n%s\n' "$i" "$a" >&3; i=$((i + 1)); do
 in=$(mktemp); cat > "$in"
 known=""
 for f in deploy/site-runtime-install.sh scripts/cp-ops-operator-inventory.remote.sh \
-         scripts/cp-ops-fleet-bundle-import.remote.sh; do
+         scripts/cp-ops-fleet-bundle-import.remote.sh scripts/cp-ops-box-bundle-import.remote.sh; do
   if [ -s "$in" ] && cmp -s "$in" "$f"; then known="$f"; break; fi
 done
 if [ -n "$known" ]; then
@@ -187,7 +189,7 @@ run_case() {
   env -i PATH="$STUB:$PATH" HOME="${HOME:-/tmp}" LC_ALL=C \
     CP_OPS_DRY_RUN=1 DEPLOY_SSH_KEY=dummy-key \
     CP_HOST=cp.example.invalid GUERRILLA_HOST=guerrilla.example.invalid \
-    TEAM= NEEDLE= BOX_IP= ARTIFACT_REPO= ARTIFACT_REF= UNIT= FILE_PATH= \
+    TEAM= NEEDLE= BOX_IP= ARTIFACT_REPO= ARTIFACT_REF= UNIT= FILE_PATH= INSTANCE_ID= \
     CP_OPS_STUB_SIDE="$WORK/side.txt" \
     OP="$op" "$@" bash "$RUNNER" "$op" < /dev/null 2>&1 || rc=$?
   if [ -s "$WORK/side.txt" ]; then
@@ -230,6 +232,11 @@ all_cases() {
   run_case box-unit-repair/bad-unit box-unit-repair BOX_IP=10.0.0.7 'UNIT=caddy;id'
   run_case box-migrate/ok box-migrate BOX_IP=10.0.0.7
   run_case fleet-bundle-import-inventory/ok fleet-bundle-import-inventory NEEDLE='$(ignored)' BOX_IP='10.0.0.7;id' UNIT='x;id'
+  run_case box-disable-bundle-import/allowed box-disable-bundle-import INSTANCE_ID=8974b239-6dcf-45f1-b1ff-479bc023291b \
+    BOX_IP='10.0.0.7;id' NEEDLE='$(ignored)'
+  run_case box-disable-bundle-import/other-id box-disable-bundle-import INSTANCE_ID="$UUID"
+  run_case box-disable-bundle-import/invalid-id box-disable-bundle-import 'INSTANCE_ID=8974B239-6DCF-45F1-B1FF-479BC023291B;id'
+  run_case box-disable-bundle-import/empty box-disable-bundle-import
   run_case unknown-op nope
 }
 
@@ -1794,6 +1801,334 @@ if [ "$rc" = 1 ] && [[ "$out" != *KMQV* ]] && shapes_ok "$out" \
   pass "F7 a 32+ run on stdout and on stderr: both withheld by the shared guard, no canary byte, exit 1"
 else
   fail "F7 canary through the arm (exit $rc): $(grep 'SECRET-GUARD' <<< "$out" | tail -1)"
+fi
+
+# ── G: box-disable-bundle-import (gh-36474) ─────────────────────────────────
+# G1 THE ALLOW-LIST: the runner arm and the CP body name the same ONE id, and
+#    the CP body names no other; the golden (clause C) holds the runner's
+#    verdicts — the allow-listed id reaches ssh, another id, a malformed id and
+#    an empty one are refused before any ssh.
+# G2 THE CP BODY ON A FIXTURE BOX (stub docker, ssh, systemctl, curl, flock):
+#    a slot box serving blue with the flag on in .env AND .slots/blue.env ->
+#    both edited (backups beside them, every other line unchanged), the slot
+#    restarted, after=false, /v1/version 200, result=ok. A second run is a
+#    no-op ok. A plain (no .slots) box restarts `barkpark` on 4000.
+# G3 VERIFY FAILS: a source the arm does not edit keeps the restarted unit on,
+#    or /v1/version is not 200 -> result=refused:verify, exit 1.
+# G4 REFUSALS before any write: a true from no env file, the deploy lock held,
+#    a runtime.exs whose rule changed, the registry without the row, a host
+#    that is not an address, a garbled box answer (edited unknown).
+# G5 NOTHING LEAKS: no canary env value, host, IP or path in any output.
+# G6 the real runtime.exs still reads the flag by the rule the box body applies.
+# G7 through the real arm's guard: the five lines pass verbatim.
+BDI_REMOTE="$ROOT/scripts/cp-ops-box-bundle-import.remote.sh"
+BDI_ALLOWED=8974b239-6dcf-45f1-b1ff-479bc023291b
+BDI="$WORK/bdi"
+mkdir -p "$BDI/cpbin" "$BDI/boxbin" "$BDI/cproot/root/.ssh"
+printf 'synthetic fixture key, not a key\n' > "$BDI/cproot/root/.ssh/barkpark_indx"
+BDI_CANARY=CanaryBoxEnvValueQ7
+# G1
+ids_runner=$(sed -n '/^  box-disable-bundle-import)$/,/^    ;;$/p' "$SCRIPT" \
+  | grep -oE '[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}' | sort -u)
+ids_body=$(grep -oE '[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}' "$BDI_REMOTE" | sort -u)
+if [ "$ids_runner" = "$BDI_ALLOWED" ] && [ "$ids_body" = "$BDI_ALLOWED" ]; then
+  pass "G1 the runner arm's allow-list and the CP body each name exactly one id, the same one"
+else
+  fail "G1 allow-list ids: runner [$ids_runner] body [$ids_body]"
+fi
+g1_ok=1
+for c in allowed other-id invalid-id empty; do
+  rec=$(awk -v c="box-disable-bundle-import/$c" '$0 ~ "^=== case " c ":" {f=1} f {print} f && /^=== exit / {exit}' "$WORK/actual.txt")
+  case "$c" in
+    allowed) grep -q '^>>> ssh ' <<< "$rec" && grep -q '^--- stdin: scripts/cp-ops-box-bundle-import.remote.sh (byte-identical)$' <<< "$rec" \
+               && ! grep -q 'ignored\|10\.0\.0\.7' <<< "$(tail -n +2 <<< "$rec")" || g1_ok=0 ;;
+    other-id) [ "$(grep -c '^>>> ssh ' <<< "$rec")" = 0 ] && grep -qx 'result=refused:not-allowed' <<< "$rec" && grep -qx '=== exit 1' <<< "$rec" || g1_ok=0 ;;
+    *) [ "$(grep -c '^>>> ssh ' <<< "$rec")" = 0 ] && grep -qx 'result=refused:invalid-id' <<< "$rec" && grep -qx '=== exit 1' <<< "$rec" || g1_ok=0 ;;
+  esac
+done
+if [ "$g1_ok" = 1 ]; then
+  pass "G1 golden: the allow-listed id streams the CP body (no other input in the argv); another id -> refused:not-allowed, a malformed or empty id -> refused:invalid-id, no ssh, exit 1"
+else
+  fail "G1 golden records for box-disable-bundle-import"
+fi
+
+BDI_RPC='rows = case BarkparkCloud.Registry.get_barkpark("'"$BDI_ALLOWED"'") do nil -> []; b -> [b] end; Enum.each(rows, fn b -> IO.puts("cp-ops-box " <> to_string(b.host)) end); IO.puts("cp-ops-box-count " <> Integer.to_string(length(rows)))'
+printf '%s' "$BDI_RPC" > "$BDI/rpc.want"
+cat > "$BDI/cpbin/docker" <<'SEOF'
+#!/usr/bin/env bash
+case "$1" in
+  ps) [ "$*" = "ps -q --filter ancestor=cloud-control_plane:latest" ] || { echo "docker $*" >> "$BDI/violations"; exit 9; }
+      echo 0123456789ab ;;
+  exec) [ "$2 $3 $4" = "0123456789ab bin/barkpark_cloud rpc" ] && [ "$#" = 5 ] && [ "$5" = "$(cat "$BDI/rpc.want")" ] \
+          || { echo "docker exec: unexpected argv" >> "$BDI/violations"; exit 9; }
+        echo "warning: a log line the rpc parser must ignore"
+        cat "$BDI/registry.txt" ;;
+  *) echo "docker $*" >> "$BDI/violations"; exit 9 ;;
+esac
+SEOF
+cat > "$BDI/cpbin/timeout" <<'SEOF'
+#!/usr/bin/env bash
+[ "$1" != -k ] || shift 2
+shift; exec "$@"
+SEOF
+# CP -> box ssh: logs its argv, then plays the fixture box (mode: ok|garbage).
+cat > "$BDI/cpbin/ssh" <<'SEOF'
+#!/usr/bin/env bash
+printf '%s\n' "$*" >> "$BDI/ssh.log"
+[ "${*: -1}" = 'bash -c "$(cat)" box-disable-bundle-import' ] || { echo "ssh: unexpected remote command" >> "$BDI/violations"; exit 9; }
+case "$*" in *" -o BatchMode=yes "*) ;; *) echo "ssh: not BatchMode" >> "$BDI/violations" ;; esac
+case "$(cat "$BDI/box/mode")" in
+  garbage) cat > /dev/null; printf '%s\n' 'bdi-before=true' 'bdi-edited=1' 'bdi-after=false 192.0.2.44' 'bdi-http=200' 'bdi-result=ok' 'bdi-end' ;;
+  *) env -i PATH="$BDI/boxbin:$PATH" HOME="$BDI/box" LC_ALL=C BDI="$BDI" BDI_BOX="$BDI/box" \
+       CP_OPS_BDI_BOXROOT="$BDI/box/root" CP_OPS_BDI_SLEEP=0 bash -c "$(cat)" box-disable-bundle-import ;;
+esac
+SEOF
+# systemctl: units are `UNIT PID` lines in box/units. restart writes a new pid
+# whose environ is what api/start.sh would boot with: the slot file, then .env
+# sourced over it (set -a), then box/unit-override (a source the arm does not
+# edit) when present.
+cat > "$BDI/boxbin/systemctl" <<'SEOF'
+#!/usr/bin/env bash
+u="${*: -1}"
+pid=$(awk -v u="$u" '$1 == u { print $2 }' "$BDI_BOX/units")
+case "$*" in
+  "is-active "*) [ -n "$pid" ] && { echo active; exit 0; }; echo inactive; exit 3 ;;
+  "show -p MainPID --value "*) echo "${pid:-0}" ;;
+  "restart "*)
+    echo "$u" >> "$BDI_BOX/restarts"
+    [ ! -f "$BDI_BOX/restart-fails" ] || exit 1
+    [ -n "$pid" ] || exit 5
+    npid=$((pid + 100)); mkdir -p "$BDI_BOX/root/proc/$npid"
+    app="$BDI_BOX/root/opt/barkpark"; slot=""
+    case "$u" in barkpark-slot@*) slot="$app/.slots/${u#barkpark-slot@}.env" ;; esac
+    env -i bash -c 'set -a; [ -z "$1" ] || . "$1"; . "$2"; [ ! -f "$3" ] || . "$3"
+      printf "SECRET_KEY_BASE=%s\0" "${SECRET_KEY_BASE-}"
+      [ -z "${BARKPARK_ALLOW_BUNDLE_IMPORT+x}" ] || printf "BARKPARK_ALLOW_BUNDLE_IMPORT=%s\0" "$BARKPARK_ALLOW_BUNDLE_IMPORT"' \
+      _ "$slot" "$app/.env" "$BDI_BOX/unit-override" > "$BDI_BOX/root/proc/$npid/environ"
+    awk -v u="$u" -v p="$npid" '$1 == u { $2 = p } { print }' "$BDI_BOX/units" > "$BDI_BOX/units.new" && mv "$BDI_BOX/units.new" "$BDI_BOX/units" ;;
+  *) echo "systemctl $*" >> "$BDI/violations"; exit 9 ;;
+esac
+SEOF
+cat > "$BDI/boxbin/curl" <<'SEOF'
+#!/usr/bin/env bash
+printf '%s\n' "${*: -1}" >> "$BDI_BOX/curl.log"
+printf '%s' "$(cat "$BDI_BOX/http" 2>/dev/null || echo 200)"
+SEOF
+cat > "$BDI/boxbin/flock" <<'SEOF'
+#!/usr/bin/env bash
+[ "$*" = "-n 9" ] || { echo "flock $*" >> "$BDI/violations"; exit 9; }
+[ ! -f "$BDI_BOX/lock-held" ]
+SEOF
+chmod +x "$BDI/cpbin/"* "$BDI/boxbin/"*
+# bdi_box_new KIND — a fresh fixture box: KIND slot (blue serving, the flag on
+# in .env and .slots/blue.env, green.env without it) or plain (no .slots).
+bdi_box_new() {
+  rm -rf "$BDI/box"
+  local b="$BDI/box" app="$BDI/box/root/opt/barkpark"
+  mkdir -p "$app/api/config" "$b/root/etc/caddy" "$b/root/var/lock" "$b/root/proc/501"
+  echo ok > "$b/mode"
+  printf '%s\n' '# runtime' 'if System.get_env("BARKPARK_ALLOW_BUNDLE_IMPORT") in ~w(1 true yes on) do' \
+    '  config :barkpark, :allow_bundle_import, true' 'end' > "$app/api/config/runtime.exs"
+  printf 'SECRET_KEY_BASE=%s\0BARKPARK_ALLOW_BUNDLE_IMPORT=true\0' "$BDI_CANARY" > "$b/root/proc/501/environ"
+  printf '%s\n' "SECRET_KEY_BASE=$BDI_CANARY" '  export BARKPARK_ALLOW_BUNDLE_IMPORT="true"   # for pulls' 'BARKPARK_SIGNUP=off' > "$app/.env"
+  chmod 0640 "$app/.env"
+  if [ "$1" = slot ]; then
+    mkdir -p "$app/.slots"
+    printf '%s\n' 'BARKPARK_PORT_OVERRIDE=4000' 'BARKPARK_ALLOW_BUNDLE_IMPORT=1' > "$app/.slots/blue.env"
+    printf '%s\n' 'BARKPARK_PORT_OVERRIDE=4001' > "$app/.slots/green.env"
+    printf '%s\n' 'instance.example.invalid {' '  reverse_proxy localhost:4000' '}' > "$b/root/etc/caddy/Caddyfile"
+    echo 'barkpark-slot@blue 501' > "$b/units"
+  else
+    echo 'barkpark 501' > "$b/units"
+  fi
+  cp -Rp "$app" "$b/orig"
+}
+bdi_run() {
+  rm -f "$BDI/ssh.log"
+  (cd "$WORK" && env -i PATH="$BDI/cpbin:$PATH" HOME="$WORK" LC_ALL=C BDI="$BDI" \
+    CP_OPS_BDI_ROOT="$BDI/cproot" bash -c "$(cat "$BDI_REMOTE")" box-disable-bundle-import 2>&1)
+}
+# bdi_flag DIR SLOT — the next-boot value by runtime.exs's rule, read the way
+# api/start.sh reads it (slot file, then .env sourced over it), independently
+# of the box body.
+bdi_flag() {
+  env -i bash -c 'set -a; [ -z "$2" ] || . "$2"; . "$1/.env"
+    case "${BARKPARK_ALLOW_BUNDLE_IMPORT-}" in 1|true|yes|on) echo true ;; *) echo false ;; esac' _ "$1" "$2"
+}
+bdi_lines() { printf '%s\n' "box_bundle_import_before=$1" "edited $2 file(s)" "box_bundle_import_after=$3" "box_version_http=$4" "result=$5"; }
+BDI_OUTS=""
+APPD="$BDI/box/root/opt/barkpark"
+echo 'cp-ops-box 192.0.2.44
+cp-ops-box-count 1' > "$BDI/registry.all"
+cp "$BDI/registry.all" "$BDI/registry.txt"
+: > "$BDI/violations"
+# G2 — the ok path on a slot box.
+bdi_box_new slot
+rc=0; out=$(bdi_run) || rc=$?; BDI_OUTS="$BDI_OUTS$out"$'\n'
+if [ "$rc" = 0 ] && [ "$out" = "$(bdi_lines true 2 false 200 ok)" ]; then
+  pass "G2 slot box, flag on in .env and blue.env: before=true, edited 2, after=false, /v1/version 200, result=ok, exit 0"
+else
+  fail "G2 slot box ok path (exit $rc): $out"
+fi
+if [ "$(bdi_flag "$APPD" "$APPD/.slots/blue.env")" = false ] && [ "$(bdi_flag "$APPD" "$APPD/.slots/green.env")" = false ] \
+   && [ "$(grep -h 'BARKPARK_ALLOW_BUNDLE_IMPORT' "$APPD/.env" "$APPD/.slots/blue.env")" = '  export BARKPARK_ALLOW_BUNDLE_IMPORT=false
+BARKPARK_ALLOW_BUNDLE_IMPORT=false' ]; then
+  pass "G2 the edit leaves the flag false for both slots' next boot (read as start.sh reads it); the prefix kept, the value false"
+else
+  fail "G2 the edited files do not read false"
+fi
+g2=1
+for f in .env .slots/blue.env; do
+  bk=$(find "$(dirname "$APPD/$f")" -maxdepth 1 -name "${f##*/}.bundle-import-off-*" 2>/dev/null)
+  [ "$(printf '%s\n' "$bk" | grep -c .)" = 1 ] || { g2=0; continue; }
+  [[ "${bk##*/}" =~ ^.*\.bundle-import-off-[0-9]{8}T[0-9]{6}Z$ ]] && cmp -s "$bk" "$BDI/box/orig/$f" || g2=0
+  [ -n "$(find "$bk" -perm 0600)" ] || g2=0
+  [ "$(grep -v BARKPARK_ALLOW_BUNDLE_IMPORT "$APPD/$f")" = "$(grep -v BARKPARK_ALLOW_BUNDLE_IMPORT "$BDI/box/orig/$f")" ] || g2=0
+done
+[ -n "$(find "$APPD/.env" -perm 0640)" ] || g2=0
+cmp -s "$APPD/.slots/green.env" "$BDI/box/orig/.slots/green.env" || g2=0
+[ -z "$(find "$APPD" -name 'green.env.bundle-import-off-*' -o -name '.bundle-import.*')" ] || g2=0
+if [ "$g2" = 1 ]; then
+  pass "G2 each edited file backed up BESIDE itself (<file>.bundle-import-off-<UTC ts>, the original bytes, 0600), every other line unchanged, mode kept; green.env untouched, no backup, no temp left"
+else
+  fail "G2 backups / untouched lines / modes"
+fi
+if [ "$(cat "$BDI/box/restarts")" = barkpark-slot@blue ] && [ "$(sort -u "$BDI/box/curl.log")" = http://localhost:4000/v1/version ] \
+   && [ ! -s "$BDI/violations" ] && grep -q -- '-o StrictHostKeyChecking=accept-new' "$BDI/ssh.log" && grep -q ' root@192.0.2.44 ' "$BDI/ssh.log"; then
+  pass "G2 the serving slot (Caddy upstream) restarted once; /v1/version probed on its own port; the registry host dialled, BatchMode, no other verb"
+else
+  fail "G2 restart/probe/ssh: restarts=[$(cat "$BDI/box/restarts" 2>/dev/null)] violations=[$(cat "$BDI/violations")]"
+fi
+rm -f "$BDI/box/restarts"
+rc=0; out=$(bdi_run) || rc=$?; BDI_OUTS="$BDI_OUTS$out"$'\n'
+if [ "$rc" = 0 ] && [ "$out" = "$(bdi_lines false 0 false 200 ok)" ] && [ ! -e "$BDI/box/restarts" ] \
+   && [ "$(find "$APPD" -name '*.bundle-import-off-*' | grep -c .)" = 2 ]; then
+  pass "G2 a second run: before=false, edited 0, no restart, no new backup, result=ok"
+else
+  fail "G2 second run (exit $rc): $out"
+fi
+bdi_box_new plain
+rc=0; out=$(bdi_run) || rc=$?; BDI_OUTS="$BDI_OUTS$out"$'\n'
+if [ "$rc" = 0 ] && [ "$out" = "$(bdi_lines true 1 false 200 ok)" ] && [ "$(cat "$BDI/box/restarts")" = barkpark ] \
+   && [ "$(sort -u "$BDI/box/curl.log")" = http://localhost:4000/v1/version ] && [ "$(bdi_flag "$APPD" "")" = false ]; then
+  pass "G2 plain box (no .slots): .env edited, \`barkpark\` restarted, probed on 4000, result=ok"
+else
+  fail "G2 plain box (exit $rc): $out"
+fi
+# G3 — verify fails.
+bdi_box_new slot
+echo 'BARKPARK_ALLOW_BUNDLE_IMPORT=on' > "$BDI/box/unit-override"
+rc=0; out=$(bdi_run) || rc=$?; BDI_OUTS="$BDI_OUTS$out"$'\n'
+if [ "$rc" = 1 ] && [ "$out" = "$(bdi_lines true 2 true 200 refused:verify)" ]; then
+  pass "G3 a source the arm does not edit keeps the restarted unit on: after=true, result=refused:verify, exit 1"
+else
+  fail "G3 verify after=true (exit $rc): $out"
+fi
+bdi_box_new slot
+echo 503 > "$BDI/box/http"
+rc=0; out=$(bdi_run) || rc=$?; BDI_OUTS="$BDI_OUTS$out"$'\n'
+if [ "$rc" = 1 ] && [ "$out" = "$(bdi_lines true 2 false 503 refused:verify)" ] && [ "$(grep -c . "$BDI/box/curl.log")" = 40 ]; then
+  pass "G3 /v1/version never 200 (40 polls): box_version_http=503, result=refused:verify, exit 1"
+else
+  fail "G3 verify http (exit $rc): $out"
+fi
+bdi_box_new slot
+touch "$BDI/box/restart-fails"
+rc=0; out=$(bdi_run) || rc=$?; BDI_OUTS="$BDI_OUTS$out"$'\n'
+if [ "$rc" = 1 ] && [ "$out" = "$(bdi_lines true 2 unknown 000 refused:restart)" ]; then
+  pass "G3 the restart fails: result=refused:restart, exit 1 (the edit and its backups stand)"
+else
+  fail "G3 restart fails (exit $rc): $out"
+fi
+# G4 — refusals before any write.
+g4_untouched() { diff -r "$BDI/box/orig" "$APPD" > /dev/null && [ ! -e "$BDI/box/restarts" ]; }
+bdi_box_new slot
+printf '%s\n' "SECRET_KEY_BASE=$BDI_CANARY" > "$APPD/.env"; rm -f "$APPD/.slots/blue.env"
+rm -rf "$BDI/box/orig"; cp -Rp "$APPD" "$BDI/box/orig"
+rc=0; out=$(bdi_run) || rc=$?; BDI_OUTS="$BDI_OUTS$out"$'\n'
+if [ "$rc" = 1 ] && [ "$out" = "$(bdi_lines true 0 unknown 000 refused:source-unknown)" ] && g4_untouched; then
+  pass "G4 the unit runs with it on but no env file assigns a true: refused:source-unknown, nothing written, no restart"
+else
+  fail "G4 source-unknown (exit $rc): $out"
+fi
+for spec in "lock|refused:deploy-lock|unknown" "rule|refused:runtime-rule|unknown" "caddy|refused:serving-unit|unknown" "both|refused:serving-unit|unknown"; do
+  IFS='|' read -r what word bef <<< "$spec"
+  bdi_box_new slot
+  case "$what" in
+    lock) touch "$BDI/box/lock-held" ;;
+    rule) sed -i.x 's/~w(1 true yes on)/~w(1 true yes on y)/' "$APPD/api/config/runtime.exs"; rm -f "$APPD/api/config/runtime.exs.x"
+          rm -rf "$BDI/box/orig"; cp -Rp "$APPD" "$BDI/box/orig" ;;
+    caddy) printf '%s\n' 'reverse_proxy localhost:9999' > "$BDI/box/root/etc/caddy/Caddyfile" ;;
+    both) echo 'barkpark-slot@green 777' >> "$BDI/box/units" ;;
+  esac
+  rc=0; out=$(bdi_run) || rc=$?; BDI_OUTS="$BDI_OUTS$out"$'\n'
+  if [ "$rc" = 1 ] && [ "$out" = "$(bdi_lines "$bef" 0 unknown 000 "$word")" ] && g4_untouched; then
+    pass "G4 $what -> $word, nothing written, no restart"
+  else
+    fail "G4 $what (exit $rc): $out"
+  fi
+done
+bdi_box_new slot
+for spec in "none|cp-ops-box-count 0|refused:registry" \
+            "two|cp-ops-box 192.0.2.44\ncp-ops-box 192.0.2.45\ncp-ops-box-count 1|refused:registry" \
+            "option|cp-ops-box -oProxyCommand=id\ncp-ops-box-count 1|refused:host-shape" \
+            "nohost|cp-ops-box \ncp-ops-box-count 1|refused:host-shape"; do
+  IFS='|' read -r what reg word <<< "$spec"
+  printf '%b\n' "$reg" > "$BDI/registry.txt"
+  rc=0; out=$(bdi_run) || rc=$?; BDI_OUTS="$BDI_OUTS$out"$'\n'
+  if [ "$rc" = 1 ] && [ "$out" = "$(bdi_lines unknown 0 unknown 000 "$word")" ] && [ ! -e "$BDI/ssh.log" ]; then
+    pass "G4 registry $what -> $word, no box dialled"
+  else
+    fail "G4 registry $what (exit $rc): $out"
+  fi
+done
+cp "$BDI/registry.all" "$BDI/registry.txt"
+echo garbage > "$BDI/box/mode"
+rc=0; out=$(bdi_run) || rc=$?; BDI_OUTS="$BDI_OUTS$out"$'\n'
+if [ "$rc" = 1 ] && [ "$out" = "$(bdi_lines unknown unknown unknown 000 refused:box-answer)" ]; then
+  pass "G4 a garbled box answer -> refused:box-answer, edited unknown (never 0), exit 1"
+else
+  fail "G4 garbled answer (exit $rc): $out"
+fi
+# G5
+leak=""
+for s in "$BDI_CANARY" 192.0.2 example.invalid /opt /proc /root barkpark_indx localhost Caddyfile .env; do
+  case "$BDI_OUTS" in *"$s"*) leak="$leak $s" ;; esac
+done
+LINE_RE='^(box_bundle_import_(before|after)=(true|false|unknown)|edited ([0-9]|unknown) file\(s\)|box_version_http=[0-9]{3}|result=(ok|refused:[a-z-]+))$'
+if [ -z "$leak" ] && [ "$(grep -Ecvx "$LINE_RE" <<< "${BDI_OUTS%$'\n'}")" = 0 ] && [ ! -s "$BDI/violations" ]; then
+  pass "G5 every run printed only the five fixed-shape lines: no canary env value, host, IP or path"
+else
+  fail "G5 leak [$leak] or an unshaped line; violations [$(cat "$BDI/violations")]"
+fi
+# G6
+if grep -Eq '^[[:space:]]*if System\.get_env\("BARKPARK_ALLOW_BUNDLE_IMPORT"\) in ~w\(1 true yes on\) do[[:space:]]*$' api/config/runtime.exs \
+   && grep -qF 'grep -Eq "^[[:space:]]*if System\.get_env\(\"$K\"\) in ~w\(1 true yes on\) do[[:space:]]*$"' "$BDI_REMOTE"; then
+  pass "G6 api/config/runtime.exs reads the flag by the rule the box body checks for and applies (1 true yes on)"
+else
+  fail "G6 runtime.exs's rule and the box body's differ"
+fi
+# G7
+bdi_emit() {
+  env -i PATH="$STUB:$PATH" HOME="${HOME:-/tmp}" LC_ALL=C CP_OPS_DRY_RUN=1 \
+    DEPLOY_SSH_KEY=dummy-key CP_HOST=cp.example.invalid GUERRILLA_HOST=guerrilla.example.invalid \
+    TEAM= NEEDLE= BOX_IP= ARTIFACT_REPO= ARTIFACT_REF= UNIT= FILE_PATH= INSTANCE_ID="$BDI_ALLOWED" \
+    CP_OPS_STUB_EMIT="$1" bash "$RUNNER" box-disable-bundle-import < /dev/null 2>&1
+}
+BPRE=$(bdi_emit '') || true
+OKL=$(bdi_lines true 2 false 200 ok)
+rc=0; out=$(bdi_emit "$OKL") || rc=$?
+if [ "$rc" = 0 ] && [ "$out" = "$BPRE
+$OKL" ]; then
+  pass "G7 the five lines pass the real arm's guard verbatim, exit 0"
+else
+  fail "G7 through the arm (exit $rc): $out"
+fi
+rc=0; out=$(bdi_emit "result=refused:KMQVWXYZgjqvyzKMQVWXYZgjqvyzKMQVWXYZgjqvyz") || rc=$?
+if [ "$rc" = 1 ] && [[ "$out" != *KMQV* ]] && grep -q '^SECRET-GUARD: 1 line(s) withheld' <<< "$out"; then
+  pass "G7 a 32+ run in the answer is withheld by the shared guard, exit 1"
+else
+  fail "G7 canary through the arm (exit $rc)"
 fi
 
 if [ "$FAILS" -gt 0 ]; then
