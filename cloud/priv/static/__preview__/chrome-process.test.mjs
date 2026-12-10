@@ -113,23 +113,26 @@ test("the screenshot watchdog reaps Chrome when no PNG arrives", { skip }, async
   }
 });
 
-test("SIGTERM retains its exit status and reaps a console oracle's Chrome", { skip }, async () => {
-  assert.ok(existsSync(chrome), `CHROME does not exist: ${chrome}`);
-  const before = chromeProcesses();
-  const owner = spawn(process.execPath, [fileURLToPath(new URL("./bidi-isolation.mjs", import.meta.url))], {
-    env: { ...process.env, CHROME: chrome }, stdio: "ignore",
+// SIGHUP is how a closed terminal or agent pty ends the owner; Chrome, in a session of its own, gets no hangup itself.
+for (const signal of ["SIGTERM", "SIGHUP"]) {
+  test(`${signal} retains its exit status and reaps a console oracle's Chrome`, { skip }, async () => {
+    assert.ok(existsSync(chrome), `CHROME does not exist: ${chrome}`);
+    const before = chromeProcesses();
+    const owner = spawn(process.execPath, [fileURLToPath(new URL("./bidi-isolation.mjs", import.meta.url))], {
+      env: { ...process.env, CHROME: chrome }, stdio: "ignore",
+    });
+    const exited = once(owner, "exit");
+    let owned;
+    try {
+      owned = await observeChrome(owner);
+      owner.kill(signal);
+      assert.deepEqual(await exited, [null, signal]);
+      await verifyCleanup(before, owned);
+    } finally {
+      await stopOwner(owner, exited, owned);
+    }
   });
-  const exited = once(owner, "exit");
-  let owned;
-  try {
-    owned = await observeChrome(owner);
-    owner.kill("SIGTERM");
-    assert.deepEqual(await exited, [null, "SIGTERM"]);
-    await verifyCleanup(before, owned);
-  } finally {
-    await stopOwner(owner, exited, owned);
-  }
-});
+}
 
 for (const [name, { chromeProfile, closeChrome, dumpChromeDom, spawnChrome }, launcher] of [
   ["console", consoleChrome, new URL("./chrome-process.mjs", import.meta.url)],
