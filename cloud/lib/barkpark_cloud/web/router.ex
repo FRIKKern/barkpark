@@ -4564,17 +4564,17 @@ defmodule BarkparkCloud.Web.Router do
 
       true ->
         team = conn.assigns.current_team
+        email = conn.assigns.current_user.email
 
         case Registry.get_barkpark(conn.path_params["id"]) do
           %Barkpark{team_id: tid} = bp when tid == team.id ->
-            case Registry.mint_app_token(bp, conn.assigns.current_user.email,
-                   workspace: AppTokenWorkspace.param(conn)
-                 ) do
+            case Registry.mint_app_token(bp, email, workspace: AppTokenWorkspace.param(conn)) do
               {:ok, payload} ->
                 # OC24: audit THAT an app token was minted — NEVER the token
                 # value (it is a live credential) and never the admin token.
                 audit_lifecycle_trigger(conn, team, bp.id, "barkpark.app_token_minted", %{
-                  name: bp.name
+                  name: bp.name,
+                  workspace_id: payload.workspace_id
                 })
 
                 json(conn, 200, payload)

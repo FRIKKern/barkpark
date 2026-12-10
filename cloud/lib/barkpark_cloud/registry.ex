@@ -5191,16 +5191,13 @@ defmodule BarkparkCloud.Registry do
 
   Errors: `:suspended` (the billing verdict — checked FIRST, before the admin
   token is decrypted), `:not_live` (no `url` yet — still provisioning/failed),
-  `:no_admin_token` (row never got one; mirrors `/credentials`),
-  `:decrypt_failed` (tampered ciphertext, fail-closed),
-  `:app_token_unsupported` (the instance 404s the mint route — a pre-exchange
-  server, charter D8; the client falls back to manual token paste),
+  `:no_admin_token` (row never got one; mirrors `/credentials`), `:decrypt_failed`
+  (tampered ciphertext, fail-closed), `:app_token_unsupported` (the box 404s the
+  route, D8, or is too old for a member-only `opts[:workspace]`: `AppTokenWorkspace`),
   `:instance_error` (the instance call failed or returned a non-token).
 
   Transport is the same swappable `:studio_link_http_client` seam
   `mint_studio_link/2` uses (tests wire `StudioLinkFakeHttpClient`).
-
-  `opts[:workspace]`: a workspace the user asked for (#36383), see `AppTokenWorkspace`.
   """
   @spec mint_app_token(Barkpark.t(), String.t(), keyword()) ::
           {:ok,
@@ -5232,7 +5229,10 @@ defmodule BarkparkCloud.Registry do
       when is_binary(url) and url != "" and is_binary(user_email) and user_email != "" do
     member_only? = AppTokenWorkspace.member_workspace(bp, opts) != nil
 
-    case reveal_admin_token(bp) do
+    case AppTokenWorkspace.reveal_unless_skewed(bp, member_only?, &reveal_admin_token/1) do
+      {:error, :app_token_unsupported} = too_old ->
+        too_old
+
       {:ok, nil} ->
         {:error, :no_admin_token}
 

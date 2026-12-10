@@ -109,6 +109,13 @@ defmodule BarkparkCloud.Web.RouterAppTokenTest do
   defp with_bootstrap(bp, slug),
     do: bp |> Ecto.Changeset.change(bootstrap_workspace: slug) |> Repo.update!()
 
+  # The box's own release as `UpdateStatusWorker` caches it. A member-only mint
+  # needs the first release that carries the existing-seat rule (#36383).
+  defp with_release(bp, release),
+    do: bp |> Ecto.Changeset.change(update_running_release: release) |> Repo.update!()
+
+  defp member_ready(bp), do: with_release(bp, "0.2.42")
+
   defp minted_201(extra \\ %{}) do
     {:ok,
      %{
@@ -173,6 +180,7 @@ defmodule BarkparkCloud.Web.RouterAppTokenTest do
                )
 
       assert event.target_id == bp.id
+      assert event.metadata["workspace_id"] == "11111111-2222-3333-4444-555555555555"
       refute inspect(event.metadata) =~ @minted_app_token
       refute inspect(event.metadata) =~ @instance_admin_token
     end
@@ -309,7 +317,7 @@ defmodule BarkparkCloud.Web.RouterAppTokenTest do
 
     test "#36383 another workspace is passed through WITHOUT provision_seat; an existing-seat 201 is relayed" do
       {user, team} = user_with_team()
-      bp = live_barkpark(team) |> with_bootstrap("box-boot")
+      bp = live_barkpark(team) |> with_bootstrap("box-boot") |> member_ready()
       {:ok, token} = Accounts.create_user_session_token(user)
 
       StudioLinkFakeHttpClient.program([minted_201(%{seat: "existing"})])
@@ -328,23 +336,96 @@ defmodule BarkparkCloud.Web.RouterAppTokenTest do
       assert sent["permissions"] == ["read", "write", "chat"]
     end
 
-    test "#36383 a named workspace the instance seats itself (its Default) is relayed" do
+    test "#36383 naming the instance's Default Workspace is member-only: no provision_seat, its refusal → 403" do
+      {user, team} = user_with_team()
+      bp = live_barkpark(team) |> member_ready()
+      {:ok, token} = Accounts.create_user_session_token(user)
+
+      refusal =
+        {:ok,
+         %{
+           status: 422,
+           body:
+             ~s({"error":{"code":"unprocessable","message":"workspace could not be resolved"}})
+         }}
+
+      StudioLinkFakeHttpClient.program([refusal])
+      conn = call_json(:post, "/v1/barkparks/#{bp.id}/app-token", token, %{workspace: "default"})
+
+      assert conn.status == 403
+      assert json_body(conn)["error"] == "workspace_forbidden"
+      assert [req] = StudioLinkFakeHttpClient.requests()
+      sent = Jason.decode!(req.body)
+      assert sent["workspace"] == "default"
+      refute Map.has_key?(sent, "provision_seat")
+    end
+
+    test "#36383 a box with no bootstrap workspace mints with provision_seat and no workspace named" do
       {user, team} = user_with_team()
       bp = live_barkpark(team)
       {:ok, token} = Accounts.create_user_session_token(user)
 
-      StudioLinkFakeHttpClient.program([minted_201(%{seat: "provisioned"})])
-      conn = call_json(:post, "/v1/barkparks/#{bp.id}/app-token", token, %{workspace: "default"})
+      StudioLinkFakeHttpClient.program([minted_201()])
+      conn = call(:post, "/v1/barkparks/#{bp.id}/app-token", token)
 
       assert conn.status == 200
-      assert json_body(conn)["token"] == @minted_app_token
       assert [req] = StudioLinkFakeHttpClient.requests()
-      refute Map.has_key?(Jason.decode!(req.body), "provision_seat")
+      sent = Jason.decode!(req.body)
+      assert sent["workspace"] == nil
+      assert sent["provision_seat"] == true
+    end
+
+    test "#36383 a member-only mint on a box too old for the rule (or of unknown release) → 409; the instance is never called" do
+      {user, team} = user_with_team()
+      {:ok, token} = Accounts.create_user_session_token(user)
+      box = live_barkpark(team) |> with_bootstrap("box-boot")
+
+      for release <- [nil, "unknown", "0.2.41", "v0.2.41", "0.1.9", "0.2.42-rc.1", "git-abc123"] do
+        bp = with_release(box, release)
+        StudioLinkFakeHttpClient.program([minted_201(%{seat: "existing"})])
+
+        conn =
+          call_json(:post, "/v1/barkparks/#{bp.id}/app-token", token, %{workspace: "barkever"})
+
+        assert conn.status == 409, inspect(release)
+        assert json_body(conn)["error"] == "app_token_unsupported"
+        assert StudioLinkFakeHttpClient.requests() == [], inspect(release)
+      end
+    end
+
+    test "#36383 the same old box still serves the bootstrap mint (never gated)" do
+      {user, team} = user_with_team()
+      bp = live_barkpark(team) |> with_bootstrap("box-boot") |> with_release("0.2.41")
+      {:ok, token} = Accounts.create_user_session_token(user)
+
+      StudioLinkFakeHttpClient.program([minted_201()])
+      conn = call_json(:post, "/v1/barkparks/#{bp.id}/app-token", token, %{workspace: "box-boot"})
+
+      assert conn.status == 200
+      assert [_req] = StudioLinkFakeHttpClient.requests()
+    end
+
+    test "#36383 a member-only mint on a box at or past the rule's release reaches the instance" do
+      {user, team} = user_with_team()
+      {:ok, token} = Accounts.create_user_session_token(user)
+      box = live_barkpark(team) |> with_bootstrap("box-boot")
+
+      for release <- ["0.2.42", "v0.2.42", "0.2.50", "1.0.0"] do
+        bp = with_release(box, release)
+        StudioLinkFakeHttpClient.program([minted_201(%{seat: "existing"})])
+
+        conn =
+          call_json(:post, "/v1/barkparks/#{bp.id}/app-token", token, %{workspace: "barkever"})
+
+        assert conn.status == 200, inspect(release)
+        assert [req] = StudioLinkFakeHttpClient.requests()
+        assert Jason.decode!(req.body)["workspace"] == "barkever"
+      end
     end
 
     test "#36383 the param may come as a query string, and an id is a valid shape" do
       {user, team} = user_with_team()
-      bp = live_barkpark(team) |> with_bootstrap("box-boot")
+      bp = live_barkpark(team) |> with_bootstrap("box-boot") |> member_ready()
       {:ok, token} = Accounts.create_user_session_token(user)
       id = Ecto.UUID.generate()
 
@@ -384,7 +465,7 @@ defmodule BarkparkCloud.Web.RouterAppTokenTest do
 
     test "#36383 the instance's refusal (not a member / unknown, one answer) → 403 workspace_forbidden" do
       {user, team} = user_with_team()
-      bp = live_barkpark(team) |> with_bootstrap("box-boot")
+      bp = live_barkpark(team) |> with_bootstrap("box-boot") |> member_ready()
       {:ok, token} = Accounts.create_user_session_token(user)
 
       refusal =
@@ -414,8 +495,10 @@ defmodule BarkparkCloud.Web.RouterAppTokenTest do
     end
 
     test "#36383 an instance that predates the rule (no seat in its 201) → 409; its token is revoked, never relayed" do
+      # Second line of defence: the cached release says new, the box is old
+      # (a stale cache or a rollback).
       {user, team} = user_with_team()
-      bp = live_barkpark(team) |> with_bootstrap("box-boot")
+      bp = live_barkpark(team) |> with_bootstrap("box-boot") |> member_ready()
       {:ok, token} = Accounts.create_user_session_token(user)
 
       StudioLinkFakeHttpClient.program([
@@ -433,6 +516,31 @@ defmodule BarkparkCloud.Web.RouterAppTokenTest do
       assert revoke.method == :delete
       assert revoke.url == @instance_url <> "/v1/auth/app-tokens"
       assert Jason.decode!(revoke.body) == %{"token" => @minted_app_token}
+    end
+
+    test "#36383 a failed revoke still answers 409, never relays the token, and logs a warning without it" do
+      {user, team} = user_with_team()
+      bp = live_barkpark(team) |> with_bootstrap("box-boot") |> member_ready()
+      {:ok, token} = Accounts.create_user_session_token(user)
+
+      StudioLinkFakeHttpClient.program([minted_201(), {:ok, %{status: 500, body: "boom"}}])
+
+      log =
+        ExUnit.CaptureLog.capture_log(fn ->
+          conn =
+            call_json(:post, "/v1/barkparks/#{bp.id}/app-token", token, %{workspace: "barkever"})
+
+          assert conn.status == 409
+          assert json_body(conn)["error"] == "app_token_unsupported"
+          refute conn.resp_body =~ @minted_app_token
+        end)
+
+      assert [_mint, _revoke] = StudioLinkFakeHttpClient.requests()
+      assert log =~ "[app_token] revoke"
+      assert log =~ bp.id
+      assert log =~ "instance_error"
+      refute log =~ @minted_app_token
+      refute log =~ @instance_admin_token
     end
 
     test "app_token:<ip> bucket → 429 past 10 hits/min; other buckets untouched (D7)" do

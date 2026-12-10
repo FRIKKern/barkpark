@@ -15,9 +15,10 @@ defmodule BarkparkWeb.AppTokenController do
     1. JIT-provisions the cloud identity: `Sso.find_or_create_user/1` (race-safe,
        charter D5) plus an idempotent `member` workspace membership for the USER
        principal — the "your cloud account is a member on your instance" seat.
-       ONLY in the Default Workspace, or in a workspace the caller declares as
-       the box's provisioning workspace (`provision_seat: true`). Any other
-       named workspace mints only for a user already seated there (#36383).
+       ONLY when no workspace is named (the Default Workspace), or in a named
+       workspace the caller declares as the box's provisioning workspace
+       (`provision_seat: true`). Any other named workspace, the Default one
+       included, mints only for a user already seated there (#36383).
     2. Mints via the EXISTING `Auth.create_token/5` — atomic token +
        `role=member` membership for the TOKEN principal (D9: member-shaped
        row-level; `role_for_permissions/1` only grants `admin` when the list
@@ -66,10 +67,11 @@ defmodule BarkparkWeb.AppTokenController do
     * `workspace` (slug or id) defaults to the Default Workspace; fail-closed
       422 when neither resolves (a workspace-less `chat`-carrying token is the
       tenant-less credential this surface must never mint).
-    * `provision_seat` (boolean, default false) — JIT-seat the user in a named
-      non-Default workspace. Without it such a workspace mints only for a user
-      who already holds an owner/admin/member seat there; anyone else gets the
-      same 422 as an unknown workspace, and nothing is created.
+    * `provision_seat` (boolean, default false) — JIT-seat the user in the
+      named workspace. Without it a named workspace (the Default one included)
+      mints only for a user who already holds an owner/admin/member seat there;
+      anyone else gets the same 422 as an unknown workspace, and nothing is
+      created.
     * `permissions` defaults to `#{inspect(@app_token_permissions)}` and must be
       a non-empty subset of it — `admin` is unmintable here by construction.
     * `dataset` defaults to `"production"`; `label` to `"app:" <> email`.
@@ -667,10 +669,12 @@ defmodule BarkparkWeb.AppTokenController do
   # WHO the token is minted FOR, and whether minting may seat them (#36383).
   #
   # JIT MEMBER (charter D5) stays ONLY where it was the product: no `workspace`
-  # named, the named one IS the Default Workspace, or the caller declared it the
-  # provisioning workspace. Then the identity is found-or-created and given an
-  # idempotent `member` seat (`create_membership` hits the unique index on an
-  # existing seat and leaves it as-is — the `Sso.jit_provision/3` pattern).
+  # named (the Default Workspace), or the caller declared the named one the
+  # provisioning workspace. Naming the Default Workspace by slug or id is NOT
+  # enough: that would let any caller self-seat there. Then the identity is
+  # found-or-created and given an idempotent `member` seat (`create_membership`
+  # hits the unique index on an existing seat and leaves it as-is — the
+  # `Sso.jit_provision/3` pattern).
   #
   # Any OTHER named workspace mints only for a user who ALREADY holds a
   # member-or-above seat there: no user row and no seat is ever created. A
@@ -678,7 +682,7 @@ defmodule BarkparkWeb.AppTokenController do
   # as `resolve_workspace/1`'s, so this route is no oracle for either a
   # workspace's existence or its member list.
   defp seat_user(params, workspace, email, provision_seat?) do
-    if provision_seat? or not workspace_named?(params) or default_workspace?(workspace) do
+    if provision_seat? or not workspace_named?(params) do
       user = Sso.find_or_create_user(email)
       _ = TenancyAuth.create_membership(workspace.id, user.id, "member", "user")
       {:ok, user, "provisioned"}
@@ -701,13 +705,6 @@ defmodule BarkparkWeb.AppTokenController do
 
   defp workspace_named?(%{"workspace" => ws}) when is_binary(ws) and ws != "", do: true
   defp workspace_named?(_params), do: false
-
-  defp default_workspace?(%{id: id}) do
-    case Tenancy.get_default_workspace() do
-      %{id: ^id} -> true
-      _ -> false
-    end
-  end
 
   # A WORKSPACE-BOUND admin bearer mints only into a workspace it administers —
   # the predicate its revoke and list siblings already use

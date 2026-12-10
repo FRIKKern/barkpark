@@ -295,15 +295,42 @@ defmodule BarkparkWeb.AppTokenControllerTest do
       assert [%{role: "member", principal_type: "user"}] = memberships(default_ws.id, user.id)
     end
 
-    test "naming the Default Workspace itself still JIT-seats", %{admin: admin} do
+    test "naming the Default Workspace does not self-seat: same 422 as an unknown workspace",
+         %{admin: admin} do
       default_ws = Barkpark.Tenancy.get_default_workspace()
-      email = unique_email()
 
-      body = mint(admin, %{email: email, workspace: default_ws.slug}) |> json_response(201)
+      strip = fn conn ->
+        conn |> json_response(422) |> update_in(["error"], &Map.delete(&1, "request_id"))
+      end
+
+      unknown =
+        mint(admin, %{
+          email: unique_email(),
+          workspace: "no-such-ws-#{System.unique_integer([:positive])}"
+        })
+
+      for name <- [default_ws.slug, default_ws.id] do
+        stranger = unique_email()
+        conn = mint(admin, %{email: stranger, workspace: name})
+
+        assert strip.(conn) == strip.(unknown)
+        assert Accounts.get_user_by_email(stranger) == nil
+      end
+
+      # A user the box knows, seated elsewhere, gets no Default seat either.
+      {email, user} = seated_user!(create_workspace!(), "member")
+      conn = mint(admin, %{email: email, workspace: default_ws.slug})
+      assert strip.(conn) == strip.(unknown)
+      assert memberships(default_ws.id, user.id) == []
+
+      # An existing Default member still mints there, and is not re-seated.
+      {member_email, _} = seated_user!(default_ws, "member")
+
+      body =
+        mint(admin, %{email: member_email, workspace: default_ws.slug}) |> json_response(201)
 
       assert body["workspace_id"] == default_ws.id
-      assert body["seat"] == "provisioned"
-      assert [_seat] = memberships(default_ws.id, Accounts.get_user_by_email(email).id)
+      assert body["seat"] == "existing"
     end
 
     test "the declared provisioning workspace (Cloud's bootstrap mint) still JIT-seats",
