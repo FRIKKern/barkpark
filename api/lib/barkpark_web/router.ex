@@ -1024,9 +1024,8 @@ defmodule BarkparkWeb.Router do
 
   # ag-bp-user-identity-auth: SOFT user-principal gate for the grantee surface
   # (`/v1/access/claim`, `/v1/access/mine`). Unlike `:require_user` (a login
-  # session ONLY), this resolves `:current_user` from EITHER a login session OR
-  # an OWNED api_token, so a terminal `bp access claim`/`mine` (holding an owned
-  # token) works alongside the browser/JS session path:
+  # session ONLY), this resolves `:current_user` from a login session or an
+  # ordinary owned API token for `bp access claim` and `bp access mine`:
   #
   #   * `OptionalToken` — a Bearer api_token → `:api_token` (bearer-only; no
   #     cookie side effects), soft.
@@ -1054,6 +1053,7 @@ defmodule BarkparkWeb.Router do
   pipeline :access_principal do
     plug(BarkparkWeb.Plugs.OptionalToken)
     plug(BarkparkWeb.Plugs.OptionalUserSession)
+    plug(BarkparkWeb.Plugs.RefuseScopedAdminToken)
     plug(BarkparkWeb.Plugs.ResolveTokenOwner)
     plug(BarkparkWeb.Plugs.RequirePrincipalUser)
     plug(BarkparkWeb.Plugs.RequireOrgMfaEnrolment)
@@ -1305,6 +1305,7 @@ defmodule BarkparkWeb.Router do
     plug(BarkparkWeb.Plugs.RequireToken)
     plug(BarkparkWeb.Plugs.ResolveWorkspace)
     plug(BarkparkWeb.Plugs.RequireWorkspaceRole)
+    plug(BarkparkWeb.Plugs.RefuseScopedAdminToken)
   end
 
   pipeline :registered_chat_host do
@@ -1334,6 +1335,14 @@ defmodule BarkparkWeb.Router do
     plug(BarkparkWeb.Plugs.RefuseWhileHeld)
   end
 
+  # `:scoped_admin` that also admits a workspace admin seat token (#36377).
+  # Its routes are pinned by ScopedAdminTokenRouteCoverageTest.
+  pipeline :scoped_seat_admin do
+    plug(BarkparkWeb.Plugs.RequireToken)
+    plug(BarkparkWeb.Plugs.RequireWorkspaceRole, seat: :admit)
+    plug(BarkparkWeb.Plugs.RefuseWhileHeld)
+  end
+
   pipeline :idempotent do
     plug(BarkparkWeb.Plugs.Idempotency, bind_request: true)
   end
@@ -1353,6 +1362,10 @@ defmodule BarkparkWeb.Router do
   # below and works). Ordering INSIDE a pipeline (plug order) is that
   # pipeline's own documented contract -- read its comments. Sweeps: move
   # this comment only whole, on its own lines. MARK:zone-router-pipelines
+
+  pipeline :scoped_roster_admin do
+    plug(BarkparkWeb.Plugs.RefuseScopedAdminToken)
+  end
 
   pipeline :scoped_action_read do
     plug(BarkparkWeb.Plugs.RequireTokenOrMemberSession, token_policy: :scoped_admin)
@@ -1599,6 +1612,9 @@ defmodule BarkparkWeb.Router do
     # cloud user (JIT-provisioned member, charter D5). The admin credential
     # never reaches the member; the plaintext minted token is the payload.
     post("/app-tokens", AppTokenController, :create)
+    # #36383 — a member-only mint (user-chosen workspace, never seats). The
+    # route is the capability: a box without it 404s before any controller.
+    post("/app-tokens/member", AppTokenController, :create_member)
 
     # ── App-token revoke, instance half (wave 2, mob-w2-app-token-revoke) ──
     # DELETE /app-tokens — admin-bearer-gated body revoke ({"token": raw}, or
@@ -2155,7 +2171,7 @@ defmodule BarkparkWeb.Router do
   end
 
   scope "/w/:workspace_slug/p/:project_slug/v1/plugins" do
-    pipe_through([:scoped_api, :scoped_admin])
+    pipe_through([:scoped_api, :scoped_admin, :scoped_roster_admin])
 
     plugin_routes(scope: :api)
   end
@@ -2582,7 +2598,7 @@ defmodule BarkparkWeb.Router do
   end
 
   scope "/v1", BarkparkWeb do
-    pipe_through([:api, :require_token])
+    pipe_through([:api, :require_token, :scoped_roster_admin])
 
     # STAYS on `:require_token`, and it is the ONLY one of the three that may
     # (task-d7ac954aa57aa522). Its payload is the five-class route ENUM
@@ -3097,10 +3113,14 @@ defmodule BarkparkWeb.Router do
   scope "/v1", BarkparkWeb do
     pipe_through([:api, :require_token, :managed_refusal])
 
-    post("/access", AccessController, :mint)
     get("/access", AccessController, :index)
     get("/access/:id", AccessController, :show)
     delete("/access/:id", AccessController, :revoke)
+  end
+
+  scope "/v1", BarkparkWeb do
+    pipe_through([:api, :require_token, :managed_refusal, :scoped_roster_admin])
+    post("/access", AccessController, :mint)
   end
 
   # search-surface-config settings — per-workspace attributed (charter D45/D49).
@@ -3422,7 +3442,7 @@ defmodule BarkparkWeb.Router do
   # request BODY, not the URL, so no `:scoped_api`/`ResolveWorkspace`
   # membership gate exists on this flat route to lean on.
   scope "/v1/shares", BarkparkWeb do
-    pipe_through([:api, :require_token, :flat_within_quota, :require_write])
+    pipe_through([:api, :require_token, :flat_within_quota, :require_write, :scoped_roster_admin])
 
     post("/preview-links", PreviewLinkController, :mint)
 
@@ -4046,7 +4066,7 @@ defmodule BarkparkWeb.Router do
 
   # Scoped admin reads (search insights/synonyms).
   scope "/w/:workspace_slug/p/:project_slug", BarkparkWeb do
-    pipe_through([:scoped_api, :scoped_admin])
+    pipe_through([:scoped_api, :scoped_seat_admin])
 
     get("/v1/data/search/:dataset/insights", SearchController, :search_insights)
     get("/v1/data/search/:dataset/synonyms", SearchController, :search_synonyms)
@@ -4086,7 +4106,8 @@ defmodule BarkparkWeb.Router do
   # mount requires, is "admin tier as in LiveView" from the row — not a new
   # tier invented for this route.
   scope "/w/:workspace_slug/p/:project_slug", BarkparkWeb do
-    pipe_through([:scoped_api, :scoped_admin])
+    # Plugin actions can have external side effects.
+    pipe_through([:scoped_api, :scoped_admin, :scoped_roster_admin])
 
     post(
       "/v1/data/doc/:dataset/:type/:doc_id/actions/:name",
@@ -4097,7 +4118,7 @@ defmodule BarkparkWeb.Router do
 
   # Scoped schema management (admin).
   scope "/w/:workspace_slug/p/:project_slug", BarkparkWeb do
-    pipe_through([:scoped_api, :scoped_admin])
+    pipe_through([:scoped_api, :scoped_seat_admin])
 
     post("/v1/schemas/:dataset", SchemaController, :upsert)
     delete("/v1/schemas/:dataset/:name", SchemaController, :delete)
@@ -4108,7 +4129,7 @@ defmodule BarkparkWeb.Router do
   # workspace). The controller hard-restricts the mintable permission set to a
   # read-only allowlist (public-read/read) so this can never be a privilege-mint.
   scope "/w/:workspace_slug/p/:project_slug", BarkparkWeb do
-    pipe_through([:scoped_api, :scoped_admin])
+    pipe_through([:scoped_api, :scoped_admin, :scoped_roster_admin])
 
     post("/v1/tokens", TokenController, :create)
     # Admin-to-admin mint (write/admin): a SEPARATE controller so the read-only
@@ -4118,23 +4139,11 @@ defmodule BarkparkWeb.Router do
     post("/v1/tokens/elevated", ElevatedTokenController, :create)
   end
 
-  # Scoped preview-JWT mint (task-88e9094df76d31c6, widened to any WRITE
-  # member by task-ea6c9abb868593f8 — barkpark-studio's gap: Sanity lets any
-  # editor mint a preview link, not just an admin). A write-capable member of
-  # workspace A reaches 403 at ResolveWorkspace on `/w/B/...`, never the
-  # controller — mirrors the (write, not admin) gate `HistoryController.restore/2`
-  # already uses on this same pipeline shape. `PreviewTokenController.mint/2`
-  # is UNCHANGED from the flat mint (#22299): it already signs workspace_id/
-  # project_id from `ScopeHelpers.scope_opts(conn)`, never from a request
-  # param, and on THIS pipeline `:scoped_api` has already resolved those
-  # assigns from the URL (membership-gated) rather than from the caller's own
-  # token scope — the flat route's "defaults to whatever the admin's OWN
-  # token resolves to, usually Default" gap task-88e9094df76d31c6 closed.
-  # `multi_use: true` stays admin-only — `mint/2` itself refuses it for a
-  # non-admin caller, since its wider TTL/no-record_jti-replay shape is a
-  # bigger blast radius than the single-use default every member gets.
+  # Workspace write members can mint preview JWTs after the URL's workspace
+  # and project are resolved. Multi-use still needs an admin seat. Workspace
+  # admin seat tokens are refused because this path issues a credential.
   scope "/w/:workspace_slug/p/:project_slug", BarkparkWeb do
-    pipe_through([:scoped_api, :flat_within_quota, :require_write])
+    pipe_through([:scoped_api, :flat_within_quota, :require_write, :scoped_roster_admin])
 
     post("/v1/preview-tokens", PreviewTokenController, :mint)
   end
@@ -4148,7 +4157,7 @@ defmodule BarkparkWeb.Router do
   # `/w/B/.../:jti`, never the controller; `revoke/2` additionally checks the
   # ROW's own stored owner_workspace_id before touching it.
   scope "/w/:workspace_slug/p/:project_slug", BarkparkWeb do
-    pipe_through([:scoped_api, :scoped_admin])
+    pipe_through([:scoped_api, :scoped_admin, :scoped_roster_admin])
 
     delete("/v1/preview-tokens/:jti", PreviewTokenController, :revoke)
   end
@@ -4166,7 +4175,7 @@ defmodule BarkparkWeb.Router do
   # `Barkpark.Tenancy.Members`: last-owner protection and an explicitly stated
   # principal kind.
   scope "/w/:workspace_slug/p/:project_slug", BarkparkWeb do
-    pipe_through([:scoped_api, :scoped_admin])
+    pipe_through([:scoped_api, :scoped_admin, :scoped_roster_admin])
 
     get("/v1/members", MemberController, :index)
     post("/v1/members", MemberController, :create)
@@ -4205,14 +4214,14 @@ defmodule BarkparkWeb.Router do
   # sessions. Same :scoped_admin gate (owner/admin role in the resolved
   # workspace), so this can never be a privilege-mint.
   scope "/w/:workspace_slug/p/:project_slug", BarkparkWeb do
-    pipe_through([:studio_chat_capability, :scoped_api, :scoped_admin])
+    pipe_through([:studio_chat_capability, :scoped_api, :scoped_admin, :scoped_roster_admin])
 
     post("/v1/chat/tokens", ChatTokenController, :create)
   end
 
   # Scoped webhooks (admin).
   scope "/w/:workspace_slug/p/:project_slug", BarkparkWeb do
-    pipe_through([:scoped_api, :scoped_admin])
+    pipe_through([:scoped_api, :scoped_admin, :scoped_roster_admin])
 
     get("/v1/webhooks/:dataset", WebhookController, :index)
     get("/v1/webhooks/:dataset/:id", WebhookController, :show)
@@ -4228,7 +4237,7 @@ defmodule BarkparkWeb.Router do
 
   # Scoped audit log (admin). Scoped only: a flat path names no workspace.
   scope "/w/:workspace_slug/p/:project_slug", BarkparkWeb do
-    pipe_through([:scoped_api, :scoped_admin])
+    pipe_through([:scoped_api, :scoped_admin, :scoped_roster_admin])
     get("/v1/audit", AuditController, :index)
   end
 
@@ -4239,7 +4248,7 @@ defmodule BarkparkWeb.Router do
   # workspace id — a workspace admin manages ONLY their workspace's scoped
   # secrets, never the global tier.
   scope "/w/:workspace_slug/p/:project_slug", BarkparkWeb do
-    pipe_through([:scoped_api, :scoped_admin])
+    pipe_through([:scoped_api, :scoped_admin, :scoped_roster_admin])
 
     get("/v1/secrets", SecretController, :index)
     get("/v1/secrets/:name/audit", SecretController, :audit)
@@ -4250,7 +4259,7 @@ defmodule BarkparkWeb.Router do
 
   # Scoped v1 media — admin search ops.
   scope "/w/:workspace_slug/p/:project_slug", BarkparkWeb do
-    pipe_through([:scoped_api, :scoped_admin])
+    pipe_through([:scoped_api, :scoped_seat_admin])
 
     get("/v1/media/:dataset/search/insights", V1.MediaController, :search_insights)
     get("/v1/media/:dataset/search/synonyms", V1.MediaController, :search_synonyms)
@@ -4341,7 +4350,7 @@ defmodule BarkparkWeb.Router do
   # throwaway dataset and everything under it. `production` is refused in the
   # context. `bp dataset delete <name>` lands here.
   scope "/w/:workspace_slug/p/:project_slug", BarkparkWeb do
-    pipe_through([:scoped_api, :scoped_admin])
+    pipe_through([:scoped_api, :scoped_seat_admin])
 
     delete("/v1/datasets/:dataset", DatasetController, :delete)
     # task-ccb2ade789293904: empty it and keep it, production with confirmation.

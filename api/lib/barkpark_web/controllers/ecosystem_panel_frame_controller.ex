@@ -31,7 +31,7 @@ defmodule BarkparkWeb.EcosystemPanelFrameController do
 
     * 200 — the stored HTML, with the sandbox CSP below.
     * 302 to `/login` — signed out.
-    * 403 — signed in, not an admin of the URL workspace.
+    * 403 — signed in without Studio admin access to the URL workspace.
     * 404 "No snapshot" — an admin, but the workspace has no row.
     * 404 — the flat `/studio/ecosystem-panel/frame` copy (no workspace in the
       path), for everyone.
@@ -51,6 +51,7 @@ defmodule BarkparkWeb.EcosystemPanelFrameController do
 
   alias Barkpark.Accounts.User
   alias Barkpark.Auth
+  alias Barkpark.Auth.ApiToken
   alias Barkpark.EcosystemPanel
   alias Barkpark.Tenancy.Auth, as: TenancyAuth
 
@@ -115,6 +116,7 @@ defmodule BarkparkWeb.EcosystemPanelFrameController do
   end
 
   defp admin?(nil, _workspace_id), do: false
+  defp admin?(%ApiToken{seat_scope: "workspace_admin"}, _workspace_id), do: false
   defp admin?(principal, workspace_id), do: TenancyAuth.workspace_admin?(principal, workspace_id)
 
   # The `LiveAuth :require_org_mfa` rule: a session born from the IdP's MFA

@@ -6616,14 +6616,79 @@
       "content": [
         {
           "type": "text",
-          "value": "Run this before pushing — it mirrors the CI gate exactly:"
+          "value": "Run this before pushing — it mirrors the CI gate (clean prod-env compile, warnings as errors):"
         }
       ]
     },
     {
       "id": "b87",
       "type": "code",
-      "value": "make precheck\n# or, equivalently:\ncd api && rm -rf _build/prod && MIX_ENV=prod mix deps.get && \\\n  MIX_ENV=prod mix deps.compile --force && \\\n  MIX_ENV=prod mix compile --warnings-as-errors"
+      "value": "make precheck"
+    },
+    {
+      "id": "b87a",
+      "type": "paragraph",
+      "content": [
+        {
+          "type": "text",
+          "value": "It builds aside in a fresh per-run "
+        },
+        {
+          "type": "text",
+          "value": "api/_build_precheck.XXXXXX",
+          "marks": [
+            "code"
+          ]
+        },
+        {
+          "type": "text",
+          "value": " ("
+        },
+        {
+          "type": "text",
+          "value": "mktemp",
+          "marks": [
+            "code"
+          ]
+        },
+        {
+          "type": "text",
+          "value": ", via "
+        },
+        {
+          "type": "text",
+          "value": "MIX_BUILD_ROOT",
+          "marks": [
+            "code"
+          ]
+        },
+        {
+          "type": "text",
+          "value": "), removed at exit, pass or fail, so two prechecks never share a root. It never touches the live "
+        },
+        {
+          "type": "text",
+          "value": "api/_build/prod",
+          "marks": [
+            "code"
+          ]
+        },
+        {
+          "type": "text",
+          "value": ", so it is safe to run anywhere, the prod box included. "
+        },
+        {
+          "type": "text",
+          "value": "api/test/barkpark/precheck_build_aside_test.exs",
+          "marks": [
+            "code"
+          ]
+        },
+        {
+          "type": "text",
+          "value": " reds if it does."
+        }
+      ]
     },
     {
       "id": "b88",
@@ -6663,25 +6728,18 @@
         },
         {
           "type": "text",
-          "value": "Always ",
+          "value": "Precheck starts from an empty build root every run; never clean "
+        },
+        {
+          "type": "text",
+          "value": "_build/prod",
           "marks": [
-            "strong"
+            "code"
           ]
         },
         {
           "type": "text",
-          "value": "rm -rf _build/prod",
-          "marks": [
-            "code",
-            "strong"
-          ]
-        },
-        {
-          "type": "text",
-          "value": " first.",
-          "marks": [
-            "strong"
-          ]
+          "value": " in place on a box that serves from it."
         }
       ]
     },

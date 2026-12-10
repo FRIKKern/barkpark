@@ -39,7 +39,7 @@ defmodule Barkpark.Content.Writer do
   alias Barkpark.ManagedRuntime.WriteAdmission.Door
   alias Barkpark.Content.{FixedDocuments, InsertOnly, PreWriteFences, PreWriteTransforms}
   alias Barkpark.Content.{LinkHrefFence, ReadOnlyFields}
-  alias Barkpark.Content.Writer.CreateDestination
+  alias Barkpark.Content.Writer.{CollectionShare, CreateDestination}
 
   alias Barkpark.PortableDoc.{FieldVocabulary, HtmlSanitizer, Projection, Render, Synthesis}
 
@@ -647,7 +647,9 @@ defmodule Barkpark.Content.Writer do
   # tuple or it keeps propagating untouched. The task dedup pg_trgm fallback
   # is the precedent: narrow on purpose.
   defp do_create_document(type, attrs, dataset, doc_id, opts) do
-    do_create_document!(type, attrs, dataset, doc_id, opts)
+    CollectionShare.with_draft_save(attrs, fn ->
+      do_create_document!(type, attrs, dataset, doc_id, opts)
+    end)
   rescue
     e in DBConnection.ConnectionError ->
       Logger.error(
@@ -721,8 +723,11 @@ defmodule Barkpark.Content.Writer do
     # is empty and this step is `:ok`.
     inject_write_fault!(:prev_doc_lookup)
 
+    read_opts = CollectionShare.draft_read_opts(type, opts)
+
     with {:ok, prev_doc} <-
-           CreateDestination.previous_document(type, attrs, dataset, doc_id, opts),
+           CreateDestination.previous_document(type, attrs, dataset, doc_id, read_opts),
+         attrs = CollectionShare.preserve(attrs, prev_doc, opts),
          :ok <- PreWriteFences.run(fences, [type, attrs, dataset, doc_id, prev_doc, opts]) do
       create_after_dedup(type, attrs, dataset, doc_id, ctx, prev_doc, opts)
     end
@@ -1343,7 +1348,9 @@ defmodule Barkpark.Content.Writer do
          # the brief re-sync and kind check held — this is the door a `patch`
          # comes through (task-aed4f02e57d3a760).
          {:ok, attrs} <- PreWriteTransforms.run(PreWriteTransforms.list(), type, attrs) do
-      do_upsert_document(type, attrs, dataset, doc_id, opts)
+      CollectionShare.with_draft_save(attrs, fn ->
+        do_upsert_document(type, attrs, dataset, doc_id, opts)
+      end)
     end
   end
 
@@ -1462,12 +1469,15 @@ defmodule Barkpark.Content.Writer do
     # write is a separate contract change with its own callers to survey.
     inject_write_fault!(:upsert_prev_doc_lookup)
 
+    read_opts = CollectionShare.draft_read_opts(type, opts)
+
     prev_doc =
-      case doc_id && Content.get_document(doc_id, type, dataset, opts) do
+      case doc_id && Content.get_document(doc_id, type, dataset, read_opts) do
         {:ok, d} -> d
         _ -> nil
       end
 
+    attrs = CollectionShare.preserve(attrs, prev_doc, opts)
     attrs = TitleDerivation.follow_on_upsert(attrs, type, dataset, doc_id, prev_doc, opts)
     # Transition gate (`Tasks.ChangeGuards.transition_legal/6`, the first
     # pre-write fence) immediately after prev-doc resolution, BEFORE

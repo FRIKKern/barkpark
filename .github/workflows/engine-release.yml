@@ -12,24 +12,17 @@ name: engine-release
 # above 0.0.0).
 #
 # WHY IT EXISTS: plan work for the App shape (task-03d94dbc4ad7b160, paper
-# /papers/the-engine-2026-10-05); no merge waits on it. It runs on pushes to main
-# that can change the release and on demand, never on pull requests, and no
-# required check names it. The paths mirror release-artifact.yml plus the
-# compile-time assets api/Dockerfile copies from outside api/.
+# /papers/the-engine-2026-10-05). The build runs on demand and on main pushes
+# that change the engine build scripts, JS package, tool versions or this workflow.
+# The jobs are advisory.
 on:
   push:
     branches: [main]
     paths:
-      - "api/**"
-      - ".tool-versions"
-      - "VERSION"
-      - "design/status-manifest.json"
-      - "cloud/priv/secret-scrub.exs"
-      - "tooling/pds/pre-gate-papers.json"
       - "scripts/engine/**"
-      - "js/packages/engine/**"
-      - "js/pnpm-lock.yaml"
       - ".github/workflows/engine-release.yml"
+      - ".tool-versions"
+      - "js/packages/engine/**"
   workflow_dispatch:
     inputs:
       npm:
@@ -74,6 +67,8 @@ env:
 jobs:
   build:
     name: build (${{ matrix.target }})
+    # Ubuntu 24.04 is the Linux baseline. Ubuntu 26.04's OpenSSL adds a
+    # transitive libzstd dependency to Postgres even with --without-zstd.
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 60
     strategy:
@@ -81,7 +76,7 @@ jobs:
       matrix:
         include:
           - { runner: macos-15, target: darwin-arm64 }
-          - { runner: ubuntu-latest, target: linux-x64 }
+          - { runner: ubuntu-24.04, target: linux-x64 }
           - { runner: ubuntu-24.04-arm, target: linux-arm64 }
     steps:
       - uses: actions/checkout@v7
@@ -122,7 +117,7 @@ jobs:
         uses: actions/cache@v6
         with:
           path: ${{ runner.temp }}/postgres
-          key: engine-postgres-${{ matrix.target }}-${{ env.POSTGRES_VERSION }}-${{ hashFiles('scripts/engine/build-postgres.mjs') }}
+          key: engine-postgres-${{ matrix.target }}-${{ matrix.runner }}-${{ env.POSTGRES_VERSION }}-${{ hashFiles('scripts/engine/build-postgres.mjs') }}
 
       - name: Build Postgres
         if: steps.pg-cache.outputs.cache-hit != 'true'
@@ -174,7 +169,7 @@ jobs:
       matrix:
         include:
           - { runner: macos-15, target: darwin-arm64 }
-          - { runner: ubuntu-latest, target: linux-x64 }
+          - { runner: ubuntu-24.04, target: linux-x64 }
           - { runner: ubuntu-24.04-arm, target: linux-arm64 }
     steps:
       - uses: actions/checkout@v7

@@ -723,21 +723,25 @@ run them, cannot run them locally, and cannot fix them in a PR.
 
 ## Local pre-merge check
 
-Run this before pushing — it mirrors the CI gate exactly:
+Run this before pushing — it mirrors the CI gate (clean prod-env compile,
+warnings as errors):
 
 ```bash
 make precheck
-# or, equivalently:
-cd api && rm -rf _build/prod && MIX_ENV=prod mix deps.get && \
-  MIX_ENV=prod mix deps.compile --force && \
-  MIX_ENV=prod mix compile --warnings-as-errors
 ```
+
+It builds aside in a fresh per-run `api/_build_precheck.XXXXXX` (`mktemp`,
+via `MIX_BUILD_ROOT`), removed at exit, pass or fail, so two prechecks never
+share a root. It never touches the live `api/_build/prod`, so it is safe to
+run anywhere, the prod box included.
+`api/test/barkpark/precheck_build_aside_test.exs` reds if it does.
 
 ### Why a partial clean is not enough
 
 Owned by `CLAUDE.md` golden rule #1 and "Past Mistakes" #1: a subset clean
 leaves stale `.beam` artifacts and the bug surfaces only after a prod deploy.
-**Always `rm -rf _build/prod` first.**
+Precheck starts from an empty build root every run; never clean
+`_build/prod` in place on a box that serves from it.
 
 ### Why dev-mode `mix compile` is insufficient
 

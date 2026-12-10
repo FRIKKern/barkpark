@@ -66,8 +66,8 @@
 // carries.
 
 import { spawn } from "node:child_process";
+import { chromeProfile, closeChrome, spawnChrome } from "./chrome-process.mjs";
 import fs from "node:fs";
-import os from "node:os";
 import path from "node:path";
 import http from "node:http";
 import net from "node:net";
@@ -271,14 +271,12 @@ async function main() {
   }
 
   const port = Number(process.env.PORT || (await freePort()));
-  let server = null, chrome = null, cdp = null, profile = null;
+  let server = null, chrome = null, cdp = null;
 
   const teardown = async () => {
     if (cdp) { await Promise.race([cdp.send("Browser.close").catch(() => {}), sleep(2000)]); cdp.close(); }
-    for (const proc of [chrome, server]) {
-      if (proc && proc.pid != null) { try { proc.kill("SIGKILL"); } catch { /* gone */ } }
-    }
-    if (profile) { try { fs.rmSync(profile, { recursive: true, force: true }); } catch { /* best effort */ } }
+    await closeChrome(chrome);
+    server?.kill("SIGKILL");
   };
   const refuse = async (lines) => {
     await teardown();
@@ -316,13 +314,13 @@ async function main() {
     const unknown = SCENS.filter((s) => !SCENARIOS[s]);
     if (unknown.length) await refuse([`unknown scenario name(s): ${unknown.join(", ")}`]);
 
-    profile = fs.mkdtempSync(path.join(os.tmpdir(), "accent-role-separation-"));
-    chrome = spawn(chromeBin, [
+    const profile = chromeProfile("accent-role-separation-");
+    chrome = spawnChrome(chromeBin, [
       "--headless=new", "--disable-gpu", "--no-sandbox", "--disable-dev-shm-usage",
       "--no-first-run", "--no-default-browser-check", "--disable-extensions",
-      "--disable-background-networking", `--user-data-dir=${profile}`,
+      "--disable-background-networking",
       `--window-size=${VIEW_W},${VIEW_H}`, "--remote-debugging-port=0", "about:blank",
-    ], { stdio: ["ignore", "ignore", "pipe"] });
+    ], { profile, stdio: ["ignore", "ignore", "pipe"] });
     let devPort = null;
     for (let w = 0; w < DEVTOOLS_CAP; w += 100) {
       try {

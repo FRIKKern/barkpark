@@ -13,7 +13,7 @@
 //
 // No Chromium prints SKIP and exits 0, like __narrow_render.mjs; CI sets BP_REQUIRE_CHROME=1, where a SKIP exits 1.
 
-import { dumpChromeDom } from "../../hosts/chrome-process.mjs";
+import { dumpChromeDom } from "../../../../../tooling/chrome/process.mjs";
 import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";

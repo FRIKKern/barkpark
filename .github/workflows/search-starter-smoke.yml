@@ -39,11 +39,13 @@ on:
     paths:
       - "templates/search-starter/**"
       - "tooling/search-smoke/**"
+      - "tooling/chrome/**"
       - ".github/workflows/search-starter-smoke.yml"
   pull_request:
     paths:
       - "templates/search-starter/**"
       - "tooling/search-smoke/**"
+      - "tooling/chrome/**"
       - ".github/workflows/search-starter-smoke.yml"
   schedule:
     # 06:20 UTC daily — after the nightly content churn, before the working day,
