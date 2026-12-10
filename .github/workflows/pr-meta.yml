@@ -135,7 +135,7 @@ concurrency:
 jobs:
   pr-meta:
     name: PR meta gates
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.BARKPARK_LINUX_RUNNER == 'colima' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted","linux","ARM64","studio-linux"]') || 'ubuntu-latest' }}
     # The union of what the folded jobs had, all read-only: checks and
     # pull-requests came with required-checks-drift.yml's jobs and the lease
     # renew; nothing here writes to the repository.
@@ -144,6 +144,31 @@ jobs:
       checks: read
       pull-requests: read
     steps:
+      - name: Set up Node on Colima
+        if: runner.environment == 'self-hosted'
+        uses: actions/setup-node@v7
+        with:
+          node-version: '22'
+
+      - name: Install missing workflow-check tools on Colima
+        if: runner.environment == 'self-hosted'
+        run: |
+          packages=()
+          if ! python3 -c 'import yaml' 2>/dev/null; then
+            packages+=(python3-yaml)
+          fi
+          if ! command -v perl >/dev/null; then
+            packages+=(perl)
+          fi
+          if (( ${#packages[@]} > 0 )); then
+            apt=(apt-get)
+            if (( EUID != 0 )); then
+              apt=(sudo -n apt-get)
+            fi
+            "${apt[@]}" update -qq
+            "${apt[@]}" install -y --no-install-recommends "${packages[@]}"
+          fi
+
       # THE MERGE REF, deliberately, and `fetch-depth: 0`.
       #
       # That ref is what committed-symlink-gate and run-level-reader-census
@@ -1322,6 +1347,8 @@ jobs:
     # PUSH/SCHEDULE ONLY, and belt-and-braces: this job FILES GITHUB ISSUES, so
     # a per-PR arm would be a spam machine.
     if: failure() && github.event_name != 'pull_request'
+    # Stays hosted: off the merge path, rare, and a watcher should not share
+    # fate with the Colima runners it may be reporting on (#36390 review).
     runs-on: ubuntu-latest
     permissions:
       contents: read

@@ -196,7 +196,7 @@ jobs:
   # different workflow makes that structural.
   pr-task-gate:
     name: PR references an active task
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.BARKPARK_LINUX_RUNNER == 'colima' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted","linux","ARM64","studio-linux"]') || 'ubuntu-latest' }}
     steps:
       - name: Checkout (full history to reach the base ref)
         uses: actions/checkout@v7
