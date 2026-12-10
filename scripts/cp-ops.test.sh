@@ -6,7 +6,7 @@
 #                                               CURRENT script (an arm edit)
 #
 # task-2ea65cb8f1c71a2a. Before this file, deleting a cp-ops arm (menu option +
-# case branch) reddened nothing. Four clauses:
+# case branch) reddened nothing. Five clauses:
 #
 #   A  PARITY, BOTH WAYS. The workflow_dispatch choice list and the script's
 #      top-level case arms are the same set. An option with no arm dispatches
@@ -30,6 +30,8 @@
 #      Every choice option must also be exercised by at least one case.
 #   D  guerrilla-operator-inventory (gh-36444): its ROUTES == the router's
 #      operator routes; its remote body on a fixture box; the secret guard.
+#   E  cloud-admin-token-match (gh-36474): one answer line, end to end through
+#      executing stubs, with a canary token whose value and hash never print.
 #
 # Hermetic: no network, no ssh, no secrets; mktemp only. Exit 0 = all green.
 # shellcheck disable=SC2016 # literal $(…) inputs and a literal "$OP" pattern are the point
@@ -100,20 +102,48 @@ mkdir -p "$STUB"
 cat > "$STUB/ssh" <<'STUBEOF'
 #!/usr/bin/env bash
 # Stub ssh: print argv verbatim, then what arrived on stdin. Never connects.
-printf '>>> ssh argc=%d\n' "$#"
+# cloud-admin-token-match's two hops print NOTHING remote (the arm maps each
+# hop's stdout to its own constants), so for them this report goes to the
+# SIDE CHANNEL file $CP_OPS_STUB_SIDE instead, which run_case appends to the
+# record; stdout then carries only what the remote side would answer.
+hop=""
+case "${!#}" in
+  *"# cloud-admin-token-match: control-plane hop"*) hop=cp ;;
+  *"# cloud-admin-token-match: guerrilla hop"*) hop=guerrilla ;;
+esac
+if [ -n "$hop" ]; then exec 3>> "$CP_OPS_STUB_SIDE"; else exec 3>&1; fi
+printf '>>> ssh argc=%d\n' "$#" >&3
 i=0
-for a in "$@"; do printf -- '--- argv[%d]\n%s\n' "$i" "$a"; i=$((i + 1)); done
+for a in "$@"; do printf -- '--- argv[%d]\n%s\n' "$i" "$a" >&3; i=$((i + 1)); done
 in=$(mktemp); cat > "$in"
 known=""
 for f in deploy/site-runtime-install.sh scripts/cp-ops-operator-inventory.remote.sh; do
   if [ -s "$in" ] && cmp -s "$in" "$f"; then known="$f"; break; fi
 done
 if [ -n "$known" ]; then
-  echo "--- stdin: $known (byte-identical)"
+  echo "--- stdin: $known (byte-identical)" >&3
+elif [ "$hop" = guerrilla ]; then
+  # The hash line: its SHAPE only, never its value.
+  l1=$(head -n 1 "$in"); shape="NOT 64 lowercase hex"
+  [[ "$l1" =~ ^[0-9a-f]{64}$ ]] && shape="64 lowercase hex"
+  printf -- '--- stdin: %d line(s); line 1 is %s (value not shown)\n' "$(wc -l < "$in" | tr -d ' ')" "$shape" >&3
 else
-  printf -- '--- stdin: %d bytes\n' "$(wc -c < "$in" | tr -d ' ')"
+  printf -- '--- stdin: %d bytes\n' "$(wc -c < "$in" | tr -d ' ')" >&3
 fi
 rm -f "$in"
+# cloud-admin-token-match's answers. The control plane answers the sha256 of
+# the stub's CANARY token (a file beside this stub, never an argument or env),
+# or CP_OPS_STUB_CP_OUT through printf %b; guerrilla answers
+# CP_OPS_STUB_G_OUT (default yes).
+if [ "$hop" = cp ]; then
+  if [ -n "${CP_OPS_STUB_CP_OUT+x}" ]; then
+    printf '%b\n' "$CP_OPS_STUB_CP_OUT"
+  else
+    h=$(sha256sum < "$(dirname "$0")/canary-token"); printf '%s\n' "${h%% *}"
+  fi
+  exit 0
+fi
+if [ "$hop" = guerrilla ]; then printf '%s\n' "${CP_OPS_STUB_G_OUT:-yes}"; exit 0; fi
 # clause D: CP_OPS_STUB_EMIT is printed as if the remote side had said it;
 # CP_OPS_STUB_EMIT_ESC the same through printf %b, so a test can emit the
 # bytes an env var cannot carry (a NUL, an ESC, a CR); CP_OPS_STUB_EMIT_RAW
@@ -125,6 +155,11 @@ rm -f "$in"
 [ -z "${CP_OPS_STUB_EMIT_ERR:-}" ] || printf '%b\n' "$CP_OPS_STUB_EMIT_ERR" >&2
 STUBEOF
 chmod +x "$STUB/ssh"
+# The synthetic token the stub's control plane "holds" (no trailing newline:
+# the hash is of the token's bytes, as ApiToken.hash_token/1 takes them).
+CANARY_TOKEN=bpk_canaryCloudHeldAdminTokenQ7Zx0x9Lm3Vt
+printf '%s' "$CANARY_TOKEN" > "$STUB/canary-token"
+CANARY_HASH=$(printf '%s' "$CANARY_TOKEN" | sha256sum); CANARY_HASH=${CANARY_HASH%% *}
 
 UUID=0123abcd-4567-89ab-cdef-0123456789ab
 # run_case NAME OP [VAR=value ...] — one golden record.
@@ -134,11 +169,17 @@ run_case() {
   printf '=== case %s: op=%s' "$name" "$op"
   local kv; for kv in "$@"; do printf ' [%s]' "$kv"; done
   printf '\n'
+  : > "$WORK/side.txt"
   env -i PATH="$STUB:$PATH" HOME="${HOME:-/tmp}" LC_ALL=C \
     CP_OPS_DRY_RUN=1 DEPLOY_SSH_KEY=dummy-key \
     CP_HOST=cp.example.invalid GUERRILLA_HOST=guerrilla.example.invalid \
     TEAM= NEEDLE= BOX_IP= ARTIFACT_REPO= ARTIFACT_REF= UNIT= FILE_PATH= \
+    CP_OPS_STUB_SIDE="$WORK/side.txt" \
     OP="$op" "$@" bash "$RUNNER" "$op" < /dev/null 2>&1 || rc=$?
+  if [ -s "$WORK/side.txt" ]; then
+    echo "--- side channel: the stub ssh's report (the arm itself prints none of it)"
+    cat "$WORK/side.txt"
+  fi
   printf '=== exit %d\n' "$rc"
 }
 
@@ -152,6 +193,11 @@ all_cases() {
   run_case guerrilla-logs-grep/empty guerrilla-logs-grep
   run_case guerrilla-db-probe/ok guerrilla-db-probe NEEDLE='$(ignored)'
   run_case guerrilla-operator-inventory/ok guerrilla-operator-inventory NEEDLE='$(ignored)' UNIT='x;id'
+  run_case cloud-admin-token-match/yes cloud-admin-token-match NEEDLE='$(ignored)' UNIT='x;id'
+  run_case cloud-admin-token-match/no cloud-admin-token-match CP_OPS_STUB_G_OUT=no
+  run_case cloud-admin-token-match/cp-uppercase-hash cloud-admin-token-match \
+    CP_OPS_STUB_CP_OUT=ABCDEF0123456789ABCDEF0123456789ABCDEF0123456789ABCDEF0123456789
+  run_case cloud-admin-token-match/cp-withheld cloud-admin-token-match CP_OPS_STUB_CP_OUT=TOKEN-WITHHELD
   run_case site-runtime-install/ok site-runtime-install BOX_IP=10.0.0.7
   run_case site-runtime-install/bad-ip site-runtime-install 'BOX_IP=10.0.0.7;id'
   run_case site-artifact-fetch/ok site-artifact-fetch BOX_IP=10.0.0.7 ARTIFACT_REPO=acme/site.web ARTIFACT_REF=feature/x-1
@@ -799,6 +845,316 @@ if grep -qx "$FORGED" <<< "$r_out"; then
   pass "D4 control: the label selected raw DOES forge '$FORGED' — the stub reproduces psql -A"
 else
   fail "D4 control: a raw label did not forge a line — the stub does not reproduce psql -A"
+fi
+
+# ── E: cloud-admin-token-match (gh-36474) ───────────────────────────────────
+# The real arm, end to end, through EXECUTING stubs: an ssh that runs the
+# remote body under bash (stdin passed through), a docker that plays the Cloud
+# container (its held token is a FILE, never argv or env), and a psql that
+# pins the SQL text, the read-only session and the logging-off options, and
+# answers EXISTS from a token table the way Postgres would. Every stub logs its
+# argv and environment; the remote bodies' stderr is logged as well. The
+# canary token, its hash and the matched row's uuid must appear in none of
+# them, nor in the output, nor in the golden.
+#   E1 yes / no (no row, an unlabelled row, a revoked labelled row): ONE line.
+#   E2 every failure: ONE fixed `refused=<word>` line, exit 1, no value; the
+#      guerrilla hop is never reached on a control-plane failure.
+#   E3 a malformed hash is refused at the runner (the report stub's control
+#      plane answers it) and again on guerrilla (the body itself, fed a bad
+#      line 1): psql is never called.
+#   E4 debug: bash -x, SHELLOPTS=xtrace, DEBUG/CP_OPS_DEBUG/TRACE/VERBOSE, and
+#      xtrace on both remote bodies: still one answer line, no canary, hash or
+#      uuid anywhere. Controls: without the arm's `set +x` the runner trace
+#      DOES carry the hash; without the bodies' `set +x` the remote trace does.
+#   E5 writes nothing: TMPDIR and HOME stay empty, no $GITHUB_STEP_SUMMARY, and
+#      the arm's text redirects only to /dev/null (plus a control).
+#   E6 the golden shows the hash's SHAPE on guerrilla's stdin, never a value.
+TM="$WORK/tm"
+mkdir -p "$TM/bin" "$TM/fx" "$TM/emptyroot"
+ROW_UUID=c3d4e5f6-0718-4293-a4b5-c6d7e8f90a1b
+TOK_OTHER=bpk_fixtureOpsLaptopTokenR4Yh8Kc2Wn6Pd
+TOK_OLD=bpk_fixtureOldCloudAdminTokenJ5Uf3Ga1Ze
+TOK_NONE=bpk_fixtureMatchesNoRowTokenB8Xs6Qe4Hm
+printf '%s\t%s\t%s\t%s\n' \
+  "$ROW_UUID" 'barkpark cloud admin' 0 "$CANARY_TOKEN" \
+  22222222-2222-2222-2222-222222222222 'ops laptop' 0 "$TOK_OTHER" \
+  77777777-7777-7777-7777-777777777777 'barkpark cloud admin' 1 "$TOK_OLD" \
+  > "$TM/fx/tokens.tsv"
+cat > "$TM/bin/ssh" <<'SEOF'
+#!/usr/bin/env bash
+# Executing ssh: runs the remote command under bash, stdin passed through.
+{ printf 'ssh'; printf ' %q' "$@"; echo; } >> "$TM_LOG/argv"
+env >> "$TM_LOG/env"
+host=""
+for a in "$@"; do case "$a" in root@*) host=${a#root@} ;; esac; done
+case "$host" in cp.example.invalid|guerrilla.example.invalid) ;; *) exit 255 ;; esac
+printf '%s\n' "${host%%.*}" >> "$TM_LOG/hops"
+[ ! -f "$TM_FX/ssh-fail-${host%%.*}" ] || exit 255
+if [ "${TM_REMOTE_XTRACE:-}" = 1 ]; then
+  exec bash -x -c "${!#}" 2>> "$TM_LOG/remote-stderr"
+fi
+exec bash -c "${!#}" 2>> "$TM_LOG/remote-stderr"
+SEOF
+cat > "$TM/bin/docker" <<'SEOF'
+#!/usr/bin/env bash
+# The Cloud container. Its held token is $TM_FX/cloud.token; cloud.mode picks
+# what the rpc answers.
+{ printf 'docker'; printf ' %q' "$@"; echo; } >> "$TM_LOG/argv"
+env >> "$TM_LOG/env"
+case "$1" in
+  ps)
+    [ "$*" = "ps -q --filter ancestor=cloud-control_plane:latest" ] || exit 9
+    [ -f "$TM_FX/no-container" ] || printf '0123456789ab\nfedcba987654\n' ;;
+  exec)
+    [ "$#" = 5 ] && [ "$2" = 0123456789ab ] && [ "$3 $4" = "bin/barkpark_cloud rpc" ] || exit 9
+    for frag in 'get_barkpark_by_public_host(~s(guerrilla.barkpark.cloud))' \
+                'BarkparkCloud.Registry.reveal_admin_token(bp)' \
+                'Base.encode16(:crypto.hash(:sha256, t), case: :lower)' 'IO.puts(answer)'; do
+      case "$5" in *"$frag"*) ;; *) echo STUB-DOCKER-RPC-UNEXPECTED; exit 9 ;; esac
+    done
+    case "$(cat "$TM_FX/cloud.mode")" in
+      token) h=$(sha256sum < "$TM_FX/cloud.token"); printf '%s\n' "${h%% *}" ;;
+      raw) printf '%b\n' "$(cat "$TM_FX/cloud.raw")" ;;
+      crash) echo "** (MatchError) $(cat "$TM_FX/cloud.token")"; echo "rpc crash $(cat "$TM_FX/cloud.token")" >&2; exit 1 ;;
+      leak) cat "$TM_FX/cloud.token"; echo ;;
+      *) cat "$TM_FX/cloud.mode" ;;
+    esac ;;
+  *) exit 9 ;;
+esac
+SEOF
+cat > "$TM/bin/psql" <<'SEOF'
+#!/usr/bin/env bash
+# guerrilla's psql. Pins argv, session options and the SQL; never logs the SQL
+# (it carries the hash). Answers EXISTS over $TM_FX/tokens.tsv.
+{ printf 'psql'; printf ' %q' "$@"; echo; } >> "$TM_LOG/argv"
+env >> "$TM_LOG/env"
+echo call >> "$TM_LOG/psql-calls"
+sql=$(cat)
+for o in default_transaction_read_only=on log_statement=none log_min_duration_statement=-1 log_min_error_statement=panic; do
+  case " $PGOPTIONS " in *" -c $o "*) ;; *) echo STUB-PSQL-OPTION-MISSING; exit 3 ;; esac
+done
+[ "$*" = "-X -q -A -t -v ON_ERROR_STOP=1 -d barkpark_prod" ] || { echo STUB-PSQL-ARGV; exit 3; }
+want='BEGIN READ ONLY;
+SELECT EXISTS (SELECT 1 FROM api_tokens WHERE token_hash = $h$<H>$h$ AND label = $l$barkpark cloud admin$l$ AND revoked_at IS NULL);
+COMMIT;'
+shaped=$(printf '%s\n' "$sql" | sed -E 's/\$h\$[0-9a-f]{64}\$h\$/$h$<H>$h$/')
+[ "$shaped" = "$want" ] || { echo STUB-PSQL-SQL-UNEXPECTED; exit 3; }
+case "$(cat "$TM_FX/psql.mode" 2>/dev/null)" in
+  fail) exit 2 ;;
+  garbage) echo 11111111-1111-1111-1111-111111111111; exit 0 ;;
+esac
+h=${sql#*\$h\$}; h=${h%%\$h\$*}
+ans=f
+while IFS=$'\t' read -r _id lab rev tok; do
+  th=$(printf '%s' "$tok" | sha256sum); th=${th%% *}
+  [ "$th" = "$h" ] && [ "$lab" = "barkpark cloud admin" ] && [ "$rev" = 0 ] && ans=t
+done < "$TM_FX/tokens.tsv"
+echo "$ans"
+SEOF
+chmod +x "$TM/bin/"*
+# tm_set MODE [TOKEN|RAW] — what the Cloud container holds, fresh fixture state.
+tm_set() {
+  rm -f "${TM:?}/fx/no-container" "${TM:?}/fx/ssh-fail-cp" "${TM:?}/fx/ssh-fail-guerrilla" \
+    "${TM:?}/fx/psql.mode" "${TM:?}/fx/cloud.raw" "${TM:?}/fx/cloud.token"
+  printf '%s\n' "$1" > "$TM/fx/cloud.mode"
+  case "$1" in
+    raw) printf '%s' "$2" > "$TM/fx/cloud.raw" ;;
+    *) printf '%s' "${2:-$CANARY_TOKEN}" > "$TM/fx/cloud.token" ;;
+  esac
+}
+# tm_fresh — empty log, TMPDIR and HOME for one run.
+tm_fresh() {
+  rm -rf "${TM:?}/log" "${TM:?}/tmp" "${TM:?}/home"
+  mkdir -p "$TM/log" "$TM/tmp" "$TM/home"
+}
+# tm_run [VAR=value ...] — the real arm through the executing stubs; stdout and
+# stderr together. TM_BASH_FLAGS / TM_RUNNER pick the interpreter flags and copy.
+tm_run() {
+  tm_fresh
+  # shellcheck disable=SC2086 # TM_BASH_FLAGS is a flag list, split on purpose
+  env -i PATH="$TM/bin:$FX/bin:$PATH" HOME="$TM/home" TMPDIR="$TM/tmp" LC_ALL=C \
+    CP_OPS_DRY_RUN=1 DEPLOY_SSH_KEY=dummy-key \
+    CP_HOST=cp.example.invalid GUERRILLA_HOST=guerrilla.example.invalid \
+    TEAM= NEEDLE= BOX_IP= ARTIFACT_REPO= ARTIFACT_REF= UNIT= FILE_PATH= \
+    TM_FX="$TM/fx" TM_LOG="$TM/log" CP_OPS_TM_ROOT="$FX/root" \
+    GITHUB_STEP_SUMMARY="$TM/summary.md" "$@" \
+    bash ${TM_BASH_FLAGS:-} "${TM_RUNNER:-$RUNNER}" cloud-admin-token-match < /dev/null 2>&1
+}
+SECRETS="canary-token=$CANARY_TOKEN canary-hash=$CANARY_HASH row-uuid=$ROW_UUID"
+for t in "$TOK_OTHER" "$TOK_OLD" "$TOK_NONE"; do
+  th=$(printf '%s' "$t" | sha256sum); SECRETS="$SECRETS fixture-token=$t fixture-hash=${th%% *}"
+done
+# tm_leaks OUT — the NAMES (never the values) of secrets found in OUT or any log.
+tm_leaks() {
+  local kv f found=""
+  for kv in $SECRETS; do
+    case "$1" in *"${kv#*=}"*) found="$found output:${kv%%=*}" ;; esac
+    for f in "$TM/log"/*; do
+      [ -f "$f" ] || continue
+      if LC_ALL=C grep -aF -- "${kv#*=}" "$f" > /dev/null; then found="$found ${f##*/}:${kv%%=*}"; fi
+    done
+  done
+  printf '%s' "$found"
+}
+# tm_wrote — what the run wrote where it may not: TMPDIR, HOME, the summary.
+tm_wrote() {
+  local w=""
+  [ -z "$(ls -A "$TM/tmp")" ] || w="$w TMPDIR"
+  [ -z "$(ls -A "$TM/home")" ] || w="$w HOME"
+  [ ! -e "$TM/summary.md" ] || w="$w GITHUB_STEP_SUMMARY"
+  printf '%s' "$w"
+}
+tm_hops() { [ ! -f "$TM/log/hops" ] || tr '\n' ' ' < "$TM/log/hops" | sed 's/ $//'; }
+
+# E1 + E2: the verdicts, one line each.
+UPPER_HASH=$(printf '%s' "$CANARY_HASH" | tr 'a-f' 'A-F')
+for spec in \
+  "token|$CANARY_TOKEN|cloud_holds_labelled_admin_row=yes|0|cp guerrilla|the labelled live row's token" \
+  "token|$TOK_NONE|cloud_holds_labelled_admin_row=no|0|cp guerrilla|a token matching no row" \
+  "token|$TOK_OTHER|cloud_holds_labelled_admin_row=no|0|cp guerrilla|an unlabelled row's token" \
+  "token|$TOK_OLD|cloud_holds_labelled_admin_row=no|0|cp guerrilla|a REVOKED labelled row's token" \
+  "NO-BARKPARK-ROW||refused=cloud-no-guerrilla-row|1|cp|Cloud has no guerrilla row" \
+  "NO-ADMIN-TOKEN||refused=cloud-no-admin-token|1|cp|Cloud holds no token" \
+  "TOKEN-WITHHELD||refused=cloud-token-withheld|1|cp|Cloud withholds the token" \
+  "crash||refused=cp-rpc-failed|1|cp|the rpc crashes with the token in its stdout and stderr" \
+  "leak||refused=cp-rpc-malformed|1|cp|the rpc prints the raw token, exit 0" \
+  "raw|$UPPER_HASH|refused=cp-rpc-malformed|1|cp|the rpc answers an UPPERCASE hash" \
+  "raw|${CANARY_HASH}\\nextra|refused=cp-rpc-malformed|1|cp|the rpc answers the hash plus a line" \
+  "no-container||refused=cp-no-container|1|cp|no Cloud container" \
+  "ssh-fail-cp||refused=cp-hop-failed|1|cp|the control-plane ssh fails" \
+  "ssh-fail-guerrilla||refused=guerrilla-hop-failed|1|cp guerrilla|the guerrilla ssh fails" \
+  "psql-fail||refused=guerrilla-psql-failed|1|cp guerrilla|psql fails" \
+  "psql-garbage||refused=guerrilla-answer-malformed|1|cp guerrilla|psql answers a row id, not t/f" \
+  "db-unresolved||refused=guerrilla-db-unresolved|1|cp guerrilla|no DATABASE_URL on guerrilla"; do
+  IFS='|' read -r mode arg want wrc whops what <<< "$spec"
+  root="$FX/root"
+  case "$mode" in
+    token|raw) tm_set "$mode" "$arg" ;;
+    no-container) tm_set token; : > "$TM/fx/no-container" ;;
+    ssh-fail-*) tm_set token; : > "$TM/fx/$mode" ;;
+    psql-*) tm_set token; printf '%s\n' "${mode#psql-}" > "$TM/fx/psql.mode" ;;
+    db-unresolved) tm_set token; root="$TM/emptyroot" ;;
+    *) tm_set "$mode" ;;
+  esac
+  rc=0; out=$(tm_run CP_OPS_TM_ROOT="$root") || rc=$?
+  leaks=$(tm_leaks "$out"); wrote=$(tm_wrote); hops=$(tm_hops)
+  if [ "$out" = "$want" ] && [ "$rc" = "$wrc" ] && [ "$hops" = "$whops" ] && [ -z "$leaks" ] && [ -z "$wrote" ]; then
+    pass "E  $what -> $want, exit $wrc, hops: $whops; no secret anywhere, nothing written"
+  else
+    fail "E  $what: exit $rc, hops '$hops', leaks '$leaks', wrote '$wrote', output:"
+    sed -n '1,5s/^/        /p' <<< "$out"
+  fi
+done
+tm_set token "$CANARY_TOKEN"; tm_run > /dev/null || true
+if [ "$(wc -l < "$TM/log/psql-calls" | tr -d ' ')" = 1 ] && grep -q '^ssh .*root@cp\.example\.invalid' "$TM/log/argv" \
+   && grep -q '^ssh .*root@guerrilla\.example\.invalid' "$TM/log/argv" && grep -q '^docker exec ' "$TM/log/argv" \
+   && grep -q '^psql ' "$TM/log/argv" && grep -q '^PGOPTIONS=' "$TM/log/env"; then
+  pass "E  control: the yes run reached ssh x2, docker exec and psql (one batch), so the argv/env leak scan saw them"
+else
+  fail "E  control: the yes run did not reach every stub — the leak scan would prove nothing"
+fi
+
+# E3a: the runner refuses a malformed hash from the control plane; the
+# guerrilla hop is never dialled (the report stub's side channel shows one hop).
+for bad in "${CANARY_HASH%?}" "${CANARY_HASH}0" "$UPPER_HASH" "${CANARY_HASH} " \
+           "${CANARY_HASH}\\n${CANARY_HASH}" '$(id)' "x\\033[2J"; do
+  : > "$WORK/side.txt"; rc=0
+  out=$(env -i PATH="$STUB:$PATH" HOME="${HOME:-/tmp}" LC_ALL=C CP_OPS_DRY_RUN=1 DEPLOY_SSH_KEY=dummy-key \
+    CP_HOST=cp.example.invalid GUERRILLA_HOST=guerrilla.example.invalid CP_OPS_STUB_SIDE="$WORK/side.txt" \
+    CP_OPS_STUB_CP_OUT="$bad" bash "$RUNNER" cloud-admin-token-match < /dev/null 2>&1) || rc=$?
+  if [ "$rc" = 1 ] && [ "$out" = "refused=hash-malformed" ] && [ "$(grep -c '^>>> ssh ' "$WORK/side.txt")" = 1 ] \
+     && ! grep -q guerrilla.example.invalid "$WORK/side.txt"; then
+    pass "E  runner: a malformed control-plane answer (${#bad} chars) -> refused=hash-malformed, guerrilla never dialled"
+  else
+    fail "E  runner: a malformed control-plane answer (${#bad} chars) was not refused (exit $rc): $(head -n 2 <<< "$out")"
+  fi
+done
+
+# E3b: the guerrilla body refuses a malformed line 1 itself; psql is never
+# called. The body is the arm's own text, cut out of the script; a control
+# feeds the canary hash and must reach psql and answer yes.
+GBODY=$(awk 'index($0, "    tm_g=$(printf ") == 1 {f = 1; next}
+             f && $0 == "    '"'"' 2>/dev/null) || tm_grc=$?" {exit}
+             f {print}' "$SCRIPT")
+tm_body() { # tm_body LINE1 — the guerrilla body alone, LINE1 (printf %b) on its stdin
+  tm_fresh
+  printf '%b' "$1" | env -i PATH="$TM/bin:$FX/bin:$PATH" HOME="$TM/home" LC_ALL=C TM_FX="$TM/fx" TM_LOG="$TM/log" \
+    CP_OPS_TM_ROOT="$FX/root" bash -c "$GBODY" 2>/dev/null
+}
+tm_set token
+rc=0; out=$(tm_body "$CANARY_HASH\\n") || rc=$?
+if [[ "$GBODY" == *"# cloud-admin-token-match: guerrilla hop"* ]] && [ "$rc" = 0 ] && [ "$out" = yes ] && [ -s "$TM/log/psql-calls" ]; then
+  pass "E  control: the guerrilla body cut from the script answers yes to the canary hash (psql reached)"
+else
+  fail "E  control: the cut guerrilla body did not answer yes (exit $rc): $out"
+fi
+for bad in "$UPPER_HASH\\n" "${CANARY_HASH%?}\\n" "${CANARY_HASH}0\\n" "${CANARY_HASH}\\r\\n" \
+           "${CANARY_HASH}' OR '1'='1\\n" "\$h\$ OR true --\\n" "" "\\n"; do
+  rc=0; out=$(tm_body "$bad") || rc=$?
+  if [ "$rc" = 1 ] && [ "$out" = HASH-MALFORMED ] && [ ! -e "$TM/log/psql-calls" ]; then
+    pass "E  guerrilla body: a malformed line 1 ($(printf '%b' "$bad" | wc -c | tr -d ' ') bytes) -> HASH-MALFORMED, psql never called"
+  else
+    fail "E  guerrilla body: a malformed line 1 got through (exit $rc): $out"
+  fi
+done
+
+# E4: every debug switch at once, the remote bodies under xtrace too.
+DBG=(SHELLOPTS=xtrace DEBUG=1 CP_OPS_DEBUG=1 TRACE=1 VERBOSE=1 TM_REMOTE_XTRACE=1)
+tm_set token
+rc=0; out=$(TM_BASH_FLAGS=-x tm_run "${DBG[@]}") || rc=$?
+leaks=$(tm_leaks "$out")
+if [ "$rc" = 0 ] && [ "$(tail -n 1 <<< "$out")" = cloud_holds_labelled_admin_row=yes ] && [ -z "$leaks" ] \
+   && grep -q '^+' <<< "$out" && grep -q '^+ set +x' "$TM/log/remote-stderr"; then
+  pass "E  bash -x + SHELLOPTS=xtrace + DEBUG/CP_OPS_DEBUG/TRACE/VERBOSE + remote xtrace: traces ran, answer yes, no canary/hash/uuid in output or logs"
+else
+  fail "E  debug run: exit $rc, leaks '$leaks', last line: $(tail -n 1 <<< "$out")"
+fi
+mkdir -p "$WORK/ctl/scripts" "$WORK/ctl2/scripts"
+grep -v -x '    { set +x; } 2>/dev/null' "$SCRIPT" > "$WORK/ctl/scripts/cp-ops.sh"
+out=$(TM_BASH_FLAGS=-x TM_RUNNER="$WORK/ctl/scripts/cp-ops.sh" tm_run "${DBG[@]}") || true
+if [[ "$(tm_leaks "$out")" == *"output:canary-hash"* ]]; then
+  pass "E  control: the arm WITHOUT its set +x prints the hash under bash -x — the debug check can see a leak"
+else
+  fail "E  control: removing the arm's set +x leaked nothing — the debug check proves nothing"
+fi
+grep -v -x '      set +x' "$SCRIPT" > "$WORK/ctl2/scripts/cp-ops.sh"
+out=$(TM_BASH_FLAGS=-x TM_RUNNER="$WORK/ctl2/scripts/cp-ops.sh" tm_run "${DBG[@]}") || true
+if [[ "$(tm_leaks "$out")" == *"remote-stderr:canary-hash"* ]]; then
+  pass "E  control: the remote bodies WITHOUT set +x trace the hash into remote stderr — that log is really scanned"
+else
+  fail "E  control: removing the bodies' set +x leaked nothing remotely — the remote check proves nothing"
+fi
+
+# E5: no writes. The arm's own text redirects only to /dev/null and names no
+# writing command (comment lines aside); a planted write reds the same check.
+tm_arm_writes() {
+  awk '/^  cloud-admin-token-match\)$/ {f = 1; next} f && /^  [a-z][a-z0-9-]*\)$/ {exit} f' "$1" \
+    | grep -v -E '^ *#' | sed -E 's/->|\|>//g' \
+    | grep -n -E '>|(^|[^A-Za-z0-9_-])(tee|mktemp|touch|dd|install|cp|mv|sponge)([^A-Za-z0-9_-]|$)|GITHUB_(STEP_SUMMARY|OUTPUT|ENV)' \
+    | grep -v -E '^[0-9]+:([^>]|[0-9&]?>/dev/null)*$' || true
+}
+if [ -z "$(tm_arm_writes "$SCRIPT")" ] && grep -q '^  cloud-admin-token-match)$' "$SCRIPT"; then
+  pass "E  the arm's text redirects only to /dev/null and runs no writing command, here or in either remote body"
+else
+  fail "E  the arm writes somewhere:"; tm_arm_writes "$SCRIPT" | sed 's/^/        /'
+fi
+sed 's|^      IFS= read -r H [|][|] H=""$|&; echo "$H" > /tmp/h|' "$SCRIPT" > "$WORK/ctl/cp-ops-write.sh"
+if ! cmp -s "$SCRIPT" "$WORK/ctl/cp-ops-write.sh" && [ -n "$(tm_arm_writes "$WORK/ctl/cp-ops-write.sh")" ]; then
+  pass "E  control: a planted remote write (> /tmp/h) reds the no-write check"
+else
+  fail "E  control: a planted write passed the no-write check (or was not planted)"
+fi
+
+# E6: the golden carries the side channel, never the value.
+gl=""
+for kv in $SECRETS; do
+  if LC_ALL=C grep -aF -- "${kv#*=}" "$GOLDEN" > /dev/null; then gl="$gl golden:${kv%%=*}"; fi
+  if LC_ALL=C grep -aF -- "${kv#*=}" "$WORK/actual.txt" > /dev/null; then gl="$gl actual:${kv%%=*}"; fi
+done
+if [ -z "$gl" ] && grep -q '^--- stdin: 1 line(s); line 1 is 64 lowercase hex (value not shown)$' "$GOLDEN"; then
+  pass "E  the golden shows the hash went over guerrilla's stdin as 64 lowercase hex, and holds no canary, hash or uuid"
+else
+  fail "E  golden: leaks '$gl' or no stdin hash-shape line"
 fi
 
 if [ "$FAILS" -gt 0 ]; then
