@@ -16,18 +16,28 @@ defmodule Barkpark.Tenancy.WorkspaceBundle.ShareLinkStrip do
     * `strip/2`, before anything is written, for every import path (the
       restore in `:clean` and `:merge` mode, confined or not, and the remap
       into a new dataset): every `mediaCollection` row of the `documents`
-      member, published and draft alike, loses its `shareLink` key. The
-      folder has no public link until its owner here creates one.
+      and `revisions` members (`content`) and of `mutation_events`
+      (`document`), published and draft alike, loses its `shareLink` key.
+      The folder has no public link until its owner here creates one.
+    * `strip_written!/1`, after the members land, does the same in SQL on
+      the rows Postgres actually parsed (#36451). It is the one that counts:
+      `strip/2` reads the COPY text the way `CopyText` does, and a member
+      Postgres reads another way could carry a link past it. `CopyText`
+      refuses the shapes known to read two ways; this does not rely on that.
+      The restore scopes it to the bundle's workspace (a clean restore owns
+      every row there; a merge puts the target's links back right after),
+      the remap to the new dataset.
     * In `:merge` mode the target can already hold the same folder, with a
       link it minted itself. `keep/2` reads those links before the members
-      land and `put_back!/1` writes them back after, onto the same row id,
-      so a merge never takes a link from the bundle and never removes one
-      the target had.
+      land and `put_back!/1` writes them back after, onto the same row
+      (id, workspace, dataset and doc id), so a merge never takes a link from
+      the bundle, never removes one the target had, and never moves one onto
+      another folder.
 
   Dropped, not re-minted: a fresh token would be a new public link nobody
-  asked for. `revisions` and `mutation_events` snapshots keep theirs: no
-  resolver reads them, and a revision restore goes through the Writer, which
-  keeps the stored link instead.
+  asked for. The history tables lose theirs too, so imported history cannot
+  hand out another workspace's live token. No resolver reads them, and a
+  revision restore goes through the Writer, which keeps the stored link.
   """
 
   require Logger
@@ -38,24 +48,78 @@ defmodule Barkpark.Tenancy.WorkspaceBundle.ShareLinkStrip do
   @chunk_bytes 64 * 1024
   @type_name "mediaCollection"
 
+  # The members that carry a folder's content, and the JSON column it is in.
+  @members [{"documents", "content"}, {"revisions", "content"}, {"mutation_events", "document"}]
+
   @doc """
   The members with `shareLink` dropped from every folder row of `documents`,
-  and how many rows lost one. A member with nothing to drop is returned as it
-  was.
+  `revisions` and `mutation_events`, and how many rows lost one. A member
+  with nothing to drop is returned as it was.
   """
   @spec strip(map(), map()) :: {map(), non_neg_integer()}
   def strip(manifest, dumps) do
-    with %{"columns" => cols} <-
-           Enum.find(manifest["tables"] || [], &(&1["name"] == "documents")),
+    {dumps, n} =
+      Enum.reduce(@members, {dumps, 0}, fn {table, column}, {dumps, total} ->
+        {dumps, n} = strip_member(manifest, dumps, table, column)
+        {dumps, total + n}
+      end)
+
+    if n > 0,
+      do:
+        Logger.info("workspace bundle import: dropped the share link of #{n} media folder row(s)")
+
+    {dumps, n}
+  end
+
+  defp strip_member(manifest, dumps, table, column) do
+    with %{"columns" => cols} <- Enum.find(manifest["tables"] || [], &(&1["name"] == table)),
          type_at when is_integer(type_at) <- Enum.find_index(cols, &(&1 == "type")),
-         content_at when is_integer(content_at) <- Enum.find_index(cols, &(&1 == "content")),
-         dump when not is_nil(dump) <- dumps["documents"],
+         content_at when is_integer(content_at) <- Enum.find_index(cols, &(&1 == column)),
+         dump when not is_nil(dump) <- dumps[table],
          n when n > 0 <- dump |> rows() |> Enum.count(&linked?(&1, type_at, content_at)) do
-      Logger.info("workspace bundle import: dropped the share link of #{n} media folder row(s)")
-      {Map.put(dumps, "documents", rewrite(dump, type_at, content_at)), n}
+      {Map.put(dumps, table, rewrite(dump, type_at, content_at)), n}
     else
       _ -> {dumps, 0}
     end
+  end
+
+  @doc """
+  After the members land: drop `shareLink` from every folder row the import
+  wrote, as Postgres parsed it. `{:workspace, id}` for a restore,
+  `{:dataset, id}` for a remap. `tables` narrows it: the remap strips
+  `revisions` while that table's triggers are off. An `UPDATE` on a revision
+  needs them off, as the restore's member loop has them.
+  """
+  @spec strip_written!({:workspace | :dataset, String.t()}, [String.t()]) :: non_neg_integer()
+  def strip_written!(scope, tables \\ Enum.map(@members, &elem(&1, 0))) do
+    @members
+    |> Enum.filter(fn {table, _} -> table in tables end)
+    |> Enum.map(fn {table, column} -> strip_table!(table, column, scope) end)
+    |> Enum.sum()
+  end
+
+  # `table`, `column` and the scope column come from `@members` and the clause
+  # heads here, never from the bundle; the values are bound parameters.
+  # sobelow_skip ["SQL.Query"]
+  defp strip_table!(table, column, {kind, id}) when kind in [:workspace, :dataset] do
+    scope_column = if kind == :workspace, do: "workspace_id", else: "dataset_id"
+
+    %{num_rows: n} =
+      Repo.query!(
+        "UPDATE #{table} SET #{column} = #{column} - 'shareLink' " <>
+          "WHERE #{scope_column} = $1::text::uuid AND type = $2 " <>
+          "AND jsonb_typeof(#{column}) = 'object' AND #{column} ? 'shareLink'",
+        [id, @type_name]
+      )
+
+    if n > 0,
+      do:
+        Logger.info(
+          "workspace bundle import: dropped the share link of #{n} #{table} folder row(s) " <>
+            "after the write"
+        )
+
+    n
   end
 
   @doc """
@@ -65,7 +129,7 @@ defmodule Barkpark.Tenancy.WorkspaceBundle.ShareLinkStrip do
   @spec keep(map(), :clean | :merge) :: [[term()]] | nil
   def keep(%{"workspace_id" => ws_id}, :merge) when is_binary(ws_id) do
     Repo.query!(
-      "SELECT id, content->'shareLink' FROM documents " <>
+      "SELECT id, workspace_id, dataset, doc_id, content->'shareLink' FROM documents " <>
         "WHERE workspace_id = $1::text::uuid AND type = $2 " <>
         "AND jsonb_typeof(content) = 'object' AND content ? 'shareLink'",
       [ws_id, @type_name]
@@ -76,21 +140,25 @@ defmodule Barkpark.Tenancy.WorkspaceBundle.ShareLinkStrip do
 
   @doc """
   Write the links `keep/2` read back onto the same rows, when they are still
-  folders and the merge left them without one.
+  folders and the merge left them without one. A row matches on its id,
+  workspace, dataset and doc id together, so a bundle row that reuses the id
+  for another folder does not get the link.
   """
   @spec put_back!([[term()]] | nil) :: :ok
   def put_back!(nil), do: :ok
   def put_back!([]), do: :ok
 
   def put_back!(kept) do
-    {ids, links} = kept |> Enum.map(&List.to_tuple/1) |> Enum.unzip()
+    [ids, ws_ids, datasets, doc_ids, links] = Enum.zip_with(kept, & &1)
 
     Repo.query!(
       "UPDATE documents d SET content = d.content || jsonb_build_object('shareLink', k.link) " <>
-        "FROM unnest($1::uuid[], $2::jsonb[]) AS k(id, link) " <>
-        "WHERE d.id = k.id AND d.type = $3 AND jsonb_typeof(d.content) = 'object' " <>
+        "FROM unnest($1::uuid[], $2::uuid[], $3::text[], $4::text[], $5::jsonb[]) " <>
+        "AS k(id, workspace_id, dataset, doc_id, link) " <>
+        "WHERE d.id = k.id AND d.workspace_id = k.workspace_id AND d.dataset = k.dataset " <>
+        "AND d.doc_id = k.doc_id AND d.type = $6 AND jsonb_typeof(d.content) = 'object' " <>
         "AND NOT d.content ? 'shareLink'",
-      [ids, links, @type_name]
+      [ids, ws_ids, datasets, doc_ids, links, @type_name]
     )
 
     :ok

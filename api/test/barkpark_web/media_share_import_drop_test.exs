@@ -8,16 +8,23 @@ defmodule BarkparkWeb.MediaShareImportDropTest do
   two folders, and `Share.resolve/3` (#36425) refused it, so the source's own
   link stopped working. Now the copy has no link, and the source's still
   answers 200.
+
+  #36451: the strip read the COPY text one way and Postgres another. A
+  member whose rows end in `\\r` or `\\r\\n`, or that splits a value with
+  a backslash-newline, carried another workspace's token past it. Two layers
+  close that, each proven alone here: `CopyText` refuses such a member, and
+  with that refusal off the SQL strip after the write still drops the link.
   """
   use BarkparkWeb.ConnCase, async: false
 
   import Barkpark.TenancyFixtures
 
-  alias Barkpark.Content
+  alias Barkpark.{Auth, Content}
   alias Barkpark.Media.Storage.Share
   alias Barkpark.Repo
+  alias Barkpark.Tenancy.Auth, as: TenancyAuth
   alias Barkpark.Tenancy.WorkspaceBundle
-  alias Barkpark.Tenancy.WorkspaceBundle.Archive
+  alias Barkpark.Tenancy.WorkspaceBundle.{Archive, CopyText, InvalidBundleError, ShareLinkStrip}
 
   @type_name "mediaCollection"
   @uuid ~r/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/
@@ -101,6 +108,259 @@ defmodule BarkparkWeb.MediaShareImportDropTest do
     assert share_get(ds, gone).status == 404
   end
 
+  describe "a documents member Postgres reads another way (#36451)" do
+    setup %{dataset: ds} do
+      ws_v = create_workspace!()
+      scope_v = [workspace_id: ws_v.id, project_id: create_project!(ws_v).id]
+      victim = shared_folder!(scope_v, ds, "folder-v")
+
+      [link] =
+        Repo.query!(
+          "SELECT content->'shareLink' FROM documents WHERE workspace_id = $1::text::uuid " <>
+            "AND doc_id = 'folder-v'",
+          [ws_v.id]
+        ).rows
+        |> List.flatten()
+
+      on_exit(fn -> Application.delete_env(:barkpark, :copy_text_accept_ambiguous_rows) end)
+      %{ws_v: ws_v, victim: victim, victim_link: link}
+    end
+
+    for shape <- [:cr, :crlf_type_last, :backslash_newline], mode <- [:clean, :merge] do
+      @tag shape: shape, mode: mode
+      test "#{shape}, #{mode}: CopyText refuses the member and nothing lands", ctx do
+        {bundle, opts, target} = planted(ctx)
+
+        e =
+          assert_raise InvalidBundleError, ~r/carriage return|backslash before its newline/, fn ->
+            WorkspaceBundle.import_bundle(bundle, opts)
+          end
+
+        assert e.code == "copy_rows_unreadable"
+
+        assert holders(ctx.victim) == [ctx.ws_v.id]
+        if ctx.mode == :merge, do: assert(link_of(target, "folder-a") == ctx.token)
+        assert_source_resolves(ctx.dataset, ctx.victim, ctx.ws_v.id)
+      end
+
+      @tag shape: shape, mode: mode
+      test "#{shape}, #{mode}: with the refusal off, the strip after the write drops it", ctx do
+        Application.put_env(:barkpark, :copy_text_accept_ambiguous_rows, true)
+        {bundle, opts, target} = planted(ctx)
+        {manifest, dumps} = Archive.unpack(bundle)
+
+        # Postgres reads the victim's link in these rows; the COPY-text strip
+        # finds none to drop. Only the strip after the write is left.
+        assert postgres_reads(manifest, dumps, ctx.victim) > 0
+        docs = %{"tables" => Enum.filter(manifest["tables"], &(&1["name"] == "documents"))}
+        assert {_, 0} = ShareLinkStrip.strip(docs, Map.take(dumps, ["documents"]))
+
+        assert {:ok, _} = WorkspaceBundle.import_bundle(bundle, opts)
+        assert holders(ctx.victim) == [ctx.ws_v.id]
+        assert link_of(target, "folder-a") == if(ctx.mode == :merge, do: ctx.token)
+        assert_source_resolves(ctx.dataset, ctx.victim, ctx.ws_v.id)
+      end
+    end
+  end
+
+  test "put_back! matches the whole row, so a reused id does not carry the link",
+       %{dataset: ds, ws_a: ws_a, token: token} do
+    kept = ShareLinkStrip.keep(%{"workspace_id" => ws_a.id}, :merge)
+    assert length(kept) == 2
+
+    # A merge row that keeps folder-a's id but names another folder.
+    Repo.query!(
+      "UPDATE documents SET doc_id = 'folder-b', content = content - 'shareLink' " <>
+        "WHERE workspace_id = $1::text::uuid AND doc_id = 'folder-a'",
+      [ws_a.id]
+    )
+
+    ShareLinkStrip.put_back!(kept)
+
+    assert folder_links(ws_a.id) == [{"drafts.folder-a", token}, {"folder-b", nil}]
+    assert {:ok, %{workspace_id: _}} = Share.resolve(token, ds)
+  end
+
+  test "imported revisions and mutation events carry no share link",
+       %{dataset: ds, ws_a: ws_a, token: token} do
+    # Not vacuous: the source's own history holds the token.
+    assert history_links(ws_a.id) |> Enum.all?(&(&1 > 0))
+
+    {:ok, bundle} = WorkspaceBundle.export(ws_a.id, dataset: ds)
+    {copy, ws_copy} = rekeyed(bundle, "copy-#{System.unique_integer([:positive])}")
+    {:ok, _} = WorkspaceBundle.import_bundle(copy, confine: true)
+    assert [0, 0] = history_links(ws_copy)
+    assert revision_count(ws_copy) > 0
+
+    ws_b = create_workspace!()
+    proj_b = create_project!(ws_b)
+
+    {:ok, _} =
+      WorkspaceBundle.import_bundle(bundle,
+        into_dataset: [workspace_id: ws_b.id, project_id: proj_b.id, slug: ds]
+      )
+
+    assert [0, 0] = history_links(ws_b.id)
+    assert revision_count(ws_b.id) > 0
+    assert_source_resolves(ds, token, ws_a.id)
+  end
+
+  # The bundle the test names, with the victim's link planted in every folder
+  # row of `documents`, written in the given shape.
+  defp planted(%{mode: :clean} = ctx) do
+    {:ok, bundle} = WorkspaceBundle.export(ctx.ws_a.id, dataset: ctx.dataset)
+
+    {manifest, dumps, ws_copy} =
+      rekeyed_parts(bundle, "copy-#{System.unique_integer([:positive])}")
+
+    {manifest, dumps} = plant(manifest, dumps, ctx.victim_link, ctx.shape)
+    {repack(manifest, dumps), [confine: true], ws_copy}
+  end
+
+  defp planted(%{mode: :merge} = ctx) do
+    importer = admin_token!(ctx.ws_a)
+    {:ok, bundle} = WorkspaceBundle.export(ctx.ws_a.id)
+    {manifest, dumps} = Archive.unpack(bundle)
+    {manifest, dumps} = plant(manifest, dumps, ctx.victim_link, ctx.shape)
+    opts = [mode: :merge, confine: true, grant_admin_to: {importer.id, "api_token"}]
+    {repack(manifest, dumps), opts, ctx.ws_a.id}
+  end
+
+  # `:cr` ends every row in `\\r` with `content` last; `:crlf_type_last` ends
+  # them in `\\r\\n` with `type` last; `:backslash_newline` breaks the planted
+  # JSON before its closing brace with a backslash and a newline. Postgres
+  # reads each one as the rows below; `CopyText` without its refusal does not.
+  defp plant(manifest, dumps, link, shape) do
+    entry = Enum.find(manifest["tables"], &(&1["name"] == "documents"))
+    cols = entry["columns"]
+
+    [type_at, content_at] =
+      Enum.map(~w(type content), fn c -> Enum.find_index(cols, &(&1 == c)) end)
+
+    last =
+      case shape do
+        :cr -> content_at
+        :crlf_type_last -> type_at
+        :backslash_newline -> nil
+      end
+
+    order =
+      if last,
+        do: (Enum.to_list(0..(length(cols) - 1)) -- [last]) ++ [last],
+        else: Enum.to_list(0..(length(cols) - 1))
+
+    eol = %{cr: "\r", crlf_type_last: "\r\n", backslash_newline: "\n"}[shape]
+
+    body =
+      [dumps["documents"]]
+      |> CopyText.rows()
+      |> Enum.map(fn fields ->
+        fields =
+          if CopyText.value(fields, type_at) == @type_name do
+            content = fields |> CopyText.value(content_at) |> Jason.decode!()
+
+            planted =
+              content |> Map.put("shareLink", link) |> Jason.encode!() |> CopyText.escape()
+
+            planted =
+              if shape == :backslash_newline,
+                do: String.replace_suffix(planted, "}", "\\\n}"),
+                else: planted
+
+            List.replace_at(fields, content_at, planted)
+          else
+            fields
+          end
+
+        Enum.map_join(order, "\t", &Enum.at(fields, &1)) <> eol
+      end)
+      |> Enum.join()
+
+    tables =
+      Enum.map(manifest["tables"], fn
+        %{"name" => "documents"} = e -> Map.put(e, "columns", Enum.map(order, &Enum.at(cols, &1)))
+        e -> e
+      end)
+
+    {Map.put(manifest, "tables", tables), Map.put(dumps, "documents", body)}
+  end
+
+  # How many rows of the documents member Postgres itself reads with `token`
+  # as a share link: the member COPYed into a scratch table, as the import would.
+  defp postgres_reads(manifest, dumps, token) do
+    %{"columns" => cols} = Enum.find(manifest["tables"], &(&1["name"] == "documents"))
+    tmp = "_t36451_#{System.unique_integer([:positive])}"
+    col_list = Enum.map_join(cols, ", ", &~s("#{&1}"))
+
+    {:ok, n} =
+      Repo.transaction(fn ->
+        Repo.query!("CREATE TEMP TABLE #{tmp} (LIKE documents) ON COMMIT DROP", [])
+        stream = Ecto.Adapters.SQL.stream(Repo, "COPY #{tmp} (#{col_list}) FROM STDIN", [])
+        Enum.into([dumps["documents"]], stream)
+
+        [[n]] =
+          Repo.query!(
+            "SELECT count(*) FROM #{tmp} WHERE content->'shareLink'->>'token' = $1",
+            [token]
+          ).rows
+
+        Repo.query!("DROP TABLE #{tmp}", [])
+        n
+      end)
+
+    n
+  end
+
+  defp admin_token!(ws) do
+    raw = "msi-admin-#{System.unique_integer([:positive])}"
+    {:ok, token} = Auth.create_token(raw, "msi", "production", ~w(read write admin))
+    {:ok, _} = TenancyAuth.create_membership(ws.id, token.id, "admin", "api_token")
+    token
+  end
+
+  # The workspaces whose documents hold this token.
+  defp holders(token) do
+    Repo.query!(
+      "SELECT DISTINCT workspace_id::text FROM documents WHERE content->'shareLink'->>'token' = $1",
+      [token]
+    ).rows
+    |> List.flatten()
+  end
+
+  defp link_of(ws_id, doc_id) do
+    Repo.query!(
+      "SELECT content->'shareLink'->>'token' FROM documents " <>
+        "WHERE workspace_id = $1::text::uuid AND doc_id = $2",
+      [ws_id, doc_id]
+    ).rows
+    |> List.flatten()
+    |> List.first()
+  end
+
+  # Folder rows in revisions and mutation_events that hold a share link.
+  defp history_links(ws_id) do
+    for {table, col} <- [{"revisions", "content"}, {"mutation_events", "document"}] do
+      [[n]] =
+        Repo.query!(
+          "SELECT count(*) FROM #{table} WHERE workspace_id = $1::text::uuid " <>
+            "AND type = $2 AND #{col} ? 'shareLink'",
+          [ws_id, @type_name]
+        ).rows
+
+      n
+    end
+  end
+
+  defp revision_count(ws_id) do
+    [[n]] =
+      Repo.query!(
+        "SELECT count(*) FROM revisions WHERE workspace_id = $1::text::uuid AND type = $2",
+        [ws_id, @type_name]
+      ).rows
+
+    n
+  end
+
   # A published folder with a link, and a draft of it carrying the same link.
   defp shared_folder!(scope, ds, id) do
     attrs = %{"doc_id" => id, "title" => "Folder", "content" => %{"kind" => "folder"}}
@@ -139,6 +399,11 @@ defmodule BarkparkWeb.MediaShareImportDropTest do
   @kept ~w(workspaces projects datasets documents revisions)
 
   defp rekeyed(bundle, slug) do
+    {manifest, dumps, ws} = rekeyed_parts(bundle, slug)
+    {repack(manifest, dumps), ws}
+  end
+
+  defp rekeyed_parts(bundle, slug) do
     {manifest, dumps} = Archive.unpack(bundle)
     old_ws = manifest["workspace_id"]
 
@@ -175,7 +440,7 @@ defmodule BarkparkWeb.MediaShareImportDropTest do
       |> Jason.decode!()
       |> Map.put("workspace_slug", slug)
 
-    {repack(manifest, dumps), map[old_ws]}
+    {manifest, dumps, map[old_ws]}
   end
 
   defp repack(manifest, dumps) do

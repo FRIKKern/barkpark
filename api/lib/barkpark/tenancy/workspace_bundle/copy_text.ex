@@ -6,15 +6,36 @@ defmodule Barkpark.Tenancy.WorkspaceBundle.CopyText do
 
   `DatasetRemap` reads a member's rows to remap them, and `LinkHrefCheck`
   to look for link addresses a write refuses, before anything is written.
+
+  ## One reading, the one Postgres makes (#36451)
+
+  `COPY … FROM STDIN` also ends a row at a bare carriage return (`\\r` or
+  `\\r\\n`), and reads a backslash before a newline as a newline inside the
+  value. Rows split here only at a bare `\\n`, so such a member would read
+  one way here and another way in Postgres, and every check that runs on
+  these rows could be steered past. `COPY … TO STDOUT` never writes either
+  shape: it escapes a carriage return as `\\r` and a newline as `\\n`. So
+  `rows/1` refuses a member holding a bare carriage return, or a line that
+  ends in an odd number of backslashes, with `InvalidBundleError`.
   """
+
+  alias Barkpark.Tenancy.WorkspaceBundle.InvalidBundleError
+
+  # A test proves the post-write strip alone by turning the refusal off.
+  # Resolved at compile time: outside `MIX_ENV=test` the refusal always runs.
+  @test_env Mix.env() == :test
 
   @doc """
   The rows of a member as lists of raw fields, from an enumerable of chunks.
   COPY text escapes tab and newline inside a value, so a bare tab separates
   fields and a bare newline ends a row, whatever the chunk boundaries were.
+  Raises `InvalidBundleError` on a row Postgres would split or join
+  differently (see the moduledoc).
   """
   @spec rows(Enumerable.t()) :: Enumerable.t()
   def rows(source) do
+    refuse? = refuse_ambiguous?()
+
     source
     |> Stream.transform(
       fn -> "" end,
@@ -30,7 +51,52 @@ defmodule Barkpark.Tenancy.WorkspaceBundle.CopyText do
       fn _ -> :ok end
     )
     |> Stream.reject(&(&1 == ""))
-    |> Stream.map(&String.split(&1, "\t"))
+    |> Stream.with_index(1)
+    |> Stream.map(fn {line, n} ->
+      if refuse?, do: unambiguous!(line, n)
+      String.split(line, "\t")
+    end)
+  end
+
+  if @test_env do
+    defp refuse_ambiguous?,
+      do: not Application.get_env(:barkpark, :copy_text_accept_ambiguous_rows, false)
+  else
+    defp refuse_ambiguous?, do: true
+  end
+
+  defp unambiguous!(line, n) do
+    cond do
+      String.contains?(line, "\r") ->
+        ambiguous!(n, "a raw carriage return, which ends a row for Postgres")
+
+      odd_backslashes_at_end?(line) ->
+        ambiguous!(n, "a backslash before its newline, which Postgres reads as part of the value")
+
+      true ->
+        :ok
+    end
+  end
+
+  defp odd_backslashes_at_end?(line),
+    do: line |> trailing_backslashes(byte_size(line), 0) |> rem(2) == 1
+
+  defp trailing_backslashes(line, at, n) when at > 0 do
+    case :binary.at(line, at - 1) do
+      ?\\ -> trailing_backslashes(line, at - 1, n + 1)
+      _ -> n
+    end
+  end
+
+  defp trailing_backslashes(_line, _at, n), do: n
+
+  # `copy_rows_unreadable`, as `LinkHrefCheck` names a member it cannot split.
+  defp ambiguous!(n, what) do
+    raise InvalidBundleError,
+      code: "copy_rows_unreadable",
+      message:
+        "bundle member row #{n} holds #{what}; an export never writes one, " <>
+          "so its rows cannot be read as Postgres would load them"
   end
 
   @doc """

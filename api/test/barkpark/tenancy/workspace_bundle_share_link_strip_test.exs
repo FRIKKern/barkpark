@@ -6,7 +6,7 @@ defmodule Barkpark.Tenancy.WorkspaceBundleShareLinkStripTest do
   """
   use ExUnit.Case, async: true
 
-  alias Barkpark.Tenancy.WorkspaceBundle.{CopyText, ShareLinkStrip}
+  alias Barkpark.Tenancy.WorkspaceBundle.{CopyText, InvalidBundleError, ShareLinkStrip}
 
   @manifest %{"tables" => [%{"name" => "documents", "columns" => ~w(id type content)}]}
 
@@ -53,5 +53,54 @@ defmodule Barkpark.Tenancy.WorkspaceBundleShareLinkStripTest do
 
     assert ShareLinkStrip.strip(@manifest, dumps) == {dumps, 0}
     assert ShareLinkStrip.strip(%{"tables" => []}, dumps) == {dumps, 0}
+  end
+
+  test "revisions and mutation_events lose the folder's link before the write too" do
+    manifest = %{
+      "tables" => [
+        %{"name" => "revisions", "columns" => ~w(id type content)},
+        %{"name" => "mutation_events", "columns" => ~w(id type document)}
+      ]
+    }
+
+    link = CopyText.escape(~S({"kind":"folder","shareLink":{"token":"t1"}}))
+    dumps = %{"revisions" => member([["1", "mediaCollection", link]])}
+    dumps = Map.put(dumps, "mutation_events", member([["2", "mediaCollection", link]]))
+
+    {out, 2} = ShareLinkStrip.strip(manifest, dumps)
+    assert contents(out["revisions"]) == [%{"kind" => "folder"}]
+    assert contents(out["mutation_events"]) == [%{"kind" => "folder"}]
+  end
+
+  describe "CopyText.rows/1 (#36451)" do
+    test "reads what COPY TO writes: an escaped return, an escaped trailing backslash" do
+      # As COPY TO writes "a<CR><LF>b\": every byte escaped, two backslashes at the end.
+      value = ~S(a\r\nb\\)
+      rows = ["1\t#{value}\n2\t\\N\n"] |> CopyText.rows() |> Enum.to_list()
+      assert [["1", ^value], ["2", "\\N"]] = rows
+      assert CopyText.value(hd(rows), 1) == "a\r\nb\\"
+    end
+
+    for {name, bytes} <- [
+          {"a row ended by a bare return", "1\ta\r2\tb\n"},
+          {"a row ended by a return and a newline", "1\ta\r\n"},
+          {"a value split by a backslash and a newline", "1\t{\"a\":1\\\n}\n"},
+          {"three backslashes before the newline", "1\ta\\\\\\\n"}
+        ] do
+      test "refuses #{name}" do
+        e =
+          assert_raise InvalidBundleError, fn ->
+            [unquote(bytes)] |> CopyText.rows() |> Enum.to_list()
+          end
+
+        assert e.code == "copy_rows_unreadable"
+      end
+    end
+
+    test "a return split across chunks is refused too" do
+      assert_raise InvalidBundleError, fn ->
+        ["1\ta", "\r", "2\tb\n"] |> CopyText.rows() |> Enum.to_list()
+      end
+    end
   end
 end

@@ -842,6 +842,10 @@ defmodule Barkpark.Tenancy.WorkspaceBundle do
             {Map.put(acc, entry["name"], n), total + n, changes ++ seat_changes}
           end)
 
+        # The share links Postgres parsed, whatever the COPY text looked like
+        # (#36451). A clean target holds only this import's rows; a merge puts
+        # the target's own links back on the next line.
+        __MODULE__.ShareLinkStrip.strip_written!({:workspace, manifest["workspace_id"]})
         __MODULE__.ShareLinkStrip.put_back!(kept_links)
         Rows.verify_audit_merge!(manifest, mode, tables["audit_events"])
 

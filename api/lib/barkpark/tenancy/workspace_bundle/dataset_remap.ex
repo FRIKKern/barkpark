@@ -62,7 +62,7 @@ defmodule Barkpark.Tenancy.WorkspaceBundle.DatasetRemap do
   | spine | `workspaces`, `projects`, `datasets` | Not imported. The target workspace and project already exist; the new dataset row is created with a fresh id, the target project and the requested slug. |
   | rewritten | `documents`, `revisions`, `content_edges`, `task_edges`, `plugin_doc_state`, `mutation_events`, `schema_definitions`, `authoring_exemptions` | Imported with the rewrites listed below. |
   | guarded | every other member table that has a `dataset_id`, `dataset` or `scope` column, or a foreign key to `documents.id` / `revisions.id` (derived live) | Rows that belong to the source dataset, or point at one of its documents or revisions, REFUSE the import (`unhandled_dataset_rows`). Rows about other datasets of the source workspace are dropped and counted. |
-  | not carried | `api_tokens`, `access_grants`, `share_links`, `preview_token_jti`, `paper_access_log` | Not imported and counted. They name the dataset but are the source's credentials, grants and access trail; carrying them into another tenant would give the source's holders access to the new dataset. A media folder keeps its link inside `documents.content`; `WorkspaceBundle.ShareLinkStrip` drops it before this runs (#36444). |
+  | not carried | `api_tokens`, `access_grants`, `share_links`, `preview_token_jti`, `paper_access_log` | Not imported and counted. They name the dataset but are the source's credentials, grants and access trail; carrying them into another tenant would give the source's holders access to the new dataset. A media folder keeps its link inside `documents.content`; `WorkspaceBundle.ShareLinkStrip` drops it before this runs (#36444), and again from the rows written, in `documents`, `revisions` and `mutation_events` (#36451). |
   | workspace-scoped | every remaining member table (tokens, memberships, roles, audit, secrets, chat, cycle and epic ledgers, …) | Not imported and counted: they describe the source workspace, not the dataset, and carry no dataset grain. |
 
   ## Why each guarded table is refused rather than carried
@@ -146,7 +146,15 @@ defmodule Barkpark.Tenancy.WorkspaceBundle.DatasetRemap do
 
   alias Barkpark.Repo
   alias Barkpark.Tenancy.{Dataset, Project}
-  alias Barkpark.Tenancy.WorkspaceBundle.{Catalog, CopyText, DatasetRemapError, PaperSlugCheck}
+
+  alias Barkpark.Tenancy.WorkspaceBundle.{
+    Catalog,
+    CopyText,
+    DatasetRemapError,
+    PaperSlugCheck,
+    ShareLinkStrip
+  }
+
   alias Ecto.Adapters.SQL
 
   @spine ~w(workspaces projects datasets)
@@ -771,6 +779,10 @@ defmodule Barkpark.Tenancy.WorkspaceBundle.DatasetRemap do
             |> retenant(member, dest)
           end
         end)
+        |> tap(fn _ ->
+          # An UPDATE on a revision needs its triggers off; see write!'s end.
+          ShareLinkStrip.strip_written!({:dataset, dest.dataset_id}, ["revisions"])
+        end)
       end)
 
     set_revision_pointers!(members["documents"], maps)
@@ -820,7 +832,12 @@ defmodule Barkpark.Tenancy.WorkspaceBundle.DatasetRemap do
       end)
 
     counts = write_mutation_events!(members["mutation_events"], counts, ctx)
-    write_exemptions!(members["authoring_exemptions"], counts, ctx)
+    counts = write_exemptions!(members["authoring_exemptions"], counts, ctx)
+
+    # The share links Postgres parsed, whatever the COPY text looked like
+    # (#36451). Every row of the new dataset is this import's.
+    ShareLinkStrip.strip_written!({:dataset, dest.dataset_id}, ~w(documents mutation_events))
+    counts
   end
 
   defp write_member(member, counts, ctx, dropped \\ 0, rewriter)
