@@ -23825,6 +23825,15 @@
             "schema": {
               "type": "integer"
             }
+          },
+          {
+            "description": "Only the revisions after this _rev or revision id, oldest first, with content (offline sync). Not with offset; page on with next_since_rev.",
+            "in": "query",
+            "name": "sinceRev",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -26706,6 +26715,15 @@
             "required": false,
             "schema": {
               "type": "integer"
+            }
+          },
+          {
+            "description": "Only the revisions after this _rev or revision id, oldest first, with content (offline sync). Not with offset; page on with next_since_rev.",
+            "in": "query",
+            "name": "sinceRev",
+            "required": false,
+            "schema": {
+              "type": "string"
             }
           }
         ],

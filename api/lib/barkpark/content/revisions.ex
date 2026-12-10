@@ -136,6 +136,70 @@ defmodule Barkpark.Content.Revisions do
   end
 
   @doc """
+  The document's revisions AFTER the one that captured `rev`, oldest first —
+  the per-paper history pull of offline sync (barkpark#36447, barkdown#7).
+
+  Same row scope as `list_revisions/4` (owner check, dataset, workspace or
+  global, grants), and the same total order `{inserted_at, id}`. `rev` is a
+  revision id (exact; how a page continues) or a `_rev` hash. A hash anchors
+  on the OLDEST revision that captured it, skipping BPML push rows as
+  `get_revision_by_rev/3` does: a delete, publish or discard snapshot repeats
+  the document's last `_rev`, and a client holding that `_rev` has not seen it.
+
+    * `{:error, :not_found}` — no revision of this document is visible here:
+      an unknown id, another tenant's, out of grant or another owner's row.
+    * `{:error, :rev_not_found}` — the document is visible but `rev` is not in
+      its history.
+    * `{:ok, revisions}` — at most `opts[:limit]` (default 50).
+  """
+  def revisions_since(doc_id, type, dataset, rev, opts \\ []) when is_binary(rev) do
+    base =
+      Revision
+      |> where([r], r.doc_id == ^Content.published_id(doc_id) and r.type == ^type)
+      |> scope_to_dataset(dataset, opts)
+      # global-read: same clauses as list_revisions/4; a since-rev window on the same listing
+      |> scope_to_workspace_or_global(
+        Keyword.get(opts, :workspace_id),
+        Keyword.get(opts, :project_id)
+      )
+      |> maybe_scope_to_grants(opts)
+
+    anchor =
+      case Ecto.UUID.cast(rev) do
+        {:ok, id} ->
+          where(base, [r], r.id == ^id)
+
+        :error ->
+          base
+          |> where([r], r.rev == ^rev)
+          |> where([r], is_nil(r.action) or r.action not in ^PushRevision.actions())
+          |> order_by([r], asc: r.inserted_at, asc: r.id)
+          |> limit(1)
+      end
+
+    if owner_may_read?(doc_id, type, dataset, opts) and Repo.exists?(base) do
+      case Repo.one(anchor) do
+        nil ->
+          {:error, :rev_not_found}
+
+        a ->
+          {:ok,
+           base
+           |> where(
+             [r],
+             r.inserted_at > ^a.inserted_at or
+               (r.inserted_at == ^a.inserted_at and r.id > ^a.id)
+           )
+           |> order_by([r], asc: r.inserted_at, asc: r.id)
+           |> limit(^Keyword.get(opts, :limit, 50))
+           |> Repo.all()}
+      end
+    else
+      {:error, :not_found}
+    end
+  end
+
+  @doc """
   Whether any revision of the document, in the same scope as
   `list_revisions/4`, holds `value` at `key` (a field name, or a path into a
   `composite`; `"title"` is the title column; `{:row, field, _key, sub}` a
