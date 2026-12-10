@@ -3010,7 +3010,7 @@ jobs:
     name: Elixir gate
     if: always()
     needs: [changes, mix-test, mix-prod-compile, validation-perf, path-escape, format]
-    runs-on: ${{ vars.BARKPARK_LINUX_RUNNER == 'colima' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted","linux","ARM64","studio-linux"]') || 'ubuntu-latest' }}
+    runs-on: ubuntu-latest
     steps:
       # ── THE TEST PARTITIONS' RECORDS (task-8345bf4c2ca2b989) ─────────────
       # `needs.mix-test.result` folds the matrix: any failed or cancelled cell

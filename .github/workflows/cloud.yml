@@ -855,7 +855,7 @@ jobs:
     name: Cloud gate
     if: always()
     needs: [changes, compile, test, census, path-escape]
-    runs-on: ${{ vars.BARKPARK_LINUX_RUNNER == 'colima' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted","linux","ARM64","studio-linux"]') || 'ubuntu-latest' }}
+    runs-on: ubuntu-latest
     steps:
       - name: Decide (fail-closed over every upstream result)
         env:
