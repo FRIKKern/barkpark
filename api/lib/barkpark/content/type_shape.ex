@@ -14,9 +14,9 @@ defmodule Barkpark.Content.TypeShape do
   `Validation`'s.
 
   Desk lists these problems beside its schema rule findings and disables
-  Publish when one is present. The shared validation for explicit publishes
-  uses the same findings. Draft saves and implicit republishes after a patch
-  use the dataset's write validation.
+  Publish when one is present. Explicit API publishes use the same findings.
+  Draft saves and implicit republishes after a patch use the dataset's write
+  validation.
 
   A finding is `Validation.finding()`'s shape (`path`, `message`, `code`,
   `params`) with the English sentence the TanStack Studio shows, so a caller

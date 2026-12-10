@@ -174,19 +174,19 @@ defmodule Barkpark.Content.Validation do
     end
   end
 
-  @doc "Field errors that block an explicit publish."
-  @spec publish_errors(map() | nil, String.t() | nil, map() | nil) :: map()
-  def publish_errors(content, title, schema) do
+  @doc "Field errors that block an explicit API publish."
+  @spec api_publish_errors(map() | nil, String.t() | nil, map() | nil) :: map()
+  def api_publish_errors(content, title, schema) do
     content
-    |> run(title, schema, :error, :publish)
+    |> run(title, schema, :error, :api_publish)
     |> FieldErrors.add_findings(TypeShape.findings(content, schema))
   end
 
-  @doc """
-  Adds Studio's errors for nonempty text in top-level number fields.
-  Classic number inputs can save text they cannot parse. The flat schema
-  validator checks rules without checking the value's type.
-  """
+  # [number-fields-hold-numbers] task-63c17c67c6644377. A Classic `number`
+  # input is a text input, and Forms.coerce_params keeps a value it cannot
+  # parse as the typed string. The flat validator checks rules without checking
+  # the leaf type, so Studio and explicit API publishes check for strings here.
+  @doc "Adds errors for nonempty text in top-level number fields."
   @spec add_number_type_errors(map(), map() | nil, map() | nil) :: map()
   def add_number_type_errors(errs, content, %{fields: fields})
       when is_list(fields) and is_map(content) do
@@ -589,7 +589,7 @@ defmodule Barkpark.Content.Validation do
         {:error, errors} -> errors
       end
 
-    if flat? and mode == :publish,
+    if flat? and mode == :api_publish,
       do: add_number_type_errors(errors, content, schema),
       else: errors
   end

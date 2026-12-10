@@ -25,7 +25,8 @@ defmodule BarkparkWeb.SanityActionsTest do
           "visibility" => "public",
           "fields" => [
             %{"name" => "title", "type" => "string"},
-            %{"name" => "body", "type" => "string"}
+            %{"name" => "body", "type" => "string"},
+            %{"name" => "website", "type" => "url"}
           ]
         },
         @dataset,
@@ -96,6 +97,20 @@ defmodule BarkparkWeb.SanityActionsTest do
     assert is_binary(tx) and tx != "client-tx"
     assert row("p1", ctx.scope).title == "hello"
     refute row("drafts.p1", ctx.scope)
+  end
+
+  test "publish refuses a URL fragment and keeps the draft", ctx do
+    id = "bad-action-url"
+    attrs = %{"doc_id" => id, "title" => "hello", "website" => "#top"}
+    assert {:ok, draft} = Content.create_document("note", attrs, @dataset, ctx.scope)
+
+    resp = act(ctx, [a("publish", %{"publishedId" => id})])
+
+    assert %{"code" => "validation_failed", "details" => %{"website" => ["Not a valid URL"]}} =
+             json_response(resp, 422)["error"]
+
+    refute row(id, ctx.scope)
+    assert row(draft.doc_id, ctx.scope).rev == draft.rev
   end
 
   test "a stale ifDraftRevisionId is refused 412 and nothing is published", ctx do
