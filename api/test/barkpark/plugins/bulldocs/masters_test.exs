@@ -88,6 +88,45 @@ defmodule Barkpark.Plugins.Bulldocs.MastersTest do
       assert listed.id == master.id
     end
 
+    test "a refused master publish leaves no draft and can be retried", ctx do
+      {slug, paper} =
+        seed_paper!([@section], workspace_id: ctx.ws.id, project_id: ctx.project.id)
+
+      scope = scope_opts(paper)
+      id = "retry-master"
+      opts = [doc_id: id] ++ scope
+
+      assert {:ok, _} =
+               Content.upsert_schema(
+                 %{
+                   "name" => "paper_master",
+                   "title" => "Master",
+                   "fields" => [
+                     %{
+                       "name" => "category",
+                       "type" => "string",
+                       "validation" => %{"required" => true}
+                     }
+                   ]
+                 },
+                 @dataset,
+                 scope
+               )
+
+      assert {:error, {:halted, "test publish refusal"}} =
+               Barkpark.RefusePublish.run(fn ->
+                 Masters.save_master(slug, "sec", @dataset, opts)
+               end)
+
+      assert {:error, :not_found} =
+               Content.get_document(Content.draft_id(id), "paper_master", @dataset, scope)
+
+      assert {:ok, %{doc_id: ^id}} = Masters.save_master(slug, "sec", @dataset, opts)
+
+      assert {:error, :not_found} =
+               Content.get_document(Content.draft_id(id), "paper_master", @dataset, scope)
+    end
+
     test "saves a nested element and a widget, refuses locked and unknown nodes", ctx do
       {slug, paper} =
         seed_paper!([@section], workspace_id: ctx.ws.id, project_id: ctx.project.id)

@@ -68,6 +68,24 @@ defmodule BarkparkWeb.Studio.StudioNewTagPublishesByNameTest do
     assert :ok = TagRegistry.validate_publish(weighted, @dataset, [])
   end
 
+  test "a refused publish under the tag name keeps the original draft for retry", %{conn: conn} do
+    {view, generated} = new_tag(conn, "Retry Tag")
+    generated_draft = Content.draft_id(generated)
+    assert {:ok, original} = Content.get_document(generated_draft, "tag", @dataset)
+
+    html = Barkpark.RefusePublish.run(fn -> BarkparkWeb.EditorPost.press(view, "publish") end)
+
+    assert html =~ "test publish refusal"
+    assert tag_rows("retry-tag") == []
+    assert Content.list_revisions("retry-tag", "tag", @dataset) == []
+    assert {:ok, ^original} = Content.get_document(generated_draft, "tag", @dataset)
+
+    html = BarkparkWeb.EditorPost.press(view, "publish")
+    assert html =~ "Published tag “retry-tag”"
+    assert tag_rows("retry-tag") == ["retry-tag"]
+    assert tag_rows(generated) == []
+  end
+
   test "an Untitled tag is refused with a sentence naming the fix, and nothing is published",
        %{conn: conn} do
     {view, generated} = new_tag(conn, "Untitled")

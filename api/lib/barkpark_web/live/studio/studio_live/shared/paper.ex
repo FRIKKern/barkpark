@@ -32,6 +32,7 @@ defmodule BarkparkWeb.Studio.StudioLive.Shared.Paper do
   alias BarkparkWeb.Studio.StudioLive.PaperMastersSeam
   alias BarkparkWeb.Studio.StudioLive.PaperTaskSeam
   alias BarkparkWeb.Studio.StudioLive.Shared
+  alias __MODULE__.LabelRegistration
   alias BarkparkWeb.PaperCanvasLease
 
   @server_minted_block :__server_minted_block__
@@ -1198,13 +1199,9 @@ defmodule BarkparkWeb.Studio.StudioLive.Shared.Paper do
   end
 
   defp register_label(socket, tag, dataset, opts) do
-    with {:ok, _draft} <-
-           Content.create_document("tag", %{"doc_id" => tag, "title" => tag}, dataset, opts),
-         {:ok, _published} <- Content.publish_document(tag, "tag", dataset, opts) do
-      {:ok,
-       socket
-       |> assign_label_suggestions()
-       |> put_flash(:info, gettext("Registered “%{tag}” as a label in this workspace.", tag: tag))}
+    with {:ok, _published} <- LabelRegistration.register(tag, dataset, opts) do
+      message = gettext("Registered “%{tag}” as a label in this workspace.", tag: tag)
+      {:ok, socket |> assign_label_suggestions() |> put_flash(:info, message)}
     else
       _ ->
         {:error,

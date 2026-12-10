@@ -260,6 +260,37 @@ defmodule Barkpark.Media.Storage.ShareScopeTest do
     refute raw_collection(draft_id, ws.id)
   end
 
+  test "a refused share leaves no token-bearing fork and preserves an existing draft" do
+    ws = create_workspace!()
+    proj = create_project!(ws)
+    scope = [workspace_id: ws.id, project_id: proj.id]
+    id = "col-share-retry"
+    draft_id = create_collection!(ws, proj, id, "Retry collection")
+    assert {:ok, published} = Content.publish_document(id, @collection_type, @dataset, scope)
+    share = fn -> Share.create(id, @dataset, scope) end
+
+    assert {:error, {:halted, "test publish refusal"}} = Barkpark.RefusePublish.run(share)
+    refute raw_collection(draft_id, ws.id)
+    refute share_link(raw_collection(id, ws.id))
+
+    assert {:ok, _} =
+             Content.upsert_document(
+               @collection_type,
+               %{"doc_id" => id, "title" => "Unpublished title", "content" => published.content},
+               @dataset,
+               scope
+             )
+
+    assert %Document{} = original = raw_collection(draft_id, ws.id)
+    assert {:error, {:halted, "test publish refusal"}} = Barkpark.RefusePublish.run(share)
+    assert raw_collection(draft_id, ws.id) == original
+    refute share_link(raw_collection(id, ws.id))
+
+    assert {:ok, %{token: token}} = share.()
+    assert {:ok, %{doc_id: ^id}} = Share.resolve(token, @dataset)
+    refute raw_collection(draft_id, ws.id)
+  end
+
   describe "EXPIRY — a share link whose expiresAt is in the past is refused" do
     # WHY THE FIXTURE IS WRITTEN BY HAND. `Share.create/3` only ever mints
     # `DateTime.utc_now() |> DateTime.add(ttl, :second)` with a POSITIVE ttl,

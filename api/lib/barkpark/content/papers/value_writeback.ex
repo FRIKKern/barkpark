@@ -49,7 +49,7 @@ defmodule Barkpark.Content.Papers.ValueWriteback do
 
   require Logger
 
-  alias Barkpark.Content
+  alias Barkpark.{Content, Repo}
   alias Barkpark.Content.{Broadcast, CallerContext, Document, DraftId, Envelope, Graph}
   alias Barkpark.ManagedRuntime.WriteAdmission.Door
 
@@ -161,8 +161,12 @@ defmodule Barkpark.Content.Papers.ValueWriteback do
       # C083: the patch, the propagated publish and the provenance revision are one
       # admitted write; a hold refuses before the first of them.
       Door.admit(fn ->
-        with {:ok, {_tx_id, _results}} <- Content.apply_mutations([mutation], dataset, opts),
-             :ok <- maybe_propagate_publish(info, dataset, opts) do
+        with {:ok, {_tx_id, _results}} <-
+               Content.apply_mutations(
+                 [mutation],
+                 dataset,
+                 publish_with_patch(info, dataset, opts) ++ opts
+               ) do
           tap_provenance_revision(info.doc_id, info.type, dataset, opts)
           {:ok, %{doc_id: info.doc_id, type: info.type, impact: info.impact}}
         end
@@ -334,16 +338,32 @@ defmodule Barkpark.Content.Papers.ValueWriteback do
     end
   end
 
-  # Propagate the patched draft to the published (canonical) row — only when
-  # the row the caller inspected WAS the published one.
-  defp maybe_propagate_publish(%{doc_id: doc_id, type: type}, dataset, opts) do
+  # Run the publish as the last step of the patch transaction so a refusal
+  # rolls back the patch, even when it updated a pre-existing draft.
+  defp publish_with_patch(%{doc_id: doc_id, type: type}, dataset, opts) do
     if DraftId.draft?(doc_id) do
-      :ok
+      []
     else
-      case Content.publish_document(doc_id, type, dataset, [implicit_patch: true] ++ opts) do
-        {:ok, _} -> :ok
-        {:error, reason} -> {:error, {:publish_failed, reason}}
-      end
+      [
+        after_mutations: fn
+          [%{id: written_id}] when is_binary(written_id) ->
+            # A published-first patch already published the row.
+            if DraftId.draft?(written_id) do
+              case Content.publish_document(
+                     doc_id,
+                     type,
+                     dataset,
+                     [implicit_patch: true, defer_duplicate_discard: true] ++ opts
+                   ) do
+                {:ok, _} -> :ok
+                {:error, reason} -> Repo.rollback({:publish_failed, reason})
+              end
+            end
+
+          _ ->
+            :ok
+        end
+      ]
     end
   end
 

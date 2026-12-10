@@ -10,7 +10,7 @@ defmodule Barkpark.Content.LifecycleDoorCensusTest do
   drops the seat and the gate never sees it. `live_write_gate_census_test.exs`
   keys on `Document.changeset(` and cannot see these.
 
-  The doors: `Content.publish_document/4`, `publish_built_draft/4`,
+  The doors: `Content.publish_document/4`, `write_and_publish/5`, `publish_built_draft/4`,
   `unpublish_document/4`, `delete_document/4`, `delete_resolved_document/5`,
   `apply_mutations/3`, and any
   `update_all` on documents. A function that hands its own opts parameter to a
@@ -42,16 +42,20 @@ defmodule Barkpark.Content.LifecycleDoorCensusTest do
   @lib Path.expand("../../../lib", __DIR__)
 
   # The door modules themselves: their calls between doors are the door.
+  # Track write_and_publish's handoff too because its draft callback only writes drafts.
   @internal ~w(barkpark/content.ex barkpark/content/lifecycle.ex barkpark/content/mutations.ex)
+  @internal_callers [{"barkpark/content/lifecycle.ex", :write_and_publish}]
 
   # {module, door} => index of the opts argument.
   @doors %{
     {"Content", :publish_document} => 3,
+    {"Content", :write_and_publish} => 3,
     {"Content", :publish_built_draft} => 3,
     {"Content", :unpublish_document} => 3,
     {"Content", :delete_document} => 3,
     {"Content", :apply_mutations} => 2,
     {"Lifecycle", :publish_document} => 3,
+    {"Lifecycle", :write_and_publish} => 3,
     {"Lifecycle", :publish_built_draft} => 3,
     {"Lifecycle", :unpublish_document} => 3,
     {"Lifecycle", :delete_document} => 3,
@@ -69,10 +73,11 @@ defmodule Barkpark.Content.LifecycleDoorCensusTest do
   @task_verbs "task-8078ea8cff5bdef0"
 
   @census %{
-    "barkpark/content/papers/value_writeback.ex maybe_propagate_publish/3 → publish_document" =>
+    "barkpark/content/lifecycle.ex write_and_publish/5 → publish_document" => :caller,
+    "barkpark/content/papers/value_writeback.ex publish_with_patch/3 → publish_document" =>
       :caller,
     "barkpark/content/papers/value_writeback.ex writeback/6 → apply_mutations" => :caller,
-    "barkpark/content/papers/value_writeback.ex writeback/6 → maybe_propagate_publish" => :caller,
+    "barkpark/content/papers/value_writeback.ex writeback/6 → publish_with_patch" => :caller,
     "barkpark/content/scheduled_publishes.ex execute/1 → publish_document" => :caller,
     "barkpark/media/storage/collections.ex create_folder/3 → apply_mutations" => :caller,
     "barkpark/plugins/media/assets.ex delete_for_blob/3 → delete_document" => :caller,
@@ -101,7 +106,7 @@ defmodule Barkpark.Content.LifecycleDoorCensusTest do
     "barkpark_web/live/studio/desk/task_create.ex write/4 → apply_mutations" => :caller,
     "barkpark_web/live/studio/studio_live/handlers/doc.ex publish_open_doc/1 → publish_document" =>
       :caller,
-    "barkpark_web/live/studio/studio_live/handlers/doc.ex publish_tag_under_name/4 → publish_document" =>
+    "barkpark_web/live/studio/studio_live/handlers/doc.ex publish_tag_under_name/4 → write_and_publish" =>
       :caller,
     "barkpark_web/live/studio/studio_live/handlers/paper.ex valueref_writeback/2 → writeback" =>
       :caller,
@@ -116,12 +121,13 @@ defmodule Barkpark.Content.LifecycleDoorCensusTest do
       :caller,
     "barkpark_web/live/studio/studio_live/shared/paper.ex paper_publish/1 → publish_document" =>
       :caller,
-    "barkpark_web/live/studio/studio_live/shared/paper.ex register_label/4 → publish_document" =>
+    "barkpark_web/live/studio/studio_live/shared/paper.ex register_label/4 → register" => :caller,
+    "barkpark_web/live/studio/studio_live/shared/paper/label_registration.ex register/3 → write_and_publish" =>
       :caller,
     # Pending: each drops :caller_context today.
     # Fixed: #24166 (masters), #24165 (share), #24164 (media delete).
-    "barkpark/plugins/bulldocs/masters.ex save_master/4 → publish_document" => :caller,
-    "barkpark/media/storage/share.ex write_share_link/4 → publish_document" => :caller,
+    "barkpark/plugins/bulldocs/masters.ex save_master/4 → write_and_publish" => :caller,
+    "barkpark/media/storage/share.ex write_share_link/4 → write_and_publish" => :caller,
     "barkpark/media.ex admitted_delete_file/2 → delete_found_file" => :caller,
     "barkpark/media.ex commit_pending_delete/2 → delete_row_with_asset_doc" => :caller,
     "barkpark/media.ex delete_found_file/4 → delete_row_with_asset_doc" => :caller,
@@ -266,7 +272,6 @@ defmodule Barkpark.Content.LifecycleDoorCensusTest do
       asts =
         for {path, text} <- texts,
             rel = Path.relative_to(path, @lib),
-            rel not in @internal,
             Enum.any?(names, &String.contains?(text, &1)),
             into: asts,
             do: {rel, Map.get_lazy(asts, rel, fn -> parse(text) end)}
@@ -282,6 +287,7 @@ defmodule Barkpark.Content.LifecycleDoorCensusTest do
   defp scan(asts, doors) do
     for {rel, {mod, ast}} <- asts,
         {name, params, body} <- defs(ast),
+        rel not in @internal or {rel, name} in @internal_callers,
         {key, args} <- door_calls(body, mod, name, doors),
         reduce: {doors, %{}} do
       {doors, callers} ->

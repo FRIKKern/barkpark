@@ -143,6 +143,54 @@ defmodule BarkparkWeb.Studio.StudioPaperLabelsRegistryTest do
              Content.get_document("labels-admin-walk", "paper", @dataset)
   end
 
+  test "a refused inline registration leaves no tag draft and can be retried", %{conn: conn} do
+    assert {:ok, schema} = Content.resolve_schema("tag", @dataset)
+
+    assert {:ok, _} =
+             Content.upsert_schema(
+               %{
+                 "name" => "tag",
+                 "title" => schema.title,
+                 "fields" =>
+                   schema.fields ++
+                     [
+                       %{
+                         "name" => "color",
+                         "type" => "string",
+                         "validation" => %{"required" => true}
+                       }
+                     ]
+               },
+               @dataset
+             )
+
+    draft_paper!("labels-retry")
+    {view, _} = open_as(conn, @admin, "labels-retry")
+
+    Barkpark.RefusePublish.run(fn -> add_label(view, "field-notes") end)
+
+    assert flash(view, "error") =~ "Could not register"
+    assert {:error, :not_found} = Content.get_document("drafts.field-notes", "tag", @dataset)
+    refute TagRegistry.registered?("field-notes", @dataset)
+    assert tags_of("labels-retry") == []
+
+    assert {:ok, _} =
+             Content.create_document(
+               "tag",
+               %{"doc_id" => "field-notes", "title" => "Original draft title"},
+               @dataset
+             )
+
+    assert {:ok, original} = Content.get_document("drafts.field-notes", "tag", @dataset)
+    Barkpark.RefusePublish.run(fn -> add_label(view, "field-notes") end)
+    assert {:ok, ^original} = Content.get_document("drafts.field-notes", "tag", @dataset)
+
+    add_label(view, "field-notes")
+    assert TagRegistry.registered?("field-notes", @dataset)
+    assert [%{"tag" => "field-notes"}] = tags_of("labels-retry")
+    assert {:error, :not_found} = Content.get_document("drafts.field-notes", "tag", @dataset)
+  end
+
   test "a member sees the registered labels and publishes with one", %{conn: conn} do
     register_tag!("how-to")
     draft_paper!("labels-member-walk")
