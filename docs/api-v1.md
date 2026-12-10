@@ -90,7 +90,7 @@ One document; 404 if missing or schema `"private"`. Takes `?fields=`/`?expand=` 
 
 **`createOrReplace`** upserts a draft. **`createIfNotExists`** returns `operation: "noop"` if either row exists (`drafts.<id>` checks only the draft). Both take `create` attributes.
 
-**Direct publish** (`{"createOrReplace":{…},"publish":true}`) runs publish gates, writes `<id>` once (one revision, event and audit row), then deletes the draft. `ifRevisionID` checks `<id>`. Task, paper and system types → 422.
+**Direct publish** (`{"createOrReplace":{…},"publish":true}`) writes `<id>` once (revision, event, audit row) and deletes the draft. `ifRevisionID` checks `<id>`. Task, paper and system types get 422.
 
 **`replace`** overwrites a draft (`not_found` if absent). Takes `create` attributes (`doc_id` aliases `_id`) and honors `ifRevisionID`.
 
@@ -105,13 +105,13 @@ These take `id` and `type` (missing → 422). `delete` and `patch` can infer `ty
 - **`discardDraft`** deletes only `drafts.<id>`.
 - **`delete`** removes both rows for `<id>` (either rev) or just the draft for `drafts.<id>` (its rev).
 
-**Publish validation.** Flat/scoped mutate and [Sanity data/mutate](contracts/sanity-mutate.md) check error-level rules and fields for each `publish` and `createOrReplace` with `"publish":true`. The alias also checks bare-ID create, createOrReplace and new createIfNotExists rows. Sanity data/actions checks each publish.
+**Publish validation.** Mutate (flat/scoped) and [Sanity data/mutate](contracts/sanity-mutate.md) check error-level rules and fields on explicit publishes. The alias also checks bare-ID `create`, `createOrReplace` and new `createIfNotExists`. Sanity data/actions checks each publish.
 
-URL fields reject /about, #top, www.example.com, `mailto:` and `tel:`. Legacy flat number fields reject nonempty strings like `"42"`. Both allow `""` and `null` (`nil`) if optional. 422 `validation_failed` includes paths in `error.details`.
+URL fields reject /about, #top, www.example.com, `mailto:` and `tel:`. Legacy flat numbers reject strings like `"42"`. Both allow `""` and `null` when optional. 422 `validation_failed` lists paths in `error.details`.
 
-Implicit republishes from patches use dataset validation (advisory warns, enforcing rejects). Empty list rows can block publish.
+Patch republishes use dataset validation (advisory warns, enforcing rejects). Empty list rows can block publish.
 
-**Success** returns `{"transactionId":"<hex>","results":[{"id":"drafts.my-post","operation":"create","document":{…}}]}`. Optional `warnings:[{code,severity,message}]`.
+**Success** `{"transactionId":"<hex>","results":[{"id":"drafts.my-post","operation":"create","document":{…}}]}`. Optional `warnings:[{code,severity,message}]`.
 
 Searchable text over **1 048 575 bytes** → 422 `searchable_text_too_large` (`details.limit_bytes`/`.field`/`.field_bytes`). JSON over `BARKPARK_MAX_DOCUMENT_BYTES` (default 10 MB) → 413 `document_too_large` (`details.limit_bytes`/`.size_bytes`). `/v1/data` caps bodies at 3× that. `content.dedup_bypass:true` skips duplicate scans.
 
@@ -168,7 +168,7 @@ All errors: `{"error":{"code","message","request_id"}}`; `request_id` = `x-reque
 
 Core: `not_found` 404 · `unauthorized` 401 · `forbidden` 403 · `precondition_failed` 412 (`details.expected`/`.actual`; mutate: `.index`, row `.id`) · `invalid_filter` 400 · `conflict` 409 · `malformed` 400 · `validation_failed` 422 · `bad_request` 400/422 · `internal_error` 500 · `rate_limited` 429 (`Retry-After`).
 
-`halted` 409 · `forbidden_field`/`private_field_bound` 422 · `cors_forbidden`/`csrf_required` 403 · `webhook_not_found`/`event_not_found` 404 · `rev_mismatch`/`paper_exists`/`paper_not_in_scope`/`slug_taken`/`duplicate_task`/`duplicate_of`/`schema_has_documents` 409 · `unsupported_if_match_for_batch` 400 · `storage_unavailable` 503/`unsupported_media_type` 422/`payload_too_large` 413. Publish: `workspace_suspended`/`playground_expired` 403 · `quota_exceeded` 402 · `unknown_tag`/`label_spine`/`invalid_paper_structure`/`invalid_epic_paper_quality` 422. BPML create-on-push: `create_wall` 422 (`details` violations) · `slug_mismatch` 422 (body slug ≠ URL) · `paper_rev_unreadable` 422 (`content["rev"]` not an int; absent = 0) · `auth_method_not_allowed` 403 (org `allowed_auth_methods`; NULL = any; `social` ≠ `sso`).
+`halted` 409 · `forbidden_field` 422 · `cors_forbidden`/`csrf_required` 403 · `webhook_not_found`/`event_not_found` 404 · `rev_mismatch`/`paper_exists`/`paper_not_in_scope`/`slug_taken`/`duplicate_task`/`duplicate_of`/`schema_has_documents`/`idempotency_key_in_use` 409 · `unsupported_if_match_for_batch` 400 · `workspace_scope_required`/`private_field_bound`/`searchable_text_too_large` 422/`document_too_large` 413 (§6) · `storage_unavailable` 503/`unsupported_media_type` 422/`payload_too_large` 413. Publish: `workspace_suspended`/`playground_expired` 403 · `quota_exceeded` 402 · `unknown_tag`/`label_spine`/`invalid_paper_structure`/`invalid_epic_paper_quality` 422. BPML create-on-push: `create_wall` 422 (`details` violations) · `slug_mismatch` 422 (body slug ≠ URL) · `paper_rev_unreadable` 422 (`content["rev"]` not an int; absent = 0) · `auth_method_not_allowed` 403 (org `allowed_auth_methods`; NULL = any; `social` ≠ `sso`).
 
 Per endpoint: [api/error-codes.md](api/error-codes.md); source `Errors.known_codes/0`.
 
