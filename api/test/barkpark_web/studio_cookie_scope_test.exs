@@ -56,7 +56,7 @@ defmodule BarkparkWeb.StudioCookieScopeTest do
 
     case name do
       "__Host-bp_saml_bind" ->
-        assert a["max-age"] in ["0", "60"]
+        assert a["max-age"] in ["0", "300"]
         assert is_binary(a["expires"])
 
         assert Map.drop(a, ["expires", "max-age"]) == %{
@@ -114,10 +114,22 @@ defmodule BarkparkWeb.StudioCookieScopeTest do
     assert_studio_cookie!(raw)
   end
 
+  test "SAML start sets only the host-only Lax binding cookie", %{conn: conn} do
+    slug = "saml-start-cookie-scope"
+    idp = SamlFixtures.idp()
+    SamlFixtures.setup_connection(slug, idp.cert_pem)
+
+    resp = get(conn, "/v1/auth/saml/#{slug}/start")
+    assert redirected_to(resp, 302)
+    assert [raw] = set_cookies(resp)
+    assert {"__Host-bp_saml_bind", %{"max-age" => "300"}} = attrs(raw)
+    assert_studio_cookie!(raw)
+  end
+
   test "successful SAML sign-in sets only the binding and Strict session cookies", %{conn: conn} do
     slug = "saml-cookie-scope"
     idp = SamlFixtures.idp()
-    SamlFixtures.setup_connection(slug, idp.cert_pem)
+    SamlFixtures.setup_connection(slug, idp.cert_pem, %{allow_idp_initiated: true})
 
     acs =
       post(conn, "/v1/auth/saml/#{slug}/acs", %{
@@ -139,7 +151,7 @@ defmodule BarkparkWeb.StudioCookieScopeTest do
     {acs_cookies, finish_cookies} = {set_cookies(acs), set_cookies(finish)}
     Enum.each(acs_cookies ++ finish_cookies, &assert_studio_cookie!/1)
 
-    assert [{^binding_name, %{"max-age" => "60"}}] = Enum.map(acs_cookies, &attrs/1)
+    assert [{^binding_name, %{"max-age" => "300"}}] = Enum.map(acs_cookies, &attrs/1)
 
     assert [
              {^binding_name, %{"max-age" => "0"}},
@@ -165,7 +177,7 @@ defmodule BarkparkWeb.StudioCookieScopeTest do
     for name <- ["__Host-other", "__Host-bp_saml_bind"] do
       assert_raise ExUnit.AssertionError, fn ->
         assert_studio_cookie!(
-          "#{name}=x; path=/; secure; HttpOnly; SameSite=Lax; max-age=61; expires=Thu, 10 Dec 2026 00:00:00 GMT"
+          "#{name}=x; path=/; secure; HttpOnly; SameSite=Lax; max-age=301; expires=Thu, 10 Dec 2026 00:00:00 GMT"
         )
       end
     end

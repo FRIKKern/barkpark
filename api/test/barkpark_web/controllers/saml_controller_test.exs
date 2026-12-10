@@ -23,9 +23,21 @@ defmodule BarkparkWeb.SamlControllerTest do
   defp finish_conn(nil), do: scoped_conn()
   defp finish_conn({name, value}), do: put_req_cookie(scoped_conn(), name, value)
 
-  defp binding_cookie(acs) do
+  defp binding_cookie(conn) do
     {name, _opts} = Endpoint.saml_binding_cookie_options()
-    {name, acs.resp_cookies[name].value}
+    {name, conn.resp_cookies[name].value}
+  end
+
+  defp begin_saml(conn, params \\ %{}) do
+    start = get(conn, "/v1/auth/saml/#{@slug}/start", params)
+    request_id = start |> redirected_to(302) |> SamlFixtures.authn_request_id()
+    {start, request_id}
+  end
+
+  defp request_query(request_id) do
+    hash = :crypto.hash(:sha256, request_id)
+    provider = "saml-req:" <> @slug
+    from(f in Flow, where: f.state_hash == ^hash and f.provider == ^provider)
   end
 
   defp assert_binding_header(conn, {name, value}, max_age) do
@@ -138,7 +150,7 @@ defmodule BarkparkWeb.SamlControllerTest do
 
     test "a browser ACS lands on a same-origin RelayState path", %{conn: conn} do
       i = idp()
-      setup_conn(i.cert_pem)
+      setup_conn(i.cert_pem, %{allow_idp_initiated: true})
 
       landed =
         conn
@@ -154,7 +166,7 @@ defmodule BarkparkWeb.SamlControllerTest do
 
     test "a browser ACS ignores an off-site RelayState", %{conn: conn} do
       i = idp()
-      setup_conn(i.cert_pem)
+      setup_conn(i.cert_pem, %{allow_idp_initiated: true})
 
       offsite =
         conn
@@ -169,9 +181,184 @@ defmodule BarkparkWeb.SamlControllerTest do
     end
   end
 
+  describe "AuthnRequest correlation" do
+    setup do
+      idp = idp()
+      setup_conn(idp.cert_pem, %{allow_idp_initiated: false})
+      %{idp: idp, email: "request@samlctrl.com"}
+    end
+
+    test "a matching signed request ID uses the cookie from start", %{
+      conn: conn,
+      idp: i,
+      email: email
+    } do
+      {start, request_id} = begin_saml(conn)
+      assert request_id != ""
+      flow = request_query(request_id)
+      assert %{expires_at: expires_at, inserted_at: inserted_at} = Repo.one!(flow)
+      assert DateTime.diff(expires_at, inserted_at, :millisecond) in 299_000..300_000
+
+      # Model the cross-site POST without the Lax cookie.
+      acs = post_saml(scoped_conn(), i, email, in_response_to: request_id)
+
+      refute Repo.exists?(flow)
+      assert get_resp_header(acs, "set-cookie") == []
+      body = acs |> redirected_to(303) |> finish(binding_cookie(start)) |> json_response(201)
+      assert body["user"]["email"] == email
+      assert Accounts.verify_user_session_token(body["token"])
+      assert_solicited_audit(true)
+    end
+
+    test "an unknown ID is refused with IdP-initiated sign-in enabled", %{
+      conn: conn,
+      idp: i,
+      email: email
+    } do
+      connection = Saml.connection_for_org_slug(@slug)
+      connection |> Ecto.Changeset.change(allow_idp_initiated: true) |> Repo.update!()
+
+      acs = post_saml(conn, i, email, in_response_to: "_unknown")
+
+      assert_acs_refused(acs, email, "in_response_to_mismatch")
+    end
+
+    test "a pending request still requires InResponseTo when the switch is off", %{
+      conn: conn,
+      idp: i,
+      email: email
+    } do
+      {start, request_id} = begin_saml(conn)
+
+      acs = post_saml(recycle_scoped(start), i, email)
+
+      assert_acs_refused(acs, email, "unsolicited_refused")
+      assert Repo.exists?(request_query(request_id))
+    end
+
+    test "a used request ID is refused for a second assertion", %{
+      conn: conn,
+      idp: i,
+      email: email
+    } do
+      {_start, request_id} = begin_saml(conn)
+
+      first = post_saml(scoped_conn(), i, "first@samlctrl.com", in_response_to: request_id)
+
+      assert redirected_to(first, 303)
+
+      second = post_saml(scoped_conn(), i, email, in_response_to: request_id)
+
+      assert_acs_refused(second, email, "in_response_to_mismatch")
+    end
+
+    test "an expired request row is refused", %{conn: conn, idp: i, email: email} do
+      {_start, request_id} = begin_saml(conn)
+
+      assert {1, _} =
+               Repo.update_all(request_query(request_id),
+                 set: [expires_at: DateTime.add(DateTime.utc_now(), -1)]
+               )
+
+      acs = post_saml(scoped_conn(), i, email, in_response_to: request_id)
+
+      assert_acs_refused(acs, email, "in_response_to_mismatch")
+    end
+
+    test "request IDs are scoped to the connection slug", %{conn: conn, idp: i, email: email} do
+      other = "other-saml-request"
+      setup_conn(i.cert_pem, %{}, other)
+      {_start, request_id} = begin_saml(conn)
+
+      acs =
+        post(scoped_conn(), "/v1/auth/saml/#{other}/acs", %{
+          "SAMLResponse" =>
+            SamlFixtures.signed_response(other, email, i.key, i.cert_der,
+              in_response_to: request_id
+            )
+        })
+
+      assert_acs_refused(acs, email, "in_response_to_mismatch", other)
+      assert Repo.exists?(request_query(request_id))
+    end
+
+    test "finish refuses a solicited response in a different browser", %{
+      conn: conn,
+      idp: i,
+      email: email
+    } do
+      {_start, request_id} = begin_saml(conn)
+
+      acs = post_saml(scoped_conn(), i, email, in_response_to: request_id)
+
+      assert get_resp_header(acs, "set-cookie") == []
+      acs |> follow_finish() |> assert_finish_refused()
+      assert_finish_failure_audited()
+    end
+
+    test "a solicited response uses the return_to from start", %{conn: conn, idp: i, email: email} do
+      {start, request_id} = begin_saml(conn, %{"return_to" => "/w/pensum/studio"})
+
+      acs =
+        post(scoped_conn(), "/v1/auth/saml/#{@slug}/acs", %{
+          "SAMLResponse" => signed_response(email, i.key, i.cert_der, in_response_to: request_id),
+          "RelayState" => "/studio"
+        })
+
+      landed =
+        start
+        |> recycle_scoped()
+        |> put_req_header("accept", "text/html")
+        |> get(redirected_to(acs, 303))
+
+      assert redirected_to(landed, 302) == "/w/pensum/studio"
+    end
+
+    test "IdP-initiated sign-in is refused by default", %{conn: conn, idp: i, email: email} do
+      acs = post_saml(conn, i, email)
+
+      assert_acs_refused(acs, email, "unsolicited_refused")
+    end
+
+    test "IdP-initiated sign-in has a binding cookie and audit flag when enabled", %{
+      conn: conn,
+      idp: i,
+      email: email
+    } do
+      connection = Saml.connection_for_org_slug(@slug)
+      connection |> Ecto.Changeset.change(allow_idp_initiated: true) |> Repo.update!()
+
+      acs = post_saml(conn, i, email)
+
+      assert_binding_header(acs, binding_cookie(acs), 300)
+      assert %{"user" => %{"email" => ^email}} = acs |> follow_finish() |> json_response(201)
+      assert_solicited_audit(false)
+    end
+  end
+
+  defp post_saml(conn, idp, email, opts \\ []) do
+    post(conn, "/v1/auth/saml/#{@slug}/acs", %{
+      "SAMLResponse" => signed_response(email, idp.key, idp.cert_der, opts)
+    })
+  end
+
+  defp assert_acs_refused(conn, email, reason, slug \\ @slug) do
+    assert json_response(conn, 401)["error"]["details"]["reason"] == "assertion_invalid"
+    assert get_resp_header(conn, "set-cookie") == []
+    refute Accounts.get_user_by_email(email)
+
+    assert %{metadata: %{"provider" => "saml", "reason" => ^reason}} =
+             Repo.get_by!(Barkpark.Audit.Event, action: "sso_login_failed", subject: slug)
+  end
+
+  defp assert_solicited_audit(solicited) do
+    assert %{metadata: %{"provider" => "saml", "solicited" => ^solicited}} =
+             Repo.get_by!(Barkpark.Audit.Event, action: "sso_login")
+  end
+
   test "ACS validates the signed response and provisions access, then finish mints", %{conn: conn} do
     i = idp()
-    {_org, ws} = setup_conn(i.cert_pem)
+    {_org, ws} = setup_conn(i.cert_pem, %{allow_idp_initiated: true})
     saml_response = signed_response("newhire@samlctrl.com", i.key, i.cert_der)
 
     body =
@@ -199,7 +386,7 @@ defmodule BarkparkWeb.SamlControllerTest do
   } do
     {browser, token_session} = sign_in_with_browser_token(conn)
     i = idp()
-    setup_conn(i.cert_pem)
+    setup_conn(i.cert_pem, %{allow_idp_initiated: true})
     email = "switch@samlctrl.com"
 
     acs =
@@ -213,7 +400,7 @@ defmodule BarkparkWeb.SamlControllerTest do
     assert path =~ "/v1/auth/saml/#{@slug}/finish?h="
     {name, value} = cookie = binding_cookie(acs)
     assert [_] = get_resp_header(acs, "set-cookie")
-    assert_binding_header(acs, cookie, 60)
+    assert_binding_header(acs, cookie, 300)
     assert {:ok, _, _} = Auth.verify_token_session(token_session)
 
     bounced = cookie |> finish_conn() |> navigation("cross-site") |> get(path)
@@ -234,24 +421,44 @@ defmodule BarkparkWeb.SamlControllerTest do
     @behaviour Plug
     import Plug.Conn
 
+    @slug "samlctrl"
+
     @impl true
     def init(owner), do: owner
 
     @impl true
-    def call(conn, {owner, same_site_file}) do
+    def call(%{host: "127.0.0.1", request_path: "/test-idp"} = conn, {_owner, idp}) do
+      params = fetch_query_params(conn).query_params
+      request_id = SamlFixtures.request_id(params)
+
+      assertion =
+        SamlFixtures.signed_response(@slug, "#{request_id}@samlctrl.com", idp.key, idp.cert_der,
+          in_response_to: request_id
+        )
+
+      acs = "https://localhost:#{conn.port}/v1/auth/saml/#{@slug}/acs"
+
+      conn
+      |> put_resp_content_type("text/html")
+      |> send_resp(200, """
+      <!doctype html>
+      <form method="post" action="#{acs}">
+        <input type="hidden" name="SAMLResponse" value="#{assertion}">
+        <button>Continue</button>
+      </form>
+      """)
+    end
+
+    def call(conn, {owner, _idp}) do
       name = "__Host-bp_saml_bind"
       bound? = Map.has_key?(fetch_cookies(conn).req_cookies, name)
       site = get_req_header(conn, "sec-fetch-site")
+      path = conn.request_path
 
       conn
       |> register_before_send(fn resp ->
         attrs = Map.take(resp.resp_cookies[name] || %{}, [:same_site, :max_age])
-        send(owner, {:browser_response, conn.method, resp.status, site, bound?, attrs})
-
-        if match?(%{max_age: max_age} when max_age > 0, attrs) do
-          File.write!(same_site_file, attrs.same_site)
-        end
-
+        send(owner, {:browser_response, path, conn.method, resp.status, site, bound?, attrs})
         resp
       end)
       |> BarkparkWeb.Endpoint.call([])
@@ -268,10 +475,8 @@ defmodule BarkparkWeb.SamlControllerTest do
   test "a cross-site ACS form carries the Lax binding through the bounce", %{tmp_dir: dir} do
     set_session_secure(true)
     i = idp()
-    setup_conn(i.cert_pem)
     keyfile = Path.join(dir, "key.pem")
     certfile = Path.join(dir, "cert.pem")
-    same_site_file = Path.join(dir, "binding-same-site")
 
     assert {_, 0} =
              System.cmd(
@@ -297,7 +502,7 @@ defmodule BarkparkWeb.SamlControllerTest do
     server =
       start_supervised!(
         {Bandit,
-         plug: {BrowserProbe, {self(), same_site_file}},
+         plug: {BrowserProbe, {self(), i}},
          scheme: :https,
          ip: :loopback,
          port: 0,
@@ -306,39 +511,29 @@ defmodule BarkparkWeb.SamlControllerTest do
       )
 
     assert {:ok, {_, port}} = ThousandIsland.listener_info(server)
-    fixture = Path.join(dir, "assertions.json")
+    setup_conn(i.cert_pem, %{idp_sso_url: "https://127.0.0.1:#{port}/test-idp"})
 
-    assertions =
-      for engine <- ~w(chromium firefox webkit), into: %{} do
-        {engine, signed_response("#{engine}@samlctrl.com", i.key, i.cert_der)}
-      end
-
-    File.write!(fixture, Jason.encode!(assertions))
+    start_path = "/v1/auth/saml/#{@slug}/start"
+    acs_path = "/v1/auth/saml/#{@slug}/acs"
+    finish_path = "/v1/auth/saml/#{@slug}/finish"
     script = Path.expand("../../support/saml_finish_browser.mjs", __DIR__)
 
     {output, status} =
-      System.cmd(
-        "node",
-        [
-          script,
-          "https://localhost:#{port}",
-          "/v1/auth/saml/#{@slug}/acs",
-          fixture,
-          keyfile,
-          certfile,
-          same_site_file
-        ],
+      System.cmd("node", [script, "https://localhost:#{port}", start_path, acs_path],
         stderr_to_stdout: true
       )
 
     assert status == 0, output
 
     for _ <- 1..3 do
-      assert_receive {:browser_response, "POST", 303, ["cross-site"], false, acs_cookies}
-      assert acs_cookies == %{same_site: "Lax", max_age: 60}
-      assert_receive {:browser_response, "GET", 200, ["cross-site"], _, bounced_cookies}
-      assert bounced_cookies == %{}
-      assert_receive {:browser_response, "GET", 302, ["same-origin"], true, final_cookies}
+      assert_receive {:browser_response, ^start_path, "GET", 302, _, false, start_cookies}
+      assert start_cookies == %{same_site: "Lax", max_age: 300}
+      assert_receive {:browser_response, ^acs_path, "POST", 303, ["cross-site"], false, %{}}
+      assert_receive {:browser_response, ^finish_path, "GET", 200, ["cross-site"], _, %{}}
+
+      assert_receive {:browser_response, ^finish_path, "GET", 302, ["same-origin"], true,
+                      final_cookies}
+
       assert final_cookies == %{same_site: "Lax", max_age: 0}
     end
 
@@ -349,7 +544,7 @@ defmodule BarkparkWeb.SamlControllerTest do
     setup %{conn: conn} do
       set_session_secure(true)
       i = idp()
-      setup_conn(i.cert_pem)
+      setup_conn(i.cert_pem, %{allow_idp_initiated: true})
       email = "finish@samlctrl.com"
       name_id = "saml-finish-test-subject"
 
@@ -377,7 +572,7 @@ defmodule BarkparkWeb.SamlControllerTest do
     } do
       assert {:ok, <<_::256>>} = Base.url_decode64(value, padding: false)
       assert [_] = get_resp_header(acs, "set-cookie")
-      assert_binding_header(acs, cookie, 60)
+      assert_binding_header(acs, cookie, 300)
 
       flow = finish_query(path)
       columns = Repo.one!(from(f in flow, select: fragment("row_to_json(?)::text", f)))
@@ -428,8 +623,18 @@ defmodule BarkparkWeb.SamlControllerTest do
       salt = "saml-finish:" <> handle
       flow = finish_query(path)
       sealed = Repo.one!(from(f in flow, select: f.saml_finish))
-      assert {:ok, payload} = Phoenix.Token.decrypt(Endpoint, salt, sealed, cache: nil)
-      legacy = Phoenix.Token.encrypt(Endpoint, salt, Tuple.delete_at(payload, 5), cache: nil)
+
+      assert {:ok, {user, connection, name_id, session_index, return_to, _, _}} =
+               Phoenix.Token.decrypt(Endpoint, salt, sealed, cache: nil)
+
+      legacy =
+        Phoenix.Token.encrypt(
+          Endpoint,
+          salt,
+          {user, connection, name_id, session_index, return_to},
+          cache: nil
+        )
+
       assert {1, _} = Repo.update_all(flow, set: [saml_finish: legacy])
       assert_finish_refused(finish(path, cookie))
       refute Repo.exists?(flow)
@@ -486,7 +691,7 @@ defmodule BarkparkWeb.SamlControllerTest do
   } do
     set_session_secure(false)
     i = idp()
-    setup_conn(i.cert_pem)
+    setup_conn(i.cert_pem, %{allow_idp_initiated: true})
 
     acs =
       post(conn, "/v1/auth/saml/#{@slug}/acs", %{
@@ -495,7 +700,7 @@ defmodule BarkparkWeb.SamlControllerTest do
 
     assert {"bp_saml_bind", _} = cookie = binding_cookie(acs)
     assert [_] = get_resp_header(acs, "set-cookie")
-    assert_binding_header(acs, cookie, 60)
+    assert_binding_header(acs, cookie, 300)
     conn = finish(redirected_to(acs, 303), cookie)
     assert json_response(conn, 201)
     assert_binding_cleared(conn)
@@ -525,7 +730,7 @@ defmodule BarkparkWeb.SamlControllerTest do
   describe "an existing account the org cannot vouch for" do
     test "is refused and gets no session or seat", %{conn: conn} do
       i = idp()
-      {_org, ws} = setup_conn(i.cert_pem)
+      {_org, ws} = setup_conn(i.cert_pem, %{allow_idp_initiated: true})
 
       {:ok, victim} =
         Accounts.register_user(%{
@@ -547,7 +752,7 @@ defmodule BarkparkWeb.SamlControllerTest do
   describe "org-require-MFA at SAML finish (era-w8-sso-mfa-binding)" do
     test "a governed factor-less user is refused a session (JSON caller)", %{conn: conn} do
       i = idp()
-      {org, _ws} = setup_conn(i.cert_pem)
+      {org, _ws} = setup_conn(i.cert_pem, %{allow_idp_initiated: true})
       {:ok, _} = Tenancy.set_organization_require_mfa(org.id, true)
 
       resp =
@@ -576,7 +781,7 @@ defmodule BarkparkWeb.SamlControllerTest do
 
     test "a governed factor-less BROWSER is routed to /login, never Studio", %{conn: conn} do
       i = idp()
-      {org, _ws} = setup_conn(i.cert_pem)
+      {org, _ws} = setup_conn(i.cert_pem, %{allow_idp_initiated: true})
       {:ok, _} = Tenancy.set_organization_require_mfa(org.id, true)
 
       conn =
@@ -594,7 +799,7 @@ defmodule BarkparkWeb.SamlControllerTest do
 
     test "a governed user WITH a factor mints unchanged (zero-tax)", %{conn: conn} do
       i = idp()
-      {org, ws} = setup_conn(i.cert_pem)
+      {org, ws} = setup_conn(i.cert_pem, %{allow_idp_initiated: true})
       {:ok, _} = Tenancy.set_organization_require_mfa(org.id, true)
 
       {:ok, user} =
@@ -629,7 +834,7 @@ defmodule BarkparkWeb.SamlControllerTest do
     # the refusal is not a fixture artefact.
     test "an org whose policy OMITS sso refuses SAML finish with 403", %{conn: conn} do
       i = idp()
-      {org, _ws} = setup_conn(i.cert_pem)
+      {org, _ws} = setup_conn(i.cert_pem, %{allow_idp_initiated: true})
       {:ok, _} = Tenancy.set_organization_allowed_auth_methods(org.id, ["password"])
 
       resp =
@@ -657,7 +862,7 @@ defmodule BarkparkWeb.SamlControllerTest do
 
     test "an org whose policy INCLUDES sso mints unchanged", %{conn: conn} do
       i = idp()
-      {org, _ws} = setup_conn(i.cert_pem)
+      {org, _ws} = setup_conn(i.cert_pem, %{allow_idp_initiated: true})
       {:ok, _} = Tenancy.set_organization_allowed_auth_methods(org.id, ["sso"])
 
       body =
@@ -674,7 +879,7 @@ defmodule BarkparkWeb.SamlControllerTest do
 
     test "an org with NO policy mints unchanged (zero tax)", %{conn: conn} do
       i = idp()
-      {_org, _ws} = setup_conn(i.cert_pem)
+      {_org, _ws} = setup_conn(i.cert_pem, %{allow_idp_initiated: true})
 
       body =
         conn
@@ -693,7 +898,7 @@ defmodule BarkparkWeb.SamlControllerTest do
       post(conn, "/v1/auth/saml/no-such-org/acs", %{"SAMLResponse" => Base.encode64("<x/>")})
 
     i = idp()
-    setup_conn(i.cert_pem)
+    setup_conn(i.cert_pem, %{allow_idp_initiated: true})
 
     malformed =
       post(scoped_conn(), "/v1/auth/saml/#{@slug}/acs", %{"SAMLResponse" => "!!!not-base64!!!"})
@@ -724,7 +929,7 @@ defmodule BarkparkWeb.SamlControllerTest do
   describe "replay" do
     test "the SAME signed response POSTed twice logs in once", %{conn: conn} do
       i = idp()
-      setup_conn(i.cert_pem)
+      setup_conn(i.cert_pem, %{allow_idp_initiated: true})
       saml_response = signed_response("replay@samlctrl.com", i.key, i.cert_der)
 
       first = post(conn, "/v1/auth/saml/#{@slug}/acs", %{"SAMLResponse" => saml_response})
@@ -740,7 +945,7 @@ defmodule BarkparkWeb.SamlControllerTest do
     test "re-wrapping the same signed assertion in a new envelope is still a replay",
          %{conn: conn} do
       i = idp()
-      setup_conn(i.cert_pem)
+      setup_conn(i.cert_pem, %{allow_idp_initiated: true})
       saml_response = signed_response("rewrap@samlctrl.com", i.key, i.cert_der)
 
       assert conn
@@ -766,7 +971,7 @@ defmodule BarkparkWeb.SamlControllerTest do
 
     test "CONTROL: a different assertion from the same IdP still logs in", %{conn: conn} do
       i = idp()
-      setup_conn(i.cert_pem)
+      setup_conn(i.cert_pem, %{allow_idp_initiated: true})
 
       a = signed_response("first@samlctrl.com", i.key, i.cert_der)
       b = signed_response("second@samlctrl.com", i.key, i.cert_der)
@@ -785,7 +990,7 @@ defmodule BarkparkWeb.SamlControllerTest do
 
   test "POST ACS with a bad base64 body is 400", %{conn: conn} do
     i = idp()
-    setup_conn(i.cert_pem)
+    setup_conn(i.cert_pem, %{allow_idp_initiated: true})
 
     assert conn
            |> post("/v1/auth/saml/#{@slug}/acs", %{"SAMLResponse" => "!!!not-base64!!!"})
@@ -805,7 +1010,7 @@ defmodule BarkparkWeb.SamlControllerTest do
   # applied and the caller got a 500.
   test "POST ACS with a LIST-valued SAMLResponse is 400, not a 500", %{conn: conn} do
     i = idp()
-    setup_conn(i.cert_pem)
+    setup_conn(i.cert_pem, %{allow_idp_initiated: true})
 
     assert conn
            |> post("/v1/auth/saml/#{@slug}/acs", %{"SAMLResponse" => ["abc"]})
@@ -817,7 +1022,7 @@ defmodule BarkparkWeb.SamlControllerTest do
   # It is now refused before the parse, as an ordinary rejected assertion.
   test "POST ACS with a DOCTYPE/XXE SAMLResponse is a 401 refusal, not a 500", %{conn: conn} do
     i = idp()
-    setup_conn(i.cert_pem)
+    setup_conn(i.cert_pem, %{allow_idp_initiated: true})
 
     xml = """
     <?xml version="1.0"?>
@@ -835,7 +1040,11 @@ defmodule BarkparkWeb.SamlControllerTest do
 
   test "POST SLO with a DOCTYPE/XXE SAMLRequest is a 401 refusal, not a 500", %{conn: conn} do
     i = idp()
-    setup_conn(i.cert_pem, %{idp_slo_url: "https://idp.example.com/slo"})
+
+    setup_conn(i.cert_pem, %{
+      idp_slo_url: "https://idp.example.com/slo",
+      allow_idp_initiated: true
+    })
 
     xml = """
     <?xml version="1.0"?>
@@ -872,7 +1081,7 @@ defmodule BarkparkWeb.SamlControllerTest do
 
     test "ACS refuses the SAMLResponse with no atom growth", %{conn: conn} do
       i = idp()
-      setup_conn(i.cert_pem)
+      setup_conn(i.cert_pem, %{allow_idp_initiated: true})
       body = Base.encode64(unknown_names_body("Response"))
 
       # Warm-up: the first refusal loads code, which adds atoms of its own.
@@ -892,7 +1101,11 @@ defmodule BarkparkWeb.SamlControllerTest do
 
     test "SLO refuses the SAMLRequest with no atom growth", %{conn: conn} do
       i = idp()
-      setup_conn(i.cert_pem, %{idp_slo_url: "https://idp.example.com/slo"})
+
+      setup_conn(i.cert_pem, %{
+        idp_slo_url: "https://idp.example.com/slo",
+        allow_idp_initiated: true
+      })
 
       post(conn, "/v1/auth/saml/#{@slug}/slo", %{
         "SAMLRequest" => Base.encode64(unknown_names_body("LogoutRequest"))
@@ -913,7 +1126,11 @@ defmodule BarkparkWeb.SamlControllerTest do
 
   test "POST SLO with a LIST-valued SAMLRequest is 400, not a 500", %{conn: conn} do
     i = idp()
-    setup_conn(i.cert_pem, %{idp_slo_url: "https://idp.example.com/slo"})
+
+    setup_conn(i.cert_pem, %{
+      idp_slo_url: "https://idp.example.com/slo",
+      allow_idp_initiated: true
+    })
 
     assert conn
            |> post("/v1/auth/saml/#{@slug}/slo", %{"SAMLRequest" => ["abc"]})
@@ -925,7 +1142,7 @@ defmodule BarkparkWeb.SamlControllerTest do
   # guard can never be "fixed" by deleting the fallback.
   test "POST ACS with no SAMLResponse at all is still 400", %{conn: conn} do
     i = idp()
-    setup_conn(i.cert_pem)
+    setup_conn(i.cert_pem, %{allow_idp_initiated: true})
 
     body = conn |> post("/v1/auth/saml/#{@slug}/acs", %{}) |> json_response(400)
     # §9 envelope, not the bare string this used to answer: a client branches on
@@ -937,7 +1154,11 @@ defmodule BarkparkWeb.SamlControllerTest do
 
   test "POST SLO with no SAMLRequest at all is still 400", %{conn: conn} do
     i = idp()
-    setup_conn(i.cert_pem, %{idp_slo_url: "https://idp.example.com/slo"})
+
+    setup_conn(i.cert_pem, %{
+      idp_slo_url: "https://idp.example.com/slo",
+      allow_idp_initiated: true
+    })
 
     body = conn |> post("/v1/auth/saml/#{@slug}/slo", %{}) |> json_response(400)
     assert body["error"]["code"] == "malformed"
@@ -949,7 +1170,11 @@ defmodule BarkparkWeb.SamlControllerTest do
     test "IdP LogoutRequest revokes the named session, replies with a LogoutResponse form, and audits",
          %{conn: conn} do
       i = idp()
-      setup_conn(i.cert_pem, %{idp_slo_url: "https://idp.example.com/slo"})
+
+      setup_conn(i.cert_pem, %{
+        idp_slo_url: "https://idp.example.com/slo",
+        allow_idp_initiated: true
+      })
 
       # SAML login carrying a SessionIndex — birth context lands on the session.
       token =
@@ -1005,7 +1230,11 @@ defmodule BarkparkWeb.SamlControllerTest do
 
     test "a LogoutRequest signed by an UNTRUSTED key revokes nothing (401)", %{conn: conn} do
       i = idp()
-      setup_conn(i.cert_pem, %{idp_slo_url: "https://idp.example.com/slo"})
+
+      setup_conn(i.cert_pem, %{
+        idp_slo_url: "https://idp.example.com/slo",
+        allow_idp_initiated: true
+      })
 
       token =
         conn
@@ -1034,7 +1263,11 @@ defmodule BarkparkWeb.SamlControllerTest do
 
     test "logout of a SAML-born session returns the SP-initiated slo_url", %{conn: conn} do
       i = idp()
-      setup_conn(i.cert_pem, %{idp_slo_url: "https://idp.example.com/slo"})
+
+      setup_conn(i.cert_pem, %{
+        idp_slo_url: "https://idp.example.com/slo",
+        allow_idp_initiated: true
+      })
 
       token =
         conn
@@ -1062,7 +1295,7 @@ defmodule BarkparkWeb.SamlControllerTest do
       conn: conn
     } do
       i = idp()
-      setup_conn(i.cert_pem)
+      setup_conn(i.cert_pem, %{allow_idp_initiated: true})
 
       token =
         conn
@@ -1094,7 +1327,7 @@ defmodule BarkparkWeb.SamlControllerTest do
     test "a forged ACS assertion answers assertion_invalid; the raw term is log-only",
          %{conn: _conn} do
       i = idp()
-      setup_conn(i.cert_pem)
+      setup_conn(i.cert_pem, %{allow_idp_initiated: true})
       attacker = idp()
 
       log =
@@ -1125,7 +1358,12 @@ defmodule BarkparkWeb.SamlControllerTest do
     test "a forged SLO LogoutRequest answers logout_request_invalid; raw term is log-only",
          %{conn: _conn} do
       i = idp()
-      setup_conn(i.cert_pem, %{idp_slo_url: "https://idp.example.com/slo"})
+
+      setup_conn(i.cert_pem, %{
+        idp_slo_url: "https://idp.example.com/slo",
+        allow_idp_initiated: true
+      })
+
       attacker = idp()
 
       log =
