@@ -70,9 +70,9 @@ on:
     branches: [main]
 
 concurrency:
-  # Keep one group per main commit so a newer merge cannot evict a queued run.
-  # On PRs, include the head SHA so reruns of older heads have their own group.
-  group: elixir-${{ github.ref == 'refs/heads/main' && github.sha || format('{0}-{1}', github.ref, github.event.pull_request.head.sha) }}
+  # Use one group per push SHA on main and supersede older PR runs by ref.
+  group: elixir-${{ github.ref == 'refs/heads/main' && github.sha || github.ref }}
+  # Keep main runs active. On 2026-06-10, 19 consecutive main runs were cancelled and none completed.
   cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 jobs:

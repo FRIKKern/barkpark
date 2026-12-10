@@ -174,9 +174,9 @@ on:
       - "scripts/file-ci-failure-issue.sh"
 
 concurrency:
-  # Keep one group per main commit so a newer merge cannot evict a queued run.
-  # On PRs, include the head SHA so reruns of older heads have their own group.
-  group: console-harness-${{ github.ref == 'refs/heads/main' && github.sha || format('{0}-{1}', github.ref, github.event.pull_request.head.sha) }}
+  # per-sha on main: a per-ref group evicts the PENDING main run when the next merge lands,
+  # so the older sha never gets a verdict (same fix as security.yml; measured 2026-09-02).
+  group: console-harness-${{ github.ref == 'refs/heads/main' && github.sha || github.ref }}
   cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 jobs:
