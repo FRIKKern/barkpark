@@ -948,11 +948,11 @@ defmodule Barkpark.Content.Lifecycle do
         )
 
       :error ->
-        # A draft can carry a copy of a link that has since been revoked or rotated.
+        # Published share state takes precedence. Legacy links lived only on drafts.
         Map.update!(attrs, "content", fn content ->
           case Map.fetch(existing.content || %{}, "shareLink") do
             {:ok, link} -> Map.put(content || %{}, "shareLink", link)
-            :error -> Map.delete(content || %{}, "shareLink")
+            :error -> content
           end
         end)
     end

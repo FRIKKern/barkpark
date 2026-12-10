@@ -118,22 +118,29 @@ defmodule Barkpark.Media.Storage.Share do
         end)
       end)
     else
-      with {:ok, doc} <- Collections.get(collection_id, dataset, opts),
-           :ok <- LiveWriteGate.check_seat(opts) do
-        attrs = share_attrs(doc, update_link)
+      publish = fn ->
+        with {:ok, doc} <- Collections.get(collection_id, dataset, opts),
+             :ok <- LiveWriteGate.check_seat(opts) do
+          attrs = share_attrs(doc, update_link)
 
-        sync_draft = fn published ->
-          sync_draft_share_link(published, published.content["shareLink"], dataset, write_opts)
+          sync_draft = fn published ->
+            sync_draft_share_link(published, published.content["shareLink"], dataset, write_opts)
+          end
+
+          # The publish transaction checks this snapshot against the locked published row.
+          Content.write_and_publish(
+            doc.doc_id,
+            @collection_type,
+            dataset,
+            [share_link_update_rev: doc.rev, in_txn_after_publish: sync_draft] ++ write_opts,
+            fn -> Writer.build_document(@collection_type, attrs, dataset, write_opts) end
+          )
         end
+      end
 
-        # The publish transaction checks this snapshot against the locked published row.
-        Content.write_and_publish(
-          doc.doc_id,
-          @collection_type,
-          dataset,
-          [share_link_update_rev: doc.rev, in_txn_after_publish: sync_draft] ++ write_opts,
-          fn -> Writer.build_document(@collection_type, attrs, dataset, write_opts) end
-        )
+      case publish.() do
+        {:error, {:rev_mismatch, _}} -> publish.()
+        result -> result
       end
     end
   end
