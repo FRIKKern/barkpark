@@ -80,9 +80,16 @@ defmodule BarkparkWeb.Plugs.RequirePlatformOperator do
       app-token `label` arm (`"app:<email>"`) is retired — a label is chosen by
       the minting admin, so it proved nothing about who holds the token.
 
-  Emails are compared trimmed + downcased on both sides. Any error while
-  resolving (a dangling `owner_user_id`, a DB hiccup) resolves to "no email",
-  i.e. FAIL CLOSED — never to a pass.
+  Emails are compared in ONE canonical form (`canonical_email/1`): printable
+  ASCII only, with `A`–`Z` lowercased and nothing else changed. An allowlist
+  entry is trimmed of ASCII whitespace first, since it comes from a
+  comma-separated env var. The owner's stored email is never trimmed or folded:
+  it matches only when its canonical form is byte-for-byte an entry, and an
+  owner email outside printable ASCII matches nothing. An entry outside
+  printable ASCII still ARMS the allowlist (it counts as set) but admits nobody
+  by email; list that operator's token id instead. Any error while resolving
+  (a dangling `owner_user_id`, a DB hiccup) resolves to "no email", i.e. FAIL
+  CLOSED — never to a pass.
 
   ## UNSET vs SET
 
@@ -161,13 +168,15 @@ defmodule BarkparkWeb.Plugs.RequirePlatformOperator do
   release can be reconfigured without a recompile, and so a test can arm it with
   `Application.put_env/3`).
 
-  Both lists are trimmed and blank-rejected; emails are additionally downcased.
-  `%{emails: [], token_ids: []}` means UNSET — see the moduledoc.
+  Both lists are trimmed and blank-rejected. Emails are trimmed of ASCII
+  whitespace and lowercased `A`–`Z` only (see the moduledoc); token ids are
+  trimmed and downcased. `%{emails: [], token_ids: []}` means UNSET — see the
+  moduledoc.
   """
   @spec allowlist() :: %{emails: [String.t()], token_ids: [String.t()]}
   def allowlist do
     %{
-      emails: normalize(Application.get_env(:barkpark, :operator_emails, [])),
+      emails: normalize_emails(Application.get_env(:barkpark, :operator_emails, [])),
       token_ids: normalize(Application.get_env(:barkpark, :operator_token_ids, []))
     }
   end
@@ -224,6 +233,51 @@ defmodule BarkparkWeb.Plugs.RequirePlatformOperator do
     |> Enum.reject(&(&1 == ""))
   end
 
+  # An entry that is not printable ASCII is kept as written: it still arms the
+  # allowlist, and `canonical_email/1` never yields it, so it admits nobody.
+  defp normalize_emails(value) do
+    value
+    |> List.wrap()
+    |> Enum.map(&to_string/1)
+    |> Enum.map(&(&1 |> ascii_trim() |> String.downcase(:ascii)))
+    |> Enum.reject(&(&1 == ""))
+  end
+
+  @ascii_space ~c" \t\n\v\f\r"
+
+  defp ascii_trim(value), do: value |> ascii_trim_leading() |> ascii_trim_trailing()
+
+  defp ascii_trim_leading(<<c, rest::binary>>) when c in @ascii_space,
+    do: ascii_trim_leading(rest)
+
+  defp ascii_trim_leading(value), do: value
+
+  defp ascii_trim_trailing(""), do: ""
+
+  defp ascii_trim_trailing(value) do
+    if :binary.last(value) in @ascii_space,
+      do: ascii_trim_trailing(binary_part(value, 0, byte_size(value) - 1)),
+      else: value
+  end
+
+  @doc """
+  The one form an owner email is matched in: `email` with `A`–`Z` lowercased,
+  when every byte of it is printable ASCII (`0x21`–`0x7E`); otherwise nil,
+  which matches no allowlist entry. Nothing is trimmed and nothing else is
+  folded, so two emails share a canonical form only when they differ in ASCII
+  letter case alone.
+  """
+  @spec canonical_email(term()) :: String.t() | nil
+  def canonical_email(email) when is_binary(email) and email != "" do
+    if printable_ascii?(email), do: String.downcase(email, :ascii), else: nil
+  end
+
+  def canonical_email(_email), do: nil
+
+  defp printable_ascii?(<<>>), do: true
+  defp printable_ascii?(<<c, rest::binary>>) when c in 0x21..0x7E, do: printable_ascii?(rest)
+  defp printable_ascii?(_), do: false
+
   defp operator?(nil, _emails, _ids), do: false
 
   defp operator?(token, emails, ids) do
@@ -267,7 +321,7 @@ defmodule BarkparkWeb.Plugs.RequirePlatformOperator do
 
   defp user_email(user_id) do
     case Accounts.get_user(user_id) do
-      %{email: email} when is_binary(email) -> String.downcase(String.trim(email))
+      %{email: email} when is_binary(email) -> canonical_email(email)
       _ -> nil
     end
   end
