@@ -1008,8 +1008,10 @@ defmodule BarkparkWeb.Components.Fields.CompositeField do
 
   # Typed rows keep their switches by key. A literal dotted name also needs
   # the segment identity, even when the switch sits outside an array.
-  defp leaf_id(%{id_base: nil, id_segments: base} = assigns, %{type: "boolean", name: name})
-       when is_list(base) do
+  defp leaf_id(%{id_base: nil, id_segments: [_ | _] = base} = assigns, %{
+         type: "boolean",
+         name: name
+       }) do
     segments = [name | base]
 
     cond do

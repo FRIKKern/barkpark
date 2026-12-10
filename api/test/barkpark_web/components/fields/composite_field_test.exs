@@ -5,7 +5,7 @@ defmodule BarkparkWeb.Components.Fields.CompositeFieldTest do
 
   alias Barkpark.Content.SchemaDefinition.Field
   alias BarkparkWeb.Components.FieldInputs
-  alias BarkparkWeb.Components.Fields.CompositeField
+  alias BarkparkWeb.Components.Fields.{CompositeField, ObjectForm}
   alias BarkparkWeb.Studio.Plugins.Adapter
 
   test "Desk ids distinguish dotted field names and still point the labels to the inputs" do
@@ -44,6 +44,52 @@ defmodule BarkparkWeb.Components.Fields.CompositeFieldTest do
              ["settings", "a.b", "controls", "flag"]
 
     assert LazyHTML.attribute(inputs, "data-switch-row") == []
+  end
+
+  test "dotted names under different parents have unique ids in a block dialog" do
+    flag = %{"name" => "is.active", "type" => "boolean"}
+    array = %{"name" => "a.b", "type" => "arrayOf", "of" => object("row", [])}
+    field = object("settings", [object("x", [flag, array]), object("y", [flag, array])])
+    shared = %{"is.active" => true, "a.b" => [%{"_key" => "same"}]}
+
+    doc =
+      render_component(&ObjectForm.block_dialog/1,
+        dialog: %{
+          type: "settings",
+          key: "block",
+          title: "Settings",
+          member: Adapter.field_struct(field),
+          value: %{"x" => shared, "y" => shared}
+        }
+      )
+      |> LazyHTML.from_fragment()
+
+    for {selector, prefix} <- [
+          {"input[type=checkbox]", "f-"},
+          {"fieldset.bp-field-array", "bp-array-"},
+          {"details.bp-array-item", "bp-item-"}
+        ] do
+      assert [x, y] = doc |> LazyHTML.query(selector) |> LazyHTML.attribute("id")
+      assert String.starts_with?(x, prefix)
+      assert String.starts_with?(y, prefix)
+      assert x =~ "-x-"
+      assert y =~ "-y-"
+      refute x == y
+    end
+  end
+
+  test "dotted array fieldsets and object tabs use their segment ids" do
+    array = %{"name" => "rows", "type" => "arrayOf", "of" => %{"type" => "string"}}
+    literal = object("a.b", [array]) |> Map.put("groups", [%{"name" => "main"}])
+    doc = render_fields(object("settings", [literal]), %{})
+
+    for {selector, prefix, path} <- [
+          {"fieldset.bp-field-array", "bp-array-:", ~w(settings a.b rows)},
+          {"[phx-hook=BarkparkFieldGroups]", "bp-obj-tabs-:", ~w(settings a.b)}
+        ] do
+      id = prefix <> Base.url_encode64(Jason.encode!(path), padding: false)
+      assert [^id] = doc |> LazyHTML.query(selector) |> LazyHTML.attribute("id")
+    end
   end
 
   defp dotted_fields(type) do

@@ -1005,7 +1005,7 @@ defmodule BarkparkWeb.Components.Fields.ArrayField do
   end
 
   defp array_id_segments(%{id_segments: [_ | _] = segments}), do: segments
-  defp array_id_segments(assigns), do: [assigns.field.name]
+  defp array_id_segments(_assigns), do: []
 
   # The desk draws an object array's rows as items (`ArrayItemDialog`); the
   # old Studio, and an array of anything else, keeps its rows.
