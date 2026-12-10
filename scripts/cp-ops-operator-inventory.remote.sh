@@ -41,9 +41,13 @@
 #      two env sources (.slots/<slot>.env via EnvironmentFile=, then
 #      /opt/barkpark/.env, which api/start.sh sources over it) and of the
 #      plain unit from .env alone. Never a raw value, never an env file.
-# The runner (scripts/cp-ops.sh) still refuses to print this script's output
-# if any line looks like a secret — this file is the first boundary, not the
-# only one.
+# The runner (scripts/cp-ops.sh) still refuses to print any LINE of this
+# script's output that looks like a secret — this file is the first boundary,
+# not the only one. So no fixed text here may look like one either: every key
+# stays under 32 characters of [A-Za-z0-9_+-] (the first real run lost section
+# 3 to its own key, agent_health_token_same_as_cloud_admin — 38), and
+# scripts/cp-ops.test.sh (clause D3) runs the fixture output through the real
+# guard, which must print it whole.
 #
 # CP_OPS_INV_ROOT prefixes every FILESYSTEM path read below (/proc, /opt,
 # /etc). It is unset on guerrilla; scripts/cp-ops.test.sh sets it to a fixture
@@ -184,8 +188,24 @@ ro_sql() {
 
 echo "== 1. operator-route calls, last 14 days (units: $UNITS) =="
 echo "-- journal retention: oldest retained entry on this box, any unit --"
+# The FIRST row's first-entry time, found by SHAPE, never by column: every
+# row also carries a 32-hex boot id, and nothing pins which column it sits in
+# across systemd releases (newer ones add an "IDX BOOT ID FIRST ENTRY LAST
+# ENTRY" header; a reader keyed on $3 is one added column from printing it).
+# A field prints only as YYYY-MM-DD, HH:MM:SS, a three-letter weekday before
+# it and a short zone after it; a row with no such date prints `unknown`.
+# (No awk {n} intervals: an older mawk on the box may not honour them.)
 journalctl --list-boots --no-pager 2>/dev/null \
-  | awk '$1 ~ /^-?[0-9]+$/ && !done { print "journal_oldest_entry=" $3 " " $4 " " $5 " " $6; done = 1 }
+  | awk '$1 ~ /^-?[0-9]+$/ && !done {
+           done = 1
+           for (i = 2; i <= NF; i++) if ($i ~ /^[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]$/) break
+           if (i > NF) { print "journal_oldest_entry=unknown"; next }
+           s = $i
+           if ($(i - 1) ~ /^[A-Z][a-z][a-z]$/) s = $(i - 1) " " s
+           if ($(i + 1) ~ /^[0-9][0-9]:[0-9][0-9]:[0-9][0-9]$/) s = s " " $(i + 1)
+           if (length($(i + 2)) <= 5 && $(i + 2) ~ /^([A-Z][A-Z]+|[+-][0-9][0-9]+)$/) s = s " " $(i + 2)
+           print "journal_oldest_entry=" s
+         }
          END { if (!done) print "journal_oldest_entry=unknown" }'
 echo "-- METHOD TEMPLATE status=CODE count=N (status=none: request logged, no Sent line in the window) --"
 JUNITS=()
@@ -321,14 +341,14 @@ if [ -n "$DB" ]; then
       hid=${health%% | *}; hrev=${health##* | }
       if [ -z "$health" ]; then
         echo "agent_health_token_id=none (the file's hash matches no api_tokens row)"
-        echo "agent_health_token_same_as_cloud_admin=no"
+        echo "agent_health_is_cloud_admin=no"
       else
         [[ "$hid" =~ ^[0-9a-f-]{36}$ ]] || hid="UNPARSED"
         echo "agent_health_token_id=$hid$([ "$hrev" = t ] && echo ' (REVOKED)')"
         same=no
         for id in $cloud_ids; do [ "$id" = "$hid" ] && same=yes; done
         [ "$same" = yes ] && [ "$ncloud" -gt 1 ] && same="yes (cloud admin id AMBIGUOUS)"
-        echo "agent_health_token_same_as_cloud_admin=$same"
+        echo "agent_health_is_cloud_admin=$same"
       fi
     else
       unset h
@@ -336,7 +356,7 @@ if [ -n "$DB" ]; then
     fi
   else
     echo "agent_health_token_id=none (/etc/barkpark/agent.health.token absent or empty)"
-    echo "agent_health_token_same_as_cloud_admin=no"
+    echo "agent_health_is_cloud_admin=no"
   fi
 fi
 

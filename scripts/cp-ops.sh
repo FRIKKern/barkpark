@@ -425,50 +425,113 @@ case "$OP" in
     # remotely. Exactly what it prints and why each read is safe is in
     # that file's header.
     #
-    # SECRET GUARD. The remote output is CAPTURED, scanned, and printed
-    # only if no line looks like a secret: a Barkpark token prefix
-    # (bpk_ bpapp_ bppat_ bplt_ bpts_ bpshare_ bp_admin_) with a body,
-    # a 32+ run of base64url/hex (UUIDs — the token ids this arm exists
-    # to print — are masked before the scan), or a 40+ run of standard
-    # base64. A hit withholds the WHOLE output, names only the line
-    # numbers, and fails the job. Fail-closed on a false positive.
+    # SECRET GUARD, PER LINE. The remote stdout and stderr are CAPTURED to
+    # two separate files and each LINE is classified on its own. A line is
+    # withheld when it holds a control character (anything but the line feed:
+    # a NUL, CR, ESC, tab — the remote body prints none, so one means the line
+    # is not what this guard was written for), or when, with control
+    # characters stripped and UUIDs (the token ids this arm exists to print)
+    # masked, it matches a Barkpark token prefix (bpk_ bpapp_ bppat_ bplt_
+    # bpts_ bpshare_ bp_admin_) with a body, a 32+ run of base64url/hex, or a
+    # 40+ run of standard base64. A clean line prints verbatim; a withheld
+    # line prints as ONE marker built only from counts and fixed words —
+    #   SECRET-GUARD: line N withheld (section S; len L; ctrl C; reasons: R)
+    # S is the digit of the last clean `== <digit>.` header above it (`pre`
+    # before the first), or `stderr` for a stderr line; R is a comma list of
+    # ctrl, b64url32, b64std40, tokenprefix. Nothing of a withheld line's own
+    # text is read into the marker, not even a header digit. stdout prints
+    # first, then stderr under its own heading; any withheld line fails the
+    # job after a summary line, so a red run means "look".
     #
-    # FAIL-CLOSED, ALSO ON THE SCANNER. Any control character in the output
-    # (a NUL, CR, ESC, tab — anything but the line feed) is itself a hit: the
-    # remote body prints none, so one means the output is not what this
-    # guard was written for, and a NUL would turn grep's view of the file
-    # into "binary". The scan copy has them stripped, grep runs as
-    # `LC_ALL=C grep -a` (text, bytewise — never "binary file matches" on
-    # stderr with exit 0), and a grep exit >= 2 (it could not scan) withholds
-    # exactly like a match.
-    INV_OUT="$(mktemp)"
-    INV_SCAN="$(mktemp)"
-    INV_HITF="$(mktemp)"
+    # FAIL-CLOSED, ALSO ON THE SCANNER. Every scan runs on a copy with the
+    # control characters stripped, as `LC_ALL=C grep -a` (text, bytewise —
+    # never "binary file matches" with exit 0), on a FILE into a FILE, never
+    # -q on a pipe: nothing can SIGPIPE, grep's own exit status is the one
+    # read. Both streams are scanned before anything prints, and a grep exit
+    # >= 2 (it could not scan) withholds EVERYTHING, both streams.
+    INV_DIR="$(mktemp -d)"
+    trap 'rm -rf "$INV_DIR"' EXIT
+    # inv_scan RAW — RAW's derived files: .strip (control characters gone),
+    # .ctrl (per line, one `C` per control character, nothing else), and
+    # .tp/.u32/.s40 (the line numbers each pattern hits). Returns the worst
+    # grep exit status >= 2, else 0.
+    inv_scan() {
+      local raw="$1" g worst=0 tag re
+      LC_ALL=C tr -d '\000-\011\013-\037\177' < "$raw" > "$raw.strip"
+      LC_ALL=C tr -cd '\000-\037\177' < "$raw" | LC_ALL=C tr '\000-\011\013-\037\177' 'C' > "$raw.ctrl"
+      LC_ALL=C sed -E 's/[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}/<uuid>/g' \
+        "$raw.strip" > "$raw.scan"
+      for tag in tp u32 s40; do
+        case "$tag" in
+          tp) re='(bpk|bpapp|bppat|bplt|bpts|bpshare|bp_admin)_[A-Za-z0-9_-]{8,}' ;;
+          u32) re='[A-Za-z0-9_+-]{32,}' ;;
+          s40) re='[A-Za-z0-9+/]{40,}' ;;
+        esac
+        g=0
+        LC_ALL=C grep -anE "$re" "$raw.scan" > "$raw.hit" 2>/dev/null || g=$?
+        [ "$g" -le 1 ] || { [ "$g" -le "$worst" ] || worst=$g; }
+        cut -d: -f1 "$raw.hit" > "$raw.$tag"
+      done
+      rm -f "$raw.scan" "$raw.hit"
+      return "$worst"
+    }
+    # inv_print RAW LABEL — RAW through the guard; LABEL is `section` or
+    # `stderr`. Writes "<lines> <withheld>" to RAW.count. Reads the hit
+    # files as line numbers only, and the .strip copy only for a CLEAN line
+    # (no control character, so .strip == the raw line). It walks to the
+    # longer of .strip and .ctrl, so a trailing line that was nothing but
+    # control characters still gets its marker.
+    inv_print() {
+      LC_ALL=C awk -v label="$2" -v cf="$1.count" '
+        FILENAME == ARGV[1] { tp[$0] = 1; next }
+        FILENAME == ARGV[2] { u32[$0] = 1; next }
+        FILENAME == ARGV[3] { s40[$0] = 1; next }
+        FILENAME == ARGV[4] { cc[FNR] = length($0); nc = FNR; next }
+        { line[FNR] = $0; ns = FNR }
+        END {
+          n = (ns > nc ? ns : nc); w = 0; sec = "pre"
+          for (i = 1; i <= n; i++) {
+            c = cc[i] + 0; r = ""
+            if (c > 0) r = r ",ctrl"
+            if (i in u32) r = r ",b64url32"
+            if (i in s40) r = r ",b64std40"
+            if (i in tp) r = r ",tokenprefix"
+            if (r == "") {
+              print line[i]
+              if (label == "section" && line[i] ~ /^== [0-9]\./) sec = substr(line[i], 4, 1)
+              continue
+            }
+            w++
+            printf "SECRET-GUARD: line %d withheld (%s; len %d; ctrl %d; reasons: %s)\n", \
+              i, (label == "stderr" ? "stderr" : "section " sec), length(line[i]) + c, c, substr(r, 2)
+          }
+          print n " " w > cf
+        }' "$1.tp" "$1.u32" "$1.s40" "$1.ctrl" "$1.strip"
+    }
     inv_rc=0
     # shellcheck disable=SC2016 # $(cat) must expand on guerrilla, not here
     $SSH "root@${GUERRILLA_HOST}" 'bash -c "$(cat)" guerrilla-operator-inventory' \
-      < scripts/cp-ops-operator-inventory.remote.sh > "$INV_OUT" 2>&1 || inv_rc=$?
-    INV_CTRL=$(LC_ALL=C tr -d '\n' < "$INV_OUT" | LC_ALL=C tr -cd '\000-\037\177' | wc -c | tr -d ' ')
-    LC_ALL=C tr -d '\000-\011\013-\037\177' < "$INV_OUT" \
-      | sed -E 's/[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}/<uuid>/g' \
-      > "$INV_SCAN"
-    # grep -n on a FILE into a FILE, never -q on a pipe: nothing here can
-    # SIGPIPE, and grep's own exit status is the one read.
-    inv_grep=0
-    LC_ALL=C grep -anE '(bpk|bpapp|bppat|bplt|bpts|bpshare|bp_admin)_[A-Za-z0-9_-]{8,}|[A-Za-z0-9_+-]{32,}|[A-Za-z0-9+/]{40,}' \
-      "$INV_SCAN" > "$INV_HITF" 2>/dev/null || inv_grep=$?
-    INV_HITS=$(cut -d: -f1 "$INV_HITF" | tr '\n' ' ')
-    inv_why=""
-    [ "$INV_CTRL" = 0 ] || inv_why="${inv_why}${INV_CTRL} control character(s) in the output; "
-    [ "$inv_grep" -le 1 ] || inv_why="${inv_why}the scan itself failed (grep exit $inv_grep); "
-    [ -z "$INV_HITS" ] || inv_why="${inv_why}line(s) ${INV_HITS}match a token/base64 pattern; "
-    if [ -n "$inv_why" ]; then
-      echo "SECRET-GUARD: output withheld — ${inv_why%; }"
-      rm -f "$INV_OUT" "$INV_SCAN" "$INV_HITF"
+      < scripts/cp-ops-operator-inventory.remote.sh > "$INV_DIR/out" 2> "$INV_DIR/err" || inv_rc=$?
+    inv_g=0
+    inv_scan "$INV_DIR/out" || inv_g=$?
+    inv_scan "$INV_DIR/err" || { inv_ge=$?; [ "$inv_ge" -le "$inv_g" ] || inv_g=$inv_ge; }
+    if [ "$inv_g" -ge 2 ]; then
+      echo "SECRET-GUARD: output withheld — the scan itself failed (grep exit $inv_g); nothing printed, stdout or stderr"
       exit 1
     fi
-    cat "$INV_OUT"
-    rm -f "$INV_OUT" "$INV_SCAN" "$INV_HITF"
+    inv_print "$INV_DIR/out" section
+    read -r inv_n_out inv_w_out < "$INV_DIR/out.count"
+    if [ -s "$INV_DIR/err" ]; then
+      echo "== stderr (ssh and the remote body; line numbers count from 1 again) =="
+      inv_print "$INV_DIR/err" stderr
+    else
+      echo "0 0" > "$INV_DIR/err.count"
+    fi
+    read -r inv_n_err inv_w_err < "$INV_DIR/err.count"
+    if [ $((inv_w_out + inv_w_err)) -gt 0 ]; then
+      echo "SECRET-GUARD: $((inv_w_out + inv_w_err)) line(s) withheld (stdout $inv_w_out of $inv_n_out, stderr $inv_w_err of $inv_n_err); remote exit $inv_rc"
+      exit 1
+    fi
     exit "$inv_rc"
     ;;
   grant-forever)
