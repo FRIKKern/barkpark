@@ -541,7 +541,7 @@ jobs:
     # scripts/cloud-path-escape-check.sh's CLOUD_PATHS, which is what this
     # `if:` resolves through. Losing it would silently drop the drift guard.
     if: needs.changes.outputs.cloud == 'true'
-    runs-on: ${{ vars.BARKPARK_LINUX_RUNNER_HEAVY == 'colima' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted","linux","ARM64","studio-linux"]') || 'ubuntu-latest' }}
+    runs-on: ubuntu-latest # Hosted until #36402 (Postgres in the Colima image; no Docker socket on Colima).
     outputs:
       # REFUSED when the migration-version reader could not measure — see the
       # channel note at that step. Read by `cloud-gate` as V_TEST.
@@ -557,8 +557,7 @@ jobs:
           POSTGRES_PASSWORD: postgres
           POSTGRES_DB: barkpark_cloud_test
         ports:
-          # Jobs share the Colima Docker host. Bind a free loopback port.
-          - 127.0.0.1::5432
+          - 5432:5432
         # --health-interval 2s, not the 10s default: `Waiting for all services
         # to be ready` was measured at 15.5 s (elixir Test) and 13.6 s (cloud
         # test) while pg_isready answers in ~3 s — that wait is poll
@@ -574,16 +573,9 @@ jobs:
       LANG: C.UTF-8
       LC_ALL: C.UTF-8
       MIX_ENV: test
+      DATABASE_URL: ecto://postgres:postgres@localhost:5432/barkpark_cloud_test
     steps:
       - uses: actions/checkout@v7
-
-      - name: Set the mapped Postgres port
-        env:
-          POSTGRES_PORT: ${{ job.services.postgres.ports['5432'] }}
-        run: |
-          : "${POSTGRES_PORT:?Postgres service has no mapped port}"
-          echo "PGPORT=$POSTGRES_PORT" >> "$GITHUB_ENV"
-          echo "DATABASE_URL=ecto://postgres:postgres@localhost:$POSTGRES_PORT/barkpark_cloud_test" >> "$GITHUB_ENV"
 
       - name: Set ImageOS for setup-beam on self-hosted
         if: runner.environment == 'self-hosted'
@@ -727,7 +719,7 @@ jobs:
     name: Cloud reader-corpus census
     needs: changes
     if: needs.changes.outputs.census == 'true' && needs.changes.outputs.cloud != 'true'
-    runs-on: ${{ vars.BARKPARK_LINUX_RUNNER_HEAVY == 'colima' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted","linux","ARM64","studio-linux"]') || 'ubuntu-latest' }}
+    runs-on: ubuntu-latest # Hosted until #36402 (Postgres in the Colima image; no Docker socket on Colima).
     defaults:
       run:
         working-directory: cloud
@@ -751,22 +743,14 @@ jobs:
           --health-timeout 5s
           --health-retries 5
         ports:
-          # Jobs share the Colima Docker host. Bind a free loopback port.
-          - 127.0.0.1::5432
+          - 5432:5432
     env:
       LANG: C.UTF-8
       LC_ALL: C.UTF-8
       MIX_ENV: test
+      DATABASE_URL: ecto://postgres:postgres@localhost:5432/barkpark_cloud_test
     steps:
       - uses: actions/checkout@v7
-
-      - name: Set the mapped Postgres port
-        env:
-          POSTGRES_PORT: ${{ job.services.postgres.ports['5432'] }}
-        run: |
-          : "${POSTGRES_PORT:?Postgres service has no mapped port}"
-          echo "PGPORT=$POSTGRES_PORT" >> "$GITHUB_ENV"
-          echo "DATABASE_URL=ecto://postgres:postgres@localhost:$POSTGRES_PORT/barkpark_cloud_test" >> "$GITHUB_ENV"
 
       - name: Set ImageOS for setup-beam on self-hosted
         if: runner.environment == 'self-hosted'
