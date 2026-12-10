@@ -336,7 +336,7 @@ section "NO LIST OF CONTEXT NAMES LIVES IN THE SCRIPT BODY"
 # The label must come from the spec at run time. A required context name spelled
 # out in the EXECUTABLE part of the script is the failure mode this arm exists
 # to catch. Full-line comments are stripped first and deliberately so: the
-# header documents which four workflows render the required four today, and
+# header explains how workflow files are matched to required contexts, and
 # documenting the derivation is not performing it. Everything that survives the
 # strip is code.
 BODY="$TMP/rollup-body.sh"

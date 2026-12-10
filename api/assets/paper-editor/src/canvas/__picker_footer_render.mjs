@@ -13,7 +13,7 @@
 //
 // No Chromium prints SKIP and exits 0, like __narrow_render.mjs; CI sets BP_REQUIRE_CHROME=1, where a SKIP exits 1.
 
-import { execFileSync } from "node:child_process";
+import { dumpChromeDom } from "../../hosts/chrome-process.mjs";
 import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
@@ -79,14 +79,15 @@ const probe = `
 `;
 
 const TMP = mkdtempSync(join(tmpdir(), "bp-picker-foot-"));
-function measure(width, strings) {
+process.on("exit", () => rmSync(TMP, { recursive: true, force: true }));
+async function measure(width, strings) {
   const file = join(TMP, "case.html");
   const attr = JSON.stringify(strings).replace(/&/g, "&amp;").replace(/"/g, "&quot;");
   writeFileSync(file, `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width"><style>html,body{margin:0}${css}</style><script>window.BP_PAPER_EDITOR_NO_INJECT = true;</script></head><body data-strings="${attr}"><pre id="__out">pending</pre><script src="file://${bundle}"></script><script>${probe}</script></body></html>`);
-  const dom = execFileSync(CHROME, [
-    "--headless", "--disable-gpu", "--no-sandbox", "--hide-scrollbars",
-    `--window-size=${width},900`, "--virtual-time-budget=5000", "--dump-dom", `file://${file}`,
-  ], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"], maxBuffer: 16 * 1024 * 1024 });
+  const dom = await dumpChromeDom(CHROME, [
+    "--disable-gpu", "--no-sandbox", "--hide-scrollbars",
+    `--window-size=${width},900`, "--virtual-time-budget=5000", `file://${file}`,
+  ], { maxBuffer: 16 * 1024 * 1024 });
   const m = dom.match(/RESULT(\{.*?\})<\/pre>/s);
   if (!m) throw new Error("the page produced no RESULT marker");
   return JSON.parse(m[1].replace(/&quot;/g, '"').replace(/&amp;/g, "&").replace(/&lt;/g, "<").replace(/&gt;/g, ">"));
@@ -97,12 +98,12 @@ const rig = tally();
 const check = (name, ok, got) => rig.record(name, ok, JSON.stringify(got));
 
 for (const width of WIDTHS) {
-  const r = measure(width, {});
+  const r = await measure(width, {});
   check(`the viewport is ${width} px`, r.vw === width, r);
   check(`the footer is one line at ${width} px`, r.lines === 1, r);
   check(`the footer's words are not clipped at ${width} px`, !r.clipped, r);
   check(`the picker stays inside a ${width} px viewport`, r.left >= 0 && r.right <= r.vw, r);
-  const long = measure(width, LONG);
+  const long = await measure(width, LONG);
   check(`a host's longer words keep the footer on one line at ${width} px`, long.lines === 1, long);
 }
 

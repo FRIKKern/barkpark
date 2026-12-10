@@ -33,11 +33,9 @@
 #
 # THE EXCLUSION IS LOAD-BEARING AND IS A NAMED CONSTANT
 #
-# Branch protection requires four contexts. One of them — `PR references an
-# active task` — is PR-scoped and never re-runs after the merge, so a
-# four-context watch reds even the KNOWN-GREEN sha f4abf4369 on a MISSING row:
-# a permanent false red, muted within a day. It is excluded BY NAME below, so
-# the exclusion is auditable rather than an inline filter nobody can find.
+# The task gate and Barkdown parity gate have no automatic push trigger.
+# Including them in the watch would report MISSING on main after a merge.
+# Both contexts are excluded by name below.
 #
 # THE ROSTER IS DERIVED LIVE, AND UNCLASSIFIED NAMES ARE A FAULT
 #
@@ -184,11 +182,11 @@ WATCHED_CONTEXTS="Cloud gate
 Console gate
 Elixir gate"
 
-# EXCLUDED: required contexts that are PR-scoped by construction and can never
-# render post-merge. Named, one per line, with the reason in the comment above.
+# EXCLUDED: required contexts without automatic post-merge runs. Named one
+# per line, with the reason in the comment above.
 # Adding a row here is a DECISION and shows up in a diff; an inline filter would
 # not.
-EXCLUDED_CONTEXTS="PR references an active task"
+EXCLUDED_CONTEXTS=$'Barkdown parity gate\nPR references an active task'
 
 PROTECTION_FILE=""
 CHECK_RUNS_FILE=""

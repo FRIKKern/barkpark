@@ -53,8 +53,14 @@
 
   function byId(id) {
     var found = pane().querySelectorAll("[id]");
-    for (var i = 0; i < found.length; i++) if (found[i].id === id) return found[i];
-    return null;
+    var escaped = null;
+    for (var i = 0; i < found.length; i++) {
+      var candidate = found[i].id;
+      if (candidate === id) return found[i];
+      // Desk field ids escape punctuation within a literal field name.
+      if (!escaped && candidate.replace(/%(?:25|2E|5B|5D)/g, decodeURIComponent) === id) escaped = found[i];
+    }
+    return escaped;
   }
 
   function shown(el) {

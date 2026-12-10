@@ -33,9 +33,7 @@ name: search-template-gates
 # to loosen the gate. It stays fail-closed on unproven commands on purpose.
 #
 # NOTE: this workflow is ADVISORY. It reds its own check-run on failure; it
-# cannot stop a merge, because branch protection's required set on main is
-# exactly ["Elixir gate", "PR references an active task", "Cloud gate",
-# "Console gate"] and nothing here is among them.
+# cannot stop a merge, because its checks are outside the required set in .github/required-checks.json.
 #
 # WHY THERE IS A push:main ARM (added 2026-09-05, task-bc9fe6dc29d0b979).
 # Until now this file declared `on: pull_request` ONLY, so `gh run list

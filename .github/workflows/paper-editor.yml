@@ -500,6 +500,9 @@ jobs:
           fi
           echo "BP_CHROME=$bin" >> "$GITHUB_ENV"
 
+      - name: Verify Chrome teardown on crashes and signals
+        run: BP_CHROME="$BP_CHROME" node --test hosts/chrome-failure.mjs
+
       - name: Render the sweep at 390px and 320px
         run: |
           set -uo pipefail

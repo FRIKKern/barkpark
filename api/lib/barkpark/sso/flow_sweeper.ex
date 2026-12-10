@@ -2,12 +2,11 @@ defmodule Barkpark.Sso.FlowSweeper do
   @moduledoc """
   Deletes expired rows from `sso_flows`.
 
-  A started OIDC or social sign-in stores one row that expires after 10
-  minutes. The callback deletes the row it takes, and `Flow.put/3` deletes
-  expired rows when the next sign-in starts. A sign-in that is started and
-  never finished on an instance where nobody signs in afterwards stays in the
-  table. This worker removes it. The row holds an encrypted PKCE verifier, so
-  it should not outlive its expiry.
+  OIDC and social sign-in rows expire after 10 minutes and may hold an
+  encrypted PKCE verifier. SAML request and finish rows hold sealed context
+  and expire after 5 minutes and 60 seconds, respectively. Callbacks and SAML
+  finish delete rows on use. New flows delete expired rows on insert. This
+  worker sweeps expired rows even when nobody signs in again.
 
   It runs every 10 minutes from the Oban crontab on the `default` queue. One
   tick deletes at most `limit * @max_passes` rows; the oldest go first and the

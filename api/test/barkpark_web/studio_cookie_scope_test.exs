@@ -1,7 +1,9 @@
 defmodule BarkparkWeb.StudioCookieScopeTest do
   @moduledoc """
-  Every cookie Studio sets is host-only `__Host-`, `Secure`, `Path=/` and
-  `SameSite=Strict` (Barkifact decision, 2026-12-06).
+  Studio cookies are host-only `__Host-`, `Secure`, `Path=/` and
+  `SameSite=Strict` (Barkifact decision,
+  `docs/decisions/0012-barkifact-cookie-scope.md`). The SAML finish binding is
+  the named exception with `SameSite=Lax`.
 
   Barkifact pages run on `<page>.media.<host>`, the same SITE as Studio. A
   cookie set wider than this (a `Domain=`, `SameSite=Lax` or `None`, a cookie
@@ -14,7 +16,7 @@ defmodule BarkparkWeb.StudioCookieScopeTest do
   use BarkparkWeb.ConnCase, async: false
 
   alias Barkpark.Auth
-  alias BarkparkWeb.Endpoint
+  alias BarkparkWeb.{Endpoint, SamlFixtures}
 
   @token "test-cookie-scope-token-0123456789abcdef"
 
@@ -45,15 +47,29 @@ defmodule BarkparkWeb.StudioCookieScopeTest do
     {String.trim(name), Map.new(pairs)}
   end
 
-  defp assert_host_only_strict!(raw) do
+  defp assert_studio_cookie!(raw) do
     {name, a} = attrs(raw)
     assert String.starts_with?(name, "__Host-"), "cookie #{name} has no __Host- prefix: #{raw}"
     assert a["secure"] == true, "cookie #{name} is not Secure: #{raw}"
     assert a["path"] == "/", "cookie #{name} is not Path=/: #{raw}"
     refute Map.has_key?(a, "domain"), "cookie #{name} carries a Domain: #{raw}"
 
-    assert String.downcase(to_string(a["samesite"])) == "strict",
-           "cookie #{name} is not SameSite=Strict: #{raw}"
+    case name do
+      "__Host-bp_saml_bind" ->
+        assert a["max-age"] in ["0", "300"]
+        assert is_binary(a["expires"])
+
+        assert Map.drop(a, ["expires", "max-age"]) == %{
+                 "path" => "/",
+                 "secure" => true,
+                 "httponly" => true,
+                 "samesite" => "Lax"
+               }
+
+      _ ->
+        assert String.downcase(to_string(a["samesite"])) == "strict",
+               "cookie #{name} is not SameSite=Strict: #{raw}"
+    end
   end
 
   test "the session options themselves are host-only and Strict over HTTPS" do
@@ -87,22 +103,83 @@ defmodule BarkparkWeb.StudioCookieScopeTest do
       |> post("/logout")
 
     all = login_cookies ++ set_cookies(studio) ++ set_cookies(login_form) ++ set_cookies(logout)
-    Enum.each(all, &assert_host_only_strict!/1)
+    Enum.each(all, &assert_studio_cookie!/1)
+  end
+
+  test "a rejected SAML finish only clears the host-only binding cookie", %{conn: conn} do
+    resp = get(conn, "/v1/auth/saml/no-saml-connection/finish")
+    assert resp.status == 401
+    assert [raw] = set_cookies(resp)
+    assert {"__Host-bp_saml_bind", %{"max-age" => "0"}} = attrs(raw)
+    assert_studio_cookie!(raw)
+  end
+
+  test "SAML start sets only the host-only Lax binding cookie", %{conn: conn} do
+    slug = "saml-start-cookie-scope"
+    idp = SamlFixtures.idp()
+    SamlFixtures.setup_connection(slug, idp.cert_pem)
+
+    resp = get(conn, "/v1/auth/saml/#{slug}/start")
+    assert redirected_to(resp, 302)
+    assert [raw] = set_cookies(resp)
+    assert {"__Host-bp_saml_bind", %{"max-age" => "300"}} = attrs(raw)
+    assert_studio_cookie!(raw)
+  end
+
+  test "successful SAML sign-in sets only the binding and Strict session cookies", %{conn: conn} do
+    slug = "saml-cookie-scope"
+    idp = SamlFixtures.idp()
+    SamlFixtures.setup_connection(slug, idp.cert_pem, %{allow_idp_initiated: true})
+
+    acs =
+      post(conn, "/v1/auth/saml/#{slug}/acs", %{
+        "SAMLResponse" =>
+          SamlFixtures.signed_response(slug, "editor@example.com", idp.key, idp.cert_der)
+      })
+
+    finish_path = redirected_to(acs, 303)
+    binding_name = "__Host-bp_saml_bind"
+
+    finish =
+      acs
+      |> recycle_scoped()
+      |> put_req_header("accept", "text/html")
+      |> get(finish_path)
+
+    assert redirected_to(finish, 302) == "/studio"
+
+    {acs_cookies, finish_cookies} = {set_cookies(acs), set_cookies(finish)}
+    Enum.each(acs_cookies ++ finish_cookies, &assert_studio_cookie!/1)
+
+    assert [{^binding_name, %{"max-age" => "300"}}] = Enum.map(acs_cookies, &attrs/1)
+
+    assert [
+             {^binding_name, %{"max-age" => "0"}},
+             {"__Host-bp_session", %{"samesite" => "Strict"}}
+           ] = finish_cookies |> Enum.map(&attrs/1) |> Enum.sort()
   end
 
   test "the check can fail: a Lax or Domain cookie is caught" do
     assert_raise ExUnit.AssertionError, fn ->
-      assert_host_only_strict!("__Host-bp_session=x; path=/; secure; HttpOnly; SameSite=Lax")
+      assert_studio_cookie!("__Host-bp_session=x; path=/; secure; HttpOnly; SameSite=Lax")
     end
 
     assert_raise ExUnit.AssertionError, fn ->
-      assert_host_only_strict!(
+      assert_studio_cookie!(
         "__Host-bp_session=x; path=/; domain=.barkpark.cloud; secure; SameSite=Strict"
       )
     end
 
     assert_raise ExUnit.AssertionError, fn ->
-      assert_host_only_strict!("bp_session=x; path=/; secure; SameSite=Strict")
+      assert_studio_cookie!("bp_session=x; path=/; secure; SameSite=Strict")
+    end
+
+    for name <- ["__Host-other", "__Host-bp_saml_bind"] do
+      assert_raise ExUnit.AssertionError, fn ->
+        assert_studio_cookie!(
+          "#{name}=x; path=/; secure; HttpOnly; SameSite=Lax; max-age=301; expires=Thu, 10 Dec 2026 00:00:00 GMT"
+        )
+      end
     end
   end
 end

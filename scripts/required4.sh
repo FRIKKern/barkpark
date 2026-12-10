@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# required4.sh <pr> [owner/repo] — the required four, BY NAME, PRESENCE FIRST.
+# required4.sh <pr> [owner/repo] — required contexts, BY NAME, PRESENCE FIRST.
 #
 # WHY THIS EXISTS. Main spent the whole round reading the required four with:
 #     [.statusCheckRollup[]|select(.name==<one of four>)|.conclusion] | join(",")
@@ -34,7 +34,7 @@ set -uo pipefail
 # that its interpreter and helpers exist, and that the fault this tool was WRITTEN for still
 # cannot get past it: on #18322 a row-COUNTING read printed SUCCESS,SUCCESS,SUCCESS,SUCCESS
 # from TWO `PR references an active task` rows while `Elixir gate` had rendered NO ROW AT ALL.
-# Arm "dup rows never make 4/4" replays exactly that rollup. Arm "all four green" is its
+# Arm "dup rows never make 5/5" replays that duplicate-row shape. Arm "all five green" is its
 # CONTROL: without it a tool that refused everything would pass the arm that matters.
 _R4_SELF="${BASH_SOURCE[0]}"; case "$_R4_SELF" in */*) _R4_DIR="${_R4_SELF%/*}";; *) _R4_DIR=".";; esac
 _R4_DIR=$(cd "$_R4_DIR" 2>/dev/null && pwd) || _R4_DIR="."
@@ -67,17 +67,20 @@ exit 1
 STUB
   chmod +x "$d/bin/gh"
   _row(){ printf '{"name":"%s","status":"%s","conclusion":"%s","startedAt":"2026-01-01T00:00:0%s Z"}' "$1" "$2" "$3" "${4:-0}"; }
-  # A: all four rendered, concluded, SUCCESS.
-  printf '{"statusCheckRollup":[%s,%s,%s,%s]}' \
+  # A: all five rendered, concluded, SUCCESS.
+  printf '{"statusCheckRollup":[%s,%s,%s,%s,%s]}' \
+    "$(_row 'Barkdown parity gate' COMPLETED SUCCESS)" \
     "$(_row 'Cloud gate' COMPLETED SUCCESS)" "$(_row 'Console gate' COMPLETED SUCCESS)" \
     "$(_row 'Elixir gate' COMPLETED SUCCESS)" "$(_row 'PR references an active task' COMPLETED SUCCESS)" > "$d/a.json"
-  # B: THE #18322 SHAPE — Elixir gate absent, the task gate rendered TWICE. Four SUCCESS rows.
-  printf '{"statusCheckRollup":[%s,%s,%s,%s]}' \
+  # B: Elixir gate absent and the task gate rendered twice, giving five SUCCESS rows.
+  printf '{"statusCheckRollup":[%s,%s,%s,%s,%s]}' \
+    "$(_row 'Barkdown parity gate' COMPLETED SUCCESS)" \
     "$(_row 'Cloud gate' COMPLETED SUCCESS)" "$(_row 'Console gate' COMPLETED SUCCESS)" \
     "$(_row 'PR references an active task' COMPLETED SUCCESS 1)" \
     "$(_row 'PR references an active task' COMPLETED SUCCESS 2)" > "$d/b.json"
   # C: a row that RENDERED but has NOT CONCLUDED is a WAIT, never a failure.
-  printf '{"statusCheckRollup":[%s,%s,%s,%s]}' \
+  printf '{"statusCheckRollup":[%s,%s,%s,%s,%s]}' \
+    "$(_row 'Barkdown parity gate' COMPLETED SUCCESS)" \
     "$(_row 'Cloud gate' IN_PROGRESS '')" "$(_row 'Console gate' COMPLETED SUCCESS)" \
     "$(_row 'Elixir gate' COMPLETED SUCCESS)" "$(_row 'PR references an active task' COMPLETED SUCCESS)" > "$d/c.json"
 
@@ -89,9 +92,9 @@ STUB
     if [ -n "$bad" ]; then case "$out" in *"$bad"*) _no "$lbl" "output CONTAINS the forbidden [$bad]"; return;; esac; fi
     _ok "$lbl" "$(printf '%s\n' "$out" | grep -m1 '^VERDICT')"
   }
-  _arm "all four green"        "$d/a.json" 0 "VERDICT: 4/4"
-  _arm "dup rows never make 4/4" "$d/b.json" 1 "Elixir gate: ABSENT" "VERDICT: 4/4"
-  _arm "pending is not failing" "$d/c.json" 1 "Cloud gate: PENDING" "VERDICT: 4/4"
+  _arm "all five green"        "$d/a.json" 0 "VERDICT: 5/5"
+  _arm "dup rows never make 5/5" "$d/b.json" 1 "Elixir gate: ABSENT" "VERDICT: 5/5"
+  _arm "pending is not failing" "$d/c.json" 1 "Cloud gate: PENDING" "VERDICT: 5/5"
   # Fail-closed: an unreadable rollup must REFUSE, never render a count it did not measure.
   out=$(cd "$d" && PATH="$d/bin:$PATH" R4_DEAD=1 bash "$_R4_SELF" 42 acme/widget 2>&1); rc=$?
   case "$rc:$out" in
@@ -108,14 +111,15 @@ STUB
 
 PR="${1:?usage: required4.sh <pr> [owner/repo]}"
 REPO="${2:-FRIKKern/barkpark}"
+REQUIRED='["Barkdown parity gate","Cloud gate","Console gate","Elixir gate","PR references an active task"]'
+REQUIRED_COUNT=$(jq length <<< "$REQUIRED")
 J=$(gh pr view "$PR" --repo "$REPO" --json statusCheckRollup 2>&1) || {
   echo "CANNOT READ: rollup unreadable for #$PR"; exit 3; }
 printf '%s' "$J" | jq -e '.statusCheckRollup|type=="array"' >/dev/null 2>&1 || {
   echo "CANNOT READ: rollup is not an array — refusing to render a verdict"; exit 3; }
 
-printf '%s' "$J" | jq -r '
-  ["Cloud gate","Console gate","Elixir gate","PR references an active task"] as $req
-  | (.statusCheckRollup // []) as $all
+printf '%s' "$J" | jq -r --argjson req "$REQUIRED" --argjson total "$REQUIRED_COUNT" '
+  (.statusCheckRollup // []) as $all
   | ($all|length) as $n
   | ($req | map(. as $name
       | ($all | map(select(.name==$name))
@@ -133,19 +137,15 @@ printf '%s' "$J" | jq -r '
     ($rows[] | "  \(.name): \(.state)"),
     "",
     (($absent + $pending) as $waiting
-      | (4 - $green - $waiting) as $red
-      | if $green == 4 then "VERDICT: 4/4 — all four RENDERED, CONCLUDED and SUCCESS"
+      | ($total - $green - $waiting) as $red
+      | if $green == $total then "VERDICT: \($green)/\($total) — all RENDERED, CONCLUDED and SUCCESS"
         elif $waiting > 0 and $red == 0
-          then "VERDICT: \($green)/4 GREEN, \($absent) NOT RENDERED, \($pending) PENDING — NOT MERGEABLE, and NOTHING HAS FAILED"
+          then "VERDICT: \($green)/\($total) GREEN, \($absent) NOT RENDERED, \($pending) PENDING — NOT MERGEABLE, and NOTHING HAS FAILED"
         elif $waiting > 0
-          then "VERDICT: \($green)/4 GREEN, \($absent) NOT RENDERED, \($pending) PENDING, \($red) CONCLUDED NOT-GREEN"
-        else "VERDICT: \($green)/4 — all four concluded, \($red) NOT GREEN" end)'
-printf '%s' "$J" | jq -e '
-  ["Cloud gate","Console gate","Elixir gate","PR references an active task"]
-  | all(. as $n | ($n|length)>0)' >/dev/null
-G=$(printf '%s' "$J" | jq -r '
-  ["Cloud gate","Console gate","Elixir gate","PR references an active task"] as $req
-  | (.statusCheckRollup // []) as $all
+          then "VERDICT: \($green)/\($total) GREEN, \($absent) NOT RENDERED, \($pending) PENDING, \($red) CONCLUDED NOT-GREEN"
+        else "VERDICT: \($green)/\($total) — all concluded, \($red) NOT GREEN" end)'
+G=$(printf '%s' "$J" | jq -r --argjson req "$REQUIRED" '
+  (.statusCheckRollup // []) as $all
   | [$req[] | . as $name | ($all|map(select(.name==$name))|sort_by(.startedAt // .completedAt // "")|last)
      | select(. != null and .conclusion=="SUCCESS")] | length')
 # ---------------------------------------------------------------------------
@@ -175,7 +175,7 @@ probe_absent() {
   [ -n "$sha" ] && [ -n "$br" ] || return 0
   echo ""
   echo "ABSENT-PROBE (workflow runs + jobs, never the rollup) — head ${sha:0:9}"
-  for wf in cloud elixir console-harness pr-task-gate; do
+  for wf in barkdown-parity cloud elixir console-harness pr-task-gate; do
     local line
     line=$(gh run list --repo "$repo" --workflow "$wf.yml" --branch "$br" --limit 30 \
              --json databaseId,status,conclusion,headSha \
@@ -195,5 +195,5 @@ probe_absent() {
 
 probe_absent "$@"
 
-[ "$G" = "4" ] && exit 0 || exit 1
+[ "$G" = "$REQUIRED_COUNT" ] && exit 0 || exit 1
 

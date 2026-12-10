@@ -299,11 +299,12 @@ defmodule Barkpark.Content do
     do: Lifecycle.publish_document(published_doc_id, type, dataset, opts)
 
   @doc """
-  Write and implicitly publish a draft in one transaction. A refusal rolls
-  back the draft write, including any change to an existing draft.
-  If publishing is refused inside a caller's transaction, that transaction rolls back.
+  Build and implicitly publish a document in one transaction, preserving any
+  stored draft. The callback builds the document with `Writer.build_document/4`.
+  An optional `:in_txn_after_publish` callback receives the published document
+  in the same transaction. A publish refusal or callback error rolls it back.
   """
-  defdelegate write_and_publish(id, type, dataset, opts, write), to: Lifecycle
+  defdelegate write_and_publish(id, type, dataset, opts, build), to: Lifecycle
 
   @doc """
   Publish a draft built by `Writer.build_document/4` without storing it.

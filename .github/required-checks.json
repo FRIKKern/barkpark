@@ -23,6 +23,10 @@
       "strict": false,
       "checks": [
         {
+          "context": "Barkdown parity gate",
+          "app_id": 15368
+        },
+        {
           "context": "Cloud gate",
           "app_id": 15368
         },
@@ -58,7 +62,7 @@
     },
     {
       "context": "Absent required-context census",
-      "reason": "S4 STRUCTURALLY ABSENT ON EVERY PR HEAD: absent-context-census.yml job `absent-context-census` runs on `schedule`, `workflow_run` (completed: elixir, cloud, console-harness, pr-task-gate) and `workflow_dispatch` only, never on pull_request — its header's reason 2 and absent-context-census.test.sh §7 forbid a pull_request trigger — and a schedule or workflow_run run executes on the default branch, so this name renders on MAIN commits and on no pull-request head. MEASURED 2026-09-23: rendered on 571cf6c9f (main) by schedule run 35892264098. It censuses absent required contexts across every open head and reports through its own failure; it certifies nothing about a PR. ADDED BY HAND 2026-09-23 (task-a0abaae6f64c0a9c): the name was already renderable on main heads four times a day and carried no row; the workflow_run leg added in the same change makes it render on main heads several times an hour, where the census clause of scripts/required-checks-verify.sh samples. Acknowledged with `--expect-unrendered` in scripts/required-checks.test.sh's ACK_EX: the frozen fixture pair predates the workflow."
+      "reason": "S4 STRUCTURALLY ABSENT ON EVERY PR HEAD: absent-context-census.yml job `absent-context-census` runs on `schedule`, `workflow_run` (completed: Barkdown parity, elixir, cloud, console-harness, pr-task-gate) and `workflow_dispatch` only, never on pull_request — its header's reason 2 and absent-context-census.test.sh §7 forbid a pull_request trigger — and a schedule or workflow_run run executes on the default branch, so this name renders on MAIN commits and on no pull-request head. MEASURED 2026-09-23: rendered on 571cf6c9f (main) by schedule run 35892264098. It censuses absent required contexts across every open head and reports through its own failure; it certifies nothing about a PR. ADDED BY HAND 2026-09-23 (task-a0abaae6f64c0a9c): the name was already renderable on main heads four times a day and carried no row; the workflow_run leg added in the same change makes it render on main heads several times an hour, where the census clause of scripts/required-checks-verify.sh samples. Acknowledged with `--expect-unrendered` in scripts/required-checks.test.sh's ACK_EX: the frozen fixture pair predates the workflow."
     },
     {
       "context": "Census cadence (hold, re-arm)",
@@ -175,6 +179,10 @@
     {
       "context": "PR task gate self-test",
       "reason": "S7 EXCLUDED BY DECISION: and it must NEVER be promoted: pr-task-gate.yml job `pr-task-gate-selftest` is the hermetic harness for `PR references an active task` — the only required context any guard script in this repo publishes — and the workflow's own comment records why the harness is deliberately NOT a `needs:` of that gate: GitHub counts a `skipped` conclusion as SATISFYING a required context (D19), so wiring the harness upstream would let a RED harness turn the gate itself into a green required check. Requiring the harness NAME does not answer that hazard either; it only adds a second red-capable name to branch protection with no authority over what the gate decides. So the safe direction is to CLASSIFY the name here, never to promote it. WHY IT WAS UNCLASSIFIED RATHER THAN OVERLOOKED, and this is a defect in the generator's census, not in anyone's reading: pr-task-gate.yml is `on: pull_request:` with no push arm, while both `generated_from_shas` are main PUSH heads — so neither this name NOR `PR references an active task` renders on the sampled window, and the census is structurally blind to EVERY pull_request-only check name. The required context itself survives only via this file's MERGE-not-overwrite rule. THE CENSUS GAP IS CLOSED, AND THIS ROW STILL OUTRANKS THE DERIVATION (updated 2026-09-11, task-81e94e76691f2089; this sentence previously said an S8 PULL-REQUEST-ONLY stage was tracked as cgsi-bl-pr-task-gate-selftest-unclassified whose SECOND criterion stayed open — #17550 / 951b7c288 landed that stage on 2026-09-11 and the row is closed): scripts/required-checks-generate.sh now carries an S8 PULL-REQUEST-ONLY stage that derives pull_request-only candidates from the workflow SOURCE, so pr-task-gate.yml is no longer invisible to a regeneration. What S8 emits is a STRUCTURAL sentence — this workflow has a pull_request trigger and no branch-head trigger — and the generator's own merge rule lets a COMMITTED row beat a derived S8 one (stage 2 keeps the last row per context except where derived_class is S8, which defers) precisely so the DECISION above — why the name must never be promoted, since GitHub counts a skipped conclusion as satisfying a required context (D19) — is not overwritten by a restatement of the trigger shape. This row is the authority on WHY IT IS NOT REQUIRED; S8 is the authority on WHY IT CANNOT BE SAMPLED. It also restores one of the four names the gofmt row above records as having SILENTLY LEFT this array on a regeneration; the other three (Re-land advisory, Filebase aesthetics gate, Boundary gate) are still unledgered and are NOT claimed by this row. ADDED BY HAND 2026-09-01 (cgsiw-bl-compose-smoke-dispatch-no-ledger-row): no stage can re-derive it from push heads, so the next run REFUSES BY NAME until it is acknowledged with `--expect-unrendered 'PR task gate self-test'`."
+    },
+    {
+      "context": "Cancel superseded PR runs",
+      "reason": "S7 EXCLUDED BY DECISION: supersede-sweep.yml reclaims runner capacity on PR synchronize events. The required Elixir, Cloud, and Console gates judge the current head."
     },
     {
       "context": "Dependabot PRs carry the standing task trailer",
@@ -498,7 +506,7 @@
     },
     {
       "context": "Crown reconcile",
-      "reason": "S4 PATHS-FILTERED: crown-reconcile.yml carries a workflow-level `on: pull_request: paths:` filter (scripts/crown-reconcile.sh, its two harnesses, the workflow itself, .github/required-checks.json and shell-harnesses.yml), so on a PR touching none of them this name is ABSENT — and a required absent context reports 'expected' forever (D18). crown-reconcile.yml job `crown-reconcile` — it reconciles the platform's `platform_deliveries` record against what production is actually serving. The workflow's own header says it MUST NEVER become a required context, and gives the ground: it is a LEVEL check over the live population, not a verdict about one PR head, so all four required contexts (PR-head gates over an ephemeral CI database) structurally cannot express it. That prose is now matched by a row. ADDED 2026-09-06 BY THE CENSUS CLAUSE ITSELF: this name and its harness twin landed between this PR's first sample and its rebase, the clause reddened on them, and the fix was two rows — which is the loop the clause exists to close."
+      "reason": "S4 PATHS-FILTERED: crown-reconcile.yml carries a workflow-level `on: pull_request: paths:` filter (scripts/crown-reconcile.sh, its two harnesses, the workflow itself, .github/required-checks.json and shell-harnesses.yml), so on a PR touching none of them this name is ABSENT — and a required absent context reports 'expected' forever (D18). crown-reconcile.yml job `crown-reconcile` — it reconciles the platform's `platform_deliveries` record against what production is actually serving. The workflow's own header says it MUST NEVER become a required context, and gives the ground: it is a LEVEL check over the live population, not a verdict about one PR head, so the required contexts judge PR heads and cannot express this live-production verdict. That prose is now matched by a row. ADDED 2026-09-06 BY THE CENSUS CLAUSE ITSELF: this name and its harness twin landed between this PR's first sample and its rebase, the clause reddened on them, and the fix was two rows — which is the loop the clause exists to close."
     },
     {
       "context": "Crown reconcile harness",
@@ -866,7 +874,11 @@
     },
     {
       "context": "Barkdown parity rows",
-      "reason": "S4 PATHS-FILTERED: barkdown-parity.yml runs only for Paper editor/PortableDoc paths or manual dispatch. It drives the real Barkdown Electron parity rows against this Barkpark checkout, using Barkdown main by default. Its private-repository read token is optional and absence is explicitly reported; a skipped run is not parity evidence. Keep the job running and review actual row results for Paper integration; requiring this absent context globally would block unrelated PRs."
+      "reason": "S3 SUBSUMED: barkdown-parity.yml job `parity` is a `needs:` of `Barkdown parity gate`. The gate requires the rows to succeed when the dispatcher selects them."
+    },
+    {
+      "context": "Dispatch (Barkdown parity paths)",
+      "reason": "S3 SUBSUMED: barkdown-parity.yml job `changes` is a `needs:` of `Barkdown parity gate`. The gate fails when the dispatcher fails or its output is invalid."
     },
     {
       "context": "Decide (credential + version)",

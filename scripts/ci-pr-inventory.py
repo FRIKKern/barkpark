@@ -2,7 +2,7 @@
 """ci-pr-inventory.py — regenerate the PR-path CI inventory.
 
 WHAT THIS IS FOR. One PR push fans out across every workflow that declares an
-`on: pull_request` trigger. Branch protection blocks on four contexts. This
+`on: pull_request` trigger. The required contexts come from .github/required-checks.json. This
 script derives, per PR-triggered workflow, the three facts a venue decision
 needs -- authority (required / feeds-required / advisory), REAL compute, and
 red rate on main -- and prints a markdown table. The committed table

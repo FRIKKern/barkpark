@@ -31,14 +31,13 @@
 # elsewhere; Stale verdict watch's rc 6 is GitHub transport silence). An
 # operator reading a flat list of failing runs cannot tell either from a
 # merge-blocking red, and a script carrying its own hardcoded list of the
-# required four goes stale against .github/required-checks.json in silence.
+# required contexts goes stale against .github/required-checks.json in silence.
 # So the needles come from the spec at run time:
 # `.protection.required_status_checks.checks[].context`. A workflow is REQUIRED
 # when one of those context strings is a job `name:` value in that file — that
 # is the actual mechanism by which a workflow renders a required check run
-# (verified on main: Cloud gate/cloud.yml, Console gate/console-harness.yml,
-# Elixir gate/elixir.yml, PR references an active task/pr-task-gate.yml, four
-# for four). Move a name between `checks` and `exclusions` in the spec and the
+# (for example, Barkdown parity gate in barkdown-parity.yml).
+# Move a name between `checks` and `exclusions` in the spec and the
 # label for its workflow flips, because nothing here repeats the name.
 #
 # THE GRACE WINDOW, AND WHY A RED ALONE IS NOT A FAILURE

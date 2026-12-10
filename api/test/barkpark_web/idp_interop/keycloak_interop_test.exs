@@ -24,6 +24,7 @@ defmodule BarkparkWeb.KeycloakInteropTest do
   alias Barkpark.{Accounts, Audit, Repo, Tenancy}
   alias Barkpark.Accounts.UserSession
   alias Barkpark.Sso.{Oidc, Saml}
+  alias BarkparkWeb.SamlFixtures
 
   @kc "http://localhost:8081"
   @realm_url "#{@kc}/realms/barkpark"
@@ -31,6 +32,8 @@ defmodule BarkparkWeb.KeycloakInteropTest do
   @username "alice"
   @password "interop-pass"
   @email "alice@interop.example"
+
+  defp follow_saml_finish(acs), do: get(recycle_scoped(acs), redirected_to(acs, 303))
 
   setup do
     case Req.get(@realm_url, retry: false) do
@@ -144,15 +147,17 @@ defmodule BarkparkWeb.KeycloakInteropTest do
     # 2. The "browser" logs in; Keycloak answers with the auto-submit POST
     #    form carrying the signed SAMLResponse.
     saml_response = kc_saml_login(redirect_url)
+    assert signed_request_id(saml_response) == SamlFixtures.authn_request_id(redirect_url)
 
     # 3. Our ACS: XML-dsig verification against the descriptor cert +
-    #    recipient/audience/conditions validation (esaml) + JIT + session.
+    #    recipient/audience/conditions validation (esaml) + JIT.
+    #    The finish GET mints the session.
     acs =
       start
       |> recycle()
       |> post("/v1/auth/saml/#{@slug}/acs", %{"SAMLResponse" => saml_response})
 
-    body = json_response(acs, 201)
+    body = acs |> follow_saml_finish() |> json_response(201)
     assert body["ok"] == true
     assert body["user"]["email"] == @email
     assert is_binary(body["token"])
@@ -160,7 +165,7 @@ defmodule BarkparkWeb.KeycloakInteropTest do
 
   test "SAML: IdP-INITIATED login — the Okta-tile flow, no AuthnRequest at all",
        %{conn: conn, org: org} do
-    create_saml_connection(org)
+    create_saml_connection(org, true)
 
     # The user starts AT the IdP (Keycloak's IdP-initiated SSO URL for our
     # client — the same thing clicking an app tile does) and arrives at our
@@ -170,10 +175,22 @@ defmodule BarkparkWeb.KeycloakInteropTest do
 
     acs = post(conn, "/v1/auth/saml/#{@slug}/acs", %{"SAMLResponse" => saml_response})
 
-    body = json_response(acs, 201)
+    body = acs |> follow_saml_finish() |> json_response(201)
     assert body["ok"] == true
     assert body["user"]["email"] == @email
     assert is_binary(body["token"])
+  end
+
+  test "SAML: IdP-initiated sign-in is refused when disabled", %{conn: conn, org: org} do
+    create_saml_connection(org, false)
+
+    {saml_response, _jar} =
+      kc_saml_login_jar("#{@realm_url}/protocol/saml/clients/barkpark")
+
+    acs = post(conn, "/v1/auth/saml/#{@slug}/acs", %{"SAMLResponse" => saml_response})
+
+    assert json_response(acs, 401)["error"]["details"]["reason"] == "assertion_invalid"
+    refute Accounts.get_user_by_email(@email)
   end
 
   test "SAML: SP-initiated SINGLE LOGOUT kills the live Keycloak session",
@@ -188,6 +205,7 @@ defmodule BarkparkWeb.KeycloakInteropTest do
       start
       |> recycle()
       |> post("/v1/auth/saml/#{@slug}/acs", %{"SAMLResponse" => saml_response})
+      |> follow_saml_finish()
       |> json_response(201)
       |> Map.fetch!("token")
 
@@ -288,7 +306,7 @@ defmodule BarkparkWeb.KeycloakInteropTest do
       |> recycle()
       |> post("/v1/auth/saml/#{@slug}/acs", %{"SAMLResponse" => saml_response})
 
-    body = json_response(acs, 403)
+    body = acs |> follow_saml_finish() |> json_response(403)
     assert body["error"]["code"] == "mfa_enrolment_required"
     refute body["token"]
 
@@ -351,6 +369,25 @@ defmodule BarkparkWeb.KeycloakInteropTest do
     location = header!(resp2, "location")
     query = location |> URI.parse() |> Map.fetch!(:query) |> URI.decode_query()
     {Map.fetch!(query, "code"), Map.fetch!(query, "state")}
+  end
+
+  defp signed_request_id(saml_response) do
+    assert {:ok, doc} = Saml.parse_untrusted_xml(Base.decode64!(saml_response))
+
+    namespaces = [
+      {~c"samlp", :"urn:oasis:names:tc:SAML:2.0:protocol"},
+      {~c"saml", :"urn:oasis:names:tc:SAML:2.0:assertion"}
+    ]
+
+    {:xmlObj, :string, id} =
+      :xmerl_xpath.string(
+        ~c"string(/samlp:Response/saml:Assertion/saml:Subject/saml:SubjectConfirmation/saml:SubjectConfirmationData/@InResponseTo)",
+        doc,
+        namespace: namespaces
+      )
+
+    assert id != [], "Keycloak did not put InResponseTo in SubjectConfirmationData"
+    to_string(id)
   end
 
   # Drive Keycloak's login form for a SAML redirect-binding URL; return the
@@ -443,14 +480,15 @@ defmodule BarkparkWeb.KeycloakInteropTest do
   # The org's SAML connection, trust-anchored on Keycloak's own published
   # descriptor cert — nothing hardcoded, exactly how a real operator pastes
   # IdP metadata. The realm's /protocol/saml endpoint doubles as SSO and SLO.
-  defp create_saml_connection(org) do
+  defp create_saml_connection(org, allow_idp_initiated \\ false) do
     {:ok, c} =
       Saml.create_connection(%{
         organization_id: org.id,
         idp_entity_id: @realm_url,
         idp_sso_url: "#{@realm_url}/protocol/saml",
         idp_slo_url: "#{@realm_url}/protocol/saml",
-        idp_cert_pem: fetch_idp_cert!()
+        idp_cert_pem: fetch_idp_cert!(),
+        allow_idp_initiated: allow_idp_initiated
       })
 
     c

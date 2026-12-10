@@ -231,6 +231,128 @@ defmodule BarkparkWeb.MutateSanityAliasTest do
     refute row("drafts.mixed-list", scope)
   end
 
+  @publish_shape_fields [
+    %{"name" => "website", "type" => "url"},
+    %{"name" => "count", "type" => "number"}
+  ]
+
+  for {field, value, message} <- [
+        {"website", "not a URL", "Not a valid URL"},
+        {"count", "abc", "Must be a number"}
+      ] do
+    @tag extra_fields: @publish_shape_fields
+    test "an explicit publish refuses an invalid #{field} value in a flat schema", %{
+      slug: slug,
+      writer: writer,
+      scope: scope
+    } do
+      assert {:ok, %{fields: fields}} = Content.resolve_schema("note", @dataset, scope)
+      assert Barkpark.Content.SchemaDefinition.flat?(%{"fields" => fields})
+
+      field = unquote(field)
+      value = unquote(value)
+      message = unquote(message)
+      id = "invalid-shape"
+      attrs = Map.put(note(id), field, value)
+      assert post_m(slug, writer, "1", [%{"create" => attrs}]).status == 200
+
+      publish = %{"publish" => %{"id" => id, "type" => "note"}}
+
+      assert %{"code" => "validation_failed", "details" => %{^field => [^message]}} =
+               json_response(post_m(slug, writer, "1", [publish]), 422)["error"]
+
+      refute row(id, scope)
+      assert row("drafts." <> id, scope).content[field] == value
+    end
+  end
+
+  @tag extra_fields: @publish_shape_fields
+  test "an internal publish accepts a relative URL and text in a flat number field", %{
+    scope: scope
+  } do
+    id = "internal-publish-shape"
+    fields = %{"website" => "/about", "count" => "abc"}
+    attrs = Map.merge(note(id), fields)
+    assert {:ok, _draft} = Content.create_document("note", attrs, @dataset, scope)
+
+    assert {:ok, published} = Content.publish_document(id, "note", @dataset, scope)
+    assert Map.take(published.content, Map.keys(fields)) == fields
+    refute row("drafts." <> id, scope)
+  end
+
+  @tag extra_fields: @publish_shape_fields
+  test "a bare dated create refuses a mailto URL", %{slug: slug, writer: writer, scope: scope} do
+    id = "bad-url-direct"
+    attrs = Map.put(note(id), "website", "mailto:a@b.no")
+
+    assert %{
+             "code" => "validation_failed",
+             "details" => %{"website" => ["Does not match allowed protocols/schemes"]}
+           } = json_response(sanity(slug, writer, [%{"create" => attrs}]), 422)["error"]
+
+    refute row(id, scope)
+    refute row("drafts." <> id, scope)
+  end
+
+  @tag extra_fields: @publish_shape_fields
+  test "v1 direct createOrReplace refuses text in a flat number field", %{
+    slug: slug,
+    writer: writer,
+    scope: scope
+  } do
+    id = "bad-number-direct"
+    attrs = Map.put(note(id), "count", "abc")
+    mutation = %{"createOrReplace" => attrs, "publish" => true}
+
+    assert %{"code" => "validation_failed", "details" => %{"count" => ["Must be a number"]}} =
+             json_response(post_m(slug, writer, "1", [mutation]), 422)["error"]
+
+    refute row(id, scope)
+    refute row("drafts." <> id, scope)
+  end
+
+  @tag extra_fields: @publish_shape_fields
+  test "an invalid publish rolls back the other writes in its transaction", %{
+    slug: slug,
+    writer: writer,
+    scope: scope
+  } do
+    id = "invalid-batch-publish"
+    earlier_id = "valid-batch-publish"
+
+    mutations = [
+      %{"createOrReplace" => note(earlier_id), "publish" => true},
+      %{"create" => Map.put(note(id), "website", "/about")},
+      %{"publish" => %{"id" => id, "type" => "note"}}
+    ]
+
+    assert %{"code" => "validation_failed", "details" => %{"website" => ["Not a valid URL"]}} =
+             json_response(post_m(slug, writer, "1", mutations), 422)["error"]
+
+    for rolled_back_id <- [id, earlier_id] do
+      refute row(rolled_back_id, scope)
+      refute row("drafts." <> rolled_back_id, scope)
+    end
+  end
+
+  @tag extra_fields: @publish_shape_fields
+  test "a dated patch can still republish a bad URL and text in a flat number field", %{
+    slug: slug,
+    writer: writer,
+    scope: scope
+  } do
+    id = "patch-shape"
+    attrs = Map.merge(note(id), %{"website" => "https://example.com", "count" => 1})
+    assert sanity(slug, writer, [%{"create" => attrs}]).status == 200
+
+    invalid = %{"website" => "not a URL", "count" => "abc"}
+    patch = %{"id" => id, "set" => invalid}
+    assert sanity(slug, writer, [%{"patch" => patch}]).status == 200
+
+    assert Map.take(row(id, scope).content, Map.keys(invalid)) == invalid
+    refute row("drafts." <> id, scope)
+  end
+
   for {version, flags} <- [{"1", %{"publish" => true}}, {"2025-02-19", %{}}] do
     @tag extra_fields: [
            %{"name" => "summary", "type" => "string", "validation" => %{"required" => true}}

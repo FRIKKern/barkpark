@@ -8,6 +8,7 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.Doc do
   use Gettext, backend: BarkparkWeb.Gettext
 
   alias Barkpark.Content
+  alias Barkpark.Content.{TypeShape, Validation, Writer}
   alias Barkpark.Plugins.Sheets.Session
   alias BarkparkWeb.ScopeHelpers
   alias BarkparkWeb.Studio.SheetGrid.GridData
@@ -61,10 +62,10 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.Doc do
           schema ->
             # The tree reading (E1.11): nested errors gate the publish just
             # like top-level ones, nested warnings only nag.
-            Barkpark.Content.Validation.check_tree(content, title, schema)
+            Validation.check_tree(content, title, schema)
         end
 
-      errs = number_type_errors(errs, socket.assigns[:editor_schema], content)
+      errs = TypeShape.add_number_type_errors(errs, content, socket.assigns[:editor_schema])
       errs = empty_row_errors(errs, socket.assigns[:editor_schema], content)
 
       # The workspace's language, once, before any render site (E7, #87).
@@ -94,36 +95,6 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.Doc do
       {:noreply, put_flash(socket, :error, gettext("Nothing to publish — open a document first"))}
     end
   end
-
-  # [number-fields-hold-numbers] task-63c17c67c6644377. A Classic `number` input
-  # is a text input (inputmode=numeric, a pattern the browser never enforces
-  # on autosave), and Forms.coerce_params keeps a value it cannot parse as the
-  # typed string — so "abc" in a number field was stored, published, and
-  # served as {"count": "abc"}. The flat validator is frozen and never
-  # type-checks a leaf, so the Studio publish gate refuses it here, inline on
-  # the field, before anything is published.
-  defp number_type_errors(errs, %{fields: fields}, content)
-       when is_list(fields) and is_map(content) do
-    Enum.reduce(fields, errs, fn
-      %{"type" => "number", "name" => name}, acc when is_binary(name) ->
-        case Map.get(content, name) do
-          v when is_binary(v) and v != "" ->
-            case Map.get(acc, name) do
-              list when is_list(list) -> Map.put(acc, name, list ++ ["Must be a number"])
-              nil -> Map.put(acc, name, ["Must be a number"])
-              _nested -> acc
-            end
-
-          _ ->
-            acc
-        end
-
-      _field, acc ->
-        acc
-    end)
-  end
-
-  defp number_type_errors(errs, _schema, _content), do: errs
 
   # [empty-list-rows] owner ruling #47. Publish refuses an empty row in a
   # scalar or reference list (`Lifecycle` enforces it for every door); here
@@ -266,22 +237,15 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.Doc do
          )}
 
       tag_name_taken?(name, dataset, opts) ->
-        {:noreply,
-         put_flash(
-           socket,
-           :error,
-           gettext(
-             "A tag named “%{name}” already exists. Open that tag to change it, or give this one a different title.",
-             name: name
-           )
-         )}
+        tag_name_taken(socket, name)
 
       true ->
         attrs = %{"doc_id" => name, "title" => title, "content" => content}
+        publish_opts = [insert_only: true] ++ opts
 
         result =
-          Content.write_and_publish(name, "tag", dataset, opts, fn ->
-            Content.create_document("tag", attrs, dataset, opts)
+          Content.write_and_publish(name, "tag", dataset, publish_opts, fn ->
+            Writer.build_document("tag", attrs, dataset, publish_opts)
           end)
 
         with {:ok, _published} <- result do
@@ -298,6 +262,15 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.Doc do
            )
            |> push_patch(to: Shared.studio_path(socket, path, dataset))}
         else
+          {:error, {:draft_twin_exists, _}} ->
+            tag_name_taken(socket, name)
+
+          {:error, :conflict} ->
+            tag_name_taken(socket, name)
+
+          {:noop, _} ->
+            tag_name_taken(socket, name)
+
           error ->
             {:noreply,
              put_flash(
@@ -311,6 +284,18 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.Doc do
              )}
         end
     end
+  end
+
+  defp tag_name_taken(socket, name) do
+    {:noreply,
+     put_flash(
+       socket,
+       :error,
+       gettext(
+         "A tag named “%{name}” already exists. Open that tag to change it, or give this one a different title.",
+         name: name
+       )
+     )}
   end
 
   defp tag_name_taken?(name, dataset, opts) do

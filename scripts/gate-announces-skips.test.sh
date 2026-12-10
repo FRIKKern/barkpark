@@ -671,13 +671,13 @@ body_says "Security gate" - "NOTHING SECURITY RAN"
 echo
 
 # ── case 6: the one string that told readers a lie about branch protection ──
-# `Security gate` is NOT one of the four required contexts on main. It said it
+# `Security gate` is advisory on main. It said it
 # was, in the ::error:: a reader sees exactly when they are deciding whether a
 # red blocks their merge.
 echo "case 6: security.yml does not claim to be a required context"
 SEC="$REAL_ROOT/.github/workflows/security.yml"
 if grep -n 'Security gate:.*This is the required context' "$SEC" >/dev/null 2>&1; then
-  no "security.yml still calls Security gate 'the required context' — it is not one of the four"
+  no "security.yml still calls Security gate 'the required context' — it is advisory"
 else
   ok "security.yml no longer claims Security gate is the required context"
 fi
@@ -689,7 +689,7 @@ for spec in elixir.yml:Elixir cloud.yml:Cloud console-harness.yml:Console; do
   if grep -q "$g gate:.*This is the required context" "$REAL_ROOT/.github/workflows/$f"; then
     ok "$f still states (truthfully) that $g gate is a required context"
   else
-    no "$f no longer states that $g gate is a required context — it IS one of the four"
+    no "$f no longer states that $g gate is a required context"
   fi
 done
 echo
@@ -834,8 +834,8 @@ echo "case 7b: naming the set did not flatten security.yml's advisory clause"
 run_gate "Security gate: RED" "$security_step" no 1 \
   R_CHANGES=success R_SHAPE=success R_OVERLAP=success R_FINGERPRINT=success R_AUDIT=failure O_API=true O_LOCKS=true
 SEC_ANN="$(grep '^::error' "$OUT" | tr '\n' ' ')"
-if has "$SEC_ANN" "advisory context, not one of the four required on main"; then
-  ok "Security gate …still says it is advisory, not one of the four required"
+if has "$SEC_ANN" "advisory context on main"; then
+  ok "Security gate …still says it is advisory on main"
 else
   no "Security gate …lost the advisory-context clause: $SEC_ANN"
 fi
