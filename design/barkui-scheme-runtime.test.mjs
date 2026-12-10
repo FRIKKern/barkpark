@@ -166,7 +166,7 @@ const skip = !chrome && !process.env.CI ? "no Chrome found; set BARKUI_CHROME to
 
 test("BarkUI releases Chrome and its profile when a run throws", { skip }, async () => {
   assert.ok(chrome, "no Chrome found under CI: install google-chrome or set BARKUI_CHROME");
-  await proveChromeFailure((fail) => withDumpChrome(chrome, ["about:blank"], fail));
+  await proveChromeFailure((fail, wrapChrome) => withDumpChrome(wrapChrome(chrome), ["about:blank"], fail));
 });
 
 test("BarkUI sheet: the scheme reaches skins on any element, under both namings, and the system setting is the default", { skip }, async () => {

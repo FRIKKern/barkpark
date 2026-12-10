@@ -23,7 +23,7 @@ function ownedProcesses(pid, profile) {
     });
 }
 
-// run() wraps the Chrome executable and calls fail() once CDP is connected.
+// run() starts the wrapped Chrome executable and calls fail() inside its cleanup scope.
 export async function proveChromeFailure(run) {
   const before = chromeProcesses();
   const failure = new Error("forced failure after Chrome startup");
@@ -51,12 +51,14 @@ export async function proveChromeFailure(run) {
   try {
     await assert.rejects(run(async (child, profile) => {
       owner = { pid: child.pid, profile };
-      worker = Number(readFileSync(workerPidFile, "utf8"));
+      // Dump-DOM callers enter this callback before the launcher has run.
       for (let attempt = 0; attempt < 40; attempt++) {
+        if (!worker && existsSync(workerPidFile)) worker = Number(readFileSync(workerPidFile, "utf8"));
         started = ownedProcesses(child.pid, profile);
-        if (started.length > 2) break;
+        if (worker && started.includes(worker) && started.length > 2) break;
         await pause(50);
       }
+      assert.ok(worker, "wrapped Chrome launcher did not write its worker PID");
       assert.ok(started.includes(worker), "forced failure must exercise the TERM-resistant worker");
       assert.ok(started.length > 2, "forced failure must exercise Chrome and its helpers");
       throw failure;
