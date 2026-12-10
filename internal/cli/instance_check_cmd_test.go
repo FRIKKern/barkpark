@@ -64,7 +64,6 @@ func completeEnv(t *testing.T) map[string]string {
 	env["PHX_HOST"] = "cms.example.com"
 	env["BARKPARK_MEDIA_DIR"] = t.TempDir()
 	env["BARKPARK_ALWAYS_ALLOWED_ORIGINS"] = "https://pensum.example.com"
-	env["BARKPARK_OPERATOR_EMAILS"] = "ops@example.com"
 	env["BARKPARK_BREAKGLASS_EMAILS"] = "glass@example.com"
 	env["BARKPARK_BOOTSTRAP_OWNER_EMAIL"] = "owner@example.com"
 	return env
@@ -203,7 +202,7 @@ func TestInstanceCheckAfterInit(t *testing.T) {
 	}
 	sort.Strings(got)
 	// On Container Apps, main.bicep sets PHX_HOST and the instance's origin.
-	want := []string{"BARKPARK_BOOTSTRAP_OWNER_EMAIL", "BARKPARK_BREAKGLASS_EMAILS", "BARKPARK_OPERATOR_EMAILS"}
+	want := []string{"BARKPARK_BOOTSTRAP_OWNER_EMAIL", "BARKPARK_BREAKGLASS_EMAILS"}
 	if strings.Join(got, " ") != strings.Join(want, " ") {
 		t.Fatalf("problems for %v, want %v", got, want)
 	}
@@ -218,7 +217,7 @@ func TestInstanceCheckAfterInit(t *testing.T) {
 // the custom domain main.example.bicepparam reads as customDomain.
 func TestInstanceInitContainerAppsHost(t *testing.T) {
 	dir := t.TempDir()
-	flags := []string{"--studio-origin", "https://studio.example.com", "--owner-email", "o@example.com", "--operator-emails", "o@example.com", "--breakglass-email", "bg@example.com"}
+	flags := []string{"--studio-origin", "https://studio.example.com", "--owner-email", "o@example.com", "--breakglass-email", "bg@example.com"}
 	read := func(path string) map[string]string {
 		body, _ := os.ReadFile(path)
 		env, _ := parseInstanceEnv(bytes.NewReader(body))
@@ -248,7 +247,7 @@ func TestInstanceInitContainerAppsHost(t *testing.T) {
 
 	// No Studio either: the template's own origin is the whole list.
 	bare := filepath.Join(dir, "b.env")
-	if _, stderr, code := runInstanceVerb(t, "init", "--out", bare, "--owner-email", "o@example.com", "--operator-emails", "o@example.com", "--breakglass-email", "bg@example.com"); code != exitOK {
+	if _, stderr, code := runInstanceVerb(t, "init", "--out", bare, "--owner-email", "o@example.com", "--breakglass-email", "bg@example.com"); code != exitOK {
 		t.Fatal(stderr)
 	}
 	if v, ok := read(bare)["BARKPARK_ALWAYS_ALLOWED_ORIGINS"]; ok {
@@ -534,7 +533,7 @@ func TestInstanceInitValueFlags(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "vm.env")
 	stdout, stderr, code := runInstanceVerb(t, "init", "--out", path, "--target", "vm",
 		"--host", "cms.example.com", "--studio-origin", "https://studio.example.com",
-		"--owner-email", "owner@example.com", "--operator-emails", "a@example.com,b@example.com",
+		"--owner-email", "owner@example.com",
 		"--breakglass-email", "bg@example.com")
 	if code != exitOK {
 		t.Fatalf("init exit %d: %s", code, stderr)
@@ -548,7 +547,6 @@ func TestInstanceInitValueFlags(t *testing.T) {
 		"PHX_HOST":                        "cms.example.com",
 		"BARKPARK_ALWAYS_ALLOWED_ORIGINS": "https://cms.example.com,https://studio.example.com",
 		"BARKPARK_BOOTSTRAP_OWNER_EMAIL":  "owner@example.com",
-		"BARKPARK_OPERATOR_EMAILS":        "a@example.com,b@example.com",
 		"BARKPARK_BREAKGLASS_EMAILS":      "bg@example.com",
 		"BARKPARK_OIDC_KEEP_OWNER":        "on",
 		"BARKPARK_OIDC_EMAIL_FROM_UPN":    "on",
@@ -727,5 +725,34 @@ func TestParseInstanceOIDCSecrets(t *testing.T) {
 	}
 	if _, err := parseInstanceOIDCSecrets("no separator"); err == nil {
 		t.Fatal("want an error for a malformed row")
+	}
+}
+
+// TestInstanceOperatorEmailsRetired: operators are listed by token id only.
+// init no longer writes BARKPARK_OPERATOR_EMAILS or takes --operator-emails,
+// and check names a file that still sets it.
+func TestInstanceOperatorEmailsRetired(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "barkpark.env")
+	if _, stderr, code := runInstanceVerb(t, "init", "--out", path, "--owner-email", "o@example.com"); code != exitOK {
+		t.Fatalf("init exit %d: %s", code, stderr)
+	}
+	body, _ := os.ReadFile(path)
+	if strings.Contains(string(body), "BARKPARK_OPERATOR_EMAILS") {
+		t.Fatalf("init writes BARKPARK_OPERATOR_EMAILS:\n%s", body)
+	}
+	if _, _, code := runInstanceVerb(t, "init", "--out", path+"2", "--operator-emails", "o@example.com"); code != exitUsage {
+		t.Fatalf("--operator-emails exit %d, want %d", code, exitUsage)
+	}
+
+	skip := map[string]bool{"database": true, "media": true, "url": true}
+	env := completeEnv(t)
+	if problems, _ := instanceCheck(context.Background(), env, instanceCheckOpts{target: instanceTargetContainerApps, skip: skip}); len(problems) != 0 {
+		t.Fatalf("complete env: %v", problems)
+	}
+	env["BARKPARK_OPERATOR_EMAILS"] = "ops@example.com"
+	problems, _ := instanceCheck(context.Background(), env, instanceCheckOpts{target: instanceTargetContainerApps, skip: skip})
+	if len(problems) != 1 || problems[0].Setting != "BARKPARK_OPERATOR_EMAILS" ||
+		!strings.Contains(problems[0].Problem, "BARKPARK_OPERATOR_TOKEN_IDS") || problems[0].Doc != instanceDocOperator {
+		t.Fatalf("check on a file that sets BARKPARK_OPERATOR_EMAILS: %v", problems)
 	}
 }

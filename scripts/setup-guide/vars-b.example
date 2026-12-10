@@ -16,6 +16,5 @@ alert_email=owner@example.com
 
 # Values bp instance init writes into barkpark.env.
 owner_email=owner@example.com
-operator_emails=owner@example.com
 breakglass_email=breakglass@example.com
 studio_origin=https://studio.example.com

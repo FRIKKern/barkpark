@@ -12,13 +12,13 @@ CRUD, the flat `/v1/secrets` tier, `POST /v1/status/incidents[/:id/resolve]`,
 `POST /api/playground`, and `POST /api/workspaces/:slug/import`. They mount
 `pipe_through([:api, :require_admin, :require_platform_operator])` — the
 `admin` bit stays NECESSARY, the allowlist makes it INSUFFICIENT. Populated
-from `BARKPARK_OPERATOR_EMAILS` (comma list, matched against the bearer's
-OWNER email: the token's `owner_user_id` → user email; an app token's
-`app:` label no longer counts, 2026-10-04) and `BARKPARK_OPERATOR_TOKEN_IDS` (comma list of
-`api_tokens.id`). BOTH unset/blank → the plug is a PASS-THROUGH (legacy: the
-`admin` bit alone still opens all seven) and the node logs a boot warning
-naming the seven groups; EITHER non-empty → allowlist-only, fail closed, with
-a `403 {"code":"forbidden","required":"platform_operator"}`. Workspace-scoped
+from `BARKPARK_OPERATOR_TOKEN_IDS` (comma list of `api_tokens.id`); only a
+listed token id is an operator. Unset/blank → the plug is a PASS-THROUGH
+(legacy: the `admin` bit alone still opens all seven) and the node logs a boot
+warning naming the seven groups; non-empty → allowlist-only, fail closed, with
+a `403 {"code":"forbidden","required":"platform_operator"}`.
+`BARKPARK_OPERATOR_EMAILS` is no longer used (#36489): its value is ignored,
+a boot warning names it, and while it is set the tier stays armed. Workspace-scoped
 admin routes (export, workspace delete, blob PUT, the `/w/:ws/…` secrets
 twin) are DELIBERATELY not gated by it — they re-bind through
 `workspace_admin?/2`, and an instance allowlist there would lock a tenant
@@ -26,12 +26,12 @@ admin out of their own workspace. `RequireAdmin` is unchanged and still
 answers only "is this bearer an admin SOMEWHERE".
 
 **Host reach** (Studio terminal, host chat turns, global `/v1/chat`) asks
-`HostExecutionGate` with the same lists. Unset: an `admin` token homed in
+`HostExecutionGate` with the same list. Unset: an `admin` token homed in
 Default or no workspace, or a Default admin seat (host turns: or a Default
 `chat` token); no other (#26234).
 
-**Operator runbook.** On the instance host set `BARKPARK_OPERATOR_EMAILS` and/or
-`BARKPARK_OPERATOR_TOKEN_IDS` in the service env, then restart.
+**Operator runbook.** On the instance host set `BARKPARK_OPERATOR_TOKEN_IDS`
+(`bp token ls` lists ids) in the service env, then restart.
 `/v1/admin/orgs/:org_slug/*` adds `RequireOrgAdmin`: off the list, only orgs
 you admin in full (`OrgScope`); empty ones are the operator's.
 The router's `:instance_global` tripwire test enumerates the seven groups and
