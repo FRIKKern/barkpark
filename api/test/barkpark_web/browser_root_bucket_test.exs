@@ -7,11 +7,32 @@ defmodule BarkparkWeb.BrowserRootBucketTest do
 
   require BarkparkWeb.Router.Plugins
 
-  test "plugin_routes(scope: :browser_root) expands without raising" do
+  test "plugin_routes(scope: :browser_root) expands into guarded routes under /a/ only" do
     ast = quote do: BarkparkWeb.Router.Plugins.plugin_routes(scope: :browser_root)
-    # No plugin declares one yet, so the expansion is empty; the point is that
-    # the scope is accepted at all.
-    assert Macro.expand(ast, __ENV__) == []
+
+    # Barkifact's shell declares the first ones. Whatever is declared, every
+    # route sits behind PluginRouteGuard and under a reserved prefix.
+    {_, paths} =
+      ast
+      |> Macro.expand(__ENV__)
+      |> Macro.prewalk([], fn
+        {verb, _, [path | _]} = node, acc when verb in [:get, :post, :put, :patch, :delete] ->
+          {node, [path | acc]}
+
+        node, acc ->
+          {node, acc}
+      end)
+
+    assert Macro.to_string(Macro.expand(ast, __ENV__)) =~ "PluginRouteGuard"
+    assert paths != []
+
+    for path <- paths do
+      assert Enum.any?(
+               BarkparkWeb.Router.Plugins.browser_root_prefixes(),
+               &String.starts_with?(path, &1)
+             ),
+             path
+    end
   end
 
   test "the guard and the macro accept the same buckets (lockstep)" do

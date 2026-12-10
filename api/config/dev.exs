@@ -118,3 +118,9 @@ config :barkpark, :authoring_wall, true
 # `{label}.media.<endpoint url host>` at runtime, and BARKPARK_SANDBOX_HOST
 # overrides it in any env.
 config :barkpark, :sandbox_host, "{label}.media.localhost"
+
+# Barkifact's opaque-origin fallback (`Barkpark.Plugins.Barkifact.Frame`):
+# with no sandbox host, serve a page's frame from Studio's own host in an
+# opaque origin. A development aid only; unset elsewhere, so an instance
+# without a sandbox host answers 503 instead of serving pages on Studio.
+config :barkpark, :barkifact_opaque_fallback, true
