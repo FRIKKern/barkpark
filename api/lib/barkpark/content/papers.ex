@@ -1248,9 +1248,8 @@ defmodule Barkpark.Content.Papers do
   # (target, field, pinned-fallback) gets its `fallback` re-pinned to
   # `resolved` and its D6 dual-written text child re-synced; everything else
   # passes through structurally unchanged. A matched node is NOT descended
-  # into — its children are the D6 fallback subtree being replaced. The
-  # stored form is always the NODE form (the editor's save path rebuilds
-  # nodes from leaf marks), so the transient mark form needs no arm here.
+  # into — its children are the D6 fallback subtree being replaced. Entries
+  # in marks lists are skipped because their binding lives in attrs.
   defp rewrite_valueref_fallback(
          %{"type" => "valueref"} = node,
          target,
@@ -1270,8 +1269,9 @@ defmodule Barkpark.Content.Papers do
 
   defp rewrite_valueref_fallback(node, target, field, fallback, resolved)
        when is_map(node) and not is_struct(node) do
-    Map.new(node, fn {k, v} ->
-      {k, rewrite_valueref_fallback(v, target, field, fallback, resolved)}
+    Map.new(node, fn
+      {"marks", marks} when is_list(marks) -> {"marks", marks}
+      {key, value} -> {key, rewrite_valueref_fallback(value, target, field, fallback, resolved)}
     end)
   end
 

@@ -981,11 +981,11 @@ defmodule BarkparkWeb.Components.Fields.ArrayField do
     end
   end
 
-  # Start with the unsanitized array path. A nested list distinguishes a
-  # row key from a field name. An ambiguous row makes the whole path unstable.
+  # A nested list distinguishes a row key from a field name. An ambiguous
+  # row makes the whole path unstable.
   defp switch_id_base(assigns, row, dupes) do
     case {Map.get(assigns, :switch_id_base, []), unique_row_key(row, dupes)} do
-      {[], key} when is_binary(key) -> [[key], assigns[:path] || ""]
+      {[], key} when is_binary(key) -> []
       {parents, key} when is_list(parents) and is_binary(key) -> [[key] | parents]
       _ -> nil
     end

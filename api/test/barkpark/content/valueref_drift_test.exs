@@ -28,7 +28,7 @@ defmodule Barkpark.Content.ValuerefDriftTest do
   use Barkpark.DataCase, async: true
 
   alias Barkpark.Content
-  alias Barkpark.Content.{Document, Revision}
+  alias Barkpark.Content.{CallerContext, Document, Revision}
   alias Barkpark.PortableDoc.Render
   alias Barkpark.Repo
 
@@ -41,7 +41,10 @@ defmodule Barkpark.Content.ValuerefDriftTest do
           "name" => "metric",
           "title" => "Metric",
           "visibility" => "public",
-          "fields" => [%{"name" => "launch_delay", "type" => "string"}]
+          "fields" => [
+            %{"name" => "launch_delay", "type" => "string"},
+            %{"name" => "private_delay", "type" => "string", "private" => true}
+          ]
         },
         @dataset
       )
@@ -223,6 +226,39 @@ defmodule Barkpark.Content.ValuerefDriftTest do
                  doc_id: "p-accept",
                  dataset: @dataset
                )
+    end
+
+    test "accepting a private baseline leaves a legacy mark alone" do
+      target = metric!("m-private", %{"launch_delay" => "9 weeks", "private_delay" => "6 weeks"})
+      attrs = %{"target" => target, "field" => "launch_delay", "fallback" => "9 weeks"}
+
+      mark = %{
+        "type" => "valueref",
+        "target" => target,
+        "field" => "private_delay",
+        "fallback" => "12 weeks",
+        "attrs" => attrs
+      }
+
+      leaf = %{"type" => "text", "value" => "9 weeks"}
+      paper = paper!("p-private", [paragraph("b1", [leaf])])
+      blocks = [paragraph("b1", [Map.put(leaf, "marks", [mark])])]
+
+      # Author writes reject private bindings, so seed the legacy mark directly.
+      Repo.update!(Ecto.Changeset.change(paper, content: %{paper.content | "blocks" => blocks}))
+
+      assert {:error, :precondition_failed} =
+               Content.accept_valueref_baseline(
+                 "p-private",
+                 target,
+                 "private_delay",
+                 "12 weeks",
+                 @dataset,
+                 if_rev: paper_rev("p-private"),
+                 caller_context: %CallerContext{principal_type: :api_token, is_admin: true}
+               )
+
+      assert paper_blocks("p-private") == blocks
     end
 
     test "a stale ifRev is a retry-able :precondition_failed and writes NOTHING" do

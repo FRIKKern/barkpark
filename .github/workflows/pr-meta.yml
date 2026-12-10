@@ -1227,7 +1227,7 @@ jobs:
         if: ${{ !cancelled() && steps.aesthetics_scope.outputs.run == '1' }}
         uses: actions/setup-node@v7
         with:
-          node-version: "20"
+          node-version: ${{ runner.environment == 'self-hosted' && '22' || '20' }}
 
       # bp is ABSENT in CI, so the critic's TASK signal is not reliable here; only
       # the STRUCTURAL findings are diffed (compare.mjs excludes the dead-task

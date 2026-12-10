@@ -9,7 +9,7 @@ defmodule BarkparkWeb.Plugs.PaperRevisionHeaders do
   `/d/:dataset/papers/:slug`, and scoped `/w/:ws/p/:proj/papers/:slug` — the
   plug emits
 
-      etag: W/"sha256:<canonical_digest(content)>.<build_digest>.<bucket>"
+      etag: W/"hmac:<content_mac(validator)>.<build_digest>.<bucket>"
 
   and answers a matching `If-None-Match` with an empty `304 Not Modified`,
   halting BEFORE the LiveView dead render. `x-barkpark-paper-revision` still
@@ -35,10 +35,40 @@ defmodule BarkparkWeb.Plugs.PaperRevisionHeaders do
   compiled reader must still invalidate HTML containing the previous build's
   inline bootstrap and asset references.
 
-  For papers with bindings, the content digest also includes the result of
-  anonymous field redaction and the set of bound fields an anonymous reader may
-  see. A field restriction can invalidate the cached reader even when the paper
-  row hasn't changed.
+  ## What the validator keys: the anonymous view, never raw content (#36305)
+
+  The reader renders every paper as the anonymous caller
+  (`Envelope.render(..., CallerContext.anonymous())` in `Papers` and
+  `BulldocsLive`), so the validator keys exactly what that caller may see:
+
+    * a paper without bindings: `Papers.anonymous_content/2` under the
+      paper's `reader_schema`;
+    * a paper with bindings: anonymous `Envelope.redact_content/4` plus the
+      set of bound fields an anonymous reader may see. A field restriction can
+      invalidate the cached reader even when the paper row hasn't changed. One
+      `BoundValues.visible_set/3` feeds both, so the bound targets and their
+      schemas are looked up once per request.
+
+  Raw stored `content` is NOT an input. It can carry values no reader of this
+  page sees (a pinned value of a private bound field, a field the paper's own
+  schema hides), and keying them would make the tag a change oracle: an
+  anonymous observer would learn when a hidden value changed, and whether it
+  went back to an earlier one. Since no viewer gets a different body, keying
+  them buys nobody a fresher page. Keying the anonymous view also means a
+  schema change that hides a field changes the tag.
+
+  ## Why an HMAC, not a plain hash (#36305)
+
+  Defence in depth. The content part of the tag is an HMAC-SHA256 keyed from
+  the endpoint's `secret_key_base` (its own salt, through
+  `Plug.Crypto.KeyGenerator`), so only the server can compute it, and nobody
+  can confirm guesses of the validator's input offline from a tag.
+
+  ## Vary: Cookie
+
+  Every response that carries the tag (200 and 304) also carries
+  `vary: cookie` (merged into any `vary` already set), so a browser never
+  reuses a cached reader page or a 304 across a login or logout.
 
   ## Cache policy (second-review condition 1)
 
@@ -114,8 +144,12 @@ defmodule BarkparkWeb.Plugs.PaperRevisionHeaders do
   alias BarkparkWeb.Http.IfNoneMatch
 
   @bucket_seconds 604_800
+  @mac_salt "barkpark paper reader etag v1"
+  # `doc_id` and `title` feed `Envelope.render/3` (`Papers.anonymous_content/2`).
   @validator_fields [
     :released_revision_id,
+    :doc_id,
+    :title,
     :content,
     :type,
     :dataset,
@@ -223,7 +257,11 @@ defmodule BarkparkWeb.Plugs.PaperRevisionHeaders do
       conn
     else
       etag = weak_etag(validator_content(paper))
-      conn = put_resp_header(conn, "etag", etag)
+
+      conn =
+        conn
+        |> put_resp_header("etag", etag)
+        |> merge_vary("cookie")
 
       if if_none_match?(conn, etag) do
         conn
@@ -236,18 +274,39 @@ defmodule BarkparkWeb.Plugs.PaperRevisionHeaders do
     end
   end
 
+  # Only what the anonymous reader sees; never raw `content` (moduledoc,
+  # "What the validator keys"). One `reader_schema` lookup either way.
   defp validator_content(%Document{content: content} = paper) do
+    schema = Papers.reader_schema(paper, paper.type, paper.dataset)
+
     if BoundValues.reader_refetch?([content["blocks"], content["body"]]) do
-      schema = Papers.reader_schema(paper, paper.type, paper.dataset)
       # The visible set changes with a target's field policy even when the
-      # redacted copy does not, e.g. a live value over a blank fallback.
+      # redacted copy does not, e.g. a live value over a blank fallback. It is
+      # built once and shared, so its target and schema lookups run once.
+      visible = BoundValues.visible_set(paper, nil)
+
       [
-        content,
-        Envelope.redact_content(paper, schema, nil),
-        BoundValues.visible_pairs(paper, nil)
+        Envelope.redact_content(paper, schema, nil, visible: visible),
+        BoundValues.pair_list(visible)
       ]
     else
-      content
+      Papers.anonymous_content(paper, schema)
+    end
+  end
+
+  # Add `token` to `vary` without dropping what an earlier plug put there.
+  defp merge_vary(conn, token) do
+    present =
+      conn
+      |> get_resp_header("vary")
+      |> Enum.flat_map(&String.split(&1, ","))
+      |> Enum.map(&String.trim/1)
+      |> Enum.reject(&(&1 == ""))
+
+    if Enum.any?(present, &(String.downcase(&1) == token)) do
+      conn
+    else
+      put_resp_header(conn, "vary", Enum.join(present ++ [token], ", "))
     end
   end
 
@@ -323,7 +382,33 @@ defmodule BarkparkWeb.Plugs.PaperRevisionHeaders do
   defp weak_etag(content) do
     bucket = div(System.os_time(:second), @bucket_seconds)
     build_digest = EpicFleet.canonical_digest(Barkpark.BuildInfo.info())
-    ~s(W/"sha256:#{EpicFleet.canonical_digest(content)}.#{build_digest}.#{bucket}")
+    ~s(W/"hmac:#{content_mac(content)}.#{build_digest}.#{bucket}")
+  end
+
+  @doc """
+  The keyed content part of the reader ETag: HMAC-SHA256 over the canonical
+  encoding of `validator`, lowercase hex, keyed from `secret` (the endpoint's
+  `secret_key_base` unless given). Public for the tests only.
+  """
+  def content_mac(validator, secret \\ secret_key_base!()) do
+    :hmac
+    |> :crypto.mac(:sha256, mac_key(secret), EpicFleet.canonical_json(validator))
+    |> Base.encode16(case: :lower)
+  end
+
+  # Derived, never stored: the secret through PBKDF2 with this plug's own
+  # salt. `Plug.Crypto.Keys` caches the derivation per (secret, salt), so a
+  # request pays for it once per boot.
+  defp mac_key(secret),
+    do: Plug.Crypto.KeyGenerator.generate(secret, @mac_salt, cache: Plug.Crypto.Keys)
+
+  # A missing secret raises a short message; it never prints the endpoint
+  # config the way `Keyword.fetch!/2` on it would.
+  defp secret_key_base! do
+    case BarkparkWeb.Endpoint.config(:secret_key_base) do
+      secret when is_binary(secret) and secret != "" -> secret
+      _ -> raise "paper reader ETag: endpoint secret_key_base is not set"
+    end
   end
 
   # D11 lives in BarkparkWeb.Http.IfNoneMatch now — this plug was its original source.
