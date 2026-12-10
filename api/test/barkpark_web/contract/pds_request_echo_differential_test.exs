@@ -13,8 +13,8 @@ defmodule BarkparkWeb.Contract.PDSRequestEchoDifferentialTest do
 
     * v1/media_controller.ex:401             DELETE /v1/media/:dataset/:id
     * v1/media_collections_controller.ex revoke_share/2  DELETE /v1/media/:ds/collections/:id/share
-    * app_token_controller.ex:141            DELETE /v1/auth/app-tokens/current
-    * app_token_controller.ex:164            DELETE /v1/auth/app-tokens  {"token": raw}
+    * app_token_controller.ex delete_current/2  DELETE /v1/auth/app-tokens/current
+    * app_token_controller.ex revoke/2  DELETE /v1/auth/app-tokens  {"token": raw}
     * token_controller.ex:45                 POST   /w/:ws/p/:proj/v1/tokens
 
   THE DIFFERENTIAL: every test asserts a field the REQUEST CANNOT PRODUCE — the
@@ -321,7 +321,11 @@ defmodule BarkparkWeb.Contract.PDSRequestEchoDifferentialTest do
     |> as(admin)
     |> post(
       "/v1/auth/app-tokens",
-      Jason.encode!(%{email: uniq("pds-w40-") <> "@example.com", workspace: ws.slug})
+      Jason.encode!(%{
+        email: uniq("pds-w40-") <> "@example.com",
+        workspace: ws.slug,
+        provision_seat: true
+      })
     )
     |> json_response(201)
     |> Map.fetch!("token")

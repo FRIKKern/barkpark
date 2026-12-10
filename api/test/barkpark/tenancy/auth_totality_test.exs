@@ -126,6 +126,7 @@ defmodule Barkpark.Tenancy.AuthTotalityTest do
     valid_role_names: 1,
     workspace_admin?: 2,
     workspace_admin?: 3,
+    workspace_admin_on_seat_route?: 2,
     workspace_owner?: 2,
     workspace_owner?: 3
   ]
@@ -176,6 +177,8 @@ defmodule Barkpark.Tenancy.AuthTotalityTest do
       {"membership_role/2", fn -> Auth.membership_role(principal, workspace_id) end, nil},
       {"member?/2", fn -> Auth.member?(principal, workspace_id) end, false},
       {"workspace_admin?/2", fn -> Auth.workspace_admin?(principal, workspace_id) end, false},
+      {"workspace_admin_on_seat_route?/2",
+       fn -> Auth.workspace_admin_on_seat_route?(principal, workspace_id) end, false},
       {"workspace_owner?/2", fn -> Auth.workspace_owner?(principal, workspace_id) end, false},
       {"authorize/3 :read", fn -> Auth.authorize(principal, workspace_id, :read) end,
        {:error, :forbidden}},

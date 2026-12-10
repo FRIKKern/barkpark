@@ -117,6 +117,12 @@ defmodule BarkparkWeb.Contract.RouterManifestDriftTest do
     # human removes a member with `bp cloud members`, never against the box.
     {"POST", "/v1/auth/cloud-users/deprovision"} =>
       "Cloud's member-removal door (ruling #26) — the control plane calls it, not a CLI verb",
+    # ── Cloud member-only app-token mint (#36383) ───────────────────────────
+    # Cloud's Barkever sign-in mints here into a workspace the user names; the
+    # route exists so an older box 404s it. `bp app_token create --workspace`
+    # already gets the same existing-seat rule from POST /v1/auth/app-tokens.
+    {"POST", "/v1/auth/app-tokens/member"} =>
+      "Cloud's member-only app-token mint (#36383) — the control plane calls it, not a CLI verb",
     # ── Cloud seat restore (task-c6185553d0bd7869) ──────────────────────────
     # The control plane calls this with the stored instance admin token. A
     # human runs `bp barkparks repair-token-seats`, which goes through Cloud,

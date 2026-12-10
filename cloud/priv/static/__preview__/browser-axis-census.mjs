@@ -42,7 +42,8 @@
 //      against anchored patterns, so `'…found no Chrome/Chromium on this host'`
 //      and `"chromium_headless_shell-1217"` do not match, and do not count.
 //   2. A HOLDER — a variable assigned the RESULT of that function.
-//   3. A LAUNCH — a spawn/exec whose PROGRAM is that variable.
+//   3. A LAUNCH — a spawn/exec or Chrome supervisor given that variable as
+//      the browser binary.
 //
 // A file that spawns a LAUNCHER rather than a browser is a DELEGATE, reported
 // separately: it inherits the axis of what it runs, and the two hand lists this
@@ -61,18 +62,21 @@
 // unmissable in the green itself. The second and third engines remain unmeasured
 // by this repo and that is the recorded, deliberate state (D906).
 //
-// Usage:  node cloud/priv/static/__preview__/browser-axis-census.mjs [--root <dir>]
+// Usage:  node cloud/priv/static/__preview__/browser-axis-census.mjs [--root <dir> | --selftest]
 // Exits:  0 every launcher carries a scope line that matches its own candidates
 //         1 MEASURED DEFECT — a launcher with a missing or contradicted scope line
-//         2 REFUSED — a self-test failed, or the walk found no launcher at all
+//         2 REFUSED — a self-test failed, or the walk found fewer launchers than the floor
 
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { createExitVocabulary } from "./exit-vocabulary.mjs";
+import { createExitVocabulary, EXIT_REFUSED } from "./exit-vocabulary.mjs";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = path.resolve(HERE, "..", "..", "..", "..");
+// Pin the population observed after #36374 and #36381 so changes to how a
+// launcher calls its supervisor cannot silently shrink the census.
+const LAUNCHER_FLOOR = 23;
 
 // ── the three engine families, and the basenames that mean each one ──────────
 //
@@ -203,11 +207,11 @@ export function classifySource(rel, src) {
     return { rel, kind: "discovery-only", engines, candidates, why: "a discovery function exists but nothing binds its result" };
   }
 
-  // 3. A LAUNCH — a spawn/exec whose PROGRAM is that variable.
+  // 3. A LAUNCH — a direct call or a Chrome supervisor given that variable.
   const launches = [];
   const launchRe = isShell
-    ? /(?:^|\n)\s*"?\$\{?([A-Za-z_][\w]*)\}?"?\s*(?:\\\s*\n|[^\n=])/g
-    : /\b(?:spawn|spawnSync|execFile|execFileSync)\s*\(\s*([A-Za-z_$][\w$]*)/g;
+    ? /(?:^|\n)\s*(?:node[ \t]+"(?:[^"\n]*\/)?shoot-chrome\.mjs"[ \t]+)?"?\$\{?([A-Za-z_][\w]*)\}?"?\s*(?:\\\s*\n|[^\n=])/g
+    : /\b(?:spawn|spawnChrome|spawnSync|execFile|execFileSync|dumpChromeDom|openChromeProcess)\s*\(\s*([A-Za-z_$][\w$]*)/g;
   for (const m of src.matchAll(launchRe)) if (holders.has(m[1])) launches.push(m[1]);
   if (!launches.length) {
     return { rel, kind: "discovery-only", engines, candidates, why: "the discovered binary is bound but never spawned" };
@@ -243,6 +247,12 @@ export function bannerVerdict(entry, src) {
 const SKIP_DIRS = new Set([".git", "node_modules", "_build", "deps", ".elixir_ls", "cover", ".turbo", "worktrees", "priv/static/assets"]);
 const EXTS = new Set([".mjs", ".js", ".sh", ".cjs"]);
 
+function refuseBelowLauncherFloor(count, root, vocab) {
+  if (count < LAUNCHER_FLOOR) {
+    return vocab.refuse(`the walk found ${count} browser launcher(s) under ${root}, below the pinned floor of ${LAUNCHER_FLOOR}. Check the discovery and launch patterns before changing the floor.`);
+  }
+}
+
 function walk(root, rel = "", acc = []) {
   let ents;
   try { ents = fs.readdirSync(path.join(root, rel), { withFileTypes: true }); } catch { return acc; }
@@ -268,7 +278,7 @@ function walk(root, rel = "", acc = []) {
 // one and the arm that is supposed to prove the mapper is not stuck proves
 // nothing instead. Built this way the two fixtures differ in the CANDIDATES and
 // in nothing else, by construction.
-function fixture({ paths, holder = true, launch = true }) {
+function fixture({ paths, holder = true, launch = "spawn" }) {
   return [
     "function findChrome() {",
     `  const candidates = [${paths.map((x) => JSON.stringify(x)).join(", ")}];`,
@@ -276,7 +286,7 @@ function fixture({ paths, holder = true, launch = true }) {
     "  return null;",
     "}",
     holder ? "const chromeBin = findChrome();" : "findChrome();",
-    launch ? 'const child = spawn(chromeBin, ["--headless=new"]);' : "",
+    launch ? `const child = ${launch}(chromeBin, ["--headless=new"]);` : "",
     "",
   ].join("\n");
 }
@@ -293,42 +303,54 @@ const SHOOT = "chromium_headless_shell-1217";
 const child = spawn(SHOOT, []);
 `;
 
-function selfTests() {
+async function selfTests() {
   const fails = [];
+  let passed = 0;
+  const check = (ok, reason) => {
+    if (ok) passed++;
+    else fails.push(reason);
+  };
   const yes = classifySource("fixture-blink.mjs", FIXTURE_BLINK);
-  if (yes.kind !== "launcher") fails.push(`the predicate cannot say YES: a synthetic discovery+holder+spawn classified ${yes.kind}`);
-  if (yes.engines.join() !== "Blink") fails.push(`Blink fixture derived ${JSON.stringify(yes.engines)}`);
+  check(yes.kind === "launcher", `a synthetic discovery+holder+spawn classified ${yes.kind}`);
+  check(yes.engines.join() === "Blink", `Blink fixture derived ${JSON.stringify(yes.engines)}`);
+
+  for (const launch of ["spawnChrome", "dumpChromeDom", "openChromeProcess"]) {
+    const supervised = fixture({ paths: ["/usr/bin/chromium"], launch });
+    check(classifySource("fixture.mjs", supervised).kind === "launcher", `a browser launched with ${launch} was missed`);
+  }
+  const shot = [
+    "find_chrome() {",
+    '  test -x "/usr/bin/chromium" && echo "/usr/bin/chromium"',
+    "}",
+    'CHROME_BIN="$(find_chrome)"',
+    'node "$HERE/shoot-chrome.mjs" "$CHROME_BIN" "$png"',
+  ].join("\n");
+  check(classifySource("fixture.sh", shot).kind === "launcher", "a browser launched through shoot-chrome.mjs was missed");
 
   // NOT A CONSTANT. If the mapper were stuck this arm is the one that catches it.
   const gecko = classifySource("fixture-gecko.mjs", FIXTURE_GECKO);
-  if (gecko.kind !== "launcher" || gecko.engines.join() !== "Gecko") {
-    fails.push(`the engine is not derived: a Firefox-only fixture classified ${gecko.kind}/${JSON.stringify(gecko.engines)} — the mapper answers the same thing regardless of its input`);
-  }
+  check(gecko.kind === "launcher" && gecko.engines.join() === "Gecko", `a Firefox-only fixture classified ${gecko.kind}/${JSON.stringify(gecko.engines)}`);
 
   // CAN SAY NO, three ways: no launch, no holder, prose only.
-  if (classifySource("f.mjs", FIXTURE_NO_LAUNCH).kind !== "discovery-only") {
-    fails.push("the predicate cannot say NO: a file that never spawns the binary still classified as a launcher");
-  }
-  if (classifySource("f.mjs", FIXTURE_NO_HOLDER).kind !== "discovery-only") {
-    fails.push("the predicate cannot say NO: a file that binds nothing still classified as a launcher");
-  }
-  if (classifySource("f.mjs", FIXTURE_PROSE).kind !== "none") {
-    fails.push("the predicate cannot say NO: prose naming a browser classified as discovery");
-  }
+  check(classifySource("f.mjs", FIXTURE_NO_LAUNCH).kind === "discovery-only", "a file that never spawns the binary classified as a launcher");
+  check(classifySource("f.mjs", FIXTURE_NO_HOLDER).kind === "discovery-only", "a file that binds nothing classified as a launcher");
+  check(classifySource("f.mjs", FIXTURE_PROSE).kind === "none", "prose naming a browser classified as discovery");
 
   // THE BANNER CHECK MUST BE ABLE TO REFUTE. A Gecko claim over Blink candidates
   // is the exact shape of the guard-reads-its-own-expectation bug.
   const blinkEntry = classifySource("f.mjs", FIXTURE_BLINK);
-  if (bannerVerdict(blinkEntry, `${FIXTURE_BLINK}\nprocess.stdout.write("${scopeLine(["Blink"])}\\n");`).ok !== true) {
-    fails.push("the banner check cannot say YES on a correct, printed scope line");
-  }
-  if (bannerVerdict(blinkEntry, `${FIXTURE_BLINK}\nprocess.stdout.write("${scopeLine(["Gecko"])}\\n");`).ok !== false) {
-    fails.push("the banner check cannot say NO: a Gecko claim over Blink-only candidates passed");
-  }
-  if (bannerVerdict(blinkEntry, `${FIXTURE_BLINK}\n// ${scopeLine(["Blink"])}\n`).ok !== false) {
-    fails.push("the banner check cannot say NO: a scope line in a COMMENT counted as printed");
-  }
-  return fails;
+  check(bannerVerdict(blinkEntry, `${FIXTURE_BLINK}\nprocess.stdout.write("${scopeLine(["Blink"])}\\n");`).ok === true, "a correct, printed scope line failed");
+  check(bannerVerdict(blinkEntry, `${FIXTURE_BLINK}\nprocess.stdout.write("${scopeLine(["Gecko"])}\\n");`).ok === false, "a Gecko claim over Blink-only candidates passed");
+  check(bannerVerdict(blinkEntry, `${FIXTURE_BLINK}\n// ${scopeLine(["Blink"])}\n`).ok === false, "a scope line in a comment counted as printed");
+
+  const fixtureVocab = createExitVocabulary({
+    instrument: "browser-axis-census self-test",
+    stderr: { write: () => true },
+    exit: (code) => code,
+  });
+  check(await refuseBelowLauncherFloor(LAUNCHER_FLOOR, "fixture", fixtureVocab) === undefined, "the launcher floor refused a complete census");
+  check(await refuseBelowLauncherFloor(LAUNCHER_FLOOR - 1, "fixture", fixtureVocab) === EXIT_REFUSED, "the launcher floor did not exit 2 after losing a launcher");
+  return { passed, fails };
 }
 
 // ── main ─────────────────────────────────────────────────────────────────────
@@ -337,15 +359,16 @@ async function main() {
   const vocab = createExitVocabulary({ instrument: "browser-axis-census", subject: "the browser axis of this repo's driven instruments" });
   const out = (s) => process.stdout.write(s);
 
+  const { passed, fails } = await selfTests();
+  if (fails.length) return vocab.refuse(`self-test: ${passed} passed, ${fails.length} failed. ${fails.join("; ")}`);
+  if (process.argv.includes("--selftest")) return vocab.pass(`self-test: ${passed} passed, 0 failed`);
+
   const argRoot = process.argv.indexOf("--root");
   const root = argRoot > 0 ? path.resolve(process.argv[argRoot + 1]) : REPO_ROOT;
   // The tree whose banners are ENFORCED. Everything else is reported and not
   // policed: this row owns the console's fleet, and a census that silently
   // policed another epic's instruments would be a scope it never declared.
   const ENFORCED = "cloud/priv/static/";
-
-  const fails = selfTests();
-  if (fails.length) return vocab.refuse(`self-test: ${fails.join("; ")}`);
 
   // THIS FILE EXCLUDES ITSELF, BY IDENTITY RATHER THAN BY NAME. Its self-test
   // fixtures are REAL-SHAPED on purpose — a fixture encoding a shape the tree
@@ -364,6 +387,8 @@ async function main() {
     if (e.kind !== "none") entries.push({ ...e, src });
   }
   const launchers = entries.filter((e) => e.kind === "launcher").sort((a, b) => a.rel.localeCompare(b.rel));
+  const refusal = refuseBelowLauncherFloor(launchers.length, root, vocab);
+  if (refusal) return refusal;
   const discoveryOnly = entries.filter((e) => e.kind === "discovery-only").sort((a, b) => a.rel.localeCompare(b.rel));
 
   // DELEGATES — a file that spawns a LAUNCHER rather than a browser. Derived
@@ -412,18 +437,12 @@ async function main() {
   out(`>> browser-axis-census — every instrument that launches a browser, and which engine each one drives\n`);
   out(`>> root       ${root === REPO_ROOT ? "(repo root)" : root}\n`);
   out(`>> scanned    ${files.length} file(s) [${[...EXTS].sort().join(" ")}], skipping dirs [${[...SKIP_DIRS].sort().join(" ")}]\n`);
-  out(`>> predicate  DISCOVERY (a function naming a browser binary, basename-anchored) -> HOLDER (a var bound to its result) -> LAUNCH (a spawn whose PROGRAM is that var)\n`);
+  out(`>> predicate  DISCOVERY (a function naming a browser binary, basename-anchored) -> HOLDER (a var bound to its result) -> LAUNCH (a spawn or Chrome supervisor given that var as the browser binary)\n`);
   out(`>> families   ${ENGINE_FAMILIES.join(" · ")} — the denominator every scope line prints\n`);
   out(`>> enforced   scope lines are REQUIRED under ${ENFORCED} and reported-only elsewhere\n`);
   out(`>> self       ${SELF} is excluded from its own population: its self-test fixtures are launcher-shaped by design and it spawns nothing\n\n`);
 
-  if (!launchers.length) {
-    return vocab.refuse(
-      `the walk found ZERO browser launchers under ${root}. This tree has had at least one since 2026-08; a census that reports an empty population has gone blind, and an empty population would pass the banner check vacuously.`,
-    );
-  }
-
-  out(`>> LAUNCHERS (${launchers.length}) — resolve a browser binary and spawn it\n`);
+  out(`>> LAUNCHERS (${launchers.length}) — resolve a browser binary and spawn it (floor ${LAUNCHER_FLOOR})\n`);
   const problems = [];
   for (const l of launchers) {
     const bases = [...new Set(l.candidates.map((c) => c.base))];

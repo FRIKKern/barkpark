@@ -29,18 +29,40 @@ defmodule BarkparkWeb.Plugs.RequireWorkspaceRole do
   stay role-only. Only API tokens reach this plug (`RequireToken` runs first,
   and the session arm of `RequireTokenOrMemberSession` skips it), so a login
   session is never judged on a token permission it does not carry.
+
+  ## Workspace admin seat tokens: deny by default (#36377)
+
+  A seat token (`seat_scope: "workspace_admin"`) gets 403
+  `scoped_admin_token_forbidden` here unless the plug was given
+  `seat: :admit`. Only the router's `:scoped_seat_admin` pipeline gives it,
+  and `ScopedAdminTokenRouteCoverageTest` pins the routes on that pipeline.
   """
 
   import Plug.Conn
+  alias Barkpark.Auth.ApiToken
   alias Barkpark.Tenancy.Auth, as: TenancyAuth
+  alias BarkparkWeb.Plugs.RefuseScopedAdminToken
 
   @safe_methods ~w(GET HEAD)
 
-  def init(opts), do: opts
+  def init(opts) do
+    case Keyword.validate!(opts, seat: :refuse) do
+      [seat: seat] = opts when seat in [:refuse, :admit] -> opts
+      _ -> raise ArgumentError, "RequireWorkspaceRole: seat must be :refuse or :admit"
+    end
+  end
 
-  def call(conn, _opts) do
+  def call(%{assigns: %{api_token: %ApiToken{seat_scope: "workspace_admin"}}} = conn, opts) do
+    if Keyword.get(opts, :seat, :refuse) == :admit,
+      do: gate(conn, &TenancyAuth.workspace_admin_on_seat_route?/2),
+      else: RefuseScopedAdminToken.call(conn, [])
+  end
+
+  def call(conn, _opts), do: gate(conn, &TenancyAuth.workspace_admin?/2)
+
+  defp gate(conn, admin?) do
     with %{current_workspace: %{id: ws_id}, api_token: token} <- conn.assigns,
-         {:role, true} <- {:role, TenancyAuth.workspace_admin?(token, ws_id)},
+         {:role, true} <- {:role, admin?.(token, ws_id)},
          {:permission, true} <- {:permission, permits_method?(conn.method, token)} do
       conn
     else

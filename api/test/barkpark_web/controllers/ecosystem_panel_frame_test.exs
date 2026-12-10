@@ -138,7 +138,8 @@ defmodule BarkparkWeb.EcosystemPanelFrameTest do
         expires_at: DateTime.add(DateTime.utc_now(), 3600, :second)
       )
 
-    assert TenancyAuth.workspace_admin?(token, ctx.ws_a.id)
+    assert TenancyAuth.workspace_admin_on_seat_route?(token, ctx.ws_a.id)
+    refute TenancyAuth.workspace_admin?(token, ctx.ws_a.id)
 
     signed_in = post(scoped_conn(), "/login", %{"token" => raw})
     assert redirected_to(signed_in) == "/studio"

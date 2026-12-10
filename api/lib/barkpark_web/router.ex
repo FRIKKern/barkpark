@@ -1335,6 +1335,14 @@ defmodule BarkparkWeb.Router do
     plug(BarkparkWeb.Plugs.RefuseWhileHeld)
   end
 
+  # `:scoped_admin` that also admits a workspace admin seat token (#36377).
+  # Its routes are pinned by ScopedAdminTokenRouteCoverageTest.
+  pipeline :scoped_seat_admin do
+    plug(BarkparkWeb.Plugs.RequireToken)
+    plug(BarkparkWeb.Plugs.RequireWorkspaceRole, seat: :admit)
+    plug(BarkparkWeb.Plugs.RefuseWhileHeld)
+  end
+
   pipeline :idempotent do
     plug(BarkparkWeb.Plugs.Idempotency, bind_request: true)
   end
@@ -1604,6 +1612,9 @@ defmodule BarkparkWeb.Router do
     # cloud user (JIT-provisioned member, charter D5). The admin credential
     # never reaches the member; the plaintext minted token is the payload.
     post("/app-tokens", AppTokenController, :create)
+    # #36383 — a member-only mint (user-chosen workspace, never seats). The
+    # route is the capability: a box without it 404s before any controller.
+    post("/app-tokens/member", AppTokenController, :create_member)
 
     # ── App-token revoke, instance half (wave 2, mob-w2-app-token-revoke) ──
     # DELETE /app-tokens — admin-bearer-gated body revoke ({"token": raw}, or
@@ -4055,7 +4066,7 @@ defmodule BarkparkWeb.Router do
 
   # Scoped admin reads (search insights/synonyms).
   scope "/w/:workspace_slug/p/:project_slug", BarkparkWeb do
-    pipe_through([:scoped_api, :scoped_admin])
+    pipe_through([:scoped_api, :scoped_seat_admin])
 
     get("/v1/data/search/:dataset/insights", SearchController, :search_insights)
     get("/v1/data/search/:dataset/synonyms", SearchController, :search_synonyms)
@@ -4107,7 +4118,7 @@ defmodule BarkparkWeb.Router do
 
   # Scoped schema management (admin).
   scope "/w/:workspace_slug/p/:project_slug", BarkparkWeb do
-    pipe_through([:scoped_api, :scoped_admin])
+    pipe_through([:scoped_api, :scoped_seat_admin])
 
     post("/v1/schemas/:dataset", SchemaController, :upsert)
     delete("/v1/schemas/:dataset/:name", SchemaController, :delete)
@@ -4248,7 +4259,7 @@ defmodule BarkparkWeb.Router do
 
   # Scoped v1 media — admin search ops.
   scope "/w/:workspace_slug/p/:project_slug", BarkparkWeb do
-    pipe_through([:scoped_api, :scoped_admin])
+    pipe_through([:scoped_api, :scoped_seat_admin])
 
     get("/v1/media/:dataset/search/insights", V1.MediaController, :search_insights)
     get("/v1/media/:dataset/search/synonyms", V1.MediaController, :search_synonyms)
@@ -4339,7 +4350,7 @@ defmodule BarkparkWeb.Router do
   # throwaway dataset and everything under it. `production` is refused in the
   # context. `bp dataset delete <name>` lands here.
   scope "/w/:workspace_slug/p/:project_slug", BarkparkWeb do
-    pipe_through([:scoped_api, :scoped_admin])
+    pipe_through([:scoped_api, :scoped_seat_admin])
 
     delete("/v1/datasets/:dataset", DatasetController, :delete)
     # task-ccb2ade789293904: empty it and keep it, production with confirmation.

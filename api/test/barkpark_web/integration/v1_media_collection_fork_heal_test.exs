@@ -20,7 +20,7 @@ defmodule BarkparkWeb.Integration.V1MediaCollectionForkHealTest do
 
   alias Barkpark.Auth
   alias Barkpark.Content
-  alias Barkpark.Media
+  alias Barkpark.{Media, Repo}
   alias Barkpark.Plugins.Media.Assets
 
   # Each upload appends a unique trailer after IEND (still a valid PNG):
@@ -43,17 +43,17 @@ defmodule BarkparkWeb.Integration.V1MediaCollectionForkHealTest do
 
   defp authed(conn), do: put_req_header(conn, "authorization", "Bearer barkpark-dev-token")
 
-  defp folder_attrs(id, title, extra \\ %{}) do
+  defp folder_attrs(id, title) do
     %{
       "doc_id" => id,
       "title" => title,
-      "content" => Map.merge(%{"kind" => "folder", "slug" => id}, extra)
+      "content" => %{"kind" => "folder", "slug" => id}
     }
   end
 
-  defp upsert!(id, title, extra \\ %{}) do
+  defp upsert!(id, title) do
     {:ok, doc} =
-      Content.upsert_document("mediaCollection", folder_attrs(id, title, extra), "production",
+      Content.upsert_document("mediaCollection", folder_attrs(id, title), "production",
         source: :api
       )
 
@@ -76,7 +76,12 @@ defmodule BarkparkWeb.Integration.V1MediaCollectionForkHealTest do
     id = "col-fork-#{System.unique_integer([:positive])}"
     upsert!(id, title)
     {:ok, _} = Content.publish_document(id, "mediaCollection", "production")
-    upsert!(id, draft_title, legacy_link(token))
+    draft = upsert!(id, draft_title)
+
+    Repo.update!(
+      Ecto.Changeset.change(draft, content: Map.merge(draft.content, legacy_link(token)))
+    )
+
     id
   end
 
