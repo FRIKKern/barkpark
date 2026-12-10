@@ -1288,7 +1288,9 @@ jobs:
     name: Format (mix format --check-formatted, diff-scoped)
     needs: changes
     if: needs.changes.outputs.compile == 'true'
-    runs-on: ${{ vars.BARKPARK_LINUX_RUNNER == 'colima' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted","linux","ARM64","studio-linux"]') || 'ubuntu-latest' }}
+    # Heavy jobs stay hosted until BARKPARK_LINUX_RUNNER_HEAVY is set to colima.
+    runs-on: ${{ vars.BARKPARK_LINUX_RUNNER_HEAVY == 'colima' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted","linux","ARM64","studio-linux"]') || 'ubuntu-latest' }}
+    timeout-minutes: 3
     # Read by `elixir-gate`'s Decide step so the ::error:: the check-run API
     # publishes NAMES THE FILES rather than saying only "format failed" — the
     # D770/D771 lesson ("`bad` says THAT something is wrong, never WHICH")
@@ -1323,6 +1325,10 @@ jobs:
           # used to claim "no extra fetch", and that sentence is what hid the
           # bug for the life of the gate.
           fetch-depth: 2
+
+      - name: Set ImageOS for setup-beam on self-hosted
+        if: runner.environment == 'self-hosted'
+        run: echo "ImageOS=ubuntu24" >> "$GITHUB_ENV"
 
       - name: Setup BEAM
         uses: erlef/setup-beam@v1
@@ -1468,7 +1474,8 @@ jobs:
       # authority: the per-cell records (`mix-test-cell-p<N>`) are, folded in
       # `elixir-gate` worst-first together with this value.
       verdict: ${{ steps.verdict.outputs.verdict }}
-    runs-on: ${{ vars.BARKPARK_LINUX_RUNNER == 'colima' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted","linux","ARM64","studio-linux"]') || 'ubuntu-latest' }}
+    runs-on: ${{ vars.BARKPARK_LINUX_RUNNER_HEAVY == 'colima' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted","linux","ARM64","studio-linux"]') || 'ubuntu-latest' }}
+    timeout-minutes: 65
     # BLOCKING since 2026-06-10: the remediation this job waited on is done —
     # suite de-flaked at the root (CompactorTest serialization, DateTime
     # structural sort, Registry baseline, cold-DB token tier) and the first
@@ -1576,6 +1583,10 @@ jobs:
           echo "PGPORT=$POSTGRES_PORT" >> "$GITHUB_ENV"
           echo "DATABASE_URL=ecto://postgres:postgres@localhost:$POSTGRES_PORT/barkpark_test" >> "$GITHUB_ENV"
 
+      - name: Set ImageOS for setup-beam on self-hosted
+        if: runner.environment == 'self-hosted'
+        run: echo "ImageOS=ubuntu24" >> "$GITHUB_ENV"
+
       - name: Setup BEAM
         uses: erlef/setup-beam@v1
         with:
@@ -1592,7 +1603,7 @@ jobs:
       - name: Setup Node (js_harness_test.exs shells node over api/assets/sheet-grid)
         uses: actions/setup-node@v7
         with:
-          node-version: ${{ runner.environment == 'self-hosted' && '22' || '20' }}
+          node-version: "20"
 
       # ── unreachable-assert-message ratchet, riding this job ──────────────
       # A STEP, not a job, and deliberately so. The path-escape job's own
@@ -2495,12 +2506,17 @@ jobs:
       # REFUSED when any instrument in this job exited 2 — see the refusal
       # channel note on the last step. Read by `elixir-gate` as V_PROD.
       verdict: ${{ steps.verdict.outputs.verdict }}
-    runs-on: ${{ vars.BARKPARK_LINUX_RUNNER == 'colima' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted","linux","ARM64","studio-linux"]') || 'ubuntu-latest' }}
+    runs-on: ${{ vars.BARKPARK_LINUX_RUNNER_HEAVY == 'colima' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted","linux","ARM64","studio-linux"]') || 'ubuntu-latest' }}
+    timeout-minutes: 6
     defaults:
       run:
         working-directory: api
     steps:
       - uses: actions/checkout@v7
+
+      - name: Set ImageOS for setup-beam on self-hosted
+        if: runner.environment == 'self-hosted'
+        run: echo "ImageOS=ubuntu24" >> "$GITHUB_ENV"
 
       - name: Setup BEAM
         uses: erlef/setup-beam@v1

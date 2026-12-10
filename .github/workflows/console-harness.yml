@@ -607,7 +607,7 @@ jobs:
     name: Console client unit harness
     needs: changes
     if: needs.changes.outputs.console == 'true'
-    runs-on: ${{ vars.BARKPARK_LINUX_RUNNER == 'colima' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted","linux","ARM64","studio-linux"]') || 'ubuntu-latest' }}
+    runs-on: ${{ vars.BARKPARK_LINUX_RUNNER_HEAVY == 'colima' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted","linux","ARM64","studio-linux"]') || 'ubuntu-latest' }}
     # ── THE VERDICT CHANNEL, EXTENDED TO THE BROWSERLESS JOB (D209 shape) ────
     # Same contract as cssom-parity's channel below — read only to choose the
     # sentence a human reads, never consulted by anything that computes
