@@ -1,18 +1,17 @@
 defmodule Barkpark.Tenancy.WorkspaceDocuments do
   @moduledoc """
-  Deletes every document of a workspace that `Tenancy.delete_workspace/1` is
-  tearing down, inside its transaction, so each delete fires the plugin
-  `:before_delete` / `:after_delete` hooks with `source: :workspace_delete`.
-  Integrity checks step aside. Cleanup hooks still run, and a before-delete
-  cleanup failure rolls back the whole teardown.
+  Deletes workspace documents inside the `Tenancy.delete_workspace/1`
+  transaction. Each document delete fires lifecycle hooks with
+  `source: :workspace_delete` so integrity hooks such as Bulldocs can let
+  the workspace and all its documents go together.
 
-  Shared documents (BOTH drafts and published rows) go through
-  `Content.delete_document/4`, which deletes both variants. That reader hides
-  plugin-managed documents, so for them it answered `:not_found` and the SQL
-  cascade removed the rows with no hook, leaving the plugin's own storage, such
-  as Barkifact asset blobs, behind. Managed documents are resolved with a raw
-  query instead and deleted through `Lifecycle.delete_resolved_document/5`, as
-  dataset deletion does.
+  `Content.delete_document/4` deletes shared documents and their draft variants.
+  Plugin-managed documents are resolved by a raw query and deleted through
+  `Lifecycle.delete_resolved_document/5`, as in dataset teardown.
+
+  After the document deletes, `:before_delete_scope` runs before the workspace
+  cascade removes retained revisions. Barkifact uses this hook to queue blob
+  cleanup from those revisions. If a before hook halts, the teardown rolls back.
   """
 
   import Ecto.Query

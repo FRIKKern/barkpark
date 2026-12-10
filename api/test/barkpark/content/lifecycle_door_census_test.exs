@@ -153,7 +153,7 @@ defmodule Barkpark.Content.LifecycleDoorCensusTest do
       {:system, "Sync worker replays another server's listen stream"},
     "barkpark/tenancy/dataset_delete.ex delete_documents/1 → delete_resolved_document" =>
       {:system, "dataset deletion, behind the :scoped_admin owner/admin seat gate"},
-    "barkpark/tenancy/workspace_documents.ex delete_all/1 → delete_document" =>
+    "barkpark/tenancy/workspace_documents.ex delete_documents/1 → delete_document" =>
       {:system, "workspace deletion, behind its own admin check"},
     "barkpark/tenancy/workspace_documents.ex delete_managed/2 → delete_resolved_document" =>
       {:system, "workspace deletion, behind its own admin check"},
