@@ -162,7 +162,7 @@ case "$OP" in
     #
     # It prints one fixed-shape line per live instance, never skipping one —
     #   instance=<id> allow_bundle_import=<true|false|unknown> import_calls_14d=<N|unknown> journal_oldest=<YYYY-MM-DD|unknown> …
-    # The row ends with operator_token_ids_armed and host_turns_app_tokens_14d.
+    # The row ends with host_turns_app_tokens_14d and host_turns_14d.
     # The CP body lists every field. The summary starts with
     # `instances=<N> true=<N> unknown=<N> …`. No IP, hostname, env value,
     # token or path. Its stdout and stderr then go through the SAME per-line

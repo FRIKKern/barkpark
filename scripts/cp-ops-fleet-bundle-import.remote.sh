@@ -26,8 +26,8 @@
 #    written), and every ssh runs under `timeout`; the whole fan-out has a
 #    budget, after which the remaining boxes print `unknown`.
 # 3. IT PRINTS ONE FIXED-SHAPE LINE PER LIVE ROW, never skipping one:
-#      instance=<id> allow_bundle_import=<true|false|unknown> import_calls_14d=<N|unknown> journal_oldest=<YYYY-MM-DD|unknown> imports_with_api_tokens_14d=<N|unlogged|unknown|n/a> imported_operator_owned_tokens=<N|unknown|n/a> operator_email_arm=<yes|no|unknown> operator_email_nonprintable=<N|unknown> signup_open=<yes|no|unknown> operator_token_ids_armed=<yes|no|unknown> host_turns_app_tokens_14d=<N|unknown|n/a>
-#    then  instances=<N> true=<N> unknown=<N> email_arm=<N> email_arm_and_signup=<N> token_ids_armed=<N> host_turns_app_tokens=<sum>
+#      instance=<id> allow_bundle_import=<true|false|unknown> import_calls_14d=<N|unknown> journal_oldest=<YYYY-MM-DD|unknown> imports_with_api_tokens_14d=<N|unlogged|unknown|n/a> imported_operator_owned_tokens=<N|unknown|n/a> operator_email_arm=<yes|no|unknown> operator_email_nonprintable=<N|unknown> signup_open=<yes|no|unknown> operator_token_ids_armed=<yes|no|unknown> host_turns_app_tokens_14d=<N|unknown|n/a> host_turns_14d=<N|unknown|n/a>
+#    then  instances=<N> true=<N> unknown=<N> email_arm=<N> email_arm_and_signup=<N> token_ids_armed=<N> host_turns_app_tokens=<sum> host_turns=<sum>
 #    (email_arm: rows with operator_email_arm=yes; email_arm_and_signup: of
 #    those, rows with signup_open=yes). The operator and signup fields are read
 #    from every running unit's environ (fbi_unit_auth) on every box. Host turns are read from the database; no
@@ -172,7 +172,7 @@ fbi_db() {
 # the token by subject. Attribution requires an authorizing api_token_id on
 # the lease; current leases and chat messages omit it.
 fbi_host_turns() {
-  local pid db schema
+  local mode=$1 pid db schema projection aggregate
   pid=$(fbi_db_pid) || return 1
   db=$(fbi_db "$pid") || return 1
   schema=$(fbi_ro_sql "$db" <<'SQL'
@@ -189,16 +189,32 @@ SELECT CASE
     WHERE attrelid = to_regclass('chat_execution_leases')
       AND attname = 'api_token_id' AND attnum BETWEEN 1 AND 32767 AND NOT attisdropped
   ) THEN 'attributed'
-  ELSE 'unknown'
+  ELSE 'present'
 END;
 SQL
   ) || return 1
-  case "$schema" in
-    n/a|unknown) printf '%s' "$schema" ;;
-    attributed)
-      fbi_ro_sql "$db" <<'SQL'
+  case "$schema:$mode" in
+    n/a:*) printf '%s' n/a; return ;;
+    present:app) printf '%s' unknown; return ;;
+    attributed:app)
+      projection=l.api_token_id
+      aggregate="SELECT CASE WHEN count(*) FILTER (WHERE h.api_token_id IS NULL) != 0 THEN 'unknown'
+  ELSE (count(*) FILTER (WHERE EXISTS (
+    SELECT 1 FROM audit_events a
+    WHERE a.action = 'app_token_minted' AND a.subject = h.api_token_id::text
+      AND a.category = 'token'
+  )))::text
+END"
+      ;;
+    present:all|attributed:all)
+      projection=1
+      aggregate='SELECT count(*)'
+      ;;
+    *) return 1 ;;
+  esac
+  fbi_ro_sql "$db" <<SQL
 WITH host_turns AS (
-  SELECT l.api_token_id
+  SELECT $projection
   FROM chat_execution_leases l
   JOIN chat_sessions s ON s.id = l.session_id
   WHERE s.execution_target = 'registered_host'
@@ -209,18 +225,9 @@ WITH host_turns AS (
         AND e.inserted_at <= CURRENT_TIMESTAMP AT TIME ZONE 'UTC'
     )
 )
-SELECT CASE WHEN count(*) FILTER (WHERE h.api_token_id IS NULL) != 0 THEN 'unknown'
-  ELSE (count(*) FILTER (WHERE EXISTS (
-    SELECT 1 FROM audit_events a
-    WHERE a.action = 'app_token_minted' AND a.subject = h.api_token_id::text
-      AND a.category = 'token'
-  )))::text
-END
+$aggregate
 FROM host_turns h;
 SQL
-      ;;
-    *) return 1 ;;
-  esac
 }
 # fbi_operator_tokens — on stdout, the number of non-revoked api_tokens rows
 # that match a platform operator and came in through a bundle import; returns
@@ -362,7 +369,7 @@ fbi_unit_token_ids() {
 fbi_box() {
   local R="${CP_OPS_INV_ROOT:-}" K=BARKPARK_ALLOW_BUNDLE_IMPORT
   local APP u s pid v rc sv sst env_v env_st running=0 t=0 unk=0 flag calls oldest jr ok withtok opown
-  local ua ua_arm ua_np ua_sig arm=no np=0 sig=no ids_armed=no turns
+  local ua ua_arm ua_np ua_sig arm=no np=0 sig=no ids_armed=no turns all_turns
   APP="$R/opt/barkpark"
   cd /tmp 2>/dev/null || cd /
   # (a) each running unit's boot environ, for the flag and for each unit's
@@ -467,8 +474,10 @@ fbi_box() {
     opown=$(fbi_operator_tokens 2>/dev/null) || opown=unknown
     [[ "$opown" =~ ^[0-9]+$ ]] || opown=unknown
   fi
-  turns=$(fbi_host_turns 2>/dev/null) || turns=unknown
+  turns=$(fbi_host_turns app 2>/dev/null) || turns=unknown
   [[ "$turns" =~ ^([0-9]{1,9}|n/a)$ ]] || turns=unknown
+  all_turns=$(fbi_host_turns all 2>/dev/null) || all_turns=unknown
+  [[ "$all_turns" =~ ^([0-9]{1,9}|n/a)$ ]] || all_turns=unknown
   echo "fbi-flag=$flag"
   echo "fbi-calls=$calls"
   echo "fbi-oldest=$oldest"
@@ -479,6 +488,7 @@ fbi_box() {
   echo "fbi-signup=$sig"
   echo "fbi-ids=$ids_armed"
   echo "fbi-host-turns=$turns"
+  echo "fbi-host-turns-all=$all_turns"
   echo "fbi-end"
 }
 # What one box receives on stdin: the functions above and the call.
@@ -509,12 +519,12 @@ timeout 120 docker exec "$c" bin/barkpark_cloud rpc "$RPC" > "$T/registry" 2>/de
 want=$(sed -n 's/^cp-ops-box-count \([0-9][0-9]*\)$/\1/p' "$T/registry")
 [[ "$want" =~ ^[0-9]+$ ]] || fail "REGISTRY-UNPARSED (no row count)"
 
-n=0; nt=0; nu=0; na=0; nas=0; ni=0; nh=0; rc=0; spent=0
+n=0; nt=0; nu=0; na=0; nas=0; ni=0; nh=0; nht=0; rc=0; spent=0
 while IFS=' ' read -r tag id host extra; do
   [ "$tag" = cp-ops-box ] || continue
   n=$((n + 1))
   [[ "$id" =~ ^[a-z0-9-]{1,63}$ ]] || id="?"
-  flag=unknown; calls=unknown; oldest=unknown; withtok=unknown; opown=unknown; arm=unknown; np=unknown; sig=unknown; ids_armed=unknown; turns=unknown
+  flag=unknown; calls=unknown; oldest=unknown; withtok=unknown; opown=unknown; arm=unknown; np=unknown; sig=unknown; ids_armed=unknown; turns=unknown; all_turns=unknown
   left=$((BUDGET - SECONDS))
   if [ -n "$extra" ] || ! [[ "$host" =~ ^[A-Za-z0-9][A-Za-z0-9.:_-]{0,252}$ ]]; then
     :   # not an address the registry's own @host_format admits: never dialled
@@ -527,10 +537,10 @@ while IFS=' ' read -r tag id host extra; do
     fbi_payload | timeout -k 5 "$left" ssh -i "$KEY" -o BatchMode=yes -o ConnectTimeout=10 \
       -o StrictHostKeyChecking=accept-new -o "UserKnownHostsFile=$T/known_hosts $KNOWN" \
       -o LogLevel=ERROR "root@$host" 'bash -c "$(cat)" fleet-box' > "$T/answer" 2>/dev/null || answer_rc=$?
-    # The answer, line by line: exactly the eleven lines fbi_box prints, in its
+    # The answer, line by line: exactly the twelve lines fbi_box prints, in its
     # order and shapes. Anything else (a timeout's truncation, a garbled or
     # hostile answer) leaves every field unknown.
-    f=""; k=""; o=""; w=""; p=""; a=""; q=""; g=""; i=""; h=""; e=""; nl=0
+    f=""; k=""; o=""; w=""; p=""; a=""; q=""; g=""; i=""; h=""; ht=""; e=""; nl=0
     while IFS= read -r l; do
       nl=$((nl + 1))
       case "$nl" in
@@ -544,12 +554,13 @@ while IFS=' ' read -r tag id host extra; do
         8) [[ "$l" =~ ^fbi-signup=(yes|no|unknown)$ ]] && g=${BASH_REMATCH[1]} ;;
         9) [[ "$l" =~ ^fbi-ids=(yes|no|unknown)$ ]] && i=${BASH_REMATCH[1]} ;;
         10) [[ "$l" =~ ^fbi-host-turns=([0-9]{1,9}|unknown|n/a)$ ]] && h=${BASH_REMATCH[1]} ;;
-        11) [ "$l" = fbi-end ] && e=1 ;;
+        11) [[ "$l" =~ ^fbi-host-turns-all=([0-9]{1,9}|unknown|n/a)$ ]] && ht=${BASH_REMATCH[1]} ;;
+        12) [ "$l" = fbi-end ] && e=1 ;;
       esac
     done < "$T/answer"
-    if [ "$answer_rc" = 0 ] && [ "$nl" = 11 ] && [ -n "$e" ] && [ -n "$f" ] && [ -n "$k" ] && [ -n "$o" ] && [ -n "$w" ] && [ -n "$p" ] \
-       && [ -n "$a" ] && [ -n "$q" ] && [ -n "$g" ] && [ -n "$i" ] && [ -n "$h" ]; then
-      flag=$f; calls=$k; oldest=$o; withtok=$w; opown=$p; arm=$a; np=$q; sig=$g; ids_armed=$i; turns=$h
+    if [ "$answer_rc" = 0 ] && [ "$nl" = 12 ] && [ -n "$e" ] && [ -n "$f" ] && [ -n "$k" ] && [ -n "$o" ] && [ -n "$w" ] && [ -n "$p" ] \
+       && [ -n "$a" ] && [ -n "$q" ] && [ -n "$g" ] && [ -n "$i" ] && [ -n "$h" ] && [ -n "$ht" ]; then
+      flag=$f; calls=$k; oldest=$o; withtok=$w; opown=$p; arm=$a; np=$q; sig=$g; ids_armed=$i; turns=$h; all_turns=$ht
     fi
     rm -f "$T/answer"
   fi
@@ -559,7 +570,8 @@ while IFS=' ' read -r tag id host extra; do
   [ "$arm" = yes ] && [ "$sig" = yes ] && nas=$((nas + 1))
   [ "$ids_armed" = yes ] && ni=$((ni + 1))
   [[ "$turns" =~ ^[0-9]+$ ]] && nh=$((nh + 10#$turns))
-  echo "instance=$id allow_bundle_import=$flag import_calls_14d=$calls journal_oldest=$oldest imports_with_api_tokens_14d=$withtok imported_operator_owned_tokens=$opown operator_email_arm=$arm operator_email_nonprintable=$np signup_open=$sig operator_token_ids_armed=$ids_armed host_turns_app_tokens_14d=$turns"
+  [[ "$all_turns" =~ ^[0-9]+$ ]] && nht=$((nht + 10#$all_turns))
+  echo "instance=$id allow_bundle_import=$flag import_calls_14d=$calls journal_oldest=$oldest imports_with_api_tokens_14d=$withtok imported_operator_owned_tokens=$opown operator_email_arm=$arm operator_email_nonprintable=$np signup_open=$sig operator_token_ids_armed=$ids_armed host_turns_app_tokens_14d=$turns host_turns_14d=$all_turns"
 done < "$T/registry"
 unset host
 if [ "$n" != "$want" ]; then
@@ -567,5 +579,5 @@ if [ "$n" != "$want" ]; then
 fi
 [ "$n" -gt 0 ] || { echo "fleet-bundle-import-inventory: NO-LIVE-INSTANCES (nothing to check)"; rc=1; }
 [ "$spent" = 0 ] || echo "fleet-bundle-import-inventory: BUDGET-SPENT (${BUDGET}s; the rows after it print unknown)"
-echo "instances=$n true=$nt unknown=$nu email_arm=$na email_arm_and_signup=$nas token_ids_armed=$ni host_turns_app_tokens=$nh"
+echo "instances=$n true=$nt unknown=$nu email_arm=$na email_arm_and_signup=$nas token_ids_armed=$ni host_turns_app_tokens=$nh host_turns=$nht"
 exit "$rc"
