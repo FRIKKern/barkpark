@@ -28,6 +28,7 @@ defmodule BarkparkWeb.AuthController do
   alias Barkpark.Accounts.{NotificationWithhold, UserNotifier, UserSession}
   alias Barkpark.Audit
   alias Barkpark.Auth
+  alias Barkpark.Repo
   alias Barkpark.Tenancy
   alias Barkpark.Tenancy.Auth, as: TenancyAuth
 
@@ -441,9 +442,28 @@ defmodule BarkparkWeb.AuthController do
   defp session_mfa_fresh?(_), do: false
 
   defp mint_token(conn, params) do
+    case params["seat"] do
+      nil ->
+        mint_in_workspace(conn, params)
+
+      "admin" ->
+        case params["workspace"] do
+          workspace when is_binary(workspace) and workspace != "" ->
+            mint_in_workspace(conn, params)
+
+          _ ->
+            error(conn, 422, "workspace_required", "name the workspace for the admin seat")
+        end
+
+      _ ->
+        error(conn, 422, "unprocessable", "seat must be admin")
+    end
+  end
+
+  defp mint_in_workspace(conn, params) do
     case resolve_caller_workspace(conn.assigns.current_user, params["workspace"]) do
-      {:ok, {workspace_id, role}} ->
-        mint_pat(conn, params, workspace_id, role)
+      {:ok, {workspace_id, role, slug}} ->
+        mint_pat(conn, params, workspace_id, role, slug)
 
       {:error, {:workspace_required, slugs}} ->
         BarkparkWeb.ErrorResponse.emit_fields(conn, 422, %{
@@ -459,10 +479,28 @@ defmodule BarkparkWeb.AuthController do
     end
   end
 
-  defp mint_pat(conn, params, workspace_id, role) do
+  defp mint_pat(conn, %{"seat" => "admin"} = params, workspace_id, _role, slug) do
+    user_id = conn.assigns.current_user.id
+
+    with {:admin, true} <- {:admin, TenancyAuth.workspace_admin?(user_id, workspace_id, :user)},
+         name when is_binary(name) <- params["name"],
+         false <- String.trim(name) == "",
+         false <- Map.has_key?(params, "no_expiry"),
+         {:ok, %DateTime{} = expiry} <- fetch_pat_expiry(params) do
+      do_mint_pat(conn, params, workspace_id, "admin", expiry, slug)
+    else
+      {:admin, false} ->
+        error(conn, 403, "forbidden", "you must administer the workspace to mint an admin seat")
+
+      _ ->
+        error(conn, 422, "unprocessable", "an admin seat requires a name and an explicit expiry")
+    end
+  end
+
+  defp mint_pat(conn, params, workspace_id, role, slug) do
     case fetch_pat_expiry(params) do
       {:ok, expiry} ->
-        do_mint_pat(conn, params, workspace_id, role, expiry)
+        do_mint_pat(conn, params, workspace_id, role, expiry, slug)
 
       {:error, :invalid_expiry} ->
         error(
@@ -475,19 +513,11 @@ defmodule BarkparkWeb.AuthController do
     end
   end
 
-  # Split out of `mint_pat/4` so this function's own `case` on
-  # `Auth.create_personal_access_token/3`'s result stays at the SAME
-  # indentation depth it had before the ttl_seconds/expires_at option
-  # existed — `ChangesetDetailControllersTest` pins the changeset arm's
-  # source text byte-for-byte (including whitespace), so nesting this `case`
-  # one level deeper inside a `with` would have broken that source-anchored
-  # assertion for a reason that has nothing to do with what it is actually
-  # guarding (the changeset error detail stays routed through
-  # `changeset_errors/1`, never a flat literal).
-  defp do_mint_pat(conn, params, workspace_id, role, expiry) do
+  defp do_mint_pat(conn, params, workspace_id, role, expiry, slug) do
     user = conn.assigns.current_user
     name = token_name(params)
     permissions = Auth.max_pat_permissions_for_role(role)
+    scoped? = params["seat"] == "admin"
 
     # owner_user_id is HARD-BOUND to the session user. A body `owner_user_id` /
     # `user_id` is never read — this is the mint's no-escalation guarantee.
@@ -502,31 +532,22 @@ defmodule BarkparkWeb.AuthController do
     mint_opts =
       [role: role, created_by: user.email, owner_user_id: user.id, workspace_id: workspace_id]
       |> then(fn opts -> if expiry, do: Keyword.put(opts, :expires_at, expiry), else: opts end)
+      |> then(fn opts ->
+        if scoped?, do: Keyword.put(opts, :seat_scope, "workspace_admin"), else: opts
+      end)
 
-    case Auth.create_personal_access_token(name, permissions, mint_opts) do
+    case mint_audited_pat(name, permissions, mint_opts, slug) do
       {:ok, {raw, token}} ->
-        # Minting a standing credential is an audit-worthy lifecycle event.
-        Audit.emit(%{
-          category: "token",
-          action: "personal_access_token_minted",
-          subject: token.id,
-          actor_type: "user",
-          actor_id: user.id,
-          metadata: %{"name" => token.name, "permissions" => token.permissions}
-        })
-
         conn
         |> put_status(:created)
         |> json(%{
           token: raw,
-          personal_access_token: %{
-            id: token.id,
-            name: token.name,
-            owner_user_id: token.owner_user_id,
-            permissions: token.permissions,
-            expires_at: token.expires_at,
-            inserted_at: token.inserted_at
-          }
+          personal_access_token:
+            token
+            |> Map.take([:id, :name, :owner_user_id, :permissions, :expires_at, :inserted_at])
+            |> then(fn fields ->
+              if scoped?, do: Map.put(fields, :seat, "admin"), else: fields
+            end)
         })
 
       {:error, :forbidden} ->
@@ -535,12 +556,60 @@ defmodule BarkparkWeb.AuthController do
       {:error, {:expiry_exceeds_max, _, _} = reason} ->
         error(conn, 422, "unprocessable", Auth.TokenExpiry.message(reason))
 
+      {:error, :audit_unavailable} ->
+        error(conn, 503, "storage_unavailable", "the token mint could not be audited")
+
+      {:error, :expiry_required} ->
+        error(conn, 422, "unprocessable", "an admin seat requires an explicit expiry")
+
       {:error, :expiry_not_in_future = reason} ->
         error(conn, 422, "unprocessable", Auth.TokenExpiry.message(reason))
 
       {:error, %Ecto.Changeset{} = cs} ->
         error(conn, 422, "unprocessable", changeset_errors(cs))
     end
+  end
+
+  defp mint_audited_pat(name, permissions, opts, slug) do
+    scoped? = opts[:seat_scope] == "workspace_admin"
+
+    mint = fn ->
+      with {:ok, {_raw, token}} = minted <-
+             Auth.create_personal_access_token(name, permissions, opts) do
+        case audit_pat_mint(token, opts[:owner_user_id], slug) do
+          {:error, _} when scoped? -> {:error, :audit_unavailable}
+          _ -> minted
+        end
+      end
+    end
+
+    if scoped?, do: Repo.transact(mint), else: mint.()
+  end
+
+  defp audit_pat_mint(token, user_id, slug) do
+    metadata = %{"name" => token.name, "permissions" => token.permissions}
+
+    {action, metadata} =
+      if token.seat_scope == "workspace_admin" do
+        {"workspace_admin_token_minted",
+         Map.merge(metadata, %{
+           "workspace_slug" => slug,
+           "seat_role" => "admin",
+           "expires_at" => DateTime.to_iso8601(token.expires_at)
+         })}
+      else
+        {"personal_access_token_minted", metadata}
+      end
+
+    Audit.emit(%{
+      category: "token",
+      action: action,
+      subject: token.id,
+      workspace_id: token.workspace_id,
+      actor_type: "user",
+      actor_id: user_id,
+      metadata: metadata
+    })
   end
 
   # AT MOST ONE of `ttl_seconds` (positive integer, seconds from now) or
@@ -593,14 +662,14 @@ defmodule BarkparkWeb.AuthController do
       {ref, _} when is_binary(ref) and ref != "" ->
         case Enum.find(workspaces, &(&1.slug == ref or &1.id == ref)) do
           nil -> {:error, :not_a_member}
-          ws -> {:ok, {ws.id, TenancyAuth.membership_role(user, ws.id)}}
+          ws -> {:ok, {ws.id, TenancyAuth.membership_role(user, ws.id), ws.slug}}
         end
 
       {_, [workspace]} ->
-        {:ok, {workspace.id, TenancyAuth.membership_role(user, workspace.id)}}
+        {:ok, {workspace.id, TenancyAuth.membership_role(user, workspace.id), workspace.slug}}
 
       {_, []} ->
-        {:ok, {nil, nil}}
+        {:ok, {nil, nil, nil}}
 
       {_, several} ->
         {:error, {:workspace_required, Enum.map(several, & &1.slug)}}

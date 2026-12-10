@@ -337,6 +337,7 @@ defmodule BarkparkWeb.DatasetBoundAdminWritesTest do
           {:ws, :post, b <> "/v1/chat/tokens", %{label: "chat"}},
           {:ws, :post, "/v1/auth/studio-tokens", %{workspace: ctx.ws.slug}},
           {:ws, :post, "/v1/auth/app-tokens", %{email: email()}},
+          {:ws, :post, "/v1/auth/app-tokens/member", %{email: email(), workspace: ctx.ws.slug}},
           {:ws, :delete, "/v1/auth/app-tokens", %{email: email()}},
           {:ws, :delete, "/v1/auth/app-tokens/" <> victim.id, %{}},
           {:ws, :delete, "/v1/shares/tokens/" <> victim.id, %{}},

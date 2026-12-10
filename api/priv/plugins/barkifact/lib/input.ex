@@ -2,9 +2,9 @@ defmodule Barkpark.Plugins.Barkifact.Input do
   @moduledoc false
 
   alias Barkpark.Plugins.Barkifact
+  alias Barkpark.Plugins.Barkifact.Files
 
   @title_scan_bytes 8192
-  @inline_file_bytes 65_536
   @metadata ~w(description icon capabilities contract typeRef visibility)
   @default_contract %{"version" => "1.0.0"}
   @title_boundary "barkifact-title-scan-boundary"
@@ -20,16 +20,25 @@ defmodule Barkpark.Plugins.Barkifact.Input do
         contract -> contract
       end)
 
-    entry = Map.get(params, "entry", previous.content["entry"])
-
-    with :ok <- validate_entry(entry),
+    # index.html is the first file and is stored like the others, inline or
+    # as an asset. Older versions kept the HTML in `entry`; new ones do not.
+    with {:ok, index} <- index_file(params, previous.content),
          :ok <- validate_text([content, params["title"], params["files"]]),
          {:ok, title} <- title(params, previous.title),
          :ok <- validate_metadata(content, params, is_nil(previous.id)),
          {:ok, files} <-
-           merge_files(params, additional_files(previous.content), previous.id != nil) do
-      files = if files == [], do: [entry_file(entry)], else: files
-      {:ok, title, Map.merge(content, %{"entry" => entry, "files" => files})}
+           merge_files(params, additional_files(previous.content), previous.id != nil),
+         files = Files.apply_inline_budget([index | files]),
+         :ok <- Files.check_version(files) do
+      {:ok, title, content |> Map.delete("entry") |> Map.put("files", files)}
+    end
+  end
+
+  @doc "The stored index.html entry, or one built from a legacy `entry`."
+  def index_file(content) do
+    case Enum.find(content["files"] || [], &(&1["path"] == "index.html")) do
+      nil -> if is_binary(content["entry"]), do: entry_file(content["entry"])
+      index -> index
     end
   end
 
@@ -37,7 +46,7 @@ defmodule Barkpark.Plugins.Barkifact.Input do
     Enum.reject(content["files"] || [], &(&1["path"] == "index.html"))
   end
 
-  def file_metadata(file), do: Map.drop(file, ["text"])
+  def file_metadata(file), do: Map.drop(file, ["text", "assetRef"])
 
   def entry_file(entry), do: Map.put(entry_metadata(byte_size(entry)), "text", entry)
 
@@ -51,10 +60,16 @@ defmodule Barkpark.Plugins.Barkifact.Input do
 
   def valid_path?(_path), do: false
 
-  defp validate_entry(entry) when is_binary(entry) and byte_size(entry) > 0,
-    do: validate_text(entry)
+  defp index_file(%{"entry" => entry}, _previous) when is_binary(entry) and entry != "" do
+    with :ok <- validate_text(entry), do: Files.text_entry("index.html", entry, "text/html")
+  end
 
-  defp validate_entry(_entry), do: invalid("entry must contain HTML text")
+  defp index_file(params, previous) do
+    case !Map.has_key?(params, "entry") && index_file(previous) do
+      %{} = index -> {:ok, index}
+      _ -> invalid("entry must contain HTML text")
+    end
+  end
 
   defp validate_text(value) do
     if contains_null?(value), do: invalid("text cannot contain null bytes"), else: :ok
@@ -140,19 +155,14 @@ defmodule Barkpark.Plugins.Barkifact.Input do
     do: ExJsonSchema.Validator.validate(Barkifact.capabilities_schema(), value) == :ok
 
   defp merge_files(%{"files" => files}, previous, true) when is_map(files) do
-    changes =
-      Enum.map(files, fn
-        {path, nil} -> %{"path" => path, "text" => nil}
-        {path, %{"path" => other}} when path != other -> nil
-        {path, %{} = file} -> Map.put(file, "path", path)
-        {_path, _file} -> nil
-      end)
-
-    merge_files(%{"files" => changes}, previous, true)
+    with :ok <- Files.check_publish_count(files) do
+      merge_files(%{"files" => map_changes(files)}, previous, true)
+    end
   end
 
   defp merge_files(%{"files" => files}, previous, editing?) when is_list(files) do
-    with {:ok, changes} <- file_changes(files, editing?) do
+    with :ok <- Files.check_publish_count(files),
+         {:ok, changes} <- file_changes(files, editing?) do
       kept = Enum.reject(previous, &Map.has_key?(changes, &1["path"]))
       added = for %{"path" => path} <- files, file = changes[path], do: file
       {:ok, kept ++ added}
@@ -161,6 +171,15 @@ defmodule Barkpark.Plugins.Barkifact.Input do
 
   defp merge_files(%{"files" => _}, _previous, _editing?), do: invalid("files must be a list")
   defp merge_files(_params, previous, _editing?), do: {:ok, previous}
+
+  defp map_changes(files) do
+    Enum.map(files, fn
+      {path, nil} -> %{"path" => path, "text" => nil}
+      {path, %{"path" => other}} when path != other -> nil
+      {path, %{} = file} -> Map.put(file, "path", path)
+      {_path, _file} -> nil
+    end)
+  end
 
   defp file_changes(files, editing?) do
     Enum.reduce_while(files, {:ok, %{}}, fn
@@ -184,20 +203,45 @@ defmodule Barkpark.Plugins.Barkifact.Input do
 
   defp validate_file(%{"text" => nil}, true), do: {:ok, nil}
 
-  defp validate_file(%{"size" => size, "text" => text, "contentType" => type} = file, _editing?)
-       when is_binary(text) and is_integer(size) and size == byte_size(text) and
-              size <= @inline_file_bytes and is_binary(type) do
+  defp validate_file(%{"path" => path, "size" => size, "contentType" => type} = file, _editing?)
+       when is_integer(size) and is_binary(type) and not is_map_key(file, "assetRef") do
     bare_type = type |> String.split(";", parts: 2) |> hd() |> String.trim()
 
-    if Barkifact.valid_content_type?(bare_type) do
-      {:ok, file |> Map.take(~w(path size text)) |> Map.put("contentType", bare_type)}
-    else
-      invalid("each file needs a valid MIME type")
+    with true <-
+           Barkifact.valid_content_type?(bare_type) ||
+             invalid("each file needs a valid MIME type"),
+         :ok <- check_encoded(file),
+         {:ok, kind, bytes} <- file_bytes(file),
+         true <-
+           size == byte_size(bytes) || invalid("#{path} does not have the byte size it declares") do
+      case kind do
+        :text -> Files.text_entry(path, bytes, bare_type)
+        :binary -> Files.binary_entry(path, bytes, bare_type)
+      end
     end
   end
 
   defp validate_file(_file, _editing?),
-    do: invalid("each file needs a content type, text of up to 64 KB, and its byte size")
+    do: invalid("each file needs a content type, its byte size, and either text or base64")
+
+  defp check_encoded(%{"path" => path, "size" => size, "base64" => data}) when is_binary(data),
+    do: Files.check_base64(path, size, data)
+
+  defp check_encoded(_file), do: :ok
+
+  defp file_bytes(%{"text" => text} = file)
+       when is_binary(text) and not is_map_key(file, "base64"),
+       do: {:ok, :text, text}
+
+  defp file_bytes(%{"base64" => data} = file)
+       when is_binary(data) and not is_map_key(file, "text") do
+    case Base.decode64(data, ignore: :whitespace) do
+      {:ok, bytes} -> {:ok, :binary, bytes}
+      :error -> invalid("base64 must be standard padded base64")
+    end
+  end
+
+  defp file_bytes(_file), do: invalid("each file needs either text or base64")
 
   defp invalid(message), do: {:error, {:invalid, message}}
 end

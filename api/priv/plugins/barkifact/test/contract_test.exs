@@ -209,7 +209,10 @@ defmodule Barkpark.Plugins.Barkifact.ContractTest do
       assert {:ok, ^attrs} = Validation.validate(attrs, "Arrivals", schema)
       assert %{"title" => "Entry"} = Enum.find(schema.fields, &(&1["name"] == "entry"))
 
-      for invalid <- [nil, "", 42] do
+      # New versions store index.html as the first file and leave Entry out.
+      assert {:ok, _} = Validation.validate(Map.delete(attrs, "entry"), "Arrivals", schema)
+
+      for invalid <- ["", 42] do
         assert {:error, %{"entry" => _}} =
                  Validation.validate(document(%{"entry" => invalid}), "Arrivals", schema)
       end

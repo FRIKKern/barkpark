@@ -49,14 +49,13 @@ Three tiers:
 `RequireAdmin`: `admin` permission plus admin authority in the bound token's
 workspace or a workspace-less PAT owner's; a workspace-less
 machine token needs no seat. `Tenancy.Auth.authorize/3`: seat AND
-`permissions` AND the seat role (and a PAT owner's) allow it. `workspace_admin?/2`: the ROLE alone.
+`permissions` AND the seat role (and a PAT owner's) allow it.
+`workspace_admin?/2` checks the seat role and, for owned tokens without the
+global `admin` permission, the owner's workspace admin authority.
 
-**The bug class:** gate on `has_permission?(_, "admin")`, then act
-per-workspace off `current_workspace` (`AssignDefaultScope` stamps *Default*):
-every tenant's admin gets `200` on the wrong tenant. So is the mirror (gate
-on membership, act instance-wide). A flat admin route pins the
-GLOBAL tier (`SecretController.resolve_scope/1` → `:global`, never the assign);
-acting per-workspace needs a slug-resolving route proving `workspace_admin?/2`.
+Flat admin routes can act instance-wide (for example, `SecretController`
+pins `:global`). Workspace admin routes must resolve the target slug and
+check the caller's authority there with `workspace_admin?/2`.
 
 `admin` must never enter the `chat` literal: `RequireChatAccess`
 resolves it to `:global`, stamping `owner_workspace_id = NULL`
@@ -72,9 +71,10 @@ caller has flat `admin` AND an admin seat, gets at most its own set; seated,
 audited `token_minted`. `bp token create --permissions read,write,admin`.
 `bp token rotate` needs `--force` on Cloud's credential
 (label `barkpark cloud admin`).
-Self-mint caps a PAT at `read` (member) or `read`+`write`
-(owner/admin), never `admin`; the seat
-writes ([sessions](auth-user-sessions.md)).
+Self-mint caps a PAT at `read` (member) or `read`+`write` (owner/admin).
+An opt-in workspace admin seat gives the latter schema and dataset
+administration in one workspace. Instance administration and credential
+delegation remain unavailable ([sessions](auth-user-sessions.md)).
 
 ## LiveView `on_mount` hooks
 

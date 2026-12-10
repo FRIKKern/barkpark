@@ -262,9 +262,9 @@
 // ─────────────────────────────────────────────────────────────────────────────
 
 import fs from "node:fs";
-import os from "node:os";
 import path from "node:path";
 import { spawn } from "node:child_process";
+import { chromeProfile, closeChrome, spawnChrome } from "./chrome-process.mjs";
 import { fileURLToPath } from "node:url";
 import { IDS, SCENARIOS } from "./scenarios.mjs";
 import { FONT_PIN_JS, fontPinRefusal } from "./font-pin.mjs";
@@ -2286,7 +2286,7 @@ async function withBrowser(fn) {
   // unread pipe fills and blocks the child) and keeps a bounded tail.
   const serveChild = spawn("node", [path.join(ROOT, "__preview__", "serve.mjs"), "--port", String(PORT)], { stdio: ["ignore", "ignore", "pipe"] });
   const readServeStderr = captureStderr(serveChild);
-  let chrome = null, cdp = null, profile = null;
+  let chrome = null, cdp = null;
   const alive = (p) => { if (!p || p.pid == null) return false; try { process.kill(p.pid, 0); return true; } catch { return false; } };
   const reap = async (p) => {
     if (!alive(p)) return;
@@ -2302,9 +2302,8 @@ async function withBrowser(fn) {
   };
   const teardown = async () => {
     if (cdp) { await Promise.race([cdp.send("Browser.close").catch(() => {}), sleep(BROWSER_CLOSE_CAP)]); cdp.close(); }
-    await reap(chrome);
+    await closeChrome(chrome);
     await reap(serveChild);
-    if (profile) { try { fs.rmSync(profile, { recursive: true, force: true }); } catch { /* best effort */ } }
   };
   const die = async (msg, code = 2) => { await teardown(); process.stderr.write(`\n!! BREAKPOINT SWEEP (exit ${code}): ${msg}\n`); process.exit(code); };
 
@@ -2367,15 +2366,15 @@ async function withBrowser(fn) {
   const brought = await bringUpChrome({
     label: "breakpoint-sweep",
     attempts: BRINGUP_ATTEMPTS,
-    newProfile: () => fs.mkdtempSync(path.join(os.tmpdir(), "breakpoint-sweep-")),
+    newProfile: () => chromeProfile("breakpoint-sweep-"),
     launch: (dir) => {
       attemptSpawnError = null;
-      const child = spawn(chromeBin, [
+      const child = spawnChrome(chromeBin, [
         "--headless=new", "--disable-gpu", "--no-sandbox", "--disable-dev-shm-usage",
         "--no-first-run", "--no-default-browser-check", "--disable-extensions",
         "--disable-background-networking", "--hide-scrollbars",
-        `--user-data-dir=${dir}`, "--remote-debugging-port=0", "about:blank",
-      ], { stdio: ["ignore", "ignore", "pipe"] });
+        "--remote-debugging-port=0", "about:blank",
+      ], { profile: dir, stdio: ["ignore", "ignore", "pipe"] });
       child.on("error", (e) => { attemptSpawnError = e; });
       return { child, readStderr: captureStderr(child) };
     },
@@ -2394,17 +2393,13 @@ async function withBrowser(fn) {
       }
       return null;
     },
-    abandon: async ({ profile: dir, child }) => {
-      await reap(child);
-      try { fs.rmSync(dir, { recursive: true, force: true }); } catch { /* best effort */ }
-    },
+    abandon: ({ child }) => closeChrome(child),
     log: (s) => process.stderr.write(s),
   }).catch((err) => (err && err.refused ? { refusal: err } : Promise.reject(err)));
 
   // exit 2, `die`'s default: the browser never started on any bounded attempt.
   if (brought.refusal) return die(brought.refusal.message);
   chrome = brought.child;
-  profile = brought.profile;
   const devPort = brought.devPort;
 
   let version;

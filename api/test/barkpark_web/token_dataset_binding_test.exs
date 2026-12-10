@@ -66,6 +66,8 @@ defmodule BarkparkWeb.TokenDatasetBindingTest do
         %{
           email: "dsb-#{System.unique_integer([:positive])}@example.com",
           workspace: ws.slug,
+          # A fresh workspace: the JIT seat is declared (#36383).
+          provision_seat: true,
           permissions: ["read", "write"]
         },
         extra

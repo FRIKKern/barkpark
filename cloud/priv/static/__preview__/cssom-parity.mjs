@@ -226,20 +226,14 @@
 //  page across the roster would sum both sheets into one `document.styleSheets`
 //  and turn every per-sheet count into a number about neither file.
 //
-//  TEARDOWN — hand-bounded, and it does NOT inherit shoot.sh's blocking `wait`.
-//  That `wait` on a Chrome which ignores SIGTERM is a measured multi-hour stall
-//  (7h18m, then 10h30m+, on this host). Nothing here ever blocks on a child:
-//  CDP Browser.close raced against a cap, then `kill -0` polling with a cap,
-//  then SIGKILL with a further cap, then a SHOUT on stderr naming the pid.
-//  Chrome takes --remote-debugging-port=0 and reports its own port through the
-//  profile dir, so a concurrent shoot.sh can never collide with it.
+//  TEARDOWN — cap the CDP Browser.close attempt, then reap the detached
+//  Chrome group. Chrome publishes its DevTools port in a unique profile.
 // ─────────────────────────────────────────────────────────────────────────────
 
 import fs from "node:fs";
-import os from "node:os";
 import path from "node:path";
 import crypto from "node:crypto";
-import { spawn } from "node:child_process";
+import { chromeProfile, closeChrome, spawnChrome } from "./chrome-process.mjs";
 import { fileURLToPath } from "node:url";
 import { BRINGUP_ATTEMPTS, bringUpChrome, captureStderr } from "./bringup-retry.mjs";
 
@@ -249,8 +243,6 @@ const DEFAULT_CSS = path.resolve(HERE, "..", "app.css");
 const DEVTOOLS_CAP = 15000;
 const PARSE_CAP = 20000;
 const BROWSER_CLOSE_CAP = 2000;
-const TERM_POLL_CAP = 3000;
-const KILL_POLL_CAP = 2000;
 
 // ── D65: the exact-match sidecar ratchet — replaces D20's static floor ────────
 // `heads == CSSOM rules` is a SYMMETRIC assertion between the two SIDES, so it
@@ -892,7 +884,7 @@ const COLLECT_JS = `(function () {
   return out;
 })()`;
 
-// ── 4. plumbing (the CDP client and reap are modal-oracle.mjs's, unchanged) ───
+// ── 4. plumbing (the CDP client is from modal-oracle.mjs) ───
 
 // The accessSync check MUST cover the CHROME env branch, not only the candidate
 // sweep. .github/workflows/console-harness.yml pins CHROME=/usr/bin/google-chrome
@@ -1101,11 +1093,6 @@ async function main() {
   const REFUSED = Symbol("cssom-parity refused to measure");
   const bringUpFailure = (message) => Object.assign(new Error(message), { [REFUSED]: true });
 
-  // The profile dir is allocated PER BRING-UP ATTEMPT (bringup-retry.mjs), not
-  // once here: a retry into the dead attempt's directory would re-race the same
-  // DevToolsActivePort path. This holds whichever attempt's dir is live, so
-  // teardown removes the right one.
-  let profile = null;
   const t0 = Date.now();
   let chrome = null;
   let cdp = null;
@@ -1117,24 +1104,7 @@ async function main() {
       await Promise.race([cdp.send("Browser.close").catch(() => {}), sleep(BROWSER_CLOSE_CAP)]);
       cdp.close();
     }
-    const alive = (p) => { if (!p || p.pid == null) return false; try { process.kill(p.pid, 0); return true; } catch { return false; } };
-    if (alive(chrome)) {
-      try { chrome.kill("SIGTERM"); } catch { /* gone */ }
-      let waited = 0;
-      while (alive(chrome) && waited < TERM_POLL_CAP) { await sleep(50); waited += 50; }
-      if (alive(chrome)) {
-        try { chrome.kill("SIGKILL"); } catch { /* gone */ }
-        waited = 0;
-        while (alive(chrome) && waited < KILL_POLL_CAP) { await sleep(50); waited += 50; }
-        if (alive(chrome)) {
-          process.stderr.write(
-            `!! TEARDOWN SHOUT: chrome pid ${chrome.pid} SURVIVED SIGKILL after ` +
-              `${KILL_POLL_CAP}ms. Reap it by hand: kill -9 ${chrome.pid}\n`,
-          );
-        }
-      }
-    }
-    if (profile) { try { fs.rmSync(profile, { recursive: true, force: true }); } catch { /* best effort */ } }
+    await closeChrome(chrome);
     teardownMs = Date.now() - td0;
   };
 
@@ -1167,12 +1137,12 @@ async function main() {
     const brought = await bringUpChrome({
       label: "cssom-parity",
       attempts: BRINGUP_ATTEMPTS,
-      newProfile: () => fs.mkdtempSync(path.join(os.tmpdir(), "cssom-parity-")),
+      newProfile: () => chromeProfile("cssom-parity-"),
       launch: (dir) => {
         attemptSpawnError = null;
         let child;
         try {
-          child = spawn(
+          child = spawnChrome(
             chromeBin,
             [
               "--headless=new",
@@ -1183,14 +1153,13 @@ async function main() {
               "--no-default-browser-check",
               "--disable-extensions",
               "--disable-background-networking",
-              `--user-data-dir=${dir}`,
               "--remote-debugging-port=0",
               "about:blank",
             ],
             // stderr is a PIPE, never "ignore": a refusal whose cause Chrome
             // already explained, thrown away by the instrument, is a refusal
             // nobody can audit.
-            { stdio: ["ignore", "ignore", "pipe"] },
+            { profile: dir, stdio: ["ignore", "ignore", "pipe"] },
           );
         } catch (err) {
           // See the REVIEW ADDITION note above: node delivers exec faults
@@ -1216,12 +1185,7 @@ async function main() {
         }
         return null;
       },
-      abandon: async ({ profile: dir, child }) => {
-        if (child && child.pid != null) {
-          try { child.kill("SIGKILL"); } catch { /* already gone */ }
-        }
-        try { fs.rmSync(dir, { recursive: true, force: true }); } catch { /* best effort */ }
-      },
+      abandon: ({ child }) => closeChrome(child),
       log: (s) => process.stderr.write(s),
     }).catch((err) => {
       // Every bounded attempt refused. Re-tag onto THIS file's refusal class so
@@ -1230,7 +1194,6 @@ async function main() {
       throw err;
     });
     chrome = brought.child;
-    profile = brought.profile;
     const devPort = brought.devPort;
 
     let version;

@@ -4,7 +4,7 @@ defmodule Barkpark.Plugins.Barkifact.Controller do
   alias Barkpark.{Auth, Tenancy}
   alias Barkpark.Auth.ApiToken
   alias Barkpark.Content.LiveWriteGate
-  alias Barkpark.Plugins.Barkifact.{Input, Store}
+  alias Barkpark.Plugins.Barkifact.{Files, Input, Store}
   alias Barkpark.Plugins.Enablement
   alias Barkpark.Tenancy.Auth, as: TenancyAuth
   alias Barkpark.Tenancy.Dataset
@@ -58,8 +58,8 @@ defmodule Barkpark.Plugins.Barkifact.Controller do
   def show(conn, %{"id" => id}) do
     with {:ok, doc} <- Store.fetch(conn.assigns.barkifact_scope, id) do
       case Map.fetch(conn.query_params, "path") do
-        :error -> json(conn, details(doc))
-        {:ok, path} -> read_file(conn, doc, path)
+        :error -> show_details(conn, doc, conn.assigns.barkifact_scope)
+        {:ok, path} -> read_file(conn, doc, path, conn.assigns.barkifact_scope)
       end
     else
       {:error, reason} -> reply_error(conn, reason)
@@ -181,11 +181,21 @@ defmodule Barkpark.Plugins.Barkifact.Controller do
     %{checked | body_params: body}
   end
 
-  defp read_file(conn, doc, path) do
+  defp show_details(conn, doc, scope) do
+    case Files.read(Input.index_file(doc.content) || %{}, scope) do
+      {:ok, %{"text" => entry}} -> json(conn, details(doc, entry))
+      {:error, :storage_unavailable} -> reply_error(conn, :storage_unavailable)
+      _ -> reply_error(conn, :not_found)
+    end
+  end
+
+  defp read_file(conn, doc, path, scope) do
     with true <- Input.valid_path?(path),
-         %{"text" => _} = file <- Enum.find(published_files(doc), &(&1["path"] == path)) do
+         %{} = file <- Enum.find(published_files(doc), &(&1["path"] == path)),
+         {:ok, file} <- Files.read(file, scope) do
       json(conn, file)
     else
+      {:error, :storage_unavailable} -> reply_error(conn, :storage_unavailable)
       _ -> reply_error(conn, :not_found)
     end
   end
@@ -204,10 +214,11 @@ defmodule Barkpark.Plugins.Barkifact.Controller do
     }
   end
 
-  defp details(doc) do
+  # Asset entries list their metadata only; their bytes are read by path.
+  defp details(doc, entry) do
     Map.merge(receipt(doc), %{
-      entry: doc.content["entry"],
-      files: Input.additional_files(doc.content),
+      entry: entry,
+      files: Enum.map(Input.additional_files(doc.content), &Map.delete(&1, "assetRef")),
       capabilities: doc.content["capabilities"],
       contract: doc.content["contract"],
       typeRef: doc.content["typeRef"]
@@ -220,7 +231,8 @@ defmodule Barkpark.Plugins.Barkifact.Controller do
   defp files_metadata(doc), do: Enum.map(published_files(doc), &Input.file_metadata/1)
 
   defp published_files(doc) do
-    [Input.entry_file(doc.content["entry"] || "") | Input.additional_files(doc.content)]
+    index = Input.index_file(doc.content) || Input.entry_file("")
+    [index | Input.additional_files(doc.content)]
   end
 
   defp reply_error(conn, :not_found) do
@@ -231,6 +243,16 @@ defmodule Barkpark.Plugins.Barkifact.Controller do
     conn
     |> put_status(:unprocessable_entity)
     |> json(%{error: %{code: "invalid_input", message: message}})
+  end
+
+  defp reply_error(conn, {:limit, status, code, message}) do
+    conn |> put_status(status) |> json(%{error: %{code: code, message: message}})
+  end
+
+  defp reply_error(conn, :storage_unavailable) do
+    conn
+    |> put_status(:service_unavailable)
+    |> json(%{error: %{code: "storage_unavailable", message: "File storage is unavailable"}})
   end
 
   defp reply_error(conn, {:conflict, doc}) do

@@ -88,8 +88,8 @@ defmodule BarkparkWeb.Plugs.RequireWriteForMutation do
       is gated on `admin` INSIDE `mint_login_ticket/2`, not by this plug.
 
   **ALREADY FENCED HARDER, AND THE FENCE HAS A SHAPE THIS GATE WOULD BREAK** —
-  `POST /v1/auth/app-tokens`, `DELETE /v1/auth/app-tokens` and
-  `DELETE /v1/auth/app-tokens/:id` each run
+  `POST /v1/auth/app-tokens`, `POST /v1/auth/app-tokens/member` (#36383),
+  `DELETE /v1/auth/app-tokens` and `DELETE /v1/auth/app-tokens/:id` each run
   `Auth.has_permission?(token, "admin")` in the controller. That is STRICTLY
   stronger than `permits?(token, :write)` (`~w(write admin)`), so this gate can
   add no security there — and it would subtract some. Those routes answer a
@@ -133,6 +133,7 @@ defmodule BarkparkWeb.Plugs.RequireWriteForMutation do
     {"POST", ["v1", "auth", "login-tickets"]},
     # ALREADY FENCED HARDER (controller `admin` check + no-tier-oracle 401)
     {"POST", ["v1", "auth", "app-tokens"]},
+    {"POST", ["v1", "auth", "app-tokens", "member"]},
     {"DELETE", ["v1", "auth", "app-tokens"]},
     {"DELETE", ["v1", "auth", "app-tokens", :_]}
   ]

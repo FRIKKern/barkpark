@@ -1535,6 +1535,14 @@ defmodule BarkparkCloud.ConsoleReaderCensusTest do
           "shield. A reader must be true at both sites (rot arm couples them)."
     },
     %{
+      code: "invalid_workspace",
+      site: "router.ex POST /v1/barkparks/:id/app-token",
+      reason:
+        "Guard-shielded: the console never sends `workspace` to the app-token mint; " <>
+          "only a native client (the mobile app, Barkever) names one, and it reads the " <>
+          "code itself (#36383). Flip: the console grows a workspace picker for app tokens."
+    },
+    %{
       code: "invalid_settings",
       site: "router.ex PATCH /v1/sites/:id",
       reason:
@@ -1678,6 +1686,15 @@ defmodule BarkparkCloud.ConsoleReaderCensusTest do
           "coded 404 for a deleted webhook, discriminated server-side; the panel " <>
           "caller's fallback renders. Flip: a wave rules the deleted-webhook " <>
           "sentence owed."
+    },
+    %{
+      code: "workspace_forbidden",
+      site: "router.ex POST /v1/barkparks/:id/app-token",
+      reason:
+        "Guard-shielded: reachable only with a `workspace` param, which the console " <>
+          "never sends; the native client naming one reads the code itself and falls " <>
+          "back to sign-in by password (#36383). Flip: the console grows a workspace " <>
+          "picker for app tokens."
     },
     # -------------------------------------------------------------- site-rebind arm
     # site-spawner `site-rebind-content`: PATCH /v1/sites/:id gained a content-

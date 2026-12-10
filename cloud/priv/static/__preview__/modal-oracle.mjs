@@ -125,21 +125,16 @@
 //  run dependency-free). smoke.mjs was read first and carries NO reusable CDP
 //  transport: it is a node:vm + synthetic-DOM harness with no browser at all.
 //
-//  TEARDOWN — this does NOT inherit shoot.sh's hang. shoot.sh reaps with
-//  `kill "$cpid"; wait "$cpid"; kill -9 "$cpid"`, and that blocking `wait` on a
-//  Chrome that ignores TERM is the documented multi-hour stall (a foreign
-//  shoot.sh was found wedged 7h18m on this host). Nothing here ever blocks on a
-//  child: CDP Browser.close raced against a cap, then `kill -0` polling with a
-//  cap, then SIGKILL with a further cap, and a SHOUT on stderr if a pid somehow
-//  survives that.
+//  TEARDOWN — cap the CDP Browser.close attempt, then reap the detached
+//  Chrome group. The preview server uses its own bounded shutdown.
 // ─────────────────────────────────────────────────────────────────────────────
 
 import http from "node:http";
 import net from "node:net";
 import fs from "node:fs";
-import os from "node:os";
 import path from "node:path";
 import { spawn } from "node:child_process";
+import { chromeProfile, closeChrome, spawnChrome } from "./chrome-process.mjs";
 import { fileURLToPath } from "node:url";
 import { SCENARIOS } from "./scenarios.mjs";
 import { FONT_PIN_JS, fontPinRefusal } from "./font-pin.mjs";
@@ -1248,9 +1243,6 @@ async function main() {
   }
 
   const port = Number(process.env.PORT || (await freePort()));
-  // Allocated PER BRING-UP ATTEMPT below, never once here: a retry into the
-  // dead attempt's directory re-races the same DevToolsActivePort path.
-  let profile = null;
   const t0 = Date.now();
   const crossDoc = createCrossDocumentNavigator("modal-oracle");
 
@@ -1288,9 +1280,8 @@ async function main() {
         );
       }
     };
-    await reap(chrome, "chrome");
+    await closeChrome(chrome);
     await reap(server, "serve.mjs");
-    if (profile) { try { fs.rmSync(profile, { recursive: true, force: true }); } catch { /* best effort */ } }
     teardownMs = Date.now() - td0;
   };
 
@@ -1359,10 +1350,10 @@ async function main() {
     const brought = await bringUpChrome({
       label: "modal-oracle",
       attempts: BRINGUP_ATTEMPTS,
-      newProfile: () => fs.mkdtempSync(path.join(os.tmpdir(), "modal-oracle-")),
+      newProfile: () => chromeProfile("modal-oracle-"),
       launch: (dir) => {
         attemptSpawnError = null;
-        const child = spawn(
+        const child = spawnChrome(
           chromeBin,
           [
             "--headless=new",
@@ -1373,12 +1364,11 @@ async function main() {
             "--no-default-browser-check",
             "--disable-extensions",
             "--disable-background-networking",
-            `--user-data-dir=${dir}`,
             `--window-size=${VIEW_W},${VIEW_H}`,
             "--remote-debugging-port=0",
             "about:blank",
           ],
-          { stdio: ["ignore", "ignore", "pipe"] },
+          { profile: dir, stdio: ["ignore", "ignore", "pipe"] },
         );
         child.on("error", (e) => { attemptSpawnError = e; });
         return { child, readStderr: captureStderr(child) };
@@ -1398,10 +1388,7 @@ async function main() {
         }
         return null;
       },
-      abandon: async ({ profile: dir, child }) => {
-        if (child && child.pid != null) { try { child.kill("SIGKILL"); } catch { /* already gone */ } }
-        try { fs.rmSync(dir, { recursive: true, force: true }); } catch { /* best effort */ }
-      },
+      abandon: ({ child }) => closeChrome(child),
       log: (s) => process.stderr.write(s),
     }).catch((err) => (err && err.refused ? { refusal: err } : Promise.reject(err)));
 
@@ -1419,7 +1406,6 @@ async function main() {
       process.exit(2);
     }
     chrome = brought.child;
-    profile = brought.profile;
     const devPort = brought.devPort;
 
     const version = await (await fetch(`http://127.0.0.1:${devPort}/json/version`)).json();

@@ -107,9 +107,9 @@
 import http from "node:http";
 import net from "node:net";
 import fs from "node:fs";
-import os from "node:os";
 import path from "node:path";
 import { spawn } from "node:child_process";
+import { chromeProfile, closeChrome, spawnChrome } from "./chrome-process.mjs";
 import { fileURLToPath } from "node:url";
 import { SCENARIOS } from "./scenarios.mjs";
 import { FONT_PIN_JS, fontPinRefusal } from "./font-pin.mjs";
@@ -570,7 +570,6 @@ async function main() {
   if (!chromeBin) { process.stderr.write(chromeGuardLine()); process.exit(2); }
 
   const port = Number(process.env.PORT || (await freePort()));
-  let profile = null;
   const t0 = Date.now();
   const crossDoc = createCrossDocumentNavigator("adjacency-guard");
 
@@ -603,9 +602,8 @@ async function main() {
         process.stderr.write(`!! TEARDOWN SHOUT: ${label} pid ${proc.pid} SURVIVED SIGKILL. Reap it: kill -9 ${proc.pid}\n`);
       }
     };
-    await reap(chrome, "chrome");
+    await closeChrome(chrome);
     await reap(server, "serve.mjs");
-    if (profile) { try { fs.rmSync(profile, { recursive: true, force: true }); } catch { /* best effort */ } }
     teardownMs = Date.now() - td0;
   };
 
@@ -646,16 +644,16 @@ async function main() {
     const brought = await bringUpChrome({
       label: "adjacency-guard",
       attempts: BRINGUP_ATTEMPTS,
-      newProfile: () => fs.mkdtempSync(path.join(os.tmpdir(), "adjacency-guard-")),
+      newProfile: () => chromeProfile("adjacency-guard-"),
       launch: (dir) => {
         attemptSpawnError = null;
-        const child = spawn(chromeBin, [
+        const child = spawnChrome(chromeBin, [
           "--headless=new", "--disable-gpu", "--no-sandbox", "--disable-dev-shm-usage",
           "--no-first-run", "--no-default-browser-check", "--disable-extensions",
           "--disable-background-networking",
-          `--user-data-dir=${dir}`, `--window-size=${CENSUS_W},${VIEW_H}`,
+          `--window-size=${CENSUS_W},${VIEW_H}`,
           "--remote-debugging-port=0", "about:blank",
-        ], { stdio: ["ignore", "ignore", "pipe"] });
+        ], { profile: dir, stdio: ["ignore", "ignore", "pipe"] });
         child.on("error", (e) => { attemptSpawnError = e; });
         return { child, readStderr: captureStderr(child) };
       },
@@ -674,10 +672,7 @@ async function main() {
         }
         return null;
       },
-      abandon: async ({ profile: dir, child }) => {
-        if (child && child.pid != null) { try { child.kill("SIGKILL"); } catch { /* gone */ } }
-        try { fs.rmSync(dir, { recursive: true, force: true }); } catch { /* best effort */ }
-      },
+      abandon: ({ child }) => closeChrome(child),
       log: (s) => process.stderr.write(s),
     }).catch((err) => (err && err.refused ? { refusal: err } : Promise.reject(err)));
 
@@ -689,7 +684,6 @@ async function main() {
       process.exit(2);
     }
     chrome = brought.child;
-    profile = brought.profile;
     const devPort = brought.devPort;
 
     const version = await (await fetch(`http://127.0.0.1:${devPort}/json/version`)).json();
