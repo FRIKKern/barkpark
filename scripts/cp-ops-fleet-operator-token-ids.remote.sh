@@ -362,7 +362,7 @@ fi
 [[ "$c" =~ ^[0-9a-f]{12,64}$ ]] || fail "NO-CONTROL-PLANE-CONTAINER"
 # The fleet inventory's registry read, verbatim: `cp-ops-box <id> <host>` per
 # live row, then the row count. Its output holds hosts: a file in $T, never printed.
-RPC='rows = Enum.filter(BarkparkCloud.Registry.all_barkparks(), fn b -> is_binary(b.host) and b.host != "" end); Enum.each(rows, fn b -> IO.puts("cp-ops-box " <> to_string(b.id) <> " " <> b.host) end); IO.puts("cp-ops-box-count " <> Integer.to_string(length(rows)))'
+RPC='rows = Enum.filter(BarkparkCloud.Registry.all_barkparks(), fn b -> is_binary(b.host) and b.host != "" and b.mode != "self_hosted" end); Enum.each(rows, fn b -> IO.puts("cp-ops-box " <> to_string(b.id) <> " " <> b.host) end); IO.puts("cp-ops-box-count " <> Integer.to_string(length(rows)))'
 timeout 120 docker exec "$c" bin/barkpark_cloud rpc "$RPC" > "$T/registry" 2>/dev/null \
   || fail "REGISTRY-RPC-FAILED"
 want=$(sed -n 's/^cp-ops-box-count \([0-9][0-9]*\)$/\1/p' "$T/registry")

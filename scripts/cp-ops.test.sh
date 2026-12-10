@@ -1851,7 +1851,7 @@ OTI_REMOTE="$ROOT/scripts/cp-ops-fleet-operator-token-ids.remote.sh"
 G="$WORK/oti"
 mkdir -p "$G/bin" "$G/cp/root/.ssh" "$G/boxes" "$G/cloud" "$G/log" "$G/home" "$G/tmp"
 printf 'synthetic fixture key, not a key\n' > "$G/cp/root/.ssh/barkpark_indx"
-OTI_RPC='rows = Enum.filter(BarkparkCloud.Registry.all_barkparks(), fn b -> is_binary(b.host) and b.host != "" end); Enum.each(rows, fn b -> IO.puts("cp-ops-box " <> to_string(b.id) <> " " <> b.host) end); IO.puts("cp-ops-box-count " <> Integer.to_string(length(rows)))'
+OTI_RPC='rows = Enum.filter(BarkparkCloud.Registry.all_barkparks(), fn b -> is_binary(b.host) and b.host != "" and b.mode != "self_hosted" end); Enum.each(rows, fn b -> IO.puts("cp-ops-box " <> to_string(b.id) <> " " <> b.host) end); IO.puts("cp-ops-box-count " <> Integer.to_string(length(rows)))'
 printf '%s' "$OTI_RPC" > "$G/rpc.want"
 cat > "$G/bin/ssh" <<'SEOF'
 #!/usr/bin/env bash
@@ -2239,6 +2239,13 @@ oti-end' ] && [ ! -e "$G/log/psql-calls" ]; then
     fail "G8 box body: a malformed hash line (${#bad} chars) got through: $(tr '\n' ' ' <<< "$out")"
   fi
 done
+# G9: Cloud has no ssh to a self_hosted box (guerrilla is reached directly), so the
+# registry rpc must leave those rows out; otherwise every run reports an extra unknown.
+if grep -qF 'and b.mode != "self_hosted"' "$OTI_REMOTE"; then
+  pass "G9 the registry rpc leaves self_hosted rows out of the CP box list"
+else
+  fail "G9 the registry rpc does not filter self_hosted rows"
+fi
 if [ ! -s "$G/log/violations" ]; then
   pass "G  no stub saw an unexpected argv, remote command, rpc or SQL in any run"
 else
