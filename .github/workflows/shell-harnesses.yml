@@ -910,6 +910,7 @@ on:
       - "scripts/echo-json-parse-guard.test.sh"
       - "scripts/fixtures/echo-json-parse-row.json"
       - ".claude/skills/session/SKILL.md"
+      - "scripts/openapi-bot.test.sh"
   push:
     branches: [main]
     paths:
@@ -1586,6 +1587,7 @@ on:
       - "scripts/echo-json-parse-guard.test.sh"
       - "scripts/fixtures/echo-json-parse-row.json"
       - ".claude/skills/session/SKILL.md"
+      - "scripts/openapi-bot.test.sh"
 
 permissions:
   contents: read
@@ -1720,6 +1722,7 @@ jobs:
       place-directory-install: ${{ steps.sets.outputs.place-directory-install }}
       scratchpad-reaper: ${{ steps.sets.outputs.scratchpad-reaper }}
       echo-json-parse: ${{ steps.sets.outputs.echo-json-parse }}
+      openapi-bot: ${{ steps.sets.outputs.openapi-bot }}
     steps:
       - uses: actions/checkout@v7
         with:

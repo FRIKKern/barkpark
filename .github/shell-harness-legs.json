@@ -1768,5 +1768,24 @@
         "env": {}
       }
     ]
+  },
+  {
+    "slug": "openapi-bot",
+    "name": "openapi-bot.test.sh PR head and push lease",
+    "timeout": 10,
+    "fetch_depth": 1,
+    "node": "",
+    "arms": [
+      {
+        "name": "openapi-bot.test.sh syntax check",
+        "run": "bash -n scripts/openapi-bot.test.sh",
+        "env": {}
+      },
+      {
+        "name": "OpenAPI bot PR head and push lease fixtures",
+        "run": "bash scripts/openapi-bot.test.sh",
+        "env": {}
+      }
+    ]
   }
 ]

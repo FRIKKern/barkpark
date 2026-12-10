@@ -518,6 +518,8 @@ scratchpad-reaper scripts/disk-headroom-guard.sh
 echo-json-parse scripts/echo-json-parse-guard.test.sh
 echo-json-parse scripts/fixtures/echo-json-parse-row.json
 echo-json-parse .claude/skills/session/SKILL.md
+openapi-bot scripts/openapi-bot.test.sh
+openapi-bot .github/workflows/elixir.yml
 '
 self=".github/workflows/shell-harnesses.yml"
 self_script="scripts/shell-harness-dispatch.sh"
