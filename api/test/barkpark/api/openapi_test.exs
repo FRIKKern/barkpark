@@ -36,6 +36,20 @@ defmodule Barkpark.Api.OpenApiTest do
     assert map_size(decoded["paths"]) == map_size(spec["paths"])
   end
 
+  test "personal access token mint documents the request fields and returns 201", %{spec: spec} do
+    post = get_in(spec, ["paths", "/v1/auth/tokens", "post"])
+    props = get_in(post, ["requestBody", "content", "application/json", "schema", "properties"])
+
+    assert Map.keys(props) |> Enum.sort() ==
+             ~w(current_password expires_at name seat ttl_seconds workspace)
+
+    assert props["ttl_seconds"]["type"] == "integer"
+    assert props["current_password"]["writeOnly"]
+    assert props["seat"]["enum"] == ["admin"]
+    assert post["responses"]["201"]
+    refute post["responses"]["200"]
+  end
+
   test "openapi version field is 3.1.x", %{spec: spec} do
     assert spec["openapi"] =~ ~r/^3\.1\.\d+$/
   end

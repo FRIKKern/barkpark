@@ -597,6 +597,9 @@ defmodule BarkparkWeb.LiveAuth do
   # A session token's grant is its membership ROLE in the target workspace —
   # never its global permissions[]. A flat-global-admin token that is only a
   # member (or non-member) of the URL workspace is denied here.
+  defp scoped_admin_grant?(:session, %Auth.ApiToken{seat_scope: "workspace_admin"}, _ws),
+    do: false
+
   defp scoped_admin_grant?(:session, api_token, ws),
     do: Barkpark.Tenancy.Auth.workspace_admin?(api_token, ws.id)
 

@@ -79,6 +79,9 @@ defmodule Barkpark.Plugins.Capabilities do
       manifest "+chat"   ==  BarkparkWeb.Plugs.RequireChatAccess.chat_scope/1 -> {:workspace, _}
   """
 
+  import Barkpark.Plugins.Capabilities.CoreCommand
+
+  alias Barkpark.Plugins.Capabilities.SeatTokenCommand
   alias Barkpark.Plugins.Registry
 
   require Logger
@@ -783,7 +786,7 @@ defmodule Barkpark.Plugins.Capabilities do
 
   # ── Core verb registry (hand-maintained) ──────────────────────────────────
   #
-  # The canonical core nouns (doc, schema, media, search, workspace, webhook,
+  # The canonical core nouns (e.g. doc, schema, media, search, workspace, webhook,
   # token, plugin, share, graph, auth) + representative commands. Mirrors the
   # frozen fixtures docs/cli/fixtures/core-manifest.json (admin/full view) —
   # which is a curated SUBSET and already omits some core nouns (token, share,
@@ -801,10 +804,10 @@ defmodule Barkpark.Plugins.Capabilities do
   # sees every `none` command, so the admin projection stays a superset of the
   # anon projection (matching the fixture PAIRING). Truly gated verbs keep their
   # real tier: write (mutate/upload/webhook.create), admin (`schema get/apply`
-  # behind :require_admin, webhook.ls, plugin.ls, plugin.settings), scoped_admin
-  # (project-create). NOTE schema.get is admin, not anon: the /v1/schemas scope
-  # is :require_admin — public schema discovery rides /api/schemas (legacy),
-  # not this verb.
+  # behind :flat_admin_api on flat paths, webhook.ls, plugin.ls, plugin.settings),
+  # scoped_admin (project-create). NOTE schema.get is admin in the manifest,
+  # not anon: the flat /v1/schemas scope is :flat_admin_api — public schema
+  # discovery rides /api/schemas (legacy), not this verb.
   #
   # Arg-location contract (the manifest arg shape has NO "in"/"location"
   # field — frozen `arg` def is additionalProperties:false). The CLI INFERS
@@ -894,9 +897,10 @@ defmodule Barkpark.Plugins.Capabilities do
         "plugin" => nil
       },
       # Core user auth (login/sessions/MFA/email flows) — CORE, pre-tenant.
-      # Routes mount at /v1/auth/* behind the :user_auth pipeline (no api-token,
-      # no tenancy). The 5 public verbs are auth_tier "none" (an anon caller must
-      # be able to DISCOVER login); the 5 session-gated verbs are "read"
+      # Login and session routes mount at /v1/auth/* behind the :user_auth
+      # pipeline (no api-token, no tenancy). The 5 public verbs are auth_tier
+      # "none" (an anon caller must be able to DISCOVER login); the
+      # session-gated verbs are "read"
       # (existence-hidden from anon, shown to any authenticated caller). NOTE:
       # the session-gated verbs require a USER session, not an api_token, so bp
       # itself cannot drive them — they are surfaced for discovery/docs.
@@ -919,7 +923,7 @@ defmodule Barkpark.Plugins.Capabilities do
       # Claude chat sessions (charter bp-chat-tui, D21). StudioChat is
       # CORE-embedded, NOT a Barkpark.Plugin — it never flows through
       # plugin_nouns/2, so the noun is hand-declared here so MCP/SDK codegen and
-      # any headless harness can DISCOVER chat. The eleven non-streaming verbs are
+      # any headless harness can DISCOVER chat. The twelve non-streaming verbs are
       # registered below; the SSE `GET /v1/chat/sessions/:id/events` route is a
       # builtin carve-out (like `listen`) with no manifest verb — it is NAMED
       # here so a reading agent knows live streaming exists via `bp chat`.
@@ -4301,6 +4305,7 @@ defmodule Barkpark.Plugins.Capabilities do
         writes: false,
         default_output: "json"
       ),
+      SeatTokenCommand.create_token(),
       core_cmd(
         "auth.logout",
         "auth",
@@ -5255,67 +5260,6 @@ defmodule Barkpark.Plugins.Capabilities do
     ]
   end
 
-  # Build a fully-formed core command map (string keys, all required fields).
-  defp core_cmd(id, noun, verb, summary, method, path, auth_tier, opts) do
-    base = %{
-      "id" => id,
-      "noun" => noun,
-      "verb" => verb,
-      "summary" => summary,
-      "http" => %{"method" => method, "path_template" => path},
-      "auth_tier" => auth_tier,
-      "args" => Keyword.get(opts, :args, []),
-      "flags" => Keyword.get(opts, :flags, []),
-      # REQUIRED, never defaulted (PDS-D302): a `writes` that fails open is how
-      # 16 mutators shipped advertised as read-only. `core_commands/0` is a
-      # runtime function, so this raises on the first /v1/capabilities request,
-      # not at boot — the manifest contract test is the real guard, and every
-      # call site must state the bit out loud.
-      "writes" => Keyword.fetch!(opts, :writes),
-      "batch" => Keyword.get(opts, :batch, false),
-      "paginated" => Keyword.get(opts, :paginated, false),
-      "dry_run" => Keyword.get(opts, :dry_run, false),
-      "default_output" => Keyword.get(opts, :default_output, "table"),
-      "source" => "core"
-    }
-
-    base =
-      case Keyword.fetch(opts, :mutation_op) do
-        {:ok, op} -> Map.put(base, "mutation_op", op)
-        :error -> base
-      end
-
-    base =
-      case Keyword.fetch(opts, :set_key) do
-        {:ok, key} -> Map.put(base, "set_key", key)
-        :error -> base
-      end
-
-    base =
-      case Keyword.fetch(opts, :views) do
-        {:ok, views} -> Map.put(base, "views", views)
-        :error -> base
-      end
-
-    base =
-      case Keyword.fetch(opts, :timeout_seconds) do
-        {:ok, seconds} when is_integer(seconds) and seconds > 0 ->
-          Map.put(base, "timeout_seconds", seconds)
-
-        :error ->
-          base
-      end
-
-    case Keyword.fetch(opts, :scoped_prefix) do
-      {:ok, prefix} -> Map.put(base, "scoped_prefix", prefix)
-      :error -> base
-    end
-  end
-
-  defp arg(name, required, type, summary) do
-    %{"name" => name, "required" => required, "type" => type, "summary" => summary}
-  end
-
   # The OIDC connection's Entra ID settings, shared by org.oidc-create and
   # org.oidc-update. A switch sends true; turn one off with --set key:=false.
   defp oidc_entra_flags,
@@ -5336,15 +5280,4 @@ defmodule Barkpark.Plugins.Capabilities do
         "Refuse a sign-in whose groups match no mapping, and remove the user's seats."
       )
     ]
-
-  defp flag(name, type, summary, opts \\ []) do
-    base = %{"name" => name, "type" => type, "summary" => summary}
-
-    base
-    |> maybe_put("default", Keyword.fetch(opts, :default))
-    |> maybe_put("repeatable", Keyword.fetch(opts, :repeatable))
-  end
-
-  defp maybe_put(map, key, {:ok, value}), do: Map.put(map, key, value)
-  defp maybe_put(map, _key, :error), do: map
 end

@@ -55,6 +55,7 @@ defmodule Barkpark.Auth.ApiToken do
     # NO membership row keep the token inert everywhere except a live :edit-share
     # at exactly this scope (enforced by RequireShareEditToken).
     field :share_scope, :string
+    field :seat_scope, :string
 
     # ag-bp-user-identity-auth: optional USER identity for a token. NULL for
     # every existing/machine token (they authenticate exactly as before —
@@ -88,6 +89,7 @@ defmodule Barkpark.Auth.ApiToken do
       :revoked_at,
       :expires_at,
       :share_scope,
+      :seat_scope,
       :name,
       :last_used_at,
       :created_by,
@@ -97,6 +99,7 @@ defmodule Barkpark.Auth.ApiToken do
     ])
     |> validate_required([:token_hash])
     |> unique_constraint(:token_hash)
+    |> check_constraint(:seat_scope, name: :api_tokens_seat_scope_check)
     # FK-abort containment (Felix W18, the W13 changeset-FK-abort scar-class —
     # sibling of MediaFile/Event/SchemaDefinition/Document). Both columns are
     # real Postgres FKs with `on_delete: :nilify_all` (migrations

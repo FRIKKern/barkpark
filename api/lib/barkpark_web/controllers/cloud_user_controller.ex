@@ -21,6 +21,8 @@ defmodule BarkparkWeb.CloudUserController do
   alias BarkparkWeb.ErrorResponse
   alias BarkparkWeb.Plugs.RequirePlatformOperator
 
+  plug(BarkparkWeb.Plugs.RefuseScopedAdminToken)
+
   # BARKPARK_CLOUD_HANDOFF=off: an instance Barkpark Cloud does not manage.
   plug(:require_cloud_handoff)
 
