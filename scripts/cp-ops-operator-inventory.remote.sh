@@ -6,10 +6,19 @@
 # dispatch input reaches it, no runner-side variable expands into it).
 #
 # STRICTLY READ-ONLY. It reads the journal, systemd unit state, a running
-# slot's /proc/<pid>/environ, /opt/barkpark/.env and the agent health-token
-# file, and it SELECTs from api_tokens inside `BEGIN READ ONLY` with
-# default_transaction_read_only=on. It writes no file (not even a temp file),
-# restarts nothing, and edits nothing.
+# slot's /proc/<pid>/environ and /proc/<pid>/comm, /opt/barkpark/.env, the
+# slots' /opt/barkpark/.slots/<slot>.env and the agent health-token file, and
+# it SELECTs from api_tokens inside `BEGIN READ ONLY` with
+# default_transaction_read_only=on. It creates no file of its own: the fixed
+# SQL is piped to psql with printf (no here-doc, so bash makes no here-doc temp
+# file either); it restarts nothing and edits nothing.
+#
+# THE REPO IS PUBLIC, so this output is published. Nothing a TENANT wrote is
+# printed: an api_tokens label prints only when it is EXACTLY one of the fixed
+# system labels in SYSTEM_LABELS below (the strings the minting code writes),
+# and every other label prints as `label=<other, N chars>` — counted in SQL,
+# so the text never leaves the database. Every other printed column is a uuid,
+# a boolean, a timestamp, or a value forced through a fixed shape in SQL.
 #
 # IT PRINTS EXACTLY FOUR THINGS:
 #   1. operator-route call counts over the last 14 days — the route TEMPLATE
@@ -17,14 +26,21 @@
 #      ids), its HTTP status and a count — plus the journal's oldest entry so
 #      the real window is known. No IPs, bodies, request ids or tokens.
 #   2. every non-revoked api_tokens row whose permissions include admin:
-#      id, label, kind, has_owner_user, last_used_at. Never token_hash.
+#      id, label (allow-listed, see above), kind, has_owner_user,
+#      last_used_at. Never token_hash.
 #   3. the id(s) of Cloud's held admin token (label `barkpark cloud admin`),
-#      and whether /etc/barkpark/agent.health.token maps to the same id —
-#      hashed HERE (sha256, the ApiToken.hash_token/1 form) and looked up by
-#      hash; the file's contents and the hash are never printed.
+#      EACH with its kind and has_owner_user — a label is tenant-writable, so
+#      a tenant can label their own token the same; Cloud's mint has no owner
+#      user — and `cloud_admin_token_id=AMBIGUOUS` when more than one row
+#      matches. Then whether /etc/barkpark/agent.health.token maps to one of
+#      those ids — hashed HERE (sha256, the ApiToken.hash_token/1 form) and
+#      looked up by hash; the file's contents and the hash are never printed.
 #   4. allow_bundle_import as true/false: from each running barkpark unit's
-#      boot environ, by runtime.exs's own rule, and from /opt/barkpark/.env
-#      (what the next boot gets). Never a raw value, never the .env.
+#      boot environ (with its /proc/<pid>/comm, expect beam.smp), by
+#      runtime.exs's own rule, and for the NEXT boot of each slot from its
+#      two env sources (.slots/<slot>.env via EnvironmentFile=, then
+#      /opt/barkpark/.env, which api/start.sh sources over it) and of the
+#      plain unit from .env alone. Never a raw value, never an env file.
 # The runner (scripts/cp-ops.sh) still refuses to print this script's output
 # if any line looks like a secret — this file is the first boundary, not the
 # only one.
@@ -37,6 +53,24 @@ R="${CP_OPS_INV_ROOT:-}"
 APP="$R/opt/barkpark"
 HEALTH_FILE="$R/etc/barkpark/agent.health.token"
 UNITS="barkpark-slot@blue barkpark-slot@green barkpark"
+SLOTS="blue green"
+# SYSTEM_LABELS — the only api_tokens labels this output may print verbatim,
+# as an SQL list of fixed literals. Each is a constant in the code that mints
+# an admin-tier token:
+#   'barkpark cloud admin'  Cloud's held admin token — cloud/lib/barkpark_cloud/
+#                           registry/adoption.ex @cloud_label, and the warm-pool
+#                           mint in internal/cli/cloud/warmpool.go
+#                           (adminTokenStep). The agent health token has NO
+#                           label of its own: warmpool.go hands the agent
+#                           secrets.AdminToken, i.e. this same token.
+#   'admin (bp setup)'      the seed admin token `bp setup` / the baked image
+#                           mints on every fleet box — api/lib/barkpark/seeds/
+#                           clean.ex mint_admin_token!/2.
+# NOT listed: fleet support tokens (`fleet-support-<name>`,
+# fleet_support_token_controller.ex) — the <name> is caller-written and the
+# tokens are read/write, never admin. A label matching a fixed string is not
+# proof of who minted it; that is what kind/has_owner_user are printed for.
+SYSTEM_LABELS="'barkpark cloud admin', 'admin (bp setup)'"
 rc=0
 cd /tmp 2>/dev/null || cd /
 
@@ -82,27 +116,46 @@ POST /v1/admin/write-admission/recover
 POST /api/playground
 POST /api/workspaces/:workspace_slug/import'
 
-# env_of UNIT KEY — KEY's value in UNIT's running boot environ, on stdout,
-# for CAPTURE into a variable only (never echoed). Returns 1 when the unit is
-# not active or has no such key, 2 when it is not running at all.
-env_of() {
-  local st pid line
+# unit_pid UNIT — the active UNIT's MainPID on stdout, digits only; returns 2
+# when the unit is not active or its environ is unreadable.
+unit_pid() {
+  local st pid
   st=$(systemctl is-active "$1" 2>/dev/null)
   [ "$st" = active ] || return 2
   pid=$(systemctl show -p MainPID --value "$1" 2>/dev/null)
-  [ -n "$pid" ] && [ "$pid" != 0 ] && [ -r "$R/proc/$pid/environ" ] || return 2
+  [[ "$pid" =~ ^[0-9]+$ ]] && [ "$pid" != 0 ] && [ -r "$R/proc/$pid/environ" ] || return 2
+  printf '%s' "$pid"
+}
+
+# comm_of PID — /proc/PID/comm (the kernel's 15-byte process name; a real
+# slot is beam.smp), forced through a fixed shape: anything else prints `?`.
+comm_of() {
+  local c
+  c=$(head -c 64 "$R/proc/$1/comm" 2>/dev/null | tr -d '\n') || c=""
+  [[ "$c" =~ ^[A-Za-z0-9._-]{1,15}$ ]] || c="?"
+  printf '%s' "$c"
+}
+
+# env_of UNIT KEY — KEY's value in UNIT's running boot environ, on stdout,
+# for CAPTURE into a variable only (never echoed). Returns 1 when the unit is
+# active but has no such key, 2 when it is not running at all.
+env_of() {
+  local pid line
+  pid=$(unit_pid "$1") || return 2
   # grep reads its whole input (no -q, no -m): nothing upstream can SIGPIPE.
   line=$(tr '\0' '\n' < "$R/proc/$pid/environ" | grep -E "^$2=") || return 1
   line=${line%%$'\n'*}
   printf '%s' "${line#*=}"
 }
 
-# dotenv_of KEY — KEY's value from /opt/barkpark/.env, LAST line wins (that is
-# what api/start.sh's `set -a; source ../.env` leaves). Captured, never echoed.
+# dotenv_of KEY [FILE] — KEY's value from FILE (default /opt/barkpark/.env),
+# LAST line wins (what api/start.sh's `set -a; source ../.env` leaves, and
+# what systemd's EnvironmentFile= keeps). Captured, never echoed. Returns 1
+# when the file has no such key, 2 when the file is unreadable.
 dotenv_of() {
-  local line v
-  [ -r "$APP/.env" ] || return 2
-  line=$(grep -E "^[[:space:]]*(export[[:space:]]+)?$1=" "$APP/.env") || return 1
+  local line v f="${2:-$APP/.env}"
+  [ -r "$f" ] || return 2
+  line=$(grep -E "^[[:space:]]*(export[[:space:]]+)?$1=" "$f") || return 1
   line=${line##*$'\n'}
   v=${line#*=}
   v=${v%%[[:space:]]#*}
@@ -120,6 +173,9 @@ bundle_import_bool() {
 
 # ro_sql — run the SQL on stdin against the barkpark DB, read-only twice over:
 # the session default AND an explicit BEGIN READ ONLY around the statements.
+# Callers pipe FIXED SQL in with printf — never a here-doc (bash backs a large
+# here-doc with a temp file) and never a runtime value except the health
+# token's sha256 hex, which is shape-checked to ^[0-9a-f]{64}$ first.
 ro_sql() {
   { echo "BEGIN READ ONLY;"; cat; echo "COMMIT;"; } \
     | sudo -u postgres env PGOPTIONS="-c default_transaction_read_only=on" \
@@ -159,7 +215,10 @@ counts=$(journalctl "${JUNITS[@]}" --since "14 days ago" -o short-iso -q --no-pa
       if (rid == "" || lvl == 0) next
       m = $(lvl + 1)
       if (m == "Sent" || m == "Chunked") {
-        if (rid in pend) { cnt[pend[rid] " status=" $(lvl + 2)]++; delete pend[rid] }
+        # A status is three digits or it is not a status: anything else
+        # (a forged or garbled line) is ignored and never printed.
+        s = $(lvl + 2)
+        if ((rid in pend) && s ~ /^[0-9][0-9][0-9]$/) { cnt[pend[rid] " status=" s]++; delete pend[rid] }
         next
       }
       if (NF != lvl + 2) next
@@ -203,26 +262,51 @@ fi
 
 if [ -n "$DB" ]; then
   echo "== 2. non-revoked admin-tier api_tokens: id | label | kind | has_owner_user | last_used_at =="
-  ro_sql <<'SQL' || { echo "PSQL-FAILED (admin tokens)"; rc=1; }
-SELECT id, coalesce(label, '-'), kind,
-       CASE WHEN owner_user_id IS NULL THEN 'false' ELSE 'true' END,
-       coalesce(last_used_at::text, 'never')
-  FROM api_tokens
- WHERE revoked_at IS NULL AND 'admin' = ANY(permissions)
- ORDER BY inserted_at;
-SQL
+  # The label is CLASSIFIED in SQL, never printed raw: a fixed system label
+  # verbatim, else its length only. kind is forced to ^[a-z_]{1,16}$ and id is
+  # a uuid, so no column can carry a newline or a control character, and
+  # psql -A (which prints a field's newlines raw) cannot be made to forge a
+  # line of this report.
+  printf '%s\n' \
+    "SELECT id::text," \
+    "       CASE WHEN label IS NULL THEN 'label=-'" \
+    "            WHEN label IN ($SYSTEM_LABELS) THEN 'label=' || label" \
+    "            ELSE 'label=<other, ' || char_length(label) || ' chars>' END," \
+    "       CASE WHEN kind ~ '^[a-z_]{1,16}\$' THEN kind ELSE '?' END," \
+    "       CASE WHEN owner_user_id IS NULL THEN 'false' ELSE 'true' END," \
+    "       coalesce(last_used_at::text, 'never')" \
+    "  FROM api_tokens" \
+    " WHERE revoked_at IS NULL AND 'admin' = ANY(permissions)" \
+    " ORDER BY inserted_at;" \
+    | ro_sql || { echo "PSQL-FAILED (admin tokens)"; rc=1; }
 
   echo "== 3. Cloud's held admin token and the agent health token =="
-  cloud_ids=$(ro_sql <<'SQL'
-SELECT id FROM api_tokens
- WHERE label = 'barkpark cloud admin' AND revoked_at IS NULL
- ORDER BY inserted_at;
-SQL
-  ) || { echo "PSQL-FAILED (cloud admin id)"; rc=1; cloud_ids=""; }
-  if [ -n "$cloud_ids" ]; then
-    for id in $cloud_ids; do echo "cloud_admin_token_id=$id"; done
-  else
+  # A label is tenant-writable: a tenant can label its own admin token
+  # 'barkpark cloud admin'. So every match prints with kind and
+  # has_owner_user (Cloud's mint has no owner user), and more than one match
+  # prints AMBIGUOUS — the reader must not take any single id on trust.
+  cloud_rows=$(printf '%s\n' \
+    "SELECT id::text," \
+    "       'kind=' || CASE WHEN kind ~ '^[a-z_]{1,16}\$' THEN kind ELSE '?' END," \
+    "       'has_owner_user=' || CASE WHEN owner_user_id IS NULL THEN 'false' ELSE 'true' END" \
+    "  FROM api_tokens" \
+    " WHERE label = 'barkpark cloud admin' AND revoked_at IS NULL" \
+    " ORDER BY inserted_at;" \
+    | ro_sql) || { echo "PSQL-FAILED (cloud admin id)"; rc=1; cloud_rows=""; }
+  cloud_ids=""; ncloud=0
+  while IFS= read -r row; do
+    [ -n "$row" ] || continue
+    id=${row%% | *}; rest=${row#* | }
+    [[ "$id" =~ ^[0-9a-f-]{36}$ ]] || { echo "cloud_admin_token_id=UNPARSED-ROW"; rc=1; continue; }
+    ncloud=$((ncloud + 1)); cloud_ids="$cloud_ids $id"
+    rest=${rest//' | '/' '}
+    echo "cloud_admin_token_id=$id $rest"
+  done < <(printf '%s\n' "$cloud_rows")
+  unset cloud_rows
+  if [ "$ncloud" = 0 ]; then
     echo "cloud_admin_token_id=none (no non-revoked token labelled 'barkpark cloud admin')"
+  elif [ "$ncloud" -gt 1 ]; then
+    echo "cloud_admin_token_id=AMBIGUOUS ($ncloud non-revoked tokens labelled 'barkpark cloud admin' — a label is tenant-writable; tell them apart by kind/has_owner_user)"
   fi
 
   if [ -s "$HEALTH_FILE" ]; then
@@ -239,9 +323,11 @@ SQL
         echo "agent_health_token_id=none (the file's hash matches no api_tokens row)"
         echo "agent_health_token_same_as_cloud_admin=no"
       else
+        [[ "$hid" =~ ^[0-9a-f-]{36}$ ]] || hid="UNPARSED"
         echo "agent_health_token_id=$hid$([ "$hrev" = t ] && echo ' (REVOKED)')"
         same=no
         for id in $cloud_ids; do [ "$id" = "$hid" ] && same=yes; done
+        [ "$same" = yes ] && [ "$ncloud" -gt 1 ] && same="yes (cloud admin id AMBIGUOUS)"
         echo "agent_health_token_same_as_cloud_admin=$same"
       fi
     else
@@ -257,17 +343,41 @@ fi
 echo "== 4. allow_bundle_import (runtime.exs: BARKPARK_ALLOW_BUNDLE_IMPORT in 1|true|yes|on, else false) =="
 running=0
 for u in $UNITS; do
-  v=$(env_of "$u" BARKPARK_ALLOW_BUNDLE_IMPORT); st=$?
-  [ "$st" = 2 ] && continue
+  pid=$(unit_pid "$u") || continue
   running=1
-  echo "allow_bundle_import[running $u]=$(bundle_import_bool "$v")"
+  v=$(env_of "$u" BARKPARK_ALLOW_BUNDLE_IMPORT)
+  echo "allow_bundle_import[running $u]=$(bundle_import_bool "$v") (pid comm=$(comm_of "$pid"))"
 done
 [ "$running" = 1 ] || echo "allow_bundle_import[running]=unknown (no barkpark unit active)"
-v=$(dotenv_of BARKPARK_ALLOW_BUNDLE_IMPORT); st=$?
-if [ "$st" = 2 ]; then
-  echo "allow_bundle_import[.env, next boot]=unknown (/opt/barkpark/.env unreadable)"
+# NEXT BOOT, per slot: barkpark-slot@.service loads .slots/<slot>.env
+# (EnvironmentFile=), then api/start.sh sources .env over it, so .env wins
+# where it sets the key and the slot file decides only where .env does not.
+v=$(dotenv_of BARKPARK_ALLOW_BUNDLE_IMPORT); env_st=$?
+for s in $SLOTS; do
+  sf="$APP/.slots/$s.env"
+  if [ "$env_st" = 0 ]; then
+    if [ -e "$sf" ]; then src="from .env, sourced over .slots/$s.env"; else src="from .env; no .slots/$s.env"; fi
+    echo "allow_bundle_import[next boot, slot $s]=$(bundle_import_bool "$v") ($src)"
+  elif [ ! -e "$sf" ] && [ "$env_st" = 2 ]; then
+    echo "allow_bundle_import[next boot, slot $s]=unknown (.env unreadable, no .slots/$s.env)"
+  elif [ ! -e "$sf" ]; then
+    echo "allow_bundle_import[next boot, slot $s]=unknown (no .slots/$s.env: slot not installed)"
+  else
+    sv=$(dotenv_of BARKPARK_ALLOW_BUNDLE_IMPORT "$sf"); sst=$?
+    if [ "$sst" = 2 ]; then
+      echo "allow_bundle_import[next boot, slot $s]=unknown (.slots/$s.env unreadable)"
+    elif [ "$env_st" = 2 ]; then
+      echo "allow_bundle_import[next boot, slot $s]=unknown (.env unreadable; .slots/$s.env alone says $(bundle_import_bool "$sv"))"
+    else
+      echo "allow_bundle_import[next boot, slot $s]=$(bundle_import_bool "$sv") (from .slots/$s.env$([ "$sst" = 1 ] && echo ': key unset'); .env does not set it)"
+    fi
+    unset sv
+  fi
+done
+if [ "$env_st" = 2 ]; then
+  echo "allow_bundle_import[next boot, barkpark.service]=unknown (/opt/barkpark/.env unreadable)"
 else
-  echo "allow_bundle_import[.env, next boot]=$(bundle_import_bool "$v")"
+  echo "allow_bundle_import[next boot, barkpark.service]=$(bundle_import_bool "$v") (from .env)"
 fi
 unset v
 
