@@ -766,8 +766,11 @@ case "$OP" in
     pai_u='[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}'
     pai_re="^${pai_u}(,${pai_u})*\$"
     # pai_report IDS ENV_LINE BACKUP RESULT RC — the four lines, through the guard.
+    # Once a stderr naming an id was seen (pai_leak=1), no report prints it.
+    pai_leak=0
     pai_report() {
       pai_v=""
+      [ "$pai_leak" != 1 ] || : > "$PAI_DIR/err"
       printf 'ids=%s\nenv_line=%s\nbackup=%s\nresult=%s\n' "$1" "$2" "$3" "$4" > "$PAI_DIR/out"
       inv_report "$PAI_DIR" "$5"
     }
@@ -777,6 +780,9 @@ case "$OP" in
     fi
     pai_ids=${pai_v//[!,]/}; pai_n=$(( ${#pai_ids} + 1 ))
     pai_out="" pai_rc=0
+    # The body's CP_OPS_PAI_ROOT (the test fixture root) is read on the CP:
+    # the body is single-quoted and $SSH has no SendEnv/SetEnv, so only root
+    # on the control plane could set it. No runner input moves the file.
     # shellcheck disable=SC2016 # the single quotes ARE the boundary: nothing expands runner-side
     pai_out=$(printf '%s\n' "$pai_v" | $SSH "root@${CP_HOST}" '
       # cp-set-platform-admin-ids: control-plane hop
@@ -853,6 +859,9 @@ case "$OP" in
     done
     shopt -u nocasematch
     pai_err="" pai_id=""
+    # Dropped HERE, before any report or early exit below: the refusals for a
+    # bad stdout shape or an inconsistent answer report too, and would print it.
+    [ "$pai_leak" != 1 ] || : > "$PAI_DIR/err"
     pai_ans=$'^env_line=(added|replaced|unchanged)\nbackup=(yes|no)\nresult=(ok|refused:[a-z][a-z-]{0,39})$'
     if ! [[ "$pai_out" =~ $pai_ans ]]; then
       pai_report "$pai_n" unknown unknown refused:cp-hop-failed 1
@@ -865,7 +874,6 @@ case "$OP" in
       *) pai_report "$pai_n" unknown unknown refused:cp-answer-inconsistent 1 ;;
     esac
     if [ "$pai_leak" = 1 ]; then
-      : > "$PAI_DIR/err"
       pai_report "$pai_n" "$pai_line" "$pai_bk" refused:stderr-withheld 1
     fi
     if [ "$pai_res" = ok ]; then

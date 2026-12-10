@@ -2079,6 +2079,19 @@ for e in "warning: $PAI_CANARY" "warning: $UPPER_CANARY"; do
     fail "G6 id on stderr: $(tr '\n' ' ' <<< "$out")"
   fi
 done
+# An id on stderr AND an answer that is refused before the stderr-withheld
+# step (a motd on stdout; an answer that disagrees with itself): the early
+# report must not print the stderr either.
+for spec in "unexpected stdout|garbage|0|cp-hop-failed" \
+            "an answer that does not match|env_line=added\nbackup=no\nresult=ok|0|cp-answer-inconsistent"; do
+  IFS='|' read -r name ans arc word <<< "$spec"
+  out=$(pai_stub CP_OPS_STUB_PAI_OUT="$ans" CP_OPS_STUB_PAI_RC="$arc" CP_OPS_STUB_EMIT_ERR="warning: $PAI_CANARY")
+  if [ "$out" = "$(pai_want 2 unknown unknown "refused:$word" 1)" ] && [[ "$out" != *"$PAI_CANARY"* ]]; then
+    pass "G6 an id on stderr with $name -> stderr dropped before the early report, result=refused:$word, exit 1"
+  else
+    fail "G6 id on stderr with $name: the early report printed stderr or the wrong lines: $(grep -c . <<< "$out") lines, canary $([[ "$out" == *"$PAI_CANARY"* ]] && echo PRINTED || echo absent)"
+  fi
+done
 out=$(pai_stub CP_OPS_STUB_EMIT_ERR='token KMQVWXYZgjqvyzKMQVWXYZgjqvyzKMQVWXYZgjqvyz')
 if grep -Eq '^SECRET-GUARD: line 1 withheld \(stderr; len [0-9]+; ctrl 0; reasons: b64url32,b64std40\)$' <<< "$out" \
    && grep -Eq '^SECRET-GUARD: 1 line\(s\) withheld \(stdout 0 of 4, stderr 1 of 1\); remote exit 0$' <<< "$out" \
