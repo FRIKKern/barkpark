@@ -96,7 +96,7 @@ One document; 404 if missing or schema `"private"`. Takes `?fields=`/`?expand=` 
 
 On published tasks, `create`/`createOrReplace` fork a draft (`create.forked_published`). Live claims block forks (422 `validation_failed`). `patch` writes the published row.
 
-**`patch`** merges `set` and composes `setIfMissing`/`unset`/`inc`/`dec`/`append`/`prepend`/`insert`. `ifRevisionID` (`ifMatch` alias) gives 412 if stale. Single mutations inherit `If-Match`. System keys are protected. Declared `status` stays content. `title` is promoted. Paths include `seo.metaTitle`, `body[_key=="b1"].text`, `tags[-1]` (unmatched → `patch.path_unmatched` noop, malformed → 422). `insert` takes `{"after"|"before"|"replace":path,"items":[…]}`. Patches serialize per doc.
+**`patch`** merges `set` (`{"patch":{"id":"drafts.my-post","type":"post",…}}`) and composes `setIfMissing/unset/inc/dec/append/prepend/insert`. Stale `ifRevisionID` (`ifMatch` alias) gives 412. Single mutations inherit `If-Match`. It protects system keys, keeps declared `status` as content and promotes `title`. Paths include `seo.metaTitle`, `body[_key=="b1"].text`, `tags[-1]` (unmatched → `patch.path_unmatched` noop, malformed → 422). `insert` takes `{"after"|"before"|"replace":path,"items":[…]}`. Patches serialize per doc.
 
 These take `id` and `type` (missing → 422). `delete` and `patch` can infer `type`.
 
@@ -105,13 +105,13 @@ These take `id` and `type` (missing → 422). `delete` and `patch` can infer `ty
 - **`discardDraft`** deletes only `drafts.<id>`.
 - **`delete`** removes both rows for `<id>` (either rev) or just the draft for `drafts.<id>` (its rev).
 
-**Publish validation.** Error-level rules and field checks apply to `publish` and `createOrReplace` with `"publish":true` on flat/scoped `/v1/data/mutate/:dataset` and [Sanity `data/mutate`](contracts/sanity-mutate.md). The alias also checks bare-ID `create`, `createOrReplace` and new `createIfNotExists` rows. Sanity `data/actions` checks `publish`. Batches check every publish.
+**Publish validation.** Flat/scoped mutate and [Sanity data/mutate](contracts/sanity-mutate.md) check error-level rules and fields for each `publish` and `createOrReplace` with `"publish":true`. The alias also checks bare-ID create, createOrReplace and new createIfNotExists rows. Sanity data/actions checks each publish.
 
-URL fields refuse `/about`, `#top`, `www.example.com`, `mailto:` and `tel:`. Legacy flat number fields refuse nonempty strings like `"42"`. Both allow `""` and `null` (`nil`) if optional. Refusals return 422 `validation_failed` with field paths in `error.details`.
+URL fields reject /about, #top, www.example.com, `mailto:` and `tel:`. Legacy flat number fields reject nonempty strings like `"42"`. Both allow `""` and `null` (`nil`) if optional. 422 `validation_failed` includes paths in `error.details`.
 
 Implicit republishes from patches use dataset validation (advisory warns, enforcing rejects). Empty list rows can block publish.
 
-**Success** returns `{transactionId,results:[{id,operation,document}]}` with optional `warnings:[{code,severity,message}]`.
+**Success** returns `{"transactionId":"<hex>","results":[{"id":"drafts.my-post","operation":"create","document":{…}}]}`. Optional `warnings:[{code,severity,message}]`.
 
 Searchable text over **1 048 575 bytes** → 422 `searchable_text_too_large` (`details.limit_bytes`/`.field`/`.field_bytes`). JSON over `BARKPARK_MAX_DOCUMENT_BYTES` (default 10 MB) → 413 `document_too_large` (`details.limit_bytes`/`.size_bytes`). `/v1/data` caps bodies at 3× that. `content.dedup_bypass:true` skips duplicate scans.
 
