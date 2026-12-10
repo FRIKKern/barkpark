@@ -17,6 +17,11 @@ defmodule Barkpark.Tenancy.WorkspaceBundle.ImportConfinement.Rows do
       `webhooks` row carries no audit subscription (`audit_categories`,
       `audit_actions`, `organization_id`): as on the HTTP route
       (`WebhookController`), that is not a tenant feature.
+    * An `api_tokens` row carries a kind an import may carry
+      (`importable_token_kinds/0`): never `instance_health`, the on-box agent's
+      health token, which only `mix barkpark.agent_health_token` mints
+      (gh-36474). Unconfined imports are held to the same set
+      (`refuse_new_unimportable_tokens!/1`).
 
   A row that breaks one refuses the whole import (`InvalidBundleError`, 422).
 
@@ -51,6 +56,11 @@ defmodule Barkpark.Tenancy.WorkspaceBundle.ImportConfinement.Rows do
 
   @copy_chunk_bytes 65_536
 
+  # Token kinds a workspace bundle may carry. Every other kind is minted on
+  # the instance itself and never travels: `instance_health` is the on-box
+  # agent's credential (gh-36474).
+  @importable_token_kinds ~w(api ticket)
+
   @doc "Tables whose user-bound rows travel only for a user already seated in the target."
   def user_tables, do: @user_tables
 
@@ -59,6 +69,42 @@ defmodule Barkpark.Tenancy.WorkspaceBundle.ImportConfinement.Rows do
 
   @doc "The withheld user-bound rows, `%{table => %{rows: n, user_ids: [id]}}`, and clear them."
   def take_user_rows, do: Process.delete(@user_key) || %{}
+
+  @doc "The `api_tokens.kind` values an imported row may carry."
+  def importable_token_kinds, do: @importable_token_kinds
+
+  @doc """
+  `id:token_hash` of every `api_tokens` row whose kind no import may carry.
+  Read before an unconfined `api_tokens` member, compared after it by
+  `refuse_new_unimportable_tokens!/1`.
+  """
+  def unimportable_token_keys do
+    Repo.query!(
+      "SELECT id::text || ':' || token_hash FROM api_tokens WHERE kind <> ALL($1::text[])",
+      [@importable_token_kinds]
+    ).rows
+    |> MapSet.new(fn [key] -> key end)
+  end
+
+  @doc """
+  Refuse the import when the member wrote a row of a kind no import may carry,
+  or rewrote the hash of one: any key `unimportable_token_keys/0` reads now
+  that it did not read before.
+  """
+  def refuse_new_unimportable_tokens!(before) do
+    case MapSet.size(MapSet.difference(unimportable_token_keys(), before)) do
+      0 -> :ok
+      n -> refuse_token_kind!(n)
+    end
+  end
+
+  defp refuse_token_kind!(n) do
+    refuse!(
+      "api_tokens",
+      "carries #{n} row(s) of a token kind an import may not carry " <>
+        "(importable: #{Enum.join(@importable_token_kinds, ", ")})"
+    )
+  end
 
   @doc "Member tables whose `session_id` points at `chat_sessions`."
   def session_columns, do: @session_columns
@@ -148,6 +194,7 @@ defmodule Barkpark.Tenancy.WorkspaceBundle.ImportConfinement.Rows do
           refuse_foreign_session!(table, tmp, cols, ws)
           refuse_org_references!(table, tmp, Map.get(catalog.org_fks, table, []))
           refuse_audit_subscription!(table, tmp)
+          refuse_token_kinds!(table, tmp)
           refuse_foreign_references!(table, tmp, Map.get(catalog.fks, table, []), catalog, ws)
           drop_user_rows!(table, tmp, state.seated)
           changes = write_scoped!(table, col_list, cols, tmp, mode, scoped, ws)
@@ -575,6 +622,22 @@ defmodule Barkpark.Tenancy.WorkspaceBundle.ImportConfinement.Rows do
       refuse_if!(table, sql, "an audit subscription, which only an operator sets")
     end
   end
+
+  # Every mode, `:observe` included: the kind is the uploader's choice too.
+  # Identifiers are qi/1-quoted; the kinds are a module constant.
+  # sobelow_skip ["SQL.Query"]
+  defp refuse_token_kinds!("api_tokens", tmp) do
+    sql =
+      "SELECT count(*) FROM #{qi(tmp)} t " <>
+        "WHERE t.kind <> ALL(#{Catalog.text_array_literal(@importable_token_kinds)})"
+
+    case Repo.query!(sql, []).rows do
+      [[0]] -> :ok
+      [[n]] -> refuse_token_kind!(n)
+    end
+  end
+
+  defp refuse_token_kinds!(_table, _tmp), do: :ok
 
   defp drop_user_rows!(table, tmp, seated) do
     if table in @user_tables, do: drop_bound!(table, tmp, seated)

@@ -26,7 +26,9 @@ defmodule Barkpark.Auth.InstanceHealthToken do
   OptionalToken and every other bearer door reject this token as if it did not
   exist. `verify/1` here is the only resolver that accepts it, and
   `BarkparkWeb.Plugs.AdmitInstanceHealth` — mounted on exactly the two routes
-  above — is its only caller.
+  above — is its only caller. `verify/1` pins the whole row, not only the kind:
+  an imported row could carry any kind, and the bundle import refuses
+  `instance_health` rows besides (`ImportConfinement.Rows.importable_token_kinds/0`).
 
   ## Minting
 
@@ -64,18 +66,30 @@ defmodule Barkpark.Auth.InstanceHealthToken do
   def default_file, do: @default_file
 
   @doc """
-  Resolve a raw bearer to a live health token: `kind = "instance_health"`, not
-  revoked, not expired. `{:error, :unauthorized}` for anything else, including
-  every ordinary api token.
+  Resolve a raw bearer to a live health token. The whole row is pinned to what
+  `mint/1` writes: `kind = "instance_health"`, `permissions` exactly
+  `["instance:health"]`, label `#{inspect(@label)}`, no workspace, no owner, no
+  seat or share scope, not revoked, not expired. `{:error, :unauthorized}` for
+  anything else, including every ordinary api token.
+
+  `kind` alone is not enough (gh-36474 R2): a workspace-bundle import copies
+  `api_tokens` rows as raw COPY text, so every column of an imported row is
+  the uploader's choice. Every row `mint/1` writes passes; a row that differs
+  in any pinned column did not come from it.
   """
   @spec verify(term()) :: {:ok, ApiToken.t()} | {:error, :unauthorized}
   def verify(raw) when is_binary(raw) and raw != "" do
     hash = ApiToken.hash_token(raw)
     now = DateTime.utc_now()
+    permissions = [@permission]
 
     from(t in ApiToken,
       where: t.token_hash == ^hash,
       where: t.kind == @kind,
+      where: t.permissions == ^permissions,
+      where: t.label == @label,
+      where: is_nil(t.workspace_id) and is_nil(t.owner_user_id),
+      where: is_nil(t.seat_scope) and is_nil(t.share_scope),
       where: is_nil(t.revoked_at),
       where: is_nil(t.expires_at) or t.expires_at > ^now
     )

@@ -193,7 +193,7 @@ defmodule Barkpark.Tenancy.WorkspaceBundle.ImportConfinement do
 
     cond do
       is_nil(state) ->
-        {import_member.(entry, dump, mode), []}
+        {import_unconfined!(entry, dump, mode, import_member), []}
 
       state.enforce? and table in @observe_tables ->
         {release!(dump), []}
@@ -207,6 +207,18 @@ defmodule Barkpark.Tenancy.WorkspaceBundle.ImportConfinement do
         result
     end
   end
+
+  # The engine writes an unconfined member straight from the bundle, so the
+  # token kinds are checked on the rows it left behind (gh-36474).
+  defp import_unconfined!(%{"name" => "api_tokens"} = entry, dump, mode, import_member) do
+    before = Rows.unimportable_token_keys()
+    n = import_member.(entry, dump, mode)
+    Rows.refuse_new_unimportable_tokens!(before)
+    n
+  end
+
+  defp import_unconfined!(entry, dump, mode, import_member),
+    do: import_member.(entry, dump, mode)
 
   # As the engine's `release_member/1`: the member file is the engine's own
   # extraction path, deleted once read. Returns 0 rows for the skipped case.

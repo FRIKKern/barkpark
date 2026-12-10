@@ -235,6 +235,26 @@ for op in $(choice_list "$WORKFLOW"); do
   fi
 done
 [ "$FAILS" -gt 0 ] || pass "C  every choice option has a case that reaches ssh"
+# The health mint runs under umask 077 (gh-36474 R2): write_private opens its
+# temp file before it chmods it 0600. Read off the golden case's remote body,
+# with a control that the same body without the line reds.
+umask_before_mint() {
+  awk '/^=== case guerrilla-agent-health-token\/ok:/ {c=1; next}
+       c && /^      umask 077$/ {u=NR}
+       c && /agent-health-token --file "\$F"/ {m=NR; exit}
+       END {exit !(u && m && u < m)}' "$1"
+}
+if umask_before_mint "$WORK/actual.txt"; then
+  pass "C  guerrilla-agent-health-token sets umask 077 before the mint"
+else
+  fail "C  guerrilla-agent-health-token mints without umask 077 first"
+fi
+grep -v -x '      umask 077' "$WORK/actual.txt" > "$WORK/actual-no-umask.txt"
+if umask_before_mint "$WORK/actual-no-umask.txt"; then
+  fail "C  control: the umask check passes a body with no umask line"
+else
+  pass "C  control: the same body without umask 077 reds the check"
+fi
 
 # ── D: guerrilla-operator-inventory (gh-36444) ──────────────────────────────
 # D1 ROUTE CENSUS. The remote script's ROUTES rows == every route in a router

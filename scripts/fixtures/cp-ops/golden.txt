@@ -240,6 +240,10 @@ root@guerrilla.example.invalid
       set -uo pipefail
       S=/opt/barkpark/api/start.sh
       F=/etc/barkpark/agent.health.token
+      # As the provisioner (warmpool.go agentInstallStep): the mint opens its
+      # temp file before it chmods it 0600, and a reader that opens it in that
+      # gap under root default umask (0644) keeps a descriptor to the token.
+      umask 077
       if ! grep -Eq "^  agent-health-token\)$" "$S"; then
         echo "REFUSED: $S has no agent-health-token arm (the checkout predates gh-36474); self-update guerrilla first. Nothing changed."
         exit 1

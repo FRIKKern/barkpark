@@ -12,9 +12,13 @@ defmodule BarkparkWeb.Plugs.AdmitInstanceHealthTest do
 
   import Barkpark.RateLimiterSandbox
 
-  alias Barkpark.Auth
-  alias Barkpark.Auth.InstanceHealthToken
+  import Ecto.Query, only: [from: 2]
+
+  alias Barkpark.{AccountsFixtures, Auth, Repo, Tenancy}
+  alias Barkpark.Auth.{ApiToken, InstanceHealthToken}
+  alias Barkpark.SelfUpdate.Runner, as: SelfUpdateRunner
   alias Barkpark.Sites.DeployRunner
+  alias BarkparkWeb.Plugs.AdmitInstanceHealth
 
   @site_deploy "/v1/instance/site-deploy"
   @request_stats "/v1/instance/request-stats"
@@ -23,13 +27,22 @@ defmodule BarkparkWeb.Plugs.AdmitInstanceHealthTest do
 
   setup do
     prior_runner = Application.get_env(:barkpark, DeployRunner)
+    prior_self_update = Application.get_env(:barkpark, SelfUpdateRunner)
     run_state = Path.join(System.tmp_dir!(), "bp-ih-runs-#{System.unique_integer([:positive])}")
     File.mkdir_p!(run_state)
 
+    # Both apply gates pinned OFF, so an admitted write answers 503 and runs
+    # nothing (the write table's admin control reaches them).
     Application.put_env(
       :barkpark,
       DeployRunner,
-      Keyword.merge(prior_runner || [], run_state_dir: run_state)
+      Keyword.merge(prior_runner || [], run_state_dir: run_state, enabled: false)
+    )
+
+    Application.put_env(
+      :barkpark,
+      SelfUpdateRunner,
+      Keyword.merge(prior_self_update || [], enabled: false)
     )
 
     prior_allow =
@@ -53,6 +66,10 @@ defmodule BarkparkWeb.Plugs.AdmitInstanceHealthTest do
         do: Application.put_env(:barkpark, DeployRunner, prior_runner),
         else: Application.delete_env(:barkpark, DeployRunner)
 
+      if prior_self_update,
+        do: Application.put_env(:barkpark, SelfUpdateRunner, prior_self_update),
+        else: Application.delete_env(:barkpark, SelfUpdateRunner)
+
       for {k, v} <- prior_allow do
         if is_nil(v),
           do: Application.delete_env(:barkpark, k),
@@ -64,6 +81,16 @@ defmodule BarkparkWeb.Plugs.AdmitInstanceHealthTest do
     end)
 
     %{health: health, health_id: health_id, admin: admin, admin_id: admin_row.id}
+  end
+
+  defp workspace! do
+    n = System.unique_integer([:positive])
+    {:ok, ws} = Tenancy.create_workspace(%{slug: "ih-ws-#{n}", name: "ih #{n}"})
+    ws
+  end
+
+  defp set!(id, field, value) do
+    {1, _} = Repo.update_all(from(t in ApiToken, where: t.id == ^id), set: [{field, value}])
   end
 
   defp bearer(conn, raw) do
@@ -132,9 +159,166 @@ defmodule BarkparkWeb.Plugs.AdmitInstanceHealthTest do
       end
     end
 
-    test "a write to the admitted path is not admitted", %{conn: conn} = ctx do
-      refute status(conn, :post, @site_deploy, ctx.health) in 200..299
-      assert status(conn, :post, "/v1/admin/site-deploy", ctx.health) == 401
+    # Off its two GET routes the health token counts as no token at all: 401,
+    # never 403, which would say a token exists. The lead's ruling (R2).
+    @writes [
+      {:post, "/v1/admin/site-deploy"},
+      {:post, "/v1/admin/self-update"},
+      {:post, "/v1/admin/rollback"},
+      {:put, "/v1/secrets/ih_probe_secret"},
+      {:delete, "/v1/secrets/ih_probe_secret"},
+      {:put, "/v1/plugins/settings/ih_probe_plugin"},
+      {:post, "/api/workspaces/ih-probe-import/import"},
+      {:post, @site_deploy}
+    ]
+
+    # Routes with no handler for the method: there 404 for both tokens is the
+    # router's answer, and the gate test below carries the proof.
+    @unrouted [{:post, @site_deploy}]
+
+    test "every write path refuses the health token 401; the listed admin gets past the gates",
+         %{conn: conn} = ctx do
+      Application.put_env(:barkpark, :operator_token_ids, [ctx.admin_id])
+
+      for {method, path} = route <- @writes do
+        health = status(conn, method, path, ctx.health)
+        admin = status(conn, method, path, ctx.admin)
+        label = "#{method |> to_string() |> String.upcase()} #{path}"
+
+        if route in @unrouted do
+          assert {health, admin} == {404, 404},
+                 "#{label}: no such route, so 404 for both tokens; got health=#{health} admin=#{admin}"
+        else
+          assert health == 401,
+                 "#{label}: the health token must be refused like a missing one (401), got #{health}"
+
+          refute admin in [401, 403],
+                 "#{label} control: the listed admin token must get past the token and admin gates, got #{admin}"
+        end
+      end
+    end
+
+    # The same writes through the gate list of GET /v1/instance/site-deploy,
+    # :instance_health first: what each write would meet if the pipeline were
+    # mounted on it. Reds if AdmitInstanceHealth admits any method but GET/HEAD.
+    test "with :instance_health in front, every write still meets the token gate",
+         ctx do
+      Application.put_env(:barkpark, :operator_token_ids, [ctx.admin_id])
+
+      # The router's own pipeline functions, run in order and stopped at the
+      # first halt, as the router runs them for a matched route.
+      gate = fn method, path, raw ->
+        method
+        |> to_string()
+        |> String.upcase()
+        |> then(&build_conn(&1, path))
+        |> Plug.Conn.put_private(:phoenix_endpoint, @endpoint)
+        |> Plug.Conn.put_private(:phoenix_router, BarkparkWeb.Router)
+        |> bearer(raw)
+        |> then(fn c ->
+          Enum.reduce_while(
+            [:api, :instance_health, :require_admin, :require_platform_operator],
+            c,
+            fn pipe, acc ->
+              next = apply(BarkparkWeb.Router, pipe, [acc, []])
+              if next.halted, do: {:halt, next}, else: {:cont, next}
+            end
+          )
+        end)
+      end
+
+      for {method, path} <- @writes do
+        refused = gate.(method, path, ctx.health)
+        label = "#{method |> to_string() |> String.upcase()} #{path}"
+
+        assert refused.halted and refused.status == 401,
+               "#{label}: the health token must stop at RequireToken (401), got " <>
+                 "halted=#{refused.halted} status=#{inspect(refused.status)}"
+
+        refute AdmitInstanceHealth.admitted?(refused), "#{label}: a write is never admitted"
+
+        admitted = gate.(method, path, ctx.admin)
+        refute admitted.halted, "#{label} control: the listed admin passes the same gate list"
+      end
+
+      # Control for the gate itself: GET on the same list admits the health token.
+      ok = gate.(:get, @site_deploy, ctx.health)
+      refute ok.halted
+      assert AdmitInstanceHealth.admitted?(ok)
+    end
+  end
+
+  describe "verify pins the whole row (R2)" do
+    # The review's forged row: an import can carry any column, kind included.
+    test "a workspace-bound instance_health row with read permission gets 401 on both routes",
+         %{conn: conn} = ctx do
+      Application.put_env(:barkpark, :operator_token_ids, [ctx.admin_id])
+      ws = workspace!()
+      raw = "ih-forged-#{System.unique_integer([:positive])}"
+
+      {:ok, _} =
+        %ApiToken{}
+        |> ApiToken.changeset(%{
+          token_hash: ApiToken.hash_token(raw),
+          label: "anything",
+          kind: InstanceHealthToken.kind(),
+          permissions: ["read"],
+          workspace_id: ws.id
+        })
+        |> Repo.insert()
+
+      assert status(conn, :get, @site_deploy, raw) == 401
+      assert status(conn, :get, @request_stats, raw) == 401
+
+      # Control: the genuine minted token, same allowlist, same routes.
+      assert status(conn, :get, @site_deploy, ctx.health) == 200
+      assert status(conn, :get, @request_stats, ctx.health) == 200
+    end
+
+    test "each pinned column flipped on its own gets 401 on both routes; restored, 200 again",
+         %{conn: conn} = ctx do
+      Application.put_env(:barkpark, :operator_token_ids, [ctx.admin_id])
+      # seat_scope may only sit beside ["read", "write"] and an expiry; dropped
+      # inside this test's transaction so the column can flip on its own.
+      Repo.query!("ALTER TABLE api_tokens DROP CONSTRAINT api_tokens_seat_scope_check", [])
+
+      ws = workspace!()
+
+      user =
+        AccountsFixtures.register_user(
+          "ih-flip-#{System.unique_integer([:positive])}@example.com"
+        )
+
+      past = DateTime.utc_now() |> DateTime.add(-3600) |> DateTime.truncate(:second)
+      now = DateTime.utc_now() |> DateTime.truncate(:second)
+      row = Repo.get!(ApiToken, ctx.health_id)
+
+      for {field, value} <- [
+            permissions: ["read"],
+            permissions: ["instance:health", "read"],
+            label: "barkpark agent health (forged)",
+            workspace_id: ws.id,
+            owner_user_id: user.id,
+            seat_scope: "workspace_admin",
+            share_scope: "#{ws.slug}/default/production",
+            revoked_at: now,
+            expires_at: past
+          ] do
+        set!(ctx.health_id, field, value)
+
+        for path <- [@site_deploy, @request_stats] do
+          assert status(conn, :get, path, ctx.health) == 401,
+                 "#{field} = #{inspect(value)}: #{path} must refuse the row"
+        end
+
+        set!(ctx.health_id, field, Map.fetch!(row, field))
+        assert status(conn, :get, @site_deploy, ctx.health) == 200, "#{field} restored"
+      end
+
+      # kind flipped to "api" makes it an ordinary bearer with no admin bit:
+      # RequireToken resolves it, RequireAdmin refuses it.
+      set!(ctx.health_id, :kind, "api")
+      assert status(conn, :get, @site_deploy, ctx.health) == 403
     end
   end
 

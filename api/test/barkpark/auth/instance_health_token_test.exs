@@ -8,7 +8,7 @@ defmodule Barkpark.Auth.InstanceHealthTokenTest do
   import Ecto.Query
   import ExUnit.CaptureIO
 
-  alias Barkpark.{Auth, Repo}
+  alias Barkpark.{AccountsFixtures, Auth, Repo, Tenancy}
   alias Barkpark.Audit.Event
   alias Barkpark.Auth.{ApiToken, InstanceHealthToken}
 
@@ -58,6 +58,77 @@ defmodule Barkpark.Auth.InstanceHealthTokenTest do
     assert {:error, :unauthorized} = InstanceHealthToken.verify(raw)
     assert {:error, :unauthorized} = InstanceHealthToken.verify("")
     assert {:error, :unauthorized} = InstanceHealthToken.verify(nil)
+  end
+
+  describe "verify/1 pins the whole row (R2)" do
+    setup %{token_file: file} do
+      {:ok, %{id: id}} = InstanceHealthToken.mint(file: file)
+      n = System.unique_integer([:positive])
+      {:ok, ws} = Tenancy.create_workspace(%{slug: "ihv-#{n}", name: "ihv #{n}"})
+      user = AccountsFixtures.register_user("ihv-#{n}@example.com")
+      %{id: id, raw: raw_in(file), ws: ws, user: user}
+    end
+
+    defp set!(id, field, value),
+      do: {1, _} = Repo.update_all(from(t in ApiToken, where: t.id == ^id), set: [{field, value}])
+
+    test "the review's forged row: instance_health kind, workspace-bound, read, any label", ctx do
+      raw = "ihv-forged-#{System.unique_integer([:positive])}"
+
+      {:ok, _} =
+        %ApiToken{}
+        |> ApiToken.changeset(%{
+          token_hash: ApiToken.hash_token(raw),
+          label: "anything",
+          kind: "instance_health",
+          permissions: ["read"],
+          workspace_id: ctx.ws.id
+        })
+        |> Repo.insert()
+
+      assert {:error, :unauthorized} = InstanceHealthToken.verify(raw)
+      assert {:ok, %ApiToken{id: id}} = InstanceHealthToken.verify(ctx.raw)
+      assert id == ctx.id
+    end
+
+    test "each pinned column flipped on its own is refused; restored, it verifies again", ctx do
+      # seat_scope may only sit beside ["read", "write"] and an expiry; dropped
+      # inside this test's transaction so the column can flip on its own.
+      Repo.query!("ALTER TABLE api_tokens DROP CONSTRAINT api_tokens_seat_scope_check", [])
+      row = Repo.get!(ApiToken, ctx.id)
+      now = DateTime.utc_now() |> DateTime.truncate(:second)
+
+      flips = [
+        kind: "api",
+        kind: "ticket",
+        permissions: ["read"],
+        permissions: [],
+        permissions: ["instance:health", "read"],
+        permissions: ["read", "instance:health"],
+        label: "barkpark agent health ",
+        label: nil,
+        workspace_id: ctx.ws.id,
+        owner_user_id: ctx.user.id,
+        seat_scope: "workspace_admin",
+        share_scope: "#{ctx.ws.slug}/default/production",
+        revoked_at: now,
+        expires_at: DateTime.add(now, -60)
+      ]
+
+      for {field, value} <- flips do
+        set!(ctx.id, field, value)
+
+        assert {:error, :unauthorized} = InstanceHealthToken.verify(ctx.raw),
+               "#{field} = #{inspect(value)} must be refused"
+
+        set!(ctx.id, field, Map.fetch!(row, field))
+        assert {:ok, _} = InstanceHealthToken.verify(ctx.raw), "#{field} restored"
+      end
+
+      # A future expiry is not a pinned column: still live until it passes.
+      set!(ctx.id, :expires_at, DateTime.add(now, 3600))
+      assert {:ok, _} = InstanceHealthToken.verify(ctx.raw)
+    end
   end
 
   test "a re-mint replaces the file and revokes the earlier health token only", %{
