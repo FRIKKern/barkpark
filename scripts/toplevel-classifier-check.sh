@@ -135,7 +135,7 @@ registry() {
 .mcp.json none MCP server registration for agents
 .omx none omx tooling config
 .tool-versions none the asdf production toolchain pin; toolchain-drift-check reads it
-AGENTS.md none agent-facing router
+AGENTS.md elixir agent-facing router; the Elixir suite reads it
 CHANGELOG.md none release notes
 CLAUDE.md elixir the repo router doc; the Elixir suite reads it
 DESIGN.md none design notes
