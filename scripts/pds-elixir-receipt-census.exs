@@ -1239,6 +1239,8 @@ defmodule PDS.Census do
     {:post, "/v1/auth/magic-login", "BarkparkWeb.AuthController", :magic_login, :status_only_receipt},
     {:post, "/v1/auth/mfa/enroll", "BarkparkWeb.AuthController", :mfa_enroll, :status_only_receipt},
     {:post, "/v1/auth/register", "BarkparkWeb.AuthController", :register, :status_only_receipt},
+    # ACS redirects with 303. The finish GET emits the session receipt.
+    {:post, "/v1/auth/saml/:org_slug/acs", "BarkparkWeb.SamlController", :acs, :status_only_receipt},
     {:post, "/v1/auth/saml/:org_slug/slo", "BarkparkWeb.SamlController", :slo, :status_only_receipt},
     # Studio SSO return (task-8bdf1b15305af840): the receipt is the login session
     # itself ({token, user}), the same shape as /v1/auth/login-tickets/exchange.
@@ -2777,15 +2779,11 @@ defmodule PDS.Census do
     %{key: {"api/lib/barkpark_web/controllers/query_controller.ex",
             "BarkparkWeb.QueryController.counts/2", "9322375", "98818316"},
       verdict: "UNJUDGED", basis: :unexamined},
-    # barkpark_web/controllers/saml_controller.ex:66
+    # #36313 moved the session receipt from acs/2 to finish/2. The ACS evidence
+    # had already gone stale, so the new site starts UNJUDGED.
     %{key: {"api/lib/barkpark_web/controllers/saml_controller.ex",
-            "BarkparkWeb.SamlController.acs/2", "32993266", "73996638"},
-      stale_ack: %{recorded: {"32993266", "73996638"}, current: {"63032879", "73996638"},
-        why:
-          "KNOWN-STALE BASIS, NOT A WRONG HASH: head_hash moved 32993266 -> 63032879; expr_fp 73996638 is unmoved, so the enclosing def's HEAD was re-shaped and the receipt expression was not. Transcribed from a run of this census at 9b5dc6c35 (BASIS-STALE DEMOTIONS), never re-typed from a comment. The row is NOT re-derived: rewriting the recorded key to match a body nobody re-read would re-adopt a bought verdict for changed code. It stands demoted to UNJUDGED / basis_stale until someone re-JUDGES it, and this ack expires the moment the current pair moves again."},
-      verdict: "PROVEN", basis: :end_to_end_unmutated, evidence:
-        {"api/test/barkpark_web/controllers/saml_controller_test.exs",
-         ~S|test "POST ACS consumes a signed response, mints a session, and JIT-provisions", %{conn: conn} do|}},
+            "BarkparkWeb.SamlController.finish/2", "100050043", "73996638"},
+      verdict: "UNJUDGED", basis: :unexamined},
     # barkpark_web/controllers/search_controller.ex:190
     %{key: {"api/lib/barkpark_web/controllers/search_controller.ex",
             "BarkparkWeb.SearchController.reindex/2", "43259676", "54848977"},
@@ -12060,7 +12058,8 @@ defmodule PDS.Census do
   # (TasksController.remove_edge/2) is one new routed-write member, disposed through
   # its own register row (UNJUDGED, added above). Pin read from this census's
   # ROUTED-DERIVED-ARRIVALS-PINNED line: count 87 -> 88, fp 21248959 -> 127668751.
-  @derived_disposition_pin %{count: 88, fp: "127668751"}
+  # #36313 moved the SAML success receipt from ACS to the finish GET
+  @derived_disposition_pin %{count: 87, fp: "19787575"}
 
   # ONE DERIVATION, READ TWICE — the printed pair and the compared pair are this function,
   # so the value a maintainer copies out of the report cannot differ from the value the arm
