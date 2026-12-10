@@ -118,11 +118,12 @@ defmodule Barkpark.Auth.InstanceHealthTokenTest do
       for {field, value} <- flips do
         set!(ctx.id, field, value)
 
-        assert {:error, :unauthorized} = InstanceHealthToken.verify(ctx.raw),
-               "#{field} = #{inspect(value)} must be refused"
+        refused = InstanceHealthToken.verify(ctx.raw)
+        assert refused == {:error, :unauthorized}, "#{field} = #{inspect(value)} must be refused"
 
         set!(ctx.id, field, Map.fetch!(row, field))
-        assert {:ok, _} = InstanceHealthToken.verify(ctx.raw), "#{field} restored"
+        restored = InstanceHealthToken.verify(ctx.raw)
+        assert match?({:ok, _}, restored), "#{field} restored"
       end
 
       # A future expiry is not a pinned column: still live until it passes.
@@ -195,5 +196,13 @@ defmodule Barkpark.Auth.InstanceHealthTokenTest do
 
     assert capture_io(:stderr, fn -> assert InstanceHealthToken.cli(["--nope"]) == 2 end) =~
              "usage: agent-health-token"
+  end
+
+  # The go-live's agent step runs `/opt/barkpark/api/start.sh agent-health-token`
+  # (internal/cli/cloud/warmpool.go); the arm it calls must exist in start.sh.
+  test "start.sh has the agent-health-token arm the go-live calls" do
+    start = File.read!(Path.expand("../../../start.sh", __DIR__))
+    assert start =~ "agent-health-token)"
+    assert start =~ "exec mix barkpark.agent_health_token"
   end
 end

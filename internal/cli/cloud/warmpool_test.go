@@ -1531,8 +1531,7 @@ func TestAgentInstallStep_NoMintTouchesNoHealthFile(t *testing.T) {
 
 // TestAgentInstallStep_HealthTokenPathMatchesTheCommittedUnit is the cross-half
 // tripwire on the provisioner side: the path the step MINTS INTO must be the path
-// the committed unit READS, and the subcommand must exist in the committed
-// api/start.sh. If either ever diverges the box goes silently unmetered.
+// the committed unit READS. If they ever diverge the box goes silently unmetered.
 func TestAgentInstallStep_HealthTokenPathMatchesTheCommittedUnit(t *testing.T) {
 	b, err := os.ReadFile("../../../deploy/systemd/barkpark-agent.service")
 	if err != nil {
@@ -1545,14 +1544,8 @@ func TestAgentInstallStep_HealthTokenPathMatchesTheCommittedUnit(t *testing.T) {
 	if !strings.Contains(s.Argv[2], "agent-health-token --file /etc/barkpark/agent.health.token") {
 		t.Fatal("agentInstallStep does not mint into /etc/barkpark/agent.health.token")
 	}
-	start, err := os.ReadFile("../../../api/start.sh")
-	if err != nil {
-		t.Fatalf("read api/start.sh: %v", err)
-	}
-	if !strings.Contains(string(start), "agent-health-token)") ||
-		!strings.Contains(string(start), "exec mix barkpark.agent_health_token") {
-		t.Fatal("api/start.sh has no agent-health-token arm running mix barkpark.agent_health_token")
-	}
+	// The api/start.sh arm it calls is pinned on the Elixir side
+	// (api/test/barkpark/auth/instance_health_token_test.exs).
 }
 
 // TestValidateAgentURL accepts a real http(s) origin and rejects an empty or

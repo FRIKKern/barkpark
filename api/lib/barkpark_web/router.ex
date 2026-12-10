@@ -1471,12 +1471,7 @@ defmodule BarkparkWeb.Router do
     plug(BarkparkWeb.Plugs.RequirePlatformOperator)
   end
 
-  # The on-box agent's health token (gh-36474, `Barkpark.Auth.InstanceHealthToken`).
-  # FIRST in the gate list of exactly two routes, GET /v1/instance/site-deploy
-  # and GET /v1/instance/request-stats; `AdmitInstanceHealthTest` reds on a
-  # third. It marks a request carrying that token, and RequireToken,
-  # RequireAdmin and RequirePlatformOperator let a marked request through. Any
-  # other request passes it untouched and meets the same gates as before.
+  # The on-box agent's health token, two routes only: `BarkparkWeb.Plugs.AdmitInstanceHealth`.
   pipeline :instance_health do
     plug(BarkparkWeb.Plugs.AdmitInstanceHealth)
   end
@@ -2637,32 +2632,20 @@ defmodule BarkparkWeb.Router do
   # `:require_admin` is the same gate the narrower twin `GET /v1/admin/site-
   # deploy` has always had, and the same one the only real callers already
   # present: the on-box agent's health gate curls these with the token in
-  # `/etc/barkpark/agent.health.token` — the instance admin token until
-  # gh-36474, a health-only token (`:instance_health` below) since. Neither
-  # route has a non-test caller in-tree.
+  # `/etc/barkpark/agent.health.token`, health-only since gh-36474 (`:instance_health`).
+  # Neither route has a non-test caller in-tree.
   # RULING group 8 (task-c7e2b87f1bbca815): both reads below are INSTANCE-GLOBAL —
   # no tenant selector, tenant identifiers in the payload — so they ride the
   # operator allowlist like the seven groups above it. Prometheus scrapes this
   # instance with a token whose id is on BARKPARK_OPERATOR_TOKEN_IDS.
-  #
-  # Two scopes, one gate: site-deploy alone also admits the agent's health
-  # token (`:instance_health`, gh-36474) — the agent polls it every beat.
-  # /instance/metrics does not; its scraper holds an operator admin token.
+  # Two scopes: only site-deploy also takes the agent's health token (gh-36474).
   scope "/v1", BarkparkWeb do
     pipe_through([:api, :instance_health, :require_admin, :require_platform_operator])
 
     # Can this box deploy sites? Answered WITHOUT spending a deploy (dr-w15-s1).
-    # {"configured": bool, "runner_alive": bool, "door": {…}, "serving": {…}}
-    # — was six keys until dr-w26-s7 deleted `build_slots` and
-    # `runner_queue_len`, neither of which ever had a reader. Contract owned by
-    # `BarkparkWeb.InstanceSiteDeployController` (read its moduledoc for why
-    # each field's producer is the one that cannot lie) and pinned by
-    # `InstanceSiteDeployControllerTest`. No field makes a GenServer.call, so a
-    # WEDGED runner still gets an answer — and that IS pinned by a test again
-    # (dr-w27-s7): the restored "a wedged Runner still gets answered" control
-    # proves the wedge on the parked pid's own mailbox with `Process.info/2`
-    # instead of through the deleted `runner_queue_len` field, so it survives
-    # dr-w26-s7's deletion.
+    # {"configured": bool, "runner_alive": bool, "door": {…}, "serving": {…}}.
+    # Contract, field history and the wedged-runner pin (no field makes a
+    # GenServer.call): `BarkparkWeb.InstanceSiteDeployController`'s moduledoc.
     #
     # WHY ADMIN: `door.in_flight_slugs` is `DeployRunner.door_census/0`'s list
     # of every site slug building on the box right now — other tenants' site
