@@ -32,7 +32,9 @@ concurrency:
 jobs:
   barkui-plan:
     name: "BarkUI plan (does this change touch it, and which groups)"
-    runs-on: ubuntu-latest
+    # Use this runs-on expression for jobs eligible for Colima. Fork PRs
+    # need GitHub-hosted runners because the Colima guard rejects them.
+    runs-on: ${{ vars.BARKPARK_LINUX_RUNNER == 'colima' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted","linux","ARM64","studio-linux"]') || 'ubuntu-latest' }}
     timeout-minutes: 5
     outputs:
       run: ${{ steps.split.outputs.run }}

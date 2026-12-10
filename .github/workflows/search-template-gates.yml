@@ -177,23 +177,23 @@ concurrency:
 jobs:
   vendor-block-coverage:
     name: Vendored renderer block coverage
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.BARKPARK_LINUX_RUNNER == 'colima' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted","linux","ARM64","studio-linux"]') || 'ubuntu-latest' }}
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7
         with:
-          node-version: "20"
+          node-version: ${{ runner.environment == 'self-hosted' && '22' || '20' }}
       - name: Self-test the tripwire (its negative half must red)
         run: node scripts/check-vendor-blocks.mjs --selftest
 
   vendor-sdk-freshness:
     name: Vendored SDK freshness
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.BARKPARK_LINUX_RUNNER == 'colima' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted","linux","ARM64","studio-linux"]') || 'ubuntu-latest' }}
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7
         with:
-          node-version: "20"
+          node-version: ${{ runner.environment == 'self-hosted' && '22' || '20' }}
       - name: Self-test the tripwire (its negative half must red)
         run: node scripts/check-vendor-freshness.mjs --selftest
       # Unlike vendor-block-coverage above, the REAL gate runs here too: it
@@ -206,7 +206,7 @@ jobs:
 
   contrast-focus-literals:
     name: Starter-template contrast/focus literals
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.BARKPARK_LINUX_RUNNER == 'colima' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted","linux","ARM64","studio-linux"]') || 'ubuntu-latest' }}
     steps:
       - uses: actions/checkout@v7
       - name: Self-test the tripwire (its negative half must red)

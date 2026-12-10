@@ -136,7 +136,7 @@ jobs:
     # skip the entire Elixir suite and publish a green required context.
     # Never a silent false: fail, or run everything.
     name: Dispatch (changed-path sets)
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.BARKPARK_LINUX_RUNNER == 'colima' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted","linux","ARM64","studio-linux"]') || 'ubuntu-latest' }}
     outputs:
       compile: ${{ steps.sets.outputs.compile }}
       test: ${{ steps.sets.outputs.test }}
