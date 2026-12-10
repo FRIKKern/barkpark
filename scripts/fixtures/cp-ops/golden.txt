@@ -1142,7 +1142,7 @@ root@cp.example.invalid
 bash -c "$(cat)" fleet-list-cloud-admin-token
 --- stdin: scripts/cp-ops-fleet-operator-token-ids.remote.sh (byte-identical)
 instance=guerrilla result=added other_admin_tokens_used_14d=0
-instances=1 added=1 already=0 unknown=0 refused=0 other_admin_used=0 other_admin_unknown=0
+instances=1 added=1 already=0 unknown=0 refused=0 other_admin_used=0 other_admin_unknown=0 skipped=0
 --- side channel: the stub ssh's report (the arm itself prints none of it)
 >>> timeout -k 10 300
 >>> ssh argc=8
@@ -1204,7 +1204,7 @@ root@cp.example.invalid
 bash -c "$(cat)" fleet-list-cloud-admin-token
 --- stdin: scripts/cp-ops-fleet-operator-token-ids.remote.sh (byte-identical)
 instance=guerrilla result=refused:no-unique-row other_admin_tokens_used_14d=2
-instances=1 added=0 already=0 unknown=0 refused=1 other_admin_used=2 other_admin_unknown=0
+instances=1 added=0 already=0 unknown=0 refused=1 other_admin_used=2 other_admin_unknown=0 skipped=0
 --- side channel: the stub ssh's report (the arm itself prints none of it)
 >>> timeout -k 10 300
 >>> ssh argc=8
@@ -1266,7 +1266,7 @@ root@cp.example.invalid
 bash -c "$(cat)" fleet-plan-cloud-admin-token
 --- stdin: scripts/cp-ops-fleet-operator-token-ids.remote.sh (byte-identical)
 instance=guerrilla result=would-add other_admin_tokens_used_14d=3
-instances=1 would_add=1 already=0 unknown=0 refused=0 other_admin_used=3 other_admin_unknown=0
+instances=1 would_add=1 already=0 unknown=0 refused=0 other_admin_used=3 other_admin_unknown=0 skipped=0
 --- side channel: the stub ssh's report (the arm itself prints none of it)
 >>> timeout -k 10 300
 >>> ssh argc=8

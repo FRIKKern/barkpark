@@ -88,11 +88,12 @@
 # write run reads. The parsers accept `would-add` only in plan mode and `added`
 # only in write mode, so a box that ran the other mode prints `unknown`.
 # 4. OUTPUT, one fixed-shape line per live row, never skipping one:
-#      instance=<registry id, forced ^[a-z0-9-]{1,63}$, else ?> result=<added|already-set|unknown|refused:<word>> other_admin_tokens_used_14d=<N|unknown>
+#      instance=<registry id, forced ^[a-z0-9-]{1,63}$, else ?> result=<added|already-set|unknown|refused:<word>|skipped> other_admin_tokens_used_14d=<N|unknown|skipped>
 #    `added` means this id is now in every boot env source (written by this run,
 #    or by an earlier one); in plan mode `would-add` stands in its place. The count is `unknown` wherever the box's database
 #    was not read (never dialled, unreachable, no unit, a failed read, a
 #    malformed answer). The runner appends guerrilla's row and the summary.
+#    Held rows report skipped for both fields without a hash lookup or box hop.
 #    A failure before the fan-out prints ONE line and no rows.
 #
 # CP_OPS_OTI_ROOT prefixes the CP-side key paths and CP_OPS_OTI_BUDGET overrides
@@ -433,17 +434,24 @@ timeout 120 docker exec "$c" bin/barkpark_cloud rpc "$RPC" > "$T/registry" 2>/de
 want=$(sed -n 's/^cp-ops-box-count \([0-9][0-9]*\)$/\1/p' "$T/registry")
 [[ "$want" =~ ^[0-9]+$ ]] || fail "REGISTRY-UNPARSED (no row count)"
 
+# Held pending a per-box decision. Remove an id here to include it.
+OTI_SKIP_IDS="e587de28-2071-4844-82cb-8f3a35dd933b b1ed9b5d-247f-4122-98ea-f4af7f317576"
 n=0; rc=0; spent=0
 while IFS=' ' read -r tag id host extra; do
   [ "$tag" = cp-ops-box ] || continue
   n=$((n + 1))
   [[ "$id" =~ ^[a-z0-9-]{1,63}$ ]] || id="?"
+  case " $OTI_SKIP_IDS " in
+    *" $id "*)
+      echo "instance=$id result=skipped other_admin_tokens_used_14d=skipped"
+      continue ;;
+  esac
   res=unknown oth=unknown
   left=$((BUDGET - SECONDS))
   if [ "$id" = "?" ] || [ -n "$extra" ] || ! [[ "$host" =~ ^[A-Za-z0-9][A-Za-z0-9.:_-]{0,252}$ ]]; then
     :   # no id to look the token up by, or not an address @host_format admits: never dialled
   elif [ "$left" -le 5 ]; then
-    spent=1; rc=1  # budget spent: this and every later row print unknown, none is skipped
+    spent=1; rc=1  # budget spent: remaining non-held rows print unknown
   else
     h=$(oti_hash_rpc "$c" "BarkparkCloud.Registry.get_barkpark(~s($id))")
     if [[ "$h" =~ ^[0-9a-f]{64}$ ]]; then
