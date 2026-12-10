@@ -127,6 +127,8 @@ js/packages/react/**
 # harness web-checks' "Unit tests" step (`pnpm run test`) actually executes.
 scripts/node-test-floor.mjs
 # ---- census arm 3: `../`-escaping literals in web/ source -------------------
+# The Speed Insights CSP browser probe uses the shared Chrome launcher and failure proof.
+tooling/chrome/**
 # pinned by web/__tests__/template-format-date.test.ts and
 # template-webhook-lazy.test.ts.
 js/packages/create-barkpark-app/templates/**

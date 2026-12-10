@@ -137,6 +137,7 @@ on:
       - "design/theme-emit.test.mjs"
       # the BarkUI sheet's scheme axis, resolved in headless Chrome.
       - "design/barkui-scheme-runtime.test.mjs"
+      - "tooling/chrome/**"
       # stw-backlog-theme-matrix c0: the RUNTIME half of the theme matrix — every
       # supported search template stamps one documented data-bp-theme default and
       # reacts to bp:themechange. Its subjects ride the `templates/**` glob below,
@@ -556,6 +557,7 @@ on:
       - "design/theme-emit.test.mjs"
       # the BarkUI sheet's scheme axis, resolved in headless Chrome.
       - "design/barkui-scheme-runtime.test.mjs"
+      - "tooling/chrome/**"
       # stw-backlog-theme-matrix c0: the RUNTIME half of the theme matrix — every
       # supported search template stamps one documented data-bp-theme default and
       # reacts to bp:themechange. Its subjects ride the `templates/**` glob below,

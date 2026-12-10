@@ -162,7 +162,8 @@ import os from "node:os";
 import path from "node:path";
 import http from "node:http";
 import crypto from "node:crypto";
-import { spawn } from "node:child_process";
+import { chromeProfile, closeChrome, spawnChrome } from "../chrome/process.mjs";
+import { proveChromeFailure } from "../chrome/failure-proof.mjs";
 
 // ── caps (ms) ────────────────────────────────────────────────────────────────
 const DEVTOOLS_CAP = 15000; // Chrome writing DevToolsActivePort
@@ -177,8 +178,6 @@ const HYDRATE_CAP = 25000; // the canvas going from 0 blocks to real blocks
 const PERSIST_CAP = 20000; // autosave (300ms debounce) reaching the API
 const FETCH_CAP = 20000; // one plain-HTTP call to the API
 const BROWSER_CLOSE_CAP = 2000;
-const TERM_POLL_CAP = 3000;
-const KILL_POLL_CAP = 2000;
 
 // LEG C's bounding, and it is a HARD budget rather than a per-row cap.
 // `poll()` checks its cap AFTER the predicate has run (see poll below), so a
@@ -3766,23 +3765,7 @@ async function withChrome(fn) {
       await Promise.race([cdp.send("Browser.close").catch(() => {}), pause(BROWSER_CLOSE_CAP)]);
       cdp.close();
     }
-    // Nothing here EVER blocks on the Chrome child: a blocking wait on a Chrome
-    // that ignores SIGTERM is a measured multi-hour stall on this host.
-    const alive = (p) => { if (!p || p.pid == null) return false; try { process.kill(p.pid, 0); return true; } catch { return false; } };
-    if (alive(chrome)) {
-      try { chrome.kill("SIGTERM"); } catch { /* gone */ }
-      let waited = 0;
-      while (alive(chrome) && waited < TERM_POLL_CAP) { await pause(50); waited += 50; } // kill ladder
-      if (alive(chrome)) {
-        try { chrome.kill("SIGKILL"); } catch { /* gone */ }
-        waited = 0;
-        while (alive(chrome) && waited < KILL_POLL_CAP) { await pause(50); waited += 50; } // kill ladder
-        if (alive(chrome)) {
-          process.stderr.write(`!! TEARDOWN SHOUT: chrome pid ${chrome.pid} SURVIVED SIGKILL. Reap it by hand: kill -9 ${chrome.pid}\n`);
-        }
-      }
-    }
-    if (profile) { try { fs.rmSync(profile, { recursive: true, force: true }); } catch { /* best effort */ } }
+    await closeChrome(chrome);
   };
 
   try {
@@ -3793,14 +3776,14 @@ async function withChrome(fn) {
     const reasons = [];
     let devPort = null;
     for (let attempt = 1; attempt <= BRINGUP_ATTEMPTS && !devPort; attempt++) {
-      profile = fs.mkdtempSync(path.join(os.tmpdir(), "studio-journey-"));
+      profile = chromeProfile("studio-journey-");
       let tail = "";
-      chrome = spawn(chromeBin, [
+      chrome = spawnChrome(chromeBin, [
         "--headless=new", "--disable-gpu", "--no-sandbox", "--disable-dev-shm-usage",
         "--no-first-run", "--no-default-browser-check", "--disable-extensions",
         "--disable-background-networking", "--window-size=1500,1000",
-        `--user-data-dir=${profile}`, "--remote-debugging-port=0", "about:blank",
-      ], { stdio: ["ignore", "ignore", "pipe"] });
+        "--remote-debugging-port=0", "about:blank",
+      ], { profile, stdio: ["ignore", "ignore", "pipe"] });
       // A spawn failure arrives as an 'error' EVENT, not a throw. Unhandled, it
       // takes the whole process down with exit 1. Swallowed here so the missing
       // DevToolsActivePort below becomes the GUARD, which is the correct class.
@@ -3821,14 +3804,14 @@ async function withChrome(fn) {
       }
       reasons.push(`   attempt ${attempt}/${BRINGUP_ATTEMPTS}: no DevToolsActivePort in ${DEVTOOLS_CAP}ms; chrome stderr tail:\n${tail.trim() || "(empty)"}\n`);
       await teardown(); // reaps this attempt's Chrome and removes its profile (cdp is still null)
-      chrome = null; profile = null;
+      chrome = null;
     }
     if (!devPort) guard(`Chrome never wrote DevToolsActivePort — the browser did not start (${BRINGUP_ATTEMPTS} attempt(s))\n${reasons.join("")}`);
 
     const version = await (await fetch(`http://127.0.0.1:${devPort}/json/version`)).json();
     process.stdout.write(`>> chrome  ${chromeBin}\n>> build   ${version.Browser} · node ${process.version}\n`);
     cdp = await Cdp.connect(version.webSocketDebuggerUrl);
-    return await fn(cdp);
+    return await fn(cdp, chrome, profile);
   } finally {
     await teardown();
   }
@@ -4041,6 +4024,9 @@ const SELF_TEST_ASSERTION_FLOOR = (() => {
 })();
 
 async function selfTest(opts) {
+  if (!opts.selfTestSite) {
+    await proveChromeFailure((fail) => withChrome((_cdp, child, profile) => fail(child, profile)));
+  }
   const { server, port, store } = await startFixture();
   const results = {}, exits = {}, residue = {}, censuses = {}, survivors = {};
   const sites = opts.selfTestSite ? [opts.selfTestSite] : Object.keys(SELF_TEST_EXPECT);

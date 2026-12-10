@@ -126,11 +126,13 @@ on:
     branches: [main]
     paths:
       - "tooling/studio-journey/**"
+      - "tooling/chrome/**"
       - "scripts/studio-journey-smoke.sh"
       - ".github/workflows/studio-journey-smoke.yml"
   pull_request:
     paths:
       - "tooling/studio-journey/**"
+      - "tooling/chrome/**"
       - "scripts/studio-journey-smoke.sh"
       - ".github/workflows/studio-journey-smoke.yml"
   schedule:

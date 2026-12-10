@@ -2585,6 +2585,11 @@ jobs:
         with:
           node-version: 22
 
+      - name: Chrome teardown under failure
+        env:
+          CHROME: /usr/bin/google-chrome
+        run: node --test cloud/priv/static/__preview__/chrome-process.test.mjs
+
       # No setup-chrome action (D18). ubuntu-latest already ships Google Chrome
       # (measured: 150.0.7871.114, executable at all four of findChrome()'s Linux
       # candidate paths, full parity run 5.9s). findChrome() honours CHROME first
