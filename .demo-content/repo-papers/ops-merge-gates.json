@@ -6631,29 +6631,40 @@
       "content": [
         {
           "type": "text",
-          "value": "It builds aside with "
+          "value": "It builds aside in a fresh per-run "
         },
         {
           "type": "text",
-          "value": "MIX_BUILD_ROOT=_build_precheck",
+          "value": "api/_build_precheck.XXXXXX",
           "marks": [
             "code"
           ]
         },
         {
           "type": "text",
-          "value": ": "
+          "value": " ("
         },
         {
           "type": "text",
-          "value": "api/_build_precheck",
+          "value": "mktemp",
           "marks": [
             "code"
           ]
         },
         {
           "type": "text",
-          "value": " is emptied at the start and removed at exit, pass or fail. It never touches the live "
+          "value": ", via "
+        },
+        {
+          "type": "text",
+          "value": "MIX_BUILD_ROOT",
+          "marks": [
+            "code"
+          ]
+        },
+        {
+          "type": "text",
+          "value": "), removed at exit, pass or fail, so two prechecks never share a root. It never touches the live "
         },
         {
           "type": "text",

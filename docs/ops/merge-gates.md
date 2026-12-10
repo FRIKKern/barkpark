@@ -730,10 +730,11 @@ warnings as errors):
 make precheck
 ```
 
-It builds aside with `MIX_BUILD_ROOT=_build_precheck`: `api/_build_precheck`
-is emptied at the start and removed at exit, pass or fail. It never touches
-the live `api/_build/prod`, so it is safe to run anywhere, the prod box
-included. `api/test/barkpark/precheck_build_aside_test.exs` reds if it does.
+It builds aside in a fresh per-run `api/_build_precheck.XXXXXX` (`mktemp`,
+via `MIX_BUILD_ROOT`), removed at exit, pass or fail, so two prechecks never
+share a root. It never touches the live `api/_build/prod`, so it is safe to
+run anywhere, the prod box included.
+`api/test/barkpark/precheck_build_aside_test.exs` reds if it does.
 
 ### Why a partial clean is not enough
 
