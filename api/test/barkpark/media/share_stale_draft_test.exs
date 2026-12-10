@@ -111,20 +111,64 @@ defmodule Barkpark.Media.Storage.ShareDraftRaceTest do
     assert {:ok, stale} = Share.resolve(token, dataset)
     stale_attrs = %{attrs | "content" => Map.put(stale.content, "description", "Author edit")}
 
+    race_share_change_with_save(
+      fn -> Share.revoke(id, dataset, scope) end,
+      fn -> Content.upsert_document(@type_name, stale_attrs, dataset, scope) end
+    )
+
+    assert {:error, :expired} = Share.resolve(token, dataset)
+  end
+
+  test "the first draft save waits for rotation and inherits the new token", %{dataset: dataset} do
+    {workspace, project} = Barkpark.TenancyFixtures.ensure_default_scope!()
+    scope = [workspace_id: workspace.id, project_id: project.id]
+    id = "share-first-draft-race"
+    draft_id = Content.draft_id(id)
+
+    attrs = %{
+      "doc_id" => id,
+      "title" => "Folder",
+      "content" => %{"kind" => "folder"}
+    }
+
+    assert {:ok, _} = Content.create_document(@type_name, attrs, dataset, scope)
+    assert {:ok, %{doc_id: ^id}} = Content.publish_document(id, @type_name, dataset, scope)
+    assert {:ok, %{token: old_token}} = Share.create(id, dataset, scope)
+    assert {:ok, %{doc_id: ^id} = stale} = Share.resolve(old_token, dataset)
+    assert {:error, :not_found} = Content.get_document(draft_id, @type_name, dataset, scope)
+
+    stale_attrs = %{attrs | "content" => Map.put(stale.content, "description", "Author edit")}
+
+    {%{token: new_token}, draft} =
+      race_share_change_with_save(
+        fn -> Share.create(id, dataset, scope) end,
+        fn -> Content.upsert_document(@type_name, stale_attrs, dataset, scope) end
+      )
+
+    assert %{doc_id: ^draft_id, content: %{"shareLink" => %{"token" => ^new_token}}} = draft
+    assert {:error, :not_found} = Share.resolve(old_token, dataset)
+    assert {:ok, %{doc_id: ^id}} = Share.resolve(new_token, dataset)
+  end
+
+  defp race_share_change_with_save(change_share, save_draft) do
     parent = self()
 
     race =
       Task.async(fn ->
         run_concurrently(2, fn
           0 ->
-            send(parent, {:revoker, self()})
+            send(parent, {:share_changer, self()})
             assert_receive {:writer, writer, backend}, 5_000
 
             Broadcast.with_deferred_queue(fn ->
               Repo.transaction(fn ->
-                assert {:ok, _} = Share.revoke(id, dataset, scope)
+                assert {:ok, changed} = change_share.()
                 send(writer, :save)
-                assert waiting_on_revoke?(backend)
+
+                assert waiting_on_share_change?(backend),
+                       "expected PostgreSQL to report the share change blocking the draft save"
+
+                changed
               end)
             end)
 
@@ -133,21 +177,21 @@ defmodule Barkpark.Media.Storage.ShareDraftRaceTest do
             send(parent, {:writer, self(), backend})
             assert_receive :save, 5_000
 
-            assert {:ok, %{content: %{"description" => "Author edit"}}} =
-                     Content.upsert_document(@type_name, stale_attrs, dataset, scope)
+            assert {:ok, %{content: %{"description" => "Author edit"}}} = save_draft.()
         end)
       end)
 
-    assert_receive {:revoker, revoker}, 5_000
+    assert_receive {:share_changer, share_changer}, 5_000
     assert_receive {:writer, _, _} = writer, 5_000
-    send(revoker, writer)
+    send(share_changer, writer)
 
     runs = Task.await(race, 10_000)
     assert_genuinely_concurrent!(runs)
-    assert {:error, :expired} = Share.resolve(token, dataset)
+    [%{result: {:ok, changed}}, %{result: {:ok, draft}}] = runs
+    {changed, draft}
   end
 
-  defp waiting_on_revoke?(backend) do
+  defp waiting_on_share_change?(backend) do
     Enum.any?(1..100, fn _ ->
       case Repo.query!("SELECT pg_backend_pid() = ANY(pg_blocking_pids($1))", [backend]).rows do
         [[true]] ->
