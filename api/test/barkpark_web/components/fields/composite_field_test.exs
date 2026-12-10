@@ -3,8 +3,72 @@ defmodule BarkparkWeb.Components.Fields.CompositeFieldTest do
 
   import Phoenix.LiveViewTest
 
-  alias BarkparkWeb.Components.Fields.CompositeField
   alias Barkpark.Content.SchemaDefinition.Field
+  alias BarkparkWeb.Components.FieldInputs
+  alias BarkparkWeb.Components.Fields.CompositeField
+  alias BarkparkWeb.Studio.Plugins.Adapter
+
+  test "Desk ids distinguish dotted field names and still point the labels to the inputs" do
+    field = dotted_fields("string")
+    doc = render_fields(field, %{desk_base: "/desk"})
+
+    for {name, id} <- [{"Literal", "settings.a%2Eb"}, {"Nested", "settings.a.b"}] do
+      assert [_] = Enum.to_list(LazyHTML.query(doc, ~s(input[value="#{name}"][id="#{id}"])))
+      assert [_] = Enum.to_list(LazyHTML.query(doc, ~s(label[for="#{id}"])))
+    end
+
+    top_level = %{"name" => "settings.a.b", "type" => "string"}
+
+    html =
+      render_component(&FieldInputs.input/1, field: top_level, editor_form: %{}, id_prefix: "")
+
+    assert html =~ ~s(id="settings%2Ea%2Eb")
+    assert FieldInputs.label_target(top_level, %{}, "") == "settings%2Ea%2Eb"
+  end
+
+  test "switches outside arrays distinguish dotted field names without a row marker" do
+    controls = object("controls", [%{"name" => "flag", "type" => "boolean"}])
+
+    field =
+      object("settings", [object("a.b", [controls]), object("a", [object("b", [controls])])])
+
+    inputs =
+      field
+      |> render_fields(%{})
+      |> LazyHTML.query(~s(input[type="checkbox"][data-switch-doc]))
+
+    assert ["bp-switch-" <> encoded, "f-doc-settings-a-b-controls-controls-flag"] =
+             LazyHTML.attribute(inputs, "id")
+
+    assert encoded |> Base.url_decode64!(padding: false) |> Jason.decode!() ==
+             ["settings", "a.b", "controls", "flag"]
+
+    assert LazyHTML.attribute(inputs, "data-switch-row") == []
+  end
+
+  defp dotted_fields(type) do
+    object("settings", [
+      %{"name" => "a.b", "type" => type},
+      object("a", [%{"name" => "b", "type" => type}])
+    ])
+  end
+
+  defp object(name, fields), do: %{"name" => name, "type" => "composite", "fields" => fields}
+
+  defp render_fields(field, extra) do
+    assigns = %{
+      dataset: "production",
+      editor_doc: %{doc_id: "post-1", type: "post"},
+      editor_form: %{"settings" => %{"a.b" => "Literal", "a" => %{"b" => "Nested"}}}
+    }
+
+    assigns
+    |> Map.merge(extra)
+    |> Adapter.render(field)
+    |> Phoenix.HTML.Safe.to_iodata()
+    |> IO.iodata_to_binary()
+    |> LazyHTML.from_fragment()
+  end
 
   describe "composite_field/1 — round-trip render" do
     test "renders fieldset with a label per sub-field and reflects values" do

@@ -2080,11 +2080,11 @@ assert.deepEqual(bubbleSubmits[1], {
 // A phone jump waits while the overlay hides the form, then focuses the field.
 {
   const phone = new JSDOM('<div id="desk-panes" data-skin="fjord" data-pane-editing data-pane="doc">' +
-    '<form><input id="excerpt"></form><aside data-desk-comments-panel><button>Excerpt</button></aside></div>',
+    '<form><input id="excerpt%2Enote"></form><aside data-desk-comments-panel><button>Excerpt</button></aside></div>',
     { runScripts: "outside-only", pretendToBeVisual: true });
   const { window: win } = phone;
   const { document: doc } = win;
-  const field = doc.getElementById("excerpt");
+  const field = doc.getElementById("excerpt%2Enote");
   const overlay = doc.querySelector("[data-desk-comments-panel]");
   const frames = [];
   win.matchMedia = (query) => ({ matches: query === "(max-width: 599px)" });
@@ -2095,7 +2095,7 @@ assert.deepEqual(bubbleSubmits[1], {
   const button = overlay.querySelector("button");
   button.focus();
   button.dispatchEvent(new win.CustomEvent("desk:goto-field", {
-    bubbles: true, detail: { path: "excerpt", closeComments: true },
+    bubbles: true, detail: { path: "excerpt.note", closeComments: true },
   }));
   assert.equal(doc.activeElement, button, "focus stays on the visible control during the patch");
   assert.equal(frames.length, 1, "the jump waits for the overlay to close");
