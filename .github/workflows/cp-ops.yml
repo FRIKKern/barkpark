@@ -23,6 +23,7 @@ on:
           - guerrilla-db-probe
           - guerrilla-operator-inventory
           - cloud-admin-token-match
+          - fleet-bundle-import-inventory
           - site-runtime-install
           - site-artifact-fetch
           - box-logs
