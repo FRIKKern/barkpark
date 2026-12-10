@@ -22,6 +22,7 @@ on:
           - guerrilla-logs-grep
           - guerrilla-db-probe
           - guerrilla-operator-inventory
+          - guerrilla-agent-health-token
           - site-runtime-install
           - site-artifact-fetch
           - box-logs
