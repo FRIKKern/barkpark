@@ -103,6 +103,30 @@ defmodule Barkpark.Content.Scope do
     do: where(query, [x], is_nil(x.owner_id))
 
   @doc """
+  `scope_to_owner/2`'s rule for ONE row already in hand, whose owner is
+  `owner_id`: true when `caller` may see it. The callers that hold a row the
+  query cannot filter any more (a tombstone, barkpark#36447 R2) ask this.
+
+  One difference, on purpose: a `nil` owner here means UNKNOWN (an event
+  written before `mutation_events.owner_id` existed), not unowned, so only a
+  caller who sees every owner passes it. Fail closed.
+  """
+  @spec owner_visible?(CallerContext.t() | nil, binary() | nil) :: boolean()
+  def owner_visible?(%CallerContext{is_admin: true}, _owner_id), do: true
+
+  def owner_visible?(%CallerContext{principal_type: :api_token, user_id: uid}, owner_id)
+      when is_binary(uid),
+      do: is_binary(owner_id) and owner_id == uid
+
+  def owner_visible?(%CallerContext{principal_type: :api_token}, _owner_id), do: true
+
+  def owner_visible?(%CallerContext{principal_type: :user, user_id: uid}, owner_id)
+      when is_binary(uid),
+      do: is_binary(owner_id) and owner_id == uid
+
+  def owner_visible?(_caller, _owner_id), do: false
+
+  @doc """
   Add the workspace (and optionally project) WHERE clause to an Ecto query.
 
   Binds against the FIRST named binding in the query (the `[x]` position), so

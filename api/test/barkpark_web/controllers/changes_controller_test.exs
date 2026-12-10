@@ -208,6 +208,127 @@ defmodule BarkparkWeb.ChangesControllerTest do
     end
   end
 
+  describe "document identity (R2: id + type + project)" do
+    test "the same id in two projects, one deleted: each project's feed is right, the flat feed has both",
+         ctx do
+      proj_b = create_project!(ctx.ws_a)
+      {:ok, _} = Content.upsert_schema(post_schema(), @dataset, scope(ctx.ws_a, proj_b))
+
+      {:ok, _} = create_doc(ctx.ws_a, ctx.proj_a, "settings", "A")
+      {:ok, _} = create_doc(ctx.ws_a, proj_b, "settings", "B")
+
+      {:ok, _} =
+        Content.delete_document("drafts.settings", "post", @dataset, scope(ctx.ws_a, ctx.proj_a))
+
+      # Project A: its own copy is gone, though B's same-id row still exists.
+      assert %{"deleted" => true, "project_id" => pa} =
+               by_id(changes(ctx.tok_a, ctx.ws_a, ctx.proj_a), "drafts.settings")
+
+      assert pa == ctx.proj_a.id
+
+      # Project B: untouched.
+      assert %{"deleted" => false, "mutation" => "create"} =
+               by_id(changes(ctx.tok_a, ctx.ws_a, proj_b), "drafts.settings")
+
+      # The flat feed spans the workspace: A's delete AND B's create, apart.
+      flat = ctx.tok_a |> as() |> get("/v1/data/changes/#{@dataset}") |> json_response(200)
+
+      settings =
+        flat["changes"]
+        |> Enum.filter(&(&1["doc_id"] == "drafts.settings"))
+        |> Map.new(&{&1["project_id"], {&1["mutation"], &1["deleted"]}})
+
+      assert settings == %{ctx.proj_a.id => {"delete", true}, proj_b.id => {"create", false}}
+    end
+
+    test "the same id with two types: both appear", ctx do
+      {:ok, _} =
+        Content.upsert_schema(
+          %{"name" => "page", "title" => "Page", "visibility" => "private", "fields" => []},
+          @dataset,
+          scope(ctx.ws_a, ctx.proj_a)
+        )
+
+      {:ok, _} = create_doc(ctx.ws_a, ctx.proj_a, "dup", "post")
+
+      {:ok, _} =
+        Content.create_document(
+          "page",
+          %{"_id" => "dup", "title" => "page"},
+          @dataset,
+          scope(ctx.ws_a, ctx.proj_a)
+        )
+
+      {:ok, _} =
+        Content.delete_document("drafts.dup", "page", @dataset, scope(ctx.ws_a, ctx.proj_a))
+
+      dup =
+        changes(ctx.tok_a, ctx.ws_a, ctx.proj_a)["changes"]
+        |> Enum.filter(&(&1["doc_id"] == "drafts.dup"))
+        |> Map.new(&{&1["type"], &1["deleted"]})
+
+      # The page is gone; the post with the same id is not.
+      assert dup == %{"post" => false, "page" => true}
+    end
+
+    test "a since past the largest cursor is a 400, not a 500", ctx do
+      conn =
+        ctx.tok_a
+        |> as()
+        |> get(changes_path(ctx.ws_a, ctx.proj_a) <> "?since=99999999999999999999")
+
+      body = json_response(conn, 400)
+      assert body["error"]["code"] == "malformed"
+      assert body["error"]["details"]["parameter"] == "since"
+    end
+  end
+
+  describe "owner_scoped tombstones (R2)" do
+    setup ctx do
+      {:ok, _} =
+        Content.upsert_schema(
+          %{"name" => "note", "title" => "Note", "owner_scoped" => true, "fields" => []},
+          @dataset,
+          scope(ctx.ws_a, ctx.proj_a)
+        )
+
+      {user_a, session_a} = member!(ctx.ws_a)
+      {_user_b, session_b} = member!(ctx.ws_a)
+      owner = scope(ctx.ws_a, ctx.proj_a) ++ [caller_context: CallerContext.from_user(user_a.id)]
+
+      for id <- ["secret-del", "secret-pub"] do
+        {:ok, _} = Content.create_document("note", %{"_id" => id, "title" => id}, @dataset, owner)
+      end
+
+      {:ok, _} = Content.delete_document("drafts.secret-del", "note", @dataset, owner)
+      {:ok, _} = Content.publish_document("secret-pub", "note", @dataset, owner)
+
+      %{session_a: session_a, session_b: session_b}
+    end
+
+    test "another member sees none of the owner's deletes or publishes", ctx do
+      b = changes(ctx.session_b, ctx.ws_a, ctx.proj_a)
+
+      for id <- ["drafts.secret-del", "drafts.secret-pub", "secret-pub"] do
+        refute by_id(b, id), "member B was told about #{id}: #{inspect(by_id(b, id))}"
+      end
+    end
+
+    test "the owner still sees their own delete and publish", ctx do
+      a = changes(ctx.session_a, ctx.ws_a, ctx.proj_a)
+      assert %{"deleted" => true} = by_id(a, "drafts.secret-del")
+      assert %{"deleted" => true} = by_id(a, "drafts.secret-pub")
+      assert %{"deleted" => false} = by_id(a, "secret-pub")
+    end
+
+    test "a token that sees every owner sees all three", ctx do
+      all = changes(ctx.tok_a, ctx.ws_a, ctx.proj_a)
+
+      for id <- ["drafts.secret-del", "drafts.secret-pub", "secret-pub"],
+          do: assert(by_id(all, id))
+    end
+  end
+
   describe "rows the caller cannot read" do
     test "another member's owner_scoped document is left out, not reported as deleted", ctx do
       {:ok, _} =
