@@ -32,7 +32,8 @@
 #    import was answered 2xx in the window (else n/a) — see fbi_box (e) and
 #    fbi_operator_tokens for what they read and what each `unknown` means.
 #    imported_operator_owned_tokens is a number only when the provenance of
-#    every operator-matching token is known; otherwise it is `unknown`.
+#    every operator-matching token is known and no owner email or allowlist
+#    entry has a byte outside printable ASCII; otherwise it is `unknown`.
 #    That count reads the box's DB read-only (psql as postgres, a read-only
 #    session AND BEGIN READ ONLY, fixed SELECTs); emails, ids and the
 #    allowlists stay in the box shell and only a count leaves it.
@@ -134,6 +135,13 @@ fbi_list() {
   printf '%s\n' "$1" | tr ',' '\n' | tr '[:upper:]' '[:lower:]' \
     | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//' | grep -v '^$' || true
 }
+# fbi_printable VALUE — 0 when VALUE has only printable ASCII bytes (0x20-0x7E),
+# else 1 (grep's own failure included). VALUE is never printed.
+fbi_printable() {
+  local g=0
+  printf '%s\n' "$1" | LC_ALL=C grep '[^ -~]' >/dev/null || g=$?
+  [ "$g" = 1 ]
+}
 # fbi_operator_tokens — on stdout, the number of non-revoked api_tokens rows
 # that match a platform operator and came in through a bundle import; returns
 # 1 (the caller prints `unknown`) when that number is not known. It is a number
@@ -164,6 +172,11 @@ fbi_list() {
 # Nothing on the box proves a workspace was never imported into, so an
 # operator-matching `unproven` token -> 1 (unknown). No operator-matching token
 # at all -> 0, a true zero.
+#
+# NON-ASCII. Fail closed: an email or list entry with any byte outside
+# printable ASCII makes the count unknown. The SQL answers such an owner email
+# as the marker `!` (the email itself never leaves the DB), and either list
+# holding such a byte -> 1 before any SQL runs.
 fbi_operator_tokens() {
   local u pid db rc emails ids rows line id st email hit n=0 unproven=0 nl=$'\n'
   for u in barkpark-slot@blue barkpark-slot@green barkpark; do
@@ -177,15 +190,17 @@ fbi_operator_tokens() {
   [[ "$db" =~ ^[A-Za-z0-9_]{1,63}$ ]] || return 1
   rc=0; emails=$(fbi_env "$pid" BARKPARK_OPERATOR_EMAILS) || rc=$?
   [ "$rc" -le 1 ] || return 1
+  fbi_printable "${emails:-}" || return 1
   emails=$(fbi_list "${emails:-}")
   rc=0; ids=$(fbi_env "$pid" BARKPARK_OPERATOR_TOKEN_IDS) || rc=$?
   [ "$rc" -le 1 ] || return 1
+  fbi_printable "${ids:-}" || return 1
   ids=$(fbi_list "${ids:-}")
   [ -n "$emails$ids" ] || return 1
   # prov: the stamped workspaces, each with its latest pulled_at. Every
   # non-revoked token, stamped or not, with its provenance and owner email.
   local PROV="WITH prov AS (SELECT w.id, max((e.value->>'pulled_at')::timestamptz) AS pulled_at FROM workspaces w, jsonb_each(CASE WHEN jsonb_typeof(w.settings->'pull_provenance') = 'object' THEN w.settings->'pull_provenance' ELSE '{}'::jsonb END) e WHERE jsonb_typeof(e.value) = 'object' AND coalesce(e.value->>'pulled_at', '') ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}' GROUP BY w.id)"
-  rows=$(printf '%s\n' "$PROV SELECT t.id::text, CASE WHEN p.pulled_at IS NOT NULL AND (t.inserted_at AT TIME ZONE 'UTC') <= p.pulled_at THEN 'stamped' ELSE 'unproven' END, coalesce(nullif(lower(btrim(u.email)), ''), '-') FROM api_tokens t LEFT JOIN prov p ON p.id = t.workspace_id LEFT JOIN users u ON u.id = t.owner_user_id WHERE t.revoked_at IS NULL ORDER BY t.id;" \
+  rows=$(printf '%s\n' "$PROV SELECT t.id::text, CASE WHEN p.pulled_at IS NOT NULL AND (t.inserted_at AT TIME ZONE 'UTC') <= p.pulled_at THEN 'stamped' ELSE 'unproven' END, CASE WHEN u.email !~ '^[ -~]*\$' THEN '!' ELSE coalesce(nullif(lower(btrim(u.email)), ''), '-') END FROM api_tokens t LEFT JOIN prov p ON p.id = t.workspace_id LEFT JOIN users u ON u.id = t.owner_user_id WHERE t.revoked_at IS NULL ORDER BY t.id;" \
     | fbi_ro_sql "$db") || return 1
   while IFS= read -r line; do
     [ -n "$line" ] || continue
@@ -200,6 +215,8 @@ fbi_operator_tokens() {
     if [ "$email" != - ]; then
       case "$nl$emails$nl" in *"$nl$email$nl"*) hit=1 ;; esac
     fi
+    # `!`: the owner email has a byte outside printable ASCII -> unknown.
+    [ "$email" != '!' ] || return 1
     [ "$hit" = 1 ] || continue
     if [ "$st" = stamped ]; then n=$((n + 1)); else unproven=1; fi
   done < <(printf '%s\n' "$rows")
@@ -309,7 +326,7 @@ fbi_box() {
 # What one box receives on stdin: the functions above and the call.
 fbi_payload() {
   echo "set -uo pipefail"
-  declare -f fbi_unit_pid fbi_env fbi_dotenv fbi_bool fbi_ro_sql fbi_list fbi_operator_tokens fbi_box
+  declare -f fbi_unit_pid fbi_env fbi_dotenv fbi_bool fbi_ro_sql fbi_list fbi_printable fbi_operator_tokens fbi_box
   echo "fbi_box"
 }
 

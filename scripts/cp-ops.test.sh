@@ -834,7 +834,8 @@ fi
 # E8 imported_operator_owned_tokens: a number only when every operator-
 #    matching token's provenance is known — stamped and unstamped workspaces,
 #    the token-id key on an ownerless token, a true zero, no allowlist, a
-#    broken row, and that no id or email ever reaches the SQL.
+#    broken row, a non-ASCII owner email or list entry (unknown; a plain ASCII
+#    one still counts), and that no id or email ever reaches the SQL.
 # E9 the CP's answer parser: one malformed field is never taken.
 FBI_REMOTE="${CP_OPS_FBI_REMOTE:-scripts/cp-ops-fleet-bundle-import.remote.sh}"
 case "$FBI_REMOTE" in /*) ;; *) FBI_REMOTE="$ROOT/$FBI_REMOTE" ;; esac   # the runs below cd away
@@ -914,7 +915,8 @@ SEOF
 # and prov.tsv (workspace, latest pulled_at; ISO UTC, so they compare as
 # strings). A token is `stamped` when its workspace is in prov.tsv and its
 # inserted_at <= that pulled_at, else `unproven`; revoked rows are left out;
-# the email is lower(btrim()). rows.txt, when present, is answered raw instead
+# the email is lower(btrim()), and `!` instead when the SQL asks for that
+# marker and the stored email has any byte outside printable ASCII. rows.txt, when present, is answered raw instead
 # (a hostile row). The SQL itself was checked against a real Postgres 15.20 on
 # synthetic tables when it was written; this stub holds its semantics, shape
 # and the read-only contract.
@@ -932,9 +934,11 @@ case "$sql" in
   *"FROM api_tokens t LEFT JOIN prov p ON p.id = t.workspace_id LEFT JOIN users u"*)
     if [ -f "$FBI_BOX/rows.txt" ]; then cat "$FBI_BOX/rows.txt"; exit 0; fi
     [ -f "$FBI_BOX/tokens.tsv" ] && [ -f "$FBI_BOX/prov.tsv" ] || exit 3
-    awk -F '\t' 'FILENAME == ARGV[1] { p[$1] = $2; next }
+    mark=0; case "$sql" in *"CASE WHEN u.email !~ '^[ -~]*\$' THEN '!'"*) mark=1 ;; esac
+    awk -F '\t' -v mark="$mark" 'FILENAME == ARGV[1] { p[$1] = $2; next }
       $6 == "-" {
         e = ($3 == "-") ? "" : tolower($3); gsub(/^ +| +$/, "", e); if (e == "") e = "-"
+        if (mark && $3 != "-" && $3 ~ /[^ -~]/) e = "!"
         st = (($4 in p) && $5 <= p[$4]) ? "stamped" : "unproven"
         print $1 " | " st " | " e
       }' "$FBI_BOX/prov.tsv" "$FBI_BOX/tokens.tsv" | sort ;;
@@ -1199,7 +1203,7 @@ fi
 # E8 — imported_operator_owned_tokens, the box body alone on variants of box 1.
 # A number only when every operator-matching token's provenance is known.
 opown_on() { fbi_box_on "$1" | tee -a "$FBI/e8.out" | sed -n 's/^fbi-opown=//p'; }
-E8V="mixed tokid tokoff zero newer nows unset hostile"
+E8V="mixed tokid tokoff zero newer nows unset hostile ascii emsp nbsp listuc listnbsp idnbsp"
 for v in $E8V; do
   rm -rf "$FBI/v-$v"; cp -R "$FBI/boxes/192.0.2.11" "$FBI/v-$v"; : > "$FBI/v-$v/tokens.tsv"
 done
@@ -1241,9 +1245,24 @@ cp "$FBI/boxes/192.0.2.11/tokens.tsv" "$FBI/v-unset/tokens.tsv"
 # unknown, not a guess.
 printf '%s\n' "22222222-0000-4000-8000-000000000001 | stamped | ops@example" \
   ".invalid" > "$FBI/v-hostile/rows.txt"
+# Fail closed on non-ASCII: an owner email or an allowlist entry with any byte
+# outside printable ASCII -> unknown. ascii is the control: the same operator
+# token, plain ASCII email, counted: 1.
+EMSP=$'\xe2\x80\x83'; NBSP=$'\xc2\xa0'; AUC=$'\xc3\x85'; ALC=$'\xc3\xa5'
+tok "$FBI/v-ascii" 22222222-0000-4000-8000-000000000001 "$OPID" ops@example.invalid "$WS1" 2026-11-01T00:00:00Z -
+tok "$FBI/v-emsp" 22222222-0000-4000-8000-000000000001 "$OPID" "ops@example.invalid$EMSP" "$WS1" 2026-11-01T00:00:00Z -
+tok "$FBI/v-nbsp" 22222222-0000-4000-8000-000000000001 "$OPID" "ops@example.invalid$NBSP" "$WS1" 2026-11-01T00:00:00Z -
+tok "$FBI/v-listuc" 22222222-0000-4000-8000-000000000001 "$OPID" "${ALC}se@example.invalid" "$WS1" 2026-11-01T00:00:00Z -
+tok "$FBI/v-listnbsp" 22222222-0000-4000-8000-000000000001 "$OPID" ops@example.invalid "$WS1" 2026-11-01T00:00:00Z -
+tok "$FBI/v-idnbsp" 22222222-0000-4000-8000-00000000000f - - "$WS1" 2026-11-27T10:00:00Z -
+for v in ascii emsp nbsp; do env_of "$v" BARKPARK_OPERATOR_EMAILS=ops@example.invalid; done
+env_of listuc "BARKPARK_OPERATOR_EMAILS=${AUC}SE@example.invalid"
+env_of listnbsp "BARKPARK_OPERATOR_EMAILS=ops@example.invalid$NBSP"
+env_of idnbsp "BARKPARK_OPERATOR_TOKEN_IDS=22222222-0000-4000-8000-00000000000f$NBSP"
 rm -f "$FBI/sql.log" "$FBI/e8.out"
 for spec in "v-mixed|unknown" "v-tokid|1" "v-tokoff|0" "v-zero|0" "v-newer|unknown" "v-nows|unknown" \
-            "v-unset|unknown" "v-hostile|unknown" "boxes/192.0.2.11|1" "boxes/192.0.2.19|0" "boxes/192.0.2.20|unknown"; do
+            "v-unset|unknown" "v-hostile|unknown" "v-ascii|1" "v-emsp|unknown" "v-nbsp|unknown" \
+            "v-listuc|unknown" "v-listnbsp|unknown" "v-idnbsp|unknown" "boxes/192.0.2.11|1" "boxes/192.0.2.19|0" "boxes/192.0.2.20|unknown"; do
   got=$(opown_on "$FBI/${spec%%|*}")
   if [ -d "$FBI/${spec%%|*}/root" ] && [ "$got" = "${spec#*|}" ]; then
     pass "E8 imported_operator_owned_tokens on ${spec%%|*}: ${spec#*|}"
