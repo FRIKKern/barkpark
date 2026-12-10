@@ -39,6 +39,7 @@ defmodule BarkparkCloud.Registry do
   alias BarkparkCloud.Registry.{
     AgentEvent,
     AgentToken,
+    AppTokenWorkspace,
     Barkpark,
     Deployment,
     DomainVerification,
@@ -5198,8 +5199,10 @@ defmodule BarkparkCloud.Registry do
 
   Transport is the same swappable `:studio_link_http_client` seam
   `mint_studio_link/2` uses (tests wire `StudioLinkFakeHttpClient`).
+
+  `opts[:workspace]`: a workspace the user asked for (#36383), see `AppTokenWorkspace`.
   """
-  @spec mint_app_token(Barkpark.t(), String.t()) ::
+  @spec mint_app_token(Barkpark.t(), String.t(), keyword()) ::
           {:ok,
            %{
              token: String.t(),
@@ -5213,17 +5216,22 @@ defmodule BarkparkCloud.Registry do
              | :no_admin_token
              | :decrypt_failed
              | :app_token_unsupported
+             | :workspace_refused
              | :instance_error}
+  def mint_app_token(barkpark, user_email, opts \\ [])
+
   # cch-w54-s2 — the strictly-worse sibling of the studio-link hole, and the
   # reason gating studio-link alone was refused: this token is DURABLE
   # (read+write+chat, long expiry) and member-reachable, so one mint through a
   # suspended box outlives the suspension entirely. Same physics as the clause
   # above: boolean-keyed, above the working clause, so the refusal beats
   # reveal_admin_token/1 and the instance is never called.
-  def mint_app_token(%Barkpark{suspended: true}, _user_email), do: {:error, :suspended}
+  def mint_app_token(%Barkpark{suspended: true}, _user_email, _opts), do: {:error, :suspended}
 
-  def mint_app_token(%Barkpark{url: url} = bp, user_email)
+  def mint_app_token(%Barkpark{url: url} = bp, user_email, opts)
       when is_binary(url) and url != "" and is_binary(user_email) and user_email != "" do
+    member_only? = AppTokenWorkspace.member_workspace(bp, opts) != nil
+
     case reveal_admin_token(bp) do
       {:ok, nil} ->
         {:error, :no_admin_token}
@@ -5235,12 +5243,7 @@ defmodule BarkparkCloud.Registry do
         base = String.trim_trailing(url, "/")
 
         body =
-          Jason.encode!(%{
-            email: user_email,
-            workspace: bp.bootstrap_workspace,
-            permissions: @app_token_permissions,
-            label: "app:" <> user_email
-          })
+          Jason.encode!(AppTokenWorkspace.mint_body(bp, user_email, @app_token_permissions, opts))
 
         request = %{
           method: :post,
@@ -5257,13 +5260,7 @@ defmodule BarkparkCloud.Registry do
           {:ok, %{status: 201, body: body}} ->
             case Jason.decode(body) do
               {:ok, %{"token" => token} = decoded} when is_binary(token) and token != "" ->
-                {:ok,
-                 %{
-                   token: token,
-                   workspace_id: decoded["workspace_id"],
-                   permissions: decoded["permissions"] || @app_token_permissions,
-                   expires_at: decoded["expires_at"]
-                 }}
+                AppTokenWorkspace.relay(bp, decoded, member_only?, @app_token_permissions)
 
               _ ->
                 {:error, :instance_error}
@@ -5274,13 +5271,16 @@ defmodule BarkparkCloud.Registry do
           {:ok, %{status: 404}} ->
             {:error, :app_token_unsupported}
 
+          {:ok, %{status: 422}} when member_only? ->
+            {:error, :workspace_refused}
+
           _ ->
             {:error, :instance_error}
         end
     end
   end
 
-  def mint_app_token(_, _), do: {:error, :not_live}
+  def mint_app_token(_, _, _), do: {:error, :not_live}
 
   @doc """
   Revoke app token(s) on a live instance using the STORED admin credential —

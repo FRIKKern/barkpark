@@ -15,6 +15,9 @@ defmodule BarkparkWeb.AppTokenController do
     1. JIT-provisions the cloud identity: `Sso.find_or_create_user/1` (race-safe,
        charter D5) plus an idempotent `member` workspace membership for the USER
        principal — the "your cloud account is a member on your instance" seat.
+       ONLY in the Default Workspace, or in a workspace the caller declares as
+       the box's provisioning workspace (`provision_seat: true`). Any other
+       named workspace mints only for a user already seated there (#36383).
     2. Mints via the EXISTING `Auth.create_token/5` — atomic token +
        `role=member` membership for the TOKEN principal (D9: member-shaped
        row-level; `role_for_permissions/1` only grants `admin` when the list
@@ -41,7 +44,7 @@ defmodule BarkparkWeb.AppTokenController do
   """
   use BarkparkWeb, :controller
 
-  alias Barkpark.{Audit, Auth, RateLimiter, Sso, Tenancy}
+  alias Barkpark.{Accounts, Audit, Auth, RateLimiter, Sso, Tenancy}
   alias Barkpark.Tenancy.Auth, as: TenancyAuth
   alias BarkparkWeb.ErrorResponse
 
@@ -63,12 +66,18 @@ defmodule BarkparkWeb.AppTokenController do
     * `workspace` (slug or id) defaults to the Default Workspace; fail-closed
       422 when neither resolves (a workspace-less `chat`-carrying token is the
       tenant-less credential this surface must never mint).
+    * `provision_seat` (boolean, default false) — JIT-seat the user in a named
+      non-Default workspace. Without it such a workspace mints only for a user
+      who already holds an owner/admin/member seat there; anyone else gets the
+      same 422 as an unknown workspace, and nothing is created.
     * `permissions` defaults to `#{inspect(@app_token_permissions)}` and must be
       a non-empty subset of it — `admin` is unmintable here by construction.
     * `dataset` defaults to `"production"`; `label` to `"app:" <> email`.
 
   201 → `{"token": raw, "workspace_id": ..., "permissions": [...],
-  "expires_at": null}` — exactly the payload the Cloud proxy relays.
+  "expires_at": null, "seat": "provisioned" | "existing"}` — the Cloud proxy
+  relays all but `seat`, which tells it this instance enforced the
+  existing-seat rule.
   """
   def create(conn, params) do
     token = conn.assigns.api_token
@@ -469,6 +478,7 @@ defmodule BarkparkWeb.AppTokenController do
          :ok <- label_names_email(params, email),
          :ok <- may_mint_for(conn.assigns.api_token, email),
          {:ok, permissions} <- fetch_permissions(params),
+         {:ok, provision_seat?} <- fetch_provision_seat(params),
          {:ok, workspace} <- resolve_workspace(params),
          :ok <- may_mint_into(conn.assigns.api_token, workspace),
          {:ok, _binding} <-
@@ -476,13 +486,8 @@ defmodule BarkparkWeb.AppTokenController do
              conn.assigns.api_token,
              fetch_dataset(params),
              dataset_named?(params)
-           ) do
-      # JIT MEMBER (charter D5): the identity first, then its member seat.
-      # `create_membership` is idempotent-by-constraint — an existing seat hits
-      # the unique index and is left as-is (the `Sso.jit_provision/3` pattern).
-      user = Sso.find_or_create_user(email)
-      _ = TenancyAuth.create_membership(workspace.id, user.id, "member", "user")
-
+           ),
+         {:ok, user, seat} <- seat_user(params, workspace, email, provision_seat?) do
       raw = @app_token_prefix <> Base.url_encode64(:crypto.strong_rand_bytes(32), padding: false)
       label = fetch_label(params, email)
       dataset = fetch_dataset(params)
@@ -516,7 +521,8 @@ defmodule BarkparkWeb.AppTokenController do
             metadata: %{
               "user_id" => user.id,
               "label" => audit_label(label, email, user.id),
-              "permissions" => permissions
+              "permissions" => permissions,
+              "seat" => seat
             }
           })
 
@@ -526,7 +532,8 @@ defmodule BarkparkWeb.AppTokenController do
             token: raw,
             workspace_id: workspace.id,
             permissions: permissions,
-            expires_at: nil
+            expires_at: nil,
+            seat: seat
           })
 
         {:error, _changeset} ->
@@ -541,6 +548,9 @@ defmodule BarkparkWeb.AppTokenController do
           conn,
           "permissions must be a non-empty subset of #{inspect(@app_token_permissions)}"
         )
+
+      {:error, :invalid_provision_seat} ->
+        unprocessable(conn, "provision_seat must be a boolean")
 
       {:error, :workspace_not_found} ->
         unprocessable(conn, "workspace could not be resolved")
@@ -639,6 +649,63 @@ defmodule BarkparkWeb.AppTokenController do
           nil -> {:error, :workspace_not_found}
           workspace -> {:ok, workspace}
         end
+    end
+  end
+
+  # `provision_seat` (boolean, optional): the caller declares the named workspace
+  # is the box's own provisioning workspace, where a JIT seat is the product. The
+  # Cloud control plane sends it ONLY next to its stored bootstrap slug, never
+  # next to a workspace its user asked for (#36383).
+  defp fetch_provision_seat(params) do
+    case Map.get(params, "provision_seat") do
+      nil -> {:ok, false}
+      flag when is_boolean(flag) -> {:ok, flag}
+      _ -> {:error, :invalid_provision_seat}
+    end
+  end
+
+  # WHO the token is minted FOR, and whether minting may seat them (#36383).
+  #
+  # JIT MEMBER (charter D5) stays ONLY where it was the product: no `workspace`
+  # named, the named one IS the Default Workspace, or the caller declared it the
+  # provisioning workspace. Then the identity is found-or-created and given an
+  # idempotent `member` seat (`create_membership` hits the unique index on an
+  # existing seat and leaves it as-is — the `Sso.jit_provision/3` pattern).
+  #
+  # Any OTHER named workspace mints only for a user who ALREADY holds a
+  # member-or-above seat there: no user row and no seat is ever created. A
+  # stranger, a lesser role and an unknown workspace all get the SAME refusal
+  # as `resolve_workspace/1`'s, so this route is no oracle for either a
+  # workspace's existence or its member list.
+  defp seat_user(params, workspace, email, provision_seat?) do
+    if provision_seat? or not workspace_named?(params) or default_workspace?(workspace) do
+      user = Sso.find_or_create_user(email)
+      _ = TenancyAuth.create_membership(workspace.id, user.id, "member", "user")
+      {:ok, user, "provisioned"}
+    else
+      existing_seat(email, workspace)
+    end
+  end
+
+  @mintable_seat_roles ~w(owner admin member)
+
+  defp existing_seat(email, workspace) do
+    with %Accounts.User{id: user_id} = user <- Accounts.get_user_by_email(email),
+         role when role in @mintable_seat_roles <-
+           TenancyAuth.membership_role(user_id, workspace.id, :user) do
+      {:ok, user, "existing"}
+    else
+      _ -> {:error, :workspace_not_found}
+    end
+  end
+
+  defp workspace_named?(%{"workspace" => ws}) when is_binary(ws) and ws != "", do: true
+  defp workspace_named?(_params), do: false
+
+  defp default_workspace?(%{id: id}) do
+    case Tenancy.get_default_workspace() do
+      %{id: ^id} -> true
+      _ -> false
     end
   end
 

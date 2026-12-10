@@ -80,7 +80,7 @@ defmodule BarkparkCloud.Web.Router do
       GET     /v1/barkparks/:id/studio-callbacks user   the instance's Studio sign-in callback allowlist
       POST    /v1/barkparks/:id/studio-callbacks admin  add a Studio callback URL {url}
       DELETE  /v1/barkparks/:id/studio-callbacks admin  remove a Studio callback URL {url}
-      POST    /v1/barkparks/:id/app-token user  mint a member-reachable, workspace-bound data-plane token (mobile D4; JIT MEMBER; admin token stays server-side)
+      POST    /v1/barkparks/:id/app-token user  mint a member-reachable, workspace-bound data-plane token (mobile D4; JIT MEMBER in the bootstrap workspace; optional {workspace} slug/id mints only for an existing member, #36383; admin token stays server-side)
       DELETE  /v1/barkparks/:id/app-token user  revoke app token(s) — body {token} for one, EMPTY (never {token:""}) for logout-everywhere (wave 2; admin token stays server-side)
       POST    /v1/push/device-tokens user  register this device's APNs/FCM push token (push-relay spike D15; idempotent upsert)
       POST    /v1/barkparks/:id/push-relay admin  provision the instance chat_blocked webhook that drives the push relay (D15; idempotent, converges)
@@ -339,7 +339,7 @@ defmodule BarkparkCloud.Web.Router do
   alias BarkparkCloud.Sites
   alias BarkparkCloud.Sites.Forms
   alias BarkparkCloud.Sites.RollbackAttribution
-  alias BarkparkCloud.Web.Auth
+  alias BarkparkCloud.Web.{AppTokenWorkspace, Auth}
 
   # Recover the REAL client IP from X-Forwarded-For BEFORE anything reads
   # conn.remote_ip (peer_ip/1 → the device-auth `start:<ip>` rate bucket and the
@@ -4547,6 +4547,9 @@ defmodule BarkparkCloud.Web.Router do
       is_nil(conn.assigns.current_team) ->
         json(conn, 404, %{error: "not_found"})
 
+      AppTokenWorkspace.param(conn) == :invalid ->
+        json(conn, 422, %{error: "invalid_workspace"})
+
       # acpc-bl-app-token-per-ip-on-authed-route: this route sits AFTER
       # Auth.require_user, so the caller's identity is already resolved — key
       # the bucket on it, not on peer_ip. The limiter's own docstring makes the
@@ -4564,7 +4567,9 @@ defmodule BarkparkCloud.Web.Router do
 
         case Registry.get_barkpark(conn.path_params["id"]) do
           %Barkpark{team_id: tid} = bp when tid == team.id ->
-            case Registry.mint_app_token(bp, conn.assigns.current_user.email) do
+            case Registry.mint_app_token(bp, conn.assigns.current_user.email,
+                   workspace: AppTokenWorkspace.param(conn)
+                 ) do
               {:ok, payload} ->
                 # OC24: audit THAT an app token was minted — NEVER the token
                 # value (it is a live credential) and never the admin token.
@@ -4593,6 +4598,9 @@ defmodule BarkparkCloud.Web.Router do
 
               {:error, :app_token_unsupported} ->
                 json(conn, 409, %{error: "app_token_unsupported"})
+
+              {:error, :workspace_refused} ->
+                json(conn, 403, %{error: "workspace_forbidden"})
 
               {:error, :no_admin_token} ->
                 json(conn, 404, %{

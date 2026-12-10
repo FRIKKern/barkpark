@@ -191,6 +191,7 @@ defmodule BarkparkCloud.ErrorCodeRegistryTest do
              "invalid_url",
              "invalid_webhook",
              "invalid_window",
+             "invalid_workspace",
              "ip_required",
              "last_owner",
              "limit_reached",
@@ -307,7 +308,8 @@ defmodule BarkparkCloud.ErrorCodeRegistryTest do
              "url_required",
              "validation_failed",
              "vercel_error",
-             "worker_id_required"
+             "worker_id_required",
+             "workspace_forbidden"
            ])
 
   defp emitted_codes do
