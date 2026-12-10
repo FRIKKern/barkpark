@@ -284,6 +284,7 @@ set -euo pipefail
 # what three runtimes believe. Re-open this only with a control that shows a
 # fixture edit reaching a required red by some OTHER door.
 CONSOLE_PATHS='cloud/priv/static/**
+tooling/chrome/process.mjs
 internal/taskboard/testdata/styleguide_lifecycle.txt
 internal/pdrender/testdata/styleguide_tokens.txt
 internal/agent/report.go

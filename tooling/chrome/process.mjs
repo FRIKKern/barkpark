@@ -22,8 +22,12 @@ function send(pgid, signal) {
     return true;
   } catch (error) {
     if (error.code === "ESRCH") return false;
-    // Darwin can report EPERM for a group containing only unreaped zombies.
-    if (process.platform === "darwin" && error.code === "EPERM" && !liveGroup(pgid).length) return false;
+    // Darwin can report EPERM as Chrome's helpers exit. Use the process
+    // listing for existence probes and still surface rejected signals to live groups.
+    if (process.platform === "darwin" && error.code === "EPERM") {
+      const alive = liveGroup(pgid).length > 0;
+      if (signal === 0 || !alive) return alive;
+    }
     throw error;
   }
 }
@@ -59,6 +63,7 @@ function cleanupOnExit() {
       }
     } catch (error) {
       console.error(`Chrome cleanup failed for ${profile}: ${error.message}`);
+      process.exitCode ??= 1;
     }
   }
 }

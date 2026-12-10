@@ -3749,8 +3749,8 @@ function report(ledger, { base, mode, wall, pre, post, legs = "abc" }) {
 // ─────────────────────────────────────────────────────────────────────────────
 //  the run
 // ─────────────────────────────────────────────────────────────────────────────
-async function withChrome(fn) {
-  const chromeBin = findChrome();
+async function withChrome(fn, wrapChrome) {
+  let chromeBin = findChrome();
   if (!chromeBin) {
     guard(
       process.env.CHROME
@@ -3758,11 +3758,14 @@ async function withChrome(fn) {
         : "no Chrome/Chromium found on any known path. Set CHROME=/path/to/chrome.",
     );
   }
+  if (wrapChrome) chromeBin = wrapChrome(chromeBin);
   let profile = null, chrome = null, cdp = null;
 
   const teardown = async () => {
     if (cdp) {
-      await Promise.race([cdp.send("Browser.close").catch(() => {}), pause(BROWSER_CLOSE_CAP)]);
+      if (cdp.ws.readyState === WebSocket.OPEN) {
+        await Promise.race([cdp.send("Browser.close").catch(() => {}), pause(BROWSER_CLOSE_CAP)]);
+      }
       cdp.close();
     }
     await closeChrome(chrome);
@@ -4025,7 +4028,10 @@ const SELF_TEST_ASSERTION_FLOOR = (() => {
 
 async function selfTest(opts) {
   if (!opts.selfTestSite) {
-    await proveChromeFailure((fail) => withChrome((_cdp, child, profile) => fail(child, profile)));
+    await proveChromeFailure((fail, wrapChrome) => withChrome((cdp, child, profile) => {
+      cdp.close();
+      return fail(child, profile);
+    }, wrapChrome));
   }
   const { server, port, store } = await startFixture();
   const results = {}, exits = {}, residue = {}, censuses = {}, survivors = {};

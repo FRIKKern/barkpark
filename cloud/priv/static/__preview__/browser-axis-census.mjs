@@ -42,7 +42,8 @@
 //      against anchored patterns, so `'…found no Chrome/Chromium on this host'`
 //      and `"chromium_headless_shell-1217"` do not match, and do not count.
 //   2. A HOLDER — a variable assigned the RESULT of that function.
-//   3. A LAUNCH — a spawn/exec whose PROGRAM is that variable.
+//   3. A LAUNCH — a spawn/exec or Chrome supervisor given that variable as
+//      the browser binary.
 //
 // A file that spawns a LAUNCHER rather than a browser is a DELEGATE, reported
 // separately: it inherits the axis of what it runs, and the two hand lists this
@@ -203,11 +204,11 @@ export function classifySource(rel, src) {
     return { rel, kind: "discovery-only", engines, candidates, why: "a discovery function exists but nothing binds its result" };
   }
 
-  // 3. A LAUNCH — a spawn/exec whose PROGRAM is that variable.
+  // 3. A LAUNCH — a direct call or a Chrome supervisor given that variable.
   const launches = [];
   const launchRe = isShell
-    ? /(?:^|\n)\s*"?\$\{?([A-Za-z_][\w]*)\}?"?\s*(?:\\\s*\n|[^\n=])/g
-    : /\b(?:spawn|spawnSync|execFile|execFileSync)\s*\(\s*([A-Za-z_$][\w$]*)/g;
+    ? /(?:^|\n)\s*(?:node[ \t]+"(?:[^"\n]*\/)?shoot-chrome\.mjs"[ \t]+)?"?\$\{?([A-Za-z_][\w]*)\}?"?\s*(?:\\\s*\n|[^\n=])/g
+    : /\b(?:spawn|spawnChrome|spawnSync|execFile|execFileSync)\s*\(\s*([A-Za-z_$][\w$]*)/g;
   for (const m of src.matchAll(launchRe)) if (holders.has(m[1])) launches.push(m[1]);
   if (!launches.length) {
     return { rel, kind: "discovery-only", engines, candidates, why: "the discovered binary is bound but never spawned" };
@@ -268,7 +269,7 @@ function walk(root, rel = "", acc = []) {
 // one and the arm that is supposed to prove the mapper is not stuck proves
 // nothing instead. Built this way the two fixtures differ in the CANDIDATES and
 // in nothing else, by construction.
-function fixture({ paths, holder = true, launch = true }) {
+function fixture({ paths, holder = true, launch = "spawn" }) {
   return [
     "function findChrome() {",
     `  const candidates = [${paths.map((x) => JSON.stringify(x)).join(", ")}];`,
@@ -276,7 +277,7 @@ function fixture({ paths, holder = true, launch = true }) {
     "  return null;",
     "}",
     holder ? "const chromeBin = findChrome();" : "findChrome();",
-    launch ? 'const child = spawn(chromeBin, ["--headless=new"]);' : "",
+    launch ? `const child = ${launch}(chromeBin, ["--headless=new"]);` : "",
     "",
   ].join("\n");
 }
@@ -298,6 +299,21 @@ function selfTests() {
   const yes = classifySource("fixture-blink.mjs", FIXTURE_BLINK);
   if (yes.kind !== "launcher") fails.push(`the predicate cannot say YES: a synthetic discovery+holder+spawn classified ${yes.kind}`);
   if (yes.engines.join() !== "Blink") fails.push(`Blink fixture derived ${JSON.stringify(yes.engines)}`);
+
+  const supervised = fixture({ paths: ["/usr/bin/chromium"], launch: "spawnChrome" });
+  if (classifySource("fixture.mjs", supervised).kind !== "launcher") {
+    fails.push("a browser launched with spawnChrome was missed");
+  }
+  const shot = [
+    "find_chrome() {",
+    '  test -x "/usr/bin/chromium" && echo "/usr/bin/chromium"',
+    "}",
+    'CHROME_BIN="$(find_chrome)"',
+    'node "$HERE/shoot-chrome.mjs" "$CHROME_BIN" "$png"',
+  ].join("\n");
+  if (classifySource("fixture.sh", shot).kind !== "launcher") {
+    fails.push("a browser launched through shoot-chrome.mjs was missed");
+  }
 
   // NOT A CONSTANT. If the mapper were stuck this arm is the one that catches it.
   const gecko = classifySource("fixture-gecko.mjs", FIXTURE_GECKO);
@@ -412,7 +428,7 @@ async function main() {
   out(`>> browser-axis-census — every instrument that launches a browser, and which engine each one drives\n`);
   out(`>> root       ${root === REPO_ROOT ? "(repo root)" : root}\n`);
   out(`>> scanned    ${files.length} file(s) [${[...EXTS].sort().join(" ")}], skipping dirs [${[...SKIP_DIRS].sort().join(" ")}]\n`);
-  out(`>> predicate  DISCOVERY (a function naming a browser binary, basename-anchored) -> HOLDER (a var bound to its result) -> LAUNCH (a spawn whose PROGRAM is that var)\n`);
+  out(`>> predicate  DISCOVERY (a function naming a browser binary, basename-anchored) -> HOLDER (a var bound to its result) -> LAUNCH (a spawn or Chrome supervisor given that var as the browser binary)\n`);
   out(`>> families   ${ENGINE_FAMILIES.join(" · ")} — the denominator every scope line prints\n`);
   out(`>> enforced   scope lines are REQUIRED under ${ENFORCED} and reported-only elsewhere\n`);
   out(`>> self       ${SELF} is excluded from its own population: its self-test fixtures are launcher-shaped by design and it spawns nothing\n\n`);

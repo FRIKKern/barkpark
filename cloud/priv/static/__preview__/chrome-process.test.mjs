@@ -7,7 +7,8 @@ import { join } from "node:path";
 import { setTimeout as pause } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { test } from "node:test";
-import { chromeProfile, closeChrome, spawnChrome } from "./chrome-process.mjs";
+import * as consoleChrome from "./chrome-process.mjs";
+import * as toolingChrome from "../../../../tooling/chrome/process.mjs";
 
 const chrome = [
   process.env.CHROME,
@@ -107,20 +108,27 @@ test("SIGTERM retains its exit status and reaps a console oracle's Chrome", { sk
   }
 });
 
-test("teardown reaps a TERM-resistant worker after the group leader exits", async () => {
-  const profile = chromeProfile("console-chrome-test-");
-  const fixture = join(profile, "leader");
-  const pidFile = join(profile, "worker");
-  writeFileSync(fixture, "#!/bin/sh\ntrap '' TERM\nfor output do :; done\nsleep 60 &\nprintf '%s' \"$!\" > \"$output\"\n", { mode: 0o700 });
-  const child = spawnChrome(fixture, [pidFile], { profile, stdio: "ignore" });
-  try {
-    assert.deepEqual(await once(child, "exit"), [0, null]);
-    const worker = Number(readFileSync(pidFile, "utf8"));
-    assert.ok(processes().some(({ pid, group }) => pid === worker && group === child.pid));
-    await closeChrome(child, { termMs: 0 });
-    assert.ok(processes().every(({ pid }) => pid !== worker));
-    assert.equal(existsSync(profile), false);
-  } finally {
-    await closeChrome(child, { termMs: 0 });
-  }
-});
+for (const [name, { chromeProfile, closeChrome, spawnChrome }] of Object.entries({
+  console: consoleChrome,
+  tooling: toolingChrome,
+})) {
+  test(`${name} teardown reaps a TERM-resistant worker after the group leader exits`, async () => {
+    const profile = chromeProfile(`${name}-chrome-test-`);
+    const fixture = join(profile, "leader");
+    const pidFile = join(profile, "worker");
+    writeFileSync(fixture, "#!/bin/sh\ntrap '' TERM\nfor output do :; done\nsleep 60 &\nprintf '%s' \"$!\" > \"$output\"\n", { mode: 0o700 });
+    const child = spawnChrome(fixture, [pidFile], { profile, stdio: "ignore" });
+    try {
+      assert.deepEqual(await once(child, "exit"), [0, null]);
+      const worker = Number(readFileSync(pidFile, "utf8"));
+      assert.ok(processes().some(({ pid, group }) => pid === worker && group === child.pid));
+      const escalated = [];
+      await closeChrome(child, { termMs: 100, onEscalate: (pgid) => escalated.push(pgid) });
+      assert.deepEqual(escalated, [child.pid]);
+      assert.ok(processes().every(({ pid }) => pid !== worker));
+      assert.equal(existsSync(profile), false);
+    } finally {
+      await closeChrome(child, { termMs: 0 });
+    }
+  });
+}

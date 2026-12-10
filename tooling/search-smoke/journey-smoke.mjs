@@ -1109,8 +1109,8 @@ function formatStderrTail(tail) {
   return `     chrome stderr (last ${lines.length} line(s)):\n` + lines.map((l) => `       | ${l}\n`).join("");
 }
 
-async function withChrome(fn) {
-  const chromeBin = findChrome();
+async function withChrome(fn, wrapChrome) {
+  let chromeBin = findChrome();
   if (!chromeBin) {
     // Two distinct environment faults, said apart: an UNSET CHROME with no
     // Chrome on any known path, and a SET-BUT-WRONG CHROME. The second names
@@ -1124,11 +1124,14 @@ async function withChrome(fn) {
     process.exit(2); // pipe-exit-ok: pre-flight guard, one stderr line, must abort before anything is spawned
   }
 
+  if (wrapChrome) chromeBin = wrapChrome(chromeBin);
   let chrome = null, cdp = null, profile = null;
 
   const teardown = async () => {
     if (cdp) {
-      await Promise.race([cdp.send("Browser.close").catch(() => {}), sleep(BROWSER_CLOSE_CAP)]);
+      if (cdp.ws.readyState === WebSocket.OPEN) {
+        await Promise.race([cdp.send("Browser.close").catch(() => {}), sleep(BROWSER_CLOSE_CAP)]);
+      }
       cdp.close();
     }
     await closeChrome(chrome);
@@ -1303,7 +1306,10 @@ async function selfTest(opts) {
     );
     return 1;
   }
-  await proveChromeFailure((fail) => withChrome((_cdp, child, profile) => fail(child, profile)));
+  await proveChromeFailure((fail, wrapChrome) => withChrome((cdp, child, profile) => {
+    cdp.close();
+    return fail(child, profile);
+  }, wrapChrome));
   const { server, port } = await startFixture();
   const results = {};
   try {

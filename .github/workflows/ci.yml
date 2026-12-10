@@ -477,6 +477,13 @@ jobs:
         working-directory: web
         run: pnpm run lint
 
+      - name: Speed Insights Chrome teardown self-test
+        id: speed_insights
+        if: ${{ !cancelled() && steps.sets.outputs.web == 'true' }}
+        env:
+          CHROME: /usr/bin/google-chrome
+        run: node web/scripts/speed-insights-csp-probe.mjs --self-test
+
       # ── LIGHTHOUSE CI — web/ (was its own job) ───────────────────────────
       # Lighthouse against the built web/ app. STILL fail-soft: every step
       # carries `continue-on-error: true` — scores are runner-noise sensitive
@@ -583,6 +590,7 @@ jobs:
           R_TYPECHECK: ${{ steps.typecheck.outcome }}
           R_UNIT: ${{ steps.unit.outcome }}
           R_LINT: ${{ steps.lint.outcome }}
+          R_SPEED_INSIGHTS: ${{ steps.speed_insights.outcome }}
           O_WEB: ${{ steps.sets.outputs.web }}
         run: |
           set -euo pipefail
@@ -666,6 +674,7 @@ jobs:
           decide "web-checks typecheck"         "${R_TYPECHECK}" "${O_WEB}"
           decide "web-checks unit tests"        "${R_UNIT}"      "${O_WEB}"
           decide "web-checks lint"              "${R_LINT}"      "${O_WEB}"
+          decide "Speed Insights Chrome teardown" "${R_SPEED_INSIGHTS}" "${O_WEB}"
 
           echo
           if [ "$bad" -ne 0 ]; then

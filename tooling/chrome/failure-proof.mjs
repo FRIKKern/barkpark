@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { existsSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { setTimeout as pause } from "node:timers/promises";
 
 function chromeProcesses() {
@@ -21,37 +23,69 @@ function ownedProcesses(pid, profile) {
     });
 }
 
-// run() calls fail() only once a real browser and its helpers are running.
+// run() wraps the Chrome executable and calls fail() once CDP is connected.
 export async function proveChromeFailure(run) {
   const before = chromeProcesses();
   const failure = new Error("forced failure after Chrome startup");
+  const fixture = mkdtempSync(join(tmpdir(), "chrome-failure-"));
+  const launcher = join(fixture, "launch");
+  const workerPidFile = `${launcher}.worker`;
+  const wrapChrome = (bin) => {
+    // Keep a TERM-resistant worker in the real browser's group. Chrome's own
+    // helpers can all exit when just the leader is signaled.
+    const quotedBin = "'" + bin.replaceAll("'", "'\\''") + "'";
+    writeFileSync(launcher, [
+      "#!/bin/sh",
+      "trap '' TERM",
+      "sleep 60 &",
+      'printf "%s" "$!" > "$0.worker"',
+      "trap - TERM",
+      `exec ${quotedBin} "$@"`,
+      "",
+    ].join("\n"), { mode: 0o700 });
+    return launcher;
+  };
   let owner;
   let started;
-  await assert.rejects(run(async (child, profile) => {
-    owner = { pid: child.pid, profile };
+  let worker;
+  try {
+    await assert.rejects(run(async (child, profile) => {
+      owner = { pid: child.pid, profile };
+      worker = Number(readFileSync(workerPidFile, "utf8"));
+      for (let attempt = 0; attempt < 40; attempt++) {
+        started = ownedProcesses(child.pid, profile);
+        if (started.length > 2) break;
+        await pause(50);
+      }
+      assert.ok(started.includes(worker), "forced failure must exercise the TERM-resistant worker");
+      assert.ok(started.length > 2, "forced failure must exercise Chrome and its helpers");
+      throw failure;
+    }, wrapChrome), (error) => error === failure);
+
+    const { pid, profile } = owner;
+    const startedPids = new Set(started);
+    let after;
+    let survivors;
     for (let attempt = 0; attempt < 40; attempt++) {
-      started = ownedProcesses(child.pid, profile);
-      if (started.length > 1) break;
+      after = chromeProcesses();
+      survivors = [...new Set([
+        ...ownedProcesses(pid, profile),
+        ...after.map((line) => Number(line.split(/\s/, 1)[0])).filter((id) => startedPids.has(id)),
+      ])];
+      if (!survivors.length) break;
       await pause(50);
     }
-    assert.ok(started.length > 1, "forced failure must exercise Chrome and its helpers");
-    throw failure;
-  }), (error) => error === failure);
-
-  const { pid, profile } = owner;
-  let after;
-  let survivors;
-  for (let attempt = 0; attempt < 40; attempt++) {
-    after = chromeProcesses();
-    const startedPids = new Set(started);
-    survivors = [...new Set([
-      ...ownedProcesses(pid, profile),
-      ...after.map((line) => Number(line.split(/\s/, 1)[0])).filter((id) => startedPids.has(id)),
-    ])];
-    if (!survivors.length) break;
-    await pause(50);
+    assert.ok(!existsSync(profile), `Chrome profile survived: ${profile}`);
+    assert.deepEqual(survivors, [], "Chrome processes survived the forced failure");
+    console.log(`Chrome failure cleanup passed (pgrep ${before.length} → ${after.length})`);
+  } finally {
+    try {
+      if (worker && ownedProcesses(owner.pid, owner.profile).includes(worker)) {
+        try { process.kill(worker, "SIGKILL"); }
+        catch (error) { if (error.code !== "ESRCH") throw error; }
+      }
+    } finally {
+      rmSync(fixture, { recursive: true, force: true });
+    }
   }
-  assert.ok(!existsSync(profile), `Chrome profile survived: ${profile}`);
-  assert.deepEqual(survivors, [], "Chrome processes survived the forced failure");
-  console.log(`Chrome failure cleanup passed (pgrep ${before.length} → ${after.length})`);
 }

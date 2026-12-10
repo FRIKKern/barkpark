@@ -131,7 +131,8 @@ async function main() {
   const chromeBin = findChrome();
   if (!chromeBin) guard("no Chrome found (set CHROME=/path/to/chrome)");
   if (selfTest) {
-    await proveChromeFailure((fail) => withChrome(chromeBin, (_cdp, child, profile) => fail(child, profile)));
+    await proveChromeFailure((fail, wrapChrome) =>
+      withChrome(wrapChrome(chromeBin), (_cdp, child, profile) => fail(child, profile)));
     return 0;
   }
 
