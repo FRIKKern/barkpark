@@ -1669,10 +1669,10 @@ for spec in "v-mixed|unknown" "v-tokid|1" "v-tokoff|0" "v-zero|0" "v-newer|unkno
 done
 e8_leaks() { # e8_leaks FILE — the canaries and ids found in FILE, and any line off the answer shape
   local s
-  for s in "$CANARY_EMAIL" "$CANARY_TOKEN_ID" "$CANARY_LABEL" cafecafe example.invalid 11111111-0000 22222222-0000 33333333-0000 junk; do
+  for s in fixture-token-ids-canary "$CANARY_EMAIL" "$CANARY_TOKEN_ID" "$CANARY_LABEL" cafecafe example.invalid 11111111-0000 22222222-0000 33333333-0000 junk; do
     grep -qF -- "$s" "$1" && printf ' %s' "$s"
   done
-  [ "$(grep -Ecv '^fbi-(flag|calls|oldest|withtok|opown|arm|np|signup)=[a-z0-9/-]+$|^fbi-end$' "$1")" = 0 ] || printf ' off-shape'
+  [ "$(grep -Ecv '^fbi-(flag|calls|oldest|withtok|opown|arm|np|signup|ids|host-turns)=[a-z0-9/-]+$|^fbi-end$' "$1")" = 0 ] || printf ' off-shape'
 }
 leak=$(e8_leaks "$FBI/e8.out")
 { cat "$FBI/e8.out"; echo "fbi-opown=$CANARY_TOKEN_ID"; } > "$FBI/e8.planted"
