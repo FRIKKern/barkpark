@@ -413,6 +413,31 @@ defmodule Barkpark.Api.OpenApi do
     }
   end
 
+  defp request_body(%{"id" => "auth.create-token"}, _template) do
+    %{
+      "required" => false,
+      "description" =>
+        "For an admin seat, send workspace, name, and one expiry within 90 days. " <>
+          "The login session must have completed recent MFA step-up or supply current_password.",
+      "content" => %{
+        "application/json" => %{
+          "schema" => %{
+            "type" => "object",
+            "properties" => %{
+              "workspace" => %{"type" => "string", "description" => "Workspace slug or ID."},
+              "seat" => %{"type" => "string", "enum" => ["admin"]},
+              "name" => %{"type" => "string"},
+              "ttl_seconds" => %{"type" => "integer", "minimum" => 1},
+              "expires_at" => %{"type" => "string", "format" => "date-time"},
+              "current_password" => %{"type" => "string", "writeOnly" => true}
+            },
+            "not" => %{"required" => ["ttl_seconds", "expires_at"]}
+          }
+        }
+      }
+    }
+  end
+
   defp request_body(cmd, template) do
     placeholders = path_placeholders(template)
     flags = Map.get(cmd, "flags", []) || []
@@ -540,14 +565,20 @@ defmodule Barkpark.Api.OpenApi do
     )
   end
 
+  defp responses_for(%{"id" => "auth.create-token"} = cmd, template) do
+    cmd
+    |> default_responses(template, "201")
+    |> put_in(["201", "description"], "Personal access token created.")
+  end
+
   defp responses_for(cmd, template), do: default_responses(cmd, template)
 
-  defp default_responses(cmd, template) do
+  defp default_responses(cmd, template, status \\ "200") do
     method = cmd |> get_in(["http", "method"]) |> to_string() |> String.upcase()
     tier = Map.get(cmd, "auth_tier", "admin")
     has_path_param? = path_placeholders(template) != []
 
-    base = %{"200" => success_response(cmd)}
+    base = %{status => success_response(cmd)}
 
     base
     |> maybe_ref(tier != "none", ["401", "403"])

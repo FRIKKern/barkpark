@@ -4,8 +4,8 @@
 #
 # THE HOLE IT FILLS (measured 2026-09-06, task-6cd940f66125a079)
 #
-# scripts/main-gate-watch.sh watches the four contexts branch protection
-# requires. A workflow that is NOT in that set and whose run on the tip never
+# scripts/main-gate-watch.sh watches required contexts that run on main.
+# A workflow outside that set whose run on the tip never
 # executed publishes NO context at all — and an absent context is not a red
 # context, so that watch has nothing to look at. Two real main shas prove it:
 #

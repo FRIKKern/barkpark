@@ -2,7 +2,9 @@ defmodule Barkpark.Sso.SamlTest do
   @moduledoc "SAML SP assertion consumption + SLO — we play the IdP with a test cert (era-w3-saml, era-w7 SLO)."
   use Barkpark.DataCase, async: true
 
-  alias Barkpark.{Sso.Saml, Tenancy}
+  alias Barkpark.{Repo, Sso.Saml, Tenancy}
+  alias Barkpark.Repo.Migrations.AddAllowIdpInitiatedToSamlConnections
+  alias BarkparkWeb.SamlFixtures
 
   @slug "samlorg"
 
@@ -125,6 +127,67 @@ defmodule Barkpark.Sso.SamlTest do
     # the IdP-initiated shape is accepted, with the session index optional.
     xml = signed_assertion("bob@samlorg.com", i.key, i.cert_der)
     assert {:ok, %{email: "bob@samlorg.com", session_index: nil}} = Saml.consume(c, xml, @slug)
+  end
+
+  test "reads InResponseTo from signed SubjectConfirmationData" do
+    i = idp()
+    {_org, c} = connection(i.cert_pem)
+
+    xml =
+      @slug
+      |> SamlFixtures.signed_response("request@samlorg.com", i.key, i.cert_der,
+        in_response_to: "_signed_request"
+      )
+      |> Base.decode64!()
+
+    assert {:ok, %{in_response_to: "_signed_request"}} = Saml.consume(c, xml, @slug)
+  end
+
+  test "InResponseTo on the unsigned response envelope alone gives nil" do
+    i = idp()
+    {_org, c} = connection(i.cert_pem)
+
+    xml =
+      signed_assertion("envelope@samlorg.com", i.key, i.cert_der)
+      |> String.replace("<samlp:Response ", ~s(<samlp:Response InResponseTo="_envelope" ),
+        global: false
+      )
+
+    assert {:ok, %{in_response_to: nil}} = Saml.consume(c, xml, @slug)
+  end
+
+  test "new connections default to refusing IdP-initiated sign-in" do
+    {_org, c} = connection(idp().cert_pem)
+    assert c.allow_idp_initiated == false
+    assert Repo.reload!(c).allow_idp_initiated == false
+  end
+
+  test "migration opts existing rows in and defaults later rows to off" do
+    migration = "20261210120000_add_allow_idp_initiated_to_saml_connections.exs"
+
+    unless Code.ensure_loaded?(AddAllowIdpInitiatedToSamlConnections) do
+      Code.require_file(migration, Path.expand("../../../priv/repo/migrations", __DIR__))
+    end
+
+    # The sandbox's temporary table shadows the real table on this connection.
+    Repo.query!("CREATE TEMP TABLE saml_connections (id int PRIMARY KEY) ON COMMIT DROP")
+    Repo.query!("INSERT INTO saml_connections (id) VALUES (1)")
+
+    Ecto.Migration.Runner.run(
+      Repo,
+      Repo.config(),
+      20_261_210_120_000,
+      AddAllowIdpInitiatedToSamlConnections,
+      :forward,
+      :change,
+      :up,
+      log: false
+    )
+
+    Repo.query!("INSERT INTO saml_connections (id) VALUES (2)")
+
+    assert %{rows: [[1, true], [2, false]]} =
+             Repo.query!("SELECT id, allow_idp_initiated FROM saml_connections ORDER BY id")
   end
 
   test "rejects an assertion signed by a DIFFERENT (untrusted) key" do

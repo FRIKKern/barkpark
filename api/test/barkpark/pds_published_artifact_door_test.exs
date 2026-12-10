@@ -2,8 +2,7 @@ defmodule Barkpark.PdsPublishedArtifactDoorTest do
   @moduledoc """
   The door for `scripts/pds-published-artifact-door.sh`.
 
-  PLACEMENT IS THE POINT. main's required contexts are exactly ["Elixir gate",
-  "PR references an active task", "Cloud gate", "Console gate"], so a js-only
+  PLACEMENT IS THE POINT. the required contexts are defined in `.github/required-checks.json`, so this js-only
   workflow CANNOT block a merge no matter how correct it is. This rider is what
   puts a shell door behind a required context: the path is declared in
   ELIXIR_TEST_ONLY_PATHS so a PR touching the door dispatches this suite, and

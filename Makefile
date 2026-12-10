@@ -411,12 +411,20 @@ domain-cutover: ## Update prod PHX_HOST=<DOMAIN> + PHX_SCHEME=https, restart, ve
 # Mirrors .github/workflows/elixir.yml `mix-prod-compile`. Run before pushing.
 # See docs/ops/merge-gates.md for the full rationale (PR #42 lessons-learned).
 
-precheck: ## Run the prod-compile merge gate locally (mirrors CI)
-	@echo ">> Pre-merge gate: clean prod build + warnings-as-errors compile"
-	rm -rf api/_build/prod
-	cd api && MIX_ENV=prod mix deps.get && \
-	  MIX_ENV=prod mix deps.compile --force && \
-	  MIX_ENV=prod mix compile --warnings-as-errors
+# Builds ASIDE in a fresh per-run api/_build_precheck.XXXXXX (mktemp), removed
+# on exit (pass, fail, Ctrl-C or TERM), so concurrent prechecks never share a
+# root. api/_build/prod is the LIVE build on the prod box and precheck never
+# touches it, so it is safe to run anywhere. An inherited MIX_BUILD_PATH would
+# override MIX_BUILD_ROOT, so it is unset first.
+# Guarded by api/test/barkpark/precheck_build_aside_test.exs.
+precheck: ## Run the prod-compile merge gate locally (mirrors CI; builds aside, never touches _build/prod)
+	@echo ">> Pre-merge gate: clean prod build + warnings-as-errors compile (aside in api/_build_precheck.*)"
+	cd api && unset MIX_BUILD_PATH && d=$$(mktemp -d _build_precheck.XXXXXX) && \
+	  trap 'rm -rf "$$d"' EXIT && trap 'exit 130' INT && trap 'exit 143' TERM && \
+	  export MIX_ENV=prod MIX_BUILD_ROOT="$$d" && \
+	  mix deps.get && \
+	  mix deps.compile --force && \
+	  mix compile --warnings-as-errors
 	@echo ">> precheck OK — safe to push"
 
 # ── Format enforcement ───────────────────────────────────────────────────────

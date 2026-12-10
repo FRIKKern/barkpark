@@ -269,6 +269,16 @@ grep -q "skipped (named exclusion): PR references an active task" "$OUT" \
   && ok "f4abf4369 output names the exclusion it applied" \
   || bad "f4abf4369 output does not name the exclusion"
 
+jq '.required_status_checks.checks += [{"app_id":15368,"context":"Barkdown parity gate"}]' \
+  "$FX/protection.json" > "$FX/protection-with-parity.json"
+rc="$(run_watch f4abf4369 "$FX/f4abf4369.json" "$FX/protection-with-parity.json")"
+if [ "$rc" = "0" ] && grep -qF 'skipped (named exclusion): Barkdown parity gate' "$OUT"; then
+  ok "the five-context roster passes on main and names the Barkdown parity exclusion"
+else
+  bad "the Barkdown parity gate is expected only on the PR path (exit $rc)"
+  cat "$OUT" >&2
+fi
+
 rc="$(run_watch 0239dd4ee "$FX/0239dd4ee.json")"
 if [ "$rc" = "0" ]; then ok "0239dd4ee -> PASS (exit 0)"; else bad "0239dd4ee -> expected exit 0, got $rc"; cat "$OUT" >&2; fi
 grep -q "0239dd4ee" "$OUT" && ok "0239dd4ee output names the sha" || bad "0239dd4ee output does not name the sha"

@@ -17,9 +17,9 @@ THE DEFINITION — "blocking-shaped", as this guard uses the word:
     sits in the TRANSITIVE `needs:` closure of such a job, walked from the
     required aggregator INWARD along the aggregator's own `needs:` list.
 
-  Why this and not a look-alike rule. A merge on this repo is refused by
-  exactly four contexts (`.protection.required_status_checks.checks`). Each is
-  an `if: always()` aggregator that decides over `needs.<job>.result`, so a red
+  The census reads the required roster from the spec's
+  `.protection.required_status_checks.checks`. An `if: always()` aggregator
+  decides over `needs.<job>.result`, so a red
   in any job it needs — directly or through a chain — reds a required context.
   Nothing outside that closure can stop a merge, whatever its name says.
   `(blocking)` in a title is prose; the closure is topology. The edge direction

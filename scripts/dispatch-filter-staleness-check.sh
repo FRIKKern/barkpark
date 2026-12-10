@@ -43,8 +43,8 @@
 # scripts/shim-trigger-filter-check.sh). The remedy for a finding is a REBASE,
 # not a new required context. This check therefore rides an ADVISORY lane that
 # already runs on EVERY pull request (pr-meta.yml, unfiltered `on: pull_request`)
-# and blocks nothing on its own. The required set — Cloud gate, Console gate,
-# Elixir gate, PR references an active task — is untouched.
+# and blocks nothing on its own. The required set is defined in
+# .github/required-checks.json.
 #
 # ── HOW THIS GATE COULD GO BLIND, AND WHAT STOPS EACH
 #

@@ -11,7 +11,7 @@
 # afternoon. One mechanism, three instances.
 #
 # THE BOUNDARY IS NOT THE PROBLEM AND THIS SCRIPT DOES NOT TOUCH IT. Widening
-# the four required contexts is the WRONG fix, for two structural reasons both
+# the required set is the WRONG fix, for two structural reasons both
 # measured in this repo:
 #   * a paths-filtered workflow emits NO check run on a non-matching PR, so its
 #     name can never be made required without deadlocking the branch — that is
@@ -19,9 +19,8 @@
 #   * a required job carrying `if: needs.changes.outputs.*` is SKIPPED on most
 #     PRs, and A SKIPPED JOB COUNTS AS PASSING for a required context. Adding
 #     conditional jobs to the required set buys a green that asserts nothing
-#     and makes 4/4 WEAKER, not stronger.
-# The required four are a MERGE gate. They were never a health claim about
-# main. The actual gap is that a red which reproduces on main has NO OWNER and
+#     and reduces what a green roster establishes.
+# The required contexts govern merges. The actual gap is that a red which reproduces on main has NO OWNER and
 # NO HOLD — all three escapes were UNOWNED rather than unnoticed.
 #
 # THE FIVE PROPERTIES, each one a criterion of the row above.

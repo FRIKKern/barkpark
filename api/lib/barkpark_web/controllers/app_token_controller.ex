@@ -41,6 +41,8 @@ defmodule BarkparkWeb.AppTokenController do
   """
   use BarkparkWeb, :controller
 
+  plug(BarkparkWeb.Plugs.RefuseScopedAdminToken when action != :delete_current)
+
   alias Barkpark.{Audit, Auth, RateLimiter, Sso, Tenancy}
   alias Barkpark.Tenancy.Auth, as: TenancyAuth
   alias BarkparkWeb.ErrorResponse

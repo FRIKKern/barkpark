@@ -28,8 +28,7 @@ name: pipefail SIGPIPE scan
 #
 # ── WHAT REDS AND WHAT DOES NOT ───────────────────────────────────────────────
 # THIS WORKFLOW IS ADVISORY. It publishes no context in
-# .github/required-checks.json's required set (which is exactly: Cloud gate,
-# Console gate, Elixir gate, PR references an active task) and nothing here can
+# .github/required-checks.json's required set and nothing here can
 # stop a merge. Wiring makes the scan RUN, not BLOCK.
 #
 #   1. the selftest              — fails this job. 22 arms, including a

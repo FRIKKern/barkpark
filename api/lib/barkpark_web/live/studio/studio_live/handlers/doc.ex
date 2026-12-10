@@ -8,7 +8,7 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.Doc do
   use Gettext, backend: BarkparkWeb.Gettext
 
   alias Barkpark.Content
-  alias Barkpark.Content.{TypeShape, Validation}
+  alias Barkpark.Content.{TypeShape, Validation, Writer}
   alias Barkpark.Plugins.Sheets.Session
   alias BarkparkWeb.ScopeHelpers
   alias BarkparkWeb.Studio.SheetGrid.GridData
@@ -237,22 +237,15 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.Doc do
          )}
 
       tag_name_taken?(name, dataset, opts) ->
-        {:noreply,
-         put_flash(
-           socket,
-           :error,
-           gettext(
-             "A tag named “%{name}” already exists. Open that tag to change it, or give this one a different title.",
-             name: name
-           )
-         )}
+        tag_name_taken(socket, name)
 
       true ->
         attrs = %{"doc_id" => name, "title" => title, "content" => content}
+        publish_opts = [insert_only: true] ++ opts
 
         result =
-          Content.write_and_publish(name, "tag", dataset, opts, fn ->
-            Content.create_document("tag", attrs, dataset, opts)
+          Content.write_and_publish(name, "tag", dataset, publish_opts, fn ->
+            Writer.build_document("tag", attrs, dataset, publish_opts)
           end)
 
         with {:ok, _published} <- result do
@@ -269,6 +262,15 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.Doc do
            )
            |> push_patch(to: Shared.studio_path(socket, path, dataset))}
         else
+          {:error, {:draft_twin_exists, _}} ->
+            tag_name_taken(socket, name)
+
+          {:error, :conflict} ->
+            tag_name_taken(socket, name)
+
+          {:noop, _} ->
+            tag_name_taken(socket, name)
+
           error ->
             {:noreply,
              put_flash(
@@ -282,6 +284,18 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.Doc do
              )}
         end
     end
+  end
+
+  defp tag_name_taken(socket, name) do
+    {:noreply,
+     put_flash(
+       socket,
+       :error,
+       gettext(
+         "A tag named “%{name}” already exists. Open that tag to change it, or give this one a different title.",
+         name: name
+       )
+     )}
   end
 
   defp tag_name_taken?(name, dataset, opts) do

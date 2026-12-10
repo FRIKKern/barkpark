@@ -659,28 +659,16 @@ defmodule Barkpark.Tenancy.Members do
       else: :ok
   end
 
-  # A re-role never lifts a TOKEN seat above the token's own permissions: the
-  # scoped admin gate reads the membership ROLE (`workspace_admin?/2`), so an
-  # admin/owner seat on a read-only or public-read token would hand it roster,
-  # schema and token-mint authority its permissions never carried. A role that
-  # confers admin authority needs a token holding `admin`. User seats have no
-  # permission list and are not affected.
-  #
-  # Judged on the STORED row inside the update's transaction, through the one
-  # admin-authority predicate (`workspace_admin?/3`), so a custom role carrying
-  # the `admin` action is caught exactly as the scoped gate would read it.
-  defp token_ceiling(:api_token, %Membership{principal_id: token_id, workspace_id: ws_id}) do
-    if TenancyAuth.workspace_admin?(token_id, ws_id, :api_token) do
-      case Repo.get(ApiToken, token_id) do
-        %ApiToken{permissions: perms} when is_list(perms) ->
-          if "admin" in perms, do: :ok, else: {:error, :role_exceeds_token}
-
-        _ ->
-          {:error, :role_exceeds_token}
-      end
-    else
-      :ok
-    end
+  # Check the role itself. The holder's current access cannot hide a role
+  # that the token is ineligible to hold.
+  defp token_ceiling(:api_token, %Membership{
+         principal_id: token_id,
+         workspace_id: ws_id,
+         role: role
+       }) do
+    if TenancyAuth.token_role_allowed?(Repo.get(ApiToken, token_id), role, ws_id),
+      do: :ok,
+      else: {:error, :role_exceeds_token}
   end
 
   defp token_ceiling(_type, _membership), do: :ok

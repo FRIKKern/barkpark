@@ -4,12 +4,13 @@ defmodule Barkpark.Auth.TokenExpiry do
   task-eaaf13ab768f34f6). Existing rows are never read or rewritten here — this
   module only decides the `expires_at` a token is INSERTED with.
 
-  Three rules, one per class (`:api`, `:share`, `:app`):
+  Expiry policies for `:api`, `:share`, `:app` and `:workspace_admin`:
 
     * MAX AGE — `:api` 365 days, `:share` (share-edit and `public-read`) 365
       days (the owner's 2026-06-09 share cap — a mechanism max never overrides a
       recorded owner cap), `:app` none (unchanged until the App shape exists). A requested
       expiry beyond the max is REFUSED with the max named, never clamped.
+    * WORKSPACE ADMIN — an explicit expiry, at most 90 days.
     * DEFAULT — read from `config :barkpark, :token_default_expiry_days`
       (`%{api: days | nil, share: days | nil}`), SHIPPED AS nil. The default only
       fills a mint that requested nothing AND whose path has no built-in horizon
@@ -32,9 +33,9 @@ defmodule Barkpark.Auth.TokenExpiry do
   """
 
   @day 86_400
-  @max_age_days %{api: 365, share: 365}
+  @max_age_days %{api: 365, share: 365, workspace_admin: 90}
 
-  @type class :: :api | :share | :app
+  @type class :: :api | :share | :app | :workspace_admin
   @type request :: nil | :no_expiry | DateTime.t()
   @type reason ::
           {:expiry_exceeds_max, class(), pos_integer()}
@@ -113,9 +114,14 @@ defmodule Barkpark.Auth.TokenExpiry do
     max = max_age_days(class)
 
     cond do
-      DateTime.compare(at, now) != :gt -> {:error, :expiry_not_in_future}
-      DateTime.diff(at, now, :second) > max * @day -> {:error, {:expiry_exceeds_max, class, max}}
-      true -> {:ok, DateTime.truncate(at, :second)}
+      DateTime.compare(at, now) != :gt ->
+        {:error, :expiry_not_in_future}
+
+      exceeds_max?(class, at, now, max * @day) ->
+        {:error, {:expiry_exceeds_max, class, max}}
+
+      true ->
+        {:ok, DateTime.truncate(at, :second)}
     end
   end
 
@@ -139,6 +145,11 @@ defmodule Barkpark.Auth.TokenExpiry do
       s -> resolve(class, DateTime.add(now, s, :second), Keyword.put(opts, :now, now))
     end
   end
+
+  defp exceeds_max?(:workspace_admin, at, now, seconds),
+    do: DateTime.compare(at, DateTime.add(now, seconds, :second)) == :gt
+
+  defp exceeds_max?(_class, at, now, seconds), do: DateTime.diff(at, now, :second) > seconds
 
   @doc "A client-facing sentence for a policy refusal — names the max."
   @spec message(reason()) :: String.t()

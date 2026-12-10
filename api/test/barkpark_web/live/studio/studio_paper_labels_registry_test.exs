@@ -188,7 +188,9 @@ defmodule BarkparkWeb.Studio.StudioPaperLabelsRegistryTest do
     add_label(view, "field-notes")
     assert TagRegistry.registered?("field-notes", @dataset)
     assert [%{"tag" => "field-notes"}] = tags_of("labels-retry")
-    assert {:error, :not_found} = Content.get_document("drafts.field-notes", "tag", @dataset)
+    assert {:ok, ^original} = Content.get_document("drafts.field-notes", "tag", @dataset)
+    assert original.title == "Original draft title"
+    assert {:ok, %{title: "field-notes"}} = Content.get_document("field-notes", "tag", @dataset)
   end
 
   test "a member sees the registered labels and publishes with one", %{conn: conn} do

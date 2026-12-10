@@ -19,8 +19,7 @@ defmodule BarkparkWeb.Static.BpGraphEscapeLockTest do
     * `scripts/check-bp-graph-drift.sh` via `.github/workflows/bp-graph-drift.yml`
       — enforces the four-copy byte identity, also not required.
 
-  `.github/required-checks.json` requires only `Cloud gate`, `Console gate`,
-  `Elixir gate` and `PR references an active task`. So a PR that strips `esc()`
+  `.github/required-checks.json` places both checks outside the required set. So a PR that strips `esc()`
   from the canonical copy and propagates it to the three mirrors reds two
   advisory checks and merges. This test moves the lock to the side that blocks.
 

@@ -1,15 +1,13 @@
 defmodule Barkpark.Sso.Flow do
   @moduledoc """
-  Server-side state for an OIDC or social sign-in or a validated SAML
-  assertion. The callback or SAML finish takes its row once with `take/2`.
-  OIDC and social flows expire after 10 minutes. SAML finish rows hold an
-  encrypted payload with the hash of the browser's binding cookie. Both the
-  row and cookie expire after 60 seconds. Finish consumes the row and checks
-  the cookie before minting a session. `Barkpark.Sso.FlowSweeper` removes
-  expired rows for all three flows.
+  Single-use server-side state for sign-in. OIDC and social flows expire after
+  10 minutes. SAML requests and the browser binding cookie expire after 5
+  minutes. SAML finish rows expire after 60 seconds. Both SAML row types store
+  sealed context including the browser cookie's hash. Finish checks the cookie
+  before minting a session. `Barkpark.Sso.FlowSweeper` removes expired rows.
 
-  The PKCE `code_verifier` is encrypted at rest. State and SAML finish handles
-  are stored as hashes.
+  The PKCE `code_verifier` is encrypted at rest. State, SAML request IDs and SAML
+  finish handles are stored as hashes.
   """
   use Ecto.Schema
   import Ecto.Query
@@ -19,6 +17,7 @@ defmodule Barkpark.Sso.Flow do
   @primary_key {:id, :binary_id, autogenerate: true}
   @ttl_seconds 600
   @saml_finish_ttl_seconds 60
+  @saml_request_ttl_seconds 300
 
   @type t :: %__MODULE__{}
 
@@ -63,6 +62,26 @@ defmodule Barkpark.Sso.Flow do
   @doc "Take the SAML finish context once for the slug that issued it."
   def take_saml_finish(slug, handle) do
     with {:ok, flow} <- take("saml:" <> slug, handle), do: {:ok, flow.saml_finish}
+  end
+
+  @doc "The lifetime in seconds of a SAML request row, its payload and binding cookie."
+  def saml_request_ttl_seconds, do: @saml_request_ttl_seconds
+
+  @doc "Store the sealed SAML request context for this organization's slug."
+  def put_saml_request(slug, request_id, sealed) do
+    store(
+      %__MODULE__{
+        state_hash: hash(request_id),
+        provider: "saml-req:" <> slug,
+        saml_finish: sealed
+      },
+      @saml_request_ttl_seconds
+    )
+  end
+
+  @doc "Take the SAML request context once for the slug that issued it."
+  def take_saml_request(slug, request_id) do
+    with {:ok, flow} <- take("saml-req:" <> slug, request_id), do: {:ok, flow.saml_finish}
   end
 
   defp store(flow, ttl_seconds) do
