@@ -79,6 +79,9 @@ defmodule Barkpark.Plugins.Capabilities do
       manifest "+chat"   ==  BarkparkWeb.Plugs.RequireChatAccess.chat_scope/1 -> {:workspace, _}
   """
 
+  import Barkpark.Plugins.Capabilities.CoreCommand
+
+  alias Barkpark.Plugins.Capabilities.SeatTokenCommand
   alias Barkpark.Plugins.Registry
 
   require Logger
@@ -4302,29 +4305,7 @@ defmodule Barkpark.Plugins.Capabilities do
         writes: false,
         default_output: "json"
       ),
-      core_cmd(
-        "auth.create-token",
-        "auth",
-        "create-token",
-        "Mint a personal access token from a login session with recent MFA verification.",
-        "POST",
-        "/v1/auth/tokens",
-        "read",
-        args: [
-          arg("workspace", false, "string", "Workspace slug or ID. Required for an admin seat.")
-        ],
-        flags: [
-          flag("seat", "string", "Use admin to request a workspace admin seat."),
-          flag("name", "string", "Token name. Required for an admin seat."),
-          flag(
-            "expires_at",
-            "string",
-            "ISO-8601 expiry. Required within 90 days for an admin seat."
-          )
-        ],
-        writes: true,
-        default_output: "json"
-      ),
+      SeatTokenCommand.create_token(),
       core_cmd(
         "auth.logout",
         "auth",
@@ -5279,67 +5260,6 @@ defmodule Barkpark.Plugins.Capabilities do
     ]
   end
 
-  # Build a fully-formed core command map (string keys, all required fields).
-  defp core_cmd(id, noun, verb, summary, method, path, auth_tier, opts) do
-    base = %{
-      "id" => id,
-      "noun" => noun,
-      "verb" => verb,
-      "summary" => summary,
-      "http" => %{"method" => method, "path_template" => path},
-      "auth_tier" => auth_tier,
-      "args" => Keyword.get(opts, :args, []),
-      "flags" => Keyword.get(opts, :flags, []),
-      # REQUIRED, never defaulted (PDS-D302): a `writes` that fails open is how
-      # 16 mutators shipped advertised as read-only. `core_commands/0` is a
-      # runtime function, so this raises on the first /v1/capabilities request,
-      # not at boot — the manifest contract test is the real guard, and every
-      # call site must state the bit out loud.
-      "writes" => Keyword.fetch!(opts, :writes),
-      "batch" => Keyword.get(opts, :batch, false),
-      "paginated" => Keyword.get(opts, :paginated, false),
-      "dry_run" => Keyword.get(opts, :dry_run, false),
-      "default_output" => Keyword.get(opts, :default_output, "table"),
-      "source" => "core"
-    }
-
-    base =
-      case Keyword.fetch(opts, :mutation_op) do
-        {:ok, op} -> Map.put(base, "mutation_op", op)
-        :error -> base
-      end
-
-    base =
-      case Keyword.fetch(opts, :set_key) do
-        {:ok, key} -> Map.put(base, "set_key", key)
-        :error -> base
-      end
-
-    base =
-      case Keyword.fetch(opts, :views) do
-        {:ok, views} -> Map.put(base, "views", views)
-        :error -> base
-      end
-
-    base =
-      case Keyword.fetch(opts, :timeout_seconds) do
-        {:ok, seconds} when is_integer(seconds) and seconds > 0 ->
-          Map.put(base, "timeout_seconds", seconds)
-
-        :error ->
-          base
-      end
-
-    case Keyword.fetch(opts, :scoped_prefix) do
-      {:ok, prefix} -> Map.put(base, "scoped_prefix", prefix)
-      :error -> base
-    end
-  end
-
-  defp arg(name, required, type, summary) do
-    %{"name" => name, "required" => required, "type" => type, "summary" => summary}
-  end
-
   # The OIDC connection's Entra ID settings, shared by org.oidc-create and
   # org.oidc-update. A switch sends true; turn one off with --set key:=false.
   defp oidc_entra_flags,
@@ -5360,15 +5280,4 @@ defmodule Barkpark.Plugins.Capabilities do
         "Refuse a sign-in whose groups match no mapping, and remove the user's seats."
       )
     ]
-
-  defp flag(name, type, summary, opts \\ []) do
-    base = %{"name" => name, "type" => type, "summary" => summary}
-
-    base
-    |> maybe_put("default", Keyword.fetch(opts, :default))
-    |> maybe_put("repeatable", Keyword.fetch(opts, :repeatable))
-  end
-
-  defp maybe_put(map, key, {:ok, value}), do: Map.put(map, key, value)
-  defp maybe_put(map, _key, :error), do: map
 end

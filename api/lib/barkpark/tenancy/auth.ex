@@ -167,7 +167,7 @@ defmodule Barkpark.Tenancy.Auth do
 
   alias Barkpark.Repo
   alias Barkpark.Accounts.User
-  alias Barkpark.Auth.ApiToken
+  alias Barkpark.Auth.{ApiToken, SeatTokens}
   alias Barkpark.Tenancy.{Membership, Role, RolePermission, Workspace}
 
   @type action :: :read | :write | :admin
@@ -1174,7 +1174,7 @@ defmodule Barkpark.Tenancy.Auth do
   end
 
   defp admin_holder?(%ApiToken{seat_scope: "workspace_admin"} = token, role, workspace_id),
-    do: scoped_admin_seat?(token, role, workspace_id)
+    do: SeatTokens.admin_seat?(token, role, workspace_id)
 
   defp admin_holder?(%ApiToken{owner_user_id: uid} = token, _role, workspace_id)
        when is_binary(uid),
@@ -1193,18 +1193,8 @@ defmodule Barkpark.Tenancy.Auth do
   @spec token_role_allowed?(ApiToken.t() | nil, String.t(), binary()) :: boolean()
   def token_role_allowed?(token, role, workspace_id) do
     not admin_role?(role, workspace_id) or permits?(token, :admin) or
-      scoped_admin_seat?(token, role, workspace_id)
+      SeatTokens.admin_seat?(token, role, workspace_id)
   end
-
-  defp scoped_admin_seat?(
-         %ApiToken{seat_scope: "workspace_admin", workspace_id: ws_id, owner_user_id: uid},
-         "admin",
-         ws_id
-       )
-       when is_binary(ws_id) and is_binary(uid),
-       do: workspace_admin?(uid, ws_id, :user)
-
-  defp scoped_admin_seat?(_token, _role, _workspace_id), do: false
 
   # The shared test of what a role grants, independent of the principal.
   # Short-circuits on the built-in constant, so the common case still costs no

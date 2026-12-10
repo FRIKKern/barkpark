@@ -7,6 +7,7 @@ defmodule Barkpark.Auth do
   alias Barkpark.Repo
   alias Barkpark.Auth.ApiToken
   alias Barkpark.Auth.LoginTicket
+  alias Barkpark.Auth.SeatTokens
   alias Barkpark.Auth.TokenExpiry
   alias Barkpark.Auth.TokenSession
   alias Barkpark.Sharing
@@ -56,7 +57,7 @@ defmodule Barkpark.Auth do
     # further edits. Revocation-style (WHERE, not post-filter) so a ticket key is
     # indistinguishable from a missing token. `Tickets.Keys.verify/1`
     # (kind == "ticket") is the ONLY resolver that accepts one.
-    live_api_tokens(now)
+    SeatTokens.live_api_tokens(now)
     |> where([t], t.token_hash == ^hash)
     |> Repo.one()
     |> case do
@@ -82,20 +83,13 @@ defmodule Barkpark.Auth do
 
       uuid ->
         DateTime.utc_now()
-        |> live_api_tokens()
+        |> SeatTokens.live_api_tokens()
         |> where([t], t.id == ^uuid)
         |> Repo.exists?()
     end
   end
 
   def token_live?(_token), do: false
-
-  defp live_api_tokens(now) do
-    ApiToken
-    |> where([t], t.kind == "api" and is_nil(t.revoked_at))
-    |> where([t], is_nil(t.expires_at) or t.expires_at > ^now)
-    |> where([t], is_nil(t.seat_scope) or not is_nil(t.owner_user_id))
-  end
 
   @doc """
   Resolve a raw bearer to its `ApiToken` id, or nil.
@@ -974,7 +968,7 @@ defmodule Barkpark.Auth do
     force? = Keyword.get(opts, :force, false) == true
     expires_in_days = Keyword.get(opts, :expires_in_days)
 
-    with :ok <- refuse_scoped_rotation(actor),
+    with :ok <- SeatTokens.authorize_rotation(actor),
          :ok <- validate_grace(grace),
          :ok <- validate_expires_in_days(expires_in_days),
          uuid when is_binary(uuid) <- Repo.uuid_or_nil(token_id) || {:error, :not_found} do
@@ -1035,9 +1029,6 @@ defmodule Barkpark.Auth do
     end
   end
 
-  defp refuse_scoped_rotation(%ApiToken{seat_scope: "workspace_admin"}), do: {:error, :forbidden}
-  defp refuse_scoped_rotation(_actor), do: :ok
-
   defp validate_grace(g) when is_integer(g) and g >= 0 and g <= @rotation_max_grace, do: :ok
   defp validate_grace(_), do: {:error, :invalid_grace}
 
@@ -1048,12 +1039,9 @@ defmodule Barkpark.Auth do
   defp successor_expiry(%ApiToken{expires_at: exp}, nil, _now), do: {:ok, exp}
 
   defp successor_expiry(%ApiToken{} = old, days, now) do
-    class =
-      if old.seat_scope == "workspace_admin",
-        do: :workspace_admin,
-        else: TokenExpiry.class_for_permissions(old.permissions)
-
-    TokenExpiry.resolve(class, DateTime.add(now, days * 86_400, :second), now: now)
+    old
+    |> SeatTokens.expiry_class()
+    |> TokenExpiry.resolve(DateTime.add(now, days * 86_400, :second), now: now)
   end
 
   defp rotatable(%ApiToken{kind: "api", revoked_at: nil, expires_at: nil}, _now), do: :ok
@@ -1991,10 +1979,7 @@ defmodule Barkpark.Auth do
   end
 
   defp insert_token_with_membership(base, token_attrs, ws_id, permissions) do
-    role =
-      if token_attrs[:seat_scope] == "workspace_admin",
-        do: "admin",
-        else: TenancyAuth.role_for_permissions(permissions)
+    role = SeatTokens.membership_role(token_attrs[:seat_scope], permissions)
 
     Repo.transaction(fn ->
       with {:ok, token} <- insert_api_token(base, token_attrs),
@@ -2174,7 +2159,7 @@ defmodule Barkpark.Auth do
     role = Keyword.get(opts, :role, "member")
 
     with :ok <- authorize_pat_permissions(role, permissions),
-         :ok <- authorize_pat_seat(seat_scope, opts),
+         :ok <- SeatTokens.authorize_mint(seat_scope, opts),
          {:ok, expires_at} <- pat_expires_at(seat_scope, opts) do
       raw = @pat_token_prefix <> Base.url_encode64(:crypto.strong_rand_bytes(32), padding: false)
       ws_id = Keyword.get(opts, :workspace_id)
@@ -2279,22 +2264,7 @@ defmodule Barkpark.Auth do
     end
   end
 
-  defp authorize_pat_seat(nil, _opts), do: :ok
-
-  defp authorize_pat_seat("workspace_admin", opts) do
-    if TenancyAuth.workspace_admin?(opts[:owner_user_id], opts[:workspace_id], :user),
-      do: :ok,
-      else: {:error, :forbidden}
-  end
-
-  defp authorize_pat_seat(_seat_scope, _opts), do: {:error, :forbidden}
-
-  defp pat_expires_at("workspace_admin", opts) do
-    case opts[:expires_at] do
-      %DateTime{} = expiry -> TokenExpiry.resolve(:workspace_admin, expiry)
-      _ -> {:error, :expiry_required}
-    end
-  end
+  defp pat_expires_at("workspace_admin", opts), do: SeatTokens.mint_expiry(opts)
 
   # `:expires_at` (task-9d2cdfae246cc486) takes precedence when the caller
   # supplied one — resolved through the SAME TokenExpiry policy every other
