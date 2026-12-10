@@ -19,7 +19,8 @@ defmodule BarkparkWeb.MediaShareImportDropTest do
   the value, so a remap row could land with its fields shifted, in another
   workspace. Four layers close it, each proven here with the others off:
   `CopyText` refuses the member, the remap refuses a row whose field count is
-  not the member's, refuses rows written outside the destination, and strips
+  not the member's, refuses rows written outside the destination (by their
+  tenancy, or by a reference such as `revisions.document_id`), and strips
   links only from the rows it wrote.
   """
   use BarkparkWeb.ConnCase, async: false
@@ -246,6 +247,33 @@ defmodule BarkparkWeb.MediaShareImportDropTest do
       assert e.table == "mutation_events"
       assert e.details.fields == 15 and e.details.columns == 14
     end
+
+    # A shift that leaves the tenancy columns where they were and moves a
+    # reference column instead: `actor_user_id` ends in one backslash and one
+    # field is added after it, so Postgres reads `document_id` from the field
+    # after the one the remap rewrote, a document in the victim's workspace.
+    # The tenancy check alone passes it; the reference check refuses it.
+    test "the destination assert alone refuses a revision pointed at another workspace",
+         ctx do
+      accept_ambiguous()
+      layers_off(~w(field_count scoped_strip)a)
+      victim_doc = victim_document_id(ctx)
+      before = revisions_pointing_at(victim_doc)
+
+      e =
+        assert_refused(
+          ctx,
+          [member: :revisions],
+          DatasetRemapError,
+          "written_outside_destination"
+        )
+
+      assert e.table == "revisions"
+      assert e.details.count == 1
+
+      assert revisions_pointing_at(victim_doc) == before
+      assert revision_count(ctx.ws_b.id) == 0
+    end
   end
 
   test "put_back! matches the whole row, so a reused id does not carry the link",
@@ -294,6 +322,10 @@ defmodule BarkparkWeb.MediaShareImportDropTest do
   @event_cols ~w(id dataset type doc_id mutation rev previous_rev document inserted_at
                  workspace_id project_id dataset_id source plugin_managed)
 
+  @revision_cols ~w(id doc_id type dataset title status content action inserted_at
+                    workspace_id project_id dataset_id actor_user_id document_id rev
+                    actor_kind actor_id actor_label plugin_managed)
+
   defp accept_ambiguous,
     do: Application.put_env(:barkpark, :copy_text_accept_ambiguous_rows, true)
 
@@ -304,20 +336,25 @@ defmodule BarkparkWeb.MediaShareImportDropTest do
     {:ok, bundle} = WorkspaceBundle.export(ctx.ws_a.id, dataset: ctx.dataset)
     {manifest, dumps} = Archive.unpack(bundle)
 
-    entry = Enum.find(manifest["tables"], &(&1["name"] == "mutation_events"))
-    assert entry["columns"] == @event_cols
+    {table, cols, row} =
+      cond do
+        opts[:member] == :revisions -> {"revisions", @revision_cols, shifted_revision(ctx)}
+        opts[:extra_field] -> {"mutation_events", @event_cols, wide_event(ctx)}
+        true -> {"mutation_events", @event_cols, shifted_event(ctx)}
+      end
 
-    row = if opts[:extra_field], do: wide_event(ctx), else: shifted_event(ctx)
+    entry = Enum.find(manifest["tables"], &(&1["name"] == table))
+    assert entry["columns"] == cols
 
     manifest =
       Map.update!(manifest, "tables", fn tables ->
         Enum.map(tables, fn
-          %{"name" => "mutation_events"} = e -> Map.update!(e, "row_count", &(&1 + 1))
+          %{"name" => ^table} = e -> Map.update!(e, "row_count", &(&1 + 1))
           e -> e
         end)
       end)
 
-    dumps = Map.update(dumps, "mutation_events", row, &(&1 <> row))
+    dumps = Map.update(dumps, table, row, &(&1 <> row))
 
     WorkspaceBundle.import_bundle(repack(manifest, dumps),
       into_dataset: [workspace_id: ctx.ws_b.id, project_id: ctx.proj_b.id, slug: "dest-r3"]
@@ -348,6 +385,37 @@ defmodule BarkparkWeb.MediaShareImportDropTest do
         ["api", "f", "extra"],
       "\t"
     ) <> "\n"
+  end
+
+  # 20 fields to CopyText, 19 to Postgres. CopyText reads `document_id` (14)
+  # as NULL, so the remap leaves it NULL and rewrites the tenancy (10..12),
+  # which Postgres reads where CopyText does. Postgres joins 13 and 14 into
+  # `actor_user_id` and takes `document_id` from 15: the victim's document.
+  defp shifted_revision(ctx) do
+    Enum.join(
+      [Ecto.UUID.generate(), "folder-a", @type_name, ctx.dataset, "Folder", "published"] ++
+        ["{}", "publish", "2026-01-01 00:00:00", ctx.ws_a.id, ctx.scope[:project_id]] ++
+        [source_dataset_id(ctx), "u\\", "\\N", victim_document_id(ctx), "r1"] ++
+        ["\\N", "\\N", "\\N", "f"],
+      "\t"
+    ) <> "\n"
+  end
+
+  defp victim_document_id(ctx) do
+    Repo.query!(
+      "SELECT id::text FROM documents WHERE workspace_id = $1::text::uuid " <>
+        "AND doc_id = 'folder-v'",
+      [ctx.ws_v.id]
+    ).rows
+    |> List.flatten()
+    |> hd()
+  end
+
+  defp revisions_pointing_at(doc_id) do
+    [[n]] =
+      Repo.query!("SELECT count(*) FROM revisions WHERE document_id = $1::text::uuid", [doc_id]).rows
+
+    n
   end
 
   defp source_dataset_id(ctx) do

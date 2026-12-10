@@ -146,18 +146,38 @@ defmodule Barkpark.Tenancy.WorkspaceBundle.DatasetRemap do
   only as good as the split of each row into fields. A row Postgres splits
   differently lands its values in other columns: a crafted `mutation_events`
   row with backslash-tab fields landed in ANOTHER workspace, the rewritten
-  tenancy read as event fields. That hole predates #36451 (#28728, #20373);
-  three checks close it, each on its own:
+  tenancy read as event fields. That hole predates #36451 (#28728, #20373).
+  Three checks stand against it, and they do not cover the same shapes:
 
-    * `CopyText` refuses every field shape Postgres reads another way.
+    * `CopyText` refuses every shape it knows Postgres reads another way: a
+      raw carriage return, or a field ending in an odd number of
+      backslashes before a tab or a newline. Alone, it holds against those
+      shapes and no others.
     * Every row read must have exactly one field per column
-      (`field_count_mismatch`), so a split that differs anywhere fails here.
+      (`field_count_mismatch`). Alone, it holds against any split that
+      changes the field count, which every backslash-tab row Postgres would
+      load does: each one is a field here that Postgres joins to the next.
+      A shape that kept the count would pass it.
     * After the write, still inside the transaction, every row the remap
-      assigned an id to is looked up by that id and must carry the new
-      dataset's workspace, project, dataset and slug; edges must join two of
-      its documents; plugin state and exemptions are checked in their
-      staging tables before they are inserted (`written_outside_destination`).
-      The share-link strip after the write runs on the same ids.
+      assigned an id to is looked up by that id. It must carry the new
+      dataset's workspace, project, dataset and slug, and its reference
+      columns must point at rows the remap wrote: `revisions.document_id`
+      and `documents.current_revision_id` / `released_revision_id` (when not
+      NULL), and both ends of every edge. Plugin state and exemptions are
+      checked in their staging tables before they are inserted
+      (`written_outside_destination`). Alone, it refuses any split that
+      leaves one of those columns naming something outside the new dataset,
+      whichever field Postgres took it from: the tenancy (`mutation_events`
+      with backslash-tab fields) or a reference (`revisions` with
+      `actor_user_id` ending in a backslash and one extra field, so Postgres
+      takes `document_id` from the next field). A split that moves only
+      other columns lands inside the new dataset, with wrong values in
+      them; only the first two checks refuse that.
+
+  The share-link strip after the write is not a check: it runs on the same
+  ids, on the values Postgres parsed, and drops a share link from the
+  `documents`, `revisions` and `mutation_events` rows the remap wrote,
+  whichever of the checks above are on.
 
   Foreign keys stay enforced on the rewritten tables for the whole import, so a
   mapped id that does not exist in the target is a hard failure, not an orphan.
@@ -619,11 +639,13 @@ defmodule Barkpark.Tenancy.WorkspaceBundle.DatasetRemap do
   # Every row the remap writes under an id gets it here, so the rows can be
   # found by it after the write, wherever Postgres put them.
   defp build_id_maps(members) do
+    documents = fresh_ids(members["documents"])
+
     %{
-      documents: fresh_ids(members["documents"]),
+      documents: documents,
       revisions: fresh_ids(members["revisions"]),
-      content_edges: fresh_ids(members["content_edges"]),
-      task_edges: fresh_ids(members["task_edges"]),
+      content_edges: edge_ids(members["content_edges"], documents),
+      task_edges: edge_ids(members["task_edges"], documents),
       schema_definitions: fresh_ids(members["schema_definitions"])
     }
   end
@@ -633,6 +655,19 @@ defmodule Barkpark.Tenancy.WorkspaceBundle.DatasetRemap do
   defp fresh_ids(member) do
     id = col!(member, "id")
     member |> rows() |> Map.new(fn f -> {value(f, id), Ecto.UUID.generate()} end)
+  end
+
+  # Only the edges the remap writes: one whose source document is not bundled
+  # is dropped (`count_out_of_dataset!`), so it gets no id to be found by.
+  defp edge_ids(nil, _documents), do: %{}
+
+  defp edge_ids(member, documents) do
+    [id, from] = Enum.map(~w(id from_id), &col!(member, &1))
+
+    member
+    |> rows()
+    |> Stream.filter(&Map.has_key?(documents, value(&1, from)))
+    |> Map.new(fn f -> {value(f, id), Ecto.UUID.generate()} end)
   end
 
   # ── Guarded tables: refuse the source dataset's rows, drop everyone else's ──
@@ -1058,18 +1093,38 @@ defmodule Barkpark.Tenancy.WorkspaceBundle.DatasetRemap do
           do: outside!(table, length(ids) - found, "are not under the id the remap gave them")
       end
 
-      docs = Map.values(maps.documents)
-
-      for {table, ids} <- [
-            {"content_edges", Map.values(maps.content_edges)},
-            {"task_edges", Map.values(maps.task_edges)}
-          ],
-          ids != [] do
-        outside!(table, edge_counts!(table, ids, docs), "join a document outside the new dataset")
-      end
+      assert_references!(maps)
     end
 
     :ok
+  end
+
+  # The columns that point at other rows must point at rows this remap wrote:
+  # a shifted row can keep its tenancy and still point at another workspace's
+  # document or revision. `{column, nullable?}`: a NULL pointer is fine where
+  # the column allows one.
+  defp assert_references!(maps) do
+    docs = Map.values(maps.documents)
+    revs = Map.values(maps.revisions)
+    edge = [{"from_id", false}, {"to_id", false}]
+
+    for {table, ids, cols, targets, what} <- [
+          {"revisions", revs, [{"document_id", true}], docs,
+           "point at a document outside the new dataset"},
+          {"documents", docs, [{"current_revision_id", true}, {"released_revision_id", true}],
+           revs, "point at a revision outside the new dataset"},
+          {"content_edges", Map.values(maps.content_edges), edge, docs,
+           "join a document outside the new dataset"},
+          {"task_edges", Map.values(maps.task_edges), edge, docs,
+           "join a document outside the new dataset"}
+        ],
+        ids != [] do
+      [[found, outside]] = reference_counts!(table, ids, cols, targets)
+      outside!(table, outside, what)
+
+      if found != length(ids),
+        do: outside!(table, length(ids) - found, "are not under the id the remap gave them")
+    end
   end
 
   # `table` is one of the literal names in assert_destination!, never bundle
@@ -1087,16 +1142,20 @@ defmodule Barkpark.Tenancy.WorkspaceBundle.DatasetRemap do
     ).rows
   end
 
+  # `table` and the columns are the literals in assert_references!, never
+  # bundle input; the ids are bound parameters.
   # sobelow_skip ["SQL.Query"]
-  defp edge_counts!(table, ids, docs) do
-    [[n]] =
-      Repo.query!(
-        "SELECT count(*) FROM #{table} WHERE id = ANY($1::text[]::uuid[]) " <>
-          "AND NOT (from_id = ANY($2::text[]::uuid[]) AND to_id = ANY($2::text[]::uuid[]))",
-        [ids, docs]
-      ).rows
+  defp reference_counts!(table, ids, cols, targets) do
+    outside =
+      Enum.map_join(cols, " OR ", fn {col, nullable?} ->
+        "NOT coalesce(#{col} = ANY($2::text[]::uuid[]), #{nullable?})"
+      end)
 
-    n
+    Repo.query!(
+      "SELECT count(*), count(*) FILTER (WHERE #{outside}) " <>
+        "FROM #{table} WHERE id = ANY($1::text[]::uuid[])",
+      [ids, targets]
+    ).rows
   end
 
   defp outside!(_table, 0, _what), do: :ok
