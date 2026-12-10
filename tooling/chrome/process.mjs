@@ -63,7 +63,7 @@ function cleanupOnExit() {
       }
     } catch (error) {
       console.error(`Chrome cleanup failed for ${profile}: ${error.message}`);
-      process.exitCode ??= 1;
+      if (!process.exitCode) process.exitCode = 1;
     }
   }
 }
