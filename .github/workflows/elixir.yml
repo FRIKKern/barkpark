@@ -70,16 +70,15 @@ on:
     branches: [main]
 
 concurrency:
-  # One group per PUSH SHA on main, per REF everywhere else. GitHub keeps ONE
+  # One group per push SHA on main and per PR ref and head SHA. GitHub keeps ONE
   # not-yet-started run per group, so a shared main group meant every merge
   # evicted the previous main run before a runner picked it up — measured
   # 2026-09-02: 37 of 40 main runs since 10:27Z cancelled, 1 completed. A
   # per-sha group lets every main run complete; the cost is one run per merge,
-  # which is what this workflow already intends. PR refs keep superseding.
-  group: elixir-${{ github.ref == 'refs/heads/main' && github.sha || github.ref }}
-  # Cancel superseded PR runs, but NEVER cancel main: fast push cadence
-  # otherwise starves the suite (2026-06-10: 19 consecutive main runs
-  # cancelled, zero completions all day).
+  # which is what this workflow already intends. The sweep cancels older PR heads.
+  group: elixir-${{ github.ref == 'refs/heads/main' && github.sha || format('{0}-{1}', github.ref, github.event.pull_request.head.sha) }}
+  # Cancel competing runs of the same PR head. Cancelling main runs under fast
+  # push cadence starved the suite on 2026-06-10 (19 cancellations, zero completions).
   #
   # WHAT THIS GUARD DOES NOT BUY, MEASURED 2026-08-23 (hg-pending-run-collapse).
   # `cancel-in-progress: false` suppresses ACTIVE cancellation of a main run

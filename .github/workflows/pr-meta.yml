@@ -561,6 +561,10 @@ jobs:
         if: ${{ !cancelled() && steps.setup.outcome == 'success' && github.event_name == 'pull_request' }}
         run: bash scripts/pr-task-gate.test.sh
 
+      - name: Self-test PR concurrency and the superseded-run sweep
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' && github.event_name == 'pull_request' }}
+        run: bash scripts/supersede-sweep.test.sh
+
       # ── Required contexts cannot conclude cancelled, from required-checks-drift.yml
       # The scan is a single PyYAML pass over .github/workflows. It must run on
       # every pull request: the hazard it forbids arrives by editing a

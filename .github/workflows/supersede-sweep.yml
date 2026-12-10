@@ -1,0 +1,73 @@
+name: supersede-sweep
+
+on:
+  pull_request:
+    types: [synchronize]
+
+permissions:
+  actions: write
+  pull-requests: read
+
+jobs:
+  sweep:
+    name: Cancel superseded PR runs
+    if: github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Sweep Elixir, Cloud, and Console runs
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          HEAD_BRANCH: ${{ github.event.pull_request.head.ref }}
+        run: |
+          set -euo pipefail
+
+          retry() {
+            local output delay
+            for delay in 1 2 4; do
+              if output=$("$@"); then
+                printf '%s' "$output"
+                return 0
+              fi
+              sleep "$delay"
+            done
+            "$@"
+          }
+
+          cancel_if_superseded() {
+            local run_id=$1 run_sha=$2 live_head
+            live_head=$(gh api "repos/$REPO/pulls/$PR_NUMBER" --jq .head.sha) || return 1
+            if [[ ! "$live_head" =~ ^[0-9a-f]{40}$ ]]; then
+              echo "Could not determine the live head of PR $PR_NUMBER" >&2
+              return 1
+            fi
+            if [[ "$run_sha" == "$live_head" ]]; then
+              return 0
+            fi
+
+            local run_path="repos/$REPO/actions/runs/$run_id" status
+            if gh api --method POST "$run_path/cancel"; then
+              echo "Requested cancellation of run $run_id at $run_sha" >&2
+            else
+              # A run can finish between listing it and requesting cancellation.
+              status=$(gh api "$run_path" --jq .status) || return 1
+              [[ "$status" == completed ]]
+            fi
+          }
+
+          for workflow in elixir.yml cloud.yml console-harness.yml; do
+            for status in queued in_progress; do
+              # List first so a newly created run cannot be compared with an earlier head read.
+              runs=$(retry gh api --paginate --method GET "repos/$REPO/actions/workflows/$workflow/runs" \
+                -f branch="$HEAD_BRANCH" -f event=pull_request -f status="$status" -F per_page=100 \
+                --jq '.workflow_runs[] | [.id, .head_sha, .head_repository.full_name] | @tsv')
+              while IFS=$'\t' read -r run_id run_sha head_repo; do
+                if [[ "$head_repo" == "$REPO" ]]; then
+                  retry cancel_if_superseded "$run_id" "$run_sha"
+                fi
+              done <<< "$runs"
+            done
+          done
