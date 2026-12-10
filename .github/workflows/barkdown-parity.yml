@@ -77,7 +77,12 @@ jobs:
           while IFS= read -r -d '' path; do
             case "$path" in
               api/priv/static/assets/bp-paper-editor*/*) ;; # The bundle glob matches direct children only.
-              api/assets/paper-editor/*|api/priv/static/assets/bp-paper-editor*|api/lib/barkpark/portable_doc/*|.github/workflows/barkdown-parity.yml)
+              # Cover the package, live reader, and every tracked sink that sync-barkpark checks.
+              api/assets/paper-editor/*|api/assets/paper-surface/*|api/lib/barkpark/portable_doc/*|\
+              api/priv/static/assets/bp-paper-editor*|api/priv/static/assets/bp-paper-code.js|\
+              api/priv/static/assets/bp-paper-surface.css|api/priv/static/assets/bp-paper-mermaid.js|\
+              web/public/bp-paper-editor.bundle.js|web/public/assets/bp-paper-editor.css|\
+              .github/workflows/barkdown-parity.yml)
                 parity=true
                 break
                 ;;
