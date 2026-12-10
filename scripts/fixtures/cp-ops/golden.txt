@@ -208,11 +208,11 @@ root@guerrilla.example.invalid
 --- argv[2]
 -o
 --- argv[3]
-StrictHostKeyChecking=accept-new
+StrictHostKeyChecking=yes
 --- argv[4]
 -o
 --- argv[5]
-UserKnownHostsFile=/tmp/known
+UserKnownHostsFile=deploy/known_hosts
 --- argv[6]
 root@guerrilla.example.invalid
 --- argv[7]
