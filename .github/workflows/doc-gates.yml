@@ -1439,7 +1439,7 @@ jobs:
       # then asserts a clean file (static singleton + ~p verified route) passes.
       # Plants nothing in the tree.
       # ADVISORY, stated where the merge carries it: this job publishes the
-      # "Doc budgets + anchors" check, which is NOT one of main's four required
+      # "Doc budgets + anchors" check, which is NOT one of main's required
       # contexts (.github/required-checks.json). Every tripwire wired here
       # re-earns its verdict on every run, and none of them can block a merge.
       # Promotion to a required context is a separate, human-gated item.
@@ -1475,7 +1475,7 @@ jobs:
       # two skipped it. Without it, an edit that blinded the detector would keep
       # reporting a clean web/ tree. Plants nothing in the tree.
       # ADVISORY, stated where the merge carries it: this job publishes the
-      # "Doc budgets + anchors" check, which is NOT one of main's four required
+      # "Doc budgets + anchors" check, which is NOT one of main's required
       # contexts (.github/required-checks.json). Every tripwire wired here
       # re-earns its verdict on every run, and none of them can block a merge.
       # Promotion to a required context is a separate, human-gated item.
@@ -1625,7 +1625,7 @@ jobs:
       # REDs on a planted fail-open + by-PK read, planting nothing in the tree,
       # and guards the scanner against a future edit that weakens it.
       # ADVISORY, stated where the merge carries it: this job publishes the
-      # "Doc budgets + anchors" check, which is NOT one of main's four required
+      # "Doc budgets + anchors" check, which is NOT one of main's required
       # contexts (.github/required-checks.json). Every tripwire wired here
       # re-earns its verdict on every run, and none of them can block a merge.
       # Promotion to a required context is a separate, human-gated item.

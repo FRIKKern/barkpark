@@ -38,6 +38,7 @@ defmodule BarkparkWeb.Components.Fields.ArrayField do
     ArrayStringRow,
     CodelistField,
     CompositeField,
+    DomId,
     LocalizedTextField,
     ObjectForm,
     TagsField
@@ -53,7 +54,7 @@ defmodule BarkparkWeb.Components.Fields.ArrayField do
   attr :warnings, :map, default: %{}
   attr :on_change, :string, default: nil
   attr :switch_doc, :string, default: nil
-  attr :switch_id_base, :list, default: []
+  attr :id_segments, :list, default: []
   attr :on_reorder, :string, default: "array_op"
   attr :plugin_name, :string, default: "core"
   attr :path, :string, default: ""
@@ -130,7 +131,7 @@ defmodule BarkparkWeb.Components.Fields.ArrayField do
         typed_rows(assigns, types, assigns[:value] || [], path, item_path(assigns, path))
       )
       |> Map.put(:members, member_choices(assigns.field, types))
-      |> Map.put(:dom_id, "bp-array-" <> sanitize_id("#{assigns.field.name}#{path}"))
+      |> then(&Map.put(&1, :dom_id, array_dom_id(&1)))
 
     ~H"""
     <fieldset class="bp-field bp-field-array" data-field-type="arrayOf" data-typed-array
@@ -165,7 +166,7 @@ defmodule BarkparkWeb.Components.Fields.ArrayField do
                   api_token_raw: assigns[:api_token_raw] || "",
                   root: assigns[:root],
                   switch_doc: assigns[:switch_doc],
-                  switch_id_base: row.switch_id_base,
+                  id_segments: row.id_segments,
                   row_mounts: assigns[:row_mounts] || %{}
                 })
               }
@@ -241,14 +242,13 @@ defmodule BarkparkWeb.Components.Fields.ArrayField do
   defp typed_members?(_field), do: false
 
   defp read_only_list(assigns) do
-    path = Map.get(assigns, :path, "")
-
     assigns =
       assigns
       |> Map.put_new(:id_base, nil)
+      |> Map.put_new(:path, "")
       |> Map.put(:title, title_for(assigns.field))
       |> Map.put(:description, CompositeField.description_for(assigns.field))
-      |> Map.put(:dom_id, "bp-array-" <> sanitize_id("#{assigns.field.name}#{path}"))
+      |> then(&Map.put(&1, :dom_id, array_dom_id(&1)))
       |> Map.put(:items, assigns[:value] |> ticked() |> Enum.map(&item_text/1))
 
     ~H"""
@@ -296,7 +296,7 @@ defmodule BarkparkWeb.Components.Fields.ArrayField do
       |> Map.put(:title, title_for(assigns.field))
       |> Map.put(:description, CompositeField.description_for(assigns.field))
       |> Map.put(:path, path)
-      |> Map.put(:dom_id, "bp-array-" <> sanitize_id("#{assigns.field.name}#{path}"))
+      |> then(&Map.put(&1, :dom_id, array_dom_id(&1)))
       |> Map.put(:options, Enum.map(options, &Map.put(&1, :checked, &1.value in values)))
       |> Map.put(:unknown, values |> Enum.reject(&(&1 in known or &1 == "")) |> Enum.uniq())
       |> Map.put(:grid, select_layout(assigns.field) == "grid")
@@ -438,7 +438,7 @@ defmodule BarkparkWeb.Components.Fields.ArrayField do
 
     ~H"""
     <fieldset class="bp-field bp-field-array" data-field-type="arrayOf"
-              id={"bp-array-" <> sanitize_id("#{@field.name}#{@path}")}
+              id={array_dom_id(assigns)}
               data-field-name={@field.name} data-ordered={@ordered? && "true"}
               data-array-path={@desk_rows? && @path} data-desk-items={@desk_rows?}>
       <legend class="bp-field-title">
@@ -520,7 +520,7 @@ defmodule BarkparkWeb.Components.Fields.ArrayField do
             object item it adds opens in its dialog (`open`). --%>
       <ArrayItemMenu.add_menu
         :if={@typing}
-        id={"bp-array-" <> sanitize_id("#{@field.name}#{@path}") <> "-add"}
+        id={array_dom_id(assigns) <> "-add"}
         types={@typing.types}
         field={@field.name}
         path={@path}
@@ -614,7 +614,7 @@ defmodule BarkparkWeb.Components.Fields.ArrayField do
           finding: row_findings?(assigns, idx),
           row_id:
             item_row_id(
-              assigns.field.name,
+              assigns,
               item_path(assigns, assigns.path),
               idx,
               row_value,
@@ -645,7 +645,7 @@ defmodule BarkparkWeb.Components.Fields.ArrayField do
           finding: false,
           row_id:
             item_row_id(
-              assigns.field.name,
+              assigns,
               item_path(assigns, assigns.path),
               idx,
               row_value,
@@ -679,7 +679,7 @@ defmodule BarkparkWeb.Components.Fields.ArrayField do
           path: row_path,
           readonly: assigns.readonly,
           switch_doc: assigns[:switch_doc],
-          switch_id_base: switch_id_base(assigns, row_value, Map.get(assigns, :dup_keys, %{})),
+          id_segments: row_id_segments(assigns, row_value, idx, Map.get(assigns, :dup_keys, %{})),
           target: Map.get(assigns, :target)
         })
 
@@ -819,7 +819,7 @@ defmodule BarkparkWeb.Components.Fields.ArrayField do
       api_token_raw: assigns[:api_token_raw] || "",
       root: assigns[:root],
       switch_doc: assigns[:switch_doc],
-      switch_id_base: switch_id_base(assigns, row_value, Map.get(assigns, :dup_keys, %{})),
+      id_segments: row_id_segments(assigns, row_value, idx, Map.get(assigns, :dup_keys, %{})),
       row_mounts: assigns[:row_mounts] || %{},
       on_reorder: assigns[:on_reorder] || "array_op",
       target: assigns[:target]
@@ -834,8 +834,7 @@ defmodule BarkparkWeb.Components.Fields.ArrayField do
 
     ArrayItemDialog.row(%{
       stem: stem,
-      row_id:
-        item_row_id(assigns.field.name, item_path(assigns, assigns.path), idx, row_value, dupes),
+      row_id: item_row_id(assigns, item_path(assigns, assigns.path), idx, row_value, dupes),
       idx: idx,
       key: row_key(row_value),
       count: length(assigns.rows),
@@ -895,7 +894,7 @@ defmodule BarkparkWeb.Components.Fields.ArrayField do
       input_name: "#{assigns.path}[#{idx}]",
       value: value,
       target: target,
-      link: ref_open(link, id, target, stem),
+      link: ref_open(link, id, target, item_stem(assigns.field.name, row_value, idx, dupes)),
       types: ref_types(item),
       search: if(value == "", do: render_element(assigns, row_value, idx)),
       readonly: assigns.readonly,
@@ -981,18 +980,32 @@ defmodule BarkparkWeb.Components.Fields.ArrayField do
     end
   end
 
-  # A nested list distinguishes a row key from a field name. An ambiguous
-  # row makes the whole path unstable.
-  defp switch_id_base(assigns, row, dupes) do
-    case {Map.get(assigns, :switch_id_base, []), unique_row_key(row, dupes)} do
+  defp row_id_segments(assigns, row, idx, dupes) do
+    row_id_segments(Map.get(assigns, :id_segments, []), unique_row_key(row, dupes), idx)
+  end
+
+  # An index still identifies a container but cannot identify a pending switch.
+  defp row_id_segments(segments, key, idx) do
+    case {segments, key} do
       {[], key} when is_binary(key) -> []
-      {parents, key} when is_list(parents) and is_binary(key) -> [[key] | parents]
+      {[_ | _] = base, nil} -> [idx | base]
+      {[_ | _] = base, key} -> [[key] | base]
       _ -> nil
     end
   end
 
-  defp help_id(assigns),
-    do: "bp-array-" <> sanitize_id("#{assigns.field.name}#{assigns.path}") <> "-dnd-help"
+  defp help_id(assigns), do: array_dom_id(assigns) <> "-dnd-help"
+
+  defp array_dom_id(assigns) do
+    segments = array_id_segments(assigns)
+
+    if DomId.dotted?(segments),
+      do: "bp-array-:" <> DomId.encode(DomId.identity(segments)),
+      else: "bp-array-" <> sanitize_id("#{assigns.field.name}#{assigns.path}")
+  end
+
+  defp array_id_segments(%{id_segments: [_ | _] = segments}), do: segments
+  defp array_id_segments(_assigns), do: []
 
   # The desk draws an object array's rows as items (`ArrayItemDialog`); the
   # old Studio, and an array of anything else, keeps its rows.
@@ -1236,13 +1249,21 @@ defmodule BarkparkWeb.Components.Fields.ArrayField do
   # row shares, keeps its index id: two elements never share an id. `path`
   # names each outer row by its key too (`item_path/2`), so an inner item
   # keeps its id when another editor moves the outer rows.
-  defp item_row_id(field_name, path, idx, row, dupes) do
-    case unique_row_key(row, dupes) do
-      nil ->
-        "bp-item-" <> sanitize_id("#{field_name}#{path}[#{idx}]")
+  defp item_row_id(assigns, path, idx, row, dupes) do
+    segments = array_id_segments(assigns)
+    key = unique_row_key(row, dupes)
+    field_name = assigns.field.name
+
+    cond do
+      DomId.dotted?(segments) ->
+        identity = DomId.identity(row_id_segments(segments, key, idx))
+        "bp-item-:" <> DomId.encode(identity)
 
       key ->
         "bp-item-" <> sanitize_id("#{field_name}#{path}") <> "-k-" <> sanitize_id(key)
+
+      true ->
+        "bp-item-" <> sanitize_id("#{field_name}#{path}[#{idx}]")
     end
   end
 
@@ -1452,7 +1473,7 @@ defmodule BarkparkWeb.Components.Fields.ArrayField do
   defp leaf_display(v) when is_number(v) or is_boolean(v) or is_atom(v), do: to_string(v)
   defp leaf_display(v), do: Jason.encode!(v)
 
-  defp typed_rows(%{field: field} = assigns, types, value, path, id_path) when is_list(value) do
+  defp typed_rows(assigns, types, value, path, id_path) when is_list(value) do
     dupes = dup_keys(value)
     ctx = preview_ctx(assigns)
 
@@ -1473,8 +1494,8 @@ defmodule BarkparkWeb.Components.Fields.ArrayField do
         value: row_map,
         path: row_path,
         preview: %{preview | title: typed_title(member, row_map, preview.title)},
-        row_id: item_row_id(field.name, id_path, idx, row_map, dupes),
-        switch_id_base: switch_id_base(assigns, row_map, dupes),
+        row_id: item_row_id(assigns, id_path, idx, row_map, dupes),
+        id_segments: row_id_segments(assigns, row_map, idx, dupes),
         fresh?: fresh_row?(member, row_map)
       }
     end)

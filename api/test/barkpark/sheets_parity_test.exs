@@ -755,7 +755,7 @@ defmodule Barkpark.SheetsParityTest do
   #     `Task:` trailer and carries no test of any kind.
   #
   # .github/required-checks.json is therefore UNCHANGED by this remedy — no new
-  # rendered context name, and the required set stays exactly four.
+  # rendered context name, and this test adds no required context.
   test "the @barkpark/react ERROR_VALUES mirror equals Engine.error_values/0" do
     codes =
       Path.expand("../../../js/packages/react/src/blocks/sheet.ts", __DIR__)

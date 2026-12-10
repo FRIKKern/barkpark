@@ -341,7 +341,7 @@ jobs:
       # source with no breaker.
       #
       # SAFE HERE FOR THE SAME REASON THE OTHER NINE JOBS ARE: this job is NOT a
-      # required context (required-checks-floor.sh guards those four names and
+      # required context (required-checks-floor.sh guards the reference roster and
       # main-red-breaker.sh's harness asserts it names none of them), the
       # check-run name is unchanged, and on push:main the breaker never
       # forgives — main's own red stays main's red.

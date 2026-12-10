@@ -193,7 +193,7 @@ set -euo pipefail
 # .github/workflows/*.yml for the EXCLUDED-reachability arms — and red when a
 # member ARRIVES unrostered. With only the harness and the module as rows, that
 # red could never land on the PR that caused it: it landed on main's tip hours
-# after the merge, on a check that is not one of the four required contexts, so
+# after the merge, on a check that is not one of the required contexts, so
 # it blocked nothing and belonged to nobody. THREE rows closed three instances
 # of it (task-8f0f6512cd9d0055, task-64853e8025db5ab9, task-3f76bb5b8bcc15f8)
 # before anyone dispatched the check at the population it guards.

@@ -13,7 +13,7 @@
 # including the queue-comparison assertion, which is the one most likely to be
 # written so it can only pass.
 #
-# THE BASE FIXTURE IS DERIVED, NEVER TYPED. The four required context names and
+# THE BASE FIXTURE IS DERIVED, NEVER TYPED. The required context names and
 # their producing workflow files are read out of the committed spec and the real
 # .github/workflows tree at build time. A context that is renamed or a job that
 # moves file therefore changes these fixtures too — the harness cannot drift
@@ -59,7 +59,7 @@ run_census() { # <fixture dir> [extra args…]
 }
 
 # ═══ 0. the base fixture — a head on which the census must find nothing ══════
-section "0. the base fixture: four required contexts, all rendered, nothing stale"
+section "0. the base fixture: every required context rendered, nothing stale"
 
 # Plain array + `while read`, never `mapfile`: this harness must run on stock
 # macOS bash 3.2 as well as on CI's bash 5, and a builder who cannot run the
@@ -1378,7 +1378,7 @@ cad_fires() { # <label> <canary> <expected finding substring>
   fi
 }
 C7A="$TMP/canary-drop-producer.yml"
-sed 's/workflows: \[elixir, cloud, console-harness, pr-task-gate\]/workflows: [elixir, cloud, console-harness]/' "$WF" > "$C7A"
+sed '/^[[:space:]]*workflows: /s/, pr-task-gate\]/]/' "$WF" > "$C7A"
 cad_fires "7.9 [mutation] a producer dropped from the event leg (pr-task-gate — the #16709 case)" "$C7A" "EVENT LEG != SPEC PRODUCERS"
 C7B="$TMP/canary-no-wr.yml"
 awk '/^  workflow_run:/ {skip=1; next} skip && /^  [a-z_]+:/ {skip=0} skip && /^    / {next} {skip=0; print}' "$WF" > "$C7B"

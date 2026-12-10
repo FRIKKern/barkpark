@@ -319,7 +319,7 @@ refusal_advice() {
       ;;
     DIRTY)
       printf 'CONFLICTING. GitHub cannot create the merge commit: this head and the base touch the same\n'
-      printf 'lines. This is NOT a finding about the required contexts — they can be 4/4 green and this\n'
+      printf 'lines. This is NOT a finding about the required contexts — they can all be green and this\n'
       printf 'still refuses (measured 2026-09-11 on #17612: green at 03:56Z, a sibling landed, dirty by\n'
       printf '04:05Z). Waiting will never clear it; only a rebase will.\n'
       printf 'RESOLVE: rebase the PR BRANCH onto origin/main IN ITS OWN WORKTREE, then re-push:\n'
@@ -697,8 +697,8 @@ sigpipe_refuse_or_override() { # $1 = html_url  $2 = changed-file list
   {
     echo "bp-merge: REFUSED — SIGPIPE SCAN RED: '$SIGPIPE_CHECK_NAME' concluded FAILURE on $HEAD_SHA."
     echo "          This PR touches a path the scanner reads, and the scan on THIS HEAD is red."
-    echo "          It is ADVISORY on GitHub, so it is not in the required four and the PR can read"
-    echo "          4/4 green while carrying this. That is exactly how #19748, #19772 and #19794"
+    echo "          It is ADVISORY on GitHub and all required checks can be green while it is red."
+    echo "          That is how #19748, #19772 and #19794"
     echo "          merged with the defect on their own heads. The merge verb reads it; the"
     echo "          required set does not."
     echo "          RUN: ${url:-<no run url>}"
@@ -802,8 +802,8 @@ preflight_sigpipe() {
 # `scripts/main-red-hold.sh` records a red that REPRODUCES on a clean checkout
 # of main, with an owner and a per-tree scope, in .github/main-red-holds.json.
 # Until this block existed the registry was ADVISORY everywhere: pr-meta.yml
-# runs `check` and annotates, but that workflow is not in the required four
-# (Cloud gate / Console gate / Elixir gate / PR references an active task) and
+# runs `check` and annotates, but that workflow is outside the required set
+# in .github/required-checks.json and
 # CANNOT be, because a paths-filtered workflow emits no check run on a
 # non-matching PR and a required context that never renders deadlocks the
 # branch forever. Widening the required set is the wrong fix and was rejected
@@ -1036,7 +1036,7 @@ preflight_label_hold() {
          echo "          ${out#*	}"
          echo "          A hold label is a HUMAN'S DELIBERATE STOP on this PR, and it is not a note:"
          echo "          it is the only thing standing between an owner-held change and main. The PR"
-         echo "          may be 4/4 green; this refusal says nothing about its checks."
+         echo "          may be green on all required checks; this refusal says nothing about its checks."
          echo "          There is no override flag. The door is one visible, deliberate command:"
          echo "            gh pr edit $PR_NUMBER --remove-label $BP_MERGE_LABEL_HOLD"
          echo "          Ask whoever applied it FIRST — read the PR's timeline for who and why."

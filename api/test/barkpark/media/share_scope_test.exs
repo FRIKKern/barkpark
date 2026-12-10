@@ -258,9 +258,12 @@ defmodule Barkpark.Media.Storage.ShareScopeTest do
     assert {:ok, %{token: token}} = Share.create(id, @dataset, scope)
     assert %{"token" => ^token, "enabled" => true} = share_link(raw_collection(id, ws.id))
     refute raw_collection(draft_id, ws.id)
+
+    assert [%{action: "publish"} | _] =
+             Content.list_revisions(id, @collection_type, @dataset, scope)
   end
 
-  test "a refused share leaves no token-bearing fork and preserves an existing draft" do
+  test "sharing and revoking a published collection preserve its pending edits" do
     ws = create_workspace!()
     proj = create_project!(ws)
     scope = [workspace_id: ws.id, project_id: proj.id]
@@ -276,7 +279,11 @@ defmodule Barkpark.Media.Storage.ShareScopeTest do
     assert {:ok, _} =
              Content.upsert_document(
                @collection_type,
-               %{"doc_id" => id, "title" => "Unpublished title", "content" => published.content},
+               %{
+                 "doc_id" => id,
+                 "title" => "Unpublished title",
+                 "content" => Map.put(published.content, "description", "Pending description")
+               },
                @dataset,
                scope
              )
@@ -286,10 +293,63 @@ defmodule Barkpark.Media.Storage.ShareScopeTest do
     assert raw_collection(draft_id, ws.id) == original
     refute share_link(raw_collection(id, ws.id))
 
+    revisions = Content.list_revisions(id, @collection_type, @dataset, scope)
     assert {:ok, %{token: token}} = share.()
     assert {:ok, %{doc_id: ^id}} = Share.resolve(token, @dataset)
-    refute raw_collection(draft_id, ws.id)
+    assert %Document{} = draft = raw_collection(draft_id, ws.id)
+    assert draft.id == original.id
+    assert draft.title == original.title
+    assert Map.delete(draft.content, "shareLink") == original.content
+    assert %{"token" => ^token, "enabled" => true} = share_link(draft)
+    assert share_link(draft) == share_link(raw_collection(id, ws.id))
+
+    assert [%{action: "update"}, %{action: "publish"} | ^revisions] =
+             after_share = Content.list_revisions(id, @collection_type, @dataset, scope)
+
+    assert {:ok, revoked} = Share.revoke(id, @dataset, scope)
+    assert {:error, :expired} = Share.resolve(token, @dataset)
+    assert %Document{} = draft = raw_collection(draft_id, ws.id)
+    assert draft.id == original.id
+    assert draft.title == original.title
+    assert Map.delete(draft.content, "shareLink") == original.content
+    assert %{"token" => ^token, "enabled" => false} = share_link(draft)
+    assert share_link(draft) == share_link(revoked)
+
+    assert [%{action: "update"}, %{action: "publish"} | ^after_share] =
+             Content.list_revisions(id, @collection_type, @dataset, scope)
   end
+
+  test "a refusal to update the draft share link rolls back the published share" do
+    ws = create_workspace!()
+    proj = create_project!(ws)
+    scope = [workspace_id: ws.id, project_id: proj.id]
+    id = "col-refused-draft-sync"
+    draft_id = create_collection!(ws, proj, id, "Published title")
+    assert {:ok, _} = Content.publish_document(id, @collection_type, @dataset, scope)
+    assert ^draft_id = create_collection!(ws, proj, id, "Reject share link update")
+
+    published = raw_collection(id, ws.id)
+    draft = raw_collection(draft_id, ws.id)
+    revisions = Content.list_revisions(id, @collection_type, @dataset, scope)
+
+    assert {:error, {:halted, "test draft update refusal"}} =
+             Barkpark.PluginEnv.run_with([__MODULE__], fn ->
+               Share.create(id, @dataset, scope)
+             end)
+
+    assert raw_collection(id, ws.id) == published
+    assert raw_collection(draft_id, ws.id) == draft
+    assert Content.list_revisions(id, @collection_type, @dataset, scope) == revisions
+  end
+
+  @doc false
+  def lifecycle_hooks, do: %{before_save: [&__MODULE__.refuse_draft_share_link/1]}
+
+  @doc false
+  def refuse_draft_share_link(%{doc: %{"title" => "Reject share link update"}}),
+    do: {:halt, "test draft update refusal"}
+
+  def refuse_draft_share_link(_payload), do: :ok
 
   describe "EXPIRY — a share link whose expiresAt is in the past is refused" do
     # WHY THE FIXTURE IS WRITTEN BY HAND. `Share.create/3` only ever mints
@@ -372,6 +432,7 @@ defmodule Barkpark.Media.Storage.ShareScopeTest do
       assert is_binary(token)
       assert share_url =~ token
       assert %{"enabled" => true, "token" => ^token} = share_link(raw_collection(doc_id, ws.id))
+      assert {:ok, %{doc_id: ^doc_id}} = Share.resolve(token, @dataset)
 
       assert {:ok, %Document{}} =
                Share.revoke(doc_id, @dataset, workspace_id: ws.id, project_id: proj.id)

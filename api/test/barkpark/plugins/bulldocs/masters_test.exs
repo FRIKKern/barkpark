@@ -127,6 +127,41 @@ defmodule Barkpark.Plugins.Bulldocs.MastersTest do
                Content.get_document(Content.draft_id(id), "paper_master", @dataset, scope)
     end
 
+    test "a master draft created after the id check survives the refused save", ctx do
+      {slug, paper} =
+        seed_paper!([@section], workspace_id: ctx.ws.id, project_id: ctx.project.id)
+
+      scope = scope_opts(paper)
+      id = "pending-master"
+      draft_id = Content.draft_id(id)
+
+      authorize = fn "paper_master", ^id ->
+        assert {:ok, _} =
+                 Content.create_document(
+                   "paper_master",
+                   %{"doc_id" => id, "title" => "Pending master"},
+                   @dataset,
+                   scope
+                 )
+
+        assert {:ok, original} = Content.get_document(draft_id, "paper_master", @dataset, scope)
+        send(self(), {:seeded_draft, original})
+        true
+      end
+
+      assert {:error, :doc_id_taken} =
+               Masters.save_master(
+                 slug,
+                 "sec",
+                 @dataset,
+                 [doc_id: id, authorize: authorize] ++ scope
+               )
+
+      assert_received {:seeded_draft, original}
+      assert {:ok, ^original} = Content.get_document(draft_id, "paper_master", @dataset, scope)
+      assert {:error, :not_found} = Content.get_document(id, "paper_master", @dataset, scope)
+    end
+
     test "saves a nested element and a widget, refuses locked and unknown nodes", ctx do
       {slug, paper} =
         seed_paper!([@section], workspace_id: ctx.ws.id, project_id: ctx.project.id)

@@ -2237,13 +2237,35 @@ defmodule Barkpark.Auth do
 
   def touch_last_used(_), do: :ok
 
-  @doc "The highest PAT permission set the given built-in role may mint."
+  @doc """
+  The MAXIMUM PAT permission tier `role` may mint — the same
+  `@pat_admin_roles` / allowed-permissions split `authorize_pat_permissions/2`
+  gates on, exposed so a caller (the session-gated self-mint) can DERIVE the
+  permission set from the caller's REAL workspace role instead of a hardcoded
+  literal, without duplicating the role/permission mapping. `owner`/`admin`
+  get `#{inspect(@pat_allowed_elevated_permissions)}`; every other role
+  (including `nil` — no membership resolved) gets
+  `#{inspect(@pat_allowed_member_permissions)}`, mirroring
+  `@pat_allowed_member_permissions`'s deliberate member cap.
+
+  NO ROLE REACHES `"admin"` (ruling 2026-09-02). A workspace role is a
+  WORKSPACE fact; the `"admin"` permission is the INSTANCE-wide bit
+  `RequireAdmin` checks before the seat. Mapping one onto the other is the
+  escalation this cap closes — an owner of any workspace, including one they
+  created a second ago, otherwise walked out of this function holding the
+  instance. Workspace-admin authority is `Tenancy.Auth.workspace_admin?/2`
+  (the membership role), not a token permission.
+  """
   @spec max_pat_permissions_for_role(String.t() | nil) :: [String.t()]
   def max_pat_permissions_for_role(role) when role in @pat_admin_roles,
     do: @pat_allowed_elevated_permissions
 
   def max_pat_permissions_for_role(_role), do: @pat_allowed_member_permissions
 
+  # Gate the requested permission set against the minter's workspace role. The
+  # elevated set tops out at `write`, so an explicitly-requested `["admin"]` is
+  # `{:error, :forbidden}` at EVERY role — this is the same allowed set
+  # `max_pat_permissions_for_role/1` publishes, never a second opinion.
   defp authorize_pat_permissions(role, permissions) do
     allowed =
       if role in @pat_admin_roles,
@@ -2274,7 +2296,12 @@ defmodule Barkpark.Auth do
     end
   end
 
-  # An explicit expiry takes precedence over the PAT's 30-day TTL default.
+  # `:expires_at` (task-9d2cdfae246cc486) takes precedence when the caller
+  # supplied one — resolved through the SAME TokenExpiry policy every other
+  # mint route uses, so it is capped (REFUSED over the :api max, never
+  # clamped) exactly like them. Absent, falls through to the pre-existing
+  # :ttl-based 30-day default, byte-identical to every caller before this
+  # option existed (none of them pass :expires_at).
   defp pat_expires_at(nil, opts) do
     case Keyword.fetch(opts, :expires_at) do
       {:ok, request} -> TokenExpiry.resolve(:api, request)

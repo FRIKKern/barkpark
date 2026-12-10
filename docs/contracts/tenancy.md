@@ -41,6 +41,7 @@ Roles live on `workspace_memberships.role`: owner, admin, member, contributor, o
 a custom role. Contributors write drafts only (`Auth.publish_refused?/2`).
 `Tenancy.Auth.workspace_admin?/2` checks the seat. Owned tokens without the
 global `admin` permission also require an admin owner in that workspace.
+A globally-privileged token added elsewhere is a `member` there, **not** admin.
 `create_membership/4` defaults to member. Workspace creation grants owner.
 A PAT marked `workspace_admin` holds one seat in its bound workspace, capped
 at admin. Seated members can read valid roles at `GET …/v1/workspace/roles`.
