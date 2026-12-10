@@ -1,12 +1,9 @@
 <!-- doc-tier: agent | canonical-for: core-auth-model | budget: 4000tok -->
 # User accounts, sessions, MFA, encryption & visibility
 
-The **core-auth model**: first-class user accounts (distinct from `api_tokens`),
-login sessions, multi-factor auth, field encryption-at-rest, per-field
-visibility redaction, and row ownership. Additive and opt-in — with no
-encrypted/private/owner-scoped fields declared, read/write behaviour is
-byte-identical to a tokens-only Barkpark. API-token auth, roles, and tenancy
-remain owned by [docs/auth.md](auth.md) (`canonical-for auth-tokens-roles`).
+Core auth adds user accounts, sessions, MFA, field encryption and redaction,
+and row ownership. Reads and writes are byte-identical to tokens-only Barkpark
+unless fields opt in. [API-token auth, roles, and tenancy](auth.md).
 
 ## User accounts
 
@@ -93,14 +90,10 @@ silent flip.
 
 ### Login rate-limit
 
-Brute-force defense lives in the router, not the controller. The `:user_auth`
-pipeline (`api/lib/barkpark_web/router.ex`) runs `BarkparkWeb.Plugs.RateLimit`
-keyed on the client **IP** before any `/v1/auth/*` handler — anonymous by
-design, since login is pre-auth. No per-account counter; the IP key is the
-chokepoint. The four browser auth form POSTs (`/login/account`, `/login/mfa`,
-`/login/reset`, `/login/magic`) draw on the same per-IP write budget (60 a
-minute) through `:browser_auth_write_meter`; the sign-in pages themselves stay
-unmetered.
+The router's `:user_auth` pipeline runs `BarkparkWeb.Plugs.RateLimit` by
+client IP before `/v1/auth/*` handlers. Browser form POSTs to `/login/account`,
+`/login/mfa`, `/login/reset`, and `/login/magic` share the same 60 writes
+per IP per minute through `:browser_auth_write_meter`. Sign-in pages are unmetered.
 
 ## MFA (TOTP)
 
@@ -124,7 +117,9 @@ as the API. OIDC and SAML redirect HTML callers to Studio and return JSON
 to API callers. The SAML ACS sets a 60-second binding cookie on its 303 to
 `/v1/auth/saml/:slug/finish`. Finish consumes the handle and checks the
 cookie's hash in the encrypted payload. Following the 303 without a cookie
-jar returns 401.
+jar returns 401. Two SAML sign-ins in one browser within 60 seconds collide
+if the second replaces the first tab's cookie before finish. The first tab
+then fails safely with a 401.
 Studio uses user-type memberships (`Tenancy.Auth.authorize/3`). Flat admin
 surfaces accept Default-workspace owners and admins. API-token paste and
 login tickets serve machine callers. **Production Studio requires sign-in.**

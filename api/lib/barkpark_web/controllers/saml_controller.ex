@@ -73,7 +73,7 @@ defmodule BarkparkWeb.SamlController do
       # reloaded by StrictCookieBounce before it changes the session.
       conn
       |> no_store()
-      |> put_saml_binding_cookie(Endpoint.saml_binding_cookie_options(), binding)
+      |> Endpoint.put_saml_binding_cookie(binding)
       |> put_status(:see_other)
       |> redirect(to: ~p"/v1/auth/saml/#{slug}/finish?h=#{handle}")
     else
@@ -118,12 +118,14 @@ defmodule BarkparkWeb.SamlController do
     do: conn |> no_store() |> assertion_rejected()
 
   def finish(conn, %{"org_slug" => slug} = params) do
-    {name, opts} = Endpoint.saml_binding_cookie_options()
+    {name, _opts} = Endpoint.saml_binding_cookie_options()
     conn = fetch_cookies(conn)
     binding = conn.req_cookies[name]
 
     conn =
-      conn |> put_saml_binding_cookie({name, Keyword.put(opts, :max_age, 0)}, "") |> no_store()
+      conn
+      |> Endpoint.clear_saml_binding_cookie()
+      |> no_store()
 
     handle = params["h"]
 
@@ -263,9 +265,6 @@ defmodule BarkparkWeb.SamlController do
       reason: "assertion_invalid"
     })
   end
-
-  defp put_saml_binding_cookie(conn, {name, opts}, value),
-    do: put_resp_cookie(conn, name, value, opts)
 
   defp bound?(binding, bind_hash) when is_binary(binding) and is_binary(bind_hash),
     do: Plug.Crypto.secure_compare(:crypto.hash(:sha256, binding), bind_hash)

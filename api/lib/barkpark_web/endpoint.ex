@@ -298,6 +298,16 @@ defmodule BarkparkWeb.Endpoint do
      ]}
   end
 
+  def put_saml_binding_cookie(conn, value) do
+    {name, opts} = saml_binding_cookie_options()
+    Plug.Conn.put_resp_cookie(conn, name, value, opts)
+  end
+
+  def clear_saml_binding_cookie(conn) do
+    {name, opts} = saml_binding_cookie_options()
+    Plug.Conn.put_resp_cookie(conn, name, "", Keyword.put(opts, :max_age, 0))
+  end
+
   defp session_secure?, do: Application.get_env(:barkpark, :session_secure, false) == true
 
   # ── Low-trust doors cap the body AT THE PARSER (Run-4 Lane B) ─────────────

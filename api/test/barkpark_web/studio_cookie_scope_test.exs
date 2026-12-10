@@ -1,8 +1,9 @@
 defmodule BarkparkWeb.StudioCookieScopeTest do
   @moduledoc """
   Studio cookies are host-only `__Host-`, `Secure`, `Path=/` and
-  `SameSite=Strict` (Barkifact decision, 2026-12-06). The SAML finish
-  binding is the named exception with `SameSite=Lax`.
+  `SameSite=Strict` (Barkifact decision,
+  `docs/decisions/0012-barkifact-cookie-scope.md`). The SAML finish binding is
+  the named exception with `SameSite=Lax`.
 
   Barkifact pages run on `<page>.media.<host>`, the same SITE as Studio. A
   cookie set wider than this (a `Domain=`, `SameSite=Lax` or `None`, a cookie
@@ -15,7 +16,7 @@ defmodule BarkparkWeb.StudioCookieScopeTest do
   use BarkparkWeb.ConnCase, async: false
 
   alias Barkpark.Auth
-  alias BarkparkWeb.Endpoint
+  alias BarkparkWeb.{Endpoint, SamlFixtures}
 
   @token "test-cookie-scope-token-0123456789abcdef"
 
@@ -111,6 +112,39 @@ defmodule BarkparkWeb.StudioCookieScopeTest do
     assert [raw] = set_cookies(resp)
     assert {"__Host-bp_saml_bind", %{"max-age" => "0"}} = attrs(raw)
     assert_studio_cookie!(raw)
+  end
+
+  test "successful SAML sign-in sets only the binding and Strict session cookies", %{conn: conn} do
+    slug = "saml-cookie-scope"
+    idp = SamlFixtures.idp()
+    SamlFixtures.setup_connection(slug, idp.cert_pem)
+
+    acs =
+      post(conn, "/v1/auth/saml/#{slug}/acs", %{
+        "SAMLResponse" =>
+          SamlFixtures.signed_response(slug, "editor@example.com", idp.key, idp.cert_der)
+      })
+
+    finish_path = redirected_to(acs, 303)
+    binding_name = "__Host-bp_saml_bind"
+
+    finish =
+      acs
+      |> recycle_scoped()
+      |> put_req_header("accept", "text/html")
+      |> get(finish_path)
+
+    assert redirected_to(finish, 302) == "/studio"
+
+    {acs_cookies, finish_cookies} = {set_cookies(acs), set_cookies(finish)}
+    Enum.each(acs_cookies ++ finish_cookies, &assert_studio_cookie!/1)
+
+    assert [{^binding_name, %{"max-age" => "60"}}] = Enum.map(acs_cookies, &attrs/1)
+
+    assert [
+             {^binding_name, %{"max-age" => "0"}},
+             {"__Host-bp_session", %{"samesite" => "Strict"}}
+           ] = finish_cookies |> Enum.map(&attrs/1) |> Enum.sort()
   end
 
   test "the check can fail: a Lax or Domain cookie is caught" do

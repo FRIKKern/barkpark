@@ -1,10 +1,10 @@
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
-import { readFile } from 'node:fs/promises';
+import { readFile, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:https';
 import { resolvePlaywright } from '../../../scripts/studio-desk-measure.mjs';
 
-const [app, acsPath, fixture, keyfile, certfile] = process.argv.slice(2);
+const [app, acsPath, fixture, keyfile, certfile, sameSiteFile] = process.argv.slice(2);
 const assertions = JSON.parse(await readFile(fixture, 'utf8'));
 const { pw } = resolvePlaywright();
 const finishPath = acsPath.replace(/\/acs$/, '/finish');
@@ -12,7 +12,6 @@ const isFinish = (response) => {
   const url = new URL(response.url());
   return url.origin === app && url.pathname === finishPath;
 };
-const browserServer = process.env.BP_SAML_BROWSER_WS;
 const timeout = 12_000;
 
 const tls = { key: await readFile(keyfile), cert: await readFile(certfile) };
@@ -33,7 +32,10 @@ await once(idp, 'listening');
 const idpOrigin = `https://127.0.0.1:${idp.address().port}`;
 
 async function check(engine) {
+  await writeFile(sameSiteFile, '');
   const exposeNetwork = `${new URL(app).host},${new URL(idpOrigin).host}`;
+  const browserServer = process.env[`BP_SAML_${engine.toUpperCase()}_BROWSER_WS`]
+    ?? process.env.BP_SAML_BROWSER_WS;
   const browser = browserServer
     ? await pw[engine].connect(browserServer, { exposeNetwork, timeout })
     : await pw[engine].launch({ timeout });
@@ -61,7 +63,10 @@ async function check(engine) {
     assert.equal(bounce.request().method(), 'GET');
     assert.equal(final.request().method(), 'GET');
 
-    console.log(`${engine} ${browser.version()}: Lax cookie sent on final finish GET`);
+    // Read the server's value because WebKit can hide redirect headers.
+    const sameSite = await readFile(sameSiteFile, 'utf8');
+    assert.ok(sameSite, 'the ACS must set SameSite on the binding cookie');
+    console.log(`${engine} ${browser.version()}: ACS binding cookie SameSite=${sameSite}`);
   } finally {
     await browser.close();
   }

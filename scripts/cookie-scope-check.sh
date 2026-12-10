@@ -4,8 +4,8 @@
 # WHY
 # ---
 # Barkifact pages (user-written HTML) run on `<page>.media.<host>`, a subdomain
-# of the Studio host and so the SAME SITE (Barkifact decision, 2026-12-06). The
-# condition the owner set for that address: every Studio cookie is host-only
+# of the Studio host and so the SAME SITE (Barkifact decision,
+# docs/decisions/0012-barkifact-cookie-scope.md). Every Studio cookie is host-only
 # `__Host-`, `Secure`, `Path=/` and `SameSite=Strict`, with a check that fails
 # on any wider cookie. A `Domain=` cookie would be sent to every page's host; a
 # Lax or None cookie rides requests a page can start; an unprefixed name can be
@@ -34,8 +34,9 @@
 #
 # THE RULES
 # ---------
-#   1. The SAML binding helper is the only permitted `put_resp_cookie` in
-#      `api/lib`. Hand-written `set-cookie` headers always fail.
+#   1. Only the endpoint's SAML binding helpers may call `put_resp_cookie`.
+#      The SAML controller calls those helpers with the pinned arguments.
+#      Hand-written `set-cookie` headers always fail.
 #   2. `Plug.Session` and `same_site` appear only in the endpoint.
 #   3. The endpoint's session config says `same_site: "Strict"`, `path: "/"`,
 #      the `__Host-bp_session` name, and has no `domain:` or `extra:` key
@@ -76,7 +77,8 @@ sha256_of() {
 }
 ENDPOINT_REL="barkpark_web/endpoint.ex"
 
-SAML_WRITER_REL="barkpark_web/controllers/saml_controller.ex"
+SAML_CONTROLLER_REL="barkpark_web/controllers/saml_controller.ex"
+SAML_COOKIE_HELPERS='(put|clear)_saml_binding_cookie'
 
 saml_cookie_definition() {
   cat <<'ELIXIR'
@@ -92,6 +94,19 @@ saml_cookie_definition() {
        same_site: "Lax",
        max_age: Barkpark.Sso.Flow.saml_finish_ttl_seconds()
      ]}
+  end
+ELIXIR
+}
+
+saml_cookie_writers() {
+  cat <<'ELIXIR'
+  def put_saml_binding_cookie(conn, value) do
+    {name, opts} = saml_binding_cookie_options()
+    Plug.Conn.put_resp_cookie(conn, name, value, opts)
+  end
+  def clear_saml_binding_cookie(conn) do
+    {name, opts} = saml_binding_cookie_options()
+    Plug.Conn.put_resp_cookie(conn, name, "", Keyword.put(opts, :max_age, 0))
   end
 ELIXIR
 }
@@ -131,18 +146,25 @@ check() {
   local ep="$lib/$ENDPOINT_REL"
   [ -f "$ep" ] || { echo "cookie-scope-check: $ep is missing — REFUSING." >&2; exit 3; }
 
-  # Any `set-cookie` in executable code, in any case and on any line of a
-  # multi-line call; reading or deleting the header is not setting one.
-  # Reading or deleting the header is not setting one: those CALLS are cut out
-  # of the line before it is tested, so a set on the same line still counts.
-  out="$(hits "$lib" 'put_resp_cookie|[Ss][Ee][Tt]-[Cc][Oo][Oo][Kk][Ii][Ee]' \
+  # Strip header reads and deletes before checking for cookie writes. Allow
+  # each pinned line once, in its expected file. Rule 3 checks the full bodies.
+  out="$(hits "$lib" "put_resp_cookie|[Ss][Ee][Tt]-[Cc][Oo][Oo][Kk][Ii][Ee]|$SAML_COOKIE_HELPERS" \
     | sed -E 's/(delete|get)_resp_header[(][^()]*[)]//g' \
-    | grep -iE '^[^:]*:[^:]*:.*(put_resp_cookie|set-cookie)' \
-    | awk -v writer="$lib/$SAML_WRITER_REL" -F: '
-        $1 == writer && $3 == "do" && $4 == " put_resp_cookie(conn, name, value, opts)" && NF == 4 {
-          if (!seen++) next
+    | grep -iE "^[^:]*:[^:]*:.*(put_resp_cookie|set-cookie|$SAML_COOKIE_HELPERS)" \
+    | awk -v ep="$ep" -v controller="$lib/$SAML_CONTROLLER_REL" -F: '
+        BEGIN {
+          allowed[ep, "def put_saml_binding_cookie(conn, value) do"] = 1
+          allowed[ep, "def clear_saml_binding_cookie(conn) do"] = 1
+          allowed[ep, "Plug.Conn.put_resp_cookie(conn, name, value, opts)"] = 1
+          allowed[ep, "Plug.Conn.put_resp_cookie(conn, name, \"\", Keyword.put(opts, :max_age, 0))"] = 1
+          allowed[controller, "|> Endpoint.put_saml_binding_cookie(binding)"] = 1
+          allowed[controller, "|> Endpoint.clear_saml_binding_cookie()"] = 1
         }
-        {print}
+        {
+          line = $0; sub(/^[^:]*:[^:]*:/, "", line)
+          if (($1, line) in allowed && !seen[$1, line]++) next
+          print
+        }
       ' || true)"
   if [ -n "$out" ]; then
     echo "cookie-scope-check: an unapproved cookie write was found (rule 1):" >&2
@@ -157,7 +179,7 @@ check() {
 
   # Rule 3 reads the endpoint without its comment lines, and the session
   # block from `@session_base [` to its closing `]`.
-  local code block saml other
+  local code block saml writers_block other
   code="$(grep -vE '^[[:space:]]*#' "$ep")"
   block="$(printf '%s\n' "$code" | awk '/@session_base[[:space:]]*\[/{on=1} on{print} on&&/\]/{exit}')"
   [ -n "$block" ] || { echo "cookie-scope-check: no @session_base block in the endpoint (rule 3)." >&2; bad=1; }
@@ -173,6 +195,10 @@ check() {
   saml="$(awk '/^  def saml_binding_cookie_options do$/{on=1} on{print} on&&/^  end$/{on=0}' <<<"$code")"
   if [ "$saml" != "$(saml_cookie_definition)" ]; then
     echo "cookie-scope-check: the SAML binding cookie options differ from the named exception (rule 3)." >&2; bad=1
+  fi
+  writers_block="$(awk '/^  def (put|clear)_saml_binding_cookie\(/ {on=1} on{print} on&&/^  end$/{on=0}' <<<"$code")"
+  if [ "$writers_block" != "$(saml_cookie_writers)" ]; then
+    echo "cookie-scope-check: the SAML binding cookie writers differ from the named exception (rule 3)." >&2; bad=1
   fi
   other="$(awk '/^  def saml_binding_cookie_options do$/{on=1} !on{print} /^  end$/{on=0}' <<<"$code")"
   if grep -niE 'same_site[[:space:]]*:[[:space:]]*"(lax|none)"' <<<"$other" >&2; then
@@ -252,12 +278,20 @@ defmodule Fake.Endpoint do
   def go(conn), do: Plug.Session.call(conn, Plug.Session.init(@session_base))
 EP
     saml_cookie_definition
+    saml_cookie_writers
     echo end
   } >"$tmp/lib/barkpark_web/endpoint.ex"
-  cat >"$tmp/lib/$SAML_WRITER_REL" <<'CONTROLLER'
+  cat >"$tmp/lib/$SAML_CONTROLLER_REL" <<'CONTROLLER'
 defmodule Fake.SamlController do
-  defp put_saml_binding_cookie(conn, {name, opts}, value),
-    do: put_resp_cookie(conn, name, value, opts)
+  def acs(conn, binding) do
+    conn
+    |> Endpoint.put_saml_binding_cookie(binding)
+  end
+
+  def finish(conn) do
+    conn
+    |> Endpoint.clear_saml_binding_cookie()
+  end
 end
 CONTROLLER
   cat >"$tmp/lib/prose.ex" <<'PROSE'
@@ -340,14 +374,17 @@ end' "a hand-written set-cookie header"
   [ "$rc" -eq 1 ] || { echo "cookie-scope-check --selftest FAILED: a Strict that lives only in a comment exited $rc, expected 1." >&2; exit 1; }
   cp "$tmp/ep.bak" "$tmp/lib/barkpark_web/endpoint.ex"
 
-  cp "$tmp/lib/$SAML_WRITER_REL" "$tmp/saml.bak"
-  printf '%s\n' '  defp second_write(conn, name, value, opts),' \
-    '    do: put_resp_cookie(conn, name, value, opts)' >>"$tmp/lib/$SAML_WRITER_REL"
-  set +e
-  COOKIE_SCOPE_LIBDIR="$tmp/lib" COOKIE_SCOPE_JSDIRS="$tmp/js:$tmp/js/priv/static/assets" bash "$0" >/dev/null 2>&1; rc=$?
-  set -e
-  [ "$rc" -eq 1 ] || { echo "cookie-scope-check --selftest FAILED: a second SAML writer exited $rc." >&2; exit 1; }
-  cp "$tmp/saml.bak" "$tmp/lib/$SAML_WRITER_REL"
+  cp "$tmp/lib/$SAML_CONTROLLER_REL" "$tmp/saml.bak"
+  for write in '|> Endpoint.put_saml_binding_cookie("__Host-other", binding)' \
+    '|> Plug.Conn.put_resp_cookie("__Host-other", binding, path: "/")'; do
+    awk -v write="$write" '/Endpoint[.]put_saml_binding_cookie/ {print "    " write} {print}' \
+      "$tmp/saml.bak" >"$tmp/lib/$SAML_CONTROLLER_REL"
+    set +e
+    COOKIE_SCOPE_LIBDIR="$tmp/lib" COOKIE_SCOPE_JSDIRS="$tmp/js:$tmp/js/priv/static/assets" bash "$0" >/dev/null 2>&1; rc=$?
+    set -e
+    [ "$rc" -eq 1 ] || { echo "cookie-scope-check --selftest FAILED: an extra SAML cookie write exited $rc." >&2; exit 1; }
+  done
+  cp "$tmp/saml.bak" "$tmp/lib/$SAML_CONTROLLER_REL"
 
   for change in 's/__Host-bp_saml_bind/__Host-other/' 's/http_only: true/http_only: false/' 's/"Lax"/"None"/'; do
     sed "$change" "$tmp/ep.bak" >"$tmp/lib/barkpark_web/endpoint.ex"
