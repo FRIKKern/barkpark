@@ -215,7 +215,8 @@ defmodule BarkparkWeb.MediaShareImportDropTest do
 
       e = assert_refused(ctx, [], DatasetRemapError, "field_count_mismatch")
       assert e.table == "mutation_events"
-      assert e.details.fields == 19 and e.details.columns == 14
+      n = length(live_columns("mutation_events"))
+      assert e.details.fields == n + 5 and e.details.columns == n
     end
 
     test "the destination assert alone refuses it and rolls back", ctx do
@@ -245,7 +246,8 @@ defmodule BarkparkWeb.MediaShareImportDropTest do
     test "a row with one field too many is refused before Postgres reads it", ctx do
       e = assert_refused(ctx, [extra_field: true], DatasetRemapError, "field_count_mismatch")
       assert e.table == "mutation_events"
-      assert e.details.fields == 15 and e.details.columns == 14
+      n = length(live_columns("mutation_events"))
+      assert e.details.fields == n + 1 and e.details.columns == n
     end
 
     # A shift that leaves the tenancy columns where they were and moves a
@@ -318,13 +320,18 @@ defmodule BarkparkWeb.MediaShareImportDropTest do
     assert_source_resolves(ds, token, ws_a.id)
   end
 
-  # mutation_events as this schema lays it out; the crafted row depends on it.
-  @event_cols ~w(id dataset type doc_id mutation rev previous_rev document inserted_at
+  # The leading columns the crafted rows lay out by hand: each shift counts on
+  # these positions. The test reads the full list from the live schema; any
+  # column after the head (main's `owner_id`, `owner_recorded`) takes its
+  # value from @tail, so a new trailing column needs one entry there.
+  @event_head ~w(id dataset type doc_id mutation rev previous_rev document inserted_at
                  workspace_id project_id dataset_id source plugin_managed)
 
-  @revision_cols ~w(id doc_id type dataset title status content action inserted_at
+  @revision_head ~w(id doc_id type dataset title status content action inserted_at
                     workspace_id project_id dataset_id actor_user_id document_id rev
                     actor_kind actor_id actor_label plugin_managed)
+
+  @tail %{"owner_id" => "\\N", "owner_recorded" => "f"}
 
   defp accept_ambiguous,
     do: Application.put_env(:barkpark, :copy_text_accept_ambiguous_rows, true)
@@ -336,15 +343,18 @@ defmodule BarkparkWeb.MediaShareImportDropTest do
     {:ok, bundle} = WorkspaceBundle.export(ctx.ws_a.id, dataset: ctx.dataset)
     {manifest, dumps} = Archive.unpack(bundle)
 
-    {table, cols, row} =
+    {table, head, build} =
       cond do
-        opts[:member] == :revisions -> {"revisions", @revision_cols, shifted_revision(ctx)}
-        opts[:extra_field] -> {"mutation_events", @event_cols, wide_event(ctx)}
-        true -> {"mutation_events", @event_cols, shifted_event(ctx)}
+        opts[:member] == :revisions -> {"revisions", @revision_head, &shifted_revision/2}
+        opts[:extra_field] -> {"mutation_events", @event_head, &wide_event/2}
+        true -> {"mutation_events", @event_head, &shifted_event/2}
       end
 
+    cols = live_columns(table)
     entry = Enum.find(manifest["tables"], &(&1["name"] == table))
     assert entry["columns"] == cols
+    assert {^head, tail_cols} = Enum.split(cols, length(head))
+    row = build.(ctx, Enum.map(tail_cols, &Map.fetch!(@tail, &1)))
 
     manifest =
       Map.update!(manifest, "tables", fn tables ->
@@ -361,28 +371,29 @@ defmodule BarkparkWeb.MediaShareImportDropTest do
     )
   end
 
-  # 19 fields to CopyText, 14 to Postgres. CopyText reads `dataset_id` (11) as
+  # Five fields more to CopyText than to Postgres (19 and 14 before the tail,
+  # which both read alike). CopyText reads `dataset_id` (11) as
   # the source dataset, so the remap's checks pass and it overwrites 9..11 with
   # the destination; Postgres reads those as `mutation`, `rev`, `previous_rev`,
   # and takes `workspace_id` from field 14.
-  defp shifted_event(ctx) do
+  defp shifted_event(ctx, tail) do
     link = victim_link(ctx)
     doc = CopyText.escape(Jason.encode!(%{"kind" => "folder", "shareLink" => link}))
 
     Enum.join(
       ["1", ctx.dataset, @type_name, "a\\", "b\\", "c\\", "d\\", "e\\", "f"] ++
         ["\\N", "\\N", source_dataset_id(ctx), doc, "2026-01-01 00:00:00", ctx.ws_v.id] ++
-        ["\\N", "\\N", "api", "f"],
+        ["\\N", "\\N", "api", "f"] ++ tail,
       "\t"
     ) <> "\n"
   end
 
   # A well-formed event with one field more than the member has columns.
-  defp wide_event(ctx) do
+  defp wide_event(ctx, tail) do
     Enum.join(
       ["1", ctx.dataset, @type_name, "folder-a", "{}", "r1", "\\N", "{}"] ++
         ["2026-01-01 00:00:00", ctx.ws_a.id, ctx.scope[:project_id], source_dataset_id(ctx)] ++
-        ["api", "f", "extra"],
+        ["api", "f"] ++ tail ++ ["extra"],
       "\t"
     ) <> "\n"
   end
@@ -391,14 +402,25 @@ defmodule BarkparkWeb.MediaShareImportDropTest do
   # as NULL, so the remap leaves it NULL and rewrites the tenancy (10..12),
   # which Postgres reads where CopyText does. Postgres joins 13 and 14 into
   # `actor_user_id` and takes `document_id` from 15: the victim's document.
-  defp shifted_revision(ctx) do
+  defp shifted_revision(ctx, tail) do
     Enum.join(
       [Ecto.UUID.generate(), "folder-a", @type_name, ctx.dataset, "Folder", "published"] ++
         ["{}", "publish", "2026-01-01 00:00:00", ctx.ws_a.id, ctx.scope[:project_id]] ++
         [source_dataset_id(ctx), "u\\", "\\N", victim_document_id(ctx), "r1"] ++
-        ["\\N", "\\N", "\\N", "f"],
+        ["\\N", "\\N", "\\N", "f"] ++ tail,
       "\t"
     ) <> "\n"
+  end
+
+  # A table's non-generated columns in ordinal order, as the remap's COPY reads them.
+  defp live_columns(table) do
+    Repo.query!(
+      "SELECT column_name::text FROM information_schema.columns " <>
+        "WHERE table_schema = 'public' AND table_name = $1 AND is_generated <> 'ALWAYS' " <>
+        "ORDER BY ordinal_position",
+      [table]
+    ).rows
+    |> List.flatten()
   end
 
   defp victim_document_id(ctx) do
