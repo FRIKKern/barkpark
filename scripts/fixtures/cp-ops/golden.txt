@@ -7,11 +7,11 @@
 --- argv[2]
 -o
 --- argv[3]
-StrictHostKeyChecking=accept-new
+StrictHostKeyChecking=yes
 --- argv[4]
 -o
 --- argv[5]
-UserKnownHostsFile=/tmp/known
+UserKnownHostsFile=deploy/known_hosts
 --- argv[6]
 root@cp.example.invalid
 --- argv[7]
@@ -41,11 +41,11 @@ team must be a UUID
 --- argv[2]
 -o
 --- argv[3]
-StrictHostKeyChecking=accept-new
+StrictHostKeyChecking=yes
 --- argv[4]
 -o
 --- argv[5]
-UserKnownHostsFile=/tmp/known
+UserKnownHostsFile=deploy/known_hosts
 --- argv[6]
 root@cp.example.invalid
 --- argv[7]
@@ -88,11 +88,11 @@ root@cp.example.invalid
 --- argv[2]
 -o
 --- argv[3]
-StrictHostKeyChecking=accept-new
+StrictHostKeyChecking=yes
 --- argv[4]
 -o
 --- argv[5]
-UserKnownHostsFile=/tmp/known
+UserKnownHostsFile=deploy/known_hosts
 --- argv[6]
 root@cp.example.invalid
 --- argv[7]
@@ -138,11 +138,11 @@ needle must be 4-64 chars of [A-Za-z0-9_-]
 --- argv[2]
 -o
 --- argv[3]
-StrictHostKeyChecking=accept-new
+StrictHostKeyChecking=yes
 --- argv[4]
 -o
 --- argv[5]
-UserKnownHostsFile=/tmp/known
+UserKnownHostsFile=deploy/known_hosts
 --- argv[6]
 root@guerrilla.example.invalid
 --- argv[7]
@@ -163,11 +163,11 @@ needle must be 4-64 chars of [A-Za-z0-9_-]
 --- argv[2]
 -o
 --- argv[3]
-StrictHostKeyChecking=accept-new
+StrictHostKeyChecking=yes
 --- argv[4]
 -o
 --- argv[5]
-UserKnownHostsFile=/tmp/known
+UserKnownHostsFile=deploy/known_hosts
 --- argv[6]
 root@guerrilla.example.invalid
 --- argv[7]
@@ -228,11 +228,11 @@ bash -c "$(cat)" guerrilla-operator-inventory
 --- argv[2]
 -o
 --- argv[3]
-StrictHostKeyChecking=accept-new
+StrictHostKeyChecking=yes
 --- argv[4]
 -o
 --- argv[5]
-UserKnownHostsFile=/tmp/known
+UserKnownHostsFile=deploy/known_hosts
 --- argv[6]
 root@cp.example.invalid
 --- argv[7]
@@ -258,11 +258,11 @@ box_ip must be an IPv4
 --- argv[2]
 -o
 --- argv[3]
-StrictHostKeyChecking=accept-new
+StrictHostKeyChecking=yes
 --- argv[4]
 -o
 --- argv[5]
-UserKnownHostsFile=/tmp/known
+UserKnownHostsFile=deploy/known_hosts
 --- argv[6]
 root@cp.example.invalid
 --- argv[7]
@@ -296,11 +296,11 @@ artifact_ref must be a plain ref
 --- argv[2]
 -o
 --- argv[3]
-StrictHostKeyChecking=accept-new
+StrictHostKeyChecking=yes
 --- argv[4]
 -o
 --- argv[5]
-UserKnownHostsFile=/tmp/known
+UserKnownHostsFile=deploy/known_hosts
 --- argv[6]
 root@cp.example.invalid
 --- argv[7]
@@ -324,11 +324,11 @@ unit not in allowlist
 --- argv[2]
 -o
 --- argv[3]
-StrictHostKeyChecking=accept-new
+StrictHostKeyChecking=yes
 --- argv[4]
 -o
 --- argv[5]
-UserKnownHostsFile=/tmp/known
+UserKnownHostsFile=deploy/known_hosts
 --- argv[6]
 root@cp.example.invalid
 --- argv[7]
@@ -351,11 +351,11 @@ file_path must be a plain file under /var/log/barkpark-builder/
 --- argv[2]
 -o
 --- argv[3]
-StrictHostKeyChecking=accept-new
+StrictHostKeyChecking=yes
 --- argv[4]
 -o
 --- argv[5]
-UserKnownHostsFile=/tmp/known
+UserKnownHostsFile=deploy/known_hosts
 --- argv[6]
 root@cp.example.invalid
 --- argv[7]
@@ -398,11 +398,11 @@ root@cp.example.invalid
 --- argv[2]
 -o
 --- argv[3]
-StrictHostKeyChecking=accept-new
+StrictHostKeyChecking=yes
 --- argv[4]
 -o
 --- argv[5]
-UserKnownHostsFile=/tmp/known
+UserKnownHostsFile=deploy/known_hosts
 --- argv[6]
 root@cp.example.invalid
 --- argv[7]
@@ -431,11 +431,11 @@ box_ip must be an IPv4
 --- argv[2]
 -o
 --- argv[3]
-StrictHostKeyChecking=accept-new
+StrictHostKeyChecking=yes
 --- argv[4]
 -o
 --- argv[5]
-UserKnownHostsFile=/tmp/known
+UserKnownHostsFile=deploy/known_hosts
 --- argv[6]
 root@cp.example.invalid
 --- argv[7]
@@ -466,11 +466,11 @@ root@cp.example.invalid
 --- argv[2]
 -o
 --- argv[3]
-StrictHostKeyChecking=accept-new
+StrictHostKeyChecking=yes
 --- argv[4]
 -o
 --- argv[5]
-UserKnownHostsFile=/tmp/known
+UserKnownHostsFile=deploy/known_hosts
 --- argv[6]
 root@cp.example.invalid
 --- argv[7]
@@ -507,11 +507,11 @@ root@cp.example.invalid
 --- argv[2]
 -o
 --- argv[3]
-StrictHostKeyChecking=accept-new
+StrictHostKeyChecking=yes
 --- argv[4]
 -o
 --- argv[5]
-UserKnownHostsFile=/tmp/known
+UserKnownHostsFile=deploy/known_hosts
 --- argv[6]
 root@cp.example.invalid
 --- argv[7]
@@ -551,11 +551,11 @@ unit not in allowlist
 --- argv[2]
 -o
 --- argv[3]
-StrictHostKeyChecking=accept-new
+StrictHostKeyChecking=yes
 --- argv[4]
 -o
 --- argv[5]
-UserKnownHostsFile=/tmp/known
+UserKnownHostsFile=deploy/known_hosts
 --- argv[6]
 root@cp.example.invalid
 --- argv[7]

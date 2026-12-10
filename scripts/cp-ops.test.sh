@@ -24,7 +24,9 @@
 #      ssh argv, same quoting, same runner-side vs remote-side expansion. One
 #      deliberate delta since: a `lineref-ok` hatch appended to one COMMENT line
 #      inside box-migrate's remote body (scripts/new-lineref-check.sh reads it
-#      as a new comment citation) — a remote `#` comment, no behaviour.
+#      as a new comment citation) — a remote `#` comment, no behaviour. And
+#      #36455 pinned the runner-side host key: every first-hop argv now carries
+#      StrictHostKeyChecking=yes + UserKnownHostsFile=deploy/known_hosts.
 #      Every choice option must also be exercised by at least one case.
 #   D  guerrilla-operator-inventory (gh-36444): its ROUTES == the router's
 #      operator routes; its remote body on a fixture box; the secret guard.

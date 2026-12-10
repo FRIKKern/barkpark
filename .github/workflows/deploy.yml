@@ -559,8 +559,8 @@ jobs:
           # after ~5 min: ssh exited 255 and the run was recorded as a FAILED production
           # deploy for queueing (10 of the last 14 failed main runs, 2026-09-05..06).
           # scripts/deploy-concurrency-check.sh reds if any SSH=/SCP= here loses the pair.
-          SSH="ssh -i /tmp/deploy_key -o StrictHostKeyChecking=accept-new -o UserKnownHostsFile=/tmp/known -o ServerAliveInterval=30 -o ServerAliveCountMax=90"
-          SCP="scp -i /tmp/deploy_key -o StrictHostKeyChecking=accept-new -o UserKnownHostsFile=/tmp/known -o ServerAliveInterval=30 -o ServerAliveCountMax=90"
+          SSH="ssh -i /tmp/deploy_key -o StrictHostKeyChecking=yes -o UserKnownHostsFile=$GITHUB_WORKSPACE/deploy/known_hosts -o ServerAliveInterval=30 -o ServerAliveCountMax=90"
+          SCP="scp -i /tmp/deploy_key -o StrictHostKeyChecking=yes -o UserKnownHostsFile=$GITHUB_WORKSPACE/deploy/known_hosts -o ServerAliveInterval=30 -o ServerAliveCountMax=90"
           # PER-RUN paths: /tmp/cp-deploy.sh is SHARED, and bash reads a script by
           # byte offset while executing it, so a later run's scp rewrote it under a
           # running deploy (runs 34021843141, 34025907184 died on parse errors).
@@ -725,6 +725,12 @@ jobs:
     outputs:
       paused: ${{ steps.read.outputs.paused }}
     steps:
+      # Only for deploy/known_hosts: the SSH below pins the control plane's host
+      # key (#36455).
+      - uses: actions/checkout@v7
+        with:
+          sparse-checkout: deploy/known_hosts
+          sparse-checkout-cone-mode: false
       - id: read
         name: Read guerrilla's autoupdate pause state from Cloud
         env:
@@ -737,7 +743,7 @@ jobs:
           reason=""
           install -m 600 /dev/null /tmp/deploy_key
           printf '%s\n' "$DEPLOY_SSH_KEY" > /tmp/deploy_key
-          SSH="ssh -i /tmp/deploy_key -o StrictHostKeyChecking=accept-new -o UserKnownHostsFile=/tmp/known -o ConnectTimeout=20 -o ServerAliveInterval=30 -o ServerAliveCountMax=90"
+          SSH="ssh -i /tmp/deploy_key -o StrictHostKeyChecking=yes -o UserKnownHostsFile=$GITHUB_WORKSPACE/deploy/known_hosts -o ConnectTimeout=20 -o ServerAliveInterval=30 -o ServerAliveCountMax=90"
           # Runs on the control plane. It prints KEY=value lines and always
           # exits 0, so this step branches on what it says, not on its rc.
           REMOTE='set -u
@@ -836,7 +842,7 @@ jobs:
         run: |
           install -m 600 /dev/null /tmp/deploy_key
           printf '%s\n' "$DEPLOY_SSH_KEY" > /tmp/deploy_key
-          SSH="ssh -i /tmp/deploy_key -o StrictHostKeyChecking=accept-new -o UserKnownHostsFile=/tmp/known -o ConnectTimeout=20 -o ServerAliveInterval=30 -o ServerAliveCountMax=90"
+          SSH="ssh -i /tmp/deploy_key -o StrictHostKeyChecking=yes -o UserKnownHostsFile=$GITHUB_WORKSPACE/deploy/known_hosts -o ConnectTimeout=20 -o ServerAliveInterval=30 -o ServerAliveCountMax=90"
           sha=""
           if out="$($SSH "root@${GUERRILLA_HOST}" 'cat /opt/barkpark/.instance-deploy-last')"; then
             sha="$(printf '%s' "$out" | tr -d '[:space:]')"
@@ -863,8 +869,8 @@ jobs:
         run: |
           install -m 600 /dev/null /tmp/deploy_key
           printf '%s\n' "$DEPLOY_SSH_KEY" > /tmp/deploy_key
-          SSH="ssh -i /tmp/deploy_key -o StrictHostKeyChecking=accept-new -o UserKnownHostsFile=/tmp/known -o ServerAliveInterval=30 -o ServerAliveCountMax=90"
-          SCP="scp -i /tmp/deploy_key -o StrictHostKeyChecking=accept-new -o UserKnownHostsFile=/tmp/known -o ServerAliveInterval=30 -o ServerAliveCountMax=90"
+          SSH="ssh -i /tmp/deploy_key -o StrictHostKeyChecking=yes -o UserKnownHostsFile=$GITHUB_WORKSPACE/deploy/known_hosts -o ServerAliveInterval=30 -o ServerAliveCountMax=90"
+          SCP="scp -i /tmp/deploy_key -o StrictHostKeyChecking=yes -o UserKnownHostsFile=$GITHUB_WORKSPACE/deploy/known_hosts -o ServerAliveInterval=30 -o ServerAliveCountMax=90"
           # PER-RUN path — same clobber class as the control-plane leg above.
           R="${GITHUB_RUN_ID}"
           # NORMALISED TO A LITERAL 0 OR 1 BEFORE it reaches the remote command
@@ -1041,7 +1047,7 @@ jobs:
         run: |
           install -m 600 /dev/null /tmp/deploy_key
           printf '%s\n' "$DEPLOY_SSH_KEY" > /tmp/deploy_key
-          SSH="ssh -i /tmp/deploy_key -o StrictHostKeyChecking=accept-new -o UserKnownHostsFile=/tmp/known -o ConnectTimeout=20 -o ServerAliveInterval=30 -o ServerAliveCountMax=90"
+          SSH="ssh -i /tmp/deploy_key -o StrictHostKeyChecking=yes -o UserKnownHostsFile=$GITHUB_WORKSPACE/deploy/known_hosts -o ConnectTimeout=20 -o ServerAliveInterval=30 -o ServerAliveCountMax=90"
           sha=""
           serving_since=""
           # Both fields come out KEYED, never as bare positional lines: `cat`
@@ -1704,7 +1710,7 @@ jobs:
           # to ask WHILE the range is being assembled, not after.
           install -m 600 /dev/null /tmp/deploy_key
           printf '%s\n' "$DEPLOY_SSH_KEY" > /tmp/deploy_key
-          SSH="ssh -i /tmp/deploy_key -o StrictHostKeyChecking=accept-new -o UserKnownHostsFile=/tmp/known -o ConnectTimeout=20 -o ServerAliveInterval=30 -o ServerAliveCountMax=90"
+          SSH="ssh -i /tmp/deploy_key -o StrictHostKeyChecking=yes -o UserKnownHostsFile=$GITHUB_WORKSPACE/deploy/known_hosts -o ConnectTimeout=20 -o ServerAliveInterval=30 -o ServerAliveCountMax=90"
 
           # DOES THE CROWN ALREADY HOLD A ROW FOR THIS (sha, target)? Asked over
           # the SAME seam the POST below uses — same ssh, same
