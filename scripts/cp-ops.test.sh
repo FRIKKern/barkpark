@@ -114,9 +114,13 @@ fi
 rm -f "$in"
 # clause D: CP_OPS_STUB_EMIT is printed as if the remote side had said it;
 # CP_OPS_STUB_EMIT_ESC the same through printf %b, so a test can emit the
-# bytes an env var cannot carry (a NUL, an ESC, a CR).
+# bytes an env var cannot carry (a NUL, an ESC, a CR); CP_OPS_STUB_EMIT_RAW
+# through printf %b with no line feed after it; CP_OPS_STUB_EMIT_ERR through
+# printf %b on STDERR.
 [ -z "${CP_OPS_STUB_EMIT:-}" ] || printf '%s\n' "$CP_OPS_STUB_EMIT"
 [ -z "${CP_OPS_STUB_EMIT_ESC:-}" ] || printf '%b\n' "$CP_OPS_STUB_EMIT_ESC"
+[ -z "${CP_OPS_STUB_EMIT_RAW:-}" ] || printf '%b' "$CP_OPS_STUB_EMIT_RAW"
+[ -z "${CP_OPS_STUB_EMIT_ERR:-}" ] || printf '%b\n' "$CP_OPS_STUB_EMIT_ERR" >&2
 STUBEOF
 chmod +x "$STUB/ssh"
 
@@ -241,10 +245,13 @@ done
 #    column the SQL selects raw prints raw, newlines and control bytes
 #    included; only the shapes the SQL itself imposes (the label allow-list
 #    CASE, the kind regex) are applied.
-# D3 SECRET GUARD. The real arm, with the ssh stub emitting a token-shaped
-#    line, withholds the output and exits 1; a clean UUID line passes; a NUL
-#    (grep's "binary file" case), any other control byte, or a grep that
-#    cannot scan (exit 2) withholds too.
+# D3 SECRET GUARD, PER LINE. The real arm, the ssh stub emitting on stdout
+#    and stderr: each token-shaped, 32+/40+ run or control-byte line becomes
+#    ONE fixed-shape marker (its section, or `stderr`; its reasons), every
+#    other line prints verbatim, stdout before stderr, and any marker fails the
+#    job after a summary. A planted canary proves no marker carries a byte of
+#    the line it replaces. D2's whole fixture report passes clean. A grep that
+#    cannot scan (exit 2), on any of the three scans, withholds EVERYTHING.
 # D4 HOSTILE TOKEN TABLE. A label carrying newlines/ESC cannot forge a report
 #    line (and a control run with the label selected raw DOES forge, so the
 #    stub is proven to reproduce -A); two 'barkpark cloud admin' tokens print
@@ -341,6 +348,7 @@ cat > "$FX/bin/journalctl" <<'SEOF'
 #!/usr/bin/env bash
 case " $* " in
   *" --list-boots "*)
+    [ ! -f "$INV_FX/boots.txt" ] || { cat "$INV_FX/boots.txt"; exit 0; }
     echo 'IDX BOOT ID                          FIRST ENTRY                 LAST ENTRY'
     echo ' -1 0123456789abcdef0123456789abcdef Mon 2026-11-02 08:00:00 UTC Thu 2026-11-19 09:00:00 UTC'
     echo '  0 fedcba9876543210fedcba9876543210 Thu 2026-11-19 09:01:00 UTC Thu 2026-12-10 12:00:00 UTC' ;;
@@ -488,7 +496,7 @@ POST /v1/status/incidents/:id/resolve status=- count=0
 == 3. Cloud's held admin token and the agent health token ==
 cloud_admin_token_id=11111111-1111-1111-1111-111111111111 kind=api has_owner_user=false
 agent_health_token_id=11111111-1111-1111-1111-111111111111
-agent_health_token_same_as_cloud_admin=yes
+agent_health_is_cloud_admin=yes
 == 4. allow_bundle_import (runtime.exs: BARKPARK_ALLOW_BUNDLE_IMPORT in 1|true|yes|on, else false) ==
 allow_bundle_import[running barkpark-slot@blue]=true (pid comm=beam.smp)
 allow_bundle_import[next boot, slot blue]=false (from .env, sourced over .slots/blue.env)
@@ -518,63 +526,202 @@ if [ "$nsql" = 3 ] && ! grep -q '^STUB-PSQL' <<< "$inv_out"; then
 else
   fail "D2 SQL batches: $nsql BEGIN READ ONLY (want 3), stub verdicts: $(grep '^STUB-' <<< "$inv_out" | tr '\n' ' ')"
 fi
+# D2 BOOT LIST BY SHAPE. journal_oldest_entry is read by the date's SHAPE,
+# not by column: a layout with one more column (the 32-hex boot id where $3
+# was) still prints the date and never the id; a row with no date prints
+# `unknown`. The control runs the pre-fix `$3 $4 $5 $6` reader on the same
+# layout and must print the id — so the layout is one that would have leaked.
+BOOT_ID=a1b2c3d4e5f60718293a4b5c6d7e8f90
+printf '%s\n' 'IDX OFFSET BOOT ID FIRST ENTRY LAST ENTRY' \
+  " -1 7 $BOOT_ID Mon 2026-11-02 08:00:00 UTC Thu 2026-11-19 09:00:00 UTC" > "$FX/boots-wide.txt"
+for spec in "wide|journal_oldest_entry=Mon 2026-11-02 08:00:00 UTC" \
+            "nodate|journal_oldest_entry=unknown" \
+            "emdash|journal_oldest_entry=Mon 2026-11-02 08:00:00"; do
+  case "${spec%%|*}" in
+    wide) cp "$FX/boots-wide.txt" "$FX/boots.txt" ;;
+    nodate) printf '%s\n' " -1 $BOOT_ID garbled" > "$FX/boots.txt" ;;
+    emdash) printf '%s\n' " -1 $BOOT_ID Mon 2026-11-02 08:00:00 UTC—Thu 2026-11-19 09:00:00 UTC" > "$FX/boots.txt" ;;
+  esac
+  b_out=$(inv_run "$FX/tokens.tsv" "$FX/root") || true
+  if grep -qx "${spec#*|}" <<< "$b_out" && [[ "$b_out" != *"$BOOT_ID"* ]]; then
+    pass "D2 --list-boots, ${spec%%|*} layout: ${spec#*|}, no boot id"
+  else
+    fail "D2 --list-boots, ${spec%%|*} layout: $(grep '^journal_oldest_entry' <<< "$b_out" || echo 'no journal_oldest_entry line')"
+  fi
+done
+rm -f "$FX/boots.txt"
+old_reader=$(awk '$1 ~ /^-?[0-9]+$/ && !done { print "journal_oldest_entry=" $3 " " $4 " " $5 " " $6; done = 1 }' "$FX/boots-wide.txt")
+if [[ "$old_reader" == *"$BOOT_ID"* ]]; then
+  pass "D2 control: the pre-fix \$3..\$6 reader DOES print the boot id on the wide layout"
+else
+  fail "D2 control: the pre-fix reader did not print the boot id — the wide layout proves nothing"
+fi
 
-# D3 — the runner-side secret guard, through the real arm.
-# arm_emit LINE [ESC-LINE] [EXTRA-PATH] — the real arm, the ssh stub emitting
-# LINE verbatim and ESC-LINE through printf %b.
+# D3 — the runner-side secret guard, PER LINE, through the real arm.
+# arm_emit LINE [ESC-LINE] [EXTRA-PATH] [ESC-STDERR] [RAW-TAIL] — the real
+# arm, the ssh stub emitting LINE verbatim and ESC-LINE through printf %b on
+# stdout, ESC-STDERR through printf %b on stderr, and RAW-TAIL through
+# printf %b with NO trailing newline, last on stdout.
 arm_emit() {
   env -i PATH="${3:+$3:}$STUB:$PATH" HOME="${HOME:-/tmp}" LC_ALL=C CP_OPS_DRY_RUN=1 \
     DEPLOY_SSH_KEY=dummy-key CP_HOST=cp.example.invalid GUERRILLA_HOST=guerrilla.example.invalid \
     TEAM= NEEDLE= BOX_IP= ARTIFACT_REPO= ARTIFACT_REF= UNIT= FILE_PATH= \
-    CP_OPS_STUB_EMIT="$1" CP_OPS_STUB_EMIT_ESC="${2:-}" \
+    CP_OPS_STUB_EMIT="$1" CP_OPS_STUB_EMIT_ESC="${2:-}" CP_OPS_STUB_EMIT_ERR="${4:-}" \
+    CP_OPS_STUB_EMIT_RAW="${5:-}" \
     bash "$RUNNER" guerrilla-operator-inventory < /dev/null 2>&1
 }
-for emit in 'label leak bpk_AbCdEfGh12345678' 'raw bpapp_Zz0123456789' \
-            "hash $HEALTH_HASH" 'b64 QUJDREVGR0hJSktMTU5PUFFSU1RVVldYWVowMTIzNDU2Nzg5Ky8vKys=' \
-            'url-safe Qk9HVVNfVE9LRU5fQk9EWV9GT1JfVEhFX0dVQVJE'; do
+# The stub's own argv/stdin report comes first on stdout: PRE is it, NPRE its
+# line count, so line N of what the remote "said" is line NPRE+N to the guard.
+pre_rc=0; PRE=$(arm_emit '') || pre_rc=$?
+NPRE=$(printf '%s\n' "$PRE" | wc -l | tr -d ' ')
+if [ "$pre_rc" = 0 ] && [ "$NPRE" -gt 5 ] && ! grep -q 'SECRET-GUARD' <<< "$PRE"; then
+  pass "D3 the stub's own report passes the guard clean ($NPRE lines, exit 0)"
+else
+  fail "D3 the stub's own report: exit $pre_rc, $NPRE lines: $PRE"
+fi
+# MARKER SHAPE: only digits vary; the section is a digit, `pre` or `stderr`.
+MARK_RE='^SECRET-GUARD: line [0-9]+ withheld \((section ([0-9]|pre)|stderr); len [0-9]+; ctrl [0-9]+; reasons: (ctrl|b64url32|b64std40|tokenprefix)(,(ctrl|b64url32|b64std40|tokenprefix))*\)$'
+SUM_RE='^SECRET-GUARD: [0-9]+ line\(s\) withheld \(stdout [0-9]+ of [0-9]+, stderr [0-9]+ of [0-9]+\); remote exit [0-9]+$'
+# shapes_ok OUT — every SECRET-GUARD line in OUT is a marker or the summary.
+shapes_ok() {
+  local l
+  while IFS= read -r l; do
+    case "$l" in SECRET-GUARD:*) grep -Eqx "$MARK_RE|$SUM_RE" <<< "$l" || return 1 ;; esac
+  done <<< "$1"
+}
+
+# D3a one line, one secret: the line becomes ONE marker naming its reasons,
+# the secret never prints, the job fails, the clean stub report still prints.
+for spec in 'tokenprefix|label leak bpk_AbCdEfGh12345678' 'tokenprefix|raw bpapp_Zz0123456789' \
+            "b64url32,b64std40|hash $HEALTH_HASH" \
+            'b64url32,b64std40|b64 QUJDREVGR0hJSktMTU5PUFFSU1RVVldYWVowMTIzNDU2Nzg5Ky8vKys=' \
+            'b64url32,b64std40|url-safe Qk9HVVNfVE9LRU5fQk9EWV9GT1JfVEhFX0dVQVJE'; do
+  why=${spec%%|*}; emit=${spec#*|}; secret=${emit#* }
+  want="$PRE
+SECRET-GUARD: line $((NPRE + 1)) withheld (section pre; len ${#emit}; ctrl 0; reasons: $why)
+SECRET-GUARD: 1 line(s) withheld (stdout 1 of $((NPRE + 1)), stderr 0 of 0); remote exit 0"
   rc=0; out=$(arm_emit "$emit") || rc=$?
-  secret=${emit#* }
-  if [ "$rc" = 1 ] && grep -q '^SECRET-GUARD: output withheld' <<< "$out" && [[ "$out" != *"$secret"* ]]; then
-    pass "D3 guard withholds and fails on: ${emit%% *}"
+  if [ "$rc" = 1 ] && [ "$out" = "$want" ] && [[ "$out" != *"$secret"* ]]; then
+    pass "D3 one ${emit%% *} line -> one marker (reasons: $why), the rest printed, exit 1"
   else
-    fail "D3 guard let through (exit $rc): ${emit%% *}"
+    fail "D3 ${emit%% *} line (exit $rc):"; diff -u <(printf '%s\n' "$want") <(printf '%s\n' "$out") | head -20 || true
   fi
 done
 rc=0; out=$(arm_emit 'cloud_admin_token_id=11111111-1111-1111-1111-111111111111') || rc=$?
-if [ "$rc" = 0 ] && grep -qx 'cloud_admin_token_id=11111111-1111-1111-1111-111111111111' <<< "$out"; then
-  pass "D3 guard passes a token-id (UUID) line through"
+if [ "$rc" = 0 ] && [ "$out" = "$PRE
+cloud_admin_token_id=11111111-1111-1111-1111-111111111111" ]; then
+  pass "D3 guard passes a token-id (UUID) line through, exit 0"
 else
   fail "D3 guard blocked a clean UUID line (exit $rc)"
 fi
-# A NUL makes the output "binary" to grep (GNU grep then says "binary file
-# matches" on stderr and exits 0 with no line numbers); a NUL — or any other
-# control byte — withholds on its own, token or no token.
-for esc in 'clean line\0bpk_AbCdEfGh12345678 after a NUL' 'cloud_admin_token_id=none\0' \
-           'ansi \033[2Jcleared' 'carriage\rreturn'; do
+
+# D3b CLEAN REPORT: D2's fixture output, whole, through the real arm — every
+# line verbatim, no marker, exit 0. Before this PR its section-3 key
+# `agent_health_token_same_as_cloud_admin` (38 chars of [A-Za-z0-9_+-]) hit
+# the 32+ pattern on EVERY run; the control proves the guard still flags it.
+rc=0; out=$(arm_emit "$inv_out") || rc=$?
+if [ "$rc" = 0 ] && [ "$out" = "$PRE
+$inv_out" ]; then
+  pass "D3 D2's full fixture report passes the guard verbatim, exit 0 ($(wc -l <<< "$inv_out" | tr -d ' ') lines)"
+else
+  fail "D3 D2's fixture report did not pass the guard clean (exit $rc):"
+  grep '^SECRET-GUARD' <<< "$out" | head -5 || true
+fi
+rc=0; out=$(arm_emit 'agent_health_token_same_as_cloud_admin=yes') || rc=$?
+if [ "$rc" = 1 ] && grep -qx "SECRET-GUARD: line $((NPRE + 1)) withheld (section pre; len 42; ctrl 0; reasons: b64url32)" <<< "$out"; then
+  pass "D3 control: the pre-rename key agent_health_token_same_as_cloud_admin= IS withheld (b64url32) — the run-48558249780 line 52"
+else
+  fail "D3 control: the old 38-char key was not withheld (exit $rc)"
+fi
+
+# D3c MIXED REPORT, with sections and a canary. CANARY is built only from
+# bytes that cannot occur in a marker or the summary (no digit, none of the
+# marker's letters, no punctuation it uses), so "the marker carries no byte
+# of the withheld line" is checkable byte for byte, not just as a substring.
+CANARY='KMQVWXYZgjqvyz_+KMQVWXYZgjqvyz_+KMQVWXYZgjqvyz_+'
+CANARY_BYTES='KMQVWXYZgjqvyz_+'
+TABLINE="KMQV\\tWXYZgjqvyz"
+mixed="$CANARY
+== 1. routes
+GET /v1/plugins status=200 count=1
+== 2. tokens
+11111111-1111-1111-1111-111111111111 | label=admin (bp setup) | api | false | never
+row $CANARY
+== 4. allow_bundle_import
+allow_bundle_import[running barkpark-slot@blue]=true (pid comm=beam.smp)"
+want="$PRE
+SECRET-GUARD: line $((NPRE + 1)) withheld (section pre; len ${#CANARY}; ctrl 0; reasons: b64url32)
+== 1. routes
+GET /v1/plugins status=200 count=1
+== 2. tokens
+11111111-1111-1111-1111-111111111111 | label=admin (bp setup) | api | false | never
+SECRET-GUARD: line $((NPRE + 6)) withheld (section 2; len $((${#CANARY} + 4)); ctrl 0; reasons: b64url32)
+== 4. allow_bundle_import
+allow_bundle_import[running barkpark-slot@blue]=true (pid comm=beam.smp)
+SECRET-GUARD: line $((NPRE + 9)) withheld (section 4; len 15; ctrl 1; reasons: ctrl)
+== stderr (ssh and the remote body; line numbers count from 1 again) ==
+sudo: unable to resolve host guerrilla
+SECRET-GUARD: line 2 withheld (stderr; len 13; ctrl 1; reasons: ctrl)
+SECRET-GUARD: line 3 withheld (stderr; len $((${#CANARY} + 2)); ctrl 0; reasons: b64url32)
+SECRET-GUARD: 5 line(s) withheld (stdout 3 of $((NPRE + 9)), stderr 2 of 3); remote exit 0"
+rc=0; out=$(arm_emit "$mixed" "$TABLINE" '' "sudo: unable to resolve host guerrilla\\nNOTICE:\\tWXYZq\\nn $CANARY") || rc=$?
+if [ "$rc" = 1 ] && [ "$out" = "$want" ]; then
+  pass "D3 a 32+ run (sections pre and 2) and a tab line (section 4) -> markers; stdout's clean lines verbatim; then stderr, its hits labelled stderr; summary; exit 1"
+else
+  fail "D3 mixed report (exit $rc):"; diff -u <(printf '%s\n' "$want") <(printf '%s\n' "$out") | head -40 || true
+fi
+marks=$(grep '^SECRET-GUARD' <<< "$out" || true)
+if [ "$(wc -l <<< "$marks" | tr -d ' ')" = 6 ] && shapes_ok "$out" \
+   && [ "$(printf '%s' "$marks" | LC_ALL=C tr -cd "$CANARY_BYTES" | wc -c | tr -d ' ')" = 0 ] \
+   && [[ "$out" != *KMQV* ]] && [[ "$out" != *WXYZ* ]] && [[ "$out" != *gjqvyz* ]]; then
+  pass "D3 canary: the 6 SECRET-GUARD lines are fixed-shape and carry NO byte of the canary; no canary fragment anywhere"
+else
+  fail "D3 canary: a marker carries a byte of a withheld line, or a fragment printed"
+fi
+
+# D3d CONTROL BYTES withhold their line, token or no token; a NUL (grep's
+# "binary file" case) included.
+for spec in 'ctrl,tokenprefix|clean line\0bpk_AbCdEfGh12345678 after a NUL' 'ctrl|cloud_admin_token_id=none\0' \
+            'ctrl|ansi \033[2Jcleared' 'ctrl|carriage\rreturn'; do
+  why=${spec%%|*}; esc=${spec#*|}
   rc=0; out=$(arm_emit '' "$esc") || rc=$?
-  if [ "$rc" = 1 ] && grep -q '^SECRET-GUARD: output withheld — .*control character' <<< "$out" \
-     && [[ "$out" != *AbCdEfGh12345678* ]] && [[ "$out" != *cleared* ]] && [[ "$out" != *return* ]]; then
-    pass "D3 guard withholds on a control byte: $(printf '%s' "$esc" | cut -c1-24)"
+  if [ "$rc" = 1 ] && grep -Eqx "SECRET-GUARD: line $((NPRE + 1)) withheld \(section pre; len [0-9]+; ctrl 1; reasons: $why\)" <<< "$out" \
+     && shapes_ok "$out" && [[ "$out" != *AbCdEfGh12345678* ]] && [[ "$out" != *cleared* ]] && [[ "$out" != *return* ]] \
+     && [[ "$out" != *cloud_admin_token_id* ]]; then
+    pass "D3 a control byte withholds its line (reasons: $why): $(printf '%s' "$esc" | cut -c1-24)"
   else
     fail "D3 guard let a control byte through (exit $rc): $(printf '%s' "$esc" | cut -c1-24)"
   fi
 done
-# A grep that cannot scan (exit 2) is a hit, not a pass.
-mkdir -p "$WORK/grep2"
+# A last line that is NOTHING but a control byte, with no line feed after it,
+# exists only in the .ctrl view — the guard must still count and mark it.
+rc=0; out=$(arm_emit 'last clean line' '' '' '' '\r') || rc=$?
+if [ "$rc" = 1 ] && grep -qx "SECRET-GUARD: line $((NPRE + 2)) withheld (section pre; len 1; ctrl 1; reasons: ctrl)" <<< "$out" \
+   && grep -qx 'last clean line' <<< "$out"; then
+  pass "D3 a trailing control-only line with no line feed still gets its marker"
+else
+  fail "D3 a trailing control-only, unterminated line went unmarked (exit $rc)"
+fi
+
+# D3e A grep that cannot scan (exit 2) withholds EVERYTHING — stdout and
+# stderr, clean lines included — whichever of the three scans it was.
 REAL_GREP=$(command -v grep)
-cat > "$WORK/grep2/grep" <<GEOF
+for which in all b64std40; do
+  mkdir -p "$WORK/grep2-$which"
+  case "$which" in all) hit='*" -anE "*' ;; b64std40) hit='*"{40,}"*' ;; esac
+  cat > "$WORK/grep2-$which/grep" <<GEOF
 #!/usr/bin/env bash
-case " \$* " in *" -anE "*) echo "grep: simulated read error" >&2; exit 2 ;; esac
+case " \$* " in $hit) echo "grep: simulated read error" >&2; exit 2 ;; esac
 exec "$REAL_GREP" "\$@"
 GEOF
-chmod +x "$WORK/grep2/grep"
-rc=0; out=$(arm_emit 'cloud_admin_token_id=11111111-1111-1111-1111-111111111111' '' "$WORK/grep2") || rc=$?
-if [ "$rc" = 1 ] && grep -q '^SECRET-GUARD: output withheld — the scan itself failed (grep exit 2)' <<< "$out" \
-   && [[ "$out" != *cloud_admin_token_id* ]]; then
-  pass "D3 guard withholds when grep exits 2 (fails closed, not open)"
-else
-  fail "D3 guard passed output through a grep that exited 2 (exit $rc)"
-fi
+  chmod +x "$WORK/grep2-$which/grep"
+  rc=0; out=$(arm_emit 'cloud_admin_token_id=11111111-1111-1111-1111-111111111111' '' "$WORK/grep2-$which" 'stderr clean line') || rc=$?
+  if [ "$rc" = 1 ] && [ "$out" = 'SECRET-GUARD: output withheld — the scan itself failed (grep exit 2); nothing printed, stdout or stderr' ]; then
+    pass "D3 grep exit 2 on the $which scan(s) withholds everything, both streams (fails closed, not open)"
+  else
+    fail "D3 grep exit 2 on the $which scan(s) let output through (exit $rc): $(head -3 <<< "$out")"
+  fi
+done
 
 # D4 — a hostile token table.
 FORGED='cloud_admin_token_id=99999999-9999-9999-9999-999999999999 kind=api has_owner_user=false'
@@ -600,7 +747,7 @@ want3="cloud_admin_token_id=11111111-1111-1111-1111-111111111111 kind=api has_ow
 cloud_admin_token_id=33333333-3333-3333-3333-333333333333 kind=api has_owner_user=true
 cloud_admin_token_id=AMBIGUOUS (2 non-revoked tokens labelled 'barkpark cloud admin' — a label is tenant-writable; tell them apart by kind/has_owner_user)
 agent_health_token_id=11111111-1111-1111-1111-111111111111
-agent_health_token_same_as_cloud_admin=yes (cloud admin id AMBIGUOUS)"
+agent_health_is_cloud_admin=yes (cloud admin id AMBIGUOUS)"
 want4="allow_bundle_import[running barkpark-slot@blue]=true (pid comm=beam.smp)
 allow_bundle_import[next boot, slot blue]=true (from .slots/blue.env; .env does not set it)
 allow_bundle_import[next boot, slot green]=false (from .slots/green.env: key unset; .env does not set it)
@@ -615,6 +762,13 @@ if ! grep -q '99999999-9999' <<< "$h_out" && [ "$(LC_ALL=C tr -cd '\000-\011\013
   pass "D4 a label with a newline and ESC forges no line and leaks no control byte"
 else
   fail "D4 a label forged a line or leaked a control byte"
+fi
+rc=0; out=$(arm_emit "$h_out") || rc=$?
+if [ "$rc" = 0 ] && [ "$out" = "$PRE
+$h_out" ]; then
+  pass "D4 the hostile-table report passes the real guard verbatim, exit 0"
+else
+  fail "D4 the hostile-table report did not pass the guard clean (exit $rc)"; grep '^SECRET-GUARD' <<< "$out" | head -5 || true
 fi
 for s in 'Acme Prod Deploy Key' 'Acme' '[2J' 'zz'; do
   case "$h_out" in *"$s"*) fail "D4 non-system label text reached the output: $s" ;; esac
