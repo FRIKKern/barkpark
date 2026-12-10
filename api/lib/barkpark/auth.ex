@@ -56,11 +56,8 @@ defmodule Barkpark.Auth do
     # further edits. Revocation-style (WHERE, not post-filter) so a ticket key is
     # indistinguishable from a missing token. `Tickets.Keys.verify/1`
     # (kind == "ticket") is the ONLY resolver that accepts one.
-    ApiToken
+    live_api_tokens(now)
     |> where([t], t.token_hash == ^hash)
-    |> where([t], t.kind == "api")
-    |> where([t], is_nil(t.revoked_at))
-    |> where([t], is_nil(t.expires_at) or t.expires_at > ^now)
     |> Repo.one()
     |> case do
       nil -> {:error, :unauthorized}
@@ -69,14 +66,13 @@ defmodule Barkpark.Auth do
   end
 
   @doc """
-  Is this ALREADY-VERIFIED token still live — the same predicate as
-  `verify_token/1` (`kind == "api"`, not revoked, not expired), re-asked by row
-  id for a long-lived connection that verified once at connect.
+  Recheck an already-verified token by row id with the `verify_token/1`
+  liveness rules for a long-lived connection.
 
   A socket cannot rely on the revocation teardown broadcast alone: bulk
   revokers (`Barkpark.Scim` deprovision, `Repo.update_all` paths) set
   `revoked_at` without one, and natural expiry has no event at all. Callers
-  re-ask this per frame (r4a realtime authz sweep).
+  recheck each frame.
   """
   @spec token_live?(term()) :: boolean()
   def token_live?(%ApiToken{id: id}) when is_binary(id) do
@@ -85,18 +81,21 @@ defmodule Barkpark.Auth do
         false
 
       uuid ->
-        now = DateTime.utc_now()
-
-        ApiToken
+        DateTime.utc_now()
+        |> live_api_tokens()
         |> where([t], t.id == ^uuid)
-        |> where([t], t.kind == "api")
-        |> where([t], is_nil(t.revoked_at))
-        |> where([t], is_nil(t.expires_at) or t.expires_at > ^now)
         |> Repo.exists?()
     end
   end
 
   def token_live?(_token), do: false
+
+  defp live_api_tokens(now) do
+    ApiToken
+    |> where([t], t.kind == "api" and is_nil(t.revoked_at))
+    |> where([t], is_nil(t.expires_at) or t.expires_at > ^now)
+    |> where([t], is_nil(t.seat_scope) or not is_nil(t.owner_user_id))
+  end
 
   @doc """
   Resolve a raw bearer to its `ApiToken` id, or nil.
@@ -2091,7 +2090,29 @@ defmodule Barkpark.Auth do
 
   defp pat_token_prefix, do: @pat_token_prefix
 
-  # PAT permissions top out at write. An admin seat is a separate workspace grant.
+  # Members mint read tokens. Only admins and owners mint write tokens
+  # (Coolify's ApiTokenPolicy, app/Policies/ApiTokenPolicy.php).
+  #
+  # THE CEILING IS `write`, NEVER `admin` (ruling 2026-09-02; orchestrator
+  # ruling A, delegated, owner informed 2026-09-01). WHY: a token's `"admin"`
+  # permission is the FLAT, INSTANCE-WIDE bit `BarkparkWeb.Plugs.RequireAdmin`
+  # reads — `Auth.has_permission?(token, "admin")`, with no workspace anywhere
+  # in the check. It is not, and never was, a workspace-role artefact. Deriving
+  # it from a workspace role (which the HTTP self-mint began doing in #14245)
+  # handed it to whoever happened to be `owner` of SOME workspace — and a
+  # workspace creator is always the owner of the one they just created. Such a
+  # token cleared every `[:api, :require_admin]` route on the INSTANCE: run
+  # secrets in cleartext (`GET /v1/secrets/:name`), `POST /v1/admin/self-update`,
+  # `/v1/admin/rollback`, secrets write/delete, `/v1/plugins/settings` CRUD,
+  # `POST /v1/shares`, bundle import.
+  #
+  # Workspace-scoped administrative authority lives on the MEMBERSHIP ROLE and
+  # is read by `Tenancy.Auth.workspace_admin?/2` — that axis is untouched by
+  # this cap, and so is `RequireAdmin`, which stays the flat instance tier by
+  # design (docs/auth.md, "Hierarchy — permission ⟂ membership"). The cap is at
+  # MINT, not at CHECK: pre-existing `["read", "write", "admin"]` rows (the
+  # instance operator's own credential, the `demo` seed's dev token) keep
+  # working untouched — no migration, no revoke, no backfill.
   @pat_admin_roles ~w(owner admin)
   @pat_allowed_member_permissions ~w(read)
   @pat_allowed_elevated_permissions ~w(read write)

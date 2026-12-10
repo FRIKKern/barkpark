@@ -2587,7 +2587,7 @@ defmodule BarkparkWeb.Router do
   end
 
   scope "/v1", BarkparkWeb do
-    pipe_through([:api, :require_token])
+    pipe_through([:api, :require_token, :scoped_roster_admin])
 
     # STAYS on `:require_token`, and it is the ONLY one of the three that may
     # (task-d7ac954aa57aa522). Its payload is the five-class route ENUM
@@ -4095,7 +4095,8 @@ defmodule BarkparkWeb.Router do
   # mount requires, is "admin tier as in LiveView" from the row — not a new
   # tier invented for this route.
   scope "/w/:workspace_slug/p/:project_slug", BarkparkWeb do
-    pipe_through([:scoped_api, :scoped_admin])
+    # Plugin actions can have external side effects.
+    pipe_through([:scoped_api, :scoped_admin, :scoped_roster_admin])
 
     post(
       "/v1/data/doc/:dataset/:type/:doc_id/actions/:name",

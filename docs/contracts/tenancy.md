@@ -45,7 +45,7 @@ global `admin` permission also require an admin owner in that workspace.
 A PAT marked `workspace_admin` holds one seat in its bound workspace, capped
 at admin. Seated members can read valid roles at `GET …/v1/workspace/roles`.
 
-**Role ceiling (ruling #5).** Via `Tenancy.Members` (`actor:`) only an `owner` grants, changes or removes `owner` (`403 owner_required`); a token seat holds an admin-authority role only if the token has `admin` (`403 role_exceeds_token`).
+**Role ceiling (ruling #5).** Via `Tenancy.Members` (`actor:`) only an `owner` grants, changes or removes `owner` (`403 owner_required`). A token seat holds an admin-authority role only if the token has `admin` or is a `workspace_admin` seat token in its own workspace whose owner is admin there (capped at `admin`). Otherwise the grant returns `403 role_exceeds_token`.
 
 **Access requests** (`Tenancy.AccessRequests`). A user (session/owned token) asks: `POST /v1/auth/access-requests {workspace, note?, role?}` → `202`, alike if the slug exists (missing: NULL `workspace_id`, unseen by admins); a member: `409` unless `role` outranks theirs. 5/h/user, 1 pending/slug. Admins approve (`…/:id/approve {role}`, via `Members.add_user_member/4`/`update_role/4`, ceiling holds; a seat written since (DB-set `seat_change`) is `409 request_stale`) or deny; both audited (`membership`).
 

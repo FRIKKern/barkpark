@@ -782,32 +782,28 @@ defmodule Barkpark.Plugins.Capabilities do
   end
 
   # ── Core verb registry (hand-maintained) ──────────────────────────────────
+  # The core emits these nouns and commands with plugins disabled. The frozen
+  # core-manifest.json fixture is a curated subset. Tasks supplies task.* as
+  # plugin:tasks, and rail is retired.
   #
-  # The canonical core nouns (doc, schema, media, search, workspace, webhook,
-  # token, plugin, share, graph, auth) + representative commands. Mirrors the
-  # frozen fixtures docs/cli/fixtures/core-manifest.json (admin/full view) —
-  # which is a curated SUBSET and already omits some core nouns (token, share,
-  # graph, auth), so new core nouns do not force a fixture regen.
-  # Plugins OFF ⇒ exactly these nouns/commands are emitted. The `task` noun and
-  # its `task.*` verbs are NO LONGER core — they moved to the Tasks plugin
-  # (`Barkpark.Plugins.Tasks.cli_commands/0`), which the controller stamps with
-  # `source: "plugin:tasks"`; and the old `rail` noun is gone entirely.
+  # Tiers follow the router. OptionalToken exposes doc get/ls/query, search query,
+  # and media ls at tier "none", visible to anonymous callers and every higher
+  # tier. Mutations, uploads and webhook.create require write. Schema get/apply,
+  # webhook.ls, plugin.ls and plugin.settings require admin; project-create takes
+  # scoped_admin. Public schema discovery is at the legacy /api/schemas.
   #
-  # Tiering follows the ROUTER (the code fact behind the schema's auth_tier
-  # $comment): the public read surface (`doc get/ls/query`, `search query`,
-  # `media ls`) sits behind the `:api` pipeline's OptionalToken (no
-  # RequireToken) — genuinely anon-invokable — so it carries `auth_tier:
-  # "none"`, the existence-hiding floor. An admin caller (rank above none) still
-  # sees every `none` command, so the admin projection stays a superset of the
-  # anon projection (matching the fixture PAIRING). Truly gated verbs keep their
-  # real tier: write (mutate/upload/webhook.create), admin (`schema get/apply`
-  # behind :require_admin, webhook.ls, plugin.ls, plugin.settings), scoped_admin
-  # (project-create). NOTE schema.get is admin, not anon: the /v1/schemas scope
-  # is :require_admin — public schema discovery rides /api/schemas (legacy),
-  # not this verb.
-  #
-  # The CLI sends arguments matching a path placeholder in the URL. It
-  # sends the rest as query parameters on GET and in the body on writes.
+  # Arg-location contract (the manifest arg shape has NO "in"/"location"
+  # field — frozen `arg` def is additionalProperties:false). The CLI INFERS
+  # where each declared arg goes:
+  #   * path  — when the arg name matches a `:placeholder` in http.path_template
+  #             (e.g. `doc_id` in `/v1/tasks/:doc_id/claim`).
+  #   * query — a GET arg with NO matching path placeholder (e.g. `q` in
+  #             search.query).
+  #   * body  — a POST/PUT/PATCH arg with no matching path placeholder.
+  # If a future verb needs an explicit hint, add an OPTIONAL `"in"` field to
+  # the arg in BOTH manifest.schema.json's $defs/arg (additive) and the
+  # `arg/4`+`arg/5` builders here, then regenerate the fixtures — keep it
+  # additive so existing manifests still validate.
 
   defp core_nouns do
     [
@@ -820,16 +816,31 @@ defmodule Barkpark.Plugins.Capabilities do
         "summary" => "Tenancy — workspaces and projects.",
         "plugin" => nil
       },
+      # The `dataset.stats` verb (GET /v1/data/analytics/:dataset) is a core
+      # command whose noun is `dataset`; declaring the noun here keeps the
+      # manifest honest (every command's noun resolves to a declared noun — the
+      # invariant `cli_commands_manifest_test` enforces for plugin verbs) and
+      # gives the OpenAPI tag a description instead of a dangling reference.
       %{
         "name" => "dataset",
         "summary" => "Dataset-level content stats and overview.",
         "plugin" => nil
       },
+      # The `data.counts` verb (GET /v1/data/counts/:dataset) is a core command
+      # whose noun is `data` — bundled cross-type reads over the `/v1/data`
+      # surface. Declaring the noun keeps the manifest honest (every command's
+      # noun resolves to a declared noun — the `capabilities_manifest_test`
+      # invariant that dataset.stats' orphaned noun once tripped).
       %{
         "name" => "data",
         "summary" => "Bundled cross-type reads over a dataset (per-type counts).",
         "plugin" => nil
       },
+      # The `paper.access` verb (GET /v1/papers/:slug/access) is a core command
+      # whose noun is `paper` — the reader's own view/edit trail, served from
+      # core (Barkpark.Content.PaperAccess), not from the Bulldocs plugin.
+      # Declaring the noun keeps the manifest honest: every command's noun must
+      # resolve to a declared noun, the invariant dataset.stats' orphan tripped.
       %{
         "name" => "paper",
         "summary" => "Published papers — the reader surface and its access trail.",
@@ -859,22 +870,16 @@ defmodule Barkpark.Plugins.Capabilities do
           "Scoped network shares — expose a workspace/project/dataset surface on the LAN.",
         "plugin" => nil
       },
-      # Content graph — CORE, not the Tasks plugin (Goal ges/graph-edge-seam).
-      # The graph roots on ANY content doc, so its read verbs are core: they
-      # survive the `config :barkpark, :plugins, []` kill switch alongside the
-      # CORE-mounted /v1/graph/* routes (fresh-install invariant).
+      # Graph reads apply to any content document. They and /v1/graph/* work
+      # with all plugins disabled (Goal ges/graph-edge-seam).
       %{
         "name" => "graph",
         "summary" => "Content graph — traverse references, find orphans + dangling edges.",
         "plugin" => nil
       },
-      # Core user auth (login/sessions/MFA/email flows) — CORE, pre-tenant.
-      # Routes mount at /v1/auth/* behind the :user_auth pipeline (no api-token,
-      # no tenancy). The 5 public verbs are auth_tier "none" (an anon caller must
-      # be able to DISCOVER login); the 5 session-gated verbs are "read"
-      # (existence-hidden from anon, shown to any authenticated caller). NOTE:
-      # the session-gated verbs require a USER session, not an api_token, so bp
-      # itself cannot drive them — they are surfaced for discovery/docs.
+      # /v1/auth/* uses :user_auth before tenancy. Public verbs use "none" so
+      # anonymous callers can discover login. Session-gated verbs use "read"
+      # for discovery and require a user session at the endpoint.
       %{
         "name" => "auth",
         "summary" => "User accounts — register, login, sessions, MFA.",
@@ -891,13 +896,9 @@ defmodule Barkpark.Plugins.Capabilities do
           "Epic and Legendary cycle ledgers — one project-scoped authority for local and cloud agents.",
         "plugin" => nil
       },
-      # Claude chat sessions (charter bp-chat-tui, D21). StudioChat is
-      # CORE-embedded, NOT a Barkpark.Plugin — it never flows through
-      # plugin_nouns/2, so the noun is hand-declared here so MCP/SDK codegen and
-      # any headless harness can DISCOVER chat. The eleven non-streaming verbs are
-      # registered below; the SSE `GET /v1/chat/sessions/:id/events` route is a
-      # builtin carve-out (like `listen`) with no manifest verb — it is NAMED
-      # here so a reading agent knows live streaming exists via `bp chat`.
+      # StudioChat is core (charter bp-chat-tui, D21), so MCP and SDK codegen
+      # discover it here. The manifest lists the non-streaming verbs. The CLI
+      # handles the SSE route GET /v1/chat/sessions/:id/events as a builtin.
       %{
         "name" => "chat",
         "summary" =>

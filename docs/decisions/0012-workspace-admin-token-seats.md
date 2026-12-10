@@ -7,7 +7,8 @@ The instance `admin` permission also opens instance operations.
 A stepped-up account session can mint an owned PAT with `seat: "admin"`
 for a workspace the account administers. The PAT carries `read` and
 `write`, one admin seat, and an explicit expiry within 90 days. The token cannot
-change the roster, issue credentials, or create another workspace.
+change the roster, issue credentials, create another workspace, run document
+actions with potential external side effects, or read instance request stats.
 Rotation preserves the seat and its scope. The mint is audited in the
 workspace.
 

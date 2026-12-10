@@ -117,7 +117,7 @@ defmodule Barkpark.Auth.TokenExpiry do
       DateTime.compare(at, now) != :gt ->
         {:error, :expiry_not_in_future}
 
-      DateTime.compare(at, DateTime.add(now, max * @day, :second)) == :gt ->
+      exceeds_max?(class, at, now, max * @day) ->
         {:error, {:expiry_exceeds_max, class, max}}
 
       true ->
@@ -145,6 +145,11 @@ defmodule Barkpark.Auth.TokenExpiry do
       s -> resolve(class, DateTime.add(now, s, :second), Keyword.put(opts, :now, now))
     end
   end
+
+  defp exceeds_max?(:workspace_admin, at, now, seconds),
+    do: DateTime.compare(at, DateTime.add(now, seconds, :second)) == :gt
+
+  defp exceeds_max?(_class, at, now, seconds), do: DateTime.diff(at, now, :second) > seconds
 
   @doc "A client-facing sentence for a policy refusal — names the max."
   @spec message(reason()) :: String.t()

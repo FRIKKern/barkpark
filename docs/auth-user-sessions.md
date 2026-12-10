@@ -1,12 +1,10 @@
 <!-- doc-tier: agent | canonical-for: core-auth-model | budget: 4000tok -->
 # User accounts, sessions, MFA, encryption & visibility
 
-The **core-auth model**: first-class user accounts (distinct from `api_tokens`),
-login sessions, multi-factor auth, field encryption-at-rest, per-field
-visibility redaction, and row ownership. Additive and opt-in — with no
-encrypted/private/owner-scoped fields declared, read/write behaviour is
-byte-identical to a tokens-only Barkpark. API-token auth, roles, and tenancy
-remain owned by [docs/auth.md](auth.md) (`canonical-for auth-tokens-roles`).
+Core auth adds user accounts, sessions, MFA, field encryption, visibility
+redaction, and row ownership. Without encrypted, private, or owner-scoped
+fields, reads and writes match a tokens-only instance. See
+[Auth & roles](auth.md) for API-token auth, roles, and tenancy.
 
 ## User accounts
 
@@ -31,16 +29,19 @@ token (`POST /v1/auth/tokens`) needs `current_password` in the body or a
 session that presented an MFA factor within the step-up window; otherwise it
 answers 401 `reauth_required`.
 
-A confirmed account accepts its seat via `POST /v1/auth/invitations/:id/accept`.
-Admins list and withdraw invitations at scoped `/v1/invitations`. A new or
-unconfirmed account is seated immediately. Reclaiming an unconfirmed account
-replaces its password, deletes sessions and sends no mail. The response
-includes `reclaimed: true` and `account_reclaimed`. To preserve a seeded
-password, confirm first with `mix barkpark.user.confirm <email>` or, in a
-release, `bin/barkpark eval 'Barkpark.Release.confirm_email("<email>")'`.
-Only the token's owner can rotate it. Admins can revoke it. A PAT mint by a
-user seated in several workspaces requires `workspace` (slug or ID), with
-`422 workspace_required` listing the choices.
+Scoped `POST /v1/members` returns `202 {invitation}` for confirmed accounts.
+Invitees list with `GET /v1/auth/invitations`, gain a seat on
+`POST /v1/auth/invitations/:id/accept`, and decline with
+`DELETE /v1/auth/invitations/:id`. Admins list and withdraw at scoped
+`/v1/invitations`. New or unconfirmed accounts gain seats immediately.
+Reclaiming an unconfirmed account replaces its password, deletes sessions,
+and sends no mail. The `201` includes `reclaimed: true` and
+`account_reclaimed`. To preserve a seeded password, confirm first with
+`mix barkpark.user.confirm <email>` or
+`bin/barkpark eval 'Barkpark.Release.confirm_email("<email>")'` in a release.
+Only the owner can rotate a user-owned token (`403 owner_only`). Admins can revoke it.
+For users in multiple workspaces, PAT minting requires a `workspace` slug or
+ID. A `422 workspace_required` lists the choices.
 
 For CI, mint a workspace admin seat with `POST /v1/auth/tokens` and
 `seat: "admin"`. Send a workspace slug or ID you administer, a non-blank

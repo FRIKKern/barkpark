@@ -9,7 +9,6 @@ defmodule BarkparkWeb.ScopedAdminTokenRouteCoverageTest do
              {:delete, "/v1/schemas/:dataset/:name"},
              {:delete, "/v1/datasets/:dataset"},
              {:post, "/v1/datasets/:dataset/empty"},
-             {:post, "/v1/data/doc/:dataset/:type/:doc_id/actions/:name"},
              {:get, "/v1/data/search/:dataset/insights"},
              {:get, "/v1/data/search/:dataset/synonyms"},
              {:post, "/v1/data/search/:dataset/synonyms"},

@@ -17528,15 +17528,48 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/Document"
+                "not": {
+                  "required": [
+                    "ttl_seconds",
+                    "expires_at"
+                  ]
+                },
+                "properties": {
+                  "current_password": {
+                    "type": "string",
+                    "writeOnly": true
+                  },
+                  "expires_at": {
+                    "format": "date-time",
+                    "type": "string"
+                  },
+                  "name": {
+                    "type": "string"
+                  },
+                  "seat": {
+                    "enum": [
+                      "admin"
+                    ],
+                    "type": "string"
+                  },
+                  "ttl_seconds": {
+                    "minimum": 1,
+                    "type": "integer"
+                  },
+                  "workspace": {
+                    "description": "Workspace slug or ID.",
+                    "type": "string"
+                  }
+                },
+                "type": "object"
               }
             }
           },
-          "description": "Request body fields: workspace, seat, name, expires_at.",
-          "required": true
+          "description": "For an admin seat, send workspace, name, and one expiry within 90 days. The login session must have completed recent MFA step-up or supply current_password.",
+          "required": false
         },
         "responses": {
-          "200": {
+          "201": {
             "content": {
               "application/json": {
                 "schema": {
@@ -17544,7 +17577,7 @@
                 }
               }
             },
-            "description": "Mutation applied."
+            "description": "Personal access token created."
           },
           "401": {
             "$ref": "#/components/responses/Unauthorized"

@@ -202,6 +202,35 @@ defmodule BarkparkWeb.WorkspaceAdminTokenTest do
     assert TenancyAuth.membership_role(token, ctx.ws.id) == "admin"
   end
 
+  test "cannot dispatch a document action", ctx do
+    {raw, _, _} = mint!(ctx)
+    path = "#{ctx.base}/v1/data/doc/production/ci_post/ci-1/actions/publish"
+
+    assert %{"error" => %{"code" => "scoped_admin_token_forbidden"}} =
+             post(req(raw), path, %{}) |> json_response(403)
+  end
+
+  test "cannot read instance request stats", ctx do
+    {raw, _, _} = mint!(ctx)
+
+    assert %{"error" => %{"code" => "scoped_admin_token_forbidden"}} =
+             get(req(raw), "/v1/instance/request-stats") |> json_response(403)
+  end
+
+  test "deleting the owner makes their workspace admin seat unusable", ctx do
+    {raw, token, _} = mint!(ctx)
+    path = "#{ctx.base}/v1/schemas/production"
+    assert get(req(raw), path).status == 200
+    assert Auth.token_live?(token)
+
+    Repo.delete!(ctx.user)
+    assert %ApiToken{owner_user_id: nil} = Repo.get!(ApiToken, token.id)
+
+    assert Auth.verify_token(raw) == {:error, :unauthorized}
+    refute Auth.token_live?(token)
+    assert get(req(raw), path).status == 401
+  end
+
   test "revoking a credential takes effect on its next request", ctx do
     {raw, token, _} = mint!(ctx)
     assert post(req(raw), "#{ctx.base}/v1/schemas/production", @schema).status == 201
