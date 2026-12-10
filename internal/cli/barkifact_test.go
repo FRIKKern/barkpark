@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 
@@ -60,7 +61,12 @@ func TestBarkifactMCPTools(t *testing.T) {
 }
 
 func TestBarkifactDeleteRefusesLegacyDestructiveManifest(t *testing.T) {
-	tc := barkifactCases()[5]
+	cases := barkifactCases()
+	index := slices.IndexFunc(cases, func(tc barkifactCase) bool { return tc.cmd.Verb == "delete" })
+	if index == -1 {
+		t.Fatal("barkifact delete case is missing")
+	}
+	tc := cases[index]
 	tc.cmd.Writes = true
 	m, ctx := barkifactTransport(t, tc)
 	_, _, err := execManifestCommand(globals{}, ctx, m, tc.cmd, []string{"page"})
@@ -115,21 +121,21 @@ func barkifactCases() []barkifactCase {
 		{command("publish", "POST", "", true, "file", "id", "ifRev", "entry"),
 			map[string]any{"id": "page", "ifRev": "current", "entry": "<main>Fixture</main>"},
 			map[string]any{"id": "page", "ifRev": "current", "entry": "<main>Fixture</main>"},
-			"", `{"id":"page","rev":"new"}`, 200},
+			"", `{"untrusted":true,"id":"page","rev":"new"}`, 200},
 		{command("read", "GET", "/:id", false, "path"),
 			map[string]any{"id": "page", "path": "index.html"}, nil,
 			"path=index.html", `{"untrusted":true,"text":"<main>Fixture</main>"}`, 200},
 		{command("list", "GET", "", false, "limit", "cursor"),
 			map[string]any{"limit": 10, "cursor": "next"}, nil,
-			"cursor=next&limit=10", `{"barkifacts":[],"nextCursor":null}`, 200},
+			"cursor=next&limit=10", `{"untrusted":true,"barkifacts":[],"nextCursor":null}`, 200},
 		{command("versions", "GET", "/:id/versions", false),
-			map[string]any{"id": "page"}, nil, "", `{"versions":[{"rev":"current"}]}`, 200},
+			map[string]any{"id": "page"}, nil, "", `{"untrusted":true,"versions":[{"rev":"current"}]}`, 200},
 		{command("rollback", "POST", "/:id/rollback", true, "ifRev", "toRev"),
 			map[string]any{"id": "page", "ifRev": "current", "toRev": "older"},
-			map[string]any{"ifRev": "current", "toRev": "older"}, "", `{"id":"page","rev":"restored"}`, 200},
+			map[string]any{"ifRev": "current", "toRev": "older"}, "", `{"untrusted":true,"id":"page","rev":"restored"}`, 200},
 		{command("delete", "DELETE", "/:id", false),
 			map[string]any{"id": "page"}, nil, "",
-			`{"deleted":false,"needsHuman":true,"confirmUrl":"https://example.test/studio/page/delete"}`, 202},
+			`{"untrusted":true,"deleted":false,"needsHuman":true,"confirmUrl":"https://example.test/studio/page/delete"}`, 202},
 	}
 }
 
@@ -159,11 +165,14 @@ func barkifactTransport(t *testing.T, tc barkifactCase) (*manifest.Manifest, man
 
 func assertBarkifactResult(t *testing.T, raw, expected string) {
 	t.Helper()
-	var got, want any
+	var got, want map[string]any
 	if err := json.Unmarshal([]byte(expected), &want); err != nil {
 		t.Fatal(err)
 	}
 	if err := json.Unmarshal([]byte(raw), &got); err != nil || !reflect.DeepEqual(got, want) {
 		t.Fatalf("result = %q, parse error %v, want %s", raw, err, expected)
+	}
+	if got["untrusted"] != true {
+		t.Fatalf("result is missing the untrusted label: %s", raw)
 	}
 }

@@ -88,6 +88,10 @@ defmodule Barkpark.Plugins.Barkifact.WebHelpers do
   end
 
   def confirm_delete(ctx, receipt, session \\ nil) do
+    confirm_delete(ctx, receipt, session, %{"confirmation" => receipt["title"]})
+  end
+
+  def confirm_delete(ctx, receipt, session, confirmation) do
     session = session || elem(member!(ctx.workspace, "admin"), 1)
 
     path =
@@ -114,7 +118,7 @@ defmodule Barkpark.Plugins.Barkifact.WebHelpers do
       "user_session" => session,
       "_csrf_token" => get_session(conn, "_csrf_token")
     })
-    |> post(path, %{"_csrf_token" => token, "ifRev" => receipt["rev"]})
+    |> post(path, Map.merge(confirmation, %{"_csrf_token" => token, "ifRev" => receipt["rev"]}))
   end
 
   def read_file_response(conn) do

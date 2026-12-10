@@ -56,6 +56,7 @@ defmodule Barkpark.Plugins.Barkifact do
       {:put, "/barkifacts/:id", Controller, :update, auth: :scoped_api_root},
       {:delete, "/barkifacts/:id", Controller, :delete, auth: :scoped_api_root},
       {:post, "/barkifacts/:id/rollback", Controller, :rollback, auth: :scoped_api_root},
+      {:get, "/barkifacts", DeleteConfirmation, :index, auth: :public},
       {:get, "/barkifacts/:id/delete", DeleteConfirmation, :show, auth: :public},
       {:post, "/barkifacts/:id/delete", DeleteConfirmation, :confirm, auth: :public},
       {:get, "/barkifacts/:id/versions", Controller, :versions, auth: :scoped_api_root},

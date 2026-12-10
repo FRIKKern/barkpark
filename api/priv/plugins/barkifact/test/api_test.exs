@@ -241,8 +241,10 @@ defmodule Barkpark.Plugins.Barkifact.ApiTest do
 
       assert receipt["files"] == [metadata]
 
-      assert request(:get, ctx.root, ctx.token) |> json_response(200) |> Map.fetch!("barkifacts") ==
-               [receipt]
+      assert %{"untrusted" => true, "barkifacts" => [listed]} =
+               request(:get, ctx.root, ctx.token) |> json_response(200)
+
+      assert listed == Map.drop(receipt, ~w(untrusted notice))
 
       edited = "<main>Updated</main>"
 
@@ -922,10 +924,10 @@ defmodule Barkpark.Plugins.Barkifact.ApiTest do
 
       on_exit(fn -> :telemetry.detach(handler) end)
 
-      assert request(:get, ctx.root, ctx.token) |> json_response(200) == %{
-               "barkifacts" => [receipt],
-               "nextCursor" => nil
-             }
+      assert %{"untrusted" => true, "barkifacts" => [listed], "nextCursor" => nil} =
+               request(:get, ctx.root, ctx.token) |> json_response(200)
+
+      assert listed == Map.drop(receipt, ~w(untrusted notice))
 
       assert_received {:list_query, %Postgrex.Result{columns: columns, rows: [row]}}
       refute "content" in columns
@@ -948,8 +950,10 @@ defmodule Barkpark.Plugins.Barkifact.ApiTest do
 
       assert read_path(ctx, path, file["path"]) |> read_file_response() == file
 
-      assert request(:get, path <> "/files", ctx.token) |> json_response(200) ==
-               %{"files" => receipt["files"]}
+      assert %{"untrusted" => true, "files" => files} =
+               request(:get, path <> "/files", ctx.token) |> json_response(200)
+
+      assert files == receipt["files"]
 
       for invalid <- [
             "",
@@ -1121,10 +1125,8 @@ defmodule Barkpark.Plugins.Barkifact.ApiTest do
         root = root(workspace, project)
         path = root <> "/" <> receipt["id"]
 
-        assert request(:get, root, token) |> json_response(200) == %{
-                 "barkifacts" => [],
-                 "nextCursor" => nil
-               }
+        assert %{"untrusted" => true, "barkifacts" => [], "nextCursor" => nil} =
+                 request(:get, root, token) |> json_response(200)
 
         for suffix <- ["", "/files", "/versions"] do
           request(:get, path <> suffix, token) |> json_response(404)

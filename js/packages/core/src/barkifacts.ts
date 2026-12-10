@@ -63,7 +63,7 @@ interface BarkifactMetadata {
   visibility: BarkifactVisibility
 }
 
-export interface BarkifactReceipt extends Pick<
+interface BarkifactReceiptMetadata extends Pick<
   BarkifactMetadata,
   'description' | 'icon' | 'visibility'
 > {
@@ -75,7 +75,9 @@ export interface BarkifactReceipt extends Pick<
   updatedAt: string
 }
 
-export interface BarkifactDetail extends BarkifactReceipt, BarkifactMetadata, BarkifactUntrusted {
+export interface BarkifactReceipt extends BarkifactReceiptMetadata, BarkifactUntrusted {}
+
+export interface BarkifactDetail extends BarkifactReceipt, BarkifactMetadata {
   entry: string
   /** `text` is present for inline text. Read other files with `readFile`. */
   files: Array<BarkifactFileMetadata & { text?: string }>
@@ -120,8 +122,8 @@ export interface BarkifactListOptions {
   signal?: AbortSignal
 }
 
-export interface BarkifactListResult {
-  barkifacts: BarkifactReceipt[]
+export interface BarkifactListResult extends BarkifactUntrusted {
+  barkifacts: BarkifactReceiptMetadata[]
   nextCursor: string | null
 }
 
@@ -133,7 +135,7 @@ export interface BarkifactVersion {
   title: string
 }
 
-export interface BarkifactDeleteResult {
+export interface BarkifactDeleteResult extends BarkifactUntrusted {
   id: string
   deleted: false
   needsHuman: true
@@ -147,8 +149,8 @@ export interface BarkifactsClient {
   read(id: string): Promise<BarkifactDetail>
   readFile(id: string, path: string): Promise<BarkifactFileContent>
   list(opts?: BarkifactListOptions): Promise<BarkifactListResult>
-  versions(id: string): Promise<{ versions: BarkifactVersion[] }>
-  files(id: string): Promise<{ files: BarkifactFileMetadata[] }>
+  versions(id: string): Promise<BarkifactUntrusted & { versions: BarkifactVersion[] }>
+  files(id: string): Promise<BarkifactUntrusted & { files: BarkifactFileMetadata[] }>
   /** Returns a Studio confirmation link. Studio handles the deletion. */
   delete(id: string): Promise<BarkifactDeleteResult>
 }

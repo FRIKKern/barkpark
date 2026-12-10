@@ -39,6 +39,7 @@ defmodule Barkpark.Plugins.Barkifact.Controller do
   plug TenantLogMetadata
   plug :resolve_dataset
   plug :require_write when action in [:create, :update, :rollback, :delete]
+  plug :require_unbound_token when action == :rollback
   plug :check_quota when action in [:create, :update, :rollback]
 
   def create(conn, _params) do
@@ -61,7 +62,7 @@ defmodule Barkpark.Plugins.Barkifact.Controller do
 
   def index(conn, _params) do
     with {:ok, docs, cursor} <- Store.list(conn.assigns.barkifact_scope, conn.query_params) do
-      json(conn, %{barkifacts: Enum.map(docs, &receipt/1), nextCursor: cursor})
+      untrusted(conn, %{barkifacts: Enum.map(docs, &receipt/1), nextCursor: cursor})
     else
       {:error, reason} -> reply_error(conn, reason)
     end
@@ -101,7 +102,7 @@ defmodule Barkpark.Plugins.Barkifact.Controller do
 
       conn
       |> put_status(:accepted)
-      |> json(%{id: doc.doc_id, deleted: false, needsHuman: true, confirmUrl: url})
+      |> untrusted(%{id: doc.doc_id, deleted: false, needsHuman: true, confirmUrl: url})
     else
       {:error, reason} -> reply_error(conn, reason)
     end
@@ -109,7 +110,7 @@ defmodule Barkpark.Plugins.Barkifact.Controller do
 
   def versions(conn, %{"id" => id}) do
     with {:ok, versions} <- Store.versions(conn.assigns.barkifact_scope, id) do
-      json(conn, %{versions: versions})
+      untrusted(conn, %{versions: versions})
     else
       {:error, reason} -> reply_error(conn, reason)
     end
@@ -117,7 +118,7 @@ defmodule Barkpark.Plugins.Barkifact.Controller do
 
   def files(conn, %{"id" => id}) do
     with {:ok, doc} <- Store.fetch(conn.assigns.barkifact_scope, id) do
-      json(conn, %{files: files_metadata(doc)})
+      untrusted(conn, %{files: files_metadata(doc)})
     else
       {:error, reason} -> reply_error(conn, reason)
     end
@@ -194,6 +195,14 @@ defmodule Barkpark.Plugins.Barkifact.Controller do
     end
   end
 
+  defp require_unbound_token(
+         %{assigns: %{api_token: %ApiToken{dataset_bound: true}}} = conn,
+         _opts
+       ),
+       do: conn |> reply_error(:forbidden) |> halt()
+
+  defp require_unbound_token(conn, _opts), do: conn
+
   defp check_quota(conn, _opts) do
     # Only a first publish adds a document. The body cannot set quota demand.
     body = conn.body_params
@@ -245,7 +254,10 @@ defmodule Barkpark.Plugins.Barkifact.Controller do
   end
 
   defp respond(conn, result, status \\ :ok)
-  defp respond(conn, {:ok, doc}, status), do: conn |> put_status(status) |> json(receipt(doc))
+
+  defp respond(conn, {:ok, doc}, status),
+    do: conn |> put_status(status) |> untrusted(receipt(doc))
+
   defp respond(conn, {:error, reason}, _status), do: reply_error(conn, reason)
 
   defp receipt(doc) do
@@ -290,11 +302,11 @@ defmodule Barkpark.Plugins.Barkifact.Controller do
   defp reply_error(conn, {:invalid, message}) do
     conn
     |> put_status(:unprocessable_entity)
-    |> json(%{error: %{code: "invalid_input", message: message}})
+    |> untrusted(%{error: %{code: "invalid_input", message: message}})
   end
 
   defp reply_error(conn, {:limit, status, code, message}) do
-    conn |> put_status(status) |> json(%{error: %{code: code, message: message}})
+    conn |> put_status(status) |> untrusted(%{error: %{code: code, message: message}})
   end
 
   defp reply_error(conn, :storage_unavailable) do
@@ -310,7 +322,7 @@ defmodule Barkpark.Plugins.Barkifact.Controller do
         message: "ifRev does not match the current revision"
       })
 
-    conn |> put_status(:conflict) |> json(body)
+    conn |> put_status(:conflict) |> untrusted(body)
   end
 
   defp reply_error(conn, reason), do: RequireToken.deny(conn, {:error, reason})

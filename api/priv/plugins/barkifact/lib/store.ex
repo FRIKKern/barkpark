@@ -80,13 +80,19 @@ defmodule Barkpark.Plugins.Barkifact.Store do
   end
 
   def rollback(scope, id, params) do
-    write(fn ->
-      with {:ok, doc} <- lock_document(scope, id),
-           :ok <- check_revision(doc, params["ifRev"]),
-           {:ok, snapshot} <- published_snapshot(doc, params["toRev"]) do
-        save_version(doc, snapshot.title, snapshot.content, scope)
-      end
-    end)
+    with {:ok, doc} <- fetch(scope, id),
+         :ok <- check_revision(doc, params["ifRev"]),
+         {:ok, snapshot} <- published_snapshot(doc, params["toRev"]),
+         {:ok, title, content} <- Input.restore(snapshot, doc),
+         {:ok, content, refs} <- Files.store(content, scope) do
+      write(fn ->
+        with {:ok, doc} <- lock_document(scope, id),
+             :ok <- check_revision(doc, params["ifRev"]) do
+          save_version(doc, title, content, scope)
+        end
+      end)
+      |> Files.keep_or_discard(refs, scope)
+    end
   end
 
   def deletion_candidate(scope, id) do
@@ -95,11 +101,12 @@ defmodule Barkpark.Plugins.Barkifact.Store do
          do: {:ok, doc}
   end
 
-  def confirm_delete(scope, id, if_rev) do
+  def confirm_delete(scope, id, if_rev, confirmation) do
     write(fn ->
       with {:ok, doc} <- lock_document(scope, id),
            :ok <- may_delete(scope, doc),
-           :ok <- check_revision(doc, if_rev) do
+           :ok <- check_revision(doc, if_rev),
+           :ok <- check_confirmation(doc, confirmation) do
         %{doc | plugin_managed: true}
         |> Repo.delete()
         |> record(scope, "delete", doc.rev, :studio)
@@ -262,6 +269,18 @@ defmodule Barkpark.Plugins.Barkifact.Store do
 
   defp check_revision(%{rev: rev}, rev), do: :ok
   defp check_revision(doc, _value), do: {:error, {:conflict, doc}}
+
+  defp check_confirmation(%{title: title}, confirmation)
+       when is_binary(title) and is_binary(confirmation) do
+    # The browser displays internal whitespace collapsed and the input is single-line.
+    expected = String.split(title)
+
+    if expected != [] and String.split(confirmation) == expected,
+      do: :ok,
+      else: {:error, :confirmation_required}
+  end
+
+  defp check_confirmation(_doc, _confirmation), do: {:error, :confirmation_required}
 
   defp may_delete(%{admin: true}, _doc), do: :ok
 

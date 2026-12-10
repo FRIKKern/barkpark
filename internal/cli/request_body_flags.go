@@ -117,10 +117,6 @@ func commandFlagBelongsInBody(cmd manifest.Command, name string) bool {
 	return false
 }
 
-// commandHasSetBodyFlags reports whether the caller actually set any body-membership
-// flag on cmd. When true, a --file payload for a non-mutation write must be parsed
-// and merged (so e.g. bulldocs.patch's --if-rev joins the ops object at the body
-// head) rather than shipped verbatim.
 // commandHasSuppliedBodyArgs reports whether the caller supplied a value for any
 // declared arg that lands in the request BODY. Such an arg has to be merged into
 // a --file payload rather than dropped, so its presence disqualifies the
@@ -138,6 +134,10 @@ func commandHasSuppliedBodyArgs(cmd manifest.Command, args map[string]string) bo
 	return false
 }
 
+// commandHasSetBodyFlags reports whether the caller actually set any body-membership
+// flag on cmd. When true, a --file payload for a non-mutation write must be parsed
+// and merged (so e.g. bulldocs.patch's --if-rev joins the ops object at the body
+// head) rather than shipped verbatim.
 func commandHasSetBodyFlags(cmd manifest.Command, flags map[string][]string) bool {
 	for _, f := range cmd.Flags {
 		if commandFlagBelongsInBody(cmd, f.Name) && len(flags[f.Name]) > 0 {

@@ -48,10 +48,11 @@ defmodule Barkpark.Plugins.Barkifact.OpenApi do
           |> Map.put("requestBody", body("UpdateInput")),
         "barkifact.delete" => operation("202", ref("DeleteConfirmation")),
         "barkifact.rollback" =>
-          operation("200", ref("Receipt"), errors: ~w(400 409 422))
+          operation("200", ref("Receipt"), errors: ~w(400 409 413 422 503))
           |> Map.put("requestBody", body("RollbackInput")),
         "barkifact.versions" => operation("200", ref("Versions")),
-        "barkifact.files" => operation("200", object(%{"files" => array(ref("FileMetadata"))}))
+        "barkifact.files" =>
+          operation("200", untrusted_object(%{"files" => array(ref("FileMetadata"))}))
       },
       schemas: Map.new(schemas(), fn {name, schema} -> {"Barkifact" <> name, schema} end)
     }
@@ -59,8 +60,6 @@ defmodule Barkpark.Plugins.Barkifact.OpenApi do
 
   defp schemas do
     file = %{"path" => @nonempty, "contentType" => @nonempty, "size" => @size}
-
-    untrusted = %{"untrusted" => %{"const" => true}, "notice" => @string}
 
     receipt = %{
       "id" => @nonempty,
@@ -98,8 +97,8 @@ defmodule Barkpark.Plugins.Barkifact.OpenApi do
 
     %{
       "FileMetadata" => object(file),
-      "TextFile" => object(Map.merge(untrusted, Map.put(file, "text", @string))),
-      "BinaryFile" => object(Map.merge(untrusted, Map.put(file, "base64", @string))),
+      "TextFile" => untrusted_object(Map.put(file, "text", @string)),
+      "BinaryFile" => untrusted_object(Map.put(file, "base64", @string)),
       "TextFileInput" =>
         object(Map.merge(file, %{"text" => @string, "size" => @text_size}))
         |> Map.put(
@@ -115,7 +114,6 @@ defmodule Barkpark.Plugins.Barkifact.OpenApi do
       "Detail" =>
         receipt
         |> Map.merge(metadata)
-        |> Map.merge(untrusted)
         |> Map.put("entry", @nonempty)
         |> Map.put(
           "files",
@@ -129,19 +127,23 @@ defmodule Barkpark.Plugins.Barkifact.OpenApi do
             )
           )
         )
-        |> object(),
-      "Receipt" => object(receipt),
+        |> untrusted_object(),
+      "Receipt" => untrusted_object(receipt),
+      "ReceiptMetadata" => object(receipt),
       "List" =>
-        object(%{"barkifacts" => array(ref("Receipt")), "nextCursor" => @nullable_string}),
+        untrusted_object(%{
+          "barkifacts" => array(ref("ReceiptMetadata")),
+          "nextCursor" => @nullable_string
+        }),
       "DeleteConfirmation" =>
-        object(%{
+        untrusted_object(%{
           "id" => @nonempty,
           "deleted" => %{"const" => false},
           "needsHuman" => %{"const" => true},
           "confirmUrl" => %{"type" => "string", "format" => "uri"}
         }),
       "RollbackInput" => object(%{"ifRev" => @nonempty, "toRev" => @nonempty}),
-      "Versions" => object(%{"versions" => array(version())}),
+      "Versions" => untrusted_object(%{"versions" => array(version())}),
       "Capabilities" => read_capabilities_schema(),
       "CapabilitiesInput" => portable_capabilities_schema(),
       "ContractInput" => portable_contract_schema(),
@@ -165,7 +167,7 @@ defmodule Barkpark.Plugins.Barkifact.OpenApi do
         |> Map.put("ifRev", @nonempty)
         |> Map.put("files", file_changes(file))
         |> object(["ifRev"]),
-      "Conflict" => object(Map.put(receipt, "error", error_details("rev_mismatch")))
+      "Conflict" => untrusted_object(Map.put(receipt, "error", error_details("rev_mismatch")))
     }
   end
 
@@ -292,7 +294,9 @@ defmodule Barkpark.Plugins.Barkifact.OpenApi do
   defp error_response("422") do
     schema = %{
       "anyOf" => [
-        error(~w(invalid_input too_many_files version_too_many_files)),
+        untrusted_object(%{
+          "error" => error_details(~w(invalid_input too_many_files version_too_many_files))
+        }),
         shared_error()
       ]
     }
@@ -308,7 +312,12 @@ defmodule Barkpark.Plugins.Barkifact.OpenApi do
     do: {"402", response("Workspace document quota reached.", shared_error())}
 
   defp error_response("413") do
-    schema = %{"anyOf" => [error(~w(file_too_large version_too_large)), shared_error()]}
+    schema = %{
+      "anyOf" => [
+        untrusted_object(%{"error" => error_details(~w(file_too_large version_too_large))}),
+        shared_error()
+      ]
+    }
 
     {"413",
      response(
@@ -341,6 +350,10 @@ defmodule Barkpark.Plugins.Barkifact.OpenApi do
 
   defp ref(name), do: %{"$ref" => "#/components/schemas/Barkifact#{name}"}
   defp array(items), do: %{"type" => "array", "items" => items}
+
+  defp untrusted_object(properties),
+    do: object(Map.merge(properties, %{"untrusted" => %{"const" => true}, "notice" => @string}))
+
   defp object(properties), do: object(properties, properties |> Map.keys() |> Enum.sort())
 
   defp object(properties, required),

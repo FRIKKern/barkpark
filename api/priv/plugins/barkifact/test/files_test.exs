@@ -98,7 +98,7 @@ defmodule Barkpark.Plugins.Barkifact.FilesTest do
           Map.put(Map.delete(png, "base64"), "assetRef", stored["assetRef"])
         ] do
       error = request(:post, ctx.root, ctx.token, body([bad])) |> json_response(422)
-      assert error["error"]["code"] == "invalid_input"
+      assert %{"untrusted" => true, "error" => %{"code" => "invalid_input"}} = error
     end
 
     assert blobs(ctx) == [stored["assetRef"]]
@@ -115,7 +115,7 @@ defmodule Barkpark.Plugins.Barkifact.FilesTest do
           binary("over.bin", String.duplicate(<<0>>, @binary_cap + 1))
         ] do
       error = request(:post, ctx.root, ctx.token, body([over])) |> json_response(413)
-      assert error["error"]["code"] == "file_too_large"
+      assert %{"untrusted" => true, "error" => %{"code" => "file_too_large"}} = error
       assert error["error"]["message"] =~ "over.#{if over["text"], do: "txt", else: "bin"}"
 
       error =
@@ -494,6 +494,7 @@ defmodule Barkpark.Plugins.Barkifact.FilesTest do
         get_in(operation, ["responses", status, "content", "application/json", "schema", "anyOf"])
 
       assert get_in(documented, ["properties", "error", "properties", "code", "enum"]) == codes
+      assert get_in(documented, ["properties", "untrusted", "const"]) == true
     end
   end
 

@@ -5,7 +5,9 @@ defmodule Barkpark.Plugins.Barkifact.AgentApiTest do
 
   import Barkpark.Plugins.Barkifact.WebHelpers
 
-  alias Barkpark.Repo
+  alias Barkpark.{Auth, Repo}
+  alias Barkpark.Content.{Broadcast, Document, Writer}
+  alias Barkpark.Tenancy.Auth, as: TenancyAuth
   alias Barkpark.Tenancy.{Role, RolePermission}
 
   setup :page_setup
@@ -15,12 +17,14 @@ defmodule Barkpark.Plugins.Barkifact.AgentApiTest do
     body = %{"id" => first["id"], "entry" => "<title>Second</title>"}
 
     assert post_api(ctx, ctx.root, body).status == 422
-    assert post_api(ctx, ctx.root, Map.put(body, "ifRev", "stale")).status == 409
+
+    assert %{"untrusted" => true, "title" => "First", "error" => %{"code" => "rev_mismatch"}} =
+             post_api(ctx, ctx.root, Map.put(body, "ifRev", "stale")) |> json_response(409)
 
     second = post_api(ctx, ctx.root, Map.put(body, "ifRev", first["rev"])) |> json_response(200)
     assert second["id"] == first["id"]
     assert second["rev"] != first["rev"]
-    assert second["title"] == "Second"
+    assert %{"untrusted" => true, "title" => "Second"} = second
   end
 
   test "read labels both the entry and a single file as untrusted data", ctx do
@@ -32,6 +36,37 @@ defmodule Barkpark.Plugins.Barkifact.AgentApiTest do
 
     assert %{"untrusted" => true, "text" => ^html} =
              api(:get, path <> "?path=index.html", ctx.session)
+  end
+
+  test "author metadata is marked as untrusted across responses", ctx do
+    metadata = %{
+      "description" => "Author description",
+      "icon" => "Author icon",
+      "files" => [text_file("author-path.txt", "Text")]
+    }
+
+    first = publish(ctx, Map.put(metadata, "entry", "<title>Author title</title>"))
+    path = ctx.root <> "/" <> first["id"]
+
+    assert %{
+             "untrusted" => true,
+             "title" => "Author title",
+             "description" => "Author description",
+             "icon" => "Author icon",
+             "files" => [_, %{"path" => "author-path.txt"}]
+           } = first
+
+    assert %{"untrusted" => true, "barkifacts" => [%{"title" => "Author title"}]} =
+             api(:get, ctx.root, ctx.session)
+
+    assert %{"untrusted" => true, "versions" => [%{"title" => "Author title"}]} =
+             api(:get, path <> "/versions", ctx.session)
+
+    assert %{"untrusted" => true, "files" => [_, %{"path" => "author-path.txt"}]} =
+             api(:get, path <> "/files", ctx.session)
+
+    assert %{"untrusted" => true, "title" => "Updated title"} =
+             update(ctx, first, %{"title" => "Updated title"})
   end
 
   test "rollback appends the selected snapshot and fences stale writes", ctx do
@@ -47,7 +82,8 @@ defmodule Barkpark.Plugins.Barkifact.AgentApiTest do
     second =
       update(ctx, first, %{
         "entry" => "<title>Second</title>",
-        "files" => %{"original.txt" => nil}
+        "files" => %{"original.txt" => nil},
+        "visibility" => "private"
       })
 
     path = ctx.root <> "/" <> first["id"]
@@ -57,11 +93,72 @@ defmodule Barkpark.Plugins.Barkifact.AgentApiTest do
 
     restored = post_api(ctx, path <> "/rollback", body) |> json_response(200)
     assert restored["title"] == "First"
+    assert restored["visibility"] == "private"
+    assert restored["untrusted"] == true
     assert restored["rev"] not in [first["rev"], second["rev"]]
     assert api(:get, path <> "?path=original.txt", ctx.session)["text"] == text
 
     revisions = api(:get, path <> "/versions", ctx.session)["versions"]
     assert Enum.map(revisions, & &1["rev"]) == [restored["rev"], second["rev"], first["rev"]]
+  end
+
+  test "rollback rejects a historical snapshot that fails input validation", ctx do
+    first = publish(ctx, %{"entry" => "<title>Original</title>"})
+    doc = Repo.get_by!(Document, dataset_id: ctx.dataset.id, doc_id: first["id"])
+
+    legacy =
+      doc
+      |> Ecto.Changeset.change(
+        content: Map.put(doc.content, "contract", %{"version" => "bad"}),
+        rev: Writer.generate_rev()
+      )
+      |> Repo.update!()
+
+    assert {:ok, _} = Broadcast.save_revision(legacy, "barkifact", legacy.dataset, "publish")
+
+    current =
+      update(ctx, %{"id" => doc.doc_id, "rev" => legacy.rev}, %{
+        "title" => "Current",
+        "contract" => %{"version" => "1.0.0"}
+      })
+
+    path = ctx.root <> "/" <> first["id"]
+    body = %{"toRev" => legacy.rev, "ifRev" => current["rev"]}
+
+    assert %{"error" => %{"code" => "invalid_input", "message" => "contract" <> _}} =
+             post_api(ctx, path <> "/rollback", body) |> json_response(422)
+
+    assert api(:get, path, ctx.session)["rev"] == current["rev"]
+  end
+
+  test "rollback refuses read-only and dataset-bound tokens", ctx do
+    first = publish(ctx, %{"entry" => "<title>Original</title>", "visibility" => "workspace"})
+    current = update(ctx, first, %{"title" => "Current"})
+    path = ctx.root <> "/" <> first["id"]
+    body = Jason.encode!(%{"toRev" => first["rev"], "ifRev" => current["rev"]})
+
+    for {permissions, opts} <- [
+          {["read"], []},
+          {["read", "write", "admin"], [dataset_bound: true]}
+        ] do
+      raw = "barkifact-rollback-test-" <> Ecto.UUID.generate()
+
+      {:ok, token} =
+        Auth.create_token(raw, "Rollback test", ctx.dataset.slug, permissions, nil, opts)
+
+      {:ok, _} = TenancyAuth.create_membership(ctx.workspace.id, token.id, "owner", "api_token")
+
+      conn =
+        build_conn()
+        |> put_req_header("accept", "application/json")
+        |> put_req_header("content-type", "application/json")
+        |> put_req_header("authorization", "Bearer " <> raw)
+
+      assert get(conn, path) |> json_response(200) |> Map.fetch!("rev") == current["rev"]
+      assert post(conn, path <> "/rollback", body) |> json_response(403)
+    end
+
+    assert api(:get, path, ctx.session)["rev"] == current["rev"]
   end
 
   test "publish and rollback require workspace write access", ctx do
@@ -98,6 +195,7 @@ defmodule Barkpark.Plugins.Barkifact.AgentApiTest do
       |> delete(path)
       |> json_response(202)
 
+    assert confirmation["untrusted"] == true
     assert confirmation["deleted"] == false
     assert confirmation["needsHuman"]
     url = URI.parse(confirmation["confirmUrl"])
@@ -109,7 +207,12 @@ defmodule Barkpark.Plugins.Barkifact.AgentApiTest do
 
     studio_path = url.path <> "?" <> url.query
     page = session_conn(ctx.session) |> get(studio_path)
-    assert html_response(page, 200) =~ "<h1>Delete Barkifact</h1>"
+    html = html_response(page, 200)
+    assert String.starts_with?(String.downcase(html), "<!doctype html>")
+    assert html =~ ~s(name="viewport")
+    assert html =~ "Delete Barkifact"
+    assert html =~ ~s(name="confirmation")
+    assert html =~ ~s(value=") <> receipt["rev"] <> ~s(")
     assert api(:get, path, ctx.session)["rev"] == receipt["rev"]
 
     assert_error_sent 403, fn ->
@@ -122,15 +225,55 @@ defmodule Barkpark.Plugins.Barkifact.AgentApiTest do
     assert session_conn(other) |> get(studio_path) |> html_response(404)
 
     updated = update(ctx, receipt, %{"entry" => "<title>New revision</title>"})
-    assert confirm_delete(ctx, receipt, ctx.session) |> html_response(409) =~ "changed"
+    conflict = confirm_delete(ctx, receipt, ctx.session) |> html_response(409)
+    assert String.starts_with?(String.downcase(conflict), "<!doctype html>")
+    assert conflict =~ "reload this page"
     assert api(:get, path, ctx.session)["rev"] == updated["rev"]
 
-    assert confirm_delete(ctx, updated, ctx.session) |> html_response(200) =~ "Barkifact deleted"
+    remaining = publish(ctx, %{"entry" => "<title>Remaining page</title>"})
+    deleted = confirm_delete(ctx, updated, ctx.session) |> html_response(200)
+    assert deleted =~ "Barkifact deleted"
+
+    list_path =
+      "/w/#{ctx.workspace.slug}/p/#{ctx.project.slug}/studio/barkifacts?dataset=production"
+
+    assert deleted =~ ~s(href="#{list_path}")
+
+    list = session_conn(ctx.session) |> get(list_path) |> html_response(200)
+    assert list =~ "Remaining page"
+    assert list =~ ~s(href="/a/#{remaining["id"]}")
+    refute list =~ "New revision"
+    refute session_conn(other) |> get(list_path) |> html_response(200) =~ "Remaining page"
 
     session_conn(ctx.session)
     |> put_req_header("accept", "application/json")
     |> get(path)
     |> json_response(404)
+  end
+
+  test "delete requires typed confirmation even with a valid session, CSRF token and revision",
+       ctx do
+    receipt = publish(ctx, %{"entry" => "<title>Fixture</title>"})
+    path = ctx.root <> "/" <> receipt["id"]
+
+    for confirmation <- [%{}, %{"confirmation" => "Wrong title"}] do
+      assert confirm_delete(ctx, receipt, ctx.session, confirmation) |> html_response(422) =~
+               "Type the Barkifact title"
+
+      assert api(:get, path, ctx.session)["rev"] == receipt["rev"]
+    end
+  end
+
+  test "confirmation URLs encode document IDs as one path segment", ctx do
+    url =
+      Barkpark.Plugins.Barkifact.DeleteConfirmation.url(
+        ctx.workspace,
+        ctx.project,
+        ctx.dataset,
+        "page/with?spaces #"
+      )
+
+    assert URI.parse(url).path =~ "/page%2Fwith%3Fspaces%20%23/delete"
   end
 
   defp post_api(ctx, path, body) do

@@ -34,6 +34,13 @@ defmodule Barkpark.Plugins.Barkifact.Input do
     end
   end
 
+  def restore(snapshot, current) do
+    content = Map.put(snapshot.content, "visibility", current.content["visibility"] || "private")
+    previous = %{current | title: snapshot.title, content: content}
+
+    document(Map.take(content, ~w(capabilities contract)), previous)
+  end
+
   @doc "The stored index.html entry, or one built from a legacy `entry`."
   def index_file(content) do
     case Enum.find(content["files"] || [], &(&1["path"] == "index.html")) do

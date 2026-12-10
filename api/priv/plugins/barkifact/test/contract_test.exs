@@ -38,7 +38,7 @@ defmodule Barkpark.Plugins.Barkifact.ContractTest do
     assert Barkifact.owned_schema_types() == ["barkifact"]
   end
 
-  test "the plugin advertises exactly its seven project API routes" do
+  test "the plugin advertises exactly its eight project API routes" do
     {routes, browser} =
       Enum.split_with(Barkifact.register_routes(%{}), fn {_, _, _, _, opts} ->
         opts[:auth] == :scoped_api_root
@@ -48,6 +48,7 @@ defmodule Barkpark.Plugins.Barkifact.ContractTest do
 
     # Studio confirmation and the shell use the browser pipelines.
     assert [
+             {:get, "/barkifacts", Barkifact.DeleteConfirmation, :index, [auth: :public]},
              {:get, "/barkifacts/:id/delete", Barkifact.DeleteConfirmation, :show,
               [auth: :public]},
              {:post, "/barkifacts/:id/delete", Barkifact.DeleteConfirmation, :confirm,

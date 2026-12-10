@@ -55,6 +55,12 @@ defmodule Barkpark.Plugins.Barkifact.CapabilitiesTest do
     assert command_ids(request(conn, writer_a)) ==
              ~w(barkifact.delete barkifact.files barkifact.list barkifact.publish barkifact.read barkifact.rollback barkifact.update barkifact.versions)
 
+    assert %{"writes" => false} =
+             request(conn, writer_a)
+             |> json_response(200)
+             |> Map.fetch!("commands")
+             |> Enum.find(&(&1["id"] == "barkifact.delete"))
+
     [enabled_etag] = get_resp_header(enabled, "etag")
     refute enabled_etag == initial_etag
     assert request(conn, token_a, enabled_etag).status == 304
