@@ -218,6 +218,9 @@ root@guerrilla.example.invalid
 --- argv[7]
 bash -c "$(cat)" guerrilla-operator-inventory
 --- stdin: scripts/cp-ops-operator-inventory.remote.sh (byte-identical)
+== 5. operator token-id list and registered-host chat turns ==
+operator_token_ids_armed=yes
+host_turns_14d=2
 === exit 0
 === case cloud-admin-token-match/yes: op=cloud-admin-token-match [NEEDLE=$(ignored)] [UNIT=x;id]
 cloud_holds_labelled_admin_row=yes

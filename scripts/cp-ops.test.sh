@@ -194,9 +194,13 @@ STUBEOF
 chmod +x "$STUB/timeout"
 
 UUID=0123abcd-4567-89ab-cdef-0123456789ab
+INV_SECTION_5='== 5. operator token-id list and registered-host chat turns ==
+operator_token_ids_armed=yes
+host_turns_14d=2'
 # run_case NAME OP [VAR=value ...] — one golden record.
 run_case() {
-  local name="$1" op="$2" rc=0
+  local name="$1" op="$2" rc=0 GOLDEN_EMIT=""
+  [ "$1" != guerrilla-operator-inventory/ok ] || GOLDEN_EMIT="$INV_SECTION_5"
   shift 2
   printf '=== case %s: op=%s' "$name" "$op"
   local kv; for kv in "$@"; do printf ' [%s]' "$kv"; done
@@ -207,7 +211,7 @@ run_case() {
     CP_HOST=cp.example.invalid GUERRILLA_HOST=guerrilla.example.invalid \
     TEAM= NEEDLE= BOX_IP= ARTIFACT_REPO= ARTIFACT_REF= UNIT= FILE_PATH= \
     PLATFORM_ADMIN_USER_IDS= CP_OPS_STUB_SIDE="$WORK/side.txt" \
-    OP="$op" "$@" bash "$RUNNER" "$op" < /dev/null 2>&1 || rc=$?
+    CP_OPS_STUB_EMIT="$GOLDEN_EMIT" OP="$op" "$@" bash "$RUNNER" "$op" < /dev/null 2>&1 || rc=$?
   if [ -s "$WORK/side.txt" ]; then
     echo "--- side channel: the stub ssh's report (the arm itself prints none of it)"
     cat "$WORK/side.txt"
@@ -396,7 +400,9 @@ HEALTH_RAW=bpk_fixtureHealthToken0123456789abcdefXYZ
 printf '%s\n' "$HEALTH_RAW" > "$FX/root/etc/barkpark/agent.health.token"
 HEALTH_HASH=$(printf '%s' "$HEALTH_RAW" | sha256sum); HEALTH_HASH=${HEALTH_HASH%% *}
 printf 'DATABASE_URL=postgres://bp:fixturepw@localhost/barkpark_prod?ssl=false\0BARKPARK_ALLOW_BUNDLE_IMPORT=true\0SECRET_KEY_BASE=fixtureskb\0' \
-  > "$FX/root/proc/4242/environ"
+  > "$FX/base-environ"
+cat "$FX/base-environ" > "$FX/root/proc/4242/environ"
+printf 'BARKPARK_OPERATOR_TOKEN_IDS= , fixture-id-canary ,\0' >> "$FX/root/proc/4242/environ"
 printf 'beam.smp\n' > "$FX/root/proc/4242/comm"
 printf '%s\n' 'DATABASE_URL=postgres://bp:fixturepw@localhost/barkpark_prod' \
   'BARKPARK_ALLOW_BUNDLE_IMPORT=1' '# BARKPARK_ALLOW_BUNDLE_IMPORT=on' \
@@ -507,6 +513,11 @@ kind_col() {
   esac
 }
 case "$sql" in
+  *pg_table_is_visible*"THEN 'n/a'"*)
+    echo "$INV_CHAT_SCHEMA" ;;
+  *"WITH host_turns AS ("*"SELECT 1"*"FROM chat_execution_leases l"*"JOIN chat_sessions s ON s.id = l.session_id"*"s.execution_target = 'registered_host'"*"AND EXISTS ("*"e.lease_id = l.id AND e.kind = 'turn_started'"*"INTERVAL '14 days' <= e.inserted_at"*"e.inserted_at <= CURRENT_TIMESTAMP AT TIME ZONE 'UTC'"*"SELECT count(*)"*)
+    [ "$INV_CHAT_SCHEMA" = present ] || exit 9
+    echo 2 ;;
   *token_hash*)
     case "$sql" in *"'$INV_HASH'"*) echo '11111111-1111-1111-1111-111111111111 | f' ;; esac ;;
   *"WHERE label = 'barkpark cloud admin'"*)
@@ -526,10 +537,10 @@ case "$sql" in
 esac
 SEOF
 chmod +x "$FX/bin/"*
-# inv_run TOKENS ROOTDIR [REMOTE] — the remote body on the fixture box.
+# inv_run TOKENS ROOTDIR [REMOTE] [CHAT_SCHEMA] — the remote body on the fixture box.
 inv_run() {
   (cd "$WORK" && env -i PATH="$FX/bin:$PATH" HOME="$WORK" LC_ALL=C \
-    INV_FX="$FX" INV_HASH="$HEALTH_HASH" INV_TOKENS="$1" CP_OPS_INV_ROOT="$2" \
+    INV_CHAT_SCHEMA="${4:-present}" INV_FX="$FX" INV_HASH="$HEALTH_HASH" INV_TOKENS="$1" CP_OPS_INV_ROOT="$2" \
     bash -c "$(cat "${3:-$ROOT/$INV_REMOTE}")" guerrilla-operator-inventory 2>&1)
 }
 inv_rc=0
@@ -590,16 +601,19 @@ allow_bundle_import[running barkpark-slot@blue]=true (pid comm=beam.smp)
 allow_bundle_import[next boot, slot blue]=false (from .env, sourced over .slots/blue.env)
 allow_bundle_import[next boot, slot green]=false (from .env; no .slots/green.env)
 allow_bundle_import[next boot, barkpark.service]=false (from .env)
+== 5. operator token-id list and registered-host chat turns ==
+operator_token_ids_armed=yes
+host_turns_14d=2
 guerrilla-operator-inventory complete
 WEOF
 if [ "$inv_rc" = 0 ] && [ "$inv_out" = "$(cat "$WORK/inv-want.txt")" ]; then
-  pass "D2 remote body on a fixture box: the four sections, exactly"
+  pass "D2 remote body on a fixture box: the five sections, exactly"
 else
   fail "D2 remote body on a fixture box: exit $inv_rc, output differs"
   diff -u "$WORK/inv-want.txt" <(printf '%s\n' "$inv_out") | head -40 || true
 fi
 leak=""
-for s in "$HEALTH_RAW" "$HEALTH_HASH" fixturepw fixtureskb STRIPE_FIXTURE_KEY OTHER_FIXTURE fixtureacme AAA1 0123456789abcdef \
+for s in "$HEALTH_RAW" "$HEALTH_HASH" fixturepw fixtureskb fixture-id-canary STRIPE_FIXTURE_KEY OTHER_FIXTURE fixtureacme AAA1 0123456789abcdef \
          'ops laptop' FORGED ForgedStatusToken; do
   case "$inv_out" in *"$s"*) leak="$leak $s" ;; esac
 done
@@ -609,11 +623,31 @@ else
   fail "D2 output leaked:$leak"
 fi
 nsql=$(grep -c '^BEGIN READ ONLY;$' "$FX/sql.log" || true)
-if [ "$nsql" = 3 ] && ! grep -q '^STUB-PSQL' <<< "$inv_out"; then
-  pass "D2 3 SQL batches, each BEGIN READ ONLY … COMMIT, no write verb, read-only session"
+if [ "$nsql" = 5 ] && ! grep -q '^STUB-PSQL' <<< "$inv_out"; then
+  pass "D2 5 SQL batches, each BEGIN READ ONLY … COMMIT, no write verb, read-only session"
 else
-  fail "D2 SQL batches: $nsql BEGIN READ ONLY (want 3), stub verdicts: $(grep '^STUB-' <<< "$inv_out" | tr '\n' ' ')"
+  fail "D2 SQL batches: $nsql BEGIN READ ONLY (want 5), stub verdicts: $(grep '^STUB-' <<< "$inv_out" | tr '\n' ' ')"
 fi
+# D2 SECTION 5 — split/trim, embedded newline and missing chat tables.
+cp -R "$FX/root" "$FX/root5"
+for variant in empty newline no-tables; do
+  cat "$FX/base-environ" > "$FX/root5/proc/4242/environ"
+  schema=present
+  case "$variant" in
+    empty) printf 'BARKPARK_OPERATOR_TOKEN_IDS= , , \0'; arm=no; turns=2 ;;
+    newline) printf 'BARKPARK_OPERATOR_TOKEN_IDS=fixture-id-canary\n\0'; arm=unknown; turns=2 ;;
+    no-tables) schema=n/a; arm=no; turns=n/a ;;
+  esac >> "$FX/root5/proc/4242/environ"
+  if variant_out=$(inv_run "$FX/tokens.tsv" "$FX/root5" "" "$schema") \
+     && grep -qx "operator_token_ids_armed=$arm" <<< "$variant_out" \
+     && grep -qx "host_turns_14d=$turns" <<< "$variant_out" \
+     && [[ "$variant_out" != *fixture-id-canary* ]]; then
+    pass "D2 section 5 ($variant): token-id arm=$arm, host turns=$turns"
+  else
+    fail "D2 section 5 ($variant): expected token-id arm=$arm, host turns=$turns"
+  fi
+done
+
 # D2 BOOT LIST BY SHAPE. journal_oldest_entry is read by the date's SHAPE,
 # not by column: a layout with one more column (the 32-hex boot id where $3
 # was) still prints the date and never the id; a row with no date prints
@@ -839,8 +873,7 @@ agent_health_is_cloud_admin=yes (cloud admin id AMBIGUOUS)"
 want4="allow_bundle_import[running barkpark-slot@blue]=true (pid comm=beam.smp)
 allow_bundle_import[next boot, slot blue]=true (from .slots/blue.env; .env does not set it)
 allow_bundle_import[next boot, slot green]=false (from .slots/green.env: key unset; .env does not set it)
-allow_bundle_import[next boot, barkpark.service]=false (from .env)
-guerrilla-operator-inventory complete"
+allow_bundle_import[next boot, barkpark.service]=false (from .env)"
 if [ "$h_rc" = 0 ] && [ "$(sec 2)" = "$want2" ]; then
   pass "D4 hostile labels: system labels verbatim, every other label <other, N chars>, a forged kind '?'"
 else
@@ -867,10 +900,10 @@ else
   fail "D4 cloud admin id section differs"
   diff -u <(printf '%s\n' "$want3") <(sed -n '/^== 3\. /,/^== 4\. /p' <<< "$h_out" | sed '1d;$d') || true
 fi
-if [ "$(sed -n '/^== 4\. /,$p' <<< "$h_out" | sed '1d')" = "$want4" ]; then
+if [ "$(sec 4)" = "$want4" ]; then
   pass "D4 next boot: .slots/<slot>.env counts when .env leaves the key unset"
 else
-  fail "D4 next-boot section differs"; diff -u <(printf '%s\n' "$want4") <(sed -n '/^== 4\. /,$p' <<< "$h_out" | sed '1d') || true
+  fail "D4 next-boot section differs"; diff -u <(printf '%s\n' "$want4") <(sec 4) || true
 fi
 # Control: the label selected RAW (the pre-fix SQL) — the stub must then
 # reproduce psql -A's raw newline and the forged line must appear. Proves the
