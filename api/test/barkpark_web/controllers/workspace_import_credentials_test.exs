@@ -313,6 +313,29 @@ defmodule BarkparkWeb.WorkspaceImportCredentialsTest do
     end
   end
 
+  describe "a merge never updates an existing token" do
+    test "listed operator: a revoked operator token stays revoked" do
+      Application.put_env(:barkpark, :allow_bundle_import, true)
+      ws = workspace!("cred-revive")
+      {operator, op} = admin_of!(ws, "cred-revive-op")
+      {secret, token} = token_in!(ws, nil)
+      Application.put_env(:barkpark, :operator_token_ids, [op.id, token.id])
+      bundle = credential_bundle!(ws)
+
+      Repo.query!("UPDATE api_tokens SET revoked_at = now() WHERE id = $1::uuid", [
+        Ecto.UUID.dump!(token.id)
+      ])
+
+      refute authenticates?(secret)
+
+      resp = import(operator, ws.slug, bundle, "?mode=merge")
+
+      assert resp.status == 200, resp.resp_body
+      refute authenticates?(secret)
+      assert operator_route(secret).status == 401
+    end
+  end
+
   describe "a listed operator's restore" do
     setup do
       {raw, op} = admin_of!(nil, "cred-restore-op")

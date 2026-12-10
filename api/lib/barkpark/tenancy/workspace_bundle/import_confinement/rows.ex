@@ -372,17 +372,14 @@ defmodule Barkpark.Tenancy.WorkspaceBundle.ImportConfinement.Rows do
       "that would change an existing token's hash, owner, permissions or kind"
     )
 
+    # A merge never updates a token that already exists: every column of a
+    # token row is a credential property (revoked_at, expires_at, paused_at,
+    # scopes), so an update could revive a revoked token or widen a live one.
+    # A merge only adds the tokens the target does not have.
     suffix =
-      case {mode, cols -- ["id" | @token_identity]} do
-        {:clean, _} ->
-          ""
-
-        {:merge, []} ->
-          "ON CONFLICT (id) DO NOTHING"
-
-        {:merge, upd} ->
-          "ON CONFLICT (id) DO UPDATE SET " <>
-            Enum.map_join(upd, ", ", &"#{qi(&1)} = EXCLUDED.#{qi(&1)}")
+      case mode do
+        :clean -> ""
+        :merge -> "ON CONFLICT (id) DO NOTHING"
       end
 
     insert!(table, col_list, tmp, suffix)
