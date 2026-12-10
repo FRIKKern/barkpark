@@ -1478,7 +1478,7 @@ jobs:
       # authority: the per-cell records (`mix-test-cell-p<N>`) are, folded in
       # `elixir-gate` worst-first together with this value.
       verdict: ${{ steps.verdict.outputs.verdict }}
-    runs-on: ubuntu-latest # Hosted until #36402 (Postgres in the Colima image; no Docker socket on Colima).
+    runs-on: ${{ vars.BARKPARK_LINUX_RUNNER_HEAVY == 'colima' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted","linux","ARM64","studio-linux"]') || 'ubuntu-latest' }}
     timeout-minutes: 65
     # BLOCKING since 2026-06-10: the remediation this job waited on is done —
     # suite de-flaked at the root (CompactorTest serialization, DateTime
@@ -1486,7 +1486,8 @@ jobs:
     # green CI run since 2026-04-26 proved it. A failure here is real.
     services:
       postgres:
-        image: postgres:15
+        # Colima starts Postgres in the runner image. An empty image skips this service.
+        image: ${{ !(vars.BARKPARK_LINUX_RUNNER_HEAVY == 'colima' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)) && 'postgres:15' || '' }}
         env:
           POSTGRES_USER: postgres
           POSTGRES_PASSWORD: postgres
@@ -1509,12 +1510,17 @@ jobs:
       LC_ALL: C.UTF-8
       MIX_ENV: test
       DATABASE_URL: ecto://postgres:postgres@localhost:5432/barkpark_test
+      PGHOST: localhost
+      PGPORT: '5432'
+      PGUSER: postgres
+      PGPASSWORD: postgres
+      PGDATABASE: barkpark_test
       SECRET_KEY_BASE: ci-secret-key-base-not-used-in-test-env-just-needs-64-chars-padding
       BARKPARK_CLOAK_KEY: ci-cloak-key-32-chars-padding-aaa
       PREVIEW_JWT_SECRET: ci-preview-jwt-secret-not-used-padding
       # The Test step hands MIX_TEST_PARTITION to scripts/elixir-test-partition.sh
       # to pick this cell's files, and config/test.exs suffixes the test database with it (barkpark_test1 .. barkpark_test3).
-      # Each cell has its own postgres service, so the suffix only has to be
+      # Each cell has its own Postgres instance, so the suffix only has to be
       # consistent within one cell, which it is: DB setup and Test share it.
       MIX_TEST_PARTITION: ${{ matrix.partition }}
       # From the dispatcher's `scope` step: 3 on main, 1 on a PR that runs its
@@ -1580,6 +1586,18 @@ jobs:
         with:
           fetch-depth: 0
           filter: blob:none
+
+      - name: Wait for Colima Postgres
+        if: runner.environment == 'self-hosted'
+        run: |
+          for attempt in {1..15}; do
+            if pg_isready -h localhost -p 5432 -t 1; then
+              exit 0
+            fi
+            sleep 1
+          done
+          echo "::error::Colima Postgres did not become ready on localhost:5432"
+          exit 1
 
       - name: Set ImageOS for setup-beam on self-hosted
         if: runner.environment == 'self-hosted'

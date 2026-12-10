@@ -87,6 +87,46 @@ defmodule Barkpark.Plugins.Barkifact.WebHelpers do
     )
   end
 
+  def confirm_delete(ctx, receipt, session \\ nil) do
+    confirm_delete(ctx, receipt, session, %{"confirmation" => receipt["title"]})
+  end
+
+  def confirm_delete(ctx, receipt, session, confirmation) do
+    session = session || elem(member!(ctx.workspace, "admin"), 1)
+
+    path =
+      Barkpark.Plugins.Barkifact.DeleteConfirmation.url(
+        ctx.workspace,
+        ctx.project,
+        ctx.dataset,
+        receipt["id"]
+      )
+
+    url = URI.parse(path)
+    path = url.path <> "?" <> url.query
+
+    conn =
+      build_conn()
+      |> init_test_session(%{"user_session" => session})
+      |> get(path)
+
+    [_, token] = Regex.run(~r/name="_csrf_token" value="([^"]+)"/, html_response(conn, 200))
+
+    build_conn()
+    |> put_private(:plug_skip_csrf_protection, false)
+    |> init_test_session(%{
+      "user_session" => session,
+      "_csrf_token" => get_session(conn, "_csrf_token")
+    })
+    |> post(path, Map.merge(confirmation, %{"_csrf_token" => token, "ifRev" => receipt["rev"]}))
+  end
+
+  def read_file_response(conn) do
+    response = Phoenix.ConnTest.json_response(conn, 200)
+    %{"untrusted" => true, "notice" => _notice} = response
+    Map.drop(response, ["untrusted", "notice"])
+  end
+
   def text_file(path, text, type \\ "text/plain"),
     do: %{"path" => path, "contentType" => type, "size" => byte_size(text), "text" => text}
 

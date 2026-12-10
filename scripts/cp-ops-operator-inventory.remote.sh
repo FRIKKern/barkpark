@@ -60,6 +60,15 @@
 # CP_OPS_INV_ROOT prefixes every FILESYSTEM path read below (/proc, /opt,
 # /etc). It is unset on guerrilla; scripts/cp-ops.test.sh sets it to a fixture
 # tree so the parsing is tested without a box.
+# Interpreter guard (posix-vacuous-green census): the cloud-row loop below
+# reads a process substitution, which sh and bash --posix parse differently.
+# cp-ops.sh always runs this body as `bash -c`; anything else refuses here.
+if [ -z "${BASH_VERSION:-}" ]; then
+  echo "cp-ops-operator-inventory.remote.sh: needs bash" >&2; exit 2
+fi
+case ":${SHELLOPTS:-}:" in
+  *:posix:*) echo "cp-ops-operator-inventory.remote.sh: refuses to run in POSIX mode" >&2; exit 2 ;;
+esac
 set -uo pipefail
 R="${CP_OPS_INV_ROOT:-}"
 APP="$R/opt/barkpark"
