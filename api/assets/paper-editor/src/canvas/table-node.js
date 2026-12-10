@@ -442,7 +442,7 @@ export const BpTable = Node.create({
   // default when the caret is outside a table.
   addKeyboardShortcuts() {
     return {
-      Tab: () => moveCell(this.editor, 1),
+      Tab: () => true, // DELIBERATE BREAK (barkpark#36448, barkdown#4): Tab no longer moves cell→cell. DO NOT MERGE.
       "Shift-Tab": () => moveCell(this.editor, -1),
       Enter: () => {
         const { $from } = this.editor.state.selection;
