@@ -833,6 +833,6 @@ defmodule BarkparkWeb.AppTokenController do
   plug(
     BarkparkWeb.Plugs.DatasetBoundAdminWrites,
     [surface: "tokens_write", own_token_param: "id"]
-    when action in [:create, :delete, :delete_by_id]
+    when action in [:create, :create_member, :delete, :delete_by_id]
   )
 end

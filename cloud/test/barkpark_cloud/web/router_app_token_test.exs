@@ -490,6 +490,29 @@ defmodule BarkparkCloud.Web.RouterAppTokenTest do
       assert Jason.decode!(revoke.body) == %{"token" => @minted_app_token}
     end
 
+    test "#36383 a /member 201 with seat provisioned → 409; the box broke the rule, its token is revoked" do
+      {user, team} = user_with_team()
+      bp = live_barkpark(team) |> with_bootstrap("box-boot")
+      {:ok, token} = Accounts.create_user_session_token(user)
+
+      StudioLinkFakeHttpClient.program([
+        minted_201(%{seat: "provisioned"}),
+        {:ok, %{status: 200, body: ~s({"revoked":true})}}
+      ])
+
+      conn = call_json(:post, "/v1/barkparks/#{bp.id}/app-token", token, %{workspace: "barkever"})
+
+      assert conn.status == 409
+      assert json_body(conn)["error"] == "app_token_unsupported"
+      refute conn.resp_body =~ @minted_app_token
+
+      assert [mint, revoke] = StudioLinkFakeHttpClient.requests()
+      assert mint.url == @instance_url <> "/v1/auth/app-tokens/member"
+      assert revoke.method == :delete
+      assert revoke.url == @instance_url <> "/v1/auth/app-tokens"
+      assert Jason.decode!(revoke.body) == %{"token" => @minted_app_token}
+    end
+
     test "#36383 a failed revoke still answers 409, never relays the token, and logs a warning without it" do
       {user, team} = user_with_team()
       bp = live_barkpark(team) |> with_bootstrap("box-boot")

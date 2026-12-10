@@ -25,9 +25,11 @@ defmodule BarkparkCloud.Registry.AppTokenWorkspace do
        404s it in its router, before any controller code runs: one request,
        no seat, no token and no workspace-dependent answer, so no oracle. The
        404 is `:app_token_unsupported`. Cloud never reads the box's release.
-    2. After the call: the 201 must carry `seat`, which only an instance that
-       applies the rule sends. Without it the token is revoked on the spot and
-       never handed out. A failed revoke is logged.
+    2. After the call: the 201 must carry `seat: "existing"`, which only an
+       instance that applies the rule sends. Without it, or with
+       `"provisioned"` (a box that seated someone on the member route), the
+       token is revoked on the spot and never handed out. A failed revoke is
+       logged.
 
   The bootstrap mint stays on `POST /v1/auth/app-tokens`: there a seat is the
   product.
@@ -60,13 +62,13 @@ defmodule BarkparkCloud.Registry.AppTokenWorkspace do
 
   @doc """
   The relayed payload for an instance 201 that carried a token, or
-  `{:error, :app_token_unsupported}` when a member-only mint came back from an
-  instance that predates the existing-seat rule (that token is revoked).
+  `{:error, :app_token_unsupported}` when a member-only mint came back without
+  `seat: "existing"` (that token is revoked).
   """
   @spec relay(Barkpark.t(), map(), boolean(), [String.t()]) ::
           {:ok, map()} | {:error, :app_token_unsupported}
   def relay(bp, %{"token" => token} = decoded, member_only?, permissions) do
-    if member_only? and not Map.has_key?(decoded, "seat") do
+    if member_only? and decoded["seat"] != "existing" do
       case Registry.revoke_app_token(bp, {:token, token}) do
         {:ok, _} ->
           :ok
@@ -74,7 +76,7 @@ defmodule BarkparkCloud.Registry.AppTokenWorkspace do
         # Never the token: only the box and what the revoke returned.
         result ->
           Logger.warning(
-            "[app_token] revoke of a member-only mint from a pre-#36383 instance " <>
+            "[app_token] revoke of a member-only mint without seat=existing " <>
               "failed: barkpark=#{bp.id} result=#{inspect(result)}"
           )
       end
