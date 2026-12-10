@@ -18,12 +18,11 @@ defmodule Barkpark.Tenancy.WorkspaceDocuments do
 
   alias Barkpark.Content
   alias Barkpark.Content.{Document, DocumentAccess, Lifecycle}
-  alias Barkpark.Plugins.Hooks
   alias Barkpark.Repo
 
   @spec delete_all(binary()) :: :ok | {:error, term()}
   def delete_all(ws_id) do
-    with :ok <- delete_documents(ws_id), do: Hooks.before_delete_scope({:workspace, ws_id})
+    with :ok <- delete_documents(ws_id), do: Lifecycle.before_delete_scope({:workspace, ws_id})
   end
 
   defp delete_documents(ws_id) do

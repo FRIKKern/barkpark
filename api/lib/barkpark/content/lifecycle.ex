@@ -1443,6 +1443,19 @@ defmodule Barkpark.Content.Lifecycle do
 
   defp fire_after_delete_if_gone(other, _published_doc_id, _type, _dataset, _opts), do: other
 
+  @doc "Runs scope teardown hooks inside the caller's transaction, before the scope row is deleted."
+  @spec before_delete_scope({:workspace | :dataset, String.t()}) ::
+          :ok | {:error, {:halted, term()}}
+  def before_delete_scope(scope) do
+    case Barkpark.Plugins.Hooks.fire(:before_delete_scope, %{
+           event: :before_delete_scope,
+           scope: scope
+         }) do
+      :ok -> :ok
+      {:halt, reason} -> {:error, {:halted, reason}}
+    end
+  end
+
   @doc """
   Delete both the published and draft variants of a document.
 

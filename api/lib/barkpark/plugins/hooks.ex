@@ -30,14 +30,6 @@ defmodule Barkpark.Plugins.Hooks do
   @hook_timeout_ms 5_000
   @slow_hook_threshold_ms 100
 
-  @doc "Runs scope teardown hooks before the workspace or dataset cascade."
-  def before_delete_scope(scope) do
-    case fire(:before_delete_scope, %{event: :before_delete_scope, scope: scope}) do
-      :ok -> :ok
-      {:halt, reason} -> {:error, {:halted, reason}}
-    end
-  end
-
   @doc """
   Fire a lifecycle event.
 
