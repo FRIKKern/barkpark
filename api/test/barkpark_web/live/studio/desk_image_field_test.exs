@@ -47,6 +47,25 @@ defmodule BarkparkWeb.Studio.DeskImageFieldTest do
               "fields" => [
                 %{"name" => "alt", "title" => "Alternative text", "type" => "string"}
               ]
+            },
+            %{
+              "name" => "a.b",
+              "type" => "image",
+              "fields" => [
+                %{"name" => "alt", "type" => "string"},
+                %{"name" => "caption", "type" => "text"}
+              ]
+            },
+            %{
+              "name" => "a",
+              "type" => "composite",
+              "fields" => [
+                %{
+                  "name" => "b",
+                  "type" => "composite",
+                  "fields" => [%{"name" => "alt", "type" => "string"}]
+                }
+              ]
             }
           ]
         },
@@ -143,6 +162,22 @@ defmodule BarkparkWeb.Studio.DeskImageFieldTest do
 
     assert words["crop_hotspot_value"] ==
              "centre %{x} across, %{y} down; %{width} wide, %{height} high"
+  end
+
+  test "a dotted image name keeps its parts connected and distinct from a nested alt", c do
+    view = open(c)
+    form = "#editor-form"
+    assert has_element?(view, ~s(#{form} bp-media-picker[id="a%2Eb"]))
+    assert has_element?(view, ~s(#{form} input[id="a.b.alt"]))
+
+    for {tag, part} <- [{"input", "alt"}, {"textarea", "caption"}] do
+      assert has_element?(
+               view,
+               ~s(#{form} #{tag}[id="a%2Eb.#{part}"][data-desk-image-for="a%2Eb"][data-desk-image-part="#{part}"])
+             )
+
+      assert has_element?(view, ~s(#{form} label[for="a%2Eb.#{part}"]))
+    end
   end
 
   describe "with the box's canonical_shape_writes flag off (the default)" do

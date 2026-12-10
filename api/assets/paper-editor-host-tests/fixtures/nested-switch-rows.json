@@ -13,7 +13,7 @@
   ],
   "beforeFlip": [
     {
-      "id": "bp-item-rowsdoc-settings-a-b-rows-k-k",
+      "id": "bp-item-:WyJzZXR0aW5ncyIsImEuYiIsInJvd3MiLFsiayJdXQ",
       "inputs": "<input type=\"hidden\" name=\"doc[settings].a.b.rows[0]._type\" value=\"row\"/><input type=\"hidden\" name=\"doc[settings].a.b.rows[0]._key\" value=\"k\"/><input type=\"hidden\" name=\"doc[settings].a.b.rows[0].settings.flag\" value=\"false\"/><input type=\"checkbox\" id=\"bp-switch-WyJzZXR0aW5ncyIsImEuYiIsInJvd3MiLFsiayJdLCJzZXR0aW5ncyIsImZsYWciXQ\" name=\"doc[settings].a.b.rows[0].settings.flag\" value=\"true\" data-switch-value=\"false\" data-switch-doc=\"[&quot;production&quot;,&quot;post&quot;,&quot;post-1&quot;]\" data-switch-row=\"[&quot;settings&quot;,&quot;a.b&quot;,&quot;rows&quot;,[&quot;k&quot;],&quot;settings&quot;,&quot;flag&quot;]\"/>"
     }
   ],
