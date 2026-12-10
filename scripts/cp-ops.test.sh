@@ -34,7 +34,7 @@
 #      executing stubs, with a canary token whose value and hash never print.
 #   F  fleet-bundle-import-inventory (gh-36474): its CP body on a fixture
 #      fleet (stub docker, ssh, systemctl, journalctl); read-only; the guard.
-#   G  fleet-list-cloud-admin-token: the real arm end to end on a fixture
+#   H  fleet-list-cloud-admin-token: the real arm end to end on a fixture
 #      fleet and guerrilla (executing stub ssh, docker, systemctl, psql, flock):
 #      one row per box, exactly the env-source writes it may make (with
 #      backups, every other byte kept), no token, hash or id anywhere.
@@ -2265,7 +2265,7 @@ else
   fail "G7 unexpected output lines: $(head -3 <<< "$bad_lines" | tr '\n' ' ')"
 fi
 
-# ── G: fleet-list-cloud-admin-token ─────────────────────────────────────────
+# ── H: fleet-list-cloud-admin-token ─────────────────────────────────────────
 # The real arm, end to end, through EXECUTING stubs: one `ssh` that plays the
 # control plane (runs the CP body with a stub `docker` whose registry and held
 # tokens are fixture FILES), each managed box and guerrilla (runs the box body
@@ -2274,24 +2274,24 @@ fi
 # text, and answers the token lookup from the box's token table the way Postgres
 # would (hash, admin, not revoked, not expired). Every stub logs its argv; box
 # stderr is logged too.
-#   G1 the fleet: one row per registry row, then guerrilla, then the summary —
+#   H1 the fleet: one row per registry row, then guerrilla, then the summary —
 #      exactly: unset (slot layout) -> added; already set in the environ ->
 #      already-set; no live admin row -> refused; two rows -> refused; an
 #      unreachable box and a box with nothing running -> unknown; a blank line
 #      replaced in a plain layout; export form, symlink, duplicate, a pending
 #      other value, a held deploy lock -> refused; Cloud holds no token ->
 #      refused and never dialled; guerrilla (slot layout) -> added.
-#   G2 no canary token, hash, token id, env value, address or path in the
+#   H2 no canary token, hash, token id, env value, address or path in the
 #      output, any argv, or box stderr; none in the golden either.
-#   G3 the writes are exactly the boot env sources of the boxes that print
+#   H3 the writes are exactly the boot env sources of the boxes that print
 #      `added`, each with ONE backup beside it, byte-identical to the original
 #      and with its mode; the new files are the originals plus the one line,
 #      every other line byte for byte (no trailing line feed, CR, tab, comment
 #      naming the key); a blank line is replaced where it stands.
-#   G4 a second run writes nothing and still says `added` where the id is in.
-#   G5 guerrilla's own failures; G6 the budget; G7 the strict stderr guard;
-#   G8 the box body alone refuses a malformed hash before psql.
-#   G10 the count of OTHER admin tokens used within 14 days, per box and summed:
+#   H4 a second run writes nothing and still says `added` where the id is in.
+#   H5 guerrilla's own failures; H6 the budget; H7 the strict stderr guard;
+#   H8 the box body alone refuses a malformed hash before psql.
+#   H10 the count of OTHER admin tokens used within 14 days, per box and summed:
 #      0, 2, stale / revoked / expired / non-admin / Cloud's own rows not
 #      counted, read for an already-set and a refused box, `unknown` where the
 #      database is not read; a box answer carrying anything but digits there
@@ -2558,26 +2558,26 @@ instance=a15 result=refused:psql-failed other_admin_tokens_used_14d=unknown
 instance=guerrilla result=added other_admin_tokens_used_14d=1
 instances=16 added=3 already=2 unknown=2 refused=9 other_admin_used=4 other_admin_unknown=5'
 if [ "$g_rc" = 1 ] && [ "$g_out" = "$G_WANT" ]; then
-  pass "G1 15 registry rows + guerrilla -> 16 fixed-shape rows (added x3, already-set x2, no live admin row, two rows, unreachable, export, symlink, duplicate, pending value, no Cloud token, deploy lock, nothing running, unreadable database) + summary, exit 1"
+  pass "H1 15 registry rows + guerrilla -> 16 fixed-shape rows (added x3, already-set x2, no live admin row, two rows, unreachable, export, symlink, duplicate, pending value, no Cloud token, deploy lock, nothing running, unreadable database) + summary, exit 1"
 else
-  fail "G1 the fleet on fixtures: exit $g_rc, output differs"
+  fail "H1 the fleet on fixtures: exit $g_rc, output differs"
   diff -u <(printf '%s\n' "$G_WANT") <(printf '%s\n' "$g_out") | head -30 || true
 fi
 if [ "$(grep -Ecvx '^instance=([a-z0-9-]{1,63}|\?) result=(added|already-set|unknown|refused:[a-z-]+) other_admin_tokens_used_14d=([0-9]{1,6}|unknown)$|^instances=[0-9]+ added=[0-9]+ already=[0-9]+ unknown=[0-9]+ refused=[0-9]+ other_admin_used=[0-9]+ other_admin_unknown=[0-9]+$' <<< "$g_out")" = 0 ]; then
-  pass "G1 every line is the row shape or the summary"
+  pass "H1 every line is the row shape or the summary"
 else
-  fail "G1 a line is neither the row shape nor the summary"
+  fail "H1 a line is neither the row shape nor the summary"
 fi
 hops=$(sort "$G/log/hops" | uniq -c | awk '{print $2 "=" $1}' | tr '\n' ' ')
 if [ ! -s "$G/log/violations" ] && [[ "$hops" == *"cp=2 "* ]] && [[ "$hops" != *192.0.2.41* ]] \
    && [ "$(wc -l < "$G/log/psql-calls" | tr -d ' ')" = 13 ] && [ "$(LC_ALL=C sort "$G/log/psql-calls" | uniq -d | wc -l | tr -d ' ')" = 0 ] \
    && grep -qx 192.0.2.32 "$G/log/psql-calls" && ! grep -qx 192.0.2.43 "$G/log/psql-calls" \
    && [ "$(grep -c ' ssh$' "$G/log/timeout")" = 17 ]; then
-  pass "G1 2 CP hops, 14 boxes + guerrilla dialled (the no-token row never), ONE psql session per box whose database is known (the already-set boxes too; the box with nothing running never), every ssh under timeout"
+  pass "H1 2 CP hops, 14 boxes + guerrilla dialled (the no-token row never), ONE psql session per box whose database is known (the already-set boxes too; the box with nothing running never), every ssh under timeout"
 else
-  fail "G1 hops/psql/timeouts: hops '$hops' psql $(wc -l < "$G/log/psql-calls" | tr -d ' ') violations: $(head -3 "$G/log/violations" | tr '\n' ' ')"
+  fail "H1 hops/psql/timeouts: hops '$hops' psql $(wc -l < "$G/log/psql-calls" | tr -d ' ') violations: $(head -3 "$G/log/violations" | tr '\n' ' ')"
 fi
-# G2 — no secret anywhere.
+# H2 — no secret anywhere.
 G_SECRETS=""
 for k in a1 a2 a3 a4 a5 a6 a7 a8 a9 a10 a11 a12 a13 a14 a15 guerrilla other other2 stale revoked expired notadmin never; do
   t=$(gtok "$k"); th=$(printf '%s' "$t" | sha256sum); G_SECRETS="$G_SECRETS $t ${th%% *}"
@@ -2595,19 +2595,19 @@ for s in $G_SECRETS; do
   done
 done
 if [ -z "$leak" ] && grep -q '^docker exec ' "$G/log/argv" && grep -q '^psql ' "$G/log/argv"; then
-  pass "G2 no canary token, hash, token id, env value, address or path in the output; no token, hash or id in any argv, box stderr or the golden"
+  pass "H2 no canary token, hash, token id, env value, address or path in the output; no token, hash or id in any argv, box stderr or the golden"
 else
-  fail "G2 leaked:$leak"
+  fail "H2 leaked:$leak"
 fi
-# G3 — exactly the expected writes, byte for byte.
+# H3 — exactly the expected writes, byte for byte.
 changed=$(LC_ALL=C comm -13 "$G/snap.before" "$G/snap.after" | cut -d' ' -f1 | tr '\n' ' ')
 gone=$(LC_ALL=C comm -23 "$G/snap.before" "$G/snap.after" | cut -d' ' -f1 | tr '\n' ' ')
 G_CHANGED='./192.0.2.31/root/opt/barkpark/.env ./192.0.2.31/root/opt/barkpark/.env.pre-operator-token-ids.<stamp> ./192.0.2.31/root/opt/barkpark/.slots/blue.env ./192.0.2.31/root/opt/barkpark/.slots/blue.env.pre-operator-token-ids.<stamp> ./192.0.2.31/root/opt/barkpark/.slots/green.env ./192.0.2.31/root/opt/barkpark/.slots/green.env.pre-operator-token-ids.<stamp> ./192.0.2.36/root/opt/barkpark/.env ./192.0.2.36/root/opt/barkpark/.env.pre-operator-token-ids.<stamp> ./guerrilla.example.invalid/root/opt/barkpark/.env ./guerrilla.example.invalid/root/opt/barkpark/.env.pre-operator-token-ids.<stamp> ./guerrilla.example.invalid/root/opt/barkpark/.slots/green.env ./guerrilla.example.invalid/root/opt/barkpark/.slots/green.env.pre-operator-token-ids.<stamp> '
 G_GONE='./192.0.2.31/root/opt/barkpark/.env ./192.0.2.31/root/opt/barkpark/.slots/blue.env ./192.0.2.31/root/opt/barkpark/.slots/green.env ./192.0.2.36/root/opt/barkpark/.env ./guerrilla.example.invalid/root/opt/barkpark/.env ./guerrilla.example.invalid/root/opt/barkpark/.slots/green.env '
 if [ "$changed" = "$G_CHANGED" ] && [ "$gone" = "$G_GONE" ]; then
-  pass "G3 the only writes: the boot env sources of the 3 added boxes (.env, and each slot file present) + ONE backup each; the already-set, refused and unknown boxes are byte-for-byte untouched, no temp file left"
+  pass "H3 the only writes: the boot env sources of the 3 added boxes (.env, and each slot file present) + ONE backup each; the already-set, refused and unknown boxes are byte-for-byte untouched, no temp file left"
 else
-  fail "G3 writes differ: changed '$changed' gone '$gone'"
+  fail "H3 writes differ: changed '$changed' gone '$gone'"
 fi
 g3=""
 # The expected new files, built from the originals kept aside.
@@ -2628,20 +2628,20 @@ for f in "$A/.env" "$A/.slots/blue.env" "$A/.slots/green.env" "$A6/.env" "$GA/.e
   [ "$(gmode "$f")" = "$(gmode "$f.orig-fixture")" ] || g3="$g3 mode:${f#"$G"/boxes/}"
 done
 if [ -z "$g3" ] && [ "$(gmode "$A/.env")" = "-rw-------" ]; then
-  pass "G3 each new file is its original plus the one line (a1: no trailing line feed, CR, tab, trailing spaces, a comment naming the key all kept byte for byte; a6: the blank line replaced where it stood); each backup is the original, byte for byte, with its mode; .env stays 0600"
+  pass "H3 each new file is its original plus the one line (a1: no trailing line feed, CR, tab, trailing spaces, a comment naming the key all kept byte for byte; a6: the blank line replaced where it stood); each backup is the original, byte for byte, with its mode; .env stays 0600"
 else
-  fail "G3 content:$g3"
+  fail "H3 content:$g3"
 fi
-# G4 — a second run writes nothing.
+# H4 — a second run writes nothing.
 g4_rc=0; g4_out=$(oti_run) || g4_rc=$?
 osnap > "$G/snap.again"
 if [ "$g4_rc" = 1 ] && [ "$g4_out" = "$G_WANT" ] && cmp -s "$G/snap.after" "$G/snap.again"; then
-  pass "G4 a second run: the same 16 rows and counts (added where the id is already in), and not one byte written"
+  pass "H4 a second run: the same 16 rows and counts (added where the id is already in), and not one byte written"
 else
   diff "$G/snap.after" "$G/snap.again" > "$G/snap.diff" || true   # a FILE, then head: no SIGPIPE
-  fail "G4 the second run (exit $g4_rc) differs or wrote: $(head -3 "$G/snap.diff" | tr '\n' ' ')"
+  fail "H4 the second run (exit $g4_rc) differs or wrote: $(head -3 "$G/snap.diff" | tr '\n' ' ')"
 fi
-# G5 — guerrilla's own failures: one row, guerrilla never dialled.
+# H5 — guerrilla's own failures: one row, guerrilla never dialled.
 cp "$G/registry.txt" "$G/registry.all"; printf 'cp-ops-box a2 192.0.2.32\ncp-ops-box-count 1\n' > "$G/registry.txt"
 mv "$G/cloud/guerrilla.token" "$G/cloud/guerrilla.away"
 for spec in "|refused:cloud-no-row|unknown=0 refused=1" "NO-ADMIN-TOKEN|refused:cloud-no-token|unknown=0 refused=1" \
@@ -2653,9 +2653,9 @@ for spec in "|refused:cloud-no-row|unknown=0 refused=1" "NO-ADMIN-TOKEN|refused:
   if [ "$r_rc" = 1 ] && [ "$r_out" = "instance=a2 result=already-set other_admin_tokens_used_14d=1
 instance=guerrilla result=$want other_admin_tokens_used_14d=unknown
 instances=2 added=0 already=1 $sum" ] && ! grep -qx guerrilla.example.invalid "$G/log/hops"; then
-    pass "G5 Cloud answers '${word:-no guerrilla row}' for guerrilla -> instance=guerrilla result=$want, count unknown, guerrilla never dialled, exit 1"
+    pass "H5 Cloud answers '${word:-no guerrilla row}' for guerrilla -> instance=guerrilla result=$want, count unknown, guerrilla never dialled, exit 1"
   else
-    fail "G5 guerrilla '$word' (exit $r_rc): $(tr '\n' ' ' <<< "$r_out")"
+    fail "H5 guerrilla '$word' (exit $r_rc): $(tr '\n' ' ' <<< "$r_out")"
   fi
 done
 rm -f "$G/cloud/guerrilla.word"; mv "$G/cloud/guerrilla.away" "$G/cloud/guerrilla.token"
@@ -2663,23 +2663,23 @@ r_rc=0; r_out=$(oti_run) || r_rc=$?
 if [ "$r_rc" = 0 ] && [ "$r_out" = 'instance=a2 result=already-set other_admin_tokens_used_14d=1
 instance=guerrilla result=added other_admin_tokens_used_14d=1
 instances=2 added=1 already=1 unknown=0 refused=0 other_admin_used=2 other_admin_unknown=0' ]; then
-  pass "G5 every row added or already-set -> exit 0; guerrilla's count (1 recent other admin row, a stale one not counted) on the runner's path"
+  pass "H5 every row added or already-set -> exit 0; guerrilla's count (1 recent other admin row, a stale one not counted) on the runner's path"
 else
-  fail "G5 all-good run (exit $r_rc): $(tr '\n' ' ' <<< "$r_out")"
+  fail "H5 all-good run (exit $r_rc): $(tr '\n' ' ' <<< "$r_out")"
 fi
-# G6 — the budget: every fleet row still prints unknown, no box is dialled.
+# H6 — the budget: every fleet row still prints unknown, no box is dialled.
 cp "$G/registry.all" "$G/registry.txt"
 b_rc=0; b_out=$(oti_run G_BUDGET=3) || b_rc=$?
 if [ "$b_rc" = 1 ] && [ "$(grep -c '^instance=a[0-9]* result=unknown other_admin_tokens_used_14d=unknown$' <<< "$b_out")" = 15 ] \
    && grep -qx 'fleet-list-cloud-admin-token: BUDGET-SPENT (3s; the rows after it print unknown)' <<< "$b_out" \
    && ! grep -q '^192\.0\.2\.\|^box-5' "$G/log/hops"; then
-  pass "G6 budget spent: all 15 fleet rows still print, unknown and count unknown (none skipped, no rpc, no box dialled), BUDGET-SPENT, exit 1"
+  pass "H6 budget spent: all 15 fleet rows still print, unknown and count unknown (none skipped, no rpc, no box dialled), BUDGET-SPENT, exit 1"
 else
-  fail "G6 budget (exit $b_rc): $(tail -3 <<< "$b_out" | tr '\n' ' ')"
+  fail "H6 budget (exit $b_rc): $(tail -3 <<< "$b_out" | tr '\n' ' ')"
 fi
 # The marker shape, with the strict guard's one extra reason.
 G_MARK_RE='^SECRET-GUARD: line [0-9]+ withheld \(stderr; len [0-9]+; ctrl [0-9]+; reasons: (ctrl|b64url32|b64std40|tokenprefix|uuid)(,(ctrl|b64url32|b64std40|tokenprefix|uuid))*\)$'
-# G7 — the strict stderr guard: a uuid or a 64-hex run on stderr is withheld;
+# H7 — the strict stderr guard: a uuid or a 64-hex run on stderr is withheld;
 # the same uuid as an instance id on stdout is not.
 rc=0; out=$(env -i PATH="$STUB:$PATH" HOME="${HOME:-/tmp}" LC_ALL=C CP_OPS_DRY_RUN=1 DEPLOY_SSH_KEY=dummy-key \
   CP_HOST=cp.example.invalid GUERRILLA_HOST=guerrilla.example.invalid CP_OPS_STUB_SIDE="$WORK/side.txt" \
@@ -2690,19 +2690,19 @@ if [ "$rc" = 1 ] && grep -qx "instance=$(gid 1) result=added" <<< "$out" && [[ "
    && grep -qx 'plain words' <<< "$out" \
    && [ "$(grep '^SECRET-GUARD' <<< "$out" | grep -Ecvx "$G_MARK_RE|$SUM_RE")" = 0 ] \
    && grep -Eq '^SECRET-GUARD: 2 line\(s\) withheld \(stdout 0 of [0-9]+, stderr 2 of 3\); remote exit 0$' <<< "$out"; then
-  pass "G7 strict stderr: a uuid line and a 64-hex line withheld (reasons: uuid), a plain line printed, a uuid instance id on stdout printed, exit 1"
+  pass "H7 strict stderr: a uuid line and a 64-hex line withheld (reasons: uuid), a plain line printed, a uuid instance id on stdout printed, exit 1"
 else
-  fail "G7 strict stderr (exit $rc): $(grep SECRET-GUARD <<< "$out" | tr '\n' ' ')"
+  fail "H7 strict stderr (exit $rc): $(grep SECRET-GUARD <<< "$out" | tr '\n' ' ')"
 fi
 rc=0; out=$(env -i PATH="$STUB:$PATH" HOME="${HOME:-/tmp}" LC_ALL=C CP_OPS_DRY_RUN=1 DEPLOY_SSH_KEY=dummy-key \
   CP_HOST=cp.example.invalid GUERRILLA_HOST=guerrilla.example.invalid CP_OPS_STUB_SIDE="$WORK/side.txt" \
   CP_OPS_STUB_EMIT_ERR="box said $(gid 2)" bash "$RUNNER" fleet-bundle-import-inventory < /dev/null 2>&1) || rc=$?
 if [ "$rc" = 0 ] && grep -qx "box said $(gid 2)" <<< "$out"; then
-  pass "G7 control: the inventory's (non-strict) guard still prints that stderr uuid — strict is this arm's alone"
+  pass "H7 control: the inventory's (non-strict) guard still prints that stderr uuid — strict is this arm's alone"
 else
-  fail "G7 control: the non-strict guard changed (exit $rc)"
+  fail "H7 control: the non-strict guard changed (exit $rc)"
 fi
-# G8 — the box body alone: a malformed hash is refused before psql.
+# H8 — the box body alone: a malformed hash is refused before psql.
 for bad in "${CANARY_HASH%?}" "$(printf '%s' "$CANARY_HASH" | tr 'a-f' 'A-F')" "${CANARY_HASH}0" "\$h\$ OR true --" ""; do
   rm -f "$G/log/psql-calls"
   out=$( { printf '%s\n' "$bad"; cat "$OTI_REMOTE"; } | env -i PATH="$G/bin:$PATH" HOME="$G/home" LC_ALL=C G="$G" \
@@ -2711,19 +2711,19 @@ for bad in "${CANARY_HASH%?}" "$(printf '%s' "$CANARY_HASH" | tr 'a-f' 'A-F')" "
   if [ "$out" = 'oti-result=refused:hash-malformed
 oti-other=unknown
 oti-end' ] && [ ! -e "$G/log/psql-calls" ]; then
-    pass "G8 box body: a malformed hash line (${#bad} chars) -> refused:hash-malformed, psql never called"
+    pass "H8 box body: a malformed hash line (${#bad} chars) -> refused:hash-malformed, psql never called"
   else
-    fail "G8 box body: a malformed hash line (${#bad} chars) got through: $(tr '\n' ' ' <<< "$out")"
+    fail "H8 box body: a malformed hash line (${#bad} chars) got through: $(tr '\n' ' ' <<< "$out")"
   fi
 done
-# G9: Cloud has no ssh to a self_hosted box (guerrilla is reached directly), so the
+# H9: Cloud has no ssh to a self_hosted box (guerrilla is reached directly), so the
 # registry rpc must leave those rows out; otherwise every run reports an extra unknown.
 if grep -qF 'and b.mode != "self_hosted"' "$OTI_REMOTE"; then
-  pass "G9 the registry rpc leaves self_hosted rows out of the CP box list"
+  pass "H9 the registry rpc leaves self_hosted rows out of the CP box list"
 else
-  fail "G9 the registry rpc does not filter self_hosted rows"
+  fail "H9 the registry rpc does not filter self_hosted rows"
 fi
-# G10 — the count. G1 pins each row's count; here: the guerrilla box answer
+# H10 — the count. H1 pins each row's count; here: the guerrilla box answer
 # carries it, and a box answer whose count is anything but 1-6 digits (an id,
 # a hash, a long number, an extra line) is withheld whole.
 rm -f "$G/log/psql-calls"
@@ -2733,9 +2733,9 @@ out=$( { sha256sum < "$G/cloud/guerrilla.token" | cut -d' ' -f1; cat "$OTI_REMOT
 if [ "$out" = 'oti-result=added
 oti-other=1
 oti-end' ] && [ "$(wc -l < "$G/log/psql-calls" | tr -d ' ')" = 1 ]; then
-  pass "G10 guerrilla's box body: added, oti-other=1 (one recent other admin row; Cloud's own and a stale one not counted), one psql session"
+  pass "H10 guerrilla's box body: added, oti-other=1 (one recent other admin row; Cloud's own and a stale one not counted), one psql session"
 else
-  fail "G10 guerrilla's box body: $(tr '\n' ' ' <<< "$out")"
+  fail "H10 guerrilla's box body: $(tr '\n' ' ' <<< "$out")"
 fi
 printf 'cp-ops-box a16 192.0.2.46\ncp-ops-box-count 1\n' > "$G/registry.txt"
 obox 192.0.2.46 a16; echo hostile > "$G/boxes/192.0.2.46/mode"
@@ -2747,24 +2747,24 @@ for spec in "a token id|oti-result=added\\noti-other=$(gid 16)\\noti-end\\n" "a 
   r_rc=0; r_out=$(oti_run) || r_rc=$?
   if [ "$r_rc" = 1 ] && [ "$(head -n 1 <<< "$r_out")" = 'instance=a16 result=unknown other_admin_tokens_used_14d=unknown' ] \
      && [[ "$r_out" != *"$(gid 16)"* ]] && [[ "$r_out" != *"$CANARY_HASH"* ]] && [[ "$r_out" != *1234567* ]]; then
-    pass "G10 a box whose count is $what -> result and count unknown, nothing of it printed"
+    pass "H10 a box whose count is $what -> result and count unknown, nothing of it printed"
   else
-    fail "G10 a box whose count is $what: the answer got through (exit $r_rc)"
+    fail "H10 a box whose count is $what: the answer got through (exit $r_rc)"
   fi
 done
 printf '%s' 'oti-result=added\noti-other=7\noti-end\n' > "$G/boxes/192.0.2.46/answer"
 r_rc=0; r_out=$(oti_run) || r_rc=$?
 if [ "$(head -n 1 <<< "$r_out")" = 'instance=a16 result=added other_admin_tokens_used_14d=7' ] \
    && grep -qx 'instances=2 added=2 already=0 unknown=0 refused=0 other_admin_used=8 other_admin_unknown=0' <<< "$r_out"; then
-  pass "G10 control: a well-formed box answer's count passes and is summed with guerrilla's"
+  pass "H10 control: a well-formed box answer's count passes and is summed with guerrilla's"
 else
-  fail "G10 control: $(tr '\n' ' ' <<< "$r_out")"
+  fail "H10 control: $(tr '\n' ' ' <<< "$r_out")"
 fi
 cp "$G/registry.all" "$G/registry.txt"
 if [ ! -s "$G/log/violations" ]; then
-  pass "G  no stub saw an unexpected argv, remote command, rpc or SQL in any run"
+  pass "H  no stub saw an unexpected argv, remote command, rpc or SQL in any run"
 else
-  fail "G  stub violations: $(head -3 "$G/log/violations" | tr '\n' ' ')"
+  fail "H  stub violations: $(head -3 "$G/log/violations" | tr '\n' ' ')"
 fi
 
 if [ "$FAILS" -gt 0 ]; then

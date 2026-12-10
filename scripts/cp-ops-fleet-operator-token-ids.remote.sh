@@ -83,7 +83,7 @@
 # CP_OPS_OTI_ROOT prefixes the CP-side key paths and CP_OPS_OTI_BUDGET overrides
 # the fan-out budget; on a box CP_OPS_INV_ROOT prefixes every filesystem path (as
 # in the inventory). All are unset in production (ssh forwards no such
-# variable); scripts/cp-ops.test.sh (clause G) sets them to run on fixtures.
+# variable); scripts/cp-ops.test.sh (clause H) sets them to run on fixtures.
 # shellcheck disable=SC2329 # the oti_* box functions run on the box, shipped by declare -f
 { set +x; } 2>/dev/null
 if [ -z "${BASH_VERSION:-}" ]; then
