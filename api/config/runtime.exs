@@ -1050,10 +1050,9 @@ end
 # from BarkparkWeb.Plugs.RequirePlatformOperator.warn_if_unset/0. Non-empty =>
 # ARMED: allowlist-only, fail closed. Blank entries are dropped, so "a,," is one id.
 #
-# BARKPARK_OPERATOR_EMAILS is no longer used (#36489). Its value is never
-# matched; a non-empty one still ARMS the tier (admitting nobody), so an
-# instance that listed only emails fails closed instead of falling back to
-# UNSET. RequirePlatformOperator.warn_if_legacy_emails/0 logs it once at boot.
+# BARKPARK_OPERATOR_EMAILS is no longer used (#36489); its value is never
+# matched. A non-empty one still ARMS the tier (admitting nobody), so it fails
+# closed. RequirePlatformOperator.warn_if_legacy_emails/0 logs it once at boot.
 #
 # BARKPARK_BREAKGLASS_EMAILS: accounts exempt from their org's
 # allowed_auth_methods when they sign in with a password plus TOTP or with a
