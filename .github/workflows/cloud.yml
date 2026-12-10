@@ -541,7 +541,7 @@ jobs:
     # scripts/cloud-path-escape-check.sh's CLOUD_PATHS, which is what this
     # `if:` resolves through. Losing it would silently drop the drift guard.
     if: needs.changes.outputs.cloud == 'true'
-    runs-on: ubuntu-latest # Hosted until #36402 (Postgres in the Colima image; no Docker socket on Colima).
+    runs-on: ${{ vars.BARKPARK_LINUX_RUNNER_HEAVY == 'colima' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted","linux","ARM64","studio-linux"]') || 'ubuntu-latest' }}
     outputs:
       # REFUSED when the migration-version reader could not measure — see the
       # channel note at that step. Read by `cloud-gate` as V_TEST.
@@ -551,7 +551,8 @@ jobs:
         working-directory: cloud
     services:
       postgres:
-        image: postgres:15
+        # Colima starts Postgres in the runner image. An empty image skips this service.
+        image: ${{ !(vars.BARKPARK_LINUX_RUNNER_HEAVY == 'colima' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)) && 'postgres:15' || '' }}
         env:
           POSTGRES_USER: postgres
           POSTGRES_PASSWORD: postgres
@@ -574,8 +575,25 @@ jobs:
       LC_ALL: C.UTF-8
       MIX_ENV: test
       DATABASE_URL: ecto://postgres:postgres@localhost:5432/barkpark_cloud_test
+      PGHOST: localhost
+      PGPORT: '5432'
+      PGUSER: postgres
+      PGPASSWORD: postgres
+      PGDATABASE: barkpark_cloud_test
     steps:
       - uses: actions/checkout@v7
+
+      - name: Wait for Colima Postgres
+        if: runner.environment == 'self-hosted'
+        run: |
+          for attempt in {1..15}; do
+            if pg_isready -h localhost -p 5432 -t 1; then
+              exit 0
+            fi
+            sleep 1
+          done
+          echo "::error::Colima Postgres did not become ready on localhost:5432"
+          exit 1
 
       - name: Set ImageOS for setup-beam on self-hosted
         if: runner.environment == 'self-hosted'
@@ -620,14 +638,14 @@ jobs:
       # Detector A (two tracked files claiming one version in one directory) is
       # the half that bites here and it needs no database — once the other lane
       # merges, the losing branch carries both files and one of them will never
-      # run. Detector B reads THIS job's postgres service container, which is
+      # run. Detector B reads THIS job's Postgres instance, which is
       # disposable and therefore expected to be clean; its value is that the same
       # command a worker runs against the SHARED barkpark_cloud_test is the
       # command CI runs, so the two cannot drift. Detector C wants a base ref and
       # this job checks out at the default depth, so it DISCLOSES rather than
       # silently passing — read the script's closing DISCLOSURE block.
       #
-      # `--require-db` deliberately: if psql or the service container is missing,
+      # `--require-db` deliberately: if psql or Postgres is missing,
       # that is exit 2 here, not a quiet A-only green.
       - name: Install psql if missing (the schema_migrations reader is psql)
         working-directory: ${{ github.workspace }}
@@ -719,7 +737,7 @@ jobs:
     name: Cloud reader-corpus census
     needs: changes
     if: needs.changes.outputs.census == 'true' && needs.changes.outputs.cloud != 'true'
-    runs-on: ubuntu-latest # Hosted until #36402 (Postgres in the Colima image; no Docker socket on Colima).
+    runs-on: ${{ vars.BARKPARK_LINUX_RUNNER_HEAVY == 'colima' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted","linux","ARM64","studio-linux"]') || 'ubuntu-latest' }}
     defaults:
       run:
         working-directory: cloud
@@ -732,7 +750,8 @@ jobs:
       # and buying it by starving the helper would just trade a green for a
       # crash on the first api-only PR.
       postgres:
-        image: postgres:15
+        # Colima starts Postgres in the runner image. An empty image skips this service.
+        image: ${{ !(vars.BARKPARK_LINUX_RUNNER_HEAVY == 'colima' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)) && 'postgres:15' || '' }}
         env:
           POSTGRES_USER: postgres
           POSTGRES_PASSWORD: postgres
@@ -749,8 +768,25 @@ jobs:
       LC_ALL: C.UTF-8
       MIX_ENV: test
       DATABASE_URL: ecto://postgres:postgres@localhost:5432/barkpark_cloud_test
+      PGHOST: localhost
+      PGPORT: '5432'
+      PGUSER: postgres
+      PGPASSWORD: postgres
+      PGDATABASE: barkpark_cloud_test
     steps:
       - uses: actions/checkout@v7
+
+      - name: Wait for Colima Postgres
+        if: runner.environment == 'self-hosted'
+        run: |
+          for attempt in {1..15}; do
+            if pg_isready -h localhost -p 5432 -t 1; then
+              exit 0
+            fi
+            sleep 1
+          done
+          echo "::error::Colima Postgres did not become ready on localhost:5432"
+          exit 1
 
       - name: Set ImageOS for setup-beam on self-hosted
         if: runner.environment == 'self-hosted'
