@@ -14,6 +14,7 @@ defmodule BarkparkWeb.HistorySinceRevTest do
 
   import Barkpark.RateLimiterSandbox
   import Barkpark.TenancyFixtures
+  import Ecto.Query, only: [from: 2]
 
   alias Barkpark.{Accounts, Auth, Content}
   alias Barkpark.Content.CallerContext
@@ -117,6 +118,36 @@ defmodule BarkparkWeb.HistorySinceRevTest do
       assert hd(body["revisions"])["rev"] == v2.rev
       assert Map.has_key?(body, "offset")
       refute Map.has_key?(body, "since_rev")
+    end
+
+    test "a 16-character _rev anchors as a _rev, not as a raw 16-byte UUID", ctx do
+      {:ok, v1} = save(ctx, "short", "one")
+      {:ok, v2} = save(ctx, "short", "two")
+      short = "sixteen-chars-ok"
+      assert byte_size(short) == 16
+
+      # Revisions are append-only, so add one carrying the short `_rev` right
+      # after v1's (a copy of it, one microsecond later, still before v2's).
+      r1 =
+        Barkpark.Repo.one!(
+          from(r in Barkpark.Content.Revision, where: r.doc_id == "short" and r.rev == ^v1.rev)
+        )
+
+      Barkpark.Repo.insert!(%{
+        r1
+        | __meta__: %Ecto.Schema.Metadata{r1.__meta__ | state: :built},
+          id: nil,
+          # Unbound, like a delete's revision, so the live-row match trigger
+          # does not apply to this synthetic snapshot.
+          document_id: nil,
+          rev: short,
+          inserted_at: DateTime.add(r1.inserted_at, 1, :microsecond)
+      })
+
+      assert [%{"rev" => rev}] =
+               since(ctx.tok_a, ctx.ws_a, ctx.proj_a, "short", short)["revisions"]
+
+      assert rev == v2.rev
     end
 
     test "an empty sinceRev, or sinceRev with offset, is a 400", ctx do

@@ -135,6 +135,8 @@ defmodule Barkpark.Content.Revisions do
     end
   end
 
+  @uuid_text ~r/\A[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\z/i
+
   @doc """
   The document's revisions AFTER the one that captured `rev`, oldest first —
   the per-paper history pull of offline sync (barkpark#36447, barkdown#7).
@@ -164,12 +166,15 @@ defmodule Barkpark.Content.Revisions do
       )
       |> maybe_scope_to_grants(opts)
 
+    # Only the canonical 36-character form names a revision id. `Ecto.UUID.cast/1`
+    # also takes any 16-byte binary as a raw UUID, which would read a
+    # 16-character `_rev` as an id.
     anchor =
-      case Ecto.UUID.cast(rev) do
+      case Regex.match?(@uuid_text, rev) and Ecto.UUID.cast(rev) do
         {:ok, id} ->
           where(base, [r], r.id == ^id)
 
-        :error ->
+        _ ->
           base
           |> where([r], r.rev == ^rev)
           |> where([r], is_nil(r.action) or r.action not in ^PushRevision.actions())
