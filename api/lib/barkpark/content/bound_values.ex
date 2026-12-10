@@ -235,7 +235,7 @@ defmodule Barkpark.Content.BoundValues do
   defp scrub(other, _field_value, _visible), do: other
 
   defp scrub_mark(%{"type" => "valueref"} = mark, field_value, visible) do
-    # The renderer reads a mark's pinned value from attrs.
+    # Both the server and React renderers read a valueref mark's pinned value from attrs.
     mark = Map.drop(mark, ~w(children content fallback text value))
     mark = if mark_visible?(mark, visible), do: mark, else: blank_attrs_fallback(mark)
     Map.new(mark, fn {key, child} -> {key, scrub(child, field_value, visible)} end)
