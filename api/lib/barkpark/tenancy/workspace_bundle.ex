@@ -585,10 +585,12 @@ defmodule Barkpark.Tenancy.WorkspaceBundle do
     end
 
     # BEFORE ANY WRITE (no transaction, COPY, DDL or PDS-D9 empty-shell DELETE
-    # yet): a bundle that disagrees with what the caller asked for stops, and a
-    # link address a write refuses is stripped (COPY skips the fences, 9d0496cb).
+    # yet): a bundle that disagrees with what the caller asked for stops, a
+    # link address a write refuses is stripped (COPY skips the fences, 9d0496cb),
+    # and so is every media folder's share link (#36444).
     assert_root_slug_matches_expectation!(manifest, ctx.expected_root_slug)
     {dumps, refused_links} = __MODULE__.LinkHrefCheck.strip(manifest, dumps)
+    {dumps, _dropped} = __MODULE__.ShareLinkStrip.strip(manifest, dumps)
 
     # PDS-D45: a declared loss is only honest if someone HEARS it. The manifest
     # rides back inside `stats()`; the restore operator, usually watching a log
@@ -827,6 +829,9 @@ defmodule Barkpark.Tenancy.WorkspaceBundle do
           LocalOnly.disable_user_triggers!(live, &alter_user_triggers!/2)
         end)
 
+        # A merge keeps the share links the target's folders already hold.
+        kept_links = __MODULE__.ShareLinkStrip.keep(manifest, mode)
+
         {tables, total, role_changes} =
           Enum.reduce(manifest["tables"], {%{}, 0, []}, fn entry, {acc, total, changes} ->
             {n, seat_changes} = LocalOnly.import!(confined, entry, dumps, mode, &import_member/3)
@@ -837,6 +842,7 @@ defmodule Barkpark.Tenancy.WorkspaceBundle do
             {Map.put(acc, entry["name"], n), total + n, changes ++ seat_changes}
           end)
 
+        __MODULE__.ShareLinkStrip.put_back!(kept_links)
         Rows.verify_audit_merge!(manifest, mode, tables["audit_events"])
 
         # The manifest rides back out: provenance needs no second unpack.
