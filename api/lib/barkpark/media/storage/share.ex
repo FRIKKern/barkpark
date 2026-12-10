@@ -7,6 +7,7 @@ defmodule Barkpark.Media.Storage.Share do
   alias Barkpark.Content
   alias Barkpark.Content.Document
   alias Barkpark.Content.DraftId
+  alias Barkpark.Content.Writer
   alias Barkpark.Media.Storage.Collections
   alias Barkpark.Repo
 
@@ -86,10 +87,14 @@ defmodule Barkpark.Media.Storage.Share do
   @doc "Resolve a share token to a collection document."
   @spec resolve(String.t(), String.t()) :: {:ok, Document.t()} | {:error, term()}
   def resolve(token, dataset) when is_binary(token) and is_binary(dataset) do
+    drafts = DraftId.draft_id("") <> "%"
+
     doc =
       Document
       |> where([d], d.type == ^@collection_type and d.dataset == ^dataset)
       |> where([d], fragment("?->'shareLink'->>'token' = ?", d.content, ^token))
+      |> order_by([d], like(d.doc_id, ^drafts))
+      |> limit(1)
       |> Repo.one()
 
     cond do
@@ -132,19 +137,9 @@ defmodule Barkpark.Media.Storage.Share do
   # insert a fresh one, leaving the resolved collection's shareLink untouched.
   # `:ttl` (create's own opt) is dropped — only the tenancy keys + `source`
   # belong on the write.
-  # The share link is folder metadata, not an edit awaiting review.
-  # `upsert_document/4` always writes `drafts.<id>`, so on a PUBLISHED folder
-  # (the Studio explorer creates and publishes every folder) it forked the
-  # folder: the listing showed it twice, the share token lived on the draft
-  # fork, and the share link served that fork, whose id no asset's membership
-  # names — an EMPTY gallery for a folder holding assets (r4-lane-c dogfood).
-  # A published folder gets the link written through and published back in
-  # place; a draft-only folder keeps its draft row, as before.
-  #
-  # A published folder's share link is what anonymous visitors see, so a
-  # draft-only (`contributor`) seat may not turn it on or off
-  # (task-e867294fdbcf6f55). Check the seat before writing. Keep the draft
-  # write in the publish transaction so a publish refusal rolls back the token.
+  # Visitors use the published folder's share link. Check the seat before
+  # publishing it, and copy the link into any draft in the same transaction
+  # so publishing that draft later keeps the current link.
   defp write_share_link(%Document{doc_id: doc_id}, attrs, dataset, opts) do
     write_opts =
       opts
@@ -155,10 +150,44 @@ defmodule Barkpark.Media.Storage.Share do
       Content.upsert_document(@collection_type, attrs, dataset, write_opts)
     else
       with :ok <- Barkpark.Content.LiveWriteGate.check_seat(opts) do
-        Content.write_and_publish(doc_id, @collection_type, dataset, write_opts, fn ->
-          Content.upsert_document(@collection_type, attrs, dataset, write_opts)
-        end)
+        after_publish = fn published ->
+          sync_draft_share_link(published, attrs["content"]["shareLink"], dataset, write_opts)
+        end
+
+        Content.write_and_publish(
+          doc_id,
+          @collection_type,
+          dataset,
+          [after_publish: after_publish] ++ write_opts,
+          fn ->
+            Writer.build_document(@collection_type, attrs, dataset, write_opts)
+          end
+        )
       end
+    end
+  end
+
+  defp sync_draft_share_link(published, share_link, dataset, opts) do
+    draft_id = DraftId.draft_id(published.doc_id)
+
+    opts =
+      Keyword.merge(opts,
+        workspace_id: published.workspace_id || :shared_only,
+        project_id: published.project_id
+      )
+
+    case Content.get_document(draft_id, @collection_type, dataset, [for_update: true] ++ opts) do
+      {:ok, draft} ->
+        attrs = %{
+          "doc_id" => draft_id,
+          "title" => draft.title,
+          "content" => Map.put(draft.content || %{}, "shareLink", share_link)
+        }
+
+        Content.upsert_document(@collection_type, attrs, dataset, opts)
+
+      {:error, :not_found} ->
+        :ok
     end
   end
 

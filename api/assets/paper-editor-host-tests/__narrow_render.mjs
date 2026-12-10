@@ -53,7 +53,7 @@
 // cannot survive.
 
 import { readFileSync, readdirSync, writeFileSync, mkdtempSync, existsSync } from "node:fs";
-import { execFileSync } from "node:child_process";
+import { dumpChromeDom } from "../paper-editor/hosts/chrome-process.mjs";
 import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
 import { tmpdir, homedir } from "node:os";
@@ -134,7 +134,7 @@ const TMP = mkdtempSync(join(tmpdir(), "bp-narrow-"));
 // several blocks (.bp-table, .bp-chart, .bp-pipe-scroll, .bp-diff) overflow
 // their own box ON PURPOSE inside an `overflow-x: auto` container, and a rect
 // check flags all of them every run until nobody reads the output.
-function measure(bodyHtml, width, extraCss = "") {
+async function measure(bodyHtml, width, extraCss = "") {
   const page = `<!doctype html><html><head><meta charset="utf-8"><style>
 ${CONTAINER_CSS}
 ${surfaceCss}
@@ -150,11 +150,11 @@ document.getElementById('__out').textContent = 'RESULT' + JSON.stringify({
 </script></body></html>`;
   const file = join(TMP, "case.html");
   writeFileSync(file, page);
-  const dom = execFileSync(CHROME, [
-    "--headless", "--disable-gpu", "--no-sandbox", "--hide-scrollbars",
+  const dom = await dumpChromeDom(CHROME, [
+    "--disable-gpu", "--no-sandbox", "--hide-scrollbars",
     `--window-size=${width},900`, "--virtual-time-budget=1500",
-    "--dump-dom", `file://${file}`,
-  ], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"], maxBuffer: 64 * 1024 * 1024 });
+    `file://${file}`,
+  ], { maxBuffer: 64 * 1024 * 1024 });
   const m = dom.match(/RESULT(\{.*?\})<\/pre>/s);
   if (!m) throw new Error("harness produced no RESULT marker — the page did not run its script");
   return JSON.parse(m[1].replace(/&quot;/g, '"').replace(/&amp;/g, "&").replace(/&lt;/g, "<").replace(/&gt;/g, ">"));
@@ -175,7 +175,7 @@ if (!existsSync(goldenDir)) {
     for (const f of names) {
       const html = JSON.parse(readFileSync(join(goldenDir, f), "utf8")).expectedHtml;
       if (!html) continue;
-      const r = measure(html, width);
+      const r = await measure(html, width);
       if (r.docScroll > r.vw) bad.push(`${f.replace(".golden.json", "")} (${r.docScroll}px in a ${r.vw}px viewport)`);
     }
     check(`no golden fixture scrolls the page sideways at ${width}px`, () => {
@@ -257,7 +257,7 @@ for (const width of WIDTHS) {
   const controlFails = new Set();
   for (const [, mk] of Object.entries(CONTROL_CASES)) {
     for (const [label, word] of WORD_CASES) {
-      const r = measure(mk(word), width);
+      const r = await measure(mk(word), width);
       if (r.docScroll > r.vw) controlFails.add(label);
     }
   }
@@ -303,7 +303,7 @@ for (const width of WIDTHS) {
     for (const [label, word] of WORD_CASES) {
       // A block is only at fault where plain prose SURVIVES the same word.
       if (controlFails.has(label)) continue;
-      const r = measure(mk(word), width);
+      const r = await measure(mk(word), width);
       if (r.docScroll > r.vw) bad.push(`${bname} + ${label} "${word}" -> ${r.docScroll}px in ${r.vw}px`);
     }
   }

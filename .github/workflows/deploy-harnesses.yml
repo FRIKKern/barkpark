@@ -73,8 +73,7 @@ on:
       # exists to catch.
       #
       # BELT-AND-BRACES, NOT THE FIX: this workflow is not a required status
-      # check (the required set is "Elixir gate", "PR references an active
-      # task", "Cloud gate", "Console gate"), so it cannot block a merge no
+      # check (see .github/required-checks.json), so it cannot block a merge no
       # matter what it runs. The blocking guard is
       # api/test/barkpark/sites/deploy_runner_stage_names_test.exs, which rides
       # the required Elixir lane. This line just makes the shell half reachable.
@@ -111,9 +110,8 @@ on:
       # renderers — that is the set this deliberately is not.
       #
       # Same "belt-and-braces, not the fix" caveat as the entry above: this
-      # workflow is advisory and cannot block a merge (required set is
-      # "Elixir gate", "PR references an active task", "Cloud gate",
-      # "Console gate"). These two lines make the shell predicate REACHABLE on
+      # workflow is advisory and cannot block a merge (see
+      # .github/required-checks.json). These two lines make the shell predicate REACHABLE on
       # the PRs that can break it; they do not make it blocking.
       - "internal/caddyfile/**"
       - "internal/cli/setup/**"

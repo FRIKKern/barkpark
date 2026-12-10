@@ -111,15 +111,19 @@ minute. Past it even the right password gets `429 reauth_rate_limited`.
 
 ### Studio sign-in rides these accounts
 
-Studio's `GET /login` uses `POST /login/account` and `/login/mfa` for
-email, password and TOTP or recovery. It issues the same `user_session`
-as the API. OIDC and SAML redirect HTML callers to Studio and return JSON
-to API callers. The SAML ACS sets a 60-second binding cookie on its 303 to
-`/v1/auth/saml/:slug/finish`. Finish consumes the handle and checks the
-cookie's hash in the encrypted payload. Following the 303 without a cookie
-jar returns 401. Two SAML sign-ins in one browser within 60 seconds collide
-if the second replaces the first tab's cookie before finish. The first tab
-then fails safely with a 401.
+Studio's `GET /login` uses `POST /login/account` and `/login/mfa` for email,
+password and TOTP or recovery. Studio issues the same user session as the API.
+OIDC and SAML redirect HTML callers to Studio and return JSON to API callers.
+
+SAML start sets a five-minute binding cookie. The ACS matches the signed
+assertion to that request. `/v1/auth/saml/:slug/finish` takes a 60-second handle
+and checks the cookie before signing in. Concurrent SAML starts in one browser
+replace the cookie. The earlier tab gets a 401.
+
+IdP-initiated sign-in sets the binding cookie at the ACS. Existing connections
+keep it enabled. New connections default to off. Ops can set
+`allow_idp_initiated` on the connection via IEx.
+
 Studio uses user-type memberships (`Tenancy.Auth.authorize/3`). Flat admin
 surfaces accept Default-workspace owners and admins. API-token paste and
 login tickets serve machine callers. **Production Studio requires sign-in.**

@@ -432,6 +432,8 @@ mc_wf_classify(){
 # live run. A fix proven only on the permitting side is half a fix, and the
 # refusing half is the one that matters; a second copy for replays would let the
 # two halves drift apart without any arm noticing.
+MC_REQUIRED_CONTEXTS=("Barkdown parity gate" "Cloud gate" "Console gate" "Elixir gate" "PR references an active task")
+
 mc_rollup(){
   local REAL="$1"
   local TC T P GOT FAILED PENDN OKN MISS PEND _c CN NF CLS RC OWNS INH CN2 NF2 CLS2 WFO UNF _un _wf _wc
@@ -461,11 +463,11 @@ mc_rollup(){
   # zero non-success rows and is byte-identical to "all clean". Console's monitor
   # printed "ALL FOUR REQUIRED SETTLED" while listing three, for exactly this reason.
   MISS=""
-  for _c in "Cloud gate" "Console gate" "Elixir gate" "PR references an active task"; do
+  for _c in "${MC_REQUIRED_CONTEXTS[@]}"; do
     jq -se --arg c "$_c" 'any(.[]; .name == $c)' "$T" >/dev/null 2>&1 || MISS="$MISS$_c; "
   done
   if [ -n "$MISS" ]; then arm no "required rows present" "NO CHECK ROW rendered for: ${MISS} — absence is not a pass"
-  else arm ok "required rows present" "all four required contexts rendered a row"; fi
+  else arm ok "required rows present" "all required contexts rendered a row"; fi
   # A FRESH HEAD HAS ZERO SUCCESSES AND IS NOT A BROKEN READER.
   PEND=$(jq -s '[ .[] | select(.status != "completed") ] | length' -r "$T")
   if [ "$OKN" -eq 0 ] && [ "${PEND:-0}" -gt 0 ]; then
@@ -624,15 +626,15 @@ if [ "${1:-}" = "--selftest" ]; then
   _tf=$(mktemp)
   printf '%s\n' '{"name":"Cloud gate"}' '{"name":"Console gate"}' '{"name":"PR references an active task"}' > "$_tf"
   _miss=""
-  for _c in "Cloud gate" "Console gate" "Elixir gate" "PR references an active task"; do
+  for _c in "${MC_REQUIRED_CONTEXTS[@]}"; do
     jq -se --arg c "$_c" 'any(.[]; .name == $c)' "$_tf" >/dev/null 2>&1 || _miss="$_miss$_c; "
   done
-  case "$_miss" in *"Elixir gate"*) _ok "presence finds an absent row" "named: ${_miss}";;
-    *) _no "presence finds an absent row" "an absent required context was NOT named (got '${_miss}')";; esac
-  # A5b — CONTROL: with all four present it must name NOTHING.
-  printf '%s\n' '{"name":"Elixir gate"}' >> "$_tf"
+  case "$_miss" in "Barkdown parity gate; Elixir gate; ") _ok "presence finds an absent row" "named: ${_miss}";;
+    *) _no "presence finds an absent row" "expected both absent contexts by name (got '${_miss}')";; esac
+  # A5b — CONTROL: with all five present it must name NOTHING.
+  printf '%s\n' '{"name":"Elixir gate"}' '{"name":"Barkdown parity gate"}' >> "$_tf"
   _miss2=""
-  for _c in "Cloud gate" "Console gate" "Elixir gate" "PR references an active task"; do
+  for _c in "${MC_REQUIRED_CONTEXTS[@]}"; do
     jq -se --arg c "$_c" 'any(.[]; .name == $c)' "$_tf" >/dev/null 2>&1 || _miss2="$_miss2$_c; "
   done
   if [ -z "$_miss2" ]; then _ok "CONTROL all present names nothing" "no false accusation"
@@ -1289,7 +1291,7 @@ if [ -z "$API" ] || [ -z "$REAL" ]; then cannot "heads" "one side unreadable —
 elif [ "$API" = "$REAL" ]; then arm ok "heads agree" "$API"
 else arm no "heads agree" "API $API != branch $REAL — a verdict about one sha, a merge of another"; fi
 
-# 3. REQUIRED FOUR.
+# 3. REQUIRED CONTEXTS.
 # LOCATION-INDEPENDENT (main, 2026-09-15). The original `$(dirname $0)/../pr-required.sh`
 # resolved correctly ONLY from $ORCH/lead-gates/. Main promoted a COPY to $ORCH/ and broke it
 # there: the arm then ALWAYS took the CANNOT READ branch — and a permanently-blind arm still
@@ -1314,15 +1316,15 @@ else
   RQ=$(bash "$PRREQ" "$PR" "$REPO" 2>&1 | tail -1)
 fi
 case "$RQ" in
-  MERGEABLE*) arm ok "required four" "$RQ" ;;
-  "")         cannot "required four" "pr-required produced no verdict line (set MERGE_CHECK_PRREQ to the live pr-required.sh)" ;;
-  *)          arm no "required four" "$RQ" ;;
+  MERGEABLE*) arm ok "required contexts" "$RQ" ;;
+  "")         cannot "required contexts" "pr-required produced no verdict line (set MERGE_CHECK_PRREQ to the live pr-required.sh)" ;;
+  *)          arm no "required contexts" "$RQ" ;;
 esac
 
 # 4. FULL ROLLUP + INHERITED/OWN CLASSIFICATION. See mc_rollup above.
 if [ -n "$REAL" ]; then mc_rollup "$REAL"; fi
 
-# 5. REQUIRED SET UNCHANGED between merge-base and main (a 4/4 measured against an old gate is not a 4/4).
+# 5. REQUIRED SET UNCHANGED between merge-base and main (all-green against an old roster does not cover newly required contexts).
 if [ -n "$REAL" ]; then
   git fetch -q origin main:refs/remotes/origin/main 2>/dev/null
   MB=$(git merge-base refs/remotes/origin/main "$REAL" 2>/dev/null)

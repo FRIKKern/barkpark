@@ -4,7 +4,7 @@
 #
 # WHAT THIS SCRIPT'S RED ACTUALLY DOES, said plainly: it runs as a STEP of
 # elixir.yml's `path-escape` job. That job is in `elixir-gate`'s `needs` with
-# gate value NEVER (elixir.yml:764), and `Elixir gate` is one of the four
+# gate value NEVER (elixir.yml:764), and `Elixir gate` is one of the
 # contexts branch protection requires on main under enforce_admins:true. A red
 # here therefore reds a REQUIRED context and STOPS THE MERGE. That sentence is
 # the entire reason this file exists, and it is checked rather than asserted:

@@ -1069,7 +1069,7 @@ cutoff_case "step cutoff: post-gate enforces"  "$SHA_POST" 0 "enforced=1"
 # correct: a run that said nothing passed, and so would a gate that had been
 # quietly disarmed. Grandfathering is still legitimate and still exits 0 — what
 # is no longer optional is SAYING SO on the channel that reaches the check run,
-# the same `nothing ran` disclosure the other three required contexts emit.
+# the same `nothing ran` disclosure the path-gated required contexts emit.
 cutoff_case "step cutoff: pre-gate grandfathers, and SAYS SO" "$SHA_PRE" 0 "enforced=0" "" \
   "::notice title=PR task gate: green — nothing evaluated::"
 # The defect: an unresolvable base used to take the grandfather branch, which

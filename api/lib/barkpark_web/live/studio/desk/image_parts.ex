@@ -35,6 +35,7 @@ defmodule BarkparkWeb.Studio.Desk.ImageParts do
   use Phoenix.Component
 
   alias Barkpark.Content.CanonicalShapes
+  alias BarkparkWeb.Components.Fields.DomId
   alias BarkparkWeb.Studio.Desk.FieldActions
 
   @part_types ~w(string text)
@@ -94,6 +95,7 @@ defmodule BarkparkWeb.Studio.Desk.ImageParts do
     assigns =
       assign(assigns,
         image: assigns.field["name"],
+        image_id: DomId.desk_segment(assigns.field["name"]),
         parts: parts(assigns.field),
         stored: decoded(assigns.value),
         no_form: @no_form
@@ -101,28 +103,29 @@ defmodule BarkparkWeb.Studio.Desk.ImageParts do
 
     ~H"""
     <div :for={part <- @parts} class="editor-field field dk-image-part">
-      <label class="editor-field-label" for={"#{@image}.#{part["name"]}"}>{part["title"] || part["name"]}</label>
+      <% id = @image_id <> "." <> DomId.desk_segment(part["name"]) %>
+      <label class="editor-field-label" for={id}>{part["title"] || part["name"]}</label>
       <FieldActions.menu name={"#{@image}.#{part["name"]}"} paste={not @locked} />
       <input
         :if={part["type"] == "string"}
-        id={"#{@image}.#{part["name"]}"}
+        id={id}
         type="text"
         class="form-input"
         form={@no_form}
         value={text(@stored, part["name"])}
         readonly={@locked}
         data-desk-image-part={part["name"]}
-        data-desk-image-for={@image}
+        data-desk-image-for={@image_id}
       />
       <textarea
         :if={part["type"] == "text"}
-        id={"#{@image}.#{part["name"]}"}
+        id={id}
         class="form-input"
         rows="3"
         form={@no_form}
         readonly={@locked}
         data-desk-image-part={part["name"]}
-        data-desk-image-for={@image}
+        data-desk-image-for={@image_id}
       >{text(@stored, part["name"])}</textarea>
     </div>
     """

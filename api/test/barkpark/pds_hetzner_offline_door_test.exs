@@ -2,8 +2,7 @@ defmodule Barkpark.PdsHetznerOfflineDoorTest do
   @moduledoc """
   The door for `scripts/pds-live-hetzner-placement-group.sh --selftest-offline`.
 
-  PLACEMENT IS THE POINT. main's required contexts are exactly ["Elixir gate",
-  "PR references an active task", "Cloud gate", "Console gate"], and the
+  PLACEMENT IS THE POINT. the required contexts are defined in `.github/required-checks.json`, and the
   instrument's offline arm was already wired into
   `.github/workflows/shell-harnesses.yml` (the `pds-hetzner-offline` job) — a
   workflow that is NOT one of those four and therefore cannot block a merge.

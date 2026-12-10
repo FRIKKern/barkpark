@@ -317,7 +317,7 @@ jobs:
   main-verdict-presence:
     name: Main verdict presence
     # task-6cd940f66125a079. The sibling job above asks whether main's tip is
-    # GREEN on the four contexts branch protection names. This one asks a
+    # GREEN on the required contexts expected to run on main. This one asks a
     # different question that nothing in this repository asked before: did every
     # workflow whose push arm reaches main actually PUBLISH an answer on that
     # sha? A run collapsed by the next merge's cancel-in-progress publishes no

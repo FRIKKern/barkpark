@@ -15,8 +15,7 @@ name: Landed-open report — rows whose work merged and never closed
 # accident, because branch protection has nothing to point at.
 #
 # NO NEW REQUIRED CONTEXT, BY CONSTRUCTION AND NOT BY PROMISE. main's required
-# set is exactly `Elixir gate`, `PR references an active task`, `Cloud gate`,
-# `Console gate` (.github/required-checks.json). A workflow with no
+# set is defined in .github/required-checks.json. A workflow with no
 # `pull_request` and no `push` arm renders NO check run on any PR head and none
 # on main, so there is nothing here for branch protection to require and nothing
 # for the absent-context census to trip over — it needs no exclusions row for
