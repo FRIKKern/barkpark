@@ -1290,6 +1290,9 @@ jobs:
     if: needs.changes.outputs.compile == 'true'
     # Heavy jobs stay hosted until BARKPARK_LINUX_RUNNER_HEAVY is set to colima.
     runs-on: ${{ vars.BARKPARK_LINUX_RUNNER_HEAVY == 'colima' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted","linux","ARM64","studio-linux"]') || 'ubuntu-latest' }}
+    env:
+      LANG: C.UTF-8
+      LC_ALL: C.UTF-8
     timeout-minutes: 3
     # Read by `elixir-gate`'s Decide step so the ::error:: the check-run API
     # publishes NAMES THE FILES rather than saying only "format failed" — the
@@ -1502,6 +1505,8 @@ jobs:
           --health-timeout 5s
           --health-retries 5
     env:
+      LANG: C.UTF-8
+      LC_ALL: C.UTF-8
       MIX_ENV: test
       SECRET_KEY_BASE: ci-secret-key-base-not-used-in-test-env-just-needs-64-chars-padding
       BARKPARK_CLOAK_KEY: ci-cloak-key-32-chars-padding-aaa
@@ -2507,6 +2512,9 @@ jobs:
       # channel note on the last step. Read by `elixir-gate` as V_PROD.
       verdict: ${{ steps.verdict.outputs.verdict }}
     runs-on: ${{ vars.BARKPARK_LINUX_RUNNER_HEAVY == 'colima' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted","linux","ARM64","studio-linux"]') || 'ubuntu-latest' }}
+    env:
+      LANG: C.UTF-8
+      LC_ALL: C.UTF-8
     timeout-minutes: 6
     defaults:
       run:
