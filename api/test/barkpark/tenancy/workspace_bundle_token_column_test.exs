@@ -5,9 +5,10 @@ defmodule Barkpark.Tenancy.WorkspaceBundleTokenColumnTest do
   * The export leaves the column out.
   * A bundle whose `api_tokens` member names it is refused before anything
     commits.
-  * Every token row an import writes comes out `self_minted = false`: a clean
-    restore inserts it with the column's default, and a merge that overwrites
-    an existing row (observed or operator) sets it back to false.
+  * Every token row an import inserts comes out `self_minted = false`, in a
+    clean restore and in an operator's merge. A merge leaves a token row that
+    already exists as it was.
+  * A confined (observed) merge refuses a bundle that carries tokens.
   """
   use Barkpark.DataCase, async: false
 
@@ -33,8 +34,9 @@ defmodule Barkpark.Tenancy.WorkspaceBundleTokenColumnTest do
     :ok
   end
 
-  # A workspace whose seated user U holds a token U minted for itself, and an
-  # unowned admin token to import with. The bundle is exported last.
+  # A workspace whose seated user U holds two tokens U minted for itself
+  # (`own` and `fresh`), and an unowned admin token to import with. The
+  # bundle is exported last, with its tokens.
   defp fixture do
     ws = create_workspace!("btc-#{System.unique_integer([:positive])}")
     _ = create_project!(ws)
@@ -61,19 +63,25 @@ defmodule Barkpark.Tenancy.WorkspaceBundleTokenColumnTest do
 
     assert own.self_minted
 
+    {:ok, fresh} =
+      Auth.create_token(
+        "btc-fresh-#{System.unique_integer([:positive])}",
+        "fresh",
+        "production",
+        ["read"],
+        ws.id,
+        owner_user_id: u.id,
+        minted_by_user_id: u.id
+      )
+
+    assert fresh.self_minted
+
     raw = "btc-importer-#{System.unique_integer([:positive])}"
     {:ok, importer} = Auth.create_token(raw, "btc", "production", ~w(read write admin))
     {:ok, _} = TenancyAuth.create_membership(ws.id, importer.id, "admin", "api_token")
 
-    {:ok, bundle} = WorkspaceBundle.export(ws.id)
-    %{ws: ws, u: u, own: own, importer: importer, bundle: bundle}
-  end
-
-  defp opts(:operator, _f), do: [mode: :merge]
-
-  defp opts(:observe, f) do
-    System.put_env("BARKPARK_IMPORT_CONFINEMENT", "observe")
-    [mode: :merge, confine: true, grant_admin_to: {f.importer.id, "api_token"}]
+    {:ok, bundle} = WorkspaceBundle.export(ws.id, credentials: true)
+    %{ws: ws, u: u, own: own, fresh: fresh, importer: importer, bundle: bundle}
   end
 
   defp member(manifest, table), do: Enum.find(manifest["tables"], &(&1["name"] == table))
@@ -102,17 +110,35 @@ defmodule Barkpark.Tenancy.WorkspaceBundleTokenColumnTest do
     assert dumps["api_tokens"] =~ f.own.id
   end
 
-  for mode <- [:observe, :operator] do
-    @mode mode
+  test "operator: a merge keeps an existing token row and inserts a new one not self-minted" do
+    f = fixture()
+    Repo.query!("DELETE FROM api_tokens WHERE id = $1::uuid", [Ecto.UUID.dump!(f.fresh.id)])
+    before = Repo.get!(ApiToken, f.own.id)
 
-    test "#{mode}: a merge that overwrites a token row leaves it not self-minted" do
-      f = fixture()
-      assert {:ok, _} = WorkspaceBundle.import_bundle(f.bundle, opts(@mode, f))
+    assert {:ok, _} = WorkspaceBundle.import_bundle(f.bundle, mode: :merge)
 
-      row = Repo.get!(ApiToken, f.own.id)
-      assert row.owner_user_id == f.u.id
-      refute row.self_minted
+    row = Repo.get!(ApiToken, f.own.id)
+    assert row == before
+    assert row.self_minted
+
+    inserted = Repo.get!(ApiToken, f.fresh.id)
+    assert inserted.owner_user_id == f.u.id
+    refute inserted.self_minted
+  end
+
+  test "observe: a confined merge of a bundle carrying tokens is refused" do
+    f = fixture()
+    System.put_env("BARKPARK_IMPORT_CONFINEMENT", "observe")
+
+    assert_raise InvalidBundleError, ~r/api_tokens.*carries credentials/s, fn ->
+      WorkspaceBundle.import_bundle(f.bundle,
+        mode: :merge,
+        confine: true,
+        grant_admin_to: {f.importer.id, "api_token"}
+      )
     end
+
+    assert Repo.get!(ApiToken, f.own.id).self_minted
   end
 
   test "clean: a restored token row is not self-minted" do

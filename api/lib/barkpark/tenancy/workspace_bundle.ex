@@ -294,6 +294,9 @@ defmodule Barkpark.Tenancy.WorkspaceBundle do
     * `:dataset` — a dataset SLUG to narrow the bundle to.
     * `:source_server` — provenance passthrough stamped into the manifest (the
       pull CLI supplies it; `nil` is fine).
+    * `:credentials` — `false` (default) leaves `api_tokens` and
+      `token_sessions` out. Only a listed operator's export sets `true`; any
+      other import refuses them (#36451 R5).
 
   An unknown profile, an unknown dataset slug, or a slug owned by TWO sibling
   projects of the same workspace raises `ExportScopeError` — a scope mistake is
@@ -585,10 +588,12 @@ defmodule Barkpark.Tenancy.WorkspaceBundle do
     end
 
     # BEFORE ANY WRITE (no transaction, COPY, DDL or PDS-D9 empty-shell DELETE
-    # yet): a bundle that disagrees with what the caller asked for stops, and a
-    # link address a write refuses is stripped (COPY skips the fences, 9d0496cb).
+    # yet): a bundle that disagrees with what the caller asked for stops, a
+    # link address a write refuses is stripped (COPY skips the fences, 9d0496cb),
+    # and so is every media folder's share link (#36444).
     assert_root_slug_matches_expectation!(manifest, ctx.expected_root_slug)
     {dumps, refused_links} = __MODULE__.LinkHrefCheck.strip(manifest, dumps)
+    {dumps, _dropped} = __MODULE__.ShareLinkStrip.strip(manifest, dumps)
 
     # PDS-D45: a declared loss is only honest if someone HEARS it. The manifest
     # rides back inside `stats()`; the restore operator, usually watching a log
@@ -827,6 +832,9 @@ defmodule Barkpark.Tenancy.WorkspaceBundle do
           LocalOnly.disable_user_triggers!(live, &alter_user_triggers!/2)
         end)
 
+        # A merge keeps the share links the target's folders already hold.
+        kept_links = __MODULE__.ShareLinkStrip.keep(manifest, mode)
+
         {tables, total, role_changes} =
           Enum.reduce(manifest["tables"], {%{}, 0, []}, fn entry, {acc, total, changes} ->
             {n, seat_changes} = LocalOnly.import!(confined, entry, dumps, mode, &import_member/3)
@@ -837,6 +845,11 @@ defmodule Barkpark.Tenancy.WorkspaceBundle do
             {Map.put(acc, entry["name"], n), total + n, changes ++ seat_changes}
           end)
 
+        # The share links Postgres parsed, whatever the COPY text looked like
+        # (#36451). A clean target holds only this import's rows; a merge puts
+        # the target's own links back on the next line.
+        __MODULE__.ShareLinkStrip.strip_written!({:workspace, manifest["workspace_id"]})
+        __MODULE__.ShareLinkStrip.put_back!(kept_links)
         Rows.verify_audit_merge!(manifest, mode, tables["audit_events"])
 
         # The manifest rides back out: provenance needs no second unpack.
@@ -1263,6 +1276,7 @@ defmodule Barkpark.Tenancy.WorkspaceBundle do
       # PDS-D31: the profile deny is applied HERE, before the COPY loop — a
       # denied table is never queried and its bytes never materialize.
       |> reject_denied_tables(profile)
+      |> reject_credentials(credentials!(opts))
 
     dir = Archive.spill_dir()
 
@@ -1625,6 +1639,23 @@ defmodule Barkpark.Tenancy.WorkspaceBundle do
       document_type_deny: Catalog.text_array_literal(managed_deny ++ dev_deny),
       document_fks: Catalog.document_fk_columns(Repo)
     }
+  end
+
+  # Credentials travel only in an export a listed operator asked for (#36451
+  # R5): every other import refuses them (`ImportConfinement`).
+  defp reject_credentials(specs, true), do: specs
+
+  defp reject_credentials(specs, false) do
+    Enum.reject(specs, fn {table, _partition, _kind} ->
+      table in ImportConfinement.credential_tables()
+    end)
+  end
+
+  defp credentials!(opts) do
+    case Keyword.get(opts, :credentials, false) do
+      flag when is_boolean(flag) -> flag
+      other -> raise ArgumentError, "invalid :credentials #{inspect(other)} (expected a boolean)"
+    end
   end
 
   defp reject_denied_tables(specs, :full), do: specs

@@ -22,9 +22,8 @@ defmodule Barkpark.Tenancy.WorkspaceBundle.LocalOnly do
     when it mints a token (`Barkpark.Auth.SelfMinted`). The export leaves it
     out and an import refuses an `api_tokens` member that names it
     (`invalid_bundle`), so every token row an import inserts takes the
-    column's default, false. A merge that overwrites an existing token row
-    sets it back to false too (`update_set/2`): the row then holds what the
-    bundle says, not what this database minted.
+    column's default, false. A merge never overwrites an existing token row;
+    `update_set/3` still sets the column to false, as defence in depth.
   * **A trigger: `workspace_memberships_seat_change`**, the one setter of a
     seat's stamp, `ENABLE ALWAYS` so it fires under
     `session_replication_role = replica` too. The import turns user triggers

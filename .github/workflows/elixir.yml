@@ -2017,6 +2017,7 @@ jobs:
             if sudo apt-get install -y libxml2-utils; then installed=1; break; fi
             echo "apt-get install libxml2-utils attempt ${i}/3 failed"
             bash scripts/ci-apt-dns-fallback.sh --force
+            sudo apt-get update || true
             sleep 10
           done
           if [ "$installed" != 1 ]; then
