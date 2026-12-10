@@ -87,9 +87,8 @@ name: pr-meta
 # of those names its right to exist on an out-of-path head. The ratchet that now
 # refuses the trade lives in scripts/shim-trigger-filter-check.sh and runs as a
 # step of this job.
-#   elixir / cloud /           The four required contexts. A workflow-level `paths:`
-#   console-harness /          on any of them makes a required context ABSENT, and
-#   pr-task-gate               an absent required context reports `expected` forever.
+# A workflow-level `paths:` filter on a required workflow can leave its
+# context absent, reporting `expected` forever.
 #
 # BLOCKING vs ADVISORY IS PRESERVED PER STEP, NOT PER JOB
 # ------------------------------------------------------
@@ -101,8 +100,7 @@ name: pr-meta
 # carry `!cancelled()` so a blocking red above them does not silently swallow the
 # advisory below — three independent jobs behaved that way and one job must too.
 #
-# NOT one of main's required contexts (those are exactly: Elixir gate, PR
-# references an active task, Cloud gate, Console gate). Wiring it here makes these
+# NOT one of main's required contexts (see .github/required-checks.json). Wiring it here makes these
 # checks RUN, not BLOCK.
 
 on:
@@ -416,8 +414,7 @@ jobs:
       # be required without deadlocking every unrelated PR (the paragraph above,
       # and honest-gates D18). This step therefore rides this advisory job — which
       # already runs on EVERY pull request, unfiltered — and blocks nothing. The
-      # required set is untouched: Cloud gate, Console gate, Elixir gate, PR
-      # references an active task.
+      # required set is defined in .github/required-checks.json.
       #
       # Selftest first, same discipline as the three above and for the same
       # reason: the expected verdict is "clean" on almost every PR forever, which
@@ -462,7 +459,7 @@ jobs:
       # and a live `go test` failure in internal/taskboard the fleet merged
       # through all afternoon. All three were UNOWNED, not unnoticed.
       #
-      # WHY HERE AND NOT IN THE REQUIRED SET. Widening the four required contexts
+      # WHY HERE AND NOT IN THE REQUIRED SET. Widening the required set
       # is the wrong fix and this step deliberately does not: a paths-filtered
       # workflow emits NO check run on a non-matching PR (so its name can never be
       # required without deadlocking the branch — the S4 exclusions), and a
@@ -1170,8 +1167,7 @@ jobs:
   # ~35 s and clear the under-60 s clause on their own; they STAY on the PR.
   #
   # This job is the critic, and only the critic, on its own `if:`. It is the
-  # single largest advisory cost on the PR path outside the four required
-  # workflows: 61 runs x ~9.6 min = ~582 estimated job-minutes per ~29 h window.
+  # single largest advisory cost on the PR path outside the required workflows measured in that window: 61 runs x ~9.6 min = ~582 estimated job-minutes per ~29 h window.
   #
   # WHY A JOB-LEVEL `if:` AND NOT A WORKFLOW-LEVEL `paths:` — the rule this file
   # already states three times: a paths-filtered workflow emits NO check run, and

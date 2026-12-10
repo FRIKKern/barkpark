@@ -26,8 +26,7 @@ defmodule Barkpark.DocBudgetCapTest do
                    so on other PRs this name is ABSENT - a required absent
                    context never reports" }
 
-  The required set is exactly four names (Cloud gate, Console gate, Elixir gate,
-  PR references an active task). A guard that lives only in a paths-filtered
+  The required set is defined in `.github/required-checks.json`. A guard that lives only in a paths-filtered
   advisory workflow can never refuse a merge, so the caps were documentation
   wearing a gate's name. This case rides the already-required `Elixir gate`
   without touching a byte of `.github/` -- the same route, for the same reason,

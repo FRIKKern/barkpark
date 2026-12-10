@@ -32,7 +32,7 @@ name: pr-task-gate
 #     CLOSED rather than certifying a PR it never evaluated.
 #     And when a PR IS legitimately grandfathered, the job now emits a
 #     `::notice title=PR task gate: green — nothing evaluated::` — the same
-#     nothing-dispatched disclosure the other three required contexts carry, on
+#     nothing-dispatched disclosure the path-gated required contexts carry, on
 #     the only channel (annotations) that reaches the check-run API.
 #
 #   • Hotfix lane (D3): a `hotfix!` label passes the gate AND auto-files a
@@ -80,9 +80,7 @@ name: pr-task-gate
 #
 # Enforcement note: THIS CHECK IS BINDING. As of 2026-07-28 `main` is protected
 # with `enforce_admins: true`, and `PR references an active task` is one of the
-# four required contexts pinned by name in `.github/required-checks.json`
-# (`Elixir gate`, `PR references an active task`, `Cloud gate`, `Console gate` —
-# live protection re-read 2026-08-04). A red here blocks the merge server-side for
+# required contexts pinned by name in `.github/required-checks.json`. A red here blocks the merge server-side for
 # everyone, admins included — `gh pr merge --admin` is refused. The merge verb is
 # `scripts/bp-merge.sh`.
 #
@@ -146,8 +144,8 @@ concurrency:
   # WHY THIS WORKFLOW AND NOT THE OTHER REQUIRED ONES. Branch protection reads a
   # required context's LATEST conclusion on the head, and `cancelled` is a third
   # refusal shape that names nothing actionable (honest-gates D38, quoted in
-  # .github/required-checks.json's `_readme`). The other three required contexts
-  # — `Cloud gate`, `Console gate`, `Elixir gate` — are structurally unable to
+  # .github/required-checks.json's `_readme`). The other required contexts
+  # are structurally unable to
   # reach it: each is an `if: always()` job that DECIDES over `needs.<job>.result`,
   # and an `always()` job still RUNS when its run is cancelled, so it concludes
   # `failure`, never `cancelled`. `PR references an active task` is a plain job
@@ -256,7 +254,7 @@ jobs:
             # THE DISCLOSURE. Grandfathering makes every downstream step skip
             # (`if: enforced == '1'`), so this required context reports SUCCESS
             # having verified no task at all — byte-identical, on the check-run
-            # API, to a run where a live claim was proven. The other three required
+            # API, to a run where a live claim was proven. The path-gated required
             # contexts each emit exactly this shape when nothing was dispatched
             # (cloud.yml, console-harness.yml, elixir.yml); this one emitted
             # nothing but a $GITHUB_STEP_SUMMARY line, which does NOT reach the
