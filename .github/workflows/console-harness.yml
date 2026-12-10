@@ -607,7 +607,7 @@ jobs:
     name: Console client unit harness
     needs: changes
     if: needs.changes.outputs.console == 'true'
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.BARKPARK_LINUX_RUNNER == 'colima' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted","linux","ARM64","studio-linux"]') || 'ubuntu-latest' }}
     # ── THE VERDICT CHANNEL, EXTENDED TO THE BROWSERLESS JOB (D209 shape) ────
     # Same contract as cssom-parity's channel below — read only to choose the
     # sentence a human reads, never consulted by anything that computes
@@ -1033,8 +1033,8 @@ jobs:
           # to 1.
           gutted=$(printf '# tests 1\n# pass 1\n# fail 0\n' | awk 'NF == 3 && $2 == "pass" && $3 ~ /^[0-9]+$/ { s += $3 } END { print s + 0 }')
           [ "${gutted:-x}" = "1" ] && [ "$gutted" -ne 1554 ] || { echo "::error::tally self-test: a gutted file's TAP parsed to '${gutted}' against pin 1554 — this pin can no longer lose"; exit 1; }
-          node --test cloud/priv/static/__app.test.mjs 2>&1 | tee /tmp/console-app-tests.txt
-          tally=$(awk 'NF == 3 && $2 == "pass" && $3 ~ /^[0-9]+$/ { s += $3 } END { print s + 0 }' /tmp/console-app-tests.txt)
+          node --test cloud/priv/static/__app.test.mjs 2>&1 | tee "${RUNNER_TEMP:-/tmp}/console-app-tests.txt"
+          tally=$(awk 'NF == 3 && $2 == "pass" && $3 ~ /^[0-9]+$/ { s += $3 } END { print s + 0 }' "${RUNNER_TEMP:-/tmp}/console-app-tests.txt")
           if [ "${tally:-0}" -ne 1554 ]; then
             echo "::error::console harness: ran ${tally:-0} test(s), the committed pin is 1554 — this pin is EXACT (two-sided). If the tally is HIGHER you grew cloud/priv/static/__app.test.mjs: bump every 1554 in this step (.github/workflows/console-harness.yml) in THIS SAME PR. If it is LOWER, tests were deleted, or a file that still LOADS but registers nothing reported itself as one passing test. Either way the number is decided here, deliberately."
             exit 1
@@ -1440,8 +1440,8 @@ jobs:
           # step's literal, or this floor has gone blind and its green means nothing.
           gutted=$(printf '# tests 1\n# pass 1\n# fail 0\n' | awk 'NF == 3 && $2 == "pass" && $3 ~ /^[0-9]+$/ { s += $3 } END { print s + 0 }')
           [ "${gutted:-x}" = "1" ] && [ "$gutted" -ne 153 ] || { echo "::error::tally self-test: a gutted file's TAP parsed to '${gutted}' against pin 153 — this pin can no longer lose"; exit 1; }
-          PATH="$shim:$PATH" node --test cloud/priv/static/__preview__/seal-predicate.test.mjs 2>&1 | tee /tmp/seal-predicate-tests.txt
-          tally=$(awk 'NF == 3 && $2 == "pass" && $3 ~ /^[0-9]+$/ { s += $3 } END { print s + 0 }' /tmp/seal-predicate-tests.txt)
+          PATH="$shim:$PATH" node --test cloud/priv/static/__preview__/seal-predicate.test.mjs 2>&1 | tee "${RUNNER_TEMP:-/tmp}/seal-predicate-tests.txt"
+          tally=$(awk 'NF == 3 && $2 == "pass" && $3 ~ /^[0-9]+$/ { s += $3 } END { print s + 0 }' "${RUNNER_TEMP:-/tmp}/seal-predicate-tests.txt")
           if [ "${tally:-0}" -ne 153 ]; then
             echo "::error::seal predicate tests: ran ${tally:-0} test(s), the committed pin is 153 — this pin is EXACT (two-sided). If the tally is HIGHER you grew cloud/priv/static/__preview__/seal-predicate.test.mjs: bump every 153 in this step (.github/workflows/console-harness.yml) in THIS SAME PR. If it is LOWER, tests were deleted, or a file that still LOADS but registers nothing reported itself as one passing test. Either way the number is decided here, deliberately."
             exit 1
@@ -1608,8 +1608,8 @@ jobs:
           # step's literal, or this floor has gone blind and its green means nothing.
           gutted=$(printf '# tests 1\n# pass 1\n# fail 0\n' | awk 'NF == 3 && $2 == "pass" && $3 ~ /^[0-9]+$/ { s += $3 } END { print s + 0 }')
           [ "${gutted:-x}" = "1" ] && [ "$gutted" -ne 94 ] || { echo "::error::tally self-test: a gutted file's TAP parsed to '${gutted}' against pin 94 — this pin can no longer lose"; exit 1; }
-          node --test cloud/priv/static/__preview__/breakpoint-sweep.test.mjs 2>&1 | tee /tmp/breakpoint-sweep-tests.txt
-          tally=$(awk 'NF == 3 && $2 == "pass" && $3 ~ /^[0-9]+$/ { s += $3 } END { print s + 0 }' /tmp/breakpoint-sweep-tests.txt)
+          node --test cloud/priv/static/__preview__/breakpoint-sweep.test.mjs 2>&1 | tee "${RUNNER_TEMP:-/tmp}/breakpoint-sweep-tests.txt"
+          tally=$(awk 'NF == 3 && $2 == "pass" && $3 ~ /^[0-9]+$/ { s += $3 } END { print s + 0 }' "${RUNNER_TEMP:-/tmp}/breakpoint-sweep-tests.txt")
           if [ "${tally:-0}" -ne 94 ]; then
             echo "::error::responsive sweep unit tests: ran ${tally:-0} test(s), the committed pin is 94 — this pin is EXACT (two-sided). If the tally is HIGHER you grew cloud/priv/static/__preview__/breakpoint-sweep.test.mjs: bump every 94 in this step (.github/workflows/console-harness.yml) in THIS SAME PR. If it is LOWER, tests were deleted, or a file that still LOADS but registers nothing reported itself as one passing test. Either way the number is decided here, deliberately."
             exit 1
@@ -1631,8 +1631,8 @@ jobs:
           set -euo pipefail
           gutted=$(printf '# tests 1\n# pass 1\n# fail 0\n' | awk 'NF == 3 && $2 == "pass" && $3 ~ /^[0-9]+$/ { s += $3 } END { print s + 0 }')
           [ "${gutted:-x}" = "1" ] && [ "$gutted" -ne 7 ] || { echo "::error::tally self-test: a gutted file's TAP parsed to '${gutted}' against pin 7 — this pin can no longer lose"; exit 1; }
-          node --test cloud/priv/static/__preview__/attention-scenarios.test.mjs 2>&1 | tee /tmp/attention-scenarios-tests.txt
-          tally=$(awk 'NF == 3 && $2 == "pass" && $3 ~ /^[0-9]+$/ { s += $3 } END { print s + 0 }' /tmp/attention-scenarios-tests.txt)
+          node --test cloud/priv/static/__preview__/attention-scenarios.test.mjs 2>&1 | tee "${RUNNER_TEMP:-/tmp}/attention-scenarios-tests.txt"
+          tally=$(awk 'NF == 3 && $2 == "pass" && $3 ~ /^[0-9]+$/ { s += $3 } END { print s + 0 }' "${RUNNER_TEMP:-/tmp}/attention-scenarios-tests.txt")
           if [ "${tally:-0}" -ne 7 ]; then
             echo "::error::attention-scenario axis unit tests: ran ${tally:-0} test(s), the committed pin is 7 — this pin is EXACT (two-sided). If the tally is HIGHER you grew cloud/priv/static/__preview__/attention-scenarios.test.mjs: bump every 7 in this step (.github/workflows/console-harness.yml) in THIS SAME PR. If it is LOWER, tests were deleted, or a file that still LOADS but registers nothing reported itself as one passing test. Either way the number is decided here, deliberately."
             exit 1
@@ -1668,8 +1668,8 @@ jobs:
           # step's literal, or this floor has gone blind and its green means nothing.
           gutted=$(printf '# tests 1\n# pass 1\n# fail 0\n' | awk 'NF == 3 && $2 == "pass" && $3 ~ /^[0-9]+$/ { s += $3 } END { print s + 0 }')
           [ "${gutted:-x}" = "1" ] && [ "$gutted" -ne 13 ] || { echo "::error::tally self-test: a gutted file's TAP parsed to '${gutted}' against pin 13 — this pin can no longer lose"; exit 1; }
-          node --test cloud/priv/static/__preview__/bringup-retry.test.mjs 2>&1 | tee /tmp/bringup-retry-tests.txt
-          tally=$(awk 'NF == 3 && $2 == "pass" && $3 ~ /^[0-9]+$/ { s += $3 } END { print s + 0 }' /tmp/bringup-retry-tests.txt)
+          node --test cloud/priv/static/__preview__/bringup-retry.test.mjs 2>&1 | tee "${RUNNER_TEMP:-/tmp}/bringup-retry-tests.txt"
+          tally=$(awk 'NF == 3 && $2 == "pass" && $3 ~ /^[0-9]+$/ { s += $3 } END { print s + 0 }' "${RUNNER_TEMP:-/tmp}/bringup-retry-tests.txt")
           if [ "${tally:-0}" -ne 13 ]; then
             echo "::error::bring-up retry unit tests: ran ${tally:-0} test(s), the committed pin is 13 — this pin is EXACT (two-sided). If the tally is HIGHER you grew cloud/priv/static/__preview__/bringup-retry.test.mjs: bump every 13 in this step (.github/workflows/console-harness.yml) in THIS SAME PR. If it is LOWER, tests were deleted, or a file that still LOADS but registers nothing reported itself as one passing test. Either way the number is decided here, deliberately."
             exit 1
@@ -1711,8 +1711,8 @@ jobs:
           # step's literal, or this floor has gone blind and its green means nothing.
           gutted=$(printf '# tests 1\n# pass 1\n# fail 0\n' | awk 'NF == 3 && $2 == "pass" && $3 ~ /^[0-9]+$/ { s += $3 } END { print s + 0 }')
           [ "${gutted:-x}" = "1" ] && [ "$gutted" -ne 35 ] || { echo "::error::tally self-test: a gutted file's TAP parsed to '${gutted}' against pin 35 — this pin can no longer lose"; exit 1; }
-          node --test cloud/priv/static/__preview__/ready-host-paint.test.mjs 2>&1 | tee /tmp/ready-host-paint-tests.txt
-          tally=$(awk 'NF == 3 && $2 == "pass" && $3 ~ /^[0-9]+$/ { s += $3 } END { print s + 0 }' /tmp/ready-host-paint-tests.txt)
+          node --test cloud/priv/static/__preview__/ready-host-paint.test.mjs 2>&1 | tee "${RUNNER_TEMP:-/tmp}/ready-host-paint-tests.txt"
+          tally=$(awk 'NF == 3 && $2 == "pass" && $3 ~ /^[0-9]+$/ { s += $3 } END { print s + 0 }' "${RUNNER_TEMP:-/tmp}/ready-host-paint-tests.txt")
           if [ "${tally:-0}" -ne 35 ]; then
             echo "::error::rendered-host floor unit tests: ran ${tally:-0} test(s), the committed pin is 35 — this pin is EXACT (two-sided). If the tally is HIGHER you grew cloud/priv/static/__preview__/ready-host-paint.test.mjs: bump every 35 in this step (.github/workflows/console-harness.yml) in THIS SAME PR. If it is LOWER, tests were deleted, or a file that still LOADS but registers nothing reported itself as one passing test. Either way the number is decided here, deliberately."
             exit 1
@@ -2521,8 +2521,8 @@ jobs:
           [ "${gutted:-x}" = "1" ] && [ "$gutted" -ne 264 ] || { echo "::error::tally self-test: a gutted file's TAP parsed to '${gutted}' against pin 264 — this pin can no longer lose"; exit 1; }
 
           # shellcheck disable=SC2086 # word splitting is the selection
-          node --test $todo 2>&1 | tee /tmp/preview-unrun-suites.txt
-          tally=$(awk 'NF == 3 && $2 == "pass" && $3 ~ /^[0-9]+$/ { s += $3 } END { print s + 0 }' /tmp/preview-unrun-suites.txt)
+          node --test $todo 2>&1 | tee "${RUNNER_TEMP:-/tmp}/preview-unrun-suites.txt"
+          tally=$(awk 'NF == 3 && $2 == "pass" && $3 ~ /^[0-9]+$/ { s += $3 } END { print s + 0 }' "${RUNNER_TEMP:-/tmp}/preview-unrun-suites.txt")
           if [ "${tally:-0}" -ne 264 ]; then
             echo "::error::preview suites: ran ${tally:-0} test(s), the committed pin is 264 — this pin is EXACT (two-sided). If the tally is HIGHER you grew the derived selection printed above: bump every 264 in this step (.github/workflows/console-harness.yml) in THIS SAME PR. If it is LOWER, tests were deleted, or a file that still LOADS but registers nothing reported itself as one passing test. Either way the number is decided here, deliberately."
             exit 1
@@ -2554,6 +2554,7 @@ jobs:
     name: CSSOM parity (authored CSS vs browser)
     needs: changes
     if: needs.changes.outputs.console == 'true'
+    # This check uses /usr/bin/google-chrome from the hosted image.
     runs-on: ubuntu-latest
     # ── THE VERDICT CHANNEL (deploy-reliability wave 8) ────────────────────
     # The instrument already distinguishes 2 (REFUSED TO MEASURE) from 1 (a
@@ -2735,6 +2736,7 @@ jobs:
     name: Billing tier floor (rendered)
     needs: changes
     if: needs.changes.outputs.console == 'true'
+    # This check uses /usr/bin/google-chrome from the hosted image.
     runs-on: ubuntu-latest
     # See the verdict-channel note on `cssom-parity` — same contract, same
     # fail-closed guarantee: this output NAMES the fault, it never grades it.
@@ -2964,6 +2966,7 @@ jobs:
     name: Overflow guard (rendered)
     needs: changes
     if: needs.changes.outputs.console == 'true'
+    # This check uses /usr/bin/google-chrome from the hosted image.
     runs-on: ubuntu-latest
     # See the verdict-channel note on `cssom-parity` — same contract, same
     # fail-closed guarantee: this output NAMES the fault, it never grades it.
@@ -3089,6 +3092,7 @@ jobs:
     name: Modal CSSOM oracle (rendered)
     needs: changes
     if: needs.changes.outputs.console == 'true'
+    # This check uses /usr/bin/google-chrome from the hosted image.
     runs-on: ubuntu-latest
     # See the verdict-channel note on `cssom-parity` — same contract, same
     # fail-closed guarantee: this output NAMES the fault, it never grades it.
@@ -3333,6 +3337,7 @@ jobs:
     name: Destroy-vs-primary adjacency (rendered)
     needs: changes
     if: needs.changes.outputs.console == 'true'
+    # This check uses /usr/bin/google-chrome from the hosted image.
     runs-on: ubuntu-latest
     # See the verdict-channel note on `cssom-parity` — same contract, same
     # fail-closed guarantee: this output NAMES the fault, it never grades it.

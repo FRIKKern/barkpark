@@ -92,7 +92,7 @@ jobs:
     name: "BarkUI check, group ${{ matrix.group }}"
     needs: barkui-plan
     if: needs.barkui-plan.outputs.run == 'true'
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.BARKPARK_LINUX_RUNNER == 'colima' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted","linux","ARM64","studio-linux"]') || 'ubuntu-latest' }}
     timeout-minutes: 30
     strategy:
       # One red group must not cancel the others: the closing check names every red group.
@@ -125,9 +125,9 @@ jobs:
         uses: actions/cache@v6
         with:
           path: ~/.cache/ms-playwright
-          key: ${{ runner.os }}-playwright-${{ hashFiles('js/pnpm-lock.yaml') }}
+          key: ${{ runner.os }}-${{ runner.arch }}-playwright-${{ hashFiles('js/pnpm-lock.yaml') }}
           restore-keys: |
-            ${{ runner.os }}-playwright-
+            ${{ runner.os }}-${{ runner.arch }}-playwright-
 
       - name: Install Playwright chromium
         run: pnpm --filter "@barkpark/barkui" exec playwright install --with-deps chromium
@@ -163,7 +163,7 @@ jobs:
     name: "BarkUI selftest, views"
     needs: barkui-plan
     if: needs.barkui-plan.outputs.run == 'true'
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.BARKPARK_LINUX_RUNNER == 'colima' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted","linux","ARM64","studio-linux"]') || 'ubuntu-latest' }}
     timeout-minutes: 25
     defaults:
       run:
@@ -191,9 +191,9 @@ jobs:
         uses: actions/cache@v6
         with:
           path: ~/.cache/ms-playwright
-          key: ${{ runner.os }}-playwright-${{ hashFiles('js/pnpm-lock.yaml') }}
+          key: ${{ runner.os }}-${{ runner.arch }}-playwright-${{ hashFiles('js/pnpm-lock.yaml') }}
           restore-keys: |
-            ${{ runner.os }}-playwright-
+            ${{ runner.os }}-${{ runner.arch }}-playwright-
 
       - name: Install Playwright chromium
         run: pnpm --filter "@barkpark/barkui" exec playwright install --with-deps chromium
@@ -228,7 +228,7 @@ jobs:
     name: "BarkUI selftest, presses, states and refusals"
     needs: barkui-plan
     if: needs.barkui-plan.outputs.run == 'true'
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.BARKPARK_LINUX_RUNNER == 'colima' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted","linux","ARM64","studio-linux"]') || 'ubuntu-latest' }}
     timeout-minutes: 25
     defaults:
       run:
@@ -256,9 +256,9 @@ jobs:
         uses: actions/cache@v6
         with:
           path: ~/.cache/ms-playwright
-          key: ${{ runner.os }}-playwright-${{ hashFiles('js/pnpm-lock.yaml') }}
+          key: ${{ runner.os }}-${{ runner.arch }}-playwright-${{ hashFiles('js/pnpm-lock.yaml') }}
           restore-keys: |
-            ${{ runner.os }}-playwright-
+            ${{ runner.os }}-${{ runner.arch }}-playwright-
 
       - name: Install Playwright chromium
         run: pnpm --filter "@barkpark/barkui" exec playwright install --with-deps chromium
@@ -293,7 +293,7 @@ jobs:
     name: "BarkUI selftest, top layer and direct readings"
     needs: barkui-plan
     if: needs.barkui-plan.outputs.run == 'true'
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.BARKPARK_LINUX_RUNNER == 'colima' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted","linux","ARM64","studio-linux"]') || 'ubuntu-latest' }}
     timeout-minutes: 25
     defaults:
       run:
@@ -321,9 +321,9 @@ jobs:
         uses: actions/cache@v6
         with:
           path: ~/.cache/ms-playwright
-          key: ${{ runner.os }}-playwright-${{ hashFiles('js/pnpm-lock.yaml') }}
+          key: ${{ runner.os }}-${{ runner.arch }}-playwright-${{ hashFiles('js/pnpm-lock.yaml') }}
           restore-keys: |
-            ${{ runner.os }}-playwright-
+            ${{ runner.os }}-${{ runner.arch }}-playwright-
 
       - name: Install Playwright chromium
         run: pnpm --filter "@barkpark/barkui" exec playwright install --with-deps chromium
@@ -358,7 +358,7 @@ jobs:
     name: "BarkUI selftest, surfaces"
     needs: barkui-plan
     if: needs.barkui-plan.outputs.run == 'true'
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.BARKPARK_LINUX_RUNNER == 'colima' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted","linux","ARM64","studio-linux"]') || 'ubuntu-latest' }}
     timeout-minutes: 25
     defaults:
       run:
@@ -386,9 +386,9 @@ jobs:
         uses: actions/cache@v6
         with:
           path: ~/.cache/ms-playwright
-          key: ${{ runner.os }}-playwright-${{ hashFiles('js/pnpm-lock.yaml') }}
+          key: ${{ runner.os }}-${{ runner.arch }}-playwright-${{ hashFiles('js/pnpm-lock.yaml') }}
           restore-keys: |
-            ${{ runner.os }}-playwright-
+            ${{ runner.os }}-${{ runner.arch }}-playwright-
 
       - name: Install Playwright chromium
         run: pnpm --filter "@barkpark/barkui" exec playwright install --with-deps chromium
@@ -422,7 +422,7 @@ jobs:
     name: "BarkUI selftest, states with their own sheet or part"
     needs: barkui-plan
     if: needs.barkui-plan.outputs.run == 'true'
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.BARKPARK_LINUX_RUNNER == 'colima' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted","linux","ARM64","studio-linux"]') || 'ubuntu-latest' }}
     timeout-minutes: 25
     defaults:
       run:
@@ -450,9 +450,9 @@ jobs:
         uses: actions/cache@v6
         with:
           path: ~/.cache/ms-playwright
-          key: ${{ runner.os }}-playwright-${{ hashFiles('js/pnpm-lock.yaml') }}
+          key: ${{ runner.os }}-${{ runner.arch }}-playwright-${{ hashFiles('js/pnpm-lock.yaml') }}
           restore-keys: |
-            ${{ runner.os }}-playwright-
+            ${{ runner.os }}-${{ runner.arch }}-playwright-
 
       - name: Install Playwright chromium
         run: pnpm --filter "@barkpark/barkui" exec playwright install --with-deps chromium
@@ -487,7 +487,7 @@ jobs:
     name: "BarkUI selftest, named boxes read open"
     needs: barkui-plan
     if: needs.barkui-plan.outputs.run == 'true'
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.BARKPARK_LINUX_RUNNER == 'colima' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted","linux","ARM64","studio-linux"]') || 'ubuntu-latest' }}
     timeout-minutes: 25
     defaults:
       run:
@@ -515,9 +515,9 @@ jobs:
         uses: actions/cache@v6
         with:
           path: ~/.cache/ms-playwright
-          key: ${{ runner.os }}-playwright-${{ hashFiles('js/pnpm-lock.yaml') }}
+          key: ${{ runner.os }}-${{ runner.arch }}-playwright-${{ hashFiles('js/pnpm-lock.yaml') }}
           restore-keys: |
-            ${{ runner.os }}-playwright-
+            ${{ runner.os }}-${{ runner.arch }}-playwright-
 
       - name: Install Playwright chromium
         run: pnpm --filter "@barkpark/barkui" exec playwright install --with-deps chromium
@@ -552,7 +552,7 @@ jobs:
     name: "BarkUI selftest, captures and cross-page checks"
     needs: barkui-plan
     if: needs.barkui-plan.outputs.run == 'true'
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.BARKPARK_LINUX_RUNNER == 'colima' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted","linux","ARM64","studio-linux"]') || 'ubuntu-latest' }}
     timeout-minutes: 25
     defaults:
       run:
@@ -580,9 +580,9 @@ jobs:
         uses: actions/cache@v6
         with:
           path: ~/.cache/ms-playwright
-          key: ${{ runner.os }}-playwright-${{ hashFiles('js/pnpm-lock.yaml') }}
+          key: ${{ runner.os }}-${{ runner.arch }}-playwright-${{ hashFiles('js/pnpm-lock.yaml') }}
           restore-keys: |
-            ${{ runner.os }}-playwright-
+            ${{ runner.os }}-${{ runner.arch }}-playwright-
 
       - name: Install Playwright chromium
         run: pnpm --filter "@barkpark/barkui" exec playwright install --with-deps chromium

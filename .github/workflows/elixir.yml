@@ -1288,7 +1288,7 @@ jobs:
     name: Format (mix format --check-formatted, diff-scoped)
     needs: changes
     if: needs.changes.outputs.compile == 'true'
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.BARKPARK_LINUX_RUNNER == 'colima' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted","linux","ARM64","studio-linux"]') || 'ubuntu-latest' }}
     # Read by `elixir-gate`'s Decide step so the ::error:: the check-run API
     # publishes NAMES THE FILES rather than saying only "format failed" — the
     # D770/D771 lesson ("`bad` says THAT something is wrong, never WHICH")
@@ -1334,9 +1334,9 @@ jobs:
         uses: actions/cache@v6
         with:
           path: api/deps
-          key: ${{ runner.os }}-mix-format-deps-${{ hashFiles('tools/format.tool-versions') }}-${{ hashFiles('api/mix.lock') }}
+          key: ${{ runner.os }}-${{ runner.arch }}-mix-format-deps-${{ hashFiles('tools/format.tool-versions') }}-${{ hashFiles('api/mix.lock') }}
           restore-keys: |
-            ${{ runner.os }}-mix-format-deps-${{ hashFiles('tools/format.tool-versions') }}-
+            ${{ runner.os }}-${{ runner.arch }}-mix-format-deps-${{ hashFiles('tools/format.tool-versions') }}-
 
       - name: Fetch deps (required by .formatter.exs import_deps)
         run: mix deps.get
@@ -1468,7 +1468,7 @@ jobs:
       # authority: the per-cell records (`mix-test-cell-p<N>`) are, folded in
       # `elixir-gate` worst-first together with this value.
       verdict: ${{ steps.verdict.outputs.verdict }}
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.BARKPARK_LINUX_RUNNER == 'colima' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted","linux","ARM64","studio-linux"]') || 'ubuntu-latest' }}
     # BLOCKING since 2026-06-10: the remediation this job waited on is done —
     # suite de-flaked at the root (CompactorTest serialization, DateTime
     # structural sort, Registry baseline, cold-DB token tier) and the first
@@ -1481,7 +1481,8 @@ jobs:
           POSTGRES_PASSWORD: postgres
           POSTGRES_DB: barkpark_test
         ports:
-          - 5432:5432
+          # Jobs share the Colima Docker host. Bind a free loopback port.
+          - 127.0.0.1::5432
         # --health-interval 2s, not the 10s default: `Waiting for all services
         # to be ready` was measured at 15.5 s (elixir Test) and 13.6 s (cloud
         # test) while pg_isready answers in ~3 s — that wait is poll
@@ -1495,7 +1496,6 @@ jobs:
           --health-retries 5
     env:
       MIX_ENV: test
-      DATABASE_URL: ecto://postgres:postgres@localhost:5432/barkpark_test
       SECRET_KEY_BASE: ci-secret-key-base-not-used-in-test-env-just-needs-64-chars-padding
       BARKPARK_CLOAK_KEY: ci-cloak-key-32-chars-padding-aaa
       PREVIEW_JWT_SECRET: ci-preview-jwt-secret-not-used-padding
@@ -1568,6 +1568,14 @@ jobs:
           fetch-depth: 0
           filter: blob:none
 
+      - name: Set the mapped Postgres port
+        env:
+          POSTGRES_PORT: ${{ job.services.postgres.ports['5432'] }}
+        run: |
+          : "${POSTGRES_PORT:?Postgres service has no mapped port}"
+          echo "PGPORT=$POSTGRES_PORT" >> "$GITHUB_ENV"
+          echo "DATABASE_URL=ecto://postgres:postgres@localhost:$POSTGRES_PORT/barkpark_test" >> "$GITHUB_ENV"
+
       - name: Setup BEAM
         uses: erlef/setup-beam@v1
         with:
@@ -1584,7 +1592,7 @@ jobs:
       - name: Setup Node (js_harness_test.exs shells node over api/assets/sheet-grid)
         uses: actions/setup-node@v7
         with:
-          node-version: "20"
+          node-version: ${{ runner.environment == 'self-hosted' && '22' || '20' }}
 
       # ── unreachable-assert-message ratchet, riding this job ──────────────
       # A STEP, not a job, and deliberately so. The path-escape job's own
@@ -1819,9 +1827,9 @@ jobs:
         uses: actions/cache@v6
         with:
           path: api/deps
-          key: ${{ runner.os }}-mix-test-deps-v2-${{ hashFiles('.tool-versions') }}-${{ hashFiles('api/mix.lock') }}
+          key: ${{ runner.os }}-${{ runner.arch }}-mix-test-deps-v2-${{ hashFiles('.tool-versions') }}-${{ hashFiles('api/mix.lock') }}
           restore-keys: |
-            ${{ runner.os }}-mix-test-deps-v2-${{ hashFiles('.tool-versions') }}-
+            ${{ runner.os }}-${{ runner.arch }}-mix-test-deps-v2-${{ hashFiles('.tool-versions') }}-
 
       # NO `restore-keys:`, deliberately. A prefix match would hand this job
       # dependency BEAM compiled from a DIFFERENT mix.lock; the completeness
@@ -1835,7 +1843,7 @@ jobs:
         uses: actions/cache/restore@v6
         with:
           path: api/_build/test/lib
-          key: ${{ runner.os }}-mix-test-depbuild-v1-${{ hashFiles('.tool-versions') }}-${{ hashFiles('api/mix.lock') }}
+          key: ${{ runner.os }}-${{ runner.arch }}-mix-test-depbuild-v1-${{ hashFiles('.tool-versions') }}-${{ hashFiles('api/mix.lock') }}
 
       - name: Fetch deps
         run: mix deps.get
@@ -1926,7 +1934,7 @@ jobs:
         uses: actions/cache/save@v6
         with:
           path: api/_build/test/lib
-          key: ${{ runner.os }}-mix-test-depbuild-v1-${{ hashFiles('.tool-versions') }}-${{ hashFiles('api/mix.lock') }}
+          key: ${{ runner.os }}-${{ runner.arch }}-mix-test-depbuild-v1-${{ hashFiles('.tool-versions') }}-${{ hashFiles('api/mix.lock') }}
 
       # Format check now lives in the dedicated `format` job above (Task
       # #29). It used to run here but was non-blocking because mix-test
@@ -1967,6 +1975,10 @@ jobs:
         # (task-d6a5c09e4738b83e)
         run: |
           set -u
+          if command -v xmllint >/dev/null 2>&1; then
+            xmllint --version 2>&1
+            exit 0
+          fi
           bash scripts/ci-apt-dns-fallback.sh
           for i in 1 2 3; do
             if sudo apt-get update; then break; fi
@@ -2483,7 +2495,7 @@ jobs:
       # REFUSED when any instrument in this job exited 2 — see the refusal
       # channel note on the last step. Read by `elixir-gate` as V_PROD.
       verdict: ${{ steps.verdict.outputs.verdict }}
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.BARKPARK_LINUX_RUNNER == 'colima' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted","linux","ARM64","studio-linux"]') || 'ubuntu-latest' }}
     defaults:
       run:
         working-directory: api
@@ -2500,9 +2512,9 @@ jobs:
         uses: actions/cache@v6
         with:
           path: api/deps
-          key: ${{ runner.os }}-mix-prod-deps-${{ hashFiles('.tool-versions') }}-${{ hashFiles('api/mix.lock') }}
+          key: ${{ runner.os }}-${{ runner.arch }}-mix-prod-deps-${{ hashFiles('.tool-versions') }}-${{ hashFiles('api/mix.lock') }}
           restore-keys: |
-            ${{ runner.os }}-mix-prod-deps-${{ hashFiles('.tool-versions') }}-
+            ${{ runner.os }}-${{ runner.arch }}-mix-prod-deps-${{ hashFiles('.tool-versions') }}-
 
       # ── THE DEPENDENCY BUILD CACHE, AND WHY IT IS NOT PAST MISTAKE #1 ──
       #
@@ -2539,7 +2551,7 @@ jobs:
         uses: actions/cache/restore@v6
         with:
           path: api/_build/prod/lib
-          key: ${{ runner.os }}-mix-prod-depbuild-v1-${{ hashFiles('.tool-versions') }}-${{ hashFiles('api/mix.lock') }}
+          key: ${{ runner.os }}-${{ runner.arch }}-mix-prod-depbuild-v1-${{ hashFiles('.tool-versions') }}-${{ hashFiles('api/mix.lock') }}
 
       - name: Fetch deps (prod)
         run: mix deps.get
@@ -2683,7 +2695,7 @@ jobs:
         uses: actions/cache/save@v6
         with:
           path: api/_build/prod/lib
-          key: ${{ runner.os }}-mix-prod-depbuild-v1-${{ hashFiles('.tool-versions') }}-${{ hashFiles('api/mix.lock') }}
+          key: ${{ runner.os }}-${{ runner.arch }}-mix-prod-depbuild-v1-${{ hashFiles('.tool-versions') }}-${{ hashFiles('api/mix.lock') }}
 
       - name: Prod compile (--warnings-as-errors)
         # The gate. If this fails, the PR must be fixed before merge.
@@ -2744,6 +2756,7 @@ jobs:
     # queued forever (no completed elixir run since 2026-04-26, masked by
     # cancel-in-progress until that was fixed). Standard runner + the bench's
     # median-of-5 absorbs the slower hardware; threshold unchanged.
+    # Keep the timing gate on the hosted runner class used to calibrate it.
     runs-on: ubuntu-latest
     env:
       MIX_ENV: test
@@ -2791,7 +2804,7 @@ jobs:
         uses: actions/cache/restore@v6
         with:
           path: api/_build/test/lib
-          key: ${{ runner.os }}-mix-test-depbuild-v1-${{ hashFiles('.tool-versions') }}-${{ hashFiles('api/mix.lock') }}
+          key: ${{ runner.os }}-${{ runner.arch }}-mix-test-depbuild-v1-${{ hashFiles('.tool-versions') }}-${{ hashFiles('api/mix.lock') }}
 
       - name: Fetch deps
         # RETRIED, because a hex.pm blip is not a merge decision. Measured
@@ -2893,7 +2906,7 @@ jobs:
         uses: actions/cache/save@v6
         with:
           path: api/_build/test/lib
-          key: ${{ runner.os }}-mix-test-depbuild-v1-${{ hashFiles('.tool-versions') }}-${{ hashFiles('api/mix.lock') }}
+          key: ${{ runner.os }}-${{ runner.arch }}-mix-test-depbuild-v1-${{ hashFiles('.tool-versions') }}-${{ hashFiles('api/mix.lock') }}
 
       - name: Compile
         # NO `--warnings-as-errors` HERE, ON PURPOSE. `mix-prod-compile` above

@@ -487,7 +487,7 @@ jobs:
     name: Cloud control-plane (compile + format)
     needs: changes
     if: needs.changes.outputs.cloud == 'true'
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.BARKPARK_LINUX_RUNNER == 'colima' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted","linux","ARM64","studio-linux"]') || 'ubuntu-latest' }}
     defaults:
       run:
         working-directory: cloud
@@ -504,7 +504,7 @@ jobs:
           path: |
             cloud/deps
             cloud/_build
-          key: cloud-${{ runner.os }}-${{ hashFiles('deploy/image.tool-versions') }}-${{ hashFiles('cloud/mix.lock') }}
+          key: cloud-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('deploy/image.tool-versions') }}-${{ hashFiles('cloud/mix.lock') }}
       - name: Fetch deps
         run: mix deps.get
       - name: Compile (warnings as errors)
@@ -535,7 +535,7 @@ jobs:
     # scripts/cloud-path-escape-check.sh's CLOUD_PATHS, which is what this
     # `if:` resolves through. Losing it would silently drop the drift guard.
     if: needs.changes.outputs.cloud == 'true'
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.BARKPARK_LINUX_RUNNER == 'colima' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted","linux","ARM64","studio-linux"]') || 'ubuntu-latest' }}
     outputs:
       # REFUSED when the migration-version reader could not measure — see the
       # channel note at that step. Read by `cloud-gate` as V_TEST.
@@ -551,7 +551,8 @@ jobs:
           POSTGRES_PASSWORD: postgres
           POSTGRES_DB: barkpark_cloud_test
         ports:
-          - 5432:5432
+          # Jobs share the Colima Docker host. Bind a free loopback port.
+          - 127.0.0.1::5432
         # --health-interval 2s, not the 10s default: `Waiting for all services
         # to be ready` was measured at 15.5 s (elixir Test) and 13.6 s (cloud
         # test) while pg_isready answers in ~3 s — that wait is poll
@@ -565,9 +566,17 @@ jobs:
           --health-retries 5
     env:
       MIX_ENV: test
-      DATABASE_URL: ecto://postgres:postgres@localhost:5432/barkpark_cloud_test
     steps:
       - uses: actions/checkout@v7
+
+      - name: Set the mapped Postgres port
+        env:
+          POSTGRES_PORT: ${{ job.services.postgres.ports['5432'] }}
+        run: |
+          : "${POSTGRES_PORT:?Postgres service has no mapped port}"
+          echo "PGPORT=$POSTGRES_PORT" >> "$GITHUB_ENV"
+          echo "DATABASE_URL=ecto://postgres:postgres@localhost:$POSTGRES_PORT/barkpark_cloud_test" >> "$GITHUB_ENV"
+
       - name: Setup BEAM
         uses: erlef/setup-beam@v1
         with:
@@ -584,14 +593,14 @@ jobs:
       - name: Setup Node
         uses: actions/setup-node@v7
         with:
-          node-version: "20"
+          node-version: ${{ runner.environment == 'self-hosted' && '22' || '20' }}
       - name: Cache deps
         uses: actions/cache@v6
         with:
           path: |
             cloud/deps
             cloud/_build
-          key: cloud-test-${{ runner.os }}-${{ hashFiles('deploy/image.tool-versions') }}-${{ hashFiles('cloud/mix.lock') }}
+          key: cloud-test-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('deploy/image.tool-versions') }}-${{ hashFiles('cloud/mix.lock') }}
       - name: Fetch deps
         run: mix deps.get
       - name: Compile (warnings as errors)
@@ -616,15 +625,15 @@ jobs:
       #
       # `--require-db` deliberately: if psql or the service container is missing,
       # that is exit 2 here, not a quiet A-only green.
-      - name: psql is present (the schema_migrations reader is psql)
+      - name: Install psql if missing (the schema_migrations reader is psql)
         working-directory: ${{ github.workspace }}
         run: |
           set -euo pipefail
           if ! command -v psql >/dev/null 2>&1; then
-            echo "psql is NOT on PATH. The migration-version check below runs with"
-            echo "--require-db and would exit 2; failing here says WHY rather than"
-            echo "letting the runner image silently decide what this gate measures."
-            exit 1
+            apt=(apt-get)
+            if [ "$(id -u)" -ne 0 ]; then apt=(sudo "${apt[@]}"); fi
+            "${apt[@]}" update
+            "${apt[@]}" install -y --no-install-recommends postgresql-client
           fi
           psql --version
       # ── THE REFUSAL CHANNEL (cchi-w64-…-exit-2-vocabulary) ──────────────
@@ -688,7 +697,7 @@ jobs:
     name: Cloud reader-corpus census
     needs: changes
     if: needs.changes.outputs.census == 'true' && needs.changes.outputs.cloud != 'true'
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.BARKPARK_LINUX_RUNNER == 'colima' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted","linux","ARM64","studio-linux"]') || 'ubuntu-latest' }}
     defaults:
       run:
         working-directory: cloud
@@ -712,12 +721,21 @@ jobs:
           --health-timeout 5s
           --health-retries 5
         ports:
-          - 5432:5432
+          # Jobs share the Colima Docker host. Bind a free loopback port.
+          - 127.0.0.1::5432
     env:
       MIX_ENV: test
-      DATABASE_URL: ecto://postgres:postgres@localhost:5432/barkpark_cloud_test
     steps:
       - uses: actions/checkout@v7
+
+      - name: Set the mapped Postgres port
+        env:
+          POSTGRES_PORT: ${{ job.services.postgres.ports['5432'] }}
+        run: |
+          : "${POSTGRES_PORT:?Postgres service has no mapped port}"
+          echo "PGPORT=$POSTGRES_PORT" >> "$GITHUB_ENV"
+          echo "DATABASE_URL=ecto://postgres:postgres@localhost:$POSTGRES_PORT/barkpark_cloud_test" >> "$GITHUB_ENV"
+
       - name: Setup BEAM
         uses: erlef/setup-beam@v1
         with:
@@ -729,7 +747,7 @@ jobs:
           path: |
             cloud/deps
             cloud/_build
-          key: cloud-test-${{ runner.os }}-${{ hashFiles('deploy/image.tool-versions') }}-${{ hashFiles('cloud/mix.lock') }}
+          key: cloud-test-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('deploy/image.tool-versions') }}-${{ hashFiles('cloud/mix.lock') }}
       - name: Fetch deps
         run: mix deps.get
       - name: Compile (warnings as errors)
