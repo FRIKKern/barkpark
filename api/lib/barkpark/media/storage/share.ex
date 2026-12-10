@@ -53,30 +53,52 @@ defmodule Barkpark.Media.Storage.Share do
     end)
   end
 
-  @doc "Resolve a share token to a collection document."
-  @spec resolve(String.t(), String.t()) :: {:ok, Document.t()} | {:error, term()}
-  def resolve(token, dataset) when is_binary(token) and is_binary(dataset) do
+  @doc """
+  Resolve a share token to a collection document.
+
+  The token is the principal, and it must name exactly one folder: one
+  `{workspace, project, published id}`. A published row and its draft twin
+  carry the same link and count as one folder; the published row wins.
+
+  A token found on two folders is refused. Tokens are random, but a dataset
+  copied into another workspace carries its folders' links verbatim, and
+  resolving either copy would serve one tenant's folder under the other's
+  link (#36425).
+
+  `opts[:workspace_id]` is the workspace a request URL names. The folder must
+  belong to it (or be a legacy row with no workspace).
+
+  Every refusal answers `{:error, :not_found}`, the same as an unknown token,
+  so a token from another workspace, or a copied one, reveals nothing.
+  """
+  @spec resolve(String.t(), String.t(), keyword()) :: {:ok, Document.t()} | {:error, term()}
+  def resolve(token, dataset, opts \\ []) when is_binary(token) and is_binary(dataset) do
     drafts = DraftId.draft_id("") <> "%"
 
-    doc =
+    rows =
       Document
       |> where([d], d.type == ^@collection_type and d.dataset == ^dataset)
       |> where([d], fragment("?->'shareLink'->>'token' = ?", d.content, ^token))
       |> order_by([d], like(d.doc_id, ^drafts))
-      |> limit(1)
-      |> Repo.one()
+      # A folder has at most two rows, so a third row means a second folder.
+      |> limit(3)
+      |> Repo.all()
 
-    cond do
-      is_nil(doc) ->
-        {:error, :not_found}
-
-      not share_active?(doc) ->
-        {:error, :expired}
-
-      true ->
-        {:ok, doc}
+    with [doc | _] <- rows,
+         [_one_folder] <- Enum.uniq_by(rows, &folder_identity/1),
+         true <- in_workspace?(doc, opts[:workspace_id]) do
+      if share_active?(doc), do: {:ok, doc}, else: {:error, :expired}
+    else
+      _ -> {:error, :not_found}
     end
   end
+
+  defp folder_identity(%Document{} = doc),
+    do: {doc.workspace_id, doc.project_id, DraftId.published_id(doc.doc_id)}
+
+  defp in_workspace?(_doc, nil), do: true
+  defp in_workspace?(%Document{workspace_id: nil}, _workspace_id), do: true
+  defp in_workspace?(%Document{workspace_id: id}, workspace_id), do: id == workspace_id
 
   @doc "Public share URL path (relative)."
   @spec share_path(String.t(), String.t()) :: String.t()
