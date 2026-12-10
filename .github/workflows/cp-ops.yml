@@ -23,6 +23,7 @@ on:
           - guerrilla-db-probe
           - guerrilla-operator-inventory
           - cloud-admin-token-match
+          - cp-set-platform-admin-ids
           - fleet-bundle-import-inventory
           - site-runtime-install
           - site-artifact-fetch
@@ -85,6 +86,10 @@ jobs:
           ARTIFACT_REF: ${{ inputs.artifact_ref }}
           UNIT: ${{ inputs.unit }}
           FILE_PATH: ${{ inputs.file_path }}
+          # cp-set-platform-admin-ids: the value it copies to the control plane's
+          # env file. Step env, so GitHub masks it in the log; the arm sends it
+          # over ssh stdin and never prints it.
+          PLATFORM_ADMIN_USER_IDS: ${{ secrets.PLATFORM_ADMIN_USER_IDS }}
           OP: ${{ inputs.operation }}
         # The arms live in scripts/cp-ops.sh (task-2ea65cb8f1c71a2a): inline they
         # were a 22,389-byte scalar, one interpolation away from GitHub's 21,000-char
