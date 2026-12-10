@@ -806,18 +806,8 @@ defmodule Barkpark.Plugins.Capabilities do
   # is :require_admin — public schema discovery rides /api/schemas (legacy),
   # not this verb.
   #
-  # Arg-location contract (the manifest arg shape has NO "in"/"location"
-  # field — frozen `arg` def is additionalProperties:false). The CLI INFERS
-  # where each declared arg goes:
-  #   * path  — when the arg name matches a `:placeholder` in http.path_template
-  #             (e.g. `doc_id` in `/v1/tasks/:doc_id/claim`).
-  #   * query — a GET arg with NO matching path placeholder (e.g. `q` in
-  #             search.query).
-  #   * body  — a POST/PUT/PATCH arg with no matching path placeholder.
-  # If a future verb needs an explicit hint, add an OPTIONAL `"in"` field to
-  # the arg in BOTH manifest.schema.json's $defs/arg (additive) and the
-  # `arg/4`+`arg/5` builders here, then regenerate the fixtures — keep it
-  # additive so existing manifests still validate.
+  # The CLI sends arguments matching a path placeholder in the URL. It
+  # sends the rest as query parameters on GET and in the body on writes.
 
   defp core_nouns do
     [
@@ -830,31 +820,16 @@ defmodule Barkpark.Plugins.Capabilities do
         "summary" => "Tenancy — workspaces and projects.",
         "plugin" => nil
       },
-      # The `dataset.stats` verb (GET /v1/data/analytics/:dataset) is a core
-      # command whose noun is `dataset`; declaring the noun here keeps the
-      # manifest honest (every command's noun resolves to a declared noun — the
-      # invariant `cli_commands_manifest_test` enforces for plugin verbs) and
-      # gives the OpenAPI tag a description instead of a dangling reference.
       %{
         "name" => "dataset",
         "summary" => "Dataset-level content stats and overview.",
         "plugin" => nil
       },
-      # The `data.counts` verb (GET /v1/data/counts/:dataset) is a core command
-      # whose noun is `data` — bundled cross-type reads over the `/v1/data`
-      # surface. Declaring the noun keeps the manifest honest (every command's
-      # noun resolves to a declared noun — the `capabilities_manifest_test`
-      # invariant that dataset.stats' orphaned noun once tripped).
       %{
         "name" => "data",
         "summary" => "Bundled cross-type reads over a dataset (per-type counts).",
         "plugin" => nil
       },
-      # The `paper.access` verb (GET /v1/papers/:slug/access) is a core command
-      # whose noun is `paper` — the reader's own view/edit trail, served from
-      # core (Barkpark.Content.PaperAccess), not from the Bulldocs plugin.
-      # Declaring the noun keeps the manifest honest: every command's noun must
-      # resolve to a declared noun, the invariant dataset.stats' orphan tripped.
       %{
         "name" => "paper",
         "summary" => "Published papers — the reader surface and its access trail.",
@@ -4299,6 +4274,29 @@ defmodule Barkpark.Plugins.Capabilities do
         "/v1/auth/token",
         "read",
         writes: false,
+        default_output: "json"
+      ),
+      core_cmd(
+        "auth.create-token",
+        "auth",
+        "create-token",
+        "Mint a personal access token from a login session with recent MFA verification.",
+        "POST",
+        "/v1/auth/tokens",
+        "read",
+        args: [
+          arg("workspace", false, "string", "Workspace slug or ID. Required for an admin seat.")
+        ],
+        flags: [
+          flag("seat", "string", "Use admin to request a workspace admin seat."),
+          flag("name", "string", "Token name. Required for an admin seat."),
+          flag(
+            "expires_at",
+            "string",
+            "ISO-8601 expiry. Required within 90 days for an admin seat."
+          )
+        ],
+        writes: true,
         default_output: "json"
       ),
       core_cmd(

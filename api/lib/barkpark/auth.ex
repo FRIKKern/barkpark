@@ -975,7 +975,8 @@ defmodule Barkpark.Auth do
     force? = Keyword.get(opts, :force, false) == true
     expires_in_days = Keyword.get(opts, :expires_in_days)
 
-    with :ok <- validate_grace(grace),
+    with :ok <- refuse_scoped_rotation(actor),
+         :ok <- validate_grace(grace),
          :ok <- validate_expires_in_days(expires_in_days),
          uuid when is_binary(uuid) <- Repo.uuid_or_nil(token_id) || {:error, :not_found} do
       Repo.transaction(fn ->
@@ -1035,6 +1036,9 @@ defmodule Barkpark.Auth do
     end
   end
 
+  defp refuse_scoped_rotation(%ApiToken{seat_scope: "workspace_admin"}), do: {:error, :forbidden}
+  defp refuse_scoped_rotation(_actor), do: :ok
+
   defp validate_grace(g) when is_integer(g) and g >= 0 and g <= @rotation_max_grace, do: :ok
   defp validate_grace(_), do: {:error, :invalid_grace}
 
@@ -1045,8 +1049,12 @@ defmodule Barkpark.Auth do
   defp successor_expiry(%ApiToken{expires_at: exp}, nil, _now), do: {:ok, exp}
 
   defp successor_expiry(%ApiToken{} = old, days, now) do
-    TokenExpiry.class_for_permissions(old.permissions)
-    |> TokenExpiry.resolve(DateTime.add(now, days * 86_400, :second), now: now)
+    class =
+      if old.seat_scope == "workspace_admin",
+        do: :workspace_admin,
+        else: TokenExpiry.class_for_permissions(old.permissions)
+
+    TokenExpiry.resolve(class, DateTime.add(now, days * 86_400, :second), now: now)
   end
 
   defp rotatable(%ApiToken{kind: "api", revoked_at: nil, expires_at: nil}, _now), do: :ok
@@ -1152,6 +1160,7 @@ defmodule Barkpark.Auth do
       permissions: old.permissions,
       workspace_id: old.workspace_id,
       share_scope: old.share_scope,
+      seat_scope: old.seat_scope,
       owner_user_id: old.owner_user_id,
       created_by: old.created_by,
       expires_at: expires_at
@@ -1983,7 +1992,10 @@ defmodule Barkpark.Auth do
   end
 
   defp insert_token_with_membership(base, token_attrs, ws_id, permissions) do
-    role = TenancyAuth.role_for_permissions(permissions)
+    role =
+      if token_attrs[:seat_scope] == "workspace_admin",
+        do: "admin",
+        else: TenancyAuth.role_for_permissions(permissions)
 
     Repo.transaction(fn ->
       with {:ok, token} <- insert_api_token(base, token_attrs),
@@ -2079,30 +2091,7 @@ defmodule Barkpark.Auth do
 
   defp pat_token_prefix, do: @pat_token_prefix
 
-  # Roles that may mint an ELEVATED (write-tier) token. A `member` may only
-  # mint a read token (Coolify's ApiTokenPolicy: only admin/owner mint elevated
-  # tokens — app/Policies/ApiTokenPolicy.php).
-  #
-  # THE CEILING IS `write`, NEVER `admin` (ruling 2026-09-02; orchestrator
-  # ruling A, delegated, owner informed 2026-09-01). WHY: a token's `"admin"`
-  # permission is the FLAT, INSTANCE-WIDE bit `BarkparkWeb.Plugs.RequireAdmin`
-  # reads — `Auth.has_permission?(token, "admin")`, with no workspace anywhere
-  # in the check. It is not, and never was, a workspace-role artefact. Deriving
-  # it from a workspace role (which the HTTP self-mint began doing in #14245)
-  # handed it to whoever happened to be `owner` of SOME workspace — and a
-  # workspace creator is always the owner of the one they just created. Such a
-  # token cleared every `[:api, :require_admin]` route on the INSTANCE: run
-  # secrets in cleartext (`GET /v1/secrets/:name`), `POST /v1/admin/self-update`,
-  # `/v1/admin/rollback`, secrets write/delete, `/v1/plugins/settings` CRUD,
-  # `POST /v1/shares`, bundle import.
-  #
-  # Workspace-scoped administrative authority lives on the MEMBERSHIP ROLE and
-  # is read by `Tenancy.Auth.workspace_admin?/2` — that axis is untouched by
-  # this cap, and so is `RequireAdmin`, which stays the flat instance tier by
-  # design (docs/auth.md, "Hierarchy — permission ⟂ membership"). The cap is at
-  # MINT, not at CHECK: pre-existing `["read", "write", "admin"]` rows (the
-  # instance operator's own credential, the `demo` seed's dev token) keep
-  # working untouched — no migration, no revoke, no backfill.
+  # PAT permissions top out at write. An admin seat is a separate workspace grant.
   @pat_admin_roles ~w(owner admin)
   @pat_allowed_member_permissions ~w(read)
   @pat_allowed_elevated_permissions ~w(read write)
@@ -2157,13 +2146,15 @@ defmodule Barkpark.Auth do
   """
   @spec create_personal_access_token(binary(), [binary()], keyword()) ::
           {:ok, {binary(), ApiToken.t()}}
-          | {:error, :forbidden | TokenExpiry.reason() | Ecto.Changeset.t()}
+          | {:error, :forbidden | :expiry_required | TokenExpiry.reason() | Ecto.Changeset.t()}
   def create_personal_access_token(name, permissions, opts \\ [])
       when is_binary(name) and is_list(permissions) do
+    seat_scope = opts[:seat_scope]
     role = Keyword.get(opts, :role, "member")
 
     with :ok <- authorize_pat_permissions(role, permissions),
-         {:ok, expires_at} <- pat_expires_at(opts) do
+         :ok <- authorize_pat_seat(seat_scope, opts),
+         {:ok, expires_at} <- pat_expires_at(seat_scope, opts) do
       raw = @pat_token_prefix <> Base.url_encode64(:crypto.strong_rand_bytes(32), padding: false)
       ws_id = Keyword.get(opts, :workspace_id)
 
@@ -2174,6 +2165,7 @@ defmodule Barkpark.Auth do
         dataset: Keyword.get(opts, :dataset, "production"),
         permissions: permissions,
         workspace_id: ws_id,
+        seat_scope: seat_scope,
         created_by: Keyword.get(opts, :created_by),
         expires_at: expires_at,
         # ag-bp-user-identity-auth: optional owner USER binding. NULL for a
@@ -2224,35 +2216,13 @@ defmodule Barkpark.Auth do
 
   def touch_last_used(_), do: :ok
 
-  @doc """
-  The MAXIMUM PAT permission tier `role` may mint — the same
-  `@pat_admin_roles` / allowed-permissions split `authorize_pat_permissions/2`
-  gates on, exposed so a caller (the session-gated self-mint) can DERIVE the
-  permission set from the caller's REAL workspace role instead of a hardcoded
-  literal, without duplicating the role/permission mapping. `owner`/`admin`
-  get `#{inspect(@pat_allowed_elevated_permissions)}`; every other role
-  (including `nil` — no membership resolved) gets
-  `#{inspect(@pat_allowed_member_permissions)}`, mirroring
-  `@pat_allowed_member_permissions`'s deliberate member cap.
-
-  NO ROLE REACHES `"admin"` (ruling 2026-09-02). A workspace role is a
-  WORKSPACE fact; the `"admin"` permission is the INSTANCE-wide bit
-  `RequireAdmin` reads workspace-blind. Mapping one onto the other is the
-  escalation this cap closes — an owner of any workspace, including one they
-  created a second ago, otherwise walked out of this function holding the
-  instance. Workspace-admin authority is `Tenancy.Auth.workspace_admin?/2`
-  (the membership role), not a token permission.
-  """
+  @doc "The highest PAT permission set the given built-in role may mint."
   @spec max_pat_permissions_for_role(String.t() | nil) :: [String.t()]
   def max_pat_permissions_for_role(role) when role in @pat_admin_roles,
     do: @pat_allowed_elevated_permissions
 
   def max_pat_permissions_for_role(_role), do: @pat_allowed_member_permissions
 
-  # Gate the requested permission set against the minter's workspace role. The
-  # elevated set tops out at `write`, so an explicitly-requested `["admin"]` is
-  # `{:error, :forbidden}` at EVERY role — this is the same allowed set
-  # `max_pat_permissions_for_role/1` publishes, never a second opinion.
   defp authorize_pat_permissions(role, permissions) do
     allowed =
       if role in @pat_admin_roles,
@@ -2266,13 +2236,25 @@ defmodule Barkpark.Auth do
     end
   end
 
-  # `:expires_at` (task-9d2cdfae246cc486) takes precedence when the caller
-  # supplied one — resolved through the SAME TokenExpiry policy every other
-  # mint route uses, so it is capped (REFUSED over the :api max, never
-  # clamped) exactly like them. Absent, falls through to the pre-existing
-  # :ttl-based 30-day default, byte-identical to every caller before this
-  # option existed (none of them pass :expires_at).
-  defp pat_expires_at(opts) do
+  defp authorize_pat_seat(nil, _opts), do: :ok
+
+  defp authorize_pat_seat("workspace_admin", opts) do
+    if TenancyAuth.workspace_admin?(opts[:owner_user_id], opts[:workspace_id], :user),
+      do: :ok,
+      else: {:error, :forbidden}
+  end
+
+  defp authorize_pat_seat(_seat_scope, _opts), do: {:error, :forbidden}
+
+  defp pat_expires_at("workspace_admin", opts) do
+    case opts[:expires_at] do
+      %DateTime{} = expiry -> TokenExpiry.resolve(:workspace_admin, expiry)
+      _ -> {:error, :expiry_required}
+    end
+  end
+
+  # An explicit expiry takes precedence over the PAT's 30-day TTL default.
+  defp pat_expires_at(nil, opts) do
     case Keyword.fetch(opts, :expires_at) do
       {:ok, request} -> TokenExpiry.resolve(:api, request)
       :error -> pat_ttl_expires_at(Keyword.get(opts, :ttl, @pat_default_ttl))

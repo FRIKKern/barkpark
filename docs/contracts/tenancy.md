@@ -37,7 +37,13 @@ Use only **`Tenancy.delete_workspace/1`**. Scope FKs `CASCADE`, so `Repo.delete(
 
 ## Roles & enforcement
 
-Roles live on the **membership row** (`workspace_memberships.role` ∈ `owner · admin · member · contributor`, `membership.ex` `@roles`; `contributor` writes drafts, never publishes: `Auth.publish_refused?/2`). The membership role — not global permissions — decides workspace-admin authority (`Tenancy.Auth.workspace_admin?/2`, true for `owner`/`admin`), so a globally-privileged token added elsewhere is a `member` there, **not** admin. `create_membership/4` defaults to `member`; only `create_workspace_with_owner/2` (`owner`) and token-mint (`Auth.create_token`) grant higher. Seated members read the role names a seat may hold: `GET …/v1/workspace/roles` (`Auth.valid_role_names/1`).
+Roles live on `workspace_memberships.role`: owner, admin, member, contributor, or
+a custom role. Contributors write drafts only (`Auth.publish_refused?/2`).
+`Tenancy.Auth.workspace_admin?/2` checks the seat. Owned tokens without the
+global `admin` permission also require an admin owner in that workspace.
+`create_membership/4` defaults to member. Workspace creation grants owner.
+A PAT marked `workspace_admin` holds one seat in its bound workspace, capped
+at admin. Seated members can read valid roles at `GET …/v1/workspace/roles`.
 
 **Role ceiling (ruling #5).** Via `Tenancy.Members` (`actor:`) only an `owner` grants, changes or removes `owner` (`403 owner_required`); a token seat holds an admin-authority role only if the token has `admin` (`403 role_exceeds_token`).
 

@@ -31,21 +31,22 @@ token (`POST /v1/auth/tokens`) needs `current_password` in the body or a
 session that presented an MFA factor within the step-up window; otherwise it
 answers 401 `reauth_required`.
 
-**Seat consent (ruling #7, 2026-10-03).** `POST /w/:ws/p/:p/v1/members` for a
-confirmed existing account stores a `workspace_invitations` row and answers
-`202 {invitation}`; nothing is seated until the user accepts
-(`GET /v1/auth/invitations`, `POST …/:id/accept`, `DELETE …/:id` declines;
-admins list/withdraw at `…/v1/invitations`). New emails and unconfirmed
-accounts are still seated at once. An unconfirmed one is reclaimed first, by
-design (`Privacy.reclaim_unconfirmed/1`): password replaced, sessions deleted,
-no mail sent. The `201` says so (`reclaimed: true` plus an `account_reclaimed`
-warning, which `bp` prints). To keep a seeded editor's password, confirm it
-first: `mix barkpark.user.confirm <email>`, or in a release
-`bin/barkpark eval 'Barkpark.Release.confirm_email("<email>")'`
-(`Accounts.confirm_user_by_operator/1`). A user-owned token is rotated only by its
-owner (`403 owner_only`); admins revoke instead. `POST /v1/auth/tokens` takes
-`workspace` (slug/id); a user in several workspaces without it gets `422
-workspace_required` listing them.
+A confirmed account accepts its seat via `POST /v1/auth/invitations/:id/accept`.
+Admins list and withdraw invitations at scoped `/v1/invitations`. A new or
+unconfirmed account is seated immediately. Reclaiming an unconfirmed account
+replaces its password, deletes sessions and sends no mail. The response
+includes `reclaimed: true` and `account_reclaimed`. To preserve a seeded
+password, confirm first with `mix barkpark.user.confirm <email>` or, in a
+release, `bin/barkpark eval 'Barkpark.Release.confirm_email("<email>")'`.
+Only the token's owner can rotate it. Admins can revoke it. A PAT mint by a
+user seated in several workspaces requires `workspace` (slug or ID), with
+`422 workspace_required` listing the choices.
+
+For CI, mint a workspace admin seat with `POST /v1/auth/tokens` and
+`seat: "admin"`. Send a workspace slug or ID you administer, a non-blank
+`name`, and either `ttl_seconds` or ISO-8601 `expires_at` within 90 days.
+The same session step-up applies. The mint writes a
+`workspace_admin_token_minted` audit event in that workspace.
 
 ## Sessions
 
