@@ -80,9 +80,8 @@
 //   CHROME=/path/to/chrome node …/proof.mjs
 
 import fs from "node:fs";
-import os from "node:os";
 import path from "node:path";
-import { spawn } from "node:child_process";
+import { chromeProfile, closeChrome, spawnChrome } from "../../chrome-process.mjs";
 import { fileURLToPath } from "node:url";
 
 import { SETTLE_CAP_MS, assertReadyHostsPaint, paintProbeJs, readySelectorsFrom } from "../../ready-host-paint.mjs";
@@ -127,10 +126,14 @@ function findChrome() {
 // is assigned later; the closure reads it at call time, so an early refusal
 // (no Chrome) tears down nothing and a late one tears down the socket.
 let ws = null;
+let chrome = null;
 const vocab = createExitVocabulary({
   instrument: "PROOF",
   subject: "the rendered-host floor (ready-host-paint.mjs)",
-  teardown: async () => { try { if (ws) ws.close(); } catch { /* already gone */ } },
+  teardown: async () => {
+    ws?.close();
+    await closeChrome(chrome);
+  },
 });
 
 // A missing browser is an ENVIRONMENTAL refusal (exit 2), never a failed proof
@@ -141,21 +144,24 @@ if (!chromeBin) {
   await vocab.refuse("no Chrome/Chromium found. Set CHROME=/path/to/chrome.");
 }
 
-const profiles = [];
+let spawnError;
 const brought = await bringUpChrome({
   label: "ready-host-paint-proof",
   attempts: BRINGUP_ATTEMPTS,
-  newProfile: () => { const p = fs.mkdtempSync(path.join(os.tmpdir(), "rhp-proof-")); profiles.push(p); return p; },
+  newProfile: () => chromeProfile("rhp-proof-"),
   launch: (profile) => {
-    const c = spawn(chromeBin, [
-      "--headless=new", "--remote-debugging-port=0", `--user-data-dir=${profile}`,
+    spawnError = undefined;
+    const c = spawnChrome(chromeBin, [
+      "--headless=new", "--remote-debugging-port=0",
       "--no-first-run", "--no-default-browser-check", "--disable-gpu",
       "--no-sandbox", "--disable-dev-shm-usage", "about:blank",
-    ], { stdio: ["ignore", "ignore", "pipe"] });
+    ], { profile, stdio: ["ignore", "ignore", "pipe"] });
+    c.on("error", (error) => { spawnError = error; });
     return { child: c, readStderr: captureStderr(c) };
   },
   awaitDevToolsPort: async ({ profile }) => {
     for (let w = 0; w < 15000; w += 100) {
+      if (spawnError) throw spawnError;
       try {
         const raw = fs.readFileSync(path.join(profile, "DevToolsActivePort"), "utf8").split("\n");
         if (raw[0] && Number(raw[0])) return Number(raw[0]);
@@ -164,18 +170,11 @@ const brought = await bringUpChrome({
     }
     return null;
   },
-  abandon: async ({ profile, child }) => {
-    try { child && child.kill("SIGKILL"); } catch { /* gone */ }
-    try { fs.rmSync(profile, { recursive: true, force: true }); } catch { /* best effort */ }
-  },
+  abandon: ({ child }) => closeChrome(child),
   log: (l) => process.stderr.write(l),
 }).catch((e) => vocab.refuse(`Chrome never came up — ${e.message}`));
 
-const chrome = brought.child;
-process.once("exit", () => {
-  try { chrome.kill("SIGKILL"); } catch { /* gone */ }
-  for (const p of profiles) { try { fs.rmSync(p, { recursive: true, force: true }); } catch { /* best effort */ } }
-});
+chrome = brought.child;
 
 const version = await (await fetch(`http://127.0.0.1:${brought.devPort}/json/version`)).json();
 process.stdout.write(`>> chrome     ${version.Browser} · node ${process.version}\n`);

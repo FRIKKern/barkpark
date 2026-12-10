@@ -22,7 +22,7 @@ defmodule BarkparkWeb.Plugs.AssignWriteCallerTest do
   alias Barkpark.Content.Document
   alias Barkpark.Plugins.Bulldocs.Web.WriteGate
   alias Barkpark.Tenancy.{Membership, Role, RolePermission, WriteCaller}
-  alias BarkparkWeb.Plugs.AssignWriteCaller
+  alias BarkparkWeb.Plugs.{AssignWriteCaller, RequirePlatformOperator}
 
   @ds "production"
 
@@ -113,6 +113,39 @@ defmodule BarkparkWeb.Plugs.AssignWriteCallerTest do
     assert caller(token).home == home
     refute caller(token).may_write?
     refute WriteGate.may_write?(caller(token), home)
+  end
+
+  test "an operator's workspace admin seat can write papers only in its home" do
+    home = ws!()
+    other = ws!()
+    owner = AccountsFixtures.register_user("paper-operator-#{Ecto.UUID.generate()}@example.com")
+    seat!(home, owner.id, "admin", "user")
+    seat!(other, owner.id, "admin", "user")
+
+    previous = Application.fetch_env(:barkpark, :operator_emails)
+    Application.put_env(:barkpark, :operator_emails, [owner.email])
+
+    on_exit(fn ->
+      case previous do
+        {:ok, value} -> Application.put_env(:barkpark, :operator_emails, value)
+        :error -> Application.delete_env(:barkpark, :operator_emails)
+      end
+    end)
+
+    {:ok, {_, token}} =
+      Auth.create_personal_access_token("CI seat", ~w(read write),
+        role: "admin",
+        workspace_id: home,
+        owner_user_id: owner.id,
+        seat_scope: "workspace_admin",
+        expires_at: DateTime.add(DateTime.utc_now(), 3600, :second)
+      )
+
+    assert RequirePlatformOperator.permits?(token)
+    write_caller = caller(token)
+    refute write_caller.operator?
+    assert WriteGate.may_write?(write_caller, home)
+    refute WriteGate.may_write?(write_caller, other)
   end
 
   test "a workspace-less token writes only where a seat allows it" do

@@ -284,7 +284,7 @@ defmodule BarkparkWeb.Endpoint do
   def session_key, do: if(session_secure?(), do: @session_key_secure, else: @session_key_plain)
 
   @doc """
-  The cookie name and attributes for the browser that posted the SAML assertion.
+  The cookie name and attributes for the browser completing SAML sign-in.
   Lax carries it on the top-level GET after the ACS redirects the IdP's POST.
   """
   def saml_binding_cookie_options do
@@ -297,7 +297,7 @@ defmodule BarkparkWeb.Endpoint do
        http_only: true,
        path: "/",
        same_site: "Lax",
-       max_age: Barkpark.Sso.Flow.saml_finish_ttl_seconds()
+       max_age: Barkpark.Sso.Flow.saml_request_ttl_seconds()
      ]}
   end
 

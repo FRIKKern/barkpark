@@ -45,6 +45,8 @@ defmodule BarkparkWeb.Plugs.AssignWriteCaller do
     }
   end
 
+  defp armed_operator?(%ApiToken{seat_scope: scope}) when not is_nil(scope), do: false
+
   defp armed_operator?(token) do
     case RequirePlatformOperator.allowlist() do
       %{emails: [], token_ids: []} -> false

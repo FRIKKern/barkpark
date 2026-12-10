@@ -45,7 +45,7 @@ defmodule Barkpark.Plugins.Bulldocs.Masters do
   import Ecto.Query, only: [from: 2]
 
   alias Barkpark.Content
-  alias Barkpark.Content.{Document, DraftId}
+  alias Barkpark.Content.{Document, DraftId, Writer}
   alias Barkpark.Plugins.Bulldocs.Masters.Linked
   alias Barkpark.PortableDoc.{BodyWalk, MasterRef, Tiers}
   alias Barkpark.Repo
@@ -86,7 +86,7 @@ defmodule Barkpark.Plugins.Bulldocs.Masters do
     with %Document{} = paper <- resolve_paper(slug, dataset, opts),
          {:ok, node} <- find_node(paper, block_id),
          {:ok, tier} <- masterable(node),
-         doc_id = opts[:doc_id] || Content.Writer.generate_id(@type_name),
+         doc_id = opts[:doc_id] || Writer.generate_id(@type_name),
          :ok <- fresh_doc_id(doc_id),
          :ok <- authorize_new(opts[:authorize], doc_id) do
       attrs = %{
@@ -101,25 +101,23 @@ defmodule Barkpark.Plugins.Bulldocs.Masters do
         }
       }
 
-      # The caller's context rides along (task-a6307f0d04cf513d): the save
-      # PUBLISHES, so a draft-only (`contributor`) seat is refused here as on
-      # every other publish door, and asked BEFORE the create so a refusal
-      # leaves no draft master behind.
       scope =
         [workspace_id: paper.workspace_id, project_id: paper.project_id] ++
           Keyword.take(opts, [:caller_context])
 
-      # PUBLISHED ON SAVE (task-59be65118320fa0e, 0010 §5a). `create_document`
-      # births every document as a draft, and the public reader resolves
-      # published master rows only, so a draft-born master read "Master
-      # unavailable" on every published paper. Saving a block as a master IS
-      # the author's choice to make it a reusable component, so the save
-      # publishes it. Later edits land as drafts again (`upsert_document`) and
-      # stay off the public reader until published.
+      # A master is published on save so linked instances can resolve it.
+      # Insert-only protects both variants if the id is taken after fresh_doc_id/1.
       with :ok <- Barkpark.Content.LiveWriteGate.check_seat(scope) do
-        Content.write_and_publish(doc_id, @type_name, dataset, scope, fn ->
-          Content.create_document(@type_name, attrs, dataset, scope)
-        end)
+        publish_opts = [insert_only: true] ++ scope
+
+        case Content.write_and_publish(doc_id, @type_name, dataset, publish_opts, fn ->
+               Writer.build_document(@type_name, attrs, dataset, publish_opts)
+             end) do
+          {:error, {:draft_twin_exists, _}} -> {:error, :doc_id_taken}
+          {:error, :conflict} -> {:error, :doc_id_taken}
+          {:noop, _} -> {:error, :doc_id_taken}
+          result -> result
+        end
       end
     else
       nil -> {:error, :paper_not_found}

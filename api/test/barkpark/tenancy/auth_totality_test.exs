@@ -122,9 +122,11 @@ defmodule Barkpark.Tenancy.AuthTotalityTest do
     role_rank: 2,
     seat_capabilities: 3,
     tier_of: 1,
+    token_role_allowed?: 3,
     valid_role_names: 1,
     workspace_admin?: 2,
     workspace_admin?: 3,
+    workspace_admin_on_seat_route?: 2,
     workspace_owner?: 2,
     workspace_owner?: 3
   ]
@@ -137,6 +139,7 @@ defmodule Barkpark.Tenancy.AuthTotalityTest do
   #     value, so a silent denial would provision a principal with no seat and
   #     report success; every caller derives its ids from a loaded row, so the
   #     crash is unreachable from client input.
+  #   * token_role_allowed?/3 — checks an already validated role during a seat write.
   #   * permits?/2 — already total via its catch-all in auth.ex; it takes no id.
   #     Pinned as a control below rather than driven through the matrix.
   #   * valid_role_names/1 — the valid-role SET for a membership write, made
@@ -174,6 +177,8 @@ defmodule Barkpark.Tenancy.AuthTotalityTest do
       {"membership_role/2", fn -> Auth.membership_role(principal, workspace_id) end, nil},
       {"member?/2", fn -> Auth.member?(principal, workspace_id) end, false},
       {"workspace_admin?/2", fn -> Auth.workspace_admin?(principal, workspace_id) end, false},
+      {"workspace_admin_on_seat_route?/2",
+       fn -> Auth.workspace_admin_on_seat_route?(principal, workspace_id) end, false},
       {"workspace_owner?/2", fn -> Auth.workspace_owner?(principal, workspace_id) end, false},
       {"authorize/3 :read", fn -> Auth.authorize(principal, workspace_id, :read) end,
        {:error, :forbidden}},
@@ -212,7 +217,7 @@ defmodule Barkpark.Tenancy.AuthTotalityTest do
   end
 
   describe "public surface pin" do
-    test "Auth exports exactly the 25 pinned {name, arity} tuples" do
+    test "Auth exports exactly the pinned {name, arity} tuples" do
       assert Enum.sort(Auth.__info__(:functions)) == Enum.sort(@public_surface)
     end
   end

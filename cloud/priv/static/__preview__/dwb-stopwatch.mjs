@@ -63,9 +63,8 @@
 import http from "node:http";
 import net from "node:net";
 import fs from "node:fs";
-import os from "node:os";
 import path from "node:path";
-import { spawn } from "node:child_process";
+import { chromeProfile, closeChrome, spawnChrome } from "./chrome-process.mjs";
 import { fileURLToPath } from "node:url";
 import { bringUpChrome, captureStderr, BringUpRefusal } from "./bringup-retry.mjs";
 import { replaceUnique } from "./anchored-replace.mjs";
@@ -496,23 +495,26 @@ class Cdp {
 }
 
 async function launchBrowser(chromeBin) {
-  const profiles = [];
+  let spawnError;
   const up = await bringUpChrome({
     label: "dwb-stopwatch",
-    newProfile: () => { const d = fs.mkdtempSync(path.join(os.tmpdir(), "dwb-stopwatch-")); profiles.push(d); return d; },
+    newProfile: () => chromeProfile("dwb-stopwatch-"),
     launch: (profile) => {
-      const child = spawn(chromeBin, [
+      spawnError = undefined;
+      const child = spawnChrome(chromeBin, [
         "--headless=new", "--disable-gpu", "--no-sandbox", "--disable-dev-shm-usage",
         "--no-first-run", "--no-default-browser-check", "--disable-extensions",
         "--disable-background-networking", "--disable-popup-blocking",
-        "--user-data-dir=" + profile, "--window-size=1280,900",
+        "--window-size=1280,900",
         "--remote-debugging-port=0", "about:blank",
-      ], { stdio: ["ignore", "ignore", "pipe"] });
+      ], { profile, stdio: ["ignore", "ignore", "pipe"] });
+      child.once("error", (error) => { spawnError = error; });
       return { child, readStderr: captureStderr(child) };
     },
     awaitDevToolsPort: async ({ profile, child }) => {
       for (let w = 0; w < 15000; w += 100) {
-        if (child && child.exitCode != null) return null;
+        if (spawnError) throw spawnError;
+        if (child && (child.exitCode !== null || child.signalCode !== null)) return null;
         try {
           const raw = fs.readFileSync(path.join(profile, "DevToolsActivePort"), "utf8").split("\n");
           if (raw[0] && Number(raw[0])) return Number(raw[0]);
@@ -521,25 +523,22 @@ async function launchBrowser(chromeBin) {
       }
       return null;
     },
-    abandon: async ({ profile, child }) => {
-      if (child && child.exitCode == null) { try { child.kill("SIGKILL"); } catch { /* gone */ } }
-      try { fs.rmSync(profile, { recursive: true, force: true }); } catch { /* best effort */ }
-    },
+    abandon: ({ child }) => closeChrome(child),
   });
-  const version = await (await fetch("http://127.0.0.1:" + up.devPort + "/json/version")).json();
-  const cdp = await Cdp.connect(version.webSocketDebuggerUrl);
-  return {
-    cdp, version,
-    async close() {
-      cdp.close();
-      if (up.child && up.child.exitCode == null) {
-        const gone = new Promise((r) => up.child.once("exit", r));
-        try { up.child.kill("SIGKILL"); } catch { /* gone */ }
-        await Promise.race([gone, sleep(3000)]);
-      }
-      for (const d of profiles) { try { fs.rmSync(d, { recursive: true, force: true }); } catch { /* best effort */ } }
-    },
-  };
+  try {
+    const version = await (await fetch("http://127.0.0.1:" + up.devPort + "/json/version", { signal: AbortSignal.timeout(5000) })).json();
+    const cdp = await Cdp.connect(version.webSocketDebuggerUrl);
+    return {
+      cdp, version,
+      async close() {
+        cdp.close();
+        await closeChrome(up.child);
+      },
+    };
+  } catch (error) {
+    await closeChrome(up.child);
+    throw error;
+  }
 }
 
 // The in-page sampler. Returns the current screen and every visible spinner,

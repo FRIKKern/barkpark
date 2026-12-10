@@ -86,7 +86,9 @@ defmodule BarkparkWeb.Studio.Plugins.Adapter do
     # In the desk (the only host with a `:desk_base`) an input is named by
     # its bare field path, `cta.kind` as Sanity's Studio names it; elsewhere
     # nil, and the ids stay as they were.
-    id_base = if is_binary(Map.get(assigns, :desk_base)), do: name
+    id_base =
+      if is_binary(Map.get(assigns, :desk_base)),
+        do: BarkparkWeb.Components.Fields.DomId.desk_segment(name)
 
     case type do
       "composite" ->
@@ -99,7 +101,7 @@ defmodule BarkparkWeb.Studio.Plugins.Adapter do
           plugin_name: plugin,
           path: path,
           switch_doc: PostIdentity.of(%{assigns: assigns}),
-          switch_id_base: [name],
+          id_segments: [name],
           # Picker context for reference / image subfields (Gyldendal E1.6).
           dataset: Map.get(assigns, :dataset, "production"),
           scope_prefix: Map.get(assigns, :scope_prefix, ""),
@@ -122,7 +124,7 @@ defmodule BarkparkWeb.Studio.Plugins.Adapter do
           plugin_name: plugin,
           path: path,
           switch_doc: PostIdentity.of(%{assigns: assigns}),
-          switch_id_base: [name],
+          id_segments: [name],
           # Picker context for reference rows (tsk-dossier-ref-picker).
           dataset: Map.get(assigns, :dataset, "production"),
           scope_prefix: Map.get(assigns, :scope_prefix, ""),

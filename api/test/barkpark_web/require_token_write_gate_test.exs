@@ -357,7 +357,7 @@ defmodule BarkparkWeb.RequireTokenWriteGateTest do
       assert is_binary(Jason.decode!(resp.resp_body)["ticket"])
     end
 
-    # The three admin-bearer app-token routes are exempt for the OTHER reason:
+    # The four admin-bearer app-token routes are exempt for the OTHER reason:
     # the controller's `admin` check is strictly stronger than `:write`, and it
     # answers a non-admin bearer with the same generic 401 an INVALID bearer
     # gets. A 403 from the write gate would arrive first and announce "valid but
@@ -369,6 +369,10 @@ defmodule BarkparkWeb.RequireTokenWriteGateTest do
       probes = [
         {"POST /v1/auth/app-tokens",
          fn c -> post(c, "/v1/auth/app-tokens", Jason.encode!(%{email: "x@example.test"})) end},
+        {"POST /v1/auth/app-tokens/member",
+         fn c ->
+           post(c, "/v1/auth/app-tokens/member", Jason.encode!(%{email: "x@example.test"}))
+         end},
         {"DELETE /v1/auth/app-tokens",
          fn c -> delete(c, "/v1/auth/app-tokens", Jason.encode!(%{token: "nope"})) end},
         {"DELETE /v1/auth/app-tokens/:id",
@@ -461,6 +465,7 @@ defmodule BarkparkWeb.RequireTokenWriteGateTest do
                {"DELETE", ["v1", "auth", "app-tokens", "current"]},
                {"POST", ["v1", "auth", "login-tickets"]},
                {"POST", ["v1", "auth", "app-tokens"]},
+               {"POST", ["v1", "auth", "app-tokens", "member"]},
                {"DELETE", ["v1", "auth", "app-tokens"]},
                {"DELETE", ["v1", "auth", "app-tokens", :_]}
              ]

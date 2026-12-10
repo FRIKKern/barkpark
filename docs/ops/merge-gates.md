@@ -51,7 +51,7 @@ A PR targeting `main` must clear:
    `"node"` object and runs `npm ci` + lint + typecheck per plugin. Emits a
    no-op success when no plugin declares Node, so the check is always
    *present on the PR*. Present is not required: it **cannot stop a merge** —
-   it is none of the four required contexts and no required aggregator lists
+   the spec excludes it and no required aggregator lists
    it in `needs:`, which is the same reading §"Blocking, required, and the
    difference" gives it below ("blocking nothing today").
 6. **`vendored-assets` CI job** — `.github/workflows/vendored-assets.yml`,
@@ -59,8 +59,8 @@ A PR targeting `main` must clear:
    `make cli-assets-check` so the go:embedded deploy.sh copy can never drift
    from the root copy again (it diverged both ways on main, fixed 2026-07-02).
    Edit the ROOT deploy.sh, then `make cli-assets-sync`. It carries a
-   workflow-level `on: … paths:` filter, is none of the four required
-   contexts, and is in no required aggregator's `needs:`, so a red one **does
+   workflow-level `on: … paths:` filter, is excluded by the spec, and is in no
+   required aggregator's `needs:`, so a red one **does
    not block merge**. It is on this list because a PR that trips it is broken,
    not because the merge button waits for it.
 
@@ -226,11 +226,12 @@ anyone who checks only `/rulesets` gets an accurate empty list and the wrong
 conclusion. `.github/required-checks.json` on `origin/main` now carries
 `"enforced": true` (it is applied state, no longer a proposal).
 
-Exactly **four** contexts are required — `Elixir gate`, `PR references an active
-task`, `Cloud gate`, `Console gate`, byte-matching the four `app_id: 15368`
-entries in `.github/required-checks.json`. `strict: false` means a PR is not
-forced to be up-to-date with `main` before merge. To make another check binding,
-add its context to `.github/required-checks.json` and apply — never hand-PUT.
+The spec lists five required contexts with `app_id: 15368`. The lead applies
+`Barkdown parity gate` to live branch protection after the workflow is in place.
+The protection read-back above predates that change.
+With `strict: false`, a PR can merge without rebasing
+onto the current tip of `main`. To make another check binding, add its context
+to `.github/required-checks.json` and apply it through the repo script.
 
 ### A pull request runs the IMPACTED ExUnit set; main runs all of it
 
@@ -283,7 +284,7 @@ record of what a given sha actually executed.
 
 **"Not required" and "cannot stop a merge" are different properties, and this
 page conflated them until 2026-08-07.** Everything on a PR that is not one of
-the four required contexts falls into one of two classes, and only one of them
+the required contexts falls into one of two classes, and only one of them
 is harmless:
 
 - **SUBSUMED — blocking transitively.** The mechanism, in one sentence: a
@@ -366,7 +367,7 @@ required set, and its **S4 PATHS-FILTERED** rows (`go-format.yml`,
 has no home with merge authority.
 
 **It has one, and the repo built it four times.** On origin/main 58092344b all
-four required contexts live in workflows whose `pull_request:` arm carries NO
+four contexts then required lived in workflows whose `pull_request:` arm carries NO
 `paths:` key — elixir.yml, cloud.yml, console-harness.yml, pr-task-gate.yml — so
 each starts on every PR and saves cost inside: one cheap dispatcher job
 publishes the path decision as an output, and every expensive job carries a
@@ -377,6 +378,10 @@ filter renders nothing: **skipped is a verdict, absent is not.** That is the
 rule. A `push:`-arm filter is a separate question and is allowed
 (console-harness.yml:103): protection gates merges INTO main and never sees a
 push-to-main run.
+
+`barkdown-parity.yml` uses the same pattern. Its dispatcher selects the parity
+rows for Paper editor source, bundle or PortableDoc changes and edits to the
+workflow itself.
 
 **The dispatcher pays for it.** Every PR starts the workflow, so it must be cheap
 and must never publish a silent `false`: two exits, no third — FAIL on an
@@ -446,8 +451,7 @@ on main's tip, so a red NON-required context on main has *no* watcher: main
 carries a red check while `main-gate-watch` stays green, correctly — that context
 was never in its scope. The second scream is scoped to the first scream's list.
 
-**Operationally:** four required greens are a *merge* predicate, not a
-main-health predicate. Before merging — especially from automation — read the
+**Operationally:** required greens govern the merge. Before merging, read the
 full check list and treat any red whose workflow has a `push:` arm as a red you
 are about to move onto main: nothing stops it, and nothing catches it after.
 
@@ -522,6 +526,7 @@ not path-gated at all.
 
 | Gate | Emits `gate: green — nothing ran` from | Required context |
 | --- | --- | --- |
+| `Barkdown parity gate` | `.github/workflows/barkdown-parity.yml` | yes |
 | `Cloud gate` | `.github/workflows/cloud.yml` | yes |
 | `Console gate` | `.github/workflows/console-harness.yml` | yes |
 | `Elixir gate` | `.github/workflows/elixir.yml` | yes |
@@ -531,8 +536,8 @@ not path-gated at all.
 | `Web gate` | `.github/workflows/ci.yml` | no |
 | `PR references an active task` | — | yes |
 
-So three of the four required contexts can go green having dispatched nothing.
-The fourth, `PR references an active task`, is **exempt by construction** in the
+So four of the five required contexts can go green having dispatched nothing.
+The fifth, `PR references an active task`, is **exempt by construction** in the
 path-gating sense: its workflow carries no `paths:` filter and no `changes`
 dispatcher, so it executes on every PR. `Security gate`, `Compose smoke`, `Go
 gate` and `Web gate` emit the same notice but are not required — a red one of the
@@ -542,7 +547,7 @@ this roster. `Web gate` is ci.yml's aggregator, added 2026-09-11
 `pull_request` paths filter was deleted: until then its one real job,
 `web/ typecheck + unit tests + lint`, was ABSENT on a non-web head and could not
 be required at all. Registering `Web gate` (the aggregator, never that leaf)
-takes the required set 4 -> 5 and is a separate, deliberate act.
+takes the required set 5 -> 6 and is a separate, deliberate act.
 `Go gate` is step 2 of
 go-tests.yml's header sequence; step 3 (register `Go gate`, never the leaf
 `go vet + test`) has not landed. If `Compose smoke` or `Go gate` is ever
@@ -550,8 +555,8 @@ promoted to a required context, its `no` above must flip to `yes` in the same PR
 clause 3 of §21 parses the required set from `.github/required-checks.json` and
 reds on any disagreement in either direction.
 
-**The fourth had its own vacuous green, by a different mechanism, and until
-2026-08-08 it disclosed nothing.** `pr-task-gate.yml` grandfathers a PR whose
+**The task gate has its own vacuous green.** It started disclosing it on
+2026-08-08. `pr-task-gate.yml` grandfathers a PR whose
 base commit predates the gate, and every evaluating step below carries
 `if: enforced == '1'` — so a grandfathered run concludes SUCCESS having verified
 no task at all, byte-identical on the check-run API to a proven live claim. It
@@ -718,21 +723,25 @@ run them, cannot run them locally, and cannot fix them in a PR.
 
 ## Local pre-merge check
 
-Run this before pushing — it mirrors the CI gate exactly:
+Run this before pushing — it mirrors the CI gate (clean prod-env compile,
+warnings as errors):
 
 ```bash
 make precheck
-# or, equivalently:
-cd api && rm -rf _build/prod && MIX_ENV=prod mix deps.get && \
-  MIX_ENV=prod mix deps.compile --force && \
-  MIX_ENV=prod mix compile --warnings-as-errors
 ```
+
+It builds aside in a fresh per-run `api/_build_precheck.XXXXXX` (`mktemp`,
+via `MIX_BUILD_ROOT`), removed at exit, pass or fail, so two prechecks never
+share a root. It never touches the live `api/_build/prod`, so it is safe to
+run anywhere, the prod box included.
+`api/test/barkpark/precheck_build_aside_test.exs` reds if it does.
 
 ### Why a partial clean is not enough
 
 Owned by `CLAUDE.md` golden rule #1 and "Past Mistakes" #1: a subset clean
 leaves stale `.beam` artifacts and the bug surfaces only after a prod deploy.
-**Always `rm -rf _build/prod` first.**
+Precheck starts from an empty build root every run; never clean
+`_build/prod` in place on a box that serves from it.
 
 ### Why dev-mode `mix compile` is insufficient
 
@@ -766,10 +775,9 @@ History: [merge-gates-history.md](merge-gates-history.md#the-doc-gates-step-labe
 The deciding structure, not the naming: `.github/workflows/doc-gates.yml`
 publishes exactly ONE check-run context — the job name `Doc budgets + anchors`
 — and `.github/required-checks.json` files that context as an **S4
-PATHS-FILTERED** exclusion row, one of 26, not one of the four required
-contexts (`Cloud gate`, `Console gate`, `Elixir gate`, `PR references an active
-task`). The workflow also carries a workflow-level `on: … paths:` filter, so on
-a PR touching none of those paths the check is simply ABSENT. Said negatively,
+PATHS-FILTERED** exclusion row. The workflow also carries a workflow-level
+`on: … paths:` filter, so on a PR touching none of those paths the check is
+simply ABSENT. Said negatively,
 which is the phrasing that cannot be read as a promise: a red step reds THIS
 JOB on the PRs where it runs, and that red is visible on the PR; **none of it
 stops a merge**, and `doc-gates` **cannot block a merge** by itself. That is the

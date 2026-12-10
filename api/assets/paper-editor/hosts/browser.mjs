@@ -1,7 +1,8 @@
-import { execFileSync, spawn } from "node:child_process";
-import { mkdtempSync, rmSync } from "node:fs";
-import { homedir, tmpdir } from "node:os";
+import { execFileSync } from "node:child_process";
+import { once } from "node:events";
+import { homedir } from "node:os";
 import { join } from "node:path";
+import { openChromeProcess } from "./chrome-process.mjs";
 import { DevtoolsSocket } from "./devtools-socket.mjs";
 
 export const CHROME_VERSION = "148.0.7778.167";
@@ -37,16 +38,36 @@ class Cdp {
       const pending = this.pending.get(message.id);
       if (!pending) return;
       this.pending.delete(message.id);
+      clearTimeout(pending.timer);
       if (message.error) pending.reject(new Error(`${pending.method}: ${message.error.message}`));
       else pending.resolve(message.result);
     });
+    const disconnected = () => {
+      for (const { reject, method, timer } of this.pending.values()) {
+        clearTimeout(timer);
+        reject(new Error(`Chrome disconnected during ${method}`));
+      }
+      this.pending.clear();
+    };
+    socket.addEventListener("close", disconnected);
+    socket.addEventListener("error", disconnected);
   }
 
   send(method, params = {}) {
     const id = this.next++;
     return new Promise((resolve, reject) => {
-      this.pending.set(id, { method, resolve, reject });
-      this.socket.send(JSON.stringify({ id, method, params }));
+      const timer = setTimeout(() => {
+        this.pending.delete(id);
+        reject(new Error(`Chrome did not answer ${method} within 30 seconds`));
+      }, 30_000);
+      this.pending.set(id, { method, resolve, reject, timer });
+      try {
+        this.socket.send(JSON.stringify({ id, method, params }));
+      } catch (error) {
+        clearTimeout(timer);
+        this.pending.delete(id);
+        reject(error);
+      }
     });
   }
 
@@ -55,33 +76,28 @@ class Cdp {
   }
 }
 
-async function devtoolsUrl(child) {
-  return await new Promise((resolve, reject) => {
-    let words = "";
-    const timer = setTimeout(() => reject(new Error("chrome-headless-shell did not publish a DevTools URL within 10 seconds")), 10_000);
+async function devtoolsUrl({ child, exited }, signal) {
+  let words = "";
+  const url = new Promise((resolve, reject) => {
+    signal.addEventListener("abort", () => reject(signal.reason), { once: true });
     child.stderr.on("data", (chunk) => {
       words += chunk;
       const match = words.match(/DevTools listening on (ws:\/\/[^\s]+)/);
-      if (match) {
-        clearTimeout(timer);
-        resolve(match[1]);
-      }
-    });
-    child.once("exit", (code) => {
-      clearTimeout(timer);
-      reject(new Error(`chrome-headless-shell exited before startup (${code}): ${words.trim()}`));
+      if (match) resolve(match[1]);
+      words = words.slice(-4096);
     });
   });
+  const stopped = exited.then(({ error, code, signal }) => {
+    throw error ?? new Error(`chrome-headless-shell exited before startup (${signal ?? code})`);
+  });
+  return await Promise.race([url, stopped]);
 }
 
 export async function launchChrome({ chrome = resolveChrome() } = {}) {
-  const profile = mkdtempSync(join(tmpdir(), "bp-hosts-chrome-"));
-  const child = spawn(chrome.path, [
+  const browser = openChromeProcess(chrome.path, [
     "--headless",
     "--remote-debugging-port=0",
-    `--user-data-dir=${profile}`,
     "--disable-background-networking",
-    "--disable-breakpad",
     "--disable-component-update",
     "--disable-default-apps",
     "--disable-extensions",
@@ -90,37 +106,32 @@ export async function launchChrome({ chrome = resolveChrome() } = {}) {
     "--no-first-run",
     "--no-default-browser-check",
     "about:blank",
-  ], { stdio: ["ignore", "ignore", "pipe"] });
-  let cdp;
+  ], ["ignore", "ignore", "pipe"]);
+  let socket;
+  const close = async () => {
+    try { socket?.close(); } finally { await browser.close(); }
+  };
   try {
-    const browserWs = await devtoolsUrl(child);
-    const endpoint = new URL(browserWs);
-    const created = await fetch(`http://${endpoint.host}/json/new?about:blank`, { method: "PUT" });
+    const signal = AbortSignal.timeout(10_000);
+    const endpoint = new URL(await devtoolsUrl(browser, signal));
+    const created = await fetch(`http://${endpoint.host}/json/new?about:blank`, { method: "PUT", signal });
     if (!created.ok) throw new Error(`Chrome target creation failed: ${created.status}`);
     const target = await created.json();
-    // Not the global WebSocket: Node 20 has none without a flag. See devtools-socket.mjs.
-    const socket = new DevtoolsSocket(target.webSocketDebuggerUrl);
-    await new Promise((resolve, reject) => {
-      socket.addEventListener("open", resolve, { once: true });
-      socket.addEventListener("error", () => reject(new Error("Chrome target WebSocket failed")), { once: true });
-    });
-    cdp = new Cdp(socket);
+    // Node 20 needs the local WebSocket client.
+    socket = new DevtoolsSocket(target.webSocketDebuggerUrl);
+    await Promise.race([
+      once(socket, "open", { signal }),
+      once(socket, "error", { signal }).then(() => { throw new Error("Chrome target WebSocket failed"); }),
+    ]);
+    const cdp = new Cdp(socket);
     await Promise.all([cdp.send("Page.enable"), cdp.send("Runtime.enable")]);
+    return { chrome, cdp, close };
   } catch (error) {
-    child.kill("SIGKILL");
-    rmSync(profile, { recursive: true, force: true });
+    try { await close(); } catch (cleanup) {
+      throw new AggregateError([error, cleanup], error.message, { cause: error });
+    }
     throw error;
   }
-
-  async function close() {
-    cdp.close();
-    const exited = new Promise((resolve) => child.once("exit", resolve));
-    child.kill("SIGTERM");
-    await Promise.race([exited, new Promise((resolve) => setTimeout(resolve, 2_000))]);
-    if (child.exitCode === null) child.kill("SIGKILL");
-    rmSync(profile, { recursive: true, force: true });
-  }
-  return { chrome, cdp, close };
 }
 
 export async function evaluate(cdp, expression, { awaitPromise = true, returnByValue = true } = {}) {

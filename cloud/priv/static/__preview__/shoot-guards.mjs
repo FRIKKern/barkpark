@@ -42,13 +42,13 @@
 // non-zero exit alone proves nothing (there are a dozen ways to exit 1); the
 // message is what says WHICH guard spoke.
 //
-// And every check is then run a SECOND time against a copy of shoot.sh with
-// its guard CUT OUT, where it must go RED. That is the half that makes this
+// And every check is then run a SECOND time with its guard CUT OUT of the
+// sandbox's script or Chrome helper, where it must go RED. That makes this
 // file worth its runtime: a check that stays green when its subject is deleted
 // has not been built. The cut goes through `replaceUnique` from
 // anchored-replace.mjs, which REFUSES unless the anchor resolves exactly once,
 // so "the mutation applied" is proven rather than assumed — and the cut text is
-// then grepped for the guard's message to prove, independently, that it is gone.
+// checked independently for the deleted code.
 //
 // THREE OF THE FOUR NEED NO BROWSER. The fixtures are a fake Chrome (a ~20-line
 // bash script that either writes a stub PNG or ignores TERM and hangs) and a
@@ -67,11 +67,8 @@
 // and it starts from `child.pid`. If you cannot scope a kill that way, do not
 // write the check.
 //
-// RUNTIME: ~3.5 minutes for the full run. The watchdog arm is the expensive one
-// — shoot.sh's PNG-settle poll has a hard 15s cap per shot and the fixture
-// never writes a PNG, so its green arm pays 4 x ~17s and its mutant arm pays
-// the whole budget by hanging, which is precisely the wedge being proven. Use
-// `--only <id>` while iterating.
+// The watchdog check is the slowest because the fixture never writes a PNG
+// and the supervisor waits 15s per shot. Use `--only <id>` while iterating.
 
 import { spawn } from 'node:child_process';
 import { execFileSync } from 'node:child_process';
@@ -86,6 +83,9 @@ const HERE = path.dirname(fileURLToPath(import.meta.url));
 const STATIC = path.resolve(HERE, '..');
 const SHOOT = path.join(HERE, 'shoot.sh');
 const SHOOT_SRC = fs.readFileSync(SHOOT, 'utf8');
+const CHROME_PROCESS = 'chrome-process.mjs';
+const CHROME_PROCESS_SRC = fs.readFileSync(path.join(HERE, CHROME_PROCESS), 'utf8');
+const KILL_ESCALATION = '  send(child.pid, "SIGKILL");\n';
 
 // ── the cut ──────────────────────────────────────────────────────────────────
 // A guard is removed by span, not by line number: an anchor that resolves twice
@@ -114,12 +114,11 @@ const cutBlock = (text, startAnchor, endAnchor, replacement, what) => {
 };
 
 // ── the sandbox ──────────────────────────────────────────────────────────────
-// shoot.sh reads four things relative to itself: scenarios.mjs and serve.mjs
-// beside it, and ../app.css and ../app.js for the stale-server canary. So the
-// sandbox is a symlink farm around ONE real file: the shoot.sh copy under test.
+// The sandbox copies shoot.sh and its Chrome supervisor and links the preview
+// server, scenarios, and assets back to the repository.
 // Node resolves a symlinked module to its real path, so serve.mjs still roots
 // itself at the real cloud/priv/static and the canary `cmp` compares the shipped
-// bytes with themselves — the sandbox changes shoot.sh, and nothing else.
+// bytes with themselves.
 const FAKE_CHROME = `#!/usr/bin/env bash
 # fake Chrome. Two shapes, both of which a real headless Chrome has produced on
 # this host: write the PNG and exit, or wedge and ignore TERM.
@@ -148,7 +147,7 @@ exit 0
 // that module text — the one check that needs a scenario the corpus does not
 // carry (modal-by-field) gets it here, and every other check still reads the
 // shipped file through the symlink.
-const makeSandbox = (shootText, { scenarios } = {}) => {
+const makeSandbox = ({ scenarios, overrides }) => {
   const sand = fs.mkdtempSync(path.join(os.tmpdir(), 'shoot-guards-'));
   const prev = path.join(sand, '__preview__');
   fs.mkdirSync(prev);
@@ -158,7 +157,9 @@ const makeSandbox = (shootText, { scenarios } = {}) => {
   if (scenarios) fs.writeFileSync(path.join(prev, 'scenarios.mjs'), scenarios);
   else fs.symlinkSync(path.join(HERE, 'scenarios.mjs'), path.join(prev, 'scenarios.mjs'));
   const shoot = path.join(prev, 'shoot.sh');
-  fs.writeFileSync(shoot, shootText, { mode: 0o755 });
+  fs.writeFileSync(shoot, overrides['shoot.sh'] ?? SHOOT_SRC, { mode: 0o755 });
+  fs.copyFileSync(path.join(HERE, 'shoot-chrome.mjs'), path.join(prev, 'shoot-chrome.mjs'));
+  fs.writeFileSync(path.join(prev, CHROME_PROCESS), overrides[CHROME_PROCESS] ?? CHROME_PROCESS_SRC);
   const chrome = path.join(sand, 'fake-chrome.sh');
   fs.writeFileSync(chrome, FAKE_CHROME, { mode: 0o755 });
   return { sand, shoot, chrome, out: path.join(sand, 'out') };
@@ -382,15 +383,12 @@ const CHECKS = [
   {
     id: 'reap-watchdog',
     guard: 'the reap watchdog',
-    message: 'watchdog: chrome <pid> ignored TERM for Ns — killing tree',
-    gone: 'watchdog: chrome',
-    // `sleep 0 &` keeps the shape — a backgrounded job whose pid `local wd=$!`
-    // reads, so every line after it still works — while removing the bound.
-    cut: (src) => cutBlock(src, '  (\n    exec 2>', '\n  ) &', '  sleep 0 &', 'cut the reap watchdog'),
+    file: CHROME_PROCESS,
+    gone: KILL_ESCALATION,
+    cut: (src) => replaceUnique(src, KILL_ESCALATION, '', { what: 'cut the watchdog SIGKILL escalation' }),
     async run(box) {
-      // A Chrome that ignores TERM and never writes its PNG. Without the
-      // watchdog, `wait "$cpid"` never returns and this run never ends — which
-      // is the whole measured defect, four times, up to 10h30m.
+      // A Chrome that ignores TERM and never writes its PNG. The mutant leaves
+      // the group alive at the end of the watchdog, so only exit cleanup reaps it.
       const r = await runShoot(box, {
         env: {
           CHROME: box.chrome, OUT: box.out, PORT: String(await freePort()),
@@ -398,10 +396,12 @@ const CHECKS = [
         },
         budgetMs: 150_000,
       });
-      if (r.timedOut) return bad('shoot.sh never exited inside the budget — it wedged in the reap, exactly as it did before the watchdog', r.out);
+      if (r.timedOut) return bad('shoot.sh did not finish within the reap budget', r.out);
       if (r.code === 0 || r.code === null) return bad(`expected a non-zero exit, got code=${r.code} signal=${r.signal}`, r.out);
-      if (!r.out.includes('watchdog: chrome')) return bad('exited non-zero but the watchdog never spoke', r.out);
-      if (!r.out.includes('ignored TERM for 2s — killing tree')) return bad('the watchdog spoke but did not name the budget it enforced', r.out);
+      if (!/watchdog: Chrome group \d+ stayed alive for 2s — sending SIGKILL/.test(r.out)) {
+        return bad('the watchdog did not report a Chrome group exceeding the 2s TERM budget', r.out);
+      }
+      if (r.out.includes('survived SIGKILL')) return bad('the Chrome group survived the watchdog escalation', r.out);
       if (!r.out.includes('>> Done with FAILURES')) return bad('the watchdog fired but the run did not report the shots as failed', r.out);
       return ok(r.out);
     },
@@ -483,13 +483,13 @@ const main = async () => {
   }
   const failures = [];
 
-  const runOne = async (check, shootText, label) => {
-    const box = makeSandbox(shootText, { scenarios: check.scenarios });
+  const runOne = async (check, overrides = {}) => {
+    const box = makeSandbox({ scenarios: check.scenarios, overrides });
     try {
       const started = Date.now();
       const res = await check.run(box);
       const secs = ((Date.now() - started) / 1000).toFixed(1);
-      return { ...res, secs, label };
+      return { ...res, secs };
     } finally {
       rmSandbox(box);
     }
@@ -497,7 +497,7 @@ const main = async () => {
 
   // 1 — the happy path first: a red here invalidates everything after it.
   if (!only || only === HAPPY.id) {
-    const res = await runOne(HAPPY, SHOOT_SRC, 'green');
+    const res = await runOne(HAPPY);
     console.log(`${res.ok ? 'PASS' : 'FAIL'}  ${HAPPY.id.padEnd(18)} happy path, ${res.secs}s`);
     if (!res.ok) { failures.push(`${HAPPY.id}: ${res.why}`); console.log(tail(res.out)); }
     else if (verbose) console.log(tail(res.out, 8));
@@ -505,7 +505,7 @@ const main = async () => {
 
   for (const check of selected) {
     // 2 — the check must be GREEN against the shipped shoot.sh.
-    const green = await runOne(check, SHOOT_SRC, 'green');
+    const green = await runOne(check);
     console.log(`${green.ok ? 'PASS' : 'FAIL'}  ${check.id.padEnd(18)} ${check.guard} fires, ${green.secs}s`);
     if (!green.ok) failures.push(`${check.id} (green): ${green.why}`);
     if (!green.ok || verbose) console.log(tail(green.out));
@@ -513,28 +513,29 @@ const main = async () => {
     if (greenOnly) continue;
 
     // 3 — and RED when its guard is cut out. replaceUnique refuses unless the
-    // span resolved exactly once, so the cut is proven APPLIED; the `gone`
-    // assertion below proves, independently, that the guard's own words left
-    // with it.
+    // span resolved exactly once. The `gone` assertion independently checks
+    // that the code or message that identifies the guard is gone.
+    const file = check.file ?? 'shoot.sh';
+    const source = file === CHROME_PROCESS ? CHROME_PROCESS_SRC : SHOOT_SRC;
     let cutSrc;
     try {
-      cutSrc = check.cut(SHOOT_SRC);
+      cutSrc = check.cut(source);
     } catch (e) {
       console.log(`FAIL  ${check.id.padEnd(18)} the cut could not be applied: ${e.message}`);
       failures.push(`${check.id} (cut): ${e.message}`);
       continue;
     }
-    if (cutSrc === SHOOT_SRC) {
+    if (cutSrc === source) {
       console.log(`FAIL  ${check.id.padEnd(18)} the cut changed nothing`);
       failures.push(`${check.id} (cut): changed nothing`);
       continue;
     }
     if (cutSrc.includes(check.gone)) {
-      console.log(`FAIL  ${check.id.padEnd(18)} the cut left ${JSON.stringify(check.gone)} in shoot.sh — the guard is still there`);
+      console.log(`FAIL  ${check.id.padEnd(18)} the cut left ${JSON.stringify(check.gone)} in ${file}`);
       failures.push(`${check.id} (cut): ${check.gone} survived`);
       continue;
     }
-    const mutant = await runOne(check, cutSrc, 'mutant');
+    const mutant = await runOne(check, { [file]: cutSrc });
     const proven = !mutant.ok;
     console.log(`${proven ? 'PASS' : 'FAIL'}  ${check.id.padEnd(18)} MUTATION: with the guard cut the check goes ${proven ? `RED — ${mutant.why}` : 'GREEN, so it asserts nothing'}, ${mutant.secs}s`);
     if (!proven) { failures.push(`${check.id} (mutant): stayed green with its guard removed`); console.log(tail(mutant.out)); }

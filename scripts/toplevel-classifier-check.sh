@@ -135,12 +135,12 @@ registry() {
 .mcp.json none MCP server registration for agents
 .omx none omx tooling config
 .tool-versions none the asdf production toolchain pin; toolchain-drift-check reads it
-AGENTS.md none agent-facing router
+AGENTS.md elixir agent-facing router; the Elixir suite reads it
 CHANGELOG.md none release notes
 CLAUDE.md elixir the repo router doc; the Elixir suite reads it
 DESIGN.md none design notes
 LICENSE none the licence
-Makefile none developer entry points
+Makefile elixir developer entry points; precheck_build_aside_test.exs reads the precheck recipe
 README.md cloud,elixir human readme; deploy_button_docs_test.exs reads its badge (dwb-9)
 VERSION elixir the checked-in release marker Barkpark.BuildInfo reads at compile time (tier 3, declared in ELIXIR_COMPILE_PATHS); a docker or tarball build has no .git and takes its release from it
 api elixir the Phoenix app; the Elixir suite compiles and tests it

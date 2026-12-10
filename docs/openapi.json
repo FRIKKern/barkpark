@@ -18390,6 +18390,96 @@
         "x-barkpark-scope": "admin"
       }
     },
+    "/v1/auth/tokens": {
+      "post": {
+        "operationId": "auth.create-token",
+        "parameters": [],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "not": {
+                  "required": [
+                    "ttl_seconds",
+                    "expires_at"
+                  ]
+                },
+                "properties": {
+                  "current_password": {
+                    "type": "string",
+                    "writeOnly": true
+                  },
+                  "expires_at": {
+                    "format": "date-time",
+                    "type": "string"
+                  },
+                  "name": {
+                    "type": "string"
+                  },
+                  "seat": {
+                    "enum": [
+                      "admin"
+                    ],
+                    "type": "string"
+                  },
+                  "ttl_seconds": {
+                    "minimum": 1,
+                    "type": "integer"
+                  },
+                  "workspace": {
+                    "description": "Workspace slug or ID.",
+                    "type": "string"
+                  }
+                },
+                "type": "object"
+              }
+            }
+          },
+          "description": "For an admin seat, send workspace, name, and one expiry within 90 days. The login session must have completed recent MFA step-up or supply current_password.",
+          "required": false
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Document"
+                }
+              }
+            },
+            "description": "Personal access token created."
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "412": {
+            "$ref": "#/components/responses/PreconditionFailed"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationFailed"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "Mint a personal access token from a login session with recent MFA verification.",
+        "tags": [
+          "auth"
+        ],
+        "x-barkpark-scope": "read"
+      }
+    },
     "/v1/chat/sessions/{id}": {
       "get": {
         "operationId": "chat.get_session",

@@ -42,7 +42,7 @@ defmodule Barkpark.Content.LifecycleDoorCensusTest do
   @lib Path.expand("../../../lib", __DIR__)
 
   # The door modules themselves: their calls between doors are the door.
-  # Track write_and_publish's handoff too because its draft callback only writes drafts.
+  # Track the handoff from write_and_publish to the publish door.
   @internal ~w(barkpark/content.ex barkpark/content/lifecycle.ex barkpark/content/mutations.ex)
   @internal_callers [{"barkpark/content/lifecycle.ex", :write_and_publish}]
 
@@ -73,7 +73,7 @@ defmodule Barkpark.Content.LifecycleDoorCensusTest do
   @task_verbs "task-8078ea8cff5bdef0"
 
   @census %{
-    "barkpark/content/lifecycle.ex write_and_publish/5 → publish_document" => :caller,
+    "barkpark/content/lifecycle.ex write_and_publish/5 → publish_built_draft" => :caller,
     "barkpark/content/papers/value_writeback.ex publish_with_patch/3 → publish_document" =>
       :caller,
     "barkpark/content/papers/value_writeback.ex writeback/6 → apply_mutations" => :caller,

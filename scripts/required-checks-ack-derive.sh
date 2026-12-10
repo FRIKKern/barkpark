@@ -13,7 +13,7 @@
 # WHAT IT COST, ONCE, AND WHY THIS FILE EXISTS. #17111 (c19d7c7ab, 2026-09-09)
 # added four `.exclusions` rows by hand and paid five of the six places.
 # `Required-check spec gate` went red on #17111's own head (run 34392441135) and
-# on every main push after it; the context is not one of the four required, so
+# on every main push after it; the context is not one of the required contexts, so
 # nothing stopped the merge, and main stayed red for ~3 hours until #17148
 # (006d93bcd) typed the four missing lines. The 2026-09-07 census
 # (task-6c8a76a6f6196dfd) had already paid the same tax by hand for 21 rows.

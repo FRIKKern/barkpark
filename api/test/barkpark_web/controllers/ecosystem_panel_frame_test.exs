@@ -3,10 +3,9 @@ defmodule BarkparkWeb.EcosystemPanelFrameTest do
   task-d76b1c09fe303401 — the ecosystem panel frame,
   `GET /w/:ws/p/:proj/studio/ecosystem-panel/frame`.
 
-  Only an owner or admin of the URL workspace (`Tenancy.Auth.workspace_admin?/2`
-  on the signed-in user or the session token) gets the stored HTML. Every other
-  caller gets no snapshot bytes: each refusal asserts the marker is absent from
-  the body. The 200 carries the sandbox CSP and nothing else as its policy.
+  The signed-in user or session token needs Studio admin access to the URL
+  workspace to get the stored HTML. Each refusal asserts the snapshot marker
+  is absent from the body. The 200 carries the sandbox CSP as its only policy.
   """
   use BarkparkWeb.ConnCase, async: false
 
@@ -125,6 +124,30 @@ defmodule BarkparkWeb.EcosystemPanelFrameTest do
       assert headers(conn, "content-type") == ["text/html; charset=utf-8"]
       refute conn.resp_body =~ "nonce"
     end
+  end
+
+  test "a workspace admin seat signed in through /login cannot read the frame", ctx do
+    user = user!([{ctx.ws_a, "admin"}])
+
+    {:ok, {raw, token}} =
+      Auth.create_personal_access_token("CI seat", ~w(read write),
+        role: "admin",
+        workspace_id: ctx.ws_a.id,
+        owner_user_id: user.id,
+        seat_scope: "workspace_admin",
+        expires_at: DateTime.add(DateTime.utc_now(), 3600, :second)
+      )
+
+    assert TenancyAuth.workspace_admin_on_seat_route?(token, ctx.ws_a.id)
+    refute TenancyAuth.workspace_admin?(token, ctx.ws_a.id)
+
+    signed_in = post(scoped_conn(), "/login", %{"token" => raw})
+    assert redirected_to(signed_in) == "/studio"
+    assert is_binary(get_session(signed_in, "api_token_session"))
+
+    response = signed_in |> recycle_scoped() |> get(ctx.path_a)
+    assert response.status == 403
+    refute response.resp_body =~ @marker
   end
 
   # ── helpers ────────────────────────────────────────────────────────────────

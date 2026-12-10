@@ -167,7 +167,7 @@ defmodule Barkpark.Tenancy.Auth do
 
   alias Barkpark.Repo
   alias Barkpark.Accounts.User
-  alias Barkpark.Auth.ApiToken
+  alias Barkpark.Auth.{ApiToken, SeatTokens}
   alias Barkpark.Tenancy.{Membership, Role, RolePermission, Workspace}
 
   @type action :: :read | :write | :admin
@@ -287,6 +287,32 @@ defmodule Barkpark.Tenancy.Auth do
     result
   end
 
+  defp insert_membership(%Ecto.Changeset{valid?: true} = cs) do
+    token_id = Ecto.Changeset.get_field(cs, :principal_id)
+    ws_id = Ecto.Changeset.get_field(cs, :workspace_id)
+
+    case get_api_token(token_id) do
+      %ApiToken{seat_scope: "workspace_admin"} = token ->
+        cond do
+          token.workspace_id != ws_id ->
+            cs
+            |> Ecto.Changeset.add_error(:workspace_id, "must match the token's workspace")
+            |> Repo.insert()
+
+          not token_role_allowed?(token, Ecto.Changeset.get_field(cs, :role), ws_id) ->
+            cs
+            |> Ecto.Changeset.add_error(:role, "exceeds the token's authority")
+            |> Repo.insert()
+
+          true ->
+            Repo.insert(cs)
+        end
+
+      _ ->
+        Repo.insert(cs)
+    end
+  end
+
   defp insert_membership(changeset), do: Repo.insert(changeset)
 
   @doc """
@@ -327,6 +353,10 @@ defmodule Barkpark.Tenancy.Auth do
   here answers `nil` and logs the mis-typed call.
   """
   @spec membership(principal(), binary()) :: Membership.t() | nil
+  def membership(%ApiToken{seat_scope: "workspace_admin", workspace_id: home}, workspace_id)
+      when home != workspace_id,
+      do: nil
+
   def membership(%ApiToken{id: principal_id}, workspace_id),
     do: membership(principal_id, workspace_id, :api_token)
 
@@ -898,6 +928,8 @@ defmodule Barkpark.Tenancy.Auth do
   A dataset-bound token is refused by each caller, with its own message.
   """
   @spec may_create_workspace?(ApiToken.t() | User.t() | nil, binary() | nil) :: boolean()
+  def may_create_workspace?(%ApiToken{seat_scope: "workspace_admin"}, _anchor), do: false
+
   def may_create_workspace?(%ApiToken{} = token, nil), do: permits?(token, :write)
 
   def may_create_workspace?(%ApiToken{} = token, ws_id) when is_binary(ws_id),
@@ -1070,7 +1102,9 @@ defmodule Barkpark.Tenancy.Auth do
   True when the principal's membership ROLE in `workspace_id` confers admin
   authority. This is the per-membership admin gate: a `member` of B — even one
   holding global `admin` perms — is NOT a workspace admin of B. A non-member is
-  never an admin.
+  never an admin. An owned token without the global admin permission also
+  needs its holder to administer this workspace. A workspace admin seat token
+  is never an admin here; see `workspace_admin_on_seat_route?/2`.
 
   Two ways a role confers it, and only two:
 
@@ -1114,7 +1148,10 @@ defmodule Barkpark.Tenancy.Auth do
   # @canonical capability:workspace-admin-authority aka:is_admin,workspace_admin,mount_gate,scoped_admin doc:docs/contracts/tenancy.md
   @spec workspace_admin?(principal(), binary()) :: boolean()
   def workspace_admin?(token_or_principal_id, workspace_id) do
-    admin_role?(membership_role(token_or_principal_id, workspace_id), workspace_id)
+    role = membership_role(token_or_principal_id, workspace_id)
+
+    admin_role?(role, workspace_id) and
+      admin_holder?(token_or_principal_id, role, workspace_id)
   end
 
   @doc """
@@ -1126,11 +1163,67 @@ defmodule Barkpark.Tenancy.Auth do
   a user who genuinely holds an admin seat — a silent DENY on an admin gate.
   """
   @spec workspace_admin?(binary(), binary(), principal_kind()) :: boolean()
+  def workspace_admin?(principal_id, workspace_id, :api_token) do
+    role = membership_role(principal_id, workspace_id, :api_token)
+
+    admin_role?(role, workspace_id) and
+      admin_holder?(principal_id, role, workspace_id)
+  end
+
   def workspace_admin?(principal_id, workspace_id, principal_kind) do
     admin_role?(membership_role(principal_id, workspace_id, principal_kind), workspace_id)
   end
 
-  # THE admin-authority rule, written ONCE so /2 and /3 can never diverge.
+  @doc """
+  `workspace_admin?/2` for a route that admits a workspace admin seat token
+  (`seat_scope: "workspace_admin"`, #36375). Every other principal gets the
+  same answer as `workspace_admin?/2`.
+
+  `workspace_admin?/2,/3` deny a seat token (#36377). A seat token may reach
+  only the routes in `BarkparkWeb.ScopedAdminTokenRouteCoverageTest`'s
+  allowlist, and the one caller of this function is `RequireWorkspaceRole`
+  in the router's `:scoped_seat_admin` pipeline.
+  `BarkparkWeb.WorkspaceAdminCallerCensusTest` fails on any other caller.
+  """
+  @spec workspace_admin_on_seat_route?(principal(), binary()) :: boolean()
+  def workspace_admin_on_seat_route?(
+        %ApiToken{seat_scope: "workspace_admin"} = token,
+        workspace_id
+      ) do
+    role = membership_role(token, workspace_id)
+    admin_role?(role, workspace_id) and SeatTokens.admin_seat?(token, role, workspace_id)
+  end
+
+  def workspace_admin_on_seat_route?(principal, workspace_id),
+    do: workspace_admin?(principal, workspace_id)
+
+  # Deny by default (#36377): a seat token is an admin only through
+  # `workspace_admin_on_seat_route?/2`. A bare token id loads the row below,
+  # so the id forms of `workspace_admin?/2,/3` deny it too.
+  defp admin_holder?(%ApiToken{seat_scope: "workspace_admin"}, _role, _workspace_id),
+    do: false
+
+  defp admin_holder?(%ApiToken{owner_user_id: uid} = token, _role, workspace_id)
+       when is_binary(uid),
+       do: permits?(token, :admin) or workspace_admin?(uid, workspace_id, :user)
+
+  defp admin_holder?(id, role, workspace_id) when is_binary(id),
+    do: admin_holder?(get_api_token(id), role, workspace_id)
+
+  defp admin_holder?(_principal, _role, _workspace_id), do: true
+
+  defp get_api_token(id) do
+    with uuid when is_binary(uuid) <- Repo.uuid_or_nil(id), do: Repo.get(ApiToken, uuid)
+  end
+
+  @doc false
+  @spec token_role_allowed?(ApiToken.t() | nil, String.t(), binary()) :: boolean()
+  def token_role_allowed?(token, role, workspace_id) do
+    not admin_role?(role, workspace_id) or permits?(token, :admin) or
+      SeatTokens.admin_seat?(token, role, workspace_id)
+  end
+
+  # The shared test of what a role grants, independent of the principal.
   # Short-circuits on the built-in constant, so the common case still costs no
   # DB read and a built-in admin survives an unseeded `roles` table. The custom
   # arm is `:workspace_only` on purpose — see `workspace_admin?/2`'s doc.

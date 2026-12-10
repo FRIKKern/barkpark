@@ -19,8 +19,7 @@ name: POSIX vacuous-green census
 # that adds it, named, instead of waiting for the next census.
 #
 # WHAT REDS. THIS WORKFLOW IS ADVISORY. It publishes no context in
-# .github/required-checks.json's required set (exactly: Cloud gate, Console
-# gate, Elixir gate, PR references an active task) and nothing here can stop a
+# .github/required-checks.json's required set and nothing here can stop a
 # merge. Wiring makes the census RUN, not BLOCK.
 #
 #   1. the selftest — fails this job. 9 arms in mktemp fixtures, no network:

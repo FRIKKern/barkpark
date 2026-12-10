@@ -40,7 +40,8 @@
 # the torn-read row's general remedy is "sample both sides at ONE instant, or
 # exclude anything whose deploy run is not terminal at the moment the list is
 # taken". So `converged` takes its `--tip` from the caller as a SINGLE snapshot,
-# and `--owed-before` excludes commits too new to have owed a terminated deploy.
+# and `--owed-before` excludes changes that landed on main too recently to owe
+# a completed deploy.
 # Without that this gate would red on every commit that merged while the deploy
 # was in flight — i.e. it would BE the torn read, one axis over.
 #
@@ -53,7 +54,8 @@
 #   converged --served SHA --tip SHA [--owed-before ISO|--grace-seconds N]
 #       The post-deploy assertion. `--served` is what the BOX SAYS IT SERVES —
 #       never `github.sha`, which is only what triggered a run. Reds when a
-#       deploy-relevant commit reachable from `--tip` is absent from `--served`.
+#       deploy-relevant commit on the first-parent history of `--tip` is absent
+#       from `--served` and landed before the cutoff.
 #
 #   adjudicate --stranded true|false [--unchecked true|false]
 #              [--in-flight-source ok|unknown]
@@ -500,7 +502,7 @@ mode_converged() {
   say "TARGET:  $label"
   say "SERVED:  $served   (the box's own answer — never github.sha)"
   say "TIP:     $tip   (one snapshot of main, taken once by the caller)"
-  say "OWED:    a relevant commit counts only if it predates $basis"
+  say "OWED:    a relevant change counts only if it landed on main before $basis"
   if [ -n "$target" ]; then
     say "FILTER:  ${target}'s OWN dispatch regex, read from the changes job: $RELEVANT_ERE"
   else
@@ -525,10 +527,12 @@ mode_converged() {
     return 0
   fi
 
-  # Everything on the tip that the box does not have. Newest first.
+  # Walk the mainline commits the box lacks, newest first. Each first-parent
+  # diff is what landed on main at that commit's committer time. Side-branch
+  # commits can be much older than the merge that made them deployable (#36429).
   local missing
-  missing="$(git -C "$GIT_DIR_ARG" rev-list "${served}..${tip}")" || {
-    warn "HARNESS-UNAVAILABLE: rev-list ${served}..${tip} failed."
+  missing="$(git -C "$GIT_DIR_ARG" rev-list --first-parent "${served}..${tip}")" || {
+    warn "HARNESS-UNAVAILABLE: rev-list --first-parent ${served}..${tip} failed."
     return 2
   }
 
@@ -569,7 +573,7 @@ $missing
 RANGE_EOF
 
   say ""
-  say "GAP:     $gap commit(s) on the tip are absent from the box"
+  say "GAP:     $gap mainline commit(s) on the tip are absent from the box"
   say "         $irrelevant deploy-irrelevant (docs/tooling — correctly carried by nothing)"
   say "         $pending too new to be owed yet (their own deploy may still be in flight)"
 
@@ -1105,7 +1109,7 @@ YML
   OWED_ALL="$(epoch_to_iso "$(( $(st_git "$repo" show -s --format=%ct "$D") + 1 ))")"
 
   # ── 1. THE RED-FIRST SPEC: the later-STARTED run carries the OLDER commit ──
-  echo "selftest 1/15: supersession must keep the DESCENDANT, not the run that started last"
+  echo "selftest 1/17: supersession must keep the DESCENDANT, not the run that started last"
   set +e
   out="$(printf '%s\n' "31000001 $B 2026-07-19T18:56:00Z" "31000002 $A 2026-07-19T19:01:00Z" \
         | "$0" survivor --repo "$repo" 2>&1)"
@@ -1122,7 +1126,7 @@ YML
   fi
 
   # The naive rule, run here so the spec shows it LOSING rather than asserting it does.
-  echo "selftest 2/15: the naive wall-clock rule gets this WRONG — that is the defect"
+  echo "selftest 2/17: the naive wall-clock rule gets this WRONG — that is the defect"
   naive="$(printf '%s\n' "31000001 $B 2026-07-19T18:56:00Z" "31000002 $A 2026-07-19T19:01:00Z" \
           | sort -k3 | tail -1 | awk '{print $1}')"
   if [ "$naive" = "31000002" ]; then
@@ -1132,7 +1136,7 @@ YML
   fi
 
   # ── 3. THE INCIDENT, as a convergence verdict ─────────────────────────────
-  echo "selftest 3/15: box on the OLDER commit while main carries a newer api change must be STRANDED"
+  echo "selftest 3/17: box on the OLDER commit while main carries a newer api change must be STRANDED"
   local c3=0
   set +e
   out="$("$0" converged --repo "$repo" --deploy-yml "$tmp/wf/deploy.yml" --served "$A" --tip "$B" --owed-before "$OWED_ALL" 2>&1)"; c3=$?
@@ -1143,7 +1147,7 @@ YML
     echo "SELFTEST FAIL: the incident shape did not red (rc=$c3)" >&2; echo "$out" >&2; rc=1
   fi
 
-  echo "selftest 4/15: the same box, once it serves the newer commit, is CONVERGED"
+  echo "selftest 4/17: the same box, once it serves the newer commit, is CONVERGED"
   local c4=0
   set +e
   out="$("$0" converged --repo "$repo" --deploy-yml "$tmp/wf/deploy.yml" --served "$B" --tip "$B" --owed-before "$OWED_ALL" 2>&1)"; c4=$?
@@ -1152,7 +1156,7 @@ YML
   else echo "SELFTEST FAIL: a current box read as stranded (rc=$c4)" >&2; echo "$out" >&2; rc=1; fi
 
   # ── 5. The docs-only tail: the row's own "4 later commits are docs/tooling" ─
-  echo "selftest 5/15: a docs-only tail past the box must NOT red (it deploys nothing)"
+  echo "selftest 5/17: a docs-only tail past the box must NOT red (it deploys nothing)"
   local c5=0
   set +e
   out="$("$0" converged --repo "$repo" --deploy-yml "$tmp/wf/deploy.yml" --served "$B" --tip "$D" --owed-before "$OWED_ALL" 2>&1)"; c5=$?
@@ -1164,7 +1168,7 @@ YML
   fi
 
   # ── 6/7. The torn-read guard, and the NEGATIVE ARM that it did not blind ──
-  echo "selftest 6/15: a relevant commit too NEW to be owed must not red (the torn-read guard)"
+  echo "selftest 6/17: a relevant commit too NEW to be owed must not red (the torn-read guard)"
   local c6=0
   set +e
   out="$("$0" converged --repo "$repo" --deploy-yml "$tmp/wf/deploy.yml" --served "$A" --tip "$B" --grace-seconds 86400 2>&1)"; c6=$?
@@ -1175,7 +1179,7 @@ YML
     echo "SELFTEST FAIL: the guard did not hold a too-new commit (rc=$c6)" >&2; echo "$out" >&2; rc=1
   fi
 
-  echo "selftest 7/15: NEGATIVE ARM — the guard must not blind the instrument"
+  echo "selftest 7/17: NEGATIVE ARM — the guard must not blind the instrument"
   # Same repo, same pair, cutoff moved past B's commit date: it is owed again.
   local c7=0 owed_at bct
   bct="$(st_git "$repo" show -s --format=%ct "$B")"
@@ -1190,7 +1194,7 @@ YML
   fi
 
   # ── 8. Diverged candidates have no safe survivor ──────────────────────────
-  echo "selftest 8/15: diverged candidates must REFUSE, never silently pick one"
+  echo "selftest 8/17: diverged candidates must REFUSE, never silently pick one"
   local c8=0
   st_git "$repo" checkout -q -b side "$A"
   E="$(st_commit "$repo" api/e.ex 'E: a divergent api change')"
@@ -1206,7 +1210,7 @@ YML
   fi
 
   # ── 9. Cannot-look is never a pass ────────────────────────────────────────
-  echo "selftest 9/15: an unresolvable sha and an unreadable filter must exit 2, never 0"
+  echo "selftest 9/17: an unresolvable sha and an unreadable filter must exit 2, never 0"
   local c9a=0 c9b=0
   set +e
   "$0" converged --repo "$repo" --deploy-yml "$tmp/wf/deploy.yml" --served deadbeefdeadbeef --tip "$B" --owed-before "$OWED_ALL" >/dev/null 2>&1; c9a=$?
@@ -1219,7 +1223,7 @@ YML
   fi
 
   # ── 10. per-target relevance: an api commit is the instance's debt, not cp's ─
-  echo "selftest 10/15: an api-only commit must strand the INSTANCE and NOT the control plane"
+  echo "selftest 10/17: an api-only commit must strand the INSTANCE and NOT the control plane"
   local c10a=0 c10b=0
   set +e
   out="$("$0" converged --repo "$repo" --deploy-yml "$tmp/wf/deploy.yml" --target instance \
@@ -1241,7 +1245,7 @@ YML
   fi
 
   # ── 11. the filter must come from the `changes` job and nowhere else ───────
-  echo "selftest 11/15: a decoy job's identical grep must not answer for a target"
+  echo "selftest 11/17: a decoy job's identical grep must not answer for a target"
   # The fixture's `decoy` job carries a filter matching api/, cloud/ AND docs/.
   # If the extractor were unscoped it would harvest that one, and the docs tail
   # of case 5 would start reading as a strand. Prove cp's filter is cloud-only.
@@ -1264,7 +1268,7 @@ YML
   fi
 
   # ── 12. A BROKEN RELEVANCE TEST MUST REFUSE, NOT CALL EVERYTHING IRRELEVANT ─
-  echo "selftest 12/15: an unusable filter must REFUSE, never resolve to nothing-to-deploy"
+  echo "selftest 12/17: an unusable filter must REFUSE, never resolve to nothing-to-deploy"
   # The direction matters more than the case. commit_is_relevant answers 0 for
   # relevant and 1 for not; ANY other status is the tool failing, and the caller
   # now treats >1 as a refusal rather than as "not relevant". Before that it read
@@ -1290,7 +1294,7 @@ YML
   fi
 
   # ── 13. A TOP-LEVEL BLOCK SCALAR MUST NOT ANSWER FOR THE `changes` JOB ─────
-  echo "selftest 13/15: a 2-space block-scalar body must not be read as the changes job"
+  echo "selftest 13/17: a 2-space block-scalar body must not be read as the changes job"
   # THE DEFEAT THIS CLOSES. extract_target_ere used to scan for
   # `/^  [a-zA-Z0-9_-]+:/` — a TEXT rule. `run-name: |` is a top-level block
   # scalar GitHub accepts, and its body is indented two spaces, so every line of
@@ -1349,7 +1353,7 @@ YML
   fi
 
   # ── 14. the api/test exclusion: relevance must SUBTRACT it ────────────────
-  echo "selftest 14/15: an api/test-only commit must NOT strand, while api/lib still does"
+  echo "selftest 14/17: an api/test-only commit must NOT strand, while api/lib still does"
   # Two filter files differing ONLY in the `- "!api/test/**"` line, and the same
   # commits run through both. The no-exclusion copy is the CONTROL: without it a
   # green here could mean the commits never reached the comparison at all.
@@ -1417,7 +1421,7 @@ YML
   fi
 
   # ── 15. the strand record: the age input adjudicate expires suppression on ─
-  echo "selftest 15/15: a STRANDED leg writes when the strand began, what it serves, and what is newest"
+  echo "selftest 15/17: a STRANDED leg writes when the strand began, what it serves, and what is newest"
   # task-a077f2e24350d3af. Served A, tip G14 (case 14's last commit): the
   # relevant commits A lacks run from B (oldest) to G14 (newest), with the docs
   # commits C, D between them. So the strand began at B's committer date, G14
@@ -1448,11 +1452,49 @@ YML
     echo "SELFTEST FAIL: a converged leg wrote a strand record (rc=$c15): $(cat "$tmp/strand2.rec")" >&2; rc=1
   fi
 
+  # An old topic branch lands on main in a merge with an old author date and a
+  # recent committer date. The merge's net change is the one the host owes.
+  local landing_repo="$tmp/landing" base side landing merge expected check_rc
+  mkdir -p "$landing_repo"
+  st_git "$landing_repo" init -q -b main
+  base="$(GIT_AUTHOR_DATE=2000-01-01T00:00:00Z GIT_COMMITTER_DATE=2000-01-01T00:00:00Z \
+    st_commit "$landing_repo" docs/base.md 'Base on main')"
+  st_git "$landing_repo" checkout -q -b old-topic
+  side="$(GIT_AUTHOR_DATE=2000-02-01T00:00:00Z GIT_COMMITTER_DATE=2000-02-01T00:00:00Z \
+    st_commit "$landing_repo" api/feature.ex 'Long-lived topic change')"
+  st_git "$landing_repo" checkout -q main
+  landing="$(epoch_to_iso "$(( $(date -u +%s) - 60 ))")"
+  GIT_AUTHOR_DATE=2000-02-01T00:00:00Z GIT_COMMITTER_DATE="$landing" \
+    st_git "$landing_repo" merge -q --no-ff -m 'Land the topic on main' "$side"
+  merge="$(st_git "$landing_repo" rev-parse HEAD)"
+
+  echo "selftest 16/17: a long-lived topic merged within the grace window is not owed yet"
+  check_rc=0
+  out="$("$0" converged --repo "$landing_repo" --deploy-yml "$tmp/wf/deploy.yml" \
+    --served "$base" --tip "$merge" --grace-seconds 900 2>&1)" || check_rc=$?
+  if [ "$check_rc" -eq 0 ] && [[ "$out" == *"1 too new to be owed yet"* ]]; then
+    echo "  ok: the merge is counted once and is still within grace"
+  else
+    echo "SELFTEST FAIL: recent merge reported incorrectly (rc=$check_rc)" >&2
+    echo "$out" >&2; rc=1
+  fi
+
+  echo "selftest 17/17: the same host is stranded after the grace window"
+  check_rc=0
+  expected="$landing $base $merge $merge"
+  out="$("$0" converged --repo "$landing_repo" --deploy-yml "$tmp/wf/deploy.yml" \
+    --served "$base" --tip "$merge" --grace-seconds 30 --emit-strand "$tmp/landing.rec" 2>&1)" || check_rc=$?
+  if [ "$check_rc" -eq 1 ] && [ "$(cat "$tmp/landing.rec" 2>/dev/null)" = "$expected" ]; then
+    echo "  ok: the strand begins at the merge's committer time"
+  else
+    echo "SELFTEST FAIL: missed or misdated a strand past grace (rc=$check_rc)" >&2
+    echo "$out" >&2; rc=1
+  fi
+
   rm -rf "$tmp"
   echo
   if [ "$rc" -eq 0 ]; then
-    echo "SELFTEST OK — ancestry beats wall clock, a real strand reds, and neither the docs tail"
-    echo "nor the torn-read guard can green a strand that is genuinely owed."
+    echo "SELFTEST OK — 17/17 arms passed."
   fi
   return "$rc"
 }

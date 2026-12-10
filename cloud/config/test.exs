@@ -70,6 +70,7 @@ config :barkpark_cloud, BarkparkCloud.Repo,
   username: "postgres",
   password: "postgres",
   hostname: "localhost",
+  port: String.to_integer(System.get_env("PGPORT", "5432")),
   database: "barkpark_cloud_test#{test_db_partition.suffix}",
   pool: Ecto.Adapters.SQL.Sandbox,
   pool_size: System.schedulers_online() * 2

@@ -23,6 +23,8 @@ defmodule BarkparkWeb.Components.Fields.DeskDatetime do
   use Phoenix.Component
   use Gettext, backend: BarkparkWeb.Gettext
 
+  alias BarkparkWeb.Components.Fields.DomId
+
   @doc "The field, from `FieldInputs.input/1`'s assigns."
   def datetime(%{field: %{"name" => name} = field} = assigns) do
     value = Map.get(assigns.editor_form || %{}, name, "")
@@ -45,7 +47,7 @@ defmodule BarkparkWeb.Components.Fields.DeskDatetime do
       <input type="hidden" name={"doc[#{@n}]"} value={@v} data-datetime-value phx-debounce="300" />
       <div id={"bp-dt-pick-#{@n}"} phx-update="ignore" class="bp-datetime-picker">
         <div class="datetime-box">
-          <input type="text" id={@n} class="form-input input" autocomplete="off" data-datetime-text aria-label={@label} aria-required={@required && "true"} />
+          <input type="text" id={DomId.desk_segment(@n)} class="form-input input" autocomplete="off" data-datetime-text aria-label={@label} aria-required={@required && "true"} />
           <button type="button" class="icon-btn" aria-label={gettext("Open calendar")} title={gettext("Select date")} aria-expanded="false" data-datetime-open>
             <svg width="25" height="25" viewBox="0 0 25 25" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linejoin="round" aria-hidden="true">
               <path d="M5.5 18.5H19.5V6.5H5.5V18.5Z" />

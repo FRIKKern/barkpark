@@ -34,6 +34,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { execFileSync } from "node:child_process";
+import { dumpChromeDom } from "../paper-editor/hosts/chrome-process.mjs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { homedir, tmpdir } from "node:os";
@@ -442,15 +443,15 @@ ${setup}
   return page.replace("</body>", `${scripts}</body>`);
 }
 
-function runPage(surface, scenario) {
+async function runPage(surface, scenario) {
   const file = join(TMP, `${scenario.name}-${surface}.html`);
   const screenshot = join(ARTIFACTS, `${scenario.name}-${surface}.png`);
   writeFileSync(file, pageFor(surface, scenario));
-  const dom = execFileSync(CHROME, [
-    "--headless", "--disable-gpu", "--no-sandbox", "--hide-scrollbars",
+  const dom = await dumpChromeDom(CHROME, [
+    "--disable-gpu", "--no-sandbox", "--hide-scrollbars",
     `--window-size=${scenario.width},${scenario.height}`,
-    "--virtual-time-budget=3500", `--screenshot=${screenshot}`, "--dump-dom", `file://${file}`,
-  ], { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], maxBuffer: 64 * 1024 * 1024 });
+    "--virtual-time-budget=3500", `--screenshot=${screenshot}`, `file://${file}`,
+  ], { maxBuffer: 64 * 1024 * 1024 });
   const marker = dom.match(/BP_PARITY_RESULT=(\{.*?\})<\/pre>/s);
   if (!marker) {
     const error = dom.match(/<pre id="parity-status">BP_PARITY_ERROR=(.*?)<\/pre>/s);
@@ -477,8 +478,8 @@ let failures = 0;
 let compared = 0;
 
 for (const scenario of SCENARIOS) {
-  const reader = runPage("reader", scenario);
-  const canvas = runPage("canvas", scenario);
+  const reader = await runPage("reader", scenario);
+  const canvas = await runPage("canvas", scenario);
   const differences = [];
   for (const { id } of FIXTURES) {
     const r = reader.cases[id];

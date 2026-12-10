@@ -6,8 +6,8 @@
 #
 # THE POINT OF THIS FILE IS THAT THE TARGET IS UNREACHABLE BY TRIGGER EDITS, and
 # that this is a MEASURABLE fact rather than an opinion. A check run is published
-# per JOB, not per workflow. The four required contexts live in four workflows,
-# and those four workflows publish a fixed number of jobs on every head whatever
+# per JOB, not per workflow. Each required context has its own workflow,
+# and those workflows publish a fixed number of jobs on every head whatever
 # the diff touches. That number is the FLOOR: no amount of moving advisory
 # workflows to `push: main` can go below it, because none of the movable
 # workflows are in it.
@@ -62,7 +62,7 @@ _D=$(cd "$_D" 2>/dev/null && pwd); _DEFAULT_ROOT="$(cd "$_D/.." && pwd)"
 REPO="${CPF_REPO:-FRIKKern/barkpark}"
 TARGET=20
 
-# The four workflows that publish a required context. DERIVED from the spec file,
+# The workflows that publish a required context. DERIVED from the spec file,
 # never typed: a hand-typed list is wrong the day the required set changes.
 required_workflows() {
   local root="${CPF_ROOT:-$_DEFAULT_ROOT}"
@@ -250,16 +250,22 @@ run_selftest() {
   _no(){ printf 'FAIL %-32s %s\n' "$1" "${2:-}"; fail=$((fail+1)); }
   bash -n "$_SELF" && _ok "parses" "bash -n clean" || _no "parses" "FAILED"
 
-  # QUIET ARM: against the real tree, the four required contexts must all map to a
-  # workflow file. This is the arm that reds if a required context is renamed or a
-  # required workflow is deleted — i.e. if the floor stops meaning what it says.
+  # QUIET ARM: pin the complete map of five required contexts in the real tree.
+  # A rename or deletion must fail even if the spec and workflow move together.
+  local expected
+  expected=$(printf '%s\t%s\n' \
+    barkdown-parity.yml 'Barkdown parity gate' \
+    cloud.yml 'Cloud gate' \
+    console-harness.yml 'Console gate' \
+    elixir.yml 'Elixir gate' \
+    pr-task-gate.yml 'PR references an active task')
   out=$(required_workflows 2>&1); rc=$?
-  local n; n=$(printf '%s\n' "$out" | grep -c . )
-  if [ $rc -eq 0 ] && [ "$n" -eq 4 ]; then _ok "QUIET: 4 required workflows" "$(printf '%s' "$out" | tr '\n' ' ')"
-  else _no "QUIET: 4 required workflows" "rc=$rc n=$n: $out"; fi
+  if [ "$rc" -eq 0 ] && [ "$out" = "$expected" ]; then
+    _ok "QUIET: 5 required workflows" "$(printf '%s' "$out" | tr '\n' ' ')"
+  else _no "QUIET: 5 required workflows" "rc=$rc: $out"; fi
 
   # RED ARM: a spec naming a context no workflow publishes must REFUSE, not
-  # silently map three of four and report a smaller floor. An under-counted floor
+  # silently skip the context and report a smaller floor. An under-counted floor
   # is exactly how "under 20" would be falsely declared reachable.
   tmp=$(mktemp -d) || return 4
   mkdir -p "$tmp/.github/workflows"
@@ -284,25 +290,29 @@ EOF
 
   # ── THE COMPLETENESS CONTROL, DRIVEN BOTH WAYS OFF FIXTURES ──────────────
   # This is the arm that would have caught the retracted "zero variance" claim in
-  # the header. The fixture map is deliberately the two-file shape, not the real
-  # four, so the arms exercise nothing but the predicate.
-  local rmap; rmap=$(printf 'cloud.yml\tCloud gate\nelixir.yml\tElixir gate\n')
+  # the header. Drive the predicate with the pinned map and synthetic run feeds.
 
-  # RED ARM: one required run mid-flight must be NAMED. Revert the `!= completed`
+  # RED ARM: both required runs mid-flight must be NAMED. Revert the `!= completed`
   # test in incomplete_required_runs and this arm goes silent — which is exactly
   # the state that read 22 instead of 26.
-  out=$(incomplete_required_runs "$rmap" '{"workflow_runs":[
+  out=$(incomplete_required_runs "$expected" '{"workflow_runs":[
+    {"path":".github/workflows/barkdown-parity.yml","status":"queued"},
     {"path":".github/workflows/cloud.yml","status":"completed"},
-    {"path":".github/workflows/elixir.yml","status":"in_progress"}]}')
-  if printf '%s' "$out" | grep -q '^elixir\.yml.in_progress$'; then
+    {"path":".github/workflows/console-harness.yml","status":"completed"},
+    {"path":".github/workflows/elixir.yml","status":"in_progress"},
+    {"path":".github/workflows/pr-task-gate.yml","status":"completed"}]}')
+  if [ "$out" = "$(printf 'barkdown-parity.yml\tqueued\nelixir.yml\tin_progress')" ]; then
     _ok "RED: in-flight required run named" "$out"
   else _no "RED: in-flight required run named" "got: [$out]"; fi
 
-  # QUIET ARM: the same shape with both concluded must print NOTHING. A control
+  # QUIET ARM: the same shape with all runs concluded must print NOTHING. A control
   # that fires on a healthy head is a control the fleet learns to ignore.
-  out=$(incomplete_required_runs "$rmap" '{"workflow_runs":[
+  out=$(incomplete_required_runs "$expected" '{"workflow_runs":[
+    {"path":".github/workflows/barkdown-parity.yml","status":"completed"},
     {"path":".github/workflows/cloud.yml","status":"completed"},
-    {"path":".github/workflows/elixir.yml","status":"completed"}]}')
+    {"path":".github/workflows/console-harness.yml","status":"completed"},
+    {"path":".github/workflows/elixir.yml","status":"completed"},
+    {"path":".github/workflows/pr-task-gate.yml","status":"completed"}]}')
   if [ -z "$out" ]; then _ok "QUIET: all concluded is silent" "no rows"
   else _no "QUIET: all concluded is silent" "got: [$out]"; fi
 
@@ -310,9 +320,12 @@ EOF
   # the floor (it is never summed into it), so it must NOT refuse. Without this
   # arm the predicate could be `status != completed` over ALL runs and both arms
   # above would still pass, while the script refused on nearly every live head.
-  out=$(incomplete_required_runs "$rmap" '{"workflow_runs":[
+  out=$(incomplete_required_runs "$expected" '{"workflow_runs":[
+    {"path":".github/workflows/barkdown-parity.yml","status":"completed"},
     {"path":".github/workflows/cloud.yml","status":"completed"},
+    {"path":".github/workflows/console-harness.yml","status":"completed"},
     {"path":".github/workflows/elixir.yml","status":"completed"},
+    {"path":".github/workflows/pr-task-gate.yml","status":"completed"},
     {"path":".github/workflows/doc-gates.yml","status":"in_progress"}]}')
   if [ -z "$out" ]; then _ok "CONTROL: advisory in-flight ignored" "no rows"
   else _no "CONTROL: advisory in-flight ignored" "got: [$out]"; fi

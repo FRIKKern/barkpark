@@ -20,7 +20,7 @@
 # sent, is the guard of record.
 #
 # The SAML exception permits only `__Host-bp_saml_bind` over HTTPS, with
-# Secure, HttpOnly, Path=/, SameSite=Lax, no Domain and a 60-second lifetime
+# Secure, HttpOnly, Path=/, SameSite=Lax, no Domain and a 300-second lifetime
 # (Max-Age=0 to clear it). Plain HTTP uses `bp_saml_bind` without Secure.
 #
 # THE SCRIPT EXCEPTION. The vendored Phoenix LiveView client
@@ -92,7 +92,7 @@ saml_cookie_definition() {
        http_only: true,
        path: "/",
        same_site: "Lax",
-       max_age: Barkpark.Sso.Flow.saml_finish_ttl_seconds()
+       max_age: Barkpark.Sso.Flow.saml_request_ttl_seconds()
      ]}
   end
 ELIXIR
@@ -147,7 +147,7 @@ check() {
   [ -f "$ep" ] || { echo "cookie-scope-check: $ep is missing — REFUSING." >&2; exit 3; }
 
   # Strip header reads and deletes before checking for cookie writes. Allow
-  # each pinned line once, in its expected file. Rule 3 checks the full bodies.
+  # the pinned lines in their expected files. Rule 3 checks the full bodies.
   out="$(hits "$lib" "put_resp_cookie|[Ss][Ee][Tt]-[Cc][Oo][Oo][Kk][Ii][Ee]|$SAML_COOKIE_HELPERS" \
     | sed -E 's/(delete|get)_resp_header[(][^()]*[)]//g' \
     | grep -iE "^[^:]*:[^:]*:.*(put_resp_cookie|set-cookie|$SAML_COOKIE_HELPERS)" \
@@ -157,12 +157,12 @@ check() {
           allowed[ep, "def clear_saml_binding_cookie(conn) do"] = 1
           allowed[ep, "Plug.Conn.put_resp_cookie(conn, name, value, opts)"] = 1
           allowed[ep, "Plug.Conn.put_resp_cookie(conn, name, \"\", Keyword.put(opts, :max_age, 0))"] = 1
-          allowed[controller, "|> Endpoint.put_saml_binding_cookie(binding)"] = 1
+          allowed[controller, "|> Endpoint.put_saml_binding_cookie(binding)"] = 2
           allowed[controller, "|> Endpoint.clear_saml_binding_cookie()"] = 1
         }
         {
           line = $0; sub(/^[^:]*:[^:]*:/, "", line)
-          if (($1, line) in allowed && !seen[$1, line]++) next
+          if (seen[$1, line]++ < allowed[$1, line]) next
           print
         }
       ' || true)"
@@ -283,6 +283,11 @@ EP
   } >"$tmp/lib/barkpark_web/endpoint.ex"
   cat >"$tmp/lib/$SAML_CONTROLLER_REL" <<'CONTROLLER'
 defmodule Fake.SamlController do
+  def start(conn, binding) do
+    conn
+    |> Endpoint.put_saml_binding_cookie(binding)
+  end
+
   def acs(conn, binding) do
     conn
     |> Endpoint.put_saml_binding_cookie(binding)
@@ -376,8 +381,9 @@ end' "a hand-written set-cookie header"
 
   cp "$tmp/lib/$SAML_CONTROLLER_REL" "$tmp/saml.bak"
   for write in '|> Endpoint.put_saml_binding_cookie("__Host-other", binding)' \
-    '|> Plug.Conn.put_resp_cookie("__Host-other", binding, path: "/")'; do
-    awk -v write="$write" '/Endpoint[.]put_saml_binding_cookie/ {print "    " write} {print}' \
+    '|> Plug.Conn.put_resp_cookie("__Host-other", binding, path: "/")' \
+    '|> Endpoint.put_saml_binding_cookie(binding)'; do
+    awk -v write="$write" '/Endpoint[.]put_saml_binding_cookie/ && !planted++ {print "    " write} {print}' \
       "$tmp/saml.bak" >"$tmp/lib/$SAML_CONTROLLER_REL"
     set +e
     COOKIE_SCOPE_LIBDIR="$tmp/lib" COOKIE_SCOPE_JSDIRS="$tmp/js:$tmp/js/priv/static/assets" bash "$0" >/dev/null 2>&1; rc=$?

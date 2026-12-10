@@ -26,6 +26,8 @@ defmodule BarkparkWeb.StudioTokenController do
   """
   use BarkparkWeb, :controller
 
+  plug(BarkparkWeb.Plugs.RefuseScopedAdminToken when action == :create)
+
   alias Barkpark.{Auth, Tenancy}
   alias Barkpark.Auth.ApiToken
   alias Barkpark.Tenancy.Auth, as: TenancyAuth

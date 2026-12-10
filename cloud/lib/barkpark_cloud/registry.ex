@@ -39,6 +39,7 @@ defmodule BarkparkCloud.Registry do
   alias BarkparkCloud.Registry.{
     AgentEvent,
     AgentToken,
+    AppTokenWorkspace,
     Barkpark,
     Deployment,
     DomainVerification,
@@ -5190,16 +5191,16 @@ defmodule BarkparkCloud.Registry do
 
   Errors: `:suspended` (the billing verdict — checked FIRST, before the admin
   token is decrypted), `:not_live` (no `url` yet — still provisioning/failed),
-  `:no_admin_token` (row never got one; mirrors `/credentials`),
-  `:decrypt_failed` (tampered ciphertext, fail-closed),
-  `:app_token_unsupported` (the instance 404s the mint route — a pre-exchange
-  server, charter D8; the client falls back to manual token paste),
+  `:no_admin_token` (row never got one; mirrors `/credentials`), `:decrypt_failed`
+  (tampered ciphertext, fail-closed), `:app_token_unsupported` (the box 404s the
+  route, D8, or a member-only `opts[:workspace]` hits a box without
+  `/app-tokens/member`: `AppTokenWorkspace`),
   `:instance_error` (the instance call failed or returned a non-token).
 
   Transport is the same swappable `:studio_link_http_client` seam
   `mint_studio_link/2` uses (tests wire `StudioLinkFakeHttpClient`).
   """
-  @spec mint_app_token(Barkpark.t(), String.t()) ::
+  @spec mint_app_token(Barkpark.t(), String.t(), keyword()) ::
           {:ok,
            %{
              token: String.t(),
@@ -5213,17 +5214,22 @@ defmodule BarkparkCloud.Registry do
              | :no_admin_token
              | :decrypt_failed
              | :app_token_unsupported
+             | :workspace_refused
              | :instance_error}
+  def mint_app_token(barkpark, user_email, opts \\ [])
+
   # cch-w54-s2 — the strictly-worse sibling of the studio-link hole, and the
   # reason gating studio-link alone was refused: this token is DURABLE
   # (read+write+chat, long expiry) and member-reachable, so one mint through a
   # suspended box outlives the suspension entirely. Same physics as the clause
   # above: boolean-keyed, above the working clause, so the refusal beats
   # reveal_admin_token/1 and the instance is never called.
-  def mint_app_token(%Barkpark{suspended: true}, _user_email), do: {:error, :suspended}
+  def mint_app_token(%Barkpark{suspended: true}, _user_email, _opts), do: {:error, :suspended}
 
-  def mint_app_token(%Barkpark{url: url} = bp, user_email)
+  def mint_app_token(%Barkpark{url: url} = bp, user_email, opts)
       when is_binary(url) and url != "" and is_binary(user_email) and user_email != "" do
+    member_only? = AppTokenWorkspace.member_workspace(bp, opts) != nil
+
     case reveal_admin_token(bp) do
       {:ok, nil} ->
         {:error, :no_admin_token}
@@ -5235,16 +5241,13 @@ defmodule BarkparkCloud.Registry do
         base = String.trim_trailing(url, "/")
 
         body =
-          Jason.encode!(%{
-            email: user_email,
-            workspace: bp.bootstrap_workspace,
-            permissions: @app_token_permissions,
-            label: "app:" <> user_email
-          })
+          Jason.encode!(AppTokenWorkspace.mint_body(bp, user_email, @app_token_permissions, opts))
+
+        path = if member_only?, do: "/v1/auth/app-tokens/member", else: "/v1/auth/app-tokens"
 
         request = %{
           method: :post,
-          url: base <> "/v1/auth/app-tokens",
+          url: base <> path,
           headers: [
             {"Authorization", "Bearer " <> admin_token},
             {"Accept", "application/json"},
@@ -5257,22 +5260,19 @@ defmodule BarkparkCloud.Registry do
           {:ok, %{status: 201, body: body}} ->
             case Jason.decode(body) do
               {:ok, %{"token" => token} = decoded} when is_binary(token) and token != "" ->
-                {:ok,
-                 %{
-                   token: token,
-                   workspace_id: decoded["workspace_id"],
-                   permissions: decoded["permissions"] || @app_token_permissions,
-                   expires_at: decoded["expires_at"]
-                 }}
+                AppTokenWorkspace.relay(bp, decoded, member_only?, @app_token_permissions)
 
               _ ->
                 {:error, :instance_error}
             end
 
-          # A pre-exchange instance has no /v1/auth/app-tokens route: Phoenix
-          # 404s. That is capability absence, not an outage (charter D8).
+          # No /v1/auth/app-tokens route (pre-exchange) or no /member one
+          # (pre-#36383): Phoenix 404s. Capability absence, not an outage (D8).
           {:ok, %{status: 404}} ->
             {:error, :app_token_unsupported}
+
+          {:ok, %{status: 422}} when member_only? ->
+            {:error, :workspace_refused}
 
           _ ->
             {:error, :instance_error}
@@ -5280,7 +5280,7 @@ defmodule BarkparkCloud.Registry do
     end
   end
 
-  def mint_app_token(_, _), do: {:error, :not_live}
+  def mint_app_token(_, _, _), do: {:error, :not_live}
 
   @doc """
   Revoke app token(s) on a live instance using the STORED admin credential —

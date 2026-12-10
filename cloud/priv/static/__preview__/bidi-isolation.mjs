@@ -75,9 +75,8 @@
 
 import vm from "node:vm";
 import fs from "node:fs";
-import os from "node:os";
 import path from "node:path";
-import { spawn } from "node:child_process";
+import { chromeProfile, closeChrome, spawnChrome } from "./chrome-process.mjs";
 import { fileURLToPath } from "node:url";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -261,12 +260,12 @@ function findChrome() {
 }
 
 function launch(bin, profile) {
-  const child = spawn(bin, [
+  const child = spawnChrome(bin, [
     "--headless=new", "--disable-gpu", "--no-sandbox", "--disable-dev-shm-usage",
     "--no-first-run", "--no-default-browser-check", "--disable-extensions",
     "--disable-background-networking", "--hide-scrollbars",
-    `--user-data-dir=${profile}`, "--remote-debugging-pipe", "about:blank",
-  ], { stdio: ["ignore", "ignore", "ignore", "pipe", "pipe"] });
+    "--remote-debugging-pipe", "about:blank",
+  ], { profile, stdio: ["ignore", "ignore", "ignore", "pipe", "pipe"] });
   const toChrome = child.stdio[3], fromChrome = child.stdio[4];
   let seq = 0, buf = "";
   const pending = new Map();
@@ -396,16 +395,12 @@ async function main() {
   const html = `<!doctype html><html lang="en" data-theme="light" data-bp-theme="evergreen"><head><meta charset="utf-8">` +
     `<style>${css}</style><style>body{width:1800px} section{margin:8px 0} /* the invite card is a narrow centred card; its copy wraps at the card width, and a wrapped host cannot be read as one line. Width only — nothing bidi. */ .invite-wrap,.invite-card{max-width:none;width:1700px}</style></head><body>${sections}</body></html>`;
 
-  const profile = fs.mkdtempSync(path.join(os.tmpdir(), "bidi-iso-"));
+  const profile = chromeProfile("bidi-iso-");
   const page = path.join(profile, "page.html");
-  fs.writeFileSync(page, html);
   const { child, send } = launch(bin, profile);
-  const cleanup = () => {
-    try { child.kill("SIGKILL"); } catch { /* gone */ }
-    try { fs.rmSync(profile, { recursive: true, force: true }); } catch { /* best effort */ }
-  };
   let results;
   try {
+    fs.writeFileSync(page, html);
     const { targetId } = await send("Target.createTarget", { url: "about:blank" });
     const { sessionId } = await send("Target.attachToTarget", { targetId, flatten: true });
     await send("Page.enable", {}, sessionId);
@@ -423,7 +418,7 @@ async function main() {
     const ua = await send("Browser.getVersion");
     results = { browser: ua.product, rows: CASES.map((c, i) => ({ host: c.host, label: c.label, control: !!c.control, ...judge(c, r.result.value[i]) })) };
   } finally {
-    cleanup();
+    await closeChrome(child);
   }
 
   if (JSON_OUT) {

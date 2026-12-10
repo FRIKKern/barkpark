@@ -149,9 +149,9 @@
 import http from "node:http";
 import net from "node:net";
 import fs from "node:fs";
-import os from "node:os";
 import path from "node:path";
 import { spawn } from "node:child_process";
+import { chromeProfile, closeChrome, spawnChrome } from "./chrome-process.mjs";
 import { fileURLToPath } from "node:url";
 import { SCENARIOS } from "./scenarios.mjs";
 import { BRINGUP_ATTEMPTS, bringUpChrome, captureStderr } from "./bringup-retry.mjs";
@@ -410,7 +410,6 @@ async function main() {
   }
 
   const port = Number(process.env.PORT || (await freePort()));
-  let profile = null;
   const t0 = Date.now();
 
   let server = null;
@@ -442,9 +441,8 @@ async function main() {
         );
       }
     };
-    await reap(chrome, "chrome");
+    await closeChrome(chrome);
     await reap(server, "serve.mjs");
-    if (profile) { try { fs.rmSync(profile, { recursive: true, force: true }); } catch { /* best effort */ } }
     teardownMs = Date.now() - td0;
   };
 
@@ -496,10 +494,10 @@ async function main() {
     const brought = await bringUpChrome({
       label: "hashchange-wiring",
       attempts: BRINGUP_ATTEMPTS,
-      newProfile: () => fs.mkdtempSync(path.join(os.tmpdir(), "hashchange-wiring-")),
+      newProfile: () => chromeProfile("hashchange-wiring-"),
       launch: (dir) => {
         attemptSpawnError = null;
-        const child = spawn(
+        const child = spawnChrome(
           chromeBin,
           [
             "--headless=new",
@@ -510,12 +508,11 @@ async function main() {
             "--no-default-browser-check",
             "--disable-extensions",
             "--disable-background-networking",
-            `--user-data-dir=${dir}`,
             `--window-size=${VIEW_W},${VIEW_H}`,
             "--remote-debugging-port=0",
             "about:blank",
           ],
-          { stdio: ["ignore", "ignore", "pipe"] },
+          { profile: dir, stdio: ["ignore", "ignore", "pipe"] },
         );
         child.on("error", (e) => { attemptSpawnError = e; });
         return { child, readStderr: captureStderr(child) };
@@ -535,10 +532,7 @@ async function main() {
         }
         return null;
       },
-      abandon: async ({ profile: dir, child }) => {
-        if (child && child.pid != null) { try { child.kill("SIGKILL"); } catch { /* already gone */ } }
-        try { fs.rmSync(dir, { recursive: true, force: true }); } catch { /* best effort */ }
-      },
+      abandon: ({ child }) => closeChrome(child),
       log: (s) => process.stderr.write(s),
     }).catch((err) => (err && err.refused ? { refusal: err } : Promise.reject(err)));
 
@@ -550,7 +544,6 @@ async function main() {
       ]);
     }
     chrome = brought.child;
-    profile = brought.profile;
 
     const version = await (await fetch(`http://127.0.0.1:${brought.devPort}/json/version`)).json();
     process.stdout.write(`>> ${version.Browser} · node ${process.version}\n`);

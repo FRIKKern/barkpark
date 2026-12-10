@@ -345,7 +345,7 @@ defmodule Barkpark.Content.LifecycleTest do
       result =
         Repo.transaction(fn ->
           Content.write_and_publish(id, "paper", @dataset, [], fn ->
-            Content.create_document("paper", %{"doc_id" => id, "title" => "P"}, @dataset)
+            Writer.build_document("paper", %{"doc_id" => id, "title" => "P"}, @dataset)
           end)
         end)
 

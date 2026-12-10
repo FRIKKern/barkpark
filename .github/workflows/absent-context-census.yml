@@ -54,9 +54,8 @@
 # (PR #18045, head b1990da86, 2026-09-13) lasted TWO HOURS, so no cron in
 # this repository can promise to see it. Two legs below can.
 #
-# THE EVENT LEG — `workflow_run: completed` on the four workflows that
-# produce the committed required set (elixir, cloud, console-harness,
-# pr-task-gate). Every census reads EVERY open head live, so any one
+# THE EVENT LEG — `workflow_run: completed` on the workflows that
+# produce the committed required set. Every census reads EVERY open head live, so any one
 # completion anywhere re-censuses all of them; the event is a doorbell, never
 # a payload. The test derives the list from .github/required-checks.json, so
 # the list cannot drift from the spec: a new context there reds the harness
@@ -160,7 +159,7 @@ on:
   # never the triggering run's), so its check runs render on main commits and
   # on no pull-request head: reason 2 below still holds.
   workflow_run:
-    workflows: [elixir, cloud, console-harness, pr-task-gate]
+    workflows: [Barkdown parity, elixir, cloud, console-harness, pr-task-gate]
     types: [completed]
   # Also the RE-ARM's door: the cadence job dispatches this file on main.
   workflow_dispatch:
