@@ -79,7 +79,23 @@ sh('tar', ['-xjf', tarball, '-C', work]);
 const src = path.join(work, `postgresql-${version}`);
 const jobs = String(Math.max(2, os.cpus().length - 1));
 const under = dir => fs.readdirSync(dir, { withFileTypes: true }).flatMap(entry => entry.isDirectory() ? under(path.join(dir, entry.name)) : entry.isFile() ? [path.join(dir, entry.name)] : []);
-const common = ['--without-icu', '--with-openssl', '--without-zstd', '--without-lz4', '--disable-nls', `--prefix=${out}`];
+// pgcrypto needs OpenSSL, and zlib is part of the system library set.
+// The launcher uses psql -c, which needs neither readline nor libedit.
+const configureArgs = [
+  '--with-ssl=openssl',
+  '--with-zlib',
+  '--without-icu',
+  '--without-readline',
+  '--without-zstd',
+  '--without-lz4',
+  '--disable-nls',
+  `--prefix=${out}`,
+];
+const configure = (env, extraArgs = []) => {
+  const args = [...configureArgs, ...extraArgs];
+  console.log('Postgres configure arguments:', args.join(' '));
+  sh('./configure', args, { cwd: src, env });
+};
 let opensslVersion, extra = {};
 
 if (process.platform === 'darwin') {
@@ -91,7 +107,7 @@ if (process.platform === 'darwin') {
   fs.symlinkSync(path.join(openssl, 'include'), path.join(staticSsl, 'include'));
   const deploymentTarget = execFileSync('sw_vers', ['-productVersion'], { encoding: 'utf8' }).trim().split('.')[0] + '.0';
   const env = { ...process.env, PATH: '/usr/bin:/bin:/usr/sbin:/sbin', CFLAGS: '-O2', MACOSX_DEPLOYMENT_TARGET: deploymentTarget };
-  sh('./configure', [...common, '--with-libedit-preferred', `--with-includes=${path.join(staticSsl, 'include')}`, `--with-libraries=${path.join(staticSsl, 'lib')}`], { cwd: src, env });
+  configure(env, [`--with-includes=${path.join(staticSsl, 'include')}`, `--with-libraries=${path.join(staticSsl, 'lib')}`]);
   // libpq checks that it references nothing that exits the process. A statically linked
   // OpenSSL brings atexit and pthread_exit with it; those two are OpenSSL's, not libpq's.
   const makefile = path.join(src, 'src', 'interfaces', 'libpq', 'Makefile'), text = fs.readFileSync(makefile, 'utf8'), guard = 'grep -v __cxa_atexit | grep exit';
@@ -120,9 +136,7 @@ if (process.platform === 'darwin') {
   extra = { deploymentTarget, opensslLinkage: 'static' };
 } else {
   const env = { ...process.env, CFLAGS: '-O2' };
-  // No readline: psql runs only with -c for the launcher, and readline would be one
-  // more system library the folder needs.
-  sh('./configure', [...common, '--without-readline'], { cwd: src, env });
+  configure(env);
   // rpathdir is what Postgres's makefiles place after -Wl,-rpath, inside single quotes,
   // so $ORIGIN reaches the linker unexpanded and each program finds lib/ beside it.
   const rpath = 'rpathdir=$$ORIGIN/../lib';
