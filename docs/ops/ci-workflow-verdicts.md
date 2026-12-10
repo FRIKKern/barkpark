@@ -116,6 +116,13 @@ a paths-filtered leaf job name** — one that emits no check run on a filtered-o
 `bash scripts/recut-vendor-tarballs.sh`, then commit the re-cut `templates/*/vendor/*.tgz` and
 `templates/VENDOR-STAMP.json` **in the same PR**. A lane fenced out of `templates/**` cannot green it.
 
+## Release workflows updated 2026-12-10
+
+| workflow | venue now | owner |
+|---|---|---|
+| `cli-release-cadence.yml` | Daily at 09:14 UTC and manual dispatch. A red reports that the CLI needs a new release tag. | cli |
+| `engine-release.yml` | Manual dispatch and main pushes that change `scripts/engine/**` or the workflow, which pins Postgres. Builds and boots release artifacts. | cli |
+
 ## The three that need words
 
 **`required-checks-drift` — MOVE, in flight as #15663.** ~3,500 job-minutes across 1,227 PR runs for

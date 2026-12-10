@@ -5,17 +5,8 @@ name: cli-release-cadence
 # tag includes those changes.
 
 on:
-  push:
-    branches: [main]
-    paths:
-      - "internal/cli/setup/assets/**"
-      - "scripts/cli-release-cadence-gate.sh"
-      - "scripts/install-cli.sh"
-      - "scripts/install-cli.ps1"
-      - ".github/workflows/cli-release.yml"
-      - ".github/workflows/cli-release-cadence.yml"
   schedule:
-    - cron: "14 9 * * 4"
+    - cron: "14 9 * * *"
   workflow_dispatch:
 
 permissions:
@@ -23,8 +14,6 @@ permissions:
 
 concurrency:
   group: cli-release-cadence-${{ github.ref == 'refs/heads/main' && github.sha || github.ref }}
-  # NEVER a literal `true`: on push-to-main that self-cancels the gate dark
-  # exactly when main is moving fastest.
   cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 jobs:
