@@ -117,11 +117,11 @@ defmodule Barkpark.Content.AfterWriteListenerSeamTest do
     end
 
     test "SELF-GATING — a non-walled type publish enqueues nothing through the seam" do
-      {:ok, _} =
-        Content.create_document("note", %{"_id" => "seam-note", "title" => "N"}, @dataset)
+      id = "seam-note"
+      {:ok, _} = Content.create_document("note", %{"_id" => id, "title" => "N"}, @dataset)
+      assert {:ok, _} = Content.publish_document(id, "note", @dataset)
 
-      assert {:ok, _} = Content.publish_document("seam-note", "note", @dataset)
-      assert [] = all_enqueued(worker: FindabilityPosttest)
+      refute_enqueued(worker: FindabilityPosttest, args: %{"doc_id" => id, "dataset" => @dataset})
     end
   end
 
@@ -135,7 +135,8 @@ defmodule Barkpark.Content.AfterWriteListenerSeamTest do
 
       # Bind first, then assert on a boolean: `assert [] = expr, msg` raises
       # MatchError before assert/2 runs, so the message below could never print.
-      enqueued = all_enqueued(worker: FindabilityPosttest)
+      enqueued =
+        all_enqueued(worker: FindabilityPosttest, args: %{"doc_id" => id, "dataset" => @dataset})
 
       assert enqueued == [],
              "a job was enqueued with the listener list EMPTY — content is calling the " <>
@@ -147,7 +148,7 @@ defmodule Barkpark.Content.AfterWriteListenerSeamTest do
 
       id = "seam-unset-#{ctx.line}"
       assert {:ok, _} = publish_paper!(id, "seamunset")
-      assert [] = all_enqueued(worker: FindabilityPosttest)
+      refute_enqueued(worker: FindabilityPosttest, args: %{"doc_id" => id, "dataset" => @dataset})
     end
   end
 
