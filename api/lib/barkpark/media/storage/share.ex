@@ -146,7 +146,10 @@ defmodule Barkpark.Media.Storage.Share do
   # (task-e867294fdbcf6f55). Check the seat before writing. Keep the draft
   # write in the publish transaction so a publish refusal rolls back the token.
   defp write_share_link(%Document{doc_id: doc_id}, attrs, dataset, opts) do
-    write_opts = write_opts(opts)
+    write_opts =
+      opts
+      |> Keyword.take([:workspace_id, :project_id, :caller_context])
+      |> Keyword.put(:source, :api)
 
     if DraftId.draft?(doc_id) do
       Content.upsert_document(@collection_type, attrs, dataset, write_opts)
@@ -157,14 +160,6 @@ defmodule Barkpark.Media.Storage.Share do
         end)
       end
     end
-  end
-
-  # `:caller_context` rides along so the follow-on publish's own seat gate
-  # sees the caller too (it passed a context-less write before).
-  defp write_opts(opts) do
-    opts
-    |> Keyword.take([:workspace_id, :project_id, :caller_context])
-    |> Keyword.put(:source, :api)
   end
 
   defp generate_token do

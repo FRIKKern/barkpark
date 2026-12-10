@@ -114,7 +114,7 @@ defmodule Barkpark.Content.Lifecycle do
                   draft.doc_id,
                   type,
                   dataset,
-                  Keyword.put(opts, :implicit_patch, true)
+                  [implicit_patch: true] ++ opts
                 )
               end
 

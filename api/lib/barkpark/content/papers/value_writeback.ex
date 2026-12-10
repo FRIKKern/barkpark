@@ -161,10 +161,12 @@ defmodule Barkpark.Content.Papers.ValueWriteback do
       # C083: the patch, the propagated publish and the provenance revision are one
       # admitted write; a hold refuses before the first of them.
       Door.admit(fn ->
-        mutation_opts = publish_with_patch(info, dataset, opts)
-
         with {:ok, {_tx_id, _results}} <-
-               Content.apply_mutations([mutation], dataset, mutation_opts) do
+               Content.apply_mutations(
+                 [mutation],
+                 dataset,
+                 publish_with_patch(info, dataset, opts) ++ opts
+               ) do
           tap_provenance_revision(info.doc_id, info.type, dataset, opts)
           {:ok, %{doc_id: info.doc_id, type: info.type, impact: info.impact}}
         end
@@ -340,23 +342,28 @@ defmodule Barkpark.Content.Papers.ValueWriteback do
   # rolls back the patch, even when it updated a pre-existing draft.
   defp publish_with_patch(%{doc_id: doc_id, type: type}, dataset, opts) do
     if DraftId.draft?(doc_id) do
-      opts
+      []
     else
-      publish_opts = Keyword.merge(opts, implicit_patch: true, defer_duplicate_discard: true)
-
-      Keyword.put(opts, :after_mutations, fn
-        [%{id: written_id}] when is_binary(written_id) ->
-          # A published-first patch already published the row.
-          if DraftId.draft?(written_id) do
-            case Content.publish_document(doc_id, type, dataset, publish_opts) do
-              {:ok, _} -> :ok
-              {:error, reason} -> Repo.rollback({:publish_failed, reason})
+      [
+        after_mutations: fn
+          [%{id: written_id}] when is_binary(written_id) ->
+            # A published-first patch already published the row.
+            if DraftId.draft?(written_id) do
+              case Content.publish_document(
+                     doc_id,
+                     type,
+                     dataset,
+                     [implicit_patch: true, defer_duplicate_discard: true] ++ opts
+                   ) do
+                {:ok, _} -> :ok
+                {:error, reason} -> Repo.rollback({:publish_failed, reason})
+              end
             end
-          end
 
-        _ ->
-          :ok
-      end)
+          _ ->
+            :ok
+        end
+      ]
     end
   end
 
