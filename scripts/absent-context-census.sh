@@ -149,7 +149,7 @@
 #   scripts/absent-context-census.sh --fixtures <dir> --now <iso>   # hermetic
 #
 # HERMETIC MODE reads these files from --fixtures and touches no network:
-#   prs.json              gh pr list --json number,headRefOid,updatedAt
+#   prs.json              gh pr list --json number,headRefOid,updatedAt,mergeable,title,isDraft,author,createdAt
 #   checkruns-<sha>.json  repos/:o/:r/commits/<sha>/check-runs
 #   runs-<sha>.json       repos/:o/:r/actions/runs?head_sha=<sha>
 #   jobs-<run id>.json    repos/:o/:r/actions/runs/<id>/jobs
@@ -379,13 +379,35 @@ fixture() { # <name> — path, or empty if absent
 # absence of the field can only make the census LOUDER, never quieter.
 read_open_prs() {
   local f
-  if [ -n "$FIXTURES" ]; then
-    f="$(fixture prs.json)" || { warn "fixtures mode: missing prs.json"; return 1; }
-    jq -c '.[] | {number, sha: .headRefOid, updated_at: .updatedAt, mergeable: (.mergeable // "UNKNOWN")}' "$f"
+  {
+    if [ -n "$FIXTURES" ]; then
+      f="$(fixture prs.json)" || { warn "fixtures mode: missing prs.json"; return 1; }
+      cat "$f"
+    else
+      gh pr list --repo "$REPO" --state open --limit 100 \
+        --json number,headRefOid,updatedAt,mergeable,title,isDraft,author,createdAt 2>/dev/null
+    fi
+  } | jq -c '.[] | {number, sha: .headRefOid, updated_at: .updatedAt,
+    mergeable: (.mergeable // "UNKNOWN"), title, isDraft, author: .author.login, createdAt}'
+}
+
+parked_class() { # <pr row>
+  local row="$1" created_at created
+  if [ "$(jq -r '.isDraft' <<<"$row")" = "true" ]; then
+    echo DRAFT
+  elif [[ "$(jq -r '.title // empty' <<<"$row")" == HOLD* ]]; then
+    echo HOLD
   else
-    gh pr list --repo "$REPO" --state open --limit 100 \
-      --json number,headRefOid,updatedAt,mergeable 2>/dev/null \
-      | jq -c '.[] | {number, sha: .headRefOid, updated_at: .updatedAt, mergeable: (.mergeable // "UNKNOWN")}'
+    case "$(jq -r '.author // empty' <<<"$row")" in
+      app/dependabot|'dependabot[bot]')
+        created_at="$(jq -r '.createdAt // empty' <<<"$row")"
+        if [[ "$created_at" == ????-??-??T??:??:??Z ]] \
+           && created="$(iso_to_epoch "$created_at")" \
+           && [ "$((NOW_EPOCH - created))" -gt "$((7 * 24 * 3600))" ]; then
+          echo DEPENDABOT_OLDER_THAN_7_DAYS
+        fi
+        ;;
+    esac
   fi
 }
 
@@ -667,8 +689,8 @@ class_remedy() { # <class>
   esac
 }
 
-census_head() { # <sha> <label> <pr-updated-at> <mergeable>
-  local sha="$1" label="$2" mergeable="${4:-UNKNOWN}"
+census_head() { # <sha> <label> <pr-updated-at> <mergeable> [parked class]
+  local sha="$1" label="$2" mergeable="${4:-UNKNOWN}" parked="${5:-}"
   local checks runs names oldest_queued anchor anchor_label
 
   if ! checks="$(read_check_runs "$sha")"; then
@@ -845,6 +867,7 @@ census_head() { # <sha> <label> <pr-updated-at> <mergeable>
         [ "$class" = "UNDISPATCHED_YOUNG" ] && UNDISPATCHED_YOUNG_ROWS=$((UNDISPATCHED_YOUNG_ROWS + 1))
         ;;
       *)
+        [ -z "$parked" ] || continue
         say "ABSENT   $label  head $sha"
         say "         context \"$ctx\" renders nowhere on this head"
         say "         class   $class"
@@ -930,11 +953,16 @@ else
     else
       LIVE_HEADS="$LIVE_HEADS $(jq -r '.sha' <<<"$row")"
     fi
+    pr_label="PR #$(jq -r '.number' <<<"$row")"
+    parked="$(parked_class "$row")"
+    if [ -n "$parked" ]; then
+      say "NOTICE   $pr_label  class $parked — required-context absences are advisory"
+    fi
     census_head \
       "$(jq -r '.sha' <<<"$row")" \
-      "PR #$(jq -r '.number' <<<"$row")" \
+      "$pr_label" \
       "$(jq -r '.updated_at' <<<"$row")" \
-      "$(jq -r '.mergeable // "UNKNOWN"' <<<"$row")"
+      "$(jq -r '.mergeable // "UNKNOWN"' <<<"$row")" "$parked"
   done <<<"$PRS"
   MAIN_HEAD="$(read_main_head)" || MAIN_HEAD=""
   if [ -n "$MAIN_HEAD" ]; then
@@ -1091,7 +1119,7 @@ fi
 if [ "$ABSENT_ROWS" -gt 0 ]; then
   say "VERDICT  absence limb : SCREAM — $ABSENT_ROWS required context(s) render nowhere on an open head and are not self-resolving"
 else
-  say "VERDICT  absence limb : clean — every required context is rendered, or its producing run is still working on it"
+  say "VERDICT  absence limb : clean — no actionable required-context absences"
 fi
 if [ "$STALE_ROWS" -gt 0 ]; then
   say "VERDICT  queue limb   : SCREAM — $STALE_ROWS queued run(s) older than ${STALE_QUEUE_HOURS}h with a live remedy (re-run or cancel)"

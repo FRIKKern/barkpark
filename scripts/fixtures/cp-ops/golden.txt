@@ -219,6 +219,302 @@ root@guerrilla.example.invalid
 bash -c "$(cat)" guerrilla-operator-inventory
 --- stdin: scripts/cp-ops-operator-inventory.remote.sh (byte-identical)
 === exit 0
+=== case cloud-admin-token-match/yes: op=cloud-admin-token-match [NEEDLE=$(ignored)] [UNIT=x;id]
+cloud_holds_labelled_admin_row=yes
+--- side channel: the stub ssh's report (the arm itself prints none of it)
+>>> ssh argc=8
+--- argv[0]
+-i
+--- argv[1]
+/tmp/deploy_key
+--- argv[2]
+-o
+--- argv[3]
+StrictHostKeyChecking=yes
+--- argv[4]
+-o
+--- argv[5]
+UserKnownHostsFile=deploy/known_hosts
+--- argv[6]
+root@cp.example.invalid
+--- argv[7]
+
+      # cloud-admin-token-match: control-plane hop
+      set +x
+      set -uo pipefail
+      c=$(docker ps -q --filter ancestor=cloud-control_plane:latest 2>/dev/null) || c=""
+      c=${c%%[!0-9a-f]*}
+      [ -n "$c" ] || { echo NO-CONTAINER; exit 1; }
+      out=$(docker exec "$c" bin/barkpark_cloud rpc "
+        bp = BarkparkCloud.Registry.get_barkpark_by_public_host(~s(guerrilla.barkpark.cloud))
+        answer =
+          case bp && BarkparkCloud.Registry.reveal_admin_token(bp) do
+            nil -> ~s(NO-BARKPARK-ROW)
+            {:ok, t} when is_binary(t) and t != ~s() -> Base.encode16(:crypto.hash(:sha256, t), case: :lower)
+            {:ok, _} -> ~s(NO-ADMIN-TOKEN)
+            _ -> ~s(TOKEN-WITHHELD)
+          end
+        IO.puts(answer)
+        :ok
+      " 2>/dev/null) || { out=""; echo RPC-FAILED; exit 1; }
+      case "$out" in
+        NO-BARKPARK-ROW|NO-ADMIN-TOKEN|TOKEN-WITHHELD) echo "$out"; exit 1 ;;
+      esac
+      if [[ "$out" =~ ^[0-9a-f]{64}$ ]]; then printf "%s\n" "$out"; out=""; exit 0; fi
+      out=""; echo RPC-MALFORMED; exit 1
+    
+--- stdin: 0 bytes
+>>> ssh argc=8
+--- argv[0]
+-i
+--- argv[1]
+/tmp/deploy_key
+--- argv[2]
+-o
+--- argv[3]
+StrictHostKeyChecking=yes
+--- argv[4]
+-o
+--- argv[5]
+UserKnownHostsFile=deploy/known_hosts
+--- argv[6]
+root@guerrilla.example.invalid
+--- argv[7]
+
+      # cloud-admin-token-match: guerrilla hop
+      set +x
+      set -uo pipefail
+      H=""
+      IFS= read -r H || H=""
+      [[ "$H" =~ ^[0-9a-f]{64}$ ]] || { H=""; echo HASH-MALFORMED; exit 1; }
+      cd / 2>/dev/null
+      R="${CP_OPS_TM_ROOT:-}"
+      # The DB name, from the RUNNING unit DATABASE_URL, else the last
+      # /opt/barkpark/.env line: the inventory arm rule. Only the name is kept.
+      url=""
+      for u in barkpark-slot@blue barkpark-slot@green barkpark; do
+        [ "$(systemctl is-active "$u" 2>/dev/null)" = active ] || continue
+        pid=$(systemctl show -p MainPID --value "$u" 2>/dev/null)
+        case "$pid" in ""|0|*[!0-9]*) continue ;; esac
+        url=$(tr "\0" "\n" < "$R/proc/$pid/environ" 2>/dev/null | grep -E "^DATABASE_URL=") && break
+        url=""
+      done
+      if [ -z "$url" ]; then
+        url=$(grep -E "^[[:space:]]*(export[[:space:]]+)?DATABASE_URL=" "$R/opt/barkpark/.env" 2>/dev/null | tail -n 1) || url=""
+      fi
+      url=$(printf "%s\n" "$url" | tail -n 1)
+      DB=${url##*/}; DB=${DB%%[!A-Za-z0-9_]*}; url=""
+      [ -n "$DB" ] || { H=""; echo DB-UNRESOLVED; exit 1; }
+      ans=$(printf "%s\n" \
+        "BEGIN READ ONLY;" \
+        "SELECT EXISTS (SELECT 1 FROM api_tokens WHERE token_hash = \$h\$${H}\$h\$ AND label = \$l\$barkpark cloud admin\$l\$ AND revoked_at IS NULL);" \
+        "COMMIT;" \
+        | sudo -u postgres env PGOPTIONS="-c default_transaction_read_only=on -c log_statement=none -c log_min_duration_statement=-1 -c log_min_error_statement=panic" \
+            psql -X -q -A -t -v ON_ERROR_STOP=1 -d "$DB" 2>/dev/null) || ans=PSQL-FAILED
+      H=""
+      case "$ans" in
+        t) echo yes ;;
+        f) echo no ;;
+        PSQL-FAILED) echo PSQL-FAILED; exit 1 ;;
+        *) echo ANSWER-MALFORMED; exit 1 ;;
+      esac
+    
+--- stdin: 1 line(s); line 1 is 64 lowercase hex (value not shown)
+=== exit 0
+=== case cloud-admin-token-match/no: op=cloud-admin-token-match [CP_OPS_STUB_G_OUT=no]
+cloud_holds_labelled_admin_row=no
+--- side channel: the stub ssh's report (the arm itself prints none of it)
+>>> ssh argc=8
+--- argv[0]
+-i
+--- argv[1]
+/tmp/deploy_key
+--- argv[2]
+-o
+--- argv[3]
+StrictHostKeyChecking=yes
+--- argv[4]
+-o
+--- argv[5]
+UserKnownHostsFile=deploy/known_hosts
+--- argv[6]
+root@cp.example.invalid
+--- argv[7]
+
+      # cloud-admin-token-match: control-plane hop
+      set +x
+      set -uo pipefail
+      c=$(docker ps -q --filter ancestor=cloud-control_plane:latest 2>/dev/null) || c=""
+      c=${c%%[!0-9a-f]*}
+      [ -n "$c" ] || { echo NO-CONTAINER; exit 1; }
+      out=$(docker exec "$c" bin/barkpark_cloud rpc "
+        bp = BarkparkCloud.Registry.get_barkpark_by_public_host(~s(guerrilla.barkpark.cloud))
+        answer =
+          case bp && BarkparkCloud.Registry.reveal_admin_token(bp) do
+            nil -> ~s(NO-BARKPARK-ROW)
+            {:ok, t} when is_binary(t) and t != ~s() -> Base.encode16(:crypto.hash(:sha256, t), case: :lower)
+            {:ok, _} -> ~s(NO-ADMIN-TOKEN)
+            _ -> ~s(TOKEN-WITHHELD)
+          end
+        IO.puts(answer)
+        :ok
+      " 2>/dev/null) || { out=""; echo RPC-FAILED; exit 1; }
+      case "$out" in
+        NO-BARKPARK-ROW|NO-ADMIN-TOKEN|TOKEN-WITHHELD) echo "$out"; exit 1 ;;
+      esac
+      if [[ "$out" =~ ^[0-9a-f]{64}$ ]]; then printf "%s\n" "$out"; out=""; exit 0; fi
+      out=""; echo RPC-MALFORMED; exit 1
+    
+--- stdin: 0 bytes
+>>> ssh argc=8
+--- argv[0]
+-i
+--- argv[1]
+/tmp/deploy_key
+--- argv[2]
+-o
+--- argv[3]
+StrictHostKeyChecking=yes
+--- argv[4]
+-o
+--- argv[5]
+UserKnownHostsFile=deploy/known_hosts
+--- argv[6]
+root@guerrilla.example.invalid
+--- argv[7]
+
+      # cloud-admin-token-match: guerrilla hop
+      set +x
+      set -uo pipefail
+      H=""
+      IFS= read -r H || H=""
+      [[ "$H" =~ ^[0-9a-f]{64}$ ]] || { H=""; echo HASH-MALFORMED; exit 1; }
+      cd / 2>/dev/null
+      R="${CP_OPS_TM_ROOT:-}"
+      # The DB name, from the RUNNING unit DATABASE_URL, else the last
+      # /opt/barkpark/.env line: the inventory arm rule. Only the name is kept.
+      url=""
+      for u in barkpark-slot@blue barkpark-slot@green barkpark; do
+        [ "$(systemctl is-active "$u" 2>/dev/null)" = active ] || continue
+        pid=$(systemctl show -p MainPID --value "$u" 2>/dev/null)
+        case "$pid" in ""|0|*[!0-9]*) continue ;; esac
+        url=$(tr "\0" "\n" < "$R/proc/$pid/environ" 2>/dev/null | grep -E "^DATABASE_URL=") && break
+        url=""
+      done
+      if [ -z "$url" ]; then
+        url=$(grep -E "^[[:space:]]*(export[[:space:]]+)?DATABASE_URL=" "$R/opt/barkpark/.env" 2>/dev/null | tail -n 1) || url=""
+      fi
+      url=$(printf "%s\n" "$url" | tail -n 1)
+      DB=${url##*/}; DB=${DB%%[!A-Za-z0-9_]*}; url=""
+      [ -n "$DB" ] || { H=""; echo DB-UNRESOLVED; exit 1; }
+      ans=$(printf "%s\n" \
+        "BEGIN READ ONLY;" \
+        "SELECT EXISTS (SELECT 1 FROM api_tokens WHERE token_hash = \$h\$${H}\$h\$ AND label = \$l\$barkpark cloud admin\$l\$ AND revoked_at IS NULL);" \
+        "COMMIT;" \
+        | sudo -u postgres env PGOPTIONS="-c default_transaction_read_only=on -c log_statement=none -c log_min_duration_statement=-1 -c log_min_error_statement=panic" \
+            psql -X -q -A -t -v ON_ERROR_STOP=1 -d "$DB" 2>/dev/null) || ans=PSQL-FAILED
+      H=""
+      case "$ans" in
+        t) echo yes ;;
+        f) echo no ;;
+        PSQL-FAILED) echo PSQL-FAILED; exit 1 ;;
+        *) echo ANSWER-MALFORMED; exit 1 ;;
+      esac
+    
+--- stdin: 1 line(s); line 1 is 64 lowercase hex (value not shown)
+=== exit 0
+=== case cloud-admin-token-match/cp-uppercase-hash: op=cloud-admin-token-match [CP_OPS_STUB_CP_OUT=ABCDEF0123456789ABCDEF0123456789ABCDEF0123456789ABCDEF0123456789]
+refused=hash-malformed
+--- side channel: the stub ssh's report (the arm itself prints none of it)
+>>> ssh argc=8
+--- argv[0]
+-i
+--- argv[1]
+/tmp/deploy_key
+--- argv[2]
+-o
+--- argv[3]
+StrictHostKeyChecking=yes
+--- argv[4]
+-o
+--- argv[5]
+UserKnownHostsFile=deploy/known_hosts
+--- argv[6]
+root@cp.example.invalid
+--- argv[7]
+
+      # cloud-admin-token-match: control-plane hop
+      set +x
+      set -uo pipefail
+      c=$(docker ps -q --filter ancestor=cloud-control_plane:latest 2>/dev/null) || c=""
+      c=${c%%[!0-9a-f]*}
+      [ -n "$c" ] || { echo NO-CONTAINER; exit 1; }
+      out=$(docker exec "$c" bin/barkpark_cloud rpc "
+        bp = BarkparkCloud.Registry.get_barkpark_by_public_host(~s(guerrilla.barkpark.cloud))
+        answer =
+          case bp && BarkparkCloud.Registry.reveal_admin_token(bp) do
+            nil -> ~s(NO-BARKPARK-ROW)
+            {:ok, t} when is_binary(t) and t != ~s() -> Base.encode16(:crypto.hash(:sha256, t), case: :lower)
+            {:ok, _} -> ~s(NO-ADMIN-TOKEN)
+            _ -> ~s(TOKEN-WITHHELD)
+          end
+        IO.puts(answer)
+        :ok
+      " 2>/dev/null) || { out=""; echo RPC-FAILED; exit 1; }
+      case "$out" in
+        NO-BARKPARK-ROW|NO-ADMIN-TOKEN|TOKEN-WITHHELD) echo "$out"; exit 1 ;;
+      esac
+      if [[ "$out" =~ ^[0-9a-f]{64}$ ]]; then printf "%s\n" "$out"; out=""; exit 0; fi
+      out=""; echo RPC-MALFORMED; exit 1
+    
+--- stdin: 0 bytes
+=== exit 1
+=== case cloud-admin-token-match/cp-withheld: op=cloud-admin-token-match [CP_OPS_STUB_CP_OUT=TOKEN-WITHHELD]
+refused=cloud-token-withheld
+--- side channel: the stub ssh's report (the arm itself prints none of it)
+>>> ssh argc=8
+--- argv[0]
+-i
+--- argv[1]
+/tmp/deploy_key
+--- argv[2]
+-o
+--- argv[3]
+StrictHostKeyChecking=yes
+--- argv[4]
+-o
+--- argv[5]
+UserKnownHostsFile=deploy/known_hosts
+--- argv[6]
+root@cp.example.invalid
+--- argv[7]
+
+      # cloud-admin-token-match: control-plane hop
+      set +x
+      set -uo pipefail
+      c=$(docker ps -q --filter ancestor=cloud-control_plane:latest 2>/dev/null) || c=""
+      c=${c%%[!0-9a-f]*}
+      [ -n "$c" ] || { echo NO-CONTAINER; exit 1; }
+      out=$(docker exec "$c" bin/barkpark_cloud rpc "
+        bp = BarkparkCloud.Registry.get_barkpark_by_public_host(~s(guerrilla.barkpark.cloud))
+        answer =
+          case bp && BarkparkCloud.Registry.reveal_admin_token(bp) do
+            nil -> ~s(NO-BARKPARK-ROW)
+            {:ok, t} when is_binary(t) and t != ~s() -> Base.encode16(:crypto.hash(:sha256, t), case: :lower)
+            {:ok, _} -> ~s(NO-ADMIN-TOKEN)
+            _ -> ~s(TOKEN-WITHHELD)
+          end
+        IO.puts(answer)
+        :ok
+      " 2>/dev/null) || { out=""; echo RPC-FAILED; exit 1; }
+      case "$out" in
+        NO-BARKPARK-ROW|NO-ADMIN-TOKEN|TOKEN-WITHHELD) echo "$out"; exit 1 ;;
+      esac
+      if [[ "$out" =~ ^[0-9a-f]{64}$ ]]; then printf "%s\n" "$out"; out=""; exit 0; fi
+      out=""; echo RPC-MALFORMED; exit 1
+    
+--- stdin: 0 bytes
+=== exit 1
 === case site-runtime-install/ok: op=site-runtime-install [BOX_IP=10.0.0.7]
 >>> ssh argc=8
 --- argv[0]

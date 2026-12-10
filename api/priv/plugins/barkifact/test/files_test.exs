@@ -22,6 +22,8 @@ defmodule Barkpark.Plugins.Barkifact.FilesTest do
   @binary_cap 15 * @mb
   @version_cap 256 * @mb
 
+  import Barkpark.Plugins.Barkifact.WebHelpers, only: [confirm_delete: 2, read_file_response: 1]
+
   setup do
     dir = Path.join(System.tmp_dir!(), "barkifact-files-" <> Ecto.UUID.generate())
     prior = Application.get_env(:barkpark, :media_upload_dir)
@@ -43,6 +45,7 @@ defmodule Barkpark.Plugins.Barkifact.FilesTest do
 
     %{
       workspace: workspace,
+      project: project,
       dataset: dataset,
       dir: dir,
       token: token!(workspace),
@@ -63,8 +66,8 @@ defmodule Barkpark.Plugins.Barkifact.FilesTest do
     assert Map.delete(stored_asset, "assetRef") == Map.delete(asset, "text")
     assert {:ok, %{size: 65_537}} = Blobstore.stat_blob(stored_asset["assetRef"])
 
-    assert read_path(ctx, receipt, "inline.txt") |> json_response(200) == inline
-    assert read_path(ctx, receipt, "asset.txt") |> json_response(200) == asset
+    assert read_path(ctx, receipt, "inline.txt") |> read_file_response() == inline
+    assert read_path(ctx, receipt, "asset.txt") |> read_file_response() == asset
 
     detail = request(:get, item(ctx, receipt), ctx.token) |> json_response(200)
     assert detail["files"] == [inline, Map.delete(stored_asset, "assetRef")]
@@ -85,7 +88,7 @@ defmodule Barkpark.Plugins.Barkifact.FilesTest do
     assert Map.keys(stored) == ~w(assetRef contentType path size)
     assert stored["size"] == byte_size(bytes)
     assert {:ok, %{size: 6}} = Blobstore.stat_blob(stored["assetRef"])
-    assert read_path(ctx, receipt, "img/dot.png") |> json_response(200) == png
+    assert read_path(ctx, receipt, "img/dot.png") |> read_file_response() == png
     assert files(ctx, receipt) == [index(receipt), Map.delete(png, "base64")]
 
     for bad <- [
@@ -96,7 +99,7 @@ defmodule Barkpark.Plugins.Barkifact.FilesTest do
           Map.put(Map.delete(png, "base64"), "assetRef", stored["assetRef"])
         ] do
       error = request(:post, ctx.root, ctx.token, body([bad])) |> json_response(422)
-      assert error["error"]["code"] == "invalid_input"
+      assert %{"untrusted" => true, "error" => %{"code" => "invalid_input"}} = error
     end
 
     assert blobs(ctx) == [stored["assetRef"]]
@@ -113,7 +116,7 @@ defmodule Barkpark.Plugins.Barkifact.FilesTest do
           binary("over.bin", String.duplicate(<<0>>, @binary_cap + 1))
         ] do
       error = request(:post, ctx.root, ctx.token, body([over])) |> json_response(413)
-      assert error["error"]["code"] == "file_too_large"
+      assert %{"untrusted" => true, "error" => %{"code" => "file_too_large"}} = error
       assert error["error"]["message"] =~ "over.#{if over["text"], do: "txt", else: "bin"}"
 
       error =
@@ -266,7 +269,7 @@ defmodule Barkpark.Plugins.Barkifact.FilesTest do
           {"to-asset.txt", now_asset},
           {"to-inline.txt", now_inline}
         ] do
-      assert read_path(ctx, updated, path) |> json_response(200) == expected
+      assert read_path(ctx, updated, path) |> read_file_response() == expected
     end
 
     for gone <- ["drop-asset.txt", "logo.png"] do
@@ -281,7 +284,7 @@ defmodule Barkpark.Plugins.Barkifact.FilesTest do
              Map.delete(now_inline, "text")
            ]
 
-    # Earlier versions still name their assets, so those stay until DELETE.
+    # Earlier versions still name their assets, so those stay until Studio confirms deletion.
     refs = for {_path, %{"assetRef" => ref}} <- Enum.concat(before, after_put), do: ref
     assert Enum.sort(blobs(ctx)) == Enum.sort(Enum.uniq(refs))
   end
@@ -307,7 +310,7 @@ defmodule Barkpark.Plugins.Barkifact.FilesTest do
     assert Enum.map(stored_files(ctx, receipt), & &1["path"]) == ["a.txt"]
   end
 
-  test "DELETE removes the assets of every version", ctx do
+  test "Studio deletion removes the assets of every version", ctx do
     receipt =
       publish(ctx, [
         file("large.txt", String.duplicate("1", @inline + 1)),
@@ -320,7 +323,7 @@ defmodule Barkpark.Plugins.Barkifact.FilesTest do
     refs = blobs(ctx)
     assert length(refs) == 3
 
-    request(:delete, item(ctx, updated), ctx.token) |> json_response(200)
+    confirm_delete(ctx, updated) |> html_response(200)
 
     assert blobs(ctx) == []
 
@@ -351,7 +354,7 @@ defmodule Barkpark.Plugins.Barkifact.FilesTest do
     assert detail["entry"] == entry
 
     assert read_path(ctx, receipt, "index.html")
-           |> json_response(200)
+           |> read_file_response()
            |> Map.fetch!("text") == entry
 
     # Other files may still change while the large entry stays where it is.
@@ -377,7 +380,7 @@ defmodule Barkpark.Plugins.Barkifact.FilesTest do
     assert length(inline) == 64
     assert length(assets) == 192
     assert DocumentSize.measure(doc.title, doc.content) < 4 * @mb + 65_536
-    assert read_path(ctx, receipt, "f255.txt") |> json_response(200) == Enum.at(files, 254)
+    assert read_path(ctx, receipt, "f255.txt") |> read_file_response() == Enum.at(files, 254)
 
     error = request(:post, ctx.root, ctx.token, body(files)) |> json_response(422)
     assert error["error"]["code"] == "too_many_files"
@@ -535,7 +538,7 @@ defmodule Barkpark.Plugins.Barkifact.FilesTest do
     assert schemas["BarkifactTextFileInput"]["properties"]["size"]["maximum"] == @text_cap
     assert schemas["BarkifactBinaryFileInput"]["properties"]["size"]["maximum"] == @binary_cap
     assert schemas["BarkifactBinaryFileInput"]["required"] == ~w(base64 contentType path size)
-    assert schemas["BarkifactPublishInput"]["properties"]["files"]["maxItems"] == 255
+    assert schemas["BarkifactPublishInput"]["else"]["properties"]["files"]["maxItems"] == 255
     refute Jason.encode!(schemas["BarkifactDetail"]) =~ "assetRef"
 
     assert %{"$ref" => "#/components/schemas/BarkifactBinaryFile"} in get_in(item, [
@@ -557,6 +560,7 @@ defmodule Barkpark.Plugins.Barkifact.FilesTest do
         get_in(operation, ["responses", status, "content", "application/json", "schema", "anyOf"])
 
       assert get_in(documented, ["properties", "error", "properties", "code", "enum"]) == codes
+      assert get_in(documented, ["properties", "untrusted", "const"]) == true
     end
   end
 

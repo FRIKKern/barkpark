@@ -112,7 +112,10 @@ defmodule Barkpark.Plugins.Barkifact.FrameTest do
 
     set_enabled!(ctx.workspace, true)
     assert frame_get(url).status == 200
-    api(:delete, ctx.root <> "/" <> ctx.receipt["id"], ctx.session)
+
+    assert confirm_delete(ctx, ctx.receipt, ctx.session) |> html_response(200) =~
+             "Barkifact deleted"
+
     assert frame_get(url).status == 404
   end
 
