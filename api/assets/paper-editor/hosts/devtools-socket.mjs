@@ -14,6 +14,7 @@ const ACCEPT_GUID = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11";
 
 export class DevtoolsSocket extends EventTarget {
   #socket = null;
+  #request = null;
   #buffer = Buffer.alloc(0);
   #pieces = [];
   #failed = false;
@@ -24,7 +25,9 @@ export class DevtoolsSocket extends EventTarget {
     const req = request(url.replace(/^ws:/, "http:"), {
       headers: { Connection: "Upgrade", Upgrade: "websocket", "Sec-WebSocket-Key": key, "Sec-WebSocket-Version": "13" },
     });
+    this.#request = req;
     req.on("upgrade", (res, socket, head) => {
+      this.#request = null;
       this.#socket = socket;
       socket.on("error", () => this.#fail());
       socket.on("close", () => this.dispatchEvent(new Event("close")));
@@ -46,6 +49,8 @@ export class DevtoolsSocket extends EventTarget {
   }
 
   close() {
+    this.#request?.destroy();
+    this.#request = null;
     if (!this.#socket || this.#socket.writableEnded) return;
     this.#write(0x8, Buffer.alloc(0));
     this.#socket.end();

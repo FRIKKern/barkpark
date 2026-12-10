@@ -25,7 +25,7 @@
 //
 // Run: node ../paper-editor-host-tests/__desk_presence_hints.test.mjs
 import assert from "node:assert/strict";
-import { execFile } from "node:child_process";
+import { dumpChromeDom } from "../paper-editor/hosts/chrome-process.mjs";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import http from "node:http";
 import { homedir } from "node:os";
@@ -794,24 +794,12 @@ dialog[open] { display: flex; flex-direction: column; }
   let domOut;
   try {
     const { port } = server.address();
-    domOut = await new Promise((resolve, reject) => {
-      execFile(
-        chrome,
-        [
-          "--headless",
-          "--disable-gpu",
-          "--no-sandbox",
-          "--virtual-time-budget=3000",
-          "--dump-dom",
-          `http://127.0.0.1:${port}/`,
-        ],
-        { encoding: "utf8", maxBuffer: 16 * 1024 * 1024 },
-        (err, stdout, stderr) => {
-          if (err) reject(new Error(`${err.message}\n${stderr || ""}`));
-          else resolve(stdout);
-        }
-      );
-    });
+    domOut = await dumpChromeDom(chrome, [
+      "--disable-gpu",
+      "--no-sandbox",
+      "--virtual-time-budget=3000",
+      `http://127.0.0.1:${port}/`,
+    ], { maxBuffer: 16 * 1024 * 1024 });
   } finally {
     await new Promise((resolve) => server.close(resolve));
   }
