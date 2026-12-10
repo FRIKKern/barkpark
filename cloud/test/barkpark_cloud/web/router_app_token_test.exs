@@ -109,13 +109,6 @@ defmodule BarkparkCloud.Web.RouterAppTokenTest do
   defp with_bootstrap(bp, slug),
     do: bp |> Ecto.Changeset.change(bootstrap_workspace: slug) |> Repo.update!()
 
-  # The box's own release as `UpdateStatusWorker` caches it. A member-only mint
-  # needs the first release that carries the existing-seat rule (#36383).
-  defp with_release(bp, release),
-    do: bp |> Ecto.Changeset.change(update_running_release: release) |> Repo.update!()
-
-  defp member_ready(bp), do: with_release(bp, "0.2.42")
-
   defp minted_201(extra \\ %{}) do
     {:ok,
      %{
@@ -298,6 +291,7 @@ defmodule BarkparkCloud.Web.RouterAppTokenTest do
       assert conn.status == 200
       assert [req] = StudioLinkFakeHttpClient.requests()
       sent = Jason.decode!(req.body)
+      assert req.url == @instance_url <> "/v1/auth/app-tokens"
       assert sent["workspace"] == "box-boot"
       assert sent["provision_seat"] == true
     end
@@ -312,12 +306,13 @@ defmodule BarkparkCloud.Web.RouterAppTokenTest do
 
       assert conn.status == 200
       assert [req] = StudioLinkFakeHttpClient.requests()
+      assert req.url == @instance_url <> "/v1/auth/app-tokens"
       assert Jason.decode!(req.body)["provision_seat"] == true
     end
 
-    test "#36383 another workspace is passed through WITHOUT provision_seat; an existing-seat 201 is relayed" do
+    test "#36383 another workspace goes to /member WITHOUT provision_seat; an existing-seat 201 is relayed" do
       {user, team} = user_with_team()
-      bp = live_barkpark(team) |> with_bootstrap("box-boot") |> member_ready()
+      bp = live_barkpark(team) |> with_bootstrap("box-boot")
       {:ok, token} = Accounts.create_user_session_token(user)
 
       StudioLinkFakeHttpClient.program([minted_201(%{seat: "existing"})])
@@ -329,6 +324,7 @@ defmodule BarkparkCloud.Web.RouterAppTokenTest do
       refute Map.has_key?(body, "seat")
 
       assert [req] = StudioLinkFakeHttpClient.requests()
+      assert req.url == @instance_url <> "/v1/auth/app-tokens/member"
       sent = Jason.decode!(req.body)
       assert sent["workspace"] == "barkever"
       refute Map.has_key?(sent, "provision_seat")
@@ -338,7 +334,7 @@ defmodule BarkparkCloud.Web.RouterAppTokenTest do
 
     test "#36383 naming the instance's Default Workspace is member-only: no provision_seat, its refusal → 403" do
       {user, team} = user_with_team()
-      bp = live_barkpark(team) |> member_ready()
+      bp = live_barkpark(team)
       {:ok, token} = Accounts.create_user_session_token(user)
 
       refusal =
@@ -355,6 +351,7 @@ defmodule BarkparkCloud.Web.RouterAppTokenTest do
       assert conn.status == 403
       assert json_body(conn)["error"] == "workspace_forbidden"
       assert [req] = StudioLinkFakeHttpClient.requests()
+      assert req.url == @instance_url <> "/v1/auth/app-tokens/member"
       sent = Jason.decode!(req.body)
       assert sent["workspace"] == "default"
       refute Map.has_key?(sent, "provision_seat")
@@ -371,61 +368,36 @@ defmodule BarkparkCloud.Web.RouterAppTokenTest do
       assert conn.status == 200
       assert [req] = StudioLinkFakeHttpClient.requests()
       sent = Jason.decode!(req.body)
+      assert req.url == @instance_url <> "/v1/auth/app-tokens"
       assert sent["workspace"] == nil
       assert sent["provision_seat"] == true
     end
 
-    test "#36383 a member-only mint on a box too old for the rule (or of unknown release) → 409; the instance is never called" do
+    test "#36383 a box without the /member route (404) → 409 after ONE request; nothing revoked or relayed" do
+      # The route is the capability: an instance older than the rule 404s it
+      # in its router, so it never seats, mints or answers per workspace.
       {user, team} = user_with_team()
-      {:ok, token} = Accounts.create_user_session_token(user)
-      box = live_barkpark(team) |> with_bootstrap("box-boot")
-
-      for release <- [nil, "unknown", "0.2.41", "v0.2.41", "0.1.9", "0.2.42-rc.1", "git-abc123"] do
-        bp = with_release(box, release)
-        StudioLinkFakeHttpClient.program([minted_201(%{seat: "existing"})])
-
-        conn =
-          call_json(:post, "/v1/barkparks/#{bp.id}/app-token", token, %{workspace: "barkever"})
-
-        assert conn.status == 409, inspect(release)
-        assert json_body(conn)["error"] == "app_token_unsupported"
-        assert StudioLinkFakeHttpClient.requests() == [], inspect(release)
-      end
-    end
-
-    test "#36383 the same old box still serves the bootstrap mint (never gated)" do
-      {user, team} = user_with_team()
-      bp = live_barkpark(team) |> with_bootstrap("box-boot") |> with_release("0.2.41")
+      bp = live_barkpark(team) |> with_bootstrap("box-boot")
       {:ok, token} = Accounts.create_user_session_token(user)
 
-      StudioLinkFakeHttpClient.program([minted_201()])
-      conn = call_json(:post, "/v1/barkparks/#{bp.id}/app-token", token, %{workspace: "box-boot"})
+      StudioLinkFakeHttpClient.program([
+        {:ok, %{status: 404, body: ~s({"errors":{"detail":"Not Found"}})}},
+        {:ok, %{status: 200, body: ~s({"revoked":true})}}
+      ])
 
-      assert conn.status == 200
-      assert [_req] = StudioLinkFakeHttpClient.requests()
-    end
+      conn = call_json(:post, "/v1/barkparks/#{bp.id}/app-token", token, %{workspace: "barkever"})
 
-    test "#36383 a member-only mint on a box at or past the rule's release reaches the instance" do
-      {user, team} = user_with_team()
-      {:ok, token} = Accounts.create_user_session_token(user)
-      box = live_barkpark(team) |> with_bootstrap("box-boot")
-
-      for release <- ["0.2.42", "v0.2.42", "0.2.50", "1.0.0"] do
-        bp = with_release(box, release)
-        StudioLinkFakeHttpClient.program([minted_201(%{seat: "existing"})])
-
-        conn =
-          call_json(:post, "/v1/barkparks/#{bp.id}/app-token", token, %{workspace: "barkever"})
-
-        assert conn.status == 200, inspect(release)
-        assert [req] = StudioLinkFakeHttpClient.requests()
-        assert Jason.decode!(req.body)["workspace"] == "barkever"
-      end
+      assert conn.status == 409
+      assert json_body(conn)["error"] == "app_token_unsupported"
+      refute conn.resp_body =~ @minted_app_token
+      assert [req] = StudioLinkFakeHttpClient.requests()
+      assert req.method == :post
+      assert req.url == @instance_url <> "/v1/auth/app-tokens/member"
     end
 
     test "#36383 the param may come as a query string, and an id is a valid shape" do
       {user, team} = user_with_team()
-      bp = live_barkpark(team) |> with_bootstrap("box-boot") |> member_ready()
+      bp = live_barkpark(team) |> with_bootstrap("box-boot")
       {:ok, token} = Accounts.create_user_session_token(user)
       id = Ecto.UUID.generate()
 
@@ -465,7 +437,7 @@ defmodule BarkparkCloud.Web.RouterAppTokenTest do
 
     test "#36383 the instance's refusal (not a member / unknown, one answer) → 403 workspace_forbidden" do
       {user, team} = user_with_team()
-      bp = live_barkpark(team) |> with_bootstrap("box-boot") |> member_ready()
+      bp = live_barkpark(team) |> with_bootstrap("box-boot")
       {:ok, token} = Accounts.create_user_session_token(user)
 
       refusal =
@@ -494,11 +466,11 @@ defmodule BarkparkCloud.Web.RouterAppTokenTest do
       assert conn.status == 502
     end
 
-    test "#36383 an instance that predates the rule (no seat in its 201) → 409; its token is revoked, never relayed" do
-      # Second line of defence: the cached release says new, the box is old
-      # (a stale cache or a rollback).
+    test "#36383 a /member 201 without seat → 409; its token is revoked, never relayed" do
+      # Second line of defence: a 201 from /member without `seat` (a box that
+      # answers the route but not the rule) is revoked, never handed out.
       {user, team} = user_with_team()
-      bp = live_barkpark(team) |> with_bootstrap("box-boot") |> member_ready()
+      bp = live_barkpark(team) |> with_bootstrap("box-boot")
       {:ok, token} = Accounts.create_user_session_token(user)
 
       StudioLinkFakeHttpClient.program([
@@ -520,7 +492,7 @@ defmodule BarkparkCloud.Web.RouterAppTokenTest do
 
     test "#36383 a failed revoke still answers 409, never relays the token, and logs a warning without it" do
       {user, team} = user_with_team()
-      bp = live_barkpark(team) |> with_bootstrap("box-boot") |> member_ready()
+      bp = live_barkpark(team) |> with_bootstrap("box-boot")
       {:ok, token} = Accounts.create_user_session_token(user)
 
       StudioLinkFakeHttpClient.program([minted_201(), {:ok, %{status: 500, body: "boom"}}])

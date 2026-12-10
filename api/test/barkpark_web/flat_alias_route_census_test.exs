@@ -370,6 +370,13 @@ defmodule BarkparkWeb.FlatAliasRouteCensusTest do
          "Auth.has_permission?(token, \"admin\") must pass first. :current_workspace is never " <>
          "read. Stated plainly because the default has the same SHAPE as the defect this " <>
          "census follows — it is admin-only, and admin is instance-wide in this codebase."},
+    # AppTokenController.create_member
+    {"POST", "/v1/auth/app-tokens/member"} =>
+      {:workspace_derived,
+       "param-derived + global-admin-gated (#36383): the `workspace` body field (slug or id) " <>
+         "is REQUIRED and has no default (absent → the unknown-workspace 422); it mints only " <>
+         "for a user already seated there and never seats anyone. " <>
+         "Auth.has_permission?(token, \"admin\") must pass first; :current_workspace is never read."},
     # AppTokenController.delete_by_id
     {"DELETE", "/v1/auth/app-tokens/:id"} =>
       {:workspace_derived,

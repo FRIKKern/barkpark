@@ -94,6 +94,29 @@ defmodule BarkparkWeb.AppTokenController do
   end
 
   @doc """
+  `POST /v1/auth/app-tokens/member` — the member-only mint (#36383): the same
+  path as `create/2`, but it never seats anyone. `provision_seat` is dropped
+  from the body, so the named workspace mints only for a user already seated
+  there. No workspace gets the same 422 as an unknown one (never the Default
+  Workspace's JIT seat). A non-admin bearer is refused exactly as on `create/2`.
+
+  The route itself is the capability: an instance without it 404s in the
+  router, before any controller code runs, so Cloud never needs its release.
+  """
+  def create_member(conn, params) do
+    cond do
+      not Auth.has_permission?(conn.assigns.api_token, "admin") ->
+        ErrorResponse.emit(conn, {:error, :unauthorized})
+
+      workspace_named?(params) ->
+        mint(conn, Map.delete(params, "provision_seat"))
+
+      true ->
+        unprocessable(conn, "workspace could not be resolved")
+    end
+  end
+
+  @doc """
   DELETE /v1/auth/app-tokens — admin-bearer-gated revoke, the mint's lifecycle
   twin (mob-w2-app-token-revoke). Sets `revoked_at` only; `Auth.verify_token/1`
   already filters revoked rows in its WHERE clause, so a revoked token fails

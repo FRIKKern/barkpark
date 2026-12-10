@@ -1,13 +1,4 @@
 defmodule BarkparkCloud.Registry.AppTokenWorkspace do
-  # The first release that carries the existing-seat rule. Releases are cut as
-  # `vA.B.C` tags from the root VERSION file (`chore(release): VERSION …`); the
-  # last one before #36383 is v0.2.41, so this rule first ships in the next cut,
-  # v0.2.42. An instance reports its release as the `A.B.C` of its nearest tag,
-  # so a box built from main after this merged but before v0.2.42 still reads
-  # 0.2.41 and is refused: fail-closed until the tag exists. If a release is cut
-  # BEFORE this merges, raise the cutoff to the release after it.
-  @rule_release "0.2.42"
-
   @moduledoc """
   Which workspace an app-token mint asks the instance for, and whether the
   instance may seat the user there (#36383). `Registry.mint_app_token/3` holds
@@ -28,48 +19,24 @@ defmodule BarkparkCloud.Registry.AppTokenWorkspace do
   An instance older than the rule ignores `provision_seat` and JIT-seats the
   user wherever it is asked to mint, so a member-only mint is guarded twice:
 
-    1. Before the call: the box's own release (`update_running_release`, the
-       `A.B.C` its `GET /v1/admin/self-update` reports, cached by
-       `UpdateStatusWorker`) must be `#{@rule_release}` or later. Nil,
-       `"unknown"`, unparseable or older is `:app_token_unsupported`, and the
-       instance is never called: no seat is created, and an old box is no
-       oracle for which workspaces exist on it.
+    1. The route is the capability. A member-only mint goes to
+       `POST /v1/auth/app-tokens/member`, which only an instance with the rule
+       has; it drops `provision_seat` and never seats anyone. An older box
+       404s it in its router, before any controller code runs: one request,
+       no seat, no token and no workspace-dependent answer, so no oracle. The
+       404 is `:app_token_unsupported`. Cloud never reads the box's release.
     2. After the call: the 201 must carry `seat`, which only an instance that
        applies the rule sends. Without it the token is revoked on the spot and
-       never handed out (a stale cache, a rollback). A failed revoke is logged.
+       never handed out. A failed revoke is logged.
 
-  The bootstrap mint is never gated: there a seat is the product.
+  The bootstrap mint stays on `POST /v1/auth/app-tokens`: there a seat is the
+  product.
   """
 
   require Logger
 
   alias BarkparkCloud.Registry
   alias BarkparkCloud.Registry.Barkpark
-
-  @doc """
-  `reveal` (the registry's admin-token reveal) on `bp`, unless the mint is
-  member-only and the box's release predates the existing-seat rule: then
-  `{:error, :app_token_unsupported}`, and neither the token nor the instance is
-  touched.
-  """
-  @spec reveal_unless_skewed(Barkpark.t(), boolean(), (Barkpark.t() -> term())) ::
-          term() | {:error, :app_token_unsupported}
-  def reveal_unless_skewed(bp, member_only?, reveal) do
-    if member_only? and not rule_release?(bp.update_running_release),
-      do: {:error, :app_token_unsupported},
-      else: reveal.(bp)
-  end
-
-  @doc "Whether a reported release carries the existing-seat rule."
-  @spec rule_release?(String.t() | nil) :: boolean()
-  def rule_release?(release) when is_binary(release) do
-    case release |> String.trim_leading("v") |> Version.parse() do
-      {:ok, v} -> Version.compare(v, @rule_release) != :lt
-      :error -> false
-    end
-  end
-
-  def rule_release?(_release), do: false
 
   @doc "The user-asked workspace when it is not the bootstrap one, else nil."
   @spec member_workspace(Barkpark.t(), keyword()) :: String.t() | nil

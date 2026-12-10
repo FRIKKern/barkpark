@@ -486,6 +486,98 @@ defmodule BarkparkWeb.AppTokenControllerTest do
     end
   end
 
+  describe "#36383 — POST /v1/auth/app-tokens/member never seats anyone" do
+    defp mint_member(bearer, body) do
+      json_conn(bearer) |> post("/v1/auth/app-tokens/member", Jason.encode!(body))
+    end
+
+    # Byte-identical bar the per-request id.
+    defp refusal(conn),
+      do: conn |> json_response(422) |> update_in(["error"], &Map.delete(&1, "request_id"))
+
+    defp unknown_refusal(admin) do
+      ws = "no-such-ws-#{System.unique_integer([:positive])}"
+      admin |> mint_member(%{email: unique_email(), workspace: ws}) |> refusal()
+    end
+
+    test "a seated user gets a 201 bound to the workspace with seat existing; nothing is seated",
+         %{admin: admin} do
+      ws = create_workspace!()
+      {email, user} = seated_user!(ws, "member")
+      before = all_memberships_of(user.id)
+
+      body = mint_member(admin, %{email: email, workspace: ws.slug}) |> json_response(201)
+
+      assert body["workspace_id"] == ws.id
+      assert body["seat"] == "existing"
+      assert body["permissions"] == ["read", "write", "chat"]
+      assert all_memberships_of(user.id) == before
+      assert {:ok, %{workspace_id: ws_id}} = Auth.verify_token(body["token"])
+      assert ws_id == ws.id
+    end
+
+    test "provision_seat: true is ignored: a stranger gets the unknown-workspace 422; no user or seat",
+         %{admin: admin} do
+      ws = create_workspace!()
+      unknown = unknown_refusal(admin)
+
+      stranger = unique_email()
+
+      conn =
+        mint_member(admin, %{email: stranger, workspace: ws.slug, provision_seat: true})
+
+      assert refusal(conn) == unknown
+      assert Accounts.get_user_by_email(stranger) == nil
+
+      # A user the box knows, seated elsewhere, gets no seat here either.
+      {email, user} = seated_user!(create_workspace!(), "member")
+      before = all_memberships_of(user.id)
+      conn = mint_member(admin, %{email: email, workspace: ws.slug, provision_seat: true})
+      assert refusal(conn) == unknown
+      assert all_memberships_of(user.id) == before
+
+      assert Repo.all(
+               from(t in Barkpark.Auth.ApiToken,
+                 where: t.workspace_id == ^ws.id and like(t.label, "app:%")
+               )
+             ) == []
+    end
+
+    test "no workspace → the unknown-workspace 422, never a Default seat", %{admin: admin} do
+      default_ws = Barkpark.Tenancy.get_default_workspace()
+      unknown = unknown_refusal(admin)
+      {email, user} = seated_user!(create_workspace!(), "member")
+      stranger = unique_email()
+
+      for body <- [
+            %{email: email},
+            %{email: email, workspace: ""},
+            %{email: email, workspace: nil, provision_seat: true},
+            %{email: stranger, provision_seat: true}
+          ] do
+        assert refusal(mint_member(admin, body)) == unknown, inspect(body)
+      end
+
+      assert memberships(default_ws.id, user.id) == []
+      assert Accounts.get_user_by_email(stranger) == nil
+    end
+
+    test "a non-admin bearer is refused exactly as on the create route", %{reader: reader} do
+      ws = create_workspace!()
+
+      strip = fn conn ->
+        conn |> json_response(401) |> update_in(["error"], &Map.delete(&1, "request_id"))
+      end
+
+      for body <- [%{email: unique_email(), workspace: ws.slug}, %{email: unique_email()}] do
+        assert strip.(mint_member(reader, body)) == strip.(mint(reader, body)), inspect(body)
+      end
+
+      assert strip.(mint_member("not-a-real-token", %{email: unique_email()})) ==
+               strip.(mint(reader, %{email: unique_email()}))
+    end
+  end
+
   describe "cross-tenant isolation — minted app tokens cannot reach another tenant (D19a shape)" do
     # Drives /v1/chat, which the studio_chat capability mounts.
     @describetag :requires_plugins

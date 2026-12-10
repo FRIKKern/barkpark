@@ -5193,7 +5193,8 @@ defmodule BarkparkCloud.Registry do
   token is decrypted), `:not_live` (no `url` yet — still provisioning/failed),
   `:no_admin_token` (row never got one; mirrors `/credentials`), `:decrypt_failed`
   (tampered ciphertext, fail-closed), `:app_token_unsupported` (the box 404s the
-  route, D8, or is too old for a member-only `opts[:workspace]`: `AppTokenWorkspace`),
+  route, D8, or a member-only `opts[:workspace]` hits a box without
+  `/app-tokens/member`: `AppTokenWorkspace`),
   `:instance_error` (the instance call failed or returned a non-token).
 
   Transport is the same swappable `:studio_link_http_client` seam
@@ -5229,10 +5230,7 @@ defmodule BarkparkCloud.Registry do
       when is_binary(url) and url != "" and is_binary(user_email) and user_email != "" do
     member_only? = AppTokenWorkspace.member_workspace(bp, opts) != nil
 
-    case AppTokenWorkspace.reveal_unless_skewed(bp, member_only?, &reveal_admin_token/1) do
-      {:error, :app_token_unsupported} = too_old ->
-        too_old
-
+    case reveal_admin_token(bp) do
       {:ok, nil} ->
         {:error, :no_admin_token}
 
@@ -5245,9 +5243,11 @@ defmodule BarkparkCloud.Registry do
         body =
           Jason.encode!(AppTokenWorkspace.mint_body(bp, user_email, @app_token_permissions, opts))
 
+        path = if member_only?, do: "/v1/auth/app-tokens/member", else: "/v1/auth/app-tokens"
+
         request = %{
           method: :post,
-          url: base <> "/v1/auth/app-tokens",
+          url: base <> path,
           headers: [
             {"Authorization", "Bearer " <> admin_token},
             {"Accept", "application/json"},
@@ -5266,8 +5266,8 @@ defmodule BarkparkCloud.Registry do
                 {:error, :instance_error}
             end
 
-          # A pre-exchange instance has no /v1/auth/app-tokens route: Phoenix
-          # 404s. That is capability absence, not an outage (charter D8).
+          # No /v1/auth/app-tokens route (pre-exchange) or no /member one
+          # (pre-#36383): Phoenix 404s. Capability absence, not an outage (D8).
           {:ok, %{status: 404}} ->
             {:error, :app_token_unsupported}
 

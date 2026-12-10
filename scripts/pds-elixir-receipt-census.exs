@@ -1229,6 +1229,7 @@ defmodule PDS.Census do
     {:put, "/v1/admin/orgs/:org_slug/oidc/client-secret", "BarkparkWeb.OrgSsoController", :rotate_secret, :status_only_receipt},
     {:put, "/v1/admin/orgs/:org_slug/workspaces/:workspace_slug", "BarkparkWeb.OrgSsoController", :attach_workspace, :status_only_receipt},
     {:post, "/v1/auth/app-tokens", "BarkparkWeb.AppTokenController", :create, :status_only_receipt},
+    {:post, "/v1/auth/app-tokens/member", "BarkparkWeb.AppTokenController", :create_member, :status_only_receipt},
     {:post, "/v1/auth/cloud-users/deprovision", "BarkparkWeb.CloudUserController", :deprovision, :status_only_receipt},
     {:post, "/v1/auth/login", "BarkparkWeb.AuthController", :login, :status_only_receipt},
     {:post, "/v1/auth/login-tickets", "BarkparkWeb.LoginTicketController", :create, :status_only_receipt},
@@ -1551,13 +1552,13 @@ defmodule PDS.Census do
     {:post, "/v1/admin/site-deploy", "BarkparkWeb.SiteDeployController", :trigger} => {"BarkparkWeb.SiteDeployController.trigger/2", 1, "51850737"},
     {:post, "/v1/admin/workspaces/:slug/reinstate", "BarkparkWeb.WorkspaceReinstateController", :create} => {"BarkparkWeb.WorkspaceReinstateController.create/2", 1, "25110011"},
     {:post, "/v1/auth/app-tokens", "BarkparkWeb.AppTokenController", :create} => {"BarkparkWeb.AppTokenController.create/2", 1, "77961954"},
+    {:post, "/v1/auth/app-tokens/member", "BarkparkWeb.AppTokenController", :create_member} => {"BarkparkWeb.AppTokenController.create_member/2", 1, "32293566"},
     {:post, "/v1/auth/login", "BarkparkWeb.AuthController", :login} => {"BarkparkWeb.AuthController.login/2", 2, "133988271"},
     {:post, "/v1/auth/login-tickets", "BarkparkWeb.LoginTicketController", :create} => {"BarkparkWeb.LoginTicketController.create/2", 1, "18892729"},
     {:post, "/v1/auth/magic-login", "BarkparkWeb.AuthController", :magic_login} => {"BarkparkWeb.AuthController.magic_login/2", 2, "16122217"},
     {:post, "/v1/auth/mfa/enroll", "BarkparkWeb.AuthController", :mfa_enroll} => {"BarkparkWeb.AuthController.mfa_enroll/2", 2, "10292509"},
     {:post, "/v1/auth/register", "BarkparkWeb.AuthController", :register} => {"BarkparkWeb.AuthController.register/2", 2, "126301787"},
-    {:post, "/v1/auth/saml/:org_slug/acs", "BarkparkWeb.SamlController", :acs} =>
-      {"BarkparkWeb.SamlController.acs/2", 2, "77227205"},
+    {:post, "/v1/auth/saml/:org_slug/acs", "BarkparkWeb.SamlController", :acs} => {"BarkparkWeb.SamlController.acs/2", 2, "77227205"},
     {:post, "/v1/auth/saml/:org_slug/slo", "BarkparkWeb.SamlController", :slo} => {"BarkparkWeb.SamlController.slo/2", 2, "84774978"},
     {:post, "/v1/auth/sso/route", "BarkparkWeb.SsoRoutingController", :route} => {"BarkparkWeb.SsoRoutingController.route/2", 2, "131600103"},
     {:post, "/v1/auth/tokens", "BarkparkWeb.AuthController", :create_token} => {"BarkparkWeb.AuthController.create_token/2", 1, "88765698"},
@@ -8867,7 +8868,6 @@ defmodule PDS.Census do
     # to see every response the clause can build, and `scopes` is passed only so an
     # unmarked emission INSIDE an `{:ok, _}` gate can be credited as a success receipt.
     outcome = clause_outcome(body, scopes)
-
 
     local =
       cond do
