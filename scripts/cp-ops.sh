@@ -40,8 +40,9 @@ if [ "${CP_OPS_DRY_RUN:-}" != 1 ]; then
 fi
 # Runner -> CP / guerrilla is pinned (#36455): deploy/known_hosts, relative to
 # the repo root this script cds to above. An unlisted host key is refused. The
-# nested CP -> managed-box hops below keep the CP's own known_hosts: that fleet is
-# provisioned dynamically, so it has no fixed key set to commit.
+# nested CP -> managed-box hops share the CP root's persistent known_hosts.
+# First contact learns the key. If a box is rebuilt or its IP reused, verify
+# the replacement key via the provider console before updating that entry.
 SSH="ssh -i /tmp/deploy_key -o StrictHostKeyChecking=yes -o UserKnownHostsFile=deploy/known_hosts"
 # ── the per-line SECRET GUARD (gh-36444) ───────────────────────────────────
 # Used by guerrilla-operator-inventory and fleet-bundle-import-inventory; what
@@ -138,7 +139,7 @@ case "$OP" in
       || { echo "box_ip must be an IPv4"; exit 1; }
     $SSH "root@${CP_HOST}" "
       KEY=/root/.ssh/barkpark_indx
-      ssh -i \"\$KEY\" -o StrictHostKeyChecking=accept-new root@${BOX_IP} '
+      ssh -i \"\$KEY\" -o StrictHostKeyChecking=accept-new -o UserKnownHostsFile=/root/.ssh/known_hosts -o UpdateHostKeys=no root@${BOX_IP} '
         echo == df ==; df -h / /var 2>/dev/null | tail -3
         echo == mem ==; free -m | head -2
         echo == docker ps ==; docker ps -a --format \"{{.Names}} {{.Status}} {{.Image}}\" | head -10
@@ -189,7 +190,7 @@ case "$OP" in
       || { echo "box_ip must be an IPv4"; exit 1; }
     $SSH "root@${CP_HOST}" "
       KEY=/root/.ssh/barkpark_indx
-      ssh -i \"\$KEY\" -o StrictHostKeyChecking=accept-new root@${BOX_IP} '
+      ssh -i \"\$KEY\" -o StrictHostKeyChecking=accept-new -o UserKnownHostsFile=/root/.ssh/known_hosts -o UpdateHostKeys=no root@${BOX_IP} '
         set -euo pipefail
         echo == df before ==; df -h / | tail -1
         echo == removing exited site containers ==
@@ -219,7 +220,7 @@ case "$OP" in
     fi
     $SSH "root@${CP_HOST}" "
       KEY=/root/.ssh/barkpark_indx
-      ssh -i \"\$KEY\" -o StrictHostKeyChecking=accept-new root@${BOX_IP} '
+      ssh -i \"\$KEY\" -o StrictHostKeyChecking=accept-new -o UserKnownHostsFile=/root/.ssh/known_hosts -o UpdateHostKeys=no root@${BOX_IP} '
         set -uo pipefail
         if [ -z \"${UNIT}\" ]; then
           echo == units ==
@@ -263,7 +264,7 @@ case "$OP" in
     $SSH "root@${CP_HOST}" "
       KEY=/root/.ssh/barkpark_indx
       [ -f \"\$KEY\" ] || { echo 'warm-pool key missing on CP'; exit 1; }
-      ssh -i \"\$KEY\" -o StrictHostKeyChecking=accept-new root@${BOX_IP} '
+      ssh -i \"\$KEY\" -o StrictHostKeyChecking=accept-new -o UserKnownHostsFile=/root/.ssh/known_hosts -o UpdateHostKeys=no root@${BOX_IP} '
         set -uo pipefail
         cd /opt/barkpark/api || { echo no-checkout-at-/opt/barkpark; exit 1; }
         [ -d ../.slots ] && { echo slot-box-refused — use deploy/instance-deploy.sh; exit 1; }
@@ -325,7 +326,7 @@ case "$OP" in
     $SSH "root@${CP_HOST}" "
       set -euo pipefail
       KEY=/root/.ssh/barkpark_indx
-      ssh -i \"\$KEY\" -o StrictHostKeyChecking=accept-new root@${BOX_IP} '
+      ssh -i \"\$KEY\" -o StrictHostKeyChecking=accept-new -o UserKnownHostsFile=/root/.ssh/known_hosts -o UpdateHostKeys=no root@${BOX_IP} '
         set -euo pipefail
         CF=/etc/caddy/Caddyfile
         cp -a \"\$CF\" \"\$CF.pre-repair.\$(date +%s)\"
@@ -360,7 +361,7 @@ case "$OP" in
     $SSH "root@${CP_HOST}" "
       set -euo pipefail
       KEY=/root/.ssh/barkpark_indx
-      ssh -i \"\$KEY\" -o StrictHostKeyChecking=accept-new root@${BOX_IP} \
+      ssh -i \"\$KEY\" -o StrictHostKeyChecking=accept-new -o UserKnownHostsFile=/root/.ssh/known_hosts -o UpdateHostKeys=no root@${BOX_IP} \
         'ls /var/log/barkpark-builder/ && tail -n 200 ${FILE_PATH} 2>/dev/null || echo FILE-MISSING'
     "
     ;;
@@ -376,7 +377,7 @@ case "$OP" in
       set -euo pipefail
       KEY=/root/.ssh/barkpark_indx
       [ -f \"\$KEY\" ] || { echo 'warm-pool key missing on CP'; exit 1; }
-      ssh -i \"\$KEY\" -o StrictHostKeyChecking=accept-new root@${BOX_IP} \
+      ssh -i \"\$KEY\" -o StrictHostKeyChecking=accept-new -o UserKnownHostsFile=/root/.ssh/known_hosts -o UpdateHostKeys=no root@${BOX_IP} \
         'journalctl -u ${UNIT} -n 100 --no-pager'
     "
     ;;
@@ -396,7 +397,7 @@ case "$OP" in
       set -euo pipefail
       KEY=/root/.ssh/barkpark_indx
       [ -f \"\$KEY\" ] || { echo 'warm-pool key missing on CP'; exit 1; }
-      ssh -i \"\$KEY\" -o StrictHostKeyChecking=accept-new root@${BOX_IP} '
+      ssh -i \"\$KEY\" -o StrictHostKeyChecking=accept-new -o UserKnownHostsFile=/root/.ssh/known_hosts -o UpdateHostKeys=no root@${BOX_IP} '
         set -euo pipefail
         DEST=/var/lib/barkpark-builder/uploads/${ARTIFACT_REPO##*/}
         rm -rf \"\$DEST\" \"\$DEST.tmp\" && mkdir -p \"\$DEST.tmp\"
@@ -423,8 +424,8 @@ case "$OP" in
       cat > /tmp/site-runtime-install.sh
       KEY=/root/.ssh/barkpark_indx
       [ -f \"\$KEY\" ] || { echo 'warm-pool key missing on CP'; exit 1; }
-      scp -i \"\$KEY\" -o StrictHostKeyChecking=accept-new /tmp/site-runtime-install.sh root@${BOX_IP}:/tmp/
-      ssh -i \"\$KEY\" -o StrictHostKeyChecking=accept-new root@${BOX_IP} 'bash /tmp/site-runtime-install.sh'
+      scp -i \"\$KEY\" -o StrictHostKeyChecking=accept-new -o UserKnownHostsFile=/root/.ssh/known_hosts -o UpdateHostKeys=no /tmp/site-runtime-install.sh root@${BOX_IP}:/tmp/
+      ssh -i \"\$KEY\" -o StrictHostKeyChecking=accept-new -o UserKnownHostsFile=/root/.ssh/known_hosts -o UpdateHostKeys=no root@${BOX_IP} 'bash /tmp/site-runtime-install.sh'
     " < deploy/site-runtime-install.sh
     ;;
   cp-app-logs)
