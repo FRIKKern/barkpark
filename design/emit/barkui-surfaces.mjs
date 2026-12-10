@@ -9,7 +9,8 @@
 //
 //   base     the skin's own roles, from the name table.
 //   raised   a panel lifted off the ground: background is Studio's
-//            studioChrome.surface-raised slot; every other role is base's.
+//            studioChrome.surface-raised slot. Without a depth, a 1px outer
+//            edge stands 1.25:1 off both the panel and the base ground.
 //   sunken   a well below the ground. No slot sits below the ground in both
 //            modes for every skin, so the ground is computed, hue and chroma
 //            held: in light, base's background stepped down in OKLCH lightness
@@ -104,7 +105,7 @@ export const pointedName = (role) => (BARK_ROLES.has(role) ? `--bark-${role}` : 
 
 const SUNKEN_LIGHT = 0.028;
 const DARK_SUNKEN_STEP = 1.05; // a dark sunken ground off base; its rim does the rest
-const RIM_STEP = 1.25; // a sunken well's inset rim off the base ground it is cut into
+const EDGE_STEP = 1.25; // the raised edge and sunken rim off the base ground
 const MUTED_MIN = 1.025; // a disabled fill off its ground, painted: still visible
 const MUTED_MAX = 1.35; // and still quieter than a control
 const SOFT_STEP = 1.1; // a tone's soft fill off its ground: visibly tinted
@@ -360,8 +361,8 @@ export function surfaceValues(base, raisedGround) {
       muted: sunkMuted,
       "muted-foreground": walkTo(b["muted-foreground"], sunkMuted, 4.5),
       // The inset rim that marks the well: the hairline, walked off the base
-      // ground the well is cut into until it stands RIM_STEP:1 there.
-      rim: walkTo(b.border, b.background, RIM_STEP, textSide(b.background)),
+      // ground the well is cut into until it stands EDGE_STEP:1 there.
+      rim: walkTo(b.border, b.background, EDGE_STEP, textSide(b.background)),
       selected: atL(b.selected, L(sunkGround) + offset("selected")),
       ...tonesOn(b, sunkGround),
     };
@@ -371,6 +372,8 @@ export function surfaceValues(base, raisedGround) {
     const raised = {
       ...b, background: rg, muted: rMuted, "muted-foreground": walkTo(b["muted-foreground"], rMuted, 4.5),
       ...tonesOn(b, rg),
+      // Leave room for 8-bit rounding when the edge and grounds are painted.
+      edge: walkTo(b.border, [b.background, rg], EDGE_STEP + 0.01, textSide(b.background)),
     };
     const out = { base: withSofts(b, false), raised: withSofts(raised, true), sunken: withSofts(sunken, true) };
     for (const [name, surface] of Object.entries(out)) {
