@@ -344,14 +344,18 @@ defmodule Barkpark.Content.Papers.ValueWriteback do
     else
       publish_opts = Keyword.merge(opts, implicit_patch: true, defer_duplicate_discard: true)
 
-      Keyword.put(opts, :after_mutations, fn [%{id: written_id}] ->
-        # A published-first patch already published the row.
-        if DraftId.draft?(written_id) do
-          case Content.publish_document(doc_id, type, dataset, publish_opts) do
-            {:ok, _} -> :ok
-            {:error, reason} -> Repo.rollback({:publish_failed, reason})
+      Keyword.put(opts, :after_mutations, fn
+        [%{id: written_id}] when is_binary(written_id) ->
+          # A published-first patch already published the row.
+          if DraftId.draft?(written_id) do
+            case Content.publish_document(doc_id, type, dataset, publish_opts) do
+              {:ok, _} -> :ok
+              {:error, reason} -> Repo.rollback({:publish_failed, reason})
+            end
           end
-        end
+
+        _ ->
+          :ok
       end)
     end
   end

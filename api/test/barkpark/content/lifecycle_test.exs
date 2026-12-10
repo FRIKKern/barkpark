@@ -339,6 +339,20 @@ defmodule Barkpark.Content.LifecycleTest do
       assert {:ok, _} = Content.get_document("drafts.wall-bare", "paper", @dataset)
     end
 
+    test "write_and_publish rolls back the outer transaction on a publish refusal" do
+      id = "wall-nested-refusal"
+
+      result =
+        Repo.transaction(fn ->
+          Content.write_and_publish(id, "paper", @dataset, [], fn ->
+            Content.create_document("paper", %{"doc_id" => id, "title" => "P"}, @dataset)
+          end)
+        end)
+
+      assert {:error, :not_found} = Content.get_document("drafts." <> id, "paper", @dataset)
+      assert {:error, {:label_spine, _details}} = result
+    end
+
     test "a well-labeled paper publishes; a legal-but-off-norm tag count rides the warnings channel" do
       Warnings.reset()
 

@@ -113,6 +113,9 @@ defmodule Barkpark.Content.Mutations do
   per-mutation Content call so lifecycle-hook context (`ctx.source`,
   `ctx.user_id`) is set correctly for each fired hook.
 
+  The internal `:after_mutations` callback receives the results inside the
+  transaction, before the audit flush. Dry runs skip this callback.
+
   PubSub broadcasts and lifecycle after-hooks run after a successful commit.
   Rollback discards both. Plugin after-hooks can use a separate connection.
   """
@@ -359,7 +362,8 @@ defmodule Barkpark.Content.Mutations do
             results = apply_all(mutations, dataset, opts, caller)
 
             # Internal follow-on writes join the batch before its audit flush.
-            if hook = opts[:after_mutations], do: hook.(results)
+            hook = opts[:after_mutations]
+            if not dry_run? and is_function(hook, 1), do: hook.(results)
 
             if audit_owner? and not dry_run?, do: Barkpark.Audit.flush_deferred!()
             # Last statement: the caller's `:in_transaction` hook commits or

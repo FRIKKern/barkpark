@@ -301,6 +301,7 @@ defmodule Barkpark.Content do
   @doc """
   Write and implicitly publish a draft in one transaction. A refusal rolls
   back the draft write, including any change to an existing draft.
+  If publishing is refused inside a caller's transaction, that transaction rolls back.
   """
   defdelegate write_and_publish(id, type, dataset, opts, write), to: Lifecycle
 

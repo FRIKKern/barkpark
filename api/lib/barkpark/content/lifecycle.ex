@@ -33,6 +33,7 @@ defmodule Barkpark.Content.Lifecycle do
 
   require Logger
 
+  alias Barkpark.Audit
   alias Barkpark.Repo
   alias Barkpark.Content
   alias Barkpark.ManagedRuntime.WriteAdmission.Door
@@ -98,20 +99,54 @@ defmodule Barkpark.Content.Lifecycle do
   @doc false
   def write_and_publish(id, type, dataset, opts, write) do
     Door.admit(fn ->
-      WriteScope.with_deferred_after_hooks(fn ->
-        Broadcast.write_atomically(fn ->
-          with {:ok, {workspace_id, _}} <- WriteScope.resolve_write_scope(opts),
-               :ok <- InsertOnly.lock!(DraftId.published_id(id), dataset, workspace_id),
-               {:ok, draft} <- write.() do
-            publish_document(
-              draft.doc_id,
-              type,
-              dataset,
-              Keyword.put(opts, :implicit_patch, true)
-            )
-          end
+      # Broadcast.write_atomically/1 leaves rollback to the caller when it joins a transaction.
+      nested? = Repo.in_transaction?()
+      audit_owner? = Audit.defer_emits() == :owner
+
+      try do
+        WriteScope.with_deferred_after_hooks(fn ->
+          Broadcast.write_atomically(fn ->
+            result =
+              with {:ok, {workspace_id, _}} <- WriteScope.resolve_write_scope(opts),
+                   :ok <- InsertOnly.lock!(DraftId.published_id(id), dataset, workspace_id),
+                   {:ok, draft} <- write.() do
+                publish_document(
+                  draft.doc_id,
+                  type,
+                  dataset,
+                  Keyword.put(opts, :implicit_patch, true)
+                )
+              end
+
+            case result do
+              {:ok, _} ->
+                if audit_owner?, do: Audit.flush_deferred!()
+                result
+
+              {:error, reason} when nested? ->
+                Repo.rollback(reason)
+
+              other when nested? ->
+                Repo.rollback(other)
+
+              other ->
+                other
+            end
+          end)
         end)
-      end)
+      catch
+        kind, reason ->
+          if audit_owner?, do: Audit.finish_deferred(:rolled_back)
+          :erlang.raise(kind, reason, __STACKTRACE__)
+      else
+        {:ok, _} = result ->
+          if audit_owner?, do: Audit.finish_deferred(:committed)
+          result
+
+        other ->
+          if audit_owner?, do: Audit.finish_deferred(:rolled_back)
+          other
+      end
     end)
   end
 

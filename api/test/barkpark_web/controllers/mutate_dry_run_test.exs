@@ -141,6 +141,21 @@ defmodule BarkparkWeb.MutateDryRunTest do
   end
 
   describe "dryRun: true persists nothing" do
+    test "skips the internal after_mutations callback", %{ws: ws} do
+      id = uid("dry-hook")
+      mutations = [%{"create" => %{"_id" => id, "_type" => "post", "title" => "Hook"}}]
+      hook = fn results -> send(self(), {:after_mutations, results}) end
+      opts = [workspace_id: ws, after_mutations: hook]
+
+      assert {:ok, {_tx, [_result]}} =
+               Content.apply_mutations(mutations, @dataset, Keyword.put(opts, :dry_run, true))
+
+      refute_received {:after_mutations, _}
+
+      assert {:ok, {_tx, results}} = Content.apply_mutations(mutations, @dataset, opts)
+      assert_received {:after_mutations, ^results}
+    end
+
     test "create answers the would-be document and leaves no row, revision, event or signal" do
       id = uid("dry-create")
       before = footprint(id)
