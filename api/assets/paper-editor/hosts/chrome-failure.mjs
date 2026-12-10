@@ -1,3 +1,6 @@
+// Proves Chrome and its profile are cleaned up after exits, crashes and signals,
+// including when another signal listener keeps the harness alive for a relaunch.
+// From api/assets/paper-editor, run BP_CHROME=/path/to/chrome node --test hosts/chrome-failure.mjs.
 import assert from "node:assert/strict";
 import { execFileSync, spawn } from "node:child_process";
 import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
@@ -13,8 +16,10 @@ function running(profile, group) {
   });
   return rows.split("\n").some((row) => {
     const [, pgid, stat, args] = row.match(/^\s*(\d+)\s+(\S+)\s+(.*)$/) ?? [];
-    const flag = " --user-data-dir=" + profile;
-    return stat && !stat.startsWith("Z") && (Number(pgid) === group || args.endsWith(flag) || args.includes(flag + " "));
+    const flags = [` --user-data-dir=${profile}`, ` --database=${profile}`, ` --database=${profile}/Crashpad`];
+    return stat && !stat.startsWith("Z") && (
+      Number(pgid) === group || flags.some((flag) => args.endsWith(flag) || args.includes(flag + " "))
+    );
   });
 }
 
@@ -29,7 +34,8 @@ async function expectChromeExit(t, action, expectedCode, signal, diagnostic) {
   const source = [
     "import assert from 'node:assert/strict';",
     "import { launchChrome } from " + JSON.stringify(browser) + ";",
-    "const { cdp } = await launchChrome({ chrome: { path: process.env.CHROME_WRAPPER } });",
+    "const chrome = { path: process.env.CHROME_WRAPPER };",
+    "const { cdp } = await launchChrome({ chrome });",
     "assert.ok(await cdp.send('Browser.getVersion'));",
     signal ? action : "",
     "await new Promise((resolve) => process.send('ready', resolve));",
@@ -42,8 +48,9 @@ async function expectChromeExit(t, action, expectedCode, signal, diagnostic) {
   let errorOutput = "";
   driver.stderr.on("data", (chunk) => { errorOutput += chunk; });
   const exit = once(driver, "exit");
-  t.after(() => {
-    if (driver.exitCode === null && driver.signalCode === null) driver.kill("SIGTERM");
+  t.after(async () => {
+    if (driver.exitCode === null && driver.signalCode === null) driver.kill("SIGINT");
+    await exit;
   });
   await Promise.race([
     once(driver, "message", { signal: AbortSignal.timeout(17_000) }),
@@ -72,7 +79,7 @@ async function expectChromeExit(t, action, expectedCode, signal, diagnostic) {
   if (signal) driver.kill(signal);
   else driver.send("finish");
   const [code, exitSignal] = await exit;
-  assert.equal(code, expectedCode);
+  assert.equal(code, expectedCode, errorOutput || undefined);
   assert.equal(exitSignal, expectedCode === null ? signal : null);
   if (diagnostic) assert.match(errorOutput, diagnostic);
   const deadline = Date.now() + 5000;
@@ -96,3 +103,23 @@ for (const [name, action, expectedCode, signal = null, diagnostic] of outcomes) 
   test(`${name} leaves no Chrome group or profile`, { timeout: 25_000 }, (t) =>
     expectChromeExit(t, action, expectedCode, signal, diagnostic));
 }
+
+test("relaunching after a handled SIGTERM does not accumulate listeners", { timeout: 25_000 }, (t) =>
+  expectChromeExit(t, `
+    const listenerCounts = () => Object.fromEntries(
+      ['exit', 'SIGINT', 'SIGTERM'].map((event) => [event, process.listenerCount(event)]),
+    );
+    const expected = listenerCounts();
+    process.once('SIGTERM', () => {
+      setImmediate(async () => {
+        const second = await launchChrome({ chrome });
+        try {
+          assert.ok(await second.cdp.send('Browser.getVersion'));
+          assert.deepEqual(listenerCounts(), expected);
+        } finally {
+          await second.close();
+        }
+        process.exit(0);
+      });
+    });
+  `, 0, "SIGTERM"));

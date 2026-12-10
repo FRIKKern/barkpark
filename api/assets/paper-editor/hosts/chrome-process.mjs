@@ -44,6 +44,7 @@ async function waitForGroup(pid, stopMs) {
   return true;
 }
 
+// On macOS, chrome_crashpad_handler leaves the group and exits on its own once Chrome is gone.
 /** Stop the browser and its workers, including when the group leader has already exited. @param {number} pid */
 async function stopChrome(pid, { stopMs = 5000 } = {}) {
   if (!validPid(pid)) throw new Error(`invalid Chrome process ID: ${pid}`);
@@ -58,8 +59,14 @@ function cleanupOnExit() {
     try {
       const pid = child.pid;
       if (pid) {
-        const leader = groupMembers(pid).find((member) => member.pid === pid);
-        if (!leader || marked(leader.command, dir)) send(-pid, "SIGKILL", true);
+        if (child.exitCode === null && child.signalCode === null) {
+          // The unreaped leader's PID cannot have been reused.
+          send(-pid, "SIGKILL", true);
+        } else {
+          const members = groupMembers(pid);
+          const leader = members.find((member) => member.pid === pid);
+          if (members.length && (!leader || marked(leader.command, dir))) send(-pid, "SIGKILL", true);
+        }
       }
       removeProfile(dir);
     } catch (error) {
@@ -69,14 +76,20 @@ function cleanupOnExit() {
   }
 }
 
-const interrupt = () => exitWithSignal("SIGINT", interrupt);
-const terminate = () => exitWithSignal("SIGTERM", terminate);
+const interrupt = () => exitWithSignal("SIGINT");
+const terminate = () => exitWithSignal("SIGTERM");
+
+function unregister() {
+  process.removeListener("exit", cleanupOnExit);
+  process.removeListener("SIGINT", interrupt);
+  process.removeListener("SIGTERM", terminate);
+}
 
 /** @param {"SIGINT" | "SIGTERM"} signal */
-function exitWithSignal(signal, handler) {
+function exitWithSignal(signal) {
   cleanupOnExit();
   owned.clear();
-  process.removeListener(signal, handler);
+  unregister();
   if (!process.listenerCount(signal)) process.kill(process.pid, signal);
 }
 
@@ -95,11 +108,7 @@ function ownChrome(dir, child) {
 
 function releaseProfile(dir) {
   owned.delete(dir);
-  if (!owned.size) {
-    process.removeListener("exit", cleanupOnExit);
-    process.removeListener("SIGINT", interrupt);
-    process.removeListener("SIGTERM", terminate);
-  }
+  if (!owned.size) unregister();
 }
 
 async function closeOwnedChrome(dir, pid, options = {}) {
@@ -116,7 +125,8 @@ async function closeOwnedChrome(dir, pid, options = {}) {
   await entry.stopping;
 }
 
-// Only reclaim private profiles with our registry, an absent owner and a group carrying the exact profile flag.
+// A SIGKILLed parent cannot clean up its Chrome. On the next launch, reclaim
+// orphaned profiles at least 30 minutes old, using our registry and the exact profile flag.
 function reapStaleChrome(prefix) {
   const root = dirname(prefix);
   for (const entry of readdirSync(root, { withFileTypes: true })) {

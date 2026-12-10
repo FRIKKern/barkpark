@@ -11,8 +11,10 @@ function running(profile, group) {
   });
   return rows.split("\n").some((row) => {
     const [, pgid, stat, args] = row.match(/^\s*(\d+)\s+(\S+)\s+(.*)$/) ?? [];
-    const flag = " --user-data-dir=" + profile;
-    return stat && !stat.startsWith("Z") && (Number(pgid) === group || args.endsWith(flag) || args.includes(flag + " "));
+    const flags = [` --user-data-dir=${profile}`, ` --database=${profile}`, ` --database=${profile}/Crashpad`];
+    return stat && !stat.startsWith("Z") && (
+      Number(pgid) === group || flags.some((flag) => args.endsWith(flag) || args.includes(flag + " "))
+    );
   });
 }
 
