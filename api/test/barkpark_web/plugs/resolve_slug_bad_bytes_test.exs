@@ -300,6 +300,10 @@ defmodule BarkparkWeb.Plugs.ResolveSlugBadBytesTest do
 
     mint = fn path, workspace ->
       body = %{"email" => "slug-bad-bytes@example.com", "workspace" => workspace}
+      # The app-token mint seats only where the seat is declared (#36383).
+      body =
+        if path == "/v1/auth/app-tokens", do: Map.put(body, "provision_seat", true), else: body
+
       post(conn, path, Jason.encode!(body)).status
     end
 

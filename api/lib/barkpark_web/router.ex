@@ -1604,6 +1604,9 @@ defmodule BarkparkWeb.Router do
     # cloud user (JIT-provisioned member, charter D5). The admin credential
     # never reaches the member; the plaintext minted token is the payload.
     post("/app-tokens", AppTokenController, :create)
+    # #36383 — a member-only mint (user-chosen workspace, never seats). The
+    # route is the capability: a box without it 404s before any controller.
+    post("/app-tokens/member", AppTokenController, :create_member)
 
     # ── App-token revoke, instance half (wave 2, mob-w2-app-token-revoke) ──
     # DELETE /app-tokens — admin-bearer-gated body revoke ({"token": raw}, or

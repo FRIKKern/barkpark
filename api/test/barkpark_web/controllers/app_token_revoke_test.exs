@@ -56,7 +56,10 @@ defmodule BarkparkWeb.AppTokenRevokeTest do
   # exchange mints, so no fixture shortcut.
   defp mint_app_token(admin, email, ws) do
     as(scoped_conn(), admin)
-    |> post("/v1/auth/app-tokens", Jason.encode!(%{email: email, workspace: ws.slug}))
+    |> post(
+      "/v1/auth/app-tokens",
+      Jason.encode!(%{email: email, workspace: ws.slug, provision_seat: true})
+    )
     |> json_response(201)
     |> Map.fetch!("token")
   end

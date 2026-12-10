@@ -122,7 +122,11 @@ defmodule BarkparkWeb.TokenExpiryMintTest do
       bearer(raw)
       |> post(
         "/v1/auth/app-tokens",
-        Jason.encode!(%{email: "#{uniq("app")}@example.com", workspace: ws.slug})
+        Jason.encode!(%{
+          email: "#{uniq("app")}@example.com",
+          workspace: ws.slug,
+          provision_seat: true
+        })
       )
 
   defp mint_playground(raw), do: bearer(raw) |> post("/api/playground")
