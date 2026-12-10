@@ -2780,8 +2780,9 @@ ACK_EX=(--expect-unrendered "Dispatch (changed-path sets)"
         # RENDERED on a drift-examined sha when #19951 touched console-harness.yml,
         # so the gap sat latent until a push-to-main made the dispatcher emit it.
         --expect-unrendered "console-harness.sh reads CI's pin (it must be able to LOSE)"
-        # Paper parity postdates both frozen registration samples; acknowledge its paths-filtered exclusion.
+        # Both Barkdown parity upstreams postdate the frozen registration samples.
         --expect-unrendered "Barkdown parity rows"
+        --expect-unrendered "Dispatch (Barkdown parity paths)"
         # ── 2026-09-23 (task-a0abaae6f64c0a9c): absent-context-census.yml. The
         # census job's name had no row although it renders on main commits (never
         # on a PR head — no pull_request trigger); the workflow_run leg added in
@@ -2881,24 +2882,27 @@ ACK_EX=(--expect-unrendered "Dispatch (changed-path sets)"
         # sampled head can render it); these two lines acknowledge them.
         --expect-unrendered "PR task gate self-test"
         --expect-unrendered "Re-land advisory (already-landed overlap)")
-ACK=(--expect-unrendered "Elixir gate" --expect-unrendered "PR references an active task"
-     "${ACK_EX[@]}")
+ACK_REQUIRED=(--expect-unrendered "Barkdown parity gate"
+              --expect-unrendered "Elixir gate"
+              --expect-unrendered "PR references an active task")
+ACK=("${ACK_REQUIRED[@]}" "${ACK_EX[@]}")
 
 section "14. S1 LOSS — a committed name the sample did not render is refused BY NAME, before the merge can hide it"
 
 if jq -e '[.protection.required_status_checks.checks[].context]
-          | index("Elixir gate") and index("PR references an active task")' "$SPEC" >/dev/null; then
-  ok "the fixture premise holds: the committed spec requires both names the fixture pair fails to render"
+          | index("Barkdown parity gate") and index("Elixir gate") and index("PR references an active task")' "$SPEC" >/dev/null; then
+  ok "the fixture premise holds: the committed spec requires the names the fixture pair fails to render"
 else
-  bad "the committed spec no longer requires both fixture names — section 14 is asserting about a spec that moved"
+  bad "the committed spec no longer requires all the fixture names"
 fi
 
 L14_OUT="$(bash "$GEN" "${FIXARGS[@]}" 2>&1)" && L14_RC=0 || L14_RC=$?
 if [ "$L14_RC" -eq 1 ] \
    && grep -q "^S1 LOSS" <<<"$L14_OUT" \
+   && grep -q "LOST  Barkdown parity gate" <<<"$L14_OUT" \
    && grep -q "LOST  Elixir gate" <<<"$L14_OUT" \
    && grep -q "LOST  PR references an active task" <<<"$L14_OUT"; then
-  ok "the unacknowledged run REFUSES (exit 1) and names BOTH lost contexts"
+  ok "the unacknowledged run REFUSES (exit 1) and names all three lost contexts"
 else
   bad "the loss was not refused (exit $L14_RC): $(grep -E 'LOST|S1 LOSS' <<<"$L14_OUT" | head -3)"
 fi
@@ -2912,9 +2916,9 @@ fi
 
 emit_spec "$TMP/ack-spec.json" bash "$GEN" "${FIXARGS[@]}" "${ACK[@]}" --out "$TMP/ack-spec.json" || true
 if jq -e '[.protection.required_status_checks.checks[].context]
-          == ["Cloud gate","Console gate","Elixir gate","PR references an active task"]' \
+          == ["Barkdown parity gate","Cloud gate","Console gate","Elixir gate","PR references an active task"]' \
      "$TMP/ack-spec.json" >/dev/null 2>&1; then
-  ok "…and per-NAME acknowledgement lets it through, emitting exactly the four contexts"
+  ok "…and per-NAME acknowledgement lets it through, emitting exactly the five contexts"
 else
   fail_emit "$(why_emit "the acknowledged emit is $(jq -c '[.protection.required_status_checks.checks[].context]' "$TMP/ack-spec.json" 2>&1)")"
 fi
@@ -2929,7 +2933,7 @@ else
   bad "the loss-refusal mutation did not apply — its condition moved, so the proof below is vacuous"
 fi
 # "${ACK_EX[@]}" and NOT "${ACK[@]}": the exclusion arm is acknowledged so this
-# mutation stays SINGLE-VARIABLE — the two check names are left unacknowledged on
+# mutation stays SINGLE-VARIABLE — the required names are left unacknowledged on
 # purpose, because they are the whole subject of the proof.
 NL_OUT="$(bash "$NOLOSS" "${FIXARGS[@]}" "${ACK_EX[@]}" 2>&1)" && NL_RC=0 || NL_RC=$?
 if [ "$NL_RC" -eq 0 ] && ! grep -q "^S1 LOSS" <<<"$NL_OUT"; then
@@ -2940,15 +2944,16 @@ fi
 
 # MUTATION (ii): the MERGE is the other half, and it is separately load-bearing.
 # `--no-merge` IS the pre-wave-11 emit path — `jq -n` into a pure overwrite — and
-# on this very fixture pair it emits a spec that has DROPPED both committed
+# on this very fixture pair it emits a spec that has DROPPED the acknowledged
 # names. That is the de-registration this slice exists to make impossible.
 emit_spec "$TMP/overwrite-spec.json" \
   bash "$GEN" --workflows "$REPO_ROOT/.github/workflows" --fixture-dir "$FIXP" --no-merge \
   --sha e34031104 --sha f69cfb1f6 --out "$TMP/overwrite-spec.json" || true
 if jq -e '[.protection.required_status_checks.checks[].context]
-          | (index("Elixir gate") | not) and (index("PR references an active task") | not)' \
+          | (index("Barkdown parity gate") | not) and (index("Elixir gate") | not)
+            and (index("PR references an active task") | not)' \
      "$TMP/overwrite-spec.json" >/dev/null 2>&1; then
-  ok "the OVERWRITE path emits a spec MISSING both committed names — the merge, not the refusal, is what carries them"
+  ok "the OVERWRITE path drops the three committed names that the merge carries"
 else
   fail_emit "$(why_emit "the overwrite specimen did not drop the committed names: $(jq -c '[.protection.required_status_checks.checks[].context]' "$TMP/overwrite-spec.json" 2>&1)")"
 fi
@@ -3153,8 +3158,7 @@ fi
 SEEDARGS=(--workflows "$SEEDWF" --fixture-dir "$SYNFIX_RED"
           --merge-base "$SEEDX" --sha e34031104 --sha f69cfb1f6)
 
-X14_OUT="$(bash "$GEN" "${SEEDARGS[@]}" --expect-unrendered "Elixir gate" \
-             --expect-unrendered "PR references an active task" 2>&1)" && X14_RC=0 || X14_RC=$?
+X14_OUT="$(bash "$GEN" "${SEEDARGS[@]}" "${ACK_REQUIRED[@]}" 2>&1)" && X14_RC=0 || X14_RC=$?
 if [ "$X14_RC" -eq 1 ] \
    && grep -q "^EXCLUSION LOSS" <<<"$X14_OUT" \
    && grep -qF "LOST  $SEEDNAME" <<<"$X14_OUT" \
@@ -3254,8 +3258,7 @@ if grep -q 'EXCLUSION REFUSAL REMOVED' "$NOXREF"; then
 else
   bad "the exclusion-refusal mutation did not apply — its condition moved, so the proof below is vacuous"
 fi
-NX_OUT="$(bash "$NOXREF" "${SEEDARGS[@]}" --expect-unrendered "Elixir gate" \
-            --expect-unrendered "PR references an active task" \
+NX_OUT="$(bash "$NOXREF" "${SEEDARGS[@]}" "${ACK_REQUIRED[@]}" \
             --out "$TMP/noxref-spec.json" 2>&1)" && NX_RC=0 || NX_RC=$?
 if [ "$NX_RC" -eq 0 ] && ! grep -q "^EXCLUSION LOSS" <<<"$NX_OUT" \
    && jq -e --arg c "$SEEDNAME" '[.exclusions[].context] | index($c)' "$TMP/noxref-spec.json" >/dev/null 2>&1; then
@@ -5670,13 +5673,12 @@ else
   bad "the line-scoped rival caught the wrapped specimen — re-derive why sentence scope was required"
 fi
 
-# CLAUSE 10 — the count is READ. Grow a copy of the spec and the page's honest
-# "four" must start being reported.
-RC20_SPEC5="$TMP/rc20-spec5.json"
-jq '.protection.required_status_checks.checks += [{"context": "Fifth gate", "app_id": 15368}]' "$SPEC" > "$RC20_SPEC5"
-RC20_N5="$(jq '.protection.required_status_checks.checks | length' "$RC20_SPEC5")"
-if grep -q '^COUNT	four	' <<<"$(rc20_cardinality_claims "$MERGE_GATES_DOC" "$RC20_N5" "$(rc20_count_word "$RC20_N5")")"; then
-  ok "…and growing the SPEC to $RC20_N5 contexts makes the page's \"four\" get reported — the number is parsed from the spec, never typed here"
+# CLAUSE 10 — growing a scratch spec must make the page's current count stale.
+RC20_GROWN_SPEC="$TMP/rc20-grown-spec.json"
+jq '.protection.required_status_checks.checks += [{"context": "Fixture gate", "app_id": 15368}]' "$SPEC" > "$RC20_GROWN_SPEC"
+RC20_GROWN_N="$(jq '.protection.required_status_checks.checks | length' "$RC20_GROWN_SPEC")"
+if grep -q "^COUNT	$RC20_W	" <<<"$(rc20_cardinality_claims "$MERGE_GATES_DOC" "$RC20_GROWN_N" "$(rc20_count_word "$RC20_GROWN_N")")"; then
+  ok "…and growing the spec to $RC20_GROWN_N contexts makes the page's count of $RC20_W stale"
 else
   bad "adding a required context to a copy of the spec changed nothing — the expected count is hardcoded in this file"
 fi
@@ -6127,7 +6129,7 @@ EOF
 RC21_EMIT="$(rc21_emitters "$REPO_ROOT/.github/workflows")"
 RC21_EMIT_LIST="$(cut -f2 <<<"$RC21_EMIT" | sort -u | tr '\n' ',' | sed 's/,$//; s/,/, /g')"
 RC21_MISSING_EMITTER=""
-for g in 'Cloud gate' 'Console gate' 'Elixir gate'; do
+for g in 'Barkdown parity gate' 'Cloud gate' 'Console gate' 'Elixir gate'; do
   grep -qxF "$g" <<<"$(cut -f2 <<<"$RC21_EMIT")" || RC21_MISSING_EMITTER="$RC21_MISSING_EMITTER $g"
 done
 if [ -n "$RC21_EMIT" ] && [ -z "$RC21_MISSING_EMITTER" ]; then
@@ -6314,12 +6316,12 @@ else
   rc21_prose_report "$REPO_ROOT/.github/workflows" "$SPEC" "$RC21_PROSE_WRAP" | sed 's/^/       /' >&2
 fi
 RC21_PROSE_MUT="$TMP/rc21-prose-reworded.md"
-sed 's/^So three of the four required contexts/So two of the four required contexts/' \
+sed 's/^So four of the five required contexts/So three of the five required contexts/' \
   "$MERGE_GATES_DOC" > "$RC21_PROSE_MUT"
 RC21_PROSE_MUT_OUT="$(rc21_prose_report "$REPO_ROOT/.github/workflows" "$SPEC" "$RC21_PROSE_MUT")"
 if [ "$(printf '%s\n' "$RC21_PROSE_MUT_OUT" | { grep -c '^PROSE' || true; } | tr -d ' ')" -eq 1 ] \
    && grep -q 'required contexts' <<<"$RC21_PROSE_MUT_OUT"; then
-  ok "…and changing ONE count word on a scratch page (three -> two, table untouched) reds this clause BY THE PHRASE — exactly one PROSE line, naming the sentence the derivation says the page must carry"
+  ok "…and changing ONE count word on a scratch page reds this clause BY THE PHRASE — exactly one PROSE line, naming the sentence the derivation says the page must carry"
 else
   bad "editing a count word under the roster changed nothing — the prose is still gated by nothing, which is the state this clause exists to end:"
   printf '%s\n' "$RC21_PROSE_MUT_OUT" | sed 's/^/       /' >&2
@@ -6329,7 +6331,7 @@ fi
 # landed, `The fourth` was the last count word beneath the roster that nothing
 # read — the three cardinal phrases above all stayed green through it.
 RC21_ORD_MUT="$TMP/rc21-prose-reordinaled.md"
-sed 's/^The fourth, `PR references an active task`,/The fifth, `PR references an active task`,/' \
+sed 's/^The fifth, `PR references an active task`,/The fourth, `PR references an active task`,/' \
   "$MERGE_GATES_DOC" > "$RC21_ORD_MUT"
 if ! cmp -s "$MERGE_GATES_DOC" "$RC21_ORD_MUT"; then
   ok "…plant confirmed: the ordinal mutation actually edited the scratch page (the arm below is not reading an unmodified copy)"
@@ -6339,7 +6341,7 @@ fi
 RC21_ORD_MUT_OUT="$(rc21_prose_report "$REPO_ROOT/.github/workflows" "$SPEC" "$RC21_ORD_MUT")"
 if [ "$(printf '%s\n' "$RC21_ORD_MUT_OUT" | { grep -c '^PROSE' || true; } | tr -d ' ')" -eq 1 ] \
    && grep -q 'exempt by construction' <<<"$RC21_ORD_MUT_OUT"; then
-  ok "…and changing the ORDINAL alone (fourth -> fifth, every cardinal and the whole table untouched) reds by the phrase — exactly one PROSE line naming the derived sentence, so the position word is gated too"
+  ok "…and changing the ORDINAL alone reds by the phrase — exactly one PROSE line naming the derived sentence"
 else
   bad "renumbering the exempt row under the roster changed nothing — the ordinal is still the one count word beneath the table that nothing reads:"
   printf '%s\n' "$RC21_ORD_MUT_OUT" | sed 's/^/       /' >&2

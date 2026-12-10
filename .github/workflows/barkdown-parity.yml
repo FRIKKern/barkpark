@@ -4,14 +4,9 @@ name: Barkdown parity
 # drives Barkdown's real Electron app against Phoenix booted from the PR head and compares the canvas
 # with the server; a green row going red fails the check (Barkdown plan #4).
 #
-# Barkdown has been public since 2026-10-11, so the checkout needs no token and the rows always run.
+# Dispatch at job level so every PR publishes the gate. Manual runs always run the rows.
 on:
   pull_request:
-    paths:
-      - 'api/assets/paper-editor/**'
-      - 'api/priv/static/assets/bp-paper-editor*'
-      - 'api/lib/barkpark/portable_doc/**'
-      - '.github/workflows/barkdown-parity.yml'
   workflow_dispatch:
     inputs:
       barkdown_ref:
@@ -27,8 +22,73 @@ concurrency:
   group: barkdown-parity-${{ github.event_name == 'pull_request' && github.ref || format('{0}-{1}', github.sha, github.run_id) }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' && github.ref != 'refs/heads/main' }}
 jobs:
+  changes:
+    name: Dispatch (Barkdown parity paths)
+    runs-on: ubuntu-latest
+    outputs:
+      parity: ${{ steps.sets.outputs.parity }}
+    steps:
+      - uses: actions/checkout@v7
+        if: github.event_name == 'pull_request'
+        with:
+          # Match Elixir's dispatcher: diff the PR head using full, blobless history.
+          ref: ${{ github.event.pull_request.head.sha }}
+          fetch-depth: 0
+          filter: blob:none
+      - id: sets
+        name: Compute the changed-path set
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          set -euo pipefail
+
+          if [ "$GITHUB_EVENT_NAME" != "pull_request" ]; then
+            echo "parity=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          if [ -z "$BASE_SHA" ]; then
+            echo "::error::dispatcher: the PR carries no base SHA."
+            exit 1
+          fi
+          if ! git cat-file -e "${BASE_SHA}^{commit}" 2>/dev/null; then
+            git fetch --no-tags --quiet origin "$BASE_SHA" 2>/dev/null || true
+          fi
+          if ! git cat-file -e "${BASE_SHA}^{commit}" 2>/dev/null; then
+            echo "::error::dispatcher: PR base $BASE_SHA is unavailable."
+            exit 1
+          fi
+          if ! git merge-base "$BASE_SHA" HEAD >/dev/null 2>&1; then
+            echo "::error::dispatcher: PR base $BASE_SHA and HEAD have no common ancestor."
+            exit 1
+          fi
+
+          # Keep raw filenames and both sides of renames, as in elixir.yml.
+          changed_z="$(mktemp "${RUNNER_TEMP:-${TMPDIR:-/tmp}}/barkdown-dispatcher-changed.XXXXXX")"
+          trap 'unlink "$changed_z"' EXIT
+          git diff -z --name-only --no-renames "${BASE_SHA}...HEAD" > "$changed_z"
+          if [ ! -s "$changed_z" ]; then
+            echo "::warning::dispatcher: the changed-file set is empty. Running the parity rows."
+            echo "parity=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          parity=false
+          while IFS= read -r -d '' path; do
+            case "$path" in
+              api/priv/static/assets/bp-paper-editor*/*) ;; # The bundle glob matches direct children only.
+              api/assets/paper-editor/*|api/priv/static/assets/bp-paper-editor*|api/lib/barkpark/portable_doc/*|.github/workflows/barkdown-parity.yml)
+                parity=true
+                break
+                ;;
+            esac
+          done < "$changed_z"
+          echo "parity=$parity" >> "$GITHUB_OUTPUT"
+
   parity:
     name: Barkdown parity rows
+    needs: changes
+    if: needs.changes.outputs.parity == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 60
     services:
@@ -107,3 +167,35 @@ jobs:
             barkdown/app/test-results/parity-*.log
             barkdown/app/test-results/*.png
           if-no-files-found: ignore
+
+  parity-gate:
+    name: Barkdown parity gate
+    needs: [changes, parity]
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - name: Decide (fail-closed over every upstream result)
+        env:
+          R_CHANGES: ${{ needs.changes.result }}
+          R_PARITY: ${{ needs.parity.result }}
+          O_PARITY: ${{ needs.changes.outputs.parity }}
+        run: |
+          set -euo pipefail
+
+          if [ "$R_CHANGES" != "success" ]; then
+            echo "::error::Barkdown parity gate: the path dispatcher reported '$R_CHANGES'."
+            exit 1
+          fi
+
+          case "$O_PARITY:$R_PARITY" in
+            true:success)
+              echo "Barkdown parity rows passed."
+              ;;
+            false:skipped)
+              echo "::notice title=Barkdown parity gate: green — nothing ran::The PR touched none of the Barkdown parity paths, so the parity rows were skipped."
+              ;;
+            *)
+              echo "::error::Barkdown parity gate: parity reported '$R_PARITY' with dispatcher output '$O_PARITY'."
+              exit 1
+              ;;
+          esac

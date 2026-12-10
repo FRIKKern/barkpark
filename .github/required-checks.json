@@ -23,6 +23,10 @@
       "strict": false,
       "checks": [
         {
+          "context": "Barkdown parity gate",
+          "app_id": 15368
+        },
+        {
           "context": "Cloud gate",
           "app_id": 15368
         },
@@ -866,7 +870,11 @@
     },
     {
       "context": "Barkdown parity rows",
-      "reason": "S4 PATHS-FILTERED: barkdown-parity.yml runs only for Paper editor/PortableDoc paths or manual dispatch. It drives the real Barkdown Electron parity rows against this Barkpark checkout, using Barkdown main by default. Its private-repository read token is optional and absence is explicitly reported; a skipped run is not parity evidence. Keep the job running and review actual row results for Paper integration; requiring this absent context globally would block unrelated PRs."
+      "reason": "S3 SUBSUMED: barkdown-parity.yml job `parity` is a `needs:` of `Barkdown parity gate`. The gate requires the rows to succeed when the dispatcher selects them."
+    },
+    {
+      "context": "Dispatch (Barkdown parity paths)",
+      "reason": "S3 SUBSUMED: barkdown-parity.yml job `changes` is a `needs:` of `Barkdown parity gate`. The gate fails when the dispatcher fails or its output is invalid."
     },
     {
       "context": "Decide (credential + version)",
