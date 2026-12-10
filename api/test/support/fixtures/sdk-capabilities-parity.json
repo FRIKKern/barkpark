@@ -671,7 +671,7 @@
       "path_template": "/v1/barkifacts/:id"
     },
     {
-      "command": "barkifact.get",
+      "command": "barkifact.read",
       "method": "GET",
       "path_template": "/v1/barkifacts/:id"
     },
@@ -684,6 +684,11 @@
       "command": "barkifact.files",
       "method": "GET",
       "path_template": "/v1/barkifacts/:id/files"
+    },
+    {
+      "command": "barkifact.rollback",
+      "method": "POST",
+      "path_template": "/v1/barkifacts/:id/rollback"
     },
     {
       "command": "barkifact.versions",

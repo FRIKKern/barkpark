@@ -47,7 +47,12 @@ export type BarkifactFileInput = BarkifactTextFile | BarkifactBinaryFile
  * One file read by path. UTF-8 text without null bytes comes back as `text`,
  * whether it is stored inline or as an asset; other bytes come back as `base64`.
  */
-export type BarkifactFileContent = BarkifactTextFile | BarkifactBinaryFile
+export type BarkifactFileContent = (BarkifactTextFile | BarkifactBinaryFile) & BarkifactUntrusted
+
+interface BarkifactUntrusted {
+  untrusted: true
+  notice: string
+}
 
 interface BarkifactMetadata {
   description: string | null
@@ -70,7 +75,7 @@ export interface BarkifactReceipt extends Pick<
   updatedAt: string
 }
 
-export interface BarkifactDetail extends BarkifactReceipt, BarkifactMetadata {
+export interface BarkifactDetail extends BarkifactReceipt, BarkifactMetadata, BarkifactUntrusted {
   entry: string
   /** `text` is present for inline text. Read other files with `readFile`. */
   files: Array<BarkifactFileMetadata & { text?: string }>
@@ -130,8 +135,9 @@ export interface BarkifactVersion {
 
 export interface BarkifactDeleteResult {
   id: string
-  rev: string
-  deleted: true
+  deleted: false
+  needsHuman: true
+  confirmUrl: string
 }
 
 export interface BarkifactsClient {
@@ -143,6 +149,7 @@ export interface BarkifactsClient {
   list(opts?: BarkifactListOptions): Promise<BarkifactListResult>
   versions(id: string): Promise<{ versions: BarkifactVersion[] }>
   files(id: string): Promise<{ files: BarkifactFileMetadata[] }>
+  /** Returns a Studio confirmation link. Studio handles the deletion. */
   delete(id: string): Promise<BarkifactDeleteResult>
 }
 

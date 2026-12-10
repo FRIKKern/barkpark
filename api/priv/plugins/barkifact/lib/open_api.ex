@@ -17,7 +17,8 @@ defmodule Barkpark.Plugins.Barkifact.OpenApi do
     %{
       operations: %{
         "barkifact.publish" =>
-          operation("201", ref("Receipt"), errors: ~w(400 402 413 422 503))
+          operation("201", ref("Receipt"), errors: ~w(400 402 409 413 422 503))
+          |> put_in(["responses", "200"], response("Published a new revision.", ref("Receipt")))
           |> Map.put("requestBody", body("PublishInput")),
         "barkifact.list" =>
           operation("200", ref("List"),
@@ -31,7 +32,7 @@ defmodule Barkpark.Plugins.Barkifact.OpenApi do
               query("cursor", @string, "Continue from the previous nextCursor.")
             ]
           ),
-        "barkifact.get" =>
+        "barkifact.read" =>
           operation("200", %{"oneOf" => [ref("Detail"), ref("TextFile"), ref("BinaryFile")]},
             errors: ["503"],
             parameters: [
@@ -45,7 +46,10 @@ defmodule Barkpark.Plugins.Barkifact.OpenApi do
         "barkifact.update" =>
           operation("200", ref("Receipt"), errors: ~w(400 409 413 422 503))
           |> Map.put("requestBody", body("UpdateInput")),
-        "barkifact.delete" => operation("200", ref("Deleted"), errors: ["503"]),
+        "barkifact.delete" => operation("202", ref("DeleteConfirmation")),
+        "barkifact.rollback" =>
+          operation("200", ref("Receipt"), errors: ~w(400 409 422))
+          |> Map.put("requestBody", body("RollbackInput")),
         "barkifact.versions" => operation("200", ref("Versions")),
         "barkifact.files" => operation("200", object(%{"files" => array(ref("FileMetadata"))}))
       },
@@ -55,6 +59,8 @@ defmodule Barkpark.Plugins.Barkifact.OpenApi do
 
   defp schemas do
     file = %{"path" => @nonempty, "contentType" => @nonempty, "size" => @size}
+
+    untrusted = %{"untrusted" => %{"const" => true}, "notice" => @string}
 
     receipt = %{
       "id" => @nonempty,
@@ -92,8 +98,8 @@ defmodule Barkpark.Plugins.Barkifact.OpenApi do
 
     %{
       "FileMetadata" => object(file),
-      "TextFile" => object(Map.put(file, "text", @string)),
-      "BinaryFile" => object(Map.put(file, "base64", @string)),
+      "TextFile" => object(Map.merge(untrusted, Map.put(file, "text", @string))),
+      "BinaryFile" => object(Map.merge(untrusted, Map.put(file, "base64", @string))),
       "TextFileInput" =>
         object(Map.merge(file, %{"text" => @string, "size" => @text_size}))
         |> Map.put(
@@ -109,6 +115,7 @@ defmodule Barkpark.Plugins.Barkifact.OpenApi do
       "Detail" =>
         receipt
         |> Map.merge(metadata)
+        |> Map.merge(untrusted)
         |> Map.put("entry", @nonempty)
         |> Map.put(
           "files",
@@ -126,16 +133,29 @@ defmodule Barkpark.Plugins.Barkifact.OpenApi do
       "Receipt" => object(receipt),
       "List" =>
         object(%{"barkifacts" => array(ref("Receipt")), "nextCursor" => @nullable_string}),
-      "Deleted" =>
-        object(%{"id" => @nonempty, "rev" => @nonempty, "deleted" => %{"const" => true}}),
+      "DeleteConfirmation" =>
+        object(%{
+          "id" => @nonempty,
+          "deleted" => %{"const" => false},
+          "needsHuman" => %{"const" => true},
+          "confirmUrl" => %{"type" => "string", "format" => "uri"}
+        }),
+      "RollbackInput" => object(%{"ifRev" => @nonempty, "toRev" => @nonempty}),
       "Versions" => object(%{"versions" => array(version())}),
       "Capabilities" => read_capabilities_schema(),
       "CapabilitiesInput" => portable_capabilities_schema(),
       "ContractInput" => portable_contract_schema(),
       "PublishInput" =>
         input
-        |> Map.put("files", array(file_input()) |> Map.put("maxItems", @publish_files))
-        |> object(["entry"])
+        |> Map.merge(%{"id" => @nonempty, "ifRev" => @nonempty, "files" => file_changes(file)})
+        |> object([])
+        |> Map.put("if", %{"required" => ["id"]})
+        |> Map.put("then", %{"required" => ["ifRev"]})
+        |> Map.put("else", %{
+          "required" => ["entry"],
+          "not" => %{"required" => ["ifRev"]},
+          "properties" => %{"files" => array(file_input()) |> Map.put("maxItems", @publish_files)}
+        })
         |> Map.put(
           "description",
           "title overrides the HTML title; if omitted, the first nonblank <title> in the first 8192 bytes is used."

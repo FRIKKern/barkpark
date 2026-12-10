@@ -44,24 +44,30 @@ defmodule Barkpark.Plugins.Barkifact.ContractTest do
         opts[:auth] == :scoped_api_root
       end)
 
-    assert length(routes) == 7
+    assert length(routes) == 8
 
-    # The shell and its opaque-origin frame fallback are browser pages, not API.
+    # Studio confirmation and the shell use the browser pipelines.
     assert [
+             {:get, "/barkifacts/:id/delete", Barkifact.DeleteConfirmation, :show,
+              [auth: :public]},
+             {:post, "/barkifacts/:id/delete", Barkifact.DeleteConfirmation, :confirm,
+              [auth: :public]},
              {:get, "/a/:id", Barkifact.Shell, :show, [auth: :browser_root]},
              # `log: false`: the frame path carries a capability token.
              {:get, "/a/:id/frame/:token/*path", Barkifact.Shell, :frame,
               [auth: :browser_root, log: false]}
            ] = browser
 
-    for route <- browser, do: assert(BarkparkWeb.Router.Plugins.check_browser_root!(route) == :ok)
+    for route <- browser, elem(route, 4)[:auth] == :browser_root do
+      assert BarkparkWeb.Router.Plugins.check_browser_root!(route) == :ok
+    end
 
     assert Enum.all?(routes, fn {_, "/barkifacts" <> _, _, _, opts} ->
              opts[:auth] == :scoped_api_root
            end)
 
     commands = Barkifact.cli_commands()
-    assert length(commands) == 7
+    assert length(commands) == 8
 
     assert MapSet.new(commands, &{&1.http.method, &1.http.path_template}) ==
              MapSet.new(routes, fn {method, path, _, _, _} ->
@@ -70,8 +76,9 @@ defmodule Barkpark.Plugins.Barkifact.ContractTest do
 
     for command <- commands do
       assert command.scoped_prefix == "/w/:workspace_slug/p/:project_slug"
-      assert command.writes == (command.http.method != "GET")
-      assert command.auth_tier == if(command.writes, do: "scoped_write", else: "scoped_read")
+      assert command.writes == command.http.method in ["POST", "PUT"]
+      write_tier = command.writes || command.verb == "delete"
+      assert command.auth_tier == if(write_tier, do: "scoped_write", else: "scoped_read")
     end
   end
 
@@ -86,7 +93,8 @@ defmodule Barkpark.Plugins.Barkifact.ContractTest do
           {"", "post", "201", "Receipt"},
           {"", "get", "200", "List"},
           {"/{id}", "put", "200", "Receipt"},
-          {"/{id}", "delete", "200", "Deleted"},
+          {"/{id}", "delete", "202", "DeleteConfirmation"},
+          {"/{id}/rollback", "post", "200", "Receipt"},
           {"/{id}/versions", "get", "200", "Versions"}
         ] do
       operation = paths[root <> suffix][method]
@@ -102,7 +110,8 @@ defmodule Barkpark.Plugins.Barkifact.ContractTest do
           {"put", "/{id}"},
           {"delete", "/{id}"},
           {"get", "/{id}/files"},
-          {"get", "/{id}/versions"}
+          {"get", "/{id}/versions"},
+          {"post", "/{id}/rollback"}
         ] do
       operation = paths[root <> suffix][method]
       assert %{"in" => "query"} = Enum.find(operation["parameters"], &(&1["name"] == "dataset"))
@@ -111,11 +120,12 @@ defmodule Barkpark.Plugins.Barkifact.ContractTest do
 
     assert paths[root]["get"]["responses"]["422"]
     assert paths[root]["post"]["responses"]["422"]
-    refute paths[root]["post"]["responses"]["200"]
+    assert paths[root]["post"]["responses"]["200"]
+    assert paths[root <> "/{id}/rollback"]["post"]["responses"]["409"]
 
     for {suffix, method, component, required} <- [
-          {"", "post", "PublishInput", "entry"},
-          {"/{id}", "put", "UpdateInput", "ifRev"}
+          {"", "post", "PublishInput", []},
+          {"/{id}", "put", "UpdateInput", ["ifRev"]}
         ] do
       assert %{"application/json" => %{"schema" => %{"$ref" => ref}}} =
                paths[root <> suffix][method]["requestBody"]["content"]
@@ -123,7 +133,7 @@ defmodule Barkpark.Plugins.Barkifact.ContractTest do
       assert ref == "#/components/schemas/Barkifact" <> component
       schemas = spec["components"]["schemas"]
       input = schemas["Barkifact" <> component]
-      assert input["required"] == [required]
+      assert input["required"] == required
 
       assert input["properties"]["contract"]["anyOf"] == [
                %{"$ref" => "#/components/schemas/BarkifactContractInput"},

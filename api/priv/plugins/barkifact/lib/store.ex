@@ -72,22 +72,37 @@ defmodule Barkpark.Plugins.Barkifact.Store do
       write(fn ->
         with {:ok, doc} <- lock_document(scope, id),
              :ok <- check_revision(doc, params["ifRev"]) do
-          doc
-          |> Document.changeset(%{title: title, content: content, rev: Writer.generate_rev()})
-          |> Ecto.Changeset.put_change(:plugin_managed, true)
-          |> Repo.update()
-          |> record(scope, "publish", doc.rev)
+          save_version(doc, title, content, scope)
         end
       end)
       |> Files.keep_or_discard(refs, scope)
     end
   end
 
-  def delete(scope, id) do
+  def rollback(scope, id, params) do
     write(fn ->
       with {:ok, doc} <- lock_document(scope, id),
-           :ok <- may_delete(scope, doc) do
-        %{doc | plugin_managed: true} |> Repo.delete() |> record(scope, "delete", doc.rev)
+           :ok <- check_revision(doc, params["ifRev"]),
+           {:ok, snapshot} <- published_snapshot(doc, params["toRev"]) do
+        save_version(doc, snapshot.title, snapshot.content, scope)
+      end
+    end)
+  end
+
+  def deletion_candidate(scope, id) do
+    with {:ok, doc} <- fetch(scope, id),
+         :ok <- may_delete(scope, doc),
+         do: {:ok, doc}
+  end
+
+  def confirm_delete(scope, id, if_rev) do
+    write(fn ->
+      with {:ok, doc} <- lock_document(scope, id),
+           :ok <- may_delete(scope, doc),
+           :ok <- check_revision(doc, if_rev) do
+        %{doc | plugin_managed: true}
+        |> Repo.delete()
+        |> record(scope, "delete", doc.rev, :studio)
       end
     end)
     |> case do
@@ -126,6 +141,39 @@ defmodule Barkpark.Plugins.Barkifact.Store do
       [] -> {:error, :not_found}
       [{nil, _}] -> {:ok, []}
       rows -> {:ok, Enum.map(rows, &elem(&1, 1))}
+    end
+  end
+
+  defp save_version(doc, title, content, scope) do
+    doc
+    |> Document.changeset(%{title: title, content: content, rev: Writer.generate_rev()})
+    |> Ecto.Changeset.put_change(:plugin_managed, true)
+    |> Repo.update()
+    |> record(scope, "publish", doc.rev)
+  end
+
+  defp published_snapshot(_doc, rev) when not is_binary(rev) or rev == "",
+    do: {:error, {:invalid, "toRev is required"}}
+
+  defp published_snapshot(doc, rev) do
+    if String.contains?(rev, <<0>>) do
+      {:error, :not_found}
+    else
+      snapshot =
+        Repo.one(
+          from r in Revision,
+            where:
+              r.document_id == ^doc.id and r.type == ^@type_name and
+                r.workspace_id == ^doc.workspace_id and r.project_id == ^doc.project_id and
+                r.dataset_id == ^doc.dataset_id and r.action == "publish" and r.rev == ^rev,
+            order_by: [desc: r.inserted_at, desc: r.id],
+            limit: 1
+        )
+
+      case snapshot do
+        %Revision{content: content} when is_map(content) -> {:ok, snapshot}
+        _ -> {:error, :not_found}
+      end
     end
   end
 
@@ -221,14 +269,14 @@ defmodule Barkpark.Plugins.Barkifact.Store do
     if doc.owner_id == owner_id(caller), do: :ok, else: {:error, :forbidden}
   end
 
-  defp record(result, scope, action, previous_rev) do
+  defp record(result, scope, action, previous_rev, source \\ :api) do
     Broadcast.tap_broadcast(
       result,
       scope.dataset.slug,
       @type_name,
       action,
       previous_rev,
-      :api,
+      source,
       scope.caller.user_id,
       caller_context: scope.caller,
       require_revision: true
