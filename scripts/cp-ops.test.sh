@@ -34,6 +34,10 @@
 #      executing stubs, with a canary token whose value and hash never print.
 #   F  fleet-bundle-import-inventory (gh-36474): its CP body on a fixture
 #      fleet (stub docker, ssh, systemctl, journalctl); read-only; the guard.
+#   G  fleet-list-cloud-admin-token: the real arm end to end on a fixture
+#      fleet and guerrilla (executing stub ssh, docker, systemctl, psql, flock):
+#      one row per box, exactly the env-source writes it may make (with
+#      backups, every other byte kept), no token, hash or id anywhere.
 #
 # Hermetic: no network, no ssh, no secrets; mktemp only. Exit 0 = all green.
 # shellcheck disable=SC2016 # literal $(…) inputs and a literal "$OP" pattern are the point
@@ -112,6 +116,8 @@ hop=""
 case "${!#}" in
   *"# cloud-admin-token-match: control-plane hop"*) hop=cp ;;
   *"# cloud-admin-token-match: guerrilla hop"*) hop=guerrilla ;;
+  'bash -c "$(cat)" guerrilla-hash') hop=cp ;;
+  *"' guerrilla-box") hop=guerrilla-box ;;
 esac
 if [ -n "$hop" ]; then exec 3>> "$CP_OPS_STUB_SIDE"; else exec 3>&1; fi
 printf '>>> ssh argc=%d\n' "$#" >&3
@@ -120,11 +126,20 @@ for a in "$@"; do printf -- '--- argv[%d]\n%s\n' "$i" "$a" >&3; i=$((i + 1)); do
 in=$(mktemp); cat > "$in"
 known=""
 for f in deploy/site-runtime-install.sh scripts/cp-ops-operator-inventory.remote.sh \
-         scripts/cp-ops-fleet-bundle-import.remote.sh; do
+         scripts/cp-ops-fleet-bundle-import.remote.sh scripts/cp-ops-fleet-operator-token-ids.remote.sh; do
   if [ -s "$in" ] && cmp -s "$in" "$f"; then known="$f"; break; fi
 done
 if [ -n "$known" ]; then
   echo "--- stdin: $known (byte-identical)" >&3
+elif [ "$hop" = guerrilla-box ]; then
+  # fleet-list-cloud-admin-token's guerrilla hop: the hash line's SHAPE, then
+  # whether the rest is the remote body, byte for byte.
+  l1=$(head -n 1 "$in"); shape="NOT 64 lowercase hex"
+  [[ "$l1" =~ ^[0-9a-f]{64}$ ]] && shape="64 lowercase hex"
+  rest="NOT the remote body"
+  tail -n +2 "$in" | cmp -s - scripts/cp-ops-fleet-operator-token-ids.remote.sh \
+    && rest="scripts/cp-ops-fleet-operator-token-ids.remote.sh (byte-identical)"
+  printf -- '--- stdin: line 1 is %s (value not shown); the rest is %s\n' "$shape" "$rest" >&3
 elif [ "$hop" = guerrilla ]; then
   # The hash line: its SHAPE only, never its value.
   l1=$(head -n 1 "$in"); shape="NOT 64 lowercase hex"
@@ -147,6 +162,7 @@ if [ "$hop" = cp ]; then
   exit 0
 fi
 if [ "$hop" = guerrilla ]; then printf '%s\n' "${CP_OPS_STUB_G_OUT:-yes}"; exit 0; fi
+if [ "$hop" = guerrilla-box ]; then printf 'oti-result=%s\noti-end\n' "${CP_OPS_STUB_OTI_G:-added}"; exit 0; fi
 # clause D: CP_OPS_STUB_EMIT is printed as if the remote side had said it;
 # CP_OPS_STUB_EMIT_ESC the same through printf %b, so a test can emit the
 # bytes an env var cannot carry (a NUL, an ESC, a CR); CP_OPS_STUB_EMIT_RAW
@@ -165,11 +181,18 @@ printf '%s' "$CANARY_TOKEN" > "$STUB/canary-token"
 CANARY_HASH=$(printf '%s' "$CANARY_TOKEN" | sha256sum); CANARY_HASH=${CANARY_HASH%% *}
 # Stub timeout (fleet-bundle-import-inventory caps its hop with one): prints
 # its own argv up to the command, then runs the command — the stub ssh above.
+# A hop whose stdout the arm captures (fleet-list-cloud-admin-token's guerrilla
+# hops) gets this line on the side channel instead, as the ssh stub does.
 cat > "$STUB/timeout" <<'STUBEOF'
 #!/usr/bin/env bash
 pre=""
 [ "$1" != -k ] || { pre="-k $2 "; shift 2; }
-printf '>>> timeout %s%s\n' "$pre" "$1"
+case "${!#}" in
+  'bash -c "$(cat)" guerrilla-hash'|*"' guerrilla-box") exec 3>> "$CP_OPS_STUB_SIDE" ;;
+  *) exec 3>&1 ;;
+esac
+printf '>>> timeout %s%s\n' "$pre" "$1" >&3
+exec 3>&-
 shift
 exec "$@"
 STUBEOF
@@ -230,6 +253,8 @@ all_cases() {
   run_case box-unit-repair/bad-unit box-unit-repair BOX_IP=10.0.0.7 'UNIT=caddy;id'
   run_case box-migrate/ok box-migrate BOX_IP=10.0.0.7
   run_case fleet-bundle-import-inventory/ok fleet-bundle-import-inventory NEEDLE='$(ignored)' BOX_IP='10.0.0.7;id' UNIT='x;id'
+  run_case fleet-list-cloud-admin-token/ok fleet-list-cloud-admin-token NEEDLE='$(ignored)' BOX_IP='10.0.0.7;id' UNIT='x;id'
+  run_case fleet-list-cloud-admin-token/guerrilla-refused fleet-list-cloud-admin-token CP_OPS_STUB_OTI_G=refused:no-unique-row
   run_case unknown-op nope
 }
 
@@ -1794,6 +1819,429 @@ if [ "$rc" = 1 ] && [[ "$out" != *KMQV* ]] && shapes_ok "$out" \
   pass "F7 a 32+ run on stdout and on stderr: both withheld by the shared guard, no canary byte, exit 1"
 else
   fail "F7 canary through the arm (exit $rc): $(grep 'SECRET-GUARD' <<< "$out" | tail -1)"
+fi
+
+# ── G: fleet-list-cloud-admin-token ─────────────────────────────────────────
+# The real arm, end to end, through EXECUTING stubs: one `ssh` that plays the
+# control plane (runs the CP body with a stub `docker` whose registry and held
+# tokens are fixture FILES), each managed box and guerrilla (runs the box body
+# on that box's fixture tree, CP_OPS_INV_ROOT, with stub systemctl, sudo, psql
+# and flock). psql pins the read-only session, statement logging off and the SQL
+# text, and answers the token lookup from the box's token table the way Postgres
+# would (hash, admin, not revoked, not expired). Every stub logs its argv; box
+# stderr is logged too.
+#   G1 the fleet: one row per registry row, then guerrilla, then the summary —
+#      exactly: unset (slot layout) -> added; already set in the environ ->
+#      already-set; no live admin row -> refused; two rows -> refused; an
+#      unreachable box and a box with nothing running -> unknown; a blank line
+#      replaced in a plain layout; export form, symlink, duplicate, a pending
+#      other value, a held deploy lock -> refused; Cloud holds no token ->
+#      refused and never dialled; guerrilla (slot layout) -> added.
+#   G2 no canary token, hash, token id, env value, address or path in the
+#      output, any argv, or box stderr; none in the golden either.
+#   G3 the writes are exactly the boot env sources of the boxes that print
+#      `added`, each with ONE backup beside it, byte-identical to the original
+#      and with its mode; the new files are the originals plus the one line,
+#      every other line byte for byte (no trailing line feed, CR, tab, comment
+#      naming the key); a blank line is replaced where it stands.
+#   G4 a second run writes nothing and still says `added` where the id is in.
+#   G5 guerrilla's own failures; G6 the budget; G7 the strict stderr guard;
+#   G8 the box body alone refuses a malformed hash before psql.
+OTI_REMOTE="$ROOT/scripts/cp-ops-fleet-operator-token-ids.remote.sh"
+G="$WORK/oti"
+mkdir -p "$G/bin" "$G/cp/root/.ssh" "$G/boxes" "$G/cloud" "$G/log" "$G/home" "$G/tmp"
+printf 'synthetic fixture key, not a key\n' > "$G/cp/root/.ssh/barkpark_indx"
+OTI_RPC='rows = Enum.filter(BarkparkCloud.Registry.all_barkparks(), fn b -> is_binary(b.host) and b.host != "" end); Enum.each(rows, fn b -> IO.puts("cp-ops-box " <> to_string(b.id) <> " " <> b.host) end); IO.puts("cp-ops-box-count " <> Integer.to_string(length(rows)))'
+printf '%s' "$OTI_RPC" > "$G/rpc.want"
+cat > "$G/bin/ssh" <<'SEOF'
+#!/usr/bin/env bash
+# One ssh for every hop: the runner's (CP, guerrilla) and the CP's (each box).
+{ printf 'ssh'; printf ' %q' "$@"; echo; } >> "$G/log/argv"
+host=""
+for a in "$@"; do case "$a" in root@*) host=${a#root@} ;; esac; done
+cmd=${!#}
+if [ "$host" = cp.example.invalid ]; then
+  case "$cmd" in
+    'bash -c "$(cat)" fleet-list-cloud-admin-token'|'bash -c "$(cat)" guerrilla-hash') ;;
+    *) echo "ssh cp: unexpected remote command" >> "$G/log/violations"; exit 9 ;;
+  esac
+  echo cp >> "$G/log/hops"
+  exec env -i PATH="$PATH" HOME="$G/home" LC_ALL=C G="$G" CP_OPS_OTI_ROOT="$G/cp" \
+    ${G_BUDGET:+CP_OPS_OTI_BUDGET=$G_BUDGET} bash -c "$cmd"
+fi
+case "$host" in
+  guerrilla.example.invalid) want='bash -c '\''IFS= read -r H || H=""; eval "$(cat)"'\'' guerrilla-box' ;;
+  *) want='bash -c '\''IFS= read -r H || H=""; eval "$(cat)"'\'' oti-box' ;;
+esac
+[ "$cmd" = "$want" ] || { echo "ssh $host: unexpected remote command" >> "$G/log/violations"; exit 9; }
+echo "$host" >> "$G/log/hops"
+b="$G/boxes/$host"
+case "$(cat "$b/mode" 2>/dev/null)" in
+  ok) exec env -i PATH="$PATH" HOME="$G/home" LC_ALL=C G="$G" G_BOX="$b" CP_OPS_INV_ROOT="$b/root" \
+        bash -c "$cmd" 2>> "$G/log/box-stderr" ;;
+  unreachable) cat > /dev/null; echo "ssh: connect to host $host port 22: Connection refused" >&2; exit 255 ;;
+  *) cat > /dev/null; echo "ssh: no fixture for $host" >> "$G/log/violations"; exit 255 ;;
+esac
+SEOF
+cat > "$G/bin/timeout" <<'SEOF'
+#!/usr/bin/env bash
+[ "$1" != -k ] || shift 2
+echo "$1 ${2##*/}" >> "$G/log/timeout"
+shift; exec "$@"
+SEOF
+# The Cloud container. cloud/<key>.token is the token it holds for a row
+# (<key> = the registry id, or `guerrilla`); cloud/<key>.word a fixed answer.
+cat > "$G/bin/docker" <<'SEOF'
+#!/usr/bin/env bash
+{ printf 'docker'; printf ' %q' "$@"; echo; } >> "$G/log/argv"
+case "$1" in
+  ps) [ "$*" = "ps -q --filter ancestor=cloud-control_plane:latest" ] || { echo "docker $*" >> "$G/log/violations"; exit 9; }
+      [ -f "$G/no-container" ] || echo 0123456789ab ;;
+  exec)
+    [ "$#" = 5 ] && [ "$2 $3 $4" = "0123456789ab bin/barkpark_cloud rpc" ] || { echo "docker exec argv" >> "$G/log/violations"; exit 9; }
+    code=$5
+    if [ "$code" = "$(cat "$G/rpc.want")" ]; then cat "$G/registry.txt"; exit 0; fi
+    for frag in 'BarkparkCloud.Registry.reveal_admin_token(bp)' \
+                'Base.encode16(:crypto.hash(:sha256, t), case: :lower)' 'IO.puts(answer)'; do
+      case "$code" in *"$frag"*) ;; *) echo "docker rpc: unexpected code" >> "$G/log/violations"; exit 9 ;; esac
+    done
+    re='BarkparkCloud\.Registry\.get_barkpark\(~s\(([a-z0-9-]+)\)\)'
+    if [[ "$code" == *'BarkparkCloud.Registry.get_barkpark_by_public_host(~s(guerrilla.barkpark.cloud))'* ]]; then
+      k=guerrilla
+    elif [[ "$code" =~ $re ]]; then
+      k=${BASH_REMATCH[1]}
+    else
+      echo "docker rpc: no row expression" >> "$G/log/violations"; exit 9
+    fi
+    if [ -f "$G/cloud/$k.token" ]; then h=$(sha256sum < "$G/cloud/$k.token"); echo "${h%% *}"
+    elif [ -f "$G/cloud/$k.word" ]; then cat "$G/cloud/$k.word"
+    else echo NO-BARKPARK-ROW; fi ;;
+  *) echo "docker $*" >> "$G/log/violations"; exit 9 ;;
+esac
+SEOF
+cat > "$G/bin/systemctl" <<'SEOF'
+#!/usr/bin/env bash
+pid=$(awk -v u="${*: -1}" '$1 == u { print $2 }' "$G_BOX/units" 2>/dev/null)
+case "$*" in
+  "is-active "*) [ -n "$pid" ] && { echo active; exit 0; }; echo inactive; exit 3 ;;
+  "show -p MainPID --value "*) echo "${pid:-0}" ;;
+  *) echo "systemctl $*" >> "$G/log/violations"; exit 9 ;;
+esac
+SEOF
+cat > "$G/bin/sudo" <<'SEOF'
+#!/usr/bin/env bash
+[ "$1 $2" = "-u postgres" ] || { echo "sudo $*" >> "$G/log/violations"; exit 9; }
+shift 2; exec "$@"
+SEOF
+cat > "$G/bin/flock" <<'SEOF'
+#!/usr/bin/env bash
+[ "$*" = "-n 9" ] || { echo "flock $*" >> "$G/log/violations"; exit 9; }
+[ ! -f "$G_BOX/locked" ]
+SEOF
+# psql: pins argv, the read-only session with statement logging off, and the
+# SQL text with the hash masked (the SQL itself is never logged: it carries the
+# hash). Answers from $G_BOX/tokens.tsv: id, token, admin, revoked, expired
+# (TAB-separated, 1/0), at most two rows, as the LIMIT 2 does.
+cat > "$G/bin/psql" <<'SEOF'
+#!/usr/bin/env bash
+{ printf 'psql'; printf ' %q' "$@"; echo; } >> "$G/log/argv"
+echo "${G_BOX##*/}" >> "$G/log/psql-calls"
+v() { echo "psql: $1" >> "$G/log/violations"; exit 3; }
+for o in default_transaction_read_only=on log_statement=none log_min_duration_statement=-1 log_min_error_statement=panic; do
+  case " $PGOPTIONS " in *" -c $o "*) ;; *) v "option $o missing" ;; esac
+done
+[ "$*" = "-X -q -A -t -v ON_ERROR_STOP=1 -d barkpark_prod" ] || v "argv"
+sql=$(cat)
+want='BEGIN READ ONLY;
+SELECT id::text FROM api_tokens WHERE token_hash = $h$<H>$h$ AND revoked_at IS NULL AND (expires_at IS NULL OR expires_at > now()) AND '"'admin'"' = ANY(permissions) LIMIT 2;
+COMMIT;'
+[ "$(printf '%s\n' "$sql" | sed -E 's/\$h\$[0-9a-f]{64}\$h\$/$h$<H>$h$/')" = "$want" ] || v "unexpected SQL"
+h=${sql#*\$h\$}; h=${h%%\$h\$*}
+n=0
+while IFS=$'\t' read -r id tok adm rev exp; do
+  th=$(printf '%s' "$tok" | sha256sum); th=${th%% *}
+  if [ "$th" = "$h" ] && [ "$adm" = 1 ] && [ "$rev" = 0 ] && [ "$exp" = 0 ] && [ "$n" -lt 2 ]; then echo "$id"; n=$((n + 1)); fi
+done < "$G_BOX/tokens.tsv"
+SEOF
+chmod +x "$G/bin/"*
+G_ENV=CanaryOtiEnvValue
+gtok() { printf 'bpk_fixtureOti%sTokenZq7Wx3Lp9' "$1"; }     # a synthetic token per name
+gid() { printf 'face%04d-0000-4000-8000-0000000%05d' "$1" "$1"; } # a synthetic api_tokens.id
+# obox HOST ID [UNIT PID] — a box answering for registry row ID, Cloud holding
+# its token; a running unit with DATABASE_URL in its environ.
+obox() {
+  local b="$G/boxes/$1"
+  mkdir -p "$b/root/opt/barkpark" "$b/root/proc"
+  echo ok > "$b/mode"; : > "$b/units"; : > "$b/tokens.tsv"
+  gtok "$2" > "$G/cloud/$2.token"
+  if [ -n "${3:-}" ]; then
+    echo "$3 $4" > "$b/units"; mkdir -p "$b/root/proc/$4"
+    printf 'DATABASE_URL=postgres://bp:%s@localhost/barkpark_prod\0SECRET_KEY_BASE=%s\0' "$G_ENV" "$G_ENV" > "$b/root/proc/$4/environ"
+  fi
+}
+# orow HOST TOKEN-NAME ID ADMIN REVOKED EXPIRED — one api_tokens row on HOST.
+orow() { printf '%s\t%s\t%s\t%s\t%s\n' "$3" "$(gtok "$2")" "$4" "$5" "$6" >> "$G/boxes/$1/tokens.tsv"; }
+slots() { mkdir -p "$1/.slots"; printf 'BARKPARK_PORT_OVERRIDE=4001\nMIX_BUILD_ROOT=/opt/barkpark/api/_build_blue\n' > "$1/.slots/blue.env"
+          printf 'BARKPARK_PORT_OVERRIDE=4002\nMIX_BUILD_ROOT=/opt/barkpark/api/_build_green\nBARKPARK_SITE_DEPLOY_APPLY=1\n' > "$1/.slots/green.env"; }
+# a1 — UNSET, slot layout, lock free: added. .env carries every line shape that
+# must survive byte for byte, and no trailing line feed.
+obox 192.0.2.31 a1 barkpark-slot@blue 601; A="$G/boxes/192.0.2.31/root/opt/barkpark"
+orow 192.0.2.31 a1 "$(gid 1)" 1 0 0; orow 192.0.2.31 other "$(gid 91)" 1 0 0
+printf 'SECRET_KEY_BASE=%s\n# BARKPARK_OPERATOR_TOKEN_IDS= is set per box\nDATABASE_URL="postgres://bp:%s@localhost/barkpark_prod"\nPOOL_SIZE=10   \nWEIRD=a\tb\r\n\nBARKPARK_OPERATOR_EMAILS=\nLAST=no-line-feed' \
+  "$G_ENV" "$G_ENV" > "$A/.env"
+chmod 600 "$A/.env"; slots "$A"
+mkdir -p "$G/boxes/192.0.2.31/root/var/lock"; : > "$G/boxes/192.0.2.31/root/var/lock/barkpark-instance-deploy.lock"
+# a2 — ALREADY SET in the running environ (two units, one armed): untouched.
+obox 192.0.2.32 a2 barkpark-slot@green 602; B2="$G/boxes/192.0.2.32"
+echo 'barkpark-slot@blue 612' >> "$B2/units"; mkdir -p "$B2/root/proc/612"
+printf 'DATABASE_URL=postgres://bp:x@localhost/barkpark_prod\0' > "$B2/root/proc/612/environ"
+printf 'BARKPARK_OPERATOR_TOKEN_IDS= %s ,\0DATABASE_URL=postgres://bp:x@localhost/barkpark_prod\0' "$(gid 92)" > "$B2/root/proc/602/environ"
+orow 192.0.2.32 a2 "$(gid 2)" 1 0 0
+printf 'A=1\n' > "$B2/root/opt/barkpark/.env"
+# a3 — the only row with Cloud's token is REVOKED, one is not admin, one is
+# EXPIRED: no live admin row.
+obox 192.0.2.33 a3 barkpark 603
+orow 192.0.2.33 a3 "$(gid 3)" 1 1 0; orow 192.0.2.33 a3 "$(gid 33)" 0 0 0; orow 192.0.2.33 a3 "$(gid 333)" 1 0 1
+printf 'A=1\n' > "$G/boxes/192.0.2.33/root/opt/barkpark/.env"
+# a4 — TWO live admin rows with that hash.
+obox 192.0.2.34 a4 barkpark 604
+orow 192.0.2.34 a4 "$(gid 4)" 1 0 0; orow 192.0.2.34 a4 "$(gid 44)" 1 0 0
+printf 'A=1\n' > "$G/boxes/192.0.2.34/root/opt/barkpark/.env"
+# a5 — UNREACHABLE.
+obox box-5.fleet.example.invalid a5; echo unreachable > "$G/boxes/box-5.fleet.example.invalid/mode"
+# a6 — PLAIN layout (no .slots), a BLANK line in the middle: replaced in place.
+obox 192.0.2.36 a6 barkpark 606; A6="$G/boxes/192.0.2.36/root/opt/barkpark"
+orow 192.0.2.36 a6 "$(gid 66)" 1 0 1; orow 192.0.2.36 a6 "$(gid 666)" 0 0 0; orow 192.0.2.36 a6 "$(gid 6)" 1 0 0
+printf 'A=1\nBARKPARK_OPERATOR_TOKEN_IDS=" , "\nB=2\n' > "$A6/.env"
+# a7 export form, a8 symlink, a9 duplicate, a10 a pending other value.
+for spec in "37|a7|export BARKPARK_OPERATOR_TOKEN_IDS=\n" "39|a9|BARKPARK_OPERATOR_TOKEN_IDS=\nBARKPARK_OPERATOR_TOKEN_IDS=\n" \
+            "40|a10|BARKPARK_OPERATOR_TOKEN_IDS=$(gid 93)\n" "38|a8|"; do
+  IFS='|' read -r o k body <<< "$spec"
+  obox "192.0.2.$o" "$k" barkpark "6$o"; orow "192.0.2.$o" "$k" "$(gid "$o")" 1 0 0
+  printf 'A=1\n%b' "$body" > "$G/boxes/192.0.2.$o/root/opt/barkpark/.env.real"
+done
+mv "$G/boxes/192.0.2.37/root/opt/barkpark/.env.real" "$G/boxes/192.0.2.37/root/opt/barkpark/.env"
+mv "$G/boxes/192.0.2.39/root/opt/barkpark/.env.real" "$G/boxes/192.0.2.39/root/opt/barkpark/.env"
+mv "$G/boxes/192.0.2.40/root/opt/barkpark/.env.real" "$G/boxes/192.0.2.40/root/opt/barkpark/.env"
+ln -s .env.real "$G/boxes/192.0.2.38/root/opt/barkpark/.env"
+# a11 — Cloud holds no token for it: never dialled.
+obox 192.0.2.41 a11 barkpark 641; rm -f "$G/cloud/a11.token"; echo NO-ADMIN-TOKEN > "$G/cloud/a11.word"
+printf 'A=1\n' > "$G/boxes/192.0.2.41/root/opt/barkpark/.env"
+# a12 — a deploy holds the lock: refused, nothing written.
+obox 192.0.2.42 a12 barkpark-slot@blue 642; orow 192.0.2.42 a12 "$(gid 12)" 1 0 0
+printf 'A=1\n' > "$G/boxes/192.0.2.42/root/opt/barkpark/.env"; slots "$G/boxes/192.0.2.42/root/opt/barkpark"
+mkdir -p "$G/boxes/192.0.2.42/root/var/lock"; : > "$G/boxes/192.0.2.42/root/var/lock/barkpark-instance-deploy.lock"; : > "$G/boxes/192.0.2.42/locked"
+# a13 — nothing running.
+obox 192.0.2.43 a13; orow 192.0.2.43 a13 "$(gid 13)" 1 0 0
+printf 'A=1\n' > "$G/boxes/192.0.2.43/root/opt/barkpark/.env"
+# guerrilla — slot layout with ONE slot file, unset: added.
+obox guerrilla.example.invalid guerrilla barkpark-slot@green 700; GA="$G/boxes/guerrilla.example.invalid/root/opt/barkpark"
+orow guerrilla.example.invalid guerrilla "$(gid 700)" 1 0 0
+printf 'GUERRILLA=1\n' > "$GA/.env"; mkdir -p "$GA/.slots"; printf 'BARKPARK_PORT_OVERRIDE=4002\n' > "$GA/.slots/green.env"
+: > "$G/registry.txt"
+for spec in a1:192.0.2.31 a2:192.0.2.32 a3:192.0.2.33 a4:192.0.2.34 a5:box-5.fleet.example.invalid a6:192.0.2.36 \
+            a7:192.0.2.37 a8:192.0.2.38 a9:192.0.2.39 a10:192.0.2.40 a11:192.0.2.41 a12:192.0.2.42 a13:192.0.2.43; do
+  echo "cp-ops-box ${spec%%:*} ${spec#*:}" >> "$G/registry.txt"
+done
+echo 'cp-ops-box-count 13' >> "$G/registry.txt"
+for f in "$A/.env" "$A/.slots/blue.env" "$A/.slots/green.env" "$A6/.env" "$GA/.env" "$GA/.slots/green.env"; do cp -p "$f" "$f.orig-fixture"; done
+# gmode FILE — FILE's mode string (-rw-------); portable across GNU and BSD.
+# shellcheck disable=SC2012 # only the mode column is read, of a fixture path
+gmode() { ls -ld -- "$1" | cut -c1-10; }
+# osnap — every file and link under the boxes, with its checksum and mode;
+# a backup's timestamp folded to <stamp>.
+osnap() {
+  (cd "$G/boxes" && find . \( -type f -o -type l \) ! -name '*.orig-fixture' | LC_ALL=C sort | while IFS= read -r f; do
+    if [ -L "$f" ]; then echo "$f link"; else echo "$f $(cksum < "$f" | tr -s ' ' '-') $(gmode "$f")"; fi
+  done) | sed -E 's/\.pre-operator-token-ids\.[0-9]{8}T[0-9]{6}Z/.pre-operator-token-ids.<stamp>/'
+}
+# oti_run [VAR=value ...] — the real arm on the fixture fleet; output + exit.
+oti_run() {
+  rm -f "$G/log/argv" "$G/log/hops" "$G/log/timeout" "$G/log/psql-calls"
+  env -i PATH="$G/bin:$PATH" HOME="$G/home" TMPDIR="$G/tmp" LC_ALL=C G="$G" \
+    CP_OPS_DRY_RUN=1 DEPLOY_SSH_KEY=dummy-key \
+    CP_HOST=cp.example.invalid GUERRILLA_HOST=guerrilla.example.invalid \
+    TEAM= NEEDLE= BOX_IP= ARTIFACT_REPO= ARTIFACT_REF= UNIT= FILE_PATH= "$@" \
+    bash "$RUNNER" fleet-list-cloud-admin-token < /dev/null 2>&1
+}
+: > "$G/log/violations"; : > "$G/log/box-stderr"
+osnap > "$G/snap.before"
+g_rc=0; g_out=$(oti_run) || g_rc=$?
+osnap > "$G/snap.after"
+G_WANT='instance=a1 result=added
+instance=a2 result=already-set
+instance=a3 result=refused:no-unique-row
+instance=a4 result=refused:no-unique-row
+instance=a5 result=unknown
+instance=a6 result=added
+instance=a7 result=refused:export-form
+instance=a8 result=refused:symlink
+instance=a9 result=refused:duplicate
+instance=a10 result=refused:pending-value
+instance=a11 result=refused:cloud-no-token
+instance=a12 result=refused:deploy-running
+instance=a13 result=unknown
+instance=guerrilla result=added
+instances=14 added=3 already=1 unknown=2 refused=8'
+if [ "$g_rc" = 1 ] && [ "$g_out" = "$G_WANT" ]; then
+  pass "G1 13 registry rows + guerrilla -> 14 fixed-shape rows (added x3, already-set, no live admin row, two rows, unreachable, export, symlink, duplicate, pending value, no Cloud token, deploy lock, nothing running) + summary, exit 1"
+else
+  fail "G1 the fleet on fixtures: exit $g_rc, output differs"
+  diff -u <(printf '%s\n' "$G_WANT") <(printf '%s\n' "$g_out") | head -30 || true
+fi
+if [ "$(grep -Ecvx '^instance=([a-z0-9-]{1,63}|\?) result=(added|already-set|unknown|refused:[a-z-]+)$|^instances=[0-9]+ added=[0-9]+ already=[0-9]+ unknown=[0-9]+ refused=[0-9]+$' <<< "$g_out")" = 0 ]; then
+  pass "G1 every line is the row shape or the summary"
+else
+  fail "G1 a line is neither the row shape nor the summary"
+fi
+hops=$(sort "$G/log/hops" | uniq -c | awk '{print $2 "=" $1}' | tr '\n' ' ')
+if [ ! -s "$G/log/violations" ] && [[ "$hops" == *"cp=2 "* ]] && [[ "$hops" != *192.0.2.41* ]] \
+   && [ "$(wc -l < "$G/log/psql-calls" | tr -d ' ')" = 10 ] && ! grep -qx 192.0.2.32 "$G/log/psql-calls" \
+   && [ "$(grep -c ' ssh$' "$G/log/timeout")" = 15 ]; then
+  pass "G1 2 CP hops, 12 boxes + guerrilla dialled (the no-token row never), psql once per box that got past the environ (the already-set box never), every ssh under timeout"
+else
+  fail "G1 hops/psql/timeouts: hops '$hops' psql $(wc -l < "$G/log/psql-calls" | tr -d ' ') violations: $(head -3 "$G/log/violations" | tr '\n' ' ')"
+fi
+# G2 — no secret anywhere.
+G_SECRETS=""
+for k in a1 a2 a3 a4 a5 a6 a7 a8 a9 a10 a11 a12 a13 guerrilla other; do
+  t=$(gtok "$k"); th=$(printf '%s' "$t" | sha256sum); G_SECRETS="$G_SECRETS $t ${th%% *}"
+done
+for i in 1 2 3 4 6 12 13 33 37 38 39 40 44 66 91 92 93 333 666 700; do G_SECRETS="$G_SECRETS $(gid "$i")"; done
+G_SECRETS="$G_SECRETS $G_ENV 192.0.2 box-5 example.invalid /opt/barkpark barkpark_indx barkpark_prod"
+leak=""
+for s in $G_SECRETS; do
+  case "$g_out" in *"$s"*) leak="$leak output:$s" ;; esac
+done
+for s in $G_SECRETS; do
+  case "$s" in 192.0.2|box-5|example.invalid|/opt/barkpark|barkpark_indx|barkpark_prod) continue ;; esac
+  for f in "$G/log/argv" "$G/log/box-stderr" "$GOLDEN" "$WORK/actual.txt"; do
+    if LC_ALL=C grep -aF -- "$s" "$f" > /dev/null; then leak="$leak ${f##*/}:$s"; fi
+  done
+done
+if [ -z "$leak" ] && grep -q '^docker exec ' "$G/log/argv" && grep -q '^psql ' "$G/log/argv"; then
+  pass "G2 no canary token, hash, token id, env value, address or path in the output; no token, hash or id in any argv, box stderr or the golden"
+else
+  fail "G2 leaked:$leak"
+fi
+# G3 — exactly the expected writes, byte for byte.
+changed=$(LC_ALL=C comm -13 "$G/snap.before" "$G/snap.after" | cut -d' ' -f1 | tr '\n' ' ')
+gone=$(LC_ALL=C comm -23 "$G/snap.before" "$G/snap.after" | cut -d' ' -f1 | tr '\n' ' ')
+G_CHANGED='./192.0.2.31/root/opt/barkpark/.env ./192.0.2.31/root/opt/barkpark/.env.pre-operator-token-ids.<stamp> ./192.0.2.31/root/opt/barkpark/.slots/blue.env ./192.0.2.31/root/opt/barkpark/.slots/blue.env.pre-operator-token-ids.<stamp> ./192.0.2.31/root/opt/barkpark/.slots/green.env ./192.0.2.31/root/opt/barkpark/.slots/green.env.pre-operator-token-ids.<stamp> ./192.0.2.36/root/opt/barkpark/.env ./192.0.2.36/root/opt/barkpark/.env.pre-operator-token-ids.<stamp> ./guerrilla.example.invalid/root/opt/barkpark/.env ./guerrilla.example.invalid/root/opt/barkpark/.env.pre-operator-token-ids.<stamp> ./guerrilla.example.invalid/root/opt/barkpark/.slots/green.env ./guerrilla.example.invalid/root/opt/barkpark/.slots/green.env.pre-operator-token-ids.<stamp> '
+G_GONE='./192.0.2.31/root/opt/barkpark/.env ./192.0.2.31/root/opt/barkpark/.slots/blue.env ./192.0.2.31/root/opt/barkpark/.slots/green.env ./192.0.2.36/root/opt/barkpark/.env ./guerrilla.example.invalid/root/opt/barkpark/.env ./guerrilla.example.invalid/root/opt/barkpark/.slots/green.env '
+if [ "$changed" = "$G_CHANGED" ] && [ "$gone" = "$G_GONE" ]; then
+  pass "G3 the only writes: the boot env sources of the 3 added boxes (.env, and each slot file present) + ONE backup each; the already-set, refused and unknown boxes are byte-for-byte untouched, no temp file left"
+else
+  fail "G3 writes differ: changed '$changed' gone '$gone'"
+fi
+g3=""
+# The expected new files, built from the originals kept aside.
+{ cat "$A/.env.orig-fixture"; printf '\nBARKPARK_OPERATOR_TOKEN_IDS=%s\n' "$(gid 1)"; } > "$G/exp.a1"
+cmp -s "$A/.env" "$G/exp.a1" || g3="$g3 a1/.env"
+for s in blue green; do
+  { cat "$A/.slots/$s.env.orig-fixture"; printf 'BARKPARK_OPERATOR_TOKEN_IDS=%s\n' "$(gid 1)"; } > "$G/exp.a1.$s"
+  cmp -s "$A/.slots/$s.env" "$G/exp.a1.$s" || g3="$g3 a1/$s.env"
+done
+printf 'A=1\nBARKPARK_OPERATOR_TOKEN_IDS=%s\nB=2\n' "$(gid 6)" > "$G/exp.a6"
+cmp -s "$A6/.env" "$G/exp.a6" || g3="$g3 a6/.env"
+{ printf 'GUERRILLA=1\nBARKPARK_OPERATOR_TOKEN_IDS=%s\n' "$(gid 700)"; } > "$G/exp.g"
+cmp -s "$GA/.env" "$G/exp.g" || g3="$g3 guerrilla/.env"
+for f in "$A/.env" "$A/.slots/blue.env" "$A/.slots/green.env" "$A6/.env" "$GA/.env" "$GA/.slots/green.env"; do
+  bk=( "$f".pre-operator-token-ids.* )
+  [ "${#bk[@]}" = 1 ] && cmp -s "${bk[0]}" "$f.orig-fixture" || g3="$g3 backup:${f#"$G"/boxes/}"
+  [ "$(gmode "${bk[0]}")" = "$(gmode "$f.orig-fixture")" ] || g3="$g3 backup-mode:${f#"$G"/boxes/}"
+  [ "$(gmode "$f")" = "$(gmode "$f.orig-fixture")" ] || g3="$g3 mode:${f#"$G"/boxes/}"
+done
+if [ -z "$g3" ] && [ "$(gmode "$A/.env")" = "-rw-------" ]; then
+  pass "G3 each new file is its original plus the one line (a1: no trailing line feed, CR, tab, trailing spaces, a comment naming the key all kept byte for byte; a6: the blank line replaced where it stood); each backup is the original, byte for byte, with its mode; .env stays 0600"
+else
+  fail "G3 content:$g3"
+fi
+# G4 — a second run writes nothing.
+g4_rc=0; g4_out=$(oti_run) || g4_rc=$?
+osnap > "$G/snap.again"
+if [ "$g4_rc" = 1 ] && [ "$g4_out" = "$G_WANT" ] && cmp -s "$G/snap.after" "$G/snap.again"; then
+  pass "G4 a second run: the same 14 rows (added where the id is already in), and not one byte written"
+else
+  fail "G4 the second run (exit $g4_rc) differs or wrote: $(diff "$G/snap.after" "$G/snap.again" | head -3 | tr '\n' ' ')"
+fi
+# G5 — guerrilla's own failures: one row, guerrilla never dialled.
+cp "$G/registry.txt" "$G/registry.all"; printf 'cp-ops-box a2 192.0.2.32\ncp-ops-box-count 1\n' > "$G/registry.txt"
+mv "$G/cloud/guerrilla.token" "$G/cloud/guerrilla.away"
+for spec in "|refused:cloud-no-row|unknown=0 refused=1" "NO-ADMIN-TOKEN|refused:cloud-no-token|unknown=0 refused=1" \
+            "TOKEN-WITHHELD|refused:cloud-token-withheld|unknown=0 refused=1" "garbage|unknown|unknown=1 refused=0"; do
+  IFS='|' read -r word want sum <<< "$spec"
+  rm -f "$G/cloud/guerrilla.word"; [ -z "$word" ] || echo "$word" > "$G/cloud/guerrilla.word"
+  r_rc=0; r_out=$(oti_run) || r_rc=$?
+  if [ "$r_rc" = 1 ] && [ "$r_out" = "instance=a2 result=already-set
+instance=guerrilla result=$want
+instances=2 added=0 already=1 $sum" ] && ! grep -qx guerrilla.example.invalid "$G/log/hops"; then
+    pass "G5 Cloud answers '${word:-no guerrilla row}' for guerrilla -> instance=guerrilla result=$want, guerrilla never dialled, exit 1"
+  else
+    fail "G5 guerrilla '$word' (exit $r_rc): $(tr '\n' ' ' <<< "$r_out")"
+  fi
+done
+rm -f "$G/cloud/guerrilla.word"; mv "$G/cloud/guerrilla.away" "$G/cloud/guerrilla.token"
+r_rc=0; r_out=$(oti_run) || r_rc=$?
+if [ "$r_rc" = 0 ] && [ "$r_out" = 'instance=a2 result=already-set
+instance=guerrilla result=added
+instances=2 added=1 already=1 unknown=0 refused=0' ]; then
+  pass "G5 every row added or already-set -> exit 0"
+else
+  fail "G5 all-good run (exit $r_rc): $(tr '\n' ' ' <<< "$r_out")"
+fi
+# G6 — the budget: every fleet row still prints unknown, no box is dialled.
+cp "$G/registry.all" "$G/registry.txt"
+b_rc=0; b_out=$(oti_run G_BUDGET=3) || b_rc=$?
+if [ "$b_rc" = 1 ] && [ "$(grep -c '^instance=a[0-9]* result=unknown$' <<< "$b_out")" = 13 ] \
+   && grep -qx 'fleet-list-cloud-admin-token: BUDGET-SPENT (3s; the rows after it print unknown)' <<< "$b_out" \
+   && ! grep -q '^192\.0\.2\.\|^box-5' "$G/log/hops"; then
+  pass "G6 budget spent: all 13 fleet rows still print, unknown (none skipped, no rpc, no box dialled), BUDGET-SPENT, exit 1"
+else
+  fail "G6 budget (exit $b_rc): $(tail -3 <<< "$b_out" | tr '\n' ' ')"
+fi
+# The marker shape, with the strict guard's one extra reason.
+G_MARK_RE='^SECRET-GUARD: line [0-9]+ withheld \(stderr; len [0-9]+; ctrl [0-9]+; reasons: (ctrl|b64url32|b64std40|tokenprefix|uuid)(,(ctrl|b64url32|b64std40|tokenprefix|uuid))*\)$'
+# G7 — the strict stderr guard: a uuid or a 64-hex run on stderr is withheld;
+# the same uuid as an instance id on stdout is not.
+rc=0; out=$(env -i PATH="$STUB:$PATH" HOME="${HOME:-/tmp}" LC_ALL=C CP_OPS_DRY_RUN=1 DEPLOY_SSH_KEY=dummy-key \
+  CP_HOST=cp.example.invalid GUERRILLA_HOST=guerrilla.example.invalid CP_OPS_STUB_SIDE="$WORK/side.txt" \
+  CP_OPS_STUB_EMIT="instance=$(gid 1) result=added" CP_OPS_STUB_EMIT_ERR="box said $(gid 2)\nhash $CANARY_HASH\nplain words" \
+  bash "$RUNNER" fleet-list-cloud-admin-token < /dev/null 2>&1) || rc=$?
+if [ "$rc" = 1 ] && grep -qx "instance=$(gid 1) result=added" <<< "$out" && [[ "$out" != *"$(gid 2)"* ]] && [[ "$out" != *"$CANARY_HASH"* ]] \
+   && grep -qx 'SECRET-GUARD: line 1 withheld (stderr; len [0-9]*; ctrl 0; reasons: uuid)' <<< "$out" \
+   && grep -qx 'plain words' <<< "$out" \
+   && [ "$(grep '^SECRET-GUARD' <<< "$out" | grep -Ecvx "$G_MARK_RE|$SUM_RE")" = 0 ] \
+   && grep -Eq '^SECRET-GUARD: 2 line\(s\) withheld \(stdout 0 of [0-9]+, stderr 2 of 3\); remote exit 0$' <<< "$out"; then
+  pass "G7 strict stderr: a uuid line and a 64-hex line withheld (reasons: uuid), a plain line printed, a uuid instance id on stdout printed, exit 1"
+else
+  fail "G7 strict stderr (exit $rc): $(grep SECRET-GUARD <<< "$out" | tr '\n' ' ')"
+fi
+rc=0; out=$(env -i PATH="$STUB:$PATH" HOME="${HOME:-/tmp}" LC_ALL=C CP_OPS_DRY_RUN=1 DEPLOY_SSH_KEY=dummy-key \
+  CP_HOST=cp.example.invalid GUERRILLA_HOST=guerrilla.example.invalid CP_OPS_STUB_SIDE="$WORK/side.txt" \
+  CP_OPS_STUB_EMIT_ERR="box said $(gid 2)" bash "$RUNNER" fleet-bundle-import-inventory < /dev/null 2>&1) || rc=$?
+if [ "$rc" = 0 ] && grep -qx "box said $(gid 2)" <<< "$out"; then
+  pass "G7 control: the inventory's (non-strict) guard still prints that stderr uuid — strict is this arm's alone"
+else
+  fail "G7 control: the non-strict guard changed (exit $rc)"
+fi
+# G8 — the box body alone: a malformed hash is refused before psql.
+for bad in "${CANARY_HASH%?}" "$(printf '%s' "$CANARY_HASH" | tr 'a-f' 'A-F')" "${CANARY_HASH}0" "\$h\$ OR true --" ""; do
+  rm -f "$G/log/psql-calls"
+  out=$( { printf '%s\n' "$bad"; cat "$OTI_REMOTE"; } | env -i PATH="$G/bin:$PATH" HOME="$G/home" LC_ALL=C G="$G" \
+    G_BOX="$G/boxes/192.0.2.31" CP_OPS_INV_ROOT="$G/boxes/192.0.2.31/root" \
+    bash -c 'IFS= read -r H || H=""; eval "$(cat)"' guerrilla-box 2>/dev/null) || true
+  if [ "$out" = 'oti-result=refused:hash-malformed
+oti-end' ] && [ ! -e "$G/log/psql-calls" ]; then
+    pass "G8 box body: a malformed hash line (${#bad} chars) -> refused:hash-malformed, psql never called"
+  else
+    fail "G8 box body: a malformed hash line (${#bad} chars) got through: $(tr '\n' ' ' <<< "$out")"
+  fi
+done
+if [ ! -s "$G/log/violations" ]; then
+  pass "G  no stub saw an unexpected argv, remote command, rpc or SQL in any run"
+else
+  fail "G  stub violations: $(head -3 "$G/log/violations" | tr '\n' ' ')"
 fi
 
 if [ "$FAILS" -gt 0 ]; then

@@ -24,6 +24,7 @@ on:
           - guerrilla-operator-inventory
           - cloud-admin-token-match
           - fleet-bundle-import-inventory
+          - fleet-list-cloud-admin-token
           - site-runtime-install
           - site-artifact-fetch
           - box-logs
