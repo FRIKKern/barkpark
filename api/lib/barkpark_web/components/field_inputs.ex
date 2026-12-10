@@ -55,6 +55,7 @@ defmodule BarkparkWeb.Components.FieldInputs do
   use Phoenix.Component
   use Gettext, backend: BarkparkWeb.Gettext
 
+  alias BarkparkWeb.Components.Fields.DomId
   alias BarkparkWeb.Studio.Desk.FieldLock
   alias BarkparkWeb.Studio.Desk.ImageParts
   alias BarkparkWeb.Studio.StudioLive.PostIdentity
@@ -200,7 +201,7 @@ defmodule BarkparkWeb.Components.FieldInputs do
     # In the desk (`id_prefix` ""), a holder named by the field's path
     # (`id="body"`), the element Sanity's Studio names so.
     ~H"""
-    <div :if={@id_prefix == ""} id={@n}>
+    <div :if={@id_prefix == ""} id={DomId.desk_segment(@n)}>
       <.field_canvas {assigns} />
     </div>
     <.field_canvas :if={@id_prefix != ""} {assigns} />
@@ -248,7 +249,7 @@ defmodule BarkparkWeb.Components.FieldInputs do
     assigns = assign(assigns, n: name, v: val, rows: rows)
 
     ~H"""
-    <textarea id={@id_prefix && @id_prefix <> @n} name={"doc[#{@n}]"} class="form-input" aria-required={aria_required(@field)} rows={@rows} readonly={FieldLock.locked?(@field)} phx-debounce="500"><%= @v %></textarea>
+    <textarea id={field_id(@id_prefix, @n)} name={"doc[#{@n}]"} class="form-input" aria-required={aria_required(@field)} rows={@rows} readonly={FieldLock.locked?(@field)} phx-debounce="500"><%= @v %></textarea>
     """
   end
 
@@ -275,7 +276,7 @@ defmodule BarkparkWeb.Components.FieldInputs do
     ~H"""
     <label class="form-switch">
       <input type="hidden" name={"doc[#{@n}]"} value="false" />
-      <input id={@id_prefix && @id_prefix <> @n} type="checkbox" name={"doc[#{@n}]"} value="true" checked={@c} phx-debounce="100" data-switch-value={to_string(@c)} data-switch-doc={@switch_doc} />
+      <input id={field_id(@id_prefix, @n)} type="checkbox" name={"doc[#{@n}]"} value="true" checked={@c} phx-debounce="100" data-switch-value={to_string(@c)} data-switch-doc={@switch_doc} />
       <span class="form-switch-track" aria-hidden="true"></span>
       <%!-- Both words ship and CSS `:checked` shows the true one, so the word
             follows a click before any re-render, in the Studio language
@@ -318,7 +319,7 @@ defmodule BarkparkWeb.Components.FieldInputs do
     <div id={"bp-dt-wrap-#{@id_prefix}#{@n}"} phx-hook="BarkparkDatetimeField" class="bp-datetime-field" data-value={@v} data-doc={@doc}>
       <input type="hidden" name={"doc[#{@n}]"} value={@v} data-datetime-value phx-debounce="300" />
       <span id={"bp-dt-pick-#{@id_prefix}#{@n}"} phx-update="ignore" class="bp-datetime-picker">
-        <input type="datetime-local" id={@id_prefix && @id_prefix <> @n} class="form-input" aria-required={aria_required(@field)} aria-label={@field["title"] || @n} />
+        <input type="datetime-local" id={field_id(@id_prefix, @n)} class="form-input" aria-required={aria_required(@field)} aria-label={@field["title"] || @n} />
       </span>
     </div>
     """
@@ -334,7 +335,7 @@ defmodule BarkparkWeb.Components.FieldInputs do
     assigns = assign(assigns, n: name, v: val)
 
     ~H"""
-    <input id={@id_prefix && @id_prefix <> @n} type="date" name={"doc[#{@n}]"} value={@v} class="form-input" aria-required={aria_required(@field)} aria-label={@field["title"] || @n} phx-debounce="300" />
+    <input id={field_id(@id_prefix, @n)} type="date" name={"doc[#{@n}]"} value={@v} class="form-input" aria-required={aria_required(@field)} aria-label={@field["title"] || @n} phx-debounce="300" />
     """
   end
 
@@ -378,7 +379,7 @@ defmodule BarkparkWeb.Components.FieldInputs do
     ~H"""
     <div id={"bp-color-wrap-#{@n}"} phx-hook="BarkparkColorField" data-value={@hidden_v} data-doc={@doc} style="display:flex;align-items:center;gap:10px;">
       <input type="hidden" data-color-value name={"doc[#{@n}]"} value={@hidden_v} phx-debounce="300" />
-      <input id={@id_prefix && @id_prefix <> @n} type="color" value={@picker_v} data-color-unset={to_string(not @has_value)} style={@picker_style} />
+      <input id={field_id(@id_prefix, @n)} type="color" value={@picker_v} data-color-unset={to_string(not @has_value)} style={@picker_style} />
       <span style="font-family:var(--font-mono);font-size:13px;"><%= @label %></span>
       <button :if={@has_value} type="button" data-color-clear class="btn btn-sm" style="font-size:12px;"><%= gettext("Clear") %></button>
     </div>
@@ -445,7 +446,7 @@ defmodule BarkparkWeb.Components.FieldInputs do
         dataset={@dataset}
         scope-prefix={@scope_prefix}
         data-bridge-target={"bp-ref-hidden-#{@n}"}
-        data-input-id={@id_prefix == "" && @n}
+        data-input-id={@id_prefix == "" && DomId.desk_segment(@n)}
       ></bp-reference-picker>
     </div>
     """
@@ -486,7 +487,7 @@ defmodule BarkparkWeb.Components.FieldInputs do
       <input type="hidden" name={"_bp_drawn[#{@n}]"} value={@v} />
       <input type="hidden" name={"_bp_drawn_at[#{@n}]"} value={pick_drawing(@form_gen, @pick_gens, @n)} />
       <bp-media-picker data-strings={BarkparkWeb.StudioLocale.component_strings(:media)}
-        id={@id_prefix == "" && @n}
+        id={@id_prefix == "" && DomId.desk_segment(@n)}
         chrome={@id_prefix == "" && "bar"}
         value={@v}
         dataset={@dataset}
@@ -519,7 +520,7 @@ defmodule BarkparkWeb.Components.FieldInputs do
 
     ~H"""
     <div style="display:flex;gap:6px;align-items:center;">
-      <input id={@id_prefix && @id_prefix <> @n} type="text" name={"doc[#{@n}]"} value={@v} class="form-input" phx-debounce="500" style="flex:1;min-width:0;" aria-required={aria_required(@field)} readonly={FieldLock.locked?(@field)} />
+      <input id={field_id(@id_prefix, @n)} type="text" name={"doc[#{@n}]"} value={@v} class="form-input" phx-debounce="500" style="flex:1;min-width:0;" aria-required={aria_required(@field)} readonly={FieldLock.locked?(@field)} />
       <button type="button" class="btn btn-sm" disabled={FieldLock.locked?(@field)} phx-click="slug-generate" phx-value-field={@n} data-slug-source={@source} title={gettext("Generate from %{source}", source: @source)}><%= gettext("Generate") %></button>
     </div>
     """
@@ -583,9 +584,9 @@ defmodule BarkparkWeb.Components.FieldInputs do
 
     ~H"""
     <%= if @numeric do %>
-      <input id={@id_prefix && @id_prefix <> @n} type="text" inputmode="numeric" pattern="-?[0-9]+(\.[0-9]+)?" name={"doc[#{@n}]"} value={@v} class="form-input bp-input-numeric" aria-required={aria_required(@field)} readonly={FieldLock.locked?(@field)} phx-debounce="500" />
+      <input id={field_id(@id_prefix, @n)} type="text" inputmode="numeric" pattern="-?[0-9]+(\.[0-9]+)?" name={"doc[#{@n}]"} value={@v} class="form-input bp-input-numeric" aria-required={aria_required(@field)} readonly={FieldLock.locked?(@field)} phx-debounce="500" />
     <% else %>
-      <input id={@id_prefix && @id_prefix <> @n} type="text" name={"doc[#{@n}]"} value={@v} class="form-input" phx-debounce="500" aria-required={aria_required(@field)} readonly={FieldLock.locked?(@field)} />
+      <input id={field_id(@id_prefix, @n)} type="text" name={"doc[#{@n}]"} value={@v} class="form-input" phx-debounce="500" aria-required={aria_required(@field)} readonly={FieldLock.locked?(@field)} />
     <% end %>
     """
   end
@@ -622,7 +623,7 @@ defmodule BarkparkWeb.Components.FieldInputs do
         </label>
       <% end %>
     </div>
-    <select :if={not @radio} id={@id_prefix && @id_prefix <> @n} name={"doc[#{@n}]"} class="form-input" aria-required={aria_required(@field)} phx-debounce="300">
+    <select :if={not @radio} id={field_id(@id_prefix, @n)} name={"doc[#{@n}]"} class="form-input" aria-required={aria_required(@field)} phx-debounce="300">
       <option :if={@show_placeholder} value="" selected disabled={@required}><%= gettext("Select…") %></option>
       <%= for o <- @opts do %><option value={o.value} selected={o.value == @v}><%= o.label %></option><% end %>
     </select>
@@ -884,11 +885,15 @@ defmodule BarkparkWeb.Components.FieldInputs do
       t in ~w(richText reference image source array object) -> nil
       t in ~w(arrayOf composite codelist localizedText) -> nil
       t in ~w(select string number integer) and radio -> nil
-      true -> prefix <> name
+      true -> field_id(prefix, name)
     end
   end
 
   def label_target(_field, _form, _prefix), do: nil
+
+  defp field_id("", name), do: DomId.desk_segment(name)
+  defp field_id(nil, _name), do: nil
+  defp field_id(prefix, name), do: prefix <> name
 
   @doc """
   The drawing a reference or image widget is on: its wrapper's form

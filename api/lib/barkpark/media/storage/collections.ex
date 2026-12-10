@@ -476,7 +476,9 @@ defmodule Barkpark.Media.Storage.Collections do
   # collection gets the clamped answer by default. `assets/3` is the one
   # exemption and says why at its own @doc.
   defp fetch(collection_id, dataset, opts) do
-    case Content.get_document(collection_id, @collection_type, dataset, scope_opts(opts)) do
+    read_opts = Keyword.take(opts, [:for_update]) ++ scope_opts(opts)
+
+    case Content.get_document(collection_id, @collection_type, dataset, read_opts) do
       {:ok, doc} -> {:ok, doc}
       _ -> {:error, :not_found}
     end

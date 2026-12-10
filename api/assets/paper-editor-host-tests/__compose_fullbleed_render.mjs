@@ -62,7 +62,7 @@
 // Opt-in, not in `npm test`, for the same reason.
 
 import { readFileSync, readdirSync, writeFileSync, mkdtempSync, existsSync } from "node:fs";
-import { execFileSync } from "node:child_process";
+import { dumpChromeDom } from "../paper-editor/hosts/chrome-process.mjs";
 import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
 import { tmpdir, homedir } from "node:os";
@@ -188,7 +188,7 @@ const SABOTAGE = {
 
 // Measures ONE page: for every probe selector, the content-box right edge of
 // #ctx, the outer block's right edge, and the LAST child widget's right edge.
-function measure(bodyHtml, width, probes, extraCss = "") {
+async function measure(bodyHtml, width, probes, extraCss = "") {
   const page = `<!doctype html><html><head><meta charset="utf-8"><style>
 ${CONTAINER_CSS}
 ${surfaceCss}
@@ -224,11 +224,11 @@ document.getElementById('__out').textContent = 'RESULT' + JSON.stringify(out);
 </script></body></html>`;
   const file = join(TMP, "case.html");
   writeFileSync(file, page);
-  const dom = execFileSync(CHROME, [
-    "--headless", "--disable-gpu", "--no-sandbox", "--hide-scrollbars",
+  const dom = await dumpChromeDom(CHROME, [
+    "--disable-gpu", "--no-sandbox", "--hide-scrollbars",
     `--window-size=${width},900`, "--virtual-time-budget=1500",
-    "--dump-dom", `file://${file}`,
-  ], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"], maxBuffer: 64 * 1024 * 1024 });
+    `file://${file}`,
+  ], { maxBuffer: 64 * 1024 * 1024 });
   const m = dom.match(/RESULT(\{.*?\})<\/pre>/s);
   if (!m) throw new Error("harness produced no RESULT marker — the page did not run its script");
   return JSON.parse(m[1].replace(/&quot;/g, '"').replace(/&amp;/g, "&").replace(/&lt;/g, "<").replace(/&gt;/g, ">"));
@@ -250,7 +250,7 @@ const rows = [];
 for (const width of WIDTHS) {
   for (const [ctxName, wrap] of Object.entries(CONTEXTS)) {
     for (const [fam, spec] of Object.entries(FAMILIES)) {
-      const base = measure(wrap(golden(fam)), width, { [fam]: spec });
+      const base = await measure(wrap(golden(fam)), width, { [fam]: spec });
       const p = base.probes[fam];
       if (!p.found) throw new Error(`probe ${fam} matched no ${spec.outer} — the golden HTML changed shape`);
       rows.push({
@@ -281,7 +281,7 @@ for (const r of rows) {
 
 const ctrlGaps = [];
 for (const width of WIDTHS) {
-  const m = measure(CONTEXTS.stream(CONTENT_SIZED_CONTROL), width, {
+  const m = await measure(CONTEXTS.stream(CONTENT_SIZED_CONTROL), width, {
     stat: { outer: ".bp-stat", child: ".bp-stat__l" },
   });
   ctrlGaps.push({ width, gap: m.containerRight - m.probes.stat.outerRight });
@@ -320,10 +320,10 @@ check("DISCRIMINATION b — the three viewports yield three different container 
 // ── 4. SABOTAGE: left-packing each family MUST move the number ───────────────
 
 for (const [fam, css] of Object.entries(SABOTAGE)) {
-  check(`SABOTAGE ${fam} — injected left-packing is DETECTED (the probe is live)`, () => {
+  await rig.checkAsync(`SABOTAGE ${fam} — injected left-packing is DETECTED (the probe is live)`, async () => {
     const width = 1280;
-    const clean = measure(CONTEXTS.stream(golden(fam)), width, { [fam]: FAMILIES[fam] });
-    const broken = measure(CONTEXTS.stream(golden(fam)), width, { [fam]: FAMILIES[fam] }, css);
+    const clean = await measure(CONTEXTS.stream(golden(fam)), width, { [fam]: FAMILIES[fam] });
+    const broken = await measure(CONTEXTS.stream(golden(fam)), width, { [fam]: FAMILIES[fam] }, css);
     const cleanGap = clean.containerRight - clean.probes[fam].childRight;
     const brokenGap = broken.containerRight - broken.probes[fam].childRight;
     if (VERBOSE) console.log(`      ${fam}: childGap clean ${r2(cleanGap)} -> sabotaged ${r2(brokenGap)}`);

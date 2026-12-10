@@ -10,11 +10,31 @@ defmodule BarkparkWeb.SamlFixtures do
     %{key: key, cert_pem: X509.Certificate.to_pem(cert), cert_der: X509.Certificate.to_der(cert)}
   end
 
+  def authn_request_id(redirect_url) do
+    redirect_url
+    |> URI.parse()
+    |> Map.fetch!(:query)
+    |> URI.decode_query()
+    |> request_id()
+  end
+
+  def request_id(%{"SAMLEncoding" => encoding, "SAMLRequest" => request}) do
+    xml = :esaml_binding.decode_response(encoding, request)
+    {:xmlObj, :string, id} = :xmerl_xpath.string(~c"string(@ID)", xml)
+    to_string(id)
+  end
+
   def signed_response(slug, email, key, cert_der, opts \\ []) do
     now = DateTime.utc_now() |> DateTime.truncate(:second)
     death = now |> DateTime.add(300) |> DateTime.to_iso8601()
     nbf = now |> DateTime.add(-60) |> DateTime.to_iso8601()
     name_id = Keyword.get(opts, :name_id, email)
+
+    in_response_to =
+      case opts[:in_response_to] do
+        nil -> ""
+        id -> ~s( InResponseTo="#{id}")
+      end
 
     attributes =
       if name_id == email do
@@ -42,7 +62,7 @@ defmodule BarkparkWeb.SamlFixtures do
       <saml:Subject>
         <saml:NameID>#{name_id}</saml:NameID>
         <saml:SubjectConfirmation Method="urn:oasis:names:tc:SAML:2.0:cm:bearer">
-          <saml:SubjectConfirmationData Recipient="#{Saml.acs_uri(slug)}" NotOnOrAfter="#{death}"/>
+          <saml:SubjectConfirmationData Recipient="#{Saml.acs_uri(slug)}" NotOnOrAfter="#{death}"#{in_response_to}/>
         </saml:SubjectConfirmation>
       </saml:Subject>
       <saml:Conditions NotBefore="#{nbf}" NotOnOrAfter="#{death}">

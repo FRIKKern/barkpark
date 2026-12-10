@@ -19,6 +19,7 @@ defmodule Barkpark.Sso.SamlConnection do
     field :idp_slo_url, :string
     field :idp_cert_pem, :string
     field :active, :boolean, default: true
+    field :allow_idp_initiated, :boolean, default: false
 
     belongs_to :organization, Barkpark.Tenancy.Organization
 
@@ -33,9 +34,16 @@ defmodule Barkpark.Sso.SamlConnection do
       :idp_sso_url,
       :idp_slo_url,
       :idp_cert_pem,
-      :active
+      :active,
+      :allow_idp_initiated
     ])
-    |> validate_required([:organization_id, :idp_entity_id, :idp_sso_url, :idp_cert_pem])
+    |> validate_required([
+      :organization_id,
+      :idp_entity_id,
+      :idp_sso_url,
+      :idp_cert_pem,
+      :allow_idp_initiated
+    ])
     |> assoc_constraint(:organization)
     |> unique_constraint(:organization_id)
   end

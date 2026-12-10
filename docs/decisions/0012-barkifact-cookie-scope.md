@@ -5,9 +5,8 @@
 
 Studio cookies are host-only `__Host-`, Secure, Path=/, SameSite=Strict.
 
-SAML ACS sets `__Host-bp_saml_bind` (Secure, HttpOnly, Path=/,
-SameSite=Lax, no Domain, Max-Age=60). Finish clears it (Max-Age=0).
+SAML start and IdP-initiated ACS set `__Host-bp_saml_bind` (Secure, HttpOnly, Path=/,
+SameSite=Lax, no Domain, Max-Age=300). Finish clears it (Max-Age=0).
 HTTP uses `bp_saml_bind` without Secure.
 
-No `Sec-Fetch-*` (Safari <16.4) means no bounce, so cross-site finish
-needs Lax to avoid a 401 (Strict works after a bounce).
+Safari <16.4 sends no `Sec-Fetch-*`. Its cross-site finish needs Lax to sign in.

@@ -25,7 +25,7 @@
 //
 // Run: node ../paper-editor-host-tests/__desk_presence_hints.test.mjs
 import assert from "node:assert/strict";
-import { execFile } from "node:child_process";
+import { dumpChromeDom } from "../paper-editor/hosts/chrome-process.mjs";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import http from "node:http";
 import { homedir } from "node:os";
@@ -55,6 +55,10 @@ doc.body.innerHTML = `<div id="desk-panes">
         ${field("kicker", '<input type="text" id="kicker" name="doc[kicker]" />')}
         ${field("excerpt", '<textarea id="excerpt" name="doc[excerpt]"></textarea>')}
         ${field("title", '<input type="text" id="title" name="doc[title]" />')}
+        ${field("hero.image", '<bp-media-picker id="hero%2Eimage"></bp-media-picker>')}
+        ${field("photo.rows", `<ol class="bp-array-rows">
+          <li class="bp-array-row dk-array-row" id="photo-row" data-item-path='photo%2Erows[_key=="p1"]'></li>
+        </ol>`)}
         ${field("rows", `<ol class="bp-array-rows">
           <li class="bp-array-row" id="row-0" data-row-key="k1">
             <input type="hidden" name="doc[rows][0]._key" value="k1" />
@@ -242,6 +246,8 @@ assert.equal(
 $("link-0-dialog").removeAttribute("open");
 assert.equal(placeOf("meta.label"), "sub-meta-label", "dotted composite path without brackets matches input name");
 assert.equal(placeOf("meta.slug"), "sub-meta-slug", "second composite subfield anchors distinctly");
+assert.equal(placeOf("hero.image"), "hero%2Eimage", "a literal dot in a picker id resolves without a named input");
+assert.equal(placeOf('photo.rows[_key=="p1"]'), "photo-row", "a keyed row resolves through its escaped item path");
 assert.equal(
   placeOf("nested.val"),
   "outer-det",
@@ -788,24 +794,12 @@ dialog[open] { display: flex; flex-direction: column; }
   let domOut;
   try {
     const { port } = server.address();
-    domOut = await new Promise((resolve, reject) => {
-      execFile(
-        chrome,
-        [
-          "--headless",
-          "--disable-gpu",
-          "--no-sandbox",
-          "--virtual-time-budget=3000",
-          "--dump-dom",
-          `http://127.0.0.1:${port}/`,
-        ],
-        { encoding: "utf8", maxBuffer: 16 * 1024 * 1024 },
-        (err, stdout, stderr) => {
-          if (err) reject(new Error(`${err.message}\n${stderr || ""}`));
-          else resolve(stdout);
-        }
-      );
-    });
+    domOut = await dumpChromeDom(chrome, [
+      "--disable-gpu",
+      "--no-sandbox",
+      "--virtual-time-budget=3000",
+      `http://127.0.0.1:${port}/`,
+    ], { maxBuffer: 16 * 1024 * 1024 });
   } finally {
     await new Promise((resolve) => server.close(resolve));
   }

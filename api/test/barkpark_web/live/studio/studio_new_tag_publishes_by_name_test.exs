@@ -108,4 +108,70 @@ defmodule BarkparkWeb.Studio.StudioNewTagPublishesByNameTest do
     assert html =~ "A tag named “editorial” already exists"
     assert tag_rows(generated) == [Content.draft_id(generated)]
   end
+
+  test "an exhausted insert conflict reports a taken tag name and keeps the draft", %{conn: conn} do
+    {view, generated} = new_tag(conn, "Conflicting Tag")
+    draft_id = Content.draft_id(generated)
+    assert {:ok, original} = Content.get_document(draft_id, "tag", @dataset)
+    Barkpark.PublishConflict.inject!("conflicting-tag")
+
+    html = BarkparkWeb.EditorPost.press(view, "publish")
+
+    assert html =~ "A tag named “conflicting-tag” already exists"
+    assert {:ok, ^original} = Content.get_document(draft_id, "tag", @dataset)
+    assert tag_rows("conflicting-tag") == []
+  end
+
+  test "a named tag draft created after the name check survives the refused publish", %{
+    conn: conn
+  } do
+    {view, generated} = new_tag(conn, "Racing Tag")
+    draft_id = Content.draft_id("racing-tag")
+    handler_id = {__MODULE__, make_ref()}
+
+    :ok =
+      :telemetry.attach(
+        handler_id,
+        [:barkpark, :repo, :query],
+        &__MODULE__.seed_after_name_check/4,
+        %{
+          pid: view.pid,
+          test: self(),
+          handler_id: handler_id,
+          draft_id: draft_id
+        }
+      )
+
+    html =
+      try do
+        BarkparkWeb.EditorPost.press(view, "publish")
+      after
+        :telemetry.detach(handler_id)
+      end
+
+    assert_received {:seeded_draft, original}
+    assert html =~ "A tag named “racing-tag” already exists"
+    assert {:ok, ^original} = Content.get_document(draft_id, "tag", @dataset)
+    assert tag_rows("racing-tag") == [draft_id]
+    assert tag_rows(generated) == [Content.draft_id(generated)]
+  end
+
+  @doc false
+  def seed_after_name_check(
+        _event,
+        _measurements,
+        %{source: "documents", params: [draft_id, "tag" | _], result: {:ok, %{num_rows: 0}}},
+        %{pid: pid, test: test, handler_id: handler_id, draft_id: draft_id}
+      )
+      when pid == self() do
+    :ok = :telemetry.detach(handler_id)
+
+    {:ok, _} =
+      Content.create_document("tag", %{"doc_id" => draft_id, "title" => "Pending tag"}, @dataset)
+
+    {:ok, original} = Content.get_document(draft_id, "tag", @dataset)
+    send(test, {:seeded_draft, original})
+  end
+
+  def seed_after_name_check(_event, _measurements, _metadata, _config), do: :ok
 end

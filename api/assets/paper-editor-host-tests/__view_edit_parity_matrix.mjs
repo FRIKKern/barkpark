@@ -42,6 +42,7 @@
 
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, writeFileSync } from "node:fs";
 import { execFileSync } from "node:child_process";
+import { dumpChromeDom } from "../paper-editor/hosts/chrome-process.mjs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { homedir, tmpdir } from "node:os";
@@ -480,15 +481,15 @@ ${setup}
   return page.replace("</body>", `${scripts}</body>`);
 }
 
-function runPage(surface, scenario) {
+async function runPage(surface, scenario) {
   const file = join(TMP, `${scenario.name}-${surface}.html`);
   const screenshot = join(ARTIFACTS, `${scenario.name}-${surface}.png`);
   writeFileSync(file, pageFor(surface, scenario));
-  const dom = execFileSync(CHROME, [
-    "--headless", "--disable-gpu", "--no-sandbox", "--hide-scrollbars", "--allow-file-access-from-files",
+  const dom = await dumpChromeDom(CHROME, [
+    "--disable-gpu", "--no-sandbox", "--hide-scrollbars", "--allow-file-access-from-files",
     `--window-size=${scenario.width},${scenario.height}`,
-    "--virtual-time-budget=5000", `--screenshot=${screenshot}`, "--dump-dom", `file://${file}`,
-  ], { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], maxBuffer: 128 * 1024 * 1024 });
+    "--virtual-time-budget=5000", `--screenshot=${screenshot}`, `file://${file}`,
+  ], { maxBuffer: 128 * 1024 * 1024 });
   const marker = dom.match(/BP_PARITY_RESULT=(\{.*?\})<\/pre>/s);
   if (!marker) {
     const error = dom.match(/<pre id="parity-status">BP_PARITY_ERROR=(.*?)<\/pre>/s);
@@ -504,10 +505,10 @@ let total = 0, knownCount = 0, unexpectedCount = 0, compared = 0;
 
 if (PLANT) console.log(`PLANT  ${PLANT}`);
 for (const scenario of SCENARIOS) {
-  const view = runPage("reader", scenario);
+  const view = await runPage("reader", scenario);
   const scenarioReport = {};
   for (const surface of EDIT_SURFACES) {
-    const edit = runPage(surface, scenario);
+    const edit = await runPage(surface, scenario);
     const result = diffSurface({ surface, fixtures: fixtureIds, view, edit });
     if (surface === "liveview") {
       for (const id of SPECIALTY_IDS) {

@@ -36,6 +36,9 @@ defmodule BarkparkWeb.Components.Fields.ArrayFieldTest do
     assert ["bp-switch-" <> _ = nested_id] = switch_attribute(nested, "id")
     refute literal_id == nested_id
 
+    refute literal["id"] == nested["id"]
+    assert nested["id"] == "bp-item-rowsdoc-settings-a-b-rows-k-k"
+
     fixture = %{
       "beforeMove" => switch_rows(rows, [before, target]),
       "afterMove" => switch_rows(rows, [target]),
@@ -44,6 +47,21 @@ defmodule BarkparkWeb.Components.Fields.ArrayFieldTest do
     }
 
     assert Jason.decode!(File.read!(@switch_fixture)) == fixture
+  end
+
+  test "literal dotted array paths keep distinct ids for keyless rows too" do
+    row = %{"name" => "row", "type" => "composite", "fields" => []}
+    array = %{"name" => "rows", "type" => "arrayOf", "of" => row}
+    field = object("settings", [object("a.b", [array]), object("a", [object("b", [array])])])
+    shared = %{"rows" => [%{}, %{}]}
+    value = %{"a.b" => shared, "a" => %{"b" => shared}}
+
+    ids = Enum.map(switch_rows(field, value), & &1["id"])
+
+    assert [_, _, "bp-item-rowsdoc-settings-a-b-rows-0", "bp-item-rowsdoc-settings-a-b-rows-1"] =
+             ids
+
+    assert length(Enum.uniq(ids)) == 4
   end
 
   defp object(name, fields), do: %{"name" => name, "type" => "composite", "fields" => fields}

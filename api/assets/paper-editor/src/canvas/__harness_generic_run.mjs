@@ -32,17 +32,15 @@
 // __narrow_render.mjs do not match" its __*.test.mjs predicate — which is why
 // this file is named _run.mjs rather than .test.mjs.
 
-import { execFile } from "node:child_process";
+import { dumpChromeDom } from "../../hosts/chrome-process.mjs";
 import { createServer } from "node:http";
 import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { dirname, join, normalize } from "node:path";
 import { fileURLToPath } from "node:url";
-import { promisify } from "node:util";
 import { buildLocal } from "../../scripts/build-local.mjs";
 import { exitRig, skip, tally } from "../__rig.mjs";
 
-const execFileP = promisify(execFile);
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const PACKAGE = join(HERE, "../..");
@@ -128,20 +126,18 @@ async function run(fixtureUrl, netLogPath = null) {
   const page =
     `http://127.0.0.1:${port}/${HARNESS_DIR}/__harness_generic.html` +
     `?autorun=1&fixture=${encodeURIComponent(fixtureUrl)}`;
-  const { stdout: dom } = await execFileP(
+  const dom = await dumpChromeDom(
     CHROME,
     [
-      "--headless",
       "--disable-gpu",
       "--no-sandbox",
       "--hide-scrollbars",
       "--window-size=900,1200",
       "--virtual-time-budget=12000",
       ...(netLogPath ? [`--log-net-log=${netLogPath}`, "--net-log-capture-mode=Default"] : []),
-      "--dump-dom",
       page,
     ],
-    { encoding: "utf8", maxBuffer: 64 * 1024 * 1024 },
+    { maxBuffer: 64 * 1024 * 1024 },
   );
   const m = dom.match(/RESULT(\{.*?\})<\/pre>/s);
   if (!m) {
