@@ -20,15 +20,15 @@ defmodule Barkpark.Sso do
   event with the provider and (optional) organization. Called from every SSO
   callback so "who signed in via which IdP, when" is on the tamper-evident log.
   """
-  @spec record_login(User.t(), String.t(), binary() | nil) :: :ok
-  def record_login(%User{id: uid}, provider, org_id \\ nil) do
+  @spec record_login(User.t(), String.t(), binary() | nil, map()) :: :ok
+  def record_login(%User{id: uid}, provider, org_id \\ nil, metadata \\ %{}) do
     Barkpark.Audit.emit(%{
       category: "auth",
       action: "sso_login",
       subject: uid,
       actor_type: "user",
       actor_id: uid,
-      metadata: %{"provider" => provider, "organization_id" => org_id}
+      metadata: Map.merge(metadata, %{"provider" => provider, "organization_id" => org_id})
     })
 
     :ok

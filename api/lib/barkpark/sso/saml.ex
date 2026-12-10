@@ -5,8 +5,8 @@ defmodule Barkpark.Sso.Saml do
   checks are delegated to the vetted `esaml` library (`esaml_sp:validate_assertion`)
   — never hand-rolled XML-dsig.
 
-    * `authn_redirect_url/1` — SP-initiated: the redirect to the IdP SSO endpoint.
-    * `consume/2` — the ACS: validate the POSTed SAML assertion (signature pinned
+    * `authn_redirect_url/3` — SP-initiated: the IdP redirect and AuthnRequest ID.
+    * `consume/3` — the ACS: validate the POSTed SAML assertion (signature pinned
       to the IdP cert fingerprint, recipient = our ACS, audience = our entity id),
       then extract the subject email.
 
@@ -29,6 +29,11 @@ defmodule Barkpark.Sso.Saml do
   Record.defrecordp(
     :esaml_logoutreq,
     Record.extract(:esaml_logoutreq, from_lib: "esaml/include/esaml.hrl")
+  )
+
+  Record.defrecordp(
+    :xmlAttribute,
+    Record.extract(:xmlAttribute, from_lib: "xmerl/include/xmerl.hrl")
   )
 
   Record.defrecordp(:xmlText, Record.extract(:xmlText, from_lib: "xmerl/include/xmerl.hrl"))
@@ -61,37 +66,45 @@ defmodule Barkpark.Sso.Saml do
   def acs_uri(slug), do: BarkparkWeb.Endpoint.url() <> "/v1/auth/saml/#{slug}/acs"
 
   @doc """
-  The SP-initiated redirect URL to the IdP's SSO endpoint (contains the
-  SAMLRequest). `relay_state` is echoed back by the IdP to the ACS; the login
-  page uses it for its same-origin `return_to` path.
+  The SP-initiated redirect URL to the IdP and the ID of its AuthnRequest.
+  The redirect carries the optional `relay_state` in the SAML binding.
   """
-  @spec authn_redirect_url(SamlConnection.t(), String.t(), String.t()) :: String.t()
+  @spec authn_redirect_url(SamlConnection.t(), String.t(), String.t()) ::
+          {String.t(), String.t()}
   def authn_redirect_url(%SamlConnection{} = conn, slug, relay_state \\ "") do
     sp = sp_for(conn, slug)
     req = :esaml_sp.generate_authn_request(to_charlist(conn.idp_sso_url), sp)
 
-    :esaml_binding.encode_http_redirect(
-      to_charlist(conn.idp_sso_url),
-      req,
-      :undefined,
-      relay_state
-    )
-    |> to_string()
+    [id] = :xmerl_xpath.string(~c"@ID", req)
+
+    url =
+      :esaml_binding.encode_http_redirect(
+        to_charlist(conn.idp_sso_url),
+        req,
+        :undefined,
+        relay_state
+      )
+      |> to_string()
+
+    {url, id |> xmlAttribute(:value) |> to_string()}
   end
 
   @doc """
   Consume a SAML assertion XML string at the ACS: verify the signature against
   the IdP cert fingerprint + validate recipient/audience/conditions (via esaml),
-  then return `{:ok, %{email, name_id, session_index}}`.
-
-  Handles BOTH SP-initiated and IdP-initiated (unsolicited) responses — esaml's
-  signature/recipient/audience/conditions rigor is identical for the two; the
-  only difference is that an unsolicited response has no preceding
-  AuthnRequest. `name_id` + `session_index` are the IdP session handle a later
-  Single Logout names.
+  then return its subject and session context. The signed assertion's
+  SubjectConfirmationData supplies `in_response_to` (nil for unsolicited
+  responses). `name_id` and `session_index` identify the IdP session for Single
+  Logout.
   """
   @spec consume(SamlConnection.t(), String.t(), String.t()) ::
-          {:ok, %{email: String.t(), name_id: String.t(), session_index: String.t() | nil}}
+          {:ok,
+           %{
+             email: String.t(),
+             name_id: String.t(),
+             session_index: String.t() | nil,
+             in_response_to: String.t() | nil
+           }}
           | {:error, term()}
   def consume(%SamlConnection{} = conn, xml, slug) when is_binary(xml) do
     sp = sp_for(conn, slug)
@@ -126,7 +139,12 @@ defmodule Barkpark.Sso.Saml do
              %{
                email: email,
                name_id: subject_name(assertion),
-               session_index: session_index(assertion)
+               session_index: session_index(assertion),
+               in_response_to:
+                 assertion
+                 |> esaml_assertion(:subject)
+                 |> esaml_subject(:in_response_to)
+                 |> presence()
              }}
         end
 

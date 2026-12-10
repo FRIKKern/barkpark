@@ -1557,7 +1557,7 @@ defmodule PDS.Census do
     {:post, "/v1/auth/mfa/enroll", "BarkparkWeb.AuthController", :mfa_enroll} => {"BarkparkWeb.AuthController.mfa_enroll/2", 2, "10292509"},
     {:post, "/v1/auth/register", "BarkparkWeb.AuthController", :register} => {"BarkparkWeb.AuthController.register/2", 2, "126301787"},
     {:post, "/v1/auth/saml/:org_slug/acs", "BarkparkWeb.SamlController", :acs} =>
-      {"BarkparkWeb.SamlController.acs/2", 2, "77227205"},
+      {"BarkparkWeb.SamlController.acs/2", 2, "47257802"},
     {:post, "/v1/auth/saml/:org_slug/slo", "BarkparkWeb.SamlController", :slo} => {"BarkparkWeb.SamlController.slo/2", 2, "84774978"},
     {:post, "/v1/auth/sso/route", "BarkparkWeb.SsoRoutingController", :route} => {"BarkparkWeb.SsoRoutingController.route/2", 2, "131600103"},
     {:post, "/v1/auth/tokens", "BarkparkWeb.AuthController", :create_token} => {"BarkparkWeb.AuthController.create_token/2", 1, "88765698"},
