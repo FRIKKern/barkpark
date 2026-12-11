@@ -1172,6 +1172,51 @@ defmodule BarkparkWeb.MediaController do
     end
   end
 
+  @doc """
+  GET /api/workspaces/:workspace_slug/media/blob/*path — the export half of
+  the blob sidecar for blobs with no `media_files` row (Barkifact files,
+  #36382). `bp cloud workspace export --with-blobs` reads the bundle
+  manifest's `blobs` list and fetches each key here; the import pushes it
+  back through `put_blob/2`.
+
+  Same gate as `put_blob/2`: an owner or admin seat in the named workspace,
+  no dataset-bound token, and every refusal one 404. The key must belong to a
+  dataset of that workspace (`Media.DatasetKeyedBlob.read/2`); media files
+  keep their delivery route and are not served here.
+
+  The bytes are someone's page files, HTML included, so they go out as an
+  attachment of type `application/octet-stream` with `nosniff` and a
+  sandboxing CSP: a browser that follows this URL renders nothing on the API
+  origin. Pages are served only from the Barkifact sandbox origin.
+  """
+  def get_blob(conn, %{"workspace_slug" => slug, "path" => path_parts}) do
+    token = conn.assigns[:api_token]
+
+    with {:bound, nil} <- {:bound, bound_dataset(conn)},
+         %Tenancy.Workspace{} = workspace <- Tenancy.get_workspace_by_slug(slug),
+         true <- TenancyAuth.workspace_admin?(token, workspace.id) do
+      case Media.DatasetKeyedBlob.read(Enum.join(path_parts, "/"), workspace.id) do
+        {:ok, path} ->
+          conn
+          |> put_resp_content_type("application/octet-stream", nil)
+          |> put_resp_header("content-disposition", "attachment")
+          |> put_resp_header("x-content-type-options", "nosniff")
+          |> put_resp_header("content-security-policy", "default-src 'none'; sandbox")
+          |> put_resp_header("cache-control", "private, no-store")
+          |> send_file(200, path)
+
+        {:error, :not_found} ->
+          not_found(conn, "blob path not found in this workspace")
+
+        {:error, :storage_unavailable} ->
+          {:error, :storage_unavailable}
+      end
+    else
+      {:bound, _dataset} -> BarkparkWeb.ErrorResponse.emit(conn, {:error, :forbidden_dataset})
+      _ -> not_found(conn, "workspace not found")
+    end
+  end
+
   defp write_blob(conn, relative_path, workspace) do
     case read_full_body(conn) do
       {:ok, body, conn} ->

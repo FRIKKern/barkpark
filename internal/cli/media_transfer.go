@@ -186,11 +186,16 @@ func parseRetryAfter(v string, now time.Time) (time.Duration, bool) {
 	return 0, false
 }
 
-// blobFetchURL is the URL one media file is read from. With a workspace slug
+// blobFetchURL is the URL one media file is read from. A keyed blob from the
+// manifest's `blobs` list is read from the workspace blob route. With a workspace slug
 // it is the scoped delivery route the server serves the file on; without one
 // (a bundle whose manifest names no workspace) it falls back to the flat
 // route, which is all such a bundle can say.
 func blobFetchURL(base, workspace string, ref mediaBlobRef) string {
+	if ref.workspaceBlob {
+		return base + "/api/workspaces/" + url.PathEscape(workspace) + "/media/blob/" +
+			escapeBlobPath(ref.path)
+	}
 	query := ""
 	if ref.query != "" {
 		query = "?" + ref.query

@@ -3610,22 +3610,21 @@ defmodule BarkparkWeb.Router do
   end
 
   # ── Personal-Development-Server blob push (pds W1 G2) ────────────────────
-  # Admin-gated raw-blob write for CROSS-INSTANCE media re-pointing: a workspace
-  # bundle import on a TARGET instance copies the source's DB rows, then pushes
-  # each source blob HERE by its server-generated relative path so `serve/2`
-  # (which derives the disk path from the row's `path`) finds the bytes. The
-  # `*path` is validated to the server-blob shape by `Media.put_blob/3` (reject
-  # traversal / absolute / malformed → 422) and the body is written verbatim.
-  # DELIBERATELY a bare route — an infra primitive, NOT a public SDK verb, so it
-  # is absent from the capabilities manifest. `:workspace_slug` is BINDING: the
-  # `:require_admin` gate below is workspace-BLIND, so the action itself resolves
-  # the slug, binds the caller with `TenancyAuth.member?/2`, and refuses any blob
-  # key another workspace owns. Blobs still share one media root — the tenant
-  # wall is ownership of the key, not a prefix on it (see `Media.put_blob/3`).
+  # Admin-gated raw-blob write for CROSS-INSTANCE media re-pointing: a bundle
+  # import on a TARGET instance copies the source's rows, then pushes each blob
+  # HERE by its server-generated relative path so `serve/2` finds the bytes.
+  # `Media.put_blob/3` validates the `*path` (traversal / absolute / malformed
+  # → 422) and writes the body verbatim. A bare infra route, NOT a public SDK
+  # verb, so absent from the capabilities manifest. `:workspace_slug` is
+  # BINDING: `:require_admin` is workspace-BLIND, so the action resolves the
+  # slug, binds the caller with `TenancyAuth.workspace_admin?/2`, and refuses a
+  # key another workspace owns: the tenant wall is ownership of the key. GET is
+  # the export twin for Barkifact keys, which have no media_files row (#36382).
   scope "/api/workspaces/:workspace_slug/media", BarkparkWeb do
     pipe_through([:api, :require_admin])
 
     put("/blob/*path", MediaController, :put_blob)
+    get("/blob/*path", MediaController, :get_blob)
   end
 
   # ── v1 Media — unified blob + mediaAsset metadata ───────────────────────
