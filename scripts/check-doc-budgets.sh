@@ -1458,8 +1458,8 @@ DISCOVERY_HEADER_RE='^<!-- doc-tier: (agent|human|cold) \| canonical-for: [A-Za-
 # point -- the ceiling buys a REVIEWED LINE IN THE DIFF, not an impossibility.
 # What it removes is the silent path, where a freeze row is appended and the
 # only visible change is one digit that looks like bookkeeping.
-FREEZE_ROWS_CEILING=37
-FREEZE_ROWS_EXPECTED=37
+FREEZE_ROWS_CEILING=33
+FREEZE_ROWS_EXPECTED=33
 
 # APPEND-ONLY RECORDS. A byte ceiling on a file that grows by design is a gate
 # in front of the thing it is supposed to protect: docs/ops/break-glass-log.md
@@ -1519,10 +1519,6 @@ docs/snippets/README.md 1975
 docs/spec/bokbasen-api-contract.md 39908
 docs/studio/user-guide.md 4913
 docs/studio/web-components.md 3676
-docs/swarm/oban-substrate.md 5931
-docs/swarm/personal-access-tokens.md 6925
-docs/swarm/subscription-billing.md 7317
-docs/swarm/teams-invitations.md 4937
 FREEZE
 
 APPEND_ONLY_ROWS_WALKED=0

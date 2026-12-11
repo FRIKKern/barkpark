@@ -3,7 +3,7 @@
 **Epic anchor:** `task-d7b7ce69e14d9124` (expressive-agent-loops — Barkpark Tasks pushes for live, lock-grade feedback)
 **Prep Paper (read first):** `/papers/wave-deck-zen-handoff` on guerrilla — the deck→epic-cycle mapping, the ratified direction, and §"Tasks-side pushes" carrying the wave-1 task ids.
 **Concept board (the target feel):** claude.ai/code/artifact/02bc9243-d092-49de-806d-288631fa8a7d — criteria as locks, momentum header, activity ticker, TUI-parity glyphs.
-**Design handoff in-repo:** `docs/specs/wave-deck-zen/` (Zen deck + dashboard-storyboard variant + screenshots).
+**Design handoff:** the Prep Paper above. The in-repo copy under `docs/specs/wave-deck-zen/` was removed in December 2026 (git history keeps it).
 
 ## The wish
 
