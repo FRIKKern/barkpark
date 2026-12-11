@@ -21,14 +21,18 @@
 #    the CP's warm-pool key /root/.ssh/barkpark_indx. The box body (fbi_box
 #    below, shipped with `declare -f`) is read-only: systemctl is-active/show,
 #    /proc/<pid>/environ, /opt/barkpark/.env, /opt/barkpark/.slots/<slot>.env,
-#    journalctl, and (for the counts in 3) read-only SELECTs. The only
-#    persistent write is on the CP, where SSH saves first-seen host keys to
-#    root's known_hosts and refuses changed keys. Every ssh runs under
-#    `timeout`; the whole fan-out has a
+#    journalctl, (for the counts in 3) read-only SELECTs, and each running
+#    unit's own GET /v1/version on 127.0.0.1 (fbi_ro_get). It writes nothing,
+#    restarts nothing, edits nothing. The only persistent write is on the CP,
+#    where SSH saves first-seen host keys to root's known_hosts and refuses
+#    changed keys. Every ssh runs under `timeout`; the whole fan-out has a
 #    budget, after which the remaining boxes print `unknown`.
 # 3. IT PRINTS ONE FIXED-SHAPE LINE PER LIVE ROW, never skipping one:
 #      instance=<id> allow_bundle_import=<true|false|unknown> import_calls_14d=<N|unknown> journal_oldest=<YYYY-MM-DD|unknown> imports_with_api_tokens_14d=<N|unlogged|unknown|n/a> imported_operator_owned_tokens=<N|unknown|n/a> operator_email_arm=<yes|no|unknown> operator_email_nonprintable=<N|unknown> signup_open=<yes|no|unknown> operator_token_ids_armed=<yes|no|unknown> host_turns_app_tokens_14d=<N|unknown|n/a> host_turns_14d=<N|unknown|n/a>
+#    each followed by  box=<the id's first 8 characters> version=<A.B.C[.D]|unknown>
 #    then  instances=<N> true=<N> unknown=<N> email_arm=<N> email_arm_and_signup=<N> token_ids_armed=<N> host_turns_app_tokens=<sum> host_turns=<sum>
+#    (scripts/cp-ops.sh folds the box= lines into min_version= and, given
+#    MIN_VERSION, at_or_above=; nothing of that reaches this file.)
 #    (email_arm: rows with operator_email_arm=yes; email_arm_and_signup: of
 #    those, rows with signup_open=yes). The operator and signup fields are read
 #    from every running unit's environ (fbi_unit_auth) on every box. Host turns are read from the database; no
@@ -143,6 +147,31 @@ fbi_ro_sql() {
 }
 # fbi_list VALUE — a comma list trimmed, downcased and blank-rejected, one per
 # line (RequirePlatformOperator.allowlist/0's normalisation). Captured only.
+# fbi_ro_get PORT — the one HTTP read: GET /v1/version on 127.0.0.1:PORT,
+# fixed path, no request body, 5 s cap. The answer is captured, never echoed.
+fbi_ro_get() {
+  curl -fsS --max-time 5 "http://127.0.0.1:$1/v1/version" 2>/dev/null
+}
+# fbi_unit_version PID — the version that unit reports on its own /v1/version
+# (BuildInfo.version/0), on the PORT in its environ (runtime.exs: 4000 when
+# unset). A plain A.B.C or A.B.C.D on stdout, else 1.
+fbi_unit_version() {
+  local port rc=0 body re='"version":"([0-9]{1,6}[.][0-9]{1,6}[.][0-9]{1,6}([.][0-9]{1,6})?)"'
+  port=$(fbi_env "$1" PORT) || rc=$?
+  case "$rc" in 0) ;; 1) port=4000 ;; *) return 1 ;; esac
+  [[ "$port" =~ ^[0-9]{1,5}$ ]] || return 1
+  body=$(fbi_ro_get "$port") || return 1
+  [[ "$body" =~ $re ]] || return 1
+  printf '%s' "${BASH_REMATCH[1]}"
+}
+# fbi_ver_key VERSION — four zero-padded segments (a missing fourth is 0), so
+# two keys compare as strings: 0.2.42.94 sorts before 0.2.42.100.
+fbi_ver_key() {
+  local a b c d rest="$1"
+  a=${rest%%.*}; rest=${rest#*.}; b=${rest%%.*}; rest=${rest#*.}; c=${rest%%.*}
+  d=0; [ "$rest" = "$c" ] || d=${rest#*.}
+  printf '%06d%06d%06d%06d' "$((10#$a))" "$((10#$b))" "$((10#$c))" "$((10#$d))"
+}
 fbi_list() {
   printf '%s\n' "$1" | tr ',' '\n' | tr '[:upper:]' '[:lower:]' \
     | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//' | grep -v '^$' || true
@@ -370,18 +399,27 @@ fbi_unit_token_ids() {
 fbi_box() {
   local R="${CP_OPS_INV_ROOT:-}" K=BARKPARK_ALLOW_BUNDLE_IMPORT
   local APP u s pid v rc sv sst env_v env_st running=0 t=0 unk=0 flag calls oldest jr ok withtok opown
-  local ua ua_arm ua_np ua_sig arm=no np=0 sig=no ids_armed=no turns all_turns
+  local ua ua_arm ua_np ua_sig arm=no np=0 sig=no ids_armed=no turns all_turns ver="" uv
   APP="$R/opt/barkpark"
   cd /tmp 2>/dev/null || cd /
   # (a) each running unit's boot environ, for the flag and for each unit's
   # fbi_unit_auth words, folded: yes when any unit says yes, else unknown when any
   # unit (or its environ) could not be read or none runs, else no; the
   # nonprintable count is the largest over the units, unknown on any unknown.
+  # The version is the LOWEST any running unit reports (two run only while a
+  # deploy flips slots); unknown when any running unit gives none, or none runs.
   for u in barkpark-slot@blue barkpark-slot@green barkpark; do
     rc=0; pid=$(fbi_unit_pid "$u") || rc=$?
     [ "$rc" = 2 ] && continue
     running=1
-    [ "$rc" = 0 ] || { unk=1; [ "$arm" = yes ] || arm=unknown; np=unknown; [ "$ids_armed" = yes ] || ids_armed=unknown; [ "$sig" = yes ] || sig=unknown; continue; }
+    [ "$rc" = 0 ] || { unk=1; [ "$arm" = yes ] || arm=unknown; np=unknown; [ "$ids_armed" = yes ] || ids_armed=unknown; [ "$sig" = yes ] || sig=unknown; ver=unknown; continue; }
+    if [ "$ver" != unknown ]; then
+      if uv=$(fbi_unit_version "$pid"); then
+        if [ -z "$ver" ] || [[ "$(fbi_ver_key "$uv")" < "$(fbi_ver_key "$ver")" ]]; then ver=$uv; fi
+      else
+        ver=unknown
+      fi
+    fi
     case "$(fbi_unit_token_ids "$pid")" in
       yes) ids_armed=yes ;;
       unknown) [ "$ids_armed" = yes ] || ids_armed=unknown ;;
@@ -401,6 +439,7 @@ fbi_box() {
     esac
   done
   [ "$running" = 1 ] || { unk=1; arm=unknown; np=unknown; sig=unknown; ids_armed=unknown; }
+  [ -n "$ver" ] || ver=unknown
   unset ua
   # (b) next boot, the section-4 rule: per installed slot, .env sourced over
   # .slots/<slot>.env; the plain unit from .env alone.
@@ -490,13 +529,14 @@ fbi_box() {
   echo "fbi-ids=$ids_armed"
   echo "fbi-host-turns=$turns"
   echo "fbi-host-turns-all=$all_turns"
+  echo "fbi-version=$ver"
   echo "fbi-end"
 }
 # What one box receives on stdin: the functions above and the call.
 fbi_payload() {
   echo "set -uo pipefail"
-  declare -f fbi_unit_pid fbi_env fbi_dotenv fbi_bool fbi_ro_sql fbi_list fbi_printable fbi_operator_tokens \
-    fbi_db_pid fbi_db fbi_host_turns fbi_entries fbi_unit_auth fbi_unit_token_ids fbi_box
+  declare -f fbi_unit_pid fbi_env fbi_dotenv fbi_bool fbi_ro_sql fbi_ro_get fbi_unit_version fbi_ver_key fbi_list \
+    fbi_printable fbi_operator_tokens fbi_db_pid fbi_db fbi_host_turns fbi_entries fbi_unit_auth fbi_unit_token_ids fbi_box
   echo "fbi_box"
 }
 
@@ -525,7 +565,7 @@ while IFS=' ' read -r tag id host extra; do
   [ "$tag" = cp-ops-box ] || continue
   n=$((n + 1))
   [[ "$id" =~ ^[a-z0-9-]{1,63}$ ]] || id="?"
-  flag=unknown; calls=unknown; oldest=unknown; withtok=unknown; opown=unknown; arm=unknown; np=unknown; sig=unknown; ids_armed=unknown; turns=unknown; all_turns=unknown
+  flag=unknown; calls=unknown; oldest=unknown; withtok=unknown; opown=unknown; arm=unknown; np=unknown; sig=unknown; ids_armed=unknown; turns=unknown; all_turns=unknown; ver=unknown
   left=$((BUDGET - SECONDS))
   if [ -n "$extra" ] || ! [[ "$host" =~ ^[A-Za-z0-9][A-Za-z0-9.:_-]{0,252}$ ]]; then
     :   # not an address the registry's own @host_format admits: never dialled
@@ -538,10 +578,10 @@ while IFS=' ' read -r tag id host extra; do
     fbi_payload | timeout -k 5 "$left" ssh -i "$KEY" -o BatchMode=yes -o ConnectTimeout=10 \
       -o StrictHostKeyChecking=accept-new -o "UserKnownHostsFile=$KNOWN" -o UpdateHostKeys=no \
       -o LogLevel=ERROR "root@$host" 'bash -c "$(cat)" fleet-box' > "$T/answer" 2>/dev/null || answer_rc=$?
-    # The answer, line by line: exactly the twelve lines fbi_box prints, in its
+    # The answer, line by line: exactly the thirteen lines fbi_box prints, in its
     # order and shapes. Anything else (a timeout's truncation, a garbled or
     # hostile answer) leaves every field unknown.
-    f=""; k=""; o=""; w=""; p=""; a=""; q=""; g=""; i=""; h=""; ht=""; e=""; nl=0
+    f=""; k=""; o=""; w=""; p=""; a=""; q=""; g=""; i=""; h=""; ht=""; vv=""; e=""; nl=0
     while IFS= read -r l; do
       nl=$((nl + 1))
       case "$nl" in
@@ -556,12 +596,13 @@ while IFS=' ' read -r tag id host extra; do
         9) [[ "$l" =~ ^fbi-ids=(yes|no|unknown)$ ]] && i=${BASH_REMATCH[1]} ;;
         10) [[ "$l" =~ ^fbi-host-turns=([0-9]{1,9}|unknown|n/a)$ ]] && h=${BASH_REMATCH[1]} ;;
         11) [[ "$l" =~ ^fbi-host-turns-all=([0-9]{1,9}|unknown|n/a)$ ]] && ht=${BASH_REMATCH[1]} ;;
-        12) [ "$l" = fbi-end ] && e=1 ;;
+        12) [[ "$l" =~ ^fbi-version=([0-9]{1,6}[.][0-9]{1,6}[.][0-9]{1,6}([.][0-9]{1,6})?|unknown)$ ]] && vv=${BASH_REMATCH[1]} ;;
+        13) [ "$l" = fbi-end ] && e=1 ;;
       esac
     done < "$T/answer"
-    if [ "$answer_rc" = 0 ] && [ "$nl" = 12 ] && [ -n "$e" ] && [ -n "$f" ] && [ -n "$k" ] && [ -n "$o" ] && [ -n "$w" ] && [ -n "$p" ] \
-       && [ -n "$a" ] && [ -n "$q" ] && [ -n "$g" ] && [ -n "$i" ] && [ -n "$h" ] && [ -n "$ht" ]; then
-      flag=$f; calls=$k; oldest=$o; withtok=$w; opown=$p; arm=$a; np=$q; sig=$g; ids_armed=$i; turns=$h; all_turns=$ht
+    if [ "$answer_rc" = 0 ] && [ "$nl" = 13 ] && [ -n "$e" ] && [ -n "$f" ] && [ -n "$k" ] && [ -n "$o" ] && [ -n "$w" ] && [ -n "$p" ] \
+       && [ -n "$a" ] && [ -n "$q" ] && [ -n "$g" ] && [ -n "$i" ] && [ -n "$h" ] && [ -n "$ht" ] && [ -n "$vv" ]; then
+      flag=$f; calls=$k; oldest=$o; withtok=$w; opown=$p; arm=$a; np=$q; sig=$g; ids_armed=$i; turns=$h; all_turns=$ht; ver=$vv
     fi
     rm -f "$T/answer"
   fi
@@ -573,6 +614,7 @@ while IFS=' ' read -r tag id host extra; do
   [[ "$turns" =~ ^[0-9]+$ ]] && nh=$((nh + 10#$turns))
   [[ "$all_turns" =~ ^[0-9]+$ ]] && nht=$((nht + 10#$all_turns))
   echo "instance=$id allow_bundle_import=$flag import_calls_14d=$calls journal_oldest=$oldest imports_with_api_tokens_14d=$withtok imported_operator_owned_tokens=$opown operator_email_arm=$arm operator_email_nonprintable=$np signup_open=$sig operator_token_ids_armed=$ids_armed host_turns_app_tokens_14d=$turns host_turns_14d=$all_turns"
+  echo "box=${id:0:8} version=$ver"
 done < "$T/registry"
 unset host
 if [ "$n" != "$want" ]; then
