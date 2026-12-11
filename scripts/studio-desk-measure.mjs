@@ -317,15 +317,13 @@
 // records `measured_doc` + `measured_doc_source`. See `resolveDocTarget`.
 //
 // ── Playwright resolution ────────────────────────────────────────────────────
-// playwright 1.59.1 + chromium-1217 are cached, but they live in the JS
-// monorepo's node_modules, and this script sits in scripts/ — and is routinely
-// run from a git WORKTREE, which has no node_modules of its own. So we do not
-// assume: `resolvePlaywright()` tries a candidate list (env override, this
-// script's own tree, then the MAIN checkout derived from `git rev-parse
-// --git-common-dir`, which is how a worktree finds the primary clone) and fails
-// loudly with every path it tried. No tiny package.json beside the script,
-// because that would need its own install to stay true.
-//
+// playwright 1.59.1 + chromium-1217 are cached, but they live in the JS monorepo's
+// node_modules, and this script sits in scripts/ — and is routinely run from a git
+// WORKTREE, which has no node_modules of its own. So we do not assume:
+// `resolvePlaywright()` tries a candidate list (env override, this script's own tree,
+// then the MAIN checkout derived from `git rev-parse --git-common-dir`, which is how a
+// worktree finds the primary clone) and fails loudly with every path it tried. No tiny
+// package.json beside the script, because that would need its own install to stay true.
 // Node 22. No dependencies beyond playwright.
 
 import { createRequire } from 'node:module';
