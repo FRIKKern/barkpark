@@ -9,7 +9,7 @@
 .github/workflows/astro-finder-drift.yml	CONDITIONAL
 .github/workflows/astro-finder-render-smoke.yml	CONDITIONAL
 .github/workflows/astro-search-finder-test.yml	CONDITIONAL
-.github/workflows/barkui.yml	ALWAYS
+.github/workflows/barkui.yml	CONDITIONAL
 .github/workflows/bp-graph-drift.yml	CONDITIONAL
 .github/workflows/breakglass-watch.yml	ALWAYS
 .github/workflows/ci.yml	CONDITIONAL
@@ -49,7 +49,7 @@
 .github/workflows/sdk-tests.yml	CONDITIONAL
 .github/workflows/seal-reading.yml	ALWAYS
 .github/workflows/search-starter-smoke.yml	CONDITIONAL
-.github/workflows/search-template-gates.yml	ALWAYS
+.github/workflows/search-template-gates.yml	CONDITIONAL
 .github/workflows/security.yml	CONDITIONAL
 .github/workflows/sheet-grid-js.yml	CONDITIONAL
 .github/workflows/shell-harnesses.yml	CONDITIONAL
