@@ -444,6 +444,24 @@ defmodule Barkpark.Release do
   end
 
   @doc """
+  Remove Barkifact blobs no document or revision names
+  (`Barkpark.Plugins.Barkifact.Sweep`, #36382). A dry run (the default)
+  deletes nothing and prints what an applied run would remove; blobs younger
+  than `min_age_hours` (default 24, at least 1) are never touched.
+
+      bin/barkpark eval 'Barkpark.Release.sweep_barkifact_blobs()'
+      bin/barkpark eval 'Barkpark.Release.sweep_barkifact_blobs(apply: true)'
+  """
+  def sweep_barkifact_blobs(opts \\ []) do
+    {boot, opts} = Keyword.pop(opts, :boot, &Barkpark.OneShot.boot!/0)
+    boot.()
+
+    result = Barkpark.Plugins.Barkifact.Sweep.run(opts)
+    IO.puts(Barkpark.Plugins.Barkifact.Sweep.describe(result))
+    result
+  end
+
+  @doc """
   LOAD `:barkpark` without STARTING it.
 
   `Application.load/1` makes the app's environment (`:ecto_repos`, every
