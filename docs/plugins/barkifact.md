@@ -13,6 +13,13 @@ Studio's origin.
 
 Code: `api/priv/plugins/barkifact/lib/{shell,frame}.ex`.
 
+## Publish a folder
+
+`bp barkifact publish --dir ./site` sends `index.html` as the page and every
+other file with its type and size. It skips hidden entries, refuses symlinks
+and types the frame won't serve, and replaces the files on an update
+(`--id`, `--ifRev`). Remote MCP callers can't use `dir`.
+
 ## Rollout
 
 Keep Barkifact off in production workspaces until the owner's DNS and Caddy
