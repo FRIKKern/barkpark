@@ -149,7 +149,12 @@ defmodule BarkparkWeb.OneTimeLoginTest do
 
     test "armed allowlist: an admin token it does not name gets 403", ctx do
       {:ok, listed} =
-        Auth.create_token("otl-listed-#{System.unique_integer([:positive])}", "op", "production", ~w(admin))
+        Auth.create_token(
+          "otl-listed-#{System.unique_integer([:positive])}",
+          "op",
+          "production",
+          ~w(admin)
+        )
 
       list_operator!(listed)
 

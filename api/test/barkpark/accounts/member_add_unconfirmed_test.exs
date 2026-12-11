@@ -131,7 +131,9 @@ defmodule Barkpark.Accounts.MemberAddUnconfirmedTest do
     end
 
     test "armed allowlist: an admin token it does not name gets 403 and nothing changes", ctx do
-      {:ok, other} = Auth.create_token("keep-pw-listed-#{ctx.ws.slug}", "op", "production", ~w(admin))
+      {:ok, other} =
+        Auth.create_token("keep-pw-listed-#{ctx.ws.slug}", "op", "production", ~w(admin))
+
       list_operator!(other)
 
       email = email()

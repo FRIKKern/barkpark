@@ -696,7 +696,12 @@ defmodule Barkpark.Accounts do
           {:ok, binary(), DateTime.t()} | {:error, Ecto.Changeset.t()}
   def build_operator_login_token(%User{} = user, actor) do
     with {:ok, plaintext, row} <- insert_email_token(user, "login") do
-      %{category: "auth", action: "login_link_minted_by_operator", subject: user.id, metadata: %{}}
+      %{
+        category: "auth",
+        action: "login_link_minted_by_operator",
+        subject: user.id,
+        metadata: %{}
+      }
       |> Map.merge(operator_actor(actor))
       |> Audit.emit_best_effort()
 

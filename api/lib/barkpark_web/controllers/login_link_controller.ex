@@ -57,7 +57,11 @@ defmodule BarkparkWeb.LoginLinkController do
   end
 
   defp mint(conn, _token, nil),
-    do: ErrorResponse.emit_fields(conn, :not_found, %{code: "not_found", message: "no account with that email"})
+    do:
+      ErrorResponse.emit_fields(conn, :not_found, %{
+        code: "not_found",
+        message: "no account with that email"
+      })
 
   defp mint(conn, _token, %User{confirmed_at: nil}) do
     conflict(

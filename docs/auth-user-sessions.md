@@ -33,7 +33,20 @@ Reclaiming an unconfirmed account replaces its password, deletes sessions,
 and sends no mail. The `201` includes `reclaimed: true` and
 `account_reclaimed`. To preserve a seeded password, confirm first with
 `mix barkpark.user.confirm <email>` or
-`bin/barkpark eval 'Barkpark.Release.confirm_email("<email>")'` in a release.
+`bin/barkpark eval 'Barkpark.Release.confirm_email("<email>")'` in a release,
+or seat with `keep_password: true` (`bp workspace member-add <email>
+--keep_password`): the operator vouches for the address, the account is
+confirmed and seated, and the `201` says `password_kept: true`. Only an admin
+token the operator allowlist admits may send it; others get
+`403 required: platform_operator`.
+
+Without mail, an operator signs a person in with
+`POST /v1/auth/login-links {email}` (`bp auth login-link <email>`). It
+returns a one-time `/auth/magic/<token>` URL to hand over. The token is the
+magic-link `login` token: single-use, 15 minutes, bound to the account,
+stored as its hash. The landing is kept out of the request log and still
+asks for the account's second factor. Same gate as `keep_password`;
+`409 account_unconfirmed` until the account is seated or confirmed.
 Only the owner can rotate a user-owned token (`403 owner_only`). Admins can revoke it.
 For users in multiple workspaces, PAT minting requires a `workspace` slug or
 ID. A `422 workspace_required` lists the choices.
