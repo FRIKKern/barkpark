@@ -89,12 +89,14 @@ func (p paragraphRenderer) Render(b Block, ctx RenderCtx) []string {
 
 // proseContent is the inline body paragraph, ingress and pullquote share,
 // as the web's paragraph_inline does: a non-empty `content` array first, else a
-// non-blank string `text` as one run, else nothing.
+// non-blank string `text` as one run, else nothing. A whitespace-only `text`
+// is an empty paragraph, which every reader renders as nothing (walk.ex
+// blank_paragraph_children?/1, React and mobile isBlankParagraphRun; #36585).
 func proseContent(attrs map[string]any) []any {
 	if content := attrSlice(attrs, "content"); len(content) > 0 {
 		return content
 	}
-	if text, ok := attrs["text"].(string); ok && text != "" {
+	if text, ok := attrs["text"].(string); ok && strings.TrimSpace(text) != "" {
 		return []any{text}
 	}
 	return nil
