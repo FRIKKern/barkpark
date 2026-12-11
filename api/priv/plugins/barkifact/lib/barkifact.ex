@@ -37,11 +37,12 @@ defmodule Barkpark.Plugins.Barkifact do
   defdelegate openapi(), to: OpenApi, as: :spec
 
   @doc """
-  Core deletes, such as workspace and dataset deletion, queue the removal of a
-  Barkifact's asset blobs. Studio confirmation removes them directly.
+  Workspace and dataset teardown queue cleanup for Barkifact blobs, including
+  blobs from documents whose revision history outlived their deletion. A
+  Studio-confirmed delete removes every blob of that document directly.
   """
   @impl Barkpark.Plugin
-  def lifecycle_hooks, do: %{before_delete: [&PurgeJob.enqueue_for_delete/1]}
+  def lifecycle_hooks, do: %{before_delete_scope: [&PurgeJob.enqueue_for_scope/1]}
 
   def capabilities_schema, do: get_in(@capabilities_field, ["validation", "jsonSchema"])
   def contract_schema, do: get_in(@contract_field, ["validation", "jsonSchema"])
@@ -53,6 +54,8 @@ defmodule Barkpark.Plugins.Barkifact do
       {:post, "/barkifacts", Controller, :create, auth: :scoped_api_root},
       {:get, "/barkifacts", Controller, :index, auth: :scoped_api_root},
       {:get, "/barkifacts/:id", Controller, :show, auth: :scoped_api_root},
+      {:get, "/barkifacts/:id/revisions/:rev/files/*path", Controller, :revision_file,
+       auth: :scoped_api_root},
       {:put, "/barkifacts/:id", Controller, :update, auth: :scoped_api_root},
       {:delete, "/barkifacts/:id", Controller, :delete, auth: :scoped_api_root},
       {:post, "/barkifacts/:id/rollback", Controller, :rollback, auth: :scoped_api_root},
