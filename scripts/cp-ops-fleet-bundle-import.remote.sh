@@ -21,9 +21,10 @@
 #    the CP's warm-pool key /root/.ssh/barkpark_indx. The box body (fbi_box
 #    below, shipped with `declare -f`) is read-only: systemctl is-active/show,
 #    /proc/<pid>/environ, /opt/barkpark/.env, /opt/barkpark/.slots/<slot>.env,
-#    journalctl, and (for the counts in 3) read-only SELECTs. It writes nothing, restarts nothing, edits nothing. New
-#    host keys go to a temp file only (the CP's known_hosts is read, never
-#    written), and every ssh runs under `timeout`; the whole fan-out has a
+#    journalctl, and (for the counts in 3) read-only SELECTs. The only
+#    persistent write is on the CP, where SSH saves first-seen host keys to
+#    root's known_hosts and refuses changed keys. Every ssh runs under
+#    `timeout`; the whole fan-out has a
 #    budget, after which the remaining boxes print `unknown`.
 # 3. IT PRINTS ONE FIXED-SHAPE LINE PER LIVE ROW, never skipping one:
 #      instance=<id> allow_bundle_import=<true|false|unknown> import_calls_14d=<N|unknown> journal_oldest=<YYYY-MM-DD|unknown> imports_with_api_tokens_14d=<N|unlogged|unknown|n/a> imported_operator_owned_tokens=<N|unknown|n/a> operator_email_arm=<yes|no|unknown> operator_email_nonprintable=<N|unknown> signup_open=<yes|no|unknown> operator_token_ids_armed=<yes|no|unknown> host_turns_app_tokens_14d=<N|unknown|n/a> host_turns_14d=<N|unknown|n/a>
@@ -535,7 +536,7 @@ while IFS=' ' read -r tag id host extra; do
     answer_rc=0
     # shellcheck disable=SC2016 # $(cat) expands on the box, not here
     fbi_payload | timeout -k 5 "$left" ssh -i "$KEY" -o BatchMode=yes -o ConnectTimeout=10 \
-      -o StrictHostKeyChecking=accept-new -o "UserKnownHostsFile=$T/known_hosts $KNOWN" \
+      -o StrictHostKeyChecking=accept-new -o "UserKnownHostsFile=$KNOWN" -o UpdateHostKeys=no \
       -o LogLevel=ERROR "root@$host" 'bash -c "$(cat)" fleet-box' > "$T/answer" 2>/dev/null || answer_rc=$?
     # The answer, line by line: exactly the twelve lines fbi_box prints, in its
     # order and shapes. Anything else (a timeout's truncation, a garbled or

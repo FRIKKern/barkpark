@@ -119,9 +119,11 @@ defmodule Barkpark.Auth.AdminTokenRecovery do
   end
 
   # Create the directory (0700 when this call creates it), then a temporary
-  # file that is chmod 0600 before any byte of the token is written.
+  # file that is chmod 0600 before any byte of the token is written. Shared
+  # with `Barkpark.Auth.InstanceHealthToken`, which writes its file the same way.
+  @doc false
   # sobelow_skip ["Traversal.FileModule"]
-  defp write_private(file, raw) do
+  def write_private(file, raw) do
     dir = Path.dirname(file)
     tmp = Path.join(dir, ".#{Path.basename(file)}.#{System.unique_integer([:positive])}.tmp")
 
@@ -202,8 +204,9 @@ defmodule Barkpark.Auth.AdminTokenRecovery do
     end
   end
 
+  @doc false
   # sobelow_skip ["Traversal.FileModule"]
-  defp rename(from, to) do
+  def rename(from, to) do
     case File.rename(from, to) do
       :ok ->
         :ok

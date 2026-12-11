@@ -111,6 +111,7 @@ defmodule BarkparkCloud.Web.Router do
       GET     /v1/operator/fleet   operator  fleet snapshot for the session-gated operator console
       GET     /v1/operator/autoupdate operator  fleet-autoupdate policy snapshot (console read)
       POST    /v1/operator/autoupdate/halt operator  halt fleet autoupdate (console brake)
+      DELETE  /v1/operator/barkparks/:id/registry operator  detach the registry entry without provider or DNS calls (force_live=true overrides a recent heartbeat)
       POST    /v1/operator/barkparks/:id/enable-apply operator  re-run the enable-apply job on one ARMED box (re-arms + restores box-side go.mod/go.sum churn; consent-gated on autoupdate_enabled)
       POST    /v1/operator/barkparks/:id/admin-token/rotate operator  replace the admin token Cloud holds for one box: mint a successor, store it, check it, then revoke the old one (no secret returned)
       POST    /v1/operator/barkparks/:id/token-seats/restore operator  give a token on one box back the workspace seats its revoked predecessor held (dry run unless apply)
@@ -315,6 +316,7 @@ defmodule BarkparkCloud.Web.Router do
     Metrics,
     Notifications,
     OAuth,
+    PlatformAdmins,
     PlatformDelivery,
     Push,
     Registry,
@@ -1691,14 +1693,14 @@ defmodule BarkparkCloud.Web.Router do
           email: user.email,
           confirmed: not is_nil(user.confirmed_at),
           two_factor_enabled: Accounts.two_factor_enabled?(user),
-          # platform-operator: fail-closed boolean derived SOLELY from the
-          # `:platform_admin_emails` config allowlist (resolved to registered
-          # users), NEVER a team role — owner/admin is a different axis (Authz
-          # law: authority reads from the membership row, never anything
-          # global). Unset/empty allowlist ⇒ false, always. Interim principal
+          # platform-operator: fail-closed boolean derived SOLELY from the user-id
+          # allowlist (`PlatformAdmins.admin?/1`, PLATFORM_ADMIN_USER_IDS), NEVER an
+          # email and NEVER a team role — owner/admin is a different axis (Authz law:
+          # authority reads from the membership row, never anything global).
+          # Unset/empty allowlist ⇒ false, always. Interim principal
           # per charter GR9 — isu-backlog-operator-principal inherits/reconciles
           # this boolean once a first-class platform-operator principal lands.
-          platform_operator: user.email in Notifications.platform_admin_emails()
+          platform_operator: PlatformAdmins.admin?(user)
         },
         team: team && %{id: team.id, name: team.name, slug: team.slug},
         # EVERY membership, so the SPA's team switcher can render — a user who
@@ -2815,13 +2817,6 @@ defmodule BarkparkCloud.Web.Router do
     end
   end
 
-  # DELETE /v1/barkparks/:id → 200 {ok: true} — remove an instance from the
-  # dashboard. Team-scoped: a wrong-team / nonexistent id is the same 404 (no
-  # existence leak). Guard: a LIVE managed box (host set) is NOT removable here —
-  # deleting only the registry row would strand a billed server (deprovisioning
-  # the actual box is a Go-worker follow-up). Failed / never-provisioned rows are
-  # safe to remove (a failed provision already tore its box down). 409 with a
-  # clear reason for the blocked live case.
   # DELETE /v1/barkparks/:id — remove an instance. Team-scoped (wrong-team /
   # nonexistent → 404, no existence leak). LIVE box (host set) → enqueue a
   # DEPROVISION job, 202 {status: "deprovisioning"} (the worker tears the real box
@@ -5577,7 +5572,7 @@ defmodule BarkparkCloud.Web.Router do
   # reads the fleet through the operator's SESSION, so these thin proxies are the
   # NET-NEW seam. `Auth.require_platform_operator` fails closed: no session 401,
   # a non-operator session 403, reading the SAME
-  # `Notifications.platform_admin_emails/0` allowlist as the /v1/me boolean (ONE
+  # `PlatformAdmins.admin?/1` user-id allowlist as the /v1/me boolean (ONE
   # definition of operator-ness — isu-backlog-operator-principal inherits both).
   # Zero new business logic: every handler is a thin read/toggle over an existing
   # Registry/Notifications function, mirroring the /v1/admin/autoupdate* trio
@@ -5605,6 +5600,11 @@ defmodule BarkparkCloud.Web.Router do
       {:ok, _} = Registry.set_autoupdate_halted(true)
       json(conn, 200, rollout_state_json(true))
     end
+  end
+
+  delete "/v1/operator/barkparks/:id/registry" do
+    conn = Auth.require_platform_operator(conn, [])
+    if conn.halted, do: conn, else: BarkparkCloud.Web.RegistryDetach.call(conn)
   end
 
   # POST /v1/operator/barkparks/:id/enable-apply → 202 {job_id} — re-run the
@@ -6109,8 +6109,7 @@ defmodule BarkparkCloud.Web.Router do
   #
   #   1. `Auth.require_platform_operator` — 401 with no session, 403 for a
   #      non-operator session, and 403 `allowlist: "unconfigured"` when
-  #      PLATFORM_ADMIN_EMAILS is unset (it is set in production since
-  #      2026-09-25, gr-ops-platform-admin-emails). It FAILS
+  #      PLATFORM_ADMIN_USER_IDS holds no valid id. It FAILS
   #      CLOSED: an unconfigured allowlist admits nobody rather than everybody.
   #      An operator-only send route reachable by anyone is a spam cannon.
   #   2. `digest_send:<user_id>` — 2/60s (DeviceAuth.RateLimiter). The smallest

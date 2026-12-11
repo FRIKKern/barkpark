@@ -47,6 +47,7 @@
 // barkpark-studio/e2e (BP_PLAYWRIGHT_FROM overrides the package.json path).
 import { createRequire } from "node:module";
 import { readFileSync, writeFileSync } from "node:fs";
+import { assertBrowserAllowed } from "../../tooling/chrome/no-browser.mjs";
 
 const arg = (name, fallback) => {
   const at = process.argv.indexOf(`--${name}`);
@@ -207,6 +208,7 @@ async function main() {
   if (!pool.length) throw new Error(`no token left in ${tokenFile}`);
   writeFileSync(tokenFile, pool.slice(1).join("\n") + "\n");
 
+  assertBrowserAllowed();
   const from = process.env.BP_PLAYWRIGHT_FROM || "/Volumes/SATECHI/github/barkpark-studio/e2e/package.json";
   const { chromium } = createRequire(from)("@playwright/test");
   const browser = await chromium.launch({ channel: "chrome", headless: true });

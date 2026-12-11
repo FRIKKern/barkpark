@@ -262,6 +262,11 @@ PHANTOM_NEVER_STARTED_ROWS=0
 # verdict is never pushed off the top of a log by in-flight noise.
 PENDING_REPORT=""
 
+# Parked heads (see parked_class): "<CLASS> #<n>" lines, and the absences on
+# them that were counted and not screamed.
+PARKED_HEADS=""
+PARKED_ABSENT_ROWS=0
+
 say()  { echo "$*"; }
 warn() { echo "$*" >&2; }
 
@@ -391,22 +396,34 @@ read_open_prs() {
     mergeable: (.mergeable // "UNKNOWN"), title, isDraft, author: .author.login, createdAt}'
 }
 
+# ── parked heads ─────────────────────────────────────────────────────────────
+# THE POLICY (issue #36476). A parked head is an open PR that will not merge as
+# it stands, on purpose: its absences are counted, listed and printed under
+# NOTICE and in the PARKED summary, and they never fail the run. Every other
+# open head keeps the SCREAM, so an active PR missing a required context still
+# reds the census (selftest "unparked control").
+#   DRAFT       isDraft. Prototypes and owner-held drafts.
+#   HOLD        the title starts with HOLD. The owner parked it.
+#   DEPENDABOT  authored by Dependabot, AT ANY AGE. Dependabot runs get no
+#               repository secrets, so the gated aggregators never finish on
+#               them, and a head opened before a context became required (the
+#               "Barkdown parity gate" of 2026-12-10) never renders it at all.
+#               A seven-day grace only moved that red seven days later: three
+#               Dependabot heads of 2026-12-06/07 kept main's census red for a
+#               day after the first policy (#36478) landed. Bumps are a
+#               dependency-sweep job, not a census finding. The class keys on
+#               the AUTHOR, which a human PR cannot take; a human PR on a
+#               dependabot/ branch name stays unparked.
+# This classifies only. It never comments on, labels, closes or rebases a PR.
 parked_class() { # <pr row>
-  local row="$1" created_at created
+  local row="$1"
   if [ "$(jq -r '.isDraft' <<<"$row")" = "true" ]; then
     echo DRAFT
   elif [[ "$(jq -r '.title // empty' <<<"$row")" == HOLD* ]]; then
     echo HOLD
   else
     case "$(jq -r '.author // empty' <<<"$row")" in
-      app/dependabot|'dependabot[bot]')
-        created_at="$(jq -r '.createdAt // empty' <<<"$row")"
-        if [[ "$created_at" == ????-??-??T??:??:??Z ]] \
-           && created="$(iso_to_epoch "$created_at")" \
-           && [ "$((NOW_EPOCH - created))" -gt "$((7 * 24 * 3600))" ]; then
-          echo DEPENDABOT_OLDER_THAN_7_DAYS
-        fi
-        ;;
+      app/dependabot|'dependabot[bot]') echo DEPENDABOT ;;
     esac
   fi
 }
@@ -867,7 +884,10 @@ census_head() { # <sha> <label> <pr-updated-at> <mergeable> [parked class]
         [ "$class" = "UNDISPATCHED_YOUNG" ] && UNDISPATCHED_YOUNG_ROWS=$((UNDISPATCHED_YOUNG_ROWS + 1))
         ;;
       *)
-        [ -z "$parked" ] || continue
+        if [ -n "$parked" ]; then
+          PARKED_ABSENT_ROWS=$((PARKED_ABSENT_ROWS + 1))
+          continue
+        fi
         say "ABSENT   $label  head $sha"
         say "         context \"$ctx\" renders nowhere on this head"
         say "         class   $class"
@@ -957,6 +977,8 @@ else
     parked="$(parked_class "$row")"
     if [ -n "$parked" ]; then
       say "NOTICE   $pr_label  class $parked — required-context absences are advisory"
+      PARKED_HEADS="$PARKED_HEADS
+$parked ${pr_label#PR }"
     fi
     census_head \
       "$(jq -r '.sha' <<<"$row")" \
@@ -1132,7 +1154,21 @@ fi
 if [ "$ORPHAN_ROWS" -gt 0 ]; then
   say "NOTICE   queue limb   : $ORPHAN_ROWS orphaned run record(s) — undispatchable, on heads no open PR or main carries. No remedy exists; kept as the audit trail of the class."
 fi
+# ── the parked summary ───────────────────────────────────────────────────────
+# One line, always printed, so a parked head can never become invisible: the
+# count per class and every PR number, plus how many absences it carries.
+parked_summary() {
+  local lines n cls nums out=""
+  lines="$(printf '%s\n' "$PARKED_HEADS" | grep . || true)"
+  n="$(printf '%s\n' "$lines" | grep -c . || true)"
+  for cls in DEPENDABOT DRAFT HOLD; do
+    nums="$(printf '%s\n' "$lines" | awk -v c="$cls" '$1 == c { print $2 }' | paste -sd' ' -)"
+    [ -n "$nums" ] && out="$out  $cls=$(wc -w <<<"$nums" | tr -d ' ') ($nums)"
+  done
+  echo "PARKED   heads=$n  advisory-absences=$PARKED_ABSENT_ROWS${out}"
+}
 say ""
+parked_summary
 say "SUMMARY  absent=$ABSENT_ROWS  stale-queued=$STALE_ROWS  unknown=$UNKNOWN_ROWS  in-flight=$PENDING_ROWS  orphaned=$ORPHAN_ROWS  phantom-queued=$PHANTOM_ROWS"
 # Its own line, not a seventh SUMMARY field: readers already parse SUMMARY.
 say "CADENCE  undispatched-young=$UNDISPATCHED_YOUNG_ROWS  (producer runs created with no jobs dispatched)"
@@ -1184,6 +1220,16 @@ if [ "${ABSENT_CENSUS_EMIT_OUTPUT:-}" = "1" ] && [ -n "${GITHUB_OUTPUT:-}" ]; th
     echo "absent_key=$ABSENT_KEY"
     echo "queue_key=$QUEUE_KEY"
   } >> "$GITHUB_OUTPUT"
+fi
+# The same opt-in writes the parked list into the run's step summary, where a
+# green run still shows what is parked.
+if [ "${ABSENT_CENSUS_EMIT_OUTPUT:-}" = "1" ] && [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then
+  {
+    echo "### Absent-context census"
+    echo
+    echo "- actionable absences: $ABSENT_ROWS · stale queued runs: $STALE_ROWS"
+    echo "- parked heads (counted, never a red): \`$(parked_summary)\`"
+  } >> "$GITHUB_STEP_SUMMARY"
 fi
 
 [ "$CONFIG_FAULT" = "1" ] && {

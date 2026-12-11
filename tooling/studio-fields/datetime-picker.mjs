@@ -21,7 +21,9 @@
 // The token mints a one-time login ticket (POST /v1/auth/login-tickets) and is
 // never printed. Exit 0 when every picker shows its stored value, 1 otherwise.
 import { chromium } from "playwright";
+import { assertBrowserAllowed } from "../chrome/no-browser.mjs";
 
+assertBrowserAllowed();
 const { BP_BASE, BP_TOKEN, BP_STUDIO, BP_DOC } = process.env;
 const TZ = process.env.BP_TZ || "Europe/Oslo";
 

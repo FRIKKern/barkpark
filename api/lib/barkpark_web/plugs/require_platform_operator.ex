@@ -102,6 +102,7 @@ defmodule BarkparkWeb.Plugs.RequirePlatformOperator do
   require Logger
 
   alias Barkpark.Auth.OperatorTokenIds
+  alias BarkparkWeb.Plugs.AdmitInstanceHealth
 
   @emails_env "BARKPARK_OPERATOR_EMAILS"
   @ids_env "BARKPARK_OPERATOR_TOKEN_IDS"
@@ -110,6 +111,10 @@ defmodule BarkparkWeb.Plugs.RequirePlatformOperator do
 
   def call(conn, _opts) do
     cond do
+      # The box's own agent, on GET /v1/instance/site-deploy only (gh-36474):
+      # its health token is minted on the box by root and reads nothing else,
+      # so the allowlist, which narrows ADMIN bearers, has nothing to narrow.
+      AdmitInstanceHealth.admitted?(conn) -> conn
       not armed?() -> if fail_closed?(), do: deny(conn), else: conn
       operator?(conn.assigns[:api_token]) -> conn
       true -> deny(conn)

@@ -2,56 +2,56 @@ defmodule BarkparkCloud.NotificationsPlatformAdminEnvTest do
   @moduledoc """
   GR60 step 1 — the FULL platform-operator chain, end to end:
 
-      PLATFORM_ADMIN_EMAILS (OS env)
+      PLATFORM_ADMIN_USER_IDS (OS env)
         -> the real config/runtime.exs prod block, evaluated through
            `Config.Reader` exactly as a release boot does
-        -> Application env `:platform_admin_emails`
-        -> `Notifications.platform_admin_emails/0` (resolves each address to a
-           REGISTERED user, drops the rest)
-        -> `Auth.require_platform_operator/2` (the gate on all six
-           /v1/operator/* routes and the source of `/v1/me`'s
-           `platform_operator` boolean)
+        -> Application env `:platform_admin_user_ids`
+        -> `PlatformAdmins.admin?/1` (membership by user id)
+        -> `Auth.require_platform_operator/2` (the gate on every
+           /v1/operator/* route) and `/v1/me`'s `platform_operator` boolean
 
-  Every link existed; nothing tested them together. `runtime_config_test.exs`
-  stops at the env->config parse, and `router_operator_test.exs` starts by
-  `Application.put_env`-ing the list directly — so the resolver and the env leg
-  of the chain had NO coverage, and the crown shipped dark without a red test.
+  The legacy `PLATFORM_ADMIN_EMAILS` is driven through the same boot path to
+  show it grants nothing and only produces a boot warning.
 
   Note what this test does NOT prove: that the variable reaches the CONTAINER.
   That is `cloud/docker-compose.yml`'s bare passthrough line (compose passes
-  nothing it does not bare-list), which no Elixir test can observe.
+  nothing it does not bare-list), which no Elixir test can observe; the last
+  test here is a text tripwire on that line.
 
   `async: false` — it mutates real OS environment variables AND the
-  process-global `:platform_admin_emails` Application key.
+  process-global `:platform_admin_user_ids` / `:platform_admin_emails` keys.
   """
   use BarkparkCloud.DataCase, async: false
 
   import Plug.Test
   import Plug.Conn
 
-  alias BarkparkCloud.{Accounts, Notifications}
+  alias BarkparkCloud.{Accounts, Notifications, PlatformAdmins}
   alias BarkparkCloud.Web.Router
 
   @opts Router.init([])
   @password "correct-horse-battery"
 
   # Every env var this test touches: the prod hard-raise requirements, the two
-  # that silence the partial-billing IO.warn, and the var under test.
+  # that silence the partial-billing IO.warn, and the vars under test.
   @touched ~w(
     DATABASE_URL REGISTRY_ENCRYPTION_KEY STRIPE_SECRET_KEY OAUTH_STATE_SECRET
     STRIPE_WEBHOOK_SECRET STRIPE_PRICE_SUPPORTER PLATFORM_ADMIN_EMAILS
+    PLATFORM_ADMIN_USER_IDS
   )
+
+  @keys [:platform_admin_user_ids, :platform_admin_emails]
 
   setup do
     prior_env = Map.new(@touched, &{&1, System.get_env(&1)})
-    prior_config = Application.get_env(:barkpark_cloud, :platform_admin_emails, [])
+    prior_config = Map.new(@keys, &{&1, Application.get_env(:barkpark_cloud, &1, [])})
 
     on_exit(fn ->
       for {name, value} <- prior_env do
         if is_nil(value), do: System.delete_env(name), else: System.put_env(name, value)
       end
 
-      Application.put_env(:barkpark_cloud, :platform_admin_emails, prior_config)
+      for {key, value} <- prior_config, do: Application.put_env(:barkpark_cloud, key, value)
     end)
 
     System.put_env(%{
@@ -68,36 +68,32 @@ defmodule BarkparkCloud.NotificationsPlatformAdminEnvTest do
 
   ## Chain drivers
 
-  # Set (or clear) the env var, then walk the release-boot path: evaluate the
-  # REAL runtime.exs prod block and install ONLY the resulting
-  # `:platform_admin_emails` value into Application env — the other keys stay
-  # untouched so the sandboxed test Repo keeps its own config.
-  defp boot_with_env(nil) do
-    System.delete_env("PLATFORM_ADMIN_EMAILS")
-    install_runtime_config()
+  # Set (or clear) the env vars, then walk the release-boot path: evaluate the
+  # REAL runtime.exs prod block and install ONLY the two platform-admin keys
+  # into Application env — the other keys stay untouched so the sandboxed test
+  # Repo keeps its own config. Returns the parsed id entries.
+  defp boot_with_env(ids, emails \\ nil) do
+    put_or_delete("PLATFORM_ADMIN_USER_IDS", ids)
+    put_or_delete("PLATFORM_ADMIN_EMAILS", emails)
+
+    config = Config.Reader.read!("config/runtime.exs", env: :prod, target: :host)
+
+    for key <- @keys do
+      Application.put_env(:barkpark_cloud, key, get_in(config, [:barkpark_cloud, key]))
+    end
+
+    get_in(config, [:barkpark_cloud, :platform_admin_user_ids])
   end
 
-  defp boot_with_env(value) when is_binary(value) do
-    System.put_env("PLATFORM_ADMIN_EMAILS", value)
-    install_runtime_config()
-  end
-
-  defp install_runtime_config do
-    parsed =
-      "config/runtime.exs"
-      |> Config.Reader.read!(env: :prod, target: :host)
-      |> get_in([:barkpark_cloud, :platform_admin_emails])
-
-    Application.put_env(:barkpark_cloud, :platform_admin_emails, parsed)
-    parsed
-  end
+  defp put_or_delete(name, nil), do: System.delete_env(name)
+  defp put_or_delete(name, value), do: System.put_env(name, value)
 
   ## Fixtures
 
-  defp user_fixture(email \\ nil) do
+  defp user_fixture do
     {:ok, user} =
       Accounts.register_user(%{
-        email: email || "user-#{System.unique_integer([:positive])}@example.com",
+        email: "user-#{System.unique_integer([:positive])}@example.com",
         password: @password
       })
 
@@ -109,7 +105,7 @@ defmodule BarkparkCloud.NotificationsPlatformAdminEnvTest do
     token
   end
 
-  # The cheapest operator-gated route; the gate itself is shared by all six.
+  # The cheapest operator-gated route; the gate itself is shared by all of them.
   defp operator_call(user) do
     conn(:get, "/v1/operator/fleet")
     |> put_req_header("authorization", "Bearer #{session_token(user)}")
@@ -118,71 +114,78 @@ defmodule BarkparkCloud.NotificationsPlatformAdminEnvTest do
 
   ## 1. Unset — the honest, fail-closed default
 
-  test "unset PLATFORM_ADMIN_EMAILS resolves to [] even with registered users" do
-    _registered = user_fixture()
+  test "unset PLATFORM_ADMIN_USER_IDS parses to [] and nobody is an admin" do
+    user = user_fixture()
 
     assert boot_with_env(nil) == []
+    assert PlatformAdmins.user_ids() == []
+    refute PlatformAdmins.admin?(user)
     assert Notifications.platform_admin_emails() == []
   end
 
-  ## 2. Registered — the canonical stored email comes back
+  ## 2. Parse: trimmed, blanks dropped; ids normalise to lowercase
 
-  test "a registered address resolves to the canonical stored email" do
-    user = user_fixture("ops-#{System.unique_integer([:positive])}@example.com")
-
-    # Mixed case + padding on the way in: the resolver downcases and the DB
-    # lookup returns the stored email, so the OUTPUT is canonical, not the
-    # operator's typing.
-    assert boot_with_env("  #{String.upcase(user.email)} ") == [String.upcase(user.email)]
-    assert Notifications.platform_admin_emails() == [user.email]
-  end
-
-  ## 3. Unregistered entries are silently dropped, siblings survive
-
-  test "an unregistered entry is dropped while a registered sibling survives" do
+  test "the id list is comma-split, trimmed and blank-dropped; ids match in any case" do
     user = user_fixture()
-    ghost = "ghost-#{System.unique_integer([:positive])}@example.com"
 
-    assert boot_with_env("#{ghost},#{user.email}") == [ghost, user.email]
+    assert boot_with_env("  #{String.upcase(user.id)} ,, ") == [String.upcase(user.id)]
+    assert PlatformAdmins.user_ids() == [user.id]
+    assert PlatformAdmins.admin?(user)
     assert Notifications.platform_admin_emails() == [user.email]
   end
 
-  ## 4. All-unregistered collapses back to []
+  ## 3. An id with no user is dropped from recipients; siblings survive
 
-  test "an all-unregistered allowlist resolves to []" do
-    a = "nobody-a-#{System.unique_integer([:positive])}@example.com"
-    b = "nobody-b-#{System.unique_integer([:positive])}@example.com"
+  test "an id with no user is dropped from the recipients while a sibling survives" do
+    user = user_fixture()
+    ghost = Ecto.UUID.generate()
 
-    # The config parse is happy — the RESOLVER is what fails closed.
-    assert boot_with_env("#{a}, #{b}") == [a, b]
-    assert Notifications.platform_admin_emails() == []
+    assert boot_with_env("#{ghost},#{user.id}") == [ghost, user.id]
+    assert Notifications.platform_admin_emails() == [user.email]
   end
 
-  ## 5. The gate fails closed on both empty shapes
+  ## 4. Invalid-only stays armed with nobody
 
-  test "require_platform_operator 403s on unset and on listed-but-unregistered, 200s on listed+registered" do
+  test "an id list of only invalid entries admits nobody" do
+    user = user_fixture()
+
+    assert boot_with_env("not-a-uuid, 12345") == ["not-a-uuid", "12345"]
+    assert PlatformAdmins.user_ids() == []
+    assert operator_call(user).status == 403
+  end
+
+  ## 5. The gate, from the boot path
+
+  test "require_platform_operator 403s on unset and on another id, 200s on the user's own id" do
     user = user_fixture()
 
     boot_with_env(nil)
     assert operator_call(user).status == 403, "unset env must fail closed for an authed user"
 
-    boot_with_env("someone-else-#{System.unique_integer([:positive])}@example.com")
+    boot_with_env(Ecto.UUID.generate())
+    assert operator_call(user).status == 403, "an id list without this user is not this user"
 
-    assert operator_call(user).status == 403,
-           "a listed-but-unregistered allowlist is still nobody"
-
-    boot_with_env(user.email)
+    boot_with_env(user.id)
     assert operator_call(user).status == 200
   end
 
-  ## 5b. No role axis: a TEAM OWNER is refused by the same empty allowlist
-  ##
-  ##     §5 drives a user who belongs to no team, so on its own it cannot tell
-  ##     "the allowlist is empty" from "this principal simply has no standing".
-  ##     `require_platform_operator/2` (auth.ex) is a flat email membership test
-  ##     with no role arm and no bootstrap escape hatch, so the HIGHEST tenancy
-  ##     role a registered human can hold is refused exactly like a stranger.
-  ##     That is the crown going dark, and until this test nothing said it.
+  test "PLATFORM_ADMIN_EMAILS alone grants nothing and warns at boot" do
+    user = user_fixture()
+
+    assert boot_with_env(nil, user.email) == []
+    assert operator_call(user).status == 403
+
+    assert PlatformAdmins.boot_warnings() == [
+             "PLATFORM_ADMIN_EMAILS is no longer used for authorization; set PLATFORM_ADMIN_USER_IDS"
+           ]
+
+    log = ExUnit.CaptureLog.capture_log(fn -> PlatformAdmins.warn_at_boot() end)
+    assert log =~ "[warning]"
+    assert log =~ "PLATFORM_ADMIN_USER_IDS"
+    refute log =~ user.email
+  end
+
+  ## 5b. No role axis: a TEAM OWNER is refused by the empty allowlist
   ##
   ##     The CONTROL is the allowlisted call at the end: the same owner, the same
   ##     route, one config key apart. Without it a 403 here could equally mean the
@@ -201,15 +204,13 @@ defmodule BarkparkCloud.NotificationsPlatformAdminEnvTest do
     assert refused.status == 403
 
     # dr-bl-w8-census-403-cannot-say-the-list-is-empty — this IS the unconfigured
-    # arm (`boot_with_env(nil)` above), and it now says so: the additive
-    # `allowlist` key is what lets a census reader tell "no operators are
-    # configured anywhere" apart from "you are not on the populated list". The
-    # slug, `scope` and `required` are byte-identical to the other arm.
+    # arm (`boot_with_env(nil)` above), and it says so with the additive
+    # `allowlist` key. The slug, `scope` and `required` match the other arm.
     assert refused.resp_body ==
              ~s({"error":"forbidden","scope":"platform","required":"platform_operator","allowlist":"unconfigured"})
 
     # CONTROL — the only thing that changes is the allowlist.
-    boot_with_env(owner.email)
+    boot_with_env(owner.id)
     allowed = operator_call(owner)
     assert allowed.status == 200
   end
@@ -279,20 +280,22 @@ defmodule BarkparkCloud.NotificationsPlatformAdminEnvTest do
   # Deliberately NOT a general "every runtime.exs env name must be bare-listed"
   # lint: 22 other names are absent today, and deciding which of those are real
   # omissions is its own piece of work (filed, not smuggled in here).
-  test "docker-compose.yml still bare-lists PLATFORM_ADMIN_EMAILS for the control plane" do
+  test "docker-compose.yml still bare-lists the platform-admin variables for the control plane" do
     compose = File.read!(Path.join(__DIR__, "../../docker-compose.yml"))
 
     [_, control_plane_block | _] = String.split(compose, "x-control-plane:", parts: 2)
     # The anchor block ends where the next top-level key begins.
     block = control_plane_block |> String.split(~r/\n(?=\S)/, parts: 2) |> hd()
 
-    assert block =~ ~r/^\s*- PLATFORM_ADMIN_EMAILS\s*$/m,
-           """
-           cloud/docker-compose.yml's x-control-plane environment: list must carry a
-           BARE `- PLATFORM_ADMIN_EMAILS` entry. Compose passes nothing it does not
-           bare-list, so without it an operator can set the variable in
-           /opt/barkpark/cloud/.env, see it set on the host, and still get a dark
-           Operator console — the exact false green GR60 exists to prevent.
-           """
+    for name <- ~w(PLATFORM_ADMIN_USER_IDS PLATFORM_ADMIN_EMAILS) do
+      assert block =~ ~r/^\s*- #{name}\s*$/m,
+             """
+             cloud/docker-compose.yml's x-control-plane environment: list must carry a
+             BARE `- #{name}` entry. Compose passes nothing it does not bare-list,
+             so without it an operator can set the variable in
+             /opt/barkpark/cloud/.env, see it set on the host, and the container
+             never sees it.
+             """
+    end
   end
 end

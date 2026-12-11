@@ -30,11 +30,19 @@
 #      last_used_at. Never token_hash.
 #   3. the id(s) of Cloud's held admin token (label `barkpark cloud admin`),
 #      EACH with its kind and has_owner_user — a label is tenant-writable, so
-#      a tenant can label their own token the same; Cloud's mint has no owner
-#      user — and `cloud_admin_token_id=AMBIGUOUS` when more than one row
-#      matches. Then whether /etc/barkpark/agent.health.token maps to one of
-#      those ids — hashed HERE (sha256, the ApiToken.hash_token/1 form) and
-#      looked up by hash; the file's contents and the hash are never printed.
+#      a tenant can label their own token the same; no Cloud mint sets an
+#      owner user (adoption, admin-token rotation and the warm-pool
+#      adminTokenStep all mint without one) — and its ORIGIN as fixed shapes
+#      (gh-36474): inserted (timestamp), pat_shaped (name or created_by set,
+#      which only the PAT self-mint writes), seat_scope (a word or -),
+#      owner_created (the owner user's creation time or -) and mint_audit
+#      (the first token audit action on its id, a code-fixed word, or none).
+#      `cloud_admin_token_id=AMBIGUOUS` when more than one row matches. Then
+#      whether /etc/barkpark/agent.health.token maps to one of those ids —
+#      hashed HERE (sha256, the ApiToken.hash_token/1 form) and looked up by
+#      hash; the file's contents and the hash are never printed — with that
+#      row's SCOPE as one fixed word (instance_health | admin | api_non_admin
+#      | other | none) and its revoked_at.
 #   4. allow_bundle_import as true/false: from each running barkpark unit's
 #      boot environ (with its /proc/<pid>/comm, expect beam.smp), by
 #      runtime.exs's own rule, and for the NEXT boot of each slot from its
@@ -75,9 +83,12 @@ SLOTS="blue green"
 #   'barkpark cloud admin'  Cloud's held admin token — cloud/lib/barkpark_cloud/
 #                           registry/adoption.ex @cloud_label, and the warm-pool
 #                           mint in internal/cli/cloud/warmpool.go
-#                           (adminTokenStep). The agent health token has NO
-#                           label of its own: warmpool.go hands the agent
-#                           secrets.AdminToken, i.e. this same token.
+#                           (adminTokenStep). None of the three sets an
+#                           owner user. Until gh-36474 warmpool.go also
+#                           handed the agent secrets.AdminToken, i.e. this
+#                           same token; since then the box mints the agent its
+#                           own health-only token (kind instance_health,
+#                           label 'barkpark agent health', never admin).
 #   'admin (bp setup)'      the seed admin token `bp setup` / the baked image
 #                           mints on every fleet box — api/lib/barkpark/seeds/
 #                           clean.ex mint_admin_token!/2.
@@ -387,15 +398,26 @@ if [ -n "$DB" ]; then
   echo "== 3. Cloud's held admin token and the agent health token =="
   # A label is tenant-writable: a tenant can label its own admin token
   # 'barkpark cloud admin'. So every match prints with kind and
-  # has_owner_user (Cloud's mint has no owner user), and more than one match
-  # prints AMBIGUOUS — the reader must not take any single id on trust.
+  # has_owner_user (no Cloud mint sets an owner user) and its origin, and
+  # more than one match prints AMBIGUOUS — the reader must not take any
+  # single id on trust. Every origin column is a timestamp, a boolean, a word
+  # forced through a regex, or a dash: nothing a tenant wrote prints.
   cloud_rows=$(printf '%s\n' \
-    "SELECT id::text," \
-    "       'kind=' || CASE WHEN kind ~ '^[a-z_]{1,16}\$' THEN kind ELSE '?' END," \
-    "       'has_owner_user=' || CASE WHEN owner_user_id IS NULL THEN 'false' ELSE 'true' END" \
-    "  FROM api_tokens" \
-    " WHERE label = 'barkpark cloud admin' AND revoked_at IS NULL" \
-    " ORDER BY inserted_at;" \
+    "SELECT t.id::text," \
+    "       'kind=' || CASE WHEN t.kind ~ '^[a-z_]{1,16}\$' THEN t.kind ELSE '?' END," \
+    "       'has_owner_user=' || CASE WHEN t.owner_user_id IS NULL THEN 'false' ELSE 'true' END," \
+    "       'inserted=' || to_char(t.inserted_at, 'YYYY-MM-DD') || 'T' || to_char(t.inserted_at, 'HH24:MI:SS')," \
+    "       'pat_shaped=' || CASE WHEN t.name IS NULL AND t.created_by IS NULL THEN 'false' ELSE 'true' END," \
+    "       'seat_scope=' || CASE WHEN t.seat_scope IS NULL THEN '-' WHEN t.seat_scope ~ '^[a-z_]{1,24}\$' THEN t.seat_scope ELSE '?' END," \
+    "       'owner_created=' || coalesce((SELECT to_char(u.inserted_at, 'YYYY-MM-DD') || 'T' || to_char(u.inserted_at, 'HH24:MI:SS')" \
+    "                                       FROM users u WHERE u.id = t.owner_user_id), '-')," \
+    "       'mint_audit=' || coalesce((SELECT CASE WHEN e.action ~ '^[a-z_]{1,31}\$' THEN e.action ELSE '?' END" \
+    "                                    FROM audit_events e" \
+    "                                   WHERE e.category = 'token' AND e.subject = t.id::text AND e.action <> 'token_revoked'" \
+    "                                   ORDER BY e.occurred_at LIMIT 1), 'none')" \
+    "  FROM api_tokens t" \
+    " WHERE t.label = 'barkpark cloud admin' AND t.revoked_at IS NULL" \
+    " ORDER BY t.inserted_at;" \
     | ro_sql) || { echo "PSQL-FAILED (cloud admin id)"; rc=1; cloud_rows=""; }
   cloud_ids=""; ncloud=0
   while IFS= read -r row; do
@@ -419,16 +441,28 @@ if [ -n "$DB" ]; then
     h=$(tr -d '[:space:]' < "$HEALTH_FILE" | sha256sum) || h=""
     h=${h%% *}
     if [[ "$h" =~ ^[0-9a-f]{64}$ ]]; then
-      health=$(printf "SELECT id, (revoked_at IS NOT NULL) FROM api_tokens WHERE token_hash = '%s';\n" "$h" \
+      # SCOPE (gh-36474), one fixed word: instance_health is the agent's
+      # health-only token (kind + its one permission), admin any admin-tier
+      # row, api_non_admin any other api row, other anything else.
+      health=$(printf "SELECT id, (revoked_at IS NOT NULL), CASE WHEN kind = 'instance_health' AND permissions::text[] = ARRAY['instance:health']::text[] THEN 'instance_health' WHEN 'admin' = ANY(permissions) THEN 'admin' WHEN kind = 'api' THEN 'api_non_admin' ELSE 'other' END, coalesce(to_char(revoked_at, 'YYYY-MM-DD') || 'T' || to_char(revoked_at, 'HH24:MI:SS'), '-') FROM api_tokens WHERE token_hash = '%s';\n" "$h" \
         | ro_sql) || { echo "PSQL-FAILED (health token lookup)"; rc=1; health=""; }
       unset h
-      hid=${health%% | *}; hrev=${health##* | }
+      rest=$health
+      hid=${rest%% | *}; rest=${rest#* | }
+      hrev=${rest%% | *}; rest=${rest#* | }
+      hscope=${rest%% | *}; hrevat=${rest#* | }
+      unset rest
       if [ -z "$health" ]; then
         echo "agent_health_token_id=none (the file's hash matches no api_tokens row)"
+        echo "agent_health_token_scope=none"
         echo "agent_health_is_cloud_admin=no"
       else
         [[ "$hid" =~ ^[0-9a-f-]{36}$ ]] || hid="UNPARSED"
+        [[ "$hscope" =~ ^(instance_health|admin|api_non_admin|other)$ ]] || hscope="?"
+        [[ "$hrevat" =~ ^([0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}|-)$ ]] || hrevat="?"
         echo "agent_health_token_id=$hid$([ "$hrev" = t ] && echo ' (REVOKED)')"
+        echo "agent_health_token_scope=$hscope"
+        echo "agent_health_token_revoked_at=$hrevat"
         same=no
         for id in $cloud_ids; do [ "$id" = "$hid" ] && same=yes; done
         [ "$same" = yes ] && [ "$ncloud" -gt 1 ] && same="yes (cloud admin id AMBIGUOUS)"
@@ -440,6 +474,7 @@ if [ -n "$DB" ]; then
     fi
   else
     echo "agent_health_token_id=none (/etc/barkpark/agent.health.token absent or empty)"
+    echo "agent_health_token_scope=none"
     echo "agent_health_is_cloud_admin=no"
   fi
 fi

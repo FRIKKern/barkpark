@@ -36,6 +36,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
+import { assertBrowserAllowed } from '../tooling/chrome/no-browser.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const INSTRUMENT = path.join(HERE, 'studio-desk-measure.mjs');
@@ -60,6 +61,7 @@ console.log('extracted from studio-desk-measure.mjs:');
 console.log('  PRESENCE_GENERICS =', genericsLiteral);
 console.log('');
 
+assertBrowserAllowed();
 const require_ = createRequire('/Volumes/SATECHI/github/barkpark/js/package.json');
 let chromium;
 try {

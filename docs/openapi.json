@@ -1284,6 +1284,7 @@
                   "no_user_identity",
                   "not_acceptable",
                   "not_found",
+                  "override_requires_admin",
                   "owner_only",
                   "paper_exists",
                   "paper_not_in_scope",

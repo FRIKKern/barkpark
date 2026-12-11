@@ -49,11 +49,14 @@ defmodule BarkparkWeb.HostExecutionGate do
       (task-7efaf895e8bc88e4; before it, any member with chat access could).
       It passes for an owner or admin seat in the session's workspace
       (`Tenancy.Auth.workspace_admin?/2`), and for an api token whose
-      `owner_user_id` holds the OWNER seat there (a personal or app token the
-      owner minted). A Connector (chat) token is minted with no
-      `owner_user_id`, so it gets nothing from that second arm and needs an
-      owner or admin seat of its own. A session with no owning workspace
-      passes for no one. On an EXISTING session the caller meets
+      `owner_user_id` holds the OWNER seat there AND that the owner minted for
+      itself (`self_minted`: the session self-mint, or an app-token mint by
+      the owner's own self-minted token; `Barkpark.Auth.SelfMinted`). A token someone else minted for the owner is
+      not the owner's own token and gets nothing from that second arm; nor
+      does a row from before `self_minted` was recorded. A Connector (chat)
+      token is minted with no `owner_user_id`, so it gets nothing from that
+      second arm either and needs an owner or admin seat of its own. A
+      session with no owning workspace passes for no one. On an EXISTING session the caller meets
       `may_see_session?/2` first, so a refused seat gets the missing-id 404
       there; this 403 is what a create answers.
   """
@@ -138,8 +141,12 @@ defmodule BarkparkWeb.HostExecutionGate do
 
   defp host_seat?(_principal, _ws), do: false
 
-  defp owner_users_token?(%ApiToken{owner_user_id: uid}, ws) when is_binary(uid),
-    do: TenancyAuth.workspace_owner?(uid, ws, :user)
+  # Only the owner's OWN token: one minted by that same user. A token minted
+  # for the owner by another caller, and a row with no record of who minted
+  # it, fail closed here.
+  defp owner_users_token?(%ApiToken{owner_user_id: uid, self_minted: true}, ws)
+       when is_binary(uid),
+       do: TenancyAuth.workspace_owner?(uid, ws, :user)
 
   defp owner_users_token?(_principal, _ws), do: false
 
