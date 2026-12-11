@@ -33,6 +33,8 @@ defmodule Barkpark.Groq.VirtualAssetDerefTest do
     json |> IO.iodata_to_binary() |> Jason.decode!()
   end
 
+  # Plugins-off: the media plugin's upload hook creates the mediaAsset companion document
+  @tag :requires_plugins
   test "published: asset-<id> answers a Sanity image asset", %{media: file, token: token} do
     out = deref("asset-" <> file.id, :published, token)
 
@@ -51,6 +53,8 @@ defmodule Barkpark.Groq.VirtualAssetDerefTest do
     assert deref("image-#{file.sha1}-4x2-png", :published, token) == nil
   end
 
+  # Plugins-off: the media plugin's upload hook creates the mediaAsset companion document
+  @tag :requires_plugins
   test "drafts: the mediaAsset keeps its keys and gains url", %{media: file, token: token} do
     out = deref("asset-" <> file.id, :drafts, token)
 

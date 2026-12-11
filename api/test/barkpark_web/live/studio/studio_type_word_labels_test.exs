@@ -41,6 +41,8 @@ defmodule BarkparkWeb.Studio.StudioTypeWordLabelsTest do
     end)
   end
 
+  # Plugins-off: needs a default-enabled plugin that owns a type
+  @tag :requires_plugins
   test "every default-enabled plugin's owned type has a word of its own" do
     owned =
       for %{module: module} <- Barkpark.Plugins.Registry.all(),

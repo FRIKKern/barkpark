@@ -107,6 +107,8 @@ defmodule Barkpark.Content.Papers.SavedCheckScopeTest do
   defp code({:error, {:view_refused, %{code: code}}}), do: code
   defp code(other), do: other
 
+  # Plugins-off: the bulldocs plugin registers the paper schema a Paper write resolves its reader against
+  @tag :requires_plugins
   test "a row in the token's own workspace and project is written", c do
     slug = slug()
     result = Content.upsert_paper(attrs(slug, c.b.ws.id, c.b.project.id), checked(c.b.token))
@@ -114,6 +116,8 @@ defmodule Barkpark.Content.Papers.SavedCheckScopeTest do
     assert {ws, proj} == {c.b.ws.id, c.b.project.id}
   end
 
+  # Plugins-off: the bulldocs plugin registers the paper schema a Paper write resolves its reader against
+  @tag :requires_plugins
   test "a pinned token writes in its home without a seat row; a seatless token does not", c do
     Repo.delete_all(from m in Membership, where: m.principal_id == ^c.b.token.id)
     assert Tenancy.Auth.authorize(c.b.token, c.b.ws.id, :write) != :ok
@@ -126,6 +130,8 @@ defmodule Barkpark.Content.Papers.SavedCheckScopeTest do
     assert trace(slug) == before
   end
 
+  # Plugins-off: the bulldocs plugin registers the paper schema a Paper write resolves its reader against
+  @tag :requires_plugins
   test "a seatless token on the armed operator allowlist writes; off it, refused", c do
     op = seatless!()
     arm([op.id])
