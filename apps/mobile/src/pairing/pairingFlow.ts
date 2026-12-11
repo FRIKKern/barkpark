@@ -15,6 +15,14 @@
 // pairing id while the pairing is live, so an app restart can pick the same
 // code up again (resumePending). It is deleted on every ending: paired,
 // expired, used, cancelled. It is never written anywhere else.
+//
+// A COLLECT IN FLIGHT when the loop stops. The server answers 201 once, so a
+// token that arrives then must not be dropped. After detach() (the screen
+// went away, the pairing is kept) it is kept with the pairing as `collected`,
+// and the next resumePairing hands it over at once; that resume first waits
+// for the detached loop to finish, so it never polls beside it. After a user
+// cancel() the user chose to stop: the late answer is not taken, and the
+// outcome is `cancelled`.
 import { PairingApiError, type PairingClient } from '../api/pairing'
 import { normalizeServerUrl } from '../cascade/knownServers'
 import { getSecretStore } from '../state/secrets'
@@ -34,6 +42,14 @@ export interface PendingPairing {
   deadline: number
   /** Seconds, as the server asked. */
   pollInterval: number
+  /** A token that arrived after detach(), waiting for the resume. */
+  collected?: Collected
+}
+
+interface Collected {
+  token: string
+  workspaceId: string
+  permissions: string[]
 }
 
 export type PairingOutcome =
@@ -110,6 +126,30 @@ export function clearPendingPairing(pairingId?: string): void {
   }
 }
 
+function isCollected(v: unknown): v is Collected {
+  if (typeof v !== 'object' || v === null) return false
+  const c = v as Partial<Collected>
+  return (
+    typeof c.token === 'string' &&
+    c.token !== '' &&
+    typeof c.workspaceId === 'string' &&
+    Array.isArray(c.permissions) &&
+    c.permissions.every((p) => typeof p === 'string')
+  )
+}
+
+/** The token kept for `pairingId` by a detached loop, if any. */
+function keptCollected(pairingId: string): Collected | undefined {
+  try {
+    const raw = getSecretStore().get(PENDING_PAIRING_KEY)
+    if (raw === undefined) return undefined
+    const p = JSON.parse(raw) as Partial<PendingPairing>
+    return p.pairingId === pairingId && isCollected(p.collected) ? p.collected : undefined
+  } catch {
+    return undefined
+  }
+}
+
 /** A live pairing kept for `server`, or undefined. A dead or foreign one is dropped. */
 export function loadPendingPairing(server: string, now: () => number = Date.now): PendingPairing | undefined {
   let raw: string | undefined
@@ -132,8 +172,10 @@ export function loadPendingPairing(server: string, now: () => number = Date.now)
     typeof p.secret === 'string' &&
     typeof p.code === 'string' &&
     typeof p.deadline === 'number' &&
-    typeof p.pollInterval === 'number'
-  if (!valid || (p.deadline as number) <= now()) {
+    typeof p.pollInterval === 'number' &&
+    (p.collected === undefined || isCollected(p.collected))
+  // A collected token outlives the code's ten minutes: keep it for the resume.
+  if (!valid || (p.collected === undefined && (p.deadline as number) <= now())) {
     clearPendingPairing()
     return undefined
   }
@@ -142,6 +184,9 @@ export function loadPendingPairing(server: string, now: () => number = Date.now)
 }
 
 /* ── the flow ───────────────────────────────────────────────────────────────── */
+
+/** The running loop per pairing id, so a resume waits for a detached one. */
+const runningLoops = new Map<string, Promise<unknown>>()
 
 /** Start a new pairing against `server`. Transport failures and a missing
  * secure random source throw; a 429 is a result. */
@@ -185,7 +230,21 @@ export function resumePairing(opts: { client: PairingClient; pending: PendingPai
 
   const baseMs = Math.max(1, pending.pollInterval) * 1000
 
-  const run = async (): Promise<PairingOutcome> => {
+  const paired = (c: Collected): PairingOutcome => ({
+    kind: 'paired',
+    token: c.token,
+    workspaceId: c.workspaceId,
+    permissions: c.permissions,
+  })
+
+  const run = async (previous: Promise<unknown> | undefined): Promise<PairingOutcome> => {
+    // A detached loop on this pairing may still have a collect in flight;
+    // its answer decides whether a token is already kept for us.
+    if (previous !== undefined) await Promise.race([previous.catch(() => {}), cancelPromise])
+    if (cancelled) return { kind: 'cancelled' }
+    const kept = pending.collected ?? keptCollected(pending.pairingId)
+    if (kept !== undefined) return paired(kept)
+
     let pendingWait = baseMs
     let wait = baseMs
     let failures = 0
@@ -209,6 +268,19 @@ export function resumePairing(opts: { client: PairingClient; pending: PendingPai
       }
       failures = 0
 
+      if (cancelled) {
+        // Stopped while this collect was in flight. A token that came back
+        // is kept for the resume after a detach, never dropped unseen; after
+        // a user cancel it is not taken.
+        if (detached && result.kind === 'collected') {
+          savePending({
+            ...pending,
+            collected: { token: result.token, workspaceId: result.workspaceId, permissions: result.permissions },
+          })
+        }
+        return { kind: 'cancelled' }
+      }
+
       switch (result.kind) {
         case 'pending':
           pendingWait = Math.min(pendingWait * PENDING_BACKOFF_FACTOR, MAX_PENDING_WAIT_MS)
@@ -220,12 +292,7 @@ export function resumePairing(opts: { client: PairingClient; pending: PendingPai
           report({ kind: 'retrying', reason: 'rate_limited', waitMs: wait })
           break
         case 'collected':
-          return {
-            kind: 'paired',
-            token: result.token,
-            workspaceId: result.workspaceId,
-            permissions: result.permissions,
-          }
+          return paired(result)
         case 'gone':
           return { kind: 'gone' }
         case 'unknown':
@@ -234,7 +301,8 @@ export function resumePairing(opts: { client: PairingClient; pending: PendingPai
     }
   }
 
-  const outcome = run().then(
+  const previous = runningLoops.get(pending.pairingId)
+  const outcome = run(previous).then(
     (o) => {
       if (!(detached && o.kind === 'cancelled')) clearPendingPairing(pending.pairingId)
       return o
@@ -246,6 +314,10 @@ export function resumePairing(opts: { client: PairingClient; pending: PendingPai
       return { kind: 'failed', status: 0 } as PairingOutcome
     },
   )
+  runningLoops.set(pending.pairingId, outcome)
+  void outcome.then(() => {
+    if (runningLoops.get(pending.pairingId) === outcome) runningLoops.delete(pending.pairingId)
+  })
 
   return {
     view: { server: pending.server, code: pending.code, deadline: pending.deadline },

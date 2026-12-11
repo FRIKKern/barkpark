@@ -2,7 +2,13 @@
 // instance (support/fakePairingServer.ts, the #36535 contract) on a fake
 // clock: start, the poll schedule, approval, the one 201, expiry, a reused
 // code, 429 on both routes, network errors, cancel, and the kept secret.
-import { createPairingClient, remainingMs, retryAfterSeconds } from '../src/api/pairing'
+import {
+  createPairingClient,
+  parseHttpDate,
+  parseIsoTimestamp,
+  remainingMs,
+  retryAfterSeconds,
+} from '../src/api/pairing'
 import {
   MAX_ERROR_WAIT_MS,
   MAX_PENDING_WAIT_MS,
@@ -15,7 +21,7 @@ import {
 } from '../src/pairing/pairingFlow'
 import { NoSecureRandomError, SECRET_BYTES, base64Url, newPairingSecret } from '../src/pairing/secret'
 import { setSecretStoreForTesting, type SecretStore } from '../src/state/secrets'
-import { FakePairingServer } from './support/fakePairingServer'
+import { FakePairingServer, isoMicro } from './support/fakePairingServer'
 
 const SERVER = 'https://bp.example'
 const T0 = Date.UTC(2026, 11, 11, 12, 0, 0)
@@ -54,7 +60,7 @@ const sleep = async (ms: number) => {
 const seededRandom = (n: number) => Uint8Array.from({ length: n }, (_, i) => (i * 37 + 11) % 256)
 
 function client() {
-  return createPairingClient({ server: SERVER, fetch: server.fetch, now })
+  return createPairingClient({ server: SERVER, fetch: server.fetch })
 }
 
 async function start(): Promise<PairingHandle> {
@@ -69,6 +75,29 @@ async function start(): Promise<PairingHandle> {
   })
   if (res.kind !== 'started') throw new Error(`expected started, got ${res.kind}`)
   return res.handle
+}
+
+/** A client whose collects wait at a gate: inFlight() resolves once one is
+ * out, release() lets it reach the server. Later collects pass straight through. */
+function gateCollects() {
+  let open = false
+  let release: () => void = () => {}
+  let signalOut: () => void = () => {}
+  const out = new Promise<void>((resolve) => (signalOut = resolve))
+  const opened = new Promise<void>((resolve) => (release = resolve))
+  const gated = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    if (!open && String(input).endsWith('/collect')) {
+      signalOut()
+      await opened
+      open = true
+    }
+    return server.fetch(input, init)
+  }) as typeof fetch
+  return {
+    client: createPairingClient({ server: SERVER, fetch: gated }),
+    inFlight: () => out,
+    release: () => release(),
+  }
 }
 
 beforeEach(() => {
@@ -145,6 +174,22 @@ describe('the full flow', () => {
     expect(handle.view.deadline).toBe(T0 + 10 * 60 * 1000)
     handle.cancel()
     await handle.outcome
+  })
+
+  it('without a Date header, a phone clock 15 minutes fast still gets the full ten minutes', async () => {
+    server.sendDate = false
+    server.serverNow = () => clock - 15 * 60 * 1000
+    onWake = () => {
+      if (waits.length === 2) server.approve('ABCD-EF01')
+    }
+    const handle = await start()
+    expect(handle.view.deadline).toBe(T0 + 10 * 60 * 1000)
+    expect(await handle.outcome).toEqual({
+      kind: 'paired',
+      token: 'bpapp_minted_1',
+      workspaceId: 'ws-1',
+      permissions: ['read', 'write', 'chat'],
+    })
   })
 })
 
@@ -233,6 +278,59 @@ describe('endings', () => {
     await Promise.resolve()
     expect(server.calls).toHaveLength(1) // no collect after detach
     expect(loadPendingPairing(SERVER, now)?.pairingId).toBe('pairing-1')
+  })
+
+  it('a token that arrives after detach is kept, and the resume hands it over without collecting again', async () => {
+    const gate = gateCollects()
+    const started = await startPairing({ client: gate.client, server: SERVER, deviceName: 'd', random: seededRandom, now, sleep })
+    if (started.kind !== 'started') throw new Error('not started')
+    await gate.inFlight()
+    server.approve('ABCD-EF01')
+    started.handle.detach()
+    gate.release() // the in-flight collect comes back 201
+    expect(await started.handle.outcome).toEqual({ kind: 'cancelled' })
+    expect(server.minted).toBe(1)
+
+    const kept = loadPendingPairing(SERVER, now)
+    if (kept === undefined) throw new Error('nothing kept')
+    const calls = server.calls.length
+    const resumed = resumePairing({ client: client(), pending: kept, sleep, now })
+    expect(await resumed.outcome).toEqual({
+      kind: 'paired',
+      token: 'bpapp_minted_1',
+      workspaceId: 'ws-1',
+      permissions: ['read', 'write', 'chat'],
+    })
+    expect(server.calls).toHaveLength(calls) // handed over, not collected again
+    expect(store.map.has(PENDING_PAIRING_KEY)).toBe(false)
+  })
+
+  it('a resume waits for the detached loop, so its late token is not lost to a 410', async () => {
+    const gate = gateCollects()
+    const started = await startPairing({ client: gate.client, server: SERVER, deviceName: 'd', random: seededRandom, now, sleep })
+    if (started.kind !== 'started') throw new Error('not started')
+    await gate.inFlight()
+    server.approve('ABCD-EF01')
+    started.handle.detach()
+    const kept = loadPendingPairing(SERVER, now)
+    if (kept === undefined) throw new Error('nothing kept')
+    // The new screen resumes while the old collect is still out.
+    const resumed = resumePairing({ client: client(), pending: kept, sleep, now })
+    gate.release()
+    expect(await resumed.outcome).toMatchObject({ kind: 'paired', token: 'bpapp_minted_1' })
+    expect(server.calls.filter((c) => c.path.endsWith('/collect'))).toHaveLength(1)
+  })
+
+  it('a token that arrives after a user cancel is not taken, and nothing is kept', async () => {
+    const gate = gateCollects()
+    const started = await startPairing({ client: gate.client, server: SERVER, deviceName: 'd', random: seededRandom, now, sleep })
+    if (started.kind !== 'started') throw new Error('not started')
+    await gate.inFlight()
+    server.approve('ABCD-EF01')
+    started.handle.cancel()
+    gate.release()
+    expect(await started.handle.outcome).toEqual({ kind: 'cancelled' })
+    expect(store.map.has(PENDING_PAIRING_KEY)).toBe(false)
   })
 
   it('a cancelled flow that ends late does not drop the pairing started after it', async () => {
@@ -337,10 +435,33 @@ describe('client helpers', () => {
     expect(retryAfterSeconds(null, {})).toBe(60)
   })
 
-  it('caps the remaining time at ten minutes and never goes negative', () => {
-    const exp = new Date(T0 + 600_000).toISOString()
-    expect(remainingMs(exp, null, T0 - 3_600_000)).toBe(600_000)
-    expect(remainingMs(exp, null, T0 + 700_000)).toBe(0)
-    expect(remainingMs('not a date', null, T0)).toBe(600_000)
+  it('measures on the server Date, caps at ten minutes and never goes negative', () => {
+    const exp = isoMicro(T0 + 600_000)
+    const date = (ms: number) => new Date(ms).toUTCString()
+    expect(remainingMs(exp, date(T0 + 60_000))).toBe(540_000)
+    expect(remainingMs(exp, date(T0 - 3_600_000))).toBe(600_000)
+    expect(remainingMs(exp, date(T0 + 700_000))).toBe(0)
+    expect(remainingMs('not a date', date(T0))).toBe(600_000)
+  })
+
+  it('without a usable Date header, gives the full ten minutes instead of reading the phone clock', () => {
+    const exp = isoMicro(T0 + 600_000)
+    expect(remainingMs(exp, null)).toBe(600_000)
+    expect(remainingMs(exp, '')).toBe(600_000)
+    expect(remainingMs(exp, 'yesterday')).toBe(600_000)
+  })
+
+  it('parses microsecond timestamps itself, not through the engine', () => {
+    expect(parseIsoTimestamp('2026-12-11T12:10:00.123456Z')).toBe(Date.UTC(2026, 11, 11, 12, 10, 0, 123))
+    expect(parseIsoTimestamp('2026-12-11T12:10:00Z')).toBe(Date.UTC(2026, 11, 11, 12, 10, 0))
+    expect(parseIsoTimestamp('2026-12-11T12:10:00.5Z')).toBe(Date.UTC(2026, 11, 11, 12, 10, 0, 500))
+    expect(parseIsoTimestamp('2026-12-11T13:10:00.000001+01:00')).toBe(Date.UTC(2026, 11, 11, 12, 10, 0))
+    expect(parseIsoTimestamp('2026-12-11T07:40:00-04:30')).toBe(Date.UTC(2026, 11, 11, 12, 10, 0))
+    for (const bad of ['', 'nope', '2026-12-11', '2026-12-11T12:10:00', '2026-02-31T00:00:00Z', '2026-13-01T00:00:00Z']) {
+      expect(parseIsoTimestamp(bad)).toBeNaN()
+    }
+    expect(parseHttpDate('Fri, 11 Dec 2026 12:10:00 GMT')).toBe(Date.UTC(2026, 11, 11, 12, 10, 0))
+    expect(parseHttpDate(new Date(T0).toUTCString())).toBe(T0)
+    expect(parseHttpDate('Fri, 11 Foo 2026 12:10:00 GMT')).toBeNaN()
   })
 })

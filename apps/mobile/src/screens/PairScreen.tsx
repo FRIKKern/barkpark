@@ -105,7 +105,7 @@ export function PairScreen({
   useEffect(() => {
     let alive = true
     const d = depsRef.current
-    const client = clientRef.current ?? createPairingClient({ server, now: d?.now })
+    const client = clientRef.current ?? createPairingClient({ server })
     const onProgress = (progress: PairingProgress) => {
       if (!alive) return
       setState((s) => (s.phase === 'code' ? { ...s, progress } : s))

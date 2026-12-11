@@ -34,8 +34,9 @@ export interface PairingStarted {
   /** The server's expires_at, as sent. */
   expiresAt: string
   /** Milliseconds from now until the server stops accepting this pairing,
-   * measured on the SERVER's clock when it sent a Date header, so a phone
-   * clock that is off does not shorten or stretch the wait. */
+   * measured on the SERVER's clock (its Date header), so a phone clock that
+   * is off does not shorten or stretch the wait. No usable Date header: the
+   * full ten minutes. */
   ttlMs: number
   /** Seconds between collects, as the server asks. */
   pollInterval: number
@@ -85,23 +86,61 @@ export function retryAfterSeconds(header: string | null, body: unknown): number 
   return DEFAULT_RETRY_AFTER_SECONDS
 }
 
-/** Time left on the server's clock; falls back to the phone's, capped at the TTL. */
-export function remainingMs(expiresAt: string, serverDate: string | null, localNow: number): number {
-  const expires = Date.parse(expiresAt)
-  if (!Number.isFinite(expires)) return PAIRING_TTL_MAX_MS
-  const serverNow = serverDate ? Date.parse(serverDate) : Number.NaN
-  const left = expires - (Number.isFinite(serverNow) ? serverNow : localNow)
-  return Math.max(0, Math.min(left, PAIRING_TTL_MAX_MS))
+// Timestamps are parsed here, not by Date.parse: the instance sends
+// microseconds ("2026-12-11T12:10:00.123456Z"), and more than three fraction
+// digits is outside the ECMAScript date format, so each engine (Hermes on the
+// phone, V8 under jest) may read it its own way or not at all.
+const ISO_UTC =
+  /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})(?::(\d{2})(?:[.,](\d+))?)?(Z|[+-]\d{2}:?\d{2})$/i
+const HTTP_DATE = /^[A-Za-z]{3}, (\d{2}) ([A-Za-z]{3}) (\d{4}) (\d{2}):(\d{2}):(\d{2}) GMT$/
+const MONTHS = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec']
+
+function utc(y: number, mo: number, d: number, h: number, mi: number, sec: number, ms: number): number {
+  if (mo < 0 || mo > 11 || h > 23 || mi > 59 || sec > 59) return Number.NaN
+  const t = Date.UTC(y, mo, d, h, mi, sec, ms)
+  // Date.UTC rolls 31 February over into March; a real timestamp never needs that.
+  return new Date(t).getUTCDate() === d ? t : Number.NaN
 }
 
-export function createPairingClient(config: {
-  server: string
-  fetch?: typeof fetch
-  now?: () => number
-}): PairingClient {
+/** Epoch ms from an ISO 8601 timestamp with any number of fraction digits
+ * (truncated to milliseconds) and a Z or ±hh:mm offset; NaN otherwise. */
+export function parseIsoTimestamp(value: string): number {
+  const m = ISO_UTC.exec(value.trim())
+  if (m === null) return Number.NaN
+  const [, y, mo, d, h, mi, sec = '0', frac = '', zone = 'Z'] = m
+  const ms = Number((frac + '000').slice(0, 3))
+  const t = utc(Number(y), Number(mo) - 1, Number(d), Number(h), Number(mi), Number(sec), ms)
+  if (zone.toUpperCase() === 'Z') return t
+  const sign = zone[0] === '-' ? -1 : 1
+  const digits = zone.slice(1).replace(':', '')
+  const offsetMin = Number(digits.slice(0, 2)) * 60 + Number(digits.slice(2, 4))
+  return t - sign * offsetMin * 60_000
+}
+
+/** Epoch ms from an HTTP Date header (IMF-fixdate, "Fri, 11 Dec 2026 12:00:00 GMT"); NaN otherwise. */
+export function parseHttpDate(value: string): number {
+  const m = HTTP_DATE.exec(value.trim())
+  if (m === null) return Number.NaN
+  const [, d, mon = '', y, h, mi, sec] = m
+  const mo = MONTHS.indexOf(mon.toLowerCase())
+  if (mo < 0) return Number.NaN
+  return utc(Number(y), mo, Number(d), Number(h), Number(mi), Number(sec), 0)
+}
+
+/** Time left on the SERVER's clock: expires_at minus the response's own Date.
+ * Without a usable Date header the phone's clock is not consulted (one that
+ * runs fast would show "expired" at once): the pairing gets its full
+ * lifetime, and the server's 410 still ends it on time. Capped at the TTL. */
+export function remainingMs(expiresAt: string, serverDate: string | null): number {
+  const expires = parseIsoTimestamp(expiresAt)
+  const serverNow = serverDate ? parseHttpDate(serverDate) : Number.NaN
+  if (!Number.isFinite(expires) || !Number.isFinite(serverNow)) return PAIRING_TTL_MAX_MS
+  return Math.max(0, Math.min(expires - serverNow, PAIRING_TTL_MAX_MS))
+}
+
+export function createPairingClient(config: { server: string; fetch?: typeof fetch }): PairingClient {
   const base = `${config.server.trim().replace(/\/+$/, '')}/v1/auth/app-pairings`
   const fetchImpl = config.fetch ?? fetch
-  const now = config.now ?? Date.now
 
   async function post(path: string, body: unknown) {
     const res = await fetchImpl(`${base}${path}`, {
@@ -136,7 +175,7 @@ export function createPairingClient(config: {
             pairingId,
             code,
             expiresAt,
-            ttlMs: remainingMs(expiresAt, res.headers.get('date'), now()),
+            ttlMs: remainingMs(expiresAt, res.headers.get('date')),
             pollInterval: interval,
           },
         }

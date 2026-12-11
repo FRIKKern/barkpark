@@ -25,6 +25,9 @@ interface Row {
 
 const TTL_MS = 10 * 60 * 1000
 
+/** The instance's timestamp shape: microseconds, "2026-12-11T12:10:00.000456Z". */
+export const isoMicro = (ms: number): string => new Date(ms).toISOString().replace(/Z$/, '456Z')
+
 export class FakePairingServer {
   readonly base: string
   /** The server's clock. Defaults to the same clock the test drives. */
@@ -34,6 +37,8 @@ export class FakePairingServer {
   readonly startFaults: Fault[] = []
   readonly collectFaults: Fault[] = []
   minted = 0
+  /** Send a Date header (a proxy may strip it). */
+  sendDate = true
   private seq = 0
 
   constructor(base: string, serverNow: () => number) {
@@ -90,7 +95,7 @@ export class FakePairingServer {
     return this.json(201, {
       pairing_id: id,
       code,
-      expires_at: new Date(expiresAt).toISOString(),
+      expires_at: isoMicro(expiresAt),
       poll_interval: 3,
     })
   }
@@ -113,12 +118,13 @@ export class FakePairingServer {
       token: `bpapp_minted_${this.minted}`,
       workspace_id: 'ws-1',
       permissions: ['read', 'write', 'chat'],
-      expires_at: null,
+      expires_at: isoMicro(this.serverNow() + 90 * 24 * 3600 * 1000),
     })
   }
 
   private json(status: number, body: unknown, headers: Record<string, string> = {}): Response {
-    const h = new Map<string, string>(Object.entries({ ...headers, date: new Date(this.serverNow()).toUTCString() }))
+    const date = this.sendDate ? { date: new Date(this.serverNow()).toUTCString() } : {}
+    const h = new Map<string, string>(Object.entries({ ...headers, ...date }))
     return {
       status,
       ok: status >= 200 && status < 300,
