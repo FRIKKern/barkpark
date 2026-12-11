@@ -36,7 +36,7 @@
   },
   "scripts": {
     "build": "tsup && node ../../scripts/post-build-dts.mjs",
-    "test": "vitest run -c vitest.config.ts",
+    "test": "node --test ../../tooling/no-browser.selftest.mjs && vitest run -c vitest.config.ts",
     "test:workerd": "vitest run -c vitest.workerd.config.ts",
     "test:browser": "vitest run -c vitest.browser.config.ts",
     "test:all": "pnpm test && pnpm test:workerd && pnpm test:browser",

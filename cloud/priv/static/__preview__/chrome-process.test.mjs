@@ -143,6 +143,7 @@ const GUARD_COPIES = [
   "cloud/priv/static/__preview__/no-browser.mjs",
   "tooling/chrome/no-browser.mjs",
   "api/assets/paper-editor/hosts/no-browser.mjs",
+  "js/tooling/no-browser.mjs",
 ];
 
 function fakeHome({ marked }) {
