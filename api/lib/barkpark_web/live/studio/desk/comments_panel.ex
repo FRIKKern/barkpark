@@ -22,6 +22,8 @@ defmodule BarkparkWeb.Studio.Desk.CommentsPanel do
 
   alias Barkpark.Content
   alias Barkpark.Content.{CommentState, DraftId}
+  alias BarkparkWeb.Studio.Desk.CommentActions
+  alias BarkparkWeb.Studio.Desk.CommentControls
   alias BarkparkWeb.Studio.Desk.FieldComments
   alias BarkparkWeb.Studio.Desk.FieldGroups
   alias BarkparkWeb.Studio.Desk.Panes
@@ -98,6 +100,8 @@ defmodule BarkparkWeb.Studio.Desk.CommentsPanel do
         focus: parent[:desk_comment_field],
         identity: identity(parent),
         scope: scope_marker(parent),
+        me: CommentActions.email(parent),
+        reply?: FieldComments.post_allowed?(parent),
         menu: menu,
         anchor: "--" <> String.replace(menu, ~r/[^A-Za-z0-9_-]/, "-"),
         group:
@@ -175,8 +179,9 @@ defmodule BarkparkWeb.Studio.Desk.CommentsPanel do
             phx-click={ValidationPanel.goto(%{path: field, group: group_of(@parent, field), item: nil}, assigns, close_comments: phone)}
           >{FieldComments.field_title(@parent, field)}</button>
           <article :for={thread <- threads} class="dk-comment-thread" data-status={thread.state} data-thread={thread.id}>
-            <.item comment={thread} head identity={@identity} scope={@scope} />
-            <.item :for={reply <- thread.replies} comment={reply} identity={@identity} />
+            <.item comment={thread} head identity={@identity} scope={@scope} me={@me} />
+            <.item :for={reply <- thread.replies} comment={reply} identity={@identity} scope={@scope} me={@me} />
+            <CommentControls.reply :if={@reply?} thread={thread} identity={@identity} scope={@scope} me={@me} />
           </article>
         </section>
       </div>
@@ -188,6 +193,7 @@ defmodule BarkparkWeb.Studio.Desk.CommentsPanel do
   attr :head, :boolean, default: false
   attr :identity, :string, default: nil
   attr :scope, :string, default: nil
+  attr :me, :string, default: nil
 
   # `comment-item` and `comment-meta` are TanStack's names, which its
   # comments journey reads the author by.
@@ -201,8 +207,14 @@ defmodule BarkparkWeb.Studio.Desk.CommentsPanel do
           <time :if={at = created(@comment.created_at)} datetime={@comment.created_at} title={@comment.created_at}>
             {BarkparkWeb.Studio.Desk.DocFooter.ago(at, DateTime.utc_now())}
           </time>
-          <span :if={@head and @comment[:change_state?]} class="dk-comment-actions">
+          <span :if={@comment[:edited_at]} class="dk-comment-edited">{gettext("(edited)")}</span>
+          <span
+            :if={(@head && @comment[:change_state?]) || @comment[:react?] || @comment[:edit?] || @comment[:delete?]}
+            class="dk-comment-actions"
+          >
+            <CommentControls.actions comment={@comment} head={@head} identity={@identity} scope={@scope} />
             <button
+              :if={@head and @comment[:change_state?]}
               type="button"
               class="icon-btn"
               aria-label={if @comment.state == "resolved", do: gettext("Re-open"), else: gettext("Mark comment as resolved")}
@@ -219,6 +231,7 @@ defmodule BarkparkWeb.Studio.Desk.CommentsPanel do
           </span>
         </div>
         <p class="dk-comment-message">{@comment.message || gettext("Comment unavailable")}</p>
+        <CommentControls.reactions comment={@comment} me={@me} identity={@identity} scope={@scope} />
       </div>
     </div>
     """
@@ -233,7 +246,8 @@ defmodule BarkparkWeb.Studio.Desk.CommentsPanel do
   @doc """
   The inspector's events: `desk-comments-status` (Open or Resolved),
   `desk-comments-focus` (the field a count opened it at) and
-  `desk-comment-state` (Resolve, Re-open).
+  `desk-comment-state` (Resolve, Re-open). Reply, edit, delete and
+  reactions are `CommentActions`.
   """
   def handle_event("desk-comments-status", %{"status" => status}, socket) when status in @states,
     do: {:noreply, Phoenix.Component.assign(socket, :desk_comments_status, status)}
@@ -311,7 +325,8 @@ defmodule BarkparkWeb.Studio.Desk.CommentsPanel do
 
   # ── Helpers ────────────────────────────────────────────────────────────────
 
-  defp scope_marker(assigns) do
+  @doc "The open scope as a press names it: a press from another project is refused."
+  def scope_marker(assigns) do
     case FieldComments.scope(assigns) do
       {workspace, project} -> Jason.encode!([workspace, project])
       nil -> nil
