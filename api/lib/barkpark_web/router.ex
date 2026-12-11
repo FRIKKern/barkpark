@@ -1520,9 +1520,10 @@ defmodule BarkparkWeb.Router do
     # landing page for the emailed /auth/reset/<token> link (which the JSON
     # request-reset flow was already sending — it 404'd in a browser before
     # these routes). Anti-enumeration mirrors POST /v1/auth/request-reset.
+    # `log: false`: the path carries the token.
     get("/login/reset", SessionController, :reset_request_form)
-    get("/auth/reset/:token", SessionController, :reset_form)
-    post("/auth/reset/:token", SessionController, :reset_submit)
+    get("/auth/reset/:token", SessionController, :reset_form, log: false)
+    post("/auth/reset/:token", SessionController, :reset_submit, log: false)
 
     # Magic-link (passwordless) browser sign-in: request page + the landing for
     # the /auth/magic/<token> link, through the same second factor as password
@@ -1535,8 +1536,9 @@ defmodule BarkparkWeb.Router do
     # browser before this — only the JSON POST /v1/auth/verify-email existed.
     # GET renders a "Confirm email" button and never consumes the token (so a
     # mail-scanner's link-prefetch can't burn it); POST is the only consumer.
-    get("/auth/confirm/:token", SessionController, :confirm_form)
-    post("/auth/confirm/:token", SessionController, :confirm_submit)
+    # `log: false`: the path carries the token.
+    get("/auth/confirm/:token", SessionController, :confirm_form, log: false)
+    post("/auth/confirm/:token", SessionController, :confirm_submit, log: false)
 
     # dwb-7 one-click Studio entry: consume a single-use login ticket, set the
     # session api_token (no paste), redirect to /studio. Minted by

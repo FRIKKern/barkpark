@@ -106,8 +106,7 @@ defmodule BarkparkWeb.MemberController do
       "this email's account was never confirmed, so it was reclaimed before seating " <>
         "(owner ruling #7): its password was replaced and every session signed out. " <>
         "No email was sent. The user signs in with a password reset or a magic link. " <>
-        "Without mail, a platform operator seats with keep_password instead, " <>
-        "or hands over a link from bp auth login-link."
+        "Without mail, a platform operator hands over a one-time link from bp auth login-link."
   }
 
   @doc """
@@ -128,7 +127,10 @@ defmodule BarkparkWeb.MemberController do
   account without the reclaim: the operator vouches for the address, so it is
   confirmed and keeps its password and sessions: `201 {"member": …,
   "password_kept": true}`. Any other caller gets `403 required:
-  platform_operator`.
+  platform_operator`. Anyone can register an address, so the operator sends it
+  only when they know the person seated set that password (they created the
+  account, or the person told them); otherwise the reclaim plus
+  `POST /v1/auth/login-links` is the way in.
 
   `"bind_on_sso": true` makes the invitation a seat grant for an instance
   without mail: it is accepted on the user's next SSO sign-in through the

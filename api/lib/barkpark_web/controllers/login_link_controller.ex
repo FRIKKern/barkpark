@@ -18,7 +18,8 @@ defmodule BarkparkWeb.LoginLinkController do
 
   Answers `201 {"url", "expires_at", "email"}` with `Cache-Control:
   no-store`. `404` for an unknown address, `409 account_unconfirmed` for an
-  account nobody has vouched for (seat it first: the seat confirms it), and
+  account nobody has vouched for (seat it first: the plain seat reclaims and
+  confirms it, so the link is then the only way in), and
   `409 auth_method_blocked` when its organization closes the magic-link door.
   """
   use BarkparkWeb, :controller
@@ -67,8 +68,8 @@ defmodule BarkparkWeb.LoginLinkController do
     conflict(
       conn,
       "account_unconfirmed",
-      "this account's email was never confirmed: seat it first " <>
-        "(bp workspace member-add, with --keep_password to keep its password), then mint the link"
+      "this account's email was never confirmed: seat it first with " <>
+        "bp workspace member-add (it reclaims the account), then mint the link"
     )
   end
 

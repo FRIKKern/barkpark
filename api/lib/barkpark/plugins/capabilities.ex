@@ -3029,8 +3029,10 @@ defmodule Barkpark.Plugins.Capabilities do
           flag(
             "keep_password",
             "bool",
-            "Platform operator only: vouch for an unconfirmed account's email, so it is " <>
-              "confirmed and keeps its password and sessions instead of being reclaimed.",
+            "Platform operator only, for an account whose password you know the person " <>
+              "set: confirms the unconfirmed account and keeps its password, sessions and " <>
+              "tokens instead of reclaiming it. Anyone can register an address; if unsure, " <>
+              "leave it off and hand over bp auth login-link.",
             default: false
           )
         ],

@@ -190,9 +190,11 @@ defmodule Barkpark.Tenancy.Members do
 
   `keep_password: true` seats an UNCONFIRMED account without the reclaim: a
   platform operator vouches for the address, so it is confirmed and keeps
-  its password and sessions (`{:ok, {:kept_password, row}}`). The caller must
-  have checked that the actor is an operator. It changes nothing for a
-  confirmed or new account.
+  its password and sessions (`{:ok, {:kept_password, row}}`). It keeps
+  whatever credentials the account holds (passkeys, tokens, second factor),
+  so it is safe only when the operator knows the person seated set them. The
+  caller must have checked that the actor is an operator. It changes nothing
+  for a confirmed or new account.
 
   `consented: true` seats a confirmed account at once even with an `actor:`:
   the user asked for the seat (an approved access request,
