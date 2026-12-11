@@ -486,12 +486,19 @@ jobs:
     name: Cloud control-plane (compile + format)
     needs: changes
     if: needs.changes.outputs.cloud == 'true'
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.BARKPARK_LINUX_RUNNER_HEAVY == 'colima' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted","linux","ARM64","studio-linux"]') || 'ubuntu-latest' }}
+    env:
+      LANG: C.UTF-8
+      LC_ALL: C.UTF-8
     defaults:
       run:
         working-directory: cloud
     steps:
       - uses: actions/checkout@v7
+      - name: Set ImageOS for setup-beam on self-hosted
+        if: runner.environment == 'self-hosted'
+        run: echo "ImageOS=ubuntu24" >> "$GITHUB_ENV"
+
       - name: Setup BEAM
         uses: erlef/setup-beam@v1
         with:
@@ -503,7 +510,7 @@ jobs:
           path: |
             cloud/deps
             cloud/_build
-          key: cloud-${{ runner.os }}-${{ hashFiles('deploy/image.tool-versions') }}-${{ hashFiles('cloud/mix.lock') }}
+          key: cloud-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('deploy/image.tool-versions') }}-${{ hashFiles('cloud/mix.lock') }}
       - name: Fetch deps
         run: mix deps.get
       - name: Compile (warnings as errors)
@@ -534,7 +541,7 @@ jobs:
     # scripts/cloud-path-escape-check.sh's CLOUD_PATHS, which is what this
     # `if:` resolves through. Losing it would silently drop the drift guard.
     if: needs.changes.outputs.cloud == 'true'
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.BARKPARK_LINUX_RUNNER_HEAVY == 'colima' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted","linux","ARM64","studio-linux"]') || 'ubuntu-latest' }}
     outputs:
       # REFUSED when the migration-version reader could not measure — see the
       # channel note at that step. Read by `cloud-gate` as V_TEST.
@@ -544,7 +551,8 @@ jobs:
         working-directory: cloud
     services:
       postgres:
-        image: postgres:15
+        # Colima starts Postgres in the runner image. An empty image skips this service.
+        image: ${{ !(vars.BARKPARK_LINUX_RUNNER_HEAVY == 'colima' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)) && 'postgres:15' || '' }}
         env:
           POSTGRES_USER: postgres
           POSTGRES_PASSWORD: postgres
@@ -563,10 +571,34 @@ jobs:
           --health-timeout 5s
           --health-retries 5
     env:
+      LANG: C.UTF-8
+      LC_ALL: C.UTF-8
       MIX_ENV: test
       DATABASE_URL: ecto://postgres:postgres@localhost:5432/barkpark_cloud_test
+      PGHOST: localhost
+      PGPORT: '5432'
+      PGUSER: postgres
+      PGPASSWORD: postgres
+      PGDATABASE: barkpark_cloud_test
     steps:
       - uses: actions/checkout@v7
+
+      - name: Wait for Colima Postgres
+        if: runner.environment == 'self-hosted'
+        run: |
+          for attempt in {1..15}; do
+            if pg_isready -h localhost -p 5432 -t 1; then
+              exit 0
+            fi
+            sleep 1
+          done
+          echo "::error::Colima Postgres did not become ready on localhost:5432"
+          exit 1
+
+      - name: Set ImageOS for setup-beam on self-hosted
+        if: runner.environment == 'self-hosted'
+        run: echo "ImageOS=ubuntu24" >> "$GITHUB_ENV"
+
       - name: Setup BEAM
         uses: erlef/setup-beam@v1
         with:
@@ -590,7 +622,7 @@ jobs:
           path: |
             cloud/deps
             cloud/_build
-          key: cloud-test-${{ runner.os }}-${{ hashFiles('deploy/image.tool-versions') }}-${{ hashFiles('cloud/mix.lock') }}
+          key: cloud-test-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('deploy/image.tool-versions') }}-${{ hashFiles('cloud/mix.lock') }}
       - name: Fetch deps
         run: mix deps.get
       - name: Compile (warnings as errors)
@@ -606,24 +638,42 @@ jobs:
       # Detector A (two tracked files claiming one version in one directory) is
       # the half that bites here and it needs no database — once the other lane
       # merges, the losing branch carries both files and one of them will never
-      # run. Detector B reads THIS job's postgres service container, which is
+      # run. Detector B reads THIS job's Postgres instance, which is
       # disposable and therefore expected to be clean; its value is that the same
       # command a worker runs against the SHARED barkpark_cloud_test is the
       # command CI runs, so the two cannot drift. Detector C wants a base ref and
       # this job checks out at the default depth, so it DISCLOSES rather than
       # silently passing — read the script's closing DISCLOSURE block.
       #
-      # `--require-db` deliberately: if psql or the service container is missing,
+      # `--require-db` deliberately: if psql or Postgres is missing,
       # that is exit 2 here, not a quiet A-only green.
-      - name: psql is present (the schema_migrations reader is psql)
+      - name: Install psql if missing (the schema_migrations reader is psql)
         working-directory: ${{ github.workspace }}
         run: |
           set -euo pipefail
           if ! command -v psql >/dev/null 2>&1; then
-            echo "psql is NOT on PATH. The migration-version check below runs with"
-            echo "--require-db and would exit 2; failing here says WHY rather than"
-            echo "letting the runner image silently decide what this gate measures."
-            exit 1
+            apt=(apt-get)
+            if [ "$(id -u)" -eq 0 ]; then
+              export APT_DNS_SUDO=""
+            else
+              apt=(sudo apt-get)
+            fi
+            bash scripts/ci-apt-dns-fallback.sh
+            for i in 1 2 3; do
+              if "${apt[@]}" update; then break; fi
+              echo "apt-get update attempt ${i}/3 failed; continuing"
+              if [ "$i" -lt 3 ]; then sleep 5; fi
+            done
+            for i in 1 2 3; do
+              if "${apt[@]}" install -y --no-install-recommends postgresql-client; then break; fi
+              echo "apt-get install postgresql-client attempt ${i}/3 failed"
+              if [ "$i" -eq 3 ]; then
+                echo "::error::postgresql-client could not be installed after 3 attempts"
+                exit 1
+              fi
+              bash scripts/ci-apt-dns-fallback.sh --force
+              sleep 10
+            done
           fi
           psql --version
       # ── THE REFUSAL CHANNEL (cchi-w64-…-exit-2-vocabulary) ──────────────
@@ -687,7 +737,7 @@ jobs:
     name: Cloud reader-corpus census
     needs: changes
     if: needs.changes.outputs.census == 'true' && needs.changes.outputs.cloud != 'true'
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.BARKPARK_LINUX_RUNNER_HEAVY == 'colima' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted","linux","ARM64","studio-linux"]') || 'ubuntu-latest' }}
     defaults:
       run:
         working-directory: cloud
@@ -700,7 +750,8 @@ jobs:
       # and buying it by starving the helper would just trade a green for a
       # crash on the first api-only PR.
       postgres:
-        image: postgres:15
+        # Colima starts Postgres in the runner image. An empty image skips this service.
+        image: ${{ !(vars.BARKPARK_LINUX_RUNNER_HEAVY == 'colima' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)) && 'postgres:15' || '' }}
         env:
           POSTGRES_USER: postgres
           POSTGRES_PASSWORD: postgres
@@ -713,10 +764,34 @@ jobs:
         ports:
           - 5432:5432
     env:
+      LANG: C.UTF-8
+      LC_ALL: C.UTF-8
       MIX_ENV: test
       DATABASE_URL: ecto://postgres:postgres@localhost:5432/barkpark_cloud_test
+      PGHOST: localhost
+      PGPORT: '5432'
+      PGUSER: postgres
+      PGPASSWORD: postgres
+      PGDATABASE: barkpark_cloud_test
     steps:
       - uses: actions/checkout@v7
+
+      - name: Wait for Colima Postgres
+        if: runner.environment == 'self-hosted'
+        run: |
+          for attempt in {1..15}; do
+            if pg_isready -h localhost -p 5432 -t 1; then
+              exit 0
+            fi
+            sleep 1
+          done
+          echo "::error::Colima Postgres did not become ready on localhost:5432"
+          exit 1
+
+      - name: Set ImageOS for setup-beam on self-hosted
+        if: runner.environment == 'self-hosted'
+        run: echo "ImageOS=ubuntu24" >> "$GITHUB_ENV"
+
       - name: Setup BEAM
         uses: erlef/setup-beam@v1
         with:
@@ -728,7 +803,7 @@ jobs:
           path: |
             cloud/deps
             cloud/_build
-          key: cloud-test-${{ runner.os }}-${{ hashFiles('deploy/image.tool-versions') }}-${{ hashFiles('cloud/mix.lock') }}
+          key: cloud-test-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('deploy/image.tool-versions') }}-${{ hashFiles('cloud/mix.lock') }}
       - name: Fetch deps
         run: mix deps.get
       - name: Compile (warnings as errors)

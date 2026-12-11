@@ -144,6 +144,13 @@ jobs:
     # sampled into the required-check spec.
     if: github.event_name != 'pull_request'
     runs-on: ubuntu-latest
+    # #36455: the SSH secrets come from the Production environment, which allows
+    # main only. `deployment: false` uses the environment's secrets without
+    # writing a production deployment record on every scheduled or push run.
+    # The `if:` above keeps this job off pull_request.
+    environment:
+      name: production
+      deployment: false
     timeout-minutes: 20
     steps:
       - name: Checkout
@@ -199,7 +206,7 @@ jobs:
           mkdir -p "$RUNNER_TEMP/crown"
           install -m 600 /dev/null "$RUNNER_TEMP/crown/key"
           printf '%s\n' "$DEPLOY_SSH_KEY" > "$RUNNER_TEMP/crown/key"
-          SSH="ssh -i $RUNNER_TEMP/crown/key -o StrictHostKeyChecking=accept-new -o UserKnownHostsFile=$RUNNER_TEMP/crown/known -o ConnectTimeout=20"
+          SSH="ssh -i $RUNNER_TEMP/crown/key -o StrictHostKeyChecking=yes -o UserKnownHostsFile=$GITHUB_WORKSPACE/deploy/known_hosts -o ConnectTimeout=20"
           echo "first_run=" >> "$GITHUB_OUTPUT"
           if $SSH "root@${CP_HOST}" 'mkdir -p /var/lib/crown-reconcile && if [ -e /var/lib/crown-reconcile/graced.txt ]; then echo CR_LIST=PRESENT; cat /var/lib/crown-reconcile/graced.txt; else echo CR_LIST=FIRST-RUN; fi' \
               > "$RUNNER_TEMP/crown/fetched.txt"; then
@@ -287,7 +294,7 @@ jobs:
             echo "::warning::there is no re-ask list to write back — this run's graces (if any) are LOST, and the next run will report the list as ABSENT."
             exit 0
           fi
-          SSH="ssh -i $RUNNER_TEMP/crown/key -o StrictHostKeyChecking=accept-new -o UserKnownHostsFile=$RUNNER_TEMP/crown/known -o ConnectTimeout=20"
+          SSH="ssh -i $RUNNER_TEMP/crown/key -o StrictHostKeyChecking=yes -o UserKnownHostsFile=$GITHUB_WORKSPACE/deploy/known_hosts -o ConnectTimeout=20"
           # WRITE-THEN-MOVE. `cat > graced.txt` truncates the remote file BEFORE
           # the first byte arrives, so an SSH stream that dies mid-write leaves a
           # SHORT list — and a short list is indistinguishable from one that
