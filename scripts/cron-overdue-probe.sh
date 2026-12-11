@@ -353,7 +353,7 @@ poll_sleep() { printf '%s' "${CRON_PROBE_POLL_SLEEP:-5}"; }
 # three of them deliberately carry no push: arm (pds-scratch-round-trip and
 # release-curator-draft have none at all), which is exactly the case
 # check_fallbacks would wrongly demand a trigger for if they were critical.
-DEFAULT_TABLE='absent-context-census.yml|periodic|15|2026-12-10 (#36324): the 15-minute schedule seeds or restarts the absence audit. A self-dispatch after the hold keeps the audit running between cron deliveries.
+DEFAULT_TABLE='absent-context-census.yml|critical|15|2026-12-11 (gh-36530): CRITICAL, bound 3x15 = 45m. Each census dispatches its successor about 20-30 min after it starts (measured gaps 22-30 min on 2026-12-11), and the 15-minute cron only seeds or restarts that chain. Cron is not a fallback here: it delivered 11 runs in the 7 days to 2026-12-11. When the run created at 2026-12-10T22:00:31Z ended without a successor, no census ran until a schedule run at 06:32Z, 512 min later. 45m is 1.5x the longest healthy cycle, so a live chain never trips it, and a run that is held in the environment wait counts as in flight. push-refused:scripts/absent-context-census.test.sh forbids a push arm and requires workflow_dispatch, so this probe is the fallback: it dispatches the census on main when the bound passes. self-armed: the census dispatches itself, so its workflow_dispatch rows are not rescues by this probe and the cadence measure does not score it.
 breakglass-watch.yml|critical|30|2026-09-03: watches whether branch protection was broken open. 2026-12-11 (gh-36552): push arm removed, because the glass is a level in branch protection and a push run painted the pushed sha with it. push-refused:scripts/breakglass.test.sh is enforced by its section 6. This probe runs on every push and dispatches the watch past its 90m bound, so a merge still brings an unrestored glass back into view; its red files the breakglass-watch issue itself.
 chronicle-paper.yml|report|1440|2026-09-03: nightly narrative digest. A late chronicle is a late chronicle.
 cli-release-cadence.yml|periodic|1440|2026-12-10: daily CLI release cadence check at 09:14 UTC and manual dispatch. A late delivery delays the advisory reminder.
@@ -523,6 +523,13 @@ check_fallbacks() {
     fi
     guard="$(printf '%s' "$note" | sed -n 's/.*push-refused:\([^ ]*\).*/\1/p')"
     if [ -n "$guard" ] && [ -f "$REPO_ROOT/$guard" ] && grep -q 'THERE MUST BE NO push:' "$REPO_ROOT/$guard"; then
+      # THE FALLBACK HAS TO BE ABLE TO FIRE. This probe's rescue is a
+      # workflow_dispatch, so a cron-only critical workflow without that arm
+      # has no fallback at all: the dispatch would fail every time it is needed.
+      if ! has_dispatch_arm "$file"; then
+        echo "REFUSED: $file is critical and cron-only, and carries no workflow_dispatch: trigger, so this probe cannot dispatch it when it falls behind." >&2
+        rc=2; continue
+      fi
       echo "  ok   $file (critical, every ${_interval}m) has NO push arm and may not have one — $guard reds if it comes back; this probe is its fallback"
       continue
     fi
@@ -812,7 +819,14 @@ check_overdue() {
     # THE CADENCE QUESTION FIRST, AND ANSWERED ON ITS OWN LINE. It never touches
     # $rc: a delivery shortfall is a second verdict, not a scream, and it must
     # not be able to mask or be masked by the age answer that follows it.
-    cadence_verdict "$file" "$interval" "$rows" "$now"
+    # A SELF-ARMED workflow dispatches its own successor, so its
+    # workflow_dispatch rows are not this probe's rescues and its schedule: is
+    # only a seed. Scoring it would print a false "this probe is the primary
+    # delivery mechanism" line on every run. The age check below still applies.
+    case "$note" in
+      *self-armed:*) echo "  --   $file (cadence): NOT SCORED — self-armed: it dispatches its own successor, so schedule: is only its seed and its workflow_dispatch rows are not this probe's rescues" ;;
+      *) cadence_verdict "$file" "$interval" "$rows" "$now" ;;
+    esac
     # A firing must be eligible to produce the watched verdict: on main, from
     # an arm that runs the watch (scored_events). A PR run is the harness.
     newest="$(printf '%s\n' "$rows" | grep -F "\"$file\"" | python3 -c '
@@ -993,6 +1007,7 @@ EOF
 {"path": "main-gate-watch.yml", "status": "completed", "created_at": "2026-09-03T11:40:00Z", "event": "schedule", "head_branch": "main"}
 {"path": "breakglass-watch.yml", "status": "completed", "created_at": "2026-09-03T11:41:00Z", "event": "schedule", "head_branch": "main"}
 {"path": "stale-verdict-watch.yml", "status": "completed", "created_at": "2026-09-03T11:42:00Z", "event": "schedule", "head_branch": "main"}
+{"path": "absent-context-census.yml", "status": "completed", "created_at": "2026-09-03T11:44:00Z", "event": "workflow_dispatch", "head_branch": "main"}
 {"path": "main-red-owner.yml", "status": "completed", "created_at": "2026-09-03T11:43:00Z", "event": "schedule", "head_branch": "main"}
 {"path": "task-lease-renew.yml", "status": "in_progress", "created_at": "2026-09-03T11:50:00Z", "event": "schedule", "head_branch": "main"}
 {"path": "cron-overdue-probe.yml", "status": "completed", "created_at": "2026-09-03T11:45:00Z", "event": "schedule", "head_branch": "main"}
@@ -1015,6 +1030,7 @@ FIX
   cat > "$tmp/drift-lag.ndjson" <<'FIX'
 {"path": "breakglass-watch.yml", "status": "completed", "created_at": "2026-09-03T11:41:00Z", "event": "schedule", "head_branch": "main"}
 {"path": "stale-verdict-watch.yml", "status": "completed", "created_at": "2026-09-03T11:42:00Z", "event": "schedule", "head_branch": "main"}
+{"path": "absent-context-census.yml", "status": "completed", "created_at": "2026-09-03T11:44:00Z", "event": "workflow_dispatch", "head_branch": "main"}
 {"path": "main-red-owner.yml", "status": "completed", "created_at": "2026-09-03T11:43:00Z", "event": "schedule", "head_branch": "main"}
 {"path": "task-lease-renew.yml", "status": "completed", "created_at": "2026-09-03T09:00:00Z", "event": "schedule", "head_branch": "main"}
 {"path": "cron-overdue-probe.yml", "status": "completed", "created_at": "2026-09-03T11:45:00Z", "event": "schedule", "head_branch": "main"}
@@ -1101,6 +1117,7 @@ FIX
 {"path": "main-gate-watch.yml", "status": "completed", "created_at": "2026-09-03T11:40:00Z", "event": "schedule", "head_branch": "main"}
 {"path": "breakglass-watch.yml", "status": "completed", "created_at": "2026-09-03T11:41:00Z", "event": "schedule", "head_branch": "main"}
 {"path": "stale-verdict-watch.yml", "status": "completed", "created_at": "2026-09-03T11:42:00Z", "event": "schedule", "head_branch": "main"}
+{"path": "absent-context-census.yml", "status": "completed", "created_at": "2026-09-03T11:44:00Z", "event": "workflow_dispatch", "head_branch": "main"}
 {"path": "main-red-owner.yml", "status": "completed", "created_at": "2026-09-03T11:43:00Z", "event": "schedule", "head_branch": "main"}
 {"path": "task-lease-renew.yml", "status": "completed", "created_at": "2026-09-03T11:50:00Z", "event": "schedule", "head_branch": "main"}
 {"path": "cron-overdue-probe.yml", "status": "completed", "created_at": "2026-09-03T11:45:00Z", "event": "schedule", "head_branch": "main"}
@@ -1148,6 +1165,7 @@ FIX
 {"path": "main-gate-watch.yml", "status": "queued", "created_at": "2026-08-07T09:08:43Z", "event": "schedule", "head_branch": "main"}
 {"path": "breakglass-watch.yml", "status": "completed", "created_at": "2026-09-03T11:41:00Z", "event": "schedule", "head_branch": "main"}
 {"path": "stale-verdict-watch.yml", "status": "completed", "created_at": "2026-09-03T11:42:00Z", "event": "schedule", "head_branch": "main"}
+{"path": "absent-context-census.yml", "status": "completed", "created_at": "2026-09-03T11:44:00Z", "event": "workflow_dispatch", "head_branch": "main"}
 {"path": "main-red-owner.yml", "status": "completed", "created_at": "2026-09-03T11:43:00Z", "event": "schedule", "head_branch": "main"}
 {"path": "task-lease-renew.yml", "status": "completed", "created_at": "2026-09-03T11:50:00Z", "event": "schedule", "head_branch": "main"}
 {"path": "cron-overdue-probe.yml", "status": "completed", "created_at": "2026-09-03T11:45:00Z", "event": "schedule", "head_branch": "main"}
@@ -1176,6 +1194,20 @@ FIX
     fail=$((fail+1)); echo "  FAIL c7b a bogus push-refused: guard was accepted"
   fi
 
+  # c7c — A CRON-ONLY CRITICAL ROW MUST BE DISPATCHABLE (gh-36530). The guard
+  # file can be honest and the row still have no fallback: this probe rescues by
+  # workflow_dispatch, so a workflow without that arm cannot be rescued at all.
+  # Same table, same guard; only the census's workflow_dispatch: line is cut.
+  rm -rf "$tmp/wf-nodispatch"; cp -R "$tmp/wf" "$tmp/wf-nodispatch"
+  sed '/^  workflow_dispatch:/d' "$WORKFLOWS_DIR/absent-context-census.yml" > "$tmp/wf-nodispatch/absent-context-census.yml"
+  out="$(WORKFLOWS_DIR="$tmp/wf-nodispatch" check_fallbacks 2>&1)"; rc=$?
+  if [ "$rc" = "2" ] && grep -q 'REFUSED: absent-context-census.yml is critical and cron-only, and carries no workflow_dispatch' <<<"$out" \
+     && WORKFLOWS_DIR="$tmp/wf" check_fallbacks >/dev/null 2>&1; then
+    pass=$((pass+1)); echo "  ok   c7c a cron-only critical workflow with no workflow_dispatch: is REFUSED — and the unmutated copy of the same tree passes"
+  else
+    fail=$((fail+1)); echo "  FAIL c7c a cron-only critical workflow without workflow_dispatch was accepted (rc=$rc):"; printf '%s\n' "$out" | sed 's/^/       /'
+  fi
+
   # ── c8 — THE DISPATCH ARM (task-f94a1d96238b18e4) ─────────────────────────
   # The exact shape that reddened main: main-gate-watch (*/30, bound 90m) with
   # its newest run 92 minutes old, which is ORDINARY delivery for a schedule
@@ -1187,6 +1219,7 @@ FIX
 {"path": "main-gate-watch.yml", "status": "completed", "created_at": "2026-09-03T10:28:00Z", "event": "schedule", "head_branch": "main"}
 {"path": "breakglass-watch.yml", "status": "completed", "created_at": "2026-09-03T11:41:00Z", "event": "schedule", "head_branch": "main"}
 {"path": "stale-verdict-watch.yml", "status": "completed", "created_at": "2026-09-03T11:42:00Z", "event": "schedule", "head_branch": "main"}
+{"path": "absent-context-census.yml", "status": "completed", "created_at": "2026-09-03T11:44:00Z", "event": "workflow_dispatch", "head_branch": "main"}
 {"path": "main-red-owner.yml", "status": "completed", "created_at": "2026-09-03T11:43:00Z", "event": "schedule", "head_branch": "main"}
 {"path": "task-lease-renew.yml", "status": "completed", "created_at": "2026-09-03T11:50:00Z", "event": "schedule", "head_branch": "main"}
 {"path": "cron-overdue-probe.yml", "status": "completed", "created_at": "2026-09-03T11:45:00Z", "event": "schedule", "head_branch": "main"}
@@ -1476,6 +1509,52 @@ FIX
     fail=$((fail+1)); echo "  FAIL c8j4 endpoint/events: $(workflow_runs_endpoint breakglass-watch.yml per_page=10) | $(scored_events main-red-owner.yml) | $(scored_events breakglass-watch.yml) | $(scored_events landed-mark.yml)"
   fi
 
+  # c8k — THE CENSUS CHAIN IS RESTARTED (gh-36530). On 2026-12-10 the census
+  # run created at 22:00:31Z ended without dispatching a successor, cron did not
+  # deliver for 512 minutes, and nothing noticed. The row is now critical every
+  # 15 min, so the bound is 45m. A census 50m old on main is DISPATCHED, and a
+  # fresh topic-branch census run (a debug run that never re-arms main) does not
+  # hide it.
+  sed '/"path": "absent-context-census.yml"/s/11:44:00Z/11:10:00Z/' \
+    "$tmp/fresh.ndjson" > "$tmp/census-lag.ndjson"
+  cat >> "$tmp/census-lag.ndjson" <<'FIX'
+{"path": "absent-context-census.yml", "status": "completed", "created_at": "2026-09-03T11:58:00Z", "event": "workflow_dispatch", "head_branch": "topic"}
+FIX
+  out="$(DISPATCH=0 RUNS_FILE="$tmp/census-lag.ndjson" NOW_ISO="$NOW" check_overdue 2>&1)"; rc=$?
+  if [ "$rc" = "1" ] && grep -q 'OVERDUE  absent-context-census.yml (critical, every 15m): newest run is 50m old, bound is 3x = 45m' <<<"$out"; then
+    pass=$((pass+1)); echo "  ok   c8k the census is critical at a 45m bound: 50m since the last run on main is OVERDUE, and a 2m-old topic-branch run does not count"
+  else
+    fail=$((fail+1)); echo "  FAIL c8k the census age check did not read 50m against a 45m bound (rc=$rc):"; printf '%s\n' "$out" | sed 's/^/       /'
+  fi
+  : > "$tmp/dispatch.log"
+  out="$(STUB_IN_FLIGHT="10005 in_progress 2026-09-03T11:58:00Z workflow_dispatch topic" \
+         STUB_LOG="$tmp/dispatch.log" RUNS_FILE="$tmp/census-lag.ndjson" NOW_ISO="$NOW" check_overdue 2>&1)"; rc=$?
+  if [ "$rc" = "0" ] && grep -q 'absent-context-census.yml.*it is cron-only, so this probe DISPATCHED it: run 99887766' <<<"$out" \
+     && grep -q '^workflow run absent-context-census.yml --repo .* --ref main$' "$tmp/dispatch.log"; then
+    pass=$((pass+1)); echo "  ok   c8k2 …and the probe DISPATCHES it on main, past a topic-branch run in flight: $(head -1 "$tmp/dispatch.log")"
+  else
+    fail=$((fail+1)); echo "  FAIL c8k2 the overdue census was not dispatched (rc=$rc, log=$(cat "$tmp/dispatch.log")):"; printf '%s\n' "$out" | sed 's/^/       /'
+  fi
+  : > "$tmp/dispatch.log"
+  out="$(STUB_IN_FLIGHT="10006 waiting 2026-09-03T11:10:00Z workflow_dispatch main" \
+         STUB_LOG="$tmp/dispatch.log" RUNS_FILE="$tmp/census-lag.ndjson" NOW_ISO="$NOW" check_overdue 2>&1)"; rc=$?
+  if [ "$rc" = "0" ] && grep -q 'absent-context-census.yml.*run 10006 is in flight RIGHT NOW' <<<"$out" \
+     && [ ! -s "$tmp/dispatch.log" ]; then
+    pass=$((pass+1)); echo "  ok   c8k3 …but a census on main held in its environment wait is a live chain: nothing is dispatched"
+  else
+    fail=$((fail+1)); echo "  FAIL c8k3 a waiting census on main did not suppress the dispatch (rc=$rc):"; printf '%s\n' "$out" | sed 's/^/       /'
+  fi
+  sed '/"path": "absent-context-census.yml"/s/11:44:00Z/11:20:00Z/' \
+    "$tmp/fresh.ndjson" > "$tmp/census-healthy.ndjson"
+  : > "$tmp/dispatch.log"
+  out="$(STUB_LOG="$tmp/dispatch.log" RUNS_FILE="$tmp/census-healthy.ndjson" NOW_ISO="$NOW" check_overdue 2>&1)"; rc=$?
+  if [ "$rc" = "0" ] && grep -q 'absent-context-census.yml (critical, every 15m): newest run 40m old, inside the 45m bound' <<<"$out" \
+     && [ ! -s "$tmp/dispatch.log" ]; then
+    pass=$((pass+1)); echo "  ok   c8k4 …and a census 40m old, past the longest healthy cycle (30m), is inside the bound and left alone"
+  else
+    fail=$((fail+1)); echo "  FAIL c8k4 a 40m-old census was not inside the 45m bound (rc=$rc):"; printf '%s\n' "$out" | sed 's/^/       /'
+  fi
+
   # c8d — THE MUTATION THAT MATTERS: cut the dispatch call out of a COPY of this
   # script and the 92m fixture must go back to red. Run as a whole program, so
   # the mutant's verdict is the process exit code, not an internal one.
@@ -1522,6 +1601,7 @@ FIX
 {"path": "main-gate-watch.yml", "status": "completed", "created_at": "2026-09-03T11:40:00Z", "event": "schedule", "head_branch": "main"}
 {"path": "breakglass-watch.yml", "status": "completed", "created_at": "2026-09-03T11:41:00Z", "event": "schedule", "head_branch": "main"}
 {"path": "stale-verdict-watch.yml", "status": "completed", "created_at": "2026-09-03T11:42:00Z", "event": "schedule", "head_branch": "main"}
+{"path": "absent-context-census.yml", "status": "completed", "created_at": "2026-09-03T11:44:00Z", "event": "workflow_dispatch", "head_branch": "main"}
 {"path": "main-red-owner.yml", "status": "completed", "created_at": "2026-09-03T11:43:00Z", "event": "schedule", "head_branch": "main"}
 {"path": "cron-overdue-probe.yml", "status": "completed", "created_at": "2026-09-03T11:45:00Z", "event": "schedule", "head_branch": "main"}
 {"path": "task-lease-renew.yml", "status": "completed", "created_at": "2026-09-03T11:58:00Z", "event": "schedule", "head_branch": "main"}
@@ -1653,10 +1733,31 @@ FIX
   # inventing a rate from one sample.
   out="$(RUNS_FILE="$tmp/fresh.ndjson" NOW_ISO="$NOW" check_overdue 2>&1)"; rc=$?
   if [ "$rc" = "0" ] && [ "$(grep -c '(cadence): NOT MEASURED' <<<"$out")" = "6" ] \
+     && [ "$(grep -c '(cadence): NOT SCORED' <<<"$out")" = "1" ] \
      && ! grep -q 'CADENCE  ' <<<"$out"; then
-    pass=$((pass+1)); echo "  ok   c9f the pre-existing one-row-per-workflow fixtures score NO cadence at all — all 6 critical rows print NOT MEASURED, and a rate is never invented from one sample"
+    pass=$((pass+1)); echo "  ok   c9f the pre-existing one-row-per-workflow fixtures score NO cadence at all — all 6 scored critical rows print NOT MEASURED (the 7th, the self-armed census, is NOT SCORED), and a rate is never invented from one sample"
   else
     fail=$((fail+1)); echo "  FAIL c9f a single run row produced a cadence verdict (rc=$rc):"; printf '%s\n' "$out" | sed 's/^/       /'
+  fi
+
+  # c9g — A SELF-ARMED ROW IS NOT SCORED FOR CADENCE (gh-36530). The census
+  # dispatches its own successor every 20-30 min, so its history is nearly all
+  # workflow_dispatch rows that this probe never fired. Scored, it would print
+  # "this probe is the primary delivery mechanism" on every run, which is false.
+  cp "$tmp/chronic-late.ndjson" "$tmp/census-history.ndjson"
+  local _m
+  for _m in 00 25 50; do
+    printf '{"path": "absent-context-census.yml", "status": "completed", "created_at": "2026-09-03T0%s:%s:00Z", "event": "workflow_dispatch", "head_branch": "main"}\n' 8 "$_m" 9 "$_m" 10 "$_m" >> "$tmp/census-history.ndjson"
+  done
+  out="$(RUNS_FILE="$tmp/census-history.ndjson" NOW_ISO="$NOW" DISPATCH=0 check_overdue 2>&1)"
+  table | sed '/^absent-context-census.yml|/s/self-armed:/self-armd/' > "$tmp/no-self-armed"
+  out2="$(TABLE_FILE="$tmp/no-self-armed" RUNS_FILE="$tmp/census-history.ndjson" NOW_ISO="$NOW" DISPATCH=0 check_overdue 2>&1)"
+  if grep -q 'absent-context-census.yml (cadence): NOT SCORED — self-armed' <<<"$out" \
+     && ! grep -q 'CADENCE  absent-context-census.yml' <<<"$out" \
+     && grep -q 'CADENCE  absent-context-census.yml' <<<"$out2"; then
+    pass=$((pass+1)); echo "  ok   c9g the self-armed census is NOT SCORED for cadence — and with the marker cut, the same history is scored as a shortfall, so the marker does the work"
+  else
+    fail=$((fail+1)); echo "  FAIL c9g the self-armed marker did not keep the census out of the cadence measure:"; printf '%s\n' "$out" "--- without the marker:" "$out2" | sed 's/^/       /'
   fi
 
   unset CRON_PROBE_GH CRON_PROBE_POLL_TRIES CRON_PROBE_POLL_SLEEP

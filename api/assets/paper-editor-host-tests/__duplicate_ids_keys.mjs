@@ -4,6 +4,7 @@ import { createRequire } from "node:module";
 import { execFileSync } from "node:child_process";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { assertBrowserAllowed } from "../paper-editor/hosts/no-browser.mjs";
 import { exitRig, skip, tally } from "../paper-editor/src/__rig.mjs";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -29,6 +30,7 @@ function asset(commit, name) {
 }
 
 function playwright() {
+  assertBrowserAllowed();
   const common = execFileSync("git", ["rev-parse", "--path-format=absolute", "--git-common-dir"], { cwd: REPO, encoding: "utf8" }).trim();
   try {
     return createRequire(join(dirname(common), "js", "package.json"))("playwright");

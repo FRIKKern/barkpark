@@ -7,7 +7,7 @@
 #   CONDITIONAL  paths-filtered push arm — owed-ness depends on the commit
 .github/workflows/architecture.yml	CONDITIONAL
 .github/workflows/astro-finder-drift.yml	CONDITIONAL
-.github/workflows/astro-finder-render-smoke.yml	ALWAYS
+.github/workflows/astro-finder-render-smoke.yml	CONDITIONAL
 .github/workflows/astro-search-finder-test.yml	CONDITIONAL
 .github/workflows/barkui.yml	ALWAYS
 .github/workflows/bp-graph-drift.yml	CONDITIONAL
@@ -22,7 +22,6 @@
 .github/workflows/deploy.yml	CONDITIONAL
 .github/workflows/doc-gates.yml	CONDITIONAL
 .github/workflows/elixir.yml	ALWAYS
-.github/workflows/engine-release.yml	CONDITIONAL
 .github/workflows/gh-retry-selftest.yml	CONDITIONAL
 .github/workflows/go-format.yml	CONDITIONAL
 .github/workflows/go-tests.yml	CONDITIONAL
@@ -36,9 +35,9 @@
 .github/workflows/paper-editor.yml	CONDITIONAL
 .github/workflows/paper-rig.yml	CONDITIONAL
 .github/workflows/pdrender-wasm.yml	CONDITIONAL
-.github/workflows/pipefail-sigpipe-scan.yml	ALWAYS
+.github/workflows/pipefail-sigpipe-scan.yml	CONDITIONAL
 .github/workflows/plugin-node.yml	CONDITIONAL
-.github/workflows/posix-vacuous-green-census.yml	ALWAYS
+.github/workflows/posix-vacuous-green-census.yml	CONDITIONAL
 .github/workflows/pr-meta.yml	ALWAYS
 .github/workflows/release-artifact.yml	CONDITIONAL
 .github/workflows/required-checks-drift.yml	CONDITIONAL
@@ -51,11 +50,11 @@
 .github/workflows/security.yml	CONDITIONAL
 .github/workflows/sheet-grid-js.yml	CONDITIONAL
 .github/workflows/shell-harnesses.yml	CONDITIONAL
-.github/workflows/studio-browser.yml	ALWAYS
+.github/workflows/studio-browser.yml	CONDITIONAL
 .github/workflows/studio-instrument-selftests.yml	CONDITIONAL
 .github/workflows/studio-journey-smoke.yml	CONDITIONAL
-.github/workflows/studio-scrim-threshold.yml	ALWAYS
-.github/workflows/studio-tui.yml	ALWAYS
+.github/workflows/studio-scrim-threshold.yml	CONDITIONAL
+.github/workflows/studio-tui.yml	CONDITIONAL
 .github/workflows/task-lease-renew.yml	ALWAYS
 .github/workflows/taskboard-drive.yml	CONDITIONAL
 .github/workflows/twoslash.yml	CONDITIONAL

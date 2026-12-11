@@ -963,6 +963,10 @@ jobs:
         if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
         run: bash scripts/run-instrument.sh ci-apt-dns-fallback-selftest -- bash scripts/ci-apt-dns-fallback.test.sh
 
+      - name: ci-apt-ubuntu-archive.sh self-test (no network, no sudo, no apt)
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
+        run: bash scripts/run-instrument.sh ci-apt-ubuntu-archive-selftest -- bash scripts/ci-apt-ubuntu-archive.test.sh
+
       # ── the two harnesses the census could not see, riding the same job ───
       # task-13bfa649df851d5f. `scripts/pr-required.sh` is the instrument every
       # lane in this campaign runs before merging anything — 766 lines, 33 arms,
@@ -2012,6 +2016,9 @@ jobs:
             echo "apt-get update attempt ${i}/3 failed — an index this install does not use may be broken; continuing"
             sleep 5
           done
+          # A VM that booted with no Ubuntu archive source gets one named
+          # (scripts/ci-apt-ubuntu-archive.sh, #36553). It never reds the step.
+          bash scripts/ci-apt-ubuntu-archive.sh libxml2-utils
           installed=0
           for i in 1 2 3; do
             if sudo apt-get install -y libxml2-utils; then installed=1; break; fi
