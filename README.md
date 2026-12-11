@@ -63,7 +63,7 @@ Paper URLs. Keep the admin token local.
 
 </details>
 
-[Quickstart guide](docs/setup/QUICKSTART.md) · [Self-host guide](docs/setup/SELF-HOST.md) · [Barkpark Cloud](docs/setup/CLOUD-QUICKSTART.md)
+[Quickstart guide](docs/setup/QUICKSTART.md) · [Self-host guide](docs/setup/SELF-HOST-VPS.md) · [Barkpark Cloud](docs/setup/CLOUD-QUICKSTART.md)
 
 [![Deploy with Barkpark](https://barkpark.cloud/button.svg)](https://barkpark.cloud/new?template=blog-starter) opens the hosted blog starter setup ([Deploy guide](docs/setup/DEPLOY-WITH-BARKPARK.md)).
 
