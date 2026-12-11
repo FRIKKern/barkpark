@@ -8,6 +8,13 @@ permissions:
   actions: write
   pull-requests: read
 
+# A newer push to the same PR starts a newer sweep, which re-reads the live head
+# and cancels everything the older sweep would have. So the older sweep is
+# superseded too. pull_request only, so no main run is in this group.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
 jobs:
   sweep:
     name: Cancel superseded PR runs
