@@ -153,6 +153,11 @@ case "$mode" in
       }
       FNR == 1 { if (cur != "") { cur = "" } }
       {
+        # GitHub joins a job log from chunks, and each chunk can open with a
+        # UTF-8 byte-order mark, mid-file. A BOM glued to a stamp read as year
+        # 0 and gave one module 7991794800 s and the next minus that.
+        sub(/^\357\273\277/, "")
+        if ($1 !~ /^[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]T/) next
         line = $0
         stamp = $1
         rest = substr(line, length(stamp) + 2)
