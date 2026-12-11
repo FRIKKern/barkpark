@@ -72,3 +72,24 @@ func TestSetupAgentInstallDryRun(t *testing.T) {
 		t.Fatalf("dry run output:\n%s", out)
 	}
 }
+
+// --env (both spellings, repeatable) reaches the plist; print hides a
+// secret-looking value and refuses a malformed one.
+func TestSetupAgentPrintEnv(t *testing.T) {
+	out, errOut, code := runSetupAgentHuman(t, globals{}, []string{
+		"agent", "print", "--api-dir", "/srv/barkpark/api",
+		"--env", "PGPORT=55486", "--env=PGPASSWORD=hunter2",
+	})
+	if code != exitOK {
+		t.Fatalf("exit %d, stderr %q", code, errOut)
+	}
+	if !strings.Contains(out, "<key>PGPORT</key>") || !strings.Contains(out, "<string>55486</string>") {
+		t.Fatalf("PGPORT missing:\n%s", out)
+	}
+	if strings.Contains(out, "hunter2") || !strings.Contains(out, "<key>PGPASSWORD</key>") {
+		t.Fatalf("password shown or key missing:\n%s", out)
+	}
+	if _, _, code := runSetupAgentHuman(t, globals{}, []string{"agent", "print", "--env", "NOEQUALS"}); code != exitUsage {
+		t.Fatalf("malformed --env: exit %d, want %d", code, exitUsage)
+	}
+}

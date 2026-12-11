@@ -6,7 +6,9 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
+	"time"
 )
 
 func readOrEmpty(t *testing.T, p string) string {
@@ -233,5 +235,161 @@ func mustWrite(t *testing.T, w *Writer, s string) {
 	t.Helper()
 	if _, err := w.Write([]byte(s)); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// fakeClock makes the retry wait testable without sleeping.
+type fakeClock struct{ t time.Time }
+
+func (c *fakeClock) now() time.Time          { return c.t }
+func (c *fakeClock) advance(d time.Duration) { c.t = c.t.Add(d) }
+
+func openForFailure(t *testing.T, p string, maxBytes int64, keep int) (*Writer, *fakeClock, *bytes.Buffer) {
+	t.Helper()
+	w, err := Open(p, maxBytes, keep)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { w.Close() })
+	clk := &fakeClock{t: time.Date(2026, 12, 11, 12, 0, 0, 0, time.UTC)}
+	var notes bytes.Buffer
+	w.now, w.notices = clk.now, &notes
+	return w, clk, &notes
+}
+
+// writeNoFail is what os/exec's copy goroutine sees: every write must report
+// the whole buffer and no error, or the server's pipe breaks.
+func writeNoFail(t *testing.T, w *Writer, s string) {
+	t.Helper()
+	n, err := w.Write([]byte(s))
+	if err != nil || n != len(s) {
+		t.Fatalf("Write(%q) = %d, %v; want %d, nil", s, n, err, len(s))
+	}
+}
+
+// The log folder turns read-only mid-run: the rotation it needs fails, the
+// bytes are dropped without an error, and once the folder is writable again
+// the next write (after the retry wait) rotates and logging resumes.
+func TestWriterReadOnlyFolderDropsThenResumes(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root ignores folder permissions")
+	}
+	dir := filepath.Join(t.TempDir(), "logs")
+	p := filepath.Join(dir, "server.log")
+	w, clk, notes := openForFailure(t, p, 100, 2)
+
+	writeNoFail(t, w, strings.Repeat("a", 59)+"\n")
+	if err := os.Chmod(dir, 0o500); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.Chmod(dir, 0o700) })
+
+	writeNoFail(t, w, strings.Repeat("b", 59)+"\n") // needs a rotation: refused
+	writeNoFail(t, w, strings.Repeat("c", 59)+"\n") // inside the retry wait: dropped untried
+	clk.advance(retryEvery)
+	writeNoFail(t, w, strings.Repeat("d", 59)+"\n") // retried, still refused
+	if strings.Count(notes.String(), "cannot write") != 1 {
+		t.Fatalf("want exactly one failure note, got:\n%s", notes)
+	}
+
+	if err := os.Chmod(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	writeNoFail(t, w, "too soon\n") // the wait from the last refusal still runs
+	clk.advance(retryEvery)
+	back := strings.Repeat("e", 59) + "\n" // needs the rotation that failed before
+	writeNoFail(t, w, back)
+
+	if got := readOrEmpty(t, p+".1"); got != strings.Repeat("a", 59)+"\n" {
+		t.Fatalf(".1 = %q, want the line from before the failure", got)
+	}
+	if got := readOrEmpty(t, p); got != back {
+		t.Fatalf("live = %q, want only the line after recovery", got)
+	}
+	if !strings.Contains(notes.String(), "writable again; 189 bytes were dropped") {
+		t.Fatalf("no recovery note with the dropped count:\n%s", notes)
+	}
+}
+
+// A rename that fails during rotation leaves the live file open (not nil, not
+// closed); the write is dropped, and the next attempt after the wait rotates.
+func TestWriterFailedRenameRecovers(t *testing.T) {
+	p := filepath.Join(t.TempDir(), "server.log")
+	w, clk, notes := openForFailure(t, p, 10, 2)
+	writeNoFail(t, w, "aaaaaaaa\n")
+
+	fail := true
+	rename = func(from, to string) error {
+		if fail {
+			return &os.LinkError{Op: "rename", Old: from, New: to, Err: syscall.EIO}
+		}
+		return os.Rename(from, to)
+	}
+	t.Cleanup(func() { rename = os.Rename })
+
+	writeNoFail(t, w, "bbbb\n")
+	if w.f == nil {
+		t.Fatal("live file left closed after a failed rotation")
+	}
+	if got := readOrEmpty(t, p); got != "aaaaaaaa\n" {
+		t.Fatalf("live = %q; the dropped write must not push it past the cap", got)
+	}
+
+	fail = false
+	clk.advance(retryEvery)
+	writeNoFail(t, w, "cccc\n")
+	if got := readOrEmpty(t, p+".1"); got != "aaaaaaaa\n" {
+		t.Fatalf(".1 = %q", got)
+	}
+	if got := readOrEmpty(t, p); got != "cccc\n" {
+		t.Fatalf("live = %q, want the write after recovery", got)
+	}
+	if !strings.Contains(notes.String(), "input/output error") || !strings.Contains(notes.String(), "writable again; 5 bytes") {
+		t.Fatalf("notes:\n%s", notes)
+	}
+}
+
+// A write error on the open file (a full disk looks like this) drops the
+// rest, closes the file, and a later write reopens it.
+func TestWriterWriteErrorReopens(t *testing.T) {
+	p := filepath.Join(t.TempDir(), "server.log")
+	w, clk, _ := openForFailure(t, p, 1000, 1)
+	writeNoFail(t, w, "one\n")
+	w.f.Close() // the next f.Write fails, as with ENOSPC
+	writeNoFail(t, w, "lost\n")
+	if w.f != nil {
+		t.Fatal("failed file not let go")
+	}
+	clk.advance(retryEvery)
+	writeNoFail(t, w, "two\n")
+	if got := readOrEmpty(t, p); got != "one\ntwo\n" {
+		t.Fatalf("live = %q", got)
+	}
+}
+
+// Notes are rate-limited: a failure that flaps within noteEvery is noted once.
+func TestWriterNotesAtMostOncePerMinute(t *testing.T) {
+	p := filepath.Join(t.TempDir(), "server.log")
+	w, clk, notes := openForFailure(t, p, 1000, 1)
+	for i := 0; i < 5; i++ {
+		w.f.Close()
+		writeNoFail(t, w, "x\n") // fails
+		clk.advance(retryEvery)
+		writeNoFail(t, w, "y\n") // recovers
+	}
+	if n := strings.Count(notes.String(), "cannot write"); n != 1 {
+		t.Fatalf("%d failure notes in 5 s, want 1:\n%s", n, notes)
+	}
+}
+
+// After Close, a straggling write (a watcher still on the pipe) is dropped
+// without an error.
+func TestWriterWriteAfterCloseIsQuiet(t *testing.T) {
+	p := filepath.Join(t.TempDir(), "server.log")
+	w, _, notes := openForFailure(t, p, 1000, 1)
+	w.Close()
+	writeNoFail(t, w, "late\n")
+	if notes.Len() != 0 || readOrEmpty(t, p) != "" {
+		t.Fatalf("closed writer wrote or noted: %q / %q", readOrEmpty(t, p), notes)
 	}
 }

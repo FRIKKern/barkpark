@@ -33,24 +33,31 @@ import (
 //
 // StandardOutPath still exists, pointed at a separate small file that only
 // catches bp's own output before the writer is open (a bad flag, a missing
-// api dir); `run` cuts it back at each start, so a crash loop is bounded too.
+// api dir) and the writer's notes when it has to drop output; `run` moves it
+// aside at each start once it passes launchdLogMax, before it even reads its
+// flags, so a crash loop is bounded too.
 
 // DefaultAgentLabel is the launchd label bp installs under.
 const DefaultAgentLabel = "dev.barkpark.server"
 
-// launchdLogMax bounds the launchd-owned file (bp's own startup errors only).
-const launchdLogMax = 1 << 20
+// launchdLogMax bounds the launchd-owned file (bp's own startup errors only):
+// past it, the file moves to .1 at the next start, so it takes at most 2 × this.
+const launchdLogMax = 2 << 20
+
+// plistMarker is in every plist bp writes; install keeps a .bak of one without it.
+const plistMarker = "Written by bp setup agent"
 
 // AgentConfig is everything the plist and the supervisor need.
 type AgentConfig struct {
-	Label   string // launchd label, e.g. dev.barkpark.server
-	BPPath  string // absolute path of the bp binary launchd runs
-	APIDir  string // the checkout's api/ directory (mix runs here)
-	LogFile string // the rotating server log
-	MaxMB   int    // cap per file, MB
-	Keep    int    // old files kept
-	Port    int    // PORT for Phoenix
-	PATH    string // PATH for launchd's minimal environment (mix, erl, git)
+	Label   string   // launchd label, e.g. dev.barkpark.server
+	BPPath  string   // absolute path of the bp binary launchd runs
+	APIDir  string   // the checkout's api/ directory (mix runs here)
+	LogFile string   // the rotating server log
+	MaxMB   int      // cap per file, MB
+	Keep    int      // old files kept
+	Port    int      // PORT for Phoenix
+	PATH    string   // PATH for launchd's minimal environment (mix, erl, git)
+	Env     []string // extra KEY=VALUE for the server (--env), e.g. PGPORT
 }
 
 // DefaultAgentConfig fills the defaults: the running bp, the checkout found
@@ -105,7 +112,53 @@ func (c AgentConfig) Validate() error {
 	if c.Port < 1 || c.Port > 65535 {
 		return fmt.Errorf("--port must be 1–65535, got %d", c.Port)
 	}
+	for _, kv := range c.Env {
+		k, _, ok := strings.Cut(kv, "=")
+		if !ok || !envKeyRE.MatchString(k) {
+			return fmt.Errorf("--env %s: want KEY=VALUE with KEY of letters, digits and _", redactEnv(kv))
+		}
+		if k == "PORT" {
+			return errors.New("--env PORT: use --port")
+		}
+	}
 	return nil
+}
+
+var envKeyRE = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
+
+// secretKeyRE and secretURLRE spot values not to print back: a key that
+// names a secret, or a URL with a password in it (postgres://u:pw@host).
+var (
+	secretKeyRE = regexp.MustCompile(`(?i)secret|token|pass|pwd|key|credential|auth|private|cookie|salt|dsn|_url$`)
+	secretURLRE = regexp.MustCompile(`://[^/@\s]*:[^/@\s]*@`)
+)
+
+// redactEnv returns KEY=VALUE with the value hidden when it looks secret.
+func redactEnv(kv string) string {
+	k, v, _ := strings.Cut(kv, "=")
+	if secretKeyRE.MatchString(k) || secretURLRE.MatchString(v) {
+		return k + "=(hidden)"
+	}
+	return kv
+}
+
+// envPairs is the plist's EnvironmentVariables in order: MIX_ENV, PATH, then
+// --env, a later one replacing an earlier one with the same key.
+func (c AgentConfig) envPairs() [][2]string {
+	pairs := [][2]string{{"MIX_ENV", "dev"}, {"PATH", c.PATH}}
+	for _, kv := range c.Env {
+		k, v, _ := strings.Cut(kv, "=")
+		replaced := false
+		for i := range pairs {
+			if pairs[i][0] == k {
+				pairs[i][1], replaced = v, true
+			}
+		}
+		if !replaced {
+			pairs = append(pairs, [2]string{k, v})
+		}
+	}
+	return pairs
 }
 
 // RunArgs is the argv launchd runs: bp setup agent run with every setting
@@ -124,7 +177,7 @@ func (c AgentConfig) RunArgs() []string {
 var plistTmpl = template.Must(template.New("plist").Funcs(template.FuncMap{"x": xmlEscape}).Parse(
 	`<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-<!-- Written by bp setup agent install. The server log rotates inside bp
+<!-- {{.Marker}} install. The server log rotates inside bp
      ({{.MaxMB}} MB × {{.Files}} files); StandardOutPath only catches bp's own startup errors. -->
 <plist version="1.0">
 <dict>
@@ -140,10 +193,10 @@ var plistTmpl = template.Must(template.New("plist").Funcs(template.FuncMap{"x": 
 	<string>{{x .APIDir}}</string>
 	<key>EnvironmentVariables</key>
 	<dict>
-		<key>MIX_ENV</key>
-		<string>dev</string>
-		<key>PATH</key>
-		<string>{{x .PATH}}</string>
+{{- range .Env}}
+		<key>{{x (index . 0)}}</key>
+		<string>{{x (index . 1)}}</string>
+{{- end}}
 	</dict>
 	<key>RunAtLoad</key>
 	<true/>
@@ -159,17 +212,31 @@ var plistTmpl = template.Must(template.New("plist").Funcs(template.FuncMap{"x": 
 </plist>
 `))
 
-// RenderPlist returns the launchd plist for c.
-func RenderPlist(c AgentConfig) ([]byte, error) {
+// RenderPlist returns the launchd plist for c, as written to disk.
+func RenderPlist(c AgentConfig) ([]byte, error) { return renderPlist(c, false) }
+
+// RenderPlistForDisplay is RenderPlist with secret-looking --env values
+// hidden, for print and --dry-run.
+func RenderPlistForDisplay(c AgentConfig) ([]byte, error) { return renderPlist(c, true) }
+
+func renderPlist(c AgentConfig, redact bool) ([]byte, error) {
 	if err := c.Validate(); err != nil {
 		return nil, err
 	}
+	env := c.envPairs()
+	if redact {
+		for i := range env {
+			k, v, _ := strings.Cut(redactEnv(env[i][0]+"="+env[i][1]), "=")
+			env[i] = [2]string{k, v}
+		}
+	}
 	var buf bytes.Buffer
 	err := plistTmpl.Execute(&buf, map[string]any{
+		"Marker":     plistMarker,
 		"Label":      c.Label,
 		"Args":       c.RunArgs(),
 		"APIDir":     c.APIDir,
-		"PATH":       c.PATH,
+		"Env":        env,
 		"LaunchdLog": c.LaunchdLogPath(),
 		"MaxMB":      c.MaxMB,
 		"Files":      c.Keep + 1,
@@ -207,10 +274,30 @@ func AgentPlistPath(label string) (string, error) {
 	return filepath.Join(home, "Library", "LaunchAgents", label+".plist"), nil
 }
 
+// Seams for tests: install never runs launchctl or sleeps in a unit test.
+var (
+	agentGOOS = runtime.GOOS
+	launchctl = func(args ...string) ([]byte, error) {
+		return exec.Command("launchctl", args...).CombinedOutput()
+	}
+	sleep = time.Sleep
+)
+
+// bootstrapWaits is the backoff between bootstrap attempts after a bootout:
+// launchd returns "Bootstrap failed: 5: Input/output error" while the old job
+// is still stopping, and BEAM takes seconds to stop.
+var bootstrapWaits = []time.Duration{500 * time.Millisecond, time.Second, 2 * time.Second, 3 * time.Second, 4 * time.Second}
+
+// guiHint is added to a bootstrap failure: the gui/<uid> domain only exists
+// while the user is logged in at the Mac's screen.
+const guiHint = "launchctl's gui/<uid> domain exists only while this user is logged in at the Mac's screen " +
+	"(an ssh session alone has none). Log in once on the Mac, or turn on automatic login, then run install again"
+
 // InstallAgent writes the plist and (re)loads it into the user's launchd
 // domain: bootout of any job already under the label, then bootstrap. macOS only.
+// A plist at the same path that bp did not write is kept as <label>.plist.bak.
 func InstallAgent(w io.Writer, c AgentConfig) error {
-	if runtime.GOOS != "darwin" {
+	if agentGOOS != "darwin" {
 		return errors.New("bp setup agent install needs macOS launchd; on Linux run `bp setup agent run` under systemd --user")
 	}
 	body, err := RenderPlist(c)
@@ -230,26 +317,102 @@ func InstallAgent(w io.Writer, c AgentConfig) error {
 	if err := os.MkdirAll(filepath.Dir(c.LogFile), 0o700); err != nil {
 		return err
 	}
-	if err := os.WriteFile(plistPath, body, 0o644); err != nil {
+	if bak, err := backUpForeignPlist(plistPath); err != nil {
+		return err
+	} else if bak != "" {
+		fmt.Fprintf(w, ">> %s was not written by bp; kept it as %s (compare its EnvironmentVariables with --env)\n", plistPath, bak)
+	}
+	// 0600: --env can carry a database URL. launchd only refuses a plist
+	// others can write.
+	if err := os.WriteFile(plistPath, body, 0o600); err != nil {
+		return err
+	}
+	if err := os.Chmod(plistPath, 0o600); err != nil {
 		return err
 	}
 	fmt.Fprintf(w, ">> Wrote %s\n", plistPath)
+	if len(c.Env) > 0 {
+		shown := make([]string, len(c.Env))
+		for i, kv := range c.Env {
+			shown[i] = redactEnv(kv)
+		}
+		fmt.Fprintf(w, ">> Server environment adds: %s\n", strings.Join(shown, " "))
+	}
 
 	domain := "gui/" + strconv.Itoa(os.Getuid())
 	// A job already loaded under this label must go first, or bootstrap fails
 	// with "service already loaded". Not loaded is fine.
-	_ = exec.Command("launchctl", "bootout", domain+"/"+c.Label).Run()
-	if out, err := exec.Command("launchctl", "bootstrap", domain, plistPath).CombinedOutput(); err != nil {
-		return fmt.Errorf("launchctl bootstrap %s %s: %v: %s", domain, plistPath, err, strings.TrimSpace(string(out)))
+	_, bootErr := launchctl("bootout", domain+"/"+c.Label)
+	waits := bootstrapWaits
+	if bootErr != nil {
+		waits = nil // nothing was stopping, so a failure is not the race
+	}
+	for i := 0; ; i++ {
+		out, err := launchctl("bootstrap", domain, plistPath)
+		if err == nil {
+			break
+		}
+		if i < len(waits) {
+			sleep(waits[i])
+			continue
+		}
+		return fmt.Errorf("launchctl bootstrap %s %s: %v: %s\n%s", domain, plistPath, err, strings.TrimSpace(string(out)), guiHint)
 	}
 	fmt.Fprintf(w, ">> Loaded %s/%s — server log %s (at most %d MB on disk)\n",
 		domain, c.Label, c.LogFile, c.MaxDiskBytes()>>20)
 	return nil
 }
 
+// backUpForeignPlist renames a plist at path that lacks bp's marker to
+// path.bak (path.bak.2, … if taken) and returns the new name; "" when there
+// was nothing to keep. The .bak name does not end in .plist, so launchd
+// ignores it.
+func backUpForeignPlist(path string) (string, error) {
+	old, err := os.ReadFile(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return "", nil
+	}
+	if err != nil {
+		return "", err
+	}
+	if bytes.Contains(old, []byte(plistMarker)) {
+		return "", nil
+	}
+	bak := path + ".bak"
+	for i := 2; ; i++ {
+		if _, err := os.Lstat(bak); errors.Is(err, os.ErrNotExist) {
+			break
+		}
+		bak = path + ".bak." + strconv.Itoa(i)
+	}
+	if err := os.Rename(path, bak); err != nil {
+		return "", fmt.Errorf("keep the existing %s: %w", path, err)
+	}
+	return bak, nil
+}
+
+// CapLaunchdLog moves the launchd-owned file aside once it passes
+// launchdLogMax. `run` calls it first, before parsing its flags, so even a
+// plist with a bad flag that fails every 10 s cannot grow it without bound.
+// It reads --log-file loosely from args to find the folder; else the default.
+func CapLaunchdLog(args []string) {
+	logFile := filepath.Join(barkparkHome(), "barkpark-server.log")
+	for i, a := range args {
+		if v, ok := strings.CutPrefix(a, "--log-file="); ok {
+			logFile = v
+		} else if a == "--log-file" && i+1 < len(args) {
+			logFile = args[i+1]
+		}
+	}
+	if abs, err := filepath.Abs(logFile); err == nil {
+		logFile = abs
+	}
+	_ = logrotate.RotateIfOver(AgentConfig{LogFile: logFile}.LaunchdLogPath(), launchdLogMax, 1)
+}
+
 // RunAgent is `bp setup agent run`: start mix phx.server in c.APIDir with its
-// output through a rotating writer, pass SIGTERM/SIGINT on to it (launchd's
-// stop), and return when it exits so KeepAlive can restart it.
+// output through a rotating writer, stop it with SIGTERM on SIGTERM (launchd's
+// stop) or SIGINT (Ctrl-C), and return when it exits so KeepAlive can restart it.
 func RunAgent(c AgentConfig) error {
 	if err := c.Validate(); err != nil {
 		return err
@@ -257,10 +420,12 @@ func RunAgent(c AgentConfig) error {
 	sigs := make(chan os.Signal, 1)
 	signal.Notify(sigs, os.Interrupt, syscall.SIGTERM)
 	defer signal.Stop(sigs)
-	env := []string{"PORT=" + strconv.Itoa(c.Port)}
+	var env []string
 	if os.Getenv("MIX_ENV") == "" {
 		env = append(env, "MIX_ENV=dev")
 	}
+	env = append(env, c.Env...)
+	env = append(env, "PORT="+strconv.Itoa(c.Port))
 	return runSupervised(c, []string{"mix", "phx.server"}, env, sigs)
 }
 
@@ -295,8 +460,10 @@ func runSupervised(c AgentConfig, argv, env []string, sigs <-chan os.Signal) err
 	select {
 	case err = <-done:
 	case s := <-sigs:
-		fmt.Fprintf(w, "%s bp setup agent: %v received, stopping pid %d\n", stamp(), s, cmd.Process.Pid)
-		_ = cmd.Process.Signal(s)
+		// Always SIGTERM: to BEAM, SIGINT opens the break menu instead of
+		// stopping, so a Ctrl-C in a manual run would leave it hanging.
+		fmt.Fprintf(w, "%s bp setup agent: %v received, sending SIGTERM to pid %d\n", stamp(), s, cmd.Process.Pid)
+		_ = cmd.Process.Signal(syscall.SIGTERM)
 		err = <-done
 	}
 	fmt.Fprintf(w, "%s bp setup agent: server exited: %v\n", stamp(), exitText(err))
