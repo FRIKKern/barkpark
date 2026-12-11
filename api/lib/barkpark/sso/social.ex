@@ -263,8 +263,13 @@ defmodule Barkpark.Sso.Social do
 
       _ ->
         random = Base.encode16(:crypto.strong_rand_bytes(32))
-        {:ok, user} = Accounts.register_user(%{email: email, password: random})
-        {:ok, Accounts.confirm_provisioned_user(user)}
+
+        # The provider's address must pass the same rule as any registration;
+        # one it refuses is a sign-in failure (a 4xx), never a crash.
+        case Accounts.register_user(%{email: email, password: random}) do
+          {:ok, user} -> {:ok, Accounts.confirm_provisioned_user(user)}
+          {:error, %Ecto.Changeset{}} -> {:error, :email_not_accepted}
+        end
     end
   end
 end

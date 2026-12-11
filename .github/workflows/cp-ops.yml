@@ -22,11 +22,13 @@ on:
           - guerrilla-logs-grep
           - guerrilla-db-probe
           - guerrilla-operator-inventory
+          - guerrilla-agent-health-token
           - cloud-admin-token-match
           - cp-set-platform-admin-ids
           - fleet-bundle-import-inventory
           - fleet-list-cloud-admin-token
           - fleet-list-cloud-admin-token-plan
+          - fleet-operator-route-usage
           - site-runtime-install
           - site-artifact-fetch
           - box-logs

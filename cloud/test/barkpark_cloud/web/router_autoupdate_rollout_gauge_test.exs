@@ -91,8 +91,8 @@ defmodule BarkparkCloud.Web.RouterAutoupdateRolloutGaugeTest do
   ]
 
   setup do
-    prior = Application.get_env(:barkpark_cloud, :platform_admin_emails, [])
-    on_exit(fn -> Application.put_env(:barkpark_cloud, :platform_admin_emails, prior) end)
+    prior = Application.get_env(:barkpark_cloud, :platform_admin_user_ids, [])
+    on_exit(fn -> Application.put_env(:barkpark_cloud, :platform_admin_user_ids, prior) end)
     :ok
   end
 
@@ -116,7 +116,7 @@ defmodule BarkparkCloud.Web.RouterAutoupdateRolloutGaugeTest do
 
   defp operator_session do
     user = user_fixture()
-    Application.put_env(:barkpark_cloud, :platform_admin_emails, [user.email])
+    Application.put_env(:barkpark_cloud, :platform_admin_user_ids, [user.id])
     {:ok, token} = Accounts.create_user_session_token(user)
     token
   end

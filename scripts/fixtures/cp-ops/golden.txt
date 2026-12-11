@@ -222,6 +222,60 @@ bash -c "$(cat)" guerrilla-operator-inventory
 operator_token_ids_armed=yes
 host_turns_14d=2
 === exit 0
+=== case guerrilla-agent-health-token/ok: op=guerrilla-agent-health-token [NEEDLE=$(ignored)] [UNIT=x;id]
+>>> ssh argc=8
+--- argv[0]
+-i
+--- argv[1]
+/tmp/deploy_key
+--- argv[2]
+-o
+--- argv[3]
+StrictHostKeyChecking=yes
+--- argv[4]
+-o
+--- argv[5]
+UserKnownHostsFile=deploy/known_hosts
+--- argv[6]
+root@guerrilla.example.invalid
+--- argv[7]
+
+      set -uo pipefail
+      S=/opt/barkpark/api/start.sh
+      F=/etc/barkpark/agent.health.token
+      # As the provisioner (warmpool.go agentInstallStep): the mint opens its
+      # temp file before it chmods it 0600, and a reader that opens it in that
+      # gap under root default umask (0644) keeps a descriptor to the token.
+      umask 077
+      if ! grep -Eq "^  agent-health-token\)$" "$S"; then
+        echo "REFUSED: $S has no agent-health-token arm (the checkout predates gh-36474); self-update guerrilla first. Nothing changed."
+        exit 1
+      fi
+      rc=0
+      out=$("$S" agent-health-token --file "$F" 2>&1) || rc=$?
+      shown=0; held=0
+      while IFS= read -r l; do
+        if [[ "$l" =~ ^Agent\ health\ token\ id:\ [0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$ ]] \
+          || [[ "$l" =~ ^Earlier\ agent\ health\ tokens\ revoked:\ [0-9]+\.$ ]]; then
+          echo "$l"; shown=$((shown + 1))
+        elif [ -n "$l" ]; then
+          held=$((held + 1))
+        fi
+      done <<< "$out"
+      unset out
+      echo "mint: exit $rc; $shown line(s) shown, $held other line(s) withheld"
+      [ "$rc" -eq 0 ] && [ "$shown" -eq 2 ] || { echo "MINT-FAILED: barkpark-agent not restarted"; exit 1; }
+      [ -s "$F" ] && [ "$(stat -c %a "$F")" = 600 ] || { echo "FILE-CHECK-FAILED: $F missing, empty or not 0600"; exit 1; }
+      echo "file: $F present, mode 600"
+      systemctl restart barkpark-agent || { echo "RESTART-FAILED: barkpark-agent"; exit 1; }
+      sleep 5
+      echo "barkpark-agent: $(systemctl is-active barkpark-agent 2>/dev/null)"
+      n=$(journalctl -u barkpark-agent --since "-1 min" --no-pager -o cat 2>/dev/null | grep -c "^barkpark-agent: health token \(read from\|from --health-token\)") || n=0
+      echo "agent startup lines naming a health token source in the last minute: $n"
+      echo guerrilla-agent-health-token complete
+    
+--- stdin: 0 bytes
+=== exit 0
 === case cloud-admin-token-match/yes: op=cloud-admin-token-match [NEEDLE=$(ignored)] [UNIT=x;id]
 cloud_holds_labelled_admin_row=yes
 --- side channel: the stub ssh's report (the arm itself prints none of it)
@@ -726,8 +780,8 @@ root@cp.example.invalid
       cat > /tmp/site-runtime-install.sh
       KEY=/root/.ssh/barkpark_indx
       [ -f "$KEY" ] || { echo 'warm-pool key missing on CP'; exit 1; }
-      scp -i "$KEY" -o StrictHostKeyChecking=accept-new /tmp/site-runtime-install.sh root@10.0.0.7:/tmp/
-      ssh -i "$KEY" -o StrictHostKeyChecking=accept-new root@10.0.0.7 'bash /tmp/site-runtime-install.sh'
+      scp -i "$KEY" -o StrictHostKeyChecking=accept-new -o UserKnownHostsFile=/root/.ssh/known_hosts -o UpdateHostKeys=no /tmp/site-runtime-install.sh root@10.0.0.7:/tmp/
+      ssh -i "$KEY" -o StrictHostKeyChecking=accept-new -o UserKnownHostsFile=/root/.ssh/known_hosts -o UpdateHostKeys=no root@10.0.0.7 'bash /tmp/site-runtime-install.sh'
     
 --- stdin: deploy/site-runtime-install.sh (byte-identical)
 === exit 0
@@ -755,7 +809,7 @@ root@cp.example.invalid
       set -euo pipefail
       KEY=/root/.ssh/barkpark_indx
       [ -f "$KEY" ] || { echo 'warm-pool key missing on CP'; exit 1; }
-      ssh -i "$KEY" -o StrictHostKeyChecking=accept-new root@10.0.0.7 '
+      ssh -i "$KEY" -o StrictHostKeyChecking=accept-new -o UserKnownHostsFile=/root/.ssh/known_hosts -o UpdateHostKeys=no root@10.0.0.7 '
         set -euo pipefail
         DEST=/var/lib/barkpark-builder/uploads/site.web
         rm -rf "$DEST" "$DEST.tmp" && mkdir -p "$DEST.tmp"
@@ -793,7 +847,7 @@ root@cp.example.invalid
       set -euo pipefail
       KEY=/root/.ssh/barkpark_indx
       [ -f "$KEY" ] || { echo 'warm-pool key missing on CP'; exit 1; }
-      ssh -i "$KEY" -o StrictHostKeyChecking=accept-new root@10.0.0.7         'journalctl -u barkpark-runtime -n 100 --no-pager'
+      ssh -i "$KEY" -o StrictHostKeyChecking=accept-new -o UserKnownHostsFile=/root/.ssh/known_hosts -o UpdateHostKeys=no root@10.0.0.7         'journalctl -u barkpark-runtime -n 100 --no-pager'
     
 --- stdin: 0 bytes
 === exit 0
@@ -820,7 +874,7 @@ root@cp.example.invalid
 
       set -euo pipefail
       KEY=/root/.ssh/barkpark_indx
-      ssh -i "$KEY" -o StrictHostKeyChecking=accept-new root@10.0.0.7         'ls /var/log/barkpark-builder/ && tail -n 200 /var/log/barkpark-builder/build-1.log 2>/dev/null || echo FILE-MISSING'
+      ssh -i "$KEY" -o StrictHostKeyChecking=accept-new -o UserKnownHostsFile=/root/.ssh/known_hosts -o UpdateHostKeys=no root@10.0.0.7         'ls /var/log/barkpark-builder/ && tail -n 200 /var/log/barkpark-builder/build-1.log 2>/dev/null || echo FILE-MISSING'
     
 --- stdin: 0 bytes
 === exit 0
@@ -847,7 +901,7 @@ root@cp.example.invalid
 
       set -euo pipefail
       KEY=/root/.ssh/barkpark_indx
-      ssh -i "$KEY" -o StrictHostKeyChecking=accept-new root@10.0.0.7 '
+      ssh -i "$KEY" -o StrictHostKeyChecking=accept-new -o UserKnownHostsFile=/root/.ssh/known_hosts -o UpdateHostKeys=no root@10.0.0.7 '
         set -euo pipefail
         CF=/etc/caddy/Caddyfile
         cp -a "$CF" "$CF.pre-repair.$(date +%s)"
@@ -893,7 +947,7 @@ root@cp.example.invalid
 --- argv[7]
 
       KEY=/root/.ssh/barkpark_indx
-      ssh -i "$KEY" -o StrictHostKeyChecking=accept-new root@10.0.0.7 '
+      ssh -i "$KEY" -o StrictHostKeyChecking=accept-new -o UserKnownHostsFile=/root/.ssh/known_hosts -o UpdateHostKeys=no root@10.0.0.7 '
         echo == df ==; df -h / /var 2>/dev/null | tail -3
         echo == mem ==; free -m | head -2
         echo == docker ps ==; docker ps -a --format "{{.Names}} {{.Status}} {{.Image}}" | head -10
@@ -926,7 +980,7 @@ root@cp.example.invalid
 --- argv[7]
 
       KEY=/root/.ssh/barkpark_indx
-      ssh -i "$KEY" -o StrictHostKeyChecking=accept-new root@10.0.0.7 '
+      ssh -i "$KEY" -o StrictHostKeyChecking=accept-new -o UserKnownHostsFile=/root/.ssh/known_hosts -o UpdateHostKeys=no root@10.0.0.7 '
         set -euo pipefail
         echo == df before ==; df -h / | tail -1
         echo == removing exited site containers ==
@@ -961,7 +1015,7 @@ root@cp.example.invalid
 --- argv[7]
 
       KEY=/root/.ssh/barkpark_indx
-      ssh -i "$KEY" -o StrictHostKeyChecking=accept-new root@10.0.0.7 '
+      ssh -i "$KEY" -o StrictHostKeyChecking=accept-new -o UserKnownHostsFile=/root/.ssh/known_hosts -o UpdateHostKeys=no root@10.0.0.7 '
         set -uo pipefail
         if [ -z "" ]; then
           echo == units ==
@@ -1002,7 +1056,7 @@ root@cp.example.invalid
 --- argv[7]
 
       KEY=/root/.ssh/barkpark_indx
-      ssh -i "$KEY" -o StrictHostKeyChecking=accept-new root@10.0.0.7 '
+      ssh -i "$KEY" -o StrictHostKeyChecking=accept-new -o UserKnownHostsFile=/root/.ssh/known_hosts -o UpdateHostKeys=no root@10.0.0.7 '
         set -uo pipefail
         if [ -z "barkpark-slot@b" ]; then
           echo == units ==
@@ -1047,7 +1101,7 @@ root@cp.example.invalid
 
       KEY=/root/.ssh/barkpark_indx
       [ -f "$KEY" ] || { echo 'warm-pool key missing on CP'; exit 1; }
-      ssh -i "$KEY" -o StrictHostKeyChecking=accept-new root@10.0.0.7 '
+      ssh -i "$KEY" -o StrictHostKeyChecking=accept-new -o UserKnownHostsFile=/root/.ssh/known_hosts -o UpdateHostKeys=no root@10.0.0.7 '
         set -uo pipefail
         cd /opt/barkpark/api || { echo no-checkout-at-/opt/barkpark; exit 1; }
         [ -d ../.slots ] && { echo slot-box-refused — use deploy/instance-deploy.sh; exit 1; }
@@ -1142,7 +1196,7 @@ root@cp.example.invalid
 bash -c "$(cat)" fleet-list-cloud-admin-token
 --- stdin: scripts/cp-ops-fleet-operator-token-ids.remote.sh (byte-identical)
 instance=guerrilla result=added other_admin_tokens_used_14d=0
-instances=1 added=1 already=0 unknown=0 refused=0 other_admin_used=0 other_admin_unknown=0
+instances=1 added=1 already=0 unknown=0 refused=0 other_admin_used=0 other_admin_unknown=0 skipped=0
 --- side channel: the stub ssh's report (the arm itself prints none of it)
 >>> timeout -k 10 300
 >>> ssh argc=8
@@ -1204,7 +1258,7 @@ root@cp.example.invalid
 bash -c "$(cat)" fleet-list-cloud-admin-token
 --- stdin: scripts/cp-ops-fleet-operator-token-ids.remote.sh (byte-identical)
 instance=guerrilla result=refused:no-unique-row other_admin_tokens_used_14d=2
-instances=1 added=0 already=0 unknown=0 refused=1 other_admin_used=2 other_admin_unknown=0
+instances=1 added=0 already=0 unknown=0 refused=1 other_admin_used=2 other_admin_unknown=0 skipped=0
 --- side channel: the stub ssh's report (the arm itself prints none of it)
 >>> timeout -k 10 300
 >>> ssh argc=8
@@ -1266,7 +1320,7 @@ root@cp.example.invalid
 bash -c "$(cat)" fleet-plan-cloud-admin-token
 --- stdin: scripts/cp-ops-fleet-operator-token-ids.remote.sh (byte-identical)
 instance=guerrilla result=would-add other_admin_tokens_used_14d=3
-instances=1 would_add=1 already=0 unknown=0 refused=0 other_admin_used=3 other_admin_unknown=0
+instances=1 would_add=1 already=0 unknown=0 refused=0 other_admin_used=3 other_admin_unknown=0 skipped=0
 --- side channel: the stub ssh's report (the arm itself prints none of it)
 >>> timeout -k 10 300
 >>> ssh argc=8
@@ -1306,6 +1360,31 @@ root@guerrilla.example.invalid
 --- argv[7]
 bash -c 'IFS= read -r H || H=""; eval "$(cat)"' guerrilla-box-plan
 --- stdin: line 1 is 64 lowercase hex (value not shown); the rest is scripts/cp-ops-fleet-operator-token-ids.remote.sh (byte-identical)
+=== exit 0
+=== case fleet-operator-route-usage/ok: op=fleet-operator-route-usage [NEEDLE=$(ignored)] [BOX_IP=10.0.0.7;id] [UNIT=x;id] [CP_OPS_STUB_EMIT_ESC=instance=e587de28-2071-4844-82cb-8f3a35dd933b workspaces=3 owner_users=2 operator_route_requests_14d_box=6 tokens=2 journal_oldest=2026-11-01\ntoken=t1 operator_requests_14d=3\ntoken=t2 operator_requests_14d=0\nboxes=1 boxes_unknown=0 tokens=2 token_counts_unknown=0 box_operator_requests=6 box_operator_unknown=0]
+>>> timeout -k 30 900
+>>> ssh argc=8
+--- argv[0]
+-i
+--- argv[1]
+/tmp/deploy_key
+--- argv[2]
+-o
+--- argv[3]
+StrictHostKeyChecking=yes
+--- argv[4]
+-o
+--- argv[5]
+UserKnownHostsFile=deploy/known_hosts
+--- argv[6]
+root@cp.example.invalid
+--- argv[7]
+bash -c "$(cat)" fleet-operator-route-usage
+--- stdin: scripts/cp-ops-fleet-route-usage.remote.sh (byte-identical)
+instance=e587de28-2071-4844-82cb-8f3a35dd933b workspaces=3 owner_users=2 operator_route_requests_14d_box=6 tokens=2 journal_oldest=2026-11-01
+token=t1 operator_requests_14d=3
+token=t2 operator_requests_14d=0
+boxes=1 boxes_unknown=0 tokens=2 token_counts_unknown=0 box_operator_requests=6 box_operator_unknown=0
 === exit 0
 === case unknown-op: op=nope
 unknown operation: nope

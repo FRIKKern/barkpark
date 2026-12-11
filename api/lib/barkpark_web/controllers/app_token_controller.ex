@@ -504,7 +504,6 @@ defmodule BarkparkWeb.AppTokenController do
   defp mint(conn, params) do
     with {:ok, email} <- fetch_email(params),
          :ok <- label_names_email(params, email),
-         :ok <- may_mint_for(conn.assigns.api_token, email),
          {:ok, permissions} <- fetch_permissions(params),
          {:ok, provision_seat?} <- fetch_provision_seat(params),
          {:ok, workspace} <- resolve_workspace(params),
@@ -596,13 +595,6 @@ defmodule BarkparkWeb.AppTokenController do
           conn,
           "a label starting with \"app:\" must be \"app:\" followed by the email"
         )
-
-      {:error, :operator_account} ->
-        ErrorResponse.emit_fields(conn, :forbidden, %{
-          code: "forbidden",
-          required: "platform_operator",
-          message: "only the instance operator mints an app token for an operator account"
-        })
     end
   end
 
@@ -611,14 +603,11 @@ defmodule BarkparkWeb.AppTokenController do
 
   defp audit_label(label, _email, _user_id), do: label
 
-  # task-60ed926e61d3d048: `RequirePlatformOperator` resolves an app token's
-  # identity from `owner_user_id` (stamped above, #21569) and no longer reads
-  # the label. A minted token's owner is the user for `email`, so (2) is the
-  # load-bearing guard: a token FOR an email on the armed operator allowlist is
-  # minted only by a bearer the allowlist already names — otherwise any minting
-  # admin could hand itself the operator's identity. (1) keeps the `app:` label
-  # namespace honest: such a label must name THIS token's email. Labels outside
-  # the "app:" namespace are unaffected.
+  # task-60ed926e61d3d048: keeps the `app:` label namespace honest: such a
+  # label must name THIS token's email. Labels outside the "app:" namespace are
+  # unaffected. `RequirePlatformOperator` reads neither the label nor the
+  # owner's email (#36489): only a listed token id is an operator, so a freshly
+  # minted token is never one.
   defp label_names_email(%{"label" => label}, email) when is_binary(label) do
     case String.downcase(String.trim(label)) do
       "app:" <> named ->
@@ -630,15 +619,6 @@ defmodule BarkparkWeb.AppTokenController do
   end
 
   defp label_names_email(_params, _email), do: :ok
-
-  defp may_mint_for(bearer, email) do
-    %{emails: operator_emails} = BarkparkWeb.Plugs.RequirePlatformOperator.allowlist()
-
-    if String.downcase(email) in operator_emails and
-         not BarkparkWeb.Plugs.RequirePlatformOperator.permits?(bearer),
-       do: {:error, :operator_account},
-       else: :ok
-  end
 
   defp fetch_email(%{"email" => email}) when is_binary(email) do
     case String.trim(email) do

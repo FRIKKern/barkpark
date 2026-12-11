@@ -372,8 +372,8 @@ defmodule Barkpark.Tasks.Board do
   #     instance-operator role, and an instance-wide board is what that role
   #     exists for; scoping it to one workspace would make the operator's board
   #     LIE about the instance, a worse defect than the one being audited.
-  #   * The guard that matters is WHO is in `:ops`: the BARKPARK_OPERATOR_EMAILS
-  #     / BARKPARK_OPERATOR_TOKEN_IDS allowlist, which fails closed once armed
+  #   * The guard that matters is WHO is in `:ops`: the
+  #     BARKPARK_OPERATOR_TOKEN_IDS allowlist, which fails closed once armed
   #     (see the operator-allowlist warning `mix barkpark.openapi` prints on an
   #     unarmed instance). A multi-occupant deployment arms it; it does not
   #     narrow this query.

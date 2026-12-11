@@ -68,37 +68,29 @@ defmodule BarkparkWeb.Plugs.RequirePlatformOperator do
 
   ## Resolution of the bearer's identity
 
-  The allowlist matches on two independent keys; either one admits:
+  The allowlist matches on ONE key, `BARKPARK_OPERATOR_TOKEN_IDS`: the token's
+  own row id (`api_tokens.id`). AMENDED 2026-12-10 (#36489): the email arm
+  (`BARKPARK_OPERATOR_EMAILS`, matched against the token owner's email) is
+  removed, so no email ever makes a bearer an operator. The ruling's app-token
+  `label` arm was retired earlier (task-60ed926e61d3d048).
 
-    * `BARKPARK_OPERATOR_TOKEN_IDS` — the token's own row id (`api_tokens.id`).
-      The direct handle, and the one an operator uses for a machine token that
-      has no human behind it.
-    * `BARKPARK_OPERATOR_EMAILS` — the bearer's OWNER email, resolved in this
-      order: the token's `owner_user_id` → `Accounts.get_user/1` →
-      `user.email`; otherwise NO email, which means no email match is
-      possible. AMENDED 2026-10-04 (task-60ed926e61d3d048): the ruling's
-      app-token `label` arm (`"app:<email>"`) is retired — a label is chosen by
-      the minting admin, so it proved nothing about who holds the token.
+  ## UNSET vs ARMED
 
-  Emails are compared trimmed + downcased on both sides. Any error while
-  resolving (a dangling `owner_user_id`, a DB hiccup) resolves to "no email",
-  i.e. FAIL CLOSED — never to a pass.
-
-  ## UNSET vs SET
-
-    * BOTH env vars unset/blank → the allowlist is EMPTY and this plug is a
+    * UNSET — `:operator_token_ids` is empty AND `:operator_emails` (the old
+      email list, now only a legacy marker) is empty → this plug is a
       PASS-THROUGH: legacy behaviour, the `admin` bit alone still suffices.
       `warn_if_unset/0` (called once from `Barkpark.Application.start/2`) logs a
-      startup warning naming the eight groups and the two env vars, so a
-      multi-tenant instance cannot run in this shape unknowingly.
-    * EITHER env var non-empty → the allowlist is ARMED and this plug is
-      ALLOWLIST-ONLY: a bearer not on it gets `403 forbidden` with
+      startup warning naming the eight groups, so a multi-tenant instance cannot
+      run in this shape unknowingly.
+    * ARMED (`armed?/0`) — `:operator_token_ids` is non-empty, OR the legacy
+      `:operator_emails` is non-empty → this plug is ALLOWLIST-ONLY: a bearer
+      whose token id is not listed gets `403 forbidden` with
       `required: "platform_operator"` (the same vocabulary cloud's
       `BarkparkCloudWeb.Auth.require_platform_operator/2` emits), regardless of
-      its `admin` bit.
-
-  A configured instance is fail-closed by construction: with `emails` and
-  `token_ids` both listed, an unrecognised bearer matches neither.
+      its `admin` bit. The email list's CONTENTS are never read; it only keeps an
+      instance that listed emails and no ids armed, so it fails closed with no
+      operator instead of falling back to the UNSET shape.
+      `warn_if_legacy_emails/0` logs a boot warning when it is set.
 
   `BARKPARK_OPERATOR_FAIL_CLOSED=1` (`:operator_fail_closed`) turns the UNSET
   shape into a refusal for every caller, for an instance that must never fall
@@ -109,7 +101,7 @@ defmodule BarkparkWeb.Plugs.RequirePlatformOperator do
 
   require Logger
 
-  alias Barkpark.Accounts
+  alias BarkparkWeb.Plugs.AdmitInstanceHealth
 
   @emails_env "BARKPARK_OPERATOR_EMAILS"
   @ids_env "BARKPARK_OPERATOR_TOKEN_IDS"
@@ -117,11 +109,15 @@ defmodule BarkparkWeb.Plugs.RequirePlatformOperator do
   def init(opts), do: opts
 
   def call(conn, _opts) do
-    %{emails: emails, token_ids: ids} = allowlist()
+    %{token_ids: ids} = allowlist()
 
     cond do
-      emails == [] and ids == [] -> if fail_closed?(), do: deny(conn), else: conn
-      operator?(conn.assigns[:api_token], emails, ids) -> conn
+      # The box's own agent, on GET /v1/instance/site-deploy only (gh-36474):
+      # its health token is minted on the box by root and reads nothing else,
+      # so the allowlist, which narrows ADMIN bearers, has nothing to narrow.
+      AdmitInstanceHealth.admitted?(conn) -> conn
+      not armed?() -> if fail_closed?(), do: deny(conn), else: conn
+      operator?(conn.assigns[:api_token], ids) -> conn
       true -> deny(conn)
     end
   end
@@ -130,16 +126,15 @@ defmodule BarkparkWeb.Plugs.RequirePlatformOperator do
   The plug's admission rule as a predicate, for doors that are not plugged
   routes (the Studio LiveView reveal of instance-wide plugin credentials): true
   when the allowlist is UNSET (single-tenant — the plug lets every admin through
-  too), else only for a bearer the allowlist names. Non-token principals have no
-  token id and are admitted by the email arm only through a token, so they are
-  refused once the allowlist is armed.
+  too), else only for an api token whose id the allowlist names. Non-token
+  principals (a Studio `%User{}`) have no token id, so they are refused once the
+  allowlist is armed, whatever their email.
   """
   @spec permits?(term()) :: boolean()
   def permits?(principal) do
-    case allowlist() do
-      %{emails: [], token_ids: []} -> not fail_closed?()
-      %{emails: emails, token_ids: ids} -> operator_principal?(principal, emails, ids)
-    end
+    if armed?(),
+      do: operator_principal?(principal, allowlist().token_ids),
+      else: not fail_closed?()
   end
 
   @doc """
@@ -148,28 +143,31 @@ defmodule BarkparkWeb.Plugs.RequirePlatformOperator do
   """
   @spec listed?(term()) :: boolean()
   def listed?(principal) do
-    allowlist() != %{emails: [], token_ids: []} and permits?(principal)
+    armed?() and permits?(principal)
   end
 
-  defp operator_principal?(%Barkpark.Auth.ApiToken{} = token, emails, ids),
-    do: operator?(token, emails, ids)
+  @doc """
+  True when the tier is ARMED (see the moduledoc): any token id is listed, or
+  the legacy `:operator_emails` marker is non-empty. Armed means allowlist-only
+  and fail closed; an armed instance with no token id admits nobody.
+  """
+  @spec armed?() :: boolean()
+  def armed? do
+    allowlist().token_ids != [] or legacy_emails_set?()
+  end
 
-  defp operator_principal?(_principal, _emails, _ids), do: false
+  defp operator_principal?(%Barkpark.Auth.ApiToken{} = token, ids), do: operator?(token, ids)
+  defp operator_principal?(_principal, _ids), do: false
 
   @doc """
   The configured operator allowlist, read from Application env at RUNTIME (so a
   release can be reconfigured without a recompile, and so a test can arm it with
-  `Application.put_env/3`).
-
-  Both lists are trimmed and blank-rejected; emails are additionally downcased.
-  `%{emails: [], token_ids: []}` means UNSET — see the moduledoc.
+  `Application.put_env/3`). Token ids are trimmed, downcased and blank-rejected.
+  An empty list does NOT by itself mean UNSET; ask `armed?/0`.
   """
-  @spec allowlist() :: %{emails: [String.t()], token_ids: [String.t()]}
+  @spec allowlist() :: %{token_ids: [String.t()]}
   def allowlist do
-    %{
-      emails: normalize(Application.get_env(:barkpark, :operator_emails, [])),
-      token_ids: normalize(Application.get_env(:barkpark, :operator_token_ids, []))
-    }
+    %{token_ids: normalize(Application.get_env(:barkpark, :operator_token_ids, []))}
   end
 
   @doc """
@@ -183,12 +181,9 @@ defmodule BarkparkWeb.Plugs.RequirePlatformOperator do
   """
   @spec warn_if_unset() :: :ok
   def warn_if_unset do
-    %{emails: emails, token_ids: ids} = allowlist()
-
-    if emails == [] and ids == [] and not fail_closed?() do
+    if not armed?() and not fail_closed?() do
       Logger.warning("""
-      [Operator] The instance-operator allowlist is UNSET (#{@emails_env} and #{@ids_env} are
-      both empty), so the `admin` permission alone still opens these eight INSTANCE-GLOBAL
+      [Operator] The instance-operator allowlist is UNSET (#{@ids_env} is empty), so the `admin` permission alone still opens these eight INSTANCE-GLOBAL
       route groups to ANY admin-permissioned token, including one whose only membership is an
       admin seat in a single workspace:
         1. POST|GET /v1/admin/self-update, POST /v1/admin/rollback, POST|GET /v1/admin/site-deploy
@@ -203,11 +198,23 @@ defmodule BarkparkWeb.Plugs.RequirePlatformOperator do
       On a SINGLE-TENANT instance that is fine — the only admin is the operator. On a
       MULTI-TENANT one it hands your first customer-admin the instance: run-secrets in
       cleartext, the instance-wide plugin credentials record, and the release itself.
-      Set #{@emails_env} (comma-separated operator emails) and/or #{@ids_env}
-      (comma-separated api_token ids) to arm the allowlist; once either is non-empty the
-      eight groups are allowlist-only and fail closed.
+      Set #{@ids_env} (comma-separated api_token ids) to arm the allowlist; once it is
+      non-empty the eight groups are allowlist-only and fail closed.
       """)
     end
+
+    :ok
+  end
+
+  @doc """
+  Boot-time warning when the retired `#{@emails_env}` is still set. Called once
+  from `Barkpark.Application.start/2`. The value is ignored: it keeps the tier
+  armed (see `armed?/0`) but admits nobody.
+  """
+  @spec warn_if_legacy_emails() :: :ok
+  def warn_if_legacy_emails do
+    if legacy_emails_set?(),
+      do: Logger.warning("#{@emails_env} is no longer used; set #{@ids_env}")
 
     :ok
   end
@@ -224,51 +231,16 @@ defmodule BarkparkWeb.Plugs.RequirePlatformOperator do
     |> Enum.reject(&(&1 == ""))
   end
 
-  defp operator?(nil, _emails, _ids), do: false
+  defp legacy_emails_set?,
+    do: normalize(Application.get_env(:barkpark, :operator_emails, [])) != []
 
-  defp operator?(token, emails, ids) do
-    id_match?(token, ids) or email_match?(token, emails)
-  end
+  defp operator?(nil, _ids), do: false
+  defp operator?(_token, []), do: false
 
-  defp id_match?(_token, []), do: false
-
-  defp id_match?(token, ids) do
+  defp operator?(token, ids) do
     case Map.get(token, :id) do
       id when is_binary(id) -> String.downcase(id) in ids
       _ -> false
-    end
-  end
-
-  defp email_match?(_token, []), do: false
-
-  defp email_match?(token, emails) do
-    case owner_email(token) do
-      nil -> false
-      email -> email in emails
-    end
-  end
-
-  # The token's REAL user only (`owner_user_id` → the account's email). The
-  # app-token label `"app:<email>"` used to count too, but a label is chosen by
-  # whoever mints the token, so any admin could mint one naming the operator
-  # (task-60ed926e61d3d048). A token with no owner user has no owner email and
-  # can only be admitted by its id (`BARKPARK_OPERATOR_TOKEN_IDS`).
-  defp owner_email(token) do
-    case Map.get(token, :owner_user_id) do
-      user_id when is_binary(user_id) -> user_email(user_id)
-      _ -> nil
-    end
-  rescue
-    # FAIL CLOSED: a resolution error is "no email", never a pass.
-    error ->
-      Logger.warning("[Operator] owner email resolution failed: #{inspect(error)}")
-      nil
-  end
-
-  defp user_email(user_id) do
-    case Accounts.get_user(user_id) do
-      %{email: email} when is_binary(email) -> String.downcase(String.trim(email))
-      _ -> nil
     end
   end
 
@@ -285,9 +257,8 @@ defmodule BarkparkWeb.Plugs.RequirePlatformOperator do
       |> Map.put(:required, "platform_operator")
       # The code-keyed default hint tells the caller to use a workspace member
       # token, which cannot pass this gate. Say what can: the caller's own token
-      # id on BARKPARK_OPERATOR_TOKEN_IDS, or its owner's email on
-      # BARKPARK_OPERATOR_EMAILS. The id is not a secret, and naming it here
-      # means an operator never needs SQL to find it.
+      # id on BARKPARK_OPERATOR_TOKEN_IDS. The id is not a secret, and naming it
+      # here means an operator never needs SQL to find it.
       |> Map.put(:message, "platform operator access required")
       |> Map.put(:hint, grant_hint(conn.assigns[:api_token]))
 
@@ -311,8 +282,7 @@ defmodule BarkparkWeb.Plugs.RequirePlatformOperator do
       end
 
     "This route needs platform operator access. To grant it, #{who}, " <>
-      "or add the token owner's email to #{@emails_env}, then restart the server. " <>
-      "A token with no owner user can only be granted by its id. " <>
+      "then restart the server. " <>
       Barkpark.SetupDocs.see(:operator_access)
   end
 end
