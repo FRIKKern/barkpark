@@ -184,6 +184,9 @@ jobs:
             echo "apt-get update attempt ${i}/3 failed — an index this install does not use may be broken; continuing"
             sleep 5
           done
+          # A VM that booted with no Ubuntu archive source gets one named
+          # (scripts/ci-apt-ubuntu-archive.sh, #36553). It never reds the step.
+          bash scripts/ci-apt-ubuntu-archive.sh libxml2-utils
           installed=0
           for i in 1 2 3; do
             if sudo apt-get install -y libxml2-utils; then installed=1; break; fi
