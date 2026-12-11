@@ -26,6 +26,7 @@ import path from "node:path";
 import { execFileSync } from "node:child_process";
 import { pathToFileURL } from "node:url";
 import { runCensus, HEAVY_PX } from "./census.mjs";
+import { assertBrowserAllowed } from "../../chrome/no-browser.mjs";
 
 const RIG_DIR = path.dirname(new URL(import.meta.url).pathname);
 const REPO_ROOT = path.resolve(RIG_DIR, "../../..");
@@ -508,6 +509,7 @@ function playwrightCandidates() {
 }
 
 async function loadPlaywright() {
+  assertBrowserAllowed();
   const tried = [];
   for (const dir of playwrightCandidates()) {
     const entry = path.join(dir, "index.mjs");

@@ -59,6 +59,10 @@ PORT="${PORT:-4180}"
 OUT="${OUT:-$HERE/__shots__}"
 REAP_BUDGET="${REAP_BUDGET:-10}"
 
+# Refuse on a no-browser machine before the preview server or Chrome starts.
+node -e 'import(process.argv[1]).then((m) => m.assertBrowserAllowed()).catch((e) => { console.error(e.message); process.exit(1); })' \
+  "$HERE/no-browser.mjs" || exit 1
+
 # ── locate a Chrome/Chromium binary ──────────────────────────────────────────
 #
 # THE PLAYWRIGHT HEADLESS SHELL GOES FIRST, AND THAT ORDER IS A MEASUREMENT.

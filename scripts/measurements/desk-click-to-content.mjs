@@ -32,6 +32,7 @@
 // resolved from barkpark-studio/e2e (BP_PLAYWRIGHT_FROM overrides).
 import { createRequire } from "node:module";
 import { readFileSync, writeFileSync } from "node:fs";
+import { assertBrowserAllowed } from "../../tooling/chrome/no-browser.mjs";
 
 const arg = (name, fallback) => {
   const at = process.argv.indexOf(`--${name}`);
@@ -51,6 +52,7 @@ if (!desk || !tokenFile) {
   process.exit(2);
 }
 
+assertBrowserAllowed();
 const from = process.env.BP_PLAYWRIGHT_FROM || "/Volumes/SATECHI/github/barkpark-studio/e2e/package.json";
 const { chromium } = createRequire(from)("@playwright/test");
 

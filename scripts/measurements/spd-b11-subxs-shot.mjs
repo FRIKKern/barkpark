@@ -40,6 +40,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { createRequire } from 'node:module';
 import { spawnSync } from 'node:child_process';
+import { assertBrowserAllowed } from '../../tooling/chrome/no-browser.mjs';
 
 const EXPECT_11PX = 82;
 const EXPECT_10PX = 20;
@@ -122,6 +123,7 @@ if (process.argv.includes('--recompare')) {
   process.exit(0);
 }
 
+assertBrowserAllowed();
 const require_ = createRequire(import.meta.url);
 let pw;
 for (const from of [process.env.BP_PLAYWRIGHT_FROM, 'playwright',
