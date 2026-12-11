@@ -396,7 +396,7 @@ defmodule BarkparkWeb.Barkifact.SameHostThreatsTest do
     %URI{host: "localhost", port: port} = URI.parse(BarkparkWeb.Endpoint.url())
     start_supervised!({Bandit, plug: @endpoint, ip: {127, 0, 0, 1}, port: port})
 
-    script = Path.expand("../../../support/barkifact_same_host_browser.mjs", __DIR__)
+    script = Path.expand("../../support/barkifact_same_host_browser.mjs", __DIR__)
     {cookie, value} = session_cookie(ctx.session)
 
     browser =

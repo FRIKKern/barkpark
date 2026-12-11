@@ -34,8 +34,10 @@ browser test (hosted `studio-browser` job) closes popups, service workers
 and storage. Two are gaps; the upgrade for both is a sandbox host, best on
 a separate registrable domain:
 
-- **Look-alike Studio.** The page draws under Studio's address. The title
-  bar stays and forms are blocked, but a viewer may still trust it.
+- **Look-alike Studio.** In both modes the page draws in Studio's shell,
+  under Studio's address. The title bar stays and forms are blocked, but a
+  viewer may still trust it. Here the frame's own URL is Studio's too; a
+  sandbox host on another registrable domain moves it off.
 - **Process isolation.** The frame is the same site as Studio, so the
   browser may share Studio's process. `Origin-Agent-Cluster` asks, not
   guarantees. A `*.media.<host>` sandbox is still the same site.
