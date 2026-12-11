@@ -3858,7 +3858,7 @@ operator_list_unchanged=yes
 cloud_token_live=yes
 count_after=0"
 k_run guerrilla-revoke-stale-admin
-k_changed=$(diff <(sort "$KX/tokens.before") <(sort "$KX/fx/tokens.tsv") | grep '^>' | cut -f1 | sed 's/^> //' | sort | tr '\n' ' ')
+k_changed=$(diff <(sort "$KX/tokens.before") <(sort "$KX/fx/tokens.tsv") | grep '^>' | cut -f1 | sed 's/^> //' | sort | tr '\n' ' ' || true)
 k_want_changed=$(printf '%s\n%s\n' "$K_T1" "$K_T2" | sort | tr '\n' ' ')
 if [ "$K_RC" = 0 ] && [ "$(cat "$KX/out")" = "$K_WRITE_WANT" ] && [ "$k_changed" = "$k_want_changed" ] \
    && [ "$(wc -l < "$KX/fx/audit.log" | tr -d ' ')" = 2 ] && [ "$(cat "$KX/log/app-calls" | wc -l | tr -d ' ')" = 1 ] \
