@@ -17157,3 +17157,13 @@ msgstr ""
 #, elixir-autogen, elixir-format
 msgid "This is a builder token. It can move tasks through the API, but it cannot sign in to Studio."
 msgstr ""
+
+#: lib/barkpark_web/live/sheets_reader_live.ex:169
+#, elixir-autogen, elixir-format
+msgid "Sheet not found"
+msgstr ""
+
+#: lib/barkpark_web/live/sheets_reader_live.ex:179
+#, elixir-autogen, elixir-format
+msgid "This sheet is no longer published. It will show here again if it is published."
+msgstr ""
