@@ -2,9 +2,15 @@ defmodule Barkpark.Plugins.Barkifact.Sweep do
   @moduledoc """
   Removes Barkifact blobs that no row names (#36382 item 1).
 
-  A blob can be orphaned by a crash between `Files.store/2` and the commit,
-  by a delete whose blob removal failed after the row went, or by a commit
-  that landed while its caller saw an error. Nothing else ever removes those.
+  A blob is orphaned when its write never commits and the cleanup after it
+  does not happen: a crash between `Files.store/2` and the commit, or a failed
+  write whose delete in `Files.keep_or_discard/3` failed too. So is a blob of a
+  workspace or dataset teardown whose purge job gave up. Nothing else ever
+  removes those. A Studio-confirmed delete leaves no orphans: its revision rows
+  stay and still name the keys, so a blob that delete failed to remove is kept.
+
+  The store must belong to this instance alone. Two instances that share one
+  bucket and key prefix see each other's Barkifact blobs as orphans.
 
   The sweep lists every key under `barkifact/` in the blobstore and keeps a
   key when any document or revision names it, in any dataset. A key nothing
