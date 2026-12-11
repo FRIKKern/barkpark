@@ -15,8 +15,8 @@ import (
 	"time"
 )
 
-// localServerURL is where a local bring-up lands; CONNECT points bp here after a
-// successful run.
+// localServerURL is where a local bring-up lands with no --port; CONNECT
+// points bp here after a successful run. SetupPlan.localURL honours --port.
 const localServerURL = "http://localhost:4000"
 
 // localRepoURL is what a curl-installed bp (no checkout anywhere above cwd)
@@ -37,6 +37,7 @@ func executeLocal(plan SetupPlan, opts Options) error {
 	envValue, envSet := PluginsEnvValue(plan.Plugins)
 	profile := plan.profileOrDefault()
 	lc := resolveLocalContext()
+	serverURL := plan.localURL()
 
 	if opts.DryRun {
 		// JSON dry-run is rendered by the caller from BuildPlan; print nothing.
@@ -48,11 +49,14 @@ func executeLocal(plan SetupPlan, opts Options) error {
 			if plan.Docker {
 				mode = "docker compose"
 			}
-			heading := fmt.Sprintf("setup local (%s) — would bring up a dev server at %s", mode, localServerURL)
+			heading := fmt.Sprintf("setup local (%s) — would bring up a dev server at %s", mode, serverURL)
 			printPlan(w, heading, localStepsAsSteps(steps))
 			fmt.Fprintf(w, "\n  profile: %s\n", profileSummary(profile))
 			fmt.Fprintf(w, "  plugins: %s\n", PluginsSummary(plan.Plugins))
-			fmt.Fprintf(w, "  then:    connect bp to %s (no execution — dry run)\n", localServerURL)
+			if !plan.Docker {
+				fmt.Fprintf(w, "  database: %s (dropped and recreated; bp asks first if it already exists)\n", plan.localDBName())
+			}
+			fmt.Fprintf(w, "  then:    connect bp to %s (no execution — dry run)\n", serverURL)
 		}
 		return nil
 	}
@@ -65,7 +69,7 @@ func executeLocal(plan SetupPlan, opts Options) error {
 	// Dependency preflight before mutating anything. A missing REQUIRED dep
 	// errors with the exact per-OS install command — bp prints it, it NEVER runs
 	// brew/apt itself. Warn-only deps (vips) print and continue.
-	for _, c := range localPreflight(plan, lc) {
+	for _, c := range localPreflightChecks(plan, lc) {
 		if c.present {
 			continue
 		}
@@ -83,8 +87,19 @@ func executeLocal(plan SetupPlan, opts Options) error {
 	// holds database connections, so the destructive reset step would die with
 	// postgres ERROR 55006 (object_in_use). Fail early with the two ways out —
 	// bp NEVER auto-kills a running server.
-	if err := checkNoRunningServer(localServerURL, plan); err != nil {
+	if err := checkNoRunningServer(serverURL, plan); err != nil {
 		return err
+	}
+
+	ctx := context.Background()
+
+	// The reset step drops the dev database. When that database already
+	// exists, ask first (default no) — off a terminal, refuse unless
+	// --drop-existing. Docker resets the stack's own volume, not a host DB.
+	if !plan.Docker {
+		if err := confirmLocalDrop(ctx, plan, opts, w); err != nil {
+			return err
+		}
 	}
 
 	// Clean profile: mint the admin token NOW (execute time, never plan time)
@@ -99,47 +114,21 @@ func executeLocal(plan SetupPlan, opts Options) error {
 	}
 	steps := localSteps(plan, lc, envValue, envSet, adminToken)
 
-	ctx := context.Background()
 	for _, s := range steps {
-		if s.WaitFor != nil {
-			// A WaitFor step may still carry a Cmd for the dry-run display; the
-			// closure is the real action (background start, health poll, …).
-			if err := s.WaitFor(ctx, w); err != nil {
-				return err
-			}
-			continue
-		}
-		if s.MapErr != nil {
-			// Tee the step's output so the mapper can pattern-match it (e.g. the
-			// reset step's object_in_use) while the user still sees it live.
-			var buf bytes.Buffer
-			if err := runStep(ctx, io.MultiWriter(w, &buf), s.step); err != nil {
-				return s.MapErr(err, buf.String())
-			}
-			continue
-		}
-		if err := runStep(ctx, w, s.step); err != nil {
+		if err := localExecStep(ctx, w, s); err != nil {
 			return err
 		}
-	}
-
-	// One-time admin-token banner: the seed installed this token; show it once
-	// BEFORE the connect chain so a failed connect never swallows it.
-	if adminToken != "" && !opts.json() {
-		fmt.Fprintf(w, "\n  admin token (shown once — store it now):\n")
-		fmt.Fprintf(w, "    %s\n", adminToken)
-		fmt.Fprintf(w, "  it is also saved to %s (0600) by the connect step below\n", configHint())
 	}
 
 	// Bring-up succeeded — point bp here and apply the plugin selection by
 	// reusing the CONNECT executor. The generated admin token (clean profile)
 	// rides as the connection's bearer so the tier probe verifies it live.
 	if !opts.json() {
-		fmt.Fprintf(w, "\n>> Connecting bp to %s\n", localServerURL)
+		fmt.Fprintf(w, "\n>> Connecting bp to %s\n", serverURL)
 	}
 	connectPlan := SetupPlan{
 		Target:    TargetConnect,
-		Server:    localServerURL,
+		Server:    serverURL,
 		Token:     plan.Token,
 		Workspace: plan.Workspace,
 		Project:   plan.Project,
@@ -156,7 +145,10 @@ func executeLocal(plan SetupPlan, opts Options) error {
 	if connOpts.Result == nil {
 		connOpts.Result = &connResult
 	}
-	if err := executeConnect(connectPlan, connOpts); err != nil {
+	if err := localConnect(connectPlan, connOpts); err != nil {
+		// The seed already installed the token: show it even though connect
+		// failed, so a failed connect never swallows it.
+		printAdminTokenLast(w, opts, adminToken, false)
 		return err
 	}
 	if adminToken != "" {
@@ -168,20 +160,71 @@ func executeLocal(plan SetupPlan, opts Options) error {
 		}
 	}
 	// Native path: the server bp started dies with the machine; teach the
-	// restart line (with the plugin whitelist that must ride along).
+	// restart line (with the env that must ride along: plugins, port, db).
 	if !plan.Docker && !opts.json() {
 		restart := "mix phx.server"
 		if envSet {
 			restart = "BARKPARK_PLUGINS=" + envValue + " " + restart
 		}
+		if env := plan.localEnv(); len(env) > 0 {
+			restart = strings.Join(env, " ") + " " + restart
+		}
 		fmt.Fprintf(w, "\n  restart later with: cd %s && %s\n", lc.apiDir, restart)
+	}
+	if !opts.json() {
+		fmt.Fprintf(w, "  Studio:             %s/studio\n", serverURL)
 	}
 	// The chained connect recorded a Result with target=connect; re-stamp it as
 	// the outer "local" target so a JSON caller sees the mode it actually ran.
 	if opts.Result != nil {
 		opts.Result.Target = TargetLocal
 	}
+	// The admin token is the LAST line of output, so `| tail -n 1` gets it and
+	// a reader never scrolls past it. Nothing may print after this.
+	printAdminTokenLast(w, opts, adminToken, true)
 	return nil
+}
+
+// printAdminTokenLast writes the one-time admin-token banner with the token
+// itself as the final line. saved says whether the connect step stored it.
+func printAdminTokenLast(w io.Writer, opts Options, adminToken string, saved bool) {
+	if adminToken == "" || opts.json() {
+		return
+	}
+	where := "connect failed, so it is NOT saved; store it now"
+	if saved {
+		where = "also saved to " + configHint() + " (0600)"
+	}
+	fmt.Fprintf(w, "\n  admin token (shown once; %s):\n", where)
+	fmt.Fprintln(w, adminToken)
+}
+
+// Seams for the local executor. Tests replace them so a run never execs mix,
+// probes a real Postgres or connects to a real server.
+var (
+	localPreflightChecks = localPreflight
+	localExecStep        = execLocalStep
+	localConnect         = executeConnect
+)
+
+// execLocalStep runs one bring-up step: its WaitFor closure, or its argv with
+// the MapErr post-processor, or plainly.
+func execLocalStep(ctx context.Context, w io.Writer, s localStep) error {
+	if s.WaitFor != nil {
+		// A WaitFor step may still carry a Cmd for the dry-run display; the
+		// closure is the real action (background start, health poll, …).
+		return s.WaitFor(ctx, w)
+	}
+	if s.MapErr != nil {
+		// Tee the step's output so the mapper can pattern-match it (e.g. the
+		// reset step's object_in_use) while the user still sees it live.
+		var buf bytes.Buffer
+		if err := runStep(ctx, io.MultiWriter(w, &buf), s.step); err != nil {
+			return s.MapErr(err, buf.String())
+		}
+		return nil
+	}
+	return runStep(ctx, w, s.step)
 }
 
 // buildLocalPlan builds the structured dry-run plan for the local bring-up. It
@@ -201,7 +244,7 @@ func buildLocalPlan(plan SetupPlan, _ Options) Plan {
 		RequiresConfirm: true, // --yes gates the real run
 		Plugins:         planPlugins(plan.Plugins),
 		Profile:         profile,
-		ConnectTo:       localServerURL,
+		ConnectTo:       plan.localURL(),
 		Env:             map[string]string{"BARKPARK_SEED_PROFILE": profile},
 	}
 	if profile == ProfileClean {
@@ -210,6 +253,10 @@ func buildLocalPlan(plan SetupPlan, _ Options) Plan {
 	}
 	if envSet {
 		p.Env["BARKPARK_PLUGINS"] = envValue
+	}
+	for _, kv := range plan.localEnv() {
+		k, v, _ := strings.Cut(kv, "=")
+		p.Env[k] = v
 	}
 	for _, c := range localPreflight(plan, lc) {
 		p.Needs = append(p.Needs, PlanNeed{What: c.what, Present: c.present})
@@ -490,11 +537,20 @@ func barkparkAnswering(baseURL string) bool {
 // holder — an `iex -S mix` shell, a psql session, a server on a non-default
 // port. Unrelated failures pass through untouched.
 func wrapEctoResetErr(err error, output string) error {
+	return wrapEctoResetErrAt(localServerURL)(err, output)
+}
+
+// wrapEctoResetErrAt is wrapEctoResetErr naming the server URL of this run.
+func wrapEctoResetErrAt(serverURL string) func(error, string) error {
+	return func(err error, output string) error { return wrapEctoResetErrURL(err, output, serverURL) }
+}
+
+func wrapEctoResetErrURL(err error, output, serverURL string) error {
 	if !strings.Contains(output, "object_in_use") && !strings.Contains(output, "is being accessed by other users") {
 		return err
 	}
 	return fmt.Errorf("%w\n  the database is held by other sessions (object_in_use) — a running dev server or iex shell?\n  %-13s stop them (Ctrl-C in their terminals), then re-run\n  %-13s if a dev server is already up, use it instead: bp setup --target connect --server %s",
-		err, "option 1:", "option 2:", localServerURL)
+		err, "option 1:", "option 2:", serverURL)
 }
 
 // ── step plans ───────────────────────────────────────────────────────────────
@@ -530,10 +586,24 @@ func localSteps(plan SetupPlan, lc localContext, envValue string, envSet bool, a
 		pluginRealEnv = []string{"BARKPARK_PLUGINS=" + envValue}
 	}
 	profile := plan.profileOrDefault()
+	serverURL := plan.localURL()
+
+	// --db-name and --port ride on every native mix step and the server.
+	localEnv := plan.localEnv()
+	localEnvLine := strings.Join(localEnv, " ")
+	joinLine := func(parts ...string) string {
+		var keep []string
+		for _, p := range parts {
+			if p != "" {
+				keep = append(keep, p)
+			}
+		}
+		return strings.Join(keep, " ")
+	}
 
 	// Seed env: the display line (redacted) and the real process env.
-	seedEnvLine := "BARKPARK_SEED_PROFILE=" + profile
-	seedEnv := []string{"BARKPARK_SEED_PROFILE=" + profile}
+	seedEnvLine := joinLine(localEnvLine, "BARKPARK_SEED_PROFILE="+profile)
+	seedEnv := append(append([]string{}, localEnv...), "BARKPARK_SEED_PROFILE="+profile)
 	if profile == ProfileClean {
 		seedEnvLine += " BARKPARK_SEED_ADMIN_TOKEN=****"
 		if adminToken != "" {
@@ -570,8 +640,10 @@ func localSteps(plan SetupPlan, lc localContext, envValue string, envSet bool, a
 				Cmd:     "docker compose up -d",
 				Argv:    []string{"docker", "compose", "up", "-d"},
 				Dir:     lc.root,
-				EnvLine: pluginEnv,
-				Env:     pluginRealEnv, // compose passes it through (bare `- BARKPARK_PLUGINS`)
+				EnvLine: joinLine(localEnvLine, pluginEnv),
+				// compose passes BARKPARK_PLUGINS through (bare `- BARKPARK_PLUGINS`)
+				// and maps ${PORT:-4000} on the host.
+				Env: append(append([]string{}, localEnv...), pluginRealEnv...),
 			}},
 			localStep{
 				step: step{Title: "wait for the postgres container to become healthy"},
@@ -585,15 +657,16 @@ func localSteps(plan SetupPlan, lc localContext, envValue string, envSet bool, a
 				Argv:  seedArgv,
 				Dir:   lc.root,
 				Env:   seedEnv, // the docker client reads BARKPARK_SEED_ADMIN_TOKEN from here
-			}, MapErr: wrapEctoResetErr},
+			}, MapErr: wrapEctoResetErrAt(serverURL)},
 			localStep{
-				step: step{Title: "wait for the API to answer on " + localServerURL},
+				step: step{Title: "wait for the API to answer on " + serverURL},
 				WaitFor: func(ctx context.Context, w writerLike) error {
-					return waitServerUp(ctx, w, localServerURL, 120*time.Second)
+					return waitServerUp(ctx, w, serverURL, 120*time.Second)
 				},
 			},
 		)
 	}
+	serverEnv := append(append([]string{}, localEnv...), pluginRealEnv...)
 
 	// Native path.
 	return append(steps,
@@ -615,27 +688,27 @@ func localSteps(plan SetupPlan, lc localContext, envValue string, envSet bool, a
 			Dir:     lc.apiDir,
 			EnvLine: seedEnvLine,
 			Env:     seedEnv,
-		}, MapErr: wrapEctoResetErr},
+		}, MapErr: wrapEctoResetErrAt(serverURL)},
 		localStep{
 			step: step{
-				Title:   "start Phoenix in the background on :4000 (logs: " + phxLogPath() + ")",
+				Title:   fmt.Sprintf("start Phoenix in the background on :%d (logs: %s)", plan.localPortOrDefault(), phxLogPath()),
 				Cmd:     "mix phx.server",
 				Dir:     lc.apiDir,
-				EnvLine: pluginEnv,
+				EnvLine: joinLine(localEnvLine, pluginEnv),
 			},
 			// runStep would BLOCK on mix phx.server (cmd.Run waits forever), so the
 			// real action is a detached background start + the capabilities poll
 			// below — verified at build time, exactly the nohup+poll fallback the
 			// plan specified.
 			WaitFor: func(ctx context.Context, w writerLike) error {
-				return startPhoenixBackground(w, lc.apiDir, pluginRealEnv)
+				return startPhoenixBackground(w, lc.apiDir, serverEnv)
 			},
 		},
 		localStep{
-			step: step{Title: "wait for the API to answer on " + localServerURL},
+			step: step{Title: "wait for the API to answer on " + serverURL},
 			WaitFor: func(ctx context.Context, w writerLike) error {
 				// Generous: the first dev boot compiles the whole Phoenix app.
-				return waitServerUp(ctx, w, localServerURL, 300*time.Second)
+				return waitServerUp(ctx, w, serverURL, 300*time.Second)
 			},
 		},
 	)
