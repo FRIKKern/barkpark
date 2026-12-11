@@ -1183,6 +1183,9 @@ defmodule Barkpark.Content.Lifecycle do
   existing `drafts.<id>` is kept exactly as it is, so unpublished draft edits
   survive. Only when no draft exists is one created from the published content.
 
+  A live-edit type's documents are never unpublished: they have no draft to
+  fall back to (`Content.LiveEdit`, 409 `halted`).
+
   Strong references block unpublish. Pass `force: true` to override the
   check and record an audit event.
 
@@ -1191,7 +1194,8 @@ defmodule Barkpark.Content.Lifecycle do
   """
   def unpublish_document(published_doc_id, type, dataset, opts \\ []) do
     with :ok <- Writer.refuse_repeated_draft_prefix(published_doc_id),
-         :ok <- ensure_may_publish(opts) do
+         :ok <- ensure_may_publish(opts),
+         :ok <- Barkpark.Content.LiveEdit.check_unpublish(type, dataset, opts) do
       span_write(:unpublish, opts, fn ->
         do_unpublish_document(published_doc_id, type, dataset, opts)
       end)
