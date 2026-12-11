@@ -173,9 +173,15 @@ defmodule Barkpark.Tasks.Release do
   # claim event explains, is `:not_claim_holder` (403). A stranded row is
   # checked the same way. `nil` (read, write and admin callers) skips the check,
   # so their release is unchanged.
-  defp check_holder_token(_doc, nil), do: :ok
+  #
+  # `Barkpark.Tasks.Claim` runs the same check before a same-worker renewal, so
+  # a `tasks` token cannot renew a claim another token took and so restamp the
+  # newest `task.claimed` event with its own id (gh-36514 R5).
+  @doc false
+  @spec check_holder_token(Document.t(), String.t() | nil) :: :ok | {:error, :not_claim_holder}
+  def check_holder_token(_doc, nil), do: :ok
 
-  defp check_holder_token(%Document{} = doc, token_id) when is_binary(token_id) do
+  def check_holder_token(%Document{} = doc, token_id) when is_binary(token_id) do
     claimed = last_claim_event(doc)
 
     if is_map(claimed) and claimed["caller_token_id"] == token_id and

@@ -36,13 +36,17 @@ defmodule BarkparkWeb.Plugs.TasksScope do
   `private` at compile time, and Phoenix merges it into `conn.private` before
   the pipeline runs. A request cannot set it, and two routes cannot share it.
 
-  ## Release and beat belong to the caller
+  ## Renew, release and beat belong to the caller
 
-  `release` and `fleet beat` are on the list, but a `tasks` token may only
-  touch its own: the controller passes `holder_token/1` down.
+  `claim`, `release` and `fleet beat` are on the list, but a `tasks` token may
+  only touch its own: the controller passes `holder_token/1` down.
 
-    * **Release** frees a claim only when this token took it: the newest
-      `task.claimed` event on the row names this token
+    * **Renew** (a claim naming the worker that already holds the row) goes
+      through only when this token took the claim: the newest `task.claimed`
+      event on the row names this token (`Barkpark.Tasks.Claim`). Naming
+      another builder's worker id is 403, so it cannot restamp that claim as
+      its own.
+    * **Release** frees a claim only when this token took it: the same check
       (`Barkpark.Tasks.Release`). Releasing another builder's claim is 403.
     * **Beat** writes only the caller's `listener` row: a new one (stamped
       with this token), one this token stamped, or one nobody holds (unstamped
@@ -126,10 +130,10 @@ defmodule BarkparkWeb.Plugs.TasksScope do
   @doc """
   The id of a `tasks` token on this request, or `nil` for any other caller.
 
-  Release and beat pass it down as the owner the write must belong to: a
-  `tasks` token releases only a claim it took, and beats only a listener row it
-  owns. `nil` leaves both verbs exactly as they were for read, write and admin
-  tokens.
+  Claim, release and beat pass it down as the owner the write must belong to: a
+  `tasks` token renews and releases only a claim it took, and beats only a
+  listener row it owns. `nil` leaves all three verbs exactly as they were for
+  read, write and admin tokens.
   """
   @spec holder_token(Plug.Conn.t()) :: String.t() | nil
   def holder_token(%Plug.Conn{assigns: assigns}) do

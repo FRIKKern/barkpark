@@ -14,6 +14,12 @@ defmodule BarkparkWeb.TasksScopeReleaseBeatTest do
       token, or held by nobody). Another token's live row is 403. A beat
       writes the listener row and nothing else.
 
+  Round R5 closes the way around the release check: a claim naming the worker
+  that already holds the row is a renewal, and a renewal writes a fresh
+  `task.claimed` event stamped with the caller. So a `tasks` token renews only
+  a claim it took. Naming another token's worker is 403, and the holder's
+  lease, epoch and claim event stay as they were.
+
   Refusals re-read the store. Write-token controls show both verbs unchanged
   for every token that is not clamped.
   """
@@ -106,6 +112,60 @@ defmodule BarkparkWeb.TasksScopeReleaseBeatTest do
 
       assert release(conn, write, t, "builder", epoch).status == 200
       assert reload!(t.doc_id, scope).content["claim"]["worker"] == nil
+    end
+  end
+
+  # ── renew ─────────────────────────────────────────────────────────────────
+
+  describe "renew: a tasks token renews only a claim it took (R5)" do
+    # The reviewer's probe on #36543: the holder claims as `victim-lane`, then
+    # a tasks token names that worker. Before R5 the claim was a 200 renewal
+    # stamped with the caller's token, and the release that followed passed.
+    for owner <- [:other_tasks, :write] do
+      test "naming #{owner}'s worker: claim 403, release 403, lease and epoch unchanged",
+           %{conn: conn, scope: scope, tasks: tasks} = ctx do
+        owner_tok = ctx[unquote(owner)]
+        t = open_task!(scope)
+        epoch = claim!(conn, owner_tok, t, "victim-lane")
+        before = reload!(t.doc_id, scope)
+        claimed_before = claim_events(t)
+
+        assert_tasks_scope_403!(claim(conn, tasks, t, "victim-lane"))
+        assert_tasks_scope_403!(release(conn, tasks, t, "victim-lane", epoch))
+
+        row = reload!(t.doc_id, scope)
+        assert row.rev == before.rev
+        assert row.content["lifecycle_status"] == "in_progress"
+        assert row.content["claim"]["worker"] == "victim-lane"
+        assert row.content["claim"]["epoch"] == epoch
+        assert row.content["claim"] == before.content["claim"]
+        assert claim_events(t) == claimed_before
+        assert hd(claimed_before)["caller_token_id"] == token_id(owner_tok)
+
+        # The real holder still holds it: its own release goes through.
+        assert release(conn, owner_tok, t, "victim-lane", epoch).status == 200
+      end
+    end
+
+    test "its own claim: renewal 200, epoch bumped, and its release still works",
+         %{conn: conn, scope: scope, tasks: tasks} do
+      t = open_task!(scope)
+      epoch = claim!(conn, tasks, t, "builder")
+
+      renewed = claim!(conn, tasks, t, "builder")
+
+      assert renewed > epoch
+      assert hd(claim_events(t))["caller_token_id"] == token_id(tasks)
+      assert release(conn, tasks, t, "builder", renewed).status == 200
+    end
+
+    test "CONTROL: a write token still renews a claim a tasks token took",
+         %{conn: conn, scope: scope, tasks: tasks, write: write} do
+      t = open_task!(scope)
+      epoch = claim!(conn, tasks, t, "builder")
+
+      assert claim!(conn, write, t, "builder") > epoch
+      assert reload!(t.doc_id, scope).content["claim"]["worker"] == "builder"
     end
   end
 
@@ -205,10 +265,25 @@ defmodule BarkparkWeb.TasksScopeReleaseBeatTest do
     |> post(path, Jason.encode!(body))
   end
 
+  defp claim(conn, raw, t, worker),
+    do: post!(conn, raw, "/v1/tasks/#{t.doc_id}/claim", %{worker_id: worker})
+
   defp claim!(conn, raw, t, worker) do
-    resp = post!(conn, raw, "/v1/tasks/#{t.doc_id}/claim", %{worker_id: worker})
+    resp = claim(conn, raw, t, worker)
     assert resp.status == 200, resp.resp_body
     Jason.decode!(resp.resp_body)["doc"]["claim"]["epoch"]
+  end
+
+  # Every `task.claimed` event on the row, newest first.
+  defp claim_events(t) do
+    from(e in MutationEvent,
+      where:
+        e.type == "task" and e.dataset == @dataset and e.doc_id == ^t.doc_id and
+          e.mutation == "task.claimed",
+      order_by: [desc: e.inserted_at, desc: e.id],
+      select: e.document
+    )
+    |> Repo.all()
   end
 
   defp release(conn, raw, t, worker, epoch),

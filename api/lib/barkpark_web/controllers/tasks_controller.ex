@@ -1156,6 +1156,8 @@ defmodule BarkparkWeb.TasksController do
             # the claim this door wrote yesterday.
             |> Params.put_opt(:priming_start, priming_start)
             |> Params.put_opt(:caller_token_id, caller_token_id(conn))
+            # gh-36514 R5: a `tasks` token renews only a claim it took.
+            |> Params.put_opt(:holder_token, TasksScope.holder_token(conn))
             |> Params.put_opt(:session, session_id(conn, params))
             |> Keyword.merge(Params.execution_policy_opts(params))
             |> Keyword.merge(scope_opts(conn))
@@ -1218,6 +1220,13 @@ defmodule BarkparkWeb.TasksController do
 
             {:error, {:invalid_execution_policy, errors}} ->
               bad_request(conn, "invalid execution_policy_override: #{inspect(errors)}")
+
+            # gh-36514 R5: a `tasks` token renews only a claim it took.
+            {:error, :not_claim_holder} ->
+              TasksScope.refuse(
+                conn,
+                "a tasks token may renew only a claim it took; this claim was taken by another token"
+              )
 
             # THE THREE-ARM SPLIT (task-eb2b6170e19f1611). `Tasks.claim_by_id/3`
             # collapses three different refusals into one `:not_ready` atom, and
