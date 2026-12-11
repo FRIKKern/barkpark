@@ -1282,6 +1282,45 @@ grep -q 'absent-context-census.test.sh' "$WF" \
   && ok "7.5 the scheduled run executes this harness — the instrument proves it can fail before it reports" \
   || bad "7.5 $(basename "$WF") never runs absent-context-census.test.sh"
 
+# ═══ 7a. THE PROBE'S FALLBACK ═════════════════════════════════════════════════
+section "7a. no push arm, and a workflow_dispatch arm the cron overdue probe can fire"
+
+# THERE MUST BE NO push: TRIGGER (gh-36530). scripts/cron-overdue-probe.sh
+# classifies this workflow CRITICAL with push-refused: pointing at this file, and
+# reads the line above as the refusal. Its fallback is a workflow_dispatch from
+# the probe once the newest census on main is 45 min old. That holds only while
+# both arms below hold. With a push arm, the probe screams instead of
+# dispatching whenever main has moved past the last push run, and without
+# workflow_dispatch it has nothing to fire. This is also checked by 7.6
+# through the exact trigger list. It is stated here once more, by name, so the
+# probe's guard does not rest on a check written for another reason.
+fallback_report() { # <yml> -> findings, empty when the probe can rescue the census
+  local trig
+  trig="$(workflow_triggers "$1")"
+  grep -qE '^  push[[:space:]]*:' <<<"$trig" && echo "PUSH TRIGGER"
+  grep -qE '^  workflow_dispatch[[:space:]]*:' <<<"$trig" || echo "NO WORKFLOW_DISPATCH TRIGGER"
+  true
+}
+FB="$(fallback_report "$WF")"
+if [ -z "$FB" ]; then
+  ok "7a.1 $(basename "$WF") has no push trigger and keeps workflow_dispatch, so the cron overdue probe can restart a broken chain"
+else
+  bad "7a.1 the probe's fallback is broken: $(tr '\n' ';' <<<"$FB")"
+fi
+C7A="$TMP/fallback-canary.yml"
+awk '/^  workflow_dispatch:/ { print "  push:\n    branches: [main]" } { print }' "$WF" > "$C7A"
+grep -q 'PUSH TRIGGER' <<<"$(fallback_report "$C7A")" \
+  && ok "7a.2 …and a planted \`push:\` trigger FIRES the check" \
+  || bad "7a.2 the fallback check did not fire on a planted push trigger"
+sed '/^  workflow_dispatch:/d' "$WF" > "$C7A"
+grep -q 'NO WORKFLOW_DISPATCH TRIGGER' <<<"$(fallback_report "$C7A")" \
+  && ok "7a.3 …and a removed \`workflow_dispatch:\` FIRES it too" \
+  || bad "7a.3 the fallback check did not fire when workflow_dispatch was removed"
+grep -qE "^(DEFAULT_TABLE=')?absent-context-census\.yml\|critical\|15\|.*push-refused:scripts/absent-context-census\.test\.sh" \
+  "$REPO_ROOT/scripts/cron-overdue-probe.sh" \
+  && ok "7a.4 the cron overdue probe classifies this workflow critical every 15 min and names this file as its push guard" \
+  || bad "7a.4 scripts/cron-overdue-probe.sh no longer classifies the census critical with this file as its push guard"
+
 # ═══ 7b. THE CADENCE ══════════════════════════════════════════════════════════
 section "7b. cron can recover the chain, and the held dispatch caps the scan rate"
 

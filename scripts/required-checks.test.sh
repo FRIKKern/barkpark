@@ -2563,7 +2563,6 @@ ACK_EX=(--expect-unrendered "Dispatch (changed-path sets)"
         --expect-unrendered "Starter-template contrast/focus literals"
         --expect-unrendered "Flagship template bp-command parse"
         --expect-unrendered "Stale verdict watch"
-        --expect-unrendered "Stale verdict harness"
         --expect-unrendered "Report stale-verdict-watch read fault to a human"
         --expect-unrendered "Report stale-verdict-watch scream to a human"
         --expect-unrendered "Break-glass harness"
@@ -2810,8 +2809,8 @@ ACK_EX=(--expect-unrendered "Dispatch (changed-path sets)"
         --expect-unrendered "Publish weekly changelog"
         --expect-unrendered "verify"
         --expect-unrendered "publish"
-        # engine-release.yml (task-9c8d9e3ed15bdcc9): push-to-main (path-filtered) and
-        # workflow_dispatch only, so its job names render on main and never on a PR
+        # engine-release.yml (task-9c8d9e3ed15bdcc9): workflow_dispatch only since
+        # gh-36530 (push-to-main before), so its job names never render on a PR
         # head; the rows land after the workflow (#21657) and the frozen fixture pair.
         --expect-unrendered "build (darwin-arm64)"
         --expect-unrendered "build (linux-x64)"

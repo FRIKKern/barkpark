@@ -49,6 +49,10 @@
 #   J  every scripts/cp-ops-fleet-*.remote.sh dials boxes with the CP root's
 #      persistent known_hosts and UpdateHostKeys=no, never a temp-dir
 #      known_hosts (static, with a control).
+#   K  guerrilla-revoke-stale-admin and its -plan (#36474): the real arms end
+#      to end on a fixture guerrilla: exactly 2 rows among the decoys, the
+#      revoke through the app's stub, idempotent, count != 2 refused, nothing
+#      that could identify a token printed, the strict-all guard.
 #
 # Hermetic: no network, no ssh, no secrets; mktemp only. Exit 0 = all green.
 # shellcheck disable=SC2016 # literal $(…) inputs and a literal "$OP" pattern are the point
@@ -158,7 +162,7 @@ in=$(mktemp); cat > "$in"
 known=""
 for f in deploy/site-runtime-install.sh scripts/cp-ops-operator-inventory.remote.sh \
          scripts/cp-ops-fleet-bundle-import.remote.sh scripts/cp-ops-fleet-operator-token-ids.remote.sh \
-         scripts/cp-ops-fleet-route-usage.remote.sh; do
+         scripts/cp-ops-fleet-route-usage.remote.sh scripts/cp-ops-revoke-stale-admin.remote.sh; do
   if [ -s "$in" ] && cmp -s "$in" "$f"; then known="$f"; break; fi
 done
 if [ -n "$known" ]; then
@@ -286,6 +290,8 @@ all_cases() {
   run_case guerrilla-db-probe/ok guerrilla-db-probe NEEDLE='$(ignored)'
   run_case guerrilla-operator-inventory/ok guerrilla-operator-inventory NEEDLE='$(ignored)' UNIT='x;id'
   run_case guerrilla-agent-health-token/ok guerrilla-agent-health-token NEEDLE='$(ignored)' UNIT='x;id'
+  run_case guerrilla-revoke-stale-admin-plan/ok guerrilla-revoke-stale-admin-plan NEEDLE='$(ignored)' UNIT='x;id' BOX_IP='10.0.0.7;id'
+  run_case guerrilla-revoke-stale-admin/ok guerrilla-revoke-stale-admin NEEDLE='$(ignored)' UNIT='x;id' BOX_IP='10.0.0.7;id'
   run_case cloud-admin-token-match/yes cloud-admin-token-match NEEDLE='$(ignored)' UNIT='x;id'
   run_case cloud-admin-token-match/no cloud-admin-token-match CP_OPS_STUB_G_OUT=no
   run_case cloud-admin-token-match/cp-uppercase-hash cloud-admin-token-match \
@@ -3642,6 +3648,285 @@ if [ "$j_n" -ge 2 ] && [ "$j_ctl" = 0 ]; then
   pass "J2 control: the old temp-dir known_hosts, a dropped UpdateHostKeys=no, and KNOWN pointed at a temp path each red J1"
 else
   fail "J2 control: $j_ctl doctored copies passed J1"
+fi
+
+# ── K: guerrilla-revoke-stale-admin and its -plan (issue #36474) ────────────
+# The real arms, end to end, through EXECUTING stubs: an ssh that runs the
+# remote command under bash (stdin passed through), systemctl/sudo/timeout, a
+# psql that PINS every SQL text (the selection included, with the operator
+# exclusion array shaped out) and answers it from a token table the way
+# Postgres would, and a fixture api/start.sh that plays the app's one-shot
+# revoke (it checks the Elixir names Barkpark.OneShot.boot!() and
+# Barkpark.Auth.revoke_token, reads the ids on STDIN, flips revoked and writes
+# one audit line per id, and prints build noise that must be withheld).
+#   K1 plan: exactly 2 rows among the decoys (a Cloud-labelled row, an
+#      operator-listed row, a recently used admin row, an already revoked
+#      row, a non-admin row on those dates); the exact lines; nothing written;
+#      every psql session read-only.
+#   K2 write: revoked=2, audit_entries=2, the operator list and Cloud's row
+#      unchanged, count_after=0; ONLY the two target rows changed.
+#   K3 a second write: count=0, refused, exit 1, the app never called.
+#   K4 count != 2 (the operator list emptied, so the operator-listed decoy
+#      matches too): plan and write refuse with refused:count=3, no write.
+#   K5 secret guard: no output holds a fixture id, label or hash; no line
+#      was withheld; every line of every run passes the real guard in
+#      strict-all mode; and a control: a uuid line on remote stdout IS
+#      withheld (strict-all), where the inventory's plain mode passes it.
+#   K6 dispatch inputs are ignored: NEEDLE/UNIT/BOX_IP values change nothing.
+KX="$WORK/rsa"
+mkdir -p "$KX/bin" "$KX/fx" "$KX/root/proc/4242" "$KX/root/opt/barkpark/api" "$KX/root/opt/barkpark/.slots"
+K_T1=1a1a1a1a-0000-4000-8000-000000000001
+K_T2=2b2b2b2b-0000-4000-8000-000000000002
+K_CLOUD=3c3c3c3c-0000-4000-8000-000000000003
+K_OP=4d4d4d4d-0000-4000-8000-000000000004
+K_RECENT=5e5e5e5e-0000-4000-8000-000000000005
+K_REV=6f6f6f6f-0000-4000-8000-000000000006
+K_RO=7a7a7a7a-0000-4000-8000-000000000007
+K_L24='stale laptop token label'          # 24 chars
+K_L27='old ci deploy key label xyz'       # 27 chars
+[ "${#K_L24}" = 24 ] && [ "${#K_L27}" = 27 ] || fail "K0 fixture label lengths"
+# id \t label \t permissions \t revoked(0|1) \t last_used (UTC) \t has_owner(0|1)
+k_tokens() {
+  printf '%s\t%s\t%s\t%s\t%s\t%s\n' \
+    "$K_T1" "$K_L24" admin,read,write 0 2026-10-09T08:00:00 1 \
+    "$K_T2" "$K_L27" admin 0 2026-10-13T23:30:00 0 \
+    "$K_CLOUD" 'barkpark cloud admin' admin 0 2026-10-09T10:00:00 0 \
+    "$K_OP" 'ops scraper' admin 0 2026-10-13T12:00:00 1 \
+    "$K_RECENT" 'admin (bp setup)' admin 0 2026-12-10T09:00:00 0 \
+    "$K_REV" 'revoked admin' admin 1 2026-10-09T09:00:00 1 \
+    "$K_RO" 'reader on the day' read,write 0 2026-10-13T09:00:00 1
+}
+printf 'DATABASE_URL=ecto://u:pw@localhost/barkpark_prod\nMIX_BUILD_ROOT=/opt/barkpark/.builds/green\n' > "$KX/root/opt/barkpark/.slots/green.env"
+printf 'DATABASE_URL=ecto://u:pw@localhost/barkpark_prod\n' > "$KX/root/opt/barkpark/.env"
+# k_environ IDS — the running green slot's boot environ, with that operator list.
+k_environ() {
+  printf 'LANG=C.UTF-8\0DATABASE_URL=ecto://u:pw@localhost/barkpark_prod\0BARKPARK_OPERATOR_TOKEN_IDS=%s\0' "$1" > "$KX/root/proc/4242/environ"
+}
+cat > "$KX/bin/ssh" <<'SEOF'
+#!/usr/bin/env bash
+{ printf 'ssh'; printf ' %q' "$@"; echo; } >> "$KX_LOG/argv"
+host=""
+for a in "$@"; do case "$a" in root@*) host=${a#root@} ;; esac; done
+[ "$host" = guerrilla.example.invalid ] || exit 255
+exec bash -c "${!#}" 2>> "$KX_LOG/remote-stderr"
+SEOF
+cat > "$KX/bin/systemctl" <<'SEOF'
+#!/usr/bin/env bash
+case "$1 ${*: -1}" in
+  "is-active barkpark-slot@green") echo active ;;
+  "is-active "*) echo inactive; exit 3 ;;
+  "show barkpark-slot@green") echo 4242 ;;
+  *) echo 0 ;;
+esac
+SEOF
+cat > "$KX/bin/sudo" <<'SEOF'
+#!/usr/bin/env bash
+[ "$1 $2" = "-u postgres" ] || exit 9
+shift 2; exec "$@"
+SEOF
+cat > "$KX/bin/timeout" <<'SEOF'
+#!/usr/bin/env bash
+[ "$1" != -k ] || shift 2
+shift; exec "$@"
+SEOF
+cat > "$KX/bin/psql" <<'SEOF'
+#!/usr/bin/env bash
+# guerrilla's psql over $KX_FX/tokens.tsv and $KX_FX/audit.log. Pins argv,
+# the read-only session, and every SQL text the remote body may send.
+echo call >> "$KX_LOG/psql-calls"
+for o in default_transaction_read_only=on log_statement=none; do
+  case " $PGOPTIONS " in *" -c $o "*) ;; *) echo STUB-PSQL-OPTION-MISSING; exit 3 ;; esac
+done
+[ "$*" = "-X -q -A -t -v ON_ERROR_STOP=1 -d barkpark_prod" ] || { echo STUB-PSQL-ARGV; exit 3; }
+sql=$(cat)
+head=$(printf '%s\n' "$sql" | sed -n '1,2p'); tail=$(printf '%s\n' "$sql" | tail -n 1)
+[ "$head" = "BEGIN READ ONLY;
+SET TIME ZONE 'UTC';" ] && [ "$tail" = "COMMIT;" ] || { echo STUB-PSQL-NOT-READ-ONLY; exit 3; }
+body=$(printf '%s\n' "$sql" | sed '1,2d;$d')
+uu='[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}'
+shaped=$(printf '%s\n' "$body" | sed -E "s/ARRAY\[('$uu'(, '$uu')*)?\]/ARRAY[<IDS>]/g")
+ids_in() { printf '%s\n' "$body" | grep -oE "$uu" | sort -u; }
+SEL="SELECT t.id::text || ' ' || to_char((t.last_used_at AT TIME ZONE 'UTC')::date, 'YYYY-MM-DD')
+       || ' ' || char_length(coalesce(t.label, ''))
+       || ' ' || CASE WHEN t.owner_user_id IS NULL THEN 'no' ELSE 'yes' END
+  FROM api_tokens t
+ WHERE 'admin' = ANY(t.permissions)
+   AND t.revoked_at IS NULL
+   AND (t.last_used_at AT TIME ZONE 'UTC')::date IN (DATE '2026-10-09', DATE '2026-10-13')
+   AND (t.last_used_at AT TIME ZONE 'UTC')::date < DATE '2026-11-01'
+   AND t.label IS DISTINCT FROM 'barkpark cloud admin'
+   AND NOT (t.id = ANY(ARRAY[<IDS>]::uuid[]))
+ ORDER BY t.last_used_at, t.id;"
+POST="SELECT (SELECT count(*) FROM api_tokens WHERE revoked_at IS NOT NULL AND id = ANY(ARRAY[<IDS>]::uuid[]))
+       || ' ' || (SELECT count(DISTINCT subject) FROM audit_events WHERE category = 'token' AND action = 'token_revoked'
+                    AND subject = ANY(ARRAY[<IDS>]::text[]));"
+case "$shaped" in
+  "SELECT to_regclass('public.operator_token_ids') IS NOT NULL;")
+    if [ -f "$KX_FX/optable" ]; then echo t; else echo f; fi ;;
+  "SELECT token_id::text FROM operator_token_ids ORDER BY 1;")
+    cat "$KX_FX/optable" ;;
+  "SELECT count(*) FROM api_tokens WHERE label = 'barkpark cloud admin' AND revoked_at IS NULL;")
+    awk -F'\t' '$2 == "barkpark cloud admin" && $4 == 0 {n++} END {print n + 0}' "$KX_FX/tokens.tsv" ;;
+  "$SEL")
+    awk -F'\t' -v ex=" $(ids_in | tr '\n' ' ') " '
+      { d = substr($5, 1, 10) }
+      ("," $3 ",") ~ /,admin,/ && $4 == 0 && (d == "2026-10-09" || d == "2026-10-13") && d < "2026-11-01" \
+        && $2 != "barkpark cloud admin" && index(ex, " " $1 " ") == 0 {
+        print $5 "\t" $1 " " d " " length($2) " " ($6 == 1 ? "yes" : "no")
+      }' "$KX_FX/tokens.tsv" | sort | cut -f2 ;;
+  "$POST")
+    ids=" $(ids_in | tr '\n' ' ') "
+    r=$(awk -F'\t' -v ex="$ids" '$4 == 1 && index(ex, " " $1 " ") {n++} END {print n + 0}' "$KX_FX/tokens.tsv")
+    a=$(awk -v ex="$ids" '$1 == "token_revoked" && index(ex, " " $2 " ") && !s[$2]++ {n++} END {print n + 0}' "$KX_FX/audit.log")
+    echo "$r $a" ;;
+  *) echo STUB-PSQL-SQL-UNEXPECTED; printf '%s\n' "$shaped" >> "$KX_LOG/unexpected-sql"; exit 3 ;;
+esac
+SEOF
+cat > "$KX/root/opt/barkpark/api/start.sh" <<'SEOF'
+#!/usr/bin/env bash
+# The app's one-shot revoke, played over the fixture table.
+echo call >> "$KX_LOG/app-calls"
+printf '%s\n' "${MIX_BUILD_ROOT:-unset}" >> "$KX_LOG/app-build-root"
+[ "$1 $2 $3 $4" = "mix run --no-start -e" ] && [ "$#" = 5 ] || { echo STUB-APP-ARGV; exit 9; }
+for frag in 'Barkpark.OneShot.boot!()' 'Barkpark.Auth.revoke_token(t, nil)' 'IO.read(:stdio, :eof)' '~s(admin) in perms'; do
+  case "$5" in *"$frag"*) ;; *) echo STUB-APP-CODE-UNEXPECTED; exit 9 ;; esac
+done
+echo "Compiling 0 files (.ex)"
+n=0
+while IFS= read -r id; do
+  echo "[debug] QUERY OK source=\"api_tokens\" id=$id"
+  if awk -F'\t' -v id="$id" '$1 == id && ("," $3 ",") ~ /,admin,/ && $4 == 0 {f=1} END {exit !f}' "$KX_FX/tokens.tsv"; then
+    awk -F'\t' -v OFS='\t' -v id="$id" '$1 == id {$4 = 1} {print}' "$KX_FX/tokens.tsv" > "$KX_FX/tokens.tmp" && mv "$KX_FX/tokens.tmp" "$KX_FX/tokens.tsv"
+    echo "token_revoked $id" >> "$KX_FX/audit.log"
+    n=$((n + 1))
+  fi
+done
+echo "rsa-revoked=$n"
+SEOF
+chmod +x "$KX/bin/"* "$KX/root/opt/barkpark/api/start.sh"
+# k_reset — fresh fixture table, audit log, operator list (K_OP), log dir.
+k_reset() {
+  k_tokens > "$KX/fx/tokens.tsv"; : > "$KX/fx/audit.log"; rm -f "$KX/fx/optable"
+  k_environ "$K_OP"
+}
+# k_run OP [VAR=value ...] — the real arm; stdout+stderr in $KX/out, exit in K_RC.
+k_run() {
+  local op="$1"; shift
+  rm -rf "${KX:?}/log"; mkdir -p "$KX/log"
+  K_RC=0
+  env -i PATH="$KX/bin:$PATH" HOME="$KX" LC_ALL=C \
+    CP_OPS_DRY_RUN=1 DEPLOY_SSH_KEY=dummy-key \
+    CP_HOST=cp.example.invalid GUERRILLA_HOST=guerrilla.example.invalid \
+    TEAM= NEEDLE= BOX_IP= ARTIFACT_REPO= ARTIFACT_REF= UNIT= FILE_PATH= \
+    KX_FX="$KX/fx" KX_LOG="$KX/log" CP_OPS_RSA_ROOT="$KX/root" "$@" \
+    bash "$RUNNER" "$op" < /dev/null > "$KX/out" 2>&1 || K_RC=$?
+  cat "$KX/out" >> "$KX/all-out"
+}
+# k_leaks FILE — names of fixture secrets found in FILE (never the values).
+k_leaks() {
+  local v n out=""
+  for v in "$K_T1" "$K_T2" "$K_CLOUD" "$K_OP" "$K_RECENT" "$K_REV" "$K_RO" \
+           "$K_L24" "$K_L27" 'ops scraper' 'reader on the day' 'barkpark cloud admin' pw@localhost; do
+    n=$(grep -cF -- "$v" "$1" || true)
+    [ "$n" = 0 ] || out="$out ${v:0:4}…"
+  done
+  printf '%s' "$out"
+}
+: > "$KX/all-out"
+K_PLAN_WANT='count=2
+last_used=2026-10-09 label_len=24 has_owner=yes would-revoke
+last_used=2026-10-13 label_len=27 has_owner=no would-revoke
+operator_token_ids_armed=yes
+operator_list_size=1'
+
+k_reset; cp "$KX/fx/tokens.tsv" "$KX/tokens.before"
+k_run guerrilla-revoke-stale-admin-plan
+if [ "$K_RC" = 0 ] && [ "$(cat "$KX/out")" = "$K_PLAN_WANT" ] && cmp -s "$KX/fx/tokens.tsv" "$KX/tokens.before" \
+   && [ ! -s "$KX/fx/audit.log" ] && [ ! -e "$KX/log/app-calls" ] && [ ! -s "$KX/log/remote-stderr" ]; then
+  pass "K1 plan: count=2 among five decoys, the exact lines, nothing written, the app never booted"
+else
+  fail "K1 plan: exit $K_RC, output: $(tr '\n' '|' < "$KX/out")"
+fi
+
+K_WRITE_WANT="$K_PLAN_WANT
+app_exit=0 app_lines_withheld=3 app_revoked=2
+revoked=2
+audit_entries=2
+operator_token_ids_armed=yes
+operator_list_size=1
+operator_list_unchanged=yes
+cloud_token_live=yes
+count_after=0"
+k_run guerrilla-revoke-stale-admin
+k_changed=$(diff <(sort "$KX/tokens.before") <(sort "$KX/fx/tokens.tsv") | grep '^>' | cut -f1 | sed 's/^> //' | sort | tr '\n' ' ' || true)
+k_want_changed=$(printf '%s\n%s\n' "$K_T1" "$K_T2" | sort | tr '\n' ' ')
+if [ "$K_RC" = 0 ] && [ "$(cat "$KX/out")" = "$K_WRITE_WANT" ] && [ "$k_changed" = "$k_want_changed" ] \
+   && [ "$(wc -l < "$KX/fx/audit.log" | tr -d ' ')" = 2 ] && [ "$(cat "$KX/log/app-calls" | wc -l | tr -d ' ')" = 1 ] \
+   && [ "$(cat "$KX/log/app-build-root")" = /opt/barkpark/.builds/green ] \
+   && awk -F'\t' '$1 != t1 && $1 != t2' t1="$K_T1" t2="$K_T2" "$KX/tokens.before" | cmp -s - <(awk -F'\t' '$1 != t1 && $1 != t2' t1="$K_T1" t2="$K_T2" "$KX/fx/tokens.tsv"); then
+  pass "K2 write: revoked=2 + audit_entries=2 through the app (slot build root), decoys and Cloud's row untouched, count_after=0"
+else
+  fail "K2 write: exit $K_RC, changed=[$k_changed], output: $(tr '\n' '|' < "$KX/out")"
+fi
+
+cp "$KX/fx/tokens.tsv" "$KX/tokens.after1"
+k_run guerrilla-revoke-stale-admin
+if [ "$K_RC" = 1 ] && [ "$(head -1 "$KX/out")" = count=0 ] && [ "$(tail -1 "$KX/out")" = "refused:count=0" ] \
+   && cmp -s "$KX/fx/tokens.tsv" "$KX/tokens.after1" && [ ! -e "$KX/log/app-calls" ] \
+   && [ "$(wc -l < "$KX/fx/audit.log" | tr -d ' ')" = 2 ]; then
+  pass "K3 a second write: count=0, refused:count=0, exit 1, no change, the app never booted"
+else
+  fail "K3 second write: exit $K_RC, output: $(tr '\n' '|' < "$KX/out")"
+fi
+
+k_reset; k_environ ""
+k4_ok=1
+for op in guerrilla-revoke-stale-admin-plan guerrilla-revoke-stale-admin; do
+  k_run "$op"
+  [ "$K_RC" = 1 ] && [ "$(head -1 "$KX/out")" = count=3 ] && [ "$(tail -1 "$KX/out")" = "refused:count=3" ] \
+    && ! grep -q would-revoke "$KX/out" && grep -qx 'operator_token_ids_armed=no' "$KX/out" \
+    && cmp -s "$KX/fx/tokens.tsv" "$KX/tokens.before" && [ ! -e "$KX/log/app-calls" ] || k4_ok=0
+done
+# …and an operator_token_ids TABLE listing the decoy excludes it again.
+printf '%s\n' "$K_OP" > "$KX/fx/optable"
+k_run guerrilla-revoke-stale-admin-plan
+[ "$K_RC" = 0 ] && grep -qx count=2 "$KX/out" && grep -qx 'operator_list_size=1' "$KX/out" || k4_ok=0
+if [ "$k4_ok" = 1 ]; then
+  pass "K4 count=3 (operator list emptied) refuses in plan and write with no write; the operator_token_ids table excludes like the env list"
+else
+  fail "K4 count != 2: exit $K_RC, output: $(tr '\n' '|' < "$KX/out")"
+fi
+
+k5_leak=$(k_leaks "$KX/all-out")
+k5_guard=$(grep -c 'SECRET-GUARD' "$KX/all-out" || true)
+mkdir -p "$KX/g"; cp "$KX/all-out" "$KX/g/out"; : > "$KX/g/err"
+# The real guard, lifted out of the script (inv_scan, inv_print, inv_report).
+sed -n '/^inv_scan() {/,/^}/p;/^inv_print() {/,/^}/p;/^inv_report() {/,/^}/p' "$SCRIPT" > "$KX/guard.sh"
+k5_rc=0; k5_out=$(bash -c '
+  set -euo pipefail
+  . "$1"
+  inv_report "$2" 0 all' _ "$KX/guard.sh" "$KX/g" 2>&1) || k5_rc=$?
+k5_long=$(grep -cE '[A-Za-z0-9_+-]{32,}' "$KX/all-out" || true)
+# Control: a uuid line on remote stdout is withheld in strict-all mode.
+printf 'count=2\nid=%s\n' "$K_T1" > "$KX/g/out"
+k5c_rc=0; k5c_out=$(bash -c '
+  set -euo pipefail
+  . "$1"
+  inv_report "$2" 0 all' _ "$KX/guard.sh" "$KX/g" 2>&1) || k5c_rc=$?
+if [ -z "$k5_leak" ] && [ "$k5_guard" = 0 ] && [ "$k5_rc" = 0 ] && [ "$k5_out" = "$(cat "$KX/all-out")" ] && [ "$k5_long" = 0 ] \
+   && [ "$k5c_rc" = 1 ] && [[ "$k5c_out" == *"line 2 withheld"*"reasons: uuid"* ]] && [[ "$k5c_out" != *"$K_T1"* ]]; then
+  pass "K5 secret guard: no fixture id/label/hash in any run, nothing withheld, every line passes strict-all; control: a uuid line IS withheld"
+else
+  fail "K5 secret guard: leaks=[$k5_leak] guard-lines=$k5_guard guard-rc=$k5_rc long=$k5_long control-rc=$k5c_rc"
+fi
+
+k_reset
+k_run guerrilla-revoke-stale-admin-plan NEEDLE='$(touch /tmp/x)' UNIT='x;id' BOX_IP='10.0.0.7;id' TEAM=0123abcd-4567-89ab-cdef-0123456789ab
+if [ "$K_RC" = 0 ] && [ "$(cat "$KX/out")" = "$K_PLAN_WANT" ] \
+   && grep -qE 'rsa-plan$' "$KX/log/argv" && ! grep -qE 'touch|10\.0\.0\.7|0123abcd' "$KX/log/argv"; then
+  pass "K6 dispatch inputs are ignored: same plan, the ssh argv carries only the fixed role word"
+else
+  fail "K6 inputs: exit $K_RC, output: $(tr '\n' '|' < "$KX/out")"
 fi
 
 if [ "$FAILS" -gt 0 ]; then
