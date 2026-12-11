@@ -129,6 +129,18 @@ wl="$(bash "$SCRIPT" --weights-from-logs "$TMP/p1.log" "$TMP/p2.log" "$TMP/r2.lo
 want="$(printf 'test/a_test.exs\t4.00\ntest/b_test.exs\t3.25\ntest/c_test.exs\t2.00')"
 if [ "$wl" = "$want" ]; then ok "a = mean(2.00, 6.00) = 4.00; single-run files unchanged"; else no "got: $(printf '%s' "$wl" | tr '\n' ' ')"; fi
 
+echo "case 7c: a byte-order mark mid-log (GitHub log chunks) does not corrupt a weight"
+{
+  printf '2026-12-10T16:22:20.0000000Z Barkpark.ATest [test/a_test.exs]\n'
+  printf '\357\273\2772026-12-10T16:22:28.0000000Z Barkpark.BTest [test/b_test.exs]\n'
+  printf '2026-12-10T16:22:29.5000000Z   * test y (1.0ms) [L#3]\n'
+  printf '\357\273\277not a stamped line\n'
+  printf '2026-12-10T16:22:31.0000000Z Finished in 11.0 seconds (0.0s async, 11.0s sync)\n'
+} >"$TMP/bom.log"
+wl="$(bash "$SCRIPT" --weights-from-logs "$TMP/bom.log")"
+want="$(printf 'test/a_test.exs\t8.00\ntest/b_test.exs\t3.00')"
+if [ "$wl" = "$want" ]; then ok "a=8.00 b=3.00 with a BOM glued to b's stamp"; else no "got: $(printf '%s' "$wl" | tr '\n' ' ')"; fi
+
 echo "case 8: the REAL tree and the CHECKED-IN weights — full cover, and balanced"
 if [ -d "$REAL_ROOT/api/test" ] && [ -r "$HERE/elixir-test-weights.tsv" ]; then
   (cd "$REAL_ROOT/api" && find test -name '*_test.exs' -not -path '*/.*') | LC_ALL=C sort >"$TMP/real.txt"
