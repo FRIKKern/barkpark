@@ -57,8 +57,8 @@ func RenderSandboxHost(s SandboxHost) (string, error) {
 	if !validUpstream(s.Upstream) {
 		return "", fmt.Errorf("sandbox host: Upstream %q is not host:port (e.g. localhost:4000)", s.Upstream)
 	}
-	if !safeCaddyPath(s.CertPath) || !safeCaddyPath(s.KeyPath) {
-		return "", fmt.Errorf("sandbox host: CertPath and KeyPath are required and must be plain paths (the *.%s certificate)", suffix)
+	if !plainAbsPath(s.CertPath) || !plainAbsPath(s.KeyPath) {
+		return "", fmt.Errorf("sandbox host: CertPath and KeyPath are required and must be plain absolute paths (the *.%s certificate)", suffix)
 	}
 
 	var b strings.Builder
@@ -141,4 +141,21 @@ func validUpstream(u string) bool {
 		}
 	}
 	return n > 0
+}
+
+// plainAbsPath accepts an absolute path of letters, digits and "/._-" only.
+// safeCaddyPath keeps out spaces and braces but lets a quote, a backtick or a
+// "#" through, and the Caddyfile reads each as syntax: one such byte on the
+// tls line fails every site on the box at its next restart.
+func plainAbsPath(p string) bool {
+	if !strings.HasPrefix(p, "/") || !safeCaddyPath(p) {
+		return false
+	}
+	for _, r := range p {
+		if r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || strings.ContainsRune("/._-", r) {
+			continue
+		}
+		return false
+	}
+	return true
 }

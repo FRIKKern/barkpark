@@ -2,6 +2,7 @@ package setup
 
 import (
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -367,5 +368,51 @@ func TestRenderCaddyfile_SandboxHostOptIn(t *testing.T) {
 		if out, err := renderCaddyfile(half); err == nil {
 			t.Errorf("%s: rendered instead of refusing:\n%s", name, out)
 		}
+	}
+}
+
+// A plan whose Caddyfile does not render must stop before it touches the box.
+// It used to write an EMPTY /etc/caddy/Caddyfile, and the reload after it takes
+// every site on the box down. Now the plan is one step that fails loudly, and
+// its message can't run as shell whatever the bad value holds.
+func TestCaddySteps_RefusesBeforeWriting(t *testing.T) {
+	dir := t.TempDir()
+	pwned := filepath.Join(dir, "pwned")
+	cases := map[string]CaddyOpts{
+		"sandbox cert only": {Name: "acme", Domain: "barkpark.cloud", AppPort: 4000, SandboxCertPath: "/c.pem"},
+		"sandbox key only":  {Name: "acme", Domain: "barkpark.cloud", AppPort: 4000, SandboxKeyPath: "/k.pem"},
+		"unsafe sandbox path": {Name: "acme", Domain: "barkpark.cloud", AppPort: 4000,
+			SandboxCertPath: "/c.pem'; touch " + pwned + "; echo '$(touch " + pwned + ")", SandboxKeyPath: "/k.pem"},
+		"no name":   {Domain: "barkpark.cloud", AppPort: 4000},
+		"no domain": {Name: "acme", AppPort: 4000},
+		"no port":   {Name: "acme", Domain: "barkpark.cloud"},
+	}
+	for name, opts := range cases {
+		t.Run(name, func(t *testing.T) {
+			_, renderErr := renderCaddyfile(opts)
+			if renderErr == nil {
+				t.Fatal("renderCaddyfile accepted it; the case tests nothing")
+			}
+			steps := CaddySteps(opts)
+			if len(steps) != 1 {
+				t.Fatalf("want one refusing step, got %d: %+v", len(steps), steps)
+			}
+			s := steps[0]
+			if strings.Contains(strings.Join(s.Argv, " "), "/etc/caddy/Caddyfile") {
+				t.Fatalf("the refusing step names the Caddyfile: %q", s.Argv)
+			}
+			cmd := exec.Command(s.Argv[0], s.Argv[1:]...)
+			cmd.Dir = dir
+			out, err := cmd.CombinedOutput()
+			if err == nil {
+				t.Fatalf("the refusing step exited 0: %s", out)
+			}
+			if want := "bp setup: " + renderErr.Error() + "\n"; string(out) != want {
+				t.Errorf("stderr = %q, want %q", out, want)
+			}
+			if _, err := os.Stat(pwned); err == nil {
+				t.Fatal("a value in the error ran as shell")
+			}
+		})
 	}
 }

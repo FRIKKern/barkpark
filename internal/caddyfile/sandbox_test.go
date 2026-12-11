@@ -160,6 +160,10 @@ func TestSandboxHostRefusesUnsafeValues(t *testing.T) {
 		"no cert":             func(s *SandboxHost) { s.CertPath = "" },
 		"no key":              func(s *SandboxHost) { s.KeyPath = "" },
 		"brace in key":        func(s *SandboxHost) { s.KeyPath = "/etc/k}" },
+		"quote in cert":       func(s *SandboxHost) { s.CertPath = `/etc/c"x.pem` },
+		"backtick in key":     func(s *SandboxHost) { s.KeyPath = "/etc/k`x.pem" },
+		"hash in cert":        func(s *SandboxHost) { s.CertPath = "/etc/#c.pem" },
+		"relative cert":       func(s *SandboxHost) { s.CertPath = "fullchain.pem" },
 	}
 	for name, mut := range cases {
 		t.Run(name, func(t *testing.T) {
