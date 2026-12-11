@@ -98,7 +98,8 @@ defmodule BarkparkWeb.Plugs.OptionalSessionToken do
 
     conn =
       case bearer_token || token_from_session(conn) || token_from_dev_config() do
-        {:ok, token} -> assign(conn, :api_token, token)
+        # A `tasks` token writes only the task verbs (gh-36514).
+        {:ok, token} -> conn |> assign(:api_token, token) |> BarkparkWeb.Plugs.TasksScope.clamp()
         _ -> conn
       end
 
@@ -144,6 +145,14 @@ defmodule BarkparkWeb.Plugs.OptionalSessionToken do
     # Every other row -- a valid session recovering an invalid bearer chief
     # among them -- is untouched: this check runs LAST, after both
     # assigns above already ran, so it only ever fires when they both failed.
+    if conn.halted do
+      conn
+    else
+      refuse_unrecovered_bearer(conn, strict?, bearer_token)
+    end
+  end
+
+  defp refuse_unrecovered_bearer(conn, strict?, bearer_token) do
     if strict? and is_nil(bearer_token) and bearer_presented?(conn) and
          not Map.has_key?(conn.assigns, :api_token) and
          not Map.has_key?(conn.assigns, :current_user) do

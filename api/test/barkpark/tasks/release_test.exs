@@ -512,4 +512,47 @@ defmodule Barkpark.Tasks.ReleaseTest do
       refute Map.has_key?(released, "expired_at")
     end
   end
+
+  # ── gh-36514: a `tasks` token releases only a claim it took ───────────────
+  #
+  # `:holder_token` is what `TasksController.release/2` passes for a `tasks`
+  # token. The newest `task.claimed` event on the row must carry that token.
+  describe "release/3 with :holder_token (gh-36514)" do
+    test "only the token on the newest claim event may release", %{scope: scope} do
+      mine = Ecto.UUID.generate()
+      theirs = Ecto.UUID.generate()
+
+      # Claimed by no token at all: nobody's to release with a holder_token.
+      doc = claimed_task!(scope, "w")
+      epoch = doc.content["claim"]["epoch"]
+
+      assert {:error, :not_claim_holder} =
+               Release.release(doc.id, "w", observed_epoch: epoch, holder_token: mine)
+
+      # Renewed by `theirs`: still not mine.
+      {:ok, doc} = Tasks.claim_by_id(doc.doc_id, "w", scope ++ [caller_token_id: theirs])
+      epoch = doc.content["claim"]["epoch"]
+
+      assert {:error, :not_claim_holder} =
+               Release.release(doc.id, "w", observed_epoch: epoch, holder_token: mine)
+
+      assert Repo.get!(Document, doc.id).content["claim"]["worker"] == "w"
+
+      # Renewed by `mine`: mine to release.
+      {:ok, doc} = Tasks.claim_by_id(doc.doc_id, "w", scope ++ [caller_token_id: mine])
+      epoch = doc.content["claim"]["epoch"]
+
+      assert {:ok, released} =
+               Release.release(doc.id, "w", observed_epoch: epoch, holder_token: mine)
+
+      assert released.content["claim"]["worker"] == nil
+    end
+
+    test "nil (every caller but a tasks token) releases as before", %{scope: scope} do
+      doc = claimed_task!(scope, "w")
+      epoch = doc.content["claim"]["epoch"]
+
+      assert {:ok, _} = Release.release(doc.id, "w", observed_epoch: epoch, holder_token: nil)
+    end
+  end
 end
