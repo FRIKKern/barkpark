@@ -1241,7 +1241,7 @@ function destinationNote() {
 }
 
 const SSH = ['-i', path.join(os.homedir(), '.ssh/barkpark_indx'), '-o', 'ConnectTimeout=15',
-             '-o', 'StrictHostKeyChecking=accept-new', 'root@157.180.90.121'];
+             '-o', 'StrictHostKeyChecking=yes', '-o', `UserKnownHostsFile="${path.join(REPO, 'deploy', 'known_hosts')}"`, 'root@157.180.90.121'];
 
 // ── playwright ───────────────────────────────────────────────────────────────
 

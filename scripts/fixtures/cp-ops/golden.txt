@@ -726,8 +726,8 @@ root@cp.example.invalid
       cat > /tmp/site-runtime-install.sh
       KEY=/root/.ssh/barkpark_indx
       [ -f "$KEY" ] || { echo 'warm-pool key missing on CP'; exit 1; }
-      scp -i "$KEY" -o StrictHostKeyChecking=accept-new /tmp/site-runtime-install.sh root@10.0.0.7:/tmp/
-      ssh -i "$KEY" -o StrictHostKeyChecking=accept-new root@10.0.0.7 'bash /tmp/site-runtime-install.sh'
+      scp -i "$KEY" -o StrictHostKeyChecking=accept-new -o UserKnownHostsFile=/root/.ssh/known_hosts -o UpdateHostKeys=no /tmp/site-runtime-install.sh root@10.0.0.7:/tmp/
+      ssh -i "$KEY" -o StrictHostKeyChecking=accept-new -o UserKnownHostsFile=/root/.ssh/known_hosts -o UpdateHostKeys=no root@10.0.0.7 'bash /tmp/site-runtime-install.sh'
     
 --- stdin: deploy/site-runtime-install.sh (byte-identical)
 === exit 0
@@ -755,7 +755,7 @@ root@cp.example.invalid
       set -euo pipefail
       KEY=/root/.ssh/barkpark_indx
       [ -f "$KEY" ] || { echo 'warm-pool key missing on CP'; exit 1; }
-      ssh -i "$KEY" -o StrictHostKeyChecking=accept-new root@10.0.0.7 '
+      ssh -i "$KEY" -o StrictHostKeyChecking=accept-new -o UserKnownHostsFile=/root/.ssh/known_hosts -o UpdateHostKeys=no root@10.0.0.7 '
         set -euo pipefail
         DEST=/var/lib/barkpark-builder/uploads/site.web
         rm -rf "$DEST" "$DEST.tmp" && mkdir -p "$DEST.tmp"
@@ -793,7 +793,7 @@ root@cp.example.invalid
       set -euo pipefail
       KEY=/root/.ssh/barkpark_indx
       [ -f "$KEY" ] || { echo 'warm-pool key missing on CP'; exit 1; }
-      ssh -i "$KEY" -o StrictHostKeyChecking=accept-new root@10.0.0.7         'journalctl -u barkpark-runtime -n 100 --no-pager'
+      ssh -i "$KEY" -o StrictHostKeyChecking=accept-new -o UserKnownHostsFile=/root/.ssh/known_hosts -o UpdateHostKeys=no root@10.0.0.7         'journalctl -u barkpark-runtime -n 100 --no-pager'
     
 --- stdin: 0 bytes
 === exit 0
@@ -820,7 +820,7 @@ root@cp.example.invalid
 
       set -euo pipefail
       KEY=/root/.ssh/barkpark_indx
-      ssh -i "$KEY" -o StrictHostKeyChecking=accept-new root@10.0.0.7         'ls /var/log/barkpark-builder/ && tail -n 200 /var/log/barkpark-builder/build-1.log 2>/dev/null || echo FILE-MISSING'
+      ssh -i "$KEY" -o StrictHostKeyChecking=accept-new -o UserKnownHostsFile=/root/.ssh/known_hosts -o UpdateHostKeys=no root@10.0.0.7         'ls /var/log/barkpark-builder/ && tail -n 200 /var/log/barkpark-builder/build-1.log 2>/dev/null || echo FILE-MISSING'
     
 --- stdin: 0 bytes
 === exit 0
@@ -847,7 +847,7 @@ root@cp.example.invalid
 
       set -euo pipefail
       KEY=/root/.ssh/barkpark_indx
-      ssh -i "$KEY" -o StrictHostKeyChecking=accept-new root@10.0.0.7 '
+      ssh -i "$KEY" -o StrictHostKeyChecking=accept-new -o UserKnownHostsFile=/root/.ssh/known_hosts -o UpdateHostKeys=no root@10.0.0.7 '
         set -euo pipefail
         CF=/etc/caddy/Caddyfile
         cp -a "$CF" "$CF.pre-repair.$(date +%s)"
@@ -893,7 +893,7 @@ root@cp.example.invalid
 --- argv[7]
 
       KEY=/root/.ssh/barkpark_indx
-      ssh -i "$KEY" -o StrictHostKeyChecking=accept-new root@10.0.0.7 '
+      ssh -i "$KEY" -o StrictHostKeyChecking=accept-new -o UserKnownHostsFile=/root/.ssh/known_hosts -o UpdateHostKeys=no root@10.0.0.7 '
         echo == df ==; df -h / /var 2>/dev/null | tail -3
         echo == mem ==; free -m | head -2
         echo == docker ps ==; docker ps -a --format "{{.Names}} {{.Status}} {{.Image}}" | head -10
@@ -926,7 +926,7 @@ root@cp.example.invalid
 --- argv[7]
 
       KEY=/root/.ssh/barkpark_indx
-      ssh -i "$KEY" -o StrictHostKeyChecking=accept-new root@10.0.0.7 '
+      ssh -i "$KEY" -o StrictHostKeyChecking=accept-new -o UserKnownHostsFile=/root/.ssh/known_hosts -o UpdateHostKeys=no root@10.0.0.7 '
         set -euo pipefail
         echo == df before ==; df -h / | tail -1
         echo == removing exited site containers ==
@@ -961,7 +961,7 @@ root@cp.example.invalid
 --- argv[7]
 
       KEY=/root/.ssh/barkpark_indx
-      ssh -i "$KEY" -o StrictHostKeyChecking=accept-new root@10.0.0.7 '
+      ssh -i "$KEY" -o StrictHostKeyChecking=accept-new -o UserKnownHostsFile=/root/.ssh/known_hosts -o UpdateHostKeys=no root@10.0.0.7 '
         set -uo pipefail
         if [ -z "" ]; then
           echo == units ==
@@ -1002,7 +1002,7 @@ root@cp.example.invalid
 --- argv[7]
 
       KEY=/root/.ssh/barkpark_indx
-      ssh -i "$KEY" -o StrictHostKeyChecking=accept-new root@10.0.0.7 '
+      ssh -i "$KEY" -o StrictHostKeyChecking=accept-new -o UserKnownHostsFile=/root/.ssh/known_hosts -o UpdateHostKeys=no root@10.0.0.7 '
         set -uo pipefail
         if [ -z "barkpark-slot@b" ]; then
           echo == units ==
@@ -1047,7 +1047,7 @@ root@cp.example.invalid
 
       KEY=/root/.ssh/barkpark_indx
       [ -f "$KEY" ] || { echo 'warm-pool key missing on CP'; exit 1; }
-      ssh -i "$KEY" -o StrictHostKeyChecking=accept-new root@10.0.0.7 '
+      ssh -i "$KEY" -o StrictHostKeyChecking=accept-new -o UserKnownHostsFile=/root/.ssh/known_hosts -o UpdateHostKeys=no root@10.0.0.7 '
         set -uo pipefail
         cd /opt/barkpark/api || { echo no-checkout-at-/opt/barkpark; exit 1; }
         [ -d ../.slots ] && { echo slot-box-refused — use deploy/instance-deploy.sh; exit 1; }

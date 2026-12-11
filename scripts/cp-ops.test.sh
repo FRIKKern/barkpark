@@ -27,6 +27,7 @@
 #      as a new comment citation) — a remote `#` comment, no behaviour. And
 #      #36455 pinned the runner-side host key: every first-hop argv now carries
 #      StrictHostKeyChecking=yes + UserKnownHostsFile=deploy/known_hosts.
+#      #36464 made the second hop use the CP root's persistent known_hosts.
 #      Every choice option must also be exercised by at least one case.
 #   D  guerrilla-operator-inventory (gh-36444): its ROUTES == the router's
 #      operator routes; its remote body on a fixture box; the secret guard.
@@ -1309,7 +1310,7 @@ fi
 # F2 NOTHING LEAKS: no canary env value, IP, hostname or path in the output.
 # F3 READ-ONLY: the stubs answer only read verbs and log anything else; the
 #    rpc is exactly the one read; the box functions hold no write verb; every
-#    box ssh is BatchMode, under timeout, with new host keys to a temp file.
+#    box ssh is BatchMode, under timeout, with first-seen keys saved to the CP's known_hosts.
 # F4 SAME RULE AS SECTION 4: the box body and the inventory's section 4 agree
 #    on every fixture tree both can read (D2's two included).
 # F5 the budget, F6 the registry failures, F7 through the real arm's guard,
@@ -1631,10 +1632,9 @@ else
 fi
 nd=$(wc -l < "$FBI/ssh.log" | tr -d ' ')
 if [ "$nd" = 9 ] && ! grep -q 'ProxyCommand' "$FBI/ssh.log" \
-   && [ "$(grep -c -- '-o BatchMode=yes -o ConnectTimeout=10 -o StrictHostKeyChecking=accept-new -o UserKnownHostsFile=/[^ ]*/known_hosts '"$FBI"'/cproot/root/.ssh/known_hosts -o LogLevel=ERROR root@' "$FBI/ssh.log")" = 9 ] \
-   && ! grep -q "UserKnownHostsFile=$FBI/cproot" "$FBI/ssh.log" \
+   && [ "$(grep -c -- '-o BatchMode=yes -o ConnectTimeout=10 -o StrictHostKeyChecking=accept-new -o UserKnownHostsFile='"$FBI"'/cproot/root/.ssh/known_hosts -o UpdateHostKeys=no -o LogLevel=ERROR root@' "$FBI/ssh.log")" = 9 ] \
    && [ "$(grep -cx '45 ssh' "$FBI/timeout.log")" = 9 ]; then
-  pass "F3 9 boxes dialled (the ssh-option host never), each BatchMode under timeout 45, new host keys to a temp file before the CP's known_hosts"
+  pass "F3 9 boxes dialled (the ssh-option host never), each BatchMode under timeout 45, first-seen host keys saved to the CP's known_hosts"
 else
   fail "F3 box ssh: $nd dialled; $(head -2 "$FBI/ssh.log" | tr '\n' ' ')"
 fi
