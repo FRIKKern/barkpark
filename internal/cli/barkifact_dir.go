@@ -4,6 +4,7 @@ import (
 	"encoding/base64"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"path"
@@ -28,8 +29,16 @@ import (
 
 const barkifactPublishID = "barkifact.publish"
 
-// barkifactMaxFiles is the 255-file publish cap minus index.html.
-const barkifactMaxFiles = 254
+// The server's caps (files.ex, endpoint.ex), checked here before a file is
+// read so a stray video or a huge tree fails by name instead of filling memory.
+// index.html rides as `entry`, outside the 255 `files` one publish may name.
+const (
+	barkifactMaxFiles   = 255
+	barkifactTextBytes  = 16 << 20
+	barkifactBinBytes   = 15 << 20
+	barkifactBodyBytes  = 100_000_000
+	barkifactBodyMargin = 1 << 20
+)
 
 // barkifactTypes is the frame's served types (frame_policy.ex), by extension.
 var barkifactTypes = map[string]string{
@@ -75,6 +84,7 @@ func readBarkifactDir(root string) (map[string]any, error) {
 	}
 	var entry *string
 	files := []map[string]any{}
+	sent := 0
 	err = filepath.WalkDir(root, func(p string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return err
@@ -105,23 +115,35 @@ func readBarkifactDir(root string) (map[string]any, error) {
 		if !ok {
 			return fmt.Errorf("%s: the page frame does not serve this file type; remove it or move it out of the folder", rel)
 		}
-		data, err := os.ReadFile(p)
+		if rel != "index.html" && len(files) == barkifactMaxFiles {
+			return fmt.Errorf("the folder holds more than %d files besides index.html; one publish carries at most %d", barkifactMaxFiles, barkifactMaxFiles)
+		}
+		data, err := readBarkifactFile(p, d, rel, barkifactTextType(contentType))
 		if err != nil {
 			return err
 		}
+		textual := barkifactText(contentType, data)
+		if !textual && len(data) > barkifactBinBytes {
+			return fmt.Errorf("%s is too large: files sent as binary may hold at most %d MB", rel, barkifactBinBytes>>20)
+		}
+		if textual {
+			sent += len(data)
+		} else {
+			sent += base64.StdEncoding.EncodedLen(len(data))
+		}
+		if sent > barkifactBodyBytes-barkifactBodyMargin {
+			return fmt.Errorf("the folder is more than %d MB to send; one publish carries at most %d MB", barkifactBodyBytes/1_000_000, barkifactBodyBytes/1_000_000)
+		}
 		if rel == "index.html" {
-			if !barkifactText(contentType, data) {
+			if !textual {
 				return errors.New("index.html must be UTF-8 text")
 			}
 			text := string(data)
 			entry = &text
 			return nil
 		}
-		if len(files) == barkifactMaxFiles {
-			return fmt.Errorf("the folder holds more than %d files besides index.html; one publish carries at most 255", barkifactMaxFiles)
-		}
 		file := map[string]any{"path": rel, "contentType": contentType, "size": len(data)}
-		if barkifactText(contentType, data) {
+		if textual {
 			file["text"] = string(data)
 		} else {
 			file["base64"] = base64.StdEncoding.EncodeToString(data)
@@ -139,9 +161,50 @@ func readBarkifactDir(root string) (map[string]any, error) {
 	return map[string]any{"entry": *entry, "files": files, "replaceFiles": true}, nil
 }
 
+// readBarkifactFile reads the regular file the walk saw, at most its cap. The
+// opened file must be the one the walk listed: a file swapped for a symlink or
+// another file between the walk and the read is refused, not followed.
+func readBarkifactFile(p string, d fs.DirEntry, rel string, textType bool) ([]byte, error) {
+	limit, kind := int64(barkifactBinBytes), "binary files"
+	if textType {
+		limit, kind = barkifactTextBytes, "text files"
+	}
+	tooLarge := fmt.Errorf("%s is too large: %s may hold at most %d MB", rel, kind, limit>>20)
+	walked, err := d.Info()
+	if err != nil {
+		return nil, err
+	}
+	if walked.Size() > limit {
+		return nil, tooLarge
+	}
+	f, err := os.Open(p)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	opened, err := f.Stat()
+	if err != nil {
+		return nil, err
+	}
+	if !opened.Mode().IsRegular() || !os.SameFile(walked, opened) {
+		return nil, fmt.Errorf("%s changed while the folder was read; publish again", rel)
+	}
+	data, err := io.ReadAll(io.LimitReader(f, limit+1))
+	if err != nil {
+		return nil, err
+	}
+	if int64(len(data)) > limit {
+		return nil, tooLarge
+	}
+	return data, nil
+}
+
+func barkifactTextType(contentType string) bool {
+	return strings.HasPrefix(contentType, "text/") || contentType == "application/json" || contentType == "image/svg+xml"
+}
+
 // barkifactText reports whether a file goes as text: a text type whose bytes
 // are UTF-8 with no NUL, which the server refuses in text.
 func barkifactText(contentType string, data []byte) bool {
-	textual := strings.HasPrefix(contentType, "text/") || contentType == "application/json" || contentType == "image/svg+xml"
-	return textual && utf8.Valid(data) && !strings.ContainsRune(string(data), 0)
+	return barkifactTextType(contentType) && utf8.Valid(data) && !strings.ContainsRune(string(data), 0)
 }

@@ -141,6 +141,23 @@ func TestBarkifactPublishDirRefusals(t *testing.T) {
 			}
 		}, nil, "needs an index.html"},
 		"entry too": {func(*testing.T, string) {}, []string{"--entry", "<p>x</p>"}, "--dir and --entry both give the page"},
+		// The caps are checked before a file is read: sparse files cost no disk.
+		"text too large": {func(t *testing.T, dir string) {
+			sparseBarkifactFile(t, filepath.Join(dir, "log.txt"), barkifactTextBytes+1)
+		}, nil, "log.txt is too large: text files may hold at most 16 MB"},
+		"binary too large": {func(t *testing.T, dir string) {
+			sparseBarkifactFile(t, filepath.Join(dir, "clip.mp4"), barkifactBinBytes+1)
+		}, nil, "clip.mp4 is too large: binary files may hold at most 15 MB"},
+		"body too large": {func(t *testing.T, dir string) {
+			for i := range 5 {
+				sparseBarkifactFile(t, filepath.Join(dir, fmt.Sprintf("clip%d.mp4", i)), barkifactBinBytes)
+			}
+		}, nil, "one publish carries at most 100 MB"},
+		"too many files": {func(t *testing.T, dir string) {
+			for i := range barkifactMaxFiles - 2 {
+				writeBarkifactFile(t, filepath.Join(dir, fmt.Sprintf("n%03d.txt", i)), "n")
+			}
+		}, nil, "more than 255 files besides index.html"},
 	}
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
@@ -186,6 +203,14 @@ func TestBarkifactPublishDirMCP(t *testing.T) {
 func writeBarkifactFile(t *testing.T, path, text string) {
 	t.Helper()
 	if err := os.WriteFile(path, []byte(text), 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func sparseBarkifactFile(t *testing.T, path string, size int64) {
+	t.Helper()
+	writeBarkifactFile(t, path, "")
+	if err := os.Truncate(path, size); err != nil {
 		t.Fatal(err)
 	}
 }

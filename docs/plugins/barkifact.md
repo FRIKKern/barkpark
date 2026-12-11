@@ -18,7 +18,9 @@ Code: `api/priv/plugins/barkifact/lib/{shell,frame}.ex`.
 `bp barkifact publish --dir ./site` sends `index.html` as the page and every
 other file with its type and size. It skips hidden entries, refuses symlinks
 and types the frame won't serve, and replaces the files on an update
-(`--id`, `--ifRev`). Remote MCP callers can't use `dir`.
+(`--id`, `--ifRev`). It checks the server's caps before reading a file: 255
+files besides `index.html`, 16 MB of text or 15 MB of binary per file, and
+100 MB per publish. Remote MCP callers can't use `dir`.
 
 ## Rollout
 
