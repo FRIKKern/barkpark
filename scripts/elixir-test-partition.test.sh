@@ -141,6 +141,31 @@ wl="$(bash "$SCRIPT" --weights-from-logs "$TMP/bom.log")"
 want="$(printf 'test/a_test.exs\t8.00\ntest/b_test.exs\t3.00')"
 if [ "$wl" = "$want" ]; then ok "a=8.00 b=3.00 with a BOM glued to b's stamp"; else no "got: $(printf '%s' "$wl" | tr '\n' ' ')"; fi
 
+echo "case 7d: --weights-from-timings reads the formatter TSV (sum per file in one TSV, mean across TSVs)"
+# cell 1 of run 1: two modules in a.exs (they add), a header-ish line and a
+# line with no number (both skipped), a BOM on the first line (stripped)
+{
+  printf '\357\273\277test/a_test.exs\t1.500\t9.000\n'
+  printf 'test/a_test.exs\t0.500\t0.700\n'
+  printf 'file\tshare_s\twall_s\n'
+  printf 'test/b_test.exs\t\t1.000\n'
+  printf 'test/c_test.exs\t3.000\t3.000\r\n'
+} >"$TMP/t1.tsv"
+# run 2: a again (mean with run 1), d only here
+printf 'test/a_test.exs\t4.000\t4.000\ntest/d_test.exs\t0.250\t2.000\n' >"$TMP/t2.tsv"
+wl="$(bash "$SCRIPT" --weights-from-timings "$TMP/t1.tsv" "$TMP/t2.tsv")"
+# a: (1.5 + 0.5) in t1 and 4.0 in t2 -> mean 3.00; b skipped; column 2 (share) is the weight, not column 3 (wall)
+want="$(printf 'test/a_test.exs\t3.00\ntest/c_test.exs\t3.00\ntest/d_test.exs\t0.25')"
+if [ "$wl" = "$want" ]; then ok "a = mean(2.00, 4.00) = 3.00, c = 3.00, d = 0.25 (share, not wall); junk lines skipped"; else no "got: $(printf '%s' "$wl" | tr '\n' ' ')"; fi
+IN=/dev/null refuse "--weights-from-timings with no TSV" --weights-from-timings
+IN=/dev/null refuse "--weights-from-timings with a missing TSV" --weights-from-timings "$TMP/nope.tsv"
+# the weights it writes are read by --cell like any other weights file
+bash "$SCRIPT" --weights-from-timings "$TMP/t1.tsv" "$TMP/t2.tsv" >"$TMP/tw.tsv"
+printf 'test/a_test.exs\ntest/c_test.exs\ntest/d_test.exs\n' >"$TMP/tc.txt"
+cells_of 2 "$TMP/tc.txt" "$TMP/tw.tsv"
+if [ "$(cat "$TMP"/cell.[12] | LC_ALL=C sort)" = "$(cat "$TMP/tc.txt")" ]; then ok "timings-derived weights partition the files exactly once"; else no "timings-derived weights broke the cover"; fi
+rm -f "$TMP"/cell.*
+
 echo "case 8: the REAL tree and the CHECKED-IN weights — full cover, and balanced"
 if [ -d "$REAL_ROOT/api/test" ] && [ -r "$HERE/elixir-test-weights.tsv" ]; then
   (cd "$REAL_ROOT/api" && find test -name '*_test.exs' -not -path '*/.*') | LC_ALL=C sort >"$TMP/real.txt"
