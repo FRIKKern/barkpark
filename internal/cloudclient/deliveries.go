@@ -171,7 +171,7 @@ type DeliveriesPage struct {
 //   - 401 {"error":"unauthorized"} — no credential, or a dead one. The route is
 //     require_user_or_pat + require_ability("read"), so a PAT is enough; there
 //     is no operator allowlist in this refusal and telling the caller to edit
-//     PLATFORM_ADMIN_EMAILS would send them after a remedy that cannot work.
+//     PLATFORM_ADMIN_USER_IDS would send them after a remedy that cannot work.
 //   - 503 {"error":"unavailable","reason":"platform_deliveries_missing",
 //     "detail":…} — this control plane has not run the platform_deliveries
 //     migration. Reason is what makes this refusal actionable; Detail is the

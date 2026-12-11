@@ -136,6 +136,23 @@ defmodule BarkparkWeb.BulldocsRenderTest do
     end)
   end
 
+  # `Barkpark.Pulse.Metrics` is node-global and writes its buffered cost to
+  # `pulse_meters` once a minute. This module is sync, so its sandbox is shared
+  # and that write lands in this test's transaction: when the minute fell inside
+  # the window below, `pulse_meters` went 0 -> 1 with no write from the render
+  # (main 9c6ff4756, run 48522418096). Suspend the sampler for the window, so a
+  # row that appears is the render's. Its ticks queue and run on resume.
+  defp hold_node_meter_flush! do
+    case Process.whereis(Barkpark.Pulse.Metrics) do
+      nil ->
+        :ok
+
+      pid ->
+        :ok = :sys.suspend(pid)
+        on_exit(fn -> if Process.alive?(pid), do: :sys.resume(pid) end)
+    end
+  end
+
   setup do
     TenancyFixtures.ensure_default_scope!()
     %{token: token!()}
@@ -172,6 +189,7 @@ defmodule BarkparkWeb.BulldocsRenderTest do
          422}
       ]
 
+      hold_node_meter_flush!()
       before = row_counts()
       assert map_size(before) > 20
 

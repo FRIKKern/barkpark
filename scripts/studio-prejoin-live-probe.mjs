@@ -44,6 +44,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createRequire } from 'node:module';
 import { execFileSync } from 'node:child_process';
+import { assertBrowserAllowed } from '../tooling/chrome/no-browser.mjs';
 
 const FENCE_BEGIN = 'BP-PREJOIN-QUEUE-BEGIN';
 const FENCE_END = 'BP-PREJOIN-QUEUE-END';
@@ -55,6 +56,7 @@ class Guard extends Error {}
 const guard = (m) => { throw new Guard(m); };
 
 function resolvePlaywright() {
+  assertBrowserAllowed();
   const candidates = [];
   if (process.env.BP_PLAYWRIGHT_FROM) candidates.push(process.env.BP_PLAYWRIGHT_FROM);
   candidates.push(path.join(REPO, 'js', 'package.json'), path.join(REPO, 'package.json'));

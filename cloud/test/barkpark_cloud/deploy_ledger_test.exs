@@ -4964,8 +4964,8 @@ defmodule BarkparkCloud.DeployLedgerTest do
 
   describe "GET /v1/operator/deploy-ledger/census — the cross-site read" do
     setup do
-      prior = Application.get_env(:barkpark_cloud, :platform_admin_emails, [])
-      on_exit(fn -> Application.put_env(:barkpark_cloud, :platform_admin_emails, prior) end)
+      prior = Application.get_env(:barkpark_cloud, :platform_admin_user_ids, [])
+      on_exit(fn -> Application.put_env(:barkpark_cloud, :platform_admin_user_ids, prior) end)
 
       {user, team} = user_team()
       site = site_fixture(team)
@@ -4973,7 +4973,7 @@ defmodule BarkparkCloud.DeployLedgerTest do
     end
 
     test "no session → 401; a non-operator session → 403", %{user: user} do
-      Application.put_env(:barkpark_cloud, :platform_admin_emails, [])
+      Application.put_env(:barkpark_cloud, :platform_admin_user_ids, [])
 
       conn =
         conn(:get, "/v1/operator/deploy-ledger/census?from=2026-07-26&to=2026-08-06")
@@ -4997,7 +4997,7 @@ defmodule BarkparkCloud.DeployLedgerTest do
     # in its own test. Reading class counts here requires a window whose rows
     # were all labelled by one taxonomy.
     test "an operator gets counts per class and per site in ONE call", %{user: user, site: site} do
-      Application.put_env(:barkpark_cloud, :platform_admin_emails, [user.email])
+      Application.put_env(:barkpark_cloud, :platform_admin_user_ids, [user.id])
       base = ~U[2026-07-26 00:00:00Z]
 
       for i <- 1..3 do
@@ -5037,7 +5037,7 @@ defmodule BarkparkCloud.DeployLedgerTest do
     end
 
     test "a missing window is 422 — there is no default", %{user: user} do
-      Application.put_env(:barkpark_cloud, :platform_admin_emails, [user.email])
+      Application.put_env(:barkpark_cloud, :platform_admin_user_ids, [user.id])
 
       conn = call(:get, "/v1/operator/deploy-ledger/census", login_token(user))
       assert conn.status == 422

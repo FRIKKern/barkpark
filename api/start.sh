@@ -70,6 +70,13 @@ case "${1:-}" in
     shift
     exec mix barkpark.admin_token "$@"
     ;;
+  agent-health-token)
+    # The on-box agent's health-only token (gh-36474): start.sh
+    # agent-health-token [--file <path>]. Writes /etc/barkpark/agent.health.token
+    # (0600) and prints only the id and the path.
+    shift
+    exec mix barkpark.agent_health_token "$@"
+    ;;
   mix)
     shift
     exec mix "$@"

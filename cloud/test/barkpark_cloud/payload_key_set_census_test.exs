@@ -2705,7 +2705,7 @@ defmodule BarkparkCloud.PayloadKeySetCensusTest do
   # `@go_tag_pinned` moves.
   # task-9de1dbcf13951044: provision_console.go added (ProvisionConsoleLine, one
   # `line` tag). Same: only `@go_tag_pinned` moves.
-  @cloudclient_sources ~w(admin_token_rotate.go adopt.go box_error.go client.go deliveries.go media_sha1_backfill.go provision_console.go retry.go selfupdate.go site_build_log.go site_build_log_bytes.go site_doctor.go studio_callbacks.go token_seat_restore.go tokens.go warm_pool.go)
+  @cloudclient_sources ~w(admin_token_rotate.go adopt.go box_error.go client.go deliveries.go media_sha1_backfill.go provision_console.go registry_detach.go retry.go selfupdate.go site_build_log.go site_build_log_bytes.go site_doctor.go studio_callbacks.go token_seat_restore.go tokens.go warm_pool.go)
   # ---------------------------------------------------------------------------
 
   # The barkpark_json family specifically, because it is where blind spot (1) was

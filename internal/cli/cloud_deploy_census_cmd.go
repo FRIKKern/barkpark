@@ -24,7 +24,7 @@ package cli
 //   - 401 unauthorized — no session, or a dead one.
 //   - 403 forbidden — authenticated, but the credential does not carry ability
 //     "read" on this team. It names whatever authority the body reports, and
-//     does NOT tell the reader to edit PLATFORM_ADMIN_EMAILS: on the team route
+//     does NOT tell the reader to edit PLATFORM_ADMIN_USER_IDS: on the team route
 //     the operator allowlist has nothing to do with the refusal.
 //   - 422 no_team — the credential belongs to no team, so there is no
 //     population to take a census over. Widening the window cannot fix it, so
@@ -2034,6 +2034,6 @@ window: a suggested window that answers nothing is worse than none.
 
 NEEDS 'bp login' and a credential carrying ability "read" on a team. It reads
 GET /v1/deploy-ledger/census — the team-scoped census — so no operator grant is
-involved and PLATFORM_ADMIN_EMAILS has no bearing on whether you can look.`
+involved and PLATFORM_ADMIN_USER_IDS has no bearing on whether you can look.`
 	out.outf("%s", help)
 }
