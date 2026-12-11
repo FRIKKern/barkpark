@@ -111,6 +111,7 @@ defmodule BarkparkCloud.Web.Router do
       GET     /v1/operator/fleet   operator  fleet snapshot for the session-gated operator console
       GET     /v1/operator/autoupdate operator  fleet-autoupdate policy snapshot (console read)
       POST    /v1/operator/autoupdate/halt operator  halt fleet autoupdate (console brake)
+      DELETE  /v1/operator/barkparks/:id/registry operator  detach the registry entry without provider or DNS calls (force_live=true overrides a recent heartbeat)
       POST    /v1/operator/barkparks/:id/enable-apply operator  re-run the enable-apply job on one ARMED box (re-arms + restores box-side go.mod/go.sum churn; consent-gated on autoupdate_enabled)
       POST    /v1/operator/barkparks/:id/admin-token/rotate operator  replace the admin token Cloud holds for one box: mint a successor, store it, check it, then revoke the old one (no secret returned)
       POST    /v1/operator/barkparks/:id/token-seats/restore operator  give a token on one box back the workspace seats its revoked predecessor held (dry run unless apply)
@@ -2815,13 +2816,6 @@ defmodule BarkparkCloud.Web.Router do
     end
   end
 
-  # DELETE /v1/barkparks/:id → 200 {ok: true} — remove an instance from the
-  # dashboard. Team-scoped: a wrong-team / nonexistent id is the same 404 (no
-  # existence leak). Guard: a LIVE managed box (host set) is NOT removable here —
-  # deleting only the registry row would strand a billed server (deprovisioning
-  # the actual box is a Go-worker follow-up). Failed / never-provisioned rows are
-  # safe to remove (a failed provision already tore its box down). 409 with a
-  # clear reason for the blocked live case.
   # DELETE /v1/barkparks/:id — remove an instance. Team-scoped (wrong-team /
   # nonexistent → 404, no existence leak). LIVE box (host set) → enqueue a
   # DEPROVISION job, 202 {status: "deprovisioning"} (the worker tears the real box
@@ -5605,6 +5599,11 @@ defmodule BarkparkCloud.Web.Router do
       {:ok, _} = Registry.set_autoupdate_halted(true)
       json(conn, 200, rollout_state_json(true))
     end
+  end
+
+  delete "/v1/operator/barkparks/:id/registry" do
+    conn = Auth.require_platform_operator(conn, [])
+    if conn.halted, do: conn, else: BarkparkCloud.Web.RegistryDetach.call(conn)
   end
 
   # POST /v1/operator/barkparks/:id/enable-apply → 202 {job_id} — re-run the

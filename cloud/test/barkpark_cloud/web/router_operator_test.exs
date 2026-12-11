@@ -82,6 +82,91 @@ defmodule BarkparkCloud.Web.RouterOperatorTest do
   # principal boundary.
   @worker_token "worker-token-test-fixed"
 
+  defmodule NoDNS do
+    @behaviour BarkparkCloud.Cloudflare.Client
+
+    for {name, arity} <- BarkparkCloud.Cloudflare.Client.behaviour_info(:callbacks) do
+      args = List.duplicate(quote(do: _), arity)
+
+      def unquote(name)(unquote_splicing(args)) do
+        send(self(), {:unexpected_dns_call, unquote(name)})
+        {:error, :unexpected_dns_call}
+      end
+    end
+  end
+
+  describe "DELETE /v1/operator/barkparks/:id/registry" do
+    test "detaches a stale hosted row and audits the operator without provider or DNS calls" do
+      {operator, _} = operator_fixture()
+      {_, team} = user_with_team()
+
+      bp =
+        barkpark_fixture(team, %{
+          provider: "hetzner",
+          host: "203.0.113.10",
+          last_seen_at: DateTime.add(DateTime.utc_now(), -25, :hour)
+        })
+
+      BarkparkCloud.HetznerFakeHttpClient.program(%{})
+      BarkparkCloud.Cloudflare.put_process_config(client: NoDNS, token: "test-dns-token")
+
+      assert call(:delete, registry_path(bp), session_token(operator)).status == 200
+      refute Registry.get_barkpark(bp.id)
+      assert BarkparkCloud.HetznerFakeHttpClient.requests() == []
+      refute_received {:unexpected_dns_call, _}
+      refute Repo.exists?(BarkparkCloud.Registry.ProvisionJob)
+
+      assert [event] = Accounts.list_audit_events(team, target_id: bp.id)
+      assert event.action == "barkpark.deleted"
+      assert event.actor_user_id == operator.id
+      assert event.metadata["lane"] == "registry_only_detach"
+    end
+
+    test "a team owner outside the operator allowlist is refused, including with force" do
+      operator_fixture()
+      {owner, team} = user_with_team()
+      bp = barkpark_fixture(team)
+
+      assert call(:delete, registry_path(bp) <> "?force_live=true", session_token(owner)).status ==
+               403
+
+      assert Registry.get_barkpark(bp.id)
+      assert Accounts.list_audit_events(team, target_id: bp.id) == []
+    end
+
+    test "a recent heartbeat requires an explicit force override" do
+      {operator, team} = operator_fixture()
+      bp = barkpark_fixture(team)
+      {:ok, _} = Registry.upsert_health(bp, %{last_seen_at: DateTime.utc_now()})
+      token = session_token(operator)
+
+      conn = call(:delete, registry_path(bp), token)
+      assert conn.status == 409
+      assert Jason.decode!(conn.resp_body)["error"] == "live_heartbeat"
+      assert Registry.get_barkpark(bp.id)
+      assert Accounts.list_audit_events(team, target_id: bp.id) == []
+
+      assert call(:delete, registry_path(bp) <> "?force_live=true", token).status == 200
+      refute Registry.get_barkpark(bp.id)
+      assert [event] = Accounts.list_audit_events(team, target_id: bp.id)
+      assert event.metadata["force_live"] == true
+    end
+
+    test "an existing deprovision job prevents detach" do
+      {operator, team} = operator_fixture()
+      bp = barkpark_fixture(team)
+      {:ok, _job} = Registry.enqueue_deprovision_job(bp)
+
+      conn = call(:delete, registry_path(bp), session_token(operator))
+      assert conn.status == 409
+      assert Jason.decode!(conn.resp_body)["error"] == "job_in_progress"
+      assert Registry.get_barkpark(bp.id)
+      assert Accounts.list_audit_events(team, target_id: bp.id) == []
+    end
+  end
+
+  defp registry_path(bp), do: "/v1/operator/barkparks/#{bp.id}/registry"
+
   setup do
     # Each test owns the allowlist explicitly; restore the config default after.
     prior = Application.get_env(:barkpark_cloud, :platform_admin_emails, [])
