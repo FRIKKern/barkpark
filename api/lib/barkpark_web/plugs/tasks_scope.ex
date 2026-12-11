@@ -34,11 +34,27 @@ defmodule BarkparkWeb.Plugs.TasksScope do
   `private` at compile time, and Phoenix merges it into `conn.private` before
   the pipeline runs. A request cannot set it, and two routes cannot share it.
 
-  ADDING A VERB: add its route key to `@verbs`. `tasks_scope_test.exs` reads
-  `verbs/0` and fails until the test's own list says the same, so the change is
-  a reviewed act. Overrides on these verbs (`holder_override`, `merge_gated`,
-  …) need `admin` (gh-36513), which a `tasks` token never holds.
+  ADDING A VERB: add its route key to `@verbs`. `tasks_scope_token_test.exs`
+  reads `verbs/0` and fails until the test's own list says the same, so the
+  change is a reviewed act. Overrides on these verbs (`holder_override`,
+  `merge_gated`, …) need `admin` once gh-36513 (#36519) lands, which a `tasks`
+  token never holds.
+
+  ## Close is `done` only
+
+  A builder finishes its own work. It does not abandon or park other work, so
+  `close` with any `lifecycle_status` but `done` (or none, which means `done`)
+  is refused: `cancelled` and `blocked` need `write`. Without this, claim by id
+  and then a `cancelled` close would cancel any claimable open task.
+
+  ## No Studio
+
+  A builder token has no use in Studio. `/login` refuses it, `LiveAuth` and
+  `PaperViewer` refuse a session or dev token that is one, and
+  `BarkparkWeb.Studio.Caps` gives it no reader write if one still got through.
   """
+
+  use Gettext, backend: BarkparkWeb.Gettext
 
   alias Barkpark.Auth.ApiToken
   alias Barkpark.Tenancy.Auth, as: TenancyAuth
@@ -60,6 +76,10 @@ defmodule BarkparkWeb.Plugs.TasksScope do
     {:post, "/tasks/:doc_id/stamp", @ctrl, :stamp, :token_root},
     {:post, "/tasks/:doc_id/close", @ctrl, :close, :token_root}
   ]
+
+  @close {:post, "/tasks/:doc_id/close", @ctrl, :close, :token_root}
+
+  @close_message "a tasks token may close a task as done only; cancelled and blocked need write"
 
   # The one other write a `tasks` token keeps: revoking itself. Possession is
   # the authorization, and a leaked builder token must be able to retire.
@@ -114,6 +134,20 @@ defmodule BarkparkWeb.Plugs.TasksScope do
   end
 
   @doc """
+  True when a `tasks` token closes a task as anything but `done`. Only the
+  close route counts, by route key. Params that were never parsed count as a
+  refusal: the clamp fails closed.
+  """
+  @spec closes_not_done?(Plug.Conn.t(), term()) :: boolean()
+  def closes_not_done?(%Plug.Conn{} = conn, token) do
+    scoped?(token) and Map.get(conn.private, PluginRouteGuard.private_key()) == @close and
+      not done_close?(conn.params)
+  end
+
+  defp done_close?(%Plug.Conn.Unfetched{}), do: false
+  defp done_close?(%{} = params), do: Map.get(params, "lifecycle_status") in [nil, "done"]
+
+  @doc """
   Refuse an off-surface `tasks` token with 403. Every token door calls this
   right after it assigns `:api_token`; a halted conn passes through.
   """
@@ -121,8 +155,32 @@ defmodule BarkparkWeb.Plugs.TasksScope do
   def clamp(%Plug.Conn{halted: true} = conn), do: conn
 
   def clamp(%Plug.Conn{} = conn) do
-    if off_surface?(conn, conn.assigns[:api_token]),
-      do: RequireToken.deny(conn, {:error, :forbidden}),
-      else: conn
+    token = conn.assigns[:api_token]
+
+    cond do
+      off_surface?(conn, token) -> RequireToken.deny(conn, {:error, :forbidden})
+      closes_not_done?(conn, token) -> deny(conn, @close_message)
+      true -> conn
+    end
+  end
+
+  @doc "The plain-words refusal Studio shows a `tasks` token."
+  @spec studio_refusal() :: String.t()
+  def studio_refusal,
+    do:
+      gettext(
+        "This is a builder token. It can move tasks through the API, but it cannot sign in to Studio."
+      )
+
+  defp deny(conn, message) do
+    env =
+      {:error, :forbidden}
+      |> Barkpark.Content.Errors.to_envelope(conn)
+      |> Map.merge(%{message: message, reason: "tasks_scope"})
+
+    conn
+    |> Plug.Conn.put_status(env.status)
+    |> Phoenix.Controller.json(%{error: Map.delete(env, :status)})
+    |> Plug.Conn.halt()
   end
 end

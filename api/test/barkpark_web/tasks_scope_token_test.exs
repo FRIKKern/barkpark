@@ -12,9 +12,18 @@ defmodule BarkparkWeb.TasksScopeTokenTest do
     * every other write is 403 and moves nothing, including the reader-arm and
       media writes a plain `read` token can still make;
     * `read` and `write` tokens answer exactly as before;
+    * the writes only the clamp refuses (reader-arm comments on
+      `/v1/data/mutate`): 403 for `tasks`, 200 for the `read` control, end to
+      end and through each of the four token doors on its own;
+    * routes are matched by route key, not path;
+    * close is `done` only; `cancelled` and `blocked` need `write`;
     * the admin mint issues `["read", "tasks"]` and caps it at the caller;
     * a census: the verb list is exact, every other `:token_root` write refuses
-      a `tasks` token, and every token door in `lib/` runs the clamp.
+      a `tasks` token, and every token door in `lib/` calls the clamp in its
+      parsed code (a comment does not count) or refuses at mount.
+
+  The Studio half (`/login`, LiveAuth, PaperViewer, Caps) is in
+  `tasks_scope_studio_test.exs`.
 
   Assertions on refusals also re-read the store, so a gate that refused AFTER a
   write would still fail here.
@@ -27,6 +36,14 @@ defmodule BarkparkWeb.TasksScopeTokenTest do
   alias Barkpark.Plugins.Registry
   alias Barkpark.Tenancy.Auth, as: TenancyAuth
   alias BarkparkWeb.Plugs.{PluginRouteGuard, RequireToken, TasksScope}
+
+  alias BarkparkWeb.Plugs.{
+    OptionalSessionToken,
+    OptionalToken,
+    RequireBearerOrSessionToken
+  }
+
+  import BarkparkWeb.DeskCommentsFixtures, only: [desk_setup: 2, comment_schema!: 0]
 
   @dataset "production"
   @ctrl BarkparkWeb.TasksController
@@ -290,6 +307,229 @@ defmodule BarkparkWeb.TasksScopeTokenTest do
     end
   end
 
+  # ── The write only the clamp refuses ───────────────────────────────────────
+  #
+  # `RequireWritePermission` refuses every write above for a read token too, so
+  # none of them reaches the clamp. These are the writes a plain `read` token
+  # MAY make (the reader arm: `studioComment` has `readerWrites: {create:
+  # true}`), so only the clamp stands between a `tasks` token and them. Each
+  # test carries the read-token control that gets 200 on the same request.
+
+  describe "the clamp refuses the reader-arm writes a read token may make" do
+    setup %{conn: conn} do
+      c = desk_setup(conn, "tsclamp")
+      comment_schema!()
+      %{target: c}
+    end
+
+    test "flat /v1/data/mutate: tasks 403, read 200 (RequireToken + OptionalToken)",
+         %{conn: conn, tasks: tasks, read: read, target: t} do
+      assert_comment_write(conn, "/v1/data/mutate/#{@dataset}", tasks, read, t)
+    end
+
+    test "scoped /v1/data/mutate by bearer: tasks 403, read 200 " <>
+           "(OptionalSessionToken + RequireBearerOrSessionToken)",
+         %{conn: conn, tasks: tasks, read: read, target: t, ws: ws, project: project} do
+      path = "/w/#{ws.slug}/p/#{project.slug}/v1/data/mutate/#{@dataset}"
+      assert_comment_write(conn, path, tasks, read, t)
+    end
+
+    test "scoped /v1/data/mutate by session cookie: tasks 403, read 200 " <>
+           "(the session arms of OptionalSessionToken + RequireBearerOrSessionToken)",
+         %{conn: conn, tasks: tasks, read: read, target: t, ws: ws, project: project} do
+      path = "/w/#{ws.slug}/p/#{project.slug}/v1/data/mutate/#{@dataset}"
+
+      as_session = fn raw ->
+        {:ok, sid} = Auth.create_token_session(raw, token_struct!(raw))
+
+        conn
+        |> Plug.Test.init_test_session(%{"api_token_session" => sid})
+        |> put_req_header("content-type", "application/json")
+        |> put_req_header("x-requested-with", "XMLHttpRequest")
+      end
+
+      refused = as_session.(tasks) |> post(path, Jason.encode!(comment_body(t, "by tasks")))
+      assert_forbidden!(refused, "session POST #{path} (tasks)")
+      assert comments_on(t) == []
+
+      admitted = as_session.(read) |> post(path, Jason.encode!(comment_body(t, "by read")))
+
+      assert admitted.status == 200,
+             "the read control answered #{admitted.status}: #{admitted.resp_body}"
+
+      assert length(comments_on(t)) == 1
+    end
+  end
+
+  describe "each token door clamps on its own" do
+    # Every real write route passes TWO doors (flat mutate: OptionalToken then
+    # RequireToken; scoped mutate: OptionalSessionToken then
+    # RequireBearerOrSessionToken), so an end-to-end request cannot tell one
+    # door's clamp from the other's. Each door is called here on its own, as
+    # the router calls it, on the flat reader-arm write above. A door that
+    # stops clamping lets the tasks token through and this goes red.
+    for {door, opts, arm} <- [
+          {RequireToken, [], :bearer},
+          {OptionalToken, [], :bearer},
+          {OptionalToken, [strict_on_presented: true], :bearer},
+          {OptionalSessionToken, [strict_on_presented: true], :bearer},
+          {OptionalSessionToken, [], :session},
+          {RequireBearerOrSessionToken, [], :bearer},
+          {RequireBearerOrSessionToken, [], :session}
+        ] do
+      test "#{inspect(door)} #{inspect(opts)} by #{arm}: tasks 403, read admitted",
+           %{tasks: tasks, read: read} do
+        {door, opts, arm} = {unquote(door), unquote(opts), unquote(arm)}
+        refused = run_door(door, opts, arm, tasks)
+
+        assert refused.halted and refused.status == 403,
+               "#{inspect(door)} let a tasks token write"
+
+        assert %{"error" => %{"code" => "forbidden"}} = Jason.decode!(refused.resp_body)
+
+        admitted = run_door(door, opts, arm, read)
+        refute admitted.halted, "#{inspect(door)} refused the read control: #{admitted.resp_body}"
+        assert %ApiToken{} = admitted.assigns[:api_token]
+      end
+    end
+  end
+
+  describe "routes are matched by route key, not by path" do
+    test "a task-shaped path with a non-verb key is refused; a verb key on any path is admitted",
+         %{tasks: tasks} do
+      token = token_struct!(tasks)
+      pulse = Enum.find(TasksScope.verbs(), &match?({_, _, _, :pulse, _}, &1))
+
+      release =
+        Enum.find(
+          for(
+            spec <- Registry.collect_routes(%{scope: :token_root}),
+            do: PluginRouteGuard.route_key(spec)
+          ),
+          &match?({:post, "/tasks/:doc_id/release", @ctrl, :release, :token_root}, &1)
+        )
+
+      assert release, "the release route is gone; pick another non-verb task route"
+
+      clamp = fn path, key ->
+        conn = Plug.Test.conn(:post, path, %{})
+
+        conn =
+          if key, do: Plug.Conn.put_private(conn, PluginRouteGuard.private_key(), key), else: conn
+
+        conn |> Plug.Conn.assign(:api_token, token) |> TasksScope.clamp()
+      end
+
+      # The path says pulse/close; the key says release, or nothing. Refused.
+      assert clamp.("/v1/tasks/x/pulse", release).status == 403
+      assert clamp.("/v1/tasks/x/close", nil).status == 403
+      assert clamp.("/v1/tasks/claim", nil).status == 403
+
+      # The key says pulse; the path says nothing about tasks. Admitted.
+      refute clamp.("/v1/not-a-task-path", pulse).halted
+    end
+  end
+
+  # ── Close is done only ────────────────────────────────────────────────────
+
+  describe "a [read, tasks] token closes done only" do
+    for status <- ["cancelled", "blocked"] do
+      test "claim by id, then close #{status}: 403, and the row stays claimed",
+           %{conn: conn, scope: scope, tasks: tasks} do
+        task = open_task!(scope)
+        claim = post!(conn, tasks, "/v1/tasks/#{task.doc_id}/claim", %{worker_id: "builder"})
+        assert claim.status == 200, claim.resp_body
+        epoch = ok!(claim)["doc"]["claim"]["epoch"]
+        before = reload!(task.doc_id, scope)
+
+        close =
+          post!(conn, tasks, "/v1/tasks/#{task.doc_id}/close", %{
+            worker_id: "builder",
+            observed_epoch: epoch,
+            lifecycle_status: unquote(status),
+            reason: "tasks token probe"
+          })
+
+        assert_forbidden!(close, "tasks-token close #{unquote(status)}")
+        assert Jason.decode!(close.resp_body)["error"]["reason"] == "tasks_scope"
+        after_ = reload!(task.doc_id, scope)
+        assert after_.rev == before.rev
+        refute after_.content["lifecycle_status"] in ["cancelled", "blocked", "done"]
+      end
+    end
+
+    test "CONTROL: a [read, write] token still closes cancelled",
+         %{conn: conn, scope: scope, write: write} do
+      task = open_task!(scope)
+      claim = post!(conn, write, "/v1/tasks/#{task.doc_id}/claim", %{worker_id: "builder"})
+      assert claim.status == 200, claim.resp_body
+      epoch = ok!(claim)["doc"]["claim"]["epoch"]
+
+      close =
+        post!(conn, write, "/v1/tasks/#{task.doc_id}/close", %{
+          worker_id: "builder",
+          observed_epoch: epoch,
+          lifecycle_status: "cancelled",
+          reason: "write token control"
+        })
+
+      assert close.status == 200, close.resp_body
+      assert reload!(task.doc_id, scope).content["lifecycle_status"] == "cancelled"
+    end
+
+    test "close with an explicit done passes the clamp; unparsed params fail closed",
+         %{tasks: tasks} do
+      token = token_struct!(tasks)
+      close = Enum.find(TasksScope.verbs(), &match?({_, _, _, :close, _}, &1))
+
+      run = fn params ->
+        :post
+        |> Plug.Test.conn("/v1/tasks/x/close", params)
+        |> Plug.Conn.put_private(PluginRouteGuard.private_key(), close)
+        |> Plug.Conn.assign(:api_token, token)
+        |> TasksScope.clamp()
+      end
+
+      refute run.(%{"lifecycle_status" => "done"}).halted
+      refute run.(%{}).halted
+      assert run.(%{"lifecycle_status" => "Cancelled"}).status == 403
+      assert run.(%{"lifecycle_status" => ""}).status == 403
+
+      unparsed = %{run.(%{}) | halted: false, params: %Plug.Conn.Unfetched{aspect: :params}}
+      assert TasksScope.closes_not_done?(unparsed, token)
+    end
+  end
+
+  # ── Overrides (gh-36513, #36519) ──────────────────────────────────────────
+
+  describe "overrides need admin" do
+    # PENDING #36519 (gh-36513: task overrides require admin). On this base a
+    # close with `holder_override` is still taken from any token the write gate
+    # admits, a `tasks` token included. The lead merges #36519 first, then main
+    # into this branch, and deletes BOTH tags below so this runs.
+    @tag :pending_36519
+    @tag skip: "pending #36519 (task overrides require admin); remove with :pending_36519"
+    test "a tasks token's close with holder_override is 403 and the row does not move",
+         %{conn: conn, scope: scope, tasks: tasks, write: write} do
+      task = open_task!(scope)
+      claim = post!(conn, write, "/v1/tasks/#{task.doc_id}/claim", %{worker_id: "someone-else"})
+      assert claim.status == 200, claim.resp_body
+      epoch = ok!(claim)["doc"]["claim"]["epoch"]
+      before = reload!(task.doc_id, scope)
+
+      close =
+        post!(conn, tasks, "/v1/tasks/#{task.doc_id}/close", %{
+          worker_id: "builder",
+          observed_epoch: epoch,
+          holder_override: "tasks token probe"
+        })
+
+      assert_forbidden!(close, "tasks-token close with holder_override")
+      assert Jason.decode!(close.resp_body)["error"]["code"] == "override_requires_admin"
+      assert reload!(task.doc_id, scope).rev == before.rev
+    end
+  end
+
   # ── Minting ───────────────────────────────────────────────────────────────
 
   describe "POST /v1/tokens/elevated mints [read, tasks]" do
@@ -410,37 +650,87 @@ defmodule BarkparkWeb.TasksScopeTokenTest do
       end
     end
 
-    test "every token door in lib/ runs the clamp" do
-      # A door is a module that assigns a resolved `:api_token` onto a CONN. A
-      # new one that forgets `TasksScope.clamp/1` would let a tasks token write
-      # through whatever route it serves.
+    test "every token door in lib/ calls the clamp in code, or refuses tasks tokens at mount" do
+      # A door is a module that assigns a resolved `:api_token` onto a conn or
+      # socket. Each must CALL the clamp (checked on the parsed code, so a
+      # comment that names it does not count) and be one of the doors the
+      # "each token door clamps on its own" table drives, or refuse a `tasks`
+      # token outright at mount (the Studio sockets: `tasks_scope_studio_test`).
+      clamped = %{
+        "barkpark_web/plugs/require_token.ex" => RequireToken,
+        "barkpark_web/plugs/optional_token.ex" => OptionalToken,
+        "barkpark_web/plugs/optional_session_token.ex" => OptionalSessionToken,
+        "barkpark_web/plugs/require_bearer_or_session_token.ex" => RequireBearerOrSessionToken
+      }
+
+      refuses_at_mount = ["barkpark_web/live_auth.ex", "barkpark_web/paper_viewer.ex"]
+
       exempt = %{
         # Its token arm admits only an `admin` token, which `scoped?/1` never is.
         "barkpark_web/plugs/require_ingest_token.ex" => :admin_only,
-        # LiveView sockets, not HTTP conns. Their writes ask `:write`, which
-        # `tasks` does not satisfy (see the permits?/2 control above).
-        "barkpark_web/paper_viewer.ex" => :socket,
-        "barkpark_web/live_auth.ex" => :socket
+        # Serves `search:*` only: queries, no writes (one `channel` line).
+        "barkpark_web/channels/user_socket.ex" => :read_only_channels,
+        # Re-verifies the token LiveAuth already admitted on this socket. A
+        # token that became a tasks token since gets no write from Caps.
+        "barkpark_web/live/studio/studio_live/shared/paper.ex" => :refresh_behind_live_auth
       }
 
       doors =
         Path.wildcard(Path.join(@lib, "**/*.ex"))
-        |> Enum.filter(
-          &(File.read!(&1) =~ ~r/assign\((conn, )?:api_token, (token|tok|api_token)\)/)
-        )
+        |> Enum.filter(&door?(File.read!(&1)))
         |> Enum.map(&Path.relative_to(&1, @lib))
 
       refute doors == [], "the door scan found nothing; it is vacuous"
 
       for door <- doors, not Map.has_key?(exempt, door) do
-        assert File.read!(Path.join(@lib, door)) =~ "TasksScope.clamp",
-               "#{door} assigns :api_token but never calls TasksScope.clamp/1 — " <>
-                 "a [read, tasks] token can write through every route it serves"
+        ast = Code.string_to_quoted!(File.read!(Path.join(@lib, door)))
+
+        cond do
+          Map.has_key?(clamped, door) ->
+            assert calls?(ast, :TasksScope, :clamp),
+                   "#{door} assigns :api_token but never calls TasksScope.clamp/1"
+
+          door in refuses_at_mount ->
+            assert calls?(ast, :TasksScope, :scoped?) or
+                     calls?(ast, :LiveAuth, :refuse_tasks_token),
+                   "#{door} mounts a socket with :api_token and never refuses a tasks token"
+
+          true ->
+            flunk(
+              "#{door} assigns :api_token and is no known door. Call TasksScope.clamp/1 " <>
+                "and add it to the per-door table, or refuse tasks tokens at mount"
+            )
+        end
       end
 
-      for {door, _why} <- exempt do
-        assert door in doors, "#{door} is exempt but no longer a door; drop it from the list"
+      # The read-only exemption holds while the socket routes `search:*` only.
+      assert Regex.scan(
+               ~r/^\s*channel\(?\s*"([^"]+)"/m,
+               File.read!(Path.join(@lib, "barkpark_web/channels/user_socket.ex")),
+               capture: :all_but_first
+             ) == [["search:*"]],
+             "UserSocket routes a new channel; check it writes nothing for a tasks token"
+
+      for door <- Map.keys(clamped) ++ refuses_at_mount ++ Map.keys(exempt) do
+        assert door in doors, "#{door} is listed but no longer a door; drop it from the list"
       end
+    end
+
+    test "the door scan sees every spelling of the assign" do
+      for src <- [
+            "assign(conn, :api_token, token)",
+            "assign(:api_token, tok)",
+            "conn |> Plug.Conn.assign(:api_token, resolved)",
+            "Plug.Conn.assign(conn, :api_token, t)",
+            "assign(socket, :api_token, api_token)",
+            "Phoenix.Component.assign(socket, :api_token, whoever)",
+            "assign(conn, api_token: t)"
+          ] do
+        assert door?(src), "the scan misses: #{src}"
+      end
+
+      refute door?("assign(:api_token, nil)")
+      refute door?("assign_new(:api_token, fn -> nil end)")
     end
 
     test "the clamp answers with the shared 403 envelope" do
@@ -494,6 +784,91 @@ defmodule BarkparkWeb.TasksScopeTokenTest do
   end
 
   defp uniq(prefix), do: "#{prefix}-#{System.unique_integer([:positive])}"
+
+  # An assign of a resolved :api_token, in any spelling. `nil` is no door.
+  defp door?(src) do
+    src =~
+      ~r/\bassign(?:_new)?\(\s*(?:[a-z_]\w*\s*,\s*)?:api_token\s*,(?!\s*nil\b|\s*fn\s*->\s*nil\b)/ or
+      src =~ ~r/\bassign\(\s*(?:[a-z_]\w*\s*,\s*)?api_token:(?!\s*nil\b)/
+  end
+
+  # True when the parsed code calls `<...>.Alias.fun` anywhere. Comments and
+  # strings are not calls.
+  defp calls?(ast, alias_last, fun) do
+    {_, found} =
+      Macro.prewalk(ast, false, fn
+        {{:., _, [{:__aliases__, _, aliases}, ^fun]}, _, _} = node, acc ->
+          {node, acc or List.last(aliases) == alias_last}
+
+        node, acc ->
+          {node, acc}
+      end)
+
+    found
+  end
+
+  defp run_door(door, opts, arm, raw) do
+    conn =
+      :post
+      |> Phoenix.ConnTest.build_conn("/v1/data/mutate/#{@dataset}", %{})
+      |> Plug.Test.init_test_session(%{})
+
+    conn =
+      case arm do
+        :bearer ->
+          put_req_header(conn, "authorization", "Bearer " <> raw)
+
+        :session ->
+          {:ok, sid} = Auth.create_token_session(raw, token_struct!(raw))
+
+          conn
+          |> Plug.Test.init_test_session(%{"api_token_session" => sid})
+          |> put_req_header("x-requested-with", "XMLHttpRequest")
+      end
+
+    door.call(conn, door.init(opts))
+  end
+
+  defp comment_body(t, message) do
+    id = "comment-" <> Ecto.UUID.generate()
+
+    %{
+      "mutations" => [
+        %{
+          "create" => %{
+            "_id" => id,
+            "_type" => "studioComment",
+            "documentId" => t.id,
+            "documentType" => t.type,
+            "fieldPath" => "excerpt",
+            "threadId" => id,
+            "state" => "open",
+            "message" => message
+          }
+        }
+      ]
+    }
+  end
+
+  defp comments_on(t) do
+    Content.list_documents("studioComment", @dataset,
+      perspective: :raw,
+      filter_map: %{"documentId" => t.id}
+    )
+  end
+
+  defp assert_comment_write(conn, path, tasks, read, t) do
+    refused = post!(conn, tasks, path, comment_body(t, "by tasks"))
+    assert_forbidden!(refused, "POST #{path} (tasks)")
+    assert comments_on(t) == [], "the tasks token's comment was stored"
+
+    admitted = post!(conn, read, path, comment_body(t, "by read"))
+
+    assert admitted.status == 200,
+           "the read control answered #{admitted.status}: #{admitted.resp_body}"
+
+    assert length(comments_on(t)) == 1
+  end
 
   defp open_task!(scope, extra \\ %{}) do
     {:ok, task} =

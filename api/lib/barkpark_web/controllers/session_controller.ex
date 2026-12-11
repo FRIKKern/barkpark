@@ -76,6 +76,7 @@ defmodule BarkparkWeb.SessionController do
     trimmed = String.trim(raw_token)
 
     with {:ok, api_token} <- Barkpark.Auth.verify_token(trimmed),
+         nil <- tasks_token_refusal(conn, api_token, return_to),
          nil <- SessionIssuer.policy_refusal(conn, token_owner(api_token), "api_token"),
          {:ok, session_id} <- Barkpark.Auth.create_token_session(trimmed, api_token) do
       sign_in_token_session(conn, session_id, return_to)
@@ -105,6 +106,18 @@ defmodule BarkparkWeb.SessionController do
     |> delete_session("api_token")
     |> put_flash(:info, gettext("Signed in."))
     |> redirect(to: return_to)
+  end
+
+  # A `["read","tasks"]` builder token moves tasks through the API and nothing
+  # else (gh-36514). In Studio the reader arm would let it write comments and
+  # readerWrites types, so it never gets a Studio session.
+  defp tasks_token_refusal(conn, api_token, return_to) do
+    if BarkparkWeb.Plugs.TasksScope.scoped?(api_token) do
+      conn
+      |> put_status(403)
+      |> put_flash(:error, BarkparkWeb.Plugs.TasksScope.studio_refusal())
+      |> render(:new, new_assigns(return_to))
+    end
   end
 
   defp token_owner(%{owner_user_id: id}) when is_binary(id), do: Barkpark.Accounts.get_user(id)
@@ -213,6 +226,7 @@ defmodule BarkparkWeb.SessionController do
 
       {:ok, raw_api_token} when is_binary(raw_api_token) ->
         with {:ok, api_token} <- Barkpark.Auth.verify_token(raw_api_token),
+             nil <- tasks_token_refusal(conn, api_token, LoginReturn.path(conn)),
              nil <- SessionIssuer.policy_refusal(conn, token_owner(api_token), "api_token") do
           {:ok, session_id} = Barkpark.Auth.create_token_session(raw_api_token, api_token)
 

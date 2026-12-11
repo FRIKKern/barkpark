@@ -15,8 +15,11 @@ defmodule BarkparkWeb.ElevatedTokenController do
   stays exactly as it was for every caller.
 
   `["read","tasks"]` is the builder token: it may move tasks and write
-  nothing else (gh-36514, `BarkparkWeb.Plugs.TasksScope`). A caller holding
-  `write` may mint it.
+  nothing else (gh-36514, `BarkparkWeb.Plugs.TasksScope`). Minting it needs
+  `admin`, like every mint here. `Barkpark.Auth.MintCap` also counts `tasks`
+  as held by a `write` minter; that arm is unreachable through this route
+  today, and keeps the cap's rule ("never more than you hold") true if a
+  non-admin mint is ever added.
 
   Body: `{"label": string, "permissions": ["read","write","admin","tasks"],
   "dataset": "production", "expires_at": iso8601?, "no_expiry": true?}`.
