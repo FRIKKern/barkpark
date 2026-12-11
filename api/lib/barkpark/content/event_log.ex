@@ -162,52 +162,62 @@ defmodule Barkpark.Content.EventLog do
 
   Every reconnect to the same database reads the same id. Another log reads
   another one: another instance or a reset database has its own row, and a
-  dump restored into another database has a different database oid, so its
-  first read here replaces the id. The id is random, made here, and never
-  derived from a secret or a credential.
+  dump restored into another database was made under another cluster
+  (`system_identifier`) or database oid, so its first read here replaces the
+  id. Both, because the oid alone repeats: the first database made in a fresh
+  cluster is 16384 in every cluster, so a dump restored onto a new server
+  would keep the id. The id is random, made here, and never derived from a
+  secret or a credential.
 
   One read on the usual path. The write runs only when the row is missing or
   was made in another database; two connections racing to make it both read
-  the winner's id (the upsert updates only a row whose oid differs).
+  the winner's id (the upsert updates only a row made elsewhere).
   """
   def log_id do
     case read_log_identity() do
-      {id, oid, oid} -> id
-      {_id, _stored_oid, oid} -> claim_log_id(oid)
-      {oid} -> claim_log_id(oid)
+      {id, origin, origin} -> id
+      {_id, _stored, origin} -> claim_log_id(origin)
+      {origin} -> claim_log_id(origin)
     end
   end
 
+  # The database this connection is in, as {system_identifier, database_oid}.
   defp read_log_identity do
     %{rows: [row]} =
       Repo.query!("""
-      SELECT i.log_id, i.database_oid, d.oid::bigint
+      SELECT i.log_id, i.system_identifier, i.database_oid,
+             c.system_identifier, d.oid::bigint
       FROM pg_database d
+      CROSS JOIN pg_control_system() c
       LEFT JOIN event_log_identity i ON i.singleton
       WHERE d.datname = current_database()
       """)
 
     case row do
-      [nil, nil, oid] -> {oid}
-      [id, stored, oid] -> {Ecto.UUID.load!(id), stored, oid}
+      [nil, nil, nil, sys, oid] ->
+        {{sys, oid}}
+
+      [id, stored_sys, stored_oid, sys, oid] ->
+        {Ecto.UUID.load!(id), {stored_sys, stored_oid}, {sys, oid}}
     end
   end
 
-  defp claim_log_id(oid) do
+  defp claim_log_id({sys, oid} = origin) do
     Repo.query!(
       """
       INSERT INTO event_log_identity AS t
-        (singleton, log_id, database_oid, inserted_at, updated_at)
-      VALUES (true, $1, $2, now(), now())
+        (singleton, log_id, system_identifier, database_oid, inserted_at, updated_at)
+      VALUES (true, $1, $2, $3, now(), now())
       ON CONFLICT (singleton) DO UPDATE
-        SET log_id = EXCLUDED.log_id, database_oid = EXCLUDED.database_oid,
-            updated_at = EXCLUDED.updated_at
-        WHERE t.database_oid <> EXCLUDED.database_oid
+        SET log_id = EXCLUDED.log_id, system_identifier = EXCLUDED.system_identifier,
+            database_oid = EXCLUDED.database_oid, updated_at = EXCLUDED.updated_at
+        WHERE (t.system_identifier, t.database_oid)
+              IS DISTINCT FROM (EXCLUDED.system_identifier, EXCLUDED.database_oid)
       """,
-      [Ecto.UUID.dump!(Ecto.UUID.generate()), oid]
+      [Ecto.UUID.dump!(Ecto.UUID.generate()), sys, oid]
     )
 
-    {id, ^oid, ^oid} = read_log_identity()
+    {id, ^origin, ^origin} = read_log_identity()
     id
   end
 
