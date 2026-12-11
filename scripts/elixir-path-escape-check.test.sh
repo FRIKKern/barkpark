@@ -2617,7 +2617,8 @@ dispatch "push event" 0 true true push ""
 
 # ── gh-36553: a workflow-only PR runs the tests that read workflow files ────
 # #36316 changed only a workflow; `sets` said test=false, the Test job skipped,
-# and main went red on coupled_artifacts_test.exs:94. MUTATION HOOK: run with
+# and main went red on coupled_artifacts_test.exs ("every derived coupling
+# names a producer"). MUTATION HOOK: run with
 # ELIXIR_DISPATCH_WF=<origin/main's elixir.yml from before gh-36553> and the
 # `sets` arm answers test=false and the `scope` arm names no routed test.
 git -C "$DR" checkout -q -b workflow-only "$BASE_SHA"
@@ -3089,8 +3090,9 @@ echo
 
 # ── case ROUTE: a workflow-only diff routes to the tests that read workflows ─
 # gh-36553. #36316 changed only .github/workflows/security.yml; `--match test`
-# said false, the Test job skipped, and main went red on
-# coupled_artifacts_test.exs:94 for three tips. `--route` names the tests that
+# said false, the Test job skipped, and main went red for three tips on
+# coupled_artifacts_test.exs ("every derived coupling names a producer").
+# `--route` names the tests that
 # read such a path, so the dispatcher can run them in one cell.
 # MUTATION HOOK: ELIXIR_ROUTE_SCRIPT=<a copy of origin/main's script> drives
 # these arms through a script with no routing; every arm but the controls reds.

@@ -485,8 +485,8 @@ ELIXIR_ESCAPE_EXEMPT='scripts/claude-pinned-version.txt	read only by claude_chat
 #     and required_contexts/1 (`.github/required-checks.json`).
 #   * pds_door_census_test.exs, via `scripts/pds-door-census.sh --check`,
 #     whose workflow_claim_errors greps `$SCAN_ROOT/.github/workflows`.
-# #36316 changed only security.yml, skipped the job, and main went red on
-# coupled_artifacts_test.exs:94 for three tips.
+# #36316 changed only security.yml, skipped the job, and main went red for
+# three tips on coupled_artifacts_test.exs ("every derived coupling names a producer").
 #
 # Declaring `.github/workflows/**` in the TEST set would be honest too, but it
 # would run the whole suite (9m31s-16m29s) on every workflow PR. Routing runs
