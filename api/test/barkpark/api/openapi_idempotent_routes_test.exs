@@ -166,6 +166,8 @@ defmodule Barkpark.Api.OpenApiIdempotentRoutesTest do
              "over an empty list"
   end
 
+  # Plugins-off: studio_chat mounts the /v1/chat routes this list names
+  @tag :requires_plugins
   test "an operation driven elsewhere is still advertised, and its test file exists" do
     for path <- @driven_elsewhere do
       assert {"POST", path} in spec_ops(), "#{path} is no longer advertised idempotent"

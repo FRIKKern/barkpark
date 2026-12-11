@@ -127,6 +127,16 @@ defmodule BarkparkWeb.Studio.DeskBulkSelectTest do
     render(c.view)
   end
 
+  # Calls waiting in `pid`'s mailbox, not yet handled, whose request matches.
+  defp waiting(pid, request?) do
+    {:messages, queue} = Process.info(pid, :messages)
+
+    Enum.count(queue, fn
+      {:"$gen_call", _from, request} -> request?.(request)
+      _other -> false
+    end)
+  end
+
   defp eventually(fun), do: Enum.any?(1..300, fn _ -> fun.() or (Process.sleep(10) && false) end)
 
   test "List options offers Select documents; the ticks are out of reach until it is picked", c do
@@ -213,12 +223,32 @@ defmodule BarkparkWeb.Studio.DeskBulkSelectTest do
     select(c)
     for id <- [a, b], do: tick(c, id)
 
-    c.view |> element(~s(#{@bar} button), "Unpublish selected") |> render_click()
+    # Who refers is read in a task; a confirm sent before it lands does nothing.
+    # Sent after the click returned, the confirm raced that task, and lost
+    # wherever the read is quick (every plugin off). So the page is held while
+    # the click waits on it and the confirm queues behind the click: on release
+    # the test client sends both back to back, before the task's first read.
+    :ok = :sys.suspend(c.view.pid)
+
+    ask =
+      Task.async(fn ->
+        c.view |> element(~s(#{@bar} button), "Unpublish selected") |> render_click()
+      end)
+
+    assert eventually(fn -> waiting(c.view.pid, &match?({_, :ping}, &1)) == 1 end)
+
+    early =
+      Task.async(fn ->
+        render_click(c.view, "bulk-unpublish", %{"pane" => c.pane, "confirm" => "true"})
+      end)
+
+    {_ref, _topic, client} = c.view.proxy
+    assert eventually(fn -> waiting(client, &match?({:render_event, _, _, _}, &1)) == 1 end)
+    :ok = :sys.resume(c.view.pid)
+    Task.await_many([ask, early])
 
     assert has_element?(c.view, ~s(#{@dialog} h2), "Unpublish 2 documents?")
     assert has_element?(c.view, ~s(#{@dialog} button[data-modal-focus]), "Cancel")
-    # Who refers is read in a task; a confirm sent before it lands does nothing.
-    render_click(c.view, "bulk-unpublish", %{"pane" => c.pane, "confirm" => "true"})
     assert state(c, a) == {false, true}
     render_async(c.view, 5_000)
     refute has_element?(c.view, ~s(#{@dialog} button[disabled]))

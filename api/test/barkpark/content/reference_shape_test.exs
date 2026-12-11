@@ -185,12 +185,16 @@ defmodule Barkpark.Content.ReferenceShapeTest do
   describe "plugin-owned types keep their stored shape" do
     alias Barkpark.Content.CanonicalShapes
 
+    # Plugins-off: the frt plugin registers the plugin-owned types
+    @tag :requires_plugins
     test "FRT's types are exempt; a user type is not" do
       assert MapSet.member?(CanonicalShapes.exempt_types(), "ability")
       refute CanonicalShapes.canonical_write?("ability")
       assert CanonicalShapes.canonical_write?("rarticle")
     end
 
+    # Plugins-off: the frt plugin registers the plugin-owned types
+    @tag :requires_plugins
     test "a Studio save of a plugin-owned type keeps a bare-id reference; the convert skips it" do
       fields = [
         %{"name" => "title", "type" => "string"},

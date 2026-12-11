@@ -39,6 +39,8 @@ defmodule Barkpark.ChatHosts.HandoutCapabilityRecheckTest do
     %{ws: ws, caps: @capable_fixture |> File.read!() |> Jason.decode!()}
   end
 
+  # Plugins-off: the studio_chat capability starts StudioChat.RecorderRegistry
+  @tag :requires_plugins
   test "a foldered turn leased before a heartbeat drops bot_folders is ended as host_cannot_use_bot_folder, never handed out",
        %{ws: ws, caps: caps} do
     %{host_id: host_id, ref: ref, session_id: sid} = open_turn(ws, caps, "bot-z")
@@ -52,6 +54,8 @@ defmodule Barkpark.ChatHosts.HandoutCapabilityRecheckTest do
     assert_refused(sid, lease_id, "host_cannot_use_bot_folder")
   end
 
+  # Plugins-off: the studio_chat capability starts StudioChat.RecorderRegistry
+  @tag :requires_plugins
   test "a file turn leased before a heartbeat drops file types is ended as host_cannot_receive_attachments, never handed out",
        %{ws: ws, caps: caps} do
     %{host_id: host_id, ref: ref, session_id: sid} = open_turn(ws, caps, nil)

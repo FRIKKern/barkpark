@@ -28,6 +28,9 @@ defmodule BarkparkWeb.ChatAnswerClaimTest do
   """
   use BarkparkWeb.ConnCase, async: false
 
+  # Plugins-off: the studio_chat capability mounts /v1/chat and runs its sessions
+  @moduletag :requires_plugins
+
   import Ecto.Query, only: [from: 2]
 
   alias Barkpark.Auth

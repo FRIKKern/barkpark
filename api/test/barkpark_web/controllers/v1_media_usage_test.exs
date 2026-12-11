@@ -60,6 +60,8 @@ defmodule BarkparkWeb.V1MediaUsageTest do
     refute Jason.encode!(body) =~ "Staging page"
   end
 
+  # Plugins-off: the media plugin's upload hook creates the mediaAsset companion document
+  @tag :requires_plugins
   test "a schema image field's reference is listed; an unused file says so" do
     file = media_file!()
     unused = media_file!()

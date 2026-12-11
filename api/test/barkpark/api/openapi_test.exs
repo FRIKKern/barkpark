@@ -282,6 +282,8 @@ defmodule Barkpark.Api.OpenApiTest do
   # body is five flags, was described as a bare "Request body.", and a new
   # repeatable flag on chat.send_message left the artifact unchanged — the
   # drift gate could not see a body-flag change at all.
+  # Plugins-off: studio_chat mounts the chat routes the example is drawn from
+  @tag :requires_plugins
   test "a write command's flags are named as body fields; a repeatable one as an array",
        %{spec: spec} do
     update = get_in(spec, ["paths", "/v1/chat/sessions/{id}", "patch"])
