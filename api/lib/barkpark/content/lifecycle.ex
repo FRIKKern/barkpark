@@ -1252,10 +1252,20 @@ defmodule Barkpark.Content.Lifecycle do
           # write COMMITTED and only then did `tap_broadcast` insert the event, so a
           # fault there left the change with no event — no webhook, no SSE frame,
           # no cache revalidation — and a 500 on a write that had happened.
+          #
+          # A standalone unpublish takes the document's identity lock before any
+          # row, as publish, a share change and a media folder draft save do
+          # (#36425). A batch locks its destinations up front.
+          standalone? = not Repo.in_transaction?()
+
           result =
             Broadcast.write_atomically(fn ->
               txn =
                 Repo.transaction(fn ->
+                  if standalone? do
+                    InsertOnly.lock!(pid, dataset, scope_attrs["workspace_id"])
+                  end
+
                   # Draft wins: an existing draft is the author's newer work and
                   # is kept byte-for-byte. Overwriting it with the published
                   # content silently destroyed unpublished edits.
@@ -1281,6 +1291,8 @@ defmodule Barkpark.Content.Lifecycle do
                       _ ->
                         {%Document{} |> Document.changeset(draft_attrs) |> Repo.insert(), nil}
                     end
+
+                  InsertOnly.seam!(:unpublish_after_draft_lock)
 
                   case draft_result do
                     {:error, cs} ->

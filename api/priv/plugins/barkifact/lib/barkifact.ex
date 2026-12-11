@@ -4,7 +4,16 @@ defmodule Barkpark.Plugins.Barkifact do
   use Barkpark.Plugin
 
   alias Barkpark.Content.SchemaDefinition
-  alias Barkpark.Plugins.Barkifact.{Controller, OpenApi, PurgeJob}
+
+  alias Barkpark.Plugins.Barkifact.{
+    CLI,
+    Controller,
+    DeleteConfirmation,
+    Frame,
+    OpenApi,
+    PurgeJob,
+    Shell
+  }
 
   @schema_path Path.expand("../schemas/barkifact.json", __DIR__)
   @external_resource @schema_path
@@ -29,7 +38,8 @@ defmodule Barkpark.Plugins.Barkifact do
 
   @doc """
   Workspace and dataset teardown queue cleanup for Barkifact blobs, including
-  blobs from documents whose revision history outlived their deletion.
+  blobs from documents whose revision history outlived their deletion. A
+  Studio-confirmed delete removes every blob of that document directly.
   """
   @impl Barkpark.Plugin
   def lifecycle_hooks, do: %{before_delete_scope: [&PurgeJob.enqueue_for_scope/1]}
@@ -48,88 +58,24 @@ defmodule Barkpark.Plugins.Barkifact do
        auth: :scoped_api_root},
       {:put, "/barkifacts/:id", Controller, :update, auth: :scoped_api_root},
       {:delete, "/barkifacts/:id", Controller, :delete, auth: :scoped_api_root},
+      {:post, "/barkifacts/:id/rollback", Controller, :rollback, auth: :scoped_api_root},
+      {:get, "/barkifacts", DeleteConfirmation, :index, auth: :public},
+      {:get, "/barkifacts/:id/delete", DeleteConfirmation, :show, auth: :public},
+      {:post, "/barkifacts/:id/delete", DeleteConfirmation, :confirm, auth: :public},
       {:get, "/barkifacts/:id/versions", Controller, :versions, auth: :scoped_api_root},
-      {:get, "/barkifacts/:id/files", Controller, :files, auth: :scoped_api_root}
+      {:get, "/barkifacts/:id/files", Controller, :files, auth: :scoped_api_root},
+      {:get, "/a/:id", Shell, :show, auth: :browser_root},
+      # `log: false`: the path carries a capability token, so neither the
+      # router nor the endpoint logs it (`BarkparkWeb.Endpoint.request_log_level/1`).
+      {:get, "/a/:id/frame/:token/*path", Shell, :frame, auth: :browser_root, log: false}
     ]
   end
 
   @impl Barkpark.Plugin
-  def cli_commands do
-    [
-      command("publish", "POST", "", "Publish a Barkifact.", [
-        json_file_flag("JSON body with entry HTML and optional metadata and files.")
-      ]),
-      command("list", "GET", "", "List readable Barkifacts, newest first.", [
-        %{name: "limit", type: "int", summary: "Page size (1 to 100)."},
-        %{name: "cursor", type: "string", summary: "Continue from the previous nextCursor."}
-      ]),
-      command("get", "GET", "/:id", "Read a Barkifact or one of its files.", [
-        %{name: "path", type: "string", summary: "Relative file path to read."}
-      ]),
-      command("update", "PUT", "/:id", "Update a Barkifact at the matching revision.", [
-        json_file_flag("JSON body with ifRev and the changes to apply.")
-      ]),
-      command(
-        "delete",
-        "DELETE",
-        "/:id",
-        "Delete a Barkifact as its owner or a workspace admin."
-      ),
-      command("versions", "GET", "/:id/versions", "List published revisions of a Barkifact."),
-      command("files", "GET", "/:id/files", "List file metadata for a Barkifact."),
-      command(
-        "revision-file",
-        "GET",
-        "/:id/revisions/:rev/files/:path",
-        "Read a historical file."
-      )
-    ]
-  end
+  def sandbox_host_handler, do: Frame
 
-  defp command(verb, method, suffix, summary, flags \\ []) do
-    writes = method != "GET"
-
-    args =
-      case suffix do
-        "/:id/revisions/" <> _ ->
-          [
-            arg("id", "Barkifact ID."),
-            arg("rev", "Published revision hash."),
-            arg(
-              "path",
-              "Relative file path. URL-encode it as one segment or send each directory as its own segment."
-            )
-          ]
-
-        "/:id" <> _ ->
-          [arg("id", "Barkifact ID.")]
-
-        "" ->
-          []
-      end
-
-    %{
-      id: "barkifact." <> verb,
-      noun: "barkifact",
-      verb: verb,
-      summary: summary,
-      http: %{method: method, path_template: "/v1/barkifacts" <> suffix},
-      auth_tier: if(writes, do: "scoped_write", else: "scoped_read"),
-      args: args,
-      flags: [%{name: "dataset", type: "string", summary: "Dataset to use."} | flags],
-      writes: writes,
-      batch: false,
-      paginated: false,
-      dry_run: false,
-      default_output: "json",
-      scoped_prefix: "/w/:workspace_slug/p/:project_slug"
-    }
-  end
-
-  defp arg(name, summary), do: %{name: name, required: true, type: "string", summary: summary}
-
-  defp json_file_flag(summary),
-    do: %{name: "file", type: "file", summary: summary <> " Use - to read from stdin."}
+  @impl Barkpark.Plugin
+  defdelegate cli_commands(), to: CLI, as: :commands
 
   @impl Barkpark.Plugin
   def register_schemas(opts) do

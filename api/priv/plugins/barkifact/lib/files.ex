@@ -10,8 +10,10 @@ defmodule Barkpark.Plugins.Barkifact.Files do
 
   import Ecto.Query, only: [from: 2]
 
+  alias Barkpark.Content.Revision
   alias Barkpark.Media
   alias Barkpark.Media.Blobstore
+  alias Barkpark.Repo
 
   @mb 1_048_576
   @inline_bytes 65_536
@@ -169,6 +171,25 @@ defmodule Barkpark.Plugins.Barkifact.Files do
       distinct: true,
       select: {r.dataset_id, file.ref}
     )
+  end
+
+  @doc """
+  Deletes the blobs of a document erased by a Studio-confirmed delete: those
+  its last version names and those of every revision it kept. Blob keys are
+  random per write and only a document's own later versions carry them, so no
+  other document can still need one.
+  """
+  def delete_document(doc, scope) do
+    history =
+      from(r in Revision,
+        where: r.doc_id == ^doc.doc_id and r.dataset_id == ^doc.dataset_id and r.type == ^doc.type
+      )
+      |> revision_refs()
+      |> Repo.all()
+      |> Enum.map(&elem(&1, 1))
+
+    current = for %{"assetRef" => ref} <- (doc.content || %{})["files"] || [], do: ref
+    delete(Enum.uniq(current ++ history), scope)
   end
 
   @doc """

@@ -62,6 +62,7 @@ config :barkpark, Barkpark.Repo,
   username: System.get_env("BARKPARK_TEST_DB_USER", "postgres"),
   password: System.get_env("BARKPARK_TEST_DB_PASS", "postgres"),
   hostname: System.get_env("BARKPARK_TEST_DB_HOST", "localhost"),
+  port: String.to_integer(System.get_env("PGPORT", "5432")),
   database: "barkpark_test#{test_db_partition.suffix}",
   pool: Ecto.Adapters.SQL.Sandbox,
   # Flat, generous, env-overridable pool — was `System.schedulers_online() * 2`.
@@ -453,3 +454,9 @@ config :barkpark, Barkpark.Search.Views, flush_interval_ms: nil
 # `{label}.media.<endpoint url host>` at runtime, and BARKPARK_SANDBOX_HOST
 # overrides it in any env.
 config :barkpark, :sandbox_host, "{label}.media.localhost"
+
+# Barkifact's opaque-origin fallback (`Barkpark.Plugins.Barkifact.Frame`):
+# with no sandbox host, serve a page's frame from Studio's own host in an
+# opaque origin. A development aid only; unset elsewhere, so an instance
+# without a sandbox host answers 503 instead of serving pages on Studio.
+config :barkpark, :barkifact_opaque_fallback, true

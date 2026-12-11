@@ -547,10 +547,10 @@ fi
 # The image's entrypoint migrates and seeds on every start, but only this run
 # carries the admin token. `-e NAME` passes the value from this shell, so the
 # token is not on any command line. The clean seed prints `Admin token id: <id>`
-# when it installs a token. Keep that id next to the token file. The token has
-# no owner user, so once the operator allowlist is armed
-# (BARKPARK_OPERATOR_EMAILS set) or BARKPARK_OPERATOR_FAIL_CLOSED is on, only
-# BARKPARK_OPERATOR_TOKEN_IDS lets it reach the operator routes. Add the id
+# when it installs a token. Keep that id next to the token file. Once the
+# operator allowlist is armed (the retired BARKPARK_OPERATOR_EMAILS still arms
+# it) or BARKPARK_OPERATOR_FAIL_CLOSED is on, only BARKPARK_OPERATOR_TOKEN_IDS
+# lets it reach the operator routes. Add the id
 # there before the first start, so the install cannot lock its own admin token
 # out of `bp org`.
 echo ">> Migrating and seeding the database with $BARKPARK_IMAGE..."

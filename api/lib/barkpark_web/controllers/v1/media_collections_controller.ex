@@ -200,7 +200,7 @@ defmodule BarkparkWeb.V1.MediaCollectionsController do
   def share_view(conn, %{"dataset" => dataset, "token" => token} = params) do
     t0 = System.monotonic_time(:microsecond)
 
-    with {:ok, token_row} <- Share.resolve(token, dataset) do
+    with {:ok, token_row} <- Share.resolve(token, dataset, url_workspace(conn)) do
       # A link minted on a pre-fix draft twin serves the PUBLISHED folder
       # (`Collections.shared_folder/2`): its assets, its metadata, never the
       # draft's unpublished state.
@@ -377,6 +377,19 @@ defmodule BarkparkWeb.V1.MediaCollectionsController do
   # share reads that layer — never, by falling through to a nil workspace_id,
   # every tenant at once. That fall-through is the defect being closed; it must
   # not survive as the nil-collection arm.
+  # The scoped mirror (`/w/:workspace_slug/p/:project_slug/v1/media/...`)
+  # names a workspace in its URL, and a share token resolves there only to a
+  # folder of that workspace (#36425). The flat route names none: the token
+  # alone is the principal, and the requester's own workspace plays no part.
+  defp url_workspace(%Plug.Conn{path_params: %{"workspace_slug" => _}} = conn) do
+    case conn.assigns[:current_workspace] do
+      %{id: id} when is_binary(id) -> [workspace_id: id]
+      _ -> [workspace_id: :unresolved]
+    end
+  end
+
+  defp url_workspace(_conn), do: []
+
   defp share_scope_opts(%Document{workspace_id: workspace_id, project_id: project_id})
        when is_binary(workspace_id) do
     [workspace_id: workspace_id] |> put_scope(:project_id, project_id)

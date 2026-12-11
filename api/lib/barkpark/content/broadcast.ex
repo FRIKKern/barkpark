@@ -212,6 +212,8 @@ defmodule Barkpark.Content.Broadcast do
           # and workspace-scoped subscribers filter on these.
           workspace_id: doc.workspace_id,
           project_id: doc.project_id,
+          owner_id: Map.get(doc, :owner_id),
+          owner_recorded: true,
           document: Envelope.render(doc, nil, :internal),
           doc: %{
             doc_id: doc.doc_id,
@@ -779,6 +781,8 @@ defmodule Barkpark.Content.Broadcast do
       rev: doc.rev,
       previous_rev: prev_rev,
       document: Envelope.render(doc, nil, :internal),
+      owner_id: Map.get(doc, :owner_id),
+      owner_recorded: true,
       # P2 push origin tag: PULL-applied writes (`source: :sync`) are excluded
       # from the push outbox so a pulled mutation never gets pushed back.
       source: to_string(source),

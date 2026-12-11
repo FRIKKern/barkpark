@@ -1,15 +1,20 @@
-// Chrome process-group teardown follows barkpark PR #36374.
+// Shared Chrome process-group launcher for repository harnesses.
 // Keep the standalone console copy (__preview__/chrome-process.mjs) in sync.
 import { execFileSync, spawn } from "node:child_process";
-import { mkdtempSync, rmSync } from "node:fs";
-import { join } from "node:path";
+import { lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { basename, dirname, join } from "node:path";
 import { setTimeout as pause } from "node:timers/promises";
 
+const staleAfter = 30 * 60_000;
 const owned = new Map();
+const registry = (profile) => join(profile, "chrome-owner.json");
+const validPid = (pid) => Number.isSafeInteger(pid) && pid > 1;
 
 export function chromeProfile(prefix) {
   // Short paths also leave space for Chromium's Unix-domain sockets on macOS.
-  return mkdtempSync(join("/tmp", prefix));
+  const path = join("/tmp", prefix);
+  reapStaleChrome(path);
+  return mkdtempSync(path);
 }
 
 function removeProfile(profile) {
@@ -43,6 +48,10 @@ function liveGroup(pgid) {
   });
 }
 
+function marked(command, profile) {
+  return ` ${command} `.includes(` --user-data-dir=${profile} `);
+}
+
 function groupExists(child, profile) {
   const pgid = child.pid;
   if (!pgid || !send(pgid, 0)) return false;
@@ -50,7 +59,57 @@ function groupExists(child, profile) {
   if (child.exitCode === null && child.signalCode === null) return true;
   const members = liveGroup(pgid);
   const leader = members.find(({ pid }) => pid === pgid);
-  return members.length > 0 && (!leader || ` ${leader.command} `.includes(` --user-data-dir=${profile} `));
+  return members.length > 0 && (!leader || marked(leader.command, profile));
+}
+
+function ownerExists(pid) {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (error) {
+    if (error.code === "ESRCH") return false;
+    throw error;
+  }
+}
+
+// A SIGKILLed owner cannot clean up. On the next launch with the same prefix,
+// reclaim profiles at least 30 minutes old whose registry and group still match.
+function reapStaleChrome(prefix) {
+  const root = dirname(prefix);
+  for (const entry of readdirSync(root, { withFileTypes: true })) {
+    if (!entry.isDirectory() || !entry.name.startsWith(basename(prefix))) continue;
+    const profile = join(root, entry.name);
+    const file = registry(profile);
+    try {
+      const stat = lstatSync(file);
+      if (!stat.isFile() || stat.uid !== process.getuid() || Date.now() - stat.mtimeMs < staleAfter) continue;
+      const contents = readFileSync(file, "utf8");
+      const { owner, pid } = JSON.parse(contents) ?? {};
+      if (!validPid(owner) || !validPid(pid) || ownerExists(owner)) continue;
+      const lock = join(profile, ".reaping-chrome");
+      try {
+        mkdirSync(lock);
+      } catch (error) {
+        if (error.code === "EEXIST" || error.code === "ENOENT") continue;
+        throw error;
+      }
+      let removed = false;
+      try {
+        if (readFileSync(file, "utf8") !== contents) continue;
+        const members = liveGroup(pid);
+        const leader = members.find((member) => member.pid === pid);
+        const matches = leader ? marked(leader.command, profile) : members.some((member) => marked(member.command, profile));
+        if (members.length && !matches) continue;
+        if (members.length) send(pid, "SIGKILL");
+        removeProfile(profile);
+        removed = true;
+      } finally {
+        if (!removed) rmSync(lock, { force: true, recursive: true });
+      }
+    } catch (error) {
+      if (!["ENOENT", "ESRCH", "EACCES", "EPERM"].includes(error.code) && !(error instanceof SyntaxError)) throw error;
+    }
+  }
 }
 
 function cleanupOnExit() {
@@ -70,12 +129,15 @@ function cleanupOnExit() {
 
 const interrupt = () => exitWithSignal("SIGINT");
 const terminate = () => exitWithSignal("SIGTERM");
+// A closed terminal or agent pty hangs up the owner, not Chrome: it runs in a session of its own.
+const hangup = () => exitWithSignal("SIGHUP");
 
 function unregister() {
   process.removeListener("exit", cleanupOnExit);
   process.removeListener("uncaughtExceptionMonitor", cleanupOnExit);
   process.removeListener("SIGINT", interrupt);
   process.removeListener("SIGTERM", terminate);
+  process.removeListener("SIGHUP", hangup);
 }
 
 function exitWithSignal(signal) {
@@ -93,8 +155,13 @@ export function spawnChrome(bin, args, { profile, stdio }) {
       ...(process.platform === "darwin" ? ["--disable-features=MacAppCodeSignClone"] : []),
       ...args,
     ], { detached: true, stdio, env: { ...process.env, TMPDIR: "/tmp/" } });
+    if (child.pid) writeFileSync(registry(profile), JSON.stringify({ owner: process.pid, pid: child.pid }));
   } catch (error) {
-    removeProfile(profile);
+    try {
+      if (child?.pid) send(child.pid, "SIGKILL");
+    } finally {
+      removeProfile(profile);
+    }
     throw error;
   }
   if (!owned.size) {
@@ -103,11 +170,15 @@ export function spawnChrome(bin, args, { profile, stdio }) {
     process.on("uncaughtExceptionMonitor", cleanupOnExit);
     process.prependListener("SIGINT", interrupt);
     process.prependListener("SIGTERM", terminate);
+    process.prependListener("SIGHUP", hangup);
   }
   owned.set(child, { profile });
   return child;
 }
 
+// On macOS, chrome_crashpad_handler runs outside Chrome's group with PPID 1
+// and the default Crashpad database. Group teardown and its proofs cannot see
+// that process. It exits on its own once its browser goes away.
 async function stopGroup(child, profile, { termMs, killMs, onEscalate }) {
   if (!groupExists(child, profile)) return;
   send(child.pid, "SIGTERM");
@@ -134,4 +205,43 @@ export async function closeChrome(child, { termMs = 3000, killMs = 2000, onEscal
     throw error;
   });
   await entry.stopping;
+}
+
+export function openChromeProcess(bin, args, stdio) {
+  const profile = chromeProfile("portable-doc-chrome-");
+  const child = spawnChrome(bin, args, { profile, stdio });
+  // Capture spawn errors and normal exits before callers await readiness.
+  const exited = new Promise((resolve) => {
+    child.once("error", (error) => resolve({ error }));
+    child.once("close", (code, signal) => resolve({ code, signal }));
+  });
+  return { child, exited, close: () => closeChrome(child, { termMs: 5000 }) };
+}
+
+export async function dumpChromeDom(bin, args, { maxBuffer, timeout = 60_000 }) {
+  const browser = openChromeProcess(bin, ["--headless", "--dump-dom", ...args], ["ignore", "pipe", "pipe"]);
+  const { child, exited } = browser;
+  const chunks = [];
+  let bytes = 0;
+  let stderr = "";
+  child.stderr.setEncoding("utf8");
+  child.stderr.on("data", (text) => { stderr = (stderr + text).slice(-16_384); });
+  let timer;
+  try {
+    const limited = new Promise((_, reject) => {
+      child.stdout.on("data", (chunk) => {
+        bytes += chunk.length;
+        if (bytes > maxBuffer) reject(new Error("Chrome output exceeded the buffer limit"));
+        else chunks.push(chunk);
+      });
+      timer = setTimeout(() => reject(new Error(`Chrome did not dump the DOM within ${timeout} ms`)), timeout);
+    });
+    const { code, signal, error } = await Promise.race([exited, limited]);
+    if (error) throw error;
+    if (code !== 0) throw new Error(`Chrome dump failed (${signal ?? code})\n${stderr}`.trimEnd());
+    return Buffer.concat(chunks).toString("utf8");
+  } finally {
+    clearTimeout(timer);
+    await browser.close();
+  }
 }

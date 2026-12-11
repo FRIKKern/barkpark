@@ -71,9 +71,11 @@ defmodule Barkpark.MixProject do
   # Type `mix help deps` for examples and options.
   defp deps do
     [
-      # Floored to 1.8.17: the first 1.8.x fixing the Presence-key and serializer DoS advisories.
-      {:phoenix, "~> 1.8.17"},
-      {:phoenix_live_view, "~> 1.0"},
+      # Floored to 1.8.18: the first 1.8.x fixing the Presence-key and serializer DoS advisories
+      # and EEF-CVE-2026-121807 (socket message decode memory).
+      {:phoenix, "~> 1.8.18"},
+      # Floored to 1.1.35: the first 1.1.x fixing EEF-CVE-2026-144442 (dynamic_tag tag-name XSS).
+      {:phoenix_live_view, "~> 1.1.35"},
       {:phoenix_ecto, "~> 4.5"},
       {:ecto_sql, "~> 3.13"},
       # Floored to 0.22.2: earlier releases carry GHSA-r73h-97w8-m54h (HIGH —

@@ -47,7 +47,12 @@ export type BarkifactFileInput = BarkifactTextFile | BarkifactBinaryFile
  * One file read by path. UTF-8 text without null bytes comes back as `text`,
  * whether it is stored inline or as an asset; other bytes come back as `base64`.
  */
-export type BarkifactFileContent = BarkifactTextFile | BarkifactBinaryFile
+export type BarkifactFileContent = (BarkifactTextFile | BarkifactBinaryFile) & BarkifactUntrusted
+
+interface BarkifactUntrusted {
+  untrusted: true
+  notice: string
+}
 
 interface BarkifactMetadata {
   description: string | null
@@ -58,7 +63,7 @@ interface BarkifactMetadata {
   visibility: BarkifactVisibility
 }
 
-export interface BarkifactReceipt extends Pick<
+interface BarkifactReceiptMetadata extends Pick<
   BarkifactMetadata,
   'description' | 'icon' | 'visibility'
 > {
@@ -69,6 +74,8 @@ export interface BarkifactReceipt extends Pick<
   createdAt: string
   updatedAt: string
 }
+
+export interface BarkifactReceipt extends BarkifactReceiptMetadata, BarkifactUntrusted {}
 
 export interface BarkifactDetail extends BarkifactReceipt, BarkifactMetadata {
   entry: string
@@ -115,8 +122,8 @@ export interface BarkifactListOptions {
   signal?: AbortSignal
 }
 
-export interface BarkifactListResult {
-  barkifacts: BarkifactReceipt[]
+export interface BarkifactListResult extends BarkifactUntrusted {
+  barkifacts: BarkifactReceiptMetadata[]
   nextCursor: string | null
 }
 
@@ -128,10 +135,11 @@ export interface BarkifactVersion {
   title: string
 }
 
-export interface BarkifactDeleteResult {
+export interface BarkifactDeleteResult extends BarkifactUntrusted {
   id: string
-  rev: string
-  deleted: true
+  deleted: false
+  needsHuman: true
+  confirmUrl: string
 }
 
 export interface BarkifactsClient {
@@ -141,8 +149,9 @@ export interface BarkifactsClient {
   read(id: string): Promise<BarkifactDetail>
   readFile(id: string, path: string): Promise<BarkifactFileContent>
   list(opts?: BarkifactListOptions): Promise<BarkifactListResult>
-  versions(id: string): Promise<{ versions: BarkifactVersion[] }>
-  files(id: string): Promise<{ files: BarkifactFileMetadata[] }>
+  versions(id: string): Promise<BarkifactUntrusted & { versions: BarkifactVersion[] }>
+  files(id: string): Promise<BarkifactUntrusted & { files: BarkifactFileMetadata[] }>
+  /** Returns a Studio confirmation link. Studio handles the deletion. */
   delete(id: string): Promise<BarkifactDeleteResult>
 }
 

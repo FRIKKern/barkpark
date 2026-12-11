@@ -4,13 +4,14 @@ defmodule Barkpark.Plugins.Barkifact.RevisionFile do
   import Phoenix.Controller, only: [json: 2]
   import Plug.Conn, only: [chunk: 2, put_resp_content_type: 2, send_chunked: 2]
 
-  alias Barkpark.Plugins.Barkifact.Files
+  alias Barkpark.Plugins.Barkifact.{Controller, Files}
 
   # A multiple of three lets consecutive base64 chunks form one JSON string.
   @chunk_bytes 3 * 16_384
 
   def send(conn, %{"text" => text} = file, _scope) when is_binary(text) do
-    {:ok, json(conn, Map.take(file, ~w(path contentType size text)))}
+    {:ok,
+     json(conn, file |> Map.take(~w(path contentType size text)) |> Controller.untrusted_body())}
   end
 
   def send(conn, %{"assetRef" => ref} = file, scope) do
@@ -54,7 +55,14 @@ defmodule Barkpark.Plugins.Barkifact.RevisionFile do
   end
 
   defp stream(conn, file, io, encoding) do
-    metadata = file |> Map.take(~w(path contentType size)) |> Jason.encode!()
+    # The label comes first, as in every other Barkifact response; the file
+    # bytes are streamed last, inside the object's final string.
+    metadata =
+      file
+      |> Map.take(~w(path contentType size))
+      |> Controller.untrusted_body()
+      |> Jason.encode!()
+
     prefix = [binary_part(metadata, 0, byte_size(metadata) - 1), ~s(,"#{encoding}":")]
     conn = conn |> put_resp_content_type("application/json") |> send_chunked(200)
     send_chunks(chunk(conn, prefix), conn, io, encoding, "")

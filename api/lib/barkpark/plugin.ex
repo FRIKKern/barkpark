@@ -420,7 +420,7 @@ defmodule Barkpark.Plugin do
           dataset: String.t(),
           prev_doc: map() | nil,
           ctx: %{
-            source: :studio | :api | :cli | :worker | :workspace_delete,
+            source: :studio | :api | :cli | :worker | :workspace_delete | :dataset_delete,
             user_id: String.t() | nil
           }
         }
@@ -1046,9 +1046,9 @@ defmodule Barkpark.Plugin do
   `after_*` hooks run asynchronously via `Task.async_stream` (5s timeout)
   and their return values are discarded.
 
-  On `before_delete` with `payload.ctx.source == :workspace_delete`,
-  integrity checks should return `:ok`. Cleanup hooks should still run
-  and halt the delete if cleanup cannot be arranged.
+  On `before_delete`, integrity checks should return `:ok` when
+  `payload.ctx.source` is `:workspace_delete` or `:dataset_delete`.
+  Cleanup hooks still run and should halt the delete if cleanup cannot be arranged.
 
   Recursion guard: the plugin's hook function should inspect
   `payload.ctx.source` and bail when it equals `:worker` — this prevents

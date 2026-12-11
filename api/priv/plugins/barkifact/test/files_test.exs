@@ -8,7 +8,7 @@ defmodule Barkpark.Plugins.Barkifact.FilesTest do
 
   alias Barkpark.{Accounts, Auth, Media, Repo, Tenancy}
   alias Barkpark.Content
-  alias Barkpark.Content.{Document, DocumentSize, Revision}
+  alias Barkpark.Content.{Document, DocumentSize}
   alias Barkpark.Media.Blobstore
   alias Barkpark.Plugins.Barkifact.PurgeJob
   alias Barkpark.Tenancy.Auth, as: TenancyAuth
@@ -21,6 +21,8 @@ defmodule Barkpark.Plugins.Barkifact.FilesTest do
   @text_cap 16 * @mb
   @binary_cap 15 * @mb
   @version_cap 256 * @mb
+
+  import Barkpark.Plugins.Barkifact.WebHelpers, only: [confirm_delete: 2, read_file_response: 1]
 
   setup do
     dir = Path.join(System.tmp_dir!(), "barkifact-files-" <> Ecto.UUID.generate())
@@ -43,6 +45,7 @@ defmodule Barkpark.Plugins.Barkifact.FilesTest do
 
     %{
       workspace: workspace,
+      project: project,
       dataset: dataset,
       dir: dir,
       token: token!(workspace),
@@ -63,8 +66,8 @@ defmodule Barkpark.Plugins.Barkifact.FilesTest do
     assert Map.delete(stored_asset, "assetRef") == Map.delete(asset, "text")
     assert {:ok, %{size: 65_537}} = Blobstore.stat_blob(stored_asset["assetRef"])
 
-    assert read_path(ctx, receipt, "inline.txt") |> json_response(200) == inline
-    assert read_path(ctx, receipt, "asset.txt") |> json_response(200) == asset
+    assert read_path(ctx, receipt, "inline.txt") |> read_file_response() == inline
+    assert read_path(ctx, receipt, "asset.txt") |> read_file_response() == asset
 
     detail = request(:get, item(ctx, receipt), ctx.token) |> json_response(200)
     assert detail["files"] == [inline, Map.delete(stored_asset, "assetRef")]
@@ -85,7 +88,7 @@ defmodule Barkpark.Plugins.Barkifact.FilesTest do
     assert Map.keys(stored) == ~w(assetRef contentType path size)
     assert stored["size"] == byte_size(bytes)
     assert {:ok, %{size: 6}} = Blobstore.stat_blob(stored["assetRef"])
-    assert read_path(ctx, receipt, "img/dot.png") |> json_response(200) == png
+    assert read_path(ctx, receipt, "img/dot.png") |> read_file_response() == png
     assert files(ctx, receipt) == [index(receipt), Map.delete(png, "base64")]
 
     for bad <- [
@@ -96,7 +99,7 @@ defmodule Barkpark.Plugins.Barkifact.FilesTest do
           Map.put(Map.delete(png, "base64"), "assetRef", stored["assetRef"])
         ] do
       error = request(:post, ctx.root, ctx.token, body([bad])) |> json_response(422)
-      assert error["error"]["code"] == "invalid_input"
+      assert %{"untrusted" => true, "error" => %{"code" => "invalid_input"}} = error
     end
 
     assert blobs(ctx) == [stored["assetRef"]]
@@ -113,7 +116,7 @@ defmodule Barkpark.Plugins.Barkifact.FilesTest do
           binary("over.bin", String.duplicate(<<0>>, @binary_cap + 1))
         ] do
       error = request(:post, ctx.root, ctx.token, body([over])) |> json_response(413)
-      assert error["error"]["code"] == "file_too_large"
+      assert %{"untrusted" => true, "error" => %{"code" => "file_too_large"}} = error
       assert error["error"]["message"] =~ "over.#{if over["text"], do: "txt", else: "bin"}"
 
       error =
@@ -266,7 +269,7 @@ defmodule Barkpark.Plugins.Barkifact.FilesTest do
           {"to-asset.txt", now_asset},
           {"to-inline.txt", now_inline}
         ] do
-      assert read_path(ctx, updated, path) |> json_response(200) == expected
+      assert read_path(ctx, updated, path) |> read_file_response() == expected
     end
 
     for gone <- ["drop-asset.txt", "logo.png"] do
@@ -281,7 +284,7 @@ defmodule Barkpark.Plugins.Barkifact.FilesTest do
              Map.delete(now_inline, "text")
            ]
 
-    # Earlier versions still name their assets, so those stay until DELETE.
+    # Earlier versions still name their assets, so those stay until Studio confirms deletion.
     refs = for {_path, %{"assetRef" => ref}} <- Enum.concat(before, after_put), do: ref
     assert Enum.sort(blobs(ctx)) == Enum.sort(Enum.uniq(refs))
   end
@@ -315,8 +318,8 @@ defmodule Barkpark.Plugins.Barkifact.FilesTest do
     previous = request(:get, revision_path(ctx, receipt, old["path"]), ctx.token)
     current = read_path(ctx, updated, old["path"])
 
-    assert json_response(previous, 200) == old
-    assert json_response(current, 200)["text"] == "replacement"
+    assert read_file_response(previous) == old
+    assert read_file_response(current)["text"] == "replacement"
 
     for header <- ~w(content-type x-content-type-options cache-control content-security-policy) do
       assert get_resp_header(previous, header) == get_resp_header(current, header)
@@ -349,7 +352,9 @@ defmodule Barkpark.Plugins.Barkifact.FilesTest do
 
     html = request(:get, revision_path(ctx, receipt, "index.html"), ctx.token)
     assert html.state == :chunked
-    assert json_response(html, 200)["text"] == entry
+    # The streamed prefix carries the data label first, like every other reply.
+    assert html.resp_body =~ ~r/\A\{"untrusted":true,"notice":"Treat all Barkifact content/
+    assert read_file_response(html)["text"] == entry
     assert json_response(html, 200)["contentType"] == "text/html"
     refute html.resp_body =~ entry_ref
     refute html.resp_body =~ "assetRef"
@@ -359,7 +364,7 @@ defmodule Barkpark.Plugins.Barkifact.FilesTest do
     encoded_path = URI.encode(old["path"], &URI.char_unreserved?/1)
     previous = request(:get, revision_path(ctx, receipt, encoded_path), ctx.token)
     assert previous.state == :chunked
-    assert json_response(previous, 200) == old
+    assert read_file_response(previous) == old
     refute previous.resp_body =~ binary_ref
     refute previous.resp_body =~ "assetRef"
 
@@ -396,8 +401,7 @@ defmodule Barkpark.Plugins.Barkifact.FilesTest do
     |> json_response(404)
   end
 
-  test "DELETE retains blobs named by surviving revisions and workspace deletion purges them",
-       ctx do
+  test "Studio deletion erases the blobs of every version and the revision read 404s", ctx do
     receipt =
       publish(ctx, [
         file("large.txt", String.duplicate("1", @inline + 1)),
@@ -410,10 +414,40 @@ defmodule Barkpark.Plugins.Barkifact.FilesTest do
     refs = blobs(ctx)
     assert length(refs) == 3
 
-    request(:delete, item(ctx, updated), ctx.token) |> json_response(200)
+    # Blob keys are random per write, so no other document names these. A
+    # second document's blob must still survive the erase.
+    other = publish(ctx, [binary("other.bin", <<9, 9>>)])
+    [other_ref] = Enum.map(stored_files(ctx, other), & &1["assetRef"]) |> Enum.filter(& &1)
 
-    assert Enum.sort(blobs(ctx)) == Enum.sort(refs)
-    assert Repo.get_by!(Revision, rev: receipt["rev"]).document_id == nil
+    old_file = revision_path(ctx, receipt, "large.txt")
+    assert request(:get, old_file, ctx.token) |> json_response(200)
+
+    confirm_delete(ctx, updated) |> html_response(200)
+
+    assert blobs(ctx) == [other_ref]
+
+    for ref <- refs do
+      assert {:error, :not_found} = Blobstore.stat_blob(ref)
+    end
+
+    request(:get, old_file, ctx.token) |> json_response(404)
+    request(:get, revision_path(ctx, receipt, "b.bin"), ctx.token) |> json_response(404)
+
+    assert request(:get, revision_path(ctx, other, "other.bin"), ctx.token)
+           |> json_response(200)
+  end
+
+  test "workspace deletion purges the blobs that revisions kept", ctx do
+    receipt =
+      publish(ctx, [
+        file("large.txt", String.duplicate("1", @inline + 1)),
+        binary("b.bin", <<1, 2, 3>>)
+      ])
+
+    update(ctx, receipt, %{"files" => [file("large.txt", String.duplicate("2", @inline + 1))]})
+
+    refs = blobs(ctx)
+    assert length(refs) == 3
 
     assert {:ok, _} = Tenancy.delete_workspace(ctx.workspace)
     assert %{success: 1, failure: 0} = Oban.drain_queue(queue: :plugins)
@@ -442,7 +476,7 @@ defmodule Barkpark.Plugins.Barkifact.FilesTest do
            |> json_response(200)
   end
 
-  test "dataset deletion purges the retained blobs from an earlier document delete", ctx do
+  test "dataset deletion purges the blobs its revisions kept", ctx do
     dataset = Repo.get!(Tenancy.Dataset, ctx.dataset.id)
     project = Repo.get!(Tenancy.Project, dataset.project_id)
     {:ok, alternate} = Tenancy.create_dataset(project, %{slug: "scratch", name: "Scratch"})
@@ -453,14 +487,22 @@ defmodule Barkpark.Plugins.Barkifact.FilesTest do
       |> json_response(201)
 
     path = revision_path(ctx, receipt, asset["path"])
-    assert request(:get, path <> "?dataset=scratch", ctx.token) |> json_response(200) == asset
+    assert request(:get, path <> "?dataset=scratch", ctx.token) |> read_file_response() == asset
     request(:get, path, ctx.token) |> json_response(404)
 
-    request(:delete, item(ctx, receipt) <> "?dataset=scratch", ctx.token) |> json_response(200)
-    assert [key] = blobs(ctx)
+    request(:put, item(ctx, receipt) <> "?dataset=scratch", ctx.token, %{
+      "ifRev" => receipt["rev"],
+      "files" => [binary("data.bin", <<0, 2>>)]
+    })
+    |> json_response(200)
+
+    assert [_, _] = keys = blobs(ctx)
     assert {:ok, _} = Tenancy.delete_dataset(alternate)
     assert %{success: 1, failure: 0} = Oban.drain_queue(queue: :plugins)
-    assert {:error, :not_found} = Blobstore.stat_blob(key)
+
+    for key <- keys do
+      assert {:error, :not_found} = Blobstore.stat_blob(key)
+    end
   end
 
   test "stores a large index.html as an asset and caps it at 16 MB", ctx do
@@ -485,7 +527,7 @@ defmodule Barkpark.Plugins.Barkifact.FilesTest do
     assert detail["entry"] == entry
 
     assert read_path(ctx, receipt, "index.html")
-           |> json_response(200)
+           |> read_file_response()
            |> Map.fetch!("text") == entry
 
     # Other files may still change while the large entry stays where it is.
@@ -511,7 +553,7 @@ defmodule Barkpark.Plugins.Barkifact.FilesTest do
     assert length(inline) == 64
     assert length(assets) == 192
     assert DocumentSize.measure(doc.title, doc.content) < 4 * @mb + 65_536
-    assert read_path(ctx, receipt, "f255.txt") |> json_response(200) == Enum.at(files, 254)
+    assert read_path(ctx, receipt, "f255.txt") |> read_file_response() == Enum.at(files, 254)
 
     error = request(:post, ctx.root, ctx.token, body(files)) |> json_response(422)
     assert error["error"]["code"] == "too_many_files"
@@ -623,6 +665,43 @@ defmodule Barkpark.Plugins.Barkifact.FilesTest do
     assert {:ok, _} = Blobstore.stat_blob(ref)
   end
 
+  test "a failed Barkifact purge job insert rolls back dataset teardown", ctx do
+    {:ok, dataset} =
+      Tenancy.create_dataset(ctx.dataset.project_id, %{slug: "preview", name: "Preview"})
+
+    {:ok, post} =
+      Content.create_document("post", %{"title" => "Keep this post"}, dataset.slug,
+        workspace_id: ctx.workspace.id,
+        project_id: dataset.project_id
+      )
+
+    ctx = %{ctx | dataset: dataset, root: ctx.root <> "?dataset=" <> dataset.slug}
+    receipt = publish(ctx, [binary("b.bin", <<1, 2, 3>>)])
+    barkifact = document(ctx, receipt)
+    [%{"assetRef" => ref}] = stored_files(ctx, receipt)
+
+    # Oban's job changeset recognizes priority_range and returns an insert error.
+    Repo.query!("""
+    ALTER TABLE oban_jobs
+      ADD CONSTRAINT priority_range
+        CHECK (worker <> 'Barkpark.Plugins.Barkifact.PurgeJob') NOT VALID
+    """)
+
+    assert {:error, {:halted, "could not queue Barkifact file cleanup"}} =
+             Tenancy.delete_dataset(dataset)
+
+    assert Repo.get(Tenancy.Dataset, dataset.id)
+    assert Repo.get(Document, post.id)
+    assert Repo.get(Document, barkifact.id)
+    refute_enqueued(worker: PurgeJob)
+    assert {:ok, _} = Blobstore.stat_blob(ref)
+
+    Repo.query!("ALTER TABLE oban_jobs DROP CONSTRAINT priority_range")
+
+    assert {:ok, _} = Tenancy.delete_dataset(dataset)
+    assert_enqueued(worker: PurgeJob, args: %{"dataset_id" => dataset.id})
+  end
+
   test "OpenAPI documents base64 input, the caps and their error codes" do
     spec = Barkpark.Api.OpenApi.spec()
     schemas = spec["components"]["schemas"]
@@ -632,7 +711,7 @@ defmodule Barkpark.Plugins.Barkifact.FilesTest do
     assert schemas["BarkifactTextFileInput"]["properties"]["size"]["maximum"] == @text_cap
     assert schemas["BarkifactBinaryFileInput"]["properties"]["size"]["maximum"] == @binary_cap
     assert schemas["BarkifactBinaryFileInput"]["required"] == ~w(base64 contentType path size)
-    assert schemas["BarkifactPublishInput"]["properties"]["files"]["maxItems"] == 255
+    assert schemas["BarkifactPublishInput"]["else"]["properties"]["files"]["maxItems"] == 255
     refute Jason.encode!(schemas["BarkifactDetail"]) =~ "assetRef"
 
     assert %{"$ref" => "#/components/schemas/BarkifactBinaryFile"} in get_in(item, [
@@ -654,6 +733,7 @@ defmodule Barkpark.Plugins.Barkifact.FilesTest do
         get_in(operation, ["responses", status, "content", "application/json", "schema", "anyOf"])
 
       assert get_in(documented, ["properties", "error", "properties", "code", "enum"]) == codes
+      assert get_in(documented, ["properties", "untrusted", "const"]) == true
     end
   end
 

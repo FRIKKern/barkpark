@@ -13,17 +13,33 @@ defmodule Barkpark.Sso.OidcSecretExpiryWarningWorkerTest do
   @now ~U[2026-11-01 08:00:00Z]
 
   setup do
-    prev = Application.fetch_env(:barkpark, :operator_emails)
-    Application.put_env(:barkpark, :operator_emails, [" Operator@Example.com "])
+    n = System.unique_integer([:positive])
+
+    # Operators are the owner users of the listed token ids (#36489); a stale
+    # email list names nobody.
+    operator = register_user("operator-#{n}@example.com")
+
+    {:ok, op_token} =
+      Barkpark.Auth.create_token("osx-op-#{n}", "operator", "production", ["admin"], nil,
+        owner_user_id: operator.id
+      )
+
+    prev =
+      for k <- [:operator_emails, :operator_token_ids],
+          do: {k, Application.fetch_env(:barkpark, k)}
+
+    Application.put_env(:barkpark, :operator_emails, ["stale-#{n}@example.com"])
+    Application.put_env(:barkpark, :operator_token_ids, [" #{String.upcase(op_token.id)} "])
 
     on_exit(fn ->
-      case prev do
-        {:ok, v} -> Application.put_env(:barkpark, :operator_emails, v)
-        :error -> Application.delete_env(:barkpark, :operator_emails)
+      for {k, v} <- prev do
+        case v do
+          {:ok, v} -> Application.put_env(:barkpark, k, v)
+          :error -> Application.delete_env(:barkpark, k)
+        end
       end
     end)
 
-    n = System.unique_integer([:positive])
     {:ok, org} = Tenancy.create_organization(%{slug: "osx-#{n}", name: "Secret Org"})
     {:ok, ws} = Tenancy.create_workspace(%{slug: "osx-ws-#{n}", name: "Secret WS"})
     {:ok, _} = Tenancy.assign_workspace_to_organization(ws, org.id)
@@ -33,7 +49,7 @@ defmodule Barkpark.Sso.OidcSecretExpiryWarningWorkerTest do
     {:ok, _} = TenancyAuth.create_membership(ws.id, owner.id, "owner", "user")
     {:ok, _} = TenancyAuth.create_membership(ws.id, member.id, "member", "user")
 
-    %{org: org, owner: owner}
+    %{org: org, owner: owner, operator: operator}
   end
 
   defp connection(org, expires_at) do
@@ -59,7 +75,8 @@ defmodule Barkpark.Sso.OidcSecretExpiryWarningWorkerTest do
 
   test "warns once at 30, 14 and 7 days, to the operators and the org's workspace owners", %{
     org: org,
-    owner: owner
+    owner: owner,
+    operator: operator
   } do
     c = connection(org, DateTime.add(@now, 30 * @day, :second))
 
@@ -81,7 +98,9 @@ defmodule Barkpark.Sso.OidcSecretExpiryWarningWorkerTest do
            ]
 
     to = for {_day, ms} <- sent, m <- ms, {_, addr} <- m.to, uniq: true, do: addr
-    assert Enum.sort(to) == Enum.sort(["operator@example.com", String.downcase(owner.email)])
+
+    assert Enum.sort(to) ==
+             Enum.sort([String.downcase(operator.email), String.downcase(owner.email)])
 
     [body | _] = for {_d, ms} <- sent, m <- ms, do: m.text_body
     assert body =~ "bp org oidc-rotate-secret #{org.slug}"

@@ -208,7 +208,10 @@ defmodule BarkparkWeb.Endpoint do
     cookie_key: "request_logger"
 
   plug Plug.RequestId
-  plug Plug.Telemetry, event_prefix: [:phoenix, :endpoint]
+
+  plug Plug.Telemetry,
+    event_prefix: [:phoenix, :endpoint],
+    log: {__MODULE__, :request_log_level, []}
 
   # A NEW REQUEST STARTS WITH AN EMPTY READ MEMO (task-43754c756edf2af6).
   # Bandit serves every request on a keep-alive HTTP/1.1 connection in ONE
@@ -388,6 +391,22 @@ defmodule BarkparkWeb.Endpoint do
     do: @data_read_timeout
 
   def body_read_timeout(_conn), do: 15_000
+
+  @doc """
+  The level of Phoenix's request log lines (`GET /path`, `Sent 200 in …`), or
+  `false` for none. A route declared `log: false` keeps its path out of the
+  log entirely, not only its router line: such a path can carry a secret (a
+  plugin's capability token, for one).
+  """
+  def request_log_level(%Plug.Conn{} = conn) do
+    # Request telemetry runs before the Head plug rewrites HEAD to GET.
+    method = if conn.method == "HEAD", do: "GET", else: conn.method
+
+    case Phoenix.Router.route_info(BarkparkWeb.Router, method, conn.path_info, conn.host) do
+      %{log: false} -> false
+      _ -> :info
+    end
+  end
 
   defp parse_body(conn, _opts) do
     try do

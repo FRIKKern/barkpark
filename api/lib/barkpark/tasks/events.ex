@@ -285,7 +285,8 @@ defmodule Barkpark.Tasks.Events do
   # everything", and the wide reading won for both.
   #
   # Byte-for-byte the arm the correct modules already carry —
-  # `Content.Scope.scope_to_workspace/3` (scope.ex:162) and this feed's own
+  # the `:shared_only` clause of `scope.ex:Content.Scope.scope_to_workspace/3`,
+  # and this feed's own
   # SSE twin `Content.EventLog.replay_since/4` (event_log.ex:92), which this
   # module is explicitly modelled on. Ordered BEFORE the catch-all and after
   # the binary clause; all three are disjoint.

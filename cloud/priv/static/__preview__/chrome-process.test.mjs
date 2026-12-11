@@ -1,21 +1,18 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawn } from "node:child_process";
 import { once } from "node:events";
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import { setTimeout as pause } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { test } from "node:test";
 import * as consoleChrome from "./chrome-process.mjs";
 import * as toolingChrome from "../../../../tooling/chrome/process.mjs";
 
-const chrome = [
-  process.env.CHROME,
-  "/usr/bin/google-chrome",
-  "/usr/bin/chromium",
-  "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
-].find((bin) => bin && existsSync(bin));
+// CI supplies CHROME explicitly. An empty or unset value runs only the fixtures.
+const chrome = process.env.CHROME;
+const skip = chrome ? false : "set CHROME to run the real-browser tests";
 
 function chromeProcesses() {
   try {
@@ -68,10 +65,33 @@ async function verifyCleanup(before, { group, profile, members }) {
   console.log(`Chrome cleanup passed (pgrep ${before.length} → ${after.length})`);
 }
 
-const skip = !chrome && !process.env.CI ? "no Chrome found; set CHROME to run this locally" : false;
+function groupRunning(group) {
+  return processes().some((row) => row.group === group);
+}
+
+function killGroup(group) {
+  if (!Number.isSafeInteger(group) || group <= 1 || !groupRunning(group)) return;
+  try {
+    process.kill(-group, "SIGKILL");
+  } catch (error) {
+    if (error.code !== "ESRCH") throw error;
+  }
+}
+
+async function stopOwner(owner, exited, owned) {
+  try {
+    if (owner.exitCode === null && owner.signalCode === null) owner.kill("SIGTERM");
+    await exited;
+  } finally {
+    if (owned) {
+      killGroup(owned.group);
+      rmSync(owned.profile, { recursive: true, force: true });
+    }
+  }
+}
 
 test("the screenshot watchdog reaps Chrome when no PNG arrives", { skip }, async () => {
-  assert.ok(chrome, "no Chrome found");
+  assert.ok(existsSync(chrome), `CHROME does not exist: ${chrome}`);
   const dir = mkdtempSync(join(tmpdir(), "console-shot-test-"));
   const before = chromeProcesses();
   const owner = spawn(process.execPath, [
@@ -79,39 +99,45 @@ test("the screenshot watchdog reaps Chrome when no PNG arrives", { skip }, async
     "--headless=new", "--no-sandbox", "--remote-debugging-port=0", "about:blank",
   ], { stdio: "inherit" });
   const exited = once(owner, "exit");
+  let owned;
   try {
-    const owned = await observeChrome(owner);
+    owned = await observeChrome(owner);
     assert.deepEqual(await exited, [1, null], "missing PNG must fail the shot");
     await verifyCleanup(before, owned);
   } finally {
-    if (owner.exitCode === null && owner.signalCode === null) owner.kill("SIGTERM");
-    await exited;
-    rmSync(dir, { recursive: true, force: true });
+    try {
+      await stopOwner(owner, exited, owned);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   }
 });
 
-test("SIGTERM retains its exit status and reaps a console oracle's Chrome", { skip }, async () => {
-  assert.ok(chrome, "no Chrome found");
-  const before = chromeProcesses();
-  const owner = spawn(process.execPath, [fileURLToPath(new URL("./bidi-isolation.mjs", import.meta.url))], {
-    env: { ...process.env, CHROME: chrome }, stdio: "ignore",
+// SIGHUP is how a closed terminal or agent pty ends the owner; Chrome, in a session of its own, gets no hangup itself.
+for (const signal of ["SIGTERM", "SIGHUP"]) {
+  test(`${signal} retains its exit status and reaps a console oracle's Chrome`, { skip }, async () => {
+    assert.ok(existsSync(chrome), `CHROME does not exist: ${chrome}`);
+    const before = chromeProcesses();
+    const owner = spawn(process.execPath, [fileURLToPath(new URL("./bidi-isolation.mjs", import.meta.url))], {
+      env: { ...process.env, CHROME: chrome }, stdio: "ignore",
+    });
+    const exited = once(owner, "exit");
+    let owned;
+    try {
+      owned = await observeChrome(owner);
+      owner.kill(signal);
+      assert.deepEqual(await exited, [null, signal]);
+      await verifyCleanup(before, owned);
+    } finally {
+      await stopOwner(owner, exited, owned);
+    }
   });
-  const exited = once(owner, "exit");
-  try {
-    const owned = await observeChrome(owner);
-    owner.kill("SIGTERM");
-    assert.deepEqual(await exited, [null, "SIGTERM"]);
-    await verifyCleanup(before, owned);
-  } finally {
-    if (owner.exitCode === null && owner.signalCode === null) owner.kill("SIGTERM");
-    await exited;
-  }
-});
+}
 
-for (const [name, { chromeProfile, closeChrome, spawnChrome }] of Object.entries({
-  console: consoleChrome,
-  tooling: toolingChrome,
-})) {
+for (const [name, { chromeProfile, closeChrome, dumpChromeDom, spawnChrome }, launcher] of [
+  ["console", consoleChrome, new URL("./chrome-process.mjs", import.meta.url)],
+  ["tooling", toolingChrome, new URL("../../../../tooling/chrome/process.mjs", import.meta.url)],
+]) {
   test(`${name} teardown reaps a TERM-resistant worker after the group leader exits`, async () => {
     const profile = chromeProfile(`${name}-chrome-test-`);
     const fixture = join(profile, "leader");
@@ -130,5 +156,83 @@ for (const [name, { chromeProfile, closeChrome, spawnChrome }] of Object.entries
     } finally {
       await closeChrome(child, { termMs: 0 });
     }
+  });
+
+  test(`${name} DOM dump timeout reaps its browser and helper and removes its profile`, async (t) => {
+    const fixture = mkdtempSync("/tmp/chrome-dump-test-");
+    const ready = join(fixture, "ready");
+    const wrapper = join(fixture, "chrome");
+    t.after(() => {
+      try {
+        if (existsSync(ready)) {
+          const [profile, group] = readFileSync(ready, "utf8").trim().split("\n");
+          killGroup(Number(group));
+          rmSync(profile, { recursive: true, force: true });
+        }
+      } finally {
+        rmSync(fixture, { recursive: true, force: true });
+      }
+    });
+    writeFileSync(wrapper, [
+      "#!/bin/sh",
+      "sleep 60 &",
+      'printf "%s\\n" "${1#--user-data-dir=}" "$$" "$!" > "${0%/*}/ready"',
+      "wait",
+      "",
+    ].join("\n"), { mode: 0o700 });
+
+    await assert.rejects(dumpChromeDom(wrapper, [], { maxBuffer: 1024, timeout: 1000 }), /did not dump the DOM/);
+    const [profile, group, worker] = readFileSync(ready, "utf8").trim().split("\n");
+    assert.ok(profile.startsWith("/tmp/portable-doc-chrome-"));
+    assert.ok(Number(worker) > 1, "the browser must have started a helper");
+    assert.ok(processes().every((row) => row.group !== Number(group) && row.pid !== Number(worker)));
+    assert.equal(existsSync(profile), false);
+  });
+
+  test(`${name} reaps a stale Chrome profile only after its owner dies`, { timeout: 10_000 }, async (t) => {
+    const fixture = mkdtempSync("/tmp/chrome-stale-test-");
+    const prefix = `${basename(fixture)}/profile-`;
+    const profile = chromeProfile(prefix);
+    const registry = join(profile, "chrome-owner.json");
+    const wrapper = join(fixture, "chrome");
+    writeFileSync(wrapper, "#!/bin/sh\nsleep 60 &\nwait\n", { mode: 0o700 });
+    const source = `
+      import { spawnChrome } from ${JSON.stringify(launcher.href)};
+      const [bin, profile] = process.argv.slice(1);
+      const child = spawnChrome(bin, [], { profile, stdio: "ignore" });
+      child.once("spawn", () => process.send(child.pid));
+    `;
+    const owner = spawn(process.execPath, ["--input-type=module", "-e", source, wrapper, profile], {
+      stdio: ["ignore", "ignore", "inherit", "ipc"],
+    });
+    const exited = once(owner, "exit");
+    let group;
+    t.after(async () => {
+      try {
+        if (owner.exitCode === null && owner.signalCode === null) owner.kill("SIGTERM");
+        await exited;
+        if (!group && existsSync(registry)) group = JSON.parse(readFileSync(registry, "utf8")).pid;
+        killGroup(group);
+      } finally {
+        rmSync(fixture, { recursive: true, force: true });
+      }
+    });
+
+    [group] = await once(owner, "message", { signal: AbortSignal.timeout(2000) });
+    assert.deepEqual(JSON.parse(readFileSync(registry, "utf8")), { owner: owner.pid, pid: group });
+    const old = new Date(Date.now() - 31 * 60_000);
+    utimesSync(registry, old, old);
+    chromeProfile(prefix);
+    assert.ok(existsSync(profile));
+    assert.ok(groupRunning(group));
+
+    owner.kill("SIGKILL");
+    assert.deepEqual(await exited, [null, "SIGKILL"]);
+    assert.ok(groupRunning(group));
+    chromeProfile(prefix);
+    const deadline = performance.now() + 2000;
+    while (groupRunning(group) && performance.now() < deadline) await pause(50);
+    assert.equal(groupRunning(group), false, "the stale Chrome group must be reaped");
+    assert.equal(existsSync(profile), false, "the stale Chrome profile must be removed");
   });
 }

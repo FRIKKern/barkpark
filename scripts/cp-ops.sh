@@ -15,6 +15,7 @@
 # choice list and the secrets/inputs plumbing; it passes everything as step
 # env, unchanged names: DEPLOY_SSH_KEY CP_HOST GUERRILLA_HOST TEAM NEEDLE
 # BOX_IP ARTIFACT_REPO ARTIFACT_REF UNIT FILE_PATH, and the operation as $1.
+# PLATFORM_ADMIN_USER_IDS (a secret, cp-set-platform-admin-ids) came later.
 # Every arm below is the workflow's text moved VERBATIM (the YAML scalar after
 # folding, byte for byte): same validation, same ssh argv, same quoting, same
 # runner-side vs remote-side expansion sites.
@@ -25,7 +26,9 @@
 # sent, and compared against scripts/fixtures/cp-ops/golden.txt, which was
 # captured from the ORIGINAL workflow block (origin/main 6d6804020) before
 # the move; the one later delta is a `lineref-ok` hatch on a comment line in
-# box-migrate's remote body. An arm edit is a golden edit, in the same diff.
+# box-migrate's remote body, and the runner-side $SSH host-key options
+# (accept-new + /tmp/known -> yes + deploy/known_hosts, #36455). An arm edit is
+# a golden edit, in the same diff.
 #
 # ADDING AN ARM: a choice option in cp-ops.yml AND a case arm here AND a golden
 # row (scripts/cp-ops.test.sh --regen). The test reds on either half alone.
@@ -36,7 +39,213 @@ if [ "${CP_OPS_DRY_RUN:-}" != 1 ]; then
   printf '%s\n' "$DEPLOY_SSH_KEY" > /tmp/deploy_key
   chmod 600 /tmp/deploy_key
 fi
-SSH="ssh -i /tmp/deploy_key -o StrictHostKeyChecking=accept-new -o UserKnownHostsFile=/tmp/known"
+# Runner -> CP / guerrilla is pinned (#36455): deploy/known_hosts, relative to
+# the repo root this script cds to above. An unlisted host key is refused. The
+# nested CP -> managed-box hops below keep the CP's own known_hosts: that fleet is
+# provisioned dynamically, so it has no fixed key set to commit.
+SSH="ssh -i /tmp/deploy_key -o StrictHostKeyChecking=yes -o UserKnownHostsFile=deploy/known_hosts"
+# ── the per-line SECRET GUARD (gh-36444) ───────────────────────────────────
+# Used by guerrilla-operator-inventory and fleet-bundle-import-inventory; what
+# it withholds and why is in guerrilla-operator-inventory's comment below.
+# inv_scan RAW — RAW's derived files: .strip (control characters gone),
+# .ctrl (per line, one `C` per control character, nothing else), and
+# .tp/.u32/.s40/.uu (the line numbers each pattern hits; .uu, a uuid or a
+# 64-hex run before any masking, is read only by inv_print's strict stderr).
+# Returns the worst grep exit status >= 2, else 0.
+inv_scan() {
+  local raw="$1" g worst=0 tag re
+  LC_ALL=C tr -d '\000-\011\013-\037\177' < "$raw" > "$raw.strip"
+  LC_ALL=C tr -cd '\000-\037\177' < "$raw" | LC_ALL=C tr '\000-\011\013-\037\177' 'C' > "$raw.ctrl"
+  g=0
+  LC_ALL=C grep -anE '[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}|[0-9a-fA-F]{64}' \
+    "$raw.strip" > "$raw.hit" 2>/dev/null || g=$?
+  [ "$g" -le 1 ] || worst=$g
+  cut -d: -f1 "$raw.hit" > "$raw.uu"
+  LC_ALL=C sed -E 's/[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}/<uuid>/g' \
+    "$raw.strip" > "$raw.scan"
+  for tag in tp u32 s40; do
+    case "$tag" in
+      tp) re='(bpk|bpapp|bppat|bplt|bpts|bpshare|bp_admin)_[A-Za-z0-9_-]{8,}' ;;
+      u32) re='[A-Za-z0-9_+-]{32,}' ;;
+      s40) re='[A-Za-z0-9+/]{40,}' ;;
+    esac
+    g=0
+    LC_ALL=C grep -anE "$re" "$raw.scan" > "$raw.hit" 2>/dev/null || g=$?
+    [ "$g" -le 1 ] || { [ "$g" -le "$worst" ] || worst=$g; }
+    cut -d: -f1 "$raw.hit" > "$raw.$tag"
+  done
+  rm -f "$raw.scan" "$raw.hit"
+  return "$worst"
+}
+# inv_print RAW LABEL [strict] — RAW through the guard; LABEL is `section` or
+# `stderr`. With `strict` (a stderr only), a line holding a uuid or a 64-hex
+# run is withheld as well (reason `uuid`). Writes "<lines> <withheld>" to
+# RAW.count. Reads the hit
+# files as line numbers only, and the .strip copy only for a CLEAN line
+# (no control character, so .strip == the raw line). It walks to the
+# longer of .strip and .ctrl, so a trailing line that was nothing but
+# control characters still gets its marker.
+inv_print() {
+  LC_ALL=C awk -v label="$2" -v strict="${3:-}" -v cf="$1.count" '
+    FILENAME == ARGV[1] { tp[$0] = 1; next }
+    FILENAME == ARGV[2] { u32[$0] = 1; next }
+    FILENAME == ARGV[3] { s40[$0] = 1; next }
+    FILENAME == ARGV[4] { uu[$0] = 1; next }
+    FILENAME == ARGV[5] { cc[FNR] = length($0); nc = FNR; next }
+    { line[FNR] = $0; ns = FNR }
+    END {
+      n = (ns > nc ? ns : nc); w = 0; sec = "pre"
+      for (i = 1; i <= n; i++) {
+        c = cc[i] + 0; r = ""
+        if (c > 0) r = r ",ctrl"
+        if (i in u32) r = r ",b64url32"
+        if (i in s40) r = r ",b64std40"
+        if (i in tp) r = r ",tokenprefix"
+        if (strict == "strict" && label == "stderr" && (i in uu)) r = r ",uuid"
+        if (r == "") {
+          print line[i]
+          if (label == "section" && line[i] ~ /^== [0-9]\./) sec = substr(line[i], 4, 1)
+          continue
+        }
+        w++
+        printf "SECRET-GUARD: line %d withheld (%s; len %d; ctrl %d; reasons: %s)\n", \
+          i, (label == "stderr" ? "stderr" : "section " sec), length(line[i]) + c, c, substr(r, 2)
+      }
+      print n " " w > cf
+    }' "$1.tp" "$1.u32" "$1.s40" "$1.uu" "$1.ctrl" "$1.strip"
+}
+# inv_report DIR RC [strict] — DIR/out and DIR/err (a remote run's stdout and
+# stderr, captured apart) through the guard, exactly as
+# guerrilla-operator-inventory's tail does: both scanned first, a scan failure
+# withholds everything, stdout then stderr under its heading, and any withheld
+# line fails with a summary. `strict` also withholds a stderr line holding a
+# uuid or a 64-hex run. Exits with RC when nothing was withheld.
+inv_report() {
+  local d="$1" rc="$2" strict="${3:-}" g=0 ge n_out w_out n_err w_err
+  inv_scan "$d/out" || g=$?
+  inv_scan "$d/err" || { ge=$?; [ "$ge" -le "$g" ] || g=$ge; }
+  if [ "$g" -ge 2 ]; then
+    echo "SECRET-GUARD: output withheld — the scan itself failed (grep exit $g); nothing printed, stdout or stderr"
+    exit 1
+  fi
+  inv_print "$d/out" section
+  read -r n_out w_out < "$d/out.count"
+  if [ -s "$d/err" ]; then
+    echo "== stderr (ssh and the remote body; line numbers count from 1 again) =="
+    inv_print "$d/err" stderr "$strict"
+  else
+    echo "0 0" > "$d/err.count"
+  fi
+  read -r n_err w_err < "$d/err.count"
+  if [ $((w_out + w_err)) -gt 0 ]; then
+    echo "SECRET-GUARD: $((w_out + w_err)) line(s) withheld (stdout $w_out of $n_out, stderr $w_err of $n_err); remote exit $rc"
+    exit 1
+  fi
+  exit "$rc"
+}
+# oti_fleet_arm — fleet-list-cloud-admin-token and its -plan twin, ONE body;
+# OTI_MODE (write|plan) is set by the arm, never by an input.
+oti_fleet_arm() {
+  # Puts BARKPARK_OPERATOR_TOKEN_IDS=<id> into the boot env sources of every
+  # live Cloud-managed instance whose running unit has no such list, where <id>
+  # is the api_tokens.id of the admin token Cloud ITSELF holds for that
+  # instance; and the same on guerrilla, reached over the runner's pinned
+  # GUERRILLA_HOST. Takes NO input (no dispatch input is read). Restarts
+  # nothing: the list takes effect at the next restart or update.
+  #
+  # Cloud stores no token id, only the Vault-encrypted token, so the id is
+  # resolved ON EACH BOX by token hash, as cloud-admin-token-match does, and
+  # never leaves the box. What each box reads and writes, and why, is in the
+  # header of scripts/cp-ops-fleet-operator-token-ids.remote.sh, the ONE file
+  # every hop below runs (its role is the fixed word after `bash -c`):
+  #
+  #   runner --ssh--> CP, `fleet-list-cloud-admin-token`: the fleet inventory's
+  #     box list and per-box hop. Per row, an rpc yields only the token's
+  #     sha256 and the box gets it as stdin line 1. One row per instance.
+  #   runner --ssh--> CP, `guerrilla-hash`: ONE line, the sha256 of the token
+  #     Cloud holds for guerrilla (its row found as cloud-admin-token-match
+  #     finds it), or a fixed word. Into a variable, never printed.
+  #   runner --ssh--> guerrilla, `guerrilla-box`: the hash as stdin line 1
+  #     (printf is a builtin: in no argv), then the file; the same box body.
+  #
+  # PLAN MODE (fleet-list-cloud-admin-token-plan, OTI_MODE=plan): this same
+  # function, every hop and read above, with role words that carry a fixed
+  # flag (`fleet-plan-cloud-admin-token`, `guerrilla-box-plan`; a fleet
+  # box gets it as one fixed payload line). Each box stops after its check
+  # pass: no lock is opened or taken, no backup made, no env source written.
+  # `would-add` stands where a write run says `added`, and the summary names
+  # it `would_add=`; every other word and every count is what a write run
+  # reads. A plan run answering `added` (or a write run `would-add`) is
+  # `unknown`: the mode a box ran in is checked, not assumed.
+  #
+  # OUTPUT: the CP's rows, then guerrilla's, then the summary this arm counts:
+  #   instance=<id> result=<added|already-set|unknown|refused:<word>|skipped> other_admin_tokens_used_14d=<N|unknown|skipped>
+  #   instances=<N> added=<N> already=<N> unknown=<N> refused=<N> other_admin_used=<sum> other_admin_unknown=<N> skipped=<N>
+  # (plan mode: result=would-add in place of added, and would_add=<N>.)
+  # other_admin_tokens_used_14d is a COUNT read on the box in the same
+  # read-only session that resolves Cloud's row: live admin api_tokens rows
+  # that are not Cloud's token and were used within 14 days. An UPPER BOUND on
+  # the tokens that could need the operator routes once the list is set
+  # (last_used_at does not say which route); never an id, label or hash.
+  # other_admin_used sums the known counts; other_admin_unknown counts the
+  # rows whose count is `unknown`, so the sum is a bound only when it is 0.
+  # Unknown and refused rows and CP failures fail the job. Skipped rows
+  # count toward instances and skipped. Stdout and stderr go through the same
+  # per-line secret guard as the inventories, stderr in its strict form: a
+  # stderr line holding a uuid or a 64-hex run is withheld as well.
+  # TIME CAP: each box ssh runs under `timeout` on the CP inside a fan-out
+  # budget, and every hop from here is capped as well.
+  { set +x; } 2>/dev/null
+  # The role words and success word, constants picked by the arm (OTI_MODE).
+  case "${OTI_MODE:-}" in
+    write) oti_cp=fleet-list-cloud-admin-token oti_gb=guerrilla-box oti_ok=added oti_key=added ;;
+    plan) oti_cp=fleet-plan-cloud-admin-token oti_gb=guerrilla-box-plan oti_ok=would-add oti_key=would_add ;;
+    *) echo "fleet-list-cloud-admin-token: no mode"; exit 1 ;;
+  esac
+  OTI=scripts/cp-ops-fleet-operator-token-ids.remote.sh
+  INV_DIR="$(mktemp -d)"
+  trap 'rm -rf "$INV_DIR"' EXIT
+  oti_rc=0 oti_h="" oti_g=unknown oti_go=unknown oti_ans=""
+  # shellcheck disable=SC2016,SC2086 # $(cat) expands on the CP; $SSH splits into its argv, as in every arm
+  timeout -k 30 1800 $SSH "root@${CP_HOST}" 'bash -c "$(cat)" '"$oti_cp" \
+    < "$OTI" > "$INV_DIR/fleet" 2> "$INV_DIR/err" || oti_rc=$?
+  # shellcheck disable=SC2016,SC2086 # as above
+  oti_h=$(timeout -k 10 300 $SSH "root@${CP_HOST}" 'bash -c "$(cat)" guerrilla-hash' < "$OTI" 2>/dev/null) || oti_h=""
+  case "$oti_h" in
+    NO-BARKPARK-ROW) oti_g=refused:cloud-no-row ;;
+    NO-ADMIN-TOKEN) oti_g=refused:cloud-no-token ;;
+    TOKEN-WITHHELD) oti_g=refused:cloud-token-withheld ;;
+    *)
+      if [[ "$oti_h" =~ ^[0-9a-f]{64}$ ]]; then
+        # shellcheck disable=SC2016,SC2086 # the remote command expands on guerrilla; $SSH splits
+        oti_ans=$({ printf '%s\n' "$oti_h"; cat "$OTI"; } | timeout -k 10 300 $SSH "root@${GUERRILLA_HOST}" \
+          'bash -c '\''IFS= read -r H || H=""; eval "$(cat)"'\'' '"$oti_gb" 2>/dev/null) || oti_ans=""
+        # Exactly three lines: `oti-result=<word>`, `oti-other=<N|unknown>`
+        # and `oti-end`; else both unknown (the count only as 1-6 digits).
+        oti_re="^oti-result=($oti_ok|already-set|unknown|refused:[a-z-]{1,32})"$'\n'"oti-other=([0-9]{1,6}|unknown)"$'\n'"oti-end\$"
+        if [[ "$oti_ans" =~ $oti_re ]]; then
+          oti_g=${BASH_REMATCH[1]} oti_go=${BASH_REMATCH[2]}
+        fi
+      fi ;;
+  esac
+  oti_h="" oti_ans=""
+  {
+    cat "$INV_DIR/fleet"
+    echo "instance=guerrilla result=$oti_g other_admin_tokens_used_14d=$oti_go"
+  } > "$INV_DIR/out"
+  LC_ALL=C awk -v ok="$oti_ok" -v key="$oti_key" '
+    /^instance=[a-z0-9-]+ result=skipped other_admin_tokens_used_14d=skipped$/ { n++; k++; next }
+    $0 ~ ("^instance=([a-z0-9-]+|[?]) result=(" ok "|already-set|unknown|refused:[a-z-]+) other_admin_tokens_used_14d=([0-9]+|unknown)$") {
+      n++; r = substr($2, 8); o = substr($3, 29)
+      if (r == ok) a++; else if (r == "already-set") s++; else if (r == "unknown") u++; else f++
+      if (o == "unknown") ou++; else os += o
+    }
+    END { printf "instances=%d %s=%d already=%d unknown=%d refused=%d other_admin_used=%d other_admin_unknown=%d skipped=%d\n", n, key, a, s, u, f, os, ou, k }' \
+    "$INV_DIR/out" >> "$INV_DIR/out.sum"
+  cat "$INV_DIR/out.sum" >> "$INV_DIR/out"; rm -f "$INV_DIR/out.sum"
+  case "$oti_g" in "$oti_ok"|already-set) ;; *) [ "$oti_rc" != 0 ] || oti_rc=1 ;; esac
+  inv_report "$INV_DIR" "$oti_rc" strict
+}
 case "$OP" in
   box-probe)
     # Fixed read-only diagnostics: disk, memory, docker state, units.
@@ -53,6 +262,61 @@ case "$OP" in
         echo == last docker events ==; journalctl -u docker -n 12 --no-pager | tail -12
       '
     "
+    ;;
+  fleet-bundle-import-inventory)
+    # gh-36474: on which live Cloud-managed instances is allow_bundle_import
+    # true, and how many POST /api/workspaces/:workspace_slug/import calls did
+    # each serve in the last 14 days? (guerrilla is not Cloud-managed: its
+    # answer is guerrilla-operator-inventory sections 1 and 4.) STRICTLY
+    # READ-ONLY and takes NO input — not even BOX_IP: the box list is the
+    # control plane's own registry (every barkparks row with a host), read
+    # with an rpc in the running release, and each box is reached the way
+    # box-probe reaches one (CP -> box over the CP's barkpark_indx key). The
+    # CP body is a FILE streamed over stdin, run by `bash -c "$(cat)"` — what
+    # it reads on each box, and why each read is safe, is in its header.
+    #
+    # It prints one fixed-shape line per live instance, never skipping one —
+    #   instance=<id> allow_bundle_import=<true|false|unknown> import_calls_14d=<N|unknown> journal_oldest=<YYYY-MM-DD|unknown> …
+    # The row ends with host_turns_app_tokens_14d and host_turns_14d.
+    # The CP body lists every field. The summary starts with
+    # `instances=<N> true=<N> unknown=<N> …`. No IP, hostname, env value,
+    # token or path. Its stdout and stderr then go through the SAME per-line
+    # secret guard as guerrilla-operator-inventory (inv_report above).
+    #
+    # TIME CAP: each box ssh runs under `timeout` on the CP and the fan-out
+    # has a budget there; this whole hop is capped here as well.
+    INV_DIR="$(mktemp -d)"
+    trap 'rm -rf "$INV_DIR"' EXIT
+    inv_rc=0
+    # shellcheck disable=SC2016,SC2086 # $(cat) expands on the CP; $SSH splits into its argv, as in every arm
+    timeout -k 30 1800 $SSH "root@${CP_HOST}" 'bash -c "$(cat)" fleet-bundle-import-inventory' \
+      < scripts/cp-ops-fleet-bundle-import.remote.sh > "$INV_DIR/out" 2> "$INV_DIR/err" || inv_rc=$?
+    inv_report "$INV_DIR" "$inv_rc"
+    ;;
+  fleet-operator-route-usage)
+    # gh-36502: on the two Cloud-managed boxes whose non-Cloud admin tokens
+    # were used in the last 14 days (fleet-list-cloud-admin-token's
+    # other_admin_tokens_used_14d), how many operator-route requests did each
+    # such token make in 14 days, and is each box single- or multi-tenant?
+    # STRICTLY READ-ONLY and takes NO input: the two registry ids are FIXED in
+    # the CP body, which reaches each box as the fleet arms do (an rpc gives
+    # the host, the CP's barkpark_indx key, Cloud's token hash as stdin line
+    # 1). What it reads on each box, and why a per-token count is `unknown`
+    # unless the journal can attribute every request, is in the header of
+    # scripts/cp-ops-fleet-route-usage.remote.sh. It prints, per box:
+    #   instance=<id> workspaces=<N> owner_users=<N> operator_route_requests_14d_box=<N|unknown> tokens=<N|unknown> journal_oldest=<date|unknown>
+    #   token=t<k> operator_requests_14d=<N|unknown>        (one per token)
+    # then a summary. Counts and fixed words only: no token id, label, hash,
+    # host or path. Stdout and stderr go through the per-line secret guard,
+    # stderr in its strict form (a uuid or 64-hex line is withheld too).
+    # TIME CAP: each box ssh runs under `timeout` on the CP; this hop as well.
+    INV_DIR="$(mktemp -d)"
+    trap 'rm -rf "$INV_DIR"' EXIT
+    inv_rc=0
+    # shellcheck disable=SC2016,SC2086 # $(cat) expands on the CP; $SSH splits into its argv, as in every arm
+    timeout -k 30 900 $SSH "root@${CP_HOST}" 'bash -c "$(cat)" fleet-operator-route-usage' \
+      < scripts/cp-ops-fleet-route-usage.remote.sh > "$INV_DIR/out" 2> "$INV_DIR/err" || inv_rc=$?
+    inv_report "$INV_DIR" "$inv_rc" strict
     ;;
   box-prune)
     # Reclaim disk on a site box: every deploy builds a fresh image
@@ -406,6 +670,367 @@ case "$OP" in
       [ "$rc" -eq 0 ] || { echo "PSQL-FAILED"; exit 1; }
       echo guerrilla-db-probe complete
     '
+    ;;
+  guerrilla-operator-inventory)
+    # Operator-surface inventory (gh-36444): who calls the 37
+    # :require_platform_operator routes, which admin-tier tokens exist,
+    # whether the agent health token IS Cloud's held admin token, and
+    # whether allow_bundle_import is on. STRICTLY READ-ONLY and takes
+    # NO input: the remote body is a FILE in this repo streamed over
+    # stdin (it is too long and too quote-heavy for an argv literal,
+    # and as a file it is linted and selftested — scripts/cp-ops.test.sh
+    # clause D), run by `bash -c "$(cat)"` so nothing lands on disk
+    # remotely. Exactly what it prints and why each read is safe is in
+    # that file's header.
+    #
+    # SECRET GUARD, PER LINE. The remote stdout and stderr are CAPTURED to
+    # two separate files and each LINE is classified on its own. A line is
+    # withheld when it holds a control character (anything but the line feed:
+    # a NUL, CR, ESC, tab — the remote body prints none, so one means the line
+    # is not what this guard was written for), or when, with control
+    # characters stripped and UUIDs (the token ids this arm exists to print)
+    # masked, it matches a Barkpark token prefix (bpk_ bpapp_ bppat_ bplt_
+    # bpts_ bpshare_ bp_admin_) with a body, a 32+ run of base64url/hex, or a
+    # 40+ run of standard base64. A clean line prints verbatim; a withheld
+    # line prints as ONE marker built only from counts and fixed words —
+    #   SECRET-GUARD: line N withheld (section S; len L; ctrl C; reasons: R)
+    # S is the digit of the last clean `== <digit>.` header above it (`pre`
+    # before the first), or `stderr` for a stderr line; R is a comma list of
+    # ctrl, b64url32, b64std40, tokenprefix. Nothing of a withheld line's own
+    # text is read into the marker, not even a header digit. stdout prints
+    # first, then stderr under its own heading; any withheld line fails the
+    # job after a summary line, so a red run means "look".
+    #
+    # FAIL-CLOSED, ALSO ON THE SCANNER. Every scan runs on a copy with the
+    # control characters stripped, as `LC_ALL=C grep -a` (text, bytewise —
+    # never "binary file matches" with exit 0), on a FILE into a FILE, never
+    # -q on a pipe: nothing can SIGPIPE, grep's own exit status is the one
+    # read. Both streams are scanned before anything prints, and a grep exit
+    # >= 2 (it could not scan) withholds EVERYTHING, both streams.
+    # inv_scan / inv_print are defined above the case: the
+    # fleet-bundle-import-inventory arm prints through the same guard.
+    INV_DIR="$(mktemp -d)"
+    trap 'rm -rf "$INV_DIR"' EXIT
+    inv_rc=0
+    # shellcheck disable=SC2016 # $(cat) must expand on guerrilla, not here
+    $SSH "root@${GUERRILLA_HOST}" 'bash -c "$(cat)" guerrilla-operator-inventory' \
+      < scripts/cp-ops-operator-inventory.remote.sh > "$INV_DIR/out" 2> "$INV_DIR/err" || inv_rc=$?
+    inv_g=0
+    inv_scan "$INV_DIR/out" || inv_g=$?
+    inv_scan "$INV_DIR/err" || { inv_ge=$?; [ "$inv_ge" -le "$inv_g" ] || inv_g=$inv_ge; }
+    if [ "$inv_g" -ge 2 ]; then
+      echo "SECRET-GUARD: output withheld — the scan itself failed (grep exit $inv_g); nothing printed, stdout or stderr"
+      exit 1
+    fi
+    inv_print "$INV_DIR/out" section
+    read -r inv_n_out inv_w_out < "$INV_DIR/out.count"
+    if [ -s "$INV_DIR/err" ]; then
+      echo "== stderr (ssh and the remote body; line numbers count from 1 again) =="
+      inv_print "$INV_DIR/err" stderr
+    else
+      echo "0 0" > "$INV_DIR/err.count"
+    fi
+    read -r inv_n_err inv_w_err < "$INV_DIR/err.count"
+    if [ $((inv_w_out + inv_w_err)) -gt 0 ]; then
+      echo "SECRET-GUARD: $((inv_w_out + inv_w_err)) line(s) withheld (stdout $inv_w_out of $inv_n_out, stderr $inv_w_err of $inv_n_err); remote exit $inv_rc"
+      exit 1
+    fi
+    exit "$inv_rc"
+    ;;
+  cloud-admin-token-match)
+    # gh-36474: is the token Cloud HOLDS for guerrilla the api_tokens row
+    # labelled `barkpark cloud admin`? Cloud stores no token id, only the
+    # Vault-encrypted token, and a label is tenant-writable; only the token's
+    # hash ties the two. STRICTLY READ-ONLY, takes NO input (no dispatch input
+    # is read), and prints EXACTLY ONE line:
+    #   cloud_holds_labelled_admin_row=yes|no
+    # or, on any failure, `refused=<word>` (a fixed word chosen HERE) and exit 1.
+    # No remote byte is ever printed: each hop's stdout is matched EXACTLY
+    # against fixed strings and the runner prints its own constant. Both hops'
+    # stderr goes to /dev/null, nothing goes to $GITHUB_STEP_SUMMARY, and the
+    # arm writes no file, here or remotely.
+    #
+    #   runner --ssh--> CP: in the running Cloud container, an rpc loads the
+    #     guerrilla row (Registry.get_barkpark_by_public_host, the hostname-claim
+    #     arbiter first) and decrypts its token through
+    #     Registry.reveal_admin_token/1 (the same withholding rule every
+    #     instance call obeys). The BEAM emits only the sha256, lowercase hex,
+    #     exactly as ApiToken.hash_token/1 computes it. The token never leaves
+    #     the BEAM. The hash comes back over ssh stdout into a VARIABLE.
+    #   runner --ssh--> guerrilla: the hash goes as the ONLY line of ssh STDIN
+    #     (printf is a builtin: never in argv, ps, a file or a log). The remote
+    #     body reads it into an unexported shell variable, checks the shape
+    #     ^[0-9a-f]{64}$ AGAIN, and asks one fixed read-only SQL whose answer is
+    #     a boolean, so the row id never leaves the database.
+    #
+    # Both remote bodies are SINGLE-QUOTED literals: nothing expands here.
+    # Inside them, a ' cannot occur, so the rpc's Elixir strings are ~s()
+    # sigils and the SQL literals are Postgres dollar-quotes ($l$...$l$).
+    # set +x first, here and in both bodies: no trace (bash -x, SHELLOPTS)
+    # can print the hash. The arm reads no DEBUG/VERBOSE variable of any kind.
+    # psql's session also turns statement logging off (PGOPTIONS), so the
+    # hash in the SQL text cannot reach the Postgres log.
+    { set +x; } 2>/dev/null
+    tm_refuse() { echo "refused=$1"; exit 1; }
+    tm_cp="" tm_cprc=0 tm_g="" tm_grc=0
+    # shellcheck disable=SC2016 # the single quotes ARE the boundary: nothing expands runner-side
+    tm_cp=$($SSH "root@${CP_HOST}" '
+      # cloud-admin-token-match: control-plane hop
+      set +x
+      set -uo pipefail
+      c=$(docker ps -q --filter ancestor=cloud-control_plane:latest 2>/dev/null) || c=""
+      c=${c%%[!0-9a-f]*}
+      [ -n "$c" ] || { echo NO-CONTAINER; exit 1; }
+      out=$(docker exec "$c" bin/barkpark_cloud rpc "
+        bp = BarkparkCloud.Registry.get_barkpark_by_public_host(~s(guerrilla.barkpark.cloud))
+        answer =
+          case bp && BarkparkCloud.Registry.reveal_admin_token(bp) do
+            nil -> ~s(NO-BARKPARK-ROW)
+            {:ok, t} when is_binary(t) and t != ~s() -> Base.encode16(:crypto.hash(:sha256, t), case: :lower)
+            {:ok, _} -> ~s(NO-ADMIN-TOKEN)
+            _ -> ~s(TOKEN-WITHHELD)
+          end
+        IO.puts(answer)
+        :ok
+      " 2>/dev/null) || { out=""; echo RPC-FAILED; exit 1; }
+      case "$out" in
+        NO-BARKPARK-ROW|NO-ADMIN-TOKEN|TOKEN-WITHHELD) echo "$out"; exit 1 ;;
+      esac
+      if [[ "$out" =~ ^[0-9a-f]{64}$ ]]; then printf "%s\n" "$out"; out=""; exit 0; fi
+      out=""; echo RPC-MALFORMED; exit 1
+    ' < /dev/null 2>/dev/null) || tm_cprc=$?
+    case "$tm_cp" in
+      NO-CONTAINER) tm_refuse cp-no-container ;;
+      RPC-FAILED) tm_refuse cp-rpc-failed ;;
+      RPC-MALFORMED) tm_refuse cp-rpc-malformed ;;
+      NO-BARKPARK-ROW) tm_refuse cloud-no-guerrilla-row ;;
+      NO-ADMIN-TOKEN) tm_refuse cloud-no-admin-token ;;
+      TOKEN-WITHHELD) tm_refuse cloud-token-withheld ;;
+      "") tm_refuse cp-hop-failed ;;
+    esac
+    if ! [[ "$tm_cp" =~ ^[0-9a-f]{64}$ ]]; then tm_cp=""; tm_refuse hash-malformed; fi
+    if [ "$tm_cprc" != 0 ]; then tm_cp=""; tm_refuse cp-hop-failed; fi
+    # shellcheck disable=SC2016 # the single quotes ARE the boundary: nothing expands runner-side
+    tm_g=$(printf '%s\n' "$tm_cp" | $SSH "root@${GUERRILLA_HOST}" '
+      # cloud-admin-token-match: guerrilla hop
+      set +x
+      set -uo pipefail
+      H=""
+      IFS= read -r H || H=""
+      [[ "$H" =~ ^[0-9a-f]{64}$ ]] || { H=""; echo HASH-MALFORMED; exit 1; }
+      cd / 2>/dev/null
+      R="${CP_OPS_TM_ROOT:-}"
+      # The DB name, from the RUNNING unit DATABASE_URL, else the last
+      # /opt/barkpark/.env line: the inventory arm rule. Only the name is kept.
+      url=""
+      for u in barkpark-slot@blue barkpark-slot@green barkpark; do
+        [ "$(systemctl is-active "$u" 2>/dev/null)" = active ] || continue
+        pid=$(systemctl show -p MainPID --value "$u" 2>/dev/null)
+        case "$pid" in ""|0|*[!0-9]*) continue ;; esac
+        url=$(tr "\0" "\n" < "$R/proc/$pid/environ" 2>/dev/null | grep -E "^DATABASE_URL=") && break
+        url=""
+      done
+      if [ -z "$url" ]; then
+        url=$(grep -E "^[[:space:]]*(export[[:space:]]+)?DATABASE_URL=" "$R/opt/barkpark/.env" 2>/dev/null | tail -n 1) || url=""
+      fi
+      url=$(printf "%s\n" "$url" | tail -n 1)
+      DB=${url##*/}; DB=${DB%%[!A-Za-z0-9_]*}; url=""
+      [ -n "$DB" ] || { H=""; echo DB-UNRESOLVED; exit 1; }
+      ans=$(printf "%s\n" \
+        "BEGIN READ ONLY;" \
+        "SELECT EXISTS (SELECT 1 FROM api_tokens WHERE token_hash = \$h\$${H}\$h\$ AND label = \$l\$barkpark cloud admin\$l\$ AND revoked_at IS NULL);" \
+        "COMMIT;" \
+        | sudo -u postgres env PGOPTIONS="-c default_transaction_read_only=on -c log_statement=none -c log_min_duration_statement=-1 -c log_min_error_statement=panic" \
+            psql -X -q -A -t -v ON_ERROR_STOP=1 -d "$DB" 2>/dev/null) || ans=PSQL-FAILED
+      H=""
+      case "$ans" in
+        t) echo yes ;;
+        f) echo no ;;
+        PSQL-FAILED) echo PSQL-FAILED; exit 1 ;;
+        *) echo ANSWER-MALFORMED; exit 1 ;;
+      esac
+    ' 2>/dev/null) || tm_grc=$?
+    tm_cp=""
+    case "$tm_g" in
+      yes|no) [ "$tm_grc" = 0 ] || tm_refuse guerrilla-hop-failed
+              echo "cloud_holds_labelled_admin_row=$tm_g"; exit 0 ;;
+      HASH-MALFORMED) tm_refuse guerrilla-hash-malformed ;;
+      DB-UNRESOLVED) tm_refuse guerrilla-db-unresolved ;;
+      PSQL-FAILED) tm_refuse guerrilla-psql-failed ;;
+      ANSWER-MALFORMED) tm_refuse guerrilla-answer-malformed ;;
+      "") tm_refuse guerrilla-hop-failed ;;
+      *) tm_refuse guerrilla-output-malformed ;;
+    esac
+    ;;
+  fleet-list-cloud-admin-token)
+    # Writes: see oti_fleet_arm above.
+    OTI_MODE="write"
+    oti_fleet_arm
+    ;;
+  fleet-list-cloud-admin-token-plan)
+    # The read-only plan of the arm above: the same body, no lock, backup or
+    # write on any box (oti_fleet_arm's PLAN MODE).
+    OTI_MODE="plan"
+    oti_fleet_arm
+    ;;
+  cp-set-platform-admin-ids)
+    # Copies the PLATFORM_ADMIN_USER_IDS secret (production environment, step
+    # env) into the control plane's env file, the one line
+    # PLATFORM_ADMIN_USER_IDS=<value>. Takes NO dispatch input. The Cloud app
+    # reads it on its next deploy: deploy/cp-deploy.sh (APP=/opt/barkpark, as
+    # deploy.yml runs it) cds to $APP, sources cloud/.env with `set -a`, and
+    # cloud/docker-compose.yml passes the bare name through to the container.
+    # This arm restarts NOTHING.
+    #
+    #   runner: the value must be comma-separated hyphenated UUIDs, nothing
+    #     else (no blanks, no spaces, no empty entries). Empty or anything else
+    #     is refused HERE, and nothing is sent.
+    #   runner --ssh--> CP: the value is the ONLY line of ssh STDIN (printf is a
+    #     builtin: never in argv, ps, a file or a log). The body is a
+    #     SINGLE-QUOTED literal: nothing expands here. It checks the shape
+    #     again, then in /opt/barkpark/cloud/.env sets or replaces exactly the
+    #     PLATFORM_ADMIN_USER_IDS= line; every other line is copied byte for
+    #     byte. An identical line is `unchanged` and nothing is written. Before
+    #     a write the file is copied next to itself as
+    #     .env.pre-admin-ids.<UTC timestamp> (mode and owner kept). The new
+    #     file is built beside the old one and moved over it. A second
+    #     assignment of the name (a duplicate, an `export` or spaced form) is
+    #     refused untouched: under `set -a` the LAST one wins, so editing only
+    #     one would be a guess.
+    #
+    # OUTPUT: four fixed-shape lines, built HERE from constants; the CP's stdout
+    # is matched exactly and never printed:
+    #   ids=<N>  env_line=<added|replaced|unchanged|unknown>  backup=<yes|no|unknown>
+    #   result=<ok|refused:<word>>
+    # A refusal leaves the file as it was (env_line=unchanged), except when
+    # the CP's answer could not be read at all (unknown). The lines and the
+    # CP's stderr (kept apart) then go through the per-line secret guard
+    # (inv_report). That guard lets UUIDs through, so before it a stderr that
+    # carries any of the ids is dropped whole and the run is refused.
+    # set +x first, here and in the body: no trace can print the value.
+    { set +x; } 2>/dev/null
+    PAI_DIR="$(mktemp -d)"
+    trap 'rm -rf "$PAI_DIR"' EXIT
+    pai_v="${PLATFORM_ADMIN_USER_IDS:-}"
+    # Out of the environment: no child (ssh included) inherits the value.
+    unset PLATFORM_ADMIN_USER_IDS
+    pai_u='[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}'
+    pai_re="^${pai_u}(,${pai_u})*\$"
+    # pai_report IDS ENV_LINE BACKUP RESULT RC — the four lines, through the guard.
+    # Once a stderr naming an id was seen (pai_leak=1), no report prints it.
+    pai_leak=0
+    pai_report() {
+      pai_v=""
+      [ "$pai_leak" != 1 ] || : > "$PAI_DIR/err"
+      printf 'ids=%s\nenv_line=%s\nbackup=%s\nresult=%s\n' "$1" "$2" "$3" "$4" > "$PAI_DIR/out"
+      inv_report "$PAI_DIR" "$5"
+    }
+    : > "$PAI_DIR/err"
+    if ! [[ "$pai_v" =~ $pai_re ]]; then
+      pai_report 0 unchanged no refused:invalid-secret 1
+    fi
+    pai_ids=${pai_v//[!,]/}; pai_n=$(( ${#pai_ids} + 1 ))
+    pai_out="" pai_rc=0
+    # The body's CP_OPS_PAI_ROOT (the test fixture root) is read on the CP:
+    # the body is single-quoted and $SSH has no SendEnv/SetEnv, so only root
+    # on the control plane could set it. No runner input moves the file.
+    # shellcheck disable=SC2016 # the single quotes ARE the boundary: nothing expands runner-side
+    pai_out=$(printf '%s\n' "$pai_v" | $SSH "root@${CP_HOST}" '
+      # cp-set-platform-admin-ids: control-plane hop
+      set +x
+      exec 2>/dev/null
+      set -uo pipefail
+      umask 077
+      V=""
+      IFS= read -r V || V=""
+      BK=no T=""
+      refuse() {
+        V=""; W=""; [ -z "$T" ] || rm -f "$T"
+        printf "env_line=unchanged\nbackup=%s\nresult=refused:%s\n" "$BK" "$1"; exit 1
+      }
+      U="[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}"
+      re="^${U}(,${U})*\$"
+      [[ "$V" =~ $re ]] || refuse cp-invalid-value
+      F="${CP_OPS_PAI_ROOT:-}/opt/barkpark/cloud/.env"
+      W="PLATFORM_ADMIN_USER_IDS=$V"
+      V=""
+      [ ! -L "$F" ] || refuse env-file-is-symlink
+      [ -f "$F" ] && [ -r "$F" ] && [ -w "$F" ] || refuse no-env-file
+      g=0; n_any=$(LC_ALL=C grep -acE "^[[:space:]]*(export[[:space:]]+)?PLATFORM_ADMIN_USER_IDS[[:space:]]*=" "$F") || g=$?
+      [ "$g" -le 1 ] || refuse env-file-unreadable
+      g=0; n=$(LC_ALL=C grep -acE "^PLATFORM_ADMIN_USER_IDS=" "$F") || g=$?
+      [ "$g" -le 1 ] || refuse env-file-unreadable
+      [ "$n_any" = "$n" ] || refuse nonstandard-line
+      [ "$n" -le 1 ] || refuse duplicate-lines
+      T="$F.cp-ops-tmp.$$"
+      rm -f "$T"
+      cp -p "$F" "$T" || refuse tmp-failed
+      if [ "$n" = 1 ]; then
+        N=$(LC_ALL=C awk "/^PLATFORM_ADMIN_USER_IDS=/ { print NR; exit }" "$F") || refuse env-file-unreadable
+        case "$N" in ""|*[!0-9]*) refuse env-file-unreadable ;; esac
+        cur=$(LC_ALL=C sed -n "${N}p" "$F") || refuse env-file-unreadable
+        if [ "$cur" = "$W" ]; then
+          cur=""; W=""; rm -f "$T"
+          printf "env_line=unchanged\nbackup=no\nresult=ok\n"; exit 0
+        fi
+        cur=""; act=replaced
+        {
+          [ "$N" -le 1 ] || head -n "$((N - 1))" "$F"
+          printf "%s\n" "$W"
+          tail -n "+$((N + 1))" "$F"
+        } > "$T" || refuse tmp-failed
+      else
+        act=added
+        {
+          # A last line with no line feed gets one, or the new line would join it.
+          [ ! -s "$F" ] || [ -z "$(tail -c 1 "$F")" ] || printf "\n"
+          printf "%s\n" "$W"
+        } >> "$T" || refuse tmp-failed
+      fi
+      W=""
+      g=0; n=$(LC_ALL=C grep -acE "^PLATFORM_ADMIN_USER_IDS=" "$T") || g=$?
+      [ "$g" -le 1 ] && [ "$n" = 1 ] || refuse tmp-check-failed
+      B="$F.pre-admin-ids.$(date -u +%Y%m%dT%H%M%SZ)"
+      [ ! -e "$B" ] || refuse backup-exists
+      cp -p "$F" "$B" || refuse backup-failed
+      BK=yes
+      mv -f "$T" "$F" || refuse write-failed
+      T=""
+      printf "env_line=%s\nbackup=yes\nresult=ok\n" "$act"
+    ' 2> "$PAI_DIR/err") || pai_rc=$?
+    # A stderr that names any id is dropped whole (the guard passes UUIDs).
+    # Parameter expansion only: no here-string (bash may back one with a temp
+    # file), no argv. Either case of hex counts.
+    pai_err=$(cat "$PAI_DIR/err")
+    pai_leak=0 pai_rest="$pai_v,"
+    shopt -s nocasematch
+    while [ -n "$pai_rest" ]; do
+      pai_id=${pai_rest%%,*}; pai_rest=${pai_rest#*,}
+      [[ "$pai_err" != *"$pai_id"* ]] || pai_leak=1
+    done
+    shopt -u nocasematch
+    pai_err="" pai_id=""
+    # Dropped HERE, before any report or early exit below: the refusals for a
+    # bad stdout shape or an inconsistent answer report too, and would print it.
+    [ "$pai_leak" != 1 ] || : > "$PAI_DIR/err"
+    pai_ans=$'^env_line=(added|replaced|unchanged)\nbackup=(yes|no)\nresult=(ok|refused:[a-z][a-z-]{0,39})$'
+    if ! [[ "$pai_out" =~ $pai_ans ]]; then
+      pai_report "$pai_n" unknown unknown refused:cp-hop-failed 1
+    fi
+    pai_line=${BASH_REMATCH[1]} pai_bk=${BASH_REMATCH[2]} pai_res=${BASH_REMATCH[3]}
+    # The answer must agree with itself and with the hop's exit status.
+    case "$pai_res/$pai_line/$pai_bk/$pai_rc" in
+      ok/unchanged/no/0|ok/added/yes/0|ok/replaced/yes/0) ;;
+      refused:*/unchanged/*/[!0]*) ;;
+      *) pai_report "$pai_n" unknown unknown refused:cp-answer-inconsistent 1 ;;
+    esac
+    if [ "$pai_leak" = 1 ]; then
+      pai_report "$pai_n" "$pai_line" "$pai_bk" refused:stderr-withheld 1
+    fi
+    if [ "$pai_res" = ok ]; then
+      pai_report "$pai_n" "$pai_line" "$pai_bk" ok 0
+    fi
+    pai_report "$pai_n" "$pai_line" "$pai_bk" "$pai_res" 1
     ;;
   grant-forever)
     # UUID only — the rpc string below is built from validated parts.

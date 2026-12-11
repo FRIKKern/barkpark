@@ -1103,7 +1103,8 @@ defmodule Barkpark.Tenancy.Auth do
   authority. This is the per-membership admin gate: a `member` of B — even one
   holding global `admin` perms — is NOT a workspace admin of B. A non-member is
   never an admin. An owned token without the global admin permission also
-  needs its holder to administer this workspace.
+  needs its holder to administer this workspace. A workspace admin seat token
+  is never an admin here; see `workspace_admin_on_seat_route?/2`.
 
   Two ways a role confers it, and only two:
 
@@ -1173,8 +1174,34 @@ defmodule Barkpark.Tenancy.Auth do
     admin_role?(membership_role(principal_id, workspace_id, principal_kind), workspace_id)
   end
 
-  defp admin_holder?(%ApiToken{seat_scope: "workspace_admin"} = token, role, workspace_id),
-    do: SeatTokens.admin_seat?(token, role, workspace_id)
+  @doc """
+  `workspace_admin?/2` for a route that admits a workspace admin seat token
+  (`seat_scope: "workspace_admin"`, #36375). Every other principal gets the
+  same answer as `workspace_admin?/2`.
+
+  `workspace_admin?/2,/3` deny a seat token (#36377). A seat token may reach
+  only the routes in `BarkparkWeb.ScopedAdminTokenRouteCoverageTest`'s
+  allowlist, and the one caller of this function is `RequireWorkspaceRole`
+  in the router's `:scoped_seat_admin` pipeline.
+  `BarkparkWeb.WorkspaceAdminCallerCensusTest` fails on any other caller.
+  """
+  @spec workspace_admin_on_seat_route?(principal(), binary()) :: boolean()
+  def workspace_admin_on_seat_route?(
+        %ApiToken{seat_scope: "workspace_admin"} = token,
+        workspace_id
+      ) do
+    role = membership_role(token, workspace_id)
+    admin_role?(role, workspace_id) and SeatTokens.admin_seat?(token, role, workspace_id)
+  end
+
+  def workspace_admin_on_seat_route?(principal, workspace_id),
+    do: workspace_admin?(principal, workspace_id)
+
+  # Deny by default (#36377): a seat token is an admin only through
+  # `workspace_admin_on_seat_route?/2`. A bare token id loads the row below,
+  # so the id forms of `workspace_admin?/2,/3` deny it too.
+  defp admin_holder?(%ApiToken{seat_scope: "workspace_admin"}, _role, _workspace_id),
+    do: false
 
   defp admin_holder?(%ApiToken{owner_user_id: uid} = token, _role, workspace_id)
        when is_binary(uid),

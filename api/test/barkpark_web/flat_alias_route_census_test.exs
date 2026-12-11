@@ -639,6 +639,12 @@ defmodule BarkparkWeb.FlatAliasRouteCensusTest do
        "threads ScopeHelpers.scope_opts/1 AND filters the live SSE stream with " <>
          "forward_event?/2 on the resolved workspace_id, so a broadcast from another tenant is " <>
          "dropped before it reaches the socket."},
+    # ChangesController.index (barkpark#36447)
+    {"GET", "/v1/data/changes/:dataset"} =>
+      {:workspace_derived,
+       "threads ScopeHelpers.scope_opts/1 into EventLog.changes_page/4, which filters " <>
+         "mutation_events on the resolved workspace_id like listen's replay, and drops each " <>
+         "document ListenController.redacted_result/4 drops."},
     # MutateController.mutate
     {"POST", "/v1/data/mutate/:dataset"} =>
       {:workspace_derived,

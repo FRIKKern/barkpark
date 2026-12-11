@@ -402,7 +402,7 @@
       "sdk_method": "client.barkifacts.versions"
     }
   ],
-  "generated_at": "2026-12-08T07:33:03Z",
+  "generated_at": "2026-12-10T11:47:30Z",
   "manifest_only_rationale": "Most manifest commands (chat.*, cycle.*, access.*, secrets.*, members.*, tokens.*, shares.*, plugins.*, status.*, fleet.*, the search-settings/synonyms admin legs) are bp/MCP operator verbs with no typed helper in @barkpark/core. That is a deliberate product boundary, not drift, so a manifest route with no `coverage` entry is NOT a failure. Only the reverse — a covered route that the manifest stopped serving — is.",
   "manifest_routes": [
     {
@@ -651,6 +651,11 @@
       "path_template": "/v1/auth/token"
     },
     {
+      "command": "auth.create-token",
+      "method": "POST",
+      "path_template": "/v1/auth/tokens"
+    },
+    {
       "command": "auth.verify-email",
       "method": "POST",
       "path_template": "/v1/auth/verify-email"
@@ -671,7 +676,7 @@
       "path_template": "/v1/barkifacts/:id"
     },
     {
-      "command": "barkifact.get",
+      "command": "barkifact.read",
       "method": "GET",
       "path_template": "/v1/barkifacts/:id"
     },
@@ -686,9 +691,14 @@
       "path_template": "/v1/barkifacts/:id/files"
     },
     {
-      "command": "barkifact.revision-file",
+      "command": "barkifact.read-revision",
       "method": "GET",
       "path_template": "/v1/barkifacts/:id/revisions/:rev/files/:path"
+    },
+    {
+      "command": "barkifact.rollback",
+      "method": "POST",
+      "path_template": "/v1/barkifacts/:id/rollback"
     },
     {
       "command": "barkifact.versions",
@@ -779,6 +789,11 @@
       "command": "doc.backlinks",
       "method": "GET",
       "path_template": "/v1/data/backlinks/:dataset/:id"
+    },
+    {
+      "command": "doc.changes",
+      "method": "GET",
+      "path_template": "/v1/data/changes/:dataset"
     },
     {
       "command": "data.counts",
