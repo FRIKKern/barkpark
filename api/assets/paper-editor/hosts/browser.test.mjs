@@ -16,6 +16,8 @@ test("browser path names the one pinned chrome-headless-shell build", () => {
   assert.throws(() => defaultChromePath({ platform: "win32", arch: "x64", home: "C:\\Users\\me" }), /no configured path/);
 });
 
+// The fake HOME carries the home marker. Where /Users/Shared/fleet/no-browser exists
+// (the Studio) the guard names that one first; either way nothing starts.
 test("on a machine marked no-browser, resolveChrome and launchChrome refuse before starting anything", () => {
   const home = mkdtempSync(join(tmpdir(), "bp-host-no-browser-"));
   try {
@@ -39,7 +41,7 @@ test("on a machine marked no-browser, resolveChrome and launchChrome refuse befo
     assert.equal(results.length, 3);
     for (const result of results) {
       assert.equal(result.code, "FLEET_NO_BROWSER");
-      assert.match(result.message, /mac-run\.sh/);
+      assert.match(result.message, /(?:~\/\.config|\/Users\/Shared)\/fleet\/no-browser .*mac-run\.sh/);
     }
     assert.equal(existsSync(started), false, "nothing may be spawned");
   } finally {
