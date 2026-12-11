@@ -1700,9 +1700,9 @@ defmodule Barkpark.Auth do
 
   # ── Admin-to-admin mint (task-7d4d405e0ee4bcbf) ─────────────────────────────
 
-  # The permissions an admin may hand on. `ops`, `chat` and the share/public
-  # shapes have their own mints and are not delegated here.
-  @delegable_permissions ~w(read write admin)
+  # The permissions an admin may hand on (`tasks`: gh-36514). `ops`, `chat` and
+  # the share/public shapes have their own mints and are not delegated here.
+  @delegable_permissions ~w(read write admin tasks)
 
   @doc false
   def delegable_permissions, do: @delegable_permissions
@@ -1821,7 +1821,7 @@ defmodule Barkpark.Auth do
   end
 
   defp within_actor(perms, %ApiToken{} = actor) do
-    case Enum.reject(perms, &has_permission?(actor, &1)) do
+    case Enum.reject(perms, &Barkpark.Auth.MintCap.holds?(actor, &1)) do
       [] -> :ok
       missing -> {:error, {:escalation, missing}}
     end

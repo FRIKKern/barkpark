@@ -1,0 +1,128 @@
+defmodule BarkparkWeb.Plugs.TasksScope do
+  @moduledoc """
+  The `tasks` permission: a token that may move tasks and write nothing else
+  (gh-36514).
+
+  ## Why
+
+  Fleet builders claim, pulse, renew, stamp and close tasks. Before this they
+  held `["read", "write"]`, and `write` is the whole content surface: the same
+  token could cancel or reopen any task row through `/v1/data/mutate` with
+  `ifRevisionID`, and write any document in its workspace.
+
+  A builder token is now minted `["read", "tasks"]`. It is a read token that
+  may also call the task verbs in `@verbs`, and nothing more.
+
+  ## The two halves
+
+    * **Admit.** `RequireWritePermission` grants the write when the token holds
+      `tasks` and the matched route is one of `@verbs` (`admits_write?/2`).
+    * **Clamp.** Every HTTP door that resolves a bearer or session token calls
+      `clamp/1` right after it assigns `:api_token`. A `tasks` token that sends
+      any non-safe method to any other route gets 403 there, before a
+      controller runs. That covers the writes a plain `read` token can still
+      make (the reader arm's comment writes on `/v1/data/mutate`, media upload),
+      which `RequireWritePermission` alone would not refuse.
+
+  A token that also holds `write` or `admin` is not clamped (`scoped?/1` is
+  false): it is a write token, and `tasks` adds nothing to it.
+
+  ## How a route is identified
+
+  By the plugin route key, never by the path. `BarkparkWeb.Router.Plugins`
+  stamps every plugin route's `PluginRouteGuard.route_key/1` into the route's
+  `private` at compile time, and Phoenix merges it into `conn.private` before
+  the pipeline runs. A request cannot set it, and two routes cannot share it.
+
+  ADDING A VERB: add its route key to `@verbs`. `tasks_scope_test.exs` reads
+  `verbs/0` and fails until the test's own list says the same, so the change is
+  a reviewed act. Overrides on these verbs (`holder_override`, `merge_gated`,
+  …) need `admin` (gh-36513), which a `tasks` token never holds.
+  """
+
+  alias Barkpark.Auth.ApiToken
+  alias Barkpark.Tenancy.Auth, as: TenancyAuth
+  alias BarkparkWeb.Plugs.{PluginRouteGuard, RequireToken, RequireWriteForMutation}
+
+  @permission "tasks"
+
+  @ctrl BarkparkWeb.TasksController
+
+  # The plugin route keys a `tasks` token may write through. Each is
+  # `{verb, path, controller, action, auth_bucket}`, exactly as
+  # `PluginRouteGuard.route_key/1` derives it from the spec in
+  # `Barkpark.Plugins.Tasks.register_routes/1`.
+  @verbs [
+    {:post, "/tasks/claim", @ctrl, :claim, :token_root},
+    {:post, "/tasks/:doc_id/claim", @ctrl, :claim_by_id, :token_root},
+    {:post, "/tasks/:doc_id/pulse", @ctrl, :pulse, :token_root},
+    {:post, "/tasks/:doc_id/renew", @ctrl, :renew, :token_root},
+    {:post, "/tasks/:doc_id/stamp", @ctrl, :stamp, :token_root},
+    {:post, "/tasks/:doc_id/close", @ctrl, :close, :token_root}
+  ]
+
+  # The one other write a `tasks` token keeps: revoking itself. Possession is
+  # the authorization, and a leaked builder token must be able to retire.
+  @self_service [{"DELETE", ["v1", "auth", "app-tokens", "current"]}]
+
+  @doc "The permission string."
+  @spec permission() :: String.t()
+  def permission, do: @permission
+
+  @doc "The plugin route keys a `tasks` token may write through."
+  @spec verbs() :: [PluginRouteGuard.route_key()]
+  def verbs, do: @verbs
+
+  @doc "The non-task writes a `tasks` token keeps, as `{method, path_info}`."
+  @spec self_service() :: [{String.t(), [String.t()]}]
+  def self_service, do: @self_service
+
+  @doc """
+  True for a token that holds `tasks` and neither `write` nor `admin`: the
+  token this module clamps.
+  """
+  @spec scoped?(term()) :: boolean()
+  def scoped?(%ApiToken{permissions: perms} = token) when is_list(perms),
+    do: @permission in perms and not TenancyAuth.permits?(token, :write)
+
+  def scoped?(_), do: false
+
+  @doc "True when the matched route is one of `verbs/0`."
+  @spec verb?(Plug.Conn.t()) :: boolean()
+  def verb?(%Plug.Conn{private: private}),
+    do: Map.get(private, PluginRouteGuard.private_key()) in @verbs
+
+  @doc """
+  The write gate's `tasks` arm: the token holds `tasks` and the route is a
+  task verb.
+  """
+  @spec admits_write?(Plug.Conn.t(), term()) :: boolean()
+  def admits_write?(conn, %ApiToken{permissions: perms}) when is_list(perms),
+    do: @permission in perms and verb?(conn)
+
+  def admits_write?(_conn, _token), do: false
+
+  @doc """
+  True when `token` is a `tasks` token and this request is a write it may not
+  make: a non-safe method on a route that is neither a task verb nor
+  self-service.
+  """
+  @spec off_surface?(Plug.Conn.t(), term()) :: boolean()
+  def off_surface?(%Plug.Conn{method: method, path_info: path_info} = conn, token) do
+    scoped?(token) and method not in RequireWriteForMutation.safe_methods() and
+      not verb?(conn) and {method, path_info} not in @self_service
+  end
+
+  @doc """
+  Refuse an off-surface `tasks` token with 403. Every token door calls this
+  right after it assigns `:api_token`; a halted conn passes through.
+  """
+  @spec clamp(Plug.Conn.t()) :: Plug.Conn.t()
+  def clamp(%Plug.Conn{halted: true} = conn), do: conn
+
+  def clamp(%Plug.Conn{} = conn) do
+    if off_surface?(conn, conn.assigns[:api_token]),
+      do: RequireToken.deny(conn, {:error, :forbidden}),
+      else: conn
+  end
+end

@@ -14,7 +14,11 @@ defmodule BarkparkWeb.ElevatedTokenController do
   allowlist is read-only by contract (Connectors D36: never widen it), and it
   stays exactly as it was for every caller.
 
-  Body: `{"label": string, "permissions": ["read","write","admin"],
+  `["read","tasks"]` is the builder token: it may move tasks and write
+  nothing else (gh-36514, `BarkparkWeb.Plugs.TasksScope`). A caller holding
+  `write` may mint it.
+
+  Body: `{"label": string, "permissions": ["read","write","admin","tasks"],
   "dataset": "production", "expires_at": iso8601?, "no_expiry": true?}`.
   `label` and `permissions` are required. At most one of `expires_at` /
   `no_expiry`; neither → the configured api-class default.
