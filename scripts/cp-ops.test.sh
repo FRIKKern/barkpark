@@ -42,6 +42,9 @@
 #   G  cp-set-platform-admin-ids: the one env line on a fixture control plane,
 #      added / unchanged / replaced, everything else byte-identical, a backup;
 #      refusals; the guard; a canary id that never prints.
+#   I  every scripts/cp-ops-fleet-*.remote.sh dials boxes with the CP root's
+#      persistent known_hosts and UpdateHostKeys=no, never a temp-dir
+#      known_hosts (static, with a control).
 #
 # Hermetic: no network, no ssh, no secrets; mktemp only. Exit 0 = all green.
 # shellcheck disable=SC2016 # literal $(…) inputs and a literal "$OP" pattern are the point
@@ -2725,6 +2728,17 @@ if [ ! -s "$G/log/violations" ] && [[ "$hops" == *"cp=2 "* ]] && [[ "$hops" != *
 else
   fail "H1 hops/psql/timeouts: hops '$hops' psql $(wc -l < "$G/log/psql-calls" | tr -d ' ') violations: $(head -3 "$G/log/violations" | tr '\n' ' ')"
 fi
+# The CP -> box ssh argv (logged %q-quoted): the CP root's known_hosts alone,
+# UpdateHostKeys=no, as fleet-bundle-import-inventory's F3. No temp-dir file.
+g_kh=$(printf '%q' "$G/cp/root/.ssh/known_hosts")
+g_nb=$(grep -c 'oti-box$' "$G/log/argv" || true)
+if [ "$g_nb" = 14 ] \
+   && [ "$(grep -cF -- "-o BatchMode=yes -o ConnectTimeout=10 -o StrictHostKeyChecking=accept-new -o UserKnownHostsFile=$g_kh -o UpdateHostKeys=no -o LogLevel=ERROR root@" "$G/log/argv")" = 14 ] \
+   && ! grep -q 'UserKnownHostsFile=[^ ]*\\ .*oti-box$' "$G/log/argv"; then
+  pass "H1 14 box ssh argvs, each BatchMode with first-seen host keys saved to the CP's known_hosts (UpdateHostKeys=no), no temp-dir known_hosts"
+else
+  fail "H1 box ssh argv: $g_nb box hops; $(grep -m1 'oti-box$' "$G/log/argv" | sed "s|$G|<G>|g")"
+fi
 # H2 — no secret anywhere.
 G_SECRETS=""
 for k in a1 a2 a3 a4 a5 a6 a7 a8 a9 a10 a11 a12 a13 a14 a15 guerrilla other other2 stale revoked expired notadmin never; do
@@ -2968,6 +2982,57 @@ if [ ! -s "$G/log/violations" ]; then
   pass "H  no stub saw an unexpected argv, remote command, rpc or SQL in any run"
 else
   fail "H  stub violations: $(head -3 "$G/log/violations" | tr '\n' ' ')"
+fi
+
+# ── I: fleet arms pin host keys the same way (static) ──────────────────────
+# Every scripts/cp-ops-fleet-*.remote.sh dials its boxes with the CP root's
+# persistent known_hosts (first-seen keys saved, a changed key refused) and
+# UpdateHostKeys=no (#36464). A temp-dir known_hosts — learned keys thrown
+# away with $T, so a swapped key on the next run goes unnoticed — must not
+# come back. fleet_kh_check FILE prints why FILE breaks the rule, or nothing:
+#   - every non-comment known_hosts is the one assignment
+#     KNOWN="${CP_OPS_<X>_ROOT:-}/root/.ssh/known_hosts";
+#   - every UserKnownHostsFile= is "UserKnownHostsFile=$KNOWN" -o UpdateHostKeys=no,
+#     one per StrictHostKeyChecking=, and there is at least one.
+# I2 is the control: the pre-#36464 line spliced into a copy must red I1.
+fleet_kh_check() {
+  local f="$1" code bad nuk ngood nshk
+  code=$(grep -v '^[[:space:]]*#' "$f" || true)
+  bad=$(grep 'known_hosts' <<< "$code" | grep -Ev '^KNOWN="\$\{CP_OPS_[A-Z]+_ROOT:-\}/root/\.ssh/known_hosts"$' | grep -v '"UserKnownHostsFile=\$KNOWN" -o UpdateHostKeys=no' || true)
+  [ -z "$bad" ] || { echo "a known_hosts other than the CP root's: $(head -1 <<< "$bad" | sed 's/^ *//')"; return; }
+  nuk=$(grep -o 'UserKnownHostsFile=' <<< "$code" | wc -l | tr -d ' ')
+  ngood=$(grep -oF '"UserKnownHostsFile=$KNOWN" -o UpdateHostKeys=no' <<< "$code" | wc -l | tr -d ' ')
+  nshk=$(grep -o 'StrictHostKeyChecking=' <<< "$code" | wc -l | tr -d ' ')
+  if [ "$nuk" = 0 ] || [ "$nuk" != "$ngood" ] || [ "$nuk" != "$nshk" ]; then
+    echo "UserKnownHostsFile=$nuk, of them \$KNOWN + UpdateHostKeys=no $ngood, StrictHostKeyChecking=$nshk"
+  fi
+}
+i_n=0; i_bad=""
+for f in scripts/cp-ops-fleet-*.remote.sh; do
+  [ -f "$f" ] || continue
+  i_n=$((i_n + 1))
+  why=$(fleet_kh_check "$f")
+  [ -z "$why" ] || i_bad="$i_bad ${f##*/}: $why;"
+done
+if [ "$i_n" -ge 2 ] && [ -z "$i_bad" ]; then
+  pass "I1 all $i_n cp-ops-fleet-*.remote.sh dial boxes with the CP root's persistent known_hosts + UpdateHostKeys=no, no temp-dir known_hosts"
+else
+  fail "I1 fleet host keys ($i_n files):$i_bad"
+fi
+i_ctl=0
+for f in scripts/cp-ops-fleet-*.remote.sh; do
+  [ -f "$f" ] || continue
+  sed 's|"UserKnownHostsFile=$KNOWN" -o UpdateHostKeys=no|"UserKnownHostsFile=$T/known_hosts $KNOWN"|' "$f" > "$WORK/i-ctl.sh"
+  [ -n "$(fleet_kh_check "$WORK/i-ctl.sh")" ] || i_ctl=$((i_ctl + 1))
+  sed 's|"UserKnownHostsFile=$KNOWN" -o UpdateHostKeys=no|"UserKnownHostsFile=$KNOWN"|' "$f" > "$WORK/i-ctl.sh"
+  [ -n "$(fleet_kh_check "$WORK/i-ctl.sh")" ] || i_ctl=$((i_ctl + 1))
+done
+printf 'KNOWN=/tmp/x/known_hosts\nssh -o StrictHostKeyChecking=accept-new -o "UserKnownHostsFile=$KNOWN" -o UpdateHostKeys=no root@h\n' > "$WORK/i-ctl.sh"
+[ -n "$(fleet_kh_check "$WORK/i-ctl.sh")" ] || i_ctl=$((i_ctl + 1))
+if [ "$i_n" -ge 2 ] && [ "$i_ctl" = 0 ]; then
+  pass "I2 control: the old temp-dir known_hosts, a dropped UpdateHostKeys=no, and KNOWN pointed at a temp path each red I1"
+else
+  fail "I2 control: $i_ctl doctored copies passed I1"
 fi
 
 if [ "$FAILS" -gt 0 ]; then

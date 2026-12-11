@@ -28,8 +28,9 @@
 #    with `host` set, read with one rpc in the running release (the rpc ends
 #    with the row count, so a truncated read is caught). Each box is reached the
 #    way that inventory reaches one (CP -> box as root over barkpark_indx, every
-#    ssh BatchMode under `timeout`, new host keys to a temp file only, a budget
-#    over the whole fan-out after which the remaining rows print `unknown`).
+#    ssh BatchMode under `timeout`, first-seen host keys saved to the CP root's
+#    known_hosts and a changed key refused, a budget over the whole fan-out
+#    after which the remaining rows print `unknown`).
 # 2. PER BOX, ON THE CP: an rpc loads the row (Registry.get_barkpark/1, the id
 #    already forced through ^[a-z0-9-]{1,63}$) and decrypts its token through
 #    Registry.reveal_admin_token/1 (the withholding rule every instance call
@@ -464,7 +465,7 @@ while IFS=' ' read -r tag id host extra; do
         # follows; the box reads line 1 into H and evals the rest.
         # shellcheck disable=SC2016 # the remote command expands on the box, not here
         { printf '%s\n' "$h"; oti_payload; } | timeout -k 5 "$left" ssh -i "$KEY" -o BatchMode=yes -o ConnectTimeout=10 \
-          -o StrictHostKeyChecking=accept-new -o "UserKnownHostsFile=$T/known_hosts $KNOWN" \
+          -o StrictHostKeyChecking=accept-new -o "UserKnownHostsFile=$KNOWN" -o UpdateHostKeys=no \
           -o LogLevel=ERROR "root@$host" 'bash -c '\''IFS= read -r H || H=""; eval "$(cat)"'\'' oti-box' > "$T/answer" 2>/dev/null
         res=$(oti_parse "$T/answer")
         oth=${res#* }; res=${res%% *}
