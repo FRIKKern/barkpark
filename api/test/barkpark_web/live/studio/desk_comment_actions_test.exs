@@ -11,9 +11,9 @@ defmodule BarkparkWeb.Studio.DeskCommentActionsTest do
   import Phoenix.LiveViewTest
   import BarkparkWeb.DeskCommentsFixtures
 
-  alias Barkpark.{Accounts, AccountsFixtures, Content, Repo}
+  alias Barkpark.{Accounts, AccountsFixtures, Content, Repo, Tenancy, TenancyFixtures}
   alias Barkpark.Tenancy.Auth, as: TenancyAuth
-  alias Barkpark.Tenancy.{Role, RolePermission}
+  alias Barkpark.Tenancy.{Quota, Role, RolePermission}
   alias BarkparkWeb.EditorPost
   alias BarkparkWeb.Studio.Desk.CommentActions
 
@@ -63,6 +63,20 @@ defmodule BarkparkWeb.Studio.DeskCommentActionsTest do
       end
 
       press(view, c, "desk-comment-reply", %{"parent" => root, "message" => "   "})
+      assert rows() == before
+    end
+
+    test "a full workspace refuses a reply, as it refuses a post", c do
+      comment_schema!()
+      root = stored_comment!(c, "excerpt", "Thread", author: "other@example.com")
+      view = inspector(c)
+      ws = Tenancy.get_workspace_by_id(c.ws.id)
+      {:ok, _} = Quota.set_quota(ws, Quota.usage(ws.id))
+      before = rows()
+
+      reply(view, root, "Over quota")
+      assert_push_event(view, "desk:field-toast", %{title: title})
+      assert title =~ "reached its document quota"
       assert rows() == before
     end
   end
@@ -166,6 +180,27 @@ defmodule BarkparkWeb.Studio.DeskCommentActionsTest do
       press(view, c, "desk-comment-delete", %{"id" => elsewhere})
       refute gone?(theirs)
       refute gone?(elsewhere)
+    end
+
+    test "a thread takes only its replies on this document and project", c do
+      other = TenancyFixtures.create_project!(c.ws, "cact-other")
+      {:ok, _} = Tenancy.get_or_create_dataset(other, "production")
+      b = [workspace_id: c.ws.id, project_id: other.id]
+      comment_schema!()
+      comment_schema!(b)
+      view = inspector(c)
+      send_comment(view, "excerpt", "Doomed thread")
+      root = find_row("Doomed thread").doc_id
+      by = [parent: root, author: "o@example.com"]
+      same = stored_comment!(c, "excerpt", "Same thread", by)
+      other_doc = stored_comment!(c, "excerpt", "Other doc", [document: c.id <> "-b"] ++ by)
+      other_project = stored_comment!(c, "excerpt", "Other project", [scope: b] ++ by)
+
+      view |> element(~s(#comment-#{root} [phx-click="desk-comment-delete"])) |> render_click()
+      assert gone?(root)
+      assert gone?(same)
+      refute gone?(other_doc)
+      assert {:ok, _} = Content.get_document(other_project, "studioComment", "production", b)
     end
   end
 
