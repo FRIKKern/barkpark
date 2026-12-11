@@ -114,6 +114,13 @@ defmodule Barkpark.Plugins.Barkifact.BundleTest do
     assert request(:get, blob_path(other, key), other.token).status == 404
     # …nor overwrite it, and the bytes stay the owner's.
     assert push_blob(other, key, "squat").status == 404
+    # …nor under another spelling of it, nor at the dataset's folder.
+    assert push_blob(other, "B" <> binary_part(key, 1, byte_size(key) - 1), "squat").status ==
+             404
+
+    assert push_blob(other, String.upcase(key), "squat").status == 404
+    assert push_blob(other, "barkifact/" <> ctx.dataset.id, "squat").status == 404
+    assert push_blob(other, "barkifact", "squat").status == 404
     assert read(ctx, receipt, "img/dot.png")["base64"] == Base.encode64(@png)
 
     # A key under a dataset no workspace owns is refused too.

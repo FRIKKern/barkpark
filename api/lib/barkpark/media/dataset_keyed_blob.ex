@@ -22,14 +22,25 @@ defmodule Barkpark.Media.DatasetKeyedBlob do
   alias Barkpark.Tenancy.{Dataset, Project}
 
   @doc """
-  `{:ok, dataset_id}` (`nil` when the segment is not a UUID) for a
-  dataset-keyed blob, `:media` for any other key.
+  `{:ok, dataset_id}` for a dataset-keyed blob, `:media` for any other key.
+
+  Every key whose first segment reads `barkifact`, in any letter case, is
+  dataset-keyed and never takes the media rule. Only the exact shape
+  Barkifact writes, `barkifact/<lowercase uuid>/<rest>`, names a dataset;
+  any other shape is `{:ok, nil}`, which no workspace owns.
   """
   @spec dataset(String.t()) :: {:ok, Ecto.UUID.t() | nil} | :media
   def dataset(relative_path) do
     case String.split(relative_path, "/", parts: 3) do
-      ["barkifact", dataset_id, _rest] -> {:ok, Repo.uuid_or_nil(dataset_id)}
-      _ -> :media
+      ["barkifact", dataset_id, _rest] -> {:ok, canonical(dataset_id)}
+      [first | _] -> if String.downcase(first) == "barkifact", do: {:ok, nil}, else: :media
+    end
+  end
+
+  defp canonical(id) do
+    case Ecto.UUID.cast(id) do
+      {:ok, ^id} -> id
+      _ -> nil
     end
   end
 
