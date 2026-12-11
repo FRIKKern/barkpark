@@ -182,6 +182,11 @@ oti_fleet_arm() {
   #   instance=<id> result=<added|already-set|unknown|refused:<word>|skipped> other_admin_tokens_used_14d=<N|unknown|skipped>
   #   instances=<N> added=<N> already=<N> unknown=<N> refused=<N> other_admin_used=<sum> other_admin_unknown=<N> skipped=<N>
   # (plan mode: result=would-add in place of added, and would_add=<N>.)
+  # KEEP-OWN boxes (a constant in the remote file) get Cloud's id PLUS the ids
+  # of the box's own rows that count counts, read and written on the box; their
+  # row ends ` kept_own=<N|unknown>`, how many such ids the list holds (would
+  # hold); the ids themselves never leave the box. The CP prints no skipped
+  # row today; the shape is still counted.
   # other_admin_tokens_used_14d is a COUNT read on the box in the same
   # read-only session that resolves Cloud's row: live admin api_tokens rows
   # that are not Cloud's token and were used within 14 days. An UPPER BOUND on
@@ -235,7 +240,7 @@ oti_fleet_arm() {
   } > "$INV_DIR/out"
   LC_ALL=C awk -v ok="$oti_ok" -v key="$oti_key" '
     /^instance=[a-z0-9-]+ result=skipped other_admin_tokens_used_14d=skipped$/ { n++; k++; next }
-    $0 ~ ("^instance=([a-z0-9-]+|[?]) result=(" ok "|already-set|unknown|refused:[a-z-]+) other_admin_tokens_used_14d=([0-9]+|unknown)$") {
+    $0 ~ ("^instance=([a-z0-9-]+|[?]) result=(" ok "|already-set|unknown|refused:[a-z-]+) other_admin_tokens_used_14d=([0-9]+|unknown)( kept_own=([0-9]+|unknown))?$") {
       n++; r = substr($2, 8); o = substr($3, 29)
       if (r == ok) a++; else if (r == "already-set") s++; else if (r == "unknown") u++; else f++
       if (o == "unknown") ou++; else os += o
