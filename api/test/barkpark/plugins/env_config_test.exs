@@ -13,23 +13,36 @@ defmodule Barkpark.Plugins.EnvConfigTest do
     end
 
     test "comma list -> trimmed, blank-stripped name list (whitelist)" do
-      assert EnvConfig.parse("a, b") == ["a", "b", "media"]
-      assert EnvConfig.parse("bulldocs,onixedit") == ["bulldocs", "onixedit", "media"]
+      assert EnvConfig.parse("a, b") == ["a", "b", "media", "indx"]
+      assert EnvConfig.parse("bulldocs,onixedit") == ["bulldocs", "onixedit", "media", "indx"]
     end
 
     test "drops blank entries and trims surrounding whitespace" do
-      assert EnvConfig.parse("  bulldocs ,, onixedit ,") == ["bulldocs", "onixedit", "media"]
+      assert EnvConfig.parse("  bulldocs ,, onixedit ,") == [
+               "bulldocs",
+               "onixedit",
+               "media",
+               "indx"
+             ]
     end
 
     test "non-empty whitelist implicitly unions media (deduped); kill switch stays empty" do
       # The bp picker hides media as core, so emitted whitelists never name
       # it — omitting the union would silently kill the media schemas.
-      assert EnvConfig.parse("bulldocs") == ["bulldocs", "media"]
+      assert EnvConfig.parse("bulldocs") == ["bulldocs", "media", "indx"]
       # Already listed -> no duplicate, position preserved.
-      assert EnvConfig.parse("media,bulldocs") == ["media", "bulldocs"]
+      assert EnvConfig.parse("media,bulldocs") == ["media", "bulldocs", "indx"]
       # The kill switch must NOT gain media.
       assert EnvConfig.parse("") == []
       assert EnvConfig.parse(" , ") == []
+    end
+
+    test "non-empty whitelist implicitly unions indx; kill switch stays empty" do
+      # Indx ran on every box before it had a manifest (step 2.2c), so a list
+      # written before then never names it.
+      assert EnvConfig.parse("tasks") == ["tasks", "media", "indx"]
+      assert EnvConfig.parse("indx,tasks") == ["indx", "tasks", "media"]
+      assert EnvConfig.parse("") == []
     end
 
     test "whitespace-only string collapses to the kill switch []" do

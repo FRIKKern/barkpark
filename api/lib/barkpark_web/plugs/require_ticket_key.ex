@@ -2,8 +2,11 @@ defmodule BarkparkWeb.Plugs.RequireTicketKey do
   @moduledoc """
   The auth gate for the low-trust TICKET-KEY tier (Barkpark Tickets, charter
   Decision 1 + 7). The counterpart of `RequireToken`, but the ONLY plug that
-  resolves a `kind == "ticket"` key — via `Barkpark.Plugins.Tickets.Keys.verify/1`,
-  never `Auth.verify_token/1` (which fail-closed rejects ticket keys).
+  resolves a `kind == "ticket"` key — via the plugin that owns the tier
+  (`Barkpark.Plugins.Registry.verify_ticket_key/1`, the Tickets plugin's
+  `verify_ticket_key/1`), never `Auth.verify_token/1` (which fail-closed
+  rejects ticket keys). Core never names the Tickets plugin: with it off, every
+  key is refused with the 401 below.
 
   Gates the `:ticket_key` route bucket (the submitter `/v1/tickets` surface).
   On a valid key it assigns `:ticket_key` (the resolved `%ApiToken{}` row) and
@@ -21,13 +24,11 @@ defmodule BarkparkWeb.Plugs.RequireTicketKey do
 
   import Plug.Conn
 
-  alias Barkpark.Plugins.Tickets.Keys
-
   def init(opts), do: opts
 
   def call(conn, _opts) do
     with ["Bearer " <> raw_key] <- get_req_header(conn, "authorization"),
-         {:ok, key} <- Keys.verify(raw_key) do
+         {:ok, key} <- Barkpark.Plugins.Registry.verify_ticket_key(raw_key) do
       # Best-effort, throttled liveness stamp (mirrors RequireToken) — it is
       # what makes `last_used_at` on the operator's key list a real signal
       # ("is Kari's key still in use?"). Never blocks auth.

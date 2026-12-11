@@ -1,7 +1,7 @@
 defmodule Barkpark.Plugins.Registry.BootCollectors do
   @moduledoc """
   Boot-/compile-time plugin collectors for `Barkpark.Plugins.Registry`:
-  workers, Oban crontab, and routes.
+  workers, Oban crontab and queues, search engines, and routes.
 
   Extracted (Goal modularity-registry) as a behavior-preserving facade split.
   Every function here is PURE — it does NOT require the Registry GenServer to
@@ -88,6 +88,60 @@ defmodule Barkpark.Plugins.Registry.BootCollectors do
   def collect_oban_crontab do
     plugin_modules_sync()
     |> Enum.flat_map(&safe_oban_crontab/1)
+  end
+
+  @doc """
+  The union of every plugin's `oban_queues/0`, as `[name: concurrency]`.
+
+  Same discovery and isolation as `collect_oban_crontab/0`. The first plugin
+  to name a queue keeps it; an entry that is not `{atom, pos_integer}` is
+  dropped with a warning.
+  """
+  @spec collect_oban_queues() :: [{atom(), pos_integer()}]
+  def collect_oban_queues do
+    plugin_modules_sync()
+    |> Enum.flat_map(&safe_declaration(&1, :oban_queues, []))
+    |> Enum.filter(&valid_queue?/1)
+    |> Enum.uniq_by(&elem(&1, 0))
+  end
+
+  @doc """
+  The union of every plugin's `search_retrievers/0`, as one
+  `%{engine => module}` map. Same discovery and isolation as above.
+  """
+  @spec collect_search_retrievers() :: %{optional(String.t()) => module()}
+  def collect_search_retrievers do
+    plugin_modules_sync()
+    |> Enum.map(&safe_declaration(&1, :search_retrievers, %{}))
+    |> Enum.filter(&is_map/1)
+    |> Enum.reduce(%{}, &Map.merge(&2, &1))
+  end
+
+  defp valid_queue?({name, n}) when is_atom(name) and is_integer(n) and n > 0, do: true
+
+  defp valid_queue?(other) do
+    Logger.warning("Barkpark.Plugins.Registry: dropping oban queue #{inspect(other)}")
+    false
+  end
+
+  # Calls a zero-arity declaration callback, or returns `empty` when the plugin
+  # does not load, does not export it, returns the wrong shape or raises.
+  defp safe_declaration(module, callback, empty) do
+    with true <- Code.ensure_loaded?(module),
+         true <- function_exported?(module, callback, 0),
+         value when is_list(value) or is_map(value) <- apply(module, callback, []) do
+      value
+    else
+      _ -> empty
+    end
+  rescue
+    e ->
+      Logger.warning(
+        "Barkpark.Plugins.Registry: #{inspect(module)}.#{callback}/0 raised — " <>
+          Exception.message(e)
+      )
+
+      empty
   end
 
   @doc """

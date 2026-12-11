@@ -6,7 +6,8 @@ defmodule Barkpark.PluginFreeBootTest do
   loaded. This case stops `:barkpark`, sets `:plugins` to `[]`, restarts the
   app, and asserts a 5-tier set of invariants over the live system:
 
-    1. The supervision tree has no `Barkpark.Plugins.OnixEdit.*` children.
+    1. The supervision tree has no `Barkpark.Plugins.OnixEdit.*` or
+       `Barkpark.Plugins.Indx.*` children.
     2. `GET /studio/production` (following the scoped-shell redirect)
        renders 200 with the `"Structure"` marker.
     3. `GET /api/schemas` returns exactly the 6 PUBLIC seed schema names
@@ -134,11 +135,11 @@ defmodule Barkpark.PluginFreeBootTest do
   # `register_routes/1` surface. They execute ONLY when that plugin mounted its
   # routes (e.g. the `:ticket_key` / `:github_webhook` pipelines carry only
   # `plugin_routes(...)`), so they never run under :plugins []. Audit felix-d03
-  # confirmed the Github & Tickets reaches are guarded — no crash under the
-  # kill switch.
+  # confirmed the Github reach is guarded — no crash under the kill switch.
+  # Tickets' `RequireTicketKey` left this list in step 2.2c: it reaches the
+  # plugin through `Registry.verify_ticket_key/1` now.
   @coupling_plugin_http [
-    {"Barkpark.Plugins.Github", "lib/barkpark_web/plugs/github_webhook_signature.ex"},
-    {"Barkpark.Plugins.Tickets", "lib/barkpark_web/plugs/require_ticket_key.ex"}
+    {"Barkpark.Plugins.Github", "lib/barkpark_web/plugs/github_webhook_signature.ex"}
   ]
 
   # guarded runtime reaches: core code that MAY call a plugin, but only behind
@@ -488,7 +489,7 @@ defmodule Barkpark.PluginFreeBootTest do
   end
 
   describe "fresh-install invariant" do
-    test "supervision tree has no OnixEdit children" do
+    test "supervision tree has no OnixEdit or Indx children" do
       children = Supervisor.which_children(Barkpark.Supervisor)
 
       offenders =
@@ -880,7 +881,7 @@ defmodule Barkpark.PluginFreeBootTest do
 
   defp token_match?(term) do
     s = term |> inspect() |> to_string()
-    String.contains?(s, "OnixEdit") or String.contains?(s, "Bokbasen")
+    Enum.any?(["OnixEdit", "Bokbasen", "Indx"], &String.contains?(s, &1))
   end
 
   # ── Tier-5 sweep: AST detection of host→removable-plugin coupling ─────────
@@ -889,10 +890,8 @@ defmodule Barkpark.PluginFreeBootTest do
   # unloads it). Deriving the sweep list from the manifests on disk means a
   # newly added plugin is covered automatically — the OnixEdit-only gap that
   # made this guard vacuous cannot recur. Returns each namespace as its atom
-  # parts, e.g. `[:Barkpark, :Plugins, :Sheets]`. (Indx is deliberately NOT
-  # here: it is not a registered plugin — no priv/plugins/indx — it is
-  # declared core-static in application.ex and is always present, so naming it
-  # never breaks the fresh-install invariant.)
+  # parts, e.g. `[:Barkpark, :Plugins, :Sheets]`. Indx is covered since it got
+  # its manifest (priv/plugins/indx, step 2.2c).
   defp removable_plugin_module_parts do
     "priv/plugins/*/plugin.json"
     |> Path.wildcard()

@@ -61,6 +61,13 @@ defmodule Barkpark.Plugins.Tickets do
   @impl Barkpark.Plugin
   def default_enabled?, do: false
 
+  @doc """
+  The `:ticket_key` tier's key check, which core's `RequireTicketKey` reaches
+  through `Barkpark.Plugins.Registry.verify_ticket_key/1`.
+  """
+  @impl Barkpark.Plugin
+  def verify_ticket_key(raw), do: Barkpark.Plugins.Tickets.Keys.verify(raw)
+
   alias Barkpark.Content.SchemaDefinition
 
   @dataset_default "production"

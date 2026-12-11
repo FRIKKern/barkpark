@@ -26,6 +26,9 @@ defmodule BarkparkWeb.TicketsTwoMinuteStoryTest do
   """
   use BarkparkWeb.ConnCase, async: false
 
+  # Plugins-off: the Tickets plugin verifies ticket keys (`verify_ticket_key/1`); it is off.
+  @moduletag :requires_plugins
+
   alias Barkpark.Auth
   alias Barkpark.Content
   alias Barkpark.TenancyFixtures

@@ -6,6 +6,9 @@ defmodule Barkpark.Plugins.Indx.MonitorTest do
   """
   use ExUnit.Case, async: false
 
+  # Plugins-off: Indx's Monitor runs under the Indx plugin's supervisor, which is off.
+  @moduletag :requires_plugins
+
   alias Barkpark.Plugins.Indx.Monitor
 
   @event [:barkpark, :indx, :retriever, :outcome]

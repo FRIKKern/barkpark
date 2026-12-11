@@ -1,0 +1,7 @@
+{
+  "plugin_name": "indx",
+  "version": "0.1.0",
+  "description": "Indx search engine — serves the \"indx\" search engine from a dedicated Indx instance, rebuilds its index on the `indx` Oban queue, and falls back to Postgres when Indx is down or off.",
+  "capabilities": ["workers"],
+  "module": "Barkpark.Plugins.Indx"
+}

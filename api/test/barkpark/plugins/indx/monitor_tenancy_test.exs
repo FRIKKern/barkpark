@@ -9,6 +9,9 @@ defmodule Barkpark.Plugins.Indx.MonitorTenancyTest do
   """
   use ExUnit.Case, async: false
 
+  # Plugins-off: Indx's Monitor runs under the Indx plugin's supervisor, which is off.
+  @moduletag :requires_plugins
+
   alias Barkpark.Plugins.Indx.{Indexer, Monitor, Retriever}
 
   @pointer_term {Barkpark.Plugins.Indx.Indexer, :live_dataset}

@@ -507,6 +507,15 @@ defmodule Barkpark.Plugins.Registry do
         ]
   defdelegate collect_oban_crontab, to: BootCollectors
 
+  @spec collect_oban_queues() :: [{atom(), pos_integer()}]
+  defdelegate collect_oban_queues, to: BootCollectors
+
+  @spec collect_search_retrievers() :: %{optional(String.t()) => module()}
+  defdelegate collect_search_retrievers, to: BootCollectors
+
+  @spec verify_ticket_key(String.t()) :: {:ok, term()} | {:error, atom()}
+  defdelegate verify_ticket_key(raw), to: PluginCallbacks
+
   @spec collect_routes(map()) :: [Barkpark.Plugin.route_spec()]
   defdelegate collect_routes(ctx \\ %{}), to: BootCollectors
 

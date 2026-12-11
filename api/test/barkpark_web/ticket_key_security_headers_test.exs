@@ -31,6 +31,9 @@ defmodule BarkparkWeb.TicketKeySecurityHeadersTest do
   """
   use Barkpark.DataCase, async: false
 
+  # Plugins-off: the Tickets plugin verifies ticket keys (`verify_ticket_key/1`); it is off.
+  @moduletag :requires_plugins
+
   import Barkpark.RateLimiterSandbox
   import Phoenix.ConnTest
   import Plug.Conn, only: [get_resp_header: 2, put_req_header: 3]

@@ -8,9 +8,9 @@ defmodule Barkpark.Search.Retriever do
   implements this over Postgres and is the default for every surface.
 
   Plugins back a surface with a different engine by implementing this behaviour
-  and registering the module under an engine name:
-
-      config :barkpark, :search_retrievers, %{"indx" => MyApp.IndxRetriever}
+  and declaring the module under an engine name in their
+  `Barkpark.Plugin.search_retrievers/0` (or, for an operator, in
+  `config :barkpark, :search_retrievers, %{"indx" => MyApp.IndxRetriever}`).
 
   A surface then opts in by setting its `engine` field (see
   `Barkpark.Search.SurfaceConfigs`) to that name. `Barkpark.Search.Retrievers`
@@ -34,5 +34,8 @@ defmodule Barkpark.Search.Retriever do
             ) :: {list(), non_neg_integer(), map()}
   @doc "Whether this engine has an index ready for the scope."
   @callback ready?(String.t(), keyword()) :: boolean()
-  @optional_callbacks ready?: 2
+
+  @doc "Queue a rebuild of this engine's index for the scope."
+  @callback reindex(scope :: String.t(), opts :: keyword()) :: {:ok, term()} | {:error, term()}
+  @optional_callbacks ready?: 2, reindex: 2
 end

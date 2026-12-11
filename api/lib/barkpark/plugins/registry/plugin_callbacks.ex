@@ -18,6 +18,42 @@ defmodule Barkpark.Plugins.Registry.PluginCallbacks do
   alias Barkpark.Plugins.Registry.ResolverChain
 
   @doc """
+  Verify a raw key for the `:ticket_key` route tier
+  (`BarkparkWeb.Plugs.RequireTicketKey`). Asks the first registered plugin
+  that exports `verify_ticket_key/1`. With none, or when it raises, the key is
+  refused with `{:error, :unauthorized}`, so a box without the plugin that
+  owns the tier accepts no ticket key.
+  """
+  @spec verify_ticket_key(String.t()) :: {:ok, term()} | {:error, atom()}
+  def verify_ticket_key(raw) do
+    ResolverChain.load_ordered_plugins()
+    |> Enum.find(&exports?(&1.module, :verify_ticket_key, 1))
+    |> case do
+      nil -> {:error, :unauthorized}
+      entry -> safe_verify_ticket_key(entry.module, raw)
+    end
+  end
+
+  defp safe_verify_ticket_key(module, raw) do
+    case module.verify_ticket_key(raw) do
+      {:ok, _key} = ok -> ok
+      {:error, reason} when is_atom(reason) -> {:error, reason}
+      _ -> {:error, :unauthorized}
+    end
+  rescue
+    e ->
+      Logger.warning(
+        "[Plugins.Registry] #{inspect(module)}.verify_ticket_key/1 raised: " <>
+          Exception.message(e)
+      )
+
+      {:error, :unauthorized}
+  end
+
+  defp exports?(module, fun, arity),
+    do: Code.ensure_loaded?(module) and function_exported?(module, fun, arity)
+
+  @doc """
   First-wins resolver for the sandbox host (`BarkparkWeb.Plugs.SandboxHost`).
   Walks the registered plugins in load order and returns the first module a
   plugin's `sandbox_host_handler/0` names, when that module is loaded and
