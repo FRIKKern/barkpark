@@ -66,6 +66,7 @@ The sheet draws a part in the state its attributes name. Parts that open, move o
 
 - **In CSS:** a mask, `mask: var(--bark-glyph-check8) center / contain no-repeat; background: currentColor;`. Every mark has one, its name in lower case with dashes (`chevRight` is `--bark-glyph-chev-right`); the numerals are `--bark-glyph-num-0` to `-9`, `-comma`, `-period` and `-percent`.
 - **In a script:** `import { mark, numerals, maskUri } from '/barkui/glyphs.mjs'`. `mark('check')` gives an SVG, `numerals('42')` pixel figures with the text for screen readers, `maskUri('check8')` the mask.
+- **A new glyph** is drawn in Barkpark, in `js/packages/barkui/glyphs/pixel.mjs`, the one source of both files. Never add one to your copy.
 - **UI SDK's icon names** `--ui-icon-check`, `-chevron`, `-x`, `-plus`, `-minus`, `-eye` and `-eye-off` point at the pixel marks while `glyphs.css` is loaded. They are aliases for now: read `--bark-glyph-*` in new code.
 - **The dog:** `marks/dog.svg` draws in its own ink, light and dark; `marks/dog-current.svg` in the text colour.
 

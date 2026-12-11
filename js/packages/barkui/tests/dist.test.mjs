@@ -101,6 +101,16 @@ describe('check.py, run from the unzipped release', () => {
     expect(run.stdout).toContain(`barkui ${first.version}: `)
   })
 
+  it('passes an app that holds the folder, named by a relative path as USING.md writes it', () => {
+    const site = join(scratch, 'site')
+    python(['-c', 'import sys, zipfile; zipfile.ZipFile(sys.argv[1]).extractall(sys.argv[2])', first.zipPath, join(site, 'static', 'barkui')])
+    writeFileSync(join(site, 'static', 'app.css'), '.card { color: var(--ui-foreground); }\n')
+    const run = python([join('static', 'barkui', 'check.py'), '--app', 'static'], { cwd: site })
+    expect(run.stderr).toBe('')
+    expect(run.status).toBe(0)
+    expect(run.stdout).toContain('app: 1 files')
+  })
+
   it('fails on an edited or an extra file in the folder', () => {
     const copy = join(scratch, 'edited')
     python(['-c', 'import sys, zipfile; zipfile.ZipFile(sys.argv[1]).extractall(sys.argv[2])', first.zipPath, copy])

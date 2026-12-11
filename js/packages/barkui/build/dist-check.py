@@ -61,7 +61,10 @@ def check_app(roots, manifest):
     ours = {entry["sha256"]: name for name, entry in manifest["files"].items()}
     for root in roots:
         for path in walk(root):
-            if HERE == path.parent or HERE in path.parents:
+            # HERE is absolute and real; --app may be relative or pass through a link, so compare real folders.
+            # Only the folder is resolved: a file linked in from elsewhere is still the app's own and is checked.
+            folder = path.parent.resolve()
+            if folder == HERE or HERE in folder.parents:
                 continue
             seen += 1
             where = path.as_posix()
