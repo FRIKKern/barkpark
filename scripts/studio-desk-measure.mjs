@@ -334,6 +334,7 @@ import { fileURLToPath } from 'node:url';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { assertBrowserAllowed } from '../tooling/chrome/no-browser.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const REPO = path.resolve(HERE, '..');
@@ -1367,6 +1368,7 @@ export function coverageBoundaryLines(b = COVERAGE_BOUNDARY) {
 }
 
 export function resolvePlaywright() {
+  assertBrowserAllowed();
   const tried = [];
   const candidates = [];
 

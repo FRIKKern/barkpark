@@ -4,6 +4,7 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import { openChromeProcess } from "../../../../tooling/chrome/process.mjs";
 import { DevtoolsSocket } from "./devtools-socket.mjs";
+import { assertBrowserAllowed } from "./no-browser.mjs";
 
 export const CHROME_VERSION = "148.0.7778.167";
 
@@ -16,6 +17,8 @@ export function defaultChromePath({ platform = process.platform, arch = process.
 }
 
 export function resolveChrome(env = process.env) {
+  // Even `--version` starts the browser binary, so the guard comes first.
+  assertBrowserAllowed();
   const path = env.CHROME_HEADLESS_SHELL || defaultChromePath();
   let words;
   try {
@@ -94,6 +97,7 @@ async function devtoolsUrl({ child, exited }, signal) {
 }
 
 export async function launchChrome({ chrome = resolveChrome() } = {}) {
+  assertBrowserAllowed();
   const browser = openChromeProcess(chrome.path, [
     "--headless",
     "--remote-debugging-port=0",
