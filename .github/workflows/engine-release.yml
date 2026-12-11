@@ -12,17 +12,15 @@ name: engine-release
 # above 0.0.0).
 #
 # WHY IT EXISTS: plan work for the App shape (task-03d94dbc4ad7b160, paper
-# /papers/the-engine-2026-10-05). The build runs on demand and on main pushes
-# that change the engine build scripts, JS package, tool versions or this workflow.
-# The jobs are advisory.
+# /papers/the-engine-2026-10-05). The jobs are advisory.
+#
+# WHY ON DEMAND ONLY (decision pack 2, item 5b, gh-36530). The push arm built
+# three platforms on every main push that touched the engine paths: 5 runs in
+# the 24 h to 2026-12-11T07:52Z, 4 of them red, about 74 runner-minutes, with
+# nobody waiting on the result. A release is an act, so a maintainer
+# dispatches this workflow when the engine is to be built, booted or published.
+# No engine tag exists, so there is no tag trigger either.
 on:
-  push:
-    branches: [main]
-    paths:
-      - "scripts/engine/**"
-      - ".github/workflows/engine-release.yml"
-      - ".tool-versions"
-      - "js/packages/engine/**"
   workflow_dispatch:
     inputs:
       npm:

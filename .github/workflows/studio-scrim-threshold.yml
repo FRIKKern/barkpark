@@ -60,14 +60,22 @@ on:
     # job's own predicate, so a PR that can move this check still runs it,
     # named, on its own head; a PR that cannot no longer starts a dispatcher
     # just to be told so. No context here is required or in the pilot gate
-    # list, so an absent run blocks nothing. The push arm is unfiltered:
-    # main still runs this on every sha.
+    # list, so an absent run blocks nothing. The push arm carries the same
+    # list (2026-12-11).
     paths:
       - "api/lib/barkpark_web/layouts/root.html.heex"
       - "scripts/studio-scrim-abolition-check.mjs"
       - ".github/workflows/studio-scrim-threshold.yml"
   push:
     branches: [main]
+    # PUSH PATHS (2026-12-11, task "CI: required checks and path filters"):
+    # the pull_request list, which is this workflow's own inputs. No
+    # context here is required, so a main push that touches none of these owes
+    # no run; .github/main-push-workflows.txt reads this workflow as CONDITIONAL.
+    paths:
+      - "api/lib/barkpark_web/layouts/root.html.heex"
+      - "scripts/studio-scrim-abolition-check.mjs"
+      - ".github/workflows/studio-scrim-threshold.yml"
 
 permissions:
   contents: read
