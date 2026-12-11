@@ -222,7 +222,7 @@ defmodule Barkpark.Auth.AdminTokenRecovery do
         Admin token id: #{r.id}
         Token written to #{r.file} (mode 0600). Id written to #{r.id_file}.
         Workspace: #{r.workspace_id} (default).
-        If BARKPARK_OPERATOR_EMAILS or BARKPARK_OPERATOR_FAIL_CLOSED is set, add
+        If BARKPARK_OPERATOR_TOKEN_IDS or BARKPARK_OPERATOR_FAIL_CLOSED is set, add
         the id to BARKPARK_OPERATOR_TOKEN_IDS and restart to reach operator routes.\
         """)
 

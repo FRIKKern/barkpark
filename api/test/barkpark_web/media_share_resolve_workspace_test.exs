@@ -8,9 +8,12 @@ defmodule BarkparkWeb.MediaShareResolveWorkspaceTest do
 
     * the scoped mirror `/w/:ws/p/:project/v1/media/:dataset/share/:token`
       served workspace A's folder under workspace B's URL; and
-    * a dataset exported from A and imported into B keeps every folder's
+    * a dataset exported from A and imported into B kept every folder's
       `content.shareLink` verbatim, so one token named a folder in each
       workspace and resolve served whichever row Postgres returned first.
+      An import no longer writes the link (#36444,
+      `media_share_import_drop_test.exs`); copies made before that still
+      hold it, and resolve refuses them.
 
   Every refusal must look exactly like an unknown token.
   """
@@ -79,7 +82,7 @@ defmodule BarkparkWeb.MediaShareResolveWorkspaceTest do
     assert same_answer?(revoked_foreign, member_get(member, scoped(b, ds, unknown)))
   end
 
-  test "a dataset copied into another workspace carries the token verbatim, and no copy resolves",
+  test "a token a copy carries from before #36444 resolves in no workspace",
        %{dataset: ds, a: a, b: b, member: member} do
     token = shared_folder!(a, ds, "folder-a")
 
@@ -90,7 +93,9 @@ defmodule BarkparkWeb.MediaShareResolveWorkspaceTest do
         into_dataset: [workspace_id: b.ws.id, project_id: b.proj.id, slug: ds]
       )
 
-    # The import is the real path that duplicates a token across workspaces.
+    # The import drops the link now; put it back as an older copy kept it.
+    assert token_holders(ds, token) == [a.ws.id]
+    plant_link!(b.ws.id, ds, a.ws.id)
     assert token_holders(ds, token) == Enum.sort([a.ws.id, b.ws.id])
 
     unknown = unknown_token()
@@ -118,6 +123,16 @@ defmodule BarkparkWeb.MediaShareResolveWorkspaceTest do
     assert {:ok, _} = Content.publish_document(id, @type_name, ds, scope)
     assert {:ok, %{token: token}} = Share.create(id, ds, scope)
     token
+  end
+
+  defp plant_link!(ws_id, ds, from_ws_id) do
+    Repo.query!(
+      "UPDATE documents d SET content = d.content || jsonb_build_object('shareLink', s.link) " <>
+        "FROM (SELECT content->'shareLink' AS link FROM documents " <>
+        "WHERE workspace_id = $3::text::uuid AND dataset = $2 AND type = $4 AND doc_id = 'folder-a') s " <>
+        "WHERE d.workspace_id = $1::text::uuid AND d.dataset = $2 AND d.type = $4",
+      [ws_id, ds, from_ws_id, @type_name]
+    )
   end
 
   defp token_holders(ds, token) do

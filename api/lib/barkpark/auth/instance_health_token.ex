@@ -28,7 +28,9 @@ defmodule Barkpark.Auth.InstanceHealthToken do
   `BarkparkWeb.Plugs.AdmitInstanceHealth` — mounted on exactly the two routes
   above — is its only caller. `verify/1` pins the whole row, not only the kind:
   an imported row could carry any kind, and the bundle import refuses
-  `instance_health` rows besides (`ImportConfinement.Rows.importable_token_kinds/0`).
+  `instance_health` rows besides: a confined import refuses every credential
+  row, and a listed operator's restore (`ImportConfinement.Rows.restore_tokens!/3`)
+  takes only kinds `api` and `ticket`.
 
   ## Minting
 

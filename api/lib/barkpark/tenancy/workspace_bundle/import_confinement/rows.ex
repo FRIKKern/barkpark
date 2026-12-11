@@ -17,19 +17,17 @@ defmodule Barkpark.Tenancy.WorkspaceBundle.ImportConfinement.Rows do
       `webhooks` row carries no audit subscription (`audit_categories`,
       `audit_actions`, `organization_id`): as on the HTTP route
       (`WebhookController`), that is not a tenant feature.
-    * An `api_tokens` row carries a kind an import may carry
-      (`importable_token_kinds/0`): never `instance_health`, the on-box agent's
-      health token, which only `mix barkpark.agent_health_token` mints
-      (gh-36474). Unconfined imports are held to the same set
-      (`refuse_new_unimportable_tokens!/1`).
 
   A row that breaks one refuses the whole import (`InvalidBundleError`, 422).
 
   E3 members (bare `dataset` slug keys) keep only rows under a slug this
-  workspace owns alone, and for `shares` its own `workspace_slug`. User-bound
-  rows (`user_bound/2`) are dropped from the staging table unless their user is
-  already seated in the existing target. Neither is a refusal: those rows are
-  not written, and `take_user_rows/0` reports the user-bound ones.
+  workspace owns alone, and for `shares` its own `workspace_slug`. User seats
+  are dropped from the staging table unless their user is already seated in
+  the existing target. Neither is a refusal: those rows are not written, and
+  `take_user_rows/0` reports the dropped seats. Credential rows never reach
+  this module on a confined import (`ImportConfinement` refuses them).
+
+  A listed operator's restore writes `api_tokens` through `restore_tokens!/3`.
 
   Classification comes from the live catalog, never from the manifest's own
   `kind` / `import_strategy` claims.
@@ -43,8 +41,12 @@ defmodule Barkpark.Tenancy.WorkspaceBundle.ImportConfinement.Rows do
   alias Barkpark.Tenancy.Workspace
   alias Barkpark.Tenancy.WorkspaceBundle
   alias Barkpark.Tenancy.WorkspaceBundle.{Catalog, DefaultSeat, InvalidBundleError}
+  alias BarkparkWeb.Plugs.RequirePlatformOperator
 
-  @user_tables ~w(api_tokens token_sessions workspace_memberships)
+  @user_tables ~w(workspace_memberships)
+
+  # A merge never rewrites these on an existing token (#36451 R5).
+  @token_identity ~w(token_hash owner_user_id permissions kind)
   @user_key {__MODULE__, :withheld_user_rows}
 
   # Boundary FKs into `chat_sessions`, a table no bundle carries.
@@ -56,11 +58,6 @@ defmodule Barkpark.Tenancy.WorkspaceBundle.ImportConfinement.Rows do
 
   @copy_chunk_bytes 65_536
 
-  # Token kinds a workspace bundle may carry. Every other kind is minted on
-  # the instance itself and never travels: `instance_health` is the on-box
-  # agent's credential (gh-36474).
-  @importable_token_kinds ~w(api ticket)
-
   @doc "Tables whose user-bound rows travel only for a user already seated in the target."
   def user_tables, do: @user_tables
 
@@ -69,42 +66,6 @@ defmodule Barkpark.Tenancy.WorkspaceBundle.ImportConfinement.Rows do
 
   @doc "The withheld user-bound rows, `%{table => %{rows: n, user_ids: [id]}}`, and clear them."
   def take_user_rows, do: Process.delete(@user_key) || %{}
-
-  @doc "The `api_tokens.kind` values an imported row may carry."
-  def importable_token_kinds, do: @importable_token_kinds
-
-  @doc """
-  `id:token_hash` of every `api_tokens` row whose kind no import may carry.
-  Read before an unconfined `api_tokens` member, compared after it by
-  `refuse_new_unimportable_tokens!/1`.
-  """
-  def unimportable_token_keys do
-    Repo.query!(
-      "SELECT id::text || ':' || token_hash FROM api_tokens WHERE kind <> ALL($1::text[])",
-      [@importable_token_kinds]
-    ).rows
-    |> MapSet.new(fn [key] -> key end)
-  end
-
-  @doc """
-  Refuse the import when the member wrote a row of a kind no import may carry,
-  or rewrote the hash of one: any key `unimportable_token_keys/0` reads now
-  that it did not read before.
-  """
-  def refuse_new_unimportable_tokens!(before) do
-    case MapSet.size(MapSet.difference(unimportable_token_keys(), before)) do
-      0 -> :ok
-      n -> refuse_token_kind!(n)
-    end
-  end
-
-  defp refuse_token_kind!(n) do
-    refuse!(
-      "api_tokens",
-      "carries #{n} row(s) of a token kind an import may not carry " <>
-        "(importable: #{Enum.join(@importable_token_kinds, ", ")})"
-    )
-  end
 
   @doc "Member tables whose `session_id` points at `chat_sessions`."
   def session_columns, do: @session_columns
@@ -194,7 +155,6 @@ defmodule Barkpark.Tenancy.WorkspaceBundle.ImportConfinement.Rows do
           refuse_foreign_session!(table, tmp, cols, ws)
           refuse_org_references!(table, tmp, Map.get(catalog.org_fks, table, []))
           refuse_audit_subscription!(table, tmp)
-          refuse_token_kinds!(table, tmp)
           refuse_foreign_references!(table, tmp, Map.get(catalog.fks, table, []), catalog, ws)
           drop_user_rows!(table, tmp, state.seated)
           changes = write_scoped!(table, col_list, cols, tmp, mode, scoped, ws)
@@ -348,6 +308,92 @@ defmodule Barkpark.Tenancy.WorkspaceBundle.ImportConfinement.Rows do
     # Audit events belong directly to a workspace and have no foreign keys.
     catalog = %{kinds: %{table => :e1}, fks: %{}, org_fks: %{}}
     import_member!(entry, dump, :merge, %{manifest: manifest, catalog: catalog, seated: []})
+  end
+
+  @doc """
+  A listed operator's restore of `api_tokens` (#36451 R5). The bundle's
+  author picked every `token_hash`, so knows every secret. Therefore:
+
+    * only kind `api` or `ticket`;
+    * no row whose id is on the operator token allowlist, unless that id
+      already holds the same hash here;
+    * a row that meets an existing token, by id or by hash, refuses the
+      import unless its hash, owner, permissions and kind are already the
+      ones there, and a merge never writes those columns.
+
+  Returns the rows staged.
+  """
+  # The temp table name is generated by stage_member!/3 and quoted by qi/1;
+  # column names come from @token_identity; allowlist values are bind params.
+  # sobelow_skip ["SQL.Query"]
+  def restore_tokens!(%{"columns" => cols} = entry, dump, mode) when is_list(cols) do
+    table = "api_tokens"
+
+    unless entry["import_strategy"] == "copy" and "id" in cols and "token_hash" in cols and
+             (mode == :clean or entry["order_columns"] == ["id"]) do
+      refuse!(table, "must carry id and token_hash, use import_strategy copy and merge on id")
+    end
+
+    {tmp, col_list} = stage_member!(table, cols, dump)
+
+    refuse_rows!(
+      table,
+      "SELECT count(*) FROM #{qi(tmp)} s WHERE s.kind IS NULL OR s.kind NOT IN ('api', 'ticket')",
+      [],
+      "of a token kind an import may not carry (importable: api, ticket)"
+    )
+
+    %{token_ids: ids} = RequirePlatformOperator.allowlist()
+
+    refuse_rows!(
+      table,
+      """
+      SELECT count(*) FROM #{qi(tmp)} s
+      WHERE lower(s.id::text) = ANY($1::text[])
+        AND NOT EXISTS (SELECT 1 FROM api_tokens t WHERE t.id = s.id AND t.token_hash = s.token_hash)
+      """,
+      [ids],
+      "that would be new credentials of a platform operator"
+    )
+
+    differs =
+      @token_identity
+      |> Enum.filter(&(&1 in cols))
+      |> Enum.map_join(" OR ", &"t.#{qi(&1)} IS DISTINCT FROM s.#{qi(&1)}")
+
+    refuse_rows!(
+      table,
+      "SELECT count(*) FROM #{qi(tmp)} s JOIN api_tokens t " <>
+        "ON t.id = s.id OR t.token_hash = s.token_hash WHERE t.id <> s.id OR #{differs}",
+      [],
+      "that would change an existing token's hash, owner, permissions or kind"
+    )
+
+    # A merge never updates a token that already exists: every column of a
+    # token row is a credential property (revoked_at, expires_at, paused_at,
+    # scopes), so an update could revive a revoked token or widen a live one.
+    # A merge only adds the tokens the target does not have.
+    suffix =
+      case mode do
+        :clean -> ""
+        :merge -> "ON CONFLICT (id) DO NOTHING"
+      end
+
+    insert!(table, col_list, tmp, suffix)
+    n = count(tmp)
+    Repo.query!("DROP TABLE #{qi(tmp)}", [])
+    n
+  end
+
+  def restore_tokens!(_entry, _dump, _mode),
+    do: refuse!("api_tokens", "must name its columns")
+
+  # sobelow_skip ["SQL.Query"]
+  defp refuse_rows!(table, sql, params, why) do
+    case Repo.query!(sql, params).rows do
+      [[0]] -> :ok
+      [[n]] -> refuse!(table, "carries #{n} row(s) #{why}")
+    end
   end
 
   defp merge_member!(table, col_list, cols, tmp, keys) do
@@ -580,26 +626,11 @@ defmodule Barkpark.Tenancy.WorkspaceBundle.ImportConfinement.Rows do
     end
   end
 
-  # A row that would let the bundle speak for a user: a token that acts as its
-  # owner, a session of such a token, a seat that skips the invitation step.
-  # `seated` is the target's user seats, read from the database before the
-  # import; a new workspace has none. `{user id column, withhold-if}`.
-  defp user_bound("api_tokens", seated),
-    do:
-      {"t.owner_user_id",
-       "t.owner_user_id IS NOT NULL AND #{unseated("t.owner_user_id", seated)}"}
-
+  # A seat that skips the invitation step. `seated` is the target's user
+  # seats, read from the database before the import; a new workspace has
+  # none. `{user id column, withhold-if}`.
   defp user_bound("workspace_memberships", seated),
     do: {"t.principal_id", "t.principal_type = 'user' AND #{unseated("t.principal_id", seated)}"}
-
-  # A session travels only with a token already written that may travel. Its
-  # user is the token's owner when that token exists; a session of a token
-  # withheld here is listed under `api_tokens`.
-  defp user_bound("token_sessions", seated) do
-    {"(SELECT a.owner_user_id FROM api_tokens a WHERE a.id = t.api_token_id)",
-     "NOT EXISTS (SELECT 1 FROM api_tokens a WHERE a.id = t.api_token_id AND " <>
-       "(a.owner_user_id IS NULL OR NOT #{unseated("a.owner_user_id", seated)}))"}
-  end
 
   defp unseated(col, seated),
     do: "NOT COALESCE(#{col}::text = ANY(#{Catalog.text_array_literal(seated)}), false)"
@@ -622,22 +653,6 @@ defmodule Barkpark.Tenancy.WorkspaceBundle.ImportConfinement.Rows do
       refuse_if!(table, sql, "an audit subscription, which only an operator sets")
     end
   end
-
-  # Every mode, `:observe` included: the kind is the uploader's choice too.
-  # Identifiers are qi/1-quoted; the kinds are a module constant.
-  # sobelow_skip ["SQL.Query"]
-  defp refuse_token_kinds!("api_tokens", tmp) do
-    sql =
-      "SELECT count(*) FROM #{qi(tmp)} t " <>
-        "WHERE t.kind <> ALL(#{Catalog.text_array_literal(@importable_token_kinds)})"
-
-    case Repo.query!(sql, []).rows do
-      [[0]] -> :ok
-      [[n]] -> refuse_token_kind!(n)
-    end
-  end
-
-  defp refuse_token_kinds!(_table, _tmp), do: :ok
 
   defp drop_user_rows!(table, tmp, seated) do
     if table in @user_tables, do: drop_bound!(table, tmp, seated)

@@ -1043,16 +1043,16 @@ if System.get_env("BARKPARK_OPERATOR_FAIL_CLOSED") in ~w(1 true yes on) do
   config :barkpark, :operator_fail_closed, true
 end
 
-# INSTANCE-OPERATOR allowlist (task-c7e2b87f1bbca815), mirroring cloud's
-# PLATFORM_ADMIN_EMAILS shape (cloud/config/runtime.exs). Comma-separated, in
-# ALL envs. BOTH unset/blank => the lists stay [] => UNSET => legacy behaviour
-# (the `admin` bit alone still opens the seven instance-global route groups) plus
-# a startup warning from BarkparkWeb.Plugs.RequirePlatformOperator.warn_if_unset/0.
-# EITHER non-empty => the tier is ARMED and the seven groups are allowlist-only,
-# fail closed. Emails are matched against the BEARER'S OWNER (a PAT's
-# owner_user_id -> user.email, or an app token's "app:<email>" label); ids are
-# `api_tokens.id` values, the direct handle for a machine token with no human
-# behind it. Blank entries are dropped, so "a@b.io,," is one operator, not three.
+# INSTANCE-OPERATOR allowlist (task-c7e2b87f1bbca815). Comma-separated, in ALL
+# envs. BARKPARK_OPERATOR_TOKEN_IDS lists `api_tokens.id` values; only a listed
+# token id is an operator. Unset/blank => UNSET => legacy behaviour (the `admin`
+# bit alone still opens the instance-global route groups) plus a startup warning
+# from BarkparkWeb.Plugs.RequirePlatformOperator.warn_if_unset/0. Non-empty =>
+# ARMED: allowlist-only, fail closed. Blank entries are dropped, so "a,," is one id.
+#
+# BARKPARK_OPERATOR_EMAILS is no longer used (#36489); its value is never
+# matched. A non-empty one still ARMS the tier (admitting nobody), so it fails
+# closed. RequirePlatformOperator.warn_if_legacy_emails/0 logs it once at boot.
 #
 # BARKPARK_BREAKGLASS_EMAILS: accounts exempt from their org's
 # allowed_auth_methods when they sign in with a password plus TOTP or with a

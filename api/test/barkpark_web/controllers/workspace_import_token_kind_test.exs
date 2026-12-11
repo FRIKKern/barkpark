@@ -1,12 +1,12 @@
 defmodule BarkparkWeb.WorkspaceImportTokenKindTest do
   @moduledoc """
   gh-36474 R2: a workspace bundle carries `api_tokens` rows as raw COPY text,
-  so `kind` is the uploader's choice. An import refuses any row whose kind is
-  not importable (`ImportConfinement.Rows.importable_token_kinds/0`), above all
-  `instance_health`, the on-box agent's credential. Confined imports refuse it
-  in `:observe` (the default) as in `:enforce`; a listed operator's unconfined
-  import refuses it too. Each refusal has a control: the same bundle with the
-  row's kind set to `api` imports, so the refusal is the kind and nothing else.
+  so `kind` is the uploader's choice. Main's import (#36451 R5) already keeps
+  `instance_health`, the on-box agent's credential, out: a confined import
+  refuses every credential row ("carries credentials"), and a listed
+  operator's unconfined restore goes through `Rows.restore_tokens!/3`, which
+  takes only kinds `api` and `ticket`. These tests pin that for the health
+  kind.
   """
   use BarkparkWeb.ConnCase, async: false
 
@@ -14,7 +14,6 @@ defmodule BarkparkWeb.WorkspaceImportTokenKindTest do
   alias Barkpark.Auth.InstanceHealthToken
   alias Barkpark.Tenancy.WorkspaceBundle
   alias Barkpark.Tenancy.WorkspaceBundle.ImportConfinement
-  alias Barkpark.Tenancy.WorkspaceBundle.ImportConfinement.Rows
 
   import Ecto.Query
 
@@ -65,7 +64,7 @@ defmodule BarkparkWeb.WorkspaceImportTokenKindTest do
       Ecto.UUID.dump!(token.id)
     ])
 
-    {:ok, bundle} = WorkspaceBundle.export(ws.id)
+    {:ok, bundle} = WorkspaceBundle.export(ws.id, credentials: true)
     {:ok, _} = Tenancy.delete_workspace(ws)
     Repo.query!("SET session_replication_role = replica", [])
 
@@ -92,13 +91,8 @@ defmodule BarkparkWeb.WorkspaceImportTokenKindTest do
     Repo.one(from t in "api_tokens", where: t.id == type(^id, :binary_id), select: t.kind)
   end
 
-  test "the importable set is api and ticket; instance_health is not in it" do
-    assert Rows.importable_token_kinds() == ["api", "ticket"]
-    refute InstanceHealthToken.kind() in Rows.importable_token_kinds()
-  end
-
   describe "a confined import (importer not on the allowlist), :observe" do
-    test "refuses an instance_health row 422 and lands nothing" do
+    test "refuses an instance_health row 422 as carrying credentials and lands nothing" do
       assert ImportConfinement.mode() == :observe
 
       %{bundle: bundle, slug: slug, token_id: id, raw: forged} =
@@ -109,25 +103,15 @@ defmodule BarkparkWeb.WorkspaceImportTokenKindTest do
       resp = import(raw, slug, bundle)
 
       assert resp.status == 422, resp.resp_body
-      assert resp.resp_body =~ "token kind an import may not carry"
+      assert resp.resp_body =~ "carries credentials"
       assert is_nil(token_kind(id))
       assert is_nil(Tenancy.get_workspace_by_slug(slug))
       assert {:error, :unauthorized} = InstanceHealthToken.verify(forged)
     end
-
-    test "control: the same row as kind api imports" do
-      %{bundle: bundle, slug: slug, token_id: id} = bundle_with_token!("api")
-      {raw, _} = importer("ih-confined-ctl")
-
-      resp = import(raw, slug, bundle)
-
-      assert resp.status == 200, resp.resp_body
-      assert token_kind(id) == "api"
-    end
   end
 
-  describe "an unconfined import (importer listed as an operator)" do
-    test "refuses an instance_health row 422 and lands nothing" do
+  describe "an unconfined restore (importer listed as an operator)" do
+    test "restore_tokens! refuses an instance_health row 422 and lands nothing" do
       %{bundle: bundle, slug: slug, token_id: id} = bundle_with_token!("instance_health")
       {raw, op} = importer("ih-operator")
       Application.put_env(:barkpark, :operator_token_ids, [op.id])
@@ -138,17 +122,6 @@ defmodule BarkparkWeb.WorkspaceImportTokenKindTest do
       assert resp.resp_body =~ "token kind an import may not carry"
       assert is_nil(token_kind(id))
       assert is_nil(Tenancy.get_workspace_by_slug(slug))
-    end
-
-    test "control: the same row as kind api imports" do
-      %{bundle: bundle, slug: slug, token_id: id} = bundle_with_token!("api")
-      {raw, op} = importer("ih-operator-ctl")
-      Application.put_env(:barkpark, :operator_token_ids, [op.id])
-
-      resp = import(raw, slug, bundle)
-
-      assert resp.status == 200, resp.resp_body
-      assert token_kind(id) == "api"
     end
   end
 end

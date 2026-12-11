@@ -28,8 +28,9 @@ defmodule Barkpark.Tenancy.WorkspaceBundleDevProfileTest do
       {manifest, _dumps} = Archive.unpack(dev)
 
       # Positive control FIRST: the full-fidelity bundle really does carry all
-      # four, so the refutes below cannot pass vacuously.
-      {:ok, full} = WorkspaceBundle.export(f.ws.id)
+      # four, so the refutes below cannot pass vacuously. Token rows travel
+      # only in an operator's export (`credentials: true`, #36451 R5).
+      {:ok, full} = WorkspaceBundle.export(f.ws.id, credentials: true)
 
       for marker <- [f.webhook_secret, f.token_hash, f.secret_marker, f.ticket_marker] do
         assert full =~ marker,
@@ -84,7 +85,8 @@ defmodule Barkpark.Tenancy.WorkspaceBundleDevProfileTest do
       end
 
       # The full profile is the foil: there, every one of them IS copied.
-      {_bundle, full_queries} = capture_queries(fn -> WorkspaceBundle.export(f.ws.id) end)
+      {_bundle, full_queries} =
+        capture_queries(fn -> WorkspaceBundle.export(f.ws.id, credentials: true) end)
 
       full_copies = Enum.filter(full_queries, &String.starts_with?(&1, "COPY ("))
 

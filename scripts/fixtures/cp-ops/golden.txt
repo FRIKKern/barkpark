@@ -218,6 +218,9 @@ root@guerrilla.example.invalid
 --- argv[7]
 bash -c "$(cat)" guerrilla-operator-inventory
 --- stdin: scripts/cp-ops-operator-inventory.remote.sh (byte-identical)
+== 5. operator token-id list and registered-host chat turns ==
+operator_token_ids_armed=yes
+host_turns_14d=2
 === exit 0
 === case guerrilla-agent-health-token/ok: op=guerrilla-agent-health-token [NEEDLE=$(ignored)] [UNIT=x;id]
 >>> ssh argc=8
@@ -568,6 +571,192 @@ root@cp.example.invalid
       out=""; echo RPC-MALFORMED; exit 1
     
 --- stdin: 0 bytes
+=== exit 1
+=== case cp-set-platform-admin-ids/added: op=cp-set-platform-admin-ids [NEEDLE=$(ignored)] [UNIT=x;id] [PLATFORM_ADMIN_USER_IDS=0a1b2c3d-0000-4000-8000-00000000c0de,0a1b2c3d-0000-4000-8000-00000000beef]
+ids=2
+env_line=added
+backup=yes
+result=ok
+--- side channel: the stub ssh's report (the arm itself prints none of it)
+>>> ssh argc=8
+--- argv[0]
+-i
+--- argv[1]
+/tmp/deploy_key
+--- argv[2]
+-o
+--- argv[3]
+StrictHostKeyChecking=yes
+--- argv[4]
+-o
+--- argv[5]
+UserKnownHostsFile=deploy/known_hosts
+--- argv[6]
+root@cp.example.invalid
+--- argv[7]
+
+      # cp-set-platform-admin-ids: control-plane hop
+      set +x
+      exec 2>/dev/null
+      set -uo pipefail
+      umask 077
+      V=""
+      IFS= read -r V || V=""
+      BK=no T=""
+      refuse() {
+        V=""; W=""; [ -z "$T" ] || rm -f "$T"
+        printf "env_line=unchanged\nbackup=%s\nresult=refused:%s\n" "$BK" "$1"; exit 1
+      }
+      U="[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}"
+      re="^${U}(,${U})*\$"
+      [[ "$V" =~ $re ]] || refuse cp-invalid-value
+      F="${CP_OPS_PAI_ROOT:-}/opt/barkpark/cloud/.env"
+      W="PLATFORM_ADMIN_USER_IDS=$V"
+      V=""
+      [ ! -L "$F" ] || refuse env-file-is-symlink
+      [ -f "$F" ] && [ -r "$F" ] && [ -w "$F" ] || refuse no-env-file
+      g=0; n_any=$(LC_ALL=C grep -acE "^[[:space:]]*(export[[:space:]]+)?PLATFORM_ADMIN_USER_IDS[[:space:]]*=" "$F") || g=$?
+      [ "$g" -le 1 ] || refuse env-file-unreadable
+      g=0; n=$(LC_ALL=C grep -acE "^PLATFORM_ADMIN_USER_IDS=" "$F") || g=$?
+      [ "$g" -le 1 ] || refuse env-file-unreadable
+      [ "$n_any" = "$n" ] || refuse nonstandard-line
+      [ "$n" -le 1 ] || refuse duplicate-lines
+      T="$F.cp-ops-tmp.$$"
+      rm -f "$T"
+      cp -p "$F" "$T" || refuse tmp-failed
+      if [ "$n" = 1 ]; then
+        N=$(LC_ALL=C awk "/^PLATFORM_ADMIN_USER_IDS=/ { print NR; exit }" "$F") || refuse env-file-unreadable
+        case "$N" in ""|*[!0-9]*) refuse env-file-unreadable ;; esac
+        cur=$(LC_ALL=C sed -n "${N}p" "$F") || refuse env-file-unreadable
+        if [ "$cur" = "$W" ]; then
+          cur=""; W=""; rm -f "$T"
+          printf "env_line=unchanged\nbackup=no\nresult=ok\n"; exit 0
+        fi
+        cur=""; act=replaced
+        {
+          [ "$N" -le 1 ] || head -n "$((N - 1))" "$F"
+          printf "%s\n" "$W"
+          tail -n "+$((N + 1))" "$F"
+        } > "$T" || refuse tmp-failed
+      else
+        act=added
+        {
+          # A last line with no line feed gets one, or the new line would join it.
+          [ ! -s "$F" ] || [ -z "$(tail -c 1 "$F")" ] || printf "\n"
+          printf "%s\n" "$W"
+        } >> "$T" || refuse tmp-failed
+      fi
+      W=""
+      g=0; n=$(LC_ALL=C grep -acE "^PLATFORM_ADMIN_USER_IDS=" "$T") || g=$?
+      [ "$g" -le 1 ] && [ "$n" = 1 ] || refuse tmp-check-failed
+      B="$F.pre-admin-ids.$(date -u +%Y%m%dT%H%M%SZ)"
+      [ ! -e "$B" ] || refuse backup-exists
+      cp -p "$F" "$B" || refuse backup-failed
+      BK=yes
+      mv -f "$T" "$F" || refuse write-failed
+      T=""
+      printf "env_line=%s\nbackup=yes\nresult=ok\n" "$act"
+    
+--- stdin: 1 line(s); line 1 is comma-separated UUIDs (2 id(s)) (value not shown)
+=== exit 0
+=== case cp-set-platform-admin-ids/unchanged: op=cp-set-platform-admin-ids [PLATFORM_ADMIN_USER_IDS=0a1b2c3d-0000-4000-8000-00000000c0de] [CP_OPS_STUB_PAI_OUT=env_line=unchanged\nbackup=no\nresult=ok]
+ids=1
+env_line=unchanged
+backup=no
+result=ok
+--- side channel: the stub ssh's report (the arm itself prints none of it)
+>>> ssh argc=8
+--- argv[0]
+-i
+--- argv[1]
+/tmp/deploy_key
+--- argv[2]
+-o
+--- argv[3]
+StrictHostKeyChecking=yes
+--- argv[4]
+-o
+--- argv[5]
+UserKnownHostsFile=deploy/known_hosts
+--- argv[6]
+root@cp.example.invalid
+--- argv[7]
+
+      # cp-set-platform-admin-ids: control-plane hop
+      set +x
+      exec 2>/dev/null
+      set -uo pipefail
+      umask 077
+      V=""
+      IFS= read -r V || V=""
+      BK=no T=""
+      refuse() {
+        V=""; W=""; [ -z "$T" ] || rm -f "$T"
+        printf "env_line=unchanged\nbackup=%s\nresult=refused:%s\n" "$BK" "$1"; exit 1
+      }
+      U="[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}"
+      re="^${U}(,${U})*\$"
+      [[ "$V" =~ $re ]] || refuse cp-invalid-value
+      F="${CP_OPS_PAI_ROOT:-}/opt/barkpark/cloud/.env"
+      W="PLATFORM_ADMIN_USER_IDS=$V"
+      V=""
+      [ ! -L "$F" ] || refuse env-file-is-symlink
+      [ -f "$F" ] && [ -r "$F" ] && [ -w "$F" ] || refuse no-env-file
+      g=0; n_any=$(LC_ALL=C grep -acE "^[[:space:]]*(export[[:space:]]+)?PLATFORM_ADMIN_USER_IDS[[:space:]]*=" "$F") || g=$?
+      [ "$g" -le 1 ] || refuse env-file-unreadable
+      g=0; n=$(LC_ALL=C grep -acE "^PLATFORM_ADMIN_USER_IDS=" "$F") || g=$?
+      [ "$g" -le 1 ] || refuse env-file-unreadable
+      [ "$n_any" = "$n" ] || refuse nonstandard-line
+      [ "$n" -le 1 ] || refuse duplicate-lines
+      T="$F.cp-ops-tmp.$$"
+      rm -f "$T"
+      cp -p "$F" "$T" || refuse tmp-failed
+      if [ "$n" = 1 ]; then
+        N=$(LC_ALL=C awk "/^PLATFORM_ADMIN_USER_IDS=/ { print NR; exit }" "$F") || refuse env-file-unreadable
+        case "$N" in ""|*[!0-9]*) refuse env-file-unreadable ;; esac
+        cur=$(LC_ALL=C sed -n "${N}p" "$F") || refuse env-file-unreadable
+        if [ "$cur" = "$W" ]; then
+          cur=""; W=""; rm -f "$T"
+          printf "env_line=unchanged\nbackup=no\nresult=ok\n"; exit 0
+        fi
+        cur=""; act=replaced
+        {
+          [ "$N" -le 1 ] || head -n "$((N - 1))" "$F"
+          printf "%s\n" "$W"
+          tail -n "+$((N + 1))" "$F"
+        } > "$T" || refuse tmp-failed
+      else
+        act=added
+        {
+          # A last line with no line feed gets one, or the new line would join it.
+          [ ! -s "$F" ] || [ -z "$(tail -c 1 "$F")" ] || printf "\n"
+          printf "%s\n" "$W"
+        } >> "$T" || refuse tmp-failed
+      fi
+      W=""
+      g=0; n=$(LC_ALL=C grep -acE "^PLATFORM_ADMIN_USER_IDS=" "$T") || g=$?
+      [ "$g" -le 1 ] && [ "$n" = 1 ] || refuse tmp-check-failed
+      B="$F.pre-admin-ids.$(date -u +%Y%m%dT%H%M%SZ)"
+      [ ! -e "$B" ] || refuse backup-exists
+      cp -p "$F" "$B" || refuse backup-failed
+      BK=yes
+      mv -f "$T" "$F" || refuse write-failed
+      T=""
+      printf "env_line=%s\nbackup=yes\nresult=ok\n" "$act"
+    
+--- stdin: 1 line(s); line 1 is comma-separated UUIDs (1 id(s)) (value not shown)
+=== exit 0
+=== case cp-set-platform-admin-ids/empty: op=cp-set-platform-admin-ids
+ids=0
+env_line=unchanged
+backup=no
+result=refused:invalid-secret
+=== exit 1
+=== case cp-set-platform-admin-ids/trailing-comma: op=cp-set-platform-admin-ids [PLATFORM_ADMIN_USER_IDS=0a1b2c3d-0000-4000-8000-00000000c0de,]
+ids=0
+env_line=unchanged
+backup=no
+result=refused:invalid-secret
 === exit 1
 === case site-runtime-install/ok: op=site-runtime-install [BOX_IP=10.0.0.7]
 >>> ssh argc=8
@@ -964,6 +1153,238 @@ root@cp.example.invalid
       '
     
 --- stdin: 0 bytes
+=== exit 0
+=== case fleet-bundle-import-inventory/ok: op=fleet-bundle-import-inventory [NEEDLE=$(ignored)] [BOX_IP=10.0.0.7;id] [UNIT=x;id]
+>>> timeout -k 30 1800
+>>> ssh argc=8
+--- argv[0]
+-i
+--- argv[1]
+/tmp/deploy_key
+--- argv[2]
+-o
+--- argv[3]
+StrictHostKeyChecking=yes
+--- argv[4]
+-o
+--- argv[5]
+UserKnownHostsFile=deploy/known_hosts
+--- argv[6]
+root@cp.example.invalid
+--- argv[7]
+bash -c "$(cat)" fleet-bundle-import-inventory
+--- stdin: scripts/cp-ops-fleet-bundle-import.remote.sh (byte-identical)
+=== exit 0
+=== case fleet-list-cloud-admin-token/ok: op=fleet-list-cloud-admin-token [NEEDLE=$(ignored)] [BOX_IP=10.0.0.7;id] [UNIT=x;id]
+>>> timeout -k 30 1800
+>>> ssh argc=8
+--- argv[0]
+-i
+--- argv[1]
+/tmp/deploy_key
+--- argv[2]
+-o
+--- argv[3]
+StrictHostKeyChecking=yes
+--- argv[4]
+-o
+--- argv[5]
+UserKnownHostsFile=deploy/known_hosts
+--- argv[6]
+root@cp.example.invalid
+--- argv[7]
+bash -c "$(cat)" fleet-list-cloud-admin-token
+--- stdin: scripts/cp-ops-fleet-operator-token-ids.remote.sh (byte-identical)
+instance=guerrilla result=added other_admin_tokens_used_14d=0
+instances=1 added=1 already=0 unknown=0 refused=0 other_admin_used=0 other_admin_unknown=0 skipped=0
+--- side channel: the stub ssh's report (the arm itself prints none of it)
+>>> timeout -k 10 300
+>>> ssh argc=8
+--- argv[0]
+-i
+--- argv[1]
+/tmp/deploy_key
+--- argv[2]
+-o
+--- argv[3]
+StrictHostKeyChecking=yes
+--- argv[4]
+-o
+--- argv[5]
+UserKnownHostsFile=deploy/known_hosts
+--- argv[6]
+root@cp.example.invalid
+--- argv[7]
+bash -c "$(cat)" guerrilla-hash
+--- stdin: scripts/cp-ops-fleet-operator-token-ids.remote.sh (byte-identical)
+>>> timeout -k 10 300
+>>> ssh argc=8
+--- argv[0]
+-i
+--- argv[1]
+/tmp/deploy_key
+--- argv[2]
+-o
+--- argv[3]
+StrictHostKeyChecking=yes
+--- argv[4]
+-o
+--- argv[5]
+UserKnownHostsFile=deploy/known_hosts
+--- argv[6]
+root@guerrilla.example.invalid
+--- argv[7]
+bash -c 'IFS= read -r H || H=""; eval "$(cat)"' guerrilla-box
+--- stdin: line 1 is 64 lowercase hex (value not shown); the rest is scripts/cp-ops-fleet-operator-token-ids.remote.sh (byte-identical)
+=== exit 0
+=== case fleet-list-cloud-admin-token/guerrilla-refused: op=fleet-list-cloud-admin-token [CP_OPS_STUB_OTI_G=refused:no-unique-row] [CP_OPS_STUB_OTI_GO=2]
+>>> timeout -k 30 1800
+>>> ssh argc=8
+--- argv[0]
+-i
+--- argv[1]
+/tmp/deploy_key
+--- argv[2]
+-o
+--- argv[3]
+StrictHostKeyChecking=yes
+--- argv[4]
+-o
+--- argv[5]
+UserKnownHostsFile=deploy/known_hosts
+--- argv[6]
+root@cp.example.invalid
+--- argv[7]
+bash -c "$(cat)" fleet-list-cloud-admin-token
+--- stdin: scripts/cp-ops-fleet-operator-token-ids.remote.sh (byte-identical)
+instance=guerrilla result=refused:no-unique-row other_admin_tokens_used_14d=2
+instances=1 added=0 already=0 unknown=0 refused=1 other_admin_used=2 other_admin_unknown=0 skipped=0
+--- side channel: the stub ssh's report (the arm itself prints none of it)
+>>> timeout -k 10 300
+>>> ssh argc=8
+--- argv[0]
+-i
+--- argv[1]
+/tmp/deploy_key
+--- argv[2]
+-o
+--- argv[3]
+StrictHostKeyChecking=yes
+--- argv[4]
+-o
+--- argv[5]
+UserKnownHostsFile=deploy/known_hosts
+--- argv[6]
+root@cp.example.invalid
+--- argv[7]
+bash -c "$(cat)" guerrilla-hash
+--- stdin: scripts/cp-ops-fleet-operator-token-ids.remote.sh (byte-identical)
+>>> timeout -k 10 300
+>>> ssh argc=8
+--- argv[0]
+-i
+--- argv[1]
+/tmp/deploy_key
+--- argv[2]
+-o
+--- argv[3]
+StrictHostKeyChecking=yes
+--- argv[4]
+-o
+--- argv[5]
+UserKnownHostsFile=deploy/known_hosts
+--- argv[6]
+root@guerrilla.example.invalid
+--- argv[7]
+bash -c 'IFS= read -r H || H=""; eval "$(cat)"' guerrilla-box
+--- stdin: line 1 is 64 lowercase hex (value not shown); the rest is scripts/cp-ops-fleet-operator-token-ids.remote.sh (byte-identical)
+=== exit 1
+=== case fleet-list-cloud-admin-token-plan/ok: op=fleet-list-cloud-admin-token-plan [NEEDLE=$(ignored)] [BOX_IP=10.0.0.7;id] [UNIT=x;id] [CP_OPS_STUB_OTI_GO=3]
+>>> timeout -k 30 1800
+>>> ssh argc=8
+--- argv[0]
+-i
+--- argv[1]
+/tmp/deploy_key
+--- argv[2]
+-o
+--- argv[3]
+StrictHostKeyChecking=yes
+--- argv[4]
+-o
+--- argv[5]
+UserKnownHostsFile=deploy/known_hosts
+--- argv[6]
+root@cp.example.invalid
+--- argv[7]
+bash -c "$(cat)" fleet-plan-cloud-admin-token
+--- stdin: scripts/cp-ops-fleet-operator-token-ids.remote.sh (byte-identical)
+instance=guerrilla result=would-add other_admin_tokens_used_14d=3
+instances=1 would_add=1 already=0 unknown=0 refused=0 other_admin_used=3 other_admin_unknown=0 skipped=0
+--- side channel: the stub ssh's report (the arm itself prints none of it)
+>>> timeout -k 10 300
+>>> ssh argc=8
+--- argv[0]
+-i
+--- argv[1]
+/tmp/deploy_key
+--- argv[2]
+-o
+--- argv[3]
+StrictHostKeyChecking=yes
+--- argv[4]
+-o
+--- argv[5]
+UserKnownHostsFile=deploy/known_hosts
+--- argv[6]
+root@cp.example.invalid
+--- argv[7]
+bash -c "$(cat)" guerrilla-hash
+--- stdin: scripts/cp-ops-fleet-operator-token-ids.remote.sh (byte-identical)
+>>> timeout -k 10 300
+>>> ssh argc=8
+--- argv[0]
+-i
+--- argv[1]
+/tmp/deploy_key
+--- argv[2]
+-o
+--- argv[3]
+StrictHostKeyChecking=yes
+--- argv[4]
+-o
+--- argv[5]
+UserKnownHostsFile=deploy/known_hosts
+--- argv[6]
+root@guerrilla.example.invalid
+--- argv[7]
+bash -c 'IFS= read -r H || H=""; eval "$(cat)"' guerrilla-box-plan
+--- stdin: line 1 is 64 lowercase hex (value not shown); the rest is scripts/cp-ops-fleet-operator-token-ids.remote.sh (byte-identical)
+=== exit 0
+=== case fleet-operator-route-usage/ok: op=fleet-operator-route-usage [NEEDLE=$(ignored)] [BOX_IP=10.0.0.7;id] [UNIT=x;id] [CP_OPS_STUB_EMIT_ESC=instance=e587de28-2071-4844-82cb-8f3a35dd933b workspaces=3 owner_users=2 operator_route_requests_14d_box=6 tokens=2 journal_oldest=2026-11-01\ntoken=t1 operator_requests_14d=3\ntoken=t2 operator_requests_14d=0\nboxes=1 boxes_unknown=0 tokens=2 token_counts_unknown=0 box_operator_requests=6 box_operator_unknown=0]
+>>> timeout -k 30 900
+>>> ssh argc=8
+--- argv[0]
+-i
+--- argv[1]
+/tmp/deploy_key
+--- argv[2]
+-o
+--- argv[3]
+StrictHostKeyChecking=yes
+--- argv[4]
+-o
+--- argv[5]
+UserKnownHostsFile=deploy/known_hosts
+--- argv[6]
+root@cp.example.invalid
+--- argv[7]
+bash -c "$(cat)" fleet-operator-route-usage
+--- stdin: scripts/cp-ops-fleet-route-usage.remote.sh (byte-identical)
+instance=e587de28-2071-4844-82cb-8f3a35dd933b workspaces=3 owner_users=2 operator_route_requests_14d_box=6 tokens=2 journal_oldest=2026-11-01
+token=t1 operator_requests_14d=3
+token=t2 operator_requests_14d=0
+boxes=1 boxes_unknown=0 tokens=2 token_counts_unknown=0 box_operator_requests=6 box_operator_unknown=0
 === exit 0
 === case unknown-op: op=nope
 unknown operation: nope

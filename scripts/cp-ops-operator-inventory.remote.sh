@@ -8,7 +8,7 @@
 # STRICTLY READ-ONLY. It reads the journal, systemd unit state, a running
 # slot's /proc/<pid>/environ and /proc/<pid>/comm, /opt/barkpark/.env, the
 # slots' /opt/barkpark/.slots/<slot>.env and the agent health-token file, and
-# it SELECTs from api_tokens inside `BEGIN READ ONLY` with
+# it SELECTs from api_tokens and chat tables inside `BEGIN READ ONLY` with
 # default_transaction_read_only=on. It creates no file of its own: the fixed
 # SQL is piped to psql with printf (no here-doc, so bash makes no here-doc temp
 # file either); it restarts nothing and edits nothing.
@@ -20,7 +20,7 @@
 # so the text never leaves the database. Every other printed column is a uuid,
 # a boolean, a timestamp, or a value forced through a fixed shape in SQL.
 #
-# IT PRINTS EXACTLY FOUR THINGS:
+# IT PRINTS EXACTLY FIVE THINGS:
 #   1. operator-route call counts over the last 14 days — the route TEMPLATE
 #      (never the concrete path: a path carries secret names, slugs and token
 #      ids), its HTTP status and a count — plus the journal's oldest entry so
@@ -49,6 +49,8 @@
 #      two env sources (.slots/<slot>.env via EnvironmentFile=, then
 #      /opt/barkpark/.env, which api/start.sh sources over it) and of the
 #      plain unit from .env alone. Never a raw value, never an env file.
+#   5. whether a running unit has a nonempty operator token-id list, and the
+#      count of registered-host chat turns over the last 14 days.
 # The runner (scripts/cp-ops.sh) still refuses to print any LINE of this
 # script's output that looks like a secret — this file is the first boundary,
 # not the only one. So no fixed text here may look like one either: every key
@@ -140,14 +142,14 @@ POST /v1/admin/write-admission/recover
 POST /api/playground
 POST /api/workspaces/:workspace_slug/import'
 
-# unit_pid UNIT — the active UNIT's MainPID on stdout, digits only; returns 2
-# when the unit is not active or its environ is unreadable.
+# unit_pid UNIT — 2: not active; 3: active but its MainPID or environ is
+# unusable; 0: the pid on stdout.
 unit_pid() {
   local st pid
   st=$(systemctl is-active "$1" 2>/dev/null)
   [ "$st" = active ] || return 2
   pid=$(systemctl show -p MainPID --value "$1" 2>/dev/null)
-  [[ "$pid" =~ ^[0-9]+$ ]] && [ "$pid" != 0 ] && [ -r "$R/proc/$pid/environ" ] || return 2
+  [[ "$pid" =~ ^[0-9]+$ ]] && [ "$pid" != 0 ] && [ -f "$R/proc/$pid/environ" ] && [ -r "$R/proc/$pid/environ" ] || return 3
   printf '%s' "$pid"
 }
 
@@ -170,6 +172,41 @@ env_of() {
   line=$(tr '\0' '\n' < "$R/proc/$pid/environ" | grep -E "^$2=") || return 1
   line=${line%%$'\n'*}
   printf '%s' "${line#*=}"
+}
+
+# proc_env PID KEY — KEY's value in the process environ (captured, never echoed);
+# 1: no such key; 2: unreadable. The environ is NUL-separated and a value may
+# hold a newline: each newline is read as the byte 0x01 first, so a value is
+# never cut short at one and still carries a byte outside printable ASCII
+# (printable rejects it).
+# Both run in the C locale, where every byte is a character: grep never
+# withholds a matching line as binary.
+proc_env() {
+  local environ line g=0
+  environ=$(LC_ALL=C tr '\n\0' '\001\n' < "$R/proc/$1/environ") || return 2
+  line=$(printf '%s\n' "$environ" | LC_ALL=C grep -E "^$2=") || g=$?
+  [ "$g" = 0 ] || { [ "$g" = 1 ] && return 1; return 2; }
+  line=${line%%$'\n'*}
+  printf '%s' "${line#*=}"
+}
+# printable VALUE — 0 when VALUE has only printable ASCII bytes (0x20-0x7E),
+# else 1 (grep's own failure included). VALUE is never printed.
+printable() {
+  local g=0
+  printf '%s\n' "$1" | LC_ALL=C grep '[^ -~]' >/dev/null || g=$?
+  [ "$g" = 1 ]
+}
+# Printable ASCII leaves only spaces to trim after splitting on commas.
+unit_token_ids() {
+  local v rc=0
+  v=$(proc_env "$1" BARKPARK_OPERATOR_TOKEN_IDS) || rc=$?
+  case "$rc" in
+    0) if ! printable "$v"; then echo unknown
+       elif [[ "$v" == *[!\ ,]* ]]; then echo yes
+       else echo no; fi ;;
+    1) echo no ;;
+    *) echo unknown ;;
+  esac
 }
 
 # dotenv_of KEY [FILE] — KEY's value from FILE (default /opt/barkpark/.env),
@@ -204,6 +241,44 @@ ro_sql() {
   { echo "BEGIN READ ONLY;"; cat; echo "COMMIT;"; } \
     | sudo -u postgres env PGOPTIONS="-c default_transaction_read_only=on" \
         psql -X -q -A -t -F ' | ' -v ON_ERROR_STOP=1 -d "$DB"
+}
+
+# Check schema presence before referencing the chat tables.
+host_turn_count() {
+  local schema
+  schema=$(printf '%s\n' \
+    "SELECT CASE" \
+    "  WHEN NOT EXISTS (" \
+    "    SELECT 1 FROM pg_class" \
+    "    WHERE relname IN ('chat_sessions', 'chat_messages', 'registered_chat_hosts'," \
+    "                      'chat_execution_leases', 'chat_execution_events'," \
+    "                      'chat_runtime_telemetry_events', 'chat_runtime_usage_receipts')" \
+    "      AND pg_table_is_visible(oid)" \
+    "  ) THEN 'n/a'" \
+    "  ELSE 'present'" \
+    "END;" \
+    | ro_sql) || return 1
+  case "$schema" in
+    n/a) printf '%s' n/a; return ;;
+    present) ;;
+    *) return 1 ;;
+  esac
+  printf '%s\n' \
+    "WITH host_turns AS (" \
+    "  SELECT 1" \
+    "  FROM chat_execution_leases l" \
+    "  JOIN chat_sessions s ON s.id = l.session_id" \
+    "  WHERE s.execution_target = 'registered_host'" \
+    "    AND EXISTS (" \
+    "      SELECT 1 FROM chat_execution_events e" \
+    "      WHERE e.lease_id = l.id AND e.kind = 'turn_started'" \
+    "        AND (CURRENT_TIMESTAMP AT TIME ZONE 'UTC') - INTERVAL '14 days' <= e.inserted_at" \
+    "        AND e.inserted_at <= CURRENT_TIMESTAMP AT TIME ZONE 'UTC'" \
+    "    )" \
+    ")" \
+    "SELECT count(*)" \
+    "FROM host_turns h;" \
+    | ro_sql
 }
 
 echo "== 1. operator-route calls, last 14 days (units: $UNITS) =="
@@ -406,9 +481,19 @@ fi
 
 echo "== 4. allow_bundle_import (runtime.exs: BARKPARK_ALLOW_BUNDLE_IMPORT in 1|true|yes|on, else false) =="
 running=0
+ids_armed=no
 for u in $UNITS; do
-  pid=$(unit_pid "$u") || continue
+  pid_status=0; pid=$(unit_pid "$u") || pid_status=$?
+  [ "$pid_status" = 2 ] && continue
+  if [ "$pid_status" != 0 ]; then
+    [ "$ids_armed" = yes ] || ids_armed=unknown
+    continue
+  fi
   running=1
+  case "$(unit_token_ids "$pid" 2>/dev/null)" in
+    yes) ids_armed=yes ;;
+    unknown) [ "$ids_armed" = yes ] || ids_armed=unknown ;;
+  esac
   v=$(env_of "$u" BARKPARK_ALLOW_BUNDLE_IMPORT)
   echo "allow_bundle_import[running $u]=$(bundle_import_bool "$v") (pid comm=$(comm_of "$pid"))"
 done
@@ -444,6 +529,16 @@ else
   echo "allow_bundle_import[next boot, barkpark.service]=$(bundle_import_bool "$v") (from .env)"
 fi
 unset v
+
+echo "== 5. operator token-id list and registered-host chat turns =="
+[ "$running" = 1 ] || ids_armed=unknown
+echo "operator_token_ids_armed=$ids_armed"
+turns=unknown
+if [ -n "$DB" ]; then
+  turns=$(host_turn_count 2>/dev/null) || turns=unknown
+  if ! [[ "$turns" =~ ^[0-9]+$ || "$turns" = n/a ]]; then turns=unknown; fi
+fi
+echo "host_turns_14d=$turns"
 
 [ "$rc" -eq 0 ] || { echo "guerrilla-operator-inventory INCOMPLETE"; exit 1; }
 echo "guerrilla-operator-inventory complete"

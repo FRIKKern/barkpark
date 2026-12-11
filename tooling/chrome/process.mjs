@@ -129,12 +129,15 @@ function cleanupOnExit() {
 
 const interrupt = () => exitWithSignal("SIGINT");
 const terminate = () => exitWithSignal("SIGTERM");
+// A closed terminal or agent pty hangs up the owner, not Chrome: it runs in a session of its own.
+const hangup = () => exitWithSignal("SIGHUP");
 
 function unregister() {
   process.removeListener("exit", cleanupOnExit);
   process.removeListener("uncaughtExceptionMonitor", cleanupOnExit);
   process.removeListener("SIGINT", interrupt);
   process.removeListener("SIGTERM", terminate);
+  process.removeListener("SIGHUP", hangup);
 }
 
 function exitWithSignal(signal) {
@@ -167,6 +170,7 @@ export function spawnChrome(bin, args, { profile, stdio }) {
     process.on("uncaughtExceptionMonitor", cleanupOnExit);
     process.prependListener("SIGINT", interrupt);
     process.prependListener("SIGTERM", terminate);
+    process.prependListener("SIGHUP", hangup);
   }
   owned.set(child, { profile });
   return child;
