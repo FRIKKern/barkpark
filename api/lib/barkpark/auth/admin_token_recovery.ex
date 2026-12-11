@@ -24,10 +24,13 @@ defmodule Barkpark.Auth.AdminTokenRecovery do
   The mint and a `token/admin_token_recovery_mint` audit row commit in one
   transaction.
 
-  `--replaces <old id>` (#36511): the old token's slot on the operator
-  token-id list moves to the new token, and the old token is revoked, in the
-  same transaction (`Barkpark.Auth.OperatorTokenIds.recover/2`). Nothing is
-  minted when the old id is not on the list. No env edit or restart.
+  `--replaces <old id>` (#36511): the slot the old id's chain holds on the
+  operator token-id list moves to the new token, and the token that holds it
+  now is revoked, in the same transaction
+  (`Barkpark.Auth.OperatorTokenIds.recover/2`). After a rotation moved the
+  slot from the env id on, that holder is the rotated-to token, not the env
+  id. Nothing is minted when the old id is not on the list. No env edit or
+  restart.
   """
 
   alias Barkpark.{Audit, Auth, Repo, Tenancy}
@@ -79,9 +82,9 @@ defmodule Barkpark.Auth.AdminTokenRecovery do
          raw = "bp_admin_" <> Base.url_encode64(:crypto.strong_rand_bytes(24), padding: false),
          {:ok, tmp} <- write_private(file, raw) do
       case insert(raw, label, file, workspace, replaces) do
-        {:ok, token} ->
+        {:ok, {token, revoked}} ->
           with {:ok, r} <- finish(tmp, file, token, workspace),
-               do: {:ok, Map.put(r, :replaced, replaces)}
+               do: {:ok, Map.merge(r, %{replaced: replaces, revoked: revoked})}
 
         {:error, _} = err ->
           File.rm(tmp)
@@ -173,15 +176,15 @@ defmodule Barkpark.Auth.AdminTokenRecovery do
                  "host" => host()
                }
              }),
-           :ok <- take_slot(replaces, token) do
-        token
+           {:ok, revoked} <- take_slot(replaces, token) do
+        {token, revoked}
       else
         {:error, reason} -> Repo.rollback(reason)
       end
     end)
   end
 
-  defp take_slot(nil, _token), do: :ok
+  defp take_slot(nil, _token), do: {:ok, []}
   defp take_slot(old_id, token), do: OperatorTokenIds.recover(old_id, token)
 
   defp finish(tmp, file, token, workspace) do
@@ -259,9 +262,9 @@ defmodule Barkpark.Auth.AdminTokenRecovery do
     end
   end
 
-  defp operator_line(%{replaced: old}) when is_binary(old),
+  defp operator_line(%{replaced: old, revoked: revoked}) when is_binary(old),
     do: """
-    Operator token-id list: this token took the slot of #{old}, which is revoked.
+    Operator token-id list: this token took the slot of #{old}. Revoked: #{Enum.join(revoked, ", ")}.
     No env edit or restart needed.\
     """
 
@@ -308,8 +311,9 @@ defmodule Barkpark.Auth.AdminTokenRecovery do
     Mints an admin token in the default workspace. The token goes to <path>
     (default #{@default_file}, mode 0600) and its id to <path>.id. Only the id
     and the path are printed. An existing <path> is kept unless --force.
-    --replaces <id> revokes that operator token and gives its slot on the
-    operator token-id list to the new token.\
+    --replaces <id> gives that id's slot on the operator token-id list to the
+    new token and revokes the token that holds the slot now (after a rotation,
+    the token the slot moved to).\
     """)
 
     status

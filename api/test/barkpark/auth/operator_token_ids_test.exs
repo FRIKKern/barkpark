@@ -98,14 +98,17 @@ defmodule Barkpark.Auth.OperatorTokenIdsTest do
 
   # Cloud's member-only mint, for a user seated in a workspace the bearer
   # holds no seat in.
-  defp member_mint(raw) do
+  defp member_mint(raw, extra \\ %{}) do
     target = create_workspace!("oti-target-#{System.unique_integer([:positive])}")
     email = "oti-#{System.unique_integer([:positive])}@example.com"
     {:ok, user} = Accounts.register_user(%{email: email, password: @password})
     {:ok, _} = TenancyAuth.create_membership(target.id, user.id, "member", "user")
 
     req(raw)
-    |> post("/v1/auth/app-tokens/member", Jason.encode!(%{email: email, workspace: target.slug}))
+    |> post(
+      "/v1/auth/app-tokens/member",
+      Jason.encode!(Map.merge(%{email: email, workspace: target.slug}, extra))
+    )
   end
 
   # A route behind `:require_platform_operator`.
@@ -169,7 +172,13 @@ defmodule Barkpark.Auth.OperatorTokenIdsTest do
       assert event.category == "token"
       assert event.actor_type == "api_token"
       assert event.actor_id == ctx.old.id
-      assert event.metadata == %{"from" => ctx.old.id, "to" => new_id, "via" => "rotation"}
+
+      assert event.metadata == %{
+               "from" => ctx.old.id,
+               "to" => new_id,
+               "root" => ctx.old.id,
+               "via" => "rotation"
+             }
 
       revoked =
         Repo.one!(
@@ -233,13 +242,14 @@ defmodule Barkpark.Auth.OperatorTokenIdsTest do
 
     test "for a token not on the list, ?successor= is a plain revoke", ctx do
       {raw, t} = seated_admin!(ctx.ws)
-      {_new_raw, new_id} = mint_successor(ctx, raw)
+      {new_raw, new_id} = mint_successor(ctx, raw)
 
       resp = revoke(ctx, raw, t.id, new_id)
       assert resp.status == 200
       refute Map.has_key?(Jason.decode!(resp.resp_body), "operator_slot_to")
       assert token(t.id).revoked_at
       refute listed(new_id)
+      assert operator_route(new_raw).status == 403
       assert Repo.aggregate(OperatorTokenIds, :count) == 0
     end
 
@@ -289,6 +299,7 @@ defmodule Barkpark.Auth.OperatorTokenIdsTest do
                )
 
       assert r.replaced == ctx.old.id
+      assert r.revoked == [ctx.old.id]
       new_raw = ctx.token_file |> File.read!() |> String.trim()
 
       assert Application.get_env(:barkpark, :operator_token_ids) == [ctx.old.id]
@@ -299,7 +310,13 @@ defmodule Barkpark.Auth.OperatorTokenIdsTest do
 
       assert [event] = moved_audits(r.id)
       assert event.actor_type == "system"
-      assert event.metadata == %{"from" => ctx.old.id, "to" => r.id, "via" => "recovery"}
+
+      assert event.metadata == %{
+               "from" => ctx.old.id,
+               "to" => r.id,
+               "root" => ctx.old.id,
+               "via" => "recovery"
+             }
     end
 
     test "an id not on the list mints nothing", ctx do
@@ -334,4 +351,213 @@ defmodule Barkpark.Auth.OperatorTokenIdsTest do
       assert Repo.aggregate(OperatorTokenIds, :count) == 0
     end
   end
+
+  describe "recovery after a rotation (review B1)" do
+    setup ctx do
+      {b_raw, b_id} = mint_successor(ctx, ctx.old_raw)
+      assert revoke(ctx, ctx.old_raw, ctx.old.id, b_id).status == 200
+      assert Application.get_env(:barkpark, :operator_token_ids) == [ctx.old.id]
+      %{b_raw: b_raw, b_id: b_id}
+    end
+
+    test "--replaces <env id> revokes the token the rotation moved the slot to", ctx do
+      assert {:ok, r} =
+               AdminTokenRecovery.mint(
+                 label: "recovered",
+                 file: ctx.token_file,
+                 replaces: ctx.old.id
+               )
+
+      assert r.replaced == ctx.old.id
+      assert r.revoked == [ctx.b_id]
+      new_raw = ctx.token_file |> File.read!() |> String.trim()
+
+      assert token(ctx.b_id).revoked_at
+      refute listed(ctx.b_id)
+      # Revoked, so the operator route turns it away at authentication.
+      assert operator_route(ctx.b_raw).status == 401
+      assert list() == [r.id]
+      assert_operator(new_raw, r.id)
+      assert live_listed() == [r.id]
+
+      assert [event] = moved_audits(r.id)
+
+      assert event.metadata == %{
+               "from" => ctx.b_id,
+               "to" => r.id,
+               "root" => ctx.old.id,
+               "via" => "recovery"
+             }
+    end
+
+    test "--replaces <the rotated-to id> does the same", ctx do
+      assert {:ok, r} =
+               AdminTokenRecovery.mint(
+                 label: "recovered",
+                 file: ctx.token_file,
+                 replaces: ctx.b_id
+               )
+
+      assert r.revoked == [ctx.b_id]
+      assert token(ctx.b_id).revoked_at
+      assert list() == [r.id]
+      assert live_listed() == [r.id]
+    end
+
+    test "a second recovery revokes the first recovered token", ctx do
+      file2 = ctx.token_file <> "-2"
+
+      assert {:ok, r1} =
+               AdminTokenRecovery.mint(label: "r1", file: ctx.token_file, replaces: ctx.old.id)
+
+      assert {:ok, r2} = AdminTokenRecovery.mint(label: "r2", file: file2, replaces: ctx.old.id)
+
+      assert r2.revoked == [r1.id]
+      assert token(r1.id).revoked_at
+      assert list() == [r2.id]
+      assert live_listed() == [r2.id]
+    end
+  end
+
+  describe "rows follow their env root (review B2)" do
+    setup ctx do
+      {b_raw, b_id} = mint_successor(ctx, ctx.old_raw)
+      assert revoke(ctx, ctx.old_raw, ctx.old.id, b_id).status == 200
+      {x_raw, x} = seated_admin!(ctx.ws)
+      %{b_raw: b_raw, b_id: b_id, x_raw: x_raw, x: x}
+    end
+
+    test "env [X] after A→B: B is no longer listed", ctx do
+      Application.put_env(:barkpark, :operator_token_ids, [ctx.x.id])
+
+      refute listed(ctx.b_id)
+      refute OperatorTokenIds.listed?(ctx.b_id)
+      assert list() == [ctx.x.id]
+      assert operator_route(ctx.b_raw).status == 403
+      assert_operator(ctx.x_raw, ctx.x.id)
+    end
+
+    test "env [A, X] after A→B: B is listed, A is not", ctx do
+      Application.put_env(:barkpark, :operator_token_ids, [ctx.old.id, ctx.x.id])
+
+      assert_operator(ctx.b_raw, ctx.b_id)
+      assert Enum.sort(list()) == Enum.sort([ctx.x.id, ctx.b_id])
+    end
+
+    test "env [] after A→B: nothing is listed", ctx do
+      Application.put_env(:barkpark, :operator_token_ids, [])
+
+      assert list() == []
+      refute OperatorTokenIds.listed?(ctx.b_id)
+      refute OperatorTokenIds.listed?(ctx.old.id)
+    end
+
+    test "the root carries down a chain: A→B→C, then env [X] drops C", ctx do
+      {c_raw, c_id} = mint_successor(ctx, ctx.b_raw)
+      assert revoke(ctx, ctx.b_raw, ctx.b_id, c_id).status == 200
+      assert Repo.get!(OperatorTokenIds, c_id).root_token_id == ctx.old.id
+
+      Application.put_env(:barkpark, :operator_token_ids, [ctx.x.id])
+      refute listed(c_id)
+      assert operator_route(c_raw).status == 403
+    end
+
+    test "with the root dropped, --replaces <B> finds no slot and mints nothing", ctx do
+      Application.put_env(:barkpark, :operator_token_ids, [ctx.x.id])
+      before = Repo.aggregate(ApiToken, :count)
+
+      assert {:error, {:not_listed, _}} =
+               AdminTokenRecovery.mint(label: "x", file: ctx.token_file, replaces: ctx.b_id)
+
+      assert Repo.aggregate(ApiToken, :count) == before
+      assert token(ctx.b_id).revoked_at == nil
+    end
+  end
+
+  describe "the successor must match the old token (review N1)" do
+    test "a read-only token the old token minted is refused 409", ctx do
+      body = %{label: "anything", permissions: ["read"]}
+      resp = req(ctx.old_raw) |> post("#{base(ctx)}/tokens", Jason.encode!(body))
+      assert resp.status in 200..299, resp.resp_body
+      %{"id" => id} = Jason.decode!(resp.resp_body)
+
+      assert revoke(ctx, ctx.old_raw, ctx.old.id, id).status == 409
+      assert_nothing_moved(ctx, id)
+    end
+
+    test "an app token minted for another user is refused 409", ctx do
+      resp = member_mint(ctx.old_raw, %{permissions: ["read", "write"]})
+      assert resp.status == 201, resp.resp_body
+      raw = Jason.decode!(resp.resp_body)["token"]
+      id = Repo.get_by!(ApiToken, token_hash: ApiToken.hash_token(raw)).id
+
+      assert revoke(ctx, ctx.old_raw, ctx.old.id, id).status == 409
+      assert_nothing_moved(ctx, id)
+    end
+
+    test "a successor with fewer permissions is refused 409", ctx do
+      {_new_raw, new_id} = mint_successor(ctx, ctx.old_raw)
+      token(new_id) |> Ecto.Changeset.change(permissions: ["read", "write"]) |> Repo.update!()
+
+      assert revoke(ctx, ctx.old_raw, ctx.old.id, new_id).status == 409
+      assert_nothing_moved(ctx, new_id)
+    end
+
+    test "a successor in another workspace is refused 409", ctx do
+      {_new_raw, new_id} = mint_successor(ctx, ctx.old_raw)
+      other = create_workspace!("oti-other-#{System.unique_integer([:positive])}")
+      token(new_id) |> Ecto.Changeset.change(workspace_id: other.id) |> Repo.update!()
+
+      assert revoke(ctx, ctx.old_raw, ctx.old.id, new_id).status == 409
+      assert_nothing_moved(ctx, new_id)
+    end
+
+    test "a successor with another owner is refused 409", ctx do
+      {_new_raw, new_id} = mint_successor(ctx, ctx.old_raw)
+      email = "oti-owner-#{System.unique_integer([:positive])}@example.com"
+      {:ok, user} = Accounts.register_user(%{email: email, password: @password})
+      token(new_id) |> Ecto.Changeset.change(owner_user_id: user.id) |> Repo.update!()
+
+      assert revoke(ctx, ctx.old_raw, ctx.old.id, new_id).status == 409
+      assert_nothing_moved(ctx, new_id)
+    end
+  end
+
+  describe "one listed view (review N2)" do
+    test "listed?/1 and token_ids/0 agree on a retired env id", ctx do
+      {_b_raw, b_id} = mint_successor(ctx, ctx.old_raw)
+      assert revoke(ctx, ctx.old_raw, ctx.old.id, b_id).status == 200
+
+      refute OperatorTokenIds.listed?(ctx.old.id)
+      refute ctx.old.id in OperatorTokenIds.token_ids()
+
+      for id <- [ctx.old.id, b_id] do
+        assert OperatorTokenIds.listed?(id) == id in OperatorTokenIds.token_ids()
+      end
+    end
+
+    test "listed?/1 is false for every id when the env list is empty", ctx do
+      {_b_raw, b_id} = mint_successor(ctx, ctx.old_raw)
+      assert revoke(ctx, ctx.old_raw, ctx.old.id, b_id).status == 200
+      Application.put_env(:barkpark, :operator_token_ids, [])
+
+      refute OperatorTokenIds.listed?(b_id)
+      refute OperatorTokenIds.listed?(ctx.old.id)
+    end
+
+    test "an unreadable table leaves the env list alone and lists no row", ctx do
+      {_b_raw, b_id} = mint_successor(ctx, ctx.old_raw)
+      assert revoke(ctx, ctx.old_raw, ctx.old.id, b_id).status == 200
+      {_x_raw, x} = seated_admin!(ctx.ws)
+      Application.put_env(:barkpark, :operator_token_ids, [x.id])
+      Repo.query!("ALTER TABLE operator_token_ids RENAME TO operator_token_ids_gone")
+
+      assert OperatorTokenIds.listed?(x.id)
+      refute OperatorTokenIds.listed?(b_id)
+      assert OperatorTokenIds.token_ids() == [x.id]
+    end
+  end
+
+  # Ids on the list whose token is still live.
+  defp live_listed, do: Enum.filter(list(), &(token(&1).revoked_at == nil))
 end

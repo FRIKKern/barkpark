@@ -11,10 +11,15 @@ defmodule Barkpark.Repo.Migrations.CreateOperatorTokenIds do
       add :token_id, :binary_id, primary_key: true
       add :state, :string, null: false
       add :replaces_token_id, :binary_id
+      # The env id the chain started from. A listed row counts only while this
+      # id is still in BARKPARK_OPERATOR_TOKEN_IDS.
+      add :root_token_id, :binary_id, null: false
       add :via, :string, null: false
 
       timestamps(type: :utc_datetime_usec)
     end
+
+    create index(:operator_token_ids, [:root_token_id])
 
     create constraint(:operator_token_ids, :operator_token_ids_state_check,
              check: "state IN ('listed', 'retired')"

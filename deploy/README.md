@@ -685,12 +685,18 @@ operator list, the box gives that place to the successor in the same
 transaction, and the old id drops off the list. Nothing in
 `BARKPARK_OPERATOR_TOKEN_IDS` changes and nothing restarts. The receipt says
 `operator_slot_moved`. The box refuses (409, nothing revoked) when the
-successor is not live, was not minted by the old token, or holds a permission
-the old token lacks. After a recovery, do the same with
-`admin-token --label <label> --replaces <old id>`. Both write a
+successor is not live, was not minted by the old token, or differs from it in
+permissions, workspace or owner. An admin revoking a listed token with
+`?successor=` gets that 409 too; without the parameter the revoke works as
+before. After a recovery, do the same with
+`admin-token --label <label> --replaces <old id>`. It revokes the token that
+holds the slot now: after a rotation moved the slot from the env id on, that
+is the rotated-to token, and the command prints its id. Both write a
 `token/operator_token_id_moved` audit row. The places live in the
-`operator_token_ids` table and count only while
-`BARKPARK_OPERATOR_TOKEN_IDS` is set; an id in the env always stays listed.
+`operator_token_ids` table. Each row names the env id its chain started from,
+and counts only while that id is in `BARKPARK_OPERATOR_TOKEN_IDS`: drop the
+id from the env and its successors drop with it. A live token's env id always
+stays listed.
 
 A token that already lost a seat (gyl's successor before this change) gets it
 back from the box itself, as root, with the operator one-shot recipe in

@@ -161,8 +161,9 @@ defmodule BarkparkWeb.Plugs.RequirePlatformOperator do
 
   #36511: the list also holds the ids an admin token rotation or recovery moved
   a slot to, and leaves out the revoked ids they moved it from
-  (`Barkpark.Auth.OperatorTokenIds`). Those rows count only while the env list
-  is non-empty, so `armed?/0` still reads the env alone.
+  (`Barkpark.Auth.OperatorTokenIds`). A row counts only while the env id its
+  chain started from is still in the env list, so `armed?/0` still reads the
+  env alone.
   """
   @spec allowlist() :: %{token_ids: [String.t()]}
   def allowlist do

@@ -691,7 +691,9 @@ defmodule BarkparkWeb.MemberController do
   defp reason_text(:revoked), do: "the token is already revoked"
 
   defp reason_text(_),
-    do: "the successor must be live, minted by this token and hold no permission this token lacks"
+    do:
+      "the successor must be live, minted by this token and match its permissions, " <>
+        "workspace and owner"
 
   defp not_found(conn, message) do
     conn
