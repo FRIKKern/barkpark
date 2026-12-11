@@ -250,19 +250,22 @@ run_selftest() {
   _no(){ printf 'FAIL %-32s %s\n' "$1" "${2:-}"; fail=$((fail+1)); }
   bash -n "$_SELF" && _ok "parses" "bash -n clean" || _no "parses" "FAILED"
 
-  # QUIET ARM: pin the complete map of five required contexts in the real tree.
+  # QUIET ARM: pin the complete map of eight required contexts in the real tree.
   # A rename or deletion must fail even if the spec and workflow move together.
   local expected
   expected=$(printf '%s\t%s\n' \
     barkdown-parity.yml 'Barkdown parity gate' \
+    ci.yml 'Web gate' \
     cloud.yml 'Cloud gate' \
+    compose-smoke.yml 'Compose smoke' \
     console-harness.yml 'Console gate' \
     elixir.yml 'Elixir gate' \
+    go-tests.yml 'Go gate' \
     pr-task-gate.yml 'PR references an active task')
   out=$(required_workflows 2>&1); rc=$?
   if [ "$rc" -eq 0 ] && [ "$out" = "$expected" ]; then
-    _ok "QUIET: 5 required workflows" "$(printf '%s' "$out" | tr '\n' ' ')"
-  else _no "QUIET: 5 required workflows" "rc=$rc: $out"; fi
+    _ok "QUIET: 8 required workflows" "$(printf '%s' "$out" | tr '\n' ' ')"
+  else _no "QUIET: 8 required workflows" "rc=$rc: $out"; fi
 
   # RED ARM: a spec naming a context no workflow publishes must REFUSE, not
   # silently skip the context and report a smaller floor. An under-counted floor
@@ -297,7 +300,10 @@ EOF
   # the state that read 22 instead of 26.
   out=$(incomplete_required_runs "$expected" '{"workflow_runs":[
     {"path":".github/workflows/barkdown-parity.yml","status":"queued"},
+    {"path":".github/workflows/ci.yml","status":"completed"},
     {"path":".github/workflows/cloud.yml","status":"completed"},
+    {"path":".github/workflows/compose-smoke.yml","status":"completed"},
+    {"path":".github/workflows/go-tests.yml","status":"completed"},
     {"path":".github/workflows/console-harness.yml","status":"completed"},
     {"path":".github/workflows/elixir.yml","status":"in_progress"},
     {"path":".github/workflows/pr-task-gate.yml","status":"completed"}]}')
@@ -309,7 +315,10 @@ EOF
   # that fires on a healthy head is a control the fleet learns to ignore.
   out=$(incomplete_required_runs "$expected" '{"workflow_runs":[
     {"path":".github/workflows/barkdown-parity.yml","status":"completed"},
+    {"path":".github/workflows/ci.yml","status":"completed"},
     {"path":".github/workflows/cloud.yml","status":"completed"},
+    {"path":".github/workflows/compose-smoke.yml","status":"completed"},
+    {"path":".github/workflows/go-tests.yml","status":"completed"},
     {"path":".github/workflows/console-harness.yml","status":"completed"},
     {"path":".github/workflows/elixir.yml","status":"completed"},
     {"path":".github/workflows/pr-task-gate.yml","status":"completed"}]}')
@@ -322,7 +331,10 @@ EOF
   # above would still pass, while the script refused on nearly every live head.
   out=$(incomplete_required_runs "$expected" '{"workflow_runs":[
     {"path":".github/workflows/barkdown-parity.yml","status":"completed"},
+    {"path":".github/workflows/ci.yml","status":"completed"},
     {"path":".github/workflows/cloud.yml","status":"completed"},
+    {"path":".github/workflows/compose-smoke.yml","status":"completed"},
+    {"path":".github/workflows/go-tests.yml","status":"completed"},
     {"path":".github/workflows/console-harness.yml","status":"completed"},
     {"path":".github/workflows/elixir.yml","status":"completed"},
     {"path":".github/workflows/pr-task-gate.yml","status":"completed"},

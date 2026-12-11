@@ -2471,10 +2471,8 @@ ACK_EX=(--expect-unrendered "Dispatch (changed-path sets)"
         --expect-unrendered "Overflow guard (rendered)"
         --expect-unrendered "Modal CSSOM oracle (rendered)"
         --expect-unrendered "Destroy-vs-primary adjacency (rendered)"
-        --expect-unrendered "Go gate"
         --expect-unrendered "go vet + test"
         --expect-unrendered "Dispatch (Go paths)"
-        --expect-unrendered "Compose smoke"
         --expect-unrendered "Smoke arms (census, green boot, refusal boot — one image build)"
         --expect-unrendered "Dispatch (required-checks inputs)"
         --expect-unrendered "Every workflow job has runs-on+steps or uses"
@@ -2606,14 +2604,14 @@ ACK_EX=(--expect-unrendered "Dispatch (changed-path sets)"
         # ── 2026-09-11 (task-140f66187298e9fe): the three ci.yml names
         # a333e4b58 (#17668) created — the aggregator `web-gate` and its
         # `changes` / `path-escape` leaves — plus shell-harnesses.yml's
-        # `place-directory-install` (#17665). All four postdate the frozen
+        # `place-directory-install` (#17665). All postdate the frozen
         # pair (2026-07-31), so this window can never render them; the ci.yml
-        # three additionally render on a main head ONLY when the diff touches
+        # names additionally render on a main head ONLY when the diff touches
         # a web path (#17668 kept the `push:` arm's paths filter on purpose),
         # so exactly ONE of the 43 main heads after a333e4b58 carries them.
         # DERIVED, not remembered: scripts/required-checks-ack-derive.sh named
-        # exactly these four as MISSING ACK_EX before they were typed here.
-        --expect-unrendered "Web gate"
+        # them as MISSING ACK_EX before they were typed here. `Web gate` itself
+        # moved to ACK_REQUIRED in gh-36530, with `Go gate` and `Compose smoke`.
         --expect-unrendered "Dispatch (web paths)"
         --expect-unrendered "Web path-escape ratchet"
         --expect-unrendered "place-directory install.sh read-back claims"
@@ -2881,20 +2879,25 @@ ACK_EX=(--expect-unrendered "Dispatch (changed-path sets)"
         # them LOST. The rows stay (a name leaves the ledger only once no
         # sampled head can render it); these two lines acknowledge them.
         --expect-unrendered "PR task gate self-test"
-        # ── 2026-12-10 (#36347): supersede-sweep.yml's job `Cancel superseded PR runs`
-        # runs only on pull_request synchronize, so no settled main head renders it.
-        # DERIVED, not remembered: the ACK_EX gap report named exactly this one.
-        --expect-unrendered "Cancel superseded PR runs"
+        # `Cancel superseded PR runs` needs no line here since gh-36530: it sits in
+        # the generator's S7 list, so the frozen pair re-derives its row.
+        # DERIVED, not remembered: required-checks-ack-derive.sh named it EXTRA.
         --expect-unrendered "Re-land advisory (already-landed overlap)")
+# gh-36530: Go gate, Web gate and Compose smoke are required now. None of the
+# three existed when the frozen pair (2026-07-31) was sampled.
 ACK_REQUIRED=(--expect-unrendered "Barkdown parity gate"
+              --expect-unrendered "Compose smoke"
               --expect-unrendered "Elixir gate"
-              --expect-unrendered "PR references an active task")
+              --expect-unrendered "Go gate"
+              --expect-unrendered "PR references an active task"
+              --expect-unrendered "Web gate")
 ACK=("${ACK_REQUIRED[@]}" "${ACK_EX[@]}")
 
 section "14. S1 LOSS — a committed name the sample did not render is refused BY NAME, before the merge can hide it"
 
 if jq -e '[.protection.required_status_checks.checks[].context]
-          | index("Barkdown parity gate") and index("Elixir gate") and index("PR references an active task")' "$SPEC" >/dev/null; then
+          | index("Barkdown parity gate") and index("Compose smoke") and index("Elixir gate")
+            and index("Go gate") and index("PR references an active task") and index("Web gate")' "$SPEC" >/dev/null; then
   ok "the fixture premise holds: the committed spec requires the names the fixture pair fails to render"
 else
   bad "the committed spec no longer requires all the fixture names"
@@ -2904,9 +2907,12 @@ L14_OUT="$(bash "$GEN" "${FIXARGS[@]}" 2>&1)" && L14_RC=0 || L14_RC=$?
 if [ "$L14_RC" -eq 1 ] \
    && grep -q "^S1 LOSS" <<<"$L14_OUT" \
    && grep -q "LOST  Barkdown parity gate" <<<"$L14_OUT" \
+   && grep -q "LOST  Compose smoke" <<<"$L14_OUT" \
    && grep -q "LOST  Elixir gate" <<<"$L14_OUT" \
-   && grep -q "LOST  PR references an active task" <<<"$L14_OUT"; then
-  ok "the unacknowledged run REFUSES (exit 1) and names all three lost contexts"
+   && grep -q "LOST  Go gate" <<<"$L14_OUT" \
+   && grep -q "LOST  PR references an active task" <<<"$L14_OUT" \
+   && grep -q "LOST  Web gate" <<<"$L14_OUT"; then
+  ok "the unacknowledged run REFUSES (exit 1) and names all six lost contexts"
 else
   bad "the loss was not refused (exit $L14_RC): $(grep -E 'LOST|S1 LOSS' <<<"$L14_OUT" | head -3)"
 fi
@@ -2920,9 +2926,9 @@ fi
 
 emit_spec "$TMP/ack-spec.json" bash "$GEN" "${FIXARGS[@]}" "${ACK[@]}" --out "$TMP/ack-spec.json" || true
 if jq -e '[.protection.required_status_checks.checks[].context]
-          == ["Barkdown parity gate","Cloud gate","Console gate","Elixir gate","PR references an active task"]' \
+          == ["Barkdown parity gate","Cloud gate","Compose smoke","Console gate","Elixir gate","Go gate","PR references an active task","Web gate"]' \
      "$TMP/ack-spec.json" >/dev/null 2>&1; then
-  ok "…and per-NAME acknowledgement lets it through, emitting exactly the five contexts"
+  ok "…and per-NAME acknowledgement lets it through, emitting exactly the eight contexts"
 else
   fail_emit "$(why_emit "the acknowledged emit is $(jq -c '[.protection.required_status_checks.checks[].context]' "$TMP/ack-spec.json" 2>&1)")"
 fi
@@ -2955,9 +2961,10 @@ emit_spec "$TMP/overwrite-spec.json" \
   --sha e34031104 --sha f69cfb1f6 --out "$TMP/overwrite-spec.json" || true
 if jq -e '[.protection.required_status_checks.checks[].context]
           | (index("Barkdown parity gate") | not) and (index("Elixir gate") | not)
-            and (index("PR references an active task") | not)' \
+            and (index("PR references an active task") | not) and (index("Go gate") | not)
+            and (index("Web gate") | not) and (index("Compose smoke") | not)' \
      "$TMP/overwrite-spec.json" >/dev/null 2>&1; then
-  ok "the OVERWRITE path drops the three committed names that the merge carries"
+  ok "the OVERWRITE path drops the six committed names that the merge carries"
 else
   fail_emit "$(why_emit "the overwrite specimen did not drop the committed names: $(jq -c '[.protection.required_status_checks.checks[].context]' "$TMP/overwrite-spec.json" 2>&1)")"
 fi
@@ -6133,7 +6140,7 @@ EOF
 RC21_EMIT="$(rc21_emitters "$REPO_ROOT/.github/workflows")"
 RC21_EMIT_LIST="$(cut -f2 <<<"$RC21_EMIT" | sort -u | tr '\n' ',' | sed 's/,$//; s/,/, /g')"
 RC21_MISSING_EMITTER=""
-for g in 'Barkdown parity gate' 'Cloud gate' 'Console gate' 'Elixir gate'; do
+for g in 'Barkdown parity gate' 'Cloud gate' 'Compose smoke' 'Console gate' 'Elixir gate' 'Go gate' 'Web gate'; do
   grep -qxF "$g" <<<"$(cut -f2 <<<"$RC21_EMIT")" || RC21_MISSING_EMITTER="$RC21_MISSING_EMITTER $g"
 done
 if [ -n "$RC21_EMIT" ] && [ -z "$RC21_MISSING_EMITTER" ]; then
@@ -6255,7 +6262,14 @@ rc21_prose_report() {
   want="So $(rc21_num_word "$req_emit") of the $(rc21_num_word "$req_total") required contexts"
   grep -qF -- "$want" <<<"$flat" \
     || printf 'PROSE\t%s\tthe page does not carry this derived sentence: %s of %s required contexts emit the notice\n' "$want" "$req_emit" "$req_total"
-  want="a red one of the $(rc21_num_word "$nonreq_emit") cannot block a merge"
+  # With exactly one non-required emitter (gh-36530 left `Security gate` alone)
+  # the phrase is "a red one cannot block a merge"; "a red one of the one" is
+  # not a sentence anyone would write. Any other count keeps the counted form.
+  if [ "$nonreq_emit" -eq 1 ]; then
+    want="a red one cannot block a merge"
+  else
+    want="a red one of the $(rc21_num_word "$nonreq_emit") cannot block a merge"
+  fi
   grep -qF -- "$want" <<<"$flat" \
     || printf 'PROSE\t%s\tthe page does not carry this derived phrase: %s emitters are not required contexts\n' "$want" "$nonreq_emit"
   want="takes the required set $req_total -> $((req_total + 1))"
@@ -6320,7 +6334,7 @@ else
   rc21_prose_report "$REPO_ROOT/.github/workflows" "$SPEC" "$RC21_PROSE_WRAP" | sed 's/^/       /' >&2
 fi
 RC21_PROSE_MUT="$TMP/rc21-prose-reworded.md"
-sed 's/^So four of the five required contexts/So three of the five required contexts/' \
+sed 's/^So seven of the eight required contexts/So six of the eight required contexts/' \
   "$MERGE_GATES_DOC" > "$RC21_PROSE_MUT"
 RC21_PROSE_MUT_OUT="$(rc21_prose_report "$REPO_ROOT/.github/workflows" "$SPEC" "$RC21_PROSE_MUT")"
 if [ "$(printf '%s\n' "$RC21_PROSE_MUT_OUT" | { grep -c '^PROSE' || true; } | tr -d ' ')" -eq 1 ] \
@@ -6335,7 +6349,7 @@ fi
 # landed, `The fourth` was the last count word beneath the roster that nothing
 # read — the three cardinal phrases above all stayed green through it.
 RC21_ORD_MUT="$TMP/rc21-prose-reordinaled.md"
-sed 's/^The fifth, `PR references an active task`,/The fourth, `PR references an active task`,/' \
+sed 's/^The seventh, `PR references an active task`,/The sixth, `PR references an active task`,/' \
   "$MERGE_GATES_DOC" > "$RC21_ORD_MUT"
 if ! cmp -s "$MERGE_GATES_DOC" "$RC21_ORD_MUT"; then
   ok "…plant confirmed: the ordinal mutation actually edited the scratch page (the arm below is not reading an unmodified copy)"

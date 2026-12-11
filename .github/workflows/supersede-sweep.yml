@@ -17,7 +17,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
-      - name: Sweep Elixir, Cloud, and Console runs
+      - name: Sweep the required-context workflows' runs
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
@@ -62,7 +62,9 @@ jobs:
             fi
           }
 
-          for workflow in elixir.yml cloud.yml console-harness.yml; do
+          # Every workflow here groups PR runs by head SHA, so a push does not
+          # cancel the older head's run on its own (#36347, gh-36530).
+          for workflow in elixir.yml cloud.yml console-harness.yml go-tests.yml ci.yml compose-smoke.yml; do
             for status in queued in_progress pending; do
               # List first so a newly created run cannot be compared with an earlier head read.
               runs=$(retry gh api --paginate --method GET "repos/$REPO/actions/workflows/$workflow/runs" \

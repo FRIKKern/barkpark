@@ -6,7 +6,7 @@ cd "$(dirname "$0")/.."
 fail() { echo "FAIL: $*" >&2; exit 1; }
 group="\${{ github.ref == 'refs/heads/main' && github.sha || format('{0}-{1}', github.ref, github.event.pull_request.head.sha) }}"
 cancel="\${{ github.ref != 'refs/heads/main' }}"
-for workflow in elixir cloud console-harness; do
+for workflow in elixir cloud console-harness go-tests ci compose-smoke; do
   concurrency=$(awk '/^concurrency:/{in_group=1; next} /^[^ ]/{in_group=0} in_group' ".github/workflows/$workflow.yml")
   grep -Fxq "  group: $workflow-$group" <<< "$concurrency" || fail "$workflow concurrency group"
   grep -Fxq "  cancel-in-progress: $cancel" <<< "$concurrency" || fail "$workflow cancel-in-progress"
@@ -35,6 +35,9 @@ gh() {
         "repos/$REPO/actions/workflows/elixir.yml/runs") workflow_id=1 ;;
         "repos/$REPO/actions/workflows/cloud.yml/runs") workflow_id=2 ;;
         "repos/$REPO/actions/workflows/console-harness.yml/runs") workflow_id=3 ;;
+        "repos/$REPO/actions/workflows/go-tests.yml/runs") workflow_id=4 ;;
+        "repos/$REPO/actions/workflows/ci.yml/runs") workflow_id=5 ;;
+        "repos/$REPO/actions/workflows/compose-smoke.yml/runs") workflow_id=6 ;;
         *) return 2 ;;
       esac
       case "${10}" in
@@ -87,9 +90,16 @@ sleep() { :; }
 export -f gh sleep
 bash -c "$sweep"
 
-[[ "$(sed -n 's/^list //p' "$CANCEL_LOG")" == $'11\n12\n13\n21\n22\n23\n31\n32\n33' ]] || fail "expected all three statuses for each workflow"
-echo 'ok - lists queued, in-progress, and pending PR runs in all three workflows'
-stale_runs=$'111\n121\n131\n211\n221\n231\n311\n321\n331'
+want_lists=""; want_stale=""
+for w in 1 2 3 4 5 6; do
+  for st in 1 2 3; do
+    want_lists+="$w$st"$'\n'
+    want_stale+="$w${st}1"$'\n'
+  done
+done
+[[ "$(sed -n 's/^list //p' "$CANCEL_LOG")" == "${want_lists%$'\n'}" ]] || fail "expected all three statuses for each workflow"
+echo 'ok - lists queued, in-progress, and pending PR runs in all six workflows'
+stale_runs=$(printf '%s' "$want_stale" | sort)
 [[ "$(sed -n 's/^cancel //p' "$CANCEL_LOG" | sort -u)" == "$stale_runs" ]] || fail "expected only stale runs from the PR head repository to be cancelled"
 echo 'ok - cancels only superseded runs using the live PR head and head repository'
 [[ "$(grep -Fxc 'cancel 111' "$CANCEL_LOG")" == 2 ]] || fail "expected a retry after a transient cancellation failure"

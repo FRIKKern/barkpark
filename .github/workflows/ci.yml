@@ -42,13 +42,10 @@ name: ci
 #
 # REGISTER THE AGGREGATOR, NEVER THE LEAF. `web-checks` can be legitimately
 # `skipped` (the diff touched no web path), so registering IT would just move
-# the vacuous green from "web/ is absent" to "web/ was untouched". The name to
-# register from this workflow is `Web gate`. That registration is a
-# branch-protection change (the required set goes 4 -> 5, via
-# `scripts/required-checks-floor.sh --acknowledge-growth` and
-# `scripts/required-checks-apply.sh --confirm`) and is deliberately NOT part of
-# this workflow change: this file is mergeable without it, and the aggregator
-# publishes its verdict either way.
+# the vacuous green from "web/ is absent" to "web/ was untouched". The name
+# registered from this workflow is `Web gate`, and it is a REQUIRED context in
+# .github/required-checks.json (gh-36530): a red `Web gate` stops the merge.
+# Lighthouse stays advisory inside it (see the Lighthouse steps).
 #
 # THE PATH SET lives in scripts/web-path-escape-check.sh, not here — that script
 # is also the RATCHET that re-derives web/'s real cross-tree reads from the
@@ -105,19 +102,14 @@ on:
       - ".github/workflows/ci.yml"
 
 concurrency:
-  # main-collapse: harness-ok - publishes no context in
-  # .github/required-checks.json's required set, deploys nothing, watches
-  # nothing (task-829e9fb33d04b516, 2026-12-04: barkpark's main-push backlog
-  # reached 116 queued runs and starved every other repo). Main pushes share
-  # ONE group: at most one running and one pending run; a newer merge evicts
-  # only the pending intermediate, a running main run always completes. Only
-  # PUSHES collapse: a schedule or workflow_dispatch run gets its own group
-  # (run_id), so a merge never evicts a nightly or a hand-started run. The long
-  # form is in scripts/main-run-concurrency-check.sh, THE MAIN-COLLAPSE MARKER.
-  group: ci-${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && 'main' || github.event_name == 'pull_request' && github.ref || github.run_id }}
-  # Cancel superseded PR runs, but NEVER cancel main: fast push cadence
-  # otherwise starves the suite (2026-06-10: 19 consecutive main runs
-  # cancelled, zero completions all day). Queued main runs collapse to one.
+  # REQUIRED CONTEXT (gh-36530): this workflow publishes a context listed in
+  # .github/required-checks.json, so main runs keep one group per push sha and
+  # are never evicted by the next merge (scripts/main-run-concurrency-check.sh
+  # refuses the main-collapse marker here). Each PR head has its own group, so
+  # a re-run of a superseded head cannot evict the current head before it
+  # starts (#36347). supersede-sweep.yml cancels runs for older PR heads.
+  group: ci-${{ github.ref == 'refs/heads/main' && github.sha || format('{0}-{1}', github.ref, github.event.pull_request.head.sha) }}
+  # Cancel competing runs of the same PR head and let main runs complete.
   cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 jobs:
@@ -150,6 +142,17 @@ jobs:
     # `conclusion`: `outcome` is the step's own result before
     # continue-on-error, the one value continue-on-error cannot launder.
     name: Web gate
+    # REQUIRED CONTEXT, SO IT MUST NEVER CONCLUDE `cancelled` (gh-36530;
+    # scripts/required-context-never-cancels-check.sh). When a run is
+    # cancelled, GitHub re-evaluates the job-level `if:` of every running job
+    # and keeps the ones that evaluate true. With `always()` this job keeps
+    # running, its unfinished steps re-evaluate `!cancelled()` and stop, and
+    # the `Decide` step (itself `if: always()`) reads the cancelled outcomes and
+    # fails closed. The merge refusal is then `is failing.`, which names the
+    # step, never `is cancelled.`. This is the shape `Elixir gate` and
+    # `Cloud gate` use; here the aggregator is the job's last step, not a
+    # separate job, because the CI fold made the steps one job.
+    if: always()
     runs-on: ubuntu-latest
     steps:
       # THE DISPATCHER'S CHECKOUT — the PR HEAD, not the merge ref. With no

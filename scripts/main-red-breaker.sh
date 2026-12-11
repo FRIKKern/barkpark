@@ -309,9 +309,11 @@
 #       not continue-on-error-masked, so its step conclusions are truthful.
 # Without one of those, a `success` step conclusion is UNKNOWN, not a pass.
 #
-# This script must never be wired into a required context
-# (required-checks-floor.sh guards the four names; this script's harness asserts
-# it names none of them).
+# This script names no required context (its harness asserts that). It decides
+# one required context: `Compose smoke` became required in gh-36530 with this
+# breaker as its arms' verdict, so a PR whose compose-smoke red matches main's
+# own red (same step, same signature) can merge. Its own red still fails. Do not
+# wire it into another required context without the same written decision.
 #
 # READING MAIN. One REST call for the newest completed push runs on main, one
 # for the chosen run's jobs, one for the failing job's plain-text log.

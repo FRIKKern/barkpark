@@ -279,6 +279,25 @@ else
   cat "$OUT" >&2
 fi
 
+# gh-36530: the eight-context roster. The three new names come from workflows
+# that run on push: main, so they must be WATCHED, never a configuration fault.
+# This fixture sha predates them, so the watch may call them MISSING or
+# NOT_OWED; what it must not do is refuse to classify them (exit 3).
+jq '.required_status_checks.checks += [
+      {"app_id":15368,"context":"Barkdown parity gate"},
+      {"app_id":15368,"context":"Compose smoke"},
+      {"app_id":15368,"context":"Go gate"},
+      {"app_id":15368,"context":"Web gate"}]' \
+  "$FX/protection.json" > "$FX/protection-eight.json"
+rc="$(run_watch f4abf4369 "$FX/f4abf4369.json" "$FX/protection-eight.json")"
+if [ "$rc" != "3" ] && ! grep -q 'CONFIGURATION FAULT' "$OUT" \
+   && grep -qF 'Go gate' "$OUT" && grep -qF 'Web gate' "$OUT" && grep -qF 'Compose smoke' "$OUT"; then
+  ok "the eight-context roster is fully classified: Go gate, Web gate and Compose smoke are watched (exit $rc)"
+else
+  bad "the eight-context roster was not classified (exit $rc)"
+  cat "$OUT" >&2
+fi
+
 rc="$(run_watch 0239dd4ee "$FX/0239dd4ee.json")"
 if [ "$rc" = "0" ]; then ok "0239dd4ee -> PASS (exit 0)"; else bad "0239dd4ee -> expected exit 0, got $rc"; cat "$OUT" >&2; fi
 grep -q "0239dd4ee" "$OUT" && ok "0239dd4ee output names the sha" || bad "0239dd4ee output does not name the sha"
