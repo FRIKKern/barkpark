@@ -117,8 +117,15 @@ ExUnit.start(
 # A formatter gets `:module_finished` for every module, so it can. APPENDED to
 # whatever is already configured (`mix test --formatter …` must keep working);
 # it never replaces the CLI formatter.
+# gh-36528: per-file timings for scripts/elixir-test-partition.sh, without
+# `--slowest` (which serialises the suite). Added only when
+# BARKPARK_TEST_TIMINGS names a file; unset, it is never started.
+timing_formatters =
+  if Barkpark.TestTimingsFormatter.enabled?(), do: [Barkpark.TestTimingsFormatter], else: []
+
 ExUnit.configure(
-  formatters: ExUnit.configuration()[:formatters] ++ [Barkpark.BootModeLeakFormatter]
+  formatters:
+    ExUnit.configuration()[:formatters] ++ [Barkpark.BootModeLeakFormatter | timing_formatters]
 )
 
 # Mix's --only rejects a fully excluded suite. ExUnit's total includes skipped
