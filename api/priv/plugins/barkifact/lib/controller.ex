@@ -4,7 +4,7 @@ defmodule Barkpark.Plugins.Barkifact.Controller do
   alias Barkpark.{Auth, Tenancy}
   alias Barkpark.Auth.ApiToken
   alias Barkpark.Content.LiveWriteGate
-  alias Barkpark.Plugins.Barkifact.{DeleteConfirmation, Files, Input, Store}
+  alias Barkpark.Plugins.Barkifact.{DeleteConfirmation, Files, Input, RevisionFile, Store}
   alias Barkpark.Plugins.Enablement
   alias Barkpark.Tenancy.Auth, as: TenancyAuth
   alias Barkpark.Tenancy.Dataset
@@ -121,6 +121,21 @@ defmodule Barkpark.Plugins.Barkifact.Controller do
       untrusted(conn, %{files: files_metadata(doc)})
     else
       {:error, reason} -> reply_error(conn, reason)
+    end
+  end
+
+  def revision_file(conn, %{"id" => id, "rev" => rev, "path" => path}) do
+    scope = conn.assigns.barkifact_scope
+    path = Enum.join(path, "/")
+
+    with true <- Input.valid_path?(path),
+         {:ok, content} <- Store.revision_content(scope, id, rev),
+         %{} = file <- file_at(content, path),
+         {:ok, streamed} <- RevisionFile.send(conn, file, scope) do
+      streamed
+    else
+      {:error, reason} -> reply_error(conn, reason)
+      _ -> reply_error(conn, :not_found)
     end
   end
 
@@ -243,14 +258,17 @@ defmodule Barkpark.Plugins.Barkifact.Controller do
     end
   end
 
-  defp untrusted(conn, payload) do
-    # MCP may truncate a long result. Put the data label before any page text.
-    json(
-      conn,
-      Jason.OrderedObject.new(
-        [untrusted: true, notice: @untrusted_notice] ++ Map.to_list(payload)
-      )
-    )
+  defp file_at(content, "index.html"), do: Input.index_file(content)
+
+  defp file_at(content, path),
+    do: Enum.find(Input.additional_files(content), &(&1["path"] == path))
+
+  defp untrusted(conn, payload), do: json(conn, untrusted_body(payload))
+
+  @doc false
+  # MCP may truncate a long result. Put the data label before any page text.
+  def untrusted_body(payload) do
+    Jason.OrderedObject.new([untrusted: true, notice: @untrusted_notice] ++ Map.to_list(payload))
   end
 
   defp respond(conn, result, status \\ :ok)
