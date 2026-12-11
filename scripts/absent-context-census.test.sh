@@ -327,6 +327,24 @@ if [ "$RC" = "1" ] && grep -qE '^ +class +NAME_NOT_IN_RUN$' <<<"$OUT" && ! grep 
 else
   bad "2.2c expected NAME_NOT_IN_RUN at exit 1; got $RC"; printf '%s\n' "$OUT" | sed 's/^/       /' >&2
 fi
+# The live shape of a real NO_RUN: the head's check suites exist and carry its
+# OTHER workflows, one with a look-alike name; the victim's run sits on another
+# commit. The second read must match the workflow path exactly, on this sha.
+D3d="$(derive no-run-suites-neighbours)"
+OTHER_SHA="bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+cp "$D3/checkruns-$SHA.json" "$D3/runs-$SHA.json" "$D3d/"
+jq -n --arg p "${VICTIM_PATH%.yml}-nightly.yml" --argjson id "$((VICTIM_RUN + 7))" \
+  '{workflow_runs: [{id: $id, path: $p, status: "in_progress", run_attempt: 1, created_at: "2026-08-06T23:00:00Z", conclusion: null}]}' \
+  > "$D3d/suite-runs-$SHA.json"
+jq -n --arg p "$VICTIM_PATH" --argjson id "$VICTIM_RUN" \
+  '{workflow_runs: [{id: $id, path: $p, status: "in_progress", run_attempt: 1, created_at: "2026-08-06T23:00:00Z", conclusion: null}]}' \
+  > "$D3d/suite-runs-$OTHER_SHA.json"
+OUT="$(run_census "$D3d")"; RC=$?
+if [ "$RC" = "1" ] && grep -qE '^ +class +NO_RUN$' <<<"$OUT" && ! grep -q 'the head_sha run search omitted' <<<"$OUT"; then
+  ok "2.2d check suites carrying only a look-alike workflow, with the victim's run on another sha, leave NO_RUN standing (exit 1)"
+else
+  bad "2.2d expected NO_RUN at exit 1 and no omission note; got $RC"; printf '%s\n' "$OUT" | sed 's/^/       /' >&2
+fi
 
 # Review fix. THE DOMINANT LIVE CLASS, and it used to have no name. The first
 # real run of this census found ten absent contexts and three of them were a
