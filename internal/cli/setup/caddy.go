@@ -30,6 +30,14 @@ type CaddyOpts struct {
 	// traffic reaches the box before the health gate anyway. The caller OWNS the
 	// promise that a later restart happens before the box serves.
 	SkipAppRestart bool
+	// SandboxCertPath and SandboxKeyPath, when both are set, add the Barkifact
+	// sandbox host block (caddyfile.RenderSandboxHost) for *.media.<fqdn> and
+	// media.<fqdn>, the family the app derives from PHX_HOST. They name a
+	// wildcard certificate for those two names, issued over DNS-01 outside
+	// Caddy. Unset (the default), the Caddyfile is unchanged: no sandbox host
+	// is served until DNS and that certificate exist.
+	SandboxCertPath string
+	SandboxKeyPath  string
 }
 
 // fqdn renders the full public hostname Caddy fronts: "<name>.<domain>".
@@ -55,6 +63,10 @@ const caddyfileTemplate = `# Managed by bp setup (cloud-4) — barkpark.cloud au
 {{.FQDN}} {
 	reverse_proxy localhost:{{.AppPort}}
 {{.Maintenance}}}
+{{- if .Sandbox}}
+
+{{.Sandbox}}
+{{- end}}
 `
 
 // caddyfileData is the template binding — the FQDN, the app port, and the
@@ -64,6 +76,7 @@ type caddyfileData struct {
 	FQDN        string
 	AppPort     int
 	Maintenance string
+	Sandbox     string // the sandbox host block, or "" when it is off
 }
 
 // renderCaddyfile renders the Caddyfile bytes for opts. It is pure (no I/O), so
@@ -80,6 +93,19 @@ func renderCaddyfile(opts CaddyOpts) (string, error) {
 	if opts.AppPort <= 0 {
 		return "", fmt.Errorf("renderCaddyfile: AppPort must be a positive port (e.g. 4000), got %d", opts.AppPort)
 	}
+	var sandbox string
+	if opts.SandboxCertPath != "" || opts.SandboxKeyPath != "" {
+		block, err := caddyfile.RenderSandboxHost(caddyfile.SandboxHost{
+			Suffix:   "media." + opts.fqdn(),
+			Upstream: fmt.Sprintf("localhost:%d", opts.AppPort),
+			CertPath: opts.SandboxCertPath,
+			KeyPath:  opts.SandboxKeyPath,
+		})
+		if err != nil {
+			return "", fmt.Errorf("renderCaddyfile: %w", err)
+		}
+		sandbox = strings.TrimSuffix(block, "\n")
+	}
 	tmpl, err := template.New("caddyfile").Parse(caddyfileTemplate)
 	if err != nil {
 		return "", fmt.Errorf("renderCaddyfile: parse template: %w", err)
@@ -89,6 +115,7 @@ func renderCaddyfile(opts CaddyOpts) (string, error) {
 		FQDN:        opts.fqdn(),
 		AppPort:     opts.AppPort,
 		Maintenance: caddyfile.MaintenanceHandler("\t"),
+		Sandbox:     sandbox,
 	}
 	if err := tmpl.Execute(&buf, data); err != nil {
 		return "", fmt.Errorf("renderCaddyfile: execute template: %w", err)

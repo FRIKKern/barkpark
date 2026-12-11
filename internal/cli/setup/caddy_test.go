@@ -327,3 +327,45 @@ func TestCaddyInstallFunc_OneInstallerEverywhere(t *testing.T) {
 		t.Error("deploy/azure-base-install.sh does not carry a byte-identical install_caddy_pkg block — copy it from deploy.sh")
 	}
 }
+
+// The Barkifact sandbox host block is opt-in: unset, the golden above holds
+// byte for byte; set, the block for media.<fqdn> follows the Studio block.
+func TestRenderCaddyfile_SandboxHostOptIn(t *testing.T) {
+	plain, err := renderCaddyfile(acmeOpts())
+	if err != nil {
+		t.Fatal(err)
+	}
+	opts := acmeOpts()
+	opts.SandboxCertPath = "/etc/caddy/barkifact/fullchain.pem"
+	opts.SandboxKeyPath = "/etc/caddy/barkifact/privkey.pem"
+	got, err := renderCaddyfile(opts)
+	if err != nil {
+		t.Fatalf("renderCaddyfile with a sandbox cert: %v", err)
+	}
+	block, err := caddyfile.RenderSandboxHost(caddyfile.SandboxHost{
+		Suffix:   "media.acme.barkpark.cloud",
+		Upstream: "localhost:4000",
+		CertPath: opts.SandboxCertPath,
+		KeyPath:  opts.SandboxKeyPath,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := plain + "\n" + block; got != want {
+		t.Fatalf("want the Studio block, a blank line, then the sandbox block:\n--- got ---\n%s\n--- want ---\n%s", got, want)
+	}
+	if !strings.Contains(got, "*.media.acme.barkpark.cloud, media.acme.barkpark.cloud {") {
+		t.Errorf("sandbox block is not keyed on media.<fqdn>:\n%s", got)
+	}
+
+	// Half a pair is a mistake, not "off": refuse it rather than render a
+	// block that can't load a certificate.
+	for name, half := range map[string]CaddyOpts{
+		"cert only": {Name: "acme", Domain: "barkpark.cloud", AppPort: 4000, SandboxCertPath: "/c.pem"},
+		"key only":  {Name: "acme", Domain: "barkpark.cloud", AppPort: 4000, SandboxKeyPath: "/k.pem"},
+	} {
+		if out, err := renderCaddyfile(half); err == nil {
+			t.Errorf("%s: rendered instead of refusing:\n%s", name, out)
+		}
+	}
+}
