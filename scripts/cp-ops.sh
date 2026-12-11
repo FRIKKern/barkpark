@@ -15,7 +15,8 @@
 # choice list and the secrets/inputs plumbing; it passes everything as step
 # env, unchanged names: DEPLOY_SSH_KEY CP_HOST GUERRILLA_HOST TEAM NEEDLE
 # BOX_IP ARTIFACT_REPO ARTIFACT_REF UNIT FILE_PATH, and the operation as $1.
-# PLATFORM_ADMIN_USER_IDS (a secret, cp-set-platform-admin-ids) came later.
+# PLATFORM_ADMIN_USER_IDS (a secret, cp-set-platform-admin-ids) came later,
+# and MIN_VERSION (fleet-bundle-import-inventory, optional) after it.
 # Every arm below is the workflow's text moved VERBATIM (the YAML scalar after
 # folding, byte for byte): same validation, same ssh argv, same quoting, same
 # runner-side vs remote-side expansion sites.
@@ -142,6 +143,39 @@ inv_report() {
     exit 1
   fi
   exit "$rc"
+}
+# fbi_versions OUT — fleet-bundle-import-inventory's version summary, from the
+# CP's `box=<id8> version=<v|unknown>` lines in OUT; nothing when OUT has no
+# `instances=` summary (a CP failure is not a fleet of zero). Prints
+#   min_version=<lowest|unknown> reachable=<N> version_unknown=<N> versions=<v>:<N>,…|none
+# and, when MIN_VERSION is set (shape-checked by the arm),
+#   at_or_above=<N>/<reachable> wanted=<MIN_VERSION> below=<id8>,…|none
+# Versions order by four numeric segments, a missing fourth as 0. A box line
+# of any other shape counts as version_unknown.
+fbi_versions() {
+  grep -Eq '^instances=[0-9]+ ' "$1" || return 0
+  LC_ALL=C awk -v want="${MIN_VERSION:-}" '
+    function key(v,  p, n, i, k) {
+      n = split(v, p, "."); k = ""
+      for (i = 1; i <= 4; i++) k = k sprintf("%09d", (i <= n ? p[i] + 0 : 0))
+      return k
+    }
+    !/^box=/ { next }
+    {
+      id = substr($1, 5); v = (NF == 2 && substr($2, 1, 8) == "version=") ? substr($2, 9) : ""
+      if (id !~ /^([a-z0-9-]+|[?])$/ || length(id) > 8 || v !~ /^[0-9]+[.][0-9]+[.][0-9]+([.][0-9]+)?$/) { u++; next }
+      r++; k = key(v)
+      if (!(v in c)) { d[++nd] = v; kv[v] = k }
+      c[v]++
+      if (want != "") { if (k < key(want)) bl = bl (bl == "" ? "" : ",") id; else ok++ }
+    }
+    END {
+      for (i = 1; i <= nd; i++) for (j = i + 1; j <= nd; j++)
+        if (kv[d[j]] < kv[d[i]] || (kv[d[j]] == kv[d[i]] && d[j] < d[i])) { t = d[i]; d[i] = d[j]; d[j] = t }
+      vs = ""; for (i = 1; i <= nd; i++) vs = vs (i > 1 ? "," : "") d[i] ":" c[d[i]]
+      printf "min_version=%s reachable=%d version_unknown=%d versions=%s\n", (nd ? d[1] : "unknown"), r, u, (nd ? vs : "none")
+      if (want != "") printf "at_or_above=%d/%d wanted=%s below=%s\n", ok, r, want, (bl == "" ? "none" : bl)
+    }' "$1"
 }
 # oti_fleet_arm — fleet-list-cloud-admin-token and its -plan twin, ONE body;
 # OTI_MODE (write|plan) is set by the arm, never by an input.
@@ -278,19 +312,30 @@ case "$OP" in
     # It prints one fixed-shape line per live instance, never skipping one —
     #   instance=<id> allow_bundle_import=<true|false|unknown> import_calls_14d=<N|unknown> journal_oldest=<YYYY-MM-DD|unknown> …
     # The row ends with host_turns_app_tokens_14d and host_turns_14d.
-    # The CP body lists every field. The summary starts with
-    # `instances=<N> true=<N> unknown=<N> …`. No IP, hostname, env value,
+    # The CP body lists every field. After each row,
+    #   box=<id8> version=<A.B.C[.D]|unknown>
+    # the version the box's running unit reports on its own /v1/version. The
+    # summary starts with `instances=<N> true=<N> unknown=<N> …`; then this
+    # arm adds fbi_versions' min_version= line, and with the optional input
+    # MIN_VERSION (A.B.C or A.B.C.D, checked here before any ssh; it never
+    # leaves the runner) its at_or_above= line. No IP, hostname, env value,
     # token or path. Its stdout and stderr then go through the SAME per-line
     # secret guard as guerrilla-operator-inventory (inv_report above).
     #
     # TIME CAP: each box ssh runs under `timeout` on the CP and the fan-out
     # has a budget there; this whole hop is capped here as well.
+    MIN_VERSION="${MIN_VERSION:-}"
+    [ -z "$MIN_VERSION" ] || [[ "$MIN_VERSION" =~ ^[0-9]{1,6}\.[0-9]{1,6}\.[0-9]{1,6}(\.[0-9]{1,6})?$ ]] \
+      || { echo "min_version must be A.B.C or A.B.C.D (digits only)"; exit 1; }
     INV_DIR="$(mktemp -d)"
     trap 'rm -rf "$INV_DIR"' EXIT
     inv_rc=0
     # shellcheck disable=SC2016,SC2086 # $(cat) expands on the CP; $SSH splits into its argv, as in every arm
     timeout -k 30 1800 $SSH "root@${CP_HOST}" 'bash -c "$(cat)" fleet-bundle-import-inventory' \
       < scripts/cp-ops-fleet-bundle-import.remote.sh > "$INV_DIR/out" 2> "$INV_DIR/err" || inv_rc=$?
+    fbi_versions "$INV_DIR/out" > "$INV_DIR/ver" \
+      || { echo "fleet-bundle-import-inventory: VERSION-SUMMARY-FAILED" > "$INV_DIR/ver"; [ "$inv_rc" != 0 ] || inv_rc=1; }
+    cat "$INV_DIR/ver" >> "$INV_DIR/out"; rm -f "$INV_DIR/ver"
     inv_report "$INV_DIR" "$inv_rc"
     ;;
   fleet-operator-route-usage)

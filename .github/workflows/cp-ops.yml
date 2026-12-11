@@ -58,6 +58,9 @@ on:
       file_path:
         description: "box-file-tail: file under /var/log/barkpark-builder/ to tail (200 lines)"
         required: false
+      min_version:
+        description: "fleet-bundle-import-inventory: optional A.B.C or A.B.C.D; also prints at_or_above=<n>/<reachable> and the boxes below it"
+        required: false
 
 jobs:
   run:
@@ -89,6 +92,7 @@ jobs:
           ARTIFACT_REF: ${{ inputs.artifact_ref }}
           UNIT: ${{ inputs.unit }}
           FILE_PATH: ${{ inputs.file_path }}
+          MIN_VERSION: ${{ inputs.min_version }}
           # cp-set-platform-admin-ids: the value it copies to the control plane's
           # env file. Step env, so GitHub masks it in the log; the arm sends it
           # over ssh stdin and never prints it.

@@ -311,6 +311,9 @@ all_cases() {
   run_case box-unit-repair/bad-unit box-unit-repair BOX_IP=10.0.0.7 'UNIT=caddy;id'
   run_case box-migrate/ok box-migrate BOX_IP=10.0.0.7
   run_case fleet-bundle-import-inventory/ok fleet-bundle-import-inventory NEEDLE='$(ignored)' BOX_IP='10.0.0.7;id' UNIT='x;id'
+  run_case fleet-bundle-import-inventory/min-version fleet-bundle-import-inventory MIN_VERSION=0.2.42.100 \
+    'CP_OPS_STUB_EMIT_ESC=box=0a1b2c3d version=0.2.42.100\nbox=1b2c3d4e version=0.2.42.94\nbox=2c3d4e5f version=unknown\ninstances=3 true=0 unknown=0 email_arm=0 email_arm_and_signup=0 token_ids_armed=0 host_turns_app_tokens=0 host_turns=0'
+  run_case fleet-bundle-import-inventory/bad-min-version fleet-bundle-import-inventory 'MIN_VERSION=0.2.42;id'
   run_case fleet-list-cloud-admin-token/ok fleet-list-cloud-admin-token NEEDLE='$(ignored)' BOX_IP='10.0.0.7;id' UNIT='x;id'
   run_case fleet-list-cloud-admin-token/guerrilla-refused fleet-list-cloud-admin-token CP_OPS_STUB_OTI_G=refused:no-unique-row CP_OPS_STUB_OTI_GO=2
   run_case fleet-list-cloud-admin-token-plan/ok fleet-list-cloud-admin-token-plan NEEDLE='$(ignored)' BOX_IP='10.0.0.7;id' UNIT='x;id' CP_OPS_STUB_OTI_GO=3
@@ -1325,6 +1328,12 @@ fi
 #    off, signup off but an OIDC org set at boot, not armed, entries holding
 #    bytes outside printable ASCII counted, an environ that cannot be read
 #    (unknown, all three), and a flag value holding a newline (false).
+# F14 the running version: each box's own /v1/version over 127.0.0.1 on its
+#    unit's PORT, the lowest of two running units, unknown on any unit that
+#    gives none; the CP's box= line; the runner's min_version= line and, with
+#    MIN_VERSION, at_or_above= and the 8-character ids below it, ordered by
+#    numeric segment (0.2.42.94 < 0.2.42.100); a bad MIN_VERSION is refused
+#    before any ssh; every new line passes the real guard verbatim.
 FBI_REMOTE="${CP_OPS_FBI_REMOTE:-scripts/cp-ops-fleet-bundle-import.remote.sh}"
 case "$FBI_REMOTE" in /*) ;; *) FBI_REMOTE="$ROOT/$FBI_REMOTE" ;; esac   # the runs below cd away
 FBI="$WORK/fbi"
@@ -1367,7 +1376,9 @@ case "$(cat "$b/mode" 2>/dev/null)" in
   hang) cat > /dev/null; exit 124 ;;
   garbage) cat > /dev/null; printf '%s\n' "fbi-flag=true $host" 'fbi-calls=7' 'fbi-oldest=2026-11-02' 'fbi-end' 'extra' ;;
   badcalls) cat > /dev/null; printf '%s\n' 'fbi-flag=true' 'fbi-calls=7x' 'fbi-oldest=2026-11-02' 'fbi-withtok=unlogged' 'fbi-opown=1' \
-               'fbi-arm=yes' 'fbi-np=0' 'fbi-signup=yes' 'fbi-ids=yes' 'fbi-host-turns=2' 'fbi-host-turns-all=3' 'fbi-end' ;;
+               'fbi-arm=yes' 'fbi-np=0' 'fbi-signup=yes' 'fbi-ids=yes' 'fbi-host-turns=2' 'fbi-host-turns-all=3' 'fbi-version=0.2.42.100' 'fbi-end' ;;
+  badversion) cat > /dev/null; printf '%s\n' 'fbi-flag=true' 'fbi-calls=7' 'fbi-oldest=2026-11-02' 'fbi-withtok=unlogged' 'fbi-opown=1' \
+               'fbi-arm=yes' 'fbi-np=0' 'fbi-signup=yes' 'fbi-ids=yes' 'fbi-host-turns=2' 'fbi-host-turns-all=3' 'fbi-version=0.2.42.100-rc1' 'fbi-end' ;;
   ok) env -i PATH="$FBI/boxbin:$PATH" HOME="$b" LC_ALL=C FBI="$FBI" FBI_BOX="$b" CP_OPS_INV_ROOT="$b/root" \
         bash -c "$(cat)" fleet-box ;;
   *) cat > /dev/null; echo "ssh: no fixture for this host" >> "$FBI/violations"; exit 255 ;;
@@ -1392,6 +1403,18 @@ case " $* " in
 esac
 SEOF
 printf '#!/usr/bin/env bash\necho "docker $*" >> "$FBI/violations"; exit 9\n' > "$FBI/boxbin/docker"
+# curl: exactly fbi_ro_get's GET of /v1/version on 127.0.0.1; answers the
+# box's http.<port> file, else connection refused (7). Any other argv is a
+# violation.
+cat > "$FBI/boxbin/curl" <<'SEOF'
+#!/usr/bin/env bash
+echo "$*" >> "$FBI/curl.log"
+[ "$#" = 4 ] && [ "$1 $2 $3" = "-fsS --max-time 5" ] && [[ "$4" =~ ^http://127[.]0[.]0[.]1:([0-9]+)/v1/version$ ]] \
+  || { echo "curl $*" >> "$FBI/violations"; exit 9; }
+f="$FBI_BOX/http.${BASH_REMATCH[1]}"
+[ -f "$f" ] || exit 7
+cat "$f"
+SEOF
 cat > "$FBI/boxbin/sudo" <<'SEOF'
 #!/usr/bin/env bash
 [ "$1 $2" = "-u postgres" ] || { echo "sudo $*" >> "$FBI/violations"; exit 9; }
@@ -1561,6 +1584,12 @@ echo 0 > "$B/chat.total"
 B="$FBI/boxes/192.0.2.20"
 echo n/a > "$B/chat.schema"
 echo present > "$FBI/boxes/192.0.2.14/chat.schema"
+# Versions, from each running unit's /v1/version on its PORT (unset: 4000).
+# Box 4 runs on PORT=4000 with nothing answering: unknown.
+printf '{"commit":"fixturesha1","version":"0.2.42.100"}' > "$FBI/boxes/192.0.2.11/http.4000"
+printf '{"version":"0.2.42.94","commit":"fixturesha2"}' > "$FBI/boxes/192.0.2.12/http.4000"
+printf '{"commit":"fixturesha9","version":"0.2.42.100"}' > "$FBI/boxes/192.0.2.19/http.4000"
+printf '{"commit":"unknown","version":"0.2.43"}' > "$FBI/boxes/192.0.2.20/http.4000"
 cat > "$FBI/registry.all" <<'REOF'
 cp-ops-box aaaaaaaa-0000-4000-8000-000000000001 192.0.2.11
 cp-ops-box aaaaaaaa-0000-4000-8000-000000000002 192.0.2.12
@@ -1587,15 +1616,25 @@ f_rc=0; f_out=$(fbi_run) || f_rc=$?
 U3='operator_email_arm=unknown operator_email_nonprintable=unknown signup_open=unknown operator_token_ids_armed=unknown host_turns_app_tokens_14d=unknown host_turns_14d=unknown'
 U6="imports_with_api_tokens_14d=unknown imported_operator_owned_tokens=unknown $U3"
 FBI_WANT="instance=aaaaaaaa-0000-4000-8000-000000000001 allow_bundle_import=true import_calls_14d=3 journal_oldest=2026-11-02 imports_with_api_tokens_14d=unlogged imported_operator_owned_tokens=1 operator_email_arm=yes operator_email_nonprintable=0 signup_open=yes operator_token_ids_armed=yes host_turns_app_tokens_14d=2 host_turns_14d=3
+box=aaaaaaaa version=0.2.42.100
 instance=aaaaaaaa-0000-4000-8000-000000000002 allow_bundle_import=false import_calls_14d=0 journal_oldest=2026-11-20 imports_with_api_tokens_14d=n/a imported_operator_owned_tokens=n/a operator_email_arm=no operator_email_nonprintable=0 signup_open=yes operator_token_ids_armed=no host_turns_app_tokens_14d=unknown host_turns_14d=unknown
+box=aaaaaaaa version=0.2.42.94
 instance=aaaaaaaa-0000-4000-8000-000000000003 allow_bundle_import=unknown import_calls_14d=unknown journal_oldest=unknown $U6
+box=aaaaaaaa version=unknown
 instance=aaaaaaaa-0000-4000-8000-000000000004 allow_bundle_import=unknown import_calls_14d=1 journal_oldest=2026-11-02 imports_with_api_tokens_14d=unlogged imported_operator_owned_tokens=unknown operator_email_arm=no operator_email_nonprintable=0 signup_open=yes operator_token_ids_armed=no host_turns_app_tokens_14d=unknown host_turns_14d=unknown
+box=aaaaaaaa version=unknown
 instance=aaaaaaaa-0000-4000-8000-000000000005 allow_bundle_import=unknown import_calls_14d=unknown journal_oldest=unknown $U6
+box=aaaaaaaa version=unknown
 instance=? allow_bundle_import=unknown import_calls_14d=0 journal_oldest=2026-11-02 imports_with_api_tokens_14d=0 imported_operator_owned_tokens=unknown $U3
+box=? version=unknown
 instance=aaaaaaaa-0000-4000-8000-000000000007 allow_bundle_import=unknown import_calls_14d=unknown journal_oldest=unknown $U6
+box=aaaaaaaa version=unknown
 instance=aaaaaaaa-0000-4000-8000-000000000008 allow_bundle_import=unknown import_calls_14d=unknown journal_oldest=unknown $U6
+box=aaaaaaaa version=unknown
 instance=aaaaaaaa-0000-4000-8000-000000000009 allow_bundle_import=false import_calls_14d=1 journal_oldest=2026-11-02 imports_with_api_tokens_14d=unlogged imported_operator_owned_tokens=0 operator_email_arm=yes operator_email_nonprintable=0 signup_open=no operator_token_ids_armed=no host_turns_app_tokens_14d=0 host_turns_14d=0
+box=aaaaaaaa version=0.2.42.100
 instance=aaaaaaaa-0000-4000-8000-000000000010 allow_bundle_import=true import_calls_14d=0 journal_oldest=2026-11-02 imports_with_api_tokens_14d=0 imported_operator_owned_tokens=unknown operator_email_arm=yes operator_email_nonprintable=0 signup_open=yes operator_token_ids_armed=no host_turns_app_tokens_14d=n/a host_turns_14d=n/a
+box=aaaaaaaa version=0.2.43
 instances=10 true=2 unknown=6 email_arm=3 email_arm_and_signup=2 token_ids_armed=1 host_turns_app_tokens=2 host_turns=3"
 if [ "$f_rc" = 0 ] && [ "$f_out" = "$FBI_WANT" ]; then
   pass "F1 10 live rows -> 10 golden rows (true, false, unreachable, unparseable .env, garbage answer, bad id, ssh-option host, hang, false-with-a-200 and signup off, true-with-an-unstamped-operator-token) + summary, exit 0"
@@ -1604,10 +1643,17 @@ else
   diff -u <(printf '%s\n' "$FBI_WANT") <(printf '%s\n' "$f_out") | head -30 || true
 fi
 ROW_RE='^instance=([a-z0-9-]{1,63}|\?) allow_bundle_import=(true|false|unknown) import_calls_14d=([0-9]+|unknown) journal_oldest=([0-9]{4}-[0-9]{2}-[0-9]{2}|unknown) imports_with_api_tokens_14d=([0-9]+|unlogged|unknown|n/a) imported_operator_owned_tokens=([0-9]+|unknown|n/a) operator_email_arm=(yes|no|unknown) operator_email_nonprintable=([0-9]+|unknown) signup_open=(yes|no|unknown) operator_token_ids_armed=(yes|no|unknown) host_turns_app_tokens_14d=([0-9]+|unknown|n/a) host_turns_14d=([0-9]+|unknown|n/a)$'
-if [ "$(grep -Ecvx "$ROW_RE|instances=[0-9]+ true=[0-9]+ unknown=[0-9]+ email_arm=[0-9]+ email_arm_and_signup=[0-9]+ token_ids_armed=[0-9]+ host_turns_app_tokens=[0-9]+ host_turns=[0-9]+" <<< "$f_out")" = 0 ]; then
-  pass "F1 every line is the fixed row shape or the summary"
+BOX_RE='^box=([a-z0-9-]{1,8}|\?) version=([0-9]+\.[0-9]+\.[0-9]+(\.[0-9]+)?|unknown)$'
+if [ "$(grep -Ecvx "$ROW_RE|$BOX_RE|instances=[0-9]+ true=[0-9]+ unknown=[0-9]+ email_arm=[0-9]+ email_arm_and_signup=[0-9]+ token_ids_armed=[0-9]+ host_turns_app_tokens=[0-9]+ host_turns=[0-9]+" <<< "$f_out")" = 0 ]; then
+  pass "F1 every line is the fixed row shape, its box= version line or the summary"
 else
-  fail "F1 a line is neither the row shape nor the summary"
+  fail "F1 a line is neither the row shape, a box= line nor the summary"
+fi
+if [ "$(grep -c '^instance=' <<< "$f_out")" = 10 ] && [ "$(grep -c '^box=' <<< "$f_out")" = 10 ] \
+   && [ "$(grep -A1 '^instance=' <<< "$f_out" | grep -c '^box=')" = 10 ]; then
+  pass "F1 each instance row is followed by exactly one box= version line"
+else
+  fail "F1 the box= lines do not pair one-to-one with the instance rows"
 fi
 if grep -q '^instance=aaaaaaaa-0000-4000-8000-000000000001 allow_bundle_import=true import_calls_14d=3 ' <<< "$f_out"; then
   pass "F1 the stub journal counts 3 import requests (a trailing slash included; GET, /import/extra, playground, no request_id and a trailing word not)"
@@ -1616,7 +1662,7 @@ else
 fi
 leak=""
 for s in fixture-token-ids-canary "$CANARY_ENV" "$CANARY_EMAIL" "$CANARY_TOKEN_ID" "$CANARY_LABEL" cafecafe example.invalid Ops 192.0.2 box-3 ProxyCommand /opt/barkpark /root barkpark_indx fixtureacme AAA1 \
-         a1b2c3d4e5f6 0123456789abcdef postgres 11111111-0000 22222222-0000 33333333-0000; do
+         a1b2c3d4e5f6 0123456789abcdef postgres 11111111-0000 22222222-0000 33333333-0000 fixturesha commit 127.0.0.1; do
   case "$f_out" in *"$s"*) leak="$leak $s" ;; esac
 done
 if [ -z "$leak" ]; then
@@ -1645,19 +1691,30 @@ sed -n '/^# ── the box body/,/^# ── the CP side/p' "$FBI_REMOTE" > "$WOR
 # `>` that is not >/dev/null, >&2 or SQL's json -> / ->> is a write.
 FBI_WRITE_RE='(^|[^a-z_])(rm|mv|cp|tee|dd|install|mkdir|touch|chmod|chown|kill|psql|sudo|docker|curl|sed -i)( |$)|systemctl (start|stop|restart|reload|enable|disable|kill)|(^|[^A-Za-z_])(INSERT|UPDATE|DELETE|ALTER|DROP|CREATE|TRUNCATE|GRANT|COPY)([^A-Za-z_]|$)'
 fbi_writes() { # fbi_writes FILE — hit count over FILE's code, fbi_ro_sql excluded
-  grep -v '^ *#' "$1" | sed '/^fbi_ro_sql() {$/,/^}$/d' \
+  grep -v '^ *#' "$1" | sed -e '/^fbi_ro_sql() {$/,/^}$/d' -e '/^fbi_ro_get() {$/,/^}$/d' \
     | sed -e 's#[0-9]*>/dev/null##g' -e 's#>&2##g' -e 's#->>##g' -e 's#->##g' > "$1.code" || true
   grep -Ec "$FBI_WRITE_RE|>" "$1.code" || true
 }
 nw=$(fbi_writes "$WORK/fbi-box.sh")
-printf '%s\n' 'fbi_x() {' '  systemctl restart barkpark' '  echo x > "$R/opt/barkpark/.env"' "  echo 'UPDATE api_tokens SET x = 1;' | fbi_ro_sql db" '}' > "$WORK/fbi-box.planted"
+printf '%s\n' 'fbi_x() {' '  systemctl restart barkpark' '  echo x > "$R/opt/barkpark/.env"' "  echo 'UPDATE api_tokens SET x = 1;' | fbi_ro_sql db" \
+  '  curl -fsS -X POST "http://127.0.0.1:4000/v1/internal/retire-sse"' '}' > "$WORK/fbi-box.planted"
 np=$(fbi_writes "$WORK/fbi-box.planted")
 sed -n '/^fbi_ro_sql() {$/,/^}$/p' "$WORK/fbi-box.sh" > "$WORK/fbi-ro.sh"
-if [ "$(grep -c '^fbi_box() {$' "$WORK/fbi-box.sh.code")" = 1 ] && [ "$nw" = 0 ] && [ "$np" = 3 ] \
-   && grep -q 'BEGIN READ ONLY;' "$WORK/fbi-ro.sh" && grep -q 'default_transaction_read_only=on' "$WORK/fbi-ro.sh"; then
-  pass "F3 the box functions carry no write verb, no SQL write and no file redirect; fbi_ro_sql pins BEGIN READ ONLY + a read-only session (control: 3 of 3 planted writes caught)"
+# fbi_ro_get, the one function the scan skips besides fbi_ro_sql: exactly one
+# command, a GET (no method, body or output flag) of the fixed /v1/version
+# path on 127.0.0.1.
+sed -n '/^fbi_ro_get() {$/,/^}$/p' "$WORK/fbi-box.sh" | grep -v '^ *#' > "$WORK/fbi-get.sh" || true
+if [ "$(wc -l < "$WORK/fbi-get.sh" | tr -d ' ')" = 3 ] \
+   && grep -qx '  curl -fsS --max-time 5 "http://127.0.0.1:$1/v1/version" 2>/dev/null' "$WORK/fbi-get.sh"; then
+  get_ok=1
 else
-  fail "F3 the box-function write scan: $nw hit(s) in the box body, $np of 3 in the planted control"
+  get_ok=0
+fi
+if [ "$(grep -c '^fbi_box() {$' "$WORK/fbi-box.sh.code")" = 1 ] && [ "$nw" = 0 ] && [ "$np" = 4 ] && [ "$get_ok" = 1 ] \
+   && grep -q 'BEGIN READ ONLY;' "$WORK/fbi-ro.sh" && grep -q 'default_transaction_read_only=on' "$WORK/fbi-ro.sh"; then
+  pass "F3 the box functions carry no write verb, no SQL write and no file redirect; fbi_ro_sql pins BEGIN READ ONLY + a read-only session; fbi_ro_get is one GET of 127.0.0.1's /v1/version (control: 4 of 4 planted writes caught, a curl POST among them)"
+else
+  fail "F3 the box-function write scan: $nw hit(s) in the box body, $np of 4 in the planted control, fbi_ro_get pinned=$get_ok"
 fi
 # F4 — the box body alone on a tree, against the inventory's section 4.
 fbi_box_on() { # fbi_box_on BOXDIR [ROOT]
@@ -1805,7 +1862,7 @@ e8_leaks() { # e8_leaks FILE — the canaries and ids found in FILE, and any lin
   for s in fixture-token-ids-canary "$CANARY_EMAIL" "$CANARY_TOKEN_ID" "$CANARY_LABEL" cafecafe example.invalid 11111111-0000 22222222-0000 33333333-0000 junk; do
     grep -qF -- "$s" "$1" && printf ' %s' "$s"
   done
-  [ "$(grep -Ecv '^fbi-(flag|calls|oldest|withtok|opown|arm|np|signup|ids|host-turns(-all)?)=[a-z0-9/-]+$|^fbi-end$' "$1")" = 0 ] || printf ' off-shape'
+  [ "$(grep -Ecv '^fbi-(flag|calls|oldest|withtok|opown|arm|np|signup|ids|host-turns(-all)?)=[a-z0-9/-]+$|^fbi-version=([0-9]+[.][0-9]+[.][0-9]+([.][0-9]+)?|unknown)$|^fbi-end$' "$1")" = 0 ] || printf ' off-shape'
 }
 leak=$(e8_leaks "$FBI/e8.out")
 { cat "$FBI/e8.out"; echo "fbi-opown=$CANARY_TOKEN_ID"; } > "$FBI/e8.planted"
@@ -1872,6 +1929,7 @@ m_rc=0; m_out=$(fbi_run) || m_rc=$?
 sed 's/fbi-calls=(\[0-9\]{1,9}|unknown)\$/fbi-calls=([^ ]+)$/' "$FBI_REMOTE" > "$WORK/fbi-loose.sh"
 l_out=$(FBI_BODY="$WORK/fbi-loose.sh" fbi_run) || true
 if [ "$m_rc" = 0 ] && [ "$m_out" = "$E9_ROW
+box=aaaaaaaa version=unknown
 instances=1 true=0 unknown=1 email_arm=0 email_arm_and_signup=0 token_ids_armed=0 host_turns_app_tokens=0 host_turns=0" ] && ! cmp -s "$FBI_REMOTE" "$WORK/fbi-loose.sh" \
    && grep -q ' import_calls_14d=7x ' <<< "$l_out"; then
   pass "F9 only fbi-calls malformed (7x): import_calls_14d=unknown, the answer not taken (control: a loosened calls pattern prints 7x)"
@@ -1973,14 +2031,16 @@ fleet_emit() {
   env -i PATH="$STUB:$PATH" HOME="${HOME:-/tmp}" LC_ALL=C CP_OPS_DRY_RUN=1 \
     DEPLOY_SSH_KEY=dummy-key CP_HOST=cp.example.invalid GUERRILLA_HOST=guerrilla.example.invalid \
     TEAM= NEEDLE= BOX_IP= ARTIFACT_REPO= ARTIFACT_REF= UNIT= FILE_PATH= \
-    CP_OPS_STUB_EMIT="$1" CP_OPS_STUB_EMIT_ERR="${2:-}" \
+    CP_OPS_STUB_EMIT="$1" CP_OPS_STUB_EMIT_ERR="${2:-}" MIN_VERSION="${FE_MIN:-}" \
     bash "$RUNNER" fleet-bundle-import-inventory < /dev/null 2>&1
 }
+F_VER='min_version=0.2.42.94 reachable=4 version_unknown=6 versions=0.2.42.94:1,0.2.42.100:2,0.2.43:1'
 FPRE=$(fleet_emit '') || true
 rc=0; out=$(fleet_emit "$f_out") || rc=$?
 if [ "$rc" = 0 ] && [ "$out" = "$FPRE
-$f_out" ] && grep -q '^--- stdin: scripts/cp-ops-fleet-bundle-import.remote.sh (byte-identical)$' <<< "$FPRE"; then
-  pass "F7 the arm streams the CP body byte-identical; F1's report passes the real guard verbatim, exit 0"
+$f_out
+$F_VER" ] && grep -q '^--- stdin: scripts/cp-ops-fleet-bundle-import.remote.sh (byte-identical)$' <<< "$FPRE"; then
+  pass "F7 the arm streams the CP body byte-identical; F1's report and the arm's min_version= line pass the real guard verbatim, exit 0"
 else
   fail "F7 F1's report through the arm (exit $rc)"; grep '^SECRET-GUARD' <<< "$out" | head -3 || true
 fi
@@ -1992,6 +2052,98 @@ if [ "$rc" = 1 ] && [[ "$out" != *KMQV* ]] && shapes_ok "$out" \
 else
   fail "F7 canary through the arm (exit $rc): $(grep 'SECRET-GUARD' <<< "$out" | tail -1)"
 fi
+# F14 — the running version.
+# (a) The box body alone, on copies of box 1: the unit's PORT is the one read;
+# two running units give the LOWER version by numeric segment (a string
+# compare would pick 0.2.42.100); a running unit that answers nothing, or an
+# answer with no plain version, makes the box unknown.
+ver_on() { fbi_box_on "$1" | sed -n 's/^fbi-version=//p'; }
+for v in port two oneoff badbody; do
+  rm -rf "$FBI/w-$v"; cp -R "$FBI/boxes/192.0.2.11" "$FBI/w-$v"; rm -f "$FBI/w-$v/http."*
+done
+printf 'PORT=4001\0' >> "$FBI/w-port/root/proc/501/environ"
+printf '{"version":"0.2.42.94"}' > "$FBI/w-port/http.4001"
+printf '{"version":"9.9.9.9"}' > "$FBI/w-port/http.4000"
+for v in two oneoff; do
+  printf '%s\n' 'barkpark-slot@blue 501' 'barkpark-slot@green 502' > "$FBI/w-$v/units"
+  mkdir -p "$FBI/w-$v/root/proc/502"; printf 'PORT=4001\0' > "$FBI/w-$v/root/proc/502/environ"
+  printf '{"commit":"fixturesha1","version":"0.2.42.100"}' > "$FBI/w-$v/http.4000"
+done
+printf '{"version":"0.2.42.94","commit":"fixturesha2"}' > "$FBI/w-two/http.4001"
+printf '{"commit":"unknown","version":"unknown"}' > "$FBI/w-badbody/http.4000"
+: > "$FBI/curl.log"
+for spec in "port|0.2.42.94" "two|0.2.42.94" "oneoff|unknown" "badbody|unknown"; do
+  got=$(ver_on "$FBI/w-${spec%%|*}")
+  if [ "$got" = "${spec#*|}" ]; then
+    pass "F14 box body, ${spec%%|*}: fbi-version=$got"
+  else
+    fail "F14 box body, ${spec%%|*}: got '$got', want ${spec#*|}"
+  fi
+done
+if [ ! -s "$FBI/violations" ] && [ -s "$FBI/curl.log" ] \
+   && [ "$(grep -cvxE -- '-fsS --max-time 5 http://127[.]0[.]0[.]1:400[01]/v1/version' "$FBI/curl.log")" = 0 ]; then
+  pass "F14 every HTTP read is one GET of 127.0.0.1's /v1/version on a unit's port, nothing else"
+else
+  fail "F14 an HTTP read other than GET /v1/version on 127.0.0.1: $(head -2 "$FBI/curl.log" | tr '\n' ' ')"
+fi
+# (b) The CP's parser: an answer whose only bad line is the version
+# (0.2.42.100-rc1) is not taken, the version included.
+box 192.0.2.22 badversion
+printf '%s\n' 'cp-ops-box bbbbbbbb-0000-4000-8000-000000000022 192.0.2.22' 'cp-ops-box-count 1' > "$FBI/registry.txt"
+m_rc=0; m_out=$(fbi_run) || m_rc=$?
+cp "$FBI/registry.all" "$FBI/registry.txt"
+if [ "$m_rc" = 0 ] && [ "$m_out" = "instance=bbbbbbbb-0000-4000-8000-000000000022 allow_bundle_import=unknown import_calls_14d=unknown journal_oldest=unknown $U6
+box=bbbbbbbb version=unknown
+instances=1 true=0 unknown=1 email_arm=0 email_arm_and_signup=0 token_ids_armed=0 host_turns_app_tokens=0 host_turns=0" ]; then
+  pass "F14 a malformed fbi-version (0.2.42.100-rc1): the answer is not taken, box=bbbbbbbb version=unknown"
+else
+  fail "F14 a malformed fbi-version: $(head -2 <<< "$m_out" | tr '\n' ' ')"
+fi
+# (c) The runner, through the real arm and its guard: min_version= from the
+# box= lines; with MIN_VERSION, at_or_above= and the ids below it.
+V_CP='box=0a1b2c3d version=0.2.42.100
+box=1b2c3d4e version=0.2.42.94
+box=2c3d4e5f version=0.2.43.1
+box=3d4e5f60 version=unknown
+box=? version=0.2.42.99
+instances=5 true=0 unknown=0 email_arm=0 email_arm_and_signup=0 token_ids_armed=0 host_turns_app_tokens=0 host_turns=0'
+V_MIN='min_version=0.2.42.94 reachable=4 version_unknown=1 versions=0.2.42.94:1,0.2.42.99:1,0.2.42.100:1,0.2.43.1:1'
+for spec in "|$V_MIN" \
+            "0.2.42.100|$V_MIN
+at_or_above=2/4 wanted=0.2.42.100 below=1b2c3d4e,?" \
+            "0.2.42.95|$V_MIN
+at_or_above=3/4 wanted=0.2.42.95 below=1b2c3d4e" \
+            "0.2.42|$V_MIN
+at_or_above=4/4 wanted=0.2.42 below=none" \
+            "0.2.44|$V_MIN
+at_or_above=0/4 wanted=0.2.44 below=0a1b2c3d,1b2c3d4e,2c3d4e5f,?"; do
+  want_min=${spec%%|*}
+  rc=0; out=$(FE_MIN="$want_min" fleet_emit "$V_CP") || rc=$?
+  if [ "$rc" = 0 ] && [ "$out" = "$FPRE
+$V_CP
+${spec#*|}" ]; then
+    pass "F14 MIN_VERSION='${want_min}': $(tail -1 <<< "$out"), verbatim through the guard, exit 0"
+  else
+    fail "F14 MIN_VERSION='${want_min}' (exit $rc): $(tail -2 <<< "$out" | tr '\n' ' ')"
+  fi
+done
+# A CP failure carries no instances= summary: no version lines either.
+rc=0; out=$(FE_MIN=0.2.42.100 fleet_emit 'fleet-bundle-import-inventory: NO-CONTROL-PLANE-CONTAINER') || rc=$?
+if [ "$out" = "$FPRE
+fleet-bundle-import-inventory: NO-CONTROL-PLANE-CONTAINER" ]; then
+  pass "F14 a CP failure (no instances= summary): no min_version= or at_or_above= line"
+else
+  fail "F14 a CP failure still printed a version summary: $(tail -2 <<< "$out" | tr '\n' ' ')"
+fi
+# A malformed MIN_VERSION is refused before any ssh.
+for bad in '0.2.42.100;id' 'v0.2.42' '0.2' '0.2.42.1.5' '0.2.42.1234567' ' 0.2.42'; do
+  rc=0; out=$(FE_MIN="$bad" fleet_emit "$V_CP") || rc=$?
+  if [ "$rc" = 1 ] && [ "$out" = 'min_version must be A.B.C or A.B.C.D (digits only)' ]; then
+    pass "F14 MIN_VERSION='$bad' refused at the runner, no ssh"
+  else
+    fail "F14 MIN_VERSION='$bad' (exit $rc): $(head -1 <<< "$out")"
+  fi
+done
 # F11 the running token-id list. F12 the host turn counts and schema states.
 
 # ── G: cp-set-platform-admin-ids ────────────────────────────────────────────
