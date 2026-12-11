@@ -218,7 +218,8 @@ defmodule Barkpark.CoreBoundary do
 
     for route <- routes,
         target = route_target(route),
-        owner = spec_owners[target] || mod_owner.(target) || plugins_path_owner(route.path, names),
+        owner =
+          spec_owners[target] || mod_owner.(target) || plugins_path_owner(route.path, names),
         not Map.has_key?(private_of.(route), key),
         into: %{} do
       verb = route.verb |> to_string() |> String.upcase()

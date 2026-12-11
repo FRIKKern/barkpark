@@ -22,8 +22,9 @@ defmodule Barkpark.PluginRemovalBootTest do
       always answers.
     * `socket`: an endpoint socket of its module or path is mounted.
     * `process`: a process in the supervision tree runs one of its modules.
-    * `cron` and `queue`: an Oban cron entry runs its worker, or a configured
-      queue carries its name.
+    * `cron` and `queue`: an Oban cron entry runs its worker, or a queue it
+      declares or that carries its name, in the options the app started Oban
+      with.
     * `tab`: a desk item or top-menu entry of it is offered.
 
   Who owns what is `Barkpark.CoreBoundary` (test/support/core_boundary.ex).
@@ -115,6 +116,13 @@ defmodule Barkpark.PluginRemovalBootTest do
 
     plugins = CoreBoundary.plugins()
     assert plugins != [], "no plugin manifests under priv/plugins: nothing to remove"
+
+    # A renamed or removed plugin must not drop out of the matrix unseen.
+    unknown = (@clean ++ Map.keys(@known_leftovers)) -- Enum.map(plugins, & &1.name)
+
+    assert unknown == [],
+           "@clean or @known_leftovers names no plugin in priv/plugins: #{Enum.join(unknown, ", ")}"
+
     {:ok, plugins: plugins, static: static_surface(plugins)}
   end
 
@@ -250,7 +258,13 @@ defmodule Barkpark.PluginRemovalBootTest do
           do: %{owner: owner, text: path}
 
     declared = Map.new(plugins, &{&1.name, declared_modules(&1.module)})
-    %{routes: routes, sockets: sockets, declared: declared, names: names}
+
+    queues =
+      Map.new(plugins, fn p ->
+        {p.name, call(p.module, :oban_queues, []) |> Enum.map(&queue_name/1) |> MapSet.new()}
+      end)
+
+    %{routes: routes, sockets: sockets, declared: declared, queues: queues, names: names}
   end
 
   defp route_target(%{metadata: %{phoenix_live_view: {mod, _, _, _}}}), do: mod
@@ -290,6 +304,9 @@ defmodule Barkpark.PluginRemovalBootTest do
     _ -> []
   end
 
+  defp queue_name({name, _}), do: name
+  defp queue_name(name), do: name
+
   defp child_names(%{id: id, start: {m, _, _}}), do: [id, m]
   defp child_names(%{start: {m, _, _}}), do: [m]
 
@@ -316,7 +333,7 @@ defmodule Barkpark.PluginRemovalBootTest do
       registered(p) ++
         routes(p, static) ++
         Enum.map(Enum.filter(static.sockets, &(&1.owner == p.name)), &{"socket", &1.text}) ++
-        processes(p, static) ++ cron(p, static) ++ queues(p) ++ tabs(p, static)
+        processes(p, static) ++ cron(p, static) ++ queues(p, static) ++ tabs(p, static)
     )
   end
 
@@ -385,29 +402,56 @@ defmodule Barkpark.PluginRemovalBootTest do
     end
   end
 
+  # What application.ex handed the Oban child at this boot: the host config
+  # with every plugin's crontab (and queues, once plugins declare them) merged
+  # in. Not `Oban.config/1` and not the app env: `testing: :manual` empties
+  # Oban's own :queues and :plugins, and the app env never holds what a
+  # plugin adds, so either would see a fake cut as a clean one.
+  defp oban_opts do
+    case :supervisor.get_childspec(Barkpark.Supervisor, Oban) do
+      {:ok, %{start: {_, _, [opts]}}} when is_list(opts) ->
+        opts
+
+      other ->
+        flunk(
+          "no Oban child in Barkpark.Supervisor to read cron and queues from: #{inspect(other)}"
+        )
+    end
+  end
+
   defp cron(p, static) do
-    base =
-      :barkpark
-      |> Application.get_env(Oban, [])
+    crontab =
+      oban_opts()
       |> Keyword.get(:plugins, [])
+      |> List.wrap()
       |> Enum.flat_map(fn
         {Oban.Plugins.Cron, opts} -> Keyword.get(opts, :crontab, [])
         _ -> []
       end)
 
-    for entry <- base ++ Registry.collect_oban_crontab(),
+    for entry <- crontab,
         owns?(p, static, elem(entry, 1)),
         uniq: true do
       {"cron", inspect(elem(entry, 1))}
     end
   end
 
-  defp queues(p) do
+  # A queue is the plugin's when its own `oban_queues/0` names it, or when its
+  # name is the plugin's word (`github`, `github_mirror`).
+  defp queues(p, static) do
     words = [p.name | Map.get(@queue_aliases, p.name, [])]
+    declared = static.queues[p.name]
 
-    for {queue, _} <- Application.get_env(:barkpark, Oban, []) |> Keyword.get(:queues, []),
+    queues =
+      case Keyword.get(oban_opts(), :queues, []) do
+        list when is_list(list) -> list
+        _ -> []
+      end
+
+    for {queue, _} <- queues,
         q = Atom.to_string(queue),
-        Enum.any?(words, &(q == &1 or String.starts_with?(q, &1 <> "_"))) do
+        MapSet.member?(declared, queue) or
+          Enum.any?(words, &(q == &1 or String.starts_with?(q, &1 <> "_"))) do
       {"queue", q}
     end
   end
@@ -450,6 +494,15 @@ defmodule Barkpark.PluginRemovalBootTest do
 
     promote = for {name, []} <- results, name not in @clean, do: name
 
+    # Held leftovers that no longer show: the list may only shrink, so they
+    # are named here for deletion. Not a failure: this runs nightly, after the
+    # change that cut them has merged.
+    gone =
+      for {name, left} <- results,
+          name not in @clean,
+          item <- Map.get(@known_leftovers, name, []) -- left,
+          do: "#{name} #{item_text(item)}"
+
     text =
       """
       ### Core boots with each plugin removed (plugin test 4, decision 0020)
@@ -459,6 +512,7 @@ defmodule Barkpark.PluginRemovalBootTest do
       #{Enum.join(rows, "\n")}
 
       #{length(results)} plugins booted. Clean now and not in the matrix: #{if promote == [], do: "none", else: Enum.join(promote, ", ")}.
+      Held leftovers now gone, delete them from @known_leftovers: #{if gone == [], do: "none", else: Enum.join(gone, "; ")}.
       """
 
     IO.puts(text)

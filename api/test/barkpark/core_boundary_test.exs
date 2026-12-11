@@ -77,7 +77,21 @@ defmodule Barkpark.CoreBoundaryTest do
 
         {out, _} ->
           # The change that adds the baseline has no base copy to compare with.
+          # Only that change: once the base has this test, a missing base copy
+          # means the baseline moved, and a moved list would skip this check.
           assert out =~ ~r/does not exist|exists on disk, but not in/, "git show failed: #{out}"
+
+          {_, guard_at_base} =
+            System.cmd(
+              "git",
+              ["cat-file", "-e", "#{base}:api/test/barkpark/core_boundary_test.exs"],
+              stderr_to_stdout: true
+            )
+
+          assert guard_at_base != 0,
+                 "#{base} has this test but no api/#{CoreBoundary.baseline_path()}; " <>
+                   "the baseline may not move, it may only shrink"
+
           IO.puts("core-boundary: #{base} has no baseline yet; this change introduces it")
       end
     end
