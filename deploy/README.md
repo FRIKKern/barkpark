@@ -679,6 +679,19 @@ The receipt lists `seats_carried`. The receipt and the
 `barkpark.admin_token_rotated` audit row carry token ids, seats and the status
 the old token now gets, never a secret.
 
+The operator token-id list follows the rotation (#36511). The old token
+revokes itself with `?successor=<new id>`. When its id is on the box's
+operator list, the box gives that place to the successor in the same
+transaction, and the old id drops off the list. Nothing in
+`BARKPARK_OPERATOR_TOKEN_IDS` changes and nothing restarts. The receipt says
+`operator_slot_moved`. The box refuses (409, nothing revoked) when the
+successor is not live, was not minted by the old token, or holds a permission
+the old token lacks. After a recovery, do the same with
+`admin-token --label <label> --replaces <old id>`. Both write a
+`token/operator_token_id_moved` audit row. The places live in the
+`operator_token_ids` table and count only while
+`BARKPARK_OPERATOR_TOKEN_IDS` is set; an id in the env always stays listed.
+
 A token that already lost a seat (gyl's successor before this change) gets it
 back from the box itself, as root, with the operator one-shot recipe in
 `docs/ops/PROD_OPS.md`: `mix barkpark.token_seat --token <id> --workspace <slug>`

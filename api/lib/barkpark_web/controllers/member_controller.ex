@@ -251,6 +251,14 @@ defmodule BarkparkWeb.MemberController do
   is 404 — an admin of A never reaches a credential that only belongs to B.
   Revocation is idempotent; the audit trail is emitted by
   `Barkpark.Auth.revoke_token/1`.
+
+  `?successor=<token id>` (#36511): a token on the operator token-id list that
+  revokes ITSELF hands its slot to the token it minted, in the same
+  transaction (`Barkpark.Auth.OperatorTokenIds.revoke_with_successor/4`).
+  Barkpark Cloud's admin-token rotation sends it. The answer then carries
+  `operator_slot_to`. A successor that does not qualify gets 409
+  `operator_slot_not_moved`, and the old token stays live and listed. For a
+  token that is not listed the parameter changes nothing.
   """
   # ANCHORED DELETE/REVOKE ROW — EDITING THIS BODY REDS A GATE IN scripts/.
   # This action is a NARROW row in @exclusion_anchors
@@ -270,12 +278,19 @@ defmodule BarkparkWeb.MemberController do
              token_id,
              conn.assigns[:api_token] || conn.assigns[:current_user]
            ),
-         {:ok, token} <-
-           Auth.revoke_token(token_id, conn.assigns[:api_token] || conn.assigns[:current_user]) do
-      json(conn, %{revoked: %{id: token.id, label: token.label, revoked_at: token.revoked_at}})
+         {:ok, token, moved_to} <-
+           revoke(
+             token_id,
+             conn.assigns[:api_token] || conn.assigns[:current_user],
+             conn.params["successor"]
+           ) do
+      json(conn, revoked_body(token, moved_to))
     else
       false ->
         not_found(conn, "no token with that id holds a seat in this workspace")
+
+      {:error, {:operator_slot, reason}} ->
+        conflict(conn, "operator_slot_not_moved", operator_slot_message(reason))
 
       {:error, :not_found} ->
         not_found(conn, "no token with that id holds a seat in this workspace")
@@ -652,6 +667,31 @@ defmodule BarkparkWeb.MemberController do
     end)
     |> Enum.map_join("; ", fn {field, msgs} -> "#{field} #{Enum.join(msgs, ", ")}" end)
   end
+
+  # #36511: a plain revoke, or one that hands the operator slot to `successor`.
+  defp revoke(token_id, actor, nil) do
+    with {:ok, token} <- Auth.revoke_token(token_id, actor), do: {:ok, token, nil}
+  end
+
+  defp revoke(token_id, actor, successor),
+    do: Barkpark.Auth.OperatorTokenIds.revoke_with_successor(token_id, successor, actor)
+
+  defp revoked_body(token, moved_to) do
+    revoked = %{id: token.id, label: token.label, revoked_at: token.revoked_at}
+    body = %{revoked: revoked}
+    if moved_to, do: Map.put(body, :operator_slot_to, moved_to), else: body
+  end
+
+  defp operator_slot_message(reason) do
+    "this token is on the operator token-id list and could not hand its slot to " <>
+      "the successor (#{reason_text(reason)}); nothing was revoked"
+  end
+
+  defp reason_text(:not_self_revoke), do: "only the token itself may hand on its slot"
+  defp reason_text(:revoked), do: "the token is already revoked"
+
+  defp reason_text(_),
+    do: "the successor must be live, minted by this token and hold no permission this token lacks"
 
   defp not_found(conn, message) do
     conn

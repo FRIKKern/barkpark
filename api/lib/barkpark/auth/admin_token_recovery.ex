@@ -23,9 +23,15 @@ defmodule Barkpark.Auth.AdminTokenRecovery do
 
   The mint and a `token/admin_token_recovery_mint` audit row commit in one
   transaction.
+
+  `--replaces <old id>` (#36511): the old token's slot on the operator
+  token-id list moves to the new token, and the old token is revoked, in the
+  same transaction (`Barkpark.Auth.OperatorTokenIds.recover/2`). Nothing is
+  minted when the old id is not on the list. No env edit or restart.
   """
 
   alias Barkpark.{Audit, Auth, Repo, Tenancy}
+  alias Barkpark.Auth.OperatorTokenIds
 
   # The clean seed's dataset (`Barkpark.Seeds.Shared.dataset/0`). Written as a
   # literal so auth does not depend on seeds; the boundary baseline has no
@@ -50,9 +56,11 @@ defmodule Barkpark.Auth.AdminTokenRecovery do
     * `:label` (required) - the token label.
     * `:file` - where the raw token goes. Default `#{@default_file}`.
     * `:force` - replace an existing `:file`.
+    * `:replaces` - an operator token id whose slot the new token takes.
 
   Errors: `:missing_label`, `{:file_exists, path}`, `:no_default_workspace`,
-  `{:write_failed, path, reason}`, or the mint or audit error.
+  `{:write_failed, path, reason}`, the `OperatorTokenIds.recover/2` errors, or
+  the mint or audit error.
   """
   @spec mint(keyword()) :: {:ok, result()} | {:error, term()}
   # The path is OPERATOR input from a root shell (--file, or the fixed
@@ -63,20 +71,31 @@ defmodule Barkpark.Auth.AdminTokenRecovery do
     label = opts |> Keyword.get(:label, "") |> to_string() |> String.trim()
     file = Keyword.get(opts, :file) || @default_file
     force? = Keyword.get(opts, :force, false) == true
+    replaces = opts |> Keyword.get(:replaces) |> blank_to_nil()
 
     with :ok <- check_label(label),
          :ok <- check_free(file, force?),
          {:ok, workspace} <- default_workspace(),
          raw = "bp_admin_" <> Base.url_encode64(:crypto.strong_rand_bytes(24), padding: false),
          {:ok, tmp} <- write_private(file, raw) do
-      case insert(raw, label, file, workspace) do
+      case insert(raw, label, file, workspace, replaces) do
         {:ok, token} ->
-          finish(tmp, file, token, workspace)
+          with {:ok, r} <- finish(tmp, file, token, workspace),
+               do: {:ok, Map.put(r, :replaced, replaces)}
 
         {:error, _} = err ->
           File.rm(tmp)
           err
       end
+    end
+  end
+
+  defp blank_to_nil(nil), do: nil
+
+  defp blank_to_nil(value) do
+    case value |> to_string() |> String.trim() do
+      "" -> nil
+      id -> id
     end
   end
 
@@ -134,7 +153,7 @@ defmodule Barkpark.Auth.AdminTokenRecovery do
     end
   end
 
-  defp insert(raw, label, file, workspace) do
+  defp insert(raw, label, file, workspace, replaces) do
     Repo.transaction(fn ->
       with {:ok, token} <-
              Auth.create_token(raw, label, @dataset, @permissions, workspace.id),
@@ -153,13 +172,17 @@ defmodule Barkpark.Auth.AdminTokenRecovery do
                  "file" => file,
                  "host" => host()
                }
-             }) do
+             }),
+           :ok <- take_slot(replaces, token) do
         token
       else
         {:error, reason} -> Repo.rollback(reason)
       end
     end)
   end
+
+  defp take_slot(nil, _token), do: :ok
+  defp take_slot(old_id, token), do: OperatorTokenIds.recover(old_id, token)
 
   defp finish(tmp, file, token, workspace) do
     id_file = file <> ".id"
@@ -202,7 +225,13 @@ defmodule Barkpark.Auth.AdminTokenRecovery do
   @spec cli([String.t()]) :: 0 | 1 | 2
   def cli(argv) do
     case OptionParser.parse(argv,
-           strict: [label: :string, file: :string, force: :boolean, help: :boolean]
+           strict: [
+             label: :string,
+             file: :string,
+             force: :boolean,
+             replaces: :string,
+             help: :boolean
+           ]
          ) do
       {opts, [], []} ->
         if opts[:help], do: usage(:stdio, 0), else: run(opts)
@@ -219,8 +248,7 @@ defmodule Barkpark.Auth.AdminTokenRecovery do
         Admin token id: #{r.id}
         Token written to #{r.file} (mode 0600). Id written to #{r.id_file}.
         Workspace: #{r.workspace_id} (default).
-        If BARKPARK_OPERATOR_TOKEN_IDS or BARKPARK_OPERATOR_FAIL_CLOSED is set, add
-        the id to BARKPARK_OPERATOR_TOKEN_IDS and restart to reach operator routes.\
+        #{operator_line(r)}\
         """)
 
         0
@@ -230,6 +258,19 @@ defmodule Barkpark.Auth.AdminTokenRecovery do
         1
     end
   end
+
+  defp operator_line(%{replaced: old}) when is_binary(old),
+    do: """
+    Operator token-id list: this token took the slot of #{old}, which is revoked.
+    No env edit or restart needed.\
+    """
+
+  defp operator_line(_),
+    do: """
+    If BARKPARK_OPERATOR_TOKEN_IDS or BARKPARK_OPERATOR_FAIL_CLOSED is set, add
+    the id to BARKPARK_OPERATOR_TOKEN_IDS and restart to reach operator routes,
+    or mint with --replaces <old operator token id>.\
+    """
 
   defp message(:missing_label), do: "--label is required."
 
@@ -247,15 +288,28 @@ defmodule Barkpark.Auth.AdminTokenRecovery do
     do:
       "token #{r.id} was minted and written to #{r.file}, but #{r.id_file} could not be written: #{:file.format_error(reason)}."
 
+  defp message(:operator_list_unset),
+    do:
+      "--replaces needs BARKPARK_OPERATOR_TOKEN_IDS to be set; it is empty. No token was minted."
+
+  defp message({:not_listed, id}),
+    do:
+      "#{id} is not on the operator token-id list, so there is no slot to take. No token was minted."
+
+  defp message({:unknown_token, id}),
+    do: "no token has the id #{id}. No token was minted."
+
   defp message(other), do: "mint failed: #{inspect(other)}. No token was minted."
 
   defp usage(device, status) do
     IO.puts(device, """
-    usage: admin-token --label <label> [--file <path>] [--force]
+    usage: admin-token --label <label> [--file <path>] [--force] [--replaces <id>]
 
     Mints an admin token in the default workspace. The token goes to <path>
     (default #{@default_file}, mode 0600) and its id to <path>.id. Only the id
-    and the path are printed. An existing <path> is kept unless --force.\
+    and the path are printed. An existing <path> is kept unless --force.
+    --replaces <id> revokes that operator token and gives its slot on the
+    operator token-id list to the new token.\
     """)
 
     status

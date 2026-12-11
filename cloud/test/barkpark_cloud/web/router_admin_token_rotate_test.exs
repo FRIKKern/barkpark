@@ -12,13 +12,27 @@ defmodule BarkparkCloud.Web.RouterAdminTokenRotateTest.FakeBox do
   needs an actor seated in every workspace the target is seated in (403
   otherwise). `old_box/0` makes the mint ignore `workspaces`, as a box from
   before that field does.
+
+  A revoke's `?successor=` query is kept (`revoke_queries/0`). A box from
+  #36511 on answers `operator_slot_to` with it when the revoked id is on its
+  operator list (`operator_listed/1`); `old_box/0` drops it.
   """
 
   def start(tokens, seats, roles \\ %{}),
     do:
       Agent.start_link(
         fn ->
-          %{live: tokens, seats: seats, roles: roles, n: 0, fail: nil, old_box: false, mints: []}
+          %{
+            live: tokens,
+            seats: seats,
+            roles: roles,
+            n: 0,
+            fail: nil,
+            old_box: false,
+            mints: [],
+            operator: [],
+            revoke_queries: []
+          }
         end,
         name: __MODULE__
       )
@@ -28,6 +42,8 @@ defmodule BarkparkCloud.Web.RouterAdminTokenRotateTest.FakeBox do
   def live?(token), do: Agent.get(__MODULE__, &Map.has_key?(&1.live, token))
   def seats(id), do: Agent.get(__MODULE__, &Map.get(&1.seats, id, []))
   def mints, do: Agent.get(__MODULE__, & &1.mints)
+  def operator_listed(id), do: Agent.update(__MODULE__, &%{&1 | operator: [id]})
+  def revoke_queries, do: Agent.get(__MODULE__, & &1.revoke_queries)
 
   def request(%{method: method, url: url, headers: headers} = req) do
     bearer =
@@ -41,10 +57,24 @@ defmodule BarkparkCloud.Web.RouterAdminTokenRotateTest.FakeBox do
         _ -> %{}
       end
 
-    Agent.get_and_update(__MODULE__, fn s ->
-      handle(s, route(method, URI.parse(url).path), bearer, body)
-    end)
+    uri = URI.parse(url)
+    query = URI.decode_query(uri.query || "")
+
+    # Only a revoke reads its query; it rides in the body under "__query".
+    route = route(method, uri.path)
+    body = if match?({:revoke, _}, route), do: Map.put(body, "__query", query), else: body
+
+    Agent.get_and_update(__MODULE__, fn s -> handle(s, route, bearer, body) end)
   end
+
+  defp handle(s, {:revoke, _} = route, bearer, body),
+    do:
+      handle_gated(
+        %{s | revoke_queries: s.revoke_queries ++ [body["__query"]]},
+        route,
+        bearer,
+        body
+      )
 
   defp handle(s, route, bearer, body) when route == :mint,
     do: handle_gated(%{s | mints: s.mints ++ [body]}, route, bearer, body)
@@ -67,7 +97,7 @@ defmodule BarkparkCloud.Web.RouterAdminTokenRotateTest.FakeBox do
         mint(s, bearer, body)
 
       true ->
-        act(s, route, bearer)
+        act(s, route, bearer, body["__query"])
     end
   end
 
@@ -76,6 +106,9 @@ defmodule BarkparkCloud.Web.RouterAdminTokenRotateTest.FakeBox do
   defp route(:post, "/w/acme/p/default/v1/tokens/elevated"), do: :mint
   defp route(:delete, "/w/acme/p/default/v1/tokens/" <> id), do: {:revoke, id}
   defp route(_, _), do: :other
+
+  defp act(s, {:revoke, id}, bearer, query), do: revoke(s, id, bearer, query)
+  defp act(s, route, bearer, _query), do: act(s, route, bearer)
 
   defp act(s, :capabilities, _bearer), do: {reply(200, %{auth_tier: "admin"}), s}
 
@@ -90,16 +123,23 @@ defmodule BarkparkCloud.Web.RouterAdminTokenRotateTest.FakeBox do
            )
        }), s}
 
-  defp act(s, {:revoke, id}, bearer) do
+  defp act(s, _, _bearer), do: {reply(404, %{}), s}
+
+  defp revoke(s, id, bearer, query) do
     if Map.get(s.seats, id, []) -- Map.get(s.seats, s.live[bearer], []) == [] do
       live = s.live |> Enum.reject(fn {_raw, tid} -> tid == id end) |> Map.new()
-      {reply(200, %{revoked: %{id: id}}), %{s | live: live}}
+      successor = query["successor"]
+
+      body =
+        if is_binary(successor) and id in s.operator and not s.old_box,
+          do: %{revoked: %{id: id}, operator_slot_to: successor},
+          else: %{revoked: %{id: id}}
+
+      {reply(200, body), %{s | live: live}}
     else
       {reply(403, %{error: %{code: "forbidden"}}), s}
     end
   end
-
-  defp act(s, _, _bearer), do: {reply(404, %{}), s}
 
   defp role(s, id, ws), do: get_in(s.roles, [id, ws]) || "admin"
 
@@ -252,9 +292,13 @@ defmodule BarkparkCloud.Web.RouterAdminTokenRotateTest do
                "label" => "barkpark cloud admin",
                "workspace" => "acme",
                "seats_carried" => ["acme", "other"],
+               "operator_slot_moved" => false,
                "old_token_status" => 401
              }
            } = Jason.decode!(conn.resp_body)
+
+    # The old token names its successor when it revokes itself (#36511).
+    assert FakeBox.revoke_queries() == [%{"successor" => "tok-successor-1"}]
 
     assert stored(bp) == {:ok, "successor-secret-1"}
     refute FakeBox.live?(@old)
@@ -274,6 +318,42 @@ defmodule BarkparkCloud.Web.RouterAdminTokenRotateTest do
     assert audit.metadata["new_token_id"] == "tok-successor-1"
     assert audit.metadata["seats_carried"] == ["acme", "other"]
     refute inspect(audit.metadata) =~ "secret"
+  end
+
+  # #36511: a box whose operator token-id list names the old token moves the
+  # slot to the successor in the revoke; Cloud reports and audits it.
+  test "a box that lists the old token moves its operator slot to the successor" do
+    {team, token} = session(true)
+    bp = box(team)
+    FakeBox.operator_listed(@old_id)
+
+    conn = rotate(bp.id, token)
+    assert conn.status == 200, conn.resp_body
+
+    assert %{"operator_slot_moved" => true, "new_token_id" => "tok-successor-1"} =
+             Jason.decode!(conn.resp_body)["rotated"]
+
+    assert FakeBox.revoke_queries() == [%{"successor" => "tok-successor-1"}]
+
+    audit = Repo.get_by!(AuditEvent, target_id: bp.id, action: "barkpark.admin_token_rotated")
+    assert audit.metadata["operator_slot_moved"] == true
+  end
+
+  # A box from before #36511 ignores `?successor=`: the rotation still
+  # succeeds and says the slot did not move.
+  test "a box from before #36511 rotates and reports operator_slot_moved false" do
+    {team, token} = session(true)
+    bp = box(team)
+    Agent.stop(FakeBox)
+    # One seat only: an old box would not carry a second one.
+    {:ok, _} = FakeBox.start(%{@old => @old_id}, %{@old_id => ["acme"]})
+    FakeBox.operator_listed(@old_id)
+    FakeBox.old_box()
+
+    conn = rotate(bp.id, token)
+    assert conn.status == 200, conn.resp_body
+    assert Jason.decode!(conn.resp_body)["rotated"]["operator_slot_moved"] == false
+    assert stored(bp) == {:ok, "successor-secret-1"}
   end
 
   test "a box that does not carry the seats is refused, and the old token is kept" do
