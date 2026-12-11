@@ -21,5 +21,5 @@
 ## Code anchors
 
 - `internal/manifest/url.go` — scoped_prefix hint
-- `api/lib/barkpark_web/router.ex` — `scope "/v1/paperflow"`
+- `api/lib/barkpark/plugins/bulldocs.ex` — `paperflow_alias_routes/0`
 - `api/lib/barkpark/search/intelligence.ex` — `@retention_days`

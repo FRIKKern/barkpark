@@ -48,7 +48,9 @@ defmodule BarkparkWeb.Router.Plugins do
   | `:session_token_root` | `:session_token_root` | `pipe_through :session_token_root` (OptionalSessionToken, no halt; GET-only), mounted at host `/v1` (controller routes only) |
   | `:ticket_key` | `:ticket_key`          | `pipe_through :ticket_key` (RequireTicketKey; controller routes), mounted at host `/v1` |
   | `:ingest`  | `:ingest`                 | `pipe_through :ingest` (RequireIngestToken; controller routes) |
+  | `:ingest_root` | `:ingest_root`        | `pipe_through :ingest`, mounted at host `/v1` (controller routes only) |
   | `:public_root` | `:public_root`        | `pipe_through :browser`; macro emits a per-route `live_session` with the spec's `root_layout:` |
+  | `:shared_root` | `:shared_root`        | `pipe_through [:shared_paper_browser, :paper_reader_csp]` under `/w/:workspace_slug/p/:project_slug`; macro emits a per-route `live_session` with the scope session, `{PluginScopeSession, :scope}` first, and the spec's `root_layout:` |
   | `:public_api` | `:public_api`          | `pipe_through :public_api` (JSON, NO auth, `PublicCors`; controller routes), under `/v1/plugins` |
   | `:github_webhook` | `:github_webhook`  | `pipe_through :github_webhook` (JSON + `GithubWebhookSignature` HMAC gate; controller routes), under `/v1/plugins` |
   | `:browser_root` | `:browser_root`    | the top-level `:public_root` block's pipeline (`:browser` session and CSRF, plus the reader's noindex), controller routes under `/a/` only; the controller replaces the CSP |
@@ -177,9 +179,15 @@ defmodule BarkparkWeb.Router.Plugins do
     * `:ticket_key`      — routes that opted in to `auth: :ticket_key`
                            (root-mounted, gated by `RequireTicketKey`, at host `/v1`)
     * `:ingest`          — routes that opted in to `auth: :ingest`
+    * `:ingest_root`     — routes that opted in to `auth: :ingest_root`
+                           (root-mounted sibling of `:ingest`, at host `/v1`)
     * `:public_root`     — routes that opted in to `auth: :public_root`
                            (carry a `root_layout:` opt; each is wrapped in its
                            own live_session applying that layout)
+    * `:shared_root`     — routes that opted in to `auth: :shared_root`
+                           (under `/w/:workspace_slug/p/:project_slug`, readable
+                           when the scope is shared or the caller is a member;
+                           each LiveView gets its own scoped live_session)
     * `:scoped_api_root` — project API routes that check workspace settings before auth
     * `:github_webhook`  — routes that opted in to `auth: :github_webhook`
                            (HMAC-gated inbound GitHub webhook, under `/v1/plugins`)
@@ -213,14 +221,16 @@ defmodule BarkparkWeb.Router.Plugins do
              :session_token_root,
              :ticket_key,
              :ingest,
+             :ingest_root,
              :public_root,
+             :shared_root,
              :public_api,
              :github_webhook,
              :browser_root,
              :scoped_api_root
            ] do
       raise ArgumentError,
-            "plugin_routes(scope: ...) requires :admin | :ops | :public | :api | :token | :token_root | :session_token_root | :ticket_key | :ingest | :public_root | :public_api | :github_webhook | :browser_root | :scoped_api_root, got #{inspect(scope)}"
+            "plugin_routes(scope: ...) requires :admin | :ops | :public | :api | :token | :token_root | :session_token_root | :ticket_key | :ingest | :ingest_root | :public_root | :shared_root | :public_api | :github_webhook | :browser_root | :scoped_api_root, got #{inspect(scope)}"
     end
 
     ctx = %{scope: scope, phase: :compile}
@@ -343,36 +353,13 @@ defmodule BarkparkWeb.Router.Plugins do
   # live_session + studio layout. The LiveView's own `mount/3` returns
   # `layout: false` to drop the app wrapper, mirroring the host's former
   # `:papers` live_session exactly.
-  defp emit_route_ast({:live, path, mod, action, opts} = spec) when is_list(opts) do
+  defp emit_route_ast({:live, _path, _mod, _action, opts} = spec) when is_list(opts) do
     phoenix_opts = guard_opts(spec, strip_plugin_opts(opts))
 
-    if Keyword.get(opts, :auth) == :public_root do
-      session_name = public_root_session_name(path, mod)
-      root_layout = Keyword.fetch!(opts, :root_layout)
-      # Optional per-route `on_mount:` for a public_root LiveView — a hook the
-      # plugin wants on ITS reader (e.g. `BarkparkWeb.PaperViewer` on the
-      # paper reader). It is passed through to the per-route live_session, so
-      # it can never leak onto a sibling route or into the shared buckets.
-      # `BarkparkWeb.LiveMeter` rides FIRST on every one of them (charter D4
-      # Gate B): the socket half of the `:browser` meter, shadow-only.
-      on_mount = [{BarkparkWeb.LiveMeter, :public} | List.wrap(Keyword.get(opts, :on_mount, []))]
-
-      quote do
-        live_session unquote(session_name),
-          root_layout: unquote(Macro.escape(root_layout)),
-          on_mount: unquote(Macro.escape(on_mount)) do
-          live(
-            unquote(path),
-            unquote(mod),
-            unquote(action),
-            unquote(Macro.escape(phoenix_opts))
-          )
-        end
-      end
-    else
-      quote do
-        live(unquote(path), unquote(mod), unquote(action), unquote(Macro.escape(phoenix_opts)))
-      end
+    case Keyword.get(opts, :auth) do
+      :public_root -> public_root_live_ast(spec, phoenix_opts)
+      :shared_root -> shared_root_live_ast(spec, phoenix_opts)
+      _ -> plain_live_ast(spec, phoenix_opts)
     end
   end
 
@@ -416,6 +403,59 @@ defmodule BarkparkWeb.Router.Plugins do
     quote do: options(unquote(path), unquote(mod), unquote(action), unquote(Macro.escape(opts)))
   end
 
+  defp public_root_live_ast({:live, path, mod, _action, opts} = spec, phoenix_opts) do
+    # Optional per-route `on_mount:` for a public_root LiveView — a hook the
+    # plugin wants on ITS reader (e.g. `BarkparkWeb.PaperViewer` on the
+    # paper reader). It is passed through to the per-route live_session, so
+    # it can never leak onto a sibling route or into the shared buckets.
+    # `BarkparkWeb.LiveMeter` rides FIRST on every one of them (charter D4
+    # Gate B): the socket half of the `:browser` meter, shadow-only.
+    on_mount = [{BarkparkWeb.LiveMeter, :public} | List.wrap(Keyword.get(opts, :on_mount, []))]
+
+    live_session_ast(spec, phoenix_opts, public_root_session_name(path, mod),
+      root_layout: Keyword.fetch!(opts, :root_layout),
+      on_mount: on_mount
+    )
+  end
+
+  # `:shared_root` LiveViews mount under `/w/:workspace_slug/p/:project_slug`.
+  # Their session carries the scope the dead render resolved
+  # (`PluginScopeSession.build/1`), and `{PluginScopeSession, :scope}` runs
+  # FIRST on every mount: it re-checks an anonymous share grant against the
+  # current params, so a session signed for one paper cannot mount another.
+  # The spec's own `on_mount:` hooks follow. This is the live_session core
+  # wired by hand for the scoped paper reader until step 2.2a.
+  defp shared_root_live_ast({:live, path, mod, _action, opts} = spec, phoenix_opts) do
+    on_mount = [
+      {BarkparkWeb.PluginScopeSession, :scope} | List.wrap(Keyword.get(opts, :on_mount, []))
+    ]
+
+    live_session_ast(spec, phoenix_opts, shared_root_session_name(path, mod),
+      on_mount: on_mount,
+      session: {BarkparkWeb.PluginScopeSession, :build, []},
+      root_layout: Keyword.fetch!(opts, :root_layout)
+    )
+  end
+
+  defp plain_live_ast({:live, path, mod, action, _opts}, phoenix_opts) do
+    quote do
+      live(unquote(path), unquote(mod), unquote(action), unquote(Macro.escape(phoenix_opts)))
+    end
+  end
+
+  defp live_session_ast({:live, path, mod, action, _opts}, phoenix_opts, name, session_opts) do
+    quote do
+      live_session unquote(name), unquote(Macro.escape(session_opts)) do
+        live(
+          unquote(path),
+          unquote(mod),
+          unquote(action),
+          unquote(Macro.escape(phoenix_opts))
+        )
+      end
+    end
+  end
+
   # A unique, deterministic live_session name for a `:public_root` route.
   # live_session names must be unique across the whole router, so derive one
   # from the route path + module — two plugins (or two routes) never collide,
@@ -432,6 +472,13 @@ defmodule BarkparkWeb.Router.Plugins do
       |> String.trim("_")
 
     String.to_atom("plugin_root_#{slug}_#{:erlang.phash2(mod)}")
+  end
+
+  # The same name scheme with its own prefix: a `:shared_root` route may share
+  # path and module with a `:public_root` one (the paper reader does).
+  # sobelow_skip ["DOS.StringToAtom"]
+  defp shared_root_session_name(path, mod) do
+    :"shared_#{public_root_session_name(path, mod)}"
   end
 
   # Phoenix doesn't recognise our plugin-only opt keys — strip them before

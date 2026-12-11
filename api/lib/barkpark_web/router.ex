@@ -1656,23 +1656,15 @@ defmodule BarkparkWeb.Router do
   # matches the `/papers/{slug}` reader URL.)
 
   # ── Bulldocs paper ingest (JSON POST) — back-compat alias ───────────────
-  # The CANONICAL ingest API is now the Bulldocs plugin's `/v1/plugins/bulldocs/*`
-  # (the `:ingest` route bucket — see `Barkpark.Plugins.Bulldocs.register_routes/1`).
-  # These flat `/v1/paperflow/*` routes are kept as a back-compat alias for legacy
-  # external producers that have not yet repointed — same controllers, same
-  # `:ingest` (RequireIngestToken) pipeline. The path name is historical; it is an
-  # EXTERNAL contract, so do NOT drop it unilaterally (see docs/decisions/deferred.md).
-  scope "/v1/paperflow", BarkparkWeb do
+  # The flat `/v1/paperflow/*` alias of the canonical `/v1/plugins/bulldocs/*`
+  # ingest API, kept for legacy external producers (an EXTERNAL contract, see
+  # docs/decisions/deferred.md). Bulldocs declares these routes itself
+  # (`auth: :ingest_root`); this block only places them, on the `:ingest`
+  # pipeline at the host `/v1`.
+  scope "/v1" do
     pipe_through(:ingest)
 
-    post("/papers", BulldocsIngestController, :ingest)
-    # Wave 4 block-ingest: POST a single DocPatchOp for a slug. Same bearer
-    # auth; applies via Content.apply_paper_block_op, broadcasts a delta frame.
-    post("/papers/:slug/ops", BulldocsIngestController, :apply_op)
-    # Loop-closer: the external reader loop drains pending action:*/simplify-*
-    # intents here, then marks each done.
-    get("/intents", BulldocsIntentsController, :index)
-    post("/intents/:id/processed", BulldocsIntentsController, :mark_processed)
+    plugin_routes(scope: :ingest_root)
   end
 
   # ── Studio admin (LiveView) — admin-gated via on_mount ──────────────────
@@ -3705,30 +3697,14 @@ defmodule BarkparkWeb.Router do
   # scoped request. Placed BEFORE the broad scoped-data block — the `/papers/:slug`
   # path doesn't collide with any of the `/v1/…` scoped routes, but keeping the
   # dedicated-pipeline route ahead of the catch-alls keeps intent obvious.
-  scope "/w/:workspace_slug/p/:project_slug", BarkparkWeb do
+  scope "/w/:workspace_slug/p/:project_slug" do
     pipe_through([:shared_paper_browser, :paper_reader_csp])
 
-    get("/d/:dataset/papers/:slug/source", BulldocsSourceController, :show)
-    get("/papers/:slug/source", BulldocsSourceController, :show)
-    get("/papers/:slug/email", BulldocsEmailController, :show)
-
-    # LIVE scoped reader (P4): the same BulldocsLive as the flat /papers/:slug
-    # surface — per-block real-time streaming included (the paper PubSub topic
-    # is already ws-keyed) — mounted behind the share/membership gates above.
-    # PluginScopeSession bridges the dead-render-resolved scope into the LV
-    # session; safe here because the reader never live-navigates across
-    # scopes. The dead-render ScopedPaperController is retired from routing
-    # (its HTML view lives on under /s/:token).
-    live_session :scoped_paper_reader,
-      on_mount: [
-        {BarkparkWeb.PluginScopeSession, :scope},
-        {BarkparkWeb.PaperViewer, :viewer},
-        {BarkparkWeb.PaperViewer, :scoped_admission}
-      ],
-      session: {BarkparkWeb.PluginScopeSession, :build, []},
-      root_layout: {BarkparkWeb.Layouts, :bulldocs} do
-      live("/papers/:slug", BulldocsLive, :index)
-    end
+    # Bulldocs' source, email and LIVE reader (P4), declared by the plugin
+    # (`auth: :shared_root`). Each live route gets its own live_session with
+    # the scope session and `{PluginScopeSession, :scope}` first, which
+    # re-checks a share grant on every mount (see `plugin_routes/1`).
+    plugin_routes(scope: :shared_root)
   end
 
   # ── Scoped tenancy routes ───────────────────────────────────────────────

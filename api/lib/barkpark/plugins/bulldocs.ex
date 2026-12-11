@@ -295,8 +295,12 @@ defmodule Barkpark.Plugins.Bulldocs do
       (`:ingest` — RequireIngestToken pipeline), reusing the core
       `BulldocsIngestController` / `BulldocsIntentsController`.
 
+    * the flat `/v1/paperflow/*` alias of four ingest routes (`:ingest_root`);
+    * the scoped reader under `/w/:ws/p/:project` (`:shared_root`).
+
   The reader URL stays `/papers/:slug` (the artifact noun is unchanged). The
-  ingest API gains the canonical plugin prefix `/v1/plugins/bulldocs/…`.
+  ingest API gains the canonical plugin prefix `/v1/plugins/bulldocs/…`. Core
+  wires no Bulldocs route by hand: each path is declared here, once.
 
   These point at modules that remain in core — Bulldocs is the wiring layer, the
   core block-document machinery is the utility it builds on.
@@ -392,6 +396,46 @@ defmodule Barkpark.Plugins.Bulldocs do
        :submit, auth: :public_api},
       {:options, "/bulldocs/papers/:slug/form-responses", BarkparkWeb.BulldocsFormController,
        :submit, auth: :public_api}
+    ] ++ paperflow_alias_routes() ++ scoped_reader_routes()
+  end
+
+  # The flat `/v1/paperflow/*` back-compat alias of four ingest routes above,
+  # kept for legacy external producers that have not repointed (an EXTERNAL
+  # contract — docs/decisions/deferred.md). Same controllers, same `:ingest`
+  # pipeline, mounted at the host `/v1` by the `:ingest_root` bucket. Core
+  # wired these by hand until step 2.2a.
+  defp paperflow_alias_routes do
+    [
+      {:post, "/paperflow/papers", BarkparkWeb.BulldocsIngestController, :ingest,
+       auth: :ingest_root},
+      {:post, "/paperflow/papers/:slug/ops", BarkparkWeb.BulldocsIngestController, :apply_op,
+       auth: :ingest_root},
+      {:get, "/paperflow/intents", BarkparkWeb.BulldocsIntentsController, :index,
+       auth: :ingest_root},
+      {:post, "/paperflow/intents/:id/processed", BarkparkWeb.BulldocsIntentsController,
+       :mark_processed, auth: :ingest_root}
+    ]
+  end
+
+  # The reader under `/w/:workspace_slug/p/:project_slug`, readable when that
+  # scope is shared for `:papers` or the caller is a member (the
+  # `:shared_root` bucket). The live reader keeps the scoped session and the
+  # PaperViewer hooks it had when core wired it by hand.
+  defp scoped_reader_routes do
+    [
+      {:get, "/d/:dataset/papers/:slug/source", BarkparkWeb.BulldocsSourceController, :show,
+       auth: :shared_root},
+      {:get, "/papers/:slug/source", BarkparkWeb.BulldocsSourceController, :show,
+       auth: :shared_root},
+      {:get, "/papers/:slug/email", BarkparkWeb.BulldocsEmailController, :show,
+       auth: :shared_root},
+      {:live, "/papers/:slug", BarkparkWeb.BulldocsLive, :index,
+       auth: :shared_root,
+       root_layout: {BarkparkWeb.Layouts, :bulldocs},
+       on_mount: [
+         {BarkparkWeb.PaperViewer, :viewer},
+         {BarkparkWeb.PaperViewer, :scoped_admission}
+       ]}
     ]
   end
 
