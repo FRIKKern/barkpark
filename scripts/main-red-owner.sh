@@ -127,6 +127,15 @@ _mro_selftest() {
       *) _no "trigger: schedule" "NO schedule: in $WORKFLOW_FILE — the level trigger is gone";; esac
     case "$wf" in *"workflow_dispatch:"*) _ok "trigger: dispatch" "manual arm present";;
       *) _no "trigger: dispatch" "NO workflow_dispatch: — cannot be taken on demand";; esac
+    # THERE MUST BE NO push: TRIGGER (gh-36552). The poll reads a LEVEL on main,
+    # not the pushed commit, and cron-overdue-probe.sh's rescue dispatch keeps
+    # the cadence. This is the guard the probe's table names with
+    # push-refused:scripts/main-red-owner.sh.
+    if grep -qE '^  push[[:space:]]*:' "$WORKFLOW_FILE"; then
+      _no "trigger: no push" "a push: arm is back in $WORKFLOW_FILE — one run per main push for a level the rescue already polls"
+    else _ok "trigger: no push" "no push arm; the probe's rescue dispatch is the fallback"; fi
+    case "$wf" in *"bash scripts/file-ci-failure-issue.sh"*) _ok "own red has a reader" "file-ci-failure-issue.sh step present";;
+      *) _no "own red has a reader" "no file-ci-failure-issue.sh step — with no push arm nothing reads this workflow's red";; esac
     case "$wf" in *"issues: write"*) _ok "token: issues write" "the delivery scope is granted";;
       *) _no "token: issues write" "NO 'issues: write' — every issue write will 403";; esac
     case "$wf" in *"main-red-owner.sh"*) _ok "workflow calls this file" "invocation present";;

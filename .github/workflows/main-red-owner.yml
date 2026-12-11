@@ -25,8 +25,16 @@
 # this workflow is added, and no webhook fires for "still red". Residuals, stated
 # rather than papered over: a ~60-90 minute observation window (GitHub queues
 # cron under load), silence during an Actions outage, and GitHub's 60-day
-# auto-disable of scheduled workflows in an inactive repo. The push arm on main
-# narrows the first of those to the merge that causes the red.
+# auto-disable of scheduled workflows in an inactive repo.
+#
+# NO PUSH ARM (gh-36552, 2026-12-11). A push arm used to narrow the window to
+# the merge that caused the red, at one run on every main push (50 of the last
+# 50). It narrowed less than it seemed: a run started by the push reads the
+# runs that have already COMPLETED on main, and the pushed sha's own runs had
+# barely queued, so it judged earlier tips, not the merge. The cadence is now
+# kept by scripts/cron-overdue-probe.sh, which runs on every push and dispatches
+# this workflow when its newest run is past 3 x 30 = 90 minutes. That keeps the
+# poll gap inside main-red-window.sh's 2 h coverage bound while main is busy.
 #
 # WHY THE pull_request ARM IS NARROW. It exists ONLY so the hermetic arms below
 # are not orphaned (D26). Being paths-filtered keeps every name in this file out
@@ -38,12 +46,18 @@ name: main-red-owner
 
 on:
   schedule:
-    # Hourly. The incident this answers stood for 11 hours; an hour is the
-    # coarsest window that still makes "nobody noticed for a shift" impossible.
-    - cron: "43 * * * *"
+    # Every 30 minutes. The incident this answers stood for 11 hours; an hour
+    # is the coarsest window that still makes "nobody noticed for a shift"
+    # impossible. Declared at 30 (gh-36552) because the probe's rescue bound is
+    # 3 x the declared interval: at 60 that is 180 minutes, past the 2 h gap
+    # main-red-window.sh allows, and the 24 h verdict could never be CLEAN.
+    - cron: "13,43 * * * *"
+  # THE RESCUE ARM. scripts/cron-overdue-probe.sh dispatches this workflow on
+  # main when its newest run is past the bound; it carries the cadence the push
+  # arm used to carry.
   workflow_dispatch:
-  push:
-    branches: [main]
+  # THERE MUST BE NO push: TRIGGER. scripts/main-red-owner.sh --selftest reds if
+  # one comes back (the `trigger: no push` arm).
   pull_request:
     paths:
       - "scripts/main-red-owner.sh"
@@ -81,14 +95,17 @@ jobs:
       # PR that breaks the delivery logic reds here before it can merge into a
       # silence, and on schedule and workflow_dispatch.
       #
-      # NOT ON PUSH (task-f56b3341256f1a4c). The three hermetic arms below read
-      # only the scripts, and the pull_request arm above already ran them on
-      # every PR that touches one. A push to main re-ran them about 137 times a
-      # day, two minutes each, on files that had not changed. The LIVE steps
-      # further down are untouched: every push still records its poll and
-      # delivers ownership.
+      # NOT ON A RESCUE DISPATCH (task-f56b3341256f1a4c, moved by gh-36552).
+      # The three hermetic arms below read only the scripts, and the
+      # pull_request arm above already ran them on every PR that touches one.
+      # A push to main used to re-run them about 137 times a day, two minutes
+      # each, on files that had not changed. The push arm is gone; the
+      # high-frequency beat is now cron-overdue-probe's workflow_dispatch
+      # rescue, so that is the event they skip. They still run on schedule.
+      # The LIVE steps further down are untouched: every run records its poll
+      # and delivers ownership.
       - name: arms (hermetic, no network)
-        if: github.event_name != 'push'
+        if: github.event_name != 'workflow_dispatch'
         run: bash scripts/main-red-owner.sh --selftest
 
       # THE PREDICATE'S OWN ARMS WERE NEVER RUN BY ANYTHING (gates-r21-w6,
@@ -99,12 +116,12 @@ jobs:
       # layer out. It costs ~4 minutes and it is the file every main-red verdict
       # in this repo is read off.
       - name: predicate arms (hermetic, no network)
-        if: github.event_name != 'push'
+        if: github.event_name != 'workflow_dispatch'
         run: bash scripts/main-red-predicate.sh --selftest
 
       # The 24 h window accumulator's arms. Fast (synthetic ledgers, no network).
       - name: window arms (hermetic, no network)
-        if: github.event_name != 'push'
+        if: github.event_name != 'workflow_dispatch'
         run: bash scripts/main-red-window.sh --selftest
 
       # ══ THE 24 H WINDOW LEDGER MUST OUTLIVE THE RUNNER ════════════════════
@@ -340,3 +357,26 @@ jobs:
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
           exit "$rc"
+
+      # THE READER OF THIS WORKFLOW'S OWN RED (gh-36552). While it carried a
+      # push arm, main-red-predicate.sh counted it in its own population, so a
+      # failed delivery was seen by the next run. Without the arm nothing reads
+      # it, so a red files one deduped issue here. A red means ownership was NOT
+      # delivered (exit 3/4/5) or an arm failed; a red on main is exit 0.
+      - name: File an undelivered ownership to a human
+        if: failure() && github.event_name != 'pull_request'
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          CI_FAILURE_KEY: main-red-owner
+          CI_FAILURE_DETAIL: |
+            **main-red-owner could not deliver ownership of main's reds.**
+
+            This run's conclusion means "delivery worked", not "main is green",
+            so a red here is about the watcher: exit 4 means the predicate
+            could not read its inputs, exit 5 means the issue API refused, and a
+            failed `arms` step means the watcher's own selftest broke. Until a
+            run is green, an advisory red on main has no owner.
+
+            This issue is idempotent per key (`main-red-owner`). CLOSE IT once a
+            run is green.
+        run: bash scripts/file-ci-failure-issue.sh

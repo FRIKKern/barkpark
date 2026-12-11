@@ -192,6 +192,9 @@
 # USAGE
 #   bash scripts/landed-mark.sh                     # push mode (reads GITHUB_*)
 #   bash scripts/landed-mark.sh --sha X --pr N      # one landing, by hand
+#   bash scripts/landed-mark.sh --sha TIP --before B --first-parent
+#                                                   # the scheduled sweep: one
+#                                                   # entry per landing on main
 #   bash scripts/landed-mark.sh --dry-run ...       # print the plan, write none
 #   bash scripts/landed-mark.sh --list-open         # the instrument (below)
 #   bash scripts/landed-mark.sh --selftest          # hermetic, no network
@@ -264,6 +267,7 @@ ARG_SHA=""
 ARG_BEFORE=""
 ARG_PR=""
 ARG_RANGE=""
+ARG_FIRST_PARENT=0
 FIXTURE_DIR="${LANDED_MARK_FIXTURE_DIR:-}"
 
 note()  { echo "landed-mark: $*"; }
@@ -323,6 +327,7 @@ while [ "$#" -gt 0 ]; do
     --pr=*)       ARG_PR="${1#--pr=}"; shift ;;
     --range)      [ "$#" -ge 2 ] || die2 "--range needs a value"; ARG_RANGE="$2"; shift 2 ;;
     --range=*)    ARG_RANGE="${1#--range=}"; shift ;;
+    --first-parent) ARG_FIRST_PARENT=1; shift ;;
     --fixture)    [ "$#" -ge 2 ] || die2 "--fixture needs a path"; FIXTURE_DIR="$2"; shift 2 ;;
     --fixture=*)  FIXTURE_DIR="${1#--fixture=}"; shift ;;
     -h|--help)    usage; exit 0 ;;
@@ -1359,7 +1364,18 @@ commit_list() {
     warn "github.event.before (${before:0:10}) is not in this checkout — marking only the tip commit."
     printf '%s\n' "$sha"; return 0
   fi
-  git -C "$GITROOT" rev-list --reverse "${before}..${sha}" 2>/dev/null | head -n "$MAX_COMMITS"
+  # --first-parent (gh-36552) is the SCHEDULED SWEEP's walk. A sweep spans many
+  # landings, and a merge commit's branch commits would multiply the walk (and
+  # its PR lookups) without naming a landing the merge commit does not: the
+  # merge commit's own PR lookup finds the same PR body and trailer. Each
+  # first-parent commit on main is one landing, squash or merge alike.
+  local fp=() total
+  [ "$ARG_FIRST_PARENT" = "1" ] && fp=(--first-parent)
+  total="$(git -C "$GITROOT" rev-list --count ${fp[@]+"${fp[@]}"} "${before}..${sha}" 2>/dev/null)"
+  if [ -n "$total" ] && [ "$total" -gt "$MAX_COMMITS" ] 2>/dev/null; then
+    warn "the walk ${before:0:10}..${sha:0:10} holds ${total} commits, over LANDED_MARK_MAX_COMMITS=${MAX_COMMITS} — only the OLDEST ${MAX_COMMITS} are marked this run."
+  fi
+  git -C "$GITROOT" rev-list --reverse ${fp[@]+"${fp[@]}"} "${before}..${sha}" 2>/dev/null | head -n "$MAX_COMMITS"
 }
 
 run_mark() {
@@ -1587,6 +1603,25 @@ OUT="$(run "$R2" "$L2" --sha "$S2" --before "$BASE2")"
 has "$OUT" "task-bbb1: already marked with" "a re-run over the same shas reports already-marked"
 has "$OUT" "0 marked, 0 landing(s) recorded, 2 already marked" "the re-run tally is 0 marked"
 check "a re-run wrote NOTHING NEW (still 2)" "$(writes_in "$L2")" "2"
+
+# 3b. --first-parent walks ONE entry per landing (gh-36552). A merge commit
+#     brings a branch commit with it; the default walk reads both, the sweep's
+#     walk reads only the merge commit on main's first-parent line.
+R2B="$TMPROOT/r2b"; L2B="$TMPROOT/l2b"; mkrepo "$R2B"; mkledger "$L2B"
+mkrow "$L2B" task-fp01 open builder-fp ""
+BASE2B="$(git -C "$R2B" rev-parse HEAD)"
+git -C "$R2B" checkout -q -b topic 2>/dev/null
+mkcommit "$R2B" "wip: a branch commit with no trailer" >/dev/null
+git -C "$R2B" checkout -q - 2>/dev/null
+git -C "$R2B" -c user.email=t@t -c user.name=t merge -q --no-ff topic \
+  -m "$(printf 'Merge pull request #77 from o/topic\n\nTask: task-fp01\n')" 2>/dev/null
+S2B="$(git -C "$R2B" rev-parse HEAD)"
+OUT="$(run "$R2B" "$L2B" --sha "$S2B" --before "$BASE2B" --first-parent --dry-run)"
+has "$OUT" "scanned 1 commit(s)" "--first-parent walks the merge commit alone, not its branch commit"
+OUT="$(run "$R2B" "$L2B" --sha "$S2B" --before "$BASE2B" --dry-run)"
+has "$OUT" "scanned 2 commit(s)" "…and without it the same range walks both (the push-mode walk is unchanged)"
+OUT="$(LANDED_MARK_MAX_COMMITS=1 run "$R2B" "$L2B" --sha "$S2B" --before "$BASE2B" --dry-run)"
+has "$OUT" "over LANDED_MARK_MAX_COMMITS=1" "a walk longer than the cap SAYS it was truncated"
 
 # 4. No trailer at all is the COMMON case and must be silent, exit 0.
 R3="$TMPROOT/r3"; L3="$TMPROOT/l3"; mkrepo "$R3"; mkledger "$L3"
