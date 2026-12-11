@@ -12,7 +12,7 @@ end
 defmodule BarkparkWeb.Endpoint.PluginSocketsTest.FakePlugin do
   @moduledoc false
   # A loadable module is a valid load-order entry (`PluginLoadOrder.modules/3`),
-  # so this stands in for a plugin with one good socket and four bad ones.
+  # so this stands in for a plugin with one good socket and the bad ones.
   alias BarkparkWeb.Endpoint.PluginSocketsTest.FakeSocket
 
   def sockets do
@@ -21,9 +21,26 @@ defmodule BarkparkWeb.Endpoint.PluginSocketsTest.FakePlugin do
       {"/fake/:id", FakeSocket, websocket: true},
       {"/fake", Enum, websocket: true},
       :not_a_spec,
-      {"/fake", FakeSocket, websocket: true, longpoll: false}
+      # A core socket's transport path, reached through `path:`.
+      {"/", FakeSocket, websocket: [path: "live/websocket"]},
+      {"/open", FakeSocket, websocket: [check_origin: false]},
+      {"/csrf", FakeSocket, longpoll: [check_csrf: false]},
+      {"/typo", FakeSocket, websocket: [max_frame_sise: 1]},
+      {"/fake", FakeSocket, websocket: true, longpoll: false},
+      # The valid socket's transport path, claimed again by a later socket.
+      {"/", FakeSocket, websocket: [path: "fake/websocket"]}
     ]
   end
+end
+
+defmodule BarkparkWeb.Endpoint.PluginSocketsTest.RaisingPlugin do
+  @moduledoc false
+  def sockets, do: raise("boom")
+end
+
+defmodule BarkparkWeb.Endpoint.PluginSocketsTest.NonListPlugin do
+  @moduledoc false
+  def sockets, do: :nope
 end
 
 defmodule BarkparkWeb.Endpoint.PluginSocketsTest do
@@ -40,7 +57,13 @@ defmodule BarkparkWeb.Endpoint.PluginSocketsTest do
 
   alias Barkpark.Plugins.Registry.Discovery
   alias BarkparkWeb.Endpoint
-  alias BarkparkWeb.Endpoint.PluginSocketsTest.FakePlugin
+
+  alias BarkparkWeb.Endpoint.PluginSocketsTest.{
+    FakePlugin,
+    FakeSocket,
+    NonListPlugin,
+    RaisingPlugin
+  }
 
   @pulse {"/v1/plugins/pulse/socket", BarkparkWeb.PulseSocket, [websocket: true, longpoll: false]}
   @quiz {"/quiz", BarkparkWeb.QuizSocket, [websocket: true, longpoll: false]}
@@ -91,6 +114,9 @@ defmodule BarkparkWeb.Endpoint.PluginSocketsTest do
       assert upgrade(build_conn(), @quiz_ws).state == :upgraded
     end
 
+    # Plugins-off: the channel supervisors start at boot, so this needs
+    # Pulse and Quiz on when the app boots.
+    @tag :requires_plugins
     test "both channel supervisors are running" do
       for {_, socket, _} <- [@pulse, @quiz] do
         assert is_pid(Process.whereis(Module.concat(Endpoint, socket)))
@@ -135,15 +161,58 @@ defmodule BarkparkWeb.Endpoint.PluginSocketsTest do
   describe "a declared socket the endpoint cannot mount" do
     setup ctx, do: Barkpark.PluginEnv.with_plugins([FakePlugin], ctx)
 
-    test "is skipped with a warning; the valid one mounts and answers" do
-      log = capture_log(fn -> assert plugin_sockets() == [List.last(FakePlugin.sockets())] end)
+    test "is skipped with an error; the valid one mounts and answers" do
+      valid = {"/fake", FakeSocket, [websocket: true, longpoll: false]}
+      log = capture_log(fn -> assert plugin_sockets() == [valid] end)
 
+      assert log =~ "[error]"
       assert log =~ "/socket is already mounted"
       assert log =~ "no :param or * segment"
       assert log =~ "Enum is not a loaded Phoenix.Socket"
       assert log =~ "not a {path, socket, opts} tuple"
+      assert log =~ "/live/websocket is already mounted"
+      assert log =~ "websocket: sets its own :check_origin"
+      assert log =~ "longpoll: sets its own :check_csrf"
+      assert log =~ "unknown option :max_frame_sise"
+      assert log =~ "/fake/websocket is already mounted"
 
       assert upgrade(build_conn(), "/fake/websocket").state == :upgraded
     end
+  end
+
+  describe "a plugin whose sockets/0 fails" do
+    setup ctx, do: Barkpark.PluginEnv.with_plugins([RaisingPlugin, NonListPlugin, "quiz"], ctx)
+
+    test "mounts nothing of its own, logs an error, and the others still mount" do
+      log = capture_log(fn -> assert plugin_sockets() == [@quiz] end)
+
+      assert log =~ "[error]"
+      assert log =~ "RaisingPlugin.sockets/0 failed"
+      assert log =~ "boom"
+      assert log =~ "NonListPlugin.sockets/0 returned non-list :nope"
+    end
+  end
+
+  # PluginSockets overrides `__sockets__/0` and `socket_dispatch/2` and
+  # mirrors `socket_paths/4` and `put_socket_opts/2`, none of them public
+  # Phoenix API. A Phoenix upgrade that touches them must be read against
+  # plugin_sockets.ex before this pin moves.
+  test "the Phoenix internals PluginSockets mirrors are the ones it was written against" do
+    dir = Mix.Project.deps_paths()[:phoenix]
+    endpoint = File.read!(Path.join(dir, "lib/phoenix/endpoint.ex"))
+    supervisor = File.read!(Path.join(dir, "lib/phoenix/endpoint/supervisor.ex"))
+
+    [_, mirrored] = String.split(endpoint, "  defp socket_paths(", parts: 2)
+    [mirrored, _] = String.split(mirrored, "  defp socket_path(", parts: 2)
+    hash = :crypto.hash(:sha256, mirrored) |> Base.encode16(case: :lower)
+
+    assert hash == "b09cb1a9505a8fe0bb9f8c258eee1a409e3d1b368771f78617b19c4fb7c47224",
+           "Phoenix's socket_paths/4 or put_socket_opts/2 changed (#{hash}): " <>
+             "re-read BarkparkWeb.Endpoint.PluginSockets against it, then move the pin"
+
+    assert endpoint =~ "def __sockets__, do: unquote(Macro.escape(sockets))"
+    assert endpoint =~ "def socket_dispatch(%{path_info: path} = conn, _opts)"
+    assert endpoint =~ "plug :socket_dispatch"
+    assert supervisor =~ "endpoint.__sockets__()"
   end
 end

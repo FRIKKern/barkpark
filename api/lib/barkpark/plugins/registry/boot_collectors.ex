@@ -384,7 +384,7 @@ defmodule Barkpark.Plugins.Registry.BootCollectors do
           list
 
         other ->
-          Logger.warning(
+          Logger.error(
             "Barkpark.Plugins.Registry.collect_sockets/0: #{inspect(module)}." <>
               "sockets/0 returned non-list #{inspect(other)} — skipping"
           )
@@ -394,11 +394,12 @@ defmodule Barkpark.Plugins.Registry.BootCollectors do
     else
       []
     end
-  rescue
-    e ->
-      Logger.warning(
+  catch
+    kind, reason ->
+      Logger.error(
         "Barkpark.Plugins.Registry.collect_sockets/0: #{inspect(module)}." <>
-          "sockets/0 raised — #{Exception.message(e)}"
+          "sockets/0 failed, its sockets are not mounted — " <>
+          Exception.format_banner(kind, reason)
       )
 
       []

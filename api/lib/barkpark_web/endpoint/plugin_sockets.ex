@@ -36,10 +36,20 @@ defmodule BarkparkWeb.Endpoint.PluginSockets do
   like `BarkparkWeb.Plugs.PluginRouteGuard`. A plugin that is off mounts
   nothing: its paths fall through to the router and get its 404.
 
-  A declared socket is skipped, with a warning, when its path has a `:param`
-  or `*` segment, when its module is not a loaded `Phoenix.Socket`, when a
-  core socket or an earlier plugin already holds its path, or when its
-  transport options do not load.
+  A declared socket is skipped, with an error logged, when its path has a
+  `:param` or `*` segment, when its module is not a loaded `Phoenix.Socket`,
+  when a core socket or an earlier plugin already holds its path or one of
+  its transport paths, when a transport sets its own `check_origin` or
+  `check_csrf` (Past-Mistake-#11), when a transport takes an option
+  `socket/3` would refuse, or when its transport options do not load.
+
+  ## When Phoenix changes
+
+  This module overrides two functions Phoenix does not document and mirrors
+  two private ones (`socket_paths/4`, `put_socket_opts/2`).
+  `test/barkpark_web/endpoint/plugin_sockets_test.exs` pins their source in
+  the Phoenix that `mix.lock` names and turns red when an upgrade changes
+  them.
   """
 
   require Logger
@@ -48,11 +58,42 @@ defmodule BarkparkWeb.Endpoint.PluginSockets do
 
   @transports [websocket: Phoenix.Transports.WebSocket, longpoll: Phoenix.Transports.LongPoll]
 
+  # The option keys `Phoenix.Endpoint.socket_paths/4` accepts per transport;
+  # `socket/3` refuses any other at compile time.
+  @common_keys [
+    :path,
+    :serializer,
+    :transport_log,
+    :check_origin,
+    :check_csrf,
+    :code_reloader,
+    :connect_info,
+    :auth_token,
+    :log
+  ]
+  @transport_keys [
+    websocket:
+      @common_keys ++
+        [
+          :timeout,
+          :max_frame_size,
+          :fullsweep_after,
+          :compress,
+          :subprotocols,
+          :error_handler,
+          :validate_utf8,
+          :active_n,
+          :deflate_options
+        ],
+    longpoll: @common_keys ++ [:window_ms, :pubsub_timeout_ms, :crypto]
+  ]
+
   defmacro __before_compile__(env) do
+    # Every path a core socket holds: its own and each transport's.
     core_paths =
       env.module
       |> Module.get_attribute(:phoenix_sockets)
-      |> Enum.map(fn {path, _socket, _opts} -> path end)
+      |> Enum.flat_map(fn {path, _socket, opts} -> [path | core_transport_paths(path, opts)] end)
 
     quote do
       defoverridable __sockets__: 0, socket_dispatch: 2
@@ -122,18 +163,45 @@ defmodule BarkparkWeb.Endpoint.PluginSockets do
 
   defp add({path, socket, opts} = spec, endpoint, {sockets, paths, taken} = acc) do
     with :ok <- check(spec, taken),
-         {:ok, new_paths} <- transport_paths(endpoint, path, socket, opts) do
-      {[spec | sockets], Enum.reverse(new_paths, paths), [path | taken]}
+         {:ok, new_paths} <- transport_paths(endpoint, path, socket, opts),
+         {:ok, full_paths} <- free_transport_paths(new_paths, taken) do
+      {[spec | sockets], Enum.reverse(new_paths, paths), [path | full_paths ++ taken]}
     else
       {:error, reason} ->
-        Logger.warning("[PluginSockets] skipping #{inspect(spec)}: #{reason}")
+        Logger.error("[PluginSockets] skipping #{inspect(spec)}: #{reason}")
         acc
     end
   end
 
   defp add(spec, _endpoint, acc) do
-    Logger.warning("[PluginSockets] skipping #{inspect(spec)}: not a {path, socket, opts} tuple")
+    Logger.error("[PluginSockets] skipping #{inspect(spec)}: not a {path, socket, opts} tuple")
     acc
+  end
+
+  # A transport path that a core socket or an earlier plugin already answers
+  # would never be reached (core dispatch runs first, then load order).
+  defp free_transport_paths(new_paths, taken) do
+    full_paths = Enum.map(new_paths, fn {path_info, _, _} -> "/" <> Enum.join(path_info, "/") end)
+
+    case Enum.find(full_paths, &(&1 in taken)) do
+      nil -> {:ok, full_paths}
+      path -> {:error, "#{path} is already mounted"}
+    end
+  end
+
+  # The full path of each transport a core `socket/3` line turns on.
+  @doc false
+  def core_transport_paths(path, opts) do
+    for {key, transport} <- @transports,
+        transport_opts = Keyword.get(opts, key, key == :websocket),
+        transport_opts not in [false, nil] do
+      sub =
+        if is_list(transport_opts),
+          do: Keyword.get(transport_opts, :path, transport.default_config()[:path]),
+          else: transport.default_config()[:path]
+
+      "/" <> Enum.join(String.split(path <> "/" <> sub, "/", trim: true), "/")
+    end
   end
 
   defp check({path, socket, opts}, taken) do
@@ -155,7 +223,37 @@ defmodule BarkparkWeb.Endpoint.PluginSockets do
         {:error, "the options must be a keyword list"}
 
       true ->
-        :ok
+        check_transports(opts)
+    end
+  end
+
+  defp check_transports(opts) do
+    Enum.find_value(@transport_keys, :ok, fn {key, allowed} ->
+      case Keyword.get(opts, key) do
+        transport_opts when is_list(transport_opts) ->
+          check_transport(key, transport_opts, allowed)
+
+        _ ->
+          nil
+      end
+    end)
+  end
+
+  defp check_transport(key, transport_opts, allowed) do
+    cond do
+      not Keyword.keyword?(transport_opts) ->
+        {:error, "#{key}: the options must be a keyword list"}
+
+      own = Enum.find([:check_origin, :check_csrf], &Keyword.has_key?(transport_opts, &1)) ->
+        {:error,
+         "#{key}: sets its own #{inspect(own)}; a plugin socket takes the endpoint's " <>
+           "allowlist (Past-Mistake-#11)"}
+
+      unknown = Enum.find(Keyword.keys(transport_opts), &(&1 not in allowed)) ->
+        {:error, "#{key}: unknown option #{inspect(unknown)}, which socket/3 refuses"}
+
+      true ->
+        nil
     end
   end
 
