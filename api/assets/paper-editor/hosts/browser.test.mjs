@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { CHROME_VERSION, defaultChromePath } from "./browser.mjs";
@@ -13,6 +14,37 @@ test("browser path names the one pinned chrome-headless-shell build", () => {
   assert.equal(defaultChromePath({ platform: "darwin", arch: "arm64", home: "/home/me" }), `/home/me/.cache/puppeteer/chrome-headless-shell/mac_arm-${CHROME_VERSION}/chrome-headless-shell-mac-arm64/chrome-headless-shell`);
   assert.equal(defaultChromePath({ platform: "linux", arch: "x64", home: "/home/me" }), `/home/me/.cache/puppeteer/chrome-headless-shell/linux-${CHROME_VERSION}/chrome-headless-shell-linux64/chrome-headless-shell`);
   assert.throws(() => defaultChromePath({ platform: "win32", arch: "x64", home: "C:\\Users\\me" }), /no configured path/);
+});
+
+test("on a machine marked no-browser, resolveChrome and launchChrome refuse before starting anything", () => {
+  const home = mkdtempSync(join(tmpdir(), "bp-host-no-browser-"));
+  try {
+    mkdirSync(join(home, ".config", "fleet"), { recursive: true });
+    writeFileSync(join(home, ".config", "fleet", "no-browser"), "");
+    // A stand-in browser that only leaves a trace that it ran.
+    const bin = join(home, "chrome");
+    const started = join(home, "started");
+    writeFileSync(bin, `#!/bin/sh\n: > "${started}"\n`, { mode: 0o700 });
+    const source = `
+      import { launchChrome, resolveChrome } from ${JSON.stringify(new URL("./browser.mjs", import.meta.url).href)};
+      const results = [];
+      for (const attempt of [() => resolveChrome(), () => launchChrome(), () => launchChrome({ chrome: { path: process.argv[1] } })]) {
+        try { await attempt(); results.push("launched"); } catch (error) { results.push({ code: error.code, message: error.message }); }
+      }
+      console.log(JSON.stringify(results));
+    `;
+    const results = JSON.parse(execFileSync(process.execPath, ["--input-type=module", "-e", source, bin], {
+      env: { ...process.env, HOME: home, CHROME_HEADLESS_SHELL: bin }, encoding: "utf8",
+    }));
+    assert.equal(results.length, 3);
+    for (const result of results) {
+      assert.equal(result.code, "FLEET_NO_BROWSER");
+      assert.match(result.message, /mac-run\.sh/);
+    }
+    assert.equal(existsSync(started), false, "nothing may be spawned");
+  } finally {
+    rmSync(home, { recursive: true, force: true });
+  }
 });
 
 test("seven unique host pages declare their own CSS, globals and stubs", () => {
