@@ -19,7 +19,7 @@ defmodule Barkpark.Plugins.Capabilities.SyncCommands do
         flag(
           "since",
           "string",
-          "Cursor from a previous page's cursor (or a listen event id). Omit or 0 for the start."
+          "Opaque cursor from a previous page's cursor, for the same dataset at the same URL. Omit or 0 for the start."
         ),
         flag("limit", "int", "Max events to scan for this page (max 200).", default: 100)
       ],
