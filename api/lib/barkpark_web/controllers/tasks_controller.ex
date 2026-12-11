@@ -109,6 +109,7 @@ defmodule BarkparkWeb.TasksController do
   alias Barkpark.Tasks.TwinResolver
   alias Barkpark.Tasks.Validation
   alias BarkparkWeb.AnonPerspective
+  alias BarkparkWeb.Plugs.TasksScope
   alias BarkparkWeb.ReadPerspective
 
   # The value set `GET /v1/graph/:id` declares in `Barkpark.Plugins.Capabilities`
@@ -1155,6 +1156,8 @@ defmodule BarkparkWeb.TasksController do
             # the claim this door wrote yesterday.
             |> Params.put_opt(:priming_start, priming_start)
             |> Params.put_opt(:caller_token_id, caller_token_id(conn))
+            # gh-36514 R5: a `tasks` token renews only a claim it took.
+            |> Params.put_opt(:holder_token, TasksScope.holder_token(conn))
             |> Params.put_opt(:session, session_id(conn, params))
             |> Keyword.merge(Params.execution_policy_opts(params))
             |> Keyword.merge(scope_opts(conn))
@@ -1217,6 +1220,9 @@ defmodule BarkparkWeb.TasksController do
 
             {:error, {:invalid_execution_policy, errors}} ->
               bad_request(conn, "invalid execution_policy_override: #{inspect(errors)}")
+
+            {:error, :not_claim_holder} ->
+              TasksScope.refuse_not_own(conn, :renew)
 
             # THE THREE-ARM SPLIT (task-eb2b6170e19f1611). `Tasks.claim_by_id/3`
             # collapses three different refusals into one `:not_ready` atom, and
@@ -1628,7 +1634,8 @@ defmodule BarkparkWeb.TasksController do
       case Tasks.release(task.id, worker_id,
              observed_epoch: observed_epoch,
              caller_token_id: caller_token_id(conn),
-             session: session_id(conn, params)
+             session: session_id(conn, params),
+             holder_token: TasksScope.holder_token(conn)
            ) do
         {:ok, %Document{} = doc} ->
           json(conn, %{
@@ -1636,6 +1643,9 @@ defmodule BarkparkWeb.TasksController do
             doc: Params.render_doc(seal_doc(doc, conn)),
             help: Params.mutation_help(:release, doc, worker_id)
           })
+
+        {:error, :not_claim_holder} ->
+          TasksScope.refuse_not_own(conn, :release)
 
         {:error, reason} ->
           conn
@@ -3913,7 +3923,7 @@ defmodule BarkparkWeb.TasksController do
   def fleet_beat(conn, params) do
     dataset = request_dataset(conn)
 
-    case Fleet.beat(params, dataset, scope_opts(conn)) do
+    case Fleet.beat(params, dataset, TasksScope.put_owner_token(scope_opts(conn), conn)) do
       {:ok, receipt} ->
         json(conn, %{
           ok: true,
@@ -3950,6 +3960,9 @@ defmodule BarkparkWeb.TasksController do
 
       {:error, :stale_beat} ->
         conflict(conn, :stale_beat, nil)
+
+      {:error, :not_own_listener} ->
+        TasksScope.refuse_not_own(conn, :beat)
 
       # Another workspace owns this worker name's row. 409, NAMED: the caller
       # can only fix this by choosing a different worker name, and a bare

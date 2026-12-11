@@ -691,6 +691,11 @@
       "path_template": "/v1/barkifacts/:id/files"
     },
     {
+      "command": "barkifact.read-revision",
+      "method": "GET",
+      "path_template": "/v1/barkifacts/:id/revisions/:rev/files/:path"
+    },
+    {
       "command": "barkifact.rollback",
       "method": "POST",
       "path_template": "/v1/barkifacts/:id/rollback"

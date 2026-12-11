@@ -14,7 +14,14 @@ defmodule BarkparkWeb.ElevatedTokenController do
   allowlist is read-only by contract (Connectors D36: never widen it), and it
   stays exactly as it was for every caller.
 
-  Body: `{"label": string, "permissions": ["read","write","admin"],
+  `["read","tasks"]` is the builder token: it may move tasks and write
+  nothing else (gh-36514, `BarkparkWeb.Plugs.TasksScope`). Minting it needs
+  `admin`, like every mint here. `Barkpark.Auth.MintCap` also counts `tasks`
+  as held by a `write` minter; that arm is unreachable through this route
+  today, and keeps the cap's rule ("never more than you hold") true if a
+  non-admin mint is ever added.
+
+  Body: `{"label": string, "permissions": ["read","write","admin","tasks"],
   "dataset": "production", "expires_at": iso8601?, "no_expiry": true?}`.
   `label` and `permissions` are required. At most one of `expires_at` /
   `no_expiry`; neither → the configured api-class default.

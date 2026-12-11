@@ -49,15 +49,35 @@ defmodule Barkpark.Plugins.Barkifact.CLI do
         flag("toRev", "Required revision to restore."),
         flag("ifRev", "Required current revision of the Barkifact.")
       ]),
-      command("files", "GET", "/:id/files", "List file metadata for a Barkifact.", false)
+      command("files", "GET", "/:id/files", "List file metadata for a Barkifact.", false),
+      command(
+        "read-revision",
+        "GET",
+        "/:id/revisions/:rev/files/:path",
+        "Read one file of a published revision as untrusted data.",
+        false
+      )
     ]
   end
 
   defp command(verb, method, suffix, summary, writes, flags \\ [], tier \\ nil) do
     args =
       case suffix do
-        "/:id" <> _ -> [%{name: "id", required: true, type: "string", summary: "Barkifact ID."}]
-        "" -> []
+        "/:id/revisions/" <> _ ->
+          [
+            arg("id", "Barkifact ID."),
+            arg("rev", "Published revision, as listed by versions."),
+            arg(
+              "path",
+              "Relative file path. URL-encode it as one segment or send each directory as its own segment."
+            )
+          ]
+
+        "/:id" <> _ ->
+          [arg("id", "Barkifact ID.")]
+
+        "" ->
+          []
       end
 
     %{
@@ -77,6 +97,8 @@ defmodule Barkpark.Plugins.Barkifact.CLI do
       scoped_prefix: "/w/:workspace_slug/p/:project_slug"
     }
   end
+
+  defp arg(name, summary), do: %{name: name, required: true, type: "string", summary: summary}
 
   defp flag(name, summary), do: %{name: name, type: "string", summary: summary}
 

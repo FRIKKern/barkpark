@@ -17152,3 +17152,8 @@ msgstr ""
 #, elixir-autogen, elixir-format
 msgid "“%{title}” is a fixed document of its type and cannot be deleted."
 msgstr ""
+
+#: lib/barkpark_web/plugs/tasks_scope.ex:171
+#, elixir-autogen, elixir-format
+msgid "This is a builder token. It can move tasks through the API, but it cannot sign in to Studio."
+msgstr ""

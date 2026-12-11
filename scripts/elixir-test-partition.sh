@@ -2,8 +2,8 @@
 # elixir-test-partition.sh — split the Elixir test files across the Test cells
 # by MEASURED weight, not by hash (task-bc3ef53758b916a8).
 #
-# WHY. `--slowest` implies `--trace`, so every module runs serially and a
-# cell's time is the sum of its files. `mix test --partitions` assigns files
+# WHY. A cell's time is close to the sum of its files' times (sync modules run
+# one at a time, and they are most of the suite). `mix test --partitions` assigns files
 # by hash, and the hash does not know that one file costs 120 s and another
 # 0.05 s: the first three-cell run (PR #20999, run 36934928538) measured Test
 # steps of 570 s / 552 s / 266 s for one suite. The same per-file times,
@@ -29,6 +29,15 @@
 #       line, relative to api/ (e.g. test/barkpark/foo_test.exs).
 #   elixir-test-partition.sh --plan N [WEIGHTS] < candidates
 #       print `<cell>\t<seconds>\t<files>` per cell — what --cell would pick.
+#   elixir-test-partition.sh --weights-from-timings TSV... > WEIGHTS
+#       per-file seconds from the TSVs that Barkpark.TestTimingsFormatter
+#       writes when BARKPARK_TEST_TIMINGS is set (gh-36528):
+#       `<file>\t<share seconds>\t<wall seconds>`, one line per module. The
+#       share is the module's part of the cell's wall clock (time split evenly
+#       across the modules running at once), so a cell's shares add up to its
+#       busy time with the suite at full concurrency. A file's modules add up
+#       within one TSV; across TSVs (one per cell per run) a file weighs its
+#       MEAN over the TSVs that name it.
 #   elixir-test-partition.sh --weights-from-logs LOG... > WEIGHTS
 #       per-file seconds from `mix test --trace` CI logs (a module's time is
 #       the gap from its `<Module> [test/…_test.exs]` header to the next
@@ -38,7 +47,11 @@
 #       33 s on one run and 69 s on the next) stops steering the pack.
 #
 # WEIGHTS defaults to scripts/elixir-test-weights.tsv (`<path>\t<seconds>`).
-# Regenerate it from the Test cells of one or more green full-suite runs:
+# Regenerate it from the Test cells of several green full-suite main runs. Each
+# cell uploads its TSV as the artifact `elixir-test-timings-p<k>`:
+#   gh run download <run> -p 'elixir-test-timings-p*' -D r<run>   (each run)
+#   bash scripts/elixir-test-partition.sh --weights-from-timings r*/*/*.tsv > scripts/elixir-test-weights.tsv
+# Runs from before gh-36528 have no TSV; their logs carry `--trace` headers:
 #   gh api repos/FRIKKern/barkpark/actions/jobs/<id>/logs > r<run>p<k>.log  (each cell)
 #   bash scripts/elixir-test-partition.sh --weights-from-logs r*.log > scripts/elixir-test-weights.tsv
 #
@@ -131,6 +144,20 @@ case "$mode" in
         { s[$1] += $2; c[$1]++ }
         END { for (i = 1; i <= n; i++) printf "%d\t%.1f\t%d\n", i, s[i] + (i == 1 ? p1 : 0), c[i] }'
     ;;
+  --weights-from-timings)
+    shift
+    [ "$#" -ge 1 ] || die "--weights-from-timings needs at least one TSV"
+    for f in "$@"; do [ -r "$f" ] || die "timings file '$f' is not readable"; done
+    LC_ALL=C awk -F'\t' '
+      {
+        sub(/^\357\273\277/, ""); sub(/\r$/, "")
+        # a line that is not `<path>\t<seconds>` is skipped, not guessed at
+        if ($1 == "" || $2 !~ /^[0-9]+(\.[0-9]+)?$/) next
+        if (!(($1, FILENAME) in seen)) { seen[$1, FILENAME] = 1; runs[$1]++ }
+        secs[$1] += $2
+      }
+      END { for (f in secs) printf "%s\t%.2f\n", f, secs[f] / runs[f] }' "$@" | LC_ALL=C sort
+    ;;
   --weights-from-logs)
     shift
     [ "$#" -ge 1 ] || die "--weights-from-logs needs at least one log"
@@ -174,7 +201,7 @@ case "$mode" in
       END { for (f in secs) printf "%s\t%.2f\n", f, secs[f] / runs[f] }' "$@" | LC_ALL=C sort
     ;;
   *)
-    echo "usage: $0 --cell K N [WEIGHTS] | --plan N [WEIGHTS] | --weights-from-logs LOG..." >&2
+    echo "usage: $0 --cell K N [WEIGHTS] | --plan N [WEIGHTS] | --weights-from-timings TSV... | --weights-from-logs LOG..." >&2
     exit 2
     ;;
 esac

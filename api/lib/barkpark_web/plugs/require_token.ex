@@ -46,7 +46,8 @@ defmodule BarkparkWeb.Plugs.RequireToken do
       # Best-effort, throttled liveness stamp so operators can spot dead tokens.
       # Never blocks auth (errors are swallowed inside touch_last_used/1).
       _ = Auth.touch_last_used(token)
-      assign(conn, :api_token, token)
+      # A `tasks` token writes only the task verbs (gh-36514).
+      conn |> assign(:api_token, token) |> BarkparkWeb.Plugs.TasksScope.clamp()
     else
       # A VALID share token presented outside its share surface: forbidden,
       # not unauthorized — the credential verified, the surface is wrong.

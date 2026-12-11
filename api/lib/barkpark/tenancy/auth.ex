@@ -996,7 +996,7 @@ defmodule Barkpark.Tenancy.Auth do
   @doc """
   The caller's GLOBAL auth tier, as one of the closed strings the
   `/v1/capabilities` manifest speaks: `"none" | "read" | "write" | "admin"`,
-  optionally suffixed `"+chat"`.
+  optionally suffixed `"+tasks"` and then `"+chat"`.
 
   THE SINGLE OWNER OF THE LADDER. `Barkpark.Plugins.Capabilities.tier_for_token/1`
   used to carry its own copy of this `cond`, so the tier the manifest ADVERTISES
@@ -1022,6 +1022,10 @@ defmodule Barkpark.Tenancy.Auth do
       `{:workspace, ws}`: a NON-admin, workspace-bound `chat` token. ORTHOGONAL
       (charter D16/D36) — it rides ALONGSIDE the base rank and lifts nothing,
       which is why it is a suffix and not a rung.
+    * `"+tasks"` — `BarkparkWeb.Plugs.TasksScope.scoped?/1`: a token holding
+      `tasks` but not `write`. `RequireWritePermission` admits it on the task
+      verbs only (`TasksScope.admits_write?/2`), so the manifest shows it those
+      verbs and lifts no rank. Orthogonal, like `+chat` (gh-36514).
 
   `nil` (no resolved token) is `"none"`, the existence-hiding floor.
 
@@ -1038,6 +1042,12 @@ defmodule Barkpark.Tenancy.Auth do
         permits?(token, :read) -> "read"
         true -> "none"
       end
+
+    # A write or admin caller already discovers the task verbs through the rank
+    # ladder; the suffix is only for the token TasksScope clamps: `tasks`
+    # without `write` (gh-36514).
+    tasks = Barkpark.Auth.has_permission?(token, "tasks") and not permits?(token, :write)
+    base = if tasks, do: base <> "+tasks", else: base
 
     # A global-admin caller already discovers `chat` through the rank ladder;
     # the suffix is only for the non-admin, workspace-bound `chat` token —

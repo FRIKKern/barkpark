@@ -387,10 +387,10 @@ defmodule Barkpark.Plugin do
   # ── Lifecycle hook types (Goal barkpark-9lq) ─────────────────────────
 
   @typedoc """
-  Document lifecycle event a plugin may listen to. The eight events
-  bracket the four mutating Content operations (save/publish/unpublish/
-  delete) — `before_*` runs synchronously and may halt the operation,
-  `after_*` runs asynchronously and its return value is discarded.
+  Lifecycle event a plugin may listen to. Document events bracket save,
+  publish, unpublish, and delete. `:before_delete_scope` runs during workspace
+  and dataset teardown. `before_*` hooks run synchronously and may halt the
+  operation. `after_*` hooks run asynchronously and discard their return values.
   """
   @type lifecycle_event ::
           :before_save
@@ -400,10 +400,11 @@ defmodule Barkpark.Plugin do
           | :before_unpublish
           | :after_unpublish
           | :before_delete
+          | :before_delete_scope
           | :after_delete
 
   @typedoc """
-  The payload passed to every lifecycle hook function.
+  The payload passed to a per-document lifecycle hook function.
 
   * `:event`     — which lifecycle event fired
   * `:doc`       — the document being acted on (post-change for after_*,
@@ -413,7 +414,7 @@ defmodule Barkpark.Plugin do
   * `:ctx`       — call-site metadata; `:source` lets workers bail out
                     of their own re-fired hooks via the recursion guard
   """
-  @type hook_payload :: %{
+  @type document_hook_payload :: %{
           event: lifecycle_event(),
           doc: map(),
           dataset: String.t(),
@@ -423,6 +424,20 @@ defmodule Barkpark.Plugin do
             user_id: String.t() | nil
           }
         }
+
+  @typedoc """
+  The payload passed to a document or scope lifecycle hook function.
+
+  The `:before_delete_scope` hook receives `:event` and `:scope` (a
+  `{:workspace, id}` or `{:dataset, id}` tuple). It runs inside the teardown
+  transaction after the document deletes and before the cascade removes
+  retained revisions. Use it to queue cleanup that depends on those revisions,
+  such as Barkifact blob cleanup. Returning `{:halt, reason}` rolls back the
+  teardown.
+  """
+  @type hook_payload ::
+          document_hook_payload()
+          | %{event: :before_delete_scope, scope: {:workspace | :dataset, String.t()}}
 
   @typedoc """
   Return value of a `before_*` hook. `:ok` lets the operation proceed;

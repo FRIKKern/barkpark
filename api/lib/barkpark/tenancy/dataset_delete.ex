@@ -78,6 +78,7 @@ defmodule Barkpark.Tenancy.DatasetDelete do
   alias Barkpark.Content
   alias Barkpark.Content.Broadcast
   alias Barkpark.Content.Document
+  alias Barkpark.Content.Lifecycle
   alias Barkpark.Content.WriteScope
   alias Barkpark.Media
   alias Barkpark.Media.Storage.MediaFile
@@ -431,6 +432,7 @@ defmodule Barkpark.Tenancy.DatasetDelete do
          swept =
            target |> sweep_strings(exclusive?) |> Map.merge(sweep_fk_strings(target, exclusive?)),
          {:ok, revoked} <- revoke_bound_tokens(target),
+         :ok <- Lifecycle.before_delete_scope({:dataset, dataset.id}),
          {:ok, deleted} <- Repo.delete(dataset, stale_error_field: :id),
          receipt = %{
            dataset: deleted,
@@ -657,7 +659,7 @@ defmodule Barkpark.Tenancy.DatasetDelete do
         |> Repo.all()
         |> Enum.sort_by(&(&1.doc_id != doc_id))
 
-      case Barkpark.Content.Lifecycle.delete_resolved_document(
+      case Lifecycle.delete_resolved_document(
              variants,
              doc_id,
              type,

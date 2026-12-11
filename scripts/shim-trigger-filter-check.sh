@@ -202,8 +202,16 @@ for path in files:
     # step that reads that step's outputs. Same hazard, same subject: the one
     # job's check run is the name a paths filter would make ABSENT. Without
     # this arm the fold would quietly take four workflows out of this guard.
+    #
+    # The job may carry `if: always()` (gh-36530): a required context must
+    # never conclude `cancelled`, so its folded job runs on through a cancel
+    # and the Decide step fails closed. `always()` runs the job in every case
+    # a missing `if:` does, so it is the same unconditional dispatcher. Any
+    # other job-level `if:` can skip the job and keeps it out of this arm.
     for jid, cfg in jobs.items():
-        if not isinstance(cfg, dict) or cfg.get("if") is not None or needs_of(cfg):
+        if not isinstance(cfg, dict) or needs_of(cfg):
+            continue
+        if cfg.get("if") is not None and not is_always(cfg.get("if")):
             continue
         strategy = cfg.get("strategy")
         if isinstance(strategy, dict) and strategy.get("matrix"):
@@ -458,6 +466,26 @@ EOF
   _case "a FOLDED shim (dispatcher + aggregator as steps) with an unfiltered trigger PASSES" 0 "$tmp/folded-clean"
   { printf 'name: ex\non:\n  pull_request:\n    paths:\n      - "api/**"\n'; _folded_body; } > "$tmp/folded-filtered/ex.yml"
   _case "a FOLDED shim with on.pull_request.paths is DETECTED" 1 "$tmp/folded-filtered"
+
+  # 12 + 13. a FOLDED shim whose job carries `if: always()` (the never-cancel
+  #     shape a required context takes, gh-36530) is still a shim: unfiltered
+  #     it passes, filtered it is DETECTED. Without this the fold left the
+  #     guard the moment its job learned to survive a cancel.
+  mkdir -p "$tmp/folded-always-clean" "$tmp/folded-always-filtered"
+  { printf 'name: ex\non:\n  pull_request:\n  push:\n    branches: [main]\n'; _folded_body | sed 's/^    name: Example gate$/    name: Example gate\n    if: always()/'; } \
+    > "$tmp/folded-always-clean/ex.yml"
+  _case "a FOLDED shim whose job is if: always() with an unfiltered trigger PASSES" 0 "$tmp/folded-always-clean"
+  { printf 'name: ex\non:\n  pull_request:\n    paths:\n      - "api/**"\n'; _folded_body | sed 's/^    name: Example gate$/    name: Example gate\n    if: always()/'; } \
+    > "$tmp/folded-always-filtered/ex.yml"
+  _case "a FOLDED shim whose job is if: always() with on.pull_request.paths is DETECTED" 1 "$tmp/folded-always-filtered"
+
+  # 14. a folded job gated by any OTHER job-level `if:` can be skipped, so it
+  #     is not an unconditional dispatcher and stays out of the subject.
+  mkdir -p "$tmp/folded-conditional"
+  cp "$tmp/clean/ex.yml" "$tmp/folded-conditional/ex.yml"
+  { printf 'name: cond\non:\n  pull_request:\n    paths:\n      - "docs/**"\n'; _folded_body | sed "s/^    name: Example gate\$/    name: Conditional gate\n    if: github.event_name == 'push'/"; } \
+    > "$tmp/folded-conditional/cond.yml"
+  _case "a folded job under a non-always() job-level if: is not read as a shim" 0 "$tmp/folded-conditional"
 
   # 11. a single job whose always() step reads NO dispatcher output is not a
   #     folded shim (it is just a job with a cleanup step).

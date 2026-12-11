@@ -16,6 +16,7 @@ defmodule BarkparkWeb.Media.MediaSearchStatementBudgetTest do
   import Ecto.Query
 
   alias Barkpark.{Auth, Media, QueryCounter, Repo}
+  alias Barkpark.Search.SurfaceConfigs
   alias Barkpark.Content.Document
   alias Barkpark.Media.Delivery.AssetResponse
   alias Barkpark.Media.Storage.MediaFile
@@ -64,6 +65,16 @@ defmodule BarkparkWeb.Media.MediaSearchStatementBudgetTest do
   end
 
   test "the statement count does not grow with limit", %{raw: raw, tag: tag} do
+    # The surface-config cache is node-wide and keyed {workspace, surface,
+    # dataset}. This test searches the shared default workspace's
+    # "production" media, so an EARLIER test (e.g. GET /media) may have left
+    # that entry cached. A hit never renews its 60 s TTL, so a leftover entry
+    # can expire between two of the calls below and charge one of them the
+    # cold load (gh-36553: limit=24 paid 2 search_surface_config reads that
+    # limit=2 did not). Start from an empty cache so the warm-up below writes
+    # this test's own entry with a full TTL.
+    SurfaceConfigs.__reset_cache_for_test__()
+
     # Warm the per-node caches (surface config) so both measurements see the
     # same cold/warm state.
     _ = search(raw, tag, 1)
