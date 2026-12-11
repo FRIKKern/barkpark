@@ -22,6 +22,12 @@ defmodule BarkparkWeb.Plugs.RequireWritePermission do
   workspace-slug route with neither this plug nor ResolveWorkspace on its
   pipeline: `WorkspaceController.create_project/2`).
 
+  ## The `tasks` arm (gh-36514)
+
+  A token holding `tasks` is granted the write on the task verb routes only
+  (`TasksScope.admits_write?/2`, keyed on the plugin route key Phoenix stamps
+  before the pipeline). Everywhere else it is a read token.
+
   ## The GRANT arm (task-2b7cbaf8265f6b4e)
 
   `permits?/2` is a membership test on the token's OWN `permissions[]` array.
@@ -54,6 +60,7 @@ defmodule BarkparkWeb.Plugs.RequireWritePermission do
   import Plug.Conn
   alias Barkpark.Content.CallerContext
   alias Barkpark.Tenancy.Auth, as: TenancyAuth
+  alias BarkparkWeb.Plugs.TasksScope
 
   @doc """
   The assign this plug stamps when — and only when — it GRANTS the write.
@@ -93,7 +100,7 @@ defmodule BarkparkWeb.Plugs.RequireWritePermission do
 
       true ->
         with %{api_token: token} <- conn.assigns,
-             true <- TenancyAuth.permits?(token, :write) do
+             true <- TenancyAuth.permits?(token, :write) or TasksScope.admits_write?(conn, token) do
           grant(conn)
         else
           _ -> account_write?(conn)
