@@ -68,6 +68,9 @@ type SetupPlan struct {
 	// DropExisting is the explicit yes to dropping a local database that
 	// already exists. Without it, bp asks on a terminal and refuses off one.
 	DropExisting bool
+	// dockerResetVolume is set by the executor once the user agreed to drop
+	// the docker stack's existing database volume; it adds the reset step.
+	dockerResetVolume bool
 
 	// provision
 	Provider   string // hetzner | azure

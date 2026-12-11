@@ -495,10 +495,12 @@ FLAGS
   --docker            local: bring up via docker compose (else native mix)
   --port <p>          local: the port the server listens on (default: 4000)
   --db-name <n>       local, native: the dev database to reset (default: barkpark_dev)
-  --drop-existing     local: yes to dropping that database if it already exists;
-                      without it bp asks on a terminal and refuses off one
+  --drop-existing     local: yes to dropping that database (or, with --docker, the
+                      stack's database volume) if it already exists; without it
+                      bp asks on a terminal and refuses off one
   --profile <p>       seed content profile for local/deploy/provision:
-                      clean (papers + media, default) | demo (8 schemas, 27 docs)
+                      clean (papers + media, default) | demo (8 schemas, 27 docs,
+                      the shared barkpark-dev-token; keep a demo server local)
   --ssh-host <h>      deploy: user@host (bare host defaults to root@)
   --domain <d>        deploy: public DNS hostname (required for deploy)
   --scheme <http|https>  deploy: public scheme (default: https)

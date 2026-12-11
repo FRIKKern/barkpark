@@ -25,6 +25,8 @@ type fakeLocalBox struct {
 	ran        []localStep       // every step bp executed, in order
 	connected  bool
 	connectErr error
+	volume     string // the docker stack's pgdata volume content, "" = absent
+	connToken  string // the token connect was handed
 }
 
 func newFakeLocalBox(t *testing.T, dbs ...string) *fakeLocalBox {
@@ -45,10 +47,13 @@ func newFakeLocalBox(t *testing.T, dbs ...string) *fakeLocalBox {
 	chdir(t, root)
 	t.Setenv("BARKPARK_HOME", t.TempDir())
 
-	oldExists, oldPre, oldExec, oldConnect := localDBExists, localPreflightChecks, localExecStep, localConnect
+	oldExists, oldPre, oldExec, oldConnect, oldVol := localDBExists, localPreflightChecks, localExecStep, localConnect, dockerDBVolume
 	t.Cleanup(func() {
-		localDBExists, localPreflightChecks, localExecStep, localConnect = oldExists, oldPre, oldExec, oldConnect
+		localDBExists, localPreflightChecks, localExecStep, localConnect, dockerDBVolume = oldExists, oldPre, oldExec, oldConnect, oldVol
 	})
+	dockerDBVolume = func(context.Context, string) (string, bool, error) {
+		return "barkpark_pgdata", box.volume != "", nil
+	}
 	localDBExists = func(_ context.Context, name string) (bool, error) {
 		box.probed = append(box.probed, name)
 		_, ok := box.dbs[name]
@@ -58,6 +63,12 @@ func newFakeLocalBox(t *testing.T, dbs ...string) *fakeLocalBox {
 	localExecStep = func(_ context.Context, w io.Writer, s localStep) error {
 		box.ran = append(box.ran, s)
 		fmt.Fprintf(w, ">> %s\n", s.Title)
+		if strings.Join(s.Argv, " ") == "docker compose down -v --remove-orphans" {
+			box.volume = "" // the stack's database and uploads are gone
+		}
+		if len(s.Argv) >= 4 && strings.Join(s.Argv[:4], " ") == "docker compose up -d" && box.volume == "" {
+			box.volume = "fresh seed"
+		}
 		if len(s.Argv) >= 2 && s.Argv[0] == "mix" && s.Argv[1] == "ecto.reset" {
 			name := envValue(s.Env, "BARKPARK_DEV_DATABASE")
 			if name == "" {
@@ -70,6 +81,7 @@ func newFakeLocalBox(t *testing.T, dbs ...string) *fakeLocalBox {
 	}
 	localConnect = func(plan SetupPlan, opts Options) error {
 		w := opts.out()
+		box.connToken = plan.Token
 		fmt.Fprintf(w, "connected to %s\n  bp whoami: admin\n  next: bp capabilities\n", plan.Server)
 		if box.connectErr != nil {
 			return box.connectErr
@@ -329,7 +341,6 @@ func TestValidateLocalFlags(t *testing.T) {
 		{Target: TargetLocal, DBName: "Barkpark-Dev"},
 		{Target: TargetLocal, DBName: "x; DROP DATABASE barkpark_dev"},
 		{Target: TargetLocal, DBName: "bp_x", Docker: true},
-		{Target: TargetLocal, DropExisting: true, Docker: true},
 	}
 	for _, p := range bad {
 		if err := p.Validate(); err == nil {
@@ -340,6 +351,7 @@ func TestValidateLocalFlags(t *testing.T) {
 		{Target: TargetLocal},
 		{Target: TargetLocal, Port: 4100, DBName: "barkpark_local"},
 		{Target: TargetLocal, Port: 4100, Docker: true},
+		{Target: TargetLocal, DropExisting: true, Docker: true},
 	}
 	for _, p := range good {
 		if err := p.Validate(); err != nil {

@@ -3,11 +3,15 @@ package setup
 import (
 	"bufio"
 	"context"
+	"crypto/rand"
+	"encoding/base64"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"regexp"
 	"strconv"
 	"strings"
@@ -60,9 +64,6 @@ func validateLocal(p SetupPlan) error {
 		if p.Docker {
 			return fmt.Errorf("setup local: --db-name is for the native path; the docker stack keeps its own database in a volume")
 		}
-	}
-	if p.DropExisting && p.Docker {
-		return fmt.Errorf("setup local: --drop-existing is for the native path; the docker stack keeps its own database in a volume")
 	}
 	return nil
 }
@@ -137,14 +138,146 @@ func confirmLocalDrop(ctx context.Context, plan SetupPlan, opts Options, w io.Wr
 	if opts.Stdin != nil && !opts.json() {
 		fmt.Fprintf(w, "\n  %s.\n", what)
 		fmt.Fprintf(w, "  setup drops and recreates it, which deletes everything in it. No other database is touched.\n")
-		fmt.Fprintf(w, "  Drop %s and start over? [y/N] ", name)
-		line, _ := bufio.NewReader(opts.Stdin).ReadString('\n')
-		switch strings.ToLower(strings.TrimSpace(line)) {
-		case "y", "yes":
+		if askYes(opts.Stdin, w, fmt.Sprintf("Drop %s and start over?", name)) {
 			return nil
 		}
 		return fmt.Errorf("setup local: kept database %q, nothing was run\n  %-17s %s", name, "use a new one:", keep)
 	}
 	return fmt.Errorf("setup local: %s, and setup would drop it, nothing was run\n  %-17s %s\n  %-17s bp setup --target local --drop-existing --yes",
 		what, "use a new one:", keep, "or reset it:")
+}
+
+// askYes prints "<question> [y/N] " and reads one line. Only y or yes is a yes.
+func askYes(in io.Reader, w io.Writer, question string) bool {
+	fmt.Fprintf(w, "  %s [y/N] ", question)
+	line, _ := bufio.NewReader(in).ReadString('\n')
+	switch strings.ToLower(strings.TrimSpace(line)) {
+	case "y", "yes":
+		return true
+	}
+	return false
+}
+
+// dockerDBVolume reports the database volume of the compose stack at root,
+// when it exists. A seam: tests replace it so no test ever calls docker.
+var dockerDBVolume = probeDockerDBVolume
+
+// probeDockerDBVolume asks docker for the stack's `pgdata` volume by the
+// labels compose puts on it, under the project name compose resolves for root
+// (directory name, or COMPOSE_PROJECT_NAME). It only lists; it never removes.
+func probeDockerDBVolume(ctx context.Context, root string) (string, bool, error) {
+	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	out, err := runCaptureDir(ctx, root, "docker", "compose", "config", "--format", "json")
+	if err != nil {
+		return "", false, fmt.Errorf("docker compose config failed: %v", err)
+	}
+	var cfg struct {
+		Name string `json:"name"`
+	}
+	brace := strings.Index(out, "{")
+	if brace < 0 {
+		return "", false, errors.New("docker compose config printed no JSON")
+	}
+	if err := json.NewDecoder(strings.NewReader(out[brace:])).Decode(&cfg); err != nil || cfg.Name == "" {
+		return "", false, errors.New("docker compose config did not name the project")
+	}
+	list, err := runCaptureDir(ctx, root, "docker", "volume", "ls", "-q",
+		"--filter", "label=com.docker.compose.project="+cfg.Name,
+		"--filter", "label=com.docker.compose.volume=pgdata")
+	if err != nil {
+		return "", false, fmt.Errorf("docker volume ls failed: %v", err)
+	}
+	name := strings.TrimSpace(list)
+	if name == "" {
+		return cfg.Name + "_pgdata", false, nil
+	}
+	return strings.Fields(name)[0], true, nil
+}
+
+// confirmDockerDrop is the docker path's gate, with the same rule as the
+// native one: when the stack's database volume already exists, the run would
+// delete it (docker compose down -v), so bp asks first (default no) on a
+// terminal and refuses off one unless --drop-existing. It reports whether the
+// reset step should run. Nothing outside this one compose stack is touched.
+func confirmDockerDrop(ctx context.Context, plan SetupPlan, lc localContext, opts Options, w io.Writer) (bool, error) {
+	if lc.clone && lc.cloneNew {
+		return false, nil // no checkout yet, so no stack and no volume
+	}
+	vol, exists, perr := dockerDBVolume(ctx, lc.root)
+	if perr == nil && !exists {
+		return false, nil
+	}
+	what := fmt.Sprintf("the docker stack's database volume %q already exists", vol)
+	if perr != nil {
+		what = fmt.Sprintf("bp could not check whether the docker stack's database volume exists (%v)", perr)
+	}
+	if plan.DropExisting {
+		if !opts.json() {
+			fmt.Fprintf(w, "  %s; --drop-existing given, so setup removes it\n", what)
+		}
+		return true, nil
+	}
+	keep := fmt.Sprintf("bp setup --target connect --server %s (after: docker compose up -d)", plan.localURL())
+	if opts.Stdin != nil && !opts.json() {
+		fmt.Fprintf(w, "\n  %s.\n", what)
+		fmt.Fprintf(w, "  setup removes it with docker compose down -v, which deletes the stack's database and uploads.\n")
+		if askYes(opts.Stdin, w, "Delete it and start over?") {
+			return true, nil
+		}
+		return false, fmt.Errorf("setup local: kept the docker stack's data, nothing was run\n  %-17s %s", "use it as it is:", keep)
+	}
+	return false, fmt.Errorf("setup local: %s, and setup would delete it, nothing was run\n  %-17s %s\n  %-17s bp setup --target local --docker --drop-existing --yes",
+		what, "use it as it is:", keep, "or reset it:")
+}
+
+// ensureComposeEnv writes <root>/.env with generated secrets for every value
+// docker-compose.yml requires, mode 600, unless a .env already exists: new
+// keys would lock the stack out of data the old ones encrypted. It never
+// prints a secret.
+func ensureComposeEnv(w writerLike, root string) error {
+	path := filepath.Join(root, ".env")
+	if _, err := os.Stat(path); err == nil {
+		fmt.Fprintf(asWriter(w), ">> kept the existing %s\n", path)
+		return nil
+	}
+	secret := func(n int) (string, error) {
+		b := make([]byte, n)
+		if _, err := rand.Read(b); err != nil {
+			return "", err
+		}
+		return base64.StdEncoding.EncodeToString(b), nil
+	}
+	var b strings.Builder
+	b.WriteString("# Written by bp setup --target local --docker. Keep it: the keys encrypt data in the database volume.\n")
+	for _, kv := range []struct {
+		name string
+		n    int
+	}{
+		{"SECRET_KEY_BASE", 64},
+		{"BARKPARK_CLOAK_KEY", 32},
+		{"BARKPARK_KEK", 32},
+		{"PREVIEW_JWT_SECRET", 32},
+		{"BARKPARK_RELEASE_CAPTURE_HMAC_SECRET", 32},
+	} {
+		v, err := secret(kv.n)
+		if err != nil {
+			return fmt.Errorf("generate %s: %w", kv.name, err)
+		}
+		fmt.Fprintf(&b, "%s=%s\n", kv.name, v)
+	}
+	b.WriteString("PHX_HOST=localhost\nPHX_SCHEME=http\n")
+	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	if err != nil {
+		return fmt.Errorf("write %s: %w", path, err)
+	}
+	if _, err := f.WriteString(b.String()); err != nil {
+		f.Close()
+		return fmt.Errorf("write %s: %w", path, err)
+	}
+	if err := f.Close(); err != nil {
+		return fmt.Errorf("write %s: %w", path, err)
+	}
+	fmt.Fprintf(asWriter(w), ">> wrote %s (mode 600) with generated secrets\n", path)
+	return nil
 }

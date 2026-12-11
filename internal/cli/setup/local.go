@@ -53,7 +53,9 @@ func executeLocal(plan SetupPlan, opts Options) error {
 			printPlan(w, heading, localStepsAsSteps(steps))
 			fmt.Fprintf(w, "\n  profile: %s\n", profileSummary(profile))
 			fmt.Fprintf(w, "  plugins: %s\n", PluginsSummary(plan.Plugins))
-			if !plan.Docker {
+			if plan.Docker {
+				fmt.Fprintf(w, "  database: the stack's pgdata volume (if one exists, bp asks before docker compose down -v deletes it)\n")
+			} else {
 				fmt.Fprintf(w, "  database: %s (dropped and recreated; bp asks first if it already exists)\n", plan.localDBName())
 			}
 			fmt.Fprintf(w, "  then:    connect bp to %s (no execution — dry run)\n", serverURL)
@@ -93,13 +95,17 @@ func executeLocal(plan SetupPlan, opts Options) error {
 
 	ctx := context.Background()
 
-	// The reset step drops the dev database. When that database already
-	// exists, ask first (default no) — off a terminal, refuse unless
-	// --drop-existing. Docker resets the stack's own volume, not a host DB.
-	if !plan.Docker {
-		if err := confirmLocalDrop(ctx, plan, opts, w); err != nil {
+	// The reset drops data. When there is data to drop (the native dev
+	// database, or the docker stack's database volume), ask first (default
+	// no); off a terminal, refuse unless --drop-existing.
+	if plan.Docker {
+		reset, err := confirmDockerDrop(ctx, plan, lc, opts, w)
+		if err != nil {
 			return err
 		}
+		plan.dockerResetVolume = reset
+	} else if err := confirmLocalDrop(ctx, plan, opts, w); err != nil {
+		return err
 	}
 
 	// Clean profile: mint the admin token NOW (execute time, never plan time)
@@ -138,6 +144,14 @@ func executeLocal(plan SetupPlan, opts Options) error {
 	if adminToken != "" {
 		connectPlan.Token = adminToken
 	}
+	// The demo profile mints no token: its seed installs the fixed dev token
+	// docs/setup/SETUP.md names. Connect with it and print it last, saying
+	// plainly what it is.
+	lastToken, demo := adminToken, false
+	if profile == ProfileDemo && plan.Token == "" {
+		connectPlan.Token = demoDevToken
+		lastToken, demo = demoDevToken, true
+	}
 	// Wire a Result even on the human path so the tier the probe resolved is
 	// verifiable below (the JSON caller's pointer, when present, is reused).
 	connOpts := opts
@@ -148,7 +162,7 @@ func executeLocal(plan SetupPlan, opts Options) error {
 	if err := localConnect(connectPlan, connOpts); err != nil {
 		// The seed already installed the token: show it even though connect
 		// failed, so a failed connect never swallows it.
-		printAdminTokenLast(w, opts, adminToken, false)
+		printAdminTokenLast(w, opts, lastToken, false, demo)
 		return err
 	}
 	if adminToken != "" {
@@ -181,14 +195,25 @@ func executeLocal(plan SetupPlan, opts Options) error {
 	}
 	// The admin token is the LAST line of output, so `| tail -n 1` gets it and
 	// a reader never scrolls past it. Nothing may print after this.
-	printAdminTokenLast(w, opts, adminToken, true)
+	printAdminTokenLast(w, opts, lastToken, true, demo)
 	return nil
 }
 
+// demoDevToken is the fixed admin token the demo seed installs
+// (api/lib/barkpark/seeds/demo.ex, docs/setup/SETUP.md). It is the same on
+// every demo install, so it is no secret.
+const demoDevToken = "barkpark-dev-token"
+
 // printAdminTokenLast writes the one-time admin-token banner with the token
 // itself as the final line. saved says whether the connect step stored it.
-func printAdminTokenLast(w io.Writer, opts Options, adminToken string, saved bool) {
+func printAdminTokenLast(w io.Writer, opts Options, adminToken string, saved, demo bool) {
 	if adminToken == "" || opts.json() {
+		return
+	}
+	if demo {
+		fmt.Fprintf(w, "\n  admin token: the demo profile's fixed dev token, the same on every demo install.\n")
+		fmt.Fprintf(w, "  Anyone who can reach this server can use it, so keep the server local. For a token of your own, use --profile clean.\n")
+		fmt.Fprintln(w, adminToken)
 		return
 	}
 	where := "connect failed, so it is NOT saved; store it now"
@@ -617,51 +642,47 @@ func localSteps(plan SetupPlan, lc localContext, envValue string, envSet bool, a
 	}
 
 	if plan.Docker {
-		// docker compose exec threads the seed env via -e NAME=value (the display
-		// Cmd redacts the token; the Argv carries the live value).
-		seedArgv := []string{"docker", "compose", "exec", "-T"}
-		seedCmd := "docker compose exec"
-		seedCmd += " -e BARKPARK_SEED_PROFILE=" + profile
-		seedArgv = append(seedArgv, "-e", "BARKPARK_SEED_PROFILE="+profile)
-		if profile == ProfileClean {
-			seedCmd += " -e BARKPARK_SEED_ADMIN_TOKEN=****"
-			if adminToken != "" {
-				// NAME only: `docker compose exec -e NAME` takes the value from the
-				// docker client's own environment (the step's Env below), so the
-				// admin token never appears in a process command line (ps).
-				seedArgv = append(seedArgv, "-e", "BARKPARK_SEED_ADMIN_TOKEN")
-			}
+		// The api image is a `mix release`: it has no mix, and its entrypoint
+		// migrates and seeds on every boot. So the docker path seeds by booting:
+		// `docker compose up` hands the seed profile and the admin token to the
+		// entrypoint through the docker client's environment (compose passes
+		// bare `- BARKPARK_SEED_ADMIN_TOKEN` through), never through argv. A
+		// reset is `docker compose down -v`, and it runs only when the stack's
+		// database volume already exists and the user said yes (confirmLocalDrop).
+		upEnv := append(append([]string{}, seedEnv...), pluginRealEnv...)
+		if plan.dockerResetVolume {
+			steps = append(steps, localStep{step: step{
+				Title: "reset: remove the earlier stack and its database volume",
+				Cmd:   "docker compose down -v --remove-orphans",
+				Argv:  []string{"docker", "compose", "down", "-v", "--remove-orphans"},
+				Dir:   lc.root,
+			}})
 		}
-		seedArgv = append(seedArgv, "api", "mix", "ecto.reset")
-		seedCmd += " api mix ecto.reset"
 		return append(steps,
-			localStep{step: step{
-				Title:   "start containers (db + api) in the background",
-				Cmd:     "docker compose up -d",
-				Argv:    []string{"docker", "compose", "up", "-d"},
-				Dir:     lc.root,
-				EnvLine: joinLine(localEnvLine, pluginEnv),
-				// compose passes BARKPARK_PLUGINS through (bare `- BARKPARK_PLUGINS`)
-				// and maps ${PORT:-4000} on the host.
-				Env: append(append([]string{}, localEnv...), pluginRealEnv...),
-			}},
 			localStep{
-				step: step{Title: "wait for the postgres container to become healthy"},
+				step: step{
+					Title: "write .env with generated secrets (an existing .env is kept)",
+					Cmd:   "(bp writes " + filepath.Join(lc.root, ".env") + ", mode 600)",
+				},
 				WaitFor: func(ctx context.Context, w writerLike) error {
-					return waitDockerDBHealthy(ctx, w, lc.root)
+					return ensureComposeEnv(w, lc.root)
 				},
 			},
 			localStep{step: step{
-				Title: "reset + seed the database (drop, create, migrate, seed)",
-				Cmd:   seedCmd,
-				Argv:  seedArgv,
-				Dir:   lc.root,
-				Env:   seedEnv, // the docker client reads BARKPARK_SEED_ADMIN_TOKEN from here
-			}, MapErr: wrapEctoResetErrAt(serverURL)},
+				Title:   "build the image and start the stack (the server migrates and seeds as it boots)",
+				Cmd:     "docker compose up -d --build",
+				Argv:    []string{"docker", "compose", "up", "-d", "--build"},
+				Dir:     lc.root,
+				EnvLine: joinLine(seedEnvLine, pluginEnv),
+				// compose maps ${PORT:-4000} on the host and passes the seed env
+				// and BARKPARK_PLUGINS through from this process environment.
+				Env: upEnv,
+			}},
 			localStep{
 				step: step{Title: "wait for the API to answer on " + serverURL},
 				WaitFor: func(ctx context.Context, w writerLike) error {
-					return waitServerUp(ctx, w, serverURL, 120*time.Second)
+					// The first boot runs every migration and the seed.
+					return waitServerUp(ctx, w, serverURL, 300*time.Second)
 				},
 			},
 		)
@@ -801,26 +822,9 @@ func localStepsAsSteps(in []localStep) []step {
 // confirm-gate error message.
 func destructiveStepName(plan SetupPlan) string {
 	if plan.Docker {
-		return "docker compose exec api mix ecto.reset"
+		return "docker compose down -v (when the stack's database volume exists)"
 	}
 	return "mix ecto.reset"
-}
-
-// waitDockerDBHealthy polls `docker compose ps` (in the compose project dir)
-// until the db service reports healthy (or a timeout). It is the inline beat
-// between `up -d` and the seed so the seed never races a not-yet-ready postgres.
-func waitDockerDBHealthy(ctx context.Context, w writerLike, dir string) error {
-	fmt.Fprintln(asWriter(w), ">> Waiting for the postgres container to become healthy…")
-	deadline := time.Now().Add(60 * time.Second)
-	for time.Now().Before(deadline) {
-		out, err := runCaptureDir(ctx, dir, "docker", "compose", "ps", "--format", "{{.Service}} {{.Health}}")
-		if err == nil && strings.Contains(out, "db healthy") {
-			fmt.Fprintln(asWriter(w), "   db healthy")
-			return nil
-		}
-		time.Sleep(2 * time.Second)
-	}
-	return fmt.Errorf("timed out waiting for the postgres container to become healthy")
 }
 
 // backgroundCommand builds an exec.Cmd detached from bp's process group so the
