@@ -27,12 +27,29 @@ def _text_present(value: Any) -> bool:
 
 
 def _empty_paragraph(block: Any) -> bool:
+    """A paragraph with no content and a missing/null or blank-string text.
+
+    Only these are spacers. A non-string `text` (e.g. 7) is NOT empty: React and
+    mobile render a number's digits, so the repair plan must never delete it
+    (`_paragraph_text_not_string` reports it instead).
+    """
     if not isinstance(block, dict) or block.get("type") != "paragraph":
         return False
-    content = block.get("content")
+    if block.get("content") not in (None, []):
+        return False
     text = block.get("text")
-    return content in (None, []) and not (
-        isinstance(text, str) and bool(text.strip())
+    return text is None or (isinstance(text, str) and not text.strip())
+
+
+def _paragraph_text_not_string(block: Any) -> bool:
+    """A content-less paragraph whose `text` is set but is not a string."""
+    if not isinstance(block, dict) or block.get("type") != "paragraph":
+        return False
+    text = block.get("text")
+    return (
+        block.get("content") in (None, [])
+        and text is not None
+        and not isinstance(text, str)
     )
 
 
@@ -144,6 +161,22 @@ def audit_blocks(
                     detail=(
                         "Empty paragraphs are editor scaffolds, not published layout; "
                         "readers own section rhythm."
+                    ),
+                )
+            )
+
+        if _paragraph_text_not_string(block):
+            findings.append(
+                _violation(
+                    document,
+                    f"{block_path}.text",
+                    "paragraph_text_not_string",
+                    safe=False,
+                    detail=(
+                        "Paragraph text must be a string. Readers disagree on any "
+                        "other value (React and mobile draw a number's digits; web, "
+                        "email, CLI and TUI draw nothing), so this is not a spacer "
+                        "and is never removed automatically."
                     ),
                 )
             )
@@ -938,6 +971,14 @@ def canonicalize_blocks(blocks: Any) -> Any:
     return normalized
 
 
+# Kinds every reader renders harmlessly. They are listed under `notes` and
+# counted in `note_counts`, never as violations, so they cannot fail the audit.
+# An empty paragraph renders as nothing on web, email, CLI, TUI, React and
+# mobile, in any position (#36585). Its safe repair stays in the repair plan,
+# for cleanups the owner runs.
+NOTE_KINDS = frozenset({"empty_paragraph_spacer"})
+
+
 def audit_documents(documents: Iterable[dict[str, Any]]) -> dict[str, Any]:
     docs = sorted(documents, key=lambda item: str(item.get("_id", "")))
     findings: list[dict[str, Any]] = []
@@ -955,6 +996,8 @@ def audit_documents(documents: Iterable[dict[str, Any]]) -> dict[str, Any]:
             )
 
     findings.sort(key=lambda item: (item["paper_id"], item["path"], item["kind"]))
+    notes = [item for item in findings if item["kind"] in NOTE_KINDS]
+    findings = [item for item in findings if item["kind"] not in NOTE_KINDS]
     affected = sorted({item["paper_id"] for item in findings})
     kind_counts = Counter(item["kind"] for item in findings)
     canonical = json.dumps(findings, sort_keys=True, separators=(",", ":")).encode()
@@ -971,6 +1014,9 @@ def audit_documents(documents: Iterable[dict[str, Any]]) -> dict[str, Any]:
         "empty_top_level_paragraphs": empty_paragraphs,
         "findings_sha256": hashlib.sha256(canonical).hexdigest(),
         "findings": findings,
+        "note_counts": dict(sorted(Counter(item["kind"] for item in notes).items())),
+        "safe_repair_notes": sum(item["safe_repair"] for item in notes),
+        "notes": notes,
     }
 
 
@@ -1057,7 +1103,10 @@ def write_repair_plan(
     for document in ordered_documents:
         blocks = document.get("blocks")
         document_audit = audit_documents([document])
-        has_safe_findings = document_audit["safe_repair_violations"] > 0
+        has_safe_findings = (
+            document_audit["safe_repair_violations"] > 0
+            or document_audit["safe_repair_notes"] > 0
+        )
         if not has_safe_findings:
             post_repair_documents.append(document)
             continue
@@ -1110,6 +1159,7 @@ def write_repair_plan(
         "backup_documents": len(repairs),
         "inventory_sha256": hashlib.sha256(inventory_bytes).hexdigest(),
         "post_repair_violations": post_repair["violations"],
+        "post_repair_notes": len(post_repair["notes"]),
         "post_repair_findings_sha256": post_repair["findings_sha256"],
     }
     (plan_dir / "manifest.json").write_text(
@@ -1149,7 +1199,11 @@ def main(argv: list[str] | None = None) -> int:
     if args.plan_dir:
         report["repair_plan"] = write_repair_plan(documents, args.plan_dir)
     if args.summary_only:
-        report = {key: value for key, value in report.items() if key != "findings"}
+        report = {
+            key: value
+            for key, value in report.items()
+            if key not in ("findings", "notes")
+        }
     json.dump(report, sys.stdout, indent=2, sort_keys=True)
     sys.stdout.write("\n")
     return 1 if report["violations"] else 0
