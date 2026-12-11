@@ -507,12 +507,9 @@ defmodule BarkparkWeb.TasksScopeTokenTest do
   # ── Overrides (gh-36513, #36519) ──────────────────────────────────────────
 
   describe "overrides need admin" do
-    # PENDING #36519 (gh-36513: task overrides require admin). On this base a
-    # close with `holder_override` is still taken from any token the write gate
-    # admits, a `tasks` token included. The lead merges #36519 first, then main
-    # into this branch, and deletes BOTH tags below so this runs.
-    @tag :pending_36519
-    @tag skip: "pending #36519 (task overrides require admin); remove with :pending_36519"
+    # #36519 (gh-36513: task overrides require admin) is on main. A `tasks`
+    # token has no `admin`, so its close with `holder_override` is refused by
+    # TasksController.OverrideGate before the task is looked up.
     test "a tasks token's close with holder_override is 403 and the row does not move",
          %{conn: conn, scope: scope, tasks: tasks, write: write} do
       task = open_task!(scope)
