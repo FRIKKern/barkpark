@@ -36,7 +36,8 @@
         "README.md",
         "CHANGELOG.md",
         "$TURBO_ROOT$/.changeset/**",
-        "$TURBO_ROOT$/test-utils/**"
+        "$TURBO_ROOT$/test-utils/**",
+        "$TURBO_ROOT$/tooling/**"
       ],
       "outputs": ["coverage/**"]
     },
