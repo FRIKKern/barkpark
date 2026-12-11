@@ -123,15 +123,22 @@ defmodule Barkpark.Tenancy.DatasetDelete do
   @doc "Tables that name a dataset but keep their rows when it is deleted."
   def retained_tables, do: Enum.sort(@retained)
 
-  @doc "Every table with a `dataset_id` column, by how its rows leave."
+  @doc """
+  Every table with a `dataset_id` column, by how its rows leave.
+
+  Only the tables this database has: a table whose plugin or capability owner
+  is off and whose table was dropped (`Barkpark.OwnedTables.present?/1`) is
+  left out, the same way the delete itself skips it.
+  """
   def dataset_id_tables do
     %{
-      walked: Enum.sort(@walked),
-      cascade_and_string: @cascade_and_string |> Map.keys() |> Enum.sort(),
-      cascade: Enum.sort(@cascade),
+      walked: @walked,
+      cascade_and_string: Map.keys(@cascade_and_string),
+      cascade: @cascade,
       retained: ["api_tokens"],
-      not_tenant: Enum.sort(@not_tenant)
+      not_tenant: @not_tenant
     }
+    |> Map.new(fn {class, tables} -> {class, tables |> OwnedTables.present() |> Enum.sort()} end)
   end
 
   @doc "Tables whose writer may leave `dataset_id` NULL and that cannot be swept by string."
