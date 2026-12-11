@@ -350,6 +350,8 @@ tooling-harnesses scripts/derived-files.test.mjs
 tooling-harnesses scripts/regen.mjs
 tooling-harnesses scripts/regen.test.mjs
 tooling-harnesses scripts/reach.mjs
+tooling-harnesses .github/workflows/barkdown-parity.yml
+tooling-harnesses api/assets/paper-editor/scripts/sync-barkpark.mjs
 tooling-harnesses scripts/cp-ops.sh
 tooling-harnesses scripts/cp-ops.test.sh
 tooling-harnesses scripts/cp-ops-operator-inventory.remote.sh
