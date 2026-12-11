@@ -50,10 +50,10 @@ defmodule Barkpark.Plugins.Barkifact.CapabilitiesTest do
     assert Enum.count(json_response(enabled, 200)["nouns"], &(&1["name"] == "barkifact")) == 1
 
     assert command_ids(enabled) ==
-             ~w(barkifact.files barkifact.list barkifact.read barkifact.versions)
+             ~w(barkifact.files barkifact.list barkifact.read barkifact.read-revision barkifact.versions)
 
     assert command_ids(request(conn, writer_a)) ==
-             ~w(barkifact.delete barkifact.files barkifact.list barkifact.publish barkifact.read barkifact.rollback barkifact.update barkifact.versions)
+             ~w(barkifact.delete barkifact.files barkifact.list barkifact.publish barkifact.read barkifact.read-revision barkifact.rollback barkifact.update barkifact.versions)
 
     assert %{"writes" => false} =
              request(conn, writer_a)

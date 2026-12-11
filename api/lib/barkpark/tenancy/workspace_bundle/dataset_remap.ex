@@ -137,8 +137,11 @@ defmodule Barkpark.Tenancy.WorkspaceBundle.DatasetRemap do
   written with a literal `COPY <table> FROM STDIN` chosen by clause match on the
   closed set of rewritten tables. No SQL statement in this module is built from
   bundle input. The bundle's columns must equal this database's non-generated
-  columns for each rewritten table (`column_mismatch` otherwise), which is what
-  makes a column-list-free COPY land each value in its own column.
+  columns for each rewritten table, less the ones a bundle never carries
+  (`LocalOnly.columns/1`; `column_mismatch` otherwise), which is what makes a
+  column-list-free COPY land each value in its own column. `mutation_events`,
+  which has such a column (`xact_id`, taken from its default), is copied with
+  a literal column list, checked against this database's catalog first.
 
   ## Tenancy rests on what Postgres wrote, not on the parse (#36451 R3)
 
@@ -197,6 +200,7 @@ defmodule Barkpark.Tenancy.WorkspaceBundle.DatasetRemap do
     Catalog,
     CopyText,
     DatasetRemapError,
+    LocalOnly,
     PaperSlugCheck,
     ShareLinkStrip
   }
@@ -528,7 +532,7 @@ defmodule Barkpark.Tenancy.WorkspaceBundle.DatasetRemap do
   # That is only the manifest's order when the bundle came from this schema, so
   # a bundle from another schema version is refused rather than mis-assigned.
   defp assert_live_columns!(%{table: table, cols: cols}) do
-    live = Catalog.non_generated_columns(Repo, table)
+    live = carried_columns(table)
 
     if cols != live do
       refuse!(
@@ -537,6 +541,29 @@ defmodule Barkpark.Tenancy.WorkspaceBundle.DatasetRemap do
         "the bundle's #{table} columns do not match this database's (a bundle from another " <>
           "schema version): bundle #{inspect(cols)}, here #{inspect(live)}",
         %{bundle: cols, live: live}
+      )
+    end
+  end
+
+  # The `mutation_events` columns `copy_in/1` writes, in its literal's order.
+  @event_columns ~w(id dataset type doc_id mutation rev previous_rev document inserted_at
+                    workspace_id project_id dataset_id source plugin_managed owner_id
+                    owner_recorded)
+
+  # This database's non-generated columns of `table` that a bundle carries.
+  defp carried_columns(table),
+    do: Catalog.non_generated_columns(Repo, table) -- LocalOnly.columns(table)
+
+  defp assert_event_columns! do
+    live = carried_columns("mutation_events")
+
+    if live != @event_columns do
+      refuse!(
+        "column_mismatch",
+        "mutation_events",
+        "this database's mutation_events columns are not the ones the remap writes: " <>
+          "remap #{inspect(@event_columns)}, here #{inspect(live)}",
+        %{remap: @event_columns, live: live}
       )
     end
   end
@@ -1176,7 +1203,21 @@ defmodule Barkpark.Tenancy.WorkspaceBundle.DatasetRemap do
   defp copy_in("revisions"), do: SQL.stream(Repo, "COPY revisions FROM STDIN", [])
   defp copy_in("content_edges"), do: SQL.stream(Repo, "COPY content_edges FROM STDIN", [])
   defp copy_in("task_edges"), do: SQL.stream(Repo, "COPY task_edges FROM STDIN", [])
-  defp copy_in("mutation_events"), do: SQL.stream(Repo, "COPY mutation_events FROM STDIN", [])
+  # `xact_id` is never carried (`LocalOnly`): each row takes the column default,
+  # this import's transaction id. So the COPY names its columns, as a literal
+  # like every statement here; `assert_event_columns!/0` refuses the import
+  # when this database's columns have moved on from the literal.
+  defp copy_in("mutation_events") do
+    assert_event_columns!()
+
+    SQL.stream(
+      Repo,
+      "COPY mutation_events (id, dataset, type, doc_id, mutation, rev, previous_rev, " <>
+        "document, inserted_at, workspace_id, project_id, dataset_id, source, " <>
+        "plugin_managed, owner_id, owner_recorded) FROM STDIN",
+      []
+    )
+  end
 
   defp copy_in("schema_definitions"),
     do: SQL.stream(Repo, "COPY schema_definitions FROM STDIN", [])

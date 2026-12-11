@@ -26,12 +26,12 @@ defmodule BarkparkCloud.Web.SupportBoxCapTest do
   @password "correct-horse-battery"
 
   setup do
-    prior_ops = Application.get_env(:barkpark_cloud, :platform_admin_emails, [])
+    prior_ops = Application.get_env(:barkpark_cloud, :platform_admin_user_ids, [])
     prior_cap = Application.get_env(:barkpark_cloud, :support_box_cap_default)
     Application.put_env(:barkpark_cloud, :support_box_cap_default, 2)
 
     on_exit(fn ->
-      Application.put_env(:barkpark_cloud, :platform_admin_emails, prior_ops)
+      Application.put_env(:barkpark_cloud, :platform_admin_user_ids, prior_ops)
 
       if is_nil(prior_cap),
         do: Application.delete_env(:barkpark_cloud, :support_box_cap_default),
@@ -65,7 +65,7 @@ defmodule BarkparkCloud.Web.SupportBoxCapTest do
     n = System.unique_integer([:positive])
     {:ok, team} = Accounts.create_team(%{name: "Ops #{n}", slug: "ops-#{n}"})
     {:ok, _} = Accounts.add_member(team, user, "owner")
-    Application.put_env(:barkpark_cloud, :platform_admin_emails, [user.email])
+    Application.put_env(:barkpark_cloud, :platform_admin_user_ids, [user.id])
     {:ok, token} = Accounts.create_user_session_token(user)
     token
   end

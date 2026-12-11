@@ -10,6 +10,7 @@
 import { limit, withPageCleanup } from './limit.mjs'
 import { fileURLToPath } from 'node:url'
 import { ALLOWED, CDP_ALLOWED, EVERY, PAGE_FIELDS, PLAIN, WALL } from './wall.mjs'
+import { assertBrowserAllowed } from '../../../../tooling/chrome/no-browser.mjs'
 
 /** The mark check/load-wall.mjs sets on a run that started with it (not imported from there: an import would set it). */
 const LOAD_WALL = Symbol.for('barkui.check.loadWall')
@@ -190,6 +191,7 @@ export async function launch(options) {
   // The run holds that the library is loaded by this file alone: it starts with check/load-wall.mjs, whose hook
   // refuses the library to every other file.
   if (!globalThis[LOAD_WALL]) throw new Error('the check starts with its load wall: node --import ./check/load-wall.mjs <script>')
+  assertBrowserAllowed()
   const { chromium } = await import('playwright')
   guard()
   const browser = await chromium.launch(options)

@@ -383,6 +383,9 @@ func Execute(args []string) int {
 			printBarkparksHelp(out)
 			return exitOK
 		}
+		if len(rest) > 1 && rest[1] == "remove" {
+			return runBarkparksRemove(out, rest[2:], g.yes)
+		}
 		barkparksArgs := append([]string(nil), rest[1:]...)
 		// --workspace and --token are global flags, so the global parser has
 		// already taken them. For repair-token-seats they would be read as the

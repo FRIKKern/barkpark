@@ -1,6 +1,7 @@
 import { createRequire } from 'node:module'
 import { playwright } from '@vitest/browser-playwright'
 import { defineConfig } from 'vitest/config'
+import { guardBrowserProvider } from '../../tooling/vitest-browser.mjs'
 
 // BROWSER MODE IS THE DEFAULT (charter D18/D19). This IS `vitest.config.ts`, so
 // the package's plain `test: "vitest run"` script launches a real headless
@@ -59,7 +60,8 @@ export default defineConfig({
       enabled: true,
       // vitest 4: `browser.provider` is a factory from
       // `@vitest/browser-playwright`; `browser.instances` replaces `browser.name`.
-      provider: playwright(),
+      // Refuses on a no-browser machine before Chromium starts: tooling/vitest-browser.mjs
+      provider: guardBrowserProvider(playwright()),
       instances: [{ browser: 'chromium' }],
       headless: true,
     },

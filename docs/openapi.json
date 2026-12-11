@@ -1284,6 +1284,7 @@
                   "no_user_identity",
                   "not_acceptable",
                   "not_found",
+                  "override_requires_admin",
                   "owner_only",
                   "paper_exists",
                   "paper_not_in_scope",
@@ -6243,7 +6244,7 @@
             }
           },
           {
-            "description": "Cursor from a previous page's cursor (or a listen event id). Omit or 0 for the start.",
+            "description": "Opaque cursor from a previous page's cursor, for the same dataset at the same URL. Omit or 0 for the start.",
             "in": "query",
             "name": "since",
             "required": false,
@@ -6272,12 +6273,17 @@
                       "items": {
                         "properties": {
                           "cursor": {
+                            "description": "Opaque; the position just past this change.",
                             "type": "string"
                           },
                           "deleted": {
                             "type": "boolean"
                           },
                           "doc_id": {
+                            "type": "string"
+                          },
+                          "event_id": {
+                            "description": "The event id, as a listen stream's Last-Event-ID.",
                             "type": "string"
                           },
                           "mutation": {
@@ -6319,6 +6325,7 @@
                           "previous_rev",
                           "deleted",
                           "cursor",
+                          "event_id",
                           "timestamp"
                         ],
                         "type": "object"
@@ -6330,7 +6337,7 @@
                       "type": "integer"
                     },
                     "cursor": {
-                      "description": "The last event this page scanned; send it back as ?since=.",
+                      "description": "Opaque position of the last event this page scanned; send it back as ?since=.",
                       "type": "string"
                     },
                     "has_more": {
@@ -6367,7 +6374,7 @@
                 }
               }
             },
-            "description": "malformed: ?since or ?limit is not a whole number, or ?since is past the largest cursor."
+            "description": "malformed: ?limit is not a whole number, or ?since is not a cursor this server issued for this dataset at this URL."
           },
           "401": {
             "$ref": "#/components/responses/Unauthorized"
@@ -25828,7 +25835,7 @@
             }
           },
           {
-            "description": "Cursor from a previous page's cursor (or a listen event id). Omit or 0 for the start.",
+            "description": "Opaque cursor from a previous page's cursor, for the same dataset at the same URL. Omit or 0 for the start.",
             "in": "query",
             "name": "since",
             "required": false,
@@ -25857,12 +25864,17 @@
                       "items": {
                         "properties": {
                           "cursor": {
+                            "description": "Opaque; the position just past this change.",
                             "type": "string"
                           },
                           "deleted": {
                             "type": "boolean"
                           },
                           "doc_id": {
+                            "type": "string"
+                          },
+                          "event_id": {
+                            "description": "The event id, as a listen stream's Last-Event-ID.",
                             "type": "string"
                           },
                           "mutation": {
@@ -25904,6 +25916,7 @@
                           "previous_rev",
                           "deleted",
                           "cursor",
+                          "event_id",
                           "timestamp"
                         ],
                         "type": "object"
@@ -25915,7 +25928,7 @@
                       "type": "integer"
                     },
                     "cursor": {
-                      "description": "The last event this page scanned; send it back as ?since=.",
+                      "description": "Opaque position of the last event this page scanned; send it back as ?since=.",
                       "type": "string"
                     },
                     "has_more": {
@@ -25952,7 +25965,7 @@
                 }
               }
             },
-            "description": "malformed: ?since or ?limit is not a whole number, or ?since is past the largest cursor."
+            "description": "malformed: ?limit is not a whole number, or ?since is not a cursor this server issued for this dataset at this URL."
           },
           "401": {
             "$ref": "#/components/responses/Unauthorized"
@@ -26730,6 +26743,169 @@
           "auth"
         ],
         "x-barkpark-scope": "read"
+      }
+    },
+    "/w/{workspace_slug}/p/{project_slug}/v1/barkifacts/{id}/revisions/{rev}/files/{path}": {
+      "get": {
+        "operationId": "barkifact.read-revision.scoped",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "workspace_slug",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "project_slug",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "rev",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Dataset slug. Defaults to production or the dataset bound to the token.",
+            "in": "query",
+            "name": "dataset",
+            "required": false,
+            "schema": {
+              "maxLength": 63,
+              "pattern": "^[a-z0-9][a-z0-9_-]*$",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "$ref": "#/components/schemas/BarkifactTextFile"
+                    },
+                    {
+                      "$ref": "#/components/schemas/BarkifactBinaryFile"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Success."
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "error": {
+                      "properties": {
+                        "code": {
+                          "const": "not_found"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "type": "object"
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Document, revision or file unavailable."
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "properties": {
+                        "error": {
+                          "properties": {
+                            "code": {
+                              "const": "storage_unavailable"
+                            },
+                            "message": {
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "code",
+                            "message"
+                          ],
+                          "type": "object"
+                        }
+                      },
+                      "required": [
+                        "error"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "$ref": "#/components/schemas/Error"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Document or file storage is temporarily unavailable."
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "Read one file of a published revision as untrusted data.",
+        "tags": [
+          "barkifact"
+        ],
+        "x-barkpark-scope": "scoped_read"
       }
     },
     "/w/{workspace_slug}/p/{project_slug}/v1/media/{dataset}/{id}/undo-checkout": {

@@ -779,6 +779,14 @@ defmodule BarkparkCloud.AuditVocabularyCensusTest do
           "inside Accounts.audit/3 so the row and barkpark.deleted commit together.",
       producer: ~r/Accounts\.audit\(audit_attrs/
     },
+    "barkpark_cloud/web/registry_detach.ex|detach" => %{
+      kind: :audited,
+      count: 1,
+      reason:
+        "The operator route commits the registry-only detach and its barkpark.deleted " <>
+          "event together. The audit records the operator and the registry_only_detach lane.",
+      producer: ~r/action: "barkpark\.deleted"/
+    },
     "barkpark_cloud/web/router.ex|audited_delete_barkpark" => %{
       kind: :audited,
       count: 1,

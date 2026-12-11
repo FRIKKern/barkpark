@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="760" height="246" viewBox="0 0 760 246" role="img" aria-labelledby="bp-title bp-desc">
   <title id="bp-title">Barkpark · Milestones</title>
-  <desc id="bp-desc">3 of 6 milestones working. M0 Server + GROQ (working), M1 CLI + Agents (working), M2 Studio Desk (working), M3 Live surfaces (in motion), M4 Hosted Cloud (next), M5 Public alpha (next).</desc>
+  <desc id="bp-desc">3 of 5 milestones working. M0 Server + GROQ (working), M1 CLI + Agents (working), M2 Studio Desk (working), M3 Live surfaces (in motion), M4 Hosted Cloud (next).</desc>
   <style>
 text { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif; }
 .bp-mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
@@ -59,51 +59,44 @@ text { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Ar
     <path d="M6 0h748v2h4v4h2v234h-2v4h-4v2H6v-2H2v-4H0V6h2V2h4z" fill="#faf8f4" />
     <path d="M6 0h748v2h4v4h2v234h-2v4h-4v2H6v-2H2v-4H0V6h2V2h4zM6 1h748v2h4v3h1v234h-1v3h-4v2H6v-2H2v-3H1V6h1V3h4z" fill="#e5dfd5" fill-rule="evenodd" />
     <rect x="28" y="27" width="6" height="6" fill="#e5577a" />
-    <rect x="78" y="148" width="102" height="2" fill="#1c1917" />
-    <rect x="204" y="148" width="101" height="2" fill="#1c1917" />
-    <rect x="329" y="148" width="4" height="2" fill="#a3998e" />
-    <rect x="339" y="148" width="4" height="2" fill="#a3998e" />
-    <rect x="349" y="148" width="4" height="2" fill="#a3998e" />
-    <rect x="359" y="148" width="4" height="2" fill="#a3998e" />
-    <rect x="369" y="148" width="4" height="2" fill="#a3998e" />
-    <rect x="379" y="148" width="4" height="2" fill="#a3998e" />
-    <rect x="389" y="148" width="4" height="2" fill="#a3998e" />
-    <rect x="399" y="148" width="4" height="2" fill="#a3998e" />
-    <rect x="409" y="148" width="4" height="2" fill="#a3998e" />
-    <rect x="419" y="148" width="4" height="2" fill="#a3998e" />
-    <rect x="455" y="148" width="33" height="2" fill="#e5577a" />
-    <rect x="494" y="148" width="4" height="2" fill="#a3998e" />
-    <rect x="504" y="148" width="4" height="2" fill="#a3998e" />
-    <rect x="514" y="148" width="4" height="2" fill="#a3998e" />
-    <rect x="524" y="148" width="4" height="2" fill="#a3998e" />
-    <rect x="534" y="148" width="4" height="2" fill="#a3998e" />
-    <rect x="544" y="148" width="4" height="2" fill="#a3998e" />
-    <rect x="580" y="148" width="4" height="2" fill="#a3998e" />
-    <rect x="590" y="148" width="4" height="2" fill="#a3998e" />
-    <rect x="600" y="148" width="4" height="2" fill="#a3998e" />
-    <rect x="610" y="148" width="4" height="2" fill="#a3998e" />
-    <rect x="620" y="148" width="4" height="2" fill="#a3998e" />
-    <rect x="630" y="148" width="4" height="2" fill="#a3998e" />
-    <rect x="640" y="148" width="4" height="2" fill="#a3998e" />
-    <rect x="650" y="148" width="4" height="2" fill="#a3998e" />
-    <rect x="660" y="148" width="4" height="2" fill="#a3998e" />
-    <rect x="670" y="148" width="4" height="2" fill="#a3998e" />
+    <rect x="78" y="148" width="133" height="2" fill="#1c1917" />
+    <rect x="235" y="148" width="133" height="2" fill="#1c1917" />
+    <rect x="392" y="148" width="4" height="2" fill="#a3998e" />
+    <rect x="402" y="148" width="4" height="2" fill="#a3998e" />
+    <rect x="412" y="148" width="4" height="2" fill="#a3998e" />
+    <rect x="422" y="148" width="4" height="2" fill="#a3998e" />
+    <rect x="432" y="148" width="4" height="2" fill="#a3998e" />
+    <rect x="442" y="148" width="4" height="2" fill="#a3998e" />
+    <rect x="452" y="148" width="4" height="2" fill="#a3998e" />
+    <rect x="462" y="148" width="4" height="2" fill="#a3998e" />
+    <rect x="472" y="148" width="4" height="2" fill="#a3998e" />
+    <rect x="482" y="148" width="4" height="2" fill="#a3998e" />
+    <rect x="492" y="148" width="4" height="2" fill="#a3998e" />
+    <rect x="502" y="148" width="4" height="2" fill="#a3998e" />
+    <rect x="512" y="148" width="4" height="2" fill="#a3998e" />
+    <rect x="549" y="148" width="43" height="2" fill="#e5577a" />
+    <rect x="598" y="148" width="4" height="2" fill="#a3998e" />
+    <rect x="608" y="148" width="4" height="2" fill="#a3998e" />
+    <rect x="618" y="148" width="4" height="2" fill="#a3998e" />
+    <rect x="628" y="148" width="4" height="2" fill="#a3998e" />
+    <rect x="638" y="148" width="4" height="2" fill="#a3998e" />
+    <rect x="648" y="148" width="4" height="2" fill="#a3998e" />
+    <rect x="658" y="148" width="4" height="2" fill="#a3998e" />
+    <rect x="668" y="148" width="4" height="2" fill="#a3998e" />
     <path d="M60 141h12v2h2v12h-2v2h-12v-2h-2v-12h2z" fill="#1c1917" />
     <rect x="64" y="147" width="4" height="4" fill="#faf8f4" />
-    <path d="M186 141h12v2h2v12h-2v2h-12v-2h-2v-12h2z" fill="#1c1917" />
-    <rect x="190" y="147" width="4" height="4" fill="#faf8f4" />
-    <path d="M311 141h12v2h2v12h-2v2h-12v-2h-2v-12h2z" fill="#1c1917" />
-    <rect x="315" y="147" width="4" height="4" fill="#faf8f4" />
-    <path d="M433 135h20v4h4v20h-4v4h-20v-4h-4v-20h4zM435 137h16v4h4v16h-4v4h-16v-4h-4v-16h4z" fill="#e5577a" class="bp-halo" fill-rule="evenodd" />
-    <path d="M437 141h12v2h2v12h-2v2h-12v-2h-2v-12h2z" fill="#1c1917" />
-    <path d="M439 143h8v2h2v8h-2v2h-8v-2h-2v-8h2z" fill="#faf8f4" />
-    <rect x="441" y="147" width="4" height="4" fill="#e5577a" />
-    <path d="M562 141h12v2h2v12h-2v2h-12v-2h-2v-12h2z" fill="#a3998e" />
-    <path d="M564 143h8v2h2v8h-2v2h-8v-2h-2v-8h2z" fill="#faf8f4" />
+    <path d="M217 141h12v2h2v12h-2v2h-12v-2h-2v-12h2z" fill="#1c1917" />
+    <rect x="221" y="147" width="4" height="4" fill="#faf8f4" />
+    <path d="M374 141h12v2h2v12h-2v2h-12v-2h-2v-12h2z" fill="#1c1917" />
+    <rect x="378" y="147" width="4" height="4" fill="#faf8f4" />
+    <path d="M527 135h20v4h4v20h-4v4h-20v-4h-4v-20h4zM529 137h16v4h4v16h-4v4h-16v-4h-4v-16h4z" fill="#e5577a" class="bp-halo" fill-rule="evenodd" />
+    <path d="M531 141h12v2h2v12h-2v2h-12v-2h-2v-12h2z" fill="#1c1917" />
+    <path d="M533 143h8v2h2v8h-2v2h-8v-2h-2v-8h2z" fill="#faf8f4" />
+    <rect x="535" y="147" width="4" height="4" fill="#e5577a" />
     <path d="M688 141h12v2h2v12h-2v2h-12v-2h-2v-12h2z" fill="#a3998e" />
     <path d="M690 143h8v2h2v8h-2v2h-8v-2h-2v-8h2z" fill="#faf8f4" />
   </g>
-  <g data-emblem="" shape-rendering="crispEdges" aria-hidden="true" transform="translate(408 63) scale(2)">
+  <g data-emblem="" shape-rendering="crispEdges" aria-hidden="true" transform="translate(502 63) scale(2)">
     <g class="f0" data-frame="">
       <path fill="#1c1917" d="M23 14h1v1h-1zM25 14h1v1h-1zM23 15h3v1h-3zM6 16h3v1h-3zM14 16h5v1h-5zM22 16h5v1h-5zM5 17h1v1h-1zM9 17h1v1h-1zM12 17h8v1h-8zM22 17h2v1h-2zM25 17h3v1h-3zM5 18h1v1h-1zM8 18h2v1h-2zM11 18h10v1h-10zM22 18h8v1h-8zM6 19h2v1h-2zM9 19h19v1h-19zM8 20h19v1h-19zM8 21h18v1h-18zM8 22h10v1h-10zM20 22h5v1h-5zM9 23h5v1h-5zM15 23h2v1h-2zM21 23h4v1h-4zM10 24h3v1h-3zM15 24h2v1h-2zM20 24h3v1h-3zM11 25h2v1h-2zM15 25h2v1h-2zM19 25h2v1h-2zM13 26h2v1h-2zM18 26h2v1h-2z" />
     </g>
@@ -185,7 +178,7 @@ text { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Ar
     </g>
   </g>
   <text x="42" y="34" fill="#1c1917" font-size="14" font-weight="700" text-anchor="start">Barkpark · Milestones</text>
-  <text x="732" y="35" fill="#1c1917" font-size="18" font-weight="700" text-anchor="end" class="bp-mono">3<tspan fill="#61584f" font-weight="400"> / 6</tspan>
+  <text x="732" y="35" fill="#1c1917" font-size="18" font-weight="700" text-anchor="end" class="bp-mono">3<tspan fill="#61584f" font-weight="400"> / 5</tspan>
   </text>
   <text x="732" y="52" fill="#61584f" font-size="11.5" font-weight="400" text-anchor="end">milestones working</text>
   <g data-milestone-labels="">
@@ -195,28 +188,23 @@ text { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Ar
       <text x="66" y="215" fill="#61584f" font-size="10.5" font-weight="400" text-anchor="middle">working</text>
     </g>
     <g data-milestone="M1">
-      <text x="192" y="180" fill="#61584f" font-size="11" font-weight="700" text-anchor="middle" class="bp-mono">M1</text>
-      <text x="192" y="198" fill="#1c1917" font-size="12.5" font-weight="600" text-anchor="middle">CLI + Agents</text>
-      <text x="192" y="215" fill="#61584f" font-size="10.5" font-weight="400" text-anchor="middle">working</text>
+      <text x="223" y="180" fill="#61584f" font-size="11" font-weight="700" text-anchor="middle" class="bp-mono">M1</text>
+      <text x="223" y="198" fill="#1c1917" font-size="12.5" font-weight="600" text-anchor="middle">CLI + Agents</text>
+      <text x="223" y="215" fill="#61584f" font-size="10.5" font-weight="400" text-anchor="middle">working</text>
     </g>
     <g data-milestone="M2">
-      <text x="317" y="180" fill="#61584f" font-size="11" font-weight="700" text-anchor="middle" class="bp-mono">M2</text>
-      <text x="317" y="198" fill="#1c1917" font-size="12.5" font-weight="600" text-anchor="middle">Studio Desk</text>
-      <text x="317" y="215" fill="#61584f" font-size="10.5" font-weight="400" text-anchor="middle">working</text>
+      <text x="380" y="180" fill="#61584f" font-size="11" font-weight="700" text-anchor="middle" class="bp-mono">M2</text>
+      <text x="380" y="198" fill="#1c1917" font-size="12.5" font-weight="600" text-anchor="middle">Studio Desk</text>
+      <text x="380" y="215" fill="#61584f" font-size="10.5" font-weight="400" text-anchor="middle">working</text>
     </g>
     <g data-milestone="M3">
-      <text x="443" y="180" fill="#a6274c" font-size="11" font-weight="700" text-anchor="middle" class="bp-mono">M3</text>
-      <text x="443" y="198" fill="#1c1917" font-size="12.5" font-weight="700" text-anchor="middle">Live surfaces</text>
-      <text x="443" y="215" fill="#a6274c" font-size="10.5" font-weight="600" text-anchor="middle">in motion</text>
+      <text x="537" y="180" fill="#a6274c" font-size="11" font-weight="700" text-anchor="middle" class="bp-mono">M3</text>
+      <text x="537" y="198" fill="#1c1917" font-size="12.5" font-weight="700" text-anchor="middle">Live surfaces</text>
+      <text x="537" y="215" fill="#a6274c" font-size="10.5" font-weight="600" text-anchor="middle">in motion</text>
     </g>
     <g data-milestone="M4">
-      <text x="568" y="180" fill="#61584f" font-size="11" font-weight="700" text-anchor="middle" class="bp-mono">M4</text>
-      <text x="568" y="198" fill="#61584f" font-size="12.5" font-weight="600" text-anchor="middle">Hosted Cloud</text>
-      <text x="568" y="215" fill="#61584f" font-size="10.5" font-weight="400" text-anchor="middle">next</text>
-    </g>
-    <g data-milestone="M5">
-      <text x="694" y="180" fill="#61584f" font-size="11" font-weight="700" text-anchor="middle" class="bp-mono">M5</text>
-      <text x="694" y="198" fill="#61584f" font-size="12.5" font-weight="600" text-anchor="middle">Public alpha</text>
+      <text x="694" y="180" fill="#61584f" font-size="11" font-weight="700" text-anchor="middle" class="bp-mono">M4</text>
+      <text x="694" y="198" fill="#61584f" font-size="12.5" font-weight="600" text-anchor="middle">Hosted Cloud</text>
       <text x="694" y="215" fill="#61584f" font-size="10.5" font-weight="400" text-anchor="middle">next</text>
     </g>
   </g>
