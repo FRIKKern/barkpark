@@ -2,10 +2,16 @@
 
 import json
 import unittest
+from contextlib import redirect_stdout
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from paper_structure import audit_documents, canonicalize_blocks, write_repair_plan
+from paper_structure import (
+    audit_documents,
+    canonicalize_blocks,
+    main,
+    write_repair_plan,
+)
 
 
 def text(value):
@@ -128,11 +134,17 @@ class PaperStructureAuditTest(unittest.TestCase):
         report = audit_documents([document])
         normalized = canonicalize_blocks(blocks)
 
-        self.assertEqual(report["violations"], 2)
+        # #36585: every reader renders an empty paragraph as nothing, so a
+        # spacer is a note, not a violation. The paths stay in `notes`.
+        self.assertEqual(report["violations"], 0)
+        self.assertEqual(report["violation_counts"], {})
+        self.assertEqual(report["papers_affected"], 0)
+        self.assertEqual(report["note_counts"], {"empty_paragraph_spacer": 2})
+        self.assertEqual(report["safe_repair_notes"], 2)
         self.assertEqual(
-            report["violation_counts"], {"empty_paragraph_spacer": 2}
+            [note["path"] for note in report["notes"]],
+            ["blocks[1]", "blocks[2].blocks[0]"],
         )
-        self.assertEqual(report["safe_repair_violations"], 2)
         self.assertEqual(report["empty_top_level_paragraphs"], 1)
         self.assertEqual(len(normalized), 2)
         self.assertEqual(
@@ -140,6 +152,79 @@ class PaperStructureAuditTest(unittest.TestCase):
             [{"type": "paragraph", "content": text("nested")}],
         )
         self.assertEqual(canonicalize_blocks(normalized), normalized)
+
+    def test_spacer_only_corpus_passes_but_stays_visible(self):
+        # Leading, between-blocks and only-block positions: none fails the run.
+        documents = [
+            {
+                "_id": "leading",
+                "_rev": "rev-1",
+                "blocks": [
+                    {"type": "paragraph", "content": []},
+                    {"type": "paragraph", "content": text("body")},
+                ],
+            },
+            {
+                "_id": "between",
+                "_rev": "rev-1",
+                "blocks": [
+                    {"type": "paragraph", "content": text("a")},
+                    {"type": "paragraph", "text": "  "},
+                    {"type": "paragraph", "content": text("b")},
+                ],
+            },
+            {"_id": "only", "_rev": "rev-1", "blocks": [{"type": "paragraph"}]},
+        ]
+        with TemporaryDirectory() as temp:
+            source = Path(temp) / "in.json"
+            source.write_text(json.dumps(documents))
+            out = Path(temp) / "out.json"
+            with out.open("w") as handle, redirect_stdout(handle):
+                rc = main(["--input", str(source), "--summary-only"])
+            summary = json.loads(out.read_text())
+
+        self.assertEqual(rc, 0)
+        self.assertEqual(summary["violations"], 0)
+        self.assertEqual(summary["note_counts"], {"empty_paragraph_spacer": 3})
+        self.assertEqual(summary["empty_top_level_paragraphs"], 3)
+        self.assertNotIn("notes", summary)
+        self.assertNotIn("findings", summary)
+
+    def test_spacer_beside_a_violation_still_fails_on_the_violation(self):
+        document = {
+            "_id": "mixed",
+            "_rev": "rev-1",
+            "blocks": [
+                {"type": "paragraph", "content": []},
+                {"type": "callout", "text": "stranded"},
+            ],
+        }
+
+        report = audit_documents([document])
+
+        self.assertEqual(report["violation_counts"], {"callout_text_stranded": 1})
+        self.assertEqual(report["note_counts"], {"empty_paragraph_spacer": 1})
+        self.assertEqual(report["papers_affected"], 1)
+
+    def test_repair_plan_still_removes_spacers_for_owner_cleanups(self):
+        blocks = [
+            {"type": "paragraph", "content": []},
+            {"type": "paragraph", "content": text("body")},
+        ]
+        document = {"_id": "spacer-1", "_rev": "rev-9", "blocks": blocks}
+        with TemporaryDirectory() as temp:
+            plan_dir = Path(temp) / "plan"
+            manifest = write_repair_plan([document], plan_dir)
+            chunk = json.loads(
+                (plan_dir / "mutations" / "repair-001.json").read_text()
+            )
+
+        self.assertEqual(manifest["papers_changed"], 1)
+        self.assertEqual(manifest["post_repair_violations"], 0)
+        self.assertEqual(manifest["post_repair_notes"], 0)
+        patch = chunk["mutations"][0]["patch"]
+        self.assertEqual(patch["ifRevisionID"], "rev-9")
+        self.assertEqual(patch["set"]["blocks"], [blocks[1]])
 
     def test_ambiguous_wrappers_are_quarantined(self):
         document = {

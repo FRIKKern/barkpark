@@ -12,6 +12,7 @@ import {
   CAPPED,
   asList,
   headingLevel,
+  isBlankParagraphRun,
   isMap,
   itemInlines,
   paragraphInline,
@@ -54,11 +55,19 @@ const heading: Render = (b, ctx, key) => {
 const headingAtLevel = (level: 1 | 2 | 3): Render => (b, ctx, key) =>
   heading({ ...b, level }, ctx, key)
 
-const paragraph: Render = (b, ctx, key) => (
-  <Text key={key} style={[bodyText(ctx), { marginVertical: 6 }]}>
-    {renderInlineNodes(paragraphInline(b), ctx)}
-  </Text>
-)
+// An empty paragraph renders NOTHING: no element, no margins (#36585). It is an
+// editor scaffold, and web, email, CLI, TUI and @barkpark/react all drop it in
+// any position; the old empty <Text> painted a 6 + 6 pt gap here alone. The
+// test is isBlankParagraphRun, the mirror of @barkpark/react's (model.ts).
+const paragraph: Render = (b, ctx, key) => {
+  const inline = paragraphInline(b)
+  if (isBlankParagraphRun(inline)) return null
+  return (
+    <Text key={key} style={[bodyText(ctx), { marginVertical: 6 }]}>
+      {renderInlineNodes(inline, ctx)}
+    </Text>
+  )
+}
 
 // Swept sibling of the heading/list content[] defect (the reference carries the
 // same note): the eyebrow read `text` alone, so the 3 live eyebrows persisted as
