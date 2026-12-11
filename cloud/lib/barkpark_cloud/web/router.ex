@@ -316,6 +316,7 @@ defmodule BarkparkCloud.Web.Router do
     Metrics,
     Notifications,
     OAuth,
+    PlatformAdmins,
     PlatformDelivery,
     Push,
     Registry,
@@ -1692,14 +1693,14 @@ defmodule BarkparkCloud.Web.Router do
           email: user.email,
           confirmed: not is_nil(user.confirmed_at),
           two_factor_enabled: Accounts.two_factor_enabled?(user),
-          # platform-operator: fail-closed boolean derived SOLELY from the
-          # `:platform_admin_emails` config allowlist (resolved to registered
-          # users), NEVER a team role — owner/admin is a different axis (Authz
-          # law: authority reads from the membership row, never anything
-          # global). Unset/empty allowlist ⇒ false, always. Interim principal
+          # platform-operator: fail-closed boolean derived SOLELY from the user-id
+          # allowlist (`PlatformAdmins.admin?/1`, PLATFORM_ADMIN_USER_IDS), NEVER an
+          # email and NEVER a team role — owner/admin is a different axis (Authz law:
+          # authority reads from the membership row, never anything global).
+          # Unset/empty allowlist ⇒ false, always. Interim principal
           # per charter GR9 — isu-backlog-operator-principal inherits/reconciles
           # this boolean once a first-class platform-operator principal lands.
-          platform_operator: user.email in Notifications.platform_admin_emails()
+          platform_operator: PlatformAdmins.admin?(user)
         },
         team: team && %{id: team.id, name: team.name, slug: team.slug},
         # EVERY membership, so the SPA's team switcher can render — a user who
@@ -5571,7 +5572,7 @@ defmodule BarkparkCloud.Web.Router do
   # reads the fleet through the operator's SESSION, so these thin proxies are the
   # NET-NEW seam. `Auth.require_platform_operator` fails closed: no session 401,
   # a non-operator session 403, reading the SAME
-  # `Notifications.platform_admin_emails/0` allowlist as the /v1/me boolean (ONE
+  # `PlatformAdmins.admin?/1` user-id allowlist as the /v1/me boolean (ONE
   # definition of operator-ness — isu-backlog-operator-principal inherits both).
   # Zero new business logic: every handler is a thin read/toggle over an existing
   # Registry/Notifications function, mirroring the /v1/admin/autoupdate* trio
@@ -6108,8 +6109,7 @@ defmodule BarkparkCloud.Web.Router do
   #
   #   1. `Auth.require_platform_operator` — 401 with no session, 403 for a
   #      non-operator session, and 403 `allowlist: "unconfigured"` when
-  #      PLATFORM_ADMIN_EMAILS is unset (it is set in production since
-  #      2026-09-25, gr-ops-platform-admin-emails). It FAILS
+  #      PLATFORM_ADMIN_USER_IDS holds no valid id. It FAILS
   #      CLOSED: an unconfigured allowlist admits nobody rather than everybody.
   #      An operator-only send route reachable by anyone is a spam cannon.
   #   2. `digest_send:<user_id>` — 2/60s (DeviceAuth.RateLimiter). The smallest

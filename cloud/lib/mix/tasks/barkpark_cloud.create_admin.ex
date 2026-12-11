@@ -14,6 +14,12 @@ defmodule Mix.Tasks.BarkparkCloud.CreateAdmin do
   email local-part (`ada@example.com` → "ada"). Prints the created email, team
   name + slug, and user id on success.
 
+  ## Platform admin
+
+  Creating the account does not make it a platform admin. Platform-admin status
+  comes only from `PLATFORM_ADMIN_USER_IDS` (comma-separated user ids), so the
+  task prints the line to add to the control plane's env; restart it after.
+
   ## Idempotency
 
   If the email is already registered the task prints a clear message and exits
@@ -44,6 +50,11 @@ defmodule Mix.Tasks.BarkparkCloud.CreateAdmin do
           email:   #{user.email}
           team:    #{team.name} (#{team.slug})
           user_id: #{user.id}
+
+        To make this user a platform admin, add the id to the control plane env
+        and restart it:
+          PLATFORM_ADMIN_USER_IDS=#{user.id}
+        (comma-separate several ids)
         """)
 
       {:error, :email_taken} ->
