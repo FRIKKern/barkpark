@@ -3025,6 +3025,13 @@ defmodule Barkpark.Plugins.Capabilities do
             "For an instance without mail: an existing account's invitation is " <>
               "accepted on the user's next SSO sign-in through the workspace's organization.",
             default: false
+          ),
+          flag(
+            "keep_password",
+            "bool",
+            "Platform operator only: vouch for an unconfirmed account's email, so it is " <>
+              "confirmed and keeps its password and sessions instead of being reclaimed.",
+            default: false
           )
         ],
         writes: true,
@@ -4288,6 +4295,19 @@ defmodule Barkpark.Plugins.Capabilities do
           arg("token", true, "string", "Password-reset token."),
           arg("password", true, "string", "New password.")
         ],
+        writes: true,
+        default_output: "json"
+      ),
+      core_cmd(
+        "auth.login-link",
+        "auth",
+        "login-link",
+        "Platform operator only: mint a one-time sign-in link for an account, to hand " <>
+          "over on a box without mail. Single-use; expires in 15 minutes.",
+        "POST",
+        "/v1/auth/login-links",
+        "admin",
+        args: [arg("email", true, "string", "Email of the account the link signs in.")],
         writes: true,
         default_output: "json"
       ),

@@ -1525,11 +1525,10 @@ defmodule BarkparkWeb.Router do
     post("/auth/reset/:token", SessionController, :reset_submit)
 
     # Magic-link (passwordless) browser sign-in: request page + the landing for
-    # the emailed /auth/magic/<token> link (which 404'd in a browser before —
-    # only the JSON POST /magic-login existed). Consume routes through the same
-    # second-factor step as password login (no 2FA bypass).
+    # the /auth/magic/<token> link, through the same second factor as password
+    # login (no 2FA bypass). `log: false`: the path carries the token.
     get("/login/magic", SessionController, :magic_request_form)
-    get("/auth/magic/:token", SessionController, :magic)
+    get("/auth/magic/:token", SessionController, :magic, log: false)
 
     # Landing page for the emailed confirmation link (task-bd5e1aa94cf67a18):
     # AuthController.register/2 mails /auth/confirm/<token>, which 404'd in a
@@ -1597,12 +1596,13 @@ defmodule BarkparkWeb.Router do
   # ── dwb-7: login-ticket mint (api_token bearer) ─────────────────────────
   # POST /v1/auth/login-tickets — the caller proves possession of an api_token
   # (typically the control plane's stored per-instance admin token) and gets a
-  # single-use, 60s ticket bound to it. The browser then opens
-  # /login/ticket/:ticket (above) for one-click Studio entry.
+  # single-use, 60s ticket bound to it for /login/ticket/:ticket (above).
+  # POST /v1/auth/login-links (`bp auth login-link`): an operator's /auth/magic link.
   scope "/v1/auth", BarkparkWeb do
     pipe_through([:api, :require_token])
 
     post("/login-tickets", LoginTicketController, :create)
+    post("/login-links", LoginLinkController, :create)
 
     # Owner ruling #26 — the control plane takes a removed team member OFF this
     # instance: sessions revoked, seats dropped, owned tokens revoked. Admin
