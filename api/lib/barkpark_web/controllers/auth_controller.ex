@@ -530,7 +530,13 @@ defmodule BarkparkWeb.AuthController do
     # the existing 30-day `:ttl` default, silently un-expiring every PAT
     # mint that asks for nothing.
     mint_opts =
-      [role: role, created_by: user.email, owner_user_id: user.id, workspace_id: workspace_id]
+      [
+        role: role,
+        created_by: user.email,
+        owner_user_id: user.id,
+        minted_by_user_id: user.id,
+        workspace_id: workspace_id
+      ]
       |> then(fn opts -> if expiry, do: Keyword.put(opts, :expires_at, expiry), else: opts end)
       |> then(fn opts ->
         if scoped?, do: Keyword.put(opts, :seat_scope, "workspace_admin"), else: opts
