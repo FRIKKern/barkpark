@@ -303,12 +303,13 @@ config :barkpark, :allow_bundle_import, false
 
 # INSTANCE-OPERATOR allowlist (task-c7e2b87f1bbca815). The default is EMPTY on
 # purpose: empty means UNSET, and UNSET means LEGACY — the `admin` permission
-# alone still opens the seven instance-global route groups
+# alone still opens the instance-global route groups
 # (BarkparkWeb.Plugs.RequirePlatformOperator's moduledoc enumerates them), which
 # is what every existing deployment already runs. runtime.exs overrides these
-# from BARKPARK_OPERATOR_EMAILS / BARKPARK_OPERATOR_TOKEN_IDS (comma-separated);
-# the moment EITHER list is non-empty the tier is ARMED and allowlist-only.
-# Mirrors cloud's `:platform_admin_emails` shape (cloud/config/config.exs).
+# from BARKPARK_OPERATOR_TOKEN_IDS (comma-separated); the moment it is non-empty
+# the tier is ARMED and allowlist-only. `:operator_emails` is a legacy marker
+# (BARKPARK_OPERATOR_EMAILS): never matched, but non-empty it keeps the tier
+# armed so an emails-only instance fails closed (#36489).
 config :barkpark, :operator_emails, []
 config :barkpark, :operator_token_ids, []
 

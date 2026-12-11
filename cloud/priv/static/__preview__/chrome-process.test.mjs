@@ -1,14 +1,15 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawn } from "node:child_process";
 import { once } from "node:events";
-import { existsSync, mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
+import { homedir, tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { setTimeout as pause } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { test } from "node:test";
 import * as consoleChrome from "./chrome-process.mjs";
 import * as toolingChrome from "../../../../tooling/chrome/process.mjs";
+import { assertBrowserAllowed, NO_BROWSER_MARKERS } from "./no-browser.mjs";
 
 // CI supplies CHROME explicitly. An empty or unset value runs only the fixtures.
 const chrome = process.env.CHROME;
@@ -113,29 +114,185 @@ test("the screenshot watchdog reaps Chrome when no PNG arrives", { skip }, async
   }
 });
 
-test("SIGTERM retains its exit status and reaps a console oracle's Chrome", { skip }, async () => {
-  assert.ok(existsSync(chrome), `CHROME does not exist: ${chrome}`);
-  const before = chromeProcesses();
-  const owner = spawn(process.execPath, [fileURLToPath(new URL("./bidi-isolation.mjs", import.meta.url))], {
-    env: { ...process.env, CHROME: chrome }, stdio: "ignore",
+// SIGHUP is how a closed terminal or agent pty ends the owner; Chrome, in a session of its own, gets no hangup itself.
+for (const signal of ["SIGTERM", "SIGHUP"]) {
+  test(`${signal} retains its exit status and reaps a console oracle's Chrome`, { skip }, async () => {
+    assert.ok(existsSync(chrome), `CHROME does not exist: ${chrome}`);
+    const before = chromeProcesses();
+    const owner = spawn(process.execPath, [fileURLToPath(new URL("./bidi-isolation.mjs", import.meta.url))], {
+      env: { ...process.env, CHROME: chrome }, stdio: "ignore",
+    });
+    const exited = once(owner, "exit");
+    let owned;
+    try {
+      owned = await observeChrome(owner);
+      owner.kill(signal);
+      assert.deepEqual(await exited, [null, signal]);
+      await verifyCleanup(before, owned);
+    } finally {
+      await stopOwner(owner, exited, owned);
+    }
   });
-  const exited = once(owner, "exit");
-  let owned;
-  try {
-    owned = await observeChrome(owner);
-    owner.kill("SIGTERM");
-    assert.deepEqual(await exited, [null, "SIGTERM"]);
-    await verifyCleanup(before, owned);
-  } finally {
-    await stopOwner(owner, exited, owned);
+}
+
+// ── the no-browser guard (owner rule 2026-12-11) ─────────────────────────────
+// A machine carrying /Users/Shared/fleet/no-browser or ~/.config/fleet/no-browser
+// starts no browser. The guard's own test passes temp markers; the launcher tests
+// point HOME at a temporary directory. The machine-wide marker cannot be hidden
+// from a launcher, so tests that need a launcher to start skip where it exists.
+const markedHere = (markers) => {
+  const hit = markers.find((marker) => existsSync(marker));
+  return hit ? `${hit} marks this machine; run on an unmarked host` : false;
+};
+const REPO = fileURLToPath(new URL("../../../../", import.meta.url));
+const GUARD_COPIES = [
+  "cloud/priv/static/__preview__/no-browser.mjs",
+  "tooling/chrome/no-browser.mjs",
+  "api/assets/paper-editor/hosts/no-browser.mjs",
+  "js/tooling/no-browser.mjs",
+];
+
+function fakeHome({ marked }) {
+  const home = mkdtempSync(join(tmpdir(), "no-browser-home-"));
+  if (marked) {
+    mkdirSync(join(home, ".config", "fleet"), { recursive: true });
+    writeFileSync(join(home, ".config", "fleet", "no-browser"), "");
   }
+  // A stand-in browser that only leaves a trace that it ran.
+  const bin = join(home, "chrome");
+  writeFileSync(bin, `#!/bin/sh\n: > "${join(home, "started")}"\n`, { mode: 0o700 });
+  return { home, bin, started: join(home, "started") };
+}
+
+function runAs(home, source, args) {
+  return execFileSync(process.execPath, ["--input-type=module", "-e", source, ...args], {
+    env: { ...process.env, HOME: home }, encoding: "utf8",
+  });
+}
+
+test("every no-browser.mjs copy is byte-identical", () => {
+  const listed = execFileSync("git", ["ls-files", "--", ":(glob)**/no-browser.mjs"], { cwd: REPO, encoding: "utf8" })
+    .trim().split("\n").filter(Boolean).sort();
+  assert.deepEqual(listed, [...GUARD_COPIES].sort());
+  const [first, ...rest] = GUARD_COPIES.map((rel) => readFileSync(join(REPO, rel), "utf8"));
+  for (const [index, text] of rest.entries()) assert.equal(text, first, `${GUARD_COPIES[index + 1]} differs`);
+});
+
+test("the guard checks the machine-wide marker first, then the home marker", (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "no-browser-marker-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const shared = join(dir, "shared-no-browser");
+  const home = join(dir, "home-no-browser");
+  const refuses = (markers, hit, named) => assert.throws(() => assertBrowserAllowed(markers), (error) => {
+    assert.equal(error.code, "FLEET_NO_BROWSER");
+    assert.equal(error.marker, hit);
+    assert.ok(error.message.includes(named), `the message names ${named}`);
+    assert.match(error.message, /mac-run\.sh mac-mini/);
+    return true;
+  });
+  assert.equal(assertBrowserAllowed([shared, home]), undefined, "neither marker: the guard returns");
+  assert.equal(assertBrowserAllowed(home), undefined, "one path is accepted too");
+  writeFileSync(home, "");
+  refuses([shared, home], home, home);
+  refuses(home, home, home);
+  writeFileSync(shared, "");
+  refuses([shared, home], shared, shared);
+  rmSync(home);
+  refuses([shared, home], shared, shared);
+  assert.deepEqual(NO_BROWSER_MARKERS, ["/Users/Shared/fleet/no-browser", join(homedir(), ".config", "fleet", "no-browser")]);
+});
+
+for (const [name, launcher] of [
+  ["console", new URL("./chrome-process.mjs", import.meta.url)],
+  ["tooling", new URL("../../../../tooling/chrome/process.mjs", import.meta.url)],
+]) {
+  test(`${name} launcher refuses before any profile or process on a marked machine`, (t) => {
+    const { home, bin, started } = fakeHome({ marked: true });
+    t.after(() => rmSync(home, { recursive: true, force: true }));
+    const prefix = `no-browser-${name}-${process.pid}-`;
+    const source = `
+      import { chromeProfile, dumpChromeDom, openChromeProcess, spawnChrome } from ${JSON.stringify(launcher.href)};
+      const [bin, prefix] = process.argv.slice(1);
+      const results = [];
+      for (const attempt of [
+        () => chromeProfile(prefix),
+        () => spawnChrome(bin, [], { profile: "/tmp/" + prefix + "given", stdio: "ignore" }),
+        () => openChromeProcess(bin, [], "ignore"),
+        () => dumpChromeDom(bin, [], { maxBuffer: 1024 }),
+      ]) {
+        try { await attempt(); results.push("launched"); } catch (error) { results.push({ code: error.code, message: error.message }); }
+      }
+      console.log(JSON.stringify(results));
+    `;
+    const results = JSON.parse(runAs(home, source, [bin, prefix]));
+    assert.equal(results.length, 4);
+    for (const result of results) {
+      assert.equal(result.code, "FLEET_NO_BROWSER");
+      assert.match(result.message, /(?:~\/\.config|\/Users\/Shared)\/fleet\/no-browser .*mac-run\.sh/);
+    }
+    assert.equal(existsSync(started), false, "nothing may be spawned");
+    assert.deepEqual(readdirSync("/tmp").filter((entry) => entry.startsWith(prefix)), [], "no profile may be made");
+  });
+
+  test(`${name} launcher starts as before on an unmarked machine`, { skip: markedHere(NO_BROWSER_MARKERS.slice(0, 1)) }, (t) => {
+    const { home, bin, started } = fakeHome({ marked: false });
+    t.after(() => rmSync(home, { recursive: true, force: true }));
+    const source = `
+      import { once } from "node:events";
+      import { existsSync } from "node:fs";
+      import { chromeProfile, closeChrome, spawnChrome } from ${JSON.stringify(launcher.href)};
+      const [bin, prefix] = process.argv.slice(1);
+      const profile = chromeProfile(prefix);
+      const child = spawnChrome(bin, [], { profile, stdio: "ignore" });
+      const [code] = await once(child, "exit");
+      await closeChrome(child);
+      console.log(JSON.stringify({ code, profileLeft: existsSync(profile) }));
+    `;
+    const result = JSON.parse(runAs(home, source, [bin, `no-browser-open-${name}-${process.pid}-`]));
+    assert.deepEqual(result, { code: 0, profileLeft: false });
+    assert.equal(existsSync(started), true, "the stand-in browser must have run");
+  });
+}
+
+// Every file that starts a browser goes through the guard: it calls
+// assertBrowserAllowed itself or imports a launcher that does. A new harness
+// that starts Chrome or Playwright some other way reds here.
+const LAUNCH = /\b(?:chromium|firefox|webkit|puppeteer)\.launch(?:PersistentContext|Server)?\(|\]\.launch\(|\b(?:spawnChrome|openChromeProcess|dumpChromeDom|launchChrome)\(|\bnode\s+\S*shoot-chrome\.mjs/;
+const GUARDED = /\bassertBrowserAllowed\(|\bfrom\s+["'][^"']*(?:\/chrome\/process|\/chrome-process|\/hosts\/browser|\.\/browser|\/studio-desk-measure)\.mjs["']/;
+const OUT_OF_SCOPE = new Map([
+  ["cloud/priv/static/__preview__/browser-axis-census.mjs", "its self-test fixtures are launcher-shaped text; it starts nothing"],
+  ["templates/astro-search-starter/scripts/render-smoke.mjs", "ships in a customer starter, which carries no fleet rules"],
+  ["templates/search-starter/scripts/graph-smoke.mjs", "ships in a customer starter, which carries no fleet rules"],
+  ["tooling/paper-excellence/evidence/shot.mjs", "evidence kept as it ran; it imports from a path on one old disk"],
+]);
+const RECORD_STORES = ["tooling/grip/ledger/"]; // immutable run records, never edited
+
+test("every browser launcher in the repo goes through the no-browser guard", () => {
+  const files = execFileSync("git", ["ls-files", "-z", "--", "*.mjs", "*.js", "*.cjs", "*.ts", "*.mts", "*.sh"], {
+    cwd: REPO, encoding: "utf8", maxBuffer: 1 << 28,
+  }).split("\0").filter((file) => file && !file.includes("node_modules/") && !file.startsWith("docs/"));
+  const unguarded = [];
+  let launchers = 0;
+  for (const file of files) {
+    if (OUT_OF_SCOPE.has(file) || RECORD_STORES.some((dir) => file.startsWith(dir))) continue;
+    let text;
+    try { text = readFileSync(join(REPO, file), "utf8"); } catch { continue; }
+    if (!LAUNCH.test(text)) continue;
+    launchers++;
+    if (!GUARDED.test(text)) unguarded.push(file);
+  }
+  assert.deepEqual(unguarded, [], "route these through assertBrowserAllowed (tooling/chrome/no-browser.mjs)");
+  assert.ok(launchers >= 50, `the walk found only ${launchers} launcher file(s); check LAUNCH before trusting a green`);
+  for (const file of OUT_OF_SCOPE.keys()) assert.ok(existsSync(join(REPO, file)), `${file} is gone; drop it from OUT_OF_SCOPE`);
 });
 
 for (const [name, { chromeProfile, closeChrome, dumpChromeDom, spawnChrome }, launcher] of [
   ["console", consoleChrome, new URL("./chrome-process.mjs", import.meta.url)],
   ["tooling", toolingChrome, new URL("../../../../tooling/chrome/process.mjs", import.meta.url)],
 ]) {
-  test(`${name} teardown reaps a TERM-resistant worker after the group leader exits`, async () => {
+  // These start stand-in browsers through the real launchers in this process.
+  const skip = markedHere(NO_BROWSER_MARKERS);
+  test(`${name} teardown reaps a TERM-resistant worker after the group leader exits`, { skip }, async () => {
     const profile = chromeProfile(`${name}-chrome-test-`);
     const fixture = join(profile, "leader");
     const pidFile = join(profile, "worker");
@@ -155,7 +312,7 @@ for (const [name, { chromeProfile, closeChrome, dumpChromeDom, spawnChrome }, la
     }
   });
 
-  test(`${name} DOM dump timeout reaps its browser and helper and removes its profile`, async (t) => {
+  test(`${name} DOM dump timeout reaps its browser and helper and removes its profile`, { skip }, async (t) => {
     const fixture = mkdtempSync("/tmp/chrome-dump-test-");
     const ready = join(fixture, "ready");
     const wrapper = join(fixture, "chrome");
@@ -186,7 +343,7 @@ for (const [name, { chromeProfile, closeChrome, dumpChromeDom, spawnChrome }, la
     assert.equal(existsSync(profile), false);
   });
 
-  test(`${name} reaps a stale Chrome profile only after its owner dies`, { timeout: 10_000 }, async (t) => {
+  test(`${name} reaps a stale Chrome profile only after its owner dies`, { skip, timeout: 10_000 }, async (t) => {
     const fixture = mkdtempSync("/tmp/chrome-stale-test-");
     const prefix = `${basename(fixture)}/profile-`;
     const profile = chromeProfile(prefix);

@@ -219,10 +219,23 @@ parked_probe() { # <name> <PR mutation> <exit> <expected line>
 parked_probe "HOLD" '.[0].title = "HOLD until review"' 0 'NOTICE   PR #9887  class HOLD'
 parked_probe "draft" '.[0].isDraft = true' 0 'NOTICE   PR #9887  class DRAFT'
 parked_probe "old Dependabot" '.[0] += {author: {login: "app/dependabot"}, createdAt: "2026-07-30T00:00:00Z"}' \
-  0 'NOTICE   PR #9887  class DEPENDABOT_OLDER_THAN_7_DAYS'
-parked_probe "unparked control" '.' 1 'VERDICT  absence limb : SCREAM'
+  0 'NOTICE   PR #9887  class DEPENDABOT'
+# Issue #36476: a Dependabot head parks AT ANY AGE. The seven-day grace kept
+# main red for a day over three bumps that could never render the context.
 parked_probe "two-day-old Dependabot" '.[0] += {author: {login: "dependabot[bot]"}, createdAt: "2026-08-05T00:00:00Z"}' \
+  0 'NOTICE   PR #9887  class DEPENDABOT'
+# THE NEGATIVE TESTS. Parking must never swallow an active PR.
+parked_probe "unparked control" '.' 1 'VERDICT  absence limb : SCREAM'
+parked_probe "a human PR on a dependabot/ branch" \
+  '.[0] += {author: {login: "someone"}, headRefName: "dependabot/npm_and_yarn/x", title: "Bump x"}' \
   1 'VERDICT  absence limb : SCREAM'
+parked_probe "a title that only mentions HOLD" '.[0].title = "fix: do not HOLD the lock"' \
+  1 'VERDICT  absence limb : SCREAM'
+# THE SUMMARY. A parked head is counted and named, and its absence is counted
+# as advisory rather than dropped.
+parked_probe "PARKED summary names the head" '.[0].title = "HOLD until review"' \
+  0 'PARKED   heads=1  advisory-absences=1  HOLD=1 (#9887)'
+parked_probe "PARKED summary on an unparked tree" '.' 1 'PARKED   heads=0  advisory-absences=0'
 
 # THE MUTATION THAT PROVES 1.1 CAN LOSE: put the check run back, change nothing
 # else, and the same fixture must go green. Without this, 1.1 is satisfied by a
@@ -1269,6 +1282,45 @@ grep -q 'absent-context-census.test.sh' "$WF" \
   && ok "7.5 the scheduled run executes this harness — the instrument proves it can fail before it reports" \
   || bad "7.5 $(basename "$WF") never runs absent-context-census.test.sh"
 
+# ═══ 7a. THE PROBE'S FALLBACK ═════════════════════════════════════════════════
+section "7a. no push arm, and a workflow_dispatch arm the cron overdue probe can fire"
+
+# THERE MUST BE NO push: TRIGGER (gh-36530). scripts/cron-overdue-probe.sh
+# classifies this workflow CRITICAL with push-refused: pointing at this file, and
+# reads the line above as the refusal. Its fallback is a workflow_dispatch from
+# the probe once the newest census on main is 45 min old. That holds only while
+# both arms below hold. With a push arm, the probe screams instead of
+# dispatching whenever main has moved past the last push run, and without
+# workflow_dispatch it has nothing to fire. This is also checked by 7.6
+# through the exact trigger list. It is stated here once more, by name, so the
+# probe's guard does not rest on a check written for another reason.
+fallback_report() { # <yml> -> findings, empty when the probe can rescue the census
+  local trig
+  trig="$(workflow_triggers "$1")"
+  grep -qE '^  push[[:space:]]*:' <<<"$trig" && echo "PUSH TRIGGER"
+  grep -qE '^  workflow_dispatch[[:space:]]*:' <<<"$trig" || echo "NO WORKFLOW_DISPATCH TRIGGER"
+  true
+}
+FB="$(fallback_report "$WF")"
+if [ -z "$FB" ]; then
+  ok "7a.1 $(basename "$WF") has no push trigger and keeps workflow_dispatch, so the cron overdue probe can restart a broken chain"
+else
+  bad "7a.1 the probe's fallback is broken: $(tr '\n' ';' <<<"$FB")"
+fi
+C7A="$TMP/fallback-canary.yml"
+awk '/^  workflow_dispatch:/ { print "  push:\n    branches: [main]" } { print }' "$WF" > "$C7A"
+grep -q 'PUSH TRIGGER' <<<"$(fallback_report "$C7A")" \
+  && ok "7a.2 …and a planted \`push:\` trigger FIRES the check" \
+  || bad "7a.2 the fallback check did not fire on a planted push trigger"
+sed '/^  workflow_dispatch:/d' "$WF" > "$C7A"
+grep -q 'NO WORKFLOW_DISPATCH TRIGGER' <<<"$(fallback_report "$C7A")" \
+  && ok "7a.3 …and a removed \`workflow_dispatch:\` FIRES it too" \
+  || bad "7a.3 the fallback check did not fire when workflow_dispatch was removed"
+grep -qE "^(DEFAULT_TABLE=')?absent-context-census\.yml\|critical\|15\|.*push-refused:scripts/absent-context-census\.test\.sh" \
+  "$REPO_ROOT/scripts/cron-overdue-probe.sh" \
+  && ok "7a.4 the cron overdue probe classifies this workflow critical every 15 min and names this file as its push guard" \
+  || bad "7a.4 scripts/cron-overdue-probe.sh no longer classifies the census critical with this file as its push guard"
+
 # ═══ 7b. THE CADENCE ══════════════════════════════════════════════════════════
 section "7b. cron can recover the chain, and the held dispatch caps the scan rate"
 
@@ -1302,10 +1354,13 @@ cadence_report() { # <yml> -> findings, empty when the cadence is intact
   grep -qxF '      STARTED: ${{ needs.absent-context-census.outputs.started }}' <<<"$(job_key "$f" cadence '^      STARTED:')" \
     && grep -qxF '          rem=$(( started + HOLD_MINUTES * 60 - now ))' <<<"$(job_key "$f" cadence 'rem=')" \
     || echo "CADENCE JOB DOES NOT COMPUTE THE REST OF P FROM THE CENSUS START"
-  # The dispatch is a separate run step after the fallback hold.
-  [ "$(job_key "$f" cadence 'sleep "\$rem"|^        run: gh workflow run' | sed 's/^[[:space:]]*//')" = \
-    "$(printf '%s\n' 'sleep "$rem"' 'run: gh workflow run absent-context-census.yml --ref main')" ] \
+  # The dispatch is a separate run step after the fallback hold, and it goes
+  # through gh-retry.sh so one transient 5xx cannot end the chain (#36523).
+  [ "$(job_key "$f" cadence 'sleep "\$rem"|^        run: (bash scripts/gh-retry\.sh )?(gh )?workflow run' | sed 's/^[[:space:]]*//')" = \
+    "$(printf '%s\n' 'sleep "$rem"' 'run: bash scripts/gh-retry.sh workflow run absent-context-census.yml --ref main')" ] \
     || echo "CADENCE MUST HOLD BEFORE DISPATCHING ONE SUCCESSOR"
+  grep -qF 'scripts/gh-retry.sh' <<<"$(job_key "$f" cadence '^            scripts/')" \
+    || echo "CADENCE DISPATCHER IS NOT CHECKED OUT"
   dispatch="$(awk '/^      - name: Dispatch the next census$/ {step=1; next} /^      - name:/ {step=0} step' "$f")"
   if grep -q '^        if:' <<<"$dispatch"; then
     echo "SUCCESSOR DISPATCH MUST NOT DEPEND ON THE CENSUS FINDINGS"
@@ -1343,8 +1398,13 @@ awk '/^  workflow_dispatch:/ { print "  workflow_run:\n    workflows: [elixir]\n
 cad_fires "7.7 producer-driven fan-out returns" "$C7" "EXPECTED ONLY SCHEDULE AND WORKFLOW_DISPATCH"
 sed '/^    - cron:/d' "$WF" > "$C7"
 cad_fires "7.8 the recovery schedule is removed" "$C7" "EXPECTED ONE CRON EVERY 15 MINUTES"
-sed '/        run: gh workflow run absent-context-census.yml --ref main/d' "$WF" > "$C7"
+sed '/        run: bash scripts\/gh-retry.sh workflow run absent-context-census.yml --ref main/d' "$WF" > "$C7"
 cad_fires "7.9 self-dispatch is removed" "$C7" "CADENCE MUST HOLD BEFORE DISPATCHING ONE SUCCESSOR"
+# Issue #36523: a bare dispatch died on one HTTP 502 and the chain stopped.
+sed 's|        run: bash scripts/gh-retry.sh workflow run|        run: gh workflow run|' "$WF" > "$C7"
+cad_fires "7.9b the dispatch loses its transient-fault retry" "$C7" "CADENCE MUST HOLD BEFORE DISPATCHING ONE SUCCESSOR"
+sed '/^            scripts\/gh-retry.sh$/d' "$WF" > "$C7"
+cad_fires "7.9c the retrying dispatcher is not checked out" "$C7" "CADENCE DISPATCHER IS NOT CHECKED OUT"
 sed 's/HOLD_MINUTES: "20"/HOLD_MINUTES: "5"/' "$WF" > "$C7"
 cad_fires "7.10 the hold permits too many runs" "$C7" "AUTOMATED ENTRIES EXCEED TEN PER HOUR"
 sed 's/HOLD_MINUTES: "20"/HOLD_MINUTES: "110"/' "$WF" > "$C7"

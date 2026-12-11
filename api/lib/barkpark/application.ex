@@ -72,6 +72,7 @@ defmodule Barkpark.Application do
     # deployment on upgrade. See
     # BarkparkWeb.Plugs.RequirePlatformOperator.warn_if_unset/0.
     _ = BarkparkWeb.Plugs.RequirePlatformOperator.warn_if_unset()
+    _ = BarkparkWeb.Plugs.RequirePlatformOperator.warn_if_legacy_emails()
 
     # The /v1/graph admission-cap slot table, created HERE and nowhere else that
     # matters. It is a CONCURRENCY BOUND, not a cache: the rows are the slots

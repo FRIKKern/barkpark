@@ -315,9 +315,8 @@ defmodule Barkpark.Tenancy.WorkspaceBundle.ImportConfinement.Rows do
   author picked every `token_hash`, so knows every secret. Therefore:
 
     * only kind `api` or `ticket`;
-    * no row owned by a platform operator (its owner's email is on the
-      operator allowlist) or whose id is on the operator token allowlist,
-      unless that id already holds the same hash here;
+    * no row whose id is on the operator token allowlist, unless that id
+      already holds the same hash here;
     * a row that meets an existing token, by id or by hash, refuses the
       import unless its hash, owner, permissions and kind are already the
       ones there, and a merge never writes those columns.
@@ -344,18 +343,16 @@ defmodule Barkpark.Tenancy.WorkspaceBundle.ImportConfinement.Rows do
       "of a token kind an import may not carry (importable: api, ticket)"
     )
 
-    %{emails: emails, token_ids: ids} = RequirePlatformOperator.allowlist()
+    %{token_ids: ids} = RequirePlatformOperator.allowlist()
 
     refuse_rows!(
       table,
       """
       SELECT count(*) FROM #{qi(tmp)} s
-      WHERE (lower(s.id::text) = ANY($2::text[]) OR EXISTS (
-               SELECT 1 FROM users u
-               WHERE u.id = s.owner_user_id AND lower(btrim(u.email)) = ANY($1::text[])))
+      WHERE lower(s.id::text) = ANY($1::text[])
         AND NOT EXISTS (SELECT 1 FROM api_tokens t WHERE t.id = s.id AND t.token_hash = s.token_hash)
       """,
-      [emails, ids],
+      [ids],
       "that would be new credentials of a platform operator"
     )
 

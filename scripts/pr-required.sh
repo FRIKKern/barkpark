@@ -62,6 +62,15 @@ _selftest_body() {
   local d rc out last fails=0 label want wantrc brk REALSHA STALE_TAIL STALE_A STALE_B _guard OTHERSHA
   d=$(mktemp -d) || return 1
   mkdir -p "$d/bin" "$d/bin2" "$d/norepo"
+  # The spec the stub serves over REST (lookup step 3), and a FOUR-name spec that proves the set is
+  # READ from the file rather than retyped: with Barkdown absent from both the spec and the head,
+  # a retyped list would say NOT YET 4/5 and the read list says MERGEABLE 4/4.
+  _spec_json() { local n j=""; for n in "$@"; do j="$j${j:+,}{\"context\":\"$n\",\"app_id\":15368}"; done
+    printf '{"protection":{"required_status_checks":{"checks":[%s]}}}\n' "$j"; }
+  _spec_json "Barkdown parity gate" "Cloud gate" "Console gate" "Elixir gate" "PR references an active task" > "$d/spec.json"
+  _spec_json "Cloud gate" "Console gate" "Elixir gate" "PR references an active task" > "$d/spec4.json"
+  printf '{"protection":{"required_status_checks":{"checks":[]}}}\n' > "$d/spec0.json"
+  export GH_STUB_SPEC="$d/spec.json"
   cat > "$d/bin/gh" <<'STUB'
 #!/usr/bin/env bash
 # Stub gh. GH_STUB_BREAK names the ONE read that fails; everything else answers healthily,
@@ -96,6 +105,9 @@ _gh_stub_jq() { # $1 = raw JSON; rest = the argv gh was called with
 }
 if [ "$1" = api ]; then
   case " $* " in
+    *"/contents/.github/required-checks.json"*)
+      [ "${GH_STUB_BREAK:-}" = spec ] && exit 1
+      cat "${GH_STUB_SPEC:?}"; exit 0;;
     *".labels[].name"*)
       [ "${GH_STUB_BREAK:-}" = labels ] && exit 1
       _lj="[]"
@@ -167,6 +179,18 @@ STUB
   esac
   case "$out" in *0/5*) printf 'FAIL %-20s the string 0/5 appears in a refusal\n' "unreadable repo"; fails=$((fails+1));; esac
   _arm "unreadable sha"   "CANNOT READ"     3 sha    42 acme/widget
+  # THE REQUIRED SET COMES FROM THE SPEC. Four arms: the set follows the file; an unreadable
+  # named spec and an EMPTY spec each refuse (no silent fallback, no 0/0); a copy outside any
+  # checkout whose REST read of the spec fails refuses too.
+  GH_STUB_NO_BARKDOWN=1 PR_REQUIRED_SPEC="$d/spec4.json" _arm "set read from spec" "MERGEABLE: 4/4" 0 "" 42 acme/widget
+  PR_REQUIRED_SPEC="$d/no-such-spec.json" _arm "spec unreadable"  "CANNOT READ" 3 "" 42 acme/widget
+  PR_REQUIRED_SPEC="$d/spec0.json"        _arm "spec empty"       "CANNOT READ" 3 "" 42 acme/widget
+  out=$( cd "$d/norepo" && PATH="$d/bin:$PATH" GH_STUB_BREAK=spec GH_REPO="" bash "$d/norepo/pr-required.sh" 42 acme/widget 2>/dev/null ); rc=$?
+  last=$(printf '%s\n' "$out" | tail -1)
+  case "$rc:$last" in
+    3:"CANNOT READ"*) printf 'PASS %-20s exit=3 | tail -1: %s\n' "spec over REST fails" "$last";;
+    *) printf 'FAIL %-20s exit=%s | tail -1: %s\n' "spec over REST fails" "$rc" "$last"; fails=$((fails+1));;
+  esac
   _arm "unfetchable runs" "CANNOT READ"     3 runs   42 acme/widget
   _arm "no check runs"    "CANNOT READ"     3 empty  42 acme/widget
   # Arm 5: NO repo argument and `gh repo view` dead — the git-remote fallback must still resolve
@@ -889,8 +913,33 @@ if [ -n "$HELD_LABEL" ]; then
   echo "HELD: $HELD_LABEL since $HELD_TS"
   exit 4
 fi
-REQ='Elixir gate|PR references an active task|Cloud gate|Console gate|Barkdown parity gate'
-REQ_COUNT=$(printf '%s\n' "$REQ" | awk -F'|' '{ print NF }')
+# THE REQUIRED SET IS READ from .github/required-checks.json, never retyped here (task: CI
+# required checks and path filters). Protection is applied from that file and
+# required-checks-verify.sh proves the two equal, so it is the one list; a second copy in this
+# script went stale the day the set changed and nothing said so. WHERE IT IS READ, in order:
+#   1. $PR_REQUIRED_SPEC, when set — and then ONLY that file, never a silent fallback;
+#   2. the checkout this script lives in (`git rev-parse --show-toplevel` from $SELFDIR), so the
+#      scripts/ copy and the .claude/skills mirror both find the same file;
+#   3. the file on the target repo's default branch, over REST, for a copy run from outside any
+#      checkout that holds the spec.
+# Each name is ERE-escaped, because $REQ is used as `grep -E "^($REQ)<TAB>"`. Unreadable or empty
+# is a refusal on the LAST line, never an empty alternation that matches nothing and reads 0/0.
+_req_spec() {
+  local top
+  if [ -n "${PR_REQUIRED_SPEC:-}" ]; then cat "$PR_REQUIRED_SPEC" 2>/dev/null; return; fi
+  top=$(git -C "$SELFDIR" rev-parse --show-toplevel 2>/dev/null) || top=""
+  if [ -n "$top" ] && [ -r "$top/.github/required-checks.json" ]; then
+    cat "$top/.github/required-checks.json"; return
+  fi
+  gh api -H "Accept: application/vnd.github.raw+json" "repos/$REPO/contents/.github/required-checks.json" 2>/dev/null
+}
+REQ_NAMES=$(_req_spec | jq -r '.protection.required_status_checks.checks[]?.context // empty' 2>/dev/null)
+if [ -z "$REQ_NAMES" ]; then
+  echo "CANNOT READ: no required contexts in .github/required-checks.json (env, checkout, then $REPO over REST) — an empty set is not a pass"
+  exit 3
+fi
+REQ=$(printf '%s\n' "$REQ_NAMES" | sed 's/[][\.*^$+?(){}|]/\\&/g' | paste -sd'|' -)
+REQ_COUNT=$(printf '%s\n' "$REQ_NAMES" | grep -c .)
 # READ THE HEAD SHA, AND REFUSE IF IT CANNOT BE READ (lead-silent, 2026-09-02).
 # `gh pr view --json` goes over GraphQL, which has its OWN per-user limit that empties long
 # before REST does — `gh api rate_limit` can report graphql 5000/5000 remaining while every
@@ -1041,7 +1090,7 @@ printf '%s\n' "$RUNS" | awk -F'\t' '$3=="failure"{print $1}' \
 # ABSENT vs FAILED: a required context with NO check run on this head (its dispatcher was cancelled, or the run
 # was evicted) reads as "4/5" exactly like a failing one, and needs the OPPOSITE remedy (re-fire the dispatcher /
 # update-branch, not fix the code). Name the absent ones explicitly, before the verdict.
-ABSENT=$(printf '%s\n' "$REQ" | tr '|' '\n' | while read -r ctx; do printf '%s\n' "$RUNS" | grep -qF "$ctx	" || printf '%s; ' "$ctx"; done)
+ABSENT=$(printf '%s\n' "$REQ_NAMES" | while read -r ctx; do printf '%s\n' "$RUNS" | grep -qF "$ctx	" || printf '%s; ' "$ctx"; done)
 # An aggregator's check run is not created until its run is scheduled, so "no check run yet" on a head whose
 # workflow run is still queued/in_progress is PENDING, not absent. Only call it ABSENT when nothing is running.
 if [ -n "$ABSENT" ]; then

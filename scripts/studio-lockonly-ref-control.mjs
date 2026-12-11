@@ -52,6 +52,7 @@ import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { createRequire } from 'node:module';
 import { execFileSync } from 'node:child_process';
+import { assertBrowserAllowed } from '../tooling/chrome/no-browser.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const REPO = path.resolve(HERE, '..');
@@ -79,6 +80,7 @@ const die = (msg) => { throw new ControlError(msg); };
 // that does. Ladder copied in shape (not in text) from
 // scripts/studio-inflight-guard-control.mjs.
 function resolvePlaywright() {
+  assertBrowserAllowed();
   const tried = [];
   const candidates = [];
   if (process.env.BP_PLAYWRIGHT_FROM) candidates.push(process.env.BP_PLAYWRIGHT_FROM);

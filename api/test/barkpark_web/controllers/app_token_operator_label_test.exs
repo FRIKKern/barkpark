@@ -4,8 +4,8 @@ defmodule BarkparkWeb.AppTokenOperatorLabelTest do
   `RequirePlatformOperator` reads an app token's `"app:<email>"` label as its
   owner's identity, and `POST /v1/auth/app-tokens` let any minting admin pick
   that label and that email. Now a label in the `app:` namespace must name the
-  token's own email, and a token for an operator-allowlisted email is minted
-  only by a bearer the allowlist already names.
+  token's own email. Since #36489 the operator is named by token id only, so a
+  minted app token is never the operator, whatever its email or label.
 
   `async: false`: the allowlist is node-global Application env.
   """
@@ -62,10 +62,12 @@ defmodule BarkparkWeb.AppTokenOperatorLabelTest do
     assert resp.status == 422
   end
 
-  test "an admin cannot mint an app token FOR the operator's email", ctx do
-    resp = mint(ctx.admin_raw, %{email: @operator_email})
-    assert resp.status == 403
-    assert Jason.decode!(resp.resp_body)["error"]["required"] == "platform_operator"
+  test "an app token an admin mints FOR an email on the email list is not the operator", ctx do
+    minted = json_response(mint(ctx.admin_raw, %{email: @operator_email}), 201)
+    refute operator?(minted["token"])
+
+    {:ok, token} = Auth.verify_token(minted["token"])
+    refute RequirePlatformOperator.listed?(token)
   end
 
   test "the operator still mints an app token for its own email", ctx do
@@ -88,13 +90,13 @@ defmodule BarkparkWeb.AppTokenOperatorLabelTest do
     refute RequirePlatformOperator.permits?(forged)
   end
 
-  test "an operator-minted app token is the operator through its owner user, not its label",
-       ctx do
-    # Since #21569 (owner ruling #32 item 3) a minted app token records
-    # `owner_user_id`, so the email arm recognises it by the account's real
-    # email. The label plays no part: a custom label is recognised the same.
+  test "an operator-minted app token is not the operator: only listed ids are", ctx do
+    # A minted app token records `owner_user_id` (#21569), but the owner's
+    # email no longer names an operator (#36489); only the listed id does.
+    assert operator?(ctx.op_raw)
+
     default = json_response(mint(ctx.op_raw, %{email: @operator_email}), 201)
-    assert operator?(default["token"])
+    refute operator?(default["token"])
 
     custom =
       json_response(mint(ctx.op_raw, %{email: @operator_email, label: "kitchen tablet"}), 201)
@@ -102,7 +104,7 @@ defmodule BarkparkWeb.AppTokenOperatorLabelTest do
     {:ok, token} = Auth.verify_token(custom["token"])
     assert token.label == "kitchen tablet"
     assert Barkpark.Accounts.get_user(token.owner_user_id).email == @operator_email
-    assert RequirePlatformOperator.permits?(token)
+    refute RequirePlatformOperator.permits?(token)
   end
 
   test "an ordinary app token (default or matching label) is unaffected", ctx do
