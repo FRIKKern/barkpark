@@ -128,8 +128,52 @@ defmodule BarkparkWeb.Integration.OfflineSyncTwoDevicesTest do
     assert %{"rev" => ^r2, "previous_rev" => ^r1} = by_id(cloud_seen, "drafts.p")
     assert %{"deleted" => true} = by_id(cloud_seen, "drafts.q")
 
-    # Nothing silently lost: p's full history since r0 is the cloud edit, then the laptop's.
-    assert Enum.map(history_since(ctx, ctx.cloud, "p", r0)["revisions"], & &1["rev"]) == [r1, r2]
+    # ── Second round: the laptop goes offline again from the cursor its resync
+    # handed out, and the edits cross the other way (the laptop takes the body,
+    # the cloud the title). A cursor issued mid-resync must not skip what follows.
+    laptop_op2 = %{"id" => "p", "type" => "post", "set" => %{"body" => "B-laptop"}}
+
+    r3 =
+      patch!(
+        ctx,
+        ctx.cloud,
+        %{"id" => "p", "type" => "post", "set" => %{"title" => "T-cloud"}},
+        r2
+      )
+
+    seen2 = changes(ctx, ctx.laptop, seen["cursor"])
+    assert %{"rev" => ^r3, "previous_rev" => ^r2, "deleted" => false} = by_id(seen2, "drafts.p")
+    # q's delete was already handed to the laptop; a later cursor does not repeat it.
+    assert by_id(seen2, "drafts.q") == nil
+
+    # A revision carries `title` beside its id and the other fields in `content`.
+    assert [%{"rev" => ^r3, "title" => "T-cloud"}] =
+             history_since(ctx, ctx.laptop, "p", r2)["revisions"]
+
+    stale2 = mutate(ctx, ctx.laptop, [%{"patch" => Map.put(laptop_op2, "ifRevisionID", r2)}])
+    assert stale2.status == 412
+    assert Jason.decode!(stale2.resp_body)["error"]["details"]["actual"] == r3
+    r4 = patch!(ctx, ctx.laptop, laptop_op2, r3)
+
+    for device <- [ctx.laptop, ctx.cloud] do
+      assert %{"_rev" => ^r4, "title" => "T-cloud", "body" => "B-laptop"} =
+               get_doc(ctx, device, "p")
+    end
+
+    assert %{"rev" => ^r4, "previous_rev" => ^r3} =
+             by_id(changes(ctx, ctx.cloud, cloud_seen["cursor"]), "drafts.p")
+
+    # Nothing silently lost: p's full history since r0 is every write, in order,
+    # and each revision's content holds the edit that made it.
+    full = history_since(ctx, ctx.cloud, "p", r0)["revisions"]
+    assert Enum.map(full, & &1["rev"]) == [r1, r2, r3, r4]
+
+    assert Enum.map(full, &{&1["title"], &1["content"]["body"]}) == [
+             {"T0", "B-cloud"},
+             {"T-laptop", "B-cloud"},
+             {"T-cloud", "B-cloud"},
+             {"T-cloud", "B-laptop"}
+           ]
   end
 
   # ── HTTP helpers ───────────────────────────────────────────────────────────
