@@ -71,6 +71,11 @@
 # Cron delivery is not dependable here: after one HTTP 502 stopped the chain
 # on 2026-12-10, no census ran for five hours. So the dispatch retries
 # transient faults (scripts/gh-retry.sh) instead of leaning on cron.
+# A chain that stops for any other reason is restarted by
+# scripts/cron-overdue-probe.sh. It classifies this workflow critical every
+# 15 min and dispatches it on main once the newest census there is 45 min old.
+# That is why this file has no push: trigger and keeps workflow_dispatch;
+# scripts/absent-context-census.test.sh §7a fails if either changes.
 #
 # The census-cadence environment has a 20-minute wait timer. The wait
 # holds the concurrency group without occupying a runner. If the environment
