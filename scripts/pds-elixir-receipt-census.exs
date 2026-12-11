@@ -1112,6 +1112,7 @@ defmodule PDS.Census do
     {:live, "/w/:workspace_slug/p/:project_slug/d/:dataset/studio", "BarkparkWeb.Studio.StudioLive", nil, :liveview_handle_event},
     {:live, "/w/:workspace_slug/p/:project_slug/d/:dataset/studio/*path", "BarkparkWeb.Studio.StudioLive", nil, :liveview_handle_event},
     {:live, "/w/:workspace_slug/p/:project_slug/d/:dataset/studio/_account", "BarkparkWeb.Studio.AccountLive", nil, :liveview_handle_event},
+    {:live, "/w/:workspace_slug/p/:project_slug/d/:dataset/studio/_pair", "BarkparkWeb.Studio.PairDeviceLive", nil, :liveview_handle_event},
     # The desk slice (task-e379a40230e117ec): rows proposed by `--routed-rows`
     # and pasted verbatim. Read-only; it has no events of its own.
     {:live, "/w/:workspace_slug/p/:project_slug/d/:dataset/studio/_desk", "BarkparkWeb.Studio.DeskLive", nil, :liveview_handle_event},
@@ -1230,6 +1231,9 @@ defmodule PDS.Census do
     {:put, "/v1/admin/orgs/:org_slug/workspaces/:workspace_slug", "BarkparkWeb.OrgSsoController", :attach_workspace, :status_only_receipt},
     {:post, "/v1/auth/app-tokens", "BarkparkWeb.AppTokenController", :create, :status_only_receipt},
     {:post, "/v1/auth/app-tokens/member", "BarkparkWeb.AppTokenController", :create_member, :status_only_receipt},
+    # App pairing (#36535): rows proposed by `--routed-rows`, pasted verbatim.
+    {:post, "/v1/auth/app-pairings", "BarkparkWeb.AppPairingController", :start, :status_only_receipt},
+    {:post, "/v1/auth/app-pairings/:id/collect", "BarkparkWeb.AppPairingController", :collect, :status_only_receipt},
     {:post, "/v1/auth/cloud-users/deprovision", "BarkparkWeb.CloudUserController", :deprovision, :status_only_receipt},
     {:post, "/v1/auth/login", "BarkparkWeb.AuthController", :login, :status_only_receipt},
     {:post, "/v1/auth/login-tickets", "BarkparkWeb.LoginTicketController", :create, :status_only_receipt},
