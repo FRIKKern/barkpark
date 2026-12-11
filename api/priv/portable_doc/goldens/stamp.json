@@ -175,7 +175,7 @@
     "pages/light-en.html": "de7e55515804efe8ce8ac20da92ed367f18e37848ba029bcb02a1a4dc3859f3b",
     "pages/light-nb-NO.html": "ea0ec0f17e7a042425b6b28422f789c6dfa516ca7c4fc97b633f0a39521f5d45"
   },
-  "gettext_sha256": "8c156ff63518498cd11447b19e12394752576786131feaf9d166622b2f68222b",
+  "gettext_sha256": "e4b36532b4890b0cbed2166c119cc105212a7f423a36de2bdc7544372a0cb6fe",
   "inputs": [
     "lib/mix/tasks/barkpark.portable_doc.gen_golden_email.ex",
     "lib/mix/tasks/barkpark.portable_doc.gen_pd_parity.ex",
@@ -185,7 +185,7 @@
     "test/support/fixtures/nested-list-carriers.json",
     "test/support/fixtures/portable-doc-limits.json"
   ],
-  "inputs_sha256": "0648d300e378ecc17b34ddab73b0d52288793f4496e265688d12df3c17dcac07",
-  "render_version": "7a0f5348112bfc0f5e6e0eec29df9131ed964516a80f4312b8d418beb0222376",
+  "inputs_sha256": "3b1e31855351d2b213365b1f37f921bbf0c3e0333a57d25311a09ceabc9df1a0",
+  "render_version": "c1b98c65320a541d050f6a3385a46cd780973247abe86fba28a4ea89d3558c01",
   "stylesheet_sha256": "2c4e6c236de276d47b285258d0800aba079c05de4b4934cfda1c111baf5bd01d"
 }
