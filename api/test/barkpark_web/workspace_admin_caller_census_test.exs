@@ -62,6 +62,8 @@ defmodule BarkparkWeb.WorkspaceAdminCallerCensusTest do
     {"barkpark/tenancy/auth.ex", :admin_holder?} => {:user, "an owned token's holder"},
     {"barkpark_web/controllers/app_token_controller.ex", :may_mint_into} =>
       {:refused_upstream, @roster},
+    {"barkpark_web/controllers/app_token_controller.ex", :may_mint_for_user} =>
+      {:refused_upstream, @roster},
     {"barkpark_web/controllers/auth_controller.ex", :mint_pat} =>
       {:user, ":require_user login session"},
     {"barkpark_web/controllers/ecosystem_panel_frame_controller.ex", :admin?} =>

@@ -4,6 +4,7 @@ import { execFileSync, spawn } from "node:child_process";
 import { lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import { setTimeout as pause } from "node:timers/promises";
+import { assertBrowserAllowed } from "./no-browser.mjs";
 
 const staleAfter = 30 * 60_000;
 const owned = new Map();
@@ -11,6 +12,8 @@ const registry = (profile) => join(profile, "chrome-owner.json");
 const validPid = (pid) => Number.isSafeInteger(pid) && pid > 1;
 
 export function chromeProfile(prefix) {
+  // Refuse on a no-browser machine before the profile or any process exists.
+  assertBrowserAllowed();
   // Short paths also leave space for Chromium's Unix-domain sockets on macOS.
   const path = join("/tmp", prefix);
   reapStaleChrome(path);
@@ -148,6 +151,7 @@ function exitWithSignal(signal) {
 }
 
 export function spawnChrome(bin, args, { profile, stdio }) {
+  assertBrowserAllowed();
   let child;
   try {
     child = spawn(bin, [

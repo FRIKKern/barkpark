@@ -276,6 +276,46 @@ root@guerrilla.example.invalid
     
 --- stdin: 0 bytes
 === exit 0
+=== case guerrilla-revoke-stale-admin-plan/ok: op=guerrilla-revoke-stale-admin-plan [NEEDLE=$(ignored)] [UNIT=x;id] [BOX_IP=10.0.0.7;id]
+>>> ssh argc=8
+--- argv[0]
+-i
+--- argv[1]
+/tmp/deploy_key
+--- argv[2]
+-o
+--- argv[3]
+StrictHostKeyChecking=yes
+--- argv[4]
+-o
+--- argv[5]
+UserKnownHostsFile=deploy/known_hosts
+--- argv[6]
+root@guerrilla.example.invalid
+--- argv[7]
+bash -c "$(cat)" rsa-plan
+--- stdin: scripts/cp-ops-revoke-stale-admin.remote.sh (byte-identical)
+=== exit 0
+=== case guerrilla-revoke-stale-admin/ok: op=guerrilla-revoke-stale-admin [NEEDLE=$(ignored)] [UNIT=x;id] [BOX_IP=10.0.0.7;id]
+>>> ssh argc=8
+--- argv[0]
+-i
+--- argv[1]
+/tmp/deploy_key
+--- argv[2]
+-o
+--- argv[3]
+StrictHostKeyChecking=yes
+--- argv[4]
+-o
+--- argv[5]
+UserKnownHostsFile=deploy/known_hosts
+--- argv[6]
+root@guerrilla.example.invalid
+--- argv[7]
+bash -c "$(cat)" rsa-write
+--- stdin: scripts/cp-ops-revoke-stale-admin.remote.sh (byte-identical)
+=== exit 0
 === case cloud-admin-token-match/yes: op=cloud-admin-token-match [NEEDLE=$(ignored)] [UNIT=x;id]
 cloud_holds_labelled_admin_row=yes
 --- side channel: the stub ssh's report (the arm itself prints none of it)
