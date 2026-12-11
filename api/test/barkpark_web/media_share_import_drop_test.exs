@@ -412,7 +412,9 @@ defmodule BarkparkWeb.MediaShareImportDropTest do
     ) <> "\n"
   end
 
-  # A table's non-generated columns in ordinal order, as the remap's COPY reads them.
+  # A table's non-generated columns in ordinal order, as the remap's COPY reads
+  # them: less the columns a bundle never carries (`LocalOnly`, e.g.
+  # `mutation_events.xact_id`).
   defp live_columns(table) do
     Repo.query!(
       "SELECT column_name::text FROM information_schema.columns " <>
@@ -421,6 +423,7 @@ defmodule BarkparkWeb.MediaShareImportDropTest do
       [table]
     ).rows
     |> List.flatten()
+    |> Kernel.--(Barkpark.Tenancy.WorkspaceBundle.LocalOnly.columns(table))
   end
 
   defp victim_document_id(ctx) do

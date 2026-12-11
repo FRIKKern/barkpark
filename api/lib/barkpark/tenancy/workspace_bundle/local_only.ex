@@ -18,6 +18,12 @@ defmodule Barkpark.Tenancy.WorkspaceBundle.LocalOnly do
     names `seat_change` (`invalid_bundle`); a `workspace_access_requests`
     member is left out whole, whatever columns it names, so nothing it
     carries lands.
+  * **Column: `xact_id`** on `mutation_events`, the id of the transaction
+    that wrote the event (barkpark#36447). A transaction id means nothing in
+    another database, and a foreign one could sort ahead of this database's
+    own and stall the changed-since feed. The export leaves it out, an
+    import refuses a member that names it, and each imported row takes the
+    column default: the import's own transaction id.
   * **A trigger: `workspace_memberships_seat_change`**, the one setter of a
     seat's stamp, `ENABLE ALWAYS` so it fires under
     `session_replication_role = replica` too. The import turns user triggers
@@ -38,7 +44,11 @@ defmodule Barkpark.Tenancy.WorkspaceBundle.LocalOnly do
   @access_requests "workspace_access_requests"
   @memberships "workspace_memberships"
   @tables [@access_requests]
-  @columns %{@memberships => ["seat_change"], @access_requests => ["seat_change"]}
+  @columns %{
+    @memberships => ["seat_change"],
+    @access_requests => ["seat_change"],
+    "mutation_events" => ["xact_id"]
+  }
   @keep_seat_trigger "ALTER TABLE public.workspace_memberships ENABLE ALWAYS TRIGGER workspace_memberships_seat_change"
 
   @doc "Tables an import never writes."

@@ -12,18 +12,20 @@ defmodule BarkparkWeb.ChangesController do
 
   ## The cursor
 
-  The cursor is a `mutation_events.id` sent as a string. It lives in Postgres,
-  so it survives a server restart, and it is the same id space as a listen
-  stream's `Last-Event-ID`. `since` absent or `0` starts at the beginning.
-  The response's `cursor` is the id of the last event this page SCANNED,
-  visible or not, so a page that shows nothing still moves the client on.
-  `has_more` says another page is already waiting.
+  The cursor is opaque (`BarkparkWeb.ChangesCursor`): a position in the
+  feed's order, signed for the dataset, so one edited by hand or minted for
+  another dataset is a 400 `malformed`, never a silent skip. Positions live
+  in Postgres, so a cursor survives a restart. `since` absent or `0` starts
+  at the beginning. The response's `cursor` is the position of the last
+  event this page SCANNED, visible or not, so a page that shows nothing still
+  moves the client on. `has_more` says another page is already waiting.
 
-  Ids come from a sequence assigned inside each write's transaction, so two
-  concurrent writes can commit out of id order. That is the same property a
-  listen `Last-Event-ID` resume has. A client that must not miss a write that
-  committed late can re-read from a slightly older cursor: a change is the
-  document's current state, so reading it twice is harmless.
+  The feed is gap-free under concurrent writes: it only returns events whose
+  transaction has settled, in `(transaction id, event id)` order, so nothing
+  can commit behind a cursor once it is handed out
+  (`EventLog.changes_page/4`). A client resumes from the latest cursor; it
+  needs no re-read window. Each change still carries its `event_id`, the
+  listen stream's `Last-Event-ID`.
 
   ## Scoping
 
@@ -43,29 +45,22 @@ defmodule BarkparkWeb.ChangesController do
   import BarkparkWeb.ScopeHelpers, only: [scope_opts: 1]
 
   alias Barkpark.Content.EventLog
-  alias BarkparkWeb.{ListenController, StrictReadParams}
+  alias BarkparkWeb.{ChangesCursor, ErrorResponse, ListenController, StrictReadParams}
 
   @default_limit 100
   @max_limit 200
 
-  # The largest `mutation_events.id` (bigint). A larger `since` is no cursor
-  # this server ever minted; past it Postgres would raise, so it is a 400.
-  @max_cursor 9_223_372_036_854_775_807
-
   def index(conn, %{"dataset" => dataset} = params) do
-    case StrictReadParams.malformed_int(params, ["since", "limit"]) do
-      nil ->
-        if to_int(params["since"], 0) > @max_cursor,
-          do: StrictReadParams.refuse_int(conn, {"since", params["since"]}),
-          else: page(conn, dataset, params)
-
-      bad ->
-        StrictReadParams.refuse_int(conn, bad)
+    with nil <- StrictReadParams.malformed_int(params, ["limit"]),
+         {:ok, since} <- ChangesCursor.decode(dataset, params["since"]) do
+      page(conn, dataset, since, params)
+    else
+      {_key, _value} = bad -> StrictReadParams.refuse_int(conn, bad)
+      :error -> refuse_cursor(conn, params["since"])
     end
   end
 
-  defp page(conn, dataset, params) do
-    since = params |> Map.get("since") |> to_int(0) |> max(0)
+  defp page(conn, dataset, since, params) do
     limit = params |> Map.get("limit") |> to_int(@default_limit) |> min(@max_limit) |> max(1)
 
     scope = scope_opts(conn)
@@ -81,21 +76,32 @@ defmodule BarkparkWeb.ChangesController do
       EventLog.changes_page(dataset, since, Keyword.get(scope, :workspace_id), page_opts)
 
     changes =
-      for ev <- events,
+      for {ev, position} <- events,
           ListenController.redacted_result(ev, dataset, caller_context, scope) != :drop,
-          do: render_change(ev)
+          do: render_change(ev, ChangesCursor.encode(dataset, position))
 
     json(conn, %{
       changes: changes,
       count: length(changes),
       limit: limit,
-      since: Integer.to_string(since),
-      cursor: Integer.to_string(cursor),
+      since: ChangesCursor.encode(dataset, since),
+      cursor: ChangesCursor.encode(dataset, cursor),
       has_more: has_more
     })
   end
 
-  defp render_change(ev) do
+  defp refuse_cursor(conn, value) do
+    ErrorResponse.emit_custom(
+      conn,
+      400,
+      "malformed",
+      "?since= is not a cursor this server issued for this dataset",
+      %{parameter: "since", received: value, expected: "cursor"},
+      "Send back a `cursor` from an earlier response for the same dataset, or 0 to start over."
+    )
+  end
+
+  defp render_change(ev, cursor) do
     %{
       doc_id: ev.doc_id,
       type: ev.type,
@@ -109,7 +115,9 @@ defmodule BarkparkWeb.ChangesController do
       # delete, a discarded draft, or a draft folded into its published twin.
       # Unreadable rows never get here.
       deleted: not EventLog.event_document_present?(ev),
-      cursor: Integer.to_string(ev.id),
+      cursor: cursor,
+      # The listen stream's `Last-Event-ID` for the same event.
+      event_id: Integer.to_string(ev.id),
       timestamp: ev.inserted_at
     }
   end

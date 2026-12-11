@@ -74,7 +74,7 @@ defmodule BarkparkWeb.ChangesControllerTest do
       assert change["previous_rev"] == p1_rev
       assert change["deleted"] == false
       c2 = page2["cursor"]
-      assert String.to_integer(c2) > String.to_integer(c1)
+      assert c2 != c1
 
       # Delete p2: it comes back after c2, flagged deleted.
       {:ok, _} =
@@ -145,6 +145,75 @@ defmodule BarkparkWeb.ChangesControllerTest do
         assert body["error"]["code"] == "malformed"
         assert body["error"]["details"]["parameter"] == key
       end
+    end
+  end
+
+  describe "the opaque cursor" do
+    test "a cursor is opaque, and every change names its listen event id", ctx do
+      {:ok, _} = create_doc(ctx.ws_a, ctx.proj_a, "op", "op")
+      page = changes(ctx.tok_a, ctx.ws_a, ctx.proj_a)
+      [change] = page["changes"]
+
+      assert "c1." <> _ = page["cursor"]
+      assert change["cursor"] == page["cursor"]
+      assert Integer.parse(page["cursor"]) == :error
+      assert {_id, ""} = Integer.parse(change["event_id"])
+    end
+
+    test "a garbage, edited, cut or other-dataset cursor is a 400 malformed, never a skip",
+         ctx do
+      {:ok, _} = create_doc(ctx.ws_a, ctx.proj_a, "t1", "t1")
+      good = changes(ctx.tok_a, ctx.ws_a, ctx.proj_a)["cursor"]
+      "c1." <> body = good
+
+      # Flip one character of the signed body.
+      flipped =
+        body
+        |> String.graphemes()
+        |> List.update_at(3, &if(&1 == "A", do: "B", else: "A"))
+        |> Enum.join()
+
+      other_ds = changes(ctx.tok_a, ctx.ws_a, ctx.proj_a, [], @other)["cursor"]
+      {:ok, _} = create_doc_in(ctx.ws_a, ctx.proj_a, @other, "o1", "o1")
+      other_ds = changes(ctx.tok_a, ctx.ws_a, ctx.proj_a, [since: other_ds], @other)["cursor"]
+      assert "c1." <> _ = other_ds
+
+      for bad <- [
+            "garbage",
+            "c1.",
+            "c1.!!!!",
+            "c1." <> flipped,
+            "c1." <> String.slice(body, 0..-3//1),
+            "c2." <> body,
+            "-1",
+            "1.5",
+            other_ds
+          ] do
+        conn =
+          ctx.tok_a
+          |> as()
+          |> get(changes_path(ctx.ws_a, ctx.proj_a) <> "?" <> URI.encode_query(since: bad))
+
+        body = json_response(conn, 400)
+        assert body["error"]["code"] == "malformed", "cursor #{inspect(bad)}"
+        assert body["error"]["details"]["parameter"] == "since"
+      end
+
+      # The good one still reads.
+      assert changes(ctx.tok_a, ctx.ws_a, ctx.proj_a, since: good)["changes"] == []
+    end
+
+    test "a bare event id (the cursor before #36447 R3) still reads, re-listing rather than skipping",
+         ctx do
+      {:ok, _} = create_doc(ctx.ws_a, ctx.proj_a, "legacy-1", "1")
+      {:ok, _} = create_doc(ctx.ws_a, ctx.proj_a, "legacy-2", "2")
+      [first, _] = changes(ctx.tok_a, ctx.ws_a, ctx.proj_a)["changes"]
+
+      page = changes(ctx.tok_a, ctx.ws_a, ctx.proj_a, since: first["event_id"])
+      # Both events carry a transaction id, so both sort after any bare id:
+      # read again, never lost.
+      assert ids(page) == ["drafts.legacy-1", "drafts.legacy-2"]
+      assert "c1." <> _ = page["cursor"]
     end
   end
 
@@ -458,9 +527,10 @@ defmodule BarkparkWeb.ChangesControllerTest do
 
   defp scope(ws, proj), do: [workspace_id: ws.id, project_id: proj.id]
 
-  defp create_doc(ws, proj, id, title),
-    do:
-      Content.create_document("post", %{"_id" => id, "title" => title}, @dataset, scope(ws, proj))
+  defp create_doc(ws, proj, id, title), do: create_doc_in(ws, proj, @dataset, id, title)
+
+  defp create_doc_in(ws, proj, ds, id, title),
+    do: Content.create_document("post", %{"_id" => id, "title" => title}, ds, scope(ws, proj))
 
   defp update_doc(ws, proj, id, title),
     do:
@@ -475,9 +545,10 @@ defmodule BarkparkWeb.ChangesControllerTest do
   defp changes_path(ws, proj, ds \\ @dataset),
     do: "/w/#{ws.slug}/p/#{proj.slug}/v1/data/changes/#{ds}"
 
-  defp changes(raw, ws, proj, opts \\ []) do
+  defp changes(raw, ws, proj, opts \\ [], ds \\ @dataset) do
     query = URI.encode_query(opts)
-    url = if query == "", do: changes_path(ws, proj), else: changes_path(ws, proj) <> "?" <> query
+    path = changes_path(ws, proj, ds)
+    url = if query == "", do: path, else: path <> "?" <> query
     raw |> as() |> get(url) |> json_response(200)
   end
 
