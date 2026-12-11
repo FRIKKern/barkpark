@@ -607,7 +607,7 @@ defmodule Barkpark.Content.Papers.BlockOps do
     # via Errors), never flattened into {:halted, _}. On success `content`
     # gains the D7 main_tag stamp — ingest-born papers are denormalized like
     # any lifecycle publish. `bypass_wall: true` (audited call sites only)
-    # skips both.
+    # skips both. Then Papers.Spacers drops empty top-level paragraphs (#36585).
     #
     # `AuthoringWall.enforce/5`'s gates are scoped to `@walled_types = ~w(paper
     # task)` — a non-walled type (e.g. "session") passes the label-spine/dedup
@@ -617,7 +617,7 @@ defmodule Barkpark.Content.Papers.BlockOps do
       {:ok, content} ->
         persist_blocks_doc_serialized(
           type,
-          content,
+          Papers.Spacers.drop_for_publish(content, type),
           attrs,
           existing,
           dataset,

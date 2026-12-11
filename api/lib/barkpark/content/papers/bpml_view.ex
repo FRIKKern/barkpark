@@ -26,7 +26,7 @@ defmodule Barkpark.Content.Papers.BpmlView do
 
   alias Barkpark.Content
   alias Barkpark.Content.{CallerContext, Document, Envelope}
-  alias Barkpark.Content.Papers.Hollow
+  alias Barkpark.Content.Papers.{Hollow, Spacers}
   alias Barkpark.PortableDoc.{BlockIds, Bpml, Projection}
   alias Barkpark.PortableDoc.Bpml.{CalloutBody, Diff, ListItems, PrintMark, WriteWall}
 
@@ -200,6 +200,8 @@ defmodule Barkpark.Content.Papers.BpmlView do
          :ok <- ListItems.check_ids(pushed, stored),
          pushed = ListItems.carry(pushed, stored),
          {:ok, target} <- wall(paper, {stored, shown, fields}, pulled, pushed, copy),
+         # #36585: a push publishes, so it adds no empty top-level paragraph.
+         target = Spacers.drop_new(target, stored),
          {:ok, _blocks, ops} <- Diff.derive_target(stored, target) do
       {:ok, ops, notes}
     else

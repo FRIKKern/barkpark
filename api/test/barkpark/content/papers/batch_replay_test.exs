@@ -23,8 +23,13 @@ defmodule Barkpark.Content.Papers.BatchReplayTest do
 
     trigger = %{"id" => "trigger", "type" => "paragraph", "text" => ""}
     tail = %{"id" => "tail", "type" => "paragraph", "text" => "Unchanged"}
-    attrs = Barkpark.LabelFixtures.paper_attrs(%{slug: slug, blocks: [prefix, trigger, tail]})
-    assert {:ok, paper} = Content.upsert_paper(attrs)
+    attrs = Barkpark.LabelFixtures.paper_attrs(%{slug: slug, blocks: [prefix, tail]})
+    assert {:ok, _} = Content.upsert_paper(attrs)
+    # The empty trigger line is canvas state, made by an editor op: a publish
+    # drops empty top-level paragraphs (#36585).
+    insert = %{"op" => "insert-after", "afterId" => "quote", "block" => trigger}
+    assert {:ok, _} = Content.apply_paper_block_op(slug, insert, @dataset)
+    paper = Content.get_paper(slug, @dataset)
     context = %{container_kind: "document", container_run_ids: ["trigger", "tail"]}
 
     callout = %{

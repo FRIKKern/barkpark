@@ -54,7 +54,7 @@ defmodule Barkpark.Content.Lifecycle do
     WriteScope
   }
 
-  alias Barkpark.Content.Papers.{BlockOps, SlugOwner}
+  alias Barkpark.Content.Papers.{BlockOps, SlugOwner, Spacers}
   alias Barkpark.Content.Validation.ApiPublish
   alias Barkpark.Content.Writer.CreateDestination
   alias Barkpark.PortableDoc.Projection
@@ -501,6 +501,9 @@ defmodule Barkpark.Content.Lifecycle do
            AuthoringWall.enforce(draft, type, pid, dataset, opts, fn ->
              validate_publish_schema(draft, schema, opts)
            end),
+         # #36585: a Paper's empty top-level paragraphs are editor cursor
+         # targets; the draft keeps them, the published version does not.
+         pub_content = Spacers.drop_for_publish(pub_content, type),
          {:ok, scope_attrs} <-
            WriteScope.inherit_or_resolve_scope_attrs(%{"dataset" => dataset}, draft, opts) do
       # Hook stays BEFORE the transaction. The rev-fenced delete below
