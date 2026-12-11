@@ -48,6 +48,7 @@ defmodule BarkparkWeb.AppTokenController do
   plug(BarkparkWeb.Plugs.RefuseScopedAdminToken when action != :delete_current)
 
   alias Barkpark.{Accounts, Audit, Auth, RateLimiter, Sso, Tenancy}
+  alias Barkpark.Auth.SelfMinted
   alias Barkpark.Tenancy.Auth, as: TenancyAuth
   alias BarkparkWeb.ErrorResponse
 
@@ -507,6 +508,7 @@ defmodule BarkparkWeb.AppTokenController do
          {:ok, provision_seat?} <- fetch_provision_seat(params),
          {:ok, workspace} <- resolve_workspace(params),
          :ok <- may_mint_into(conn.assigns.api_token, workspace),
+         :ok <- may_mint_for_user(conn.assigns.api_token, email, workspace),
          {:ok, _binding} <-
            Auth.inherit_dataset_binding(
              conn.assigns.api_token,
@@ -527,6 +529,10 @@ defmodule BarkparkWeb.AppTokenController do
       case Auth.create_token(raw, label, dataset, permissions, workspace.id,
              class: :app,
              owner_user_id: user.id,
+             # The bearer's own user, only when the bearer is itself
+             # self-minted: the row is `self_minted` only when that is the
+             # user the token is for.
+             minted_by_user_id: SelfMinted.minted_by(conn.assigns.api_token),
              dataset_bound: dataset_named?(params),
              actor: conn.assigns.api_token
            ) do
@@ -729,6 +735,39 @@ defmodule BarkparkWeb.AppTokenController do
   end
 
   defp may_mint_into(_bearer, _workspace), do: :ok
+
+  # Minting FOR ANOTHER USER. The minted token carries `owner_user_id` and acts
+  # as that user (`CallerContext.from_token/2`), so a bearer may mint one for
+  # someone other than its own owner user only:
+  #
+  #   * into a workspace it administers by its OWN seat
+  #     (`Tenancy.Auth.workspace_admin?/2`), or
+  #   * when the platform operator allowlist names it
+  #     (`RequirePlatformOperator.listed?/1`).
+  #
+  # `listed?/1` is false for everyone while the allowlist is unset, so on such
+  # an instance only the own-seat arm is left. The instance-admin binding that
+  # `may_mint_into/2` lets through (an unbound token, or one bound to the
+  # Default workspace) is NOT enough here on its own. The refusal is the same
+  # 422 as an unresolvable workspace, as `may_mint_into/2` answers.
+  #
+  # Minting for yourself (the bearer's own owner user) is unchanged. Only such
+  # a mint by a bearer that is itself self-minted comes out `self_minted`
+  # (`Barkpark.Auth.SelfMinted.minted_by/1`).
+  defp may_mint_for_user(bearer, email, %{id: ws_id}) do
+    cond do
+      own_user?(bearer, email) -> :ok
+      TenancyAuth.workspace_admin?(bearer, ws_id) -> :ok
+      BarkparkWeb.Plugs.RequirePlatformOperator.listed?(bearer) -> :ok
+      true -> {:error, :workspace_not_found}
+    end
+  end
+
+  defp own_user?(%{owner_user_id: uid}, email) when is_binary(uid) do
+    match?(%Accounts.User{id: ^uid}, Accounts.get_user_by_email(email))
+  end
+
+  defp own_user?(_bearer, _email), do: false
 
   # A token bound to the seeded Default workspace is the instance-level admin
   # credential (the Cloud control plane's stored per-instance token, "fleet

@@ -58,8 +58,8 @@ defmodule BarkparkCloud.Web.RouterBuildLogTest do
   @password "correct-horse-battery"
 
   setup do
-    prior = Application.get_env(:barkpark_cloud, :platform_admin_emails, [])
-    on_exit(fn -> Application.put_env(:barkpark_cloud, :platform_admin_emails, prior) end)
+    prior = Application.get_env(:barkpark_cloud, :platform_admin_user_ids, [])
+    on_exit(fn -> Application.put_env(:barkpark_cloud, :platform_admin_user_ids, prior) end)
     :ok
   end
 
@@ -138,7 +138,7 @@ defmodule BarkparkCloud.Web.RouterBuildLogTest do
   # file is `async: false`.
   defp operator_fixture do
     {user, _team} = member_fixture()
-    Application.put_env(:barkpark_cloud, :platform_admin_emails, [user.email])
+    Application.put_env(:barkpark_cloud, :platform_admin_user_ids, [user.id])
     user
   end
 
@@ -341,7 +341,7 @@ defmodule BarkparkCloud.Web.RouterBuildLogTest do
     # shape for any account not on it. The audience census's rot assertion is the
     # other half of the same proof, from source rather than from a request.
     test "a member of the owning team reads the log, with NO operator allowlist set" do
-      Application.put_env(:barkpark_cloud, :platform_admin_emails, [])
+      Application.put_env(:barkpark_cloud, :platform_admin_user_ids, [])
       %{user: user, site: site, deployment: dep} = owned_site()
 
       FakeBoxRelay.program(
@@ -359,7 +359,7 @@ defmodule BarkparkCloud.Web.RouterBuildLogTest do
     # door would leave the ONLY reader of this signal outside it — a different
     # empty audience wearing a nicer tier name.
     test "a read-ability PAT reaches it — the credential the Go client presents" do
-      Application.put_env(:barkpark_cloud, :platform_admin_emails, [])
+      Application.put_env(:barkpark_cloud, :platform_admin_user_ids, [])
       %{user: user, team: team, site: site, deployment: dep} = owned_site()
 
       FakeBoxRelay.program(

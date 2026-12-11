@@ -25,11 +25,11 @@ defmodule BarkparkCloud.Web.WarmPoolTargetTest do
   @worker_token "worker-token-test-fixed"
 
   setup do
-    prior = Application.get_env(:barkpark_cloud, :platform_admin_emails, [])
+    prior = Application.get_env(:barkpark_cloud, :platform_admin_user_ids, [])
     WarmPoolTarget.reset()
 
     on_exit(fn ->
-      Application.put_env(:barkpark_cloud, :platform_admin_emails, prior)
+      Application.put_env(:barkpark_cloud, :platform_admin_user_ids, prior)
       WarmPoolTarget.reset()
     end)
 
@@ -39,7 +39,7 @@ defmodule BarkparkCloud.Web.WarmPoolTargetTest do
         password: "correct-horse-battery"
       })
 
-    Application.put_env(:barkpark_cloud, :platform_admin_emails, [user.email])
+    Application.put_env(:barkpark_cloud, :platform_admin_user_ids, [user.id])
     {:ok, session} = Accounts.create_user_session_token(user)
     %{session: session}
   end

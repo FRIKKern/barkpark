@@ -111,8 +111,8 @@ a paths-filtered leaf job name** — one that emits no check run on a filtered-o
 
 ## Release workflows
 
-CLI cadence runs daily at 09:14 UTC and on demand. Engine release runs on demand and when
-`scripts/engine/**` or `engine-release.yml` changes on main. Both are advisory and owned by cli.
+CLI cadence runs daily at 09:14 UTC and on demand. Engine release runs on demand only
+(workflow_dispatch, since gh-36530). Both are advisory and owned by cli.
 
 ## The three that need words
 

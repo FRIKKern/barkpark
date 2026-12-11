@@ -10,6 +10,7 @@ import { pathToFileURL } from 'node:url'
 import { chromium } from 'playwright'
 import { pendingPath, PICTURE_PAGES, PICTURED, pictureStamp, stampPath } from './picture-stamp.mjs'
 import { outDir, root } from './showroom.mjs'
+import { assertBrowserAllowed } from '../../../../tooling/chrome/no-browser.mjs'
 
 const images = join(root, 'docs', 'images')
 const section = `#part-${PICTURED}`
@@ -36,6 +37,7 @@ async function open(browser, skin, scheme) {
   return page
 }
 
+assertBrowserAllowed()
 mkdirSync(images, { recursive: true })
 const browser = await chromium.launch()
 try {

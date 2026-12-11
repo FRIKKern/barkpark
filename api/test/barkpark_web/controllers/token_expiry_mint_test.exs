@@ -117,17 +117,21 @@ defmodule BarkparkWeb.TokenExpiryMintTest do
       bearer(raw)
       |> post("/w/#{ws.slug}/p/default/v1/chat/tokens", Jason.encode!(%{label: uniq("chat")}))
 
-  defp mint_app(raw, ws),
-    do:
-      bearer(raw)
-      |> post(
-        "/v1/auth/app-tokens",
-        Jason.encode!(%{
-          email: "#{uniq("app")}@example.com",
-          workspace: ws.slug,
-          provision_seat: true
-        })
-      )
+  # Minting for another user into a workspace the bearer holds no seat in is
+  # the platform operator's mint, so the bearer is listed first.
+  defp mint_app(raw, ws) do
+    Barkpark.OperatorAllowlistFixtures.list_operator!(raw)
+
+    bearer(raw)
+    |> post(
+      "/v1/auth/app-tokens",
+      Jason.encode!(%{
+        email: "#{uniq("app")}@example.com",
+        workspace: ws.slug,
+        provision_seat: true
+      })
+    )
+  end
 
   defp mint_playground(raw), do: bearer(raw) |> post("/api/playground")
 

@@ -28,6 +28,11 @@ defmodule BarkparkCloud.Application do
     # this plane already writes cannot carry the signal on their own.
     _ = BarkparkCloud.Mailer.warn_if_undeliverable()
 
+    # Platform-admin configuration warnings (counts and variable names only):
+    # the legacy email list set without PLATFORM_ADMIN_USER_IDS, or id entries
+    # that are not user ids. See `BarkparkCloud.PlatformAdmins`.
+    _ = BarkparkCloud.PlatformAdmins.warn_at_boot()
+
     children =
       [
         # The control plane's only stateful dependency: its own Postgres,
