@@ -6244,7 +6244,7 @@
             }
           },
           {
-            "description": "Cursor from a previous page's cursor (or a listen event id). Omit or 0 for the start.",
+            "description": "Opaque cursor from a previous page's cursor, for the same dataset at the same URL. Omit or 0 for the start.",
             "in": "query",
             "name": "since",
             "required": false,
@@ -6273,12 +6273,17 @@
                       "items": {
                         "properties": {
                           "cursor": {
+                            "description": "Opaque; the position just past this change.",
                             "type": "string"
                           },
                           "deleted": {
                             "type": "boolean"
                           },
                           "doc_id": {
+                            "type": "string"
+                          },
+                          "event_id": {
+                            "description": "The event id, as a listen stream's Last-Event-ID.",
                             "type": "string"
                           },
                           "mutation": {
@@ -6320,6 +6325,7 @@
                           "previous_rev",
                           "deleted",
                           "cursor",
+                          "event_id",
                           "timestamp"
                         ],
                         "type": "object"
@@ -6331,7 +6337,7 @@
                       "type": "integer"
                     },
                     "cursor": {
-                      "description": "The last event this page scanned; send it back as ?since=.",
+                      "description": "Opaque position of the last event this page scanned; send it back as ?since=.",
                       "type": "string"
                     },
                     "has_more": {
@@ -6368,7 +6374,7 @@
                 }
               }
             },
-            "description": "malformed: ?since or ?limit is not a whole number, or ?since is past the largest cursor."
+            "description": "malformed: ?limit is not a whole number, or ?since is not a cursor this server issued for this dataset at this URL."
           },
           "401": {
             "$ref": "#/components/responses/Unauthorized"
@@ -25829,7 +25835,7 @@
             }
           },
           {
-            "description": "Cursor from a previous page's cursor (or a listen event id). Omit or 0 for the start.",
+            "description": "Opaque cursor from a previous page's cursor, for the same dataset at the same URL. Omit or 0 for the start.",
             "in": "query",
             "name": "since",
             "required": false,
@@ -25858,12 +25864,17 @@
                       "items": {
                         "properties": {
                           "cursor": {
+                            "description": "Opaque; the position just past this change.",
                             "type": "string"
                           },
                           "deleted": {
                             "type": "boolean"
                           },
                           "doc_id": {
+                            "type": "string"
+                          },
+                          "event_id": {
+                            "description": "The event id, as a listen stream's Last-Event-ID.",
                             "type": "string"
                           },
                           "mutation": {
@@ -25905,6 +25916,7 @@
                           "previous_rev",
                           "deleted",
                           "cursor",
+                          "event_id",
                           "timestamp"
                         ],
                         "type": "object"
@@ -25916,7 +25928,7 @@
                       "type": "integer"
                     },
                     "cursor": {
-                      "description": "The last event this page scanned; send it back as ?since=.",
+                      "description": "Opaque position of the last event this page scanned; send it back as ?since=.",
                       "type": "string"
                     },
                     "has_more": {
@@ -25953,7 +25965,7 @@
                 }
               }
             },
-            "description": "malformed: ?since or ?limit is not a whole number, or ?since is past the largest cursor."
+            "description": "malformed: ?limit is not a whole number, or ?since is not a cursor this server issued for this dataset at this URL."
           },
           "401": {
             "$ref": "#/components/responses/Unauthorized"

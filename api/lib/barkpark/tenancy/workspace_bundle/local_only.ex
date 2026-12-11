@@ -18,6 +18,12 @@ defmodule Barkpark.Tenancy.WorkspaceBundle.LocalOnly do
     names `seat_change` (`invalid_bundle`); a `workspace_access_requests`
     member is left out whole, whatever columns it names, so nothing it
     carries lands.
+  * **Column: `xact_id`** on `mutation_events`, the id of the transaction
+    that wrote the event (barkpark#36447). A transaction id means nothing in
+    another database, and a foreign one could sort ahead of this database's
+    own and stall the changed-since feed. The export leaves it out, an
+    import refuses a member that names it, and each imported row takes the
+    column default: the import's own transaction id.
   * **A column: `self_minted`** on `api_tokens`, set by this database alone
     when it mints a token (`Barkpark.Auth.SelfMinted`). The export leaves it
     out and an import refuses an `api_tokens` member that names it
@@ -47,6 +53,7 @@ defmodule Barkpark.Tenancy.WorkspaceBundle.LocalOnly do
   @columns %{
     @memberships => ["seat_change"],
     @access_requests => ["seat_change"],
+    "mutation_events" => ["xact_id"],
     "api_tokens" => ["self_minted"]
   }
   # What a merge sets a local-only column to on a row it overwrites.
