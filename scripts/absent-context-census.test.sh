@@ -1315,10 +1315,13 @@ cadence_report() { # <yml> -> findings, empty when the cadence is intact
   grep -qxF '      STARTED: ${{ needs.absent-context-census.outputs.started }}' <<<"$(job_key "$f" cadence '^      STARTED:')" \
     && grep -qxF '          rem=$(( started + HOLD_MINUTES * 60 - now ))' <<<"$(job_key "$f" cadence 'rem=')" \
     || echo "CADENCE JOB DOES NOT COMPUTE THE REST OF P FROM THE CENSUS START"
-  # The dispatch is a separate run step after the fallback hold.
-  [ "$(job_key "$f" cadence 'sleep "\$rem"|^        run: gh workflow run' | sed 's/^[[:space:]]*//')" = \
-    "$(printf '%s\n' 'sleep "$rem"' 'run: gh workflow run absent-context-census.yml --ref main')" ] \
+  # The dispatch is a separate run step after the fallback hold, and it goes
+  # through gh-retry.sh so one transient 5xx cannot end the chain (#36523).
+  [ "$(job_key "$f" cadence 'sleep "\$rem"|^        run: (bash scripts/gh-retry\.sh )?(gh )?workflow run' | sed 's/^[[:space:]]*//')" = \
+    "$(printf '%s\n' 'sleep "$rem"' 'run: bash scripts/gh-retry.sh workflow run absent-context-census.yml --ref main')" ] \
     || echo "CADENCE MUST HOLD BEFORE DISPATCHING ONE SUCCESSOR"
+  grep -qF 'scripts/gh-retry.sh' <<<"$(job_key "$f" cadence '^            scripts/')" \
+    || echo "CADENCE DISPATCHER IS NOT CHECKED OUT"
   dispatch="$(awk '/^      - name: Dispatch the next census$/ {step=1; next} /^      - name:/ {step=0} step' "$f")"
   if grep -q '^        if:' <<<"$dispatch"; then
     echo "SUCCESSOR DISPATCH MUST NOT DEPEND ON THE CENSUS FINDINGS"
@@ -1356,8 +1359,13 @@ awk '/^  workflow_dispatch:/ { print "  workflow_run:\n    workflows: [elixir]\n
 cad_fires "7.7 producer-driven fan-out returns" "$C7" "EXPECTED ONLY SCHEDULE AND WORKFLOW_DISPATCH"
 sed '/^    - cron:/d' "$WF" > "$C7"
 cad_fires "7.8 the recovery schedule is removed" "$C7" "EXPECTED ONE CRON EVERY 15 MINUTES"
-sed '/        run: gh workflow run absent-context-census.yml --ref main/d' "$WF" > "$C7"
+sed '/        run: bash scripts\/gh-retry.sh workflow run absent-context-census.yml --ref main/d' "$WF" > "$C7"
 cad_fires "7.9 self-dispatch is removed" "$C7" "CADENCE MUST HOLD BEFORE DISPATCHING ONE SUCCESSOR"
+# Issue #36523: a bare dispatch died on one HTTP 502 and the chain stopped.
+sed 's|        run: bash scripts/gh-retry.sh workflow run|        run: gh workflow run|' "$WF" > "$C7"
+cad_fires "7.9b the dispatch loses its transient-fault retry" "$C7" "CADENCE MUST HOLD BEFORE DISPATCHING ONE SUCCESSOR"
+sed '/^            scripts\/gh-retry.sh$/d' "$WF" > "$C7"
+cad_fires "7.9c the retrying dispatcher is not checked out" "$C7" "CADENCE DISPATCHER IS NOT CHECKED OUT"
 sed 's/HOLD_MINUTES: "20"/HOLD_MINUTES: "5"/' "$WF" > "$C7"
 cad_fires "7.10 the hold permits too many runs" "$C7" "AUTOMATED ENTRIES EXCEED TEN PER HOUR"
 sed 's/HOLD_MINUTES: "20"/HOLD_MINUTES: "110"/' "$WF" > "$C7"
