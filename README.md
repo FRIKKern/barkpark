@@ -88,7 +88,7 @@ To get the same install every time, pin the CLI release with `BARKPARK_CLI_VERSI
 | Studio | The built-in Studio includes Papers, Sheets and Tasks. [Barkpark Studio has 51 of 66 editing journeys signed off](https://github.com/FRIKKern/barkpark-studio). |
 | CLI and agents | `bp` handles setup, deploys, tasks and the terminal desk. The MCP server exposes the task queue to agents. |
 | Hosted starters | The hosted demo is unavailable. One-click Vercel deploy still needs a platform token and a registered GitHub App. |
-| npm packages | The SDK packages are previews. The published `create-barkpark-app` trails the starters in this repository. |
+| npm packages | The SDK packages are previews. `npx create-barkpark-app` (1.0.0-preview.2) scaffolds both starters, and they build against the published packages. |
 
 In a [ten-query benchmark](tooling/groq-bench/README.md) on 203 documents, median server time was 5 ms for Barkpark and 6 ms for Sanity. Sanity ran the `references()` subquery in 33 ms against Barkpark's 334 ms.
 
