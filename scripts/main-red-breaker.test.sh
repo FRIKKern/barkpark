@@ -2008,4 +2008,191 @@ if mutate "27m5 liveness line" 'if [ "$DECIDESTATE" = "UNREADABLE" ]; then' 'if 
     case "$o" in *"$UNREAD"*) echo "  FAIL  27m5) MUTATION SURVIVED: the line printed with its guard removed"; exit 1 ;; *) echo "  PASS  27m5) without the guard 27e reds — the line is not printed by anything else" ;; esac ) && PASS=$((PASS+1)) || FAIL=$((FAIL+1))
 fi
 
+# ── 29. SIGNATURE-STRICT — A REQUIRED CHECK FORGIVES ONLY A MATCHING MESSAGE (gh-36530)
+# Compose smoke became a required check (#36568). Its review: "forgive only when
+# the messages actually match". Arm 14 is the hole for a required check: no
+# readable signature -> INHERITED on step name alone. In a strict workflow the
+# comparison is PER STEP (this PR's tagged capture block vs main's MAIN-STEP-SIG
+# records for the same step name) and unreadable on either side refuses.
+# Main's half is produced by RUNNING THE WRITER (main's push-run Decide step),
+# so these arms prove the round trip, not a hand-typed log.
+CS_JOB="Compose smoke"
+CS_NAMES='{"s1":"Env census (both runtime roots)","s2":"Blessing-word grep (D23)","s3":"Green arm (compose up)","s4":"Refusal arm (container exit)"}'
+cs_s3='{"s1":{"outcome":"success"},"s2":{"outcome":"success"},"s3":{"outcome":"failure"},"s4":{"outcome":"success"}}'
+cs_s3_s4='{"s1":{"outcome":"success"},"s2":{"outcome":"success"},"s3":{"outcome":"failure"},"s4":{"outcome":"failure"}}'
+cs_jobs="$TMP/cs-jobs.json"; cat > "$cs_jobs" <<'J'
+{"jobs":[{"name":"Compose smoke","conclusion":"failure","steps":[{"name":"Env census (both runtime roots)","conclusion":"success"},{"name":"Blessing-word grep (D23)","conclusion":"success"},{"name":"Green arm (compose up)","conclusion":"success"},{"name":"Refusal arm (container exit)","conclusion":"success"},{"name":"Decide (main-red breaker)","conclusion":"failure"}]}]}
+J
+cs_block() { # $1 step id ("" = untagged, an older capture), then the raw red lines -> stdout: one fenced capture block
+  local sid="$1"; shift
+  printf '##[breaker-block]begin bash scripts/compose-smoke.sh\n'
+  [ -n "$sid" ] && printf '##[breaker-step]%s\n' "$sid"
+  printf '%s\n' "$@"
+  printf '##[breaker-block]end\n'
+}
+cs_writer() { # $1 outcomes, $2 main capture file, $3 out log -> main's push-run Decide output as runner log lines
+  ( export PATH="$TMP/bin:$PATH" STEP_OUTCOMES="$1" STEP_NAMES="$CS_NAMES" JOB_NAME="$CS_JOB" WORKFLOW_FILE=compose-smoke.yml \
+      GITHUB_EVENT_NAME=push GITHUB_REPOSITORY=o/r GITHUB_TOKEN=t GITHUB_STEP_SUMMARY="$TMP/summary.md" BREAKER_ERROR_LOG="$2"
+    bash "$SUBJECT" > "$3.raw" 2>&1 )
+  awk '{ print "2026-12-11T09:31:44.1234567Z " $0 }' "$3.raw" > "$3"
+}
+cs_reader() { # $1 outcomes, $2 OUR capture, $3 main log, [$4 WORKFLOW_FILE] -> output + RC
+  ( export PATH="$TMP/bin:$PATH" STEP_OUTCOMES="$1" STEP_NAMES="$CS_NAMES" JOB_NAME="$CS_JOB" WORKFLOW_FILE="${4:-compose-smoke.yml}" \
+      GITHUB_EVENT_NAME=pull_request GITHUB_REPOSITORY=o/r GITHUB_TOKEN=t GITHUB_STEP_SUMMARY="$TMP/summary.md" \
+      MAIN_RED_BREAKER_FIXTURE="$cs_jobs" MAIN_RED_BREAKER_LOG_FIXTURE="$3" BREAKER_ERROR_LOG="$2"
+    bash "$SUBJECT" 2>&1; echo "RC=$?" )
+}
+# Main's red: the green arm got a 500 from the api. Every volatile token a rerun
+# changes is in it — clock, run id, uuid, temp dir, mktemp suffix, image digest.
+cs_main_cap="$TMP/cs-main-cap.txt"
+cs_block s3 \
+  "2026-12-11T09:33:02.118Z compose: run 48754923923 attempt 1 project smoke-3f2a9c1e-5b7d-4e8f-9a0b-1c2d3e4f5a6b" \
+  "FAIL green arm: GET http://localhost:4000/api/schemas returned 500 at 09:33:02.118" \
+  "    image sha256:9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08 log /tmp/tmp.Xk3Lq9Zr/api.log" \
+  "    container 4e1f2a9b7c3d exited 1 (/home/runner/work/_temp/0b5c1e7a-2d3f-4a6b-8c9d-0e1f2a3b4c5d.sh)" \
+  "    ##[error]api log replay: web/app.log" \
+  > "$cs_main_cap"
+cs_main_log="$TMP/cs-main.log"; cs_writer "$cs_s3" "$cs_main_cap" "$cs_main_log"
+# 29a. PRECONDITION + THE WRITER: main's push run printed per-step records and an END.
+grep -q 'MAIN-STEP-SIG {' "$cs_main_log" && ok "29a) main's strict Decide step prints MAIN-STEP-SIG records" || bad "29a) the writer printed no MAIN-STEP-SIG record: $(tr '\n' ' ' < "$cs_main_log" | cut -c1-300)"
+grep -q 'MAIN-STEP-SIG-END {.*"step": "Green arm (compose up)".*"complete": true' "$cs_main_log" && ok "29a) and closes the step with a complete END record" || bad "29a) no complete END record for the green arm"
+# A gate's own output can contain a literal `##[error]`; re-printed raw it would
+# read as an annotation to the masking detector. The writer escapes `##[`.
+cs_recs="$(grep 'MAIN-STEP-SIG' "$cs_main_log")"
+case "$cs_recs" in *'#\u0023[error]'*) ok "29a) a re-printed ##[error] is escaped" ;; *) bad "29a) the fixture's ##[error] line was not re-printed escaped (vacuous check)" ;; esac
+case "$cs_recs" in *'##['*) bad "29a) a re-printed line carries a raw ##[ runner command" ;; *) ok "29a) no re-printed line carries a raw ##[ runner command" ;; esac
+# 29a2. a NON-strict workflow's push run prints none (every other workflow unchanged).
+( export PATH="$TMP/bin:$PATH" STEP_OUTCOMES="$out_s2" STEP_NAMES="$NAMES" JOB_NAME="Doc budgets + anchors" WORKFLOW_FILE=doc-gates.yml \
+    GITHUB_EVENT_NAME=push GITHUB_REPOSITORY=o/r GITHUB_TOKEN=t GITHUB_STEP_SUMMARY="$TMP/summary.md" BREAKER_ERROR_LOG="$cs_main_cap"
+  bash "$SUBJECT" > "$TMP/cs-nonstrict-push.log" 2>&1 )
+grep -q 'MAIN-STEP-SIG' "$TMP/cs-nonstrict-push.log" && bad "29a2) a non-strict workflow printed strict records" || ok "29a2) a non-strict workflow's push run prints no per-step records"
+
+# 29b. MATCHING SIGNATURES ARE FORGIVEN — and the match survives every volatile
+#      token changing: new clock, new run id, new uuid, new temp dir and mktemp
+#      suffix, new image digest and container id.
+cs_our_match="$TMP/cs-our-match.txt"
+cs_block s3 \
+  "2026-12-11T14:02:57.904Z compose: run 48799001234 attempt 2 project smoke-7c1d0e2f-8a9b-4c3d-b2e1-f0a9b8c7d6e5" \
+  "FAIL green arm: GET http://localhost:4000/api/schemas returned 500 at 14:02:57.904" \
+  "    image sha256:2c26b46b68ffc68ff99b453c1d30413413422d706483bfa0f98a5e886266e7ae log /tmp/tmp.Pq7Wm2Ns/api.log" \
+  "    container a07b3c9d1e2f exited 1 (/home/runner/work/_temp/9e8d7c6b-5a4f-4e3d-8c2b-1a0f9e8d7c6b.sh)" \
+  > "$cs_our_match"
+out="$(cs_reader "$cs_s3" "$cs_our_match" "$cs_main_log")"
+has "$out" "INHERITED-FROM-MAIN" "29b) same step + same message (volatile tokens differ) => forgiven"
+has "$out" "matched PER STEP (strict)" "29b) and the notice says it compared per step"
+has "$out" "RC=0" "29b) rc 0"
+# 29b2. THE NORMALISATION, ONE TOKEN CLASS AT A TIME: each line differs from
+#       main's in exactly one volatile token and must still be forgiven. The
+#       same pair under the NON-strict normaliser is compared too, so the arm
+#       shows which erasures are new (a uuid, a temp dir, a digest are not
+#       erased by the v2 normaliser — that is not changed for other workflows).
+cs_norm_line() { # $1 label, $2 main line, $3 our line
+  local mc="$TMP/cs-n-main.txt" oc="$TMP/cs-n-our.txt" ml="$TMP/cs-n-main.log" o
+  cs_block s3 "FAIL green arm: api did not answer" "    $2" > "$mc"
+  cs_block s3 "FAIL green arm: api did not answer" "    $3" > "$oc"
+  cs_writer "$cs_s3" "$mc" "$ml"
+  o="$(cs_reader "$cs_s3" "$oc" "$ml")"
+  case "$o" in *"INHERITED-FROM-MAIN"*"RC=0"*) ok "29b2) normalisation ignores $1" ;; *) bad "29b2) normalisation does NOT ignore $1: $(printf '%s' "$o" | grep -v '^ *$' | tail -4 | tr '\n' ' ' | cut -c1-300)" ;; esac
+}
+cs_norm_line "an ISO timestamp mid-line"  "at 2026-12-11T09:33:02.118Z see web/app.log"          "at 2026-12-11T14:02:57Z see web/app.log"
+cs_norm_line "a clock time"               "waited until 09:33:02.118 see web/app.log"            "waited until 14:02:57 see web/app.log"
+cs_norm_line "a run id"                   "actions/runs/48754923923/job/149864808444 web/app.log" "actions/runs/48799001234/job/149999999999 web/app.log"
+cs_norm_line "a uuid"                     "project 3f2a9c1e-5b7d-4e8f-9a0b-1c2d3e4f5a6b web/app.log" "project 7c1d0e2f-8a9b-4c3d-b2e1-f0a9b8c7d6e5 web/app.log"
+cs_norm_line "a git sha"                  "head 8d460a13d2b0 web/app.log"                        "head 1cd3afc62e9f web/app.log"
+cs_norm_line "a sha256 digest"            "image sha256:9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08 web/app.log" "image sha256:2c26b46b68ffc68ff99b453c1d30413413422d706483bfa0f98a5e886266e7ae web/app.log"
+cs_norm_line "a temp dir"                 "wrote /tmp/tmp.Xk3Lq9Zr/api.log"                       "wrote /tmp/tmp.Pq7Wm2Ns/api.log"
+cs_norm_line "a runner temp script"       "ran /home/runner/work/_temp/0b5c1e7a-2d3f-4a6b-8c9d-0e1f2a3b4c5d.sh web/app.log" "ran /home/runner/work/_temp/9e8d7c6b-5a4f-4e3d-8c2b-1a0f9e8d7c6b.sh web/app.log"
+cs_norm_line "a macOS temp dir"           "wrote /var/folders/x1/abc_def/T/compose.Ab12Cd/api.log" "wrote /var/folders/q9/zz_top/T/compose.Zy98Xw/api.log"
+cs_norm_line "a mktemp suffix"            "kept web/smoke.Ab3dE9.log"                            "kept web/smoke.Qz7Lm2.log"
+
+# 29c. DIFFERENT SIGNATURES ARE NOT FORGIVEN: same step, a different file in the
+#      message. The PR's own red, with both sides printed.
+cs_our_diff="$TMP/cs-our-diff.txt"
+cs_block s3 \
+  "FAIL green arm: GET http://localhost:4000/login returned 500 at 14:02:57.904" \
+  "    image sha256:2c26b46b68ffc68ff99b453c1d30413413422d706483bfa0f98a5e886266e7ae log /tmp/tmp.Pq7Wm2Ns/api.log" \
+  > "$cs_our_diff"
+out="$(cs_reader "$cs_s3" "$cs_our_diff" "$cs_main_log")"
+has "$out" "NOT with main's failure signature FOR THE SAME STEP" "29c) same step + different message => the PR's own red"
+has "$out" "localhost:#/login" "29c) prints THIS PR's line that main does not have"
+has "$out" "RC=1" "29c) rc 1"
+case "$out" in *INHERITED-FROM-MAIN*) bad "29c) still claimed INHERITED" ;; *) ok "29c) does not claim INHERITED" ;; esac
+# 29d. PER STEP, NOT PER JOB: main fails BOTH arms; the PR's green-arm red carries
+#      the line main printed under the REFUSAL arm. The job-wide subset test
+#      would forgive it; the same step's message does not match.
+cs_main_cap2="$TMP/cs-main-cap2.txt"
+{ cs_block s3 "FAIL green arm: GET http://localhost:4000/api/schemas returned 500"
+  cs_block s4 "FAIL refusal arm: api/config/runtime.exs did not refuse an empty SECRET_KEY_BASE"; } > "$cs_main_cap2"
+cs_main_log2="$TMP/cs-main2.log"; cs_writer "$cs_s3_s4" "$cs_main_cap2" "$cs_main_log2"
+cs_our_cross="$TMP/cs-our-cross.txt"
+cs_block s3 "FAIL refusal arm: api/config/runtime.exs did not refuse an empty SECRET_KEY_BASE" > "$cs_our_cross"
+out="$(cs_reader "$cs_s3" "$cs_our_cross" "$cs_main_log2")"
+has "$out" "FOR THE SAME STEP" "29d) a line main printed under ANOTHER step does not vouch for this one"
+has "$out" "RC=1" "29d) rc 1"
+
+# 29e. UNREADABLE SIGNATURES ARE NOT FORGIVEN — each way a side can be unreadable.
+#      Arm 14 is the same "no capture" input on a NON-strict workflow, and it
+#      still inherits there: the refusal is strict-only by design.
+out="$(cs_reader "$cs_s3" "$TMP/cs-absent-capture.txt" "$cs_main_log")"
+has "$out" "OWNERSHIP-UNDETERMINED" "29e) no capture on the PR side => not forgiven"
+has "$out" "no block tagged for this step" "29e) and says which side could not be read"
+has "$out" "RC=1" "29e) rc 1"
+case "$out" in *INHERITED-FROM-MAIN*|*SIGNATURE-UNVERIFIED*) bad "29e) fell back to the step-name-only verdict" ;; *) ok "29e) no step-name-only fallback in a strict workflow" ;; esac
+cs_block "" "FAIL green arm: GET http://localhost:4000/api/schemas returned 500" > "$TMP/cs-our-untagged.txt"
+out="$(cs_reader "$cs_s3" "$TMP/cs-our-untagged.txt" "$cs_main_log")"
+has "$out" "OWNERSHIP-UNDETERMINED" "29e) an untagged (older) capture block => not forgiven"; has "$out" "RC=1" "29e) untagged: rc 1"
+cs_block s3 "compose: waiting for api" "compose: still waiting" > "$TMP/cs-our-noerr.txt"
+out="$(cs_reader "$cs_s3" "$TMP/cs-our-noerr.txt" "$cs_main_log")"
+has "$out" "printed no error-shaped line" "29e) a red with no error-shaped line on the PR side => not forgiven"; has "$out" "RC=1" "29e) no-error-line: rc 1"
+grep -v 'MAIN-STEP-SIG' "$cs_main_log" > "$TMP/cs-main-old.log"   # a main run from before per-step records
+out="$(cs_reader "$cs_s3" "$cs_our_match" "$TMP/cs-main-old.log")"
+has "$out" "OWNERSHIP-UNDETERMINED" "29e) main printed no per-step records => not forgiven"
+has "$out" "main's run printed no per-step signature" "29e) and says it was main's side"
+has "$out" "RC=1" "29e) old main: rc 1"
+grep -v 'MAIN-STEP-SIG {' "$cs_main_log" > "$TMP/cs-main-short.log"  # END promises lines that never arrived
+out="$(cs_reader "$cs_s3" "$cs_our_match" "$TMP/cs-main-short.log")"
+has "$out" "incomplete" "29e) main's END count not met => not forgiven"; has "$out" "RC=1" "29e) short main: rc 1"
+grep -v 'MAIN-STEP-SIG-END' "$cs_main_log" > "$TMP/cs-main-noend.log"
+out="$(cs_reader "$cs_s3" "$cs_our_match" "$TMP/cs-main-noend.log")"
+has "$out" "incomplete" "29e) main's records without an END => not forgiven"; has "$out" "RC=1" "29e) no END: rc 1"
+cs_block s3 "compose: waiting for api" > "$TMP/cs-main-noerr-cap.txt"
+cs_writer "$cs_s3" "$TMP/cs-main-noerr-cap.txt" "$TMP/cs-main-noerr.log"
+out="$(cs_reader "$cs_s3" "$cs_our_match" "$TMP/cs-main-noerr.log")"
+has "$out" "OWNERSHIP-UNDETERMINED" "29e) main's red had no error-shaped line => not forgiven"; has "$out" "RC=1" "29e) main no-error-line: rc 1"
+
+# 29f. THE OPT-IN IS NOT A KILL SWITCH: an env value of 0 does not turn strict
+#      off for a listed workflow; 1 turns it on for an unlisted one.
+out="$( MAIN_RED_BREAKER_SIGNATURE_STRICT=0 cs_reader "$cs_s3" "$TMP/cs-absent-capture.txt" "$cs_main_log")"
+has "$out" "SIGNATURE-STRICT" "29f) MAIN_RED_BREAKER_SIGNATURE_STRICT=0 does not weaken compose-smoke.yml"
+out="$( MAIN_RED_BREAKER_SIGNATURE_STRICT=1 cs_reader "$cs_s3" "$cs_our_match" "$cs_main_log" other.yml)"
+has "$out" "matched PER STEP (strict)" "29f) =1 opts another workflow in"
+
+# 29g. THE CAPTURE HALF WRITES THE TAG: breaker-capture.sh run as the runner
+#      would, with GITHUB_ACTION=s3, on a failing step — the tag is the line
+#      after the fence, and the step's exit code is untouched.
+printf 'echo "FAIL green arm: web/app.log"\nexit 3\n' > "$TMP/cs-step.sh"
+rm -f "$TMP/cs-cap.txt"
+( export GITHUB_ACTION=s3 BREAKER_ERROR_LOG="$TMP/cs-cap.txt"; unset BREAKER_CAPTURE_ARMED; bash "$ROOT/scripts/breaker-capture.sh" "$TMP/cs-step.sh" > /dev/null 2>&1; echo "rc=$?" > "$TMP/cs-cap.rc" )
+grep -q '^rc=3$' "$TMP/cs-cap.rc" && ok "29g) the capture keeps the step's exit code" || bad "29g) exit code changed: $(cat "$TMP/cs-cap.rc")"
+[ "$(sed -n 2p "$TMP/cs-cap.txt" 2>/dev/null)" = '##[breaker-step]s3' ] && ok "29g) the capture tags the block with the step id" || bad "29g) no step tag on line 2: $(head -3 "$TMP/cs-cap.txt" 2>/dev/null | tr '\n' '|')"
+out="$(cs_reader "$cs_s3" "$TMP/cs-cap.txt" "$cs_main_log")"
+has "$out" "FOR THE SAME STEP" "29g) a real capture is read per step (its message differs from main's => own)"
+
+# 29m. MUTATIONS — each strict half can fail.
+if mutate "29m1 the strict unreadable refusal" 'if [ -n "$ST_UNREAD" ] || [ "$ST_MATCH" -eq 0 ]; then' 'if false; then'; then
+  # Input: a readable PR side against a main run with no per-step records. (An
+  # ABSENT capture is also refused further down, by the finding-set audit, so it
+  # would not show whether THIS refusal is load-bearing.)
+  ( SUBJECT="$TMP/mut-subject.sh"; o="$(cs_reader "$cs_s3" "$cs_our_match" "$TMP/cs-main-old.log")"
+    case "$o" in *"OWNERSHIP-UNDETERMINED"*) echo "  FAIL  29m1) MUTATION SURVIVED: still refused with the refusal removed"; exit 1 ;; *) echo "  PASS  29m1) without the refusal an unreadable main side is forgiven — 29e holds it" ;; esac ) && PASS=$((PASS+1)) || FAIL=$((FAIL+1))
+fi
+if mutate "29m2 the per-step comparison" '[ "$_tag" = MAINSTEP ] && [ "$_n" = "$_s" ] && { _mf="$_p"; _mok="$_c"; }' '[ "$_tag" = MAINSTEP ] && { cat "$_p" >> "$TMPD/strict/allmain.raw"; _mf="$TMPD/strict/allmain.raw"; _mok="$_c"; }'; then
+  ( SUBJECT="$TMP/mut-subject.sh"; o="$(cs_reader "$cs_s3" "$cs_our_cross" "$cs_main_log2")"
+    case "$o" in *"FOR THE SAME STEP"*) echo "  FAIL  29m2) MUTATION SURVIVED: job-wide main lines still refused the cross-step red"; exit 1 ;; *) echo "  PASS  29m2) comparing against the whole job forgives the cross-step red — 29d holds it" ;; esac ) && PASS=$((PASS+1)) || FAIL=$((FAIL+1))
+fi
+if mutate "29m3 the strict normaliser" '        t = strict_pre(ANN.sub('"''"', t))' '        pass'; then
+  ( SUBJECT="$TMP/mut-subject.sh"; o="$(cs_reader "$cs_s3" "$cs_our_match" "$cs_main_log")"
+    case "$o" in *"INHERITED-FROM-MAIN"*) echo "  FAIL  29m3) MUTATION SURVIVED: volatile tokens matched without the strict erasures"; exit 1 ;; *) echo "  PASS  29m3) without the strict erasures 29b reds — the normaliser is what matches it" ;; esac ) && PASS=$((PASS+1)) || FAIL=$((FAIL+1))
+fi
+
 echo; echo "main-red-breaker.test.sh: $PASS passed, $FAIL failed"; [ "$FAIL" -eq 0 ]
