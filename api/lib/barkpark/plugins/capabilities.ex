@@ -1211,6 +1211,11 @@ defmodule Barkpark.Plugins.Capabilities do
             "offset",
             "int",
             "Skip this many revisions — pages past the first. The response carries limit, offset and has_more."
+          ),
+          flag(
+            "sinceRev",
+            "string",
+            "Only the revisions after this _rev or revision id, oldest first, with content (offline sync). Not with offset; page on with next_since_rev."
           )
         ],
         writes: false,
