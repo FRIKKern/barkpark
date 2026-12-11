@@ -26734,7 +26734,7 @@
     },
     "/w/{workspace_slug}/p/{project_slug}/v1/barkifacts/{id}/revisions/{rev}/files/{path}": {
       "get": {
-        "operationId": "barkifact.revision-file.scoped",
+        "operationId": "barkifact.read-revision.scoped",
         "parameters": [
           {
             "in": "path",
@@ -26888,7 +26888,7 @@
             "bearerAuth": []
           }
         ],
-        "summary": "Read a historical file.",
+        "summary": "Read one file of a published revision as untrusted data.",
         "tags": [
           "barkifact"
         ],
