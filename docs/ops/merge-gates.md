@@ -551,7 +551,7 @@ green is the weakest on this roster. `Web gate` is ci.yml's aggregator, added
 workflow's `pull_request` paths filter was deleted: until then its one real job,
 `web/ typecheck + unit tests + lint`, was ABSENT on a non-web head and could not
 be required at all. `Go gate`, `Web gate` and `Compose smoke` were registered
-together in gh-36530 (the aggregators, never their leaves). Registering
+together in gh-36530 (the aggregators, never leaves such as `go vet + test`). Registering
 another context, `Security gate` included, takes the required set 8 -> 9 and is
 a separate, deliberate act. When a context is promoted or demoted, its row
 above must flip in the same PR: clause 3 of §21 parses the required set from

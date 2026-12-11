@@ -223,7 +223,7 @@
     },
     {
       "context": "Cancel superseded PR runs",
-      "reason": "S7 EXCLUDED BY DECISION: supersede-sweep.yml reclaims runner capacity on PR synchronize events. The required Elixir, Cloud, and Console gates judge the current head."
+      "reason": "S7 EXCLUDED BY DECISION: supersede-sweep.yml job `sweep` reclaims runner capacity on PR synchronize events by cancelling runs for older PR heads of the required-context workflows (elixir, cloud, console-harness, go-tests, ci, compose-smoke). The required gates judge the current head; this job judges nothing about it. It renders only on synchronize events and is skipped on fork heads, so a requirement would deadlock every PR that was opened and never re-pushed. RETIRE THIS ROW only if the sweep stops existing; it is never requireable. MOVED INTO THE GENERATOR'S S7 LIST 2026-12-11 (gh-36530), so the hold no longer depends on the committed row surviving a regeneration: on the PR-head sample that registered Go gate, Web gate and Compose smoke (#36557 7bdbc6202, #36556 29f5c0518) it did not render at all (neither head was re-pushed), but a sample of re-pushed heads renders it green and only this row would keep it out."
     },
     {
       "context": "Census cadence (hold, re-arm)",
@@ -531,7 +531,7 @@
     },
     {
       "context": "Renew every open PR's claim (20-min sweep)",
-      "reason": "S7 EXCLUDED BY DECISION: task-lease-renew.yml job `task-lease-sweep` — the scheduled fleet-wide sweep of the same mechanism. It is about OTHER PRs, so its verdict on this head carries no information about this head at all; requiring it would be a category error."
+      "reason": "S7 EXCLUDED BY DECISION: task-lease-renew.yml job `task-lease-sweep` — the scheduled fleet-wide sweep of the same mechanism. It is about OTHER PRs, so its verdict on this head carries no information about this head at all; requiring it would be a category error. It concludes skipped on every PR head (its job-level if: is github.event_name != 'pull_request'), so a requirement would pin a green that certifies nothing. RETIRE THIS ROW only if the job stops being a fleet-wide sweep; nothing about this head would ever make it requireable. MOVED INTO THE GENERATOR'S S7 LIST 2026-12-11 (gh-36530), so the hold no longer depends on the committed row surviving a regeneration: on the PR-head sample that registered Go gate, Web gate and Compose smoke (#36557 7bdbc6202, #36556 29f5c0518) this name rendered `skipped` on both heads."
     },
     {
       "context": "Report main verdict absence to a human",

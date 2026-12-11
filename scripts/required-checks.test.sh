@@ -7276,7 +7276,7 @@ if [ "$(grep -c '^  "Security gate"$' "$RC24_GEN_ARITY" || true)" = "0" ]; then
 else
   bad "the arity mutation did not apply — the entry survived, so the clause below is vacuous"
 fi
-if grep -q '^ARITY	1	2$' <<<"$(s7_report "$RC24_GEN_ARITY" "$SPEC" genarity)"; then
+if grep -q '^ARITY	5	6$' <<<"$(s7_report "$RC24_GEN_ARITY" "$SPEC" genarity)"; then
   ok "…and the check REDS on the unpaired lists before it compares a single reason"
 else
   bad "the S7 name and reason arrays can fall out of step without a red — every pairing below the gap would be silently wrong"

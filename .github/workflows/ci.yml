@@ -45,7 +45,7 @@ name: ci
 # the vacuous green from "web/ is absent" to "web/ was untouched". The name
 # registered from this workflow is `Web gate`, and it is a REQUIRED context in
 # .github/required-checks.json (gh-36530): a red `Web gate` stops the merge.
-# Lighthouse stays advisory inside it (see the Lighthouse steps).
+# Lighthouse inside it is continue-on-error (see the Lighthouse steps).
 #
 # THE PATH SET lives in scripts/web-path-escape-check.sh, not here — that script
 # is also the RATCHET that re-derives web/'s real cross-tree reads from the
