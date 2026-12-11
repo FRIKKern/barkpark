@@ -112,6 +112,6 @@ defmodule Barkpark.Content.Papers.SavedCheck do
   end
 
   # A batch's effects carry the row it saved; a batch that wrote nothing has none.
-  defp saved_row({%Document{} = saved, _slug, _frame}, _doc), do: saved
+  defp saved_row({%Document{} = saved, _slug, _frame, _previous_rev}, _doc), do: saved
   defp saved_row(_effects, doc), do: doc
 end
