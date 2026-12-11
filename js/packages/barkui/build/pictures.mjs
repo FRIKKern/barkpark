@@ -8,6 +8,7 @@ import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { chromium } from 'playwright'
+import { pressedSoftShot } from './pressed-soft.mjs'
 import { pendingPath, PICTURE_PAGES, PICTURED, pictureStamp, stampPath } from './picture-stamp.mjs'
 import { outDir, root } from './showroom.mjs'
 import { assertBrowserAllowed } from '../../../../tooling/chrome/no-browser.mjs'
@@ -68,6 +69,8 @@ try {
   const page = await open(browser, null, 'light')
   await page.locator(`${section} .sr-part-head`).screenshot({ path: join(images, 'lights-light.png'), scale: 'css' })
   await page.close()
+  // The pressed soft swatches the README links to, from the same built sheet.
+  await pressedSoftShot(browser, images)
 } finally {
   await browser.close()
 }
