@@ -301,6 +301,33 @@ else
   bad "2.2 expected class NO_RUN at exit 1; got $RC"; printf '%s\n' "$OUT" | sed 's/^/       /' >&2
 fi
 
+# The `?head_sha=` run search is index-backed and can omit a live run (issue
+# #36636: elixir.yml on #36610, cloud.yml on #36615). Before NO_RUN the census
+# reads the commit's check suites. Same absence as 2.2; ONE file added: the
+# victim's run as the check suites report it. 2.2 is the control.
+D3b="$(derive no-run-search-omitted)"
+cp "$D3/checkruns-$SHA.json" "$D3/runs-$SHA.json" "$D3b/"
+jq -n --arg p "$VICTIM_PATH" --argjson id "$VICTIM_RUN" \
+  '{workflow_runs: [{id: $id, path: $p, status: "in_progress", run_attempt: 1, created_at: "2026-08-06T23:00:00Z", conclusion: null}]}' \
+  > "$D3b/suite-runs-$SHA.json"
+jq -n '{total_count: 1, jobs: [{name: "Dispatch (changed-path sets)", status: "in_progress", conclusion: null}]}' \
+  > "$D3b/jobs-$VICTIM_RUN.json"
+OUT="$(run_census "$D3b")"; RC=$?
+if [ "$RC" = "0" ] && grep -qE '^ +class +DISPATCHED_PENDING$' <<<"$OUT" && grep -q 'absent=0' <<<"$OUT" \
+  && grep -q "the head_sha run search omitted $VICTIM_PATH run $VICTIM_RUN" <<<"$OUT"; then
+  ok "2.2b a run the head_sha search omitted but the check suites carry (in_progress) is DISPATCHED_PENDING at exit 0, not NO_RUN, and the omission is named"
+else
+  bad "2.2b expected DISPATCHED_PENDING at exit 0 with the omission note; got $RC"; printf '%s\n' "$OUT" | sed 's/^/       /' >&2
+fi
+jq '.workflow_runs[0].status = "completed" | .workflow_runs[0].conclusion = "success"' \
+  "$D3b/suite-runs-$SHA.json" > "$D3b/.tmp" && mv "$D3b/.tmp" "$D3b/suite-runs-$SHA.json"
+OUT="$(run_census "$D3b")"; RC=$?
+if [ "$RC" = "1" ] && grep -qE '^ +class +NAME_NOT_IN_RUN$' <<<"$OUT" && ! grep -qE '^ +class +NO_RUN$' <<<"$OUT"; then
+  ok "2.2c …and that run, completed with no rendered context, is classified off its own row: NAME_NOT_IN_RUN, not NO_RUN"
+else
+  bad "2.2c expected NAME_NOT_IN_RUN at exit 1; got $RC"; printf '%s\n' "$OUT" | sed 's/^/       /' >&2
+fi
+
 # Review fix. THE DOMINANT LIVE CLASS, and it used to have no name. The first
 # real run of this census found ten absent contexts and three of them were a
 # producing run that RAN TO COMPLETION on the head and still rendered no check
