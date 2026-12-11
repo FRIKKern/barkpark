@@ -1221,12 +1221,8 @@ defmodule BarkparkWeb.TasksController do
             {:error, {:invalid_execution_policy, errors}} ->
               bad_request(conn, "invalid execution_policy_override: #{inspect(errors)}")
 
-            # gh-36514 R5: a `tasks` token renews only a claim it took.
             {:error, :not_claim_holder} ->
-              TasksScope.refuse(
-                conn,
-                "a tasks token may renew only a claim it took; this claim was taken by another token"
-              )
+              TasksScope.refuse_not_own(conn, :renew)
 
             # THE THREE-ARM SPLIT (task-eb2b6170e19f1611). `Tasks.claim_by_id/3`
             # collapses three different refusals into one `:not_ready` atom, and
@@ -1648,12 +1644,8 @@ defmodule BarkparkWeb.TasksController do
             help: Params.mutation_help(:release, doc, worker_id)
           })
 
-        # gh-36514: a `tasks` token releases only a claim it took.
         {:error, :not_claim_holder} ->
-          TasksScope.refuse(
-            conn,
-            "a tasks token may release only a claim it took; this claim was taken by another token"
-          )
+          TasksScope.refuse_not_own(conn, :release)
 
         {:error, reason} ->
           conn
@@ -3931,9 +3923,7 @@ defmodule BarkparkWeb.TasksController do
   def fleet_beat(conn, params) do
     dataset = request_dataset(conn)
 
-    opts = Keyword.put(scope_opts(conn), :owner_token, TasksScope.holder_token(conn))
-
-    case Fleet.beat(params, dataset, opts) do
+    case Fleet.beat(params, dataset, TasksScope.put_owner_token(scope_opts(conn), conn)) do
       {:ok, receipt} ->
         json(conn, %{
           ok: true,
@@ -3971,12 +3961,8 @@ defmodule BarkparkWeb.TasksController do
       {:error, :stale_beat} ->
         conflict(conn, :stale_beat, nil)
 
-      # gh-36514: a `tasks` token beats only its own listener row.
       {:error, :not_own_listener} ->
-        TasksScope.refuse(
-          conn,
-          "a tasks token may beat only its own listener row; another token's live listener holds this worker name"
-        )
+        TasksScope.refuse_not_own(conn, :beat)
 
       # Another workspace owns this worker name's row. 409, NAMED: the caller
       # can only fix this by choosing a different worker name, and a bare

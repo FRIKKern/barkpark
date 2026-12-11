@@ -625,9 +625,12 @@ defmodule BarkparkWeb.TasksScopeTokenTest do
         url = "/v1" <> String.replace(path, ~r/:[a-z_]+/, "census-probe")
         method = verb |> Atom.to_string() |> String.upcase()
 
-        assert %{plug: ^ctrl, plug_opts: ^action, pipe_through: pipes} =
-                 Phoenix.Router.route_info(BarkparkWeb.Router, method, url, "localhost"),
+        info = Phoenix.Router.route_info(BarkparkWeb.Router, method, url, "localhost")
+
+        assert match?(%{plug: ^ctrl, plug_opts: ^action, pipe_through: _}, info),
                "#{method} #{url} does not reach #{inspect(ctrl)}.#{action}"
+
+        %{pipe_through: pipes} = info
 
         assert BarkparkWeb.Plugs.RequireWriteForMutation in pipes and
                  PluginRouteGuard in pipes,

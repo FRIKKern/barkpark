@@ -103,6 +103,16 @@ defmodule BarkparkWeb.Plugs.TasksScope do
 
   @close_message "a tasks token may close a task as done only; cancelled and blocked need write"
 
+  # What `refuse_not_own/2` says when a `tasks` token touches a claim or a
+  # listener row that another token holds.
+  @not_own %{
+    renew: "a tasks token may renew only a claim it took; this claim was taken by another token",
+    release:
+      "a tasks token may release only a claim it took; this claim was taken by another token",
+    beat:
+      "a tasks token may beat only its own listener row; another token's live listener holds this worker name"
+  }
+
   # The one other write a `tasks` token keeps: revoking itself. Possession is
   # the authorization, and a leaked builder token must be able to retire.
   @self_service [{"DELETE", ["v1", "auth", "app-tokens", "current"]}]
@@ -223,9 +233,39 @@ defmodule BarkparkWeb.Plugs.TasksScope do
       )
 
   @doc """
+  `opts` with this request's `tasks` token as the listener row's owner, for
+  `Fleet.beat/3`, and the check that says whether another stamping token is
+  still live. A beat from any other caller gets `nil` and is unchanged.
+  """
+  @spec put_owner_token(keyword(), Plug.Conn.t()) :: keyword()
+  def put_owner_token(opts, conn) do
+    opts
+    |> Keyword.put(:owner_token, holder_token(conn))
+    |> Keyword.put(:owner_token_live?, &token_live?/1)
+  end
+
+  # Not revoked and not expired. A token that is gone, or an id that is not a
+  # UUID, is not live, so its listener row is free to take over.
+  defp token_live?(id) do
+    with {:ok, uuid} <- Ecto.UUID.cast(id),
+         %ApiToken{revoked_at: nil, expires_at: expires_at} <- Barkpark.Repo.get(ApiToken, uuid) do
+      is_nil(expires_at) or DateTime.compare(expires_at, DateTime.utc_now()) == :gt
+    else
+      _ -> false
+    end
+  end
+
+  @doc """
+  The `tasks_scope` 403 `TasksController` sends when a `tasks` token renews or
+  releases a claim it did not take, or beats a listener row it does not own.
+  """
+  @spec refuse_not_own(Plug.Conn.t(), :renew | :release | :beat) :: Plug.Conn.t()
+  def refuse_not_own(conn, verb), do: refuse(conn, Map.fetch!(@not_own, verb))
+
+  @doc """
   The `tasks_scope` 403: the shared forbidden envelope with a plain message.
-  The clamp uses it for a close that is not `done`; `TasksController` uses it
-  when a `tasks` token releases or beats something that is not its own.
+  The clamp uses it for a close that is not `done`; `refuse_not_own/2` uses it
+  when a `tasks` token touches a claim or listener row that is not its own.
   """
   @spec refuse(Plug.Conn.t(), String.t()) :: Plug.Conn.t()
   def refuse(conn, message) do

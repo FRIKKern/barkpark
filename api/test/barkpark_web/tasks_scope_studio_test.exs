@@ -58,10 +58,12 @@ defmodule BarkparkWeb.TasksScopeStudioTest do
             {"token session", %{"api_token_session" => session_id!(ctx.tasks)}},
             {"legacy cookie", %{"api_token" => ctx.tasks}}
           ] do
-        assert {:error, {:redirect, %{to: "/login", flash: flash}}} =
-                 live(Plug.Test.init_test_session(conn, session), c.desk),
+        result = live(Plug.Test.init_test_session(conn, session), c.desk)
+
+        assert match?({:error, {:redirect, %{to: "/login", flash: _}}}, result),
                "#{label}: a tasks token mounted the Desk"
 
+        {:error, {:redirect, %{flash: flash}}} = result
         assert flash["error"] =~ @refusal
       end
 

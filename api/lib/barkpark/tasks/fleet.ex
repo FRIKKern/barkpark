@@ -113,7 +113,6 @@ defmodule Barkpark.Tasks.Fleet do
 
   import Ecto.Query, only: [from: 2]
 
-  alias Barkpark.Auth.ApiToken
   alias Barkpark.Tasks.LockKey
   alias Barkpark.Tasks.QueueGate
   alias Barkpark.Tasks.TwinCollapse
@@ -186,10 +185,12 @@ defmodule Barkpark.Tasks.Fleet do
   `:unscoped_beat` = `opts` carried no resolvable workspace, see
   `beat_workspace/1`, unreachable from any HTTP request; `:not_own_listener` =
   `opts[:owner_token]` names a `tasks` token and the row is another token's,
-  see `check_owner/2`).
+  see `check_owner/3`; `opts[:owner_token_live?]` says whether a token id is
+  still live, and a row stamped by a live token is that token's).
   """
   def beat(params, dataset, opts \\ []) when is_map(params) and is_binary(dataset) do
     {owner, opts} = Keyword.pop(opts, :owner_token)
+    {live?, opts} = Keyword.pop(opts, :owner_token_live?, fn _id -> true end)
 
     with {:ok, workspace_id} <- beat_workspace(opts),
          {:ok, worker} <- fetch_worker(params),
@@ -198,7 +199,7 @@ defmodule Barkpark.Tasks.Fleet do
 
       case canonical_row(logical_id, dataset, workspace_id) do
         nil -> register(logical_id, worker, stamp_owner(fields, owner), dataset, opts)
-        %Document{} = doc -> touch(doc, logical_id, fields, owner)
+        %Document{} = doc -> touch(doc, logical_id, fields, owner, live?)
       end
     end
   end
@@ -214,7 +215,9 @@ defmodule Barkpark.Tasks.Fleet do
   #   * a row stamped with this token;
   #   * a row nobody holds: unstamped and offline (a write-token listener that
   #     stopped), or stamped by a token that is revoked, expired or gone (the
-  #     same builder after a token rotation). The beat re-stamps it.
+  #     same builder after a token rotation). The beat re-stamps it. The web
+  #     layer passes the liveness check as `:owner_token_live?`, so this module
+  #     reads no token table; without it every stamping token counts as live.
   #
   # Anything else is `{:error, :not_own_listener}` (403). nil skips the check
   # and writes no stamp, so read, write and admin beats are unchanged. The
@@ -224,28 +227,19 @@ defmodule Barkpark.Tasks.Fleet do
   defp stamp_owner(fields, nil), do: fields
   defp stamp_owner(fields, owner), do: Map.put(fields, @owner_key, owner)
 
-  defp check_owner(_doc, nil), do: :ok
+  defp check_owner(_doc, nil, _live?), do: :ok
 
-  defp check_owner(%Document{content: content}, owner) do
+  defp check_owner(%Document{content: content}, owner, live?) do
     content = content || %{}
 
     own? =
       case Map.get(content, @owner_key) do
         ^owner -> true
         nil -> presence_status(content, DateTime.utc_now()) == "offline"
-        other -> not token_live?(other)
+        other -> not live?.(other)
       end
 
     if own?, do: :ok, else: {:error, :not_own_listener}
-  end
-
-  defp token_live?(id) do
-    with {:ok, uuid} <- Ecto.UUID.cast(id),
-         %ApiToken{revoked_at: nil, expires_at: expires_at} <- Repo.get(ApiToken, uuid) do
-      is_nil(expires_at) or DateTime.compare(expires_at, DateTime.utc_now()) == :gt
-    else
-      _ -> false
-    end
   end
 
   # FAIL CLOSED on an unresolved tenant, the same posture `roster/2` documents —
@@ -710,7 +704,7 @@ defmodule Barkpark.Tasks.Fleet do
   # advisory-lock family. No mutation_event, no revision, no audit row, no
   # broadcast (PDF-D17). Lock keys on the LOGICAL id so draft/published twins
   # of the same worker serialize on one lock.
-  defp touch(%Document{} = doc, logical_id, fields, owner) do
+  defp touch(%Document{} = doc, logical_id, fields, owner, live?) do
     result =
       Repo.transaction(fn ->
         _ =
@@ -727,7 +721,7 @@ defmodule Barkpark.Tasks.Fleet do
             {:error, :stale_beat}
 
           %Document{} = fresh ->
-            with :ok <- check_owner(fresh, owner),
+            with :ok <- check_owner(fresh, owner, live?),
                  do: apply_beat(fresh, stamp_owner(fields, owner))
         end
       end)
