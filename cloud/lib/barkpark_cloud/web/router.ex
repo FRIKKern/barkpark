@@ -1692,12 +1692,11 @@ defmodule BarkparkCloud.Web.Router do
           email: user.email,
           confirmed: not is_nil(user.confirmed_at),
           two_factor_enabled: Accounts.two_factor_enabled?(user),
-          # platform-operator: fail-closed boolean derived SOLELY from the
-          # user-id allowlist (`PlatformAdmins.admin?/1`,
-          # PLATFORM_ADMIN_USER_IDS), NEVER an email and NEVER a team role —
-          # owner/admin is a different axis (Authz
-          # law: authority reads from the membership row, never anything
-          # global). Unset/empty allowlist ⇒ false, always. Interim principal
+          # platform-operator: fail-closed boolean derived SOLELY from the user-id
+          # allowlist (`PlatformAdmins.admin?/1`, PLATFORM_ADMIN_USER_IDS), NEVER an
+          # email and NEVER a team role — owner/admin is a different axis (Authz law:
+          # authority reads from the membership row, never anything global).
+          # Unset/empty allowlist ⇒ false, always. Interim principal
           # per charter GR9 — isu-backlog-operator-principal inherits/reconciles
           # this boolean once a first-class platform-operator principal lands.
           platform_operator: PlatformAdmins.admin?(user)

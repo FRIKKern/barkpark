@@ -101,10 +101,7 @@ Hetzner bills on create (hourly, no sandbox), so a real funded account is unavoi
      SSH step runner uses it to run Caddy/TLS + migrate ON the new box.
 2. Create your owner account: `bp signup --email you@you.com` (the first signup is your account; or
    `mix barkpark_cloud.create_admin <email> <password> <team>` on a mix checkout for a no-HTTP bootstrap).
-   Customers self-serve the same `bp signup`. To make the account a platform admin (the Operator
-   console and `/v1/operator/*`), put its user id in `PLATFORM_ADMIN_USER_IDS` in `cloud/.env` and
-   restart the control plane. `create_admin` prints the id; for a `bp signup` account, `GET /v1/me`
-   returns it as `user.id`.
+   Customers self-serve the same `bp signup`.
 3. Run the real flow end to end: `bp login` → `bp subscribe --plan supporter` → open the returned Stripe
    Checkout URL + enter a card → Stripe's signed webhook activates the subscription → `bp launch hetzner
    --name <acme>` → the subscription gate passes → `/launch` enqueues a provision job → the worker claims
