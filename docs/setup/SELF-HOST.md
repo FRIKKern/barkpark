@@ -66,8 +66,7 @@ On your machine, install `bp` 1.26.11 or newer and write a settings file:
 ```bash
 curl -fsSL https://raw.githubusercontent.com/FRIKKern/barkpark/main/scripts/install-cli.sh | sh
 bp instance init --target <target> --host "<host>" --studio-origin <studio origin> \
-  --owner-email <owner email> --operator-emails <operator emails> \
-  --breakglass-email <breakglass email>
+  --owner-email <owner email> --breakglass-email <breakglass email>
 ```
 
 `<target>` is `vm` for Path A and `containerapps` for Path B. On Path B, `<host>` is your own domain, or empty for the Container Apps address. Without a separate Studio, `<studio origin>` is `http://localhost:3000` for the [headless sign-in check](../../tooling/entra-signin/README.md). `--breakglass-email` is an admin mailbox, not the owner's daily account.
@@ -153,7 +152,7 @@ Deploy with `-p image="$IMAGE" acrName="$ACR"`.
 
 ## Operator access
 
-Once either operator list is set, operator routes such as `bp org` accept only a token whose owner is on `BARKPARK_OPERATOR_EMAILS` or whose id is on `BARKPARK_OPERATOR_TOKEN_IDS`. `BARKPARK_OPERATOR_FAIL_CLOSED=1` refuses everyone while both lists are empty. The admin token has no owner.
+Once `BARKPARK_OPERATOR_TOKEN_IDS` is set, operator routes such as `bp org` accept only a token whose id is on it. `BARKPARK_OPERATOR_FAIL_CLOSED=1` refuses everyone while it is empty. `BARKPARK_OPERATOR_EMAILS` is no longer used: list each operator's token id instead.
 
 ## Sign in with Entra ID
 

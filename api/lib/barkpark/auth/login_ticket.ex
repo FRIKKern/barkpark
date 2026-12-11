@@ -57,7 +57,8 @@ defmodule Barkpark.Auth.LoginTicket do
   # Keep the two in lockstep: the mint must refuse EXACTLY what registration
   # would refuse, or a ticket mints for an address that can never be
   # provisioned. See the note on `user_email` below.
-  @email_format ~r/^[^\s@]+@[^\s@]+$/
+  @email_format ~r/^[^\s\p{Z}\p{Cc}\p{Cf}@]+@[^\s\p{Z}\p{Cc}\p{Cf}@]+$/u
+  @email_format_message "must have the @ sign and no spaces"
 
   @doc """
   The one seat every mint passes through (`Auth.mint_login_ticket/2` is the
@@ -86,7 +87,7 @@ defmodule Barkpark.Auth.LoginTicket do
     |> validate_inclusion(:user_role, ~w(owner admin member))
     |> validate_inclusion(:purpose, ["exchange", "sso"])
     |> validate_exchange()
-    |> validate_format(:user_email, @email_format, message: "must have the @ sign and no spaces")
+    |> validate_user_email_format()
     |> unique_constraint(:ticket_hash)
   end
 
@@ -113,6 +114,21 @@ defmodule Barkpark.Auth.LoginTicket do
       )
     else
       changeset
+    end
+  end
+
+  # Mirrors `Barkpark.Accounts.User`'s `validate_email_format/1`: the `u`
+  # regex needs valid UTF-8, so other bytes are refused before it runs.
+  defp validate_user_email_format(changeset) do
+    case get_change(changeset, :user_email) do
+      email when is_binary(email) ->
+        if String.valid?(email),
+          do:
+            validate_format(changeset, :user_email, @email_format, message: @email_format_message),
+          else: add_error(changeset, :user_email, @email_format_message, validation: :format)
+
+      _ ->
+        changeset
     end
   end
 end
