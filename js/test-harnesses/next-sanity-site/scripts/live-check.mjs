@@ -2,7 +2,8 @@
 // Copyright 2026 Barkpark contributors
 //
 // next-sanity's defineLive against a booted Barkpark, headless (#23091, #24101).
-// Run with `node --conditions=react-server` (package script `site:live-check`).
+// Run with `node --conditions=react-server` (package script `site:live-check`)
+// on Node >= 22.15, the first 22.x with `module.registerHooks`.
 //
 // What a Next site does, with next-sanity's own code: `defineLive().sanityFetch`
 // reads a post and keeps the cache tags it would hand Next's fetch cache;
