@@ -197,13 +197,16 @@ defmodule Barkpark.Tenancy.WorkspaceBundle.Catalog do
   # the live E1/E2/E3 scans never surface them; pinned here so the sentinel is
   # clear. Teardown is NOT export: `Tenancy.delete_workspace/1` deletes the
   # workspace's chats explicitly (`delete_workspace_chats/1`, owner ruling #32).
+  # operator_token_ids (#36511): the instance's part of the operator token-id
+  # list. Instance tier, no FK to api_tokens: operator status never travels in
+  # a workspace bundle.
   @pinned_non_tenant ~w(
     app_pairings chat_messages chat_runtime_telemetry_events chat_sessions
     codelist_value_translations codelist_values
     codelists collapsed_schema_definitions_backup
     cycle_release_gate_migration_state_20260719020100 idempotency_keys login_tickets
     media_delete_operations_v1 media_object_reservations_v1
-    oban_jobs oban_peers oidc_connections org_domains organizations
+    oban_jobs oban_peers oidc_connections operator_token_ids org_domains organizations
     paper_events_dataset_rescope_backup plugin_settings plugin_settings_audit
     pulse_counters pulse_events pulse_meters saml_assertion_replays saml_connections schema_migrations
     scim_groups search_refresh_pending scim_tokens social_identities

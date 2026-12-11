@@ -170,13 +170,17 @@ function clearDepartingInstanceCache(departing: string | undefined, arriving?: s
   }
 }
 
-/** Upsert a connected server into the MRU + active context, persisted. */
-export function rememberAndSave(entry: ServerEntry): StoredConfig {
+/** Upsert a connected server into the MRU + active context, persisted.
+ * `paired` marks a token that came from pairing with a code; every other
+ * connect clears the mark, so it always describes the token stored now. */
+export function rememberAndSave(entry: ServerEntry, opts: { paired?: boolean } = {}): StoredConfig {
   const prev = loadConfig()
   const next = rememberServer(prev, {
     ...entry,
     lastConnected: new Date().toISOString(),
   })
+  if (opts.paired === true) next.paired = true
+  else delete next.paired
   saveConfig(next)
   // Server switch (D42): the instance we just left keeps no cached rows.
   clearDepartingInstanceCache(prev.server, next.server)

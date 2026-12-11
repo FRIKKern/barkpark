@@ -49,7 +49,7 @@ defmodule Barkpark.SchemaOwnership do
     document_view_days documents ecosystem_panel_snapshots
     idempotency_keys login_tickets media_delete_operations_v1 media_files
     media_object_reservations_v1 mutation_events oban_jobs oban_peers
-    oidc_connections org_domains organizations paper_access_log paper_events
+    oidc_connections operator_token_ids org_domains organizations paper_access_log paper_events
     plugin_doc_state plugin_settings plugin_settings_audit preview_links preview_token_jti projects
     pulse_counters pulse_events pulse_meters revisions role_permissions roles
     saml_assertion_replays saml_connections scheduled_publishes schema_definitions schema_migrations
