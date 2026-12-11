@@ -293,6 +293,31 @@ case "$OP" in
       < scripts/cp-ops-fleet-bundle-import.remote.sh > "$INV_DIR/out" 2> "$INV_DIR/err" || inv_rc=$?
     inv_report "$INV_DIR" "$inv_rc"
     ;;
+  fleet-operator-route-usage)
+    # gh-36502: on the two Cloud-managed boxes whose non-Cloud admin tokens
+    # were used in the last 14 days (fleet-list-cloud-admin-token's
+    # other_admin_tokens_used_14d), how many operator-route requests did each
+    # such token make in 14 days, and is each box single- or multi-tenant?
+    # STRICTLY READ-ONLY and takes NO input: the two registry ids are FIXED in
+    # the CP body, which reaches each box as the fleet arms do (an rpc gives
+    # the host, the CP's barkpark_indx key, Cloud's token hash as stdin line
+    # 1). What it reads on each box, and why a per-token count is `unknown`
+    # unless the journal can attribute every request, is in the header of
+    # scripts/cp-ops-fleet-route-usage.remote.sh. It prints, per box:
+    #   instance=<id> workspaces=<N> owner_users=<N> operator_route_requests_14d_box=<N|unknown> tokens=<N|unknown> journal_oldest=<date|unknown>
+    #   token=t<k> operator_requests_14d=<N|unknown>        (one per token)
+    # then a summary. Counts and fixed words only: no token id, label, hash,
+    # host or path. Stdout and stderr go through the per-line secret guard,
+    # stderr in its strict form (a uuid or 64-hex line is withheld too).
+    # TIME CAP: each box ssh runs under `timeout` on the CP; this hop as well.
+    INV_DIR="$(mktemp -d)"
+    trap 'rm -rf "$INV_DIR"' EXIT
+    inv_rc=0
+    # shellcheck disable=SC2016,SC2086 # $(cat) expands on the CP; $SSH splits into its argv, as in every arm
+    timeout -k 30 900 $SSH "root@${CP_HOST}" 'bash -c "$(cat)" fleet-operator-route-usage' \
+      < scripts/cp-ops-fleet-route-usage.remote.sh > "$INV_DIR/out" 2> "$INV_DIR/err" || inv_rc=$?
+    inv_report "$INV_DIR" "$inv_rc" strict
+    ;;
   box-prune)
     # Reclaim disk on a site box: every deploy builds a fresh image
     # and (until jpf-runtime-image-pruning lands in the runtime)
