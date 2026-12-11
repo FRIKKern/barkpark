@@ -9,9 +9,9 @@ defmodule Barkpark.Sso.OidcSecretExpiryWarningWorker do
   is due at the smallest step that still covers the time left, so a date
   recorded 10 days out gets the 14-day and the 7-day warnings.
 
-  Recipients are the instance operators on `BARKPARK_OPERATOR_EMAILS`, who run
-  `bp org oidc-rotate-secret`, plus the owner and admin users of the
-  organization's workspaces.
+  Recipients are the instance operators, who run `bp org oidc-rotate-secret`
+  (the owner users of the tokens on `BARKPARK_OPERATOR_TOKEN_IDS`), plus the
+  owner and admin users of the organization's workspaces.
 
   `oidc_connections.client_secret_expiry_warned_days` records the last step
   sent. It is written only after at least one mail was delivered, so a failed
@@ -115,13 +115,7 @@ defmodule Barkpark.Sso.OidcSecretExpiryWarningWorker do
   end
 
   defp recipients(%OidcConnection{organization_id: org_id}) do
-    # The list `BarkparkWeb.Plugs.RequirePlatformOperator` reads.
-    operators =
-      for e <- List.wrap(Application.get_env(:barkpark, :operator_emails, [])),
-          is_binary(e),
-          e = e |> String.trim() |> String.downcase(),
-          e != "",
-          do: e
+    operators = operator_emails()
 
     admins =
       for ws <- Tenancy.workspaces_for_organization(org_id),
@@ -130,6 +124,27 @@ defmodule Barkpark.Sso.OidcSecretExpiryWarningWorker do
           do: String.downcase(email)
 
     Enum.uniq(operators ++ admins)
+  end
+
+  # The owner users of the tokens the operator allowlist lists (a mail
+  # recipient list only; who is an operator is `RequirePlatformOperator`'s).
+  defp operator_emails do
+    case List.wrap(Application.get_env(:barkpark, :operator_token_ids, [])) do
+      [] ->
+        []
+
+      raw ->
+        ids = for id <- raw, is_binary(id), {:ok, id} <- [Ecto.UUID.cast(String.trim(id))], do: id
+
+        from(t in Barkpark.Auth.ApiToken,
+          join: u in Barkpark.Accounts.User,
+          on: u.id == t.owner_user_id,
+          where: t.id in ^ids,
+          select: u.email
+        )
+        |> Repo.all()
+        |> Enum.map(&String.downcase/1)
+    end
   end
 
   defp mail(to, %OidcConnection{} = c, step) do

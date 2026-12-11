@@ -9,8 +9,8 @@ defmodule BarkparkWeb.WorkspaceImportCredentialsTest do
       mode, before anything is written.
     * A tenant export leaves both tables out, so its round trip still works.
     * A listed operator's restore takes only `api`/`ticket` tokens, never a new
-      operator-owned one, and never rewrites an existing token's hash, owner,
-      permissions or kind.
+      one whose id is on the operator token-id list, and never rewrites an
+      existing token's hash, owner, permissions or kind.
     * Nothing an import brings can pass `RequirePlatformOperator`.
   """
   use BarkparkWeb.ConnCase, async: false
@@ -20,6 +20,7 @@ defmodule BarkparkWeb.WorkspaceImportCredentialsTest do
   alias Barkpark.Tenancy.Auth, as: TenancyAuth
   alias Barkpark.Tenancy.WorkspaceBundle
   alias Barkpark.Tenancy.WorkspaceBundle.Archive
+  alias BarkparkWeb.Plugs.RequirePlatformOperator
 
   import Ecto.Query
 
@@ -192,22 +193,19 @@ defmodule BarkparkWeb.WorkspaceImportCredentialsTest do
       end
     end
 
-    test "an operator-owned token is refused, and can never pass the operator gate" do
+    test "a user-owned admin token is refused, and can never pass the operator gate" do
       Application.put_env(:barkpark, :allow_bundle_import, true)
-      operator = user!("operator")
-      ws = workspace!("cred-op-owned")
-      {:ok, _} = TenancyAuth.create_membership(ws.id, operator.id, "admin", "user")
-      {importer, _} = admin_of!(ws, "cred-op-importer")
-      {secret, token} = token_in!(ws, operator)
+      owner = user!("owner")
+      ws = workspace!("cred-user-owned")
+      {:ok, _} = TenancyAuth.create_membership(ws.id, owner.id, "admin", "user")
+      {importer, _} = admin_of!(ws, "cred-owned-importer")
+      {secret, token} = token_in!(ws, owner)
       bundle = credential_bundle!(ws)
       delete_token!(token.id)
       before = tokens_fingerprint()
 
       resp = import(importer, ws.slug, bundle, "?mode=merge")
 
-      # The allowlist names the operator only after the import, as an
-      # instance that arms it later would.
-      Application.put_env(:barkpark, :operator_emails, [operator.email])
       assert resp.status == 422, resp.resp_body
       assert tokens_fingerprint() == before
       refute authenticates?(secret)
@@ -339,25 +337,51 @@ defmodule BarkparkWeb.WorkspaceImportCredentialsTest do
   describe "a listed operator's restore" do
     setup do
       {raw, op} = admin_of!(nil, "cred-restore-op")
-      operator = user!("restore-operator")
       Application.put_env(:barkpark, :operator_token_ids, [op.id])
-      Application.put_env(:barkpark, :operator_emails, [operator.email])
-      %{raw: raw, operator: operator}
+      %{raw: raw, op: op}
     end
 
-    test "a new operator-owned admin token is refused 422", %{raw: raw, operator: operator} do
-      ws = workspace!("cred-restore-owned")
-      {secret, _} = token_in!(ws, operator)
+    test "a new token whose id is on the operator token-id list is refused 422",
+         %{raw: raw, op: op} do
+      ws = workspace!("cred-restore-listed")
+      {secret, token} = token_in!(ws, nil)
+      Application.put_env(:barkpark, :operator_token_ids, [op.id, token.id])
       bundle = credential_bundle!(ws)
       delete_workspace!(ws)
+      refute Repo.exists?(from t in "api_tokens", where: t.id == type(^token.id, :binary_id))
       before = tokens_fingerprint()
 
       resp = import(raw, ws.slug, bundle)
 
       assert resp.status == 422, resp.resp_body
+      message = Jason.decode!(resp.resp_body)["error"]["message"]
+      assert message =~ "that would be new credentials of a platform operator"
       assert tokens_fingerprint() == before
+      refute Repo.exists?(from t in "api_tokens", where: t.id == type(^token.id, :binary_id))
       refute authenticates?(secret)
       assert operator_route(secret).status == 401
+    end
+
+    # The legacy `:operator_emails` setting names nobody: a token owned by a
+    # user on it is an ordinary admin token, so the restore lands it, and it
+    # still cannot pass the operator gate.
+    test "a token owned by a user on the legacy email setting is restored, and is no operator",
+         %{raw: raw} do
+      owner = user!("legacy-email-owner")
+      Application.put_env(:barkpark, :operator_emails, [owner.email])
+      ws = workspace!("cred-restore-legacy")
+      {secret, token} = token_in!(ws, owner)
+      bundle = credential_bundle!(ws)
+      delete_workspace!(ws)
+      refute authenticates?(secret)
+
+      resp = import(raw, ws.slug, bundle)
+
+      assert resp.status == 200, resp.resp_body
+      assert {:ok, %ApiToken{id: id} = restored} = Auth.verify_token(secret)
+      assert id == token.id
+      refute RequirePlatformOperator.listed?(restored)
+      assert operator_route(secret).status in [401, 403]
     end
 
     test "a token of a kind other than api or ticket is refused 422", %{raw: raw} do

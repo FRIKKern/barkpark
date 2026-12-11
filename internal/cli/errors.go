@@ -1724,7 +1724,7 @@ func (e apiError) errorMessage() string {
 }
 
 // operatorHint is the remedy for a 403 that required platform operator access.
-const operatorHint = "this route needs platform operator access. Add the token's id to BARKPARK_OPERATOR_TOKEN_IDS, or its owner's email to BARKPARK_OPERATOR_EMAILS, then restart the server. `bp token ls` lists token ids. A token with no owner user, such as the one deploy.sh prints, can only be granted by its id"
+const operatorHint = "this route needs platform operator access. Add the token's id to BARKPARK_OPERATOR_TOKEN_IDS, then restart the server. `bp token ls` lists token ids"
 
 // applyOperatorRefusal rewrites a `required: platform_operator` 403 so it says
 // what was required. Servers before this fix sent the generic forbidden message

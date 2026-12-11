@@ -179,8 +179,8 @@ oti_fleet_arm() {
   # `unknown`: the mode a box ran in is checked, not assumed.
   #
   # OUTPUT: the CP's rows, then guerrilla's, then the summary this arm counts:
-  #   instance=<id> result=<added|already-set|unknown|refused:<word>> other_admin_tokens_used_14d=<N|unknown>
-  #   instances=<N> added=<N> already=<N> unknown=<N> refused=<N> other_admin_used=<sum> other_admin_unknown=<N>
+  #   instance=<id> result=<added|already-set|unknown|refused:<word>|skipped> other_admin_tokens_used_14d=<N|unknown|skipped>
+  #   instances=<N> added=<N> already=<N> unknown=<N> refused=<N> other_admin_used=<sum> other_admin_unknown=<N> skipped=<N>
   # (plan mode: result=would-add in place of added, and would_add=<N>.)
   # other_admin_tokens_used_14d is a COUNT read on the box in the same
   # read-only session that resolves Cloud's row: live admin api_tokens rows
@@ -189,8 +189,8 @@ oti_fleet_arm() {
   # (last_used_at does not say which route); never an id, label or hash.
   # other_admin_used sums the known counts; other_admin_unknown counts the
   # rows whose count is `unknown`, so the sum is a bound only when it is 0.
-  # A row that is not `added` (plan: `would-add`) or `already-set` (or a CP failure line) fails
-  # the job, so red means "look". Stdout and stderr then go through the same
+  # Unknown and refused rows and CP failures fail the job. Skipped rows
+  # count toward instances and skipped. Stdout and stderr go through the same
   # per-line secret guard as the inventories, stderr in its strict form: a
   # stderr line holding a uuid or a 64-hex run is withheld as well.
   # TIME CAP: each box ssh runs under `timeout` on the CP inside a fan-out
@@ -234,12 +234,13 @@ oti_fleet_arm() {
     echo "instance=guerrilla result=$oti_g other_admin_tokens_used_14d=$oti_go"
   } > "$INV_DIR/out"
   LC_ALL=C awk -v ok="$oti_ok" -v key="$oti_key" '
+    /^instance=[a-z0-9-]+ result=skipped other_admin_tokens_used_14d=skipped$/ { n++; k++; next }
     $0 ~ ("^instance=([a-z0-9-]+|[?]) result=(" ok "|already-set|unknown|refused:[a-z-]+) other_admin_tokens_used_14d=([0-9]+|unknown)$") {
       n++; r = substr($2, 8); o = substr($3, 29)
       if (r == ok) a++; else if (r == "already-set") s++; else if (r == "unknown") u++; else f++
       if (o == "unknown") ou++; else os += o
     }
-    END { printf "instances=%d %s=%d already=%d unknown=%d refused=%d other_admin_used=%d other_admin_unknown=%d\n", n, key, a, s, u, f, os, ou }' \
+    END { printf "instances=%d %s=%d already=%d unknown=%d refused=%d other_admin_used=%d other_admin_unknown=%d skipped=%d\n", n, key, a, s, u, f, os, ou, k }' \
     "$INV_DIR/out" >> "$INV_DIR/out.sum"
   cat "$INV_DIR/out.sum" >> "$INV_DIR/out"; rm -f "$INV_DIR/out.sum"
   case "$oti_g" in "$oti_ok"|already-set) ;; *) [ "$oti_rc" != 0 ] || oti_rc=1 ;; esac
@@ -291,6 +292,31 @@ case "$OP" in
     timeout -k 30 1800 $SSH "root@${CP_HOST}" 'bash -c "$(cat)" fleet-bundle-import-inventory' \
       < scripts/cp-ops-fleet-bundle-import.remote.sh > "$INV_DIR/out" 2> "$INV_DIR/err" || inv_rc=$?
     inv_report "$INV_DIR" "$inv_rc"
+    ;;
+  fleet-operator-route-usage)
+    # gh-36502: on the two Cloud-managed boxes whose non-Cloud admin tokens
+    # were used in the last 14 days (fleet-list-cloud-admin-token's
+    # other_admin_tokens_used_14d), how many operator-route requests did each
+    # such token make in 14 days, and is each box single- or multi-tenant?
+    # STRICTLY READ-ONLY and takes NO input: the two registry ids are FIXED in
+    # the CP body, which reaches each box as the fleet arms do (an rpc gives
+    # the host, the CP's barkpark_indx key, Cloud's token hash as stdin line
+    # 1). What it reads on each box, and why a per-token count is `unknown`
+    # unless the journal can attribute every request, is in the header of
+    # scripts/cp-ops-fleet-route-usage.remote.sh. It prints, per box:
+    #   instance=<id> workspaces=<N> owner_users=<N> operator_route_requests_14d_box=<N|unknown> tokens=<N|unknown> journal_oldest=<date|unknown>
+    #   token=t<k> operator_requests_14d=<N|unknown>        (one per token)
+    # then a summary. Counts and fixed words only: no token id, label, hash,
+    # host or path. Stdout and stderr go through the per-line secret guard,
+    # stderr in its strict form (a uuid or 64-hex line is withheld too).
+    # TIME CAP: each box ssh runs under `timeout` on the CP; this hop as well.
+    INV_DIR="$(mktemp -d)"
+    trap 'rm -rf "$INV_DIR"' EXIT
+    inv_rc=0
+    # shellcheck disable=SC2016,SC2086 # $(cat) expands on the CP; $SSH splits into its argv, as in every arm
+    timeout -k 30 900 $SSH "root@${CP_HOST}" 'bash -c "$(cat)" fleet-operator-route-usage' \
+      < scripts/cp-ops-fleet-route-usage.remote.sh > "$INV_DIR/out" 2> "$INV_DIR/err" || inv_rc=$?
+    inv_report "$INV_DIR" "$inv_rc" strict
     ;;
   box-prune)
     # Reclaim disk on a site box: every deploy builds a fresh image
