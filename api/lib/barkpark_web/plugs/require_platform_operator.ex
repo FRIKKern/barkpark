@@ -101,6 +101,7 @@ defmodule BarkparkWeb.Plugs.RequirePlatformOperator do
 
   require Logger
 
+  alias Barkpark.Auth.OperatorTokenIds
   alias BarkparkWeb.Plugs.AdmitInstanceHealth
 
   @emails_env "BARKPARK_OPERATOR_EMAILS"
@@ -109,15 +110,13 @@ defmodule BarkparkWeb.Plugs.RequirePlatformOperator do
   def init(opts), do: opts
 
   def call(conn, _opts) do
-    %{token_ids: ids} = allowlist()
-
     cond do
       # The box's own agent, on GET /v1/instance/site-deploy only (gh-36474):
       # its health token is minted on the box by root and reads nothing else,
       # so the allowlist, which narrows ADMIN bearers, has nothing to narrow.
       AdmitInstanceHealth.admitted?(conn) -> conn
       not armed?() -> if fail_closed?(), do: deny(conn), else: conn
-      operator?(conn.assigns[:api_token], ids) -> conn
+      operator?(conn.assigns[:api_token]) -> conn
       true -> deny(conn)
     end
   end
@@ -133,7 +132,7 @@ defmodule BarkparkWeb.Plugs.RequirePlatformOperator do
   @spec permits?(term()) :: boolean()
   def permits?(principal) do
     if armed?(),
-      do: operator_principal?(principal, allowlist().token_ids),
+      do: operator_principal?(principal),
       else: not fail_closed?()
   end
 
@@ -153,21 +152,27 @@ defmodule BarkparkWeb.Plugs.RequirePlatformOperator do
   """
   @spec armed?() :: boolean()
   def armed? do
-    allowlist().token_ids != [] or legacy_emails_set?()
+    OperatorTokenIds.env_ids() != [] or legacy_emails_set?()
   end
 
-  defp operator_principal?(%Barkpark.Auth.ApiToken{} = token, ids), do: operator?(token, ids)
-  defp operator_principal?(_principal, _ids), do: false
+  defp operator_principal?(%Barkpark.Auth.ApiToken{} = token), do: operator?(token)
+  defp operator_principal?(_principal), do: false
 
   @doc """
   The configured operator allowlist, read from Application env at RUNTIME (so a
   release can be reconfigured without a recompile, and so a test can arm it with
   `Application.put_env/3`). Token ids are trimmed, downcased and blank-rejected.
   An empty list does NOT by itself mean UNSET; ask `armed?/0`.
+
+  #36511: the list also holds the ids an admin token rotation or recovery moved
+  a slot to, and leaves out the revoked ids they moved it from
+  (`Barkpark.Auth.OperatorTokenIds`). A row counts only while the env id its
+  chain started from is still in the env list, so `armed?/0` still reads the
+  env alone.
   """
   @spec allowlist() :: %{token_ids: [String.t()]}
   def allowlist do
-    %{token_ids: normalize(Application.get_env(:barkpark, :operator_token_ids, []))}
+    %{token_ids: OperatorTokenIds.token_ids()}
   end
 
   @doc """
@@ -234,15 +239,8 @@ defmodule BarkparkWeb.Plugs.RequirePlatformOperator do
   defp legacy_emails_set?,
     do: normalize(Application.get_env(:barkpark, :operator_emails, [])) != []
 
-  defp operator?(nil, _ids), do: false
-  defp operator?(_token, []), do: false
-
-  defp operator?(token, ids) do
-    case Map.get(token, :id) do
-      id when is_binary(id) -> String.downcase(id) in ids
-      _ -> false
-    end
-  end
+  defp operator?(nil), do: false
+  defp operator?(token), do: OperatorTokenIds.listed?(Map.get(token, :id))
 
   defp deny(conn) do
     env = Barkpark.Content.Errors.to_envelope({:error, :forbidden}, conn)
