@@ -32,8 +32,10 @@ defmodule Barkpark.Content.Papers.ChangeEvents do
   Each event is a `mutation_events` row (`Broadcast.save_event/6`), the
   document-list and per-doc PubSub frames, and the webhook fan-out
   (`Broadcast.broadcast_document_mutation/3` with `webhooks: true`). The six
-  site-autodeploy webhooks therefore fire once per ingest and once per
-  settled edit burst.
+  site-autodeploy webhooks therefore fire once per ingest, once per settled
+  edit burst, and once per Bulldocs `ops`/`sync` request and per
+  `/v1/papers/:slug/ops` request, whose event is written in the op's own
+  transaction.
 
   After commit (`announce/3`, `settle/2`, `fan_out/3`), a failure is logged
   and never fails the paper write: the row is already committed and the
@@ -221,16 +223,27 @@ defmodule Barkpark.Content.Papers.ChangeEvents do
   @doc """
   After commit: the list/doc frames `/v1/data/listen` streams and the webhook
   fan-out, for an event already written. Logged, never raised: the write and
-  its event are committed.
+  its event are committed. A `saved` without an integer `event_id` is logged
+  and skipped.
   """
   @spec fan_out(Document.t(), String.t(), String.t() | nil) :: :ok
-  def fan_out(%Document{event_id: event_id} = saved, mutation \\ "update", previous_rev)
-      when is_integer(event_id) do
-    Broadcast.broadcast_document_mutation(saved, mutation,
-      event_id: event_id,
-      previous_rev: previous_rev,
-      webhooks: true
-    )
+  def fan_out(%Document{event_id: event_id} = saved, mutation \\ "update", previous_rev) do
+    if is_integer(event_id) do
+      Broadcast.broadcast_document_mutation(saved, mutation,
+        event_id: event_id,
+        previous_rev: previous_rev,
+        webhooks: true
+      )
+    else
+      # Past commit, a write without its event id cannot be framed; skipping
+      # beats raising out of a write that already succeeded.
+      Logger.error(
+        "paper change fan-out SKIPPED for #{inspect(saved.doc_id)}: no event id " <>
+          "(#{inspect(event_id)}) — the write is committed"
+      )
+    end
+
+    :ok
   rescue
     e ->
       Logger.error(

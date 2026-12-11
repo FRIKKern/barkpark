@@ -8,9 +8,11 @@ defmodule Barkpark.Content.Papers.BlockOpsChangeEventTest do
 
   import Barkpark.TenancyFixtures
   import Ecto.Query, only: [from: 2]
+  import ExUnit.CaptureLog
 
   alias Barkpark.{Content, LabelFixtures, Repo}
-  alias Barkpark.Content.MutationEvent
+  alias Barkpark.Content.{Document, MutationEvent}
+  alias Barkpark.Content.Papers.ChangeEvents
 
   @dataset "production"
 
@@ -60,6 +62,36 @@ defmodule Barkpark.Content.Papers.BlockOpsChangeEventTest do
     assert paper(ctx).rev == before.rev
     assert events(ctx) == events_before
     assert revisions(ctx) == revisions_before
+  end
+
+  test "a failed event insert rolls back the op: row, rev and revision unchanged", ctx do
+    before = paper(ctx)
+    events_before = events(ctx)
+    revisions_before = revisions(ctx)
+
+    # `mutation_events.source` is varchar(255): a longer source makes the
+    # event INSERT itself fail in the database, after the row UPDATE and the
+    # revision insert have run in the same transaction.
+    opts = ctx.scope ++ @immediate ++ [if_rev: rev(before), source: String.duplicate("s", 300)]
+
+    assert_raise Postgrex.Error, ~r/too long|string_data_right_truncation/, fn ->
+      Content.apply_paper_block_ops(ctx.slug, [append("doomed")], @dataset, opts)
+    end
+
+    after_fail = paper(ctx)
+    assert after_fail.rev == before.rev
+    assert after_fail.content == before.content
+    assert events(ctx) == events_before
+    assert revisions(ctx) == revisions_before
+  end
+
+  test "fan_out after commit logs and skips a write with no event id" do
+    log =
+      capture_log(fn ->
+        assert :ok = ChangeEvents.fan_out(%Document{doc_id: "no-event", event_id: nil}, nil)
+      end)
+
+    assert log =~ "fan-out SKIPPED"
   end
 
   test "the event is already written when the before_commit check runs, inside the transaction",
