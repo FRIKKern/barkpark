@@ -216,7 +216,9 @@ export function flagshipTags(env: BpEnv): string[] {
  * view no longer costs an API round trip and a publish still shows on the next
  * request. Without the secret nothing can expire the cache, so the read stays
  * per request, as before. Errors are never cached: a failed read still throws
- * and fails the HEALTH probe.
+ * and fails the HEALTH probe. An honest-empty result (no document, or the
+ * type's 404) is cached like a document: the next publish of the type clears
+ * it, otherwise the fallback does.
  */
 export async function getFlagshipDoc(env: BpEnv): Promise<FlagshipResult> {
   if (!process.env.BARKPARK_WEBHOOK_SECRET) return fetchFlagshipDoc(env)
