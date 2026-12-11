@@ -198,7 +198,7 @@ defmodule Barkpark.Tenancy.WorkspaceBundle.Catalog do
   # clear. Teardown is NOT export: `Tenancy.delete_workspace/1` deletes the
   # workspace's chats explicitly (`delete_workspace_chats/1`, owner ruling #32).
   @pinned_non_tenant ~w(
-    chat_messages chat_runtime_telemetry_events chat_sessions
+    app_pairings chat_messages chat_runtime_telemetry_events chat_sessions
     codelist_value_translations codelist_values
     codelists collapsed_schema_definitions_backup
     cycle_release_gate_migration_state_20260719020100 idempotency_keys login_tickets

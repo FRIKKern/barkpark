@@ -250,6 +250,11 @@ Routes (`api/lib/barkpark_web/router.ex`, `/v1/auth/*`):
 | mfa-verify | POST `/v1/auth/mfa/verify` | read | `:require_user` |
 | mfa-disable | POST `/v1/auth/mfa/disable` | read | `:require_user` |
 
+Phone-app pairing (`Auth.AppPairings`, not in the manifest): the app's `POST
+/v1/auth/app-pairings` shows a code; the user approves it at `…/studio/_pair`
+(MFA-fresh session or password); `…/:id/collect` hands the app a `self_minted`
+token once.
+
 These appear in the capabilities manifest under the `auth` noun
 (`Barkpark.Plugins.Capabilities`, `source: "core"`). The 5 public verbs are
 tier `none` (an anonymous caller can discover login); the 5 session-gated verbs
