@@ -37,9 +37,11 @@ def _empty_paragraph(block: Any) -> bool:
 
 
 # The object form of a list item in the PortableDoc spec (spec/fields.ex
-# "list".items): inline `content` or `text`, plus a stable `id`, a checklist
-# `checked` flag and nested lists under `children`. compose.ex
-# (compose_block "list") and pdrender (listRenderer) both read every key.
+# "list".items): inline `content` or `text`, a checklist `checked` flag and
+# nested lists under `children`. `id` is not in that object; it is the editor's
+# stable item id, accepted here since before #36526. compose.ex
+# (compose_block "list") and pdrender (listRenderer) read content, text,
+# checked and children.
 _LIST_ITEM_KEYS = frozenset({"id", "content", "text", "checked", "children"})
 _LIST_TYPES = frozenset(
     {
@@ -74,18 +76,23 @@ def _supported_list_item(item: Any) -> bool:
 
 
 def _aligned_table_cell(cell: Any) -> bool:
-    """A cell stored as {content|text, align} (docs/contracts/portable-doc-table-authoring.md).
+    """A cell stored as {content, align} or {text, align} (docs/contracts/portable-doc-table-authoring.md).
 
     compose.ex table_cell_content and pdrender cellString render the content;
-    `align` is presentation only, so the content is never lost.
+    `align` is presentation only, so the content is never lost. A cell with both
+    `content` and `text` is not one of these: compose.ex and pdrender draw the
+    content, the mobile reader draws the text.
     """
-    return (
+    if not (
         isinstance(cell, dict)
         and "align" in cell
         and isinstance(cell["align"], str)
         and set(cell).issubset({"content", "text", "align"})
-        and (isinstance(cell.get("content"), list) or isinstance(cell.get("text"), str))
-    )
+    ):
+        return False
+    if "content" in cell:
+        return "text" not in cell and isinstance(cell["content"], list)
+    return isinstance(cell.get("text"), str)
 
 
 def _violation(
@@ -253,7 +260,8 @@ def audit_blocks(
                             for child_index, child in enumerate(children):
                                 if not (
                                     isinstance(child, dict)
-                                    and child.get("type") in _LIST_TYPES
+                                    and isinstance(child.get("type"), str)
+                                    and child["type"] in _LIST_TYPES
                                     and isinstance(child.get("items"), list)
                                 ):
                                     findings.append(
@@ -640,8 +648,9 @@ def _canonical_inline(value: Any) -> Any:
 
 
 def _canonical_table_cell(cell: Any) -> Any:
-    # An aligned cell keeps its wrapper: unwrapping it would drop `align`.
-    if _aligned_table_cell(cell):
+    # A cell carrying `align` keeps its wrapper, accepted or not: unwrapping it
+    # would drop `align`, and no safe-repair cell shape carries one.
+    if isinstance(cell, dict) and "align" in cell:
         return copy.deepcopy(cell)
     return _canonical_inline(cell)
 

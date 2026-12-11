@@ -731,6 +731,58 @@ class PaperStructureAuditTest(unittest.TestCase):
             ["blocks[0].items[3].children[1].items[0]"],
         )
 
+    def test_malformed_children_and_cells_are_findings_not_crashes(self):
+        document = {
+            "_id": "malformed",
+            "_rev": "rev-1",
+            "blocks": [
+                {
+                    "type": "list",
+                    "items": [
+                        {"content": text("x"), "children": "not a list"},
+                        {
+                            "content": text("parent"),
+                            "children": [
+                                {"type": ["list"], "items": []},
+                                "loose",
+                                {"type": "list", "items": "x"},
+                            ],
+                        },
+                        {"id": 7, "content": text("x")},
+                    ],
+                },
+                {
+                    "type": "table",
+                    "rows": [
+                        [{"content": text("web"), "text": "mobile", "align": "right"}],
+                        {"cells": [{"content": text("kept"), "align": "center"}]},
+                    ],
+                },
+            ],
+        }
+
+        report = audit_documents([document])
+
+        self.assertEqual(
+            sorted((item["path"], item["kind"]) for item in report["findings"]),
+            [
+                ("blocks[0].items[0]", "list_item_object_wrapper"),
+                ("blocks[0].items[1].children[0]", "list_item_child_not_list"),
+                ("blocks[0].items[1].children[1]", "block_not_object"),
+                ("blocks[0].items[1].children[1]", "list_item_child_not_list"),
+                ("blocks[0].items[1].children[2]", "list_content_dialect"),
+                ("blocks[0].items[1].children[2]", "list_item_child_not_list"),
+                ("blocks[0].items[2]", "list_item_object_wrapper"),
+                ("blocks[1].rows[0].cells[0]", "table_cell_unrenderable"),
+                ("blocks[1].rows[1]", "table_row_object_wrapper"),
+            ],
+        )
+        # Canonicalising keeps both cells whole: the refused one is not
+        # rewritten to its text, and unwrapping the {cells} row keeps align.
+        rows = canonicalize_blocks(document["blocks"])[1]["rows"]
+        self.assertEqual(rows[0], document["blocks"][1]["rows"][0])
+        self.assertEqual(rows[1], [{"content": text("kept"), "align": "center"}])
+
     def test_nested_wrapper_is_repaired_inside_a_kept_item(self):
         blocks = [
             {
