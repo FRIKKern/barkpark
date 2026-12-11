@@ -101,7 +101,16 @@ ExUnit.start(
     # regular test does not. Run it on purpose:
     #
     #     mix test --include groq_bench test/barkpark_web/controllers/groq_bench_test.exs
-    :groq_bench
+    :groq_bench,
+    # Plugin tests 3 and 4 (decision 0020). Each has its own CI step: the
+    # core-boundary ratchet in elixir.yml, the per-plugin removal boot in
+    # elixir-nightly.yml. The boot restarts the app once per plugin, which no
+    # async suite survives. Run them on purpose:
+    #
+    #     CORE_BOUNDARY_BASE=origin/main mix test --only core_boundary test/barkpark/core_boundary_test.exs
+    #     mix test --only plugin_removal_boot test/barkpark/plugin_removal_boot_test.exs
+    :core_boundary,
+    :plugin_removal_boot
   ]
 )
 
