@@ -146,6 +146,19 @@
 #   scripts/required-checks-floor.sh --growth-allow FILE --pr N <candidate.json>
 #   scripts/required-checks-floor.sh --selftest
 
+# Interpreter guard (scripts/posix-vacuous-green-census.sh): the allow-row
+# reader below uses process substitution, which POSIX sh cannot parse. Refuse
+# before any check runs. Exit 3, not 2: 2 means GROWTH to every caller.
+if [ -z "${BASH_VERSION:-}" ]; then
+  echo "required-checks-floor.sh: needs bash (this gate uses process substitution); run: bash scripts/required-checks-floor.sh" >&2
+  exit 3
+fi
+case ":${SHELLOPTS:-}:" in
+  *:posix:*)
+    echo "required-checks-floor.sh: bash is in POSIX mode (invoked as \`sh\`?), which cannot parse this gate's process substitution; run: bash scripts/required-checks-floor.sh" >&2
+    exit 3
+    ;;
+esac
 set -euo pipefail
 
 REPO_ROOT="$(cd "$(dirname "$0")/.." && pwd)"
