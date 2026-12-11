@@ -1,5 +1,5 @@
 // The no-browser guard for Vitest browser mode (owner rule 2026-12-11).
-// Runs first in @barkpark/core's `test` (turbo runs core on every js PR). No test here starts
+// Runs first in @barkpark/nextjs's `test`, next to its node and browser projects. No test here starts
 // a browser: the provider below is a stand-in whose factory only counts calls.
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
