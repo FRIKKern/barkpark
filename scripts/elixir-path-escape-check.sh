@@ -79,6 +79,9 @@
 #   elixir-path-escape-check.sh --match test --null    # NUL-separated stdin
 #                                                      # (`git diff -z`)
 #   elixir-path-escape-check.sh --print-set test --literal
+#   elixir-path-escape-check.sh --route [--null]       # changed paths on stdin
+#                                                      # -> routed test files
+#   elixir-path-escape-check.sh --check-routes         # every routed test on disk
 #
 # `--literal` answers a DIFFERENT question from the bare form, and the two must
 # never be conflated. The bare form answers what the DISPATCHER must run: every
@@ -469,6 +472,36 @@ web/public/bp-paper-editor.bundle.js'
 # reason is a bug. Keep this list at zero-growth: the honest fix for a new
 # cross-tree read is to declare it above, not to exempt it.
 ELIXIR_ESCAPE_EXEMPT='scripts/claude-pinned-version.txt	read only by claude_chat_real_binary_test.exs, whose :real_binary tag is excluded in api/test/test_helper.exs'
+
+# ROUTED — paths that do NOT run the whole suite, but DO run the named test
+# files (gh-36553). Each line is `<glob><TAB><test file><TAB><why>`.
+#
+# The gap this closes: a PR that changed only a workflow file skipped the
+# Elixir Test job, because `.github/workflows/**` is in neither set above. Yet
+# two tests read every workflow file at runtime, through code the census
+# cannot see (a caller-supplied root joined onto a literal):
+#   * coupled_artifacts_test.exs, via Barkpark.CoupledArtifacts.derive/1
+#     (`Path.join(repo_root, ".github/workflows/*.yml") |> Path.wildcard()`)
+#     and required_contexts/1 (`.github/required-checks.json`).
+#   * pds_door_census_test.exs, via `scripts/pds-door-census.sh --check`,
+#     whose workflow_claim_errors greps `$SCAN_ROOT/.github/workflows`.
+# #36316 changed only security.yml, skipped the job, and main went red on
+# coupled_artifacts_test.exs:94 for three tips.
+#
+# Declaring `.github/workflows/**` in the TEST set would be honest too, but it
+# would run the whole suite (9m31s-16m29s) on every workflow PR. Routing runs
+# one Test cell instead (elixir.yml, step `scope`): just these files when no
+# api/test or api/lib file changed (TEST_MODE=routed), or these beside the
+# PR's own tests and the ALWAYS set when one did (TEST_MODE=direct). The TEST
+# set still wins: elixir.yml and deploy.yml are in it, so a change to either
+# still runs everything.
+#
+# `--route` prints the routed tests for the changed paths on stdin. `--check`
+# refuses a row whose test file is not on disk: a renamed test would otherwise
+# leave the row pointing at nothing, and the PR would run only the ALWAYS set.
+ELIXIR_ROUTED_TESTS='.github/workflows/**	api/test/barkpark/coupled_artifacts_test.exs	CoupledArtifacts.derive/1 globs .github/workflows/*.yml
+.github/required-checks.json	api/test/barkpark/coupled_artifacts_test.exs	CoupledArtifacts.required_contexts/1 reads it
+.github/workflows/**	api/test/barkpark/pds_door_census_test.exs	pds-door-census.sh --check greps .github/workflows for each wired-claim row'
 
 # THE CENSUS FLOOR, PER IDIOM — and the "per idiom" is the whole point.
 #
@@ -2145,6 +2178,60 @@ match_input() {
   fi
 }
 
+# Changed paths on stdin (one per line, as match_input leaves them) -> every
+# ELIXIR_ROUTED_TESTS test file whose glob matches one of them, sorted, unique.
+# Prints nothing when nothing routes. Here-strings, never `| grep -q` (D37).
+routed_tests() {
+  local changed row glob rest test out=""
+  changed="$(cat)"
+  [ -n "$changed" ] || return 0
+  while IFS= read -r row; do
+    [ -n "$row" ] || continue
+    glob="${row%%	*}"
+    rest="${row#*	}"
+    test="${rest%%	*}"
+    glob_to_ere_var "$glob"
+    if grep -Eq -- "$GLOB_ERE" <<<"$changed"; then
+      out="$out$test
+"
+    fi
+  done <<<"$ELIXIR_ROUTED_TESTS"
+  [ -n "$out" ] || return 0
+  printf '%s' "$out" | LC_ALL=C sort -u
+}
+
+# Every ELIXIR_ROUTED_TESTS row that is malformed (not three non-empty fields)
+# or names a test file that is not on disk under REPO_ROOT, one line each.
+routed_rot() {
+  local row glob rest test why
+  while IFS= read -r row; do
+    [ -n "$row" ] || continue
+    glob="${row%%	*}"
+    rest="${row#*	}"
+    test="${rest%%	*}"
+    why="${rest#*	}"
+    if [ "$rest" = "$row" ] || [ "$why" = "$rest" ] || [ -z "$glob" ] || [ -z "$test" ] || [ -z "$why" ]; then
+      printf 'malformed row (want <glob><TAB><test file><TAB><why>): %s\n' "$row"
+    elif [ ! -f "$REPO_ROOT/$test" ]; then
+      printf '%s routes to %s, which is not on disk\n' "$glob" "$test"
+    fi
+  done <<<"$ELIXIR_ROUTED_TESTS"
+}
+
+# The routed arm's verdict: 0 and one OK line, or 1 and one ::error:: per row.
+check_routes() {
+  local bad rb
+  bad="$(routed_rot)"
+  if [ -n "$bad" ]; then
+    while IFS= read -r rb; do
+      echo "::error::elixir-path-escape-check: ELIXIR_ROUTED_TESTS: $rb" >&2
+    done <<<"$bad"
+    echo "  A routed path must run the test that reads it. Point the row at the test's new path, or delete the row only if nothing reads that path any more." >&2
+    return 1
+  fi
+  echo "elixir-path-escape-check: $(printf '%s\n' "$ELIXIR_ROUTED_TESTS" | sed '/^$/d' | wc -l | tr -d ' ') routed row(s), each naming a test on disk."
+}
+
 mode="${1:---check}"
 
 # Derive ONCE, before any mode reads a path set. Both blind states are named
@@ -2254,6 +2341,33 @@ EOF
     exit 0
     ;;
 
+  --route)
+    # changed paths on stdin -> the ELIXIR_ROUTED_TESTS test files they route
+    # to, one repo-relative path per line; nothing when none route. elixir.yml's
+    # dispatcher runs these in one Test cell when the TEST set did not match.
+    # It answers about routing only: a path in the TEST set prints nothing here
+    # unless a routed glob also names it, and the caller asks --match first.
+    input=lines
+    for __a in "${@:2}"; do
+      if [ "$__a" = --null ]; then
+        input=null
+      else
+        echo "elixir-path-escape-check: unexpected argument '$__a' after --route (want --null)" >&2
+        exit 2
+      fi
+    done
+    changed="$(match_input "$input")"
+    routed_tests <<<"$changed"
+    exit 0
+    ;;
+
+  --check-routes)
+    # The routed arm of --check, alone (no census). Exit 1 on a row whose test
+    # file is not on disk under REPO_ROOT, or a malformed row.
+    check_routes
+    exit $?
+    ;;
+
   --print-floors)
     # `<idiom><TAB><lower bound>`. Exists so the harness can DERIVE what a
     # healthy population looks like instead of hard-coding an integer that
@@ -2279,7 +2393,7 @@ EOF
 
   *)
     echo "elixir-path-escape-check: unknown argument '$mode'" >&2
-    echo "usage: $0 [--check|--selftest|--list-escapes|--print-floors|--print-families|--print-set SET [--literal]|--match SET [--literal] [--null]]" >&2
+    echo "usage: $0 [--check|--selftest|--list-escapes|--print-floors|--print-families|--print-set SET [--literal]|--match SET [--literal] [--null]|--route [--null]|--check-routes]" >&2
     exit 2
     ;;
 esac
@@ -2418,6 +2532,16 @@ from here, so declaring it once is enough. Exempt it only if the reading test
 is excluded from the default lane, and say so in the exemption's reason.
 MSG
   exit 1
+fi
+
+# THE ROUTED ARM — every routed path must name a test that exists (gh-36553).
+# A statement about THIS checkout's tests, so a fixture scan (the harness's
+# three-file trees under ELIXIR_PATH_ESCAPE_ROOT) skips it and says so; the
+# harness drives the arm directly through --check-routes.
+if [ -n "${ELIXIR_PATH_ESCAPE_ROOT:-}" ]; then
+  echo "elixir-path-escape-check: routed arm SKIPPED — ELIXIR_PATH_ESCAPE_ROOT is set, so this is a fixture scan. --check-routes runs it alone."
+else
+  check_routes || exit 1
 fi
 
 # ---------------------------------------------------------------------------

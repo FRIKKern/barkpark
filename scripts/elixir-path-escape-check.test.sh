@@ -172,6 +172,8 @@ if has "$out" "OK: every repo-root read"; then
 else
   no "missing OK verdict: $out"
 fi
+# Kept for case ROUTE, which asserts the routed arm ran on the real tree.
+REAL_CHECK_OUT="$out"
 # The count is the anti-vacuity signal: a run that says "0 reads" is a broken
 # scanner, and this case would notice it even if the floor were removed.
 #
@@ -2782,6 +2784,16 @@ FX_PROVE="$TMPROOT/prove"
 make_fixture "$FX_PROVE"
 mkdir -p "$FX_PROVE/scripts"
 cp "$SCRIPT" "$FX_PROVE/scripts/elixir-path-escape-check.sh"
+# A self-scan also runs the routed arm (gh-36553), which wants every routed test
+# on disk in the checkout. Empty stand-ins, named by the script's own table:
+# they carry no read, so the census this case measures is unchanged.
+while IFS= read -r rt; do
+  [ -n "$rt" ] || continue
+  mkdir -p "$FX_PROVE/$(dirname -- "$rt")"
+  : >"$FX_PROVE/$rt"
+done <<EOF
+$(printf '%s\n' .github/workflows/x.yml .github/required-checks.json | bash "$SCRIPT" --route 2>/dev/null)
+EOF
 
 out="$(bash "$FX_PROVE/scripts/elixir-path-escape-check.sh" 2>&1)" && rc=0 || rc=$?
 if [ "$rc" -eq 0 ]; then
@@ -3000,6 +3012,102 @@ EOF
   else
     no "control: the mutated candidate still matched; the comparison is vacuous"
   fi
+fi
+echo
+
+# ── case ROUTE: a workflow-only diff routes to the tests that read workflows ─
+# gh-36553. #36316 changed only .github/workflows/security.yml; `--match test`
+# said false, the Test job skipped, and main went red on
+# coupled_artifacts_test.exs:94 for three tips. `--route` names the tests that
+# read such a path, so the dispatcher can run them in one cell.
+# MUTATION HOOK: ELIXIR_ROUTE_SCRIPT=<a copy of origin/main's script> drives
+# these arms through a script with no routing; every arm but the controls reds.
+echo "case ROUTE: --route names the tests a workflow-only diff must run"
+ROUTE_SCRIPT="${ELIXIR_ROUTE_SCRIPT:-$SCRIPT}"
+ROUTE_IN="$TMPROOT/route.in"
+route() { bash "$ROUTE_SCRIPT" --route "$@" 2>&1; }
+
+printf '%s\0' .github/workflows/x.yml >"$ROUTE_IN"
+r_rc=0
+r_out="$(route --null <"$ROUTE_IN")" || r_rc=$?
+if [ "$r_rc" -eq 0 ] && grep -qxF api/test/barkpark/coupled_artifacts_test.exs <<<"$r_out"; then
+  ok "a diff of only .github/workflows/x.yml (--null) selects coupled_artifacts_test.exs"
+else
+  no "a diff of only .github/workflows/x.yml (--null) gave rc=$r_rc '$r_out', wanted api/test/barkpark/coupled_artifacts_test.exs"
+fi
+if [ "$r_rc" -eq 0 ] && grep -qxF api/test/barkpark/pds_door_census_test.exs <<<"$r_out"; then
+  ok "…and pds_door_census_test.exs, whose census greps .github/workflows"
+else
+  no "…pds_door_census_test.exs is missing from '$r_out'"
+fi
+# the control: the same path is NOT in the TEST set, so before routing the
+# dispatcher answered test=false and the Test job skipped.
+r_match="$(bash "$SCRIPT" --match test --null <"$ROUTE_IN" 2>&1)" || true
+if [ "$r_match" = false ]; then
+  ok "control: --match test says false for it — routing is the only thing that runs a test"
+else
+  no "control: --match test said '$r_match' for .github/workflows/x.yml; the routing case no longer measures the gap"
+fi
+
+r_out="$(printf '%s\n' .github/required-checks.json | route)" || true
+if [ "$r_out" = api/test/barkpark/coupled_artifacts_test.exs ]; then
+  ok "line mode: .github/required-checks.json selects coupled_artifacts_test.exs only"
+else
+  no "line mode: .github/required-checks.json gave '$r_out'"
+fi
+
+r_out="$(printf '%s\n' docs/guide.md api/lib/a.ex .github/workflowsX/a.yml .github/x.yml | route)" || true
+if [ -z "$r_out" ]; then
+  ok "nothing routes for docs, api/lib, .github/workflowsX/ or another .github file (anchored globs)"
+else
+  no "a diff with no workflow file routed to '$r_out'"
+fi
+
+r_out="$(route </dev/null)" || true
+if [ -z "$r_out" ]; then
+  ok "an empty diff routes nothing (the dispatcher decides empty diffs itself)"
+else
+  no "an empty diff routed to '$r_out'"
+fi
+
+r_rc=0
+r_out="$(route --nul </dev/null)" || r_rc=$?
+if [ "$r_rc" -eq 2 ]; then
+  ok "--route --nul (a typo) is REFUSED with exit 2"
+else
+  no "--route --nul exited $r_rc ('$r_out'), wanted 2"
+fi
+
+# the routed arm of --check: on the real tree it ran and passed…
+if has "$REAL_CHECK_OUT" "routed row(s), each naming a test on disk"; then
+  ok "--check on this tree verified every routed test is on disk"
+else
+  no "--check on this tree printed no routed-arm verdict"
+fi
+# …and a row whose test is gone REDS it: a copy of the script with one row
+# repointed, its routed arm run against this checkout.
+mkdir -p "$TMPROOT/route-rot"
+sed 's|coupled_artifacts_test\.exs\(	CoupledArtifacts\.derive\)|renamed_away_test.exs\1|' \
+  "$SCRIPT" >"$TMPROOT/route-rot/elixir-path-escape-check.sh"
+if grep -qF 'renamed_away_test.exs	CoupledArtifacts.derive' "$TMPROOT/route-rot/elixir-path-escape-check.sh"; then
+  r_rc=0
+  r_out="$(ELIXIR_PATH_ESCAPE_ROOT="$REAL_ROOT" ELIXIR_FAMILY_ROOT="$REAL_ROOT" \
+    bash "$TMPROOT/route-rot/elixir-path-escape-check.sh" --check-routes 2>&1)" || r_rc=$?
+  if [ "$r_rc" -eq 1 ] && has "$r_out" "renamed_away_test.exs, which is not on disk"; then
+    ok "a routed row naming a missing test reds --check-routes (exit 1) and names the file"
+  else
+    no "a routed row naming a missing test gave rc=$r_rc: $r_out"
+  fi
+  r_rc=0
+  r_out="$(ELIXIR_PATH_ESCAPE_ROOT="$REAL_ROOT" ELIXIR_FAMILY_ROOT="$REAL_ROOT" \
+    bash "$SCRIPT" --check-routes 2>&1)" || r_rc=$?
+  if [ "$r_rc" -eq 0 ]; then
+    ok "control: the unmutated table passes --check-routes on the same checkout"
+  else
+    no "control: the unmutated table failed --check-routes (rc=$r_rc): $r_out"
+  fi
+else
+  no "could not repoint a routed row in a copy of the script — the rot arm measures nothing"
 fi
 echo
 
