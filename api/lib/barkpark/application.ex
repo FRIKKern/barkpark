@@ -731,11 +731,12 @@ defmodule Barkpark.Application do
   end
 
   # Plugin search engines go UNDER an explicit `:search_retrievers` entry, so an
-  # operator (or a test) that wired an engine keeps it.
+  # operator (or a test) that wired an engine keeps it. They are installed
+  # beside that config, not into it, so a restart with the plugin off drops them.
   defp install_search_retrievers do
-    configured = Application.get_env(:barkpark, :search_retrievers, %{})
-    declared = Barkpark.Plugins.Registry.collect_search_retrievers()
-    Application.put_env(:barkpark, :search_retrievers, Map.merge(declared, configured))
+    Barkpark.Search.Retrievers.install_declared(
+      Barkpark.Plugins.Registry.collect_search_retrievers()
+    )
   end
 
   # Installs the plugin edge-extractor fan-out into the key

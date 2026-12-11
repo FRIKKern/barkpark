@@ -38,6 +38,7 @@ defmodule Barkpark.Search.RetrieverTest do
 
     test "the Indx plugin declares the indx engine, which rebuilds" do
       assert %{"indx" => retriever} = Barkpark.Plugins.Indx.search_retrievers()
+      assert Code.ensure_loaded?(retriever)
       assert function_exported?(retriever, :reindex, 2)
     end
   end

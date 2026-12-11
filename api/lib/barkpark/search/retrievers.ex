@@ -4,9 +4,13 @@ defmodule Barkpark.Search.Retrievers do
 
   The built-in registry maps `"postgres"` to `Barkpark.Search.DocumentsRetriever`.
   Plugins extend it through `Barkpark.Plugin.search_retrievers/0`, which the
-  host installs at boot; an operator can also set
+  host installs at boot (`install_declared/1`); an operator can also set
 
       config :barkpark, :search_retrievers, %{"indx" => MyApp.IndxRetriever}
+
+  The operator's entry wins over a plugin's. The plugin engines are kept apart
+  from that config, so each boot replaces them: an app restarted with a plugin
+  off (the kill switch) loses its engine.
 
   Registered engines are merged OVER the built-ins, so a plugin could even
   override `"postgres"` if it ever needed to. `resolve/1` reads the surface
@@ -60,12 +64,26 @@ defmodule Barkpark.Search.Retrievers do
     end
   end
 
+  @declared_key {__MODULE__, :declared}
+
   @doc """
-  The full engine → module registry (built-ins merged with the engines plugins
-  declare, installed at boot into `config :barkpark, :search_retrievers`).
+  Install the engines the registered plugins declare (`search_retrievers/0`).
+  Called once per boot by `Barkpark.Application`; replaces the previous boot's.
+  """
+  @spec install_declared(%{optional(String.t()) => module()}) :: :ok
+  def install_declared(declared) when is_map(declared) do
+    :persistent_term.put(@declared_key, declared)
+  end
+
+  @doc """
+  The full engine → module registry: the built-ins, then the engines plugins
+  declare, then `config :barkpark, :search_retrievers` (each wins over the one
+  before).
   """
   @spec registry() :: %{optional(String.t()) => module()}
   def registry do
-    Map.merge(@builtin, Application.get_env(:barkpark, :search_retrievers, %{}))
+    @builtin
+    |> Map.merge(:persistent_term.get(@declared_key, %{}))
+    |> Map.merge(Application.get_env(:barkpark, :search_retrievers, %{}))
   end
 end
