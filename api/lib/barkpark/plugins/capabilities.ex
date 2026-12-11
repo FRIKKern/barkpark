@@ -77,6 +77,7 @@ defmodule Barkpark.Plugins.Capabilities do
       manifest "read"    ==  RequireToken + PublicRead + RequireWriteForMutation
                                                                         (pipeline :require_token)
       manifest "+chat"   ==  BarkparkWeb.Plugs.RequireChatAccess.chat_scope/1 -> {:workspace, _}
+      manifest "+tasks"  ==  BarkparkWeb.Plugs.TasksScope.scoped?/1 (writes the task verbs only)
   """
 
   import Barkpark.Plugins.Capabilities.CoreCommand
@@ -117,6 +118,9 @@ defmodule Barkpark.Plugins.Capabilities do
       `default_server/0` (read from app config).
     * `:generated_at` — override the RFC-3339 timestamp string. Defaults to now.
     * `:workspace_caller` — resolved workspace and principal for workspace plugin capabilities.
+    * `:tasks_routes` — the `{method, path_template}` commands a `+tasks` caller
+      may also see (`BarkparkWeb.Plugs.TasksScope.manifest_routes/0`, passed in
+      by the controller). Defaults to `[]`: no task verb is shown above the rank.
   """
   @spec manifest(tier()) :: map()
   @spec manifest(tier(), keyword()) :: map()
@@ -130,7 +134,7 @@ defmodule Barkpark.Plugins.Capabilities do
       plugins = Enum.reject(plugins, &(&1.name in hidden_plugins))
 
       build_superset(caller_tier, opts, plugins, %{exclude_cli_plugins: hidden_plugins})
-      |> project(caller_tier, workspace_nouns)
+      |> project(caller_tier, workspace_nouns, Keyword.get(opts, :tasks_routes, []))
     else
       build_superset(caller_tier, opts, plugins, %{})
     end
@@ -191,9 +195,9 @@ defmodule Barkpark.Plugins.Capabilities do
   """
   @spec project(map(), tier()) :: map()
   def project(%{} = manifest, caller_tier) when is_binary(caller_tier),
-    do: project(manifest, caller_tier, [])
+    do: project(manifest, caller_tier, [], [])
 
-  defp project(manifest, caller_tier, workspace_nouns) do
+  defp project(manifest, caller_tier, workspace_nouns, tasks_routes) do
     # The rank the caller is ranked by; the `+chat` capability (if any) rides
     # alongside and is consulted ONLY by the orthogonal chat side-branch.
     base = base_tier(caller_tier)
@@ -202,7 +206,8 @@ defmodule Barkpark.Plugins.Capabilities do
 
     visible_commands =
       Enum.filter(commands, fn cmd ->
-        visible?(command_tier(cmd), base) or chat_visible?(cmd, caller_tier)
+        visible?(command_tier(cmd), base) or chat_visible?(cmd, caller_tier) or
+          tasks_visible?(cmd, caller_tier, tasks_routes)
       end)
 
     visible_noun_names =
@@ -675,6 +680,17 @@ defmodule Barkpark.Plugins.Capabilities do
   # widens visibility for `noun == "chat"` ONLY, so no other noun's tier moves.
   defp chat_visible?(cmd, caller_tier) do
     command_noun(cmd) == "chat" and chat_cap?(caller_tier)
+  end
+
+  # Orthogonal tasks side-branch (gh-36514). A `["read", "tasks"]` token ranks
+  # `read`, but `RequireWritePermission` admits it on the task verbs
+  # `BarkparkWeb.Plugs.TasksScope` lists. Without this the manifest hid those
+  # verbs (`auth_tier: "write"`) and `bp task claim` failed before it sent
+  # anything. Like `chat_visible?/2` it widens visibility for the listed
+  # commands only, matched by method and path, and lifts no rank.
+  defp tasks_visible?(cmd, caller_tier, tasks_routes) do
+    String.contains?(caller_tier, "+tasks") and
+      {get_in(cmd, ["http", "method"]), get_in(cmd, ["http", "path_template"])} in tasks_routes
   end
 
   defp noun_name(%{"name" => n}) when is_binary(n), do: n

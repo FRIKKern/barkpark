@@ -8,7 +8,8 @@ defmodule BarkparkWeb.TasksScopeTokenTest do
   write any document in its workspace. `BarkparkWeb.Plugs.TasksScope` is the
   narrower credential; this file pins both halves of it:
 
-    * the verbs work: claim (queue and by id), pulse, renew, stamp, close;
+    * the verbs work: claim (queue and by id), pulse, renew, stamp, close
+      (release and beat, own-only, are in `tasks_scope_release_beat_test.exs`);
     * every other write is 403 and moves nothing, including the reader-arm and
       media writes a plain `read` token can still make;
     * `read` and `write` tokens answer exactly as before;
@@ -195,11 +196,12 @@ defmodule BarkparkWeb.TasksScopeTokenTest do
       assert claim.status == 200, claim.resp_body
       before = reload!(task.doc_id, scope)
 
+      # Release and beat are admitted, own-only: tasks_scope_release_beat_test.
       for {path, body} <- [
-            {"/v1/tasks/#{task.doc_id}/release", %{worker_id: "builder"}},
             {"/v1/tasks/#{task.doc_id}/stage", %{stage: "review"}},
-            {"/v1/tasks/#{task.doc_id}/labels", %{add: ["x"]}},
-            {"/v1/fleet/beat", %{worker: "tasks-scope-probe"}}
+            {"/v1/tasks/#{task.doc_id}/landed", %{pr: 1}},
+            {"/v1/tasks/#{task.doc_id}/discharges", %{pr: 1}},
+            {"/v1/tasks/#{task.doc_id}/labels", %{add: ["x"]}}
           ] do
         assert_forbidden!(post!(conn, tasks, path, body), "POST #{path}")
       end
@@ -303,7 +305,9 @@ defmodule BarkparkWeb.TasksScopeTokenTest do
       refute TenancyAuth.permits?(token, :write)
       refute TenancyAuth.permits?(token, :admin)
       assert TenancyAuth.permits?(token, :read)
-      assert TenancyAuth.tier_of(token) == "read"
+      # The rank is read; `+tasks` is a capability suffix that lifts no rank.
+      assert TenancyAuth.tier_of(token) == "read+tasks"
+      assert Barkpark.Plugins.Capabilities.base_tier(TenancyAuth.tier_of(token)) == "read"
     end
   end
 
@@ -400,16 +404,16 @@ defmodule BarkparkWeb.TasksScopeTokenTest do
       token = token_struct!(tasks)
       pulse = Enum.find(TasksScope.verbs(), &match?({_, _, _, :pulse, _}, &1))
 
-      release =
+      stage =
         Enum.find(
           for(
             spec <- Registry.collect_routes(%{scope: :token_root}),
             do: PluginRouteGuard.route_key(spec)
           ),
-          &match?({:post, "/tasks/:doc_id/release", @ctrl, :release, :token_root}, &1)
+          &match?({:post, "/tasks/:doc_id/stage", @ctrl, :stage, :token_root}, &1)
         )
 
-      assert release, "the release route is gone; pick another non-verb task route"
+      assert stage, "the stage route is gone; pick another non-verb task route"
 
       clamp = fn path, key ->
         conn = Plug.Test.conn(:post, path, %{})
@@ -420,8 +424,8 @@ defmodule BarkparkWeb.TasksScopeTokenTest do
         conn |> Plug.Conn.assign(:api_token, token) |> TasksScope.clamp()
       end
 
-      # The path says pulse/close; the key says release, or nothing. Refused.
-      assert clamp.("/v1/tasks/x/pulse", release).status == 403
+      # The path says pulse/close; the key says stage, or nothing. Refused.
+      assert clamp.("/v1/tasks/x/pulse", stage).status == 403
       assert clamp.("/v1/tasks/x/close", nil).status == 403
       assert clamp.("/v1/tasks/claim", nil).status == 403
 
@@ -593,7 +597,7 @@ defmodule BarkparkWeb.TasksScopeTokenTest do
   # ── Census ────────────────────────────────────────────────────────────────
 
   describe "census" do
-    test "the verb list is exactly claim, claim by id, pulse, renew, stamp, close" do
+    test "the verb list is exactly claim, claim by id, pulse, renew, stamp, close, release, beat" do
       # Asserted against the module's own list: growing it is a reviewed diff here.
       assert TasksScope.verbs() == [
                {:post, "/tasks/claim", @ctrl, :claim, :token_root},
@@ -601,7 +605,9 @@ defmodule BarkparkWeb.TasksScopeTokenTest do
                {:post, "/tasks/:doc_id/pulse", @ctrl, :pulse, :token_root},
                {:post, "/tasks/:doc_id/renew", @ctrl, :renew, :token_root},
                {:post, "/tasks/:doc_id/stamp", @ctrl, :stamp, :token_root},
-               {:post, "/tasks/:doc_id/close", @ctrl, :close, :token_root}
+               {:post, "/tasks/:doc_id/close", @ctrl, :close, :token_root},
+               {:post, "/tasks/:doc_id/release", @ctrl, :release, :token_root},
+               {:post, "/fleet/beat", @ctrl, :fleet_beat, :token_root}
              ]
 
       assert TasksScope.self_service() == [{"DELETE", ["v1", "auth", "app-tokens", "current"]}]

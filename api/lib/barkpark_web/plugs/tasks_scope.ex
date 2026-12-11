@@ -11,7 +11,9 @@ defmodule BarkparkWeb.Plugs.TasksScope do
   `ifRevisionID`, and write any document in its workspace.
 
   A builder token is now minted `["read", "tasks"]`. It is a read token that
-  may also call the task verbs in `@verbs`, and nothing more.
+  may also call the task verbs in `@verbs`, and nothing more. The manifest shows
+  it those verbs (`manifest_routes/0`, the `+tasks` tier suffix), so `bp` can
+  call them.
 
   ## The two halves
 
@@ -33,6 +35,20 @@ defmodule BarkparkWeb.Plugs.TasksScope do
   stamps every plugin route's `PluginRouteGuard.route_key/1` into the route's
   `private` at compile time, and Phoenix merges it into `conn.private` before
   the pipeline runs. A request cannot set it, and two routes cannot share it.
+
+  ## Release and beat belong to the caller
+
+  `release` and `fleet beat` are on the list, but a `tasks` token may only
+  touch its own: the controller passes `holder_token/1` down.
+
+    * **Release** frees a claim only when this token took it: the newest
+      `task.claimed` event on the row names this token
+      (`Barkpark.Tasks.Release`). Releasing another builder's claim is 403.
+    * **Beat** writes only the caller's `listener` row: a new one (stamped
+      with this token), one this token stamped, or one nobody holds (unstamped
+      and offline, or stamped by a revoked or expired token). Another token's
+      live row is 403 (`Barkpark.Tasks.Fleet`). A beat writes nothing else: no
+      task row, no event.
 
   ADDING A VERB: add its route key to `@verbs`. `tasks_scope_token_test.exs`
   reads `verbs/0` and fails until the test's own list says the same, so the
@@ -74,7 +90,9 @@ defmodule BarkparkWeb.Plugs.TasksScope do
     {:post, "/tasks/:doc_id/pulse", @ctrl, :pulse, :token_root},
     {:post, "/tasks/:doc_id/renew", @ctrl, :renew, :token_root},
     {:post, "/tasks/:doc_id/stamp", @ctrl, :stamp, :token_root},
-    {:post, "/tasks/:doc_id/close", @ctrl, :close, :token_root}
+    {:post, "/tasks/:doc_id/close", @ctrl, :close, :token_root},
+    {:post, "/tasks/:doc_id/release", @ctrl, :release, :token_root},
+    {:post, "/fleet/beat", @ctrl, :fleet_beat, :token_root}
   ]
 
   @close {:post, "/tasks/:doc_id/close", @ctrl, :close, :token_root}
@@ -92,6 +110,34 @@ defmodule BarkparkWeb.Plugs.TasksScope do
   @doc "The plugin route keys a `tasks` token may write through."
   @spec verbs() :: [PluginRouteGuard.route_key()]
   def verbs, do: @verbs
+
+  @doc """
+  The manifest commands a `tasks` token may call, as `{method, path_template}`
+  the way `Barkpark.Plugins.Capabilities` declares them: `verbs/0` under `/v1`.
+  The capabilities controller hands this to the manifest, so `bp` lists exactly
+  the verbs this module admits.
+  """
+  @spec manifest_routes() :: [{String.t(), String.t()}]
+  def manifest_routes do
+    for {verb, path, _ctrl, _action, :token_root} <- @verbs,
+        do: {verb |> Atom.to_string() |> String.upcase(), "/v1" <> path}
+  end
+
+  @doc """
+  The id of a `tasks` token on this request, or `nil` for any other caller.
+
+  Release and beat pass it down as the owner the write must belong to: a
+  `tasks` token releases only a claim it took, and beats only a listener row it
+  owns. `nil` leaves both verbs exactly as they were for read, write and admin
+  tokens.
+  """
+  @spec holder_token(Plug.Conn.t()) :: String.t() | nil
+  def holder_token(%Plug.Conn{assigns: assigns}) do
+    case assigns[:api_token] do
+      %ApiToken{id: id} = token when is_binary(id) -> if scoped?(token), do: id
+      _ -> nil
+    end
+  end
 
   @doc "The non-task writes a `tasks` token keeps, as `{method, path_info}`."
   @spec self_service() :: [{String.t(), [String.t()]}]
@@ -159,7 +205,7 @@ defmodule BarkparkWeb.Plugs.TasksScope do
 
     cond do
       off_surface?(conn, token) -> RequireToken.deny(conn, {:error, :forbidden})
-      closes_not_done?(conn, token) -> deny(conn, @close_message)
+      closes_not_done?(conn, token) -> refuse(conn, @close_message)
       true -> conn
     end
   end
@@ -172,7 +218,13 @@ defmodule BarkparkWeb.Plugs.TasksScope do
         "This is a builder token. It can move tasks through the API, but it cannot sign in to Studio."
       )
 
-  defp deny(conn, message) do
+  @doc """
+  The `tasks_scope` 403: the shared forbidden envelope with a plain message.
+  The clamp uses it for a close that is not `done`; `TasksController` uses it
+  when a `tasks` token releases or beats something that is not its own.
+  """
+  @spec refuse(Plug.Conn.t(), String.t()) :: Plug.Conn.t()
+  def refuse(conn, message) do
     env =
       {:error, :forbidden}
       |> Barkpark.Content.Errors.to_envelope(conn)
