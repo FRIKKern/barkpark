@@ -78,9 +78,9 @@ inv_scan() {
   rm -f "$raw.scan" "$raw.hit"
   return "$worst"
 }
-# inv_print RAW LABEL [strict] — RAW through the guard; LABEL is `section` or
-# `stderr`. With `strict` (a stderr only), a line holding a uuid or a 64-hex
-# run is withheld as well (reason `uuid`). Writes "<lines> <withheld>" to
+# inv_print RAW LABEL [strict|all] — RAW through the guard; LABEL is `section`
+# or `stderr`. With `strict` (a stderr only), a line holding a uuid or a 64-hex
+# run is withheld as well (reason `uuid`); with `all`, on stdout too. Writes "<lines> <withheld>" to
 # RAW.count. Reads the hit
 # files as line numbers only, and the .strip copy only for a CLEAN line
 # (no control character, so .strip == the raw line). It walks to the
@@ -102,7 +102,7 @@ inv_print() {
         if (i in u32) r = r ",b64url32"
         if (i in s40) r = r ",b64std40"
         if (i in tp) r = r ",tokenprefix"
-        if (strict == "strict" && label == "stderr" && (i in uu)) r = r ",uuid"
+        if ((strict == "all" || (strict == "strict" && label == "stderr")) && (i in uu)) r = r ",uuid"
         if (r == "") {
           print line[i]
           if (label == "section" && line[i] ~ /^== [0-9]\./) sec = substr(line[i], 4, 1)
@@ -120,7 +120,8 @@ inv_print() {
 # guerrilla-operator-inventory's tail does: both scanned first, a scan failure
 # withholds everything, stdout then stderr under its heading, and any withheld
 # line fails with a summary. `strict` also withholds a stderr line holding a
-# uuid or a 64-hex run. Exits with RC when nothing was withheld.
+# uuid or a 64-hex run; `all` withholds such a line on stdout as well (an arm
+# that prints no id at all). Exits with RC when nothing was withheld.
 inv_report() {
   local d="$1" rc="$2" strict="${3:-}" g=0 ge n_out w_out n_err w_err
   inv_scan "$d/out" || g=$?
@@ -129,7 +130,7 @@ inv_report() {
     echo "SECRET-GUARD: output withheld — the scan itself failed (grep exit $g); nothing printed, stdout or stderr"
     exit 1
   fi
-  inv_print "$d/out" section
+  inv_print "$d/out" section "$strict"
   read -r n_out w_out < "$d/out.count"
   if [ -s "$d/err" ]; then
     echo "== stderr (ssh and the remote body; line numbers count from 1 again) =="
@@ -143,6 +144,42 @@ inv_report() {
     exit 1
   fi
   exit "$rc"
+}
+# rsa_arm — guerrilla-revoke-stale-admin and its -plan twin (issue #36474),
+# ONE body; RSA_MODE (write|plan) is set by the arm, never by an input.
+#
+# Revokes the two stale non-system admin tokens the Executive decided on
+# (last used 2026-10-09 and 2026-10-13), on guerrilla, reached as
+# guerrilla-operator-inventory reaches it (runner --ssh--> guerrilla, pinned
+# host key). The rows are SELECTED ON THE BOX by
+# scripts/cp-ops-revoke-stale-admin.remote.sh — streamed over stdin and run by
+# `bash -c "$(cat)" rsa-plan|rsa-write`; the role word is a constant here, and
+# NO dispatch input reaches the box. That file's header has the selection, the
+# fail-closed rule (exactly 2 rows, else `refused:count=<n>`, nothing changed)
+# and the revoke path: Barkpark.Auth.revoke_token/2 in a one-shot boot of the
+# box's own app, never a raw UPDATE. Its ids never leave the box.
+#
+# OUTPUT: the remote stdout and stderr, captured apart, through the per-line
+# secret guard in STRICT-ALL mode (inv_report ... all): a line holding a uuid
+# or a 64-hex run is withheld on stdout as well as stderr, since this arm
+# prints no id at all — on top of the control-character, token-prefix,
+# 32-run and 40-run rules every guarded arm has.
+rsa_arm() {
+  RSA_DIR="$(mktemp -d)"
+  trap 'rm -rf "$RSA_DIR"' EXIT
+  rsa_rc=0
+  case "$RSA_MODE" in
+    plan)
+      # shellcheck disable=SC2016 # $(cat) must expand on guerrilla, not here
+      $SSH "root@${GUERRILLA_HOST}" 'bash -c "$(cat)" rsa-plan' \
+        < scripts/cp-ops-revoke-stale-admin.remote.sh > "$RSA_DIR/out" 2> "$RSA_DIR/err" || rsa_rc=$? ;;
+    write)
+      # shellcheck disable=SC2016 # $(cat) must expand on guerrilla, not here
+      $SSH "root@${GUERRILLA_HOST}" 'bash -c "$(cat)" rsa-write' \
+        < scripts/cp-ops-revoke-stale-admin.remote.sh > "$RSA_DIR/out" 2> "$RSA_DIR/err" || rsa_rc=$? ;;
+    *) echo "refused:mode"; exit 2 ;;
+  esac
+  inv_report "$RSA_DIR" "$rsa_rc" all
 }
 # oti_fleet_arm — fleet-list-cloud-admin-token and its -plan twin, ONE body;
 # OTI_MODE (write|plan) is set by the arm, never by an input.
@@ -929,6 +966,17 @@ case "$OP" in
       "") tm_refuse guerrilla-hop-failed ;;
       *) tm_refuse guerrilla-output-malformed ;;
     esac
+    ;;
+  guerrilla-revoke-stale-admin-plan)
+    # Read-only plan of the arm below (#36474): the same remote body in its
+    # `rsa-plan` role — the selection, the operator list, no write.
+    RSA_MODE="plan"
+    rsa_arm
+    ;;
+  guerrilla-revoke-stale-admin)
+    # Writes: see rsa_arm above.
+    RSA_MODE="write"
+    rsa_arm
     ;;
   fleet-list-cloud-admin-token)
     # Writes: see oti_fleet_arm above.

@@ -3,6 +3,7 @@ import { createRequire } from "node:module";
 import { execFileSync } from "node:child_process";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { assertBrowserAllowed } from "../paper-editor/hosts/no-browser.mjs";
 import { exitRig, skip, tally } from "../paper-editor/src/__rig.mjs";
 import { drills } from "../paper-editor/src/testing-ground/drills/index.mjs";
 import { barkparkFold } from "../paper-editor/src/testing-ground/barkpark-fold.mjs";
@@ -14,6 +15,7 @@ const REPO = join(dirname(fileURLToPath(import.meta.url)), "../../..");
 const ONLY = process.env.TG_ONLY;
 
 function playwright() {
+  assertBrowserAllowed();
   const candidates = [process.env.BP_PLAYWRIGHT_FROM].filter(Boolean);
   try {
     const common = execFileSync("git", ["rev-parse", "--path-format=absolute", "--git-common-dir"], { cwd: REPO, encoding: "utf8" }).trim();

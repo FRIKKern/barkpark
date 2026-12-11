@@ -23,6 +23,8 @@ on:
           - guerrilla-db-probe
           - guerrilla-operator-inventory
           - guerrilla-agent-health-token
+          - guerrilla-revoke-stale-admin-plan
+          - guerrilla-revoke-stale-admin
           - cloud-admin-token-match
           - cp-set-platform-admin-ids
           - fleet-bundle-import-inventory
