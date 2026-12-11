@@ -1396,7 +1396,7 @@ DISCOVERY_HEADER_RE='^<!-- doc-tier: (agent|human|cold) \| canonical-for: [A-Za-
 #   docs/decisions/0003-sync-tags.md
 #       3674B vs 900tok=3600B header, over by 74B (+2%)
 #
-# (c) FROZEN, tier question -- `doc-tier: human` -- 15 doc(s)
+# (c) FROZEN, tier question -- `doc-tier: human` -- 11 doc(s) (four docs/swarm rows left with the folder)
 #   A byte budget buys AGENT CONTEXT. That is exactly why `doc-tier: cold`
 #   is exempt above. `human` docs are read by people, not loaded by agents,
 #   so their header number governs a cost nobody pays -- the same argument,
@@ -1413,16 +1413,10 @@ DISCOVERY_HEADER_RE='^<!-- doc-tier: (agent|human|cold) \| canonical-for: [A-Za-
 #       13209B vs 2000tok=8000B header, over by 5209B (+65%)
 #   docs/ops/barkpark-cloud-go-live.md
 #       10564B vs 1900tok=7600B header, over by 2964B (+39%)
-#   docs/swarm/subscription-billing.md
-#       7317B vs 1200tok=4800B header, over by 2517B (+52%)
-#   docs/swarm/personal-access-tokens.md
-#       6925B vs 1200tok=4800B header, over by 2125B (+44%)
 #   docs/setup/personal-local.md
 #       5161B vs 800tok=3200B header, over by 1961B (+61%)
 #   docs/setup/CURSOR.md
 #       7572B vs 1600tok=6400B header, over by 1172B (+18%)
-#   docs/swarm/oban-substrate.md
-#       5931B vs 1200tok=4800B header, over by 1131B (+24%)
 #   docs/setup/REMOTE.md
 #       7443B vs 1600tok=6400B header, over by 1043B (+16%)
 #   docs/ops/github-sync.md
@@ -1431,8 +1425,6 @@ DISCOVERY_HEADER_RE='^<!-- doc-tier: (agent|human|cold) \| canonical-for: [A-Za-
 #       6290B vs 1400tok=5600B header, over by 690B (+12%)
 #   docs/ops/connectors-deploy.md
 #       10625B vs 2600tok=10400B header, over by 225B (+2%)
-#   docs/swarm/teams-invitations.md
-#       4937B vs 1200tok=4800B header, over by 137B (+3%)
 #   docs/studio/user-guide.md
 #       4872B vs 1200tok=4800B header, over by 72B (+2%)
 #
