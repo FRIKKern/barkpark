@@ -80,6 +80,12 @@ on:
       - "scripts/**"
   push:
     branches: [main]
+    # PUSH PATHS (2026-12-11, task "CI: required checks and path filters"):
+    # the pull_request list, which is this workflow's own inputs. No
+    # context here is required, so a main push that touches none of these owes
+    # no run; .github/main-push-workflows.txt reads this workflow as CONDITIONAL.
+    paths:
+      - "scripts/**"
   schedule:
     # Weekly. A latent class needs a loop that never stops, not a fast one.
     # Offset off the hour because GitHub queues cron under load — read this as

@@ -57,6 +57,14 @@ name: pipefail SIGPIPE scan
 on:
   push:
     branches: [main]
+    # PUSH PATHS (2026-12-11, task "CI: required checks and path filters"):
+    # the pull_request list, which is this workflow's own inputs. No
+    # context here is required, so a main push that touches none of these owes
+    # no run; .github/main-push-workflows.txt reads this workflow as CONDITIONAL.
+    paths:
+      - "scripts/**"
+      - ".github/**"
+      - "deploy/**"
   # ── `pull_request:` ARM RESTORED (2026-09-17, task-4f360efc26a428f5) ────────
   # It was removed on 2026-09-15 (task-dee226be3107a98b, the check-run-volume
   # row) on the argument that "a rise is a rise whichever side of the merge

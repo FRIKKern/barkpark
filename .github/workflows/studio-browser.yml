@@ -13,6 +13,19 @@ on:
       - "scripts/studio-desk-measure.mjs"
   push:
     branches: [main]
+    # PUSH PATHS (2026-12-11, task "CI: required checks and path filters"):
+    # the pull_request list, which is this workflow's own inputs. No
+    # context here is required, so a main push that touches none of these owes
+    # no run; .github/main-push-workflows.txt reads this workflow as CONDITIONAL.
+    paths:
+      - ".github/workflows/studio-browser.yml"
+      - ".tool-versions"
+      - "api/**"
+      - "js/.npmrc"
+      - "js/package.json"
+      - "js/pnpm-lock.yaml"
+      - "js/pnpm-workspace.yaml"
+      - "scripts/studio-desk-measure.mjs"
 
 permissions:
   contents: read
