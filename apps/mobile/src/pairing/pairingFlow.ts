@@ -59,6 +59,11 @@ export interface PairingHandle {
   /** Resolves with the ending. Never rejects. */
   outcome: Promise<PairingOutcome>
   cancel(): void
+  /** Stop collecting but KEEP the pairing for a later resumePairing: the
+   * screen went away without Cancel. Without this, the old loop would keep
+   * polling beside the resumed one and could collect the token for a screen
+   * that is gone. The outcome is `cancelled`. */
+  detach(): void
 }
 
 export type StartPairingResult =
@@ -172,6 +177,7 @@ export function resumePairing(opts: { client: PairingClient; pending: PendingPai
   const report = opts.onProgress ?? (() => {})
 
   let cancelled = false
+  let detached = false
   let signalCancel: () => void = () => {}
   const cancelPromise = new Promise<void>((resolve) => {
     signalCancel = resolve
@@ -230,7 +236,7 @@ export function resumePairing(opts: { client: PairingClient; pending: PendingPai
 
   const outcome = run().then(
     (o) => {
-      clearPendingPairing(pending.pairingId)
+      if (!(detached && o.kind === 'cancelled')) clearPendingPairing(pending.pairingId)
       return o
     },
     // run() only rejects on a bug (sleep or now throwing); never leave the
@@ -245,6 +251,11 @@ export function resumePairing(opts: { client: PairingClient; pending: PendingPai
     view: { server: pending.server, code: pending.code, deadline: pending.deadline },
     outcome,
     cancel() {
+      cancelled = true
+      signalCancel()
+    },
+    detach() {
+      detached = true
       cancelled = true
       signalCancel()
     },

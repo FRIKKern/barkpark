@@ -216,6 +216,25 @@ describe('endings', () => {
     expect(store.map.has(PENDING_PAIRING_KEY)).toBe(false)
   })
 
+  it('detach stops collecting but keeps the secret for a resume', async () => {
+    let release: () => void = () => {}
+    const handle = await startPairing({
+      client: client(),
+      server: SERVER,
+      deviceName: 'd',
+      random: seededRandom,
+      now,
+      sleep: () => new Promise<void>((resolve) => (release = resolve)),
+    })
+    if (handle.kind !== 'started') throw new Error('not started')
+    handle.handle.detach()
+    expect(await handle.handle.outcome).toEqual({ kind: 'cancelled' })
+    release()
+    await Promise.resolve()
+    expect(server.calls).toHaveLength(1) // no collect after detach
+    expect(loadPendingPairing(SERVER, now)?.pairingId).toBe('pairing-1')
+  })
+
   it('a cancelled flow that ends late does not drop the pairing started after it', async () => {
     const first = await startPairing({ client: client(), server: SERVER, deviceName: 'd', random: seededRandom, now, sleep: () => new Promise(() => {}) })
     if (first.kind !== 'started') throw new Error('not started')

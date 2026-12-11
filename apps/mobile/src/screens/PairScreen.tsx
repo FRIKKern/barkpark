@@ -164,8 +164,11 @@ export function PairScreen({
 
     return () => {
       alive = false
-      // Leaving the screen without Cancel (app backgrounded and torn down,
-      // parent re-keyed) keeps the pairing for a resume.
+      // Leaving the screen without Cancel (the activity destroyed while the
+      // JS runtime lives on, parent re-keyed) keeps the pairing for a resume,
+      // but stops this loop: the next mount resumes it, and two loops on one
+      // pairing could hand the token to the one nobody sees.
+      handleRef.current?.detach()
       handleRef.current = undefined
     }
   }, [server, host, attempt])

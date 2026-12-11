@@ -321,6 +321,16 @@ describe('pairing from the connected shell', () => {
       await press(second, 'Pair this phone with a code from Studio')
       expect(textOf(second)).toContain('ABCD-EF01')
       expect(server.calls.filter((c) => !c.path.endsWith('/collect'))).toHaveLength(1)
+
+      // Only the resumed loop polls: the first mount's loop stopped with it,
+      // so it cannot collect the token for a screen that is gone.
+      await advance(3000)
+      expect(collects()).toBe(1)
+      server.approve('ABCD-EF01')
+      await advance(3750)
+      expect(collects()).toBe(2)
+      expect(loadConfig().token).toBe('bpapp_minted_1')
+      expect(loadConfig().paired).toBe(true)
     } finally {
       await act(async () => second.unmount())
     }
