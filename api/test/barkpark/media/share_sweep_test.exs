@@ -87,7 +87,7 @@ defmodule Barkpark.Media.Storage.ShareSweepTest do
     draft!(ds, scope, "draft-only")
     assert {:ok, _} = Share.create("drafts.draft-only", ds, scope)
 
-    assert ShareSweep.plan(dataset: ds) == %{drifted: [], duplicated: []}
+    assert ShareSweep.plan(dataset: ds) == %{drifted: [], duplicated: [], unpublished: []}
     assert {:ok, %{reset: 0, skipped: 0, errors: []}} = ShareSweep.reset_drifted(dataset: ds)
   end
 

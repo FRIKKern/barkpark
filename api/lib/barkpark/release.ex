@@ -423,6 +423,7 @@ defmodule Barkpark.Release do
   The release twin of `mix barkpark.media.share_sweep` (#36425, item 3):
   `Barkpark.Media.Storage.ShareSweep.run/2` behind the one-shot boot. A dry
   run (the default) writes nothing; the report names folders, never tokens.
+  Run it bare first and read the report, then with `apply: true`.
 
       bin/barkpark eval 'Barkpark.Release.media_share_sweep()'
       bin/barkpark eval 'Barkpark.Release.media_share_sweep(dataset: "production")'
