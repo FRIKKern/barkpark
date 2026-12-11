@@ -8,6 +8,7 @@ defmodule BarkparkWeb.Studio.PairDeviceLiveTest do
   """
   use BarkparkWeb.ConnCase, async: false
 
+  import Barkpark.RateLimiterSandbox
   import Ecto.Query
   import Phoenix.LiveViewTest
   import Barkpark.AccountsFixtures, only: [register_user: 1]
@@ -22,12 +23,11 @@ defmodule BarkparkWeb.Studio.PairDeviceLiveTest do
   @password "correct-horse-battery"
   @secret String.duplicate("p", 40)
 
-  setup %{conn: conn} do
-    # The page meters lookups per IP, and every LiveView test connects from
-    # 127.0.0.1: start each test with that bucket full.
-    for {{:app_pairing, _, _} = key, _} <- :ets.tab2list(:barkpark_rate_limiter),
-        do: :ets.delete(:barkpark_rate_limiter, key)
+  # The page meters lookups per IP, and every LiveView test connects from
+  # 127.0.0.1: start each test with every bucket full.
+  setup :reset_rate_limiter!
 
+  setup %{conn: conn} do
     {:ok, ws} =
       Tenancy.create_workspace(%{
         slug: "pair-ui-#{System.unique_integer([:positive])}",

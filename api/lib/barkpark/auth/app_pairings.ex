@@ -121,7 +121,7 @@ defmodule Barkpark.Auth.AppPairings do
 
     with {:ok, name} <- clean_device_name(device_name),
          :ok <- valid_secret(secret),
-         :ok <- sweep(now),
+         {:ok, _swept} <- sweep(now),
          :ok <- below_pending_cap(now) do
       insert_pending(name, secret, Network.coarse(client_ip), now, 3)
     end
@@ -365,17 +365,19 @@ defmodule Barkpark.Auth.AppPairings do
     end
   end
 
+  # `{:ok, locked}`: how many rows this attempt locked, 0 or 1.
   defp fail_attempt(id) do
     from(p in AppPairing, where: p.id == ^id and p.status in ["pending", "approved"])
     |> Repo.update_all(inc: [failed_attempts: 1], set: [updated_at: now()])
 
-    from(p in AppPairing,
-      where:
-        p.id == ^id and p.failed_attempts >= ^@max_failed_attempts and p.status != "collected"
-    )
-    |> Repo.update_all(set: [status: "locked"])
+    {locked, _} =
+      from(p in AppPairing,
+        where:
+          p.id == ^id and p.failed_attempts >= ^@max_failed_attempts and p.status != "collected"
+      )
+      |> Repo.update_all(set: [status: "locked"])
 
-    :ok
+    {:ok, locked}
   end
 
   defp seated(uid, ws_id) do
@@ -419,10 +421,11 @@ defmodule Barkpark.Auth.AppPairings do
     })
   end
 
+  # `{:ok, swept}`: how many expired pairings the sweep deleted.
   defp sweep(now) do
     cutoff = DateTime.add(now, -@ttl_seconds, :second)
-    from(p in AppPairing, where: p.expires_at < ^cutoff) |> Repo.delete_all()
-    :ok
+    {swept, _} = from(p in AppPairing, where: p.expires_at < ^cutoff) |> Repo.delete_all()
+    {:ok, swept}
   end
 
   defp below_pending_cap(now) do

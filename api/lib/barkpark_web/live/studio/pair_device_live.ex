@@ -285,7 +285,13 @@ defmodule BarkparkWeb.Studio.PairDeviceLive do
       </.bp_section_header>
       <form id="pair-code-form" phx-submit="lookup">
         <.bp_field_row label={gettext("Pairing code")} for="pair-code" required>
-          <.bp_input id="pair-code" name="code" value="" autocomplete="off" placeholder="ABCD-EFGH" />
+          <.bp_input
+            id="pair-code"
+            name="code"
+            value=""
+            autocomplete="off"
+            placeholder={AppPairings.Code.display("ABCDEFGH")}
+          />
         </.bp_field_row>
         {render_error(assigns)}
         <button type="submit" class="btn btn-primary">{gettext("Continue")}</button>

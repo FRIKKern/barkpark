@@ -1286,6 +1286,7 @@
                   "not_found",
                   "override_requires_admin",
                   "owner_only",
+                  "pairing_expired",
                   "paper_exists",
                   "paper_not_in_scope",
                   "paper_rev_unreadable",
