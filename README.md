@@ -8,7 +8,7 @@
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/readme/milestones-dark.svg">
-  <img src="docs/readme/milestones-light.svg" width="760" alt="Server and GROQ, CLI and agents, and Studio Desk are the three working milestones. Live surfaces are in progress. Hosted Cloud and public alpha are next.">
+  <img src="docs/readme/milestones-light.svg" width="760" alt="Server and GROQ, CLI and agents, and Studio Desk are the three working milestones. Live surfaces are in progress. Hosted Cloud is next.">
 </picture>
 
 **Barkpark is an open-source content management system you can run offline on your laptop or share from your own server. Define your own content fields, edit together in Studio, and give your site and your agents access to the same content.**
@@ -80,7 +80,7 @@ const posts = await bp.docs('post').find() // After the blog starter seeds posts
 
 ## What works today, and what does not yet
 
-Barkpark is pre-alpha. Pin CLI releases with `BARKPARK_CLI_VERSION` if you need a repeatable install.
+To get the same install every time, pin the CLI release with `BARKPARK_CLI_VERSION`.
 
 | Area | Status |
 |---|---|
