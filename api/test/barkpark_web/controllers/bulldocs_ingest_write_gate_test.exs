@@ -354,8 +354,9 @@ defmodule BarkparkWeb.BulldocsIngestWriteGateTest do
         end
       end
 
-      # Plugins-off: the bulldocs plugin registers the paper schema a Paper write resolves its reader against
-      @tag :requires_plugins
+      # Plugins-off: sync resolves the Paper's reader against the paper schema the bulldocs plugin registers
+      if @action == :sync, do: @tag(:requires_plugins)
+
       test "a pinned token naming nothing writes in its own workspace", c do
         for mode <- modes(@action) do
           {slug, before, resp} = attempt(@action, mode, c.a.token, c.a)
@@ -365,8 +366,9 @@ defmodule BarkparkWeb.BulldocsIngestWriteGateTest do
         end
       end
 
-      # Plugins-off: the bulldocs plugin registers the paper schema a Paper write resolves its reader against
-      @tag :requires_plugins
+      # Plugins-off: sync resolves the Paper's reader against the paper schema the bulldocs plugin registers
+      if @action == :sync, do: @tag(:requires_plugins)
+
       test "a token with no home writes in its one seat: the default, or A", c do
         for mode <- modes(@action), seat <- [c.home, c.a] do
           {slug, before, resp} = attempt(@action, mode, homeless!([seat.ws]), seat)
@@ -417,8 +419,9 @@ defmodule BarkparkWeb.BulldocsIngestWriteGateTest do
         assert others in [[], [{c.a.ws.id, c.a.project.id}]], resp.resp_body
       end
 
-      # Plugins-off: the bulldocs plugin registers the paper schema a Paper write resolves its reader against
-      @tag :requires_plugins
+      # Plugins-off: sync resolves the Paper's reader against the paper schema the bulldocs plugin registers
+      if @action == :sync, do: @tag(:requires_plugins)
+
       test "a token seated only in A updates A's row, not the default's at the same slug", c do
         if :update in modes(@action) do
           slug = "write-gate-#{@action}-both-#{System.unique_integer([:positive])}"
