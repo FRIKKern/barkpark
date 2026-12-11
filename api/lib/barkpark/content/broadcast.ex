@@ -14,15 +14,15 @@ defmodule Barkpark.Content.Broadcast do
   never read state that may still roll back. The keys are part of the contract
   with the mutation spine (`Content.apply_mutations/2`, concern H), which calls
   `flush_deferred_broadcasts/0` on commit and `clear_deferred_broadcasts/0` on
-  rollback. The keys MUST stay byte-identical across modules:
+  rollback. The keys MUST stay byte-identical across modules. The two queues
+  are `Barkpark.ProcessQueue`s: the key holds an ETS reference, not the items,
+  so a batch's queued side effects stay out of the process dictionary
+  (gh-36594). Read and seed them through `ProcessQueue`, never `Process.get/1`.
+  A flush sends the items in the order they were queued.
 
-    * `:barkpark_deferred_broadcasts` — the `{topic, msg}` queue. It holds a
-      `Barkpark.ProcessQueue` (an ETS reference), not the list itself, so a
-      batch's broadcasts stay out of the process dictionary (gh-36594). The
-      flush sends them in the order they were queued.
-    * `:barkpark_deferred_webhooks` — list of
-      `{dataset, action, type, doc_id, document, event_id, opts}`, newest
-      first. It stays a plain list: tests read and seed it directly.
+    * `:barkpark_deferred_broadcasts` — the `{topic, msg}` queue.
+    * `:barkpark_deferred_webhooks` — the
+      `{dataset, action, type, doc_id, document, event_id, opts}` queue.
     * `:barkpark_deferred_owner` — a boolean OWNERSHIP claim, set by whoever
       promises to flush. See below.
 
@@ -501,11 +501,9 @@ defmodule Barkpark.Content.Broadcast do
         event_id: event_id
       })
 
-      queue = Process.get(:barkpark_deferred_webhooks, [])
-
-      Process.put(
+      ProcessQueue.push(
         :barkpark_deferred_webhooks,
-        [{dataset, action, type, doc_id, document, event_id, opts} | queue]
+        {dataset, action, type, doc_id, document, event_id, opts}
       )
     else
       Barkpark.Webhooks.Dispatcher.dispatch_async(
@@ -542,7 +540,7 @@ defmodule Barkpark.Content.Broadcast do
       Phoenix.PubSub.broadcast(Barkpark.PubSub, topic, msg)
     end)
 
-    webhook_queue = (Process.delete(:barkpark_deferred_webhooks) || []) |> Enum.reverse()
+    webhook_queue = ProcessQueue.take(:barkpark_deferred_webhooks)
 
     # POST-COMMIT, OUTSIDE THE REQUEST (task-6e2552cdeb223fa2). Each queued
     # webhook used to encode its payload and run the `active_webhooks_for`
@@ -663,7 +661,7 @@ defmodule Barkpark.Content.Broadcast do
   def clear_deferred_broadcasts do
     Process.delete(@deferred_owner_key)
     ProcessQueue.drop(:barkpark_deferred_broadcasts)
-    Process.delete(:barkpark_deferred_webhooks)
+    ProcessQueue.drop(:barkpark_deferred_webhooks)
     Process.delete(:barkpark_deferred_edge_upserts)
     :ok
   end
@@ -723,7 +721,7 @@ defmodule Barkpark.Content.Broadcast do
   @spec claim_deferred_queue() :: :ok
   def claim_deferred_queue do
     ProcessQueue.drop(:barkpark_deferred_broadcasts)
-    Process.put(:barkpark_deferred_webhooks, [])
+    ProcessQueue.drop(:barkpark_deferred_webhooks)
     Process.put(:barkpark_deferred_edge_upserts, [])
     Process.put(@deferred_owner_key, true)
     :ok

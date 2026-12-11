@@ -20,6 +20,21 @@ defmodule Barkpark.ProcessQueueTest do
     assert length(ProcessQueue.take(:pq_small)) == 100
   end
 
+  test "peek reads the items in push order and leaves them queued" do
+    assert ProcessQueue.peek(:pq_peek) == []
+    ProcessQueue.push(:pq_peek, :a)
+    ProcessQueue.push(:pq_peek, :b)
+
+    assert ProcessQueue.peek(:pq_peek) == [:a, :b]
+    assert ProcessQueue.take(:pq_peek) == [:a, :b]
+  end
+
+  test "no table exists until something is pushed" do
+    assert ProcessQueue.drop(:pq_lazy) == :ok
+    assert ProcessQueue.take(:pq_lazy) == []
+    assert Process.get(:pq_lazy) == nil
+  end
+
   test "drop discards the items and frees the table" do
     ProcessQueue.push(:pq_drop, :a)
     tid = Process.get(:pq_drop)

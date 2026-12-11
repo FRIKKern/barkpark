@@ -3,8 +3,8 @@ defmodule Barkpark.ProcessQueue do
   An append-only queue owned by the calling process, held OUTSIDE its process
   dictionary (gh-36594).
 
-  A batch queues its post-commit side effects (broadcasts, flushed audit
-  events) until it commits. Kept as a list in the process dictionary, that list
+  A batch queues its post-commit side effects (broadcasts, webhooks, flushed
+  audit events) until it commits. Kept as a list in the process dictionary, that list
   grows with the batch: about 4.8 MB for 500 deletes. Anything that reads the
   whole dictionary then copies all of it. Oban does exactly that on every
   insert outside `testing: :disabled` (`Oban.Config.get_engine/1` calls
@@ -13,8 +13,13 @@ defmodule Barkpark.ProcessQueue do
 
   Here the items live in a private ETS table owned by the calling process. The
   dictionary holds one small value under the queue's key: the table's
-  reference. Items come back in push order. The table goes away when the queue
-  is taken or dropped, or when its process exits.
+  reference. Items come back in push order.
+
+  The table is created on the first `push/2`, so a process that queues nothing
+  never makes one. It is deleted by `take/1` or `drop/1`, which the queue's
+  owner calls when its batch commits or rolls back, and in any case when the
+  process exits. A long-lived process therefore holds no table between
+  batches.
 
   Only the owning process can use its queues: the table is `:private`, the same
   reach the process dictionary had.
@@ -38,6 +43,18 @@ defmodule Barkpark.ProcessQueue do
 
       _ ->
         []
+    end
+  end
+
+  @doc """
+  The items under `key` in push order, leaving the queue as it is. For
+  inspection and tests; a flush uses `take/1`.
+  """
+  @spec peek(term()) :: [term()]
+  def peek(key) do
+    case Process.get(key) do
+      tid when is_reference(tid) -> for {_seq, item} <- :ets.tab2list(tid), do: item
+      _ -> []
     end
   end
 
