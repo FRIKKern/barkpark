@@ -110,10 +110,12 @@
 //
 //  --self-test IS THE MUTATION PROOF. It boots a local zero-dependency fixture
 //  server (node:http plus a hand-rolled RFC-6455 websocket — no `ws` package)
-//  serving THREE sites from one process:
+//  serving FOUR sites from one process:
 //    · /good/  — a healthy miniature of the finder: search input, result rows,
 //                a live socket that answers a `query` frame with count > 0, a
 //                detail page with a non-empty .bp-paper-surface, real 404s.
+//    · /next/  — /good/ in the Next edition's graph shape: no #bp-graph-slot,
+//                the [data-bp-graph-mount] pane mounts straight into the page.
 //    · /rot/   — the SAME page carrying the shipped defects: the red
 //                [data-search-error] failure banner, zero result rows, and a
 //                soft-404 that streams 200.
@@ -126,7 +128,7 @@
 //  EVERY width (the real D79 waterfall — its phone arm reds with a byte count),
 //  and /rot/ has no graph at ANY width (its phone arm is trivially green and the
 //  DESKTOP arm reds — the false seal, caught).
-//  The self-test asserts the harness reports ALL PASS on /good/ AND the exact
+//  The self-test asserts the harness reports ALL PASS on /good/ and /next/ AND the exact
 //  expected FAIL/PENDING pattern on /rot/ and /mute/. A check whose red has
 //  never been demonstrated is not a check — so the red is demonstrated on every
 //  single run, offline, with no network and no deployed site.
@@ -208,7 +210,9 @@ const USAGE = `journey-smoke — browser proof of the search-starter journey
   --url <base>    the deployed site root, e.g. https://host/sites/search-ember/
   --strict        exit 1 unless every beat PASSED (report mode always exits 0)
   --self-test     run the six beats against local fixtures: a healthy site
-                  (expect all PASS) and two rotten ones (expect the FAILs)
+                  (expect all PASS), the same site in the Next edition's
+                  graph shape (expect all PASS) and two rotten ones
+                  (expect the FAILs)
   --query <q>     the query typed in the TYPE/ENGINE beats (default "search")
   --engine <e>    the explicit engine for the ENGINE beat (default "postgres")
   --json          emit a machine-readable result object after the report
@@ -611,18 +615,24 @@ const RESULT_SIGNATURE =
 // it. A cap that were too short would red the desktop arm, not silently green
 // the phone one.
 const GRAPH_ASSET = /bp-graph\.js|graph\.json/;
-const GRAPH_SLOT = "bp-graph-slot";
+// SELECTOR-AGNOSTIC, the same marker templates/astro-search-starter's
+// render-smoke.mjs and templates/search-starter's graph-smoke.mjs key on. Both
+// flagship editions put `data-bp-graph-mount` on the graph's canvas host, and
+// it is in the DOM iff the graph subtree rendered. This beat used to count the
+// children of `#bp-graph-slot`, which only the ASTRO edition has: the Next
+// edition mounts GraphView directly. The deployed demo is the Next edition, so
+// the desktop arm read "no slot" (-1) on a page whose graph had mounted, and
+// PHONE went red every night (issue #36524, runs 47901851435 … 48666339728).
+const GRAPH_MOUNT = "[data-bp-graph-mount]";
 const PHONE_VIEWPORT = { width: 390, height: 844, mobile: true, scale: 3 };
 const DESKTOP_VIEWPORT = { width: 1440, height: 900, mobile: false, scale: 1 };
 const GRAPH_SETTLE_CAP = 8000; // the renderer's mount effect has this long to fire
 
-/** How many elements the graph slot is carrying — the STRUCTURAL half of the
- *  claim. Zero requests could in principle be a cache; an unmounted pane cannot
- *  be. -1 means the page has no slot at all (a document page, or a landing whose
- *  graph has been removed outright). */
-const SLOT_CHILDREN =
-  `(function(){var s=document.getElementById(${JSON.stringify(GRAPH_SLOT)});` +
-  `return s?s.children.length:-1;})()`;
+/** How many graph mounts the page carries — the STRUCTURAL half of the claim.
+ *  Zero requests could in principle be a cache; an unmounted pane cannot be.
+ *  0 means no graph subtree rendered: a phone-width page that gated its mount,
+ *  a document page, or a landing whose graph is dead. */
+const GRAPH_MOUNTS = `document.querySelectorAll(${JSON.stringify(GRAPH_MOUNT)}).length`;
 const MD_MATCHES = `window.matchMedia("(min-width: 768px)").matches`;
 
 /** Wire bytes when CDP reported them, else the server's declared
@@ -643,7 +653,7 @@ async function phoneBeat(cdp, base, ledger) {
   await sleep(1200); // let the fetched renderer actually mount the pane
   const deskGraph = desk.requestsMatching(GRAPH_ASSET);
   const deskRenderer = desk.requestsMatching(/bp-graph\.js/);
-  const deskSlot = await desk.evaluate(SLOT_CHILDREN);
+  const deskMounts = await desk.evaluate(GRAPH_MOUNTS);
   const deskMd = await desk.evaluate(MD_MATCHES);
 
   // ── PHONE ARM ─────────────────────────────────────────────────────────────
@@ -652,7 +662,7 @@ async function phoneBeat(cdp, base, ledger) {
   await phone.goto(base);
   await sleep(GRAPH_SETTLE_CAP + 1200); // the FULL cap the desktop arm just validated
   const phoneGraph = phone.requestsMatching(GRAPH_ASSET);
-  const phoneSlot = await phone.evaluate(SLOT_CHILDREN);
+  const phoneMounts = await phone.evaluate(GRAPH_MOUNTS);
   const phoneMd = await phone.evaluate(MD_MATCHES);
   const phoneBytes = bytes(phoneGraph);
 
@@ -669,12 +679,10 @@ async function phoneBeat(cdp, base, ledger) {
     ),
     check(
       "390x844 · the graph pane is not mounted",
-      phoneSlot === 0 || phoneSlot === -1 ? PASS : FAIL,
-      phoneSlot === -1
-        ? "no #bp-graph-slot on this page at all"
-        : phoneSlot === 0
-          ? "#bp-graph-slot is empty — the subtree never rendered, so its effects never ran"
-          : `#bp-graph-slot has ${phoneSlot} child(ren) — the pane MOUNTED into a hidden element`,
+      phoneMounts === 0 ? PASS : FAIL,
+      phoneMounts === 0
+        ? `no ${GRAPH_MOUNT} in the DOM — the subtree never rendered, so its effects never ran`
+        : `${phoneMounts} ${GRAPH_MOUNT} in the DOM — the pane MOUNTED at a width that never shows it`,
     ),
     // THE CONTROL. Without these two the beat is satisfied by a dead graph.
     check(
@@ -686,8 +694,10 @@ async function phoneBeat(cdp, base, ledger) {
     ),
     check(
       "1440x900 · the graph pane mounts",
-      deskSlot > 0 ? PASS : FAIL,
-      deskSlot > 0 ? `#bp-graph-slot has ${deskSlot} child(ren)` : `slotChildren=${deskSlot}`,
+      deskMounts > 0 ? PASS : FAIL,
+      deskMounts > 0
+        ? `${deskMounts} ${GRAPH_MOUNT} in the DOM`
+        : `no ${GRAPH_MOUNT} in the DOM — the renderer was not mounted at desktop width`,
     ),
     check(
       "the two arms really were different viewports",
@@ -953,17 +963,25 @@ function fixtureFinderPage({ mode, base }) {
   //   · `rot`   has NO graph at any width. A phone-only assertion passes this
   //             site green — which is exactly the false seal the desktop arm
   //             exists to catch.
+  // `next` is healthy and shaped like the NEXT edition, the one deployed as the
+  // live demo: no `#bp-graph-slot` at all, the mount goes straight into the
+  // page. A beat keyed on the Astro slot reds this healthy site, which is the
+  // nightly false red of issue #36524.
+  const slot =
+    mode === "next"
+      ? ""
+      : `<div id="bp-graph-slot" style="display:none"></div>
+      <style>@media (min-width: 768px){#bp-graph-slot{display:block !important}}</style>`;
   const graph =
     rotten
       ? ""
-      : `<div id="bp-graph-slot" style="display:none"></div>
-      <style>@media (min-width: 768px){#bp-graph-slot{display:block !important}}</style>
+      : `${slot}
       <script>
         function mountGraph() {
-          var slot = document.getElementById("bp-graph-slot");
+          var host = document.getElementById("bp-graph-slot") || document.body;
           var pane = document.createElement("div");
-          pane.setAttribute("data-graph-pane", "");
-          slot.appendChild(pane);
+          pane.setAttribute("data-bp-graph-mount", "");
+          host.appendChild(pane);
           var s = document.createElement("script");
           s.src = "${base}bp-graph.js";
           document.head.appendChild(s);
@@ -1019,7 +1037,7 @@ function startFixture() {
     const send = (code, body, type = "text/html; charset=utf-8") =>
       res.writeHead(code, { "content-type": type, "cache-control": "no-store" }).end(body);
 
-    for (const mode of ["good", "rot", "mute"]) {
+    for (const mode of ["good", "next", "rot", "mute"]) {
       const prefix = `/${mode}/`;
       if (!p.startsWith(prefix)) continue;
       const rest = p.slice(prefix.length);
@@ -1246,12 +1264,16 @@ async function smokeOne(cdp, base, opts) {
 }
 
 // ── --self-test: green on a healthy fixture, RED on the rotten one ───────────
-// THREE fixtures, because a smoke test is only worth its RED. `good` proves the
-// green is reachable; `rot` proves the three shipped defects are caught; `mute`
+// FOUR fixtures, because a smoke test is only worth its RED. `good` proves the
+// green is reachable; `next` proves it is reachable on the Next edition's graph
+// shape too; `rot` proves the three shipped defects are caught; `mute`
 // proves the one defect a DOM-only harness is blind to — a finder that lands,
 // types and re-renders perfectly over a DEAD socket.
 const SELF_TEST_EXPECT = {
   good: { LAND: PASS, TYPE: PASS, CLICK: PASS, E404: PASS, ENGINE: PASS, PHONE: PASS },
+  // next is good in the Next edition's shape (no #bp-graph-slot). All PASS
+  // proves BEAT 6 reads the cross-edition mount marker, not the Astro slot.
+  next: { LAND: PASS, TYPE: PASS, CLICK: PASS, E404: PASS, ENGINE: PASS, PHONE: PASS },
   // rot has no graph at ANY width → the DESKTOP arm of BEAT 6 reds. This is the
   // false-seal demonstration: rot's phone arm is perfectly green (it requests
   // nothing, because there is nothing), and the beat still refuses it.
@@ -1345,7 +1367,7 @@ async function selfTest(opts) {
     return 1;
   }
   process.stdout.write(
-    `\nSELF-TEST PASS — six beats green on /good/, the shipped defects caught on /rot/ (banner +\n` +
+    `\nSELF-TEST PASS — six beats green on /good/ and on /next/ (no #bp-graph-slot), the shipped defects caught on /rot/ (banner +\n` +
       `  zero rows + soft-404), and the DOM-blind defects caught on /mute/ (lands, types, re-renders\n` +
       `  perfectly over a DEAD socket → TYPE and ENGINE red; ships the graph renderer to a 390px\n` +
       `  viewport whose pane is display:none → PHONE red, with the wasted bytes named). BEAT 6's\n` +

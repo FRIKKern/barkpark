@@ -3197,7 +3197,7 @@ defmodule BarkparkWeb.TasksController.Params do
       "on the record. Send merge-gated=<why this stamp is the lead's to make> (bp: " <>
       "--merge-gated \"PR #17107 merged to main as <sha>\"). The reason is persisted beside the stamp " <>
       "at content.merge_gate_autostamp.stamp_overrides[].reason, on the same write as the flip — " <>
-      "the shape close_override.* already uses. It is still an ASSERTION and not a permission."
+      "the shape close_override.* already uses. It needs a token with the admin permission."
   end
 
   @doc """
