@@ -79,6 +79,55 @@ defmodule Barkpark.Media.Storage.ShareSweep do
     {:ok, stats}
   end
 
+  @doc """
+  Prints the report and, with `apply: true`, resets the drifted drafts.
+
+  The one door behind `mix barkpark.media.share_sweep` and
+  `Barkpark.Release.media_share_sweep/1`. `puts` takes each output line.
+  Returns the plan and the reset stats (`nil` on a report-only run).
+  """
+  @spec run(keyword(), (String.t() -> any())) :: %{
+          plan: %{drifted: [drifted()], duplicated: [duplicated()]},
+          stats: %{reset: non_neg_integer(), skipped: non_neg_integer(), errors: [term()]} | nil
+        }
+  def run(opts \\ [], puts \\ &IO.puts/1) do
+    scope = Keyword.take(opts, [:dataset])
+    plan = plan(scope)
+    live = Enum.count(plan.drifted, & &1.live)
+
+    puts.("""
+    drifted      #{length(plan.drifted)}   (draft link differs from the published link; #{live} with a live old token)
+    duplicated   #{length(plan.duplicated)}   (one token on more than one folder; resolve refuses it)
+    """)
+
+    Enum.each(plan.drifted, fn row ->
+      puts.(
+        "  drifted    #{row.dataset} #{row.workspace_id || "-"} #{row.project_id || "-"} " <>
+          "#{row.doc_id} #{row.kind}#{if row.live, do: " live", else: ""}"
+      )
+    end)
+
+    Enum.each(plan.duplicated, fn %{dataset: ds, folders: folders} ->
+      names = Enum.map_join(folders, ", ", &"#{&1.workspace_id || "-"}/#{&1.doc_id}")
+      puts.("  duplicated #{ds} #{names}")
+    end)
+
+    if Keyword.get(opts, :apply, false) do
+      {:ok, stats} = reset_drifted(scope)
+
+      puts.("""
+      reset        #{stats.reset}
+      skipped      #{stats.skipped}   (changed since the report)
+      errors       #{length(stats.errors)}
+      """)
+
+      %{plan: plan, stats: stats}
+    else
+      puts.("Report only: nothing was written. Re-run with --apply to reset.")
+      %{plan: plan, stats: nil}
+    end
+  end
+
   # A changeset would carry the folder content, share token included.
   defp safe(%Ecto.Changeset{errors: errors}), do: {:invalid, Keyword.keys(errors)}
   defp safe(reason), do: reason

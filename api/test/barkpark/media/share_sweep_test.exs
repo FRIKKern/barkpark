@@ -14,7 +14,7 @@ defmodule Barkpark.Media.Storage.ShareSweepTest do
   alias Barkpark.BootModeSandbox
   alias Barkpark.Content
   alias Barkpark.Media.Storage.{Share, ShareSweep}
-  alias Barkpark.Repo
+  alias Barkpark.{Release, Repo}
   alias Mix.Tasks.Barkpark.Media.ShareSweep, as: SweepTask
 
   @type_name "mediaCollection"
@@ -133,6 +133,31 @@ defmodule Barkpark.Media.Storage.ShareSweepTest do
     assert applied =~ "reset        1"
     assert {:error, :not_found} = Share.resolve(old, ds)
   end
+
+  test "Barkpark.Release.media_share_sweep runs the same sweep where mix is absent",
+       %{ds: ds, scope: scope} do
+    folder!(ds, scope, "release")
+    assert {:ok, %{token: old}} = Share.create("release", ds, scope)
+    old_link = link("release", ds)
+    draft!(ds, scope, "release")
+    assert {:ok, _} = Share.create("release", ds, scope)
+    plant_draft_link!(ds, "release", old_link)
+
+    report = capture_io(fn -> send(self(), release_sweep(dataset: ds)) end)
+    assert_received %{plan: %{drifted: [%{doc_id: "release", live: true}]}, stats: nil}
+    assert report =~ "Report only"
+    refute report =~ old
+    assert {:ok, %{doc_id: "drafts.release"}} = Share.resolve(old, ds)
+
+    applied = capture_io(fn -> send(self(), release_sweep(dataset: ds, apply: true)) end)
+    assert_received %{stats: %{reset: 1, skipped: 0, errors: []}}
+    assert applied =~ "reset        1"
+    refute applied =~ old
+    assert {:error, :not_found} = Share.resolve(old, ds)
+  end
+
+  # The test repo is already running, so the one-shot boot is a no-op.
+  defp release_sweep(opts), do: Release.media_share_sweep([boot: fn -> :ok end] ++ opts)
 
   defp run_task(argv) do
     prev = Mix.shell()

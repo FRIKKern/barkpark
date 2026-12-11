@@ -12,6 +12,9 @@ defmodule Mix.Tasks.Barkpark.Media.ShareSweep do
   `--apply` copies the published link onto each drifted draft. Folders whose
   token is on more than one folder are reported only; their owner rotates the
   link. The report names folders, never tokens.
+
+  A release has no mix; run the same sweep there with
+  `bin/barkpark eval 'Barkpark.Release.media_share_sweep()'` (add `apply: true`).
   """
   @shortdoc "Report (default) or reset drafts whose share link drifted"
 
@@ -29,42 +32,13 @@ defmodule Mix.Tasks.Barkpark.Media.ShareSweep do
     {opts, _argv, invalid} = OptionParser.parse(args, strict: @switches)
     if invalid != [], do: Mix.raise("Unknown arguments: #{inspect(invalid)}")
 
-    scope = Keyword.take(opts, [:dataset])
-    plan = ShareSweep.plan(scope)
-    live = Enum.count(plan.drifted, & &1.live)
-
-    Mix.shell().info("""
-    drifted      #{length(plan.drifted)}   (draft link differs from the published link; #{live} with a live old token)
-    duplicated   #{length(plan.duplicated)}   (one token on more than one folder; resolve refuses it)
-    """)
-
-    Enum.each(plan.drifted, fn row ->
-      Mix.shell().info(
-        "  drifted    #{row.dataset} #{row.workspace_id || "-"} #{row.project_id || "-"} " <>
-          "#{row.doc_id} #{row.kind}#{if row.live, do: " live", else: ""}"
-      )
-    end)
-
-    Enum.each(plan.duplicated, fn %{dataset: ds, folders: folders} ->
-      names = Enum.map_join(folders, ", ", &"#{&1.workspace_id || "-"}/#{&1.doc_id}")
-      Mix.shell().info("  duplicated #{ds} #{names}")
-    end)
-
-    if Keyword.get(opts, :apply, false) do
-      {:ok, stats} = ShareSweep.reset_drifted(scope)
-
-      Mix.shell().info("""
-      reset        #{stats.reset}
-      skipped      #{stats.skipped}   (changed since the report)
-      errors       #{length(stats.errors)}
-      """)
-
-      if stats.errors != [] do
-        Mix.shell().error(inspect(stats.errors, pretty: true))
+    case ShareSweep.run(opts, &Mix.shell().info/1) do
+      %{stats: %{errors: [_ | _] = errors}} ->
+        Mix.shell().error(inspect(errors, pretty: true))
         exit({:shutdown, 1})
-      end
-    else
-      Mix.shell().info("Report only: nothing was written. Re-run with --apply to reset.")
+
+      _ ->
+        :ok
     end
   end
 end

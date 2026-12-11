@@ -420,6 +420,32 @@ defmodule Barkpark.Release do
   end
 
   @doc """
+  The release twin of `mix barkpark.media.share_sweep` (#36425, item 3):
+  `Barkpark.Media.Storage.ShareSweep.run/2` behind the one-shot boot. A dry
+  run (the default) writes nothing; the report names folders, never tokens.
+
+      bin/barkpark eval 'Barkpark.Release.media_share_sweep()'
+      bin/barkpark eval 'Barkpark.Release.media_share_sweep(dataset: "production")'
+      bin/barkpark eval 'Barkpark.Release.media_share_sweep(apply: true)'
+  """
+  def media_share_sweep(opts \\ []) do
+    {boot, opts} = Keyword.pop(opts, :boot, &Barkpark.OneShot.boot!/0)
+    boot.()
+
+    result = Barkpark.Media.Storage.ShareSweep.run(opts)
+
+    case result do
+      %{stats: %{errors: [_ | _] = errors}} ->
+        IO.puts("errors: " <> inspect(errors, pretty: true))
+
+      _ ->
+        :ok
+    end
+
+    result
+  end
+
+  @doc """
   The reviewed data step for pds-bl-stray-keys-on-acceptance-criteria:
   `Barkpark.Tasks.StrayCriterionKeys.run/1` behind the one-shot boot.
 
