@@ -189,12 +189,12 @@ export function cover(groups, names, perJob = PER_JOB) {
 
 const toMatrix = (groups) => groups.map((g) => ({ group: g.group, of: g.of, parts: g.parts.join(',') }))
 
-const INPUT_DIRS = [
+export const INPUT_DIRS = [
   'api/priv/barkui/',
   ...['parts', 'build', 'check', 'sdk', 'react', 'css', 'base-sheet', 'fonts']
     .map((dir) => `js/packages/barkui/${dir}/`),
 ]
-const INPUT_FILES = new Set([
+export const INPUT_FILES = new Set([
   // The field-frame preflight imports these to read painted contrast and surface depths.
   'design/derive.mjs',
   'design/emit/barkui-states.mjs',
