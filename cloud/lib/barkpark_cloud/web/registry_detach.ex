@@ -6,38 +6,31 @@ defmodule BarkparkCloud.Web.RegistryDetach do
 
   alias BarkparkCloud.{Accounts, Events, Registry, Repo}
   alias BarkparkCloud.Registry.Barkpark
-  alias BarkparkCloud.Web.Auth
 
   def call(conn) do
-    conn = Auth.require_platform_operator(conn, [])
+    force_live = fetch_query_params(conn).query_params["force_live"] == "true"
 
-    if conn.halted do
-      conn
-    else
-      force_live = fetch_query_params(conn).query_params["force_live"] == "true"
+    case detach(conn.path_params["id"], conn.assigns.current_user.id, force_live) do
+      {:ok, bp} ->
+        Events.broadcast(bp.team_id, "fleet")
+        Events.broadcast(bp.team_id, "audit")
+        json(conn, 200, %{ok: true, status: "removed"})
 
-      case detach(conn.path_params["id"], conn.assigns.current_user.id, force_live) do
-        {:ok, bp} ->
-          Events.broadcast(bp.team_id, "fleet")
-          Events.broadcast(bp.team_id, "audit")
-          json(conn, 200, %{ok: true, status: "removed"})
+      {:error, :not_found} ->
+        json(conn, 404, %{error: "not_found"})
 
-        {:error, :not_found} ->
-          json(conn, 404, %{error: "not_found"})
+      {:error, :live_heartbeat} ->
+        json(conn, 409, %{
+          error: "live_heartbeat",
+          detail:
+            "This instance reported a heartbeat in the last 24 hours. Use --force-live to detach it."
+        })
 
-        {:error, :live_heartbeat} ->
-          json(conn, 409, %{
-            error: "live_heartbeat",
-            detail:
-              "This instance reported a heartbeat in the last 24 hours. Use --force-live to detach it."
-          })
+      {:error, :job_in_progress} ->
+        json(conn, 409, %{error: "job_in_progress"})
 
-        {:error, :job_in_progress} ->
-          json(conn, 409, %{error: "job_in_progress"})
-
-        {:error, %Ecto.Changeset{}} ->
-          json(conn, 422, %{error: "invalid"})
-      end
+      {:error, %Ecto.Changeset{}} ->
+        json(conn, 422, %{error: "invalid"})
     end
   end
 

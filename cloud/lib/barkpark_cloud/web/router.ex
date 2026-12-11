@@ -5602,7 +5602,8 @@ defmodule BarkparkCloud.Web.Router do
   end
 
   delete "/v1/operator/barkparks/:id/registry" do
-    BarkparkCloud.Web.RegistryDetach.call(conn)
+    conn = Auth.require_platform_operator(conn, [])
+    if conn.halted, do: conn, else: BarkparkCloud.Web.RegistryDetach.call(conn)
   end
 
   # POST /v1/operator/barkparks/:id/enable-apply → 202 {job_id} — re-run the
