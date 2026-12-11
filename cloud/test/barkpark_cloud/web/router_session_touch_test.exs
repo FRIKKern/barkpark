@@ -38,8 +38,8 @@ defmodule BarkparkCloud.Web.RouterSessionTouchTest do
   @password "correct-horse-battery"
 
   setup do
-    prior = Application.get_env(:barkpark_cloud, :platform_admin_emails, [])
-    on_exit(fn -> Application.put_env(:barkpark_cloud, :platform_admin_emails, prior) end)
+    prior = Application.get_env(:barkpark_cloud, :platform_admin_user_ids, [])
+    on_exit(fn -> Application.put_env(:barkpark_cloud, :platform_admin_user_ids, prior) end)
     :ok
   end
 
@@ -90,7 +90,7 @@ defmodule BarkparkCloud.Web.RouterSessionTouchTest do
 
       # Somebody ELSE is the operator, so this session authenticates and is then
       # refused — the exact shape the console lied about.
-      Application.put_env(:barkpark_cloud, :platform_admin_emails, ["someone-else@example.com"])
+      Application.put_env(:barkpark_cloud, :platform_admin_user_ids, [Ecto.UUID.generate()])
 
       # Idle for an hour: 60x any throttle window, so a throttle at the write
       # site would happily fire here. Only the status gate can hold this.

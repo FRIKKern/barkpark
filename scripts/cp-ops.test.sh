@@ -42,7 +42,11 @@
 #   G  cp-set-platform-admin-ids: the one env line on a fixture control plane,
 #      added / unchanged / replaced, everything else byte-identical, a backup;
 #      refusals; the guard; a canary id that never prints.
-#   I  every scripts/cp-ops-fleet-*.remote.sh dials boxes with the CP root's
+#   I  fleet-operator-route-usage (gh-36502): the real arm end to end on two
+#      fixture boxes: per-token operator requests where the journal can
+#      attribute them, `unknown` where it cannot, tenancy counts, the two
+#      fixed ids only, read-only, no token, hash or id anywhere.
+#   J  every scripts/cp-ops-fleet-*.remote.sh dials boxes with the CP root's
 #      persistent known_hosts and UpdateHostKeys=no, never a temp-dir
 #      known_hosts (static, with a control).
 #
@@ -153,7 +157,8 @@ for a in "$@"; do printf -- '--- argv[%d]\n%s\n' "$i" "$a" >&3; i=$((i + 1)); do
 in=$(mktemp); cat > "$in"
 known=""
 for f in deploy/site-runtime-install.sh scripts/cp-ops-operator-inventory.remote.sh \
-         scripts/cp-ops-fleet-bundle-import.remote.sh scripts/cp-ops-fleet-operator-token-ids.remote.sh; do
+         scripts/cp-ops-fleet-bundle-import.remote.sh scripts/cp-ops-fleet-operator-token-ids.remote.sh \
+         scripts/cp-ops-fleet-route-usage.remote.sh; do
   if [ -s "$in" ] && cmp -s "$in" "$f"; then known="$f"; break; fi
 done
 if [ -n "$known" ]; then
@@ -280,6 +285,7 @@ all_cases() {
   run_case guerrilla-logs-grep/empty guerrilla-logs-grep
   run_case guerrilla-db-probe/ok guerrilla-db-probe NEEDLE='$(ignored)'
   run_case guerrilla-operator-inventory/ok guerrilla-operator-inventory NEEDLE='$(ignored)' UNIT='x;id'
+  run_case guerrilla-agent-health-token/ok guerrilla-agent-health-token NEEDLE='$(ignored)' UNIT='x;id'
   run_case cloud-admin-token-match/yes cloud-admin-token-match NEEDLE='$(ignored)' UNIT='x;id'
   run_case cloud-admin-token-match/no cloud-admin-token-match CP_OPS_STUB_G_OUT=no
   run_case cloud-admin-token-match/cp-uppercase-hash cloud-admin-token-match \
@@ -313,6 +319,8 @@ all_cases() {
   run_case fleet-list-cloud-admin-token/ok fleet-list-cloud-admin-token NEEDLE='$(ignored)' BOX_IP='10.0.0.7;id' UNIT='x;id'
   run_case fleet-list-cloud-admin-token/guerrilla-refused fleet-list-cloud-admin-token CP_OPS_STUB_OTI_G=refused:no-unique-row CP_OPS_STUB_OTI_GO=2
   run_case fleet-list-cloud-admin-token-plan/ok fleet-list-cloud-admin-token-plan NEEDLE='$(ignored)' BOX_IP='10.0.0.7;id' UNIT='x;id' CP_OPS_STUB_OTI_GO=3
+  run_case fleet-operator-route-usage/ok fleet-operator-route-usage NEEDLE='$(ignored)' BOX_IP='10.0.0.7;id' UNIT='x;id' \
+    'CP_OPS_STUB_EMIT_ESC=instance=e587de28-2071-4844-82cb-8f3a35dd933b workspaces=3 owner_users=2 operator_route_requests_14d_box=6 tokens=2 journal_oldest=2026-11-01\ntoken=t1 operator_requests_14d=3\ntoken=t2 operator_requests_14d=0\nboxes=1 boxes_unknown=0 tokens=2 token_counts_unknown=0 box_operator_requests=6 box_operator_unknown=0'
   run_case unknown-op nope
 }
 
@@ -389,6 +397,26 @@ for op in $(choice_list "$WORKFLOW"); do
   fi
 done
 [ "$FAILS" -gt 0 ] || pass "C  every choice option has a case that reaches ssh"
+# The health mint runs under umask 077 (gh-36474 R2): write_private opens its
+# temp file before it chmods it 0600. Read off the golden case's remote body,
+# with a control that the same body without the line reds.
+umask_before_mint() {
+  awk '/^=== case guerrilla-agent-health-token\/ok:/ {c=1; next}
+       c && /^      umask 077$/ {u=NR}
+       c && /agent-health-token --file "\$F"/ {m=NR; exit}
+       END {exit !(u && m && u < m)}' "$1"
+}
+if umask_before_mint "$WORK/actual.txt"; then
+  pass "C  guerrilla-agent-health-token sets umask 077 before the mint"
+else
+  fail "C  guerrilla-agent-health-token mints without umask 077 first"
+fi
+grep -v -x '      umask 077' "$WORK/actual.txt" > "$WORK/actual-no-umask.txt"
+if umask_before_mint "$WORK/actual-no-umask.txt"; then
+  fail "C  control: the umask check passes a body with no umask line"
+else
+  pass "C  control: the same body without umask 077 reds the check"
+fi
 
 # ── D: guerrilla-operator-inventory (gh-36444) ──────────────────────────────
 # D1 ROUTE CENSUS. The remote script's ROUTES rows == every route in a router
@@ -584,11 +612,26 @@ case "$sql" in
     [ "$INV_CHAT_SCHEMA" = present ] || exit 9
     echo 2 ;;
   *token_hash*)
-    case "$sql" in *"'$INV_HASH'"*) echo '11111111-1111-1111-1111-111111111111 | f' ;; esac ;;
-  *"WHERE label = 'barkpark cloud admin'"*)
+    # id | revoked? | scope word | revoked_at — INV_HEALTH_ROW overrides the row.
+    case "$sql" in
+      *"THEN 'instance_health'"*) ;;
+      *) echo STUB-PSQL-HEALTH-SCOPE-COLUMN-MISSING; exit 9 ;;
+    esac
+    case "$sql" in *"'$INV_HASH'"*) printf '%s\n' "${INV_HEALTH_ROW:-11111111-1111-1111-1111-111111111111 | f | admin | -}" ;; esac ;;
+  *"label = 'barkpark cloud admin' AND"*)
     rows cloud | while IFS=$'\t' read -r id lab kind own last; do
       kind=$(unhex "$kind")
       case "$sql" in
+        *"'inserted=' ||"*)
+          # The origin columns (gh-36474), as the SQL shapes them: an
+          # owner-bearing row reads like a PAT self-mint, an ownerless one
+          # like Cloud's elevated mint.
+          if [ "$own" = true ]; then
+            origin='inserted=2026-08-20T09:00:00 | pat_shaped=true | seat_scope=- | owner_created=2026-08-19T08:00:00 | mint_audit=personal_access_token_minted'
+          else
+            origin='inserted=2026-10-03T12:00:00 | pat_shaped=false | seat_scope=- | owner_created=- | mint_audit=token_minted'
+          fi
+          printf '%s | kind=%s | has_owner_user=%s | %s\n' "$id" "$(kind_col "$kind")" "$own" "$origin" ;;
         *"'kind=' ||"*) printf '%s | kind=%s | has_owner_user=%s\n' "$id" "$(kind_col "$kind")" "$own" ;;
         *) printf '%s\n' "$id" ;;
       esac
@@ -606,6 +649,7 @@ chmod +x "$FX/bin/"*
 inv_run() {
   (cd "$WORK" && env -i PATH="$FX/bin:$PATH" HOME="$WORK" LC_ALL=C \
     INV_CHAT_SCHEMA="${4:-present}" INV_FX="$FX" INV_HASH="$HEALTH_HASH" INV_TOKENS="$1" CP_OPS_INV_ROOT="$2" \
+    INV_HEALTH_ROW="${INV_HEALTH_ROW:-}" \
     bash -c "$(cat "${3:-$ROOT/$INV_REMOTE}")" guerrilla-operator-inventory 2>&1)
 }
 inv_rc=0
@@ -658,8 +702,10 @@ POST /v1/status/incidents/:id/resolve status=- count=0
 11111111-1111-1111-1111-111111111111 | label=barkpark cloud admin | api | false | 2026-12-09 10:00:00+00
 22222222-2222-2222-2222-222222222222 | label=<other, 10 chars> | api | true | never
 == 3. Cloud's held admin token and the agent health token ==
-cloud_admin_token_id=11111111-1111-1111-1111-111111111111 kind=api has_owner_user=false
+cloud_admin_token_id=11111111-1111-1111-1111-111111111111 kind=api has_owner_user=false inserted=2026-10-03T12:00:00 pat_shaped=false seat_scope=- owner_created=- mint_audit=token_minted
 agent_health_token_id=11111111-1111-1111-1111-111111111111
+agent_health_token_scope=admin
+agent_health_token_revoked_at=-
 agent_health_is_cloud_admin=yes
 == 4. allow_bundle_import (runtime.exs: BARKPARK_ALLOW_BUNDLE_IMPORT in 1|true|yes|on, else false) ==
 allow_bundle_import[running barkpark-slot@blue]=true (pid comm=beam.smp)
@@ -693,6 +739,32 @@ if [ "$nsql" = 5 ] && ! grep -q '^STUB-PSQL' <<< "$inv_out"; then
 else
   fail "D2 SQL batches: $nsql BEGIN READ ONLY (want 5), stub verdicts: $(grep '^STUB-' <<< "$inv_out" | tr '\n' ' ')"
 fi
+# D2 HEALTH SCOPE (gh-36474). The health token's row prints as one fixed
+# scope word and a revoked_at; a live instance_health row is the fixed state,
+# the revoked admin row is guerrilla's state in run 48570824692, and a scope or
+# timestamp column the SQL did not shape prints `?`, never its text.
+for spec in \
+  "live#aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa | f | instance_health | -#agent_health_token_id=aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa
+agent_health_token_scope=instance_health
+agent_health_token_revoked_at=-
+agent_health_is_cloud_admin=no" \
+  "revoked#11111111-1111-1111-1111-111111111111 | t | admin | 2026-11-30T12:00:00#agent_health_token_id=11111111-1111-1111-1111-111111111111 (REVOKED)
+agent_health_token_scope=admin
+agent_health_token_revoked_at=2026-11-30T12:00:00
+agent_health_is_cloud_admin=yes" \
+  "hostile#cccccccc-cccc-cccc-cccc-cccccccccccc | f | admin x | 2026-11-30 12:00:00; bpk_Forged#agent_health_token_id=cccccccc-cccc-cccc-cccc-cccccccccccc
+agent_health_token_scope=?
+agent_health_token_revoked_at=?
+agent_health_is_cloud_admin=no"; do
+  name=${spec%%#*}; rest=${spec#*#}; row=${rest%%#*}; want=${rest#*#}
+  hs_out=$(INV_HEALTH_ROW="$row" inv_run "$FX/tokens.tsv" "$FX/root") || true
+  got=$(grep '^agent_health_' <<< "$hs_out" || true)
+  if [ "$got" = "$want" ] && [[ "$hs_out" != *bpk_Forged* ]]; then
+    pass "D2 health scope, $name row: $(grep '^agent_health_token_scope=' <<< "$got")"
+  else
+    fail "D2 health scope, $name row differs"; diff -u <(printf '%s\n' "$want") <(printf '%s\n' "$got") || true
+  fi
+done
 # D2 SECTION 5 — split/trim, embedded newline and missing chat tables.
 cp -R "$FX/root" "$FX/root5"
 for variant in empty newline no-tables; do
@@ -930,10 +1002,12 @@ want2="11111111-1111-1111-1111-111111111111 | label=barkpark cloud admin | api |
 44444444-4444-4444-4444-444444444444 | label=<other, $FORGED_LEN chars> | api | true | never
 55555555-5555-5555-5555-555555555555 | label=<other, 20 chars> | api | true | never
 66666666-6666-6666-6666-666666666666 | label=admin (bp setup) | ? | false | never"
-want3="cloud_admin_token_id=11111111-1111-1111-1111-111111111111 kind=api has_owner_user=false
-cloud_admin_token_id=33333333-3333-3333-3333-333333333333 kind=api has_owner_user=true
+want3="cloud_admin_token_id=11111111-1111-1111-1111-111111111111 kind=api has_owner_user=false inserted=2026-10-03T12:00:00 pat_shaped=false seat_scope=- owner_created=- mint_audit=token_minted
+cloud_admin_token_id=33333333-3333-3333-3333-333333333333 kind=api has_owner_user=true inserted=2026-08-20T09:00:00 pat_shaped=true seat_scope=- owner_created=2026-08-19T08:00:00 mint_audit=personal_access_token_minted
 cloud_admin_token_id=AMBIGUOUS (2 non-revoked tokens labelled 'barkpark cloud admin' — a label is tenant-writable; tell them apart by kind/has_owner_user)
 agent_health_token_id=11111111-1111-1111-1111-111111111111
+agent_health_token_scope=admin
+agent_health_token_revoked_at=-
 agent_health_is_cloud_admin=yes (cloud admin id AMBIGUOUS)"
 want4="allow_bundle_import[running barkpark-slot@blue]=true (pid comm=beam.smp)
 allow_bundle_import[next boot, slot blue]=true (from .slots/blue.env; .env does not set it)
@@ -2372,6 +2446,12 @@ fi
 #      would-add where a write run adds, every env source byte-identical, no
 #      backup, the lock never taken, the counts equal to the write run's; and
 #      a box answering the other mode's word is unknown.
+#   H12 the keep-own boxes (OTI_KEEP_OWN_ADMIN_IDS): plan says would-add with
+#      kept_own=<N>; the write puts Cloud's id plus the box's own recent admin
+#      ids (not stale, revoked, expired or non-admin ones) into every source;
+#      an ordinary box is unchanged; no token id reaches the output; a failed,
+#      garbled or short own read -> unknown with no write; a second run writes
+#      nothing; a garbled keep-own answer is unknown on the CP.
 OTI_REMOTE="$ROOT/scripts/cp-ops-fleet-operator-token-ids.remote.sh"
 G="$WORK/oti"
 mkdir -p "$G/bin" "$G/cp/root/.ssh" "$G/boxes" "$G/cloud" "$G/log" "$G/home" "$G/tmp"
@@ -2471,7 +2551,10 @@ SEOF
 # hash). Answers from $G_BOX/tokens.tsv: id, token, admin, revoked, expired
 # (TAB-separated, 1/0), days since last use (`-` = never): at most two rows
 # with the hash, as the LIMIT 2 does, then the count of the other live admin
-# rows used within 14 days. $G_BOX/psql-fail: the read fails (exit 2).
+# rows used within 14 days, then (a keep-own box's SQL only: logged to
+# psql-keep) the ids of exactly those rows, sorted. $G_BOX/psql-fail: the read
+# fails (exit 2); $G_BOX/psql-own: `garble` (one id line is not a uuid) or
+# `short` (one id fewer than the count).
 cat > "$G/bin/psql" <<'SEOF'
 #!/usr/bin/env bash
 { printf 'psql'; printf ' %q' "$@"; echo; } >> "$G/log/argv"
@@ -2484,9 +2567,19 @@ done
 sql=$(cat)
 want='BEGIN READ ONLY;
 SELECT id::text FROM api_tokens WHERE token_hash = $h$<H>$h$ AND revoked_at IS NULL AND (expires_at IS NULL OR expires_at > now()) AND '"'admin'"' = ANY(permissions) LIMIT 2;
-SELECT '"'oti-other '"' || count(*)::text FROM api_tokens WHERE token_hash <> $h$<H>$h$ AND revoked_at IS NULL AND (expires_at IS NULL OR expires_at > now()) AND '"'admin'"' = ANY(permissions) AND last_used_at > now() - interval '"'14 days'"';
-COMMIT;'
-[ "$(printf '%s\n' "$sql" | sed -E 's/\$h\$[0-9a-f]{64}\$h\$/$h$<H>$h$/g')" = "$want" ] || v "unexpected SQL"
+SELECT '"'oti-other '"' || count(*)::text FROM api_tokens WHERE token_hash <> $h$<H>$h$ AND revoked_at IS NULL AND (expires_at IS NULL OR expires_at > now()) AND '"'admin'"' = ANY(permissions) AND last_used_at > now() - interval '"'14 days'"';'
+# The keep-own SELECT: the count's WHERE, byte for byte, then ORDER BY id.
+want_own='SELECT '"'oti-own '"' || id::text FROM api_tokens WHERE token_hash <> $h$<H>$h$ AND revoked_at IS NULL AND (expires_at IS NULL OR expires_at > now()) AND '"'admin'"' = ANY(permissions) AND last_used_at > now() - interval '"'14 days'"' ORDER BY id;'
+got=$(printf '%s\n' "$sql" | sed -E 's/\$h\$[0-9a-f]{64}\$h\$/$h$<H>$h$/g')
+keep=0
+if [ "$got" = "$want
+$want_own
+COMMIT;" ]; then
+  keep=1; echo "${G_BOX##*/}" >> "$G/log/psql-keep"
+else
+  [ "$got" = "$want
+COMMIT;" ] || v "unexpected SQL"
+fi
 h=${sql#*\$h\$}; h=${h%%\$h\$*}
 # Both SELECTs carry the same hash.
 [ "$(printf '%s\n' "$sql" | grep -oE '\$h\$[0-9a-f]{64}\$h\$' | sort -u | wc -l | tr -d ' ')" = 1 ] || v "two hashes"
@@ -2495,9 +2588,18 @@ n=0; o=0
 while IFS=$'\t' read -r id tok adm rev exp used; do
   th=$(printf '%s' "$tok" | sha256sum); th=${th%% *}
   if [ "$th" = "$h" ] && [ "$adm" = 1 ] && [ "$rev" = 0 ] && [ "$exp" = 0 ] && [ "$n" -lt 2 ]; then echo "$id"; n=$((n + 1)); fi
-  if [ "$th" != "$h" ] && [ "$adm" = 1 ] && [ "$rev" = 0 ] && [ "$exp" = 0 ] && [ "$used" != - ] && [ "$used" -lt 14 ]; then o=$((o + 1)); fi
+  if [ "$th" != "$h" ] && [ "$adm" = 1 ] && [ "$rev" = 0 ] && [ "$exp" = 0 ] && [ "$used" != - ] && [ "$used" -lt 14 ]; then o=$((o + 1)); [ "$keep" = 0 ] || echo "$id" >> "$G/log/own-ids.$$"; fi
 done < "$G_BOX/tokens.tsv"
 echo "oti-other $o"
+if [ "$keep" = 1 ] && [ -f "$G/log/own-ids.$$" ]; then
+  LC_ALL=C sort "$G/log/own-ids.$$" > "$G/log/own-sorted.$$"
+  case "$(cat "$G_BOX/psql-own" 2>/dev/null)" in
+    garble) sed '1s/^/x/' "$G/log/own-sorted.$$" ;;
+    short) sed '1d' "$G/log/own-sorted.$$" ;;
+    *) cat "$G/log/own-sorted.$$" ;;
+  esac | sed 's/^/oti-own /'
+fi
+rm -f "$G/log/own-ids.$$" "$G/log/own-sorted.$$"
 SEOF
 chmod +x "$G/bin/"*
 G_ENV=CanaryOtiEnvValue
@@ -2947,36 +3049,153 @@ if [ -z "$h11m" ]; then
 else
   fail "H11 mode mismatch got through:$h11m"
 fi
-# H12 — held rows take no ssh hop or hash RPC in either mode.
+# H12 — KEEP-OWN boxes (OTI_KEEP_OWN_ADMIN_IDS): their list is Cloud's id
+# plus the ids of the box's own rows the count counts, read and written ON
+# THE BOX; the row adds kept_own=<N>; no id leaves the box.
 held_a=e587de28-2071-4844-82cb-8f3a35dd933b
 held_b=b1ed9b5d-247f-4122-98ea-f4af7f317576
-# Give both held rows a token so an accidental RPC could lead to an ssh hop.
-cp "$G/cloud/a6.token" "$G/cloud/$held_a.token"
-cp "$G/cloud/a6.token" "$G/cloud/$held_b.token"
+# held_a: plain layout. Cloud's row, ONE recent other admin row; a stale
+# (30 days), a revoked and a non-admin one, none kept.
+obox 192.0.2.47 "$held_a" barkpark 647; KA="$G/boxes/192.0.2.47/root/opt/barkpark"
+orow 192.0.2.47 "$held_a" "$(gid 470)" 1 0 0; orow 192.0.2.47 own1 "$(gid 471)" 1 0 0 3
+orow 192.0.2.47 stale "$(gid 472)" 1 0 0 30; orow 192.0.2.47 revoked "$(gid 473)" 1 1 0 1
+orow 192.0.2.47 notadmin "$(gid 474)" 0 0 0 1
+printf 'A=1\n' > "$KA/.env"
+# held_b: slot layout. Cloud's row, TWO recent other admin rows (listed out of
+# id order); a stale, a revoked, an expired one, none kept.
+obox 192.0.2.48 "$held_b" barkpark-slot@blue 648; KB="$G/boxes/192.0.2.48/root/opt/barkpark"
+orow 192.0.2.48 "$held_b" "$(gid 480)" 1 0 0; orow 192.0.2.48 own2 "$(gid 482)" 1 0 0 2
+orow 192.0.2.48 own1 "$(gid 481)" 1 0 0 13; orow 192.0.2.48 stale "$(gid 483)" 1 0 0 30
+orow 192.0.2.48 revoked "$(gid 484)" 1 1 0 0; orow 192.0.2.48 expired "$(gid 485)" 1 0 1 1
+printf 'B=1\n' > "$KB/.env"; slots "$KB"
+for f in "$KA/.env" "$KB/.env" "$KB/.slots/blue.env" "$KB/.slots/green.env"; do cp -p "$f" "$f.orig-fixture"; done
+K_IDS=""; for i in 470 471 472 473 474 480 481 482 483 484 485; do K_IDS="$K_IDS $(gid "$i")"; done
+UUID_RE='[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}'
+# k_clean OUT — 0 when OUT holds no token id, no hash, and no uuid but the
+# two instance ids.
+k_clean() {
+  local x
+  for x in $K_IDS; do case "$1" in *"$x"*) return 1 ;; esac; done
+  for x in "$held_a" own1 stale revoked notadmin "$held_b" own2 expired; do
+    x=$(gtok "$x" | sha256sum); case "$1" in *"${x%% *}"*) return 1 ;; esac
+  done
+  [ "$(grep -oE "$UUID_RE" <<< "$1" | grep -cvxF -e "$held_a" -e "$held_b")" = 0 ]
+}
+k_snap() { (cd "$G/boxes" && find 192.0.2.47 192.0.2.48 \( -type f -o -type l \) ! -name '*.orig-fixture' | LC_ALL=C sort | while IFS= read -r f; do echo "$f $(cksum < "$f")"; done); }
+# H12a — fail closed: held_a alone; its database read fails, or its own-id
+# answer is garbled or one short -> unknown, kept_own unknown, nothing written
+# (the count stays the read's: unknown only where the read itself failed).
+printf 'cp-ops-box %s 192.0.2.47\ncp-ops-box-count 1\n' "$held_a" > "$G/registry.txt"
+for spec in 'psql-fail|unknown' 'garble|1' 'short|1'; do
+  IFS='|' read -r how oth <<< "$spec"
+  if [ "$how" = psql-fail ]; then : > "$G/boxes/192.0.2.47/psql-fail"; else echo "$how" > "$G/boxes/192.0.2.47/psql-own"; fi
+  k_snap > "$G/snap.k-before"
+  for run in oti_plan oti_run; do
+    r_rc=0; r_out=$("$run") || r_rc=$?
+    if [ "$r_rc" = 1 ] && [ "$(head -n 1 <<< "$r_out")" = "instance=$held_a result=unknown other_admin_tokens_used_14d=$oth kept_own=unknown" ] \
+       && k_clean "$r_out" && k_snap | cmp -s - "$G/snap.k-before" \
+       && [ -z "$(find "$G/boxes/192.0.2.47" -name '*.pre-operator-token-ids.*')" ]; then
+      pass "H12a $run, a keep-own box whose read is $how -> unknown, kept_own=unknown, no write, no backup, exit 1"
+    else
+      fail "H12a $run, $how (exit $r_rc): $(head -n 1 <<< "$r_out")"
+    fi
+  done
+  rm -f "$G/boxes/192.0.2.47/psql-fail" "$G/boxes/192.0.2.47/psql-own"
+done
+# H12b — the plan arm, then the write arm, on both keep-own boxes and a6 (an
+# ordinary box, unchanged).
 printf 'cp-ops-box %s %s\n' "$held_a" 192.0.2.47 "$held_b" 192.0.2.48 a6 192.0.2.36 > "$G/registry.txt"
 echo 'cp-ops-box-count 3' >> "$G/registry.txt"
 cp "$A6/.env.orig-fixture" "$A6/.env"
-for spec in 'oti_plan|would-add|would_add' 'oti_run|added|added'; do
-  IFS='|' read -r run result key <<< "$spec"
-  r_rc=0; r_out=$("$run") || r_rc=$?
-  if ! grep -Eq "$held_a|$held_b" "$G/log/argv" &&
-     ! grep -Eq '^192[.]0[.]2[.]4[78]$' "$G/log/hops" &&
-     grep -qx '192.0.2.36' "$G/log/hops" && grep -q 'get_barkpark.*a6' "$G/log/argv"; then
-    pass "H12 $run skips both held rows before ssh and hash RPC"
+K_PLAN="instance=$held_a result=would-add other_admin_tokens_used_14d=1 kept_own=1
+instance=$held_b result=would-add other_admin_tokens_used_14d=2 kept_own=2
+instance=a6 result=would-add other_admin_tokens_used_14d=0
+instance=guerrilla result=would-add other_admin_tokens_used_14d=1
+instances=4 would_add=4 already=0 unknown=0 refused=0 other_admin_used=4 other_admin_unknown=0 skipped=0"
+k_snap > "$G/snap.k-before"; rm -f "$G/log/psql-keep"
+r_rc=0; r_out=$(oti_plan) || r_rc=$?
+if [ "$r_rc" = 0 ] && [ "$r_out" = "$K_PLAN" ] && k_clean "$r_out" && k_snap | cmp -s - "$G/snap.k-before" \
+   && cmp -s "$A6/.env" "$A6/.env.orig-fixture" && [ ! -e "$G/log/flock-calls" ]; then
+  pass "H12b plan: would-add with kept_own=1 and kept_own=2 on the keep-own boxes, a6 and guerrilla unchanged in shape, no write, exit 0"
+else
+  fail "H12b plan (exit $r_rc)"
+  diff -u <(printf '%s\n' "$K_PLAN") <(printf '%s\n' "$r_out") | head -20 || true
+fi
+if [ "$(LC_ALL=C sort "$G/log/psql-keep" 2>/dev/null | tr '\n' ' ')" = '192.0.2.47 192.0.2.48 ' ]; then
+  pass "H12b plan: the own-id SELECT (the count's WHERE, ORDER BY id) runs on the two keep-own boxes only"
+else
+  fail "H12b plan: keep-own SQL ran on: $(tr '\n' ' ' < "$G/log/psql-keep" 2>/dev/null)"
+fi
+K_WRITE=$(sed 's/would-add/added/; s/would_add=/added=/' <<< "$K_PLAN")
+rm -f "$G/log/psql-keep"
+r_rc=0; r_out=$(oti_run) || r_rc=$?
+if [ "$r_rc" = 0 ] && [ "$r_out" = "$K_WRITE" ] && k_clean "$r_out"; then
+  pass "H12b write: added with kept_own=1 and kept_own=2; no token id, hash or other uuid in the output, exit 0"
+else
+  fail "H12b write (exit $r_rc)"
+  diff -u <(printf '%s\n' "$K_WRITE") <(printf '%s\n' "$r_out") | head -20 || true
+fi
+k3=""
+printf 'A=1\nBARKPARK_OPERATOR_TOKEN_IDS=%s,%s\n' "$(gid 470)" "$(gid 471)" > "$G/exp.ka"
+cmp -s "$KA/.env" "$G/exp.ka" || k3="$k3 held_a/.env"
+for f in "$KB/.env" "$KB/.slots/blue.env" "$KB/.slots/green.env"; do
+  { cat "$f.orig-fixture"; printf 'BARKPARK_OPERATOR_TOKEN_IDS=%s,%s,%s\n' "$(gid 480)" "$(gid 481)" "$(gid 482)"; } > "$G/exp.kb"
+  cmp -s "$f" "$G/exp.kb" || k3="$k3 held_b/${f##*/}"
+done
+for f in "$KA/.env" "$KB/.env" "$KB/.slots/blue.env" "$KB/.slots/green.env"; do
+  bk=( "$f".pre-operator-token-ids.* )
+  [ "${#bk[@]}" = 1 ] && cmp -s "${bk[0]}" "$f.orig-fixture" || k3="$k3 backup:${f#"$G"/boxes/}"
+done
+sed 's/^BARKPARK_OPERATOR_TOKEN_IDS=.*$/BARKPARK_OPERATOR_TOKEN_IDS='"$(gid 6)"'/' "$A6/.env.orig-fixture" > "$G/exp.a6b"
+cmp -s "$A6/.env" "$G/exp.a6b" || k3="$k3 a6/.env"
+if [ -z "$k3" ]; then
+  pass "H12b write: held_a's list is Cloud's id + its 1 recent admin id, held_b's (.env and both slots) Cloud's id + its 2, sorted; the stale, revoked, expired and non-admin rows not in; one backup each; a6 gets Cloud's id alone"
+else
+  fail "H12b write content:$k3"
+fi
+# H12c — a second write run writes nothing (the arm restarts nothing, so the
+# word stays `added` as on every box); once a unit runs with the list,
+# already-set.
+k_snap > "$G/snap.k-after"
+r_rc=0; r_out=$(oti_run) || r_rc=$?
+if [ "$r_rc" = 0 ] && [ "$r_out" = "$K_WRITE" ] && k_snap | cmp -s - "$G/snap.k-after" && cmp -s "$A6/.env" "$G/exp.a6b"; then
+  pass "H12c a second write run: the same rows and counts, not one byte written"
+else
+  fail "H12c second write run (exit $r_rc): $(tr '\n' ' ' <<< "$r_out")"
+fi
+printf 'BARKPARK_OPERATOR_TOKEN_IDS=%s,%s\0DATABASE_URL=postgres://bp:x@localhost/barkpark_prod\0' "$(gid 470)" "$(gid 471)" > "$G/boxes/192.0.2.47/root/proc/647/environ"
+k_snap > "$G/snap.k-after"
+r_rc=0; r_out=$(oti_run) || r_rc=$?
+if [ "$r_rc" = 0 ] && [ "$(head -n 1 <<< "$r_out")" = "instance=$held_a result=already-set other_admin_tokens_used_14d=1 kept_own=1" ] \
+   && grep -qx 'instances=4 added=3 already=1 unknown=0 refused=0 other_admin_used=4 other_admin_unknown=0 skipped=0' <<< "$r_out" \
+   && k_snap | cmp -s - "$G/snap.k-after" && k_clean "$r_out"; then
+  pass "H12c after a restart (the unit runs with the list): already-set, kept_own=1, nothing written"
+else
+  fail "H12c after a restart (exit $r_rc): $(tr '\n' ' ' <<< "$r_out")"
+fi
+# H12d — the CP checks a keep-own box's answer: no kept line, a kept count
+# that is not the other count, an id there, or five lines -> unknown.
+echo hostile > "$G/boxes/192.0.2.47/mode"
+for spec in "no kept line|oti-result=added\\noti-other=1\\noti-end\\n" "a kept count that differs|oti-result=added\\noti-other=1\\noti-kept=2\\noti-end\\n" \
+            "an id as the kept count|oti-result=added\\noti-other=1\\noti-kept=$(gid 471)\\noti-end\\n" \
+            "an extra line|oti-result=added\\noti-other=1\\noti-kept=1\\noti-kept=1\\noti-end\\n"; do
+  IFS='|' read -r what ans <<< "$spec"
+  printf '%s' "$ans" > "$G/boxes/192.0.2.47/answer"
+  r_rc=0; r_out=$(oti_run) || r_rc=$?
+  if [ "$r_rc" = 1 ] && [ "$(head -n 1 <<< "$r_out")" = "instance=$held_a result=unknown other_admin_tokens_used_14d=unknown kept_own=unknown" ] && k_clean "$r_out"; then
+    pass "H12d a keep-own box answering $what -> unknown, nothing of it printed, exit 1"
   else
-    fail "H12 $run ssh and hash RPC calls differ"
-  fi
-  if [ "$r_out" = "instance=$held_a result=skipped other_admin_tokens_used_14d=skipped
-instance=$held_b result=skipped other_admin_tokens_used_14d=skipped
-instance=a6 result=$result other_admin_tokens_used_14d=0
-instance=guerrilla result=$result other_admin_tokens_used_14d=1
-instances=4 $key=2 already=0 unknown=0 refused=0 other_admin_used=1 other_admin_unknown=0 skipped=2" ] &&
-     [ "$r_rc" = 0 ]; then
-    pass "H12 $run reports both skips, processes a6 and exits 0"
-  else
-    fail "H12 $run output differs (exit $r_rc): $(tr '\n' ' ' <<< "$r_out")"
+    fail "H12d a keep-own box answering $what got through (exit $r_rc)"
   fi
 done
+printf '%s' 'oti-result=added\noti-other=1\noti-kept=1\noti-end\n' > "$G/boxes/192.0.2.47/answer"
+r_rc=0; r_out=$(oti_run) || r_rc=$?
+if [ "$r_rc" = 0 ] && [ "$(head -n 1 <<< "$r_out")" = "instance=$held_a result=added other_admin_tokens_used_14d=1 kept_own=1" ]; then
+  pass "H12d control: a well-formed keep-own answer passes"
+else
+  fail "H12d control (exit $r_rc): $(head -n 1 <<< "$r_out")"
+fi
+echo ok > "$G/boxes/192.0.2.47/mode"
 cp "$G/registry.all" "$G/registry.txt"
 if [ ! -s "$G/log/violations" ]; then
   pass "H  no stub saw an unexpected argv, remote command, rpc or SQL in any run"
@@ -2984,7 +3203,397 @@ else
   fail "H  stub violations: $(head -3 "$G/log/violations" | tr '\n' ' ')"
 fi
 
-# ── I: fleet arms pin host keys the same way (static) ──────────────────────
+# ── I: fleet-operator-route-usage (gh-36502) ────────────────────────────────
+# The real arm, end to end, through EXECUTING stubs, as clause H: one `ssh`
+# that plays the control plane (the CP body, with a stub `docker` whose rows
+# and held tokens are fixture FILES) and each box (the box payload on that
+# box's fixture tree, with stub systemctl, journalctl, sudo and psql). psql
+# pins the read-only session, statement logging off and the SQL text, and
+# answers from the box's tables the way Postgres would.
+#   I1 the golden run: box X1 (journal attributes every request: t1 made 3
+#      operator requests, t2 0; Cloud's own and non-operator requests are not
+#      the tokens'), box X2 (no attribution in its journal: each token
+#      `unknown`, the box-wide count still printed), tenancy counts on both;
+#      exactly the expected rows and summary, exit 0.
+#   I2 only the two FIXED ids are looked up and dialled: a third registry row
+#      with a live box is never touched; no rpc enumerates the registry.
+#   I3 read-only: one psql session per box, BEGIN READ ONLY … COMMIT under a
+#      read-only session with statement logging off, the exact SELECTs; only
+#      journalctl reads and systemctl is-active/show; no box file changed.
+#   I4 no canary token, hash, token id, env value, address or path in the
+#      output, any argv, box stderr or the golden.
+#   I5 unattributable -> unknown; and 0 box-wide requests -> 0 per token even
+#      with no attribution (nothing to attribute).
+#   I6 an unreachable box, a box Cloud has no row for, a box with nothing
+#      running, a box answer carrying an id: unknown, exit 1.
+#   I7 ROUTES == the router's and the inventory's; the strict stderr guard.
+ORU_REMOTE="$ROOT/scripts/cp-ops-fleet-route-usage.remote.sh"
+I="$WORK/oru"
+mkdir -p "$I/bin" "$I/cp/root/.ssh" "$I/boxes" "$I/cloud" "$I/log" "$I/home" "$I/tmp"
+printf 'synthetic fixture key, not a key\n' > "$I/cp/root/.ssh/barkpark_indx"
+X1=e587de28-2071-4844-82cb-8f3a35dd933b
+X2=b1ed9b5d-247f-4122-98ea-f4af7f317576
+X3=0c0c0c0c-3333-4333-8333-333333333333   # a third live row: never touched
+cat > "$I/bin/ssh" <<'SEOF'
+#!/usr/bin/env bash
+{ printf 'ssh'; printf ' %q' "$@"; echo; } >> "$I/log/argv"
+host=""
+for a in "$@"; do case "$a" in root@*) host=${a#root@} ;; esac; done
+cmd=${!#}
+if [ "$host" = cp.example.invalid ]; then
+  [ "$cmd" = 'bash -c "$(cat)" fleet-operator-route-usage' ] || { echo "ssh cp: unexpected remote command" >> "$I/log/violations"; exit 9; }
+  echo cp >> "$I/log/hops"
+  exec env -i PATH="$PATH" HOME="$I/home" LC_ALL=C I="$I" CP_OPS_ORU_ROOT="$I/cp" bash -c "$cmd"
+fi
+[ "$cmd" = 'bash -c '\''IFS= read -r H || H=""; eval "$(cat)"'\'' oru-box' ] || { echo "ssh $host: unexpected remote command" >> "$I/log/violations"; exit 9; }
+echo "$host" >> "$I/log/hops"
+b="$I/boxes/$host"
+case "$(cat "$b/mode" 2>/dev/null)" in
+  ok) exec env -i PATH="$PATH" HOME="$I/home" LC_ALL=C I="$I" I_BOX="$b" CP_OPS_INV_ROOT="$b/root" \
+        bash -c "$cmd" 2>> "$I/log/box-stderr" ;;
+  unreachable) cat > /dev/null; echo "ssh: connect to host $host port 22: Connection refused" >&2; exit 255 ;;
+  hostile) cat > /dev/null; printf '%b' "$(cat "$b/answer")" ;;
+  *) cat > /dev/null; echo "ssh: no fixture for $host" >> "$I/log/violations"; exit 255 ;;
+esac
+SEOF
+cat > "$I/bin/timeout" <<'SEOF'
+#!/usr/bin/env bash
+[ "$1" != -k ] || shift 2
+echo "$1 ${2##*/}" >> "$I/log/timeout"
+shift; exec "$@"
+SEOF
+# The Cloud container: cloud/<id>.host is the row's host, cloud/<id>.mode its
+# mode (default managed), cloud/<id>.token the token Cloud holds for it.
+cat > "$I/bin/docker" <<'SEOF'
+#!/usr/bin/env bash
+{ printf 'docker'; printf ' %q' "$@"; echo; } >> "$I/log/argv"
+case "$1" in
+  ps) [ "$*" = "ps -q --filter ancestor=cloud-control_plane:latest" ] || { echo "docker $*" >> "$I/log/violations"; exit 9; }
+      echo 0123456789ab ;;
+  exec)
+    [ "$#" = 5 ] && [ "$2 $3 $4" = "0123456789ab bin/barkpark_cloud rpc" ] || { echo "docker exec argv" >> "$I/log/violations"; exit 9; }
+    code=$5
+    case "$code" in *all_barkparks*) echo "docker rpc: enumerates the registry" >> "$I/log/violations"; exit 9 ;; esac
+    re='BarkparkCloud\.Registry\.get_barkpark\(~s\(([a-z0-9-]+)\)\)'
+    [[ "$code" =~ $re ]] || { echo "docker rpc: no row expression" >> "$I/log/violations"; exit 9; }
+    k=${BASH_REMATCH[1]}
+    echo "$k" >> "$I/log/rpc-ids"
+    if [[ "$code" == *'~s(cp-ops-host ) <> bp.host'* ]]; then
+      if [ ! -f "$I/cloud/$k.host" ]; then echo NO-BARKPARK-ROW
+      elif [ "$(cat "$I/cloud/$k.mode" 2>/dev/null)" = self_hosted ]; then echo SELF-HOSTED
+      else echo "cp-ops-host $(cat "$I/cloud/$k.host")"; fi
+    elif [[ "$code" == *'BarkparkCloud.Registry.reveal_admin_token(bp)'* && "$code" == *'Base.encode16(:crypto.hash(:sha256, t), case: :lower)'* ]]; then
+      if [ -f "$I/cloud/$k.token" ]; then h=$(sha256sum < "$I/cloud/$k.token"); echo "${h%% *}"; else echo NO-HASH; fi
+    else
+      echo "docker rpc: unexpected code" >> "$I/log/violations"; exit 9
+    fi ;;
+  *) echo "docker $*" >> "$I/log/violations"; exit 9 ;;
+esac
+SEOF
+cat > "$I/bin/systemctl" <<'SEOF'
+#!/usr/bin/env bash
+echo "systemctl $*" >> "$I/log/box-calls"
+pid=$(awk -v u="${*: -1}" '$1 == u { print $2 }' "$I_BOX/units" 2>/dev/null)
+case "$*" in
+  "is-active "*) [ -n "$pid" ] && { echo active; exit 0; }; echo inactive; exit 3 ;;
+  "show -p MainPID --value "*) echo "${pid:-0}" ;;
+  *) echo "systemctl $*" >> "$I/log/violations"; exit 9 ;;
+esac
+SEOF
+cat > "$I/bin/journalctl" <<'SEOF'
+#!/usr/bin/env bash
+echo "journalctl $*" >> "$I/log/box-calls"
+case " $* " in
+  " --list-boots --no-pager ") [ -f "$I_BOX/boots.txt" ] || exit 1; cat "$I_BOX/boots.txt" ;;
+  " -u barkpark-slot@blue -u barkpark-slot@green -u barkpark --since 14 days ago -o short-iso -q --no-pager ")
+    [ ! -f "$I_BOX/journal-fail" ] || exit 1
+    [ ! -f "$I_BOX/journal.txt" ] || cat "$I_BOX/journal.txt" ;;
+  *) echo "journalctl $*" >> "$I/log/violations"; exit 9 ;;
+esac
+SEOF
+cat > "$I/bin/sudo" <<'SEOF'
+#!/usr/bin/env bash
+[ "$1 $2" = "-u postgres" ] || { echo "sudo $*" >> "$I/log/violations"; exit 9; }
+shift 2; exec "$@"
+SEOF
+# psql: pins argv, the read-only session with statement logging off, and the
+# SQL text with the hash masked. Answers from the box's tables:
+# workspaces.txt (one row per workspace), seats.tsv (workspace, principal_type,
+# principal_id, role) and tokens.tsv (id, token, admin, revoked, expired, days
+# since last use or `-`), as the SQL would: the other admin tokens ordered by id.
+cat > "$I/bin/psql" <<'SEOF'
+#!/usr/bin/env bash
+{ printf 'psql'; printf ' %q' "$@"; echo; } >> "$I/log/argv"
+echo "${I_BOX##*/}" >> "$I/log/psql-calls"
+v() { echo "psql: $1" >> "$I/log/violations"; exit 3; }
+for o in default_transaction_read_only=on log_statement=none log_min_duration_statement=-1 log_min_error_statement=panic; do
+  case " $PGOPTIONS " in *" -c $o "*) ;; *) v "option $o missing" ;; esac
+done
+[ "$*" = "-X -q -A -t -v ON_ERROR_STOP=1 -d barkpark_prod" ] || v "argv"
+sql=$(cat)
+base='BEGIN READ ONLY;
+SELECT '"'oru-ws '"' || count(*)::text FROM workspaces;
+SELECT '"'oru-own '"' || count(DISTINCT principal_id)::text FROM workspace_memberships WHERE role = '"'owner'"' AND principal_type = '"'user'"';'
+tok='SELECT '"'oru-id '"' || id::text FROM api_tokens WHERE token_hash <> $h$<H>$h$ AND revoked_at IS NULL AND (expires_at IS NULL OR expires_at > now()) AND '"'admin'"' = ANY(permissions) AND last_used_at > now() - interval '"'14 days'"' ORDER BY id;'
+masked=$(printf '%s\n' "$sql" | sed -E 's/\$h\$[0-9a-f]{64}\$h\$/$h$<H>$h$/g')
+if [ "$masked" = "$base
+$tok
+COMMIT;" ]; then withtok=1
+elif [ "$masked" = "$base
+COMMIT;" ]; then withtok=0
+else v "unexpected SQL"; fi
+[ ! -f "$I_BOX/psql-fail" ] || { echo "psql: error: connection to server failed" >&2; exit 2; }
+echo "oru-ws $(grep -c . "$I_BOX/workspaces.txt")"
+echo "oru-own $(awk -F'\t' '$2 == "user" && $4 == "owner" { print $3 }' "$I_BOX/seats.tsv" | sort -u | grep -c . )"
+if [ "$withtok" = 1 ]; then
+  h=${sql#*\$h\$}; h=${h%%\$h\$*}
+  while IFS=$'\t' read -r id t adm rev exp used; do
+    th=$(printf '%s' "$t" | sha256sum); th=${th%% *}
+    if [ "$th" != "$h" ] && [ "$adm" = 1 ] && [ "$rev" = 0 ] && [ "$exp" = 0 ] && [ "$used" != - ] && [ "$used" -lt 14 ]; then echo "$id"; fi
+  done < "$I_BOX/tokens.tsv" | LC_ALL=C sort | sed 's/^/oru-id /'
+fi
+SEOF
+chmod +x "$I/bin/"*
+I_ENV=CanaryOruEnvValue
+itok() { printf 'bpk_fixtureOru%sTokenWq4Zx8Kp2' "$1"; }          # a synthetic token per name
+iid() { printf 'beef%04d-0000-4000-8000-0000000%05d' "$1" "$1"; }  # a synthetic api_tokens.id
+# ibox HOST ID [UNIT PID] — a box for registry row ID, Cloud holding its token.
+ibox() {
+  local b="$I/boxes/$1"
+  mkdir -p "$b/root/opt/barkpark" "$b/root/proc"
+  echo ok > "$b/mode"; : > "$b/units"; : > "$b/tokens.tsv"; : > "$b/workspaces.txt"; : > "$b/seats.tsv"
+  echo "$1" > "$I/cloud/$2.host"; itok "$2" > "$I/cloud/$2.token"
+  printf ' -1 0123456789abcdef0123456789abcdef Sun 2026-11-01 10:00:00 UTC Wed 2026-12-09 10:00:00 UTC\n' > "$b/boots.txt"
+  if [ -n "${3:-}" ]; then
+    echo "$3 $4" > "$b/units"; mkdir -p "$b/root/proc/$4"
+    printf 'DATABASE_URL=postgres://bp:%s@localhost/barkpark_prod\0SECRET_KEY_BASE=%s\0' "$I_ENV" "$I_ENV" > "$b/root/proc/$4/environ"
+  fi
+  printf 'SECRET_KEY_BASE=%s\n' "$I_ENV" > "$b/root/opt/barkpark/.env"
+}
+# irow HOST TOKEN-NAME ID ADMIN REVOKED EXPIRED [DAYS|-] — one api_tokens row.
+irow() { printf '%s\t%s\t%s\t%s\t%s\t%s\n' "$3" "$(itok "$2")" "$4" "$5" "$6" "${7:-0}" >> "$I/boxes/$1/tokens.tsv"; }
+# jreq HOST RID METHOD PATH [REQ-TOKEN-ID] [SENT-TOKEN-ID] — one request in the
+# journal: the request line, then its Sent line, each with request_id and the
+# tenant keys, and api_token_id where given (on either line).
+jreq() {
+  local f="$I/boxes/$1/journal.txt" a="" s=""
+  [ -z "${5:-}" ] || a="api_token_id=$5 "
+  [ -z "${6:-}" ] || s="api_token_id=$6 "
+  printf '2026-12-0%sT10:00:00+0000 box barkpark[601]: 10:00:00.000 request_id=%s workspace_id=w1 %s[info] %s %s\n' "$((${#2} % 9 + 1))" "$2" "$a" "$3" "$4" >> "$f"
+  printf '2026-12-0%sT10:00:00+0000 box barkpark[601]: 10:00:00.002 request_id=%s %s[info] Sent 200 in 2ms\n' "$((${#2} % 9 + 1))" "$2" "$s" >> "$f"
+}
+# X1 — slot layout; Cloud's token, t1 (smaller id) and t2 used within 14 days;
+# a stale, a revoked, an expired and a non-admin row (not R3's set).
+ibox 192.0.2.51 "$X1" barkpark-slot@blue 651
+irow 192.0.2.51 "$X1" "$(iid 1)" 1 0 0   # Cloud's own token
+irow 192.0.2.51 t2 "$(iid 20)" 1 0 0 3; irow 192.0.2.51 t1 "$(iid 10)" 1 0 0 1
+irow 192.0.2.51 stale "$(iid 30)" 1 0 0 40; irow 192.0.2.51 revoked "$(iid 31)" 1 1 0 1
+irow 192.0.2.51 expired "$(iid 32)" 1 0 1 1; irow 192.0.2.51 notadmin "$(iid 33)" 0 0 0 1
+printf 'ws-a\nws-b\nws-c\n' > "$I/boxes/192.0.2.51/workspaces.txt"
+printf 'ws-a\tuser\tu-1\towner\nws-b\tuser\tu-1\towner\nws-c\tuser\tu-2\towner\nws-c\tapi_token\tk-9\towner\nws-a\tuser\tu-3\tadmin\n' > "$I/boxes/192.0.2.51/seats.tsv"
+# Its journal: t1 makes 3 operator requests (its id on the request line, on
+# the Sent line, and upper-case; a HEAD counts as GET); the stale token one
+# (outside R3's set, still box-wide), Cloud two; t2 only non-operator routes;
+# an operator path with a query-less suffix that is not a route; a line with
+# no request_id.
+jreq 192.0.2.51 Fa1 GET /v1/plugins "$(iid 10)"
+jreq 192.0.2.51 Fa2 PUT /v1/secrets/run_key "" "$(iid 10)"
+jreq 192.0.2.51 Fa3 HEAD /v1/instance/metrics "$(iid 10 | tr 'a-f' 'A-F')"
+jreq 192.0.2.51 Fb1 POST /v1/admin/self-update "$(iid 1)"
+jreq 192.0.2.51 Fb2 GET /v1/admin/site-deploy "" "$(iid 1)"
+jreq 192.0.2.51 Fc1 GET /v1/secrets "$(iid 30)"
+jreq 192.0.2.51 Fd1 GET /api/documents/x "$(iid 20)"
+jreq 192.0.2.51 Fd2 GET /v1/plugins/extra/deep "$(iid 20)"
+printf '2026-12-05T10:00:00+0000 box barkpark[601]: 10:00:00.000 [info] GET /v1/plugins\n' >> "$I/boxes/192.0.2.51/journal.txt"
+# X2 — plain unit; two other admin tokens; ONE workspace, one owner; its
+# journal has 4 operator requests and NO api_token_id anywhere.
+ibox box-x2.fleet.example.invalid "$X2" barkpark 652; B2="$I/boxes/box-x2.fleet.example.invalid"
+irow box-x2.fleet.example.invalid "$X2" "$(iid 2)" 1 0 0   # Cloud's own token
+irow box-x2.fleet.example.invalid u1 "$(iid 41)" 1 0 0 2; irow box-x2.fleet.example.invalid u2 "$(iid 42)" 1 0 0 13
+echo ws-only > "$B2/workspaces.txt"; printf 'ws-only\tuser\tu-7\towner\nws-only\tuser\tu-8\tmember\n' > "$B2/seats.tsv"
+jreq box-x2.fleet.example.invalid Fe1 GET /v1/plugins
+jreq box-x2.fleet.example.invalid Fe2 GET /v1/plugins
+jreq box-x2.fleet.example.invalid Fe3 POST /api/workspaces/ws-only/import
+jreq box-x2.fleet.example.invalid Fe4 GET /v1/secrets/a_name/audit
+jreq box-x2.fleet.example.invalid Fe5 GET /api/workspaces/ws-only
+# X3 — a live box for a row NOT in the fixed list.
+ibox 192.0.2.53 "$X3" barkpark 653; irow 192.0.2.53 u3 "$(iid 43)" 1 0 0 1
+# isnap — every box file with its checksum.
+isnap() { (cd "$I/boxes" && find . -type f | LC_ALL=C sort | while IFS= read -r f; do echo "$f $(cksum < "$f" | tr -s ' ' '-')"; done); }
+# oru_run — the real arm on the fixture; output + exit.
+oru_run() {
+  rm -f "$I/log/argv" "$I/log/hops" "$I/log/timeout" "$I/log/psql-calls" "$I/log/rpc-ids" "$I/log/box-calls"
+  env -i PATH="$I/bin:$PATH" HOME="$I/home" TMPDIR="$I/tmp" LC_ALL=C I="$I" \
+    CP_OPS_DRY_RUN=1 DEPLOY_SSH_KEY=dummy-key \
+    CP_HOST=cp.example.invalid GUERRILLA_HOST=guerrilla.example.invalid \
+    TEAM= NEEDLE='$(ignored)' BOX_IP='10.0.0.7;id' ARTIFACT_REPO= ARTIFACT_REF= UNIT='x;id' FILE_PATH= \
+    bash "$RUNNER" fleet-operator-route-usage < /dev/null 2>&1
+}
+: > "$I/log/violations"; : > "$I/log/box-stderr"
+isnap > "$I/snap.before"
+i_rc=0; i_out=$(oru_run) || i_rc=$?
+isnap > "$I/snap.after"
+I_WANT="instance=$X1 workspaces=3 owner_users=2 operator_route_requests_14d_box=6 tokens=2 journal_oldest=2026-11-01
+token=t1 operator_requests_14d=3
+token=t2 operator_requests_14d=0
+instance=$X2 workspaces=1 owner_users=1 operator_route_requests_14d_box=4 tokens=2 journal_oldest=2026-11-01
+token=t1 operator_requests_14d=unknown
+token=t2 operator_requests_14d=unknown
+boxes=2 boxes_unknown=0 tokens=4 token_counts_unknown=2 box_operator_requests=10 box_operator_unknown=0"
+if [ "$i_rc" = 0 ] && [ "$i_out" = "$I_WANT" ]; then
+  pass "I1 golden: X1 t1=3 t2=0 (attributed on the request or the Sent line, any case; Cloud's and a stale token's requests box-wide only), X2 unattributable -> unknown with the box-wide 4; workspaces 3/1, owner users 2/1 (an api_token owner and an admin seat not counted); exit 0"
+else
+  fail "I1 the two boxes on fixtures: exit $i_rc, output differs"
+  diff -u <(printf '%s\n' "$I_WANT") <(printf '%s\n' "$i_out") | head -30 || true
+fi
+if [ "$(grep -Ecvx '^instance=[0-9a-f-]{36} workspaces=([0-9]+|unknown) owner_users=([0-9]+|unknown) operator_route_requests_14d_box=([0-9]+|unknown) tokens=([0-9]+|unknown) journal_oldest=([0-9]{4}-[0-9]{2}-[0-9]{2}|unknown)$|^token=t[0-9]+ operator_requests_14d=([0-9]+|unknown)$|^boxes=[0-9]+ boxes_unknown=[0-9]+ tokens=[0-9]+ token_counts_unknown=[0-9]+ box_operator_requests=[0-9]+ box_operator_unknown=[0-9]+$' <<< "$i_out")" = 0 ]; then
+  pass "I1 every line is the instance shape, the token shape or the summary"
+else
+  fail "I1 a line is not one of the three shapes"
+fi
+# I2 — the fixed ids only.
+i_ids=$(LC_ALL=C sort "$I/log/rpc-ids" | uniq -c | awk '{print $2 "=" $1}' | tr '\n' ' ')
+i_hops=$(LC_ALL=C sort "$I/log/hops" | tr '\n' ' ')
+if [ "$i_ids" = "$X2=2 $X1=2 " ] && [ "$i_hops" = "192.0.2.51 box-x2.fleet.example.invalid cp " ] \
+   && [ "$(grep -c ' ssh$' "$I/log/timeout")" = 3 ] && ! grep -q 192.0.2.53 "$I/log/psql-calls"; then
+  pass "I2 only the two fixed ids: 2 rpcs each (host, hash), those 2 boxes dialled under timeout (and the runner hop), the third live row never looked up or dialled, no rpc enumerates the registry"
+else
+  fail "I2 ids '$i_ids' hops '$i_hops'"
+fi
+if grep -qx "ORU_INSTANCES='$X1" "$ORU_REMOTE" && grep -qx "$X2'" "$ORU_REMOTE" \
+   && [ "$(sed -n "/^ORU_INSTANCES='/,/'\$/p" "$ORU_REMOTE" | wc -l | tr -d ' ')" = 2 ]; then
+  pass "I2 the box list is the FIXED two-line ORU_INSTANCES in the CP body"
+else
+  fail "I2 ORU_INSTANCES is not exactly the two fixed ids"
+fi
+# I3 — read-only.
+i_calls=$(sed -E 's/ [^ ]+$//' "$I/log/box-calls" | LC_ALL=C sort -u | tr '\n' '|')
+if [ ! -s "$I/log/violations" ] && cmp -s "$I/snap.before" "$I/snap.after" \
+   && [ "$(LC_ALL=C sort "$I/log/psql-calls" | tr '\n' ' ')" = "192.0.2.51 box-x2.fleet.example.invalid " ] \
+   && [ "$i_calls" = 'journalctl --list-boots|journalctl -u barkpark-slot@blue -u barkpark-slot@green -u barkpark --since 14 days ago -o short-iso -q|systemctl is-active|systemctl show -p MainPID --value|' ]; then
+  pass "I3 read-only: one psql session per box (BEGIN READ ONLY … COMMIT, read-only session, statement logging off, the exact SELECTs), journalctl reads and systemctl is-active/show only, every box file byte-identical"
+else
+  fail "I3 read-only: calls '$i_calls' violations: $(head -3 "$I/log/violations" | tr '\n' ' ')"
+fi
+# I4 — no canary anywhere.
+I_SECRETS=""
+for k in "$X1" "$X2" "$X3" t1 t2 stale revoked expired notadmin u1 u2 u3; do
+  t=$(itok "$k"); th=$(printf '%s' "$t" | sha256sum); I_SECRETS="$I_SECRETS $t ${th%% *}"
+done
+for n in 1 2 10 20 30 31 32 33 41 42 43; do I_SECRETS="$I_SECRETS $(iid "$n") $(iid "$n" | tr 'a-f' 'A-F')"; done
+I_SECRETS="$I_SECRETS $I_ENV"
+leak=""
+for s in $I_SECRETS 192.0.2 box-x2 example.invalid /opt/barkpark barkpark_indx barkpark_prod u-1 ws-a; do
+  case "$i_out" in *"$s"*) leak="$leak output:$s" ;; esac
+done
+for s in $I_SECRETS; do
+  for f in "$I/log/argv" "$I/log/box-stderr" "$GOLDEN" "$WORK/actual.txt"; do
+    if LC_ALL=C grep -aF -- "$s" "$f" > /dev/null; then leak="$leak ${f##*/}:$s"; fi
+  done
+done
+if [ -z "$leak" ] && grep -q '^psql ' "$I/log/argv" && grep -q '^docker exec ' "$I/log/argv"; then
+  pass "I4 no canary token, hash, token id (either case), env value, address, path or tenant name in the output; no token, hash or id in any argv, box stderr or the golden"
+else
+  fail "I4 leaked:$leak"
+fi
+# I5 — X1's journal without any attribution: unknown per token; then a box
+# with no operator request at all: 0 per token, attribution or not.
+cp "$I/boxes/192.0.2.51/journal.txt" "$I/x1.journal"
+sed -E 's/api_token_id=[^ ]+ //' "$I/x1.journal" > "$I/boxes/192.0.2.51/journal.txt"
+r_rc=0; r_out=$(oru_run) || r_rc=$?
+if [ "$r_rc" = 0 ] && [ "$(head -n 3 <<< "$r_out")" = "instance=$X1 workspaces=3 owner_users=2 operator_route_requests_14d_box=6 tokens=2 journal_oldest=2026-11-01
+token=t1 operator_requests_14d=unknown
+token=t2 operator_requests_14d=unknown" ]; then
+  pass "I5 no api_token_id in the journal -> each token operator_requests_14d=unknown, the box-wide upper bound (6) still printed, exit 0"
+else
+  fail "I5 unattributable (exit $r_rc): $(head -n 3 <<< "$r_out" | tr '\n' ' ')"
+fi
+grep -vE 'request_id=F(a|b|c)' "$I/x1.journal" | sed -E 's/api_token_id=[^ ]+ //' > "$I/boxes/192.0.2.51/journal.txt"
+head -n 2 "$I/x1.journal" | sed -E 's/api_token_id=[^ ]+ //' >> "$I/boxes/192.0.2.51/journal.txt"
+r_rc=0; r_out=$(oru_run) || r_rc=$?
+if [ "$(head -n 3 <<< "$r_out")" = "instance=$X1 workspaces=3 owner_users=2 operator_route_requests_14d_box=1 tokens=2 journal_oldest=2026-11-01
+token=t1 operator_requests_14d=unknown
+token=t2 operator_requests_14d=unknown" ]; then
+  pass "I5 control: ONE unattributed operator request is enough to make every token unknown"
+else
+  fail "I5 control: $(head -n 3 <<< "$r_out" | tr '\n' ' ')"
+fi
+grep -vE 'request_id=F(a|b|c)' "$I/x1.journal" | sed -E 's/api_token_id=[^ ]+ //' > "$I/boxes/192.0.2.51/journal.txt"
+r_rc=0; r_out=$(oru_run) || r_rc=$?
+if [ "$r_rc" = 0 ] && [ "$(head -n 3 <<< "$r_out")" = "instance=$X1 workspaces=3 owner_users=2 operator_route_requests_14d_box=0 tokens=2 journal_oldest=2026-11-01
+token=t1 operator_requests_14d=0
+token=t2 operator_requests_14d=0" ]; then
+  pass "I5 no operator request on the box at all -> each token 0, with no attribution needed"
+else
+  fail "I5 zero box-wide (exit $r_rc): $(head -n 3 <<< "$r_out" | tr '\n' ' ')"
+fi
+cp "$I/x1.journal" "$I/boxes/192.0.2.51/journal.txt"
+# I6 — failures: unknown, never skipped, exit 1.
+i6=""
+echo unreachable > "$B2/mode"
+r_rc=0; r_out=$(oru_run) || r_rc=$?
+[ "$r_rc" = 1 ] && [ "$(sed -n 4,5p <<< "$r_out")" = "instance=$X2 workspaces=unknown owner_users=unknown operator_route_requests_14d_box=unknown tokens=unknown journal_oldest=unknown
+boxes=2 boxes_unknown=1 tokens=2 token_counts_unknown=0 box_operator_requests=6 box_operator_unknown=1" ] \
+  && [ "$(head -n 3 <<< "$r_out")" = "$(head -n 3 <<< "$I_WANT")" ] || i6="$i6 unreachable"
+echo ok > "$B2/mode"
+mv "$I/cloud/$X2.host" "$I/cloud/$X2.away"
+r_rc=0; r_out=$(oru_run) || r_rc=$?
+[ "$r_rc" = 1 ] && grep -qx "instance=$X2 workspaces=unknown owner_users=unknown operator_route_requests_14d_box=unknown tokens=unknown journal_oldest=unknown" <<< "$r_out" \
+  && ! grep -q box-x2 "$I/log/hops" || i6="$i6 no-row"
+mv "$I/cloud/$X2.away" "$I/cloud/$X2.host"
+mv "$I/cloud/$X2.token" "$I/cloud/$X2.tokaway"
+r_rc=0; r_out=$(oru_run) || r_rc=$?
+[ "$r_rc" = 1 ] && grep -qx "instance=$X2 workspaces=1 owner_users=1 operator_route_requests_14d_box=4 tokens=unknown journal_oldest=2026-11-01" <<< "$r_out" \
+  && [ "$(grep -c '^token=' <<< "$r_out")" = 2 ] || i6="$i6 no-hash"
+mv "$I/cloud/$X2.tokaway" "$I/cloud/$X2.token"
+mv "$B2/units" "$B2/units.away"; : > "$B2/units"
+r_rc=0; r_out=$(oru_run) || r_rc=$?
+[ "$r_rc" = 1 ] && grep -qx "instance=$X2 workspaces=unknown owner_users=unknown operator_route_requests_14d_box=4 tokens=unknown journal_oldest=2026-11-01" <<< "$r_out" || i6="$i6 nothing-running"
+mv "$B2/units.away" "$B2/units"
+echo hostile > "$B2/mode"
+for ans in "oru-ws=1\noru-own=1\noru-box=4\noru-oldest=unknown\noru-ntok=1\noru-tok=$(iid 41)\noru-end\n" \
+           "oru-ws=1\noru-own=1\noru-box=4\noru-oldest=unknown\noru-ntok=2\noru-tok=1\noru-end\n" \
+           "oru-ws=1\noru-own=1\noru-box=4\noru-oldest=unknown\noru-ntok=0\noru-end\nextra\n"; do
+  printf '%s' "$ans" > "$B2/answer"
+  r_rc=0; r_out=$(oru_run) || r_rc=$?
+  [ "$r_rc" = 1 ] && grep -qx "instance=$X2 workspaces=unknown owner_users=unknown operator_route_requests_14d_box=unknown tokens=unknown journal_oldest=unknown" <<< "$r_out" \
+    && [[ "$r_out" != *"$(iid 41)"* ]] || i6="$i6 hostile"
+done
+printf '%s' 'oru-ws=9\noru-own=4\noru-box=7\noru-oldest=2026-11-30\noru-ntok=1\noru-tok=unknown\noru-end\n' > "$B2/answer"
+r_rc=0; r_out=$(oru_run) || r_rc=$?
+[ "$r_rc" = 0 ] && [ "$(sed -n 4,6p <<< "$r_out")" = "instance=$X2 workspaces=9 owner_users=4 operator_route_requests_14d_box=7 tokens=1 journal_oldest=2026-11-30
+token=t1 operator_requests_14d=unknown
+boxes=2 boxes_unknown=0 tokens=3 token_counts_unknown=1 box_operator_requests=13 box_operator_unknown=0" ] || i6="$i6 control"
+echo ok > "$B2/mode"
+if [ -z "$i6" ]; then
+  pass "I6 unreachable, no registry row (never dialled), nothing running, a hostile answer (an id as a count, a count mismatch, an extra line): unknown, nothing of it printed, never skipped, exit 1; no Cloud hash: tenancy and box count still read, tokens unknown; a well-formed answer passes"
+else
+  fail "I6 failed:$i6"
+fi
+# I7 — the route list and the strict guard.
+if [ "$(script_routes "$ORU_REMOTE")" = "$(script_routes "$INV_REMOTE")" ] && route_parity "$ROUTER" "$ORU_REMOTE" > /dev/null; then
+  pass "I7 ROUTES == the inventory's == the router's :require_platform_operator routes ($(script_routes "$ORU_REMOTE" | wc -l | tr -d ' '))"
+else
+  fail "I7 ROUTES drifted from the router or the inventory"
+fi
+rc=0; out=$(env -i PATH="$STUB:$PATH" HOME="${HOME:-/tmp}" LC_ALL=C CP_OPS_DRY_RUN=1 DEPLOY_SSH_KEY=dummy-key \
+  CP_HOST=cp.example.invalid GUERRILLA_HOST=guerrilla.example.invalid CP_OPS_STUB_SIDE="$WORK/side.txt" \
+  CP_OPS_STUB_EMIT="instance=$X1 workspaces=1" CP_OPS_STUB_EMIT_ERR="box said $(iid 10)\nhash $CANARY_HASH\nplain words" \
+  bash "$RUNNER" fleet-operator-route-usage < /dev/null 2>&1) || rc=$?
+if [ "$rc" = 1 ] && grep -qx "instance=$X1 workspaces=1" <<< "$out" && [[ "$out" != *"$(iid 10)"* ]] && [[ "$out" != *"$CANARY_HASH"* ]] \
+   && grep -qx 'plain words' <<< "$out" \
+   && grep -Eq '^SECRET-GUARD: 2 line\(s\) withheld \(stdout 0 of [0-9]+, stderr 2 of 3\); remote exit 0$' <<< "$out"; then
+  pass "I7 strict stderr: a token id line and a 64-hex line withheld, a plain line printed, the instance id on stdout printed, exit 1"
+else
+  fail "I7 strict stderr (exit $rc): $(grep SECRET-GUARD <<< "$out" | tr '\n' ' ')"
+fi
+if [ ! -s "$I/log/violations" ]; then
+  pass "I  no stub saw an unexpected argv, remote command, rpc or SQL in any run"
+else
+  fail "I  stub violations: $(head -3 "$I/log/violations" | tr '\n' ' ')"
+fi
+
+# ── J: fleet arms pin host keys the same way (static) ──────────────────────
 # Every scripts/cp-ops-fleet-*.remote.sh dials its boxes with the CP root's
 # persistent known_hosts (first-seen keys saved, a changed key refused) and
 # UpdateHostKeys=no (#36464). A temp-dir known_hosts — learned keys thrown
@@ -2994,7 +3603,7 @@ fi
 #     KNOWN="${CP_OPS_<X>_ROOT:-}/root/.ssh/known_hosts";
 #   - every UserKnownHostsFile= is "UserKnownHostsFile=$KNOWN" -o UpdateHostKeys=no,
 #     one per StrictHostKeyChecking=, and there is at least one.
-# I2 is the control: the pre-#36464 line spliced into a copy must red I1.
+# J2 is the control: the pre-#36464 line spliced into a copy must red J1.
 fleet_kh_check() {
   local f="$1" code bad nuk ngood nshk
   code=$(grep -v '^[[:space:]]*#' "$f" || true)
@@ -3007,32 +3616,32 @@ fleet_kh_check() {
     echo "UserKnownHostsFile=$nuk, of them \$KNOWN + UpdateHostKeys=no $ngood, StrictHostKeyChecking=$nshk"
   fi
 }
-i_n=0; i_bad=""
+j_n=0; j_bad=""
 for f in scripts/cp-ops-fleet-*.remote.sh; do
   [ -f "$f" ] || continue
-  i_n=$((i_n + 1))
+  j_n=$((j_n + 1))
   why=$(fleet_kh_check "$f")
-  [ -z "$why" ] || i_bad="$i_bad ${f##*/}: $why;"
+  [ -z "$why" ] || j_bad="$j_bad ${f##*/}: $why;"
 done
-if [ "$i_n" -ge 2 ] && [ -z "$i_bad" ]; then
-  pass "I1 all $i_n cp-ops-fleet-*.remote.sh dial boxes with the CP root's persistent known_hosts + UpdateHostKeys=no, no temp-dir known_hosts"
+if [ "$j_n" -ge 2 ] && [ -z "$j_bad" ]; then
+  pass "J1 all $j_n cp-ops-fleet-*.remote.sh dial boxes with the CP root's persistent known_hosts + UpdateHostKeys=no, no temp-dir known_hosts"
 else
-  fail "I1 fleet host keys ($i_n files):$i_bad"
+  fail "J1 fleet host keys ($j_n files):$j_bad"
 fi
-i_ctl=0
+j_ctl=0
 for f in scripts/cp-ops-fleet-*.remote.sh; do
   [ -f "$f" ] || continue
-  sed 's|"UserKnownHostsFile=$KNOWN" -o UpdateHostKeys=no|"UserKnownHostsFile=$T/known_hosts $KNOWN"|' "$f" > "$WORK/i-ctl.sh"
-  [ -n "$(fleet_kh_check "$WORK/i-ctl.sh")" ] || i_ctl=$((i_ctl + 1))
-  sed 's|"UserKnownHostsFile=$KNOWN" -o UpdateHostKeys=no|"UserKnownHostsFile=$KNOWN"|' "$f" > "$WORK/i-ctl.sh"
-  [ -n "$(fleet_kh_check "$WORK/i-ctl.sh")" ] || i_ctl=$((i_ctl + 1))
+  sed 's|"UserKnownHostsFile=$KNOWN" -o UpdateHostKeys=no|"UserKnownHostsFile=$T/known_hosts $KNOWN"|' "$f" > "$WORK/j-ctl.sh"
+  [ -n "$(fleet_kh_check "$WORK/j-ctl.sh")" ] || j_ctl=$((j_ctl + 1))
+  sed 's|"UserKnownHostsFile=$KNOWN" -o UpdateHostKeys=no|"UserKnownHostsFile=$KNOWN"|' "$f" > "$WORK/j-ctl.sh"
+  [ -n "$(fleet_kh_check "$WORK/j-ctl.sh")" ] || j_ctl=$((j_ctl + 1))
 done
-printf 'KNOWN=/tmp/x/known_hosts\nssh -o StrictHostKeyChecking=accept-new -o "UserKnownHostsFile=$KNOWN" -o UpdateHostKeys=no root@h\n' > "$WORK/i-ctl.sh"
-[ -n "$(fleet_kh_check "$WORK/i-ctl.sh")" ] || i_ctl=$((i_ctl + 1))
-if [ "$i_n" -ge 2 ] && [ "$i_ctl" = 0 ]; then
-  pass "I2 control: the old temp-dir known_hosts, a dropped UpdateHostKeys=no, and KNOWN pointed at a temp path each red I1"
+printf 'KNOWN=/tmp/x/known_hosts\nssh -o StrictHostKeyChecking=accept-new -o "UserKnownHostsFile=$KNOWN" -o UpdateHostKeys=no root@h\n' > "$WORK/j-ctl.sh"
+[ -n "$(fleet_kh_check "$WORK/j-ctl.sh")" ] || j_ctl=$((j_ctl + 1))
+if [ "$j_n" -ge 2 ] && [ "$j_ctl" = 0 ]; then
+  pass "J2 control: the old temp-dir known_hosts, a dropped UpdateHostKeys=no, and KNOWN pointed at a temp path each red J1"
 else
-  fail "I2 control: $i_ctl doctored copies passed I1"
+  fail "J2 control: $j_ctl doctored copies passed J1"
 fi
 
 if [ "$FAILS" -gt 0 ]; then

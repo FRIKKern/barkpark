@@ -22,7 +22,9 @@
 # WHAT A BOX GETS. BARKPARK_OPERATOR_TOKEN_IDS=<id> in the env sources the app
 # reads at boot, where <id> is the api_tokens.id of the admin token CLOUD holds
 # for that box. Cloud stores no token id, only the Vault-encrypted token, so the
-# id is resolved ON THE BOX by token hash, as cloud-admin-token-match does:
+# id is resolved ON THE BOX by token hash, as cloud-admin-token-match does.
+# On a KEEP-OWN box (OTI_KEEP_OWN_ADMIN_IDS below) the value is that id, then
+# the ids of the box's own other admin tokens used within 14 days (3b):
 #
 # 1. THE BOX LIST is the fleet inventory's: every Registry.all_barkparks/0 row
 #    with `host` set, read with one rpc in the running release (the rpc ends
@@ -57,6 +59,14 @@
 #         routes once the list is set: last_used_at does not say which route.
 #       A failed read -> the count is `unknown` (and `refused:psql-failed` where
 #       the row was still needed).
+#       KEEP-OWN BOXES (OTI_KEEP_OWN_ADMIN_IDS on the CP; the payload carries
+#       OTI_KEEP_OWN=1 as one fixed line) add a third SELECT to that session:
+#       the ids of exactly the rows the COUNT counts (the same WHERE, built
+#       once), ORDER BY id. Each must be a uuid and their number must equal
+#       the count, else the read failed. The value written is then Cloud's id
+#       followed by those ids (`<cloud id>,<id>,...`), so the list always
+#       starts with Cloud's id. A failed read on such a box -> `unknown`,
+#       nothing written. The ids stay in the box shell like Cloud's id.
 #    c. The env sources, all checked BEFORE any is written: /opt/barkpark/.env
 #       (api/start.sh sources it at every boot of every unit, after the unit's
 #       EnvironmentFile, so it is the value that boots), plus .slots/blue.env and
@@ -77,6 +87,8 @@
 #    d. The id stays in the box shell. The box answers three fixed lines,
 #       `oti-result=<word>`, `oti-other=<N|unknown>` and `oti-end`, and its
 #       stderr goes to /dev/null. No token id, label or hash ever leaves it.
+#       A keep-own box answers four: `oti-kept=<N|unknown>` (how many of its
+#       own ids the list holds or would hold) before `oti-end`.
 #
 # PLAN MODE (the operation fleet-list-cloud-admin-token-plan). The roles
 # `fleet-plan-cloud-admin-token` and `guerrilla-box-plan` run EVERY step
@@ -89,12 +101,12 @@
 # write run reads. The parsers accept `would-add` only in plan mode and `added`
 # only in write mode, so a box that ran the other mode prints `unknown`.
 # 4. OUTPUT, one fixed-shape line per live row, never skipping one:
-#      instance=<registry id, forced ^[a-z0-9-]{1,63}$, else ?> result=<added|already-set|unknown|refused:<word>|skipped> other_admin_tokens_used_14d=<N|unknown|skipped>
+#      instance=<registry id, forced ^[a-z0-9-]{1,63}$, else ?> result=<added|already-set|unknown|refused:<word>> other_admin_tokens_used_14d=<N|unknown>
+#    and on a keep-own box the same line with ` kept_own=<N|unknown>` after it.
 #    `added` means this id is now in every boot env source (written by this run,
 #    or by an earlier one); in plan mode `would-add` stands in its place. The count is `unknown` wherever the box's database
 #    was not read (never dialled, unreachable, no unit, a failed read, a
 #    malformed answer). The runner appends guerrilla's row and the summary.
-#    Held rows report skipped for both fields without a hash lookup or box hop.
 #    A failure before the fan-out prints ONE line and no rows.
 #
 # CP_OPS_OTI_ROOT prefixes the CP-side key paths and CP_OPS_OTI_BUDGET overrides
@@ -219,15 +231,25 @@ oti_write() {
 # OTI_PLAN — 1 in plan mode (set from the role word, or by the payload's fixed
 # line on a fleet box), else 0. Never read from any input.
 OTI_PLAN=0
-# oti_say WORD — the box answer. The count is oti_box's local `oth` (bash's
-# dynamic scope), `unknown` until the read in (b) sets it.
-oti_say() { printf 'oti-result=%s\noti-other=%s\noti-end\n' "$1" "${oth:-unknown}"; }
+# OTI_KEEP_OWN — 1 on a keep-own box (the payload's fixed line, chosen by the
+# CP from OTI_KEEP_OWN_ADMIN_IDS), else 0. Never read from any input.
+OTI_KEEP_OWN=0
+# oti_say WORD — the box answer. The counts are oti_box's locals `oth` and
+# `kept` (bash's dynamic scope), `unknown` until the read in (b) sets them; it
+# also empties oti_box's `own` and `val`, which hold token ids.
+oti_say() {
+  own="" val=""
+  printf 'oti-result=%s\noti-other=%s\n' "$1" "${oth:-unknown}"
+  [ "${OTI_KEEP_OWN:-0}" != 1 ] || printf 'oti-kept=%s\n' "${kept:-unknown}"
+  printf 'oti-end\n'
+}
 oti_box() {
   { set +x; } 2>/dev/null
   # A dropped ssh must not cut a write in half: the body runs to its end.
   trap '' HUP PIPE
   local R="${CP_OPS_INV_ROOT:-}" h="${H:-}" APP u pid rc v running=0 db="" ids n id line
   local files="" f w todo="" done_files="" stamp lock word="" oth=unknown c sql_ok=0 ok=added
+  local pred sql own="" val="" k=0 kept=unknown own_ok=0
   [ "${OTI_PLAN:-0}" != 1 ] || ok=would-add
   H=""
   APP="$R/opt/barkpark"
@@ -259,33 +281,62 @@ oti_box() {
   # (b) ONE read-only session, two SELECTs: the one live admin row with this
   # hash, and the COUNT of other live admin rows used within 14 days (no id,
   # label or hash of theirs is selected). Read whenever the database is known.
+  # A keep-own box adds a third: the ids of exactly the rows that COUNT counts
+  # (`pred` is their one WHERE), which stay in this shell.
   if [[ "$db" =~ ^[A-Za-z0-9_]{1,63}$ ]]; then
     rc=0
-    ids=$(printf '%s\n' "SELECT id::text FROM api_tokens WHERE token_hash = \$h\$${h}\$h\$ AND revoked_at IS NULL AND (expires_at IS NULL OR expires_at > now()) AND 'admin' = ANY(permissions) LIMIT 2;" \
-      "SELECT 'oti-other ' || count(*)::text FROM api_tokens WHERE token_hash <> \$h\$${h}\$h\$ AND revoked_at IS NULL AND (expires_at IS NULL OR expires_at > now()) AND 'admin' = ANY(permissions) AND last_used_at > now() - interval '14 days';" \
-      | oti_ro_sql "$db" 2>/dev/null) || rc=$?
-    h=""
-    n=0; id=""; c=""; sql_ok=1
+    pred="token_hash <> \$h\$${h}\$h\$ AND revoked_at IS NULL AND (expires_at IS NULL OR expires_at > now()) AND 'admin' = ANY(permissions) AND last_used_at > now() - interval '14 days'"
+    sql="SELECT id::text FROM api_tokens WHERE token_hash = \$h\$${h}\$h\$ AND revoked_at IS NULL AND (expires_at IS NULL OR expires_at > now()) AND 'admin' = ANY(permissions) LIMIT 2;
+SELECT 'oti-other ' || count(*)::text FROM api_tokens WHERE $pred;"
+    [ "${OTI_KEEP_OWN:-0}" != 1 ] || sql="$sql
+SELECT 'oti-own ' || id::text FROM api_tokens WHERE $pred ORDER BY id;"
+    ids=$(printf '%s\n' "$sql" | oti_ro_sql "$db" 2>/dev/null) || rc=$?
+    h=""; pred=""; sql=""
+    n=0; id=""; c=""; sql_ok=1; own_ok=1
     [ "$rc" = 0 ] || sql_ok=0
     while IFS= read -r line; do
       case "$line" in
         "") ;;
         "oti-other "*) if [ -z "$c" ]; then c=${line#oti-other }; else sql_ok=0; fi ;;
+        "oti-own "*)
+          v=${line#oti-own }
+          if [ "${OTI_KEEP_OWN:-0}" = 1 ] && [[ "$v" =~ ^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$ ]]; then
+            own="${own:+$own,}$v"; k=$((k + 1))
+          else
+            own_ok=0
+          fi
+          v="" ;;
         *) n=$((n + 1)); id=$line ;;
       esac
     done < <(printf '%s\n' "$ids")
-    ids=""
+    ids=""; line=""
     # The count only as plain digits, from a read that ended well.
     if [ "$sql_ok" = 1 ] && [[ "$c" =~ ^[0-9]{1,6}$ ]]; then oth=$c; else sql_ok=0; fi
+    # The own ids: a keep-own box only, from that same read, exactly as many
+    # as the count.
+    if [ "${OTI_KEEP_OWN:-0}" = 1 ] && [ "$sql_ok" = 1 ] && [ "$own_ok" = 1 ] && [ "$k" = "$oth" ]; then
+      kept=$k
+    else
+      own_ok=0; own=""
+    fi
     c=""
   fi
   h=""
   [ -z "$word" ] || { id=""; oti_say "$word"; return 0; }
   [[ "$db" =~ ^[A-Za-z0-9_]{1,63}$ ]] || { id=""; oti_say refused:db-unresolved; return 0; }
+  # A keep-own box whose own ids were not read writes nothing: never a list
+  # without them, never one without Cloud's id.
+  [ "${OTI_KEEP_OWN:-0}" != 1 ] || [ "$own_ok" = 1 ] || { id=""; oti_say unknown; return 0; }
   [ "$sql_ok" = 1 ] || { id=""; oti_say refused:psql-failed; return 0; }
   [ "$n" = 1 ] || { id=""; oti_say refused:no-unique-row; return 0; }
   [[ "$id" =~ ^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$ ]] \
     || { id=""; oti_say refused:id-malformed; return 0; }
+  # The value: Cloud's id, then (a keep-own box) its own ids. From here on
+  # every check and write uses `val`; it always starts with Cloud's id.
+  val=$id
+  [ -z "$own" ] || val="$id,$own"
+  own=""
+  case "$val" in "$id"|"$id",*) ;; *) id=""; oti_say unknown; return 0 ;; esac
   # (c) the boot env sources, every one checked before any is written.
   # .env must be there (oti_check names a symlink or any other odd file).
   [ -e "$APP/.env" ] || [ -L "$APP/.env" ] || { id=""; oti_say refused:no-env-file; return 0; }
@@ -297,7 +348,7 @@ $f"
     done
   fi
   while IFS= read -r f; do
-    w=$(oti_check "$f" "$id")
+    w=$(oti_check "$f" "$val")
     case "$w" in
       set|replace) todo="$todo
 $f" ;;
@@ -321,9 +372,9 @@ $f" ;;
   while IFS= read -r f; do
     [ -n "$f" ] || continue
     # Re-checked under the lock: a deploy may have run since the first pass.
-    w=$(oti_check "$f" "$id")
+    w=$(oti_check "$f" "$val")
     case "$w" in set|replace) ;; same) continue ;; *) w=fail ;; esac
-    if [ "$w" = fail ] || ! oti_write "$f" "$id" "$stamp"; then
+    if [ "$w" = fail ] || ! oti_write "$f" "$val" "$stamp"; then
       # Put back every file this run already wrote.
       while IFS= read -r v; do
         [ -n "$v" ] || continue
@@ -339,30 +390,44 @@ $f"
   id=""
   oti_say added
 }
-# What one box receives on stdin after the hash line: the functions and the call.
+# oti_payload KEEP — what one box receives on stdin after the hash line: the
+# functions and the call. KEEP (0|1, the CP's choice) becomes OTI_KEEP_OWN.
 oti_payload() {
   echo "set -uo pipefail"
   echo "OTI_KEY=$OTI_KEY"
   echo "OTI_PLAN=$OTI_PLAN"
+  if [ "${1:-0}" = 1 ]; then echo "OTI_KEEP_OWN=1"; else echo "OTI_KEEP_OWN=0"; fi
   declare -f oti_unit_pid oti_env oti_listed oti_ro_sql oti_check oti_write oti_say oti_box
   echo "oti_box"
 }
-# oti_parse FILE — the box answer: exactly `oti-result=<word>`, then
-# `oti-other=<N|unknown>`, then `oti-end`; echoes `<word> <N|unknown>`. The
+# oti_parse FILE KEEP — the box answer: exactly `oti-result=<word>`, then
+# `oti-other=<N|unknown>`, then (KEEP=1 only) `oti-kept=<N|unknown>`, then
+# `oti-end`; echoes `<word> <N|unknown>` (KEEP=1: and ` <N|unknown>`). The
 # success word is OTI_OK: `added` in write mode, `would-add` in plan mode.
-# Anything else (a timeout's truncation, a garbled or hostile answer) is
-# `unknown unknown`: the count passes only as 1-6 digits.
+# Anything else (a timeout's truncation, a garbled or hostile answer, a kept
+# count that is not the other count) is `unknown unknown` (` unknown`): the
+# counts pass only as 1-6 digits.
 oti_parse() {
-  local l nl=0 r="" o="" e=""
+  local l nl=0 r="" o="" k="" e="" want=3
+  [ "${2:-0}" != 1 ] || want=4
   while IFS= read -r l; do
     nl=$((nl + 1))
     case "$nl" in
       1) [[ "$l" =~ ^oti-result=($OTI_OK|already-set|unknown|refused:[a-z-]{1,32})$ ]] && r=${BASH_REMATCH[1]} ;;
       2) [[ "$l" =~ ^oti-other=([0-9]{1,6}|unknown)$ ]] && o=${BASH_REMATCH[1]} ;;
-      3) [ "$l" = oti-end ] && e=1 ;;
+      "$want") [ "$l" = oti-end ] && e=1 ;;
+      3) [[ "$l" =~ ^oti-kept=([0-9]{1,6}|unknown)$ ]] && k=${BASH_REMATCH[1]} ;;
     esac
   done < "$1"
-  if [ "$nl" = 3 ] && [ -n "$r" ] && [ -n "$o" ] && [ -n "$e" ]; then echo "$r $o"; else echo "unknown unknown"; fi
+  if [ "$want" = 4 ]; then
+    # The kept ids are the counted rows: two numbers that differ are garbled.
+    [ "$k" = unknown ] || [ "$k" = "$o" ] || k=""
+    if [ "$nl" = 4 ] && [ -n "$r" ] && [ -n "$o" ] && [ -n "$k" ] && [ -n "$e" ]; then echo "$r $o $k"; else echo "unknown unknown unknown"; fi
+  elif [ "$nl" = 3 ] && [ -n "$r" ] && [ -n "$o" ] && [ -n "$e" ]; then
+    echo "$r $o"
+  else
+    echo "unknown unknown"
+  fi
 }
 # oti_hash_rpc CONTAINER ROW-EXPR — the sha256 of the admin token Cloud holds
 # for the row ROW-EXPR loads, or NO-BARKPARK-ROW / NO-ADMIN-TOKEN /
@@ -435,24 +500,23 @@ timeout 120 docker exec "$c" bin/barkpark_cloud rpc "$RPC" > "$T/registry" 2>/de
 want=$(sed -n 's/^cp-ops-box-count \([0-9][0-9]*\)$/\1/p' "$T/registry")
 [[ "$want" =~ ^[0-9]+$ ]] || fail "REGISTRY-UNPARSED (no row count)"
 
-# Held pending a per-box decision. Remove an id here to include it.
-OTI_SKIP_IDS="e587de28-2071-4844-82cb-8f3a35dd933b b1ed9b5d-247f-4122-98ea-f4af7f317576"
+# KEEP-OWN boxes: their list is Cloud's id plus the box's own other admin
+# tokens used within 14 days (see 3b), read and kept on the box. A constant
+# here, never an input.
+OTI_KEEP_OWN_ADMIN_IDS="e587de28-2071-4844-82cb-8f3a35dd933b b1ed9b5d-247f-4122-98ea-f4af7f317576"
 n=0; rc=0; spent=0
 while IFS=' ' read -r tag id host extra; do
   [ "$tag" = cp-ops-box ] || continue
   n=$((n + 1))
   [[ "$id" =~ ^[a-z0-9-]{1,63}$ ]] || id="?"
-  case " $OTI_SKIP_IDS " in
-    *" $id "*)
-      echo "instance=$id result=skipped other_admin_tokens_used_14d=skipped"
-      continue ;;
-  esac
-  res=unknown oth=unknown
+  keep=0
+  case " $OTI_KEEP_OWN_ADMIN_IDS " in *" $id "*) keep=1 ;; esac
+  res=unknown oth=unknown kept=unknown
   left=$((BUDGET - SECONDS))
   if [ "$id" = "?" ] || [ -n "$extra" ] || ! [[ "$host" =~ ^[A-Za-z0-9][A-Za-z0-9.:_-]{0,252}$ ]]; then
     :   # no id to look the token up by, or not an address @host_format admits: never dialled
   elif [ "$left" -le 5 ]; then
-    spent=1; rc=1  # budget spent: remaining non-held rows print unknown
+    spent=1; rc=1  # budget spent: remaining rows print unknown
   else
     h=$(oti_hash_rpc "$c" "BarkparkCloud.Registry.get_barkpark(~s($id))")
     if [[ "$h" =~ ^[0-9a-f]{64}$ ]]; then
@@ -464,11 +528,11 @@ while IFS=' ' read -r tag id host extra; do
         # The hash is stdin line 1 (printf is a builtin: in no argv), the payload
         # follows; the box reads line 1 into H and evals the rest.
         # shellcheck disable=SC2016 # the remote command expands on the box, not here
-        { printf '%s\n' "$h"; oti_payload; } | timeout -k 5 "$left" ssh -i "$KEY" -o BatchMode=yes -o ConnectTimeout=10 \
+        { printf '%s\n' "$h"; oti_payload "$keep"; } | timeout -k 5 "$left" ssh -i "$KEY" -o BatchMode=yes -o ConnectTimeout=10 \
           -o StrictHostKeyChecking=accept-new -o "UserKnownHostsFile=$KNOWN" -o UpdateHostKeys=no \
           -o LogLevel=ERROR "root@$host" 'bash -c '\''IFS= read -r H || H=""; eval "$(cat)"'\'' oti-box' > "$T/answer" 2>/dev/null
-        res=$(oti_parse "$T/answer")
-        oth=${res#* }; res=${res%% *}
+        read -r res oth kept <<< "$(oti_parse "$T/answer" "$keep")"
+        [ "$keep" = 1 ] || kept=unknown
         rm -f "$T/answer"
       fi
     else
@@ -477,7 +541,11 @@ while IFS=' ' read -r tag id host extra; do
     h=""
   fi
   [ "$res" = "$OTI_OK" ] || [ "$res" = already-set ] || rc=1
-  echo "instance=$id result=$res other_admin_tokens_used_14d=$oth"
+  if [ "$keep" = 1 ]; then
+    echo "instance=$id result=$res other_admin_tokens_used_14d=$oth kept_own=$kept"
+  else
+    echo "instance=$id result=$res other_admin_tokens_used_14d=$oth"
+  fi
 done < "$T/registry"
 unset host
 if [ "$n" != "$want" ]; then

@@ -51,11 +51,11 @@ defmodule BarkparkCloud.Web.RouterOperatorDigestSendTest do
   @path "/v1/operator/digest/send"
 
   setup do
-    prior = Application.get_env(:barkpark_cloud, :platform_admin_emails, [])
+    prior = Application.get_env(:barkpark_cloud, :platform_admin_user_ids, [])
     RateLimiter.reset()
 
     on_exit(fn ->
-      Application.put_env(:barkpark_cloud, :platform_admin_emails, prior)
+      Application.put_env(:barkpark_cloud, :platform_admin_user_ids, prior)
       RateLimiter.reset()
     end)
 
@@ -84,7 +84,7 @@ defmodule BarkparkCloud.Web.RouterOperatorDigestSendTest do
 
   defp operator_fixture do
     {user, team} = user_with_team()
-    Application.put_env(:barkpark_cloud, :platform_admin_emails, [user.email])
+    Application.put_env(:barkpark_cloud, :platform_admin_user_ids, [user.id])
     {user, team}
   end
 
@@ -175,7 +175,7 @@ defmodule BarkparkCloud.Web.RouterOperatorDigestSendTest do
     # The fail-closed default: PLATFORM_ADMIN_EMAILS unset. A gate that failed OPEN
     # here would make this route reachable by every signed-in account on the
     # platform — the spam cannon this arm exists to refuse.
-    Application.put_env(:barkpark_cloud, :platform_admin_emails, [])
+    Application.put_env(:barkpark_cloud, :platform_admin_user_ids, [])
     assert Notifications.platform_admin_emails() == []
 
     conn = post_send(session_token(user), %{scope: "fleet"})
@@ -387,7 +387,7 @@ defmodule BarkparkCloud.Web.RouterOperatorDigestSendTest do
   test "the limiter is keyed PER OPERATOR — one operator's budget cannot starve another's" do
     {op_a, team} = operator_fixture()
     op_b = user_fixture()
-    Application.put_env(:barkpark_cloud, :platform_admin_emails, [op_a.email, op_b.email])
+    Application.put_env(:barkpark_cloud, :platform_admin_user_ids, [op_a.id, op_b.id])
     barkpark_fixture(team)
 
     token_a = session_token(op_a)

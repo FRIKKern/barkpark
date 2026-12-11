@@ -219,10 +219,23 @@ parked_probe() { # <name> <PR mutation> <exit> <expected line>
 parked_probe "HOLD" '.[0].title = "HOLD until review"' 0 'NOTICE   PR #9887  class HOLD'
 parked_probe "draft" '.[0].isDraft = true' 0 'NOTICE   PR #9887  class DRAFT'
 parked_probe "old Dependabot" '.[0] += {author: {login: "app/dependabot"}, createdAt: "2026-07-30T00:00:00Z"}' \
-  0 'NOTICE   PR #9887  class DEPENDABOT_OLDER_THAN_7_DAYS'
-parked_probe "unparked control" '.' 1 'VERDICT  absence limb : SCREAM'
+  0 'NOTICE   PR #9887  class DEPENDABOT'
+# Issue #36476: a Dependabot head parks AT ANY AGE. The seven-day grace kept
+# main red for a day over three bumps that could never render the context.
 parked_probe "two-day-old Dependabot" '.[0] += {author: {login: "dependabot[bot]"}, createdAt: "2026-08-05T00:00:00Z"}' \
+  0 'NOTICE   PR #9887  class DEPENDABOT'
+# THE NEGATIVE TESTS. Parking must never swallow an active PR.
+parked_probe "unparked control" '.' 1 'VERDICT  absence limb : SCREAM'
+parked_probe "a human PR on a dependabot/ branch" \
+  '.[0] += {author: {login: "someone"}, headRefName: "dependabot/npm_and_yarn/x", title: "Bump x"}' \
   1 'VERDICT  absence limb : SCREAM'
+parked_probe "a title that only mentions HOLD" '.[0].title = "fix: do not HOLD the lock"' \
+  1 'VERDICT  absence limb : SCREAM'
+# THE SUMMARY. A parked head is counted and named, and its absence is counted
+# as advisory rather than dropped.
+parked_probe "PARKED summary names the head" '.[0].title = "HOLD until review"' \
+  0 'PARKED   heads=1  advisory-absences=1  HOLD=1 (#9887)'
+parked_probe "PARKED summary on an unparked tree" '.' 1 'PARKED   heads=0  advisory-absences=0'
 
 # THE MUTATION THAT PROVES 1.1 CAN LOSE: put the check run back, change nothing
 # else, and the same fixture must go green. Without this, 1.1 is satisfied by a
