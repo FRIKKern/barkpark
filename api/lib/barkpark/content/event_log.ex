@@ -9,6 +9,7 @@ defmodule Barkpark.Content.EventLog do
 
     * `replay_since/4` — the keyset-paginated Last-Event-ID replay stream.
     * `document_present?/2` — the delete-vs-owner-ACL tombstone discriminator.
+    * `log_id/0` — which event log this is, for the welcome frame (#27410).
 
   Both queries are intentionally distinct from `Barkpark.Content.Analytics`'
   scope helpers: replay filters on the DENORMALISED `mutation_events.workspace_id`
@@ -154,6 +155,61 @@ defmodule Barkpark.Content.EventLog do
   end
 
   def head_event_id(_dataset, _workspace_id, _opts), do: nil
+
+  @doc """
+  The id of this database's event log, as a string UUID (#27410): what a
+  listen stream's welcome frame carries as `eventLogId`.
+
+  Every reconnect to the same database reads the same id. Another log reads
+  another one: another instance or a reset database has its own row, and a
+  dump restored into another database has a different database oid, so its
+  first read here replaces the id. The id is random, made here, and never
+  derived from a secret or a credential.
+
+  One read on the usual path. The write runs only when the row is missing or
+  was made in another database; two connections racing to make it both read
+  the winner's id (the upsert updates only a row whose oid differs).
+  """
+  def log_id do
+    case read_log_identity() do
+      {id, oid, oid} -> id
+      {_id, _stored_oid, oid} -> claim_log_id(oid)
+      {oid} -> claim_log_id(oid)
+    end
+  end
+
+  defp read_log_identity do
+    %{rows: [row]} =
+      Repo.query!("""
+      SELECT i.log_id, i.database_oid, d.oid::bigint
+      FROM pg_database d
+      LEFT JOIN event_log_identity i ON i.singleton
+      WHERE d.datname = current_database()
+      """)
+
+    case row do
+      [nil, nil, oid] -> {oid}
+      [id, stored, oid] -> {Ecto.UUID.load!(id), stored, oid}
+    end
+  end
+
+  defp claim_log_id(oid) do
+    Repo.query!(
+      """
+      INSERT INTO event_log_identity AS t
+        (singleton, log_id, database_oid, inserted_at, updated_at)
+      VALUES (true, $1, $2, now(), now())
+      ON CONFLICT (singleton) DO UPDATE
+        SET log_id = EXCLUDED.log_id, database_oid = EXCLUDED.database_oid,
+            updated_at = EXCLUDED.updated_at
+        WHERE t.database_oid <> EXCLUDED.database_oid
+      """,
+      [Ecto.UUID.dump!(Ecto.UUID.generate()), oid]
+    )
+
+    {id, ^oid, ^oid} = read_log_identity()
+    id
+  end
 
   @doc """
   One page of the changed-since cursor (`GET /v1/data/changes/:dataset`,
