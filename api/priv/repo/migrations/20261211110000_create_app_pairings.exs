@@ -11,6 +11,13 @@ defmodule Barkpark.Repo.Migrations.CreateAppPairings do
   (`Barkpark.Tenancy.WorkspaceBundle.Catalog` pins it as non-tenant).
   `approved_workspace_id` names the workspace the approver chose; it has no
   foreign key, and a collect re-checks the approver's seat there.
+
+  `approved_session_id` names the approver's login session. It has no foreign
+  key either: a collect mints only while that session exists and is neither
+  revoked nor expired, so a removed session reads as a refusal.
+
+  `started_network` is the starting request's network, coarse (an IPv4 /24 or
+  an IPv6 /48), for the confirm screen. The full address is never stored.
   """
   use Ecto.Migration
 
@@ -20,9 +27,11 @@ defmodule Barkpark.Repo.Migrations.CreateAppPairings do
       add :code_hash, :string, null: false
       add :secret_hash, :string, null: false
       add :device_name, :string, null: false
+      add :started_network, :string
       add :status, :string, null: false, default: "pending"
       add :failed_attempts, :integer, null: false, default: 0
       add :approved_by_user_id, references(:users, type: :binary_id, on_delete: :delete_all)
+      add :approved_session_id, :binary_id
       add :approved_workspace_id, :binary_id
       add :api_token_id, :binary_id
       add :expires_at, :utc_datetime_usec, null: false

@@ -8,6 +8,7 @@ defmodule BarkparkWeb.Studio.PairDeviceLiveTest do
   """
   use BarkparkWeb.ConnCase, async: false
 
+  import Ecto.Query
   import Phoenix.LiveViewTest
   import Barkpark.AccountsFixtures, only: [register_user: 1]
 
@@ -99,6 +100,55 @@ defmodule BarkparkWeb.Studio.PairDeviceLiveTest do
     refute has_element?(view, "input[name=password]")
     assert approve(view) =~ ~s(data-test-id="pair-done")
     assert Repo.get!(AppPairing, pairing.id).status == "approved"
+  end
+
+  test "the confirm step shows when the code was started and its network, coarsely", ctx do
+    {:ok, %{pairing: pairing, code: code}} =
+      AppPairings.start("Pixel", @secret, "203.0.113.77")
+
+    {view, _html} = mount!(ctx)
+    html = lookup(view, code)
+    assert html =~ "less than a minute ago"
+    assert html =~ "203.0.113.0/24"
+    refute html =~ "203.0.113.77"
+
+    Repo.get!(AppPairing, pairing.id)
+    |> Ecto.Changeset.change(inserted_at: DateTime.add(DateTime.utc_now(), -3 * 60))
+    |> Repo.update!()
+
+    view |> element("button", "Cancel") |> render_click()
+    html = lookup(view, code)
+    assert html =~ "3 minutes ago"
+  end
+
+  test "a code started from an address that did not parse shows an unknown network", ctx do
+    {:ok, %{code: code}} = AppPairings.start("Pixel", @secret, "unknown")
+    {view, _html} = mount!(ctx)
+
+    lookup(view, code)
+    assert view |> element(~s([data-test-id="pair-network"])) |> render() =~ "unknown"
+  end
+
+  test "a session revoked between the lookup and the approval approves nothing", ctx do
+    {:ok, %{pairing: pairing, code: code}} = AppPairings.start("Pixel", @secret)
+    {:ok, raw} = Accounts.create_user_session_token(ctx.user)
+    {:ok, view, _html} = live(init_test_session(ctx.conn, %{"user_session" => raw}), ctx.path)
+    lookup(view, code)
+    assert has_element?(view, "#pair-approve-form")
+
+    # The revocation lands before any teardown reaches the page.
+    hash = Accounts.UserSession.hash_token(raw)
+
+    {1, _} =
+      from(s in Accounts.UserSession, where: s.token_hash == ^hash)
+      |> Repo.update_all(set: [revoked_at: DateTime.utc_now()])
+
+    assert {:error, {:redirect, %{to: "/login"}}} = approve(view, %{password: @password})
+
+    row = Repo.get!(AppPairing, pairing.id)
+    assert row.status == "pending"
+    assert row.approved_by_user_id == nil
+    assert AppPairings.collect(pairing.id, @secret) == :pending
   end
 
   test "an expired code matches nothing", ctx do

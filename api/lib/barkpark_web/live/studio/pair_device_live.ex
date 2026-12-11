@@ -4,7 +4,10 @@ defmodule BarkparkWeb.Studio.PairDeviceLive do
   with a code (`Barkpark.Auth.AppPairings`).
 
   The signed-in user types the code the app shows, sees the device name the app
-  sent, passes step-up and approves. The app then collects a token owned and
+  sent, when the code was started and the network it came from (coarse: an
+  IPv4 /24 or an IPv6 /48, never the full address), passes step-up and
+  approves. A code started long ago or from an unexpected network is one
+  someone else may have sent. The app then collects a token owned and
   minted by this user, bound to this workspace. The token is never shown here:
   only the app that started the pairing can collect it.
 
@@ -90,7 +93,12 @@ defmodule BarkparkWeb.Studio.PairDeviceLive do
       {:noreply,
        assign(socket,
          stage: :confirm,
-         pairing: %{id: pairing.id, device_name: pairing.device_name},
+         pairing: %{
+           id: pairing.id,
+           device_name: pairing.device_name,
+           started_at: pairing.inserted_at,
+           network: pairing.started_network
+         },
          mfa_fresh?: UserSession.mfa_fresh?(sess),
          error: nil
        )}
@@ -172,6 +180,14 @@ defmodule BarkparkWeb.Studio.PairDeviceLive do
 
   defp too_many, do: gettext("Too many attempts. Wait a few minutes and try again.")
 
+  # "x minutes ago", read when the confirm step renders.
+  defp started_ago(%DateTime{} = started_at) do
+    case div(max(DateTime.diff(DateTime.utc_now(), started_at), 0), 60) do
+      0 -> gettext("less than a minute ago")
+      minutes -> ngettext("1 minute ago", "%{count} minutes ago", minutes)
+    end
+  end
+
   @impl true
   def render(assigns) do
     ~H"""
@@ -224,6 +240,17 @@ defmodule BarkparkWeb.Studio.PairDeviceLive do
       </.bp_section_header>
       <p data-test-id="pair-device-name">
         {gettext("Device:")} <strong>{@pairing.device_name}</strong>
+      </p>
+      <p data-test-id="pair-started" style="color: var(--fg-muted);">
+        {gettext("Code started:")} {started_ago(@pairing.started_at)}
+      </p>
+      <p data-test-id="pair-network" style="color: var(--fg-muted);">
+        {gettext("From network:")}
+        <%= if @pairing.network do %>
+          <code>{@pairing.network}</code>
+        <% else %>
+          {gettext("unknown")}
+        <% end %>
       </p>
       <form id="pair-approve-form" phx-submit="approve">
         <.bp_field_row

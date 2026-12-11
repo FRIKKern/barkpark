@@ -181,6 +181,42 @@ defmodule BarkparkWeb.AppPairingControllerTest do
     assert get_resp_header(conn, "retry-after") == ["60"]
   end
 
+  defp start_from(ip) do
+    %{json_conn() | remote_ip: ip}
+    |> post("/v1/auth/app-pairings", Jason.encode!(%{device_name: "Pixel", secret: @secret}))
+  end
+
+  test "starts are metered per IPv6 /64: fresh addresses in one /64 run out, another /64 still starts" do
+    for host <- 1..5,
+        do: assert(start_from({0x2001, 0xDB8, 1, 2, 0, 0, 0, host}).status == 201)
+
+    # Another address in the same /64 shares its bucket.
+    assert start_from({0x2001, 0xDB8, 1, 2, 0xFFFF, 0xFFFF, 0xFFFF, 0xFFFF}).status == 429
+
+    # The neighbouring /64 is untouched.
+    conn = start_from({0x2001, 0xDB8, 1, 3, 0, 0, 0, 1})
+    assert conn.status == 201
+    %{"pairing_id" => id} = json_response(conn, 201)
+    assert Repo.get!(AppPairing, id).started_network == "2001:db8:1::/48"
+  end
+
+  test "pairing secrets and codes are filtered from logged params" do
+    filtered =
+      Phoenix.Logger.filter_values(%{
+        "secret" => @secret,
+        "code" => "ABCD-EFGH",
+        "password" => "pw",
+        "device_name" => "Pixel"
+      })
+
+    assert filtered == %{
+             "secret" => "[FILTERED]",
+             "code" => "[FILTERED]",
+             "password" => "[FILTERED]",
+             "device_name" => "Pixel"
+           }
+  end
+
   # ── what the paired token can do ───────────────────────────────────────────
 
   test "the paired token drives the owner's host, and the lease records the token",

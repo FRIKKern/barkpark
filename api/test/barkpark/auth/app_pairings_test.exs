@@ -16,6 +16,7 @@ defmodule Barkpark.Auth.AppPairingsTest do
   alias Barkpark.Audit.Event
   alias Barkpark.Auth
   alias Barkpark.Auth.{ApiToken, AppPairing, AppPairings}
+  alias Barkpark.Auth.AppPairings.Network
   alias Barkpark.Tenancy
   alias Barkpark.Tenancy.Auth, as: TenancyAuth
   alias BarkparkWeb.HostExecutionGate
@@ -103,9 +104,12 @@ defmodule Barkpark.Auth.AppPairingsTest do
       assert {:ok, %ApiToken{self_minted: true}} = Auth.verify_token(raw)
     end
 
-    test "each pairing writes an approval and a mint audit entry, with no secret in either",
+    test "each pairing writes an approval and a mint audit entry, with no secret or address in either",
          %{ws: ws, user: user, session: session} do
-      {pairing, code} = start!()
+      {:ok, %{pairing: pairing, code: code}} =
+        AppPairings.start("Pixel 9", @secret, "203.0.113.77")
+
+      assert pairing.started_network == "203.0.113.0/24"
       {:ok, _} = AppPairings.approve(pairing.id, user, session, @password, ws.id)
       {:ok, %{token: raw, api_token: token}} = AppPairings.collect(pairing.id, @secret)
 
@@ -119,9 +123,85 @@ defmodule Barkpark.Auth.AppPairingsTest do
 
       dump = inspect({approval, mint})
 
-      for needle <- [raw, @secret, code, String.replace(code, "-", ""), @password, user.email] do
+      for needle <- [
+            raw,
+            @secret,
+            code,
+            String.replace(code, "-", ""),
+            @password,
+            user.email,
+            "203.0.113"
+          ] do
         refute dump =~ needle
       end
+    end
+
+    test "the approval stores the approving session's id", %{ws: ws, user: user, session: session} do
+      {pairing, _code} = start!()
+      {:ok, approved} = AppPairings.approve(pairing.id, user, session, @password, ws.id)
+
+      assert approved.approved_session_id == session.id
+      assert Repo.get!(AppPairing, pairing.id).approved_session_id == session.id
+    end
+  end
+
+  describe "the approving session" do
+    test "signing out everywhere after approval leaves the collect gone, with no token",
+         %{ws: ws, user: user, session: session} do
+      {pairing, _code} = start!()
+      {:ok, _} = AppPairings.approve(pairing.id, user, session, @password, ws.id)
+
+      assert {:ok, revoked} = Accounts.revoke_all_user_sessions(user)
+      assert revoked >= 1
+
+      assert AppPairings.collect(pairing.id, @secret) == {:error, :gone}
+      assert AppPairings.collect(pairing.id, @secret) == {:error, :gone}
+      assert tokens_of(user) == 0
+      assert events("app_token_minted", pairing.id) == []
+      assert Repo.get!(AppPairing, pairing.id).api_token_id == nil
+    end
+
+    test "an approving session that has expired since approval mints nothing",
+         %{ws: ws, user: user, session: session} do
+      {pairing, _code} = start!()
+      {:ok, _} = AppPairings.approve(pairing.id, user, session, @password, ws.id)
+
+      {1, _} =
+        from(s in Accounts.UserSession, where: s.id == ^session.id)
+        |> Repo.update_all(set: [expires_at: DateTime.add(DateTime.utc_now(), -1)])
+
+      assert AppPairings.collect(pairing.id, @secret) == {:error, :gone}
+      assert tokens_of(user) == 0
+    end
+
+    test "signing out another session leaves the approval standing",
+         %{ws: ws, user: user, session: session} do
+      {:ok, other_raw} = Accounts.create_user_session_token(user)
+      {pairing, _code} = start!()
+      {:ok, _} = AppPairings.approve(pairing.id, user, session, @password, ws.id)
+
+      Accounts.revoke_user_session_token(other_raw)
+
+      assert {:ok, %{token: _}} = AppPairings.collect(pairing.id, @secret)
+      assert tokens_of(user) == 1
+    end
+  end
+
+  describe "racing collects" do
+    test "two collects at once deliver exactly one token", %{ws: ws, user: user, session: session} do
+      Ecto.Adapters.SQL.Sandbox.mode(Repo, {:shared, self()})
+
+      {pairing, _code} = start!()
+      {:ok, _} = AppPairings.approve(pairing.id, user, session, @password, ws.id)
+
+      results =
+        for(_ <- 1..2, do: Task.async(fn -> AppPairings.collect(pairing.id, @secret) end))
+        |> Task.await_many(15_000)
+
+      assert Enum.count(results, &match?({:ok, %{token: "bpapp_" <> _}}, &1)) == 1
+      assert Enum.count(results, &(&1 == {:error, :gone})) == 1
+      assert tokens_of(user) == 1
+      assert Repo.get!(AppPairing, pairing.id).status == "collected"
     end
   end
 
@@ -289,6 +369,29 @@ defmodule Barkpark.Auth.AppPairingsTest do
 
       assert Enum.all?(1..5, fn _ -> AppPairings.allow?(:start, source, "198.51.100.7") end)
       refute AppPairings.allow?(:start, source, "198.51.100.7")
+    end
+
+    test "starts are keyed per network: an IPv4 address, an IPv6 /64" do
+      assert Network.start_key("198.51.100.7") == "198.51.100.7/32"
+      assert Network.start_key("2001:db8:1:2:aaaa::1") == "2001:db8:1:2::/64"
+      assert Network.start_key("2001:db8:1:2:ffff:ffff:ffff:ffff") == "2001:db8:1:2::/64"
+      assert Network.start_key("2001:db8:1:3::1") == "2001:db8:1:3::/64"
+      assert Network.start_key("unknown") == "unknown"
+    end
+
+    test "the network shown is coarse: an IPv4 /24, an IPv6 /48, nothing for junk" do
+      assert Network.coarse("203.0.113.77") == "203.0.113.0/24"
+      assert Network.coarse("2001:db8:abcd:12:34::5") == "2001:db8:abcd::/48"
+      assert Network.coarse("unknown") == nil
+      assert Network.coarse(nil) == nil
+    end
+
+    test "a start stores only the coarse network, never the address" do
+      {:ok, %{pairing: pairing}} = AppPairings.start("Pixel", @secret, "2001:db8:abcd:12::99")
+      row = Repo.get!(AppPairing, pairing.id)
+
+      assert row.started_network == "2001:db8:abcd::/48"
+      refute inspect(row) =~ "2001:db8:abcd:12"
     end
 
     test "a code is stored only as its hash" do

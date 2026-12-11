@@ -2431,6 +2431,7 @@ defmodule BarkparkWeb.Router do
     post("/sso/exchange", OidcController, :exchange)
     post("/app-pairings", AppPairingController, :start)
     post("/app-pairings/:id/collect", AppPairingController, :collect)
+
     # Passkey (WebAuthn) sign-in — usernameless login factor.
     post("/webauthn/login/challenge", WebauthnController, :login_challenge)
     post("/webauthn/login", WebauthnController, :login)

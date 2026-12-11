@@ -8,7 +8,8 @@ defmodule BarkparkWeb.AppPairingController do
     * `POST /v1/auth/app-pairings` — body `{"device_name": string,
       "secret": string}`, the secret at least 32 bytes the app generated and
       keeps. 201 `{"pairing_id", "code", "expires_at", "poll_interval"}`.
-      Metered per IP.
+      Metered per network: an IPv4 address, or an IPv6 /64
+      (`AppPairings.Network.start_key/1`).
     * `POST /v1/auth/app-pairings/:id/collect` — body `{"secret": string}`.
       202 `{"status": "pending"}` until the code is approved; then 201
       `{"token", "workspace_id", "permissions", "expires_at"}` exactly
@@ -27,8 +28,10 @@ defmodule BarkparkWeb.AppPairingController do
   @retry_after_seconds 60
 
   def start(conn, params) do
-    if AppPairings.allow?(:start, conn, RateLimiter.client_ip(conn)) do
-      case AppPairings.start(params["device_name"], params["secret"]) do
+    ip = RateLimiter.client_ip(conn)
+
+    if AppPairings.allow?(:start, conn, AppPairings.Network.start_key(ip)) do
+      case AppPairings.start(params["device_name"], params["secret"], ip) do
         {:ok, %{pairing: pairing, code: code}} ->
           conn
           |> put_status(:created)

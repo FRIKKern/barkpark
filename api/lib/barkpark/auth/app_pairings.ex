@@ -26,10 +26,21 @@ defmodule Barkpark.Auth.AppPairings do
       the status, so two racing calls cannot both win.
     * Expiry: ten minutes from start, for the whole flow.
     * Attempt limits: `@max_failed_attempts` wrong passwords or wrong poll
-      secrets against one pairing lock it. Per IP and per user the buckets in
-      `allow?/3` meter starts, lookups and collects; a wrong code costs a
+      secrets against one pairing lock it. The buckets in `allow?/3` meter
+      starts per network (`Network.start_key/1`: an IPv4 address, an IPv6 /64),
+      and lookups and collects per IP and per user; a wrong code costs a
       lookup. At most `@max_pending` codes are live at once, which bounds the
-      odds of a guessed code.
+      odds of a guessed code (about 1.2×10^-7 per guess at the cap) without
+      letting one network hold every slot.
+    * An approval lives only as long as the login session that gave it: the
+      session's id is stored at approval, and a collect mints only while that
+      session is neither revoked nor expired. Signing out everywhere or a
+      password reset between approval and collect leaves the app with the
+      same answer as an expired pairing, and nothing is minted.
+    * The confirm screen shows when the code was started and the network it
+      came from, coarsely (`Network.coarse/1`: an IPv4 /24, an IPv6 /48). The
+      full address is never stored, and neither the network nor the address
+      goes into an audit entry.
     * Step-up (`step_up/4`) is the personal-token mint's: a session that
       presented an MFA factor within the step-up window, or the current
       password through `Accounts.reauthenticate/2` and its shared per-user
@@ -44,14 +55,12 @@ defmodule Barkpark.Auth.AppPairings do
   alias Barkpark.{Accounts, Audit, Auth, RateLimiter, Repo}
   alias Barkpark.Accounts.{User, UserSession}
   alias Barkpark.Auth.AppPairing
+  alias Barkpark.Auth.AppPairings.{Code, Network}
   alias Barkpark.Tenancy.Auth, as: TenancyAuth
 
-  # No 0/O, 1/I/L: a code is read off a phone and typed by hand.
-  @code_alphabet ~c"ABCDEFGHJKMNPQRSTUVWXYZ23456789"
-  @code_length 8
   @ttl_seconds 600
   @max_failed_attempts 5
-  @max_pending 1_000
+  @max_pending 100_000
   @poll_interval_seconds 3
   @device_name_max 64
   @secret_min_bytes 32
@@ -84,8 +93,9 @@ defmodule Barkpark.Auth.AppPairings do
 
   @doc """
   `:ok` when `kind` (`:start`, `:collect`, `:lookup_ip`, `:lookup_user`) has
-  budget left for `subject` (an IP or a user id); `source` is the conn or
-  connect info `RateLimiter.scoped_key/2` reads its test scope from.
+  budget left for `subject` (a network from `Network.start_key/1` for `:start`,
+  else an IP or a user id); `source` is the conn or connect info
+  `RateLimiter.scoped_key/2` reads its test scope from.
   """
   @spec allow?(atom(), term(), String.t()) :: boolean()
   def allow?(kind, source, subject) when is_map_key(@limits, kind) do
@@ -99,41 +109,43 @@ defmodule Barkpark.Auth.AppPairings do
 
   @doc """
   Start a pairing for the device named `device_name`, polled with `secret` (at
-  least #{@secret_min_bytes} bytes the app generated and keeps). Returns the
-  row and the code in its display form, `"ABCD-EFGH"`.
+  least #{@secret_min_bytes} bytes the app generated and keeps). `client_ip` is
+  the starting request's address; only its `Network.coarse/1` is stored.
+  Returns the row and the code in its display form, `"ABCD-EFGH"`.
   """
-  @spec start(term(), term()) ::
+  @spec start(term(), term(), String.t() | nil) ::
           {:ok, %{pairing: AppPairing.t(), code: String.t()}}
           | {:error, :invalid_device_name | :invalid_secret | :busy}
-  def start(device_name, secret) do
+  def start(device_name, secret, client_ip \\ nil) do
     now = now()
 
     with {:ok, name} <- clean_device_name(device_name),
          :ok <- valid_secret(secret),
          :ok <- sweep(now),
          :ok <- below_pending_cap(now) do
-      insert_pending(name, secret, now, 3)
+      insert_pending(name, secret, Network.coarse(client_ip), now, 3)
     end
   end
 
-  defp insert_pending(name, secret, now, tries) do
-    code = generate_code()
+  defp insert_pending(name, secret, network, now, tries) do
+    code = Code.generate()
 
     row = %AppPairing{
       code_hash: hash(code),
       secret_hash: hash(secret),
       device_name: name,
+      started_network: network,
       status: "pending",
       expires_at: DateTime.add(now, @ttl_seconds, :second)
     }
 
     try do
-      {:ok, %{pairing: Repo.insert!(row), code: display_code(code)}}
+      {:ok, %{pairing: Repo.insert!(row), code: Code.display(code)}}
     rescue
       # A code that collides with a live or recent row: draw another.
       e in Ecto.ConstraintError ->
         if tries > 1,
-          do: insert_pending(name, secret, now, tries - 1),
+          do: insert_pending(name, secret, network, now, tries - 1),
           else: reraise(e, __STACKTRACE__)
     end
   end
@@ -141,7 +153,7 @@ defmodule Barkpark.Auth.AppPairings do
   @doc "A pending, unexpired, unlocked pairing for the typed `code`."
   @spec find_pending(term()) :: {:ok, AppPairing.t()} | {:error, :not_found}
   def find_pending(code) do
-    with {:ok, normalized} <- normalize_code(code),
+    with {:ok, normalized} <- Code.normalize(code),
          digest = hash(normalized),
          %AppPairing{} = row <- Repo.one(live_query("pending", digest)),
          true <- Plug.Crypto.secure_compare(digest, row.code_hash) do
@@ -166,7 +178,8 @@ defmodule Barkpark.Auth.AppPairings do
   approver's own live login session (`Accounts.verify_user_session/1`, re-run
   by the caller at submit) and `password` the step-up when that session is not
   MFA-fresh. The approver needs an owner, admin or member seat in the
-  workspace.
+  workspace. The session's id is stored on the pairing: the collect mints only
+  while that session is still live.
 
   A wrong password counts against the pairing; the last allowed one locks it.
   """
@@ -184,7 +197,8 @@ defmodule Barkpark.Auth.AppPairings do
     with {:ok, method} <- step_up(user, session, password, id),
          :ok <- seated(uid, ws_id) do
       Repo.transaction(fn ->
-        with {:ok, row} <- claim(id, "pending", "approved", approved_set(uid, ws_id)),
+        with {:ok, row} <-
+               claim(id, "pending", "approved", approved_set(uid, session.id, ws_id)),
              {:ok, _event} <- audit_approval(row, uid, ws_id, method) do
           row
         else
@@ -228,15 +242,21 @@ defmodule Barkpark.Auth.AppPairings do
     end
   end
 
-  defp approved_set(uid, ws_id) do
-    [approved_by_user_id: uid, approved_workspace_id: ws_id, approved_at: now()]
+  defp approved_set(uid, session_id, ws_id) do
+    [
+      approved_by_user_id: uid,
+      approved_session_id: session_id,
+      approved_workspace_id: ws_id,
+      approved_at: now()
+    ]
   end
 
   @doc """
   The app's poll. With the right `secret`: `:pending` until approved, then
   `{:ok, %{token: raw, api_token: row}}` exactly once, then `{:error, :gone}`.
-  An expired or locked pairing is `:gone` too. A wrong secret or unknown id is
-  `:not_found`, and a wrong secret counts against the pairing.
+  An expired or locked pairing is `:gone` too, and so is an approval whose
+  login session has since been revoked or has expired. A wrong secret or
+  unknown id is `:not_found`, and a wrong secret counts against the pairing.
   """
   @spec collect(term(), term()) ::
           :pending
@@ -271,11 +291,13 @@ defmodule Barkpark.Auth.AppPairings do
       DateTime.compare(row.expires_at, now()) != :gt
   end
 
-  # Claim, re-check the seat, mint, record: one transaction, so a refused or
-  # failed mint leaves the pairing `approved` and nothing minted.
+  # Claim, re-check the approving session and the seat, mint, record: one
+  # transaction, so a refused or failed mint leaves the pairing `approved` and
+  # nothing minted.
   defp deliver(%AppPairing{id: id}) do
     Repo.transaction(fn ->
       with {:ok, row} <- claim(id, "approved", "collected", collected_at: now()),
+           :ok <- approving_session_live(row),
            %User{} = user <- Repo.get(User, row.approved_by_user_id),
            :ok <- seated(user.id, row.approved_workspace_id),
            {:ok, raw, token} <- mint(user, row.approved_workspace_id),
@@ -288,6 +310,22 @@ defmodule Barkpark.Auth.AppPairings do
       end
     end)
   end
+
+  # The approver's login session, still neither revoked nor expired. Anything
+  # else (signed out, signed out everywhere, a password reset, a removed row)
+  # answers as an expired pairing.
+  defp approving_session_live(%AppPairing{approved_session_id: sid, approved_by_user_id: uid})
+       when is_binary(sid) and is_binary(uid) do
+    case Repo.get(UserSession, sid) do
+      %UserSession{user_id: ^uid, revoked_at: nil} = session ->
+        if UserSession.expired?(session), do: {:error, :gone}, else: :ok
+
+      _ ->
+        {:error, :gone}
+    end
+  end
+
+  defp approving_session_live(_row), do: {:error, :gone}
 
   # Owner and minter are the approver: the row comes out `self_minted`.
   defp mint(%User{} = user, ws_id) do
@@ -418,40 +456,6 @@ defmodule Barkpark.Auth.AppPairings do
        do: :ok
 
   defp valid_secret(_secret), do: {:error, :invalid_secret}
-
-  @doc "The typed code in its stored form: upper case, separators and spaces dropped."
-  @spec normalize_code(term()) :: {:ok, String.t()} | :error
-  def normalize_code(code) when is_binary(code) do
-    normalized = if String.valid?(code), do: code, else: ""
-
-    normalized =
-      normalized |> String.upcase() |> String.replace(~r/[\s\-]/u, "")
-
-    if byte_size(normalized) == @code_length and
-         Enum.all?(String.to_charlist(normalized), &(&1 in @code_alphabet)),
-       do: {:ok, normalized},
-       else: :error
-  end
-
-  def normalize_code(_code), do: :error
-
-  @doc "A stored-form code as it is shown: `ABCD-EFGH`."
-  @spec display_code(String.t()) :: String.t()
-  def display_code(<<a::binary-size(4), b::binary-size(4)>>), do: a <> "-" <> b
-
-  # Rejection sampling over strong random bytes: 248 is the largest multiple of
-  # 31 below 256, so every letter is equally likely.
-  defp generate_code(acc \\ []) do
-    if length(acc) == @code_length do
-      List.to_string(acc)
-    else
-      <<byte>> = :crypto.strong_rand_bytes(1)
-
-      if byte < 248,
-        do: generate_code([Enum.at(@code_alphabet, rem(byte, 31)) | acc]),
-        else: generate_code(acc)
-    end
-  end
 
   defp hash(value), do: :crypto.hash(:sha256, value) |> Base.encode16(case: :lower)
 

@@ -23,9 +23,14 @@ defmodule Barkpark.Auth.AppPairing do
     field :code_hash, :string, redact: true
     field :secret_hash, :string, redact: true
     field :device_name, :string
+    # The starting request's network, coarse (`AppPairings.Network.coarse/1`):
+    # an IPv4 /24 or an IPv6 /48, never the full address.
+    field :started_network, :string
     field :status, :string, default: "pending"
     field :failed_attempts, :integer, default: 0
     belongs_to :approved_by_user, Barkpark.Accounts.User
+    # The approver's login session; a collect mints only while it is live.
+    field :approved_session_id, :binary_id
     field :approved_workspace_id, :binary_id
     field :api_token_id, :binary_id
     field :expires_at, :utc_datetime_usec

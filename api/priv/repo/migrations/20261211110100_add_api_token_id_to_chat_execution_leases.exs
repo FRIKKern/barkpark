@@ -8,6 +8,9 @@ defmodule Barkpark.Repo.Migrations.AddApiTokenIdToChatExecutionLeases do
   (a Studio session, an internal resend) read NULL. No backfill. No foreign
   key: a lease keeps the id after its token is revoked or removed, and a
   workspace bundle import may carry leases whose token stayed behind.
+
+  No index yet: nothing reads leases by token. The first reader adds one,
+  built concurrently.
   """
   use Ecto.Migration
 
@@ -15,7 +18,5 @@ defmodule Barkpark.Repo.Migrations.AddApiTokenIdToChatExecutionLeases do
     alter table(:chat_execution_leases) do
       add :api_token_id, :binary_id
     end
-
-    create index(:chat_execution_leases, [:api_token_id], where: "api_token_id IS NOT NULL")
   end
 end
