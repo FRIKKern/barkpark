@@ -108,6 +108,23 @@ defmodule Barkpark.PdsElixirCensusTest do
   `bash scripts/ci-log-gap-census.sh <Test job log>` against the first green main
   run after this merges.
 
+  ## THE PRICE AGAIN, 2026-12-11 (gh-36528)
+
+  CI read this module at 291 s (12-03/04) and 342 s (12-10), the slowest in the
+  suite by 4x. A sampling profile of one plain arm put 42 % of it in the census's
+  call-graph walk, 14 % in building the same label string for the same def again,
+  10 % in rebuilding one module-to-file map per exclusion row, and 22 % in
+  compiling the script itself, which every arm pays. The census now memoises the
+  label, never queues a child the walk has already seen, builds the map once, and
+  skips the Erlang optimiser (`@compile [:no_ssa_opt]`, measured in the census).
+  The arms, the assertions and the files they read are unchanged.
+
+  Local, one run each, `mix test <this file> --slowest 5` at 4 schedulers on a
+  shared Mac, load1 18-26: 237,2 s before, 133,1 s after. The ARGV arms went
+  11,6 / 11,0 s -> 4,0 / 3,3 s. All four full arms printed byte-identical output
+  before and after, save the census's own `user cpu` line. As above, the CI
+  figure is read off the first green main run, not here.
+
   ## THE TWO MUTANT ARMS ARE GATED ON THE MERGE-BASE DIFF
 
   The plain census arm reads the LIVE corpus, so any PR can move it and it runs
