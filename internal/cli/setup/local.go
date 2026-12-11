@@ -13,6 +13,8 @@ import (
 	"runtime"
 	"strings"
 	"time"
+
+	"github.com/FRIKKern/barkpark/internal/logrotate"
 )
 
 // localServerURL is where a local bring-up lands; CONNECT points bp here after a
@@ -670,6 +672,12 @@ func openPhxLog(logPath string) (*os.File, error) {
 // waitServerUp gates the connect chain on the server actually answering.
 func startPhoenixBackground(w writerLike, apiDir string, env []string) error {
 	logPath := phxLogPath()
+	// The detached server writes phx.log directly (bp exits), so the cap is
+	// applied at each start: an over-cap log moves to phx.log.1…5 first. For a
+	// long-running server use `bp setup agent`, which rotates while it runs.
+	if err := logrotate.RotateIfOver(logPath, logrotate.DefaultMaxBytes, logrotate.DefaultKeep); err != nil {
+		return fmt.Errorf("rotate %s: %w", logPath, err)
+	}
 	f, err := openPhxLog(logPath)
 	if err != nil {
 		return err

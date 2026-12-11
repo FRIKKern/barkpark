@@ -124,6 +124,12 @@ func runSetup(out *writer, g globals, tail []string) int {
 	// true exactly when the user passed -o/--output or --json.
 	jsonOut := g.outputSet && g.output == "json"
 
+	// `bp setup agent …` is its own small command (launchd agent with a rotated
+	// server log); route it before setup's flag parser sees its flags.
+	if len(tail) > 0 && tail[0] == "agent" {
+		return runSetupAgent(out, g, tail[1:])
+	}
+
 	// (2) TTY-SAFE HELP — must come BEFORE any wizard/TTY logic so `bp setup -h`
 	// prints usage instead of opening /dev/tty.
 	if g.help || hasHelpFlag(tail) {
@@ -514,6 +520,7 @@ AUTOMATION / AI
   # instead of prompting — pass --target so an agent is never blocked.
 
 SEE ALSO
+  bp setup agent  keep the local server up under launchd, log rotated (macOS)
   bp uninstall    remove bp's local state (config; --local also the dev stack)`
 	out.outf("%s", help)
 }

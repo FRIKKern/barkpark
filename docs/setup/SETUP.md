@@ -142,13 +142,16 @@ Authorization: Bearer barkpark-dev-token
 
 There is **no canonical service mechanism** for local dev — the systemd `make` targets are prod-only. To survive logout/reboot, use a LaunchAgent. The local foreground options (`make api`, tmux `make dev`, `./scripts/dev/run.sh`) do **not** survive a session end.
 
-Create `~/Library/LaunchAgents/dev.pelle.barkpark.plist` running `mix phx.server` with:
+Let bp write and load the LaunchAgent:
 
-- `WorkingDirectory` = the `api/` directory
-- Environment: `PORT=4000`, `MIX_ENV=dev`
-- `RunAtLoad` = true, `KeepAlive` = true
-- `StandardOutPath` = `~/.barkpark/barkpark-server.out.log`
-- `StandardErrorPath` = `~/.barkpark/barkpark-server.err.log`
+```bash
+bp setup agent install --dry-run   # print the plist and its path; write nothing
+bp setup agent install             # run inside the checkout, or pass --api-dir <checkout>/api
+```
+
+It writes `~/Library/LaunchAgents/dev.barkpark.server.plist` with `RunAtLoad` and `KeepAlive` set. launchd runs `bp setup agent run`, which starts `mix phx.server` in `api/` and writes its output to `~/.barkpark/barkpark-server.log`, rotated at 20 MB with 5 old files kept: at most 120 MB on disk (`--max-mb`, `--keep` change it).
+
+Do not point `StandardOutPath` at the server log in a hand-written plist: launchd keeps that file open and never rotates it, so it only grows (one reached 462 MB). In bp's plist `StandardOutPath` is `~/.barkpark/barkpark-server.launchd.log`, which only catches bp's own startup errors and is cut back at each start.
 
 `KeepAlive=true` means launchd respawns the server if it dies. This is the only approach that survives logout/reboot.
 
