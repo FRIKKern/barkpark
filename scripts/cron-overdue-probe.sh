@@ -364,10 +364,10 @@ crown-reconcile.yml|periodic|360|2026-09-03: 6 h reconciliation sweep. 2026-12-1
 deploy-harnesses.yml|periodic|1440|2026-09-06: nightly re-run of the deploy harnesses (cron 03:20Z) so a rot in deploy/ is seen within a day; carries push: branches [main]. Added when cron-overdue-probe c1 reddened main on the three schedules landed after the 2026-09-03 table.
 elixir-nightly.yml|report|1440|2026-09-03: the long Elixir suite, nightly. Its reds are found the next morning either way.
 grip-suite.yml|periodic|1440|2026-09-06: nightly Grip suite (cron 03:25Z); carries push: branches [main]. Same 2026-09-06 c1 red as deploy-harnesses.
-landed-mark.yml|periodic|60|2026-12-11 (gh-36552): hourly sweep that marks the task rows landed on main (scripts/landed-mark.sh). Was push-only; now schedule + workflow_dispatch, and each run walks the first-parent history of main from the head of the last successful run (at least 24 h back), so a late or missing beat delays a mark and never loses one. PERIODIC: its readers (landed-open-report.yml, the re-land advisory) are themselves daily or advisory. A red (a refused BARKPARK_TASK_TOKEN) files the landed-mark issue.
+landed-mark.yml|periodic|60|2026-12-11 (gh-36552): hourly sweep that marks the task rows landed on main (scripts/landed-mark.sh). Was push-only; now schedule + workflow_dispatch, and each run walks the first-parent history of main from the head of the last successful run (at least 72 h back; from the merge-base if main was rewritten), and only on main, so a late or missing beat delays a mark and never loses one. PERIODIC: its readers (landed-open-report.yml, the re-land advisory) are themselves daily or advisory. A red (a refused BARKPARK_TASK_TOKEN) files the landed-mark issue.
 landed-open-report.yml|report|1440|2026-09-07: daily ledger digest (cron 06:27Z), wired in #16640. Classified report, not critical: its own header states a red here means THE READ FAILED, findings exit 0 to the step summary, and it deliberately carries no push: arm so it renders no check run anywhere. A day late is a day late — and report class is what leaves check_fallbacks satisfied without inventing a trigger this workflow was designed not to have.
 main-gate-watch.yml|critical|30|2026-09-03: the second scream on main tip verdicts. push-refused:scripts/main-gate-watch.test.sh — a push arm was MEASURED harmful (wave 60 D721: 2 of 2 push runs red on tip 026c5b1d78 while main was green, because ~15 s after a merge no check-run row exists yet) and a committed test reds if one comes back. Its fallback is THIS probe: a workflow that may not carry a trigger fallback must at least be watched for silence.
-main-red-owner.yml|critical|30|2026-09-16 (task-6005859f86872319): hourly. Converts the verdict of scripts/main-red-predicate.sh into ONE deduped GitHub issue, so an ADVISORY workflow red on the tip of main has an owner instead of standing 11 h across 8 consecutive runs with nobody on it, which is exactly what posix-vacuous-green-census did. CRITICAL because its silence IS the defect it exists to abolish: nothing else in this tree notices a red that cannot block a merge. 2026-12-11 (gh-36552): push arm removed and the cron declared every 30 minutes, so the 3x bound of this probe (90m) sits inside the 2 h coverage gap of main-red-window.sh. push-refused:scripts/main-red-owner.sh is enforced by its --selftest. This probe, which runs on every push, dispatches it past the bound.
+main-red-owner.yml|critical|30|2026-09-16 (task-6005859f86872319): every 30 minutes (hourly before gh-36552). Converts the verdict of scripts/main-red-predicate.sh into ONE deduped GitHub issue, so an ADVISORY workflow red on the tip of main has an owner instead of standing 11 h across 8 consecutive runs with nobody on it, which is exactly what posix-vacuous-green-census did. CRITICAL because its silence IS the defect it exists to abolish: nothing else in this tree notices a red that cannot block a merge. Carries push: branches [main] as its trigger fallback, so cron silence cannot hide a red introduced by a merge; gh-36552 R2 kept that arm (a 90m probe rescue left the 24 h main-red-window verdict unable to be CLEAN), and main-red-owner.sh --selftest reds if it goes. 2026-12-11 (gh-36552): cron declared every 30 minutes, so on a quiet main (push arm idle on the tip) the 3x bound of this probe is 90m, inside the 2 h gap of main-red-window.sh.
 paper-readers.yml|report|1440|2026-09-03: daily paper-reader digest; did not run at all on 09-03, which is the tolerated case for a report.
 pds-scratch-round-trip.yml|periodic|1440|2026-09-13: daily (cron 47 4 * * *) boot/verify/teardown of the PDS scratch target. SCHEDULE + workflow_dispatch ONLY and it may stay that way: its own header measures the run at >10 minutes (two full compiles) and calls a per-PR venue a WRONG build, so push/pull_request arms are deliberately absent. PERIODIC, not critical, precisely so check_fallbacks does not demand a trigger this workflow was designed not to have — the same argument landed-open-report.yml carries. A day-late drift report on crown infrastructure costs a day.
 pipefail-sigpipe-scan.yml|periodic|10080|2026-09-09: weekly repo-state scan for pipelines that can return 141 instead of a verdict (cron 41 5 * * 1, wired in #17081). PERIODIC because the whole point is the sweep, not the minute: the class it hunts is latent and static, a week late costs nothing, and it carries push: branches [main] plus a pull_request arm, so a week of cron silence still leaves it running on every merge. Same shape as the twoslash/grip-suite/deploy-harnesses rows.
@@ -536,11 +536,39 @@ EOF
 }
 
 # ── 3. the overdue read ─────────────────────────────────────────────────────
-# Keep other branches out of stale verdict watch's limited history and out of
-# the poll that confirms a fallback dispatch on main.
+# ONLY A RUN THAT CAN PRODUCE THE WATCHED VERDICT COUNTS (gh-36552 R2). Every
+# critical workflow here carries a paths-filtered pull_request arm that runs
+# its HARNESS, not its watch (`if: github.event_name == 'pull_request'` in each
+# file). A PR run used to reset a critical row's "newest run" age and, queued,
+# satisfied in_flight(), so a PR pushed more often than the bound kept the probe
+# from ever rescuing the watch on main. That filter first lived on
+# stale-verdict-watch.yml alone; it is now the rule for EVERY critical row:
+#   - the run is on main (head_branch == main; the endpoint asks branch=main),
+#   - and its event is schedule or workflow_dispatch, plus push when the
+#     workflow carries a push: arm (that arm only fires on main).
+# pull_request never counts, whatever head branch a fork names.
+row_class() { # <basename> -> the table class, empty if unclassified
+  local f c
+  while IFS='|' read -r f c _; do
+    [ "$f" = "$1" ] && { printf '%s\n' "$c"; return 0; }
+  done <<EOF
+$(table)
+EOF
+  return 0
+}
+scored_events() { # <basename> -> the space-separated events that can fire the watch; empty = no filter
+  [ "$(row_class "$1")" = "critical" ] || return 0
+  if [ -f "$WORKFLOWS_DIR/$1" ] && has_push_arm "$1"; then
+    printf 'schedule workflow_dispatch push\n'
+  else
+    printf 'schedule workflow_dispatch\n'
+  fi
+}
+# Keep other branches out of a critical row's limited history and out of the
+# poll that confirms a fallback dispatch on main.
 workflow_runs_endpoint() { # <basename> <query>
   local file="$1" query="$2"
-  if [ "$file" = "stale-verdict-watch.yml" ]; then
+  if [ "$(row_class "$file")" = "critical" ]; then
     query="branch=main&$query"
   fi
   printf 'repos/%s/actions/workflows/%s/runs?%s\n' "$REPO" "$file" "$query"
@@ -641,17 +669,18 @@ print(best[1] if best else "")
 # "in flight", it is dead — counting it would suppress the dispatch for good and
 # hand back a laundered green, which is the whole failure this file exists for.
 in_flight() { # <basename> <now-epoch> -> prints the run id, 0 if one is running
-  local file="$1" now="$2" endpoint out rid rst rts event branch re
+  local file="$1" now="$2" endpoint out rid rst rts event branch re events
+  events="$(scored_events "$file")"
   endpoint="$(workflow_runs_endpoint "$file" "per_page=10")"
   out="$("$(gh_bin)" api "$endpoint" \
            --jq '.workflow_runs[] | "\(.id) \(.status) \(.created_at) \(.event) \(.head_branch)"' 2>/dev/null)"
   while read -r rid rst rts event branch; do
     [ -n "$rid" ] || continue
     [ "$rst" = "completed" ] && continue
-    if [ "$file" = "stale-verdict-watch.yml" ]; then
+    if [ -n "$events" ]; then
       [ "$branch" = "main" ] || continue
-      case "$event" in
-        schedule|workflow_dispatch) ;;
+      case " $events " in
+        *" $event "*) [ -n "$event" ] || continue ;;
         *) continue ;;
       esac
     fi
@@ -784,21 +813,20 @@ check_overdue() {
     # $rc: a delivery shortfall is a second verdict, not a scream, and it must
     # not be able to mask or be masked by the age answer that follows it.
     cadence_verdict "$file" "$interval" "$rows" "$now"
-    # A firing must be eligible to produce the watched verdict. The stale
-    # verdict workflow runs only its harness on PRs and reports issues on main.
+    # A firing must be eligible to produce the watched verdict: on main, from
+    # an arm that runs the watch (scored_events). A PR run is the harness.
     newest="$(printf '%s\n' "$rows" | grep -F "\"$file\"" | python3 -c '
 import json, sys, datetime
 now = float(sys.argv[1])
 file = sys.argv[2]
+events = sys.argv[3].split() if len(sys.argv) > 3 else []
 best = None
 for line in sys.stdin:
     line = line.strip()
     if not line: continue
     try: o = json.loads(line)
     except json.JSONDecodeError: continue
-    if file == "stale-verdict-watch.yml" and (
-        o.get("head_branch") != "main" or o.get("event") not in ("schedule", "workflow_dispatch")
-    ):
+    if events and (o.get("head_branch") != "main" or o.get("event") not in events):
         continue
     ts = o.get("created_at")
     try:
@@ -809,7 +837,7 @@ for line in sys.stdin:
         continue
     if best is None or e > best: best = e
 print(int(best) if best is not None else "")
-' "$now" "$file" 2>/dev/null)"
+' "$now" "$file" "$(scored_events "$file")" 2>/dev/null)"
     bound=$(( interval * OVERDUE_FACTOR ))
     if [ -z "$newest" ]; then
       # THE ONE EXEMPTION, and it is not a judgement call: the workflow that is
@@ -962,12 +990,12 @@ EOF
 
   # c2 — a critical workflow that fired 20 minutes ago is fine. RAW rows.
   cat > "$tmp/fresh.ndjson" <<'FIX'
-{"path": "main-gate-watch.yml", "status": "completed", "created_at": "2026-09-03T11:40:00Z"}
-{"path": "breakglass-watch.yml", "status": "completed", "created_at": "2026-09-03T11:41:00Z"}
+{"path": "main-gate-watch.yml", "status": "completed", "created_at": "2026-09-03T11:40:00Z", "event": "schedule", "head_branch": "main"}
+{"path": "breakglass-watch.yml", "status": "completed", "created_at": "2026-09-03T11:41:00Z", "event": "schedule", "head_branch": "main"}
 {"path": "stale-verdict-watch.yml", "status": "completed", "created_at": "2026-09-03T11:42:00Z", "event": "schedule", "head_branch": "main"}
-{"path": "main-red-owner.yml", "status": "completed", "created_at": "2026-09-03T11:43:00Z"}
-{"path": "task-lease-renew.yml", "status": "in_progress", "created_at": "2026-09-03T11:50:00Z"}
-{"path": "cron-overdue-probe.yml", "status": "completed", "created_at": "2026-09-03T11:45:00Z"}
+{"path": "main-red-owner.yml", "status": "completed", "created_at": "2026-09-03T11:43:00Z", "event": "schedule", "head_branch": "main"}
+{"path": "task-lease-renew.yml", "status": "in_progress", "created_at": "2026-09-03T11:50:00Z", "event": "schedule", "head_branch": "main"}
+{"path": "cron-overdue-probe.yml", "status": "completed", "created_at": "2026-09-03T11:45:00Z", "event": "schedule", "head_branch": "main"}
 FIX
   out="$(RUNS_FILE="$tmp/fresh.ndjson" NOW_ISO="$NOW" check_overdue 2>&1)"; rc=$?
   if [ "$rc" = "0" ] && grep -q 'stale-verdict-watch.yml.*newest run 18m old, inside the 90m bound' <<<"$out"; then
@@ -985,11 +1013,11 @@ FIX
   # read genuinely ran. Before this change the script returned at `check_table
   # || exit 2` and there was no cron verdict at all.
   cat > "$tmp/drift-lag.ndjson" <<'FIX'
-{"path": "breakglass-watch.yml", "status": "completed", "created_at": "2026-09-03T11:41:00Z"}
+{"path": "breakglass-watch.yml", "status": "completed", "created_at": "2026-09-03T11:41:00Z", "event": "schedule", "head_branch": "main"}
 {"path": "stale-verdict-watch.yml", "status": "completed", "created_at": "2026-09-03T11:42:00Z", "event": "schedule", "head_branch": "main"}
-{"path": "main-red-owner.yml", "status": "completed", "created_at": "2026-09-03T11:43:00Z"}
-{"path": "task-lease-renew.yml", "status": "completed", "created_at": "2026-09-03T09:00:00Z"}
-{"path": "cron-overdue-probe.yml", "status": "completed", "created_at": "2026-09-03T11:45:00Z"}
+{"path": "main-red-owner.yml", "status": "completed", "created_at": "2026-09-03T11:43:00Z", "event": "schedule", "head_branch": "main"}
+{"path": "task-lease-renew.yml", "status": "completed", "created_at": "2026-09-03T09:00:00Z", "event": "schedule", "head_branch": "main"}
+{"path": "cron-overdue-probe.yml", "status": "completed", "created_at": "2026-09-03T11:45:00Z", "event": "schedule", "head_branch": "main"}
 FIX
   out="$(CRON_PROBE_REPO_ROOT="$REPO_ROOT" bash "$0" --workflows "$WORKFLOWS_DIR" \
            --table "$tmp/short-table" --runs-file "$tmp/fresh.ndjson" --now "$NOW" --no-dispatch 2>&1)"; rc=$?
@@ -1070,12 +1098,12 @@ FIX
   # c4 — CLASS discriminates. A 30-day gap on a report-class workflow is not a
   # finding: a probe that reds on everything is a probe nobody reads.
   cat > "$tmp/report-gap.ndjson" <<'FIX'
-{"path": "main-gate-watch.yml", "status": "completed", "created_at": "2026-09-03T11:40:00Z"}
-{"path": "breakglass-watch.yml", "status": "completed", "created_at": "2026-09-03T11:41:00Z"}
+{"path": "main-gate-watch.yml", "status": "completed", "created_at": "2026-09-03T11:40:00Z", "event": "schedule", "head_branch": "main"}
+{"path": "breakglass-watch.yml", "status": "completed", "created_at": "2026-09-03T11:41:00Z", "event": "schedule", "head_branch": "main"}
 {"path": "stale-verdict-watch.yml", "status": "completed", "created_at": "2026-09-03T11:42:00Z", "event": "schedule", "head_branch": "main"}
-{"path": "main-red-owner.yml", "status": "completed", "created_at": "2026-09-03T11:43:00Z"}
-{"path": "task-lease-renew.yml", "status": "completed", "created_at": "2026-09-03T11:50:00Z"}
-{"path": "cron-overdue-probe.yml", "status": "completed", "created_at": "2026-09-03T11:45:00Z"}
+{"path": "main-red-owner.yml", "status": "completed", "created_at": "2026-09-03T11:43:00Z", "event": "schedule", "head_branch": "main"}
+{"path": "task-lease-renew.yml", "status": "completed", "created_at": "2026-09-03T11:50:00Z", "event": "schedule", "head_branch": "main"}
+{"path": "cron-overdue-probe.yml", "status": "completed", "created_at": "2026-09-03T11:45:00Z", "event": "schedule", "head_branch": "main"}
 {"path": "weekly-changelog.yml", "status": "completed", "created_at": "2026-08-04T11:40:00Z"}
 FIX
   out="$(RUNS_FILE="$tmp/report-gap.ndjson" NOW_ISO="$NOW" check_overdue 2>&1)"; rc=$?
@@ -1117,12 +1145,12 @@ FIX
   # refuses both cancel paths. Accepting it as evidence would make this probe
   # permanently green on exactly the workflow that stopped running.
   cat > "$tmp/phantom.ndjson" <<'FIX'
-{"path": "main-gate-watch.yml", "status": "queued", "created_at": "2026-08-07T09:08:43Z"}
-{"path": "breakglass-watch.yml", "status": "completed", "created_at": "2026-09-03T11:41:00Z"}
+{"path": "main-gate-watch.yml", "status": "queued", "created_at": "2026-08-07T09:08:43Z", "event": "schedule", "head_branch": "main"}
+{"path": "breakglass-watch.yml", "status": "completed", "created_at": "2026-09-03T11:41:00Z", "event": "schedule", "head_branch": "main"}
 {"path": "stale-verdict-watch.yml", "status": "completed", "created_at": "2026-09-03T11:42:00Z", "event": "schedule", "head_branch": "main"}
-{"path": "main-red-owner.yml", "status": "completed", "created_at": "2026-09-03T11:43:00Z"}
-{"path": "task-lease-renew.yml", "status": "completed", "created_at": "2026-09-03T11:50:00Z"}
-{"path": "cron-overdue-probe.yml", "status": "completed", "created_at": "2026-09-03T11:45:00Z"}
+{"path": "main-red-owner.yml", "status": "completed", "created_at": "2026-09-03T11:43:00Z", "event": "schedule", "head_branch": "main"}
+{"path": "task-lease-renew.yml", "status": "completed", "created_at": "2026-09-03T11:50:00Z", "event": "schedule", "head_branch": "main"}
+{"path": "cron-overdue-probe.yml", "status": "completed", "created_at": "2026-09-03T11:45:00Z", "event": "schedule", "head_branch": "main"}
 FIX
   out="$(RUNS_FILE="$tmp/phantom.ndjson" NOW_ISO="$NOW" check_overdue 2>&1)"; rc=$?
   if [ "$rc" = "1" ] && grep -q 'main-gate-watch.yml' <<<"$out"; then
@@ -1156,12 +1184,12 @@ FIX
   # exited 0" would also be true of a probe that quietly stopped checking.
   # 10:28Z under a 12:00Z now is 92m — the census figure, not a round number.
   cat > "$tmp/lag92.ndjson" <<'FIX'
-{"path": "main-gate-watch.yml", "status": "completed", "created_at": "2026-09-03T10:28:00Z"}
-{"path": "breakglass-watch.yml", "status": "completed", "created_at": "2026-09-03T11:41:00Z"}
+{"path": "main-gate-watch.yml", "status": "completed", "created_at": "2026-09-03T10:28:00Z", "event": "schedule", "head_branch": "main"}
+{"path": "breakglass-watch.yml", "status": "completed", "created_at": "2026-09-03T11:41:00Z", "event": "schedule", "head_branch": "main"}
 {"path": "stale-verdict-watch.yml", "status": "completed", "created_at": "2026-09-03T11:42:00Z", "event": "schedule", "head_branch": "main"}
-{"path": "main-red-owner.yml", "status": "completed", "created_at": "2026-09-03T11:43:00Z"}
-{"path": "task-lease-renew.yml", "status": "completed", "created_at": "2026-09-03T11:50:00Z"}
-{"path": "cron-overdue-probe.yml", "status": "completed", "created_at": "2026-09-03T11:45:00Z"}
+{"path": "main-red-owner.yml", "status": "completed", "created_at": "2026-09-03T11:43:00Z", "event": "schedule", "head_branch": "main"}
+{"path": "task-lease-renew.yml", "status": "completed", "created_at": "2026-09-03T11:50:00Z", "event": "schedule", "head_branch": "main"}
+{"path": "cron-overdue-probe.yml", "status": "completed", "created_at": "2026-09-03T11:45:00Z", "event": "schedule", "head_branch": "main"}
 FIX
 
   : > "$tmp/dispatch.log"
@@ -1279,7 +1307,7 @@ STUB
   # run on the commit main STILL sits at, 92m old under a 60m bound, because
   # nothing has merged since and GitHub's cron starved it. The push arm is idle,
   # not broken: cron is its only trigger, so it is DISPATCHED like a cron-only one.
-  sed 's|"task-lease-renew.yml", "status": "in_progress", "created_at": "2026-09-03T11:50:00Z"}|"task-lease-renew.yml", "status": "completed", "created_at": "2026-09-03T10:28:00Z", "event": "push", "head_sha": "aaaa1111"}|' \
+  sed 's|"task-lease-renew.yml", "status": "in_progress", "created_at": "2026-09-03T11:50:00Z", "event": "schedule", "head_branch": "main"}|"task-lease-renew.yml", "status": "completed", "created_at": "2026-09-03T10:28:00Z", "event": "push", "head_sha": "aaaa1111", "head_branch": "main"}|' \
     "$tmp/fresh.ndjson" > "$tmp/push-idle.ndjson"
   : > "$tmp/dispatch.log"
   out="$(STUB_MAIN_TIP=aaaa1111 STUB_LOG="$tmp/dispatch.log" RUNS_FILE="$tmp/push-idle.ndjson" NOW_ISO="$NOW" check_overdue 2>&1)"; rc=$?
@@ -1314,7 +1342,7 @@ STUB
   # flight means the workflow IS firing; a second dispatch would only cancel the
   # queued one (four real cancellations, quoted above in_flight()).
   : > "$tmp/dispatch.log"
-  out="$(STUB_IN_FLIGHT="55554444 in_progress 2026-09-03T11:58:00Z" STUB_LOG="$tmp/dispatch.log" \
+  out="$(STUB_IN_FLIGHT="55554444 in_progress 2026-09-03T11:58:00Z schedule main" STUB_LOG="$tmp/dispatch.log" \
          RUNS_FILE="$tmp/lag92.ndjson" NOW_ISO="$NOW" check_overdue 2>&1)"; rc=$?
   if [ "$rc" = "0" ] && grep -q 'run 55554444 is in flight RIGHT NOW' <<<"$out" \
      && [ ! -s "$tmp/dispatch.log" ]; then
@@ -1326,7 +1354,7 @@ STUB
   # c8f2 — and the guard cannot be held open forever by a PHANTOM queued row.
   # Same fixture, same row, aged past 24 h: the dispatch must go out.
   : > "$tmp/dispatch.log"
-  out="$(STUB_IN_FLIGHT="55554444 queued 2026-08-07T09:08:43Z" STUB_LOG="$tmp/dispatch.log" \
+  out="$(STUB_IN_FLIGHT="55554444 queued 2026-08-07T09:08:43Z schedule main" STUB_LOG="$tmp/dispatch.log" \
          RUNS_FILE="$tmp/lag92.ndjson" NOW_ISO="$NOW" check_overdue 2>&1)"; rc=$?
   if [ "$rc" = "0" ] && grep -q 'DISPATCHED it: run 99887766' <<<"$out" \
      && grep -q 'workflow run main-gate-watch.yml' "$tmp/dispatch.log"; then
@@ -1381,6 +1409,73 @@ FIX
     fi
   done
 
+  # c8j — THE PR-RUN FILTER IS EVERY CRITICAL ROW'S, NOT ONE NAME'S (gh-36552
+  # R2). breakglass-watch (cron-only) and main-red-owner (push-armed) both carry
+  # a paths-filtered pull_request arm that runs their harness. Their main runs
+  # are 92m old; a PR run 2 minutes old, on a topic branch or on a fork's
+  # "main", must not stand in for the watch.
+  sed -e '/"path": "breakglass-watch.yml"/s/11:41:00Z/10:28:00Z/' \
+      -e 's|^{"path": "main-red-owner.yml", .*}$|{"path": "main-red-owner.yml", "status": "completed", "created_at": "2026-09-03T10:28:00Z", "event": "push", "head_sha": "aaaa1111", "head_branch": "main"}|' \
+    "$tmp/fresh.ndjson" > "$tmp/pr-hides.ndjson"
+  cat >> "$tmp/pr-hides.ndjson" <<'FIX'
+{"path": "breakglass-watch.yml", "status": "completed", "created_at": "2026-09-03T11:58:00Z", "event": "pull_request", "head_branch": "fix/glass"}
+{"path": "breakglass-watch.yml", "status": "completed", "created_at": "2026-09-03T11:57:00Z", "event": "pull_request", "head_branch": "main"}
+{"path": "main-red-owner.yml", "status": "completed", "created_at": "2026-09-03T11:58:00Z", "event": "pull_request", "head_branch": "fix/red"}
+{"path": "main-red-owner.yml", "status": "completed", "created_at": "2026-09-03T11:57:00Z", "event": "pull_request", "head_branch": "main"}
+FIX
+  out="$(DISPATCH=0 RUNS_FILE="$tmp/pr-hides.ndjson" NOW_ISO="$NOW" check_overdue 2>&1)"; rc=$?
+  if [ "$rc" = "1" ] \
+     && grep -q 'OVERDUE  breakglass-watch.yml.*newest run is 92m old' <<<"$out" \
+     && grep -q 'OVERDUE  main-red-owner.yml.*newest run is 92m old' <<<"$out"; then
+    pass=$((pass+1)); echo "  ok   c8j a 2-minute-old PR run of breakglass-watch or main-red-owner does not hide its 92m-old main run — both are overdue"
+  else
+    fail=$((fail+1)); echo "  FAIL c8j a PR run hid an overdue main watcher (rc=$rc):"; printf '%s\n' "$out" | sed 's/^/       /'
+  fi
+
+  # c8j2 — …and a QUEUED or RUNNING PR run is not "in flight" for the watch:
+  # the rescue still goes out on main, for the cron-only watch and for the
+  # push-armed one whose push arm is idle on main's tip.
+  local pr_queue
+  pr_queue="$(cat <<'FIX'
+20001 queued 2026-09-03T11:59:00Z pull_request fix/glass
+20002 in_progress 2026-09-03T11:59:00Z pull_request main
+FIX
+)"
+  : > "$tmp/dispatch.log"
+  out="$(STUB_MAIN_TIP=aaaa1111 STUB_IN_FLIGHT="$pr_queue" STUB_LOG="$tmp/dispatch.log" \
+         RUNS_FILE="$tmp/pr-hides.ndjson" NOW_ISO="$NOW" check_overdue 2>&1)"; rc=$?
+  if [ "$rc" = "0" ] \
+     && grep -q 'breakglass-watch.yml.*DISPATCHED it: run 99887766' <<<"$out" \
+     && grep -q 'main-red-owner.yml.*DISPATCHED it: run 99887766' <<<"$out" \
+     && grep -q '^workflow run breakglass-watch.yml --repo .* --ref main$' "$tmp/dispatch.log" \
+     && grep -q '^workflow run main-red-owner.yml --repo .* --ref main$' "$tmp/dispatch.log"; then
+    pass=$((pass+1)); echo "  ok   c8j2 a queued or running PR run does not suppress the rescue — breakglass-watch and main-red-owner are both dispatched on main"
+  else
+    fail=$((fail+1)); echo "  FAIL c8j2 a PR run held the in-flight guard (rc=$rc, log=$(cat "$tmp/dispatch.log")):"; printf '%s\n' "$out" | sed 's/^/       /'
+  fi
+  # c8j3 — the positive control: a queued SCHEDULE run on main does hold it.
+  : > "$tmp/dispatch.log"
+  out="$(STUB_MAIN_TIP=aaaa1111 STUB_IN_FLIGHT="$(printf '%s\n' "$pr_queue" "20003 queued 2026-09-03T11:59:00Z schedule main")" \
+         STUB_LOG="$tmp/dispatch.log" RUNS_FILE="$tmp/pr-hides.ndjson" NOW_ISO="$NOW" check_overdue 2>&1)"; rc=$?
+  if [ "$rc" = "0" ] \
+     && grep -q 'breakglass-watch.yml.*run 20003 is in flight RIGHT NOW' <<<"$out" \
+     && grep -q 'main-red-owner.yml.*run 20003 is in flight RIGHT NOW' <<<"$out" \
+     && [ ! -s "$tmp/dispatch.log" ]; then
+    pass=$((pass+1)); echo "  ok   c8j3 …and a queued schedule run on main still suppresses it, so c8j2 is the filter at work"
+  else
+    fail=$((fail+1)); echo "  FAIL c8j3 a real main run did not hold the in-flight guard (rc=$rc, log=$(cat "$tmp/dispatch.log")):"; printf '%s\n' "$out" | sed 's/^/       /'
+  fi
+  # c8j4 — the endpoint asks for main on every critical row, not one name.
+  if [ "$(workflow_runs_endpoint breakglass-watch.yml per_page=10)" = "repos/$REPO/actions/workflows/breakglass-watch.yml/runs?branch=main&per_page=10" ] \
+     && [ "$(workflow_runs_endpoint main-red-owner.yml per_page=10)" = "repos/$REPO/actions/workflows/main-red-owner.yml/runs?branch=main&per_page=10" ] \
+     && [ "$(scored_events main-red-owner.yml)" = "schedule workflow_dispatch push" ] \
+     && [ "$(scored_events breakglass-watch.yml)" = "schedule workflow_dispatch" ] \
+     && [ -z "$(scored_events landed-mark.yml)" ]; then
+    pass=$((pass+1)); echo "  ok   c8j4 every critical row reads main only, push counts only where a push arm exists, and a periodic row is unfiltered"
+  else
+    fail=$((fail+1)); echo "  FAIL c8j4 endpoint/events: $(workflow_runs_endpoint breakglass-watch.yml per_page=10) | $(scored_events main-red-owner.yml) | $(scored_events breakglass-watch.yml) | $(scored_events landed-mark.yml)"
+  fi
+
   # c8d — THE MUTATION THAT MATTERS: cut the dispatch call out of a COPY of this
   # script and the 92m fixture must go back to red. Run as a whole program, so
   # the mutant's verdict is the process exit code, not an internal one.
@@ -1424,16 +1519,16 @@ FIX
   # must both be printed, must disagree, and must be labelled so a reader cannot
   # mistake one for the other.
   cat > "$tmp/chronic-late.ndjson" <<'FIX'
-{"path": "main-gate-watch.yml", "status": "completed", "created_at": "2026-09-03T11:40:00Z", "event": "schedule"}
-{"path": "breakglass-watch.yml", "status": "completed", "created_at": "2026-09-03T11:41:00Z", "event": "schedule"}
+{"path": "main-gate-watch.yml", "status": "completed", "created_at": "2026-09-03T11:40:00Z", "event": "schedule", "head_branch": "main"}
+{"path": "breakglass-watch.yml", "status": "completed", "created_at": "2026-09-03T11:41:00Z", "event": "schedule", "head_branch": "main"}
 {"path": "stale-verdict-watch.yml", "status": "completed", "created_at": "2026-09-03T11:42:00Z", "event": "schedule", "head_branch": "main"}
-{"path": "main-red-owner.yml", "status": "completed", "created_at": "2026-09-03T11:43:00Z", "event": "schedule"}
-{"path": "cron-overdue-probe.yml", "status": "completed", "created_at": "2026-09-03T11:45:00Z", "event": "schedule"}
-{"path": "task-lease-renew.yml", "status": "completed", "created_at": "2026-09-03T11:58:00Z", "event": "schedule"}
-{"path": "task-lease-renew.yml", "status": "completed", "created_at": "2026-09-03T09:30:00Z", "event": "schedule"}
-{"path": "task-lease-renew.yml", "status": "completed", "created_at": "2026-09-03T06:45:00Z", "event": "schedule"}
-{"path": "task-lease-renew.yml", "status": "completed", "created_at": "2026-09-03T03:10:00Z", "event": "schedule"}
-{"path": "task-lease-renew.yml", "status": "completed", "created_at": "2026-09-02T23:40:00Z", "event": "schedule"}
+{"path": "main-red-owner.yml", "status": "completed", "created_at": "2026-09-03T11:43:00Z", "event": "schedule", "head_branch": "main"}
+{"path": "cron-overdue-probe.yml", "status": "completed", "created_at": "2026-09-03T11:45:00Z", "event": "schedule", "head_branch": "main"}
+{"path": "task-lease-renew.yml", "status": "completed", "created_at": "2026-09-03T11:58:00Z", "event": "schedule", "head_branch": "main"}
+{"path": "task-lease-renew.yml", "status": "completed", "created_at": "2026-09-03T09:30:00Z", "event": "schedule", "head_branch": "main"}
+{"path": "task-lease-renew.yml", "status": "completed", "created_at": "2026-09-03T06:45:00Z", "event": "schedule", "head_branch": "main"}
+{"path": "task-lease-renew.yml", "status": "completed", "created_at": "2026-09-03T03:10:00Z", "event": "schedule", "head_branch": "main"}
+{"path": "task-lease-renew.yml", "status": "completed", "created_at": "2026-09-02T23:40:00Z", "event": "schedule", "head_branch": "main"}
 FIX
   out="$(CRON_PROBE_REPO_ROOT="$REPO_ROOT" bash "$0" --workflows "$tmp/wf" \
            --runs-file "$tmp/chronic-late.ndjson" --now "$NOW" --no-dispatch 2>&1)"; rc=$?
@@ -1476,7 +1571,7 @@ FIX
   # history is a cadence check nobody reads.
   grep -v 'task-lease-renew' "$tmp/chronic-late.ndjson" > "$tmp/healthy-cadence.ndjson"
   for t in 07:00 07:20 07:40 08:00 08:20 08:40 09:00 09:20 09:40 10:00 10:20 10:40 11:00 11:20 11:40 11:55; do
-    echo "{\"path\": \"task-lease-renew.yml\", \"status\": \"completed\", \"created_at\": \"2026-09-03T$t:00Z\", \"event\": \"schedule\"}" \
+    echo "{\"path\": \"task-lease-renew.yml\", \"status\": \"completed\", \"created_at\": \"2026-09-03T$t:00Z\", \"event\": \"schedule\", \"head_branch\": \"main\"}" \
       >> "$tmp/healthy-cadence.ndjson"
   done
   out="$(CRON_PROBE_REPO_ROOT="$REPO_ROOT" bash "$0" --workflows "$tmp/wf" \
@@ -1497,13 +1592,13 @@ FIX
   # fired inside 3x its interval` and nothing else.
   grep -v 'main-gate-watch' "$tmp/chronic-late.ndjson" > "$tmp/probe-primary.ndjson"
   cat >> "$tmp/probe-primary.ndjson" <<'FIX'
-{"path": "main-gate-watch.yml", "status": "completed", "created_at": "2026-09-02T13:00:00Z", "event": "schedule"}
-{"path": "main-gate-watch.yml", "status": "completed", "created_at": "2026-09-03T02:00:00Z", "event": "schedule"}
-{"path": "main-gate-watch.yml", "status": "completed", "created_at": "2026-09-03T04:00:00Z", "event": "workflow_dispatch"}
-{"path": "main-gate-watch.yml", "status": "completed", "created_at": "2026-09-03T06:00:00Z", "event": "workflow_dispatch"}
-{"path": "main-gate-watch.yml", "status": "completed", "created_at": "2026-09-03T08:00:00Z", "event": "workflow_dispatch"}
-{"path": "main-gate-watch.yml", "status": "completed", "created_at": "2026-09-03T10:00:00Z", "event": "workflow_dispatch"}
-{"path": "main-gate-watch.yml", "status": "completed", "created_at": "2026-09-03T11:50:00Z", "event": "workflow_dispatch"}
+{"path": "main-gate-watch.yml", "status": "completed", "created_at": "2026-09-02T13:00:00Z", "event": "schedule", "head_branch": "main"}
+{"path": "main-gate-watch.yml", "status": "completed", "created_at": "2026-09-03T02:00:00Z", "event": "schedule", "head_branch": "main"}
+{"path": "main-gate-watch.yml", "status": "completed", "created_at": "2026-09-03T04:00:00Z", "event": "workflow_dispatch", "head_branch": "main"}
+{"path": "main-gate-watch.yml", "status": "completed", "created_at": "2026-09-03T06:00:00Z", "event": "workflow_dispatch", "head_branch": "main"}
+{"path": "main-gate-watch.yml", "status": "completed", "created_at": "2026-09-03T08:00:00Z", "event": "workflow_dispatch", "head_branch": "main"}
+{"path": "main-gate-watch.yml", "status": "completed", "created_at": "2026-09-03T10:00:00Z", "event": "workflow_dispatch", "head_branch": "main"}
+{"path": "main-gate-watch.yml", "status": "completed", "created_at": "2026-09-03T11:50:00Z", "event": "workflow_dispatch", "head_branch": "main"}
 FIX
   out="$(CRON_PROBE_REPO_ROOT="$REPO_ROOT" bash "$0" --workflows "$tmp/wf" \
            --runs-file "$tmp/probe-primary.ndjson" --now "$NOW" --no-dispatch 2>&1)"; rc=$?

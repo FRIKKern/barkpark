@@ -35,11 +35,12 @@ on:
   # WHAT KEEPS IT LOSSLESS. Each run walks main's first-parent history from
   # the head of the last SUCCESSFUL landed-mark run (a push run's head before
   # this change, a sweep's head after it) to this run's sha, and never less
-  # than the last 24 h. A cron beat GitHub drops only widens the next walk,
+  # than the last 72 h. A cron beat GitHub drops only widens the next walk,
   # and it drops most of them: measured 2026-12-11 over the 13 days before, the
   # schedule arms of task-lease-renew (*/20), main-red-owner (hourly) and
   # breakglass-watch (*/30) each got ~2.3 runs a day. Expect a mark within
-  # hours, not minutes. workflow_dispatch marks on demand.
+  # hours, not minutes. workflow_dispatch marks on demand, ON MAIN ONLY (the
+  # job's `if:` below).
   # A row already marked is skipped by READ (landed-mark.sh's idempotency arm),
   # so the overlap costs reads, never a second write or a second event.
   #
@@ -85,6 +86,13 @@ concurrency:
 jobs:
   landed-mark:
     name: Mark the task rows this push landed
+    # MAIN ONLY (gh-36552 R2). A workflow_dispatch from a branch sets
+    # GITHUB_SHA to the branch tip, and the first-parent walk would take in
+    # the branch's unmerged commits: their trailers, or their open PR's body,
+    # would mark rows for shas that never landed. The old push arm could only
+    # fire on main; this keeps that true. landed-mark.sh --selftest arm 17
+    # reds if the line goes.
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -100,10 +108,15 @@ jobs:
         run: bash -n scripts/landed-mark.sh
 
       # THE ANCHOR. The older of (a) the head of the last successful run and
-      # (b) main's first-parent commit from 24 h before this run's sha. (b) is
-      # the floor that makes a warning-and-exit-0 run (a ledger outage) cost a
-      # day's delay at most rather than a lost mark. If the Actions API cannot
-      # be read, the floor widens to 72 h and the run says so.
+      # (b) main's first-parent commit from 72 h ago. (b) is the floor that
+      # makes a run that SKIPPED rows and still went green (a ledger 5xx, an
+      # unreadable PR, 412 retries exhausted) cost a delay rather than a lost
+      # mark: at ~2.3 delivered beats a day, 72 h is several more attempts.
+      # The overlap costs reads only. If main was rewritten and (a) is no
+      # longer on its history, the walk starts at merge-base((a), tip) rather
+      # than dropping to the floor. If the Actions API cannot be read, the
+      # floor widens to 7 days and the run says so. The choice is made by
+      # landed-mark.sh --sweep-anchor, whose selftest covers each arm.
       - name: Resolve the sweep's range
         id: range
         env:
@@ -111,19 +124,15 @@ jobs:
         run: |
           set -uo pipefail
           tip="$GITHUB_SHA"
-          floor="$(git rev-list -1 --first-parent --before='24 hours ago' "$tip")"
+          floor="$(git rev-list -1 --first-parent --before='72 hours ago' "$tip")"
           if last="$(gh api "repos/${GITHUB_REPOSITORY}/actions/workflows/landed-mark.yml/runs?branch=main&status=success&per_page=1" --jq '.workflow_runs[0].head_sha // empty')"; then
             :
           else
             last=""
-            floor="$(git rev-list -1 --first-parent --before='72 hours ago' "$tip")"
-            echo "::warning title=Landed mark could not read its last run::the Actions API did not answer, so this sweep walks the last 72 h of main instead of from the last marked head."
+            floor="$(git rev-list -1 --first-parent --before='168 hours ago' "$tip")"
+            echo "::warning title=Landed mark could not read its last run::the Actions API did not answer, so this sweep walks the last 7 days of main instead of from the last marked head."
           fi
-          before="$floor"
-          if [ -n "$last" ] && [ -n "$floor" ] && git cat-file -e "${last}^{commit}" 2>/dev/null \
-             && git merge-base --is-ancestor "$last" "$floor"; then
-            before="$last"
-          fi
+          before="$(bash scripts/landed-mark.sh --sweep-anchor --sha "$tip" --last "$last" --floor "$floor")" || exit 1
           echo "range: ${before:-<none>}..${tip} (last successful head: ${last:-<none>}, floor: ${floor:-<none>})"
           echo "before=${before}" >> "$GITHUB_OUTPUT"
 

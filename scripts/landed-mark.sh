@@ -195,6 +195,8 @@
 #   bash scripts/landed-mark.sh --sha TIP --before B --first-parent
 #                                                   # the scheduled sweep: one
 #                                                   # entry per landing on main
+#   bash scripts/landed-mark.sh --sweep-anchor --sha TIP --last L --floor F
+#                                                   # print the sweep's B (below)
 #   bash scripts/landed-mark.sh --dry-run ...       # print the plan, write none
 #   bash scripts/landed-mark.sh --list-open         # the instrument (below)
 #   bash scripts/landed-mark.sh --selftest          # hermetic, no network
@@ -268,6 +270,8 @@ ARG_BEFORE=""
 ARG_PR=""
 ARG_RANGE=""
 ARG_FIRST_PARENT=0
+ARG_LAST=""
+ARG_FLOOR=""
 FIXTURE_DIR="${LANDED_MARK_FIXTURE_DIR:-}"
 
 note()  { echo "landed-mark: $*"; }
@@ -328,6 +332,11 @@ while [ "$#" -gt 0 ]; do
     --range)      [ "$#" -ge 2 ] || die2 "--range needs a value"; ARG_RANGE="$2"; shift 2 ;;
     --range=*)    ARG_RANGE="${1#--range=}"; shift ;;
     --first-parent) ARG_FIRST_PARENT=1; shift ;;
+    --sweep-anchor) MODE="sweep-anchor"; shift ;;
+    --last)       [ "$#" -ge 2 ] || die2 "--last needs a value (may be empty)"; ARG_LAST="$2"; shift 2 ;;
+    --last=*)     ARG_LAST="${1#--last=}"; shift ;;
+    --floor)      [ "$#" -ge 2 ] || die2 "--floor needs a value (may be empty)"; ARG_FLOOR="$2"; shift 2 ;;
+    --floor=*)    ARG_FLOOR="${1#--floor=}"; shift ;;
     --fixture)    [ "$#" -ge 2 ] || die2 "--fixture needs a path"; FIXTURE_DIR="$2"; shift 2 ;;
     --fixture=*)  FIXTURE_DIR="${1#--fixture=}"; shift ;;
     -h|--help)    usage; exit 0 ;;
@@ -1361,7 +1370,7 @@ commit_list() {
   if ! git -C "$GITROOT" cat-file -e "${before}^{commit}" 2>/dev/null; then
     # A force-push, a first push, or a shallow checkout that cannot see `before`.
     # Marking only the tip is the honest degradation; inventing a range is not.
-    warn "github.event.before (${before:0:10}) is not in this checkout — marking only the tip commit."
+    warn "the walk's start (${before:0:10}, from --before or github.event.before) is not in this checkout — marking only the tip commit."
     printf '%s\n' "$sha"; return 0
   fi
   # --first-parent (gh-36552) is the SCHEDULED SWEEP's walk. A sweep spans many
@@ -1499,7 +1508,45 @@ run_list_open() {
   note "--list-open: scanned ${seen} commit(s); ${found} row(s) named by a landed Task: trailer are STILL OPEN."
 }
 
+# THE SWEEP'S ANCHOR (gh-36552). .github/workflows/landed-mark.yml asks this
+# for the --before of its walk, and prints the answer. Inputs:
+#   --sha   TIP    this run's sha (main's tip)
+#   --last  L      head sha of the last SUCCESSFUL landed-mark run ("" = none)
+#   --floor F      main's first-parent commit from 72 h ago ("" = history is
+#                  younger than that)
+# The walk must start no later than either. L normally lies on TIP's history.
+# When it does not, main was rewritten under it (a force-push): the walk then
+# starts at merge-base(L, TIP), the last commit both histories share, so every
+# landing after the rewrite point is walked again. Dropping to the floor alone
+# would lose whatever the rewrite moved past it. The older of that anchor and
+# F wins; with neither, the answer is empty and the walk marks the tip alone.
+sweep_anchor() {
+  local tip="${ARG_SHA:-${GITHUB_SHA:-}}" last="$ARG_LAST" floor="$ARG_FLOOR" anchor="" before
+  [ -n "$tip" ] || die2 "--sweep-anchor needs --sha"
+  git -C "$GITROOT" cat-file -e "${tip}^{commit}" 2>/dev/null || die2 "--sweep-anchor: ${tip:0:10} is not in this checkout"
+  if [ -n "$floor" ] && ! git -C "$GITROOT" cat-file -e "${floor}^{commit}" 2>/dev/null; then
+    warn "the floor ${floor:0:10} is not in this checkout — ignored."
+    floor=""
+  fi
+  if [ -n "$last" ]; then
+    if ! git -C "$GITROOT" cat-file -e "${last}^{commit}" 2>/dev/null; then
+      warn "the last marked head ${last:0:10} is not in this checkout (main rewritten and the old head gone?) — the walk starts at the floor."
+    elif git -C "$GITROOT" merge-base --is-ancestor "$last" "$tip"; then
+      anchor="$last"
+    else
+      anchor="$(git -C "$GITROOT" merge-base "$last" "$tip" 2>/dev/null)"
+      warn "the last marked head ${last:0:10} is not on main's history (main was rewritten) — the walk starts at their merge-base ${anchor:0:10}."
+    fi
+  fi
+  before="$floor"
+  if [ -n "$anchor" ] && { [ -z "$floor" ] || git -C "$GITROOT" merge-base --is-ancestor "$anchor" "$floor"; }; then
+    before="$anchor"
+  fi
+  printf '%s\n' "$before"
+}
+
 case "$MODE" in
+  sweep-anchor) sweep_anchor; exit 0 ;;
   selftest)  : ;;  # falls through to the selftest block below
   list-open) run_list_open; exit 0 ;;
   mark)      run_mark; exit 0 ;;
@@ -2042,6 +2089,43 @@ OUT="$(run "$R20" "$L20" --sha "$S20" 2>&1)"
 has "$OUT" "held zero files, which a merged PR cannot" "an empty REST file list is a CANNOT READ, not a zero"
 has "$OUT" "(files: UNREAD" "…and an empty list never renders as an empty file list"
 hasnt "$OUT" "(files: )" "…the sentence is never left with an empty parenthetical"
+
+# 16. THE SWEEP'S ANCHOR (gh-36552 R2). Main: F0 - A - B - C - D (tip).
+#     A side line X forks from A (a rewritten main's old head).
+R21="$TMPROOT/r21"; mkrepo "$R21"
+A21_0="$(git -C "$R21" rev-parse HEAD)"
+A21="$(mkcommit "$R21" "A")"; B21="$(mkcommit "$R21" "B")"; C21="$(mkcommit "$R21" "C")"; D21="$(mkcommit "$R21" "D")"
+git -C "$R21" checkout -q -b old "$A21" 2>/dev/null
+X21="$(mkcommit "$R21" "X: the old head of a main that was rewritten")"
+git -C "$R21" checkout -q - 2>/dev/null
+anchor() { LANDED_MARK_GIT_ROOT="$R21" bash "$SELF" --sweep-anchor --sha "$D21" "$@" 2>/dev/null; }
+check "anchor: the last head on main, older than the floor, wins"            "$(anchor --last "$A21" --floor "$C21")" "$A21"
+check "anchor: a last head newer than the floor gives way to the floor"      "$(anchor --last "$C21" --floor "$B21")" "$B21"
+check "anchor: no last run walks from the floor"                             "$(anchor --last "" --floor "$B21")" "$B21"
+check "anchor: REWRITTEN main walks from merge-base(last, tip), not the floor" "$(anchor --last "$X21" --floor "$C21")" "$A21"
+check "anchor: …unless the floor is older still"                             "$(anchor --last "$X21" --floor "$A21_0")" "$A21_0"
+check "anchor: a last head that is gone from the checkout falls to the floor" "$(anchor --last 0123456789abcdef0123456789abcdef01234567 --floor "$C21")" "$C21"
+check "anchor: no floor (young history) still walks from the last head"     "$(anchor --last "$B21" --floor "")" "$B21"
+OUT="$(LANDED_MARK_GIT_ROOT="$R21" bash "$SELF" --sweep-anchor --sha "$D21" --last "$X21" --floor "$C21" 2>&1 >/dev/null)"
+has "$OUT" "main was rewritten" "anchor: a rewritten main SAYS so"
+
+# 17. THE SWEEP RUNS ONLY ON MAIN (gh-36552 R2, review B1). A workflow_dispatch
+#     from a branch would set GITHUB_SHA to the branch tip and walk its
+#     unmerged commits, marking rows for shas that never landed. The job-level
+#     `if:` is the guard; this reads it off the workflow file itself.
+WF17="$(cd "$(dirname "$SELF")/.." && pwd)/.github/workflows/landed-mark.yml"
+if [ -f "$WF17" ]; then
+  JOBHEAD="$(awk '/^  landed-mark:[[:space:]]*$/{f=1; next} f && /^    steps:/{exit} f' "$WF17")"
+  if grep -qE "^    if:[[:space:]]*github\.ref[[:space:]]*==[[:space:]]*'refs/heads/main'[[:space:]]*$" <<<"$JOBHEAD"; then
+    ok "workflow: the landed-mark job runs only when github.ref is refs/heads/main"
+  else
+    bad "workflow: the landed-mark job has no \`if: github.ref == 'refs/heads/main'\` — a branch dispatch would mark unlanded rows"
+  fi
+  has "$(cat "$WF17")" "--before='72 hours ago'" "workflow: the sweep's floor is 72 h"
+  has "$(cat "$WF17")" "scripts/landed-mark.sh --sweep-anchor" "workflow: the range step asks --sweep-anchor (the arms above)"
+else
+  bad "workflow file $WF17 is missing"
+fi
 
 echo "landed-mark --selftest: ${PASS} passed, ${FAIL} failed"
 [ "$FAIL" -eq 0 ] || exit 1

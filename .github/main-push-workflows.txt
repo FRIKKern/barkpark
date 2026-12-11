@@ -30,6 +30,7 @@
 .github/workflows/hundesteder.yml	CONDITIONAL
 .github/workflows/js-tests.yml	CONDITIONAL
 .github/workflows/main-collapse-gates.yml	CONDITIONAL
+.github/workflows/main-red-owner.yml	ALWAYS
 .github/workflows/mobile.yml	CONDITIONAL
 .github/workflows/next-sanity-site.yml	CONDITIONAL
 .github/workflows/paper-editor.yml	CONDITIONAL
