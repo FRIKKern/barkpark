@@ -53,6 +53,65 @@ def _paragraph_text_not_string(block: Any) -> bool:
     )
 
 
+# The object form of a list item in the PortableDoc spec (spec/fields.ex
+# "list".items): inline `content` or `text`, a checklist `checked` flag and
+# nested lists under `children`. `id` is not in that object; it is the editor's
+# stable item id, accepted here since before #36526. compose.ex
+# (compose_block "list") and pdrender (listRenderer) read content, text,
+# checked and children.
+_LIST_ITEM_KEYS = frozenset({"id", "content", "text", "checked", "children"})
+_LIST_TYPES = frozenset(
+    {
+        "list",
+        "ordered-list",
+        "numbered_list",
+        "bulletList",
+        "bullet_list",
+        "bulleted-list",
+        "bulleted_list",
+    }
+)
+
+
+def _supported_list_item(item: Any) -> bool:
+    """True for an object list item every reader renders as authored.
+
+    A bare {content}/{text} wrapper is not included: it carries nothing an
+    inline array cannot, so it stays a safe-repair finding.
+    """
+    if not isinstance(item, dict) or not set(item).issubset(_LIST_ITEM_KEYS):
+        return False
+    if not (isinstance(item.get("content"), list) or isinstance(item.get("text"), str)):
+        return False
+    if "id" in item and not isinstance(item["id"], str):
+        return False
+    if "checked" in item and not isinstance(item["checked"], bool):
+        return False
+    if "children" in item and not isinstance(item["children"], list):
+        return False
+    return any(key in item for key in ("id", "checked", "children"))
+
+
+def _aligned_table_cell(cell: Any) -> bool:
+    """A cell stored as {content, align} or {text, align} (docs/contracts/portable-doc-table-authoring.md).
+
+    compose.ex table_cell_content and pdrender cellString render the content;
+    `align` is presentation only, so the content is never lost. A cell with both
+    `content` and `text` is not one of these: compose.ex and pdrender draw the
+    content, the mobile reader draws the text.
+    """
+    if not (
+        isinstance(cell, dict)
+        and "align" in cell
+        and isinstance(cell["align"], str)
+        and set(cell).issubset({"content", "text", "align"})
+    ):
+        return False
+    if "content" in cell:
+        return "text" not in cell and isinstance(cell["content"], list)
+    return isinstance(cell.get("text"), str)
+
+
 def _violation(
     document: dict[str, Any],
     path: str,
@@ -225,17 +284,41 @@ def audit_blocks(
                 for item_index, item in enumerate(items):
                     item_path = f"{block_path}.items[{item_index}]"
                     if isinstance(item, dict):
-                        # Item ids are stable authoring metadata on the accepted
-                        # object form. Every reader consumes content/text while
-                        # preserving the wrapper on round-trip.
-                        if (
-                            set(item).issubset({"id", "content", "text"})
-                            and isinstance(item.get("id"), str)
-                            and (
-                                isinstance(item.get("content"), list)
-                                or isinstance(item.get("text"), str)
+                        # The spec's object form (id, checked, nested children)
+                        # is accepted. Nested children are audited like any
+                        # other blocks; a child that is not a list is a reader
+                        # disagreement (pdrender draws only nested lists).
+                        if _supported_list_item(item):
+                            children = item.get("children", [])
+                            for child_index, child in enumerate(children):
+                                if not (
+                                    isinstance(child, dict)
+                                    and isinstance(child.get("type"), str)
+                                    and child["type"] in _LIST_TYPES
+                                    and isinstance(child.get("items"), list)
+                                ):
+                                    findings.append(
+                                        _violation(
+                                            document,
+                                            f"{item_path}.children[{child_index}]",
+                                            "list_item_child_not_list",
+                                            safe=False,
+                                            detail=(
+                                                "A list item's children must be nested "
+                                                "lists; the terminal readers skip any "
+                                                "other block there."
+                                            ),
+                                        )
+                                    )
+                            findings.extend(
+                                audit_blocks(
+                                    document,
+                                    children,
+                                    prefix=f"{item_path}.children",
+                                    _seen_ids=_seen_ids,
+                                    _seen_appendix_numbers=_seen_appendix_numbers,
+                                )
                             )
-                        ):
                             continue
                         content = item.get("content")
                         text = item.get("text")
@@ -432,6 +515,8 @@ def audit_blocks(
 
                     if isinstance(cells_to_check, list):
                         for cell_index, cell in enumerate(cells_to_check):
+                            if _aligned_table_cell(cell):
+                                continue
                             if isinstance(cell, dict):
                                 content_wrapper = (
                                     "content" in cell
@@ -595,6 +680,14 @@ def _canonical_inline(value: Any) -> Any:
     return copy.deepcopy(value)
 
 
+def _canonical_table_cell(cell: Any) -> Any:
+    # A cell carrying `align` keeps its wrapper, accepted or not: unwrapping it
+    # would drop `align`, and no safe-repair cell shape carries one.
+    if isinstance(cell, dict) and "align" in cell:
+        return copy.deepcopy(cell)
+    return _canonical_inline(cell)
+
+
 def _list_source(block: dict[str, Any]) -> list[Any]:
     for key in ("items", "content", "children"):
         source = block.get(key)
@@ -604,31 +697,18 @@ def _list_source(block: dict[str, Any]) -> list[Any]:
 
 
 def _canonical_list_item(item: Any) -> Any:
-    if (
-        isinstance(item, dict)
-        and isinstance(item.get("id"), str)
-        and set(item).issubset({"id", "content", "text"})
-        and (
-            isinstance(item.get("content"), list)
-            or isinstance(item.get("text"), str)
-        )
-    ):
-        return copy.deepcopy(item)
+    if _supported_list_item(item):
+        canonical = copy.deepcopy(item)
+        if isinstance(canonical.get("children"), list):
+            canonical["children"] = canonicalize_blocks(canonical["children"])
+        return canonical
     return _canonical_inline(item)
 
 
 def _normalize_list_dialect(block: dict[str, Any]) -> dict[str, Any]:
     source_type = _type_token(block)
     items = [_canonical_list_item(item) for item in _list_source(block)]
-    if not all(
-        isinstance(item, list)
-        or (
-            isinstance(item, dict)
-            and isinstance(item.get("id"), str)
-            and set(item).issubset({"id", "content", "text"})
-        )
-        for item in items
-    ):
+    if not all(isinstance(item, list) or _supported_list_item(item) for item in items):
         raise ValueError("list item is not losslessly canonicalizable")
     style = str(block.get("style") or block.get("listStyle") or "").lower()
     ordered = (
@@ -848,7 +928,7 @@ def canonicalize_blocks(blocks: Any) -> Any:
 
             if isinstance(block.get("head"), list):
                 block["head"] = [
-                    _canonical_inline(cell) for cell in block["head"]
+                    _canonical_table_cell(cell) for cell in block["head"]
                 ]
 
             columns = block.get("columns")
@@ -949,7 +1029,7 @@ def canonicalize_blocks(blocks: Any) -> Any:
                             _canonical_cell(cell) for cell in row.get("cells", [])
                         ]
                     elif isinstance(row, list):
-                        row = [_canonical_inline(cell) for cell in row]
+                        row = [_canonical_table_cell(cell) for cell in row]
                     normalized_rows.append(row)
                 block["rows"] = normalized_rows
 
