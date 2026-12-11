@@ -11,9 +11,8 @@ defmodule Barkpark.Plugins.Quiz do
   Decision D: the branch hardwired its supervision children into
   `application.ex` and its routes into `router.ex` — exactly the
   plugins-off-doctrine violation. This module absorbs both through the plugin
-  callbacks so the ONLY core edit is the compile-time `socket "/quiz"` line in
-  `endpoint.ex` (Phoenix `socket/3` is a macro with no plugin callback — Pulse
-  hand-adds its socket the same way).
+  callbacks, and since 2.2b of the core and add-ons plan its socket too:
+  `endpoint.ex` names no plugin.
 
   What this module contributes:
 
@@ -27,15 +26,15 @@ defmodule Barkpark.Plugins.Quiz do
       `:public_root` bucket with the quiz root layout (no Studio chrome). The
       host router auto-injects these via `plugin_routes(scope: :public_root)`
       (router.ex ~:883), so ZERO router.ex edits. Precedent: bulldocs.ex:116.
+    * `sockets/0` — the anonymous player socket at `/quiz`, mounted by
+      `BarkparkWeb.Endpoint.PluginSockets` only while this plugin is on.
     * `register_schemas/1` — the private `quiz` document type, so
       `Plugins.Bootstrap` upserts it at boot and quizzes are authored in the
       generic Studio editor. This REPLACES the branch's dead
       `Barkpark.Quiz.Content.register_schema/1` (never wired to boot).
 
-  Accepted tradeoff (same as Pulse): the `socket "/quiz"` line compiles
-  unconditionally, so a disabled quiz plugin still exposes a dormant `/quiz`
-  socket path — harmless, with no reachable channel (the routes/workers are
-  plugin-gated).
+  With the plugin off, nothing of it is left: no workers, no routes and no
+  `/quiz` socket.
   """
 
   use Barkpark.Plugin, manifest_path: "../../../priv/plugins/quiz/plugin.json"
@@ -86,6 +85,12 @@ defmodule Barkpark.Plugins.Quiz do
        auth: :public_root, root_layout: {BarkparkWeb.Layouts, :quiz}}
     ]
   end
+
+  # The player socket: ANONYMOUS (no token; players join a room by PIN with a
+  # nickname) and carrying QuizChannel on "quiz:room:<pin>". It takes the
+  # endpoint's check_origin allowlist (no per-socket override, Past-Mistake-#11).
+  @impl Barkpark.Plugin
+  def sockets, do: [{"/quiz", BarkparkWeb.QuizSocket, websocket: true, longpoll: false}]
 
   # The desk entry that keeps quizzes authorable. Without it a workspace with no
   # quiz yet had NO way to create one: the …Rest census only lists types that
