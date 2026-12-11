@@ -239,11 +239,11 @@ func (e *RestoreExecutor) InstallAgent(ctx context.Context, kind, agentToken, ip
 	if e.RunnerFor == nil {
 		return fmt.Errorf("resurrect configure: no runner factory wired")
 	}
-	// No health token: a resurrect carries the freshly-minted REPORT token, not
-	// the box's admin bearer, and agentInstallStep never deletes an existing
+	// No health mint: a resurrect carries the freshly-minted REPORT token only,
+	// and with mintHealth false agentInstallStep never touches
 	// /etc/barkpark/agent.health.token — so a resurrected box keeps whatever
 	// metering it had rather than being silently unmetered by the restore.
-	return e.restoreRunner(kind, ip).Run(ctx, agentInstallStep(agentToken, e.ControlURL, restoreHealthURL, ""))
+	return e.restoreRunner(kind, ip).Run(ctx, agentInstallStep(agentToken, e.ControlURL, restoreHealthURL, false))
 }
 
 // RestoreData is the content phase: fetch db.dump + media.tar.gz from the bundle

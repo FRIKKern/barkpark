@@ -31,8 +31,9 @@
 #    loads the row and prints its host (or a fixed word: no row, self-hosted,
 #    no host); a second rpc prints the sha256 of Cloud's admin token for it.
 #    Each box is reached as the fleet arms reach one: CP -> box as root over the
-#    CP's barkpark_indx key, BatchMode, under `timeout`, new host keys to a temp
-#    file only. A box with no hash from Cloud is still read (tenancy and the
+#    CP's barkpark_indx key, BatchMode, under `timeout`, first-seen host keys
+#    saved to the CP root's known_hosts and a changed key refused. A box with
+#    no hash from Cloud is still read (tenancy and the
 #    box-wide count need no hash); its token list is then `unknown`.
 # 2. ON THE BOX (oru_box), all read-only:
 #    a. The database name from the first running barkpark unit's DATABASE_URL.
@@ -408,7 +409,7 @@ while IFS= read -r id; do
     [[ "$h" =~ ^[0-9a-f]{64}$ ]] || h=""
     # shellcheck disable=SC2016 # the remote command expands on the box, not here
     { printf '%s\n' "$h"; oru_payload; } | timeout -k 5 "$PER_BOX" ssh -i "$KEY" -o BatchMode=yes -o ConnectTimeout=10 \
-      -o StrictHostKeyChecking=accept-new -o "UserKnownHostsFile=$T/known_hosts $KNOWN" \
+      -o StrictHostKeyChecking=accept-new -o "UserKnownHostsFile=$KNOWN" -o UpdateHostKeys=no \
       -o LogLevel=ERROR "root@$host" 'bash -c '\''IFS= read -r H || H=""; eval "$(cat)"'\'' oru-box' > "$T/answer" 2>/dev/null
     h=""
     oru_parse "$T/answer" > "$T/parsed"

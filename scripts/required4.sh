@@ -111,8 +111,13 @@ STUB
 
 PR="${1:?usage: required4.sh <pr> [owner/repo]}"
 REPO="${2:-FRIKKern/barkpark}"
-REQUIRED='["Barkdown parity gate","Cloud gate","Console gate","Elixir gate","PR references an active task"]'
-REQUIRED_COUNT=$(jq length <<< "$REQUIRED")
+# The required set is READ from .github/required-checks.json (the file protection is
+# applied from and verified against), never retyped here. Unreadable or empty is CANNOT READ.
+R4_SPEC="${R4_REQUIRED_SPEC:-$_R4_DIR/../.github/required-checks.json}"
+REQUIRED=$(jq -c '[.protection.required_status_checks.checks[]?.context // empty]' "$R4_SPEC" 2>/dev/null) || REQUIRED=""
+REQUIRED_COUNT=$(jq length <<< "${REQUIRED:-[]}" 2>/dev/null || echo 0)
+[ "${REQUIRED_COUNT:-0}" -gt 0 ] || {
+  echo "CANNOT READ: no required contexts in $R4_SPEC — an empty set is not a pass"; exit 3; }
 J=$(gh pr view "$PR" --repo "$REPO" --json statusCheckRollup 2>&1) || {
   echo "CANNOT READ: rollup unreadable for #$PR"; exit 3; }
 printf '%s' "$J" | jq -e '.statusCheckRollup|type=="array"' >/dev/null 2>&1 || {

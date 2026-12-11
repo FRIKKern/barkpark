@@ -24,6 +24,12 @@ defmodule Barkpark.Tenancy.WorkspaceBundle.LocalOnly do
     own and stall the changed-since feed. The export leaves it out, an
     import refuses a member that names it, and each imported row takes the
     column default: the import's own transaction id.
+  * **A column: `self_minted`** on `api_tokens`, set by this database alone
+    when it mints a token (`Barkpark.Auth.SelfMinted`). The export leaves it
+    out and an import refuses an `api_tokens` member that names it
+    (`invalid_bundle`), so every token row an import inserts takes the
+    column's default, false. A merge never overwrites an existing token row;
+    `update_set/3` still sets the column to false, as defence in depth.
   * **A trigger: `workspace_memberships_seat_change`**, the one setter of a
     seat's stamp, `ENABLE ALWAYS` so it fires under
     `session_replication_role = replica` too. The import turns user triggers
@@ -47,8 +53,11 @@ defmodule Barkpark.Tenancy.WorkspaceBundle.LocalOnly do
   @columns %{
     @memberships => ["seat_change"],
     @access_requests => ["seat_change"],
-    "mutation_events" => ["xact_id"]
+    "mutation_events" => ["xact_id"],
+    "api_tokens" => ["self_minted"]
   }
+  # What a merge sets a local-only column to on a row it overwrites.
+  @on_overwrite %{"api_tokens" => [~s("self_minted" = false)]}
   @keep_seat_trigger "ALTER TABLE public.workspace_memberships ENABLE ALWAYS TRIGGER workspace_memberships_seat_change"
 
   @doc "Tables an import never writes."
@@ -74,6 +83,18 @@ defmodule Barkpark.Tenancy.WorkspaceBundle.LocalOnly do
 
     if @memberships in live, do: Repo.query!(@keep_seat_trigger, [])
     :ok
+  end
+
+  @doc """
+  The `DO UPDATE SET` list of a merge upsert of `cols` into `table`: each
+  column from `EXCLUDED`, `qi` quoting the names, then any local-only column
+  set back to the value this database gives a row it did not write itself.
+  """
+  @spec update_set(String.t(), [String.t()], (String.t() -> String.t())) :: String.t()
+  def update_set(table, cols, qi) do
+    Enum.map(cols, &"#{qi.(&1)} = EXCLUDED.#{qi.(&1)}")
+    |> Kernel.++(Map.get(@on_overwrite, table, []))
+    |> Enum.join(", ")
   end
 
   @doc "Refuse local-only columns before staging any member that will be restored."

@@ -203,7 +203,8 @@ defmodule BarkparkWeb.RequireAdminRouteCensusTest do
   @gated_pipelines [
     "pipe_through([:api, :require_admin])",
     "pipe_through(:flat_admin_api)",
-    "pipe_through([:api, :require_admin, :require_platform_operator])"
+    "pipe_through([:api, :require_admin, :require_platform_operator])",
+    "pipe_through([:api, :instance_health, :require_admin, :require_platform_operator])"
   ]
 
   # The THIRD pipeline (task-c7e2b87f1bbca815): `:require_admin` + the
@@ -212,6 +213,13 @@ defmodule BarkparkWeb.RequireAdminRouteCensusTest do
   # belongs in this census; what changed is that on a CONFIGURED instance the
   # admin bit is no longer SUFFICIENT there.
   @operator_pipeline "pipe_through([:api, :require_admin, :require_platform_operator])"
+  # The same tier with the on-box agent's health token admitted first
+  # (gh-36474, GET /v1/instance/site-deploy only). Admin still gates every other
+  # bearer there, so the route stays an operator-gated census row.
+  @operator_pipelines [
+    @operator_pipeline,
+    "pipe_through([:api, :instance_health, :require_admin, :require_platform_operator])"
+  ]
   @operator_guard "BarkparkWeb.Plugs.RequirePlatformOperator"
 
   # Where plugin-contributed `auth: :api` routes are mounted (router.ex,
@@ -841,7 +849,7 @@ defmodule BarkparkWeb.RequireAdminRouteCensusTest do
     end
 
     test "TRIPWIRE: every :instance_global route really sits behind the operator plug" do
-      operator_gated = MapSet.new(enumerate_gated_routes([@operator_pipeline]))
+      operator_gated = MapSet.new(enumerate_gated_routes(@operator_pipelines))
 
       # NON-VACUITY: an empty parse would make the membership check below
       # trivially true for an empty census — and the census is not empty.
