@@ -2,7 +2,8 @@ defmodule Barkpark.Content.Writer.CollectionShare do
   @moduledoc false
 
   alias Barkpark.Content
-  alias Barkpark.Content.{Broadcast, Document, DraftId, InsertOnly, WriteScope}
+  alias Barkpark.Content.{Broadcast, Document, DraftId, InsertOnly, Writer, WriteScope}
+  alias Barkpark.Repo
 
   @type_name "mediaCollection"
 
@@ -23,6 +24,26 @@ defmodule Barkpark.Content.Writer.CollectionShare do
       end)
     end)
   end
+
+  # Unpublish turns the folder's share link off (#36425): a link never serves a
+  # draft. Unpublish calls this on the draft row it holds locked, inside its
+  # transaction, so the link is off when the published row is gone. It stays
+  # off through draft saves (`preserve/3` keeps the stored link) and a
+  # republish, until someone shares the folder again.
+  def turn_off_at_unpublish(%Document{type: @type_name, content: %{"shareLink" => link}} = draft)
+      when is_map(link) do
+    if Map.get(link, "enabled") in [false, "false"] do
+      {:ok, draft}
+    else
+      content = Map.put(draft.content, "shareLink", Map.put(link, "enabled", false))
+
+      draft
+      |> Document.changeset(%{"content" => content, "rev" => Writer.generate_rev()})
+      |> Repo.update()
+    end
+  end
+
+  def turn_off_at_unpublish(draft), do: {:ok, draft}
 
   def draft_read_opts(@type_name, opts), do: Keyword.put(opts, :for_update, true)
   def draft_read_opts(_type, opts), do: opts
