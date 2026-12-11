@@ -316,6 +316,27 @@ jobs:
             exit 1
           fi
 
+          # ROUTED PATHS (gh-36553). A path outside both sets can still be READ
+          # by named tests: every workflow file is read by
+          # coupled_artifacts_test.exs and pds_door_census_test.exs. #36316
+          # changed only a workflow, this step answered test=false, the Test
+          # job skipped, and main went red three tips running. `--route` names
+          # those tests; any answer turns the Test job on, and the `scope` step
+          # below runs them in ONE cell, not the whole suite. A copy of the
+          # script that cannot route (it predates `--route`) over-runs: test=true.
+          if [ "$test" = "false" ]; then
+            routed_rc=0
+            routed="$(bash "$pin_script" --route --null <"$changed_z")" || routed_rc=$?
+            if [ "$routed_rc" -ne 0 ]; then
+              echo "::warning::dispatcher: the path-set script could not answer --route (rc=${routed_rc}). Running the Test job rather than skipping it."
+              test=true
+            elif [ -n "$routed" ]; then
+              echo "routed: a changed path is read by these tests, so the Test job runs:"
+              printf '  %s\n' $routed
+              test=true
+            fi
+          fi
+
           case "${compile}/${test}" in
             true/true | false/true | false/false) ;;
             *)
@@ -349,7 +370,11 @@ jobs:
       # a door (`elixir-impacted-tests.sh --is-door`: auth, tokens, tenancy,
       # write scope — the modules the selector always widens to ALL); or a
       # path outside the Elixir TEST path set (`elixir-path-escape-check.sh
-      # --match test`, the same classifier `sets` uses). Anything else — a
+      # --match test`, the same classifier `sets` uses), which adds the tests
+      # `--route` names for it (a workflow file adds the two tests that read
+      # every workflow; gh-36553). When routed tests are the ONLY tests, the
+      # cell runs just them (test_mode=routed), not the ALWAYS set: no Elixir
+      # code changed for that set to catch. Anything else — a
       # door, an unmirrored lib file, config, priv, test/support, mix.lock, a
       # cross-tree read, an unreadable diff, a quoted path, the `full-ci`
       # label (read when a run starts: push after labelling), or any event
@@ -403,6 +428,7 @@ jobs:
           export BP_IMPACTED_ROOT="$PWD" ELIXIR_PATH_ESCAPE_ROOT="$PWD"
           : >"$others_z"
           direct=""
+          own=""
           while IFS= read -r -d '' f; do
             case "$f" in
               *[!A-Za-z0-9_./-]*) full "changed path '$f' holds a character this step does not pass through an output" ;;
@@ -425,6 +451,7 @@ jobs:
                 printf '%s\0' "$f" >>"$others_z"
                 continue ;;
             esac
+            own=1
             [ -f "$t" ] && direct="${direct}${t#api/}"$'\n'
           done <"$changed_z"
           if [ -s "$others_z" ]; then
@@ -435,12 +462,30 @@ jobs:
               true) full "a changed path outside api/test and api/lib is in the Elixir TEST path set" ;;
               *) full "the TEST path-set classifier answered '$reach'" ;;
             esac
+            # gh-36553: a path the TEST set does not hold may still be READ by
+            # named tests (every workflow file is). Those tests join this cell.
+            routed="$(bash "$match_sh" --route --null <"$others_z")" \
+              || full "the routing table could not be read"
+            for t in $routed; do
+              case "$t" in
+                api/test/*_test.exs) direct="${direct}${t#api/}"$'\n' ;;
+                *) full "the routing table named '$t', which is not an api/test *_test.exs file" ;;
+              esac
+            done
           fi
           direct="$(printf '%s' "$direct" | sed '/^$/d' | LC_ALL=C sort -u | tr '\n' ' ' | sed 's/ $//')"
           [ -n "$direct" ] || full "the diff names no Elixir test this step can run"
-          echo "test scope: ONE cell — this PR's own tests plus the ALWAYS set:"
+          # No api/test or api/lib file changed: every test here is ROUTED, so
+          # the selector runs just these (TEST_MODE=routed), not the ALWAYS set.
+          if [ -n "$own" ]; then
+            mode=direct
+            echo "test scope: ONE cell — this PR's own tests plus the ALWAYS set:"
+          else
+            mode=routed
+            echo "test scope: ONE cell — only the tests that read this PR's changed paths (routed):"
+          fi
           printf '  %s\n' $direct
-          emit_scope '[1]' 1 direct "$direct"
+          emit_scope '[1]' 1 "$mode" "$direct"
 
   path-escape:
     # DELIBERATELY UNFILTERED — no `if:`, no dependency on the dispatcher. This
@@ -2118,6 +2163,27 @@ jobs:
             done
             sort -u -o "$sel" "$sel"
             echo "selection (direct): $(grep -c . "$sel") of $(find api/test -name '*_test.exs' | wc -l) test files — this PR's own tests and the ALWAYS set; main runs the full suite."
+            cat "$sel"
+            exit 0
+          fi
+
+          # A PR whose only Elixir reach is a ROUTED path (TEST_MODE=routed,
+          # gh-36553: e.g. only workflow files changed). No Elixir code moved,
+          # so the ALWAYS net (453 files, a 16-minute cell) has nothing to
+          # catch; the routed tests are the ones that read what changed. If
+          # none of them is in this merge tree, run the FULL suite, never none.
+          if [ "${TEST_MODE:-}" = "routed" ]; then
+            : >"$sel"
+            for t in $TEST_DIRECT; do
+              if [ -f "api/$t" ]; then printf '%s\n' "$t" >>"$sel"; fi
+            done
+            if [ ! -s "$sel" ]; then
+              echo "::warning::test selector: no routed test ($TEST_DIRECT) is in this merge tree — running the FULL suite."
+              echo "ALL" >"$sel"
+              exit 0
+            fi
+            sort -u -o "$sel" "$sel"
+            echo "selection (routed): $(grep -c . "$sel") of $(find api/test -name '*_test.exs' | wc -l) test files — the tests that read this PR's changed paths; main runs the full suite."
             cat "$sel"
             exit 0
           fi

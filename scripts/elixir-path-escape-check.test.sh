@@ -2615,6 +2615,78 @@ dispatch "api/** PR" 0 true true pull_request "$BASE_SHA"
 # push to main never skips, regardless of what changed
 dispatch "push event" 0 true true push ""
 
+# ── gh-36553: a workflow-only PR runs the tests that read workflow files ────
+# #36316 changed only a workflow; `sets` said test=false, the Test job skipped,
+# and main went red on coupled_artifacts_test.exs:94. MUTATION HOOK: run with
+# ELIXIR_DISPATCH_WF=<origin/main's elixir.yml from before gh-36553> and the
+# `sets` arm answers test=false and the `scope` arm names no routed test.
+git -C "$DR" checkout -q -b workflow-only "$BASE_SHA"
+mkdir -p "$DR/.github/workflows"
+printf 'x\n' >"$DR/.github/workflows/x.yml"
+git -C "$DR" add -A >/dev/null 2>&1
+git -C "$DR" -c user.email=t@t -c user.name=t commit -qm workflow >/dev/null 2>&1
+dispatch "a workflow-only PR (.github/workflows/x.yml) turns the Test job on" 0 false true pull_request "$BASE_SHA"
+
+# …and the `scope` step narrows it to ONE cell. Only routed tests: mode
+# `routed` (just those files). With an api/test change too: mode `direct`
+# (that test, the routed ones, and the selector's ALWAYS set).
+SCOPE_STEP="$TMPROOT/scope-step.sh"
+if python3 - "$DISP_WF" "$SCOPE_STEP" <<'PY'
+import sys, re, yaml
+wf = yaml.safe_load(open(sys.argv[1]))
+step = [s for s in wf["jobs"]["changes"]["steps"] if s.get("id") == "scope"][0]
+body = step["run"]
+left = sorted(set(re.findall(r"\$\{\{.*?\}\}", body)))
+if left:
+    sys.stderr.write("the `scope` step body uses Actions expressions: %s\n" % ", ".join(left))
+    sys.exit(3)
+open(sys.argv[2], "w").write(body)
+PY
+then
+  scope_ok=1
+else
+  scope_ok=0
+  no "could not extract the 'scope' step body from $DISP_WF — the scope arms measure nothing"
+fi
+
+# scope_run <label> <base> <mode> <direct>, against the branch checked out in $DR.
+scope_run() {
+  local label="$1" bs="$2" wm="$3" wd="$4" sc_rc=0 sc_mode sc_cells sc_direct
+  [ "$scope_ok" -eq 1 ] || return 0
+  # The step looks for the door predicate in the checkout. UNTRACKED copies,
+  # removed below: committed, they would be in-set paths in later arms. The
+  # predicate is a declared program that derives no family, so a tree holding
+  # it alone reads as a BLIND extractor (exit 2); check-doc-budgets.sh rides
+  # along to derive one, as it does on the real tree.
+  cp "$REAL_ROOT/scripts/elixir-impacted-tests.sh" "$REAL_ROOT/scripts/check-doc-budgets.sh" "$DR/scripts/"
+  : >"$TMPROOT/scope_output"
+  (cd "$DR" && env EVENT_NAME=pull_request BASE_SHA="$bs" FULL_CI=false \
+    RUNNER_TEMP="$TMPROOT/runner-temp" GITHUB_OUTPUT="$TMPROOT/scope_output" \
+    bash --noprofile --norc "$SCOPE_STEP") >"$GATE_OUT" 2>&1 || sc_rc=$?
+  rm -f "$DR/scripts/elixir-impacted-tests.sh" "$DR/scripts/check-doc-budgets.sh"
+  sc_mode="$(sed -n 's/^test_mode=//p' "$TMPROOT/scope_output")"
+  sc_cells="$(sed -n 's/^test_cells=//p' "$TMPROOT/scope_output")"
+  sc_direct="$(sed -n 's/^test_direct=//p' "$TMPROOT/scope_output")"
+  if [ "$sc_rc" -eq 0 ] && [ "$sc_mode" = "$wm" ] && [ "$sc_cells" = '[1]' ] && [ "$sc_direct" = "$wd" ]; then
+    ok "  …scope: $label"
+  else
+    no "  …scope ($label) gave rc=$sc_rc mode='$sc_mode' cells='$sc_cells' direct='$sc_direct', wanted mode=$wm direct='$wd'"
+    sed 's/^/        /' "$GATE_OUT" >&2
+  fi
+}
+
+scope_run "ONE cell, mode routed: coupled_artifacts_test.exs and pds_door_census_test.exs only" \
+  "$BASE_SHA" routed "test/barkpark/coupled_artifacts_test.exs test/barkpark/pds_door_census_test.exs"
+
+git -C "$DR" checkout -q -b workflow-plus-test "$BASE_SHA"
+mkdir -p "$DR/.github/workflows" "$DR/api/test/barkpark"
+printf 'x\n' >"$DR/.github/workflows/x.yml"
+printf 'x\n' >"$DR/api/test/barkpark/own_test.exs"
+git -C "$DR" add -A >/dev/null 2>&1
+git -C "$DR" -c user.email=t@t -c user.name=t commit -qm workflow-plus-test >/dev/null 2>&1
+scope_run "a workflow plus an api/test file stays mode direct, routed tests added" \
+  "$BASE_SHA" direct "test/barkpark/coupled_artifacts_test.exs test/barkpark/own_test.exs test/barkpark/pds_door_census_test.exs"
+
 # ── THE FIVE FALSE-GREEN CLASSES the plain `--name-only` producer let through ─
 # Every probe above this line is ASCII and rename-free, which is exactly why the
 # harness could never have caught either family — and `Elixir gate` is a
