@@ -188,6 +188,55 @@ defmodule BarkparkWeb.MutateLiveEditTest do
     assert mutate(ctx, [%{"publish" => %{"id" => "missing", "type" => ctx.other}}]).status == 404
   end
 
+  # A write token in the default workspace whose seat holds `role`.
+  defp seated(ctx, role) do
+    raw = "live-seat-#{role}-#{System.unique_integer([:positive])}"
+    ws = Barkpark.Tenancy.get_default_workspace()
+    {:ok, token} = Auth.create_token(raw, "seat #{role}", ctx.dataset, ["read", "write"], ws.id)
+
+    Barkpark.Tenancy.Membership
+    |> Barkpark.Repo.get_by!(principal_id: token.id, principal_type: "api_token")
+    |> Ecto.Changeset.change(role: role)
+    |> Barkpark.Repo.update!()
+
+    %{ctx | token: raw}
+  end
+
+  test "a draft-only seat may not write a live-edit type on any verb or route", ctx do
+    ok!(mutate(ctx, [%{"createOrReplace" => doc(ctx, "seat", "admin")}]))
+    before = row(ctx, "seat")
+    contributor = seated(ctx, "contributor")
+    patch = %{"id" => "drafts.seat", "type" => ctx.type, "set" => %{"body" => "c"}}
+
+    for route <- ["/v1/data/mutate/", ctx.prefix <> "/v2025-02-19/data/mutate/"],
+        m <- [
+          %{"createOrReplace" => doc(ctx, "drafts.seat", "c")},
+          %{"create" => doc(ctx, "drafts.fresh", "c")},
+          %{"createIfNotExists" => doc(ctx, "drafts.fresh", "c")},
+          %{"replace" => doc(ctx, "drafts.seat", "c")},
+          %{"patch" => patch},
+          %{"patch" => %{patch | "id" => "seat"}}
+        ] do
+      resp = mutate(contributor, [m], route)
+      assert resp.status == 403, "#{route} #{inspect(m)}: #{resp.resp_body}"
+      assert json_response(resp, 403)["error"]["reason"] == "publish_not_permitted"
+    end
+
+    assert row(ctx, "seat").rev == before.rev
+    refute row(ctx, "drafts.seat")
+    refute row(ctx, "fresh")
+    refute row(ctx, "drafts.fresh")
+
+    # CONTROL: the same token permissions on a member seat write.
+    member = seated(ctx, "member")
+    ok!(mutate(member, [%{"patch" => patch}]))
+    assert body(ctx, "seat") == "c"
+
+    # A type without liveEdit still takes the contributor's draft.
+    ok!(mutate(contributor, [%{"createOrReplace" => doc(ctx, "n2", "draft", ctx.other)}]))
+    assert row(ctx, "drafts.n2", ctx.other)
+  end
+
   test "the sync mirror (live_edit: :skip) writes what the remote holds", ctx do
     assert {:ok, _} =
              Content.apply_mutations(

@@ -100,6 +100,56 @@ defmodule Barkpark.Content.Lifecycle do
 
   @doc false
   def write_and_publish(id, type, dataset, opts, build) do
+    publish_atomically(fn ->
+      with {:ok, {workspace_id, _}} <- WriteScope.resolve_write_scope(opts),
+           :ok <- InsertOnly.lock!(DraftId.published_id(id), dataset, workspace_id),
+           {:ok, %Document{} = built} <- build.(),
+           {:ok, published} <-
+             publish_built_draft(
+               %{built | id: nil},
+               type,
+               dataset,
+               [implicit_patch: true] ++ opts
+             ) do
+        case opts[:in_txn_after_publish] do
+          nil ->
+            {:ok, published}
+
+          callback ->
+            case callback.(published) do
+              {:error, reason} -> Repo.rollback(reason)
+              _ -> {:ok, published}
+            end
+        end
+      end
+    end)
+  end
+
+  @doc """
+  Write a draft with `save` (it returns `{:ok, %Document{}}`, the stored
+  draft) and publish it in the same transaction, with every publish gate,
+  the draft-only seat gate included. A refused publish rolls the draft write
+  back, so no draft is left behind. The Desk's save of a live-edit type
+  (`Content.LiveEdit.write/4`, gh-27014) writes through here.
+  """
+  @spec save_and_publish(String.t(), String.t(), keyword(), (-> {:ok, Document.t()} | term())) ::
+          {:ok, Document.t()} | {:error, term()} | term()
+  def save_and_publish(type, dataset, opts, save) do
+    publish_atomically(fn ->
+      with {:ok, %Document{} = draft} <- save.() do
+        publish_document(
+          DraftId.published_id(draft.doc_id),
+          type,
+          dataset,
+          [implicit_patch: true] ++ opts
+        )
+      end
+    end)
+  end
+
+  # One transaction around a write that ends in a publish: after-hooks,
+  # broadcasts and audit rows go out on commit only.
+  defp publish_atomically(inner) do
     Door.admit(fn ->
       # Broadcast.write_atomically/1 leaves rollback to the caller when it joins a transaction.
       nested? = Repo.in_transaction?()
@@ -108,28 +158,7 @@ defmodule Barkpark.Content.Lifecycle do
       try do
         WriteScope.with_deferred_after_hooks(fn ->
           Broadcast.write_atomically(fn ->
-            result =
-              with {:ok, {workspace_id, _}} <- WriteScope.resolve_write_scope(opts),
-                   :ok <- InsertOnly.lock!(DraftId.published_id(id), dataset, workspace_id),
-                   {:ok, %Document{} = built} <- build.(),
-                   {:ok, published} <-
-                     publish_built_draft(
-                       %{built | id: nil},
-                       type,
-                       dataset,
-                       [implicit_patch: true] ++ opts
-                     ) do
-                case opts[:in_txn_after_publish] do
-                  nil ->
-                    {:ok, published}
-
-                  callback ->
-                    case callback.(published) do
-                      {:error, reason} -> Repo.rollback(reason)
-                      _ -> {:ok, published}
-                    end
-                end
-              end
+            result = inner.()
 
             case result do
               {:ok, _} ->

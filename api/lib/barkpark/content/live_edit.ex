@@ -27,6 +27,9 @@ defmodule Barkpark.Content.LiveEdit do
       past it answers 409 `draft_twin_exists`, as on the Sanity route, and
       `publish` or `discardDraft` settles it.
 
+  The Desk's writes (save, "+", Duplicate, Restore) publish what they write in
+  the same transaction, under the same gates (`write/4`).
+
   Not changed: `delete`, `discardDraft`, `deleteExactDraft`, and the sync
   mirror, which passes `live_edit: :skip` to write what the remote holds. The
   types that refuse the direct publish (papers and system types) are never
@@ -124,6 +127,57 @@ defmodule Barkpark.Content.LiveEdit do
     case Content.Query.document_type(id, dataset, opts) do
       {:ok, type} -> type
       :error -> nil
+    end
+  end
+
+  @doc """
+  The Desk's write of a document (`Forms.upsert_draft/6`, the "+" create):
+  `write` as it is for a type with drafts; for a live-edit type the draft
+  it writes is published in the same transaction
+  (`Lifecycle.save_and_publish/4`), so the Desk leaves no draft behind for
+  the next API write to answer `draft_twin_exists` on. Every publish gate
+  runs, the draft-only seat gate included: a refused publish rolls the
+  write back and is the Desk's answer.
+
+  `write` returns `{:ok, draft}` or `{:ok, draft, extra}`; the answer
+  carries the published document in the draft's place (with the draft's
+  `saved_over`), and the same `extra`.
+  """
+  @spec write(term(), term(), keyword(), (-> term())) :: term()
+  def write(type, dataset, opts, write) when is_function(write, 0) do
+    if live_edit?(type, dataset, opts),
+      do: write_through(type, dataset, opts, write),
+      else: write.()
+  end
+
+  defp write_through(type, dataset, opts, write) do
+    key = {__MODULE__, :written, make_ref()}
+
+    result =
+      Barkpark.Content.Lifecycle.save_and_publish(type, dataset, opts, fn ->
+        case write.() do
+          {:ok, %Barkpark.Content.Document{} = draft, extra} ->
+            Process.put(key, {draft, {:extra, extra}})
+            {:ok, draft}
+
+          {:ok, %Barkpark.Content.Document{} = draft} ->
+            Process.put(key, {draft, :none})
+            {:ok, draft}
+
+          other ->
+            other
+        end
+      end)
+
+    case {result, Process.delete(key)} do
+      {{:ok, published}, {draft, {:extra, extra}}} ->
+        {:ok, %{published | saved_over: draft.saved_over}, extra}
+
+      {{:ok, published}, _} ->
+        {:ok, published}
+
+      {other, _} ->
+        other
     end
   end
 
