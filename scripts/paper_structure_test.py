@@ -226,6 +226,51 @@ class PaperStructureAuditTest(unittest.TestCase):
         self.assertEqual(patch["ifRevisionID"], "rev-9")
         self.assertEqual(patch["set"]["blocks"], [blocks[1]])
 
+    def test_non_string_paragraph_text_is_a_finding_not_a_spacer(self):
+        # React and mobile render `text: 7` as "7"; web, email, CLI and TUI
+        # render nothing. Not a spacer: never deleted, flagged for the owner.
+        blocks = [
+            {"type": "paragraph", "text": 7},
+            {"type": "paragraph", "text": 0},
+            {"type": "paragraph", "content": [], "text": {"value": "x"}},
+            {"type": "paragraph", "text": None},
+            {"type": "paragraph", "text": " \n"},
+            {"type": "paragraph", "content": text("body")},
+        ]
+        document = {"_id": "numeric", "_rev": "rev-3", "blocks": blocks}
+
+        report = audit_documents([document])
+
+        self.assertEqual(
+            report["violation_counts"], {"paragraph_text_not_string": 3}
+        )
+        self.assertEqual(report["safe_repair_violations"], 0)
+        self.assertEqual(
+            [item["path"] for item in report["findings"]],
+            ["blocks[0].text", "blocks[1].text", "blocks[2].text"],
+        )
+        self.assertEqual(report["note_counts"], {"empty_paragraph_spacer": 2})
+        self.assertEqual(report["empty_top_level_paragraphs"], 2)
+        self.assertEqual(
+            canonicalize_blocks(blocks), [blocks[0], blocks[1], blocks[2], blocks[5]]
+        )
+
+        with TemporaryDirectory() as temp:
+            plan_dir = Path(temp) / "plan"
+            manifest = write_repair_plan([document], plan_dir)
+            chunk = json.loads(
+                (plan_dir / "mutations" / "repair-001.json").read_text()
+            )
+
+        # The plan drops the two real spacers and keeps every non-string text.
+        self.assertEqual(manifest["papers_changed"], 1)
+        self.assertEqual(manifest["post_repair_violations"], 3)
+        self.assertEqual(manifest["post_repair_notes"], 0)
+        patch = chunk["mutations"][0]["patch"]
+        self.assertEqual(
+            patch["set"]["blocks"], [blocks[0], blocks[1], blocks[2], blocks[5]]
+        )
+
     def test_ambiguous_wrappers_are_quarantined(self):
         document = {
             "_id": "ambiguous",

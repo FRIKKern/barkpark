@@ -94,6 +94,14 @@ export function isBlankParagraphRun(nodes: unknown, depth = 0): boolean {
   return nodes.every((n) => isBlankParagraphNode(n, depth))
 }
 
+/** A `paragraph` block whose body is blank by isBlankParagraphRun: it renders
+ * nothing (core-prose paragraphOrNothing). The chat transcript asks this too,
+ * so a turn of nothing but blank paragraphs never enters the blocks path
+ * (ChatSessionScreen anyRenderableBlocks). */
+export function isBlankParagraphBlock(b: Record<string, unknown>): boolean {
+  return b.type === 'paragraph' && isBlankParagraphRun(paragraphInline(b))
+}
+
 function isBlankParagraphNode(n: unknown, depth: number): boolean {
   if (depth >= MAX_DEPTH) return false
   if (typeof n === 'string') return n.trim() === ''

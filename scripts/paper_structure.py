@@ -27,12 +27,29 @@ def _text_present(value: Any) -> bool:
 
 
 def _empty_paragraph(block: Any) -> bool:
+    """A paragraph with no content and a missing/null or blank-string text.
+
+    Only these are spacers. A non-string `text` (e.g. 7) is NOT empty: React and
+    mobile render a number's digits, so the repair plan must never delete it
+    (`_paragraph_text_not_string` reports it instead).
+    """
     if not isinstance(block, dict) or block.get("type") != "paragraph":
         return False
-    content = block.get("content")
+    if block.get("content") not in (None, []):
+        return False
     text = block.get("text")
-    return content in (None, []) and not (
-        isinstance(text, str) and bool(text.strip())
+    return text is None or (isinstance(text, str) and not text.strip())
+
+
+def _paragraph_text_not_string(block: Any) -> bool:
+    """A content-less paragraph whose `text` is set but is not a string."""
+    if not isinstance(block, dict) or block.get("type") != "paragraph":
+        return False
+    text = block.get("text")
+    return (
+        block.get("content") in (None, [])
+        and text is not None
+        and not isinstance(text, str)
     )
 
 
@@ -144,6 +161,22 @@ def audit_blocks(
                     detail=(
                         "Empty paragraphs are editor scaffolds, not published layout; "
                         "readers own section rhythm."
+                    ),
+                )
+            )
+
+        if _paragraph_text_not_string(block):
+            findings.append(
+                _violation(
+                    document,
+                    f"{block_path}.text",
+                    "paragraph_text_not_string",
+                    safe=False,
+                    detail=(
+                        "Paragraph text must be a string. Readers disagree on any "
+                        "other value (React and mobile draw a number's digits; web, "
+                        "email, CLI and TUI draw nothing), so this is not a spacer "
+                        "and is never removed automatically."
                     ),
                 )
             )

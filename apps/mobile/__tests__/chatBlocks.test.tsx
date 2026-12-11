@@ -500,9 +500,11 @@ describe('two-phase floor: plain tail, blocks at settle', () => {
     // including the six typed chat-* rows spread into the same registry. The ONE
     // documented exception — a registered DEGRADE CARD — has its own describe
     // block below; none of the types here is one.
+    // Each carries text: a paragraph WITHOUT any is blank and does not count
+    // (the empty-paragraph pins below).
     for (const type of ['paragraph', 'heading', 'diagram', 'chat-tool-diff']) {
       expect(DEGRADE_ONLY.has(type)).toBe(false)
-      expect(anyRenderableBlocks([{ type }])).toBe(BLOCK_RENDERERS[type] !== undefined)
+      expect(anyRenderableBlocks([{ type, text: 'x' }])).toBe(BLOCK_RENDERERS[type] !== undefined)
     }
     expect(anyRenderableBlocks([])).toBe(false)
   })
@@ -525,6 +527,80 @@ describe('two-phase floor: plain tail, blocks at settle', () => {
     )
     expect(w.text).toBe('The migration is done.')
     expect(w.text).not.toContain('chat-hologram') // no dashed provenance box
+  })
+
+  /* ── a turn of nothing but EMPTY paragraphs (#36585) ─────────────────────── */
+
+  // An empty paragraph renders nothing (core-prose paragraphOrNothing). Before
+  // #36585 it painted a blank gap, so a turn made only of them was at least
+  // visible; with the gate it would take the document path and draw an EMPTY
+  // container. It is no answer, so it takes the text path like a blockless turn.
+  const blanks = [
+    { type: 'paragraph' },
+    { type: 'paragraph', text: '   ' },
+    { type: 'paragraph', content: [{ type: 'text', value: ' \n' }] },
+    { type: 'paragraph', content: [{ type: 'text', text: '' }, null] },
+  ]
+
+  it('a turn of only empty paragraphs is not renderable and falls back to its text', () => {
+    expect(anyRenderableBlocks(blanks)).toBe(false)
+    expect(bodyRender(assistantRow({ blocks: blanks, source_markdown: '\n\n' }))).toEqual({
+      kind: 'text',
+      text: '',
+    })
+    expect(bodyRender(assistantRow({ blocks: blanks, source_markdown: ' the answer ' }))).toEqual({
+      kind: 'text',
+      text: 'the answer',
+    })
+  })
+
+  it('it draws exactly what an empty text turn draws, not an empty document', () => {
+    const draw = (m: Partial<ChatMessage>) =>
+      TranscriptRow({
+        row: assistantRow(m),
+        theme,
+        blockCtx: chatBlockCtx(theme),
+        inFlight: {},
+        onAnswer: () => {},
+      }) as ReactElement
+    const blank = draw({ blocks: blanks, source_markdown: '\n\n' })
+    const textless = draw({ source_markdown: '\n\n' })
+    expect(blank.type).toBe(textless.type)
+    expect(walk(blank)).toEqual(walk(textless))
+    // The document path's container is a View holding the blocks; neither row
+    // is that container.
+    const doc = draw({ blocks: [{ type: 'paragraph', text: 'x' }] })
+    expect(blank.type).not.toBe(doc.type)
+  })
+
+  it('ONE non-empty paragraph (or a number) keeps the turn on the document path', () => {
+    const mixed = [...blanks, { type: 'paragraph', text: 'real' }]
+    expect(anyRenderableBlocks(mixed)).toBe(true)
+    expect(bodyRender(assistantRow({ blocks: mixed, source_markdown: 'raw' }))).toEqual({
+      kind: 'blocks',
+      blocks: mixed,
+    })
+    expect(anyRenderableBlocks([{ type: 'paragraph', content: [7] }])).toBe(true)
+    expect(anyRenderableBlocks([{ type: 'paragraph', content: [{ type: 'text', value: ' ', marks: ['code'] }] }])).toBe(true)
+  })
+
+  it('a CARD whose blocks are all empty paragraphs shows its markdown body', () => {
+    const w = walk(
+      CardRow({
+        m: {
+          seq: 10,
+          role: 'approval',
+          blocks: blanks,
+          source_markdown: 'Run the migration?',
+          metadata: { request_id: 'req-2', approval_status: 'pending' },
+        },
+        theme,
+        blockCtx: chatBlockCtx(theme),
+        inFlight: {},
+        onAnswer: () => {},
+      }),
+    )
+    expect(w.text).toContain('Run the migration?')
   })
 
   it('an all-unrenderable CARD keeps its shell and shows the markdown body', () => {
