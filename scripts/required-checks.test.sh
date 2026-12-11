@@ -1970,9 +1970,19 @@ else
 fi
 FOUT="$(floor "$TMP/floor-grow.json" --acknowledge-growth)" && FRC=0 || FRC=$?
 if [ "$FRC" -eq 0 ]; then
-  ok "…and --acknowledge-growth is the ONLY way past it"
+  ok "…and --acknowledge-growth clears it (the only OTHER way is a per-PR, per-name allow row — proven by the --selftest below)"
 else
   bad "--acknowledge-growth did not clear the growth exit (exit $FRC)"
+fi
+
+# (d2) the allow rows (.github/required-checks-growth.allow) are NARROW: one PR,
+#      one name per row, and an unlisted name still reds. The floor carries the
+#      arms itself, mutation proof included; this runs them on every spec-gate run.
+FOUT="$(env -u GITHUB_REF bash "$FLOOR" --selftest 2>&1)" && FRC=0 || FRC=$?
+if [ "$FRC" -eq 0 ] && grep -q "selftest: all arms passed" <<<"$FOUT"; then
+  ok "the floor's --selftest passes: $(grep -c '^ok ' <<<"$FOUT") arm(s) — a growth row clears only its own PR's named contexts, and a fourth unlisted name still exits 2"
+else
+  bad "the floor's --selftest failed (exit $FRC): $(grep -m3 '^FAIL' <<<"$FOUT")"
 fi
 
 # (e) an unreadable reference FAILS. This is the clause that keeps the floor

@@ -97,6 +97,29 @@
 # escape hatch is to change the reference on main in a PR that says why, which
 # is the same escape hatch a removed context has.
 #
+# ONE NAMED PR MAY ACKNOWLEDGE ITS OWN GROWTH, AND ONLY ITS OWN (gh-36530 / #36568)
+#
+# CI never passes `--acknowledge-growth`, and must not: it is a general switch,
+# and a general switch in a workflow is a growth gate that cannot fail. So a PR
+# that MEANS to grow the set says so in `.github/required-checks-growth.allow`,
+# one row per added context, and the floor reads that file itself:
+#
+#   growth <pr> <app_id> <context>
+#   readme <pr> <sha256 of the committed entry> <sha256 of its replacement> <label>
+#
+# A row counts only when <pr> is the PR this run is FOR — `--pr N`, else
+# `GITHUB_REF=refs/pull/N/merge` (a pull_request run). With no PR known, no row
+# counts. Growth is cleared only when EVERY added (context, app_id) has its own
+# row for this PR; one unlisted name leaves the whole growth at exit 2 and is
+# named. So after the PR merges its rows are inert, and the next unannounced
+# growth — any other PR, any other name — reds exactly as before.
+#
+# A `readme` row lets ONE committed `_readme` entry be rewritten: the entry whose
+# exact text hashes to the first sha256, replaced by a NEW entry (absent from the
+# reference) whose exact text hashes to the second. Any other lost paragraph is
+# still a loss. A lost context and `enforced` going true → false are never
+# acknowledgeable, by row or by flag. `--selftest` proves each of these arms.
+#
 # EXIT CODES
 #   0  candidate ⊇ committed, and no unacknowledged growth
 #   1  LOSS — a committed (context, app_id) is missing or weakened, OR a
@@ -120,6 +143,8 @@
 #   scripts/required-checks-floor.sh --reference <ref.json> <candidate.json>
 #   scripts/required-checks-floor.sh --acknowledge-growth <candidate.json>
 #   scripts/required-checks-floor.sh --ref-rev origin/main <candidate.json>
+#   scripts/required-checks-floor.sh --growth-allow FILE --pr N <candidate.json>
+#   scripts/required-checks-floor.sh --selftest
 
 set -euo pipefail
 
@@ -131,6 +156,8 @@ REF_REV="origin/main"
 ACK_GROWTH=0
 CANDIDATE=""
 QUIET=0
+GROWTH_ALLOW="$REPO_ROOT/.github/required-checks-growth.allow"
+PR_NUMBER=""
 
 fail() { echo "FAIL: $*" >&2; exit 1; }
 
@@ -187,6 +214,140 @@ enforced_of() {
     || fail "input carries an enforced flag that could not be read"
 }
 
+# sha256 of stdin, hex only. Linux runners carry sha256sum, macOS shasum.
+sha256_stdin() {
+  if command -v sha256sum >/dev/null 2>&1; then sha256sum | cut -d' ' -f1
+  else shasum -a 256 | cut -d' ' -f1; fi
+}
+
+# The PR this run is FOR. `--pr` wins; otherwise a pull_request run's GITHUB_REF.
+# Anything else (a main push, a laptop) is no PR, and then no allow row counts.
+resolve_pr() {
+  if [ -n "$PR_NUMBER" ]; then printf '%s' "$PR_NUMBER"; return; fi
+  case "${GITHUB_REF:-}" in
+    refs/pull/*/merge) local n="${GITHUB_REF#refs/pull/}"; n="${n%/merge}"
+      case "$n" in ''|*[!0-9]*) ;; *) printf '%s' "$n" ;; esac ;;
+  esac
+}
+
+# The allow rows for ONE PR, normalised to tab-separated lines:
+#   growth<TAB><app_id><TAB><context>
+#   readme<TAB><old sha256><TAB><new sha256>
+# A missing file is no rows (nothing acknowledged — growth stays exit 2). A
+# malformed row is a refusal, never skipped: a typo must not read as "no ack".
+allow_rows_for() {
+  local pr="$1" file="$2" n=0 line kind rpr a b rest
+  [ -n "$pr" ] && [ -f "$file" ] || return 0
+  while IFS= read -r line || [ -n "$line" ]; do
+    n=$((n + 1))
+    case "$line" in ''|'#'*) continue ;; esac
+    read -r kind rpr a b rest <<<"$line"
+    case "$rpr" in ''|*[!0-9]*) fail "$file:$n: the PR column is not a number: $line" ;; esac
+    case "$kind" in
+      growth)
+        case "$a" in ''|*[!0-9]*) fail "$file:$n: growth row needs <pr> <app_id> <context>: $line" ;; esac
+        [ -n "$b" ] || fail "$file:$n: growth row names no context: $line"
+        [ "$rpr" = "$pr" ] && printf 'growth\t%s\t%s\n' "$a" "$(printf '%s' "$b${rest:+ $rest}")"
+        ;;
+      readme)
+        [[ "$a" =~ ^[0-9a-f]{64}$ && "$b" =~ ^[0-9a-f]{64}$ ]] \
+          || fail "$file:$n: readme row needs <pr> <old sha256> <new sha256> <label>: $line"
+        [ -n "$rest" ] || fail "$file:$n: readme row carries no label saying which paragraph: $line"
+        [ "$rpr" = "$pr" ] && printf 'readme\t%s\t%s\n' "$a" "$b"
+        ;;
+      *) fail "$file:$n: unknown row kind '$kind' (growth | readme): $line" ;;
+    esac
+  done < "$file"
+  return 0
+}
+
+# ── selftest ────────────────────────────────────────────────────────────────
+# Hermetic: mktemp fixtures, no git, no network. It runs THIS file (via "$0")
+# and asserts the exit code AND a substring, so an arm cannot pass on a verdict
+# reached for the wrong reason. GITHUB_REF is cleared for every arm except the
+# one that tests it, so a pull_request runner cannot colour the result.
+selftest() {
+  local self="$0" d fails=0 out rc
+  d="$(mktemp -d)" || { echo "selftest: no temp dir" >&2; return 1; }
+  # shellcheck disable=SC2064
+  trap "rm -rf '$d'" RETURN
+  local five='[{"context":"Barkdown parity gate","app_id":15368},{"context":"Cloud gate","app_id":15368},{"context":"Console gate","app_id":15368},{"context":"Elixir gate","app_id":15368},{"context":"PR references an active task","app_id":15368}]'
+  local three='[{"context":"Go gate","app_id":15368},{"context":"Web gate","app_id":15368},{"context":"Compose smoke","app_id":15368}]'
+  local p1="THE SAMPLING RULE (fixture). This file was generated from aaaaaaa and bbbbbbb."
+  local p1new="THE SAMPLING RULE (fixture). This file was generated from ccccccc and ddddddd."
+  local p2="THE FLOOR IS A SEPARATE ARTIFACT (fixture)."
+  jq -n --argjson c "$five" --arg p1 "$p1" --arg p2 "$p2" \
+    '{enforced: true, _readme: [$p1, $p2], protection: {required_status_checks: {strict: false, checks: $c}}}' > "$d/ref.json"
+  jq --argjson t "$three" '.protection.required_status_checks.checks += $t' "$d/ref.json" > "$d/grow.json"
+  jq '.protection.required_status_checks.checks += [{"context":"Lint gate","app_id":15368}]' "$d/grow.json" > "$d/grow4.json"
+  jq '.protection.required_status_checks.checks |= map(select(.context != "Cloud gate"))' "$d/grow.json" > "$d/grow-lose.json"
+  jq --arg n "$p1new" '._readme[0] = $n' "$d/ref.json" > "$d/rewrite.json"
+  jq --arg n "$p1new" '._readme = [$n]' "$d/ref.json" > "$d/rewrite-drop.json"
+  jq '._readme[0] = "something else entirely"' "$d/ref.json" > "$d/rewrite-other.json"
+  local h_old h_new
+  h_old="$(printf '%s' "$p1" | sha256_stdin)"; h_new="$(printf '%s' "$p1new" | sha256_stdin)"
+  printf '# fixture\ngrowth 36568 15368 Go gate\ngrowth 36568 15368 Web gate\ngrowth 36568 15368 Compose smoke\nreadme 36568 %s %s THE SAMPLING RULE (fixture)\n' "$h_old" "$h_new" > "$d/ok.allow"
+  sed 's/^growth 36568/growth 36569/' "$d/ok.allow" > "$d/otherpr.allow"
+  sed 's/^growth 36568 15368 Compose smoke$/growth 36568 15368 Docs gate/' "$d/ok.allow" > "$d/othername.allow"
+  sed 's/^growth 36568 15368 Web gate$/growth 36568 99999 Web gate/' "$d/ok.allow" > "$d/otherapp.allow"
+  sed 's/^readme 36568/readme 36569/' "$d/ok.allow" > "$d/readme-otherpr.allow"
+  printf 'growth 36568 Go gate\n' > "$d/bad.allow"
+
+  arm() { # label want_rc want_substring -- args…
+    local label="$1" want="$2" sub="$3"; shift 4
+    out="$(env -u GITHUB_REF bash "$self" "$@" 2>&1)" && rc=0 || rc=$?
+    if [ "$rc" -eq "$want" ] && grep -qF -- "$sub" <<<"$out"; then
+      echo "ok    $label (exit $rc)"
+    else
+      echo "FAIL  $label: want exit $want with '$sub', got exit $rc: $(head -3 <<<"$out" | tr '\n' ' ')"; fails=$((fails + 1))
+    fi
+  }
+  local R=(--reference "$d/ref.json")
+  arm "5 → 8, each added name has a row for this PR → pass" 0 "ACKNOWLEDGED for PR #36568 by 3 growth row(s)" -- "${R[@]}" --growth-allow "$d/ok.allow" --pr 36568 "$d/grow.json"
+  arm "a FOURTH, unlisted context beside the three → growth, and it is named" 2 "UNLISTED  Lint gate" -- "${R[@]}" --growth-allow "$d/ok.allow" --pr 36568 "$d/grow4.json"
+  arm "the rows name a DIFFERENT PR (36569) → growth" 2 "UNLISTED  Go gate" -- "${R[@]}" --growth-allow "$d/otherpr.allow" --pr 36568 "$d/grow.json"
+  arm "a row names a context NOT in the added set → the missing one stays growth" 2 "UNLISTED  Compose smoke" -- "${R[@]}" --growth-allow "$d/othername.allow" --pr 36568 "$d/grow.json"
+  arm "a row pins the wrong app_id → growth" 2 "UNLISTED  Web gate" -- "${R[@]}" --growth-allow "$d/otherapp.allow" --pr 36568 "$d/grow.json"
+  arm "no PR known (no --pr, no GITHUB_REF) → no row counts" 2 "No PR is known" -- "${R[@]}" --growth-allow "$d/ok.allow" "$d/grow.json"
+  out="$(GITHUB_REF=refs/pull/36568/merge bash "$self" "${R[@]}" --growth-allow "$d/ok.allow" "$d/grow.json" 2>&1)" && rc=0 || rc=$?
+  if [ "$rc" -eq 0 ] && grep -qF "for PR #36568" <<<"$out"; then echo "ok    GITHUB_REF=refs/pull/36568/merge names the PR (exit 0)"
+  else echo "FAIL  GITHUB_REF did not name the PR: exit $rc: $(head -2 <<<"$out" | tr '\n' ' ')"; fails=$((fails + 1)); fi
+  out="$(GITHUB_REF=refs/heads/main bash "$self" "${R[@]}" --growth-allow "$d/ok.allow" "$d/grow.json" 2>&1)" && rc=0 || rc=$?
+  if [ "$rc" -eq 2 ]; then echo "ok    a main push (GITHUB_REF=refs/heads/main) is no PR → growth (exit 2)"
+  else echo "FAIL  a main push cleared growth: exit $rc"; fails=$((fails + 1)); fi
+  arm "a LOST context is never cleared by growth rows" 1 "LOST  Cloud gate" -- "${R[@]}" --growth-allow "$d/ok.allow" --pr 36568 "$d/grow-lose.json"
+  arm "the named _readme rewrite, its replacement present → pass" 0 "1 of them REWRITTEN under a readme row for PR #36568" -- "${R[@]}" --growth-allow "$d/ok.allow" --pr 36568 "$d/rewrite.json"
+  arm "the same rewrite, readme row for a DIFFERENT PR → loss" 1 "LOST README  THE SAMPLING RULE (fixture)" -- "${R[@]}" --growth-allow "$d/readme-otherpr.allow" --pr 36568 "$d/rewrite.json"
+  arm "the old paragraph replaced by OTHER text than the row hashes → loss" 1 "LOST README  THE SAMPLING RULE (fixture)" -- "${R[@]}" --growth-allow "$d/ok.allow" --pr 36568 "$d/rewrite-other.json"
+  arm "the rewrite row does not cover a SECOND lost paragraph" 1 "LOST README  THE FLOOR IS A SEPARATE ARTIFACT" -- "${R[@]}" --growth-allow "$d/ok.allow" --pr 36568 "$d/rewrite-drop.json"
+  arm "a malformed row is a refusal, never 'no ack'" 1 "growth row needs" -- "${R[@]}" --growth-allow "$d/bad.allow" --pr 36568 "$d/grow.json"
+  arm "--pr takes a number" 64 "--pr takes a PR number" -- "${R[@]}" --pr abc "$d/grow.json"
+
+  # THE COMMITTED ROWS, against the committed spec with the three removed from
+  # the reference: the rows that ship are the rows that clear #36568, and no other PR.
+  local spec="$REPO_ROOT/.github/required-checks.json" allow="$REPO_ROOT/.github/required-checks-growth.allow"
+  if [ -f "$spec" ] && [ -f "$allow" ]; then
+    jq --argjson t "$three" '.protection.required_status_checks.checks |= map(select(. as $c | $t | index($c) | not))' "$spec" > "$d/main-before.json"
+    arm "the COMMITTED allow file clears 5 → 8 for #36568" 0 "ACKNOWLEDGED for PR #36568 by 3 growth row(s)" -- --reference "$d/main-before.json" --growth-allow "$allow" --pr 36568 "$spec"
+    arm "…and for any other PR it clears nothing" 2 "UNLISTED  Go gate" -- --reference "$d/main-before.json" --growth-allow "$allow" --pr 36600 "$spec"
+  else
+    echo "FAIL  the committed spec or allow file is missing ($spec, $allow) — the committed rows are unproven"; fails=$((fails + 1))
+  fi
+
+  # MUTATION PROOF: blank the row subtraction on a copy; the pass arm must red.
+  sed -E 's|^.*# GROWTH-ACK CLAUSE$|    unlisted="$gained" # GROWTH-ACK CLAUSE REMOVED|' "$self" > "$d/mutant.sh"
+  if [ "$(grep -c '^    unlisted="\$gained" # GROWTH-ACK CLAUSE REMOVED$' "$d/mutant.sh")" -ne 1 ]; then
+    echo "FAIL  the GROWTH-ACK mutation did not apply exactly once"; fails=$((fails + 1))
+  else
+    out="$(env -u GITHUB_REF bash "$d/mutant.sh" "${R[@]}" --growth-allow "$d/ok.allow" --pr 36568 "$d/grow.json" 2>&1)" && rc=0 || rc=$?
+    if [ "$rc" -eq 2 ]; then echo "ok    without the GROWTH-ACK clause the acknowledged growth reds (exit 2) — the pass arm is not vacuous"
+    else echo "FAIL  the mutant still passed the acknowledged growth (exit $rc)"; fails=$((fails + 1)); fi
+  fi
+
+  if [ "$fails" -eq 0 ]; then echo "selftest: all arms passed"; return 0; fi
+  echo "selftest: $fails arm(s) failed"; return 1
+}
+
 main() {
   while [ $# -gt 0 ]; do
     case "$1" in
@@ -197,6 +358,12 @@ main() {
       --spec-path) [ $# -ge 2 ] || usage_error "--spec-path requires a value"
          SPEC_PATH="$2"; shift 2 ;;
       --acknowledge-growth) ACK_GROWTH=1; shift ;;
+      --growth-allow) [ $# -ge 2 ] || usage_error "--growth-allow requires a value"
+         GROWTH_ALLOW="$2"; shift 2 ;;
+      --pr) [ $# -ge 2 ] || usage_error "--pr requires a value"
+         case "$2" in ''|*[!0-9]*) usage_error "--pr takes a PR number, got: $2" ;; esac
+         PR_NUMBER="$2"; shift 2 ;;
+      --selftest) selftest; exit $? ;;
       --quiet) QUIET=1; shift ;;
       -h|--help) awk 'NR==1 {next} /^#/ {sub(/^# ?/, ""); print; next} {exit}' "$0"; exit 0 ;;
       -*) usage_error "unknown argument: $1 ($0 [--reference REF] <candidate.json>)" ;;
@@ -267,11 +434,41 @@ main() {
   want_readme="$(printf '%s' "$ref" | readme_of)"
   got_readme="$(readme_of < "$CANDIDATE")"
   printf '%s\n' "$got_readme" >"$argdir/got_readme.json"
-  readme_lost="$(jq -r --slurpfile g_in "$argdir/got_readme.json" '($g_in[0]) as $g | [.[] | select(IN($g[]) | not)] | .[] | (if length > 96 then .[0:96] + " …" else . end)' <<<"$want_readme")"  # README-LOSS CLAUSE
+  readme_lost="$(jq -c --slurpfile g_in "$argdir/got_readme.json" '($g_in[0]) as $g | [.[] | select(IN($g[]) | not)] | .[]' <<<"$want_readme")"  # README-LOSS CLAUSE
   want_enforced="$(printf '%s' "$ref" | enforced_of)"
   got_enforced="$(enforced_of < "$CANDIDATE")"
   enforced_regressed=0
   [ "$want_enforced" != "true" ] || [ "$got_enforced" = "true" ] || enforced_regressed=1  # ENFORCED-REGRESSION CLAUSE
+
+  # THE ALLOW ROWS FOR THIS PR (header: ONE NAMED PR MAY ACKNOWLEDGE ITS OWN
+  # GROWTH). Each lost _readme entry is hashed on its exact text; a `readme` row
+  # clears it only when its replacement is present in the candidate AND new.
+  local pr_for rows readme_acked=0
+  pr_for="$(resolve_pr)"
+  local allow_label="${GROWTH_ALLOW#"$REPO_ROOT"/}"
+  rows="$(allow_rows_for "$pr_for" "$GROWTH_ALLOW")"
+  if [ -n "$readme_lost" ] && grep -q '^readme' <<<"$rows"; then
+    local got_hashes want_hashes kept="" entry h new_h cleared
+    got_hashes="$(jq -c '.[]' <<<"$got_readme" | while IFS= read -r entry; do jq -j . <<<"$entry" | sha256_stdin; done)"
+    want_hashes="$(jq -c '.[]' <<<"$want_readme" | while IFS= read -r entry; do jq -j . <<<"$entry" | sha256_stdin; done)"
+    while IFS= read -r entry; do
+      h="$(jq -j . <<<"$entry" | sha256_stdin)"
+      cleared=0
+      while IFS=$'\t' read -r _ old_h new_h; do
+        [ "$old_h" = "$h" ] || continue
+        grep -Fxq "$new_h" <<<"$got_hashes" || continue    # the replacement is in the candidate
+        grep -Fxq "$new_h" <<<"$want_hashes" && continue    # …and is NEW, not a paragraph main already has
+        cleared=1
+      done < <(grep '^readme' <<<"$rows")
+      if [ "$cleared" -eq 1 ]; then
+        readme_acked=$((readme_acked + 1))
+      else
+        kept="${kept:+$kept$'\n'}$entry"
+      fi
+    done <<<"$readme_lost"
+    readme_lost="$kept"
+  fi
+  readme_lost="$( [ -z "$readme_lost" ] || jq -r 'if length > 96 then .[0:96] + " …" else . end' <<<"$readme_lost")"
 
   local breached=0
   local ref_label
@@ -285,6 +482,7 @@ main() {
     readme_note="the reference carries no _readme, so none is floored"
   else
     readme_note="all $(jq 'length' <<<"$want_readme") committed _readme entr(y/ies) still present"
+    [ "$readme_acked" -eq 0 ] || readme_note="$(jq 'length' <<<"$want_readme") committed _readme entr(y/ies) held, $readme_acked of them REWRITTEN under a readme row for PR #$pr_for in $allow_label"
   fi
   if [ "$want_enforced" = "true" ]; then
     enforced_note="enforced still true"
@@ -346,7 +544,24 @@ main() {
       echo "FLOOR OK: superset held; growth ACKNOWLEDGED (--acknowledge-growth), $(jq 'length' <<<"$got") context(s); $readme_note; $enforced_note."
       exit 0
     fi
-    echo "Re-run with --acknowledge-growth once a human has decided each added name belongs." >&2
+    # Every added pair needs its OWN row for THIS PR; the rows never clear part
+    # of a growth. `unlisted` is what is left once the rows are subtracted.
+    local unlisted
+    unlisted="$(awk -F'\t' 'NR == FNR { if ($1 == "growth") ok[$3 "\t" $2] = 1; next } !($0 in ok)' <(printf '%s\n' "$rows") - <<<"$gained")"  # GROWTH-ACK CLAUSE
+    if [ -z "$unlisted" ]; then
+      echo "FLOOR OK: superset held; growth ACKNOWLEDGED for PR #$pr_for by $(grep -c '^growth' <<<"$rows") growth row(s) in $allow_label, $(jq 'length' <<<"$got") context(s); $readme_note; $enforced_note."
+      exit 0
+    fi
+    {
+      printf '%s\n' "$unlisted" | sed 's/^/  UNLISTED  /'
+      if [ -z "$pr_for" ]; then
+        echo "No PR is known for this run (no --pr, GITHUB_REF is not refs/pull/N/merge), so no allow row counts."
+      else
+        echo "Each name above has no \`growth $pr_for <app_id> <context>\` row in $allow_label."
+      fi
+      echo "Re-run with --acknowledge-growth once a human has decided each added name belongs,"
+      echo "or add one row per name for this PR to the allow file (see this script's header)."
+    } >&2
     exit 2
   fi
 
