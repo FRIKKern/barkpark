@@ -115,6 +115,10 @@ defmodule Barkpark.Auth.InstanceHealthToken do
   revoked again), or the insert error.
   """
   @spec mint(keyword()) :: {:ok, result()} | {:error, term()}
+  # The path is OPERATOR input from a root shell (--file, or the fixed
+  # default). No request path reaches this module; its caller is a mix task,
+  # so there is no traversal to steer.
+  # sobelow_skip ["Traversal.FileModule"]
   def mint(opts \\ []) do
     file = Keyword.get(opts, :file) || @default_file
     raw = "bp_health_" <> Base.url_encode64(:crypto.strong_rand_bytes(24), padding: false)
