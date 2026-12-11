@@ -250,6 +250,10 @@
 #   all our steps FAILED on main, signature matches or is unverifiable
 #                                            -> exit 0, INHERITED-FROM-MAIN
 #   same steps, DIFFERENT failure signature  -> exit 1, the red is this PR's own
+#   SIGNATURE-STRICT workflows (compose-smoke.yml, gh-36530) replace the two
+#   lines above: signatures compared PER STEP against main's MAIN-STEP-SIG
+#   records; a different one -> exit 1, own; one UNREADABLE on either side ->
+#   UNDETERMINED, exit 1 — never "unverifiable, so inherited".
 #
 # The comparison is by STEP NAME within the SAME JOB NAME **and by a normalised
 # FAILURE SIGNATURE**. Step name alone is too coarse, and it cost us a merge:
@@ -334,9 +338,250 @@ say() { echo "main-red-breaker: $*"; }
 [ -n "${JOB_NAME:-}" ]      || { say "CANNOT DECIDE — JOB_NAME is empty" >&2; exit 2; }
 [ -n "${WORKFLOW_FILE:-}" ] || { say "CANNOT DECIDE — WORKFLOW_FILE is empty" >&2; exit 2; }
 
+# ── SIGNATURE-STRICT (gh-36530) ──────────────────────────────────────────────
+# Compose smoke became a REQUIRED check (#36568), and for a required check the
+# v1 fallback above is not acceptable: SIGNATURE-UNVERIFIED waves a red through
+# on STEP NAME ALONE, and the job-wide subset test lets a line main printed
+# under one step vouch for the same line under another. The #36568 review:
+# "forgive only when the messages actually match". In a strict workflow:
+#
+#   * the comparison is PER STEP: a failed step is forgiven only when every
+#     normalised error line this PR's capture holds FOR THAT STEP also appears
+#     in main's failure FOR THE SAME STEP. Main's side comes from main's own
+#     Decide step, which (strict workflows only) prints each failed step's
+#     selected error lines as `MAIN-STEP-SIG` records keyed by step name. The
+#     raw job log has no step names, and this file refutes positional and
+#     timestamp attribution above (see the masking detector), so main says it.
+#   * UNREADABLE ON EITHER SIDE IS NOT A MATCH. No tagged capture block for the
+#     step, a block with no error-shaped line, a main run that printed no
+#     records for the step (an older main run, a cancelled Decide step), or a
+#     record set main marked incomplete -> OWNERSHIP-UNDETERMINED, exit 1.
+#   * the normaliser additionally erases what differs between two runs of the
+#     SAME failure: ISO timestamps and clock times anywhere in the line, UUIDs,
+#     hashes of any length (sha256 included), temp paths and mktemp suffixes.
+#
+# WHY NOT EVERY WORKFLOW. The refusal half would switch every SIGNATURE-
+# UNVERIFIED inheritance in the advisory jobs back to a red in one commit (the
+# header's 631), which is not clearly safe; so the list below is the opt-in and
+# every other workflow keeps the exact v1/v2 behaviour. The env knob can turn
+# strict ON for another workflow (and the harness), never OFF for a listed one:
+# a switch that silently weakens a required check is not a knob this file has.
+SIGNATURE_STRICT_WORKFLOWS="compose-smoke.yml"
+SIG_STRICT=0
+case " ${SIGNATURE_STRICT_WORKFLOWS} " in *" ${WORKFLOW_FILE} "*) SIG_STRICT=1 ;; esac
+[ "${MAIN_RED_BREAKER_SIGNATURE_STRICT:-}" = 1 ] && SIG_STRICT=1
+
 TMPD="$(mktemp -d -t main-red-breaker.XXXXXX)"; trap 'rm -rf "$TMPD"' EXIT
 printf '%s' "$STEP_OUTCOMES" > "$TMPD/outcomes.json"
 printf '%s' "$STEP_NAMES"    > "$TMPD/names.json"
+
+# ── the signature SELECTOR + NORMALISER, shared by every path below ────────
+sigfile() { # $1 = file of RAW log lines, $2 = mode -> stdout: the selected error lines
+  # mode ""      normalised, sorted -u           (every non-strict workflow, unchanged)
+  # mode strict  STRICT-normalised, sorted -u    (SIGNATURE-STRICT, gh-36530)
+  # mode raw     selected lines NOT normalised, in log order, duplicates kept —
+  #              what main's strict Decide step prints, so the PR side applies
+  #              ITS OWN normaliser to both halves (selection is idempotent:
+  #              re-reading the selected lines selects them all again).
+  python3 - "$1" "${2:-}" <<'PY'
+import re, sys
+MODE = sys.argv[2] if len(sys.argv) > 2 else ""
+TS    = re.compile(r'^\d{4}-\d{2}-\d{2}T[\d:.]+Z\s')
+ANSI  = re.compile(r'\x1b\[[0-9;]*[A-Za-z]')
+ANN   = re.compile(r'^##\[(?:error|warning|notice)\]')
+SHA   = re.compile(r'\b[0-9a-f]{7,40}\b')
+DIG   = re.compile(r'\d+')
+# An error line OPENS a block; indented non-empty lines CONTINUE it. The
+# continuation is not decoration: in the 2026-09-03 case the `FAIL:` header was
+# byte-identical on both sides and the only thing that differed was the indented
+# file:line detail underneath it. A first-line-only signature would have
+# inherited that red too.
+START = re.compile(r'##\[error\]|(?:^|[^A-Za-z])(?:FAIL|FAILED|ERROR)\b|\berror:|^\s*✗')
+# THE SOBELOW FINDING SHAPE (task-e65c78b1cd214237, criterion c2). Sobelow does
+# not print FAIL, ERROR, or an ##[error] annotation for a finding: it prints
+#
+#     DOS.StringToAtom: Unsafe `String.to_atom` - Low Confidence
+#     File: lib/barkpark/content/validation.ex
+#     Line: 188
+#     Function: get_in_field:187
+#     Variable: key
+#
+# — a header matching none of START's alternatives, and four UNINDENTED
+# continuation lines that the indentation rule below therefore also drops. So
+# for the whole security.yml sobelow job the signature set collapsed to the one
+# line the runner appends, `Process completed with exit code 1`, which is
+# byte-identical on every red anywhere. That is not a weak signature; it is a
+# VACUOUS one, and it fails in the DANGEROUS direction: `comm -23` finds nothing
+# our side has that main's lacks, so a PR carrying a BRAND-NEW Sobelow finding
+# inherits main's unrelated red — the exact 2026-09-03 miss (#15784) the
+# signature clause was built to stop, reopened for this one job.
+# MEASURED 2026-09-05: main run 33968984175 job 101314071568 and PR job
+# 101316469061 both report DOS.StringToAtom at
+# lib/barkpark/content/validation.ex (Sobelow's own reported line, which the
+# normaliser erases as a digit run anyway) — the harness feeds those two logs
+# verbatim and asserts INHERITED, and asserts a DIFFERENT file still reads OWN.
+SOBELOW = re.compile(r'^[A-Z][A-Za-z0-9]*\.[A-Za-z0-9_]+:\s.+\s-\s(?:High|Medium|Low) Confidence\s*$')
+SOBELOW_FIELD = re.compile(r'^(?:File|Line|Col|Function|Variable|Template|Parameter):\s*\S')
+# STRICT-only erasures (gh-36530): what differs between two runs of the SAME
+# failure. Applied before the sha/digit rules, which would otherwise shred a
+# UUID or a mixed-case mktemp suffix into letters-and-# that still differ.
+ISO   = re.compile(r'\b\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}(?::\d{2}(?:[.,]\d+)?)?(?:Z|[+-]\d{2}:?\d{2})?')
+CLOCK = re.compile(r'\b\d{1,2}:\d{2}:\d{2}(?:[.,]\d+)?\b')
+UUID  = re.compile(r'\b[0-9a-fA-F]{8}-(?:[0-9a-fA-F]{4}-){3}[0-9a-fA-F]{12}\b')
+TMPP  = re.compile(r'(?:/private)?/(?:var/)?tmp/[^/\s\'"`:;,()]+'
+                   r'|(?:/private)?/var/folders/[^/\s]+/[^/\s]+/T/[^/\s\'"`:;,()]+'
+                   r'|/home/runner/work/_temp/[^/\s\'"`:;,()]+|/__w/_temp/[^/\s\'"`:;,()]+'
+                   r'|/github/runner_temp/[^/\s\'"`:;,()]+')
+MKTMP = re.compile(r'\.([A-Za-z0-9]{6,})\b')
+HASH  = re.compile(r'\b(?:sha(?:1|256|512):)?([0-9a-fA-F]{7,})\b')
+def _mixed(tok):  # a random token mixes digits and letters, or both cases
+    return (any(c.isdigit() for c in tok) and any(c.isalpha() for c in tok)) or \
+           (any(c.isupper() for c in tok) and any(c.islower() for c in tok))
+def strict_pre(t):
+    t = ISO.sub('<ts>', t)
+    t = CLOCK.sub('<ts>', t)
+    t = UUID.sub('<uuid>', t)
+    t = TMPP.sub('<tmp>', t)
+    t = MKTMP.sub(lambda m: '.<rand>' if _mixed(m.group(1)) else m.group(0), t)
+    t = HASH.sub(lambda m: '<hash>' if (_mixed(m.group(1)) or len(m.group(1)) >= 32) else m.group(0), t)
+    return t
+def norm(t):
+    if MODE == "strict":
+        t = strict_pre(ANN.sub('', t))
+    t = DIG.sub('#', SHA.sub('<sha>', ANN.sub('', t)))
+    return ' '.join(t.split())
+out, inblock, insob = set(), False, False
+rawout = []
+for raw in open(sys.argv[1], errors='replace'):
+    body = ANSI.sub('', TS.sub('', raw.rstrip('\r\n')))
+    if body.startswith('##[breaker-step]'):
+        continue                             # breaker-capture.sh's step tag, not output
+    if SOBELOW.search(body):
+        insob, inblock = True, False        # a finding block OPENS
+    elif insob and SOBELOW_FIELD.match(body):
+        pass                                 # its unindented File:/Line:/... rows
+    else:
+        insob = False
+        if START.search(body):
+            inblock = True
+        elif not (inblock and body.strip() and body[:1].isspace()):
+            inblock = False
+            continue
+    if MODE == "raw":
+        if body.strip():
+            rawout.append(body)
+        continue
+    n = norm(body)
+    if n:
+        out.add(n)
+for n in (rawout if MODE == "raw" else sorted(out)):
+    print(n)
+PY
+}
+
+# ── stepsig: the PER-STEP halves of SIGNATURE-STRICT (gh-36530) ─────────────
+# split   CAPTURE NAMES OUTDIR
+#         breaker-capture.sh tags each fenced block with `##[breaker-step]<id>`
+#         (the step's GITHUB_ACTION, i.e. its `id:`), so a block names its step
+#         without any positional or timestamp guess. Writes OUTDIR/<n>.raw per
+#         gate step that has at least one tagged block and prints
+#         `STEPFILE<TAB><name><TAB><path>`. A fenced block with no tag (an older
+#         capture) or an id that is not a gate step is counted, never guessed.
+# main    MAINLOG JOB OUTDIR
+#         reads main's `MAIN-STEP-SIG` / `MAIN-STEP-SIG-END` records for JOB and
+#         prints `MAINSTEP<TAB><name><TAB><path><TAB><complete 0|1><TAB><lines>`.
+#         A step with records but no END is printed complete=0.
+# emit    RAWFILE JOB STEP [CAP]   (main's push run) prints the records for one step.
+stepsig() {
+  python3 - "$@" <<'STEPPY'
+import json, os, re, sys
+TS   = re.compile(r'^\d{4}-\d{2}-\d{2}T[\d:.]+Z\s')
+ANSI = re.compile(r'\x1b\[[0-9;]*[A-Za-z]')
+BEGIN, END, TAG = "##[breaker-block]begin ", "##[breaker-block]end", "##[breaker-step]"
+REC, RECEND = "main-red-breaker: MAIN-STEP-SIG ", "main-red-breaker: MAIN-STEP-SIG-END "
+mode = sys.argv[1]
+def enc(o):
+    # `##[` is escaped so a re-printed line can never read as a runner command
+    # or an `##[error]` to the masking detector; JSON decodes it back.
+    return json.dumps(o, ensure_ascii=True).replace("##[", "#\\u0023[")
+if mode == "split":
+    cap, names_path, outdir = sys.argv[2:5]
+    names = json.load(open(names_path))
+    per, untagged, strays = {}, 0, 0
+    try:
+        lines = open(cap, errors="replace").read().split("\n")
+    except Exception:
+        lines = []
+    inb, sid, body = False, None, []
+    def close():
+        global untagged, strays
+        if not inb:
+            return
+        if sid is None:
+            untagged += 1
+        elif sid not in names:
+            strays += 1
+        else:
+            per.setdefault(names[sid], []).extend(body)
+    for l in lines:
+        if l.startswith(BEGIN):
+            close(); inb, sid, body = True, None, []
+        elif l.strip() == END:
+            close(); inb, sid, body = False, None, []
+        elif inb and l.startswith(TAG) and sid is None and not body:
+            sid = l[len(TAG):].strip() or None
+        elif inb:
+            body.append(l)
+    close()
+    for i, (name, body) in enumerate(sorted(per.items())):
+        p = os.path.join(outdir, "%d.raw" % i)
+        open(p, "w").write("\n".join(body) + "\n")
+        print("STEPFILE\t%s\t%s" % (name, p))
+    print("UNTAGGED\t%d" % untagged)
+    print("STRAY\t%d" % strays)
+elif mode == "main":
+    log, job, outdir = sys.argv[2:5]
+    lines, done = {}, {}
+    try:
+        fh = open(log, errors="replace")
+    except Exception:
+        fh = []
+    for raw in fh:
+        body = ANSI.sub("", TS.sub("", raw.rstrip("\r\n")))
+        for pre, sink in ((RECEND, "end"), (REC, "line")):
+            i = body.find(pre)
+            if i < 0:
+                continue
+            try:
+                o = json.loads(body[i + len(pre):])
+            except Exception:
+                break
+            if not isinstance(o, dict) or o.get("job") != job or not isinstance(o.get("step"), str):
+                break
+            if sink == "end":
+                done[o["step"]] = (bool(o.get("complete")), int(o.get("lines") or 0))
+            elif isinstance(o.get("line"), str):
+                lines.setdefault(o["step"], []).append(o["line"])
+            break
+    for i, step in enumerate(sorted(set(lines) | set(done))):
+        p = os.path.join(outdir, "%d.raw" % i)
+        open(p, "w").write("\n".join(lines.get(step, [])) + "\n")
+        complete, n = done.get(step, (False, 0))
+        # complete only when the END record exists AND the count it promised arrived
+        ok = complete and n == len(lines.get(step, []))
+        print("MAINSTEP\t%s\t%s\t%d\t%d" % (step, p, int(ok), len(lines.get(step, []))))
+elif mode == "emit":
+    rawf, job, step = sys.argv[2:5]
+    cap = int(sys.argv[5]) if len(sys.argv) > 5 else 400
+    try:
+        sel = [l for l in open(rawf, errors="replace").read().split("\n") if l.strip()]
+    except Exception:
+        sel = []
+    for l in sel[:cap]:
+        print(REC + enc({"job": job, "step": step, "line": l}))
+    print(RECEND + enc({"job": job, "step": step, "lines": min(len(sel), cap), "complete": len(sel) <= cap}))
+STEPPY
+}
 
 # Our failed step names, one per line, from the two JSON inputs.
 python3 - "$TMPD/outcomes.json" "$TMPD/names.json" > "$TMPD/ours.txt" <<'PY' || { say "CANNOT DECIDE — STEP_OUTCOMES / STEP_NAMES did not parse as JSON" >&2; exit 2; }
@@ -373,6 +618,23 @@ if [ "${GITHUB_EVENT_NAME:-}" != "pull_request" ]; then
   while IFS= read -r _s; do
     [ -n "$_s" ] && say "MAIN-FAILED-STEP in '${JOB_NAME}': ${_s}"
   done <<< "$OURS"
+  # SIGNATURE-STRICT, the WRITE side (gh-36530): each failed step's selected
+  # error lines, RAW, keyed by step name, closed by an END record carrying the
+  # count. A step whose capture held no tagged block or no error-shaped line
+  # still gets an END with 0 lines, so the PR side reads "main's message for
+  # this step is unreadable" rather than "main printed nothing at all".
+  if [ "$SIG_STRICT" = 1 ]; then
+    _cap="${BREAKER_ERROR_LOG:-${RUNNER_TEMP:-/nonexistent}/main-red-breaker-errors.txt}"
+    mkdir -p "$TMPD/emit"
+    stepsig split "$_cap" "$TMPD/names.json" "$TMPD/emit" > "$TMPD/emit.idx" 2>/dev/null || : > "$TMPD/emit.idx"
+    while IFS= read -r _s; do
+      [ -n "$_s" ] || continue
+      _f="$(awk -F'\t' -v OFS='\t' '$1 == "STEPFILE" { print $2, $3 }' "$TMPD/emit.idx" | while IFS="$(printf '\t')" read -r _n _p; do [ "$_n" = "$_s" ] && printf '%s\n' "$_p"; done | head -1)"
+      : > "$TMPD/emit/sel.raw"
+      [ -n "$_f" ] && [ -s "$_f" ] && sigfile "$_f" raw > "$TMPD/emit/sel.raw"
+      stepsig emit "$TMPD/emit/sel.raw" "$JOB_NAME" "$_s"
+    done <<< "$OURS"
+  fi
   exit 1
 fi
 
@@ -1492,69 +1754,8 @@ fi
 # The step names agree. That is exactly where v1 stopped, and exactly where a
 # fresh defect got in on 2026-09-03 (see the header). Now compare what the red
 # actually SAID.
-sigfile() { # $1 = file of RAW log lines -> stdout: normalised error lines, sorted -u
-  python3 - "$1" <<'PY'
-import re, sys
-TS    = re.compile(r'^\d{4}-\d{2}-\d{2}T[\d:.]+Z\s')
-ANSI  = re.compile(r'\x1b\[[0-9;]*[A-Za-z]')
-ANN   = re.compile(r'^##\[(?:error|warning|notice)\]')
-SHA   = re.compile(r'\b[0-9a-f]{7,40}\b')
-DIG   = re.compile(r'\d+')
-# An error line OPENS a block; indented non-empty lines CONTINUE it. The
-# continuation is not decoration: in the 2026-09-03 case the `FAIL:` header was
-# byte-identical on both sides and the only thing that differed was the indented
-# file:line detail underneath it. A first-line-only signature would have
-# inherited that red too.
-START = re.compile(r'##\[error\]|(?:^|[^A-Za-z])(?:FAIL|FAILED|ERROR)\b|\berror:|^\s*✗')
-# THE SOBELOW FINDING SHAPE (task-e65c78b1cd214237, criterion c2). Sobelow does
-# not print FAIL, ERROR, or an ##[error] annotation for a finding: it prints
-#
-#     DOS.StringToAtom: Unsafe `String.to_atom` - Low Confidence
-#     File: lib/barkpark/content/validation.ex
-#     Line: 188
-#     Function: get_in_field:187
-#     Variable: key
-#
-# — a header matching none of START's alternatives, and four UNINDENTED
-# continuation lines that the indentation rule below therefore also drops. So
-# for the whole security.yml sobelow job the signature set collapsed to the one
-# line the runner appends, `Process completed with exit code 1`, which is
-# byte-identical on every red anywhere. That is not a weak signature; it is a
-# VACUOUS one, and it fails in the DANGEROUS direction: `comm -23` finds nothing
-# our side has that main's lacks, so a PR carrying a BRAND-NEW Sobelow finding
-# inherits main's unrelated red — the exact 2026-09-03 miss (#15784) the
-# signature clause was built to stop, reopened for this one job.
-# MEASURED 2026-09-05: main run 33968984175 job 101314071568 and PR job
-# 101316469061 both report DOS.StringToAtom at
-# lib/barkpark/content/validation.ex (Sobelow's own reported line, which the
-# normaliser erases as a digit run anyway) — the harness feeds those two logs
-# verbatim and asserts INHERITED, and asserts a DIFFERENT file still reads OWN.
-SOBELOW = re.compile(r'^[A-Z][A-Za-z0-9]*\.[A-Za-z0-9_]+:\s.+\s-\s(?:High|Medium|Low) Confidence\s*$')
-SOBELOW_FIELD = re.compile(r'^(?:File|Line|Col|Function|Variable|Template|Parameter):\s*\S')
-def norm(t):
-    t = DIG.sub('#', SHA.sub('<sha>', ANN.sub('', t)))
-    return ' '.join(t.split())
-out, inblock, insob = set(), False, False
-for raw in open(sys.argv[1], errors='replace'):
-    body = ANSI.sub('', TS.sub('', raw.rstrip('\r\n')))
-    if SOBELOW.search(body):
-        insob, inblock = True, False        # a finding block OPENS
-    elif insob and SOBELOW_FIELD.match(body):
-        pass                                 # its unindented File:/Line:/... rows
-    else:
-        insob = False
-        if START.search(body):
-            inblock = True
-        elif not (inblock and body.strip() and body[:1].isspace()):
-            inblock = False
-            continue
-    n = norm(body)
-    if n:
-        out.add(n)
-for n in sorted(out):
-    print(n)
-PY
-}
+# sigfile() is defined near the top (the strict writer on main's push run needs it
+# before this point); its normaliser and selection rules are documented there.
 
 : > "$TMPD/our-sigs.txt"
 [ -s "$OUR_LOG" ] && sigfile "$OUR_LOG" > "$TMPD/our-sigs.txt"
@@ -1562,7 +1763,68 @@ PY
 : > "$TMPD/main-sigs.txt"
 [ -s "$MAIN_LOG" ] && sigfile "$MAIN_LOG" > "$TMPD/main-sigs.txt"
 
-if [ ! -s "$TMPD/our-sigs.txt" ] || [ ! -s "$TMPD/main-sigs.txt" ]; then
+# ── SIGNATURE-STRICT, the READ side (gh-36530) ───────────────────────────────
+# Per step: this PR's tagged capture block vs main's MAIN-STEP-SIG records for
+# the SAME step name, both through the STRICT normaliser. Any step whose
+# message cannot be read on either side refuses; any step whose lines are not
+# all in main's refuses harder (the PR's own). Only all-MATCH falls through to
+# the discrimination test below and then to INHERITED.
+if [ "$SIG_STRICT" = 1 ]; then
+  mkdir -p "$TMPD/strict/ours" "$TMPD/strict/main"
+  stepsig split "$OUR_LOG" "$TMPD/names.json" "$TMPD/strict/ours" > "$TMPD/strict/ours.idx" 2>/dev/null || : > "$TMPD/strict/ours.idx"
+  stepsig main "$MAIN_LOG" "$JOB_NAME" "$TMPD/strict/main" > "$TMPD/strict/main.idx" 2>/dev/null || : > "$TMPD/strict/main.idx"
+  _T="$(printf '\t')"
+  ST_UNREAD=""; ST_MISMATCH=""; ST_MATCH=0; _k=0
+  : > "$TMPD/strict/report.txt"
+  while IFS= read -r _s; do
+    [ -n "$_s" ] || continue
+    _k=$((_k + 1))
+    _of=""; _mf=""; _mok=0
+    while IFS="$_T" read -r _tag _n _p; do
+      [ "$_tag" = STEPFILE ] && [ "$_n" = "$_s" ] && _of="$_p"
+    done < "$TMPD/strict/ours.idx"
+    while IFS="$_T" read -r _tag _n _p _c _l; do
+      [ "$_tag" = MAINSTEP ] && [ "$_n" = "$_s" ] && { _mf="$_p"; _mok="$_c"; }
+    done < "$TMPD/strict/main.idx"
+    : > "$TMPD/strict/o$_k.sig"; : > "$TMPD/strict/m$_k.sig"
+    [ -n "$_of" ] && sigfile "$_of" strict > "$TMPD/strict/o$_k.sig"
+    [ -n "$_mf" ] && [ "$_mok" = 1 ] && sigfile "$_mf" strict > "$TMPD/strict/m$_k.sig"
+    if [ -z "$_of" ]; then
+      ST_UNREAD="${ST_UNREAD}'${_s}': this PR's capture holds no block tagged for this step (no capture, or one written before step tags); "
+    elif [ ! -s "$TMPD/strict/o$_k.sig" ]; then
+      ST_UNREAD="${ST_UNREAD}'${_s}': this PR's red for this step printed no error-shaped line, so it has no message to compare; "
+    elif [ -z "$_mf" ]; then
+      ST_UNREAD="${ST_UNREAD}'${_s}': main's run printed no per-step signature for this step (a main run from before per-step signatures, or its Decide step did not run); "
+    elif [ "$_mok" != 1 ]; then
+      ST_UNREAD="${ST_UNREAD}'${_s}': main's per-step signature for this step is incomplete (no END record, a short count, or over the line cap); "
+    elif [ ! -s "$TMPD/strict/m$_k.sig" ]; then
+      ST_UNREAD="${ST_UNREAD}'${_s}': main's red for this step printed no error-shaped line, so it has no message to compare; "
+    else
+      _new="$(LC_ALL=C comm -23 "$TMPD/strict/o$_k.sig" "$TMPD/strict/m$_k.sig")"
+      if [ -n "$_new" ]; then
+        ST_MISMATCH="${ST_MISMATCH}${_s};"
+        { echo "  step '${_s}' — THIS PR's line(s) main's failure of the same step does not have:"
+          printf '%s\n' "$_new" | sed 's/^/    /'
+          echo "  MAIN's line(s) for that step (run ${MAIN_RUN_ID}):"
+          sed 's/^/    /' "$TMPD/strict/m$_k.sig"; } >> "$TMPD/strict/report.txt"
+      else
+        ST_MATCH=$((ST_MATCH + 1))
+      fi
+    fi
+  done <<< "$FAILEDONMAIN"
+  if [ -n "$ST_MISMATCH" ]; then
+    say "FAIL — '${JOB_NAME}' failed on the same step(s) main does (${OURS_1L}) but NOT with main's failure signature FOR THE SAME STEP (${ST_MISMATCH}), so the red is this PR's OWN. ${MAIN_RUN_DESC}" >&2
+    cat "$TMPD/strict/report.txt" >&2
+    echo "::error title=Main-red breaker: this PR's own red::'${JOB_NAME}' failed on main's step(s) but step(s) ${ST_MISMATCH} carry a DIFFERENT failure signature than main's for the same step."
+    exit 1
+  fi
+  if [ -n "$ST_UNREAD" ] || [ "$ST_MATCH" -eq 0 ]; then
+    undetermined "SIGNATURE-STRICT (${WORKFLOW_FILE} is a required check): main fails the same step(s), but the failure messages could not be compared, and a required red is never forgiven on step name alone. ${ST_UNREAD:-no step was compared at all.}"
+  fi
+  SIG_NOTE=" Signature matched PER STEP (strict): for each of the ${ST_MATCH} failed step(s), every normalised error line of this red also appears in main's failure of the SAME step."
+fi
+
+if [ "$SIG_STRICT" != 1 ] && { [ ! -s "$TMPD/our-sigs.txt" ] || [ ! -s "$TMPD/main-sigs.txt" ]; }; then
   if [ ! -s "$TMPD/our-sigs.txt" ]; then
     SIG_NOTE=" SIGNATURE-UNVERIFIED: no gate step wrote ${OUR_LOG}, so this red was matched on STEP NAME ALONE — a different defect inside the same red step is indistinguishable from here."
   else
@@ -1578,7 +1840,8 @@ else
   # citation guard reports a novel lineref — collates BEFORE an ASCII line that
   # codepoint order puts first, so comm reads both files as unsorted and reports
   # a difference that is not there. Byte order on both sides or not at all.
-  NEW_SIG="$(LC_ALL=C comm -23 "$TMPD/our-sigs.txt" "$TMPD/main-sigs.txt")"
+  NEW_SIG=""
+  [ "$SIG_STRICT" = 1 ] || NEW_SIG="$(LC_ALL=C comm -23 "$TMPD/our-sigs.txt" "$TMPD/main-sigs.txt")"
   if [ -n "$NEW_SIG" ]; then
     say "FAIL — '${JOB_NAME}' failed on the same step(s) main does (${OURS_1L}) but NOT with the same failure signature, so the red is this PR's OWN. ${MAIN_RUN_DESC}" >&2
     say "  THIS PR's signature line(s) that main does not have:" >&2; printf '    %s\n' "$NEW_SIG" >&2
@@ -1586,7 +1849,7 @@ else
     echo "::error title=Main-red breaker: this PR's own red::'${JOB_NAME}' failed on main's step(s) but with a DIFFERENT failure signature."
     exit 1
   fi
-  SIG_NOTE=" Signature matched too: all $(wc -l < "$TMPD/our-sigs.txt" | tr -d ' ') normalised error line(s) of this red also appear in main's."
+  [ "$SIG_STRICT" = 1 ] || SIG_NOTE=" Signature matched too: all $(wc -l < "$TMPD/our-sigs.txt" | tr -d ' ') normalised error line(s) of this red also appear in main's."
 
   # ── the DISCRIMINATION test (task-501a3f6f34d5aa20) ────────────────────────
   # A SUBSET TEST IS ONLY AS STRONG AS THE SET IT COMPARES. Everything above
@@ -1722,6 +1985,8 @@ for line in raw:
         label, cur = line[len(BEGIN):].strip() or "(step command unreadable)", []
     elif line.strip() == END:
         blocks.append((label, cur)); label, cur = "(output after a closing fence)", []
+    elif line.startswith("##[breaker-step]"):
+        continue    # the step tag written by breaker-capture.sh (gh-36530) is metadata, not red output
     else:
         cur.append(line)
 if cur and any(l.strip() for l in cur): blocks.append((label, cur))
