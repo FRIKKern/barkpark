@@ -754,6 +754,8 @@ on:
       # router whose :require_platform_operator routes clause D holds its
       # ROUTES list equal to — a new operator route must red the census.
       - "scripts/cp-ops-operator-inventory.remote.sh"
+      - "scripts/cp-ops-fleet-bundle-import.remote.sh"
+      - "scripts/cp-ops-fleet-operator-token-ids.remote.sh"
       - "api/lib/barkpark_web/router.ex"
       # ── SUNSET-ROUTE CONSUMERS (task-a6613aa3eddb3c80) ─────────────────────
       # scripts/sunset-route-consumers.test.sh landed in #17772 wired to
@@ -1490,6 +1492,8 @@ on:
       # router whose :require_platform_operator routes clause D holds its
       # ROUTES list equal to — a new operator route must red the census.
       - "scripts/cp-ops-operator-inventory.remote.sh"
+      - "scripts/cp-ops-fleet-bundle-import.remote.sh"
+      - "scripts/cp-ops-fleet-operator-token-ids.remote.sh"
       - "api/lib/barkpark_web/router.ex"
       # ── SUNSET-ROUTE CONSUMERS (task-a6613aa3eddb3c80) ─────────────────────
       # scripts/sunset-route-consumers.test.sh landed in #17772 wired to
