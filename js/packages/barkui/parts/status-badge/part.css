@@ -1,0 +1,50 @@
+/* Status badge: a small label that says what state a thing is in, in Geist Mono, led by a pixel glyph. Four tones
+   (data-tone), each with a glyph of its own shape, so the state never rides on colour alone: good (a tick, the
+   sheet's success fill and text), wait (an open arc, warning), bad (a heavy "!", danger, and the one tone with an
+   edge: a dashed --bark-danger-text line round the box) and off (a dash, the sheet's --ui-muted fill and its muted
+   words). Each tone's words are the sheet's -text colour on its own -soft fill, which the sheet holds at 4.5:1 on
+   every surface; off's muted words read at 4.5:1 on --ui-muted the same way. The glyph is drawn in currentColor and
+   hidden from a screen reader: the words say the state. A badge is not a control and takes no focus. */
+
+[data-slot="status-badge"] {
+  --bark-badge-bg: var(--ui-muted);
+  --bark-badge-fg: var(--ui-muted-foreground);
+  --bark-badge-edge: transparent;
+  --bark-badge-text: 0.75rem;
+
+  display: inline-flex;
+  align-items: center;
+  gap: calc(var(--ui-spacing) * 1.5);
+  max-width: 100%;
+  min-height: calc(var(--ui-spacing) * 6);
+  padding: 2px calc(var(--ui-spacing) * 2);
+  border: 1px solid var(--bark-badge-edge);
+  background-color: var(--bark-badge-bg);
+  color: var(--bark-badge-fg);
+  font-family: var(--ui-font-mono);
+  font-size: var(--bark-badge-text);
+  font-weight: 500;
+  line-height: 1.25;
+  vertical-align: middle;
+  overflow-wrap: anywhere;
+
+  &[data-tone="good"] {
+    --bark-badge-bg: var(--bark-success-soft);
+    --bark-badge-fg: var(--bark-success-text);
+  }
+  &[data-tone="wait"] {
+    --bark-badge-bg: var(--bark-warning-soft);
+    --bark-badge-fg: var(--bark-warning-text);
+  }
+  &[data-tone="bad"] {
+    --bark-badge-bg: var(--bark-danger-soft);
+    --bark-badge-fg: var(--bark-danger-text);
+    --bark-badge-edge: var(--bark-danger-text);
+    border-style: dashed;
+  }
+}
+
+[data-slot="status-badge-glyph"] {
+  display: block;
+  flex-shrink: 0;
+}

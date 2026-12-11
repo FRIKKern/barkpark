@@ -1,0 +1,7 @@
+{
+  "name": "status-badge",
+  "family": "display",
+  "element": "span",
+  "imports": [],
+  "summary": "Says what state a thing is in, in a few words led by a pixel glyph: good, waiting, bad and off, each with a glyph of its own shape, and bad with a dashed edge as well as its colour, so a state never rides on colour alone. Not a control: it takes no focus."
+}

@@ -1,0 +1,77 @@
+/* Message box: a note in a box, led by a pixel glyph, with a title, a body and an optional action at the end (the
+   button part's small button). Four tones (data-tone), each with a glyph of its own shape: info (a framed "i"),
+   success (a tick), warn (a triangle) and error (a heavy "!", and a dashed edge where the others draw a solid one),
+   so the tone never rides on colour alone. Each tone is the sheet's -soft fill, edged and written in its -text
+   colour, which the sheet holds at 4.5:1 on that fill on every surface. An error is role="alert", the others
+   role="status". On a phone the action goes under the words. */
+
+[data-slot="message-box"] {
+  --bark-message-bg: var(--bark-info-soft);
+  --bark-message-fg: var(--bark-info-text);
+  --bark-message-text: 0.875rem;
+
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: start;
+  column-gap: calc(var(--ui-spacing) * 3);
+  row-gap: calc(var(--ui-spacing) * 2);
+  width: 100%;
+  padding: calc(var(--ui-spacing) * 3) calc(var(--ui-spacing) * 4);
+  border: 1px solid var(--bark-message-fg);
+  background-color: var(--bark-message-bg);
+  color: var(--bark-message-fg);
+  font-size: var(--bark-message-text);
+  line-height: 1.4;
+
+  &[data-tone="success"] {
+    --bark-message-bg: var(--bark-success-soft);
+    --bark-message-fg: var(--bark-success-text);
+  }
+  &[data-tone="warn"] {
+    --bark-message-bg: var(--bark-warning-soft);
+    --bark-message-fg: var(--bark-warning-text);
+  }
+  &[data-tone="error"] {
+    --bark-message-bg: var(--bark-danger-soft);
+    --bark-message-fg: var(--bark-danger-text);
+    border-style: dashed;
+  }
+}
+
+[data-slot="message-box-glyph"] {
+  display: block;
+  margin-top: 2px;
+}
+
+[data-slot="message-box-text"] {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ui-spacing);
+  min-width: 0;
+}
+
+[data-slot="message-box-title"] {
+  margin: 0;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+[data-slot="message-box-body"] {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+[data-slot="message-box-actions"] {
+  display: flex;
+  align-items: center;
+  gap: calc(var(--ui-spacing) * 2);
+}
+
+@media (max-width: 600px) {
+  [data-slot="message-box"] {
+    grid-template-columns: auto minmax(0, 1fr);
+  }
+  [data-slot="message-box-actions"] {
+    grid-column: 2;
+  }
+}
