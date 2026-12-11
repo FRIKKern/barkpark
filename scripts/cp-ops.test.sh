@@ -27,6 +27,7 @@
 #      as a new comment citation) — a remote `#` comment, no behaviour. And
 #      #36455 pinned the runner-side host key: every first-hop argv now carries
 #      StrictHostKeyChecking=yes + UserKnownHostsFile=deploy/known_hosts.
+#      #36464 made the second hop use the CP root's persistent known_hosts.
 #      Every choice option must also be exercised by at least one case.
 #   D  guerrilla-operator-inventory (gh-36444): its ROUTES == the router's
 #      operator routes; its remote body on a fixture box; the secret guard.
@@ -281,6 +282,7 @@ all_cases() {
   run_case guerrilla-logs-grep/empty guerrilla-logs-grep
   run_case guerrilla-db-probe/ok guerrilla-db-probe NEEDLE='$(ignored)'
   run_case guerrilla-operator-inventory/ok guerrilla-operator-inventory NEEDLE='$(ignored)' UNIT='x;id'
+  run_case guerrilla-agent-health-token/ok guerrilla-agent-health-token NEEDLE='$(ignored)' UNIT='x;id'
   run_case cloud-admin-token-match/yes cloud-admin-token-match NEEDLE='$(ignored)' UNIT='x;id'
   run_case cloud-admin-token-match/no cloud-admin-token-match CP_OPS_STUB_G_OUT=no
   run_case cloud-admin-token-match/cp-uppercase-hash cloud-admin-token-match \
@@ -392,6 +394,26 @@ for op in $(choice_list "$WORKFLOW"); do
   fi
 done
 [ "$FAILS" -gt 0 ] || pass "C  every choice option has a case that reaches ssh"
+# The health mint runs under umask 077 (gh-36474 R2): write_private opens its
+# temp file before it chmods it 0600. Read off the golden case's remote body,
+# with a control that the same body without the line reds.
+umask_before_mint() {
+  awk '/^=== case guerrilla-agent-health-token\/ok:/ {c=1; next}
+       c && /^      umask 077$/ {u=NR}
+       c && /agent-health-token --file "\$F"/ {m=NR; exit}
+       END {exit !(u && m && u < m)}' "$1"
+}
+if umask_before_mint "$WORK/actual.txt"; then
+  pass "C  guerrilla-agent-health-token sets umask 077 before the mint"
+else
+  fail "C  guerrilla-agent-health-token mints without umask 077 first"
+fi
+grep -v -x '      umask 077' "$WORK/actual.txt" > "$WORK/actual-no-umask.txt"
+if umask_before_mint "$WORK/actual-no-umask.txt"; then
+  fail "C  control: the umask check passes a body with no umask line"
+else
+  pass "C  control: the same body without umask 077 reds the check"
+fi
 
 # ── D: guerrilla-operator-inventory (gh-36444) ──────────────────────────────
 # D1 ROUTE CENSUS. The remote script's ROUTES rows == every route in a router
@@ -587,11 +609,26 @@ case "$sql" in
     [ "$INV_CHAT_SCHEMA" = present ] || exit 9
     echo 2 ;;
   *token_hash*)
-    case "$sql" in *"'$INV_HASH'"*) echo '11111111-1111-1111-1111-111111111111 | f' ;; esac ;;
-  *"WHERE label = 'barkpark cloud admin'"*)
+    # id | revoked? | scope word | revoked_at — INV_HEALTH_ROW overrides the row.
+    case "$sql" in
+      *"THEN 'instance_health'"*) ;;
+      *) echo STUB-PSQL-HEALTH-SCOPE-COLUMN-MISSING; exit 9 ;;
+    esac
+    case "$sql" in *"'$INV_HASH'"*) printf '%s\n' "${INV_HEALTH_ROW:-11111111-1111-1111-1111-111111111111 | f | admin | -}" ;; esac ;;
+  *"label = 'barkpark cloud admin' AND"*)
     rows cloud | while IFS=$'\t' read -r id lab kind own last; do
       kind=$(unhex "$kind")
       case "$sql" in
+        *"'inserted=' ||"*)
+          # The origin columns (gh-36474), as the SQL shapes them: an
+          # owner-bearing row reads like a PAT self-mint, an ownerless one
+          # like Cloud's elevated mint.
+          if [ "$own" = true ]; then
+            origin='inserted=2026-08-20T09:00:00 | pat_shaped=true | seat_scope=- | owner_created=2026-08-19T08:00:00 | mint_audit=personal_access_token_minted'
+          else
+            origin='inserted=2026-10-03T12:00:00 | pat_shaped=false | seat_scope=- | owner_created=- | mint_audit=token_minted'
+          fi
+          printf '%s | kind=%s | has_owner_user=%s | %s\n' "$id" "$(kind_col "$kind")" "$own" "$origin" ;;
         *"'kind=' ||"*) printf '%s | kind=%s | has_owner_user=%s\n' "$id" "$(kind_col "$kind")" "$own" ;;
         *) printf '%s\n' "$id" ;;
       esac
@@ -609,6 +646,7 @@ chmod +x "$FX/bin/"*
 inv_run() {
   (cd "$WORK" && env -i PATH="$FX/bin:$PATH" HOME="$WORK" LC_ALL=C \
     INV_CHAT_SCHEMA="${4:-present}" INV_FX="$FX" INV_HASH="$HEALTH_HASH" INV_TOKENS="$1" CP_OPS_INV_ROOT="$2" \
+    INV_HEALTH_ROW="${INV_HEALTH_ROW:-}" \
     bash -c "$(cat "${3:-$ROOT/$INV_REMOTE}")" guerrilla-operator-inventory 2>&1)
 }
 inv_rc=0
@@ -661,8 +699,10 @@ POST /v1/status/incidents/:id/resolve status=- count=0
 11111111-1111-1111-1111-111111111111 | label=barkpark cloud admin | api | false | 2026-12-09 10:00:00+00
 22222222-2222-2222-2222-222222222222 | label=<other, 10 chars> | api | true | never
 == 3. Cloud's held admin token and the agent health token ==
-cloud_admin_token_id=11111111-1111-1111-1111-111111111111 kind=api has_owner_user=false
+cloud_admin_token_id=11111111-1111-1111-1111-111111111111 kind=api has_owner_user=false inserted=2026-10-03T12:00:00 pat_shaped=false seat_scope=- owner_created=- mint_audit=token_minted
 agent_health_token_id=11111111-1111-1111-1111-111111111111
+agent_health_token_scope=admin
+agent_health_token_revoked_at=-
 agent_health_is_cloud_admin=yes
 == 4. allow_bundle_import (runtime.exs: BARKPARK_ALLOW_BUNDLE_IMPORT in 1|true|yes|on, else false) ==
 allow_bundle_import[running barkpark-slot@blue]=true (pid comm=beam.smp)
@@ -696,6 +736,32 @@ if [ "$nsql" = 5 ] && ! grep -q '^STUB-PSQL' <<< "$inv_out"; then
 else
   fail "D2 SQL batches: $nsql BEGIN READ ONLY (want 5), stub verdicts: $(grep '^STUB-' <<< "$inv_out" | tr '\n' ' ')"
 fi
+# D2 HEALTH SCOPE (gh-36474). The health token's row prints as one fixed
+# scope word and a revoked_at; a live instance_health row is the fixed state,
+# the revoked admin row is guerrilla's state in run 48570824692, and a scope or
+# timestamp column the SQL did not shape prints `?`, never its text.
+for spec in \
+  "live#aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa | f | instance_health | -#agent_health_token_id=aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa
+agent_health_token_scope=instance_health
+agent_health_token_revoked_at=-
+agent_health_is_cloud_admin=no" \
+  "revoked#11111111-1111-1111-1111-111111111111 | t | admin | 2026-11-30T12:00:00#agent_health_token_id=11111111-1111-1111-1111-111111111111 (REVOKED)
+agent_health_token_scope=admin
+agent_health_token_revoked_at=2026-11-30T12:00:00
+agent_health_is_cloud_admin=yes" \
+  "hostile#cccccccc-cccc-cccc-cccc-cccccccccccc | f | admin x | 2026-11-30 12:00:00; bpk_Forged#agent_health_token_id=cccccccc-cccc-cccc-cccc-cccccccccccc
+agent_health_token_scope=?
+agent_health_token_revoked_at=?
+agent_health_is_cloud_admin=no"; do
+  name=${spec%%#*}; rest=${spec#*#}; row=${rest%%#*}; want=${rest#*#}
+  hs_out=$(INV_HEALTH_ROW="$row" inv_run "$FX/tokens.tsv" "$FX/root") || true
+  got=$(grep '^agent_health_' <<< "$hs_out" || true)
+  if [ "$got" = "$want" ] && [[ "$hs_out" != *bpk_Forged* ]]; then
+    pass "D2 health scope, $name row: $(grep '^agent_health_token_scope=' <<< "$got")"
+  else
+    fail "D2 health scope, $name row differs"; diff -u <(printf '%s\n' "$want") <(printf '%s\n' "$got") || true
+  fi
+done
 # D2 SECTION 5 — split/trim, embedded newline and missing chat tables.
 cp -R "$FX/root" "$FX/root5"
 for variant in empty newline no-tables; do
@@ -933,10 +999,12 @@ want2="11111111-1111-1111-1111-111111111111 | label=barkpark cloud admin | api |
 44444444-4444-4444-4444-444444444444 | label=<other, $FORGED_LEN chars> | api | true | never
 55555555-5555-5555-5555-555555555555 | label=<other, 20 chars> | api | true | never
 66666666-6666-6666-6666-666666666666 | label=admin (bp setup) | ? | false | never"
-want3="cloud_admin_token_id=11111111-1111-1111-1111-111111111111 kind=api has_owner_user=false
-cloud_admin_token_id=33333333-3333-3333-3333-333333333333 kind=api has_owner_user=true
+want3="cloud_admin_token_id=11111111-1111-1111-1111-111111111111 kind=api has_owner_user=false inserted=2026-10-03T12:00:00 pat_shaped=false seat_scope=- owner_created=- mint_audit=token_minted
+cloud_admin_token_id=33333333-3333-3333-3333-333333333333 kind=api has_owner_user=true inserted=2026-08-20T09:00:00 pat_shaped=true seat_scope=- owner_created=2026-08-19T08:00:00 mint_audit=personal_access_token_minted
 cloud_admin_token_id=AMBIGUOUS (2 non-revoked tokens labelled 'barkpark cloud admin' — a label is tenant-writable; tell them apart by kind/has_owner_user)
 agent_health_token_id=11111111-1111-1111-1111-111111111111
+agent_health_token_scope=admin
+agent_health_token_revoked_at=-
 agent_health_is_cloud_admin=yes (cloud admin id AMBIGUOUS)"
 want4="allow_bundle_import[running barkpark-slot@blue]=true (pid comm=beam.smp)
 allow_bundle_import[next boot, slot blue]=true (from .slots/blue.env; .env does not set it)
@@ -1309,7 +1377,7 @@ fi
 # F2 NOTHING LEAKS: no canary env value, IP, hostname or path in the output.
 # F3 READ-ONLY: the stubs answer only read verbs and log anything else; the
 #    rpc is exactly the one read; the box functions hold no write verb; every
-#    box ssh is BatchMode, under timeout, with new host keys to a temp file.
+#    box ssh is BatchMode, under timeout, with first-seen keys saved to the CP's known_hosts.
 # F4 SAME RULE AS SECTION 4: the box body and the inventory's section 4 agree
 #    on every fixture tree both can read (D2's two included).
 # F5 the budget, F6 the registry failures, F7 through the real arm's guard,
@@ -1631,10 +1699,9 @@ else
 fi
 nd=$(wc -l < "$FBI/ssh.log" | tr -d ' ')
 if [ "$nd" = 9 ] && ! grep -q 'ProxyCommand' "$FBI/ssh.log" \
-   && [ "$(grep -c -- '-o BatchMode=yes -o ConnectTimeout=10 -o StrictHostKeyChecking=accept-new -o UserKnownHostsFile=/[^ ]*/known_hosts '"$FBI"'/cproot/root/.ssh/known_hosts -o LogLevel=ERROR root@' "$FBI/ssh.log")" = 9 ] \
-   && ! grep -q "UserKnownHostsFile=$FBI/cproot" "$FBI/ssh.log" \
+   && [ "$(grep -c -- '-o BatchMode=yes -o ConnectTimeout=10 -o StrictHostKeyChecking=accept-new -o UserKnownHostsFile='"$FBI"'/cproot/root/.ssh/known_hosts -o UpdateHostKeys=no -o LogLevel=ERROR root@' "$FBI/ssh.log")" = 9 ] \
    && [ "$(grep -cx '45 ssh' "$FBI/timeout.log")" = 9 ]; then
-  pass "F3 9 boxes dialled (the ssh-option host never), each BatchMode under timeout 45, new host keys to a temp file before the CP's known_hosts"
+  pass "F3 9 boxes dialled (the ssh-option host never), each BatchMode under timeout 45, first-seen host keys saved to the CP's known_hosts"
 else
   fail "F3 box ssh: $nd dialled; $(head -2 "$FBI/ssh.log" | tr '\n' ' ')"
 fi
@@ -2376,6 +2443,12 @@ fi
 #      would-add where a write run adds, every env source byte-identical, no
 #      backup, the lock never taken, the counts equal to the write run's; and
 #      a box answering the other mode's word is unknown.
+#   H12 the keep-own boxes (OTI_KEEP_OWN_ADMIN_IDS): plan says would-add with
+#      kept_own=<N>; the write puts Cloud's id plus the box's own recent admin
+#      ids (not stale, revoked, expired or non-admin ones) into every source;
+#      an ordinary box is unchanged; no token id reaches the output; a failed,
+#      garbled or short own read -> unknown with no write; a second run writes
+#      nothing; a garbled keep-own answer is unknown on the CP.
 OTI_REMOTE="$ROOT/scripts/cp-ops-fleet-operator-token-ids.remote.sh"
 G="$WORK/oti"
 mkdir -p "$G/bin" "$G/cp/root/.ssh" "$G/boxes" "$G/cloud" "$G/log" "$G/home" "$G/tmp"
@@ -2475,7 +2548,10 @@ SEOF
 # hash). Answers from $G_BOX/tokens.tsv: id, token, admin, revoked, expired
 # (TAB-separated, 1/0), days since last use (`-` = never): at most two rows
 # with the hash, as the LIMIT 2 does, then the count of the other live admin
-# rows used within 14 days. $G_BOX/psql-fail: the read fails (exit 2).
+# rows used within 14 days, then (a keep-own box's SQL only: logged to
+# psql-keep) the ids of exactly those rows, sorted. $G_BOX/psql-fail: the read
+# fails (exit 2); $G_BOX/psql-own: `garble` (one id line is not a uuid) or
+# `short` (one id fewer than the count).
 cat > "$G/bin/psql" <<'SEOF'
 #!/usr/bin/env bash
 { printf 'psql'; printf ' %q' "$@"; echo; } >> "$G/log/argv"
@@ -2488,9 +2564,19 @@ done
 sql=$(cat)
 want='BEGIN READ ONLY;
 SELECT id::text FROM api_tokens WHERE token_hash = $h$<H>$h$ AND revoked_at IS NULL AND (expires_at IS NULL OR expires_at > now()) AND '"'admin'"' = ANY(permissions) LIMIT 2;
-SELECT '"'oti-other '"' || count(*)::text FROM api_tokens WHERE token_hash <> $h$<H>$h$ AND revoked_at IS NULL AND (expires_at IS NULL OR expires_at > now()) AND '"'admin'"' = ANY(permissions) AND last_used_at > now() - interval '"'14 days'"';
-COMMIT;'
-[ "$(printf '%s\n' "$sql" | sed -E 's/\$h\$[0-9a-f]{64}\$h\$/$h$<H>$h$/g')" = "$want" ] || v "unexpected SQL"
+SELECT '"'oti-other '"' || count(*)::text FROM api_tokens WHERE token_hash <> $h$<H>$h$ AND revoked_at IS NULL AND (expires_at IS NULL OR expires_at > now()) AND '"'admin'"' = ANY(permissions) AND last_used_at > now() - interval '"'14 days'"';'
+# The keep-own SELECT: the count's WHERE, byte for byte, then ORDER BY id.
+want_own='SELECT '"'oti-own '"' || id::text FROM api_tokens WHERE token_hash <> $h$<H>$h$ AND revoked_at IS NULL AND (expires_at IS NULL OR expires_at > now()) AND '"'admin'"' = ANY(permissions) AND last_used_at > now() - interval '"'14 days'"' ORDER BY id;'
+got=$(printf '%s\n' "$sql" | sed -E 's/\$h\$[0-9a-f]{64}\$h\$/$h$<H>$h$/g')
+keep=0
+if [ "$got" = "$want
+$want_own
+COMMIT;" ]; then
+  keep=1; echo "${G_BOX##*/}" >> "$G/log/psql-keep"
+else
+  [ "$got" = "$want
+COMMIT;" ] || v "unexpected SQL"
+fi
 h=${sql#*\$h\$}; h=${h%%\$h\$*}
 # Both SELECTs carry the same hash.
 [ "$(printf '%s\n' "$sql" | grep -oE '\$h\$[0-9a-f]{64}\$h\$' | sort -u | wc -l | tr -d ' ')" = 1 ] || v "two hashes"
@@ -2499,9 +2585,18 @@ n=0; o=0
 while IFS=$'\t' read -r id tok adm rev exp used; do
   th=$(printf '%s' "$tok" | sha256sum); th=${th%% *}
   if [ "$th" = "$h" ] && [ "$adm" = 1 ] && [ "$rev" = 0 ] && [ "$exp" = 0 ] && [ "$n" -lt 2 ]; then echo "$id"; n=$((n + 1)); fi
-  if [ "$th" != "$h" ] && [ "$adm" = 1 ] && [ "$rev" = 0 ] && [ "$exp" = 0 ] && [ "$used" != - ] && [ "$used" -lt 14 ]; then o=$((o + 1)); fi
+  if [ "$th" != "$h" ] && [ "$adm" = 1 ] && [ "$rev" = 0 ] && [ "$exp" = 0 ] && [ "$used" != - ] && [ "$used" -lt 14 ]; then o=$((o + 1)); [ "$keep" = 0 ] || echo "$id" >> "$G/log/own-ids.$$"; fi
 done < "$G_BOX/tokens.tsv"
 echo "oti-other $o"
+if [ "$keep" = 1 ] && [ -f "$G/log/own-ids.$$" ]; then
+  LC_ALL=C sort "$G/log/own-ids.$$" > "$G/log/own-sorted.$$"
+  case "$(cat "$G_BOX/psql-own" 2>/dev/null)" in
+    garble) sed '1s/^/x/' "$G/log/own-sorted.$$" ;;
+    short) sed '1d' "$G/log/own-sorted.$$" ;;
+    *) cat "$G/log/own-sorted.$$" ;;
+  esac | sed 's/^/oti-own /'
+fi
+rm -f "$G/log/own-ids.$$" "$G/log/own-sorted.$$"
 SEOF
 chmod +x "$G/bin/"*
 G_ENV=CanaryOtiEnvValue
@@ -2940,36 +3035,153 @@ if [ -z "$h11m" ]; then
 else
   fail "H11 mode mismatch got through:$h11m"
 fi
-# H12 — held rows take no ssh hop or hash RPC in either mode.
+# H12 — KEEP-OWN boxes (OTI_KEEP_OWN_ADMIN_IDS): their list is Cloud's id
+# plus the ids of the box's own rows the count counts, read and written ON
+# THE BOX; the row adds kept_own=<N>; no id leaves the box.
 held_a=e587de28-2071-4844-82cb-8f3a35dd933b
 held_b=b1ed9b5d-247f-4122-98ea-f4af7f317576
-# Give both held rows a token so an accidental RPC could lead to an ssh hop.
-cp "$G/cloud/a6.token" "$G/cloud/$held_a.token"
-cp "$G/cloud/a6.token" "$G/cloud/$held_b.token"
+# held_a: plain layout. Cloud's row, ONE recent other admin row; a stale
+# (30 days), a revoked and a non-admin one, none kept.
+obox 192.0.2.47 "$held_a" barkpark 647; KA="$G/boxes/192.0.2.47/root/opt/barkpark"
+orow 192.0.2.47 "$held_a" "$(gid 470)" 1 0 0; orow 192.0.2.47 own1 "$(gid 471)" 1 0 0 3
+orow 192.0.2.47 stale "$(gid 472)" 1 0 0 30; orow 192.0.2.47 revoked "$(gid 473)" 1 1 0 1
+orow 192.0.2.47 notadmin "$(gid 474)" 0 0 0 1
+printf 'A=1\n' > "$KA/.env"
+# held_b: slot layout. Cloud's row, TWO recent other admin rows (listed out of
+# id order); a stale, a revoked, an expired one, none kept.
+obox 192.0.2.48 "$held_b" barkpark-slot@blue 648; KB="$G/boxes/192.0.2.48/root/opt/barkpark"
+orow 192.0.2.48 "$held_b" "$(gid 480)" 1 0 0; orow 192.0.2.48 own2 "$(gid 482)" 1 0 0 2
+orow 192.0.2.48 own1 "$(gid 481)" 1 0 0 13; orow 192.0.2.48 stale "$(gid 483)" 1 0 0 30
+orow 192.0.2.48 revoked "$(gid 484)" 1 1 0 0; orow 192.0.2.48 expired "$(gid 485)" 1 0 1 1
+printf 'B=1\n' > "$KB/.env"; slots "$KB"
+for f in "$KA/.env" "$KB/.env" "$KB/.slots/blue.env" "$KB/.slots/green.env"; do cp -p "$f" "$f.orig-fixture"; done
+K_IDS=""; for i in 470 471 472 473 474 480 481 482 483 484 485; do K_IDS="$K_IDS $(gid "$i")"; done
+UUID_RE='[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}'
+# k_clean OUT — 0 when OUT holds no token id, no hash, and no uuid but the
+# two instance ids.
+k_clean() {
+  local x
+  for x in $K_IDS; do case "$1" in *"$x"*) return 1 ;; esac; done
+  for x in "$held_a" own1 stale revoked notadmin "$held_b" own2 expired; do
+    x=$(gtok "$x" | sha256sum); case "$1" in *"${x%% *}"*) return 1 ;; esac
+  done
+  [ "$(grep -oE "$UUID_RE" <<< "$1" | grep -cvxF -e "$held_a" -e "$held_b")" = 0 ]
+}
+k_snap() { (cd "$G/boxes" && find 192.0.2.47 192.0.2.48 \( -type f -o -type l \) ! -name '*.orig-fixture' | LC_ALL=C sort | while IFS= read -r f; do echo "$f $(cksum < "$f")"; done); }
+# H12a — fail closed: held_a alone; its database read fails, or its own-id
+# answer is garbled or one short -> unknown, kept_own unknown, nothing written
+# (the count stays the read's: unknown only where the read itself failed).
+printf 'cp-ops-box %s 192.0.2.47\ncp-ops-box-count 1\n' "$held_a" > "$G/registry.txt"
+for spec in 'psql-fail|unknown' 'garble|1' 'short|1'; do
+  IFS='|' read -r how oth <<< "$spec"
+  if [ "$how" = psql-fail ]; then : > "$G/boxes/192.0.2.47/psql-fail"; else echo "$how" > "$G/boxes/192.0.2.47/psql-own"; fi
+  k_snap > "$G/snap.k-before"
+  for run in oti_plan oti_run; do
+    r_rc=0; r_out=$("$run") || r_rc=$?
+    if [ "$r_rc" = 1 ] && [ "$(head -n 1 <<< "$r_out")" = "instance=$held_a result=unknown other_admin_tokens_used_14d=$oth kept_own=unknown" ] \
+       && k_clean "$r_out" && k_snap | cmp -s - "$G/snap.k-before" \
+       && [ -z "$(find "$G/boxes/192.0.2.47" -name '*.pre-operator-token-ids.*')" ]; then
+      pass "H12a $run, a keep-own box whose read is $how -> unknown, kept_own=unknown, no write, no backup, exit 1"
+    else
+      fail "H12a $run, $how (exit $r_rc): $(head -n 1 <<< "$r_out")"
+    fi
+  done
+  rm -f "$G/boxes/192.0.2.47/psql-fail" "$G/boxes/192.0.2.47/psql-own"
+done
+# H12b — the plan arm, then the write arm, on both keep-own boxes and a6 (an
+# ordinary box, unchanged).
 printf 'cp-ops-box %s %s\n' "$held_a" 192.0.2.47 "$held_b" 192.0.2.48 a6 192.0.2.36 > "$G/registry.txt"
 echo 'cp-ops-box-count 3' >> "$G/registry.txt"
 cp "$A6/.env.orig-fixture" "$A6/.env"
-for spec in 'oti_plan|would-add|would_add' 'oti_run|added|added'; do
-  IFS='|' read -r run result key <<< "$spec"
-  r_rc=0; r_out=$("$run") || r_rc=$?
-  if ! grep -Eq "$held_a|$held_b" "$G/log/argv" &&
-     ! grep -Eq '^192[.]0[.]2[.]4[78]$' "$G/log/hops" &&
-     grep -qx '192.0.2.36' "$G/log/hops" && grep -q 'get_barkpark.*a6' "$G/log/argv"; then
-    pass "H12 $run skips both held rows before ssh and hash RPC"
+K_PLAN="instance=$held_a result=would-add other_admin_tokens_used_14d=1 kept_own=1
+instance=$held_b result=would-add other_admin_tokens_used_14d=2 kept_own=2
+instance=a6 result=would-add other_admin_tokens_used_14d=0
+instance=guerrilla result=would-add other_admin_tokens_used_14d=1
+instances=4 would_add=4 already=0 unknown=0 refused=0 other_admin_used=4 other_admin_unknown=0 skipped=0"
+k_snap > "$G/snap.k-before"; rm -f "$G/log/psql-keep"
+r_rc=0; r_out=$(oti_plan) || r_rc=$?
+if [ "$r_rc" = 0 ] && [ "$r_out" = "$K_PLAN" ] && k_clean "$r_out" && k_snap | cmp -s - "$G/snap.k-before" \
+   && cmp -s "$A6/.env" "$A6/.env.orig-fixture" && [ ! -e "$G/log/flock-calls" ]; then
+  pass "H12b plan: would-add with kept_own=1 and kept_own=2 on the keep-own boxes, a6 and guerrilla unchanged in shape, no write, exit 0"
+else
+  fail "H12b plan (exit $r_rc)"
+  diff -u <(printf '%s\n' "$K_PLAN") <(printf '%s\n' "$r_out") | head -20 || true
+fi
+if [ "$(LC_ALL=C sort "$G/log/psql-keep" 2>/dev/null | tr '\n' ' ')" = '192.0.2.47 192.0.2.48 ' ]; then
+  pass "H12b plan: the own-id SELECT (the count's WHERE, ORDER BY id) runs on the two keep-own boxes only"
+else
+  fail "H12b plan: keep-own SQL ran on: $(tr '\n' ' ' < "$G/log/psql-keep" 2>/dev/null)"
+fi
+K_WRITE=$(sed 's/would-add/added/; s/would_add=/added=/' <<< "$K_PLAN")
+rm -f "$G/log/psql-keep"
+r_rc=0; r_out=$(oti_run) || r_rc=$?
+if [ "$r_rc" = 0 ] && [ "$r_out" = "$K_WRITE" ] && k_clean "$r_out"; then
+  pass "H12b write: added with kept_own=1 and kept_own=2; no token id, hash or other uuid in the output, exit 0"
+else
+  fail "H12b write (exit $r_rc)"
+  diff -u <(printf '%s\n' "$K_WRITE") <(printf '%s\n' "$r_out") | head -20 || true
+fi
+k3=""
+printf 'A=1\nBARKPARK_OPERATOR_TOKEN_IDS=%s,%s\n' "$(gid 470)" "$(gid 471)" > "$G/exp.ka"
+cmp -s "$KA/.env" "$G/exp.ka" || k3="$k3 held_a/.env"
+for f in "$KB/.env" "$KB/.slots/blue.env" "$KB/.slots/green.env"; do
+  { cat "$f.orig-fixture"; printf 'BARKPARK_OPERATOR_TOKEN_IDS=%s,%s,%s\n' "$(gid 480)" "$(gid 481)" "$(gid 482)"; } > "$G/exp.kb"
+  cmp -s "$f" "$G/exp.kb" || k3="$k3 held_b/${f##*/}"
+done
+for f in "$KA/.env" "$KB/.env" "$KB/.slots/blue.env" "$KB/.slots/green.env"; do
+  bk=( "$f".pre-operator-token-ids.* )
+  [ "${#bk[@]}" = 1 ] && cmp -s "${bk[0]}" "$f.orig-fixture" || k3="$k3 backup:${f#"$G"/boxes/}"
+done
+sed 's/^BARKPARK_OPERATOR_TOKEN_IDS=.*$/BARKPARK_OPERATOR_TOKEN_IDS='"$(gid 6)"'/' "$A6/.env.orig-fixture" > "$G/exp.a6b"
+cmp -s "$A6/.env" "$G/exp.a6b" || k3="$k3 a6/.env"
+if [ -z "$k3" ]; then
+  pass "H12b write: held_a's list is Cloud's id + its 1 recent admin id, held_b's (.env and both slots) Cloud's id + its 2, sorted; the stale, revoked, expired and non-admin rows not in; one backup each; a6 gets Cloud's id alone"
+else
+  fail "H12b write content:$k3"
+fi
+# H12c — a second write run writes nothing (the arm restarts nothing, so the
+# word stays `added` as on every box); once a unit runs with the list,
+# already-set.
+k_snap > "$G/snap.k-after"
+r_rc=0; r_out=$(oti_run) || r_rc=$?
+if [ "$r_rc" = 0 ] && [ "$r_out" = "$K_WRITE" ] && k_snap | cmp -s - "$G/snap.k-after" && cmp -s "$A6/.env" "$G/exp.a6b"; then
+  pass "H12c a second write run: the same rows and counts, not one byte written"
+else
+  fail "H12c second write run (exit $r_rc): $(tr '\n' ' ' <<< "$r_out")"
+fi
+printf 'BARKPARK_OPERATOR_TOKEN_IDS=%s,%s\0DATABASE_URL=postgres://bp:x@localhost/barkpark_prod\0' "$(gid 470)" "$(gid 471)" > "$G/boxes/192.0.2.47/root/proc/647/environ"
+k_snap > "$G/snap.k-after"
+r_rc=0; r_out=$(oti_run) || r_rc=$?
+if [ "$r_rc" = 0 ] && [ "$(head -n 1 <<< "$r_out")" = "instance=$held_a result=already-set other_admin_tokens_used_14d=1 kept_own=1" ] \
+   && grep -qx 'instances=4 added=3 already=1 unknown=0 refused=0 other_admin_used=4 other_admin_unknown=0 skipped=0' <<< "$r_out" \
+   && k_snap | cmp -s - "$G/snap.k-after" && k_clean "$r_out"; then
+  pass "H12c after a restart (the unit runs with the list): already-set, kept_own=1, nothing written"
+else
+  fail "H12c after a restart (exit $r_rc): $(tr '\n' ' ' <<< "$r_out")"
+fi
+# H12d — the CP checks a keep-own box's answer: no kept line, a kept count
+# that is not the other count, an id there, or five lines -> unknown.
+echo hostile > "$G/boxes/192.0.2.47/mode"
+for spec in "no kept line|oti-result=added\\noti-other=1\\noti-end\\n" "a kept count that differs|oti-result=added\\noti-other=1\\noti-kept=2\\noti-end\\n" \
+            "an id as the kept count|oti-result=added\\noti-other=1\\noti-kept=$(gid 471)\\noti-end\\n" \
+            "an extra line|oti-result=added\\noti-other=1\\noti-kept=1\\noti-kept=1\\noti-end\\n"; do
+  IFS='|' read -r what ans <<< "$spec"
+  printf '%s' "$ans" > "$G/boxes/192.0.2.47/answer"
+  r_rc=0; r_out=$(oti_run) || r_rc=$?
+  if [ "$r_rc" = 1 ] && [ "$(head -n 1 <<< "$r_out")" = "instance=$held_a result=unknown other_admin_tokens_used_14d=unknown kept_own=unknown" ] && k_clean "$r_out"; then
+    pass "H12d a keep-own box answering $what -> unknown, nothing of it printed, exit 1"
   else
-    fail "H12 $run ssh and hash RPC calls differ"
-  fi
-  if [ "$r_out" = "instance=$held_a result=skipped other_admin_tokens_used_14d=skipped
-instance=$held_b result=skipped other_admin_tokens_used_14d=skipped
-instance=a6 result=$result other_admin_tokens_used_14d=0
-instance=guerrilla result=$result other_admin_tokens_used_14d=1
-instances=4 $key=2 already=0 unknown=0 refused=0 other_admin_used=1 other_admin_unknown=0 skipped=2" ] &&
-     [ "$r_rc" = 0 ]; then
-    pass "H12 $run reports both skips, processes a6 and exits 0"
-  else
-    fail "H12 $run output differs (exit $r_rc): $(tr '\n' ' ' <<< "$r_out")"
+    fail "H12d a keep-own box answering $what got through (exit $r_rc)"
   fi
 done
+printf '%s' 'oti-result=added\noti-other=1\noti-kept=1\noti-end\n' > "$G/boxes/192.0.2.47/answer"
+r_rc=0; r_out=$(oti_run) || r_rc=$?
+if [ "$r_rc" = 0 ] && [ "$(head -n 1 <<< "$r_out")" = "instance=$held_a result=added other_admin_tokens_used_14d=1 kept_own=1" ]; then
+  pass "H12d control: a well-formed keep-own answer passes"
+else
+  fail "H12d control (exit $r_rc): $(head -n 1 <<< "$r_out")"
+fi
+echo ok > "$G/boxes/192.0.2.47/mode"
 cp "$G/registry.all" "$G/registry.txt"
 if [ ! -s "$G/log/violations" ]; then
   pass "H  no stub saw an unexpected argv, remote command, rpc or SQL in any run"

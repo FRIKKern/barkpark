@@ -227,7 +227,8 @@ export const FRAME_SAMPLER = /* js */ `
 // to the sha, which is the only half a frame sample can misattribute.
 
 const SSH = ['-i', path.join(os.homedir(), '.ssh/barkpark_indx'), '-o', 'ConnectTimeout=15',
-             '-o', 'StrictHostKeyChecking=accept-new', SSH_HOST];
+             '-o', 'StrictHostKeyChecking=yes',
+             '-o', `UserKnownHostsFile="${path.join(REPO, 'deploy', 'known_hosts')}"`, SSH_HOST];
 
 export function readServedSha() {
   try {

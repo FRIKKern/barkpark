@@ -41,8 +41,9 @@ if [ "${CP_OPS_DRY_RUN:-}" != 1 ]; then
 fi
 # Runner -> CP / guerrilla is pinned (#36455): deploy/known_hosts, relative to
 # the repo root this script cds to above. An unlisted host key is refused. The
-# nested CP -> managed-box hops below keep the CP's own known_hosts: that fleet is
-# provisioned dynamically, so it has no fixed key set to commit.
+# nested CP -> managed-box hops share the CP root's persistent known_hosts.
+# First contact learns the key. If a box is rebuilt or its IP reused, verify
+# the replacement key via the provider console before updating that entry.
 SSH="ssh -i /tmp/deploy_key -o StrictHostKeyChecking=yes -o UserKnownHostsFile=deploy/known_hosts"
 # ── the per-line SECRET GUARD (gh-36444) ───────────────────────────────────
 # Used by guerrilla-operator-inventory and fleet-bundle-import-inventory; what
@@ -182,6 +183,11 @@ oti_fleet_arm() {
   #   instance=<id> result=<added|already-set|unknown|refused:<word>|skipped> other_admin_tokens_used_14d=<N|unknown|skipped>
   #   instances=<N> added=<N> already=<N> unknown=<N> refused=<N> other_admin_used=<sum> other_admin_unknown=<N> skipped=<N>
   # (plan mode: result=would-add in place of added, and would_add=<N>.)
+  # KEEP-OWN boxes (a constant in the remote file) get Cloud's id PLUS the ids
+  # of the box's own rows that count counts, read and written on the box; their
+  # row ends ` kept_own=<N|unknown>`, how many such ids the list holds (would
+  # hold); the ids themselves never leave the box. The CP prints no skipped
+  # row today; the shape is still counted.
   # other_admin_tokens_used_14d is a COUNT read on the box in the same
   # read-only session that resolves Cloud's row: live admin api_tokens rows
   # that are not Cloud's token and were used within 14 days. An UPPER BOUND on
@@ -235,7 +241,7 @@ oti_fleet_arm() {
   } > "$INV_DIR/out"
   LC_ALL=C awk -v ok="$oti_ok" -v key="$oti_key" '
     /^instance=[a-z0-9-]+ result=skipped other_admin_tokens_used_14d=skipped$/ { n++; k++; next }
-    $0 ~ ("^instance=([a-z0-9-]+|[?]) result=(" ok "|already-set|unknown|refused:[a-z-]+) other_admin_tokens_used_14d=([0-9]+|unknown)$") {
+    $0 ~ ("^instance=([a-z0-9-]+|[?]) result=(" ok "|already-set|unknown|refused:[a-z-]+) other_admin_tokens_used_14d=([0-9]+|unknown)( kept_own=([0-9]+|unknown))?$") {
       n++; r = substr($2, 8); o = substr($3, 29)
       if (r == ok) a++; else if (r == "already-set") s++; else if (r == "unknown") u++; else f++
       if (o == "unknown") ou++; else os += o
@@ -253,7 +259,7 @@ case "$OP" in
       || { echo "box_ip must be an IPv4"; exit 1; }
     $SSH "root@${CP_HOST}" "
       KEY=/root/.ssh/barkpark_indx
-      ssh -i \"\$KEY\" -o StrictHostKeyChecking=accept-new root@${BOX_IP} '
+      ssh -i \"\$KEY\" -o StrictHostKeyChecking=accept-new -o UserKnownHostsFile=/root/.ssh/known_hosts -o UpdateHostKeys=no root@${BOX_IP} '
         echo == df ==; df -h / /var 2>/dev/null | tail -3
         echo == mem ==; free -m | head -2
         echo == docker ps ==; docker ps -a --format \"{{.Names}} {{.Status}} {{.Image}}\" | head -10
@@ -330,7 +336,7 @@ case "$OP" in
       || { echo "box_ip must be an IPv4"; exit 1; }
     $SSH "root@${CP_HOST}" "
       KEY=/root/.ssh/barkpark_indx
-      ssh -i \"\$KEY\" -o StrictHostKeyChecking=accept-new root@${BOX_IP} '
+      ssh -i \"\$KEY\" -o StrictHostKeyChecking=accept-new -o UserKnownHostsFile=/root/.ssh/known_hosts -o UpdateHostKeys=no root@${BOX_IP} '
         set -euo pipefail
         echo == df before ==; df -h / | tail -1
         echo == removing exited site containers ==
@@ -360,7 +366,7 @@ case "$OP" in
     fi
     $SSH "root@${CP_HOST}" "
       KEY=/root/.ssh/barkpark_indx
-      ssh -i \"\$KEY\" -o StrictHostKeyChecking=accept-new root@${BOX_IP} '
+      ssh -i \"\$KEY\" -o StrictHostKeyChecking=accept-new -o UserKnownHostsFile=/root/.ssh/known_hosts -o UpdateHostKeys=no root@${BOX_IP} '
         set -uo pipefail
         if [ -z \"${UNIT}\" ]; then
           echo == units ==
@@ -404,7 +410,7 @@ case "$OP" in
     $SSH "root@${CP_HOST}" "
       KEY=/root/.ssh/barkpark_indx
       [ -f \"\$KEY\" ] || { echo 'warm-pool key missing on CP'; exit 1; }
-      ssh -i \"\$KEY\" -o StrictHostKeyChecking=accept-new root@${BOX_IP} '
+      ssh -i \"\$KEY\" -o StrictHostKeyChecking=accept-new -o UserKnownHostsFile=/root/.ssh/known_hosts -o UpdateHostKeys=no root@${BOX_IP} '
         set -uo pipefail
         cd /opt/barkpark/api || { echo no-checkout-at-/opt/barkpark; exit 1; }
         [ -d ../.slots ] && { echo slot-box-refused — use deploy/instance-deploy.sh; exit 1; }
@@ -466,7 +472,7 @@ case "$OP" in
     $SSH "root@${CP_HOST}" "
       set -euo pipefail
       KEY=/root/.ssh/barkpark_indx
-      ssh -i \"\$KEY\" -o StrictHostKeyChecking=accept-new root@${BOX_IP} '
+      ssh -i \"\$KEY\" -o StrictHostKeyChecking=accept-new -o UserKnownHostsFile=/root/.ssh/known_hosts -o UpdateHostKeys=no root@${BOX_IP} '
         set -euo pipefail
         CF=/etc/caddy/Caddyfile
         cp -a \"\$CF\" \"\$CF.pre-repair.\$(date +%s)\"
@@ -501,7 +507,7 @@ case "$OP" in
     $SSH "root@${CP_HOST}" "
       set -euo pipefail
       KEY=/root/.ssh/barkpark_indx
-      ssh -i \"\$KEY\" -o StrictHostKeyChecking=accept-new root@${BOX_IP} \
+      ssh -i \"\$KEY\" -o StrictHostKeyChecking=accept-new -o UserKnownHostsFile=/root/.ssh/known_hosts -o UpdateHostKeys=no root@${BOX_IP} \
         'ls /var/log/barkpark-builder/ && tail -n 200 ${FILE_PATH} 2>/dev/null || echo FILE-MISSING'
     "
     ;;
@@ -517,7 +523,7 @@ case "$OP" in
       set -euo pipefail
       KEY=/root/.ssh/barkpark_indx
       [ -f \"\$KEY\" ] || { echo 'warm-pool key missing on CP'; exit 1; }
-      ssh -i \"\$KEY\" -o StrictHostKeyChecking=accept-new root@${BOX_IP} \
+      ssh -i \"\$KEY\" -o StrictHostKeyChecking=accept-new -o UserKnownHostsFile=/root/.ssh/known_hosts -o UpdateHostKeys=no root@${BOX_IP} \
         'journalctl -u ${UNIT} -n 100 --no-pager'
     "
     ;;
@@ -537,7 +543,7 @@ case "$OP" in
       set -euo pipefail
       KEY=/root/.ssh/barkpark_indx
       [ -f \"\$KEY\" ] || { echo 'warm-pool key missing on CP'; exit 1; }
-      ssh -i \"\$KEY\" -o StrictHostKeyChecking=accept-new root@${BOX_IP} '
+      ssh -i \"\$KEY\" -o StrictHostKeyChecking=accept-new -o UserKnownHostsFile=/root/.ssh/known_hosts -o UpdateHostKeys=no root@${BOX_IP} '
         set -euo pipefail
         DEST=/var/lib/barkpark-builder/uploads/${ARTIFACT_REPO##*/}
         rm -rf \"\$DEST\" \"\$DEST.tmp\" && mkdir -p \"\$DEST.tmp\"
@@ -564,8 +570,8 @@ case "$OP" in
       cat > /tmp/site-runtime-install.sh
       KEY=/root/.ssh/barkpark_indx
       [ -f \"\$KEY\" ] || { echo 'warm-pool key missing on CP'; exit 1; }
-      scp -i \"\$KEY\" -o StrictHostKeyChecking=accept-new /tmp/site-runtime-install.sh root@${BOX_IP}:/tmp/
-      ssh -i \"\$KEY\" -o StrictHostKeyChecking=accept-new root@${BOX_IP} 'bash /tmp/site-runtime-install.sh'
+      scp -i \"\$KEY\" -o StrictHostKeyChecking=accept-new -o UserKnownHostsFile=/root/.ssh/known_hosts -o UpdateHostKeys=no /tmp/site-runtime-install.sh root@${BOX_IP}:/tmp/
+      ssh -i \"\$KEY\" -o StrictHostKeyChecking=accept-new -o UserKnownHostsFile=/root/.ssh/known_hosts -o UpdateHostKeys=no root@${BOX_IP} 'bash /tmp/site-runtime-install.sh'
     " < deploy/site-runtime-install.sh
     ;;
   cp-app-logs)
@@ -736,6 +742,68 @@ case "$OP" in
       exit 1
     fi
     exit "$inv_rc"
+    ;;
+  guerrilla-agent-health-token)
+    # gh-36474. Replace guerrilla's dead agent health token with a
+    # HEALTH-ONLY one, minted by the box's own normal path
+    # (`api/start.sh agent-health-token`, Barkpark.Auth.InstanceHealthToken —
+    # the same command the provisioner's agentInstallStep runs), then restart
+    # barkpark-agent so it loads the file. Before this, the file held a
+    # REVOKED admin bearer and GET /v1/instance/site-deploy drew a 401 every
+    # beat (10,951 in the journal's window, run 48570824692).
+    #
+    # MUTATES exactly three things: one new api_tokens row (kind
+    # instance_health, permission instance:health, no owner), the file
+    # /etc/barkpark/agent.health.token (0600, temp file renamed into place),
+    # and earlier instance_health rows revoked AFTER the file is in place. No
+    # admin token is read, minted or revoked. Takes NO input: the remote
+    # body is a SINGLE-QUOTED literal, so nothing expands into it runner-side.
+    #
+    # NO SECRET IS EVER PRINTED. The token is generated, hashed and written
+    # on the box by the app; it is never on a command line, in an env var or
+    # on stdout. The mint's own output is captured and only lines of a FIXED
+    # SHAPE are echoed (the row id, the revoked count); anything else prints
+    # as a count of withheld lines. REFUSES, changing nothing, when the
+    # checkout predates the arm in api/start.sh (self-update guerrilla
+    # first). Verify afterwards with guerrilla-operator-inventory:
+    # agent_health_token_scope=instance_health, and the 401 count stops
+    # growing.
+    # shellcheck disable=SC2016 # the single quotes ARE the boundary: nothing expands runner-side
+    $SSH "root@${GUERRILLA_HOST}" '
+      set -uo pipefail
+      S=/opt/barkpark/api/start.sh
+      F=/etc/barkpark/agent.health.token
+      # As the provisioner (warmpool.go agentInstallStep): the mint opens its
+      # temp file before it chmods it 0600, and a reader that opens it in that
+      # gap under root default umask (0644) keeps a descriptor to the token.
+      umask 077
+      if ! grep -Eq "^  agent-health-token\)$" "$S"; then
+        echo "REFUSED: $S has no agent-health-token arm (the checkout predates gh-36474); self-update guerrilla first. Nothing changed."
+        exit 1
+      fi
+      rc=0
+      out=$("$S" agent-health-token --file "$F" 2>&1) || rc=$?
+      shown=0; held=0
+      while IFS= read -r l; do
+        if [[ "$l" =~ ^Agent\ health\ token\ id:\ [0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$ ]] \
+          || [[ "$l" =~ ^Earlier\ agent\ health\ tokens\ revoked:\ [0-9]+\.$ ]]; then
+          echo "$l"; shown=$((shown + 1))
+        elif [ -n "$l" ]; then
+          held=$((held + 1))
+        fi
+      done <<< "$out"
+      unset out
+      echo "mint: exit $rc; $shown line(s) shown, $held other line(s) withheld"
+      [ "$rc" -eq 0 ] && [ "$shown" -eq 2 ] || { echo "MINT-FAILED: barkpark-agent not restarted"; exit 1; }
+      [ -s "$F" ] && [ "$(stat -c %a "$F")" = 600 ] || { echo "FILE-CHECK-FAILED: $F missing, empty or not 0600"; exit 1; }
+      echo "file: $F present, mode 600"
+      systemctl restart barkpark-agent || { echo "RESTART-FAILED: barkpark-agent"; exit 1; }
+      sleep 5
+      echo "barkpark-agent: $(systemctl is-active barkpark-agent 2>/dev/null)"
+      n=$(journalctl -u barkpark-agent --since "-1 min" --no-pager -o cat 2>/dev/null | grep -c "^barkpark-agent: health token \(read from\|from --health-token\)") || n=0
+      echo "agent startup lines naming a health token source in the last minute: $n"
+      echo guerrilla-agent-health-token complete
+    '
     ;;
   cloud-admin-token-match)
     # gh-36474: is the token Cloud HOLDS for guerrilla the api_tokens row

@@ -27,11 +27,18 @@ defmodule BarkparkWeb.Plugs.RequireToken do
   import Plug.Conn
   alias Barkpark.Auth
   alias Barkpark.Auth.ApiToken
+  alias BarkparkWeb.Plugs.AdmitInstanceHealth
   alias BarkparkWeb.Plugs.BoundDataset
 
   def init(opts), do: opts
 
-  def call(conn, _opts) do
+  # The agent's health token, already admitted by `AdmitInstanceHealth` on the
+  # two routes that mount it (gh-36474). It never reaches `:api_token`.
+  def call(conn, opts) do
+    if AdmitInstanceHealth.admitted?(conn), do: conn, else: require_token(conn, opts)
+  end
+
+  defp require_token(conn, _opts) do
     with ["Bearer " <> raw_token] <- get_req_header(conn, "authorization"),
          {:ok, token} <- Auth.verify_token(raw_token),
          false <- share_token_off_surface?(conn, token),
