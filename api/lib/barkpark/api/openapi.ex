@@ -577,7 +577,7 @@ defmodule Barkpark.Api.OpenApi do
     |> Map.put(
       "400",
       err_resp(
-        "malformed: ?limit is not a whole number, or ?since is not a cursor this server issued for this dataset."
+        "malformed: ?limit is not a whole number, or ?since is not a cursor this server issued for this dataset at this URL."
       )
     )
   end

@@ -6243,7 +6243,7 @@
             }
           },
           {
-            "description": "Opaque cursor from a previous page's cursor, for the same dataset. Omit or 0 for the start.",
+            "description": "Opaque cursor from a previous page's cursor, for the same dataset at the same URL. Omit or 0 for the start.",
             "in": "query",
             "name": "since",
             "required": false,
@@ -6373,7 +6373,7 @@
                 }
               }
             },
-            "description": "malformed: ?limit is not a whole number, or ?since is not a cursor this server issued for this dataset."
+            "description": "malformed: ?limit is not a whole number, or ?since is not a cursor this server issued for this dataset at this URL."
           },
           "401": {
             "$ref": "#/components/responses/Unauthorized"
@@ -25834,7 +25834,7 @@
             }
           },
           {
-            "description": "Opaque cursor from a previous page's cursor, for the same dataset. Omit or 0 for the start.",
+            "description": "Opaque cursor from a previous page's cursor, for the same dataset at the same URL. Omit or 0 for the start.",
             "in": "query",
             "name": "since",
             "required": false,
@@ -25964,7 +25964,7 @@
                 }
               }
             },
-            "description": "malformed: ?limit is not a whole number, or ?since is not a cursor this server issued for this dataset."
+            "description": "malformed: ?limit is not a whole number, or ?since is not a cursor this server issued for this dataset at this URL."
           },
           "401": {
             "$ref": "#/components/responses/Unauthorized"

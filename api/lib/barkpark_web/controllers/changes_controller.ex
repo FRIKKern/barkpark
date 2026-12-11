@@ -13,8 +13,10 @@ defmodule BarkparkWeb.ChangesController do
   ## The cursor
 
   The cursor is opaque (`BarkparkWeb.ChangesCursor`): a position in the
-  feed's order, signed for the dataset, so one edited by hand or minted for
-  another dataset is a 400 `malformed`, never a silent skip. Positions live
+  feed's order, signed for the scope the feed is read under (workspace,
+  project URL or flat, dataset), so one edited by hand or minted under any
+  other scope is a 400 `malformed`, never a silent skip. The scope is
+  resolved before the cursor is read. Positions live
   in Postgres, so a cursor survives a restart. `since` absent or `0` starts
   at the beginning. The response's `cursor` is the position of the last
   event this page SCANNED, visible or not, so a page that shows nothing still
@@ -51,41 +53,45 @@ defmodule BarkparkWeb.ChangesController do
   @max_limit 200
 
   def index(conn, %{"dataset" => dataset} = params) do
+    # The caller's scope first: the cursor is signed for it.
+    scope = scope_opts(conn)
+    workspace_id = Keyword.get(scope, :workspace_id)
+    project_id = ListenController.project_path_project_id(conn, scope)
+    cursor_scope = ChangesCursor.scope(workspace_id, project_id, dataset)
+
     with nil <- StrictReadParams.malformed_int(params, ["limit"]),
-         {:ok, since} <- ChangesCursor.decode(dataset, params["since"]) do
-      page(conn, dataset, since, params)
+         {:ok, since} <- ChangesCursor.decode(cursor_scope, params["since"]) do
+      limit = params |> Map.get("limit") |> to_int(@default_limit) |> min(@max_limit) |> max(1)
+
+      page_opts =
+        if is_binary(project_id),
+          do: [limit: limit, project_id: project_id],
+          else: [limit: limit]
+
+      page(conn, dataset, since, {scope, workspace_id, cursor_scope}, page_opts)
     else
       {_key, _value} = bad -> StrictReadParams.refuse_int(conn, bad)
       :error -> refuse_cursor(conn, params["since"])
     end
   end
 
-  defp page(conn, dataset, since, params) do
-    limit = params |> Map.get("limit") |> to_int(@default_limit) |> min(@max_limit) |> max(1)
-
-    scope = scope_opts(conn)
+  defp page(conn, dataset, since, {scope, workspace_id, cursor_scope}, page_opts) do
     caller_context = Keyword.get(scope, :caller_context)
 
-    page_opts =
-      case ListenController.project_path_project_id(conn, scope) do
-        project_id when is_binary(project_id) -> [limit: limit, project_id: project_id]
-        _ -> [limit: limit]
-      end
-
     %{events: events, cursor: cursor, has_more: has_more} =
-      EventLog.changes_page(dataset, since, Keyword.get(scope, :workspace_id), page_opts)
+      EventLog.changes_page(dataset, since, workspace_id, page_opts)
 
     changes =
       for {ev, position} <- events,
           ListenController.redacted_result(ev, dataset, caller_context, scope) != :drop,
-          do: render_change(ev, ChangesCursor.encode(dataset, position))
+          do: render_change(ev, ChangesCursor.encode(cursor_scope, position))
 
     json(conn, %{
       changes: changes,
       count: length(changes),
-      limit: limit,
-      since: ChangesCursor.encode(dataset, since),
-      cursor: ChangesCursor.encode(dataset, cursor),
+      limit: Keyword.fetch!(page_opts, :limit),
+      since: ChangesCursor.encode(cursor_scope, since),
+      cursor: ChangesCursor.encode(cursor_scope, cursor),
       has_more: has_more
     })
   end
@@ -95,9 +101,9 @@ defmodule BarkparkWeb.ChangesController do
       conn,
       400,
       "malformed",
-      "?since= is not a cursor this server issued for this dataset",
+      "?since= is not a cursor this server issued for this dataset at this URL",
       %{parameter: "since", received: value, expected: "cursor"},
-      "Send back a `cursor` from an earlier response for the same dataset, or 0 to start over."
+      "Send back a `cursor` from an earlier response for the same dataset at the same URL, or 0 to start over."
     )
   end
 

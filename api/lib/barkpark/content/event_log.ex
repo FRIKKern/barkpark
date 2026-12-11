@@ -183,9 +183,23 @@ defmodule Barkpark.Content.EventLog do
   The price is latency, never loss: a long-running write transaction anywhere
   on the server holds back everything newer than it until it ends. Events
   written before the column existed have a NULL `xact_id`, sort as `'0'`, and
-  all committed long ago. The reader's own transaction counts as settled
-  (`pg_current_xact_id_if_assigned()`), which only matters when the read runs
-  inside a writing transaction, as in the sandboxed test suite.
+  all committed long ago.
+
+  ## A read inside a writing transaction
+
+  The read is meant to run on its own (the GET controller is the only
+  caller). Run inside a transaction that has written, the reader's own events
+  are NOT settled: its xid is at or above `xmin`, so they wait until it
+  commits, like anyone else's. That is safe, and it is what production does.
+
+  The one exception is the SQL sandbox (`Barkpark.Repo`'s pool is
+  `Ecto.Adapters.SQL.Sandbox`, test only). There every test runs inside one
+  transaction that never commits, so its own events would never settle and
+  the feed could not be tested. Under the sandbox only, the reader's own
+  transaction counts as settled (`pg_current_xact_id_if_assigned()`). That
+  can hand out a position ahead of the reader's own commit, which is
+  harmless where nothing ever commits, and is why the arm is never in the
+  production query (`own_xact_settles?/0`).
 
   Returns `%{events: [{event, position}], cursor: position, has_more: bool}`.
   `cursor` is the position of the last event SCANNED (visible to the caller or
@@ -210,17 +224,11 @@ defmodule Barkpark.Content.EventLog do
             ^since_xact,
             ^since_id
           ),
-        where:
-          fragment(
-            "(? IS NULL OR ? < pg_snapshot_xmin(pg_current_snapshot()) OR ? = pg_current_xact_id_if_assigned())",
-            field(e, :xact_id),
-            field(e, :xact_id),
-            field(e, :xact_id)
-          ),
         order_by: [asc: fragment("COALESCE(?, '0'::xid8)", field(e, :xact_id)), asc: e.id],
         limit: ^(limit + 1),
         select: {e, fragment("COALESCE(?, '0'::xid8)", field(e, :xact_id))}
       )
+      |> where_settled(own_xact_settles?())
       |> narrow_workspace(workspace_id)
       |> narrow_project(Keyword.get(opts, :project_id))
       |> DocumentAccess.scope_generic()
@@ -250,6 +258,40 @@ defmodule Barkpark.Content.EventLog do
 
   def changes_page(_dataset, since, _workspace_id, _opts),
     do: %{events: [], cursor: since, has_more: false}
+
+  # Only settled events: see "A read inside a writing transaction" above. The
+  # second clause, the reader's own transaction, is for the SQL sandbox only.
+  # Outside it the query has no such arm, so a caller inside a writing
+  # transaction cannot be handed a position its own commit could land behind.
+  defp where_settled(query, false) do
+    where(
+      query,
+      [e],
+      fragment(
+        "(? IS NULL OR ? < pg_snapshot_xmin(pg_current_snapshot()))",
+        field(e, :xact_id),
+        field(e, :xact_id)
+      )
+    )
+  end
+
+  defp where_settled(query, true) do
+    where(
+      query,
+      [e],
+      fragment(
+        "(? IS NULL OR ? < pg_snapshot_xmin(pg_current_snapshot()) OR ? = pg_current_xact_id_if_assigned())",
+        field(e, :xact_id),
+        field(e, :xact_id),
+        field(e, :xact_id)
+      )
+    )
+  end
+
+  defp own_xact_settles? do
+    Keyword.get(Application.get_env(:barkpark, Barkpark.Repo, []), :pool) ==
+      Ecto.Adapters.SQL.Sandbox
+  end
 
   defp narrow_workspace(query, :shared_only), do: where(query, [e], is_nil(e.workspace_id))
 

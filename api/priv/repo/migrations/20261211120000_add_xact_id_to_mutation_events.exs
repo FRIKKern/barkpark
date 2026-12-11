@@ -10,11 +10,14 @@ defmodule Barkpark.Repo.Migrations.AddXactIdToMutationEvents do
   wraparound-safe) lets the reader hold back every event whose transaction may
   still be open: the snapshot's `xmin`. See `Content.EventLog.changes_page/4`.
 
-  Two statements, both metadata-only: a nullable column with no default, then
-  a default for new rows. A volatile default on `ADD COLUMN` would rewrite the
-  table (2.2 GB on guerrilla). Rows written before this read NULL and sort as
-  `'0'`, before every new row; they all committed long ago, so the feed is
-  still gap-free across the boundary.
+  Two statements: a nullable column with no default, then a default for new
+  rows. Neither rewrites the table (2.2 GB on guerrilla), and a one-step
+  `ADD COLUMN ... DEFAULT pg_current_xact_id()` would not either:
+  `pg_current_xact_id()` is STABLE, not volatile, so Postgres stores the
+  default once instead of rewriting. The two steps are for the old rows. One
+  step would stamp every existing row with this migration's xid; two steps
+  leave them NULL. NULL sorts as `'0'`, before every new row, and those rows
+  all committed long ago, so the feed is still gap-free across the boundary.
 
   `ADD COLUMN` takes ACCESS EXCLUSIVE on a table every document write inserts
   into, so `lock_timeout` bounds the wait; rerun the migration if it times out.

@@ -217,6 +217,77 @@ defmodule BarkparkWeb.ChangesControllerTest do
     end
   end
 
+  describe "a cursor is bound to the scope it was read under (R2)" do
+    # Positions are global across the database. A cursor from another scope
+    # with a same-named dataset, at a later position, would skip this scope's
+    # earlier events with a 200. It must be a 400 instead.
+
+    test "another workspace's cursor for a same-named dataset is a 400 malformed", ctx do
+      {:ok, _} = Content.upsert_schema(post_schema(), @dataset, scope(ctx.ws_b, ctx.proj_b))
+      {:ok, _} = create_doc(ctx.ws_a, ctx.proj_a, "a-early", "a")
+      {:ok, _} = create_doc(ctx.ws_b, ctx.proj_b, "b-late", "b")
+
+      b_cursor = changes(ctx.tok_b, ctx.ws_b, ctx.proj_b)["cursor"]
+      assert "c1." <> _ = b_cursor
+
+      assert_malformed(ctx.tok_a, changes_path(ctx.ws_a, ctx.proj_a), b_cursor)
+      assert_malformed(ctx.tok_a, "/v1/data/changes/#{@dataset}", b_cursor)
+      assert ids(changes(ctx.tok_a, ctx.ws_a, ctx.proj_a)) == ["drafts.a-early"]
+    end
+
+    test "a sibling project's cursor is a 400 malformed", ctx do
+      proj_a2 = create_project!(ctx.ws_a)
+      {:ok, _} = create_doc(ctx.ws_a, ctx.proj_a, "p1-early", "p1")
+      {:ok, _} = create_doc(ctx.ws_a, proj_a2, "p2-late", "p2")
+
+      p2_cursor = changes(ctx.tok_a, ctx.ws_a, proj_a2)["cursor"]
+      assert "c1." <> _ = p2_cursor
+
+      assert_malformed(ctx.tok_a, changes_path(ctx.ws_a, ctx.proj_a), p2_cursor)
+      assert ids(changes(ctx.tok_a, ctx.ws_a, ctx.proj_a)) == ["drafts.p1-early"]
+    end
+
+    test "a project URL's cursor on the flat route is a 400 malformed, and the reverse", ctx do
+      proj_a2 = create_project!(ctx.ws_a)
+      {:ok, _} = create_doc(ctx.ws_a, proj_a2, "flat-early", "p2")
+      {:ok, _} = create_doc(ctx.ws_a, ctx.proj_a, "proj-late", "p1")
+
+      flat = "/v1/data/changes/#{@dataset}"
+      project_cursor = changes(ctx.tok_a, ctx.ws_a, ctx.proj_a)["cursor"]
+      flat_cursor = ctx.tok_a |> as() |> get(flat) |> json_response(200) |> Map.fetch!("cursor")
+      assert "c1." <> _ = project_cursor
+      assert "c1." <> _ = flat_cursor
+
+      assert_malformed(ctx.tok_a, flat, project_cursor)
+      assert_malformed(ctx.tok_a, changes_path(ctx.ws_a, ctx.proj_a), flat_cursor)
+
+      # Each cursor still reads where it was minted.
+      assert changes(ctx.tok_a, ctx.ws_a, ctx.proj_a, since: project_cursor)["changes"] == []
+
+      assert ctx.tok_a
+             |> as()
+             |> get(flat <> "?" <> URI.encode_query(since: flat_cursor))
+             |> json_response(200)
+             |> Map.fetch!("changes") == []
+    end
+
+    test "0 and a bare event id still read on every scope", ctx do
+      {:ok, _} = create_doc(ctx.ws_a, ctx.proj_a, "bare-1", "1")
+      [first] = changes(ctx.tok_a, ctx.ws_a, ctx.proj_a)["changes"]
+
+      for path <- [changes_path(ctx.ws_a, ctx.proj_a), "/v1/data/changes/#{@dataset}"],
+          since <- ["0", first["event_id"]] do
+        body =
+          ctx.tok_a
+          |> as()
+          |> get(path <> "?" <> URI.encode_query(since: since))
+          |> json_response(200)
+
+        assert "drafts.bare-1" in ids(body), "#{path} since=#{since}"
+      end
+    end
+  end
+
   describe "scoping" do
     test "another workspace's documents in a same-named dataset are never listed", ctx do
       {:ok, _} = create_doc(ctx.ws_a, ctx.proj_a, "only-a", "a")
@@ -553,5 +624,13 @@ defmodule BarkparkWeb.ChangesControllerTest do
   end
 
   defp ids(body), do: Enum.map(body["changes"], & &1["doc_id"])
+
+  defp assert_malformed(raw, path, since) do
+    conn = raw |> as() |> get(path <> "?" <> URI.encode_query(since: since))
+    body = json_response(conn, 400)
+    assert body["error"]["code"] == "malformed", "#{path} since=#{since}"
+    assert body["error"]["details"]["parameter"] == "since"
+  end
+
   defp by_id(body, id), do: Enum.find(body["changes"], &(&1["doc_id"] == id))
 end
