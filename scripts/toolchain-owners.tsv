@@ -82,6 +82,7 @@ data  api/test/scripts/test-plugin-node-matrix.sh  a package.json fixture's own 
 # not a version at all, on a line the check reads. The token must still be there.
 pin  tools/format.tool-versions  1.19.5  the formatter's Elixir, which the format gate measures (reason in the file); production's is 1.18.4
 pin  .github/workflows/deploy-harnesses.yml  22.04  the Ubuntu image the git 2.34 fetch harness runs in
+pin  .github/workflows/lane-gates.yml  22.04  the Ubuntu image the git 2.34 fetch harness runs in (the push and pull_request copy since the fold; deploy-harnesses.yml keeps the cron copy)
 pin  .github/workflows/portable-doc-editor-release.yml  22.22.0  Node for the editor package's npm pack and publish jobs; it DIFFERS from the owner (.tool-versions nodejs 26.5.0), and task-ba826294ea551271 decides: move to the owner Node, or write why not
 pin  deploy/azure/bicepconfig.json  1.0.0  the Microsoft Graph Bicep extension
 pin  deploy/azure/main.bicep  0.2.28  an example Barkpark image tag in a parameter description
