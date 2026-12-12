@@ -102,6 +102,12 @@ export interface BarkifactPublishInput extends Partial<Omit<BarkifactMetadata, '
 export interface BarkifactUpdateInput extends Partial<Omit<BarkifactPublishInput, 'files'>> {
   ifRev: string
   /**
+   * true makes the new revision hold exactly the files sent (index.html aside)
+   * and drops the rest, as `bp barkifact publish --dir` does. The default keeps
+   * omitted files. Earlier revisions keep theirs, so a rollback restores them.
+   */
+  replaceFiles?: boolean
+  /**
    * Add or replace files; omitted files are kept. Use null in the map or text: null
    * in the list to remove a file. Replacing a file may switch it between inline
    * text and an asset.

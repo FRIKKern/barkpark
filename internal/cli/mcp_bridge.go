@@ -189,7 +189,7 @@ func refuseRemoteLocalFile(ctx manifest.Context, cmd manifest.Command, args map[
 		}
 	}
 	for _, f := range cmd.Flags {
-		if f.Name == "file" || f.Type == "file" {
+		if f.Name == "file" || localPathFlag(f) {
 			names = append(names, f.Name)
 		}
 	}

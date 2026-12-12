@@ -1517,27 +1517,26 @@ defmodule BarkparkWeb.Router do
     post("/logout", SessionController, :delete)
 
     # Browser password-reset (login-brand-ux): "Forgot password?" page + the
-    # landing page for the emailed /auth/reset/<token> link (which the JSON
-    # request-reset flow was already sending — it 404'd in a browser before
+    # landing for the emailed /auth/reset/<token> link (404'd in a browser before
     # these routes). Anti-enumeration mirrors POST /v1/auth/request-reset.
+    # `log: false`: the path carries the token.
     get("/login/reset", SessionController, :reset_request_form)
-    get("/auth/reset/:token", SessionController, :reset_form)
-    post("/auth/reset/:token", SessionController, :reset_submit)
+    get("/auth/reset/:token", SessionController, :reset_form, log: false)
+    post("/auth/reset/:token", SessionController, :reset_submit, log: false)
 
     # Magic-link (passwordless) browser sign-in: request page + the landing for
-    # the emailed /auth/magic/<token> link (which 404'd in a browser before —
-    # only the JSON POST /magic-login existed). Consume routes through the same
-    # second-factor step as password login (no 2FA bypass).
+    # the /auth/magic/<token> link, through the same second factor as password
+    # login (no 2FA bypass). `log: false`: the path carries the token.
     get("/login/magic", SessionController, :magic_request_form)
-    get("/auth/magic/:token", SessionController, :magic)
+    get("/auth/magic/:token", SessionController, :magic, log: false)
 
     # Landing page for the emailed confirmation link (task-bd5e1aa94cf67a18):
     # AuthController.register/2 mails /auth/confirm/<token>, which 404'd in a
-    # browser before this — only the JSON POST /v1/auth/verify-email existed.
-    # GET renders a "Confirm email" button and never consumes the token (so a
-    # mail-scanner's link-prefetch can't burn it); POST is the only consumer.
-    get("/auth/confirm/:token", SessionController, :confirm_form)
-    post("/auth/confirm/:token", SessionController, :confirm_submit)
+    # browser before this. GET renders a "Confirm email" button and never consumes
+    # the token (so a mail-scanner's link-prefetch can't burn it); POST is the only
+    # consumer. `log: false`: the path carries the token.
+    get("/auth/confirm/:token", SessionController, :confirm_form, log: false)
+    post("/auth/confirm/:token", SessionController, :confirm_submit, log: false)
 
     # dwb-7 one-click Studio entry: consume a single-use login ticket, set the
     # session api_token (no paste), redirect to /studio. Minted by
@@ -1597,12 +1596,13 @@ defmodule BarkparkWeb.Router do
   # ── dwb-7: login-ticket mint (api_token bearer) ─────────────────────────
   # POST /v1/auth/login-tickets — the caller proves possession of an api_token
   # (typically the control plane's stored per-instance admin token) and gets a
-  # single-use, 60s ticket bound to it. The browser then opens
-  # /login/ticket/:ticket (above) for one-click Studio entry.
+  # single-use, 60s ticket bound to it for /login/ticket/:ticket (above).
+  # POST /v1/auth/login-links (`bp auth login-link`): an operator's /auth/magic link.
   scope "/v1/auth", BarkparkWeb do
     pipe_through([:api, :require_token])
 
     post("/login-tickets", LoginTicketController, :create)
+    post("/login-links", LoginLinkController, :create)
 
     # Owner ruling #26 — the control plane takes a removed team member OFF this
     # instance: sessions revoked, seats dropped, owned tokens revoked. Admin
@@ -2270,6 +2270,7 @@ defmodule BarkparkWeb.Router do
       live("/_activity", AuditLive)
       live("/api-tester", ApiTesterLive)
       live("/_account", AccountLive)
+      live("/_pair", PairDeviceLive)
 
       # Desk uses LiveScope workspace-seat admission.
       # Before the wildcard, or StudioLive takes `_desk` as a path.
@@ -2433,7 +2434,8 @@ defmodule BarkparkWeb.Router do
     post("/sso/route", SsoRoutingController, :route)
     # A Studio's server trades the ticket the OIDC callback sent it (OidcController).
     post("/sso/exchange", OidcController, :exchange)
-
+    post("/app-pairings", AppPairingController, :start)
+    post("/app-pairings/:id/collect", AppPairingController, :collect)
     # Passkey (WebAuthn) sign-in — usernameless login factor.
     post("/webauthn/login/challenge", WebauthnController, :login_challenge)
     post("/webauthn/login", WebauthnController, :login)
@@ -2624,7 +2626,7 @@ defmodule BarkparkWeb.Router do
   # denies only the `public-read` tier) + `RequireWriteForMutation` (method-
   # gated, so a GET passes untouched). Net, any read/write/admin token from ANY
   # workspace reached them — including a disposable 48h playground visitor
-  # token, which `PlaygroundController.provision/2` mints `["read", "write"]`.
+  # token, which `PlaygroundController.provision/2` mints `["read", "write", "publish"]`.
   # Both moduledocs stated the intent as "instance-operational data is never
   # anonymous"; the mount implemented exactly that sentence and nothing
   # stronger, while both payloads carry OTHER TENANTS' identifiers.

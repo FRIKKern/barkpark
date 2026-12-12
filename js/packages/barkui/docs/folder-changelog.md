@@ -1,0 +1,19 @@
+# BarkUI folder: changes
+
+The folder for apps with no build step, written by `js/packages/barkui/build/dist.mjs`. Each layout lists what it
+holds; `manifest.json` names the exact version, which is the package version and the Barkpark commit.
+
+## v1
+
+The first layout.
+
+| File | What it is |
+|---|---|
+| `tokens.css` | Every skin, surface and depth, as Barkpark's `api/priv/barkui/tokens.css` |
+| `fonts.css`, `fonts/` | Geist, Geist Mono and Source Serif 4, self-hosted |
+| `barkui.css` | UI SDK's sheet, BarkUI's base styles and every part, without the showroom's `data-pin` states |
+| `glyphs.css` | The pixel glyphs as masks, `--bark-glyph-*`; UI SDK's `--ui-icon-*` names as aliases for now |
+| `glyphs.mjs` | The same glyphs for scripts: `mark`, `numerals`, `maskUri` |
+| `marks/` | The Barkpark dog: `dog.svg` in its own ink, `dog-current.svg` in the text colour |
+| `licences/` | The faces' OFL, UI SDK's and BarkUI's Apache 2.0 |
+| `USING.md`, `check.py` | How to load it, and the check an app runs |

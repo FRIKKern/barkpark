@@ -161,18 +161,22 @@ defmodule BarkparkWeb.ListenController do
     # branch. No mutation proof is shipped with this change and none exists;
     # the census above is the evidence. The change is a strict widening — the
     # {:ok, _} path is behaviourally identical.
+    head = head_event_id(dataset, workspace_id, replay_opts(lf))
+
     conn =
-      case chunk(conn, welcome_frame(dataset, workspace_id, lf)) do
+      case chunk(conn, welcome_frame(head, EventLog.log_id())) do
         {:ok, c} -> c
         _ -> conn
       end
 
-    {replay, conn} =
+    # `scanned` is the newest event id the replay READ, whether or not this
+    # reader may see it (#27410): the `replay-finished` frame below carries it.
+    {replay, conn, scanned} =
       if since do
         Enum.reduce_while(
           replay_since(dataset, since, workspace_id, replay_opts(lf)),
-          {:ok, conn},
-          fn ev, {:ok, c} ->
+          {:ok, conn, since},
+          fn ev, {:ok, c, _scanned} ->
             # The replay path reads the STORED mutation_events.document — a frozen,
             # unredacted snapshot. Re-render from the CURRENT document so a privacy
             # change since write is honoured; fall back to redacting the snapshot
@@ -196,17 +200,22 @@ defmodule BarkparkWeb.ListenController do
                 |> put_effects(lf, dataset, caller_context, scope)
 
               case chunk(c, format_event(ev, dataset)) do
-                {:ok, c2} -> {:cont, {:ok, c2}}
-                _ -> {:cont, {:ok, c}}
+                {:ok, c2} -> {:cont, {:ok, c2, ev.id}}
+                _ -> {:cont, {:ok, c, ev.id}}
               end
             else
-              {:match, {:limit, message}} -> {:halt, {:limit, channel_error(c, message)}}
-              _ -> {:cont, {:ok, c}}
+              {:match, {:limit, message}} ->
+                {:halt, {:limit, channel_error(c, message), ev.id}}
+
+              _ ->
+                {:cont, {:ok, c, ev.id}}
             end
           end
         )
       else
-        {:ok, conn}
+        # No Last-Event-ID: nothing to replay, and the stream starts at the
+        # head the welcome frame named.
+        {:ok, conn, head}
       end
 
     # A replayed event past the filter's geo budget already ended the stream.
@@ -214,6 +223,12 @@ defmodule BarkparkWeb.ListenController do
       send(forwarder, :stop)
       conn
     else
+      conn =
+        case chunk(conn, replay_finished_frame(scanned)) do
+          {:ok, c} -> c
+          _ -> conn
+        end
+
       live(conn, dataset, workspace_id, caller_context, scope, lf, forwarder)
     end
   end
@@ -281,11 +296,33 @@ defmodule BarkparkWeb.ListenController do
   # nil for an empty backlog, and the welcome frame is emitted exactly as
   # before in that case — a frame no SSE client would read an id: line from
   # either way).
-  defp welcome_frame(dataset, workspace_id, lf) do
-    case head_event_id(dataset, workspace_id, replay_opts(lf)) do
-      nil -> "event: welcome\ndata: {\"type\":\"welcome\"}\n\n"
-      id -> "id: #{id}\nevent: welcome\ndata: {\"type\":\"welcome\"}\n\n"
+  #
+  # `eventLogId` (#27410) names the log these ids belong to
+  # (`EventLog.log_id/0`): the same on every reconnect to this database,
+  # another value for another log. A client whose stored id differs starts
+  # over instead of resuming. An unknown key, so a client that does not read it
+  # behaves as before.
+  @doc false
+  def welcome_frame(head, log_id) do
+    # `type` first, as the frame always began.
+    data = ~s({"type":"welcome","eventLogId":#{Jason.encode!(log_id)}})
+
+    case head do
+      nil -> "event: welcome\ndata: #{data}\n\n"
+      id -> "id: #{id}\nevent: welcome\ndata: #{data}\n\n"
     end
+  end
+
+  # #27410: sent once, after the replay and before the first live event, also
+  # when the replay sent nothing this reader may see. `lastEventId` is the
+  # newest event id the replay read (the Last-Event-ID when it read none, the
+  # welcome head when there was no Last-Event-ID; null on an empty log): resume
+  # from it and the next replay reads only later events. No `id:` line, so a
+  # client's own Last-Event-ID is left as it was.
+  @doc false
+  def replay_finished_frame(last_event_id) do
+    data = ~s({"type":"replay-finished","lastEventId":#{Jason.encode!(last_event_id)}})
+    "event: replay-finished\ndata: #{data}\n\n"
   end
 
   # The project this stream is narrowed to: the scope's resolved project, but

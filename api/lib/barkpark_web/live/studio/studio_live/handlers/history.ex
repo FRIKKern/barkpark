@@ -165,6 +165,17 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.History do
 
         {:noreply, Paper.push_stored_doc(socket, socket.assigns[:editor_doc], type)}
 
+      # A live-edit type's write is a publish (gh-27014).
+      {:error, :publish_not_permitted} ->
+        {:noreply,
+         put_flash(
+           socket,
+           :error,
+           gettext(
+             "Your role can edit drafts but cannot publish, unpublish or delete published documents. Ask a workspace admin."
+           )
+         )}
+
       {:error, _} ->
         {:noreply, put_flash(socket, :error, gettext("Failed to restore"))}
     end
@@ -194,14 +205,15 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.History do
     end
   end
 
-  defp restore_open_doc(socket, rev_id, type, fence),
-    do:
-      Content.restore_revision(
-        rev_id,
-        type,
-        socket.assigns.dataset,
-        Shared.hook_opts(socket) ++ fence
-      )
+  # A live-edit type's restore is published at once (`Content.LiveEdit.write/4`).
+  defp restore_open_doc(socket, rev_id, type, fence) do
+    dataset = socket.assigns.dataset
+    opts = Shared.hook_opts(socket) ++ fence
+
+    Barkpark.Content.LiveEdit.write(type, dataset, Shared.hook_opts(socket), fn ->
+      Content.restore_revision(rev_id, type, dataset, opts)
+    end)
+  end
 
   def show_profile(socket) do
     {:noreply, assign(socket, show_profile: true, profile_error: nil)}

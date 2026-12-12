@@ -4,3 +4,6 @@ batch-count.txt
 taxonomy-input.txt
 taxonomy.json
 intentions-report.json
+review-batches/
+review-results/
+review-count.txt

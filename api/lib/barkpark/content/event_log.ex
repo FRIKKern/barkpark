@@ -9,6 +9,7 @@ defmodule Barkpark.Content.EventLog do
 
     * `replay_since/4` — the keyset-paginated Last-Event-ID replay stream.
     * `document_present?/2` — the delete-vs-owner-ACL tombstone discriminator.
+    * `log_id/0` — which event log this is, for the welcome frame (#27410).
 
   Both queries are intentionally distinct from `Barkpark.Content.Analytics`'
   scope helpers: replay filters on the DENORMALISED `mutation_events.workspace_id`
@@ -154,6 +155,71 @@ defmodule Barkpark.Content.EventLog do
   end
 
   def head_event_id(_dataset, _workspace_id, _opts), do: nil
+
+  @doc """
+  The id of this database's event log, as a string UUID (#27410): what a
+  listen stream's welcome frame carries as `eventLogId`.
+
+  Every reconnect to the same database reads the same id. Another log reads
+  another one: another instance or a reset database has its own row, and a
+  dump restored into another database was made under another cluster
+  (`system_identifier`) or database oid, so its first read here replaces the
+  id. Both, because the oid alone repeats: the first database made in a fresh
+  cluster is 16384 in every cluster, so a dump restored onto a new server
+  would keep the id. The id is random, made here, and never derived from a
+  secret or a credential.
+
+  One read on the usual path. The write runs only when the row is missing or
+  was made in another database; two connections racing to make it both read
+  the winner's id (the upsert updates only a row made elsewhere).
+  """
+  def log_id do
+    case read_log_identity() do
+      {id, origin, origin} -> id
+      {_id, _stored, origin} -> claim_log_id(origin)
+      {origin} -> claim_log_id(origin)
+    end
+  end
+
+  # The database this connection is in, as {system_identifier, database_oid}.
+  defp read_log_identity do
+    %{rows: [row]} =
+      Repo.query!("""
+      SELECT i.log_id, i.system_identifier, i.database_oid,
+             c.system_identifier, d.oid::bigint
+      FROM pg_database d
+      CROSS JOIN pg_control_system() c
+      LEFT JOIN event_log_identity i ON i.singleton
+      WHERE d.datname = current_database()
+      """)
+
+    case row do
+      [nil, nil, nil, sys, oid] ->
+        {{sys, oid}}
+
+      [id, stored_sys, stored_oid, sys, oid] ->
+        {Ecto.UUID.load!(id), {stored_sys, stored_oid}, {sys, oid}}
+    end
+  end
+
+  defp claim_log_id({sys, oid} = origin) do
+    Repo.query!(
+      """
+      INSERT INTO event_log_identity AS t
+        (singleton, log_id, system_identifier, database_oid, inserted_at, updated_at)
+      VALUES (true, $1, $2, $3, now(), now())
+      ON CONFLICT (singleton) DO UPDATE
+        SET log_id = EXCLUDED.log_id, system_identifier = EXCLUDED.system_identifier,
+            database_oid = EXCLUDED.database_oid, updated_at = EXCLUDED.updated_at
+        WHERE (t.system_identifier, t.database_oid)
+              IS DISTINCT FROM (EXCLUDED.system_identifier, EXCLUDED.database_oid)
+      """,
+      [Ecto.UUID.dump!(Ecto.UUID.generate()), sys, oid]
+    )
+
+    {id, ^origin, ^origin} = read_log_identity()
+    id
+  end
 
   @doc """
   One page of the changed-since cursor (`GET /v1/data/changes/:dataset`,

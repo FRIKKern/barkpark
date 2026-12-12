@@ -1,7 +1,7 @@
 <!-- doc-tier: agent | canonical-for: offline-sync-reads | budget: 900tok -->
 # Offline sync reads
 
-An offline client (barkdown#7) catches up with the server in two steps. It asks which documents changed after its last cursor, then pulls what it needs through the existing reads. It replays local edits with `ifRev` and rebases on a 412, as every write already allows.
+An offline client (barkdown#7) catches up with the server in two steps. It asks which documents changed after its last cursor, then pulls [each paper's new revisions](offline-sync-history.md). It replays local edits with `ifRev` and rebases on a 412.
 
 ## Changed-since cursor [token]
 

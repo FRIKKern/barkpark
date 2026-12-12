@@ -61,7 +61,7 @@ import (
 
 // tokenCreateUsage is the one usage line the help block and every arg refusal
 // share, so the two can never describe different syntax.
-const tokenCreateUsage = "bp [-w <workspace>] [-p <project>] token create <label>|--label <label> --permissions public-read|read|write|admin[,…] [--dataset <dataset>] [--expires-in <90d|24h|…> | --no-expiry]"
+const tokenCreateUsage = "bp [-w <workspace>] [-p <project>] token create <label>|--label <label> --permissions public-read|read|write|publish|admin[,…] [--dataset <dataset>] [--expires-in <90d|24h|…> | --no-expiry]"
 
 // tokenCreateArgs is the parsed command line. dataset is set only when the
 // operator typed -d/--dataset: both mint routes bind a token to a dataset
@@ -80,10 +80,12 @@ type tokenCreateArgs struct {
 }
 
 // tokenElevatedPermissions are the tiers only the admin-to-admin mint issues.
-var tokenElevatedPermissions = map[string]bool{"write": true, "admin": true}
+// `publish` is its own permission (gh-36046): `write` alone edits drafts, and a
+// token that publishes asks for `read,write,publish`.
+var tokenElevatedPermissions = map[string]bool{"write": true, "publish": true, "admin": true}
 
 // tokenMintPath picks the route: the read-only allowlist for public-read/read,
-// the admin-to-admin mint as soon as write or admin is asked for.
+// the admin-to-admin mint as soon as write, publish or admin is asked for.
 func tokenMintPath(perms []string) string {
 	for _, p := range perms {
 		if tokenElevatedPermissions[p] {
@@ -336,7 +338,7 @@ func parseTokenCreateArgs(tail []string, typedDataset string) (tokenCreateArgs, 
 		return out, fmt.Errorf("--permissions is required on this path (usage: %s)", tokenCreateUsage)
 	}
 	if len(out.permissions) == 0 {
-		return out, fmt.Errorf("--permissions was empty — name at least one of public-read, read, write, admin (usage: %s)", tokenCreateUsage)
+		return out, fmt.Errorf("--permissions was empty — name at least one of public-read, read, write, publish, admin (usage: %s)", tokenCreateUsage)
 	}
 	if out.noExpiry && out.expiresIn > 0 {
 		return out, fmt.Errorf("--expires-in and --no-expiry contradict each other — give one (usage: %s)", tokenCreateUsage)

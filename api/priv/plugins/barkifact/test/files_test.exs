@@ -289,6 +289,58 @@ defmodule Barkpark.Plugins.Barkifact.FilesTest do
     assert Enum.sort(blobs(ctx)) == Enum.sort(Enum.uniq(refs))
   end
 
+  test "replaceFiles keeps only the files sent, as `bp barkifact publish --dir` does", ctx do
+    logo = binary("img/logo.png", <<137, 80, 78, 71, 1, 2, 3>>, "image/png")
+    receipt = publish(ctx, [file("site.css", "main{}", "text/css"), file("old.js", "1"), logo])
+    css = file("site.css", "main{color:navy}", "text/css")
+
+    body = %{
+      "id" => receipt["id"],
+      "ifRev" => receipt["rev"],
+      "entry" => "<title>Folder</title>",
+      "files" => [css, logo],
+      "replaceFiles" => true
+    }
+
+    updated = request(:post, ctx.root, ctx.token, body) |> json_response(200)
+
+    assert updated["title"] == "Folder"
+    assert Enum.map(files(ctx, updated), & &1["path"]) == ~w(index.html site.css img/logo.png)
+    assert read_path(ctx, updated, "site.css") |> read_file_response() == css
+    read_path(ctx, updated, "old.js") |> json_response(404)
+
+    # Without it an update still keeps the files it does not name.
+    kept = update(ctx, updated, %{"files" => [file("new.txt", "n")]})
+
+    assert Enum.map(files(ctx, kept), & &1["path"]) ==
+             ~w(index.html site.css img/logo.png new.txt)
+
+    for value <- ["true", 1] do
+      error =
+        request(:put, item(ctx, kept), ctx.token, %{
+          "ifRev" => kept["rev"],
+          "replaceFiles" => value
+        })
+        |> json_response(422)
+
+      assert error["error"]["message"] =~ "replaceFiles must be true or false"
+    end
+  end
+
+  test "a bp that sends --dir as a query parameter is told to update", ctx do
+    receipt = publish(ctx, [])
+
+    error =
+      request(:post, ctx.root <> "?dir=site", ctx.token, %{
+        "id" => receipt["id"],
+        "ifRev" => receipt["rev"]
+      })
+      |> json_response(422)
+
+    assert error["error"]["message"] =~ "this bp cannot publish a folder; update bp"
+    assert files(ctx, receipt) == [index(receipt)]
+  end
+
   test "a stale ifRev refuses the write and leaves no new asset behind", ctx do
     receipt = publish(ctx, [file("a.txt", "a")])
     current = update(ctx, receipt, %{"description" => "moved on"})
@@ -712,6 +764,8 @@ defmodule Barkpark.Plugins.Barkifact.FilesTest do
     assert schemas["BarkifactBinaryFileInput"]["properties"]["size"]["maximum"] == @binary_cap
     assert schemas["BarkifactBinaryFileInput"]["required"] == ~w(base64 contentType path size)
     assert schemas["BarkifactPublishInput"]["else"]["properties"]["files"]["maxItems"] == 255
+    assert schemas["BarkifactPublishInput"]["properties"]["replaceFiles"]["type"] == "boolean"
+    assert schemas["BarkifactUpdateInput"]["properties"]["replaceFiles"]["type"] == "boolean"
     refute Jason.encode!(schemas["BarkifactDetail"]) =~ "assetRef"
 
     assert %{"$ref" => "#/components/schemas/BarkifactBinaryFile"} in get_in(item, [

@@ -148,4 +148,18 @@
 #              (this PR's head, rebased onto origin/main 1a4503733f2d74bc0c664dcbf5ce6d96386f2b38,
 #               0 commits behind at the time of measurement)
 #
-92
+#
+# 2026-12-12 — banked 92 → 85 (a FALL; the job went red on slack 7 > bound 2).
+# WHAT MOVED THE NUMBER. Cleanup train 2 (#36737, gh-36724) deleted
+# scripts/measurements/breaker-verdict-census-2026-09-20.sh, a one-off script nothing
+# called, which carried 5 variable-producer findings (measured per file on the tree
+# before and after the merge: 90 -> 85). The other 2 of the slack had already fallen
+# before the train, within the bound. No live script changed.
+#
+#     bash scripts/pipefail-sigpipe-scan.sh --only-shape variable-producer --count-only
+#     -> pipefail-sigpipe-scan: 85 finding(s) — high 4 · medium 81 · low 0 — over 523 file(s)
+#
+#   date       2026-12-12
+#   tree       origin/main 3b8d78ca6690febad4a57b5d28bb47b9c390b2bd (0 commits behind)
+#
+85

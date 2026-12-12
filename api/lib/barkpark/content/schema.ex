@@ -375,6 +375,19 @@ defmodule Barkpark.Content.Schema do
            attrs
            |> Map.put("dataset", dataset)
            |> Content.put_scope_attrs(opts) do
+      # ONE LOCK ORDER: the audit chain BEFORE the schema row, as
+      # `Tenancy.create_dataset/2` does for the dataset row. A schema write
+      # used to take its row (an insert's uncommitted unique key, an update's
+      # row lock) with no chain lock, and its caller emitted afterwards
+      # (row → audit), while a writer that already held audit(ws) — a dataset
+      # creation, a publish, any earlier emit in its transaction — upserted the
+      # same name (audit → row). Each waited on the other: 40P01 on the
+      # Default's chain lock in unrelated async tests (#36749, #36595). Taken
+      # unconditionally for the reason `create_dataset/2` gives: the sandbox
+      # answers `in_transaction?` false while the row IS held to test end.
+      # Re-entrant, and released at once outside a transaction.
+      :ok = Barkpark.Audit.lock_chain!(attrs["workspace_id"])
+
       # FRESH, never the request memo: a write decides insert-vs-update on the
       # row as it is now (task-43754c756edf2af6).
       case name && do_get_schema_raw(name, dataset, opts) do
@@ -951,6 +964,8 @@ defmodule Barkpark.Content.Schema do
     }
     |> put_reader_writes(schema.reader_writes)
     |> put_fixed_documents(schema.fixed_documents)
+    |> put_live_edit(schema.live_edit)
+    |> put_deprecated(schema.deprecated)
   end
 
   # sha256 over canonical JSON: object keys sorted, list order kept. Unlike
@@ -986,6 +1001,14 @@ defmodule Barkpark.Content.Schema do
   # Echoed only when set, as readerWrites: a schema without it keeps its schemaHash.
   defp put_fixed_documents(map, ids) when is_list(ids), do: Map.put(map, :fixedDocuments, ids)
   defp put_fixed_documents(map, _ids), do: map
+
+  # Sanity's document-type keys (gh-27014), each echoed only when set, so a
+  # schema without them keeps its schemaHash.
+  defp put_live_edit(map, true), do: Map.put(map, :liveEdit, true)
+  defp put_live_edit(map, _), do: map
+
+  defp put_deprecated(map, %{} = deprecated), do: Map.put(map, :deprecated, deprecated)
+  defp put_deprecated(map, _), do: map
 
   @doc """
   List every schema in a dataset in SDK envelope shape, plus a

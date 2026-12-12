@@ -18,6 +18,7 @@ const FILES = {
   // Read: one of each shape the bad files below are variants of.
   "blocks/good.golden.json": { name: "good", type: "paragraph", shape: "x", input: paragraph("good block"), expectedHtml: "" },
   "ops/good.json": { op: {}, before: doc("before"), after: doc("after") },
+  "place/good.json": { version: 1, title: "place", blocks: [{ id: "p1", ...paragraph("place doc") }] },
   "limit-docs.json": { _comment: "", docs: [{ name: "one", doc: paragraph("limit doc") }], edges: [] },
   "i18n/en.json": { Hello: "Hei" },
   // Not read: a key outside the shape's set.
@@ -25,6 +26,7 @@ const FILES = {
   "more/limit-docs.json": { _comment: "", docs: [{ name: "two", doc: paragraph("two") }], edges: [], huge: [{ name: "h", doc: paragraph("hidden") }] },
   "ops/middle.json": { op: {}, before: doc("before 2"), after: doc("after 2"), middle: doc("hidden") },
   "ops/inner.json": { op: {}, before: { ...doc("before 3"), surprise: true }, after: doc("after 3") },
+  "place/extra.json": { version: 1, title: "place", blocks: [paragraph("extra place")], preview: "" },
   // Skipped, yet holding a document.
   "i18n/doc.json": { blocks: [paragraph("hidden")] },
   "i18n/nested.json": { wrap: { blocks: [paragraph("hidden deeper")] } },
@@ -39,9 +41,9 @@ try {
   const walked = sharedFixtureWalk(root);
   const names = walked.docs.map(([name]) => name).sort();
 
-  assert.deepEqual(names, ["blocks/good", "limit-docs docs/one", "ops/good after", "ops/good before"],
+  assert.deepEqual(names, ["blocks/good", "limit-docs docs/one", "ops/good after", "ops/good before", "place/good"],
     "the good files are read, each document by name");
-  assert.deepEqual(walked.unread.sort(), ["blocks/extra.golden.json", "more/limit-docs.json", "ops/inner.json", "ops/middle.json"],
+  assert.deepEqual(walked.unread.sort(), ["blocks/extra.golden.json", "more/limit-docs.json", "ops/inner.json", "ops/middle.json", "place/extra.json"],
     "a file with a key its shape does not carry is unread");
   assert.deepEqual(walked.skippedDocuments.sort(), ["i18n/doc.json", "i18n/nested.json"],
     "a skipped file that holds a document, at any depth, is named; a clean one is not");

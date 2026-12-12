@@ -1,4 +1,4 @@
-import { resolveEnv, fetchFlagshipDoc } from '../lib/barkpark'
+import { resolveEnv, getFlagshipDoc } from '../lib/barkpark'
 
 /**
  * Force per-request SSR. This is the LOAD-BEARING line of the container adapter:
@@ -14,7 +14,7 @@ export const dynamic = 'force-dynamic'
 
 export default async function Page() {
   const env = resolveEnv()
-  const { doc } = await fetchFlagshipDoc(env)
+  const { doc } = await getFlagshipDoc(env)
 
   const pageTitle = doc
     ? `${doc.title} · Barkpark Next.js starter`
@@ -89,8 +89,8 @@ export default async function Page() {
           <p style={{ margin: 0 }}>
             The content link is live, but this dataset has no readable{' '}
             <code>{env.docType}</code> documents (missing or private schema, or an
-            empty type). Publish one in Barkpark and reload — this page SSRs fresh
-            content on every request.
+            empty type). Publish one in Barkpark and reload — this page shows it
+            on the next request.
           </p>
         </article>
       )}

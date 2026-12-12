@@ -33,10 +33,14 @@ Environment:
                              newest cli-v release.
   BARKPARK_CLI_RELEASE_BASE  URL of a directory with the bp-<os>-<arch> assets
                              and checksums.txt. Overrides BARKPARK_CLI_VERSION.
+  BARKPARK_MODIFY_PATH       yes or no: whether to add the install directory
+                             to your shell's rc file, without asking.
 
 When a bp is already at the target, the installer prints its version and the
 new version before it replaces it. When a new shell does not find the
-directory on PATH, the installer adds an export line to the shell's rc file.
+directory on PATH, the installer offers to add an export line to the shell's
+rc file. On a terminal it asks first (default yes). With no terminal and no
+BARKPARK_MODIFY_PATH, it adds the line and says so.
 EOF
 }
 
@@ -262,9 +266,33 @@ patch_rc_file() {
   } >> "$_rc"
 }
 
+# Ask before editing the rc file. BARKPARK_MODIFY_PATH=yes|no answers without
+# asking. Under `curl | sh` stdin is the script, so the question goes to
+# /dev/tty, and only when stdout is a terminal too. With no terminal and no
+# variable the installer patches as before, because agents and CI rely on a
+# working PATH. $1 = rc file.
+rc_patch_allowed() {
+  case "${BARKPARK_MODIFY_PATH:-}" in
+    1|y|Y|yes|YES|true) return 0 ;;
+    0|n|N|no|NO|false)  return 1 ;;
+  esac
+  if [ -t 1 ] && (exec </dev/tty) 2>/dev/null; then
+    printf 'install-cli: add %s to PATH in %s? [Y/n] ' "$BIN_DIR" "$1" >/dev/tty
+    _ans=""
+    read -r _ans </dev/tty || _ans=""
+    case "$_ans" in
+      n|N|no|No|NO) return 1 ;;
+    esac
+  fi
+  return 0
+}
+
 rc_file="$(rc_file_for_shell "$login_shell_name")"
 if probe_resolves_bp "$rc_file"; then
   : # a fresh shell already runs this bp (system dir on PATH, or rc already set)
+elif ! rc_patch_allowed "$rc_file"; then
+  echo "install-cli: left ${rc_file} as it was. To find bp in new terminals, add:"
+  echo "               export PATH=\"${BIN_DIR}:\$PATH\""
 elif patch_rc_file "$rc_file" && probe_resolves_bp "$rc_file"; then
   echo "install-cli: added ${BIN_DIR} to PATH in ${rc_file} (new terminals will find bp)"
 else
