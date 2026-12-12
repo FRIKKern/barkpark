@@ -1,4 +1,4 @@
-# deploy part of advisory-gates.yml: the paths whose change runs it.
+# deploy part of lane-gates.yml: the paths whose change runs it.
 # ONE glob per line, `#` lines and blank lines ignored, no `!` patterns.
 # Was `on.push.paths` of .github/workflows/deploy-harnesses.yml until the fold (PR F);
 # the globs are copied verbatim, only the self-paths name the host and this
@@ -9,7 +9,7 @@ deploy/**
 # its install_caddy_pkg is what this job installs Caddy with
 deploy.sh
 .github/workflows/deploy-harnesses.yml
-.github/workflows/advisory-gates.yml
+.github/workflows/lane-gates.yml
 .github/ci-paths/deploy.txt
 # instance-deploy_test.sh Case 16a drives the REAL self-update hand-off.
 scripts/self-update.sh

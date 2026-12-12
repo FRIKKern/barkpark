@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # doc-latest-check.sh SHA [--github-output]
 #
-# "Doc: newer doc commit on main?" in advisory-gates.yml, push to main only.
+# "Doc: newer doc commit on main?" in lane-gates.yml, push to main only.
 # Every main push has its own host run (per-sha, never replaced), so Doc no
 # longer collapses to the newest push. Without this job up to 9 Doc runs were
 # alive at once (measured over 14 days, PLAN-v2). This job lets an OLDER push

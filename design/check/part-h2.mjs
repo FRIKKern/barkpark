@@ -460,7 +460,7 @@ console.log("\ndesign/check.mjs — Part H2: WCAG contrast of the bp-graph Canva
     const REQ_PATH = ".github/required-checks.json";
     const WF_DIR = ".github/workflows";
     const CTX = "Doc budgets + anchors";
-    const HOME_WF = "advisory-gates.yml"; // Doc's host since the fold (PR F)
+    const HOME_WF = "lane-gates.yml"; // Doc's host since the fold (PR F)
     // `node design/check.mjs` on a real command line, never in a YAML comment and
     // never inside the `paths:` list that merely NAMES the file.
     const INVOKES = /(?:^|[\s;&|(])node\s+design\/check\.mjs(?![\w./-])/;

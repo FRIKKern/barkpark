@@ -368,10 +368,10 @@ say() { echo "main-red-breaker: $*"; }
 # every other workflow keeps the exact v1/v2 behaviour. The env knob can turn
 # strict ON for another workflow (and the harness), never OFF for a listed one:
 # a switch that silently weakens a required check is not a knob this file has.
-# Keyed on (workflow file, job name) since the fold (PR F): advisory-gates.yml
+# Keyed on (workflow file, job name) since the fold (PR F): lane-gates.yml
 # also hosts Doc, which must keep the v1/v2 behaviour. Only Compose smoke is
 # strict, exactly as when it had compose-smoke.yml to itself.
-SIGNATURE_STRICT_KEYS="advisory-gates.yml|Compose smoke"
+SIGNATURE_STRICT_KEYS="lane-gates.yml|Compose smoke"
 SIG_STRICT=0
 case "|${SIGNATURE_STRICT_KEYS}|" in *"|${WORKFLOW_FILE}|${JOB_NAME:-}|"*) SIG_STRICT=1 ;; esac
 [ "${MAIN_RED_BREAKER_SIGNATURE_STRICT:-}" = 1 ] && SIG_STRICT=1
@@ -680,7 +680,7 @@ raise SystemExit(1)
 PY
 }
 # ── THE HOST'S WINDOW (PR F, the advisory fold) ───────────────────────────────
-# advisory-gates.yml hosts five parts in one run per main sha. Doc is skipped on
+# lane-gates.yml hosts five parts in one run per main sha. Doc is skipped on
 # most of them (path misses, and "superseded by a newer doc commit"), measured
 # up to 8 main pushes in a row with no executed Doc, so a 5-run walk ends at
 # "No job named … EXECUTED". And a host run completes only when its slowest lane
@@ -691,7 +691,7 @@ PY
 # workflow keeps the exact pre-fold window.
 BREAKER_RUNS_STATUS_QS="&status=completed"; BREAKER_RUNS_PER_PAGE=10
 BREAKER_LIMIT=5; BREAKER_WALK_DEFAULT=5; BREAKER_JOB_COMPLETION=0
-if [ "${WORKFLOW_FILE:-}" = "advisory-gates.yml" ]; then
+if [ "${WORKFLOW_FILE:-}" = "lane-gates.yml" ]; then
   BREAKER_RUNS_STATUS_QS=""; BREAKER_RUNS_PER_PAGE=50
   BREAKER_LIMIT=20; BREAKER_WALK_DEFAULT=20; BREAKER_JOB_COMPLETION=1
 fi

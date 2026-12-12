@@ -2895,11 +2895,11 @@ ACK_EX=(--expect-unrendered "Dispatch (changed-path sets)"
         # the generator's S7 list, so the frozen pair re-derives its row.
         # DERIVED, not remembered: required-checks-ack-derive.sh named it EXTRA.
         --expect-unrendered "Re-land advisory (already-landed overlap)"
-        # PR F (the advisory fold, advisory-gates.yml): three jobs that did not
+        # PR F (the advisory fold, lane-gates.yml): three jobs that did not
         # exist at either frozen head, so the pair can never render them.
-        --expect-unrendered "Dispatch (advisory-gate paths)"
+        --expect-unrendered "Dispatch (lane-gate paths)"
         --expect-unrendered "Doc: newer doc commit on main?"
-        --expect-unrendered "Fold coverage proof (advisory-gates)"
+        --expect-unrendered "Fold coverage proof (lane-gates)"
         # PR S (elixir.yml): the deferred ratchet twin runs only when
         # ELIXIR_WAITS_FOR_RATCHET is 'false', so no frozen head renders it.
         --expect-unrendered "Elixir path-escape ratchet (beside the shards)")
@@ -5717,7 +5717,7 @@ fi
 # CLAUSE 11 — the doc-gates roster's own arithmetic. The page claimed 17 while
 # the workflow declared 19; the two the table omitted were
 # `Never-cancel-main concurrency ratchet` and `Nil-polarity fail-closed gate`.
-RC20_DG_YML="$REPO_ROOT/.github/workflows/advisory-gates.yml"  # Doc's host since the fold (PR F)
+RC20_DG_YML="$REPO_ROOT/.github/workflows/lane-gates.yml"  # Doc's host since the fold (PR F)
 # The label token is a UNION, and both arms are load-bearing. cgsiw-s1 renamed
 # all 21 of these step names from `(blocking)` to `(fails this job)`, because
 # doc-gates publishes ONE context and that context is not required — the steps
@@ -5764,7 +5764,7 @@ RC20_DG_ROWS="$(rc20_roster_rows "$MERGE_GATES_DOC")"
 # declared step when the row's alphanumerics-only key is a SUBSEQUENCE of the
 # step's. That is loose enough to survive the page's shortenings and tight
 # enough that a step no row mentions has nothing to match against.
-rc20_dg_yml_steps() { # <advisory-gates.yml> -> the doc-gates job's declared step names, workflow order
+rc20_dg_yml_steps() { # <lane-gates.yml> -> the doc-gates job's declared step names, workflow order
   # Only the `doc-gates:` job: the host (PR F) also carries the pipefail scan,
   # whose steps say "(blocking)" too and are not on this page's roster.
   awk '/^  doc-gates:[[:space:]]*$/ { j = 1; next } j && /^  [A-Za-z0-9_-]+:[[:space:]]*$/ { j = 0 } j' "$1" \
@@ -5817,7 +5817,7 @@ fi
 # to name it in the workflow's own words. Fixtures, not the live pair, so this
 # clause says the same thing whether or not main's page is currently in sync.
 RC20_DG_ARM_DIR="$(mktemp -d)"
-RC20_DG_ARM_YML="$RC20_DG_ARM_DIR/advisory-gates.yml"
+RC20_DG_ARM_YML="$RC20_DG_ARM_DIR/lane-gates.yml"
 # Planted as the doc-gates job's first step (the host has jobs after it).
 awk '{ print } /^  doc-gates:[[:space:]]*$/ { j = 1 } j && /^    steps:[[:space:]]*$/ { print "      - name: Planted roster arm step (fails this job)"; j = 0 }' \
   "$RC20_DG_YML" > "$RC20_DG_ARM_YML"

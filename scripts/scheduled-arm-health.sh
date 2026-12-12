@@ -526,7 +526,7 @@ say ""
 
 # ── ONE PART PER CRON'D FILE (PR F, the advisory fold) ─────────────────────────
 # Every verdict above is scored PER FILE over the UNION of that file's crons.
-# advisory-gates.yml hosts five parts (Compose, Go, Doc, deploy, pipefail); a
+# lane-gates.yml hosts five parts (Compose, Go, Doc, deploy, pipefail); a
 # daily deploy cron in it would keep the file "fresh" while a dead weekly
 # pipefail cron went unseen, and "never succeeded" would mix two parts. So the
 # fold put each cron in its own cron-only file, and this reader REFUSES the two
@@ -534,7 +534,7 @@ say ""
 #   * a cron in a multi-part host (FOLD_HOSTS), and
 #   * a second, different cron in a part's own cron file (FOLD_PART_FILES).
 # A refusal is exit 2 (cannot measure), never a quiet union.
-FOLD_HOSTS="${SAH_FOLD_HOSTS:-advisory-gates.yml}"
+FOLD_HOSTS="${SAH_FOLD_HOSTS:-lane-gates.yml}"
 FOLD_PART_FILES="${SAH_FOLD_PART_FILES:-deploy-harnesses.yml pipefail-sigpipe-scan.yml}"
 for h in $FOLD_HOSTS; do
   if [ -f "$WORKFLOWS_DIR/$h" ] && [ -n "$(cron_exprs "$WORKFLOWS_DIR/$h")" ]; then

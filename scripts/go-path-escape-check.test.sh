@@ -37,7 +37,7 @@
 set -uo pipefail
 
 REPO_ROOT="$(cd "$(dirname "$0")/.." && pwd)"
-WF="$REPO_ROOT/.github/workflows/advisory-gates.yml"  # Go gate's host since the fold (PR F)
+WF="$REPO_ROOT/.github/workflows/lane-gates.yml"  # Go gate's host since the fold (PR F)
 GO_LIST="$REPO_ROOT/.github/ci-paths/go.txt"
 STEP_NAME="Go cross-tree read ratchet (selftest, then check)"
 RATCHET_REL="scripts/go-path-escape-check.sh"
@@ -99,7 +99,7 @@ run_step() {
 # A head that predates #16520: a tree with the workflow but NO scripts/ ratchet.
 STALE="$TMPROOT/stale-head"
 mkdir -p "$STALE/scripts" "$STALE/.github/workflows" "$STALE/internal"
-cp "$WF" "$STALE/.github/workflows/advisory-gates.yml"
+cp "$WF" "$STALE/.github/workflows/lane-gates.yml"
 printf 'unrelated\n' >"$STALE/scripts/other.sh"
 
 STEP="$TMPROOT/step.sh"
@@ -109,7 +109,7 @@ if ! extract_step "$WF" "$STEP"; then
   no "could not extract the step named '$STEP_NAME' — every case below is vacuous"
   echo; echo "passed: $PASS   failed: $FAIL"; exit 1
 fi
-ok "extracted '$STEP_NAME' ($(wc -l <"$STEP" | tr -d ' ') lines) from advisory-gates.yml"
+ok "extracted '$STEP_NAME' ($(wc -l <"$STEP" | tr -d ' ') lines) from lane-gates.yml"
 
 echo
 echo "case 1/6: the step declares the env the guard's message is built from"

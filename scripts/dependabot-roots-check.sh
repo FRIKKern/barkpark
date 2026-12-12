@@ -46,7 +46,7 @@
 # ── THIS SCRIPT HAS TWO SECTIONS, and the second one is not about Dependabot ─
 #
 # §1 DEPENDABOT ROOTS — everything above: the config describes the tree.
-# §2 GOVULNCHECK STEP SHAPE — advisory-gates.yml's `go vet + test` job must carry a
+# §2 GOVULNCHECK STEP SHAPE — lane-gates.yml's `go vet + test` job must carry a
 #    govulncheck step, and that step must be ADVISORY.
 #
 # WHY §2 LIVES HERE rather than in a file of its own. The two halves are one
@@ -59,7 +59,7 @@
 # happening — the exact failure the row was filed for, restored; (b) somebody
 # "fixes the red" by dropping `continue-on-error`, which converts a permanently
 # correct stdlib-currency finding into a block no PR can clear (see the long
-# comment above the step in advisory-gates.yml, and `Security gate`'s S7 row in
+# comment above the step in lane-gates.yml, and `Security gate`'s S7 row in
 # .github/required-checks.json for the precedent this repo already ruled on).
 #
 # §2 is a SHAPE check over the workflow file. It does not run govulncheck and
@@ -225,14 +225,14 @@ parse_config() {
 }
 
 # ── §2: the govulncheck step's shape ────────────────────────────────────────
-# Extracts the `- name: govulncheck…` step out of .github/workflows/advisory-gates.yml
+# Extracts the `- name: govulncheck…` step out of .github/workflows/lane-gates.yml
 # by indentation (from its `- name:` line up to the next sibling `- name:` or
 # the next job) and asserts three things about it. Every assertion names the
 # thing it is protecting, because a shape gate whose message is "shape check
 # failed" teaches the reader to delete it.
 check_govulncheck_step() {
   local root="$1"
-  local wf="$root/.github/workflows/advisory-gates.yml"
+  local wf="$root/.github/workflows/lane-gates.yml"
 
   if [ ! -f "$wf" ]; then
     echo "dependabot-roots-check §2: HARNESS-UNAVAILABLE — $wf does not exist." >&2
@@ -286,7 +286,7 @@ check_govulncheck_step() {
     return 1
   fi
 
-  echo "dependabot-roots-check §2: OK — advisory-gates.yml carries exactly 1 govulncheck step, advisory (continue-on-error: true), scan=symbol."
+  echo "dependabot-roots-check §2: OK — lane-gates.yml carries exactly 1 govulncheck step, advisory (continue-on-error: true), scan=symbol."
   return 0
 }
 
@@ -452,7 +452,7 @@ selftest() {
         printf '        continue-on-error: true\n'
         printf '        run: govulncheck -scan symbol ./...\n'
       fi
-    } > "$d/.github/workflows/advisory-gates.yml"
+    } > "$d/.github/workflows/lane-gates.yml"
   }
 
   write_cfg() {
@@ -573,8 +573,8 @@ selftest() {
   #      (2) instead of greening on an absent subject.
   local e2="$tmp/gvc-nowf"; mkdir -p "$e2"; mk_fixture "$e2"
   write_cfg "$e2" 'npm:/' 'npm:/web' 'gomod:/' 'github-actions:/'
-  rm -f "$e2/.github/workflows/advisory-gates.yml"
-  arm "REFUSAL §2: no advisory-gates.yml exits 2, not green" 2 "HARNESS-UNAVAILABLE" "$e2"
+  rm -f "$e2/.github/workflows/lane-gates.yml"
+  arm "REFUSAL §2: no lane-gates.yml exits 2, not green" 2 "HARNESS-UNAVAILABLE" "$e2"
 
   # (14) WORST-VERDICT WINS. A §1 drift and a §2 deletion at once must still
   #      report BOTH — `&&` would have hidden the second behind the first.

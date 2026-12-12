@@ -2,7 +2,7 @@
 # fold-coverage-proof.sh [--selftest] — PR F's coverage proof.
 #
 # compose-smoke.yml, go-tests.yml, doc-gates.yml, deploy-harnesses.yml and
-# pipefail-sigpipe-scan.yml folded into .github/workflows/advisory-gates.yml
+# pipefail-sigpipe-scan.yml folded into .github/workflows/lane-gates.yml
 # (two lanes). This proves nothing was lost on the way:
 #   * every (workflow, job, step) of the five pre-fold files is in the host, in
 #     order, with run/uses/with/if/env/shell/working-directory/
@@ -110,7 +110,7 @@ prove() { # <root>
   local od rc=0
   od="$(old_dir)" || return 2
   python3 "$PY" "$od" "$1" || rc=$?
-  matcher_same "$1/.github/workflows/advisory-gates.yml" "$1/scripts/ci-paths-match.sh" || { [ "$rc" -eq 0 ] && rc=1; }
+  matcher_same "$1/.github/workflows/lane-gates.yml" "$1/scripts/ci-paths-match.sh" || { [ "$rc" -eq 0 ] && rc=1; }
   local src=0
   python3 "$ROOT/scripts/fold-coverage-proof-switch.py" "$1/.github/workflows/elixir.yml" >"$TMP/switch.out" 2>&1 || src=$?
   grep -E '^(FAIL|HARNESS)' "$TMP/switch.out"; tail -2 "$TMP/switch.out" | head -1
@@ -130,7 +130,7 @@ pass=0; fail=0
 copy_tree() { # fresh mutable copy of the files the proof reads
   rm -rf "$TMP/t"; mkdir -p "$TMP/t/.github/workflows" "$TMP/t/scripts"
   cp -R "$ROOT/.github/ci-paths" "$TMP/t/.github/"
-  for f in advisory-gates.yml deploy-harnesses.yml pipefail-sigpipe-scan.yml elixir.yml; do cp "$ROOT/.github/workflows/$f" "$TMP/t/.github/workflows/"; done
+  for f in lane-gates.yml deploy-harnesses.yml pipefail-sigpipe-scan.yml elixir.yml; do cp "$ROOT/.github/workflows/$f" "$TMP/t/.github/workflows/"; done
   cp "$ROOT/scripts/ci-paths-match.sh" "$TMP/t/scripts/"
 }
 mutant() { # <label> <python statements over s (file text); file in sys.argv[1]> <file rel>
@@ -153,12 +153,12 @@ copy_tree
 if prove "$TMP/t" >"$TMP/out" 2>&1; then echo "ok   [control] the unmutated copy is green"; pass=$((pass+1))
 else echo "FAIL [control] the unmutated copy is red:"; sed 's/^/   | /' "$TMP/out"; fail=$((fail+1)); fi
 
-H=.github/workflows/advisory-gates.yml
+H=.github/workflows/lane-gates.yml
 mutant "drop a step" 's = s.replace("      - name: go vet\n", "      - name: go vet-dropped\n", 1)
 import re
 i = s.index("      - name: go vet-dropped\n"); j = s.index("      - name:", i + 10); s = s[:i] + s[j:]' "$H"
 mutant "change a step if:" 's = s.replace("\n        if: always()\n", "\n        if: success()\n", 1)' "$H"
-mutant "change a step env" 's = s.replace("          WORKFLOW_FILE: advisory-gates.yml\n", "          WORKFLOW_FILE: advisory-gates.yml\n          EXTRA: x\n", 1)' "$H"
+mutant "change a step env" 's = s.replace("          WORKFLOW_FILE: lane-gates.yml\n", "          WORKFLOW_FILE: lane-gates.yml\n          EXTRA: x\n", 1)' "$H"
 mutant "change a timeout" 's = s.replace("    timeout-minutes: 40\n", "    timeout-minutes: 41\n", 1)' "$H"
 mutant "narrow a path" 's = s.replace("\n**/*.md\n", "\n", 1)' .github/ci-paths/doc.txt
 mutant "delete a cron" 's = s.replace("    - cron: \"20 3 * * *\"\n", "    - cron: \"20 4 * * *\"\n", 1)' .github/workflows/deploy-harnesses.yml
@@ -171,7 +171,7 @@ mutant "a schedule trigger in the host" 's = s.replace("\n  pull_request:\n", "\
 mutant "a Go sentinel dropped" 's = s.replace("if ! grep -qxF -- \"go.mod\" <<<\"$globs\"; then", "if false; then", 1)' "$H"
 mutant "the matcher drifts" 's = s.replace("rx = rx \"[^/]*\"; i = i + 1; continue", "rx = rx \".*\"; i = i + 1; continue", 1)' scripts/ci-paths-match.sh
 mutant "a cron copy's step drifts" 's = s.replace("      - name: ", "      - name: X", 1)' .github/workflows/deploy-harnesses.yml
-mutant "an empty host" 's = "name: advisory-gates\non:\n  push:\njobs: {}\n"' "$H"
+mutant "an empty host" 's = "name: lane-gates\non:\n  push:\njobs: {}\n"' "$H"
 
 E=.github/workflows/elixir.yml
 mutant "switch: flip the twin's if:" 's = s.replace("needs.path-escape.outputs.deferred == '"'"'true'"'"' }}", "needs.path-escape.outputs.deferred == '"'"'false'"'"' }}", 1)' "$E"

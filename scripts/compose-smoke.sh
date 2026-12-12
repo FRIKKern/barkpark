@@ -697,7 +697,7 @@ arm_blessing_grep() {
     api/entrypoint.sh
     scripts/env-census.py
     scripts/compose-smoke.sh
-    .github/workflows/advisory-gates.yml
+    .github/workflows/lane-gates.yml
     deploy.sh
     README.md
     deploy/README.md

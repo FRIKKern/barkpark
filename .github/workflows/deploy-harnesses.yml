@@ -44,7 +44,7 @@ name: Deploy harnesses
 # forbids a workflow-level pull_request paths filter only on SHIMMED workflows
 # (6 of 62; this file is not one of them) — verified before this change landed.
 # CRON-ONLY SINCE THE FOLD (PR F). Push and pull_request runs of these jobs live
-# in .github/workflows/advisory-gates.yml (lane 2, behind Go gate), with the
+# in .github/workflows/lane-gates.yml (lane 2, behind Go gate), with the
 # paths in .github/ci-paths/deploy.txt. This file keeps only the nightly cron
 # and workflow_dispatch, so a scheduled run never posts a second required
 # context on main and cron-health readers (scheduled-arm-health.sh,

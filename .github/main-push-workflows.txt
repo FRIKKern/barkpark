@@ -5,7 +5,6 @@
 #
 #   ALWAYS       unfiltered push arm — every push to main owes it a run
 #   CONDITIONAL  paths-filtered push arm — owed-ness depends on the commit
-.github/workflows/advisory-gates.yml	ALWAYS
 .github/workflows/architecture.yml	CONDITIONAL
 .github/workflows/astro-finder-drift.yml	CONDITIONAL
 .github/workflows/astro-finder-render-smoke.yml	CONDITIONAL
@@ -25,6 +24,7 @@
 .github/workflows/grip-suite.yml	CONDITIONAL
 .github/workflows/hundesteder.yml	CONDITIONAL
 .github/workflows/js-tests.yml	CONDITIONAL
+.github/workflows/lane-gates.yml	ALWAYS
 .github/workflows/main-collapse-gates.yml	CONDITIONAL
 .github/workflows/main-red-owner.yml	ALWAYS
 .github/workflows/mobile.yml	CONDITIONAL
