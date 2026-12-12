@@ -16826,8 +16826,8 @@ msgstr "(redigert)"
 #, elixir-autogen, elixir-format
 msgid "1 minute ago"
 msgid_plural "%{count} minutes ago"
-msgstr[0] "1 minutt siden"
-msgstr[1] "%{count} minutter siden"
+msgstr[0] "for 1 minutt siden"
+msgstr[1] "for %{count} minutter siden"
 
 #: lib/barkpark_web/live/studio/desk/comment_controls.ex:81
 #: lib/barkpark_web/live/studio/desk/comment_controls.ex:82
