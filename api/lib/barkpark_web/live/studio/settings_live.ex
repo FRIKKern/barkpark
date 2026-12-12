@@ -219,11 +219,14 @@ defmodule BarkparkWeb.Studio.SettingsLive do
   def handle_event("ask_cancel", _params, socket),
     do: {:noreply, assign(socket, confirm_delete: nil)}
 
+  # `is_binary`: a forged `plugin_name: null` must not match the `nil` held
+  # while nothing is pending.
   def handle_event(
         "delete",
         %{"plugin_name" => name},
         %{assigns: %{confirm_delete: name}} = socket
-      ) do
+      )
+      when is_binary(name) do
     guard_installation_admin(socket, fn ->
       do_delete(assign(socket, confirm_delete: nil), name)
     end)

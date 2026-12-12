@@ -568,6 +568,19 @@ defmodule BarkparkWeb.Studio.SettingsLiveTest do
       assert {:ok, %{"k" => "v"}} = Settings.get("keepme")
     end
 
+    # Nothing pending holds `nil`; a forged null name must not match it.
+    test "a forged delete with a null plugin name deletes nothing and keeps the session",
+         %{view: view} do
+      Settings.put("keepme", %{"k" => "v"})
+      view |> form("form[phx-submit=load]", %{plugin_name: "keepme"}) |> render_submit()
+
+      html = render_click(view, "delete", %{"plugin_name" => nil})
+      refute html =~ "Deleted"
+      assert Process.alive?(view.pid)
+      assert {:ok, %{"k" => "v"}} = Settings.get("keepme")
+      refute audited?("keepme", "delete")
+    end
+
     test "without operator authority, neither the ask nor the confirm goes through",
          %{view: view} do
       Settings.put("keepme", %{"k" => "v"})
