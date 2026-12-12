@@ -46,6 +46,7 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 OP="${1:?usage: scripts/cp-ops.sh <operation>}"
 CP_OPS_DECLINED=78
+INV_VERDICT=""   # set only by the two -plan arms; never from the environment
 [ -z "${CP_OPS_VERDICT:-}" ] || : > "$CP_OPS_VERDICT"
 # cp_ops_decline VERDICT — print VERDICT, record it, exit 78. Fixed words and
 # counts only: the line reaches the job summary.
@@ -310,8 +311,9 @@ oti_fleet_arm() {
   # count toward instances and skipped. PLAN MODE DECLINES instead (exit 78,
   # cp_ops_decline) when its only findings are unknown or refused rows: the
   # CP body answered 78 (rows only, no CP failure) or 0, guerrilla's hops
-  # answered well-formed, and every line is a counted row. A CP failure, a
-  # malformed or wrong-mode box answer, or a failed guerrilla hop stays red. Stdout and stderr go through the same
+  # answered well-formed, and every line is a counted row. A CP failure (its
+  # hash rpc for a row included), a malformed or wrong-mode box answer, no
+  # fleet box answering at all, or a failed guerrilla hop stays red. Stdout and stderr go through the same
   # per-line secret guard as the inventories, stderr in its strict form: a
   # stderr line holding a uuid or a 64-hex run is withheld as well.
   # TIME CAP: each box ssh runs under `timeout` on the CP inside a fan-out

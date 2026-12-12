@@ -3271,6 +3271,42 @@ for spec in 'psql-fail|unknown' 'garble|1' 'short|1'; do
   done
   rm -f "$G/boxes/192.0.2.47/psql-fail" "$G/boxes/192.0.2.47/psql-own"
 done
+# H11b — what a plan may NOT decline on. The CP's own hash rpc failing for a
+# row (here RPC-MALFORMED) is a CP failure, and a fleet where no dialled box
+# answers at all is the CP's reach failing: both exit 1 with no verdict. Each
+# has a control one row away that does decline (78).
+h11b() {  # H11b REGISTRY-ROWS WANT-RC LABEL
+  printf '%s\n' "$1" > "$G/registry.txt"; echo "cp-ops-box-count $(grep -c . <<< "$1")" >> "$G/registry.txt"
+  r_rc=0; r_out=$(oti_plan CP_OPS_VERDICT="$G/verdict") || r_rc=$?
+  local ok=0
+  if [ "$2" = 78 ]; then
+    [ "$r_rc" != 78 ] || [ "$(tail -n 1 <<< "$r_out")" != "$(cat "$G/verdict")" ] || [ ! -s "$G/verdict" ] || ok=1
+  else
+    [ "$r_rc" != "$2" ] || [ -s "$G/verdict" ] || grep -q '^PLAN:' <<< "$r_out" || ok=1
+  fi
+  if [ "$ok" = 1 ]; then
+    pass "H11b plan, $3 -> exit $2"
+  else
+    fail "H11b plan, $3: exit $r_rc (want $2), verdict $(wc -c < "$G/verdict" | tr -d ' ') bytes: $(tr '\n' '|' <<< "$r_out")"
+  fi
+}
+echo garbled > "$G/cloud/a17.word"
+h11b $'cp-ops-box a2 192.0.2.32\ncp-ops-box a17 192.0.2.99' 1 "the CP's hash rpc for a17 answers garbled (RPC-MALFORMED)"
+rm -f "$G/cloud/a17.word"
+h11b $'cp-ops-box a2 192.0.2.32\ncp-ops-box a17 192.0.2.99' 78 "control: a17 has no Cloud row (refused:cloud-no-row, a finding)"
+h11b 'cp-ops-box a5 box-5.fleet.example.invalid' 1 "the one dialled box is unreachable (NO-BOX-ANSWERED)"
+if grep -qx 'fleet-list-cloud-admin-token: NO-BOX-ANSWERED (1 dialled, none answered)' <<< "$r_out"; then
+  pass "H11b plan: NO-BOX-ANSWERED names the count"
+else
+  fail "H11b plan: no NO-BOX-ANSWERED line: $(tr '\n' '|' <<< "$r_out")"
+fi
+h11b $'cp-ops-box a5 box-5.fleet.example.invalid\ncp-ops-box a2 192.0.2.32' 78 "control: a5 unreachable, a2 answers (a finding)"
+r_rc=0; r_out=$(oti_run) || r_rc=$?
+if [ "$r_rc" = 1 ] && ! grep -q NO-BOX-ANSWERED <<< "$r_out"; then
+  pass "H11b write on the same fleet: exit 1, no plan-only line (the write arm is unchanged)"
+else
+  fail "H11b write: exit $r_rc: $(tr '\n' '|' <<< "$r_out")"
+fi
 # H12b — the plan arm, then the write arm, on both keep-own boxes and a6 (an
 # ordinary box, unchanged).
 printf 'cp-ops-box %s %s\n' "$held_a" 192.0.2.47 "$held_b" 192.0.2.48 a6 192.0.2.36 > "$G/registry.txt"
