@@ -177,10 +177,16 @@ MANIFEST="$REPO_ROOT/.github/main-push-workflows.txt"
 # ── the two named constants ──────────────────────────────────────────────────
 # WATCHED: the post-merge-reproducible required contexts. Every one of these is
 # rendered by a workflow that runs on `push: main`, so the TIP is expected to
-# carry a verdict for each.
+# carry a verdict for each. `Go gate` and `Web gate` (gh-36530) come from
+# workflows whose push arm is paths-filtered (CONDITIONAL in
+# .github/main-push-workflows.txt), so a tip that touched none of their paths
+# reads NOT_OWED for them, exactly as `Console gate` does.
 WATCHED_CONTEXTS="Cloud gate
+Compose smoke
 Console gate
-Elixir gate"
+Elixir gate
+Go gate
+Web gate"
 
 # EXCLUDED: required contexts without automatic post-merge runs. Named one
 # per line, with the reason in the comment above.

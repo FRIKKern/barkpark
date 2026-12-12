@@ -3,11 +3,11 @@
 # `gh pr checks` renders cancelled/queued in the same column as fail; this reads check-runs for the
 # PR's current head and prints one line per required context with its real status/conclusion.
 #
-# CONTRACT: the verdict line ("MERGEABLE: 5/5 …" / "NOT YET: n/5 …" / "CONFLICTING: 5/5 … DIRTY") is ALWAYS THE LAST LINE. MERGEABLE now also means not DIRTY.
+# CONTRACT: the verdict line ("MERGEABLE: 8/8 …" / "NOT YET: n/5 …" / "CONFLICTING: 8/8 … DIRTY") is ALWAYS THE LAST LINE. MERGEABLE now also means not DIRTY.
 #
 # EXIT CODES (2026-09-23 — HELD got its own, and it is a THIRD value, not a second):
 #   0  a VERDICT was measured — MERGEABLE / NOT YET / CONFLICTING. RED CHECKS ARE EXIT 0: a
-#      measured 4/5 is a verdict, and it is re-read as CI finishes.
+#      measured 7/8 is a verdict, and it is re-read as CI finishes.
 #   3  an INPUT was unreadable — CANNOT READ / HEAD-READ-FAILED / STALE-PR-OBJECT. Re-run it.
 #   4  HELD — the PR carries the label `hold` or `owner-hold` and a human said no. The last line
 #      is "HELD: <label> since <ts>" and NO checks verdict is printed, because none was read.
@@ -25,7 +25,7 @@
 #
 # SELFTEST: `pr-required.sh --selftest` drives its arms (healthy PR / unreadable repo /
 # unreadable head sha / unfetchable check-runs / a head with NO check runs / repo-arg omitted /
-# genuine 0/5 / stale-head guard with a FAILED re-read / stale-head guard with BOTH reads
+# genuine 0/8 / stale-head guard with a FAILED re-read / stale-head guard with BOTH reads
 # disagreeing / stale-head guard SELF-HEALING: REST agrees with the branch, so the script adopts
 # the REST sha and CONTINUES to an ordinary verdict about the BRANCH commit / the fetch refspec
 # CREATING the tracking ref in a repo with NO default refspec / the FORCED refspec surviving a
@@ -44,8 +44,8 @@
 # the label read NOT deriving a repo of its own when arg 2 is omitted)
 # against a stub `gh` on PATH,
 # from a cwd that is NOT a git repo, and asserts for each that `| tail -1` reads the verdict or
-# the refusal — never an intermediate line — that no refusal contains the string "0/5", and
-# that an HONEST 0/5 (five required contexts present, all failed) still verdicts at exit 0.
+# the refusal — never an intermediate line — that no refusal contains the string "0/8", and
+# that an HONEST 0/8 (eight required contexts present, all failed) still verdicts at exit 0.
 # It makes NO network calls. Run it after ANY edit to this file.
 set -u
 SELF="${BASH_SOURCE[0]}"; case "$SELF" in */*) SELFDIR="${SELF%/*}";; *) SELFDIR=".";; esac
@@ -64,10 +64,10 @@ _selftest_body() {
   mkdir -p "$d/bin" "$d/bin2" "$d/norepo"
   # The spec the stub serves over REST (lookup step 3), and a FOUR-name spec that proves the set is
   # READ from the file rather than retyped: with Barkdown absent from both the spec and the head,
-  # a retyped list would say NOT YET 4/5 and the read list says MERGEABLE 4/4.
+  # a retyped eight-name list would say NOT YET 7/8 and the read list says MERGEABLE 4/4.
   _spec_json() { local n j=""; for n in "$@"; do j="$j${j:+,}{\"context\":\"$n\",\"app_id\":15368}"; done
     printf '{"protection":{"required_status_checks":{"checks":[%s]}}}\n' "$j"; }
-  _spec_json "Barkdown parity gate" "Cloud gate" "Console gate" "Elixir gate" "PR references an active task" > "$d/spec.json"
+  _spec_json "Barkdown parity gate" "Cloud gate" "Compose smoke" "Console gate" "Elixir gate" "Go gate" "PR references an active task" "Web gate" > "$d/spec.json"
   _spec_json "Cloud gate" "Console gate" "Elixir gate" "PR references an active task" > "$d/spec4.json"
   printf '{"protection":{"required_status_checks":{"checks":[]}}}\n' > "$d/spec0.json"
   export GH_STUB_SPEC="$d/spec.json"
@@ -123,21 +123,27 @@ if [ "$1" = api ]; then
     case "$a" in
       */check-runs*)   [ "${GH_STUB_BREAK:-}" = runs ] && exit 1
                        # GH_STUB_BREAK=empty: the fetch SUCCEEDS and returns nothing. A head
-                       # with zero check runs is a fourth unreadable input, not a 0/5.
+                       # with zero check runs is a fourth unreadable input, not a 0/8.
                        [ "${GH_STUB_BREAK:-}" = empty ] && exit 0
-                       # GH_STUB_ALLRED: the five required contexts EXIST on this head and every
-                       # one concluded failure — a real, measured 0/5, not a failed read.
+                       # GH_STUB_ALLRED: the eight required contexts EXIST on this head and every
+                       # one concluded failure — a real, measured 0/8, not a failed read.
                        c=success; [ "${GH_STUB_ALLRED:-}" = 1 ] && c=failure
                        # 5th column = .completed_at, the field the verdict-age read projects.
                        k="${GH_STUB_COMPLETED:-2026-01-01T00:00:00Z}"
                        if [ "${GH_STUB_NO_BARKDOWN:-}" != 1 ]; then
                          printf '%s\n' "Barkdown parity gate	completed	$c	2026-01-01T00:00:00Z	$k"
                        fi
+                       # GH_STUB_NO_GO: the head never rendered `Go gate` (gh-36530 added it).
+                       if [ "${GH_STUB_NO_GO:-}" != 1 ]; then
+                         printf '%s\n' "Go gate	completed	$c	2026-01-01T00:00:00Z	$k"
+                       fi
                        printf '%s\n' \
                          "Cloud gate	completed	$c	2026-01-01T00:00:00Z	$k" \
+                         "Compose smoke	completed	$c	2026-01-01T00:00:00Z	$k" \
                          "Console gate	completed	$c	2026-01-01T00:00:00Z	$k" \
                          "Elixir gate	completed	$c	2026-01-01T00:00:00Z	$k" \
-                         "PR references an active task	completed	$c	2026-01-01T00:00:00Z	$k"
+                         "PR references an active task	completed	$c	2026-01-01T00:00:00Z	$k" \
+                         "Web gate	completed	$c	2026-01-01T00:00:00Z	$k"
                        exit 0;;
       */actions/runs*) echo 0; exit 0;;
       */compare/*)     [ "${GH_STUB_BREAK:-}" = compare ] && exit 1
@@ -165,11 +171,12 @@ STUB
       printf 'FAIL %-20s exit=%s (want %s) | tail -1: %s (want prefix %s)\n' "$label" "$rc" "$wantrc" "$last" "$want"; fails=$((fails+1))
     fi
     if [ "$want" = "CANNOT READ" ]; then
-      case "$out" in *0/5*) printf 'FAIL %-20s the string 0/5 appears in a refusal\n' "$label"; fails=$((fails+1));; esac
+      case "$out" in *0/8*) printf 'FAIL %-20s the string 0/8 appears in a refusal\n' "$label"; fails=$((fails+1));; esac
     fi
   }
-  _arm "healthy PR"       "MERGEABLE: 5/5"  0 ""     42 acme/widget
-  GH_STUB_NO_BARKDOWN=1 _arm "parity gate absent" "NOT YET: 4/5" 0 "" 42 acme/widget
+  _arm "healthy PR"       "MERGEABLE: 8/8"  0 ""     42 acme/widget
+  GH_STUB_NO_BARKDOWN=1 _arm "parity gate absent" "NOT YET: 7/8" 0 "" 42 acme/widget
+  GH_STUB_NO_GO=1 _arm "Go gate absent" "NOT YET: 7/8" 0 "" 42 acme/widget
   cp "$SELF" "$d/norepo/pr-required.sh"   # arm 2 runs a copy that has NO git remote at its own dir
   out=$( cd "$d/norepo" && PATH="$d/bin:$PATH" GH_STUB_BREAK=repo GH_REPO="" bash "$d/norepo/pr-required.sh" 42 2>/dev/null ); rc=$?
   last=$(printf '%s\n' "$out" | tail -1)
@@ -177,7 +184,7 @@ STUB
     3:"CANNOT READ"*) printf 'PASS %-20s exit=3 | tail -1: %s\n' "unreadable repo" "$last";;
     *) printf 'FAIL %-20s exit=%s | tail -1: %s\n' "unreadable repo" "$rc" "$last"; fails=$((fails+1));;
   esac
-  case "$out" in *0/5*) printf 'FAIL %-20s the string 0/5 appears in a refusal\n' "unreadable repo"; fails=$((fails+1));; esac
+  case "$out" in *0/8*) printf 'FAIL %-20s the string 0/8 appears in a refusal\n' "unreadable repo"; fails=$((fails+1));; esac
   _arm "unreadable sha"   "CANNOT READ"     3 sha    42 acme/widget
   # THE REQUIRED SET COMES FROM THE SPEC. Four arms: the set follows the file; an unreadable
   # named spec and an EMPTY spec each refuse (no silent fallback, no 0/0); a copy outside any
@@ -204,12 +211,12 @@ STUB
     0:MERGEABLE:*) printf 'PASS %-20s exit=0 | tail -1: %s\n' "git-remote default" "$last";;
     *) printf 'FAIL %-20s exit=%s | tail -1: %s\n' "git-remote default" "$rc" "$last"; fails=$((fails+1));;
   esac
-  # Arm 6 — ANTI-OVER-REACH. A head whose five required contexts all EXIST and all concluded
+  # Arm 6 — ANTI-OVER-REACH. A head whose eight required contexts all EXIST and all concluded
   # failure is a genuine, measured zero. The refusal must NOT swallow it: the verdict stays
-  # "NOT YET: 0/5 …" at exit 0. This arm FAILS if anyone widens the CANNOT READ guard to cover
+  # "NOT YET: 0/8 …" at exit 0. This arm FAILS if anyone widens the CANNOT READ guard to cover
   # "no required context is green", which would make an honest red indistinguishable from a
   # broken read in the opposite direction.
-  ALLRED=1 _arm "genuine 0/5"    "NOT YET: 0/5"    0 ""     42 acme/widget
+  ALLRED=1 _arm "genuine 0/8"    "NOT YET: 0/8"    0 ""     42 acme/widget
   unset ALLRED
   # ---------------------------- arms: THE HOLD REFUSAL, IN BOTH DIRECTIONS (2026-09-23) -------
   # These arms exist because #18705 was merged past a six-day-old owner hold on a MERGEABLE line
@@ -234,7 +241,7 @@ STUB
       printf 'FAIL %-20s output does NOT contain: %s\n' "$lbl" "$also"; fails=$((fails+1)); return
     fi
     # A refusal must never carry a count it did not measure -- the required set was not even read.
-    case "$o" in *0/5*) printf 'FAIL %-20s the string 0/5 appears in a refusal\n' "$lbl"; fails=$((fails+1)); return;; esac
+    case "$o" in *0/8*) printf 'FAIL %-20s the string 0/8 appears in a refusal\n' "$lbl"; fails=$((fails+1)); return;; esac
     printf 'PASS %-20s exit=%s | tail -1: %s\n' "$lbl" "$r" "$l"
   }
   _nohold_arm() { # label  GH_STUB_LABELS
@@ -427,7 +434,7 @@ STUB
   #   arm 9  REST re-read AGREES with GraphQL   -> STALE-PR-OBJECT   (exit 3)
   # Before 2026-09-13 NEITHER path had an arm, and a wrong guard collapsing them shipped inside
   # the hour. A mutation that makes one path print the other's line must red exactly one of these
-  # while arm 6 ("genuine 0/5") stays green — arm 6 is the control that stops a widened guard from
+  # while arm 6 ("genuine 0/8") stays green — arm 6 is the control that stops a widened guard from
   # turning every read into a refusal.
   cat > "$d/bin2/gh" <<'STUB2'
 #!/usr/bin/env bash
@@ -471,9 +478,12 @@ if [ "${1:-}" = api ]; then
     */check-runs*) printf '%s\n' \
         "Barkdown parity gate	completed	success	2026-01-01T00:00:00Z	2026-01-01T00:00:00Z" \
         "Cloud gate	completed	success	2026-01-01T00:00:00Z	2026-01-01T00:00:00Z" \
+        "Compose smoke	completed	success	2026-01-01T00:00:00Z	2026-01-01T00:00:00Z" \
         "Console gate	completed	success	2026-01-01T00:00:00Z	2026-01-01T00:00:00Z" \
         "Elixir gate	completed	success	2026-01-01T00:00:00Z	2026-01-01T00:00:00Z" \
-        "PR references an active task	completed	success	2026-01-01T00:00:00Z	2026-01-01T00:00:00Z"
+        "Go gate	completed	success	2026-01-01T00:00:00Z	2026-01-01T00:00:00Z" \
+        "PR references an active task	completed	success	2026-01-01T00:00:00Z	2026-01-01T00:00:00Z" \
+        "Web gate	completed	success	2026-01-01T00:00:00Z	2026-01-01T00:00:00Z"
       exit 0;;
   esac
 fi
@@ -513,7 +523,7 @@ STUB2
       printf 'FAIL %-20s stub NOT reached (no .head.ref / .head.sha call logged) — vacuous arm\n' "$lbl"; fails=$((fails+1))
     fi
     # A refusal must never carry a count it did not measure.
-    case "$o" in *0/5*) printf 'FAIL %-20s the string 0/5 appears in a refusal\n' "$lbl"; fails=$((fails+1));; esac
+    case "$o" in *0/8*) printf 'FAIL %-20s the string 0/8 appears in a refusal\n' "$lbl"; fails=$((fails+1));; esac
     STALE_TAIL="$l"
   }
   if _stale_fixture; then
@@ -550,7 +560,7 @@ STUB2
     _selfheal_arm() {
       local o r l ctr log want lbl="self-heal continues"
       ctr="$d/ctr.sh"; log="$d/log.sh"; : > "$ctr"; : > "$log"
-      want="MERGEABLE: 5/5 required green on ${REALSHA:0:10}"
+      want="MERGEABLE: 8/8 required green on ${REALSHA:0:10}"
       o=$( cd "$d/cwd" && PATH="$d/bin2:$PATH" GH_REPO="" \
            GH_STUB_LOG="$log" GH_STUB_CTR="$ctr" GH_STUB_BRANCH=stale-branch \
            GH_STUB_GQL_SHA=bbbbbbbbbb11112222333344445555666677778888 \
@@ -640,7 +650,7 @@ STUB2
     _refspec_arm() {
       local o r l log want lbl="fetch creates ref" ref
       log="$d/log.rs"; : > "$log"
-      want="MERGEABLE: 5/5 required green on ${REALSHA:0:10}"
+      want="MERGEABLE: 8/8 required green on ${REALSHA:0:10}"
       # Fixture: origin with NO default fetch refspec, and NO tracking ref of its own.
       rm -rf "$d/cwdnr"; git init -q "$d/cwdnr" >/dev/null 2>&1
       git -C "$d/cwdnr" remote add origin "$d/bare.git" >/dev/null 2>&1
@@ -685,7 +695,7 @@ STUB2
     _force_arm() {
       local o r l log want lbl="forced refspec" pre post
       log="$d/log.ff"; : > "$log"
-      want="MERGEABLE: 5/5 required green on ${REALSHA:0:10}"
+      want="MERGEABLE: 8/8 required green on ${REALSHA:0:10}"
       if [ -z "${OTHERSHA:-}" ] || [ "$OTHERSHA" = "$REALSHA" ]; then
         printf 'FAIL %-20s no second branch to rewind from — arm 13 cannot build a non-ff update\n' "$lbl"; fails=$((fails+1)); return
       fi
@@ -850,7 +860,7 @@ fi
 # never confuse "the owner said no" with "CI is not finished": the first is NEVER retried, the
 # second always is.
 #   0  a VERDICT was measured: MERGEABLE / NOT YET / CONFLICTING. Note that RED CHECKS are exit 0
-#      -- a measured 4/5 is a verdict, and it is re-read as CI finishes.
+#      -- a measured 7/8 is a verdict, and it is re-read as CI finishes.
 #   3  CANNOT READ / HEAD-READ-FAILED / STALE-PR-OBJECT -- an INPUT was unreadable. Re-run.
 #   4  HELD -- a human said no. Distinct from BOTH of the above. Never retried, never waited out;
 #      the label has to come off (and for owner-hold, only the owner takes it off) first.
@@ -942,7 +952,7 @@ REQ=$(printf '%s\n' "$REQ_NAMES" | sed 's/[][\.*^$+?(){}|]/\\&/g' | paste -sd'|'
 REQ_COUNT=$(printf '%s\n' "$REQ_NAMES" | grep -c .)
 # READ THE HEAD SHA, AND REFUSE IF IT CANNOT BE READ (lead-silent, 2026-09-02).
 # `gh pr view --json` goes over GraphQL, which has its OWN per-user limit that empties long
-# before REST does — `gh api rate_limit` can report graphql 5000/5000 remaining while every
+# before REST does — `gh api rate_limit` can report graphql 5000/8000 remaining while every
 # gh pr view returns "API rate limit already exceeded for user ID". When that happened, SHA
 # went EMPTY, the check-runs URL became .../commits//check-runs and 404'd, RUNS was empty, and
 # this script printed "NOT YET: 0/4 required green on " AND EXITED 0. A failed read was
@@ -1011,15 +1021,15 @@ if ! RUNS=$(gh api "repos/$REPO/commits/$SHA/check-runs?per_page=100" --paginate
   exit 3
 fi
 # A head with ZERO check runs is also not a verdict: CI has not started, or the read was empty
-# for a reason we cannot see. Saying "0/5" there is the same lie in a quieter voice.
+# for a reason we cannot see. Saying "0/8" there is the same lie in a quieter voice.
 if [ -z "$RUNS" ]; then
   echo "CANNOT READ: $REPO@${SHA:0:10} has NO check runs at all — CI has not started, or the read came back empty. This is NOT a verdict, and NOT a count of zero green."
   exit 3
 fi
 
 # ------------- HOW OLD IS THIS VERDICT, AND HOW FAR HAS THE BASE MOVED UNDER IT? (2026-09-20) --
-# A 5/5 is a SNAPSHOT of the check runs on ONE head. It says nothing about WHEN those runs
-# concluded or how many commits landed on the base underneath them, and "5/5 that is a day old on
+# A 8/8 is a SNAPSHOT of the check runs on ONE head. It says nothing about WHEN those runs
+# concluded or how many commits landed on the base underneath them, and "8/8 that is a day old on
 # a head five commits behind main" is exactly the shape that merges something nobody's CI ever
 # evaluated (measured on #19458 and #19505, both 5 behind). Every lead re-derived both numbers by
 # hand before every merge; the instrument that produced the verdict is where they belong.
@@ -1088,7 +1098,7 @@ printf '%s\n' "$RUNS" | awk -F'\t' '$3=="failure"{print $1}' \
   | sed 's/^/  OTHER RED JOB ON THIS HEAD — NOT NECESSARILY THE CAUSE of any required red. A required aggregate refuses only on a job in ITS OWN workflow needs; to find the real cause read the aggregator job log for "NOT IN THE ALLOW-SET: <job>". Job: /'
 
 # ABSENT vs FAILED: a required context with NO check run on this head (its dispatcher was cancelled, or the run
-# was evicted) reads as "4/5" exactly like a failing one, and needs the OPPOSITE remedy (re-fire the dispatcher /
+# was evicted) reads as "7/8" exactly like a failing one, and needs the OPPOSITE remedy (re-fire the dispatcher /
 # update-branch, not fix the code). Name the absent ones explicitly, before the verdict.
 ABSENT=$(printf '%s\n' "$REQ_NAMES" | while read -r ctx; do printf '%s\n' "$RUNS" | grep -qF "$ctx	" || printf '%s; ' "$ctx"; done)
 # An aggregator's check run is not created until its run is scheduled, so "no check run yet" on a head whose

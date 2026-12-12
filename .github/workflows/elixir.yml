@@ -1049,7 +1049,7 @@ jobs:
       # 2.3 s wall for 33/33 arms and stranded-worktree-report.sh --selftest is
       # 1.0 s for 49, against this job's 2m35s average. Both are hermetic —
       # fixture trees and a fake `gh` on PATH, no network, no token.
-      - name: pr-required.sh self-test (38 arms) — scripts/ copy
+      - name: pr-required.sh self-test (43 arms) — scripts/ copy
         if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
         run: bash scripts/run-instrument.sh pr-required-selftest -- bash scripts/pr-required.sh --selftest
 
@@ -1057,7 +1057,7 @@ jobs:
       # copies, so running EITHER already reds on divergence — but a reader of
       # this file should not have to derive that, and a future edit that drops
       # the arm would silently un-cover this path.
-      - name: pr-required.sh self-test (38 arms) — .claude/skills mirror
+      - name: pr-required.sh self-test (43 arms) — .claude/skills mirror
         if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
         run: bash scripts/run-instrument.sh pr-required-mirror-selftest -- bash .claude/skills/orchestrate-tasks/helpers/pr-required.sh --selftest
 
