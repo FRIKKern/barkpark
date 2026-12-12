@@ -1682,7 +1682,7 @@ jobs:
     # a row here (a harness that would never fire) reds, and so does a row here
     # that names a path the workflow does not even trigger on.
     name: Dispatch (shell-harness paths)
-    runs-on: ${{ vars.BARKPARK_LINUX_RUNNER == 'colima' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted","linux","ARM64","studio-linux"]') || 'ubuntu-latest' }}
+    runs-on: ${{ vars.BARKPARK_NIGHT_RUNNER == 'bp-night' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted","bp-night"]') || vars.BARKPARK_LINUX_RUNNER == 'colima' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted","linux","ARM64","studio-linux"]') || 'ubuntu-latest' }}
     timeout-minutes: 10
     outputs:
       # THE TWO OUTPUTS THE COLLAPSE ADDED. `matrix` is the leg list the
@@ -1903,6 +1903,13 @@ jobs:
       # old shape: 53 independent jobs never cancelled one another, and a
       # cancelled harness reports nothing and reads as "did not run".
       fail-fast: false
+      # At most 6 legs hold a hosted runner at once (gh-36565). A broad diff
+      # selects all ~53 legs, and on 2026-12-11 eight runs started 57 jobs each,
+      # taking runners that other repos' jobs were queued for. Most legs finish
+      # in 1-5 minutes, so packing that day's 39 runs into 6 slots added at most
+      # 1.2 minutes to a run. The cap holds legs back and cancels nothing, so
+      # every selected leg still renders its name.
+      max-parallel: 6
       matrix:
         leg: ${{ fromJSON(needs.changes.outputs.matrix) }}
     runs-on: ubuntu-latest

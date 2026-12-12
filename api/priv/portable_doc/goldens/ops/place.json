@@ -1,0 +1,184 @@
+{
+  "after": {
+    "blocks": [
+      {
+        "blocks": [
+          {
+            "id": "kiln-heading",
+            "level": 2,
+            "text": "Kiln shelf samples",
+            "type": "heading"
+          },
+          {
+            "content": [
+              {
+                "type": "text",
+                "value": "Two clay tiles cooled on the shelf."
+              }
+            ],
+            "id": "kiln-copy",
+            "type": "paragraph"
+          }
+        ],
+        "id": "derived",
+        "layout": {
+          "frames": {
+            "compact": {
+              "cols": 4,
+              "places": {
+                "kiln-copy": {
+                  "area": [
+                    2,
+                    1,
+                    4,
+                    5
+                  ],
+                  "z": 1
+                },
+                "kiln-heading": {
+                  "area": [
+                    1,
+                    1,
+                    2,
+                    5
+                  ],
+                  "z": 0
+                }
+              }
+            },
+            "wide": {
+              "cols": 12,
+              "places": {
+                "kiln-copy": {
+                  "area": [
+                    2,
+                    1,
+                    4,
+                    13
+                  ],
+                  "z": 0
+                },
+                "kiln-heading": {
+                  "area": [
+                    1,
+                    1,
+                    2,
+                    13
+                  ],
+                  "z": 0
+                }
+              },
+              "ref": true
+            }
+          },
+          "grid": {
+            "gap": "sm",
+            "row": "md"
+          },
+          "mode": "place"
+        },
+        "type": "section"
+      }
+    ],
+    "title": "Kiln shelf",
+    "version": 1
+  },
+  "before": {
+    "blocks": [
+      {
+        "blocks": [
+          {
+            "id": "kiln-heading",
+            "level": 2,
+            "text": "Kiln shelf samples",
+            "type": "heading"
+          },
+          {
+            "content": [
+              {
+                "type": "text",
+                "value": "Two clay tiles cooled on the shelf."
+              }
+            ],
+            "id": "kiln-copy",
+            "type": "paragraph"
+          }
+        ],
+        "id": "derived",
+        "layout": {
+          "frames": {
+            "compact": {
+              "cols": 4
+            },
+            "wide": {
+              "cols": 12,
+              "places": {
+                "kiln-copy": {
+                  "area": [
+                    2,
+                    1,
+                    4,
+                    13
+                  ],
+                  "z": 0
+                },
+                "kiln-heading": {
+                  "area": [
+                    1,
+                    1,
+                    2,
+                    13
+                  ],
+                  "z": 0
+                }
+              },
+              "ref": true
+            }
+          },
+          "grid": {
+            "gap": "sm",
+            "row": "md"
+          },
+          "mode": "place"
+        },
+        "type": "section"
+      }
+    ],
+    "title": "Kiln shelf",
+    "version": 1
+  },
+  "op": {
+    "area": [
+      2,
+      1,
+      4,
+      5
+    ],
+    "derived": {
+      "kiln-copy": {
+        "area": [
+          2,
+          1,
+          3,
+          5
+        ],
+        "z": 0
+      },
+      "kiln-heading": {
+        "area": [
+          1,
+          1,
+          2,
+          5
+        ],
+        "z": 0
+      }
+    },
+    "frame": "compact",
+    "id": "kiln-copy",
+    "ifRev": "7",
+    "op": "place",
+    "section": "derived",
+    "z": 1
+  }
+}

@@ -126,6 +126,10 @@ jobs:
     strategy:
       # One red group must not cancel the others: the closing check names every red group.
       fail-fast: false
+      # At most 4 groups hold a hosted runner at once (gh-36565). A full run
+      # fans out to 10-14 groups. On 2026-12-11's runs, packing every group into
+      # 4 slots added about 2 minutes to the one run that had more than 4.
+      max-parallel: 4
       matrix:
         include: ${{ fromJSON(needs.barkui-plan.outputs.groups) }}
     defaults:

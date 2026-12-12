@@ -327,10 +327,14 @@ export function parsePlugRouter(text, file) {
   return routes;
 }
 
+// Plugin route tuples live in the built-in plugins under api/lib and in the
+// bundled plugins under api/priv/plugins/<name>/lib (Barkifact's /a/:id).
+const PLUGIN_SRC_RE = /^api\/(?:lib\/barkpark\/plugins\/|priv\/plugins\/[^/]+\/lib\/).*\.ex$/;
+
 export function loadRoutes(repo) {
   const pluginPaths = [];
   for (const f of repo.files) {
-    if (!/^api\/lib\/barkpark\/plugins\/.*\.ex$/.test(f)) continue;
+    if (!PLUGIN_SRC_RE.test(f)) continue;
     const t = repo.read(f) || "";
     const lines = t.split("\n");
     for (let i = 0; i < lines.length; i++) {

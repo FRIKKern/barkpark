@@ -1,0 +1,50 @@
+{
+  "version": 1,
+  "title": "Salt flats",
+  "blocks": [
+    {
+      "id": "plate-scene",
+      "type": "section",
+      "layout": {
+        "mode": "place",
+        "grid": { "row": "md", "gap": "sm" },
+        "frames": {
+          "wide": {
+            "cols": 12,
+            "ref": true,
+            "places": {
+              "title-plate": { "area": [3, 2, 5, 8], "z": 1 },
+              "salt-figure": { "area": [1, 1, 7, 13], "z": 0 }
+            }
+          }
+        }
+      },
+      "blocks": [
+        {
+          "id": "title-plate",
+          "type": "section",
+          "variant": "framed",
+          "blocks": [
+            {
+              "id": "plate-heading",
+              "type": "heading",
+              "level": 2,
+              "text": "Across the salt flats"
+            }
+          ]
+        },
+        {
+          "id": "salt-figure",
+          "type": "figure",
+          "caption": "Salt fans across the basin.",
+          "child": {
+            "id": "salt-figure-image",
+            "type": "image",
+            "src": "https://example.com/salt-figure-image.png",
+            "alt": "White salt across a dry basin"
+          }
+        }
+      ]
+    }
+  ]
+}

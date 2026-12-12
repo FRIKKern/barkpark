@@ -43,6 +43,8 @@ defmodule Barkpark.Groq.VirtualAssetListTest do
     json |> IO.iodata_to_binary() |> Jason.decode!()
   end
 
+  # Plugins-off: the media plugin's upload hook creates the mediaAsset companion document
+  @tag :requires_plugins
   test "a typed query lists images and files", %{image: image, text: text, token: token} do
     image_id = "image-#{image.sha1}-3x2-png"
     file_id = "file-#{text.sha1}-txt"

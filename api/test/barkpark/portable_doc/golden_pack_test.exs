@@ -20,6 +20,16 @@ defmodule Barkpark.PortableDoc.GoldenPackTest do
              lib/mix/tasks/barkpark.portable_doc.gen_pd_parity.ex
              lib/mix/tasks/barkpark.portable_doc.gen_pd_parity.limits.ex
              lib/mix/tasks/barkpark.portable_doc.gen_pd_parity.pack.ex
+             test/fixtures/portable_doc/place/01-hero.json
+             test/fixtures/portable_doc/place/02-text-image.json
+             test/fixtures/portable_doc/place/03-cards.json
+             test/fixtures/portable_doc/place/04-actions.json
+             test/fixtures/portable_doc/place/05-plate.json
+             test/fixtures/portable_doc/place/06-pinned.json
+             test/fixtures/portable_doc/place/07-derived.json
+             test/fixtures/portable_doc/place/08-relations.json
+             test/fixtures/portable_doc/place/09-focal.json
+             test/fixtures/portable_doc/place/10-nested.json
              test/support/fixtures/from-markdown.json
              test/support/fixtures/nested-list-carriers.json
              test/support/fixtures/portable-doc-limits.json)
@@ -93,7 +103,8 @@ defmodule Barkpark.PortableDoc.GoldenPackTest do
     assert count.("locales/") == locales
     assert count.("pages/") == 2 * locales
     assert count.("i18n/") == locales
-    assert count.("ops/") == 9
+    assert count.("ops/") == 14
+    assert count.("place/") == 10
     assert count.("from-markdown/") == 14
 
     for path <- ~w(stamp.json fragments.json email.html css/paper-surface.css css/code-tokens.css

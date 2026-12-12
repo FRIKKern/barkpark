@@ -2076,6 +2076,63 @@
         "x-barkpark-scope": "scoped_read"
       }
     },
+    "/v1/auth/login-links": {
+      "post": {
+        "operationId": "auth.login-link",
+        "parameters": [],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Document"
+              }
+            }
+          },
+          "description": "Request body fields: email.",
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Document"
+                }
+              }
+            },
+            "description": "Mutation applied."
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "412": {
+            "$ref": "#/components/responses/PreconditionFailed"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationFailed"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "Platform operator only: mint a one-time sign-in link for an account, to hand over on a box without mail. Single-use; expires in 15 minutes.",
+        "tags": [
+          "auth"
+        ],
+        "x-barkpark-scope": "admin"
+      }
+    },
     "/w/{workspace_slug}/p/{project_slug}/v1/media/{dataset}/search": {
       "get": {
         "operationId": "media.search.scoped",
@@ -8805,7 +8862,7 @@
               }
             }
           },
-          "description": "Request body fields: email, role, bind_on_sso.",
+          "description": "Request body fields: email, role, bind_on_sso, keep_password.",
           "required": true
         },
         "responses": {
@@ -24518,6 +24575,15 @@
             "schema": {
               "type": "integer"
             }
+          },
+          {
+            "description": "Only the revisions after this _rev or revision id, oldest first, with content (offline sync). Not with offset; page on with next_since_rev.",
+            "in": "query",
+            "name": "sinceRev",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -27665,6 +27731,15 @@
             "required": false,
             "schema": {
               "type": "integer"
+            }
+          },
+          {
+            "description": "Only the revisions after this _rev or revision id, oldest first, with content (offline sync). Not with offset; page on with next_since_rev.",
+            "in": "query",
+            "name": "sinceRev",
+            "required": false,
+            "schema": {
+              "type": "string"
             }
           }
         ],
