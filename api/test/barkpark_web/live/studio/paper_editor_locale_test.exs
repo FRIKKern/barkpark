@@ -86,6 +86,8 @@ defmodule BarkparkWeb.Studio.PaperEditorLocaleTest do
     html
   end
 
+  # Plugins-off: the bulldocs plugin owns the paper editor
+  @tag :requires_plugins
   test "the nb-NO paper editor chrome is Norwegian", %{conn: conn, ws: ws, proj: proj} do
     html = editor_html(conn, ws, proj)
 
@@ -183,6 +185,8 @@ defmodule BarkparkWeb.Studio.PaperEditorLocaleTest do
     value
   end
 
+  # Plugins-off: the bulldocs plugin owns the paper editor
+  @tag :requires_plugins
   test "an English workspace keeps the English paper editor chrome", %{
     conn: conn,
     ws: ws,

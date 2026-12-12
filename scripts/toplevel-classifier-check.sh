@@ -119,7 +119,6 @@ SELF_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 registry() {
   # MUT-EMPTY
   cat <<'REGISTRY'
-.air.toml none air live-reload config for the local Go loop
 .barkpark.json none bp repo context pin (server = the guerrilla ledger); read at runtime by bp, and Go tests of the saved-config layer t.Chdir away from it
 .claude none agent harness config, workflows and worktree scaffolding
 .codex none codex agent skills and epic-cycle scripts
@@ -133,7 +132,6 @@ registry() {
 .gitignore none git ignore rules
 .go-format-drift-ceiling none the go-format ratchet baseline
 .mcp.json none MCP server registration for agents
-.omx none omx tooling config
 .tool-versions none the asdf production toolchain pin; toolchain-drift-check reads it
 AGENTS.md elixir agent-facing router; the Elixir suite reads it
 CHANGELOG.md none release notes

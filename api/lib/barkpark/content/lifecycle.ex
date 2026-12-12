@@ -56,7 +56,7 @@ defmodule Barkpark.Content.Lifecycle do
 
   alias Barkpark.Content.Papers.{BlockOps, SlugOwner}
   alias Barkpark.Content.Validation.ApiPublish
-  alias Barkpark.Content.Writer.CreateDestination
+  alias Barkpark.Content.Writer.{CollectionShare, CreateDestination}
   alias Barkpark.PortableDoc.Projection
 
   # TIMED: the publish/lifecycle hot path had ZERO telemetry, so "what is p95 of
@@ -100,6 +100,56 @@ defmodule Barkpark.Content.Lifecycle do
 
   @doc false
   def write_and_publish(id, type, dataset, opts, build) do
+    publish_atomically(fn ->
+      with {:ok, {workspace_id, _}} <- WriteScope.resolve_write_scope(opts),
+           :ok <- InsertOnly.lock!(DraftId.published_id(id), dataset, workspace_id),
+           {:ok, %Document{} = built} <- build.(),
+           {:ok, published} <-
+             publish_built_draft(
+               %{built | id: nil},
+               type,
+               dataset,
+               [implicit_patch: true] ++ opts
+             ) do
+        case opts[:in_txn_after_publish] do
+          nil ->
+            {:ok, published}
+
+          callback ->
+            case callback.(published) do
+              {:error, reason} -> Repo.rollback(reason)
+              _ -> {:ok, published}
+            end
+        end
+      end
+    end)
+  end
+
+  @doc """
+  Write a draft with `save` (it returns `{:ok, %Document{}}`, the stored
+  draft) and publish it in the same transaction, with every publish gate,
+  the draft-only seat gate included. A refused publish rolls the draft write
+  back, so no draft is left behind. The Desk's save of a live-edit type
+  (`Content.LiveEdit.write/4`, gh-27014) writes through here.
+  """
+  @spec save_and_publish(String.t(), String.t(), keyword(), (-> {:ok, Document.t()} | term())) ::
+          {:ok, Document.t()} | {:error, term()} | term()
+  def save_and_publish(type, dataset, opts, save) do
+    publish_atomically(fn ->
+      with {:ok, %Document{} = draft} <- save.() do
+        publish_document(
+          DraftId.published_id(draft.doc_id),
+          type,
+          dataset,
+          [implicit_patch: true] ++ opts
+        )
+      end
+    end)
+  end
+
+  # One transaction around a write that ends in a publish: after-hooks,
+  # broadcasts and audit rows go out on commit only.
+  defp publish_atomically(inner) do
     Door.admit(fn ->
       # Broadcast.write_atomically/1 leaves rollback to the caller when it joins a transaction.
       nested? = Repo.in_transaction?()
@@ -108,28 +158,7 @@ defmodule Barkpark.Content.Lifecycle do
       try do
         WriteScope.with_deferred_after_hooks(fn ->
           Broadcast.write_atomically(fn ->
-            result =
-              with {:ok, {workspace_id, _}} <- WriteScope.resolve_write_scope(opts),
-                   :ok <- InsertOnly.lock!(DraftId.published_id(id), dataset, workspace_id),
-                   {:ok, %Document{} = built} <- build.(),
-                   {:ok, published} <-
-                     publish_built_draft(
-                       %{built | id: nil},
-                       type,
-                       dataset,
-                       [implicit_patch: true] ++ opts
-                     ) do
-                case opts[:in_txn_after_publish] do
-                  nil ->
-                    {:ok, published}
-
-                  callback ->
-                    case callback.(published) do
-                      {:error, reason} -> Repo.rollback(reason)
-                      _ -> {:ok, published}
-                    end
-                end
-              end
+            result = inner.()
 
             case result do
               {:ok, _} ->
@@ -1183,6 +1212,9 @@ defmodule Barkpark.Content.Lifecycle do
   existing `drafts.<id>` is kept exactly as it is, so unpublished draft edits
   survive. Only when no draft exists is one created from the published content.
 
+  A live-edit type's documents are never unpublished: they have no draft to
+  fall back to (`Content.LiveEdit`, 409 `halted`).
+
   Strong references block unpublish. Pass `force: true` to override the
   check and record an audit event.
 
@@ -1191,7 +1223,8 @@ defmodule Barkpark.Content.Lifecycle do
   """
   def unpublish_document(published_doc_id, type, dataset, opts \\ []) do
     with :ok <- Writer.refuse_repeated_draft_prefix(published_doc_id),
-         :ok <- ensure_may_publish(opts) do
+         :ok <- ensure_may_publish(opts),
+         :ok <- Barkpark.Content.LiveEdit.check_unpublish(type, dataset, opts) do
       span_write(:unpublish, opts, fn ->
         do_unpublish_document(published_doc_id, type, dataset, opts)
       end)
@@ -1302,7 +1335,9 @@ defmodule Barkpark.Content.Lifecycle do
                       # Rev-fenced: a concurrent write to the published row since
                       # the read above surfaces a rev_mismatch (412); a vanished
                       # row resolves to {:error, :not_found} (prior semantics).
-                      with :ok <- fenced_delete(pub),
+                      # A media folder's share link goes off first (#36425).
+                      with {:ok, draft} <- CollectionShare.turn_off_at_unpublish(draft),
+                           :ok <- fenced_delete(pub),
                            :ok <-
                              ReferenceIntegrity.audit_override(
                                "unpublish",

@@ -609,7 +609,7 @@ jobs:
     name: Console client unit harness
     needs: changes
     if: needs.changes.outputs.console == 'true'
-    runs-on: ${{ vars.BARKPARK_LINUX_RUNNER_HEAVY == 'colima' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted","linux","ARM64","studio-linux"]') || 'ubuntu-latest' }}
+    runs-on: ${{ vars.BARKPARK_NIGHT_RUNNER == 'bp-night' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted","bp-night"]') || vars.BARKPARK_LINUX_RUNNER_HEAVY == 'colima' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted","linux","ARM64","studio-linux"]') || 'ubuntu-latest' }}
     env:
       LANG: C.UTF-8
       LC_ALL: C.UTF-8
@@ -1022,6 +1022,11 @@ jobs:
       # the accepted trade-off are recorded once, beside the seal-predicate pin
       # below (task-4f9e0ad4b9b02bac); every pin in this file follows it.
       - name: Run console harness (1554-test EXACT pin, never bare `node --test`)
+        # TMPDIR: on macOS the default /var/folders path is a symlink, and a
+        # selftest that runs a copy of its script from os.tmpdir() reads itself as
+        # "not main" and never runs. runner.temp is a real path on every runner.
+        env:
+          TMPDIR: ${{ runner.temp }}
         run: |
           set -euo pipefail
           # SELF-TEST BEFORE THE MEASUREMENT — the shape the TDZ guard in this
@@ -1226,6 +1231,10 @@ jobs:
       # Proven able to lose: run with origin/main's copy of the test file and the
       # log carries 2 calls to guerrilla.barkpark.cloud; on this tree it is 0.
       - name: Seal predicate tests (no network — recorded, not asserted in prose)
+        # TMPDIR: the suite spawns __app.test.mjs (the CCH-D1 guard), whose mirror
+        # tests hit the same macOS /var/folders symlink as the step above.
+        env:
+          TMPDIR: ${{ runner.temp }}
         run: |
           set -euo pipefail
           shim="$(mktemp -d)"

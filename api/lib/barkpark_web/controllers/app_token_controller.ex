@@ -52,7 +52,10 @@ defmodule BarkparkWeb.AppTokenController do
   alias Barkpark.Tenancy.Auth, as: TenancyAuth
   alias BarkparkWeb.ErrorResponse
 
-  @app_token_permissions ~w(read write chat)
+  # `publish` (gh-36046) may be asked for; the default set stays draft-only
+  # until the Cloud proxy asks for it by name.
+  @app_token_permissions ~w(read write publish chat)
+  @app_token_default_permissions ~w(read write chat)
   @app_token_prefix "bpapp_"
 
   # D7 sibling bucket on the instance side: `{:app_token_revoke, ip}`, 10/min —
@@ -75,8 +78,9 @@ defmodule BarkparkWeb.AppTokenController do
       mints only for a user who already holds an owner/admin/member seat there;
       anyone else gets the same 422 as an unknown workspace, and nothing is
       created.
-    * `permissions` defaults to `#{inspect(@app_token_permissions)}` and must be
-      a non-empty subset of it — `admin` is unmintable here by construction.
+    * `permissions` defaults to `#{inspect(@app_token_default_permissions)}`
+      and must be a non-empty subset of `#{inspect(@app_token_permissions)}`
+      — `admin` is unmintable here by construction.
     * `dataset` defaults to `"production"`; `label` to `"app:" <> email`.
 
   201 → `{"token": raw, "workspace_id": ..., "permissions": [...],
@@ -640,7 +644,7 @@ defmodule BarkparkWeb.AppTokenController do
   end
 
   defp fetch_permissions(%{"permissions" => _}), do: {:error, :invalid_permissions}
-  defp fetch_permissions(_), do: {:ok, @app_token_permissions}
+  defp fetch_permissions(_), do: {:ok, @app_token_default_permissions}
 
   # `workspace` accepts a slug (the Cloud proxy sends its stored bootstrap
   # workspace slug) or an id; absent/null falls back to the Default Workspace.

@@ -12,6 +12,7 @@ import {
   CAPPED,
   asList,
   headingLevel,
+  isBlankParagraphBlock,
   isMap,
   itemInlines,
   paragraphInline,
@@ -54,11 +55,23 @@ const heading: Render = (b, ctx, key) => {
 const headingAtLevel = (level: 1 | 2 | 3): Render => (b, ctx, key) =>
   heading({ ...b, level }, ctx, key)
 
+// These bytes are the anchor scaffy's add-block-type inserts after
+// (scaffy/commands/add-block-type.scaffy, Edit 1/3). Keep them verbatim; the
+// empty-paragraph gate lives in paragraphOrNothing below.
 const paragraph: Render = (b, ctx, key) => (
   <Text key={key} style={[bodyText(ctx), { marginVertical: 6 }]}>
     {renderInlineNodes(paragraphInline(b), ctx)}
   </Text>
 )
+
+// An empty paragraph renders NOTHING: no element, no margins (#36585). It is an
+// editor scaffold, and web, email, CLI, TUI and @barkpark/react all drop it in
+// any position; the old empty <Text> painted a 6 + 6 pt gap here alone. The
+// test is isBlankParagraphBlock (isBlankParagraphRun, the mirror of
+// @barkpark/react's; model.ts), which the chat transcript shares.
+// Registered as `paragraph` in coreProseRenderers.
+const paragraphOrNothing: Render = (b, ctx, key) =>
+  isBlankParagraphBlock(b) ? null : paragraph(b, ctx, key)
 
 // Swept sibling of the heading/list content[] defect (the reference carries the
 // same note): the eyebrow read `text` alone, so the 3 live eyebrows persisted as
@@ -329,7 +342,7 @@ export const coreProseRenderers: Record<string, Render> = {
   h1: headingAtLevel(1),
   h2: headingAtLevel(2),
   h3: headingAtLevel(3),
-  paragraph,
+  paragraph: paragraphOrNothing,
   eyebrow,
   byline,
   'pre-gate-badge': preGateBadge,

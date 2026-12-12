@@ -91,6 +91,8 @@ defmodule BarkparkWeb.Studio.StructurePaneLocaleTest do
     |> Enum.map(&String.trim/1)
   end
 
+  # Plugins-off: the bulldocs, sheets, tasks and onixedit plugins contribute these panes and type words
+  @tag :requires_plugins
   test "a Norwegian Studio's structure pane reads Norwegian", %{conn: conn, ws: ws, proj: proj} do
     assert pane_labels(conn, ws, proj) == [
              "Papers",
@@ -104,6 +106,8 @@ defmodule BarkparkWeb.Studio.StructurePaneLocaleTest do
            ]
   end
 
+  # Plugins-off: the bulldocs, sheets, tasks and onixedit plugins contribute these panes and type words
+  @tag :requires_plugins
   test "an English Studio's structure pane reads as before", %{conn: conn, ws: ws, proj: proj} do
     {:ok, ws} = Tenancy.set_workspace_locale(ws, "en")
 
@@ -121,6 +125,8 @@ defmodule BarkparkWeb.Studio.StructurePaneLocaleTest do
 
   # task-7b0c9b8ae4ac6f79: the list pane names the type by what its author
   # called it, and a plugin-owned type by a Norwegian word of its own.
+  # Plugins-off: the bulldocs, sheets, tasks and onixedit plugins contribute these panes and type words
+  @tag :requires_plugins
   test "a Norwegian list pane names its type by title or by its own word", %{
     conn: conn,
     ws: ws,
@@ -160,6 +166,8 @@ defmodule BarkparkWeb.Studio.StructurePaneLocaleTest do
   # leaves out a plugin's SHARED schema row outside the Default workspace, so
   # its pickers read the raw id ("paper", "sheet"). This workspace registers no
   # sheet or task schema of its own; their words are on the shell anyway.
+  # Plugins-off: the bulldocs, sheets, tasks and onixedit plugins contribute these panes and type words
+  @tag :requires_plugins
   test "the shell's type words include every plugin type, registered here or not", %{
     conn: conn,
     ws: ws,

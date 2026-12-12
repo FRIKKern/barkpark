@@ -6,8 +6,6 @@
   <img alt="The button's section of the BarkUI showroom: every state, with its proof lights" src="docs/images/showroom-light.png">
 </picture>
 
-<sub>The showroom pictures are pending a retake (task-ab8cf7d42c1e9ca9).</sub>
-
 **One look for every Barkpark app.** BarkUI is meant to draw the parts our apps are made of, from buttons to page trees, and every block of a PortableDoc document, in one set of skins. What stands today: the sheet of skins, the parts the showroom lists, and the showroom check that proves each one. What is not built yet reads as planned, with no dates. It lives in Barkpark for now as the private package `@barkpark/barkui`.
 
 ## Vision
@@ -64,7 +62,7 @@ Read from the sheet and pnpm-workspace.yaml. Last changed on 2026-12-10.
 |---|---|
 | ![The button in the ember skin, dark](docs/images/showroom-ember-dark.png) | ![The button in the fjord skin, light](docs/images/showroom-fjord-light.png) |
 
-[Pressed soft fills in every skin, scheme and surface](docs/images/pressed-soft.png). To retake the swatches from the built sheet, run `pnpm run shots docs/images --pressed-soft` after building the showroom.
+[Pressed soft fills in every skin, scheme and surface](docs/images/pressed-soft.png). `node build/pictures.mjs` retakes them with the other pictures; `pnpm run shots docs/images --pressed-soft` retakes them alone after building the showroom.
 
 ## Where things live (one fact, one home)
 
@@ -80,6 +78,7 @@ Read from the sheet and pnpm-workspace.yaml. Last changed on 2026-12-10.
 | The name table: today's colour slots to `--ui-*` and `--bark-*` | [`design/emit/barkui.mjs`](../../../design/emit/barkui.mjs), with its surfaces and states beside it |
 | The sheet (generated; never edited) | [`api/priv/barkui/tokens.css`](../../../api/priv/barkui/tokens.css) |
 | Base styles and the one focus ring | [`css/base.css`](css/base.css) |
+| How an app with no build step loads BarkUI: the folder, the order, the attributes | [`USING.md`](USING.md); the folder is written by [`build/dist.mjs`](build/dist.mjs), its changes in [`docs/folder-changelog.md`](docs/folder-changelog.md) |
 | The checks | [`check/`](check/) in a browser, [`tests/`](tests/) without one; in CI the fast tests by `.github/workflows/js-tests.yml`, the browser check by `.github/workflows/barkui.yml`, one job per group of parts |
 | The blocks on these pages | [`build/status.mjs`](build/status.mjs) from the files; [`build/board.mjs`](build/board.mjs) from the task board |
 | The pictures on these pages | [`build/pictures.mjs`](build/pictures.mjs), on a hosted runner by `.github/workflows/barkui-readme-capture.yml`, run by hand |
@@ -92,6 +91,7 @@ build/       the showroom page, part discovery, the page blocks, the pictures
 check/       the browser check, its selftest, the surfaces shot
 css/         base styles: the page ground, type and the one focus ring
 fonts/       the faces, self-hosted with their licences: Geist, Geist Mono, Source Serif 4
+glyphs/      the pixel glyphs, the one source of glyphs.mjs and glyphs.css in the folder for apps
 parts/       one folder per part; the build, the check and the tests find parts here
 sdk/         the four behavior families and the UI SDK asset readers
 tests/       the fast tests
@@ -107,6 +107,7 @@ Node 22 and pnpm, from the repo root.
 ```sh
 cd js && pnpm install && cd packages/barkui
 pnpm run build             # dist/showroom/index.html; opens from disk, no server
+pnpm run build:dist --zip  # dist/v1/ for an app with no build step, and its zip (USING.md)
 pnpm run check             # press every part in headless Chromium, group by group, and light the page
 pnpm test                  # the fast tests
 node build/pictures.mjs    # retake every picture these pages show (after build and check)

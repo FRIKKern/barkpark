@@ -1,0 +1,4 @@
+# Vars for scripts/run-setup-guide.sh on docs/setup/SELF-HOST-VPS.md.
+# scripts/self-host-guide-timed.sh runs the guide with this file on a fresh CI
+# runner. <host> in the guide takes the value of key host.
+host=localhost

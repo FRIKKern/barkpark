@@ -78,6 +78,13 @@ defmodule Barkpark.Content.SchemaDefinition do
     # The ids of a type's fixed set of documents (task-f4c80d82cc25b19b); nil =
     # no limit. Enforced by `Barkpark.Content.FixedDocuments`.
     field :fixed_documents, {:array, :string}
+    # Sanity's document-type keys (gh-27014). `live_edit` (`liveEdit` on the
+    # wire): every write lands on the published document, no draft
+    # (`Barkpark.Content.LiveEdit`). `deprecated`: `%{"reason" => text}`, served
+    # back so a studio can show the reason and leave the type out of "Create
+    # new"; nil = not deprecated.
+    field :live_edit, :boolean, default: false
+    field :deprecated, :map
 
     belongs_to :workspace, Barkpark.Tenancy.Workspace, type: :binary_id
     belongs_to :project, Barkpark.Tenancy.Project, type: :binary_id
@@ -99,6 +106,7 @@ defmodule Barkpark.Content.SchemaDefinition do
       attrs
       |> alias_reader_writes()
       |> Barkpark.Content.FixedDocuments.alias_key()
+      |> Barkpark.Content.LiveEdit.alias_key()
       |> normalise_rich_text_aliases(),
       [
         :name,
@@ -123,6 +131,8 @@ defmodule Barkpark.Content.SchemaDefinition do
         :prefill,
         :reader_writes,
         :fixed_documents,
+        :live_edit,
+        :deprecated,
         :workspace_id,
         :project_id,
         :dataset_id
@@ -145,6 +155,7 @@ defmodule Barkpark.Content.SchemaDefinition do
     |> validate_desk_editor()
     |> validate_reader_writes()
     |> Barkpark.Content.FixedDocuments.validate()
+    |> Barkpark.Content.LiveEdit.validate_deprecated()
     # W2 uniqueness flip: schema identity is now (name, dataset_id) — a project
     # can hold the same schema NAME in distinct datasets (e.g. "post" in
     # production + test), so the dataset_id leaf keeps them from colliding. The

@@ -44,7 +44,7 @@ defmodule BarkparkWeb.WorkspaceAdminTokenTest do
     assert token.owner_user_id == ctx.user.id
     assert token.workspace_id == ctx.ws.id
     assert token.seat_scope == "workspace_admin"
-    assert token.permissions == ~w(read write)
+    assert token.permissions == ~w(read write publish)
     assert pat["seat"] == "admin"
     assert pat["expires_at"] == DateTime.to_iso8601(token.expires_at)
     assert [%Membership{workspace_id: ws_id, role: "admin"}] = seats(token)
@@ -55,7 +55,7 @@ defmodule BarkparkWeb.WorkspaceAdminTokenTest do
     assert audit.actor_id == ctx.user.id
     assert audit.metadata["workspace_slug"] == ctx.ws.slug
     assert audit.metadata["seat_role"] == "admin"
-    assert audit.metadata["permissions"] == ~w(read write)
+    assert audit.metadata["permissions"] == ~w(read write publish)
     assert audit.metadata["expires_at"] == pat["expires_at"]
 
     legacy = ctx.mint |> Map.delete("seat") |> then(&mint_request(ctx.session, &1))
@@ -136,7 +136,6 @@ defmodule BarkparkWeb.WorkspaceAdminTokenTest do
     chat = RequireChatAccess.call(conn, [])
     assert chat.status == 403
     refute chat.assigns[:chat_scope]
-    assert get(req(raw), "/v1/chat/sessions").status == 403
 
     routes =
       Enum.filter(Router.__routes__(), fn route ->
@@ -182,8 +181,6 @@ defmodule BarkparkWeb.WorkspaceAdminTokenTest do
       {:post, "#{base}/v1/tokens/elevated", %{"label" => "elevated"}},
       {:delete, "#{base}/v1/tokens/#{token.id}", %{}},
       {:post, "#{base}/v1/tokens/#{token.id}/rotate", %{}},
-      {:post, "#{base}/v1/chat/tokens", %{}},
-      {:delete, "/w/#{ctx.ws.slug}/v1/chat-hosts/#{Ecto.UUID.generate()}", %{}},
       {:post, "/v1/access", %{"workspace" => ctx.ws.slug}},
       {:post, "/v1/access/claim", %{}},
       {:post, "/v1/auth/studio-tokens", %{"workspace" => ctx.ws.slug}},
@@ -200,6 +197,26 @@ defmodule BarkparkWeb.WorkspaceAdminTokenTest do
 
     assert TenancyAuth.membership_role(target, ctx.ws.id) == "member"
     assert TenancyAuth.membership_role(token, ctx.ws.id) == "admin"
+  end
+
+  # The chat routes of the two tests above, apart: they are mounted only while
+  # the studio_chat capability is on.
+  # Plugins-off: the studio_chat capability mounts /v1/chat and the chat hosts
+  @tag :requires_plugins
+  test "no chat route admits the token, nor lets it mint chat tokens or drop a chat host",
+       ctx do
+    {raw, _token, _} = mint!(ctx)
+    assert get(req(raw), "/v1/chat/sessions").status == 403
+
+    requests = [
+      {:post, "#{ctx.base}/v1/chat/tokens", %{}},
+      {:delete, "/w/#{ctx.ws.slug}/v1/chat-hosts/#{Ecto.UUID.generate()}", %{}}
+    ]
+
+    for {method, path, body} <- requests do
+      assert %{"error" => %{"code" => "scoped_admin_token_forbidden"}} =
+               dispatch(req(raw), @endpoint, method, path, body) |> json_response(403)
+    end
   end
 
   test "cannot dispatch a document action", ctx do
