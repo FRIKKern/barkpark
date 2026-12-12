@@ -7499,10 +7499,10 @@
       // `document.documentElement` was null and armed nothing — the click
       // listener above still swallowed the press, the watcher never fired, and
       // the queue held it until the ceiling. That is a WORSE desk than the one
-      // this fixes, and it was silent. Caught by a one-off live probe (since
-      // removed) that injected this fence ahead of the served page's own
-      // scripts and so reached the state the shipped body script never does.
-      // The retry is the whole point.
+      // this fixes, and it was silent. Caught by
+      // `scripts/studio-prejoin-live-probe.mjs --with-fix`, which injects this
+      // fence ahead of the served page's own scripts and so reaches the state
+      // the shipped body script never does. The retry is the whole point.
       function arm() {
         if (!document.documentElement) {
           document.addEventListener("readystatechange", arm, { once: true });
