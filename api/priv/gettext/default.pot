@@ -12472,8 +12472,8 @@ msgid_plural "%{count} warnings"
 msgstr[0] ""
 msgstr[1] ""
 
-#: lib/barkpark_web/components/content_preview.ex:47
 #: lib/barkpark/plugins/onixedit/web/onix_preview.ex:27
+#: lib/barkpark_web/components/content_preview.ex:47
 #, elixir-autogen, elixir-format
 msgid "1 byte"
 msgid_plural "%{count} bytes"
