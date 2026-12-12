@@ -124,7 +124,7 @@ export const GENERATED_ARTIFACT_PATTERNS = Object.freeze([
   // Each resolved from its emitter's output constant. Enumerated rather than
   // globbed because tooling/<seg>/ ALSO holds hand-authored config and
   // fixtures (blast-radius/config.json, consistency/config.json,
-  // cody/bindings.json, doc-truth/doc-refs.json) which must keep deriving L3.
+  // doc-truth/doc-refs.json) which must keep deriving L3.
   /(^|\/)tooling\/blast-radius\/(?:index|last-impact|verdict-cache)\.json$/,
   /(^|\/)tooling\/symbol-graph\/symbols\.json$/,
   /(^|\/)tooling\/map\/manifest\.json$/,
