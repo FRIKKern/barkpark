@@ -45,7 +45,10 @@ package cli
 // `tables/media_files.copy` member for the server-generated relative paths and
 // GETs each one from `<source>/media/files/<path>` into `<bundle>.blobs/`;
 // import PUTs each sidecar file back path-verbatim to
-// `<target>/api/workspaces/<slug>/media/blob/<path>`. Every blob moves ONE AT A
+// `<target>/api/workspaces/<slug>/media/blob/<path>`. Blobs with no media_files
+// row (Barkifact files) are listed in the manifest's `blobs` key and read from
+// `<source>/api/workspaces/<slug>/media/blob/<key>` (#36382); the import half
+// pushes them like any other sidecar file. Every blob moves ONE AT A
 // TIME through io.Copy — a full bundle's media set is far too large to hold in
 // RAM — and the report is honest: fetched/uploaded/failed counts, every failure
 // NAMED, and a non-zero exit whenever any blob failed while --with-blobs was
@@ -1039,6 +1042,11 @@ type mediaBlobRef struct {
 	query string
 	// maxBytes bounds a read whose size is not known (a rendition); 0 is no bound.
 	maxBytes int64
+	// workspaceBlob marks a key from the manifest's `blobs` list: bytes with
+	// no media_files row (Barkifact files, #36382). They have no delivery
+	// route, so they are read from the workspace blob route, the read twin of
+	// the push route the import half uses.
+	workspaceBlob bool
 }
 
 // assetID is the id of the asset document this file belongs to, or "" when
@@ -1121,12 +1129,26 @@ func bundleMediaIndex(bundlePath string) ([]mediaBlobRef, string, error) {
 	}
 	var head struct {
 		WorkspaceSlug string `json:"workspace_slug"`
+		Blobs         []struct {
+			Key  string `json:"key"`
+			Size *int64 `json:"size"`
+		} `json:"blobs"`
 	}
 	_ = json.Unmarshal(manifestBytes, &head)
 	workspace := strings.TrimSpace(head.WorkspaceSlug)
+	// Blobs the rows name by key with no media_files row (Barkifact files,
+	// #36382). An older bundle has no such key and lists none.
+	var keyed []mediaBlobRef
+	for _, b := range head.Blobs {
+		ref := mediaBlobRef{path: b.Key, workspaceBlob: true}
+		if b.Size != nil && *b.Size >= 0 {
+			ref.size, ref.sizeKnown = *b.Size, true
+		}
+		keyed = append(keyed, ref)
+	}
 	if len(dumpBytes) == 0 {
-		// No media member (or an empty one): honestly zero blobs.
-		return nil, workspace, nil
+		// No media member (or an empty one): no media files, only keyed blobs.
+		return keyed, workspace, nil
 	}
 	idx, err := manifestColumnIndex(manifestBytes, "media_files", "path")
 	if err != nil {
@@ -1159,7 +1181,7 @@ func bundleMediaIndex(bundlePath string) ([]mediaBlobRef, string, error) {
 			refs[i].project = slugs[byPath[refs[i].path]]
 		}
 	}
-	return refs, workspace, nil
+	return append(refs, keyed...), workspace, nil
 }
 
 // projectSlugsByID reads the bundle's projects member into id → slug.

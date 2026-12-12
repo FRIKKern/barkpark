@@ -7,6 +7,7 @@ defmodule Barkpark.Plugins.Barkifact.Store do
   alias Barkpark.Content.{Broadcast, Document, Revision, Writer}
   alias Barkpark.ManagedRuntime.WriteAdmission.Door
   alias Barkpark.Plugins.Barkifact.{Files, Input}
+  alias Barkpark.Tenancy.ScopeTeardownLock
 
   @type_name "barkifact"
   @cursor_salt "barkifact list"
@@ -51,7 +52,7 @@ defmodule Barkpark.Plugins.Barkifact.Store do
         rev: Writer.generate_rev()
       }
 
-      write(fn ->
+      write(scope, fn ->
         %Document{}
         |> Document.changeset(attrs)
         |> Ecto.Changeset.put_change(:plugin_managed, true)
@@ -69,7 +70,7 @@ defmodule Barkpark.Plugins.Barkifact.Store do
          :ok <- check_revision(doc, params["ifRev"]),
          {:ok, title, content} <- Input.document(params, doc),
          {:ok, content, refs} <- Files.store(content, scope) do
-      write(fn ->
+      write(scope, fn ->
         with {:ok, doc} <- lock_document(scope, id),
              :ok <- check_revision(doc, params["ifRev"]) do
           save_version(doc, title, content, scope)
@@ -85,7 +86,7 @@ defmodule Barkpark.Plugins.Barkifact.Store do
          {:ok, snapshot} <- published_snapshot(doc, params["toRev"]),
          {:ok, title, content} <- Input.restore(snapshot, doc),
          {:ok, content, refs} <- Files.store(content, scope) do
-      write(fn ->
+      write(scope, fn ->
         with {:ok, doc} <- lock_document(scope, id),
              :ok <- check_revision(doc, params["ifRev"]) do
           save_version(doc, title, content, scope)
@@ -102,7 +103,7 @@ defmodule Barkpark.Plugins.Barkifact.Store do
   end
 
   def confirm_delete(scope, id, if_rev, confirmation) do
-    write(fn ->
+    write(scope, fn ->
       with {:ok, doc} <- lock_document(scope, id),
            :ok <- may_delete(scope, doc),
            :ok <- check_revision(doc, if_rev),
@@ -311,7 +312,17 @@ defmodule Barkpark.Plugins.Barkifact.Store do
     )
   end
 
-  defp write(fun), do: Door.admit(fn -> Broadcast.write_atomically(fun) end)
+  # The scope lock comes first, before the write inserts anything: it keeps
+  # this write out of a running workspace or dataset teardown, whose purge
+  # hooks would otherwise miss its blobs (#36389 item 3).
+  defp write(scope, fun) do
+    Door.admit(fn ->
+      Broadcast.write_atomically(fn ->
+        ScopeTeardownLock.shared!(scope.workspace_id, scope.dataset.id)
+        fun.()
+      end)
+    end)
+  end
 
   defp limit(nil), do: {:ok, 50}
 

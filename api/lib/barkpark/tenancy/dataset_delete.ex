@@ -85,7 +85,7 @@ defmodule Barkpark.Tenancy.DatasetDelete do
   alias Barkpark.Media.WhereUsed
   alias Barkpark.OwnedTables
   alias Barkpark.Repo
-  alias Barkpark.Tenancy.{Dataset, Membership, Project, Workspace}
+  alias Barkpark.Tenancy.{Dataset, Membership, Project, ScopeTeardownLock, Workspace}
 
   @protected_slug "production"
   @contended_attempts 5
@@ -429,7 +429,10 @@ defmodule Barkpark.Tenancy.DatasetDelete do
   defp teardown(%{dataset: dataset} = target) do
     exclusive? = slug_exclusive_in_workspace?(target)
 
-    with :ok <- lock_documents(target),
+    # #36389 item 3: a Barkifact writer in flight commits before the walk, a
+    # later one waits for this transaction (`ScopeTeardownLock`).
+    with :ok <- ScopeTeardownLock.exclusive!({:dataset, dataset.id}),
+         :ok <- lock_documents(target),
          :ok <- refuse_shared_search(target),
          :ok <- refuse_referenced_media(target),
          detached = detach_foreign(target),

@@ -74,6 +74,8 @@ defmodule BarkparkWeb.WorkspaceAdminCallerCensusTest do
       {:wrapper, "TenancyAuth"},
     {"barkpark_web/controllers/media_controller.ex", :put_blob} =>
       {:refused_upstream, @global_admin},
+    {"barkpark_web/controllers/media_controller.ex", :get_blob} =>
+      {:refused_upstream, @global_admin},
     {"barkpark_web/controllers/preview_link_controller.ex", :ensure_can_list} =>
       {:refused_upstream, @roster},
     {"barkpark_web/controllers/preview_link_controller.ex", :ensure_can_mint} =>

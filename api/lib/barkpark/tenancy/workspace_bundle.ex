@@ -1379,7 +1379,12 @@ defmodule Barkpark.Tenancy.WorkspaceBundle do
         "source_workspace" => ws.slug,
         "source_dataset" => target && target.slug,
         "source_server" => Keyword.get(opts, :source_server),
-        "tables" => Enum.reverse(members)
+        "tables" => Enum.reverse(members),
+        # #36382: blobs the rows carry by key with no `media_files` row
+        # (Barkifact files). The `--with-blobs` sidecar fetches them through
+        # the workspace blob route and pushes them back after import. ALWAYS
+        # present, `[]` when there are none, for the reason `declared_loss` is.
+        "blobs" => Barkpark.Plugins.Barkifact.BundleBlobs.list(files, members)
       }
 
       Archive.pack(manifest, files, dir: dir)
