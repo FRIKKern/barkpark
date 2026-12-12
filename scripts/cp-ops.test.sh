@@ -2602,8 +2602,10 @@ fi
 #      (an id) is withheld whole; guerrilla's count on the runner's path.
 #   H11 fleet-list-cloud-admin-token-plan, run FIRST on the unwritten fleet:
 #      would-add where a write run adds, every env source byte-identical, no
-#      backup, the lock never taken, the counts equal to the write run's; and
-#      a box answering the other mode's word is unknown.
+#      backup, the lock never taken, the counts equal to the write run's; its
+#      unknown and refused rows DECLINE (exit 78, one `PLAN:` verdict line,
+#      the same line in $CP_OPS_VERDICT) where the write run exits 1; and a
+#      box answering the other mode's word is unknown and fails (exit 1).
 #   H12 the keep-own boxes (OTI_KEEP_OWN_ADMIN_IDS): plan says would-add with
 #      kept_own=<N>; the write puts Cloud's id plus the box's own recent admin
 #      ids (not stale, revoked, expired or non-admin ones) into every source;
@@ -2877,7 +2879,7 @@ oti_run_op() {
     bash "$RUNNER" "$op" < /dev/null 2>&1
 }
 oti_run() { oti_run_op fleet-list-cloud-admin-token "$@"; }
-oti_plan() { oti_run_op fleet-list-cloud-admin-token-plan; }
+oti_plan() { oti_run_op fleet-list-cloud-admin-token-plan "$@"; }
 : > "$G/log/violations"; : > "$G/log/box-stderr"
 # H11 — PLAN MODE, first, on the fleet as nothing has written it yet. Every
 # box file's mtime is set in the past, so any write, backup or temp file (even
@@ -2885,7 +2887,7 @@ oti_plan() { oti_run_op fleet-list-cloud-admin-token-plan; }
 find "$G/boxes" -exec touch -h -t 202001010000 {} + 2>/dev/null || find "$G/boxes" -exec touch -t 202001010000 {} +
 touch -t 202101010000 "$G/mtime-marker"
 osnap > "$G/snap.plan-before"
-p_rc=0; p_out=$(oti_plan) || p_rc=$?
+p_rc=0; p_out=$(oti_plan CP_OPS_VERDICT="$G/verdict") || p_rc=$?
 osnap > "$G/snap.plan-after"
 P_WANT='instance=a1 result=would-add other_admin_tokens_used_14d=2
 instance=a2 result=already-set other_admin_tokens_used_14d=1
@@ -2904,12 +2906,14 @@ instance=a14 result=already-set other_admin_tokens_used_14d=unknown
 instance=a15 result=refused:psql-failed other_admin_tokens_used_14d=unknown
 instance=guerrilla result=would-add other_admin_tokens_used_14d=1
 instances=16 would_add=4 already=2 unknown=2 refused=8 other_admin_used=4 other_admin_unknown=5 skipped=0'
-if [ "$p_rc" = 1 ] && [ "$p_out" = "$P_WANT" ]; then
-  pass "H11 plan: the 16 rows and summary, would-add where a write run adds (a1 unset in a slot layout, a6, guerrilla) and where a deploy holds the lock (a12: only a write run takes it), every other word as a write run's, exit 1"
+P_VERDICT='PLAN: refused to write: 2 rows unknown, 8 refused (of 16); would-add 4, already-set 2'
+if [ "$p_rc" = 78 ] && [ "$p_out" = "$P_WANT"$'\n'"$P_VERDICT" ] && [ "$(cat "$G/verdict")" = "$P_VERDICT" ]; then
+  pass "H11 plan: the 16 rows and summary, would-add where a write run adds (a1 unset in a slot layout, a6, guerrilla) and where a deploy holds the lock (a12: only a write run takes it), every other word as a write run's; declined: exit 78 and the one PLAN: line, also in CP_OPS_VERDICT"
 else
   fail "H11 plan on the fixture fleet: exit $p_rc, output differs"
-  diff -u <(printf '%s\n' "$P_WANT") <(printf '%s\n' "$p_out") | head -30 || true
+  diff -u <(printf '%s\n' "$P_WANT" "$P_VERDICT") <(printf '%s\n' "$p_out") | head -30 || true
 fi
+p_out=${p_out%$'\n'"$P_VERDICT"}
 p_hops=$(sort "$G/log/hops" | uniq -c | awk '{print $2 "=" $1}' | tr '\n' ' ')
 if [ "$(wc -l < "$G/log/psql-calls" | tr -d ' ')" = 13 ] && [[ "$p_hops" == *"cp=2 "* ]] && [[ "$p_hops" != *192.0.2.41* ]] \
    && [ "$(grep -c ' ssh$' "$G/log/timeout")" = 17 ] \
@@ -2936,8 +2940,13 @@ else
   fail "H11 plan: flock called on $(tr '\n' ' ' < "$G/log/flock-calls")"
 fi
 osnap > "$G/snap.before"
-g_rc=0; g_out=$(oti_run) || g_rc=$?
+g_rc=0; g_out=$(oti_run CP_OPS_VERDICT="$G/verdict") || g_rc=$?
 osnap > "$G/snap.after"
+if [ "$g_rc" = 1 ] && [ ! -s "$G/verdict" ] && ! grep -q '^PLAN:' <<< "$g_out"; then
+  pass "H11 control: the WRITE run on the same fleet still exits 1 with no verdict (a write arm never declines)"
+else
+  fail "H11 control: the write run exit $g_rc, verdict file $(wc -c < "$G/verdict" | tr -d ' ') bytes"
+fi
 if [ "$(LC_ALL=C sort "$G/log/flock-calls" 2>/dev/null | tr '\n' ' ')" = '192.0.2.31 192.0.2.42 ' ]; then
   pass "H11 control: the write run does take the lock where a lock file is (a1 free, a12 held), so the plan's 'never' measures something"
 else
@@ -3250,10 +3259,12 @@ for spec in 'psql-fail|unknown' 'garble|1' 'short|1'; do
   k_snap > "$G/snap.k-before"
   for run in oti_plan oti_run; do
     r_rc=0; r_out=$("$run") || r_rc=$?
-    if [ "$r_rc" = 1 ] && [ "$(head -n 1 <<< "$r_out")" = "instance=$held_a result=unknown other_admin_tokens_used_14d=$oth kept_own=unknown" ] \
+    # The box answered (unknown): the plan declines (78), the write fails (1).
+    r_want=1; [ "$run" = oti_run ] || r_want=78
+    if [ "$r_rc" = "$r_want" ] && [ "$(head -n 1 <<< "$r_out")" = "instance=$held_a result=unknown other_admin_tokens_used_14d=$oth kept_own=unknown" ] \
        && k_clean "$r_out" && k_snap | cmp -s - "$G/snap.k-before" \
        && [ -z "$(find "$G/boxes/192.0.2.47" -name '*.pre-operator-token-ids.*')" ]; then
-      pass "H12a $run, a keep-own box whose read is $how -> unknown, kept_own=unknown, no write, no backup, exit 1"
+      pass "H12a $run, a keep-own box whose read is $how -> unknown, kept_own=unknown, no write, no backup, exit $r_want"
     else
       fail "H12a $run, $how (exit $r_rc): $(head -n 1 <<< "$r_out")"
     fi
@@ -3825,6 +3836,10 @@ fi
 #      strict-all mode; and a control: a uuid line on remote stdout IS
 #      withheld (strict-all), where the inventory's plain mode passes it.
 #   K6 dispatch inputs are ignored: NEEDLE/UNIT/BOX_IP values change nothing.
+#   K7 DECLINED: the plan with nothing to revoke exits 78 with the verdict
+#      `PLAN: nothing to revoke (count=0)` on stdout and in $CP_OPS_VERDICT;
+#      the write arm on the same table still exits 1 with no verdict; a plan
+#      that cannot read the operator list still exits 1 with no verdict.
 KX="$WORK/rsa"
 mkdir -p "$KX/bin" "$KX/fx" "$KX/root/proc/4242" "$KX/root/opt/barkpark/api" "$KX/root/opt/barkpark/.slots"
 K_T1=1a1a1a1a-0000-4000-8000-000000000001
@@ -4033,9 +4048,12 @@ fi
 
 k_reset; k_environ ""
 k4_ok=1
-for op in guerrilla-revoke-stale-admin-plan guerrilla-revoke-stale-admin; do
+for spec in 'guerrilla-revoke-stale-admin-plan|78|PLAN: refused to write: count=3, the decision names exactly 2' \
+            'guerrilla-revoke-stale-admin|1|refused:count=3'; do
+  IFS='|' read -r op k4_rc k4_last <<< "$spec"
   k_run "$op"
-  [ "$K_RC" = 1 ] && [ "$(head -1 "$KX/out")" = count=3 ] && [ "$(tail -1 "$KX/out")" = "refused:count=3" ] \
+  [ "$K_RC" = "$k4_rc" ] && [ "$(head -1 "$KX/out")" = count=3 ] && [ "$(tail -1 "$KX/out")" = "$k4_last" ] \
+    && grep -qx 'refused:count=3' "$KX/out" \
     && ! grep -q would-revoke "$KX/out" && grep -qx 'operator_token_ids_armed=no' "$KX/out" \
     && cmp -s "$KX/fx/tokens.tsv" "$KX/tokens.before" && [ ! -e "$KX/log/app-calls" ] || k4_ok=0
 done
@@ -4044,7 +4062,7 @@ printf '%s\n' "$K_OP" > "$KX/fx/optable"
 k_run guerrilla-revoke-stale-admin-plan
 [ "$K_RC" = 0 ] && grep -qx count=2 "$KX/out" && grep -qx 'operator_list_size=1' "$KX/out" || k4_ok=0
 if [ "$k4_ok" = 1 ]; then
-  pass "K4 count=3 (operator list emptied) refuses in plan and write with no write; the operator_token_ids table excludes like the env list"
+  pass "K4 count=3 (operator list emptied) refuses with no write: the plan declines (exit 78, PLAN: verdict), the write fails (exit 1); the operator_token_ids table excludes like the env list"
 else
   fail "K4 count != 2: exit $K_RC, output: $(tr '\n' '|' < "$KX/out")"
 fi
@@ -4053,7 +4071,7 @@ k5_leak=$(k_leaks "$KX/all-out")
 k5_guard=$(grep -c 'SECRET-GUARD' "$KX/all-out" || true)
 mkdir -p "$KX/g"; cp "$KX/all-out" "$KX/g/out"; : > "$KX/g/err"
 # The real guard, lifted out of the script (inv_scan, inv_print, inv_report).
-sed -n '/^inv_scan() {/,/^}/p;/^inv_print() {/,/^}/p;/^inv_report() {/,/^}/p' "$SCRIPT" > "$KX/guard.sh"
+sed -n '/^CP_OPS_DECLINED=/p;/^cp_ops_decline() {/,/^}/p;/^inv_scan() {/,/^}/p;/^inv_print() {/,/^}/p;/^inv_report() {/,/^}/p' "$SCRIPT" > "$KX/guard.sh"
 k5_rc=0; k5_out=$(bash -c '
   set -euo pipefail
   . "$1"
@@ -4079,6 +4097,37 @@ if [ "$K_RC" = 0 ] && [ "$(cat "$KX/out")" = "$K_PLAN_WANT" ] \
   pass "K6 dispatch inputs are ignored: same plan, the ssh argv carries only the fixed role word"
 else
   fail "K6 inputs: exit $K_RC, output: $(tr '\n' '|' < "$KX/out")"
+fi
+
+# K7 — the decline contract. After K2's revoke there is nothing left to revoke.
+k_reset
+k_run guerrilla-revoke-stale-admin
+k7m=""
+[ "$K_RC" = 0 ] || k7m="$k7m setup-write-exit-$K_RC"
+echo stale > "$KX/verdict"
+k_run guerrilla-revoke-stale-admin-plan CP_OPS_VERDICT="$KX/verdict"
+K7_PLAN='count=0
+operator_token_ids_armed=yes
+operator_list_size=1
+refused:count=0
+PLAN: nothing to revoke (count=0)'
+[ "$K_RC" = 78 ] && [ "$(cat "$KX/out")" = "$K7_PLAN" ] \
+  && [ "$(cat "$KX/verdict")" = 'PLAN: nothing to revoke (count=0)' ] || k7m="$k7m plan-not-declined(exit-$K_RC)"
+echo stale > "$KX/verdict"
+k_run guerrilla-revoke-stale-admin CP_OPS_VERDICT="$KX/verdict"
+[ "$K_RC" = 1 ] && [ "$(tail -1 "$KX/out")" = "refused:count=0" ] && [ ! -s "$KX/verdict" ] \
+  && ! grep -q '^PLAN:' "$KX/out" || k7m="$k7m write-declined(exit-$K_RC)"
+# A real error: the running unit's environ is unreadable, so is the operator list.
+chmod 000 "$KX/root/proc/4242/environ"
+echo stale > "$KX/verdict"
+k_run guerrilla-revoke-stale-admin-plan CP_OPS_VERDICT="$KX/verdict"
+chmod 644 "$KX/root/proc/4242/environ"
+[ "$K_RC" = 1 ] && [ "$(tail -1 "$KX/out")" = "refused:operator-list-unreadable" ] && [ ! -s "$KX/verdict" ] \
+  && ! grep -q '^PLAN:' "$KX/out" || k7m="$k7m error-declined(exit-$K_RC:$(tail -1 "$KX/out"))"
+if [ -z "$k7m" ]; then
+  pass "K7 declined: plan with nothing to revoke -> exit 78 + 'PLAN: nothing to revoke (count=0)' (stdout and CP_OPS_VERDICT); the write arm -> exit 1, no verdict; a plan that cannot read the operator list -> exit 1, no verdict"
+else
+  fail "K7 decline contract:$k7m"
 fi
 
 if [ "$FAILS" -gt 0 ]; then

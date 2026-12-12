@@ -422,11 +422,11 @@ oti_parse() {
   if [ "$want" = 4 ]; then
     # The kept ids are the counted rows: two numbers that differ are garbled.
     [ "$k" = unknown ] || [ "$k" = "$o" ] || k=""
-    if [ "$nl" = 4 ] && [ -n "$r" ] && [ -n "$o" ] && [ -n "$k" ] && [ -n "$e" ]; then echo "$r $o $k"; else echo "unknown unknown unknown"; fi
+    if [ "$nl" = 4 ] && [ -n "$r" ] && [ -n "$o" ] && [ -n "$k" ] && [ -n "$e" ]; then echo "$r $o $k"; else echo "unknown unknown unknown"; return 1; fi
   elif [ "$nl" = 3 ] && [ -n "$r" ] && [ -n "$o" ] && [ -n "$e" ]; then
     echo "$r $o"
   else
-    echo "unknown unknown"
+    echo "unknown unknown"; return 1
   fi
 }
 # oti_hash_rpc CONTAINER ROW-EXPR — the sha256 of the admin token Cloud holds
@@ -504,7 +504,11 @@ want=$(sed -n 's/^cp-ops-box-count \([0-9][0-9]*\)$/\1/p' "$T/registry")
 # tokens used within 14 days (see 3b), read and kept on the box. A constant
 # here, never an input.
 OTI_KEEP_OWN_ADMIN_IDS="e587de28-2071-4844-82cb-8f3a35dd933b b1ed9b5d-247f-4122-98ea-f4af7f317576"
-n=0; rc=0; spent=0
+# PLAN MODE exits 78 (declined) when every hop worked and the only findings
+# are rows that are not would-add/already-set; a box answer that does not
+# parse (garbled, or the other mode's word) is a failure, exit 1. A box that
+# answers nothing (unreachable, timed out) is a finding: its row says unknown.
+n=0; rc=0; spent=0; declined=0
 while IFS=' ' read -r tag id host extra; do
   [ "$tag" = cp-ops-box ] || continue
   n=$((n + 1))
@@ -531,7 +535,9 @@ while IFS=' ' read -r tag id host extra; do
         { printf '%s\n' "$h"; oti_payload "$keep"; } | timeout -k 5 "$left" ssh -i "$KEY" -o BatchMode=yes -o ConnectTimeout=10 \
           -o StrictHostKeyChecking=accept-new -o "UserKnownHostsFile=$KNOWN" -o UpdateHostKeys=no \
           -o LogLevel=ERROR "root@$host" 'bash -c '\''IFS= read -r H || H=""; eval "$(cat)"'\'' oti-box' > "$T/answer" 2>/dev/null
-        read -r res oth kept <<< "$(oti_parse "$T/answer" "$keep")"
+        pr=0; parsed=$(oti_parse "$T/answer" "$keep") || pr=1
+        read -r res oth kept <<< "$parsed"
+        [ "$pr" = 0 ] || [ ! -s "$T/answer" ] || [ "$OTI_PLAN" != 1 ] || rc=1
         [ "$keep" = 1 ] || kept=unknown
         rm -f "$T/answer"
       fi
@@ -540,7 +546,9 @@ while IFS=' ' read -r tag id host extra; do
     fi
     h=""
   fi
-  [ "$res" = "$OTI_OK" ] || [ "$res" = already-set ] || rc=1
+  if [ "$res" != "$OTI_OK" ] && [ "$res" != already-set ]; then
+    if [ "$OTI_PLAN" = 1 ]; then declined=1; else rc=1; fi
+  fi
   if [ "$keep" = 1 ]; then
     echo "instance=$id result=$res other_admin_tokens_used_14d=$oth kept_own=$kept"
   else
@@ -553,4 +561,5 @@ if [ "$n" != "$want" ]; then
 fi
 [ "$n" -gt 0 ] || { echo "fleet-list-cloud-admin-token: NO-LIVE-INSTANCES (nothing to check)"; rc=1; }
 [ "$spent" = 0 ] || echo "fleet-list-cloud-admin-token: BUDGET-SPENT (${BUDGET}s; the rows after it print unknown)"
+[ "$rc" != 0 ] || [ "$declined" = 0 ] || rc=78
 exit "$rc"
