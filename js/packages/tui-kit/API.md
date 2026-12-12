@@ -23,7 +23,7 @@ Button.Root(frame, props, (root) => Button.Control(root, rect))
 button(frame, rect, props)      // the same, one call
 buttonSize(props): Size         // the cells it wants, for layout (planned name: Button.measure)
 ```
-- **Names** are BarkUI's (ADR 0001): `Button`, `Checkbox`, `Select`, `TextField`, … all 22. Slots carry UI SDK's names (`Trigger`, `Content`, `Item`, `Control`).
+- **Names** are BarkUI's (ADR 0001): `Button`, `Checkbox`, `Select`, `TextField`, … all 26. Slots carry UI SDK's names (`Trigger`, `Content`, `Item`, `Control`).
 - **Props** are typed per part. Shared props: `id`, `label` (for agents), `disabled`, `invalid`, `readOnly`, `required`. Today `id` is required on every part. Planned: it becomes optional, needed only when two of a part sit in one frame, as in tui.
 - **State** (planned; today the parts take callbacks, and their caller keeps the value) is tui's `controllable`. Each value has `value` / `defaultValue` / `onValueChange(value, details)`, and the same for `checked`, `open` and `highlighted`. Leave the controlled prop out and the part keeps its own state. `details` is tui's `ChangeDetails`: `reason`, `source` (keyboard, mouse, paste, agent), `key`, `cancel()`.
 - **Pinned states** are for docs and tests only. Today it is `pin: "hover active focus-visible"` (space-separated, the web's `data-pin` words) with `inert: true`, which makes the part unfocusable. Planned: `pin: { hover?, active?, focus? }`, which always implies inert.

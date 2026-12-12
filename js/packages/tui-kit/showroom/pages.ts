@@ -8,8 +8,11 @@ import { page as checkbox } from './pages/checkbox.ts'
 import { page as combobox } from './pages/combobox.ts'
 import { page as command } from './pages/command.ts'
 import { page as dialog } from './pages/dialog.ts'
+import { page as emptyState } from './pages/empty-state.ts'
+import { page as listRow } from './pages/list-row.ts'
 import { page as menu } from './pages/menu.ts'
 import { page as menubar } from './pages/menubar.ts'
+import { page as messageBox } from './pages/message-box.ts'
 import { page as numberInput } from './pages/number-input.ts'
 import { page as passwordInput } from './pages/password-input.ts'
 import { page as popover } from './pages/popover.ts'
@@ -17,6 +20,7 @@ import { page as radio } from './pages/radio.ts'
 import { page as segmentedControl } from './pages/segmented-control.ts'
 import { page as select } from './pages/select.ts'
 import { page as slider } from './pages/slider.ts'
+import { page as statusBadge } from './pages/status-badge.ts'
 import { page as switchPage } from './pages/switch.ts'
 import { page as tabs } from './pages/tabs.ts'
 import { page as textField } from './pages/text-field.ts'
@@ -34,8 +38,11 @@ export const PAGES: Record<string, () => DemoRow[]> = {
   combobox: combobox,
   command: command,
   dialog: dialog,
+  'empty-state': emptyState,
+  'list-row': listRow,
   menu: menu,
   menubar: menubar,
+  'message-box': messageBox,
   'number-input': numberInput,
   'password-input': passwordInput,
   popover: popover,
@@ -43,6 +50,7 @@ export const PAGES: Record<string, () => DemoRow[]> = {
   'segmented-control': segmentedControl,
   select: select,
   slider: slider,
+  'status-badge': statusBadge,
   switch: switchPage,
   tabs: tabs,
   'text-field': textField,

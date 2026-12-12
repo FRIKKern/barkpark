@@ -44,6 +44,10 @@ export interface Palette {
   successText: Hex
   infoText: Hex
   warningText: Hex
+  /** The tones' pale fills, where their -text words read at 4.5:1 (status badge, message box). */
+  successSoft: Hex
+  infoSoft: Hex
+  warningSoft: Hex
   depth1: Hex
   depth2: Hex
   depthM1: Hex
@@ -133,6 +137,9 @@ export function palette(skin: string, scheme: Scheme, surface: Surface): Palette
     successText: read('success-text'),
     infoText: read('info-text'),
     warningText: read('warning-text'),
+    successSoft: read('success-soft'),
+    infoSoft: read('info-soft'),
+    warningSoft: read('warning-soft'),
     depth1: read('depth-1'),
     depth2: read('depth-2'),
     depthM1: read('depth-m1'),

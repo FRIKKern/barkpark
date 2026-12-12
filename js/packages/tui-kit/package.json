@@ -3,7 +3,7 @@
   "version": "0.0.0",
   "private": true,
   "type": "module",
-  "description": "Barkpark's terminal kit: BarkUI's 22 parts and the app blocks every Barkpark terminal app builds on, drawn in cells on tui. Not published.",
+  "description": "Barkpark's terminal kit: BarkUI's 26 parts and the app blocks every Barkpark terminal app builds on, drawn in cells on tui. Not published.",
   "license": "Apache-2.0",
   "exports": {
     ".": "./src/index.ts",
