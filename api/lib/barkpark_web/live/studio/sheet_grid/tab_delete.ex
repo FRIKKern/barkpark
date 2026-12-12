@@ -4,17 +4,21 @@ defmodule BarkparkWeb.Studio.SheetGrid.TabDelete do
   deletes. No page loads phoenix_html.js, so the confirm attribute on the button
   never asked and the tab went on one click.
 
-  `tab-delete-ask` names the active tab and sets `tab_delete_ask`; the tab bar
-  then draws the question with "Yes, delete" and Cancel in place of the
-  button. `tab-delete` acts only for the tab the ask named, and only while it
-  is still the active tab (a tab switch, or a peer's structural change that
-  moves `@tab`, drops the confirm). Cancel and Escape drop the ask. The ask
-  re-reads write authority the way `send_ops` does, and the delete goes
-  through `send_ops`, so both clicks answer to the same permission.
+  `tab-delete-ask` names the active tab and sets `tab_delete_ask` to the
+  tab's index AND its name (tabs carry no id); the tab bar then draws the
+  question with "Yes, delete" and Cancel in place of the button. `tab-delete`
+  acts only while the active tab is still at that index with that name. A tab
+  switch drops the ask, and so does every refetch (`Ops.refetch/3`: a peer's
+  structural change, a missed frame, a session restart), so a peer deleting
+  the active tab cannot slide another tab under "Yes, delete". Cancel and
+  Escape drop the ask. The ask re-reads write authority the way `send_ops`
+  does, and the delete goes through `send_ops`, so both clicks answer to the
+  same permission.
   """
   use Phoenix.Component
   use Gettext, backend: BarkparkWeb.Gettext
 
+  alias BarkparkWeb.Studio.SheetGrid.GridData
   alias BarkparkWeb.Studio.StudioLive.Shared
 
   @doc "One of `tab-delete-ask`, `tab-delete-cancel`, `tab-delete`."
@@ -22,7 +26,7 @@ defmodule BarkparkWeb.Studio.SheetGrid.TabDelete do
     tab = to_int(idx)
 
     if tab == socket.assigns.tab and write_capable?(socket),
-      do: assign(socket, tab_delete_ask: tab),
+      do: assign(socket, tab_delete_ask: key(socket, tab)),
       else: assign(socket, tab_delete_ask: nil)
   end
 
@@ -34,12 +38,28 @@ defmodule BarkparkWeb.Studio.SheetGrid.TabDelete do
     ask = socket.assigns[:tab_delete_ask]
     socket = assign(socket, tab_delete_ask: nil)
 
-    if is_integer(ask) and ask == tab and tab == socket.assigns.tab,
-      do: send_ops.(socket, [%{"op" => "delete_tab", "tab" => tab}]),
-      else: socket
+    if is_map(ask) and ask.tab == tab and tab == socket.assigns.tab and
+         key(socket, tab) == ask,
+       do: send_ops.(socket, [%{"op" => "delete_tab", "tab" => tab}]),
+       else: socket
   end
 
   def event(_event, _params, socket, _send_ops), do: socket
+
+  @doc "Whether the pending ask is for the tab at `tab`."
+  def asked?(%{tab: tab}, tab), do: true
+  def asked?(_ask, _tab), do: false
+
+  # The tab at `idx` as the ask holds it: its index and its name, or nil when
+  # there is no tab there.
+  defp key(socket, idx) when is_integer(idx) do
+    case Enum.at(GridData.tabs(socket), idx) do
+      %{} = tab -> %{tab: idx, name: Map.get(tab, "name")}
+      _ -> nil
+    end
+  end
+
+  defp key(_socket, _idx), do: nil
 
   # The same two reads `SheetGrid.send_ops/2` makes before it writes: a socket
   # that is not write-capable never asks, and one with a write context reads
@@ -72,7 +92,7 @@ defmodule BarkparkWeb.Studio.SheetGrid.TabDelete do
   def control(assigns) do
     ~H"""
     <button
-      :if={@ask != @tab}
+      :if={not asked?(@ask, @tab)}
       type="button"
       class="sheet-tab-action"
       phx-click="tab-delete-ask"
@@ -83,7 +103,7 @@ defmodule BarkparkWeb.Studio.SheetGrid.TabDelete do
       data-test-id="sheet-tab-delete"
     >&times;</button>
     <span
-      :if={@ask == @tab}
+      :if={asked?(@ask, @tab)}
       role="group"
       aria-label={gettext("Delete the active tab")}
       data-test-id="sheet-tab-delete-confirm"

@@ -1968,6 +1968,57 @@ defmodule BarkparkWeb.Studio.StudioLiveSheetGridTest do
       render_click(target, "tab-delete", %{"tab" => "0"})
       assert tab_names() == ["T0", "T1"]
     end
+
+    # Review of #36788: the ask held only the index. A peer deleting the active
+    # tab slid the next one into that index, and "Yes, delete" then deleted it.
+    test "a peer deleting the active tab under a pending confirm: the confirm goes, T1 stays",
+         %{view: view, target: target} do
+      {view2, target2, _html} = open!(Phoenix.ConnTest.build_conn(), "sg-tab-ask")
+
+      view |> element(~s([data-test-id="sheet-tab-delete"])) |> render_click()
+      assert has_element?(view, ~s([data-test-id="sheet-tab-delete-confirm"]))
+
+      render_click(target2, "tab-delete-ask", %{"tab" => "0"})
+      render_click(target2, "tab-delete", %{"tab" => "0"})
+      assert tab_names() == ["T1"]
+      _ = render(view2)
+
+      refute has_element?(view, ~s([data-test-id="sheet-tab-delete-confirm"]))
+      render_click(target, "tab-delete", %{"tab" => "0"})
+      assert tab_names() == ["T1"]
+    end
+
+    test "the confirm needs the asked tab's index AND name" do
+      ask = %{tab: 0, name: "T0"}
+
+      socket = fn tabs ->
+        %Phoenix.LiveView.Socket{
+          assigns: %{
+            __changed__: %{},
+            tab: 0,
+            content: %{"tabs" => tabs},
+            tab_delete_ask: ask
+          }
+        }
+      end
+
+      sent = fn sock, ops -> Phoenix.Component.assign(sock, sent: ops) end
+      event = &BarkparkWeb.Studio.SheetGrid.TabDelete.event/4
+
+      moved = event.("tab-delete", %{"tab" => "0"}, socket.([%{"name" => "T1"}]), sent)
+      refute Map.has_key?(moved.assigns, :sent), "another tab slid into the index was deleted"
+      assert moved.assigns.tab_delete_ask == nil
+
+      same =
+        event.(
+          "tab-delete",
+          %{"tab" => "0"},
+          socket.([%{"name" => "T0"}, %{"name" => "T1"}]),
+          sent
+        )
+
+      assert same.assigns.sent == [%{"op" => "delete_tab", "tab" => 0}]
+    end
   end
 
   # ── tab strip: reorder / duplicate / a11y / follow-the-tab ──────────────────

@@ -1253,9 +1253,9 @@ msgstr ""
 msgid "Delete rule %{rule}"
 msgstr ""
 
-#: lib/barkpark_web/live/studio/sheet_grid/tab_delete.ex:81
-#: lib/barkpark_web/live/studio/sheet_grid/tab_delete.ex:82
-#: lib/barkpark_web/live/studio/sheet_grid/tab_delete.ex:88
+#: lib/barkpark_web/live/studio/sheet_grid/tab_delete.ex:101
+#: lib/barkpark_web/live/studio/sheet_grid/tab_delete.ex:102
+#: lib/barkpark_web/live/studio/sheet_grid/tab_delete.ex:108
 #, elixir-autogen, elixir-format
 msgid "Delete the active tab"
 msgstr ""
@@ -1754,7 +1754,7 @@ msgstr ""
 #: lib/barkpark_web/live/studio/pair_device_live.ex:274
 #: lib/barkpark_web/live/studio/search_live/view.ex:297
 #: lib/barkpark_web/live/studio/settings_live.ex:1161
-#: lib/barkpark_web/live/studio/sheet_grid/tab_delete.ex:113
+#: lib/barkpark_web/live/studio/sheet_grid/tab_delete.ex:133
 #: lib/barkpark_web/live/studio/studio_live/components.ex:2267
 #: lib/barkpark_web/live/studio/studio_live/components.ex:2354
 #: lib/barkpark_web/live/studio/webhooks_live/view.ex:323
@@ -13907,7 +13907,7 @@ msgstr ""
 
 #: lib/barkpark_web/live/studio/search_live/view.ex:294
 #: lib/barkpark_web/live/studio/settings_live.ex:1158
-#: lib/barkpark_web/live/studio/sheet_grid/tab_delete.ex:104
+#: lib/barkpark_web/live/studio/sheet_grid/tab_delete.ex:124
 #: lib/barkpark_web/live/studio/webhooks_live/view.ex:186
 #, elixir-autogen, elixir-format
 msgid "Yes, delete"
@@ -16939,7 +16939,7 @@ msgstr ""
 msgid "to pair a device."
 msgstr ""
 
-#: lib/barkpark_web/live/studio/sheet_grid/tab_delete.ex:95
+#: lib/barkpark_web/live/studio/sheet_grid/tab_delete.ex:115
 #, elixir-autogen, elixir-format
 msgid "Delete this tab? Its cells are removed."
 msgstr ""
