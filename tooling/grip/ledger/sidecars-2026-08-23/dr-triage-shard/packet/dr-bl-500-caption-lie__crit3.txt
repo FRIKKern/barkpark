@@ -1,1 +1,0 @@
-The deployments row carries the box's request_id (or the PR states why it cannot), so a failed row can be joined to the guerrilla journal.

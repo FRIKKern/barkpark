@@ -1,1 +1,0 @@
-The trial_expiring email body no longer opens with two blank lines. Evidence: the rendered body quoted before and after.

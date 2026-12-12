@@ -1,1 +1,0 @@
-The harness selftest is green and its total is quoted as measured, not as a remembered constant

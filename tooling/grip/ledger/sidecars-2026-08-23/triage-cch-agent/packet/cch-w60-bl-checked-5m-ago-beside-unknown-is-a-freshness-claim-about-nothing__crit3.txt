@@ -1,1 +1,0 @@
-The PR body states that update_checked_at and last_verified_at are different clocks and that this slice did not conflate them.

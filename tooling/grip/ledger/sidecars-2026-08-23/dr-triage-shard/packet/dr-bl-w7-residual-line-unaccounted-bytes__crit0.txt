@@ -1,1 +1,0 @@
-The reading carries an explicit residual row: unaccounted N GB (M%), computed as RootUsedBytes minus the sum of measured roots -- never from disk_used_percent.

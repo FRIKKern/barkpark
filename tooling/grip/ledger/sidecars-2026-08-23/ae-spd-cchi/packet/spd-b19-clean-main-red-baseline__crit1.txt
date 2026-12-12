@@ -1,1 +1,0 @@
-The full suite is re-run on clean origin/main writing to a file (never piped to tail) and BOTH failures are named, closing the open identification.

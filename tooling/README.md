@@ -1,220 +1,95 @@
 <!-- doc-tier: human -->
-# tooling/ — Codebase Intelligence
+# tooling/
 
-> One question, answered four ways: **how good is this codebase, what do we fix
-> first, how does every file relate to every other, and which open work matters
-> most?** Built for a polyglot monorepo — Go, Elixir, TypeScript — where no single
-> language server sees the whole picture.
+Instruments that analyse, verify and exercise the repository. Nothing here ships
+in the product; the one shared import is `chrome/`, which build and harness
+scripts elsewhere use to start Chrome. Each subfolder is one instrument. Most are dependency-free Node scripts; a few
+are shell or Python.
 
-One discipline runs through all of it:
+"Run by" names the workflow, script or test that runs the folder today. "By
+hand" means nothing in CI runs it; a person or agent runs it when needed.
 
-> **Parsers do everything they can for free. Agents are spent only on the judgment
-> a machine can't produce, only on what changed, and only after the finding is
-> verified.** A clean re-run costs zero tokens. A one-file change re-evaluates one
-> file.
+## Codebase-intelligence pipeline
 
-The result is a scorecard you can trust, an improvement plan ranked by leverage,
-and a live Barkpark graph where files, the goals they serve, and the tasks moving
-them all hang together.
+Scores how good the codebase is, what to fix first, and how files relate. The
+entry point is `node tooling/status/status.mjs`; the full pipeline, its signals
+and its arcs are described in [`status/README.md`](status/README.md), and the
+canonical signal definitions in [`SIGNALS.md`](SIGNALS.md).
 
----
+| Folder | What it answers | Entry | Run by |
+|---|---|---|---|
+| `status/` | Full report, incremental; the pipeline's front door | `status.mjs` | `codebase-intel.yml`; tests in `pr-meta.yml` |
+| `research-coverage/` | Has every file been evaluated? What changed? | `coverage.mjs scan` | `research-coverage-suite.yml` |
+| `blast-radius/` | What does a change affect? Did it touch the wire contract? | `check.mjs` | `architecture.yml`; pre-push hook via `install-hook.sh` |
+| `file-importance/` | How important is each file? | `build-signals.mjs` → `merge.mjs` | `status.mjs`; tests in `research-coverage-suite.yml` |
+| `usefulness/` | How depended-on is each file (reach)? | `usefulness.mjs` | `status.mjs` |
+| `ergonomics/` | Which files are too bloated to work in? | `ergonomics.mjs` | `status.mjs`; tests in `research-coverage-suite.yml` |
+| `risk/` | Is important code tested? Where do bugs land? | `risk.mjs` | `status.mjs`; tests in `research-coverage-suite.yml` |
+| `consistency/` | Do we follow a style? Where do we break it? | `consistency.mjs scan` | `status.mjs` |
+| `intentions/` | Which goals does each file serve? | `intentions.mjs`, `review.mjs` | `status.mjs` (merge); tagging by hand (codebase-quality skill) |
+| `cochange/` | Which files change together? | `cochange.mjs` | `status.mjs` |
+| `combined/` | What is both important and inconsistent? | `combine.mjs` | `status.mjs` |
+| `fit/` | Which weights do the composites use? | `fit.mjs` | `codebase-intel.yml` (calibrate) |
+| `quality/` | The scorecard and ranked worklists | `quality.mjs` | `status.mjs` |
+| `aesthetics/` | Is the file tree tidy? | `aesthetics.mjs`, `compare.mjs` | `pr-meta.yml` (aesthetics job); tests in `research-coverage-suite.yml` |
+| `deps/` | Dependency and supply-chain audit | `deps.mjs` | `status.mjs` |
+| `scope/` | Which files belong to this task or intention? | `scope.mjs <intention\|task>` | by hand |
+| `symbol-graph/` | Function-level dependency graph | `build-symbols.mjs` | `architecture.yml` |
+| `map/` | Is the map current? What breaks if I touch this file? | `manifest.mjs`, `what-breaks.mjs` | by hand |
+| `concept-map/` | How well does the code map onto feature folders? | `anatomy.mjs`, `ci-boundary.mjs` | `architecture.yml` |
+| `barkpark-sync/` | Publish every file as a Barkpark paper | `generate.mjs` → `push.mjs` | `status.mjs` (`--publish` only; `codebase` dataset) |
+| `lib/` | Shared helpers: scoring, consensus, formulas, host lookup | (library) | imported by the passes; tests in `pr-meta.yml` |
 
-## The model — nine roots, each measured once
+## Truth instruments
 
-Every score traces back to a set of **canonical signals**, each owned by one
-pass and never double-counted. Composites are built only by combining roots
-*across* passes — so no signal silently votes twice (`SIGNALS.md`).
-
-| Root | Means | Owner |
+| Folder | What it does | Run by |
 |---|---|---|
-| **reach** | normalized transitive-dependent count — the single *value* axis | `usefulness` |
-| **churn** | how often a file changes (git) | `file-importance` |
-| **complexity** | size / bloat / fragmentation | `ergonomics` |
-| **defects** | bug-fix + revert density (git-subject mining) | `risk` |
-| **tests** | real line coverage where a suite runs, presence proxy elsewhere | `risk` |
-| **conventions** | per-group norm; drift vs intentional; layering; duplication | `consistency` |
-| **ownership** | bus-factor — primary-author share + author count | `risk` |
-| **relationships** | what a change reaches; the cross-language wire seams | `blast-radius` |
-| **filebase** | tree tidiness — root clutter, tracked build artifacts, dead docs/tasks, YAGNI orphans | `aesthetics` |
+| `grip/` | Records each fact at the authority level it was read at, so a claim cannot outrank its source. Holds the run ledger. | `grip-suite.yml`, `doc-gates.yml`, `console-harness.yml` |
+| `pds/` | Checks whether a stored reason can be re-derived or is only distinct text | `grip-suite.yml`, `shell-harnesses.yml`, `compose-smoke.yml` |
+| `doc-truth/` | Checks that docs still match the code they cite | `doc-gates.yml`, `codebase-intel.yml`, `search-template-gates.yml` |
 
-The first eight are *per-file* code-quality roots. **filebase** is the odd one
-out and deliberately so: it measures the **shape of the tree itself** — not any
-one file's graph properties — so it is orthogonal to all of them and cannot
-double-count. It is the only root whose ethos is **YAGNI** (*You Aren't Gonna
-Need It*): it rewards ABSENCE — a clean, navigable tree scores high; speculative
-files, committed build output, a cold-doc graveyard, and dead tasks score low.
+## Browser rigs
 
-Four **composites** recombine clean roots, with weights *learned from the
-codebase's own incident history* (see The standing loop):
+All of these go through `chrome/` and refuse to start a browser on a machine
+marked no-browser.
 
-```
-Priority          = reach × severity × defect-amp × untested-boost   → fix-first list
-Hotspot           = churn × complexity                                → refactor targets
-Critical-untested = reach × ¬coverage                                 → test-first list
-Refactor-worth    = bloat × churn × separability                      → safe-to-split list
-```
-
----
-
-## The pipeline
-
-```
-        ROOTS (programmatic, free)                      COMPOSED
-  ┌─────────────────────────────────────┐      ┌───────────────────────────┐
-  research-coverage  every file evaluated? ──┐
-  blast-radius       reach + wire seams ──────┤
-  file-importance    churn + importance ──────┼──▶ combined   reach × consistency
-  usefulness         reach (+ why prose) ─────┤    quality    13-dim scorecard (A–F)
-  ergonomics         bloat vs fragmentation ──┤               + 4 composite worklists
-  risk               tests · defects · owner ─┤    fit        LEARNS the weights
-  consistency        norm · drift · dup ──────┘               (logistic, AUC-scored)
-  ├── cochange        files that change together → real / aspirational / accidental
-  ├── intentions      the goals each file serves  → a second edge type
-  ├── tasks           Barkpark work as a 3rd node → triage open work by impact
-  └── scope           task/intention → context pack (exploration → lookup)
-```
-
-Every box is a dependency-free Node script. Agents enter only where a parser
-can't judge — file criticality, whether a style deviation is real drift or an
-intentional exception — and only for files/groups whose content hash changed.
-
----
-
-## Four arcs
-
-| Arc | Question | What you get |
+| Folder | What it does | Run by |
 |---|---|---|
-| **ASSESS** | How good is it? What first? | 13-dimension scorecard (A–F) + the four ranked worklists |
-| **ENRICH** | What is each file *for*? | per-file importance, reach + why, intentions, ownership, git history |
-| **PUBLISH** | Show me the whole web | one Barkpark paper per file, typed references, an interconnected graph |
-| **RELATE** | How does it all connect? | co-change coupling + Barkpark tasks as a third node layer, with triage |
+| `chrome/` | Shared Chrome launcher and the no-browser guard | imported by every rig; `ci.yml`, `console-harness.yml` |
+| `studio-journey/` | Drives create → type → save in a live Studio | `studio-journey-smoke.yml`, `scripts/studio-journey-smoke.sh` |
+| `search-smoke/` | Drives the search-starter journey | `search-starter-smoke.yml` |
+| `paper-excellence/` | `rig/` renders a paper from JSON and photographs it; `twin/` and `RUBRIC.md` are the epic's reference pages | `paper-rig.yml`, `doc-gates.yml` |
+| `entra-signin/` | Signs an Entra test user in to an organization's OIDC connection | by hand |
 
-The scorecard dimensions: **Evaluated · Consistency · Architecture · Hotspots ·
-Modularity · Tested · Reliability · Duplication · Dead-code** (the code-quality
-core) **· Contract · Dependencies** (wire seams + supply chain) **· Bloat ·
-Aesthetics** (the *filebase* axis — root clutter + build artifacts; dead docs +
-dead tasks + YAGNI orphans) — each keyed to one root, each carrying a one-line
-note and a weight. The two filebase dims carry a light weight (~0.05 each) so the
-tree-mess axis moves the grade without swamping code quality.
+## CI and fleet
 
----
-
-## One command
-
-```bash
-node tooling/status/status.mjs
-```
-
-The entry point for ASSESS, ENRICH, and PUBLISH. It runs the whole programmatic
-chain (~2s, free), regenerates the comprehensive report from cached verdicts, and
-prints **FRESH** or the exact pending agent work — never a vague "run some agents."
-Re-runs are cheap: every agent pass (research, consistency, issues) is content-hash
-cached, so unchanged files are never re-judged. (RELATE — co-change + task triage —
-is partially wired in but not yet surfaced as a separate arc in the status board.)
-
-| Flag | Effect |
-|---|---|
-| *(none)* | full chain; publishes to Barkpark only with `--publish` |
-| `--no-coverage` | skip the heavy `go test` / `mix test` suites (real defect-mining + reach still run) |
-| `--skip-elixir` | use the regex resolver on hosts without the Elixir toolchain |
-| `--publish` | also ship the graph into the isolated `codebase` dataset |
-
-Open `tooling/quality/quality-report.html` for the rendered scorecard, or
-`tooling/status/status-report.html` for the full 13-dimension board.
-
----
-
-## The standing loop (CI)
-
-Scoring is a **loop, not a one-shot**. `.github/workflows/codebase-intel.yml`:
-
-- **calibrate** — on every release: re-runs the chain and re-fits the scoring
-  weights against the codebase's own defect history, then appends one line to
-  `tooling/fit/auc-history.jsonl` so **AUC is tracked over time** as incident
-  history grows. (Current full-sample AUC ≈ **0.86**; temporal hold-out (CV) AUC ≈ **0.74**.)
-- **drift-guard** — weekly: runs the cheap chain and surfaces a stale research /
-  consistency ledger in the job summary. Never blocks.
-
-Both run coverage-free — no Postgres or test DB needed.
-
-## Verification — multi-vote
-
-The judgments that move a composite (file criticality) can be **multi-voted**:
-dispatch the batch K times into `results/vote-1/ … vote-K/`. The merge consensus's
-the votes (median + agreement, `lib/consensus.mjs`) and flags a **contested**
-judgment the panel disagreed on — surfaced for review, never silently averaged.
-Flat `results/` = one vote, exactly as before.
-
----
-
-## Directory map
-
-| Dir | What it answers | Entry |
+| Folder | What it does | Run by |
 |---|---|---|
-| `research-coverage/` | Is every file currently evaluated? What changed? | `coverage.mjs scan` |
-| `blast-radius/` | What does this change affect? Did it touch the wire contract? | `check.mjs` (pre-push) |
-| `file-importance/` | How important is each file? | `build-signals.mjs` → agents → `merge.mjs` |
-| `usefulness/` | How depended-on is each file (reach), and why reusable? | `usefulness.mjs merge` |
-| `ergonomics/` | Which files are too bloated to work in efficiently? | `ergonomics.mjs` |
-| `risk/` | Is important code tested? Where do bugs actually land? | `risk.mjs` |
-| `consistency/` | Do we follow a style? Where do we break it? | `consistency.mjs scan` |
-| `intentions/` | What objectives does each file serve? (2nd edge type) | `review.mjs` → tag → `merge` |
-| `cochange/` | Which files change together — real, aspirational, or accidental? | `cochange.mjs` |
-| `combined/` | What's both important *and* inconsistent? | `combine.mjs` |
-| `fit/` | What weights/forms do the composites use? | `fit.mjs` → `scoring-config.json` |
-| `quality/` | How good is the codebase? What do we fix first? | `quality.mjs` |
-| `aesthetics/` | Is the *filebase* clean — root clutter, tracked build artifacts, dead docs/tasks, YAGNI orphans? | `aesthetics.mjs` |
-| `tasks/` | How does work relate to code? What open work is highest-leverage? | `tasks.mjs [triage\|publish]` |
-| `scope/` | What's the file set for this task — context pack, no crawl? | `scope.mjs <intention\|task>` |
-| `barkpark-sync/` | Publish every file as an interconnected Barkpark paper | `generate.mjs` → `push.mjs` → `graph-view.mjs` |
-| `status/` | **the entry point** — full report, incremental | `status.mjs` |
-| `lib/` | shared engines — `scoring.mjs` (composites), `consensus.mjs` (multi-vote) | — |
+| `gate-map/` | Answers "which committed instruments read this path?" | `pr-meta.yml`, shell-harness legs |
+| `task-obsession/` | Flags a PR that touches files a recently closed task already landed | `pr-meta.yml` (re-land check), shell-harness legs |
+| `fleet/` | Provider-neutral agent worker loop and spend aggregation | shell-harness legs |
 
-Also under `tooling/` but outside this pipeline (each has its own README where
-noted): `cody/` (codebase-through-CMS grading) · `concept-map/` (concept/feature
-layer) · `doc-truth/` (standing doc-truth verifier) · `doc-onboarding/`
-(onboarding/time-to-value critic) · `twoslash-mocks/` · `typedoc/` ·
-`deps/`, `map/`, `symbol-graph/` (graph utilities, script-only).
+## Docs build
 
----
+| Folder | What it does | Run by |
+|---|---|---|
+| `typedoc/` | TypeDoc config for the JS packages | `typedoc.yml`, root `package.json` |
+| `twoslash-mocks/` | Type stubs for twoslash code fences (dormant) | `twoslash.yml` |
 
-## What's real vs. what's a proxy
+## Benches and fixtures
 
-Be honest about the edges, because the system is:
+| Folder | What it does | Run by |
+|---|---|---|
+| `groq-bench/` | GROQ latency, Barkpark vs Sanity; `conformance/` rebuilds the GROQ test-suite fixture | `groq-bench.yml` (dispatch only) |
+| `scaffy-duels/` | The Scaffy benchmark duel harness and its results | `api/test/barkpark/pds_meter_rider_test.exs` reads it |
+| `scaffy-mine/` | Reproducible Scaffy frequency numbers | by hand |
+| `chat-drive/` | Raw capture and check script behind `internal/pdrender/testdata/chat_stable_frames_real.json` | provenance only |
+| `webview-spike/` | One fixture read by `apps/mobile/__tests__/paperRenderer.test.tsx` | the mobile test |
 
-- **Coverage is REAL** where a suite runs — Go (`go test -cover`), Elixir (`mix
-  test --cover`), and JS (vitest `coverage-final.json`, ingested free even under
-  `--no-coverage`). It falls back to a sibling-test *presence proxy* elsewhere.
-- **The Elixir dependency graph is warm.** `build-index.mjs` auto-compiles when
-  `api/_build` is absent, so `mix xref` yields the dense module graph (~286 files)
-  on a fresh clone and in CI — not contingent on a manual `mix compile`. JS/Go
-  edges remain best-effort.
-- **Defect history is git-subject mining** — only as good as commit hygiene.
-- **Task triage is a heuristic** until more work carries the `(task-id)` commit
-  convention; it sharpens as that history grows.
+## Rules
 
-## Safety
-
-Code papers live **only** in the isolated `codebase` dataset. `push.mjs` defaults
-to `codebase` and **refuses `--dataset production`** (exit 2) — production is never
-polluted with per-file papers.
-
----
-
-## Design invariants
-
-- **Programmatic first.** Dependency graphs, hashing, churn, naming, layering,
-  duplication — computed exactly and freely. An LLM is never asked to do what a
-  parser does perfectly.
-- **Agents on drift only.** Content hashes gate every agent call; a clean re-run
-  costs zero tokens; a one-file change re-researches one file.
-- **One root, one owner.** Each signal is measured once; composites combine roots
-  only across passes, so nothing double-counts.
-- **Blend, don't assert.** Final scores anchor an objective prior with agent
-  judgment and *calibrated* weights — correct, auditable, and learned from history.
-
-Orchestrated by the **`codebase-quality`** skill (`.claude/skills/`). All derived
-outputs (ledgers, indexes, charts, reports, batches, results, `nodes.json`) are
-gitignored — regenerate, never commit; the one exception is the tracked AUC ledger.
-Agent fan-out uses the `Workflow` tool. See each pass's `README` / `config.json`,
-and `SIGNALS.md` for the canonical root definitions.
+- Derived outputs (reports, indexes, batches, results) are gitignored.
+  Regenerate them; do not commit them. Each folder's `.gitignore` lists its own.
+- A new instrument gets a row here and a README in its folder.
+- An instrument that nothing runs for a long time is a candidate for deletion;
+  git history keeps it.

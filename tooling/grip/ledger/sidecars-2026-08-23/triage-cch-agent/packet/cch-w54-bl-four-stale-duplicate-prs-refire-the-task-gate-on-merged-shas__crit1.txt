@@ -1,1 +1,0 @@
-The three affected head shas return a single, unambiguous task-gate conclusion afterwards

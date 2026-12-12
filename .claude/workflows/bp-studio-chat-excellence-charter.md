@@ -1303,7 +1303,7 @@ StudioChat.workflow_node_terminal?(node) :: boolean # done/error superset owner
 
 ## T3 pattern inventory
 
-Full source-verified inventory: `.claude/workflows/bp-studio-chat-t3-patterns.md`
+Full source-verified inventory: `bp-studio-chat-t3-patterns.md` (removed; see git history)
 (read it before deciding or building — it carries exact mechanics + portability
 notes). The ranked build order: (1) resume via minted `--session-id` + persisted
 cursor + own-store display history, (2) long-lived streaming session with stdin

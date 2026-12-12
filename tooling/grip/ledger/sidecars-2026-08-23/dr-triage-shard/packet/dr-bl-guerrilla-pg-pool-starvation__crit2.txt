@@ -1,1 +1,0 @@
-The deploy epic's AFTER measurement states that surviving 500s are counted as SURVIVED, not eliminated.

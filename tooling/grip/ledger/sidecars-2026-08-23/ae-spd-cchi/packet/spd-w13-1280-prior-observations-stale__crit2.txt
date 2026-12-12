@@ -1,1 +1,0 @@
-The frozen prediction file is NOT edited to match the run; any successor prediction is a NEW dated file.

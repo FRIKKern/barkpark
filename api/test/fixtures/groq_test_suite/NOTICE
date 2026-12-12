@@ -9,5 +9,5 @@ only datasets embedded in the suite (the external movies dataset is excluded).
 Each line is a dataset ({_type: "dataset", _id, documents}) or a test
 ({_type: "test", name, filename, query, result, valid, params, dataset, features}).
 
-Regenerate with tooling/groq/build-conformance-fixture.mjs from the release
-asset suite.ndjson (v1.0.5).
+Regenerate with tooling/groq-bench/conformance/build-conformance-fixture.mjs
+from the release asset suite.ndjson (v1.0.5).

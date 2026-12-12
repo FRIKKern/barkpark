@@ -26,9 +26,9 @@
 #     direction is the safe one. The red names the file and says what to do.
 #
 # DELIBERATE EXCLUSIONS, stated here rather than left silent (ruling §"The cost"):
-#   tooling/grip/ledger/**      append-only evidence commons; a dated row must
-#                               quote what it observed. Rewriting one falsifies a
-#                               past measurement. (Same tree docs-anchors-check.sh
+#   tooling/grip/ledger/**      immutable JSON run files written by
+#                               `ledger.mjs write`. Rewriting one falsifies a
+#                               past run. (Same tree docs-anchors-check.sh
 #                               prunes structurally, for the same stated reason.)
 #   scripts/measurements/**     captured runs — evidence, same class as above.
 #   .omx/**, .tmp-bp89/**       nested-checkout scratch, not authored content.

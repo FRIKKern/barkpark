@@ -232,11 +232,10 @@ proposed, tagged `requiresOwnerSignoff: true`. Every proposal enforces the
 and asserts each survives in `canonical ∪ retained-non-shared ∪ pointer`. A
 proposal that would drop a fact is invalid — dropped, with the reason logged.
 
-### The P2 acceptance test
+### The P2 acceptance check
 
-```bash
-node tooling/doc-truth/acceptance-p2.mjs
-```
+The one-shot phase scripts `acceptance-p2.mjs` … `acceptance-p5.mjs` were removed
+on 2026-12-12; read them in git history. What P2's checked:
 
 - **Detection (must pass)** — runs the detector over the root `CLAUDE.md` and
   asserts the Golden Rules ↔ Past Mistakes restatement cluster is found with ≥ 4
@@ -245,7 +244,7 @@ node tooling/doc-truth/acceptance-p2.mjs
   verifiable claims (`before ⊆ after`); prints the count and any lost facts
   (must be 0), corpus-wide.
 
-## P3 — highways (`highways.mjs` + `acceptance-p3.mjs`)
+## P3 — highways (`highways.mjs`)
 
 P1 asks *"is each claim true?"*, P2 asks *"is each fact stated once?"*, P3 asks
 *"does the map still work?"* — does every entry in the root `CLAUDE.md` routing
@@ -267,7 +266,6 @@ the card count.
 node tooling/doc-truth/highways.mjs            # readable report
 node tooling/doc-truth/highways.mjs --json     # {routes, orphans, duplicateOwners, budget}
 node tooling/map/query.mjs highways --json     # via the front door
-node tooling/doc-truth/acceptance-p3.mjs       # gates: RESOLUTION + UNIQUENESS (budget informational)
 ```
 
 The acceptance gate passes when every routing row resolves to one owner in ≤2
@@ -276,7 +274,7 @@ reported but do not fail the gate (the repo's own `check-doc-budgets.sh` owns
 that gate). Current state: **20/20 rows resolved, 0 duplicate owners, budget
 clean (7/7 cards)**.
 
-## P4 — priority (`priority.mjs` + `acceptance-p4.mjs`)
+## P4 — priority (`priority.mjs`)
 
 `priority.mjs` joins doc **coverage** against code **reach / importance / churn**
 and emits a ranked work queue: high-reach code that's under-documented, and
@@ -298,7 +296,6 @@ trivia that's over-documented.
 node tooling/doc-truth/priority.mjs           # ranked report
 node tooling/doc-truth/priority.mjs --json     # { queue, overDocumented, buildSpec }
 node tooling/map/query.mjs priority --json     # via the front door
-node tooling/doc-truth/acceptance-p4.mjs       # asserts top flag is real top-decile reach + build-spec named
 ```
 
 Verdicts: `under-documented` (reach ≥ p90 AND zero exact coverage),
@@ -368,10 +365,9 @@ they never pollute git or a rail.
 node tooling/doc-truth/remake.mjs           # human-review queue + recent rejects
 node tooling/doc-truth/remake.mjs --json     # { humanQueue, recentRejects, failureLog }
 node tooling/map/query.mjs remake --json     # via the front door
-node tooling/doc-truth/acceptance-p5.mjs     # gates: POSITIVE + NEGATIVE-1 + NEGATIVE-2
 ```
 
-### The P5 acceptance test
+### The P5 acceptance check (script in git history)
 
 The acceptance target is the barkpark root `CLAUDE.md` Golden Rules ↔ Past
 Mistakes overlap. Those sections are **verbatim-exempt** — so the gate must route

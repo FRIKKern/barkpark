@@ -95,9 +95,10 @@ enter it.
 
 ## Reading the store back — three shapes, and the scope that is not a pin
 
-`tooling/grip/ledger/` is a **shared append-only commons**: four epics write
-into it, most of them by hand, and none of them may delete another's file. So a
-reader has to say which population it is reading. `readLedgerRuns` names three
+`tooling/grip/ledger/` holds JSON run files, its README and two PDS Python tools
+(see `ledger/README.md`). More than one writer has put files here, and none may
+delete another's file. So a reader has to say which population it is reading.
+`readLedgerRuns` names three
 file shapes and the fold prints all of them on **every** run, pass included
 (`[grip-fold] …` on stderr; `stats.not_a_run` / `stats.malformed_run` in the
 JSON):

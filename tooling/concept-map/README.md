@@ -30,7 +30,6 @@ node tooling/concept-map/grade.mjs --json        # the five-gap verdicts
 node tooling/concept-map/scaffold.mjs new pricing            # → feature-folder plan
 node tooling/concept-map/scaffold.mjs new billing-core --touches content,tenancy   # → cross-folder
 node tooling/concept-map/boundary.mjs --json     # current violations + a recolocation
-node tooling/concept-map/acceptance-p{1,2,3,4,5}.mjs         # the gates
 ```
 
 Reads `tooling/symbol-graph/symbols.json` (a gitignored built artifact — run

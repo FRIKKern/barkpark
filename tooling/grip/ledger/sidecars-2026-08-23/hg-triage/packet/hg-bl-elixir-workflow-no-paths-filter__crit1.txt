@@ -1,1 +1,0 @@
-The CI cost is measured before deciding: how many of the last 50 PR runs of elixir.yml touched zero .ex/.exs/.heex files

@@ -1,1 +1,0 @@
-The coordination with the cloud-console-hardening fence over internal/scaffy/** is recorded in the PR body.

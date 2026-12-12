@@ -1,1 +1,0 @@
-A guard or hook reports when the installed bp is behind origin/main on internal/cli/**, rather than leaving the operator to discover it through a phantom 'unknown command'. Evidence: the guard and a run showing it firing on a stale binary.

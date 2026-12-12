@@ -1,1 +1,0 @@
-A row with no box refusal emits a null/absent phase rather than a guess, asserted
