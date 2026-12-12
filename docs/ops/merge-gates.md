@@ -544,10 +544,10 @@ not path-gated at all.
 | --- | --- | --- |
 | `Barkdown parity gate` | `.github/workflows/barkdown-parity.yml` | yes |
 | `Cloud gate` | `.github/workflows/cloud.yml` | yes |
-| `Compose smoke` | `.github/workflows/compose-smoke.yml` | yes |
+| `Compose smoke` | `.github/workflows/lane-gates.yml` | yes |
 | `Console gate` | `.github/workflows/console-harness.yml` | yes |
 | `Elixir gate` | `.github/workflows/elixir.yml` | yes |
-| `Go gate` | `.github/workflows/go-tests.yml` | yes |
+| `Go gate` | `.github/workflows/lane-gates.yml` | yes |
 | `PR references an active task` | — | yes |
 | `Web gate` | `.github/workflows/ci.yml` | yes |
 | `Security gate` | `.github/workflows/security.yml` | no |
@@ -773,7 +773,8 @@ History: [merge-gates-history.md](merge-gates-history.md#lessons-learned-pr-42-m
 ## Documentation review rules (doc-gates)
 
 PRs touching `*.md` **or any source file** (`.ex`, `.exs`, `.go`, `.ts`,
-`.tsx`) also run `.github/workflows/doc-gates.yml` — code changes trigger it
+`.tsx`) also run the `doc-gates` job of `.github/workflows/lane-gates.yml` —
+code changes trigger it
 because `@canonical capability:` markers in source files must be re-checked
 when a code rename rots a marker. The workflow also fires on changes to the
 gate scripts themselves and to the workflow file.
@@ -787,12 +788,12 @@ PR touching one `.ex` file runs all of them.
 
 History: [merge-gates-history.md](merge-gates-history.md#the-doc-gates-step-label-blocking-became-fails-this-job).
 
-The deciding structure, not the naming: `.github/workflows/doc-gates.yml`
-publishes exactly ONE check-run context — the job name `Doc budgets + anchors`
-— and `.github/required-checks.json` files that context as an **S4
-PATHS-FILTERED** exclusion row. The workflow also carries a workflow-level
-`on: … paths:` filter, so on a PR touching none of those paths the check is
-simply ABSENT. Said negatively,
+The deciding structure, not the naming: the `doc-gates` job of
+`.github/workflows/lane-gates.yml` publishes exactly ONE check-run context — the
+job name `Doc budgets + anchors` — and `.github/required-checks.json` files that
+context as an **S7 EXCLUDED BY DECISION** row. Its job-level `if:` reads the
+Dispatch job's doc flag, so on a PR touching no doc path it renders `skipped`.
+Said negatively,
 which is the phrasing that cannot be read as a promise: a red step reds THIS
 JOB on the PRs where it runs, and that red is visible on the PR; **none of it
 stops a merge**, and `doc-gates` **cannot block a merge** by itself. That is the
@@ -801,11 +802,12 @@ whole of its authority.
 (The count read 17 until 2026-08-07, two steps short; it read 26 until #18707
 added the doc-drift pair, and 28 until #19266 added the charter adoption
 census. The current count is derived by
-running, not transcribed:
+running, not transcribed, over the `doc-gates:` job alone (the host's pipefail
+scan uses the same label):
 
 ```bash
-grep -cE '^[[:space:]]*- name: .*\(fails this job\)' .github/workflows/doc-gates.yml
-grep -cE '^[[:space:]]*- name: .*\(tripwire\)'        .github/workflows/doc-gates.yml
+awk '/^  doc-gates:/{j=1;next} /^  [a-z-]+:/{j=0} j' .github/workflows/lane-gates.yml >dg
+grep -cE '^ *- name: .*\(fails this job\)' dg; grep -cE '^ *- name: .*\(tripwire\)' dg
 ```
 
 §20 CLAUSE
@@ -813,8 +815,8 @@ grep -cE '^[[:space:]]*- name: .*\(tripwire\)'        .github/workflows/doc-gate
 below, and the workflow drift apart, and it counts the UNION of both labels so a
 revert to the old name is still counted rather than read as zero. RESIDUE, named
 rather than left to be tripped over: the unanchored `grep -c '(fails this job)'`
-returns MORE, because `.github/workflows/doc-gates.yml` quotes both labels
-inside its own corrective header — anchor on `- name:`, as above. §20 CLAUSE
+returns MORE, because the workflow quotes both labels in its own comments —
+anchor on `- name:`, as above. §20 CLAUSE
 11's pass message also still spells the label `(blocking)`; it compares NUMBERS,
 so its verdict is unaffected.) In workflow order:
 
@@ -889,8 +891,8 @@ bump.
 
 These are the rules a reviewer applies to the DOC half of an ordinary PR. They
 are enforced, where they are enforced at all, by `scripts/doc-drift-check.sh`
-(step 27 of the roster above, wired into `.github/workflows/doc-gates.yml` on
-both the `push` and `pull_request` arms) — reviewed and landed in **PR #18707**.
+(step 27 of the roster above, run on both the `push` and `pull_request` arms)
+— reviewed and landed in **PR #18707**.
 
 1. **A new durable fact goes into its CANONICAL OWNER.** `canonical-for` in the
    G1 header is unique repo-wide, so every topic has exactly one document that
