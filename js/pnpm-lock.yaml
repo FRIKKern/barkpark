@@ -150,9 +150,15 @@ importers:
       js-yaml:
         specifier: 4.3.2
         version: 4.3.2
+      jsdom:
+        specifier: ^25.0.0
+        version: 25.0.1
       playwright:
         specifier: ^1.63.0
         version: 1.63.0
+      postcss:
+        specifier: '>=8.5.23 <9'
+        version: 8.5.28
       react:
         specifier: ^19.3.0
         version: 19.3.0
