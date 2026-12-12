@@ -707,6 +707,21 @@ defmodule Barkpark.PluginFreeBootTest do
              "expected the core `graph` noun in the read-tier manifest under :plugins []"
     end
 
+    test "no plugin sweeps blobs: the release blob sweep is a no-op under :plugins []" do
+      # #36382 — `Release.sweep_plugin_blobs/1` reaches the Barkifact sweep
+      # only through `blob_sweeper/0`; with every plugin off it runs no sweep,
+      # deletes nothing and says so.
+      assert Barkpark.Plugins.Registry.collect_blob_sweepers() == []
+
+      out =
+        ExUnit.CaptureIO.capture_io(fn ->
+          send(self(), Barkpark.Release.sweep_plugin_blobs(boot: fn -> :ok end, apply: true))
+        end)
+
+      assert_received []
+      assert out =~ "no enabled plugin sweeps blobs"
+    end
+
     # ── Authoring-excellence publish wall under :plugins [] (charter D12) ─────
     #
     # The wall is CORE (lifecycle.ex), not a before_publish hook — hooks are

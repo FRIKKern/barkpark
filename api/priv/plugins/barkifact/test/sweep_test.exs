@@ -84,15 +84,15 @@ defmodule Barkpark.Plugins.Barkifact.SweepTest do
 
     out =
       capture_io(fn ->
-        send(self(), Release.sweep_barkifact_blobs(boot: fn -> :ok end))
+        send(self(), Release.sweep_plugin_blobs(boot: fn -> :ok end))
       end)
 
-    assert_received {:ok, %{mode: :dry_run, orphans: 1}}
+    assert_received [{"barkifact", {:ok, %{mode: :dry_run, orphans: 1}}}]
     assert out =~ "dry run"
     assert out =~ orphan
     assert blobs(ctx) == [orphan]
 
-    capture_io(fn -> Release.sweep_barkifact_blobs(boot: fn -> :ok end, apply: true) end)
+    capture_io(fn -> Release.sweep_plugin_blobs(boot: fn -> :ok end, apply: true) end)
     assert blobs(ctx) == []
   end
 

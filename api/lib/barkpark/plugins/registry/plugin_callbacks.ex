@@ -348,4 +348,21 @@ defmodule Barkpark.Plugins.Registry.PluginCallbacks do
       end
     end)
   end
+
+  @doc """
+  The blob sweepers of the registered plugins (#36382), as `{plugin_name,
+  module}` in load order. A plugin opts in by exporting `blob_sweeper/0`,
+  which names a module with `run/1` (`{:ok, report} | {:error, reason}`) and
+  `describe/1` (that result as the lines an operator reads). `[]` under
+  `:plugins []`: `Barkpark.Release.sweep_plugin_blobs/1` then sweeps nothing.
+  """
+  @spec collect_blob_sweepers() :: [{String.t(), module()}]
+  def collect_blob_sweepers do
+    for %{module: module, name: name} <- ResolverChain.load_ordered_plugins(),
+        Code.ensure_loaded?(module) and function_exported?(module, :blob_sweeper, 0),
+        sweeper = module.blob_sweeper(),
+        is_atom(sweeper) and not is_nil(sweeper) and Code.ensure_loaded?(sweeper),
+        function_exported?(sweeper, :run, 1) and function_exported?(sweeper, :describe, 1),
+        do: {name, sweeper}
+  end
 end

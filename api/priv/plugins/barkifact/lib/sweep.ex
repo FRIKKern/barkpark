@@ -22,8 +22,10 @@ defmodule Barkpark.Plugins.Barkifact.Sweep do
   checks each orphan's references again right before removing it, so a key a
   row started naming after the scan is kept.
 
-      bin/barkpark eval 'Barkpark.Release.sweep_barkifact_blobs()'
-      bin/barkpark eval 'Barkpark.Release.sweep_barkifact_blobs(apply: true)'
+  Core runs it through `blob_sweeper/0` on the plugin module:
+
+      bin/barkpark eval 'Barkpark.Release.sweep_plugin_blobs()'
+      bin/barkpark eval 'Barkpark.Release.sweep_plugin_blobs(apply: true)'
   """
 
   import Ecto.Query
