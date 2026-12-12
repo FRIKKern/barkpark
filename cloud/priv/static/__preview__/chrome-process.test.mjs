@@ -390,3 +390,103 @@ for (const [name, { chromeProfile, closeChrome, dumpChromeDom, spawnChrome }, la
     assert.equal(existsSync(profile), false, "the stale Chrome profile must be removed");
   });
 }
+
+// ── the launch contract (supervision #302) ───────────────────────────────────
+// Without a usable login keychain Chrome waits forever on a prompt it cannot
+// show. Every hand-spawned Chrome gets --use-mock-keychain from the one shared
+// list, its own profile, and a launch limit (the caller's wait, at least 60 s)
+// that kills its group.
+const CHROME_FLAG = /(?:["'`]|\s)--(?:headless(?:=new)?|remote-debugging-(?:port|pipe)|dump-dom)\b/;
+const SHARED_LAUNCHER = /\bfrom\s+["'][^"']*(?:\/chrome\/process|\/chrome-process|\/hosts\/browser)\.mjs["']|\bnode\s+\S*shoot-chrome\.mjs/;
+const OWN_ARGS_OK = new Map([
+  ["cloud/priv/static/__preview__/browser-axis-census.mjs", "its self-test fixtures are launcher-shaped text; it starts nothing"],
+  ["cloud/priv/static/__preview__/reap-orphans.sh", "its self-test starts a node sleeper named like Chrome, not Chrome"],
+  ["lighthouserc.json", "LHCI starts Chrome through chrome-launcher, which passes --use-mock-keychain itself"],
+]);
+
+test("the shared launch args carry the mock keychain, and no spawn site builds its own", () => {
+  for (const launcher of [consoleChrome, toolingChrome]) {
+    assert.ok(launcher.CHROME_BASE_ARGS.includes("--use-mock-keychain"));
+    assert.equal(launcher.CHROME_LAUNCH_MS, 60_000);
+  }
+  const files = execFileSync("git", ["ls-files", "-z", "--", "*.mjs", "*.js", "*.cjs", "*.ts", "*.mts", "*.sh", "lighthouserc.json"], {
+    cwd: REPO, encoding: "utf8", maxBuffer: 1 << 28,
+  }).split("\0").filter((file) => file && !file.includes("node_modules/") && !/^(?:docs|templates)\/|\/(?:evidence|ledger)\//.test(file));
+  const own = [];
+  let sites = 0;
+  for (const file of files) {
+    let text;
+    try { text = readFileSync(join(REPO, file), "utf8"); } catch { continue; }
+    const code = text.split("\n").filter((line) => !/^\s*(?:\/\/|#|\*|\/\*)/.test(line)).join("\n");
+    if (!CHROME_FLAG.test(code)) continue;
+    sites++;
+    if (!OWN_ARGS_OK.has(file) && !SHARED_LAUNCHER.test(text) && !code.includes("--use-mock-keychain")) own.push(file);
+  }
+  assert.deepEqual(own, [], "start Chrome through spawnChrome (tooling/chrome/process.mjs), or pass --use-mock-keychain");
+  assert.ok(sites >= 15, `the walk found only ${sites} Chrome spawn site(s); check CHROME_FLAG before trusting a green`);
+  for (const file of OWN_ARGS_OK.keys()) assert.ok(existsSync(join(REPO, file)), `${file} is gone; drop it from OWN_ARGS_OK`);
+});
+
+for (const [name, { chromeProfile, closeChrome, spawnChrome }] of [["console", consoleChrome], ["tooling", toolingChrome]]) {
+  // Stand-in browsers only; no real Chrome starts here.
+  const skip = markedHere(NO_BROWSER_MARKERS);
+  test(`${name} launch limit kills a browser that never becomes ready and names the timeout`, { skip, timeout: 10_000 }, async (t) => {
+    const fixture = mkdtempSync("/tmp/chrome-launch-test-");
+    t.after(() => rmSync(fixture, { recursive: true, force: true }));
+    const bin = join(fixture, "chrome");
+    writeFileSync(bin, "#!/bin/sh\nsleep 60 &\nwait\n", { mode: 0o700 });
+    const profile = chromeProfile(`${name}-launch-limit-`);
+    const child = spawnChrome(bin, ["--remote-debugging-port=0"], { profile, stdio: "ignore", launchMs: 1200, launchFloorMs: 500 });
+    try {
+      const [error] = await once(child, "error");
+      assert.equal(error.code, "CHROME_LAUNCH_TIMEOUT");
+      assert.match(error.message, /timed out at launch: no DevTools endpoint .* within 1200 ms/, "the caller's longer wait wins over the floor");
+      // The limit itself must kill the group and remove the profile: no closeChrome here.
+      const deadline = performance.now() + 5000;
+      while ((groupRunning(child.pid) || existsSync(profile)) && performance.now() < deadline) await pause(50);
+      assert.equal(groupRunning(child.pid), false, "the launch limit must kill the whole group");
+      assert.equal(existsSync(profile), false, "the launch limit must remove the profile");
+    } finally {
+      await closeChrome(child, { termMs: 0 });
+    }
+  });
+
+  test(`${name} launch limit stays quiet for a browser the caller is already closing`, { skip, timeout: 10_000 }, async (t) => {
+    const fixture = mkdtempSync("/tmp/chrome-launch-test-");
+    t.after(() => rmSync(fixture, { recursive: true, force: true }));
+    const bin = join(fixture, "chrome");
+    const up = join(fixture, "up");
+    writeFileSync(bin, `#!/bin/sh\ntrap '' TERM\nsleep 60 &\n: > "${up}"\nwait\n`, { mode: 0o700 });
+    const profile = chromeProfile(`${name}-launch-closing-`);
+    const child = spawnChrome(bin, ["--remote-debugging-port=0"], { profile, stdio: "ignore", launchFloorMs: 2000 });
+    const errors = [];
+    child.on("error", (error) => errors.push(error));
+    const deadline = performance.now() + 2000;
+    while (!existsSync(up) && performance.now() < deadline) await pause(20);
+    assert.ok(existsSync(up), "the stand-in must be up and ignoring TERM before the close");
+    // The TERM-resistant stand-in keeps the close in progress past the limit.
+    await closeChrome(child, { termMs: 3000 });
+    await pause(200);
+    assert.deepEqual(errors, [], "no launch timeout for a Chrome that is already stopping");
+  });
+
+  // A fresh script can take a while to exec on macOS, hence the injected 3 s limit here.
+  test(`${name} launch limit leaves a browser that wrote DevToolsActivePort alone`, { skip, timeout: 10_000 }, async () => {
+    const profile = chromeProfile(`${name}-launch-ready-`);
+    const bin = join(profile, "chrome");
+    writeFileSync(bin, '#!/bin/sh\nprintf "%s\\n" "$@" > "${0%/*}/argv"\nprintf "0\\n/devtools/browser/x\\n" > "${0%/*}/DevToolsActivePort"\nsleep 60 &\nwait\n', { mode: 0o700 });
+    const child = spawnChrome(bin, ["--remote-debugging-port=0"], { profile, stdio: "ignore", launchFloorMs: 3000 });
+    const errors = [];
+    child.on("error", (error) => errors.push(error));
+    try {
+      await pause(3500);
+      assert.deepEqual(errors, []);
+      assert.ok(groupRunning(child.pid), "a ready browser must keep running");
+      const argv = readFileSync(join(profile, "argv"), "utf8").split("\n");
+      assert.ok(argv.includes("--use-mock-keychain"), "the shared args reach the browser");
+      assert.ok(argv.includes(`--user-data-dir=${profile}`), "its own profile");
+    } finally {
+      await closeChrome(child);
+    }
+  });
+}

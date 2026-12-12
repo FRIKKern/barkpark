@@ -4,58 +4,79 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 
 fail() { echo "FAIL: $*" >&2; exit 1; }
-group="\${{ github.ref == 'refs/heads/main' && github.sha || format('{0}-{1}', github.ref, github.event.pull_request.head.sha) }}"
+group="\${{ github.ref == 'refs/heads/main' && github.sha || github.event_name == 'pull_request' && github.run_attempt == '1' && github.ref || format('{0}-{1}-{2}', github.ref, github.event.pull_request.head.sha, github.run_attempt) }}"
 cancel="\${{ github.ref != 'refs/heads/main' }}"
 for workflow in elixir cloud console-harness; do
   concurrency=$(awk '/^concurrency:/{in_group=1; next} /^[^ ]/{in_group=0} in_group' ".github/workflows/$workflow.yml")
   grep -Fxq "  group: $workflow-$group" <<< "$concurrency" || fail "$workflow concurrency group"
   grep -Fxq "  cancel-in-progress: $cancel" <<< "$concurrency" || fail "$workflow cancel-in-progress"
-  echo "ok - $workflow groups PRs by head SHA and preserves main concurrency"
+  echo "ok - $workflow supersedes first-attempt PR runs by ref, isolates reruns and preserves main concurrency"
 done
 
-sweep=$(awk '/^        run: \|$/{in_run=1; next} in_run && /^          /{print substr($0,11); next} in_run && NF{exit}' \
-  .github/workflows/supersede-sweep.yml)
+wf=.github/workflows/supersede-sweep.yml
+# The sweep may run on a self-hosted label, so it must never check out or run PR code.
+! grep -Eq '^[[:space:]]*(-[[:space:]]+)?uses:' "$wf" || fail "the sweep must not use any action (no checkout)"
+grep -Fxq "    runs-on: \${{ fromJSON(vars.SWEEP_RUNNER || '\"ubuntu-latest\"') }}" "$wf" \
+  || fail "runs-on must read vars.SWEEP_RUNNER and fall back to hosted"
+grep -Fxq '    if: github.event.pull_request.head.repo.full_name == github.repository' "$wf" || fail "fork guard"
+perms=$(awk '/^permissions:/{p=1; next} /^[^ ]/{p=0} p' "$wf")
+[[ "$perms" == $'  actions: write\n  contents: read' ]] || fail "permissions must be exactly actions: write, contents: read"
+! grep -E 'secrets\.' "$wf" || fail "only GITHUB_TOKEN"
+echo 'ok - sweep job: no checkout, runner from vars.SWEEP_RUNNER with a hosted default, fork guard, minimal permissions'
+
+sweep=$(awk '/^        run: \|$/{in_run=1; next} in_run && /^          /{print substr($0,11); next} in_run && NF{exit}' "$wf")
 [[ -n "$sweep" ]] || fail "could not extract the sweep step"
 
-export REPO=owner/repo PR_NUMBER=42 HEAD_BRANCH=feature/pr
+export REPO=owner/repo PR_NUMBER=42 HEAD_BRANCH=feature/pr GITHUB_RUN_ID=26
 export OLD_SHA=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
 export LIVE_SHA=bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
-export GITHUB_SHA="$OLD_SHA"
 CANCEL_LOG=$(mktemp)
 export CANCEL_LOG
 trap 'rm -f "$CANCEL_LOG"' EXIT
 
+# Each status listing N returns runs N1..N7 (any workflow):
+#   N1 old head, this repo, pull_request, this branch  -> cancel
+#   N2 live head                                       -> keep
+#   N3 old head from a fork                            -> keep
+#   N4 old head, push event                            -> keep
+#   N5 old head, another branch                        -> keep
+#   N6 the sweep's own run (only 26 is)                -> keep; 16, 36, 46, 56 are cancelled
+#   N7 merge-queue run                                 -> keep
 gh() {
   [[ "$1" == api ]] || return 2
   shift
   case "$1" in
     --paginate)
-      local workflow_id status_id
-      case "$4" in
-        "repos/$REPO/actions/workflows/elixir.yml/runs") workflow_id=1 ;;
-        "repos/$REPO/actions/workflows/cloud.yml/runs") workflow_id=2 ;;
-        "repos/$REPO/actions/workflows/console-harness.yml/runs") workflow_id=3 ;;
-        *) return 2 ;;
-      esac
+      local status_id
+      [[ "$4" == "repos/$REPO/actions/runs" ]] || return 2
       case "${10}" in
         status=queued) status_id=1 ;;
         status=in_progress) status_id=2 ;;
-        status=pending) status_id=3 ;;
+        status=waiting) status_id=3 ;;
+        status=requested) status_id=4 ;;
+        status=pending) status_id=5 ;;
         *) return 2 ;;
       esac
       [[ "$2 $3 $5 $6 $7 $8 $9 ${11} ${12} ${13}" == \
         "--method GET -f branch=$HEAD_BRANCH -f event=pull_request -f -F per_page=100 --jq" ]] || return 2
-      printf 'list %s%s\n' "$workflow_id" "$status_id" >> "$CANCEL_LOG"
-      local prefix="$workflow_id$status_id"
-      jq -nr --arg old "$OLD_SHA" --arg live "$LIVE_SHA" --arg repo "$REPO" --arg prefix "$prefix" \
-        '{workflow_runs: [
-          {id: ($prefix + "1" | tonumber), head_sha: $old, head_repository: {full_name: $repo}},
-          {id: ($prefix + "2" | tonumber), head_sha: $live, head_repository: {full_name: $repo}},
-          {id: ($prefix + "3" | tonumber), head_sha: $old, head_repository: {full_name: "fork/repo"}}
-        ]} | '"${14}"
+      printf 'list %s\n' "$status_id" >> "$CANCEL_LOG"
+      jq -nr --arg old "$OLD_SHA" --arg live "$LIVE_SHA" --arg repo "$REPO" --arg b "$HEAD_BRANCH" \
+        --argjson s "$status_id" \
+        'def run($n; $sha; $r; $e; $br): {id: ($s * 10 + $n), head_sha: $sha,
+           head_repository: {full_name: $r}, event: $e, head_branch: $br};
+         {workflow_runs: [
+           run(1; $old; $repo; "pull_request"; $b),
+           run(2; $live; $repo; "pull_request"; $b),
+           run(3; $old; "fork/repo"; "pull_request"; $b),
+           run(4; $old; $repo; "push"; $b),
+           run(5; $old; $repo; "pull_request"; "other/branch"),
+           run(6; $old; $repo; "pull_request"; $b),
+           run(7; $old; $repo; "merge_group"; "gh-readonly-queue/main/pr-42-" + $old)
+         ]} | '"${14}"
       ;;
-    "repos/$REPO/pulls/$PR_NUMBER")
-      [[ "$2 $3" == '--jq .head.sha' ]] || return 2
+    "repos/$REPO/git/ref/heads/$HEAD_BRANCH")
+      [[ "$2 $3" == '--jq .object.sha' ]] || return 2
+      [[ "${LIVE_HEAD_BAD:-0}" == 1 ]] && { echo "null"; return 0; }
       # The push is visible by the time the Actions API lists its new run.
       if [[ -s "$CANCEL_LOG" ]]; then echo "$LIVE_SHA"; else echo "$OLD_SHA"; fi
       ;;
@@ -66,17 +87,17 @@ gh() {
       local attempts
       attempts=$(grep -Fxc "cancel $run_id" "$CANCEL_LOG" || true)
       printf 'cancel %s\n' "$run_id" >> "$CANCEL_LOG"
-      if [[ "$run_id" == 111 && "${FAIL_FIRST_CANCEL:-0}" == 1 ]]; then
+      if [[ "$run_id" == 11 && "${FAIL_FIRST_CANCEL:-0}" == 1 ]]; then
         return 1
       fi
       # Simulate a transient failure and a separate run that already finished.
-      [[ "$run_id $attempts" != '111 0' && "$run_id" != 121 ]]
+      [[ "$run_id $attempts" != '11 0' && "$run_id" != 21 ]]
       ;;
-    "repos/$REPO/actions/runs/111")
+    "repos/$REPO/actions/runs/11")
       [[ "$2 $3" == '--jq .status' ]] || return 2
       echo in_progress
       ;;
-    "repos/$REPO/actions/runs/121")
+    "repos/$REPO/actions/runs/21")
       [[ "$2 $3" == '--jq .status' ]] || return 2
       echo completed
       ;;
@@ -87,20 +108,28 @@ sleep() { :; }
 export -f gh sleep
 bash -c "$sweep"
 
-[[ "$(sed -n 's/^list //p' "$CANCEL_LOG")" == $'11\n12\n13\n21\n22\n23\n31\n32\n33' ]] || fail "expected all three statuses for each workflow"
-echo 'ok - lists queued, in-progress, and pending PR runs in all three workflows'
-stale_runs=$'111\n121\n131\n211\n221\n231\n311\n321\n331'
-[[ "$(sed -n 's/^cancel //p' "$CANCEL_LOG" | sort -u)" == "$stale_runs" ]] || fail "expected only stale runs from the PR head repository to be cancelled"
-echo 'ok - cancels only superseded runs using the live PR head and head repository'
-[[ "$(grep -Fxc 'cancel 111' "$CANCEL_LOG")" == 2 ]] || fail "expected a retry after a transient cancellation failure"
-[[ "$(grep -Fxc 'cancel 121' "$CANCEL_LOG")" == 1 ]] || fail "expected an already completed run to settle without a retry"
+[[ "$(sed -n 's/^list //p' "$CANCEL_LOG")" == $'1\n2\n3\n4\n5' ]] || fail "expected queued, in_progress, waiting, requested and pending"
+echo 'ok - lists queued, in-progress, waiting, requested and pending PR runs of every workflow'
+stale_runs=$'11\n16\n21\n31\n36\n41\n46\n51\n56'
+[[ "$(sed -n 's/^cancel //p' "$CANCEL_LOG" | sort -u)" == "$stale_runs" ]] \
+  || fail "expected only old-head pull_request runs of this branch and repository, never the sweep's own run"
+echo 'ok - spares the live head, forks, push and merge-queue runs, other branches and its own run'
+[[ "$(grep -Fxc 'cancel 11' "$CANCEL_LOG")" == 2 ]] || fail "expected a retry after a transient cancellation failure"
+[[ "$(grep -Fxc 'cancel 21' "$CANCEL_LOG")" == 1 ]] || fail "expected an already completed run to settle without a retry"
 echo 'ok - retries transient failures and accepts a run that already completed'
 
 : > "$CANCEL_LOG"
 rc=0
 FAIL_FIRST_CANCEL=1 bash -c "$sweep" || rc=$?
 [[ "$rc" -ne 0 ]] || fail "expected a permanent cancellation failure to make the sweep fail"
-[[ "$(grep -Fxc 'cancel 111' "$CANCEL_LOG")" == 4 ]] || fail "expected all retries on the first run"
+[[ "$(grep -Fxc 'cancel 11' "$CANCEL_LOG")" == 4 ]] || fail "expected all retries on the first run"
 [[ "$(sed -n 's/^cancel //p' "$CANCEL_LOG" | sort -u)" == "$stale_runs" ]] || fail "expected later stale runs to be cancelled despite the first failure"
-echo 'ok - sweeps later workflows and exits non-zero when the first cancellation keeps failing'
-echo '7 scenarios passed'
+echo 'ok - sweeps later runs and exits non-zero when the first cancellation keeps failing'
+
+: > "$CANCEL_LOG"
+rc=0
+LIVE_HEAD_BAD=1 bash -c "$sweep" 2>/dev/null || rc=$?
+[[ "$rc" -ne 0 ]] || fail "expected an unreadable live head to fail the sweep"
+! grep -q '^cancel ' "$CANCEL_LOG" || fail "nothing may be cancelled without a live head"
+echo 'ok - cancels nothing and fails when the live head cannot be read'
+echo '9 scenarios passed'

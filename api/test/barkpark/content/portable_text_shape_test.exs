@@ -328,6 +328,8 @@ defmodule Barkpark.Content.PortableTextShapeTest do
     assert HtmlRichText.census() |> Enum.filter(&(&1.type == "ptpost")) == []
   end
 
+  # Plugins-off: the frt plugin registers the plugin-owned type
+  @tag :requires_plugins
   test "a plugin-owned type keeps its stored rich-text shape; the convert skips it" do
     fields = [
       %{"name" => "title", "type" => "string"},

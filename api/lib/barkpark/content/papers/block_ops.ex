@@ -4112,7 +4112,7 @@ defmodule Barkpark.Content.Papers.BlockOps do
     {:ok, %{block: block, block_id: id, position: paper_top_level_index(new_blocks, id)}}
   end
 
-  defp locate_paper_affected(op, _new_blocks), do: {:error, {:invalid_op, op}}
+  defp locate_paper_affected(op, blocks), do: __MODULE__.LayoutVerbs.locate(op, blocks)
 
   defp paper_top_level_index(blocks, id) do
     Enum.find_index(blocks, fn b -> Map.get(b, "id") == id end)

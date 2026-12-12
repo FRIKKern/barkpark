@@ -12,12 +12,20 @@ defmodule BarkparkCloud.Registry.AdminTokenRotation do
                  GET  <url>/v1/tokens/current (successor) -> every old seat
       4. store:  the successor, Vault-encrypted, replaces the held ciphertext
                  (compare-and-set on the old ciphertext), read back and compared
-      5. revoke: DELETE <url>/w/<ws>/p/default/v1/tokens/<old id> (old token)
+      5. revoke: DELETE <url>/w/<ws>/p/default/v1/tokens/<old id>?successor=<new id>
+                 (old token)
       6. check:  GET  <url>/v1/tokens/current (old token) -> the status, 401 expected
 
   The old token revokes itself in step 5. The box lets an actor revoke a
   token only when the actor administers every workspace that token is seated
   in, and the old token is the one principal sure to.
+
+  `successor` (#36511): when the old token's id is on the box's operator
+  token-id list, the box moves that slot to the successor in the transaction
+  that revokes the old token, so Cloud's operator calls keep working with no
+  env edit. A box that cannot move the slot answers 409 and revokes nothing;
+  Cloud then keeps the old token, as for any refused revoke. A box from before
+  #36511 ignores the parameter. The receipt says `operator_slot_moved`.
 
   The box seats the successor in the `workspaces` the mint names only when
   the old token is an owner or admin in each, so the successor never gains a
@@ -75,7 +83,7 @@ defmodule BarkparkCloud.Registry.AdminTokenRotation do
          {:ok, minted} <- mint(base, held, old),
          {:ok, carried} <- prove(base, held, minted, old),
          {:ok, stored} <- store(bp, held.workspace, minted, base, old),
-         :ok <- revoke_old(bp, base, held, minted, old) do
+         {:ok, slot_moved?} <- revoke_old(bp, base, held, minted, old) do
       {:ok, stored,
        %{
          old_token_id: held.id,
@@ -83,6 +91,7 @@ defmodule BarkparkCloud.Registry.AdminTokenRotation do
          label: Adoption.cloud_label(),
          workspace: held.workspace,
          seats_carried: carried,
+         operator_slot_moved: slot_moved?,
          old_token_status: probe_status(base, old)
        }}
     end
@@ -226,9 +235,12 @@ defmodule BarkparkCloud.Registry.AdminTokenRotation do
   # ── 5. the old token revokes itself ───────────────────────────────────────
 
   defp revoke_old(bp, base, held, minted, old) do
-    case request(base, :delete, scoped(held.workspace, "/v1/tokens/#{held.id}"), old) do
-      {:ok, status, _} when status in 200..299 ->
-        :ok
+    path =
+      scoped(held.workspace, "/v1/tokens/#{held.id}?successor=#{URI.encode_www_form(minted.id)}")
+
+    case request(base, :delete, path, old) do
+      {:ok, status, body} when status in 200..299 ->
+        {:ok, body["operator_slot_to"] == minted.id}
 
       other ->
         put_back(bp.id, bp.admin_token_encrypted)

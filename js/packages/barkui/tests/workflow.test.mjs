@@ -1,8 +1,8 @@
-import { readdirSync, readFileSync } from 'node:fs'
+import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
 import { PER_JOB } from '../check/capacity.mjs'
 import { reportFile } from '../check/selftest-report.mjs'
-import { AGGREGATE, folderNames, JOBS, NAMES, partNames, partsDir, MOST_GROUPS, MOST_PARTS, SELFTEST_JOBS, split } from '../check/jobs.mjs'
+import { AGGREGATE, folderNames, INPUT_DIRS, INPUT_FILES, JOBS, NAMES, partNames, partsDir, MOST_GROUPS, MOST_PARTS, SELFTEST_JOBS, split } from '../check/jobs.mjs'
 
 const repo = (p) => new URL(`../../../../${p}`, import.meta.url)
 const wf = readFileSync(repo('.github/workflows/barkui.yml'), 'utf8')
@@ -14,15 +14,37 @@ const job = (id) => {
   return next < 0 ? rest : rest.slice(0, next + 1)
 }
 const LEG_TEMPLATE = NAMES.group('${{ matrix.group }}')
+// One trigger arm of the `on:` block, from its key to the next key at its depth.
+const arm = (name) => {
+  const on = wf.slice(wf.indexOf('\non:\n'), wf.indexOf('\nconcurrency:'))
+  const at = on.indexOf(`\n  ${name}:`)
+  expect(at, `barkui.yml has no ${name} arm`).toBeGreaterThanOrEqual(0)
+  const rest = on.slice(at + 1)
+  const next = rest.slice(1).search(/\n {2}\S/)
+  return next < 0 ? rest : rest.slice(0, next + 1)
+}
 
 const run = (j) => `node --import ./check/load-wall.mjs check/selftest.mjs --job ${j.key} --report "$RUNNER_TEMP/barkui-report/${reportFile(j.key)}"`
 
 describe('barkui.yml runs the split it is given and closes on one name', () => {
-  it('has no paths filter on its triggers, so the closing name renders on every head', () => {
-    const on = wf.slice(wf.indexOf('\non:\n'), wf.indexOf('\nconcurrency:'))
-    expect(on).toContain('pull_request:')
-    expect(on).toContain('push:')
-    expect(on).not.toMatch(/paths/)
+  it('has no paths filter on pull_request, so the closing name renders on every pull request head', () => {
+    expect(arm('push')).toContain('push:')
+    expect(arm('pull_request')).not.toMatch(/paths/)
+  })
+
+  it("filters its push arm, if at all, by exactly the plan's inputs", () => {
+    // A push filter that misses an input would skip a main push the plan job counts as touched.
+    // One that adds a path would start runs the plan then reports as not touched.
+    const push = arm('push')
+    const listed = [...push.matchAll(/^ {6}- "([^"]+)"$/gm)].map((m) => m[1])
+    if (!/\n {4}paths:\n/.test(push)) {
+      expect(listed).toEqual([])
+      return
+    }
+    // An input file not in the tree yet (js/.pnpmfile.cjs today) is left out: workflow-trigger-coverage.sh arm B
+    // fails a filter path that matches no file. The day it is created, this test fails until the filter names it.
+    const inputs = [...INPUT_DIRS.map((dir) => `${dir}**`), ...[...INPUT_FILES].filter((file) => existsSync(repo(file)))]
+    expect([...listed].sort()).toEqual([...inputs].sort())
   })
 
   it(`names the closing check "${AGGREGATE}" once, always runs it, and has it read the plan, every group and every selftest job`, () => {

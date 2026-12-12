@@ -70,9 +70,11 @@ on:
     branches: [main]
 
 concurrency:
-  # Use one group per push SHA on main and per PR ref and head SHA.
-  # The supersede sweep cancels runs for older PR heads.
-  group: elixir-${{ github.ref == 'refs/heads/main' && github.sha || format('{0}-{1}', github.ref, github.event.pull_request.head.sha) }}
+  # A first-attempt PR run shares its PR ref group, so a new head cancels the
+  # older head's run when it is created. A rerun (attempt 2+) gets its own
+  # group and cannot evict the live head (#36347). supersede-sweep.yml stays
+  # the fallback for older heads outside the group.
+  group: elixir-${{ github.ref == 'refs/heads/main' && github.sha || github.event_name == 'pull_request' && github.run_attempt == '1' && github.ref || format('{0}-{1}-{2}', github.ref, github.event.pull_request.head.sha, github.run_attempt) }}
   # Keep main runs active. On 2026-06-10, 19 consecutive main runs were cancelled and none completed.
   cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
@@ -1580,6 +1582,8 @@ jobs:
       TEST_DIRECT: ${{ needs.changes.outputs.test_direct }}
     strategy:
       fail-fast: false
+      # Keep all three main shards parallel and leave room for other PRs.
+      max-parallel: ${{ github.event_name == 'pull_request' && 2 || 3 }}
       matrix:
         # The toolchain is not a matrix axis: the Setup BEAM step reads the
         # repo-root `.tool-versions`, the file asdf resolves on the content
@@ -1600,10 +1604,11 @@ jobs:
         # partitions 1..total. A cell dropped from this list is RED, never a
         # silently smaller suite.
         #
-        # THREE, not two (task-bc3ef53758b916a8). `--slowest` implies `--trace`,
-        # so every module runs serially and a cell's time is the sum of its
-        # files. Measured on 4 green main runs at two cells (36926715315,
-        # 36924113628, 36894114735, 36893500789): Test step p1 565-791 s,
+        # THREE, not two (task-bc3ef53758b916a8). `--slowest` implied `--trace`
+        # (dropped in gh-36528, see the Test step), so every module ran
+        # serially and a cell's time was the sum of its files. Measured on 4
+        # green main runs at two cells (36926715315, 36924113628, 36894114735,
+        # 36893500789): Test step p1 565-791 s,
         # p2 573-791 s, and p1 carries ~40 s more one-time steps, so the two
         # JOBS were balanced on average and the spread was runner noise.
         # Rebalancing two cells bought nothing; a third cell cuts each one's
@@ -2247,12 +2252,18 @@ jobs:
         # See README "Phase 7: Bokbasen integration" and
         # docs/spec/bokbasen-api-contract.md "How to test" for details.
         # Do NOT add a CI job that requires real Bokbasen credentials.
-        # `--slowest 50` is OUTPUT ONLY (ExUnit prints the 50 slowest tests
-        # after the run; it changes no selection, no exit code, no timing).
-        # It exists because the per-module cost of this 900 s suite is
-        # UNMEASURED: the 43 stalls >=5 s that make up ~56% of the wall time
-        # are today located only by log timestamps, with the owning test
-        # inferred from adjacent lines. This names them.
+        # NO `--slowest` (gh-36528). In Elixir 1.18 `--slowest` turns on
+        # `--trace`, and `--trace` sets max_cases 1 and an infinite test
+        # timeout: every async module ran alone, about 173 s per cell. The
+        # per-file times it used to give us come from
+        # Barkpark.TestTimingsFormatter instead (api/test/support), which
+        # BARKPARK_TEST_TIMINGS turns on and which measures at full
+        # concurrency. Its TSV is uploaded below (`elixir-test-timings-p<k>`)
+        # and feeds `elixir-test-partition.sh --weights-from-timings`. The list
+        # of slowest TESTS is still printed every night by elixir-nightly.yml
+        # (`--slowest 100`, in its step summary). Without `--trace` the default
+        # 60 s per-test timeout applies, as in every local run; the slowest
+        # test on main run 48651602123 took 23.6 s.
         #
         # THE CELL'S FILES ARE CHOSEN BY MEASURED WEIGHT, not by `--partitions`
         # hash: scripts/elixir-test-partition.sh (task-bc3ef53758b916a8).
@@ -2309,7 +2320,10 @@ jobs:
           # the BEAM, prints the top processes, and fails with 124. It never
           # changes the exit code of a run it did not stop.
           bash ../scripts/ci-test-watchdog.sh --out "$RUNNER_TEMP/test-watchdog" -- \
-            mix test --slowest 50 "${files[@]}"
+            mix test "${files[@]}"
+        env:
+          # Per-file times for the partitioner (gh-36528), one TSV per cell.
+          BARKPARK_TEST_TIMINGS: ${{ runner.temp }}/elixir-test-timings/p${{ matrix.partition }}.tsv
 
       - name: Upload the test watchdog dump (when it fired or the step failed)
         if: failure()
@@ -2320,6 +2334,20 @@ jobs:
             ${{ runner.temp }}/test-watchdog/watchdog.txt
             ${{ runner.temp }}/test-watchdog/procs.tsv
             ${{ runner.temp }}/test-watchdog/erl_crash.dump
+          if-no-files-found: ignore
+          retention-days: 14
+
+      # Per-file times from Barkpark.TestTimingsFormatter (gh-36528): the
+      # input for refreshing scripts/elixir-test-weights.tsv with
+      # `elixir-test-partition.sh --weights-from-timings`. About 100 KB per
+      # cell. Uploaded on failure too (a partial file still holds the modules
+      # that finished), but refresh weights from green full-suite main runs.
+      - name: Upload the per-file test timings
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: elixir-test-timings-p${{ matrix.partition }}
+          path: ${{ runner.temp }}/elixir-test-timings/p${{ matrix.partition }}.tsv
           if-no-files-found: ignore
           retention-days: 14
 

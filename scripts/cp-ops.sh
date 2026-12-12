@@ -15,7 +15,9 @@
 # choice list and the secrets/inputs plumbing; it passes everything as step
 # env, unchanged names: DEPLOY_SSH_KEY CP_HOST GUERRILLA_HOST TEAM NEEDLE
 # BOX_IP ARTIFACT_REPO ARTIFACT_REF UNIT FILE_PATH, and the operation as $1.
-# PLATFORM_ADMIN_USER_IDS (a secret, cp-set-platform-admin-ids) came later.
+# PLATFORM_ADMIN_USER_IDS (a secret, cp-set-platform-admin-ids) came later,
+# and MIN_VERSION (fleet-bundle-import-inventory, optional) after it, and BOX
+# (cloud-autoupdate-audit, optional) after that.
 # Every arm below is the workflow's text moved VERBATIM (the YAML scalar after
 # folding, byte for byte): same validation, same ssh argv, same quoting, same
 # runner-side vs remote-side expansion sites.
@@ -32,9 +34,28 @@
 #
 # ADDING AN ARM: a choice option in cp-ops.yml AND a case arm here AND a golden
 # row (scripts/cp-ops.test.sh --regen). The test reds on either half alone.
+#
+# EXIT 78 = DECLINED. A read-only PLAN arm that ran cleanly and declines on
+# purpose (nothing to do, or it would refuse to write) exits 78 and writes ONE
+# verdict line, `PLAN: ...`, to stdout and to the file $CP_OPS_VERDICT names
+# (when set). cp-ops.yml turns 78 WITH a non-empty verdict file into a green
+# step and puts the line in the job summary; any other non-zero, and 78 with
+# no verdict, stays red. Only the -plan arms decline (cp_ops_decline, through
+# inv_report's INV_VERDICT); a WRITE arm that refuses still exits 1, and a 78
+# that reaches inv_report with no verdict is turned into 1.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 OP="${1:?usage: scripts/cp-ops.sh <operation>}"
+CP_OPS_DECLINED=78
+INV_VERDICT=""   # set only by the two -plan arms; never from the environment
+[ -z "${CP_OPS_VERDICT:-}" ] || : > "$CP_OPS_VERDICT"
+# cp_ops_decline VERDICT — print VERDICT, record it, exit 78. Fixed words and
+# counts only: the line reaches the job summary.
+cp_ops_decline() {
+  printf '%s\n' "$1"
+  [ -z "${CP_OPS_VERDICT:-}" ] || printf '%s\n' "$1" > "$CP_OPS_VERDICT"
+  exit "$CP_OPS_DECLINED"
+}
 if [ "${CP_OPS_DRY_RUN:-}" != 1 ]; then
   printf '%s\n' "$DEPLOY_SSH_KEY" > /tmp/deploy_key
   chmod 600 /tmp/deploy_key
@@ -121,7 +142,8 @@ inv_print() {
 # withholds everything, stdout then stderr under its heading, and any withheld
 # line fails with a summary. `strict` also withholds a stderr line holding a
 # uuid or a 64-hex run; `all` withholds such a line on stdout as well (an arm
-# that prints no id at all). Exits with RC when nothing was withheld.
+# that prints no id at all). Exits with RC when nothing was withheld; RC 78
+# (declined) only with INV_VERDICT set, which cp_ops_decline then prints.
 inv_report() {
   local d="$1" rc="$2" strict="${3:-}" g=0 ge n_out w_out n_err w_err
   inv_scan "$d/out" || g=$?
@@ -143,7 +165,44 @@ inv_report() {
     echo "SECRET-GUARD: $((w_out + w_err)) line(s) withheld (stdout $w_out of $n_out, stderr $w_err of $n_err); remote exit $rc"
     exit 1
   fi
+  if [ "$rc" = "$CP_OPS_DECLINED" ]; then
+    [ -n "${INV_VERDICT:-}" ] || { echo "cp-ops: exit $rc with no verdict, counted as a failure"; exit 1; }
+    cp_ops_decline "$INV_VERDICT"
+  fi
   exit "$rc"
+}
+# fbi_versions OUT — fleet-bundle-import-inventory's version summary, from the
+# CP's `box=<id8> version=<v|unknown>` lines in OUT; nothing when OUT has no
+# `instances=` summary (a CP failure is not a fleet of zero). Prints
+#   min_version=<lowest|unknown> reachable=<N> version_unknown=<N> versions=<v>:<N>,…|none
+# and, when MIN_VERSION is set (shape-checked by the arm),
+#   at_or_above=<N>/<reachable> wanted=<MIN_VERSION> below=<id8>,…|none
+# Versions order by four numeric segments, a missing fourth as 0. A box line
+# of any other shape counts as version_unknown.
+fbi_versions() {
+  grep -Eq '^instances=[0-9]+ ' "$1" || return 0
+  LC_ALL=C awk -v want="${MIN_VERSION:-}" '
+    function key(v,  p, n, i, k) {
+      n = split(v, p, "."); k = ""
+      for (i = 1; i <= 4; i++) k = k sprintf("%09d", (i <= n ? p[i] + 0 : 0))
+      return k
+    }
+    !/^box=/ { next }
+    {
+      id = substr($1, 5); v = (NF == 2 && substr($2, 1, 8) == "version=") ? substr($2, 9) : ""
+      if (id !~ /^([a-z0-9-]+|[?])$/ || length(id) > 8 || v !~ /^[0-9]+[.][0-9]+[.][0-9]+([.][0-9]+)?$/) { u++; next }
+      r++; k = key(v)
+      if (!(v in c)) { d[++nd] = v; kv[v] = k }
+      c[v]++
+      if (want != "") { if (k < key(want)) bl = bl (bl == "" ? "" : ",") id; else ok++ }
+    }
+    END {
+      for (i = 1; i <= nd; i++) for (j = i + 1; j <= nd; j++)
+        if (kv[d[j]] < kv[d[i]] || (kv[d[j]] == kv[d[i]] && d[j] < d[i])) { t = d[i]; d[i] = d[j]; d[j] = t }
+      vs = ""; for (i = 1; i <= nd; i++) vs = vs (i > 1 ? "," : "") d[i] ":" c[d[i]]
+      printf "min_version=%s reachable=%d version_unknown=%d versions=%s\n", (nd ? d[1] : "unknown"), r, u, (nd ? vs : "none")
+      if (want != "") printf "at_or_above=%d/%d wanted=%s below=%s\n", ok, r, want, (bl == "" ? "none" : bl)
+    }' "$1"
 }
 # rsa_arm — guerrilla-revoke-stale-admin and its -plan twin (issue #36474),
 # ONE body; RSA_MODE (write|plan) is set by the arm, never by an input.
@@ -164,6 +223,12 @@ inv_report() {
 # or a 64-hex run is withheld on stdout as well as stderr, since this arm
 # prints no id at all — on top of the control-character, token-prefix,
 # 32-run and 40-run rules every guarded arm has.
+#
+# DECLINED (plan only): the remote body's `refused:count=<n>` in rsa-plan
+# exits 78; with exactly that one refusal line here, the verdict is
+# `PLAN: nothing to revoke (count=0)` or `PLAN: refused to write: count=<n>,
+# the decision names exactly 2`. Anything else with 78, or 78 from rsa-write,
+# is a failure (exit 1).
 rsa_arm() {
   RSA_DIR="$(mktemp -d)"
   trap 'rm -rf "$RSA_DIR"' EXIT
@@ -179,6 +244,17 @@ rsa_arm() {
         < scripts/cp-ops-revoke-stale-admin.remote.sh > "$RSA_DIR/out" 2> "$RSA_DIR/err" || rsa_rc=$? ;;
     *) echo "refused:mode"; exit 2 ;;
   esac
+  INV_VERDICT=""
+  if [ "$rsa_rc" = "$CP_OPS_DECLINED" ]; then
+    rsa_n=$(sed -n 's/^refused:count=\([0-9]\{1,6\}\)$/\1/p' "$RSA_DIR/out")
+    if [ "$RSA_MODE" != plan ] || ! [[ "$rsa_n" =~ ^[0-9]+$ ]] || [ "$rsa_n" = 2 ]; then
+      rsa_rc=1
+    elif [ "$rsa_n" = 0 ]; then
+      INV_VERDICT="PLAN: nothing to revoke (count=0)"
+    else
+      INV_VERDICT="PLAN: refused to write: count=$rsa_n, the decision names exactly 2"
+    fi
+  fi
   inv_report "$RSA_DIR" "$rsa_rc" all
 }
 # oti_fleet_arm — fleet-list-cloud-admin-token and its -plan twin, ONE body;
@@ -233,7 +309,12 @@ oti_fleet_arm() {
   # other_admin_used sums the known counts; other_admin_unknown counts the
   # rows whose count is `unknown`, so the sum is a bound only when it is 0.
   # Unknown and refused rows and CP failures fail the job. Skipped rows
-  # count toward instances and skipped. Stdout and stderr go through the same
+  # count toward instances and skipped. PLAN MODE DECLINES instead (exit 78,
+  # cp_ops_decline) when its only findings are unknown or refused rows: the
+  # CP body answered 78 (rows only, no CP failure) or 0, guerrilla's hops
+  # answered well-formed, and every line is a counted row. A CP failure (its
+  # hash rpc for a row included), a malformed or wrong-mode box answer, no
+  # fleet box answering at all, or a failed guerrilla hop stays red. Stdout and stderr go through the same
   # per-line secret guard as the inventories, stderr in its strict form: a
   # stderr line holding a uuid or a 64-hex run is withheld as well.
   # TIME CAP: each box ssh runs under `timeout` on the CP inside a fan-out
@@ -248,7 +329,7 @@ oti_fleet_arm() {
   OTI=scripts/cp-ops-fleet-operator-token-ids.remote.sh
   INV_DIR="$(mktemp -d)"
   trap 'rm -rf "$INV_DIR"' EXIT
-  oti_rc=0 oti_h="" oti_g=unknown oti_go=unknown oti_ans=""
+  oti_rc=0 oti_h="" oti_g=unknown oti_go=unknown oti_ans="" oti_hop=ok
   # shellcheck disable=SC2016,SC2086 # $(cat) expands on the CP; $SSH splits into its argv, as in every arm
   timeout -k 30 1800 $SSH "root@${CP_HOST}" 'bash -c "$(cat)" '"$oti_cp" \
     < "$OTI" > "$INV_DIR/fleet" 2> "$INV_DIR/err" || oti_rc=$?
@@ -268,7 +349,11 @@ oti_fleet_arm() {
         oti_re="^oti-result=($oti_ok|already-set|unknown|refused:[a-z-]{1,32})"$'\n'"oti-other=([0-9]{1,6}|unknown)"$'\n'"oti-end\$"
         if [[ "$oti_ans" =~ $oti_re ]]; then
           oti_g=${BASH_REMATCH[1]} oti_go=${BASH_REMATCH[2]}
+        else
+          oti_hop=failed
         fi
+      else
+        oti_hop=failed
       fi ;;
   esac
   oti_h="" oti_ans=""
@@ -285,8 +370,26 @@ oti_fleet_arm() {
     }
     END { printf "instances=%d %s=%d already=%d unknown=%d refused=%d other_admin_used=%d other_admin_unknown=%d skipped=%d\n", n, key, a, s, u, f, os, ou, k }' \
     "$INV_DIR/out" >> "$INV_DIR/out.sum"
+  INV_VERDICT=""
+  case "$oti_g" in
+    "$oti_ok"|already-set) ;;
+    *) if [ "$OTI_MODE" = plan ] && [ "$oti_hop" = ok ]; then
+         [ "$oti_rc" != 0 ] || oti_rc=$CP_OPS_DECLINED
+       else
+         { [ "$oti_rc" != 0 ] && [ "$oti_rc" != "$CP_OPS_DECLINED" ]; } || oti_rc=1
+       fi ;;
+  esac
+  if [ "$oti_rc" = "$CP_OPS_DECLINED" ]; then
+    # Every line a counted row, and the summary's own words, or it is a failure.
+    INV_VERDICT=$(LC_ALL=C awk -v rows="$(wc -l < "$INV_DIR/out" | tr -d ' ')" -v key="$oti_key" '
+      $0 ~ ("^instances=[0-9]+ " key "=[0-9]+ already=[0-9]+ unknown=[0-9]+ refused=[0-9]+ ") {
+        split($0, f, /[ =]/)
+        if (f[2] == rows && f[8] + f[10] > 0)
+          printf "PLAN: refused to write: %d rows unknown, %d refused (of %d); would-add %d, already-set %d\n", f[8], f[10], f[2], f[4], f[6]
+      }' "$INV_DIR/out.sum")
+    [ "$OTI_MODE" = plan ] && [ -n "$INV_VERDICT" ] || { INV_VERDICT=""; oti_rc=1; }
+  fi
   cat "$INV_DIR/out.sum" >> "$INV_DIR/out"; rm -f "$INV_DIR/out.sum"
-  case "$oti_g" in "$oti_ok"|already-set) ;; *) [ "$oti_rc" != 0 ] || oti_rc=1 ;; esac
   inv_report "$INV_DIR" "$oti_rc" strict
 }
 case "$OP" in
@@ -321,19 +424,30 @@ case "$OP" in
     # It prints one fixed-shape line per live instance, never skipping one —
     #   instance=<id> allow_bundle_import=<true|false|unknown> import_calls_14d=<N|unknown> journal_oldest=<YYYY-MM-DD|unknown> …
     # The row ends with host_turns_app_tokens_14d and host_turns_14d.
-    # The CP body lists every field. The summary starts with
-    # `instances=<N> true=<N> unknown=<N> …`. No IP, hostname, env value,
+    # The CP body lists every field. After each row,
+    #   box=<id8> version=<A.B.C[.D]|unknown>
+    # the version the box's running unit reports on its own /v1/version. The
+    # summary starts with `instances=<N> true=<N> unknown=<N> …`; then this
+    # arm adds fbi_versions' min_version= line, and with the optional input
+    # MIN_VERSION (A.B.C or A.B.C.D, checked here before any ssh; it never
+    # leaves the runner) its at_or_above= line. No IP, hostname, env value,
     # token or path. Its stdout and stderr then go through the SAME per-line
     # secret guard as guerrilla-operator-inventory (inv_report above).
     #
     # TIME CAP: each box ssh runs under `timeout` on the CP and the fan-out
     # has a budget there; this whole hop is capped here as well.
+    MIN_VERSION="${MIN_VERSION:-}"
+    [ -z "$MIN_VERSION" ] || [[ "$MIN_VERSION" =~ ^[0-9]{1,6}\.[0-9]{1,6}\.[0-9]{1,6}(\.[0-9]{1,6})?$ ]] \
+      || { echo "min_version must be A.B.C or A.B.C.D (digits only)"; exit 1; }
     INV_DIR="$(mktemp -d)"
     trap 'rm -rf "$INV_DIR"' EXIT
     inv_rc=0
     # shellcheck disable=SC2016,SC2086 # $(cat) expands on the CP; $SSH splits into its argv, as in every arm
     timeout -k 30 1800 $SSH "root@${CP_HOST}" 'bash -c "$(cat)" fleet-bundle-import-inventory' \
       < scripts/cp-ops-fleet-bundle-import.remote.sh > "$INV_DIR/out" 2> "$INV_DIR/err" || inv_rc=$?
+    fbi_versions "$INV_DIR/out" > "$INV_DIR/ver" \
+      || { echo "fleet-bundle-import-inventory: VERSION-SUMMARY-FAILED" > "$INV_DIR/ver"; [ "$inv_rc" != 0 ] || inv_rc=1; }
+    cat "$INV_DIR/ver" >> "$INV_DIR/out"; rm -f "$INV_DIR/ver"
     inv_report "$INV_DIR" "$inv_rc"
     ;;
   fleet-operator-route-usage)
@@ -360,6 +474,60 @@ case "$OP" in
     timeout -k 30 900 $SSH "root@${CP_HOST}" 'bash -c "$(cat)" fleet-operator-route-usage' \
       < scripts/cp-ops-fleet-route-usage.remote.sh > "$INV_DIR/out" 2> "$INV_DIR/err" || inv_rc=$?
     inv_report "$INV_DIR" "$inv_rc" strict
+    ;;
+  cloud-autoupdate-audit)
+    # Who paused or unpaused autoupdate on a Cloud box, and when? STRICTLY
+    # READ-ONLY. `bp cloud status` looks the same for a rollout's own pause
+    # and a person's; the control plane's audit trail tells them apart. The CP
+    # body (scripts/cp-ops-cloud-autoupdate-audit.remote.sh, streamed over
+    # stdin and run by `bash -c "$(cat)"`) reads it with one rpc in the running
+    # release, inside a read-only transaction with Ecto statement logging off;
+    # its header has the query and every shape.
+    #
+    # INPUT: BOX, optional: a lowercase UUID (a registry id) or a slug of
+    # [a-z0-9-], checked HERE before any ssh and again on the CP. Empty: every
+    # registry box. It reaches the CP only as the word `box=<BOX>`.
+    #
+    # OUTPUT, per box the newest 5 `barkpark.autoupdate_*` rows:
+    #   box=<id8> slug=<slug> action=<paused|changed|…> actor=<none|system|user:<id8>|unknown> reason=<word|none|other> at=<UTC>
+    # or, for a box with none, `box=<id8> slug=<slug> rows=0` (not an error);
+    # then `boxes=<N> rows=<N>`. On any failure ONE line
+    # `cloud-autoupdate-audit: <WORD>` and exit 1 (AUDIT-UNREADABLE when the
+    # table cannot be read). The FIXED-LINE FILTER below holds every stdout
+    # line to those shapes and withholds any other line by number; then the
+    # per-line secret guard in strict-all mode (no full uuid on stdout either).
+    # No email, token, hash or free text can reach the log.
+    BOX="${BOX:-}"
+    if [ -n "$BOX" ] && ! [[ "$BOX" =~ ^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$ ]] \
+       && ! [[ "$BOX" =~ ^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$ ]]; then
+      echo "box must be a lowercase UUID or a slug of [a-z0-9-]"; exit 1
+    fi
+    INV_DIR="$(mktemp -d)"
+    trap 'rm -rf "$INV_DIR"' EXIT
+    inv_rc=0
+    # shellcheck disable=SC2016,SC2086 # $(cat) expands on the CP; $SSH splits into its argv, as in every arm
+    timeout -k 30 300 $SSH "root@${CP_HOST}" 'bash -c "$(cat)" cloud-autoupdate-audit box='"$BOX" \
+      < scripts/cp-ops-cloud-autoupdate-audit.remote.sh > "$INV_DIR/raw" 2> "$INV_DIR/err" || inv_rc=$?
+    # Bash regexes, not awk: mawk and BSD awk differ on {m,n}.
+    cpa_b='^box=[a-z0-9?-]{1,8} slug=([a-z0-9-]{1,30}~?|[?])'
+    cpa_row="$cpa_b"' action=[a-z][a-z0-9_]{0,31} actor=(none|system|user:[0-9a-f]{8}|unknown) reason=[a-z][a-z0-9_]{0,31} at=([0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z|unknown)$'
+    cpa_empty="$cpa_b"' rows=0$'
+    cpa_sum='^boxes=[0-9]{1,6} rows=[0-9]{1,7}$'
+    cpa_fail='^cloud-autoupdate-audit: [A-Z][A-Z-]{1,40}$'
+    cpa_n=0 cpa_w=0
+    while IFS= read -r cpa_l || [ -n "$cpa_l" ]; do
+      cpa_n=$((cpa_n + 1))
+      if [[ "$cpa_l" =~ $cpa_row || "$cpa_l" =~ $cpa_empty || "$cpa_l" =~ $cpa_sum || "$cpa_l" =~ $cpa_fail ]]; then
+        printf '%s\n' "$cpa_l"
+      else
+        cpa_w=$((cpa_w + 1))
+        echo "cloud-autoupdate-audit: line $cpa_n withheld (not a fixed line)"
+      fi
+    done < "$INV_DIR/raw" > "$INV_DIR/out" 2>/dev/null
+    cpa_l=""
+    [ "$cpa_w" = 0 ] || [ "$inv_rc" != 0 ] || inv_rc=1
+    rm -f "$INV_DIR/raw"
+    inv_report "$INV_DIR" "$inv_rc" all
     ;;
   box-prune)
     # Reclaim disk on a site box: every deploy builds a fresh image

@@ -15,14 +15,42 @@ name: barkui
 #                    group and every selftest job passed, or the plan said BarkUI was not touched and the rest were
 #                    skipped (check/jobs.mjs, judge). A test holds this file's job names to check/jobs.mjs.
 #
-# THIS WORKFLOW HAS NO `on: … paths:` FILTER AND MUST NEVER GAIN ONE. A paths filter emits no run and no check
+# THE pull_request ARM HAS NO `paths:` FILTER AND MUST NEVER GAIN ONE. A paths filter emits no run and no check
 # on a head it does not match, so the closing name would be absent exactly where it must say "not touched"
 # (scripts/shim-trigger-filter-check.sh). The path decision is the plan job's. On a head that changes no check
 # input only the plan and the closing job run.
+#
+# THE push ARM IS FILTERED, BY THE PLAN JOB'S OWN INPUTS (2026-12-11, decision pack 2 item 5d). On main the
+# closing name is required nowhere and no pull request waits on it, so a push the plan would call "not touched"
+# owes no run. The list is INPUT_DIRS (each with `**`) and the INPUT_FILES that exist, from check/jobs.mjs
+# (js/.pnpmfile.cjs is not in the tree, and a path matching no file fails workflow-trigger-coverage.sh).
+# tests/workflow.test.mjs fails if the two differ by one path. .github/main-push-workflows.txt reads this
+# workflow as CONDITIONAL.
 
 on:
   push:
     branches: [main]
+    paths:
+      - "api/priv/barkui/**"
+      - "js/packages/barkui/parts/**"
+      - "js/packages/barkui/build/**"
+      - "js/packages/barkui/check/**"
+      - "js/packages/barkui/sdk/**"
+      - "js/packages/barkui/react/**"
+      - "js/packages/barkui/css/**"
+      - "js/packages/barkui/base-sheet/**"
+      - "js/packages/barkui/fonts/**"
+      - "design/derive.mjs"
+      - "design/emit/barkui-states.mjs"
+      - "design/emit/barkui-surfaces.mjs"
+      - "js/packages/barkui/docs/PARTS.md"
+      - "js/packages/barkui/package.json"
+      - "package.json"
+      - "js/package.json"
+      - "js/.npmrc"
+      - "js/pnpm-workspace.yaml"
+      - "js/pnpm-lock.yaml"
+      - ".github/workflows/barkui.yml"
   pull_request:
 
 concurrency:
@@ -98,6 +126,8 @@ jobs:
     strategy:
       # One red group must not cancel the others: the closing check names every red group.
       fail-fast: false
+      # Give the other workflows room while every selected group still runs.
+      max-parallel: ${{ github.event_name == 'pull_request' && 1 || 2 }}
       matrix:
         include: ${{ fromJSON(needs.barkui-plan.outputs.groups) }}
     defaults:

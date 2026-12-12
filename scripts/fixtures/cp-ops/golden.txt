@@ -1215,6 +1215,36 @@ root@cp.example.invalid
 bash -c "$(cat)" fleet-bundle-import-inventory
 --- stdin: scripts/cp-ops-fleet-bundle-import.remote.sh (byte-identical)
 === exit 0
+=== case fleet-bundle-import-inventory/min-version: op=fleet-bundle-import-inventory [MIN_VERSION=0.2.42.100] [CP_OPS_STUB_EMIT_ESC=box=0a1b2c3d version=0.2.42.100\nbox=1b2c3d4e version=0.2.42.94\nbox=2c3d4e5f version=unknown\ninstances=3 true=0 unknown=0 email_arm=0 email_arm_and_signup=0 token_ids_armed=0 host_turns_app_tokens=0 host_turns=0]
+>>> timeout -k 30 1800
+>>> ssh argc=8
+--- argv[0]
+-i
+--- argv[1]
+/tmp/deploy_key
+--- argv[2]
+-o
+--- argv[3]
+StrictHostKeyChecking=yes
+--- argv[4]
+-o
+--- argv[5]
+UserKnownHostsFile=deploy/known_hosts
+--- argv[6]
+root@cp.example.invalid
+--- argv[7]
+bash -c "$(cat)" fleet-bundle-import-inventory
+--- stdin: scripts/cp-ops-fleet-bundle-import.remote.sh (byte-identical)
+box=0a1b2c3d version=0.2.42.100
+box=1b2c3d4e version=0.2.42.94
+box=2c3d4e5f version=unknown
+instances=3 true=0 unknown=0 email_arm=0 email_arm_and_signup=0 token_ids_armed=0 host_turns_app_tokens=0 host_turns=0
+min_version=0.2.42.94 reachable=2 version_unknown=1 versions=0.2.42.94:1,0.2.42.100:1
+at_or_above=1/2 wanted=0.2.42.100 below=1b2c3d4e
+=== exit 0
+=== case fleet-bundle-import-inventory/bad-min-version: op=fleet-bundle-import-inventory [MIN_VERSION=0.2.42;id]
+min_version must be A.B.C or A.B.C.D (digits only)
+=== exit 1
 === case fleet-list-cloud-admin-token/ok: op=fleet-list-cloud-admin-token [NEEDLE=$(ignored)] [BOX_IP=10.0.0.7;id] [UNIT=x;id]
 >>> timeout -k 30 1800
 >>> ssh argc=8
@@ -1426,6 +1456,109 @@ token=t1 operator_requests_14d=3
 token=t2 operator_requests_14d=0
 boxes=1 boxes_unknown=0 tokens=2 token_counts_unknown=0 box_operator_requests=6 box_operator_unknown=0
 === exit 0
+=== case cloud-autoupdate-audit/all: op=cloud-autoupdate-audit [NEEDLE=$(ignored)] [BOX_IP=10.0.0.7;id] [UNIT=x;id] [CP_OPS_STUB_EMIT_ESC=box=0a1b2c3d slug=jarl action=paused actor=system reason=did_not_settle at=2026-12-11T21:04:09Z\nbox=0a1b2c3d slug=jarl action=changed actor=user:5e6f7a8b reason=unpaused at=2026-12-10T08:00:00Z\nbox=1b2c3d4e slug=dooodo rows=0\nboxes=2 rows=2]
+box=0a1b2c3d slug=jarl action=paused actor=system reason=did_not_settle at=2026-12-11T21:04:09Z
+box=0a1b2c3d slug=jarl action=changed actor=user:5e6f7a8b reason=unpaused at=2026-12-10T08:00:00Z
+box=1b2c3d4e slug=dooodo rows=0
+boxes=2 rows=2
+--- side channel: the stub ssh's report (the arm itself prints none of it)
+>>> timeout -k 30 300
+>>> ssh argc=8
+--- argv[0]
+-i
+--- argv[1]
+/tmp/deploy_key
+--- argv[2]
+-o
+--- argv[3]
+StrictHostKeyChecking=yes
+--- argv[4]
+-o
+--- argv[5]
+UserKnownHostsFile=deploy/known_hosts
+--- argv[6]
+root@cp.example.invalid
+--- argv[7]
+bash -c "$(cat)" cloud-autoupdate-audit box=
+--- stdin: scripts/cp-ops-cloud-autoupdate-audit.remote.sh (byte-identical)
+=== exit 0
+=== case cloud-autoupdate-audit/box-id: op=cloud-autoupdate-audit [BOX=0123abcd-4567-89ab-cdef-0123456789ab]
+--- side channel: the stub ssh's report (the arm itself prints none of it)
+>>> timeout -k 30 300
+>>> ssh argc=8
+--- argv[0]
+-i
+--- argv[1]
+/tmp/deploy_key
+--- argv[2]
+-o
+--- argv[3]
+StrictHostKeyChecking=yes
+--- argv[4]
+-o
+--- argv[5]
+UserKnownHostsFile=deploy/known_hosts
+--- argv[6]
+root@cp.example.invalid
+--- argv[7]
+bash -c "$(cat)" cloud-autoupdate-audit box=0123abcd-4567-89ab-cdef-0123456789ab
+--- stdin: scripts/cp-ops-cloud-autoupdate-audit.remote.sh (byte-identical)
+=== exit 0
+=== case cloud-autoupdate-audit/box-slug: op=cloud-autoupdate-audit [BOX=jarl] [CP_OPS_STUB_EMIT_ESC=box=0a1b2c3d slug=jarl rows=0\nboxes=1 rows=0]
+box=0a1b2c3d slug=jarl rows=0
+boxes=1 rows=0
+--- side channel: the stub ssh's report (the arm itself prints none of it)
+>>> timeout -k 30 300
+>>> ssh argc=8
+--- argv[0]
+-i
+--- argv[1]
+/tmp/deploy_key
+--- argv[2]
+-o
+--- argv[3]
+StrictHostKeyChecking=yes
+--- argv[4]
+-o
+--- argv[5]
+UserKnownHostsFile=deploy/known_hosts
+--- argv[6]
+root@cp.example.invalid
+--- argv[7]
+bash -c "$(cat)" cloud-autoupdate-audit box=jarl
+--- stdin: scripts/cp-ops-cloud-autoupdate-audit.remote.sh (byte-identical)
+=== exit 0
+=== case cloud-autoupdate-audit/free-text: op=cloud-autoupdate-audit [CP_OPS_STUB_EMIT_ESC=box=0a1b2c3d slug=jarl action=changed actor=user:5e6f7a8b reason=unpaused at=2026-12-10T08:00:00Z\nreason: paused by someone@example.invalid\nboxes=1 rows=1]
+box=0a1b2c3d slug=jarl action=changed actor=user:5e6f7a8b reason=unpaused at=2026-12-10T08:00:00Z
+cloud-autoupdate-audit: line 2 withheld (not a fixed line)
+boxes=1 rows=1
+--- side channel: the stub ssh's report (the arm itself prints none of it)
+>>> timeout -k 30 300
+>>> ssh argc=8
+--- argv[0]
+-i
+--- argv[1]
+/tmp/deploy_key
+--- argv[2]
+-o
+--- argv[3]
+StrictHostKeyChecking=yes
+--- argv[4]
+-o
+--- argv[5]
+UserKnownHostsFile=deploy/known_hosts
+--- argv[6]
+root@cp.example.invalid
+--- argv[7]
+bash -c "$(cat)" cloud-autoupdate-audit box=
+--- stdin: scripts/cp-ops-cloud-autoupdate-audit.remote.sh (byte-identical)
+=== exit 1
+=== case cloud-autoupdate-audit/bad-box: op=cloud-autoupdate-audit [BOX=jarl;id]
+box must be a lowercase UUID or a slug of [a-z0-9-]
+=== exit 1
+=== case cloud-autoupdate-audit/bad-box-upper: op=cloud-autoupdate-audit [BOX=0123ABCD-4567-89ab-cdef-0123456789ab]
+box must be a lowercase UUID or a slug of [a-z0-9-]
+=== exit 1
 === case unknown-op: op=nope
 unknown operation: nope
 === exit 1

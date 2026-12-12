@@ -43,8 +43,10 @@ defmodule Barkpark.Tasks.Release do
       emit_broadcasts: 1
     ]
 
+  import Ecto.Query, only: [from: 2]
+
   alias Barkpark.Tasks.LockKey
-  alias Barkpark.Content.Document
+  alias Barkpark.Content.{Document, MutationEvent}
   alias Barkpark.Repo
 
   @event_task_released "task.released"
@@ -68,6 +70,7 @@ defmodule Barkpark.Tasks.Release do
 
           %Document{} = doc ->
             with {:ok, mode} <- check_releasable(doc),
+                 :ok <- check_holder_token(doc, Keyword.get(opts, :holder_token)),
                  :ok <- check_holder_for_mode(mode, doc, worker_id),
                  :ok <- check_fencing(doc, observed_epoch),
                  {:ok, updated} <- apply_release_update(doc, worker_id) do
@@ -159,6 +162,51 @@ defmodule Barkpark.Tasks.Release do
         {:error, {:not_in_progress, other}}
     end
   end
+
+  # THE TOKEN THAT TOOK THE CLAIM (gh-36514). `claim.worker` is a string the
+  # client chooses, so `check_holder/2` proves nothing about WHO asks. A
+  # `tasks` token (the controller passes `:holder_token`, the token's id) may
+  # release only a claim it took: the newest `task.claimed` event on this row,
+  # which both claim paths and the same-worker renewal write in the claim's own
+  # transaction under this lock, must carry this token as `caller_token_id` and
+  # the current holder as `actor.worker`. Anything else, including a holder no
+  # claim event explains, is `:not_claim_holder` (403). A stranded row is
+  # checked the same way. `nil` (read, write and admin callers) skips the check,
+  # so their release is unchanged.
+  #
+  # `Barkpark.Tasks.Claim` runs the same check before a same-worker renewal, so
+  # a `tasks` token cannot renew a claim another token took and so restamp the
+  # newest `task.claimed` event with its own id (gh-36514 R5).
+  @doc false
+  @spec check_holder_token(Document.t(), String.t() | nil) :: :ok | {:error, :not_claim_holder}
+  def check_holder_token(_doc, nil), do: :ok
+
+  def check_holder_token(%Document{} = doc, token_id) when is_binary(token_id) do
+    claimed = last_claim_event(doc)
+
+    if is_map(claimed) and claimed["caller_token_id"] == token_id and
+         get_in(claimed, ["actor", "worker"]) == holder_of(doc),
+       do: :ok,
+       else: {:error, :not_claim_holder}
+  end
+
+  # Newest first on `(workspace_id, type, inserted_at DESC)`, the index the
+  # task feed reads (20260902001100), so the scan stops at the first match.
+  defp last_claim_event(%Document{} = doc) do
+    from(e in MutationEvent,
+      where:
+        e.type == ^doc.type and e.dataset == ^doc.dataset and e.doc_id == ^doc.doc_id and
+          e.mutation == "task.claimed",
+      order_by: [desc: e.inserted_at, desc: e.id],
+      limit: 1,
+      select: e.document
+    )
+    |> same_workspace(doc.workspace_id)
+    |> Repo.one()
+  end
+
+  defp same_workspace(query, nil), do: from(e in query, where: is_nil(e.workspace_id))
+  defp same_workspace(query, ws), do: from(e in query, where: e.workspace_id == ^ws)
 
   defp check_holder_for_mode(:live, %Document{} = doc, worker_id),
     do: check_holder(doc, worker_id)

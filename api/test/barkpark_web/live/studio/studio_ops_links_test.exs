@@ -92,6 +92,8 @@ defmodule BarkparkWeb.Studio.StudioOpsLinksTest do
     refute html =~ ~s(href="/admin/fleet")
   end
 
+  # Plugins-off: the tasks plugin's Projects and Fleet consoles are the ops tabs
+  @tag :requires_plugins
   test "an ops viewer keeps the ops tabs on Settings", %{conn: conn} do
     conn = Plug.Test.init_test_session(conn, %{"api_token" => @admin})
     {ws, proj} = Barkpark.TenancyFixtures.ensure_default_scope!()
@@ -108,6 +110,8 @@ defmodule BarkparkWeb.Studio.StudioOpsLinksTest do
     assert %{"return_to" => ^settings} = URI.decode_query(query || "")
   end
 
+  # Plugins-off: the tasks plugin's Projects and Fleet consoles are the ops tabs
+  @tag :requires_plugins
   test "an admin still sees them", %{conn: conn} do
     conn = Plug.Test.init_test_session(conn, %{"api_token" => @admin})
     {:ok, _view, html} = live(conn, scoped_studio("/d/#{@dataset}/studio"))
@@ -144,6 +148,8 @@ defmodule BarkparkWeb.Studio.StudioOpsLinksTest do
       assert {:ok, _view, _html} = live(conn, "/admin/projects")
     end
 
+    # Plugins-off: the frt plugin's desk group is the plugin link
+    @tag :requires_plugins
     test "a non-ops plugin link stays visible to a member", %{conn: conn, ws_id: ws_id} do
       {ws, project} = Barkpark.TenancyFixtures.ensure_default_scope!()
 

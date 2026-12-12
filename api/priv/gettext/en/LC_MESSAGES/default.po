@@ -58,7 +58,7 @@ msgstr ""
 msgid "API token"
 msgstr ""
 
-#: lib/barkpark_web/components/fields/array_field.ex:539
+#: lib/barkpark_web/components/fields/array_field.ex:543
 #: lib/barkpark_web/live/studio/search_live/view.ex:206
 #: lib/barkpark_web/live/studio/studio_live/components/paper_editor.ex:579
 #: lib/barkpark_web/live/studio/studio_live/components/paper_editor.ex:1514
@@ -153,12 +153,12 @@ msgstr ""
 msgid "Edit"
 msgstr ""
 
-#: lib/barkpark_web/components/field_inputs.ex:523
+#: lib/barkpark_web/components/field_inputs.ex:524
 #, elixir-autogen, elixir-format
 msgid "Generate"
 msgstr ""
 
-#: lib/barkpark_web/components/field_inputs.ex:523
+#: lib/barkpark_web/components/field_inputs.ex:524
 #, elixir-autogen, elixir-format
 msgid "Generate from %{source}"
 msgstr ""
@@ -177,8 +177,8 @@ msgstr ""
 msgid "History"
 msgstr ""
 
-#: lib/barkpark_web/components/fields/array_field.ex:178
-#: lib/barkpark_web/components/fields/array_field.ex:486
+#: lib/barkpark_web/components/fields/array_field.ex:183
+#: lib/barkpark_web/components/fields/array_field.ex:490
 #: lib/barkpark_web/live/studio/sheet_grid/charts.ex:317
 #: lib/barkpark_web/live/studio/studio_live/components/paper_editor.ex:516
 #: lib/barkpark_web/live/studio/studio_live/components/paper_editor.ex:1105
@@ -200,8 +200,8 @@ msgstr ""
 msgid "Move down"
 msgstr ""
 
-#: lib/barkpark_web/components/fields/array_field.ex:174
-#: lib/barkpark_web/components/fields/array_field.ex:473
+#: lib/barkpark_web/components/fields/array_field.ex:179
+#: lib/barkpark_web/components/fields/array_field.ex:477
 #: lib/barkpark_web/live/studio/sheet_grid/charts.ex:316
 #: lib/barkpark_web/live/studio/studio_live/components/paper_editor.ex:501
 #: lib/barkpark_web/live/studio/studio_live/components/paper_editor.ex:1093
@@ -278,8 +278,8 @@ msgstr ""
 msgid "Publish — makes this sheet public"
 msgstr ""
 
-#: lib/barkpark_web/components/fields/array_field.ex:182
-#: lib/barkpark_web/components/fields/array_field.ex:500
+#: lib/barkpark_web/components/fields/array_field.ex:187
+#: lib/barkpark_web/components/fields/array_field.ex:504
 #, elixir-autogen, elixir-format
 msgid "Remove row"
 msgstr ""
@@ -314,7 +314,7 @@ msgstr ""
 
 #: lib/barkpark_web/components/studio_components/nav.ex:664
 #: lib/barkpark_web/components/studio_components/panes.ex:705
-#: lib/barkpark_web/live/studio/desk_live.ex:1317
+#: lib/barkpark_web/live/studio/desk_live.ex:1364
 #, elixir-autogen, elixir-format
 msgid "Structure"
 msgstr ""
@@ -582,7 +582,7 @@ msgstr ""
 msgid "Change"
 msgstr ""
 
-#: lib/barkpark_web/components/fields/object_form.ex:139
+#: lib/barkpark_web/components/fields/object_form.ex:145
 #: lib/barkpark_web/components/studio_components/editor_fields.ex:283
 #: lib/barkpark_web/components/studio_components/modals.ex:74
 #: lib/barkpark_web/components/studio_components/modals.ex:193
@@ -628,7 +628,7 @@ msgid "No matches"
 msgstr ""
 
 #: lib/barkpark_web/components/fields/array_item_menu.ex:108
-#: lib/barkpark_web/components/fields/object_form.ex:161
+#: lib/barkpark_web/components/fields/object_form.ex:167
 #: lib/barkpark_web/components/fields/tree_codelist_field.ex:503
 #: lib/barkpark_web/components/studio_components/modals.ex:141
 #: lib/barkpark_web/live/quiz_host_live.ex:384
@@ -726,7 +726,7 @@ msgstr ""
 msgid "Does not match required format"
 msgstr ""
 
-#: lib/barkpark_web/live/studio/studio_live/handlers/doc.ex:81
+#: lib/barkpark_web/live/studio/studio_live/handlers/doc.ex:82
 #, elixir-autogen, elixir-format
 msgid "Fix validation errors before publishing"
 msgstr ""
@@ -812,7 +812,7 @@ msgstr ""
 msgid "Sheet name"
 msgstr ""
 
-#: lib/barkpark_web/live/studio/studio_live/handlers/doc.ex:34
+#: lib/barkpark_web/live/studio/studio_live/handlers/doc.ex:35
 #, elixir-autogen, elixir-format
 msgid "The sheet's latest edits could not be saved, so it was not published. Try again."
 msgstr ""
@@ -1125,7 +1125,7 @@ msgstr ""
 msgid "Checkbox"
 msgstr ""
 
-#: lib/barkpark_web/components/field_inputs.ex:383
+#: lib/barkpark_web/components/field_inputs.ex:384
 #: lib/barkpark_web/components/fields/tree_codelist_desk.ex:133
 #: lib/barkpark_web/components/fields/tree_codelist_field.ex:492
 #: lib/barkpark_web/components/studio_components/editor_fields.ex:79
@@ -1734,7 +1734,7 @@ msgstr ""
 msgid "USD ($)"
 msgstr ""
 
-#: lib/barkpark_web/components/fields/object_form.ex:162
+#: lib/barkpark_web/components/fields/object_form.ex:168
 #: lib/barkpark_web/components/studio_components/modals.ex:436
 #: lib/barkpark_web/components/studio_components/modals.ex:772
 #: lib/barkpark_web/components/studio_components/modals.ex:794
@@ -1749,9 +1749,10 @@ msgstr ""
 #: lib/barkpark_web/live/studio/desk/discard_dialog.ex:39
 #: lib/barkpark_web/live/studio/desk/review_changes.ex:574
 #: lib/barkpark_web/live/studio/desk/revision_view.ex:343
-#: lib/barkpark_web/live/studio/desk/schedule_publish.ex:223
+#: lib/barkpark_web/live/studio/desk/schedule_publish.ex:228
 #: lib/barkpark_web/live/studio/desk/unpublish_dialog.ex:75
 #: lib/barkpark_web/live/studio/desk/unpublish_dialog.ex:177
+#: lib/barkpark_web/live/studio/pair_device_live.ex:274
 #: lib/barkpark_web/live/studio/search_live/view.ex:297
 #: lib/barkpark_web/live/studio/studio_live/components.ex:2267
 #: lib/barkpark_web/live/studio/studio_live/components.ex:2354
@@ -2029,7 +2030,6 @@ msgstr ""
 msgid "Document history"
 msgstr ""
 
-#: lib/barkpark/portable_doc/render/chrome.ex:73
 #: lib/barkpark_web/components/studio_components/modals.ex:357
 #: lib/barkpark_web/live/studio/desk/tasks_panel.ex:450
 #: lib/barkpark_web/live/studio/desk/tasks_panel.ex:451
@@ -2167,7 +2167,6 @@ msgstr ""
 msgid "Oct"
 msgstr ""
 
-#: lib/barkpark/portable_doc/render/chrome.ex:45
 #: lib/barkpark_web/components/studio_components/modals.ex:617
 #: lib/barkpark_web/studio/structure_copy.ex:25
 #, elixir-autogen, elixir-format
@@ -2189,8 +2188,8 @@ msgstr ""
 #: lib/barkpark_web/live/studio/desk/review_changes.ex:300
 #: lib/barkpark_web/live/studio/desk/review_changes.ex:322
 #: lib/barkpark_web/live/studio/desk/toasts.ex:110
-#: lib/barkpark_web/live/studio/studio_live/handlers/doc.ex:219
-#: lib/barkpark_web/live/studio/studio_live/shared/paper.ex:1234
+#: lib/barkpark_web/live/studio/studio_live/handlers/doc.ex:190
+#: lib/barkpark_web/live/studio/studio_live/shared/paper.ex:1231
 #: lib/barkpark_web/live/studio/webhooks_live/view.ex:468
 #: lib/barkpark_web/studio/desk/search.ex:112
 #: lib/barkpark_web/studio/desk/search.ex:113
@@ -2268,7 +2267,7 @@ msgstr ""
 
 #: lib/barkpark_web/layouts/studio.html.heex:122
 #: lib/barkpark_web/layouts/studio.html.heex:123
-#: lib/barkpark_web/live/studio/desk_live.ex:1099
+#: lib/barkpark_web/live/studio/desk_live.ex:1146
 #: lib/barkpark_web/studio/desk/search.ex:41
 #: lib/barkpark_web/studio/desk/search.ex:47
 #: lib/barkpark_web/studio/desk/search.ex:80
@@ -3053,7 +3052,7 @@ msgid "Requested: %{action}"
 msgstr ""
 
 #: lib/barkpark_web/live/bulldocs_live.ex:920
-#: lib/barkpark_web/live/studio/studio_live/shared/paper.ex:1386
+#: lib/barkpark_web/live/studio/studio_live/shared/paper.ex:1383
 #: lib/barkpark_web/studio/save_status.ex:15
 #, elixir-autogen, elixir-format
 msgid "Save failed"
@@ -4773,7 +4772,6 @@ msgstr ""
 msgid "Multiple choice"
 msgstr ""
 
-#: lib/barkpark/portable_doc/render/chrome.ex:35
 #: lib/barkpark_web/live/studio/studio_live/components/paper_editor.ex:1276
 #, elixir-autogen, elixir-format
 msgid "No matching tasks."
@@ -5428,7 +5426,6 @@ msgstr ""
 msgid "Tone"
 msgstr ""
 
-#: lib/barkpark/portable_doc/render/chrome.ex:91
 #: lib/barkpark_web/live/studio/studio_live/components/paper_editor.ex:3583
 #, elixir-autogen, elixir-format
 msgid "Total"
@@ -5497,7 +5494,6 @@ msgstr ""
 msgid "Visual"
 msgstr ""
 
-#: lib/barkpark/portable_doc/render/chrome.ex:61
 #: lib/barkpark_web/live/studio/studio_live/components/paper_editor.ex:2214
 #, elixir-autogen, elixir-format
 msgid "Why it matters:"
@@ -5623,7 +5619,7 @@ msgstr ""
 msgid "Saved to your account: others see it in Studio and on media you check out."
 msgstr ""
 
-#: lib/barkpark_web/live/studio/studio_live/handlers/history.ex:244
+#: lib/barkpark_web/live/studio/studio_live/handlers/history.ex:256
 #, elixir-autogen, elixir-format
 msgid "Use at most 80 characters."
 msgstr ""
@@ -6066,7 +6062,8 @@ msgstr ""
 msgid "Secondary"
 msgstr ""
 
-#: lib/barkpark_web/live/sheets_reader_live.ex:155
+#: lib/barkpark_web/live/sheets_reader_live.ex:176
+#: lib/barkpark_web/live/sheets_reader_live.ex:190
 #: lib/barkpark_web/studio_locale.ex:851
 #, elixir-autogen, elixir-format
 msgid "Sheet"
@@ -6265,7 +6262,6 @@ msgstr ""
 msgid "embed a spreadsheet"
 msgstr ""
 
-#: lib/barkpark/portable_doc/render/chrome.ex:82
 #: lib/barkpark_web/studio_locale.ex:674
 #, elixir-autogen, elixir-format
 msgid "equation — no tex source"
@@ -6396,7 +6392,6 @@ msgstr ""
 msgid "link another document"
 msgstr ""
 
-#: lib/barkpark/portable_doc/render/chrome.ex:59
 #: lib/barkpark_web/studio_locale.ex:744
 #, elixir-autogen, elixir-format
 msgid "live"
@@ -7318,6 +7313,7 @@ msgid "Copy this token now — it won't be shown again:"
 msgstr ""
 
 #: lib/barkpark_web/live/studio/account_live.ex:271
+#: lib/barkpark_web/live/studio/pair_device_live.ex:258
 #, elixir-autogen, elixir-format
 msgid "Current password"
 msgstr ""
@@ -7678,6 +7674,8 @@ msgstr ""
 
 #: lib/barkpark_web/live/studio/account_live.ex:203
 #: lib/barkpark_web/live/studio/account_live.ex:208
+#: lib/barkpark_web/live/studio/pair_device_live.ex:211
+#: lib/barkpark_web/live/studio/pair_device_live.ex:216
 #, elixir-autogen, elixir-format
 msgid "Sign in with your account"
 msgstr ""
@@ -7784,6 +7782,7 @@ msgid "Your email address is replaced with an anonymous placeholder, and your pa
 msgstr ""
 
 #: lib/barkpark_web/live/studio/account_live.ex:143
+#: lib/barkpark_web/live/studio/pair_device_live.ex:171
 #, elixir-autogen, elixir-format
 msgid "Your session has ended. Sign in again to continue."
 msgstr ""
@@ -9338,7 +9337,7 @@ msgstr ""
 
 #: lib/barkpark_web/live/studio/audit_live/view.ex:191
 #: lib/barkpark_web/live/studio/desk/pane_component.ex:721
-#: lib/barkpark_web/live/studio/desk_live.ex:1315
+#: lib/barkpark_web/live/studio/desk_live.ex:1362
 #: lib/barkpark_web/studio/structure_copy.ex:72
 #, elixir-autogen, elixir-format
 msgid "Content"
@@ -9461,17 +9460,17 @@ msgctxt "reference picker"
 msgid "1 search"
 msgstr ""
 
-#: lib/barkpark_web/components/fields/array_field.ex:1418
+#: lib/barkpark_web/components/fields/array_field.ex:1464
 #, elixir-autogen, elixir-format
 msgid "%{field} %{n}"
 msgstr ""
 
-#: lib/barkpark_web/components/fields/array_field.ex:442
+#: lib/barkpark_web/components/fields/array_field.ex:446
 #, elixir-autogen, elixir-format
 msgid "%{met}/%{total} met"
 msgstr ""
 
-#: lib/barkpark_web/components/field_inputs.ex:568
+#: lib/barkpark_web/components/field_inputs.ex:569
 #, elixir-autogen, elixir-format
 msgid "read-only — managed via API"
 msgstr ""
@@ -9776,7 +9775,7 @@ msgstr ""
 msgid "Enter a whole number from 1 to 6."
 msgstr ""
 
-#: lib/barkpark_web/components/field_inputs.ex:1032
+#: lib/barkpark_web/components/field_inputs.ex:1037
 #: lib/barkpark_web/studio_locale.ex:456
 #, elixir-autogen, elixir-format
 msgid "Keep mine"
@@ -9787,7 +9786,7 @@ msgstr ""
 msgid "Maximum must be at least the minimum."
 msgstr ""
 
-#: lib/barkpark_web/components/fields/array_field.ex:258
+#: lib/barkpark_web/components/fields/array_field.ex:262
 #: lib/barkpark_web/studio/save_status.ex:18
 #, elixir-autogen, elixir-format
 msgid "Read-only"
@@ -9828,7 +9827,7 @@ msgstr ""
 msgid "Save cancelled"
 msgstr ""
 
-#: lib/barkpark_web/components/field_inputs.ex:1029
+#: lib/barkpark_web/components/field_inputs.ex:1034
 #: lib/barkpark_web/studio_locale.ex:469
 #, elixir-autogen, elixir-format
 msgid "Save paused"
@@ -9860,13 +9859,13 @@ msgid "Save paused: this nested editor lost its document position. Your edits ar
 msgstr ""
 
 #: lib/barkpark_web/live/studio/desk/doc_footer.ex:196
-#: lib/barkpark_web/live/studio/studio_live/handlers/fields.ex:475
+#: lib/barkpark_web/live/studio/studio_live/handlers/fields.ex:490
 #: lib/barkpark_web/studio/save_status.ex:16
 #, elixir-autogen, elixir-format
 msgid "Saved"
 msgstr ""
 
-#: lib/barkpark_web/live/studio/studio_live/shared/paper.ex:640
+#: lib/barkpark_web/live/studio/studio_live/shared/paper.ex:641
 #: lib/barkpark_web/studio_locale.ex:484
 #, elixir-autogen, elixir-format
 msgid "Saved as master: %{title}"
@@ -9913,7 +9912,7 @@ msgstr ""
 msgid "This change no longer matches the current document."
 msgstr ""
 
-#: lib/barkpark_web/components/field_inputs.ex:1031
+#: lib/barkpark_web/components/field_inputs.ex:1036
 #: lib/barkpark_web/studio_locale.ex:509
 #, elixir-autogen, elixir-format
 msgid "This document changed elsewhere. Your edits are still here."
@@ -10004,7 +10003,7 @@ msgstr ""
 msgid "Updated by another user"
 msgstr ""
 
-#: lib/barkpark_web/components/field_inputs.ex:1033
+#: lib/barkpark_web/components/field_inputs.ex:1038
 #: lib/barkpark_web/studio_locale.ex:554
 #, elixir-autogen, elixir-format
 msgid "Use latest"
@@ -10030,6 +10029,7 @@ msgstr ""
 msgid "master"
 msgstr ""
 
+#: lib/barkpark_web/live/studio/pair_device_live.ex:252
 #: lib/barkpark_web/studio_locale.ex:551
 #, elixir-autogen, elixir-format
 msgid "unknown"
@@ -10055,23 +10055,23 @@ msgstr ""
 #: lib/barkpark_web/live/studio/audit_live.ex:192
 #: lib/barkpark_web/live/studio/search_live.ex:271
 #: lib/barkpark_web/live/studio/webhooks_live.ex:415
-#: lib/barkpark_web/live_auth.ex:118
-#: lib/barkpark_web/live_auth.ex:629
+#: lib/barkpark_web/live_auth.ex:146
+#: lib/barkpark_web/live_auth.ex:660
 #, elixir-autogen, elixir-format
 msgid "Admin access required"
 msgstr ""
 
-#: lib/barkpark_web/live_auth.ex:156
+#: lib/barkpark_web/live_auth.ex:184
 #, elixir-autogen, elixir-format
 msgid "Operator access required"
 msgstr ""
 
-#: lib/barkpark_web/live_auth.ex:501
+#: lib/barkpark_web/live_auth.ex:529
 #, elixir-autogen, elixir-format
 msgid "You were signed out — sign in again"
 msgstr ""
 
-#: lib/barkpark_web/live_auth.ex:483
+#: lib/barkpark_web/live_auth.ex:511
 #, elixir-autogen, elixir-format
 msgid "Your access token was revoked — sign in again"
 msgstr ""
@@ -10546,27 +10546,27 @@ msgstr ""
 msgid "%{name} failed: %{detail}"
 msgstr ""
 
-#: lib/barkpark_web/live/studio/studio_live/shared/paper.ex:1148
+#: lib/barkpark_web/live/studio/studio_live/shared/paper.ex:1149
 #, elixir-autogen, elixir-format
 msgid "A label needs a rationale of at least 20 characters — say why this tag fits."
 msgstr ""
 
-#: lib/barkpark_web/live/studio/studio_live/shared/paper.ex:1135
+#: lib/barkpark_web/live/studio/studio_live/shared/paper.ex:1136
 #, elixir-autogen, elixir-format
 msgid "A label needs a tag name."
 msgstr ""
 
-#: lib/barkpark_web/live/studio/studio_live/shared/paper.ex:1141
+#: lib/barkpark_web/live/studio/studio_live/shared/paper.ex:1142
 #, elixir-autogen, elixir-format
 msgid "A label's strength must be a whole number from 1 to 100."
 msgstr ""
 
-#: lib/barkpark_web/live/studio/studio_live/shared/paper.ex:1191
+#: lib/barkpark_web/live/studio/studio_live/shared/paper.ex:1192
 #, elixir-autogen, elixir-format
 msgid "A new label name uses lowercase letters, numbers and hyphens, like “product-news”."
 msgstr ""
 
-#: lib/barkpark_web/live/studio/studio_live/handlers/doc.ex:273
+#: lib/barkpark_web/live/studio/studio_live/handlers/doc.ex:294
 #, elixir-autogen, elixir-format
 msgid "A tag named “%{name}” already exists. Open that tag to change it, or give this one a different title."
 msgstr ""
@@ -10622,12 +10622,12 @@ msgid_plural "Canonical value written to %{target} — changes %{count} doc(s)"
 msgstr[0] ""
 msgstr[1] ""
 
-#: lib/barkpark_web/live/studio/studio_live/shared/paper.ex:1211
+#: lib/barkpark_web/live/studio/studio_live/shared/paper.ex:1208
 #, elixir-autogen, elixir-format
 msgid "Could not register “%{tag}” as a label. Try again, or ask another admin."
 msgstr ""
 
-#: lib/barkpark_web/live/studio/studio_live/handlers/fields.ex:216
+#: lib/barkpark_web/live/studio/studio_live/handlers/fields.ex:220
 #, elixir-autogen, elixir-format
 msgid "Create cancelled: %{reason}"
 msgstr ""
@@ -10664,21 +10664,21 @@ msgstr ""
 msgid "Document not found"
 msgstr ""
 
-#: lib/barkpark_web/live/studio/studio_live/handlers/doc.ex:453
+#: lib/barkpark_web/live/studio/studio_live/handlers/doc.ex:445
 #, elixir-autogen, elixir-format
 msgid "Duplicate cancelled: %{reason}"
 msgstr ""
 
 #: lib/barkpark_web/live/studio/studio_live/handlers/field_blocks.ex:92
-#: lib/barkpark_web/live/studio/studio_live/shared/paper.ex:383
-#: lib/barkpark_web/live/studio/studio_live/shared/paper.ex:541
-#: lib/barkpark_web/live/studio/studio_live/shared/paper.ex:2335
-#: lib/barkpark_web/live/studio/studio_live/shared/paper.ex:2403
+#: lib/barkpark_web/live/studio/studio_live/shared/paper.ex:384
+#: lib/barkpark_web/live/studio/studio_live/shared/paper.ex:542
+#: lib/barkpark_web/live/studio/studio_live/shared/paper.ex:2332
+#: lib/barkpark_web/live/studio/studio_live/shared/paper.ex:2400
 #, elixir-autogen, elixir-format
 msgid "Edit failed"
 msgstr ""
 
-#: lib/barkpark_web/live/studio/studio_live/handlers/fields.ex:219
+#: lib/barkpark_web/live/studio/studio_live/handlers/fields.ex:234
 #, elixir-autogen, elixir-format
 msgid "Failed to create"
 msgstr ""
@@ -10693,19 +10693,19 @@ msgstr ""
 msgid "Failed to discard draft"
 msgstr ""
 
-#: lib/barkpark_web/live/studio/studio_live/handlers/doc.ex:456
+#: lib/barkpark_web/live/studio/studio_live/handlers/doc.ex:459
 #, elixir-autogen, elixir-format
 msgid "Failed to duplicate"
 msgstr ""
 
 #: lib/barkpark_web/live/studio/studio_live/handlers/history.ex:61
 #: lib/barkpark_web/live/studio/studio_live/handlers/history.ex:66
-#: lib/barkpark_web/live/studio/studio_live/handlers/history.ex:169
+#: lib/barkpark_web/live/studio/studio_live/handlers/history.ex:180
 #, elixir-autogen, elixir-format
 msgid "Failed to restore"
 msgstr ""
 
-#: lib/barkpark_web/live/studio/studio_live/shared/paper.ex:935
+#: lib/barkpark_web/live/studio/studio_live/shared/paper.ex:936
 #, elixir-autogen, elixir-format
 msgid "History step failed"
 msgstr ""
@@ -10720,17 +10720,17 @@ msgstr ""
 msgid "Not allowed in this field: %{why}"
 msgstr ""
 
-#: lib/barkpark_web/live/studio/studio_live/handlers/doc.ex:460
+#: lib/barkpark_web/live/studio/studio_live/handlers/doc.ex:463
 #, elixir-autogen, elixir-format
 msgid "Nothing to duplicate — open a document first"
 msgstr ""
 
-#: lib/barkpark_web/live/studio/studio_live/handlers/doc.ex:94
+#: lib/barkpark_web/live/studio/studio_live/handlers/doc.ex:95
 #, elixir-autogen, elixir-format
 msgid "Nothing to publish — open a document first"
 msgstr ""
 
-#: lib/barkpark_web/live/studio/studio_live/handlers/doc.ex:349
+#: lib/barkpark_web/live/studio/studio_live/handlers/doc.ex:336
 #, elixir-autogen, elixir-format
 msgid "Nothing to unpublish — open a document first"
 msgstr ""
@@ -10754,51 +10754,51 @@ msgstr ""
 #: lib/barkpark_web/live/studio/studio_live/shared.ex:1000
 #: lib/barkpark_web/live/studio/studio_live/shared.ex:1011
 #: lib/barkpark_web/live/studio/studio_live/shared.ex:1022
-#: lib/barkpark_web/live/studio/studio_live/shared/paper.ex:1247
-#: lib/barkpark_web/live/studio/studio_live/shared/paper.ex:1254
-#: lib/barkpark_web/live/studio/studio_live/shared/paper.ex:1261
-#: lib/barkpark_web/live/studio/studio_live/shared/paper.ex:1277
+#: lib/barkpark_web/live/studio/studio_live/shared/paper.ex:1244
+#: lib/barkpark_web/live/studio/studio_live/shared/paper.ex:1251
+#: lib/barkpark_web/live/studio/studio_live/shared/paper.ex:1258
+#: lib/barkpark_web/live/studio/studio_live/shared/paper.ex:1274
 #, elixir-autogen, elixir-format
 msgid "Publish blocked: %{detail}"
 msgstr ""
 
 #: lib/barkpark_web/live/studio/studio_live/shared/bulk_tally.ex:185
-#: lib/barkpark_web/live/studio/studio_live/shared/paper.ex:1241
+#: lib/barkpark_web/live/studio/studio_live/shared/paper.ex:1238
 #, elixir-autogen, elixir-format
 msgid "Publish blocked: %{reason}"
 msgstr ""
 
-#: lib/barkpark_web/live/studio/studio_live/shared/paper.ex:1268
+#: lib/barkpark_web/live/studio/studio_live/shared/paper.ex:1265
 #, elixir-autogen, elixir-format
 msgid "Publish blocked: the duplicate check is unavailable right now — try again in a moment."
 msgstr ""
 
-#: lib/barkpark_web/live/studio/studio_live/shared/paper.ex:1287
+#: lib/barkpark_web/live/studio/studio_live/shared/paper.ex:1284
 #, elixir-autogen, elixir-format
 msgid "Publish failed"
 msgstr ""
 
-#: lib/barkpark_web/live/studio/studio_live/handlers/doc.ex:304
+#: lib/barkpark_web/live/studio/studio_live/handlers/doc.ex:279
 #, elixir-autogen, elixir-format
 msgid "Publish failed: the tag “%{name}” could not be saved (%{inspect}). Your draft is unchanged."
 msgstr ""
 
-#: lib/barkpark_web/live/studio/studio_live/handlers/doc.ex:291
+#: lib/barkpark_web/live/studio/studio_live/handlers/doc.ex:259
 #, elixir-autogen, elixir-format
 msgid "Published tag “%{name}”. Documents and tasks use it by that name."
 msgstr ""
 
-#: lib/barkpark_web/live/studio/studio_live/handlers/doc.ex:213
+#: lib/barkpark_web/live/studio/studio_live/handlers/doc.ex:184
 #, elixir-autogen, elixir-format
 msgid "Published. It is readable through the API under this workspace's sharing rules; this workspace has no public page for sheets yet."
 msgstr ""
 
-#: lib/barkpark_web/live/studio/studio_live/handlers/doc.ex:208
+#: lib/barkpark_web/live/studio/studio_live/handlers/doc.ex:179
 #, elixir-autogen, elixir-format
 msgid "Published. Published sheets are public, so anyone can now read this one at /sheets/%{slug}."
 msgstr ""
 
-#: lib/barkpark_web/live/studio/studio_live/shared/paper.ex:1207
+#: lib/barkpark_web/live/studio/studio_live/shared/paper.ex:1203
 #, elixir-autogen, elixir-format
 msgid "Registered “%{tag}” as a label in this workspace."
 msgstr ""
@@ -10814,7 +10814,7 @@ msgid "Restored from history"
 msgstr ""
 
 #: lib/barkpark_web/live/studio/studio_live/shared.ex:689
-#: lib/barkpark_web/live/studio/studio_live/shared/paper.ex:1383
+#: lib/barkpark_web/live/studio/studio_live/shared/paper.ex:1380
 #, elixir-autogen, elixir-format
 msgid "Save cancelled: %{reason}"
 msgstr ""
@@ -10851,8 +10851,12 @@ msgstr ""
 msgid "That grant is no longer active."
 msgstr ""
 
+#: lib/barkpark_web/live/studio/studio_live/handlers/doc.ex:453
+#: lib/barkpark_web/live/studio/studio_live/handlers/fields.ex:228
+#: lib/barkpark_web/live/studio/studio_live/handlers/history.ex:174
+#: lib/barkpark_web/live/studio/studio_live/refused_save.ex:473
 #: lib/barkpark_web/live/studio/studio_live/shared.ex:1045
-#: lib/barkpark_web/studio/caps.ex:1025
+#: lib/barkpark_web/studio/caps.ex:1044
 #, elixir-autogen, elixir-format
 msgid "Your role can edit drafts but cannot publish, unpublish or delete published documents. Ask a workspace admin."
 msgstr "Your role can edit drafts but cannot publish, unpublish or delete published documents. Ask a workspace admin."
@@ -10865,7 +10869,7 @@ msgstr "Your role can edit drafts but cannot publish, unpublish or delete publis
 msgid "The document changed since you loaded it — reload and retry."
 msgstr ""
 
-#: lib/barkpark_web/live/studio/studio_live/shared/paper.ex:1377
+#: lib/barkpark_web/live/studio/studio_live/shared/paper.ex:1374
 #, elixir-autogen, elixir-format
 msgid "The paper changed while you were editing — that metadata change was not saved; try again."
 msgstr ""
@@ -10910,7 +10914,7 @@ msgstr ""
 msgid "Your access grant is no longer valid."
 msgstr ""
 
-#: lib/barkpark_web/live/studio/studio_live/shared/paper.ex:1184
+#: lib/barkpark_web/live/studio/studio_live/shared/paper.ex:1185
 #, elixir-autogen, elixir-format
 msgid "“%{tag}” is not a label in this workspace yet. Pick one from the suggestions, or ask an admin to add it."
 msgstr ""
@@ -10925,7 +10929,7 @@ msgstr ""
 msgid "%{scope} was not shared — nothing to remove. Every item /s/ link under it was revoked too."
 msgstr ""
 
-#: lib/barkpark_web/live/studio/studio_live/handlers/doc.ex:263
+#: lib/barkpark_web/live/studio/studio_live/handlers/doc.ex:234
 #, elixir-autogen, elixir-format
 msgid "Name the tag before publishing. Documents use the tag by a name made from its title (lowercase letters, digits and hyphens), so the title needs at least one letter or digit."
 msgstr ""
@@ -11011,7 +11015,7 @@ msgstr ""
 msgid "Foldable"
 msgstr ""
 
-#: lib/barkpark_web/components/field_inputs.ex:360
+#: lib/barkpark_web/components/field_inputs.ex:361
 #, elixir-autogen, elixir-format
 msgid "No color"
 msgstr ""
@@ -11034,7 +11038,7 @@ msgstr ""
 msgid "Reload"
 msgstr ""
 
-#: lib/barkpark_web/components/field_inputs.ex:626
+#: lib/barkpark_web/components/field_inputs.ex:627
 #, elixir-autogen, elixir-format
 msgid "Select…"
 msgstr ""
@@ -11164,18 +11168,18 @@ msgstr ""
 msgid "primary translation `%{primary}` missing — using fallback `%{using}`"
 msgstr ""
 
-#: lib/barkpark_web/components/field_inputs.ex:933
+#: lib/barkpark_web/components/field_inputs.ex:938
 #, elixir-autogen, elixir-format
 msgid "read-only — stored as block content, which the rich-text editor (HTML) cannot edit; saved unchanged"
 msgstr ""
 
-#: lib/barkpark_web/components/field_inputs.ex:145
-#: lib/barkpark_web/components/fields/composite_field.ex:334
+#: lib/barkpark_web/components/field_inputs.ex:146
+#: lib/barkpark_web/components/fields/composite_field.ex:344
 #, elixir-autogen, elixir-format
 msgid "read-only — stored as structured data this field's editor cannot show; saved unchanged"
 msgstr ""
 
-#: lib/barkpark_web/components/field_inputs.ex:546
+#: lib/barkpark_web/components/field_inputs.ex:547
 #, elixir-autogen, elixir-format
 msgid "read-only — the .scaffy source of truth; edit in the repo"
 msgstr ""
@@ -11186,7 +11190,7 @@ msgid "%{code} (not in list)"
 msgstr ""
 
 #: lib/barkpark_web/components/fields/codelist_field.ex:209
-#: lib/barkpark_web/components/fields/composite_field.ex:762
+#: lib/barkpark_web/components/fields/composite_field.ex:796
 #, elixir-autogen, elixir-format
 msgid "— Select —"
 msgstr ""
@@ -11304,22 +11308,22 @@ msgstr ""
 msgid "%{time} UTC"
 msgstr ""
 
-#: lib/barkpark_web/components/fields/array_field.ex:1068
-#: lib/barkpark_web/components/fields/array_field.ex:1558
+#: lib/barkpark_web/components/fields/array_field.ex:1106
+#: lib/barkpark_web/components/fields/array_field.ex:1605
 #, elixir-autogen, elixir-format
 msgid "Item"
 msgstr ""
 
-#: lib/barkpark_web/components/field_inputs.ex:283
-#: lib/barkpark_web/components/fields/composite_field.ex:610
+#: lib/barkpark_web/components/field_inputs.ex:284
+#: lib/barkpark_web/components/fields/composite_field.ex:629
 #: lib/barkpark_web/components/studio_components/controls.ex:252
 #: lib/barkpark_web/live/studio/desk/review_diff.ex:186
 #, elixir-autogen, elixir-format
 msgid "Off"
 msgstr ""
 
-#: lib/barkpark_web/components/field_inputs.ex:283
-#: lib/barkpark_web/components/fields/composite_field.ex:610
+#: lib/barkpark_web/components/field_inputs.ex:284
+#: lib/barkpark_web/components/fields/composite_field.ex:629
 #: lib/barkpark_web/components/studio_components/controls.ex:252
 #: lib/barkpark_web/live/studio/desk/review_diff.ex:186
 #, elixir-autogen, elixir-format
@@ -11433,17 +11437,17 @@ msgstr ""
 msgid "Hand to Claude"
 msgstr ""
 
-#: lib/barkpark_web/live/studio/studio_live/handlers/doc.ex:424
+#: lib/barkpark_web/live/studio/studio_live/handlers/doc.ex:411
 #, elixir-autogen, elixir-format
 msgid " (copy)"
 msgstr ""
 
-#: lib/barkpark_web/live/studio/studio_live/handlers/doc.ex:414
+#: lib/barkpark_web/live/studio/studio_live/handlers/doc.ex:401
 #, elixir-autogen, elixir-format
 msgid "Duplicated as %{id}"
 msgstr ""
 
-#: lib/barkpark_web/live/studio/studio_live/handlers/doc.ex:412
+#: lib/barkpark_web/live/studio/studio_live/handlers/doc.ex:399
 #, elixir-autogen, elixir-format
 msgid "Duplicated as “%{title}”"
 msgstr ""
@@ -11499,202 +11503,7 @@ msgstr ""
 msgid "You're signed in, but this account doesn't have access here. Go to one of your own workspaces, or sign in as someone else."
 msgstr ""
 
-#: lib/barkpark/portable_doc/render/chrome.ex:47
-#, elixir-autogen, elixir-format
-msgid "%{label} · %{done}/%{total} done"
-msgstr ""
-
-#: lib/barkpark/portable_doc/render/chrome.ex:44
-#, elixir-autogen, elixir-format
-msgid "Children"
-msgstr ""
-
-#: lib/barkpark/portable_doc/render/chrome.ex:39
-#, elixir-autogen, elixir-format
-msgid "Criteria · %{met}/%{total}"
-msgstr ""
-
-#: lib/barkpark/portable_doc/render/chrome.ex:54
-#, elixir-autogen, elixir-format
-msgid "DRAFT"
-msgstr ""
-
-#: lib/barkpark/portable_doc/render/chrome.ex:43
-#, elixir-autogen, elixir-format
-msgid "Dependencies"
-msgstr ""
-
-#: lib/barkpark/portable_doc/render/chrome.ex:55
-#, elixir-autogen, elixir-format
-msgid "No roadmap items."
-msgstr ""
-
-#: lib/barkpark/portable_doc/render/chrome.ex:56
-#, elixir-autogen, elixir-format
-msgid "No schedule to place these items on."
-msgstr ""
-
-#: lib/barkpark/portable_doc/render/chrome.ex:32
-#, elixir-autogen, elixir-format
-msgid "No tasks yet."
-msgstr ""
-
-#: lib/barkpark/portable_doc/render/chrome.ex:26
-#, elixir-autogen, elixir-format
-msgid "Recommendation: "
-msgstr ""
-
-#: lib/barkpark/portable_doc/render/chrome.ex:121
-#, elixir-autogen, elixir-format
-msgid "a candidate being weighed"
-msgstr ""
-
-#: lib/barkpark/portable_doc/render/chrome.ex:120
-#, elixir-autogen, elixir-format
-msgid "abandoned or superseded"
-msgstr ""
-
-#: lib/barkpark/portable_doc/render/chrome.ex:115
-#, elixir-autogen, elixir-format
-msgid "backlog — not ready yet"
-msgstr ""
-
-#: lib/barkpark/portable_doc/render/chrome.ex:117
-#, elixir-autogen, elixir-format
-msgid "being worked right now"
-msgstr ""
-
-#: lib/barkpark/portable_doc/render/chrome.ex:42
-#, elixir-autogen, elixir-format
-msgid "blocked by %{n}"
-msgstr ""
-
-#: lib/barkpark/portable_doc/render/chrome.ex:40
-#, elixir-autogen, elixir-format
-msgid "blocks %{n} task"
-msgstr ""
-
-#: lib/barkpark/portable_doc/render/chrome.ex:41
-#, elixir-autogen, elixir-format
-msgid "blocks %{n} tasks"
-msgstr ""
-
-#: lib/barkpark/portable_doc/render/chrome.ex:119
-#, elixir-autogen, elixir-format
-msgid "complete"
-msgstr ""
-
-#: lib/barkpark/portable_doc/render/chrome.ex:36
-#, elixir-autogen, elixir-format
-msgid "created %{when}"
-msgstr ""
-
-#: lib/barkpark/portable_doc/render/chrome.ex:77
-#, elixir-autogen, elixir-format
-msgid "criteria unavailable"
-msgstr ""
-
-#: lib/barkpark/portable_doc/render/chrome.ex:53
-#, elixir-autogen, elixir-format
-msgid "in flight"
-msgstr ""
-
-#: lib/barkpark/portable_doc/render/chrome.ex:57
-#, elixir-autogen, elixir-format
-msgid "not scheduled"
-msgstr ""
-
-#: lib/barkpark/portable_doc/render/chrome.ex:118
-#, elixir-autogen, elixir-format
-msgid "something is required first"
-msgstr ""
-
-#: lib/barkpark/portable_doc/render/chrome.ex:34
-#, elixir-autogen, elixir-format
-msgid "tasks unavailable — the Tasks plugin is not loaded"
-msgstr ""
-
-#: lib/barkpark/portable_doc/render/chrome.ex:116
-#, elixir-autogen, elixir-format
-msgid "unchecked — claim it now"
-msgstr ""
-
-#: lib/barkpark/portable_doc/render/chrome.ex:122
-#, elixir-autogen, elixir-format
-msgid "under active investigation"
-msgstr ""
-
-#: lib/barkpark/portable_doc/render/chrome.ex:37
-#, elixir-autogen, elixir-format
-msgid "updated %{when}"
-msgstr ""
-
-#: lib/barkpark/portable_doc/render/chrome.ex:52
-#, elixir-autogen, elixir-format
-msgid "… and %{n} more"
-msgstr ""
-
-#: lib/barkpark/portable_doc/render/chrome.ex:28
-#, elixir-autogen, elixir-format
-msgctxt "answer"
-msgid "No"
-msgstr ""
-
-#: lib/barkpark/portable_doc/render/chrome.ex:27
-#, elixir-autogen, elixir-format
-msgctxt "answer"
-msgid "Yes"
-msgstr ""
-
-#: lib/barkpark/portable_doc/render/chrome.ex:109
-#, elixir-autogen, elixir-format
-msgctxt "task status"
-msgid "blocked"
-msgstr ""
-
-#: lib/barkpark/portable_doc/render/chrome.ex:111
-#, elixir-autogen, elixir-format
-msgctxt "task status"
-msgid "cancelled"
-msgstr ""
-
-#: lib/barkpark/portable_doc/render/chrome.ex:112
-#, elixir-autogen, elixir-format
-msgctxt "task status"
-msgid "considering"
-msgstr ""
-
-#: lib/barkpark/portable_doc/render/chrome.ex:110
-#, elixir-autogen, elixir-format
-msgctxt "task status"
-msgid "done"
-msgstr ""
-
-#: lib/barkpark/portable_doc/render/chrome.ex:108
-#, elixir-autogen, elixir-format
-msgctxt "task status"
-msgid "in progress"
-msgstr ""
-
-#: lib/barkpark/portable_doc/render/chrome.ex:106
-#, elixir-autogen, elixir-format
-msgctxt "task status"
-msgid "open"
-msgstr ""
-
-#: lib/barkpark/portable_doc/render/chrome.ex:107
-#, elixir-autogen, elixir-format
-msgctxt "task status"
-msgid "ready"
-msgstr ""
-
-#: lib/barkpark/portable_doc/render/chrome.ex:113
-#, elixir-autogen, elixir-format
-msgctxt "task status"
-msgid "researching"
-msgstr ""
-
-#: lib/barkpark_web/components/field_inputs.ex:1034
+#: lib/barkpark_web/components/field_inputs.ex:1039
 #: lib/barkpark_web/live/studio/studio_live/refused_save.ex:354
 #: lib/barkpark_web/live/studio/studio_live/refused_save.ex:391
 #: lib/barkpark_web/live/studio/studio_live/refused_save.ex:392
@@ -11724,7 +11533,7 @@ msgstr ""
 msgid "Leave"
 msgstr ""
 
-#: lib/barkpark_web/components/field_inputs.ex:1036
+#: lib/barkpark_web/components/field_inputs.ex:1041
 #, elixir-autogen, elixir-format
 msgid "This edit was not saved. Your text is still here."
 msgstr ""
@@ -11759,178 +11568,14 @@ msgstr ""
 msgid "an image"
 msgstr ""
 
-#: lib/barkpark/portable_doc/render/chrome.ex:85
-#, elixir-autogen, elixir-format
-msgid "%{kind} — no data"
-msgstr ""
-
-#: lib/barkpark/portable_doc/render/chrome.ex:90
-#, elixir-autogen, elixir-format
-msgid "(none)"
-msgstr ""
-
-#: lib/barkpark/portable_doc/render/chrome.ex:79
-#, elixir-autogen, elixir-format
-msgid "Accept new baseline: update the pinned literal to the current value"
-msgstr ""
-
-#: lib/barkpark/portable_doc/render/chrome.ex:69
-#, elixir-autogen, elixir-format
-msgid "Danger"
-msgstr ""
-
-#: lib/barkpark/portable_doc/render/chrome.ex:64
-#, elixir-autogen, elixir-format
-msgid "Edition"
-msgstr ""
-
-#: lib/barkpark/portable_doc/render/chrome.ex:60
-#, elixir-autogen, elixir-format
-msgid "Explore the work"
-msgstr ""
-
-#: lib/barkpark/portable_doc/render/chrome.ex:66
-#, elixir-autogen, elixir-format
-msgid "Info"
-msgstr ""
-
-#: lib/barkpark/portable_doc/render/chrome.ex:75
-#, elixir-autogen, elixir-format
-msgid "Linked master"
-msgstr ""
-
-#: lib/barkpark/portable_doc/render/chrome.ex:63
-#, elixir-autogen, elixir-format
-msgid "Live edition"
-msgstr ""
-
-#: lib/barkpark/portable_doc/render/chrome.ex:71
-#, elixir-autogen, elixir-format
-msgid "Loss"
-msgstr ""
-
-#: lib/barkpark/portable_doc/render/chrome.ex:76
-#, elixir-autogen, elixir-format
-msgid "Master unavailable"
-msgstr ""
-
-#: lib/barkpark/portable_doc/render/chrome.ex:70
-#, elixir-autogen, elixir-format
-msgid "Neutral"
-msgstr ""
-
-#: lib/barkpark/portable_doc/render/chrome.ex:30
 #: lib/barkpark_web/live/studio/desk/review_diff.ex:76
 #, elixir-autogen, elixir-format
 msgid "No image"
 msgstr ""
 
-#: lib/barkpark/portable_doc/render/chrome.ex:93
-#, elixir-autogen, elixir-format
-msgid "Open the paper to see the live chart."
-msgstr ""
-
-#: lib/barkpark/portable_doc/render/chrome.ex:95
-#, elixir-autogen, elixir-format
-msgid "Open the paper to see the live progress."
-msgstr ""
-
-#: lib/barkpark/portable_doc/render/chrome.ex:72
-#, elixir-autogen, elixir-format
-msgid "Peace"
-msgstr ""
-
-#: lib/barkpark/portable_doc/render/chrome.ex:102
-#, elixir-autogen, elixir-format
-msgid "Sheet truncated — showing the first %{n} rows"
-msgstr ""
-
-#: lib/barkpark/portable_doc/render/chrome.ex:103
-#, elixir-autogen, elixir-format
-msgid "Table too large to show"
-msgstr ""
-
-#: lib/barkpark/portable_doc/render/chrome.ex:104
 #: lib/barkpark_web/studio_locale.ex:772
 #, elixir-autogen, elixir-format
 msgid "Nested too deep to show"
-msgstr ""
-
-#: lib/barkpark/portable_doc/render/chrome.ex:67
-#, elixir-autogen, elixir-format
-msgid "Success"
-msgstr ""
-
-#: lib/barkpark/portable_doc/render/chrome.ex:83
-#, elixir-autogen, elixir-format
-msgid "Terminal recording"
-msgstr ""
-
-#: lib/barkpark/portable_doc/render/chrome.ex:74
-#, elixir-autogen, elixir-format
-msgid "To do"
-msgstr ""
-
-#: lib/barkpark/portable_doc/render/chrome.ex:68
-#, elixir-autogen, elixir-format
-msgid "Warning"
-msgstr ""
-
-#: lib/barkpark/portable_doc/render/chrome.ex:84
-#, elixir-autogen, elixir-format
-msgid "Watch the video"
-msgstr ""
-
-#: lib/barkpark/portable_doc/render/chrome.ex:80
-#, elixir-autogen, elixir-format
-msgid "accept"
-msgstr ""
-
-#: lib/barkpark/portable_doc/render/chrome.ex:86
-#, elixir-autogen, elixir-format
-msgid "less"
-msgstr ""
-
-#: lib/barkpark/portable_doc/render/chrome.ex:87
-#, elixir-autogen, elixir-format
-msgid "more"
-msgstr ""
-
-#: lib/barkpark/portable_doc/render/chrome.ex:89
-#, elixir-autogen, elixir-format
-msgid "now %{value}"
-msgstr ""
-
-#: lib/barkpark/portable_doc/render/chrome.ex:62
-#, elixir-autogen, elixir-format
-msgid "rev %{n}"
-msgstr ""
-
-#: lib/barkpark/portable_doc/render/chrome.ex:92
-#, elixir-autogen, elixir-format
-msgid "route track"
-msgstr ""
-
-#: lib/barkpark/portable_doc/render/chrome.ex:88
-#, elixir-autogen, elixir-format
-msgid "series %{n}"
-msgstr ""
-
-#: lib/barkpark/portable_doc/render/chrome.ex:97
-#, elixir-autogen, elixir-format
-msgctxt "data source"
-msgid "Source"
-msgstr ""
-
-#: lib/barkpark/portable_doc/render/chrome.ex:100
-#, elixir-autogen, elixir-format
-msgid "%{on} of %{total}"
-msgstr ""
-
-#: lib/barkpark/portable_doc/render/chrome.ex:98
-#, elixir-autogen, elixir-format
-msgctxt "data source"
-msgid "Sources"
 msgstr ""
 
 #: lib/barkpark_web/studio_locale.ex:293
@@ -12804,7 +12449,7 @@ msgstr ""
 msgid "Start editing to see ONIX"
 msgstr ""
 
-#: lib/barkpark_web/live/sheets_reader_live.ex:157
+#: lib/barkpark_web/live/sheets_reader_live.ex:192
 #, elixir-autogen, elixir-format
 msgid "updates on publish"
 msgstr ""
@@ -12838,7 +12483,7 @@ msgid_plural "%{count} bytes"
 msgstr[0] ""
 msgstr[1] ""
 
-#: lib/barkpark_web/controllers/session_controller.ex:120
+#: lib/barkpark_web/controllers/session_controller.ex:133
 #: lib/barkpark_web/controllers/session_html/account_form.html.heex:79
 #: lib/barkpark_web/controllers/session_html/confirm.html.heex:10
 #: lib/barkpark_web/controllers/session_html/new.html.heex:6
@@ -12947,8 +12592,8 @@ msgstr ""
 msgid "Barkpark — the self-hosted content studio"
 msgstr ""
 
-#: lib/barkpark_web/controllers/session_controller.ex:462
-#: lib/barkpark_web/controllers/session_controller.ex:480
+#: lib/barkpark_web/controllers/session_controller.ex:476
+#: lib/barkpark_web/controllers/session_controller.ex:494
 #: lib/barkpark_web/controllers/session_html/reset.html.heex:6
 #, elixir-autogen, elixir-format
 msgid "Set a new password"
@@ -12974,7 +12619,7 @@ msgstr ""
 msgid "At least %{count} characters."
 msgstr ""
 
-#: lib/barkpark_web/controllers/session_controller.ex:528
+#: lib/barkpark_web/controllers/session_controller.ex:542
 #: lib/barkpark_web/controllers/session_html/confirm.html.heex:8
 #, elixir-autogen, elixir-format
 msgid "Email confirmed"
@@ -12985,7 +12630,7 @@ msgstr ""
 msgid "Your account is confirmed — you're all set."
 msgstr ""
 
-#: lib/barkpark_web/controllers/session_controller.ex:532
+#: lib/barkpark_web/controllers/session_controller.ex:546
 #: lib/barkpark_web/controllers/session_html/confirm.html.heex:12
 #, elixir-autogen, elixir-format
 msgid "Confirmation link expired"
@@ -12996,7 +12641,7 @@ msgstr ""
 msgid "This confirmation link is invalid, expired, or has already been used."
 msgstr ""
 
-#: lib/barkpark_web/controllers/session_controller.ex:511
+#: lib/barkpark_web/controllers/session_controller.ex:525
 #: lib/barkpark_web/controllers/session_html/confirm.html.heex:18
 #, elixir-autogen, elixir-format
 msgid "Confirm your email"
@@ -13062,8 +12707,8 @@ msgstr ""
 msgid "Remembered it after all?"
 msgstr ""
 
-#: lib/barkpark_web/controllers/session_controller.ex:330
-#: lib/barkpark_web/controllers/session_controller.ex:592
+#: lib/barkpark_web/controllers/session_controller.ex:344
+#: lib/barkpark_web/controllers/session_controller.ex:606
 #: lib/barkpark_web/controllers/session_html/mfa.html.heex:6
 #, elixir-autogen, elixir-format
 msgid "Two-step verification"
@@ -13104,93 +12749,93 @@ msgstr ""
 msgid "Start over"
 msgstr ""
 
-#: lib/barkpark_web/controllers/session_controller.ex:106
-#: lib/barkpark_web/controllers/session_controller.ex:612
+#: lib/barkpark_web/controllers/session_controller.ex:107
+#: lib/barkpark_web/controllers/session_controller.ex:626
 #, elixir-autogen, elixir-format
 msgid "Signed in."
 msgstr ""
 
-#: lib/barkpark_web/controllers/session_controller.ex:88
+#: lib/barkpark_web/controllers/session_controller.ex:89
 #, elixir-autogen, elixir-format
 msgid "Invalid API token."
 msgstr ""
 
-#: lib/barkpark_web/controllers/session_controller.ex:95
+#: lib/barkpark_web/controllers/session_controller.ex:96
 #, elixir-autogen, elixir-format
 msgid "Token is required."
 msgstr ""
 
-#: lib/barkpark_web/controllers/session_controller.ex:226
-#: lib/barkpark_web/controllers/session_controller.ex:232
 #: lib/barkpark_web/controllers/session_controller.ex:240
+#: lib/barkpark_web/controllers/session_controller.ex:246
+#: lib/barkpark_web/controllers/session_controller.ex:254
 #, elixir-autogen, elixir-format
 msgid "This sign-in link is invalid or has expired."
 msgstr ""
 
-#: lib/barkpark_web/controllers/session_controller.ex:261
+#: lib/barkpark_web/controllers/session_controller.ex:275
 #, elixir-autogen, elixir-format
 msgid "Email or password is incorrect."
 msgstr ""
 
-#: lib/barkpark_web/controllers/session_controller.ex:283
-#: lib/barkpark_web/controllers/session_controller.ex:290
+#: lib/barkpark_web/controllers/session_controller.ex:297
+#: lib/barkpark_web/controllers/session_controller.ex:304
 #, elixir-autogen, elixir-format
 msgid "Email and password are required."
 msgstr ""
 
-#: lib/barkpark_web/controllers/session_controller.ex:418
+#: lib/barkpark_web/controllers/session_controller.ex:432
 #, elixir-autogen, elixir-format
 msgid "This sign-in link is invalid or has expired — request a fresh one."
 msgstr ""
 
-#: lib/barkpark_web/controllers/session_controller.ex:471
+#: lib/barkpark_web/controllers/session_controller.ex:485
 #, elixir-autogen, elixir-format
 msgid "Password updated — sign in with your new password."
 msgstr ""
 
-#: lib/barkpark_web/controllers/session_controller.ex:486
+#: lib/barkpark_web/controllers/session_controller.ex:500
 #, elixir-autogen, elixir-format
 msgid "That reset link is invalid or has expired — request a fresh one."
 msgstr ""
 
-#: lib/barkpark_web/controllers/session_controller.ex:591
+#: lib/barkpark_web/controllers/session_controller.ex:605
 #, elixir-autogen, elixir-format
 msgid "That code didn't work — try again."
 msgstr ""
 
-#: lib/barkpark_web/controllers/session_controller.ex:596
+#: lib/barkpark_web/controllers/session_controller.ex:610
 #, elixir-autogen, elixir-format
 msgid "Sign-in expired — start again."
 msgstr ""
 
-#: lib/barkpark_web/controllers/session_controller.ex:666
+#: lib/barkpark_web/controllers/session_controller.ex:680
 #, elixir-autogen, elixir-format
 msgid "You were already signed out."
 msgstr ""
 
-#: lib/barkpark_web/controllers/session_controller.ex:667
+#: lib/barkpark_web/controllers/session_controller.ex:681
 #, elixir-autogen, elixir-format
 msgid "Signed out."
 msgstr ""
 
-#: lib/barkpark_web/controllers/session_controller.ex:548
+#: lib/barkpark_web/controllers/session_controller.ex:562
 #, elixir-autogen, elixir-format
 msgid "That password can't be used — pick a different one."
 msgstr ""
 
-#: lib/barkpark_web/controllers/session_controller.ex:365
-#: lib/barkpark_web/controllers/session_controller.ex:393
+#: lib/barkpark_web/controllers/session_controller.ex:379
+#: lib/barkpark_web/controllers/session_controller.ex:407
 #, elixir-autogen, elixir-format
 msgid "Sign-in link"
 msgstr ""
 
-#: lib/barkpark_web/controllers/session_controller.ex:434
-#: lib/barkpark_web/controllers/session_controller.ex:449
+#: lib/barkpark_web/controllers/session_controller.ex:448
+#: lib/barkpark_web/controllers/session_controller.ex:463
 #, elixir-autogen, elixir-format
 msgid "Reset password"
 msgstr ""
 
-#: lib/barkpark_web/controllers/session_controller.ex:547
+#: lib/barkpark_web/controllers/session_controller.ex:561
 #, elixir-autogen, elixir-format
 msgid "Password %{message}."
 msgstr ""
@@ -13553,29 +13198,29 @@ msgstr ""
 msgid "Action %{name} belongs to a plugin that is turned off in this workspace"
 msgstr ""
 
-#: lib/barkpark_web/components/fields/array_field.ex:316
+#: lib/barkpark_web/components/fields/array_field.ex:320
 #, elixir-autogen, elixir-format
 msgid "Not one of the options"
 msgstr ""
 
-#: lib/barkpark_web/components/fields/array_field.ex:194
-#: lib/barkpark_web/components/fields/array_field.ex:539
+#: lib/barkpark_web/components/fields/array_field.ex:199
+#: lib/barkpark_web/components/fields/array_field.ex:543
 #: lib/barkpark_web/components/fields/array_item_menu.ex:205
 #, elixir-autogen, elixir-format
 msgid "Add item"
 msgstr ""
 
-#: lib/barkpark_web/components/fields/array_field.ex:192
+#: lib/barkpark_web/components/fields/array_field.ex:197
 #, elixir-autogen, elixir-format
 msgid "No items"
 msgstr ""
 
-#: lib/barkpark_web/components/fields/object_form.ex:100
+#: lib/barkpark_web/components/fields/object_form.ex:106
 #, elixir-autogen, elixir-format
 msgid "read-only — no schema declares this item type; saved unchanged"
 msgstr ""
 
-#: lib/barkpark_web/components/fields/object_form.ex:174
+#: lib/barkpark_web/components/fields/object_form.ex:180
 #, elixir-autogen, elixir-format
 msgid "Save block"
 msgstr ""
@@ -13675,12 +13320,12 @@ msgstr ""
 msgid "Inserting…"
 msgstr ""
 
-#: lib/barkpark_web/components/fields/object_form.ex:172
+#: lib/barkpark_web/components/fields/object_form.ex:178
 #, elixir-autogen, elixir-format
 msgid "Save annotation"
 msgstr ""
 
-#: lib/barkpark_web/components/fields/object_form.ex:173
+#: lib/barkpark_web/components/fields/object_form.ex:179
 #, elixir-autogen, elixir-format
 msgid "Save item"
 msgstr ""
@@ -13720,22 +13365,22 @@ msgstr ""
 msgid "path/to/file"
 msgstr ""
 
-#: lib/barkpark_web/controllers/session_controller.ex:149
+#: lib/barkpark_web/controllers/session_controller.ex:162
 #, elixir-autogen, elixir-format
 msgid "Sign in with Microsoft"
 msgstr ""
 
-#: lib/barkpark_web/controllers/session_controller.ex:150
+#: lib/barkpark_web/controllers/session_controller.ex:163
 #, elixir-autogen, elixir-format
 msgid "Sign in with Microsoft (SAML)"
 msgstr ""
 
-#: lib/barkpark_web/controllers/session_controller.ex:151
+#: lib/barkpark_web/controllers/session_controller.ex:164
 #, elixir-autogen, elixir-format
 msgid "Sign in with single sign-on"
 msgstr ""
 
-#: lib/barkpark_web/controllers/session_controller.ex:152
+#: lib/barkpark_web/controllers/session_controller.ex:165
 #, elixir-autogen, elixir-format
 msgid "Sign in with single sign-on (SAML)"
 msgstr ""
@@ -13777,12 +13422,12 @@ msgstr ""
 msgid "Close %{title}"
 msgstr ""
 
-#: lib/barkpark_web/live/studio/desk_live.ex:118
+#: lib/barkpark_web/live/studio/desk_live.ex:120
 #, elixir-autogen, elixir-format
 msgid "Desk"
 msgstr ""
 
-#: lib/barkpark_web/live/studio/desk_live.ex:1149
+#: lib/barkpark_web/live/studio/desk_live.ex:1196
 #, elixir-autogen, elixir-format
 msgid "Expand %{title}"
 msgstr ""
@@ -13808,7 +13453,7 @@ msgstr ""
 msgid "Other views and inspectors are not shown here."
 msgstr ""
 
-#: lib/barkpark_web/live/studio/desk_live.ex:1150
+#: lib/barkpark_web/live/studio/desk_live.ex:1197
 #, elixir-autogen, elixir-format
 msgid "Resize pane"
 msgstr ""
@@ -15582,7 +15227,7 @@ msgstr ""
 msgid "This revision can't be found. Pick another entry in the history."
 msgstr ""
 
-#: lib/barkpark_web/live/studio/studio_live/handlers/doc.ex:429
+#: lib/barkpark_web/live/studio/studio_live/handlers/doc.ex:416
 #, elixir-autogen, elixir-format
 msgid "The document was successfully duplicated"
 msgstr ""
@@ -15991,7 +15636,7 @@ msgstr ""
 
 #: lib/barkpark_web/live/studio/desk/navbar.ex:177
 #: lib/barkpark_web/live/studio/desk/vision.ex:95
-#: lib/barkpark_web/live/studio/desk_live.ex:256
+#: lib/barkpark_web/live/studio/desk_live.ex:303
 #, elixir-autogen, elixir-format
 msgid "Vision"
 msgstr ""
@@ -16080,7 +15725,7 @@ msgid "Write a GROQ query, like *[_type == \"post\"][0...10]"
 msgstr ""
 
 #: lib/barkpark_web/live/studio/desk/vision.ex:304
-#: lib/barkpark_web/live/studio/desk/vision_listen.ex:309
+#: lib/barkpark_web/live/studio/desk/vision_listen.ex:312
 #, elixir-autogen, elixir-format
 msgid "The query is too long to send: its URL is over 32,753 bytes"
 msgstr ""
@@ -16358,33 +16003,33 @@ msgstr ""
 msgid "%{count} changes not shown: more than %{max} a second"
 msgstr ""
 
-#: lib/barkpark_web/live/studio/desk/vision_listen.ex:256
-#: lib/barkpark_web/live/studio/desk/vision_listen.ex:260
+#: lib/barkpark_web/live/studio/desk/vision_listen.ex:259
+#: lib/barkpark_web/live/studio/desk/vision_listen.ex:263
 #, elixir-autogen, elixir-format
 msgid "Listen can only follow a dataset this page lists for you"
 msgstr ""
 
-#: lib/barkpark_web/live/studio/desk/vision_listen.ex:300
+#: lib/barkpark_web/live/studio/desk/vision_listen.ex:303
 #, elixir-autogen, elixir-format
 msgid "Listen follows the document types a query names: add a _type filter, like _type == \"post\""
 msgstr ""
 
-#: lib/barkpark_web/live/studio/desk/vision_listen.ex:293
+#: lib/barkpark_web/live/studio/desk/vision_listen.ex:296
 #, elixir-autogen, elixir-format
 msgid "Write a query to listen to"
 msgstr ""
 
-#: lib/barkpark_web/live/studio/desk/vision_listen.ex:304
+#: lib/barkpark_web/live/studio/desk/vision_listen.ex:307
 #, elixir-autogen, elixir-format
 msgid "The query cannot be listened to"
 msgstr ""
 
-#: lib/barkpark_web/live/studio/desk/vision_listen.ex:315
+#: lib/barkpark_web/live/studio/desk/vision_listen.ex:318
 #, elixir-autogen, elixir-format
 msgid "The query string could not be read"
 msgstr ""
 
-#: lib/barkpark_web/live/studio/desk/vision_listen.ex:324
+#: lib/barkpark_web/live/studio/desk/vision_listen.ex:327
 #, elixir-autogen, elixir-format
 msgid "Unknown perspective: %{value}"
 msgstr ""
@@ -16657,12 +16302,12 @@ msgstr ""
 msgid "Publish blocked — %{detail}"
 msgstr ""
 
-#: lib/barkpark_web/components/fields/desk_datetime.ex:73
+#: lib/barkpark_web/components/fields/desk_datetime.ex:75
 #, elixir-autogen, elixir-format
 msgid "e.g. %{example}"
 msgstr ""
 
-#: lib/barkpark_web/components/fields/desk_datetime.ex:74
+#: lib/barkpark_web/components/fields/desk_datetime.ex:76
 #, elixir-autogen, elixir-format
 msgid "Not a valid date. Use the format %{format}."
 msgstr ""
@@ -16672,108 +16317,108 @@ msgstr ""
 msgid "Schedule publish…"
 msgstr ""
 
-#: lib/barkpark_web/live/studio/desk/schedule_publish.ex:205
+#: lib/barkpark_web/live/studio/desk/schedule_publish.ex:210
 #, elixir-autogen, elixir-format
 msgid "Schedule publish"
 msgstr ""
 
-#: lib/barkpark_web/live/studio/desk/schedule_publish.ex:207
+#: lib/barkpark_web/live/studio/desk/schedule_publish.ex:212
 #, elixir-autogen, elixir-format
 msgid "Publish the draft of “%{title}” at this time."
 msgstr ""
 
-#: lib/barkpark_web/live/studio/desk/schedule_publish.ex:208
+#: lib/barkpark_web/live/studio/desk/schedule_publish.ex:213
 #, elixir-autogen, elixir-format
 msgid "Date and time (%{zone})"
 msgstr ""
 
-#: lib/barkpark_web/live/studio/desk/schedule_publish.ex:225
+#: lib/barkpark_web/live/studio/desk/schedule_publish.ex:230
 #, elixir-autogen, elixir-format
 msgid "Schedule"
 msgstr ""
 
-#: lib/barkpark_web/live/studio/desk/schedule_publish.ex:247
+#: lib/barkpark_web/live/studio/desk/schedule_publish.ex:252
 #, elixir-autogen, elixir-format
 msgid "Publishes %{date} %{time}"
 msgstr ""
 
-#: lib/barkpark_web/live/studio/desk/schedule_publish.ex:249
+#: lib/barkpark_web/live/studio/desk/schedule_publish.ex:254
 #, elixir-autogen, elixir-format
 msgid "Cancel schedule"
 msgstr ""
 
-#: lib/barkpark_web/live/studio/desk/schedule_publish.ex:170
+#: lib/barkpark_web/live/studio/desk/schedule_publish.ex:175
 #, elixir-autogen, elixir-format
 msgid "Pick a date and a time."
 msgstr ""
 
-#: lib/barkpark_web/live/studio/desk/schedule_publish.ex:171
+#: lib/barkpark_web/live/studio/desk/schedule_publish.ex:176
 #, elixir-autogen, elixir-format
 msgid "Pick a time in the future."
 msgstr ""
 
-#: lib/barkpark_web/live/studio/desk/schedule_publish.ex:172
+#: lib/barkpark_web/live/studio/desk/schedule_publish.ex:177
 #, elixir-autogen, elixir-format
 msgid "This document already has a scheduled publish."
 msgstr ""
 
-#: lib/barkpark_web/live/studio/desk/schedule_publish.ex:173
+#: lib/barkpark_web/live/studio/desk/schedule_publish.ex:178
 #, elixir-autogen, elixir-format
 msgid "There is no draft to publish."
 msgstr ""
 
-#: lib/barkpark_web/live/studio/desk/schedule_publish.ex:174
+#: lib/barkpark_web/live/studio/desk/schedule_publish.ex:179
 #, elixir-autogen, elixir-format
 msgid "You cannot schedule a publish."
 msgstr ""
 
-#: lib/barkpark_web/live/studio/desk/schedule_publish.ex:175
+#: lib/barkpark_web/live/studio/desk/schedule_publish.ex:180
 #, elixir-autogen, elixir-format
 msgid "The publish could not be scheduled."
 msgstr ""
 
-#: lib/barkpark_web/live/studio/desk/schedule_publish.ex:136
+#: lib/barkpark_web/live/studio/desk/schedule_publish.ex:141
 #, elixir-autogen, elixir-format
 msgid "The schedule could not be cancelled."
 msgstr ""
 
-#: lib/barkpark_web/components/fields/desk_datetime.ex:49
+#: lib/barkpark_web/components/fields/desk_datetime.ex:51
 #, elixir-autogen, elixir-format
 msgid "Open calendar"
 msgstr ""
 
-#: lib/barkpark_web/components/fields/desk_datetime.ex:49
-#: lib/barkpark_web/components/fields/desk_datetime.ex:66
+#: lib/barkpark_web/components/fields/desk_datetime.ex:51
+#: lib/barkpark_web/components/fields/desk_datetime.ex:68
 #, elixir-autogen, elixir-format
 msgid "Select date"
 msgstr ""
 
-#: lib/barkpark_web/components/fields/desk_datetime.ex:67
+#: lib/barkpark_web/components/fields/desk_datetime.ex:69
 #, elixir-autogen, elixir-format
 msgid "Month"
 msgstr ""
 
-#: lib/barkpark_web/components/fields/desk_datetime.ex:68
+#: lib/barkpark_web/components/fields/desk_datetime.ex:70
 #, elixir-autogen, elixir-format
 msgid "Year"
 msgstr ""
 
-#: lib/barkpark_web/components/fields/desk_datetime.ex:69
+#: lib/barkpark_web/components/fields/desk_datetime.ex:71
 #, elixir-autogen, elixir-format
 msgid "Go to previous year"
 msgstr ""
 
-#: lib/barkpark_web/components/fields/desk_datetime.ex:70
+#: lib/barkpark_web/components/fields/desk_datetime.ex:72
 #, elixir-autogen, elixir-format
 msgid "Go to next year"
 msgstr ""
 
-#: lib/barkpark_web/components/fields/desk_datetime.ex:71
+#: lib/barkpark_web/components/fields/desk_datetime.ex:73
 #, elixir-autogen, elixir-format
 msgid "Select time"
 msgstr ""
 
-#: lib/barkpark_web/components/fields/desk_datetime.ex:72
+#: lib/barkpark_web/components/fields/desk_datetime.ex:74
 #, elixir-autogen, elixir-format
 msgid "Set to current time"
 msgstr ""
@@ -17029,14 +16674,14 @@ msgstr "Mark as resolved"
 msgid "Could not update the comment"
 msgstr "Could not update the comment"
 
-#: lib/barkpark_web/studio/caps.ex:1006
+#: lib/barkpark_web/studio/caps.ex:1025
 #, elixir-autogen, elixir-format
 msgctxt "desk access"
 msgid "Could not verify access right now. Retry in a moment."
 msgstr "Could not verify access right now. Retry in a moment."
 
 #: lib/barkpark_web/live/studio/desk/bulk_run.ex:121
-#: lib/barkpark_web/studio/caps.ex:997
+#: lib/barkpark_web/studio/caps.ex:1016
 #, elixir-autogen, elixir-format
 msgid "You don't have access to do that."
 msgstr "You don't have access to do that."
@@ -17154,4 +16799,138 @@ msgstr ""
 #: lib/barkpark_web/live/studio/studio_live/handlers/delete.ex:99
 #, elixir-autogen, elixir-format
 msgid "“%{title}” is a fixed document of its type and cannot be deleted."
+msgstr ""
+
+#: lib/barkpark_web/plugs/tasks_scope.ex:231
+#, elixir-autogen, elixir-format
+msgid "This is a builder token. It can move tasks through the API, but it cannot sign in to Studio."
+msgstr ""
+
+#: lib/barkpark_web/live/sheets_reader_live.ex:169
+#, elixir-autogen, elixir-format
+msgid "Sheet not found"
+msgstr ""
+
+#: lib/barkpark_web/live/sheets_reader_live.ex:179
+#, elixir-autogen, elixir-format
+msgid "This sheet is no longer published. It will show here again if it is published."
+msgstr ""
+
+#: lib/barkpark_web/live/studio/pair_device_live.ex:187
+#, elixir-autogen, elixir-format
+msgid "1 minute ago"
+msgid_plural "%{count} minutes ago"
+msgstr[0] ""
+msgstr[1] ""
+
+#: lib/barkpark_web/live/studio/pair_device_live.ex:272
+#, elixir-autogen, elixir-format, fuzzy
+msgid "Approve"
+msgstr ""
+
+#: lib/barkpark_web/live/studio/pair_device_live.ex:239
+#, elixir-autogen, elixir-format
+msgid "Approve only a device you are holding. It gets access to this workspace as you."
+msgstr ""
+
+#: lib/barkpark_web/live/studio/pair_device_live.ex:238
+#, elixir-autogen, elixir-format
+msgid "Approve this device?"
+msgstr ""
+
+#: lib/barkpark_web/live/studio/pair_device_live.ex:229
+#, elixir-autogen, elixir-format
+msgid "Approved. Go back to the app: it finishes pairing by itself within a few seconds."
+msgstr ""
+
+#: lib/barkpark_web/live/studio/pair_device_live.ex:271
+#, elixir-autogen, elixir-format
+msgid "Approving…"
+msgstr ""
+
+#: lib/barkpark_web/live/studio/pair_device_live.ex:245
+#, elixir-autogen, elixir-format, fuzzy
+msgid "Code started:"
+msgstr ""
+
+#: lib/barkpark_web/live/studio/pair_device_live.ex:204
+#, elixir-autogen, elixir-format
+msgid "Connect the Barkpark app on your phone to this workspace as"
+msgstr ""
+
+#: lib/barkpark_web/live/studio/pair_device_live.ex:297
+#, elixir-autogen, elixir-format, fuzzy
+msgid "Continue"
+msgstr ""
+
+#: lib/barkpark_web/live/studio/pair_device_live.ex:242
+#, elixir-autogen, elixir-format, fuzzy
+msgid "Device:"
+msgstr ""
+
+#: lib/barkpark_web/live/studio/pair_device_live.ex:283
+#, elixir-autogen, elixir-format
+msgid "Enter the code from the app"
+msgstr ""
+
+#: lib/barkpark_web/live/studio/pair_device_live.ex:131
+#, elixir-autogen, elixir-format
+msgid "Enter your current password to approve."
+msgstr ""
+
+#: lib/barkpark_web/live/studio/pair_device_live.ex:248
+#, elixir-autogen, elixir-format
+msgid "From network:"
+msgstr ""
+
+#: lib/barkpark_web/live/studio/pair_device_live.ex:177
+#, elixir-autogen, elixir-format
+msgid "No device is waiting with that code. Check the code in the app; a code works once, for 10 minutes."
+msgstr ""
+
+#: lib/barkpark_web/live/studio/pair_device_live.ex:284
+#, elixir-autogen, elixir-format
+msgid "Open the Barkpark app, choose to pair with a code, and type the code it shows."
+msgstr ""
+
+#: lib/barkpark_web/live/studio/pair_device_live.ex:73
+#: lib/barkpark_web/live/studio/pair_device_live.ex:199
+#, elixir-autogen, elixir-format
+msgid "Pair a device"
+msgstr ""
+
+#: lib/barkpark_web/live/studio/pair_device_live.ex:287
+#, elixir-autogen, elixir-format
+msgid "Pairing code"
+msgstr ""
+
+#: lib/barkpark_web/live/studio/pair_device_live.ex:134
+#, elixir-autogen, elixir-format, fuzzy
+msgid "That password is not correct. Nothing was paired."
+msgstr ""
+
+#: lib/barkpark_web/live/studio/pair_device_live.ex:181
+#, elixir-autogen, elixir-format
+msgid "Too many attempts. Wait a few minutes and try again."
+msgstr ""
+
+#: lib/barkpark_web/live/studio/pair_device_live.ex:210
+#, elixir-autogen, elixir-format, fuzzy
+msgid "You are signed in with an API token, which is not an account."
+msgstr ""
+
+#: lib/barkpark_web/live/studio/pair_device_live.ex:142
+#, elixir-autogen, elixir-format
+msgid "You need a seat in this workspace to pair a device with it."
+msgstr ""
+
+#: lib/barkpark_web/live/studio/pair_device_live.ex:186
+#, elixir-autogen, elixir-format
+msgid "less than a minute ago"
+msgstr ""
+
+#: lib/barkpark_web/live/studio/pair_device_live.ex:212
+#: lib/barkpark_web/live/studio/pair_device_live.ex:217
+#, elixir-autogen, elixir-format
+msgid "to pair a device."
 msgstr ""

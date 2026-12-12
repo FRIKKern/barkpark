@@ -14,12 +14,15 @@ defmodule Barkpark.Content.Broadcast do
   never read state that may still roll back. The keys are part of the contract
   with the mutation spine (`Content.apply_mutations/2`, concern H), which calls
   `flush_deferred_broadcasts/0` on commit and `clear_deferred_broadcasts/0` on
-  rollback. The keys MUST stay byte-identical across modules:
+  rollback. The keys MUST stay byte-identical across modules. The two queues
+  are `Barkpark.ProcessQueue`s: the key holds an ETS reference, not the items,
+  so a batch's queued side effects stay out of the process dictionary
+  (gh-36594). Read and seed them through `ProcessQueue`, never `Process.get/1`.
+  A flush sends the items in the order they were queued.
 
-    * `:barkpark_deferred_broadcasts` — list of `{topic, msg}` (prepended; the
-      flush reverses to restore original order).
-    * `:barkpark_deferred_webhooks` — list of
-      `{dataset, action, type, doc_id, document, event_id, opts}`.
+    * `:barkpark_deferred_broadcasts` — the `{topic, msg}` queue.
+    * `:barkpark_deferred_webhooks` — the
+      `{dataset, action, type, doc_id, document, event_id, opts}` queue.
     * `:barkpark_deferred_owner` — a boolean OWNERSHIP claim, set by whoever
       promises to flush. See below.
 
@@ -56,6 +59,7 @@ defmodule Barkpark.Content.Broadcast do
   require Logger
 
   alias Barkpark.Audit
+  alias Barkpark.ProcessQueue
   alias Barkpark.EdgeProjector.Lifecycle, as: EdgeProjectorLifecycle
   alias Barkpark.Repo
   alias Barkpark.ManagedRuntime.WriteAdmission.Door
@@ -460,8 +464,7 @@ defmodule Barkpark.Content.Broadcast do
   defp maybe_broadcast(topic, msg) do
     if Repo.in_transaction?() do
       record_orphan_if_unowned(:broadcast, %{topic: topic})
-      queue = Process.get(:barkpark_deferred_broadcasts, [])
-      Process.put(:barkpark_deferred_broadcasts, [{topic, msg} | queue])
+      ProcessQueue.push(:barkpark_deferred_broadcasts, {topic, msg})
     else
       Phoenix.PubSub.broadcast(Barkpark.PubSub, topic, msg)
     end
@@ -498,11 +501,9 @@ defmodule Barkpark.Content.Broadcast do
         event_id: event_id
       })
 
-      queue = Process.get(:barkpark_deferred_webhooks, [])
-
-      Process.put(
+      ProcessQueue.push(
         :barkpark_deferred_webhooks,
-        [{dataset, action, type, doc_id, document, event_id, opts} | queue]
+        {dataset, action, type, doc_id, document, event_id, opts}
       )
     else
       Barkpark.Webhooks.Dispatcher.dispatch_async(
@@ -518,8 +519,8 @@ defmodule Barkpark.Content.Broadcast do
   end
 
   @doc """
-  Flush broadcasts queued during a successful transaction, preserving their
-  original order (the queue is built by prepending). Called by `apply_mutations`
+  Flush broadcasts queued during a successful transaction, in the order they
+  were queued. Called by `apply_mutations`
   (concern H) on commit.
 
   Also flushes the deferred edge-upsert queue (task-9231839aa8f5f891): a
@@ -532,15 +533,14 @@ defmodule Barkpark.Content.Broadcast do
   """
   def flush_deferred_broadcasts(opts \\ []) do
     Process.delete(@deferred_owner_key)
-    queue = Process.delete(:barkpark_deferred_broadcasts) || []
 
-    queue
-    |> Enum.reverse()
+    :barkpark_deferred_broadcasts
+    |> ProcessQueue.take()
     |> Enum.each(fn {topic, msg} ->
       Phoenix.PubSub.broadcast(Barkpark.PubSub, topic, msg)
     end)
 
-    webhook_queue = (Process.delete(:barkpark_deferred_webhooks) || []) |> Enum.reverse()
+    webhook_queue = ProcessQueue.take(:barkpark_deferred_webhooks)
 
     # POST-COMMIT, OUTSIDE THE REQUEST (task-6e2552cdeb223fa2). Each queued
     # webhook used to encode its payload and run the `active_webhooks_for`
@@ -660,8 +660,8 @@ defmodule Barkpark.Content.Broadcast do
   """
   def clear_deferred_broadcasts do
     Process.delete(@deferred_owner_key)
-    Process.delete(:barkpark_deferred_broadcasts)
-    Process.delete(:barkpark_deferred_webhooks)
+    ProcessQueue.drop(:barkpark_deferred_broadcasts)
+    ProcessQueue.drop(:barkpark_deferred_webhooks)
     Process.delete(:barkpark_deferred_edge_upserts)
     :ok
   end
@@ -720,8 +720,8 @@ defmodule Barkpark.Content.Broadcast do
   """
   @spec claim_deferred_queue() :: :ok
   def claim_deferred_queue do
-    Process.put(:barkpark_deferred_broadcasts, [])
-    Process.put(:barkpark_deferred_webhooks, [])
+    ProcessQueue.drop(:barkpark_deferred_broadcasts)
+    ProcessQueue.drop(:barkpark_deferred_webhooks)
     Process.put(:barkpark_deferred_edge_upserts, [])
     Process.put(@deferred_owner_key, true)
     :ok

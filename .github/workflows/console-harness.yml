@@ -177,8 +177,11 @@ on:
 concurrency:
   # per-sha on main: a per-ref group evicts the PENDING main run when the next merge lands,
   # so the older sha never gets a verdict (same fix as security.yml; measured 2026-09-02).
-  # Each PR head has its own group. supersede-sweep.yml cancels older heads.
-  group: console-harness-${{ github.ref == 'refs/heads/main' && github.sha || format('{0}-{1}', github.ref, github.event.pull_request.head.sha) }}
+  # A first-attempt PR run shares its PR ref group, so a new head cancels the
+  # older head's run when it is created. A rerun (attempt 2+) gets its own
+  # group and cannot evict the live head (#36347). supersede-sweep.yml stays
+  # the fallback for older heads outside the group.
+  group: console-harness-${{ github.ref == 'refs/heads/main' && github.sha || github.event_name == 'pull_request' && github.run_attempt == '1' && github.ref || format('{0}-{1}-{2}', github.ref, github.event.pull_request.head.sha, github.run_attempt) }}
   cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 jobs:
@@ -609,7 +612,7 @@ jobs:
     name: Console client unit harness
     needs: changes
     if: needs.changes.outputs.console == 'true'
-    runs-on: ${{ vars.BARKPARK_LINUX_RUNNER_HEAVY == 'colima' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted","linux","ARM64","studio-linux"]') || 'ubuntu-latest' }}
+    runs-on: ${{ vars.BARKPARK_NIGHT_RUNNER == 'bp-night' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted","bp-night"]') || vars.BARKPARK_LINUX_RUNNER_HEAVY == 'colima' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted","linux","ARM64","studio-linux"]') || 'ubuntu-latest' }}
     env:
       LANG: C.UTF-8
       LC_ALL: C.UTF-8
@@ -1022,6 +1025,11 @@ jobs:
       # the accepted trade-off are recorded once, beside the seal-predicate pin
       # below (task-4f9e0ad4b9b02bac); every pin in this file follows it.
       - name: Run console harness (1554-test EXACT pin, never bare `node --test`)
+        # TMPDIR: on macOS the default /var/folders path is a symlink, and a
+        # selftest that runs a copy of its script from os.tmpdir() reads itself as
+        # "not main" and never runs. runner.temp is a real path on every runner.
+        env:
+          TMPDIR: ${{ runner.temp }}
         run: |
           set -euo pipefail
           # SELF-TEST BEFORE THE MEASUREMENT — the shape the TDZ guard in this
@@ -1226,6 +1234,10 @@ jobs:
       # Proven able to lose: run with origin/main's copy of the test file and the
       # log carries 2 calls to guerrilla.barkpark.cloud; on this tree it is 0.
       - name: Seal predicate tests (no network — recorded, not asserted in prose)
+        # TMPDIR: the suite spawns __app.test.mjs (the CCH-D1 guard), whose mirror
+        # tests hit the same macOS /var/folders symlink as the step above.
+        env:
+          TMPDIR: ${{ runner.temp }}
         run: |
           set -euo pipefail
           shim="$(mktemp -d)"
