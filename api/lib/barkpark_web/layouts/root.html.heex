@@ -4911,12 +4911,11 @@
     }
     .sheet-context-menu button:hover { background: hsl(var(--bp-neutral-hsl) / 0.12); }
     .sheet-context-menu button:focus-visible { outline: 2px solid var(--ring); outline-offset: -2px; }
-    .sheet-tabs {
-      display: flex; align-items: center; gap: 2px;
-      padding: 4px 12px; border-top: 1px solid var(--border); overflow-x: auto;
-    }
-    /* The tablist holds only the tabs; the strip lays it out as one item. */
-    .sheet-tab-list { display: flex; align-items: center; gap: 2px; flex: none; }
+    .sheet-tabs { display: flex; flex-wrap: wrap; align-items: center; gap: 2px;
+      padding: 4px 12px; border-top: 1px solid var(--border); overflow-x: auto; }
+    /* The tabs scroll on their own; on a phone the actions wrap to a row below (SheetGrid.TabActions). */
+    .sheet-tab-list { display: flex; align-items: center; gap: 2px; flex: 1 1 12rem; min-width: 0; max-width: max-content; overflow-x: auto; }
+    .sheet-tab-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 2px; flex: 0 1 auto; min-width: 0; }
     /* flex:none + max-width keeps a long tab name from squishing its siblings
        or stretching the strip — it ellipsizes and the strip scrolls (20 tabs). */
     .sheet-tab {
@@ -5153,7 +5152,7 @@
          past the glyph toward >=24px. */
       .sheet-head-menu-btn { font-size: 12px; padding: 4px 6px; position: relative; }
       .sheet-head-menu-btn::after { content: ""; position: absolute; inset: -6px; }
-      .sheet-tab, .sheet-tab-action { min-height: 32px; padding: 6px 12px; }
+      .sheet-tab, .sheet-tab-action { min-height: 44px; padding: 6px 12px; } .sheet-tab-action { min-width: 44px; }
     }
     @media (hover: none) {
       /* No hover to reveal the menu button — make it a persistent affordance
