@@ -2887,7 +2887,20 @@ ACK_EX=(--expect-unrendered "Dispatch (changed-path sets)"
         # runs only on pull_request synchronize, so no settled main head renders it.
         # DERIVED, not remembered: the ACK_EX gap report named exactly this one.
         --expect-unrendered "Cancel superseded PR runs"
-        --expect-unrendered "Re-land advisory (already-landed overlap)")
+        --expect-unrendered "Re-land advisory (already-landed overlap)"
+        # ── 2026-12-12 (PENDING-spec-shell-harness): #36774 batched shell-harnesses.yml.
+        # Its batch names, the one-job batch and the two skipped-shape names of
+        # `harness`/`harness-batch` landed after the frozen pair, so the pair
+        # cannot render any of them; their rows are hand-added with this ack.
+        --expect-unrendered "shell-harness batch 1 of 6"
+        --expect-unrendered "shell-harness batch 2 of 6"
+        --expect-unrendered "shell-harness batch 3 of 6"
+        --expect-unrendered "shell-harness batch 4 of 6"
+        --expect-unrendered "shell-harness batch 5 of 6"
+        --expect-unrendered "shell-harness batch 6 of 6"
+        --expect-unrendered "shell-harness selected legs"
+        --expect-unrendered "matrix.leg.name"
+        --expect-unrendered "matrix.batch.name")
 ACK_REQUIRED=(--expect-unrendered "Barkdown parity gate"
               --expect-unrendered "Elixir gate"
               --expect-unrendered "PR references an active task")
