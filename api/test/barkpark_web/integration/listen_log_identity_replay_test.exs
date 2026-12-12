@@ -65,9 +65,12 @@ defmodule BarkparkWeb.Integration.ListenLogIdentityReplayTest do
   defp names(body), do: Enum.map(frames(body), &elem(&1, 0))
 
   defp only!(body, name) do
-    assert [data] = for({^name, data} <- frames(body), do: data),
+    matching_data = for {^name, data} <- frames(body), do: data
+
+    assert match?([_], matching_data),
            "expected exactly one #{name} frame in:\n#{body}"
 
+    [data] = matching_data
     data
   end
 
