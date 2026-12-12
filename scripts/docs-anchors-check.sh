@@ -998,11 +998,11 @@ tripwire() {
   #     BarkparkCloud.Templates.AppFilesDriftTest. "Prefer a pointer" here would
   #     turn that drift test RED — the advice is not merely noise, it is wrong.
   #     `prune_find` (§2/§5) already prunes this tree; §7 walking it was the drift.
-  #   tooling/grip/ledger/   A documented "shared append-only commons" (see
-  #     tooling/grip/README.md) of dated, immutable evidence rows. A record must
-  #     quote what it observed; rewriting one to a pointer falsifies it. Same
-  #     class as docs/ops/studio-nav-bug-2026-04-19.md below ("path-frozen
-  #     history") — and it grows every wave, so file-by-file never converges.
+  #   tooling/grip/ledger/   Immutable JSON run files (see
+  #     tooling/grip/ledger/README.md); its notes were removed 2026-12-12 and
+  #     live in git history. A run file records what it observed; rewriting one
+  #     falsifies it. Same class as docs/ops/studio-nav-bug-2026-04-19.md below
+  #     ("path-frozen history").
   #   .changeset/            Release-note fragments that `changeset version`
   #     consumes and DELETES. Not docs; they cannot own or point at anything.
   hits=$(grep -rlF "$literal" --include='*.md' "${GREP_PRUNE[@]}" . 2>/dev/null |
@@ -1397,9 +1397,9 @@ fi
 # months after the tier said nobody reads the file (defused in #13772).
 #
 # THE RULE, and why it is a banner rather than a deletion. §7 above already
-# records the answer for the biggest cohort: tooling/grip/ledger/ is a
-# "shared append-only commons … of dated, immutable evidence rows", and "a record
-# must quote what it observed". Those records are CONSULTED — that is their whole
+# records the answer for the biggest cohort: dated records quote what they
+# observed, and rewriting one to a pointer falsifies it (the grip ledger's notes
+# lived by that rule until 2026-12-12). Those records are CONSULTED — that is their whole
 # job — so `cold` is right about "do not load this to learn the system" and wrong
 # about "nobody reads it". The banner reconciles the two: the doc stays, the
 # commands stay re-runnable (grip's ledger is an index of HOW TO VERIFY), and the

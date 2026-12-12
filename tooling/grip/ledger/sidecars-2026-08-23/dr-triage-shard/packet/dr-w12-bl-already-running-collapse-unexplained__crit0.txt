@@ -1,1 +1,0 @@
-The mechanism is established by a slot-occupancy or build-duration measurement rather than by inference

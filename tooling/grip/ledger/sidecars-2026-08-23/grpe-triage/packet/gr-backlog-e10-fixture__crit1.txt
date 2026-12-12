@@ -1,1 +1,0 @@
-The same command exits 0 on a clean fixture, and the SPA gate runs both

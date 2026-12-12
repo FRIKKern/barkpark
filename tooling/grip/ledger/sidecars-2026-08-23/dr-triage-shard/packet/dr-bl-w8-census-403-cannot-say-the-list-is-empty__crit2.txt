@@ -1,1 +1,0 @@
-The disclosure choice is stated explicitly in the PR body rather than inherited. Evidence: the PR body text.

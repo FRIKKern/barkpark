@@ -1,1 +1,0 @@
-The chosen action is proven against a real zombied run, with before/after run status quoted

@@ -1,1 +1,0 @@
-An unwritable run-state dir logs at most once per BEAM, not once per read — proven by a test that reads N times under a read-only dir and captures exactly one warning

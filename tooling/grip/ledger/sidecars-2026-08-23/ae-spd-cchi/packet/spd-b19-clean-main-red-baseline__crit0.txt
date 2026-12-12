@@ -1,1 +1,0 @@
-main's red set is published with the commit sha and the date, derived from PER-COMMIT check-runs rather than the run rollup, and each name is marked advisory-by-protection or genuinely blocking.

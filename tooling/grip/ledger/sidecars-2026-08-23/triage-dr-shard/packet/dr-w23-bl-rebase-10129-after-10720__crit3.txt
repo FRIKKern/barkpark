@@ -1,1 +1,0 @@
-The Go and Cloud gates are re-run after the rebase and their output pasted — a textual merge of attention_order fixtures is not evidence.

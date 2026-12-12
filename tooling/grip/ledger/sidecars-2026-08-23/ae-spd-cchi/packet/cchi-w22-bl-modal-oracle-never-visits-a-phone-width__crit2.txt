@@ -1,1 +1,0 @@
-The leg can LOSE: reverting cch-w22-s4's phone band reds it, and restoring greens it. Evidence: both runs with `rc=$?` read on its own line.

@@ -1,1 +1,0 @@
-The incidence is stated as a RATE with volume (N of M static sites), and the window/date of the measurement is pinned.

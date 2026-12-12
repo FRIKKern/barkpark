@@ -1,1 +1,0 @@
-The `live` predicate divergence (Go excludes a failed provision, the SPA does not) is resolved or its intentional difference is documented on BOTH sides, replacing the two comments that each falsely claim byte-for-byte parity

@@ -1,1 +1,0 @@
-The fleet surface names how long a dark box has been dark, not just that it is unknown. Evidence: the rendered row.
