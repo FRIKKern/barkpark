@@ -36,6 +36,8 @@ defmodule Barkpark.Content.LiveWriteGateCensusTest do
       {:drafts_only, "the birth insert of Writer's upsert; Writer passes only drafts.<id> attrs"},
     "barkpark/content/papers/proposals.ex" =>
       {:drafts_only, "a proposal writes the paper's draft row, never the live one"},
+    "barkpark/media/storage/share_sweep.ex" =>
+      {:drafts_only, "turn_off_draft/1 refuses a row that is not drafts.<id>"},
     # Derived data, recomputed from content someone already published.
     "barkpark/content/papers/cache_refresh.ex" =>
       {:derived, "refresh_html_cache/3 rewrites the rendered-HTML cache of the stored blocks"},
