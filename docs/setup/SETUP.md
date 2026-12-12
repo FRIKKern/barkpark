@@ -140,17 +140,7 @@ Authorization: Bearer barkpark-dev-token
 
 ## Keep-alive on macOS
 
-There is **no canonical service mechanism** for local dev — the systemd `make` targets are prod-only. To survive logout/reboot, use a LaunchAgent. The local foreground options (`make api`, tmux `make dev`, `./scripts/dev/run.sh`) do **not** survive a session end.
-
-Create `~/Library/LaunchAgents/dev.pelle.barkpark.plist` running `mix phx.server` with:
-
-- `WorkingDirectory` = the `api/` directory
-- Environment: `PORT=4000`, `MIX_ENV=dev`
-- `RunAtLoad` = true, `KeepAlive` = true
-- `StandardOutPath` = `~/.barkpark/barkpark-server.out.log`
-- `StandardErrorPath` = `~/.barkpark/barkpark-server.err.log`
-
-`KeepAlive=true` means launchd respawns the server if it dies. This is the only approach that survives logout/reboot.
+See [Run the local server with launchd](macos-launchagent.md) for startup, log rotation, and migrating a hand-written plist.
 
 ## Gotchas
 

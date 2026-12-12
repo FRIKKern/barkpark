@@ -710,6 +710,10 @@
             "minLength": 1,
             "type": "string"
           },
+          "replaceFiles": {
+            "description": "true keeps only the files sent; the default keeps omitted files.",
+            "type": "boolean"
+          },
           "title": {
             "type": "string"
           },
@@ -1084,6 +1088,10 @@
             "minLength": 1,
             "type": "string"
           },
+          "replaceFiles": {
+            "description": "true keeps only the files sent; the default keeps omitted files.",
+            "type": "boolean"
+          },
           "title": {
             "type": "string"
           },
@@ -1286,6 +1294,7 @@
                   "not_found",
                   "override_requires_admin",
                   "owner_only",
+                  "pairing_expired",
                   "paper_exists",
                   "paper_not_in_scope",
                   "paper_rev_unreadable",
