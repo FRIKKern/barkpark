@@ -416,6 +416,13 @@ defmodule BarkparkWeb.FlatAliasRouteCensusTest do
        "credential-derived: describes the BEARER only — its own row, its own workspace " <>
          "(token.workspace_id) and its own seat there (task-bc2541aca8541ff1). No other " <>
          "token or tenant row is read."},
+    # LoginLinkController.create
+    {"POST", "/v1/auth/login-links"} =>
+      {:global,
+       "instance-global by design: a platform operator mints a one-time sign-in link for " <>
+         "an account (Accounts.build_operator_login_token/2), and an account belongs to no " <>
+         "workspace. Gated like the email form of /v1/auth/login-tickets: admin bearer, plus " <>
+         "the platform-operator allowlist when armed. :current_workspace is never read."},
     # LoginTicketController.create
     {"POST", "/v1/auth/login-tickets"} =>
       {:global,
