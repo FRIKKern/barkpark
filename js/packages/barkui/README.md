@@ -51,11 +51,11 @@ The showroom is the one home for which parts exist and what is proven for each: 
 |---|---|
 | Skins in the sheet | 6: neutral, evergreen, charple, ember, fjord, iris |
 | Surfaces a part can sit on | 4: base, raised, sunken, inverse |
-| Colour names in the sheet | 15 `--ui-*` (UI SDK's), 217 `--bark-*` (BarkUI's own) |
+| Colour names in the sheet | 15 `--ui-*` (UI SDK's), 222 `--bark-*` (BarkUI's own) |
 | UI SDK | `@ui-sdk/core` and `@ui-sdk/web` 0.1.0-beta.10, pinned to that exact version |
 
-Read from the sheet and pnpm-workspace.yaml. Last changed on 2026-12-10.
-<!-- stamp: 01c02585d5891153 -->
+Read from the sheet and pnpm-workspace.yaml. Last changed on 2026-12-12.
+<!-- stamp: d56972eaf04b4d23 -->
 <!-- status:end -->
 
 | ember, dark | fjord, light |

@@ -492,7 +492,7 @@ runLang("go", "--skip-go",
   buildGo);
 
 runLang("ts", "--skip-ts",
-  ["js/**/*.ts", "js/**/*.tsx", "web/**/*.ts", "web/**/*.tsx", "sdk/**/*.ts", "sdk/**/*.tsx"],
+  ["js/**/*.ts", "js/**/*.tsx", "web/**/*.ts", "web/**/*.tsx"],
   (f) => /\.(ts|tsx)$/.test(f) && !/\.d\.ts$/.test(f),
   buildTs);
 

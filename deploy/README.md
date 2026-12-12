@@ -63,7 +63,9 @@ then reports the instance as `PAUSED` and does not count it as stranded. Set
 the flag with `bp cloud autoupdate pause guerrilla` and clear it with `bp cloud
 autoupdate resume guerrilla`; the next relevant push deploys again. A manual
 `workflow_dispatch` ignores the flag. When the flag cannot be read, the job
-logs a warning and the deploy runs.
+logs a warning and the deploy runs. To see who paused or resumed a Cloud box
+and when (the rollout itself, or a person), run cp-ops' read-only
+`cloud-autoupdate-audit`, optionally with `box` set to a box id or slug.
 
 Both hosts overlap old+new code on the new schema for the swap window, so
 migrations must be expand/contract (backward-compatible).

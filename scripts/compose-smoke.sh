@@ -24,6 +24,15 @@
 #                  release, never the literal "unknown" (task-2ab4f5f0a07e887a).
 #                  See assert_build_identity below for why a green boot proves
 #                  nothing about it.
+#   operator-list  OPERATOR LIST. A fresh Solo box in the shape the installers
+#                  give it: the setup token's id is on BARKPARK_OPERATOR_TOKEN_IDS
+#                  from the first boot. A SECOND admin token, minted in-container
+#                  with bin/admin-token, must get 403 `platform_operator` on every
+#                  route group named in RequirePlatformOperator's moduledoc, and
+#                  the setup token must pass the gate on each group's GET route.
+#                  Prints the number of OPEN groups (and writes it to the job
+#                  summary when $GITHUB_STEP_SUMMARY is set); above 0 fails. No
+#                  token value or token id is ever printed.
 #   census         scripts/env-census.py over BOTH runtime roots (api + cloud);
 #                  any drift between code's env reads and the compose passthrough
 #                  allowlists is a failure (charter D14/D15).
@@ -502,6 +511,162 @@ assert_build_identity() { # assert_build_identity <cid>
   pass "capabilities build block reports release $caps_release — the manifest surface agrees with /status.json"
 }
 
+# ── operator-list arm ────────────────────────────────────────────────────────
+#
+# The route groups of BarkparkWeb.Plugs.RequirePlatformOperator's moduledoc,
+# one probe line each: GROUP|METHOD|PATH. Every GET route of a group is probed;
+# a group with no GET route is probed on its POST route, which the gate refuses
+# before the controller runs. The setup token is checked on GET routes only, so
+# the positive control never acts.
+OPERATOR_GROUPS='1 operator primitives (self-update, rollback, site-deploy)|GET|/v1/admin/self-update
+1 operator primitives (self-update, rollback, site-deploy)|GET|/v1/admin/site-deploy
+2 installed-plugin roster|GET|/v1/plugins
+3 instance-wide plugin settings|GET|/v1/plugins/settings/smoke-probe
+4 global secrets|GET|/v1/secrets
+4 global secrets|GET|/v1/secrets/smoke-probe
+4 global secrets|GET|/v1/secrets/smoke-probe/audit
+5 instance status page|POST|/v1/status/incidents
+6 playground provisioning|POST|/api/playground
+7 bundle restore|POST|/api/workspaces/default/import
+8 instance deploy census and metrics|GET|/v1/instance/site-deploy
+8 instance deploy census and metrics|GET|/v1/instance/metrics'
+OPERATOR_GROUP_COUNT=8
+OPERATOR_PLUG=api/lib/barkpark_web/plugs/require_platform_operator.ex
+
+# operator_doc_groups — the number of numbered route groups in the plug's
+# moduledoc section "## The … route groups this guards"; 0 when the section or
+# the file is gone, so the table above cannot drift from the moduledoc unseen.
+operator_doc_groups() {
+  awk '/^  ## The .* route groups this guards$/{on=1; next} on && /^  ## /{exit} on && /^    [0-9]+\. /{n++} END{print n+0}' "$OPERATOR_PLUG" 2>/dev/null || echo 0
+}
+
+# mask_ids — stdin to stdout with every UUID masked (container logs carry ids).
+mask_ids() { sed -E 's/[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}/<id>/g'; }
+
+# probe_gate <token-env-name> <method> <path> — in-container, prints one word:
+#   refused  403 whose body names `platform_operator` (this gate said no)
+#   denied   any other 401 or 403 (an earlier gate said no)
+#   passed   any other HTTP status (the call got through the gates)
+#   unknown  no HTTP status read (the probe itself failed)
+# The token is in no argv on either side: `-e PROBE_TOKEN` (NAME only) takes the
+# value from the docker client's environment, and in the container it reaches
+# wget through a 0600 wgetrc. The body (whose hint names the caller's token id)
+# stays in the container and is only grepped. stdin is /dev/null so the exec
+# never eats the caller's here-string.
+probe_gate() {
+  local name="$1" method="$2" path="$3" out
+  out="$(PROBE_TOKEN="${!name}" compose exec -T -e PROBE_TOKEN -e "PROBE_METHOD=$method" -e "PROBE_PATH=$path" api sh -c '
+    umask 077
+    rm -f /tmp/op-probe-body /tmp/op-probe-wgetrc
+    printf "header = Authorization: Bearer %s\nheader = Content-Type: application/json\n" "$PROBE_TOKEN" > /tmp/op-probe-wgetrc
+    code="$(WGETRC=/tmp/op-probe-wgetrc wget -nv -S --tries=1 --timeout=30 --content-on-error \
+      -O /tmp/op-probe-body --method="$PROBE_METHOD" "http://localhost:4000$PROBE_PATH" 2>&1 \
+      | sed -n "s/^ *HTTP\/[0-9.]* \([0-9][0-9][0-9]\).*/\1/p" | tail -n 1)"
+    if [ -z "$code" ]; then echo unknown
+    elif [ "$code" = 403 ] && grep -q "platform_operator" /tmp/op-probe-body; then echo refused
+    elif [ "$code" = 401 ] || [ "$code" = 403 ]; then echo denied
+    else echo passed; fi
+    rm -f /tmp/op-probe-body /tmp/op-probe-wgetrc' </dev/null 2>/dev/null)" || out=unknown
+  case "$out" in refused | denied | passed) echo "$out" ;; *) echo unknown ;; esac
+}
+
+arm_operator_list() {
+  PROJECT=bp-smoke-operator-list
+  trap cleanup EXIT
+
+  local doc_groups table_groups
+  doc_groups="$(operator_doc_groups)"
+  table_groups="$(printf '%s\n' "$OPERATOR_GROUPS" | cut -d' ' -f1 | sort -u | wc -l | tr -d ' ')"
+  [ "$doc_groups" -gt 0 ] || die "operator-list arm: no route groups found in $OPERATOR_PLUG's moduledoc"
+  [ "$doc_groups" = "$OPERATOR_GROUP_COUNT" ] && [ "$table_groups" = "$OPERATOR_GROUP_COUNT" ] \
+    || die "operator-list arm: the moduledoc names $doc_groups route groups and the probe table $table_groups; both must be $OPERATOR_GROUP_COUNT"
+  pass "the probe table covers the moduledoc's $doc_groups route groups"
+
+  export_common_env
+  SECRET_KEY_BASE="$(openssl rand -base64 64)"
+  export SECRET_KEY_BASE
+  # The installer's shape: the setup token's id is chosen up front (the way
+  # `bp instance init` does it) and is the one id on the operator list from the
+  # first boot. Synthetic, per run, never printed.
+  BARKPARK_SEED_ADMIN_TOKEN_ID="$(python3 -c 'import uuid; print(uuid.uuid4())')"
+  BARKPARK_OPERATOR_TOKEN_IDS="$BARKPARK_SEED_ADMIN_TOKEN_ID"
+  export BARKPARK_SEED_ADMIN_TOKEN_ID BARKPARK_OPERATOR_TOKEN_IDS
+
+  note "operator-list arm: building the image (a cache hit after the green arm)"
+  compose build api
+
+  note "operator-list arm: docker compose up -d"
+  compose up -d
+
+  local cid
+  cid="$(compose ps -q api)"
+  [ -n "$cid" ] || die "operator-list arm: no api container after up -d"
+
+  local timeout="${COMPOSE_SMOKE_HEALTH_TIMEOUT:-600}" waited=0 status running restarts
+  note "operator-list arm: waiting up to ${timeout}s for the api healthcheck"
+  while :; do
+    running="$(docker inspect -f '{{.State.Running}}' "$cid")"
+    restarts="$(docker inspect -f '{{.RestartCount}}' "$cid")"
+    status="$(docker inspect -f '{{if .State.Health}}{{.State.Health.Status}}{{else}}none{{end}}' "$cid")"
+    if [ "$restarts" != "0" ] || { [ "$running" != "true" ] && [ "$status" != "healthy" ]; }; then
+      docker logs "$cid" 2>&1 | tail -n 100 | mask_ids
+      die "operator-list arm: api container is not cleanly running (running=$running restarts=$restarts health=$status)"
+    fi
+    [ "$status" = "healthy" ] && break
+    if [ "$waited" -ge "$timeout" ]; then
+      docker logs "$cid" 2>&1 | tail -n 100 | mask_ids
+      die "operator-list arm: healthcheck not healthy after ${timeout}s (status=$status)"
+    fi
+    sleep 5
+    waited=$((waited + 5))
+  done
+  pass "api healthcheck healthy after ~${waited}s"
+
+  # The SECOND admin token: a plain admin mint (no --replaces), so it takes no
+  # slot on the list. Its output (the id) goes nowhere; the value is read back
+  # into this shell only.
+  note "operator-list arm: minting a second admin token in-container"
+  compose exec -T api bin/admin-token --label "second admin (compose smoke)" --file /tmp/second-admin-token </dev/null >/dev/null 2>&1 \
+    || die "operator-list arm: bin/admin-token could not mint a second admin token"
+  SECOND_ADMIN_TOKEN="$(compose exec -T api sh -c 'cat /tmp/second-admin-token; rm -f /tmp/second-admin-token /tmp/second-admin-token.id' </dev/null | tr -d '[:space:]')"
+  case "$SECOND_ADMIN_TOKEN" in bp_*) ;; *) die "operator-list arm: the second admin token file did not hold a token" ;; esac
+  export SECOND_ADMIN_TOKEN
+
+  local group method path verdict control open_groups="" rows="" n_open
+  while IFS='|' read -r group method path; do
+    verdict="$(probe_gate SECOND_ADMIN_TOKEN "$method" "$path")"
+    control="-"
+    if [ "$method" = GET ]; then
+      control="$(probe_gate BARKPARK_SEED_ADMIN_TOKEN "$method" "$path")"
+    fi
+    printf '  group %-52s %-4s %-36s second admin: %-8s setup token: %s\n' "$group" "$method" "$path" "$verdict" "$control"
+    rows="${rows}| ${group} | \`${method} ${path}\` | ${verdict} | ${control} |"$'\n'
+    # A group is CLOSED only when the second admin is refused on every probe
+    # and the setup token passes the gate wherever it is checked.
+    if [ "$verdict" != refused ] || { [ "$control" != "-" ] && [ "$control" != passed ]; }; then
+      case "$open_groups" in *"|${group%% *}|"*) ;; *) open_groups="${open_groups}|${group%% *}|" ;; esac
+    fi
+  done <<<"$OPERATOR_GROUPS"
+
+  n_open="$(printf '%s' "$open_groups" | tr '|' '\n' | grep -c . || true)"
+
+  if [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then
+    {
+      echo "### Operator list on a fresh Solo box"
+      echo
+      echo "Open operator route groups: **${n_open}** of ${OPERATOR_GROUP_COUNT} (a second admin token reaches the group, or the setup token does not)."
+      echo
+      echo "| group | route | second admin | setup token |"
+      echo "|---|---|---|---|"
+      printf '%s' "$rows"
+    } >> "$GITHUB_STEP_SUMMARY"
+  fi
+  echo "operator-list: open operator route groups on a fresh Solo box: ${n_open} of ${OPERATOR_GROUP_COUNT}"
+
+  [ "$n_open" = 0 ] || die "operator-list arm: ${n_open} operator route group(s) open on a fresh Solo box (want 0)"
+  pass "every operator route group refuses a second admin token and admits the setup token"
+}
+
 # ── env census (both roots) ──────────────────────────────────────────────────
 
 arm_census() {
@@ -582,10 +747,11 @@ arm_blessing_grep() {
 case "${1:-}" in
   refusal)       arm_refusal ;;
   green)         arm_green ;;
+  operator-list) arm_operator_list ;;
   census)        arm_census ;;
   blessing-grep) arm_blessing_grep ;;
   *)
-    echo "usage: $0 refusal|green|census|blessing-grep" >&2
+    echo "usage: $0 refusal|green|operator-list|census|blessing-grep" >&2
     exit 2
     ;;
 esac
