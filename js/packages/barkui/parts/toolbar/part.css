@@ -5,8 +5,11 @@
    pattern asks. Each control holds its own words; the focus ring is base.css's, drawn once for every part.
    At rest a control draws no fill and no edge, so its words are its label. Under the pointer it takes the sheet's
    hover fill (--ui-muted-hover), and a press takes the pressed fill (--ui-muted-pressed) until it lets go and the
-   control acts, as a quiet button does. A toggle that is on keeps a faint --ui-muted fill inside a --ui-foreground
-   edge, UI SDK's look, and its hover and pressed fills come over that.
+   control acts, as a quiet button does. A toggle that is on takes the skin's primary fill with its paired words
+   (--ui-primary, --ui-primary-foreground), as a toggle alone does (parts/toggle), so its state shows by a fill that
+   stands 3:1 or more off the ground; under the pointer and pressed it takes --ui-primary-hover and
+   --ui-primary-pressed. A disabled toggle that is on keeps UI SDK's look, a faint --ui-muted fill inside a
+   --ui-foreground edge, faded with the rest.
    The edge is there on every control, transparent when off, so nothing moves when a toggle turns. Disabled is UI
    SDK's, faded, with no hover or pressed fill; on a disabled toolbar every control is disabled and the bar keeps its
    Tab stop. The link is its words, with no underline. The look keys only on what UI SDK writes: data-pressed
@@ -26,7 +29,10 @@
   background-color: transparent;
   color: var(--ui-foreground);
   font-size: var(--bark-toolbar-text);
-  line-height: 1.25;
+  /* Words at line-height 1, as the button's: on a toggle that is on, the ring's band of the ground runs 4px inside
+     the 28px box, in the colour of the words, and a taller line box would reach it. The box's height and centring
+     keep the words where they were. */
+  line-height: 1;
   transition: background-color 120ms ease-out, border-color 120ms ease-out;
 
   &:hover:not([data-disabled]) {
@@ -52,4 +58,22 @@
   border-color: var(--ui-foreground);
   --bark-corner-edge: var(--ui-foreground);
   background-color: var(--ui-muted);
+}
+
+[data-slot="toolbar"] [data-slot="toggle"][data-pressed]:not([data-disabled]) {
+  border-color: var(--ui-primary);
+  --bark-corner-edge: var(--ui-primary);
+  background-color: var(--ui-primary);
+  color: var(--ui-primary-foreground);
+
+  &:hover {
+    border-color: var(--ui-primary-hover);
+    --bark-corner-edge: var(--ui-primary-hover);
+    background-color: var(--ui-primary-hover);
+  }
+  &:active {
+    border-color: var(--ui-primary-pressed);
+    --bark-corner-edge: var(--ui-primary-pressed);
+    background-color: var(--ui-primary-pressed);
+  }
 }

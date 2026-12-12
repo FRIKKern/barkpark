@@ -2567,6 +2567,13 @@ jobs:
   # It takes the SAME job-level `if:` as console-unit (it reads
   # cloud/priv/static/app.css), and it reaches branch protection through
   # `Console gate`, never under its own name.
+  #
+  # The five rendered jobs run one after another, in this order: cssom-parity,
+  # tier-floor-render, overflow-guard, modal-oracle, adjacency-guard. A console run then holds
+  # 2 of barkpark's 10 hosted Linux runners, not 6. Together they ran 6.4 minutes on run
+  # 48847982163 while console-unit ran 41, so the lane adds no wall time. `!cancelled()` lets
+  # each job run after a red one before it, so every job still runs, and Console gate decides
+  # over each job's own result, as before.
   cssom-parity:
     name: CSSOM parity (authored CSS vs browser)
     needs: changes
@@ -2760,8 +2767,8 @@ jobs:
   # here.
   tier-floor-render:
     name: Billing tier floor (rendered)
-    needs: changes
-    if: needs.changes.outputs.console == 'true'
+    needs: [changes, cssom-parity]
+    if: needs.changes.outputs.console == 'true' && !cancelled()
     # This check uses /usr/bin/google-chrome from the hosted image.
     runs-on: ubuntu-latest
     # See the verdict-channel note on `cssom-parity` — same contract, same
@@ -2990,8 +2997,8 @@ jobs:
   # that file. Nothing is registered here.
   overflow-guard:
     name: Overflow guard (rendered)
-    needs: changes
-    if: needs.changes.outputs.console == 'true'
+    needs: [changes, tier-floor-render]
+    if: needs.changes.outputs.console == 'true' && !cancelled()
     # This check uses /usr/bin/google-chrome from the hosted image.
     runs-on: ubuntu-latest
     # See the verdict-channel note on `cssom-parity` — same contract, same
@@ -3116,8 +3123,8 @@ jobs:
   # here.
   modal-oracle:
     name: Modal CSSOM oracle (rendered)
-    needs: changes
-    if: needs.changes.outputs.console == 'true'
+    needs: [changes, overflow-guard]
+    if: needs.changes.outputs.console == 'true' && !cancelled()
     # This check uses /usr/bin/google-chrome from the hosted image.
     runs-on: ubuntu-latest
     # See the verdict-channel note on `cssom-parity` — same contract, same
@@ -3361,8 +3368,8 @@ jobs:
   # here.
   adjacency-guard:
     name: Destroy-vs-primary adjacency (rendered)
-    needs: changes
-    if: needs.changes.outputs.console == 'true'
+    needs: [changes, modal-oracle]
+    if: needs.changes.outputs.console == 'true' && !cancelled()
     # This check uses /usr/bin/google-chrome from the hosted image.
     runs-on: ubuntu-latest
     # See the verdict-channel note on `cssom-parity` — same contract, same

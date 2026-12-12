@@ -77,6 +77,14 @@ defmodule Barkpark.Content.TagRegistryProvenanceTest do
     {default_ws, default_project} = TenancyFixtures.ensure_default_scope!()
     default_ds = ensure_dataset!(default_project, @dataset)
 
+    # audit(Default) BEFORE the `tag` rows (`Barkpark.Audit.lock_chain!/1`).
+    # This suite deletes every `tag` row and inserts its own, raw, then emits
+    # through `set_pull_provenance/3` (row → audit). An async test that holds
+    # the chain and then writes a `tag` row (`TagRegistry.register!/1`) or the
+    # Default row (`vacate_default_seat!/0`) waits on this one while this one
+    # waits on the chain — the 40P01 shape of #36765's shard 3.
+    :ok = Barkpark.Audit.lock_chain!(default_ws.id)
+
     # The core `tag` schema may already exist from the seeds/boot path; this
     # suite owns the row's exact tenancy columns, so start from a clean slot.
     delete_tag_rows!()
