@@ -73,7 +73,10 @@
 # 20 -> 19, 2026-11-10 (task-ef9409a3123f1bc2). Re-measured: count=20 with
 # origin/main's spec (06751097e), count=19 with this commit's. `grip-suite.yml` left
 # the list because this commit gives its job name an .exclusions row.
-BASELINE=19
+# 19 -> 18, 2026-12-12 (main red after #36746). Re-measured: count=19 on
+# e0c29c538, count=18 on bf71c95e0. `sdk-tests.yml` left the list because #36746
+# deleted the workflow with /sdk; nothing was adjudicated, the workflow is gone.
+BASELINE=18
 
 set -uo pipefail
 

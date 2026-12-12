@@ -479,6 +479,12 @@ on:
       - "scripts/shell-harness-matrix.py"
       - "scripts/shell-harness-run.sh"
       - "scripts/shell-harness-name-census.sh"
+      # The batched shape's inputs: the static grouping, its generator+check
+      # and the runner that executes a batch's legs in one job.
+      - ".github/shell-harness-batches.json"
+      - "scripts/shell-harness-batches.py"
+      - "scripts/shell-harness-batches.test.sh"
+      - "scripts/shell-harness-batch-run.sh"
       # ── MERGE-GATE AUTOSTAMP BRIDGE (task-8fb6aa7b6d57f737) ─────────────────
       # Per file, never a directory glob — D26. The controller and the App
       # manifest are INPUTS to the parity tripwire, not merely neighbours: the
@@ -762,7 +768,13 @@ on:
       - "scripts/cp-ops-fleet-bundle-import.remote.sh"
       - "scripts/cp-ops-fleet-operator-token-ids.remote.sh"
       - "scripts/cp-ops-revoke-stale-admin.remote.sh"
-      # clause L drives the REAL api/start.sh: its one-shot slot build root.
+      # cloud-autoupdate-audit: its CP body, and the Cloud files clause M
+      # reads the rpc's modules, fields and verbs from.
+      - "scripts/cp-ops-cloud-autoupdate-audit.remote.sh"
+      - "cloud/lib/barkpark_cloud/accounts/audit_event.ex"
+      - "cloud/lib/barkpark_cloud/registry/barkpark.ex"
+      - "cloud/priv/audit-actions.json"
+      # clause N drives the REAL api/start.sh: its one-shot slot build root.
       - "api/start.sh"
       - "api/lib/barkpark_web/router.ex"
       # ── SUNSET-ROUTE CONSUMERS (task-a6613aa3eddb3c80) ─────────────────────
@@ -1286,6 +1298,12 @@ on:
       - "scripts/shell-harness-matrix.py"
       - "scripts/shell-harness-run.sh"
       - "scripts/shell-harness-name-census.sh"
+      # The batched shape's inputs: the static grouping, its generator+check
+      # and the runner that executes a batch's legs in one job.
+      - ".github/shell-harness-batches.json"
+      - "scripts/shell-harness-batches.py"
+      - "scripts/shell-harness-batches.test.sh"
+      - "scripts/shell-harness-batch-run.sh"
       # ── ORPHAN SWEEP II (cgsiw-s3) — mirrors the pull_request list above,
       # globs included. A lane wired on PRs only goes dark the moment a merge
       # lands, and these two lists staying set-equal is itself now guarded (by
@@ -1508,7 +1526,13 @@ on:
       - "scripts/cp-ops-fleet-bundle-import.remote.sh"
       - "scripts/cp-ops-fleet-operator-token-ids.remote.sh"
       - "scripts/cp-ops-revoke-stale-admin.remote.sh"
-      # clause L drives the REAL api/start.sh: its one-shot slot build root.
+      # cloud-autoupdate-audit: its CP body, and the Cloud files clause M
+      # reads the rpc's modules, fields and verbs from.
+      - "scripts/cp-ops-cloud-autoupdate-audit.remote.sh"
+      - "cloud/lib/barkpark_cloud/accounts/audit_event.ex"
+      - "cloud/lib/barkpark_cloud/registry/barkpark.ex"
+      - "cloud/priv/audit-actions.json"
+      # clause N drives the REAL api/start.sh: its one-shot slot build root.
       - "api/start.sh"
       - "api/lib/barkpark_web/router.ex"
       # ── SUNSET-ROUTE CONSUMERS (task-a6613aa3eddb3c80) ─────────────────────
@@ -1694,6 +1718,12 @@ jobs:
       # zero-selection case is gated into an explicit skip instead.
       matrix: ${{ steps.matrix.outputs.matrix }}
       any: ${{ steps.matrix.outputs.any }}
+      # THE BATCHED SHAPE. `batches` is the job list `harness-batch` fans out
+      # over when two or more legs are selected (always on main); `any-batch`
+      # gates it for the same empty-matrix reason as `any`. The matrix script
+      # emits ONE of the two shapes per run, never both.
+      batches: ${{ steps.matrix.outputs.batches }}
+      any-batch: ${{ steps.matrix.outputs.any-batch }}
       task-dup-sweep: ${{ steps.sets.outputs.task-dup-sweep }}
       node-test-floor: ${{ steps.sets.outputs.node-test-floor }}
       doctor-matrix: ${{ steps.sets.outputs.doctor-matrix }}
@@ -1885,6 +1915,11 @@ jobs:
   # arm under its own `bash`, statuses OR-ed, every failing arm named — where a
   # naive `set -e` over the same commands would stop at the first red and hide
   # the rest.
+  #
+  # ONE SELECTED LEG ONLY, since the batched shape below
+  # (PENDING-shell-harness-batched). scripts/shell-harness-matrix.py puts a
+  # lone selected leg here, under its own check-run name; two or more go to
+  # `harness-batch`. Most PRs select one leg, so most PRs see no change.
   harness:
     needs: [changes]
     # `any`, and not a comparison against the matrix JSON: see the dispatcher's
@@ -1932,3 +1967,65 @@ jobs:
         env:
           LEG: ${{ matrix.leg.slug }}
         run: bash scripts/shell-harness-run.sh "$LEG"
+
+  # ── THE BATCHED SHAPE (PENDING-shell-harness-batched) ────────────────────────
+  # WHY, measured. A full-roster run (every push to main) used to start one
+  # hosted job per leg: 56 jobs of ~20 s behind `max-parallel: 2`. On main run
+  # 48961645015 (2026-12-12) each leg then waited a median of 77-96 s for a hosted
+  # runner after a slot freed, and the run took ~2.5 h for ~33 min of leg time.
+  # Here the legs run one after another inside a few jobs, so the queue wait is
+  # paid once per batch, not once per leg. Same legs, same arms, same cap.
+  #
+  # WHICH LEGS RIDE TOGETHER is static and checked in:
+  # .github/shell-harness-batches.json, longest-processing-time first over the
+  # measured leg seconds, generated by scripts/shell-harness-batches.py. Its
+  # --check (an arm of the dispatch-selftest leg) reds unless every leg is in
+  # exactly one batch, and the matrix script REFUSES to dispatch from a file
+  # that is not — a leg in no batch would otherwise never run on main.
+  #
+  # EVERY LEG STILL REPORTS. scripts/shell-harness-batch-run.sh runs each leg
+  # through scripts/shell-harness-run.sh (the per-leg job's own body), under the
+  # leg's own timeout, on a checkout restored to the commit under test, keeps
+  # going after a red leg, and fails at the end naming every failed leg.
+  #
+  # NEVER BOTH SHAPES IN ONE RUN: the matrix script fills `matrix` (one leg) OR
+  # `batches` (two or more), so the run holds at most the 2 slots it always had.
+  harness-batch:
+    needs: [changes]
+    # `any-batch`, not the JSON: an empty matrix deletes a job instead of
+    # skipping it (see the dispatcher's outputs).
+    if: needs.changes.outputs.any-batch == 'true'
+    # WHERE THE BATCH NAMES COME FROM, for scripts/required-checks-generate.sh
+    # and scripts/shell-harness-name-census.sh: the finite list of names a
+    # batch job can render, carried in the committed batches file.
+    # required-checks: matrix-name-legs .github/shell-harness-batches.json .check_run_names[]
+    name: ${{ matrix.batch.name }}
+    strategy:
+      # A cancelled sibling batch reports nothing and reads as "did not run".
+      fail-fast: false
+      max-parallel: 2
+      matrix:
+        batch: ${{ fromJSON(needs.changes.outputs.batches) }}
+    runs-on: ubuntu-latest
+    # The sum of the batch's leg timeouts plus checkout; each leg is also held
+    # to its own limit inside the job.
+    timeout-minutes: ${{ matrix.batch.timeout }}
+    steps:
+      - uses: actions/checkout@v7
+        id: setup
+        with:
+          # 0 when any leg in the batch needs a full clone, else 1.
+          fetch-depth: ${{ matrix.batch.fetch_depth }}
+      - uses: actions/setup-node@v7
+        id: node
+        if: ${{ matrix.batch.node != '' }}
+        with:
+          node-version: ${{ matrix.batch.node }}
+      - name: harness legs, one after another
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' && steps.node.outcome != 'failure' }}
+        env:
+          LEGS: ${{ matrix.batch.legs }}
+        # $LEGS is a space-separated slug list (slugs carry no spaces).
+        run: |
+          read -r -a legs <<<"$LEGS"
+          bash scripts/shell-harness-batch-run.sh "${legs[@]}"
