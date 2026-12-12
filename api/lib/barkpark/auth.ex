@@ -1697,9 +1697,10 @@ defmodule Barkpark.Auth do
 
   # ── Admin-to-admin mint (task-7d4d405e0ee4bcbf) ─────────────────────────────
 
-  # The permissions an admin may hand on (`tasks`: gh-36514). `ops`, `chat` and
-  # the share/public shapes have their own mints and are not delegated here.
-  @delegable_permissions ~w(read write admin tasks)
+  # The permissions an admin may hand on (`tasks`: gh-36514; `publish`:
+  # gh-36046). `ops`, `chat` and the share/public shapes have their own mints
+  # and are not delegated here.
+  @delegable_permissions ~w(read write publish admin tasks)
 
   @doc false
   def delegable_permissions, do: @delegable_permissions
@@ -2097,13 +2098,14 @@ defmodule Barkpark.Auth do
   # working untouched — no migration, no revoke, no backfill.
   @pat_admin_roles ~w(owner admin)
   @pat_allowed_member_permissions ~w(read)
-  @pat_allowed_elevated_permissions ~w(read write)
+  # `publish` (gh-36046): an owner/admin seat publishes, so its PAT may too.
+  @pat_allowed_elevated_permissions ~w(read write publish)
 
   @doc """
   Mint a self-service Personal Access Token, ROLE-GATED on the minting admin's
   workspace role. The `:role` opt is the minter's workspace role (the Studio
   pane passes the current admin's role); a `member` may mint only `["read"]`,
-  an `owner`/`admin` may mint up to `["read", "write"]` — never `"admin"`. A
+  an `owner`/`admin` may mint up to `["read", "write", "publish"]` — never `"admin"`. A
   request to mint above the role returns `{:error, :forbidden}` (the server is
   the authority — never trust a client-supplied permission set).
 
@@ -2166,7 +2168,8 @@ defmodule Barkpark.Auth do
         name: name,
         label: name,
         dataset: Keyword.get(opts, :dataset, "production"),
-        permissions: permissions,
+        # A workspace-admin seat token keeps the exact set its DB check pins.
+        permissions: SeatTokens.permissions(seat_scope, permissions),
         workspace_id: ws_id,
         seat_scope: seat_scope,
         created_by: Keyword.get(opts, :created_by),
@@ -2245,7 +2248,7 @@ defmodule Barkpark.Auth do
   def max_pat_permissions_for_role(_role), do: @pat_allowed_member_permissions
 
   # Gate the requested permission set against the minter's workspace role. The
-  # elevated set tops out at `write`, so an explicitly-requested `["admin"]` is
+  # elevated set tops out at `publish` (never `admin`), so an explicitly-requested `["admin"]` is
   # `{:error, :forbidden}` at EVERY role — this is the same allowed set
   # `max_pat_permissions_for_role/1` publishes, never a second opinion.
   defp authorize_pat_permissions(role, permissions) do

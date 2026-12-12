@@ -8,6 +8,14 @@ defmodule Barkpark.Auth.SeatTokens do
 
   @workspace_admin "workspace_admin"
 
+  # The `api_tokens_seat_scope_check` constraint pins a workspace-admin seat
+  # token to exactly these. It does not carry `publish` (gh-36046) until a
+  # migration widens that constraint.
+  @workspace_admin_permissions ~w(read write)
+
+  def permissions(@workspace_admin, _requested), do: @workspace_admin_permissions
+  def permissions(_seat_scope, requested), do: requested
+
   def authorize_mint(nil, _opts), do: :ok
 
   def authorize_mint(@workspace_admin, opts) do

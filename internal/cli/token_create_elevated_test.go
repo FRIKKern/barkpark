@@ -56,7 +56,7 @@ func TestTokenCreateReadSetStaysOnTheReadOnlyRoute(t *testing.T) {
 			t.Errorf("%s → %q, want /v1/tokens", perms, got)
 		}
 	}
-	for _, perms := range []string{"write", "read,write", "admin", "read,write,admin"} {
+	for _, perms := range []string{"write", "read,write", "admin", "read,write,admin", "publish", "read,write,publish"} {
 		if got := tokenMintPath(splitCommaList(perms)); got != "/v1/tokens/elevated" {
 			t.Errorf("%s → %q, want /v1/tokens/elevated", perms, got)
 		}
