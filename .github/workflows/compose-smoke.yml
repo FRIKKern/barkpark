@@ -48,8 +48,9 @@ name: compose-smoke
 #                  this workflow only makes the name registrable-shaped. Its
 #                  steps: the DISPATCHER (`sets`, always runs), the arms
 #                  (census + blessing grep + `compose-smoke.sh green` +
-#                  `compose-smoke.sh refusal`, gated), the main-red breaker
-#                  and `Decide`. Three jobs until the CI fold
+#                  `compose-smoke.sh refusal` + `self-host-guide-timed.sh
+#                  --ci` + `compose-smoke.sh operator-list`, gated), the
+#                  main-red breaker and `Decide`. Three jobs until the CI fold
 #                  (task-71872f03e2739f61); see the job's own header.
 #
 # ── WHY THERE IS NO `on: … paths:` FILTER HERE ───────────────────────────────
@@ -412,13 +413,14 @@ jobs:
       # 200, or the PNG is empty or one colour; the unit test of that check
       # runs first. It takes the guide's stack down at the end. Skipped when
       # the guide step failed: that step's red already names the cause.
+      # It runs before the operator-list step (s6): both boxes publish port 4000.
       - name: Setup Node (Studio screenshot)
         if: ${{ !cancelled() && steps.sets.outputs.smoke == 'true' && steps.sets.outputs.image != 'false' && steps.s5.outcome == 'success' }}
         uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: 22
       - name: Studio screenshot after the guide (first page, 1440 wide)
-        id: s6
+        id: s7
         if: ${{ !cancelled() && steps.sets.outputs.smoke == 'true' && steps.sets.outputs.image != 'false' && steps.s5.outcome == 'success' }}
         continue-on-error: true  # main-red breaker: the Decide step below owns the verdict
         timeout-minutes: 3
@@ -429,12 +431,29 @@ jobs:
           node --test scripts/studio-guide-screenshot.test.mjs
           node scripts/studio-guide-screenshot.mjs --ci --out "$RUNNER_TEMP/studio-guide-screenshot/studio-first-page.png"
       - name: Upload the Studio screenshot
-        if: ${{ !cancelled() && steps.s6.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.s7.outcome == 'success' }}
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: studio-guide-screenshot
           path: ${{ runner.temp }}/studio-guide-screenshot/studio-first-page.png
           if-no-files-found: error
+      # ── OPERATOR LIST (task-ce40a6f37cc5d971) ────────────────────────────
+      # A fresh Solo box in the installers' shape: the setup token's id is on
+      # BARKPARK_OPERATOR_TOKEN_IDS from the first boot. A second admin token,
+      # minted in-container, must be refused by the operator gate on every route
+      # group RequirePlatformOperator's moduledoc names, and the setup token must
+      # pass it. The step writes the number of OPEN groups to the job summary and
+      # is red above 0. Operator matching uses token ids; no token value or token
+      # id is printed. Its `compose build api` is a cache hit after the green arm.
+      - name: Operator list (fresh Solo box, open operator route groups must be 0)
+        id: s6
+        # Built and booted on every main sha; on a PR only when the diff
+        # reaches the image/stack surface (the dispatcher's `image` output).
+        if: ${{ !cancelled() && steps.sets.outputs.smoke == 'true' && steps.sets.outputs.image != 'false' }}
+        continue-on-error: true  # main-red breaker: the Decide step below owns the verdict
+        run: |
+          if [ -z "${BREAKER_CAPTURE_ARMED:-}" ] && [ -f "$GITHUB_WORKSPACE/scripts/breaker-capture.sh" ]; then exec bash "$GITHUB_WORKSPACE/scripts/breaker-capture.sh" "$0"; fi  # main-red breaker: capture this step's error block
+          bash scripts/compose-smoke.sh operator-list
       # ── main-red circuit breaker (task-e638b950726fea51) ─────────────────
       # Every gate step above ran with continue-on-error; this step owns the
       # job's verdict. A red that main's newest completed run already carries
@@ -445,7 +464,7 @@ jobs:
         if: ${{ always() && steps.sets.outputs.smoke == 'true' }}
         env:
           STEP_OUTCOMES: ${{ toJSON(steps) }}
-          STEP_NAMES: "{\"s1\": \"Env census (both runtime roots)\", \"s2\": \"Blessing-word grep (D23 \u2014 hedge word is \\\"experimental\\\")\", \"s3\": \"Green arm (compose up \u2192 healthy \u2192 exec wget /api/schemas + /login)\", \"s4\": \"Refusal arm (container exit + log anchor, never HTTP)\", \"s5\": \"Self-host guide, timed (README to admin token)\", \"s6\": \"Studio screenshot after the guide (first page, 1440 wide)\"}"
+          STEP_NAMES: "{\"s1\": \"Env census (both runtime roots)\", \"s2\": \"Blessing-word grep (D23 \u2014 hedge word is \\\"experimental\\\")\", \"s3\": \"Green arm (compose up \u2192 healthy \u2192 exec wget /api/schemas + /login)\", \"s4\": \"Refusal arm (container exit + log anchor, never HTTP)\", \"s5\": \"Self-host guide, timed (README to admin token)\", \"s6\": \"Operator list (fresh Solo box, open operator route groups must be 0)\", \"s7\": \"Studio screenshot after the guide (first page, 1440 wide)\"}"
           JOB_NAME: "Compose smoke"
           WORKFLOW_FILE: compose-smoke.yml
           GITHUB_TOKEN: ${{ github.token }}

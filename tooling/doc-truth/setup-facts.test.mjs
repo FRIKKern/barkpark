@@ -214,6 +214,14 @@ test("sources load from this repo", () => {
   assert.ok(ctx.env.has("BARKPARK_API_TOKEN"));
 });
 
+test("checks commands declared by a bundled plugin", () => {
+  const path = "docs/plugins/barkifact.md";
+  const example = "`bp barkifact publish --dir ./site --id page --ifRev 2`";
+  assert.deepEqual(checkDocText(ctx, path, example), []);
+  const wrong = checkDocText(ctx, path, example.replace("publish", "publsih"));
+  assert.deepEqual(wrong.map((f) => [f.kind, f.value]), [["cmd", "bp barkifact publsih"]]);
+});
+
 test("root Plug.Static mount exposes the entries in BarkparkWeb.static_paths()", () => {
   const { routes } = ctx.rt;
   for (const path of [

@@ -42,6 +42,11 @@ defmodule Barkpark.Plugins.Barkifact.Controller do
   plug :require_unbound_token when action == :rollback
   plug :check_quota when action in [:create, :update, :rollback]
 
+  # A bp too old to know `--dir` sends it as a query parameter and no files, so
+  # an update would publish an unchanged page and report success.
+  def create(%{query_params: %{"dir" => _}} = conn, _params),
+    do: reply_error(conn, {:invalid, "this bp cannot publish a folder; update bp and try again"})
+
   def create(conn, _params) do
     scope = conn.assigns.barkifact_scope
 
