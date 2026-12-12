@@ -70,9 +70,11 @@ on:
     branches: [main]
 
 concurrency:
-  # Use one group per push SHA on main and per PR ref and head SHA.
-  # The supersede sweep cancels runs for older PR heads.
-  group: elixir-${{ github.ref == 'refs/heads/main' && github.sha || format('{0}-{1}', github.ref, github.event.pull_request.head.sha) }}
+  # A first-attempt PR run shares its PR ref group, so a new head cancels the
+  # older head's run when it is created. A rerun (attempt 2+) gets its own
+  # group and cannot evict the live head (#36347). supersede-sweep.yml stays
+  # the fallback for older heads outside the group.
+  group: elixir-${{ github.ref == 'refs/heads/main' && github.sha || github.event_name == 'pull_request' && github.run_attempt == '1' && github.ref || format('{0}-{1}-{2}', github.ref, github.event.pull_request.head.sha, github.run_attempt) }}
   # Keep main runs active. On 2026-06-10, 19 consecutive main runs were cancelled and none completed.
   cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
@@ -1580,6 +1582,8 @@ jobs:
       TEST_DIRECT: ${{ needs.changes.outputs.test_direct }}
     strategy:
       fail-fast: false
+      # Keep all three main shards parallel and leave room for other PRs.
+      max-parallel: ${{ github.event_name == 'pull_request' && 2 || 3 }}
       matrix:
         # The toolchain is not a matrix axis: the Setup BEAM step reads the
         # repo-root `.tool-versions`, the file asdf resolves on the content
