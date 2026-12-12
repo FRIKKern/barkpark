@@ -540,6 +540,7 @@ arm_blessing_grep() {
     docs/setup/SETUP.md
     docs/setup/GO-LIVE.md
     docs/setup/SELF-HOST.md
+    docs/setup/SELF-HOST-VPS.md
     docs/setup/SELF-HOST-OPERATIONS.md
   )
 
@@ -569,6 +570,11 @@ arm_blessing_grep() {
 
   [ "$bad" -eq 0 ] || exit 1
   pass "no blessing language on the self-host surface"
+
+  # The README's "Self-host guide" link opens the generic guide, which names
+  # no customer and no identity provider (plan v2 step 1.6a).
+  note "blessing-grep: scripts/self-host-guide-link.test.sh"
+  bash scripts/self-host-guide-link.test.sh || exit 1
 }
 
 # ── dispatch ─────────────────────────────────────────────────────────────────
