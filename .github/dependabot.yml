@@ -142,17 +142,6 @@ updates:
         patterns: ["*"]
         update-types: ["minor", "patch"]
 
-  # sdk — package-lock.json.
-  - package-ecosystem: "npm"
-    directory: "/sdk"
-    schedule:
-      interval: "weekly"
-    open-pull-requests-limit: 3
-    groups:
-      npm-minor-and-patch:
-        patterns: ["*"]
-        update-types: ["minor", "patch"]
-
   # templates/astro-search-starter — package-lock.json.
   - package-ecosystem: "npm"
     directory: "/templates/astro-search-starter"

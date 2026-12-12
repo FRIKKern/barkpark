@@ -200,7 +200,6 @@ set -euo pipefail
 roster='
 node-test-floor scripts/node-test-floor.mjs
 node-test-floor scripts/node-test-floor.test.sh
-node-test-floor sdk/package.json
 node-test-floor web/package.json
 node-test-floor apps/hundesteder/package.json
 node-test-floor templates/search-starter/package.json
