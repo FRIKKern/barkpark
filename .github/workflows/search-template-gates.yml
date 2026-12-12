@@ -216,24 +216,34 @@ concurrency:
 jobs:
   vendor-block-coverage:
     name: Vendored renderer block coverage
-    runs-on: ${{ vars.BARKPARK_LINUX_RUNNER == 'colima' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted","linux","ARM64","studio-linux"]') || 'ubuntu-latest' }}
+    runs-on: ${{ vars.BARKPARK_NIGHT_RUNNER == 'bp-night' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted","bp-night"]') || vars.BARKPARK_LINUX_RUNNER == 'colima' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted","linux","ARM64","studio-linux"]') || 'ubuntu-latest' }}
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7
         with:
           node-version: ${{ runner.environment == 'self-hosted' && '22' || '20' }}
       - name: Self-test the tripwire (its negative half must red)
+        # TMPDIR: on macOS the default /var/folders path is a symlink, and a
+        # selftest that runs a copy of its script from os.tmpdir() reads itself as
+        # "not main" and never runs. runner.temp is a real path on every runner.
+        env:
+          TMPDIR: ${{ runner.temp }}
         run: node scripts/check-vendor-blocks.mjs --selftest
 
   vendor-sdk-freshness:
     name: Vendored SDK freshness
-    runs-on: ${{ vars.BARKPARK_LINUX_RUNNER == 'colima' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted","linux","ARM64","studio-linux"]') || 'ubuntu-latest' }}
+    runs-on: ${{ vars.BARKPARK_NIGHT_RUNNER == 'bp-night' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted","bp-night"]') || vars.BARKPARK_LINUX_RUNNER == 'colima' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted","linux","ARM64","studio-linux"]') || 'ubuntu-latest' }}
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7
         with:
           node-version: ${{ runner.environment == 'self-hosted' && '22' || '20' }}
       - name: Self-test the tripwire (its negative half must red)
+        # TMPDIR: on macOS the default /var/folders path is a symlink, and a
+        # selftest that runs a copy of its script from os.tmpdir() reads itself as
+        # "not main" and never runs. runner.temp is a real path on every runner.
+        env:
+          TMPDIR: ${{ runner.temp }}
         run: node scripts/check-vendor-freshness.mjs --selftest
       # Unlike vendor-block-coverage above, the REAL gate runs here too: it
       # needs no npm install, only the checkout and the system tar, so there is
@@ -245,7 +255,7 @@ jobs:
 
   contrast-focus-literals:
     name: Starter-template contrast/focus literals
-    runs-on: ${{ vars.BARKPARK_LINUX_RUNNER == 'colima' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted","linux","ARM64","studio-linux"]') || 'ubuntu-latest' }}
+    runs-on: ${{ vars.BARKPARK_NIGHT_RUNNER == 'bp-night' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted","bp-night"]') || vars.BARKPARK_LINUX_RUNNER == 'colima' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted","linux","ARM64","studio-linux"]') || 'ubuntu-latest' }}
     steps:
       - uses: actions/checkout@v7
       - name: Self-test the tripwire (its negative half must red)

@@ -51,7 +51,8 @@
 #   last_used=<YYYY-MM-DD> label_len=<n> has_owner=<yes|no> [would-revoke]
 #   operator_token_ids_armed=<yes|no>
 #   operator_list_size=<n>
-#   refused:count=<n> | refused:<word>        (exit 1)
+#   refused:count=<n> | refused:<word>        (exit 1; refused:count=<n> in
+#                                              rsa-plan exits 78, declined)
 # rsa-write adds, after the revoke:
 #   app_exit=<n> app_lines_withheld=<n>
 #   revoked=<n> audit_entries=<n>
@@ -240,7 +241,7 @@ while IFS= read -r line; do
 done < <(printf '%s' "$LINES")
 echo "operator_token_ids_armed=$ARMED"
 echo "operator_list_size=$OPS_N"
-[ "$N" = 2 ] || { IDS=""; echo "refused:count=$N"; exit 1; }
+[ "$N" = 2 ] || { IDS=""; echo "refused:count=$N"; [ "$MODE" = plan ] && exit 78; exit 1; }
 [ "$MODE" = write ] || { IDS=""; exit 0; }
 
 # ── 2. the revoke, through the app (rsa-write only) ──────────────────────────

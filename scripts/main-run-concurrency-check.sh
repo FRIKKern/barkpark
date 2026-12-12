@@ -148,19 +148,19 @@ fi
 GRANDFATHERED="$(cat <<'LEDGER'
 cli-release.yml
 deploy.yml
-landed-mark.yml
 release-artifact.yml
 release.yml
 LEDGER
 )"
-# deploy.yml and landed-mark.yml are listed for a DIFFERENT reason than the
-# rest: both already vary their group by github.sha (deploy.yml under an
-# event_name == push condition, landed-mark.yml unconditionally), so neither can
-# be evicted on main. They are named here only because the shape rule below
+# deploy.yml is listed for a DIFFERENT reason than the rest: it already varies
+# its group by github.sha under an event_name == push condition, so it cannot
+# be evicted on main. It is named here only because the shape rule below
 # demands the sha be reached under an explicit refs/heads/main condition — the
 # deliberate C5 decision in deploy-concurrency-check.test.sh, which refuses a
 # per-sha group that ALSO applies to PR refs. deploy.yml additionally has its
-# own dedicated gate, scripts/deploy-concurrency-check.sh.
+# own dedicated gate, scripts/deploy-concurrency-check.sh. (landed-mark.yml was
+# listed for the same reason until gh-36552 took its push arm away: it is no
+# longer discovered, so its line left the ledger.)
 
 # discover — prints the workflow paths this gate judges, one per line.
 discover() {
@@ -298,7 +298,7 @@ DENY_PATTERNS = [
     # live file, which is what the pattern-liveness half of the control asks.
     "release*.yml",         # anything that releases, drafts a release, or curates one
     "cli-release.yml",      # publishes the CLI
-    "landed-mark.yml",      # WRITES to the task ledger for the pushed sha
+    "landed-mark.yml",      # WRITES to the task ledger (a sweep since gh-36552; denied if a push arm returns)
     "*-watch.yml",          # breakglass / main-gate / stale-verdict: a skipped watch is a blind window
     "api-image.yml",        # builds and pushes the api image for the pushed sha
     "main-red-owner.yml",   # owns main reds: its push arm is the fallback for a silent cron

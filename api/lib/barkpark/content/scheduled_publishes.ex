@@ -50,7 +50,10 @@ defmodule Barkpark.Content.ScheduledPublishes do
   """
   def schedule(type, doc_id, dataset, publish_at, opts)
       when is_binary(type) and is_binary(doc_id) and is_binary(dataset) do
+    # A caller that may not publish now may not schedule a publish either
+    # (gh-36046): refuse it here with the same 403, not at run time.
     with {:ok, principal} <- scheduling_principal(Keyword.get(opts, :caller_context)),
+         :ok <- Barkpark.Content.LiveWriteGate.check_seat(opts),
          {:ok, at} <- future_time(publish_at),
          {:ok, draft} <- fetch_draft(doc_id, type, dataset, opts),
          :ok <- check_pin(draft, Keyword.get(opts, :draft_rev)) do

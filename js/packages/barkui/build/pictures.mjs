@@ -4,12 +4,14 @@
 // `pnpm run check`, so the lights in the pictures are the last run's. The
 // pictures are the real page; nothing is drawn or hidden for them. Each shows
 // one part's section (PICTURED), so a new part leaves them true.
-import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { chromium } from 'playwright'
+import { pressedSoftShot } from './pressed-soft.mjs'
 import { pendingPath, PICTURE_PAGES, PICTURED, pictureStamp, stampPath } from './picture-stamp.mjs'
-import { outDir, root } from './showroom.mjs'
+import { buildShowroom, outDir, proofPath, root } from './showroom.mjs'
+import { mergeProofs, proofsDir, readProofs, writeProof } from '../check/merge.mjs'
 import { assertBrowserAllowed } from '../../../../tooling/chrome/no-browser.mjs'
 
 const images = join(root, 'docs', 'images')
@@ -26,6 +28,17 @@ const RING = 9 // the focus ring reaches 8px past a control; the next button sta
 
 const url = (skin, scheme) => `${pathToFileURL(join(outDir, 'index.html'))}#${new URLSearchParams({ ...(skin ? { skin } : {}), scheme })}`
 
+// The lights in the pictures are a run's. A run of one group (check/run.mjs --group k, as the hosted capture checks
+// the pictured part's group) leaves its proof in dist/proofs and no dist/proof.json, so the page was built unlit:
+// join what the groups proved and build the page again with it.
+async function lightThePage() {
+  if (existsSync(proofPath)) return
+  const { proof, rows } = mergeProofs(readProofs(proofsDir))
+  if (!proof) throw new Error(`pictures: no proof lights the page (${rows.join('; ')}); run the check first`)
+  writeProof(proofPath, proof)
+  await buildShowroom({ proof: proofPath, quiet: true })
+}
+
 async function open(browser, skin, scheme) {
   const page = await browser.newPage({ viewport: { width: 1440, height: 900 }, colorScheme: scheme, deviceScaleFactor: 2 })
   await page.goto(url(skin, scheme))
@@ -33,12 +46,16 @@ async function open(browser, skin, scheme) {
   // A second guard beside the fast test on the built page: no picture is taken of a page that prints a task id.
   const id = await page.evaluate(() => document.body.innerText.match(/task-[0-9a-f]{6,}/)?.[0])
   if (id) throw new Error(`pictures: the page prints ${id}; the page must say it in plain words (build/page.mjs)`)
+  // No picture of a part whose lights are off: the pages show it as the proved look.
+  const off = await page.locator(`${section} .sr-light[data-on="false"]`).allInnerTexts()
+  if (off.length) throw new Error(`pictures: ${PICTURED} has ${off.length} light(s) off (${off.map((t) => t.replace(/\s+/g, ' ').trim()).join('; ')}); retake after a check that lights it`)
   await page.waitForTimeout(SETTLE_MS)
   return page
 }
 
 assertBrowserAllowed()
 mkdirSync(images, { recursive: true })
+await lightThePage()
 const browser = await chromium.launch()
 try {
   for (const [file, skin, scheme] of SECTIONS) {
@@ -68,6 +85,8 @@ try {
   const page = await open(browser, null, 'light')
   await page.locator(`${section} .sr-part-head`).screenshot({ path: join(images, 'lights-light.png'), scale: 'css' })
   await page.close()
+  // The pressed soft swatches the README links to, from the same built sheet.
+  await pressedSoftShot(browser, images)
 } finally {
   await browser.close()
 }

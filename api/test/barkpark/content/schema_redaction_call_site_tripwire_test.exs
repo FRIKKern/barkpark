@@ -187,6 +187,10 @@ defmodule Barkpark.Content.SchemaRedactionCallSiteTripwireTest do
                               # Sanity's history documents call: each snapshot is
                               # Envelope.render'd for the caller, as show/2 does
                               "barkpark_web/controllers/history_controller.ex:render_history_document",
+                              # the offline-sync history pull (?sinceRev=): each
+                              # revision's content is Envelope.render'd for the
+                              # caller, as show/2 does
+                              "barkpark_web/controllers/history_controller.ex:revisions_since",
                               # Sanity's transactions call: each revision's snapshot
                               # is Envelope.render'd for the caller, as show/2 does
                               "barkpark_web/controllers/transactions_controller.ex:put_schema",

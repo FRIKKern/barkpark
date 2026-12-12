@@ -33,7 +33,14 @@ permissions:
   contents: read
 
 concurrency:
-  group: studio-browser-${{ github.ref == 'refs/heads/main' && github.sha || github.ref }}
+  # main-collapse: harness-ok - publishes no required context, deploys
+  # nothing, watches nothing, and tests the whole tree at the pushed sha, so
+  # the newest main run covers every merge before it (gh-36637). Main pushes
+  # share ONE group: a newer merge evicts only the PENDING run, and a running
+  # main run always completes. PR refs keep their own group, as before. The
+  # long form is in scripts/main-run-concurrency-check.sh, THE MAIN-COLLAPSE
+  # MARKER.
+  group: studio-browser-${{ github.ref == 'refs/heads/main' && 'main' || github.ref }}
   cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 jobs:

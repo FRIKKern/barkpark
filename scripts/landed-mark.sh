@@ -192,6 +192,11 @@
 # USAGE
 #   bash scripts/landed-mark.sh                     # push mode (reads GITHUB_*)
 #   bash scripts/landed-mark.sh --sha X --pr N      # one landing, by hand
+#   bash scripts/landed-mark.sh --sha TIP --before B --first-parent
+#                                                   # the scheduled sweep: one
+#                                                   # entry per landing on main
+#   bash scripts/landed-mark.sh --sweep-anchor --sha TIP --last L --floor F
+#                                                   # print the sweep's B (below)
 #   bash scripts/landed-mark.sh --dry-run ...       # print the plan, write none
 #   bash scripts/landed-mark.sh --list-open         # the instrument (below)
 #   bash scripts/landed-mark.sh --selftest          # hermetic, no network
@@ -264,6 +269,9 @@ ARG_SHA=""
 ARG_BEFORE=""
 ARG_PR=""
 ARG_RANGE=""
+ARG_FIRST_PARENT=0
+ARG_LAST=""
+ARG_FLOOR=""
 FIXTURE_DIR="${LANDED_MARK_FIXTURE_DIR:-}"
 
 note()  { echo "landed-mark: $*"; }
@@ -323,6 +331,12 @@ while [ "$#" -gt 0 ]; do
     --pr=*)       ARG_PR="${1#--pr=}"; shift ;;
     --range)      [ "$#" -ge 2 ] || die2 "--range needs a value"; ARG_RANGE="$2"; shift 2 ;;
     --range=*)    ARG_RANGE="${1#--range=}"; shift ;;
+    --first-parent) ARG_FIRST_PARENT=1; shift ;;
+    --sweep-anchor) MODE="sweep-anchor"; shift ;;
+    --last)       [ "$#" -ge 2 ] || die2 "--last needs a value (may be empty)"; ARG_LAST="$2"; shift 2 ;;
+    --last=*)     ARG_LAST="${1#--last=}"; shift ;;
+    --floor)      [ "$#" -ge 2 ] || die2 "--floor needs a value (may be empty)"; ARG_FLOOR="$2"; shift 2 ;;
+    --floor=*)    ARG_FLOOR="${1#--floor=}"; shift ;;
     --fixture)    [ "$#" -ge 2 ] || die2 "--fixture needs a path"; FIXTURE_DIR="$2"; shift 2 ;;
     --fixture=*)  FIXTURE_DIR="${1#--fixture=}"; shift ;;
     -h|--help)    usage; exit 0 ;;
@@ -954,153 +968,16 @@ pr_number_from_subject() { # squash convention: "subject (#1234)"
   printf '%s' "$n"
 }
 
-# ── The PR-BODY FALLBACK (measured 2026-09-09T22:47Z) ────────────────────────
-# THE DEFECT. This repo's squash setting is COMMIT_MESSAGES, so the squash
-# commit GitHub writes on main carries the BRANCH's commit messages — not the
-# PR body. The `Task:` trailer lives in the PR BODY (that is where pr-task-gate
-# reads it, and the brief tells builders to put it there), so for every PR whose
-# branch commits did not happen to repeat the trailer, the walk above reads a
-# message with no trailer, marks nothing, and exits 0 — silence that is
-# byte-identical to the common "this commit really names no task" case.
-# Measured over origin/main 2026-09-09 16:00Z..23:00Z: 30 squash commits with a
-# `(#N)` subject carried NO column-0 `Task:` line, and every one of them
-# resolved to a task row through its PR body. None of those 30 rows carried the
-# mark for its sha.
-#
-# THE FIX, AND WHY IT IS A FALLBACK AND NOT A REPLACEMENT. The commit message
-# is still read FIRST: it is free, it needs no token, and when a body-carried
-# trailer is there it is the author's own statement about this exact commit.
-# Only when it yields nothing does this ask GitHub which PR the sha landed
-# under and run the SAME extractor over that PR's body. There is no second
-# grammar here either — `pr-task-gate.sh --extract-task-id` decides, exactly as
-# it does for the commit message, so an ambiguous PR body is refused (rc 4) and
-# not resolved by position.
-#
-# REST, NEVER GraphQL. `gh api repos/<o>/<r>/commits/<sha>/pulls` is one cheap
-# REST call against the standard rate pool; the GraphQL pool is small, shared
-# and burned first, and a lookup that fails on a budget makes this fallback a
-# silent no-op again.
-#
-# A FAILED LOOKUP IS NEVER A ZERO. No gh, no owner/repo, a non-2xx, or a body
-# that is not a list: each prints a distinct `CANNOT READ` warning naming the
-# sha, and the commit is counted as SKIPPED. It is not fatal — the code is
-# already on main, and this whole file exits 0 on everything but a refused
-# credential.
-# THESE ARE GLOBALS AND THE CALL BELOW IS NOT A COMMAND SUBSTITUTION, on
-# purpose: `id="$(trailer_from_pr_body "$sha")"` would run the whole function in
-# a SUBSHELL, and every assignment it made would die with that subshell — the
-# id would arrive and the PR number would silently be empty. (Measured: the
-# 2026-09-09 first cut did exactly this; the mark landed with no PR on it.)
-FALLBACK_ID=""
-FALLBACK_PR=""
-FALLBACK_BODY=""
-
-pulls_json_for_sha() { # $1 sha, $2 out file -> rc 0 wrote JSON, 1 CANNOT READ
-  local sha="$1" out="$2"
-  if [ -n "$FIXTURE_DIR" ]; then
-    # The hermetic door. A fixture directory with no pulls/<sha>.json is the
-    # "GitHub knows no PR for this sha" case, and it is spelled as an empty
-    # list rather than a read failure — an absent association is an ANSWER.
-    if [ -f "$FIXTURE_DIR/pulls/$sha.json" ]; then
-      cat "$FIXTURE_DIR/pulls/$sha.json" > "$out"
-    else
-      printf '[]\n' > "$out"
-    fi
-    return 0
-  fi
-  command -v gh >/dev/null 2>&1 || { warn "CANNOT READ the PR for ${sha:0:10} — gh is not on PATH, so the PR-body fallback could not run. This commit is UNMEASURED, not trailer-less."; return 1; }
-  [ -n "$REPO_SLUG" ] || { warn "CANNOT READ the PR for ${sha:0:10} — no owner/repo (GITHUB_REPOSITORY / LANDED_MARK_REPO is empty), so the PR-body fallback could not run. This commit is UNMEASURED, not trailer-less."; return 1; }
-  # REST. `-H Accept` pinned so a future default cannot change the shape.
-  gh api -H "Accept: application/vnd.github+json" \
-     "repos/${REPO_SLUG}/commits/${sha}/pulls" > "$out" 2>/dev/null && return 0
-  warn "CANNOT READ the PR for ${sha:0:10} — GET repos/${REPO_SLUG}/commits/${sha}/pulls failed (token scope, rate limit, or network). This commit is UNMEASURED, not trailer-less."
-  return 1
-}
-
-trailer_from_pr_body() { # $1 sha -> sets FALLBACK_ID/_PR/_BODY; rc 4 ambiguous, rc 1 no PR / CANNOT READ
-  local sha="$1" f raw prn body out rcx
-  FALLBACK_ID=""; FALLBACK_PR=""; FALLBACK_BODY=""
-  f="$(mktemp -t landed-mark-pulls.XXXXXX)"
-  if ! pulls_json_for_sha "$sha" "$f"; then rm -f "$f"; return 1; fi
-  raw="$(python3 "$PYHELPER" pulls-first "$f" "$sha" 2>/dev/null)"; rcx=$?
-  rm -f "$f"
-  [ "$rcx" = "0" ] || return 1
-  prn="$(sed -n '1p' <<<"$raw")"
-  body="$(sed -n '2,$p' <<<"$raw")"
-  FALLBACK_PR="$prn"; FALLBACK_BODY="$body"
-  # A PR with an EMPTY body is a real answer: no trailer. rc 0, empty stdout —
-  # the same shape the extractor returns for a body without one.
-  [ -n "$body" ] || return 0
-  out="$(trailer_ids_for "$body")"; rcx=$?
-  FALLBACK_ID="$out"
-  return "$rcx"
-}
-
-# ── THE CHANGED-PATHS READ (task-c3c9922e7d8e3815) ───────────────────────────
-#
-# `GET repos/<o>/<r>/pulls/<n>/files` is a REST call against the standard rate
-# pool, for the same reason the PR lookup above is: the GraphQL pool is small,
-# shared and burned first. It is PAGED — 100 per page — and a caller that reads
-# page 1 and stops reports a 300-file squash as 100 files with no sign that it
-# truncated, so the loop asks for the next page whenever the last one came back
-# full, up to $MAX_FILE_PAGES.
-#
-# A FAILED READ IS NEVER AN EMPTY LIST. Every arm below — no gh, no owner/repo,
-# no PR number, a non-2xx, a page that is not a list of file objects, or a total
-# of zero files (which a merged PR cannot have) — prints its OWN `CANNOT READ`
-# line naming the PR and returns non-zero with state "unknown". The landing
-# sentence then says `files: UNREAD` in words. An empty list would be
-# byte-identical to "this PR changed nothing", which is the exact shape of
-# silence this whole file exists to stop shipping.
-#
-# NOT FATAL TO THE SCRIPT, on purpose and consistent with every other read here:
-# the code is already on main, a red cannot unland it, and a landing that goes
-# unmarked because GitHub rate-limited for ten seconds is the defect landed-mark
-# was written to remove. The READER is non-zero; the RUN is not.
-pr_files_for() { # $1 pr number, $2 out {state,files,count} json -> rc 0 read, 1 CANNOT READ
-  local pr="$1" out="$2" dir page n
-  printf '{"state":"unknown","files":[],"count":0}\n' > "$out"
-  if [ -z "$pr" ]; then
-    warn "CANNOT READ the changed paths — this landing resolved no PR number, so repos/<owner>/<repo>/pulls/<n>/files has no <n> to ask for. The landing is UNMEASURED for paths, not path-less."
-    return 1
-  fi
-  dir="$(mktemp -d -t landed-mark-files.XXXXXX)"
-  if [ -n "$FIXTURE_DIR" ]; then
-    # The hermetic door. Unlike pulls/<sha>.json above, an ABSENT file here is
-    # a CANNOT READ and not an answer: a merged PR always changed something, so
-    # "no file list" can only ever mean the read did not happen.
-    if [ -f "$FIXTURE_DIR/pullfiles/$pr.json" ]; then
-      cp "$FIXTURE_DIR/pullfiles/$pr.json" "$dir/1.json"
-    else
-      warn "CANNOT READ the changed paths for PR #${pr} — the fixture holds no pullfiles/${pr}.json. An absent file list is UNMEASURED, never an empty one."
-      rm -rf "$dir"; return 1
-    fi
-  else
-    command -v gh >/dev/null 2>&1 || { warn "CANNOT READ the changed paths for PR #${pr} — gh is not on PATH. The landing is UNMEASURED for paths, not path-less."; rm -rf "$dir"; return 1; }
-    [ -n "$REPO_SLUG" ] || { warn "CANNOT READ the changed paths for PR #${pr} — no owner/repo (GITHUB_REPOSITORY / LANDED_MARK_REPO is empty). The landing is UNMEASURED for paths, not path-less."; rm -rf "$dir"; return 1; }
-    page=1
-    while [ "$page" -le "$MAX_FILE_PAGES" ]; do
-      if ! gh api -H "Accept: application/vnd.github+json" \
-           "repos/${REPO_SLUG}/pulls/${pr}/files?per_page=100&page=${page}" > "$dir/${page}.json" 2>/dev/null; then
-        warn "CANNOT READ the changed paths for PR #${pr} — GET repos/${REPO_SLUG}/pulls/${pr}/files?per_page=100&page=${page} failed (token scope, rate limit, or network). The landing is UNMEASURED for paths, not path-less."
-        rm -rf "$dir"; return 1
-      fi
-      n="$(python3 "$PYHELPER" files-count "$dir/${page}.json" 2>/dev/null)"
-      if [ -z "$n" ]; then
-        warn "CANNOT READ the changed paths for PR #${pr} — page ${page} of repos/${REPO_SLUG}/pulls/${pr}/files is not a JSON list. The landing is UNMEASURED for paths, not path-less."
-        rm -rf "$dir"; return 1
-      fi
-      [ "$n" -lt 100 ] && break
-      page=$((page + 1))
-    done
-  fi
-  if ! python3 "$PYHELPER" files-collect "$out" "$dir"/*.json 2>/dev/null; then
-    warn "CANNOT READ the changed paths for PR #${pr} — the file pages held no \`filename\` fields, or held zero files, which a merged PR cannot. The landing is UNMEASURED for paths, not path-less."
-    printf '{"state":"unknown","files":[],"count":0}\n' > "$out"
-    rm -rf "$dir"; return 1
-  fi
-  rm -rf "$dir"; return 0
-}
+# ── The PR-BODY FALLBACK and THE CHANGED-PATHS READ ─────────────────────────
+# Both GitHub REST reads live in scripts/lib/landed-mark-gh-reads.sh (split, the
+# file-size baseline): pulls_json_for_sha, trailer_from_pr_body, pr_files_for and
+# the FALLBACK_* globals. A scratch copy of this script (the harness's mutants)
+# has no lib beside it, so it falls back to the checkout it runs in.
+GH_READS_LIB="$ROOT/scripts/lib/landed-mark-gh-reads.sh"
+[ -f "$GH_READS_LIB" ] || GH_READS_LIB="$(git rev-parse --show-toplevel 2>/dev/null)/scripts/lib/landed-mark-gh-reads.sh"
+[ -f "$GH_READS_LIB" ] || die2 "CANNOT READ ${GH_READS_LIB} — the PR lookup and the changed-paths read live there"
+# shellcheck source=scripts/lib/landed-mark-gh-reads.sh
+. "$GH_READS_LIB"
 
 # ── mark ─────────────────────────────────────────────────────────────────────
 MARKED=0; NOOP=0; SKIPPED=0; SCANNED=0; PLANNED=0; LANDINGS=0; DISCHARGES=0
@@ -1356,10 +1233,21 @@ commit_list() {
   if ! git -C "$GITROOT" cat-file -e "${before}^{commit}" 2>/dev/null; then
     # A force-push, a first push, or a shallow checkout that cannot see `before`.
     # Marking only the tip is the honest degradation; inventing a range is not.
-    warn "github.event.before (${before:0:10}) is not in this checkout — marking only the tip commit."
+    warn "the walk's start (${before:0:10}, from --before or github.event.before) is not in this checkout — marking only the tip commit."
     printf '%s\n' "$sha"; return 0
   fi
-  git -C "$GITROOT" rev-list --reverse "${before}..${sha}" 2>/dev/null | head -n "$MAX_COMMITS"
+  # --first-parent (gh-36552) is the SCHEDULED SWEEP's walk. A sweep spans many
+  # landings, and a merge commit's branch commits would multiply the walk (and
+  # its PR lookups) without naming a landing the merge commit does not: the
+  # merge commit's own PR lookup finds the same PR body and trailer. Each
+  # first-parent commit on main is one landing, squash or merge alike.
+  local fp=() total
+  [ "$ARG_FIRST_PARENT" = "1" ] && fp=(--first-parent)
+  total="$(git -C "$GITROOT" rev-list --count ${fp[@]+"${fp[@]}"} "${before}..${sha}" 2>/dev/null)"
+  if [ -n "$total" ] && [ "$total" -gt "$MAX_COMMITS" ] 2>/dev/null; then
+    warn "the walk ${before:0:10}..${sha:0:10} holds ${total} commits, over LANDED_MARK_MAX_COMMITS=${MAX_COMMITS} — only the OLDEST ${MAX_COMMITS} are marked this run."
+  fi
+  git -C "$GITROOT" rev-list --reverse ${fp[@]+"${fp[@]}"} "${before}..${sha}" 2>/dev/null | head -n "$MAX_COMMITS"
 }
 
 run_mark() {
@@ -1483,7 +1371,45 @@ run_list_open() {
   note "--list-open: scanned ${seen} commit(s); ${found} row(s) named by a landed Task: trailer are STILL OPEN."
 }
 
+# THE SWEEP'S ANCHOR (gh-36552). .github/workflows/landed-mark.yml asks this
+# for the --before of its walk, and prints the answer. Inputs:
+#   --sha   TIP    this run's sha (main's tip)
+#   --last  L      head sha of the last SUCCESSFUL landed-mark run ("" = none)
+#   --floor F      main's first-parent commit from 72 h ago ("" = history is
+#                  younger than that)
+# The walk must start no later than either. L normally lies on TIP's history.
+# When it does not, main was rewritten under it (a force-push): the walk then
+# starts at merge-base(L, TIP), the last commit both histories share, so every
+# landing after the rewrite point is walked again. Dropping to the floor alone
+# would lose whatever the rewrite moved past it. The older of that anchor and
+# F wins; with neither, the answer is empty and the walk marks the tip alone.
+sweep_anchor() {
+  local tip="${ARG_SHA:-${GITHUB_SHA:-}}" last="$ARG_LAST" floor="$ARG_FLOOR" anchor="" before
+  [ -n "$tip" ] || die2 "--sweep-anchor needs --sha"
+  git -C "$GITROOT" cat-file -e "${tip}^{commit}" 2>/dev/null || die2 "--sweep-anchor: ${tip:0:10} is not in this checkout"
+  if [ -n "$floor" ] && ! git -C "$GITROOT" cat-file -e "${floor}^{commit}" 2>/dev/null; then
+    warn "the floor ${floor:0:10} is not in this checkout — ignored."
+    floor=""
+  fi
+  if [ -n "$last" ]; then
+    if ! git -C "$GITROOT" cat-file -e "${last}^{commit}" 2>/dev/null; then
+      warn "the last marked head ${last:0:10} is not in this checkout (main rewritten and the old head gone?) — the walk starts at the floor."
+    elif git -C "$GITROOT" merge-base --is-ancestor "$last" "$tip"; then
+      anchor="$last"
+    else
+      anchor="$(git -C "$GITROOT" merge-base "$last" "$tip" 2>/dev/null)"
+      warn "the last marked head ${last:0:10} is not on main's history (main was rewritten) — the walk starts at their merge-base ${anchor:0:10}."
+    fi
+  fi
+  before="$floor"
+  if [ -n "$anchor" ] && { [ -z "$floor" ] || git -C "$GITROOT" merge-base --is-ancestor "$anchor" "$floor"; }; then
+    before="$anchor"
+  fi
+  printf '%s\n' "$before"
+}
+
 case "$MODE" in
+  sweep-anchor) sweep_anchor; exit 0 ;;
   selftest)  : ;;  # falls through to the selftest block below
   list-open) run_list_open; exit 0 ;;
   mark)      run_mark; exit 0 ;;
@@ -1587,6 +1513,25 @@ OUT="$(run "$R2" "$L2" --sha "$S2" --before "$BASE2")"
 has "$OUT" "task-bbb1: already marked with" "a re-run over the same shas reports already-marked"
 has "$OUT" "0 marked, 0 landing(s) recorded, 2 already marked" "the re-run tally is 0 marked"
 check "a re-run wrote NOTHING NEW (still 2)" "$(writes_in "$L2")" "2"
+
+# 3b. --first-parent walks ONE entry per landing (gh-36552). A merge commit
+#     brings a branch commit with it; the default walk reads both, the sweep's
+#     walk reads only the merge commit on main's first-parent line.
+R2B="$TMPROOT/r2b"; L2B="$TMPROOT/l2b"; mkrepo "$R2B"; mkledger "$L2B"
+mkrow "$L2B" task-fp01 open builder-fp ""
+BASE2B="$(git -C "$R2B" rev-parse HEAD)"
+git -C "$R2B" checkout -q -b topic 2>/dev/null
+mkcommit "$R2B" "wip: a branch commit with no trailer" >/dev/null
+git -C "$R2B" checkout -q - 2>/dev/null
+git -C "$R2B" -c user.email=t@t -c user.name=t merge -q --no-ff topic \
+  -m "$(printf 'Merge pull request #77 from o/topic\n\nTask: task-fp01\n')" 2>/dev/null
+S2B="$(git -C "$R2B" rev-parse HEAD)"
+OUT="$(run "$R2B" "$L2B" --sha "$S2B" --before "$BASE2B" --first-parent --dry-run)"
+has "$OUT" "scanned 1 commit(s)" "--first-parent walks the merge commit alone, not its branch commit"
+OUT="$(run "$R2B" "$L2B" --sha "$S2B" --before "$BASE2B" --dry-run)"
+has "$OUT" "scanned 2 commit(s)" "…and without it the same range walks both (the push-mode walk is unchanged)"
+OUT="$(LANDED_MARK_MAX_COMMITS=1 run "$R2B" "$L2B" --sha "$S2B" --before "$BASE2B" --dry-run)"
+has "$OUT" "over LANDED_MARK_MAX_COMMITS=1" "a walk longer than the cap SAYS it was truncated"
 
 # 4. No trailer at all is the COMMON case and must be silent, exit 0.
 R3="$TMPROOT/r3"; L3="$TMPROOT/l3"; mkrepo "$R3"; mkledger "$L3"
@@ -2007,6 +1952,43 @@ OUT="$(run "$R20" "$L20" --sha "$S20" 2>&1)"
 has "$OUT" "held zero files, which a merged PR cannot" "an empty REST file list is a CANNOT READ, not a zero"
 has "$OUT" "(files: UNREAD" "…and an empty list never renders as an empty file list"
 hasnt "$OUT" "(files: )" "…the sentence is never left with an empty parenthetical"
+
+# 16. THE SWEEP'S ANCHOR (gh-36552 R2). Main: F0 - A - B - C - D (tip).
+#     A side line X forks from A (a rewritten main's old head).
+R21="$TMPROOT/r21"; mkrepo "$R21"
+A21_0="$(git -C "$R21" rev-parse HEAD)"
+A21="$(mkcommit "$R21" "A")"; B21="$(mkcommit "$R21" "B")"; C21="$(mkcommit "$R21" "C")"; D21="$(mkcommit "$R21" "D")"
+git -C "$R21" checkout -q -b old "$A21" 2>/dev/null
+X21="$(mkcommit "$R21" "X: the old head of a main that was rewritten")"
+git -C "$R21" checkout -q - 2>/dev/null
+anchor() { LANDED_MARK_GIT_ROOT="$R21" bash "$SELF" --sweep-anchor --sha "$D21" "$@" 2>/dev/null; }
+check "anchor: the last head on main, older than the floor, wins"            "$(anchor --last "$A21" --floor "$C21")" "$A21"
+check "anchor: a last head newer than the floor gives way to the floor"      "$(anchor --last "$C21" --floor "$B21")" "$B21"
+check "anchor: no last run walks from the floor"                             "$(anchor --last "" --floor "$B21")" "$B21"
+check "anchor: REWRITTEN main walks from merge-base(last, tip), not the floor" "$(anchor --last "$X21" --floor "$C21")" "$A21"
+check "anchor: …unless the floor is older still"                             "$(anchor --last "$X21" --floor "$A21_0")" "$A21_0"
+check "anchor: a last head that is gone from the checkout falls to the floor" "$(anchor --last 0123456789abcdef0123456789abcdef01234567 --floor "$C21")" "$C21"
+check "anchor: no floor (young history) still walks from the last head"     "$(anchor --last "$B21" --floor "")" "$B21"
+OUT="$(LANDED_MARK_GIT_ROOT="$R21" bash "$SELF" --sweep-anchor --sha "$D21" --last "$X21" --floor "$C21" 2>&1 >/dev/null)"
+has "$OUT" "main was rewritten" "anchor: a rewritten main SAYS so"
+
+# 17. THE SWEEP RUNS ONLY ON MAIN (gh-36552 R2, review B1). A workflow_dispatch
+#     from a branch would set GITHUB_SHA to the branch tip and walk its
+#     unmerged commits, marking rows for shas that never landed. The job-level
+#     `if:` is the guard; this reads it off the workflow file itself.
+WF17="$(cd "$(dirname "$SELF")/.." && pwd)/.github/workflows/landed-mark.yml"
+if [ -f "$WF17" ]; then
+  JOBHEAD="$(awk '/^  landed-mark:[[:space:]]*$/{f=1; next} f && /^    steps:/{exit} f' "$WF17")"
+  if grep -qE "^    if:[[:space:]]*github\.ref[[:space:]]*==[[:space:]]*'refs/heads/main'[[:space:]]*$" <<<"$JOBHEAD"; then
+    ok "workflow: the landed-mark job runs only when github.ref is refs/heads/main"
+  else
+    bad "workflow: the landed-mark job has no \`if: github.ref == 'refs/heads/main'\` — a branch dispatch would mark unlanded rows"
+  fi
+  has "$(cat "$WF17")" "--before='72 hours ago'" "workflow: the sweep's floor is 72 h"
+  has "$(cat "$WF17")" "scripts/landed-mark.sh --sweep-anchor" "workflow: the range step asks --sweep-anchor (the arms above)"
+else
+  bad "workflow file $WF17 is missing"
+fi
 
 echo "landed-mark --selftest: ${PASS} passed, ${FAIL} failed"
 [ "$FAIL" -eq 0 ] || exit 1

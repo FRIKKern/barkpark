@@ -1248,10 +1248,10 @@ defmodule PDS.Census do
     {:post, "/v1/auth/cloud-users/deprovision", "BarkparkWeb.CloudUserController", :deprovision, :status_only_receipt},
     {:post, "/v1/auth/login", "BarkparkWeb.AuthController", :login, :status_only_receipt},
     {:post, "/v1/auth/login-tickets", "BarkparkWeb.LoginTicketController", :create, :status_only_receipt},
+    {:post, "/v1/auth/login-links", "BarkparkWeb.LoginLinkController", :create, :status_only_receipt},
     # External Studio sign-in (task-74c3c0ab88eb4f53): the receipt is the login
     # session itself ({token, user}) — the Studio's server reads it back as a bearer.
-    {:post, "/v1/auth/login-tickets/exchange", "BarkparkWeb.LoginTicketController", :exchange,
-     :status_only_receipt},
+    {:post, "/v1/auth/login-tickets/exchange", "BarkparkWeb.LoginTicketController", :exchange, :status_only_receipt},
     {:post, "/v1/auth/magic-login", "BarkparkWeb.AuthController", :magic_login, :status_only_receipt},
     {:post, "/v1/auth/mfa/enroll", "BarkparkWeb.AuthController", :mfa_enroll, :status_only_receipt},
     {:post, "/v1/auth/register", "BarkparkWeb.AuthController", :register, :status_only_receipt},
@@ -1570,11 +1570,11 @@ defmodule PDS.Census do
     {:post, "/v1/auth/app-tokens/member", "BarkparkWeb.AppTokenController", :create_member} => {"BarkparkWeb.AppTokenController.create_member/2", 1, "32293566"},
     {:post, "/v1/auth/login", "BarkparkWeb.AuthController", :login} => {"BarkparkWeb.AuthController.login/2", 2, "133988271"},
     {:post, "/v1/auth/login-tickets", "BarkparkWeb.LoginTicketController", :create} => {"BarkparkWeb.LoginTicketController.create/2", 1, "18892729"},
+    {:post, "/v1/auth/login-links", "BarkparkWeb.LoginLinkController", :create} => {"BarkparkWeb.LoginLinkController.create/2", 1, "9733511"},
     {:post, "/v1/auth/magic-login", "BarkparkWeb.AuthController", :magic_login} => {"BarkparkWeb.AuthController.magic_login/2", 2, "16122217"},
     {:post, "/v1/auth/mfa/enroll", "BarkparkWeb.AuthController", :mfa_enroll} => {"BarkparkWeb.AuthController.mfa_enroll/2", 2, "10292509"},
     {:post, "/v1/auth/register", "BarkparkWeb.AuthController", :register} => {"BarkparkWeb.AuthController.register/2", 2, "126301787"},
-    {:post, "/v1/auth/saml/:org_slug/acs", "BarkparkWeb.SamlController", :acs} =>
-      {"BarkparkWeb.SamlController.acs/2", 2, "47257802"},
+    {:post, "/v1/auth/saml/:org_slug/acs", "BarkparkWeb.SamlController", :acs} => {"BarkparkWeb.SamlController.acs/2", 2, "47257802"},
     {:post, "/v1/auth/saml/:org_slug/slo", "BarkparkWeb.SamlController", :slo} => {"BarkparkWeb.SamlController.slo/2", 2, "84774978"},
     {:post, "/v1/auth/sso/route", "BarkparkWeb.SsoRoutingController", :route} => {"BarkparkWeb.SsoRoutingController.route/2", 2, "131600103"},
     {:post, "/v1/auth/tokens", "BarkparkWeb.AuthController", :create_token} => {"BarkparkWeb.AuthController.create_token/2", 1, "88765698"},
