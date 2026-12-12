@@ -3,7 +3,7 @@
 // test suite (https://github.com/sanity-io/groq-test-suite, MIT).
 //
 //   curl -sfLO https://github.com/sanity-io/groq-test-suite/releases/download/v1.0.5/suite.ndjson
-//   node tooling/groq/build-conformance-fixture.mjs suite.ndjson
+//   node tooling/groq-bench/conformance/build-conformance-fixture.mjs suite.ndjson
 //
 // It keeps the cases groq-js runs: GROQ version 1.2.0, the features groq-js
 // supports, no perf files, and only datasets embedded in the suite (the
@@ -18,7 +18,7 @@ import {fileURLToPath} from 'node:url'
 const GROQ_VERSION = [1, 2, 0]
 const SUPPORTED_FEATURES = new Set(['portableText', 'customFunctions', 'internalDocuments', 'contentReleases'])
 const here = path.dirname(fileURLToPath(import.meta.url))
-const target = path.join(here, '../../api/test/fixtures/groq_test_suite/suite.ndjson.gz')
+const target = path.join(here, '../../../api/test/fixtures/groq_test_suite/suite.ndjson.gz')
 
 // The suite's version ranges are `>= X.Y` or an exact `X.Y`.
 function versionSatisfies(range) {

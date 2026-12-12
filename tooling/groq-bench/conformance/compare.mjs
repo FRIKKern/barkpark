@@ -10,7 +10,7 @@
 //
 // Usage:
 //
-//   node tooling/groq/compare.mjs \
+//   node tooling/groq-bench/conformance/compare.mjs \
 //     --endpoint http://127.0.0.1:4000/w/<ws>/p/<proj>/v2025-02-19/data/query/<dataset> \
 //     --token <read token> \
 //     --corpus corpus.json \
