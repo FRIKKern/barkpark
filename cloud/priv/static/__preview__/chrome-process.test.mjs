@@ -433,35 +433,36 @@ for (const [name, { chromeProfile, closeChrome, spawnChrome }] of [["console", c
     const fixture = mkdtempSync("/tmp/chrome-launch-test-");
     t.after(() => rmSync(fixture, { recursive: true, force: true }));
     const bin = join(fixture, "chrome");
-    writeFileSync(bin, '#!/bin/sh\nprintf "%s\\n" "$@" > "${0%/*}/argv"\nsleep 60 &\nwait\n', { mode: 0o700 });
+    writeFileSync(bin, "#!/bin/sh\nsleep 60 &\nwait\n", { mode: 0o700 });
     const profile = chromeProfile(`${name}-launch-limit-`);
-    const child = spawnChrome(bin, ["--remote-debugging-port=0"], { profile, stdio: "ignore", launchMs: 300 });
+    const child = spawnChrome(bin, ["--remote-debugging-port=0"], { profile, stdio: "ignore", launchMs: 1000 });
     try {
       const [error] = await once(child, "error");
       assert.equal(error.code, "CHROME_LAUNCH_TIMEOUT");
-      assert.match(error.message, /timed out at launch: no DevTools endpoint .* within 300 ms/);
+      assert.match(error.message, /timed out at launch: no DevTools endpoint .* within 1000 ms/);
       await closeChrome(child);
       assert.ok(processes().every(({ group }) => group !== child.pid), "the whole group must be gone");
       assert.equal(existsSync(profile), false);
-      const argv = readFileSync(join(fixture, "argv"), "utf8").split("\n");
-      assert.ok(argv.includes("--use-mock-keychain"));
-      assert.ok(argv.includes(`--user-data-dir=${profile}`));
     } finally {
       await closeChrome(child, { termMs: 0 });
     }
   });
 
+  // A fresh script can take a while to exec on macOS, hence the 3 s limit here.
   test(`${name} launch limit leaves a browser that wrote DevToolsActivePort alone`, { skip, timeout: 10_000 }, async () => {
     const profile = chromeProfile(`${name}-launch-ready-`);
     const bin = join(profile, "chrome");
-    writeFileSync(bin, '#!/bin/sh\nprintf "0\\n/devtools/browser/x\\n" > "${1#--user-data-dir=}/DevToolsActivePort"\nsleep 60 &\nwait\n', { mode: 0o700 });
-    const child = spawnChrome(bin, ["--remote-debugging-port=0"], { profile, stdio: "ignore", launchMs: 300 });
+    writeFileSync(bin, '#!/bin/sh\nprintf "%s\\n" "$@" > "${0%/*}/argv"\nprintf "0\\n/devtools/browser/x\\n" > "${0%/*}/DevToolsActivePort"\nsleep 60 &\nwait\n', { mode: 0o700 });
+    const child = spawnChrome(bin, ["--remote-debugging-port=0"], { profile, stdio: "ignore", launchMs: 3000 });
     const errors = [];
     child.on("error", (error) => errors.push(error));
     try {
-      await pause(800);
+      await pause(3500);
       assert.deepEqual(errors, []);
       assert.ok(groupRunning(child.pid), "a ready browser must keep running");
+      const argv = readFileSync(join(profile, "argv"), "utf8").split("\n");
+      assert.ok(argv.includes("--use-mock-keychain"), "the shared args reach the browser");
+      assert.ok(argv.includes(`--user-data-dir=${profile}`), "its own profile");
     } finally {
       await closeChrome(child);
     }
