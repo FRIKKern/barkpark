@@ -412,7 +412,7 @@ defmodule BarkparkWeb.Router.Plugins do
     # Gate B): the socket half of the `:browser` meter, shadow-only.
     on_mount = [{BarkparkWeb.LiveMeter, :public} | List.wrap(Keyword.get(opts, :on_mount, []))]
 
-    live_session_ast(spec, phoenix_opts, public_root_session_name(path, mod),
+    live_session_ast(spec, phoenix_opts, root_session_name(path, mod, "plugin_root"),
       root_layout: Keyword.fetch!(opts, :root_layout),
       on_mount: on_mount
     )
@@ -430,7 +430,7 @@ defmodule BarkparkWeb.Router.Plugins do
       {BarkparkWeb.PluginScopeSession, :scope} | List.wrap(Keyword.get(opts, :on_mount, []))
     ]
 
-    live_session_ast(spec, phoenix_opts, shared_root_session_name(path, mod),
+    live_session_ast(spec, phoenix_opts, root_session_name(path, mod, "shared_plugin_root"),
       on_mount: on_mount,
       session: {BarkparkWeb.PluginScopeSession, :build, []},
       root_layout: Keyword.fetch!(opts, :root_layout)
@@ -456,29 +456,20 @@ defmodule BarkparkWeb.Router.Plugins do
     end
   end
 
-  # A unique, deterministic live_session name for a `:public_root` route.
-  # live_session names must be unique across the whole router, so derive one
-  # from the route path + module — two plugins (or two routes) never collide,
-  # and the name is stable across recompiles.
+  # A deterministic live_session name for a root route. The prefix separates
+  # public and shared sessions even when their paths and modules are identical.
   # The atom is built from a slugified route path plus `:erlang.phash2/1` of the
   # module — both compile-time router inputs, so the atom set is bounded by the
   # route table and cannot grow at runtime. Inline rather than a line-pinned
   # `.sobelow-skips` row: this file is a router registry and gains lines often.
   # sobelow_skip ["DOS.StringToAtom"]
-  defp public_root_session_name(path, mod) do
+  defp root_session_name(path, mod, prefix) do
     slug =
       path
       |> String.replace(~r/[^A-Za-z0-9]+/, "_")
       |> String.trim("_")
 
-    String.to_atom("plugin_root_#{slug}_#{:erlang.phash2(mod)}")
-  end
-
-  # The same name scheme with its own prefix: a `:shared_root` route may share
-  # path and module with a `:public_root` one (the paper reader does).
-  # sobelow_skip ["DOS.StringToAtom"]
-  defp shared_root_session_name(path, mod) do
-    :"shared_#{public_root_session_name(path, mod)}"
+    String.to_atom("#{prefix}_#{slug}_#{:erlang.phash2(mod)}")
   end
 
   # Phoenix doesn't recognise our plugin-only opt keys — strip them before
