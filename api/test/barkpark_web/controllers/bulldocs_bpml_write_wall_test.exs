@@ -607,6 +607,29 @@ defmodule BarkparkWeb.BulldocsBpmlWriteWallTest do
     assert stored_blocks(slug) == blocks
   end
 
+  # The dry run answers what the push would (`BpmlView.check_copy/3`).
+  test "the dry run refuses a layout edit that breaks seam 1, as the push does" do
+    blocks = place_golden("07-derived")
+    slug = slug("layout-check")
+    paper!(slug, blocks)
+
+    {bpml, _rev} = pull(slug)
+    edited = String.replace(bpml, ~s(area="2,1,4,13"), ~s(area="2,1,4,14"))
+    refute edited == bpml
+
+    body =
+      scoped_conn()
+      |> put_req_header("authorization", "Bearer #{@token}")
+      |> put_req_header("content-type", "application/json")
+      |> post("#{@ingest_path}/validate", %{"bpml" => edited})
+      |> json_response(200)
+
+    assert body["valid"] == false
+    assert [%{"code" => "bpml", "message" => message}] = body["violations"]
+    assert message =~ "colEnd 14 is past the last line 13"
+    assert stored_blocks(slug) == blocks
+  end
+
   test "a laid-out section holding an image still does not pull" do
     slug = slug("layout-image")
     paper!(slug, place_golden("06-pinned"))

@@ -453,7 +453,7 @@ defmodule Barkpark.PortableDoc.Bpml.SectionLayout do
        message:
          ~s(section "#{id}": its layout would break seam 1 at #{fault.path}: #{fault.message}),
        hint:
-         "fix that section's <layout> (a removed block takes its <place> lines with it), or pull again",
+         "fix that section's <layout>: when you take a block out, take out its <place> lines too; or pull again",
        paths: [~s(section "#{id}".#{fault.path})]
      }}
   end

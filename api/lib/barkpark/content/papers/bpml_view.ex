@@ -270,9 +270,10 @@ defmodule Barkpark.Content.Papers.BpmlView do
   A copy (`Bpml.parse_copy/1`) as the validate dry run reads it, so
   `bp paper push --check` answers what the push would: against the Paper at
   its `<paper slug>`, resolved as `push/3` resolves it; as a create reads it
-  (`Bpml.clean_copy/1`) when there is no such Paper. `scope` is the ingest
-  tenant rule's answer, `{:ok, {workspace_id, project_id}}`; a refused scope
-  reads no Paper.
+  (`Bpml.clean_copy/1`) when there is no such Paper. Against a Paper, an edited
+  place layout passes the push's seam 1 gate (`Bpml.SectionLayout.check/2`).
+  `scope` is the ingest tenant rule's answer, `{:ok, {workspace_id,
+  project_id}}`; a refused scope reads no Paper.
   """
   @spec check_copy(map(), String.t(), {:ok, {term(), term()}} | {:error, term()}) ::
           {:ok, map()} | {:error, list()} | {:refused, map()}
@@ -294,8 +295,9 @@ defmodule Barkpark.Content.Papers.BpmlView do
              {:ok, _bpml, pulled} <- printed(paper, shown, fields),
              pulled = BlockIds.ensure_block_ids(pulled),
              {:ok, blocks, _notes} <- CalloutBody.resolve(stored, shown, pulled, copy),
-             :ok <- ListItems.check_ids(blocks, stored) do
-          blocks = ListItems.carry(blocks, stored)
+             :ok <- ListItems.check_ids(blocks, stored),
+             blocks = ListItems.carry(blocks, stored),
+             :ok <- SectionLayout.check(stored, blocks) do
           {:ok, copy |> Map.delete("print") |> Map.put("blocks", blocks)}
         else
           {:refused, _body} = refused -> refused
