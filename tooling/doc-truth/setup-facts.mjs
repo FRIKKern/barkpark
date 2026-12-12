@@ -9,7 +9,7 @@
 //          is named in server, deploy or CLI code (scanned now, not a hand list)
 //   cmd    every `bp <noun> <verb>` is dispatched by the CLI, listed in the
 //          manifest fixture (docs/cli/fixtures/full-manifest.json) or declared
-//          by the server's capability code in api/lib (the fixture lags it)
+//          by the server's capability code or a bundled plugin
 //   flag   every --flag on a bp line is read by the CLI or one of those sources
 //   route  every HTTP path on our server matches a route in the Phoenix and
 //          cloud routers, plugin route tuples or endpoint mounts
@@ -428,26 +428,39 @@ async function loadCli(repo) {
   // The server's own capability declarations. The manifest fixture is a
   // snapshot and lags the code, so the source it is built from counts too.
   const srv = serverCapabilities(repo);
-  for (const [n, vs] of srv.verbs) { nouns.add(n); for (const v of vs) addVerb(n, v); }
+  for (const [n, vs] of srv.verbs) {
+    // Let the resolver check verbs for nouns that the fixture has yet to capture.
+    if (sources.A && !sources.A.nouns.has(n)) {
+      sources.A.nouns.add(n);
+      sources.A.verbs.set(n, vs);
+    }
+    nouns.add(n);
+    for (const v of vs) addVerb(n, v);
+  }
   for (const f of srv.flags) flags.add(f);
   return { ok: true, sources, nouns, verbs, flags, lits };
 }
 
-// Commands and flags the server declares in api/lib: core_cmd("n.v", "n", "v")
-// in capabilities.ex and %{id: "n.v", noun: "n", verb: "v"} maps in plugins.
+// Core commands use core_cmd("n.v", "n", "v"). Plugins declare command maps
+// directly or build them from a command list and a shared noun.
 export function serverCapabilities(repo) {
   const verbs = new Map();
   const flags = new Set();
   const add = (n, v) => { if (!verbs.has(n)) verbs.set(n, new Set()); verbs.get(n).add(v); };
   for (const f of repo.files) {
-    if (!/^api\/lib\/.*\.ex$/.test(f)) continue;
+    if (!/^api\/lib\/.*\.ex$/.test(f) && !PLUGIN_SRC_RE.test(f)) continue;
     const t = repo.read(f);
-    if (!t || !/core_cmd\(|\bverb:\s*"/.test(t)) continue;
+    if (!t || !/core_cmd\(|\bverb:\s*(?:"|verb\b)/.test(t)) continue;
     for (const m of t.matchAll(/core_cmd\(\s*"[^"]*",\s*"([^"]+)",\s*"([^"]+)"/g)) add(m[1], m[2]);
     for (const m of t.matchAll(/\bnoun:\s*"([^"]+)",\s*verb:\s*"([^"]+)"/g)) add(m[1], m[2]);
     for (const m of t.matchAll(/\bid:\s*"([a-z][a-z0-9_-]*)\.([a-z][a-z0-9_-]*)",\s*noun:/g)) add(m[1], m[2]);
-    for (const m of t.matchAll(/\bflag\(\s*"([a-z][a-z0-9_-]*)"/g)) flags.add("--" + m[1]);
-    for (const m of t.matchAll(/%\{\s*name:\s*"([a-z][a-z0-9_-]*)"/g)) flags.add("--" + m[1]);
+    const sharedNoun = /\bnoun:\s*"([a-z][a-z0-9_-]*)",\s*verb:\s*verb\b/.exec(t);
+    const commandList = /^  def commands do\s*\[([\s\S]*?)^  end\b/m.exec(t);
+    if (sharedNoun && commandList) {
+      for (const m of commandList[1].matchAll(/\bcommand\(\s*"([a-z][a-z0-9_-]*)"\s*,/g)) add(sharedNoun[1], m[1]);
+    }
+    for (const m of t.matchAll(/\bflag\(\s*"([a-z][a-zA-Z0-9_-]*)"/g)) flags.add("--" + m[1]);
+    for (const m of t.matchAll(/%\{\s*name:\s*"([a-z][a-zA-Z0-9_-]*)"/g)) flags.add("--" + m[1]);
   }
   return { verbs, flags };
 }
