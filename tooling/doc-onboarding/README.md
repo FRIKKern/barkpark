@@ -61,7 +61,7 @@ per-package READMEs, and any "get started" CTA. Not the full doc corpus.
 8. **pricingPresence** — grep for shipped tier names+prices (Supporter $69 / Support++ $499).
 9. **entryPointRouting** — entry-point docs lacking a "which path is mine?" decision tree.
 10. **wrongDoorNaming** — directory names whose label inverts consumer expectation
-    (`sdk/` = Bulldocs ingest, not the general `@barkpark/core` JS SDK).
+    (no detector today; the one case, repo-root `sdk/`, was deleted in gh-36745).
 
 ## Agent judgment batches
 

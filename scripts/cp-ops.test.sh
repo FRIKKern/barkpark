@@ -53,7 +53,10 @@
 #      to end on a fixture guerrilla: exactly 2 rows among the decoys, the
 #      revoke through the app's stub, idempotent, count != 2 refused, nothing
 #      that could identify a token printed, the strict-all guard.
-#   L  api/start.sh's one-shot arms load the ACTIVE slot's build root (and
+#   L  the workflow step's own `run:` block, executed: exit 78 WITH a verdict
+#      is green and puts the verdict in the job summary; a write arm's refusal,
+#      a real error, and 78 with no verdict stay red.
+#   M  api/start.sh's one-shot arms load the ACTIVE slot's build root (and
 #      refuse when that slot is not at HEAD); guerrilla-agent-health-token
 #      runs the mint under nice -n 19 and names the withheld lines with one
 #      class= word of its own, never the mint's text.
@@ -362,10 +365,16 @@ if out=$(parity "$WORKFLOW" "$SCRIPT"); then
 else
   fail "A  choice list != script arms:"; printf '        %s\n' "$out"
 fi
-if grep -Eq '^ +run: bash scripts/cp-ops\.sh "\$OP"$' "$WORKFLOW"; then
-  pass 'A  the workflow step runs `bash scripts/cp-ops.sh "$OP"`'
+# step_block WORKFLOW — the one `run: |` block, dedented (clause L runs it).
+step_block() {
+  awk '/^ +run: \|$/ { n++; ind = index($0, "r") + 1; next }
+       n == 1 && ind { if ($0 != "" && index($0, substr("                    ", 1, ind)) != 1) exit; print substr($0, ind + 1) }' "$1"
+}
+if [ "$(grep -cE '^ +run: ' "$WORKFLOW")" = 1 ] \
+   && [ "$(step_block "$WORKFLOW" | grep -cE '^CP_OPS_VERDICT="\$RUNNER_TEMP/cp-ops-verdict" bash scripts/cp-ops\.sh "\$OP" \|\| rc=\$\?$')" = 1 ]; then
+  pass 'A  the workflow step runs `bash scripts/cp-ops.sh "$OP"` (with CP_OPS_VERDICT), in its one run: block'
 else
-  fail "A  $WORKFLOW does not run bash scripts/cp-ops.sh \"\$OP\""
+  fail "A  $WORKFLOW does not run bash scripts/cp-ops.sh \"\$OP\" in one run: block"
 fi
 
 # ── B: controls — each half alone must red A, naming the operation ─────────
@@ -2606,8 +2615,10 @@ fi
 #      (an id) is withheld whole; guerrilla's count on the runner's path.
 #   H11 fleet-list-cloud-admin-token-plan, run FIRST on the unwritten fleet:
 #      would-add where a write run adds, every env source byte-identical, no
-#      backup, the lock never taken, the counts equal to the write run's; and
-#      a box answering the other mode's word is unknown.
+#      backup, the lock never taken, the counts equal to the write run's; its
+#      unknown and refused rows DECLINE (exit 78, one `PLAN:` verdict line,
+#      the same line in $CP_OPS_VERDICT) where the write run exits 1; and a
+#      box answering the other mode's word is unknown and fails (exit 1).
 #   H12 the keep-own boxes (OTI_KEEP_OWN_ADMIN_IDS): plan says would-add with
 #      kept_own=<N>; the write puts Cloud's id plus the box's own recent admin
 #      ids (not stale, revoked, expired or non-admin ones) into every source;
@@ -2881,7 +2892,7 @@ oti_run_op() {
     bash "$RUNNER" "$op" < /dev/null 2>&1
 }
 oti_run() { oti_run_op fleet-list-cloud-admin-token "$@"; }
-oti_plan() { oti_run_op fleet-list-cloud-admin-token-plan; }
+oti_plan() { oti_run_op fleet-list-cloud-admin-token-plan "$@"; }
 : > "$G/log/violations"; : > "$G/log/box-stderr"
 # H11 — PLAN MODE, first, on the fleet as nothing has written it yet. Every
 # box file's mtime is set in the past, so any write, backup or temp file (even
@@ -2889,7 +2900,7 @@ oti_plan() { oti_run_op fleet-list-cloud-admin-token-plan; }
 find "$G/boxes" -exec touch -h -t 202001010000 {} + 2>/dev/null || find "$G/boxes" -exec touch -t 202001010000 {} +
 touch -t 202101010000 "$G/mtime-marker"
 osnap > "$G/snap.plan-before"
-p_rc=0; p_out=$(oti_plan) || p_rc=$?
+p_rc=0; p_out=$(oti_plan CP_OPS_VERDICT="$G/verdict") || p_rc=$?
 osnap > "$G/snap.plan-after"
 P_WANT='instance=a1 result=would-add other_admin_tokens_used_14d=2
 instance=a2 result=already-set other_admin_tokens_used_14d=1
@@ -2908,12 +2919,14 @@ instance=a14 result=already-set other_admin_tokens_used_14d=unknown
 instance=a15 result=refused:psql-failed other_admin_tokens_used_14d=unknown
 instance=guerrilla result=would-add other_admin_tokens_used_14d=1
 instances=16 would_add=4 already=2 unknown=2 refused=8 other_admin_used=4 other_admin_unknown=5 skipped=0'
-if [ "$p_rc" = 1 ] && [ "$p_out" = "$P_WANT" ]; then
-  pass "H11 plan: the 16 rows and summary, would-add where a write run adds (a1 unset in a slot layout, a6, guerrilla) and where a deploy holds the lock (a12: only a write run takes it), every other word as a write run's, exit 1"
+P_VERDICT='PLAN: refused to write: 2 rows unknown, 8 refused (of 16); would-add 4, already-set 2'
+if [ "$p_rc" = 78 ] && [ "$p_out" = "$P_WANT"$'\n'"$P_VERDICT" ] && [ "$(cat "$G/verdict")" = "$P_VERDICT" ]; then
+  pass "H11 plan: the 16 rows and summary, would-add where a write run adds (a1 unset in a slot layout, a6, guerrilla) and where a deploy holds the lock (a12: only a write run takes it), every other word as a write run's; declined: exit 78 and the one PLAN: line, also in CP_OPS_VERDICT"
 else
   fail "H11 plan on the fixture fleet: exit $p_rc, output differs"
-  diff -u <(printf '%s\n' "$P_WANT") <(printf '%s\n' "$p_out") | head -30 || true
+  diff -u <(printf '%s\n' "$P_WANT" "$P_VERDICT") <(printf '%s\n' "$p_out") | head -30 || true
 fi
+p_out=${p_out%$'\n'"$P_VERDICT"}
 p_hops=$(sort "$G/log/hops" | uniq -c | awk '{print $2 "=" $1}' | tr '\n' ' ')
 if [ "$(wc -l < "$G/log/psql-calls" | tr -d ' ')" = 13 ] && [[ "$p_hops" == *"cp=2 "* ]] && [[ "$p_hops" != *192.0.2.41* ]] \
    && [ "$(grep -c ' ssh$' "$G/log/timeout")" = 17 ] \
@@ -2940,8 +2953,13 @@ else
   fail "H11 plan: flock called on $(tr '\n' ' ' < "$G/log/flock-calls")"
 fi
 osnap > "$G/snap.before"
-g_rc=0; g_out=$(oti_run) || g_rc=$?
+g_rc=0; g_out=$(oti_run CP_OPS_VERDICT="$G/verdict") || g_rc=$?
 osnap > "$G/snap.after"
+if [ "$g_rc" = 1 ] && [ ! -s "$G/verdict" ] && ! grep -q '^PLAN:' <<< "$g_out"; then
+  pass "H11 control: the WRITE run on the same fleet still exits 1 with no verdict (a write arm never declines)"
+else
+  fail "H11 control: the write run exit $g_rc, verdict file $(wc -c < "$G/verdict" | tr -d ' ') bytes"
+fi
 if [ "$(LC_ALL=C sort "$G/log/flock-calls" 2>/dev/null | tr '\n' ' ')" = '192.0.2.31 192.0.2.42 ' ]; then
   pass "H11 control: the write run does take the lock where a lock file is (a1 free, a12 held), so the plan's 'never' measures something"
 else
@@ -3254,16 +3272,54 @@ for spec in 'psql-fail|unknown' 'garble|1' 'short|1'; do
   k_snap > "$G/snap.k-before"
   for run in oti_plan oti_run; do
     r_rc=0; r_out=$("$run") || r_rc=$?
-    if [ "$r_rc" = 1 ] && [ "$(head -n 1 <<< "$r_out")" = "instance=$held_a result=unknown other_admin_tokens_used_14d=$oth kept_own=unknown" ] \
+    # The box answered (unknown): the plan declines (78), the write fails (1).
+    r_want=1; [ "$run" = oti_run ] || r_want=78
+    if [ "$r_rc" = "$r_want" ] && [ "$(head -n 1 <<< "$r_out")" = "instance=$held_a result=unknown other_admin_tokens_used_14d=$oth kept_own=unknown" ] \
        && k_clean "$r_out" && k_snap | cmp -s - "$G/snap.k-before" \
        && [ -z "$(find "$G/boxes/192.0.2.47" -name '*.pre-operator-token-ids.*')" ]; then
-      pass "H12a $run, a keep-own box whose read is $how -> unknown, kept_own=unknown, no write, no backup, exit 1"
+      pass "H12a $run, a keep-own box whose read is $how -> unknown, kept_own=unknown, no write, no backup, exit $r_want"
     else
       fail "H12a $run, $how (exit $r_rc): $(head -n 1 <<< "$r_out")"
     fi
   done
   rm -f "$G/boxes/192.0.2.47/psql-fail" "$G/boxes/192.0.2.47/psql-own"
 done
+# H11b — what a plan may NOT decline on. The CP's own hash rpc failing for a
+# row (here RPC-MALFORMED) is a CP failure, and a fleet where no dialled box
+# answers at all is the CP's reach failing: both exit 1 with no verdict. Each
+# has a control one row away that does decline (78).
+h11b() {  # H11b REGISTRY-ROWS WANT-RC LABEL
+  printf '%s\n' "$1" > "$G/registry.txt"; echo "cp-ops-box-count $(grep -c . <<< "$1")" >> "$G/registry.txt"
+  r_rc=0; r_out=$(oti_plan CP_OPS_VERDICT="$G/verdict") || r_rc=$?
+  local ok=0
+  if [ "$2" = 78 ]; then
+    [ "$r_rc" != 78 ] || [ "$(tail -n 1 <<< "$r_out")" != "$(cat "$G/verdict")" ] || [ ! -s "$G/verdict" ] || ok=1
+  else
+    [ "$r_rc" != "$2" ] || [ -s "$G/verdict" ] || grep -q '^PLAN:' <<< "$r_out" || ok=1
+  fi
+  if [ "$ok" = 1 ]; then
+    pass "H11b plan, $3 -> exit $2"
+  else
+    fail "H11b plan, $3: exit $r_rc (want $2), verdict $(wc -c < "$G/verdict" | tr -d ' ') bytes: $(tr '\n' '|' <<< "$r_out")"
+  fi
+}
+echo garbled > "$G/cloud/a17.word"
+h11b $'cp-ops-box a2 192.0.2.32\ncp-ops-box a17 192.0.2.99' 1 "the CP's hash rpc for a17 answers garbled (RPC-MALFORMED)"
+rm -f "$G/cloud/a17.word"
+h11b $'cp-ops-box a2 192.0.2.32\ncp-ops-box a17 192.0.2.99' 78 "control: a17 has no Cloud row (refused:cloud-no-row, a finding)"
+h11b 'cp-ops-box a5 box-5.fleet.example.invalid' 1 "the one dialled box is unreachable (NO-BOX-ANSWERED)"
+if grep -qx 'fleet-list-cloud-admin-token: NO-BOX-ANSWERED (1 dialled, none answered)' <<< "$r_out"; then
+  pass "H11b plan: NO-BOX-ANSWERED names the count"
+else
+  fail "H11b plan: no NO-BOX-ANSWERED line: $(tr '\n' '|' <<< "$r_out")"
+fi
+h11b $'cp-ops-box a5 box-5.fleet.example.invalid\ncp-ops-box a2 192.0.2.32' 78 "control: a5 unreachable, a2 answers (a finding)"
+r_rc=0; r_out=$(oti_run) || r_rc=$?
+if [ "$r_rc" = 1 ] && ! grep -q NO-BOX-ANSWERED <<< "$r_out"; then
+  pass "H11b write on the same fleet: exit 1, no plan-only line (the write arm is unchanged)"
+else
+  fail "H11b write: exit $r_rc: $(tr '\n' '|' <<< "$r_out")"
+fi
 # H12b — the plan arm, then the write arm, on both keep-own boxes and a6 (an
 # ordinary box, unchanged).
 printf 'cp-ops-box %s %s\n' "$held_a" 192.0.2.47 "$held_b" 192.0.2.48 a6 192.0.2.36 > "$G/registry.txt"
@@ -3829,6 +3885,10 @@ fi
 #      strict-all mode; and a control: a uuid line on remote stdout IS
 #      withheld (strict-all), where the inventory's plain mode passes it.
 #   K6 dispatch inputs are ignored: NEEDLE/UNIT/BOX_IP values change nothing.
+#   K7 DECLINED: the plan with nothing to revoke exits 78 with the verdict
+#      `PLAN: nothing to revoke (count=0)` on stdout and in $CP_OPS_VERDICT;
+#      the write arm on the same table still exits 1 with no verdict; a plan
+#      that cannot read the operator list still exits 1 with no verdict.
 KX="$WORK/rsa"
 mkdir -p "$KX/bin" "$KX/fx" "$KX/root/proc/4242" "$KX/root/opt/barkpark/api" "$KX/root/opt/barkpark/.slots"
 K_T1=1a1a1a1a-0000-4000-8000-000000000001
@@ -4037,9 +4097,12 @@ fi
 
 k_reset; k_environ ""
 k4_ok=1
-for op in guerrilla-revoke-stale-admin-plan guerrilla-revoke-stale-admin; do
+for spec in 'guerrilla-revoke-stale-admin-plan|78|PLAN: refused to write: count=3, the decision names exactly 2' \
+            'guerrilla-revoke-stale-admin|1|refused:count=3'; do
+  IFS='|' read -r op k4_rc k4_last <<< "$spec"
   k_run "$op"
-  [ "$K_RC" = 1 ] && [ "$(head -1 "$KX/out")" = count=3 ] && [ "$(tail -1 "$KX/out")" = "refused:count=3" ] \
+  [ "$K_RC" = "$k4_rc" ] && [ "$(head -1 "$KX/out")" = count=3 ] && [ "$(tail -1 "$KX/out")" = "$k4_last" ] \
+    && grep -qx 'refused:count=3' "$KX/out" \
     && ! grep -q would-revoke "$KX/out" && grep -qx 'operator_token_ids_armed=no' "$KX/out" \
     && cmp -s "$KX/fx/tokens.tsv" "$KX/tokens.before" && [ ! -e "$KX/log/app-calls" ] || k4_ok=0
 done
@@ -4048,7 +4111,7 @@ printf '%s\n' "$K_OP" > "$KX/fx/optable"
 k_run guerrilla-revoke-stale-admin-plan
 [ "$K_RC" = 0 ] && grep -qx count=2 "$KX/out" && grep -qx 'operator_list_size=1' "$KX/out" || k4_ok=0
 if [ "$k4_ok" = 1 ]; then
-  pass "K4 count=3 (operator list emptied) refuses in plan and write with no write; the operator_token_ids table excludes like the env list"
+  pass "K4 count=3 (operator list emptied) refuses with no write: the plan declines (exit 78, PLAN: verdict), the write fails (exit 1); the operator_token_ids table excludes like the env list"
 else
   fail "K4 count != 2: exit $K_RC, output: $(tr '\n' '|' < "$KX/out")"
 fi
@@ -4057,7 +4120,7 @@ k5_leak=$(k_leaks "$KX/all-out")
 k5_guard=$(grep -c 'SECRET-GUARD' "$KX/all-out" || true)
 mkdir -p "$KX/g"; cp "$KX/all-out" "$KX/g/out"; : > "$KX/g/err"
 # The real guard, lifted out of the script (inv_scan, inv_print, inv_report).
-sed -n '/^inv_scan() {/,/^}/p;/^inv_print() {/,/^}/p;/^inv_report() {/,/^}/p' "$SCRIPT" > "$KX/guard.sh"
+sed -n '/^CP_OPS_DECLINED=/p;/^cp_ops_decline() {/,/^}/p;/^inv_scan() {/,/^}/p;/^inv_print() {/,/^}/p;/^inv_report() {/,/^}/p' "$SCRIPT" > "$KX/guard.sh"
 k5_rc=0; k5_out=$(bash -c '
   set -euo pipefail
   . "$1"
@@ -4085,29 +4148,104 @@ else
   fail "K6 inputs: exit $K_RC, output: $(tr '\n' '|' < "$KX/out")"
 fi
 
-# ── L: one-shot slot build root (api/start.sh) and the mint's class ─────────
+# K7 — the decline contract. After K2's revoke there is nothing left to revoke.
+k_reset
+k_run guerrilla-revoke-stale-admin
+k7m=""
+[ "$K_RC" = 0 ] || k7m="$k7m setup-write-exit-$K_RC"
+echo stale > "$KX/verdict"
+k_run guerrilla-revoke-stale-admin-plan CP_OPS_VERDICT="$KX/verdict"
+K7_PLAN='count=0
+operator_token_ids_armed=yes
+operator_list_size=1
+refused:count=0
+PLAN: nothing to revoke (count=0)'
+[ "$K_RC" = 78 ] && [ "$(cat "$KX/out")" = "$K7_PLAN" ] \
+  && [ "$(cat "$KX/verdict")" = 'PLAN: nothing to revoke (count=0)' ] || k7m="$k7m plan-not-declined(exit-$K_RC)"
+echo stale > "$KX/verdict"
+k_run guerrilla-revoke-stale-admin CP_OPS_VERDICT="$KX/verdict"
+[ "$K_RC" = 1 ] && [ "$(tail -1 "$KX/out")" = "refused:count=0" ] && [ ! -s "$KX/verdict" ] \
+  && ! grep -q '^PLAN:' "$KX/out" || k7m="$k7m write-declined(exit-$K_RC)"
+# A real error: the running unit's environ is unreadable, so is the operator list.
+chmod 000 "$KX/root/proc/4242/environ"
+echo stale > "$KX/verdict"
+k_run guerrilla-revoke-stale-admin-plan CP_OPS_VERDICT="$KX/verdict"
+chmod 644 "$KX/root/proc/4242/environ"
+[ "$K_RC" = 1 ] && [ "$(tail -1 "$KX/out")" = "refused:operator-list-unreadable" ] && [ ! -s "$KX/verdict" ] \
+  && ! grep -q '^PLAN:' "$KX/out" || k7m="$k7m error-declined(exit-$K_RC:$(tail -1 "$KX/out"))"
+if [ -z "$k7m" ]; then
+  pass "K7 declined: plan with nothing to revoke -> exit 78 + 'PLAN: nothing to revoke (count=0)' (stdout and CP_OPS_VERDICT); the write arm -> exit 1, no verdict; a plan that cannot read the operator list -> exit 1, no verdict"
+else
+  fail "K7 decline contract:$k7m"
+fi
+
+# ── L: the workflow step maps exit 78 + verdict to green ───────────────────
+# The step's run: block from the workflow, executed as GitHub runs it (bash -e),
+# with the real script on K's fixture, after a write has revoked both rows.
+LX="$WORK/step"; mkdir -p "$LX"
+step_block "$WORKFLOW" > "$LX/step.sh"
+# l_step OP [VAR=value ...] — the step block; output in $LX/out, exit in L_RC,
+# the job summary in $LX/summary.
+l_step() {
+  local op="$1"; shift
+  rm -rf "$LX/tmp" "${KX:?}/log"; mkdir -p "$LX/tmp" "$KX/log"; : > "$LX/summary"
+  L_RC=0
+  env -i PATH="$KX/bin:$PATH" HOME="$KX" LC_ALL=C \
+    CP_OPS_DRY_RUN=1 DEPLOY_SSH_KEY=dummy-key \
+    CP_HOST=cp.example.invalid GUERRILLA_HOST=guerrilla.example.invalid \
+    TEAM= NEEDLE= BOX_IP= ARTIFACT_REPO= ARTIFACT_REF= UNIT= FILE_PATH= \
+    KX_FX="$KX/fx" KX_LOG="$KX/log" CP_OPS_RSA_ROOT="$KX/root" \
+    RUNNER_TEMP="$LX/tmp" GITHUB_STEP_SUMMARY="$LX/summary" OP="$op" "$@" \
+    bash --noprofile --norc -e "$LX/step.sh" < /dev/null > "$LX/out" 2>&1 || L_RC=$?
+}
+lm=""
+k_reset
+k_run guerrilla-revoke-stale-admin
+[ "$K_RC" = 0 ] || lm="$lm setup-write-exit-$K_RC"
+l_step guerrilla-revoke-stale-admin-plan
+[ "$L_RC" = 0 ] && [ "$(cat "$LX/summary")" = 'PLAN: nothing to revoke (count=0)' ] \
+  && [ "$(tail -1 "$LX/out")" = 'PLAN: nothing to revoke (count=0)' ] || lm="$lm plan-declined:exit-$L_RC"
+l_step guerrilla-revoke-stale-admin
+[ "$L_RC" = 1 ] && [ ! -s "$LX/summary" ] || lm="$lm write-refused:exit-$L_RC"
+chmod 000 "$KX/root/proc/4242/environ"
+l_step guerrilla-revoke-stale-admin-plan
+chmod 644 "$KX/root/proc/4242/environ"
+[ "$L_RC" = 1 ] && [ ! -s "$LX/summary" ] || lm="$lm plan-error:exit-$L_RC"
+# Control: 78 with no verdict file stays red (a stub script in a copy tree).
+mkdir -p "$LX/tree/scripts"; printf 'exit 78\n' > "$LX/tree/scripts/cp-ops.sh"
+mkdir -p "$LX/tmp"; : > "$LX/summary"; L_RC=0
+(cd "$LX/tree" && env -i PATH="$PATH" RUNNER_TEMP="$LX/tmp" GITHUB_STEP_SUMMARY="$LX/summary" OP=x \
+  bash --noprofile --norc -e "$LX/step.sh" < /dev/null > /dev/null 2>&1) || L_RC=$?
+[ "$L_RC" = 78 ] && [ ! -s "$LX/summary" ] || lm="$lm 78-no-verdict:exit-$L_RC"
+if [ -z "$lm" ]; then
+  pass "L  the workflow step: a declined plan (count=0) -> exit 0 with its verdict in the job summary; the write arm's refusal, a plan that cannot read, and 78 with no verdict -> red, no summary"
+else
+  fail "L  workflow step mapping:$lm"
+fi
+
+# ── M: one-shot slot build root (api/start.sh) and the mint's class ─────────
 # guerrilla's health mint failed in under 3 s with every line withheld: a
 # one-shot run outside the slot unit had no MIX_BUILD_ROOT, so mix used the
 # stale default api/_build and stopped on "Unchecked dependencies".
-#   L1-L7 drive the REAL committed api/start.sh in a fixture checkout (stub
+#   M1-M7 drive the REAL committed api/start.sh in a fixture checkout (stub
 #      systemctl, git and mix; the stub mix prints only the build root it
 #      was given and its argv):
-#   L1 a slot box, MIX_BUILD_ROOT unset: every one-shot arm gets the ACTIVE
+#   M1 a slot box, MIX_BUILD_ROOT unset: every one-shot arm gets the ACTIVE
 #      slot's build root, and says so in one fixed stderr line.
-#   L2 the active slot's .sha is not HEAD (or missing): refused with the
+#   M2 the active slot's .sha is not HEAD (or missing): refused with the
 #      fixed word, exit 1, mix never runs.
-#   L3 no .slots/: unchanged (no build root, no extra line).
-#   L4 MIX_BUILD_ROOT already set: kept, the slot env not read.
-#   L5 the server arm on a slot box: untouched (its unit sets the env).
-#   L6 blue active: blue's root. L7 no active slot: unchanged.
-#   L8-L11 drive the REAL guerrilla-agent-health-token arm end to end (an
+#   M3 no .slots/: unchanged (no build root, no extra line).
+#   M4 MIX_BUILD_ROOT already set: kept, the slot env not read.
+#   M5 the server arm on a slot box: untouched (its unit sets the env).
+#   M6 blue active: blue's root. M7 no active slot: unchanged.
+#   M8-M11 drive the REAL guerrilla-agent-health-token arm end to end (an
 #      executing ssh that maps /opt/barkpark and /etc/barkpark into a fixture
 #      root; a fixture start.sh that prints a given mint output):
-#   L8 the mint runs under nice -n 19.
-#   L9 each class word for its fake mint output; an unknown line -> other;
+#   M8 the mint runs under nice -n 19.
+#   M9 each class word for its fake mint output; an unknown line -> other;
 #      the first class in the arm's order wins; build_root=slot|default.
-#   L10 no withheld mint line, nor a canary in it, reaches the output.
-#   L11 control: a body with the class lines cut reds L9.
+#   M10 no withheld mint line, nor a canary in it, reaches the output.
+#   M11 control: a body with the class lines cut reds M9.
 LX="$WORK/slotroot"
 mkdir -p "$LX/bin" "$LX/app/api" "$LX/app/.slots" "$LX/log"
 LX_HEAD=0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f
@@ -4154,9 +4292,9 @@ for arm in agent-health-token admin-token rotate-public-read mix; do
   fi
 done
 if [ -z "$l1_bad" ]; then
-  pass "L1 slot box, MIX_BUILD_ROOT unset: agent-health-token, admin-token, rotate-public-read and mix all get the green slot's build root, with the one fixed line"
+  pass "M1 slot box, MIX_BUILD_ROOT unset: agent-health-token, admin-token, rotate-public-read and mix all get the green slot's build root, with the one fixed line"
 else
-  fail "L1 slot build root:$l1_bad"
+  fail "M1 slot build root:$l1_bad"
 fi
 
 printf '%s\n' "$LX_OLD" > "$LX/app/.slots/green.sha"
@@ -4167,18 +4305,18 @@ l_start green admin-token --label l
 l2b="$L_RC|$(cat "$LX/so")|$(cat "$LX/se")"
 L2_WANT='1||REFUSED: slot build is not at HEAD; self-update first'
 if [ "$l2a" = "$L2_WANT" ] && [ "$l2b" = "$L2_WANT" ]; then
-  pass "L2 the active slot's .sha is not HEAD, or missing: REFUSED with the fixed word, exit 1, mix never ran"
+  pass "M2 the active slot's .sha is not HEAD, or missing: REFUSED with the fixed word, exit 1, mix never ran"
 else
-  fail "L2 sha mismatch: [$l2a] [$l2b]"
+  fail "M2 sha mismatch: [$l2a] [$l2b]"
 fi
 printf '%s\n' "$LX_HEAD" > "$LX/app/.slots/green.sha"
 
 mv "$LX/app/.slots" "$LX/app/.slots.parked"
 l_start green agent-health-token --file /x
 if [ "$L_RC" = 0 ] && [ "$(cat "$LX/so")" = "mix build_root=unset argv=barkpark.agent_health_token --file /x" ] && [ ! -s "$LX/se" ]; then
-  pass "L3 no .slots/: unchanged (default build root, no extra line)"
+  pass "M3 no .slots/: unchanged (default build root, no extra line)"
 else
-  fail "L3 non-slot box: rc=$L_RC so=$(tr '\n' '|' < "$LX/so") se=$(tr '\n' '|' < "$LX/se")"
+  fail "M3 non-slot box: rc=$L_RC so=$(tr '\n' '|' < "$LX/so") se=$(tr '\n' '|' < "$LX/se")"
 fi
 mv "$LX/app/.slots.parked" "$LX/app/.slots"
 
@@ -4186,16 +4324,16 @@ L_PRESET=/somewhere/_build_hand
 l_start green mix run -e 1
 L_PRESET=""
 if [ "$L_RC" = 0 ] && [ "$(cat "$LX/so")" = "mix build_root=/somewhere/_build_hand argv=run -e 1" ] && [ ! -s "$LX/se" ]; then
-  pass "L4 MIX_BUILD_ROOT already set: kept, the slot env not read"
+  pass "M4 MIX_BUILD_ROOT already set: kept, the slot env not read"
 else
-  fail "L4 preset build root: rc=$L_RC so=$(tr '\n' '|' < "$LX/so")"
+  fail "M4 preset build root: rc=$L_RC so=$(tr '\n' '|' < "$LX/so")"
 fi
 
 l_start green
 if [ "$L_RC" = 0 ] && [ "$(cat "$LX/so")" = "mix build_root=unset argv=phx.server" ] && [ ! -s "$LX/se" ]; then
-  pass "L5 the server arm on a slot box: untouched"
+  pass "M5 the server arm on a slot box: untouched"
 else
-  fail "L5 server arm: rc=$L_RC so=$(tr '\n' '|' < "$LX/so")"
+  fail "M5 server arm: rc=$L_RC so=$(tr '\n' '|' < "$LX/so")"
 fi
 
 printf '%s\n' "$LX_HEAD" > "$LX/app/.slots/blue.sha"
@@ -4205,12 +4343,12 @@ l_start none agent-health-token
 l7="$L_RC|$(cat "$LX/so")|$(cat "$LX/se")"
 if [ "$l6" = "0|mix build_root=/opt/barkpark/api/_build_blue argv=barkpark.agent_health_token|start.sh: build root from the blue slot" ] \
    && [ "$l7" = "0|mix build_root=unset argv=barkpark.agent_health_token|" ]; then
-  pass "L6 blue active: blue's build root; L7 no active slot: unchanged"
+  pass "M6 blue active: blue's build root; M7 no active slot: unchanged"
 else
-  fail "L6/L7: [$l6] [$l7]"
+  fail "M6/M7: [$l6] [$l7]"
 fi
 
-# ── L8-L11: the arm, end to end ──
+# ── M8-M11: the arm, end to end ──
 HX="$WORK/healthmint"
 mkdir -p "$HX/bin" "$HX/root/opt/barkpark/api" "$HX/root/etc/barkpark" "$HX/log"
 cat > "$HX/bin/ssh" <<'SEOF'
@@ -4302,7 +4440,7 @@ for c in "${H_CASES[@]}"; do
   if [ "$h_rc" != 0 ] && { [ "$H_RC" != 1 ] || ! grep -qx 'MINT-FAILED: barkpark-agent not restarted' "$HX/out"; }; then
     l9_bad="$l9_bad $h_name(not refused, exit $H_RC)"
   fi
-  # L10: every mint line but the two shown shapes is absent from the output.
+  # M10: every mint line but the two shown shapes is absent from the output.
   while IFS= read -r ml; do
     [ -n "$ml" ] || continue
     case "$ml" in "Agent health token id: "*|"Earlier agent health tokens revoked: "*) continue ;; esac
@@ -4313,21 +4451,21 @@ for c in "${H_CASES[@]}"; do
     || l8_bad="$l8_bad $h_name"
 done
 if [ -z "$l8_bad" ]; then
-  pass "L8 the mint runs under nice -n 19, every case"
+  pass "M8 the mint runs under nice -n 19, every case"
 else
-  fail "L8 mint not under nice -n 19:$l8_bad"
+  fail "M8 mint not under nice -n 19:$l8_bad"
 fi
 if [ -z "$l9_bad" ]; then
-  pass "L9 $l9_n fake mint outputs: each gives its one class= word (an unknown line -> other, the arm's order wins) and its build_root=slot|default"
+  pass "M9 $l9_n fake mint outputs: each gives its one class= word (an unknown line -> other, the arm's order wins) and its build_root=slot|default"
 else
-  fail "L9 class/build_root:$l9_bad"
+  fail "M9 class/build_root:$l9_bad"
 fi
 if [ -z "$l10_bad" ]; then
-  pass "L10 no withheld mint line, canary or token-shaped value reaches the output"
+  pass "M10 no withheld mint line, canary or token-shaped value reaches the output"
 else
-  fail "L10 mint text leaked:$l10_bad"
+  fail "M10 mint text leaked:$l10_bad"
 fi
-# L11 control: the same arm with its class and build_root lines cut reds L9.
+# M11 control: the same arm with its class and build_root lines cut reds M9.
 sed -e '/echo "build_root=\$br"/d' -e '/echo "class=\${cls:-none}"/d' "$SCRIPT" > "$HX/cut.sh"
 l11_rc=0
 env -i PATH="$HX/bin:$PATH" HOME="$HX" LC_ALL=C CP_OPS_DRY_RUN=1 DEPLOY_SSH_KEY=dummy-key \
@@ -4336,9 +4474,9 @@ env -i PATH="$HX/bin:$PATH" HOME="$HX" LC_ALL=C CP_OPS_DRY_RUN=1 DEPLOY_SSH_KEY=
   HX_ROOT="$HX/root" HX_LOG="$HX/log" HX_MINT_RC=1 HX_MINT_OUT='an unforeseen line' \
   bash "$HX/cut.sh" guerrilla-agent-health-token < /dev/null > "$HX/out" 2>&1 || l11_rc=$?
 if ! cmp -s "$SCRIPT" "$HX/cut.sh" && [ "$l11_rc" = 1 ] && ! grep -q '^class=' "$HX/out"; then
-  pass "L11 control: the arm with its class lines cut prints no class= (L9 would red)"
+  pass "M11 control: the arm with its class lines cut prints no class= (M9 would red)"
 else
-  fail "L11 control: the cut did not remove the class line (rc=$l11_rc)"
+  fail "M11 control: the cut did not remove the class line (rc=$l11_rc)"
 fi
 
 if [ "$FAILS" -gt 0 ]; then

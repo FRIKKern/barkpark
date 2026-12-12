@@ -1,7 +1,7 @@
 <!-- doc-tier: human | canonical-for: self-host-guide | budget: 2800tok -->
 # Set up a Barkpark instance for Pensum
 
-This guide goes from an Azure subscription to Pensum sign-in. Backups, moves and key rotation are in [SELF-HOST-OPERATIONS.md](SELF-HOST-OPERATIONS.md).
+This guide goes from an Azure subscription to Pensum sign-in. On any other Linux server, use the [generic guide](SELF-HOST-VPS.md). Backups, moves and key rotation are in [SELF-HOST-OPERATIONS.md](SELF-HOST-OPERATIONS.md).
 
 | Path | What runs | Where the settings live |
 |---|---|---|
@@ -107,7 +107,7 @@ bp instance check --env-file barkpark.env --target <target> --skip database,medi
    ssh "${o[@]}" azureuser@<ip> 'sudo DOMAIN=<host> BARKPARK_ENV_FILE=/tmp/pensum.env bash -s' < deploy.sh
    ```
 
-   `deploy.sh` runs `ghcr.io/frikkern/barkpark` at the latest release, in about 2 minutes. Add `BARKPARK_IMAGE=<ref>` after `sudo` for another image, or `BARKPARK_FROM_SOURCE=<git ref>` to build `api/Dockerfile` on the VM without ghcr.io, in about 5 minutes. It writes the admin token to `/etc/barkpark/admin-token`, root only, and lists its id on `BARKPARK_OPERATOR_TOKEN_IDS` when the file sets an [operator list](#operator-access). It ends with `bp instance check`.
+   `deploy.sh` runs the latest `ghcr.io/frikkern/barkpark` release in about 2 minutes. Add `BARKPARK_IMAGE=<ref>` after `sudo` to run another image, or `BARKPARK_FROM_SOURCE=<git ref>` to build `api/Dockerfile` on the VM in about 5 minutes. It writes the admin token to `/etc/barkpark/admin-token` (root only). A fresh install adds its id to the [operator list](#operator-access) when it can resolve the id. It ends with `bp instance check`.
 4. <!-- run --> In the same shell, run `ssh "${o[@]}" azureuser@<ip> sudo cat /etc/barkpark/admin-token | bp setup --target connect --server https://<host> --token -`. It becomes the active server unless you add `--keep-active`.
 
 To change a setting later, edit `/opt/barkpark/.env` and run `sudo systemctl restart barkpark`. Updates and rollback are in [SELF-HOST-UPDATES.md](SELF-HOST-UPDATES.md#update-and-roll-back-a-single-vm). If HTTPS fails and the Caddy log shows `NXDOMAIN`, fix DNS and run `sudo systemctl restart caddy`.

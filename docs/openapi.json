@@ -710,6 +710,10 @@
             "minLength": 1,
             "type": "string"
           },
+          "replaceFiles": {
+            "description": "true keeps only the files sent; the default keeps omitted files.",
+            "type": "boolean"
+          },
           "title": {
             "type": "string"
           },
@@ -1084,6 +1088,10 @@
             "minLength": 1,
             "type": "string"
           },
+          "replaceFiles": {
+            "description": "true keeps only the files sent; the default keeps omitted files.",
+            "type": "boolean"
+          },
           "title": {
             "type": "string"
           },
@@ -1286,6 +1294,7 @@
                   "not_found",
                   "override_requires_admin",
                   "owner_only",
+                  "pairing_expired",
                   "paper_exists",
                   "paper_not_in_scope",
                   "paper_rev_unreadable",
@@ -2074,6 +2083,63 @@
           "workspace"
         ],
         "x-barkpark-scope": "scoped_read"
+      }
+    },
+    "/v1/auth/login-links": {
+      "post": {
+        "operationId": "auth.login-link",
+        "parameters": [],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Document"
+              }
+            }
+          },
+          "description": "Request body fields: email.",
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Document"
+                }
+              }
+            },
+            "description": "Mutation applied."
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "412": {
+            "$ref": "#/components/responses/PreconditionFailed"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationFailed"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "Platform operator only: mint a one-time sign-in link for an account, to hand over on a box without mail. Single-use; expires in 15 minutes.",
+        "tags": [
+          "auth"
+        ],
+        "x-barkpark-scope": "admin"
       }
     },
     "/w/{workspace_slug}/p/{project_slug}/v1/media/{dataset}/search": {
@@ -8805,7 +8871,7 @@
               }
             }
           },
-          "description": "Request body fields: email, role, bind_on_sso.",
+          "description": "Request body fields: email, role, bind_on_sso, keep_password.",
           "required": true
         },
         "responses": {

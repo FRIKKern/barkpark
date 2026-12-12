@@ -34,8 +34,8 @@ Every committed matrix reports `scrollbar_width_px: 0` in all 54 rows, because
 macOS paints overlay scrollbars. Windows and Linux/GTK paint a classic ~15px
 one, which removes that much **layout viewport** at every width. Nobody in this
 epic has such a host, so the honest options were a measurement there or a bound
-here. This is the bound: `scripts/studio-desk-scrollbar-bound.mjs`, output
-committed at `spd-b30-classic-scrollbar-bound-2026-09-22.json`.
+here. This is the bound: `scripts/studio-desk-scrollbar-bound.mjs`. Run it to
+get the output; the 2026-09-22 capture is in git history, not in the tree.
 
 **The model may not publish until it runs backwards.** At the matrix's own
 scrollbar width it must reproduce every measured `surface_border_box_px`,

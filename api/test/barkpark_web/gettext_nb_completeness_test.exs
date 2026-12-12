@@ -49,7 +49,7 @@ defmodule BarkparkWeb.GettextNbCompletenessTest do
     do: {msg.msgctxt && IO.iodata_to_binary(msg.msgctxt), IO.iodata_to_binary(msg.msgid)}
 
   test "the nb gap count is at its ceiling, and only comes down" do
-    found = Enum.flat_map(["default", "errors"], &gaps(catalog(&1)))
+    found = Enum.flat_map(["default", "errors", "portable_doc"], &gaps(catalog(&1)))
     ids = Enum.map(found, &IO.iodata_to_binary(&1.msgid))
 
     assert length(found) <= @ceiling,
@@ -60,7 +60,7 @@ defmodule BarkparkWeb.GettextNbCompletenessTest do
   end
 
   test "every msgid in the templates has an nb entry" do
-    for domain <- ["default", "errors"] do
+    for domain <- ["default", "errors", "portable_doc"] do
       pot = Expo.PO.parse_file!(Path.join(@gettext, "#{domain}.pot"))
       nb = catalog(domain) |> Map.get(:messages) |> MapSet.new(&key/1)
       missing = for msg <- pot.messages, not MapSet.member?(nb, key(msg)), do: key(msg)

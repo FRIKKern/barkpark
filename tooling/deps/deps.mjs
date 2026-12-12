@@ -49,7 +49,7 @@ try {
   }
 } catch { sources.mix = "skipped:error"; skipped.push("mix"); }
 
-// ── npm: `npm audit --json` at repo root AND in sdk/ — sum .metadata.vulnerabilities ──
+// ── npm: `npm audit --json` at repo root — sum .metadata.vulnerabilities ──
 function npmAudit(rel) {
   const dir = rel ? join(ROOT, rel) : ROOT;
   if (!existsSync(join(dir, "package-lock.json"))) return "skipped:no-lockfile";
@@ -61,7 +61,7 @@ function npmAudit(rel) {
   } catch { return "skipped:parse-error"; }
 }
 if (onPath("npm")) {
-  for (const [key, rel] of [["root", ""], ["sdk", "sdk"]]) {
+  for (const [key, rel] of [["root", ""]]) {
     const r = npmAudit(rel);
     sources[`npm:${key}`] = r;
     if (typeof r === "object") {
@@ -69,7 +69,7 @@ if (onPath("npm")) {
     } else if (rel) { /* skipped sub-source — only flag whole-npm if both gone */ }
   }
 } else {
-  sources["npm:root"] = "skipped:no-npm"; sources["npm:sdk"] = "skipped:no-npm"; skipped.push("npm");
+  sources["npm:root"] = "skipped:no-npm"; skipped.push("npm");
 }
 
 // ── pnpm: `pnpm audit --json` in js/ — only if pnpm on PATH ──

@@ -21,7 +21,7 @@ defmodule BarkparkWeb.ElevatedTokenController do
   today, and keeps the cap's rule ("never more than you hold") true if a
   non-admin mint is ever added.
 
-  Body: `{"label": string, "permissions": ["read","write","admin","tasks"],
+  Body: `{"label": string, "permissions": ["read","write","publish","admin","tasks"],
   "dataset": "production", "expires_at": iso8601?, "no_expiry": true?}`.
   `label` and `permissions` are required. At most one of `expires_at` /
   `no_expiry`; neither → the configured api-class default.
