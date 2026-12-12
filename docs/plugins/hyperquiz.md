@@ -36,11 +36,10 @@ The branch hardwires three core files (`application.ex` / `endpoint.ex` /
 - `register_schemas/1` registers the quiz schema on every boot via
   `Plugins.Bootstrap` — replacing the branch's dead
   `Quiz.Content.register_schema/1` (never called).
-- **The one irreducible core edit** is the `socket "/quiz"` line in
-  `endpoint.ex`: Phoenix `socket/3` is a compile-time macro with no plugin
-  callback. Pulse hand-adds its socket the same way — the accepted bar, not a
-  violation. A disabled quiz plugin still exposes a dormant `/quiz` socket path;
-  harmless with no reachable channel.
+- `sockets/0` declares the `/quiz` player socket.
+  `BarkparkWeb.Endpoint.PluginSockets` mounts it at boot only while the plugin
+  is on, so `endpoint.ex` names no plugin and a disabled quiz plugin leaves no
+  `/quiz` socket. Pulse declares its socket the same way.
 
 Keep the `Barkpark.Quiz.*` namespace fronted by `Barkpark.Plugins.Quiz`
 (pulse precedent). Colors come from `derive(theme)` — re-skin

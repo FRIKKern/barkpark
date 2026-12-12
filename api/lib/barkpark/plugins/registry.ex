@@ -14,7 +14,8 @@ defmodule Barkpark.Plugins.Registry do
     * `Registry.ResolverChain` — `reduce_resolvers/3` plus the additive-lift,
       load-order, top-menu, and duplicate-form machinery.
     * `Registry.BootCollectors` — `collect_workers/1`, `collect_oban_crontab/0`,
-      `collect_routes/1` (boot-/compile-time, GenServer-independent).
+      `collect_routes/1`, `collect_sockets/0` (boot-/compile-time,
+      GenServer-independent).
     * `Registry.PluginCallbacks` — first-wins content renderer / test
       connection, codelist-seeder execution, media hooks.
 
@@ -509,6 +510,9 @@ defmodule Barkpark.Plugins.Registry do
 
   @spec collect_routes(map()) :: [Barkpark.Plugin.route_spec()]
   defdelegate collect_routes(ctx \\ %{}), to: BootCollectors
+
+  @spec collect_sockets() :: [Barkpark.Plugin.socket_spec()]
+  defdelegate collect_sockets, to: BootCollectors
 
   @spec discover_and_register() :: :ok
   defdelegate discover_and_register, to: Discovery

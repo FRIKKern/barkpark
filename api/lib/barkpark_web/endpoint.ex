@@ -54,11 +54,11 @@ defmodule BarkparkWeb.Endpoint do
   @session_key_plain "bp_session"
 
   # `:peer_data` + `:x_headers` are what make an IP-keyed budget on a LiveView
-  # mount real. `BarkparkWeb.QuizHostLive` is an ANONYMOUS door that STARTS a
-  # process per visitor-supplied pin; without these two keys its connect_info
-  # carries no address at all, every spawn bills ONE shared fallback bucket,
-  # and `Barkpark.Quiz.SpawnBudget` degrades from a per-visitor brake into a
-  # global one — the exact shape the budget replaced. Declared on BOTH
+  # mount real. A plugin's anonymous LiveView door can START a process per
+  # visitor-supplied value; without these two keys its connect_info carries no
+  # address at all, every spawn bills ONE shared fallback bucket, and its
+  # per-visitor spawn budget degrades into a global one — the exact shape such
+  # a budget replaces. Declared on BOTH
   # transports: longpoll is a real fallback, not a curiosity, and a limiter
   # that only holds on websocket is a limiter with a documented bypass.
   # The trust boundary is NOT here — both fields go to
@@ -103,25 +103,12 @@ defmodule BarkparkWeb.Endpoint do
     websocket: [connect_info: [:peer_data, :x_headers]],
     longpoll: false
 
-  # Anonymous realtime socket for Pulse channels (Shared Storm) — subscribe-only
-  # strike feed; every gate lives at channel join. Same check_origin inheritance
-  # as /socket above (no per-socket override — Past-Mistake-#11): embedding
-  # sites are added via BARKPARK_EXTRA_ORIGINS.
-  socket "/v1/plugins/pulse/socket", BarkparkWeb.PulseSocket,
-    websocket: true,
-    longpoll: false
-
-  # Hyperquiz player socket — ANONYMOUS (no token; players join a room by PIN
-  # with a nickname, Kahoot-style). Carries QuizChannel on "quiz:room:<pin>".
-  # THE one irreducible core edit for the quiz plugin: Phoenix `socket/3` is a
-  # compile-time macro with no plugin callback, so — like the Pulse socket above
-  # — the plugin hand-adds its socket here. Inherits the endpoint-level
-  # check_origin allowlist (NO per-socket override — Past-Mistake-#11). The
-  # QuizChannel/QuizSocket carry the routes/workers via the plugin; a disabled
-  # quiz plugin leaves this socket dormant with no reachable channel.
-  socket "/quiz", BarkparkWeb.QuizSocket,
-    websocket: true,
-    longpoll: false
+  # Plugin sockets are not written here. A plugin declares them in its
+  # `sockets/0` callback, and `BarkparkWeb.Endpoint.PluginSockets` mounts the
+  # ones whose plugin `BARKPARK_PLUGINS` turns on at boot. Same check_origin
+  # inheritance as /socket above: a plugin socket takes no per-socket override
+  # (Past-Mistake-#11).
+  @before_compile BarkparkWeb.Endpoint.PluginSockets
 
   # Serve at "/" the static files from "priv/static" directory.
   #

@@ -1,7 +1,7 @@
 defmodule Barkpark.Plugins.Registry.BootCollectors do
   @moduledoc """
   Boot-/compile-time plugin collectors for `Barkpark.Plugins.Registry`:
-  workers, Oban crontab, and routes.
+  workers, Oban crontab, routes, and sockets.
 
   Extracted (Goal modularity-registry) as a behavior-preserving facade split.
   Every function here is PURE — it does NOT require the Registry GenServer to
@@ -128,6 +128,22 @@ defmodule Barkpark.Plugins.Registry.BootCollectors do
 
     plugin_modules_sync()
     |> Enum.flat_map(fn module -> safe_register_routes(module, ctx) end)
+  end
+
+  @doc """
+  Walks the enabled plugin modules and returns the union of their
+  `sockets/0` results, in load order.
+
+  Called by `BarkparkWeb.Endpoint.PluginSockets` when the endpoint boots
+  (after `config/runtime.exs`, so `BARKPARK_PLUGINS` is visible) and on a
+  socket request. Pure, like the collectors above: no Registry process needed.
+
+  Per-plugin error isolation: a plugin whose `sockets/0` raises or returns a
+  non-list contributes nothing, and the failure is logged.
+  """
+  @spec collect_sockets() :: [Barkpark.Plugin.socket_spec()]
+  def collect_sockets do
+    Enum.flat_map(plugin_modules_sync(), &safe_sockets/1)
   end
 
   # ─── Synchronous plugin-module discovery ────────────────────────────────
@@ -359,6 +375,34 @@ defmodule Barkpark.Plugins.Registry.BootCollectors do
 
         []
     end
+  end
+
+  defp safe_sockets(module) do
+    if Code.ensure_loaded?(module) and function_exported?(module, :sockets, 0) do
+      case module.sockets() do
+        list when is_list(list) ->
+          list
+
+        other ->
+          Logger.error(
+            "Barkpark.Plugins.Registry.collect_sockets/0: #{inspect(module)}." <>
+              "sockets/0 returned non-list #{inspect(other)} — skipping"
+          )
+
+          []
+      end
+    else
+      []
+    end
+  catch
+    kind, reason ->
+      Logger.error(
+        "Barkpark.Plugins.Registry.collect_sockets/0: #{inspect(module)}." <>
+          "sockets/0 failed, its sockets are not mounted — " <>
+          Exception.format_banner(kind, reason)
+      )
+
+      []
   end
 
   # True when `module` can be invoked. `Code.ensure_compiled/1` forces a

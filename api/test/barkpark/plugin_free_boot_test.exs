@@ -502,6 +502,23 @@ defmodule Barkpark.PluginFreeBootTest do
              "supervision tree contains plugin children: #{inspect(offenders)}"
     end
 
+    test "no plugin socket is mounted under :plugins [] (plan v2 step 2.2b)" do
+      # Pulse and Quiz declare their sockets through `sockets/0`, mounted by
+      # `BarkparkWeb.Endpoint.PluginSockets` only for plugins that are on. Before
+      # 2.2b endpoint.ex mounted both by hand, so they stayed under the switch.
+      endpoint = BarkparkWeb.Endpoint
+      paths = endpoint.__sockets__() |> Enum.map(&elem(&1, 0)) |> Enum.sort()
+      assert paths == ["/live", "/socket"]
+
+      for socket <- [BarkparkWeb.PulseSocket, BarkparkWeb.QuizSocket] do
+        assert Process.whereis(Module.concat(endpoint, socket)) == nil
+      end
+
+      for path <- ["/v1/plugins/pulse/socket/websocket", "/quiz/websocket"] do
+        assert get(build_conn(), path).status == 404
+      end
+    end
+
     test "no pre-write fence resolves: the writer runs no plugin fence under :plugins []" do
       # task-e5baaaa14ddf2e1c — the Tasks write fences moved behind
       # `pre_write_fences/0`; with nothing registered the list the writer
