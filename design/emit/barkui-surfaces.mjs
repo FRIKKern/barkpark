@@ -64,6 +64,17 @@
 //              ground and depth of the mode's base, raised and sunken surfaces,
 //              and 3:1 off the halo (the primary at its alpha) over each. Ink
 //              passes untouched.
+//   primary-ring  the focus ring's edge on a primary fill (a solid button, a
+//              toggle that is on). The ring on a knit box is drawn inside it:
+//              the edge against the page, then a 2px band of the ground, then
+//              the fill. In the primary itself it would read as the fill's own
+//              edge, with only the ground's band showing. So it is the
+//              primary's hue and chroma at the OKLCH lightness that stands
+//              3:1 off every ground ring-border does, and as far off the
+//              primary fill and its hover and pressed steps as that allows,
+//              the page and the fill weighed alike: 3:1 or more where any
+//              lightness reaches it. Where none does, because the primary
+//              stands too close to the ground, it is the most any lightness gives.
 //   highlight  a highlighted row's fill: the muted fill's pressed step, at the
 //              primary's OKLCH hue with up to SOFT_CHROMA of its chroma, so it
 //              stands a step off the list as the grey one does and the
@@ -93,14 +104,14 @@ const TONE_ROLES = TONES.flatMap((t) => [t, `${t}-foreground`, `${t}-text`, `${t
 const STATE_FILLS = [["primary", "primary-foreground", "primary"], ["muted", "foreground", "muted"], ...TONES.map((t) => [`${t}-soft`, `${t}-text`, "soft"])];
 export const SURFACE_ROLES = [
   "background", "foreground", "muted", "muted-foreground", "border", "input",
-  "primary", "primary-foreground", "ring", "ring-border", "selected", "highlight",
+  "primary", "primary-foreground", "ring", "ring-border", "primary-ring", "selected", "highlight",
   ...TONE_ROLES, "destructive",
   ...STATE_FILLS.flatMap(([fill]) => stateNames(fill)),
 ];
 export const DEPTHS = [-2, -1, 1, 2, 3];
 export const depthKey = (n) => (n < 0 ? `m${-n}` : String(n));
 // The name a part reads for a role: UI SDK's --ui-* or BarkUI's --bark-*.
-const BARK_ROLES = new Set(["selected", "highlight", ...TONE_ROLES, ...TONES.flatMap((t) => stateNames(`${t}-soft`))]);
+const BARK_ROLES = new Set(["selected", "highlight", "primary-ring", ...TONE_ROLES, ...TONES.flatMap((t) => stateNames(`${t}-soft`))]);
 export const pointedName = (role) => (BARK_ROLES.has(role) ? `--bark-${role}` : `--ui-${role}`);
 
 const SUNKEN_LIGHT = 0.028;
@@ -296,6 +307,26 @@ function ringOf(edge, halo, grounds) {
   throw new Error(`barkui: no lightness of ${edge} stands 3:1 off every ground and its halo`);
 }
 
+// The focus edge on a primary fill: the primary's hue and chroma at the OKLCH
+// lightness that stands RING_AIM:1 off every ground and, among those, best off
+// the weaker of the grounds and `fills` (the primary and its two steps on every
+// surface), so it reads apart from both. Contrast rests on luminance alone, so
+// the scan over lightness finds the most any colour gives.
+function primaryRingOf(primary, grounds, fills) {
+  const o = srgbToOklch(paint(primary));
+  const g = grounds.map(paint), f = fills.map(paint);
+  let best, score = 0;
+  for (let i = 0; i <= 1000; i++) {
+    const c = paint(oklchToSrgb(i / 1000, o.C, o.h));
+    const onGround = Math.min(...g.map((x) => contrast(c, x)));
+    if (onGround < RING_AIM) continue;
+    const both = Math.min(onGround, ...f.map((x) => contrast(c, x)));
+    if (both > score) [best, score] = [c, both];
+  }
+  if (!best) throw new Error(`barkui: no lightness of ${primary} stands 3:1 off every ground`);
+  return css(best);
+}
+
 // A surface with hover and pressed for every control fill. The step is fixed;
 // the label gives way: it is walked away from its fill until it reads 4.5:1 on
 // rest, hover and pressed, one label for all three.
@@ -385,6 +416,8 @@ export function surfaceValues(base, raisedGround) {
     const grounds = Object.values(out).flatMap((x) => [x.background, ...Object.values(x.depth)]);
     const ring = ringOf(b["ring-border"], b.ring, grounds);
     for (const x of Object.values(out)) x["ring-border"] = ring;
+    const primaryRing = primaryRingOf(b.primary, grounds, Object.values(out).flatMap((x) => [x.primary, x["primary-hover"], x["primary-pressed"]]));
+    for (const x of Object.values(out)) x["primary-ring"] = primaryRing;
     return out;
   };
   const light = one("light"), dark = one("dark");

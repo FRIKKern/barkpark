@@ -102,6 +102,24 @@ export const SCRIPTS: Record<string, Script> = {
     app.press('down')
     return sees('Choose a new password.') ? null : 'Down did not open Password'
   },
+  toggle: (app) => {
+    const fill = (w: string) => {
+      const c = app.find(w)
+      return c ? app.cell(c.x, c.y).bg : ''
+    }
+    if (!tabTo(app, 'toggle-follow/')) return 'Tab never reached Follow'
+    const off = fill('Follow')
+    app.press('space')
+    const on = fill('Follow')
+    if (on === off) return 'Space did not turn Follow on'
+    // A press shows for a moment (the pressed fill), so the turn back is read against the fill when on.
+    app.press('enter')
+    if (fill('Follow') === on) return 'Enter did not turn Follow off again'
+    app.press('tab')
+    if (!app.focused().startsWith('toggle-wrap/')) return 'Tab did not go on to Wrap lines'
+    app.press('tab')
+    return app.focused().startsWith('toggle-after/') ? null : 'Tab stopped on a disabled toggle'
+  },
   toolbar: (app) => {
     if (!tabTo(app, 'toolbar-format/')) return 'Tab never reached the format bar'
     app.press('tab')
