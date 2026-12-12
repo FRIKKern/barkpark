@@ -763,6 +763,12 @@ on:
       - "scripts/cp-ops-fleet-bundle-import.remote.sh"
       - "scripts/cp-ops-fleet-operator-token-ids.remote.sh"
       - "scripts/cp-ops-revoke-stale-admin.remote.sh"
+      # cloud-autoupdate-audit: its CP body, and the Cloud files clause L
+      # reads the rpc's modules, fields and verbs from.
+      - "scripts/cp-ops-cloud-autoupdate-audit.remote.sh"
+      - "cloud/lib/barkpark_cloud/accounts/audit_event.ex"
+      - "cloud/lib/barkpark_cloud/registry/barkpark.ex"
+      - "cloud/priv/audit-actions.json"
       - "api/lib/barkpark_web/router.ex"
       # ── SUNSET-ROUTE CONSUMERS (task-a6613aa3eddb3c80) ─────────────────────
       # scripts/sunset-route-consumers.test.sh landed in #17772 wired to
@@ -1508,6 +1514,12 @@ on:
       - "scripts/cp-ops-fleet-bundle-import.remote.sh"
       - "scripts/cp-ops-fleet-operator-token-ids.remote.sh"
       - "scripts/cp-ops-revoke-stale-admin.remote.sh"
+      # cloud-autoupdate-audit: its CP body, and the Cloud files clause L
+      # reads the rpc's modules, fields and verbs from.
+      - "scripts/cp-ops-cloud-autoupdate-audit.remote.sh"
+      - "cloud/lib/barkpark_cloud/accounts/audit_event.ex"
+      - "cloud/lib/barkpark_cloud/registry/barkpark.ex"
+      - "cloud/priv/audit-actions.json"
       - "api/lib/barkpark_web/router.ex"
       # ── SUNSET-ROUTE CONSUMERS (task-a6613aa3eddb3c80) ─────────────────────
       # scripts/sunset-route-consumers.test.sh landed in #17772 wired to

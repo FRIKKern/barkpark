@@ -26,6 +26,7 @@ on:
           - guerrilla-revoke-stale-admin-plan
           - guerrilla-revoke-stale-admin
           - cloud-admin-token-match
+          - cloud-autoupdate-audit
           - cp-set-platform-admin-ids
           - fleet-bundle-import-inventory
           - fleet-list-cloud-admin-token
@@ -64,6 +65,9 @@ on:
       min_version:
         description: "fleet-bundle-import-inventory: optional A.B.C or A.B.C.D; also prints at_or_above=<n>/<reachable> and the boxes below it"
         required: false
+      box:
+        description: "cloud-autoupdate-audit: optional box id (UUID) or slug; omit for every registry box. Prints who paused or unpaused autoupdate, and when (read-only)"
+        required: false
 
 jobs:
   run:
@@ -96,6 +100,7 @@ jobs:
           UNIT: ${{ inputs.unit }}
           FILE_PATH: ${{ inputs.file_path }}
           MIN_VERSION: ${{ inputs.min_version }}
+          BOX: ${{ inputs.box }}
           # cp-set-platform-admin-ids: the value it copies to the control plane's
           # env file. Step env, so GitHub masks it in the log; the arm sends it
           # over ssh stdin and never prints it.
