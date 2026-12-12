@@ -64,4 +64,3 @@
 # bound, or both — and it heals only when NEITHER arm reports it. A pinned PR
 # that stops being stale but still sits CONFLICTING past the bound has not
 # healed, and the watch does not ask you to delete its line.
-35486 bf461d84d 2026-12-10 overhaul/neutral-default (Neutral theme default) is on owner hold (theme chain, held PRs #35486/#36255); it conflicts with main and must not be rebased or closed by leads while held; delete when the hold lifts and it is rebased or closed
