@@ -402,7 +402,39 @@ jobs:
         timeout-minutes: 10
         run: |
           if [ -z "${BREAKER_CAPTURE_ARMED:-}" ] && [ -f "$GITHUB_WORKSPACE/scripts/breaker-capture.sh" ]; then exec bash "$GITHUB_WORKSPACE/scripts/breaker-capture.sh" "$0"; fi  # main-red breaker: capture this step's error block
-          bash scripts/self-host-guide-timed.sh --ci
+          bash scripts/self-host-guide-timed.sh --ci --keep-stack
+      # ── STUDIO AFTER THE GUIDE, ONE SCREENSHOT (plan v2 journey CA06) ────
+      # Opens /studio on the stack the step above left up (--keep-stack),
+      # signed in with the admin token it printed, through the app's /login
+      # form: the token rides the POST body, never a URL, the log or the page.
+      # Chrome starts only through tooling/chrome/process.mjs. One PNG of the
+      # first page, 1440 wide. The step fails when /studio does not end in a
+      # 200, or the PNG is empty or one colour; the unit test of that check
+      # runs first. It takes the guide's stack down at the end. Skipped when
+      # the guide step failed: that step's red already names the cause.
+      - name: Setup Node (Studio screenshot)
+        if: ${{ !cancelled() && steps.sets.outputs.smoke == 'true' && steps.sets.outputs.image != 'false' && steps.s5.outcome == 'success' }}
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 22
+      - name: Studio screenshot after the guide (first page, 1440 wide)
+        id: s6
+        if: ${{ !cancelled() && steps.sets.outputs.smoke == 'true' && steps.sets.outputs.image != 'false' && steps.s5.outcome == 'success' }}
+        continue-on-error: true  # main-red breaker: the Decide step below owns the verdict
+        timeout-minutes: 3
+        env:
+          CHROME: /usr/bin/google-chrome
+        run: |
+          if [ -z "${BREAKER_CAPTURE_ARMED:-}" ] && [ -f "$GITHUB_WORKSPACE/scripts/breaker-capture.sh" ]; then exec bash "$GITHUB_WORKSPACE/scripts/breaker-capture.sh" "$0"; fi  # main-red breaker: capture this step's error block
+          node --test scripts/studio-guide-screenshot.test.mjs
+          node scripts/studio-guide-screenshot.mjs --ci --out "$RUNNER_TEMP/studio-guide-screenshot/studio-first-page.png"
+      - name: Upload the Studio screenshot
+        if: ${{ !cancelled() && steps.s6.outcome == 'success' }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: studio-guide-screenshot
+          path: ${{ runner.temp }}/studio-guide-screenshot/studio-first-page.png
+          if-no-files-found: error
       # ── main-red circuit breaker (task-e638b950726fea51) ─────────────────
       # Every gate step above ran with continue-on-error; this step owns the
       # job's verdict. A red that main's newest completed run already carries
@@ -413,7 +445,7 @@ jobs:
         if: ${{ always() && steps.sets.outputs.smoke == 'true' }}
         env:
           STEP_OUTCOMES: ${{ toJSON(steps) }}
-          STEP_NAMES: "{\"s1\": \"Env census (both runtime roots)\", \"s2\": \"Blessing-word grep (D23 \u2014 hedge word is \\\"experimental\\\")\", \"s3\": \"Green arm (compose up \u2192 healthy \u2192 exec wget /api/schemas + /login)\", \"s4\": \"Refusal arm (container exit + log anchor, never HTTP)\", \"s5\": \"Self-host guide, timed (README to admin token)\"}"
+          STEP_NAMES: "{\"s1\": \"Env census (both runtime roots)\", \"s2\": \"Blessing-word grep (D23 \u2014 hedge word is \\\"experimental\\\")\", \"s3\": \"Green arm (compose up \u2192 healthy \u2192 exec wget /api/schemas + /login)\", \"s4\": \"Refusal arm (container exit + log anchor, never HTTP)\", \"s5\": \"Self-host guide, timed (README to admin token)\", \"s6\": \"Studio screenshot after the guide (first page, 1440 wide)\"}"
           JOB_NAME: "Compose smoke"
           WORKFLOW_FILE: compose-smoke.yml
           GITHUB_TOKEN: ${{ github.token }}
