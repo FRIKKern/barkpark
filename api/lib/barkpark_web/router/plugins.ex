@@ -353,13 +353,33 @@ defmodule BarkparkWeb.Router.Plugins do
   # live_session + studio layout. The LiveView's own `mount/3` returns
   # `layout: false` to drop the app wrapper, mirroring the host's former
   # `:papers` live_session exactly.
-  defp emit_route_ast({:live, _path, _mod, _action, opts} = spec) when is_list(opts) do
+  #
+  # `:shared_root` LiveViews get a live_session of their own too (see
+  # `root_live_session/4`); every other bucket emits `live/4` bare. Keep this ONE
+  # `if` over the bucket atoms with the `live_session` literal inside it: the
+  # receipt census (scripts/pds-elixir-receipt-census.exs, MOUNT-MACRO-MIRRORED)
+  # derives the set of wrapped buckets from exactly this shape.
+  defp emit_route_ast({:live, path, mod, action, opts} = spec) when is_list(opts) do
     phoenix_opts = guard_opts(spec, strip_plugin_opts(opts))
+    auth = Keyword.get(opts, :auth)
 
-    case Keyword.get(opts, :auth) do
-      :public_root -> public_root_live_ast(spec, phoenix_opts)
-      :shared_root -> shared_root_live_ast(spec, phoenix_opts)
-      _ -> plain_live_ast(spec, phoenix_opts)
+    if auth == :public_root or auth == :shared_root do
+      {name, session_opts} = root_live_session(auth, path, mod, opts)
+
+      quote do
+        live_session unquote(name), unquote(Macro.escape(session_opts)) do
+          live(
+            unquote(path),
+            unquote(mod),
+            unquote(action),
+            unquote(Macro.escape(phoenix_opts))
+          )
+        end
+      end
+    else
+      quote do
+        live(unquote(path), unquote(mod), unquote(action), unquote(Macro.escape(phoenix_opts)))
+      end
     end
   end
 
@@ -403,7 +423,7 @@ defmodule BarkparkWeb.Router.Plugins do
     quote do: options(unquote(path), unquote(mod), unquote(action), unquote(Macro.escape(opts)))
   end
 
-  defp public_root_live_ast({:live, path, mod, _action, opts} = spec, phoenix_opts) do
+  defp root_live_session(:public_root, path, mod, opts) do
     # Optional per-route `on_mount:` for a public_root LiveView — a hook the
     # plugin wants on ITS reader (e.g. `BarkparkWeb.PaperViewer` on the
     # paper reader). It is passed through to the per-route live_session, so
@@ -412,10 +432,8 @@ defmodule BarkparkWeb.Router.Plugins do
     # Gate B): the socket half of the `:browser` meter, shadow-only.
     on_mount = [{BarkparkWeb.LiveMeter, :public} | List.wrap(Keyword.get(opts, :on_mount, []))]
 
-    live_session_ast(spec, phoenix_opts, root_session_name(path, mod, "plugin_root"),
-      root_layout: Keyword.fetch!(opts, :root_layout),
-      on_mount: on_mount
-    )
+    {root_session_name(path, mod, "plugin_root"),
+     root_layout: Keyword.fetch!(opts, :root_layout), on_mount: on_mount}
   end
 
   # `:shared_root` LiveViews mount under `/w/:workspace_slug/p/:project_slug`.
@@ -425,35 +443,15 @@ defmodule BarkparkWeb.Router.Plugins do
   # current params, so a session signed for one paper cannot mount another.
   # The spec's own `on_mount:` hooks follow. This is the live_session core
   # wired by hand for the scoped paper reader until step 2.2a.
-  defp shared_root_live_ast({:live, path, mod, _action, opts} = spec, phoenix_opts) do
+  defp root_live_session(:shared_root, path, mod, opts) do
     on_mount = [
       {BarkparkWeb.PluginScopeSession, :scope} | List.wrap(Keyword.get(opts, :on_mount, []))
     ]
 
-    live_session_ast(spec, phoenix_opts, root_session_name(path, mod, "shared_plugin_root"),
-      on_mount: on_mount,
-      session: {BarkparkWeb.PluginScopeSession, :build, []},
-      root_layout: Keyword.fetch!(opts, :root_layout)
-    )
-  end
-
-  defp plain_live_ast({:live, path, mod, action, _opts}, phoenix_opts) do
-    quote do
-      live(unquote(path), unquote(mod), unquote(action), unquote(Macro.escape(phoenix_opts)))
-    end
-  end
-
-  defp live_session_ast({:live, path, mod, action, _opts}, phoenix_opts, name, session_opts) do
-    quote do
-      live_session unquote(name), unquote(Macro.escape(session_opts)) do
-        live(
-          unquote(path),
-          unquote(mod),
-          unquote(action),
-          unquote(Macro.escape(phoenix_opts))
-        )
-      end
-    end
+    {root_session_name(path, mod, "shared_plugin_root"),
+     on_mount: on_mount,
+     session: {BarkparkWeb.PluginScopeSession, :build, []},
+     root_layout: Keyword.fetch!(opts, :root_layout)}
   end
 
   # A deterministic live_session name for a root route. The prefix separates
