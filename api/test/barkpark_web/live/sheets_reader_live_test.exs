@@ -276,6 +276,100 @@ defmodule BarkparkWeb.SheetsReaderLiveTest do
     end)
   end
 
+  # ── unpublish / rename / re-publish while a tab is open (#35520) ─────────────
+  # The reader listens on the published-doc topic. An unpublish broadcasts
+  # there too, and the published row is then gone: the open tab must drop the
+  # grid and show the not-published state, never keep the old cells and never
+  # fall back to the draft the unpublish left behind. A rename that lands by
+  # publish moves the <title> and the heading. A re-publish brings the cells back.
+
+  test "an unpublish clears the open tab's grid and shows the not-published state",
+       %{conn: conn} do
+    create_draft!("rdr-unpub", one_tab(%{"A1" => %{"v" => "public"}}), %{"title" => "Budget"})
+    publish!("rdr-unpub")
+
+    {:ok, view, html} = live(conn, "/sheets/rdr-unpub")
+    assert html =~ ~s(data-v="public")
+
+    # The unpublish broadcasts on the very topic the reader subscribed to.
+    pub = Content.get_public_document("sheet", "rdr-unpub", @dataset)
+
+    Phoenix.PubSub.subscribe(
+      Barkpark.PubSub,
+      Content.doc_topic("rdr-unpub", "sheet", pub.workspace_id, @dataset)
+    )
+
+    {:ok, _draft} = Content.unpublish_document("rdr-unpub", "sheet", @dataset)
+    assert_receive {:doc_updated, %{mutation: "unpublish"}}, 1_000
+
+    eventually(fn ->
+      html = render(view)
+      assert html =~ ~s(data-test-id="sheet-reader-unpublished")
+      refute html =~ ~s(data-test-id="sheet-table")
+      refute html =~ ~s(data-v="public")
+      # The draft the unpublish left behind holds the same title: none of it shows.
+      refute html =~ "Budget"
+      # A live title push is bare; the browser adds the " · Barkpark" suffix.
+      assert page_title(view) == "Sheet not found"
+    end)
+
+    # Still no editing session behind the read-only reader.
+    assert Session.whereis("rdr-unpub", @dataset) == nil
+  end
+
+  test "a rename that lands by publish moves the page title and the heading",
+       %{conn: conn} do
+    tabs = one_tab(%{"A1" => %{"v" => "x"}})
+    create_draft!("rdr-rename", tabs, %{"title" => "Old Name"})
+    publish!("rdr-rename")
+
+    {:ok, view, html} = live(conn, "/sheets/rdr-rename")
+    assert html =~ "Old Name"
+    assert page_title(view) == "Old Name · Barkpark"
+
+    {:ok, _} =
+      Content.upsert_document(
+        "sheet",
+        %{"doc_id" => "drafts.rdr-rename", "title" => "New Name", "content" => %{"tabs" => tabs}},
+        @dataset
+      )
+
+    publish!("rdr-rename")
+
+    eventually(fn ->
+      # A live title push is bare; the browser adds the " · Barkpark" suffix.
+      assert page_title(view) == "New Name"
+      html = render(view)
+      assert html =~ ~r{<h1 class="bp-sheet-title">\s*New Name\s*</h1>}
+      refute html =~ "Old Name"
+    end)
+  end
+
+  test "a re-publish brings the cells back to a tab left open on the unpublished state",
+       %{conn: conn} do
+    create_draft!("rdr-repub", one_tab(%{"A1" => %{"v" => "public"}}), %{"title" => "Back"})
+    publish!("rdr-repub")
+
+    {:ok, view, _html} = live(conn, "/sheets/rdr-repub")
+    {:ok, _draft} = Content.unpublish_document("rdr-repub", "sheet", @dataset)
+
+    eventually(fn ->
+      assert render(view) =~ ~s(data-test-id="sheet-reader-unpublished")
+    end)
+
+    publish!("rdr-repub")
+
+    eventually(fn ->
+      html = render(view)
+      refute html =~ ~s(data-test-id="sheet-reader-unpublished")
+      assert html =~ ~s(data-test-id="sheet-table")
+      assert html =~ ~s(data-v="public")
+      assert page_title(view) == "Back"
+    end)
+
+    assert Session.whereis("rdr-repub", @dataset) == nil
+  end
+
   # ── read-only affordances ───────────────────────────────────────────────────
 
   test "every editing affordance is absent; the tab switcher remains", %{conn: conn} do
