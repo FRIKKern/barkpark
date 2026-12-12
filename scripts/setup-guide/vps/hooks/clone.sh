@@ -8,7 +8,12 @@ if [ -e "$dest" ]; then
   echo "clone hook: $dest already exists; refusing to reuse or overwrite it" >&2
   exit 1
 fi
-git -c advice.detachedHead=false clone --quiet "$GUIDE_REPO" "$dest"
+# GIT_LFS_SKIP_SMUDGE: the runner's checkout has the LFS pointers but not the
+# objects (actions/checkout without lfs), so a clone from it with git-lfs
+# installed fails "remote missing object" on the paper-rig baseline JPEGs
+# (compose-smoke run 48893692400, s5 step 1). Nothing the compose stack builds
+# or runs reads them (api/Dockerfile copies no tooling/paper-excellence path).
+GIT_LFS_SKIP_SMUDGE=1 git -c advice.detachedHead=false clone --quiet "$GUIDE_REPO" "$dest"
 want="$(git -C "$GUIDE_REPO" rev-parse HEAD)"
 got="$(git -C "$dest" rev-parse HEAD)"
 if [ "$want" != "$got" ]; then
