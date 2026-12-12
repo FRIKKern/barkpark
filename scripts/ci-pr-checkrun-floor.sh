@@ -252,10 +252,11 @@ run_selftest() {
   _no(){ printf 'FAIL %-32s %s\n' "$1" "${2:-}"; fail=$((fail+1)); }
   bash -n "$_SELF" && _ok "parses" "bash -n clean" || _no "parses" "FAILED"
 
-  # QUIET ARM: pin the complete map of eight required contexts in the real tree.
+  # QUIET ARM: pin the complete map of nine required contexts in the real tree.
   # A rename or deletion must fail even if the spec and workflow move together.
   local expected
   expected=$(printf '%s\t%s\n' \
+    architecture.yml 'Boundary gate' \
     barkdown-parity.yml 'Barkdown parity gate' \
     ci.yml 'Web gate' \
     cloud.yml 'Cloud gate' \
@@ -265,8 +266,8 @@ run_selftest() {
     pr-task-gate.yml 'PR references an active task')
   out=$(required_workflows 2>&1); rc=$?
   if [ "$rc" -eq 0 ] && [ "$out" = "$expected" ]; then
-    _ok "QUIET: 8 required contexts in 7 workflows" "$(printf '%s' "$out" | tr '\n' ' ')"
-  else _no "QUIET: 8 required contexts in 7 workflows" "rc=$rc: $out"; fi
+    _ok "QUIET: 9 required contexts in 8 workflows" "$(printf '%s' "$out" | tr '\n' ' ')"
+  else _no "QUIET: 9 required contexts in 8 workflows" "rc=$rc: $out"; fi
 
   # RED ARM: a spec naming a context no workflow publishes must REFUSE, not
   # silently skip the context and report a smaller floor. An under-counted floor
