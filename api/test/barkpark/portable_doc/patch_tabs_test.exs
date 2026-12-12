@@ -213,9 +213,20 @@ defmodule Barkpark.PortableDoc.PatchTabsTest do
       assert op_kind == op["op"]
     end
 
+    # The patches below keep the locked child in place: a patch that drops it
+    # is refused for the lock first.
+    locked = paragraph("locked", "L", %{"locked" => true})
+
+    assert {:error, {:locked_block, "locked", "patch-block"}} =
+             Patch.apply_patch(blocks, %{
+               "op" => "patch-block",
+               "id" => "tabs",
+               "patch" => %{"tabs" => [%{"id" => "row", "blocks" => []}]}
+             })
+
     duplicate_row = %{
       "tabs" => [
-        %{"id" => "row", "blocks" => []},
+        %{"id" => "row", "blocks" => [locked]},
         %{"id" => "row", "blocks" => []}
       ]
     }
@@ -229,7 +240,7 @@ defmodule Barkpark.PortableDoc.PatchTabsTest do
 
     duplicate_child = %{
       "tabs" => [
-        %{"id" => "row", "blocks" => [paragraph("anchor", "A"), paragraph("anchor", "B")]}
+        %{"id" => "row", "blocks" => [paragraph("anchor", "A"), paragraph("anchor", "B"), locked]}
       ]
     }
 

@@ -104,7 +104,7 @@ defmodule Barkpark.PortableDoc.Patch.TurnInto do
   defp keep_locks(block, next) do
     case Patch.lost_locked_descendant(block, next) do
       nil -> {:ok, next}
-      locked_id -> {:error, {:locked_block, locked_id, @verb}}
+      {:lost, locked_id} -> {:error, {:locked_block, locked_id, @verb}}
     end
   end
 
