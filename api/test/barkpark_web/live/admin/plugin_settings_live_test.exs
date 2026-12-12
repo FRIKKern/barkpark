@@ -432,6 +432,18 @@ defmodule BarkparkWeb.Admin.PluginSettingsLiveTest do
       assert Settings.get(@row_name) == {:ok, @stored}
     end
 
+    # Nothing pending holds `nil`; a forged null name must not match it.
+    @tag :requires_plugins
+    test "a forged clear or ask with a null name does nothing", %{view: view} do
+      render_click(view, "clear", %{"name" => nil})
+      render_click(view, "ask_clear", %{"name" => nil})
+      render_click(view, "clear", %{"name" => nil})
+
+      assert Process.alive?(view.pid)
+      refute has_element?(view, ~s|[role="group"][aria-label="Clear"]|)
+      assert Settings.get(@row_name) == {:ok, @stored}
+    end
+
     @tag :requires_plugins
     test "without the operator tier, neither the ask nor the confirm goes through",
          %{view: view} do

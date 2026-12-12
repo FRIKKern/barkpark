@@ -251,20 +251,24 @@ defmodule BarkparkWeb.Admin.PluginSettingsLive do
   # Clear takes two clicks: the first only asks, the second acts. The second
   # is held to the field the first one named, so a lone `clear` event (or one
   # for another field) clears nothing. Both pass the operator gate above.
-  defp operator_event("ask_clear", %{"name" => field_name}, socket) do
+  defp operator_event("ask_clear", %{"name" => field_name}, socket) when is_binary(field_name) do
     if Enum.any?(socket.assigns.fields, &(&1.name == field_name)),
       do: {:noreply, assign(socket, confirm_clear: field_name)},
       else: {:noreply, socket}
   end
 
+  # `is_binary`: a forged `name: null` must not match the `nil` held while
+  # nothing is pending.
   defp operator_event(
          "clear",
          %{"name" => field_name},
          %{assigns: %{confirm_clear: field_name}} = socket
-       ),
+       )
+       when is_binary(field_name),
        do: clear_field(assign(socket, confirm_clear: nil), field_name)
 
-  defp operator_event("clear", _params, socket), do: {:noreply, socket}
+  defp operator_event(event, _params, socket) when event in ~w(ask_clear clear),
+    do: {:noreply, socket}
 
   defp operator_event("test-connection", _params, socket) do
     result =
