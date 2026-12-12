@@ -2624,7 +2624,7 @@ defmodule BarkparkWeb.Router do
   # denies only the `public-read` tier) + `RequireWriteForMutation` (method-
   # gated, so a GET passes untouched). Net, any read/write/admin token from ANY
   # workspace reached them — including a disposable 48h playground visitor
-  # token, which `PlaygroundController.provision/2` mints `["read", "write"]`.
+  # token, which `PlaygroundController.provision/2` mints `["read", "write", "publish"]`.
   # Both moduledocs stated the intent as "instance-operational data is never
   # anonymous"; the mount implemented exactly that sentence and nothing
   # stronger, while both payloads carry OTHER TENANTS' identifiers.

@@ -8,10 +8,10 @@ defmodule Barkpark.Auth.SeatTokens do
 
   @workspace_admin "workspace_admin"
 
-  # The `api_tokens_seat_scope_check` constraint pins a workspace-admin seat
-  # token to exactly these. It does not carry `publish` (gh-36046) until a
-  # migration widens that constraint.
-  @workspace_admin_permissions ~w(read write)
+  # A workspace-admin seat token carries exactly these. An admin seat publishes,
+  # so the token does too (gh-36046). `api_tokens_seat_scope_check` admits this
+  # set and the older `read,write` one (20261212120000).
+  @workspace_admin_permissions ~w(read write publish)
 
   def permissions(@workspace_admin, _requested), do: @workspace_admin_permissions
   def permissions(_seat_scope, requested), do: requested

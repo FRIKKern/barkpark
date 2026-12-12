@@ -33,7 +33,12 @@ defmodule Barkpark.Auth.PublishPermission do
 
   import Ecto.Query, only: [from: 2]
 
+  require Logger
+
+  alias Barkpark.Auth.ApiToken
+  alias Barkpark.Content.CallerContext
   alias Barkpark.Repo
+  alias Barkpark.Tenancy.Auth, as: TenancyAuth
 
   @warning_code "publish_permission_deprecated"
 
@@ -68,6 +73,52 @@ defmodule Barkpark.Auth.PublishPermission do
   end
 
   @doc """
+  Warn at boot when a cutover is configured but does not parse. The check
+  then fails closed: every `write` token without `publish` is draft-only
+  from this boot on, so an operator's typo must not pass in silence.
+  """
+  @spec warn_if_unparsed() :: :ok
+  def warn_if_unparsed do
+    raw = Application.get_env(:barkpark, :publish_permission_cutover)
+
+    if not is_nil(raw) and is_nil(cutover()) do
+      Logger.warning(
+        "[PublishPermission] BARKPARK_PUBLISH_PERMISSION_CUTOVER does not parse " <>
+          "(want an ISO 8601 date or a datetime with an offset, e.g. 2027-01-11 or " <>
+          "2027-01-11T00:00:00Z). There is NO grace: every token with `write` but " <>
+          "not `publish` is draft-only from now on."
+      )
+    end
+
+    :ok
+  end
+
+  @doc """
+  `perms` plus `publish` when `minter` may publish in `workspace_id` in its own
+  right, for a mint whose token acts for its minter (the Studio chat loopback).
+
+  A token minter needs `publish` or `admin`; a `write`-only one in its grace
+  hands on nothing, since the token it mints sits in the same grace. A user
+  minter needs no token permission. Either is refused in a draft-only seat.
+  """
+  @spec with_minter_publish([String.t()], term(), term()) :: [String.t()]
+  def with_minter_publish(perms, minter, workspace_id) when is_list(perms) do
+    if minter_publishes?(minter, workspace_id), do: perms ++ ["publish"], else: perms
+  end
+
+  defp minter_publishes?(%ApiToken{} = token, workspace_id) do
+    ctx = CallerContext.from_token(token)
+    context_verdict(ctx) == :granted and not TenancyAuth.publish_refused?(ctx, workspace_id)
+  end
+
+  defp minter_publishes?(%Barkpark.Accounts.User{id: uid}, workspace_id) when is_binary(uid) do
+    ctx = CallerContext.from_user(uid, load_grants: false)
+    not TenancyAuth.publish_refused?(ctx, workspace_id)
+  end
+
+  defp minter_publishes?(_minter, _workspace_id), do: false
+
+  @doc """
   The verdict for a token's `permissions` and the time it was minted.
 
   `minted_at` nil means the row could not be read (a context built in code
@@ -92,7 +143,7 @@ defmodule Barkpark.Auth.PublishPermission do
   mint time only when the permissions alone cannot decide.
   """
   @spec context_verdict(term()) :: verdict()
-  def context_verdict(%Barkpark.Content.CallerContext{
+  def context_verdict(%CallerContext{
         principal_type: :api_token,
         token_id: id,
         roles: perms

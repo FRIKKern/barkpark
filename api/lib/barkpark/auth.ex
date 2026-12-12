@@ -1063,7 +1063,7 @@ defmodule Barkpark.Auth do
   defp owner_may_rotate(_old, _actor), do: {:error, :owner_only}
 
   defp within_ceiling(%ApiToken{} = old, seats, %ApiToken{} = actor) do
-    perms_ok? = Enum.all?(old.permissions || [], &(&1 in (actor.permissions || [])))
+    perms_ok? = Enum.all?(old.permissions || [], &Barkpark.Auth.MintCap.holds?(actor, &1))
 
     workspaces =
       [old.workspace_id | Enum.map(seats, & &1.workspace_id)]
@@ -2438,7 +2438,8 @@ defmodule Barkpark.Auth do
   # `/v1/chat` (herd-s4). The mint is workspace-bound (below), so
   # `RequireChatAccess` resolves it to `{:workspace, ws}` — fail-closed tenant
   # inheritance by construction, never instance-global. NEVER `share-edit-*`
-  # (opaque share perms), NEVER `admin`, NEVER caller-supplied.
+  # (opaque share perms), NEVER `admin`, NEVER caller-supplied. `publish` rides
+  # along only when the minter holds it there (gh-36046).
   @claude_session_permissions ~w(read write chat)
   @claude_session_token_prefix "bpcs_"
 
@@ -2502,9 +2503,8 @@ defmodule Barkpark.Auth do
         label: "claude-session #{session_id}",
         dataset: dataset,
         dataset_bound: dataset_bound,
-        # NON-OVERRIDABLE curated permissions — a caller can never inject
-        # "admin" (or anything else) here.
-        permissions: @claude_session_permissions,
+        # NON-OVERRIDABLE curated permissions: a caller never injects "admin".
+        permissions: claude_session_permissions(minter, ws_id),
         workspace_id: ws_id,
         expires_at: DateTime.add(now, clamp_claude_session_ttl(opts[:ttl]))
       }
@@ -2516,6 +2516,9 @@ defmodule Barkpark.Auth do
   end
 
   def create_claude_session_token(_minter, _session_id, _opts), do: {:error, :invalid_args}
+
+  defp claude_session_permissions(m, ws),
+    do: Barkpark.Auth.PublishPermission.with_minter_publish(@claude_session_permissions, m, ws)
 
   defp minter_workspace_id(%ApiToken{workspace_id: ws_id}), do: ws_id
   defp minter_workspace_id(_), do: nil
