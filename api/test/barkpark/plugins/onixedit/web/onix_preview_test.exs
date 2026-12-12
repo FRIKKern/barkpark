@@ -1,6 +1,6 @@
-defmodule BarkparkWeb.Components.OnixPreviewTest do
+defmodule Barkpark.Plugins.OnixEdit.Web.OnixPreviewTest do
   @moduledoc """
-  Smoke coverage for `BarkparkWeb.Components.OnixPreview` — the
+  Smoke coverage for `Barkpark.Plugins.OnixEdit.Web.OnixPreview` — the
   side-pane ONIX 3.0 XML preview wired into StudioLive's book editor.
   Pins the visual contract (root class, test id, error badge, empty
   state) so future renderer edits don't silently break the pane.
@@ -10,7 +10,7 @@ defmodule BarkparkWeb.Components.OnixPreviewTest do
 
   import Phoenix.LiveViewTest
 
-  alias BarkparkWeb.Components.OnixPreview
+  alias Barkpark.Plugins.OnixEdit.Web.OnixPreview
 
   describe "onix_preview/1" do
     test "renders empty state when xml and error are both nil" do

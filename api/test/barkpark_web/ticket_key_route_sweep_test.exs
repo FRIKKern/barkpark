@@ -141,6 +141,8 @@ defmodule BarkparkWeb.TicketKeyRouteSweepTest do
     end
   end
 
+  # Plugins-off: the 403 comes from the Tickets plugin's `verify_ticket_key/1`; it is off.
+  @tag :requires_plugins
   test "a PAUSED key is a distinguishable 403 at the RequireTicketKey gate",
        %{key: key, raw: raw, workspace: ws} do
     {:ok, _} = Keys.pause(key.id, ws.id)

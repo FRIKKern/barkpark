@@ -523,6 +523,10 @@ defmodule BarkparkWeb.SearchController do
   member token works. Oban-unique per scope, so spamming collapses to one
   rebuild. Returns immediately with the enqueued job id — the live node's
   `:indx` queue runs the rebuild (~30s) and atomically swaps the dataset.
+
+  It reaches Indx through the `"indx"` search engine's `reindex/2`
+  (`Barkpark.Search.Retrievers.reindex/3`), never by module name. With the Indx
+  plugin off there is no such engine, and the route answers 404.
   """
   def reindex(conn, %{"dataset" => dataset} = params) do
     types =
@@ -533,9 +537,12 @@ defmodule BarkparkWeb.SearchController do
 
     opts = [types: types, perspective: :published] ++ scope_opts(conn)
 
-    case Barkpark.Plugins.Indx.IndexerWorker.enqueue(dataset, opts) do
+    case Barkpark.Search.Retrievers.reindex("indx", dataset, opts) do
       {:ok, job} ->
         json(conn, %{ok: true, scope: dataset, jobId: job.id, types: types})
+
+      {:error, :not_found} ->
+        error_json(conn, {:error, :not_found})
 
       {:error, reason} ->
         # Never leak the enqueue internals (inspect(reason)) or an unregistered

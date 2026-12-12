@@ -253,7 +253,7 @@ msgstr ""
 msgid "Open it in %{workspace}"
 msgstr ""
 
-#: lib/barkpark_web/components/onix_preview.ex:53
+#: lib/barkpark_web/components/content_preview.ex:45
 #: lib/barkpark_web/live/studio/studio_live/doc_actions.ex:486
 #: lib/barkpark_web/studio_locale.ex:269
 #, elixir-autogen, elixir-format
@@ -12415,22 +12415,22 @@ msgstr ""
 msgid "max"
 msgstr ""
 
-#: lib/barkpark_web/components/onix_preview.ex:60
+#: lib/barkpark_web/components/content_preview.ex:52
 #, elixir-autogen, elixir-format
 msgid "Start editing to see preview"
 msgstr ""
 
-#: lib/barkpark_web/components/onix_preview.ex:81
+#: lib/barkpark/plugins/onixedit/web/onix_preview.ex:24
 #, elixir-autogen, elixir-format
 msgid "ONIX 3.0 preview"
 msgstr ""
 
-#: lib/barkpark_web/components/onix_preview.ex:82
+#: lib/barkpark/plugins/onixedit/web/onix_preview.ex:25
 #, elixir-autogen, elixir-format
 msgid "export failed"
 msgstr ""
 
-#: lib/barkpark_web/components/onix_preview.ex:89
+#: lib/barkpark/plugins/onixedit/web/onix_preview.ex:32
 #, elixir-autogen, elixir-format
 msgid "Start editing to see ONIX"
 msgstr ""
@@ -12461,8 +12461,8 @@ msgid_plural "%{count} warnings"
 msgstr[0] ""
 msgstr[1] ""
 
-#: lib/barkpark_web/components/onix_preview.ex:55
-#: lib/barkpark_web/components/onix_preview.ex:84
+#: lib/barkpark_web/components/content_preview.ex:47
+#: lib/barkpark/plugins/onixedit/web/onix_preview.ex:27
 #, elixir-autogen, elixir-format
 msgid "1 byte"
 msgid_plural "%{count} bytes"

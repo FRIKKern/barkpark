@@ -212,6 +212,8 @@ defmodule Barkpark.Plugins.Indx.RetrieverDropsEngineFacetsTest do
     %{dataset: dataset, index_key: index_key, scope_opts: scope_opts, ws_a: ws_a, ws_b: ws_b}
   end
 
+  # Plugins-off: the Indx plugin declares the "indx" engine; with it off there is none.
+  @tag :requires_plugins
   test ~s|the Indx retriever is actually the registered "indx" engine in this env| do
     # If Indx were unregistered in the test config, `Retrievers.resolve/1` would
     # hand back the Postgres retriever and the guard below would be measuring

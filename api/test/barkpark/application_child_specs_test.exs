@@ -55,7 +55,6 @@ defmodule Barkpark.ApplicationChildSpecsTest do
     ks = keys(specs([]))
 
     assert Barkpark.Plugins.Supervisor in ks
-    assert Barkpark.Plugins.Indx.Supervisor in ks
     assert Barkpark.Plugins.Sheets.Supervisor in ks
     assert Barkpark.Capability.Supervisor in ks
 
@@ -65,6 +64,10 @@ defmodule Barkpark.ApplicationChildSpecsTest do
 
     # The formerly-flat leaves are now NESTED (owned by the tier supervisors),
     # not direct children of Barkpark.Supervisor.
+    # Indx's tier is a plugin child since its manifest (step 2.2c): it starts
+    # under Barkpark.Plugins.Supervisor, and only while the plugin is on.
+    refute Barkpark.Plugins.Indx.Supervisor in ks
+    assert Barkpark.Plugins.Indx.register_workers(%{}) == [Barkpark.Plugins.Indx.Supervisor]
     refute Barkpark.Plugins.Indx.Auth in ks
     refute Barkpark.Plugins.Indx.Monitor in ks
     refute Barkpark.Plugins.Indx.Recovery in ks
@@ -87,8 +90,9 @@ defmodule Barkpark.ApplicationChildSpecsTest do
     assert index(specs, Barkpark.Plugins.Registry) < index(specs, Barkpark.SchemaBootstrap)
     assert index(specs, Barkpark.SchemaBootstrap) < index(specs, Oban)
 
-    # Indx subsystem before Oban (its :indx queue jobs call Auth.token/0).
-    assert index(specs, Barkpark.Plugins.Indx.Supervisor) < index(specs, Oban)
+    # The plugin tier (Indx's Auth/Monitor/Recovery among it) before Oban: the
+    # :indx queue's jobs call Auth.token/0.
+    assert index(specs, Barkpark.Plugins.Supervisor) < index(specs, Oban)
 
     # PubSub before the Sheets/Capability tiers and the Endpoint.
     assert index(specs, Phoenix.PubSub) < index(specs, Barkpark.Plugins.Sheets.Supervisor)

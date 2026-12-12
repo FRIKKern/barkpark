@@ -108,7 +108,7 @@ defmodule Barkpark.Config.RuntimePluginsKillSwitchLogTest do
   test "an explicit whitelist configures it and logs no kill-switch line" do
     {plugins, log} = boot("tasks,media")
 
-    assert plugins == ["tasks", "media"]
+    assert plugins == ["tasks", "media", "indx"]
     refute log =~ ~r/kill switch/i
   end
 end

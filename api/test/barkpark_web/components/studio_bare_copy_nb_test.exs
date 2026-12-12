@@ -9,7 +9,7 @@ defmodule BarkparkWeb.Components.StudioBareCopyNbTest do
 
   import Phoenix.LiveViewTest
 
-  alias BarkparkWeb.Components.OnixPreview
+  alias BarkparkWeb.Components.ContentPreview
   alias BarkparkWeb.StudioComponents.Editor
 
   defp banner(violations),
@@ -45,7 +45,7 @@ defmodule BarkparkWeb.Components.StudioBareCopyNbTest do
   test "the content preview speaks Norwegian, empty and filled" do
     empty =
       nb(fn ->
-        render_component(&OnixPreview.content_preview/1, %{rendered: nil, type: "book"})
+        render_component(&ContentPreview.content_preview/1, %{rendered: nil, type: "book"})
       end)
 
     assert empty =~ "Forhåndsvisning"
@@ -53,7 +53,7 @@ defmodule BarkparkWeb.Components.StudioBareCopyNbTest do
 
     filled =
       nb(fn ->
-        render_component(&OnixPreview.content_preview/1, %{rendered: "abc", type: "book"})
+        render_component(&ContentPreview.content_preview/1, %{rendered: "abc", type: "book"})
       end)
 
     assert filled =~ "3 byte"
@@ -61,7 +61,7 @@ defmodule BarkparkWeb.Components.StudioBareCopyNbTest do
 
     named =
       nb(fn ->
-        render_component(&OnixPreview.content_preview/1, %{
+        render_component(&ContentPreview.content_preview/1, %{
           rendered: nil,
           type: "book",
           title: "ONIX"

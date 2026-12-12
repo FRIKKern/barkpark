@@ -272,7 +272,16 @@ defmodule Barkpark.SupervisionIsolationTest do
         supervisor_behaviour?(mod)
     end)
     |> Enum.map(fn %{start: {mod, _, _}} -> mod end)
+    |> Kernel.++(plugin_tier_supervisors())
     |> Enum.uniq()
+  end
+
+  # Wrapping tiers a plugin contributes through `register_workers/1`: they
+  # start under `Barkpark.Plugins.Supervisor`, not in the static list. Indx's
+  # moved there with its manifest (step 2.2c).
+  defp plugin_tier_supervisors do
+    Barkpark.Plugins.Indx.register_workers(%{})
+    |> Enum.filter(&(is_atom(&1) and supervisor_behaviour?(&1)))
   end
 
   defp barkpark_module?(mod) do

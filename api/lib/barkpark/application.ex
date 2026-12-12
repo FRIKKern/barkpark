@@ -137,9 +137,20 @@ defmodule Barkpark.Application do
     # contributes, `merge_plugin_crontab/2` returns the base config
     # unchanged (dormant — the Tasks TTL/Compactor crontab in config.exs
     # is the only source of cron entries today).
+    #
+    # Queues the same way: a plugin's workers run on the queues its
+    # `oban_queues/0` names, so a queue exists only while its plugin is on.
     base_oban = Application.fetch_env!(:barkpark, Oban)
     plugin_crontab = Barkpark.Plugins.Registry.collect_oban_crontab()
-    oban_config = merge_plugin_crontab(base_oban, plugin_crontab)
+
+    oban_config =
+      base_oban
+      |> merge_plugin_crontab(plugin_crontab)
+      |> merge_plugin_queues(Barkpark.Plugins.Registry.collect_oban_queues())
+
+    # Search engines a plugin serves (`search_retrievers/0`), under any
+    # explicit `config :barkpark, :search_retrievers` entry.
+    install_search_retrievers()
 
     # One-way PULL sync (Barkpark.Sync). DORMANT by default: when no sync
     # source is configured (`BARKPARK_SYNC_*` env unset), enabled?/0 is false
@@ -319,8 +330,8 @@ defmodule Barkpark.Application do
   anymore — they are wrapped in intermediate supervisors, each in the SAME slot
   the flat children used to occupy, so global boot ORDER is preserved verbatim:
 
-    * `Barkpark.Plugins.Supervisor` wraps `plugin_children` (was folded in flat).
-    * `Barkpark.Plugins.Indx.Supervisor` wraps Auth/Monitor/Recovery.
+    * `Barkpark.Plugins.Supervisor` wraps `plugin_children` (was folded in flat),
+      Indx's Auth/Monitor/Recovery among them.
     * `Barkpark.Plugins.Sheets.Supervisor` wraps the sheets session registry/
       supervisor/replay-ring.
     * `Barkpark.Capability.Supervisor` starts the capability-gated subsystems
@@ -328,8 +339,8 @@ defmodule Barkpark.Application do
 
   Ordering invariants held: Repo before everything that queries it; Registry
   before plugin workers; SchemaBootstrap after Repo+Registry and BEFORE Oban;
-  Indx (Auth→Recovery) before Oban; PubSub before the Sheets/Capability tiers
-  and the Endpoint; Endpoint last.
+  plugin workers (Indx Auth→Recovery among them) before Oban; PubSub before
+  the Sheets/Capability tiers and the Endpoint; Endpoint last.
   """
   @spec child_specs(list(), keyword(), list(), list()) :: [
           Supervisor.child_spec() | {module(), term()} | module()
@@ -547,13 +558,6 @@ defmodule Barkpark.Application do
     ] ++
       write_admission_children() ++
       [
-        # VOLATILE Indx retriever-seam subsystem (was Auth/Monitor/Recovery flat).
-        # Indx is NOT a registered plugin, so these are declared statically. Now
-        # wrapped so an Indx crash-loop degrades (engine=indx falls back to
-        # Postgres) instead of escalating to a whole-app shutdown. Same slot →
-        # still starts after SchemaBootstrap and BEFORE Oban (whose :indx queue
-        # jobs call Auth.token/0); internal order Auth→Monitor→Recovery preserved.
-        Barkpark.Plugins.Indx.Supervisor,
         {Oban, oban_config},
         {DNSCluster, query: Application.get_env(:barkpark, :dns_cluster_query) || :ignore},
         {Phoenix.PubSub, name: Barkpark.PubSub},
@@ -708,6 +712,33 @@ defmodule Barkpark.Application do
       end
 
     Keyword.put(oban_config, :plugins, merged_plugins)
+  end
+
+  # Adds plugin-declared queues to the host's Oban `:queues`. A queue the host
+  # config already names keeps the host's number. `queues: false` (an inert
+  # Oban) stays false. Empty contribution → config unchanged.
+  @doc false
+  @spec merge_plugin_queues(keyword(), [{atom(), pos_integer()}]) :: keyword()
+  def merge_plugin_queues(oban_config, []), do: oban_config
+
+  def merge_plugin_queues(oban_config, plugin_queues) when is_list(plugin_queues) do
+    case Keyword.get(oban_config, :queues, []) do
+      base when is_list(base) ->
+        added = Enum.reject(plugin_queues, fn {name, _} -> Keyword.has_key?(base, name) end)
+        Keyword.put(oban_config, :queues, base ++ added)
+
+      _inert ->
+        oban_config
+    end
+  end
+
+  # Plugin search engines go UNDER an explicit `:search_retrievers` entry, so an
+  # operator (or a test) that wired an engine keeps it. They are installed
+  # beside that config, not into it, so a restart with the plugin off drops them.
+  defp install_search_retrievers do
+    Barkpark.Search.Retrievers.install_declared(
+      Barkpark.Plugins.Registry.collect_search_retrievers()
+    )
   end
 
   # Installs the plugin edge-extractor fan-out into the key
