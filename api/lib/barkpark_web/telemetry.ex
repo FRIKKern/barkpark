@@ -134,6 +134,22 @@ defmodule BarkparkWeb.Telemetry do
         description:
           "Batch-mutate (apply_mutations) latency — p95 via histogram_quantile; tag :workspace_id."
       ),
+      # Q: "do mutate batches deadlock in production, and do retries save
+      # them?" — Content.Mutations re-runs a batch Postgres aborted with 40P01
+      # (at most three attempts). One count per retry, tagged by the attempt
+      # that lost (1 or 2), and one per batch that gave up, tagged :reason
+      # (attempts | outer_transaction). Bounded tags only; the workspace and
+      # dataset go to the warning log line, not to Prometheus labels.
+      counter("barkpark.mutate.deadlock_retry.count",
+        tags: [:attempt],
+        description:
+          "Mutate batches re-run after a 40P01 deadlock; tag :attempt = the attempt that lost."
+      ),
+      counter("barkpark.mutate.deadlock_exhausted.count",
+        tags: [:reason],
+        description:
+          "Mutate batches that lost a 40P01 deadlock and were not re-run; tag :reason = attempts | outer_transaction."
+      ),
       # Q: "what is p95 of a search?" — the READ path (QueryPipeline.search/4, the
       # single choke point every documents+media search funnels through) had ZERO
       # timing: it computed `ms` locally for the response body but fired no
