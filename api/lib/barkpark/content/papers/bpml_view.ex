@@ -28,7 +28,8 @@ defmodule Barkpark.Content.Papers.BpmlView do
   alias Barkpark.Content.{CallerContext, Document, Envelope}
   alias Barkpark.Content.Papers.Hollow
   alias Barkpark.PortableDoc.{BlockIds, Bpml, Projection}
-  alias Barkpark.PortableDoc.Bpml.{CalloutBody, Diff, ListItems, PrintMark, WriteWall}
+  alias Barkpark.PortableDoc.Bpml.{CalloutBody, Diff, ListItems, PrintMark, SectionLayout}
+  alias Barkpark.PortableDoc.Bpml.WriteWall
 
   # A block holding a form a fingerprint-less push may not change: only a bp
   # that sends its pull's fingerprint back can change it.
@@ -176,7 +177,9 @@ defmodule Barkpark.Content.Papers.BpmlView do
   `Bpml.WriteWall` refuses, before that, a copy pulled from another view (its
   `bpmlView` fingerprint, 412) and a hidden label field it sets (422
   `bpml_unshown`), and after it, an id pushed twice (422 `bpml`) and blocks
-  that change what the pull did not show (422 `bpml_unshown`). Between the
+  that change what the pull did not show (422 `bpml_unshown`), then an
+  edited place layout that breaks seam 1 in a new way (422 `bpml`,
+  `Bpml.SectionLayout.check/2`, the arrangement verbs' gate). Between the
   two, a list item id pushed twice in one block is refused (422 `bpml`,
   `Bpml.ListItems.check_ids/2`), and a list item with an id gets back what
   BPML cannot spell (`Bpml.ListItems.carry/2`).
@@ -200,6 +203,7 @@ defmodule Barkpark.Content.Papers.BpmlView do
          :ok <- ListItems.check_ids(pushed, stored),
          pushed = ListItems.carry(pushed, stored),
          {:ok, target} <- wall(paper, {stored, shown, fields}, pulled, pushed, copy),
+         :ok <- SectionLayout.check(stored, target),
          {:ok, _blocks, ops} <- Diff.derive_target(stored, target) do
       {:ok, ops, notes}
     else

@@ -11,7 +11,7 @@ defmodule Barkpark.PortableDoc.Bpml.Printer do
   lossy `""`. Callers turn that into an honest 422.
   """
 
-  alias Barkpark.PortableDoc.Bpml.{ListItems, PrintMark, Unwritable}
+  alias Barkpark.PortableDoc.Bpml.{ListItems, PrintMark, SectionLayout, Unwritable}
   alias Barkpark.PortableDoc.Bpml.UnprintableError
 
   @indent "  "
@@ -285,9 +285,24 @@ defmodule Barkpark.PortableDoc.Bpml.Printer do
     wrap("table", table_attrs, cols ++ head ++ rows, d)
   end
 
+  # A section's `layout` prints as its first child, `<layout>` (`SectionLayout`),
+  # when it reads back as the same value; otherwise it is left out, as it was
+  # before the element, and `Bpml.WriteWall` keeps the section as stored.
   defp block(%{"type" => "section"} = b, d) do
+    layout =
+      case SectionLayout.tree(b["layout"]) do
+        nil -> []
+        tree -> [element(tree, d + 1)]
+      end
+
     children = Enum.map(alias_get(b, ["blocks", "children"]) || [], &block(&1, d + 1))
-    wrap("section", attr_str(drop_nonscalar_variant(b), ["id", "title", "variant"]), children, d)
+
+    wrap(
+      "section",
+      attr_str(drop_nonscalar_variant(b), ["id", "title", "variant"]),
+      layout ++ children,
+      d
+    )
   end
 
   # The divider is a self-closing leaf — the kernel's one rule (<hr/>). Web
@@ -1029,6 +1044,12 @@ defmodule Barkpark.PortableDoc.Bpml.Printer do
     do:
       pad(d) <>
         "<#{tag}#{attr_str(b, attrs)}>#{inline(alias_get(b, ["content", "text"]) || [])}</#{tag}>"
+
+  # An element of attributes and child elements only (`SectionLayout.tree/1`).
+  defp element({tag, attrs, children, _line}, d) do
+    attrs = Enum.map_join(attrs, "", fn {k, v} -> ~s( #{k}="#{esc_attr(v)}") end)
+    wrap(tag, attrs, Enum.map(children, &element(&1, d + 1)), d)
+  end
 
   defp wrap(tag, attrs, [], d), do: pad(d) <> "<#{tag}#{attrs}/>"
 

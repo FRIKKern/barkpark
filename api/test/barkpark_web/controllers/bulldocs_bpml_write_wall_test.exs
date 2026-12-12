@@ -507,4 +507,111 @@ defmodule BarkparkWeb.BulldocsBpmlWriteWallTest do
     assert error["message"] =~ "stored paper"
     assert stored_blocks(slug) == [a, b]
   end
+
+  # ── a laid-out section (Bpml.SectionLayout) ────────────────────────────────
+
+  # The place goldens' text-only scenes; the five with an image do not print.
+  defp place_golden(name) do
+    Mix.Tasks.Barkpark.PortableDoc.GenPdParity.Pack.dir()
+    |> Path.join("place/#{name}.json")
+    |> File.read!()
+    |> Jason.decode!()
+    |> Map.fetch!("blocks")
+  end
+
+  test "a text edit inside a laid-out section lands, and the section keeps its layout" do
+    [%{"layout" => layout} = section] = blocks = place_golden("08-relations")
+    slug = slug("layout-text")
+    paper!(slug, blocks)
+
+    {bpml, rev} = pull(slug)
+    assert bpml =~ ~s(<relation rel="align" blocks="pebble-light,pebble-dark" edge="top"/>)
+
+    edited =
+      String.replace(bpml, "Pale stones have dotted bands.", "Pale stones have ringed bands.")
+
+    json_response(sync(slug, edited, rev), 200)
+
+    assert [stored] = stored_blocks(slug)
+    assert stored["layout"] == layout
+    assert Map.delete(stored, "blocks") == Map.delete(section, "blocks")
+
+    assert Enum.map(stored["blocks"], &get_in(&1, ["content", Access.at(0), "value"])) ==
+             [nil, "Pale stones have ringed bands.", "Dark stones have smooth edges."]
+  end
+
+  test "a layout edit lands as written" do
+    blocks = place_golden("07-derived")
+    slug = slug("layout-edit")
+    paper!(slug, blocks)
+
+    {bpml, rev} = pull(slug)
+    from = ~s(<frame name="compact" cols="4"/>)
+    assert bpml =~ from
+
+    pinned = """
+    <frame name="compact" cols="4">
+          <pin by="editor" reason="Heading above the copy."/>
+          <places>
+            <place id="kiln-heading" area="1,1,2,5" z="0"/>
+            <place id="kiln-copy" area="2,1,4,5" z="0"/>
+          </places>
+        </frame>
+    """
+
+    json_response(sync(slug, String.replace(bpml, from, String.trim_trailing(pinned)), rev), 200)
+
+    assert [%{"layout" => %{"frames" => %{"compact" => compact}}}] = stored_blocks(slug)
+
+    assert compact == %{
+             "cols" => 4,
+             "pin" => %{"by" => "editor", "reason" => "Heading above the copy."},
+             "places" => %{
+               "kiln-heading" => %{"area" => [1, 1, 2, 5], "z" => 0},
+               "kiln-copy" => %{"area" => [2, 1, 4, 5], "z" => 0}
+             }
+           }
+  end
+
+  test "a layout edit that breaks seam 1 is refused with the place verb's words" do
+    blocks = place_golden("07-derived")
+    slug = slug("layout-seam1")
+    paper!(slug, blocks)
+
+    {bpml, rev} = pull(slug)
+    edited = String.replace(bpml, ~s(area="2,1,4,13"), ~s(area="2,1,4,14"))
+    refute edited == bpml
+
+    error = json_response(sync(slug, edited, rev), 422)["error"]
+    assert error["code"] == "bpml"
+    assert error["message"] =~ ~s(section "derived")
+    assert error["message"] =~ "colEnd 14 is past the last line 13"
+    assert stored_blocks(slug) == blocks
+  end
+
+  # The boundary moved: before `<layout>`, every edit inside a laid-out section
+  # was refused here at `blocks[0].layout`. Now only a layout BPML cannot spell is.
+  test "an edit inside a section whose layout BPML cannot spell is refused at the layout" do
+    [section] = place_golden("07-derived")
+    blocks = [put_in(section, ["layout", "bleed"], true)]
+    slug = slug("layout-unshown")
+    paper!(slug, blocks)
+
+    {bpml, rev} = pull(slug)
+    refute bpml =~ "<layout"
+
+    sync(slug, String.replace(bpml, "Two clay tiles", "Three clay tiles"), rev)
+    |> refused!(~s(block "derived"))
+    |> at_path!("blocks[0].layout")
+
+    assert stored_blocks(slug) == blocks
+  end
+
+  test "a laid-out section holding an image still does not pull" do
+    slug = slug("layout-image")
+    paper!(slug, place_golden("06-pinned"))
+
+    resp = get(scoped_conn(), "/papers/#{slug}/source", %{"format" => "bpml"})
+    assert json_response(resp, 422)["error"]["message"] =~ ~s("image")
+  end
 end
