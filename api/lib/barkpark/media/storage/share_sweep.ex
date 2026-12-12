@@ -241,10 +241,11 @@ defmodule Barkpark.Media.Storage.ShareSweep do
                dataset,
                [for_update: true] ++ opts
              ),
-           %{"token" => token} = link when is_binary(token) <- (draft.content || %{})["shareLink"],
+           %{"token" => token} = link when is_binary(token) <-
+             (draft.content || %{})["shareLink"],
            true <- Share.link_active?(link),
            true <- held_at_unpublish?(draft, id, token) do
-        turn_off(draft, link)
+        turn_off_draft(draft)
       else
         _ -> :skipped
       end
@@ -252,13 +253,24 @@ defmodule Barkpark.Media.Storage.ShareSweep do
   end
 
   # TODO(#36607): call `CollectionShare.turn_off_at_unpublish/1` once it is on
-  # main. This is the same write: `enabled` off, a new rev, nothing else.
-  defp turn_off(%Document{} = draft, link) do
-    content = Map.put(draft.content, "shareLink", Map.put(link, "enabled", false))
+  # main. This is the same write with the same guard: `enabled` off, a new rev,
+  # nothing else, and only on a `drafts.<id>` row.
+  #
+  # It writes with `Document.changeset/2`, outside `LiveWriteGate`, so a
+  # published row is refused before any write (`live_write_gate_census_test.exs`
+  # classifies this module `:drafts_only`).
+  @doc false
+  def turn_off_draft(%Document{doc_id: id, content: %{"shareLink" => link}} = draft)
+      when is_map(link) do
+    if DraftId.draft?(id) do
+      content = Map.put(draft.content, "shareLink", Map.put(link, "enabled", false))
 
-    draft
-    |> Document.changeset(%{"content" => content, "rev" => Writer.generate_rev()})
-    |> Repo.update()
+      draft
+      |> Document.changeset(%{"content" => content, "rev" => Writer.generate_rev()})
+      |> Repo.update()
+    else
+      {:error, :not_a_draft}
+    end
   end
 
   # An unpublish revision of this folder carries the token: the link was on the

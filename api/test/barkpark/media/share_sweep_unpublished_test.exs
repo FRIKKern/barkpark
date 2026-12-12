@@ -142,6 +142,24 @@ defmodule Barkpark.Media.Storage.ShareSweepUnpublishedTest do
   end
 
   # The test repo is already running, so the one-shot boot is a no-op.
+  # The turn-off writes outside LiveWriteGate, so it may only ever touch a draft
+  # row: handed the published folder, it refuses and writes nothing.
+  test "the turn-off refuses a published row and leaves its link on",
+       %{ds: ds, ws: ws, scope: scope} do
+    published!(ds, scope, "live")
+    assert {:ok, %{token: token}} = Share.create("live", ds, scope)
+    {:ok, published} = Content.get_document("live", @type_name, ds, scope)
+    assert %{"enabled" => true} = published.content["shareLink"]
+
+    assert {:error, :not_a_draft} = ShareSweep.turn_off_draft(published)
+
+    assert {:ok, after_} = Content.get_document("live", @type_name, ds, scope)
+    assert after_.rev == published.rev
+    assert after_.content == published.content
+    assert link("live", ds, ws.id)["enabled"] == true
+    assert {:ok, %{doc_id: "live"}} = Share.resolve(token, ds)
+  end
+
   defp release_sweep(opts), do: Release.media_share_sweep([boot: fn -> :ok end] ++ opts)
 
   defp share_get(ds, token), do: scoped_conn() |> get("/v1/media/#{ds}/share/#{token}")
