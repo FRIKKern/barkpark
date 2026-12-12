@@ -1,0 +1,48 @@
+/* Empty state: what a view shows when it holds nothing: a large pixel glyph (4px a stitch), one short line, and an
+   optional action, the button part's (the main one is the solid ink button). It sits on the surface it is put on,
+   inside a --ui-border edge, its line and glyph in the sheet's muted words, which read at 4.5:1 on every surface.
+   Two more states (data-state): loading, whose open arc turns in quarter steps with the shared bark-spin (and stands
+   still under reduced motion, base.css), role="status" and aria-busy; and error, a heavy "!" in --bark-danger-text
+   with a dashed edge in the same colour, so it is told by its shape as well as its colour, role="alert", its line in
+   --ui-foreground. */
+
+[data-slot="empty-state"] {
+  --bark-empty-edge: var(--ui-border);
+  --bark-empty-mark: var(--ui-muted-foreground);
+  --bark-empty-fg: var(--ui-muted-foreground);
+  --bark-empty-text: 0.875rem;
+
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: calc(var(--ui-spacing) * 3);
+  width: 100%;
+  padding: calc(var(--ui-spacing) * 8) calc(var(--ui-spacing) * 4);
+  border: 1px solid var(--bark-empty-edge);
+  color: var(--bark-empty-fg);
+  font-size: var(--bark-empty-text);
+  line-height: 1.4;
+  text-align: center;
+
+  &[data-state="error"] {
+    --bark-empty-edge: var(--bark-danger-text);
+    --bark-empty-mark: var(--bark-danger-text);
+    --bark-empty-fg: var(--ui-foreground);
+    border-style: dashed;
+  }
+}
+
+[data-slot="empty-state-glyph"] {
+  display: block;
+  color: var(--bark-empty-mark);
+}
+
+[data-state="loading"] [data-slot="empty-state-glyph"] {
+  animation: bark-spin 1.2s steps(4, end) infinite;
+}
+
+[data-slot="empty-state-text"] {
+  margin: 0;
+  max-width: 32rem;
+  overflow-wrap: anywhere;
+}

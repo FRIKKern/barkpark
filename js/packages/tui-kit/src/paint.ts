@@ -341,18 +341,24 @@ export function ringAround(r: Rect) {
   }
 }
 
-/** A panel that is not a knit box (a list, a dialog): UI SDK's radius, drawn as light arcs, filled. */
-export function panel(r: Rect, edge: string, bg: string) {
+/**
+ * A panel that is not a knit box (a list, a dialog, a message box): UI SDK's radius, drawn as light
+ * arcs, filled. Dashed (┄ ┆) where the web draws a dashed border, so an error is told by its edge's
+ * shape as well as its colour.
+ */
+export function panel(r: Rect, edge: string, bg: string, dashed = false) {
   if (r.columns < 2 || r.rows < 2) return
   guardWhole(r, 'panel')
   const s = { fg: edge, bg }
-  put(r.x, r.y, `╭${'─'.repeat(r.columns - 2)}╮`, s)
+  const run = dashed ? '┄' : '─'
+  const side = dashed ? '┆' : '│'
+  put(r.x, r.y, `╭${run.repeat(r.columns - 2)}╮`, s)
   for (let y = r.y + 1; y < r.y + r.rows - 1; y++) {
-    put(r.x, y, '│', s)
+    put(r.x, y, side, s)
     fill({ x: r.x + 1, y, columns: r.columns - 2, rows: 1 }, bg)
-    put(r.x + r.columns - 1, y, '│', s)
+    put(r.x + r.columns - 1, y, side, s)
   }
-  put(r.x, r.y + r.rows - 1, `╰${'─'.repeat(r.columns - 2)}╯`, s)
+  put(r.x, r.y + r.rows - 1, `╰${run.repeat(r.columns - 2)}╯`, s)
 }
 
 /** A shadow under an overlay: one cell of the ground darkened, right and below, as --ui-shadow lifts it. */

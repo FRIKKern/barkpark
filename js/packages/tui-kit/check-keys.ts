@@ -1,6 +1,11 @@
 // Each part pressed by real keys, as BarkUI's press.mjs presses it: Tab to the control, the keys a
 // person uses, and what the screen must then show. A script returns null when it held, or why not.
 import type { createTestApp } from 'tui'
+import { BADGE_GLYPHS, type BadgeTone } from './src/parts/status-badge.ts'
+import { EMPTY_GLYPHS } from './src/parts/empty-state.ts'
+import { MESSAGE_GLYPHS, type MessageTone } from './src/parts/message-box.ts'
+import { palette } from './src/theme.ts'
+import { get } from './showroom/store.ts'
 
 type App = ReturnType<typeof createTestApp>
 type Sees = (text: string) => boolean
@@ -16,6 +21,65 @@ export function tabTo(app: App, prefix: string, most = 40) {
 }
 
 const SPIN = /[◐◓◑◒]/
+
+/**
+ * Every Tab stop on the stage, in order: from the parts list (the web check's heading) Tab by Tab
+ * until the focus is back on the list. An empty list is a stage that holds no Tab stop.
+ */
+export function stops(app: App, most = 40) {
+  if (!tabTo(app, 'nav/')) return ['(Tab never reached the parts list)']
+  const out: string[] = []
+  for (let i = 0; i < most; i++) {
+    app.press('tab')
+    if (app.focused().startsWith('nav/')) return out
+    out.push(app.focused())
+  }
+  return [...out, '(Tab never came back to the parts list)']
+}
+
+/** Where `words` are, from the top of the page down until they show; null when they never do. */
+function seek(app: App, words: string) {
+  const seen = app.find(words)
+  if (seen) return seen
+  for (let i = 0; i < 12; i++) app.press('pageup')
+  for (let i = 0; i < 12; i++) {
+    const at = app.find(words)
+    if (at) return at
+    app.press('pagedown')
+  }
+  return null
+}
+
+/** The first drawn cell left of `words` on their row, past `skip` cells: an edge, a glyph. */
+function leftOf(app: App, words: string, skip = 0) {
+  const at = seek(app, words)
+  if (!at) return null
+  let seen = 0
+  for (let x = at.x - 1; x >= 0; x--) {
+    const t = app.cell(x, at.y).text
+    if (t.trim() && seen++ >= skip) return t
+  }
+  return ''
+}
+
+/** Whether the focus ring (the heavy silhouette) is drawn round the control that holds `words`. */
+function ringed(app: App, words: string) {
+  const at = app.find(words)
+  if (!at) return false
+  for (const y of [at.y - 1, at.y + 1])
+    for (let x = at.x; x < at.x + words.length; x++) if (app.cell(x, y).text === '━') return true
+  return false
+}
+
+/** The presses a page logged, by id (the web check's click log). */
+const clicks = (part: string) => get<string[]>(`${part}-clicks`, []).join()
+
+/** The order the web check holds: exactly these Tab stops, and nothing else on the stage. */
+function order(app: App, want: string[]) {
+  const got = stops(app)
+  const same = got.length === want.length && got.every((id, i) => id.startsWith(`${want[i]}/`))
+  return same ? null : `Tab stops were [${got.join(', ')}], want [${want.join(', ')}]`
+}
 
 export const SCRIPTS: Record<string, Script> = {
   button: (app, sees) => {
@@ -260,6 +324,145 @@ export const SCRIPTS: Record<string, Script> = {
     app.press('enter')
     if (!/Ran link/i.test(screenText(app))) return 'Enter did not run Link'
     return null
+  },
+  'status-badge': (app) => {
+    // A badge is not a control: Tab passes every one by.
+    const tabs = order(app, [])
+    if (tabs) return tabs
+    const tones: [string, BadgeTone][] = [
+      ['On', 'good'],
+      ['Needs setup', 'wait'],
+      ['Error', 'bad'],
+      ['Off', 'off'],
+    ]
+    // Each badge says its state in words after its glyph, and bad alone draws a dashed edge.
+    for (const [words, tone] of tones) {
+      const face = `${BADGE_GLYPHS[tone]} ${words}`
+      const edge = leftOf(app, face)
+      if (edge === null) return `the ${tone} badge "${face}" is not on the stage`
+      if ((edge === '╎') !== (tone === 'bad'))
+        return `the ${tone} badge ${edge === '╎' ? 'draws' : 'does not draw'} a dashed edge`
+    }
+    if (new Set(tones.map(([, t]) => BADGE_GLYPHS[t])).size !== 4) return 'two tones share a glyph'
+    return seek(app, 'Barkifact is ') ? null : 'the badge in a sentence is missing'
+  },
+  'empty-state': (app) => {
+    // The loading state holds no action: Tab goes from the main action to "Try again", then off the stage.
+    const tabs = order(app, ['empty-state-browse', 'empty-state-retry'])
+    if (tabs) return tabs
+    const states: [string, keyof typeof EMPTY_GLYPHS][] = [
+      ['No add-ons in this view.', 'empty'],
+      ['Loading add-ons', 'loading'],
+      ['The add-on list could not load.', 'error'],
+    ]
+    const marks = new Set<string>()
+    for (const [words, state] of states) {
+      const at = seek(app, words)
+      if (!at) return `the ${state} state "${words}" is not on the stage`
+      const edge = leftOf(app, words)
+      if ((edge === '┆') !== (state === 'error'))
+        return `the ${state} state ${edge === '┆' ? 'draws' : 'does not draw'} a dashed edge`
+      const mark = app.screen() as unknown as string[]
+      marks.add(mark[at.y - 2]?.trim() ?? '')
+    }
+    if (marks.size !== 3) return 'two states share a glyph'
+    if (!tabTo(app, 'empty-state-browse/')) return 'Tab never reached Browse add-ons'
+    const at = app.find('Browse add-ons')
+    if (!at || app.cell(at.x, at.y).bg !== palette('neutral', 'light', 'base').primary)
+      return 'the main action is not the solid ink button'
+    if (!ringed(app, 'Browse add-ons')) return 'Browse add-ons has the focus but draws no ring'
+    app.press('enter')
+    if (clicks('empty-state') !== 'empty-state-browse')
+      return `Enter did not press Browse add-ons (presses: ${clicks('empty-state')})`
+    app.press('tab')
+    if (!app.focused().startsWith('empty-state-retry/'))
+      return `Tab went to ${app.focused()}, not Try again`
+    app.press('space')
+    if (clicks('empty-state') !== 'empty-state-browse,empty-state-retry')
+      return `Space did not press Try again (presses: ${clicks('empty-state')})`
+    app.press('tab')
+    return app.focused().startsWith('nav/')
+      ? null
+      : `Tab went to ${app.focused()}, not off the stage`
+  },
+  'message-box': (app) => {
+    // Info and success hold no action: Tab stops on the warning's action, then the error's, then leaves.
+    const tabs = order(app, ['message-box-warn-action', 'message-box-error-action'])
+    if (tabs) return tabs
+    const tones: [string, MessageTone][] = [
+      ['Pages open on this server', 'info'],
+      ['Sheets reader is on', 'success'],
+      ['Webhooks need setup', 'warn'],
+      ['Barkifact could not start', 'error'],
+    ]
+    for (const [title, tone] of tones) {
+      const glyph = leftOf(app, title)
+      if (glyph === null) return `the ${tone} box "${title}" is not on the stage`
+      if (glyph !== MESSAGE_GLYPHS[tone]) return `the ${tone} box leads with "${glyph}"`
+      const edge = leftOf(app, title, 1)
+      if ((edge === '┆') !== (tone === 'error'))
+        return `the ${tone} box ${edge === '┆' ? 'draws' : 'does not draw'} a dashed edge`
+    }
+    if (new Set(tones.map(([, t]) => MESSAGE_GLYPHS[t])).size !== 4)
+      return 'two tones share a glyph'
+    if (!tabTo(app, 'message-box-warn-action/')) return 'Tab never reached Open settings'
+    if (!ringed(app, 'Open settings')) return 'Open settings has the focus but draws no ring'
+    app.press('enter')
+    if (clicks('message-box') !== 'message-box-warn-action')
+      return `Enter did not press Open settings (presses: ${clicks('message-box')})`
+    app.press('tab')
+    if (!app.focused().startsWith('message-box-error-action/'))
+      return `Tab went to ${app.focused()}, not the error's Try again`
+    app.press('space')
+    if (clicks('message-box') !== 'message-box-warn-action,message-box-error-action')
+      return `Space did not press Try again (presses: ${clicks('message-box')})`
+    app.press('tab')
+    return app.focused().startsWith('nav/')
+      ? null
+      : `Tab went to ${app.focused()}, not off the stage`
+  },
+  'list-row': (app) => {
+    // In each row Tab goes from the main button to the row's action, then to the next row; the locked
+    // row (its main button and its action both disabled) is passed by.
+    const tabs = order(app, [
+      'list-row-barkifact',
+      'list-row-barkifact-settings',
+      'list-row-sheets',
+      'list-row-sheets-settings',
+    ])
+    if (tabs) return tabs
+    if (!tabTo(app, 'list-row-barkifact/')) return 'Tab never reached Barkifact'
+    if (!ringed(app, 'Barkifact')) return 'Barkifact has the focus but draws no ring'
+    // The current row is told by its edge and its --ui-muted fill (on the raised surface); the next is not.
+    const raised = palette('neutral', 'light', 'raised')
+    const current = app.find('Barkifact')
+    if (!current || app.cell(current.x, current.y).bg !== raised.muted)
+      return 'the current row does not take the --ui-muted fill'
+    app.press('tab')
+    if (!app.focused().startsWith('list-row-barkifact-settings/'))
+      return `Tab went to ${app.focused()}, not the row's Settings`
+    app.press('tab')
+    if (!app.focused().startsWith('list-row-sheets/'))
+      return `Tab went to ${app.focused()}, not Sheets reader`
+    const next = app.find('Sheets reader')
+    if (!next || app.cell(next.x, next.y).bg === raised.muted)
+      return 'Sheets reader is drawn as the current row'
+    app.press('enter')
+    if (clicks('list-row') !== 'list-row-sheets')
+      return `Enter did not press Sheets reader (presses: ${clicks('list-row')})`
+    app.press('tab')
+    app.press('tab')
+    if (!app.focused().startsWith('nav/'))
+      return `Tab went to ${app.focused()}, not past the locked row and off the stage`
+    // A real click on the locked row does nothing.
+    const locked = seek(app, 'Webhooks')
+    if (!locked) return 'the locked row is not on the stage'
+    app.click(locked.x, locked.y)
+    if (app.focused().startsWith('list-row-webhooks'))
+      return 'a click gave the locked row the focus'
+    return clicks('list-row') === 'list-row-sheets'
+      ? null
+      : `a click pressed the locked row (presses: ${clicks('list-row')})`
   },
 }
 

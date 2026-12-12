@@ -2,7 +2,7 @@
 
 ![The button's page of the kit's showroom, neutral skin, light](shots/button-neutral-light.png)
 
-**Barkpark's terminal kit.** It holds BarkUI's 22 parts drawn in cells, as close to 1:1 with the web as a terminal allows, on [tui](https://www.npmjs.com/package/tui) 0.2.1 and its `definePrimitive` contract. Every part has the same names, variants, states and keys as on the web. It is the base every Barkpark terminal app is to build on. The app blocks (an app frame, panes, virtual lists, a command palette, toasts, the dog marks) come next. [API.md](API.md) is the design, and [PARITY.md](PARITY.md) says, part by part, what matches the web and what a terminal cannot do.
+**Barkpark's terminal kit.** It holds BarkUI's 26 parts drawn in cells, as close to 1:1 with the web as a terminal allows, on [tui](https://www.npmjs.com/package/tui) 0.2.1 and its `definePrimitive` contract. Every part has the same names, variants, states and keys as on the web. It is the base every Barkpark terminal app is to build on. The app blocks (an app frame, panes, virtual lists, a command palette, toasts, the dog marks) come next. [API.md](API.md) is the design, and [PARITY.md](PARITY.md) says, part by part, what matches the web and what a terminal cannot do.
 
 It is private and not published. It needs Node 24 or later, as tui does.
 

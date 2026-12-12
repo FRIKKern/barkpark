@@ -1,0 +1,51 @@
+<div data-demo-row>
+  <span data-demo-label>Installed add-ons: the current one, another, and one that is locked</span>
+  <ul data-slot="list" aria-label="Installed add-ons">
+    <li data-slot="list-row" data-surface="raised">
+      <button id="list-row-barkifact" data-slot="list-row-main" type="button" aria-current="true" aria-labelledby="list-row-barkifact-title" aria-describedby="list-row-barkifact-line list-row-barkifact-meta"><svg data-slot="list-row-glyph" width="14" height="16" viewBox="0 0 7 8" shape-rendering="crispEdges" fill="currentColor" aria-hidden="true"><path fill="currentColor" d="M2 1h1v1h-1zM4 1h1v1h-1zM2 2h1v1h-1zM4 2h1v1h-1zM1 3h1v1h-1zM2 3h1v1h-1zM3 3h1v1h-1zM4 3h1v1h-1zM5 3h1v1h-1zM1 4h1v1h-1zM2 4h1v1h-1zM3 4h1v1h-1zM4 4h1v1h-1zM5 4h1v1h-1zM2 5h1v1h-1zM3 5h1v1h-1zM4 5h1v1h-1zM3 6h1v1h-1zM3 7h1v1h-1z"/></svg><span data-slot="list-row-text"><span id="list-row-barkifact-title" data-slot="list-row-title">Barkifact</span><span id="list-row-barkifact-line" data-slot="list-row-line">Pages a seated viewer can open</span></span><span id="list-row-barkifact-meta" data-slot="list-row-meta">v1.4</span></button>
+      <div data-slot="list-row-actions"><button id="list-row-barkifact-settings" data-slot="button" data-size="sm" type="button" aria-label="Barkifact settings">Settings</button></div>
+    </li>
+    <li data-slot="list-row" data-surface="raised">
+      <button id="list-row-sheets" data-slot="list-row-main" type="button" aria-labelledby="list-row-sheets-title" aria-describedby="list-row-sheets-line list-row-sheets-meta"><svg data-slot="list-row-glyph" width="16" height="16" viewBox="0 0 8 8" shape-rendering="crispEdges" fill="currentColor" aria-hidden="true"><path fill="currentColor" d="M2 0h1v1h-1zM3 0h1v1h-1zM4 0h1v1h-1zM5 0h1v1h-1zM7 0h1v1h-1zM1 1h1v1h-1zM6 1h1v1h-1zM7 1h1v1h-1zM0 2h1v1h-1zM5 2h1v1h-1zM6 2h1v1h-1zM7 2h1v1h-1zM0 3h1v1h-1zM0 4h1v1h-1zM7 4h1v1h-1zM0 5h1v1h-1zM7 5h1v1h-1zM1 6h1v1h-1zM6 6h1v1h-1zM2 7h1v1h-1zM3 7h1v1h-1zM4 7h1v1h-1zM5 7h1v1h-1z"/></svg><span data-slot="list-row-text"><span id="list-row-sheets-title" data-slot="list-row-title">Sheets reader</span><span id="list-row-sheets-line" data-slot="list-row-line">Reads a shared sheet into a dataset every hour</span></span><span id="list-row-sheets-meta" data-slot="list-row-meta">v0.9</span></button>
+      <div data-slot="list-row-actions"><button id="list-row-sheets-settings" data-slot="button" data-size="sm" type="button" aria-label="Sheets reader settings">Settings</button></div>
+    </li>
+    <li data-slot="list-row" data-surface="raised">
+      <button id="list-row-webhooks" data-slot="list-row-main" type="button" disabled aria-labelledby="list-row-webhooks-title" aria-describedby="list-row-webhooks-line list-row-webhooks-meta"><svg data-slot="list-row-glyph" width="10" height="16" viewBox="0 0 5 8" shape-rendering="crispEdges" fill="currentColor" aria-hidden="true"><path fill="currentColor" d="M1 1h1v1h-1zM2 1h1v1h-1zM3 1h1v1h-1zM0 2h1v1h-1zM4 2h1v1h-1zM0 3h1v1h-1zM4 3h1v1h-1zM0 4h1v1h-1zM1 4h1v1h-1zM2 4h1v1h-1zM3 4h1v1h-1zM4 4h1v1h-1zM0 5h1v1h-1zM1 5h1v1h-1zM3 5h1v1h-1zM4 5h1v1h-1zM0 6h1v1h-1zM1 6h1v1h-1zM3 6h1v1h-1zM4 6h1v1h-1zM0 7h1v1h-1zM1 7h1v1h-1zM2 7h1v1h-1zM3 7h1v1h-1zM4 7h1v1h-1z"/></svg><span data-slot="list-row-text"><span id="list-row-webhooks-title" data-slot="list-row-title">Webhooks</span><span id="list-row-webhooks-line" data-slot="list-row-line">Needs the sandbox, which this server does not run</span></span><span id="list-row-webhooks-meta" data-slot="list-row-meta">locked</span></button>
+      <div data-slot="list-row-actions"><button id="list-row-webhooks-settings" data-slot="button" data-size="sm" type="button" aria-label="Webhooks settings" data-disabled="" disabled>Settings</button></div>
+    </li>
+  </ul>
+</div>
+<div data-demo-row inert>
+  <span data-demo-label>A row: rest, hover, pressed, focus</span>
+  <ul data-slot="list" aria-label="A row: rest, hover, pressed, focus">
+    <li data-slot="list-row" data-surface="raised">
+      <button data-slot="list-row-main" type="button"><svg data-slot="list-row-glyph" width="14" height="16" viewBox="0 0 7 8" shape-rendering="crispEdges" fill="currentColor" aria-hidden="true"><path fill="currentColor" d="M2 1h1v1h-1zM4 1h1v1h-1zM2 2h1v1h-1zM4 2h1v1h-1zM1 3h1v1h-1zM2 3h1v1h-1zM3 3h1v1h-1zM4 3h1v1h-1zM5 3h1v1h-1zM1 4h1v1h-1zM2 4h1v1h-1zM3 4h1v1h-1zM4 4h1v1h-1zM5 4h1v1h-1zM2 5h1v1h-1zM3 5h1v1h-1zM4 5h1v1h-1zM3 6h1v1h-1zM3 7h1v1h-1z"/></svg><span data-slot="list-row-text"><span data-slot="list-row-title">Rest</span><span data-slot="list-row-line">Pages a seated viewer can open</span></span><span data-slot="list-row-meta">v1.4</span></button>
+    </li>
+    <li data-slot="list-row" data-surface="raised">
+      <button data-slot="list-row-main" type="button" data-pin="hover"><svg data-slot="list-row-glyph" width="14" height="16" viewBox="0 0 7 8" shape-rendering="crispEdges" fill="currentColor" aria-hidden="true"><path fill="currentColor" d="M2 1h1v1h-1zM4 1h1v1h-1zM2 2h1v1h-1zM4 2h1v1h-1zM1 3h1v1h-1zM2 3h1v1h-1zM3 3h1v1h-1zM4 3h1v1h-1zM5 3h1v1h-1zM1 4h1v1h-1zM2 4h1v1h-1zM3 4h1v1h-1zM4 4h1v1h-1zM5 4h1v1h-1zM2 5h1v1h-1zM3 5h1v1h-1zM4 5h1v1h-1zM3 6h1v1h-1zM3 7h1v1h-1z"/></svg><span data-slot="list-row-text"><span data-slot="list-row-title">Hover</span><span data-slot="list-row-line">Pages a seated viewer can open</span></span><span data-slot="list-row-meta">v1.4</span></button>
+    </li>
+    <li data-slot="list-row" data-surface="raised">
+      <button data-slot="list-row-main" type="button" data-pin="hover active"><svg data-slot="list-row-glyph" width="14" height="16" viewBox="0 0 7 8" shape-rendering="crispEdges" fill="currentColor" aria-hidden="true"><path fill="currentColor" d="M2 1h1v1h-1zM4 1h1v1h-1zM2 2h1v1h-1zM4 2h1v1h-1zM1 3h1v1h-1zM2 3h1v1h-1zM3 3h1v1h-1zM4 3h1v1h-1zM5 3h1v1h-1zM1 4h1v1h-1zM2 4h1v1h-1zM3 4h1v1h-1zM4 4h1v1h-1zM5 4h1v1h-1zM2 5h1v1h-1zM3 5h1v1h-1zM4 5h1v1h-1zM3 6h1v1h-1zM3 7h1v1h-1z"/></svg><span data-slot="list-row-text"><span data-slot="list-row-title">Pressed</span><span data-slot="list-row-line">Pages a seated viewer can open</span></span><span data-slot="list-row-meta">v1.4</span></button>
+    </li>
+    <li data-slot="list-row" data-surface="raised">
+      <button data-slot="list-row-main" type="button" data-pin="focus-visible"><svg data-slot="list-row-glyph" width="14" height="16" viewBox="0 0 7 8" shape-rendering="crispEdges" fill="currentColor" aria-hidden="true"><path fill="currentColor" d="M2 1h1v1h-1zM4 1h1v1h-1zM2 2h1v1h-1zM4 2h1v1h-1zM1 3h1v1h-1zM2 3h1v1h-1zM3 3h1v1h-1zM4 3h1v1h-1zM5 3h1v1h-1zM1 4h1v1h-1zM2 4h1v1h-1zM3 4h1v1h-1zM4 4h1v1h-1zM5 4h1v1h-1zM2 5h1v1h-1zM3 5h1v1h-1zM4 5h1v1h-1zM3 6h1v1h-1zM3 7h1v1h-1z"/></svg><span data-slot="list-row-text"><span data-slot="list-row-title">Focus</span><span data-slot="list-row-line">Pages a seated viewer can open</span></span><span data-slot="list-row-meta">v1.4</span></button>
+    </li>
+  </ul>
+</div>
+<div data-demo-row inert>
+  <span data-demo-label>The current row: rest, hover, pressed, focus</span>
+  <ul data-slot="list" aria-label="The current row: rest, hover, pressed, focus">
+    <li data-slot="list-row" data-surface="raised">
+      <button data-slot="list-row-main" type="button" aria-current="true"><svg data-slot="list-row-glyph" width="14" height="16" viewBox="0 0 7 8" shape-rendering="crispEdges" fill="currentColor" aria-hidden="true"><path fill="currentColor" d="M2 1h1v1h-1zM4 1h1v1h-1zM2 2h1v1h-1zM4 2h1v1h-1zM1 3h1v1h-1zM2 3h1v1h-1zM3 3h1v1h-1zM4 3h1v1h-1zM5 3h1v1h-1zM1 4h1v1h-1zM2 4h1v1h-1zM3 4h1v1h-1zM4 4h1v1h-1zM5 4h1v1h-1zM2 5h1v1h-1zM3 5h1v1h-1zM4 5h1v1h-1zM3 6h1v1h-1zM3 7h1v1h-1z"/></svg><span data-slot="list-row-text"><span data-slot="list-row-title">Rest</span><span data-slot="list-row-line">Pages a seated viewer can open</span></span><span data-slot="list-row-meta">v1.4</span></button>
+    </li>
+    <li data-slot="list-row" data-surface="raised">
+      <button data-slot="list-row-main" type="button" aria-current="true" data-pin="hover"><svg data-slot="list-row-glyph" width="14" height="16" viewBox="0 0 7 8" shape-rendering="crispEdges" fill="currentColor" aria-hidden="true"><path fill="currentColor" d="M2 1h1v1h-1zM4 1h1v1h-1zM2 2h1v1h-1zM4 2h1v1h-1zM1 3h1v1h-1zM2 3h1v1h-1zM3 3h1v1h-1zM4 3h1v1h-1zM5 3h1v1h-1zM1 4h1v1h-1zM2 4h1v1h-1zM3 4h1v1h-1zM4 4h1v1h-1zM5 4h1v1h-1zM2 5h1v1h-1zM3 5h1v1h-1zM4 5h1v1h-1zM3 6h1v1h-1zM3 7h1v1h-1z"/></svg><span data-slot="list-row-text"><span data-slot="list-row-title">Hover</span><span data-slot="list-row-line">Pages a seated viewer can open</span></span><span data-slot="list-row-meta">v1.4</span></button>
+    </li>
+    <li data-slot="list-row" data-surface="raised">
+      <button data-slot="list-row-main" type="button" aria-current="true" data-pin="hover active"><svg data-slot="list-row-glyph" width="14" height="16" viewBox="0 0 7 8" shape-rendering="crispEdges" fill="currentColor" aria-hidden="true"><path fill="currentColor" d="M2 1h1v1h-1zM4 1h1v1h-1zM2 2h1v1h-1zM4 2h1v1h-1zM1 3h1v1h-1zM2 3h1v1h-1zM3 3h1v1h-1zM4 3h1v1h-1zM5 3h1v1h-1zM1 4h1v1h-1zM2 4h1v1h-1zM3 4h1v1h-1zM4 4h1v1h-1zM5 4h1v1h-1zM2 5h1v1h-1zM3 5h1v1h-1zM4 5h1v1h-1zM3 6h1v1h-1zM3 7h1v1h-1z"/></svg><span data-slot="list-row-text"><span data-slot="list-row-title">Pressed</span><span data-slot="list-row-line">Pages a seated viewer can open</span></span><span data-slot="list-row-meta">v1.4</span></button>
+    </li>
+    <li data-slot="list-row" data-surface="raised">
+      <button data-slot="list-row-main" type="button" aria-current="true" data-pin="focus-visible"><svg data-slot="list-row-glyph" width="14" height="16" viewBox="0 0 7 8" shape-rendering="crispEdges" fill="currentColor" aria-hidden="true"><path fill="currentColor" d="M2 1h1v1h-1zM4 1h1v1h-1zM2 2h1v1h-1zM4 2h1v1h-1zM1 3h1v1h-1zM2 3h1v1h-1zM3 3h1v1h-1zM4 3h1v1h-1zM5 3h1v1h-1zM1 4h1v1h-1zM2 4h1v1h-1zM3 4h1v1h-1zM4 4h1v1h-1zM5 4h1v1h-1zM2 5h1v1h-1zM3 5h1v1h-1zM4 5h1v1h-1zM3 6h1v1h-1zM3 7h1v1h-1z"/></svg><span data-slot="list-row-text"><span data-slot="list-row-title">Focus</span><span data-slot="list-row-line">Pages a seated viewer can open</span></span><span data-slot="list-row-meta">v1.4</span></button>
+    </li>
+  </ul>
+</div>

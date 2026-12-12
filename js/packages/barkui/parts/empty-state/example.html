@@ -1,0 +1,23 @@
+<div data-demo-row>
+  <span data-demo-label>Empty, with its main action</span>
+  <div id="empty-state-none" data-slot="empty-state">
+    <svg data-slot="empty-state-glyph" width="32" height="32" viewBox="0 0 8 8" shape-rendering="crispEdges" fill="currentColor" aria-hidden="true"><path fill="currentColor" d="M2 0h1v1h-1zM3 0h1v1h-1zM4 0h1v1h-1zM5 0h1v1h-1zM1 1h1v1h-1zM6 1h1v1h-1zM0 2h1v1h-1zM7 2h1v1h-1zM0 3h1v1h-1zM7 3h1v1h-1zM0 4h1v1h-1zM7 4h1v1h-1zM0 5h1v1h-1zM7 5h1v1h-1zM1 6h1v1h-1zM6 6h1v1h-1zM2 7h1v1h-1zM3 7h1v1h-1zM4 7h1v1h-1zM5 7h1v1h-1z"/></svg>
+    <p data-slot="empty-state-text">No add-ons in this view.</p>
+    <button id="empty-state-browse" data-slot="button" data-variant="solid" type="button">Browse add-ons</button>
+  </div>
+</div>
+<div data-demo-row>
+  <span data-demo-label>Loading, with no action</span>
+  <div id="empty-state-loading" data-slot="empty-state" data-state="loading" role="status" aria-busy="true">
+    <svg data-slot="empty-state-glyph" width="32" height="32" viewBox="0 0 8 8" shape-rendering="crispEdges" fill="currentColor" aria-hidden="true"><path fill="currentColor" d="M2 0h1v1h-1zM3 0h1v1h-1zM4 0h1v1h-1zM5 0h1v1h-1zM1 1h1v1h-1zM2 1h1v1h-1zM5 1h1v1h-1zM6 1h1v1h-1zM0 2h1v1h-1zM1 2h1v1h-1zM6 2h1v1h-1zM7 2h1v1h-1zM0 3h1v1h-1zM7 3h1v1h-1zM7 4h1v1h-1zM6 5h1v1h-1zM7 5h1v1h-1zM5 6h1v1h-1zM6 6h1v1h-1zM4 7h1v1h-1zM5 7h1v1h-1z"/></svg>
+    <p data-slot="empty-state-text">Loading add-ons</p>
+  </div>
+</div>
+<div data-demo-row>
+  <span data-demo-label>Error: a dashed edge as well as its colour, and an action</span>
+  <div id="empty-state-error" data-slot="empty-state" data-state="error" role="alert">
+    <svg data-slot="empty-state-glyph" width="32" height="32" viewBox="0 0 8 8" shape-rendering="crispEdges" fill="currentColor" aria-hidden="true"><path fill="currentColor" d="M3 0h1v1h-1zM4 0h1v1h-1zM3 1h1v1h-1zM4 1h1v1h-1zM3 2h1v1h-1zM4 2h1v1h-1zM3 3h1v1h-1zM4 3h1v1h-1zM3 4h1v1h-1zM4 4h1v1h-1zM3 6h1v1h-1zM4 6h1v1h-1zM3 7h1v1h-1zM4 7h1v1h-1z"/></svg>
+    <p data-slot="empty-state-text">The add-on list could not load.</p>
+    <button id="empty-state-retry" data-slot="button" type="button">Try again</button>
+  </div>
+</div>
