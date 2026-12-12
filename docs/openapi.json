@@ -710,6 +710,10 @@
             "minLength": 1,
             "type": "string"
           },
+          "replaceFiles": {
+            "description": "true keeps only the files sent; the default keeps omitted files.",
+            "type": "boolean"
+          },
           "title": {
             "type": "string"
           },
@@ -1083,6 +1087,10 @@
           "ifRev": {
             "minLength": 1,
             "type": "string"
+          },
+          "replaceFiles": {
+            "description": "true keeps only the files sent; the default keeps omitted files.",
+            "type": "boolean"
           },
           "title": {
             "type": "string"
