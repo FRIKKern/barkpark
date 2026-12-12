@@ -509,6 +509,10 @@ defmodule Barkpark.Tenancy do
               minted
           end
 
+        # audit(ws) BEFORE the workspace row, the order `Audit.lock_chain!/1`
+        # documents for every write to a shared row.
+        :ok = Barkpark.Audit.lock_chain!(ws.id)
+
         {1, _} =
           Repo.update_all(
             from(w in Workspace, where: w.id == ^ws.id),
