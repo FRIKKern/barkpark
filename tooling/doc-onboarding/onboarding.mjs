@@ -53,7 +53,6 @@ const DOCS = [
   "docs/cheatsheets/papers.md",
   "cloud/README.md",
   "js/README.md",
-  "sdk/README.md",
   "api/README.md",
   "web/README.md",
 ];
@@ -433,23 +432,6 @@ if (zeroInstallPresent && !zeroInstallCtaFramed) {
   });
 }
 
-// F7 — sdk/ wrong-door naming
-const sdkDoc = docResults.find(d => d.path === "sdk/README.md");
-if (sdkDoc && sdkDoc.exists) {
-  const sdkContent = read("sdk/README.md");
-  const isGeneralSdk = /general|javascript sdk|@barkpark\/core|js sdk/i.test(sdkContent.slice(0, 400));
-  if (!isGeneralSdk) {
-    findings.push({
-      path: "sdk/",
-      kind: "wrong-door-naming",
-      subAxis: "path-completeness",
-      severity: 0.50,
-      why: `sdk/ is the Bulldocs ingest SDK (PortableDoc/pdrender), not the general @barkpark/core JavaScript SDK (which lives in js/packages/core). A browsing newcomer expecting "the SDK" lands in the wrong codebase and misunderstands the JS integration story.`,
-      fix: `Rename sdk/ to sdk-bulldocs/ or bulldocs-sdk/ and add a note in sdk/README.md: "This is the Bulldocs ingest SDK — for the general JavaScript SDK see js/packages/core."`,
-    });
-  }
-}
-
 // F8 — pricing absent from user-facing onboarding surface
 if (!pricingInOnboarding) {
   findings.push({
@@ -558,8 +540,8 @@ const agentJudgmentBatches = [
   },
   {
     subAxis: "path-completeness",
-    question: "Trace the Cloud buyer's path end-to-end: PHILOSOPHY.md names bp go-live but links nowhere. docs/ops/barkpark-cloud-go-live.md exists. Is that path discoverable from the onboarding surface, or is the Cloud persona's next step genuinely undiscoverable from README/QUICKSTART/PHILOSOPHY? Also: does sdk/ being the Bulldocs ingest SDK (not the JS SDK) realistically confuse a browsing newcomer?",
-    verdictDimensions: ["Cloud persona: path exists / buried / dead-end", "sdk/ wrong-door risk: high / low / not an issue"],
+    question: "Trace the Cloud buyer's path end-to-end: PHILOSOPHY.md names bp go-live but links nowhere. docs/ops/barkpark-cloud-go-live.md exists. Is that path discoverable from the onboarding surface, or is the Cloud persona's next step genuinely undiscoverable from README/QUICKSTART/PHILOSOPHY?",
+    verdictDimensions: ["Cloud persona: path exists / buried / dead-end"],
   },
 ];
 

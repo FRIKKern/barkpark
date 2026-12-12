@@ -1,7 +1,7 @@
 <!-- doc-tier: agent | canonical-for: js-sdk-consumption | budget: 500tok -->
 # JS SDK (js/ monorepo)
 
-**Repo-root `sdk/` is the Bulldocs ingest SDK, NOT the JS SDK**, which is the `js/` monorepo (`@barkpark/*`).
+The JS SDK is the `js/` monorepo (`@barkpark/*`).
 
 Consumption path:
 - `@barkpark/core` — `createClient(config)` → typed client: query builder (filter ops, ordering, `expand`, projection, paging), `search()`, reads (`doc`/`getDocuments`, backlinks, history, graph), mutations (`create`/`patch`/`publish`/`unpublish`/`delete`/`discardDraft`, `transaction`), block ops (`applyDocOp`, `applyPaperOps`; a stale `ifRev` throws 412 `BarkparkConflictError`), papers (`publishPaper`, `proposePaperEdits`), media (upload, `imageUrl`, assets, collections, search), schema CRUD, webhooks + `verifyWebhookSignature`, `listen()`, tenancy, draft perspectives. Framework-free; server + edge. `resolve: 'tasks'` fills task blocks → js/packages/core/README.md.

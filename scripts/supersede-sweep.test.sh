@@ -4,13 +4,13 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 
 fail() { echo "FAIL: $*" >&2; exit 1; }
-group="\${{ github.ref == 'refs/heads/main' && github.sha || format('{0}-{1}', github.ref, github.event.pull_request.head.sha) }}"
+group="\${{ github.ref == 'refs/heads/main' && github.sha || github.event_name == 'pull_request' && github.run_attempt == '1' && github.ref || format('{0}-{1}-{2}', github.ref, github.event.pull_request.head.sha, github.run_attempt) }}"
 cancel="\${{ github.ref != 'refs/heads/main' }}"
 for workflow in elixir cloud console-harness; do
   concurrency=$(awk '/^concurrency:/{in_group=1; next} /^[^ ]/{in_group=0} in_group' ".github/workflows/$workflow.yml")
   grep -Fxq "  group: $workflow-$group" <<< "$concurrency" || fail "$workflow concurrency group"
   grep -Fxq "  cancel-in-progress: $cancel" <<< "$concurrency" || fail "$workflow cancel-in-progress"
-  echo "ok - $workflow groups PRs by head SHA and preserves main concurrency"
+  echo "ok - $workflow supersedes first-attempt PR runs by ref, isolates reruns and preserves main concurrency"
 done
 
 wf=.github/workflows/supersede-sweep.yml

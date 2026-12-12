@@ -48,8 +48,9 @@ name: compose-smoke
 #                  this workflow only makes the name registrable-shaped. Its
 #                  steps: the DISPATCHER (`sets`, always runs), the arms
 #                  (census + blessing grep + `compose-smoke.sh green` +
-#                  `compose-smoke.sh refusal`, gated), the main-red breaker
-#                  and `Decide`. Three jobs until the CI fold
+#                  `compose-smoke.sh refusal` + `self-host-guide-timed.sh
+#                  --ci` + `compose-smoke.sh operator-list`, gated), the
+#                  main-red breaker and `Decide`. Three jobs until the CI fold
 #                  (task-71872f03e2739f61); see the job's own header.
 #
 # ── WHY THERE IS NO `on: … paths:` FILTER HERE ───────────────────────────────
@@ -403,6 +404,23 @@ jobs:
         run: |
           if [ -z "${BREAKER_CAPTURE_ARMED:-}" ] && [ -f "$GITHUB_WORKSPACE/scripts/breaker-capture.sh" ]; then exec bash "$GITHUB_WORKSPACE/scripts/breaker-capture.sh" "$0"; fi  # main-red breaker: capture this step's error block
           bash scripts/self-host-guide-timed.sh --ci
+      # ── OPERATOR LIST (task-ce40a6f37cc5d971) ────────────────────────────
+      # A fresh Solo box in the installers' shape: the setup token's id is on
+      # BARKPARK_OPERATOR_TOKEN_IDS from the first boot. A second admin token,
+      # minted in-container, must be refused by the operator gate on every route
+      # group RequirePlatformOperator's moduledoc names, and the setup token must
+      # pass it. The step writes the number of OPEN groups to the job summary and
+      # is red above 0. Operator matching uses token ids; no token value or token
+      # id is printed. Its `compose build api` is a cache hit after the green arm.
+      - name: Operator list (fresh Solo box, open operator route groups must be 0)
+        id: s6
+        # Built and booted on every main sha; on a PR only when the diff
+        # reaches the image/stack surface (the dispatcher's `image` output).
+        if: ${{ !cancelled() && steps.sets.outputs.smoke == 'true' && steps.sets.outputs.image != 'false' }}
+        continue-on-error: true  # main-red breaker: the Decide step below owns the verdict
+        run: |
+          if [ -z "${BREAKER_CAPTURE_ARMED:-}" ] && [ -f "$GITHUB_WORKSPACE/scripts/breaker-capture.sh" ]; then exec bash "$GITHUB_WORKSPACE/scripts/breaker-capture.sh" "$0"; fi  # main-red breaker: capture this step's error block
+          bash scripts/compose-smoke.sh operator-list
       # ── THE CLEAN PROFILE STAYS CLEAN (plan v2 step 2.5) ─────────────────
       # docs/setup/SETUP.md promises that a `clean` box registers "plugin
       # schemas only (paper, media and tasks)". This boots a fresh box the way
@@ -415,7 +433,7 @@ jobs:
       # allowed list is read from that SETUP.md row, so the doc and the check
       # cannot drift. Logic: scripts/clean-profile-schemas.test.sh.
       - name: Clean profile registers only the schemas SETUP.md lists
-        id: s7
+        id: s8
         # Built and booted on every main sha; on a PR only when the diff
         # reaches the image/stack surface (the dispatcher's `image` output).
         if: ${{ !cancelled() && steps.sets.outputs.smoke == 'true' && steps.sets.outputs.image != 'false' }}
@@ -434,7 +452,7 @@ jobs:
         if: ${{ always() && steps.sets.outputs.smoke == 'true' }}
         env:
           STEP_OUTCOMES: ${{ toJSON(steps) }}
-          STEP_NAMES: "{\"s1\": \"Env census (both runtime roots)\", \"s2\": \"Blessing-word grep (D23 \u2014 hedge word is \\\"experimental\\\")\", \"s3\": \"Green arm (compose up \u2192 healthy \u2192 exec wget /api/schemas + /login)\", \"s4\": \"Refusal arm (container exit + log anchor, never HTTP)\", \"s5\": \"Self-host guide, timed (README to admin token)\", \"s7\": \"Clean profile registers only the schemas SETUP.md lists\"}"
+          STEP_NAMES: "{\"s1\": \"Env census (both runtime roots)\", \"s2\": \"Blessing-word grep (D23 \u2014 hedge word is \\\"experimental\\\")\", \"s3\": \"Green arm (compose up \u2192 healthy \u2192 exec wget /api/schemas + /login)\", \"s4\": \"Refusal arm (container exit + log anchor, never HTTP)\", \"s5\": \"Self-host guide, timed (README to admin token)\", \"s6\": \"Operator list (fresh Solo box, open operator route groups must be 0)\", \"s8\": \"Clean profile registers only the schemas SETUP.md lists\"}"
           JOB_NAME: "Compose smoke"
           WORKFLOW_FILE: compose-smoke.yml
           GITHUB_TOKEN: ${{ github.token }}

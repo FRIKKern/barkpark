@@ -103,8 +103,9 @@ func executeDeploy(plan SetupPlan, opts Options) error {
 				fmt.Fprintf(w, "      (BARKPARK_PLUGINS unset — server discovers all plugins)\n")
 			}
 			fmt.Fprintf(w, "  3. installer script: %s\n", displayScript)
-			fmt.Fprintf(w, "  4. verify %s/v1/capabilities + %s/studio\n", publicURL, publicURL)
-			fmt.Fprintf(w, "  5. connect bp to %s\n", publicURL)
+			fmt.Fprintf(w, "  4. %s\n", operatorListStep(profile))
+			fmt.Fprintf(w, "  5. verify %s/v1/capabilities + %s/studio\n", publicURL, publicURL)
+			fmt.Fprintf(w, "  6. connect bp to %s\n", publicURL)
 			fmt.Fprintf(w, "\n  profile: %s\n", profileSummary(profile))
 			fmt.Fprintf(w, "  plugins: %s\n", PluginsSummary(plan.Plugins))
 			fmt.Fprintf(w, "  (no execution — dry run; nothing was sent to %s)\n", host)
@@ -202,6 +203,18 @@ func executeDeploy(plan SetupPlan, opts Options) error {
 	return nil
 }
 
+// operatorListStep names what deploy.sh does with the operator list
+// (BARKPARK_OPERATOR_TOKEN_IDS). On a fresh box with a setup token, the clean
+// profile, the installer sets the list to that token's id, resolved on the box
+// by token hash and never shown, so a second admin token cannot reach the
+// operator routes. A box installed earlier keeps its .env and its list.
+func operatorListStep(profile string) string {
+	if profile == ProfileClean {
+		return "fresh box: set the operator list (BARKPARK_OPERATOR_TOKEN_IDS) to the setup token's id, resolved on the box by token hash and never shown; a box installed earlier keeps its list"
+	}
+	return "operator list (BARKPARK_OPERATOR_TOKEN_IDS) left unset: this profile has no setup token, so the server warns at boot"
+}
+
 // writeEmbeddedDeployScript materialises the go:embedded deploy.sh into a 0700
 // temp file for the ssh stream and returns its path plus the remover.
 func writeEmbeddedDeployScript() (string, func(), error) {
@@ -282,6 +295,7 @@ func buildDeployPlan(plan SetupPlan, _ Options) (Plan, error) {
 	}
 	p.addStep("stream the installer into the remote shell", rendered)
 	p.addStep("installer script: "+displayScript, "")
+	p.addStep(operatorListStep(profile), "")
 	p.addStep(fmt.Sprintf("verify %s/v1/capabilities + %s/studio", publicURL, publicURL), "")
 	p.addStep("connect bp to "+publicURL, "")
 	return p, nil

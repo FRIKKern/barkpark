@@ -1,0 +1,414 @@
+## "msgid"s in this file come from POT (.pot) files.
+###
+### Do not add, change, or remove "msgid"s manually here as
+### they're tied to the ones in the corresponding POT file
+### (with the same domain).
+###
+### Use "mix gettext.extract --merge" or "mix gettext.merge"
+### to merge POT files into PO files.
+msgid ""
+msgstr ""
+"Language: nb_NO\n"
+"Plural-Forms: nplurals=2; plural=(n != 1);\n"
+
+#: lib/barkpark/portable_doc/render/chrome.ex:94
+#, elixir-autogen, elixir-format
+msgid "%{kind} — no data"
+msgstr "%{kind} — ingen data"
+
+#: lib/barkpark/portable_doc/render/chrome.ex:52
+#, elixir-autogen, elixir-format
+msgid "%{label} · %{done}/%{total} done"
+msgstr "%{label} · %{done}/%{total} ferdig"
+
+#: lib/barkpark/portable_doc/render/chrome.ex:111
+#, elixir-autogen, elixir-format
+msgid "%{on} of %{total}"
+msgstr "%{on} av %{total}"
+
+#: lib/barkpark/portable_doc/render/chrome.ex:99
+#, elixir-autogen, elixir-format
+msgid "(none)"
+msgstr "(ingen)"
+
+#: lib/barkpark/portable_doc/render/chrome.ex:85
+#, elixir-autogen, elixir-format
+msgid "Accept new baseline: update the pinned literal to the current value"
+msgstr "Godta ny grunnlinje: oppdater den festede verdien til gjeldende verdi"
+
+#: lib/barkpark/portable_doc/render/chrome.ex:49
+#, elixir-autogen, elixir-format
+msgid "Children"
+msgstr "Underoppgaver"
+
+#: lib/barkpark/portable_doc/render/chrome.ex:44
+#, elixir-autogen, elixir-format
+msgid "Criteria · %{met}/%{total}"
+msgstr "Kriterier · %{met}/%{total}"
+
+#: lib/barkpark/portable_doc/render/chrome.ex:59
+#, elixir-autogen, elixir-format
+msgid "DRAFT"
+msgstr "UTKAST"
+
+#: lib/barkpark/portable_doc/render/chrome.ex:75
+#, elixir-autogen, elixir-format
+msgid "Danger"
+msgstr "Fare"
+
+#: lib/barkpark/portable_doc/render/chrome.ex:48
+#, elixir-autogen, elixir-format
+msgid "Dependencies"
+msgstr "Avhengigheter"
+
+#: lib/barkpark/portable_doc/render/chrome.ex:79
+#, elixir-autogen, elixir-format
+msgid "Done"
+msgstr "Ferdig"
+
+#: lib/barkpark/portable_doc/render/chrome.ex:70
+#, elixir-autogen, elixir-format
+msgid "Edition"
+msgstr "Utgave"
+
+#: lib/barkpark/portable_doc/render/chrome.ex:66
+#, elixir-autogen, elixir-format
+msgid "Explore the work"
+msgstr "Utforsk arbeidet"
+
+#: lib/barkpark/portable_doc/render/chrome.ex:72
+#, elixir-autogen, elixir-format
+msgid "Info"
+msgstr "Info"
+
+#: lib/barkpark/portable_doc/render/chrome.ex:81
+#, elixir-autogen, elixir-format
+msgid "Linked master"
+msgstr "Koblet mal"
+
+#: lib/barkpark/portable_doc/render/chrome.ex:69
+#, elixir-autogen, elixir-format
+msgid "Live edition"
+msgstr "Levende utgave"
+
+#: lib/barkpark/portable_doc/render/chrome.ex:77
+#, elixir-autogen, elixir-format
+msgid "Loss"
+msgstr "Tap"
+
+#: lib/barkpark/portable_doc/render/chrome.ex:82
+#, elixir-autogen, elixir-format
+msgid "Master unavailable"
+msgstr "Malen er utilgjengelig"
+
+#: lib/barkpark/portable_doc/render/chrome.ex:115
+#, elixir-autogen, elixir-format
+msgid "Nested too deep to show"
+msgstr "For dypt nestet til å vises"
+
+#: lib/barkpark/portable_doc/render/chrome.ex:76
+#, elixir-autogen, elixir-format
+msgid "Neutral"
+msgstr "Nøytral"
+
+#: lib/barkpark/portable_doc/render/chrome.ex:35
+#, elixir-autogen, elixir-format
+msgid "No image"
+msgstr "Ingen bilde"
+
+#: lib/barkpark/portable_doc/render/chrome.ex:40
+#, elixir-autogen, elixir-format
+msgid "No matching tasks."
+msgstr "Ingen oppgaver passer."
+
+#: lib/barkpark/portable_doc/render/chrome.ex:60
+#, elixir-autogen, elixir-format
+msgid "No roadmap items."
+msgstr "Ingen veikartpunkter."
+
+#: lib/barkpark/portable_doc/render/chrome.ex:62
+#, elixir-autogen, elixir-format
+msgid "No schedule to place these items on."
+msgstr "Ingen tidsplan å plassere disse punktene på."
+
+#: lib/barkpark/portable_doc/render/chrome.ex:37
+#, elixir-autogen, elixir-format
+msgid "No tasks yet."
+msgstr "Ingen oppgaver ennå."
+
+#: lib/barkpark/portable_doc/render/chrome.ex:103
+#, elixir-autogen, elixir-format
+msgid "Open the paper to see the live chart."
+msgstr "Åpne dokumentet for å se det levende diagrammet."
+
+#: lib/barkpark/portable_doc/render/chrome.ex:105
+#, elixir-autogen, elixir-format
+msgid "Open the paper to see the live progress."
+msgstr "Åpne dokumentet for å se framdriften direkte."
+
+#: lib/barkpark/portable_doc/render/chrome.ex:50
+#, elixir-autogen, elixir-format
+msgid "Papers"
+msgstr "Papers"
+
+#: lib/barkpark/portable_doc/render/chrome.ex:78
+#, elixir-autogen, elixir-format
+msgid "Peace"
+msgstr "Fred"
+
+#: lib/barkpark/portable_doc/render/chrome.ex:31
+#, elixir-autogen, elixir-format
+msgid "Recommendation: "
+msgstr "Anbefaling: "
+
+#: lib/barkpark/portable_doc/render/chrome.ex:113
+#, elixir-autogen, elixir-format
+msgid "Sheet truncated — showing the first %{n} rows"
+msgstr "Arket er avkortet — viser de første %{n} radene"
+
+#: lib/barkpark/portable_doc/render/chrome.ex:73
+#, elixir-autogen, elixir-format
+msgid "Success"
+msgstr "Suksess"
+
+#: lib/barkpark/portable_doc/render/chrome.ex:114
+#, elixir-autogen, elixir-format
+msgid "Table too large to show"
+msgstr "Tabellen er for stor til å vises"
+
+#: lib/barkpark/portable_doc/render/chrome.ex:92
+#, elixir-autogen, elixir-format
+msgid "Terminal recording"
+msgstr "Terminalopptak"
+
+#: lib/barkpark/portable_doc/render/chrome.ex:80
+#, elixir-autogen, elixir-format
+msgid "To do"
+msgstr "Å gjøre"
+
+#: lib/barkpark/portable_doc/render/chrome.ex:100
+#, elixir-autogen, elixir-format
+msgid "Total"
+msgstr "Totalt"
+
+#: lib/barkpark/portable_doc/render/chrome.ex:74
+#, elixir-autogen, elixir-format
+msgid "Warning"
+msgstr "Advarsel"
+
+#: lib/barkpark/portable_doc/render/chrome.ex:93
+#, elixir-autogen, elixir-format
+msgid "Watch the video"
+msgstr "Se videoen"
+
+#: lib/barkpark/portable_doc/render/chrome.ex:67
+#, elixir-autogen, elixir-format
+msgid "Why it matters:"
+msgstr "Hvorfor det betyr noe:"
+
+#: lib/barkpark/portable_doc/render/chrome.ex:132
+#, elixir-autogen, elixir-format
+msgid "a candidate being weighed"
+msgstr "en kandidat som vurderes"
+
+#: lib/barkpark/portable_doc/render/chrome.ex:131
+#, elixir-autogen, elixir-format
+msgid "abandoned or superseded"
+msgstr "forlatt eller erstattet"
+
+#: lib/barkpark/portable_doc/render/chrome.ex:89
+#, elixir-autogen, elixir-format
+msgid "accept"
+msgstr "godta"
+
+#: lib/barkpark/portable_doc/render/chrome.ex:126
+#, elixir-autogen, elixir-format
+msgid "backlog — not ready yet"
+msgstr "etterslep — ikke klar ennå"
+
+#: lib/barkpark/portable_doc/render/chrome.ex:128
+#, elixir-autogen, elixir-format
+msgid "being worked right now"
+msgstr "under arbeid nå"
+
+#: lib/barkpark/portable_doc/render/chrome.ex:47
+#, elixir-autogen, elixir-format
+msgid "blocked by %{n}"
+msgstr "blokkert av %{n}"
+
+#: lib/barkpark/portable_doc/render/chrome.ex:45
+#, elixir-autogen, elixir-format
+msgid "blocks %{n} task"
+msgstr "blokkerer %{n} oppgave"
+
+#: lib/barkpark/portable_doc/render/chrome.ex:46
+#, elixir-autogen, elixir-format
+msgid "blocks %{n} tasks"
+msgstr "blokkerer %{n} oppgaver"
+
+#: lib/barkpark/portable_doc/render/chrome.ex:130
+#, elixir-autogen, elixir-format
+msgid "complete"
+msgstr "fullført"
+
+#: lib/barkpark/portable_doc/render/chrome.ex:41
+#, elixir-autogen, elixir-format
+msgid "created %{when}"
+msgstr "opprettet %{when}"
+
+#: lib/barkpark/portable_doc/render/chrome.ex:83
+#, elixir-autogen, elixir-format
+msgid "criteria unavailable"
+msgstr "kriterier utilgjengelige"
+
+#: lib/barkpark/portable_doc/render/chrome.ex:91
+#, elixir-autogen, elixir-format
+msgid "equation — no tex source"
+msgstr "ligning — ingen TeX-kilde"
+
+#: lib/barkpark/portable_doc/render/chrome.ex:58
+#, elixir-autogen, elixir-format
+msgid "in flight"
+msgstr "underveis"
+
+#: lib/barkpark/portable_doc/render/chrome.ex:95
+#, elixir-autogen, elixir-format
+msgid "less"
+msgstr "mindre"
+
+#: lib/barkpark/portable_doc/render/chrome.ex:65
+#, elixir-autogen, elixir-format
+msgid "live"
+msgstr "direkte"
+
+#: lib/barkpark/portable_doc/render/chrome.ex:96
+#, elixir-autogen, elixir-format
+msgid "more"
+msgstr "mer"
+
+#: lib/barkpark/portable_doc/render/chrome.ex:63
+#, elixir-autogen, elixir-format
+msgid "not scheduled"
+msgstr "ikke planlagt"
+
+#: lib/barkpark/portable_doc/render/chrome.ex:98
+#, elixir-autogen, elixir-format
+msgid "now %{value}"
+msgstr "nå %{value}"
+
+#: lib/barkpark/portable_doc/render/chrome.ex:68
+#, elixir-autogen, elixir-format
+msgid "rev %{n}"
+msgstr "rev. %{n}"
+
+#: lib/barkpark/portable_doc/render/chrome.ex:101
+#, elixir-autogen, elixir-format
+msgid "route track"
+msgstr "rutespor"
+
+#: lib/barkpark/portable_doc/render/chrome.ex:97
+#, elixir-autogen, elixir-format
+msgid "series %{n}"
+msgstr "serie %{n}"
+
+#: lib/barkpark/portable_doc/render/chrome.ex:129
+#, elixir-autogen, elixir-format
+msgid "something is required first"
+msgstr "noe må gjøres først"
+
+#: lib/barkpark/portable_doc/render/chrome.ex:39
+#, elixir-autogen, elixir-format
+msgid "tasks unavailable — the Tasks plugin is not loaded"
+msgstr "oppgaver utilgjengelige — Tasks-tillegget er ikke lastet"
+
+#: lib/barkpark/portable_doc/render/chrome.ex:127
+#, elixir-autogen, elixir-format
+msgid "unchecked — claim it now"
+msgstr "ikke tatt — ta den nå"
+
+#: lib/barkpark/portable_doc/render/chrome.ex:133
+#, elixir-autogen, elixir-format
+msgid "under active investigation"
+msgstr "under aktiv utredning"
+
+#: lib/barkpark/portable_doc/render/chrome.ex:42
+#, elixir-autogen, elixir-format
+msgid "updated %{when}"
+msgstr "oppdatert %{when}"
+
+#: lib/barkpark/portable_doc/render/chrome.ex:57
+#, elixir-autogen, elixir-format
+msgid "… and %{n} more"
+msgstr "… og %{n} til"
+
+#: lib/barkpark/portable_doc/render/chrome.ex:33
+#, elixir-autogen, elixir-format
+msgctxt "answer"
+msgid "No"
+msgstr "Nei"
+
+#: lib/barkpark/portable_doc/render/chrome.ex:32
+#, elixir-autogen, elixir-format
+msgctxt "answer"
+msgid "Yes"
+msgstr "Ja"
+
+#: lib/barkpark/portable_doc/render/chrome.ex:107
+#, elixir-autogen, elixir-format
+msgctxt "data source"
+msgid "Source"
+msgstr "Kilde"
+
+#: lib/barkpark/portable_doc/render/chrome.ex:108
+#, elixir-autogen, elixir-format
+msgctxt "data source"
+msgid "Sources"
+msgstr "Kilder"
+
+#: lib/barkpark/portable_doc/render/chrome.ex:120
+#, elixir-autogen, elixir-format
+msgctxt "task status"
+msgid "blocked"
+msgstr "blokkert"
+
+#: lib/barkpark/portable_doc/render/chrome.ex:122
+#, elixir-autogen, elixir-format
+msgctxt "task status"
+msgid "cancelled"
+msgstr "avbrutt"
+
+#: lib/barkpark/portable_doc/render/chrome.ex:123
+#, elixir-autogen, elixir-format
+msgctxt "task status"
+msgid "considering"
+msgstr "vurderes"
+
+#: lib/barkpark/portable_doc/render/chrome.ex:121
+#, elixir-autogen, elixir-format
+msgctxt "task status"
+msgid "done"
+msgstr "ferdig"
+
+#: lib/barkpark/portable_doc/render/chrome.ex:119
+#, elixir-autogen, elixir-format
+msgctxt "task status"
+msgid "in progress"
+msgstr "pågår"
+
+#: lib/barkpark/portable_doc/render/chrome.ex:117
+#, elixir-autogen, elixir-format
+msgctxt "task status"
+msgid "open"
+msgstr "åpen"
+
+#: lib/barkpark/portable_doc/render/chrome.ex:118
+#, elixir-autogen, elixir-format
+msgctxt "task status"
+msgid "ready"
+msgstr "klar"
+
+#: lib/barkpark/portable_doc/render/chrome.ex:124
+#, elixir-autogen, elixir-format
+msgctxt "task status"
+msgid "researching"
+msgstr "utredes"
