@@ -200,7 +200,6 @@ set -euo pipefail
 roster='
 node-test-floor scripts/node-test-floor.mjs
 node-test-floor scripts/node-test-floor.test.sh
-node-test-floor sdk/package.json
 node-test-floor web/package.json
 node-test-floor apps/hundesteder/package.json
 node-test-floor templates/search-starter/package.json
@@ -358,6 +357,10 @@ tooling-harnesses scripts/cp-ops-operator-inventory.remote.sh
 tooling-harnesses scripts/cp-ops-fleet-bundle-import.remote.sh
 tooling-harnesses scripts/cp-ops-fleet-operator-token-ids.remote.sh
 tooling-harnesses scripts/cp-ops-revoke-stale-admin.remote.sh
+tooling-harnesses scripts/cp-ops-cloud-autoupdate-audit.remote.sh
+tooling-harnesses cloud/lib/barkpark_cloud/accounts/audit_event.ex
+tooling-harnesses cloud/lib/barkpark_cloud/registry/barkpark.ex
+tooling-harnesses cloud/priv/audit-actions.json
 tooling-harnesses api/lib/barkpark_web/router.ex
 tooling-harnesses scripts/fixtures/cp-ops/golden.txt
 tooling-harnesses .github/workflows/cp-ops.yml
@@ -450,6 +453,10 @@ dispatch-selftest .github/shell-harness-check-runs.txt
 dispatch-selftest scripts/shell-harness-matrix.py
 dispatch-selftest scripts/shell-harness-run.sh
 dispatch-selftest scripts/shell-harness-name-census.sh
+dispatch-selftest .github/shell-harness-batches.json
+dispatch-selftest scripts/shell-harness-batches.py
+dispatch-selftest scripts/shell-harness-batches.test.sh
+dispatch-selftest scripts/shell-harness-batch-run.sh
 orphan-harnesses scripts/local-update.sh
 orphan-harnesses scripts/local-update.test.sh
 orphan-harnesses scripts/lib/bp-staleness.sh

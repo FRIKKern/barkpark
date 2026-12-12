@@ -375,6 +375,19 @@ defmodule Barkpark.Content.Schema do
            attrs
            |> Map.put("dataset", dataset)
            |> Content.put_scope_attrs(opts) do
+      # ONE LOCK ORDER: the audit chain BEFORE the schema row, as
+      # `Tenancy.create_dataset/2` does for the dataset row. A schema write
+      # used to take its row (an insert's uncommitted unique key, an update's
+      # row lock) with no chain lock, and its caller emitted afterwards
+      # (row → audit), while a writer that already held audit(ws) — a dataset
+      # creation, a publish, any earlier emit in its transaction — upserted the
+      # same name (audit → row). Each waited on the other: 40P01 on the
+      # Default's chain lock in unrelated async tests (#36749, #36595). Taken
+      # unconditionally for the reason `create_dataset/2` gives: the sandbox
+      # answers `in_transaction?` false while the row IS held to test end.
+      # Re-entrant, and released at once outside a transaction.
+      :ok = Barkpark.Audit.lock_chain!(attrs["workspace_id"])
+
       # FRESH, never the request memo: a write decides insert-vs-update on the
       # row as it is now (task-43754c756edf2af6).
       case name && do_get_schema_raw(name, dataset, opts) do

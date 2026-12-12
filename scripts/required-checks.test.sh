@@ -2894,7 +2894,20 @@ ACK_EX=(--expect-unrendered "Dispatch (changed-path sets)"
         # `Cancel superseded PR runs` needs no line here since gh-36530: it sits in
         # the generator's S7 list, so the frozen pair re-derives its row.
         # DERIVED, not remembered: required-checks-ack-derive.sh named it EXTRA.
-        --expect-unrendered "Re-land advisory (already-landed overlap)")
+        --expect-unrendered "Re-land advisory (already-landed overlap)"
+        # ── 2026-12-12 (PENDING-spec-shell-harness): #36774 batched shell-harnesses.yml.
+        # Its batch names, the one-job batch and the two skipped-shape names of
+        # `harness`/`harness-batch` landed after the frozen pair, so the pair
+        # cannot render any of them; their rows are hand-added with this ack.
+        --expect-unrendered "shell-harness batch 1 of 6"
+        --expect-unrendered "shell-harness batch 2 of 6"
+        --expect-unrendered "shell-harness batch 3 of 6"
+        --expect-unrendered "shell-harness batch 4 of 6"
+        --expect-unrendered "shell-harness batch 5 of 6"
+        --expect-unrendered "shell-harness batch 6 of 6"
+        --expect-unrendered "shell-harness selected legs"
+        --expect-unrendered "matrix.leg.name"
+        --expect-unrendered "matrix.batch.name")
 # gh-36530: Go gate, Web gate and Compose smoke are required now. None of the
 # three existed when the frozen pair (2026-07-31) was sampled.
 ACK_REQUIRED=(--expect-unrendered "Barkdown parity gate"

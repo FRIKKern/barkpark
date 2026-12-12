@@ -22,7 +22,15 @@ defmodule BarkparkWeb.WorkspaceSingletonSlugHttpTest do
   rather than trusting that a changeset error happens to render as 422.
   """
 
-  use BarkparkWeb.ConnCase, async: true
+  # NOT async. The setup renames the shared Default's slug, a key-modifying
+  # UPDATE: FOR UPDATE on the row every concurrent writer holds FOR KEY SHARE
+  # (the FK check on any row referencing the Default) BEFORE it takes the
+  # Default's audit chain. No lock order makes that safe beside an async
+  # suite: a writer holding audit(Default) whose next insert references the
+  # Default waits on this rename, while this test waits for the chain
+  # (`vacate_default_seat!/0` takes it) — 40P01 in unrelated tests (#36749,
+  # #36595; the same class as task-8051eddcd3c9f30f).
+  use BarkparkWeb.ConnCase, async: false
 
   import Barkpark.TenancyFixtures, only: [vacate_default_seat!: 0]
 

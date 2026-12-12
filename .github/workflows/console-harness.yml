@@ -177,8 +177,11 @@ on:
 concurrency:
   # per-sha on main: a per-ref group evicts the PENDING main run when the next merge lands,
   # so the older sha never gets a verdict (same fix as security.yml; measured 2026-09-02).
-  # Each PR head has its own group. supersede-sweep.yml cancels older heads.
-  group: console-harness-${{ github.ref == 'refs/heads/main' && github.sha || format('{0}-{1}', github.ref, github.event.pull_request.head.sha) }}
+  # A first-attempt PR run shares its PR ref group, so a new head cancels the
+  # older head's run when it is created. A rerun (attempt 2+) gets its own
+  # group and cannot evict the live head (#36347). supersede-sweep.yml stays
+  # the fallback for older heads outside the group.
+  group: console-harness-${{ github.ref == 'refs/heads/main' && github.sha || github.event_name == 'pull_request' && github.run_attempt == '1' && github.ref || format('{0}-{1}-{2}', github.ref, github.event.pull_request.head.sha, github.run_attempt) }}
   cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 jobs:
@@ -2564,6 +2567,13 @@ jobs:
   # It takes the SAME job-level `if:` as console-unit (it reads
   # cloud/priv/static/app.css), and it reaches branch protection through
   # `Console gate`, never under its own name.
+  #
+  # The five rendered jobs run one after another, in this order: cssom-parity,
+  # tier-floor-render, overflow-guard, modal-oracle, adjacency-guard. A console run then holds
+  # 2 of barkpark's 10 hosted Linux runners, not 6. Together they ran 6.4 minutes on run
+  # 48847982163 while console-unit ran 41, so the lane adds no wall time. `!cancelled()` lets
+  # each job run after a red one before it, so every job still runs, and Console gate decides
+  # over each job's own result, as before.
   cssom-parity:
     name: CSSOM parity (authored CSS vs browser)
     needs: changes
@@ -2757,8 +2767,8 @@ jobs:
   # here.
   tier-floor-render:
     name: Billing tier floor (rendered)
-    needs: changes
-    if: needs.changes.outputs.console == 'true'
+    needs: [changes, cssom-parity]
+    if: needs.changes.outputs.console == 'true' && !cancelled()
     # This check uses /usr/bin/google-chrome from the hosted image.
     runs-on: ubuntu-latest
     # See the verdict-channel note on `cssom-parity` — same contract, same
@@ -2987,8 +2997,8 @@ jobs:
   # that file. Nothing is registered here.
   overflow-guard:
     name: Overflow guard (rendered)
-    needs: changes
-    if: needs.changes.outputs.console == 'true'
+    needs: [changes, tier-floor-render]
+    if: needs.changes.outputs.console == 'true' && !cancelled()
     # This check uses /usr/bin/google-chrome from the hosted image.
     runs-on: ubuntu-latest
     # See the verdict-channel note on `cssom-parity` — same contract, same
@@ -3113,8 +3123,8 @@ jobs:
   # here.
   modal-oracle:
     name: Modal CSSOM oracle (rendered)
-    needs: changes
-    if: needs.changes.outputs.console == 'true'
+    needs: [changes, overflow-guard]
+    if: needs.changes.outputs.console == 'true' && !cancelled()
     # This check uses /usr/bin/google-chrome from the hosted image.
     runs-on: ubuntu-latest
     # See the verdict-channel note on `cssom-parity` — same contract, same
@@ -3358,8 +3368,8 @@ jobs:
   # here.
   adjacency-guard:
     name: Destroy-vs-primary adjacency (rendered)
-    needs: changes
-    if: needs.changes.outputs.console == 'true'
+    needs: [changes, modal-oracle]
+    if: needs.changes.outputs.console == 'true' && !cancelled()
     # This check uses /usr/bin/google-chrome from the hosted image.
     runs-on: ubuntu-latest
     # See the verdict-channel note on `cssom-parity` — same contract, same
