@@ -20,8 +20,12 @@ import (
 // MUTATION TARGETS (each reds a test below):
 //   - in bearer(), drop the `return "", false` of the refused branch:
 //     TestRefusedTokenIsReportedOnceAndNotSentAgain reds (requests > 1).
-//   - in observe(), drop h.warnLocked(false): the same test reds (no line).
+//   - in observe(), drop h.warnLocked(r, false): the same test reds (no line).
 //   - in observe(), drop the file re-read: TestRemintRaceIsNotReported reds.
+//   - in observe(), key a 403 as allHealthRoutes:
+//     TestForbiddenOnOneRouteKeepsTheOther reds.
+//   - in bearer(), drop the hourly retry (`r.triedAt = h.now()` arm):
+//     TestRefusalClearsOnTheHourlyRetry reds.
 
 // healthInstance answers both health routes. It accepts only the token in
 // *accept and counts the requests each route received.
@@ -163,14 +167,14 @@ func TestRefusedTokenIsReportedOnceAndNotSentAgain(t *testing.T) {
 		t.Fatalf("want no reminder inside the hour, got %d lines: %q", n, logs.all())
 	}
 
-	// After an hour: one reminder, still no request.
+	// After an hour: one retry, refused again, so one reminder.
 	clock.t = clock.t.Add(time.Minute)
 	beat(base, tok)
 	if n := logs.count("HEALTH TOKEN STILL REFUSED since 2026-12-12T00:00:00Z"); n != 1 {
 		t.Fatalf("want one reminder after an hour, got lines %q", logs.all())
 	}
-	if got := inst.total(); got != 1 {
-		t.Fatalf("the reminder must not send a request: %d", got)
+	if got := inst.total(); got != 2 {
+		t.Fatalf("the hourly retry must send exactly one request: %d in all, want 2", got)
 	}
 
 	for _, l := range logs.all() {
@@ -231,7 +235,7 @@ func TestRemintRaceIsNotReported(t *testing.T) {
 	}
 }
 
-func TestLiteralTokenRefusalHoldsUntilRestart(t *testing.T) {
+func TestLiteralTokenRefusalIsNotResent(t *testing.T) {
 	inst, base := newHealthInstance(t, "synthetic-live")
 	logs := &logSink{}
 	tok := NewHealthToken("synthetic-revoked", "", logs.logf)
@@ -256,11 +260,85 @@ func TestForbiddenCountsAsRefusal(t *testing.T) {
 	tok := NewHealthToken("synthetic-other", "", logs.logf)
 	beat(base, tok)
 	beat(base, tok)
-	if got := inst.total(); got != 1 {
-		t.Fatalf("403 must stop the token like a 401: %d requests", got)
+	// A 403 holds for the route that answered it, so each route draws one.
+	if got := inst.total(); got != 2 {
+		t.Fatalf("403 must stop the token on each route that refused it: %d requests, want 2", got)
 	}
-	if n := logs.count("answered 403"); n != 1 {
-		t.Fatalf("want one line naming 403, got %q", logs.all())
+	if n := logs.count("answered 403"); n != 2 {
+		t.Fatalf("want one line naming 403 per route, got %q", logs.all())
+	}
+}
+
+// A 403 from site-deploy alone (an admin token the operator allowlist does not
+// name: request-stats takes it, site-deploy does not) must not blind
+// request-stats.
+func TestForbiddenOnOneRouteKeepsTheOther(t *testing.T) {
+	hits := map[string]int{}
+	var mu sync.Mutex
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		hits[r.URL.Path]++
+		mu.Unlock()
+		if r.URL.Path == siteDeployPath {
+			w.WriteHeader(http.StatusForbidden)
+			return
+		}
+		_, _ = w.Write([]byte(`{"req_per_s":2.5,"p95_ms":40,"err_5xx_per_s":0,"window_s":60}`))
+	}))
+	defer srv.Close()
+	logs := &logSink{}
+	tok := NewHealthToken("synthetic-admin", "", logs.logf)
+	for i := 0; i < 3; i++ {
+		if r := beat(srv.URL, tok); r.ReqPerS != 2.5 {
+			t.Fatalf("beat %d: request-stats must keep measuring, req_per_s=%v", i, r.ReqPerS)
+		}
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if hits[siteDeployPath] != 1 || hits[requestStatsPath] != 3 {
+		t.Fatalf("hits = %v, want site-deploy 1 and request-stats 3", hits)
+	}
+	if n := logs.count("answered 403 to GET " + siteDeployPath); n != 1 {
+		t.Fatalf("want one line naming site-deploy, got %q", logs.all())
+	}
+	if n := logs.count("site_deploy stays unmeasured"); n != 1 {
+		t.Fatalf("the line must name only what is unmeasured, got %q", logs.all())
+	}
+}
+
+// A refusal the instance caused (it accepts the same token again, the file
+// unchanged) clears on the hourly retry, with no restart.
+func TestRefusalClearsOnTheHourlyRetry(t *testing.T) {
+	dir := t.TempDir()
+	file := filepath.Join(dir, "agent.health.token")
+	writeToken(t, file, "synthetic-live")
+	inst, base := newHealthInstance(t, "synthetic-other")
+	logs := &logSink{}
+	clock := &fakeClock{t: time.Date(2026, 12, 12, 0, 0, 0, 0, time.UTC)}
+	tok := NewHealthToken("synthetic-live", file, logs.logf)
+	tok.now = clock.now
+
+	beat(base, tok)
+	if logs.count("HEALTH TOKEN REFUSED") != 1 {
+		t.Fatalf("want the refusal said, got %q", logs.all())
+	}
+	inst.mu.Lock()
+	inst.accept = "synthetic-live" // the instance is fixed; the file is not touched
+	inst.mu.Unlock()
+	clock.t = clock.t.Add(30 * time.Minute)
+	if r := beat(base, tok); r.ReqPerS != -1 {
+		t.Fatal("inside the hour the refused token must not be sent")
+	}
+	clock.t = clock.t.Add(30 * time.Minute)
+	r := beat(base, tok)
+	if r.ReqPerS != 2.5 || r.SiteDeploy == nil {
+		t.Fatalf("the hourly retry must clear the refusal for both routes: %+v", r)
+	}
+	if logs.count("accepted again") != 1 {
+		t.Fatalf("want the recovery said once, got %q", logs.all())
+	}
+	if got := inst.total(); got != 3 {
+		t.Fatalf("requests = %d, want 3 (refusal, retry, site-deploy)", got)
 	}
 }
 

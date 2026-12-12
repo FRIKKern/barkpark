@@ -1358,7 +1358,7 @@ func reqStatsProbe(base string, cred bearerSource, rootCAs *x509.CertPool) func(
 	}
 	url := base + requestStatsPath
 	return func() (float64, int, float64, int, error) {
-		token, send := cred.bearer()
+		token, send := cred.bearer(requestStatsPath)
 		if !send {
 			return -1, -1, -1, -1, errHealthTokenWithheld
 		}
@@ -1408,14 +1408,14 @@ func reqStatsProbe(base string, cred bearerSource, rootCAs *x509.CertPool) func(
 // what the instance answered. staticBearer is the fixed token the exported
 // NewReqStatsProbe/NewSiteDeployProbe take; *HealthToken is the agent's.
 type bearerSource interface {
-	bearer() (token string, send bool)
+	bearer(route string) (token string, send bool)
 	observe(sent string, status int, route string)
 }
 
 type staticBearer string
 
-func (s staticBearer) bearer() (string, bool)    { return string(s), true }
-func (staticBearer) observe(string, int, string) {}
+func (s staticBearer) bearer(string) (string, bool) { return string(s), true }
+func (staticBearer) observe(string, int, string)    {}
 
 // errHealthTokenWithheld is what a health probe returns when it made no
 // request because no usable health token is held (none, or one the instance
@@ -1494,7 +1494,7 @@ func siteDeployProbe(base string, cred bearerSource, rootCAs *x509.CertPool) fun
 	}
 	url := base + siteDeployPath
 	return func() (*SiteDeployCapability, error) {
-		token, send := cred.bearer()
+		token, send := cred.bearer(siteDeployPath)
 		if !send {
 			return nil, errHealthTokenWithheld
 		}
