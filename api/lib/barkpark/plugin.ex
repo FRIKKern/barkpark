@@ -100,9 +100,14 @@ defmodule Barkpark.Plugin do
       stamp and close tasks here).
     * `:ingest` — `RequireIngestToken` shared-secret pipeline under
       `/v1/plugins/<slug>` (the Bulldocs paper-ingest API).
+    * `:ingest_root` — the same pipeline, mounted at the host `/v1` (the
+      Bulldocs `/v1/paperflow/*` alias).
     * `:public_root` — public LiveView at the host top-level scope with its
       OWN `root_layout:` and no studio chrome (the Bulldocs reader at
       `/papers/:slug`).
+    * `:shared_root` — under `/w/:workspace_slug/p/:project_slug`, readable
+      when that scope is shared or the caller is a member. A LiveView gets
+      the scope session and its OWN `root_layout:` (the scoped paper reader).
 
   Full per-bucket semantics in the `route_spec()` typedoc below.
 
@@ -343,7 +348,7 @@ defmodule Barkpark.Plugin do
 
   `opts` is a keyword list. Recognised keys:
 
-    * `auth: :admin | :ops | :public | :none | :api | :token | :token_root | :ticket_key | :ingest | :public_root | :public_api` —
+    * `auth: :admin | :ops | :public | :none | :api | :token | :token_root | :ticket_key | :ingest | :ingest_root | :public_root | :shared_root | :public_api` —
       auth gate. Defaults to `:admin`. Buckets routes into the matching scope
       when the host router's `plugin_routes/1` macro expands:
         - `:admin` — admin scope (LiveAuth.:admin, mounts under `/studio`)
@@ -363,8 +368,11 @@ defmodule Barkpark.Plugin do
           a route `"/tickets"` lands at `/v1/tickets`)
         - `:ingest` — ingest-token pipeline (RequireIngestToken); controller
           routes under `/v1/plugins`
+        - `:ingest_root` — the same pipeline, root-mounted at the host `/v1`
         - `:public_root` — public LiveView at the host's top-level scope with
           its OWN root layout (see `:root_layout`), no studio chrome
+        - `:shared_root` — under `/w/:workspace_slug/p/:project_slug` behind
+          the share-or-membership gate; LiveViews get the scope session
         - `:public_api` — anonymous CORS-open JSON pipeline (PublicCors, NO
           auth plug) under `/v1/plugins` — for explicitly-public plugin APIs
           like Pulse; the plugin owns its own abuse caps
@@ -600,7 +608,7 @@ defmodule Barkpark.Plugin do
 
   `opts` is a keyword list. Recognised keys:
 
-    * `auth: :admin | :ops | :public | :none | :api | :token | :token_root | :ticket_key | :ingest | :public_root | :browser_root` —
+    * `auth: :admin | :ops | :public | :none | :api | :token | :token_root | :ticket_key | :ingest | :ingest_root | :public_root | :shared_root | :browser_root` —
       auth gate (defaults to `:admin`). Buckets the route into the matching
       `plugin_routes/1` scope: `:admin` under `/studio`, `:ops` under `/admin`,
       `:public`/`:none` under `/studio` with no gate, `:api` under

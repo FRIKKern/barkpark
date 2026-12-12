@@ -702,6 +702,135 @@ defmodule BarkparkWeb.Contract.RouterManifestDriftTest do
     end
   end
 
+  # ── Bulldocs routes are mounted once, by the plugin (step 2.2a) ───────────
+  #
+  # Decision 0020 names this incident: core's router wired Bulldocs routes by
+  # hand, beside the plugin's own route declaration. `/v1/paperflow/*` was a
+  # second mount of four ingest endpoints, and the scoped reader's source,
+  # email and live routes sat in core where switching Bulldocs off could not
+  # reach them. Every Bulldocs route is now declared by
+  # `Barkpark.Plugins.Bulldocs.register_routes/1` and emitted by
+  # `plugin_routes/1`, which stamps each emitted route with its spec key.
+
+  alias BarkparkWeb.Plugs.PluginRouteGuard
+
+  defp bulldocs_specs, do: Barkpark.Plugins.Bulldocs.register_routes(%{})
+
+  # The modules Bulldocs routes to. A route in the router that serves one of
+  # them is a Bulldocs route, whoever mounted it.
+  defp bulldocs_targets, do: MapSet.new(bulldocs_specs(), &elem(&1, 2))
+
+  defp route_target(%{plug: Phoenix.LiveView.Plug, metadata: %{phoenix_live_view: lv}}),
+    do: elem(lv, 0)
+
+  defp route_target(route), do: route.plug
+
+  defp bulldocs_routes do
+    targets = bulldocs_targets()
+    Enum.filter(BarkparkWeb.Router.__routes__(), &MapSet.member?(targets, route_target(&1)))
+  end
+
+  # The spec key `plugin_routes/1` stamped into the route's `private`, or nil.
+  # `__routes__/0` does not carry `private`, so match the route's own path
+  # (params filled in) and read the private map the match would merge. A
+  # route shadowed by an earlier one never matches itself and reads nil.
+  defp plugin_stamp(%{path: path} = route) do
+    verb = route.verb |> Atom.to_string() |> String.upcase()
+
+    segments =
+      path
+      |> String.split("/", trim: true)
+      |> Enum.map(fn
+        ":" <> name -> name
+        "*" <> name -> name
+        segment -> segment
+      end)
+
+    case BarkparkWeb.Router.__match_route__(verb, segments, "") do
+      {%{route: ^path}, {private, _assigns}, _pipeline, _plug} ->
+        Map.get(private, PluginRouteGuard.private_key())
+
+      _ ->
+        nil
+    end
+  end
+
+  describe "Bulldocs routes are mounted once, by the plugin" do
+    test "every route to a Bulldocs controller or LiveView is declared by the plugin" do
+      routes = bulldocs_routes()
+
+      # Anti-vacuity: the reader, ingest, intents, source, email and form
+      # routes, flat and scoped. Far more than a collapsed table would hold.
+      assert length(routes) >= 30, "only #{length(routes)} Bulldocs routes found"
+
+      hand_wired = Enum.reject(routes, &plugin_stamp/1)
+
+      assert hand_wired == [],
+             """
+             These routes reach a Bulldocs module but were not emitted by
+             `plugin_routes/1` from `Barkpark.Plugins.Bulldocs.register_routes/1`.
+             Core wired them by hand, so switching Bulldocs off leaves them up.
+             Declare each in the plugin instead:
+
+             #{format_routes(hand_wired)}
+             """
+    end
+
+    test "each Bulldocs route spec is mounted exactly once" do
+      counts = bulldocs_routes() |> Enum.map(&plugin_stamp/1) |> Enum.frequencies()
+
+      wrong =
+        for spec <- bulldocs_specs(),
+            key = PluginRouteGuard.route_key(spec),
+            Map.get(counts, key, 0) != 1,
+            do: {key, Map.get(counts, key, 0)}
+
+      assert wrong == [], "spec key => times mounted (want 1): #{inspect(wrong, pretty: true)}"
+    end
+
+    test "no Bulldocs method and path is mounted twice" do
+      twice =
+        bulldocs_routes()
+        |> Enum.frequencies_by(&{&1.verb, &1.path})
+        |> Enum.filter(fn {_, n} -> n > 1 end)
+
+      assert twice == []
+    end
+
+    test "/v1/paperflow/*, /papers/:slug and /v1/plugins/bulldocs/* still answer" do
+      expected = [
+        {"POST", "/v1/paperflow/papers", BarkparkWeb.BulldocsIngestController, :ingest},
+        {"POST", "/v1/paperflow/papers/p1/ops", BarkparkWeb.BulldocsIngestController, :apply_op},
+        {"GET", "/v1/paperflow/intents", BarkparkWeb.BulldocsIntentsController, :index},
+        {"POST", "/v1/paperflow/intents/i1/processed", BarkparkWeb.BulldocsIntentsController,
+         :mark_processed},
+        {"GET", "/papers/p1", BarkparkWeb.BulldocsLive, :index},
+        {"GET", "/w/acme/p/site/papers/p1", BarkparkWeb.BulldocsLive, :index},
+        {"GET", "/w/acme/p/site/papers/p1/source", BarkparkWeb.BulldocsSourceController, :show},
+        {"GET", "/w/acme/p/site/d/production/papers/p1/source",
+         BarkparkWeb.BulldocsSourceController, :show},
+        {"GET", "/w/acme/p/site/papers/p1/email", BarkparkWeb.BulldocsEmailController, :show},
+        {"POST", "/v1/plugins/bulldocs/papers", BarkparkWeb.BulldocsIngestController, :ingest},
+        {"POST", "/v1/plugins/bulldocs/papers/p1/ops", BarkparkWeb.BulldocsIngestController,
+         :apply_op},
+        {"GET", "/v1/plugins/bulldocs/intents", BarkparkWeb.BulldocsIntentsController, :index}
+      ]
+
+      for {method, path, mod, action} <- expected do
+        info = Phoenix.Router.route_info(BarkparkWeb.Router, method, path, "")
+        assert is_map(info), "#{method} #{path} is not mounted"
+
+        {got_mod, got_action} =
+          case info do
+            %{phoenix_live_view: lv} -> {elem(lv, 0), elem(lv, 1)}
+            %{plug: plug, plug_opts: opts} -> {plug, opts}
+          end
+
+        assert {got_mod, got_action} == {mod, action}, "#{method} #{path} → #{inspect(info)}"
+      end
+    end
+  end
+
   defp format_routes(routes) do
     Enum.map_join(routes, "\n", fn route ->
       "  #{String.pad_trailing(route.verb |> Atom.to_string() |> String.upcase(), 7)}" <>

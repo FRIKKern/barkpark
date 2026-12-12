@@ -15,8 +15,9 @@ defmodule Barkpark.OwnedTables do
       mutate door's claim fence (`Barkpark.Tasks.Claim`) reads it.
     * `paper_access_log` — the core route `GET /v1/papers/:slug/access` and the
       core `PaperAccessSweeper` cron read it.
-    * `paper_events` — the core-mounted `/v1/paperflow/intents` reads it and
-      the core `Content.Papers.BlockOps` writes it.
+    * `paper_events` — the core `Content.Papers.BlockOps` writes it. (The
+      intents routes that read it, `/v1/paperflow/intents` included, are
+      Bulldocs' own since step 2.2a.)
     * `pulse_counters`, `pulse_events`, `pulse_meters` — `Barkpark.Pulse` is a
       core module by its own moduledoc, and the core endpoint mounts
       `PulseSocket`, whose channel join reads `pulse_counters`.
