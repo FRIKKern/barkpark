@@ -149,7 +149,7 @@ fresh_env
 out="$(oprun 1 one "" BARKPARK_SEED_ADMIN_TOKEN="$TOKEN")"; rc=$?
 check "the block succeeds" '[ "$rc" -eq 0 ]'
 check "the .env lists exactly the setup token's id" '[ "$(ids_line)" = "BARKPARK_OPERATOR_TOKEN_IDS=$ID" ]'
-check "the id file holds the id, root only" '[ "$(cat "$TMP/opetc/admin-token.id")" = "$ID" ] && [ "$(stat -f %Lp "$TMP/opetc/admin-token.id" 2>/dev/null || stat -c %a "$TMP/opetc/admin-token.id")" = 600 ]'
+check "the id file holds the id with mode 600" '[ "$(cat "$TMP/opetc/admin-token.id")" = "$ID" ] && [ "$(stat -c %a "$TMP/opetc/admin-token.id" 2>/dev/null || stat -f %Lp "$TMP/opetc/admin-token.id")" = 600 ]'
 check "the state says set" 'grep -q "^STATE=set " <<<"$out"'
 check "no token id is printed" '! grep -q "$ID" <<<"$out"'
 check "the token value is printed nowhere" '! grep -q "$TOKEN" <<<"$out"'
