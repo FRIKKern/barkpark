@@ -1242,6 +1242,16 @@
         "name": "Green-arm cause attribution",
         "run": "bash scripts/compose-smoke.test.sh",
         "env": {}
+      },
+      {
+        "name": "Syntax-check the clean-profile schema harness",
+        "run": "bash -n scripts/clean-profile-schemas.test.sh",
+        "env": {}
+      },
+      {
+        "name": "Clean profile schema check over fake schema lists",
+        "run": "bash scripts/clean-profile-schemas.test.sh",
+        "env": {}
       }
     ]
   },
@@ -1749,7 +1759,7 @@
         "env": {}
       }
     ]
-    },
+  },
   {
     "slug": "echo-json-parse",
     "name": "echo-into-jq corruption + the session-skill recipe guard",
