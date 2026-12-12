@@ -302,6 +302,90 @@ defmodule BarkparkWeb.Studio.DeskCommentActionsTest do
     end
   end
 
+  describe "the comment's header and edit box" do
+    test "the edit box sits under its comment, inside the inspector's bottom edge", c do
+      comment_schema!()
+      view = inspector(c)
+      send_comment(view, "excerpt", "Edit me low")
+      own = find_row("Edit me low").doc_id
+      item = "--" <> String.replace("comment-#{own}", ~r/[^A-Za-z0-9_-]/, "-")
+
+      assert [style] =
+               view
+               |> element(~s(#comment-#{own}))
+               |> render()
+               |> LazyHTML.from_fragment()
+               |> LazyHTML.query(~s(.dk-comment-edit[popover]))
+               |> LazyHTML.attribute("style")
+
+      assert style == "position-anchor: #{item}; bottom: anchor(#{pane_anchor(view)} bottom)"
+      assert has_element?(view, ~s(#comment-#{own}[style="anchor-name: #{item}"]))
+
+      # With no room below the comment, it flips above it (and the menu may
+      # also flip sideways); the window is never the bound alone.
+      css = BarkparkWeb.Studio.Desk.CommentControls.css()
+
+      assert css =~
+               ~r/\.dk-comment-edit, \.dk \.dk-reaction-menu \{[^}]*position-try-fallbacks: flip-block;/
+
+      assert css =~ "position-try-fallbacks: flip-block, flip-inline, flip-block flip-inline;"
+    end
+
+    for {locale, label, edited} <- [
+          {"en", "Comments", "(edited)"},
+          {"nb-NO", "Kommentarer", "(redigert)"}
+        ] do
+      test "an edited comment's header keeps its parts whole (#{locale})", c do
+        if unquote(locale) != "en",
+          do:
+            {:ok, _} =
+              Tenancy.set_workspace_locale(Tenancy.get_workspace_by_id(c.ws.id), unquote(locale))
+
+        comment_schema!()
+        root = stored_comment!(c, "excerpt", "Header", author: c.email)
+        view = desk(c)
+        view |> element(~s(button.comments-btn[aria-label="#{unquote(label)}"])) |> render_click()
+        assert_patch(view)
+
+        view
+        |> form(~s(#comment-#{root} form[phx-submit="desk-comment-edit"]), %{
+          "message" => "Header, edited"
+        })
+        |> render_submit()
+
+        meta = ~s(#comment-#{root} .dk-comment-meta)
+        assert has_element?(view, "#{meta} > strong")
+        assert has_element?(view, "#{meta} > time")
+        assert has_element?(view, "#{meta} > .dk-comment-edited", unquote(edited))
+        assert has_element?(view, ~s(#{meta} > .dk-comment-actions [aria-haspopup="menu"]))
+
+        assert has_element?(
+                 view,
+                 ~s(#{meta} > .dk-comment-actions [phx-click="desk-comment-delete-ask"])
+               )
+
+        assert has_element?(
+                 view,
+                 ~s(#{meta} > .dk-comment-actions [phx-click="desk-comment-state"])
+               )
+
+        # The name ellipsizes, the time and "(edited)" never break, the
+        # controls keep their size, and a row too narrow wraps them under
+        # the name (1440 px with four controls, and 390 px).
+        css = BarkparkWeb.Studio.Desk.CommentsPanel.css()
+        assert css =~ ~r/\.dk-comment-meta \{[^}]*flex-wrap: wrap;/
+
+        assert css =~
+                 ~r/\.dk-comment-meta strong \{[^}]*min-width: 0;[^}]*text-overflow: ellipsis; white-space: nowrap;/
+
+        assert css =~
+                 ~r/\.dk-comment-meta time, \.dk \.dk-comment-meta \.dk-comment-edited \{ flex: none; white-space: nowrap; \}/
+
+        assert css =~ ~r/\.dk-comment-actions \{[^}]*flex: none;/
+      end
+    end
+  end
+
   describe "reactions" do
     test "the menu sits in the comment item, anchored to its button", c do
       comment_schema!()
@@ -326,7 +410,8 @@ defmodule BarkparkWeb.Studio.DeskCommentActionsTest do
 
       [placed] = doc |> LazyHTML.query("##{menu}") |> LazyHTML.attribute("style")
       assert trigger == "anchor-name: #{anchor}"
-      assert placed == "position-anchor: #{anchor}"
+      # Bounded by the inspector's bottom edge, not the window's.
+      assert placed == "position-anchor: #{anchor}; bottom: anchor(#{pane_anchor(view)} bottom)"
     end
 
     test "a reaction toggles, one per emoji per person, and others' stay", c do
@@ -548,6 +633,21 @@ defmodule BarkparkWeb.Studio.DeskCommentActionsTest do
       "message" => message
     })
     |> render_submit()
+  end
+
+  # The inspector's CSS anchor name, which bounds its popovers.
+  defp pane_anchor(view) do
+    [style] =
+      view
+      |> element(@panel)
+      |> render()
+      |> LazyHTML.from_fragment()
+      |> LazyHTML.query(@panel)
+      |> LazyHTML.attribute("style")
+
+    assert "anchor-name: " <> name = style
+    assert name =~ ~r/^--[A-Za-z0-9_-]+-pane$/
+    name
   end
 
   defp ask_delete(view, id) do

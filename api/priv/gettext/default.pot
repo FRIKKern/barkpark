@@ -11641,8 +11641,8 @@ msgstr ""
 
 #: lib/barkpark_web/components/studio_components/editor.ex:333
 #: lib/barkpark_web/components/studio_components/nav.ex:960
-#: lib/barkpark_web/live/studio/desk/comment_controls.ex:193
-#: lib/barkpark_web/live/studio/desk/comments_panel.ex:400
+#: lib/barkpark_web/live/studio/desk/comment_controls.ex:202
+#: lib/barkpark_web/live/studio/desk/comments_panel.ex:415
 #, elixir-autogen, elixir-format
 msgid "Studio"
 msgstr ""
@@ -16491,7 +16491,7 @@ msgstr ""
 msgid "Add comment to %{field}"
 msgstr ""
 
-#: lib/barkpark_web/live/studio/desk/comments_panel.ex:138
+#: lib/barkpark_web/live/studio/desk/comments_panel.ex:145
 #: lib/barkpark_web/live/studio/desk/field_comments.ex:89
 #, elixir-autogen, elixir-format
 msgid "Open comments"
@@ -16602,78 +16602,78 @@ msgstr ""
 
 #: lib/barkpark_web/live/studio/desk/comments_panel.ex:67
 #: lib/barkpark_web/live/studio/desk/comments_panel.ex:68
-#: lib/barkpark_web/live/studio/desk/comments_panel.ex:116
-#: lib/barkpark_web/live/studio/desk/comments_panel.ex:118
-#: lib/barkpark_web/live/studio/desk/comments_panel.ex:133
+#: lib/barkpark_web/live/studio/desk/comments_panel.ex:120
+#: lib/barkpark_web/live/studio/desk/comments_panel.ex:125
+#: lib/barkpark_web/live/studio/desk/comments_panel.ex:140
 #, elixir-autogen, elixir-format
 msgid "Comments"
 msgstr ""
 
-#: lib/barkpark_web/live/studio/desk/comments_panel.ex:153
-#: lib/barkpark_web/live/studio/desk/comments_panel.ex:154
+#: lib/barkpark_web/live/studio/desk/comments_panel.ex:160
+#: lib/barkpark_web/live/studio/desk/comments_panel.ex:161
 #, elixir-autogen, elixir-format
 msgid "Close comments"
 msgstr ""
 
-#: lib/barkpark_web/live/studio/desk/comments_panel.ex:128
+#: lib/barkpark_web/live/studio/desk/comments_panel.ex:135
 #, elixir-autogen, elixir-format
 msgctxt "comment status"
 msgid "Open"
 msgstr ""
 
-#: lib/barkpark_web/live/studio/desk/comments_panel.ex:128
+#: lib/barkpark_web/live/studio/desk/comments_panel.ex:135
 #, elixir-autogen, elixir-format
 msgid "Resolved"
 msgstr ""
 
-#: lib/barkpark_web/live/studio/desk/comments_panel.ex:138
+#: lib/barkpark_web/live/studio/desk/comments_panel.ex:145
 #, elixir-autogen, elixir-format
 msgid "Resolved comments"
 msgstr ""
 
-#: lib/barkpark_web/live/studio/desk/comments_panel.ex:169
+#: lib/barkpark_web/live/studio/desk/comments_panel.ex:176
 #, elixir-autogen, elixir-format
 msgid "No open comments yet"
 msgstr ""
 
-#: lib/barkpark_web/live/studio/desk/comments_panel.ex:169
+#: lib/barkpark_web/live/studio/desk/comments_panel.ex:176
 #, elixir-autogen, elixir-format
 msgid "No resolved comments yet"
 msgstr ""
 
-#: lib/barkpark_web/live/studio/desk/comments_panel.ex:170
+#: lib/barkpark_web/live/studio/desk/comments_panel.ex:177
 #, elixir-autogen, elixir-format
 msgid "Open comments on this document will be shown here."
 msgstr ""
 
-#: lib/barkpark_web/live/studio/desk/comments_panel.ex:170
+#: lib/barkpark_web/live/studio/desk/comments_panel.ex:177
 #, elixir-autogen, elixir-format
 msgid "Resolved comments on this document will be shown here."
 msgstr ""
 
-#: lib/barkpark_web/live/studio/desk/comments_panel.ex:178
+#: lib/barkpark_web/live/studio/desk/comments_panel.ex:185
 #, elixir-autogen, elixir-format
 msgid "Go to %{field} field"
 msgstr ""
 
-#: lib/barkpark_web/live/studio/desk/comments_panel.ex:224
-#: lib/barkpark_web/live/studio/desk/comments_panel.ex:225
+#: lib/barkpark_web/live/studio/desk/comments_panel.ex:239
+#: lib/barkpark_web/live/studio/desk/comments_panel.ex:240
 #, elixir-autogen, elixir-format
 msgid "Re-open"
 msgstr ""
 
-#: lib/barkpark_web/live/studio/desk/comments_panel.ex:224
+#: lib/barkpark_web/live/studio/desk/comments_panel.ex:239
 #, elixir-autogen, elixir-format
 msgid "Mark comment as resolved"
 msgstr ""
 
-#: lib/barkpark_web/live/studio/desk/comments_panel.ex:225
+#: lib/barkpark_web/live/studio/desk/comments_panel.ex:240
 #, elixir-autogen, elixir-format
 msgid "Mark as resolved"
 msgstr ""
 
 #: lib/barkpark_web/live/studio/desk/comment_actions.ex:322
-#: lib/barkpark_web/live/studio/desk/comments_panel.ex:285
+#: lib/barkpark_web/live/studio/desk/comments_panel.ex:300
 #, elixir-autogen, elixir-format
 msgid "Could not update the comment"
 msgstr ""
@@ -16691,7 +16691,7 @@ msgid "You don't have access to do that."
 msgstr ""
 
 #: lib/barkpark_web/live/studio/desk/comment_actions.ex:184
-#: lib/barkpark_web/live/studio/desk/comments_panel.ex:237
+#: lib/barkpark_web/live/studio/desk/comments_panel.ex:252
 #, elixir-autogen, elixir-format
 msgid "Comment unavailable"
 msgstr ""
@@ -16811,12 +16811,12 @@ msgstr ""
 msgid "This is a builder token. It can move tasks through the API, but it cannot sign in to Studio."
 msgstr ""
 
-#: lib/barkpark_web/live/studio/desk/comment_controls.ex:170
+#: lib/barkpark_web/live/studio/desk/comment_controls.ex:174
 #, elixir-autogen, elixir-format
 msgid "%{users} reacted with %{reaction}"
 msgstr ""
 
-#: lib/barkpark_web/live/studio/desk/comments_panel.ex:214
+#: lib/barkpark_web/live/studio/desk/comments_panel.ex:229
 #, elixir-autogen, elixir-format
 msgid "(edited)"
 msgstr ""
@@ -16838,9 +16838,9 @@ msgid_plural "%{count} minutes ago"
 msgstr[0] ""
 msgstr[1] ""
 
-#: lib/barkpark_web/live/studio/desk/comment_controls.ex:88
-#: lib/barkpark_web/live/studio/desk/comment_controls.ex:89
-#: lib/barkpark_web/live/studio/desk/comment_controls.ex:97
+#: lib/barkpark_web/live/studio/desk/comment_controls.ex:92
+#: lib/barkpark_web/live/studio/desk/comment_controls.ex:93
+#: lib/barkpark_web/live/studio/desk/comment_controls.ex:101
 #, elixir-autogen, elixir-format
 msgid "Add reaction"
 msgstr ""
@@ -16890,8 +16890,8 @@ msgstr ""
 msgid "Could not delete the comment"
 msgstr ""
 
-#: lib/barkpark_web/live/studio/desk/comment_controls.ex:141
-#: lib/barkpark_web/live/studio/desk/comment_controls.ex:142
+#: lib/barkpark_web/live/studio/desk/comment_controls.ex:145
+#: lib/barkpark_web/live/studio/desk/comment_controls.ex:146
 #, elixir-autogen, elixir-format
 msgid "Delete comment"
 msgstr ""
@@ -16911,9 +16911,9 @@ msgstr ""
 msgid "Device:"
 msgstr ""
 
-#: lib/barkpark_web/live/studio/desk/comment_controls.ex:121
-#: lib/barkpark_web/live/studio/desk/comment_controls.ex:122
-#: lib/barkpark_web/live/studio/desk/comment_controls.ex:131
+#: lib/barkpark_web/live/studio/desk/comment_controls.ex:125
+#: lib/barkpark_web/live/studio/desk/comment_controls.ex:126
+#: lib/barkpark_web/live/studio/desk/comment_controls.ex:135
 #, elixir-autogen, elixir-format
 msgid "Edit comment"
 msgstr ""
@@ -16969,7 +16969,7 @@ msgstr ""
 msgid "Pairing code"
 msgstr ""
 
-#: lib/barkpark_web/live/studio/desk/comment_controls.ex:105
+#: lib/barkpark_web/live/studio/desk/comment_controls.ex:109
 #, elixir-autogen, elixir-format
 msgid "React with %{reaction}"
 msgstr ""
@@ -16979,8 +16979,8 @@ msgstr ""
 msgid "Rocket"
 msgstr ""
 
-#: lib/barkpark_web/live/studio/desk/comment_controls.ex:132
-#: lib/barkpark_web/live/studio/desk/comment_controls.ex:132
+#: lib/barkpark_web/live/studio/desk/comment_controls.ex:136
+#: lib/barkpark_web/live/studio/desk/comment_controls.ex:136
 #, elixir-autogen, elixir-format
 msgid "Save comment"
 msgstr ""

@@ -104,6 +104,7 @@ defmodule BarkparkWeb.Studio.Desk.CommentsPanel do
         reply?: FieldComments.post_allowed?(parent),
         menu: menu,
         anchor: "--" <> String.replace(menu, ~r/[^A-Za-z0-9_-]/, "-"),
+        pane_anchor: "--" <> String.replace("#{assigns.id}-pane", ~r/[^A-Za-z0-9_-]/, "-"),
         group:
           FieldGroups.current(parent[:editor_schema], parent[:nav_group], parent[:editor_form]),
         close:
@@ -113,7 +114,13 @@ defmodule BarkparkWeb.Studio.Desk.CommentsPanel do
       )
 
     ~H"""
-    <aside id={@id} class="dk-inspector inspector comments" aria-label={gettext("Comments")} data-desk-comments-panel>
+    <aside
+      id={@id}
+      class="dk-inspector inspector comments"
+      aria-label={gettext("Comments")}
+      data-desk-comments-panel
+      style={"anchor-name: #{@pane_anchor}"}
+    >
       <header class="dk-inspector-head">
         <h2>{gettext("Comments")}</h2>
         <button
@@ -179,8 +186,15 @@ defmodule BarkparkWeb.Studio.Desk.CommentsPanel do
             phx-click={ValidationPanel.goto(%{path: field, group: group_of(@parent, field), item: nil}, assigns, close_comments: phone)}
           >{FieldComments.field_title(@parent, field)}</button>
           <article :for={thread <- threads} class="dk-comment-thread" data-status={thread.state} data-thread={thread.id}>
-            <.item comment={thread} head identity={@identity} scope={@scope} me={@me} />
-            <.item :for={reply <- thread.replies} comment={reply} identity={@identity} scope={@scope} me={@me} />
+            <.item comment={thread} head identity={@identity} scope={@scope} me={@me} pane={@pane_anchor} />
+            <.item
+              :for={reply <- thread.replies}
+              comment={reply}
+              identity={@identity}
+              scope={@scope}
+              me={@me}
+              pane={@pane_anchor}
+            />
             <CommentControls.reply :if={@reply?} thread={thread} identity={@identity} scope={@scope} me={@me} />
           </article>
         </section>
@@ -194,6 +208,7 @@ defmodule BarkparkWeb.Studio.Desk.CommentsPanel do
   attr :identity, :string, default: nil
   attr :scope, :string, default: nil
   attr :me, :string, default: nil
+  attr :pane, :string, default: nil, doc: "the inspector's CSS anchor name"
 
   # `comment-item` and `comment-meta` are TanStack's names, which its
   # comments journey reads the author by.
@@ -216,7 +231,7 @@ defmodule BarkparkWeb.Studio.Desk.CommentsPanel do
             :if={(@head && @comment[:change_state?]) || @comment[:react?] || @comment[:edit?] || @comment[:delete?]}
             class="dk-comment-actions"
           >
-            <CommentControls.actions comment={@comment} head={@head} identity={@identity} scope={@scope} />
+            <CommentControls.actions comment={@comment} head={@head} identity={@identity} scope={@scope} pane={@pane} />
             <button
               :if={@head and @comment[:change_state?]}
               type="button"
@@ -451,9 +466,10 @@ defmodule BarkparkWeb.Studio.Desk.CommentsPanel do
     .dk .dk-comment-item { display: flex; gap: 8px; }
     .dk .dk-comment-avatar { flex: none; display: grid; place-items: center; width: 25px; height: 25px; border-radius: 0; clip-path: var(--bark-desk-comment-clip); background: var(--bark-base-highlight); color: var(--bark-base-foreground); font-size: 11px; font-weight: 600; }
     .dk .dk-comment-body { flex: 1; min-width: 0; }
-    .dk .dk-comment-meta { display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--bark-base-foreground); }
-    .dk .dk-comment-meta strong { color: var(--bark-base-foreground); font-weight: 600; }
-    .dk .dk-comment-actions { display: inline-flex; margin-left: auto; }
+    .dk .dk-comment-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 6px; min-width: 0; font-size: 12px; color: var(--bark-base-foreground); }
+    .dk .dk-comment-meta strong { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--bark-base-foreground); font-weight: 600; }
+    .dk .dk-comment-meta time, .dk .dk-comment-meta .dk-comment-edited { flex: none; white-space: nowrap; }
+    .dk .dk-comment-actions { display: inline-flex; flex: none; margin-left: auto; }
     .dk .dk-comment-message { margin: 4px 0 0; white-space: pre-wrap; overflow-wrap: anywhere; color: var(--bark-base-foreground); }
     @media (prefers-contrast: more) {
       .dk .dk-edit-body > .dk-inspector.comments, .dk .dk-comment-thread { border-color: var(--bark-base-input); }
