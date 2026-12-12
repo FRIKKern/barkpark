@@ -2270,6 +2270,7 @@ defmodule BarkparkWeb.Router do
       live("/_activity", AuditLive)
       live("/api-tester", ApiTesterLive)
       live("/_account", AccountLive)
+      live("/_pair", PairDeviceLive)
 
       # Desk uses LiveScope workspace-seat admission.
       # Before the wildcard, or StudioLive takes `_desk` as a path.
@@ -2433,7 +2434,8 @@ defmodule BarkparkWeb.Router do
     post("/sso/route", SsoRoutingController, :route)
     # A Studio's server trades the ticket the OIDC callback sent it (OidcController).
     post("/sso/exchange", OidcController, :exchange)
-
+    post("/app-pairings", AppPairingController, :start)
+    post("/app-pairings/:id/collect", AppPairingController, :collect)
     # Passkey (WebAuthn) sign-in — usernameless login factor.
     post("/webauthn/login/challenge", WebauthnController, :login_challenge)
     post("/webauthn/login", WebauthnController, :login)

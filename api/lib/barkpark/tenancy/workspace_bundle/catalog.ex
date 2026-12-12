@@ -203,7 +203,7 @@ defmodule Barkpark.Tenancy.WorkspaceBundle.Catalog do
   # event_log_identity (#27410): the instance's event-log id. Instance tier: a
   # workspace moved to another instance joins that instance's log.
   @pinned_non_tenant ~w(
-    chat_messages chat_runtime_telemetry_events chat_sessions
+    app_pairings chat_messages chat_runtime_telemetry_events chat_sessions
     codelist_value_translations codelist_values
     codelists collapsed_schema_definitions_backup event_log_identity
     cycle_release_gate_migration_state_20260719020100 idempotency_keys login_tickets

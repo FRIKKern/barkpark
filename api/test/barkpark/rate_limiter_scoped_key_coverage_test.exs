@@ -49,6 +49,7 @@ defmodule Barkpark.RateLimiterScopedKeyCoverageTest do
   @known_sites [
     "lib/barkpark/accounts.ex",
     "lib/barkpark/accounts/user_notifier.ex",
+    "lib/barkpark/auth/app_pairings.ex",
     "lib/barkpark/plugins/bulldocs/web/bulldocs_form_controller.ex",
     "lib/barkpark/plugins/forms/web/submission_controller.ex",
     "lib/barkpark/quiz/spawn_budget.ex",
@@ -145,9 +146,10 @@ defmodule Barkpark.RateLimiterScopedKeyCoverageTest do
     # (task-4d52cfb35cbb0b08); UserNotifier's per-recipient auth-mail budget
     # the thirteenth (task-7943350f12d1d5e1); the /live socket meter
     # (BarkparkWeb.LiveMeter, anonymous-metering Gate B) the fourteenth; the
-    # per-user access-request budget (task-1b99ba8512bb758e) the fifteenth.
-    assert Enum.sum(Enum.map(counts, &elem(&1, 1))) == 15,
-           "expected the 15 call sites the row names, found #{inspect(counts)}"
+    # per-user access-request budget (task-1b99ba8512bb758e) the fifteenth;
+    # the app-pairing buckets (`Auth.AppPairings.allow?/3`) the sixteenth.
+    assert Enum.sum(Enum.map(counts, &elem(&1, 1))) == 16,
+           "expected the 16 call sites the row names, found #{inspect(counts)}"
   end
 
   test "POSITIVE CONTROL: the scanner catches a call site that bypasses the helper" do
