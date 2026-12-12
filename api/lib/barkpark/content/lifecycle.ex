@@ -56,7 +56,7 @@ defmodule Barkpark.Content.Lifecycle do
 
   alias Barkpark.Content.Papers.{BlockOps, SlugOwner}
   alias Barkpark.Content.Validation.ApiPublish
-  alias Barkpark.Content.Writer.CreateDestination
+  alias Barkpark.Content.Writer.{CollectionShare, CreateDestination}
   alias Barkpark.PortableDoc.Projection
 
   # TIMED: the publish/lifecycle hot path had ZERO telemetry, so "what is p95 of
@@ -1335,7 +1335,9 @@ defmodule Barkpark.Content.Lifecycle do
                       # Rev-fenced: a concurrent write to the published row since
                       # the read above surfaces a rev_mismatch (412); a vanished
                       # row resolves to {:error, :not_found} (prior semantics).
-                      with :ok <- fenced_delete(pub),
+                      # A media folder's share link goes off first (#36425).
+                      with {:ok, draft} <- CollectionShare.turn_off_at_unpublish(draft),
+                           :ok <- fenced_delete(pub),
                            :ok <-
                              ReferenceIntegrity.audit_override(
                                "unpublish",
