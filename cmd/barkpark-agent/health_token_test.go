@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/FRIKKern/barkpark/internal/agent"
@@ -188,5 +189,76 @@ func TestReqStatsProbeCarriesTheResolvedHealthToken(t *testing.T) {
 	}
 	if reqPerS != 3.05 || p95 != 1066 || err5xx != 0 {
 		t.Errorf("metered probe = (%v, %v, %v), want (3.05, 1066, 0)", reqPerS, p95, err5xx)
+	}
+}
+
+// TestRunStopsSendingARefusedHealthToken drives the real run() wiring
+// (gh-36474): the health token file holds a token the instance refuses. One
+// --once cycle must send it to ONE health route, not both. Wired with the old
+// fixed-token probes, request-stats and site-deploy each draw a refusal.
+func TestRunStopsSendingARefusedHealthToken(t *testing.T) {
+	dir := t.TempDir()
+	agentTok := filepath.Join(dir, "agent.token")
+	if err := os.WriteFile(agentTok, []byte("synthetic-agent\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	healthTok := filepath.Join(dir, "agent.health.token")
+	if err := os.WriteFile(healthTok, []byte("synthetic-revoked\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var (
+		mu      sync.Mutex
+		refused int
+	)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/v1/instance/request-stats", "/v1/instance/site-deploy":
+			mu.Lock()
+			refused++
+			mu.Unlock()
+			w.WriteHeader(http.StatusUnauthorized)
+		case "/v1/agent/commands":
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte("[]"))
+		case "/v1/agent/report":
+			w.WriteHeader(http.StatusOK)
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer srv.Close()
+
+	code := run([]string{
+		"--control-url", srv.URL,
+		"--token-file", agentTok,
+		"--once",
+		"--checkout", dir,
+		"--sites-dir", dir,
+		"--consumer-roots", "none",
+		"--backup-dir", "none",
+		"--health-url", srv.URL,
+		"--health-token-file", healthTok,
+	})
+	if code != 0 {
+		t.Fatalf("run --once exit %d, want 0", code)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if refused != 1 {
+		t.Fatalf("health routes drew %d refusals in one cycle, want 1: the refused token must not be sent again", refused)
+	}
+}
+
+func TestHealthTokenPath(t *testing.T) {
+	cases := []struct{ flag, file, env, want string }{
+		{"literal", "/f", "/e", ""},
+		{"", "/f", "/e", "/f"},
+		{"", "", "/e", "/e"},
+		{"", "", "", defaultHealthTokenFile},
+	}
+	for _, c := range cases {
+		if got := healthTokenPath(c.flag, c.file, c.env); got != c.want {
+			t.Errorf("healthTokenPath(%q,%q,%q) = %q, want %q", c.flag, c.file, c.env, got, c.want)
+		}
 	}
 }

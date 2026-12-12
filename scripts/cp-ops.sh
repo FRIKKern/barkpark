@@ -968,7 +968,17 @@ case "$OP" in
     # on the box by the app; it is never on a command line, in an env var or
     # on stdout. The mint's own output is captured and only lines of a FIXED
     # SHAPE are echoed (the row id, the revoked count); anything else prints
-    # as a count of withheld lines. REFUSES, changing nothing, when the
+    # as a count of withheld lines. Two more lines name what happened in the
+    # arm's OWN words, never the mint's: `build_root=slot|default` (slot when
+    # api/start.sh said it loaded the active slot's env, so mix used the warm
+    # build the slot serves from) and `class=<word>`, one word for the
+    # withheld lines, picked by fixed prefixes (slot-not-at-head,
+    # slot-env-unreadable, deps-unchecked, runtime-env, db, boot-failed,
+    # write-failed, invalid-row, other, compiled; the first in that order
+    # wins; none when nothing but the known success lines was held). The mint
+    # runs under nice -n 19, as the revoke arm's one-shot does: a compiling
+    # boot took the 2-core box from load 1.9 to 6.3 (docs/ops/PROD_OPS.md).
+    # REFUSES, changing nothing, when the
     # checkout predates the arm in api/start.sh (self-update guerrilla
     # first). Verify afterwards with guerrilla-operator-inventory:
     # agent_health_token_scope=instance_health, and the 401 count stops
@@ -987,18 +997,36 @@ case "$OP" in
         exit 1
       fi
       rc=0
-      out=$("$S" agent-health-token --file "$F" 2>&1) || rc=$?
-      shown=0; held=0
+      out=$(nice -n 19 "$S" agent-health-token --file "$F" 2>&1) || rc=$?
+      shown=0; held=0; br=default; cls=""; rank=99
+      klass() { if [ "$2" -lt "$rank" ]; then cls=$1; rank=$2; fi; }
       while IFS= read -r l; do
         if [[ "$l" =~ ^Agent\ health\ token\ id:\ [0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$ ]] \
           || [[ "$l" =~ ^Earlier\ agent\ health\ tokens\ revoked:\ [0-9]+\.$ ]]; then
           echo "$l"; shown=$((shown + 1))
+        elif [[ "$l" =~ ^start\.sh:\ build\ root\ from\ the\ (green|blue)\ slot$ ]]; then
+          br=slot
         elif [ -n "$l" ]; then
           held=$((held + 1))
+          case "$l" in
+            "REFUSED: slot build is not at HEAD"*) klass slot-not-at-head 1 ;;
+            "REFUSED: the active slot"*) klass slot-env-unreadable 2 ;;
+            "Unchecked dependencies for environment "*|"** (Mix) Can"?"t continue due to errors on dependencies"*) klass deps-unchecked 3 ;;
+            "** (RuntimeError) required settings are missing"*|"** (RuntimeError) environment variable "*) klass runtime-env 4 ;;
+            "** (DBConnection.ConnectionError)"*|"** (Postgrex.Error)"*|"agent-health-token: mint failed: database error"*) klass db 5 ;;
+            "** (Mix) Could not start application"*|"** (MatchError) no match of right hand side value: {:error,"*) klass boot-failed 6 ;;
+            "agent-health-token: could not write "*) klass write-failed 7 ;;
+            "agent-health-token: mint failed: invalid row ("*) klass invalid-row 8 ;;
+            "Token written to $F (mode 0600)."|"Restart barkpark-agent to load it.") ;;
+            "Compiling "*|"Generated barkpark app") klass compiled 10 ;;
+            *) klass other 9 ;;
+          esac
         fi
       done <<< "$out"
-      unset out
+      unset out l
       echo "mint: exit $rc; $shown line(s) shown, $held other line(s) withheld"
+      echo "build_root=$br"
+      echo "class=${cls:-none}"
       [ "$rc" -eq 0 ] && [ "$shown" -eq 2 ] || { echo "MINT-FAILED: barkpark-agent not restarted"; exit 1; }
       [ -s "$F" ] && [ "$(stat -c %a "$F")" = 600 ] || { echo "FILE-CHECK-FAILED: $F missing, empty or not 0600"; exit 1; }
       echo "file: $F present, mode 600"
