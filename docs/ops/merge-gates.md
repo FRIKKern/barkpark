@@ -226,10 +226,13 @@ anyone who checks only `/rulesets` gets an accurate empty list and the wrong
 conclusion. `.github/required-checks.json` on `origin/main` now carries
 `"enforced": true` (it is applied state, no longer a proposal).
 
-The spec lists six required contexts with `app_id: 15368`. The lead applies
-`Barkdown parity gate` to live branch protection after the workflow is in place.
-`Boundary gate` is applied the same way, once a PR that touches no boundary path
-has shown it green through its Decide job.
+The spec lists nine required contexts with `app_id: 15368`. `Go gate`,
+`Web gate` and `Compose smoke` joined in gh-36530. `Boundary gate` joined when
+architecture.yml gained its dispatcher and Decide job. The lead applies the spec
+to live branch protection with `scripts/required-checks-apply.sh --confirm
+--acknowledge-growth` after the workflow changes are on `main`. `Boundary gate`
+goes live only once a PR that touches no boundary path has shown it green
+through its Decide job.
 The protection read-back above predates both changes.
 With `strict: false`, a PR can merge without rebasing
 onto the current tip of `main`. To make another check binding, add its context
@@ -536,32 +539,32 @@ not path-gated at all.
 | `Barkdown parity gate` | `.github/workflows/barkdown-parity.yml` | yes |
 | `Boundary gate` | `.github/workflows/architecture.yml` | yes |
 | `Cloud gate` | `.github/workflows/cloud.yml` | yes |
+| `Compose smoke` | `.github/workflows/compose-smoke.yml` | yes |
 | `Console gate` | `.github/workflows/console-harness.yml` | yes |
 | `Elixir gate` | `.github/workflows/elixir.yml` | yes |
-| `Security gate` | `.github/workflows/security.yml` | no |
-| `Compose smoke` | `.github/workflows/compose-smoke.yml` | no |
-| `Go gate` | `.github/workflows/go-tests.yml` | no |
-| `Web gate` | `.github/workflows/ci.yml` | no |
+| `Go gate` | `.github/workflows/go-tests.yml` | yes |
 | `PR references an active task` | — | yes |
+| `Web gate` | `.github/workflows/ci.yml` | yes |
+| `Security gate` | `.github/workflows/security.yml` | no |
 
-So five of the six required contexts can go green having dispatched nothing.
-The sixth, `PR references an active task`, is **exempt by construction** in the
+The required rows follow the order of `.github/required-checks.json`.
+So eight of the nine required contexts can go green having dispatched nothing.
+The ninth, `PR references an active task`, is **exempt by construction** in the
 path-gating sense: its workflow carries no `paths:` filter and no `changes`
-dispatcher, so it executes on every PR. `Security gate`, `Compose smoke`, `Go
-gate` and `Web gate` emit the same notice but are not required — a red one of the
-four cannot block a merge and never could, so those greens are the weakest on
-this roster. `Web gate` is ci.yml's aggregator, added 2026-09-11
-(pds-bl-w48-web-gate-cannot-block-and-greens-vacuously) when that workflow's
-`pull_request` paths filter was deleted: until then its one real job,
+dispatcher, so it executes on every PR. `Security gate` emits the same notice
+but is not required: a red one cannot block a merge and never could, so its
+green is the weakest on this roster. `Web gate` is ci.yml's aggregator, added
+2026-09-11 (pds-bl-w48-web-gate-cannot-block-and-greens-vacuously) when that
+workflow's `pull_request` paths filter was deleted: until then its one real job,
 `web/ typecheck + unit tests + lint`, was ABSENT on a non-web head and could not
-be required at all. Registering `Web gate` (the aggregator, never that leaf)
-takes the required set 6 -> 7 and is a separate, deliberate act.
-`Go gate` is step 2 of
-go-tests.yml's header sequence; step 3 (register `Go gate`, never the leaf
-`go vet + test`) has not landed. If `Compose smoke` or `Go gate` is ever
-promoted to a required context, its `no` above must flip to `yes` in the same PR:
-clause 3 of §21 parses the required set from `.github/required-checks.json` and
-reds on any disagreement in either direction.
+be required at all. `Go gate`, `Web gate` and `Compose smoke` were registered
+together in gh-36530 (the aggregators, never leaves such as `go vet + test`).
+`Boundary gate` followed once architecture.yml lost its path filters. Registering
+another context, `Security gate` included, takes the required set 9 -> 10 and is
+a separate, deliberate act. When a context is promoted or demoted, its row
+above must flip in the same PR: clause 3 of §21 parses the required set from
+`.github/required-checks.json` and reds on any disagreement in either
+direction.
 
 **The task gate has its own vacuous green.** It started disclosing it on
 2026-08-08. `pr-task-gate.yml` grandfathers a PR whose
