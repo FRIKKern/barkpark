@@ -1,6 +1,6 @@
 {
   "name": "@barkpark/tui-kit",
-  "version": "0.0.0",
+  "version": "0.0.1-preview.0",
   "private": true,
   "type": "module",
   "description": "Barkpark's terminal kit: BarkUI's 22 parts and the app blocks every Barkpark terminal app builds on, drawn in cells on tui. Not published.",
