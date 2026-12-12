@@ -15,7 +15,7 @@
     "@barkpark/core": "workspace:*",
     "@barkpark/react": "workspace:*",
     "@legendapp/list": "3.3.3",
-    "expo": "~57.0.25",
+    "expo": "~58.1.2",
     "expo-crypto": "~57.0.4",
     "expo-haptics": "~57.0.3",
     "expo-secure-store": "~57.0.4",
