@@ -76,7 +76,7 @@ jobs:
           fetch-depth: ${{ github.event_name == 'pull_request' && '0' || '1' }}
 
       - name: Setup Node
-        uses: actions/setup-node@v7
+        uses: actions/setup-node@v7.2.0
         with:
           node-version: "22"
 
@@ -144,7 +144,7 @@ jobs:
           version: 9
 
       - name: Setup Node (pnpm store cached on the lockfile)
-        uses: actions/setup-node@v7
+        uses: actions/setup-node@v7.2.0
         with:
           node-version: "22"
           cache: pnpm
@@ -210,7 +210,7 @@ jobs:
           version: 9
 
       - name: Setup Node (pnpm store cached on the lockfile)
-        uses: actions/setup-node@v7
+        uses: actions/setup-node@v7.2.0
         with:
           node-version: "22"
           cache: pnpm
@@ -275,7 +275,7 @@ jobs:
           version: 9
 
       - name: Setup Node (pnpm store cached on the lockfile)
-        uses: actions/setup-node@v7
+        uses: actions/setup-node@v7.2.0
         with:
           node-version: "22"
           cache: pnpm
@@ -340,7 +340,7 @@ jobs:
           version: 9
 
       - name: Setup Node (pnpm store cached on the lockfile)
-        uses: actions/setup-node@v7
+        uses: actions/setup-node@v7.2.0
         with:
           node-version: "22"
           cache: pnpm
@@ -405,7 +405,7 @@ jobs:
           version: 9
 
       - name: Setup Node (pnpm store cached on the lockfile)
-        uses: actions/setup-node@v7
+        uses: actions/setup-node@v7.2.0
         with:
           node-version: "22"
           cache: pnpm
@@ -469,7 +469,7 @@ jobs:
           version: 9
 
       - name: Setup Node (pnpm store cached on the lockfile)
-        uses: actions/setup-node@v7
+        uses: actions/setup-node@v7.2.0
         with:
           node-version: "22"
           cache: pnpm
@@ -534,7 +534,7 @@ jobs:
           version: 9
 
       - name: Setup Node (pnpm store cached on the lockfile)
-        uses: actions/setup-node@v7
+        uses: actions/setup-node@v7.2.0
         with:
           node-version: "22"
           cache: pnpm
@@ -599,7 +599,7 @@ jobs:
           version: 9
 
       - name: Setup Node (pnpm store cached on the lockfile)
-        uses: actions/setup-node@v7
+        uses: actions/setup-node@v7.2.0
         with:
           node-version: "22"
           cache: pnpm
@@ -655,7 +655,7 @@ jobs:
       - uses: actions/checkout@v7
 
       - name: Setup Node
-        uses: actions/setup-node@v7
+        uses: actions/setup-node@v7.2.0
         with:
           node-version: "22"
 

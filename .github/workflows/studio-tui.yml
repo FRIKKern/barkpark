@@ -97,7 +97,7 @@ jobs:
         with:
           version: 9
       - name: Setup Node from .tool-versions (tui and the kit need 24 or later)
-        uses: actions/setup-node@v7
+        uses: actions/setup-node@v7.2.0
         with:
           node-version-file: .tool-versions
           cache: pnpm

@@ -96,7 +96,7 @@ jobs:
           version-type: strict
 
       - name: Setup Node (js_harness_test.exs shells node over api/assets/sheet-grid)
-        uses: actions/setup-node@v7
+        uses: actions/setup-node@v7.2.0
         with:
           node-version: "20"
 
@@ -269,7 +269,7 @@ jobs:
           version-type: strict
 
       - name: Setup Node (js_harness_test.exs shells node over api/assets/sheet-grid)
-        uses: actions/setup-node@v7
+        uses: actions/setup-node@v7.2.0
         with:
           node-version: "20"
 

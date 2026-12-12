@@ -128,7 +128,7 @@ jobs:
       - uses: actions/setup-go@v5
         with:
           go-version-file: barkpark/go.mod
-      - uses: actions/setup-node@v7
+      - uses: actions/setup-node@v7.2.0
         with:
           node-version: '22'
       - name: npm 11 (the lockfiles are written by npm 11; npm 10's ci demands optional peers it never installs)

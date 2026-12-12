@@ -424,7 +424,7 @@ jobs:
 
       - name: Setup Node (pnpm store cached on the lockfile)
         if: ${{ !cancelled() && steps.sets.outputs.web == 'true' }}
-        uses: actions/setup-node@v7
+        uses: actions/setup-node@v7.2.0
         with:
           node-version: "22"
           # cache: pnpm needs pnpm on PATH first, hence pnpm/action-setup runs above
