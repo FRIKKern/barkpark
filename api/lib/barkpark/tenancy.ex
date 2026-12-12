@@ -503,16 +503,12 @@ defmodule Barkpark.Tenancy do
               existing
 
             nil ->
-              {:ok, minted} =
-                create_workspace(%{slug: @default_slug, name: "Default Workspace"})
-
+              {:ok, minted} = create_workspace(%{slug: @default_slug, name: "Default Workspace"})
               minted
           end
 
-        # audit(ws) BEFORE the workspace row, the order `Audit.lock_chain!/1`
-        # documents for every write to a shared row.
+        # Chain lock before the row: the order `Audit.lock_chain!/1` documents.
         :ok = Barkpark.Audit.lock_chain!(ws.id)
-
         {1, _} =
           Repo.update_all(
             from(w in Workspace, where: w.id == ^ws.id),
