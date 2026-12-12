@@ -4,7 +4,7 @@ What the TUI port matches of each BarkUI part, what it matches only partly, and 
 
 **Matched** means the same state, behaviour or rule, drawn in cells. **Partly** means the same intent, drawn coarser or with a gap named here. **Impossible** means a cell cannot hold it.
 
-`node check.ts` proves the matched claims: every part at 80x24, 120x40 and 200x60, scrolled and tabbed through with no half box on screen; all 6 skins × light and dark × 4 surfaces; the contrast rules; and each part pressed by real keys (`check-keys.ts`). It writes `proof.json`, which turns on the showroom's lights. The last run turned every light on for all 22 parts.
+`node check.ts` proves the matched claims: every part at 80x24, 120x40 and 200x60, scrolled and tabbed through with no half box on screen; all 6 skins × light and dark × 4 surfaces; the contrast rules; and each part pressed by real keys (`check-keys.ts`). It writes `proof.json`, which turns on the showroom's lights. The last run turned every light on for all 23 parts.
 
 ## What every part shares
 
@@ -53,6 +53,7 @@ What the TUI port matches of each BarkUI part, what it matches only partly, and 
 | tabs | Across and down; a disabled tab takes focus but is never selected; Left/Right (Up/Down for the side tabs), Home and End; rest, hover and focus pins; the indicator sits on the edge line. | The indicator jumps instead of sliding. The outside ring covers the line under the focused tab. | — |
 | text-field | Label, hint, error; placeholder, required, read-only, disabled, invalid; rest, hover and focus pins; shell-style editing with the terminal's cursor; a click puts the cursor at the clicked cell. | A filled box paints its fill on the words' row only. | — |
 | textarea | Every state of text-field; Enter starts a new line; lines past the box scroll; a click puts the cursor at the clicked line and cell. | — | The resize handle and auto-resize (not covered on the web either). |
+| toggle | Off and on; Space turns it on and Enter off again; the disabled toggles, off and on, leave the Tab order; every pin. | A press shows for a moment, as :active does under a held key. | — |
 | toolbar | One Tab stop; the arrows, Home and End move and stop on the disabled Clear; Space and Enter toggle; the disabled toolbar; every pin. | On a narrow stage the controls tighten their padding. Pinned controls wrap one by one. | — |
 | tooltip | Shown at once when its button has focus or the pointer is on it; Escape hides it and keeps focus; "Bold ⌘B" (the shortcut written for the platform). | The label keeps inside the page's column, so it may not sit centred on its button. | — (the arrow is not covered on the web either) |
 | trigger-menu | Typing / opens the block kinds at the caret, in two groups; typing on narrows them, with an empty line when nothing matches; the arrows stop on the disabled Video, where Enter does nothing; Enter inserts and removes the typed text; Escape keeps it; focus stays in the Note; text-box pins. | The screen-reader status line is not drawn. The pinned boxes wrap along the row instead of stacking in a column, which would be taller than 80x24. | — |

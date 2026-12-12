@@ -1,8 +1,9 @@
 // toolbar: the editor's format bar (parts/toolbar): toggles, buttons and a link in groups split by a
 // separator, one Tab stop, the arrow keys, Home and End moving between its controls and stopping on a
 // disabled one, Space turning a toggle on and off; with a disabled toolbar. Each control is a knit
-// box: words alone at rest, --ui-muted-hover under the pointer, a pressed toggle --ui-muted with a
-// --ui-foreground edge; the ring is drawn inside the box.
+// box: words alone at rest, --ui-muted-hover under the pointer, a toggle that is on the primary fill
+// with its paired words (--ui-primary-hover under the pointer), as a toggle alone is; a disabled one
+// that is on keeps --ui-muted with a --ui-foreground edge, faded. The ring is drawn inside the box.
 import {
   definePrimitive,
   type Frame,
@@ -62,6 +63,13 @@ export function toolbarLook(s: {
 }): BoxLook {
   const p = K.p
   const fg = s.disabled ? faded(p.foreground, p.background) : p.foreground
+  if (s.pressed && !s.disabled)
+    return {
+      fill: s.hover ? p.primaryHover : p.primary,
+      edge: s.hover ? p.primaryHover : p.primary,
+      fg: p.primaryForeground,
+      focus: s.focus,
+    }
   if (s.pressed)
     return {
       fill: s.disabled ? faded(p.muted, p.background) : p.muted,
