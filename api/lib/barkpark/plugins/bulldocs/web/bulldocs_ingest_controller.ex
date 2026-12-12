@@ -112,7 +112,7 @@ defmodule BarkparkWeb.BulldocsIngestController do
   alias Barkpark.Content
   alias Barkpark.Content.{Errors, Warnings}
   alias Barkpark.Content.Papers.{BlockOps, MixedWriteGuard}
-  alias Barkpark.Plugins.Bulldocs.Web.{SyncFault, WriteGate}
+  alias Barkpark.Plugins.Bulldocs.Web.{OpChange, SyncFault, WriteGate}
   alias Barkpark.PortableDoc.{Render, Validate}
   alias Barkpark.PortableDoc.Validate.NewErrors
   alias Barkpark.Tenancy
@@ -481,7 +481,7 @@ defmodule BarkparkWeb.BulldocsIngestController do
   defp sync_persist(conn, slug, ops, base_rev, dataset, scope) do
     ref = make_ref()
     check = Content.Papers.BpmlView.saved_check(ref)
-    keep = [keep_untouched: true, push_revisions: true]
+    keep = [keep_untouched: true, push_revisions: true, change_event: :immediate]
     opts = scope ++ keep ++ [if_rev: base_rev, before_commit: check, may_write: write_check(conn)]
 
     case Content.apply_paper_block_ops(slug, ops, dataset, opts) do
@@ -1598,7 +1598,7 @@ defmodule BarkparkWeb.BulldocsIngestController do
                slug,
                op,
                dataset,
-               write_scope_opts(conn)
+               write_scope_opts(conn) ++ OpChange.opts(conn)
              ) do
           {:ok, result} ->
             conn
@@ -1675,12 +1675,7 @@ defmodule BarkparkWeb.BulldocsIngestController do
         })
 
       true ->
-        op_opts =
-          write_scope_opts(conn) ++
-            case Map.get(params, "ifRev") do
-              nil -> []
-              if_rev -> [if_rev: if_rev]
-            end
+        op_opts = write_scope_opts(conn) ++ OpChange.opts(conn, Map.get(params, "ifRev"))
 
         dataset = params["dataset"] || Content.paper_default_dataset()
 

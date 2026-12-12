@@ -725,6 +725,11 @@ defmodule Barkpark.Content.Papers.BlockOps do
           with {:ok, %Document{} = doc} <-
                  write_blocks_doc_row(type, content, row, dataset, slug, scope_attrs, title),
                _ = save_upsert_revision(doc, type, dataset, row, opts),
+               doc =
+                 if(type == @paper_type,
+                   do: ChangeEvents.record_ingest(doc, existing, opts),
+                   else: doc
+                 ),
                :ok <- SavedCheck.run(opts, doc) do
             {:ok, doc}
           end
@@ -854,18 +859,8 @@ defmodule Barkpark.Content.Papers.BlockOps do
   # event right away (mutation_events row, list/doc frames, webhooks). Other
   # blocks types (sessions) keep their own channels. `existing` tells a
   # create from an update and carries the rev it replaced.
-  defp announce_ingest(%Document{} = doc, @paper_type, existing, opts) do
-    {mutation, previous_rev} =
-      case existing do
-        %Document{rev: rev} -> {"update", rev}
-        _ -> {"create", nil}
-      end
-
-    ChangeEvents.announce(doc, mutation,
-      previous_rev: previous_rev,
-      source: Keyword.get(opts, :source, :api)
-    )
-  end
+  defp announce_ingest(%Document{} = doc, @paper_type, existing, opts),
+    do: ChangeEvents.announce_ingest(doc, existing, opts)
 
   defp announce_ingest(_doc, _type, _existing, _opts), do: :ok
 
@@ -920,7 +915,7 @@ defmodule Barkpark.Content.Papers.BlockOps do
   # count-0 case). `attrs` is deliberately NOT consulted for the action — the
   # row's prior existence is the ground truth for which happened.
   #
-  # BEST-EFFORT, matching `maybe_save_batch_revision/3` and
+  # BEST-EFFORT, matching `ChangeEvents.save_opted_revision/2` and
   # `maybe_append_paper_event/3`: the paper save is the source of truth, and
   # `save_revision/5` is the non-bang variant that already logs its own failures
   # ([revision-loss-silent] in broadcast.ex). Failing an otherwise-valid content
@@ -1112,9 +1107,11 @@ defmodule Barkpark.Content.Papers.BlockOps do
 
           broadcast_paper_block(doc, slug, dataset, frame)
           enqueue_edge_projection(saved)
-          maybe_save_op_revision(saved, dataset, opts)
-          # One combined change event once the editing burst settles (#40).
-          ChangeEvents.settle(saved, doc.rev)
+
+          # One combined change event once the editing burst settles (#40),
+          # or, under `change_event: :immediate`, the frames of the event
+          # written with the row.
+          ChangeEvents.after_op(saved, doc.rev, doc.rev, opts)
 
           {:ok,
            %{
@@ -1756,7 +1753,7 @@ defmodule Barkpark.Content.Papers.BlockOps do
                 CallerContext.actor_stamp_from_opts(opts)
               )
 
-            {:ok, new_blocks, rev, {saved, slug, frame}}
+            {:ok, new_blocks, rev, {saved, slug, frame, doc.rev}}
 
           {:error, _reason} = err ->
             err
@@ -1797,10 +1794,13 @@ defmodule Barkpark.Content.Papers.BlockOps do
 
   defp run_paper_batch_effects(nil, _dataset, _opts), do: :ok
 
-  defp run_paper_batch_effects({%Document{} = saved, slug, frame}, dataset, opts) do
+  defp run_paper_batch_effects(
+         {%Document{} = saved, slug, frame, previous_rev},
+         dataset,
+         opts
+       ) do
     broadcast_paper_block(saved, slug, dataset, frame)
     enqueue_edge_projection(saved)
-    maybe_save_batch_revision(saved, dataset, opts)
 
     # task-dba598ed804f02a5: a paper op only ever fanned out on the internal
     # `paper_topic` PubSub frame (`broadcast_paper_block/4` above) plus a
@@ -1817,15 +1817,8 @@ defmodule Barkpark.Content.Papers.BlockOps do
     # :immediate` — matching what any other document write's listen frame
     # does: the editor hits save, the listen stream tells every other viewer
     # right away, not up to `settle_seconds/0` later.
-    case Keyword.get(opts, :change_event, :settle) do
-      :immediate ->
-        ChangeEvents.announce(saved, "update", previous_rev: Keyword.get(opts, :previous_rev))
-
-      _ ->
-        ChangeEvents.settle(saved, Keyword.get(opts, :previous_rev))
-    end
-
-    :ok
+    # barkdown#218: `ChangeEvents.write/3` records that event with the row.
+    ChangeEvents.after_op(saved, previous_rev, Keyword.get(opts, :previous_rev), opts)
   end
 
   defp normalize_paper_ops_request_id(request_id) when is_binary(request_id) do
@@ -2345,93 +2338,6 @@ defmodule Barkpark.Content.Papers.BlockOps do
   defp resolve_batch_paper_blocks(_doc, _if_rev), do: {:ok, []}
 
   # PROVENANCE tap for attributed batch writes (lvw-t2 accept-baseline, D4).
-  # When the caller supplies `:revision_action`, record a revision row off the
-  # SAVED doc carrying that action string + the caller's `:actor_user_id` —
-  # version history then shows WHO performed the sanctioned mutation (block-op
-  # writes record no revision by default, so an accepted baseline would
-  # otherwise be unattributable). Best-effort: a failed revision insert never
-  # rolls back the already-persisted write (same posture as
-  # maybe_append_paper_event/3).
-  defp maybe_save_batch_revision(%Document{} = saved, dataset, opts) do
-    case Keyword.get(opts, :revision_action) do
-      action when is_binary(action) and action != "" ->
-        case Broadcast.save_revision(
-               saved,
-               @paper_type,
-               dataset,
-               action,
-               Keyword.get(opts, :actor_user_id),
-               # Slice 4: the principal behind the batch, with its kind. Derived
-               # from the SAME `:caller_context` the caller already threads, so
-               # no caller grows a second way to say who it is.
-               CallerContext.actor_stamp_from_opts(opts)
-             ) do
-          {:ok, _rev} ->
-            :ok
-
-          {:error, reason} ->
-            require Logger
-
-            Logger.warning(
-              "batch revision (#{action}) failed for #{inspect(saved.doc_id)}: #{inspect(reason)}"
-            )
-
-            :ok
-        end
-
-      _ ->
-        :ok
-    end
-  end
-
-  # The single-op twin of `maybe_save_batch_revision/3` (edit-on-the-link
-  # slice 4).
-  #
-  # WHY IT IS GATED ON `:revision_action` AND NOTHING ELSE. A block op is a
-  # keystroke-grade write — the streaming editor emits one per autosave — so an
-  # unconditional revision per op would turn version history into a keylog and
-  # multiply the `revisions` table by the number of characters typed. The gate
-  # is therefore OPT-IN by the caller, exactly as the batch path's is: only a
-  # caller that has decided this op is a HISTORICAL EVENT asks for a row.
-  #
-  # The paper READER opts in (`BulldocsLive.Edit`): an edit made on a shared
-  # link is by construction an attributable act by someone who is not the
-  # workspace's own author, and slice 4's whole premise is that such an act must
-  # be visible in history. The Studio pane does not opt in, so its behaviour is
-  # unchanged by this commit.
-  #
-  # BEST-EFFORT, same posture as the batch twin: the content write is the source
-  # of truth and has already committed. A failed history insert is logged, never
-  # raised, and never rolls the op back.
-  defp maybe_save_op_revision(%Document{} = saved, dataset, opts) do
-    case Keyword.get(opts, :revision_action) do
-      action when is_binary(action) and action != "" ->
-        case Broadcast.save_revision(
-               saved,
-               @paper_type,
-               dataset,
-               action,
-               Keyword.get(opts, :actor_user_id),
-               CallerContext.actor_stamp_from_opts(opts)
-             ) do
-          {:ok, _rev} ->
-            :ok
-
-          {:error, reason} ->
-            require Logger
-
-            Logger.warning(
-              "op revision (#{action}) failed for #{inspect(saved.doc_id)}: #{inspect(reason)}"
-            )
-
-            :ok
-        end
-
-      _ ->
-        :ok
-    end
-  end
-
   # [blockops-unfenced-cas] Fenced batch persist — the write-path mirror of
   # `Writer.fenced_or_plain_update/3`. `check_paper_if_rev/2` validated the
   # client's `ifRev` against the row it READ, but a plain `Repo.update` then
@@ -2446,40 +2352,39 @@ defmodule Barkpark.Content.Papers.BlockOps do
   # `serialize_revless/2`, which retries the op on a lost race) and only the
   # last bounded attempt falls back to the plain `Repo.update`.
   # Single and batch ops persist the same projections to the live row.
-  defp fenced_or_plain_paper_update(changeset, %Document{} = doc, opts) do
-    attrs = Map.new(changeset.changes, fn {key, value} -> {Atom.to_string(key), value} end)
+  defp fenced_or_plain_paper_update(changeset, %Document{rev: rev} = doc, opts) do
+    ChangeEvents.write(doc, opts, fn ->
+      attrs = Map.new(changeset.changes, fn {key, value} -> {Atom.to_string(key), value} end)
 
-    with :ok <- Barkpark.Content.LiveWriteGate.check(doc.doc_id, opts),
-         :ok <-
-           Barkpark.Content.ReadOnlyFields.check_desk(doc.type, doc, attrs, doc.dataset, opts),
-         do: fenced_or_plain_paper_update_admitted(changeset, doc, opts)
-  end
+      with :ok <- Barkpark.Content.LiveWriteGate.check(doc.doc_id, opts),
+           :ok <-
+             Barkpark.Content.ReadOnlyFields.check_desk(doc.type, doc, attrs, doc.dataset, opts) do
+        case Keyword.get(opts, :if_rev) do
+          # A rev-LESS write inside `serialize_revless/2`: compare-and-set on the rev
+          # this op read, so a concurrent writer that committed in between makes this
+          # attempt retry on the fresh row instead of clobbering it.
+          nil when is_binary(rev) and rev != "" ->
+            if Keyword.get(opts, @revless_cas) do
+              case fenced_paper_update(changeset, doc, rev, opts) do
+                {:error, :precondition_failed} -> {:error, :revless_conflict}
+                other -> other
+              end
+            else
+              Repo.update(changeset)
+            end
 
-  defp fenced_or_plain_paper_update_admitted(changeset, %Document{rev: rev} = doc, opts) do
-    case Keyword.get(opts, :if_rev) do
-      # A rev-LESS write inside `serialize_revless/2`: compare-and-set on the rev
-      # this op read, so a concurrent writer that committed in between makes this
-      # attempt retry on the fresh row instead of clobbering it.
-      nil when is_binary(rev) and rev != "" ->
-        if Keyword.get(opts, @revless_cas) do
-          case fenced_paper_update(changeset, doc, rev, opts) do
-            {:error, :precondition_failed} -> {:error, :revless_conflict}
-            other -> other
-          end
-        else
-          Repo.update(changeset)
+          nil ->
+            Repo.update(changeset)
+
+          _present when is_binary(rev) and rev != "" ->
+            fenced_paper_update(changeset, doc, rev, opts)
+
+          # No opaque rev to fence on (legacy row) — fall back to the plain write.
+          _present ->
+            Repo.update(changeset)
         end
-
-      nil ->
-        Repo.update(changeset)
-
-      _present when is_binary(rev) and rev != "" ->
-        fenced_paper_update(changeset, doc, rev, opts)
-
-      # No opaque rev to fence on (legacy row) — fall back to the plain write.
-      _present ->
-        Repo.update(changeset)
-    end
+      end
+    end)
   end
 
   defp serialize_revless(opts, attempt) do
