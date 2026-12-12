@@ -18,6 +18,7 @@ defmodule BarkparkWeb.Studio.SheetGrid.TabDelete do
   use Phoenix.Component
   use Gettext, backend: BarkparkWeb.Gettext
 
+  alias BarkparkWeb.Components.TouchConfirm
   alias BarkparkWeb.Studio.SheetGrid.GridData
   alias BarkparkWeb.Studio.StudioLive.Shared
 
@@ -85,14 +86,15 @@ defmodule BarkparkWeb.Studio.SheetGrid.TabDelete do
   defp to_int(_), do: nil
 
   attr :tab, :integer, required: true
-  attr :ask, :any, required: true
   attr :myself, :any, required: true
 
-  @doc "The tab bar's Delete button, or its confirm while the ask is pending."
-  def control(assigns) do
+  @doc """
+  The tab strip's Delete button. It stays as it is while the ask is pending:
+  the strip must not grow or change because of the ask.
+  """
+  def button(assigns) do
     ~H"""
     <button
-      :if={not asked?(@ask, @tab)}
       type="button"
       class="sheet-tab-action"
       phx-click="tab-delete-ask"
@@ -102,17 +104,36 @@ defmodule BarkparkWeb.Studio.SheetGrid.TabDelete do
       title={gettext("Delete the active tab")}
       data-test-id="sheet-tab-delete"
     >&times;</button>
-    <span
+    """
+  end
+
+  attr :tab, :integer, required: true
+  attr :ask, :any, required: true
+  attr :myself, :any, required: true
+
+  @doc """
+  The confirm, on its own full-width row BELOW the tab strip, outside the
+  strip's sideways scroll: inline in the strip it squeezed into a narrow
+  column and pushed the tabs off a 390 px screen. Drawn only while the ask
+  for the active tab is pending.
+  """
+  def confirm(assigns) do
+    ~H"""
+    <div
       :if={asked?(@ask, @tab)}
       role="group"
       aria-label={gettext("Delete the active tab")}
+      class={TouchConfirm.class()}
       data-test-id="sheet-tab-delete-confirm"
       phx-window-keydown="tab-delete-cancel"
       phx-key="Escape"
       phx-target={@myself}
-      style="display: inline-flex; flex-wrap: wrap; align-items: center; gap: 6px; font-size: 12px;"
+      style="display: flex; flex-wrap: wrap; align-items: center; gap: 8px; width: 100%; box-sizing: border-box; padding: 6px 12px; border-top: 1px solid var(--border); font-size: 12px;"
     >
-      <span>{gettext("Delete this tab? Its cells are removed.")}</span>
+      <TouchConfirm.style />
+      <span style="flex: 1 1 14em; min-width: 0;">
+        {gettext("Delete this tab? Its cells are removed.")}
+      </span>
       <button
         type="button"
         class="btn btn-sm btn-destructive"
@@ -132,7 +153,7 @@ defmodule BarkparkWeb.Studio.SheetGrid.TabDelete do
       >
         {gettext("Cancel")}
       </button>
-    </span>
+    </div>
     """
   end
 end

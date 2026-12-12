@@ -3967,7 +3967,7 @@ defmodule BarkparkWeb.Studio.SheetGrid do
             title={gettext("Duplicate the active tab")}
             data-test-id="sheet-tab-duplicate"
           >&#10697;</button>
-          <TabDelete.control tab={@tab} ask={@tab_delete_ask} myself={@myself} />
+          <TabDelete.button tab={@tab} myself={@myself} />
           <%!-- Tab-color picker (QL-D2): a toggle + a preset swatch strip that
                 mirrors the toolbar set-bg pattern, coloring the ACTIVE tab. The
                 whole affordance is inside the `@editable` block, so a read-only
@@ -4010,7 +4010,7 @@ defmodule BarkparkWeb.Studio.SheetGrid do
           </span>
         <% end %>
       </div>
-
+      <TabDelete.confirm :if={@editable} tab={@tab} ask={@tab_delete_ask} myself={@myself} />
       <div :if={@sel_stats} class="sheet-statsbar" data-test-id="sheet-statsbar">
         {gettext("Sum:")} {Sheets.number_to_display(@sel_stats.sum)} · {gettext("Avg:")} {Sheets.number_to_display(@sel_stats.avg)} · {gettext("Count:")} {@sel_stats.count}
       </div>

@@ -95,7 +95,7 @@ msgstr ""
 msgid "Close reference: %{title}"
 msgstr ""
 
-#: lib/barkpark_web/components/studio_components/modals.ex:800
+#: lib/barkpark_web/components/studio_components/modals.ex:802
 #: lib/barkpark_web/layouts/bulldocs.html.heex:2312
 #: lib/barkpark_web/live/studio/chat_live.ex:3398
 #: lib/barkpark_web/live/studio/desk/vision_saved.ex:283
@@ -124,8 +124,8 @@ msgstr ""
 msgid "Diff"
 msgstr ""
 
-#: lib/barkpark_web/components/studio_components/modals.ex:862
-#: lib/barkpark_web/components/studio_components/modals.ex:877
+#: lib/barkpark_web/components/studio_components/modals.ex:864
+#: lib/barkpark_web/components/studio_components/modals.ex:879
 #: lib/barkpark_web/live/studio/studio_live/doc_actions.ex:331
 #, elixir-autogen, elixir-format
 msgid "Discard draft"
@@ -350,7 +350,7 @@ msgstr ""
 #: lib/barkpark_web/components/studio_components/editor_fields.ex:139
 #: lib/barkpark_web/components/studio_components/editor_fields.ex:410
 #: lib/barkpark_web/components/studio_components/modals.ex:673
-#: lib/barkpark_web/components/studio_components/modals.ex:814
+#: lib/barkpark_web/components/studio_components/modals.ex:816
 #: lib/barkpark_web/live/studio/desk/doc_dialog.ex:204
 #: lib/barkpark_web/live/studio/desk/incoming_refs.ex:295
 #: lib/barkpark_web/live/studio/desk/published_view.ex:282
@@ -589,9 +589,9 @@ msgstr ""
 #: lib/barkpark_web/components/studio_components/modals.ex:324
 #: lib/barkpark_web/components/studio_components/modals.ex:495
 #: lib/barkpark_web/components/studio_components/modals.ex:662
-#: lib/barkpark_web/components/studio_components/modals.ex:793
-#: lib/barkpark_web/components/studio_components/modals.ex:863
-#: lib/barkpark_web/components/studio_components/modals.ex:928
+#: lib/barkpark_web/components/studio_components/modals.ex:795
+#: lib/barkpark_web/components/studio_components/modals.ex:865
+#: lib/barkpark_web/components/studio_components/modals.ex:930
 #: lib/barkpark_web/live/studio/desk/doc_dialog.ex:162
 #: lib/barkpark_web/live/studio/desk/help_menu.ex:115
 #: lib/barkpark_web/live/studio/desk/help_menu.ex:115
@@ -1256,9 +1256,9 @@ msgstr ""
 msgid "Delete rule %{rule}"
 msgstr ""
 
-#: lib/barkpark_web/live/studio/sheet_grid/tab_delete.ex:101
-#: lib/barkpark_web/live/studio/sheet_grid/tab_delete.ex:102
-#: lib/barkpark_web/live/studio/sheet_grid/tab_delete.ex:108
+#: lib/barkpark_web/live/studio/sheet_grid/tab_delete.ex:103
+#: lib/barkpark_web/live/studio/sheet_grid/tab_delete.ex:104
+#: lib/barkpark_web/live/studio/sheet_grid/tab_delete.ex:125
 #, elixir-autogen, elixir-format
 msgid "Delete the active tab"
 msgstr ""
@@ -1737,11 +1737,11 @@ msgstr ""
 
 #: lib/barkpark_web/components/fields/object_form.ex:168
 #: lib/barkpark_web/components/studio_components/modals.ex:436
-#: lib/barkpark_web/components/studio_components/modals.ex:728
-#: lib/barkpark_web/components/studio_components/modals.ex:799
-#: lib/barkpark_web/components/studio_components/modals.ex:821
-#: lib/barkpark_web/components/studio_components/modals.ex:871
-#: lib/barkpark_web/components/studio_components/modals.ex:1004
+#: lib/barkpark_web/components/studio_components/modals.ex:730
+#: lib/barkpark_web/components/studio_components/modals.ex:801
+#: lib/barkpark_web/components/studio_components/modals.ex:823
+#: lib/barkpark_web/components/studio_components/modals.ex:873
+#: lib/barkpark_web/components/studio_components/modals.ex:1006
 #: lib/barkpark_web/live/studio/chat_live.ex:4122
 #: lib/barkpark_web/live/studio/chat_live.ex:4125
 #: lib/barkpark_web/live/studio/connectors_live.ex:860
@@ -1756,8 +1756,8 @@ msgstr ""
 #: lib/barkpark_web/live/studio/desk/unpublish_dialog.ex:177
 #: lib/barkpark_web/live/studio/pair_device_live.ex:274
 #: lib/barkpark_web/live/studio/search_live/view.ex:297
-#: lib/barkpark_web/live/studio/settings_live.ex:1161
-#: lib/barkpark_web/live/studio/sheet_grid/tab_delete.ex:133
+#: lib/barkpark_web/live/studio/settings_live.ex:1163
+#: lib/barkpark_web/live/studio/sheet_grid/tab_delete.ex:154
 #: lib/barkpark_web/live/studio/studio_live/components.ex:2267
 #: lib/barkpark_web/live/studio/studio_live/components.ex:2354
 #: lib/barkpark_web/live/studio/webhooks_live/view.ex:323
@@ -1769,7 +1769,7 @@ msgstr ""
 msgid "Cancel"
 msgstr ""
 
-#: lib/barkpark_web/components/studio_components/modals.ex:761
+#: lib/barkpark_web/components/studio_components/modals.ex:763
 #, elixir-autogen, elixir-format
 msgid "%b %d, %Y at %H:%M:%S"
 msgstr ""
@@ -1846,7 +1846,7 @@ msgstr ""
 msgid "Apr"
 msgstr ""
 
-#: lib/barkpark_web/components/studio_components/modals.ex:797
+#: lib/barkpark_web/components/studio_components/modals.ex:799
 #, elixir-autogen, elixir-format
 msgid "Are you sure you want to delete"
 msgstr ""
@@ -1887,56 +1887,56 @@ msgstr ""
 msgid "Capabilities"
 msgstr ""
 
-#: lib/barkpark_web/components/studio_components/modals.ex:979
+#: lib/barkpark_web/components/studio_components/modals.ex:981
 #: lib/barkpark_web/live/studio/studio_live/components/paper_editor.ex:704
 #: lib/barkpark_web/studio_locale.ex:642
 #, elixir-autogen, elixir-format
 msgid "Color"
 msgstr ""
 
-#: lib/barkpark_web/components/studio_components/modals.ex:1074
+#: lib/barkpark_web/components/studio_components/modals.ex:1076
 #, elixir-autogen, elixir-format
 msgctxt "profile color"
 msgid "Blue"
 msgstr ""
 
-#: lib/barkpark_web/components/studio_components/modals.ex:1075
+#: lib/barkpark_web/components/studio_components/modals.ex:1077
 #, elixir-autogen, elixir-format
 msgctxt "profile color"
 msgid "Red"
 msgstr ""
 
-#: lib/barkpark_web/components/studio_components/modals.ex:1076
+#: lib/barkpark_web/components/studio_components/modals.ex:1078
 #, elixir-autogen, elixir-format
 msgctxt "profile color"
 msgid "Green"
 msgstr ""
 
-#: lib/barkpark_web/components/studio_components/modals.ex:1077
+#: lib/barkpark_web/components/studio_components/modals.ex:1079
 #, elixir-autogen, elixir-format
 msgctxt "profile color"
 msgid "Amber"
 msgstr ""
 
-#: lib/barkpark_web/components/studio_components/modals.ex:1078
+#: lib/barkpark_web/components/studio_components/modals.ex:1080
 #, elixir-autogen, elixir-format
 msgctxt "profile color"
 msgid "Violet"
 msgstr ""
 
-#: lib/barkpark_web/components/studio_components/modals.ex:1079
+#: lib/barkpark_web/components/studio_components/modals.ex:1081
 #, elixir-autogen, elixir-format
 msgctxt "profile color"
 msgid "Pink"
 msgstr ""
 
-#: lib/barkpark_web/components/studio_components/modals.ex:1080
+#: lib/barkpark_web/components/studio_components/modals.ex:1082
 #, elixir-autogen, elixir-format
 msgctxt "profile color"
 msgid "Cyan"
 msgstr ""
 
-#: lib/barkpark_web/components/studio_components/modals.ex:1081
+#: lib/barkpark_web/components/studio_components/modals.ex:1083
 #, elixir-autogen, elixir-format
 msgctxt "profile color"
 msgid "Orange"
@@ -1967,7 +1967,7 @@ msgstr ""
 msgid "Create view link"
 msgstr ""
 
-#: lib/barkpark_web/components/studio_components/modals.ex:741
+#: lib/barkpark_web/components/studio_components/modals.ex:743
 #: lib/barkpark_web/live/studio/webhooks_live/view.ex:466
 #, elixir-autogen, elixir-format
 msgid "Created"
@@ -1988,25 +1988,25 @@ msgstr ""
 msgid "Dec"
 msgstr ""
 
-#: lib/barkpark_web/components/studio_components/modals.ex:792
+#: lib/barkpark_web/components/studio_components/modals.ex:794
 #: lib/barkpark_web/live/studio/desk/delete_dialog.ex:69
 #, elixir-autogen, elixir-format
 msgid "Delete document"
 msgstr ""
 
-#: lib/barkpark_web/components/studio_components/modals.ex:746
+#: lib/barkpark_web/components/studio_components/modals.ex:748
 #: lib/barkpark_web/live/studio/desk/history_panel.ex:490
 #: lib/barkpark_web/live/studio/webhooks_live/view.ex:470
 #, elixir-autogen, elixir-format
 msgid "Deleted"
 msgstr ""
 
-#: lib/barkpark_web/components/studio_components/modals.ex:867
+#: lib/barkpark_web/components/studio_components/modals.ex:869
 #, elixir-autogen, elixir-format
 msgid "Discard all unsaved changes to"
 msgstr ""
 
-#: lib/barkpark_web/components/studio_components/modals.ex:822
+#: lib/barkpark_web/components/studio_components/modals.ex:824
 #: lib/barkpark_web/live/studio/desk/delete_dialog.ex:79
 #, elixir-autogen, elixir-format
 msgid "Disconnect references and delete"
@@ -2043,12 +2043,12 @@ msgstr ""
 msgid "Done"
 msgstr ""
 
-#: lib/barkpark_web/components/studio_components/modals.ex:1003
+#: lib/barkpark_web/components/studio_components/modals.ex:1005
 #, elixir-autogen, elixir-format
 msgid "Download or erase your data"
 msgstr ""
 
-#: lib/barkpark_web/components/studio_components/modals.ex:745
+#: lib/barkpark_web/components/studio_components/modals.ex:747
 #: lib/barkpark_web/live/studio/studio_live/handlers/discard.ex:50
 #: lib/barkpark_web/live/studio/webhooks_live/view.ex:471
 #, elixir-autogen, elixir-format
@@ -2062,7 +2062,7 @@ msgstr ""
 msgid "Duration"
 msgstr ""
 
-#: lib/barkpark_web/components/studio_components/modals.ex:742
+#: lib/barkpark_web/components/studio_components/modals.ex:744
 #: lib/barkpark_web/live/studio/desk/doc_status.ex:147
 #: lib/barkpark_web/live/studio/desk/history_panel.ex:493
 #: lib/barkpark_web/live/studio/desk/vision_saved.ex:251
@@ -2118,7 +2118,7 @@ msgstr ""
 msgid "Media"
 msgstr ""
 
-#: lib/barkpark_web/components/studio_components/modals.ex:944
+#: lib/barkpark_web/components/studio_components/modals.ex:946
 #: lib/barkpark_web/live/studio/api_tester_live/components.ex:19
 #: lib/barkpark_web/live/studio/api_tester_live/components.ex:35
 #: lib/barkpark_web/live/studio/studio_live/components/paper_editor.ex:3410
@@ -2178,7 +2178,7 @@ msgid "Papers"
 msgstr ""
 
 #: lib/barkpark_web/components/draft_diff.ex:66
-#: lib/barkpark_web/components/studio_components/modals.ex:743
+#: lib/barkpark_web/components/studio_components/modals.ex:745
 #: lib/barkpark_web/live/studio/desk/delete_dialog.ex:38
 #: lib/barkpark_web/live/studio/desk/doc_status.ex:129
 #: lib/barkpark_web/live/studio/desk/doc_status.ex:130
@@ -2229,12 +2229,12 @@ msgstr ""
 msgid "Restore the version from %{time} (%{action})"
 msgstr ""
 
-#: lib/barkpark_web/components/studio_components/modals.ex:716
+#: lib/barkpark_web/components/studio_components/modals.ex:718
 #, elixir-autogen, elixir-format
 msgid "Restore this version? Current changes will be overwritten."
 msgstr ""
 
-#: lib/barkpark_web/components/studio_components/modals.ex:747
+#: lib/barkpark_web/components/studio_components/modals.ex:749
 #: lib/barkpark_web/live/studio/desk/history_panel.ex:492
 #, elixir-autogen, elixir-format
 msgid "Restored"
@@ -2257,7 +2257,7 @@ msgstr ""
 msgid "Revoke this link"
 msgstr ""
 
-#: lib/barkpark_web/components/studio_components/modals.ex:1005
+#: lib/barkpark_web/components/studio_components/modals.ex:1007
 #: lib/barkpark_web/live/studio/settings_live.ex:1074
 #: lib/barkpark_web/live/studio/settings_live.ex:1110
 #: lib/barkpark_web/studio_locale.ex:714
@@ -2303,7 +2303,7 @@ msgstr ""
 msgid "Share “%{title}”"
 msgstr ""
 
-#: lib/barkpark_web/components/studio_components/modals.ex:939
+#: lib/barkpark_web/components/studio_components/modals.ex:941
 #, elixir-autogen, elixir-format
 msgid "Signed in as %{account}"
 msgstr ""
@@ -2323,22 +2323,22 @@ msgstr ""
 msgid "Surfaces"
 msgstr ""
 
-#: lib/barkpark_web/components/studio_components/modals.ex:868
+#: lib/barkpark_web/components/studio_components/modals.ex:870
 #, elixir-autogen, elixir-format
 msgid "The published version will remain untouched."
 msgstr ""
 
-#: lib/barkpark_web/components/studio_components/modals.ex:797
+#: lib/barkpark_web/components/studio_components/modals.ex:799
 #, elixir-autogen, elixir-format
 msgid "This action cannot be undone."
 msgstr ""
 
-#: lib/barkpark_web/components/studio_components/modals.ex:937
+#: lib/barkpark_web/components/studio_components/modals.ex:939
 #, elixir-autogen, elixir-format
 msgid "This is how others see you"
 msgstr ""
 
-#: lib/barkpark_web/components/studio_components/modals.ex:744
+#: lib/barkpark_web/components/studio_components/modals.ex:746
 #: lib/barkpark_web/live/studio/desk/doc_status.ex:137
 #: lib/barkpark_web/live/studio/desk/history_panel.ex:488
 #: lib/barkpark_web/live/studio/studio_live/shared.ex:921
@@ -2370,7 +2370,7 @@ msgstr ""
 msgid "Your access"
 msgstr ""
 
-#: lib/barkpark_web/components/studio_components/modals.ex:927
+#: lib/barkpark_web/components/studio_components/modals.ex:929
 #: lib/barkpark_web/live/studio/desk/nav_drawer.ex:147
 #, elixir-autogen, elixir-format
 msgid "Your profile"
@@ -2396,7 +2396,7 @@ msgstr ""
 msgid "expiring…"
 msgstr ""
 
-#: lib/barkpark_web/components/studio_components/modals.ex:805
+#: lib/barkpark_web/components/studio_components/modals.ex:807
 #, elixir-autogen, elixir-format
 msgid "is referenced by %{count} document:"
 msgid_plural "is referenced by %{count} documents:"
@@ -5619,7 +5619,7 @@ msgstr ""
 msgid "tabs"
 msgstr ""
 
-#: lib/barkpark_web/components/studio_components/modals.ex:965
+#: lib/barkpark_web/components/studio_components/modals.ex:967
 #, elixir-autogen, elixir-format
 msgid "Saved to your account: others see it in Studio and on media you check out."
 msgstr ""
@@ -6774,7 +6774,7 @@ msgstr ""
 msgid "Cloud"
 msgstr ""
 
-#: lib/barkpark_web/live/studio/settings_live.ex:1398
+#: lib/barkpark_web/live/studio/settings_live.ex:1400
 #, elixir-autogen, elixir-format
 msgid "Could not save plugin settings."
 msgstr ""
@@ -6814,7 +6814,7 @@ msgstr ""
 msgid "Deleted %{plugin}."
 msgstr ""
 
-#: lib/barkpark_web/live/studio/settings_live.ex:1156
+#: lib/barkpark_web/live/studio/settings_live.ex:1158
 #, elixir-autogen, elixir-format
 msgid "Deleting..."
 msgstr ""
@@ -6845,12 +6845,12 @@ msgstr ""
 msgid "Enabled %{plugin} for this workspace."
 msgstr ""
 
-#: lib/barkpark_web/live/studio/settings_live.ex:1355
+#: lib/barkpark_web/live/studio/settings_live.ex:1357
 #, elixir-autogen, elixir-format
 msgid "Enabled — no content types in this workspace yet"
 msgstr ""
 
-#: lib/barkpark_web/live/studio/settings_live.ex:1358
+#: lib/barkpark_web/live/studio/settings_live.ex:1360
 #, elixir-autogen, elixir-format
 msgid "Enabled — types registered, no documents yet"
 msgstr ""
@@ -6870,12 +6870,12 @@ msgstr ""
 msgid "Installed plugins always keep their schemas, routes and background jobs registered — these controls decide only what THIS workspace surfaces."
 msgstr ""
 
-#: lib/barkpark_web/live/studio/settings_live.ex:1583
+#: lib/barkpark_web/live/studio/settings_live.ex:1585
 #, elixir-autogen, elixir-format
 msgid "Invalid JSON: %{reason}"
 msgstr ""
 
-#: lib/barkpark_web/live/studio/settings_live.ex:1579
+#: lib/barkpark_web/live/studio/settings_live.ex:1581
 #, elixir-autogen, elixir-format
 msgid "JSON must be an object at the top level."
 msgstr ""
@@ -6890,12 +6890,12 @@ msgstr ""
 msgid "Main structure"
 msgstr ""
 
-#: lib/barkpark_web/live/studio/settings_live.ex:1719
+#: lib/barkpark_web/live/studio/settings_live.ex:1721
 #, elixir-autogen, elixir-format
 msgid "Missing or invalid: %{fields}"
 msgstr ""
 
-#: lib/barkpark_web/live/studio/settings_live.ex:1588
+#: lib/barkpark_web/live/studio/settings_live.ex:1590
 #, elixir-autogen, elixir-format
 msgid "Missing settings_json."
 msgstr ""
@@ -6916,12 +6916,12 @@ msgstr ""
 msgid "No settings to reveal."
 msgstr ""
 
-#: lib/barkpark_web/live/studio/settings_live.ex:1477
+#: lib/barkpark_web/live/studio/settings_live.ex:1479
 #, elixir-autogen, elixir-format
 msgid "No settings yet for %{plugin} — fill in and Save."
 msgstr ""
 
-#: lib/barkpark_web/live/studio/settings_live.ex:1511
+#: lib/barkpark_web/live/studio/settings_live.ex:1513
 #, elixir-autogen, elixir-format
 msgid "No settings yet for %{plugin} — start with {} and Save."
 msgstr ""
@@ -6929,7 +6929,7 @@ msgstr ""
 #: lib/barkpark_web/live/studio/settings_live.ex:505
 #: lib/barkpark_web/live/studio/settings_live.ex:952
 #: lib/barkpark_web/live/studio/settings_live.ex:973
-#: lib/barkpark_web/live/studio/settings_live.ex:1402
+#: lib/barkpark_web/live/studio/settings_live.ex:1404
 #, elixir-autogen, elixir-format
 msgid "No workspace in scope to configure."
 msgstr ""
@@ -7001,7 +7001,7 @@ msgid "Plugins folder"
 msgstr ""
 
 #: lib/barkpark_web/live/studio/settings_live.ex:1083
-#: lib/barkpark_web/live/studio/settings_live.ex:1187
+#: lib/barkpark_web/live/studio/settings_live.ex:1189
 #, elixir-autogen, elixir-format
 msgid "Reveal"
 msgstr ""
@@ -7021,8 +7021,8 @@ msgstr ""
 msgid "Run this workspace's chat turns in the cloud sandbox"
 msgstr ""
 
-#: lib/barkpark_web/live/studio/settings_live.ex:1543
-#: lib/barkpark_web/live/studio/settings_live.ex:1572
+#: lib/barkpark_web/live/studio/settings_live.ex:1545
+#: lib/barkpark_web/live/studio/settings_live.ex:1574
 #, elixir-autogen, elixir-format
 msgid "Saved %{plugin}."
 msgstr ""
@@ -7193,12 +7193,12 @@ msgstr ""
 msgid "masked"
 msgstr ""
 
-#: lib/barkpark_web/live/studio/settings_live.ex:1439
+#: lib/barkpark_web/live/studio/settings_live.ex:1441
 #, elixir-autogen, elixir-format
 msgid "off by default · %{placement}"
 msgstr ""
 
-#: lib/barkpark_web/live/studio/settings_live.ex:1438
+#: lib/barkpark_web/live/studio/settings_live.ex:1440
 #, elixir-autogen, elixir-format
 msgid "on by default · %{placement}"
 msgstr ""
@@ -11308,7 +11308,7 @@ msgstr ""
 msgid "Workspace name"
 msgstr ""
 
-#: lib/barkpark_web/components/studio_components/modals.ex:754
+#: lib/barkpark_web/components/studio_components/modals.ex:756
 #, elixir-autogen, elixir-format
 msgid "%{time} UTC"
 msgstr ""
@@ -13909,8 +13909,8 @@ msgid "Delete for every workspace?"
 msgstr ""
 
 #: lib/barkpark_web/live/studio/search_live/view.ex:294
-#: lib/barkpark_web/live/studio/settings_live.ex:1158
-#: lib/barkpark_web/live/studio/sheet_grid/tab_delete.ex:124
+#: lib/barkpark_web/live/studio/settings_live.ex:1160
+#: lib/barkpark_web/live/studio/sheet_grid/tab_delete.ex:145
 #: lib/barkpark_web/live/studio/webhooks_live/view.ex:186
 #, elixir-autogen, elixir-format
 msgid "Yes, delete"
@@ -16942,12 +16942,12 @@ msgstr ""
 msgid "to pair a device."
 msgstr ""
 
-#: lib/barkpark_web/live/studio/sheet_grid/tab_delete.ex:115
+#: lib/barkpark_web/live/studio/sheet_grid/tab_delete.ex:135
 #, elixir-autogen, elixir-format
 msgid "Delete this tab? Its cells are removed."
 msgstr ""
 
-#: lib/barkpark_web/components/studio_components/modals.ex:725
+#: lib/barkpark_web/components/studio_components/modals.ex:727
 #, elixir-autogen, elixir-format
 msgid "Yes, restore"
 msgstr ""

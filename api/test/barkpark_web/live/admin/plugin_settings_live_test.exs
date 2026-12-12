@@ -385,6 +385,13 @@ defmodule BarkparkWeb.Admin.PluginSettingsLiveTest do
       html = ask_clear(view)
 
       assert html =~ "Clear stored value for"
+
+      # Touch: the confirm's buttons are 44 px on a coarse pointer.
+      assert has_element?(view, ~s|[data-test-id="confirm-clear-#{@field}"].bp-touch-confirm|)
+
+      assert view |> element(~s|[data-test-id="confirm-clear-#{@field}"]|) |> render() =~
+               ~r/@media \(pointer: coarse\) \{ \.bp-touch-confirm button \{ min-width: 44px; min-height: 44px; \} \}/
+
       assert has_element?(view, ~s|button[data-test-action="confirm-clear-#{@field}"]|)
       assert has_element?(view, ~s|button[data-test-action="cancel-clear-#{@field}"]|)
       refute has_element?(view, ~s|button[data-test-action="clear-#{@field}"]|)

@@ -1142,11 +1142,13 @@ defmodule BarkparkWeb.Studio.SettingsLive do
       :if={@confirm_delete == @plugin_name and @plugin_name != ""}
       role="group"
       aria-label={gettext("Delete")}
+      class={BarkparkWeb.Components.TouchConfirm.class()}
       data-test-id="settings-confirm-delete"
       phx-window-keydown="ask_cancel"
       phx-key="Escape"
       style="display: inline-flex; flex-wrap: wrap; align-items: center; gap: 8px;"
     >
+      <BarkparkWeb.Components.TouchConfirm.style />
       <span class="text-sm">{@question}</span>
       <button
         type="button"

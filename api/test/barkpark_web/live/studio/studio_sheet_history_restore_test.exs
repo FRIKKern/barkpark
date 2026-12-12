@@ -173,6 +173,12 @@ defmodule BarkparkWeb.Studio.StudioSheetHistoryRestoreTest do
       assert html =~ "Restore this version? Current changes will be overwritten."
       assert has_element?(view, ~s([data-test-id="history-restore-confirm"]))
 
+      # Touch: the confirm's buttons are 44 px on a coarse pointer.
+      assert has_element?(view, ~s|[data-test-id="history-restore-confirm"].bp-touch-confirm|)
+
+      assert view |> element(~s|[data-test-id="history-restore-confirm"]|) |> render() =~
+               ~r/@media \(pointer: coarse\) \{ \.bp-touch-confirm button \{ min-width: 44px; min-height: 44px; \} \}/
+
       assert has_element?(
                view,
                ~s([data-test-id="history-restore-confirm"] button[phx-click="confirm-restore-revision"][phx-value-id="#{old.id}"])

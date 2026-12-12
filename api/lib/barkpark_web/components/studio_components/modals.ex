@@ -709,9 +709,11 @@ defmodule BarkparkWeb.StudioComponents.Modals do
                 :if={@history_confirm == rev.id}
                 role="group"
                 aria-label={gettext("Restore")}
+                class={BarkparkWeb.Components.TouchConfirm.class()}
                 data-test-id="history-restore-confirm"
                 style="display: inline-flex; flex-wrap: wrap; align-items: center; gap: 8px;"
               >
+                <BarkparkWeb.Components.TouchConfirm.style />
                 <span class="text-sm">
                   <%= gettext("Restore this version? Current changes will be overwritten.") %>
                 </span>

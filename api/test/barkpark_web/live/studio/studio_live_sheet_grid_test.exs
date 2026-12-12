@@ -1922,9 +1922,35 @@ defmodule BarkparkWeb.Studio.StudioLiveSheetGridTest do
 
       assert html =~ "Delete this tab? Its cells are removed."
       assert has_element?(view, ~s([data-test-id="sheet-tab-delete-yes"]))
-      refute has_element?(view, ~s([data-test-id="sheet-tab-delete"]))
       assert has_element?(view, ~s([data-test-id="sheet-tab-1"]))
       assert tab_names() == ["T0", "T1"]
+    end
+
+    # Visual pass on #36788: inline in the strip, the question squeezed into a
+    # narrow column and the strip (which scrolls sideways) pushed the tabs off a
+    # 390 px screen. The confirm is its own row below the strip now.
+    test "the confirm is a row outside the tab strip, and the strip does not change",
+         %{view: view} do
+      strip = fn -> view |> element(~s([data-test-id="sheet-tabs"])) |> render() end
+      before = strip.()
+
+      view |> element(~s([data-test-id="sheet-tab-delete"])) |> render_click()
+
+      assert has_element?(view, ~s([data-test-id="sheet-tab-delete-confirm"]))
+
+      refute has_element?(
+               view,
+               ~s([data-test-id="sheet-tabs"] [data-test-id="sheet-tab-delete-confirm"])
+             )
+
+      assert strip.() == before, "the ask changed the tab strip"
+
+      # Touch: the confirm's buttons are 44 px on a coarse pointer.
+      assert has_element?(view, ~s([data-test-id="sheet-tab-delete-confirm"].bp-touch-confirm))
+      row = view |> element(~s([data-test-id="sheet-tab-delete-confirm"])) |> render()
+
+      assert row =~
+               ~r/@media \(pointer: coarse\) \{ \.bp-touch-confirm button \{ min-width: 44px; min-height: 44px; \} \}/
     end
 
     test "Cancel and Escape keep the tab", %{view: view, target: target} do

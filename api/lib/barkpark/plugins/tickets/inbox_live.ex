@@ -909,11 +909,13 @@ defmodule Barkpark.Plugins.Tickets.InboxLive do
               }
               role="group"
               aria-label="Close"
+              class={BarkparkWeb.Components.TouchConfirm.class()}
               data-test-id="close-confirm"
               phx-window-keydown="ask_cancel"
               phx-key="Escape"
               style="display: inline-flex; flex-wrap: wrap; align-items: center; gap: 8px;"
             >
+              <BarkparkWeb.Components.TouchConfirm.style />
               <span class="text-sm">Close this ticket without answering?</span>
               <button
                 type="button"

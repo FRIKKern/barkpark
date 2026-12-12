@@ -67,6 +67,13 @@ defmodule Barkpark.Plugins.Tickets.InboxCloseConfirmTest do
     html = view |> element(~s([data-test-id="close-btn"])) |> render_click()
 
     assert html =~ "Close this ticket without answering?"
+
+    # Touch: the confirm's buttons are 44 px on a coarse pointer.
+    assert has_element?(view, ~s|[data-test-id="close-confirm"].bp-touch-confirm|)
+
+    assert view |> element(~s|[data-test-id="close-confirm"]|) |> render() =~
+             ~r/@media \(pointer: coarse\) \{ \.bp-touch-confirm button \{ min-width: 44px; min-height: 44px; \} \}/
+
     assert has_element?(view, ~s([data-test-id="close-confirm-btn"]))
     refute has_element?(view, ~s([data-test-id="close-btn"]))
     assert status(ws, t[@own], @own) == "open"
