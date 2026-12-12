@@ -18,6 +18,8 @@ The unit passes `--health-token-file` (a **path**, never a value). The health to
 
 Mint it, or replace a dead one, on the box: `sudo /opt/barkpark/api/start.sh agent-health-token`, then `systemctl restart barkpark-agent`. It writes the file (0600), revokes earlier health tokens once the file is in place, and prints only the row id and the path. On guerrilla, cp-ops' `guerrilla-agent-health-token` arm runs exactly that. Confirm with `journalctl -u barkpark-agent | grep 'health token'` — the agent prints which source answered — and with cp-ops' `guerrilla-operator-inventory` (`agent_health_token_scope=instance_health`).
 
+When the instance refuses the token (401 or 403), the agent re-reads the file first, so a re-mint takes effect without a restart. If the file still holds the refused token, the agent prints one `HEALTH TOKEN REFUSED` line to its journal, naming the status, the route, the file and the fix, then a `STILL REFUSED` reminder every hour. It stops sending that token, so the instance no longer logs a refusal every beat, and it tries again once the file changes. With a literal `--health-token` (a hand-added drop-in) there is no file to re-read, so a refusal holds until the agent restarts. Check with `journalctl -u barkpark-agent | grep 'HEALTH TOKEN'`.
+
 ## Site plane — `barkpark-builder` + `barkpark-runtime`
 
 These two are **not** prod units. Their host is **the site's own box** — the managed box that serves that site. The build plane is *co-located* with the runtime by design: the builder writes the image tarball to `/var/lib/barkpark-builder/images` and the runtime reads it from the same local filesystem, so the handoff is a file move, never a registry push or a cross-host copy.
