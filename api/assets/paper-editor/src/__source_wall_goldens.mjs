@@ -55,6 +55,13 @@ const SHAPES = [
     documents: (value) => [["", [value.input]]],
   },
   {
+    // place/*.json: a whole stored document, as a Paper holds it.
+    name: "place golden: one stored document",
+    marks: (value) => isBlocks(value.blocks) && typeof value.version === "number",
+    keys: ["blocks", "title", "version"],
+    documents: (value) => [["", value.blocks]],
+  },
+  {
     name: "from-markdown golden or carrier fixture: the blocks of one document",
     marks: (value) => isBlocks(value.blocks),
     keys: ["blocks", "markdown"],

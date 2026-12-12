@@ -34,6 +34,15 @@ and sends no mail. The `201` includes `reclaimed: true` and
 `account_reclaimed`. To preserve a seeded password, confirm first with
 `mix barkpark.user.confirm <email>` or
 `bin/barkpark eval 'Barkpark.Release.confirm_email("<email>")'` in a release.
+Without mail, a platform operator (an allowlisted admin token; others get
+`403 required: platform_operator`) has two doors:
+
+- `bp workspace member-add <email> --keep_password` confirms and seats the
+  account, keeping its password, sessions and tokens. Anyone can register an
+  address: use it only if you know who set the password.
+- `bp auth login-link <email>` returns a one-time `/auth/magic/<token>` URL:
+  15 minutes, hashed, unlogged, second factor still asked. Unconfirmed: `409`.
+
 Only the owner can rotate a user-owned token (`403 owner_only`). Admins can revoke it.
 For users in multiple workspaces, PAT minting requires a `workspace` slug or
 ID. A `422 workspace_required` lists the choices.

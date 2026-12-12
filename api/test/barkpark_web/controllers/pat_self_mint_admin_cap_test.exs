@@ -28,9 +28,9 @@ defmodule BarkparkWeb.PatSelfMintAdminCapTest do
   ## What holds now
 
     * STEP 1 — an owner's self-minted PAT does NOT carry `"admin"`; it is
-      exactly `["read", "write"]`. `Auth`'s
-      `@pat_allowed_elevated_permissions` is the ceiling and it tops out at
-      `write`.
+      exactly `["read", "write", "publish"]` (`publish` is its own permission
+      since gh-36046). `Auth`'s `@pat_allowed_elevated_permissions` is the
+      ceiling and it tops out at `publish`, never `admin`.
     * STEP 2 — that PAT is 403 on `GET /v1/secrets/:name`, and the secret
       value does not appear in the body.
     * CONTROL — a `member` of the same workspace still gets `["read"]` and is
@@ -114,14 +114,14 @@ defmodule BarkparkWeb.PatSelfMintAdminCapTest do
     {ws, user}
   end
 
-  describe "the HTTP PAT self-mint tops out at [\"read\", \"write\"] for every workspace role" do
+  describe "the HTTP PAT self-mint tops out at [\"read\", \"write\", \"publish\"] for every workspace role" do
     test "STEP 1 — an owner's self-minted PAT does NOT carry the flat \"admin\" permission" do
       {_ws, owner} = customer_with_role("owner")
 
       {_raw, pat} = self_mint(owner)
 
-      assert Enum.sort(pat["permissions"]) == ["read", "write"],
-             "the owner self-mint must top out at read+write; got #{inspect(pat["permissions"])}"
+      assert Enum.sort(pat["permissions"]) == ["publish", "read", "write"],
+             "the owner self-mint must top out at read+write+publish; got #{inspect(pat["permissions"])}"
 
       refute "admin" in pat["permissions"],
              "the flat instance-wide admin bit must never be derivable from a workspace role"
