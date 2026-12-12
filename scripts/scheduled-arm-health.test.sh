@@ -405,6 +405,70 @@ run_case daily-cron-24d-silence-is-stale daily-twin 1 "raised to the --stale-day
 lay_monthly monthly-and-weekly "17 4 1 * *|0 6 * * 1"
 run_case two-crons-take-the-tightest-gap monthly-and-weekly 1 "max gap 7d + 48h slack, raised to the --stale-days floor 21d" --now 2026-09-25T13:00:00Z
 
+# ── 19. A JOB THE TREE NO LONGER HAS IS JUDGED BY THE FILE THAT RAN IT ──────
+# stale-verdict-watch.yml, 2026-12-12 (#36526): the newest scheduled success
+# skipped "Stale verdict harness", gated pull_request-only in the file that ran,
+# and the job was deleted the next day. Today's tree has no `if:` for it.
+#   green: the file at the run's head_sha gates it pull_request-only -> excused, rerun
+#   red:   the file at head_sha gates it workflow_dispatch-only      -> VACUOUS
+#          (the studio-journey-smoke shape survives a rename or a removal)
+#   red:   the file at head_sha cannot be read                       -> VACUOUS, counted, said
+lay_retired() {
+  local label="$1" then_if="$2" sha="abc123def4567890abc123def4567890abc12345"
+  mkdir -p "$TMP/$label/tree/.github/workflows" "$TMP/$label/runs"
+  cat > "$TMP/$label/tree/.github/workflows/subject.yml" <<'YML'
+name: subject
+on:
+  schedule:
+    - cron: "40 6 * * *"
+  push:
+    branches: [main]
+jobs:
+  watch:
+    name: watch
+    runs-on: ubuntu-latest
+    steps: [{run: "true"}]
+  report:
+    name: report to a human
+    needs: [watch]
+    if: failure() && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    steps: [{run: "true"}]
+YML
+  if [ "$then_if" != absent ]; then
+    cat > "$TMP/$label/runs/workflow.$sha.subject.yml" <<YML
+name: subject
+on:
+  schedule:
+    - cron: "40 6 * * *"
+  push:
+    branches: [main]
+  pull_request:
+jobs:
+  watch:
+    name: watch
+    runs-on: ubuntu-latest
+    steps: [{run: "true"}]
+  harness:
+    name: harness
+    if: $then_if
+    runs-on: ubuntu-latest
+    steps: [{run: "true"}]
+YML
+  fi
+  runs_json 6 6 0 "2026-09-14T00:00:00Z" schedule 700 \
+    | jq -c --arg sha "$sha" '.workflow_runs |= map(. + {head_sha: $sha})' > "$TMP/$label/runs/subject.yml.schedule.json"
+  runs_json 6 6 0 "2026-09-14T00:00:00Z" push 800 > "$TMP/$label/runs/subject.yml.all.json"
+  jobs_json "watch:success" "harness:skipped" "report to a human:skipped" > "$TMP/$label/runs/jobs.705.json"
+  jobs_json "watch:success" "report to a human:skipped" > "$TMP/$label/runs/jobs.805.json"
+}
+lay_retired retired-pr-only "github.event_name == 'pull_request'"
+run_case retired-pr-only-job-is-rerun retired-pr-only 0 "harness [not in the tree; gate read at abc123def]"
+lay_retired retired-dispatch "github.event_name == 'workflow_dispatch'"
+run_case retired-dispatch-job-still-vacuous retired-dispatch 1 "SKIPPED on the cron: harness [not in the tree; gate read at abc123def]"
+lay_retired retired-unread absent
+run_case retired-job-unread-file-is-counted retired-unread 1 "could not be read — counted]"
+
 echo
 echo "scheduled-arm-health.test.sh — $CASES cases · $PASS passed · $FAIL failed"
 [ "$FAIL" -eq 0 ] || exit 1

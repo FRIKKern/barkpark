@@ -186,8 +186,9 @@
 # does not). So a skipped job whose `if:` is a failure()/cancelled() reporter,
 # or is confined to pull_request (contains `github.event_name ==
 # 'pull_request'` and no `||`), is EXCUSED and named as such; every other skip
-# still counts. studio-journey-smoke's `deployed` job is gated to
-# workflow_dispatch, so it still counts and that row stays VACUOUS. The `if:`
+# still counts. studio-journey-smoke's `deployed` job was gated to
+# workflow_dispatch, so it counted and that row stayed VACUOUS until the job
+# left the file on 2026-12-12 (#36526; see the header of that workflow). The `if:`
 # is read from the workflow file with python3+PyYAML (preinstalled on
 # ubuntu-latest); when that read is unavailable NOTHING is excused and the
 # line says so — the old, stricter verdict, never a quieter one.
@@ -229,6 +230,28 @@
 #   the row uses the --stale-days floor and SAYS so — the old, stricter verdict,
 #   never a quieter one.
 #
+# ─────────────────────────────────────────────────────────────────────────────
+#  A JOB THE TREE NO LONGER HAS IS JUDGED BY THE FILE THAT RAN IT
+#  (#36526, measured 2026-12-12)
+# ─────────────────────────────────────────────────────────────────────────────
+# Run 48907129647 (2026-12-12) red stale-verdict-watch.yml VACUOUS CRON: its
+# newest scheduled success, run 48535455424 (2026-12-10, head c2de443c0),
+# skipped "Stale verdict harness". That job's gate at c2de443c0 was
+# `if: github.event_name == 'pull_request'`, an excused shape. But cc24e068c
+# (2026-12-11) deleted the job with the workflow's pull_request arm, and the
+# gates were read from TODAY's file, where the job does not exist, so the skip
+# had no `if:` to excuse it. The verdict was about a job the cron no longer
+# declares, read through a file that never ran.
+# So: a skipped job the tree still declares is judged by the tree's `if:`, as
+# before. A skipped job the tree does NOT declare is judged by the `if:` in the
+# workflow file at the run's own head_sha (one contents read, only for such
+# rows; offline DIR/workflow.<sha>.<basename>). The line names the sha it read.
+# When that file cannot be read, or does not declare the job either (a matrix
+# leg's rendered name, say), the skip COUNTS and the line says so. A rename
+# does not slip through: the old name is judged by its old gate, so a
+# workflow_dispatch-only job renamed is still VACUOUS until a cron runs the
+# new file.
+#
 # EXIT: 0 no red · 1 at least one red · 2 cannot measure.
 #
 # bash 3.2 compatible (macOS system bash): no associative arrays, no mapfile.
@@ -267,6 +290,8 @@ case "$STALE_DAYS$SLACK_HOURS$MIN_RUNS" in *[!0-9]*|'') echo "scheduled-arm-heal
 [ -d "$WORKFLOWS_DIR" ] || { echo "scheduled-arm-health: REFUSING — no .github/workflows/ under $ROOT" >&2; exit 2; }
 command -v jq >/dev/null 2>&1 || { echo "scheduled-arm-health: REFUSING — jq is not on PATH" >&2; exit 2; }
 [ -n "$NOW_ISO" ] || NOW_ISO="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+SAH_TMP="$(mktemp -d "${TMPDIR:-/tmp}/sah.XXXXXX")" || { echo "scheduled-arm-health: REFUSING — cannot make a scratch directory" >&2; exit 2; }
+trap 'rm -rf "$SAH_TMP"' EXIT
 
 # ISO8601 (Z) -> epoch seconds, on both GNU and BSD date. Prints nothing when it
 # cannot parse, and every caller treats an empty answer as "cannot measure age"
@@ -379,6 +404,29 @@ for key, job in jobs.items():
     cond = str(job.get("if", "")).replace("\t", " ").replace("\n", " ")
     print(name + "\t" + cond)
 PY
+}
+
+# has_job <gates> <name> — true when a job_gates listing declares <name>.
+# gate_of <gates> <name> — that job's `if:` (empty when it has none).
+has_job() { printf '%s\n' "$1" | awk -F'\t' -v n="$2" '$1 == n { f = 1 } END { exit !f }'; }
+gate_of() { printf '%s\n' "$1" | awk -F'\t' -v n="$2" '$1 == n { sub(/^[^\t]*\t/, ""); print; exit }'; }
+
+# workflow_at <basename> <sha> <out-file> — the workflow file as it stood at
+# <sha>, the commit a run executed. Offline: DIR/workflow.<sha>.<basename>.
+# Fails (and writes nothing usable) when it cannot be read; the caller then
+# counts the skip, the stricter verdict.
+workflow_at() {
+  local base="$1" sha="$2" out="$3"
+  rm -f "$out"
+  [ -n "$sha" ] || return 1
+  if [ -n "$RUNS_DIR" ]; then
+    [ -f "$RUNS_DIR/workflow.$sha.$base" ] || return 1
+    cp "$RUNS_DIR/workflow.$sha.$base" "$out"
+  else
+    gh api -H 'Accept: application/vnd.github.raw' \
+      "repos/$REPO/contents/.github/workflows/$base?ref=$sha" > "$out" 2>/dev/null || return 1
+  fi
+  [ -s "$out" ]
 }
 
 # excused_skip <if-expression> — true when a skip under this `if:` is one the
@@ -716,14 +764,41 @@ EOF
         gate_note="(job if: read unavailable — every skip counted)"
       fi
     fi
+    # The run's own workflow file, read at most once per row and only for a
+    # skipped job the tree no longer declares. See "A JOB THE TREE NO LONGER
+    # HAS" in the header.
+    then_state=""
+    then_gates=""
+    s_win_sha=""
     while IFS= read -r j; do
       [ -n "$j" ] || continue
-      cond="$(printf '%s\n' "$gates" | awk -F'\t' -v n="$j" '$1 == n { sub(/^[^\t]*\t/, ""); print; exit }')"
-      if [ -n "$gates" ] && [ -n "$cond" ] && excused_skip "$cond"; then
-        s_excused="$s_excused$j
+      cond=""
+      src=""
+      if [ -n "$gates" ]; then
+        if has_job "$gates" "$j"; then
+          cond="$(gate_of "$gates" "$j")"
+        else
+          if [ -z "$then_state" ]; then
+            s_win_sha="$(printf '%s' "$sched" | jq -r --arg id "$s_win_id" '[(.workflow_runs // [])[] | select((.id | tostring) == $id)][0].head_sha // ""')"
+            then_state=unreadable
+            if workflow_at "$base" "$s_win_sha" "$SAH_TMP/then.yml"; then
+              then_gates="$(job_gates "$SAH_TMP/then.yml")"
+              [ "$then_gates" = UNAVAILABLE ] || then_state=read
+            fi
+          fi
+          if [ "$then_state" = read ] && has_job "$then_gates" "$j"; then
+            cond="$(gate_of "$then_gates" "$j")"
+            src=" [not in the tree; gate read at ${s_win_sha:0:9}]"
+          else
+            src=" [not in the tree, and the file at ${s_win_sha:-<no head_sha>} could not be read — counted]"
+          fi
+        fi
+      fi
+      if [ -n "$cond" ] && excused_skip "$cond"; then
+        s_excused="$s_excused$j$src
 "
       else
-        s_skipped="$s_skipped$j
+        s_skipped="$s_skipped$j$src
 "
       fi
     done <<EOF
