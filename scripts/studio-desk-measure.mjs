@@ -242,8 +242,8 @@
 // exactly what the provenance bracket exists to force.
 //
 // REPRODUCTION. Within a served SHA, all 54 rows reproduce field for field at
-// tolerance zero in 19 of 19 completed runs (scripts/studio-desk-compare.mjs,
-// mechanical, keyed, zero tolerance). ACROSS the SHA boundary the only per-row
+// tolerance zero in 19 of 19 completed runs (compared mechanically, keyed, at
+// zero tolerance by a one-off script since removed). ACROSS the SHA boundary the only per-row
 // fields that differ are `served_sha` and `slot_active` — the provenance
 // stamps. Not one geometry field moved across two deployed builds and both
 // slots.
