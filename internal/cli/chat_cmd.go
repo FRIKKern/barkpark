@@ -381,7 +381,7 @@ func printChatHelp(out *writer) {
 	out.outf("                                  `not confirmed: HTTP 204 …` at exit 0)")
 	out.outf("")
 	out.outf("  --theme <skin>   design-system palette: evergreen (default), charple,")
-	out.outf("                   ember, fjord, iris — the SKIN IDENTITY (mode stays dark;")
+	out.outf("                   ember, fjord, iris, neutral — the SKIN IDENTITY (mode stays dark;")
 	out.outf("                   distinct from `bp paper --theme` which picks light/dark).")
 	out.outf("                   Unknown skin → evergreen (with a notice). Also BP_THEME.")
 	out.outf("")

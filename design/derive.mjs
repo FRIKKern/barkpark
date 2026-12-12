@@ -1026,8 +1026,9 @@ function buildFormulas() {
   M((m) => [`cliChrome.chrome-accent.${m}`, (c) => hslToHex(c.skin[m].accent)]);
   F["cliChrome.chrome-selection-fg.light"] = (c) => hslToHex(c.skin.light.accent);
   F["cliChrome.chrome-selection-fg.dark"] = (c) => {
+    // Clamped like primary-hover: an ink accent (neutral's 95%) would step past 100%.
     const p = hslParse(c.skin.dark.accent);
-    return rgbToHex(hslToRgb({ ...p, l: p.l + HOVER_HSL_STEP.dark }));
+    return rgbToHex(hslToRgb({ ...p, l: Math.min(100, Math.max(0, p.l + HOVER_HSL_STEP.dark)) }));
   };
   M((m) => [`cliChrome.chrome-selection-bg.${m}`, (c) => {
     const acc = hslToRgb(hslParse(c.skin[m].accent));
