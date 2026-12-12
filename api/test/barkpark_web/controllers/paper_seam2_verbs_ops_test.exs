@@ -94,11 +94,6 @@ defmodule BarkparkWeb.PaperSeam2VerbsOpsTest do
     |> Repo.all()
   end
 
-  defp settle!(slug) do
-    assert [%Oban.Job{args: args}] = all_enqueued(worker: SettleWorker, args: %{"doc_id" => slug})
-    assert :ok = perform_job(SettleWorker, args)
-  end
-
   test "the goldens hold a changed block for each verb" do
     for verb <- @verbs do
       %{before: before, expected: expected, target: target} = golden(verb)
@@ -130,9 +125,10 @@ defmodule BarkparkWeb.PaperSeam2VerbsOpsTest do
         assert saved.content["rev"] == body["rev"]
         assert find(saved.content["blocks"], target) == expected
 
+        # The op writes its change event in its own transaction (no settle job).
         # The batch frame carries no pre-batch rev (BlockOps' batch effects), so
-        # the settled event is checked by the rev it records.
-        settle!(slug)
+        # the event is checked by the rev it records.
+        assert all_enqueued(worker: SettleWorker, args: %{"doc_id" => slug}) == []
         assert [_create, %{mutation: "update", rev: event_rev}] = events(slug)
         assert event_rev == saved.rev
       end
