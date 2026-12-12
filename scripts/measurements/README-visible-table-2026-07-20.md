@@ -2,11 +2,11 @@
 
 # The July-20 visible table is HISTORY, not a baseline
 
-`spd-visible-table-2026-07-20.json` and its twin `spd-visible-table-verify-2026-07-20.json`
-were both measured on deployed `served_sha`
-`65541e2d43e7ea116c6d49e0ac0b1e0109c93a8f`. Each now carries the same verdict
+`spd-visible-table-2026-07-20.json` was measured on deployed `served_sha`
+`65541e2d43e7ea116c6d49e0ac0b1e0109c93a8f`. It carries the same verdict
 in-file under the top-level `historical_status` key. This file is the prose
-version of it.
+version of it. Its twin `spd-visible-table-verify-2026-07-20.json` was removed
+from the tree; it is in git history.
 
 ## Why they are not comparands
 
@@ -29,9 +29,9 @@ the current sweep emits, so a header-field diff against any fresh run differs on
 SCHEMA before it differs on geometry.
 
 The consequence is the trap this note exists to close: a fresh run row-compared
-to either July-20 file reports DIVERGENT **by construction**, and that verdict
+to the July-20 file reports DIVERGENT **by construction**, and that verdict
 means nothing. A determinism claim must be run-1 against run-2 of the SAME
-build; neither of these can be either leg for any build but their own.
+build; it cannot be either leg for any build but its own.
 
 The distance from the measured sha to `main` grows daily. Never quote a frozen
 number — compute it:
@@ -43,11 +43,11 @@ git rev-list --count 65541e2d43e7ea116c6d49e0ac0b1e0109c93a8f..origin/main
 ## What they still prove
 
 The BEFORE picture, and it is load-bearing. At viewport 1024 / user-opened,
-BOTH files record, on all three faces: `panel_px` 720, `scrim.renders` true,
+the file records, on all three faces: `panel_px` 720, `scrim.renders` true,
 `scrim_alpha` 0.55, `dimmed_content_px` 378.958,
 `panes.visible_pane_widths_px` `[44, 260]`. That is a REAL painted scrim at
 the standard bucket on the measured build — the state the Tier-2 ladder is
-claimed to have removed. Cite these files for that, and for nothing else.
+claimed to have removed. Cite this file for that, and for nothing else.
 
 ## The comparand baseline
 

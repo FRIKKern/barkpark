@@ -361,7 +361,6 @@ scripts/reap-test-databases.sh
 scripts/registration-sample.sh
 scripts/registry-impact-check.sh
 scripts/required4.sh
-scripts/rerun-transition-collect.sh
 scripts/roster-drift-check.sh
 scripts/stranded-branch-report.sh
 scripts/test-partition-cleanup.sh
