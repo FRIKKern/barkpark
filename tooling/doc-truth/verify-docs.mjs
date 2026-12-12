@@ -816,7 +816,7 @@ function tag(claim, status, confidence, evidence) {
 // `lib/barkpark_web/…` lives under api/, `lib/barkpark-client.ts` under web/.
 // Resolving against these before declaring a path absent kills a whole class of
 // false positives (the verifier is a lead generator — never cry wolf on a real file).
-const PACKAGE_ROOTS = ["api", "cloud", "js", "web", "sdk"];
+const PACKAGE_ROOTS = ["api", "cloud", "js", "web"];
 
 function pathExists(literal) {
   // strip a trailing slash for the fs check; a dir is still "exists"
