@@ -71,8 +71,3 @@ states the relationship itself, under
 `highest_information_bracket_1024_user_opened` (720 -> 980, alpha 0.55 -> 0)
 and under `registered_prediction.why_not_the_baselines`, which already rejects
 the July-20 pair by name.
-
-`spd-w8-followup-floor-formula-2026-09-06.json` (deployed `served_sha`
-`d10e8d9eb4778638ee511d12b7ddcc963c8a24ef`) is also post-ladder and
-post-return-grammar, but it is a narrower follow-up sweep, not the paired
-bracket the comparand role needs. Use the July-22 bracket.
