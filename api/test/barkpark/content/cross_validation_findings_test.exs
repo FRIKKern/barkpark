@@ -96,8 +96,12 @@ defmodule Barkpark.Content.CrossValidationFindingsTest do
 
   test "a schema without cross_validations gives nothing and logs nothing" do
     schema = Map.delete(@schema, "cross_validations")
-    assert capture_log(fn -> Validation.cross_findings(%{}, "T", schema) end) == ""
+    assert own_log_lines(fn -> Validation.cross_findings(%{}, "T", schema) end) == []
     assert Validation.cross_findings(%{}, "T", schema) == %{errors: [], warnings: []}
+
+    # The filter is not blind: the full schema's three unevaluable rules each
+    # leave one line from this process.
+    assert length(own_log_lines(fn -> Validation.cross_findings(%{}, "T", @schema) end)) == 3
   end
 
   # The banner (CrossValidator.violations/2, rendered by
@@ -132,5 +136,17 @@ defmodule Barkpark.Content.CrossValidationFindingsTest do
 
   test ":cross_validation is in the closed code set" do
     assert :cross_validation in Validation.known_codes()
+  end
+
+  # capture_log/2 hears every process's Logger calls, and this module is
+  # async: CI once caught another test's request line here. Keep only the
+  # lines logged by this test's process.
+  defp own_log_lines(fun) do
+    me = "pid=#{:erlang.pid_to_list(self())} "
+
+    [format: "$metadata| $message\n", metadata: [:pid]]
+    |> capture_log(fun)
+    |> String.split("\n", trim: true)
+    |> Enum.filter(&String.starts_with?(&1, me))
   end
 end
