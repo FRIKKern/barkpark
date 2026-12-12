@@ -510,9 +510,9 @@ jobs:
     steps:
       # ── THE SWITCH (ELIXIR_WAITS_FOR_RATCHET) ───────────────────────────
       # The Test shards (`mix-test`) need this job, so by default they start
-      # only after the ratchet: on a PR that is +3.6 min plus one runner
-      # wait, and in return main + one PR peak at 10 hosted jobs instead of
-      # 13 (the account cap is 20, shared with agility and macOS).
+      # only after the ratchet: +3.6 min plus one runner wait on a PR, +8.6
+      # min (up to +13) on main; in return main + one PR peak at 10 hosted
+      # jobs instead of 13 (the account cap is 20, shared with agility, macOS).
       #
       # The repository variable ELIXIR_WAITS_FOR_RATCHET turns the wait off.
       # It is read HERE, ONCE, and nowhere else. Only the literal `false`

@@ -176,14 +176,8 @@ is exactly that string), runs `if: always()`, and fails when any upstream job
 lands outside its allow-set. That is the one name branch protection is meant to
 require — `Test (…)` is a job underneath it.
 
-**The Test shards wait for `Elixir path-escape ratchet` (since PR S).** That
-keeps one main push plus one PR at 10 hosted jobs instead of 13 (the account
-cap is 20, shared). It costs about +3.6 min and one runner wait on a PR, and
-+8.6 min (up to +13) on main. A red ratchet does not skip the shards. To turn
-the wait off, set the repository variable `ELIXIR_WAITS_FOR_RATCHET` to `false`
-(only that exact value counts; unset means wait). The ratchet then runs as
-`Elixir path-escape ratchet (beside the shards)` next to the shards, and
-`Elixir gate` judges that job instead.
+**Test shards wait for `Elixir path-escape ratchet` (PR S)** unless repo variable
+`ELIXIR_WAITS_FOR_RATCHET` is exactly `false`; costs and the twin: elixir.yml's switch step.
 
 **What `mix-test` runs on a PR (since 2026-12-04).** Main runs the full suite in
 three cells at every sha. A PR runs ONE cell only when every changed path is an
