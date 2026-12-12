@@ -281,11 +281,11 @@ function launch(bin, profile) {
       msg.error ? p.reject(new Error(p.method + ": " + JSON.stringify(msg.error))) : p.resolve(msg.result);
     }
   });
-  // The first reply is the launch: it gets the 15 s launch limit, later calls 20 s each.
+  // The first reply is the launch: it gets the 60 s launch limit, later calls 20 s each.
   const send = (method, params = {}, sessionId, launching = false) => new Promise((resolve, reject) => {
     const id = ++seq;
-    const late = launching ? `Chrome timed out at launch: no CDP reply over the pipe (${method}) within 15s` : method + ": no reply in 20s";
-    const t = setTimeout(() => { pending.delete(id); reject(new Error(late)); }, launching ? 15000 : 20000);
+    const late = launching ? `Chrome timed out at launch: no CDP reply over the pipe (${method}) within 60s` : method + ": no reply in 20s";
+    const t = setTimeout(() => { pending.delete(id); reject(new Error(late)); }, launching ? 60000 : 20000);
     pending.set(id, { method, resolve: (r) => { clearTimeout(t); resolve(r); }, reject: (e) => { clearTimeout(t); reject(e); } });
     toChrome.write(JSON.stringify({ id, method, params, ...(sessionId ? { sessionId } : {}) }) + "\0");
   });

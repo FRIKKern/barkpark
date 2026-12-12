@@ -15,8 +15,10 @@ const validPid = (pid) => Number.isSafeInteger(pid) && pid > 1;
 // locked keychain, no UI session) Chrome waits forever on a keychain prompt it
 // cannot show; the mock keychain never asks (supervision #302).
 export const CHROME_BASE_ARGS = Object.freeze(["--disable-breakpad", "--disable-crash-reporter", "--use-mock-keychain"]);
-// Hard limit for the launch itself: a DevTools launch must write DevToolsActivePort in time.
-export const CHROME_LAUNCH_MS = 15_000;
+// Limit for the launch itself: a DevTools launch must write DevToolsActivePort in
+// time. It is the caller's own wait, never below this floor: loaded hosted runners
+// can take well over 15 s to start Chrome.
+export const CHROME_LAUNCH_MS = 60_000;
 
 export function chromeProfile(prefix) {
   // Refuse on a no-browser machine before the profile or any process exists.
@@ -176,7 +178,8 @@ function watchLaunch(child, profile, launchMs) {
   timer.unref();
 }
 
-export function spawnChrome(bin, args, { profile, stdio, launchMs = CHROME_LAUNCH_MS }) {
+// launchMs: the caller's own launch wait. launchFloorMs exists so tests can inject a short limit.
+export function spawnChrome(bin, args, { profile, stdio, launchMs = 0, launchFloorMs = CHROME_LAUNCH_MS }) {
   assertBrowserAllowed();
   let child;
   try {
@@ -203,7 +206,7 @@ export function spawnChrome(bin, args, { profile, stdio, launchMs = CHROME_LAUNC
     process.prependListener("SIGHUP", hangup);
   }
   owned.set(child, { profile });
-  if (args.some((arg) => arg.startsWith("--remote-debugging-port"))) watchLaunch(child, profile, launchMs);
+  if (args.some((arg) => arg.startsWith("--remote-debugging-port"))) watchLaunch(child, profile, Math.max(launchMs, launchFloorMs));
   return child;
 }
 

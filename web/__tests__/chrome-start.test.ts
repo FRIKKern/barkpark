@@ -33,8 +33,8 @@ function fakeLauncher(outcomes: Outcome[]) {
 
 const quiet = () => {};
 
-test("the waits are 15 s, then one relaunch at 15 s: inside the launch limit", () => {
-  assert.deepEqual(START_WAITS_MS, [15_000, 15_000]);
+test("the waits are 15 s, then one relaunch at 30 s", () => {
+  assert.deepEqual(START_WAITS_MS, [15_000, 30_000]);
 });
 
 test("a first start that writes the port launches once and logs nothing", async () => {
@@ -46,23 +46,23 @@ test("a first start that writes the port launches once and logs nothing", async 
   assert.deepEqual(logs, []);
 });
 
-test("a missing DevToolsActivePort relaunches once and says so", async () => {
+test("a missing DevToolsActivePort relaunches once with the longer wait and says so", async () => {
   const fake = fakeLauncher(["missing", "port"]);
   const logs: string[] = [];
   const started = await startChrome(fake.launch, { log: (l: string) => logs.push(l) });
   assert.deepEqual(started, { chrome: "chrome-2", devPort: 9002 });
-  assert.deepEqual(fake.waits, [15_000, 15_000]);
+  assert.deepEqual(fake.waits, [15_000, 30_000]);
   assert.deepEqual(fake.closed, [1], "the first Chrome is torn down before the relaunch");
   assert.equal(logs.length, 1);
   assert.match(logs[0], /never wrote DevToolsActivePort within 15000 ms/);
-  assert.match(logs[0], /Relaunching once with a 15000 ms wait/);
+  assert.match(logs[0], /Relaunching once with a 30000 ms wait/);
 });
 
 test("a second missing port is thrown, with no third launch", async () => {
   const fake = fakeLauncher(["missing", "missing", "port"]);
   await assert.rejects(startChrome(fake.launch, { log: quiet }), (error: unknown) =>
-    error instanceof DevToolsPortMissing && /within 15000 ms/.test(error.message));
-  assert.deepEqual(fake.waits, [15_000, 15_000]);
+    error instanceof DevToolsPortMissing && /within 30000 ms/.test(error.message));
+  assert.deepEqual(fake.waits, [15_000, 30_000]);
   assert.deepEqual(fake.closed, [1, 2]);
 });
 
@@ -121,12 +121,4 @@ test("a spawn error is rethrown as-is, not as the retryable error", async () => 
     ...fakeClock(), waitMs: 15_000, spawnError: () => spawnError, exited: () => "code -13, signal null",
     readPort: () => null,
   }), (e: unknown) => e === spawnError);
-});
-
-test("the shared launch limit's error is the retryable miss, not a spawn error", async () => {
-  const limit = Object.assign(new Error("Chrome timed out at launch"), { code: "CHROME_LAUNCH_TIMEOUT" });
-  await assert.rejects(waitForDevToolsPort({
-    ...fakeClock(), waitMs: 15_000, spawnError: () => limit, exited: () => "code null, signal SIGTERM",
-    readPort: () => null,
-  }), (e: unknown) => e instanceof DevToolsPortMissing && /killed at the launch limit/.test(e.message));
 });

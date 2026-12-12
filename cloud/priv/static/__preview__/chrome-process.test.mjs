@@ -394,7 +394,8 @@ for (const [name, { chromeProfile, closeChrome, dumpChromeDom, spawnChrome }, la
 // ── the launch contract (supervision #302) ───────────────────────────────────
 // Without a usable login keychain Chrome waits forever on a prompt it cannot
 // show. Every hand-spawned Chrome gets --use-mock-keychain from the one shared
-// list, its own profile, and a 15 s launch limit that kills its group.
+// list, its own profile, and a launch limit (the caller's wait, at least 60 s)
+// that kills its group.
 const CHROME_FLAG = /(?:["'`]|\s)--(?:headless(?:=new)?|remote-debugging-(?:port|pipe)|dump-dom)\b/;
 const SHARED_LAUNCHER = /\bfrom\s+["'][^"']*(?:\/chrome\/process|\/chrome-process|\/hosts\/browser)\.mjs["']|\bnode\s+\S*shoot-chrome\.mjs/;
 const OWN_ARGS_OK = new Map([
@@ -406,7 +407,7 @@ const OWN_ARGS_OK = new Map([
 test("the shared launch args carry the mock keychain, and no spawn site builds its own", () => {
   for (const launcher of [consoleChrome, toolingChrome]) {
     assert.ok(launcher.CHROME_BASE_ARGS.includes("--use-mock-keychain"));
-    assert.equal(launcher.CHROME_LAUNCH_MS, 15_000);
+    assert.equal(launcher.CHROME_LAUNCH_MS, 60_000);
   }
   const files = execFileSync("git", ["ls-files", "-z", "--", "*.mjs", "*.js", "*.cjs", "*.ts", "*.mts", "*.sh", "lighthouserc.json"], {
     cwd: REPO, encoding: "utf8", maxBuffer: 1 << 28,
@@ -435,11 +436,11 @@ for (const [name, { chromeProfile, closeChrome, spawnChrome }] of [["console", c
     const bin = join(fixture, "chrome");
     writeFileSync(bin, "#!/bin/sh\nsleep 60 &\nwait\n", { mode: 0o700 });
     const profile = chromeProfile(`${name}-launch-limit-`);
-    const child = spawnChrome(bin, ["--remote-debugging-port=0"], { profile, stdio: "ignore", launchMs: 1000 });
+    const child = spawnChrome(bin, ["--remote-debugging-port=0"], { profile, stdio: "ignore", launchMs: 1200, launchFloorMs: 500 });
     try {
       const [error] = await once(child, "error");
       assert.equal(error.code, "CHROME_LAUNCH_TIMEOUT");
-      assert.match(error.message, /timed out at launch: no DevTools endpoint .* within 1000 ms/);
+      assert.match(error.message, /timed out at launch: no DevTools endpoint .* within 1200 ms/, "the caller's longer wait wins over the floor");
       await closeChrome(child);
       assert.ok(processes().every(({ group }) => group !== child.pid), "the whole group must be gone");
       assert.equal(existsSync(profile), false);
@@ -448,12 +449,12 @@ for (const [name, { chromeProfile, closeChrome, spawnChrome }] of [["console", c
     }
   });
 
-  // A fresh script can take a while to exec on macOS, hence the 3 s limit here.
+  // A fresh script can take a while to exec on macOS, hence the injected 3 s limit here.
   test(`${name} launch limit leaves a browser that wrote DevToolsActivePort alone`, { skip, timeout: 10_000 }, async () => {
     const profile = chromeProfile(`${name}-launch-ready-`);
     const bin = join(profile, "chrome");
     writeFileSync(bin, '#!/bin/sh\nprintf "%s\\n" "$@" > "${0%/*}/argv"\nprintf "0\\n/devtools/browser/x\\n" > "${0%/*}/DevToolsActivePort"\nsleep 60 &\nwait\n', { mode: 0o700 });
-    const child = spawnChrome(bin, ["--remote-debugging-port=0"], { profile, stdio: "ignore", launchMs: 3000 });
+    const child = spawnChrome(bin, ["--remote-debugging-port=0"], { profile, stdio: "ignore", launchFloorMs: 3000 });
     const errors = [];
     child.on("error", (error) => errors.push(error));
     try {
