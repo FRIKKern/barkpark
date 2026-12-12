@@ -1,0 +1,38 @@
+{
+  "version": 1,
+  "title": "Field cards",
+  "blocks": [
+    {
+      "id": "actions",
+      "type": "section",
+      "layout": {
+        "mode": "place",
+        "grid": { "row": "md", "gap": "sm" },
+        "frames": {
+          "wide": {
+            "cols": 12,
+            "ref": true,
+            "places": {
+              "action-map": { "area": [1, 1, 2, 7], "z": 0 },
+              "action-notes": { "area": [1, 7, 2, 13], "z": 0 }
+            }
+          }
+        }
+      },
+      "blocks": [
+        {
+          "id": "action-map",
+          "type": "action",
+          "label": "Open field map",
+          "href": "https://example.com/map"
+        },
+        {
+          "id": "action-notes",
+          "type": "action",
+          "label": "Read field notes",
+          "href": "https://example.com/notes"
+        }
+      ]
+    }
+  ]
+}

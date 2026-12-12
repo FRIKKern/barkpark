@@ -18,6 +18,16 @@ func TestEmptyParagraphEmitsNoTerminalRows(t *testing.T) {
 	if got := reg.Render(empty, ctx); len(got) != 0 {
 		t.Fatalf("empty paragraph should emit zero rows, got %#v", got)
 	}
+
+	// Whitespace-only flat text is the same scaffold (the structure audit's
+	// empty_paragraph_spacer counts it; web, React and mobile draw nothing).
+	blank := Block{
+		Type:  "paragraph",
+		Attrs: map[string]any{"type": "paragraph", "text": " \n\t "},
+	}
+	if got := reg.Render(blank, ctx); len(got) != 0 {
+		t.Fatalf("whitespace-only paragraph should emit zero rows, got %#v", got)
+	}
 }
 
 func TestEmptyParagraphDoesNotMultiplyDocumentRhythm(t *testing.T) {

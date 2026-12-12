@@ -631,17 +631,19 @@ defmodule Barkpark.Content.Errors do
         "The principal holds the owner or admin role here, so do NOT change its seat. What is missing is the token's `write` permission: this token is read-only, and a read-only token can read admin routes but never write through them. Call with a token that carries `write` (or `admin`)."
     }
 
-  # A draft-only seat (`contributor`, task-348a4fbe24feede6) asked to change
-  # the published row: publish, unpublish, or delete a published document.
-  # `Tenancy.Auth.publish_refused?/2` decides it in `Content.Lifecycle`.
+  # A draft-only caller asked to change the published row: publish, unpublish,
+  # or delete a published document. Draft-only is a `contributor` seat
+  # (task-348a4fbe24feede6) or a token with `write` but not `publish`
+  # (gh-36046). `Tenancy.Auth.publish_refused?/2` decides it in
+  # `Content.Lifecycle`.
   defp build({:error, :publish_not_permitted}),
     do: %{
       code: "forbidden",
-      message: "this seat can write drafts but cannot publish",
+      message: "this token or seat can write drafts but cannot publish",
       status: 403,
       reason: "publish_not_permitted",
       hint:
-        "A contributor seat edits drafts only. Publishing, unpublishing and deleting a published document need a member, admin or owner seat. Ask a workspace admin to publish the draft or to change your role. `GET /v1/auth/token` shows the seat (`seat.can.publish`)."
+        "Publishing, unpublishing and deleting a published document need two things: a member, admin or owner seat (a contributor seat edits drafts only), and a token that holds `publish` or `admin` (a token with `write` alone edits drafts only). Ask a workspace admin to publish the draft, to change your role, or to mint you a token with `bp token create <label> --permissions read,write,publish`. `GET /v1/auth/token` shows both (`permissions`, `seat.can.publish`)."
     }
 
   # A READ seat sent a mutation its schemas do not open to readers

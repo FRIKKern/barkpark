@@ -41,14 +41,16 @@ Run `bp mcp serve` to connect a coding agent to the same task queue people use i
 
 ## Quick start
 
-For a local server on macOS or Linux, start with git, Elixir, Postgres and libvips for media. See the [setup guide](docs/setup/SETUP.md) for versions and the local database role, or use the [Windows guide](docs/setup/WINDOWS.md).
+To run Barkpark on a server of your own, follow the [Self-host guide](docs/setup/SELF-HOST-VPS.md). It needs only Docker, takes about 5 minutes on a 4-core machine including the image build, and prints the admin token as its last line.
+
+For a dev server on macOS or Linux, start with git, Elixir, Postgres and libvips for media. The first run compiles the server, which takes about 12 minutes. See the [setup guide](docs/setup/SETUP.md) for versions and the local database role, or use the [Windows guide](docs/setup/WINDOWS.md).
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/FRIKKern/barkpark/main/scripts/install-cli.sh | sh
 bp setup --target local --dry-run
 ```
 
-For a fresh dev database, run `bp setup --target local --yes` and open [Studio](http://localhost:4000/studio) or the [welcome Paper](http://localhost:4000/papers/welcome). Local setup resets the dev database. Use `bp setup --target connect` for an existing server.
+For a fresh dev database, run `bp setup --target local --yes` and open [Studio](http://localhost:4000/studio) or the [welcome Paper](http://localhost:4000/papers/welcome). The admin token is the last line it prints. Local setup resets the dev database `barkpark_dev`, and asks first if it already exists. Add `--db-name <name>` or `--port <port>` to keep yours. Use `bp setup --target connect` for an existing server.
 
 <details>
 <summary>Copy a setup prompt for your coding agent</summary>
@@ -63,7 +65,7 @@ Paper URLs. Keep the admin token local.
 
 </details>
 
-[Quickstart guide](docs/setup/QUICKSTART.md) · [Self-host guide](docs/setup/SELF-HOST.md) · [Barkpark Cloud](docs/setup/CLOUD-QUICKSTART.md)
+[Quickstart guide](docs/setup/QUICKSTART.md) · [Self-host guide](docs/setup/SELF-HOST-VPS.md) · [Barkpark Cloud](docs/setup/CLOUD-QUICKSTART.md)
 
 [![Deploy with Barkpark](https://barkpark.cloud/button.svg)](https://barkpark.cloud/new?template=blog-starter) opens the hosted blog starter setup ([Deploy guide](docs/setup/DEPLOY-WITH-BARKPARK.md)).
 
@@ -95,15 +97,15 @@ In a [ten-query benchmark](tooling/groq-bench/README.md) on 203 documents, media
 ## News
 
 <!-- news:start -->
+**Thursday 10 December.** Seventy pull requests merged in Barkpark outside BarkUI. Publishing through the API now runs the same schema checks as Studio and Desk, and a refused publish no longer leaves a stray draft. A workspace admin can mint a personal token with an admin seat for one workspace, and SAML sign-in is tied to the browser and the request that started it. Barkifact pages gained file storage, a sandbox page shell and bp and MCP commands, but production still needs a sandbox host before it serves them. [The full day](docs/news/2026-12-10.md)
+- **Publishing and drafts:** API publishes run Studio’s schema checks, refused publishes roll back their drafts, and share links survive concurrent publishes, stale saves and imports. ([#36297](https://github.com/FRIKKern/barkpark/pull/36297), [#36344](https://github.com/FRIKKern/barkpark/pull/36344), [#36342](https://github.com/FRIKKern/barkpark/pull/36342), [#36362](https://github.com/FRIKKern/barkpark/pull/36362), [#36366](https://github.com/FRIKKern/barkpark/pull/36366), [#36423](https://github.com/FRIKKern/barkpark/pull/36423), [#36445](https://github.com/FRIKKern/barkpark/pull/36445), [#36451](https://github.com/FRIKKern/barkpark/pull/36451))
+- **Sign-in and tokens:** Mint a workspace admin seat token, bind SAML responses to the browser and the request, and match operators by token id instead of email. ([#36375](https://github.com/FRIKKern/barkpark/pull/36375), [#36427](https://github.com/FRIKKern/barkpark/pull/36427), [#36338](https://github.com/FRIKKern/barkpark/pull/36338), [#36358](https://github.com/FRIKKern/barkpark/pull/36358), [#36370](https://github.com/FRIKKern/barkpark/pull/36370), [#36391](https://github.com/FRIKKern/barkpark/pull/36391), [#36489](https://github.com/FRIKKern/barkpark/pull/36489))
+- **Barkifact and sync:** Store page files inline or as private blobs, serve pages from a sandbox shell, drive them with bp and MCP, and read a per-dataset change cursor. ([#36380](https://github.com/FRIKKern/barkpark/pull/36380), [#36388](https://github.com/FRIKKern/barkpark/pull/36388), [#36407](https://github.com/FRIKKern/barkpark/pull/36407), [#36452](https://github.com/FRIKKern/barkpark/pull/36452))
+
 **Wednesday 9 December.** Twenty-five pull requests merged in Barkpark outside BarkUI. Desk, the document editor, opens to workspace members with read access. Editors can file tasks from the sidebar, follow reference rows into the next pane, and review a peer’s changes in the Beta block editor. Published Papers and queries check field access before showing values borrowed from other documents. [The full day](docs/news/2026-12-09.md)
 - **Desk and Studio editing:** File a task from the sidebar, open a reference in the next pane, and keep pending switch edits through refreshes. ([#35817](https://github.com/FRIKKern/barkpark/pull/35817), [#36273](https://github.com/FRIKKern/barkpark/pull/36273), [#36263](https://github.com/FRIKKern/barkpark/pull/36263), [#36272](https://github.com/FRIKKern/barkpark/pull/36272), [#36288](https://github.com/FRIKKern/barkpark/pull/36288))
 - **Access and publishing:** Open Desk with a read-capable seat, enforce publish and comment permissions, record role changes, and close old token-backed editor tabs on sign-out. ([#36241](https://github.com/FRIKKern/barkpark/pull/36241), [#36264](https://github.com/FRIKKern/barkpark/pull/36264), [#36209](https://github.com/FRIKKern/barkpark/pull/36209), [#36262](https://github.com/FRIKKern/barkpark/pull/36262), [#36312](https://github.com/FRIKKern/barkpark/pull/36312))
 - **Papers and project APIs:** Check access to linked field values, keep authored status separate from publication state, and enable the Barkifact project API per workspace. ([#36289](https://github.com/FRIKKern/barkpark/pull/36289), [#36293](https://github.com/FRIKKern/barkpark/pull/36293), [#36265](https://github.com/FRIKKern/barkpark/pull/36265), [#36226](https://github.com/FRIKKern/barkpark/pull/36226))
-
-**Tuesday 8 December.** 30 pull requests merged in Barkpark outside BarkUI. In Desk, shift-click to select a range for publishing, save personal queries in Vision, and resolve comment threads by field. Strong references now block unpublishing by default. Concurrent edits keep their own field values. [The full day](docs/news/2026-12-08.md)
-- **Desk editing:** Select a range of up to 500 rows, save a query in Vision, and resolve or reopen field comments. ([#36193](https://github.com/FRIKKern/barkpark/pull/36193), [#36065](https://github.com/FRIKKern/barkpark/pull/36065), [#36139](https://github.com/FRIKKern/barkpark/pull/36139))
-- **Document safeguards:** Override a strong-reference block with the audited Unpublish anyway action, disconnect image and file references before deletion, and refuse a clone into an existing ID. ([#36204](https://github.com/FRIKKern/barkpark/pull/36204), [#36194](https://github.com/FRIKKern/barkpark/pull/36194), [#36210](https://github.com/FRIKKern/barkpark/pull/36210))
-- **Concurrent saves and performance:** Keep picked colors and other editors’ field changes. A 50-product query fixture fell from 16.3 seconds to under 98 milliseconds. ([#36196](https://github.com/FRIKKern/barkpark/pull/36196), [#36199](https://github.com/FRIKKern/barkpark/pull/36199), [#36213](https://github.com/FRIKKern/barkpark/pull/36213))
 <!-- news:end -->
 
 [Earlier editions](CHANGELOG.md)

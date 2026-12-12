@@ -11,6 +11,9 @@ defmodule BarkparkWeb.Integration.MediaDeleteRecheckRaceTest do
   """
   use BarkparkWeb.ConnCase, async: false
 
+  # Plugins-off: the media plugin's upload hook creates the mediaAsset companion document the refs point at
+  @moduletag :requires_plugins
+
   import Barkpark.TenancyFixtures
 
   alias Barkpark.{Auth, Content, Media, Tenancy}

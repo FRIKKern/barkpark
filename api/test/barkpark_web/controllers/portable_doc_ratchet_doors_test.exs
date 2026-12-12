@@ -475,6 +475,8 @@ defmodule BarkparkWeb.PortableDocRatchetDoorsTest do
       slug
     end
 
+    # Plugins-off: the bulldocs plugin registers the paper schema a Paper write resolves its reader against
+    @tag :requires_plugins
     test "report-only: the draft lands and the mutate reply carries the warning" do
       id = unique("ratchet-mutate")
 
@@ -487,6 +489,8 @@ defmodule BarkparkWeb.PortableDocRatchetDoorsTest do
       assert paper_draft_ids(id) == ["a", "h"]
     end
 
+    # Plugins-off: the bulldocs plugin registers the paper schema a Paper write resolves its reader against
+    @tag :requires_plugins
     test "refusing: the mutate is a 409 and no draft is written" do
       id = unique("ratchet-mutate")
       refusing!()
@@ -508,6 +512,8 @@ defmodule BarkparkWeb.PortableDocRatchetDoorsTest do
       assert paper_draft_ids(id) == ["h", "b"]
     end
 
+    # Plugins-off: the bulldocs plugin registers the paper schema a Paper write resolves its reader against
+    @tag :requires_plugins
     test "refusing: a draft's first write is judged against the published paper it replaces" do
       slug = seed_published!([para("a"), bad_heading("h")])
       refusing!()

@@ -1,0 +1,201 @@
+{
+  "after": {
+    "blocks": [
+      {
+        "blocks": [
+          {
+            "id": "pebble-title",
+            "text": "Pebble marks from the shore",
+            "type": "paragraph"
+          },
+          {
+            "content": [
+              {
+                "type": "text",
+                "value": "Pale stones have dotted bands."
+              }
+            ],
+            "id": "pebble-light",
+            "type": "paragraph"
+          },
+          {
+            "content": [
+              {
+                "type": "text",
+                "value": "Dark stones have smooth edges."
+              }
+            ],
+            "id": "pebble-dark",
+            "type": "paragraph"
+          }
+        ],
+        "id": "relations",
+        "layout": {
+          "frames": {
+            "wide": {
+              "cols": 12,
+              "places": {
+                "pebble-dark": {
+                  "area": [
+                    2,
+                    1,
+                    4,
+                    7
+                  ],
+                  "z": 0
+                },
+                "pebble-light": {
+                  "area": [
+                    2,
+                    7,
+                    4,
+                    13
+                  ],
+                  "z": 0
+                },
+                "pebble-title": {
+                  "area": [
+                    1,
+                    1,
+                    2,
+                    13
+                  ],
+                  "z": 0
+                }
+              },
+              "ref": true
+            }
+          },
+          "grid": {
+            "gap": "sm",
+            "row": "md"
+          },
+          "mode": "place",
+          "relations": [
+            {
+              "block": "pebble-title",
+              "rel": "lead"
+            },
+            {
+              "blocks": [
+                "pebble-light",
+                "pebble-dark"
+              ],
+              "edge": "top",
+              "rel": "align"
+            }
+          ]
+        },
+        "type": "section"
+      }
+    ],
+    "title": "Pebble marks",
+    "version": 1
+  },
+  "before": {
+    "blocks": [
+      {
+        "blocks": [
+          {
+            "id": "pebble-title",
+            "level": 2,
+            "text": "Pebble marks from the shore",
+            "type": "heading"
+          },
+          {
+            "content": [
+              {
+                "type": "text",
+                "value": "Pale stones have dotted bands."
+              }
+            ],
+            "id": "pebble-light",
+            "type": "paragraph"
+          },
+          {
+            "content": [
+              {
+                "type": "text",
+                "value": "Dark stones have smooth edges."
+              }
+            ],
+            "id": "pebble-dark",
+            "type": "paragraph"
+          }
+        ],
+        "id": "relations",
+        "layout": {
+          "frames": {
+            "wide": {
+              "cols": 12,
+              "places": {
+                "pebble-dark": {
+                  "area": [
+                    2,
+                    1,
+                    4,
+                    7
+                  ],
+                  "z": 0
+                },
+                "pebble-light": {
+                  "area": [
+                    2,
+                    7,
+                    4,
+                    13
+                  ],
+                  "z": 0
+                },
+                "pebble-title": {
+                  "area": [
+                    1,
+                    1,
+                    2,
+                    13
+                  ],
+                  "z": 0
+                }
+              },
+              "ref": true
+            }
+          },
+          "grid": {
+            "gap": "sm",
+            "row": "md"
+          },
+          "mode": "place",
+          "relations": [
+            {
+              "block": "pebble-title",
+              "rel": "lead"
+            },
+            {
+              "blocks": [
+                "pebble-light",
+                "pebble-dark"
+              ],
+              "edge": "top",
+              "rel": "align"
+            }
+          ]
+        },
+        "type": "section"
+      }
+    ],
+    "title": "Pebble marks",
+    "version": 1
+  },
+  "op": {
+    "drops": [
+      "level"
+    ],
+    "id": "pebble-title",
+    "ifRev": "7",
+    "map": {
+      "text": "text"
+    },
+    "op": "turn-into",
+    "type": "paragraph"
+  }
+}

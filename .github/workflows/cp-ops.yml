@@ -61,6 +61,9 @@ on:
       file_path:
         description: "box-file-tail: file under /var/log/barkpark-builder/ to tail (200 lines)"
         required: false
+      min_version:
+        description: "fleet-bundle-import-inventory: optional A.B.C or A.B.C.D; also prints at_or_above=<n>/<reachable> and the boxes below it"
+        required: false
 
 jobs:
   run:
@@ -92,6 +95,7 @@ jobs:
           ARTIFACT_REF: ${{ inputs.artifact_ref }}
           UNIT: ${{ inputs.unit }}
           FILE_PATH: ${{ inputs.file_path }}
+          MIN_VERSION: ${{ inputs.min_version }}
           # cp-set-platform-admin-ids: the value it copies to the control plane's
           # env file. Step env, so GitHub masks it in the log; the arm sends it
           # over ssh stdin and never prints it.
@@ -103,4 +107,14 @@ jobs:
         # step env above — never interpolate one into this line.
         # scripts/cp-ops.test.sh holds the choice list above and the script's
         # case arms equal, both ways, and pins each arm's ssh argv to a golden.
-        run: bash scripts/cp-ops.sh "$OP"
+        # EXIT 78 = DECLINED (scripts/cp-ops.sh's header): a -plan arm that ran
+        # cleanly and declines on purpose. Green only WITH its one-line verdict,
+        # which goes to the job summary; every other non-zero stays red.
+        run: |
+          rc=0
+          CP_OPS_VERDICT="$RUNNER_TEMP/cp-ops-verdict" bash scripts/cp-ops.sh "$OP" || rc=$?
+          if [ "$rc" = 78 ] && [ -s "$RUNNER_TEMP/cp-ops-verdict" ]; then
+            cat "$RUNNER_TEMP/cp-ops-verdict" >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          exit "$rc"

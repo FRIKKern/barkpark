@@ -28,6 +28,19 @@ Keep Barkifact off in production workspaces until the owner's DNS and Caddy
 step for `*.media.<host>` lands. Without a sandbox host, the shell answers 503
 «Barkifact pages need the sandbox host».
 
+The Caddy block is ready: `deploy/caddy/barkifact-sandbox.caddy` (paste on
+guerrilla) or `CaddyOpts.SandboxCertPath`/`SandboxKeyPath` (`bp setup`).
+Its header lists the owner's steps:
+
+1. DNS: `*.media.<host>` and `media.<host>` to the box, not proxied.
+2. One cert for both names over DNS-01 (stock Caddy can't issue a wildcard),
+   as `deploy/renew-mail-cert.sh` does, at the block's `tls` paths.
+3. Validate, reload, and check that `https://media.<host>/` answers 404.
+
+Caddy strips cookies both ways, sends GET and HEAD only, and adds a CSP
+capping `sandbox` at the frame's flags. It caches nothing, so unpublishing
+takes effect at once.
+
 The opaque-origin fallback (`/a/:id/frame/:token/*path` on Studio) is for
 development only. Turn it on with
 `config :barkpark, :barkifact_opaque_fallback, true`, as `dev.exs` and

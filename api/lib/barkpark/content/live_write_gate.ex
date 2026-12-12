@@ -20,8 +20,13 @@ defmodule Barkpark.Content.LiveWriteGate do
   Callers with no caller context (internal jobs, migrations, seeds) and
   callers without a draft-only seat pass unchanged; see
   `Barkpark.Tenancy.Auth.publish_refused?/2`.
+
+  A token holding `write` without `publish` is draft-only too (gh-36046). One
+  minted before the cutover still passes here, and the response carries a
+  `publish_permission_deprecated` warning (`Barkpark.Auth.PublishPermission`).
   """
 
+  alias Barkpark.Auth.PublishPermission
   alias Barkpark.Content.DraftId
   alias Barkpark.Tenancy.Auth, as: TenancyAuth
 
@@ -45,11 +50,17 @@ defmodule Barkpark.Content.LiveWriteGate do
   """
   @spec check_seat(keyword()) :: :ok | {:error, :publish_not_permitted}
   def check_seat(opts) when is_list(opts) do
-    if TenancyAuth.publish_refused?(
-         Keyword.get(opts, :caller_context),
-         Keyword.get(opts, :workspace_id)
-       ),
-       do: {:error, :publish_not_permitted},
-       else: :ok
+    ctx = Keyword.get(opts, :caller_context)
+
+    cond do
+      TenancyAuth.publish_refused?(ctx, Keyword.get(opts, :workspace_id)) ->
+        {:error, :publish_not_permitted}
+
+      PublishPermission.context_verdict(ctx) == :grace ->
+        PublishPermission.warn()
+
+      true ->
+        :ok
+    end
   end
 end
