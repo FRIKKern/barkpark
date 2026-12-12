@@ -1189,6 +1189,18 @@ defmodule BarkparkWeb.MediaController do
   sandboxing CSP: a browser that follows this URL renders nothing on the API
   origin. Pages are served only from the Barkifact sandbox origin.
   """
+  # @sobelow_skip — Traversal.SendFile is an accepted false positive here. The
+  # key is request input, but `send_file/3` only ever sees the path
+  # `Media.DatasetKeyedBlob.read/2` returns, and that path is confined to the
+  # media root before any file is touched:
+  #   * `Media.valid_blob_path?/1` re-splits the joined key on `/` and holds
+  #     every segment to `@blob_segment` (no leading `.` or `_`, no empty
+  #     segment, no leading `/`), so `.`, `..` and absolute keys never pass;
+  #   * the key must have the `barkifact/<dataset uuid>/<rest>` shape, and that
+  #     dataset must belong to this workspace (`owned?/2`);
+  #   * `Blobstore.ensure_local/1` checks the key again and resolves it with
+  #     `Media.file_path/1`, a `Path.join/2` under `Media.upload_dir/0`.
+  # sobelow_skip ["Traversal.SendFile"]
   def get_blob(conn, %{"workspace_slug" => slug, "path" => path_parts}) do
     token = conn.assigns[:api_token]
 

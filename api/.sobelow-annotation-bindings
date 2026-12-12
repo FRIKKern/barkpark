@@ -203,6 +203,7 @@ lib/barkpark/tenancy/workspace_bundle/share_link_strip.ex	write!
 lib/barkpark_web/controllers/cycle_fleet_controller.ex	release_paper_render
 lib/barkpark_web/controllers/ecosystem_panel_frame_controller.ex	serve
 lib/barkpark_web/controllers/error_html.ex	render
+lib/barkpark_web/controllers/media_controller.ex	get_blob
 lib/barkpark_web/controllers/media_controller.ex	maybe_send_file
 lib/barkpark_web/controllers/saml_controller.ex	slo
 lib/barkpark_web/controllers/share_link_controller.ex	serve
