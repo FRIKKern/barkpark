@@ -141,6 +141,20 @@
       "notCovered": []
     },
     {
+      "name": "empty-state",
+      "family": "display",
+      "element": "div",
+      "summary": "What a view shows when it holds nothing: a large pixel glyph, one short line and an optional main action; with a loading state (a turning arc, a busy status) and an error state (a heavy \"!\" and a dashed edge as well as its colour, an alert, with a way to try again).",
+      "notCovered": []
+    },
+    {
+      "name": "list-row",
+      "family": "navigation",
+      "element": "li",
+      "summary": "One item in a list, such as an installed add-on: a row on the raised surface with a pixel glyph, a title, a second line and its meta in one button that opens it, and its own actions at the end; the current row shown by its edge and fill, a disabled row faded and skipped by Tab.",
+      "notCovered": []
+    },
+    {
       "name": "menu",
       "family": "overlay",
       "element": "ui-menu",
@@ -195,6 +209,13 @@
           "why": "While a menu is open, resting the pointer on another trigger opens its menu. The rows press keys only and the layers open each menu by a click on its own trigger, so no row proves the switch by the pointer."
         }
       ]
+    },
+    {
+      "name": "message-box",
+      "family": "display",
+      "element": "div",
+      "summary": "A note in a box: a pixel glyph, a title, a body and an optional action. Info, success, warning and error, each with a glyph of its own shape, and the error with a dashed edge as well as its colour; an error is an alert, the others a status.",
+      "notCovered": []
     },
     {
       "name": "number-input",
@@ -346,6 +367,13 @@
           "why": "A slider always holds a value, so UI SDK never finds it missing in a form, and UI SDK's sheet gives a slider no invalid or required look. No slider here is required or stands in an invalid field, and this part draws neither."
         }
       ]
+    },
+    {
+      "name": "status-badge",
+      "family": "display",
+      "element": "span",
+      "summary": "Says what state a thing is in, in a few words led by a pixel glyph: good, waiting, bad and off, each with a glyph of its own shape, and bad with a dashed edge as well as its colour, so a state never rides on colour alone. Not a control: it takes no focus.",
+      "notCovered": []
     },
     {
       "name": "switch",
