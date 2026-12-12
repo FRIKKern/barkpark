@@ -182,7 +182,7 @@ async function launchChrome(chromeBin, waitMs) {
     "--headless=new", "--disable-gpu", "--no-sandbox", "--no-first-run",
     "--no-default-browser-check", "--disable-extensions", "--disable-background-networking",
     "--remote-debugging-port=0", "about:blank",
-  ], { profile, stdio: "ignore" });
+  ], { profile, stdio: "ignore", launchMs: waitMs });
   let spawnError;
   chrome.once("error", (error) => { spawnError = error; });
   try {

@@ -1749,6 +1749,7 @@ msgstr ""
 #: lib/barkpark_web/live/studio/desk/schedule_publish.ex:228
 #: lib/barkpark_web/live/studio/desk/unpublish_dialog.ex:75
 #: lib/barkpark_web/live/studio/desk/unpublish_dialog.ex:177
+#: lib/barkpark_web/live/studio/pair_device_live.ex:274
 #: lib/barkpark_web/live/studio/search_live/view.ex:297
 #: lib/barkpark_web/live/studio/studio_live/components.ex:2267
 #: lib/barkpark_web/live/studio/studio_live/components.ex:2354
@@ -2026,7 +2027,6 @@ msgstr ""
 msgid "Document history"
 msgstr ""
 
-#: lib/barkpark/portable_doc/render/chrome.ex:73
 #: lib/barkpark_web/components/studio_components/modals.ex:357
 #: lib/barkpark_web/live/studio/desk/tasks_panel.ex:450
 #: lib/barkpark_web/live/studio/desk/tasks_panel.ex:451
@@ -2164,7 +2164,6 @@ msgstr ""
 msgid "Oct"
 msgstr ""
 
-#: lib/barkpark/portable_doc/render/chrome.ex:45
 #: lib/barkpark_web/components/studio_components/modals.ex:617
 #: lib/barkpark_web/studio/structure_copy.ex:25
 #, elixir-autogen, elixir-format
@@ -3040,8 +3039,8 @@ msgid "Reload the Paper editor before editing this Terminal. Your draft has not 
 msgstr ""
 
 #: lib/barkpark_web/layouts/bulldocs.html.heex:2340
-#: lib/barkpark_web/live/studio/desk/comment_controls.ex:39
-#: lib/barkpark_web/live/studio/desk/comment_controls.ex:40
+#: lib/barkpark_web/live/studio/desk/comment_controls.ex:41
+#: lib/barkpark_web/live/studio/desk/comment_controls.ex:42
 #, elixir-autogen, elixir-format
 msgid "Reply"
 msgstr ""
@@ -4772,7 +4771,6 @@ msgstr ""
 msgid "Multiple choice"
 msgstr ""
 
-#: lib/barkpark/portable_doc/render/chrome.ex:35
 #: lib/barkpark_web/live/studio/studio_live/components/paper_editor.ex:1276
 #, elixir-autogen, elixir-format
 msgid "No matching tasks."
@@ -5427,7 +5425,6 @@ msgstr ""
 msgid "Tone"
 msgstr ""
 
-#: lib/barkpark/portable_doc/render/chrome.ex:91
 #: lib/barkpark_web/live/studio/studio_live/components/paper_editor.ex:3583
 #, elixir-autogen, elixir-format
 msgid "Total"
@@ -5496,7 +5493,6 @@ msgstr ""
 msgid "Visual"
 msgstr ""
 
-#: lib/barkpark/portable_doc/render/chrome.ex:61
 #: lib/barkpark_web/live/studio/studio_live/components/paper_editor.ex:2214
 #, elixir-autogen, elixir-format
 msgid "Why it matters:"
@@ -5622,7 +5618,7 @@ msgstr ""
 msgid "Saved to your account: others see it in Studio and on media you check out."
 msgstr ""
 
-#: lib/barkpark_web/live/studio/studio_live/handlers/history.ex:244
+#: lib/barkpark_web/live/studio/studio_live/handlers/history.ex:256
 #, elixir-autogen, elixir-format
 msgid "Use at most 80 characters."
 msgstr ""
@@ -6264,7 +6260,6 @@ msgstr ""
 msgid "embed a spreadsheet"
 msgstr ""
 
-#: lib/barkpark/portable_doc/render/chrome.ex:82
 #: lib/barkpark_web/studio_locale.ex:674
 #, elixir-autogen, elixir-format
 msgid "equation — no tex source"
@@ -6395,7 +6390,6 @@ msgstr ""
 msgid "link another document"
 msgstr ""
 
-#: lib/barkpark/portable_doc/render/chrome.ex:59
 #: lib/barkpark_web/studio_locale.ex:744
 #, elixir-autogen, elixir-format
 msgid "live"
@@ -7317,6 +7311,7 @@ msgid "Copy this token now — it won't be shown again:"
 msgstr ""
 
 #: lib/barkpark_web/live/studio/account_live.ex:271
+#: lib/barkpark_web/live/studio/pair_device_live.ex:258
 #, elixir-autogen, elixir-format
 msgid "Current password"
 msgstr ""
@@ -7677,6 +7672,8 @@ msgstr ""
 
 #: lib/barkpark_web/live/studio/account_live.ex:203
 #: lib/barkpark_web/live/studio/account_live.ex:208
+#: lib/barkpark_web/live/studio/pair_device_live.ex:211
+#: lib/barkpark_web/live/studio/pair_device_live.ex:216
 #, elixir-autogen, elixir-format
 msgid "Sign in with your account"
 msgstr ""
@@ -7783,6 +7780,7 @@ msgid "Your email address is replaced with an anonymous placeholder, and your pa
 msgstr ""
 
 #: lib/barkpark_web/live/studio/account_live.ex:143
+#: lib/barkpark_web/live/studio/pair_device_live.ex:171
 #, elixir-autogen, elixir-format
 msgid "Your session has ended. Sign in again to continue."
 msgstr ""
@@ -9859,7 +9857,7 @@ msgid "Save paused: this nested editor lost its document position. Your edits ar
 msgstr ""
 
 #: lib/barkpark_web/live/studio/desk/doc_footer.ex:196
-#: lib/barkpark_web/live/studio/studio_live/handlers/fields.ex:475
+#: lib/barkpark_web/live/studio/studio_live/handlers/fields.ex:490
 #: lib/barkpark_web/studio/save_status.ex:16
 #, elixir-autogen, elixir-format
 msgid "Saved"
@@ -10029,6 +10027,7 @@ msgstr ""
 msgid "master"
 msgstr ""
 
+#: lib/barkpark_web/live/studio/pair_device_live.ex:252
 #: lib/barkpark_web/studio_locale.ex:551
 #, elixir-autogen, elixir-format
 msgid "unknown"
@@ -10626,7 +10625,7 @@ msgstr[1] ""
 msgid "Could not register “%{tag}” as a label. Try again, or ask another admin."
 msgstr ""
 
-#: lib/barkpark_web/live/studio/studio_live/handlers/fields.ex:216
+#: lib/barkpark_web/live/studio/studio_live/handlers/fields.ex:220
 #, elixir-autogen, elixir-format
 msgid "Create cancelled: %{reason}"
 msgstr ""
@@ -10663,7 +10662,7 @@ msgstr ""
 msgid "Document not found"
 msgstr ""
 
-#: lib/barkpark_web/live/studio/studio_live/handlers/doc.ex:440
+#: lib/barkpark_web/live/studio/studio_live/handlers/doc.ex:445
 #, elixir-autogen, elixir-format
 msgid "Duplicate cancelled: %{reason}"
 msgstr ""
@@ -10677,7 +10676,7 @@ msgstr ""
 msgid "Edit failed"
 msgstr ""
 
-#: lib/barkpark_web/live/studio/studio_live/handlers/fields.ex:219
+#: lib/barkpark_web/live/studio/studio_live/handlers/fields.ex:234
 #, elixir-autogen, elixir-format
 msgid "Failed to create"
 msgstr ""
@@ -10692,14 +10691,14 @@ msgstr ""
 msgid "Failed to discard draft"
 msgstr ""
 
-#: lib/barkpark_web/live/studio/studio_live/handlers/doc.ex:443
+#: lib/barkpark_web/live/studio/studio_live/handlers/doc.ex:459
 #, elixir-autogen, elixir-format
 msgid "Failed to duplicate"
 msgstr ""
 
 #: lib/barkpark_web/live/studio/studio_live/handlers/history.ex:61
 #: lib/barkpark_web/live/studio/studio_live/handlers/history.ex:66
-#: lib/barkpark_web/live/studio/studio_live/handlers/history.ex:169
+#: lib/barkpark_web/live/studio/studio_live/handlers/history.ex:180
 #, elixir-autogen, elixir-format
 msgid "Failed to restore"
 msgstr ""
@@ -10719,7 +10718,7 @@ msgstr ""
 msgid "Not allowed in this field: %{why}"
 msgstr ""
 
-#: lib/barkpark_web/live/studio/studio_live/handlers/doc.ex:447
+#: lib/barkpark_web/live/studio/studio_live/handlers/doc.ex:463
 #, elixir-autogen, elixir-format
 msgid "Nothing to duplicate — open a document first"
 msgstr ""
@@ -10850,6 +10849,10 @@ msgstr ""
 msgid "That grant is no longer active."
 msgstr ""
 
+#: lib/barkpark_web/live/studio/studio_live/handlers/doc.ex:453
+#: lib/barkpark_web/live/studio/studio_live/handlers/fields.ex:228
+#: lib/barkpark_web/live/studio/studio_live/handlers/history.ex:174
+#: lib/barkpark_web/live/studio/studio_live/refused_save.ex:473
 #: lib/barkpark_web/live/studio/studio_live/shared.ex:1045
 #: lib/barkpark_web/studio/caps.ex:1074
 #, elixir-autogen, elixir-format
@@ -11498,201 +11501,6 @@ msgstr ""
 msgid "You're signed in, but this account doesn't have access here. Go to one of your own workspaces, or sign in as someone else."
 msgstr ""
 
-#: lib/barkpark/portable_doc/render/chrome.ex:47
-#, elixir-autogen, elixir-format
-msgid "%{label} · %{done}/%{total} done"
-msgstr ""
-
-#: lib/barkpark/portable_doc/render/chrome.ex:44
-#, elixir-autogen, elixir-format
-msgid "Children"
-msgstr ""
-
-#: lib/barkpark/portable_doc/render/chrome.ex:39
-#, elixir-autogen, elixir-format
-msgid "Criteria · %{met}/%{total}"
-msgstr ""
-
-#: lib/barkpark/portable_doc/render/chrome.ex:54
-#, elixir-autogen, elixir-format
-msgid "DRAFT"
-msgstr ""
-
-#: lib/barkpark/portable_doc/render/chrome.ex:43
-#, elixir-autogen, elixir-format
-msgid "Dependencies"
-msgstr ""
-
-#: lib/barkpark/portable_doc/render/chrome.ex:55
-#, elixir-autogen, elixir-format
-msgid "No roadmap items."
-msgstr ""
-
-#: lib/barkpark/portable_doc/render/chrome.ex:56
-#, elixir-autogen, elixir-format
-msgid "No schedule to place these items on."
-msgstr ""
-
-#: lib/barkpark/portable_doc/render/chrome.ex:32
-#, elixir-autogen, elixir-format
-msgid "No tasks yet."
-msgstr ""
-
-#: lib/barkpark/portable_doc/render/chrome.ex:26
-#, elixir-autogen, elixir-format
-msgid "Recommendation: "
-msgstr ""
-
-#: lib/barkpark/portable_doc/render/chrome.ex:121
-#, elixir-autogen, elixir-format
-msgid "a candidate being weighed"
-msgstr ""
-
-#: lib/barkpark/portable_doc/render/chrome.ex:120
-#, elixir-autogen, elixir-format
-msgid "abandoned or superseded"
-msgstr ""
-
-#: lib/barkpark/portable_doc/render/chrome.ex:115
-#, elixir-autogen, elixir-format
-msgid "backlog — not ready yet"
-msgstr ""
-
-#: lib/barkpark/portable_doc/render/chrome.ex:117
-#, elixir-autogen, elixir-format
-msgid "being worked right now"
-msgstr ""
-
-#: lib/barkpark/portable_doc/render/chrome.ex:42
-#, elixir-autogen, elixir-format
-msgid "blocked by %{n}"
-msgstr ""
-
-#: lib/barkpark/portable_doc/render/chrome.ex:40
-#, elixir-autogen, elixir-format
-msgid "blocks %{n} task"
-msgstr ""
-
-#: lib/barkpark/portable_doc/render/chrome.ex:41
-#, elixir-autogen, elixir-format
-msgid "blocks %{n} tasks"
-msgstr ""
-
-#: lib/barkpark/portable_doc/render/chrome.ex:119
-#, elixir-autogen, elixir-format
-msgid "complete"
-msgstr ""
-
-#: lib/barkpark/portable_doc/render/chrome.ex:36
-#, elixir-autogen, elixir-format
-msgid "created %{when}"
-msgstr ""
-
-#: lib/barkpark/portable_doc/render/chrome.ex:77
-#, elixir-autogen, elixir-format
-msgid "criteria unavailable"
-msgstr ""
-
-#: lib/barkpark/portable_doc/render/chrome.ex:53
-#, elixir-autogen, elixir-format
-msgid "in flight"
-msgstr ""
-
-#: lib/barkpark/portable_doc/render/chrome.ex:57
-#, elixir-autogen, elixir-format
-msgid "not scheduled"
-msgstr ""
-
-#: lib/barkpark/portable_doc/render/chrome.ex:118
-#, elixir-autogen, elixir-format
-msgid "something is required first"
-msgstr ""
-
-#: lib/barkpark/portable_doc/render/chrome.ex:34
-#, elixir-autogen, elixir-format
-msgid "tasks unavailable — the Tasks plugin is not loaded"
-msgstr ""
-
-#: lib/barkpark/portable_doc/render/chrome.ex:116
-#, elixir-autogen, elixir-format
-msgid "unchecked — claim it now"
-msgstr ""
-
-#: lib/barkpark/portable_doc/render/chrome.ex:122
-#, elixir-autogen, elixir-format
-msgid "under active investigation"
-msgstr ""
-
-#: lib/barkpark/portable_doc/render/chrome.ex:37
-#, elixir-autogen, elixir-format
-msgid "updated %{when}"
-msgstr ""
-
-#: lib/barkpark/portable_doc/render/chrome.ex:52
-#, elixir-autogen, elixir-format
-msgid "… and %{n} more"
-msgstr ""
-
-#: lib/barkpark/portable_doc/render/chrome.ex:28
-#, elixir-autogen, elixir-format
-msgctxt "answer"
-msgid "No"
-msgstr ""
-
-#: lib/barkpark/portable_doc/render/chrome.ex:27
-#, elixir-autogen, elixir-format
-msgctxt "answer"
-msgid "Yes"
-msgstr ""
-
-#: lib/barkpark/portable_doc/render/chrome.ex:109
-#, elixir-autogen, elixir-format
-msgctxt "task status"
-msgid "blocked"
-msgstr ""
-
-#: lib/barkpark/portable_doc/render/chrome.ex:111
-#, elixir-autogen, elixir-format
-msgctxt "task status"
-msgid "cancelled"
-msgstr ""
-
-#: lib/barkpark/portable_doc/render/chrome.ex:112
-#, elixir-autogen, elixir-format
-msgctxt "task status"
-msgid "considering"
-msgstr ""
-
-#: lib/barkpark/portable_doc/render/chrome.ex:110
-#, elixir-autogen, elixir-format
-msgctxt "task status"
-msgid "done"
-msgstr ""
-
-#: lib/barkpark/portable_doc/render/chrome.ex:108
-#, elixir-autogen, elixir-format
-msgctxt "task status"
-msgid "in progress"
-msgstr ""
-
-#: lib/barkpark/portable_doc/render/chrome.ex:106
-#, elixir-autogen, elixir-format
-msgctxt "task status"
-msgid "open"
-msgstr ""
-
-#: lib/barkpark/portable_doc/render/chrome.ex:107
-#, elixir-autogen, elixir-format
-msgctxt "task status"
-msgid "ready"
-msgstr ""
-
-#: lib/barkpark/portable_doc/render/chrome.ex:113
-#, elixir-autogen, elixir-format
-msgctxt "task status"
-msgid "researching"
-msgstr ""
-
 #: lib/barkpark_web/components/field_inputs.ex:1039
 #: lib/barkpark_web/live/studio/studio_live/refused_save.ex:354
 #: lib/barkpark_web/live/studio/studio_live/refused_save.ex:391
@@ -11758,178 +11566,14 @@ msgstr ""
 msgid "an image"
 msgstr ""
 
-#: lib/barkpark/portable_doc/render/chrome.ex:85
-#, elixir-autogen, elixir-format
-msgid "%{kind} — no data"
-msgstr ""
-
-#: lib/barkpark/portable_doc/render/chrome.ex:90
-#, elixir-autogen, elixir-format
-msgid "(none)"
-msgstr ""
-
-#: lib/barkpark/portable_doc/render/chrome.ex:79
-#, elixir-autogen, elixir-format
-msgid "Accept new baseline: update the pinned literal to the current value"
-msgstr ""
-
-#: lib/barkpark/portable_doc/render/chrome.ex:69
-#, elixir-autogen, elixir-format
-msgid "Danger"
-msgstr ""
-
-#: lib/barkpark/portable_doc/render/chrome.ex:64
-#, elixir-autogen, elixir-format
-msgid "Edition"
-msgstr ""
-
-#: lib/barkpark/portable_doc/render/chrome.ex:60
-#, elixir-autogen, elixir-format
-msgid "Explore the work"
-msgstr ""
-
-#: lib/barkpark/portable_doc/render/chrome.ex:66
-#, elixir-autogen, elixir-format
-msgid "Info"
-msgstr ""
-
-#: lib/barkpark/portable_doc/render/chrome.ex:75
-#, elixir-autogen, elixir-format
-msgid "Linked master"
-msgstr ""
-
-#: lib/barkpark/portable_doc/render/chrome.ex:63
-#, elixir-autogen, elixir-format
-msgid "Live edition"
-msgstr ""
-
-#: lib/barkpark/portable_doc/render/chrome.ex:71
-#, elixir-autogen, elixir-format
-msgid "Loss"
-msgstr ""
-
-#: lib/barkpark/portable_doc/render/chrome.ex:76
-#, elixir-autogen, elixir-format
-msgid "Master unavailable"
-msgstr ""
-
-#: lib/barkpark/portable_doc/render/chrome.ex:70
-#, elixir-autogen, elixir-format
-msgid "Neutral"
-msgstr ""
-
-#: lib/barkpark/portable_doc/render/chrome.ex:30
 #: lib/barkpark_web/live/studio/desk/review_diff.ex:76
 #, elixir-autogen, elixir-format
 msgid "No image"
 msgstr ""
 
-#: lib/barkpark/portable_doc/render/chrome.ex:93
-#, elixir-autogen, elixir-format
-msgid "Open the paper to see the live chart."
-msgstr ""
-
-#: lib/barkpark/portable_doc/render/chrome.ex:95
-#, elixir-autogen, elixir-format
-msgid "Open the paper to see the live progress."
-msgstr ""
-
-#: lib/barkpark/portable_doc/render/chrome.ex:72
-#, elixir-autogen, elixir-format
-msgid "Peace"
-msgstr ""
-
-#: lib/barkpark/portable_doc/render/chrome.ex:102
-#, elixir-autogen, elixir-format
-msgid "Sheet truncated — showing the first %{n} rows"
-msgstr ""
-
-#: lib/barkpark/portable_doc/render/chrome.ex:103
-#, elixir-autogen, elixir-format
-msgid "Table too large to show"
-msgstr ""
-
-#: lib/barkpark/portable_doc/render/chrome.ex:104
 #: lib/barkpark_web/studio_locale.ex:772
 #, elixir-autogen, elixir-format
 msgid "Nested too deep to show"
-msgstr ""
-
-#: lib/barkpark/portable_doc/render/chrome.ex:67
-#, elixir-autogen, elixir-format
-msgid "Success"
-msgstr ""
-
-#: lib/barkpark/portable_doc/render/chrome.ex:83
-#, elixir-autogen, elixir-format
-msgid "Terminal recording"
-msgstr ""
-
-#: lib/barkpark/portable_doc/render/chrome.ex:74
-#, elixir-autogen, elixir-format
-msgid "To do"
-msgstr ""
-
-#: lib/barkpark/portable_doc/render/chrome.ex:68
-#, elixir-autogen, elixir-format
-msgid "Warning"
-msgstr ""
-
-#: lib/barkpark/portable_doc/render/chrome.ex:84
-#, elixir-autogen, elixir-format
-msgid "Watch the video"
-msgstr ""
-
-#: lib/barkpark/portable_doc/render/chrome.ex:80
-#, elixir-autogen, elixir-format
-msgid "accept"
-msgstr ""
-
-#: lib/barkpark/portable_doc/render/chrome.ex:86
-#, elixir-autogen, elixir-format
-msgid "less"
-msgstr ""
-
-#: lib/barkpark/portable_doc/render/chrome.ex:87
-#, elixir-autogen, elixir-format
-msgid "more"
-msgstr ""
-
-#: lib/barkpark/portable_doc/render/chrome.ex:89
-#, elixir-autogen, elixir-format
-msgid "now %{value}"
-msgstr ""
-
-#: lib/barkpark/portable_doc/render/chrome.ex:62
-#, elixir-autogen, elixir-format
-msgid "rev %{n}"
-msgstr ""
-
-#: lib/barkpark/portable_doc/render/chrome.ex:92
-#, elixir-autogen, elixir-format
-msgid "route track"
-msgstr ""
-
-#: lib/barkpark/portable_doc/render/chrome.ex:88
-#, elixir-autogen, elixir-format
-msgid "series %{n}"
-msgstr ""
-
-#: lib/barkpark/portable_doc/render/chrome.ex:97
-#, elixir-autogen, elixir-format
-msgctxt "data source"
-msgid "Source"
-msgstr ""
-
-#: lib/barkpark/portable_doc/render/chrome.ex:100
-#, elixir-autogen, elixir-format
-msgid "%{on} of %{total}"
-msgstr ""
-
-#: lib/barkpark/portable_doc/render/chrome.ex:98
-#, elixir-autogen, elixir-format
-msgctxt "data source"
-msgid "Sources"
 msgstr ""
 
 #: lib/barkpark_web/studio_locale.ex:293
@@ -11994,7 +11638,7 @@ msgstr ""
 
 #: lib/barkpark_web/components/studio_components/editor.ex:333
 #: lib/barkpark_web/components/studio_components/nav.ex:960
-#: lib/barkpark_web/live/studio/desk/comment_controls.ex:169
+#: lib/barkpark_web/live/studio/desk/comment_controls.ex:171
 #: lib/barkpark_web/live/studio/desk/comments_panel.ex:395
 #, elixir-autogen, elixir-format
 msgid "Studio"
@@ -16863,7 +16507,7 @@ msgstr[1] ""
 msgid "Send comment"
 msgstr ""
 
-#: lib/barkpark_web/live/studio/desk/comment_actions.ex:165
+#: lib/barkpark_web/live/studio/desk/comment_actions.ex:167
 #: lib/barkpark_web/live/studio/desk/field_comments.ex:499
 #, elixir-autogen, elixir-format
 msgid "Failed to send."
@@ -17025,7 +16669,7 @@ msgstr ""
 msgid "Mark as resolved"
 msgstr ""
 
-#: lib/barkpark_web/live/studio/desk/comment_actions.ex:226
+#: lib/barkpark_web/live/studio/desk/comment_actions.ex:228
 #: lib/barkpark_web/live/studio/desk/comments_panel.ex:281
 #, elixir-autogen, elixir-format
 msgid "Could not update the comment"
@@ -17163,7 +16807,7 @@ msgstr ""
 msgid "This is a builder token. It can move tasks through the API, but it cannot sign in to Studio."
 msgstr ""
 
-#: lib/barkpark_web/live/studio/desk/comment_controls.ex:152
+#: lib/barkpark_web/live/studio/desk/comment_controls.ex:154
 #, elixir-autogen, elixir-format
 msgid "%{users} reacted with %{reaction}"
 msgstr ""
@@ -17173,44 +16817,111 @@ msgstr ""
 msgid "(edited)"
 msgstr ""
 
-#: lib/barkpark_web/live/studio/desk/comment_controls.ex:79
-#: lib/barkpark_web/live/studio/desk/comment_controls.ex:80
+#: lib/barkpark_web/live/studio/pair_device_live.ex:187
+#, elixir-autogen, elixir-format
+msgid "1 minute ago"
+msgid_plural "%{count} minutes ago"
+msgstr[0] ""
+msgstr[1] ""
+
+#: lib/barkpark_web/live/studio/desk/comment_controls.ex:81
 #: lib/barkpark_web/live/studio/desk/comment_controls.ex:82
+#: lib/barkpark_web/live/studio/desk/comment_controls.ex:84
 #, elixir-autogen, elixir-format
 msgid "Add reaction"
 msgstr ""
 
-#: lib/barkpark_web/live/studio/desk/comment_actions.ex:217
+#: lib/barkpark_web/live/studio/pair_device_live.ex:272
+#, elixir-autogen, elixir-format
+msgid "Approve"
+msgstr ""
+
+#: lib/barkpark_web/live/studio/pair_device_live.ex:239
+#, elixir-autogen, elixir-format
+msgid "Approve only a device you are holding. It gets access to this workspace as you."
+msgstr ""
+
+#: lib/barkpark_web/live/studio/pair_device_live.ex:238
+#, elixir-autogen, elixir-format
+msgid "Approve this device?"
+msgstr ""
+
+#: lib/barkpark_web/live/studio/pair_device_live.ex:229
+#, elixir-autogen, elixir-format
+msgid "Approved. Go back to the app: it finishes pairing by itself within a few seconds."
+msgstr ""
+
+#: lib/barkpark_web/live/studio/pair_device_live.ex:271
+#, elixir-autogen, elixir-format
+msgid "Approving…"
+msgstr ""
+
+#: lib/barkpark_web/live/studio/pair_device_live.ex:245
+#, elixir-autogen, elixir-format
+msgid "Code started:"
+msgstr ""
+
+#: lib/barkpark_web/live/studio/pair_device_live.ex:204
+#, elixir-autogen, elixir-format
+msgid "Connect the Barkpark app on your phone to this workspace as"
+msgstr ""
+
+#: lib/barkpark_web/live/studio/pair_device_live.ex:297
+#, elixir-autogen, elixir-format
+msgid "Continue"
+msgstr ""
+
+#: lib/barkpark_web/live/studio/desk/comment_actions.ex:219
 #, elixir-autogen, elixir-format
 msgid "Could not delete the comment"
 msgstr ""
 
-#: lib/barkpark_web/live/studio/desk/comment_controls.ex:123
-#: lib/barkpark_web/live/studio/desk/comment_controls.ex:124
+#: lib/barkpark_web/live/studio/desk/comment_controls.ex:125
+#: lib/barkpark_web/live/studio/desk/comment_controls.ex:126
 #, elixir-autogen, elixir-format
 msgid "Delete comment"
 msgstr ""
 
-#: lib/barkpark_web/live/studio/desk/comment_controls.ex:68
+#: lib/barkpark_web/live/studio/desk/comment_controls.ex:70
 #, elixir-autogen, elixir-format
 msgid "Delete this comment?"
 msgstr ""
 
-#: lib/barkpark_web/live/studio/desk/comment_controls.ex:67
+#: lib/barkpark_web/live/studio/desk/comment_controls.ex:69
 #, elixir-autogen, elixir-format
 msgid "Delete this thread and its replies?"
 msgstr ""
 
-#: lib/barkpark_web/live/studio/desk/comment_controls.ex:103
-#: lib/barkpark_web/live/studio/desk/comment_controls.ex:104
-#: lib/barkpark_web/live/studio/desk/comment_controls.ex:113
+#: lib/barkpark_web/live/studio/pair_device_live.ex:242
+#, elixir-autogen, elixir-format
+msgid "Device:"
+msgstr ""
+
+#: lib/barkpark_web/live/studio/desk/comment_controls.ex:105
+#: lib/barkpark_web/live/studio/desk/comment_controls.ex:106
+#: lib/barkpark_web/live/studio/desk/comment_controls.ex:115
 #, elixir-autogen, elixir-format
 msgid "Edit comment"
+msgstr ""
+
+#: lib/barkpark_web/live/studio/pair_device_live.ex:283
+#, elixir-autogen, elixir-format
+msgid "Enter the code from the app"
+msgstr ""
+
+#: lib/barkpark_web/live/studio/pair_device_live.ex:131
+#, elixir-autogen, elixir-format
+msgid "Enter your current password to approve."
 msgstr ""
 
 #: lib/barkpark_web/live/studio/desk/comment_actions.ex:64
 #, elixir-autogen, elixir-format
 msgid "Eyes"
+msgstr ""
+
+#: lib/barkpark_web/live/studio/pair_device_live.ex:248
+#, elixir-autogen, elixir-format
+msgid "From network:"
 msgstr ""
 
 #: lib/barkpark_web/live/studio/desk/comment_actions.ex:61
@@ -17223,7 +16934,28 @@ msgstr ""
 msgid "Heavy plus sign"
 msgstr ""
 
-#: lib/barkpark_web/live/studio/desk/comment_controls.ex:87
+#: lib/barkpark_web/live/studio/pair_device_live.ex:177
+#, elixir-autogen, elixir-format
+msgid "No device is waiting with that code. Check the code in the app; a code works once, for 10 minutes."
+msgstr ""
+
+#: lib/barkpark_web/live/studio/pair_device_live.ex:284
+#, elixir-autogen, elixir-format
+msgid "Open the Barkpark app, choose to pair with a code, and type the code it shows."
+msgstr ""
+
+#: lib/barkpark_web/live/studio/pair_device_live.ex:73
+#: lib/barkpark_web/live/studio/pair_device_live.ex:199
+#, elixir-autogen, elixir-format
+msgid "Pair a device"
+msgstr ""
+
+#: lib/barkpark_web/live/studio/pair_device_live.ex:287
+#, elixir-autogen, elixir-format
+msgid "Pairing code"
+msgstr ""
+
+#: lib/barkpark_web/live/studio/desk/comment_controls.ex:89
 #, elixir-autogen, elixir-format
 msgid "React with %{reaction}"
 msgstr ""
@@ -17233,16 +16965,21 @@ msgstr ""
 msgid "Rocket"
 msgstr ""
 
-#: lib/barkpark_web/live/studio/desk/comment_controls.ex:114
-#: lib/barkpark_web/live/studio/desk/comment_controls.ex:114
+#: lib/barkpark_web/live/studio/desk/comment_controls.ex:116
+#: lib/barkpark_web/live/studio/desk/comment_controls.ex:116
 #, elixir-autogen, elixir-format
 msgid "Save comment"
 msgstr ""
 
-#: lib/barkpark_web/live/studio/desk/comment_controls.ex:43
-#: lib/barkpark_web/live/studio/desk/comment_controls.ex:43
+#: lib/barkpark_web/live/studio/desk/comment_controls.ex:45
+#: lib/barkpark_web/live/studio/desk/comment_controls.ex:45
 #, elixir-autogen, elixir-format
 msgid "Send reply"
+msgstr ""
+
+#: lib/barkpark_web/live/studio/pair_device_live.ex:134
+#, elixir-autogen, elixir-format
+msgid "That password is not correct. Nothing was paired."
 msgstr ""
 
 #: lib/barkpark_web/live/studio/desk/comment_actions.ex:60
@@ -17253,4 +16990,30 @@ msgstr ""
 #: lib/barkpark_web/live/studio/desk/comment_actions.ex:59
 #, elixir-autogen, elixir-format
 msgid "Thumbs up"
+msgstr ""
+
+#: lib/barkpark_web/live/studio/pair_device_live.ex:181
+#, elixir-autogen, elixir-format
+msgid "Too many attempts. Wait a few minutes and try again."
+msgstr ""
+
+#: lib/barkpark_web/live/studio/pair_device_live.ex:210
+#, elixir-autogen, elixir-format
+msgid "You are signed in with an API token, which is not an account."
+msgstr ""
+
+#: lib/barkpark_web/live/studio/pair_device_live.ex:142
+#, elixir-autogen, elixir-format
+msgid "You need a seat in this workspace to pair a device with it."
+msgstr ""
+
+#: lib/barkpark_web/live/studio/pair_device_live.ex:186
+#, elixir-autogen, elixir-format
+msgid "less than a minute ago"
+msgstr ""
+
+#: lib/barkpark_web/live/studio/pair_device_live.ex:212
+#: lib/barkpark_web/live/studio/pair_device_live.ex:217
+#, elixir-autogen, elixir-format
+msgid "to pair a device."
 msgstr ""

@@ -107,4 +107,14 @@ jobs:
         # step env above — never interpolate one into this line.
         # scripts/cp-ops.test.sh holds the choice list above and the script's
         # case arms equal, both ways, and pins each arm's ssh argv to a golden.
-        run: bash scripts/cp-ops.sh "$OP"
+        # EXIT 78 = DECLINED (scripts/cp-ops.sh's header): a -plan arm that ran
+        # cleanly and declines on purpose. Green only WITH its one-line verdict,
+        # which goes to the job summary; every other non-zero stays red.
+        run: |
+          rc=0
+          CP_OPS_VERDICT="$RUNNER_TEMP/cp-ops-verdict" bash scripts/cp-ops.sh "$OP" || rc=$?
+          if [ "$rc" = 78 ] && [ -s "$RUNNER_TEMP/cp-ops-verdict" ]; then
+            cat "$RUNNER_TEMP/cp-ops-verdict" >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          exit "$rc"

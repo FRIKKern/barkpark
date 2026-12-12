@@ -129,6 +129,40 @@ If the dataset tag is missing you are probably importing `barkparkFetch`
 from the wrong module; if the `type:` tag is missing, pass it explicitly
 via `opts.tags`.
 
+## Live refresh with next-sanity's `defineLive`
+
+A site on next-sanity keeps its `defineLive` setup. Point its client at
+Barkpark (`apiHost`, `useProjectHostname: false`, a token) and pass a
+read-only token as both `serverToken` and `browserToken`:
+
+```ts
+import { defineLive } from 'next-sanity/live'
+
+export const { sanityFetch, SanityLive } = defineLive({
+  client,
+  serverToken: process.env.SANITY_API_READ_TOKEN,
+  browserToken: process.env.SANITY_API_READ_TOKEN,
+})
+```
+
+`<SanityLive />` opens `GET …/v{apiVersion}/data/live/events/:dataset`.
+Barkpark sends the changed documents' sync tags there, the same `s1:` tags a
+`sanityFetch` read returns.
+
+**The stream needs a token, so live refresh works in draft mode.**
+next-sanity sends the browser token only when drafts are on. In draft mode,
+a draft edit and a publish each make `<SanityLive />` call `router.refresh()`,
+and the page shows the change, because Next skips its cache in draft mode.
+
+**Published pages without a token don't refresh yet.** Without drafts,
+`<SanityLive />` connects without a token, and Barkpark refuses that with a
+403. The page then refreshes only when its cache expires or a webhook
+revalidates it (above). Anonymous published streams are waiting on an owner
+decision (#24138).
+
+`js/test-harnesses/next-sanity-site/scripts/live-check.mjs` checks all of
+this against a running Barkpark.
+
 ## Next
 
 - [Webhook handler](../../snippets/08-revalidate-on-webhook) — full route
