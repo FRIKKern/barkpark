@@ -44,7 +44,7 @@ defmodule BarkparkWeb.WorkspaceAdminTokenTest do
     assert token.owner_user_id == ctx.user.id
     assert token.workspace_id == ctx.ws.id
     assert token.seat_scope == "workspace_admin"
-    assert token.permissions == ~w(read write)
+    assert token.permissions == ~w(read write publish)
     assert pat["seat"] == "admin"
     assert pat["expires_at"] == DateTime.to_iso8601(token.expires_at)
     assert [%Membership{workspace_id: ws_id, role: "admin"}] = seats(token)
@@ -55,7 +55,7 @@ defmodule BarkparkWeb.WorkspaceAdminTokenTest do
     assert audit.actor_id == ctx.user.id
     assert audit.metadata["workspace_slug"] == ctx.ws.slug
     assert audit.metadata["seat_role"] == "admin"
-    assert audit.metadata["permissions"] == ~w(read write)
+    assert audit.metadata["permissions"] == ~w(read write publish)
     assert audit.metadata["expires_at"] == pat["expires_at"]
 
     legacy = ctx.mint |> Map.delete("seat") |> then(&mint_request(ctx.session, &1))

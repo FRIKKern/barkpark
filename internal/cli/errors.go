@@ -373,6 +373,10 @@ var codeExit = map[string]int{
 	// enrolled, so it takes no new code. Revoke it and register it again.
 	"already_enrolled": exitConflict,
 
+	// 410, app_pairing_controller.ex collect: the pairing expired, locked or
+	// was already collected. Gone, like share_expired: start a new pairing.
+	"pairing_expired": exitNotFound,
+
 	// 422, ChatSendFailure: the turn names attachments and the session's
 	// registered host does not advertise their type. Permanent until the host
 	// binary is updated, so a validation exit, never a retry.

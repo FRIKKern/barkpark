@@ -479,8 +479,9 @@ defmodule Barkpark.Content.Codelists do
   # it does today. The short circuit only ever ADDS a skip for payloads it
   # fully understands; it never invents a success.
   #
-  # COST: two SELECTs against one indexed `codelist_id`, against a DELETE
-  # plus ~28k rows of INSERT for the full local registry.
+  # COST: two indexed SELECTs (the values by `codelist_id`, their translations
+  # by value id; one when the list has no values), against a DELETE plus ~28k
+  # rows of INSERT for the full local registry.
   defp values_current?(%Codelist{id: codelist_id}, values) do
     case expected_fingerprint(values) do
       :indeterminate -> false
@@ -565,29 +566,44 @@ defmodule Barkpark.Content.Codelists do
 
   defp canonical_metadata(_other), do: :indeterminate
 
+  # The translations are read by the value ids, never by joining
+  # `codelist_values` on `codelist_id`. Postgres planned that join from the
+  # tables' statistics, and a VACUUM that runs while another transaction holds
+  # a row leaves them at one page and zero rows. The planner then believed both
+  # tables were empty and chose a nested loop that, for every translation row
+  # in the transaction, scanned `codelist_values` by primary key and filtered on
+  # `codelist_id`: a 70-list seed went from 0.3 s to 9 s on its own, and
+  # `RequirementsSeededTest` hit its 60 s timeout on CI (12 Dec). A lookup by
+  # `codelist_value_id` has one plan whatever the statistics say, and a list
+  # with no values skips it.
   defp persisted_fingerprint(codelist_id) do
-    translations_by_value =
-      from(t in Translation,
-        join: v in Value,
-        on: v.id == t.codelist_value_id,
+    values =
+      from(v in Value,
+        left_join: p in Value,
+        on: p.id == v.parent_id,
         where: v.codelist_id == ^codelist_id,
-        select: {t.codelist_value_id, t.language, t.label, t.description}
+        select: {v.id, v.code, p.code, v.position, v.metadata}
       )
       |> Repo.all()
-      |> Enum.group_by(&elem(&1, 0), fn {_value_id, language, label, description} ->
-        {language, label, description}
-      end)
 
-    from(v in Value,
-      left_join: p in Value,
-      on: p.id == v.parent_id,
-      where: v.codelist_id == ^codelist_id,
-      select: {v.id, v.code, p.code, v.position, v.metadata}
-    )
-    |> Repo.all()
-    |> Map.new(fn {id, code, parent_code, position, metadata} ->
+    translations_by_value = translations_by_value(Enum.map(values, &elem(&1, 0)))
+
+    Map.new(values, fn {id, code, parent_code, position, metadata} ->
       translations = translations_by_value |> Map.get(id, []) |> Enum.sort()
       {code, {parent_code, position, metadata, translations}}
+    end)
+  end
+
+  defp translations_by_value([]), do: %{}
+
+  defp translations_by_value(value_ids) do
+    from(t in Translation,
+      where: t.codelist_value_id in ^value_ids,
+      select: {t.codelist_value_id, t.language, t.label, t.description}
+    )
+    |> Repo.all()
+    |> Enum.group_by(&elem(&1, 0), fn {_value_id, language, label, description} ->
+      {language, label, description}
     end)
   end
 

@@ -195,6 +195,20 @@ check "seeded-rc install does NOT re-announce a patch" \
 check "seeded-rc install still prints the GUI-agent caveat" \
   "grep -qF 'already-running agent' '$TMP/out3.txt'"
 
+echo "== BARKPARK_MODIFY_PATH=no leaves the rc file alone and says how =="
+H5="$TMP/home5"; BIN5="$TMP/bin5"
+mkdir -p "$H5" "$BIN5"
+: > "$DANGER_LOG"
+env -i PATH="$FAKE:/usr/bin:/bin" HOME="$H5" SHELL="/bin/bash" \
+  DANGER_LOG="$DANGER_LOG" BARKPARK_CLI_RELEASE_BASE="https://example.invalid/rel" \
+  BARKPARK_BIN_DIR="$BIN5" BARKPARK_MODIFY_PATH=no \
+  /bin/sh "$HERE/install-cli.sh" > "$TMP/out5.txt" 2>&1
+rc=$?
+check "MODIFY_PATH=no install exits 0" "[ '$rc' = 0 ]"
+check "MODIFY_PATH=no creates no rc file" "[ ! -e '$H5/.profile' ]"
+check "MODIFY_PATH=no prints the export line to add by hand" \
+  "grep -qF 'export PATH=\"$BIN5:' '$TMP/out5.txt'"
+
 echo "== an explicit BARKPARK_BIN_DIR that is not writable stops the install =="
 H4="$TMP/home4"; RO4="$TMP/ro4"
 mkdir -p "$H4" "$RO4"; chmod 555 "$RO4"

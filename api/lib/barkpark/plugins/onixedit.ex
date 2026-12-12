@@ -258,6 +258,14 @@ defmodule Barkpark.Plugins.OnixEdit do
   end
 
   @doc """
+  The queue `Barkpark.Plugins.OnixEdit.Bokbasen.PublishWorker` runs on. The
+  host adds it to Oban at boot, so with OnixEdit off the queue does not exist.
+  Concurrency 4, as it was when `config/config.exs` named it.
+  """
+  @impl Barkpark.Plugin
+  def oban_queues, do: [bokbasen: 4]
+
+  @doc """
   Boot-time resolution of the ONIX RecordReference host — the child started by
   `register_workers/1`.
 

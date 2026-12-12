@@ -115,12 +115,16 @@ export async function launchChrome({ chrome = resolveChrome() } = {}) {
   const close = async () => {
     try { socket?.close(); } finally { await browser.close(); }
   };
+  // The launch limit (≤ 15 s): past it the error names the step and close() kills the group.
+  const signal = AbortSignal.timeout(10_000);
+  let step = "DevTools endpoint";
   try {
-    const signal = AbortSignal.timeout(10_000);
     const endpoint = new URL(await devtoolsUrl(browser, signal));
+    step = "target creation";
     const created = await fetch(`http://${endpoint.host}/json/new?about:blank`, { method: "PUT", signal });
     if (!created.ok) throw new Error(`Chrome target creation failed: ${created.status}`);
     const target = await created.json();
+    step = "target WebSocket";
     // Node 20 needs the local WebSocket client.
     socket = new DevtoolsSocket(target.webSocketDebuggerUrl);
     await Promise.race([
@@ -130,7 +134,9 @@ export async function launchChrome({ chrome = resolveChrome() } = {}) {
     const cdp = new Cdp(socket);
     await Promise.all([cdp.send("Page.enable"), cdp.send("Runtime.enable")]);
     return { chrome, cdp, close };
-  } catch (error) {
+  } catch (failure) {
+    const timedOut = signal.aborted && (failure === signal.reason || failure?.cause === signal.reason);
+    const error = timedOut ? new Error(`chrome-headless-shell timed out at launch after 10 s (${step})`, { cause: failure }) : failure;
     try { await close(); } catch (cleanup) {
       throw new AggregateError([error, cleanup], error.message, { cause: error });
     }

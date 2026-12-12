@@ -655,6 +655,13 @@ defmodule Barkpark.Accounts do
   @spec build_email_token(User.t(), String.t()) ::
           {:ok, binary()} | {:error, Ecto.Changeset.t()}
   def build_email_token(%User{} = user, context) do
+    case insert_email_token(user, context) do
+      {:ok, plaintext, _row} -> {:ok, plaintext}
+      {:error, cs} -> {:error, cs}
+    end
+  end
+
+  defp insert_email_token(user, context) do
     plaintext = generate_token()
     now = DateTime.truncate(DateTime.utc_now(), :microsecond)
     expires = DateTime.add(now, UserEmailToken.validity_seconds(context), :second)
@@ -669,8 +676,36 @@ defmodule Barkpark.Accounts do
     })
     |> Repo.insert()
     |> case do
-      {:ok, _} -> {:ok, plaintext}
+      {:ok, row} -> {:ok, plaintext, row}
       {:error, cs} -> {:error, cs}
+    end
+  end
+
+  @doc """
+  Mint a one-time sign-in link token for `user` on a platform operator's
+  word (`bp auth login-link`, `POST /v1/auth/login-links`), for a box with no
+  mail server: the operator hands the link over instead of a mailer.
+
+  It is the magic-link `"login"` token, so it is single-use, short-lived,
+  bound to `user` and stored only as its hash; `consume_login_token/1` and
+  the `/auth/magic/:token` landing are its only consumers. Returns the
+  plaintext and its expiry. The audit row names the operator token and never
+  carries the token.
+  """
+  @spec build_operator_login_token(User.t(), Barkpark.Auth.ApiToken.t()) ::
+          {:ok, binary(), DateTime.t()} | {:error, Ecto.Changeset.t()}
+  def build_operator_login_token(%User{} = user, actor) do
+    with {:ok, plaintext, row} <- insert_email_token(user, "login") do
+      %{
+        category: "auth",
+        action: "login_link_minted_by_operator",
+        subject: user.id,
+        metadata: %{}
+      }
+      |> Map.merge(operator_actor(actor))
+      |> Audit.emit_best_effort()
+
+      {:ok, plaintext, row.expires_at}
     end
   end
 
@@ -709,7 +744,9 @@ defmodule Barkpark.Accounts do
   def consume_login_token(plaintext) when is_binary(plaintext) do
     with %UserEmailToken{user_id: uid} = tok <- fetch_email_token(plaintext, "login"),
          %User{} = user <- Repo.get(User, uid),
-         {:ok, user} <- Repo.transaction(fn -> Repo.delete!(tok) && user end) do
+         # Stale-guarded: of two uses racing on one link, the loser gets the
+         # same `:error` as a used link, never a raised StaleEntryError.
+         {:ok, _} <- Repo.delete(tok, stale_error_field: :id) do
       {:ok, user}
     else
       _ -> :error
@@ -795,26 +832,41 @@ defmodule Barkpark.Accounts do
         {:ok, user, :already_confirmed}
 
       %User{} = user ->
-        {:ok, confirmed} =
-          Repo.transaction(fn ->
-            Repo.delete_all(
-              from t in UserEmailToken, where: t.user_id == ^user.id and t.context == "confirm"
-            )
-
-            Repo.update!(User.confirm_changeset(user))
-          end)
-
-        Audit.emit_best_effort(%{
-          category: "auth",
-          action: "email_confirmed_by_operator",
-          subject: user.id,
-          actor_type: "system",
-          metadata: %{}
-        })
-
-        {:ok, confirmed}
+        {:ok, confirm_account_by_operator(user)}
     end
   end
+
+  @doc """
+  `confirm_user_by_operator/1` for an account already in hand: confirm it on
+  an operator's word, keep its password and sessions, delete its pending
+  confirm tokens. `actor` names who vouched in the audit row: `nil` for the
+  shell doors, an `%ApiToken{}` for `bp workspace member-add --keep_password`.
+  An already-confirmed account is returned untouched.
+  """
+  @spec confirm_account_by_operator(User.t(), Barkpark.Auth.ApiToken.t() | nil) :: User.t()
+  def confirm_account_by_operator(user, actor \\ nil)
+
+  def confirm_account_by_operator(%User{confirmed_at: %DateTime{}} = user, _actor), do: user
+
+  def confirm_account_by_operator(%User{} = user, actor) do
+    {:ok, confirmed} =
+      Repo.transaction(fn ->
+        Repo.delete_all(
+          from t in UserEmailToken, where: t.user_id == ^user.id and t.context == "confirm"
+        )
+
+        Repo.update!(User.confirm_changeset(user))
+      end)
+
+    %{category: "auth", action: "email_confirmed_by_operator", subject: user.id, metadata: %{}}
+    |> Map.merge(operator_actor(actor))
+    |> Audit.emit_best_effort()
+
+    confirmed
+  end
+
+  defp operator_actor(%{id: id}) when is_binary(id), do: %{actor_type: "api_token", actor_id: id}
+  defp operator_actor(_), do: %{actor_type: "system"}
 
   @doc """
   Reset a password from a `"reset"` token plaintext, then revoke all sessions.

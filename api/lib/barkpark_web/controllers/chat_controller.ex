@@ -1205,6 +1205,9 @@ defmodule BarkparkWeb.ChatController do
     end
   end
 
+  defp token_id(%Barkpark.Auth.ApiToken{id: id}), do: id
+  defp token_id(_principal), do: nil
+
   defp default_workspace_id do
     case Barkpark.Tenancy.get_default_workspace() do
       %{id: id} -> id
@@ -1249,7 +1252,10 @@ defmodule BarkparkWeb.ChatController do
              bypass_armed: false
            }),
          {:ok, session_pid} when not is_nil(session_pid) <- Recorder.session_pid(recorder) do
-      Runtime.send_turn(session.provider, session_pid, content, idempotency_key: command_key)
+      Runtime.send_turn(session.provider, session_pid, content,
+        idempotency_key: command_key,
+        api_token_id: token_id(conn.assigns[:api_token])
+      )
     else
       # `Recorder.session_pid/1` has NO failure branch — a Recorder whose
       # provider runtime never came up (or already exited) replies `{:ok, nil}`.

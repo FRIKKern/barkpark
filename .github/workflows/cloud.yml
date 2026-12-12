@@ -37,9 +37,12 @@ on:
 concurrency:
   # per-sha on main: a per-ref group evicts the PENDING main run when the next merge lands,
   # so the older sha never gets a verdict (same fix as security.yml; measured 2026-09-02).
-  # Each PR head has its own group. supersede-sweep.yml cancels older heads.
-  group: cloud-${{ github.ref == 'refs/heads/main' && github.sha || format('{0}-{1}', github.ref, github.event.pull_request.head.sha) }}
-  # Cancel competing runs of the same PR head and let main runs complete.
+  # A first-attempt PR run shares its PR ref group, so a new head cancels the
+  # older head's run when it is created. A rerun (attempt 2+) gets its own
+  # group and cannot evict the live head (#36347). supersede-sweep.yml stays
+  # the fallback for older heads outside the group.
+  group: cloud-${{ github.ref == 'refs/heads/main' && github.sha || github.event_name == 'pull_request' && github.run_attempt == '1' && github.ref || format('{0}-{1}-{2}', github.ref, github.event.pull_request.head.sha, github.run_attempt) }}
+  # Cancel superseded PR runs and let main runs complete.
   cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 jobs:

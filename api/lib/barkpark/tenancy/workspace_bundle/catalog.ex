@@ -200,10 +200,12 @@ defmodule Barkpark.Tenancy.WorkspaceBundle.Catalog do
   # operator_token_ids (#36511): the instance's part of the operator token-id
   # list. Instance tier, no FK to api_tokens: operator status never travels in
   # a workspace bundle.
+  # event_log_identity (#27410): the instance's event-log id. Instance tier: a
+  # workspace moved to another instance joins that instance's log.
   @pinned_non_tenant ~w(
-    chat_messages chat_runtime_telemetry_events chat_sessions
+    app_pairings chat_messages chat_runtime_telemetry_events chat_sessions
     codelist_value_translations codelist_values
-    codelists collapsed_schema_definitions_backup
+    codelists collapsed_schema_definitions_backup event_log_identity
     cycle_release_gate_migration_state_20260719020100 idempotency_keys login_tickets
     media_delete_operations_v1 media_object_reservations_v1
     oban_jobs oban_peers oidc_connections operator_token_ids org_domains organizations
