@@ -177,7 +177,7 @@ defmodule BarkparkWeb.Studio.Caps do
   # navbar's switcher (`Desk.ScopeSwitch`), the `scope-menu-*` / `scope-open`
   # pair's twins: they list the principal's own membership places and go to
   # one after the same reachability gate, and they write nothing.
-  @desk_comment_reads ~w(desk-comments-status desk-comments-focus)
+  @desk_comment_reads ~w(desk-comments-status desk-comments-focus desk-comment-delete-cancel)
   @safe_events ~w(
     select select-group select-desk select-pane expand-pane desk-leave-stay desk-leave-go studio-leave
     switch-workspace switch-project switch-dataset toggle-create
@@ -239,8 +239,11 @@ defmodule BarkparkWeb.Studio.Caps do
   # A comment's reply, edit, delete and reaction (`Desk.CommentActions`) are
   # comment writes as a post is: the same seat and `readerWrites` questions,
   # per comment, and the handler checks the author under the row lock.
+  # Its delete question (`desk-comment-delete-ask`) is gated as the delete it
+  # asks about; closing it (`desk-comment-delete-cancel`) writes nothing.
   @desk_comment_mutations ~w(desk-comment-post desk-comment-state desk-comment-reply
-                             desk-comment-edit desk-comment-delete desk-comment-react)
+                             desk-comment-edit desk-comment-delete desk-comment-delete-ask
+                             desk-comment-react)
   @document_publish_events ~w(publish unpublish confirm-unpublish paper-publish paper-save-master
                              desk-schedule-open desk-schedule-publish discard-draft confirm-discard)
   @publish_events @document_publish_events ++ @desk_comment_mutations
@@ -943,6 +946,7 @@ defmodule BarkparkWeb.Studio.Caps do
   defp desk_comment_action("desk-comment-state", %{"id" => id}), do: {:state, id}
   defp desk_comment_action("desk-comment-edit", %{"comment" => id}), do: {:edit, id}
   defp desk_comment_action("desk-comment-delete", %{"id" => id}), do: {:delete, id}
+  defp desk_comment_action("desk-comment-delete-ask", %{"id" => id}), do: {:delete, id}
   defp desk_comment_action("desk-comment-react", %{"id" => id}), do: {:react, id}
   defp desk_comment_action(_event, _params), do: nil
 

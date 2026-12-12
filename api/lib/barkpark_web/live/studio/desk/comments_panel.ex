@@ -199,7 +199,11 @@ defmodule BarkparkWeb.Studio.Desk.CommentsPanel do
   # comments journey reads the author by.
   defp item(assigns) do
     ~H"""
-    <div class="dk-comment-item comment-item" id={"comment-#{@comment.id}"}>
+    <div
+      class="dk-comment-item comment-item"
+      id={"comment-#{@comment.id}"}
+      style={"anchor-name: #{CommentControls.item_anchor(@comment)}"}
+    >
       <span class="dk-comment-avatar" aria-hidden="true">{initial(@comment.author)}</span>
       <div class="dk-comment-body">
         <div class="dk-comment-meta comment-meta">
@@ -357,10 +361,11 @@ defmodule BarkparkWeb.Studio.Desk.CommentsPanel do
     for field <- Enum.reverse(fields), do: {field, Enum.reverse(Map.fetch!(groups, field))}
   end
 
-  defp identity(%{editor_doc: %{doc_id: id, type: type}, dataset: dataset}),
+  @doc "The open document a press names (`PostIdentity`), or \"\" with none."
+  def identity(%{editor_doc: %{doc_id: id, type: type}, dataset: dataset}),
     do: PostIdentity.value(dataset, type, id)
 
-  defp identity(_assigns), do: ""
+  def identity(_assigns), do: ""
 
   defp group_of(%{editor_schema: %{fields: fields}}, name) do
     case Enum.find(List.wrap(fields), &(is_map(&1) and &1["name"] == name)) do

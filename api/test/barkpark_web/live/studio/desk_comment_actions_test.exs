@@ -19,6 +19,7 @@ defmodule BarkparkWeb.Studio.DeskCommentActionsTest do
 
   @panel ~s(aside.dk-inspector.comments[aria-label="Comments"])
   @header_button ~s(button.comments-btn[aria-label="Comments"])
+  @dialog ~s([data-desk-dialog="comment-delete"])
 
   setup %{conn: conn} do
     c = desk_setup(conn, "cact")
@@ -151,20 +152,117 @@ defmodule BarkparkWeb.Studio.DeskCommentActionsTest do
       mine = find_row("My reply").doc_id
       theirs = stored_comment!(c, "excerpt", "Their reply", parent: root, author: "o@example.com")
 
-      view |> element(~s(#comment-#{mine} [phx-click="desk-comment-delete"])) |> render_click()
+      delete_comment(view, mine)
       assert gone?(mine)
       refute gone?(root)
       refute has_element?(view, "#comment-#{mine}")
 
-      assert has_element?(
-               view,
-               ~s(#comment-#{root} [data-confirm="Delete this thread and its replies?"])
-             )
-
-      view |> element(~s(#comment-#{root} [phx-click="desk-comment-delete"])) |> render_click()
+      delete_comment(view, root)
       assert gone?(root)
       assert gone?(theirs)
       refute has_element?(view, ~s(#{@panel} [data-thread="#{root}"]))
+    end
+
+    test "Delete asks first, in the desk's dialog; Cancel, Close and the backdrop keep it", c do
+      comment_schema!()
+      view = inspector(c)
+      send_comment(view, "excerpt", "Keep my thread")
+      root = find_row("Keep my thread").doc_id
+      reply(view, root, "Keep my reply")
+      mine = find_row("Keep my reply").doc_id
+      before = rows()
+
+      # No native confirm: the trash button only opens the question.
+      refute has_element?(view, ~s(#{@panel} [data-confirm]))
+
+      for close <- [
+            ~s(#{@dialog} [phx-click="desk-comment-delete-cancel"].dk-dialog-btn),
+            ~s(#{@dialog} .dk-dialog-close),
+            ~s(.dk-dialog-backdrop[phx-click="desk-comment-delete-cancel"])
+          ] do
+        ask_delete(view, root)
+        assert has_element?(view, ~s(#{@dialog}[role="dialog"][aria-modal="true"]))
+        assert has_element?(view, ~s(#{@dialog} h2), "Delete this thread and its replies?")
+        assert has_element?(view, ~s(#{@dialog} [data-comment="#{root}"]), "Keep my thread")
+        view |> element(close) |> render_click()
+        refute has_element?(view, @dialog)
+        assert rows() == before
+      end
+
+      ask_delete(view, root)
+      render_keydown(view, "desk-comment-delete-cancel", %{"key" => "Escape"})
+      refute has_element?(view, @dialog)
+
+      ask_delete(view, mine)
+      assert has_element?(view, ~s(#{@dialog} h2), "Delete this comment?")
+      assert has_element?(view, ~s(#{@dialog} [data-comment="#{mine}"]), "Keep my reply")
+
+      view
+      |> element(~s(#{@dialog} [phx-click="desk-comment-delete-cancel"].dk-dialog-btn))
+      |> render_click()
+
+      assert rows() == before
+      refute gone?(root)
+      refute gone?(mine)
+      assert has_element?(view, ~s(#{@panel} [data-thread="#{root}"] #comment-#{mine}))
+    end
+
+    test "the dialog's Delete deletes, and only the comment it asked about", c do
+      comment_schema!()
+      view = inspector(c)
+      send_comment(view, "excerpt", "Ask then go")
+      root = find_row("Ask then go").doc_id
+      reply(view, root, "Reply that goes")
+      mine = find_row("Reply that goes").doc_id
+
+      ask_delete(view, mine)
+
+      assert has_element?(
+               view,
+               ~s(#{@dialog} [phx-click="desk-comment-delete"][phx-value-id="#{mine}"]),
+               "Delete"
+             )
+
+      view |> element(~s(#{@dialog} [phx-click="desk-comment-delete"])) |> render_click()
+      assert gone?(mine)
+      refute gone?(root)
+      refute has_element?(view, @dialog)
+      refute has_element?(view, "#comment-#{mine}")
+    end
+
+    test "the question is in the workspace's language: nb-NO", c do
+      {:ok, _} = Tenancy.set_workspace_locale(Tenancy.get_workspace_by_id(c.ws.id), "nb-NO")
+      comment_schema!()
+      root = stored_comment!(c, "excerpt", "Tråd", author: c.email)
+      reply_id = stored_comment!(c, "excerpt", "Svar", parent: root, author: c.email)
+      view = desk(c)
+      view |> element(~s(button.comments-btn[aria-label="Kommentarer"])) |> render_click()
+      assert_patch(view)
+
+      ask_delete(view, root)
+      assert has_element?(view, ~s(#{@dialog} h2), "Slette denne tråden og svarene på den?")
+      assert has_element?(view, ~s(#{@dialog} .dk-dialog-btn), "Avbryt")
+      assert has_element?(view, ~s(#{@dialog} [phx-click="desk-comment-delete"]), "Slett")
+
+      view
+      |> element(~s(#{@dialog} [phx-click="desk-comment-delete-cancel"].dk-dialog-btn))
+      |> render_click()
+
+      ask_delete(view, reply_id)
+      assert has_element?(view, ~s(#{@dialog} h2), "Slette denne kommentaren?")
+      refute gone?(root)
+      refute gone?(reply_id)
+    end
+
+    test "no question opens for a comment the seat may not delete", c do
+      comment_schema!()
+      theirs = stored_comment!(c, "excerpt", "Not yours to delete", author: "other@example.com")
+      view = inspector(c)
+
+      refute has_element?(view, ~s(#comment-#{theirs} [phx-click="desk-comment-delete-ask"]))
+      press(view, c, "desk-comment-delete-ask", %{"id" => theirs})
+      press(view, c, "desk-comment-delete-ask", %{"id" => "comment-missing"})
+      refute has_element?(view, @dialog)
     end
 
     test "deleting another's comment is refused on the server", c do
@@ -196,7 +294,7 @@ defmodule BarkparkWeb.Studio.DeskCommentActionsTest do
       other_doc = stored_comment!(c, "excerpt", "Other doc", [document: c.id <> "-b"] ++ by)
       other_project = stored_comment!(c, "excerpt", "Other project", [scope: b] ++ by)
 
-      view |> element(~s(#comment-#{root} [phx-click="desk-comment-delete"])) |> render_click()
+      delete_comment(view, root)
       assert gone?(root)
       assert gone?(same)
       refute gone?(other_doc)
@@ -205,6 +303,32 @@ defmodule BarkparkWeb.Studio.DeskCommentActionsTest do
   end
 
   describe "reactions" do
+    test "the menu sits in the comment item, anchored to its button", c do
+      comment_schema!()
+      root = stored_comment!(c, "excerpt", "Anchor me", author: "other@example.com")
+      view = inspector(c)
+      menu = "comment-#{root}-reactions"
+      anchor = "--" <> String.replace(menu, ~r/[^A-Za-z0-9_-]/, "-")
+
+      # In the item's header, inside the inspector: never a page-level layer.
+      assert has_element?(
+               view,
+               ~s(#{@panel} #comment-#{root} .dk-comment-meta .dk-comment-actions > ##{menu}[popover][role="menu"])
+             )
+
+      html = view |> element(~s(#comment-#{root} .dk-comment-actions)) |> render()
+      doc = LazyHTML.from_fragment(html)
+
+      [trigger] =
+        doc
+        |> LazyHTML.query(~s([popovertarget="#{menu}"][aria-haspopup="menu"]))
+        |> LazyHTML.attribute("style")
+
+      [placed] = doc |> LazyHTML.query("##{menu}") |> LazyHTML.attribute("style")
+      assert trigger == "anchor-name: #{anchor}"
+      assert placed == "position-anchor: #{anchor}"
+    end
+
     test "a reaction toggles, one per emoji per person, and others' stay", c do
       comment_schema!()
       root = stored_comment!(c, "excerpt", "React to me", author: "other@example.com")
@@ -296,7 +420,7 @@ defmodule BarkparkWeb.Studio.DeskCommentActionsTest do
     react(view, root, ":rocket:")
     assert eventually(fn -> has_element?(other, ~s(#comment-#{root} .dk-reaction), "1") end)
 
-    view |> element(~s(#comment-#{root} [phx-click="desk-comment-delete"])) |> render_click()
+    delete_comment(view, root)
     assert eventually(fn -> not has_element?(other, thread) end)
   end
 
@@ -328,7 +452,7 @@ defmodule BarkparkWeb.Studio.DeskCommentActionsTest do
       view = inspector(c)
 
       refute has_element?(view, ~s(form[phx-submit="desk-comment-reply"]))
-      refute has_element?(view, ~s([phx-click="desk-comment-delete"]))
+      refute has_element?(view, ~s([phx-click="desk-comment-delete-ask"]))
       refute has_element?(view, ~s([aria-label="Add reaction"]))
       before = rows()
 
@@ -359,7 +483,7 @@ defmodule BarkparkWeb.Studio.DeskCommentActionsTest do
       |> render_submit()
 
       assert find_row("Fixed").doc_id == mine
-      refute has_element?(view, ~s(#comment-#{mine} [phx-click="desk-comment-delete"]))
+      refute has_element?(view, ~s(#comment-#{mine} [phx-click="desk-comment-delete-ask"]))
       press(view, c, "desk-comment-delete", %{"id" => mine})
       refute gone?(mine)
 
@@ -424,6 +548,16 @@ defmodule BarkparkWeb.Studio.DeskCommentActionsTest do
       "message" => message
     })
     |> render_submit()
+  end
+
+  defp ask_delete(view, id) do
+    view |> element(~s(#comment-#{id} [phx-click="desk-comment-delete-ask"])) |> render_click()
+  end
+
+  # The trash button, then the dialog's red Delete.
+  defp delete_comment(view, id) do
+    ask_delete(view, id)
+    view |> element(~s(#{@dialog} [phx-click="desk-comment-delete"])) |> render_click()
   end
 
   defp react(view, id, short) do

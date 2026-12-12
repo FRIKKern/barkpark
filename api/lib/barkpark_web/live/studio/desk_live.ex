@@ -801,9 +801,10 @@ defmodule BarkparkWeb.Studio.DeskLive do
   def handle_event("desk-comment-state" = event, params, socket),
     do: CommentsPanel.handle_event(event, params, socket)
 
-  # A comment's reply, edit, delete and reaction (`CommentActions`).
+  # A comment's reply, edit, delete (asked first) and reaction (`CommentActions`).
   def handle_event(event, params, socket)
-      when event in ~w(desk-comment-reply desk-comment-edit desk-comment-delete desk-comment-react),
+      when event in ~w(desk-comment-reply desk-comment-edit desk-comment-delete desk-comment-react
+                       desk-comment-delete-ask desk-comment-delete-cancel),
       do: CommentActions.handle_event(event, params, socket)
 
   # The header menu's Copy document and Paste document (`DocClip`).

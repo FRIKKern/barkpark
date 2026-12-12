@@ -98,6 +98,7 @@ msgstr "Lukk referanse: %{title}"
 #: lib/barkpark_web/components/studio_components/modals.ex:773
 #: lib/barkpark_web/layouts/bulldocs.html.heex:2312
 #: lib/barkpark_web/live/studio/chat_live.ex:3398
+#: lib/barkpark_web/live/studio/desk/comment_actions.ex:199
 #: lib/barkpark_web/live/studio/desk/vision_saved.ex:283
 #: lib/barkpark_web/live/studio/search_live/view.ex:272
 #: lib/barkpark_web/live/studio/settings_live.ex:1069
@@ -314,7 +315,7 @@ msgstr "Logg inn med token"
 
 #: lib/barkpark_web/components/studio_components/nav.ex:664
 #: lib/barkpark_web/components/studio_components/panes.ex:705
-#: lib/barkpark_web/live/studio/desk_live.ex:1370
+#: lib/barkpark_web/live/studio/desk_live.ex:1371
 #, elixir-autogen, elixir-format
 msgid "Structure"
 msgstr "Struktur"
@@ -469,24 +470,24 @@ msgstr "Velg"
 msgid "Drop, paste or upload an image"
 msgstr "Slipp, lim inn eller last opp et bilde"
 
-#: lib/barkpark_web/live/studio/desk/editor_host.ex:378
+#: lib/barkpark_web/live/studio/desk/editor_host.ex:379
 #, elixir-autogen, elixir-format
 msgid "Open reference: %{title}"
 msgstr "Åpne referanse: %{title}"
 
-#: lib/barkpark_web/live/studio/desk/editor_host.ex:1623
+#: lib/barkpark_web/live/studio/desk/editor_host.ex:1624
 #, elixir-autogen, elixir-format
 msgid "Views"
 msgstr "Visninger"
 
 #: lib/barkpark_web/live/studio/desk/doc_frame.ex:150
-#: lib/barkpark_web/live/studio/desk/editor_host.ex:1624
+#: lib/barkpark_web/live/studio/desk/editor_host.ex:1625
 #, elixir-autogen, elixir-format
 msgid "Editor"
 msgstr "Redigering"
 
 #: lib/barkpark_web/live/studio/desk/doc_frame.ex:150
-#: lib/barkpark_web/live/studio/desk/editor_host.ex:1633
+#: lib/barkpark_web/live/studio/desk/editor_host.ex:1634
 #, elixir-autogen, elixir-format
 msgid "JSON"
 msgstr "JSON"
@@ -1745,6 +1746,7 @@ msgstr "USD ($)"
 #: lib/barkpark_web/live/studio/connectors_live.ex:860
 #: lib/barkpark_web/live/studio/connectors_live.ex:1140
 #: lib/barkpark_web/live/studio/connectors_live.ex:1163
+#: lib/barkpark_web/live/studio/desk/comment_actions.ex:188
 #: lib/barkpark_web/live/studio/desk/delete_dialog.ex:60
 #: lib/barkpark_web/live/studio/desk/discard_dialog.ex:39
 #: lib/barkpark_web/live/studio/desk/review_changes.ex:574
@@ -2267,7 +2269,7 @@ msgstr "Område"
 
 #: lib/barkpark_web/layouts/studio.html.heex:122
 #: lib/barkpark_web/layouts/studio.html.heex:123
-#: lib/barkpark_web/live/studio/desk_live.ex:1152
+#: lib/barkpark_web/live/studio/desk_live.ex:1153
 #: lib/barkpark_web/studio/desk/search.ex:41
 #: lib/barkpark_web/studio/desk/search.ex:47
 #: lib/barkpark_web/studio/desk/search.ex:80
@@ -3575,7 +3577,7 @@ msgstr "Visning av resultater"
 
 #: lib/barkpark/plugins/onixedit/web/bokbasen_live.ex:342
 #: lib/barkpark/plugins/onixedit/web/bokbasen_live.ex:346
-#: lib/barkpark_web/live/studio/desk/editor_host.ex:1664
+#: lib/barkpark_web/live/studio/desk/editor_host.ex:1665
 #: lib/barkpark_web/live/studio/desk/pane_component.ex:516
 #: lib/barkpark_web/studio_locale.ex:286
 #, elixir-autogen, elixir-format
@@ -9339,7 +9341,7 @@ msgstr "Kommandoer"
 
 #: lib/barkpark_web/live/studio/audit_live/view.ex:191
 #: lib/barkpark_web/live/studio/desk/pane_component.ex:721
-#: lib/barkpark_web/live/studio/desk_live.ex:1368
+#: lib/barkpark_web/live/studio/desk_live.ex:1369
 #: lib/barkpark_web/studio/structure_copy.ex:72
 #, elixir-autogen, elixir-format
 msgid "Content"
@@ -10858,7 +10860,7 @@ msgstr "Den tilgangen er ikke lenger aktiv."
 #: lib/barkpark_web/live/studio/studio_live/handlers/history.ex:174
 #: lib/barkpark_web/live/studio/studio_live/refused_save.ex:473
 #: lib/barkpark_web/live/studio/studio_live/shared.ex:1045
-#: lib/barkpark_web/studio/caps.ex:1074
+#: lib/barkpark_web/studio/caps.ex:1078
 #, elixir-autogen, elixir-format
 msgid "Your role can edit drafts but cannot publish, unpublish or delete published documents. Ask a workspace admin."
 msgstr "Rollen din kan redigere utkast, men ikke publisere, avpublisere eller slette publiserte dokumenter. Spør en administrator i arbeidsområdet."
@@ -11642,8 +11644,8 @@ msgstr "Jobber …"
 
 #: lib/barkpark_web/components/studio_components/editor.ex:333
 #: lib/barkpark_web/components/studio_components/nav.ex:960
-#: lib/barkpark_web/live/studio/desk/comment_controls.ex:171
-#: lib/barkpark_web/live/studio/desk/comments_panel.ex:395
+#: lib/barkpark_web/live/studio/desk/comment_controls.ex:193
+#: lib/barkpark_web/live/studio/desk/comments_panel.ex:400
 #, elixir-autogen, elixir-format
 msgid "Studio"
 msgstr "Studio"
@@ -13420,8 +13422,8 @@ msgstr "Passnøkkelen kunne ikke brukes. Prøv igjen, eller logg inn på en anne
 msgid "Using enterprise SSO? Enter your work email and continue without a password."
 msgstr "Bruker dere bedrifts-SSO? Skriv inn jobb-e-posten og fortsett uten passord."
 
-#: lib/barkpark_web/live/studio/desk/editor_host.ex:1560
 #: lib/barkpark_web/live/studio/desk/editor_host.ex:1561
+#: lib/barkpark_web/live/studio/desk/editor_host.ex:1562
 #: lib/barkpark_web/live/studio/desk/pane_component.ex:481
 #, elixir-autogen, elixir-format
 msgid "Close %{title}"
@@ -13432,7 +13434,7 @@ msgstr "Lukk %{title}"
 msgid "Desk"
 msgstr "Skrivebord"
 
-#: lib/barkpark_web/live/studio/desk_live.ex:1202
+#: lib/barkpark_web/live/studio/desk_live.ex:1203
 #, elixir-autogen, elixir-format
 msgid "Expand %{title}"
 msgstr "Vis %{title}"
@@ -13458,7 +13460,7 @@ msgstr "Fant ingen treff"
 msgid "Other views and inspectors are not shown here."
 msgstr "Andre visninger og inspektører vises ikke her."
 
-#: lib/barkpark_web/live/studio/desk_live.ex:1203
+#: lib/barkpark_web/live/studio/desk_live.ex:1204
 #, elixir-autogen, elixir-format
 msgid "Resize pane"
 msgstr "Endre størrelse på ruten"
@@ -13487,12 +13489,12 @@ msgstr "Viser de første %{shown} av %{total}."
 msgid "There is no document type named “%{type}” here."
 msgstr "Det finnes ingen dokumenttype som heter «%{type}» her."
 
-#: lib/barkpark_web/live/studio/desk/editor_host.ex:1662
+#: lib/barkpark_web/live/studio/desk/editor_host.ex:1663
 #, elixir-autogen, elixir-format
 msgid "This document could not be read."
 msgstr "Dokumentet kunne ikke leses."
 
-#: lib/barkpark_web/live/studio/desk/editor_host.ex:1670
+#: lib/barkpark_web/live/studio/desk/editor_host.ex:1671
 #: lib/barkpark_web/live/studio/desk/live_refresh.ex:871
 #, elixir-autogen, elixir-format
 msgid "This document has been deleted."
@@ -13593,14 +13595,14 @@ msgstr "Vis dokumenthandlinger"
 msgid "Open document actions"
 msgstr "Åpne dokumenthandlinger"
 
-#: lib/barkpark_web/live/studio/desk/editor_host.ex:1532
 #: lib/barkpark_web/live/studio/desk/editor_host.ex:1533
+#: lib/barkpark_web/live/studio/desk/editor_host.ex:1534
 #, elixir-autogen, elixir-format
 msgid "Split pane right"
 msgstr "Del ruten til høyre"
 
-#: lib/barkpark_web/live/studio/desk/editor_host.ex:1549
 #: lib/barkpark_web/live/studio/desk/editor_host.ex:1550
+#: lib/barkpark_web/live/studio/desk/editor_host.ex:1551
 #, elixir-autogen, elixir-format
 msgid "Close split pane"
 msgstr "Lukk delt rute"
@@ -15227,7 +15229,7 @@ msgstr "Bekreft"
 msgid "Restore most recent revision"
 msgstr "Gjenopprett nyeste versjon"
 
-#: lib/barkpark_web/live/studio/desk/editor_host.ex:1709
+#: lib/barkpark_web/live/studio/desk/editor_host.ex:1710
 #, elixir-autogen, elixir-format
 msgid "This revision can't be found. Pick another entry in the history."
 msgstr "Denne versjonen finnes ikke. Velg en annen oppføring i historikken."
@@ -16513,7 +16515,7 @@ msgstr[1] "Vis kommentarer"
 msgid "Send comment"
 msgstr "Send kommentar"
 
-#: lib/barkpark_web/live/studio/desk/comment_actions.ex:167
+#: lib/barkpark_web/live/studio/desk/comment_actions.ex:252
 #: lib/barkpark_web/live/studio/desk/field_comments.ex:499
 #, elixir-autogen, elixir-format
 msgid "Failed to send."
@@ -16659,41 +16661,42 @@ msgstr "Løste kommentarer på dette dokumentet vil bli vist her."
 msgid "Go to %{field} field"
 msgstr "Gå til %{field}-feltet"
 
-#: lib/barkpark_web/live/studio/desk/comments_panel.ex:220
-#: lib/barkpark_web/live/studio/desk/comments_panel.ex:221
+#: lib/barkpark_web/live/studio/desk/comments_panel.ex:224
+#: lib/barkpark_web/live/studio/desk/comments_panel.ex:225
 #, elixir-autogen, elixir-format
 msgid "Re-open"
 msgstr "Gjenåpne"
 
-#: lib/barkpark_web/live/studio/desk/comments_panel.ex:220
+#: lib/barkpark_web/live/studio/desk/comments_panel.ex:224
 #, elixir-autogen, elixir-format
 msgid "Mark comment as resolved"
 msgstr "Merk kommentar som løst"
 
-#: lib/barkpark_web/live/studio/desk/comments_panel.ex:221
+#: lib/barkpark_web/live/studio/desk/comments_panel.ex:225
 #, elixir-autogen, elixir-format
 msgid "Mark as resolved"
 msgstr "Merk som løst"
 
-#: lib/barkpark_web/live/studio/desk/comment_actions.ex:228
-#: lib/barkpark_web/live/studio/desk/comments_panel.ex:281
+#: lib/barkpark_web/live/studio/desk/comment_actions.ex:322
+#: lib/barkpark_web/live/studio/desk/comments_panel.ex:285
 #, elixir-autogen, elixir-format
 msgid "Could not update the comment"
 msgstr "Kunne ikke oppdatere kommentaren"
 
-#: lib/barkpark_web/studio/caps.ex:1055
+#: lib/barkpark_web/studio/caps.ex:1059
 #, elixir-autogen, elixir-format
 msgctxt "desk access"
 msgid "Could not verify access right now. Retry in a moment."
 msgstr "Kunne ikke sjekke tilgangen akkurat nå. Prøv igjen om litt."
 
 #: lib/barkpark_web/live/studio/desk/bulk_run.ex:121
-#: lib/barkpark_web/studio/caps.ex:1046
+#: lib/barkpark_web/studio/caps.ex:1050
 #, elixir-autogen, elixir-format
 msgid "You don't have access to do that."
 msgstr "Du har ikke tilgang til å gjøre det."
 
-#: lib/barkpark_web/live/studio/desk/comments_panel.ex:233
+#: lib/barkpark_web/live/studio/desk/comment_actions.ex:184
+#: lib/barkpark_web/live/studio/desk/comments_panel.ex:237
 #, elixir-autogen, elixir-format
 msgid "Comment unavailable"
 msgstr "Kommentaren er utilgjengelig"
@@ -16813,12 +16816,12 @@ msgstr "«%{title}» er et fast dokument av denne typen og kan ikke slettes."
 msgid "This is a builder token. It can move tasks through the API, but it cannot sign in to Studio."
 msgstr "Dette er et byggertoken. Det kan flytte oppgaver gjennom API-et, men det kan ikke logge inn i Studio."
 
-#: lib/barkpark_web/live/studio/desk/comment_controls.ex:154
+#: lib/barkpark_web/live/studio/desk/comment_controls.ex:170
 #, elixir-autogen, elixir-format
 msgid "%{users} reacted with %{reaction}"
 msgstr "%{users} reagerte med %{reaction}"
 
-#: lib/barkpark_web/live/studio/desk/comments_panel.ex:210
+#: lib/barkpark_web/live/studio/desk/comments_panel.ex:214
 #, elixir-autogen, elixir-format
 msgid "(edited)"
 msgstr "(redigert)"
@@ -16840,9 +16843,9 @@ msgid_plural "%{count} minutes ago"
 msgstr[0] "for 1 minutt siden"
 msgstr[1] "for %{count} minutter siden"
 
-#: lib/barkpark_web/live/studio/desk/comment_controls.ex:81
-#: lib/barkpark_web/live/studio/desk/comment_controls.ex:82
-#: lib/barkpark_web/live/studio/desk/comment_controls.ex:84
+#: lib/barkpark_web/live/studio/desk/comment_controls.ex:88
+#: lib/barkpark_web/live/studio/desk/comment_controls.ex:89
+#: lib/barkpark_web/live/studio/desk/comment_controls.ex:97
 #, elixir-autogen, elixir-format
 msgid "Add reaction"
 msgstr "Legg til reaksjon"
@@ -16887,23 +16890,23 @@ msgstr "Koble Barkpark-appen på telefonen til dette arbeidsområdet som"
 msgid "Continue"
 msgstr "Fortsett"
 
-#: lib/barkpark_web/live/studio/desk/comment_actions.ex:219
+#: lib/barkpark_web/live/studio/desk/comment_actions.ex:313
 #, elixir-autogen, elixir-format
 msgid "Could not delete the comment"
 msgstr "Kunne ikke slette kommentaren"
 
-#: lib/barkpark_web/live/studio/desk/comment_controls.ex:125
-#: lib/barkpark_web/live/studio/desk/comment_controls.ex:126
+#: lib/barkpark_web/live/studio/desk/comment_controls.ex:141
+#: lib/barkpark_web/live/studio/desk/comment_controls.ex:142
 #, elixir-autogen, elixir-format
 msgid "Delete comment"
 msgstr "Slett kommentar"
 
-#: lib/barkpark_web/live/studio/desk/comment_controls.ex:70
+#: lib/barkpark_web/live/studio/desk/comment_actions.ex:174
 #, elixir-autogen, elixir-format
 msgid "Delete this comment?"
 msgstr "Slette denne kommentaren?"
 
-#: lib/barkpark_web/live/studio/desk/comment_controls.ex:69
+#: lib/barkpark_web/live/studio/desk/comment_actions.ex:173
 #, elixir-autogen, elixir-format
 msgid "Delete this thread and its replies?"
 msgstr "Slette denne tråden og svarene på den?"
@@ -16913,9 +16916,9 @@ msgstr "Slette denne tråden og svarene på den?"
 msgid "Device:"
 msgstr "Enhet:"
 
-#: lib/barkpark_web/live/studio/desk/comment_controls.ex:105
-#: lib/barkpark_web/live/studio/desk/comment_controls.ex:106
-#: lib/barkpark_web/live/studio/desk/comment_controls.ex:115
+#: lib/barkpark_web/live/studio/desk/comment_controls.ex:121
+#: lib/barkpark_web/live/studio/desk/comment_controls.ex:122
+#: lib/barkpark_web/live/studio/desk/comment_controls.ex:131
 #, elixir-autogen, elixir-format
 msgid "Edit comment"
 msgstr "Rediger kommentar"
@@ -16930,7 +16933,7 @@ msgstr "Skriv inn koden fra appen"
 msgid "Enter your current password to approve."
 msgstr "Skriv inn passordet ditt for å godkjenne."
 
-#: lib/barkpark_web/live/studio/desk/comment_actions.ex:64
+#: lib/barkpark_web/live/studio/desk/comment_actions.ex:70
 #, elixir-autogen, elixir-format
 msgid "Eyes"
 msgstr "Øyne"
@@ -16940,12 +16943,12 @@ msgstr "Øyne"
 msgid "From network:"
 msgstr "Fra nettverk:"
 
-#: lib/barkpark_web/live/studio/desk/comment_actions.ex:61
+#: lib/barkpark_web/live/studio/desk/comment_actions.ex:67
 #, elixir-autogen, elixir-format
 msgid "Heart"
 msgstr "Hjerte"
 
-#: lib/barkpark_web/live/studio/desk/comment_actions.ex:63
+#: lib/barkpark_web/live/studio/desk/comment_actions.ex:69
 #, elixir-autogen, elixir-format
 msgid "Heavy plus sign"
 msgstr "Plusstegn"
@@ -16971,18 +16974,18 @@ msgstr "Koble til en enhet"
 msgid "Pairing code"
 msgstr "Sammenkoblingskode"
 
-#: lib/barkpark_web/live/studio/desk/comment_controls.ex:89
+#: lib/barkpark_web/live/studio/desk/comment_controls.ex:105
 #, elixir-autogen, elixir-format
 msgid "React with %{reaction}"
 msgstr "Reager med %{reaction}"
 
-#: lib/barkpark_web/live/studio/desk/comment_actions.ex:62
+#: lib/barkpark_web/live/studio/desk/comment_actions.ex:68
 #, elixir-autogen, elixir-format
 msgid "Rocket"
 msgstr "Rakett"
 
-#: lib/barkpark_web/live/studio/desk/comment_controls.ex:116
-#: lib/barkpark_web/live/studio/desk/comment_controls.ex:116
+#: lib/barkpark_web/live/studio/desk/comment_controls.ex:132
+#: lib/barkpark_web/live/studio/desk/comment_controls.ex:132
 #, elixir-autogen, elixir-format
 msgid "Save comment"
 msgstr "Lagre kommentar"
@@ -16998,12 +17001,12 @@ msgstr "Send svar"
 msgid "That password is not correct. Nothing was paired."
 msgstr "Passordet er feil. Ingen enhet ble koblet til."
 
-#: lib/barkpark_web/live/studio/desk/comment_actions.ex:60
+#: lib/barkpark_web/live/studio/desk/comment_actions.ex:66
 #, elixir-autogen, elixir-format
 msgid "Thumbs down"
 msgstr "Tommel ned"
 
-#: lib/barkpark_web/live/studio/desk/comment_actions.ex:59
+#: lib/barkpark_web/live/studio/desk/comment_actions.ex:65
 #, elixir-autogen, elixir-format
 msgid "Thumbs up"
 msgstr "Tommel opp"

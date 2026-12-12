@@ -11,7 +11,11 @@ defmodule BarkparkWeb.Studio.Desk.CommentActions do
       the thread's first comment, and no `state` (`postComment`);
     * an edit sets `message`, `mentions` and `editedAt` (`editComment`);
     * a delete removes the comment; the first comment takes its thread's
-      replies with it, read here, never named by the page (`deleteComment`);
+      replies with it, read here, never named by the page (`deleteComment`).
+      The trash button only asks (`desk-comment-delete-ask`): the desk's own
+      dialog (`delete_dialog/1`, `DocDialog.frame/1`, as Delete document)
+      says what goes, and only its red button sends `desk-comment-delete`;
+      Cancel, Close, Escape and the backdrop send `desk-comment-delete-cancel`;
     * a reaction toggles one `{_key, shortName, userId, addedAt}` in
       `reactions`: one per emoji per person (`toggleReaction`).
 
@@ -33,11 +37,13 @@ defmodule BarkparkWeb.Studio.Desk.CommentActions do
   alias Barkpark.Content.{CommentState, DraftId}
   alias BarkparkWeb.ScopeHelpers
   alias BarkparkWeb.Studio.Desk.CommentsPanel
+  alias BarkparkWeb.Studio.Desk.DocDialog
   alias BarkparkWeb.Studio.Desk.FieldComments
   alias BarkparkWeb.Studio.StudioLive.PostIdentity
   alias BarkparkWeb.Studio.StudioLive.Shared
 
-  @events ~w(desk-comment-reply desk-comment-edit desk-comment-delete desk-comment-react)
+  @events ~w(desk-comment-reply desk-comment-edit desk-comment-delete desk-comment-react
+             desk-comment-delete-ask desk-comment-delete-cancel)
   # Sanity's six (COMMENT_REACTION_OPTIONS), in its order, as TanStack's REACTIONS.
   @reactions [
     {":+1:", "👍"},
@@ -124,9 +130,88 @@ defmodule BarkparkWeb.Studio.Desk.CommentActions do
 
   defp allowed?(access, action), do: BarkparkWeb.Studio.Caps.desk_comment_allowed?(access, action)
 
+  # ── Delete question ──────────────────────────────────────────────────────
+
+  @doc """
+  The comment the delete question is open for, while the inspector still
+  shows it and the seat may delete it: `%{comment, thread?}`, or nil.
+  """
+  def pending_delete(assigns) do
+    with id when is_binary(id) <- assigns[:desk_comment_delete],
+         %{delete?: true} = comment <- shown(assigns, id) do
+      %{comment: comment, thread?: Map.has_key?(comment, :replies)}
+    else
+      _ -> nil
+    end
+  end
+
+  attr :id, :string, required: true
+  attr :parent, :map, required: true, doc: "the desk's assigns"
+
+  @doc """
+  The delete question, in the desk's own dialog (`DocDialog.frame/1`, as
+  Delete document): a thread's first comment says its replies go with it.
+  The focus starts on Cancel. Nothing is drawn while no question is open.
+  """
+  def delete_dialog(assigns) do
+    assigns = assign(assigns, pending: pending_delete(assigns.parent))
+
+    ~H"""
+    <.ask :if={@pending} id={@id} pending={@pending} parent={@parent} />
+    """
+  end
+
+  attr :id, :string, required: true
+  attr :pending, :map, required: true
+  attr :parent, :map, required: true
+
+  defp ask(assigns) do
+    assigns =
+      assign(assigns,
+        title:
+          if(assigns.pending.thread?,
+            do: gettext("Delete this thread and its replies?"),
+            else: gettext("Delete this comment?")
+          ),
+        comment: assigns.pending.comment,
+        identity: CommentsPanel.identity(assigns.parent),
+        scope: CommentsPanel.scope_marker(assigns.parent)
+      )
+
+    ~H"""
+    <DocDialog.frame id={@id} name="comment-delete" title={@title} close="desk-comment-delete-cancel">
+      <div class="dk-dialog-preview" data-comment={@comment.id}>
+        <span class="t">{@comment.message || gettext("Comment unavailable")}</span>
+      </div>
+      <:actions>
+        <button type="button" class="dk-dialog-btn btn" phx-click="desk-comment-delete-cancel" data-modal-focus>
+          {gettext("Cancel")}
+        </button>
+        <button
+          type="button"
+          class="dk-dialog-btn btn danger"
+          phx-click="desk-comment-delete"
+          phx-value-id={@comment.id}
+          phx-value-_bp_doc={@identity}
+          phx-value-scope={@scope}
+          data-desk-confirm="comment-delete"
+        >
+          {gettext("Delete")}
+        </button>
+      </:actions>
+    </DocDialog.frame>
+    """
+  end
+
   # ── Events ─────────────────────────────────────────────────────────────────
 
-  @doc "`desk-comment-reply`, `-edit`, `-delete` and `-react`, for the open document only."
+  @doc """
+  `desk-comment-reply`, `-edit`, `-delete`, `-delete-ask` and `-react`, for
+  the open document only; `desk-comment-delete-cancel` closes the question.
+  """
+  def handle_event("desk-comment-delete-cancel", _params, socket),
+    do: {:noreply, assign(socket, :desk_comment_delete, nil)}
+
   def handle_event(event, params, socket) when event in @events,
     do: PostIdentity.pressed(params, socket, &run(event, &1, &2))
 
@@ -210,7 +295,16 @@ defmodule BarkparkWeb.Studio.Desk.CommentActions do
     end
   end
 
+  defp write("desk-comment-delete-ask", %{"id" => id}, _target, socket) when is_binary(id) do
+    case shown(socket.assigns, id) do
+      %{delete?: true} -> {:noreply, assign(socket, :desk_comment_delete, id)}
+      _ -> {:noreply, socket}
+    end
+  end
+
   defp write("desk-comment-delete", %{"id" => id}, target, socket) when is_binary(id) do
+    socket = assign(socket, :desk_comment_delete, nil)
+
     with %{} <- shown(socket.assigns, id),
          :ok <- delete(id, target, socket) do
       {:noreply, FieldComments.refresh(socket)}
