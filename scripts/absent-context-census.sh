@@ -483,6 +483,28 @@ read_head_runs() { # <sha>
   fi
 }
 
+# A second read of ONE workflow's runs on a head, off the commit's check suites
+# rather than the `?head_sha=` search. That search is index-backed and can omit
+# a run that exists: on 2026-12-11 it left out elixir.yml on PR #36610 and
+# cloud.yml on PR #36615 for an hour while both runs were live, and the census
+# filed NO_RUN (issue #36636). Only consulted before a NO_RUN verdict. Prints
+# NDJSON rows in read_head_runs' shape. A failed read returns 1 and the caller
+# keeps NO_RUN: this read can only quiet a verdict it proves wrong.
+read_head_runs_direct() { # <sha> <workflow path>
+  local sha="$1" wf="$2" f ids id
+  if [ -n "$FIXTURES" ]; then
+    f="$(fixture "suite-runs-$sha.json")" || return 0
+    jq -c --arg p "$wf" '.workflow_runs[] | select(.path == $p) | {id, path, status, run_attempt, created_at, conclusion}' "$f"
+    return 0
+  fi
+  ids="$(gh api graphql --paginate -F owner="${REPO%%/*}" -F name="${REPO#*/}" -F sha="$sha" \
+    -f query='query($owner:String!,$name:String!,$sha:GitObjectID!,$endCursor:String){repository(owner:$owner,name:$name){object(oid:$sha){... on Commit{checkSuites(first:100,after:$endCursor){nodes{workflowRun{databaseId file{path}}} pageInfo{hasNextPage endCursor}}}}}}' \
+    --jq ".data.repository.object.checkSuites.nodes[] | select(.workflowRun.file.path == \"$wf\") | .workflowRun.databaseId" 2>/dev/null)" || return 1
+  for id in $ids; do
+    gh_api "repos/$REPO/actions/runs/$id" '{id, path, status, run_attempt, created_at, conclusion}' || return 1
+  done
+}
+
 # The current head of main, or empty when it cannot be read. Liveness of a
 # queued run's head is judged against open-PR heads PLUS this; an unreadable
 # answer disables the orphan downgrade entirely (fail closed — a run nobody can
@@ -758,6 +780,15 @@ census_head() { # <sha> <label> <pr-updated-at> <mergeable> [parked class]
     # and classifying off the first one would date the absence to a run GitHub
     # has already superseded.
     newest="$(printf '%s\n' "$wfruns" | grep . | jq -sc 'sort_by(.created_at, .id) | last // empty' 2>/dev/null)"
+
+    if [ -z "$newest" ] || [ "$newest" = "null" ]; then
+      if wfruns="$(read_head_runs_direct "$sha" "$wf")"; then
+        newest="$(printf '%s\n' "$wfruns" | grep . | jq -sc 'sort_by(.created_at, .id) | last // empty' 2>/dev/null)"
+        [ -n "$newest" ] && say "         note    $label: the head_sha run search omitted $wf run $(jq -r '.id' <<<"$newest"); classified off the commit's check suites"
+      else
+        warn "         note    $label: the check-suite read for $wf failed; NO_RUN stands unconfirmed"
+      fi
+    fi
 
     if [ -z "$newest" ] || [ "$newest" = "null" ]; then
       # A pull request whose merge commit GitHub cannot compute runs NO

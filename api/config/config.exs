@@ -773,4 +773,11 @@ config :barkpark, :dataset_bound_admin_reads, :observe
 # operator.
 config :barkpark, :import_confinement, :observe
 
+# `publish` is its own token permission (gh-36046). A token minted before
+# this cutover keeps publishing with `write` alone until it passes, with a
+# `publish_permission_deprecated` warning; from then on it needs `publish`.
+# 30 days after the change shipped. Override with
+# BARKPARK_PUBLISH_PERMISSION_CUTOVER (ISO 8601 date or datetime, runtime.exs).
+config :barkpark, :publish_permission_cutover, ~U[2027-01-11 00:00:00Z]
+
 import_config "#{config_env()}.exs"
