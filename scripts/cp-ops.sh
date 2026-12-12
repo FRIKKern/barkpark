@@ -16,7 +16,8 @@
 # env, unchanged names: DEPLOY_SSH_KEY CP_HOST GUERRILLA_HOST TEAM NEEDLE
 # BOX_IP ARTIFACT_REPO ARTIFACT_REF UNIT FILE_PATH, and the operation as $1.
 # PLATFORM_ADMIN_USER_IDS (a secret, cp-set-platform-admin-ids) came later,
-# and MIN_VERSION (fleet-bundle-import-inventory, optional) after it.
+# and MIN_VERSION (fleet-bundle-import-inventory, optional) after it, and BOX
+# (cloud-autoupdate-audit, optional) after that.
 # Every arm below is the workflow's text moved VERBATIM (the YAML scalar after
 # folding, byte for byte): same validation, same ssh argv, same quoting, same
 # runner-side vs remote-side expansion sites.
@@ -473,6 +474,60 @@ case "$OP" in
     timeout -k 30 900 $SSH "root@${CP_HOST}" 'bash -c "$(cat)" fleet-operator-route-usage' \
       < scripts/cp-ops-fleet-route-usage.remote.sh > "$INV_DIR/out" 2> "$INV_DIR/err" || inv_rc=$?
     inv_report "$INV_DIR" "$inv_rc" strict
+    ;;
+  cloud-autoupdate-audit)
+    # Who paused or unpaused autoupdate on a Cloud box, and when? STRICTLY
+    # READ-ONLY. `bp cloud status` looks the same for a rollout's own pause
+    # and a person's; the control plane's audit trail tells them apart. The CP
+    # body (scripts/cp-ops-cloud-autoupdate-audit.remote.sh, streamed over
+    # stdin and run by `bash -c "$(cat)"`) reads it with one rpc in the running
+    # release, inside a read-only transaction with Ecto statement logging off;
+    # its header has the query and every shape.
+    #
+    # INPUT: BOX, optional: a lowercase UUID (a registry id) or a slug of
+    # [a-z0-9-], checked HERE before any ssh and again on the CP. Empty: every
+    # registry box. It reaches the CP only as the word `box=<BOX>`.
+    #
+    # OUTPUT, per box the newest 5 `barkpark.autoupdate_*` rows:
+    #   box=<id8> slug=<slug> action=<paused|changed|…> actor=<none|system|user:<id8>|unknown> reason=<word|none|other> at=<UTC>
+    # or, for a box with none, `box=<id8> slug=<slug> rows=0` (not an error);
+    # then `boxes=<N> rows=<N>`. On any failure ONE line
+    # `cloud-autoupdate-audit: <WORD>` and exit 1 (AUDIT-UNREADABLE when the
+    # table cannot be read). The FIXED-LINE FILTER below holds every stdout
+    # line to those shapes and withholds any other line by number; then the
+    # per-line secret guard in strict-all mode (no full uuid on stdout either).
+    # No email, token, hash or free text can reach the log.
+    BOX="${BOX:-}"
+    if [ -n "$BOX" ] && ! [[ "$BOX" =~ ^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$ ]] \
+       && ! [[ "$BOX" =~ ^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$ ]]; then
+      echo "box must be a lowercase UUID or a slug of [a-z0-9-]"; exit 1
+    fi
+    INV_DIR="$(mktemp -d)"
+    trap 'rm -rf "$INV_DIR"' EXIT
+    inv_rc=0
+    # shellcheck disable=SC2016,SC2086 # $(cat) expands on the CP; $SSH splits into its argv, as in every arm
+    timeout -k 30 300 $SSH "root@${CP_HOST}" 'bash -c "$(cat)" cloud-autoupdate-audit box='"$BOX" \
+      < scripts/cp-ops-cloud-autoupdate-audit.remote.sh > "$INV_DIR/raw" 2> "$INV_DIR/err" || inv_rc=$?
+    # Bash regexes, not awk: mawk and BSD awk differ on {m,n}.
+    cpa_b='^box=[a-z0-9?-]{1,8} slug=([a-z0-9-]{1,30}~?|[?])'
+    cpa_row="$cpa_b"' action=[a-z][a-z0-9_]{0,31} actor=(none|system|user:[0-9a-f]{8}|unknown) reason=[a-z][a-z0-9_]{0,31} at=([0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z|unknown)$'
+    cpa_empty="$cpa_b"' rows=0$'
+    cpa_sum='^boxes=[0-9]{1,6} rows=[0-9]{1,7}$'
+    cpa_fail='^cloud-autoupdate-audit: [A-Z][A-Z-]{1,40}$'
+    cpa_n=0 cpa_w=0
+    while IFS= read -r cpa_l || [ -n "$cpa_l" ]; do
+      cpa_n=$((cpa_n + 1))
+      if [[ "$cpa_l" =~ $cpa_row || "$cpa_l" =~ $cpa_empty || "$cpa_l" =~ $cpa_sum || "$cpa_l" =~ $cpa_fail ]]; then
+        printf '%s\n' "$cpa_l"
+      else
+        cpa_w=$((cpa_w + 1))
+        echo "cloud-autoupdate-audit: line $cpa_n withheld (not a fixed line)"
+      fi
+    done < "$INV_DIR/raw" > "$INV_DIR/out" 2>/dev/null
+    cpa_l=""
+    [ "$cpa_w" = 0 ] || [ "$inv_rc" != 0 ] || inv_rc=1
+    rm -f "$INV_DIR/raw"
+    inv_report "$INV_DIR" "$inv_rc" all
     ;;
   box-prune)
     # Reclaim disk on a site box: every deploy builds a fresh image
