@@ -790,6 +790,47 @@ has "$out" "OWNERSHIP-UNDETERMINED" "20b) no run in the window executed the job 
 has "$out" "EXECUTED in any of the newest 2 informative main run" "20b) and the walk says it found none"
 has "$out" "RC=1" "20b) rc 1"
 
+# ── 20c. PR F — THE HOST'S WINDOW: 8 SUPERSEDED DOC RUNS IN A ROW ──────────────
+# advisory-gates.yml runs once per main sha and skips Doc on most of them
+# ("superseded by a newer doc commit", or a path miss): measured up to 8 in a
+# row. The host's walk reaches 20 runs, so the 9th (which ran Doc and failed our
+# step) is found. The same runs under a pre-fold file name keep the 5-run walk
+# and say they found nothing: the wider window is the host's only.
+runs_host="$TMP/runs-host.json"; jobs_host="$TMP/jobs-host"; mkdir -p "$jobs_host"
+python3 - "$runs_host" "$jobs_host" "$jobsdir/900001.json" "$main_red_s2" <<'PYH'
+import json, shutil, sys
+runs = []
+for i in range(1, 10):
+    rid = 910000 + i
+    runs.append({"id": rid, "status": "completed", "conclusion": "success" if i < 9 else "failure",
+                 "head_sha": "%012x" % rid, "updated_at": "2026-12-12T%02d:00:00Z" % (12 - i)})
+    shutil.copy(sys.argv[3] if i < 9 else sys.argv[4], "%s/%d.json" % (sys.argv[2], rid))
+json.dump({"workflow_runs": runs}, open(sys.argv[1], "w"))
+PYH
+host_run() { # $1 = WORKFLOW_FILE
+  ( export PATH="$TMP/bin:$PATH" STEP_OUTCOMES="$out_s2" STEP_NAMES="$NAMES" JOB_NAME="Doc budgets + anchors" \
+      WORKFLOW_FILE="$1" GITHUB_EVENT_NAME=pull_request GITHUB_REPOSITORY=o/r GITHUB_TOKEN=t \
+      GITHUB_STEP_SUMMARY="$TMP/summary.md" MAIN_RED_BREAKER_RUNS_FIXTURE="$runs_host" MAIN_RED_BREAKER_JOBS_DIR="$jobs_host"
+    bash "$SUBJECT" 2>&1; echo "RC=$?" )
+}
+out="$(host_run advisory-gates.yml)"
+has "$out" "Main run 910009" "20c) PR F: the host walks past 8 superseded Doc runs to the 9th, which ran Doc"
+has "$out" "Walked back past 8 newer main run" "20c) and says it walked past 8"
+has "$out" "INHERITED-FROM-MAIN" "20c) => inherited, not the author's"
+out="$(host_run doc-gates.yml)"
+has "$out" "EXECUTED in any of the newest 5 informative main run" "20c) a pre-fold file keeps the 5-run walk (the window is the host's only)"
+# 20d. a host run still IN PROGRESS (Doc's lane is slow) whose Compose job is
+#      already done is a candidate: the job's own completion decides.
+runs_ip="$TMP/runs-ip.json"; jobs_ip="$TMP/jobs-ip"; mkdir -p "$jobs_ip"
+cat > "$runs_ip" <<'J'
+{"workflow_runs":[{"id":920001,"status":"in_progress","conclusion":null,"head_sha":"aaaa0000bbbb","updated_at":"2026-12-12T12:00:00Z"}]}
+J
+cp "$main_red_s2" "$jobs_ip/920001.json"
+out="$( (export PATH="$TMP/bin:$PATH" STEP_OUTCOMES="$out_s2" STEP_NAMES="$NAMES" JOB_NAME="Doc budgets + anchors" WORKFLOW_FILE="advisory-gates.yml" GITHUB_EVENT_NAME=pull_request GITHUB_REPOSITORY=o/r GITHUB_TOKEN=t GITHUB_STEP_SUMMARY="$TMP/summary.md" MAIN_RED_BREAKER_RUNS_FIXTURE="$runs_ip" MAIN_RED_BREAKER_JOBS_DIR="$jobs_ip"; bash "$SUBJECT" 2>&1; echo "RC=$?") )"
+has "$out" "Main run 920001" "20d) PR F: an in-progress host run whose job already concluded is judged by the job"
+out="$( (export PATH="$TMP/bin:$PATH" STEP_OUTCOMES="$out_s2" STEP_NAMES="$NAMES" JOB_NAME="Doc budgets + anchors" WORKFLOW_FILE="doc-gates.yml" GITHUB_EVENT_NAME=pull_request GITHUB_REPOSITORY=o/r GITHUB_TOKEN=t GITHUB_STEP_SUMMARY="$TMP/summary.md" MAIN_RED_BREAKER_RUNS_FIXTURE="$runs_ip" MAIN_RED_BREAKER_JOBS_DIR="$jobs_ip"; bash "$SUBJECT" 2>&1; echo "RC=$?") )"
+has "$out" "OWNERSHIP-UNDETERMINED" "20d) a pre-fold file still ignores an in-progress run"
+
 # ── 21. M5(ii) — THE SOBELOW FINDING SHAPE IS INVISIBLE TO THE NORMALISER ────
 # (task-e65c78b1cd214237 c2.) Sobelow prints neither FAIL nor ERROR nor an
 # ##[error] annotation for a finding — it prints a `<Detector>: <message> - <N>
