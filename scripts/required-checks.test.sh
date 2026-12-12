@@ -2899,7 +2899,10 @@ ACK_EX=(--expect-unrendered "Dispatch (changed-path sets)"
         # exist at either frozen head, so the pair can never render them.
         --expect-unrendered "Dispatch (advisory-gate paths)"
         --expect-unrendered "Doc: newer doc commit on main?"
-        --expect-unrendered "Fold coverage proof (advisory-gates)")
+        --expect-unrendered "Fold coverage proof (advisory-gates)"
+        # PR S (elixir.yml): the deferred ratchet twin runs only when
+        # ELIXIR_WAITS_FOR_RATCHET is 'false', so no frozen head renders it.
+        --expect-unrendered "Elixir path-escape ratchet (beside the shards)")
 # gh-36530: Go gate, Web gate and Compose smoke are required now. None of the
 # three existed when the frozen pair (2026-07-31) was sampled.
 ACK_REQUIRED=(--expect-unrendered "Barkdown parity gate"
