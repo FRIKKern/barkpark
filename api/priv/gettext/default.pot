@@ -6061,7 +6061,8 @@ msgstr ""
 msgid "Secondary"
 msgstr ""
 
-#: lib/barkpark_web/live/sheets_reader_live.ex:155
+#: lib/barkpark_web/live/sheets_reader_live.ex:176
+#: lib/barkpark_web/live/sheets_reader_live.ex:190
 #: lib/barkpark_web/studio_locale.ex:851
 #, elixir-autogen, elixir-format
 msgid "Sheet"
@@ -12448,7 +12449,7 @@ msgstr ""
 msgid "Start editing to see ONIX"
 msgstr ""
 
-#: lib/barkpark_web/live/sheets_reader_live.ex:157
+#: lib/barkpark_web/live/sheets_reader_live.ex:192
 #, elixir-autogen, elixir-format
 msgid "updates on publish"
 msgstr ""
@@ -16815,6 +16816,16 @@ msgstr ""
 #: lib/barkpark_web/live/studio/desk/comments_panel.ex:210
 #, elixir-autogen, elixir-format
 msgid "(edited)"
+msgstr ""
+
+#: lib/barkpark_web/live/sheets_reader_live.ex:169
+#, elixir-autogen, elixir-format
+msgid "Sheet not found"
+msgstr ""
+
+#: lib/barkpark_web/live/sheets_reader_live.ex:179
+#, elixir-autogen, elixir-format
+msgid "This sheet is no longer published. It will show here again if it is published."
 msgstr ""
 
 #: lib/barkpark_web/live/studio/pair_device_live.ex:187

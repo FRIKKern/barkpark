@@ -1,6 +1,6 @@
 // tooling/risk/test-proxy.mjs — the presence-PROXY score for the Tested
 // dimension, used whenever a source file has no Istanbul coverage-final.json
-// (most of js/, web/, packages/ and sdk/ — risk.mjs:108-218 only MEASURES
+// (most of js/, web/ and packages/ — risk.mjs only MEASURES
 // coverage for Go + Elixir, and for JS packages that already ran vitest
 // --coverage). Pulled out of risk.mjs (a long-running top-level script with
 // no isMain guard) so it is a pure, millisecond-testable unit.

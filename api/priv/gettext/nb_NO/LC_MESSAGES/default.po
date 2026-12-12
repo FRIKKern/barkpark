@@ -6064,7 +6064,8 @@ msgstr "Søker …"
 msgid "Secondary"
 msgstr "Sekundær"
 
-#: lib/barkpark_web/live/sheets_reader_live.ex:155
+#: lib/barkpark_web/live/sheets_reader_live.ex:176
+#: lib/barkpark_web/live/sheets_reader_live.ex:190
 #: lib/barkpark_web/studio_locale.ex:851
 #, elixir-autogen, elixir-format
 msgid "Sheet"
@@ -12451,7 +12452,7 @@ msgstr "eksporten mislyktes"
 msgid "Start editing to see ONIX"
 msgstr "Begynn å redigere for å se ONIX"
 
-#: lib/barkpark_web/live/sheets_reader_live.ex:157
+#: lib/barkpark_web/live/sheets_reader_live.ex:192
 #, elixir-autogen, elixir-format
 msgid "updates on publish"
 msgstr "oppdateres ved publisering"
@@ -16821,6 +16822,16 @@ msgstr "%{users} reagerte med %{reaction}"
 #, elixir-autogen, elixir-format
 msgid "(edited)"
 msgstr "(redigert)"
+
+#: lib/barkpark_web/live/sheets_reader_live.ex:169
+#, elixir-autogen, elixir-format
+msgid "Sheet not found"
+msgstr "Fant ikke regnearket"
+
+#: lib/barkpark_web/live/sheets_reader_live.ex:179
+#, elixir-autogen, elixir-format
+msgid "This sheet is no longer published. It will show here again if it is published."
+msgstr "Dette regnearket er ikke lenger publisert. Det vises her igjen hvis det blir publisert."
 
 #: lib/barkpark_web/live/studio/pair_device_live.ex:187
 #, elixir-autogen, elixir-format
