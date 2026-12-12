@@ -27,6 +27,13 @@ defmodule BarkparkWeb.SheetsReaderLive do
   and, when a publish lands, re-reads the published perspective and refreshes
   the grid via `send_update/3`. Anonymous readers only ever see published
   content — the same contract every other public read path in Barkpark holds.
+
+  AN OPEN TAB FOLLOWS THE PUBLISHED ROW (#35520). The same topic carries an
+  unpublish and a rename that lands by publish. When the published row is gone
+  the reader drops the grid, the title and the doc (`unpublished: true`) and
+  shows a not-found state — it never falls back to the draft the unpublish left
+  behind. A later publish brings the grid back: the component mounts afresh
+  from the re-read published row. Every refresh reassigns `page_title`.
   """
 
   use BarkparkWeb, :live_view
@@ -91,6 +98,7 @@ defmodule BarkparkWeb.SheetsReaderLive do
            doc: doc,
            dataset: @dataset,
            preview: preview,
+           unpublished: false,
            page_title: doc.title || slug
          ), layout: false}
     end
@@ -103,20 +111,31 @@ defmodule BarkparkWeb.SheetsReaderLive do
   @impl true
   def handle_info({:doc_updated, _msg}, socket) do
     case Content.get_public_document("sheet", socket.assigns.slug, socket.assigns.dataset) do
+      # Unpublished (or deleted): the published row is gone. Drop the grid and
+      # every byte of the old doc; never read the draft the unpublish left.
       nil ->
-        {:noreply, socket}
+        {:noreply, assign(socket, doc: nil, unpublished: true, page_title: not_found_title())}
 
       doc ->
         # Same fail-closed seal as mount — the refresh must never forward a
         # newly-declared private field to the anonymous grid.
         doc = seal(doc)
 
-        send_update(BarkparkWeb.Studio.SheetGrid,
-          id: "sheet-reader-#{socket.assigns.slug}",
-          published_content: doc.content || %{}
-        )
+        # Back from unpublished, the grid is not in the tree: it mounts afresh
+        # from `@doc` on this render, so there is nothing to update.
+        if not socket.assigns.unpublished do
+          send_update(BarkparkWeb.Studio.SheetGrid,
+            id: "sheet-reader-#{socket.assigns.slug}",
+            published_content: doc.content || %{}
+          )
+        end
 
-        {:noreply, assign(socket, doc: doc)}
+        {:noreply,
+         assign(socket,
+           doc: doc,
+           unpublished: false,
+           page_title: doc.title || socket.assigns.slug
+         )}
     end
   end
 
@@ -147,7 +166,23 @@ defmodule BarkparkWeb.SheetsReaderLive do
     %{doc | content: Envelope.redact(content || %{}, schema, CallerContext.anonymous(), nil)}
   end
 
+  defp not_found_title, do: gettext("Sheet not found")
+
   @impl true
+  def render(%{unpublished: true} = assigns) do
+    ~H"""
+    <main class="bp-sheet-shell">
+      <header class="bp-sheet-head" data-test-id="sheet-reader-unpublished" role="status">
+        <p class="bp-sheet-eyebrow"><%= gettext("Sheet") %></p>
+        <h1 class="bp-sheet-title"><%= not_found_title() %></h1>
+        <p class="bp-sheet-byline">
+          <%= gettext("This sheet is no longer published. It will show here again if it is published.") %>
+        </p>
+      </header>
+    </main>
+    """
+  end
+
   def render(assigns) do
     ~H"""
     <main class="bp-sheet-shell">
