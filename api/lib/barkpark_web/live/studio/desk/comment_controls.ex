@@ -53,17 +53,17 @@ defmodule BarkparkWeb.Studio.Desk.CommentControls do
   attr :head, :boolean, default: false
   attr :identity, :string, default: nil
   attr :scope, :string, default: nil
-  attr :pane, :string, default: nil, doc: "the inspector's CSS anchor name, which bounds both"
 
   @doc """
   Add reaction, Edit and Delete, in the comment's header. The reaction menu
   and the edit box open in the top layer, placed by CSS anchor positioning
   as the desk's other menus: the menu under its button, right edges
   aligned, so it opens toward the comment inside the inspector; the edit
-  box under the comment, as wide as it (`item_anchor/1`). Each is bounded
-  by the inspector's bottom edge (`pane`), not the window's, so one that
-  would run past the inspector flips above its anchor; the menu may also
-  flip to the button's left edge. Delete asks first, in the desk's own dialog
+  box under the comment, as wide as it (`item_anchor/1`). Both are kept
+  inside the inspector (`--dk-comments-pane`, `CommentsPanel.css/0`), in
+  this order (`css/0`): below the anchor; else right above it, the box's
+  bottom on the anchor's top; else clamped inside the inspector. The menu
+  tries each with its left edge on the button's too. Delete asks first, in the desk's own dialog
   (`CommentActions.delete_dialog/1`).
   """
   def actions(assigns) do
@@ -75,7 +75,6 @@ defmodule BarkparkWeb.Studio.Desk.CommentControls do
       assign(assigns,
         menu: menu,
         menu_anchor: anchor(menu),
-        bound: bound(assigns.pane),
         edit: edit,
         item_anchor: item_anchor(c),
         key: PostIdentity.key(),
@@ -100,7 +99,7 @@ defmodule BarkparkWeb.Studio.Desk.CommentControls do
       role="menu"
       aria-label={gettext("Add reaction")}
       class="dk-reaction-menu"
-      style={"position-anchor: #{@menu_anchor}#{@bound}"}
+      style={"position-anchor: #{@menu_anchor}"}
     >
       <button
         :for={r <- @reactions}
@@ -127,7 +126,7 @@ defmodule BarkparkWeb.Studio.Desk.CommentControls do
     >
       <svg width="25" height="25" viewBox="0 0 25 25" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linejoin="round" aria-hidden="true"><path d="M15 7L18 10M6 19L7 15L17 5L20 8L10 18L6 19Z" /></svg>
     </button>
-    <div :if={@comment[:edit?]} id={@edit} popover class="dk-comment-edit" style={"position-anchor: #{@item_anchor}#{@bound}"}>
+    <div :if={@comment[:edit?]} id={@edit} popover class="dk-comment-edit" style={"position-anchor: #{@item_anchor}"}>
       <form phx-submit="desk-comment-edit" class="dk-composer">
         <input type="hidden" name={@key} value={@identity} />
         <input type="hidden" name="comment" value={@comment.id} />
@@ -186,11 +185,6 @@ defmodule BarkparkWeb.Studio.Desk.CommentControls do
   @doc "The comment item's CSS anchor name, which its edit box is placed by."
   def item_anchor(comment), do: anchor("comment-#{comment.id}")
 
-  # The inspector's bottom edge as the box's lower bound: the position-try
-  # fallbacks test against it, and `flip-block` makes it the upper bound.
-  defp bound(pane) when is_binary(pane) and pane != "", do: "; bottom: anchor(#{pane} bottom)"
-  defp bound(_pane), do: ""
-
   # A CSS anchor name from an element id (`--` and the id's safe characters).
   defp anchor(id), do: "--" <> String.replace(id, ~r/[^A-Za-z0-9_-]/, "-")
 
@@ -207,10 +201,11 @@ defmodule BarkparkWeb.Studio.Desk.CommentControls do
     .dk .comments .dk-comment-actions { gap: 2px; }
     .dk .dk-comment-edited { color: var(--bark-base-muted-foreground); }
     .dk .dk-comment-reply { min-height: 0; }
-    .dk .dk-comment-edit, .dk .dk-reaction-menu { inset: auto; top: anchor(bottom); right: anchor(right); margin: 4px 0 0; position-try-fallbacks: flip-block; }
-    .dk .dk-reaction-menu { position-try-fallbacks: flip-block, flip-inline, flip-block flip-inline; }
+    .dk .dk-comment-edit, .dk .dk-reaction-menu { inset: auto; top: anchor(bottom); bottom: anchor(--dk-comments-pane bottom); right: anchor(right); margin: 4px 0 0; position-try-fallbacks: --dk-comment-above, --dk-comment-in-pane; }
+    @position-try --dk-comment-above { top: anchor(--dk-comments-pane top); bottom: anchor(top); margin: auto 0 4px; }
+    @position-try --dk-comment-in-pane { top: anchor(--dk-comments-pane top); bottom: anchor(--dk-comments-pane bottom); margin: auto 0 0; }
     .dk .dk-comment-edit { box-sizing: border-box; left: anchor(left); width: auto; min-width: 0; max-width: none; padding: 8px; border: 0; background: var(--bark-base-background); color: var(--bark-base-foreground); box-shadow: 0 0 0 1px var(--bark-raised-input); }
-    .dk .dk-reaction-menu { box-sizing: border-box; max-width: calc(100vw - 32px); padding: 4px; border: 1px solid var(--bark-raised-input); background: var(--bark-raised-background); color: var(--bark-raised-foreground); }
+    .dk .dk-reaction-menu { box-sizing: border-box; max-width: calc(100vw - 32px); padding: 4px; border: 1px solid var(--bark-raised-input); background: var(--bark-raised-background); color: var(--bark-raised-foreground); position-try-fallbacks: flip-inline, --dk-comment-above, --dk-comment-above flip-inline, --dk-comment-in-pane, --dk-comment-in-pane flip-inline; }
     .dk .dk-reaction-menu:popover-open { display: flex; flex-wrap: wrap; gap: 2px; }
     .dk .dk-reaction-menu button { width: 32px; height: 32px; padding: 0; border: 0; background: none; font-size: 16px; cursor: pointer; }
     .dk .dk-reaction-menu button:hover { background: var(--bark-raised-muted-hover); }

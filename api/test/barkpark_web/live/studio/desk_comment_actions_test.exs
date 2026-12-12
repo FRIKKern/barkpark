@@ -303,7 +303,7 @@ defmodule BarkparkWeb.Studio.DeskCommentActionsTest do
   end
 
   describe "the comment's header and edit box" do
-    test "the edit box sits under its comment, inside the inspector's bottom edge", c do
+    test "the edit box is anchored to its comment item", c do
       comment_schema!()
       view = inspector(c)
       send_comment(view, "excerpt", "Edit me low")
@@ -318,17 +318,46 @@ defmodule BarkparkWeb.Studio.DeskCommentActionsTest do
                |> LazyHTML.query(~s(.dk-comment-edit[popover]))
                |> LazyHTML.attribute("style")
 
-      assert style == "position-anchor: #{item}; bottom: anchor(#{pane_anchor(view)} bottom)"
+      assert style == "position-anchor: #{item}"
       assert has_element?(view, ~s(#comment-#{own}[style="anchor-name: #{item}"]))
+    end
 
-      # With no room below the comment, it flips above it (and the menu may
-      # also flip sideways); the window is never the bound alone.
+    test "the edit box and the menu try below, then right above the anchor, then inside the inspector" do
       css = BarkparkWeb.Studio.Desk.CommentControls.css()
+      pane = "anchor-name: --dk-comments-pane; anchor-scope: --dk-comments-pane;"
 
-      assert css =~
-               ~r/\.dk-comment-edit, \.dk \.dk-reaction-menu \{[^}]*position-try-fallbacks: flip-block;/
+      # The inspector is the anchor that bounds them, one per inspector.
+      assert BarkparkWeb.Studio.Desk.CommentsPanel.css() =~ pane
 
-      assert css =~ "position-try-fallbacks: flip-block, flip-inline, flip-block flip-inline;"
+      # 1. Below the anchor, between its bottom and the inspector's bottom.
+      base = rule(css, ".dk .dk-comment-edit, .dk .dk-reaction-menu")
+      assert base =~ "top: anchor(bottom); bottom: anchor(--dk-comments-pane bottom);"
+      assert base =~ "margin: 4px 0 0;"
+      assert base =~ "position-try-fallbacks: --dk-comment-above, --dk-comment-in-pane;"
+
+      # 2. Right above it: the box's bottom 4px over the anchor's top, the
+      #    free space above it taken by the auto top margin, so it never
+      #    sits at the inspector's top while there is room.
+      above = rule(css, "@position-try --dk-comment-above")
+      assert above =~ "top: anchor(--dk-comments-pane top); bottom: anchor(top);"
+      assert above =~ "margin: auto 0 4px;"
+
+      # 3. Neither fits: clamped inside the inspector, at its bottom.
+      in_pane = rule(css, "@position-try --dk-comment-in-pane")
+
+      assert in_pane =~
+               "top: anchor(--dk-comments-pane top); bottom: anchor(--dk-comments-pane bottom);"
+
+      assert in_pane =~ "margin: auto 0 0;"
+
+      # The menu tries each with its left edge on its button's too.
+      assert rule(css, ".dk .dk-reaction-menu") =~
+               "position-try-fallbacks: flip-inline, --dk-comment-above, " <>
+                 "--dk-comment-above flip-inline, --dk-comment-in-pane, --dk-comment-in-pane flip-inline;"
+
+      # flip-block turned the inspector's bottom into the box's top bound,
+      # and the box sat at the inspector's top (rule 6, third pass).
+      refute css =~ "flip-block"
     end
 
     for {locale, label, edited} <- [
@@ -410,8 +439,7 @@ defmodule BarkparkWeb.Studio.DeskCommentActionsTest do
 
       [placed] = doc |> LazyHTML.query("##{menu}") |> LazyHTML.attribute("style")
       assert trigger == "anchor-name: #{anchor}"
-      # Bounded by the inspector's bottom edge, not the window's.
-      assert placed == "position-anchor: #{anchor}; bottom: anchor(#{pane_anchor(view)} bottom)"
+      assert placed == "position-anchor: #{anchor}"
     end
 
     test "a reaction toggles, one per emoji per person, and others' stay", c do
@@ -635,19 +663,10 @@ defmodule BarkparkWeb.Studio.DeskCommentActionsTest do
     |> render_submit()
   end
 
-  # The inspector's CSS anchor name, which bounds its popovers.
-  defp pane_anchor(view) do
-    [style] =
-      view
-      |> element(@panel)
-      |> render()
-      |> LazyHTML.from_fragment()
-      |> LazyHTML.query(@panel)
-      |> LazyHTML.attribute("style")
-
-    assert "anchor-name: " <> name = style
-    assert name =~ ~r/^--[A-Za-z0-9_-]+-pane$/
-    name
+  # The declarations of the one rule `selector` opens in `css`.
+  defp rule(css, selector) do
+    assert [[_, body]] = Regex.scan(~r/^\s*#{Regex.escape(selector)} \{([^}]*)\}/m, css)
+    body
   end
 
   defp ask_delete(view, id) do

@@ -104,7 +104,6 @@ defmodule BarkparkWeb.Studio.Desk.CommentsPanel do
         reply?: FieldComments.post_allowed?(parent),
         menu: menu,
         anchor: "--" <> String.replace(menu, ~r/[^A-Za-z0-9_-]/, "-"),
-        pane_anchor: "--" <> String.replace("#{assigns.id}-pane", ~r/[^A-Za-z0-9_-]/, "-"),
         group:
           FieldGroups.current(parent[:editor_schema], parent[:nav_group], parent[:editor_form]),
         close:
@@ -119,7 +118,6 @@ defmodule BarkparkWeb.Studio.Desk.CommentsPanel do
       class="dk-inspector inspector comments"
       aria-label={gettext("Comments")}
       data-desk-comments-panel
-      style={"anchor-name: #{@pane_anchor}"}
     >
       <header class="dk-inspector-head">
         <h2>{gettext("Comments")}</h2>
@@ -186,14 +184,13 @@ defmodule BarkparkWeb.Studio.Desk.CommentsPanel do
             phx-click={ValidationPanel.goto(%{path: field, group: group_of(@parent, field), item: nil}, assigns, close_comments: phone)}
           >{FieldComments.field_title(@parent, field)}</button>
           <article :for={thread <- threads} class="dk-comment-thread" data-status={thread.state} data-thread={thread.id}>
-            <.item comment={thread} head identity={@identity} scope={@scope} me={@me} pane={@pane_anchor} />
+            <.item comment={thread} head identity={@identity} scope={@scope} me={@me} />
             <.item
               :for={reply <- thread.replies}
               comment={reply}
               identity={@identity}
               scope={@scope}
               me={@me}
-              pane={@pane_anchor}
             />
             <CommentControls.reply :if={@reply?} thread={thread} identity={@identity} scope={@scope} me={@me} />
           </article>
@@ -208,7 +205,6 @@ defmodule BarkparkWeb.Studio.Desk.CommentsPanel do
   attr :identity, :string, default: nil
   attr :scope, :string, default: nil
   attr :me, :string, default: nil
-  attr :pane, :string, default: nil, doc: "the inspector's CSS anchor name"
 
   # `comment-item` and `comment-meta` are TanStack's names, which its
   # comments journey reads the author by.
@@ -231,7 +227,7 @@ defmodule BarkparkWeb.Studio.Desk.CommentsPanel do
             :if={(@head && @comment[:change_state?]) || @comment[:react?] || @comment[:edit?] || @comment[:delete?]}
             class="dk-comment-actions"
           >
-            <CommentControls.actions comment={@comment} head={@head} identity={@identity} scope={@scope} pane={@pane} />
+            <CommentControls.actions comment={@comment} head={@head} identity={@identity} scope={@scope} />
             <button
               :if={@head and @comment[:change_state?]}
               type="button"
@@ -431,6 +427,7 @@ defmodule BarkparkWeb.Studio.Desk.CommentsPanel do
     .dk .dk-edit-body:has(> .dk-inspector.comments) { position: relative; padding-right: max(320px, 33.333%) !important; }
     .dk .dk-edit-body > .dk-inspector.comments {
       --bark-desk-comment-clip: polygon(0 2px, 2px 2px, 2px 0, calc(100% - 2px) 0, calc(100% - 2px) 2px, 100% 2px, 100% calc(100% - 2px), calc(100% - 2px) calc(100% - 2px), calc(100% - 2px) 100%, 2px 100%, 2px calc(100% - 2px), 0 calc(100% - 2px));
+      anchor-name: --dk-comments-pane; anchor-scope: --dk-comments-pane;
       position: absolute; top: 0; right: 0; bottom: 0; box-sizing: border-box; display: flex; flex-direction: column; width: max(320px, 33.333%); overflow: auto; padding: 11px 12px 12px; border-left: 1px solid var(--bark-base-border); background: var(--bark-base-background); color: var(--bark-base-foreground); font-size: 13px; line-height: 19px;
     }
     .dk .comments .dk-comment-field[data-phone] { display: none; }
