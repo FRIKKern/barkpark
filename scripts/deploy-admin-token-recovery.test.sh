@@ -5,7 +5,9 @@
 # fake `docker`. It pins that a re-run (existing .env) with no token file mints
 # through the image's bin/admin-token into that file, as root in the container
 # with the file's directory mounted, that a fresh box and a box with the file
-# do not call it, and that a failed mint does not stop the run.
+# do not call it, and that a failed mint does not stop the run. Then the
+# operator list block (below): a fresh box lists the setup token's id, and no
+# token id is ever printed.
 set -uo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
@@ -16,6 +18,7 @@ fails=0
 check() { if eval "$2"; then echo "  PASS: $1"; else echo "  FAIL: $1"; fails=$((fails + 1)); fi; }
 
 awk '/^bp_run\(\) \{$/{on=1} on{print} on && /^\}$/{exit}' "$ROOT/deploy.sh" > "$TMP/run.sh"
+awk '/^bp_mask_ids\(\) \{$/{on=1} on{print} on && /^\}$/{exit}' "$ROOT/deploy.sh" >> "$TMP/run.sh"
 awk '/^SEED_PROFILE="\$\{BARKPARK_SEED_PROFILE:-clean\}"$/{on=1} on{print} on && /^fi$/{exit}' "$ROOT/deploy.sh" > "$TMP/pre.sh"
 awk '/^if \[ -n "\$RECOVERY_MINT" \]/{on=1} on{print} on && /^fi$/{exit}' "$ROOT/deploy.sh" > "$TMP/post.sh"
 grep -q 'docker run --rm --network host' "$TMP/run.sh" || { echo "FATAL: bp_run not found in deploy.sh"; exit 1; }
@@ -53,6 +56,8 @@ check "the mint runs as root with the token directory mounted" 'grep -q -- "-u 0
 check "the mint gets the .env and the host network" 'grep -q -- "--network host --env-file /opt/barkpark/.env" <<<"$log"'
 check "re-run picks up the id" 'grep -q "^ID=11111111-2222-3333-4444-555555555555 TOKEN=set$" <<<"$out"'
 check "the token value is not printed" '! grep -q bp_admin_fake <<<"$out"'
+# (the harness's own ID= line is the one place the id may appear)
+check "the minted token's id is not printed" '! grep -v "^ID=" <<<"$out" | grep -q 11111111-2222-3333-4444-555555555555 && grep -q "^Admin token id: <id, kept on the box>$" <<<"$out"'
 
 out="$(run "")"
 check "a second re-run finds the file and does not mint" '[ ! -s "$TMP/docker.log" ] && grep -q "TOKEN=set" <<<"$out"'
@@ -67,6 +72,121 @@ check "the demo profile does not mint" '[ ! -s "$TMP/docker.log" ]'
 
 out="$(run "" MINT_FAIL=1)"; rc=$?
 check "a failed mint does not stop the run" '[ "$rc" -eq 0 ] && grep -q "docker exec barkpark bin/admin-token" <<<"$out"'
+
+
+# ── The operator list (BARKPARK_OPERATOR_TOKEN_IDS) ─────────────────────────
+# deploy.sh's operator list block, sliced out of deploy.sh, with a fake `sudo`
+# standing in for the box's psql. A fresh box gets the list set to the setup
+# token's id, resolved by token hash in one read-only session with statement
+# logging off; a box installed earlier keeps its .env unless its list is
+# already armed; no token id or token value is ever printed; bp_mask_ids masks
+# ids.
+echo "operator list:"
+awk '/^bp_mask_ids\(\) \{$/{on=1} on{print} on && /^\}$/{exit}' "$ROOT/deploy.sh" > "$TMP/mask.sh"
+awk '/^bp_setup_token_id\(\) \{$/{on=1} on{print} on && /^\}$/{exit}' "$ROOT/deploy.sh" > "$TMP/resolve.sh"
+awk '/^ADMIN_TOKEN_ID_FILE="\$ADMIN_TOKEN_FILE\.id"$/{on=1} on{print} on && /^# ── end operator list ──$/{exit}' "$ROOT/deploy.sh" > "$TMP/list.sh"
+grep -q 'sed \$u -E' "$TMP/mask.sh" || { echo "FATAL: bp_mask_ids not found in deploy.sh"; exit 1; }
+grep -q 'BEGIN READ ONLY' "$TMP/resolve.sh" || { echo "FATAL: bp_setup_token_id not found in deploy.sh"; exit 1; }
+grep -q 'end operator list' "$TMP/list.sh" || { echo "FATAL: operator list block not found in deploy.sh"; exit 1; }
+
+# Synthetic fixtures only.
+TOKEN="bp_admin_synthetic-operator-list-fixture"
+ID="0b0b0b0b-1111-4222-8333-444455556666"
+OTHER="0c0c0c0c-1111-4222-8333-444455556666"
+if command -v sha256sum > /dev/null 2>&1; then
+  HASH="$(printf '%s' "$TOKEN" | sha256sum | cut -d' ' -f1)"
+else
+  HASH="$(printf '%s' "$TOKEN" | shasum -a 256 | cut -d' ' -f1)"
+fi
+
+mkdir -p "$TMP/opbin"
+# fake sudo: `sudo -u postgres env PGOPTIONS=... psql ... -d DB`, SQL on stdin.
+# It logs argv and the SQL, and answers from $ROWS ("one", "none", "two", "fail").
+cat > "$TMP/opbin/sudo" <<'SUDO'
+#!/usr/bin/env bash
+printf '%s\n' "$*" >> "$SUDO_LOG"
+sql="$(cat)"
+printf '%s\n' "$sql" >> "$SQL_LOG"
+case "$ROWS" in
+  fail) exit 2 ;;
+  none) exit 0 ;;
+esac
+grep -q "token_hash = '$WANT_HASH'" <<<"$sql" || exit 0
+case "$ROWS" in
+  one) echo "$FIX_ID" ;;
+  two) echo "$FIX_ID"; echo "$FIX_OTHER" ;;
+esac
+SUDO
+chmod +x "$TMP/opbin/sudo"
+if ! command -v sha256sum > /dev/null 2>&1; then
+  printf '#!/usr/bin/env bash\nexec shasum -a 256 "$@"\n' > "$TMP/opbin/sha256sum"
+  chmod +x "$TMP/opbin/sha256sum"
+fi
+
+# oprun FRESH ROWS ADMIN_TOKEN_ID [extra env...] — the block on $TMP/opapp/.env
+oprun() {
+  local fresh="$1" rows="$2" seed_id="$3"; shift 3
+  : > "$TMP/sudo.log"; : > "$TMP/sql.log"
+  env PATH="$TMP/opbin:$PATH" SUDO_LOG="$TMP/sudo.log" SQL_LOG="$TMP/sql.log" ROWS="$rows" \
+    WANT_HASH="$HASH" FIX_ID="$ID" FIX_OTHER="$OTHER" \
+    APP_DIR="$TMP/opapp" DB_NAME=barkpark_prod ADMIN_TOKEN_FILE="$TMP/opetc/admin-token" \
+    FRESH_ENV="$fresh" SEED_ID="$seed_id" "$@" \
+    bash -c 'set -euo pipefail; ADMIN_TOKEN_ID="$SEED_ID"; . "$1"; . "$2"; . "$3"; echo "STATE=$OPERATOR_LIST"' \
+    _ "$TMP/mask.sh" "$TMP/resolve.sh" "$TMP/list.sh" 2>&1
+}
+fresh_env() { rm -rf "${TMP:?}/opapp" "${TMP:?}/opetc"; mkdir -p "$TMP/opapp"; printf 'SECRET_KEY_BASE=x\nBARKPARK_SHAPE=solo\n' > "$TMP/opapp/.env"; }
+ids_line() { grep '^BARKPARK_OPERATOR_TOKEN_IDS=' "$TMP/opapp/.env" || true; }
+
+echo "fresh box, the setup token resolves:"
+fresh_env
+out="$(oprun 1 one "" BARKPARK_SEED_ADMIN_TOKEN="$TOKEN")"; rc=$?
+check "the block succeeds" '[ "$rc" -eq 0 ]'
+check "the .env lists exactly the setup token's id" '[ "$(ids_line)" = "BARKPARK_OPERATOR_TOKEN_IDS=$ID" ]'
+check "the id file holds the id, root only" '[ "$(cat "$TMP/opetc/admin-token.id")" = "$ID" ] && [ "$(stat -f %Lp "$TMP/opetc/admin-token.id" 2>/dev/null || stat -c %a "$TMP/opetc/admin-token.id")" = 600 ]'
+check "the state says set" 'grep -q "^STATE=set " <<<"$out"'
+check "no token id is printed" '! grep -q "$ID" <<<"$out"'
+check "the token value is printed nowhere" '! grep -q "$TOKEN" <<<"$out"'
+check "the token value is in no psql argv and no SQL" '! grep -q "$TOKEN" "$TMP/sudo.log" "$TMP/sql.log"'
+check "psql runs as postgres on the box database" 'grep -q "^-u postgres env PGOPTIONS=" "$TMP/sudo.log" && grep -q -- "-d barkpark_prod$" "$TMP/sudo.log"'
+check "the session is read-only twice over" 'grep -q "default_transaction_read_only=on" "$TMP/sudo.log" && grep -q "^BEGIN READ ONLY;$" "$TMP/sql.log"'
+check "statement logging is off for the session" 'grep -q "log_statement=none" "$TMP/sudo.log" && grep -q "log_min_error_statement=panic" "$TMP/sudo.log"'
+check "the lookup asks for a live admin row by hash" 'grep -q "token_hash = '"'"'$HASH'"'"' AND revoked_at IS NULL" "$TMP/sql.log" && grep -q "'"'"'admin'"'"' = ANY(permissions)" "$TMP/sql.log"'
+
+out="$(oprun 1 one "$ID" BARKPARK_SEED_ADMIN_TOKEN="$TOKEN")"
+check "a second pass writes the id once" '[ "$(grep -c "^BARKPARK_OPERATOR_TOKEN_IDS=" "$TMP/opapp/.env")" = 1 ] && [ "$(ids_line)" = "BARKPARK_OPERATOR_TOKEN_IDS=$ID" ]'
+
+echo "fresh box, the setup token does not resolve:"
+for rows in none two fail; do
+  fresh_env
+  out="$(oprun 1 "$rows" "" BARKPARK_SEED_ADMIN_TOKEN="$TOKEN")"; rc=$?
+  check "$rows: the block still succeeds" '[ "$rc" -eq 0 ]'
+  check "$rows: the list stays unset" '[ -z "$(ids_line)" ]'
+  check "$rows: it says so" 'grep -q "setup token was not found on this box" <<<"$out" && grep -q "^STATE=unset" <<<"$out"'
+  check "$rows: no id is printed" '! grep -q "$ID\|$OTHER" <<<"$out"'
+done
+
+echo "fresh box, no setup token on this run:"
+fresh_env
+out="$(oprun 1 one "" BARKPARK_SEED_ADMIN_TOKEN=)"
+check "the list stays unset and psql is not asked" '[ -z "$(ids_line)" ] && [ ! -s "$TMP/sudo.log" ] && grep -q "^STATE=unset (no setup token" <<<"$out"'
+
+echo "box installed earlier:"
+fresh_env
+out="$(oprun "" one "$ID" BARKPARK_SEED_ADMIN_TOKEN="$TOKEN")"
+check "an unarmed box keeps its .env (and its startup warning)" '[ -z "$(ids_line)" ] && [ ! -s "$TMP/sudo.log" ] && grep -q "^STATE=$" <<<"$out"'
+check "its id file is still written" '[ "$(cat "$TMP/opetc/admin-token.id")" = "$ID" ]'
+fresh_env; echo 'BARKPARK_OPERATOR_FAIL_CLOSED=1' >> "$TMP/opapp/.env"
+out="$(oprun "" one "$ID")"
+check "an armed box gets the new admin token's id, as before" '[ "$(ids_line)" = "BARKPARK_OPERATOR_TOKEN_IDS=$ID" ]'
+check "without printing it" '! grep -q "$ID" <<<"$out"'
+fresh_env; printf 'BARKPARK_OPERATOR_FAIL_CLOSED=1\nBARKPARK_OPERATOR_TOKEN_IDS=%s\n' "$OTHER" >> "$TMP/opapp/.env"
+out="$(oprun "" one "$ID")"
+check "an armed box keeps the ids it has" '[ "$(ids_line)" = "BARKPARK_OPERATOR_TOKEN_IDS=$OTHER,$ID" ] && [ ! -e "$TMP/opapp/.env.bak" ]'
+
+echo "bp_mask_ids:"
+masked="$(printf 'Admin token id: %s\n  To give this token platform operator access, add the id to\n  BARKPARK_OPERATOR_TOKEN_IDS and restart.\nSeeded welcome paper\n' "$ID" | bash -c '. "$1"; bp_mask_ids' _ "$TMP/mask.sh")"
+check "the id is masked" '! grep -q "$ID" <<<"$masked" && grep -q "^Admin token id: <id, kept on the box>$" <<<"$masked"'
+check "the hint is dropped and other lines pass through" '! grep -q "To give this token" <<<"$masked" && ! grep -q "and restart\.$" <<<"$masked" && grep -q "^Seeded welcome paper$" <<<"$masked"'
 
 if [ "$fails" -ne 0 ]; then echo "deploy-admin-token-recovery: $fails failed"; exit 1; fi
 echo "deploy-admin-token-recovery: all checks passed"
