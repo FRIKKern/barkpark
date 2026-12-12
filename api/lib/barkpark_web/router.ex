@@ -1517,8 +1517,7 @@ defmodule BarkparkWeb.Router do
     post("/logout", SessionController, :delete)
 
     # Browser password-reset (login-brand-ux): "Forgot password?" page + the
-    # landing page for the emailed /auth/reset/<token> link (which the JSON
-    # request-reset flow was already sending — it 404'd in a browser before
+    # landing for the emailed /auth/reset/<token> link (404'd in a browser before
     # these routes). Anti-enumeration mirrors POST /v1/auth/request-reset.
     # `log: false`: the path carries the token.
     get("/login/reset", SessionController, :reset_request_form)
@@ -1533,10 +1532,9 @@ defmodule BarkparkWeb.Router do
 
     # Landing page for the emailed confirmation link (task-bd5e1aa94cf67a18):
     # AuthController.register/2 mails /auth/confirm/<token>, which 404'd in a
-    # browser before this — only the JSON POST /v1/auth/verify-email existed.
-    # GET renders a "Confirm email" button and never consumes the token (so a
-    # mail-scanner's link-prefetch can't burn it); POST is the only consumer.
-    # `log: false`: the path carries the token.
+    # browser before this. GET renders a "Confirm email" button and never consumes
+    # the token (so a mail-scanner's link-prefetch can't burn it); POST is the only
+    # consumer. `log: false`: the path carries the token.
     get("/auth/confirm/:token", SessionController, :confirm_form, log: false)
     post("/auth/confirm/:token", SessionController, :confirm_submit, log: false)
 

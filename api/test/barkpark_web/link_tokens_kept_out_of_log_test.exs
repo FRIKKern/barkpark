@@ -38,10 +38,10 @@ defmodule BarkparkWeb.LinkTokensKeptOutOfLogTest do
 
     log =
       capture_log(fn ->
-        get(build_conn(), "/login/reset")
-        assert get(build_conn(), "/auth/reset/#{raw}").status == 200
+        get(scoped_conn(), "/login/reset")
+        assert get(scoped_conn(), "/auth/reset/#{raw}").status == 200
 
-        conn = post(build_conn(), "/auth/reset/#{raw}", %{"password" => "a-brand-new-password"})
+        conn = post(scoped_conn(), "/auth/reset/#{raw}", %{"password" => "a-brand-new-password"})
         assert redirected_to(conn) == "/login"
       end)
 
@@ -54,9 +54,9 @@ defmodule BarkparkWeb.LinkTokensKeptOutOfLogTest do
 
     log =
       capture_log(fn ->
-        get(build_conn(), "/login")
-        assert get(build_conn(), "/auth/confirm/#{raw}").status == 200
-        assert post(build_conn(), "/auth/confirm/#{raw}") |> html_response(200) =~ "confirmed"
+        get(scoped_conn(), "/login")
+        assert get(scoped_conn(), "/auth/confirm/#{raw}").status == 200
+        assert post(scoped_conn(), "/auth/confirm/#{raw}") |> html_response(200) =~ "confirmed"
       end)
 
     assert log =~ "GET /login"
@@ -85,7 +85,7 @@ defmodule BarkparkWeb.LinkTokensKeptOutOfLogTest do
 
       log =
         capture_log(fn ->
-          for _ <- 1..3, do: get(build_conn(), "/auth/magic/#{raw}")
+          for _ <- 1..3, do: get(scoped_conn(), "/auth/magic/#{raw}")
         end)
 
       assert log =~ "would_429"
