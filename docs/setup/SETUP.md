@@ -140,29 +140,7 @@ Authorization: Bearer barkpark-dev-token
 
 ## Keep-alive on macOS
 
-There is **no canonical service mechanism** for local dev — the systemd `make` targets are prod-only. To survive logout/reboot, use a LaunchAgent. The local foreground options (`make api`, tmux `make dev`, `./scripts/dev/run.sh`) do **not** survive a session end.
-
-Let bp write and load the LaunchAgent:
-
-```bash
-bp setup agent install --dry-run   # print the plist and its path; write nothing
-bp setup agent install             # run inside the checkout, or pass --api-dir <checkout>/api
-```
-
-It writes `~/Library/LaunchAgents/dev.barkpark.server.plist` with `RunAtLoad` and `KeepAlive` set. launchd runs `bp setup agent run`, which starts `mix phx.server` in `api/` and writes its output to `~/.barkpark/barkpark-server.log`, rotated at 20 MB with 5 old files kept: at most 120 MB on disk (`--max-mb`, `--keep` change it).
-
-Do not point `StandardOutPath` at the server log in a hand-written plist: launchd keeps that file open and never rotates it, so it only grows (one reached 462 MB). In bp's plist `StandardOutPath` is `~/.barkpark/barkpark-server.launchd.log`, which only catches bp's own startup errors and is moved aside at each start once it passes 2 MB. When the server log cannot be written (a full disk, a read-only folder), bp drops the output, notes it once in that file, and keeps the server running; logging resumes by itself once the disk recovers.
-
-Replacing a hand-made LaunchAgent (as on the Mini): bp's plist sets only `MIX_ENV` and `PATH`, so first list the environment keys the old job sets, without printing their values:
-
-```bash
-plutil -extract EnvironmentVariables json -o - ~/Library/LaunchAgents/<old>.plist | python3 -c 'import json,sys; print(*json.load(sys.stdin))'
-bp setup agent install --env PGPORT=55486 --env DATABASE_URL=<url>   # one --env per key the server needs
-```
-
-`--env KEY=VALUE` is repeatable. Values go into the plist (mode 600), never into the command line; `print`, `--dry-run` and `install` show secret-looking values as `(hidden)`. Without `--env PATH=…`, `PATH` is copied from the shell that runs `install`, so run it from a normal login shell, not from a mise or agent session with temporary folders on its PATH. A plist with the same file name that bp did not write is kept as `<label>.plist.bak`. A job under another label must be stopped first: `launchctl bootout gui/$(id -u)/<old label>`. `install` needs this user logged in at the Mac's screen (launchd's `gui/<uid>` domain); an ssh session alone has none.
-
-`KeepAlive=true` means launchd respawns the server if it dies. This is the only approach that survives logout/reboot.
+See [Run the local server with launchd](macos-launchagent.md) for startup, log rotation, and migrating a hand-written plist.
 
 ## Gotchas
 
