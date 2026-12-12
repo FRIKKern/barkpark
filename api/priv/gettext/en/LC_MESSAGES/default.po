@@ -1752,6 +1752,7 @@ msgstr ""
 #: lib/barkpark_web/live/studio/desk/schedule_publish.ex:228
 #: lib/barkpark_web/live/studio/desk/unpublish_dialog.ex:75
 #: lib/barkpark_web/live/studio/desk/unpublish_dialog.ex:177
+#: lib/barkpark_web/live/studio/pair_device_live.ex:274
 #: lib/barkpark_web/live/studio/search_live/view.ex:297
 #: lib/barkpark_web/live/studio/studio_live/components.ex:2267
 #: lib/barkpark_web/live/studio/studio_live/components.ex:2354
@@ -5618,7 +5619,7 @@ msgstr ""
 msgid "Saved to your account: others see it in Studio and on media you check out."
 msgstr ""
 
-#: lib/barkpark_web/live/studio/studio_live/handlers/history.ex:244
+#: lib/barkpark_web/live/studio/studio_live/handlers/history.ex:256
 #, elixir-autogen, elixir-format
 msgid "Use at most 80 characters."
 msgstr ""
@@ -6061,7 +6062,8 @@ msgstr ""
 msgid "Secondary"
 msgstr ""
 
-#: lib/barkpark_web/live/sheets_reader_live.ex:155
+#: lib/barkpark_web/live/sheets_reader_live.ex:176
+#: lib/barkpark_web/live/sheets_reader_live.ex:190
 #: lib/barkpark_web/studio_locale.ex:851
 #, elixir-autogen, elixir-format
 msgid "Sheet"
@@ -7311,6 +7313,7 @@ msgid "Copy this token now — it won't be shown again:"
 msgstr ""
 
 #: lib/barkpark_web/live/studio/account_live.ex:271
+#: lib/barkpark_web/live/studio/pair_device_live.ex:258
 #, elixir-autogen, elixir-format
 msgid "Current password"
 msgstr ""
@@ -7671,6 +7674,8 @@ msgstr ""
 
 #: lib/barkpark_web/live/studio/account_live.ex:203
 #: lib/barkpark_web/live/studio/account_live.ex:208
+#: lib/barkpark_web/live/studio/pair_device_live.ex:211
+#: lib/barkpark_web/live/studio/pair_device_live.ex:216
 #, elixir-autogen, elixir-format
 msgid "Sign in with your account"
 msgstr ""
@@ -7777,6 +7782,7 @@ msgid "Your email address is replaced with an anonymous placeholder, and your pa
 msgstr ""
 
 #: lib/barkpark_web/live/studio/account_live.ex:143
+#: lib/barkpark_web/live/studio/pair_device_live.ex:171
 #, elixir-autogen, elixir-format
 msgid "Your session has ended. Sign in again to continue."
 msgstr ""
@@ -9853,7 +9859,7 @@ msgid "Save paused: this nested editor lost its document position. Your edits ar
 msgstr ""
 
 #: lib/barkpark_web/live/studio/desk/doc_footer.ex:196
-#: lib/barkpark_web/live/studio/studio_live/handlers/fields.ex:475
+#: lib/barkpark_web/live/studio/studio_live/handlers/fields.ex:490
 #: lib/barkpark_web/studio/save_status.ex:16
 #, elixir-autogen, elixir-format
 msgid "Saved"
@@ -10023,6 +10029,7 @@ msgstr ""
 msgid "master"
 msgstr ""
 
+#: lib/barkpark_web/live/studio/pair_device_live.ex:252
 #: lib/barkpark_web/studio_locale.ex:551
 #, elixir-autogen, elixir-format
 msgid "unknown"
@@ -10620,7 +10627,7 @@ msgstr[1] ""
 msgid "Could not register “%{tag}” as a label. Try again, or ask another admin."
 msgstr ""
 
-#: lib/barkpark_web/live/studio/studio_live/handlers/fields.ex:216
+#: lib/barkpark_web/live/studio/studio_live/handlers/fields.ex:220
 #, elixir-autogen, elixir-format
 msgid "Create cancelled: %{reason}"
 msgstr ""
@@ -10657,7 +10664,7 @@ msgstr ""
 msgid "Document not found"
 msgstr ""
 
-#: lib/barkpark_web/live/studio/studio_live/handlers/doc.ex:440
+#: lib/barkpark_web/live/studio/studio_live/handlers/doc.ex:445
 #, elixir-autogen, elixir-format
 msgid "Duplicate cancelled: %{reason}"
 msgstr ""
@@ -10671,7 +10678,7 @@ msgstr ""
 msgid "Edit failed"
 msgstr ""
 
-#: lib/barkpark_web/live/studio/studio_live/handlers/fields.ex:219
+#: lib/barkpark_web/live/studio/studio_live/handlers/fields.ex:234
 #, elixir-autogen, elixir-format
 msgid "Failed to create"
 msgstr ""
@@ -10686,14 +10693,14 @@ msgstr ""
 msgid "Failed to discard draft"
 msgstr ""
 
-#: lib/barkpark_web/live/studio/studio_live/handlers/doc.ex:443
+#: lib/barkpark_web/live/studio/studio_live/handlers/doc.ex:459
 #, elixir-autogen, elixir-format
 msgid "Failed to duplicate"
 msgstr ""
 
 #: lib/barkpark_web/live/studio/studio_live/handlers/history.ex:61
 #: lib/barkpark_web/live/studio/studio_live/handlers/history.ex:66
-#: lib/barkpark_web/live/studio/studio_live/handlers/history.ex:169
+#: lib/barkpark_web/live/studio/studio_live/handlers/history.ex:180
 #, elixir-autogen, elixir-format
 msgid "Failed to restore"
 msgstr ""
@@ -10713,7 +10720,7 @@ msgstr ""
 msgid "Not allowed in this field: %{why}"
 msgstr ""
 
-#: lib/barkpark_web/live/studio/studio_live/handlers/doc.ex:447
+#: lib/barkpark_web/live/studio/studio_live/handlers/doc.ex:463
 #, elixir-autogen, elixir-format
 msgid "Nothing to duplicate — open a document first"
 msgstr ""
@@ -10844,6 +10851,10 @@ msgstr ""
 msgid "That grant is no longer active."
 msgstr ""
 
+#: lib/barkpark_web/live/studio/studio_live/handlers/doc.ex:453
+#: lib/barkpark_web/live/studio/studio_live/handlers/fields.ex:228
+#: lib/barkpark_web/live/studio/studio_live/handlers/history.ex:174
+#: lib/barkpark_web/live/studio/studio_live/refused_save.ex:473
 #: lib/barkpark_web/live/studio/studio_live/shared.ex:1045
 #: lib/barkpark_web/studio/caps.ex:1044
 #, elixir-autogen, elixir-format
@@ -12438,7 +12449,7 @@ msgstr ""
 msgid "Start editing to see ONIX"
 msgstr ""
 
-#: lib/barkpark_web/live/sheets_reader_live.ex:157
+#: lib/barkpark_web/live/sheets_reader_live.ex:192
 #, elixir-autogen, elixir-format
 msgid "updates on publish"
 msgstr ""
@@ -16793,4 +16804,133 @@ msgstr ""
 #: lib/barkpark_web/plugs/tasks_scope.ex:231
 #, elixir-autogen, elixir-format
 msgid "This is a builder token. It can move tasks through the API, but it cannot sign in to Studio."
+msgstr ""
+
+#: lib/barkpark_web/live/sheets_reader_live.ex:169
+#, elixir-autogen, elixir-format
+msgid "Sheet not found"
+msgstr ""
+
+#: lib/barkpark_web/live/sheets_reader_live.ex:179
+#, elixir-autogen, elixir-format
+msgid "This sheet is no longer published. It will show here again if it is published."
+msgstr ""
+
+#: lib/barkpark_web/live/studio/pair_device_live.ex:187
+#, elixir-autogen, elixir-format
+msgid "1 minute ago"
+msgid_plural "%{count} minutes ago"
+msgstr[0] ""
+msgstr[1] ""
+
+#: lib/barkpark_web/live/studio/pair_device_live.ex:272
+#, elixir-autogen, elixir-format, fuzzy
+msgid "Approve"
+msgstr ""
+
+#: lib/barkpark_web/live/studio/pair_device_live.ex:239
+#, elixir-autogen, elixir-format
+msgid "Approve only a device you are holding. It gets access to this workspace as you."
+msgstr ""
+
+#: lib/barkpark_web/live/studio/pair_device_live.ex:238
+#, elixir-autogen, elixir-format
+msgid "Approve this device?"
+msgstr ""
+
+#: lib/barkpark_web/live/studio/pair_device_live.ex:229
+#, elixir-autogen, elixir-format
+msgid "Approved. Go back to the app: it finishes pairing by itself within a few seconds."
+msgstr ""
+
+#: lib/barkpark_web/live/studio/pair_device_live.ex:271
+#, elixir-autogen, elixir-format
+msgid "Approving…"
+msgstr ""
+
+#: lib/barkpark_web/live/studio/pair_device_live.ex:245
+#, elixir-autogen, elixir-format, fuzzy
+msgid "Code started:"
+msgstr ""
+
+#: lib/barkpark_web/live/studio/pair_device_live.ex:204
+#, elixir-autogen, elixir-format
+msgid "Connect the Barkpark app on your phone to this workspace as"
+msgstr ""
+
+#: lib/barkpark_web/live/studio/pair_device_live.ex:297
+#, elixir-autogen, elixir-format, fuzzy
+msgid "Continue"
+msgstr ""
+
+#: lib/barkpark_web/live/studio/pair_device_live.ex:242
+#, elixir-autogen, elixir-format, fuzzy
+msgid "Device:"
+msgstr ""
+
+#: lib/barkpark_web/live/studio/pair_device_live.ex:283
+#, elixir-autogen, elixir-format
+msgid "Enter the code from the app"
+msgstr ""
+
+#: lib/barkpark_web/live/studio/pair_device_live.ex:131
+#, elixir-autogen, elixir-format
+msgid "Enter your current password to approve."
+msgstr ""
+
+#: lib/barkpark_web/live/studio/pair_device_live.ex:248
+#, elixir-autogen, elixir-format
+msgid "From network:"
+msgstr ""
+
+#: lib/barkpark_web/live/studio/pair_device_live.ex:177
+#, elixir-autogen, elixir-format
+msgid "No device is waiting with that code. Check the code in the app; a code works once, for 10 minutes."
+msgstr ""
+
+#: lib/barkpark_web/live/studio/pair_device_live.ex:284
+#, elixir-autogen, elixir-format
+msgid "Open the Barkpark app, choose to pair with a code, and type the code it shows."
+msgstr ""
+
+#: lib/barkpark_web/live/studio/pair_device_live.ex:73
+#: lib/barkpark_web/live/studio/pair_device_live.ex:199
+#, elixir-autogen, elixir-format
+msgid "Pair a device"
+msgstr ""
+
+#: lib/barkpark_web/live/studio/pair_device_live.ex:287
+#, elixir-autogen, elixir-format
+msgid "Pairing code"
+msgstr ""
+
+#: lib/barkpark_web/live/studio/pair_device_live.ex:134
+#, elixir-autogen, elixir-format, fuzzy
+msgid "That password is not correct. Nothing was paired."
+msgstr ""
+
+#: lib/barkpark_web/live/studio/pair_device_live.ex:181
+#, elixir-autogen, elixir-format
+msgid "Too many attempts. Wait a few minutes and try again."
+msgstr ""
+
+#: lib/barkpark_web/live/studio/pair_device_live.ex:210
+#, elixir-autogen, elixir-format, fuzzy
+msgid "You are signed in with an API token, which is not an account."
+msgstr ""
+
+#: lib/barkpark_web/live/studio/pair_device_live.ex:142
+#, elixir-autogen, elixir-format
+msgid "You need a seat in this workspace to pair a device with it."
+msgstr ""
+
+#: lib/barkpark_web/live/studio/pair_device_live.ex:186
+#, elixir-autogen, elixir-format
+msgid "less than a minute ago"
+msgstr ""
+
+#: lib/barkpark_web/live/studio/pair_device_live.ex:212
+#: lib/barkpark_web/live/studio/pair_device_live.ex:217
+#, elixir-autogen, elixir-format
+msgid "to pair a device."
 msgstr ""
