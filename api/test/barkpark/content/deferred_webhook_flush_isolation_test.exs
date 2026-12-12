@@ -9,6 +9,7 @@ defmodule Barkpark.Content.DeferredWebhookFlushIsolationTest do
   import ExUnit.CaptureLog
 
   alias Barkpark.Content.Broadcast
+  alias Barkpark.ProcessQueue
 
   setup do
     me = self()
@@ -38,8 +39,9 @@ defmodule Barkpark.Content.DeferredWebhookFlushIsolationTest do
     poison = {"production", "update", "post", "poison-doc", %{"bad" => self()}, 1, []}
     healthy = {"production", "update", "post", "healthy-doc", %{"_id" => "healthy-doc"}, 2, []}
 
-    # Queue is newest-first; flush reverses it, so poison runs FIRST.
-    Process.put(:barkpark_deferred_webhooks, [healthy, poison])
+    # The flush runs the queue in push order, so poison runs FIRST.
+    ProcessQueue.push(:barkpark_deferred_webhooks, poison)
+    ProcessQueue.push(:barkpark_deferred_webhooks, healthy)
 
     log = capture_log(fn -> assert :ok == Broadcast.flush_deferred_broadcasts() end)
 

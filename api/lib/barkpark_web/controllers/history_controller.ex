@@ -27,8 +27,83 @@ defmodule BarkparkWeb.HistoryController do
     # offset 0), so a typo looked like it had worked. Out-of-range integers are
     # still clamped by `parse_int/2` / `parse_offset/1` below.
     case BarkparkWeb.StrictReadParams.malformed_int(params, ["limit", "offset"]) do
+      nil when is_map_key(params, "sinceRev") -> revisions_since(conn, params)
       nil -> list_revisions(conn, params)
       bad -> BarkparkWeb.StrictReadParams.refuse_int(conn, bad)
+    end
+  end
+
+  # `?sinceRev=<_rev or revision id>` — the per-paper history pull of offline
+  # sync (barkpark#36447, barkdown#7). An additive mode of this route: without
+  # the parameter nothing above changes. With it, the revisions AFTER that
+  # point come back OLDEST first, each with its content redacted as `show/2`
+  # redacts one, so a client can replay what it missed in order. Like
+  # `GET revision/:id`, it takes a `_rev` hash or a revision id;
+  # `next_since_rev` (with `has_more`) is the last row's revision id, exact
+  # even when a delete or publish snapshot repeats a `_rev`.
+  #
+  # 404 for a document the caller cannot see in its scope — an unknown id,
+  # another tenant's, out of grant, another owner's — the same answer for
+  # each, so the miss is no existence oracle. A visible document whose history
+  # does not hold the rev is a 404 naming `sinceRev`, so the client knows to
+  # resync the paper rather than give up on it. The token, workspace and
+  # dataset-binding refusals stay the pipeline's, unchanged.
+  defp revisions_since(conn, %{"sinceRev" => rev} = params)
+       when not is_binary(rev) or rev == "" or is_map_key(params, "offset") do
+    BarkparkWeb.ErrorResponse.emit_fields(conn, :bad_request, %{
+      code: "malformed",
+      message:
+        if(is_map_key(params, "offset"),
+          do: "send sinceRev or offset, not both",
+          else: "sinceRev must be a non-empty rev string, got: #{inspect(rev)}"
+        ),
+      details: %{fields: ["sinceRev"]}
+    })
+  end
+
+  defp revisions_since(conn, %{"dataset" => dataset, "type" => type, "doc_id" => doc_id} = params) do
+    limit = parse_int(params["limit"], 50)
+    rev = params["sinceRev"]
+    opts = scope_opts(conn)
+
+    case Content.revisions_since(doc_id, type, dataset, rev, [limit: limit + 1] ++ opts) do
+      {:ok, fetched} ->
+        schema =
+          case Content.Schema.get_schema_for_redaction(type, dataset, opts) do
+            {:ok, s} -> s
+            _ -> nil
+          end
+
+        caller_context = CallerContext.from_conn(conn)
+        page = Enum.take(fetched, limit)
+        has_more = length(fetched) > limit
+
+        revisions =
+          page
+          |> Barkpark.Accounts.Privacy.redact_actor_labels()
+          |> Enum.map(&render_revision_full(&1, schema, caller_context))
+
+        json(conn, %{
+          revisions: revisions,
+          count: length(revisions),
+          limit: limit,
+          since_rev: rev,
+          has_more: has_more,
+          next_since_rev: if(has_more, do: List.last(page).id)
+        })
+
+      {:error, :not_found} ->
+        not_found(conn, "document not found")
+
+      {:error, :rev_not_found} ->
+        BarkparkWeb.ErrorResponse.emit_custom(
+          conn,
+          404,
+          "not_found",
+          "rev #{inspect(rev)} is not in this document's history",
+          %{parameter: "sinceRev", received: rev},
+          "Read the document and its full history again, then resume from its current _rev."
+        )
     end
   end
 

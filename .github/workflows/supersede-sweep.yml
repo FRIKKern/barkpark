@@ -4,9 +4,17 @@ on:
   pull_request:
     types: [synchronize]
 
+# contents: read is for the live-head read (git/ref/heads/<branch>). Nothing is checked out.
 permissions:
   actions: write
-  pull-requests: read
+  contents: read
+
+# A newer push to the same PR starts a newer sweep, which re-reads the live head
+# and cancels everything the older sweep would have. So the older sweep is
+# superseded too. pull_request only, so no main run is in this group.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
 
 jobs:
   sweep:
@@ -14,10 +22,15 @@ jobs:
     # Fork PRs skip the sweep. Their head-SHA groups let superseded runs finish.
     # This is acceptable because this repository uses same-repo PRs.
     if: github.event.pull_request.head.repo.full_name == github.repository
-    runs-on: ubuntu-latest
+    # vars.SWEEP_RUNNER is a JSON label list, e.g. ["self-hosted","bp-sweep"]; unset means
+    # hosted, so the sweep still runs when the self-hosted runner is down.
+    # The bp-sweep runner is for THIS job only. It must NEVER check out or run PR code:
+    # no actions/checkout, no `uses:`, only bash and `gh api` with GITHUB_TOKEN.
+    # Do not reuse the label for any other job.
+    runs-on: ${{ fromJSON(vars.SWEEP_RUNNER || '"ubuntu-latest"') }}
     timeout-minutes: 5
     steps:
-      - name: Sweep the required-context workflows' runs
+      - name: Sweep superseded runs of every PR workflow
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
@@ -43,7 +56,8 @@ jobs:
           # shellcheck disable=SC2329
           cancel_if_superseded() {
             local run_id=$1 run_sha=$2 live_head
-            live_head=$(gh api "repos/$REPO/pulls/$PR_NUMBER" --jq .head.sha) || return 1
+            # The branch tip moves with the push; the PR's head.sha can lag behind it.
+            live_head=$(gh api "repos/$REPO/git/ref/heads/$HEAD_BRANCH" --jq .object.sha) || return 1
             if [[ ! "$live_head" =~ ^[0-9a-f]{40}$ ]]; then
               echo "Could not determine the live head of PR $PR_NUMBER" >&2
               return 1
@@ -62,19 +76,18 @@ jobs:
             fi
           }
 
-          # Every workflow here groups PR runs by head SHA, so a push does not
-          # cancel the older head's run on its own (#36347, gh-36530).
-          for workflow in elixir.yml cloud.yml console-harness.yml go-tests.yml ci.yml compose-smoke.yml; do
-            for status in queued in_progress pending; do
-              # List first so a newly created run cannot be compared with an earlier head read.
-              runs=$(retry gh api --paginate --method GET "repos/$REPO/actions/workflows/$workflow/runs" \
-                -f branch="$HEAD_BRANCH" -f event=pull_request -f status="$status" -F per_page=100 \
-                --jq '.workflow_runs[] | [.id, .head_sha, .head_repository.full_name] | @tsv')
-              while IFS=$'\t' read -r run_id run_sha head_repo; do
-                if [[ "$head_repo" == "$REPO" ]]; then
-                  retry cancel_if_superseded "$run_id" "$run_sha" || failed=1
-                fi
-              done <<< "$runs"
-            done
+          # Every workflow's PR runs on this head branch. Push, schedule, dispatch and
+          # merge-queue runs are other events, so the event filter and check skip them.
+          for status in queued in_progress waiting requested pending; do
+            # List first so a newly created run cannot be compared with an earlier head read.
+            runs=$(retry gh api --paginate --method GET "repos/$REPO/actions/runs" \
+              -f branch="$HEAD_BRANCH" -f event=pull_request -f status="$status" -F per_page=100 \
+              --jq '.workflow_runs[] | [.id, .head_sha, .head_repository.full_name, .event, .head_branch] | @tsv')
+            while IFS=$'\t' read -r run_id run_sha head_repo event branch; do
+              [[ -n "$run_id" && "$run_id" != "${GITHUB_RUN_ID:-}" ]] || continue
+              if [[ "$head_repo" == "$REPO" && "$event" == pull_request && "$branch" == "$HEAD_BRANCH" ]]; then
+                retry cancel_if_superseded "$run_id" "$run_sha" || failed=1
+              fi
+            done <<< "$runs"
           done
           exit "${failed:-0}"

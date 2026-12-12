@@ -121,6 +121,22 @@ it('publishes to the project with the standard transport headers', async () => {
   expect(headers.has('idempotency-key')).toBe(false)
 })
 
+it('updates with replaceFiles so the revision holds only the files sent', async () => {
+  const { client, fetch } = setup()
+  const input = { ifRev: 'rev-1', entry, files: [file], replaceFiles: true }
+  fetch.mockResolvedValueOnce(Response.json(receipt))
+
+  expectTypeOf(input).toExtend<BarkifactUpdateInput>()
+  expectTypeOf<BarkifactUpdateInput['replaceFiles']>().toEqualTypeOf<boolean | undefined>()
+  expectTypeOf<{ ifRev: string; replaceFiles: 'true' }>().not.toExtend<BarkifactUpdateInput>()
+
+  await expect(client.barkifacts.update(id, input)).resolves.toEqual(receipt)
+  expect(fetch).toHaveBeenCalledWith(
+    `${endpoint}?dataset=production`,
+    expect.objectContaining({ method: 'PUT', body: JSON.stringify(input) }),
+  )
+})
+
 it('updates with ifRev and sends a map of file changes unchanged', async () => {
   const { client, fetch } = setup()
   const input = {

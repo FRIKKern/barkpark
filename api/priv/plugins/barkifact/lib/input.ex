@@ -26,8 +26,7 @@ defmodule Barkpark.Plugins.Barkifact.Input do
          :ok <- validate_text([content, params["title"], params["files"]]),
          {:ok, title} <- title(params, previous.title),
          :ok <- validate_metadata(content, params, is_nil(previous.id)),
-         {:ok, files} <-
-           merge_files(params, additional_files(previous.content), previous.id != nil),
+         {:ok, files} <- merge_files(params, kept_files(params, previous), previous.id != nil),
          files = Files.apply_inline_budget([index | files]),
          :ok <- Files.check_version(files) do
       {:ok, title, content |> Map.delete("entry") |> Map.put("files", files)}
@@ -52,6 +51,11 @@ defmodule Barkpark.Plugins.Barkifact.Input do
   def additional_files(content) do
     Enum.reject(content["files"] || [], &(&1["path"] == "index.html"))
   end
+
+  # `replaceFiles: true` makes the version hold exactly the files sent, as
+  # `bp barkifact publish --dir` does so the page mirrors the folder.
+  defp kept_files(%{"replaceFiles" => true}, _previous), do: []
+  defp kept_files(_params, previous), do: additional_files(previous.content)
 
   def file_metadata(file), do: Map.drop(file, ["text", "assetRef"])
 
@@ -143,6 +147,9 @@ defmodule Barkpark.Plugins.Barkifact.Input do
         &(is_nil(content[&1]) or is_binary(content[&1]))
       ) ->
         invalid("description, icon, and typeRef must be strings")
+
+      not is_boolean(Map.get(supplied, "replaceFiles", false)) ->
+        invalid("replaceFiles must be true or false")
 
       validate_capabilities? and not valid_capabilities?(content["capabilities"]) ->
         invalid("capabilities must be an object or a list of declared names")

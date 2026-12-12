@@ -656,6 +656,10 @@ defmodule Barkpark.Content do
   def list_revisions(doc_id, type, dataset, opts \\ []),
     do: Revisions.list_revisions(doc_id, type, dataset, opts)
 
+  @doc "Revisions after the one that captured `rev`, oldest first. See `Content.Revisions.revisions_since/5`."
+  def revisions_since(doc_id, type, dataset, rev, opts \\ []),
+    do: Revisions.revisions_since(doc_id, type, dataset, rev, opts)
+
   @doc "Get a single revision by ID, scoped to a dataset and (optionally) workspace/project."
   def get_revision(id, dataset, opts \\ []), do: Revisions.get_revision(id, dataset, opts)
 

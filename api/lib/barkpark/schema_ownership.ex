@@ -43,13 +43,13 @@ defmodule Barkpark.SchemaOwnership do
   @epic_fleet {:capability, :epic_fleet}
 
   @core_tables ~w(
-    access_grants api_tokens audit_events audit_export_sinks authoring_exemptions
+    access_grants api_tokens app_pairings audit_events audit_export_sinks authoring_exemptions
     codelist_value_translations codelist_values codelists
     collapsed_schema_definitions_backup content_edges data_keys datasets document_popularity
-    document_view_days documents ecosystem_panel_snapshots
+    document_view_days documents ecosystem_panel_snapshots event_log_identity
     idempotency_keys login_tickets media_delete_operations_v1 media_files
     media_object_reservations_v1 mutation_events oban_jobs oban_peers
-    oidc_connections org_domains organizations paper_access_log paper_events
+    oidc_connections operator_token_ids org_domains organizations paper_access_log paper_events
     plugin_doc_state plugin_settings plugin_settings_audit preview_links preview_token_jti projects
     pulse_counters pulse_events pulse_meters revisions role_permissions roles
     saml_assertion_replays saml_connections scheduled_publishes schema_definitions schema_migrations

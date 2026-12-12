@@ -3,16 +3,22 @@
 //   no Cloud session          → LoginScreen (device flow)
 //   session, no active server → ConnectScreen (fleet cascade + paste)
 //   connected                 → Tasks · Chat · Papers tabs
+//   pairing (either of the last two) → PairScreen, over whatever was showing
+//
+// Pairing with a code from Studio (src/pairing) sits beside the Cloud token
+// path, not in place of it: Cloud still connects first, and pairing is
+// offered where a Barkpark needs a token (ConnectScreen) and, once connected,
+// as a line above the tab bar until the token stored is a paired one.
 //
 // The persisted config (MMKV) is the single source of truth; every
 // transition writes it first, then mirrors it into React state — reopening
 // the app lands exactly where the user left off (last-location memory).
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { StyleSheet, Text, View } from 'react-native'
+import { Pressable, StyleSheet, Text, View } from 'react-native'
 import { StatusBar } from 'expo-status-bar'
 
 import type { ConnectTarget } from './src/cascade/fleetPick'
-import type { StoredConfig } from './src/cascade/knownServers'
+import { normalizeServerUrl, type StoredConfig } from './src/cascade/knownServers'
 import { connectionFromConfig } from './src/api/instance'
 import {
   clearConfig,
@@ -27,6 +33,7 @@ import { pushNotice, usePushRegistration } from './src/push'
 import { ChatScreen } from './src/screens/ChatScreen'
 import { ConnectScreen } from './src/screens/ConnectScreen'
 import { LoginScreen, type CloudSession } from './src/screens/LoginScreen'
+import { PairScreen } from './src/screens/PairScreen'
 import { PapersScreen } from './src/screens/PapersScreen'
 import { TasksScreen } from './src/screens/TasksScreen'
 import { TabBar, type TabKey } from './src/ui/TabBar'
@@ -38,6 +45,7 @@ export default function App() {
   const theme = useTheme()
   const [config, setConfig] = useState<StoredConfig>(() => loadConfig())
   const [tab, setTab] = useState<TabKey>('tasks')
+  const [pairing, setPairing] = useState<{ server: string; name: string } | undefined>(undefined)
 
   const onLoggedIn = useCallback((session: CloudSession) => {
     setConfig(saveCloudSession({ url: session.url, token: session.token, teamId: session.teamId }))
@@ -54,6 +62,29 @@ export default function App() {
         dataset: 'production',
       }),
     )
+  }, [])
+
+  // A paired token replaces whatever token the active server had. The
+  // remembered entry keeps its name, instance id and team; the token itself
+  // goes through appConfig into the SecretStore (Keychain / Keystore).
+  const onPaired = useCallback((target: { server: string; name: string }, token: string) => {
+    const prev = loadConfig()
+    const known = (prev.knownServers ?? []).find(
+      (e) => normalizeServerUrl(e.server) === normalizeServerUrl(target.server),
+    )
+    setConfig(
+      rememberAndSave(
+        {
+          ...known,
+          server: target.server,
+          token,
+          name: known?.name || target.name,
+          dataset: known?.dataset || 'production',
+        },
+        { paired: true },
+      ),
+    )
+    setPairing(undefined)
   }, [])
 
   const onSignOut = useCallback(() => {
@@ -128,10 +159,21 @@ export default function App() {
   const pushLine = pushNotice(usePushRegistration(cloudSession))
 
   let body
-  if (!hasCloudSession(config)) {
+  if (pairing !== undefined && hasCloudSession(config)) {
+    body = (
+      <PairScreen
+        server={pairing.server}
+        name={pairing.name}
+        onPaired={(token) => onPaired(pairing, token)}
+        onCancel={() => setPairing(undefined)}
+      />
+    )
+  } else if (!hasCloudSession(config)) {
     body = <LoginScreen onLoggedIn={onLoggedIn} />
   } else if (!hasActiveServer(config) || connection === undefined) {
-    body = <ConnectScreen config={config} onConnected={onConnected} onSignOut={onSignOut} />
+    body = (
+      <ConnectScreen config={config} onConnected={onConnected} onSignOut={onSignOut} onPair={setPairing} />
+    )
   } else {
     body = (
       <View style={styles.shell}>
@@ -140,6 +182,18 @@ export default function App() {
           {tab === 'chat' && <ChatScreen connection={connection} claim={config} />}
           {tab === 'papers' && <PapersScreen connection={connection} />}
         </View>
+        {config.paired !== true && (
+          <Pressable
+            accessibilityRole="button"
+            onPress={() =>
+              setPairing({ server: connection.projectUrl, name: config.knownServers?.[0]?.name ?? '' })
+            }
+          >
+            <Text style={[styles.pairLine, { color: theme.accent, borderTopColor: theme.border }]}>
+              Pair this phone with a code from Studio
+            </Text>
+          </Pressable>
+        )}
         {pushLine !== undefined && (
           <Text style={[styles.pushNotice, { color: theme.textMuted, borderTopColor: theme.border }]}>
             {pushLine}
@@ -162,6 +216,14 @@ const styles = StyleSheet.create({
   root: { flex: 1 },
   shell: { flex: 1 },
   content: { flex: 1 },
+  pairLine: {
+    ...scale.xs,
+    borderTopWidth: 1,
+    paddingHorizontal: 16,
+    paddingVertical: 6,
+    textAlign: 'center',
+    textDecorationLine: 'underline',
+  },
   pushNotice: {
     ...scale.xs,
     borderTopWidth: 1,

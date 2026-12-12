@@ -2804,6 +2804,9 @@ ACK_EX=(--expect-unrendered "Dispatch (changed-path sets)"
         # commits and never on a PR head; its row lands with the workflow and the
         # frozen fixture pair predates it.
         --expect-unrendered "Core without owned tables (differential, two suite runs)"
+        # 2026-12-11 (#36526): the same workflow's plugins-off suite, split
+        # into its own job; same triggers, same reason.
+        --expect-unrendered "Core suite with plugins off (tagged plugin tests excluded)"
         # api-image.yml (owner ruling #60, 2026-10-03): push-to-main on VERSION and
         # workflow_dispatch only, so its four job names render on release commits on
         # main and never on a PR head; the rows land with the workflow and the frozen

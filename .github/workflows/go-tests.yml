@@ -295,6 +295,12 @@ on:
       # A kind added there is a kind the prebuilt guard will meet, so the edit
       # that adds it must dispatch the Go job (ssw9-bl-node-prebuilt).
       - "cloud/lib/barkpark_cloud/registry/site.ex"
+      # Barkifact sandbox: internal/caddyfile/sandbox_test.go reads the frame
+      # policy's sandbox flags from frame_policy.ex and checks the hand-paste
+      # reference block against the renderer, so an edit to either must
+      # dispatch the Go job (#36587).
+      - "api/priv/plugins/barkifact/lib/frame_policy.ex"
+      - "deploy/caddy/barkifact-sandbox.caddy"
       # Onramp corpus: internal/cli/movement_doctrine_test.go reads all ten of
       # these docs from DISK and asserts each carries the movement doctrine
       # verbatim; onramp_cmd_test.go additionally pins the ZED.md json stanza and

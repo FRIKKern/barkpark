@@ -4,7 +4,7 @@
 # so we do NOT ignore the directory wholesale. Git can't re-include a file once
 # its parent dir is excluded, so instead we ignore everything inside bin/ and
 # then negate the two scripts we track. Compiled binaries dropped into bin/
-# (e.g. by `air`) stay ignored by the wildcard.
+# stay ignored by the wildcard.
 bin/*
 !bin/barkpark
 !bin/barkpark-pg
@@ -22,8 +22,11 @@ vendor/
 # bp CLI release binaries (cross-compile artifacts — `make cli-release`)
 dist/
 
-# Air (hot reload)
+# scripts/dev/watch.sh build output
 tmp/
+
+# omx agent scratch (worktrees, experiment state); never committed
+.omx/
 
 # Data
 data.json

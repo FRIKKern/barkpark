@@ -396,6 +396,7 @@ on:
       - "scripts/main-red-breaker.sh"
       - "scripts/main-red-breaker.test.sh"
       - "scripts/main-red-breaker.runner-local.json"
+      - "scripts/lib/main-red-breaker-stepsig.sh"
       - "scripts/breaker-capture.sh"
       - "scripts/stale-tree-regression-check.sh"
       - "scripts/stale-tree-ci-wiring.test.sh"
@@ -451,6 +452,7 @@ on:
       - "scripts/breaker-measure-precondition.test.sh"
       - "scripts/ci-measure.sh"
       - "scripts/main-red-breaker.sh"
+      - "scripts/lib/main-red-breaker-stepsig.sh"
       - "scripts/deploy-reliability-exit-run.sh"
       - "scripts/deploy-reliability-exit-run.test.sh"
       - "internal/cloudclient/client.go"
@@ -742,6 +744,10 @@ on:
       - "scripts/regen.mjs"
       - "scripts/regen.test.mjs"
       - "scripts/reach.mjs"
+      # The suite runs barkdown-parity.yml's dispatcher over every file the
+      # editor sync reads or writes (#36468), so both are inputs.
+      - ".github/workflows/barkdown-parity.yml"
+      - "api/assets/paper-editor/scripts/sync-barkpark.mjs"
       # CP-OPS ARMS (task-2ea65cb8f1c71a2a). `tooling-harnesses` runs
       # scripts/cp-ops.test.sh: cp-ops.yml's choice list vs the script's arms,
       # and every arm's ssh argv vs the golden. cp-ops.yml is workflow_dispatch
@@ -1182,6 +1188,7 @@ on:
       - "scripts/main-red-breaker.sh"
       - "scripts/main-red-breaker.test.sh"
       - "scripts/main-red-breaker.runner-local.json"
+      - "scripts/lib/main-red-breaker-stepsig.sh"
       - "scripts/breaker-capture.sh"
       - "scripts/stale-tree-regression-check.sh"
       - "scripts/stale-tree-ci-wiring.test.sh"
@@ -1251,6 +1258,7 @@ on:
       - "scripts/breaker-measure-precondition.test.sh"
       - "scripts/ci-measure.sh"
       - "scripts/main-red-breaker.sh"
+      - "scripts/lib/main-red-breaker-stepsig.sh"
       - "scripts/deploy-reliability-exit-run.sh"
       - "scripts/deploy-reliability-exit-run.test.sh"
       - "internal/cloudclient/client.go"
@@ -1481,6 +1489,10 @@ on:
       - "scripts/regen.mjs"
       - "scripts/regen.test.mjs"
       - "scripts/reach.mjs"
+      # The suite runs barkdown-parity.yml's dispatcher over every file the
+      # editor sync reads or writes (#36468), so both are inputs.
+      - ".github/workflows/barkdown-parity.yml"
+      - "api/assets/paper-editor/scripts/sync-barkpark.mjs"
       # CP-OPS ARMS (task-2ea65cb8f1c71a2a). `tooling-harnesses` runs
       # scripts/cp-ops.test.sh: cp-ops.yml's choice list vs the script's arms,
       # and every arm's ssh argv vs the golden. cp-ops.yml is workflow_dispatch
@@ -1670,7 +1682,7 @@ jobs:
     # a row here (a harness that would never fire) reds, and so does a row here
     # that names a path the workflow does not even trigger on.
     name: Dispatch (shell-harness paths)
-    runs-on: ${{ vars.BARKPARK_LINUX_RUNNER == 'colima' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted","linux","ARM64","studio-linux"]') || 'ubuntu-latest' }}
+    runs-on: ${{ vars.BARKPARK_NIGHT_RUNNER == 'bp-night' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted","bp-night"]') || vars.BARKPARK_LINUX_RUNNER == 'colima' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted","linux","ARM64","studio-linux"]') || 'ubuntu-latest' }}
     timeout-minutes: 10
     outputs:
       # THE TWO OUTPUTS THE COLLAPSE ADDED. `matrix` is the leg list the
@@ -1891,6 +1903,13 @@ jobs:
       # old shape: 53 independent jobs never cancelled one another, and a
       # cancelled harness reports nothing and reads as "did not run".
       fail-fast: false
+      # At most 6 legs hold a hosted runner at once (gh-36565). A broad diff
+      # selects all ~53 legs, and on 2026-12-11 eight runs started 57 jobs each,
+      # taking runners that other repos' jobs were queued for. Most legs finish
+      # in 1-5 minutes, so packing that day's 39 runs into 6 slots added at most
+      # 1.2 minutes to a run. The cap holds legs back and cancels nothing, so
+      # every selected leg still renders its name.
+      max-parallel: 6
       matrix:
         leg: ${{ fromJSON(needs.changes.outputs.matrix) }}
     runs-on: ubuntu-latest

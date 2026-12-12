@@ -23,7 +23,7 @@ defmodule Barkpark.Audit do
   """
   import Ecto.Query, warn: false
 
-  alias Barkpark.Repo
+  alias Barkpark.{ProcessQueue, Repo}
   alias Barkpark.Audit.{Chain, Event}
 
   # Advisory-lock key prefix, folded into the hash so audit-chain locks never
@@ -153,7 +153,7 @@ defmodule Barkpark.Audit do
       :nested
     else
       Process.put(@deferred_key, [])
-      Process.delete(@flushed_key)
+      ProcessQueue.drop(@flushed_key)
       :owner
     end
   end
@@ -179,7 +179,11 @@ defmodule Barkpark.Audit do
         rows -> append_batch!(rows)
       end
 
-    Process.put(@flushed_key, events)
+    # Held until `finish_deferred/1`, after the commit and the batch's
+    # post-commit hooks. A `ProcessQueue` keeps them out of the process
+    # dictionary meanwhile (gh-36594).
+    ProcessQueue.drop(@flushed_key)
+    Enum.each(events, &ProcessQueue.push(@flushed_key, &1))
     events
   end
 
@@ -191,7 +195,7 @@ defmodule Barkpark.Audit do
   @spec finish_deferred(:committed | :rolled_back) :: :ok
   def finish_deferred(outcome) do
     Process.delete(@deferred_key)
-    events = Process.delete(@flushed_key) || []
+    events = ProcessQueue.take(@flushed_key)
 
     if outcome == :committed and events != [] do
       Repo.after_commit(fn ->

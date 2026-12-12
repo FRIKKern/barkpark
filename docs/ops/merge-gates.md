@@ -385,7 +385,10 @@ push-to-main run.
 rows for Paper editor source, bundle or PortableDoc changes and edits to the
 workflow itself. The rows run the committed bundle, so the job first runs
 `npm run sync:barkpark:check`: an editor source change without a rebuilt
-bundle turns the gate red (#36457).
+bundle turns the gate red (#36457). The dispatcher also selects every other
+file that check reads or writes, such as `api/assets/paper-surface/**`, so a
+surface-only change cannot skip it (#36468). `scripts/derived-files.test.mjs`
+fails when the two lists drift apart.
 
 **The dispatcher pays for it.** Every PR starts the workflow, so it must be cheap
 and must never publish a silent `false`: two exits, no third — FAIL on an
