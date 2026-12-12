@@ -56,28 +56,11 @@ defmodule Barkpark.PluginRemovalBootTest do
   @moduletag timeout: 900_000
 
   # The step's matrix (plan-v2 step 2.2): removed alone, each leaves nothing.
-  @clean ~w(barkifact ecosystem_panel forms frt grip media scaffy tickets)
+  @clean ~w(barkifact bulldocs ecosystem_panel forms frt github grip indx media onixedit pulse quiz scaffy tickets)
 
-  # What the rest leave today. The cuts in steps 2.2a-2.2c shrink this list.
-  # Measured at origin/main f87f84a62 (2026-12-11).
+  # What the rest leave today, measured after the cuts of steps 2.2a-2.2c
+  # (2026-12-12). It may only shrink.
   @known_leftovers %{
-    # The Paperflow and workspace paper routes are wired by hand (step 2.2a).
-    "bulldocs" => [
-      {"route", "GET /v1/paperflow/intents"},
-      {"route", "GET /w/:workspace_slug/p/:project_slug/d/:dataset/papers/:slug/source"},
-      {"route", "GET /w/:workspace_slug/p/:project_slug/papers/:slug"},
-      {"route", "GET /w/:workspace_slug/p/:project_slug/papers/:slug/email"},
-      {"route", "GET /w/:workspace_slug/p/:project_slug/papers/:slug/source"},
-      {"route", "POST /v1/paperflow/intents/:id/processed"},
-      {"route", "POST /v1/paperflow/papers"},
-      {"route", "POST /v1/paperflow/papers/:slug/ops"}
-    ],
-    # Queues configured in config.exs, not by the plugin (step 2.2c).
-    "github" => [{"queue", "github_mirror"}],
-    "onixedit" => [{"queue", "bokbasen"}],
-    # Sockets wired into endpoint.ex by hand (step 2.2b).
-    "pulse" => [{"socket", "/v1/plugins/pulse/socket"}],
-    "quiz" => [{"socket", "/quiz"}],
     # The Sheets session runtime is a static child of application.ex.
     "sheets" => [
       {"process", "Barkpark.Plugins.Sheets.Session.ReplayRing"},
@@ -85,11 +68,8 @@ defmodule Barkpark.PluginRemovalBootTest do
       {"process", "Barkpark.Plugins.Sheets.SessionSupervisor"},
       {"process", "Barkpark.Plugins.Sheets.Supervisor"}
     ],
-    # Queues in config.exs, and the /v1/graph routes core serves through the
-    # Tasks controller.
+    # The /v1/graph routes core serves through the Tasks controller.
     "tasks" => [
-      {"queue", "tasks_compact"},
-      {"queue", "tasks_ttl"},
       {"route", "GET /v1/graph"},
       {"route", "GET /v1/graph/:id"},
       {"route", "GET /v1/graph/:id/tasks"},
@@ -97,9 +77,6 @@ defmodule Barkpark.PluginRemovalBootTest do
       {"route", "GET /v1/graph/orphans"}
     ]
   }
-
-  # Queues named after a word other than the plugin's own.
-  @queue_aliases %{"onixedit" => ["bokbasen"]}
 
   @snapshot_keys [{Barkpark.Plugins.Registry, :snapshot}]
 
@@ -227,8 +204,10 @@ defmodule Barkpark.PluginRemovalBootTest do
 
   # ── What of a plugin is there ─────────────────────────────────────────
 
-  # Compiled in, so read once: routes and sockets with their owners, and the
-  # modules each plugin's own callbacks name.
+  # Compiled in, so read once: routes with their owners, and the modules each
+  # plugin's own callbacks name. Sockets are not here: plugin sockets are
+  # mounted per boot (`BarkparkWeb.Endpoint.PluginSockets`), so `sockets/2`
+  # reads `__sockets__/0` at each boot.
   defp static_surface(plugins) do
     names = Enum.map(plugins, & &1.name)
     spec_owners = CoreBoundary.route_spec_owners()
@@ -252,11 +231,6 @@ defmodule Barkpark.PluginRemovalBootTest do
         }
       end
 
-    sockets =
-      for {path, mod, _} <- BarkparkWeb.Endpoint.__sockets__(),
-          owner = CoreBoundary.module_owner(mod) || CoreBoundary.path_owner(path, names),
-          do: %{owner: owner, text: path}
-
     declared = Map.new(plugins, &{&1.name, declared_modules(&1.module)})
 
     queues =
@@ -264,7 +238,7 @@ defmodule Barkpark.PluginRemovalBootTest do
         {p.name, call(p.module, :oban_queues, []) |> Enum.map(&queue_name/1) |> MapSet.new()}
       end)
 
-    %{routes: routes, sockets: sockets, declared: declared, queues: queues, names: names}
+    %{routes: routes, declared: declared, queues: queues, names: names}
   end
 
   defp route_target(%{metadata: %{phoenix_live_view: {mod, _, _, _}}}), do: mod
@@ -332,7 +306,7 @@ defmodule Barkpark.PluginRemovalBootTest do
     Enum.sort(
       registered(p) ++
         routes(p, static) ++
-        Enum.map(Enum.filter(static.sockets, &(&1.owner == p.name)), &{"socket", &1.text}) ++
+        sockets(p, static) ++
         processes(p, static) ++ cron(p, static) ++ queues(p, static) ++ tabs(p, static)
     )
   end
@@ -363,6 +337,14 @@ defmodule Barkpark.PluginRemovalBootTest do
     true
   rescue
     Phoenix.Router.NoRouteError -> false
+  end
+
+  defp sockets(p, static) do
+    for {path, mod, _} <- BarkparkWeb.Endpoint.__sockets__(),
+        (CoreBoundary.module_owner(mod) || CoreBoundary.path_owner(path, static.names)) ==
+          p.name,
+        uniq: true,
+        do: {"socket", path}
   end
 
   defp processes(p, static) do
@@ -439,7 +421,6 @@ defmodule Barkpark.PluginRemovalBootTest do
   # A queue is the plugin's when its own `oban_queues/0` names it, or when its
   # name is the plugin's word (`github`, `github_mirror`).
   defp queues(p, static) do
-    words = [p.name | Map.get(@queue_aliases, p.name, [])]
     declared = static.queues[p.name]
 
     queues =
@@ -451,7 +432,7 @@ defmodule Barkpark.PluginRemovalBootTest do
     for {queue, _} <- queues,
         q = Atom.to_string(queue),
         MapSet.member?(declared, queue) or
-          Enum.any?(words, &(q == &1 or String.starts_with?(q, &1 <> "_"))) do
+          (q == p.name or String.starts_with?(q, p.name <> "_")) do
       {"queue", q}
     end
   end

@@ -191,6 +191,18 @@ defmodule Barkpark.CoreBoundaryTest do
              ]
     end
 
+    test "a socket the plugin declares in sockets/0 is no row" do
+      sockets = [
+        {"/quiz", QuizSocket, []},
+        {"/v1/plugins/pulse/socket", PulseSocket, []}
+      ]
+
+      declared = MapSet.new([{"/quiz", QuizSocket}])
+      rows = CoreBoundary.socket_rows(sockets, ["quiz", "pulse"], fn _ -> nil end, declared)
+
+      assert Map.keys(rows) == [{"socket", "pulse", "/v1/plugins/pulse/socket"}]
+    end
+
     test "nothing to check fails instead of passing" do
       assert_raise ArgumentError, ~r/no edges/, fn -> CoreBoundary.parse_dot("digraph {}\n") end
 

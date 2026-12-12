@@ -230,9 +230,14 @@ defmodule Barkpark.CoreBoundary do
   defp route_target(%{metadata: %{phoenix_live_view: {mod, _, _, _}}}), do: mod
   defp route_target(%{plug: plug}), do: plug
 
-  @doc "Endpoint sockets whose module or path belongs to a plugin."
-  def socket_rows(sockets, names, mod_owner \\ &module_owner/1) do
+  @doc """
+  Endpoint sockets whose module or path belongs to a plugin. A socket a plugin
+  declares in its own `sockets/0` (in `declared`, as `{path, module}`) is
+  mounted through that callback, not by hand, so it is no row.
+  """
+  def socket_rows(sockets, names, mod_owner \\ &module_owner/1, declared \\ MapSet.new()) do
     for {path, mod, _opts} <- sockets,
+        not MapSet.member?(declared, {path, mod}),
         owner = mod_owner.(mod) || path_owner(path, names),
         into: %{} do
       {{"socket", owner, path}, [inspect(mod)]}
@@ -262,7 +267,18 @@ defmodule Barkpark.CoreBoundary do
     |> Map.merge(
       route_rows(BarkparkWeb.Router.__routes__(), spec_owners, names, &module_owner/1, private_of)
     )
-    |> Map.merge(socket_rows(BarkparkWeb.Endpoint.__sockets__(), names))
+    |> Map.merge(
+      socket_rows(BarkparkWeb.Endpoint.__sockets__(), names, &module_owner/1, declared_sockets())
+    )
+  end
+
+  @doc "Every `{path, socket}` a plugin's own `sockets/0` declares."
+  def declared_sockets do
+    for %{module: mod} <- plugins(),
+        Code.ensure_loaded?(mod) and function_exported?(mod, :sockets, 0),
+        {path, socket, _opts} <- mod.sockets(),
+        into: MapSet.new(),
+        do: {path, socket}
   end
 
   defp edge_text({a, b, label}), do: "#{a} -> #{b} (#{label})"
