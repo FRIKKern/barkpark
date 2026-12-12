@@ -6,8 +6,9 @@
 # through the image's bin/admin-token into that file, as root in the container
 # with the file's directory mounted, that a fresh box and a box with the file
 # do not call it, and that a failed mint does not stop the run. Then the
-# operator list block (below): a fresh box lists the setup token's id, and no
-# token id is ever printed.
+# operator list block (below): a fresh box lists the setup token's id, also on
+# the re-run of a first install that stopped before the list step, and no token
+# id is ever printed.
 set -uo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
@@ -136,7 +137,7 @@ oprun() {
   env PATH="$TMP/opbin:$PATH" SUDO_LOG="$TMP/sudo.log" SQL_LOG="$TMP/sql.log" SED_LOG="$TMP/sed.log" ROWS="$rows" \
     WANT_HASH="$HASH" FIX_ID="$ID" FIX_OTHER="$OTHER" \
     APP_DIR="$TMP/opapp" DB_NAME=barkpark_prod ADMIN_TOKEN_FILE="$TMP/opetc/admin-token" \
-    FRESH_ENV="$fresh" SEED_ID="$seed_id" "$@" \
+    FRESH_ENV="$fresh" ENV_FRESH_MARK="$TMP/opapp/.env.installing" SEED_ID="$seed_id" "$@" \
     bash -c 'set -euo pipefail; ADMIN_TOKEN_ID="$SEED_ID"; . "$1"; . "$2"; . "$3"; echo "STATE=$OPERATOR_LIST"' \
     _ "$TMP/mask.sh" "$TMP/resolve.sh" "$TMP/list.sh" 2>&1
 }
@@ -202,6 +203,55 @@ fresh_env; echo 'BARKPARK_OPERATOR_FAIL_CLOSED=1' >> "$TMP/opapp/.env"
 out="$(oprun 1 none "$ID" BARKPARK_SEED_ADMIN_TOKEN="$TOKEN")"; rc=$?
 check "the seed's id goes on the list, as before" '[ "$rc" -eq 0 ] && [ "$(ids_line)" = "BARKPARK_OPERATOR_TOKEN_IDS=$ID" ] && grep -q "^STATE=set " <<<"$out"'
 check "and the run does not claim the list is unset" '! grep -q "stays unset" <<<"$out" && ! grep -q "$ID" <<<"$out"'
+
+echo "first install stopped between the .env write and the list step:"
+# deploy.sh's .env block, sliced out too. A first run writes the .env and then
+# stops (a failed seed ends the run under set -e); the re-run sees the .env and
+# must still set the list, as the fresh box it is. A .env without the marker
+# (a box installed earlier) is untouched, as before.
+awk '/^FRESH_ENV=""$/{on=1} on{print} on && /^fi$/{exit}' "$ROOT/deploy.sh" > "$TMP/env.sh"
+grep -q 'Generating .env' "$TMP/env.sh" || { echo "FATAL: .env block not found in deploy.sh"; exit 1; }
+# The .env block's `sed -i EXPR FILE` is GNU sed; this shim runs it on BSD sed too.
+mkdir -p "$TMP/envbin"
+printf '#!/usr/bin/env bash\nif [ "$1" = -i ]; then "%s" "$2" "$3" > "$3.new" && cat "$3.new" > "$3" && rm -f "$3.new"; else exec "%s" "$@"; fi\n' "$REAL_SED" "$REAL_SED" > "$TMP/envbin/sed"
+chmod +x "$TMP/envbin/sed"
+# envrun ROWS ADMIN_TOKEN_ID STOP [extra env...] — the .env block on $TMP/opapp,
+# then, unless STOP is set, the list block; STOP ends the run with a failure.
+envrun() {
+  local rows="$1" seed_id="$2" stop="$3"; shift 3
+  : > "$TMP/sudo.log"; : > "$TMP/sql.log"; : > "$TMP/sed.log"
+  env PATH="$TMP/envbin:$TMP/opbin:$PATH" SUDO_LOG="$TMP/sudo.log" SQL_LOG="$TMP/sql.log" SED_LOG="$TMP/sed.log" ROWS="$rows" \
+    WANT_HASH="$HASH" FIX_ID="$ID" FIX_OTHER="$OTHER" \
+    APP_DIR="$TMP/opapp" DB_NAME=barkpark_prod DB_USER=barkpark DB_PASS=synthetic-db-pass DOMAIN=example.test PHX_SCHEME=https APP_PORT=4000 \
+    ADMIN_TOKEN_FILE="$TMP/opetc/admin-token" SEED_ID="$seed_id" STOP="$stop" "$@" \
+    bash -c 'set -euo pipefail; . "$1"; [ -z "$STOP" ] || { echo "seed failed"; exit 1; }; ADMIN_TOKEN_ID="$SEED_ID"; . "$2"; . "$3"; . "$4"; echo "STATE=$OPERATOR_LIST"' \
+    _ "$TMP/env.sh" "$TMP/mask.sh" "$TMP/resolve.sh" "$TMP/list.sh" < /dev/null 2>&1
+}
+rm -rf "${TMP:?}/opapp" "${TMP:?}/opetc"; mkdir -p "$TMP/opapp"
+out="$(envrun one "" 1 BARKPARK_SEED_ADMIN_TOKEN="$TOKEN")"; rc=$?
+check "the first run fails after writing the .env" '[ "$rc" -ne 0 ] && grep -q "^DATABASE_URL=" "$TMP/opapp/.env" && [ -z "$(ids_line)" ]'
+check "it leaves the fresh-install marker" '[ -e "$TMP/opapp/.env.installing" ]'
+# The re-run: the seed keeps the admin token it installed, so it prints no id.
+out="$(envrun one "" "" BARKPARK_SEED_ADMIN_TOKEN="$TOKEN")"; rc=$?
+check "the re-run keeps the .env's secrets and finishes the install" '[ "$rc" -eq 0 ] && grep -q "first install that stopped early" <<<"$out" && grep -q "keeping secrets" <<<"$out"'
+check "the re-run lists exactly the setup token's id" '[ "$(ids_line)" = "BARKPARK_OPERATOR_TOKEN_IDS=$ID" ] && grep -q "^STATE=set " <<<"$out"'
+check "the re-run resolves it by hash, read-only" 'grep -q "default_transaction_read_only=on" "$TMP/sudo.log" && grep -q "^BEGIN READ ONLY;$" "$TMP/sql.log"'
+check "the re-run prints no id and no token" '! grep -q "$ID\|$TOKEN" <<<"$out" && ! grep -q "$ID\|$TOKEN" "$TMP/sed.log"'
+check "the list step removes the marker" '[ ! -e "$TMP/opapp/.env.installing" ]'
+cp "$TMP/opapp/.env" "$TMP/env.armed"
+out="$(envrun one "" "" BARKPARK_SEED_ADMIN_TOKEN="$TOKEN")"; rc=$?
+check "a later re-run is an installed box's re-run" '[ "$rc" -eq 0 ] && ! grep -q "first install that stopped early" <<<"$out" && ! grep -q PGOPTIONS "$TMP/sudo.log" && [ "$(ids_line)" = "BARKPARK_OPERATOR_TOKEN_IDS=$ID" ]'
+
+echo "a first install that runs through:"
+rm -rf "${TMP:?}/opapp" "${TMP:?}/opetc"; mkdir -p "$TMP/opapp"
+out="$(envrun one "$ID" "" BARKPARK_SEED_ADMIN_TOKEN="$TOKEN")"; rc=$?
+check "it sets the list and leaves no marker" '[ "$rc" -eq 0 ] && [ "$(ids_line)" = "BARKPARK_OPERATOR_TOKEN_IDS=$ID" ] && [ ! -e "$TMP/opapp/.env.installing" ]'
+
+echo "an old .env without the marker:"
+fresh_env; cp "$TMP/opapp/.env" "$TMP/env.before"
+out="$(envrun one "$ID" "" BARKPARK_SEED_ADMIN_TOKEN="$TOKEN")"; rc=$?
+check "an unarmed box keeps its .env byte for byte" '[ "$rc" -eq 0 ] && cmp -s "$TMP/env.before" "$TMP/opapp/.env" && grep -q "^STATE=$" <<<"$out"'
+check "it is not treated as fresh and the lookup does not run" '! grep -q "first install that stopped early" <<<"$out" && ! grep -q PGOPTIONS "$TMP/sudo.log" && [ ! -e "$TMP/opapp/.env.installing" ]'
 
 echo "bp_mask_ids:"
 masked="$(printf 'Admin token id: %s\n  To give this token platform operator access, add the id to\n  BARKPARK_OPERATOR_TOKEN_IDS and restart.\nSeeded welcome paper\n' "$ID" | bash -c '. "$1"; bp_mask_ids' _ "$TMP/mask.sh")"

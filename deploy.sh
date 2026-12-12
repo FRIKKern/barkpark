@@ -323,9 +323,15 @@ barkpark_image || { echo "!! Image: no server image to run; see the lines above"
 
 # ── 4. Environment ──────────────────────────────────────────────────────────
 mkdir -p "$APP_DIR"
+# ENV_FRESH_MARK sits next to a .env this installer wrote until the operator
+# list step below has run. A first install that stops in between (a failed
+# seed, say) leaves it, so the re-run still treats the box as fresh and sets
+# the list. A .env without it (a box installed earlier) is handled as before.
 FRESH_ENV=""
+ENV_FRESH_MARK="$APP_DIR/.env.installing"
 if [ ! -f "$APP_DIR/.env" ]; then
   FRESH_ENV=1
+  : > "$ENV_FRESH_MARK"
   echo ">> Generating .env..."
   # Cloak, preview, KEK and release-capture HMAC: prod runtime.exs RAISES at
   # boot if any is unset. Each is independent of SECRET_KEY_BASE and of each
@@ -344,6 +350,10 @@ PHX_SCHEME=$PHX_SCHEME
 PORT=$APP_PORT
 ENVEOF
 else
+  if [ -f "$ENV_FRESH_MARK" ]; then
+    FRESH_ENV=1
+    echo "   .env is from a first install that stopped early; finishing it"
+  fi
   echo "   .env exists, keeping secrets"
   # Update DB password for existing installs
   sudo -u postgres psql -c "ALTER USER $DB_USER WITH PASSWORD '$DB_PASS';" 2>/dev/null || true
@@ -611,9 +621,10 @@ if [ -n "$RECOVERY_MINT" ] && [ -z "$ADMIN_TOKEN_ID" ] && [ ! -e "$ADMIN_TOKEN_F
 fi
 ADMIN_TOKEN_ID_FILE="$ADMIN_TOKEN_FILE.id"
 # ── Operator list (BARKPARK_OPERATOR_TOKEN_IDS) ──
-# A FRESH box (this run wrote the .env) starts with the list set to the setup
-# token's id, so a second admin token never reaches the operator routes: the
-# id is resolved on this box by token hash (bp_setup_token_id) and written to
+# A FRESH box (this run wrote the .env, or a first install stopped before this
+# step and left ENV_FRESH_MARK) starts with the list set to the setup token's
+# id, so a second admin token never reaches the operator routes: the id is
+# resolved on this box by token hash (bp_setup_token_id) and written to
 # the .env before the first start. Otherwise (a box installed earlier, or a
 # fresh box whose setup token was not found) this run's admin token id goes on
 # the list only when the list is already armed, as before: armed means
@@ -666,6 +677,8 @@ if [ -n "$_list_id" ]; then
 elif [ -n "$FRESH_ENV" ] && [ -n "${BARKPARK_SEED_ADMIN_TOKEN:-}" ]; then
   echo "!! Operator list: the setup token was not found on this box, so BARKPARK_OPERATOR_TOKEN_IDS stays unset and the server warns at boot." >&2
 fi
+# The list step has run, so the next run is a re-run of an installed box.
+rm -f "$ENV_FRESH_MARK"
 # ── end operator list ──
 
 # ── 6. Systemd service ──────────────────────────────────────────────────────
