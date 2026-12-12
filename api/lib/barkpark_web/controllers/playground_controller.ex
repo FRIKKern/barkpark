@@ -14,7 +14,7 @@ defmodule BarkparkWeb.PlaygroundController do
        NOT empty on first read (charter D47, reconciling
        `/papers/one-shot-onboarding`'s "seeded with the showcase paper");
     4. a freshly-minted, workspace-scoped, NON-admin `ApiToken`
-       (`["read", "write"]` → a `member` membership, never `admin`) via
+       (`["read", "write", "publish"]` → a `member` membership, never `admin`) via
        `Auth.create_token/5` — the visitor's credential for that workspace only.
 
   Returns `201` with `{workspace_slug, project_slug, dataset, token, tier,
@@ -152,7 +152,7 @@ defmodule BarkparkWeb.PlaygroundController do
              raw_token,
              "playground:#{workspace.slug}",
              @production_dataset,
-             ["read", "write"],
+             ["read", "write", "publish"],
              workspace.id,
              actor: admin_token
            ) do

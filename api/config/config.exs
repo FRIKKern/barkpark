@@ -72,6 +72,12 @@ config :logger, :default_formatter,
 # Use Jason for JSON parsing in Phoenix
 config :phoenix, :json_library, Jason
 
+# Request params a debug-level log line shows as [FILTERED]. Phoenix's default
+# is only "password"; a pairing also carries its poll `secret` (the app's
+# start and collect) and the typed `code` (Studio's lookup). Keys match by
+# substring, so `client_secret` and the like are covered too.
+config :phoenix, :filter_parameters, ["password", "secret", "code"]
+
 # Register the JS SDK's vendor Accept header so it resolves to the JSON error
 # format above instead of falling through to ErrorHTML. Mapping it under the
 # "json" extension also makes :mime's reverse extension->type lookup
@@ -772,5 +778,12 @@ config :barkpark, :dataset_bound_admin_reads, :observe
 # read per import, wins. To carry what was withheld, re-import as a listed
 # operator.
 config :barkpark, :import_confinement, :observe
+
+# `publish` is its own token permission (gh-36046). A token minted before
+# this cutover keeps publishing with `write` alone until it passes, with a
+# `publish_permission_deprecated` warning; from then on it needs `publish`.
+# 30 days after the change shipped. Override with
+# BARKPARK_PUBLISH_PERMISSION_CUTOVER (ISO 8601 date or datetime, runtime.exs).
+config :barkpark, :publish_permission_cutover, ~U[2027-01-11 00:00:00Z]
 
 import_config "#{config_env()}.exs"

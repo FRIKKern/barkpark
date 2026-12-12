@@ -323,9 +323,15 @@ barkpark_image || { echo "!! Image: no server image to run; see the lines above"
 
 # ── 4. Environment ──────────────────────────────────────────────────────────
 mkdir -p "$APP_DIR"
+# ENV_FRESH_MARK sits next to a .env this installer wrote until the operator
+# list step below has run. A first install that stops in between (a failed
+# seed, say) leaves it, so the re-run still treats the box as fresh and sets
+# the list. A .env without it (a box installed earlier) is handled as before.
 FRESH_ENV=""
+ENV_FRESH_MARK="$APP_DIR/.env.installing"
 if [ ! -f "$APP_DIR/.env" ]; then
   FRESH_ENV=1
+  : > "$ENV_FRESH_MARK"
   echo ">> Generating .env..."
   # Cloak, preview, KEK and release-capture HMAC: prod runtime.exs RAISES at
   # boot if any is unset. Each is independent of SECRET_KEY_BASE and of each
@@ -344,6 +350,10 @@ PHX_SCHEME=$PHX_SCHEME
 PORT=$APP_PORT
 ENVEOF
 else
+  if [ -f "$ENV_FRESH_MARK" ]; then
+    FRESH_ENV=1
+    echo "   .env is from a first install that stopped early; finishing it"
+  fi
   echo "   .env exists, keeping secrets"
   # Update DB password for existing installs
   sudo -u postgres psql -c "ALTER USER $DB_USER WITH PASSWORD '$DB_PASS';" 2>/dev/null || true
@@ -512,6 +522,37 @@ bp_run() {
   docker run --rm --network host --env-file "$APP_DIR/.env" -v "$MEDIA_DIR:/app/uploads" "${opts[@]}" "$BARKPARK_IMAGE" "$@"
 }
 
+# bp_mask_ids — stdin to stdout with every token id (a UUID) masked, and the
+# seed's "add the id to BARKPARK_OPERATOR_TOKEN_IDS" hint dropped: this
+# installer sets that list itself. GNU sed's -u keeps the stream live over ssh.
+bp_mask_ids() {
+  local u=""
+  sed --version > /dev/null 2>&1 && u=-u
+  sed $u -E \
+    -e '/^  To give this token platform operator access, add the id to$/d' \
+    -e '/^  BARKPARK_OPERATOR_TOKEN_IDS and restart\.$/d' \
+    -e 's/[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}/<id, kept on the box>/g'
+}
+
+# bp_setup_token_id — the api_tokens.id of the setup token
+# (BARKPARK_SEED_ADMIN_TOKEN), resolved on this box by its sha256, the hash
+# ApiToken.hash_token/1 stores. printf is a builtin, so the token is in no argv.
+# One read-only session (the session default AND BEGIN READ ONLY) with
+# statement logging off, so the hash in the SQL text cannot reach the Postgres
+# log. The id goes to stdout for a variable, never to the terminal, and only
+# when exactly one live admin row holds the hash; else it returns 1.
+bp_setup_token_id() {
+  local h out
+  [ -n "${BARKPARK_SEED_ADMIN_TOKEN:-}" ] || return 1
+  h="$(printf '%s' "$BARKPARK_SEED_ADMIN_TOKEN" | sha256sum | cut -d' ' -f1)" || return 1
+  [[ "$h" =~ ^[0-9a-f]{64}$ ]] || return 1
+  out="$(printf "BEGIN READ ONLY;\nSELECT id::text FROM api_tokens WHERE token_hash = '%s' AND revoked_at IS NULL AND (expires_at IS NULL OR expires_at > now()) AND 'admin' = ANY(permissions) LIMIT 2;\nCOMMIT;\n" "$h" \
+    | sudo -u postgres env PGOPTIONS="-c default_transaction_read_only=on -c log_statement=none -c log_min_duration_statement=-1 -c log_min_error_statement=panic" \
+        psql -X -q -A -t -v ON_ERROR_STOP=1 -d "$DB_NAME" 2> /dev/null)" || return 1
+  [[ "$out" =~ ^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$ ]] || return 1
+  printf '%s' "$out"
+}
+
 # Admin token: on the `clean` profile (the default), mint one now so the seed
 # installs it. The `demo` profile, only when asked for by name, seeds the shared
 # dev token instead. Never overrides a caller-set one (bp setup deploy passes
@@ -547,28 +588,31 @@ fi
 # The image's entrypoint migrates and seeds on every start, but only this run
 # carries the admin token. `-e NAME` passes the value from this shell, so the
 # token is not on any command line. The clean seed prints `Admin token id: <id>`
-# when it installs a token. Keep that id next to the token file. Once the
-# operator allowlist is armed (the retired BARKPARK_OPERATOR_EMAILS still arms
-# it) or BARKPARK_OPERATOR_FAIL_CLOSED is on, only BARKPARK_OPERATOR_TOKEN_IDS
-# lets it reach the operator routes. Add the id
-# there before the first start, so the install cannot lock its own admin token
-# out of `bp org`.
+# when it installs a token. Keep that id next to the token file; the terminal
+# gets the seed's output with every token id masked (bp_mask_ids), so no id
+# reaches an ssh or CI log. The operator list is set below, before the first
+# start, so the install cannot lock its own admin token out of `bp org`.
 echo ">> Migrating and seeding the database with $BARKPARK_IMAGE..."
+# SEED_LOG holds the seed's unmasked output; the trap removes it if the seed
+# fails and set -e ends the run here.
 SEED_LOG="$(mktemp)"
+trap 'rm -f "$SEED_LOG"' EXIT
 bp_run -e BARKPARK_SEED_ADMIN_TOKEN -e BARKPARK_SEED_PROFILE -- \
-  sh -c 'bin/barkpark eval "Barkpark.Release.migrate()" && bin/barkpark eval "Barkpark.Release.seed()"' | tee "$SEED_LOG"
+  sh -c 'bin/barkpark eval "Barkpark.Release.migrate()" && bin/barkpark eval "Barkpark.Release.seed()"' | tee "$SEED_LOG" | bp_mask_ids
 ADMIN_TOKEN_ID="$(sed -n 's/^Admin token id: *\([A-Za-z0-9-]*\).*/\1/p' "$SEED_LOG" | tail -n1)"
 rm -f "$SEED_LOG"
+trap - EXIT
 # A re-run with no token file: the seed kept the existing admin token, whose
 # value is gone. Mint a new one with the recovery command, as root in the
-# container so it can write the root-only file. It prints only the id and the
-# path. A failure leaves the box running and says what to run by hand.
+# container so it can write the root-only file. It prints only the id (masked
+# here) and the path. A failure leaves the box running and says what to run by
+# hand.
 if [ -n "$RECOVERY_MINT" ] && [ -z "$ADMIN_TOKEN_ID" ] && [ ! -e "$ADMIN_TOKEN_FILE" ]; then
   echo ">> No admin token file at $ADMIN_TOKEN_FILE. Minting a new admin token."
   _tdir="$(dirname "$ADMIN_TOKEN_FILE")"
   mkdir -p "$_tdir" && chmod 700 "$_tdir"
   if _mint_out="$(bp_run -u 0 -v "$_tdir:$_tdir" -- bin/admin-token --label "admin (deploy.sh re-run)" --file "$ADMIN_TOKEN_FILE")"; then
-    printf '%s\n' "$_mint_out"
+    printf '%s\n' "$_mint_out" | bp_mask_ids
     ADMIN_TOKEN_ID="$(printf '%s\n' "$_mint_out" | sed -n 's/^Admin token id: *\([A-Za-z0-9-]*\).*/\1/p' | tail -n1)"
     ADMIN_TOKEN="$(tr -d '[:space:]' < "$ADMIN_TOKEN_FILE")"
   else
@@ -576,29 +620,66 @@ if [ -n "$RECOVERY_MINT" ] && [ -z "$ADMIN_TOKEN_ID" ] && [ ! -e "$ADMIN_TOKEN_F
   fi
 fi
 ADMIN_TOKEN_ID_FILE="$ADMIN_TOKEN_FILE.id"
+# ── Operator list (BARKPARK_OPERATOR_TOKEN_IDS) ──
+# A FRESH box (this run wrote the .env, or a first install stopped before this
+# step and left ENV_FRESH_MARK) starts with the list set to the setup token's
+# id, so a second admin token never reaches the operator routes: the id is
+# resolved on this box by token hash (bp_setup_token_id) and written to
+# the .env before the first start. Otherwise (a box installed earlier, or a
+# fresh box whose setup token was not found) this run's admin token id goes on
+# the list only when the list is already armed, as before: armed means
+# BARKPARK_OPERATOR_FAIL_CLOSED, an id already on BARKPARK_OPERATOR_TOKEN_IDS,
+# or the retired BARKPARK_OPERATOR_EMAILS, the same rule as the server's. So a
+# re-run that mints a new admin token on a box this installer armed lists it,
+# and an unarmed box keeps its .env and its startup warning. No id is ever
+# printed, and none is put in a command's arguments.
+OPERATOR_LIST=""
+_list_id=""
+if [ -n "$FRESH_ENV" ]; then
+  if [ -z "${BARKPARK_SEED_ADMIN_TOKEN:-}" ]; then
+    OPERATOR_LIST="unset (no setup token on this run)"
+  elif _list_id="$(bp_setup_token_id)"; then
+    ADMIN_TOKEN_ID="$_list_id"
+  else
+    _list_id=""
+    OPERATOR_LIST="unset (the setup token was not found on this box)"
+  fi
+fi
 if [ -n "$ADMIN_TOKEN_ID" ]; then
   mkdir -p "$(dirname "$ADMIN_TOKEN_ID_FILE")"
   (umask 077; printf '%s\n' "$ADMIN_TOKEN_ID" > "$ADMIN_TOKEN_ID_FILE")
-  _fail_closed="$(sed -n 's/^BARKPARK_OPERATOR_FAIL_CLOSED=//p' "$APP_DIR/.env" | tail -n1 | tr -d '[:space:]"'"'" | tr '[:upper:]' '[:lower:]')"
-  _op_emails="$(sed -n 's/^BARKPARK_OPERATOR_EMAILS=//p' "$APP_DIR/.env" | tail -n1 | tr -d '[:space:]"'"',")"
-  case "$_fail_closed" in 1 | true | yes | on) _armed=1 ;; *) _armed="" ;; esac
-  [ -n "$_op_emails" ] && _armed=1
-  if [ -n "$_armed" ]; then
-    _ids="$(sed -n 's/^BARKPARK_OPERATOR_TOKEN_IDS=//p' "$APP_DIR/.env" | tail -n1 | tr -d '[:space:]"'"'")"
-    case ",$_ids," in
-      *",$ADMIN_TOKEN_ID,"*) : ;;
-      *)
-        _ids="${_ids:+$_ids,}$ADMIN_TOKEN_ID"
-        if grep -q "^BARKPARK_OPERATOR_TOKEN_IDS=" "$APP_DIR/.env"; then
-          sed -i "s|^BARKPARK_OPERATOR_TOKEN_IDS=.*|BARKPARK_OPERATOR_TOKEN_IDS=$_ids|" "$APP_DIR/.env"
-        else
-          echo "BARKPARK_OPERATOR_TOKEN_IDS=$_ids" >> "$APP_DIR/.env"
-        fi
-        echo ">> Added admin token id $ADMIN_TOKEN_ID to BARKPARK_OPERATOR_TOKEN_IDS in .env"
-        ;;
-    esac
+  if [ -z "$_list_id" ]; then
+    _fail_closed="$(sed -n 's/^BARKPARK_OPERATOR_FAIL_CLOSED=//p' "$APP_DIR/.env" | tail -n1 | tr -d '[:space:]"'"'" | tr '[:upper:]' '[:lower:]')"
+    _op_emails="$(sed -n 's/^BARKPARK_OPERATOR_EMAILS=//p' "$APP_DIR/.env" | tail -n1 | tr -d '[:space:]"'"',")"
+    _op_ids="$(sed -n 's/^BARKPARK_OPERATOR_TOKEN_IDS=//p' "$APP_DIR/.env" | tail -n1 | tr -d '[:space:]"'"',")"
+    case "$_fail_closed" in 1 | true | yes | on) _armed=1 ;; *) _armed="" ;; esac
+    [ -n "$_op_emails" ] && _armed=1
+    [ -n "$_op_ids" ] && _armed=1
+    if [ -n "$_armed" ]; then _list_id="$ADMIN_TOKEN_ID"; fi
   fi
 fi
+if [ -n "$_list_id" ]; then
+  _ids="$(sed -n 's/^BARKPARK_OPERATOR_TOKEN_IDS=//p' "$APP_DIR/.env" | tail -n1 | tr -d '[:space:]"'"'")"
+  case ",$_ids," in
+    *",$_list_id,"*) : ;;
+    *)
+      _ids="${_ids:+$_ids,}$_list_id"
+      # Drop the old line and append the new one with echo, a builtin, so no id
+      # is in sed's arguments.
+      if grep -q "^BARKPARK_OPERATOR_TOKEN_IDS=" "$APP_DIR/.env"; then
+        sed -i.bak '/^BARKPARK_OPERATOR_TOKEN_IDS=/d' "$APP_DIR/.env" && rm -f "$APP_DIR/.env.bak"
+      fi
+      echo "BARKPARK_OPERATOR_TOKEN_IDS=$_ids" >> "$APP_DIR/.env"
+      ;;
+  esac
+  OPERATOR_LIST="set (BARKPARK_OPERATOR_TOKEN_IDS in $APP_DIR/.env holds the admin token's id)"
+  echo ">> Operator list: $OPERATOR_LIST"
+elif [ -n "$FRESH_ENV" ] && [ -n "${BARKPARK_SEED_ADMIN_TOKEN:-}" ]; then
+  echo "!! Operator list: the setup token was not found on this box, so BARKPARK_OPERATOR_TOKEN_IDS stays unset and the server warns at boot." >&2
+fi
+# The list step has run, so the next run is a re-run of an installed box.
+rm -f "$ENV_FRESH_MARK"
+# ── end operator list ──
 
 # ── 6. Systemd service ──────────────────────────────────────────────────────
 # One container named barkpark, started by systemd. $IMAGE_ENV holds the image
@@ -868,9 +949,7 @@ SSH_CMD="ssh -i ~/.ssh/barkpark $SSH_LOGIN"
 if [ -n "$ADMIN_TOKEN" ]; then
   echo "  Admin token: saved to $ADMIN_TOKEN_FILE (root only, mode 0600)."
   if [ -s "${ADMIN_TOKEN_ID_FILE:-}" ]; then
-    echo "  Admin token id: $(cat "$ADMIN_TOKEN_ID_FILE") (also in $ADMIN_TOKEN_ID_FILE)."
-    echo "    It is on BARKPARK_OPERATOR_TOKEN_IDS only when the operator allowlist or"
-    echo "    BARKPARK_OPERATOR_FAIL_CLOSED is set in $APP_DIR/.env."
+    echo "  Admin token id: in $ADMIN_TOKEN_ID_FILE (root only)."
   fi
   echo ""
   echo "  Log in from your machine:"
@@ -880,6 +959,10 @@ if [ -n "$ADMIN_TOKEN" ]; then
     _server="http://$IP:$APP_PORT"
   fi
   echo "    bp setup --target connect --server $_server --token \"\$($SSH_CMD sudo cat $ADMIN_TOKEN_FILE)\""
+  echo ""
+fi
+if [ -n "${OPERATOR_LIST:-}" ]; then
+  echo "  Operator list: $OPERATOR_LIST."
   echo ""
 fi
 echo "  For a separate Studio, a workspace owner or admin gets its BARKPARK_TOKEN line with:"
