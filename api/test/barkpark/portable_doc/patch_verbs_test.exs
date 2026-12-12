@@ -47,7 +47,7 @@ defmodule Barkpark.PortableDoc.PatchVerbsTest do
         %{"before" => before, "op" => op, "after" => expected} =
           goldens!(Path.join(Pack.dir(), "ops"))[verb]
 
-        assert {:ok, ^expected} = Patch.apply_patch(before, op), verb
+        assert Patch.apply_patch(before, op) == {:ok, expected}, verb
         assert Validate.validate(before) == :ok, verb
         assert Validate.validate(expected) == :ok, verb
         refute expected == before, verb
@@ -501,7 +501,7 @@ defmodule Barkpark.PortableDoc.PatchVerbsTest do
         carried = binding == %{"field" => "title"}
         drops = if carried, do: ["level"], else: ["binding", "level"]
         op = turn(%{"type" => "paragraph", "map" => %{"text" => "text"}, "drops" => drops})
-        assert {:ok, _} = apply_op(blocks_doc([modeless]), op), inspect(binding)
+        assert match?({:ok, _}, apply_op(blocks_doc([modeless]), op)), inspect(binding)
       end
     end
 
