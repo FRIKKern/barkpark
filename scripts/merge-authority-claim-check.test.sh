@@ -169,12 +169,15 @@ fi
 echo
 echo "== § B. venue (the guard must ride a context that can stop a merge) =="
 
-# B1. The guard is invoked by a STEP of elixir.yml, and inside `path-escape`.
+# B1. The guard is invoked by a STEP of elixir.yml, inside `path-escape` and
+#     its deferred twin `path-escape-beside` (PR S: the twin runs the same
+#     steps when ELIXIR_WAITS_FOR_RATCHET is 'false'; elixir-path-escape-check
+#     .test.sh pins the two step lists equal). Nowhere else.
 step_job="$(awk '
   /^  [a-z-]+:[ \t]*$/ { job = $0; sub(/^  /, "", job); sub(/:.*$/, "", job) }
   /merge-authority-claim-check/ { print job }
 ' "$WORKFLOW" | sort -u | tr '\n' ' ' | sed 's/ *$//')"
-assert_eq "B1 the guard is invoked from elixir.yml job 'path-escape'" "path-escape" "$step_job"
+assert_eq "B1 the guard is invoked from elixir.yml jobs 'path-escape' and its twin" "path-escape path-escape-beside" "$step_job"
 
 # B2. It is a STEP, never a JOB. A new job would red the sibling ratchets
 #     (blocking_not_in_needs) and would add a rendered check name to the roster.
@@ -187,6 +190,10 @@ needs_line="$(awk '/^  elixir-gate:/ { g = 1 } g && /^    needs:/ { print; exit 
 case "$needs_line" in
   *path-escape*) ok "B3 path-escape is in elixir-gate needs: $needs_line" ;;
   *) no "B3 path-escape is NOT in elixir-gate needs (read: '$needs_line')" ;;
+esac
+case "$needs_line" in
+  *path-escape-beside*) ok "B3b the twin path-escape-beside is in elixir-gate needs too" ;;
+  *) no "B3b path-escape-beside is NOT in elixir-gate needs — a deferred red would not reach the gate" ;;
 esac
 
 # B4. The aggregator renders `Elixir gate`, and the committed spec REQUIRES it.
