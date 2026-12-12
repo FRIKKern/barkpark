@@ -73,6 +73,12 @@ sha, or mix recompiles under the serving BEAM; `nice` — that boot took the
 `_build`. Bare = dry run, `--apply` writes. `mix barkpark.token_seat --token
 <id> --workspace <slug>` seats an existing API token where it lost a seat.
 
+`api/start.sh`'s one-shot arms (`agent-health-token`, `admin-token`,
+`rotate-public-read`, `mix`) load the active slot's env themselves when
+`MIX_BUILD_ROOT` is unset, and when that slot was not built from HEAD they
+print `REFUSED: slot build is not at HEAD; self-update first` and run nothing.
+`nice` is still yours to add.
+
 ## Prod migrations
 
 `instance-deploy.sh` runs `ecto.migrate` from the idle slot's new build while
