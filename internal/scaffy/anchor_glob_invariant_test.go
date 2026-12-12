@@ -47,7 +47,9 @@ import (
 // docGatesWorkflow is the workflow whose pull_request paths filter decides
 // whether the scaffy anchor-drift gate runs at all. Read in place, like
 // the corpus itself (D30) — cwd is the package dir under `go test`.
-const docGatesWorkflow = "../../.github/workflows/doc-gates.yml"
+// Since the fold (PR F) the Doc part's trigger list is one file, read by
+// advisory-gates.yml's Dispatch job for push and pull_request alike.
+const docGatesWorkflow = "../../.github/ci-paths/doc.txt"
 
 // anchorTarget is one non-token `IN` target path, with the command file it
 // came from so a failure names the thing to fix.
@@ -119,6 +121,17 @@ func pullRequestPathGlobs(t *testing.T, workflow string) []string {
 		t.Fatalf("read workflow %s: %v", workflow, err)
 	}
 	var globs []string
+	if strings.HasSuffix(workflow, ".txt") {
+		// A .github/ci-paths list: one glob per line, `#` and blank lines ignored.
+		for _, line := range strings.Split(string(raw), "\n") {
+			trimmed := strings.TrimSpace(line)
+			if trimmed == "" || strings.HasPrefix(trimmed, "#") {
+				continue
+			}
+			globs = append(globs, trimmed)
+		}
+		return globs
+	}
 	inPR, inPaths := false, false
 	for _, line := range strings.Split(string(raw), "\n") {
 		trimmed := strings.TrimSpace(line)

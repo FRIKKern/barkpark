@@ -293,6 +293,23 @@ while IFS= read -r g; do
   done
 done <"$TMP/guards.txt"
 
+# ── D2c: guard -> list -> workflow (PR F, the advisory fold). The declaration
+#         moved out of on.push.paths into a .github/ci-paths/<part>.txt list
+#         that the guard reads AND the consuming workflow's dispatcher reads:
+#         still one copy, now in its own file. Joined through the list path.
+while IFS= read -r g; do
+  [ -n "$g" ] || continue
+  lists="$(grep -oE '^[[:space:]]*[A-Z_]+=.*\.github/ci-paths/[A-Za-z0-9._-]+\.txt' "$ROOT/$g" | grep -oE '\.github/ci-paths/[A-Za-z0-9._-]+\.txt' | sort -u)"
+  for l in $lists; do
+    for wf in "$WF_DIR"/*.yml; do
+      grep -qF "$l" "$wf" 2>/dev/null || continue
+      w="$(basename "$wf")"
+      awk -F'|' -v g="$g" -v w="$w" '$1==g && $3==w {found=1} END{exit found?0:1}' "$TMP/pairs.tsv" 2>/dev/null \
+        || printf '%s|%s|%s|parsed-from-workflow\n' "$g" "" "$w" >>"$TMP/pairs.tsv"
+    done
+  done
+done <"$TMP/guards.txt"
+
 sort -u "$TMP/pairs.tsv" -o "$TMP/pairs.tsv"
 PAIR_N="$(grep -c . "$TMP/pairs.tsv" 2>/dev/null || echo 0)"
 [ "$PAIR_N" -gt 0 ] || cannot_read "D2 derived ZERO guard/consumer joins from $GUARD_N guard script(s). An empty join is not zero findings."

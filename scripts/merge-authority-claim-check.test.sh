@@ -47,7 +47,7 @@ HERE="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd -- "$HERE/.." && pwd)"
 SUBJECT="$HERE/merge-authority-claim-check.sh"
 WORKFLOW="$REPO_ROOT/.github/workflows/elixir.yml"
-DOC_GATES="$REPO_ROOT/.github/workflows/doc-gates.yml"
+DOC_GATES="$REPO_ROOT/.github/workflows/advisory-gates.yml"  # Doc's host since PR F
 SPEC="$REPO_ROOT/.github/required-checks.json"
 
 usage() {

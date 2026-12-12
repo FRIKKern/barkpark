@@ -720,15 +720,15 @@ selftest() {
   rc=0; MAIN_CONCURRENCY_ROOT="$tmp/empty" bash "$0" >/dev/null 2>&1 || rc=$?
   if [ "$rc" -eq 2 ]; then ok "an EMPTY discovery root is rc 2"; else bad "empty root must be rc 2 (got $rc)"; fi
 
-  # (11) THE LIVE TREE. go-tests.yml must be among the discovered targets — the
+  # (11) THE LIVE TREE. advisory-gates.yml (Go gate's host since PR F) must be among the discovered targets — the
   #      file the hardcoded corpus could not see. A discovery that silently
   #      stopped finding it would make this whole change vacuous.
   local live
   live="$(discover .github/workflows | xargs -n1 basename)"
-  if grep -qx 'go-tests.yml' <<<"$live" && grep -qx 'elixir.yml' <<<"$live"; then
-    ok "live discovery finds go-tests.yml and elixir.yml ($(grep -c . <<<"$live") targets)"
+  if grep -qx 'advisory-gates.yml' <<<"$live" && grep -qx 'elixir.yml' <<<"$live"; then
+    ok "live discovery finds advisory-gates.yml and elixir.yml ($(grep -c . <<<"$live") targets)"
   else
-    bad "live discovery must include go-tests.yml and elixir.yml"
+    bad "live discovery must include advisory-gates.yml and elixir.yml"
   fi
 
   # (12) No ledger line names a file that does not exist — a rename would

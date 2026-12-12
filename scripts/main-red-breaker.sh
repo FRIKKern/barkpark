@@ -368,9 +368,12 @@ say() { echo "main-red-breaker: $*"; }
 # every other workflow keeps the exact v1/v2 behaviour. The env knob can turn
 # strict ON for another workflow (and the harness), never OFF for a listed one:
 # a switch that silently weakens a required check is not a knob this file has.
-SIGNATURE_STRICT_WORKFLOWS="compose-smoke.yml"
+# Keyed on (workflow file, job name) since the fold (PR F): advisory-gates.yml
+# also hosts Doc, which must keep the v1/v2 behaviour. Only Compose smoke is
+# strict, exactly as when it had compose-smoke.yml to itself.
+SIGNATURE_STRICT_KEYS="advisory-gates.yml|Compose smoke"
 SIG_STRICT=0
-case " ${SIGNATURE_STRICT_WORKFLOWS} " in *" ${WORKFLOW_FILE} "*) SIG_STRICT=1 ;; esac
+case "|${SIGNATURE_STRICT_KEYS}|" in *"|${WORKFLOW_FILE}|${JOB_NAME:-}|"*) SIG_STRICT=1 ;; esac
 [ "${MAIN_RED_BREAKER_SIGNATURE_STRICT:-}" = 1 ] && SIG_STRICT=1
 
 TMPD="$(mktemp -d -t main-red-breaker.XXXXXX)"; trap 'rm -rf "$TMPD"' EXIT

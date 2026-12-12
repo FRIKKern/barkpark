@@ -82,7 +82,7 @@ export const STEPS = [
     after: [],
     check: "node design/emit.mjs --check",
     write: "node design/emit.mjs --write",
-    gates: [".github/workflows/doc-gates.yml: Design-token drift gate (node design/check.mjs)"],
+    gates: [".github/workflows/advisory-gates.yml: Design-token drift gate (node design/check.mjs)"],
   },
   {
     name: "paper-editor",

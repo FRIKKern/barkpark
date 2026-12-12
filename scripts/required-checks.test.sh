@@ -5709,7 +5709,7 @@ fi
 # CLAUSE 11 — the doc-gates roster's own arithmetic. The page claimed 17 while
 # the workflow declared 19; the two the table omitted were
 # `Never-cancel-main concurrency ratchet` and `Nil-polarity fail-closed gate`.
-RC20_DG_YML="$REPO_ROOT/.github/workflows/doc-gates.yml"
+RC20_DG_YML="$REPO_ROOT/.github/workflows/advisory-gates.yml"  # Doc's host since the fold (PR F)
 # The label token is a UNION, and both arms are load-bearing. cgsiw-s1 renamed
 # all 21 of these step names from `(blocking)` to `(fails this job)`, because
 # doc-gates publishes ONE context and that context is not required — the steps
@@ -5756,8 +5756,11 @@ RC20_DG_ROWS="$(rc20_roster_rows "$MERGE_GATES_DOC")"
 # declared step when the row's alphanumerics-only key is a SUBSEQUENCE of the
 # step's. That is loose enough to survive the page's shortenings and tight
 # enough that a step no row mentions has nothing to match against.
-rc20_dg_yml_steps() { # <doc-gates.yml> -> declared step names, workflow order
-  sed -nE 's/^[[:space:]]*- name:[[:space:]]*(.*)[[:space:]]\((blocking|fails this job)\)[[:space:]]*$/\1/p' "$1"
+rc20_dg_yml_steps() { # <advisory-gates.yml> -> the doc-gates job's declared step names, workflow order
+  # Only the `doc-gates:` job: the host (PR F) also carries the pipefail scan,
+  # whose steps say "(blocking)" too and are not on this page's roster.
+  awk '/^  doc-gates:[[:space:]]*$/ { j = 1; next } j && /^  [A-Za-z0-9_-]+:[[:space:]]*$/ { j = 0 } j' "$1" \
+    | sed -nE 's/^[[:space:]]*- name:[[:space:]]*(.*)[[:space:]]\((blocking|fails this job)\)[[:space:]]*$/\1/p'
 }
 rc20_dg_doc_steps() { # <merge-gates.md> -> the roster table's Step column, table order
   awk -F'|' '/^\|[[:space:]]*#[[:space:]]*\|[[:space:]]*Step[[:space:]]*\|/ { t = 1; next }
@@ -5806,9 +5809,10 @@ fi
 # to name it in the workflow's own words. Fixtures, not the live pair, so this
 # clause says the same thing whether or not main's page is currently in sync.
 RC20_DG_ARM_DIR="$(mktemp -d)"
-RC20_DG_ARM_YML="$RC20_DG_ARM_DIR/doc-gates.yml"
-cp "$RC20_DG_YML" "$RC20_DG_ARM_YML"
-printf '      - name: Planted roster arm step (fails this job)\n' >> "$RC20_DG_ARM_YML"
+RC20_DG_ARM_YML="$RC20_DG_ARM_DIR/advisory-gates.yml"
+# Planted as the doc-gates job's first step (the host has jobs after it).
+awk '{ print } /^  doc-gates:[[:space:]]*$/ { j = 1 } j && /^    steps:[[:space:]]*$/ { print "      - name: Planted roster arm step (fails this job)"; j = 0 }' \
+  "$RC20_DG_YML" > "$RC20_DG_ARM_YML"
 RC20_DG_ARM_OUT="$(rc20_dg_unreconciled \
   <(rc20_dg_doc_steps "$MERGE_GATES_DOC") \
   <(rc20_dg_yml_steps "$RC20_DG_ARM_YML") 2>/dev/null || true)"

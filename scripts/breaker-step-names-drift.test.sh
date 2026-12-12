@@ -249,7 +249,7 @@ fi
 # ── mutants: the harness has to be shown losing ──────────────────────────────
 # doc-gates.yml is the subject: the largest map in the repo (the one this
 # harness exists for), and the only one whose id set has retired gaps.
-SUBJ="$ROOT/.github/workflows/doc-gates.yml"
+SUBJ="$ROOT/.github/workflows/advisory-gates.yml"  # Doc's host since the fold (PR F)
 [ -f "$SUBJ" ] || { echo "HARNESS-UNAVAILABLE: $SUBJ not readable" >&2; exit 2; }
 
 TMP="$(mktemp -d -t breaker-step-names.XXXXXX)" || { echo "HARNESS-UNAVAILABLE: mktemp" >&2; exit 2; }

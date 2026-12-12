@@ -388,7 +388,10 @@ selftest() {
     # The cloud/console ratchets read .github/workflows/*.yml for their sets.
     mkdir -p "$d/.github/workflows"
     cp "$ROOT/.github/workflows/cloud.yml" "$ROOT/.github/workflows/console-harness.yml" \
-       "$ROOT/.github/workflows/go-tests.yml" "$d/.github/workflows/" 2>/dev/null || true
+       "$d/.github/workflows/" 2>/dev/null || true
+    # go-path-escape-check.sh reads .github/ci-paths/go.txt since the fold (PR F).
+    mkdir -p "$d/.github/ci-paths"
+    cp "$ROOT/.github/ci-paths/go.txt" "$d/.github/ci-paths/" 2>/dev/null || true
     cp "$SELF" "$d/scripts/toplevel-classifier-check.sh"
     # Every registered entry must exist, or the STALE arm fires everywhere.
     local n

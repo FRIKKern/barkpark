@@ -82,7 +82,9 @@ for f in sorted(os.listdir(d)):
         # a job publishes its `name:` as the context; match the literal string
         if re.search(r'name:\s*["\']?' + re.escape(c) + r'["\']?\s*$', t, re.M):
             hits.setdefault(f, []).append(c)
-if len(hits) != len(ctxs):
+# One file may publish several contexts (advisory-gates.yml hosts Compose smoke
+# and Go gate since PR F), so count CONTEXTS mapped, not files.
+if sum(len(v) for v in hits.values()) != len(ctxs):
     print("REFUSE: %d required contexts map to %d workflow files — the map is incomplete"
           % (len(ctxs), len(hits)), file=sys.stderr)
     sys.exit(4)
@@ -254,18 +256,17 @@ run_selftest() {
   # A rename or deletion must fail even if the spec and workflow move together.
   local expected
   expected=$(printf '%s\t%s\n' \
+    advisory-gates.yml 'Compose smoke,Go gate' \
     barkdown-parity.yml 'Barkdown parity gate' \
     ci.yml 'Web gate' \
     cloud.yml 'Cloud gate' \
-    compose-smoke.yml 'Compose smoke' \
     console-harness.yml 'Console gate' \
     elixir.yml 'Elixir gate' \
-    go-tests.yml 'Go gate' \
     pr-task-gate.yml 'PR references an active task')
   out=$(required_workflows 2>&1); rc=$?
   if [ "$rc" -eq 0 ] && [ "$out" = "$expected" ]; then
-    _ok "QUIET: 8 required workflows" "$(printf '%s' "$out" | tr '\n' ' ')"
-  else _no "QUIET: 8 required workflows" "rc=$rc: $out"; fi
+    _ok "QUIET: 8 required contexts in 7 workflows" "$(printf '%s' "$out" | tr '\n' ' ')"
+  else _no "QUIET: 8 required contexts in 7 workflows" "rc=$rc: $out"; fi
 
   # RED ARM: a spec naming a context no workflow publishes must REFUSE, not
   # silently skip the context and report a smaller floor. An under-counted floor
@@ -302,8 +303,7 @@ EOF
     {"path":".github/workflows/barkdown-parity.yml","status":"queued"},
     {"path":".github/workflows/ci.yml","status":"completed"},
     {"path":".github/workflows/cloud.yml","status":"completed"},
-    {"path":".github/workflows/compose-smoke.yml","status":"completed"},
-    {"path":".github/workflows/go-tests.yml","status":"completed"},
+    {"path":".github/workflows/advisory-gates.yml","status":"completed"},
     {"path":".github/workflows/console-harness.yml","status":"completed"},
     {"path":".github/workflows/elixir.yml","status":"in_progress"},
     {"path":".github/workflows/pr-task-gate.yml","status":"completed"}]}')
@@ -317,8 +317,7 @@ EOF
     {"path":".github/workflows/barkdown-parity.yml","status":"completed"},
     {"path":".github/workflows/ci.yml","status":"completed"},
     {"path":".github/workflows/cloud.yml","status":"completed"},
-    {"path":".github/workflows/compose-smoke.yml","status":"completed"},
-    {"path":".github/workflows/go-tests.yml","status":"completed"},
+    {"path":".github/workflows/advisory-gates.yml","status":"completed"},
     {"path":".github/workflows/console-harness.yml","status":"completed"},
     {"path":".github/workflows/elixir.yml","status":"completed"},
     {"path":".github/workflows/pr-task-gate.yml","status":"completed"}]}')
@@ -333,12 +332,11 @@ EOF
     {"path":".github/workflows/barkdown-parity.yml","status":"completed"},
     {"path":".github/workflows/ci.yml","status":"completed"},
     {"path":".github/workflows/cloud.yml","status":"completed"},
-    {"path":".github/workflows/compose-smoke.yml","status":"completed"},
-    {"path":".github/workflows/go-tests.yml","status":"completed"},
+    {"path":".github/workflows/advisory-gates.yml","status":"completed"},
     {"path":".github/workflows/console-harness.yml","status":"completed"},
     {"path":".github/workflows/elixir.yml","status":"completed"},
     {"path":".github/workflows/pr-task-gate.yml","status":"completed"},
-    {"path":".github/workflows/doc-gates.yml","status":"in_progress"}]}')
+    {"path":".github/workflows/pipefail-sigpipe-scan.yml","status":"in_progress"}]}')
   if [ -z "$out" ]; then _ok "CONTROL: advisory in-flight ignored" "no rows"
   else _no "CONTROL: advisory in-flight ignored" "got: [$out]"; fi
 
