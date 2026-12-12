@@ -163,7 +163,6 @@ defmodule Barkpark.Media.Blobstore.Local do
   # `Media.file_path/1` of the facade-checked prefix — see PATH PROVENANCE
   # above. A walk with `File.ls/1`, not `Path.wildcard/1`: the media root is
   # config and may hold glob characters. Dot-files are write temporaries.
-  # sobelow_skip ["Traversal.FileModule"]
   def list_prefix(prefix) do
     root = Media.upload_dir()
 
@@ -187,7 +186,6 @@ defmodule Barkpark.Media.Blobstore.Local do
     end
   end
 
-  # sobelow_skip ["Traversal.FileModule"]
   defp walk(dir, acc) do
     case File.ls(dir) do
       {:ok, names} ->
