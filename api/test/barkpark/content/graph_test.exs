@@ -435,6 +435,8 @@ defmodule Barkpark.Content.GraphTest do
       assert [%{doc_id: "collapsed-target", inbound_count: 1}] = graph.dependents
     end
 
+    # Publishes 200 targets and their edges: 1.5 s alone, up to 11.7 s serial in CI (gh-36528)
+    @tag timeout: 120_000
     test "draft fan-out counts distinct visible edges to published and draft twins" do
       source = publish!("fan-out-source") |> age!()
       target = publish!("fan-out-target-1")

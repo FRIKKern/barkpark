@@ -127,6 +127,8 @@ defmodule BarkparkWeb.Plugs.RequireBearerOrSessionToken do
   # CSRF guard for the cookie branch only. Bearer callers return above and
   # never reach here. A same-origin custom header proves the request came
   # from first-party JS rather than a forged cross-site form/img submit.
+  defp require_csrf_header(%Plug.Conn{halted: true} = conn), do: conn
+
   defp require_csrf_header(conn) do
     case get_req_header(conn, "x-requested-with") do
       [val | _] when is_binary(val) and val != "" -> conn
@@ -149,14 +151,19 @@ defmodule BarkparkWeb.Plugs.RequireBearerOrSessionToken do
            get_session(conn, "api_token_session"),
            get_session(conn, "api_token")
          ) do
-      {:ok, token, _raw} -> {:ok, assign(conn, :api_token, token)}
+      {:ok, token, _raw} -> {:ok, admit(conn, token)}
       :error -> {:error, conn}
     end
   end
 
+  # A `tasks` token writes only the task verbs (gh-36514); this door serves
+  # media uploads, which a plain `read` token may make.
+  defp admit(conn, token),
+    do: conn |> assign(:api_token, token) |> BarkparkWeb.Plugs.TasksScope.clamp()
+
   defp verify_and_assign(conn, raw) do
     case Auth.verify_token(String.trim(raw)) do
-      {:ok, token} -> {:ok, assign(conn, :api_token, token)}
+      {:ok, token} -> {:ok, admit(conn, token)}
       _ -> {:error, conn}
     end
   end

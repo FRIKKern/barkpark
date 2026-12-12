@@ -329,6 +329,7 @@ tooling-harnesses scripts/go-path-escape-check.test.sh
 tooling-harnesses scripts/main-red-breaker.sh
 tooling-harnesses scripts/main-red-breaker.test.sh
 tooling-harnesses scripts/main-red-breaker.runner-local.json
+tooling-harnesses scripts/lib/main-red-breaker-stepsig.sh
 tooling-harnesses scripts/breaker-capture.sh
 tooling-harnesses scripts/stale-tree-regression-check.sh
 tooling-harnesses scripts/stale-tree-ci-wiring.test.sh
@@ -349,6 +350,8 @@ tooling-harnesses scripts/derived-files.test.mjs
 tooling-harnesses scripts/regen.mjs
 tooling-harnesses scripts/regen.test.mjs
 tooling-harnesses scripts/reach.mjs
+tooling-harnesses .github/workflows/barkdown-parity.yml
+tooling-harnesses api/assets/paper-editor/scripts/sync-barkpark.mjs
 tooling-harnesses scripts/cp-ops.sh
 tooling-harnesses scripts/cp-ops.test.sh
 tooling-harnesses scripts/cp-ops-operator-inventory.remote.sh
@@ -373,6 +376,7 @@ breaker-measure-precondition scripts/breaker-measure-precondition.sh
 breaker-measure-precondition scripts/breaker-measure-precondition.test.sh
 breaker-measure-precondition scripts/ci-measure.sh
 breaker-measure-precondition scripts/main-red-breaker.sh
+breaker-measure-precondition scripts/lib/main-red-breaker-stepsig.sh
 exit-runner-guard scripts/deploy-reliability-exit-run.sh
 exit-runner-guard scripts/deploy-reliability-exit-run.test.sh
 exit-runner-guard internal/cloudclient/client.go

@@ -77,6 +77,7 @@ defmodule Barkpark.Plugins.Capabilities do
       manifest "read"    ==  RequireToken + PublicRead + RequireWriteForMutation
                                                                         (pipeline :require_token)
       manifest "+chat"   ==  BarkparkWeb.Plugs.RequireChatAccess.chat_scope/1 -> {:workspace, _}
+      manifest "+tasks"  ==  BarkparkWeb.Plugs.TasksScope.scoped?/1 (writes the task verbs only)
   """
 
   import Barkpark.Plugins.Capabilities.CoreCommand
@@ -117,6 +118,9 @@ defmodule Barkpark.Plugins.Capabilities do
       `default_server/0` (read from app config).
     * `:generated_at` — override the RFC-3339 timestamp string. Defaults to now.
     * `:workspace_caller` — resolved workspace and principal for workspace plugin capabilities.
+    * `:tasks_routes` — the `{method, path_template}` commands a `+tasks` caller
+      may also see (`BarkparkWeb.Plugs.TasksScope.manifest_routes/0`, passed in
+      by the controller). Defaults to `[]`: no task verb is shown above the rank.
   """
   @spec manifest(tier()) :: map()
   @spec manifest(tier(), keyword()) :: map()
@@ -130,7 +134,7 @@ defmodule Barkpark.Plugins.Capabilities do
       plugins = Enum.reject(plugins, &(&1.name in hidden_plugins))
 
       build_superset(caller_tier, opts, plugins, %{exclude_cli_plugins: hidden_plugins})
-      |> project(caller_tier, workspace_nouns)
+      |> project(caller_tier, workspace_nouns, Keyword.get(opts, :tasks_routes, []))
     else
       build_superset(caller_tier, opts, plugins, %{})
     end
@@ -191,9 +195,9 @@ defmodule Barkpark.Plugins.Capabilities do
   """
   @spec project(map(), tier()) :: map()
   def project(%{} = manifest, caller_tier) when is_binary(caller_tier),
-    do: project(manifest, caller_tier, [])
+    do: project(manifest, caller_tier, [], [])
 
-  defp project(manifest, caller_tier, workspace_nouns) do
+  defp project(manifest, caller_tier, workspace_nouns, tasks_routes) do
     # The rank the caller is ranked by; the `+chat` capability (if any) rides
     # alongside and is consulted ONLY by the orthogonal chat side-branch.
     base = base_tier(caller_tier)
@@ -202,7 +206,8 @@ defmodule Barkpark.Plugins.Capabilities do
 
     visible_commands =
       Enum.filter(commands, fn cmd ->
-        visible?(command_tier(cmd), base) or chat_visible?(cmd, caller_tier)
+        visible?(command_tier(cmd), base) or chat_visible?(cmd, caller_tier) or
+          tasks_visible?(cmd, caller_tier, tasks_routes)
       end)
 
     visible_noun_names =
@@ -675,6 +680,17 @@ defmodule Barkpark.Plugins.Capabilities do
   # widens visibility for `noun == "chat"` ONLY, so no other noun's tier moves.
   defp chat_visible?(cmd, caller_tier) do
     command_noun(cmd) == "chat" and chat_cap?(caller_tier)
+  end
+
+  # Orthogonal tasks side-branch (gh-36514). A `["read", "tasks"]` token ranks
+  # `read`, but `RequireWritePermission` admits it on the task verbs
+  # `BarkparkWeb.Plugs.TasksScope` lists. Without this the manifest hid those
+  # verbs (`auth_tier: "write"`) and `bp task claim` failed before it sent
+  # anything. Like `chat_visible?/2` it widens visibility for the listed
+  # commands only, matched by method and path, and lifts no rank.
+  defp tasks_visible?(cmd, caller_tier, tasks_routes) do
+    String.contains?(caller_tier, "+tasks") and
+      {get_in(cmd, ["http", "method"]), get_in(cmd, ["http", "path_template"])} in tasks_routes
   end
 
   defp noun_name(%{"name" => n}) when is_binary(n), do: n
@@ -1195,6 +1211,11 @@ defmodule Barkpark.Plugins.Capabilities do
             "offset",
             "int",
             "Skip this many revisions — pages past the first. The response carries limit, offset and has_more."
+          ),
+          flag(
+            "sinceRev",
+            "string",
+            "Only the revisions after this _rev or revision id, oldest first, with content (offline sync). Not with offset; page on with next_since_rev."
           )
         ],
         writes: false,
@@ -3004,6 +3025,15 @@ defmodule Barkpark.Plugins.Capabilities do
             "For an instance without mail: an existing account's invitation is " <>
               "accepted on the user's next SSO sign-in through the workspace's organization.",
             default: false
+          ),
+          flag(
+            "keep_password",
+            "bool",
+            "Platform operator only, for an account whose password you know the person " <>
+              "set: confirms the unconfirmed account and keeps its password, sessions and " <>
+              "tokens instead of reclaiming it. Anyone can register an address; if unsure, " <>
+              "leave it off and hand over bp auth login-link.",
+            default: false
           )
         ],
         writes: true,
@@ -3560,7 +3590,7 @@ defmodule Barkpark.Plugins.Capabilities do
           flag(
             "permissions",
             "string",
-            "Comma list — public-read|read ONLY (default public-read).",
+            "Comma list — public-read|read (default public-read). bp sends write, publish or admin to the admin-to-admin mint.",
             default: "public-read"
           ),
           flag("dataset", "string", "Dataset to bind.", default: "production")
@@ -4267,6 +4297,19 @@ defmodule Barkpark.Plugins.Capabilities do
           arg("token", true, "string", "Password-reset token."),
           arg("password", true, "string", "New password.")
         ],
+        writes: true,
+        default_output: "json"
+      ),
+      core_cmd(
+        "auth.login-link",
+        "auth",
+        "login-link",
+        "Platform operator only: mint a one-time sign-in link for an account, to hand " <>
+          "over on a box without mail. Single-use; expires in 15 minutes.",
+        "POST",
+        "/v1/auth/login-links",
+        "admin",
+        args: [arg("email", true, "string", "Email of the account the link signs in.")],
         writes: true,
         default_output: "json"
       ),

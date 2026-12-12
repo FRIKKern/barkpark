@@ -113,6 +113,8 @@ defmodule Barkpark.Plugins.Barkifact.Store do
       end
     end)
     |> case do
+      # A confirmed delete is an erase: the blobs of every revision go too,
+      # not only at workspace or dataset teardown.
       {:ok, deleted} = ok ->
         Files.delete_document(deleted, scope)
         ok
@@ -151,6 +153,13 @@ defmodule Barkpark.Plugins.Barkifact.Store do
     end
   end
 
+  @doc "The content of a published revision of a readable Barkifact."
+  def revision_content(scope, id, rev) do
+    with {:ok, doc} <- fetch(scope, id),
+         {:ok, %Revision{content: content}} <- published_snapshot(doc, rev),
+         do: {:ok, content}
+  end
+
   defp save_version(doc, title, content, scope) do
     doc
     |> Document.changeset(%{title: title, content: content, rev: Writer.generate_rev()})
@@ -163,7 +172,7 @@ defmodule Barkpark.Plugins.Barkifact.Store do
     do: {:error, {:invalid, "toRev is required"}}
 
   defp published_snapshot(doc, rev) do
-    if String.contains?(rev, <<0>>) do
+    if not String.valid?(rev) or String.contains?(rev, <<0>>) do
       {:error, :not_found}
     else
       snapshot =

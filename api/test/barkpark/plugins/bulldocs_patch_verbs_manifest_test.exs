@@ -1,6 +1,6 @@
 defmodule Barkpark.Plugins.BulldocsPatchVerbsManifestTest do
   @moduledoc """
-  `bp bulldocs patch` accepts nine op verbs and, before this test, named NONE of
+  `bp bulldocs patch` accepts fourteen op verbs and, before this test, named NONE of
   them anywhere a caller could reach: `--help` printed only `{"ops":[…]}`, and
   the capabilities manifest carried no verb string. The CLI is manifest-driven,
   so the help text IS this entry — fixing the manifest fixes both surfaces.
@@ -11,7 +11,7 @@ defmodule Barkpark.Plugins.BulldocsPatchVerbsManifestTest do
   """
   use ExUnit.Case, async: true
 
-  @verbs ~w(append-block insert-after patch-block replace-block remove-block move-block patch-card-body patch-table-cells patch-table-structure)
+  @verbs ~w(append-block insert-after patch-block replace-block remove-block move-block patch-card-body patch-table-cells patch-table-structure place relate unrelate pin-frame turn-into)
 
   defp patch_entry do
     Barkpark.Plugins.Bulldocs.cli_commands()
@@ -58,7 +58,12 @@ defmodule Barkpark.Plugins.BulldocsPatchVerbsManifestTest do
     # `locate_paper_affected/2` dispatches in two shapes, so both are scanned:
     #   * a literal head — `%{"op" => "append-block", ...}`
     #   * a guard list   — `when kind in ["patch-block", "replace-block"]`
-    source = File.read!("lib/barkpark/content/papers/block_ops.ex")
+    #
+    # Its last clause hands every other op to `BlockOps.LayoutVerbs.locate/2`
+    # (the five seam 2 verbs), whose heads have the same two shapes.
+    source =
+      ~w(lib/barkpark/content/papers/block_ops.ex lib/barkpark/content/papers/block_ops/layout_verbs.ex)
+      |> Enum.map_join("\n", &File.read!/1)
 
     dispatched = dispatch_verbs(source)
 

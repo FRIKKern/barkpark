@@ -200,6 +200,8 @@ defmodule BarkparkWeb.DocumentOpsTaskGuardsTest do
     no_draft_written(id)
   end
 
+  # Plugins-off: the tasks plugin owns the disposition fence
+  @tag :requires_plugins
   test "a block bound to `disposition` meets the Tasks plugin fence" do
     id = uniq("ops-disposition")
     task = claimed_task!(id)

@@ -85,6 +85,17 @@
 #       tail` reports tail's status, which is how the exit-2 refusal was once logged RC 0.
 
 defmodule PDS.Census do
+  # THIS MODULE IS COMPILED ON EVERY RUN, SO THE ERLANG OPTIMISER IS SKIPPED. A script has
+  # no build cache: every `elixir` call of this file compiles all of it again, six times
+  # per run of the census test module, and the two ARGV-refusal arms there are almost
+  # nothing but that compile. Measured on a 10-core Mac (load1 ~21, two trials each,
+  # 2026-12-11): compile alone 8,70 / 8,74 s user with the default passes, 3,82 / 3,95 s
+  # with `no_ssa_opt`. The census itself did not get slower: a plain run read 28,6 s
+  # in-BEAM `user cpu` without it and 27,6 s with it, in the pair that ran on the same
+  # kind of core. The option changes how fast the code runs, never what it computes; the
+  # whole output over api/lib was diffed and is byte-identical save the `user cpu` line.
+  @compile [:no_ssa_opt]
+
   # ------------------------------------------------------------- the blind spot
   #
   # DECLARED ABOVE @moduledoc ON PURPOSE. A module attribute is read at DEFINITION
@@ -1233,10 +1244,10 @@ defmodule PDS.Census do
     {:post, "/v1/auth/cloud-users/deprovision", "BarkparkWeb.CloudUserController", :deprovision, :status_only_receipt},
     {:post, "/v1/auth/login", "BarkparkWeb.AuthController", :login, :status_only_receipt},
     {:post, "/v1/auth/login-tickets", "BarkparkWeb.LoginTicketController", :create, :status_only_receipt},
+    {:post, "/v1/auth/login-links", "BarkparkWeb.LoginLinkController", :create, :status_only_receipt},
     # External Studio sign-in (task-74c3c0ab88eb4f53): the receipt is the login
     # session itself ({token, user}) — the Studio's server reads it back as a bearer.
-    {:post, "/v1/auth/login-tickets/exchange", "BarkparkWeb.LoginTicketController", :exchange,
-     :status_only_receipt},
+    {:post, "/v1/auth/login-tickets/exchange", "BarkparkWeb.LoginTicketController", :exchange, :status_only_receipt},
     {:post, "/v1/auth/magic-login", "BarkparkWeb.AuthController", :magic_login, :status_only_receipt},
     {:post, "/v1/auth/mfa/enroll", "BarkparkWeb.AuthController", :mfa_enroll, :status_only_receipt},
     {:post, "/v1/auth/register", "BarkparkWeb.AuthController", :register, :status_only_receipt},
@@ -1497,7 +1508,7 @@ defmodule PDS.Census do
     {:post, "/w/:workspace_slug/p/:project_slug/v1/members", "BarkparkWeb.MemberController", :create} => {"BarkparkWeb.MemberController.create/2", 1, "92306071"},
     {:patch, "/w/:workspace_slug/p/:project_slug/v1/members/:principal_ref", "BarkparkWeb.MemberController", :update} => {"BarkparkWeb.MemberController.update/2", 1, "98799982"},
     {:delete, "/w/:workspace_slug/p/:project_slug/v1/members/:principal_ref", "BarkparkWeb.MemberController", :delete} => {"BarkparkWeb.MemberController.delete/2", 1, "59503441"},
-    {:delete, "/w/:workspace_slug/p/:project_slug/v1/tokens/:id", "BarkparkWeb.MemberController", :revoke_token} => {"BarkparkWeb.MemberController.revoke_token/2", 1, "55592382"},
+    {:delete, "/w/:workspace_slug/p/:project_slug/v1/tokens/:id", "BarkparkWeb.MemberController", :revoke_token} => {"BarkparkWeb.MemberController.revoke_token/2", 1, "7926183"},
     {:delete, "/api/documents/:type/:id", "BarkparkWeb.LegacyController", :delete} => {"BarkparkWeb.LegacyController.delete/2", 1, "95326188"},
     {:delete, "/api/workspaces/:workspace_slug", "BarkparkWeb.WorkspaceController", :delete} => {"BarkparkWeb.WorkspaceController.delete/2", 1, "75946866"},
     {:delete, "/w/:workspace_slug/p/:project_slug/v1/datasets/:dataset", "BarkparkWeb.DatasetController", :delete} => {"BarkparkWeb.DatasetController.delete/2", 1, "64927484"},
@@ -1555,11 +1566,11 @@ defmodule PDS.Census do
     {:post, "/v1/auth/app-tokens/member", "BarkparkWeb.AppTokenController", :create_member} => {"BarkparkWeb.AppTokenController.create_member/2", 1, "32293566"},
     {:post, "/v1/auth/login", "BarkparkWeb.AuthController", :login} => {"BarkparkWeb.AuthController.login/2", 2, "133988271"},
     {:post, "/v1/auth/login-tickets", "BarkparkWeb.LoginTicketController", :create} => {"BarkparkWeb.LoginTicketController.create/2", 1, "18892729"},
+    {:post, "/v1/auth/login-links", "BarkparkWeb.LoginLinkController", :create} => {"BarkparkWeb.LoginLinkController.create/2", 1, "9733511"},
     {:post, "/v1/auth/magic-login", "BarkparkWeb.AuthController", :magic_login} => {"BarkparkWeb.AuthController.magic_login/2", 2, "16122217"},
     {:post, "/v1/auth/mfa/enroll", "BarkparkWeb.AuthController", :mfa_enroll} => {"BarkparkWeb.AuthController.mfa_enroll/2", 2, "10292509"},
     {:post, "/v1/auth/register", "BarkparkWeb.AuthController", :register} => {"BarkparkWeb.AuthController.register/2", 2, "126301787"},
-    {:post, "/v1/auth/saml/:org_slug/acs", "BarkparkWeb.SamlController", :acs} =>
-      {"BarkparkWeb.SamlController.acs/2", 2, "47257802"},
+    {:post, "/v1/auth/saml/:org_slug/acs", "BarkparkWeb.SamlController", :acs} => {"BarkparkWeb.SamlController.acs/2", 2, "47257802"},
     {:post, "/v1/auth/saml/:org_slug/slo", "BarkparkWeb.SamlController", :slo} => {"BarkparkWeb.SamlController.slo/2", 2, "84774978"},
     {:post, "/v1/auth/sso/route", "BarkparkWeb.SsoRoutingController", :route} => {"BarkparkWeb.SsoRoutingController.route/2", 2, "131600103"},
     {:post, "/v1/auth/tokens", "BarkparkWeb.AuthController", :create_token} => {"BarkparkWeb.AuthController.create_token/2", 1, "88765698"},
@@ -4531,8 +4542,14 @@ defmodule PDS.Census do
             if depth + step > max do
               []
             else
+              # A CHILD ALREADY IN `seen` IS NEVER QUEUED. It would be dequeued only to hit the
+              # `MapSet.member?(seen, key)` skip above, which changes nothing — `seen` only
+              # grows — and the queue's depths stay sorted, so a budget snapshot taken at the
+              # next unseen node holds the same state. What the skip saved is the cost: every
+              # such child built a label and a path copy before the walk threw it away.
               d
               |> callees(index)
+              |> Enum.reject(&MapSet.member?(seen, callee_key(&1)))
               |> Enum.map(&{&1, depth + step, path ++ [label(&1)]})
             end
 
@@ -4565,7 +4582,24 @@ defmodule PDS.Census do
     end
   end
 
-  defp label(d), do: "#{Enum.join(d.module, ".")}.#{d.name}/#{d.arity}"
+  # MEMOISED BY `:cid`, LIKE `callees/2` BELOW AND FOR THE SAME REASON: it is a pure
+  # function of one def, and the walks above built the same string for the same def
+  # hundreds of thousands of times. A def with no `:cid` takes the uncached clause.
+  defp label(%{cid: cid} = d) do
+    case :erlang.get({:pds_lb, cid}) do
+      :undefined ->
+        v = label_uncached(d)
+        :erlang.put({:pds_lb, cid}, v)
+        v
+
+      v ->
+        v
+    end
+  end
+
+  defp label(d), do: label_uncached(d)
+
+  defp label_uncached(d), do: "#{Enum.join(d.module, ".")}.#{d.name}/#{d.arity}"
 
   # ------------------------------------------------ THE TWO MEMOISED LENSES (PDS-D712)
   #
@@ -8303,8 +8337,12 @@ defmodule PDS.Census do
     }
   end
 
-  defp exclusion_anchors(parsed, index),
-    do: Enum.map(@routed_excluded, &exclusion_anchor(index, module_file_index(parsed), &1))
+  # THE MODULE -> FILE MAP IS BUILT ONCE, not once per row: it reads every def in the
+  # corpus, and building it inside the map cost one full pass per committed row.
+  defp exclusion_anchors(parsed, index) do
+    module_files = module_file_index(parsed)
+    Enum.map(@routed_excluded, &exclusion_anchor(index, module_files, &1))
+  end
 
   # DELETE/REVOKE IS THE NARROW ARM'S SCOPE, DERIVED FROM THE ACTION NAME AND NEVER TYPED
   # AS A ROW LIST. A hand list of "the seventeen" rots the first time a delete route is

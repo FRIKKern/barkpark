@@ -963,6 +963,7 @@ defmodule BarkparkWeb.Studio.Caps do
     reader? = caps[:read] == true and has_principal?(assigns) and not restricted?(assigns)
 
     cond do
+      tasks_token?(assigns) -> :none
       not write? and not reader? -> :none
       publish_refused?(assigns) -> :draft_only
       write? -> :write
@@ -1097,6 +1098,7 @@ defmodule BarkparkWeb.Studio.Caps do
   defp reader_write_allowed?(event, params, assigns, caps)
        when event in ~w(autosave save publish) and is_map(assigns) do
     with false <- assigns[:desk_seat_only?] == true,
+         false <- tasks_token?(assigns),
          false <- readonly_posture?(assigns),
          false <- restricted?(assigns),
          true <- has_principal?(assigns),
@@ -1369,6 +1371,11 @@ defmodule BarkparkWeb.Studio.Caps do
       not is_nil(Map.get(assigns, :caller_context)) or
       Map.get(assigns, :share_access) == :read
   end
+
+  # A `["read","tasks"]` builder token (gh-36514) makes no Studio write, the
+  # reader arm included. LiveAuth refuses it at mount; this is the second layer.
+  defp tasks_token?(assigns),
+    do: BarkparkWeb.Plugs.TasksScope.scoped?(Map.get(assigns, :api_token))
 
   # Does the socket carry an authenticated principal? A read-only such principal
   # must be write-denied (the hole this fix closes). A principal-LESS socket is

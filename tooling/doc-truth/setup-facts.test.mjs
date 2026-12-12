@@ -11,7 +11,7 @@ import { fileURLToPath } from "node:url";
 
 import {
   scanMarkdown, githubSlug, anchorsOf, setupSectionLines, extractFacts, routeMatches,
-  parsePhoenixRouter, parsePlugRouter, codeDocLinks, parseAllow, applyAllow, nearest,
+  parsePhoenixRouter, parsePlugRouter, loadRoutes, codeDocLinks, parseAllow, applyAllow, nearest,
   editDistance, isOurHost, loadContext, checkDocText, formatFinding,
   NUMBER_SOURCES, NUMBER_FACTS, readNumberSource, checkNumberFacts, checkPgMajors,
 } from "./setup-facts.mjs";
@@ -119,6 +119,20 @@ test("parsePhoenixRouter joins nested scopes, multi-line calls and plugin routes
   const r = parsePhoenixRouter(ROUTER, "router.ex", [{ path: "/tasks/:id", at: "p.ex:1" }]);
   assert.deepEqual(r.map((x) => x.path), ["/v1/auth/oidc/:org/start", "/v1/auth/oidc/:org/callback", "/v1/auth/nested/deep", "/livez", "/mcp", "/v1/plugins/tasks/:id"]);
   assert.equal(r.find((x) => x.path === "/mcp").prefix, true);
+});
+
+test("loadRoutes mounts route tuples from built-in and bundled priv plugins", () => {
+  const files = {
+    "api/lib/barkpark_web/router.ex": ROUTER,
+    "api/lib/barkpark/plugins/tasks.ex": '  {:get, "/tasks/:id", C, :show}',
+    "api/priv/plugins/barkifact/lib/barkifact.ex": '      {:get, "/a/:id", Shell, :show, auth: :browser_root},',
+    "api/priv/plugins/barkifact/test/x_test.exs": '  {:get, "/not-a-route", C, :x}',
+  };
+  const r = loadRoutes({ files: Object.keys(files), read: (f) => files[f] ?? null });
+  const paths = r.routes.map((x) => x.path);
+  assert.ok(paths.includes("/v1/plugins/tasks/:id"));
+  assert.ok(paths.includes("/v1/plugins/a/:id"), "a bundled plugin under api/priv/plugins/<name>/lib");
+  assert.ok(!paths.some((p) => p.endsWith("/not-a-route")), "plugin tests are not routes");
 });
 
 test("parsePlugRouter reads flat routes", () => {

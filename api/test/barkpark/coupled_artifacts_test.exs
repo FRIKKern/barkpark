@@ -345,6 +345,8 @@ defmodule Barkpark.CoupledArtifactsTest do
   end
 
   describe "PREDICATE 2 goes QUIET on a clean tree" do
+    # Runs the real guard script over the checkout: 10.6 s alone, 8.6-9.2 s serial in CI (gh-36528)
+    @tag timeout: 120_000
     test "the real guard exits 0 on this checkout, so the pin arm reports nothing" do
       c = bindings_pin()
       [cmd] = c.guard

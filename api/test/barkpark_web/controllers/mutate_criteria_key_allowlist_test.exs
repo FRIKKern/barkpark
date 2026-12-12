@@ -7,6 +7,9 @@ defmodule BarkparkWeb.MutateCriteriaKeyAllowlistTest do
   """
   use BarkparkWeb.ConnCase, async: false
 
+  # Plugins-off: the tasks plugin owns the task schema and its acceptance_criteria fence
+  @moduletag :requires_plugins
+
   alias Barkpark.{Auth, Content, Tasks, TenancyFixtures}
   alias Barkpark.Tasks.Validation
 

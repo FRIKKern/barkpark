@@ -27,8 +27,8 @@
 #     and walks the members from there, so entries for the members would be
 #     duplicates at best and config errors at worst.
 #   * `api/assets/chat-palette`, `api/assets/chat-turn-clock`,
-#     `api/assets/sheet-grid`, `tooling/twoslash-mocks` and
-#     `tooling/webview-spike` carry a package.json, NO lockfile, and are not
+#     `api/assets/sheet-grid` and `tooling/twoslash-mocks`
+#     carry a package.json, NO lockfile, and are not
 #     members of any pnpm workspace. They are genuinely uncovered by this file.
 #     That is stated, not hidden: Dependabot cannot pin an update it cannot
 #     resolve against a lockfile, and inventing one here would be a fake green.

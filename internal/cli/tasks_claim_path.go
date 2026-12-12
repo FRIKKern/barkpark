@@ -42,7 +42,7 @@ import (
 // repo's own readers use to tell the two shapes apart:
 //
 //	scripts/lib/landed_open_report.py:100  doc = row.get("doc", row) or {}
-//	scripts/landed-mark.sh:551             doc = row.get("doc", row) or {}
+//	scripts/landed-mark.sh:row_content()   doc = row.get("doc", row) or {}
 //	scripts/ledger/claim-health.sh:92      doc = row.get("doc") if dict else row
 //	scripts/branch-owner.sh:229            row = d.get("doc") if dict else d
 //	scripts/epic-zero-criteria-census.sh:214,392,419,532

@@ -34,6 +34,7 @@
 
 import 'server-only'
 
+import { unstable_cache } from 'next/cache'
 import { createClient, BarkparkNotFoundError, type BarkparkClient } from '@barkpark/core'
 
 /** Barkpark API version this template pins its reads to. */
@@ -186,4 +187,45 @@ export async function fetchFlagshipDoc(env: BpEnv): Promise<FlagshipResult> {
     if (err instanceof BarkparkNotFoundError) return { doc: null }
     throw err
   }
+}
+
+/**
+ * How long a cached read may live if a webhook delivery is lost. The webhook
+ * expires the entry at once on publish; this is only the safety net.
+ */
+export const FALLBACK_REVALIDATE_SECONDS = 300
+
+/**
+ * The cache tags the featured-document read is stored under. They are the
+ * dataset-scoped `bp:ds:…` tags, which the Barkpark webhook dispatcher puts in
+ * every delivery's `sync_tags` next to the workspace-scoped ones, so
+ * `revalidateBarkpark` (called by `/api/barkpark/webhook`) expires them.
+ * Publishing ANY document of the type expires the "newest of type" read.
+ */
+export function flagshipTags(env: BpEnv): string[] {
+  const tags = [`bp:ds:${env.dataset}:type:${env.docType}`]
+  if (env.docId) tags.push(`bp:ds:${env.dataset}:doc:${env.docId}`)
+  return tags
+}
+
+/**
+ * The featured-document read the page uses.
+ *
+ * With `BARKPARK_WEBHOOK_SECRET` set, the read is cached under
+ * {@link flagshipTags} and the webhook route expires it on publish, so a page
+ * view no longer costs an API round trip and a publish still shows on the next
+ * request. Without the secret nothing can expire the cache, so the read stays
+ * per request, as before. Errors are never cached: a failed read still throws
+ * and fails the HEALTH probe. An honest-empty result (no document, or the
+ * type's 404) is cached like a document: the next publish of the type clears
+ * it, otherwise the fallback does.
+ */
+export async function getFlagshipDoc(env: BpEnv): Promise<FlagshipResult> {
+  if (!process.env.BARKPARK_WEBHOOK_SECRET) return fetchFlagshipDoc(env)
+  const read = unstable_cache(
+    () => fetchFlagshipDoc(env),
+    ['bp-flagship', env.apiUrl, env.dataset, env.docType, env.docId ?? ''],
+    { tags: flagshipTags(env), revalidate: FALLBACK_REVALIDATE_SECONDS },
+  )
+  return read()
 }

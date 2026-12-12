@@ -28,8 +28,9 @@ defmodule Mix.Tasks.Barkpark.CoreWithoutOwnedTables do
 
   ## What it runs
 
-  The suite (or the paths given), minus two sets whose subject IS the dropped
-  tables, so their red when those tables are gone is expected:
+  The suite (or the paths given), minus the tests tagged `:requires_plugins`
+  and two sets whose subject IS the dropped tables, so their red when those
+  tables are gone is expected:
 
     * test files named for an owner of a dropped table: a path segment, split
       on `/`, `_` or `.`, that is `chat`, `github`, or the pair `cycle_fleet`,
@@ -37,13 +38,16 @@ defmodule Mix.Tasks.Barkpark.CoreWithoutOwnedTables do
     * tests tagged `@tag :owned_tables`: core-directory tests that seed an owned
       table, pin the full-schema table count, or turn a capability ON.
 
-  Tests already red with the tables PRESENT are not this check's subject. With
-  every plugin off, many tests fail because they need a plugin's schemas; tagging
-  those is task-ba5085862f3da4e4. This check reports only what the missing
-  tables change.
+  Both runs have every plugin off, so a test that needs a plugin ON is red in
+  both and says nothing about the tables. Those carry `:requires_plugins`
+  (task-ba5085862f3da4e4) and are excluded, as in the plugins-off core suite.
+  Before #36526 they were not, and the PRESENT run counted about 700 of them.
+  Tests still red with the tables PRESENT are not this check's subject. This
+  check reports only what the missing tables change.
 
-  Not wired into CI: two full-suite runs take about 40 minutes. It is run by
-  this named alias.
+  Not a PR check: two full-suite runs took about 2 h on a hosted runner in
+  2026-12. It runs weekly in `.github/workflows/core-without-owned-tables.yml`
+  and by this named alias.
   """
   @shortdoc "Differential: tests green with plugin/fleet tables present must stay green with them absent"
 
@@ -55,6 +59,8 @@ defmodule Mix.Tasks.Barkpark.CoreWithoutOwnedTables do
   @switches [keep_dbs: :boolean, seed: :integer]
 
   @failure_header ~r/\b\d+\) ((?:test|doctest) .+ \([A-Z][\w.]+\)|[A-Z][\w.]+: failure on setup_all callback.*)$/
+
+  @excludes ["--exclude", "owned_tables", "--exclude", "requires_plugins"]
 
   @owner_test_path ~r{(^|[/_.])(chat|github|cycle_fleet|cycle_release|epic_fleet)([/_.]|$)}
 
@@ -69,7 +75,7 @@ defmodule Mix.Tasks.Barkpark.CoreWithoutOwnedTables do
       |> Enum.uniq()
       |> Enum.split_with(&(not Regex.match?(@owner_test_path, &1)))
 
-    test_args = ["--exclude", "owned_tables" | files]
+    test_args = @excludes ++ files
 
     base = Application.fetch_env!(:barkpark, :test_db_partition).suffix
     seed = Keyword.get_lazy(opts, :seed, fn -> :rand.uniform(999_999) end)
@@ -84,7 +90,7 @@ defmodule Mix.Tasks.Barkpark.CoreWithoutOwnedTables do
 
       shell(
         "seed #{seed}; #{length(files)} test files, #{length(owner_files)} owner test files " <>
-          "excluded, @tag :owned_tables excluded; logs in #{log_dir}"
+          "excluded, @tag :owned_tables and :requires_plugins excluded; logs in #{log_dir}"
       )
 
       p = run_suite(present, test_args, seed, Path.join(log_dir, "present.log"))
@@ -125,7 +131,7 @@ defmodule Mix.Tasks.Barkpark.CoreWithoutOwnedTables do
 
     config =
       Application.fetch_env!(:barkpark, Barkpark.Repo)
-      |> Keyword.take([:hostname, :port, :username, :password])
+      |> Keyword.take([:hostname, :port, :username, :password, :socket_dir, :socket])
       |> Keyword.put(:database, "barkpark_test" <> suffix)
 
     {:ok, conn} = Postgrex.start_link(config)
@@ -169,7 +175,7 @@ defmodule Mix.Tasks.Barkpark.CoreWithoutOwnedTables do
       newly
     else
       shell("re-running #{length(files)} file(s) holding newly-red tests against both databases")
-      args = ["--exclude", "owned_tables" | files]
+      args = @excludes ++ files
       p = run_suite(present, args, seed, Path.join(log_dir, "confirm_present.log"))
       a = run_suite(absent, args, seed, Path.join(log_dir, "confirm_absent.log"))
 

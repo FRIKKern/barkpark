@@ -174,7 +174,7 @@ Also under `tooling/` but outside this pipeline (each has its own README where
 noted): `cody/` (codebase-through-CMS grading) · `concept-map/` (concept/feature
 layer) · `doc-truth/` (standing doc-truth verifier) · `doc-onboarding/`
 (onboarding/time-to-value critic) · `twoslash-mocks/` · `typedoc/` ·
-`deps/`, `map/`, `re-indexer/`, `symbol-graph/` (graph utilities, script-only).
+`deps/`, `map/`, `symbol-graph/` (graph utilities, script-only).
 
 ---
 

@@ -24,7 +24,7 @@ defmodule Barkpark.Plugins.Hooks do
 
   require Logger
 
-  @before_events ~w(before_save before_publish before_unpublish before_delete)a
+  @before_events ~w(before_save before_publish before_unpublish before_delete before_delete_scope)a
   @after_events ~w(after_save after_publish after_unpublish after_delete)a
 
   @hook_timeout_ms 5_000

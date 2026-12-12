@@ -78,6 +78,7 @@ defmodule Barkpark.Tenancy.DatasetDelete do
   alias Barkpark.Content
   alias Barkpark.Content.Broadcast
   alias Barkpark.Content.Document
+  alias Barkpark.Content.Lifecycle
   alias Barkpark.Content.WriteScope
   alias Barkpark.Media
   alias Barkpark.Media.Storage.MediaFile
@@ -123,15 +124,22 @@ defmodule Barkpark.Tenancy.DatasetDelete do
   @doc "Tables that name a dataset but keep their rows when it is deleted."
   def retained_tables, do: Enum.sort(@retained)
 
-  @doc "Every table with a `dataset_id` column, by how its rows leave."
+  @doc """
+  Every table with a `dataset_id` column, by how its rows leave.
+
+  Only the tables this database has: a table whose plugin or capability owner
+  is off and whose table was dropped (`Barkpark.OwnedTables.present?/1`) is
+  left out, the same way the delete itself skips it.
+  """
   def dataset_id_tables do
     %{
-      walked: Enum.sort(@walked),
-      cascade_and_string: @cascade_and_string |> Map.keys() |> Enum.sort(),
-      cascade: Enum.sort(@cascade),
+      walked: @walked,
+      cascade_and_string: Map.keys(@cascade_and_string),
+      cascade: @cascade,
       retained: ["api_tokens"],
-      not_tenant: Enum.sort(@not_tenant)
+      not_tenant: @not_tenant
     }
+    |> Map.new(fn {class, tables} -> {class, tables |> OwnedTables.present() |> Enum.sort()} end)
   end
 
   @doc "Tables whose writer may leave `dataset_id` NULL and that cannot be swept by string."
@@ -431,6 +439,7 @@ defmodule Barkpark.Tenancy.DatasetDelete do
          swept =
            target |> sweep_strings(exclusive?) |> Map.merge(sweep_fk_strings(target, exclusive?)),
          {:ok, revoked} <- revoke_bound_tokens(target),
+         :ok <- Lifecycle.before_delete_scope({:dataset, dataset.id}),
          {:ok, deleted} <- Repo.delete(dataset, stale_error_field: :id),
          receipt = %{
            dataset: deleted,
@@ -657,7 +666,7 @@ defmodule Barkpark.Tenancy.DatasetDelete do
         |> Repo.all()
         |> Enum.sort_by(&(&1.doc_id != doc_id))
 
-      case Barkpark.Content.Lifecycle.delete_resolved_document(
+      case Lifecycle.delete_resolved_document(
              variants,
              doc_id,
              type,
