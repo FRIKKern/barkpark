@@ -28,7 +28,7 @@ import (
 //
 // `bp chat --theme <identity>` reskins the transcript to a design-system palette
 // (charter D61-D64). chat --theme = the SKIN IDENTITY axis (evergreen/charple/
-// ember/fjord/iris), which is DISTINCT from `bp paper --theme` = the light/dark
+// ember/fjord/iris/neutral), which is DISTINCT from `bp paper --theme` = the light/dark
 // MODE axis; chat mode is fixed dark.
 //
 // chatThemeIdentities are the skin identities `bp chat --theme` accepts — the
@@ -37,7 +37,7 @@ import (
 // the set HERE so the fallback is LOUD (a stderr notice) instead of a silent
 // reskin the user never asked for.
 var chatThemeIdentities = map[string]bool{
-	"evergreen": true, "charple": true, "ember": true, "fjord": true, "iris": true,
+	"evergreen": true, "charple": true, "ember": true, "fjord": true, "iris": true, "neutral": true,
 }
 
 func runChat(out *writer, g globals, ctx manifest.Context, args []string) int {
@@ -97,7 +97,7 @@ func runChat(out *writer, g globals, ctx manifest.Context, args []string) int {
 		themeID = strings.TrimSpace(ResolveThemeID(fileCfg))
 	}
 	if !chatThemeIdentities[themeID] {
-		out.errf("bp chat: unknown --theme %q — using evergreen (choices: charple, ember, evergreen, fjord, iris)", themeID)
+		out.errf("bp chat: unknown --theme %q — using evergreen (choices: charple, ember, evergreen, fjord, iris, neutral)", themeID)
 		themeID = DefaultThemeID
 	}
 

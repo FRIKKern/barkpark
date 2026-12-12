@@ -174,6 +174,31 @@ var genTones = map[string]ThemeTones{
 			"danger": 31,
 		},
 	},
+	"neutral": {
+		StatusTone: map[string]lipgloss.AdaptiveColor{
+			"ok":     lipgloss.AdaptiveColor{Light: "#137236", Dark: "#45c474"},
+			"info":   lipgloss.AdaptiveColor{Light: "#3b82f6", Dark: "#3b82f6"},
+			"warn":   lipgloss.AdaptiveColor{Light: "#ba7008", Dark: "#f8ab25"},
+			"danger": lipgloss.AdaptiveColor{Light: "#b42222", Dark: "#ef6161"},
+		},
+		LifecycleHue: map[string]lipgloss.AdaptiveColor{
+			"in_progress": lipgloss.AdaptiveColor{Light: "#2563eb", Dark: "#60a5fa"},
+			"blocked":     lipgloss.AdaptiveColor{Light: "#d97706", Dark: "#fbbf24"},
+			"done":        lipgloss.AdaptiveColor{Light: "#0d9488", Dark: "#2dd4bf"},
+			"closed":      lipgloss.AdaptiveColor{Light: "#0d9488", Dark: "#2dd4bf"},
+			"cancelled":   lipgloss.AdaptiveColor{Light: "#a1a1aa", Dark: "#71717a"},
+			"ready":       lipgloss.AdaptiveColor{Light: "#18181b", Dark: "#e7edf2"},
+			"open":        lipgloss.AdaptiveColor{Light: "#71717a", Dark: "#5f6b78"},
+			"considering": lipgloss.AdaptiveColor{Light: "#a1a1aa", Dark: "#71717a"},
+			"researching": lipgloss.AdaptiveColor{Light: "#7c3aed", Dark: "#a78bfa"},
+		},
+		ANSI16: map[string]int{
+			"ok":     32,
+			"info":   34,
+			"warn":   33,
+			"danger": 31,
+		},
+	},
 }
 
 // Resolve returns a theme's status/lifecycle/ANSI-16 token set, defaulting to
@@ -188,4 +213,4 @@ func Resolve(theme string) ThemeTones {
 // Themes lists every generated theme id in dir order (evergreen first). bp style
 // and the styleguide showroom enumerate it to iterate skins; it grows by exactly
 // one id when theme N+1 ships its file.
-func Themes() []string { return []string{"evergreen", "charple", "ember", "fjord", "iris"} }
+func Themes() []string { return []string{"evergreen", "charple", "ember", "fjord", "iris", "neutral"} }

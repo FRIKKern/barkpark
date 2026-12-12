@@ -392,6 +392,46 @@ defmodule BarkparkWeb.Studio.SettingsLiveTest do
 
       assert html =~ "Unknown theme"
     end
+
+    # Neutral is an optional sixth theme (owner decision 2026-12-12): offered
+    # beside the others, kept across a reload, and you can leave it again.
+    test "neutral is offered but not selected by default", %{html: html} do
+      assert html =~ ~s(<option value="neutral")
+      refute html =~ ~r/<option value="neutral"[^>]*selected/
+      assert html =~ ~r/<option value="evergreen"[^>]*selected/
+    end
+
+    test "choosing neutral persists, survives a reload, and you can switch back",
+         %{conn: conn, view: view} do
+      ws = Barkpark.Tenancy.get_default_workspace()
+      form = "form[phx-change=set_workspace_theme]"
+
+      html = render_change(element(view, form), %{theme: "neutral"})
+      assert html =~ "Workspace theme set to neutral"
+      assert html =~ ~s(data-bp-theme="neutral")
+
+      assert Barkpark.Tenancy.workspace_theme(Barkpark.Tenancy.get_workspace_by_id(ws.id)) ==
+               "neutral"
+
+      # A reload reads the stored choice back.
+      conn = init_test_session(conn, %{"api_token" => @admin_token})
+      {:ok, view, html} = live(conn, @settings_path)
+      assert html =~ ~r/<option value="neutral"[^>]*selected/
+      assert html =~ ~s(data-bp-theme="neutral")
+
+      # Back to evergreen, then on to another theme.
+      html = render_change(element(view, form), %{theme: "evergreen"})
+      assert html =~ ~s(data-bp-theme="evergreen")
+
+      assert Barkpark.Tenancy.workspace_theme(Barkpark.Tenancy.get_workspace_by_id(ws.id)) ==
+               "evergreen"
+
+      html = render_change(element(view, form), %{theme: "fjord"})
+      assert html =~ ~s(data-bp-theme="fjord")
+
+      assert Barkpark.Tenancy.workspace_theme(Barkpark.Tenancy.get_workspace_by_id(ws.id)) ==
+               "fjord"
+    end
   end
 
   describe "load / save / reveal / delete" do

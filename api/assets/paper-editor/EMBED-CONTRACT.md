@@ -190,7 +190,7 @@ The canvas also reads these on an ancestor, or on a carrier element in its page:
 | `data-expected-fields` | first element carrying it in the document | the expected fields, `[{ name, type?, label?, max? }]`: an "EXPECTED" slash group whose picks insert a bound field block; a field drops out at its `max`, counted on `.bp-paper-edit-field[data-field-name]` |
 | `data-field-name` | on each `.bp-paper-edit-field` in the document | the field's name; the slash menu counts the field blocks on screen by it |
 | `data-theme` | the canvas or an ancestor (`<html>` in most hosts) | `"dark"` or `"light"`: the stylesheet's theme (Styling) |
-| `data-bp-theme` | an ancestor | `"iris"`, `"fjord"`, `"evergreen"`, `"ember"` or `"charple"`: the accent family the stylesheet paints with |
+| `data-bp-theme` | an ancestor | `"iris"`, `"fjord"`, `"evergreen"`, `"ember"`, `"charple"` or `"neutral"`: the accent family the stylesheet paints with |
 | `data-paper-palette` | an ancestor | `"legacy"`: the public reader keeps its legacy palette, so embeds and the stylesheet paint no `.bp-paper-surface` island; `"article"` or absent: they do |
 
 Three host classes carry these: `.bp-paper-editor`, the root a host renders around the
