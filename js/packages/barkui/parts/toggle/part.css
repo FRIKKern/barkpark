@@ -1,0 +1,65 @@
+/* Toggle: UI SDK's <ui-toggle> around a native <button data-slot="toggle">, a button that stays on or off: a follow,
+   a filter, a view that is shown. Alone, as here; in a toolbar, the toolbar part draws its toggles, so every rule
+   here leaves a toggle inside a toolbar alone. Measures are the button's (36px high, 14px words).
+   Off, it is drawn as a secondary button: the ground with an --ui-input edge. On (data-pressed), it takes the
+   skin's primary fill with its paired words (--ui-primary, --ui-primary-foreground), the main action's pair. So its
+   state shows by a fill that stands 3:1 or more off the ground in every skin, scheme and surface, not by an edge
+   alone, and its words read at 4.5:1 on it (tests/toggle-contrast.test.mjs). Hover and pressed are the sheet's state
+   fills for each look: --ui-muted-hover and --ui-muted-pressed off, --ui-primary-hover and --ui-primary-pressed on.
+   Disabled is the button's, --ui-muted with its muted words; on, it keeps an --ui-foreground edge, so the state
+   still shows. Text and fill switch together, as the button's do. The focus ring is base.css's; on a toggle that is
+   on it takes --bark-primary-ring, the edge that stands off the primary fill. */
+[data-slot="toggle"]:not([data-slot="toolbar"] *) {
+  --bark-toggle-bg: var(--ui-background);
+  --bark-toggle-fg: var(--ui-foreground);
+  --bark-toggle-edge: var(--ui-input);
+  --bark-toggle-hover-bg: var(--ui-muted-hover);
+  --bark-toggle-hover-edge: var(--ui-input);
+  --bark-toggle-press-bg: var(--ui-muted-pressed);
+  --bark-toggle-text: 0.875rem;
+
+  height: calc(var(--ui-spacing) * 9);
+  min-width: calc(var(--ui-spacing) * 9);
+  padding-inline: calc(var(--ui-spacing) * 3.5);
+  gap: calc(var(--ui-spacing) * 2);
+  border: 1px solid var(--bark-toggle-edge);
+  --bark-corner-edge: var(--bark-toggle-edge);
+  border-radius: var(--ui-radius);
+  background: var(--bark-toggle-bg);
+  color: var(--bark-toggle-fg);
+  font-size: var(--bark-toggle-text);
+  font-weight: 500;
+  line-height: 1;
+  transition: none;
+
+  &[data-pressed] {
+    --bark-toggle-bg: var(--ui-primary);
+    --bark-toggle-fg: var(--ui-primary-foreground);
+    --bark-toggle-edge: var(--ui-primary);
+    --bark-toggle-hover-bg: var(--ui-primary-hover);
+    --bark-toggle-hover-edge: var(--ui-primary-hover);
+    --bark-toggle-press-bg: var(--ui-primary-pressed);
+  }
+
+  &:hover:not([data-disabled]) {
+    border-color: var(--bark-toggle-hover-edge);
+    --bark-corner-edge: var(--bark-toggle-hover-edge);
+    background: var(--bark-toggle-hover-bg);
+  }
+  &:active:not([data-disabled]) {
+    background: var(--bark-toggle-press-bg);
+  }
+
+  &[data-disabled] {
+    border-color: transparent;
+    --bark-corner-edge: transparent;
+    background: var(--ui-muted);
+    color: var(--ui-muted-foreground);
+    opacity: 1;
+    cursor: not-allowed;
+  }
+  &[data-disabled][data-pressed] {
+    border-color: var(--ui-foreground);
+    --bark-corner-edge: var(--ui-foreground);
+  }
+}
