@@ -53,6 +53,9 @@
 #      to end on a fixture guerrilla: exactly 2 rows among the decoys, the
 #      revoke through the app's stub, idempotent, count != 2 refused, nothing
 #      that could identify a token printed, the strict-all guard.
+#   L  the workflow step's own `run:` block, executed: exit 78 WITH a verdict
+#      is green and puts the verdict in the job summary; a write arm's refusal,
+#      a real error, and 78 with no verdict stay red.
 #
 # Hermetic: no network, no ssh, no secrets; mktemp only. Exit 0 = all green.
 # shellcheck disable=SC2016 # literal $(…) inputs and a literal "$OP" pattern are the point
@@ -358,10 +361,16 @@ if out=$(parity "$WORKFLOW" "$SCRIPT"); then
 else
   fail "A  choice list != script arms:"; printf '        %s\n' "$out"
 fi
-if grep -Eq '^ +run: bash scripts/cp-ops\.sh "\$OP"$' "$WORKFLOW"; then
-  pass 'A  the workflow step runs `bash scripts/cp-ops.sh "$OP"`'
+# step_block WORKFLOW — the one `run: |` block, dedented (clause L runs it).
+step_block() {
+  awk '/^ +run: \|$/ { n++; ind = index($0, "r") + 1; next }
+       n == 1 && ind { if ($0 != "" && index($0, substr("                    ", 1, ind)) != 1) exit; print substr($0, ind + 1) }' "$1"
+}
+if [ "$(grep -cE '^ +run: ' "$WORKFLOW")" = 1 ] \
+   && [ "$(step_block "$WORKFLOW" | grep -cE '^CP_OPS_VERDICT="\$RUNNER_TEMP/cp-ops-verdict" bash scripts/cp-ops\.sh "\$OP" \|\| rc=\$\?$')" = 1 ]; then
+  pass 'A  the workflow step runs `bash scripts/cp-ops.sh "$OP"` (with CP_OPS_VERDICT), in its one run: block'
 else
-  fail "A  $WORKFLOW does not run bash scripts/cp-ops.sh \"\$OP\""
+  fail "A  $WORKFLOW does not run bash scripts/cp-ops.sh \"\$OP\" in one run: block"
 fi
 
 # ── B: controls — each half alone must red A, naming the operation ─────────
@@ -4164,6 +4173,50 @@ if [ -z "$k7m" ]; then
   pass "K7 declined: plan with nothing to revoke -> exit 78 + 'PLAN: nothing to revoke (count=0)' (stdout and CP_OPS_VERDICT); the write arm -> exit 1, no verdict; a plan that cannot read the operator list -> exit 1, no verdict"
 else
   fail "K7 decline contract:$k7m"
+fi
+
+# ── L: the workflow step maps exit 78 + verdict to green ───────────────────
+# The step's run: block from the workflow, executed as GitHub runs it (bash -e),
+# with the real script on K's fixture, after a write has revoked both rows.
+LX="$WORK/step"; mkdir -p "$LX"
+step_block "$WORKFLOW" > "$LX/step.sh"
+# l_step OP [VAR=value ...] — the step block; output in $LX/out, exit in L_RC,
+# the job summary in $LX/summary.
+l_step() {
+  local op="$1"; shift
+  rm -rf "$LX/tmp" "${KX:?}/log"; mkdir -p "$LX/tmp" "$KX/log"; : > "$LX/summary"
+  L_RC=0
+  env -i PATH="$KX/bin:$PATH" HOME="$KX" LC_ALL=C \
+    CP_OPS_DRY_RUN=1 DEPLOY_SSH_KEY=dummy-key \
+    CP_HOST=cp.example.invalid GUERRILLA_HOST=guerrilla.example.invalid \
+    TEAM= NEEDLE= BOX_IP= ARTIFACT_REPO= ARTIFACT_REF= UNIT= FILE_PATH= \
+    KX_FX="$KX/fx" KX_LOG="$KX/log" CP_OPS_RSA_ROOT="$KX/root" \
+    RUNNER_TEMP="$LX/tmp" GITHUB_STEP_SUMMARY="$LX/summary" OP="$op" "$@" \
+    bash --noprofile --norc -e "$LX/step.sh" < /dev/null > "$LX/out" 2>&1 || L_RC=$?
+}
+lm=""
+k_reset
+k_run guerrilla-revoke-stale-admin
+[ "$K_RC" = 0 ] || lm="$lm setup-write-exit-$K_RC"
+l_step guerrilla-revoke-stale-admin-plan
+[ "$L_RC" = 0 ] && [ "$(cat "$LX/summary")" = 'PLAN: nothing to revoke (count=0)' ] \
+  && [ "$(tail -1 "$LX/out")" = 'PLAN: nothing to revoke (count=0)' ] || lm="$lm plan-declined:exit-$L_RC"
+l_step guerrilla-revoke-stale-admin
+[ "$L_RC" = 1 ] && [ ! -s "$LX/summary" ] || lm="$lm write-refused:exit-$L_RC"
+chmod 000 "$KX/root/proc/4242/environ"
+l_step guerrilla-revoke-stale-admin-plan
+chmod 644 "$KX/root/proc/4242/environ"
+[ "$L_RC" = 1 ] && [ ! -s "$LX/summary" ] || lm="$lm plan-error:exit-$L_RC"
+# Control: 78 with no verdict file stays red (a stub script in a copy tree).
+mkdir -p "$LX/tree/scripts"; printf 'exit 78\n' > "$LX/tree/scripts/cp-ops.sh"
+mkdir -p "$LX/tmp"; : > "$LX/summary"; L_RC=0
+(cd "$LX/tree" && env -i PATH="$PATH" RUNNER_TEMP="$LX/tmp" GITHUB_STEP_SUMMARY="$LX/summary" OP=x \
+  bash --noprofile --norc -e "$LX/step.sh" < /dev/null > /dev/null 2>&1) || L_RC=$?
+[ "$L_RC" = 78 ] && [ ! -s "$LX/summary" ] || lm="$lm 78-no-verdict:exit-$L_RC"
+if [ -z "$lm" ]; then
+  pass "L  the workflow step: a declined plan (count=0) -> exit 0 with its verdict in the job summary; the write arm's refusal, a plan that cannot read, and 78 with no verdict -> red, no summary"
+else
+  fail "L  workflow step mapping:$lm"
 fi
 
 if [ "$FAILS" -gt 0 ]; then
