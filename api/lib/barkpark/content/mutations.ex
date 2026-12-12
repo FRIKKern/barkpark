@@ -75,6 +75,7 @@ defmodule Barkpark.Content.Mutations do
     DraftId,
     Envelope,
     Lifecycle,
+    LiveEdit,
     MutateDoorFences,
     PatchPath,
     ReferenceIntegrity,
@@ -482,7 +483,7 @@ defmodule Barkpark.Content.Mutations do
   defp apply_each(chunk, dataset, opts, caller, cache) do
     Enum.map_reduce(chunk, cache, fn {m, index}, cache ->
       case m
-           |> with_exact_id(dataset, opts, fn m ->
+           |> with_exact_id(dataset, opts, fn m, opts ->
              apply_one(m, dataset, publish_opts(m, opts, cache))
            end)
            |> if_exists(m) do
@@ -549,15 +550,26 @@ defmodule Barkpark.Content.Mutations do
   # delete (the create family, patch), the answer is a 409 naming the twin:
   # no write here destroys a draft the client did not name. `drafts.<id>` ids
   # and the `/v1` route (no `exact_ids`) are untouched.
+  #
+  # A live-edit type (`Content.LiveEdit`, gh-27014) takes these doors on every
+  # route: its create family and patch are rewritten to the published id first.
   defp with_exact_id(m, dataset, opts, apply) do
+    case LiveEdit.for_mutation(m, dataset, opts) do
+      {:live, m} -> exact(m, dataset, Keyword.put(opts, :exact_ids, true), apply)
+      :not_live -> exact(m, dataset, opts, apply)
+      {:error, _} = error -> error
+    end
+  end
+
+  defp exact(m, dataset, opts, apply) do
     if Keyword.get(opts, :exact_ids, false) do
       case exact_id(m, dataset, opts) do
-        {:ok, m} -> apply.(m)
+        {:ok, m} -> apply.(m, opts)
         :skip -> :skip
         {:error, _} = error -> error
       end
     else
-      apply.(m)
+      apply.(m, opts)
     end
   end
 
@@ -1083,7 +1095,9 @@ defmodule Barkpark.Content.Mutations do
         # nothing on that path lands a patch for it.
         # The one other no-op: the same request's `createIfNotExists` found the
         # document already published (task-a093bebe46ea3dbb).
-        if published_first_patch?(DraftId.published_id(id), type) or after_noop_create? do
+        # A live-edit type has no drafts: its writes are already published.
+        if published_first_patch?(DraftId.published_id(id), type) or after_noop_create? or
+             LiveEdit.live_edit?(type, dataset, opts) do
           case Content.get_document(DraftId.published_id(id), type, dataset, opts) do
             {:ok, doc} -> {:ok, doc, "noop"}
             _ -> err

@@ -78,6 +78,7 @@ Read from the sheet and pnpm-workspace.yaml. Last changed on 2026-12-10.
 | The name table: today's colour slots to `--ui-*` and `--bark-*` | [`design/emit/barkui.mjs`](../../../design/emit/barkui.mjs), with its surfaces and states beside it |
 | The sheet (generated; never edited) | [`api/priv/barkui/tokens.css`](../../../api/priv/barkui/tokens.css) |
 | Base styles and the one focus ring | [`css/base.css`](css/base.css) |
+| How an app with no build step loads BarkUI: the folder, the order, the attributes | [`USING.md`](USING.md); the folder is written by [`build/dist.mjs`](build/dist.mjs), its changes in [`docs/folder-changelog.md`](docs/folder-changelog.md) |
 | The checks | [`check/`](check/) in a browser, [`tests/`](tests/) without one; in CI the fast tests by `.github/workflows/js-tests.yml`, the browser check by `.github/workflows/barkui.yml`, one job per group of parts |
 | The blocks on these pages | [`build/status.mjs`](build/status.mjs) from the files; [`build/board.mjs`](build/board.mjs) from the task board |
 | The pictures on these pages | [`build/pictures.mjs`](build/pictures.mjs), on a hosted runner by `.github/workflows/barkui-readme-capture.yml`, run by hand |
@@ -90,6 +91,7 @@ build/       the showroom page, part discovery, the page blocks, the pictures
 check/       the browser check, its selftest, the surfaces shot
 css/         base styles: the page ground, type and the one focus ring
 fonts/       the faces, self-hosted with their licences: Geist, Geist Mono, Source Serif 4
+glyphs/      the pixel glyphs, the one source of glyphs.mjs and glyphs.css in the folder for apps
 parts/       one folder per part; the build, the check and the tests find parts here
 sdk/         the four behavior families and the UI SDK asset readers
 tests/       the fast tests
@@ -105,6 +107,7 @@ Node 22 and pnpm, from the repo root.
 ```sh
 cd js && pnpm install && cd packages/barkui
 pnpm run build             # dist/showroom/index.html; opens from disk, no server
+pnpm run build:dist --zip  # dist/v1/ for an app with no build step, and its zip (USING.md)
 pnpm run check             # press every part in headless Chromium, group by group, and light the page
 pnpm test                  # the fast tests
 node build/pictures.mjs    # retake every picture these pages show (after build and check)
