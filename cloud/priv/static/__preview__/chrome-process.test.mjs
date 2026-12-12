@@ -441,12 +441,29 @@ for (const [name, { chromeProfile, closeChrome, spawnChrome }] of [["console", c
       const [error] = await once(child, "error");
       assert.equal(error.code, "CHROME_LAUNCH_TIMEOUT");
       assert.match(error.message, /timed out at launch: no DevTools endpoint .* within 1200 ms/, "the caller's longer wait wins over the floor");
-      await closeChrome(child);
-      assert.ok(processes().every(({ group }) => group !== child.pid), "the whole group must be gone");
-      assert.equal(existsSync(profile), false);
+      // The limit itself must kill the group and remove the profile: no closeChrome here.
+      const deadline = performance.now() + 5000;
+      while ((groupRunning(child.pid) || existsSync(profile)) && performance.now() < deadline) await pause(50);
+      assert.equal(groupRunning(child.pid), false, "the launch limit must kill the whole group");
+      assert.equal(existsSync(profile), false, "the launch limit must remove the profile");
     } finally {
       await closeChrome(child, { termMs: 0 });
     }
+  });
+
+  test(`${name} launch limit stays quiet for a browser the caller is already closing`, { skip, timeout: 10_000 }, async (t) => {
+    const fixture = mkdtempSync("/tmp/chrome-launch-test-");
+    t.after(() => rmSync(fixture, { recursive: true, force: true }));
+    const bin = join(fixture, "chrome");
+    writeFileSync(bin, "#!/bin/sh\ntrap '' TERM\nsleep 60 &\nwait\n", { mode: 0o700 });
+    const profile = chromeProfile(`${name}-launch-closing-`);
+    const child = spawnChrome(bin, ["--remote-debugging-port=0"], { profile, stdio: "ignore", launchFloorMs: 300 });
+    const errors = [];
+    child.on("error", (error) => errors.push(error));
+    // The TERM-resistant stand-in keeps the close in progress past the limit.
+    await closeChrome(child, { termMs: 800 });
+    await pause(200);
+    assert.deepEqual(errors, [], "no launch timeout for a Chrome that is already stopping");
   });
 
   // A fresh script can take a while to exec on macOS, hence the injected 3 s limit here.

@@ -164,7 +164,9 @@ function exitWithSignal(signal) {
 function watchLaunch(child, profile, launchMs) {
   const started = performance.now();
   const timer = setInterval(() => {
-    if (child.exitCode !== null || child.signalCode !== null || !owned.has(child)) return clearInterval(timer);
+    // A Chrome that exited, or is already being closed, is no longer launching.
+    const entry = owned.get(child);
+    if (child.exitCode !== null || child.signalCode !== null || !entry || entry.stopping) return clearInterval(timer);
     if (statSync(join(profile, "DevToolsActivePort"), { throwIfNoEntry: false })?.size) return clearInterval(timer);
     if (performance.now() - started < launchMs) return;
     clearInterval(timer);
