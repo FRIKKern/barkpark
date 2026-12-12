@@ -259,22 +259,16 @@ Routes (`api/lib/barkpark_web/router.ex`, `/v1/auth/*`):
 | mfa-verify | POST `/v1/auth/mfa/verify` | read | `:require_user` |
 | mfa-disable | POST `/v1/auth/mfa/disable` | read | `:require_user` |
 
-Phone-app pairing (`Auth.AppPairings`, not in the manifest): the app's `POST
-/v1/auth/app-pairings` shows a code; the user approves it at `…/studio/_pair`
-(MFA-fresh session or password); `…/:id/collect` hands the app a `self_minted`
-token once.
+Phone pairing uses `Auth.AppPairings` outside the manifest. `POST
+/v1/auth/app-pairings` returns a code. Approve at `…/studio/_pair` with a fresh
+MFA session or password. `…/:id/collect` returns a `self_minted` token once.
 
-These appear in the capabilities manifest under the `auth` noun
-(`Barkpark.Plugins.Capabilities`, `source: "core"`). The 5 public verbs are
-tier `none` (an anonymous caller can discover login); the 5 session-gated verbs
-are tier `read` (existence-hidden from anon, shown to any authenticated caller).
+The table lists the `auth` noun (`Barkpark.Plugins.Capabilities`, `source:
+"core"`). Anyone can discover its five public verbs (tier `none`). The five
+session verbs (tier `read`) are visible to authenticated callers only.
 
-**Discovery only, not bp execution.** The session-gated verbs require a USER
-session (`RequireUserSession`), not an `api_token`. `bp` authenticates with an
-api_token and cannot drive a user-session verb — these are surfaced in the
-manifest for documentation/discovery, not for `bp` execution.
+`RequireUserSession` requires a user session. `bp` uses an `api_token`, so it
+can discover session verbs in the manifest but cannot run them.
 
-> Manifest note: the Go golden fixtures under `docs/cli/fixtures/` are a frozen
-> curated SUBSET that already omits some core nouns, so the `auth` noun does not
-> require a fixture regen. If a future contract test round-trips the LIVE
-> manifest against those fixtures, regenerate to include the `auth.*` commands.
+> The frozen Go fixtures in `docs/cli/fixtures/` omit some core nouns. Regenerate
+> them with `auth.*` if a future test round-trips the live manifest against them.
