@@ -24,9 +24,11 @@ defmodule Barkpark.Content.LiveWriteGate do
   A token holding `write` without `publish` is draft-only too (gh-36046). One
   minted before the cutover still passes here, and the response carries a
   `publish_permission_deprecated` warning (`Barkpark.Auth.PublishPermission`).
+  Both decisions go through `Barkpark.Tenancy.Auth.check_publish_seat/2`:
+  the content kernel may reach `Tenancy.Auth`, not `Barkpark.Auth`
+  (tooling/concept-map/boundary-baseline.json).
   """
 
-  alias Barkpark.Auth.PublishPermission
   alias Barkpark.Content.DraftId
   alias Barkpark.Tenancy.Auth, as: TenancyAuth
 
@@ -50,17 +52,9 @@ defmodule Barkpark.Content.LiveWriteGate do
   """
   @spec check_seat(keyword()) :: :ok | {:error, :publish_not_permitted}
   def check_seat(opts) when is_list(opts) do
-    ctx = Keyword.get(opts, :caller_context)
-
-    cond do
-      TenancyAuth.publish_refused?(ctx, Keyword.get(opts, :workspace_id)) ->
-        {:error, :publish_not_permitted}
-
-      PublishPermission.context_verdict(ctx) == :grace ->
-        PublishPermission.warn()
-
-      true ->
-        :ok
-    end
+    TenancyAuth.check_publish_seat(
+      Keyword.get(opts, :caller_context),
+      Keyword.get(opts, :workspace_id)
+    )
   end
 end
