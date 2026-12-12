@@ -116,6 +116,29 @@ func PluginsEnvValue(selected []string) (value string, set bool) {
 	return strings.Join(cleaned, ","), true
 }
 
+// CleanPlugins is the plugin list a clean FIRST install writes to its env as
+// BARKPARK_PLUGINS (plan v2 step 2.5): Bulldocs (the paper schemas), media and
+// Tasks. docs/setup/SETUP.md's clean row names them, and compose-smoke boots a
+// clean box with this value and fails on any other plugin's schema. deploy.sh
+// and .env.example carry the same list; scripts/clean-profile-schemas.test.sh
+// keeps the four in step. Upgrades never get it: an existing env file keeps
+// whatever it has, and an unset BARKPARK_PLUGINS still means every plugin.
+const CleanPlugins = "bulldocs,media,tasks"
+
+// firstInstallPlugins is the BARKPARK_PLUGINS value a NEW env file gets, and
+// whether to write the line at all: the operator's --plugins choice when one was
+// given (an empty one is the kill switch); otherwise CleanPlugins on the clean
+// profile; otherwise no line, so the demo profile keeps every plugin on.
+func (p SetupPlan) firstInstallPlugins() (string, bool) {
+	if p.Plugins != nil {
+		return PluginsEnvValue(p.Plugins)
+	}
+	if p.profileOrDefault() == ProfileClean {
+		return CleanPlugins, true
+	}
+	return "", false
+}
+
 // PluginsSummary renders a one-line human description of a plugin selection for
 // dry-run / confirm screens. It makes the all-vs-subset-vs-none distinction
 // explicit so the operator is never surprised by the kill-switch default.
