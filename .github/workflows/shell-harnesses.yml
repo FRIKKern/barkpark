@@ -1905,7 +1905,7 @@ jobs:
       fail-fast: false
       # A broad diff can select the entire roster. Queue the excess legs
       # so each selected harness still runs and renders its check name.
-      max-parallel: ${{ github.event_name == 'pull_request' && 1 || 2 }}
+      max-parallel: 2
       matrix:
         leg: ${{ fromJSON(needs.changes.outputs.matrix) }}
     runs-on: ubuntu-latest
