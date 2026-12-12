@@ -41,14 +41,16 @@ Run `bp mcp serve` to connect a coding agent to the same task queue people use i
 
 ## Quick start
 
-For a local server on macOS or Linux, start with git, Elixir, Postgres and libvips for media. See the [setup guide](docs/setup/SETUP.md) for versions and the local database role, or use the [Windows guide](docs/setup/WINDOWS.md).
+To run Barkpark on a server of your own, follow the [Self-host guide](docs/setup/SELF-HOST-VPS.md). It needs only Docker, takes about 5 minutes on a 4-core machine including the image build, and prints the admin token as its last line.
+
+For a dev server on macOS or Linux, start with git, Elixir, Postgres and libvips for media. The first run compiles the server, which takes about 12 minutes. See the [setup guide](docs/setup/SETUP.md) for versions and the local database role, or use the [Windows guide](docs/setup/WINDOWS.md).
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/FRIKKern/barkpark/main/scripts/install-cli.sh | sh
 bp setup --target local --dry-run
 ```
 
-For a fresh dev database, run `bp setup --target local --yes` and open [Studio](http://localhost:4000/studio) or the [welcome Paper](http://localhost:4000/papers/welcome). Local setup resets the dev database. Use `bp setup --target connect` for an existing server.
+For a fresh dev database, run `bp setup --target local --yes` and open [Studio](http://localhost:4000/studio) or the [welcome Paper](http://localhost:4000/papers/welcome). The admin token is the last line it prints. Local setup resets the dev database `barkpark_dev`, and asks first if it already exists. Add `--db-name <name>` or `--port <port>` to keep yours. Use `bp setup --target connect` for an existing server.
 
 <details>
 <summary>Copy a setup prompt for your coding agent</summary>
@@ -63,7 +65,7 @@ Paper URLs. Keep the admin token local.
 
 </details>
 
-[Quickstart guide](docs/setup/QUICKSTART.md) · [Self-host guide](docs/setup/SELF-HOST.md) · [Barkpark Cloud](docs/setup/CLOUD-QUICKSTART.md)
+[Quickstart guide](docs/setup/QUICKSTART.md) · [Self-host guide](docs/setup/SELF-HOST-VPS.md) · [Barkpark Cloud](docs/setup/CLOUD-QUICKSTART.md)
 
 [![Deploy with Barkpark](https://barkpark.cloud/button.svg)](https://barkpark.cloud/new?template=blog-starter) opens the hosted blog starter setup ([Deploy guide](docs/setup/DEPLOY-WITH-BARKPARK.md)).
 

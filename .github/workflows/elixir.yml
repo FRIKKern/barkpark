@@ -70,9 +70,11 @@ on:
     branches: [main]
 
 concurrency:
-  # Use one group per push SHA on main and per PR ref and head SHA.
-  # The supersede sweep cancels runs for older PR heads.
-  group: elixir-${{ github.ref == 'refs/heads/main' && github.sha || format('{0}-{1}', github.ref, github.event.pull_request.head.sha) }}
+  # A first-attempt PR run shares its PR ref group, so a new head cancels the
+  # older head's run when it is created. A rerun (attempt 2+) gets its own
+  # group and cannot evict the live head (#36347). supersede-sweep.yml stays
+  # the fallback for older heads outside the group.
+  group: elixir-${{ github.ref == 'refs/heads/main' && github.sha || github.event_name == 'pull_request' && github.run_attempt == '1' && github.ref || format('{0}-{1}-{2}', github.ref, github.event.pull_request.head.sha, github.run_attempt) }}
   # Keep main runs active. On 2026-06-10, 19 consecutive main runs were cancelled and none completed.
   cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
@@ -1580,6 +1582,8 @@ jobs:
       TEST_DIRECT: ${{ needs.changes.outputs.test_direct }}
     strategy:
       fail-fast: false
+      # Keep all three main shards parallel and leave room for other PRs.
+      max-parallel: ${{ github.event_name == 'pull_request' && 2 || 3 }}
       matrix:
         # The toolchain is not a matrix axis: the Setup BEAM step reads the
         # repo-root `.tool-versions`, the file asdf resolves on the content
@@ -2556,6 +2560,31 @@ jobs:
         # ONE-TIME: not a test shard. Partition 1 only.
         if: ${{ !cancelled() && matrix.partition == 1 && steps.build.outcome == 'success' && steps.db.outcome == 'success' }}
         run: mix test --only boot_test test/barkpark/plugin_free_boot_test.exs
+
+      - name: Core never names a plugin (plugin test 3, decision 0020)
+        # Decision 0020, point 2: a ratchet over `mix xref graph` in this
+        # gate job. A NEW edge from a core file to a plugin's tree, a router
+        # route to a plugin module without the plugin_routes/1 stamp, or an
+        # endpoint socket of a plugin fails here and names the edge. Today's
+        # edges sit in api/test/support/core_boundary_baseline.tsv, which may
+        # only shrink: CORE_BOUNDARY_BASE=HEAD^1 (the base branch on a PR's
+        # merge commit, the previous main on a push) fails a row added to it.
+        # HEAD^1 resolves because this job's checkout is `fetch-depth: 0`; the
+        # old blob arrives lazily under `filter: blob:none`.
+        #
+        # The incidents it answers (product-era.md, process freeze): the
+        # Bulldocs routes mounted twice, and the Pulse and Quiz sockets wired
+        # into endpoint.ex by hand.
+        #
+        # Its own step, not the Test step: the impacted-test selection above
+        # would skip it on a PR that touches no file it imports, and a new
+        # edge can sit in any core file. `mix test --only` with no test left
+        # to run exits non-zero, so a renamed tag reds. Partition 1 only. About
+        # 2 s after the build; it needs no rebuild.
+        if: ${{ !cancelled() && matrix.partition == 1 && steps.build.outcome == 'success' && steps.db.outcome == 'success' }}
+        env:
+          CORE_BOUNDARY_BASE: HEAD^1
+        run: mix test --only core_boundary test/barkpark/core_boundary_test.exs
 
       # ── THE REFUSAL CHANNEL (cchi-w64-…-exit-2-vocabulary) ──────────────
       # `if: always()` and LAST, so it runs even when an instrument above it

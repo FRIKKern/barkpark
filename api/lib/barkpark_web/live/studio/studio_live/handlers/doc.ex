@@ -424,7 +424,12 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.Doc do
     if doc && type do
       opts = Shared.hook_opts(socket) ++ copy_opts(socket)
 
-      case Content.clone_document(doc, type, socket.assigns.dataset, opts) do
+      dataset = socket.assigns.dataset
+
+      # A live-edit type's copy is published at once (`Content.LiveEdit.write/4`).
+      case Barkpark.Content.LiveEdit.write(type, dataset, Shared.hook_opts(socket), fn ->
+             Content.clone_document(doc, type, dataset, opts)
+           end) do
         {:ok, new_doc} ->
           pub_id = Content.published_id(new_doc.doc_id)
           base = Enum.take(socket.assigns.nav_path, length(socket.assigns.nav_path) - 1)
@@ -438,6 +443,17 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.Doc do
         {:error, {:halted, reason}} ->
           {:noreply,
            put_flash(socket, :error, gettext("Duplicate cancelled: %{reason}", reason: reason))}
+
+        # A live-edit type's write is a publish (gh-27014).
+        {:error, :publish_not_permitted} ->
+          {:noreply,
+           put_flash(
+             socket,
+             :error,
+             gettext(
+               "Your role can edit drafts but cannot publish, unpublish or delete published documents. Ask a workspace admin."
+             )
+           )}
 
         {:error, _} ->
           {:noreply, put_flash(socket, :error, gettext("Failed to duplicate"))}
