@@ -181,7 +181,8 @@ MANIFEST="$REPO_ROOT/.github/main-push-workflows.txt"
 # workflows whose push arm is paths-filtered (CONDITIONAL in
 # .github/main-push-workflows.txt), so a tip that touched none of their paths
 # reads NOT_OWED for them, exactly as `Console gate` does.
-WATCHED_CONTEXTS="Cloud gate
+WATCHED_CONTEXTS="Boundary gate
+Cloud gate
 Compose smoke
 Console gate
 Elixir gate
