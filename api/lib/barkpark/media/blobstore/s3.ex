@@ -276,6 +276,79 @@ defmodule Barkpark.Media.Blobstore.S3 do
   end
 
   @impl true
+  # The BUCKET is listed, never the local cache: an object the cache lost is
+  # still stored, and one only the cache holds is not.
+  def list_prefix(prefix) do
+    list_page(key_for(prefix), nil, [])
+  end
+
+  # ListObjectsV2, one page (at most 1000 keys) per request, following
+  # `NextContinuationToken` until the bucket says the listing is complete.
+  defp list_page(prefix, token, acc) do
+    query =
+      [{"list-type", "2"}, {"prefix", prefix}] ++
+        if(token, do: [{"continuation-token", token}], else: [])
+
+    url =
+      Presign.url("GET", "", presign_config(), expires_in: presign_ttl(), extra_query: query)
+
+    case req(:get, url, []) do
+      {:ok, %Req.Response{status: 200, body: body}} when is_binary(body) ->
+        objects = acc ++ parse_objects(body)
+
+        case {tag(body, "IsTruncated"), xml_unescape(tag(body, "NextContinuationToken") || "")} do
+          {"true", next} when is_binary(next) and next != "" -> list_page(prefix, next, objects)
+          {"true", _} -> {:error, :listing_truncated_without_token}
+          _ -> {:ok, objects}
+        end
+
+      {:ok, %Req.Response{status: status}} ->
+        {:error, {:unexpected_status, status}}
+
+      {:error, exception} ->
+        {:error, exception}
+    end
+  end
+
+  defp parse_objects(body) do
+    ~r{<Contents>(.*?)</Contents>}s
+    |> Regex.scan(body, capture: :all_but_first)
+    |> Enum.flat_map(fn [entry] ->
+      with key when is_binary(key) <- tag(entry, "Key"),
+           {size, ""} <- Integer.parse(tag(entry, "Size") || ""),
+           {:ok, at, _offset} <- DateTime.from_iso8601(tag(entry, "LastModified") || "") do
+        [%{key: strip_prefix(xml_unescape(key)), size: size, modified_at: at}]
+      else
+        _ -> []
+      end
+    end)
+  end
+
+  defp tag(xml, name) do
+    case Regex.run(~r{<#{name}>(.*?)</#{name}>}s, xml, capture: :all_but_first) do
+      [value] -> value
+      _ -> nil
+    end
+  end
+
+  defp xml_unescape(text) do
+    text
+    |> String.replace("&lt;", "<")
+    |> String.replace("&gt;", ">")
+    |> String.replace("&quot;", "\"")
+    |> String.replace("&apos;", "'")
+    |> String.replace("&amp;", "&")
+  end
+
+  # The inverse of key_for/1: keys come back with the bucket namespace on.
+  defp strip_prefix(key) do
+    case Keyword.get(config!(), :key_prefix, "") do
+      blank when blank in ["", nil] -> key
+      prefix -> String.replace_prefix(key, String.trim_trailing(prefix, "/") <> "/", "")
+    end
+  end
+
+  @impl true
   def serve_strategy(relative_path, opts) do
     cfg = config!()
     public_base = Keyword.get(cfg, :public_base_url)

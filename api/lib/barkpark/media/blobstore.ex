@@ -131,6 +131,16 @@ defmodule Barkpark.Media.Blobstore do
   @doc "Resolve how to answer an HTTP request for the blob. See `t:serve_strategy/0`."
   @callback serve_strategy(relative_path(), opts :: keyword()) :: serve_strategy()
 
+  @typedoc "One object a listing found: its relative key, byte size and last write."
+  @type listed :: %{key: relative_path(), size: non_neg_integer(), modified_at: DateTime.t()}
+
+  @doc """
+  Every object whose key starts with `prefix` (a directory such as
+  `"barkifact/"`), read from the STORE, never from rows. For sweeps that
+  compare what is stored against what rows name. Reads no object bytes.
+  """
+  @callback list_prefix(prefix :: String.t()) :: {:ok, [listed()]} | {:error, term()}
+
   def put_file(relative_path, source_path, opts \\ []),
     do: impl().put_file(relative_path, source_path, opts)
 
@@ -195,6 +205,13 @@ defmodule Barkpark.Media.Blobstore do
   end
 
   def stat_blob(relative_path), do: impl().stat_blob(relative_path)
+
+  # The same allowlist as the verbs above, on the directory the prefix names.
+  def list_prefix(prefix) do
+    if String.ends_with?(prefix, "/") and safe_blob_path?(String.trim_trailing(prefix, "/")),
+      do: impl().list_prefix(prefix),
+      else: {:error, :invalid_path}
+  end
 
   @doc """
   Assemble a `t:receipt/0` from a write's received count and the backend's own
