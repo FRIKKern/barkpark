@@ -64,16 +64,8 @@ defmodule Barkpark.Tenancy do
   @doc "Attach a Workspace to an Organization (or detach with `nil`)."
   @spec assign_workspace_to_organization(Workspace.t(), binary() | nil) ::
           {:ok, Workspace.t()} | {:error, Ecto.Changeset.t()}
-  def assign_workspace_to_organization(%Workspace{} = workspace, organization_id) do
-    workspace
-    |> Workspace.changeset(%{
-      slug: workspace.slug,
-      name: workspace.name,
-      organization_id: organization_id
-    })
-    |> Repo.update()
-    |> bust_default_scope()
-  end
+  def assign_workspace_to_organization(%Workspace{} = workspace, organization_id),
+    do: update_workspace_row(workspace, %{organization_id: organization_id})
 
   @doc """
   Set (or clear) an organization's org-wide MFA requirement
@@ -630,6 +622,19 @@ defmodule Barkpark.Tenancy do
     Barkpark.Plugins.Enablement.workspace_changed(result)
   end
 
+  # Every changeset update of a workspace row (settings, organization). The
+  # audit chain BEFORE the row (`Barkpark.Audit.lock_chain!/1`): one that wrote
+  # this row and emitted later, against one that had emitted and then wrote it,
+  # was a 40P01 — and under the test sandbox every test is that one transaction.
+  defp update_workspace_row(%Workspace{} = workspace, changes) do
+    :ok = Barkpark.Audit.lock_chain!(workspace.id)
+
+    workspace
+    |> Workspace.changeset(Map.merge(%{slug: workspace.slug, name: workspace.name}, changes))
+    |> Repo.update()
+    |> bust_default_scope()
+  end
+
   defp scope_default_project_id do
     case get_default_project() do
       %Project{id: id} -> id
@@ -757,16 +762,9 @@ defmodule Barkpark.Tenancy do
   def set_workspace_theme(_workspace_or_id, _theme), do: {:error, :unknown_theme}
 
   defp do_set_workspace_theme(%Workspace{} = workspace, theme) do
-    settings = Map.put(workspace.settings || %{}, "theme", theme)
-
-    workspace
-    |> Workspace.changeset(%{
-      slug: workspace.slug,
-      name: workspace.name,
-      settings: settings
+    update_workspace_row(workspace, %{
+      settings: Map.put(workspace.settings || %{}, "theme", theme)
     })
-    |> Repo.update()
-    |> bust_default_scope()
   end
 
   defp do_set_workspace_theme(id, theme) when is_binary(id) do
@@ -835,12 +833,9 @@ defmodule Barkpark.Tenancy do
   def set_workspace_locale(_workspace_or_id, _locale), do: {:error, :unknown_locale}
 
   defp do_set_workspace_locale(%Workspace{} = workspace, locale) do
-    settings = Map.put(workspace.settings || %{}, "locale", locale)
-
-    workspace
-    |> Workspace.changeset(%{slug: workspace.slug, name: workspace.name, settings: settings})
-    |> Repo.update()
-    |> bust_default_scope()
+    update_workspace_row(workspace, %{
+      settings: Map.put(workspace.settings || %{}, "locale", locale)
+    })
   end
 
   defp do_set_workspace_locale(id, locale) when is_binary(id) do
@@ -896,10 +891,7 @@ defmodule Barkpark.Tenancy do
         do: Map.put(workspace.settings || %{}, "time_zone", zone),
         else: Map.delete(workspace.settings || %{}, "time_zone")
 
-    workspace
-    |> Workspace.changeset(%{slug: workspace.slug, name: workspace.name, settings: settings})
-    |> Repo.update()
-    |> bust_default_scope()
+    update_workspace_row(workspace, %{settings: settings})
   end
 
   defp do_set_workspace_time_zone(id, zone) when is_binary(id) do
@@ -959,16 +951,9 @@ defmodule Barkpark.Tenancy do
   def set_workspace_plugin_settings(_workspace_or_id, _plugins), do: {:error, :invalid_plugins}
 
   defp do_set_workspace_plugin_settings(%Workspace{} = workspace, plugins) do
-    settings = Map.put(workspace.settings || %{}, "plugins", plugins)
-
-    workspace
-    |> Workspace.changeset(%{
-      slug: workspace.slug,
-      name: workspace.name,
-      settings: settings
+    update_workspace_row(workspace, %{
+      settings: Map.put(workspace.settings || %{}, "plugins", plugins)
     })
-    |> Repo.update()
-    |> bust_default_scope()
   end
 
   defp do_set_workspace_plugin_settings(id, plugins) when is_binary(id) do
@@ -1030,16 +1015,7 @@ defmodule Barkpark.Tenancy do
   def set_workspace_chat_settings(_workspace_or_id, _chat), do: {:error, :invalid_chat_settings}
 
   defp do_set_workspace_chat_settings(%Workspace{} = workspace, chat) do
-    settings = Map.put(workspace.settings || %{}, "chat", chat)
-
-    workspace
-    |> Workspace.changeset(%{
-      slug: workspace.slug,
-      name: workspace.name,
-      settings: settings
-    })
-    |> Repo.update()
-    |> bust_default_scope()
+    update_workspace_row(workspace, %{settings: Map.put(workspace.settings || %{}, "chat", chat)})
   end
 
   defp do_set_workspace_chat_settings(id, chat) when is_binary(id) do
@@ -1270,13 +1246,7 @@ defmodule Barkpark.Tenancy do
       )
 
     workspace
-    |> Workspace.changeset(%{
-      slug: workspace.slug,
-      name: workspace.name,
-      settings: settings
-    })
-    |> Repo.update()
-    |> bust_default_scope()
+    |> update_workspace_row(%{settings: settings})
     |> audit_pull_provenance(workspace, dataset_slug, provenance)
   end
 
@@ -2190,6 +2160,8 @@ defmodule Barkpark.Tenancy do
 
   def archive_workspace(%Workspace{id: id}) do
     now = DateTime.utc_now()
+    # The audit chain before the row, as `update_workspace_row/2` takes it.
+    :ok = Barkpark.Audit.lock_chain!(id)
 
     {_count, _} =
       Repo.update_all(
@@ -2230,6 +2202,8 @@ defmodule Barkpark.Tenancy do
   """
   @spec restore_workspace(Workspace.t()) :: {:ok, Workspace.t()} | {:error, :not_found}
   def restore_workspace(%Workspace{id: id}) do
+    :ok = Barkpark.Audit.lock_chain!(id)
+
     {_count, _} =
       Repo.update_all(
         from(w in Workspace, where: w.id == ^id and not is_nil(w.archived_at)),
