@@ -443,7 +443,7 @@ defmodule BarkparkWeb.Studio.Desk.CommentsPanel do
       .dk .dk-comments-menu, .dk .dk-comment-thread, .dk .dk-comment-avatar { clip-path: none; }
     }
     @media (pointer: coarse) {
-      .dk .dk-doc > .pane-header .comments-btn, .dk .comments .icon-btn, .dk .dk-comments-menu button { min-width: 44px; min-height: 44px; }
+      .dk .dk-doc > .pane-header .comments-btn, .dk .comments .icon-btn, .dk .comments .dk-comments-status, .dk .dk-comments-menu button { min-width: 44px; min-height: 44px; }
     }
     """
   end
