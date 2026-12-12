@@ -531,6 +531,14 @@ OPERATOR_GROUPS='1 operator primitives (self-update, rollback, site-deploy)|GET|
 8 instance deploy census and metrics|GET|/v1/instance/site-deploy
 8 instance deploy census and metrics|GET|/v1/instance/metrics'
 OPERATOR_GROUP_COUNT=8
+OPERATOR_PLUG=api/lib/barkpark_web/plugs/require_platform_operator.ex
+
+# operator_doc_groups — the number of numbered route groups in the plug's
+# moduledoc section "## The … route groups this guards"; 0 when the section or
+# the file is gone, so the table above cannot drift from the moduledoc unseen.
+operator_doc_groups() {
+  awk '/^  ## The .* route groups this guards$/{on=1; next} on && /^  ## /{exit} on && /^    [0-9]+\. /{n++} END{print n+0}' "$OPERATOR_PLUG" 2>/dev/null || echo 0
+}
 
 # mask_ids — stdin to stdout with every UUID masked (container logs carry ids).
 mask_ids() { sed -E 's/[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}/<id>/g'; }
@@ -565,6 +573,14 @@ probe_gate() {
 arm_operator_list() {
   PROJECT=bp-smoke-operator-list
   trap cleanup EXIT
+
+  local doc_groups table_groups
+  doc_groups="$(operator_doc_groups)"
+  table_groups="$(printf '%s\n' "$OPERATOR_GROUPS" | cut -d' ' -f1 | sort -u | wc -l | tr -d ' ')"
+  [ "$doc_groups" -gt 0 ] || die "operator-list arm: no route groups found in $OPERATOR_PLUG's moduledoc"
+  [ "$doc_groups" = "$OPERATOR_GROUP_COUNT" ] && [ "$table_groups" = "$OPERATOR_GROUP_COUNT" ] \
+    || die "operator-list arm: the moduledoc names $doc_groups route groups and the probe table $table_groups; both must be $OPERATOR_GROUP_COUNT"
+  pass "the probe table covers the moduledoc's $doc_groups route groups"
 
   export_common_env
   SECRET_KEY_BASE="$(openssl rand -base64 64)"
@@ -632,9 +648,6 @@ arm_operator_list() {
     fi
   done <<<"$OPERATOR_GROUPS"
 
-  local seen
-  seen="$(printf '%s\n' "$OPERATOR_GROUPS" | cut -d' ' -f1 | sort -u | wc -l | tr -d ' ')"
-  [ "$seen" = "$OPERATOR_GROUP_COUNT" ] || die "operator-list arm: the probe table names $seen groups, not $OPERATOR_GROUP_COUNT"
   n_open="$(printf '%s' "$open_groups" | tr '|' '\n' | grep -c . || true)"
 
   if [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then

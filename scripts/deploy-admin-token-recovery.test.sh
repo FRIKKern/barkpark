@@ -79,7 +79,8 @@ check "a failed mint does not stop the run" '[ "$rc" -eq 0 ] && grep -q "docker 
 # standing in for the box's psql. A fresh box gets the list set to the setup
 # token's id, resolved by token hash in one read-only session with statement
 # logging off; a box installed earlier keeps its .env unless its list is
-# already armed; no token id or token value is ever printed; bp_mask_ids masks
+# already armed (fail-closed, an id list, or the retired marker); no token id
+# or token value is ever printed or put in sed's arguments; bp_mask_ids masks
 # ids.
 echo "operator list:"
 awk '/^bp_mask_ids\(\) \{$/{on=1} on{print} on && /^\}$/{exit}' "$ROOT/deploy.sh" > "$TMP/mask.sh"
@@ -118,6 +119,11 @@ case "$ROWS" in
 esac
 SUDO
 chmod +x "$TMP/opbin/sudo"
+# sed shim: logs its argv, then runs the real sed, so a check can see that no
+# token id is ever in a command's arguments.
+REAL_SED="$(command -v sed)"
+printf '#!/usr/bin/env bash\nprintf "%%s\\n" "$*" >> "$SED_LOG"\nexec "%s" "$@"\n' "$REAL_SED" > "$TMP/opbin/sed"
+chmod +x "$TMP/opbin/sed"
 if ! command -v sha256sum > /dev/null 2>&1; then
   printf '#!/usr/bin/env bash\nexec shasum -a 256 "$@"\n' > "$TMP/opbin/sha256sum"
   chmod +x "$TMP/opbin/sha256sum"
@@ -126,8 +132,8 @@ fi
 # oprun FRESH ROWS ADMIN_TOKEN_ID [extra env...] — the block on $TMP/opapp/.env
 oprun() {
   local fresh="$1" rows="$2" seed_id="$3"; shift 3
-  : > "$TMP/sudo.log"; : > "$TMP/sql.log"
-  env PATH="$TMP/opbin:$PATH" SUDO_LOG="$TMP/sudo.log" SQL_LOG="$TMP/sql.log" ROWS="$rows" \
+  : > "$TMP/sudo.log"; : > "$TMP/sql.log"; : > "$TMP/sed.log"
+  env PATH="$TMP/opbin:$PATH" SUDO_LOG="$TMP/sudo.log" SQL_LOG="$TMP/sql.log" SED_LOG="$TMP/sed.log" ROWS="$rows" \
     WANT_HASH="$HASH" FIX_ID="$ID" FIX_OTHER="$OTHER" \
     APP_DIR="$TMP/opapp" DB_NAME=barkpark_prod ADMIN_TOKEN_FILE="$TMP/opetc/admin-token" \
     FRESH_ENV="$fresh" SEED_ID="$seed_id" "$@" \
@@ -182,6 +188,20 @@ check "without printing it" '! grep -q "$ID" <<<"$out"'
 fresh_env; printf 'BARKPARK_OPERATOR_FAIL_CLOSED=1\nBARKPARK_OPERATOR_TOKEN_IDS=%s\n' "$OTHER" >> "$TMP/opapp/.env"
 out="$(oprun "" one "$ID")"
 check "an armed box keeps the ids it has" '[ "$(ids_line)" = "BARKPARK_OPERATOR_TOKEN_IDS=$OTHER,$ID" ] && [ ! -e "$TMP/opapp/.env.bak" ]'
+check "no id is in sed's arguments" '[ -s "$TMP/sed.log" ] && ! grep -q "$ID\|$OTHER" "$TMP/sed.log"'
+fresh_env; printf 'BARKPARK_OPERATOR_TOKEN_IDS=%s\n' "$OTHER" >> "$TMP/opapp/.env"
+out="$(oprun "" one "$ID")"
+check "a box armed by its id list gets a re-run's new admin token id" '[ "$(grep -c "^BARKPARK_OPERATOR_TOKEN_IDS=" "$TMP/opapp/.env")" = 1 ] && [ "$(ids_line)" = "BARKPARK_OPERATOR_TOKEN_IDS=$OTHER,$ID" ]'
+check "without printing either id" '! grep -q "$ID\|$OTHER" <<<"$out"'
+fresh_env; printf 'BARKPARK_OPERATOR_TOKEN_IDS=" , "\n' >> "$TMP/opapp/.env"
+out="$(oprun "" one "$ID")"
+check "a blank id list does not count as armed" '[ "$(ids_line)" = "BARKPARK_OPERATOR_TOKEN_IDS=\" , \"" ]'
+
+echo "fresh box, the setup token does not resolve, the env file armed the list:"
+fresh_env; echo 'BARKPARK_OPERATOR_FAIL_CLOSED=1' >> "$TMP/opapp/.env"
+out="$(oprun 1 none "$ID" BARKPARK_SEED_ADMIN_TOKEN="$TOKEN")"; rc=$?
+check "the seed's id goes on the list, as before" '[ "$rc" -eq 0 ] && [ "$(ids_line)" = "BARKPARK_OPERATOR_TOKEN_IDS=$ID" ] && grep -q "^STATE=set " <<<"$out"'
+check "and the run does not claim the list is unset" '! grep -q "stays unset" <<<"$out" && ! grep -q "$ID" <<<"$out"'
 
 echo "bp_mask_ids:"
 masked="$(printf 'Admin token id: %s\n  To give this token platform operator access, add the id to\n  BARKPARK_OPERATOR_TOKEN_IDS and restart.\nSeeded welcome paper\n' "$ID" | bash -c '. "$1"; bp_mask_ids' _ "$TMP/mask.sh")"

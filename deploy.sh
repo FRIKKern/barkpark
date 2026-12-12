@@ -583,11 +583,15 @@ fi
 # reaches an ssh or CI log. The operator list is set below, before the first
 # start, so the install cannot lock its own admin token out of `bp org`.
 echo ">> Migrating and seeding the database with $BARKPARK_IMAGE..."
+# SEED_LOG holds the seed's unmasked output; the trap removes it if the seed
+# fails and set -e ends the run here.
 SEED_LOG="$(mktemp)"
+trap 'rm -f "$SEED_LOG"' EXIT
 bp_run -e BARKPARK_SEED_ADMIN_TOKEN -e BARKPARK_SEED_PROFILE -- \
   sh -c 'bin/barkpark eval "Barkpark.Release.migrate()" && bin/barkpark eval "Barkpark.Release.seed()"' | tee "$SEED_LOG" | bp_mask_ids
 ADMIN_TOKEN_ID="$(sed -n 's/^Admin token id: *\([A-Za-z0-9-]*\).*/\1/p' "$SEED_LOG" | tail -n1)"
 rm -f "$SEED_LOG"
+trap - EXIT
 # A re-run with no token file: the seed kept the existing admin token, whose
 # value is gone. Mint a new one with the recovery command, as root in the
 # container so it can write the root-only file. It prints only the id (masked
@@ -610,10 +614,14 @@ ADMIN_TOKEN_ID_FILE="$ADMIN_TOKEN_FILE.id"
 # A FRESH box (this run wrote the .env) starts with the list set to the setup
 # token's id, so a second admin token never reaches the operator routes: the
 # id is resolved on this box by token hash (bp_setup_token_id) and written to
-# the .env before the first start. A box installed earlier keeps its .env and
-# its startup warning; its id goes on the list only when the list is already
-# armed (BARKPARK_OPERATOR_FAIL_CLOSED, or the retired
-# BARKPARK_OPERATOR_EMAILS), as before. No id is ever printed.
+# the .env before the first start. Otherwise (a box installed earlier, or a
+# fresh box whose setup token was not found) this run's admin token id goes on
+# the list only when the list is already armed, as before: armed means
+# BARKPARK_OPERATOR_FAIL_CLOSED, an id already on BARKPARK_OPERATOR_TOKEN_IDS,
+# or the retired BARKPARK_OPERATOR_EMAILS, the same rule as the server's. So a
+# re-run that mints a new admin token on a box this installer armed lists it,
+# and an unarmed box keeps its .env and its startup warning. No id is ever
+# printed, and none is put in a command's arguments.
 OPERATOR_LIST=""
 _list_id=""
 if [ -n "$FRESH_ENV" ]; then
@@ -624,17 +632,18 @@ if [ -n "$FRESH_ENV" ]; then
   else
     _list_id=""
     OPERATOR_LIST="unset (the setup token was not found on this box)"
-    echo "!! Operator list: the setup token was not found on this box, so BARKPARK_OPERATOR_TOKEN_IDS stays unset and the server warns at boot." >&2
   fi
 fi
 if [ -n "$ADMIN_TOKEN_ID" ]; then
   mkdir -p "$(dirname "$ADMIN_TOKEN_ID_FILE")"
   (umask 077; printf '%s\n' "$ADMIN_TOKEN_ID" > "$ADMIN_TOKEN_ID_FILE")
-  if [ -z "$FRESH_ENV" ]; then
+  if [ -z "$_list_id" ]; then
     _fail_closed="$(sed -n 's/^BARKPARK_OPERATOR_FAIL_CLOSED=//p' "$APP_DIR/.env" | tail -n1 | tr -d '[:space:]"'"'" | tr '[:upper:]' '[:lower:]')"
     _op_emails="$(sed -n 's/^BARKPARK_OPERATOR_EMAILS=//p' "$APP_DIR/.env" | tail -n1 | tr -d '[:space:]"'"',")"
+    _op_ids="$(sed -n 's/^BARKPARK_OPERATOR_TOKEN_IDS=//p' "$APP_DIR/.env" | tail -n1 | tr -d '[:space:]"'"',")"
     case "$_fail_closed" in 1 | true | yes | on) _armed=1 ;; *) _armed="" ;; esac
     [ -n "$_op_emails" ] && _armed=1
+    [ -n "$_op_ids" ] && _armed=1
     if [ -n "$_armed" ]; then _list_id="$ADMIN_TOKEN_ID"; fi
   fi
 fi
@@ -644,15 +653,18 @@ if [ -n "$_list_id" ]; then
     *",$_list_id,"*) : ;;
     *)
       _ids="${_ids:+$_ids,}$_list_id"
+      # Drop the old line and append the new one with echo, a builtin, so no id
+      # is in sed's arguments.
       if grep -q "^BARKPARK_OPERATOR_TOKEN_IDS=" "$APP_DIR/.env"; then
-        sed -i.bak "s|^BARKPARK_OPERATOR_TOKEN_IDS=.*|BARKPARK_OPERATOR_TOKEN_IDS=$_ids|" "$APP_DIR/.env" && rm -f "$APP_DIR/.env.bak"
-      else
-        echo "BARKPARK_OPERATOR_TOKEN_IDS=$_ids" >> "$APP_DIR/.env"
+        sed -i.bak '/^BARKPARK_OPERATOR_TOKEN_IDS=/d' "$APP_DIR/.env" && rm -f "$APP_DIR/.env.bak"
       fi
+      echo "BARKPARK_OPERATOR_TOKEN_IDS=$_ids" >> "$APP_DIR/.env"
       ;;
   esac
-  OPERATOR_LIST="set (BARKPARK_OPERATOR_TOKEN_IDS in $APP_DIR/.env holds the setup token's id)"
+  OPERATOR_LIST="set (BARKPARK_OPERATOR_TOKEN_IDS in $APP_DIR/.env holds the admin token's id)"
   echo ">> Operator list: $OPERATOR_LIST"
+elif [ -n "$FRESH_ENV" ] && [ -n "${BARKPARK_SEED_ADMIN_TOKEN:-}" ]; then
+  echo "!! Operator list: the setup token was not found on this box, so BARKPARK_OPERATOR_TOKEN_IDS stays unset and the server warns at boot." >&2
 fi
 # ── end operator list ──
 
