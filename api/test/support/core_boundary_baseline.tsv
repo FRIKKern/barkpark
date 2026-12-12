@@ -1,0 +1,68 @@
+# Core → plugin edges allowed today (plugin test 3, decision 0020).
+# Checked by test/barkpark/core_boundary_test.exs; who owns a file is the rule in
+# test/support/core_boundary.ex. Measured at origin/main f87f84a62 (2026-12-11).
+#
+# THIS LIST MAY ONLY SHRINK. A row not here fails the check; a row here that is
+# no longer found fails too, so delete it in the change that cuts the edge.
+# CI compares with the base branch and fails when a row is added.
+#
+# Columns, tab-separated: kind, plugin, where.
+#   xref    a core file under lib/ with an edge in `mix xref graph` into the plugin's tree
+#   route   a router route to the plugin's module without the plugin_routes/1 stamp
+#   socket  an endpoint socket that belongs to the plugin
+#
+# Print today's rows: CORE_BOUNDARY_PRINT=1 mix test --only core_boundary test/barkpark/core_boundary_test.exs
+route	bulldocs	GET /v1/paperflow/intents
+route	bulldocs	GET /w/:workspace_slug/p/:project_slug/d/:dataset/papers/:slug/source
+route	bulldocs	GET /w/:workspace_slug/p/:project_slug/papers/:slug
+route	bulldocs	GET /w/:workspace_slug/p/:project_slug/papers/:slug/email
+route	bulldocs	GET /w/:workspace_slug/p/:project_slug/papers/:slug/source
+route	bulldocs	POST /v1/paperflow/intents/:id/processed
+route	bulldocs	POST /v1/paperflow/papers
+route	bulldocs	POST /v1/paperflow/papers/:slug/ops
+xref	bulldocs	lib/barkpark/content/papers/block_ops.ex
+xref	bulldocs	lib/barkpark_web/controllers/paper_masters_controller.ex
+xref	bulldocs	lib/barkpark_web/live/bulldocs_live.ex
+xref	bulldocs	lib/barkpark_web/plugs/require_within_quota.ex
+xref	frt	lib/mix/tasks/frt.seed.ex
+xref	github	lib/barkpark/tasks/board.ex
+xref	github	lib/barkpark/tasks/close.ex
+xref	github	lib/barkpark_web/plugs/github_webhook_signature.ex
+xref	github	lib/mix/tasks/barkpark.github.restrip_issues.ex
+xref	indx	lib/barkpark/application.ex
+xref	indx	lib/barkpark_web/controllers/search_controller.ex
+xref	media	lib/barkpark/media.ex
+xref	media	lib/barkpark/media/processing.ex
+xref	media	lib/barkpark/media/storage/checkout.ex
+xref	media	lib/barkpark/media/storage/relations.ex
+xref	media	lib/mix/tasks/barkpark.media.backfill.ex
+xref	onixedit	lib/mix/tasks/codelists.staleness.ex
+socket	pulse	/v1/plugins/pulse/socket
+xref	pulse	lib/barkpark_web/channels/pulse_channel.ex
+xref	pulse	lib/barkpark_web/controllers/pulse_controller.ex
+socket	quiz	/quiz
+xref	sheets	lib/barkpark/application.ex
+xref	sheets	lib/barkpark/content/sheets.ex
+xref	sheets	lib/barkpark_web/live/studio/sheet_grid.ex
+xref	sheets	lib/barkpark_web/live/studio/sheet_grid/cells.ex
+xref	sheets	lib/barkpark_web/live/studio/sheet_grid/charts.ex
+xref	sheets	lib/barkpark_web/live/studio/sheet_grid/file_io.ex
+xref	sheets	lib/barkpark_web/live/studio/sheet_grid/filter.ex
+xref	sheets	lib/barkpark_web/live/studio/sheet_grid/geometry.ex
+xref	sheets	lib/barkpark_web/live/studio/sheet_grid/grid_data.ex
+xref	sheets	lib/barkpark_web/live/studio/sheet_grid/ops.ex
+xref	sheets	lib/barkpark_web/live/studio/studio_live/handlers/delete.ex
+xref	sheets	lib/barkpark_web/live/studio/studio_live/handlers/doc.ex
+xref	sheets	lib/barkpark_web/live/studio/studio_live/handlers/history.ex
+xref	sheets	lib/barkpark_web/live/studio/studio_live/shared.ex
+xref	sheets	lib/mix/tasks/barkpark.sheets.bench.ex
+xref	sheets	lib/mix/tasks/barkpark.sheets.gen_golden_parity.ex
+route	tasks	GET /v1/graph
+route	tasks	GET /v1/graph/:id
+route	tasks	GET /v1/graph/:id/tasks
+route	tasks	GET /v1/graph/dangling
+route	tasks	GET /v1/graph/orphans
+xref	tasks	lib/barkpark/edge_projector/backfill.ex
+xref	tasks	lib/barkpark/edge_projector/projector_worker.ex
+xref	tasks	lib/barkpark_web/live/studio/desk/tasks_read.ex
+xref	tickets	lib/barkpark_web/plugs/require_ticket_key.ex
