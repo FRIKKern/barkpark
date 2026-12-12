@@ -801,7 +801,7 @@ defmodule BarkparkWeb.Studio.ChatLive do
   end
 
   # Track the confirm word as it's typed so the Arm button only enables on an
-  # exact "bypass" (net-new UX — a data-confirm dialog is NOT enough, charter D48).
+  # exact "bypass" (net-new UX — a one-click confirm dialog is NOT enough, charter D48).
   def handle_event("bypass-confirm", %{"confirm" => text}, socket) do
     {:noreply, assign(socket, bypass_confirm: text)}
   end
