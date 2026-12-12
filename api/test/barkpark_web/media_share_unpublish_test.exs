@@ -16,6 +16,7 @@ defmodule BarkparkWeb.MediaShareUnpublishTest do
   import Barkpark.TenancyFixtures
 
   alias Barkpark.Content
+  alias Barkpark.Content.Writer.CollectionShare
   alias Barkpark.Media.Storage.{Collections, Share}
 
   @type_name "mediaCollection"
@@ -123,6 +124,24 @@ defmodule BarkparkWeb.MediaShareUnpublishTest do
 
     assert {:ok, %{content: %{"shareLink" => %{"token" => ^token_b, "enabled" => true}}}} =
              Content.get_document("drafts." <> @id, @type_name, ds, b.scope)
+  end
+
+  # The helper writes outside LiveWriteGate, so it may only ever touch a draft
+  # row: handed the published folder, it refuses and writes nothing.
+  test "the unpublish helper refuses a published row and leaves its link on",
+       %{dataset: ds, a: a} do
+    token = published_shared_folder!(ds, a.scope)
+    {:ok, published} = Content.get_document(@id, @type_name, ds, a.scope)
+    assert %{"enabled" => true} = published.content["shareLink"]
+
+    assert {:error, :not_a_draft} = CollectionShare.turn_off_at_unpublish(published)
+
+    assert {:ok, after_} = Content.get_document(@id, @type_name, ds, a.scope)
+    assert after_.rev == published.rev
+    assert after_.content == published.content
+
+    assert %{"result" => %{"collection" => %{"title" => @published_title}}} =
+             json_response(share_get(ds, token), 200)
   end
 
   defp published_shared_folder!(ds, scope) do
