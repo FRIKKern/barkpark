@@ -449,6 +449,10 @@ dispatch-selftest .github/shell-harness-check-runs.txt
 dispatch-selftest scripts/shell-harness-matrix.py
 dispatch-selftest scripts/shell-harness-run.sh
 dispatch-selftest scripts/shell-harness-name-census.sh
+dispatch-selftest .github/shell-harness-batches.json
+dispatch-selftest scripts/shell-harness-batches.py
+dispatch-selftest scripts/shell-harness-batches.test.sh
+dispatch-selftest scripts/shell-harness-batch-run.sh
 orphan-harnesses scripts/local-update.sh
 orphan-harnesses scripts/local-update.test.sh
 orphan-harnesses scripts/lib/bp-staleness.sh
