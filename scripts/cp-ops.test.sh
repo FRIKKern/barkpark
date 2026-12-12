@@ -4110,7 +4110,8 @@ fi
 #   L3 no free text: a canary in a reason off the word shape prints as
 #      `other` and ends red; a row with free text after its fields is forced
 #      whole; a word-shaped reason is printed (the shape is the contract); a
-#      hostile CP's free-text and full-uuid lines are withheld by the runner.
+#      hostile CP's free-text and full-uuid lines, and fixed lines with extra
+#      columns after them, are withheld by the runner.
 #   L4 an unreadable audit table is red with ONE fixed word, no detail.
 #   L5 rows=0 is not an error; a named box that is not there, and an empty
 #      registry, are red.
@@ -4237,11 +4238,14 @@ if ! { [ "$L_RC" = 0 ] && grep -qx 'box=0a1b2c3d slug=jarl action=paused actor=s
 fi
 # (d) a hostile CP body: free text and a full uuid on stdout, withheld by the runner
 l_fx ok
-printf 'box=0a1b2c3d slug=jarl rows=0\\npaused by %s@example.invalid\\nbox=%s slug=jarl rows=0\\nboxes=1 rows=0\\n' "$L_CANARY" "$L_U" > "$LX/fx/hostile"
+# and fixed lines with extra columns after them
+{ printf 'box=0a1b2c3d slug=jarl rows=0\\npaused by %s@example.invalid\\nbox=%s slug=jarl rows=0\\n' "$L_CANARY" "$L_U"
+  printf 'box=0a1b2c3d slug=jarl rows=0 email=%s@example.invalid\\n' "$L_CANARY"
+  printf 'box=0a1b2c3d slug=jarl action=changed actor=user:5e6f7a8b reason=unpaused at=2026-12-10T08:00:00Z ip=%s\\n' "$L_CANARY"
+  printf 'boxes=1 rows=0\\n'; } > "$LX/fx/hostile"
 l_run
-if ! { [ "$L_RC" = 1 ] && grep -qx 'cloud-autoupdate-audit: line 2 withheld (not a fixed line)' "$LX/out" \
-  && grep -qx 'cloud-autoupdate-audit: line 3 withheld (not a fixed line)' "$LX/out" \
-  && grep -qx 'box=0a1b2c3d slug=jarl rows=0' "$LX/out"; }; then
+if ! { [ "$L_RC" = 1 ] && grep -qx 'box=0a1b2c3d slug=jarl rows=0' "$LX/out" \
+  && [ "$(grep -c '^cloud-autoupdate-audit: line [2-5] withheld (not a fixed line)$' "$LX/out")" = 4 ]; }; then
   l3_ok=0; echo "  L3d: $(tr '\n' '|' < "$LX/out")"
 fi
 rm -f "$LX/fx/hostile"
@@ -4305,7 +4309,7 @@ cpa_rpc_check() {
   grep -qF 'Repo.transaction(fn ->' <<< "$code" || { echo "no transaction"; return; }
   [ "$(grep -A1 -F 'Repo.transaction(fn ->' <<< "$code" | tail -1 | sed 's/^ *//')" = 'Repo.query!("SET TRANSACTION READ ONLY", [], log: false)' ] \
     || { echo "the transaction's first statement is not SET TRANSACTION READ ONLY"; return; }
-  nrepo=$(grep -oE 'Repo\.[a-z_!]+\(' <<< "$code" | grep -vc '^Repo\.transaction(' || true)
+  nrepo=$(grep -oE 'Repo\.[a-z_!]+\(' <<< "$code" | grep -c . || true)
   nlog=$(grep -oF 'log: false' <<< "$code" | wc -l | tr -d ' ')
   [ "$nrepo" = "$nlog" ] || { echo "Repo calls $nrepo, log: false $nlog"; return; }
   ! grep -qE 'Repo\.(insert|update|delete|insert_all|update_all|delete_all|insert_or_update)' <<< "$code" || { echo "a Repo write"; return; }

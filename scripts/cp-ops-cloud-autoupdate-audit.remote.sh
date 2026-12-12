@@ -13,19 +13,24 @@
 #                                metadata reason `did_not_settle`
 #                                (Registry.pause_autoupdate_unsettled/2)
 #   barkpark.autoupdate_changed  a person changed the policy; actor that user,
-#                                metadata `paused` true|false
+#                                metadata `paused` true|false: the flag AFTER
+#                                the change, also when only the pin or
+#                                `enabled` changed
 #                                (router.ex set_autoupdate_with_audit/3)
+# So a changed row prints reason=paused or unpaused only when its flag differs
+# from the box's row before it, and reason=pause_unchanged when it is the same.
 # The console reads the same rows with
 # GET /v1/audit?target_id=<id>&action_prefix=barkpark.autoupdate.
 #
 # HOW IT READS. One `bin/barkpark_cloud rpc` in the running Cloud container,
 # the read path the fleet arms use. The rpc opens ONE transaction and makes it
 # read-only (`SET TRANSACTION READ ONLY` as its first statement), so any write
-# would fail in Postgres. Every Repo call passes `log: false`, so Ecto logs no
-# statement. The SQL carries only fixed text and the bound box id or slug.
+# would fail in Postgres. Every Repo call, the transaction too, passes
+# `log: false`, so Ecto logs no statement. The SQL carries only fixed text and the bound box id or slug.
 # Per box (every `barkparks` row, or the rows the input names) it reads the
 # newest ROWS audit_events with target_type `barkpark`, that box's id, and an
-# action starting with `barkpark.autoupdate`.
+# action starting with `barkpark.autoupdate` (one more is read, never printed:
+# the flag before the oldest shown row).
 #
 # WHAT LEAVES THE BEAM. The rpc forces every value to a shape before printing:
 # the action's last part and the reason as a word ^[a-z][a-z0-9_]{0,31}$ (else
@@ -64,12 +69,13 @@ docker ps -q --filter ancestor=cloud-control_plane:latest > "$T/cid" 2>/dev/null
 c=$(head -1 "$T/cid")
 [[ "$c" =~ ^[0-9a-f]{12,64}$ ]] || fail NO-CONTROL-PLANE-CONTAINER
 # The rpc. Single-quoted: nothing in it expands here. __WANT__ and __ROWS__ are
-# replaced below by the shape-checked box word and the constant.
+# replaced below (once each) by the shape-checked box word and the constant.
 RPC='import Ecto.Query
 alias BarkparkCloud.Repo
 alias BarkparkCloud.Registry.Barkpark
 alias BarkparkCloud.Accounts.AuditEvent
 want = "__WANT__"
+n = __ROWS__
 word = fn v -> if is_binary(v) and Regex.match?(~r/\A[a-z][a-z0-9_]{0,31}\z/, v), do: v, else: "other" end
 slugw = fn v -> if is_binary(v) and Regex.match?(~r/\A[a-z0-9-]{1,63}\z/, v), do: v, else: "?" end
 at = fn
@@ -82,12 +88,24 @@ actor = fn
   nil, _ -> "none"
   u, _ -> "user:" <> String.slice(to_string(u), 0, 8)
 end
-reason = fn a, md ->
+# The pause flag a row left behind: true after a rollout pause, the stored
+# paused after a change by a person, nil when unknown.
+state = fn
+  "barkpark.autoupdate_paused", _ -> true
+  "barkpark.autoupdate_changed", %{"paused" => p} when is_boolean(p) -> p
+  _, _ -> nil
+end
+# A changed row stores the flag AFTER the change, whatever was changed. So it
+# says paused/unpaused only when the flag differs from the row before it, and
+# pause_unchanged when that row left the same flag (a pin or enabled change).
+reason = fn a, md, prev ->
   md = if is_map(md), do: md, else: %{}
+  now = state.(a, md)
   cond do
     Map.has_key?(md, "reason") -> word.(md["reason"])
-    a == "barkpark.autoupdate_changed" and md["paused"] == true -> "paused"
-    a == "barkpark.autoupdate_changed" and md["paused"] == false -> "unpaused"
+    a == "barkpark.autoupdate_changed" and is_boolean(now) and prev == now -> "pause_unchanged"
+    a == "barkpark.autoupdate_changed" and now == true -> "paused"
+    a == "barkpark.autoupdate_changed" and now == false -> "unpaused"
     true -> "none"
   end
 end
@@ -111,21 +129,28 @@ result =
               from(e in AuditEvent,
                 where: e.target_type == "barkpark" and e.target_id == ^tid and like(e.action, "barkpark.autoupdate%"),
                 order_by: [desc: e.inserted_at, desc: e.id],
-                limit: __ROWS__,
+                limit: ^(n + 1),
                 select: {e.action, e.actor_user_id, e.metadata, e.inserted_at}
               ),
               log: false
             )
-          head = "cpa-box " <> tid <> " " <> slugw.(slug) <> " " <> Integer.to_string(length(rows))
+          # One row past n, read only for the flag the n-th row changed from.
+          shown = Enum.take(rows, n)
+          prevs =
+            Enum.map(Enum.drop(rows, 1) ++ [nil], fn
+              {a, _, md, _} -> state.(a, md)
+              nil -> nil
+            end)
+          head = "cpa-box " <> tid <> " " <> slugw.(slug) <> " " <> Integer.to_string(length(shown))
           body =
-            Enum.map(rows, fn {a, u, md, t} ->
+            Enum.map(Enum.zip(shown, prevs), fn {{a, u, md, t}, prev} ->
               "cpa-row " <> tid <> " " <> word.(String.replace_prefix(a, "barkpark.autoupdate_", "")) <> " " <>
-                actor.(u, a) <> " " <> reason.(a, md) <> " " <> at.(t)
+                actor.(u, a) <> " " <> reason.(a, md, prev) <> " " <> at.(t)
             end)
           [head | body]
         end)
       lines ++ ["cpa-count " <> Integer.to_string(length(boxes))]
-    end)
+    end, log: false)
   rescue
     _ -> :error
   catch
