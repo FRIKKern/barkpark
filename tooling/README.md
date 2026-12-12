@@ -85,7 +85,6 @@ marked no-browser.
 | `scaffy-mine/` | Reproducible Scaffy frequency numbers | by hand |
 | `chat-drive/` | Raw capture and check script behind `internal/pdrender/testdata/chat_stable_frames_real.json` | provenance only |
 | `webview-spike/` | One fixture read by `apps/mobile/__tests__/paperRenderer.test.tsx` | the mobile test |
-| `doc-onboarding/` | Onboarding critic and its June 2026 reports | by hand |
 
 ## Rules
 

@@ -1072,15 +1072,12 @@ tripwire() {
 #                               exempted above; the dev token is real on the
 #                               `mix setup` path it documents (BARKPARK_SEED_
 #                               PROFILE defaults to demo, which mints it).
-#   tooling/doc-onboarding/TRUTH-AUDIT.md   the literal IS the subject of its
-#                               audit table — it cannot be replaced by a
-#                               pointer without deleting the finding.
 tripwire '89.167.28.206' \
   "docs/ops/PROD_OPS.md CLAUDE.md docs/ops/studio-nav-bug-2026-04-19.md docs/decisions/0007-capability-oracle.md docs/ops/prod-microblock-pull-plan.md"
 tripwire 'v1=<hex>' \
   "docs/contracts/webhook-realtime.md js/packages/create-barkpark-app/templates/blog-starter/README.md js/packages/create-barkpark-app/templates/website-starter/README.md"
 tripwire 'barkpark-dev-token' \
-  "docs/auth.md docs/api-v1.md api/CLAUDE.md docs/setup/SETUP.md docs/setup/WINDOWS.md docs/setup/TASK-SYSTEM.md docs/ops/branch-protection-and-overrides.md js/packages/create-barkpark-app/templates/blog-starter/README.md js/packages/create-barkpark-app/templates/website-starter/README.md templates/place-directory/README.md tooling/doc-onboarding/TRUTH-AUDIT.md"
+  "docs/auth.md docs/api-v1.md api/CLAUDE.md docs/setup/SETUP.md docs/setup/WINDOWS.md docs/setup/TASK-SYSTEM.md docs/ops/branch-protection-and-overrides.md js/packages/create-barkpark-app/templates/blog-starter/README.md js/packages/create-barkpark-app/templates/website-starter/README.md templates/place-directory/README.md"
 
 if [ -n "${DOCS_ANCHORS_ROOT:-}" ]; then
   echo "ok:   allowlist staleness not applicable to a custom DOCS_ANCHORS_ROOT"
