@@ -498,7 +498,7 @@
     },
     {
       "context": "Studio journey — deployed (report mode, gates nothing)",
-      "reason": "S4 PATHS-FILTERED: studio-journey-smoke.yml carries a workflow-level `on: pull_request: paths:` filter, so on a PR that touches none of them this name is ABSENT — and a required absent context reports 'expected' forever (D18). studio-journey-smoke.yml job `live-journey` — and its own `name:` already says the rest: REPORT MODE, GATES NOTHING. It drives a deployed environment and publishes what it saw. Requiring it would put a live deployment on the merge path of a code review."
+      "reason": "S4 PATHS-FILTERED: studio-journey-smoke.yml carries a workflow-level `on: pull_request: paths:` filter, so on a PR that touches none of them this name is ABSENT — and a required absent context reports 'expected' forever (D18). studio-journey-smoke.yml job `live-journey` — and its own `name:` already says the rest: REPORT MODE, GATES NOTHING. It drives a deployed environment and publishes what it saw. Requiring it would put a live deployment on the merge path of a code review. RETIRED NAME as of 2026-12-12 (#36526): the `live-journey` job left studio-journey-smoke.yml because GUERRILLA_ADMIN_TOKEN does not exist and the job could only GUARD-fail. This row is KEPT: heads merged before that still render the name. Delete it once no sampled head can render it."
     },
     {
       "context": "Dependency CVE audit (mix_audit over mix.lock, blocking)",
