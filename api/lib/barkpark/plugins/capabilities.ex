@@ -3590,7 +3590,7 @@ defmodule Barkpark.Plugins.Capabilities do
           flag(
             "permissions",
             "string",
-            "Comma list — public-read|read ONLY (default public-read).",
+            "Comma list — public-read|read (default public-read). bp sends write, publish or admin to the admin-to-admin mint.",
             default: "public-read"
           ),
           flag("dataset", "string", "Dataset to bind.", default: "production")

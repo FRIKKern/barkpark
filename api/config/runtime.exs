@@ -27,7 +27,8 @@ end
 for {env_name, config_key} <- [
       {"BARKPARK_RELEASE_CAPTURE_TOKEN", :cycle_release_capture_token},
       {"BARKPARK_RELEASE_CAPTURE_BP_PATH", :cycle_release_capture_bp_path},
-      {"BARKPARK_DEPLOYMENT_DIGEST", :release_deployment_digest}
+      {"BARKPARK_DEPLOYMENT_DIGEST", :release_deployment_digest},
+      {"BARKPARK_PUBLISH_PERMISSION_CUTOVER", :publish_permission_cutover}
     ] do
   case System.get_env(env_name) do
     value when is_binary(value) and value != "" -> config :barkpark, config_key, value

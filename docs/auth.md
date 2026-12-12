@@ -1,7 +1,7 @@
 <!-- doc-tier: agent | canonical-for: auth-tokens-roles | budget: 1400tok -->
 # Auth & roles
 
-Bearer tokens (`Authorization: Bearer <token>`) in `api_tokens`;
+Bearer tokens in `api_tokens`;
 LiveViews read `session["api_token_session"]`
 (or `session["api_token"]`) via `on_mount`.
 
@@ -31,9 +31,10 @@ delete/archive/restore/reinstate; not self-revoke): audited; 403 on
 |---|---|---|
 | `read` | Reads on private datasets/schemas | `…/v1/data/query/*` `/media` |
 | `write` | Mutations | `POST …/v1/data/mutate/:dataset` |
-| `public-read` | Anonymous-level GET reads | `"public-read" in permissions` (`PublicRead`), not list equality; also satisfies `:read`. Mint: `mix barkpark.rotate_public_read` / `POST …/v1/tokens` |
+| `publish` | Live-row changes; old `write` tokens until `:publish_permission_cutover` | `publish_refused?/2` |
+| `public-read` | Anonymous-level GET reads | `"public-read" in permissions` (`PublicRead`); also satisfies `:read`. Mint: `mix barkpark.rotate_public_read` / `POST …/v1/tokens` |
 | `chat` | Drive `/v1/chat` sessions of THIS workspace | `/v1/chat/*`; 403 if unbound; minted only by `create_chat_token/3` |
-| `ops` | Bokbasen publishing | `/admin/onixedit/bokbasen` (old `/admin/bokbasen` 301s) |
+| `ops` | Bokbasen publishing | `/admin/onixedit/bokbasen` |
 | `admin` | The above + plugin-settings reveal/audit, secrets + webhooks (both tiers), flat schema CRUD (scoped: `write` + admin seat) | `/studio/settings`, `/v1/schemas/*`, `/v1/plugins/settings/*`, `/v1/secrets/*`, `/v1/webhooks/*` |
 
 > **Media upload** (`POST /media/upload`, `POST /v1/media/:dataset/upload`) needs
@@ -42,7 +43,7 @@ delete/archive/restore/reinstate; not self-revoke): audited; 403 on
 ### Hierarchy — permission ⟂ membership
 
 `admin` is a superset on the PERMISSION axis ONLY (`admin` ⊃
-`ops`, `read`, `write`; `ops` (no `read`/`write`) is separate so Bokbasen
+`ops`, `read`, `write`, `publish`; `ops` is separate so Bokbasen
 operators never see `client_secret`) and confers **no membership**.
 
 Three tiers:
@@ -68,10 +69,10 @@ env allowlist once set (flat `/v1/secrets` too); [instance-operator-tier.md](con
 
 `POST …/v1/tokens/elevated` (`Auth.mint_delegated_token/3`), the only HTTP `admin` mint (offline: `admin-token` recovery and the seeds):
 caller has flat `admin` AND an admin seat, gets at most its own set; seated,
-audited `token_minted`. `bp token create --permissions read,write,admin`.
+audited `token_minted`. `bp token create --permissions read,write,publish`.
 `bp token rotate` needs `--force` on Cloud's credential
 (label `barkpark cloud admin`).
-Self-mint caps a PAT at `read` (member) or `read`+`write` (owner/admin).
+Self-mint caps a PAT at `read` (member) or `read,write,publish` (owner/admin).
 An opt-in workspace admin seat gives the latter schema and dataset
 administration in one workspace. Instance administration and credential
 delegation remain unavailable ([sessions](auth-user-sessions.md)).
@@ -99,7 +100,6 @@ Mount every **flat** (`/v1/…`) admin route on `:flat_admin_api`, which
 ## Dev token
 
 `barkpark-dev-token` (seeded by `demo`; `clean` mints none outside dev) carries
-`["read","write","admin"]` AND a `Default` `workspace_memberships` row;
-passes every gate.
+`["read","write","admin"]` AND a `Default` seat; passes every gate.
 **MUST rotate before prod**: starter templates bake it into `BARKPARK_TOKEN`
 and `BARKPARK_SERVER_TOKEN`; replace **both**.
