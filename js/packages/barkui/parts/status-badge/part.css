@@ -17,6 +17,9 @@
   gap: calc(var(--ui-spacing) * 1.5);
   max-width: 100%;
   min-height: calc(var(--ui-spacing) * 6);
+  /* In a sentence the badge, taller than the line, would push the line apart and set its words at a fraction of a
+     pixel off where the same words sit in any other line. Its margin box (18px) stays inside the line instead. */
+  margin-block: -3px;
   padding: 2px calc(var(--ui-spacing) * 2);
   border: 1px solid var(--bark-badge-edge);
   background-color: var(--bark-badge-bg);
