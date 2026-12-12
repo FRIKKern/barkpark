@@ -465,6 +465,15 @@ defmodule BarkparkWeb.Studio.StudioLive.RefusedSave do
     do: gettext("The document changed since you loaded it — reload and retry.")
 
   defp reason_text({:document_too_large, _limit, _size}), do: tag(:document_too_large)
+
+  # A live-edit type's save is a publish (gh-27014): a contributor seat is
+  # told why, and who can make the change.
+  defp reason_text(:publish_not_permitted),
+    do:
+      gettext(
+        "Your role can edit drafts but cannot publish, unpublish or delete published documents. Ask a workspace admin."
+      )
+
   defp reason_text({:halted, reason}), do: reason_text(reason)
   defp reason_text(reason) when is_binary(reason), do: clip(reason)
   defp reason_text(reason) when is_atom(reason) and not is_nil(reason), do: tag(reason)

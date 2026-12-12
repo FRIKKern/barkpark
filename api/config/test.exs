@@ -460,3 +460,9 @@ config :barkpark, :sandbox_host, "{label}.media.localhost"
 # opaque origin. A development aid only; unset elsewhere, so an instance
 # without a sandbox host answers 503 instead of serving pages on Studio.
 config :barkpark, :barkifact_opaque_fallback, true
+
+# The publish-permission cutover (gh-36046), far out: the suite's fixtures mint
+# `read,write` tokens and publish with them, and a suite that followed the
+# calendar would turn red on the cutover day. Tests of the cutover set the
+# date they need (`publish_permission_test.exs`).
+config :barkpark, :publish_permission_cutover, ~U[2999-01-01 00:00:00Z]

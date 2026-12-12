@@ -1,7 +1,7 @@
 // Standalone Chrome process-group launcher for the console export.
 // Keep in sync with tooling/chrome/process.mjs. The console export includes this copy.
 import { execFileSync, spawn } from "node:child_process";
-import { lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import { setTimeout as pause } from "node:timers/promises";
 import { assertBrowserAllowed } from "./no-browser.mjs";
@@ -10,6 +10,15 @@ const staleAfter = 30 * 60_000;
 const owned = new Map();
 const registry = (profile) => join(profile, "chrome-owner.json");
 const validPid = (pid) => Number.isSafeInteger(pid) && pid > 1;
+
+// Every launch gets these. Without a usable login keychain (a moved HOME, a
+// locked keychain, no UI session) Chrome waits forever on a keychain prompt it
+// cannot show; the mock keychain never asks (supervision #302).
+export const CHROME_BASE_ARGS = Object.freeze(["--disable-breakpad", "--disable-crash-reporter", "--use-mock-keychain"]);
+// Limit for the launch itself: a DevTools launch must write DevToolsActivePort in
+// time. It is the caller's own wait, never below this floor: loaded hosted runners
+// can take well over 15 s to start Chrome.
+export const CHROME_LAUNCH_MS = 60_000;
 
 export function chromeProfile(prefix) {
   // Refuse on a no-browser machine before the profile or any process exists.
@@ -150,12 +159,34 @@ function exitWithSignal(signal) {
   if (!process.listenerCount(signal)) process.kill(process.pid, signal);
 }
 
-export function spawnChrome(bin, args, { profile, stdio }) {
+// Past the limit the group is killed through closeChrome (SIGTERM, then SIGKILL)
+// and the child emits an "error" naming the step; with no listener it is printed.
+function watchLaunch(child, profile, launchMs) {
+  const started = performance.now();
+  const timer = setInterval(() => {
+    // A Chrome that exited, or is already being closed, is no longer launching.
+    const entry = owned.get(child);
+    if (child.exitCode !== null || child.signalCode !== null || !entry || entry.stopping) return clearInterval(timer);
+    if (statSync(join(profile, "DevToolsActivePort"), { throwIfNoEntry: false })?.size) return clearInterval(timer);
+    if (performance.now() - started < launchMs) return;
+    clearInterval(timer);
+    const error = new Error(`Chrome timed out at launch: no DevTools endpoint (DevToolsActivePort) within ${launchMs} ms; its process group is killed`);
+    Object.assign(error, { code: "CHROME_LAUNCH_TIMEOUT", step: "DevTools endpoint" });
+    child.launchError = error;
+    closeChrome(child).catch((cleanup) => console.error(`Chrome cleanup after the launch timeout failed: ${cleanup.message}`));
+    if (child.listenerCount("error")) child.emit("error", error);
+    else console.error(error.message);
+  }, 50);
+  timer.unref();
+}
+
+// launchMs: the caller's own launch wait. launchFloorMs exists so tests can inject a short limit.
+export function spawnChrome(bin, args, { profile, stdio, launchMs = 0, launchFloorMs = CHROME_LAUNCH_MS }) {
   assertBrowserAllowed();
   let child;
   try {
     child = spawn(bin, [
-      `--user-data-dir=${profile}`, "--disable-breakpad", "--disable-crash-reporter",
+      `--user-data-dir=${profile}`, ...CHROME_BASE_ARGS,
       ...(process.platform === "darwin" ? ["--disable-features=MacAppCodeSignClone"] : []),
       ...args,
     ], { detached: true, stdio, env: { ...process.env, TMPDIR: "/tmp/" } });
@@ -177,6 +208,7 @@ export function spawnChrome(bin, args, { profile, stdio }) {
     process.prependListener("SIGHUP", hangup);
   }
   owned.set(child, { profile });
+  if (args.some((arg) => arg.startsWith("--remote-debugging-port"))) watchLaunch(child, profile, Math.max(launchMs, launchFloorMs));
   return child;
 }
 

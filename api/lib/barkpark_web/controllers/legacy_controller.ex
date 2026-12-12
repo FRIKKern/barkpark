@@ -166,7 +166,7 @@ defmodule BarkparkWeb.LegacyController do
     # `String.starts_with?(["a"], "drafts.")` — every clause of which guards
     # `is_binary/1` on its first argument. FunctionClauseError AFTER dispatch,
     # i.e. a 500 reachable by any holder of a write-tier token (the bar is a
-    # disposable 48h playground token: `["read", "write"]`). `action_fallback`
+    # disposable 48h playground token: `["read", "write", "publish"]`). `action_fallback`
     # maps RETURNED `{:error, _}` tuples, never a raise, so nothing downstream
     # could have caught it. `?doc_id[]=a` / `?doc_id[k]=v` take the same path.
     #

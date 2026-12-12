@@ -2227,7 +2227,7 @@ func applyQuery(rawURL string, g globals, cmd manifest.Command, flags map[string
 	// global (client-side pagination); `file`/`set`/`quiet` carry the request body.
 	clientOnly := map[string]bool{"file": true, "set": true, "quiet": true, "all": true}
 	for _, f := range cmd.Flags {
-		if clientOnly[f.Name] || f.Type == "file" || commandFlagBelongsInBody(cmd, f.Name) {
+		if clientOnly[f.Name] || localPathFlag(f) || commandFlagBelongsInBody(cmd, f.Name) {
 			continue
 		}
 		// A global value flag is already resolved above, and the globals are the
@@ -2343,12 +2343,12 @@ func assembleBody(cmd manifest.Command, flags map[string][]string, args map[stri
 
 	// For ordinary writes, --file is the whole request body. Mutation commands
 	// instead treat it as the document object that declared args and --set merge
-	// into before the mutation wrapper is applied.
-	//
-	// An unused redirected stdin no longer aborts anything here — the notice is
-	// unusedStdinNotice's job and rides out on manifestRequest.warnings. See
-	// that function for the contract and why the refusal was the wrong shape.
-	var fileObj map[string]any
+	// into; `barkifact publish --dir` builds that object (barkifact_dir.go). An
+	// unused redirected stdin is reported by unusedStdinNotice, never refused.
+	fileObj, err := barkifactDirBody(cmd, flags)
+	if err != nil {
+		return nil, nil, "", err
+	}
 	if files, ok := flags["file"]; ok && len(files) > 0 {
 		path := files[len(files)-1]
 		if path == "-" && !ownsProcessStdin {
