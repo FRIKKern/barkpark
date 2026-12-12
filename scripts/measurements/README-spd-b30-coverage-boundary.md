@@ -45,7 +45,7 @@ test also pushes a deliberately wrong model — the `@container` gate ignored,
 the mistake a careful reader of the CSS still makes — through the same guard
 and asserts the refusal.
 
-Against `spd-b42-deployed-default-state-2026-09-22.json` (served `b8e1f8c92`,
+Against `fixtures/spd-b42-deployed-default-state-2026-09-22.json` (served `b8e1f8c92`,
 bracket matched), at 15px:
 
 | quantity | result |
@@ -135,7 +135,7 @@ transition down to `background` and the animation to `none`.
 
 **Computed style, live.** `scripts/studio-desk-motion-probe.mjs` against
 deployed guerrilla at **`f703de669`** (HTTPS `/status.json` bracket matched;
-output `spd-b30-desk-motion-2026-09-22.json`), two arms with
+output `fixtures/spd-b30-desk-motion-2026-09-22.json`), two arms with
 `prefers-reduced-motion` emulated by the browser, two surfaces (bare desk, and
 a drilled paper), 1280px:
 

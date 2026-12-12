@@ -37,7 +37,7 @@ import {
 } from './studio-desk-scrollbar-bound.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
-const MATRIX = path.join(HERE, 'measurements', 'spd-b42-deployed-default-state-2026-09-22.json');
+const MATRIX = path.join(HERE, 'measurements', 'fixtures', 'spd-b42-deployed-default-state-2026-09-22.json');
 const run = JSON.parse(fs.readFileSync(MATRIX, 'utf8'));
 
 test('the committed matrix is the one this bound was derived against', () => {

@@ -138,12 +138,12 @@ test('an independently-wrong ch figure raises SELF_INCONSISTENT and forces FIDEL
 
 test('the committed 2026-07-22 deployed runs are STALE-PRIOR, not FIDELITY-FAIL', () => {
   // The regression this whole change exists for, against the REAL artefacts.
-  const pred = path.join(HERE, 'spd-round-trip-prediction-2026-07-21.json');
+  const pred = path.join(FIX, 'spd-round-trip-prediction-2026-07-21.json');
   for (const name of ['spd-bracketed-deployed-run1-2026-07-22.json',
                       'spd-bracketed-deployed-run2-2026-07-22.json']) {
     let code = 0, stdout = '';
     try {
-      stdout = execFileSync(process.execPath, [CHECKER, pred, path.join(HERE, name), '--json'],
+      stdout = execFileSync(process.execPath, [CHECKER, pred, path.join(FIX, name), '--json'],
         { encoding: 'utf8' });
     } catch (e) {
       if (typeof e.status !== 'number') throw e;
