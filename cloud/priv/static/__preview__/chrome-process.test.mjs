@@ -455,13 +455,17 @@ for (const [name, { chromeProfile, closeChrome, spawnChrome }] of [["console", c
     const fixture = mkdtempSync("/tmp/chrome-launch-test-");
     t.after(() => rmSync(fixture, { recursive: true, force: true }));
     const bin = join(fixture, "chrome");
-    writeFileSync(bin, "#!/bin/sh\ntrap '' TERM\nsleep 60 &\nwait\n", { mode: 0o700 });
+    const up = join(fixture, "up");
+    writeFileSync(bin, `#!/bin/sh\ntrap '' TERM\nsleep 60 &\n: > "${up}"\nwait\n`, { mode: 0o700 });
     const profile = chromeProfile(`${name}-launch-closing-`);
-    const child = spawnChrome(bin, ["--remote-debugging-port=0"], { profile, stdio: "ignore", launchFloorMs: 300 });
+    const child = spawnChrome(bin, ["--remote-debugging-port=0"], { profile, stdio: "ignore", launchFloorMs: 2000 });
     const errors = [];
     child.on("error", (error) => errors.push(error));
+    const deadline = performance.now() + 2000;
+    while (!existsSync(up) && performance.now() < deadline) await pause(20);
+    assert.ok(existsSync(up), "the stand-in must be up and ignoring TERM before the close");
     // The TERM-resistant stand-in keeps the close in progress past the limit.
-    await closeChrome(child, { termMs: 800 });
+    await closeChrome(child, { termMs: 3000 });
     await pause(200);
     assert.deepEqual(errors, [], "no launch timeout for a Chrome that is already stopping");
   });
