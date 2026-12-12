@@ -443,11 +443,24 @@ if [ -n "$_env_port" ]; then
   esac
 fi
 
+# A clean FIRST install runs only the clean plugin set (plan v2 step 2.5):
+# Bulldocs (the paper schemas), media and Tasks, as docs/setup/SETUP.md says.
+# Only when this run wrote a NEW .env, the seed profile is clean (the default)
+# and the caller did not choose plugins. An existing .env keeps what it has, so
+# an upgrade never loses a plugin; the demo profile keeps every plugin on.
+# bp setup's own .env writer (internal/cli/setup CleanPlugins) uses the same
+# list; scripts/clean-profile-schemas.test.sh keeps them in step.
+CLEAN_PLUGINS="bulldocs,media,tasks"
+if [ -n "$FRESH_ENV" ] && [ -z "${BARKPARK_PLUGINS+x}" ] && [ "${BARKPARK_SEED_PROFILE:-clean}" = "clean" ]; then
+  BARKPARK_PLUGINS="$CLEAN_PLUGINS"
+fi
+
 # Persist the plugin whitelist ONLY when the caller set it (bp setup threads it
 # through the ssh env prefix). Set-ness is tested with ${VAR+x} — NEVER
 # ${BARKPARK_PLUGINS:-}, which expands an unset var to the empty string, and
 # empty IS the server-side plugin kill switch. An unset var writes nothing, so
-# manual deploys keep today's discover-everything behaviour byte-identically.
+# an upgrade or a demo deploy keeps today's discover-everything behaviour
+# byte-identically (a clean first install got its list just above).
 if [ -n "${BARKPARK_PLUGINS+x}" ]; then
   echo ">> Persisting BARKPARK_PLUGINS=$BARKPARK_PLUGINS into .env"
   if grep -q "^BARKPARK_PLUGINS=" "$APP_DIR/.env"; then

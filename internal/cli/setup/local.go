@@ -665,7 +665,7 @@ func localSteps(plan SetupPlan, lc localContext, envValue string, envSet bool, a
 					Cmd:   "(bp writes " + filepath.Join(lc.root, ".env") + ", mode 600)",
 				},
 				WaitFor: func(ctx context.Context, w writerLike) error {
-					return ensureComposeEnv(w, lc.root)
+					return ensureComposeEnv(w, lc.root, plan)
 				},
 			},
 			localStep{step: step{

@@ -55,7 +55,7 @@ mix phx.server                     # serves on :4000
 ["ecto.create", "ecto.migrate", "run priv/repo/seeds.exs"]
 ```
 
-So one command creates the database, runs every migration, and runs the seed script.
+One command creates the database, migrates it and seeds it.
 
 ## CRITICAL — the *service* `make` targets are prod-only
 
@@ -90,10 +90,12 @@ cd api && MIX_TEST_PARTITION=mylane mix test
 
 | | `demo` (mix default) | `clean` (bp setup default) |
 |---|---|---|
-| Schemas | 8 legacy types + plugin schemas | plugin schemas only (paper, media) |
+| Schemas | 8 legacy types + plugin schemas | plugin schemas only (paper, media and tasks) |
 | Documents | 27 demo docs | 1 welcome paper (`/papers/welcome`) |
 | Token | `barkpark-dev-token` | one admin token, printed ONCE (or minted from `BARKPARK_SEED_ADMIN_TOKEN`) |
 | Codelists | EDItEUR + Thema | none |
+
+On a new `clean` install, `BARKPARK_PLUGINS` turns other add-ons on.
 
 Both profiles bootstrap tenancy and are idempotent on re-run. Demo counts, verified from a clean database:
 
@@ -108,7 +110,7 @@ Both profiles bootstrap tenancy and are idempotent on re-run. Demo counts, verif
 
 Details worth knowing:
 
-- **`paper` registered 2×** — one NULL-scoped (`dataset=paperflow`, from migration `20260524131000_papers_as_documents`) plus one tenant-scoped (`dataset=production`, from `Plugins.Bootstrap` stamped with the Default workspace/project). On a fresh install both are present after `mix ecto.setup`. This is expected and not a bug. (On databases migrated from pre-papers state with papers in multiple datasets, additional rows may appear.)
+- **`paper` registered 2×** — one NULL-scoped (`dataset=paperflow`, from migration `20260524131000_papers_as_documents`) plus one tenant-scoped (`dataset=production`, from `Plugins.Bootstrap` stamped with the Default workspace/project). On a fresh install both are present after `mix ecto.setup`. Expected, not a bug. (On databases migrated from pre-papers state with papers in multiple datasets, additional rows may appear.)
 - **Zero task documents** — seeds populate only legacy content. The single `task` schema exists; no rows are seeded into it.
 - **Tenancy is bootstrapped at MIGRATE time** (migration `20260527110200_backfill_default_tenancy`), not lazily. The Default Workspace/Project/datasets exist after `mix ecto.migrate`, before any write.
 - **`barkpark-dev-token`** has label `dev-studio` and perms read/write/admin. It is stored **sha256-hashed** — the plaintext above is what you send on the wire.
@@ -150,7 +152,7 @@ Create `~/Library/LaunchAgents/dev.pelle.barkpark.plist` running `mix phx.server
 - `StandardOutPath` = `~/.barkpark/barkpark-server.out.log`
 - `StandardErrorPath` = `~/.barkpark/barkpark-server.err.log`
 
-`KeepAlive=true` means launchd respawns the server if it dies. This is the only approach that survives logout/reboot.
+`KeepAlive=true` means launchd respawns the server if it dies.
 
 ## Gotchas
 
