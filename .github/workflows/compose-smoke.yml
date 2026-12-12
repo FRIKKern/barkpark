@@ -266,7 +266,7 @@ jobs:
           # a real release (task-2ab4f5f0a07e887a). Without this alternative a
           # PR that edits ONLY VERSION skips the one gate that checks what the
           # image reports.
-          if printf '%s\n' "$changed" | grep -qE '^(VERSION|docker-compose\.yml|\.env\.example|scripts/compose-smoke\.sh|scripts/env-census\.py|\.github/workflows/compose-smoke\.yml)$|^api/|^cloud/|^design/|^tooling/pds/'; then
+          if printf '%s\n' "$changed" | grep -qE '^(VERSION|docker-compose\.yml|\.env\.example|scripts/compose-smoke\.sh|scripts/clean-profile-schemas\.(sh|py)|scripts/env-census\.py|\.github/workflows/compose-smoke\.yml)$|^api/|^cloud/|^design/|^tooling/pds/'; then
             smoke=true
           else
             smoke=false
@@ -289,7 +289,7 @@ jobs:
           # COPYed into the image), and this gate's own scripts and workflow.
           # A plain api/lib or cloud/lib edit is booted by main: api/lib is the
           # ONE COPY source the PR scope exempts, by name, in the harness.
-          IMAGE_SURFACE_ERE='^(VERSION|docker-compose\.yml|\.env\.example|scripts/compose-smoke\.sh|scripts/env-census\.py|\.github/workflows/compose-smoke\.yml)$|^api/(Dockerfile|Dockerfile\.dockerignore|entrypoint\.sh|mix\.exs|mix\.lock)$|^api/(config|rel|priv|assets)/|^api/lib/barkpark/(application|release)\.ex$|^cloud/(Dockerfile|docker-compose\.yml|mix\.exs|mix\.lock|priv/secret-scrub\.exs)$|^cloud/config/|^design/|^tooling/pds/'
+          IMAGE_SURFACE_ERE='^(VERSION|docker-compose\.yml|\.env\.example|scripts/compose-smoke\.sh|scripts/clean-profile-schemas\.(sh|py)|scripts/env-census\.py|\.github/workflows/compose-smoke\.yml)$|^api/(Dockerfile|Dockerfile\.dockerignore|entrypoint\.sh|mix\.exs|mix\.lock)$|^api/(config|rel|priv|assets)/|^api/lib/barkpark/(application|release)\.ex$|^cloud/(Dockerfile|docker-compose\.yml|mix\.exs|mix\.lock|priv/secret-scrub\.exs)$|^cloud/config/|^design/|^tooling/pds/'
           if [ "$smoke" = "true" ] && ! grep -Eq -- "$IMAGE_SURFACE_ERE" <<<"$changed"; then
             echo "PR scope: the diff reaches this gate's subject but not the image or stack surface — the census and blessing grep run here; the image build and boot arms run on main."
             echo "::notice title=Compose smoke: image build deferred to main::This PR reaches the compose-smoke subject but not the image/stack surface, so the census and blessing grep ran here and the image build and boot arms were SKIPPED. This is the PR scope (owner rule 2026-12-02), not the forbidden skip-the-image hatch: every main sha still builds and boots the image."
@@ -403,6 +403,27 @@ jobs:
         run: |
           if [ -z "${BREAKER_CAPTURE_ARMED:-}" ] && [ -f "$GITHUB_WORKSPACE/scripts/breaker-capture.sh" ]; then exec bash "$GITHUB_WORKSPACE/scripts/breaker-capture.sh" "$0"; fi  # main-red breaker: capture this step's error block
           bash scripts/self-host-guide-timed.sh --ci
+      # ── THE CLEAN PROFILE STAYS CLEAN (plan v2 step 2.5) ─────────────────
+      # docs/setup/SETUP.md promises that a `clean` box registers "plugin
+      # schemas only (paper, media and tasks)". This boots a fresh box the way
+      # a new clean install runs: BARKPARK_SEED_PROFILE=clean and the
+      # BARKPARK_PLUGINS list a clean first install writes (deploy.sh's
+      # CLEAN_PLUGINS, bulldocs,media,tasks; the script reads it from there).
+      # It reads the seed profile and the plugin census over rpc and the
+      # schema list over GET /v1/schemas/production, read-only, and fails
+      # naming each schema that belongs to another plugin, or to none. The
+      # allowed list is read from that SETUP.md row, so the doc and the check
+      # cannot drift. Logic: scripts/clean-profile-schemas.test.sh.
+      - name: Clean profile registers only the schemas SETUP.md lists
+        id: s7
+        # Built and booted on every main sha; on a PR only when the diff
+        # reaches the image/stack surface (the dispatcher's `image` output).
+        if: ${{ !cancelled() && steps.sets.outputs.smoke == 'true' && steps.sets.outputs.image != 'false' }}
+        continue-on-error: true  # main-red breaker: the Decide step below owns the verdict
+        timeout-minutes: 15
+        run: |
+          if [ -z "${BREAKER_CAPTURE_ARMED:-}" ] && [ -f "$GITHUB_WORKSPACE/scripts/breaker-capture.sh" ]; then exec bash "$GITHUB_WORKSPACE/scripts/breaker-capture.sh" "$0"; fi  # main-red breaker: capture this step's error block
+          bash scripts/clean-profile-schemas.sh --ci
       # ── main-red circuit breaker (task-e638b950726fea51) ─────────────────
       # Every gate step above ran with continue-on-error; this step owns the
       # job's verdict. A red that main's newest completed run already carries
@@ -413,7 +434,7 @@ jobs:
         if: ${{ always() && steps.sets.outputs.smoke == 'true' }}
         env:
           STEP_OUTCOMES: ${{ toJSON(steps) }}
-          STEP_NAMES: "{\"s1\": \"Env census (both runtime roots)\", \"s2\": \"Blessing-word grep (D23 \u2014 hedge word is \\\"experimental\\\")\", \"s3\": \"Green arm (compose up \u2192 healthy \u2192 exec wget /api/schemas + /login)\", \"s4\": \"Refusal arm (container exit + log anchor, never HTTP)\", \"s5\": \"Self-host guide, timed (README to admin token)\"}"
+          STEP_NAMES: "{\"s1\": \"Env census (both runtime roots)\", \"s2\": \"Blessing-word grep (D23 \u2014 hedge word is \\\"experimental\\\")\", \"s3\": \"Green arm (compose up \u2192 healthy \u2192 exec wget /api/schemas + /login)\", \"s4\": \"Refusal arm (container exit + log anchor, never HTTP)\", \"s5\": \"Self-host guide, timed (README to admin token)\", \"s7\": \"Clean profile registers only the schemas SETUP.md lists\"}"
           JOB_NAME: "Compose smoke"
           WORKFLOW_FILE: compose-smoke.yml
           GITHUB_TOKEN: ${{ github.token }}
