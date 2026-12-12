@@ -21,7 +21,8 @@ defmodule Barkpark.PortableDoc.Patch.TurnInto do
   - `id` not a non-empty string: `{:invalid_op, op}`;
   - no such block (or no such section): `{:block_not_found, id, "turn-into"}`;
   - the id on more than one block: `{:duplicate_id, id, "turn-into"}`;
-  - a template-locked block: `{:locked_block, id, "turn-into"}`;
+  - a template-locked block, or a block holding one that the conversion would
+    drop, change or move: `{:locked_block, locked_id, "turn-into"}`;
   - a type with no contract, an unsafe or missing `map` path, or a `drops` that
     is not the loss ledger: `{:constraint, message, "turn-into"}` with
     Agility's message.
@@ -94,8 +95,16 @@ defmodule Barkpark.PortableDoc.Patch.TurnInto do
   defp convert(block, op) do
     with {:ok, fields, drops} <- plan(block, Map.get(op, "type"), Map.get(op, "map", %{})) do
       if Map.get(op, "drops") == drops,
-        do: {:ok, Map.merge(fields, %{"id" => block["id"], "type" => op["type"]})},
+        do: keep_locks(block, Map.merge(fields, %{"id" => block["id"], "type" => op["type"]})),
         else: refuse("turn-into needs the exact sorted loss ledger")
+    end
+  end
+
+  # A locked block nested in the converted one must survive unchanged, in place.
+  defp keep_locks(block, next) do
+    case Patch.lost_locked_descendant(block, next) do
+      nil -> {:ok, next}
+      locked_id -> {:error, {:locked_block, locked_id, @verb}}
     end
   end
 

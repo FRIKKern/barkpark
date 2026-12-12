@@ -99,7 +99,9 @@ defmodule Barkpark.PortableDoc.Patch do
   that would remove, move, displace, or unmake a template-locked block is
   rejected — both when the op TARGETS the locked block and when its side
   effect would shift a locked block's top-level position (e.g. an insert-after
-  landing inside the locked prefix).
+  landing inside the locked prefix). A `replace-block` or `turn-into` of a
+  block that HOLDS a locked block is refused too, naming the locked block,
+  unless the new block keeps it unchanged at the same place.
 
   `:constraint` covers intrinsic container shape as well as the optional
   CONSTRAINT-VOCABULARY backstop (pdd-t20). A figure must retain exactly one
@@ -396,9 +398,13 @@ defmodule Barkpark.PortableDoc.Patch do
         {:error, {:constraint, @figure_child_constraint, "replace-block"}}
 
       true ->
-        case transform_at_id(blocks, id, fn _target -> [block] end) do
-          nil -> {:error, {:block_not_found, id, "replace-block"}}
-          new_blocks -> {:ok, new_blocks}
+        # A locked block nested inside the target keeps its existence and its
+        # place too: a replacement that drops, changes or moves it is refused
+        # like a direct replace of that block.
+        case transform_with_flag(blocks, id, &replace_keeping_locks(&1, block)) do
+          {nil, _flag} -> {:error, {:block_not_found, id, "replace-block"}}
+          {_blocks, {:locked, locked_id}} -> {:error, {:locked_block, locked_id, "replace-block"}}
+          {new_blocks, _flag} -> {:ok, new_blocks}
         end
     end
   end
@@ -515,6 +521,65 @@ defmodule Barkpark.PortableDoc.Patch do
 
   @doc false
   def locked_at_id?(blocks, id), do: locked_at?(blocks, id)
+
+  @doc false
+  # The id of the first template-locked block nested in `old` that `new` does
+  # not keep unchanged at the same place (`nil` when every one is kept). A
+  # replace or conversion of a container may not drop, change or displace a
+  # locked descendant (pdd-t3); `old` itself is checked by `locked_at_id?/2`.
+  def lost_locked_descendant(old, new) do
+    kept = Map.new(locked_descendants(new, []))
+
+    Enum.find_value(locked_descendants(old, []), fn {path, locked} ->
+      if Map.get(kept, path) != locked, do: block_id(locked)
+    end)
+  end
+
+  defp replace_keeping_locks(target, block) do
+    case lost_locked_descendant(target, block) do
+      nil -> {[block], false}
+      locked_id -> {[target], {:locked, locked_id}}
+    end
+  end
+
+  defp locked_descendants(block, path) do
+    for {slot, children} <- child_slots(block),
+        {child, index} <- Enum.with_index(children),
+        entry <- locked_subtree(child, path ++ [slot, index]),
+        do: entry
+  end
+
+  defp locked_subtree(child, at) do
+    own = if block_locked?(child), do: [{at, child}], else: []
+    own ++ locked_descendants(child, at)
+  end
+
+  # Every visible child list of `block`, keyed by where it sits in the block.
+  defp child_slots(block) do
+    case visible_child_container(block) do
+      {:blocks, key, children} -> [{key, children}]
+      {:figure, child} -> [{"child", [child]}]
+      {:steps, rows} -> indexed_slots("steps", rows, &step_row_children/1)
+      {:tabs, rows} -> indexed_slots("tabs", rows, &tab_row_children/1)
+      {:columns, columns} -> indexed_slots("columns", columns, &column_children/1)
+      nil -> []
+    end
+  end
+
+  defp indexed_slots(key, rows, children_of) do
+    for {row, index} <- Enum.with_index(rows),
+        {sub, children} <- List.wrap(children_of.(row)),
+        do: {{key, index, sub}, children}
+  end
+
+  defp step_row_children(row) when is_map(row), do: visible_row_container(row)
+  defp step_row_children(_row), do: nil
+
+  defp tab_row_children(%{"blocks" => children}) when is_list(children), do: {"blocks", children}
+  defp tab_row_children(_row), do: nil
+
+  defp column_children(children) when is_list(children), do: {"column", children}
+  defp column_children(_opaque), do: nil
 
   # Doctrine (pdd-t3): template keys are immutable through patch-block — like
   # `id` and `type`, `locked` and `role` cannot be set, changed, or stripped by
