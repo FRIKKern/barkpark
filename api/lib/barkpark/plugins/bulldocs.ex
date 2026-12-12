@@ -589,12 +589,17 @@ defmodule Barkpark.Plugins.Bulldocs do
               "Ops payload {\"ops\":[…]} from a file or - for stdin. Each op is " <>
                 "{\"op\": <verb>, …}; the accepted verbs are append-block, insert-after, " <>
                 "patch-block, replace-block, remove-block, move-block, patch-card-body, " <>
-                "patch-table-cells and patch-table-structure. append-block " <>
+                "patch-table-cells, patch-table-structure, place, relate, unrelate, " <>
+                "pin-frame and turn-into. append-block " <>
                 "takes \"block\"; insert-after takes \"afterId\" + \"block\"; patch-block " <>
                 "and replace-block take \"id\" (+ \"patch\" / \"block\"); remove-block and " <>
                 "move-block take \"id\". patch-card-body takes \"id\" + inline \"content\"; " <>
                 "patch-table-cells takes \"id\" + \"shape\" + \"cells\"; " <>
                 "patch-table-structure takes \"id\" + \"shape\" + \"action\". " <>
+                "place takes \"section\" + \"frame\" + \"id\" + \"area\"; relate takes " <>
+                "\"section\" + \"relation\"; unrelate takes \"section\" + \"index\"; " <>
+                "pin-frame takes \"section\" + \"frame\" + \"pin\"; turn-into takes " <>
+                "\"id\" + \"type\" + \"drops\" (+ \"map\"). " <>
                 "Table shape must match the current storage projection. " <>
                 "An unrecognised verb refuses the WHOLE batch — " <>
                 "the apply is atomic, so nothing is written."

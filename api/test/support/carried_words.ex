@@ -7,7 +7,9 @@ defmodule Barkpark.Test.CarriedWords do
 
   Every words check reads this list (`EveryFixtureWordsTest`,
   `BpmlListItemsTest`), so it is closed: a printout that lacks a word not on
-  it fails, and there is no other list of known missing words.
+  it fails. The one other list of known missing words is
+  `EveryFixtureWordsTest`'s `@layout_words`: the words that live only in a
+  place section's `layout`, which BPML does not print.
   """
 
   @carried %{

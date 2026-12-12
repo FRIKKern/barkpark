@@ -186,12 +186,16 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.Fields do
     # `Content.create_document` mint one via the canonical `generate_id/1`
     # (`<type>-<64 bits of strong entropy>`) — same readable shape, negligible
     # collision odds. See [doc-id-collision-overwrite] in content/writer.ex.
-    case Content.create_document(
-           type,
-           type |> new_document_attrs() |> Map.update!("content", &Map.merge(&1, preset)),
-           socket.assigns.dataset,
-           Shared.hook_opts(socket)
-         ) do
+    #
+    # A live-edit type's new document is published at once, under every
+    # publish gate (`Content.LiveEdit.write/4`, gh-27014).
+    attrs = type |> new_document_attrs() |> Map.update!("content", &Map.merge(&1, preset))
+    dataset = socket.assigns.dataset
+    opts = Shared.hook_opts(socket)
+
+    case Barkpark.Content.LiveEdit.write(type, dataset, opts, fn ->
+           Content.create_document(type, attrs, dataset, opts)
+         end) do
       {:ok, doc} ->
         pub_id = Content.published_id(doc.doc_id)
         new_path = prefix ++ [pub_id]
@@ -214,6 +218,17 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.Fields do
       {:error, {:halted, reason}} ->
         {:noreply,
          put_flash(socket, :error, gettext("Create cancelled: %{reason}", reason: reason))}
+
+      # A live-edit type's create is a publish (gh-27014).
+      {:error, :publish_not_permitted} ->
+        {:noreply,
+         put_flash(
+           socket,
+           :error,
+           gettext(
+             "Your role can edit drafts but cannot publish, unpublish or delete published documents. Ask a workspace admin."
+           )
+         )}
 
       {:error, _} ->
         {:noreply, put_flash(socket, :error, gettext("Failed to create"))}

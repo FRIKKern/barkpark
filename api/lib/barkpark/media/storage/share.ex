@@ -106,9 +106,15 @@ defmodule Barkpark.Media.Storage.Share do
     "/v1/media/#{dataset}/share/#{token}"
   end
 
-  defp share_active?(%Document{content: content}) when is_map(content) do
-    link = Map.get(content, "shareLink", %{})
+  defp share_active?(%Document{content: content}) when is_map(content),
+    do: link_active?(Map.get(content, "shareLink"))
 
+  defp share_active?(_), do: false
+
+  @doc false
+  # Enabled and not yet expired. Also used by `ShareSweep`.
+  @spec link_active?(term()) :: boolean()
+  def link_active?(link) when is_map(link) do
     with true <- Map.get(link, "enabled") in [true, "true"],
          exp when is_binary(exp) <- Map.get(link, "expiresAt"),
          {:ok, expires_at, _} <- DateTime.from_iso8601(exp) do
@@ -118,7 +124,7 @@ defmodule Barkpark.Media.Storage.Share do
     end
   end
 
-  defp share_active?(_), do: false
+  def link_active?(_), do: false
 
   defp write_share_link(collection_id, dataset, opts, update_link) do
     write_opts =
@@ -179,7 +185,10 @@ defmodule Barkpark.Media.Storage.Share do
     }
   end
 
-  defp sync_draft_share_link(published, share_link, dataset, opts) do
+  @doc false
+  # Copies `share_link` onto the published folder's draft, if it has one.
+  # The caller holds the folder's identity lock. Also used by `ShareSweep`.
+  def sync_draft_share_link(published, share_link, dataset, opts) do
     draft_id = DraftId.draft_id(published.doc_id)
 
     opts =

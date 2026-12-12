@@ -951,6 +951,8 @@ defmodule Barkpark.Content.Schema do
     }
     |> put_reader_writes(schema.reader_writes)
     |> put_fixed_documents(schema.fixed_documents)
+    |> put_live_edit(schema.live_edit)
+    |> put_deprecated(schema.deprecated)
   end
 
   # sha256 over canonical JSON: object keys sorted, list order kept. Unlike
@@ -986,6 +988,14 @@ defmodule Barkpark.Content.Schema do
   # Echoed only when set, as readerWrites: a schema without it keeps its schemaHash.
   defp put_fixed_documents(map, ids) when is_list(ids), do: Map.put(map, :fixedDocuments, ids)
   defp put_fixed_documents(map, _ids), do: map
+
+  # Sanity's document-type keys (gh-27014), each echoed only when set, so a
+  # schema without them keeps its schemaHash.
+  defp put_live_edit(map, true), do: Map.put(map, :liveEdit, true)
+  defp put_live_edit(map, _), do: map
+
+  defp put_deprecated(map, %{} = deprecated), do: Map.put(map, :deprecated, deprecated)
+  defp put_deprecated(map, _), do: map
 
   @doc """
   List every schema in a dataset in SDK envelope shape, plus a

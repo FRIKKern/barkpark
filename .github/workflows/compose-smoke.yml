@@ -384,6 +384,25 @@ jobs:
         run: |
           if [ -z "${BREAKER_CAPTURE_ARMED:-}" ] && [ -f "$GITHUB_WORKSPACE/scripts/breaker-capture.sh" ]; then exec bash "$GITHUB_WORKSPACE/scripts/breaker-capture.sh" "$0"; fi  # main-red breaker: capture this step's error block
           bash scripts/compose-smoke.sh refusal
+      # ── SELF-HOST GUIDE, TIMED (plan v2 step 1.6a) ───────────────────────
+      # Runs the marked steps of docs/setup/SELF-HOST-VPS.md, the page the
+      # README's "Self-host guide" link opens, on this fresh runner: clone (this
+      # checkout), write .env, docker compose up --build, wait, print the admin
+      # token as the last line. The two arms above leave the image layers in
+      # the BuildKit cache, so this times the README's steps after the image is
+      # built. scripts/self-host-guide-timed.sh reads its limit from THIS step's
+      # timeout-minutes, logs the elapsed seconds and the seconds per step, and
+      # fails above the limit; the timeout is the backstop.
+      - name: Self-host guide, timed (README to admin token)
+        id: s5
+        # Built and booted on every main sha; on a PR only when the diff
+        # reaches the image/stack surface (the dispatcher's `image` output).
+        if: ${{ !cancelled() && steps.sets.outputs.smoke == 'true' && steps.sets.outputs.image != 'false' }}
+        continue-on-error: true  # main-red breaker: the Decide step below owns the verdict
+        timeout-minutes: 10
+        run: |
+          if [ -z "${BREAKER_CAPTURE_ARMED:-}" ] && [ -f "$GITHUB_WORKSPACE/scripts/breaker-capture.sh" ]; then exec bash "$GITHUB_WORKSPACE/scripts/breaker-capture.sh" "$0"; fi  # main-red breaker: capture this step's error block
+          bash scripts/self-host-guide-timed.sh --ci
       # ── main-red circuit breaker (task-e638b950726fea51) ─────────────────
       # Every gate step above ran with continue-on-error; this step owns the
       # job's verdict. A red that main's newest completed run already carries
@@ -394,7 +413,7 @@ jobs:
         if: ${{ always() && steps.sets.outputs.smoke == 'true' }}
         env:
           STEP_OUTCOMES: ${{ toJSON(steps) }}
-          STEP_NAMES: "{\"s1\": \"Env census (both runtime roots)\", \"s2\": \"Blessing-word grep (D23 \u2014 hedge word is \\\"experimental\\\")\", \"s3\": \"Green arm (compose up \u2192 healthy \u2192 exec wget /api/schemas + /login)\", \"s4\": \"Refusal arm (container exit + log anchor, never HTTP)\"}"
+          STEP_NAMES: "{\"s1\": \"Env census (both runtime roots)\", \"s2\": \"Blessing-word grep (D23 \u2014 hedge word is \\\"experimental\\\")\", \"s3\": \"Green arm (compose up \u2192 healthy \u2192 exec wget /api/schemas + /login)\", \"s4\": \"Refusal arm (container exit + log anchor, never HTTP)\", \"s5\": \"Self-host guide, timed (README to admin token)\"}"
           JOB_NAME: "Compose smoke"
           WORKFLOW_FILE: compose-smoke.yml
           GITHUB_TOKEN: ${{ github.token }}
