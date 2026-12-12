@@ -60,7 +60,8 @@ name: pipefail SIGPIPE scan
 # workflow_dispatch, so cron-health readers (scheduled-arm-health.sh,
 # cron-overdue-probe.sh) still read ONE part per file. Its step bodies are
 # pinned byte-identical to the host's copies by scripts/fold-coverage-proof.sh:
-# change both or neither.
+# change both or neither. The one job with no host copy is report-main-failure
+# at the end: with the push arm gone, it is what reads a red weekly run.
 on:
   schedule:
     # Weekly. A latent class does not need a fast loop; it needs a loop that
@@ -202,3 +203,36 @@ jobs:
       # rather than only in someone's memory. Never fails.
       - name: full inventory at every confidence (advisory, never fails)
         run: bash scripts/pipefail-sigpipe-scan.sh
+
+  # THE SCHEDULED RED'S READER. Until the fold this file carried `push: [main]`,
+  # so main-red-owner.yml (R2) owned a red weekly run too. The push arm moved to
+  # lane-gates.yml, and a schedule-only red renders on no pull request and is
+  # outside main-red-owner's population, so this job files it instead (R3 in
+  # scripts/cron-scream-coverage.sh). It names only this file's two jobs, never
+  # a bare failure(), and runs only on main (the cron's ref; a dispatch from a
+  # branch is read by whoever started it). It has no copy in the host: a push
+  # red there is read by R2. scripts/fold-coverage-proof.py pins its shape
+  # (CRON_REPORTERS).
+  report-main-failure:
+    name: Report main-push failure to a human
+    needs: [changes, scan]
+    if: ${{ !cancelled() && github.ref == 'refs/heads/main' && (needs.changes.result == 'failure' || needs.scan.result == 'failure') }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      issues: write # the ONLY reason this job carries a permissions block
+    steps:
+      - uses: actions/checkout@v7
+      - name: File (or update) the CI failure issue
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          CI_FAILURE_KEY: pipefail-sigpipe-scan-scheduled
+          CI_FAILURE_DETAIL: |
+            The weekly `pipefail SIGPIPE scan` is RED on main (this file is
+            cron-only since the advisory fold; its push and pull_request runs
+            live in lane-gates.yml). A red here is the scanner's selftest, the
+            high-confidence ratchet, the variable-producer shape ratchet or a
+            baseline's provenance on main's tree. Read the failed job's log,
+            fix or re-baseline on main, and close this issue once the next
+            weekly or hand-started run on main is green.
+        run: bash scripts/file-ci-failure-issue.sh

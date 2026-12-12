@@ -61,6 +61,19 @@ REPORTER_IF = {
     "deploy-report-main-failure": "${{ !cancelled() && github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && (needs.offline-deploy-harnesses.result == 'failure' || needs.git-2-34-fetch.result == 'failure') }}",
 }
 EXTRA_IF = {"doc-gates": " && needs.doc-latest.outputs.superseded != 'true'"}
+# Cron-only reporters (REVIEW-code #2). pipefail's weekly red was read through
+# its old push arm (main-red-owner, R2); the arm moved to the host, so the cron
+# file gains ONE reporter job with no host copy. Pinned exactly: dropping it,
+# widening its if: or pointing it at another part reds the proof.
+CRON_REPORTERS = {
+    "pipefail": ("report-main-failure", {
+        "name": "Report main-push failure to a human",
+        "needs": ["changes", "scan"],
+        "if": "${{ !cancelled() && github.ref == 'refs/heads/main' && (needs.changes.result == 'failure' || needs.scan.result == 'failure') }}",
+        "runs-on": "ubuntu-latest",
+        "permissions": {"contents": "read", "issues": "write"},
+    }),
+}
 # Literal self-path rewrites inside step bodies: (host job, step name, key, old, new).
 LITERALS = [
     ("compose-gate", None, "env", "WORKFLOW_FILE: compose-smoke.yml", "WORKFLOW_FILE: lane-gates.yml"),
@@ -279,9 +292,29 @@ def main(old_dir, root):
             fail("%s crons differ from the pre-fold file" % f)
         if (con.get("workflow_dispatch") or {}) != (oon.get("workflow_dispatch") or {}):
             fail("%s workflow_dispatch inputs differ" % f)
-        if set(cron[p]["jobs"]) != set(old[f]["jobs"]):
+        rep = CRON_REPORTERS.get(p)
+        cjobs = dict(cron[p]["jobs"])
+        if rep:
+            rj = cjobs.pop(rep[0], None)
+            if rj is None:
+                fail("%s lost its reporter job %s; its scheduled red reaches nobody" % (f, rep[0]))
+            else:
+                for k, v in rep[1].items():
+                    if rj.get(k) != v:
+                        fail("%s:%s %s is %r, the proof pins %r" % (f, rep[0], k, rj.get(k), v))
+                for ref in re.findall(r"needs\.([\w-]+)\.", rj.get("if") or ""):
+                    if ref not in PART_JOBS[p]:
+                        fail("%s:%s names %s, a job of another part" % (f, rep[0], ref))
+                if bare_failure(rj.get("if")):
+                    fail("%s:%s if: holds bare failure()/success()" % (f, rep[0]))
+                runs = [st.get("run") for st in rj.get("steps") or []]
+                if "bash scripts/file-ci-failure-issue.sh" not in runs:
+                    fail("%s:%s no longer runs scripts/file-ci-failure-issue.sh" % (f, rep[0]))
+                else:
+                    note("%s: new cron-only reporter %s (no host copy; a push red is read by R2 on the host)" % (f, rep[0]))
+        if set(cjobs) != set(old[f]["jobs"]):
             fail("%s job ids changed" % f)
-        for jid, cj in cron[p]["jobs"].items():
+        for jid, cj in cjobs.items():
             hid = JOBMAP[(f, jid)][0]
             if cj.get("if") != old[f]["jobs"][jid].get("if") or cj.get("needs") != old[f]["jobs"][jid].get("needs") \
                     or cj.get("runs-on") != hj[hid].get("runs-on"):

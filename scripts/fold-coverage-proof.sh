@@ -14,6 +14,8 @@
 #     (self-paths renamed), and the old PR list equalled the push list;
 #   * the host has no schedule/dispatch; the two cron-only files keep exactly
 #     their crons and workflow_dispatch, and their step bodies equal the host's;
+#   * pipefail's cron file carries one reporter job with no host copy (its
+#     old push arm was its scheduled red's reader), pinned by CRON_REPORTERS;
 #   * the matcher in scripts/ci-paths-match.sh is byte-identical to the g2e awk
 #     inside Go gate's dispatcher (one matcher, not two).
 #
@@ -162,6 +164,10 @@ mutant "a schedule trigger in the host" 's = s.replace("\n  pull_request:\n", "\
 mutant "a Go sentinel dropped" 's = s.replace("if ! grep -qxF -- \"go.mod\" <<<\"$globs\"; then", "if false; then", 1)' "$H"
 mutant "the matcher drifts" 's = s.replace("rx = rx \"[^/]*\"; i = i + 1; continue", "rx = rx \".*\"; i = i + 1; continue", 1)' scripts/ci-paths-match.sh
 mutant "a cron copy's step drifts" 's = s.replace("      - name: ", "      - name: X", 1)' .github/workflows/deploy-harnesses.yml
+P=.github/workflows/pipefail-sigpipe-scan.yml
+mutant "the pipefail cron reporter is dropped" 'i = s.index("\n  # THE SCHEDULED RED'"'"'S READER."); s = s[:i] + "\n"' "$P"
+mutant "the cron reporter names another part" 's = s.replace("needs.scan.result == '"'"'failure'"'"') }}", "needs.offline-deploy-harnesses.result == '"'"'failure'"'"') }}", 1)' "$P"
+mutant "the cron reporter reads bare failure()" 's = s.replace("if: ${{ !cancelled() && github.ref == '"'"'refs/heads/main'"'"' && (needs.changes", "if: ${{ failure() && github.ref == '"'"'refs/heads/main'"'"' && (needs.changes", 1)' "$P"
 mutant "an empty host" 's = "name: lane-gates\non:\n  push:\njobs: {}\n"' "$H"
 
 # readers guard: a planted reader of a folded file must red; the clean twin must not.
@@ -181,5 +187,5 @@ if readers_guard "$TMP/rg" >"$TMP/out" 2>&1; then echo "ok   [readers guard] the
 else echo "FAIL [readers guard] a comment-only mention went red"; fail=$((fail+1)); fi
 
 echo "fold-coverage-proof --selftest: $pass passed, $fail failed"
-[ "$pass" -ge 16 ] || { echo "FAIL: fewer than 16 arms ran — a selftest over nothing"; exit 1; }
+[ "$pass" -ge 19 ] || { echo "FAIL: fewer than 19 arms ran — a selftest over nothing"; exit 1; }
 [ "$fail" -eq 0 ]

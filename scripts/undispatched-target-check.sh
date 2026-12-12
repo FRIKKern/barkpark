@@ -302,8 +302,11 @@ while IFS= read -r g; do
   lists="$(grep -oE '^[[:space:]]*[A-Z_]+=.*\.github/ci-paths/[A-Za-z0-9._-]+\.txt' "$ROOT/$g" | grep -oE '\.github/ci-paths/[A-Za-z0-9._-]+\.txt' | sort -u)"
   for l in $lists; do
     for wf in "$WF_DIR"/*.yml; do
-      # a consumer READS the list in a step; a trigger entry naming it is not one
-      grep -F "$l" "$wf" 2>/dev/null | grep -qvE '^[[:space:]]*-[[:space:]]+["'"'"']?\.github/ci-paths/' || continue
+      # a consumer READS the list in a step; a trigger entry naming it is not one.
+      # A here-string, never `grep | grep -q`: under pipefail the early-exit
+      # reader can hand back the producer's 141 (pipefail-sigpipe-scan.sh).
+      hits="$(grep -F "$l" "$wf" 2>/dev/null)" || continue
+      grep -qvE '^[[:space:]]*-[[:space:]]+["'"'"']?\.github/ci-paths/' <<<"$hits" || continue
       w="$(basename "$wf")"
       awk -F'|' -v g="$g" -v w="$w" '$1==g && $3==w {found=1} END{exit found?0:1}' "$TMP/pairs.tsv" 2>/dev/null \
         || printf '%s|%s|%s|parsed-from-workflow\n' "$g" "" "$w" >>"$TMP/pairs.tsv"
