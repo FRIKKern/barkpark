@@ -1088,7 +1088,7 @@ defmodule Barkpark.Content.Papers.BlockOps do
           "rev" => generate_rev()
         })
 
-      case update_paper_row(changeset, doc, opts) do
+      case fenced_or_plain_paper_update(changeset, doc, opts) do
         {:ok, saved} ->
           # The frame carries the edit actor and whether the reader needs a
           # fresh projection before showing the block.
@@ -1735,7 +1735,7 @@ defmodule Barkpark.Content.Papers.BlockOps do
             "rev" => generate_rev()
           })
 
-        case update_paper_row(changeset, doc, opts) do
+        case fenced_or_plain_paper_update(changeset, doc, opts) do
           {:ok, saved} ->
             :ok = Papers.PushRevision.record(doc, saved, dataset, opts)
             # Same actor stamp as the single-op frame (slice 4), same posture:
@@ -1817,15 +1817,9 @@ defmodule Barkpark.Content.Papers.BlockOps do
     # :immediate` — matching what any other document write's listen frame
     # does: the editor hits save, the listen stream tells every other viewer
     # right away, not up to `settle_seconds/0` later.
-    # barkdown#218: that event is written with the row (`update_paper_row/3`).
+    # barkdown#218: `ChangeEvents.write/3` records that event with the row.
     ChangeEvents.after_op(saved, previous_rev, Keyword.get(opts, :previous_rev), opts)
   end
-
-  # The paper row write of a block op; under `change_event: :immediate` its
-  # event and revision commit with it (`ChangeEvents.write/3`, barkdown#218).
-  defp update_paper_row(changeset, %Document{} = doc, opts),
-    do:
-      ChangeEvents.write(doc, opts, fn -> fenced_or_plain_paper_update(changeset, doc, opts) end)
 
   defp normalize_paper_ops_request_id(request_id) when is_binary(request_id) do
     case Ecto.UUID.cast(request_id) do
@@ -2358,40 +2352,39 @@ defmodule Barkpark.Content.Papers.BlockOps do
   # `serialize_revless/2`, which retries the op on a lost race) and only the
   # last bounded attempt falls back to the plain `Repo.update`.
   # Single and batch ops persist the same projections to the live row.
-  defp fenced_or_plain_paper_update(changeset, %Document{} = doc, opts) do
-    attrs = Map.new(changeset.changes, fn {key, value} -> {Atom.to_string(key), value} end)
+  defp fenced_or_plain_paper_update(changeset, %Document{rev: rev} = doc, opts) do
+    ChangeEvents.write(doc, opts, fn ->
+      attrs = Map.new(changeset.changes, fn {key, value} -> {Atom.to_string(key), value} end)
 
-    with :ok <- Barkpark.Content.LiveWriteGate.check(doc.doc_id, opts),
-         :ok <-
-           Barkpark.Content.ReadOnlyFields.check_desk(doc.type, doc, attrs, doc.dataset, opts),
-         do: fenced_or_plain_paper_update_admitted(changeset, doc, opts)
-  end
+      with :ok <- Barkpark.Content.LiveWriteGate.check(doc.doc_id, opts),
+           :ok <-
+             Barkpark.Content.ReadOnlyFields.check_desk(doc.type, doc, attrs, doc.dataset, opts) do
+        case Keyword.get(opts, :if_rev) do
+          # A rev-LESS write inside `serialize_revless/2`: compare-and-set on the rev
+          # this op read, so a concurrent writer that committed in between makes this
+          # attempt retry on the fresh row instead of clobbering it.
+          nil when is_binary(rev) and rev != "" ->
+            if Keyword.get(opts, @revless_cas) do
+              case fenced_paper_update(changeset, doc, rev, opts) do
+                {:error, :precondition_failed} -> {:error, :revless_conflict}
+                other -> other
+              end
+            else
+              Repo.update(changeset)
+            end
 
-  defp fenced_or_plain_paper_update_admitted(changeset, %Document{rev: rev} = doc, opts) do
-    case Keyword.get(opts, :if_rev) do
-      # A rev-LESS write inside `serialize_revless/2`: compare-and-set on the rev
-      # this op read, so a concurrent writer that committed in between makes this
-      # attempt retry on the fresh row instead of clobbering it.
-      nil when is_binary(rev) and rev != "" ->
-        if Keyword.get(opts, @revless_cas) do
-          case fenced_paper_update(changeset, doc, rev, opts) do
-            {:error, :precondition_failed} -> {:error, :revless_conflict}
-            other -> other
-          end
-        else
-          Repo.update(changeset)
+          nil ->
+            Repo.update(changeset)
+
+          _present when is_binary(rev) and rev != "" ->
+            fenced_paper_update(changeset, doc, rev, opts)
+
+          # No opaque rev to fence on (legacy row) — fall back to the plain write.
+          _present ->
+            Repo.update(changeset)
         end
-
-      nil ->
-        Repo.update(changeset)
-
-      _present when is_binary(rev) and rev != "" ->
-        fenced_paper_update(changeset, doc, rev, opts)
-
-      # No opaque rev to fence on (legacy row) — fall back to the plain write.
-      _present ->
-        Repo.update(changeset)
-    end
+      end
+    end)
   end
 
   defp serialize_revless(opts, attempt) do
