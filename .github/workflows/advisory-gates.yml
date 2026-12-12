@@ -78,7 +78,25 @@ jobs:
           EVENT: ${{ github.event_name }}
           BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
-        run: bash scripts/ci-paths-dispatch.sh "$EVENT" "$BASE" "$HEAD_SHA" --github-output
+        # A PR head whose merge base predates PR F has neither the scripts nor
+        # the lists: read all three from the base branch. If even that fails
+        # the job fails, its outputs are empty, and every part runs (`!= 'false'`).
+        run: |
+          set -uo pipefail
+          src=scripts/ci-paths-dispatch.sh
+          if ! [ -f "$src" ] || ! [ -f scripts/ci-paths-match.sh ] || ! [ -d .github/ci-paths ]; then
+            base_ref="origin/${GITHUB_BASE_REF:-main}"
+            echo "::warning::this head predates the fold (PR F): reading the dispatcher, the matcher and .github/ci-paths/ from ${base_ref}"
+            mkdir -p "$RUNNER_TEMP/ci-paths"
+            git show "${base_ref}:scripts/ci-paths-dispatch.sh" > "$RUNNER_TEMP/ci-paths-dispatch.sh"
+            git show "${base_ref}:scripts/ci-paths-match.sh" > "$RUNNER_TEMP/ci-paths-match.sh"
+            for part in go doc deploy pipefail fold; do
+              git show "${base_ref}:.github/ci-paths/${part}.txt" > "$RUNNER_TEMP/ci-paths/${part}.txt"
+            done
+            src="$RUNNER_TEMP/ci-paths-dispatch.sh"
+            export CI_PATHS_MATCH="$RUNNER_TEMP/ci-paths-match.sh" CI_PATHS_DIR="$RUNNER_TEMP/ci-paths"
+          fi
+          bash "$src" "$EVENT" "$BASE" "$HEAD_SHA" --github-output
 
   # ════════════════════════════════════════════════════════════════════════
   # SIDE · Fold coverage proof (only when a file the fold touched moves)
