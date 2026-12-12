@@ -2,7 +2,7 @@
 # self-host-guide-timed.sh: run the generic self-host guide on this machine,
 # time it, and fail when it takes longer than the limit (plan v2 step 1.6a).
 #
-#   scripts/self-host-guide-timed.sh --ci [--limit-minutes N]
+#   scripts/self-host-guide-timed.sh --ci [--limit-minutes N] [--keep-stack]
 #
 # It runs the marked steps of docs/setup/SELF-HOST-VPS.md with
 # scripts/run-setup-guide.sh and scripts/setup-guide/vps/vars: clone (from this
@@ -22,6 +22,11 @@
 # --ci is required: the run uses ~/barkpark and the compose project
 # "barkpark", and tears both down at the end. Run it only on a throwaway
 # runner, never on a machine with a ~/barkpark or a Barkpark stack you keep.
+#
+# --keep-stack leaves ~/barkpark and its stack up when every check passed, so
+# the next compose-smoke step (scripts/studio-guide-screenshot.mjs) can open
+# /studio on the box the guide started; that step takes the stack down. A run
+# that failed still tears down.
 set -uo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
@@ -31,6 +36,7 @@ WORKFLOW="$ROOT/.github/workflows/compose-smoke.yml"
 STEP_NAME="Self-host guide, timed (README to admin token)"
 LIMIT_MIN=""
 CI_OK=0
+KEEP_STACK=0
 
 die() { printf 'self-host-guide-timed: %s\n' "$*" >&2; exit 2; }
 
@@ -38,7 +44,8 @@ while [ $# -gt 0 ]; do
   case "$1" in
     --ci) CI_OK=1; shift ;;
     --limit-minutes) LIMIT_MIN="${2:-}"; shift 2 ;;
-    -h|--help) sed -n '2,25p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    --keep-stack) KEEP_STACK=1; shift ;;
+    -h|--help) sed -n '2,29p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
     *) die "unknown argument $1" ;;
   esac
 done
@@ -103,5 +110,9 @@ fi
 if [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then
   printf '### Self-host guide, timed\n\nREADME to admin token: **%ss** (limit %s min). Steps: %s.\n' \
     "$elapsed" "$LIMIT_MIN" "$([ "$bad" = 0 ] && echo pass || echo FAIL)" >> "$GITHUB_STEP_SUMMARY"
+fi
+if [ "$bad" = 0 ] && [ "$KEEP_STACK" = 1 ]; then
+  trap - EXIT
+  echo "kept $DEST and its stack up for the next step (--keep-stack)"
 fi
 exit "$bad"
