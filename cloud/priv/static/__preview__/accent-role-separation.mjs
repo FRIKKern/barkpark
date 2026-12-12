@@ -77,7 +77,7 @@ const HERE = path.dirname(fileURLToPath(import.meta.url));
 const VIEW_W = 1440;
 const VIEW_H = 900;
 const SERVER_UP_CAP = 15000;
-const DEVTOOLS_CAP = 20000;
+const DEVTOOLS_CAP = 15000;
 const SETTLE_CAP = 8000;
 const FLOOR = Number(process.env.FLOOR || 55);
 

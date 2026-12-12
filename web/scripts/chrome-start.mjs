@@ -2,8 +2,9 @@
 //
 // A cold CI runner can take longer than the first wait for headless Chrome to
 // write DevToolsActivePort (1 red in 13 Web gate runs, run 48643550591). That
-// one failure — no port file within the wait — earns ONE relaunch with a
-// longer wait. Everything else (spawn error, no-browser guard, CDP or probe
+// one failure — no port file within the wait — earns ONE relaunch. Both waits
+// stay inside the shared 15 s launch limit (tooling/chrome/process.mjs,
+// supervision #302), which kills a launch that overruns it. Everything else (spawn error, no-browser guard, CDP or probe
 // failure) is thrown as-is, never retried.
 //
 // No browser and no fs here: the caller passes the launcher and the probes,
@@ -11,7 +12,7 @@
 
 import { setTimeout as pause } from "node:timers/promises";
 
-export const START_WAITS_MS = [15_000, 30_000];
+export const START_WAITS_MS = [15_000, 15_000];
 
 // The one retryable failure: Chrome did not write DevToolsActivePort in time,
 // whether it is still starting or has already exited.
@@ -28,6 +29,8 @@ export async function waitForDevToolsPort({ readPort, spawnError, exited, waitMs
   const deadline = now() + waitMs;
   for (;;) {
     const error = spawnError();
+    // The shared launch limit fired first: the same retryable miss.
+    if (error?.code === "CHROME_LAUNCH_TIMEOUT") throw new DevToolsPortMissing(waitMs, "killed at the launch limit");
     if (error) throw error;
     const port = readPort();
     if (port) return port;
