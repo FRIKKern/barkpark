@@ -343,7 +343,7 @@ on:
       # The go-tests dispatcher's ratchet-absence guard (task-1ea38e8e7fe44e09).
       # go-path-escape-check.test.sh EXTRACTS the ratchet step out of go-tests.yml
       # and executes it, so all three files are its inputs.
-      - ".github/workflows/advisory-gates.yml"
+      - ".github/workflows/lane-gates.yml"
       - ".github/ci-paths/go.txt"
       - "scripts/go-path-escape-check.sh"
       - "scripts/go-path-escape-check.test.sh"
@@ -1146,7 +1146,7 @@ on:
       # The go-tests dispatcher's ratchet-absence guard (task-1ea38e8e7fe44e09).
       # go-path-escape-check.test.sh EXTRACTS the ratchet step out of go-tests.yml
       # and executes it, so all three files are its inputs.
-      - ".github/workflows/advisory-gates.yml"
+      - ".github/workflows/lane-gates.yml"
       - ".github/ci-paths/go.txt"
       - "scripts/go-path-escape-check.sh"
       - "scripts/go-path-escape-check.test.sh"
@@ -1336,7 +1336,7 @@ on:
       - ".github/workflows/astro-search-finder-test.yml"
       - ".github/workflows/search-starter-smoke.yml"
       - "scripts/compose-smoke-dispatch.test.sh"
-      - ".github/workflows/advisory-gates.yml"
+      - ".github/workflows/lane-gates.yml"
       - "scripts/env-census.py"
       - "scripts/compose-smoke.sh"
       - "scripts/compose-smoke.test.sh"

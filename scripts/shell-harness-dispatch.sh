@@ -322,7 +322,7 @@ tooling-harnesses scripts/paper_structure_test.py
 tooling-harnesses tooling/gate-map/gate-map.mjs
 tooling-harnesses tooling/gate-map/gate-map.test.mjs
 tooling-harnesses scripts/relandcheck-diff-producer.test.sh
-tooling-harnesses .github/workflows/advisory-gates.yml
+tooling-harnesses .github/workflows/lane-gates.yml
 tooling-harnesses .github/ci-paths/go.txt
 tooling-harnesses scripts/go-path-escape-check.sh
 tooling-harnesses scripts/go-path-escape-check.test.sh
@@ -418,7 +418,7 @@ landed-mark scripts/landed-open-report-schedule.test.sh
 landed-mark .github/workflows/landed-open-report.yml
 landed-mark scripts/stale-pr-citation-detector.sh
 doc-gates-paths-parity scripts/doc-gates-paths-parity-check.sh
-doc-gates-paths-parity .github/workflows/advisory-gates.yml
+doc-gates-paths-parity .github/workflows/lane-gates.yml
 doc-gates-paths-parity .github/ci-paths/doc.txt
 merge-gate-bridge scripts/github-webhook-subscription-parity.sh
 merge-gate-bridge scripts/github-webhook-subscription-parity.test.sh
@@ -438,7 +438,7 @@ principal-gate-harnesses scripts/pdf-efficiency-proof.sh
 principal-gate-harnesses scripts/pdf-kill-listener-proof.sh
 principal-gate-harnesses scripts/lib/principal-gate.sh
 compose-smoke-dispatcher scripts/compose-smoke-dispatch.test.sh
-compose-smoke-dispatcher .github/workflows/advisory-gates.yml
+compose-smoke-dispatcher .github/workflows/lane-gates.yml
 compose-smoke-dispatcher scripts/env-census.py
 compose-smoke-dispatcher scripts/compose-smoke.sh
 compose-smoke-dispatcher scripts/compose-smoke.test.sh
@@ -490,7 +490,7 @@ which-gates scripts/console-path-escape-check.sh
 which-gates scripts/go-path-escape-check.sh
 which-gates .github/workflows/cloud.yml
 which-gates .github/workflows/console-harness.yml
-which-gates .github/workflows/advisory-gates.yml
+which-gates .github/workflows/lane-gates.yml
 which-gates .github/ci-paths/go.txt
 orchestrate-launch-recipe scripts/orchestrate-launch-recipe.test.sh
 orchestrate-launch-recipe .claude/skills/orchestrate-tasks/SKILL.md

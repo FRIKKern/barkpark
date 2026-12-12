@@ -1058,16 +1058,16 @@
       "reason": "S4 PATHS-FILTERED: shell-harnesses.yml carries a workflow-level `on: pull_request: paths:` filter, so on a PR that touches none of them this name is ABSENT — and a required absent context reports 'expected' forever (D18). shell-harnesses.yml job `workflow-owner`. Harness for scripts/workflow-owner-check.sh — the named-owner guard that refuses a workflow with no owner named in it, plus the six refusal arms, two quiet arms and the discrimination control its own header describes. ADDED BY HAND 2026-09-16 (task-4cc30d3e12d890f9): the job postdates both `generated_from_shas`, so the census could not see it and `Required-check spec drift (advisory)` reported it `unaccounted` on run 35124976180 (head 9fa1c08c6c310c6a12ef7d4d0600dd4291ed8435)."
     },
     {
-      "context": "Dispatch (advisory-gate paths)",
-      "reason": "S7 EXCLUDED BY DECISION: ADDED with PR F (the advisory fold) — advisory-gates.yml job `dispatch`, the path dispatcher that sets the Doc/deploy/pipefail/fold part flags from .github/ci-paths/*.txt. It is NOT upstream of either required job in that file (`Compose smoke` and `Go gate` keep `if: always()` and no `needs`), and every part reads its flag as `!= 'false'`, so a red or absent Dispatch runs every part instead of skipping one. Requiring it would pin an internal of an advisory fan-out. Cannot have rendered before PR F's first run: acknowledged with --expect-unrendered and an ACK_EX row."
+      "context": "Dispatch (lane-gate paths)",
+      "reason": "S7 EXCLUDED BY DECISION: ADDED with PR F (the advisory fold) — lane-gates.yml job `dispatch`, the path dispatcher that sets the Doc/deploy/pipefail/fold part flags from .github/ci-paths/*.txt. It is NOT upstream of either required job in that file (`Compose smoke` and `Go gate` keep `if: always()` and no `needs`), and every part reads its flag as `!= 'false'`, so a red or absent Dispatch runs every part instead of skipping one. Requiring it would pin an internal of an advisory fan-out. Cannot have rendered before PR F's first run: acknowledged with --expect-unrendered and an ACK_EX row."
     },
     {
       "context": "Doc: newer doc commit on main?",
-      "reason": "S4 STRUCTURALLY ABSENT ON EVERY PR HEAD: ADDED with PR F — advisory-gates.yml job `doc-latest` runs only on push to main (`github.event_name == 'push' && github.ref == 'refs/heads/main'`) and renders skipped on every PR, so a required context here would report 'expected' or skipped forever (D18). It only decides whether an older main push may skip Doc because a newer first-parent commit will run it. Cannot have rendered before PR F's first main run: acknowledged with --expect-unrendered and an ACK_EX row."
+      "reason": "S4 STRUCTURALLY ABSENT ON EVERY PR HEAD: ADDED with PR F — lane-gates.yml job `doc-latest` runs only on push to main (`github.event_name == 'push' && github.ref == 'refs/heads/main'`) and renders skipped on every PR, so a required context here would report 'expected' or skipped forever (D18). It only decides whether an older main push may skip Doc because a newer first-parent commit will run it. Cannot have rendered before PR F's first main run: acknowledged with --expect-unrendered and an ACK_EX row."
     },
     {
-      "context": "Fold coverage proof (advisory-gates)",
-      "reason": "S2 ADVISORY BY INTENT: ADDED with PR F — advisory-gates.yml job `fold-proof` runs scripts/fold-coverage-proof.sh (every pre-fold step survived the fold) only when the Dispatch job's fold flag is set (.github/**, scripts/**), and renders skipped otherwise. A proof about one refactor is not a merge gate. Cannot have rendered before PR F's first run: acknowledged with --expect-unrendered and an ACK_EX row."
+      "context": "Fold coverage proof (lane-gates)",
+      "reason": "S2 ADVISORY BY INTENT: ADDED with PR F — lane-gates.yml job `fold-proof` runs scripts/fold-coverage-proof.sh (every pre-fold step survived the fold) only when the Dispatch job's fold flag is set (.github/**, scripts/**), and renders skipped otherwise. A proof about one refactor is not a merge gate. Cannot have rendered before PR F's first run: acknowledged with --expect-unrendered and an ACK_EX row."
     }
   ]
 }

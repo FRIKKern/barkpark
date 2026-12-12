@@ -113,7 +113,7 @@ set -euo pipefail
 SELF_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="${GO_PATH_ESCAPE_ROOT:-$(cd -- "$SELF_DIR/.." && pwd)}"
 # Since the fold (PR F) the declared set is .github/ci-paths/go.txt (one glob a
-# line), read by Go gate's dispatcher in advisory-gates.yml. A `.yml` override
+# line), read by Go gate's dispatcher in lane-gates.yml. A `.yml` override
 # is still parsed as `on.push.paths`, which is what the selftest fixtures plant.
 WORKFLOW="${GO_PATH_ESCAPE_WORKFLOW:-$REPO_ROOT/.github/ci-paths/go.txt}"
 

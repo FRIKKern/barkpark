@@ -27,7 +27,7 @@ set -uo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 DOC="$ROOT/docs/setup/SELF-HOST-VPS.md"
 VARS="$ROOT/scripts/setup-guide/vps/vars"
-WORKFLOW="$ROOT/.github/workflows/advisory-gates.yml"  # Compose smoke's host since the fold (PR F)
+WORKFLOW="$ROOT/.github/workflows/lane-gates.yml"  # Compose smoke's host since the fold (PR F)
 STEP_NAME="Self-host guide, timed (README to admin token)"
 LIMIT_MIN=""
 CI_OK=0

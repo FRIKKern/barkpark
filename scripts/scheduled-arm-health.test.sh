@@ -418,8 +418,8 @@ fold_tree() { # fold_tree <label> <file> <'|'-crons>
   cp "$TMP/healthy/runs/subject.yml.all.json" "$TMP/$1/runs/$2.all.json"
   for j in "$TMP/healthy/runs"/jobs.*.json; do [ -f "$j" ] && cp "$j" "$TMP/$1/runs/"; done
 }
-fold_tree fold-host-cron advisory-gates.yml "20 3 * * *"
-run_case per-part-host-cron-refuses fold-host-cron 2 "CANNOT MEASURE PER PART  advisory-gates.yml"
+fold_tree fold-host-cron lane-gates.yml "20 3 * * *"
+run_case per-part-host-cron-refuses fold-host-cron 2 "CANNOT MEASURE PER PART  lane-gates.yml"
 fold_tree fold-two-crons deploy-harnesses.yml "20 3 * * *|41 5 * * 1"
 run_case per-part-two-crons-refuse fold-two-crons 2 "CANNOT MEASURE PER PART  deploy-harnesses.yml"
 fold_tree fold-one-cron deploy-harnesses.yml "20 3 * * *"

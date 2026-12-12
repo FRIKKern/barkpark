@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # ci-paths-dispatch.sh EVENT BASE HEAD [--github-output]
 #
-# The Dispatch job of .github/workflows/advisory-gates.yml. For each part list
+# The Dispatch job of .github/workflows/lane-gates.yml. For each part list
 # in .github/ci-paths/ (go, doc, deploy, pipefail) it prints `<part>=true|false`:
 # does the changed-file set of this event touch the part's globs?
 #
@@ -29,7 +29,7 @@ emit() { # part value
   if [ "$ghout" = "--github-output" ] && [ -n "${GITHUB_OUTPUT:-}" ]; then echo "$1=$2" >>"$GITHUB_OUTPUT"; fi
 }
 all_true() {
-  echo "::warning title=advisory-gates dispatch ran every part::$1 — every part runs (fail-closed)."
+  echo "::warning title=lane-gates dispatch ran every part::$1 — every part runs (fail-closed)."
   for p in $parts; do emit "$p" true; done
   exit 0
 }

@@ -48,7 +48,7 @@ import (
 // whether the scaffy anchor-drift gate runs at all. Read in place, like
 // the corpus itself (D30) — cwd is the package dir under `go test`.
 // Since the fold (PR F) the Doc part's trigger list is one file, read by
-// advisory-gates.yml's Dispatch job for push and pull_request alike.
+// lane-gates.yml's Dispatch job for push and pull_request alike.
 const docGatesWorkflow = "../../.github/ci-paths/doc.txt"
 
 // anchorTarget is one non-token `IN` target path, with the command file it

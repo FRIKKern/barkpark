@@ -226,7 +226,7 @@ for path in files:
             if not matches(str(g)):
                 dead.append((os.path.basename(path), event, key, str(g)))
 
-# THE FOLD (PR F): advisory-gates.yml reads its part path sets from
+# THE FOLD (PR F): lane-gates.yml reads its part path sets from
 # .github/ci-paths/<part>.txt instead of on.*.paths. Those globs are filters
 # exactly as much as on.paths ones were, so arm B judges them too (arm C has
 # nothing to pair: one list serves both events by construction).

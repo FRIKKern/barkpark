@@ -1,4 +1,4 @@
-# go part of advisory-gates.yml: the paths whose change runs it.
+# go part of lane-gates.yml: the paths whose change runs it.
 # ONE glob per line, `#` lines and blank lines ignored, no `!` patterns.
 # Was `on.push.paths` of .github/workflows/go-tests.yml until the fold (PR F);
 # the globs are copied verbatim, only the self-paths name the host and this
@@ -8,7 +8,7 @@
 **/*.go
 go.mod
 go.sum
-.github/workflows/advisory-gates.yml
+.github/workflows/lane-gates.yml
 .github/ci-paths/go.txt
 # Vendored-template drift tripwire: internal/provisioner/catalog/templates/**
 # is an embedded COPY of the repo-root templates/** JSON source, guarded by

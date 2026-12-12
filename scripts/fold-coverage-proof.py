@@ -2,7 +2,7 @@
 """fold-coverage-proof.py — PR F's coverage proof (driven by fold-coverage-proof.sh).
 
 Compares every (workflow, job, step) of the five pre-fold workflows with
-advisory-gates.yml and the two cron-only files. Prints one line per allowed
+lane-gates.yml and the two cron-only files. Prints one line per allowed
 difference and one FAIL line per unexplained one; exit 1 on any FAIL, 2 when
 the inputs cannot be read (never a pass over nothing, Z8).
 
@@ -17,7 +17,7 @@ except Exception as exc:  # pragma: no cover
     print("HARNESS-UNAVAILABLE: python3 cannot import yaml (%s)" % exc, file=sys.stderr)
     sys.exit(2)
 
-HOST = "advisory-gates.yml"
+HOST = "lane-gates.yml"
 CRON = {"deploy": "deploy-harnesses.yml", "pipefail": "pipefail-sigpipe-scan.yml"}
 OLD = ["compose-smoke.yml", "go-tests.yml", "doc-gates.yml", "deploy-harnesses.yml",
        "pipefail-sigpipe-scan.yml"]
@@ -33,8 +33,8 @@ JOBMAP = {
     ("pipefail-sigpipe-scan.yml", "changes"): ("changes", "pipefail"),
     ("pipefail-sigpipe-scan.yml", "scan"): ("scan", "pipefail"),
 }
-NEW_JOBS = {"dispatch": "Dispatch (advisory-gate paths)",
-            "fold-proof": "Fold coverage proof (advisory-gates)",
+NEW_JOBS = {"dispatch": "Dispatch (lane-gate paths)",
+            "fold-proof": "Fold coverage proof (lane-gates)",
             "doc-latest": "Doc: newer doc commit on main?"}
 PART_JOBS = {"go": {"go-gate", "go-report-main-failure"},
              "deploy": {"offline-deploy-harnesses", "git-2-34-fetch", "deploy-report-main-failure"},
@@ -63,9 +63,9 @@ REPORTER_IF = {
 EXTRA_IF = {"doc-gates": " && needs.doc-latest.outputs.superseded != 'true'"}
 # Literal self-path rewrites inside step bodies: (host job, step name, key, old, new).
 LITERALS = [
-    ("compose-gate", None, "env", "WORKFLOW_FILE: compose-smoke.yml", "WORKFLOW_FILE: advisory-gates.yml"),
-    ("compose-gate", None, "run", "|\\.github/workflows/compose-smoke\\.yml)$|", "|\\.github/workflows/advisory-gates\\.yml)$|"),
-    ("doc-gates", None, "env", "WORKFLOW_FILE: doc-gates.yml", "WORKFLOW_FILE: advisory-gates.yml"),
+    ("compose-gate", None, "env", "WORKFLOW_FILE: compose-smoke.yml", "WORKFLOW_FILE: lane-gates.yml"),
+    ("compose-gate", None, "run", "|\\.github/workflows/compose-smoke\\.yml)$|", "|\\.github/workflows/lane-gates\\.yml)$|"),
+    ("doc-gates", None, "env", "WORKFLOW_FILE: doc-gates.yml", "WORKFLOW_FILE: lane-gates.yml"),
     ("go-gate", "Decide (fail-closed over every upstream result)", "run",
      "declared in go-tests.yml on.push.paths, NOT because", "declared in .github/ci-paths/go.txt, NOT because"),
 ]
@@ -73,7 +73,7 @@ LITERALS = [
 # ends by sha256 so dropping a sentinel or a fail-closed arm reds (REVIEW-v2 6a);
 # go-path-escape-check.test.sh case 6 runs the new body (arms A-C, NL, P1-P5).
 GO_SETS_OLD = "5e0c407f58ba974f73ccb57a40d3fe6ab338f600c8e29d624753d036f43c827a"
-GO_SETS_NEW = "d979a0af93b4a3c92bf49990b4b734647cf129c7a3c08a9477eec397909b4203"
+GO_SETS_NEW = "78d80f187a64ea226820fdbf0feed2d66078b7355924642f86ea3b9d1a4314b1"
 STEP_KEYS = ["name", "id", "if", "env", "shell", "working-directory", "continue-on-error",
              "timeout-minutes", "run", "uses", "with"]
 JOB_KEYS = ["name", "runs-on", "outputs", "strategy", "env", "defaults", "container",
@@ -82,10 +82,10 @@ LIST_RENAMES = {
     # doc-gates.yml was in Go's list because the scaffy anchor test reads the
     # Doc path filter; that filter is now doc.txt.
     "go": ({".github/workflows/go-tests.yml", ".github/workflows/doc-gates.yml"},
-           {".github/workflows/advisory-gates.yml", ".github/ci-paths/go.txt", ".github/ci-paths/doc.txt"}),
+           {".github/workflows/lane-gates.yml", ".github/ci-paths/go.txt", ".github/ci-paths/doc.txt"}),
     "doc": ({".github/workflows/doc-gates.yml"},
-            {".github/workflows/advisory-gates.yml", ".github/ci-paths/doc.txt"}),
-    "deploy": (set(), {".github/workflows/advisory-gates.yml", ".github/ci-paths/deploy.txt"}),
+            {".github/workflows/lane-gates.yml", ".github/ci-paths/doc.txt"}),
+    "deploy": (set(), {".github/workflows/lane-gates.yml", ".github/ci-paths/deploy.txt"}),
     "pipefail": (set(), set()),
 }
 LIST_SRC = {"go": "go-tests.yml", "doc": "doc-gates.yml", "deploy": "deploy-harnesses.yml",

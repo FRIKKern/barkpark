@@ -351,9 +351,9 @@ expect_mrc() {
   if [ "$got" -eq "$want" ]; then ok "$label (rc=$got)"; else bad "$label — wanted rc=$want, got rc=$got" "$(printf '%s' "$out" | grep -E '^FAIL|HARNESS' | head -2 | tr '\n' ' ')"; fi
 }
 # C1 — the LIVE workflows. If this ever reds, the fix regressed on main.
-# doc-gates.yml folded into advisory-gates.yml (PR F), whose group is per-sha.
-expect_mrc "C1 live elixir.yml + advisory-gates.yml (one group per main sha each) pass the gate" 0 \
-  "$REPO_ROOT/.github/workflows/elixir.yml" "$REPO_ROOT/.github/workflows/advisory-gates.yml"
+# doc-gates.yml folded into lane-gates.yml (PR F), whose group is per-sha.
+expect_mrc "C1 live elixir.yml + lane-gates.yml (one group per main sha each) pass the gate" 0 \
+  "$REPO_ROOT/.github/workflows/elixir.yml" "$REPO_ROOT/.github/workflows/lane-gates.yml"
 # C2 — THE RED-BEFORE. Verbatim the stanza both workflows carried on main before
 # this fix: per-REF group, never-cancel-main guard. 37 of 40 main runs since
 # 10:27Z on 2026-09-02 were cancelled under it.

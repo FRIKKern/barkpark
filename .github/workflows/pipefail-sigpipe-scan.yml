@@ -55,7 +55,7 @@ name: pipefail SIGPIPE scan
 # Runtime: ~25s of CPU over 336 files on this corpus (measured 2026-09-09).
 
 # CRON-ONLY SINCE THE FOLD (PR F). Push and pull_request runs of these jobs live
-# in .github/workflows/advisory-gates.yml (lane 1, behind Doc), with the paths
+# in .github/workflows/lane-gates.yml (lane 1, behind Doc), with the paths
 # in .github/ci-paths/pipefail.txt. This file keeps only the weekly cron and
 # workflow_dispatch, so cron-health readers (scheduled-arm-health.sh,
 # cron-overdue-probe.sh) still read ONE part per file. Its step bodies are

@@ -6,7 +6,7 @@
 # exits 2 on a refusal (absent/empty list, a `!` pattern, an empty pattern).
 #
 # THE MATCHER IS go-tests' g2e awk, VERBATIM (it lived in go-tests.yml's
-# dispatcher until the fold, PR F; Go gate's dispatcher in advisory-gates.yml
+# dispatcher until the fold, PR F; Go gate's dispatcher in lane-gates.yml
 # still carries its own inline copy, and scripts/fold-coverage-proof.sh fails
 # when the two function bodies differ by one byte). One matcher, not two.
 #

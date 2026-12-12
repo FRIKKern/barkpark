@@ -1,4 +1,4 @@
-# doc part of advisory-gates.yml: the paths whose change runs it.
+# doc part of lane-gates.yml: the paths whose change runs it.
 # ONE glob per line, `#` lines and blank lines ignored, no `!` patterns.
 # Was `on.push.paths` of .github/workflows/doc-gates.yml until the fold (PR F);
 # the globs are copied verbatim, only the self-paths name the host and this
@@ -31,7 +31,7 @@ scripts/doc-drift-extract.py
 # charter tree, which no other glob here reaches, plus its own script.
 scripts/charter-corpus-hygiene-check.sh
 .claude/workflows/**
-.github/workflows/advisory-gates.yml
+.github/workflows/lane-gates.yml
 .github/ci-paths/doc.txt
 # never-cancel-main ratchet (honest-gates D12) — its subject IS the
 # workflow tree, so it must trigger on ANY workflow edit. Without the

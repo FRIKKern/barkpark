@@ -82,7 +82,7 @@ for f in sorted(os.listdir(d)):
         # a job publishes its `name:` as the context; match the literal string
         if re.search(r'name:\s*["\']?' + re.escape(c) + r'["\']?\s*$', t, re.M):
             hits.setdefault(f, []).append(c)
-# One file may publish several contexts (advisory-gates.yml hosts Compose smoke
+# One file may publish several contexts (lane-gates.yml hosts Compose smoke
 # and Go gate since PR F), so count CONTEXTS mapped, not files.
 if sum(len(v) for v in hits.values()) != len(ctxs):
     print("REFUSE: %d required contexts map to %d workflow files — the map is incomplete"
@@ -256,12 +256,12 @@ run_selftest() {
   # A rename or deletion must fail even if the spec and workflow move together.
   local expected
   expected=$(printf '%s\t%s\n' \
-    advisory-gates.yml 'Compose smoke,Go gate' \
     barkdown-parity.yml 'Barkdown parity gate' \
     ci.yml 'Web gate' \
     cloud.yml 'Cloud gate' \
     console-harness.yml 'Console gate' \
     elixir.yml 'Elixir gate' \
+    lane-gates.yml 'Compose smoke,Go gate' \
     pr-task-gate.yml 'PR references an active task')
   out=$(required_workflows 2>&1); rc=$?
   if [ "$rc" -eq 0 ] && [ "$out" = "$expected" ]; then
@@ -303,7 +303,7 @@ EOF
     {"path":".github/workflows/barkdown-parity.yml","status":"queued"},
     {"path":".github/workflows/ci.yml","status":"completed"},
     {"path":".github/workflows/cloud.yml","status":"completed"},
-    {"path":".github/workflows/advisory-gates.yml","status":"completed"},
+    {"path":".github/workflows/lane-gates.yml","status":"completed"},
     {"path":".github/workflows/console-harness.yml","status":"completed"},
     {"path":".github/workflows/elixir.yml","status":"in_progress"},
     {"path":".github/workflows/pr-task-gate.yml","status":"completed"}]}')
@@ -317,7 +317,7 @@ EOF
     {"path":".github/workflows/barkdown-parity.yml","status":"completed"},
     {"path":".github/workflows/ci.yml","status":"completed"},
     {"path":".github/workflows/cloud.yml","status":"completed"},
-    {"path":".github/workflows/advisory-gates.yml","status":"completed"},
+    {"path":".github/workflows/lane-gates.yml","status":"completed"},
     {"path":".github/workflows/console-harness.yml","status":"completed"},
     {"path":".github/workflows/elixir.yml","status":"completed"},
     {"path":".github/workflows/pr-task-gate.yml","status":"completed"}]}')
@@ -332,7 +332,7 @@ EOF
     {"path":".github/workflows/barkdown-parity.yml","status":"completed"},
     {"path":".github/workflows/ci.yml","status":"completed"},
     {"path":".github/workflows/cloud.yml","status":"completed"},
-    {"path":".github/workflows/advisory-gates.yml","status":"completed"},
+    {"path":".github/workflows/lane-gates.yml","status":"completed"},
     {"path":".github/workflows/console-harness.yml","status":"completed"},
     {"path":".github/workflows/elixir.yml","status":"completed"},
     {"path":".github/workflows/pr-task-gate.yml","status":"completed"},
