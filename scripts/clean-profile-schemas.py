@@ -7,9 +7,10 @@ docs promise? (plan v2 step 2.5, "the clean profile stays clean")
     python3 scripts/clean-profile-schemas.py --print-allowed
 
 THE PROMISE. docs/setup/SETUP.md, "What seeding produces", says the `clean`
-profile's schemas are "plugin schemas only (paper, media)". This script reads
-that row and nothing else, so the doc and the check cannot drift: change the
-row and the check changes with it.
+profile's schemas are "plugin schemas only (paper, media and tasks)". This
+script reads that row and nothing else, so the doc and the check cannot drift: change the
+row and the check changes with it. Names are split on commas and "and", so
+"(paper, media and tasks)" is three names.
 
 FROM DOC NAMES TO PLUGINS. The row names things a reader knows, "paper" and
 "media". Each name resolves to exactly one plugin under api/priv/plugins/:
@@ -79,9 +80,9 @@ def documented_names(doc_path):
             m = re.search(r"\(([^)]*)\)", cell)
             if not m:
                 raise Refusal("%s: the `clean` Schemas cell %r names no plugins in "
-                              "parentheses, e.g. \"plugin schemas only (paper, media)\""
+                              "parentheses, e.g. \"plugin schemas only (paper, media and tasks)\""
                               % (doc_path, cell))
-            names = [n.strip().strip("`") for n in m.group(1).split(",")]
+            names = [n.strip().strip("`") for n in re.split(r",|\band\b", m.group(1))]
             names = [n for n in names if n]
             if not names:
                 raise Refusal("%s: the `clean` Schemas cell %r lists nothing" % (doc_path, cell))

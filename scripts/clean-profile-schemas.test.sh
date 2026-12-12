@@ -48,7 +48,8 @@ served() {
 
 BULLDOCS="bulldocs:form_response,paper,paper_master,session"
 MEDIA="media:mediaAsset,mediaCollection"
-CLEAN_SERVED=(form_response paper paper_master session mediaAsset mediaCollection)
+TASKS="tasks:listener,task"
+CLEAN_SERVED=(form_response paper paper_master session mediaAsset mediaCollection listener task)
 
 # expect <label> <want-rc> <want-substring> <dir>
 expect() {
@@ -75,40 +76,41 @@ echo "== clean profile schema check =="
 
 # 0. The real doc resolves, and to plugins that exist.
 out="$(python3 "$PY" --print-allowed 2>&1)"; rc=$?
-if [ "$rc" -eq 0 ] && grep -qx 'paper -> bulldocs' <<<"$out" && grep -qx 'media -> media' <<<"$out"; then
+if [ "$rc" -eq 0 ] && grep -qx 'paper -> bulldocs' <<<"$out" && grep -qx 'media -> media' <<<"$out" \
+   && grep -qx 'tasks -> tasks' <<<"$out" && [ "$(wc -l <<<"$out" | tr -d ' ')" = 3 ]; then
   ok "0) docs/setup/SETUP.md's clean row resolves: $(tr '\n' ' ' <<<"$out")"
 else
-  no "0) docs/setup/SETUP.md's clean row did not resolve to paper -> bulldocs, media -> media (rc=$rc): $out"
+  no "0) docs/setup/SETUP.md's clean row did not resolve to paper -> bulldocs, media -> media, tasks -> tasks (rc=$rc): $out"
 fi
 
 # 1. Clean: only the documented plugins' schemas.
-d="$(evidence clean clean "$(census "$BULLDOCS" "$MEDIA" tasks: pulse:)" "$(served "${CLEAN_SERVED[@]}")")"
+d="$(evidence clean clean "$(census "$BULLDOCS" "$MEDIA" "$TASKS")" "$(served "${CLEAN_SERVED[@]}")")"
 expect "1) a clean box passes" 0 "PASS  every schema on the clean box belongs to a documented plugin" "$d"
-expect "1) and counts what it judged" 0 "6 schemas registered, 6 from the documented plugins (bulldocs, media), 0 stray" "$d"
+expect "1) and counts what it judged" 0 "8 schemas registered, 8 from the documented plugins (bulldocs, media, tasks), 0 stray" "$d"
 
 # 2. One stray: a game schema from frt.
-d="$(evidence one-stray clean "$(census "$BULLDOCS" "$MEDIA" frt:weapon)" "$(served "${CLEAN_SERVED[@]}" weapon)")"
+d="$(evidence one-stray clean "$(census "$BULLDOCS" "$MEDIA" "$TASKS" frt:weapon)" "$(served "${CLEAN_SERVED[@]}" weapon)")"
 expect "2) one stray schema fails" 1 "registers 1 schema(s) SETUP.md does not list for it: weapon from frt" "$d"
 expect "2) and the stray line names schema and plugin" 1 "stray schema weapon                 plugin frt" "$d"
 
 # 3. An unknown plugin: one the checker has never heard of is still a stray.
-d="$(evidence unknown-plugin clean "$(census "$BULLDOCS" "$MEDIA" zz_newcomer:gadget)" "$(served "${CLEAN_SERVED[@]}" gadget)")"
+d="$(evidence unknown-plugin clean "$(census "$BULLDOCS" "$MEDIA" "$TASKS" zz_newcomer:gadget)" "$(served "${CLEAN_SERVED[@]}" gadget)")"
 expect "3) a schema from an unknown plugin fails" 1 "gadget from zz_newcomer" "$d"
 
 # 4. A schema the API serves that no plugin registered (a legacy seeded type).
-d="$(evidence no-plugin clean "$(census "$BULLDOCS" "$MEDIA")" "$(served "${CLEAN_SERVED[@]}" post)")"
+d="$(evidence no-plugin clean "$(census "$BULLDOCS" "$MEDIA" "$TASKS")" "$(served "${CLEAN_SERVED[@]}" post)")"
 expect "4) a schema no plugin registered fails" 1 "post from (no plugin)" "$d"
 
 # 5. A census-only stray (registered, not served in this dataset) still counts.
-d="$(evidence census-only clean "$(census "$BULLDOCS" "$MEDIA" sheets:sheet)" "$(served "${CLEAN_SERVED[@]}")")"
+d="$(evidence census-only clean "$(census "$BULLDOCS" "$MEDIA" "$TASKS" sheets:sheet)" "$(served "${CLEAN_SERVED[@]}")")"
 expect "5) a stray only the census shows fails" 1 "sheet from sheets" "$d"
 
 # 6. A documented plugin missing from the box.
-d="$(evidence missing-media clean "$(census "$BULLDOCS")" "$(served paper)")"
+d="$(evidence missing-media clean "$(census "$BULLDOCS" "$TASKS")" "$(served paper task)")"
 expect "6) a documented plugin that registered nothing fails" 1 "documented plugin(s) with nothing registered on this box: media" "$d"
 
 # 7. Not a clean box: cannot judge.
-d="$(evidence demo demo "$(census "$BULLDOCS" "$MEDIA")" "$(served "${CLEAN_SERVED[@]}")")"
+d="$(evidence demo demo "$(census "$BULLDOCS" "$MEDIA" "$TASKS")" "$(served "${CLEAN_SERVED[@]}")")"
 expect "7) a demo box is not judged" 2 "resolved seed profile 'demo', not 'clean'" "$d"
 
 # 8. Nothing registered: cannot judge, never a vacuous pass.
@@ -122,8 +124,8 @@ expect "9) a missing census is not a pass" 2 "cannot read the plugin census" "$d
 # 10. The doc is the source: a doc row naming a name no plugin has is a refusal,
 #     and a doc that drops the row is a refusal.
 mkdir -p "$TMP/doc"
-sed 's/plugin schemas only (paper, media)/plugin schemas only (paper, nosuch)/' "$ROOT/docs/setup/SETUP.md" >"$TMP/doc/bad-name.md"
-grep -qF '(paper, nosuch)' "$TMP/doc/bad-name.md" || no "10) anchor drifted: SETUP.md has no '(paper, media)' row to mutate"
+sed 's/plugin schemas only (paper, media and tasks)/plugin schemas only (paper, nosuch and tasks)/' "$ROOT/docs/setup/SETUP.md" >"$TMP/doc/bad-name.md"
+grep -qF '(paper, nosuch and tasks)' "$TMP/doc/bad-name.md" || no "10) anchor drifted: SETUP.md has no '(paper, media and tasks)' row to mutate"
 d="$TMP/clean"
 out="$(python3 "$PY" --evidence "$d" --setup-doc "$TMP/doc/bad-name.md" 2>&1)"; rc=$?
 if [ "$rc" -eq 2 ] && grep -qF "names 'nosuch' for \`clean\`, which matches 0 plugins" <<<"$out"; then
@@ -139,7 +141,7 @@ else
   no "10) a doc without the Schemas row: want rc=2, got rc=$rc: $out"
 fi
 # Widening the doc widens the check: add frt to the row and case 2 passes.
-sed 's/plugin schemas only (paper, media)/plugin schemas only (paper, media, frt)/' "$ROOT/docs/setup/SETUP.md" >"$TMP/doc/with-frt.md"
+sed 's/plugin schemas only (paper, media and tasks)/plugin schemas only (paper, media, tasks and frt)/' "$ROOT/docs/setup/SETUP.md" >"$TMP/doc/with-frt.md"
 out="$(python3 "$PY" --evidence "$TMP/one-stray" --setup-doc "$TMP/doc/with-frt.md" 2>&1)"; rc=$?
 if [ "$rc" -eq 0 ]; then
   ok "10) the check follows the doc: listing frt there makes weapon allowed"
@@ -148,7 +150,10 @@ else
 fi
 
 # 11. The before number: the census main printed on 2026-12-12 (compose-smoke
-#     run 48924734142, sha 382b4a59). The schema list is the census's names.
+#     run 48924734142, sha 382b4a59), every plugin on. The schema list is the
+#     census's names.
+# The commas are the census() row format (plugin:schema,schema), not separators.
+# shellcheck disable=SC2054
 BEFORE=(
   barkifact:barkifact
   "$BULLDOCS"
@@ -167,7 +172,19 @@ BEFORE=(
   tickets:ticket
 )
 d="$(evidence before clean "$(census "${BEFORE[@]}")" "$(served)")"
-expect "11) main on 2026-12-12: 42 schemas, 36 stray" 1 "42 schemas registered, 6 from the documented plugins (bulldocs, media), 36 stray" "$d"
+expect "11) before: main on 2026-12-12, every plugin on: 42 schemas, 34 stray" 1 "42 schemas registered, 8 from the documented plugins (bulldocs, media, tasks), 34 stray" "$d"
+# After: the same census with BARKPARK_PLUGINS=bulldocs,media,tasks, which keeps
+# only those plugins in the registry: 0 stray.
+AFTER=()
+for row in "${BEFORE[@]}"; do
+  case "${row%%:*}" in bulldocs|media|tasks) AFTER+=("$row") ;; esac
+done
+d="$(evidence after clean "$(census "${AFTER[@]}")" "$(served)")"
+expect "11) after: main's census with bulldocs,media,tasks: 0 stray" 0 "8 schemas registered, 8 from the documented plugins (bulldocs, media, tasks), 0 stray" "$d"
+# #36668 (2.2c) makes every whitelist add indx, as it adds media. Indx registers
+# no schemas, so it shows in the census with none and adds no stray.
+d="$(evidence after-indx clean "$(census "${AFTER[@]}" indx:)" "$(served)")"
+expect "11) after, with indx always on (#36668): still 0 stray" 0 "0 stray" "$d"
 
 # 12. The --ci path, end to end against a FAKE docker (no daemon): the boot,
 #     the three read-only reads, the verdict, the teardown, and no token value
@@ -176,6 +193,7 @@ mkdir -p "$TMP/bin"
 cat >"$TMP/bin/docker" <<'FAKE'
 #!/usr/bin/env bash
 printf '%s\n' "$*" >>"$FAKE_LOG"
+case "$*" in *" up -d"*) printf 'UP-ENV BARKPARK_PLUGINS=%s BARKPARK_SEED_PROFILE=%s\n' "${BARKPARK_PLUGINS-<unset>}" "${BARKPARK_SEED_PROFILE-<unset>}" >>"$FAKE_LOG" ;; esac
 [ "$1" = inspect ] && { case "$*" in *RestartCount*) echo 0 ;; *) echo true ;; esac; exit 0; }
 [ "$1" = logs ] && exit 0
 case "$*" in
@@ -199,13 +217,36 @@ fake_ci() { # fake_ci <label> <want-rc> <needle> <census-json> <schemas-json>
   fi
 }
 fake_ci "12) --ci on a fake clean box passes" 0 "PASS  every schema" \
-  "$(census "$BULLDOCS" "$MEDIA")" "$(served "${CLEAN_SERVED[@]}")"
+  "$(census "$BULLDOCS" "$MEDIA" "$TASKS")" "$(served "${CLEAN_SERVED[@]}")"
+grep -qx 'UP-ENV BARKPARK_PLUGINS=bulldocs,media,tasks BARKPARK_SEED_PROFILE=clean' "$TMP/argv.log" \
+  && ok "12) --ci boots the box a clean install gets (BARKPARK_PLUGINS=bulldocs,media,tasks, profile clean)" \
+  || no "12) --ci did not boot with the clean install's env: $(grep UP-ENV "$TMP/argv.log")"
 grep -q -- '-p bp-smoke-clean down -v' "$TMP/argv.log" && ok "12) --ci tears its stack down" || no "12) --ci never ran compose down"
 grep -q -- 'up -d' "$TMP/argv.log" && grep -q 'v1/schemas/\$DATASET' "$TMP/argv.log" \
   && ok "12) --ci booted and read the schema list in-container" || no "12) --ci did not boot or read the schema list"
 if grep -q 'bp_admin_' "$TMP/argv.log"; then no "12) a token value reached docker's argv"; else ok "12) no token value in any docker argv"; fi
 fake_ci "12) --ci on a fake box with a stray fails" 1 "weapon from frt" \
-  "$(census "$BULLDOCS" "$MEDIA" frt:weapon)" "$(served "${CLEAN_SERVED[@]}")"
+  "$(census "$BULLDOCS" "$MEDIA" "$TASKS" frt:weapon)" "$(served "${CLEAN_SERVED[@]}")"
+
+# 13. One list, four places: what a clean first install writes (deploy.sh and
+#     its embedded copy, bp setup's CleanPlugins, the commented .env.example
+#     line) must be the plugin set SETUP.md's clean row resolves to, so the
+#     smoke boot, the installers and the doc cannot drift apart.
+doc_set="$(python3 "$PY" --print-allowed | sed 's/.* -> //' | sort | paste -sd, -)"
+sorted() { tr ',' '\n' <<<"$1" | sort | paste -sd, -; }
+deploy_list="$(sed -n 's/^CLEAN_PLUGINS="\([^"]*\)"$/\1/p' "$ROOT/deploy.sh")"
+embedded_list="$(sed -n 's/^CLEAN_PLUGINS="\([^"]*\)"$/\1/p' "$ROOT/internal/cli/setup/assets/deploy.sh")"
+go_list="$(sed -n 's/^const CleanPlugins = "\([^"]*\)"$/\1/p' "$ROOT/internal/cli/setup/plugins.go")"
+example_list="$(sed -n 's/^#   BARKPARK_PLUGINS=\(.*\)$/\1/p' "$ROOT/.env.example")"
+for pair in "deploy.sh:$deploy_list" "internal/cli/setup/assets/deploy.sh:$embedded_list" \
+            "internal/cli/setup/plugins.go CleanPlugins:$go_list" ".env.example:$example_list"; do
+  where="${pair%%:*}" list="${pair#*:}"
+  if [ -n "$list" ] && [ "$(sorted "$list")" = "$doc_set" ]; then
+    ok "13) $where writes $list, the plugins SETUP.md's clean row names"
+  else
+    no "13) $where writes '${list:-<nothing found>}', but SETUP.md's clean row resolves to $doc_set"
+  fi
+done
 
 echo
 echo "clean profile schema check: $pass passed, $fail failed"

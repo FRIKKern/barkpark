@@ -7,14 +7,17 @@
 #   scripts/clean-profile-schemas.sh --evidence DIR       judge evidence already collected
 #
 # SETUP.md's "What seeding produces" table says `clean` registers "plugin
-# schemas only (paper, media)". scripts/clean-profile-schemas.py reads that
-# row, resolves each name to its plugin (paper -> bulldocs, media -> media),
-# and judges every schema on the box. The failure names each stray schema and
-# the plugin that registered it.
+# schemas only (paper, media and tasks)". scripts/clean-profile-schemas.py
+# reads that row, resolves each name to its plugin (paper -> bulldocs, media,
+# tasks), and judges every schema on the box. The failure names each stray
+# schema and the plugin that registered it.
 #
 # --ci boots the repo's docker-compose.yml as compose project bp-smoke-clean
-# with BARKPARK_SEED_PROFILE=clean and freshly minted secrets, waits until the
-# app serves /status.json in-container, then collects, read-only:
+# the way a new clean install runs: BARKPARK_SEED_PROFILE=clean and the
+# BARKPARK_PLUGINS list a clean first install writes (deploy.sh's
+# CLEAN_PLUGINS, which bp setup and .env.example carry too; the test keeps
+# them in step), with freshly minted secrets. It waits until the app serves
+# /status.json in-container, then collects, read-only:
 #   profile.txt   Barkpark.Seeds.profile/0, the profile the app resolved
 #   census.json   Barkpark.Plugins.Census.report_json/0 over `bin/barkpark rpc`
 #                 (rpc, never eval: the census reads the RUNNING node's state)
@@ -42,7 +45,7 @@ while [ $# -gt 0 ]; do
   case "$1" in
     --ci) MODE=ci; shift ;;
     --evidence) MODE=evidence; EVIDENCE="${2:-}"; shift 2 ;;
-    -h|--help) sed -n '2,27p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    -h|--help) sed -n '2,31p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
     *) die "unknown argument $1" ;;
   esac
 done
@@ -55,7 +58,7 @@ fi
 
 # ── --ci ─────────────────────────────────────────────────────────────────────
 command -v docker >/dev/null || die "docker is not on PATH"
-cd "$ROOT"
+cd "$ROOT" || die "cannot cd to $ROOT"
 compose() { docker compose -p "$PROJECT" "$@"; }
 cleanup() {
   note "cleanup: docker compose -p $PROJECT down -v"
@@ -72,18 +75,21 @@ BARKPARK_RELEASE_CAPTURE_HMAC_SECRET="$(openssl rand -base64 32)"
 BARKPARK_SEED_ADMIN_TOKEN="bp_admin_$(openssl rand -hex 24)"
 PHX_HOST=localhost
 BARKPARK_SEED_PROFILE=clean
+# What a clean first install writes to its .env (deploy.sh, plan v2 step 2.5).
+BARKPARK_PLUGINS="$(sed -n 's/^CLEAN_PLUGINS="\([^"]*\)"$/\1/p' "$ROOT/deploy.sh" | head -n1)"
+[ -n "$BARKPARK_PLUGINS" ] || die "no CLEAN_PLUGINS=\"...\" line in deploy.sh; cannot boot the box a clean install gets"
 # A host port of its own, so a stack another step left behind cannot answer.
 PORT="${CLEAN_SCHEMAS_PORT:-4017}"
 export SECRET_KEY_BASE BARKPARK_CLOAK_KEY BARKPARK_KEK PREVIEW_JWT_SECRET \
   BARKPARK_RELEASE_CAPTURE_HMAC_SECRET BARKPARK_SEED_ADMIN_TOKEN PHX_HOST \
-  BARKPARK_SEED_PROFILE PORT
+  BARKPARK_SEED_PROFILE BARKPARK_PLUGINS PORT
 
 EV="$(mktemp -d "${RUNNER_TEMP:-${TMPDIR:-/tmp}}/clean-profile-schemas.XXXXXX")"
 note "evidence dir: $EV"
 
 note "building the image (a cache hit after the arms above)"
 compose build api || die "compose build failed" 1
-note "docker compose up -d (BARKPARK_SEED_PROFILE=clean)"
+note "docker compose up -d (BARKPARK_SEED_PROFILE=clean BARKPARK_PLUGINS=$BARKPARK_PLUGINS)"
 compose up -d || die "compose up failed" 1
 
 cid="$(compose ps -q api)"
