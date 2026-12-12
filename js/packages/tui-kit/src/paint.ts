@@ -7,7 +7,7 @@
 // is drawn inside it (0006, 0009); every other part takes the same band, drawn in the cells around it.
 import { type Frame, type Rect, rowText, type StyleInput, text, truncate, widthOf } from 'tui'
 import { KNIT, type KnitRow } from './data/knit.ts'
-import type { Corner, Palette } from './theme.ts'
+import type { Corner, Hex, Palette } from './theme.ts'
 import { blend } from './theme.ts'
 
 /** What every part draws with this frame: set by the app before each stage is drawn. */
@@ -198,7 +198,11 @@ function boxRows(r: Rect, look: BoxLook, corner: Corner) {
   const F = look.fill ?? ground
   const edged =
     look.edge !== null && look.edge !== look.fill && !(look.fill === null && look.edge === null)
-  const ring = p.ringBorder
+  // On a primary fill the ring is --bark-primary-ring, as base.css draws it on a solid button or a
+  // toggle that is on: in the primary itself it would read as the fill's own edge.
+  const ring = [p.primary, p.primaryHover, p.primaryPressed].includes(F as Hex)
+    ? p.primaryRing
+    : p.ringBorder
   const gap = look.ground ?? p.background
   if (r.rows < 3) {
     // One row: half-cell ends, no corner (a corner needs a row to step in).
