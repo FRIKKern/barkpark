@@ -1099,6 +1099,7 @@ defmodule BarkparkWeb.Studio.DeskCommentsPanelTest do
       |> LazyHTML.from_fragment()
       |> LazyHTML.query("[phx-value-scope]")
       |> LazyHTML.attribute("phx-value-scope")
+      |> Enum.uniq()
 
     view
     |> BarkparkWeb.EditorPost.marks()

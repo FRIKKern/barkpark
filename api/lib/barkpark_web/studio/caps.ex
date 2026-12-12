@@ -236,7 +236,11 @@ defmodule BarkparkWeb.Studio.Caps do
   # `paper-save-master` publishes the new master on save (task-a6307f0d04cf513d).
   # The desk's Schedule publish (`Desk.SchedulePublish`): its dialog and the
   # schedule are publish-side, as Publish; cancelling one is a write.
-  @desk_comment_mutations ~w(desk-comment-post desk-comment-state)
+  # A comment's reply, edit, delete and reaction (`Desk.CommentActions`) are
+  # comment writes as a post is: the same seat and `readerWrites` questions,
+  # per comment, and the handler checks the author under the row lock.
+  @desk_comment_mutations ~w(desk-comment-post desk-comment-state desk-comment-reply
+                             desk-comment-edit desk-comment-delete desk-comment-react)
   @document_publish_events ~w(publish unpublish confirm-unpublish paper-publish paper-save-master
                              desk-schedule-open desk-schedule-publish discard-draft confirm-discard)
   @publish_events @document_publish_events ++ @desk_comment_mutations
@@ -935,7 +939,11 @@ defmodule BarkparkWeb.Studio.Caps do
   defp comment_state_mode({:reader, _, _, _}), do: :reader
 
   defp desk_comment_action("desk-comment-post", _params), do: :post
+  defp desk_comment_action("desk-comment-reply", _params), do: :post
   defp desk_comment_action("desk-comment-state", %{"id" => id}), do: {:state, id}
+  defp desk_comment_action("desk-comment-edit", %{"comment" => id}), do: {:edit, id}
+  defp desk_comment_action("desk-comment-delete", %{"id" => id}), do: {:delete, id}
+  defp desk_comment_action("desk-comment-react", %{"id" => id}), do: {:react, id}
   defp desk_comment_action(_event, _params), do: nil
 
   defp published_delete_refused?(
@@ -983,7 +991,12 @@ defmodule BarkparkWeb.Studio.Caps do
     end
   end
 
-  @doc "Whether the Desk seat may post or change a thread's state."
+  @doc """
+  Whether the Desk seat may post, change a thread's state, edit a comment or
+  react to it. A read seat edits what `readerWrites` lets it patch (its own
+  comments, by the server's record) and deletes nothing, as the mutate API.
+  Who the author is, the handler asks (`Desk.CommentActions`).
+  """
   def desk_comment_allowed?(:write, _action), do: true
   def desk_comment_allowed?({:reader, policy, _, _}, :post), do: policy["create"] == true
 
@@ -999,7 +1012,24 @@ defmodule BarkparkWeb.Studio.Caps do
       )
   end
 
+  def desk_comment_allowed?({:reader, _policy, dataset, opts}, {:edit, id}) when is_binary(id),
+    do: reader_patch?(opts, id, ~w(message mentions editedAt), dataset)
+
+  def desk_comment_allowed?({:reader, _policy, dataset, opts}, {:react, id}) when is_binary(id),
+    do: reader_patch?(opts, id, ["reactions"], dataset)
+
   def desk_comment_allowed?(_access, _action), do: false
+
+  defp reader_patch?(opts, id, fields, dataset),
+    do:
+      ReaderWrites.studio_patch_allowed?(
+        opts[:caller_context],
+        FieldComments.type_name(),
+        id,
+        fields,
+        dataset,
+        opts
+      )
 
   defp deny_store_unavailable(event, socket)
        when event in ["bulk-publish", "bulk-unpublish"] do
