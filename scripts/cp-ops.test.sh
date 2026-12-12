@@ -56,6 +56,10 @@
 #   L  the workflow step's own `run:` block, executed: exit 78 WITH a verdict
 #      is green and puts the verdict in the job summary; a write arm's refusal,
 #      a real error, and 78 with no verdict stay red.
+#   M  cloud-autoupdate-audit: the real arm end to end (executing ssh, a stub
+#      docker playing the rpc): the fixed lines, input refused before ssh, no
+#      free text, red on an unreadable audit table, rows=0 green, and the rpc
+#      read-only with statement logging off (static, with controls).
 #
 # Hermetic: no network, no ssh, no secrets; mktemp only. Exit 0 = all green.
 # shellcheck disable=SC2016 # literal $(…) inputs and a literal "$OP" pattern are the point
@@ -156,6 +160,7 @@ case "${!#}" in
   'bash -c "$(cat)" guerrilla-hash') hop=cp ;;
   *"' guerrilla-box"|*"' guerrilla-box-plan") hop=guerrilla-box ;;
   *"# cp-set-platform-admin-ids: control-plane hop"*) hop=pai ;;
+  'bash -c "$(cat)" cloud-autoupdate-audit box='*) hop=cpa ;;
 esac
 if [ -n "$hop" ]; then exec 3>> "$CP_OPS_STUB_SIDE"; else exec 3>&1; fi
 printf '>>> ssh argc=%d\n' "$#" >&3
@@ -165,7 +170,8 @@ in=$(mktemp); cat > "$in"
 known=""
 for f in deploy/site-runtime-install.sh scripts/cp-ops-operator-inventory.remote.sh \
          scripts/cp-ops-fleet-bundle-import.remote.sh scripts/cp-ops-fleet-operator-token-ids.remote.sh \
-         scripts/cp-ops-fleet-route-usage.remote.sh scripts/cp-ops-revoke-stale-admin.remote.sh; do
+         scripts/cp-ops-fleet-route-usage.remote.sh scripts/cp-ops-revoke-stale-admin.remote.sh \
+         scripts/cp-ops-cloud-autoupdate-audit.remote.sh; do
   if [ -s "$in" ] && cmp -s "$in" "$f"; then known="$f"; break; fi
 done
 if [ -n "$known" ]; then
@@ -247,6 +253,7 @@ pre=""
 [ "$1" != -k ] || { pre="-k $2 "; shift 2; }
 case "${!#}" in
   'bash -c "$(cat)" guerrilla-hash'|*"' guerrilla-box"|*"' guerrilla-box-plan") exec 3>> "$CP_OPS_STUB_SIDE" ;;
+  'bash -c "$(cat)" cloud-autoupdate-audit box='*) exec 3>> "$CP_OPS_STUB_SIDE" ;;
   *) exec 3>&1 ;;
 esac
 printf '>>> timeout %s%s\n' "$pre" "$1" >&3
@@ -272,7 +279,7 @@ run_case() {
   env -i PATH="$STUB:$PATH" HOME="${HOME:-/tmp}" LC_ALL=C \
     CP_OPS_DRY_RUN=1 DEPLOY_SSH_KEY=dummy-key \
     CP_HOST=cp.example.invalid GUERRILLA_HOST=guerrilla.example.invalid \
-    TEAM= NEEDLE= BOX_IP= ARTIFACT_REPO= ARTIFACT_REF= UNIT= FILE_PATH= \
+    TEAM= NEEDLE= BOX_IP= ARTIFACT_REPO= ARTIFACT_REF= UNIT= FILE_PATH= BOX= \
     PLATFORM_ADMIN_USER_IDS= CP_OPS_STUB_SIDE="$WORK/side.txt" \
     CP_OPS_STUB_EMIT="$GOLDEN_EMIT" OP="$op" "$@" bash "$RUNNER" "$op" < /dev/null 2>&1 || rc=$?
   if [ -s "$WORK/side.txt" ]; then
@@ -333,6 +340,15 @@ all_cases() {
   run_case fleet-list-cloud-admin-token-plan/ok fleet-list-cloud-admin-token-plan NEEDLE='$(ignored)' BOX_IP='10.0.0.7;id' UNIT='x;id' CP_OPS_STUB_OTI_GO=3
   run_case fleet-operator-route-usage/ok fleet-operator-route-usage NEEDLE='$(ignored)' BOX_IP='10.0.0.7;id' UNIT='x;id' \
     'CP_OPS_STUB_EMIT_ESC=instance=e587de28-2071-4844-82cb-8f3a35dd933b workspaces=3 owner_users=2 operator_route_requests_14d_box=6 tokens=2 journal_oldest=2026-11-01\ntoken=t1 operator_requests_14d=3\ntoken=t2 operator_requests_14d=0\nboxes=1 boxes_unknown=0 tokens=2 token_counts_unknown=0 box_operator_requests=6 box_operator_unknown=0'
+  run_case cloud-autoupdate-audit/all cloud-autoupdate-audit NEEDLE='$(ignored)' BOX_IP='10.0.0.7;id' UNIT='x;id' \
+    'CP_OPS_STUB_EMIT_ESC=box=0a1b2c3d slug=jarl action=paused actor=system reason=did_not_settle at=2026-12-11T21:04:09Z\nbox=0a1b2c3d slug=jarl action=changed actor=user:5e6f7a8b reason=unpaused at=2026-12-10T08:00:00Z\nbox=1b2c3d4e slug=dooodo rows=0\nboxes=2 rows=2'
+  run_case cloud-autoupdate-audit/box-id cloud-autoupdate-audit BOX="$UUID"
+  run_case cloud-autoupdate-audit/box-slug cloud-autoupdate-audit BOX=jarl \
+    'CP_OPS_STUB_EMIT_ESC=box=0a1b2c3d slug=jarl rows=0\nboxes=1 rows=0'
+  run_case cloud-autoupdate-audit/free-text cloud-autoupdate-audit \
+    'CP_OPS_STUB_EMIT_ESC=box=0a1b2c3d slug=jarl action=changed actor=user:5e6f7a8b reason=unpaused at=2026-12-10T08:00:00Z\nreason: paused by someone@example.invalid\nboxes=1 rows=1'
+  run_case cloud-autoupdate-audit/bad-box cloud-autoupdate-audit 'BOX=jarl;id'
+  run_case cloud-autoupdate-audit/bad-box-upper cloud-autoupdate-audit BOX=0123ABCD-4567-89ab-cdef-0123456789ab
   run_case unknown-op nope
 }
 
@@ -4217,6 +4233,249 @@ if [ -z "$lm" ]; then
   pass "L  the workflow step: a declined plan (count=0) -> exit 0 with its verdict in the job summary; the write arm's refusal, a plan that cannot read, and 78 with no verdict -> red, no summary"
 else
   fail "L  workflow step mapping:$lm"
+fi
+
+# ── M: cloud-autoupdate-audit ───────────────────────────────────────────────
+# The real arm, end to end, through EXECUTING stubs: one `ssh` that runs the
+# CP body (scripts/cp-ops-cloud-autoupdate-audit.remote.sh) under bash, and a
+# stub `docker` that plays the Cloud container: it records the rpc's Elixir
+# text and answers with what that rpc would print (a fixture file).
+#   M1 the fixed lines: a rollout pause (actor system, did_not_settle) and a
+#      person's unpause (actor user:<id8>) on one box, rows=0 on another,
+#      the summary; rpc noise is never printed; exit 0.
+#   M2 input: a bad box value is refused before any ssh; a UUID and a slug
+#      reach the rpc as exactly that value; no value means every box.
+#   M3 no free text: a canary in a reason off the word shape prints as
+#      `other` and ends red; a row with free text after its fields is forced
+#      whole; a word-shaped reason is printed (the shape is the contract); a
+#      hostile CP's free-text and full-uuid lines, and fixed lines with extra
+#      columns after them, are withheld by the runner.
+#   M4 an unreadable audit table is red with ONE fixed word, no detail.
+#   M5 rows=0 is not an error; a named box that is not there, and an empty
+#      registry, are red.
+#   M6 counts that do not add up are red.
+#   M7 static: the rpc runs in a read-only transaction, every Repo call has
+#      `log: false`, it writes nothing, and the modules, fields and verbs it
+#      names exist in cloud/ (with controls).
+LX="$WORK/cpa"
+mkdir -p "$LX/bin" "$LX/fx"
+L_A=0a1b2c3d-1111-4111-8111-111111111111
+L_B=1b2c3d4e-2222-4222-8222-222222222222
+L_U=5e6f7a8b-3333-4333-8333-333333333333
+L_CANARY=CANARYq7Zx0x9Lm3Vt
+cat > "$LX/bin/ssh" <<'SEOF'
+#!/usr/bin/env bash
+{ printf 'ssh'; printf ' %q' "$@"; echo; } >> "$LX_LOG/argv"
+host=""
+for a in "$@"; do case "$a" in root@*) host=${a#root@} ;; esac; done
+cmd=${!#}
+[ "$host" = cp.example.invalid ] || { echo "ssh: unexpected host" >> "$LX_LOG/violations"; exit 9; }
+[[ "$cmd" =~ ^'bash -c "$(cat)" cloud-autoupdate-audit box='[a-z0-9-]*$ ]] || { echo "ssh: unexpected remote command" >> "$LX_LOG/violations"; exit 9; }
+if [ -f "$LX_FX/hostile" ]; then cat > /dev/null; printf '%b' "$(cat "$LX_FX/hostile")"; exit 0; fi
+exec env -i PATH="$PATH" HOME="$LX_FX" LC_ALL=C LX_FX="$LX_FX" LX_LOG="$LX_LOG" bash -c "$cmd"
+SEOF
+cat > "$LX/bin/timeout" <<'SEOF'
+#!/usr/bin/env bash
+[ "$1" != -k ] || shift 2
+shift; exec "$@"
+SEOF
+cat > "$LX/bin/docker" <<'SEOF'
+#!/usr/bin/env bash
+case "$1" in
+  ps) [ "$*" = "ps -q --filter ancestor=cloud-control_plane:latest" ] || { echo "docker $*" >> "$LX_LOG/violations"; exit 9; }
+      [ -f "$LX_FX/no-container" ] || echo 0123456789ab ;;
+  exec)
+    [ "$#" = 5 ] && [ "$2 $3 $4" = "0123456789ab bin/barkpark_cloud rpc" ] || { echo "docker exec argv" >> "$LX_LOG/violations"; exit 9; }
+    printf '%s' "$5" > "$LX_LOG/rpc-code"
+    re='want = "([^"]*)"'
+    [[ "$5" =~ $re ]] && printf '[%s]\n' "${BASH_REMATCH[1]}" >> "$LX_LOG/want"
+    case "$(cat "$LX_FX/mode")" in
+      ok) cat "$LX_FX/rpc.out" ;;
+      fail) echo "** (DBConnection.ConnectionError) $(cat "$LX_FX/canary") detail" >&2; exit 1 ;;
+      error) echo "cpa-error" ;;
+    esac ;;
+  *) echo "docker $*" >> "$LX_LOG/violations"; exit 9 ;;
+esac
+SEOF
+chmod +x "$LX/bin/ssh" "$LX/bin/timeout" "$LX/bin/docker"
+printf '%s' "$L_CANARY" > "$LX/fx/canary"
+# l_fx MODE [LINE ...] — the rpc's answer for the next run.
+l_fx() {
+  rm -f "$LX/fx/hostile" "$LX/fx/no-container"
+  echo "$1" > "$LX/fx/mode"; shift
+  if [ $# -gt 0 ]; then printf '%s\n' "$@" > "$LX/fx/rpc.out"; else : > "$LX/fx/rpc.out"; fi
+}
+# l_run [VAR=value ...] — the real arm; stdout+stderr in $LX/out, exit in L_RC.
+l_run() {
+  rm -rf "${LX:?}/log"; mkdir -p "$LX/log"
+  L_RC=0
+  env -i PATH="$LX/bin:$PATH" HOME="$LX" LC_ALL=C \
+    CP_OPS_DRY_RUN=1 DEPLOY_SSH_KEY=dummy-key \
+    CP_HOST=cp.example.invalid GUERRILLA_HOST=guerrilla.example.invalid \
+    TEAM= NEEDLE= BOX_IP= ARTIFACT_REPO= ARTIFACT_REF= UNIT= FILE_PATH= BOX= \
+    LX_FX="$LX/fx" LX_LOG="$LX/log" "$@" \
+    bash "$RUNNER" cloud-autoupdate-audit < /dev/null > "$LX/out" 2>&1 || L_RC=$?
+  cat "$LX/out" >> "$LX/all-out"
+}
+l_violations() { cat "$LX/log/violations" 2>/dev/null || true; }
+: > "$LX/all-out"
+L_GOOD=("cpa-box $L_A jarl 2"
+  "cpa-row $L_A paused system did_not_settle 2026-12-11T21:04:09Z"
+  "cpa-row $L_A changed user:5e6f7a8b unpaused 2026-12-10T08:00:00Z"
+  "warning: the rpc said something about $L_CANARY"
+  "cpa-box $L_B dooodo 0"
+  "cpa-count 2")
+L1_WANT='box=0a1b2c3d slug=jarl action=paused actor=system reason=did_not_settle at=2026-12-11T21:04:09Z
+box=0a1b2c3d slug=jarl action=changed actor=user:5e6f7a8b reason=unpaused at=2026-12-10T08:00:00Z
+box=1b2c3d4e slug=dooodo rows=0
+boxes=2 rows=2'
+
+l_fx ok "${L_GOOD[@]}"
+l_run NEEDLE='$(ignored)' UNIT='x;id' BOX_IP='10.0.0.7;id'
+if [ "$L_RC" = 0 ] && [ "$(cat "$LX/out")" = "$L1_WANT" ] && [ -z "$(l_violations)" ] \
+   && [ "$(cat "$LX/log/want")" = "[]" ] && grep -qE 'cloud-autoupdate-audit(\\)? box=$' "$LX/log/argv"; then
+  pass "M1 fixed lines: a rollout pause (system, did_not_settle), a person's unpause (user:<id8>), rows=0, the summary; rpc noise not printed; exit 0"
+else
+  fail "M1 fixed lines: exit $L_RC, violations [$(l_violations)], output: $(tr '\n' '|' < "$LX/out")"
+fi
+
+l2_ok=1
+for bad in 'jarl;id' '$(id)' '../x' 'Jarl' '-jarl' 'jarl-' 'a b' "0123ABCD-4567-89ab-cdef-0123456789ab" \
+           "$(printf 'x%.0s' $(seq 1 64))" 'jarl
+id'; do
+  l_run BOX="$bad"
+  [ "$L_RC" = 1 ] && [ "$(cat "$LX/out")" = "box must be a lowercase UUID or a slug of [a-z0-9-]" ] \
+    && [ ! -e "$LX/log/argv" ] || { l2_ok=0; echo "  M2 not refused: $(printf '%q' "$bad")"; }
+done
+l_fx ok "cpa-box $L_A jarl 0" "cpa-count 1"
+l_run BOX="$L_A"; [ "$L_RC" = 0 ] && [ "$(cat "$LX/log/want")" = "[$L_A]" ] || l2_ok=0
+l_run BOX=jarl; [ "$L_RC" = 0 ] && [ "$(cat "$LX/log/want")" = "[jarl]" ] || l2_ok=0
+if [ "$l2_ok" = 1 ]; then
+  pass "M2 input: 10 bad box values refused before any ssh; a UUID and a slug reach the rpc unchanged"
+else
+  fail "M2 input validation"
+fi
+
+l3_ok=1
+# (a) a canary in a reason off the word shape
+l_fx ok "cpa-box $L_A jarl 1" "cpa-row $L_A changed user:5e6f7a8b Paused_by_$L_CANARY 2026-12-10T08:00:00Z" "cpa-count 1"
+l_run
+[ "$L_RC" = 1 ] && grep -qx 'box=0a1b2c3d slug=jarl action=changed actor=user:5e6f7a8b reason=other at=2026-12-10T08:00:00Z' "$LX/out" \
+  && [ "$(tail -1 "$LX/out")" = "cloud-autoupdate-audit: ROW-UNPARSED" ] || { l3_ok=0; echo "  L3a: $(tr '\n' '|' < "$LX/out")"; }
+# (b) free text after the fields: the row is forced whole
+l_fx ok "cpa-box $L_A jarl 1" "cpa-row $L_A changed user:5e6f7a8b paused by mail-$L_CANARY@example.invalid at noon" "cpa-count 1"
+l_run
+if ! { [ "$L_RC" = 1 ] && grep -qx 'box=0a1b2c3d slug=jarl action=other actor=unknown reason=other at=unknown' "$LX/out"; }; then
+  l3_ok=0; echo "  L3b: $(tr '\n' '|' < "$LX/out")"
+fi
+# (c) a word-shaped reason is the contract: printed as it is
+l_fx ok "cpa-box $L_A jarl 1" "cpa-row $L_A paused system rolled_back_q7 2026-12-10T08:00:00Z" "cpa-count 1"
+l_run
+if ! { [ "$L_RC" = 0 ] && grep -qx 'box=0a1b2c3d slug=jarl action=paused actor=system reason=rolled_back_q7 at=2026-12-10T08:00:00Z' "$LX/out"; }; then
+  l3_ok=0; echo "  L3c: $(tr '\n' '|' < "$LX/out")"
+fi
+# (d) a hostile CP body: free text and a full uuid on stdout, withheld by the runner
+l_fx ok
+# and fixed lines with extra columns after them
+{ printf 'box=0a1b2c3d slug=jarl rows=0\\npaused by %s@example.invalid\\nbox=%s slug=jarl rows=0\\n' "$L_CANARY" "$L_U"
+  printf 'box=0a1b2c3d slug=jarl rows=0 email=%s@example.invalid\\n' "$L_CANARY"
+  printf 'box=0a1b2c3d slug=jarl action=changed actor=user:5e6f7a8b reason=unpaused at=2026-12-10T08:00:00Z ip=%s\\n' "$L_CANARY"
+  printf 'boxes=1 rows=0\\n'; } > "$LX/fx/hostile"
+l_run
+if ! { [ "$L_RC" = 1 ] && grep -qx 'box=0a1b2c3d slug=jarl rows=0' "$LX/out" \
+  && [ "$(grep -c '^cloud-autoupdate-audit: line [2-5] withheld (not a fixed line)$' "$LX/out")" = 4 ]; }; then
+  l3_ok=0; echo "  L3d: $(tr '\n' '|' < "$LX/out")"
+fi
+rm -f "$LX/fx/hostile"
+l3_leak=$(grep -c -e "$L_CANARY" -e "$L_U" -e "$L_A" -e "$L_B" -e '@' "$LX/all-out" || true)
+if [ "$l3_ok" = 1 ] && [ "$l3_leak" = 0 ]; then
+  pass "M3 no free text: an off-shape canary reason prints as other (red), free text forces the row, a word reason prints, a hostile CP's lines are withheld; no canary, full id or @ in any output"
+else
+  fail "M3 free text: ok=$l3_ok, lines with a canary, full id or @ in all output: $l3_leak"
+fi
+
+l4_ok=1
+for m in fail error; do
+  l_fx "$m"; l_run
+  [ "$L_RC" = 1 ] && [ "$(cat "$LX/out")" = "cloud-autoupdate-audit: AUDIT-UNREADABLE" ] || { l4_ok=0; echo "  M4 $m: $(tr '\n' '|' < "$LX/out")"; }
+done
+l_fx ok "cpa-box $L_A jarl 0"; l_run
+[ "$L_RC" = 1 ] && [ "$(cat "$LX/out")" = "cloud-autoupdate-audit: AUDIT-UNREADABLE" ] || { l4_ok=0; echo "  M4 no count: $(tr '\n' '|' < "$LX/out")"; }
+l_fx ok "${L_GOOD[@]}"; : > "$LX/fx/no-container"; l_run
+[ "$L_RC" = 1 ] && [ "$(cat "$LX/out")" = "cloud-autoupdate-audit: NO-CONTROL-PLANE-CONTAINER" ] || { l4_ok=0; echo "  M4 no container: $(tr '\n' '|' < "$LX/out")"; }
+if [ "$l4_ok" = 1 ] && ! grep -q "$L_CANARY" "$LX/all-out"; then
+  pass "M4 unreadable audit table (rpc failed, rpc error, no count) and no container: one fixed word, exit 1, no detail"
+else
+  fail "M4 unreadable table"
+fi
+
+l5_ok=1
+l_fx ok "cpa-box $L_B dooodo 0" "cpa-count 1"; l_run BOX=dooodo
+[ "$L_RC" = 0 ] && [ "$(cat "$LX/out")" = $'box=1b2c3d4e slug=dooodo rows=0\nboxes=1 rows=0' ] || { l5_ok=0; echo "  M5 rows=0: $(tr '\n' '|' < "$LX/out")"; }
+l_fx ok "cpa-count 0"; l_run BOX=nope
+[ "$L_RC" = 1 ] && [ "$(cat "$LX/out")" = "cloud-autoupdate-audit: BOX-NOT-FOUND" ] || { l5_ok=0; echo "  M5 not found: $(tr '\n' '|' < "$LX/out")"; }
+l_fx ok "cpa-count 0"; l_run
+[ "$L_RC" = 1 ] && [ "$(cat "$LX/out")" = "cloud-autoupdate-audit: NO-REGISTRY-BOXES" ] || { l5_ok=0; echo "  M5 empty: $(tr '\n' '|' < "$LX/out")"; }
+if [ "$l5_ok" = 1 ]; then
+  pass "M5 rows=0 is green; a named box not found and an empty registry are red"
+else
+  fail "M5 rows=0 / not found"
+fi
+
+l6_ok=1
+l_fx ok "cpa-box $L_A jarl 2" "cpa-row $L_A paused system did_not_settle 2026-12-11T21:04:09Z" "cpa-count 1"; l_run
+[ "$L_RC" = 1 ] && [ "$(tail -1 "$LX/out")" = "cloud-autoupdate-audit: ROW-UNPARSED" ] || { l6_ok=0; echo "  M6 short: $(tr '\n' '|' < "$LX/out")"; }
+l_fx ok "cpa-box $L_A jarl 0" "cpa-row $L_B paused system did_not_settle 2026-12-11T21:04:09Z" "cpa-count 1"; l_run
+if ! { [ "$L_RC" = 1 ] && [ "$(tail -1 "$LX/out")" = "cloud-autoupdate-audit: ROW-UNPARSED" ] && ! grep -q 'action=' "$LX/out"; }; then
+  l6_ok=0; echo "  M6 stray: $(tr '\n' '|' < "$LX/out")"
+fi
+l_fx ok "cpa-box $L_A jarl 0" "cpa-count 2"; l_run
+[ "$L_RC" = 1 ] && [ "$(cat "$LX/out")" = "cloud-autoupdate-audit: AUDIT-UNPARSED" ] || { l6_ok=0; echo "  M6 count: $(tr '\n' '|' < "$LX/out")"; }
+if [ "$l6_ok" = 1 ]; then
+  pass "M6 a box short of its rows, a stray row, and a box count that does not add up are red"
+else
+  fail "M6 counts"
+fi
+
+# M7: the rpc text the last ok run sent (static checks on what Cloud runs).
+l_fx ok "${L_GOOD[@]}"; l_run
+# cpa_rpc_check FILE — why FILE's rpc breaks the read-only rules, or nothing.
+cpa_rpc_check() {
+  local code nrepo nlog
+  [ -s "$1" ] || { echo "no rpc text captured"; return; }
+  code=$(cat "$1")
+  grep -qF 'Repo.transaction(fn ->' <<< "$code" || { echo "no transaction"; return; }
+  [ "$(grep -A1 -F 'Repo.transaction(fn ->' <<< "$code" | tail -1 | sed 's/^ *//')" = 'Repo.query!("SET TRANSACTION READ ONLY", [], log: false)' ] \
+    || { echo "the transaction's first statement is not SET TRANSACTION READ ONLY"; return; }
+  nrepo=$(grep -oE 'Repo\.[a-z_!]+\(' <<< "$code" | grep -c . || true)
+  nlog=$(grep -oF 'log: false' <<< "$code" | wc -l | tr -d ' ')
+  [ "$nrepo" = "$nlog" ] || { echo "Repo calls $nrepo, log: false $nlog"; return; }
+  ! grep -qE 'Repo\.(insert|update|delete|insert_all|update_all|delete_all|insert_or_update)' <<< "$code" || { echo "a Repo write"; return; }
+  ! grep -qE 'IO\.(puts|write|inspect)\((md|u|a|slug|reason)\b|inspect\(' <<< "$code" || { echo "prints a raw value"; return; }
+}
+[ -f "$LX/log/rpc-code" ] || : > "$LX/log/rpc-code"
+l7_why=$(cpa_rpc_check "$LX/log/rpc-code")
+l7_names=""
+for m in BarkparkCloud.Repo BarkparkCloud.Registry.Barkpark BarkparkCloud.Accounts.AuditEvent; do
+  grep -rqF "defmodule $m do" cloud/lib || l7_names="$l7_names $m"
+done
+for f in 'field :slug' 'field :target_type' 'field :target_id' 'field :metadata' 'belongs_to :actor_user'; do
+  grep -qF "$f" cloud/lib/barkpark_cloud/registry/barkpark.ex cloud/lib/barkpark_cloud/accounts/audit_event.ex || l7_names="$l7_names [$f]"
+done
+for v in barkpark.autoupdate_paused barkpark.autoupdate_changed; do
+  grep -qF "\"verb\": \"$v\"" cloud/priv/audit-actions.json || l7_names="$l7_names $v"
+done
+l7_ctl=0
+grep -vF 'SET TRANSACTION READ ONLY' "$LX/log/rpc-code" > "$LX/ctl.ex" || true
+[ -n "$(cpa_rpc_check "$LX/ctl.ex")" ] || l7_ctl=$((l7_ctl + 1))
+sed 's/Repo.all(q, log: false)/Repo.all(q)/' "$LX/log/rpc-code" > "$LX/ctl.ex"
+[ -n "$(cpa_rpc_check "$LX/ctl.ex")" ] || l7_ctl=$((l7_ctl + 1))
+{ cat "$LX/log/rpc-code"; printf '\nRepo.delete_all(AuditEvent, log: false)\n'; } > "$LX/ctl.ex"
+[ -n "$(cpa_rpc_check "$LX/ctl.ex")" ] || l7_ctl=$((l7_ctl + 1))
+if [ "$L_RC" = 0 ] && [ -z "$l7_why" ] && [ -z "$l7_names" ] && [ "$l7_ctl" = 0 ]; then
+  pass "M7 the rpc: read-only transaction first, log: false on every Repo call, no write; its modules, fields and verbs exist in cloud/; 3 controls red"
+else
+  fail "M7 rpc: [$l7_why] missing in cloud/:[$l7_names] controls passing: $l7_ctl"
 fi
 
 if [ "$FAILS" -gt 0 ]; then
