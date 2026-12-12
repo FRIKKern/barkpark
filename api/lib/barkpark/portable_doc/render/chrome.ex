@@ -14,6 +14,11 @@ defmodule Barkpark.PortableDoc.Render.Chrome do
   renderers are checked against one Norwegian.
 
   `%{name}` slots are filled by `t/2` after lookup, in both renderers.
+
+  The words live in their own gettext domain, `portable_doc`
+  (`priv/gettext/portable_doc.pot`), and nothing else does: the golden pack's
+  stamp hashes that domain alone, so a Studio string never restamps the pack
+  (#36632). A new chrome word is a `dgettext("portable_doc", …)` here.
   """
   use Gettext, backend: BarkparkWeb.Gettext
 
@@ -23,103 +28,109 @@ defmodule Barkpark.PortableDoc.Render.Chrome do
   def strings do
     %{
       # forms
-      "Recommendation: " => gettext("Recommendation: "),
-      "Yes" => pgettext("answer", "Yes"),
-      "No" => pgettext("answer", "No"),
+      "Recommendation: " => dgettext("portable_doc", "Recommendation: "),
+      "Yes" => dpgettext("portable_doc", "answer", "Yes"),
+      "No" => dpgettext("portable_doc", "answer", "No"),
       # field rows
-      "No image" => gettext("No image"),
+      "No image" => dgettext("portable_doc", "No image"),
       # tasks, task detail, task board, roadmap
-      "No tasks yet." => gettext("No tasks yet."),
+      "No tasks yet." => dgettext("portable_doc", "No tasks yet."),
       "tasks unavailable — the Tasks plugin is not loaded" =>
-        gettext("tasks unavailable — the Tasks plugin is not loaded"),
-      "No matching tasks." => gettext("No matching tasks."),
-      "created %{when}" => gettext("created %{when}", when: "%{when}"),
-      "updated %{when}" => gettext("updated %{when}", when: "%{when}"),
+        dgettext("portable_doc", "tasks unavailable — the Tasks plugin is not loaded"),
+      "No matching tasks." => dgettext("portable_doc", "No matching tasks."),
+      "created %{when}" => dgettext("portable_doc", "created %{when}", when: "%{when}"),
+      "updated %{when}" => dgettext("portable_doc", "updated %{when}", when: "%{when}"),
       "Criteria · %{met}/%{total}" =>
-        gettext("Criteria · %{met}/%{total}", met: "%{met}", total: "%{total}"),
-      "blocks %{n} task" => gettext("blocks %{n} task", n: "%{n}"),
-      "blocks %{n} tasks" => gettext("blocks %{n} tasks", n: "%{n}"),
-      "blocked by %{n}" => gettext("blocked by %{n}", n: "%{n}"),
-      "Dependencies" => gettext("Dependencies"),
-      "Children" => gettext("Children"),
-      "Papers" => gettext("Papers"),
+        dgettext("portable_doc", "Criteria · %{met}/%{total}", met: "%{met}", total: "%{total}"),
+      "blocks %{n} task" => dgettext("portable_doc", "blocks %{n} task", n: "%{n}"),
+      "blocks %{n} tasks" => dgettext("portable_doc", "blocks %{n} tasks", n: "%{n}"),
+      "blocked by %{n}" => dgettext("portable_doc", "blocked by %{n}", n: "%{n}"),
+      "Dependencies" => dgettext("portable_doc", "Dependencies"),
+      "Children" => dgettext("portable_doc", "Children"),
+      "Papers" => dgettext("portable_doc", "Papers"),
       "%{label} · %{done}/%{total} done" =>
-        gettext("%{label} · %{done}/%{total} done",
+        dgettext("portable_doc", "%{label} · %{done}/%{total} done",
           label: "%{label}",
           done: "%{done}",
           total: "%{total}"
         ),
-      "… and %{n} more" => gettext("… and %{n} more", n: "%{n}"),
-      "in flight" => gettext("in flight"),
-      "DRAFT" => gettext("DRAFT"),
-      "No roadmap items." => gettext("No roadmap items."),
-      "No schedule to place these items on." => gettext("No schedule to place these items on."),
-      "not scheduled" => gettext("not scheduled"),
+      "… and %{n} more" => dgettext("portable_doc", "… and %{n} more", n: "%{n}"),
+      "in flight" => dgettext("portable_doc", "in flight"),
+      "DRAFT" => dgettext("portable_doc", "DRAFT"),
+      "No roadmap items." => dgettext("portable_doc", "No roadmap items."),
+      "No schedule to place these items on." =>
+        dgettext("portable_doc", "No schedule to place these items on."),
+      "not scheduled" => dgettext("portable_doc", "not scheduled"),
       # field rows, composites, terminal, paper links
-      "live" => gettext("live"),
-      "Explore the work" => gettext("Explore the work"),
-      "Why it matters:" => gettext("Why it matters:"),
-      "rev %{n}" => gettext("rev %{n}", n: "%{n}"),
-      "Live edition" => gettext("Live edition"),
-      "Edition" => gettext("Edition"),
+      "live" => dgettext("portable_doc", "live"),
+      "Explore the work" => dgettext("portable_doc", "Explore the work"),
+      "Why it matters:" => dgettext("portable_doc", "Why it matters:"),
+      "rev %{n}" => dgettext("portable_doc", "rev %{n}", n: "%{n}"),
+      "Live edition" => dgettext("portable_doc", "Live edition"),
+      "Edition" => dgettext("portable_doc", "Edition"),
       # callout tone fallbacks, checklist boxes, master refs, inline chips, sheets
-      "Info" => gettext("Info"),
-      "Success" => gettext("Success"),
-      "Warning" => gettext("Warning"),
-      "Danger" => gettext("Danger"),
-      "Neutral" => gettext("Neutral"),
-      "Loss" => gettext("Loss"),
-      "Peace" => gettext("Peace"),
-      "Done" => gettext("Done"),
-      "To do" => gettext("To do"),
-      "Linked master" => gettext("Linked master"),
-      "Master unavailable" => gettext("Master unavailable"),
-      "criteria unavailable" => gettext("criteria unavailable"),
+      "Info" => dgettext("portable_doc", "Info"),
+      "Success" => dgettext("portable_doc", "Success"),
+      "Warning" => dgettext("portable_doc", "Warning"),
+      "Danger" => dgettext("portable_doc", "Danger"),
+      "Neutral" => dgettext("portable_doc", "Neutral"),
+      "Loss" => dgettext("portable_doc", "Loss"),
+      "Peace" => dgettext("portable_doc", "Peace"),
+      "Done" => dgettext("portable_doc", "Done"),
+      "To do" => dgettext("portable_doc", "To do"),
+      "Linked master" => dgettext("portable_doc", "Linked master"),
+      "Master unavailable" => dgettext("portable_doc", "Master unavailable"),
+      "criteria unavailable" => dgettext("portable_doc", "criteria unavailable"),
       "Accept new baseline: update the pinned literal to the current value" =>
-        gettext("Accept new baseline: update the pinned literal to the current value"),
-      "accept" => gettext("accept"),
+        dgettext(
+          "portable_doc",
+          "Accept new baseline: update the pinned literal to the current value"
+        ),
+      "accept" => dgettext("portable_doc", "accept"),
       # equations, media links (email), data viz
-      "equation — no tex source" => gettext("equation — no tex source"),
-      "Terminal recording" => gettext("Terminal recording"),
-      "Watch the video" => gettext("Watch the video"),
-      "%{kind} — no data" => gettext("%{kind} — no data", kind: "%{kind}"),
-      "less" => gettext("less"),
-      "more" => gettext("more"),
-      "series %{n}" => gettext("series %{n}", n: "%{n}"),
-      "now %{value}" => gettext("now %{value}", value: "%{value}"),
-      "(none)" => gettext("(none)"),
-      "Total" => gettext("Total"),
-      "route track" => gettext("route track"),
-      "Open the paper to see the live chart." => gettext("Open the paper to see the live chart."),
+      "equation — no tex source" => dgettext("portable_doc", "equation — no tex source"),
+      "Terminal recording" => dgettext("portable_doc", "Terminal recording"),
+      "Watch the video" => dgettext("portable_doc", "Watch the video"),
+      "%{kind} — no data" => dgettext("portable_doc", "%{kind} — no data", kind: "%{kind}"),
+      "less" => dgettext("portable_doc", "less"),
+      "more" => dgettext("portable_doc", "more"),
+      "series %{n}" => dgettext("portable_doc", "series %{n}", n: "%{n}"),
+      "now %{value}" => dgettext("portable_doc", "now %{value}", value: "%{value}"),
+      "(none)" => dgettext("portable_doc", "(none)"),
+      "Total" => dgettext("portable_doc", "Total"),
+      "route track" => dgettext("portable_doc", "route track"),
+      "Open the paper to see the live chart." =>
+        dgettext("portable_doc", "Open the paper to see the live chart."),
       "Open the paper to see the live progress." =>
-        gettext("Open the paper to see the live progress."),
+        dgettext("portable_doc", "Open the paper to see the live progress."),
       # the data-viz source stamp (task-c5c0f4fa42848256)
-      "Source" => pgettext("data source", "Source"),
-      "Sources" => pgettext("data source", "Sources"),
+      "Source" => dpgettext("portable_doc", "data source", "Source"),
+      "Sources" => dpgettext("portable_doc", "data source", "Sources"),
       # stat trial dots: "2 of 10" (pe-bl-stat-tile-dots)
-      "%{on} of %{total}" => gettext("%{on} of %{total}", on: "%{on}", total: "%{total}"),
+      "%{on} of %{total}" =>
+        dgettext("portable_doc", "%{on} of %{total}", on: "%{on}", total: "%{total}"),
       "Sheet truncated — showing the first %{n} rows" =>
-        gettext("Sheet truncated — showing the first %{n} rows", n: "%{n}"),
-      "Table too large to show" => gettext("Table too large to show"),
-      "Nested too deep to show" => gettext("Nested too deep to show"),
+        dgettext("portable_doc", "Sheet truncated — showing the first %{n} rows", n: "%{n}"),
+      "Table too large to show" => dgettext("portable_doc", "Table too large to show"),
+      "Nested too deep to show" => dgettext("portable_doc", "Nested too deep to show"),
       # task status vocabulary (design/status-manifest.json labels)
-      "open" => pgettext("task status", "open"),
-      "ready" => pgettext("task status", "ready"),
-      "in progress" => pgettext("task status", "in progress"),
-      "blocked" => pgettext("task status", "blocked"),
-      "done" => pgettext("task status", "done"),
-      "cancelled" => pgettext("task status", "cancelled"),
-      "considering" => pgettext("task status", "considering"),
-      "researching" => pgettext("task status", "researching"),
+      "open" => dpgettext("portable_doc", "task status", "open"),
+      "ready" => dpgettext("portable_doc", "task status", "ready"),
+      "in progress" => dpgettext("portable_doc", "task status", "in progress"),
+      "blocked" => dpgettext("portable_doc", "task status", "blocked"),
+      "done" => dpgettext("portable_doc", "task status", "done"),
+      "cancelled" => dpgettext("portable_doc", "task status", "cancelled"),
+      "considering" => dpgettext("portable_doc", "task status", "considering"),
+      "researching" => dpgettext("portable_doc", "task status", "researching"),
       # task status meanings (the legend gloss, same manifest)
-      "backlog — not ready yet" => gettext("backlog — not ready yet"),
-      "unchecked — claim it now" => gettext("unchecked — claim it now"),
-      "being worked right now" => gettext("being worked right now"),
-      "something is required first" => gettext("something is required first"),
-      "complete" => gettext("complete"),
-      "abandoned or superseded" => gettext("abandoned or superseded"),
-      "a candidate being weighed" => gettext("a candidate being weighed"),
-      "under active investigation" => gettext("under active investigation")
+      "backlog — not ready yet" => dgettext("portable_doc", "backlog — not ready yet"),
+      "unchecked — claim it now" => dgettext("portable_doc", "unchecked — claim it now"),
+      "being worked right now" => dgettext("portable_doc", "being worked right now"),
+      "something is required first" => dgettext("portable_doc", "something is required first"),
+      "complete" => dgettext("portable_doc", "complete"),
+      "abandoned or superseded" => dgettext("portable_doc", "abandoned or superseded"),
+      "a candidate being weighed" => dgettext("portable_doc", "a candidate being weighed"),
+      "under active investigation" => dgettext("portable_doc", "under active investigation")
     }
   end
 

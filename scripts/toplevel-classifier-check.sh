@@ -166,7 +166,6 @@ pnpm-lock.yaml none pnpm lockfile
 pnpm-workspace.yaml none the pnpm workspace definition
 scaffy none scaffy templates and catalog
 scripts cloud the gate and ops scripts; cloud-path-escape-check.sh declares scripts/** (dr-w26-s4), so cloud.yml dispatches on it
-sdk none generated SDK artefacts
 templates cloud,go project templates both suites read
 tooling none standalone tooling trees
 tools none version files that are not production's (the format gate's Elixir); toolchain-drift-check reads them

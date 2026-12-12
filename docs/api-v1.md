@@ -76,11 +76,11 @@ One document; 404 if missing or schema `"private"`. Takes `?fields=`/`?expand=` 
 
 ## 6. `POST /w/:ws/p/:proj/v1/data/mutate/:dataset` [token]
 
-`{"mutations":[…]}` is atomic. `dryRun:true` returns results and rolls back. `restore:true` skips defaults and derived titles. Both require booleans (400). `visibility:async|deferred` responds at commit, before edges. Unknown keys warn (`mutate.unknown_key`).
+`{"mutations":[…]}` is atomic. `dryRun:true` returns results and rolls back. `restore:true` skips defaults and derived titles. Non-booleans → 400. `visibility:async|deferred` responds at commit, before edges. Unknown keys warn (`mutate.unknown_key`).
 
 **Write gate.** Tenancy (§2), then `write` (403). Flat workspace-less tokens infer their sole workspace (`resolvedScope`) or get 422 `workspace_scope_required`.
 
-**`Idempotency-Key`** (optional, chat send too) lasts 24h per token. Exact repeats replay. Changes → 422 `idempotency_key_reused`. Concurrent reuse → 409 `idempotency_key_in_use`.
+**`Idempotency-Key`** (optional, also on chat send) lasts 24h per token. Exact repeats replay (§9).
 
 ### Mutation kinds
 
@@ -127,13 +127,11 @@ SSE: `/w/…/p/…` streams a project, flat a workspace.
 
 **Narrowing:** `?types=a,b`; `?ids=a,b`; `?perspective=published` drops drafts; `filter[f]=v1,v2`: any-of equality on redacted doc; else 400.
 
-**Resuming:** `Last-Event-ID: <int>` (or `?lastEventId=`) replays later events, then live.
+**Order** ([frames](contracts/listen-stream.md)): `welcome` (`eventLogId`: the log), replay after `Last-Event-ID: <int>`/`?lastEventId=`, one `replay-finished` (`lastEventId`: resume here), live.
 
-First frame: `event: welcome`. `?query=*[…]`: docs matching before/after, with `transition`; `includeResult=false` no result.
+`?query=*[…]`: docs matching before/after, with `transition`; `includeResult=false` no result.
 
-**Mutation frame:** `id: <n>`, `event: mutation`, `data`: `eventId` (int, `Last-Event-ID`), `mutation` (kind), `type`, `documentId` (`drafts.` if draft), `rev`/`resultRev` (new), `previousRev` (`null` on create; a published doc's first draft: `update`, its rev), `result` (envelope), `syncTags`, `timestamp`, `visibility`. Opt-ins (`null` >1 MB): `includePreviousRevision=true`: `previous` (redacted); `effectFormat=mendoza` (else 400): `effects` `{apply,revert}`. `: keepalive` at 30 s idle.
-
-**Closes:** slow reader: `event: overloaded`; past 20 streams a credential+address, 100 in all: `event: disconnect`.
+**Mutation frame:** `id: <n>`, `event: mutation`, `data`: `eventId` (int, `Last-Event-ID`), `mutation` (kind), `type`, `documentId` (`drafts.` if draft), `rev`/`resultRev` (new), `previousRev` (`null` on create; a published doc's first draft: `update`, its rev), `result` (envelope), `syncTags`, `timestamp`, `visibility`. Opt-ins (`null` >1 MB): `includePreviousRevision=true`: `previous` (redacted); `effectFormat=mendoza` (else 400): `effects` `{apply,revert}`. Keepalive, closes: [frames](contracts/listen-stream.md).
 
 **Chat stream** (`GET /v1/chat/sessions/:id/events` [admin]) never sheds; adds `event: workflow` (live summary, unreplayable, no `id:`).
 
@@ -164,11 +162,11 @@ Immutable Epic/Legendary ledger; scoped routes canonical, flat = projectless leg
 
 ## 9. Error Codes
 
-All errors: `{"error":{"code","message","request_id"}}`; `request_id` = `x-request-id`; `details` on `validation_failed`; optional `hint`. Enforcing draft writes can also return `findings:[{path,message,code,params}]`.
+All errors: `{"error":{"code","message","request_id"}}`; `request_id` = `x-request-id`; `details` on `validation_failed`; optional `hint`. Enforcing draft writes may return `findings:[{path,message,code,params}]`.
 
-Core: `not_found` 404 · `unauthorized` 401 · `forbidden` 403 · `precondition_failed` 412 (`details.expected`/`.actual`; mutate: `.index`, row `.id`) · `invalid_filter` 400 · `conflict` 409 · `malformed` 400 · `validation_failed` 422 · `bad_request` 400/422 · `internal_error` 500 · `rate_limited` 429 (`Retry-After`).
+Core: `not_found` 404 · `unauthorized` 401 · `forbidden` 403 · `precondition_failed` 412 (`details.expected`/`.actual`; mutate: `.index`, row `.id`) · `invalid_filter` 400 · `conflict` 409 · `not_acceptable` 406 · `malformed` 400 · `validation_failed` 422 · `bad_request` 400/422 · `internal_error` 500 · `rate_limited` 429 (`Retry-After`).
 
-`halted` 409 · `forbidden_field` 422 · `cors_forbidden`/`csrf_required` 403 · `webhook_not_found`/`event_not_found` 404 · `rev_mismatch`/`paper_exists`/`paper_not_in_scope`/`slug_taken`/`duplicate_task`/`duplicate_of`/`schema_has_documents`/`idempotency_key_in_use` 409 · `unsupported_if_match_for_batch` 400 · `workspace_scope_required`/`private_field_bound`/`searchable_text_too_large` 422/`document_too_large` 413 (§6) · `storage_unavailable` 503/`unsupported_media_type` 422/`payload_too_large` 413. Publish: `workspace_suspended`/`playground_expired` 403 · `quota_exceeded` 402 · `unknown_tag`/`label_spine`/`invalid_paper_structure`/`invalid_epic_paper_quality` 422. BPML create-on-push: `create_wall` 422 (`details` violations) · `slug_mismatch` 422 (body slug ≠ URL) · `paper_rev_unreadable` 422 (`content["rev"]` not an int; absent = 0) · `auth_method_not_allowed` 403 (org `allowed_auth_methods`; NULL = any; `social` ≠ `sso`).
+`halted` 409 · `forbidden_field` 422 · `cors_forbidden`/`csrf_required` 403 · `webhook_not_found`/`event_not_found` 404 · `rev_mismatch`/`paper_exists`/`paper_not_in_scope`/`slug_taken`/`duplicate_task`/`duplicate_of`/`schema_has_documents` 409 · `idempotency_key_in_use` 409 (in flight) · `idempotency_key_reused` 422 (request changed) · `unsupported_if_match_for_batch` 400 · `workspace_scope_required`/`private_field_bound`/`searchable_text_too_large` 422/`document_too_large` 413 (§6) · `storage_unavailable` 503/`unsupported_media_type` 422/`payload_too_large` 413. Publish: `workspace_suspended`/`playground_expired` 403 · `quota_exceeded` 402 · `unknown_tag`/`label_spine`/`invalid_paper_structure`/`invalid_epic_paper_quality` 422. BPML create-on-push: `create_wall` 422 (`details` violations) · `slug_mismatch` 422 (body slug ≠ URL) · `paper_rev_unreadable` 422 (non-integer `content["rev"]`; default 0) · `auth_method_not_allowed` 403 (org `allowed_auth_methods`; NULL = any; `social` ≠ `sso`).
 
 Per endpoint: [api/error-codes.md](api/error-codes.md); source `Errors.known_codes/0`.
 

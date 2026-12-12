@@ -92,6 +92,10 @@ defmodule Barkpark.Plugins.Barkifact.OpenApi do
       |> Map.put("capabilities", %{"anyOf" => [ref("CapabilitiesInput"), %{"type" => "null"}]})
       |> Map.put("contract", %{"anyOf" => [ref("ContractInput"), %{"type" => "null"}]})
       |> Map.put("title", @string)
+      |> Map.put("replaceFiles", %{
+        "type" => "boolean",
+        "description" => "true keeps only the files sent; the default keeps omitted files."
+      })
       |> Map.put(
         "entry",
         Map.put(

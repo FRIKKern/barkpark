@@ -35,7 +35,7 @@ function reverseOf(forward) {
 // Workspace dep graph from package.json files alone — no tsc, no install.
 function buildJs() {
   const pkgFiles = [];
-  const scanRoots = ["js/packages", "web", "sdk", "packages"];
+  const scanRoots = ["js/packages", "web", "packages"];
   const walk = (dir, depth = 0) => {
     if (depth > 4) return;
     let entries;
