@@ -542,7 +542,6 @@ on:
       # that breaks it.
       - "scripts/node-test-floor.mjs"
       - "scripts/node-test-floor.test.sh"
-      - "sdk/package.json"
       - "web/package.json"
       - "apps/hundesteder/package.json"
       - "templates/search-starter/package.json"
@@ -1310,7 +1309,6 @@ on:
       # that breaks it.
       - "scripts/node-test-floor.mjs"
       - "scripts/node-test-floor.test.sh"
-      - "sdk/package.json"
       - "web/package.json"
       - "apps/hundesteder/package.json"
       - "templates/search-starter/package.json"
