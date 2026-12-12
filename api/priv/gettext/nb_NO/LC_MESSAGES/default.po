@@ -1752,6 +1752,7 @@ msgstr "USD ($)"
 #: lib/barkpark_web/live/studio/desk/schedule_publish.ex:228
 #: lib/barkpark_web/live/studio/desk/unpublish_dialog.ex:75
 #: lib/barkpark_web/live/studio/desk/unpublish_dialog.ex:177
+#: lib/barkpark_web/live/studio/pair_device_live.ex:274
 #: lib/barkpark_web/live/studio/search_live/view.ex:297
 #: lib/barkpark_web/live/studio/studio_live/components.ex:2267
 #: lib/barkpark_web/live/studio/studio_live/components.ex:2354
@@ -5618,7 +5619,7 @@ msgstr "faner"
 msgid "Saved to your account: others see it in Studio and on media you check out."
 msgstr "Lagres på kontoen din: andre ser det i Studio og på medier du sjekker ut."
 
-#: lib/barkpark_web/live/studio/studio_live/handlers/history.ex:244
+#: lib/barkpark_web/live/studio/studio_live/handlers/history.ex:256
 #, elixir-autogen, elixir-format
 msgid "Use at most 80 characters."
 msgstr "Bruk høyst 80 tegn."
@@ -6061,7 +6062,8 @@ msgstr "Søker …"
 msgid "Secondary"
 msgstr "Sekundær"
 
-#: lib/barkpark_web/live/sheets_reader_live.ex:155
+#: lib/barkpark_web/live/sheets_reader_live.ex:176
+#: lib/barkpark_web/live/sheets_reader_live.ex:190
 #: lib/barkpark_web/studio_locale.ex:851
 #, elixir-autogen, elixir-format
 msgid "Sheet"
@@ -7311,6 +7313,7 @@ msgid "Copy this token now — it won't be shown again:"
 msgstr "Kopier tokenet nå — det vises ikke igjen:"
 
 #: lib/barkpark_web/live/studio/account_live.ex:271
+#: lib/barkpark_web/live/studio/pair_device_live.ex:258
 #, elixir-autogen, elixir-format
 msgid "Current password"
 msgstr "Nåværende passord"
@@ -7671,6 +7674,8 @@ msgstr "Øktreglene er oppdatert."
 
 #: lib/barkpark_web/live/studio/account_live.ex:203
 #: lib/barkpark_web/live/studio/account_live.ex:208
+#: lib/barkpark_web/live/studio/pair_device_live.ex:211
+#: lib/barkpark_web/live/studio/pair_device_live.ex:216
 #, elixir-autogen, elixir-format
 msgid "Sign in with your account"
 msgstr "Logg inn med kontoen din"
@@ -7777,6 +7782,7 @@ msgid "Your email address is replaced with an anonymous placeholder, and your pa
 msgstr "E-postadressen din erstattes med en anonym plassholder, og passordet, hemmeligheten for tofaktorinnlogging og gjenopprettingskodene slettes."
 
 #: lib/barkpark_web/live/studio/account_live.ex:143
+#: lib/barkpark_web/live/studio/pair_device_live.ex:171
 #, elixir-autogen, elixir-format
 msgid "Your session has ended. Sign in again to continue."
 msgstr "Økten din er avsluttet. Logg inn på nytt for å fortsette."
@@ -9853,7 +9859,7 @@ msgid "Save paused: this nested editor lost its document position. Your edits ar
 msgstr "Lagring satt på pause: denne nestede redigeringen mistet plassen sin i dokumentet. Endringene dine er fortsatt her; kopier dem før du laster inn på nytt."
 
 #: lib/barkpark_web/live/studio/desk/doc_footer.ex:196
-#: lib/barkpark_web/live/studio/studio_live/handlers/fields.ex:475
+#: lib/barkpark_web/live/studio/studio_live/handlers/fields.ex:490
 #: lib/barkpark_web/studio/save_status.ex:16
 #, elixir-autogen, elixir-format
 msgid "Saved"
@@ -10023,6 +10029,7 @@ msgstr "beskrivelse"
 msgid "master"
 msgstr "mal"
 
+#: lib/barkpark_web/live/studio/pair_device_live.ex:252
 #: lib/barkpark_web/studio_locale.ex:551
 #, elixir-autogen, elixir-format
 msgid "unknown"
@@ -10620,7 +10627,7 @@ msgstr[1] "Kanonisk verdi skrevet til %{target} — endrer %{count} dokumenter"
 msgid "Could not register “%{tag}” as a label. Try again, or ask another admin."
 msgstr "Kunne ikke registrere «%{tag}» som etikett. Prøv igjen, eller spør en annen administrator."
 
-#: lib/barkpark_web/live/studio/studio_live/handlers/fields.ex:216
+#: lib/barkpark_web/live/studio/studio_live/handlers/fields.ex:220
 #, elixir-autogen, elixir-format
 msgid "Create cancelled: %{reason}"
 msgstr "Opprettelse avbrutt: %{reason}"
@@ -10657,7 +10664,7 @@ msgstr "Slettet «%{title}»."
 msgid "Document not found"
 msgstr "Fant ikke dokumentet"
 
-#: lib/barkpark_web/live/studio/studio_live/handlers/doc.ex:440
+#: lib/barkpark_web/live/studio/studio_live/handlers/doc.ex:445
 #, elixir-autogen, elixir-format
 msgid "Duplicate cancelled: %{reason}"
 msgstr "Duplisering avbrutt: %{reason}"
@@ -10671,7 +10678,7 @@ msgstr "Duplisering avbrutt: %{reason}"
 msgid "Edit failed"
 msgstr "Endringen mislyktes"
 
-#: lib/barkpark_web/live/studio/studio_live/handlers/fields.ex:219
+#: lib/barkpark_web/live/studio/studio_live/handlers/fields.ex:234
 #, elixir-autogen, elixir-format
 msgid "Failed to create"
 msgstr "Kunne ikke opprette"
@@ -10686,14 +10693,14 @@ msgstr "Kunne ikke slette"
 msgid "Failed to discard draft"
 msgstr "Kunne ikke forkaste utkastet"
 
-#: lib/barkpark_web/live/studio/studio_live/handlers/doc.ex:443
+#: lib/barkpark_web/live/studio/studio_live/handlers/doc.ex:459
 #, elixir-autogen, elixir-format
 msgid "Failed to duplicate"
 msgstr "Kunne ikke duplisere"
 
 #: lib/barkpark_web/live/studio/studio_live/handlers/history.ex:61
 #: lib/barkpark_web/live/studio/studio_live/handlers/history.ex:66
-#: lib/barkpark_web/live/studio/studio_live/handlers/history.ex:169
+#: lib/barkpark_web/live/studio/studio_live/handlers/history.ex:180
 #, elixir-autogen, elixir-format
 msgid "Failed to restore"
 msgstr "Kunne ikke gjenopprette"
@@ -10713,7 +10720,7 @@ msgstr "Ingen dokument er åpent"
 msgid "Not allowed in this field: %{why}"
 msgstr "Ikke tillatt i dette feltet: %{why}"
 
-#: lib/barkpark_web/live/studio/studio_live/handlers/doc.ex:447
+#: lib/barkpark_web/live/studio/studio_live/handlers/doc.ex:463
 #, elixir-autogen, elixir-format
 msgid "Nothing to duplicate — open a document first"
 msgstr "Ingenting å duplisere — åpne et dokument først"
@@ -10844,6 +10851,10 @@ msgstr "Feltet har allerede nådd grensen."
 msgid "That grant is no longer active."
 msgstr "Den tilgangen er ikke lenger aktiv."
 
+#: lib/barkpark_web/live/studio/studio_live/handlers/doc.ex:453
+#: lib/barkpark_web/live/studio/studio_live/handlers/fields.ex:228
+#: lib/barkpark_web/live/studio/studio_live/handlers/history.ex:174
+#: lib/barkpark_web/live/studio/studio_live/refused_save.ex:473
 #: lib/barkpark_web/live/studio/studio_live/shared.ex:1045
 #: lib/barkpark_web/studio/caps.ex:1044
 #, elixir-autogen, elixir-format
@@ -12438,7 +12449,7 @@ msgstr "eksporten mislyktes"
 msgid "Start editing to see ONIX"
 msgstr "Begynn å redigere for å se ONIX"
 
-#: lib/barkpark_web/live/sheets_reader_live.ex:157
+#: lib/barkpark_web/live/sheets_reader_live.ex:192
 #, elixir-autogen, elixir-format
 msgid "updates on publish"
 msgstr "oppdateres ved publisering"
@@ -16806,3 +16817,122 @@ msgstr "Fant ikke regnearket"
 #, elixir-autogen, elixir-format
 msgid "This sheet is no longer published. It will show here again if it is published."
 msgstr "Dette regnearket er ikke lenger publisert. Det vises her igjen hvis det blir publisert."
+
+#: lib/barkpark_web/live/studio/pair_device_live.ex:187
+#, elixir-autogen, elixir-format
+msgid "1 minute ago"
+msgid_plural "%{count} minutes ago"
+msgstr[0] "1 minutt siden"
+msgstr[1] "%{count} minutter siden"
+
+#: lib/barkpark_web/live/studio/pair_device_live.ex:272
+#, elixir-autogen, elixir-format
+msgid "Approve"
+msgstr "Godkjenn"
+
+#: lib/barkpark_web/live/studio/pair_device_live.ex:239
+#, elixir-autogen, elixir-format
+msgid "Approve only a device you are holding. It gets access to this workspace as you."
+msgstr "Godkjenn bare en enhet du har i hånden. Enheten får samme tilgang til dette arbeidsområdet som deg."
+
+#: lib/barkpark_web/live/studio/pair_device_live.ex:238
+#, elixir-autogen, elixir-format
+msgid "Approve this device?"
+msgstr "Godkjenne denne enheten?"
+
+#: lib/barkpark_web/live/studio/pair_device_live.ex:229
+#, elixir-autogen, elixir-format
+msgid "Approved. Go back to the app: it finishes pairing by itself within a few seconds."
+msgstr "Godkjent. Gå tilbake til appen. Den fullfører sammenkoblingen om noen sekunder."
+
+#: lib/barkpark_web/live/studio/pair_device_live.ex:271
+#, elixir-autogen, elixir-format
+msgid "Approving…"
+msgstr "Godkjenner…"
+
+#: lib/barkpark_web/live/studio/pair_device_live.ex:245
+#, elixir-autogen, elixir-format
+msgid "Code started:"
+msgstr "Kode opprettet:"
+
+#: lib/barkpark_web/live/studio/pair_device_live.ex:204
+#, elixir-autogen, elixir-format
+msgid "Connect the Barkpark app on your phone to this workspace as"
+msgstr "Koble Barkpark-appen på telefonen til dette arbeidsområdet som"
+
+#: lib/barkpark_web/live/studio/pair_device_live.ex:297
+#, elixir-autogen, elixir-format
+msgid "Continue"
+msgstr "Fortsett"
+
+#: lib/barkpark_web/live/studio/pair_device_live.ex:242
+#, elixir-autogen, elixir-format
+msgid "Device:"
+msgstr "Enhet:"
+
+#: lib/barkpark_web/live/studio/pair_device_live.ex:283
+#, elixir-autogen, elixir-format
+msgid "Enter the code from the app"
+msgstr "Skriv inn koden fra appen"
+
+#: lib/barkpark_web/live/studio/pair_device_live.ex:131
+#, elixir-autogen, elixir-format
+msgid "Enter your current password to approve."
+msgstr "Skriv inn passordet ditt for å godkjenne."
+
+#: lib/barkpark_web/live/studio/pair_device_live.ex:248
+#, elixir-autogen, elixir-format
+msgid "From network:"
+msgstr "Fra nettverk:"
+
+#: lib/barkpark_web/live/studio/pair_device_live.ex:177
+#, elixir-autogen, elixir-format
+msgid "No device is waiting with that code. Check the code in the app; a code works once, for 10 minutes."
+msgstr "Ingen enhet venter med den koden. Sjekk koden i appen. Koden kan brukes én gang og er gyldig i 10 minutter."
+
+#: lib/barkpark_web/live/studio/pair_device_live.ex:284
+#, elixir-autogen, elixir-format
+msgid "Open the Barkpark app, choose to pair with a code, and type the code it shows."
+msgstr "Åpne Barkpark-appen, velg sammenkobling med kode og skriv inn koden som vises."
+
+#: lib/barkpark_web/live/studio/pair_device_live.ex:73
+#: lib/barkpark_web/live/studio/pair_device_live.ex:199
+#, elixir-autogen, elixir-format
+msgid "Pair a device"
+msgstr "Koble til en enhet"
+
+#: lib/barkpark_web/live/studio/pair_device_live.ex:287
+#, elixir-autogen, elixir-format
+msgid "Pairing code"
+msgstr "Sammenkoblingskode"
+
+#: lib/barkpark_web/live/studio/pair_device_live.ex:134
+#, elixir-autogen, elixir-format
+msgid "That password is not correct. Nothing was paired."
+msgstr "Passordet er feil. Ingen enhet ble koblet til."
+
+#: lib/barkpark_web/live/studio/pair_device_live.ex:181
+#, elixir-autogen, elixir-format
+msgid "Too many attempts. Wait a few minutes and try again."
+msgstr "For mange forsøk. Vent noen minutter og prøv igjen."
+
+#: lib/barkpark_web/live/studio/pair_device_live.ex:210
+#, elixir-autogen, elixir-format
+msgid "You are signed in with an API token, which is not an account."
+msgstr "Du er logget inn med et API-token, ikke med en konto."
+
+#: lib/barkpark_web/live/studio/pair_device_live.ex:142
+#, elixir-autogen, elixir-format
+msgid "You need a seat in this workspace to pair a device with it."
+msgstr "Du må ha en brukerplass i dette arbeidsområdet for å kunne koble til en enhet."
+
+#: lib/barkpark_web/live/studio/pair_device_live.ex:186
+#, elixir-autogen, elixir-format
+msgid "less than a minute ago"
+msgstr "for mindre enn ett minutt siden"
+
+#: lib/barkpark_web/live/studio/pair_device_live.ex:212
+#: lib/barkpark_web/live/studio/pair_device_live.ex:217
+#, elixir-autogen, elixir-format
+msgid "to pair a device."
+msgstr "for å koble til en enhet."
