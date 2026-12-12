@@ -3,8 +3,11 @@ defmodule Barkpark.PortableDoc.PlaceGoldensTest do
 
   alias Barkpark.PortableDoc.{Patch, Render, Validate}
   alias Barkpark.PortableDoc.Render.SectionLayout
+  alias Mix.Tasks.Barkpark.PortableDoc.GenPdParity.Pack
 
-  @dir Path.expand("../../fixtures/portable_doc/place", __DIR__)
+  # The shared golden pack's copies, which `golden_pack_test.exs` holds equal to
+  # their sources in `test/fixtures/portable_doc/place/`.
+  @dir Path.join(Pack.dir(), "place")
   @reader %{style: :article}
   @scenes [
     {"01-hero", ["Wind at Alder Pass", "Flags at the ridge."]},

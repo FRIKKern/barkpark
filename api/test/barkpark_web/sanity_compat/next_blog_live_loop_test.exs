@@ -45,6 +45,32 @@ defmodule BarkparkWeb.SanityCompat.NextBlogLiveLoopTest do
     assert matching_fetches(replayed_tags, fetches) == ["post"]
   end
 
+  # #23091: the published page of a token-held stream without includeDrafts.
+  # A draft edit sends nothing; publishing it (the Actions API, as Studio and
+  # `client.action()` publish) sends the published fetch's tag and not another
+  # page's, and the refetch shows the published title.
+  test "a publish through the Actions API revalidates the published post fetch" do
+    site = SanitySiteFixture.seed!()
+    post_params = %{"$slug" => Jason.encode!("hello-world")}
+
+    assert %{"result" => %{"title" => "Hello world"}, "syncTags" => post_tags} =
+             fetch(site, @post_query, post_params, "published")
+
+    assert %{"syncTags" => settings_tags} = fetch(site, @settings_query, %{}, "published")
+
+    assert [%{"event" => "welcome"}] =
+             stream(site, [], fn -> patch_title(site, "Edited, not published") end, false)
+
+    assert [%{"event" => "welcome"}, %{"event" => "message", "data" => %{"tags" => tags}}] =
+             stream(site, [], fn -> publish(site) end, false)
+
+    fetches = %{"post" => post_tags, "settings" => settings_tags}
+    assert matching_fetches(tags, fetches) == ["post"]
+
+    assert %{"result" => %{"title" => "Edited, not published"}} =
+             fetch(site, @post_query, post_params, "published")
+  end
+
   defp matching_fetches(tags, fetches) do
     assert tags != []
     assert Enum.all?(tags, &String.starts_with?(&1, "s1:"))
@@ -55,11 +81,11 @@ defmodule BarkparkWeb.SanityCompat.NextBlogLiveLoopTest do
   defp data_path(site, action),
     do: "/w/#{site.workspace}/p/#{site.project}/v2025-02-19/data/#{action}/#{site.dataset}"
 
-  defp fetch(site, query, params \\ %{}) do
+  defp fetch(site, query, params \\ %{}, perspective \\ "drafts") do
     options = %{
       "query" => query,
       "returnQuery" => "false",
-      "perspective" => "drafts",
+      "perspective" => perspective,
       "tag" => "next-loader.fetch"
     }
 
@@ -83,7 +109,22 @@ defmodule BarkparkWeb.SanityCompat.NextBlogLiveLoopTest do
              |> json_response(200)
   end
 
-  defp stream(site, headers, during) do
+  defp publish(site) do
+    action = %{
+      "actionType" => "sanity.action.document.publish",
+      "draftId" => @draft_id,
+      "publishedId" => "post-hello"
+    }
+
+    assert %{"transactionId" => _} =
+             scoped_conn()
+             |> put_req_header("authorization", "Bearer " <> site.write_token)
+             |> put_req_header("content-type", "application/json")
+             |> post(data_path(site, "actions"), Jason.encode!(%{"actions" => [action]}))
+             |> json_response(200)
+  end
+
+  defp stream(site, headers, during, drafts? \\ true) do
     test_pid = self()
     ref = make_ref()
 
@@ -98,7 +139,12 @@ defmodule BarkparkWeb.SanityCompat.NextBlogLiveLoopTest do
       end)
 
     task =
-      Task.async(fn -> get(conn, data_path(site, "live/events") <> "?includeDrafts=true") end)
+      Task.async(fn ->
+        get(
+          conn,
+          data_path(site, "live/events") <> if(drafts?, do: "?includeDrafts=true", else: "")
+        )
+      end)
 
     # The endpoint subscribes before sending headers. The sync write delivers
     # its PubSub event before returning, so :flush can run the batch immediately.

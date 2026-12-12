@@ -11,7 +11,7 @@ import { fileURLToPath } from "node:url";
 
 import {
   scanMarkdown, githubSlug, anchorsOf, setupSectionLines, extractFacts, routeMatches,
-  parsePhoenixRouter, parsePlugRouter, codeDocLinks, parseAllow, applyAllow, nearest,
+  parsePhoenixRouter, parsePlugRouter, loadRoutes, codeDocLinks, parseAllow, applyAllow, nearest,
   editDistance, isOurHost, loadContext, checkDocText, formatFinding,
   NUMBER_SOURCES, NUMBER_FACTS, readNumberSource, checkNumberFacts, checkPgMajors,
 } from "./setup-facts.mjs";
@@ -121,6 +121,20 @@ test("parsePhoenixRouter joins nested scopes, multi-line calls and plugin routes
   assert.equal(r.find((x) => x.path === "/mcp").prefix, true);
 });
 
+test("loadRoutes mounts route tuples from built-in and bundled priv plugins", () => {
+  const files = {
+    "api/lib/barkpark_web/router.ex": ROUTER,
+    "api/lib/barkpark/plugins/tasks.ex": '  {:get, "/tasks/:id", C, :show}',
+    "api/priv/plugins/barkifact/lib/barkifact.ex": '      {:get, "/a/:id", Shell, :show, auth: :browser_root},',
+    "api/priv/plugins/barkifact/test/x_test.exs": '  {:get, "/not-a-route", C, :x}',
+  };
+  const r = loadRoutes({ files: Object.keys(files), read: (f) => files[f] ?? null });
+  const paths = r.routes.map((x) => x.path);
+  assert.ok(paths.includes("/v1/plugins/tasks/:id"));
+  assert.ok(paths.includes("/v1/plugins/a/:id"), "a bundled plugin under api/priv/plugins/<name>/lib");
+  assert.ok(!paths.some((p) => p.endsWith("/not-a-route")), "plugin tests are not routes");
+});
+
 test("parsePlugRouter reads flat routes", () => {
   const r = parsePlugRouter('  get "/health" do\n  post("/v1/launch", x)\n  match _ do', "c.ex");
   assert.deepEqual(r.map((x) => x.path), ["/health", "/v1/launch"]);
@@ -198,6 +212,14 @@ test("sources load from this repo", () => {
   assert.ok(ctx.ok, (ctx.errors || []).join("; "));
   assert.ok(ctx.rt.routes.length > 500);
   assert.ok(ctx.env.has("BARKPARK_API_TOKEN"));
+});
+
+test("checks commands declared by a bundled plugin", () => {
+  const path = "docs/plugins/barkifact.md";
+  const example = "`bp barkifact publish --dir ./site --id page --ifRev 2`";
+  assert.deepEqual(checkDocText(ctx, path, example), []);
+  const wrong = checkDocText(ctx, path, example.replace("publish", "publsih"));
+  assert.deepEqual(wrong.map((f) => [f.kind, f.value]), [["cmd", "bp barkifact publsih"]]);
 });
 
 test("root Plug.Static mount exposes the entries in BarkparkWeb.static_paths()", () => {

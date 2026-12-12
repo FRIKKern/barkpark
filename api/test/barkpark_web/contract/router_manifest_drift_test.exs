@@ -204,6 +204,12 @@ defmodule BarkparkWeb.Contract.RouterManifestDriftTest do
       "tells a LOGIN PAGE which SSO provider to redirect to; the answer is a browser redirect",
     {"POST", "/v1/auth/sso/exchange"} =>
       "a Studio's server trades the OIDC callback's ticket — needs the Studio's PKCE verifier, not a CLI verb",
+    # A phone app pairs with a code its user approves in Studio: the app starts
+    # the pairing and collects its token with a poll secret only it holds.
+    {"POST", "/v1/auth/app-pairings"} =>
+      "a phone app starts pairing; the code is approved in Studio, not a CLI verb",
+    {"POST", "/v1/auth/app-pairings/:*/collect"} =>
+      "a phone app collects its paired token with its own poll secret, not a CLI verb",
 
     # ── WebAuthn ceremonies ────────────────────────────────────────────────
     # Each is one half of a challenge/response with a platform authenticator

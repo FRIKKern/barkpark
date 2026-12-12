@@ -109,10 +109,32 @@ if "changes" not in jobs:
 #     indistinguishable from a workflow that never started
 #   · it must carry an explicit `name:` template, or GitHub auto-suffixes every
 #     leg's check-run name with `(leg)` and renames 53 checks at once
+#
+# THE BATCHED SHAPE (PENDING-shell-harness-batched) adds exactly one more job,
+# `harness-batch`, held to the same rules: needs [changes], gated on its own
+# `any-batch` output (never the JSON), an explicit `${{ matrix.batch.name }}`,
+# fail-fast false, and the same max-parallel as `harness`.
 job_ids = sorted(k for k in jobs if k != "changes")
-if job_ids != ["harness"]:
-    sys.stderr.write("expected exactly one non-dispatcher job `harness`, got: %s\n" % ", ".join(job_ids))
+if job_ids != ["harness", "harness-batch"]:
+    sys.stderr.write("expected exactly the non-dispatcher jobs `harness` and `harness-batch`, got: %s\n"
+                     % ", ".join(job_ids))
     sys.exit(2)
+hb = jobs["harness-batch"]
+hbneeds = hb.get("needs")
+if isinstance(hbneeds, str):
+    hbneeds = [hbneeds]
+if not hbneeds or "changes" not in hbneeds:
+    sys.stderr.write("jobs.harness-batch does not `needs: [changes]`\n"); sys.exit(2)
+if str(hb.get("if", "")).strip() != "needs.changes.outputs.any-batch == 'true'":
+    sys.stderr.write("jobs.harness-batch must be gated on needs.changes.outputs.any-batch == 'true'; "
+                     "got %r\n" % hb.get("if")); sys.exit(2)
+if str(hb.get("name", "")).strip() != "${{ matrix.batch.name }}":
+    sys.stderr.write("jobs.harness-batch must carry name: ${{ matrix.batch.name }}; got %r\n"
+                     % hb.get("name")); sys.exit(2)
+if (hb.get("strategy") or {}).get("fail-fast") is not False:
+    sys.stderr.write("jobs.harness-batch must set strategy.fail-fast: false\n"); sys.exit(2)
+if (hb.get("strategy") or {}).get("max-parallel") != (jobs["harness"].get("strategy") or {}).get("max-parallel"):
+    sys.stderr.write("jobs.harness-batch must keep the same max-parallel as jobs.harness\n"); sys.exit(2)
 h = jobs["harness"]
 hneeds = h.get("needs")
 if isinstance(hneeds, str):
@@ -158,7 +180,7 @@ with open(out + "/jobs.txt", "w") as fh:
 outputs = jobs["changes"].get("outputs") or {}
 # `matrix` and `any` are the collapse's own plumbing, not harness gates; clause
 # D's "an output with no job" arm would otherwise read them as orphans.
-outputs = dict((k, v) for k, v in outputs.items() if k not in ("matrix", "any"))
+outputs = dict((k, v) for k, v in outputs.items() if k not in ("matrix", "any", "batches", "any-batch"))
 with open(out + "/outputs.txt", "w") as fh:
     for k, v in outputs.items():
         fh.write("%s %s\n" % (k, v))

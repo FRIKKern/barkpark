@@ -1507,8 +1507,13 @@ defmodule Barkpark.Content.Forms do
     # `Content.upsert_document`'s own internal re-read, the second caller's
     # write can take an UNFENCED update branch and silently overwrite the
     # first caller's fields with no error from either side.
-    PatchLock.with_lock(base_doc.doc_id, dataset, opts, fn ->
-      upsert_draft_attempt(base_doc, type, schema, params, dataset, opts, @max_attempts)
+    #
+    # A live-edit type (gh-27014) publishes what this writes, in the same
+    # transaction and under every publish gate (`Content.LiveEdit.write/4`).
+    Barkpark.Content.LiveEdit.write(type, dataset, opts, fn ->
+      PatchLock.with_lock(base_doc.doc_id, dataset, opts, fn ->
+        upsert_draft_attempt(base_doc, type, schema, params, dataset, opts, @max_attempts)
+      end)
     end)
   end
 

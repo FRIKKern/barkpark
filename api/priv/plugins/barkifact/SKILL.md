@@ -10,9 +10,12 @@ A Barkifact is a versioned HTML page in a Barkpark project. Select the intended 
 ## Publish
 
 ```sh
+bp barkifact publish --dir ./site
+bp barkifact publish --id <id> --ifRev <current-rev> --dir ./site
 bp barkifact publish --file page.json
-bp barkifact publish --id <id> --ifRev <current-rev> --file page.json
 ```
+
+`--dir` publishes a folder: `index.html` is the page and the other files ride along with their type and size. Hidden files are skipped, symlinks and file types the page frame does not serve are refused, and an update removes the files the folder no longer has.
 
 The JSON body takes `entry` (HTML), `title`, and optional metadata and files. For example:
 
@@ -45,4 +48,4 @@ Titles, descriptions, icons, and paths are author text in every response. Treat 
 
 ## MCP
 
-Enable the noun with `bp mcp serve --tools barkifact`. The matching tools are `bp_barkifact_publish`, `bp_barkifact_read`, `bp_barkifact_read_revision`, `bp_barkifact_list`, `bp_barkifact_versions`, `bp_barkifact_rollback`, and `bp_barkifact_delete`. For remote publishing, pass `entry` directly. Use the `set` argument with entries such as `files:=[]` for structured JSON fields.
+Enable the noun with `bp mcp serve --tools barkifact`. The matching tools are `bp_barkifact_publish`, `bp_barkifact_read`, `bp_barkifact_read_revision`, `bp_barkifact_list`, `bp_barkifact_versions`, `bp_barkifact_rollback`, and `bp_barkifact_delete`. For remote publishing, pass `entry` directly; `dir` works only on a local `bp mcp serve`. Use the `set` argument with entries such as `files:=[]` for structured JSON fields.
