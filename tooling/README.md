@@ -164,7 +164,6 @@ Flat `results/` = one vote, exactly as before.
 | `fit/` | What weights/forms do the composites use? | `fit.mjs` → `scoring-config.json` |
 | `quality/` | How good is the codebase? What do we fix first? | `quality.mjs` |
 | `aesthetics/` | Is the *filebase* clean — root clutter, tracked build artifacts, dead docs/tasks, YAGNI orphans? | `aesthetics.mjs` |
-| `tasks/` | How does work relate to code? What open work is highest-leverage? | `tasks.mjs [triage\|publish]` |
 | `scope/` | What's the file set for this task — context pack, no crawl? | `scope.mjs <intention\|task>` |
 | `barkpark-sync/` | Publish every file as an interconnected Barkpark paper | `generate.mjs` → `push.mjs` → `graph-view.mjs` |
 | `status/` | **the entry point** — full report, incremental | `status.mjs` |
