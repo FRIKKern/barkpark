@@ -2894,7 +2894,12 @@ ACK_EX=(--expect-unrendered "Dispatch (changed-path sets)"
         # `Cancel superseded PR runs` needs no line here since gh-36530: it sits in
         # the generator's S7 list, so the frozen pair re-derives its row.
         # DERIVED, not remembered: required-checks-ack-derive.sh named it EXTRA.
-        --expect-unrendered "Re-land advisory (already-landed overlap)")
+        --expect-unrendered "Re-land advisory (already-landed overlap)"
+        # PR F (the advisory fold, advisory-gates.yml): three jobs that did not
+        # exist at either frozen head, so the pair can never render them.
+        --expect-unrendered "Dispatch (advisory-gate paths)"
+        --expect-unrendered "Doc: newer doc commit on main?"
+        --expect-unrendered "Fold coverage proof (advisory-gates)")
 # gh-36530: Go gate, Web gate and Compose smoke are required now. None of the
 # three existed when the frozen pair (2026-07-31) was sampled.
 ACK_REQUIRED=(--expect-unrendered "Barkdown parity gate"
