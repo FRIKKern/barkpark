@@ -357,6 +357,10 @@ tooling-harnesses scripts/cp-ops-operator-inventory.remote.sh
 tooling-harnesses scripts/cp-ops-fleet-bundle-import.remote.sh
 tooling-harnesses scripts/cp-ops-fleet-operator-token-ids.remote.sh
 tooling-harnesses scripts/cp-ops-revoke-stale-admin.remote.sh
+tooling-harnesses scripts/cp-ops-cloud-autoupdate-audit.remote.sh
+tooling-harnesses cloud/lib/barkpark_cloud/accounts/audit_event.ex
+tooling-harnesses cloud/lib/barkpark_cloud/registry/barkpark.ex
+tooling-harnesses cloud/priv/audit-actions.json
 tooling-harnesses api/lib/barkpark_web/router.ex
 tooling-harnesses scripts/fixtures/cp-ops/golden.txt
 tooling-harnesses .github/workflows/cp-ops.yml
