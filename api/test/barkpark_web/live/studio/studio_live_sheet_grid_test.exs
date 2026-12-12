@@ -1875,12 +1875,99 @@ defmodule BarkparkWeb.Studio.StudioLiveSheetGridTest do
     # Delete the added tab. (Since tab-add follows the new tab, this deletes the
     # ACTIVE tab; the assertion reads the tab strip, not the whole page, whose
     # polite status line may still name the tab the viewer was on.)
+    render_click(target, "tab-delete-ask", %{"tab" => "2"})
     render_click(target, "tab-delete", %{"tab" => "2"})
     refute has_element?(view, ~s([data-test-id="sheet-tab-2"]))
     refute has_element?(view, ~s([role="tab"]), "Sheet 3")
 
     {:ok, content} = Session.peek("sg-tabs", @dataset)
     assert content["tabs"] |> Enum.map(& &1["name"]) == ["Budget", "T1"]
+  end
+
+  # No page loads phoenix_html.js, so the × button's `data-confirm` never asked
+  # and the tab went on one click. The ask is on the server now.
+  describe "tab delete asks first" do
+    setup %{conn: conn} do
+      create_sheet!("sg-tab-ask", [
+        %{"name" => "T0", "cells" => %{"A1" => %{"v" => "alpha"}}},
+        %{"name" => "T1", "cells" => %{"A1" => %{"v" => "beta"}}}
+      ])
+
+      {view, target, _html} = open!(conn, "sg-tab-ask")
+      {:ok, view: view, target: target}
+    end
+
+    # The live session's tabs when one runs, else the stored draft's.
+    defp tab_names do
+      content =
+        case Session.peek("sg-tab-ask", @dataset) do
+          {:ok, content} ->
+            content
+
+          _ ->
+            {:ok, doc} =
+              with {:error, :not_found} <-
+                     Content.get_document(Content.draft_id("sg-tab-ask"), "sheet", @dataset),
+                   do: Content.get_document("sg-tab-ask", "sheet", @dataset)
+
+            doc.content
+        end
+
+      Enum.map(content["tabs"], & &1["name"])
+    end
+
+    test "the first click only asks; the tab stays", %{view: view} do
+      refute has_element?(view, ~s([data-test-id="sheet-tab-delete-confirm"]))
+      html = view |> element(~s([data-test-id="sheet-tab-delete"])) |> render_click()
+
+      assert html =~ "Delete this tab? Its cells are removed."
+      assert has_element?(view, ~s([data-test-id="sheet-tab-delete-yes"]))
+      refute has_element?(view, ~s([data-test-id="sheet-tab-delete"]))
+      assert has_element?(view, ~s([data-test-id="sheet-tab-1"]))
+      assert tab_names() == ["T0", "T1"]
+    end
+
+    test "Cancel and Escape keep the tab", %{view: view, target: target} do
+      view |> element(~s([data-test-id="sheet-tab-delete"])) |> render_click()
+      view |> element(~s([data-test-id="sheet-tab-delete-cancel"])) |> render_click()
+      refute has_element?(view, ~s([data-test-id="sheet-tab-delete-confirm"]))
+      assert has_element?(view, ~s([data-test-id="sheet-tab-delete"]))
+
+      view |> element(~s([data-test-id="sheet-tab-delete"])) |> render_click()
+
+      assert has_element?(
+               view,
+               ~s([data-test-id="sheet-tab-delete-confirm"][phx-window-keydown="tab-delete-cancel"][phx-key="Escape"])
+             )
+
+      render_keydown(target, "tab-delete-cancel", %{"key" => "Escape"})
+      refute has_element?(view, ~s([data-test-id="sheet-tab-delete-confirm"]))
+      assert tab_names() == ["T0", "T1"]
+    end
+
+    test "the confirm deletes the active tab", %{view: view} do
+      view |> element(~s([data-test-id="sheet-tab-delete"])) |> render_click()
+      view |> element(~s([data-test-id="sheet-tab-delete-yes"])) |> render_click()
+
+      refute has_element?(view, ~s([data-test-id="sheet-tab-1"]))
+      assert tab_names() == ["T1"]
+    end
+
+    test "a lone delete, a delete for another tab, or one after a tab switch deletes nothing",
+         %{view: view, target: target} do
+      render_click(target, "tab-delete", %{"tab" => "0"})
+      assert tab_names() == ["T0", "T1"]
+
+      render_click(target, "tab-delete-ask", %{"tab" => "0"})
+      render_click(target, "tab-delete", %{"tab" => "1"})
+      assert tab_names() == ["T0", "T1"]
+
+      render_click(target, "tab-delete-ask", %{"tab" => "0"})
+      view |> element(~s([data-test-id="sheet-tab-1"])) |> render_click()
+      refute has_element?(view, ~s([data-test-id="sheet-tab-delete-confirm"]))
+      render_click(target, "tab-delete", %{"tab" => "0"})
+      assert tab_names() == ["T0", "T1"]
+    end
   end
 
   # ── tab strip: reorder / duplicate / a11y / follow-the-tab ──────────────────
@@ -1958,6 +2045,7 @@ defmodule BarkparkWeb.Studio.StudioLiveSheetGridTest do
     # Viewer 1 deletes tab 0 from under everyone. Its index (2) no longer
     # points at T2 — without the remap the clamp leaves @tab=2 → the old-index
     # swap shows T3. The remap slides @tab to 1 (where T2 now lives).
+    render_click(target1, "tab-delete-ask", %{"tab" => "0"})
     render_click(target1, "tab-delete", %{"tab" => "0"})
 
     html2 = render(view2)
