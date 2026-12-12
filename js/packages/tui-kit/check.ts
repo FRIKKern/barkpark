@@ -104,6 +104,7 @@ const paletteFaults: string[] = (() => {
           if (c < min) out.push(`${at}: ${name} ${c.toFixed(2)}:1, needs ${min}:1`)
         }
         need('ring edge on the ground', p.ringBorder, p.background, 3)
+        need('ring edge on a primary fill, on the ground', p.primaryRing, p.background, 3)
         need('ring edge on its halo', p.ringBorder, p.ring, 3)
         need('input edge on the ground', p.input, p.background, 3)
         need('words on the ground', p.foreground, p.background, 4.5)
@@ -127,11 +128,11 @@ export function contrastOf(part: string) {
         for (let x = 0; x < 200; x++) {
           const c = app.cell(x, y)
           if (
-            c.fg === p.ringBorder &&
+            (c.fg === p.ringBorder || c.fg === p.primaryRing) &&
             typeof c.bg === 'string' &&
             c.bg.startsWith('#') &&
             c.text.trim() &&
-            c.bg !== p.ringBorder
+            c.bg !== c.fg
           ) {
             const r = contrast(c.fg, c.bg)
             // A ring cell on the primary fill is the ring inside a primary button: there the gap column
