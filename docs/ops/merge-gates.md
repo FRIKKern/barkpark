@@ -226,9 +226,11 @@ anyone who checks only `/rulesets` gets an accurate empty list and the wrong
 conclusion. `.github/required-checks.json` on `origin/main` now carries
 `"enforced": true` (it is applied state, no longer a proposal).
 
-The spec lists five required contexts with `app_id: 15368`. The lead applies
+The spec lists six required contexts with `app_id: 15368`. The lead applies
 `Barkdown parity gate` to live branch protection after the workflow is in place.
-The protection read-back above predates that change.
+`Boundary gate` is applied the same way, once a PR that touches no boundary path
+has shown it green through its Decide job.
+The protection read-back above predates both changes.
 With `strict: false`, a PR can merge without rebasing
 onto the current tip of `main`. To make another check binding, add its context
 to `.github/required-checks.json` and apply it through the repo script.
@@ -532,6 +534,7 @@ not path-gated at all.
 | Gate | Emits `gate: green — nothing ran` from | Required context |
 | --- | --- | --- |
 | `Barkdown parity gate` | `.github/workflows/barkdown-parity.yml` | yes |
+| `Boundary gate` | `.github/workflows/architecture.yml` | yes |
 | `Cloud gate` | `.github/workflows/cloud.yml` | yes |
 | `Console gate` | `.github/workflows/console-harness.yml` | yes |
 | `Elixir gate` | `.github/workflows/elixir.yml` | yes |
@@ -541,8 +544,8 @@ not path-gated at all.
 | `Web gate` | `.github/workflows/ci.yml` | no |
 | `PR references an active task` | — | yes |
 
-So four of the five required contexts can go green having dispatched nothing.
-The fifth, `PR references an active task`, is **exempt by construction** in the
+So five of the six required contexts can go green having dispatched nothing.
+The sixth, `PR references an active task`, is **exempt by construction** in the
 path-gating sense: its workflow carries no `paths:` filter and no `changes`
 dispatcher, so it executes on every PR. `Security gate`, `Compose smoke`, `Go
 gate` and `Web gate` emit the same notice but are not required — a red one of the
@@ -552,7 +555,7 @@ this roster. `Web gate` is ci.yml's aggregator, added 2026-09-11
 `pull_request` paths filter was deleted: until then its one real job,
 `web/ typecheck + unit tests + lint`, was ABSENT on a non-web head and could not
 be required at all. Registering `Web gate` (the aggregator, never that leaf)
-takes the required set 5 -> 6 and is a separate, deliberate act.
+takes the required set 6 -> 7 and is a separate, deliberate act.
 `Go gate` is step 2 of
 go-tests.yml's header sequence; step 3 (register `Go gate`, never the leaf
 `go vet + test`) has not landed. If `Compose smoke` or `Go gate` is ever

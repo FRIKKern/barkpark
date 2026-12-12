@@ -180,7 +180,7 @@ probe_absent() {
   [ -n "$sha" ] && [ -n "$br" ] || return 0
   echo ""
   echo "ABSENT-PROBE (workflow runs + jobs, never the rollup) — head ${sha:0:9}"
-  for wf in barkdown-parity cloud elixir console-harness pr-task-gate; do
+  for wf in architecture barkdown-parity cloud elixir console-harness pr-task-gate; do
     local line
     line=$(gh run list --repo "$repo" --workflow "$wf.yml" --branch "$br" --limit 30 \
              --json databaseId,status,conclusion,headSha \

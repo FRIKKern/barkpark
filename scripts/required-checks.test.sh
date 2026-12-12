@@ -2484,7 +2484,6 @@ ACK_EX=(--expect-unrendered "Dispatch (changed-path sets)"
         --expect-unrendered "Renew every open PR's claim (20-min sweep)"
         --expect-unrendered "Report main-push failure to a human"
         --expect-unrendered "gofmt -l (advisory)"
-        --expect-unrendered "Boundary gate"
         --expect-unrendered "Dispatch (shell-harness paths)"
         --expect-unrendered ".claude/workflows engines load on a machine that is not this one"
         --expect-unrendered "Seal reading (advisory)"
@@ -2782,6 +2781,9 @@ ACK_EX=(--expect-unrendered "Dispatch (changed-path sets)"
         # Both Barkdown parity upstreams postdate the frozen registration samples.
         --expect-unrendered "Barkdown parity rows"
         --expect-unrendered "Dispatch (Barkdown parity paths)"
+        # Both Boundary gate upstreams postdate the frozen registration samples.
+        --expect-unrendered "Boundary analysis"
+        --expect-unrendered "Dispatch (Boundary paths)"
         # ── 2026-09-23 (task-a0abaae6f64c0a9c): absent-context-census.yml. The
         # census job's name had no row although it renders on main commits (never
         # on a PR head — no pull_request trigger); the workflow_run leg added in
@@ -2889,6 +2891,7 @@ ACK_EX=(--expect-unrendered "Dispatch (changed-path sets)"
         --expect-unrendered "Cancel superseded PR runs"
         --expect-unrendered "Re-land advisory (already-landed overlap)")
 ACK_REQUIRED=(--expect-unrendered "Barkdown parity gate"
+              --expect-unrendered "Boundary gate"
               --expect-unrendered "Elixir gate"
               --expect-unrendered "PR references an active task")
 ACK=("${ACK_REQUIRED[@]}" "${ACK_EX[@]}")
@@ -2896,7 +2899,7 @@ ACK=("${ACK_REQUIRED[@]}" "${ACK_EX[@]}")
 section "14. S1 LOSS — a committed name the sample did not render is refused BY NAME, before the merge can hide it"
 
 if jq -e '[.protection.required_status_checks.checks[].context]
-          | index("Barkdown parity gate") and index("Elixir gate") and index("PR references an active task")' "$SPEC" >/dev/null; then
+          | index("Barkdown parity gate") and index("Boundary gate") and index("Elixir gate") and index("PR references an active task")' "$SPEC" >/dev/null; then
   ok "the fixture premise holds: the committed spec requires the names the fixture pair fails to render"
 else
   bad "the committed spec no longer requires all the fixture names"
@@ -2906,9 +2909,10 @@ L14_OUT="$(bash "$GEN" "${FIXARGS[@]}" 2>&1)" && L14_RC=0 || L14_RC=$?
 if [ "$L14_RC" -eq 1 ] \
    && grep -q "^S1 LOSS" <<<"$L14_OUT" \
    && grep -q "LOST  Barkdown parity gate" <<<"$L14_OUT" \
+   && grep -q "LOST  Boundary gate" <<<"$L14_OUT" \
    && grep -q "LOST  Elixir gate" <<<"$L14_OUT" \
    && grep -q "LOST  PR references an active task" <<<"$L14_OUT"; then
-  ok "the unacknowledged run REFUSES (exit 1) and names all three lost contexts"
+  ok "the unacknowledged run REFUSES (exit 1) and names all four lost contexts"
 else
   bad "the loss was not refused (exit $L14_RC): $(grep -E 'LOST|S1 LOSS' <<<"$L14_OUT" | head -3)"
 fi
@@ -2922,9 +2926,9 @@ fi
 
 emit_spec "$TMP/ack-spec.json" bash "$GEN" "${FIXARGS[@]}" "${ACK[@]}" --out "$TMP/ack-spec.json" || true
 if jq -e '[.protection.required_status_checks.checks[].context]
-          == ["Barkdown parity gate","Cloud gate","Console gate","Elixir gate","PR references an active task"]' \
+          == ["Barkdown parity gate","Boundary gate","Cloud gate","Console gate","Elixir gate","PR references an active task"]' \
      "$TMP/ack-spec.json" >/dev/null 2>&1; then
-  ok "…and per-NAME acknowledgement lets it through, emitting exactly the five contexts"
+  ok "…and per-NAME acknowledgement lets it through, emitting exactly the six contexts"
 else
   fail_emit "$(why_emit "the acknowledged emit is $(jq -c '[.protection.required_status_checks.checks[].context]' "$TMP/ack-spec.json" 2>&1)")"
 fi
@@ -2956,10 +2960,10 @@ emit_spec "$TMP/overwrite-spec.json" \
   bash "$GEN" --workflows "$REPO_ROOT/.github/workflows" --fixture-dir "$FIXP" --no-merge \
   --sha e34031104 --sha f69cfb1f6 --out "$TMP/overwrite-spec.json" || true
 if jq -e '[.protection.required_status_checks.checks[].context]
-          | (index("Barkdown parity gate") | not) and (index("Elixir gate") | not)
+          | (index("Barkdown parity gate") | not) and (index("Boundary gate") | not) and (index("Elixir gate") | not)
             and (index("PR references an active task") | not)' \
      "$TMP/overwrite-spec.json" >/dev/null 2>&1; then
-  ok "the OVERWRITE path drops the three committed names that the merge carries"
+  ok "the OVERWRITE path drops the four committed names that the merge carries"
 else
   fail_emit "$(why_emit "the overwrite specimen did not drop the committed names: $(jq -c '[.protection.required_status_checks.checks[].context]' "$TMP/overwrite-spec.json" 2>&1)")"
 fi
@@ -6135,7 +6139,7 @@ EOF
 RC21_EMIT="$(rc21_emitters "$REPO_ROOT/.github/workflows")"
 RC21_EMIT_LIST="$(cut -f2 <<<"$RC21_EMIT" | sort -u | tr '\n' ',' | sed 's/,$//; s/,/, /g')"
 RC21_MISSING_EMITTER=""
-for g in 'Barkdown parity gate' 'Cloud gate' 'Console gate' 'Elixir gate'; do
+for g in 'Barkdown parity gate' 'Boundary gate' 'Cloud gate' 'Console gate' 'Elixir gate'; do
   grep -qxF "$g" <<<"$(cut -f2 <<<"$RC21_EMIT")" || RC21_MISSING_EMITTER="$RC21_MISSING_EMITTER $g"
 done
 if [ -n "$RC21_EMIT" ] && [ -z "$RC21_MISSING_EMITTER" ]; then

@@ -27,6 +27,10 @@
           "app_id": 15368
         },
         {
+          "context": "Boundary gate",
+          "app_id": 15368
+        },
+        {
           "context": "Cloud gate",
           "app_id": 15368
         },
@@ -333,8 +337,12 @@
       "reason": "S2 ADVISORY BY INTENT: since 2026-12-06 (task-71872f03e2739f61) the re-land advisory runs as steps of pr-meta.yml job 'pr-meta' (check-run name `PR meta gates`) and reland-check.yml is deleted, so no workflow publishes THIS name any more; the row stays until no sampled head can render it. While it was its own job, reland-check.yml job 'reland-check' carried continue-on-error:true — it reports that a PR's diff overlaps work already landed on main, which is information for a reviewer and not a verdict on the diff. This is one of the four names the `gofmt drift ceiling (blocking)` row records as having SILENTLY LEFT this array on a regeneration; it is restored here with a written ground rather than as a re-derivation."
     },
     {
-      "context": "Boundary gate",
-      "reason": "S4 PATHS-FILTERED: architecture.yml carries a workflow-level `on: pull_request: paths:` filter (api/**, internal/**, js/**, apps/**, tooling/concept-map/**, tooling/symbol-graph/**, the workflow itself) and has NO `push:` arm at all, so on a PR touching none of those paths this name is ABSENT — and a required absent context reports 'expected' forever (D18). THE REASON THIS ROW EXISTS AT ALL is not the topology, it is a CONVENTION that until now lived in exactly one script and nowhere else: main's merge sweep REFUSES to merge on it, on the reasoning \"advisory on the PR arm, blocking on main's; main's merge sweep refuses on it\" — its refusal set is `Sobelow|Boundary gate`. So one tool treats this name as blocking, branch protection has never heard of it, and it carried no status here: a convention masquerading as a rule. THIS ROW is where that convention is now written down, and it is the REVERSIBLE half of the choice — the alternative, promoting `Boundary gate` into the required set, is blocked today by the paths filter above (a required context on a paths-filtered workflow deadlocks every PR that misses the paths) and would need the shim treatment elixir.yml/cloud.yml/console-harness.yml already carry. That promotion is main's call and is asked separately; nothing here forecloses it. This is also one of the four names the `gofmt drift ceiling (blocking)` row records as having SILENTLY LEFT this array on a regeneration."
+      "context": "Dispatch (Boundary paths)",
+      "reason": "S3 SUBSUMED: architecture.yml job `changes` is a `needs:` of `Boundary gate`. The gate fails when the dispatcher fails or its output is invalid. It runs on every event; the path rules that were the workflow-level `on: paths:` filter (the old S4 ground for holding `Boundary gate` out) live in this job now."
+    },
+    {
+      "context": "Boundary analysis",
+      "reason": "S3 SUBSUMED: architecture.yml job `boundary-analysis` is a `needs:` of `Boundary gate`. The gate requires the analysis to succeed when the dispatcher selects it, and accepts a skip only when the dispatcher did not select it."
     },
     {
       "context": "Dispatch (shell-harness paths)",

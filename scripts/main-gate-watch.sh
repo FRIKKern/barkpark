@@ -178,7 +178,8 @@ MANIFEST="$REPO_ROOT/.github/main-push-workflows.txt"
 # WATCHED: the post-merge-reproducible required contexts. Every one of these is
 # rendered by a workflow that runs on `push: main`, so the TIP is expected to
 # carry a verdict for each.
-WATCHED_CONTEXTS="Cloud gate
+WATCHED_CONTEXTS="Boundary gate
+Cloud gate
 Console gate
 Elixir gate"
 

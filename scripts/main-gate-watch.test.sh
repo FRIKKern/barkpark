@@ -279,6 +279,29 @@ else
   cat "$OUT" >&2
 fi
 
+# Boundary gate: architecture.yml runs on every push to main, so the watch
+# expects its verdict on the tip. Green passes, red screams by name.
+jq '.required_status_checks.checks += [{"app_id":15368,"context":"Boundary gate"}]' \
+  "$FX/protection.json" > "$FX/protection-with-boundary.json"
+jq '.check_runs += [{"name":"Boundary gate","status":"completed","conclusion":"success"}]' \
+  "$FX/f4abf4369.json" > "$FX/f4abf4369-boundary-green.json"
+jq '.check_runs += [{"name":"Boundary gate","status":"completed","conclusion":"failure"}]' \
+  "$FX/f4abf4369.json" > "$FX/f4abf4369-boundary-red.json"
+rc="$(run_watch f4abf4369 "$FX/f4abf4369-boundary-green.json" "$FX/protection-with-boundary.json")"
+if [ "$rc" = "0" ] && grep -q "ok       Boundary gate" "$OUT"; then
+  ok "a green Boundary gate on the tip passes and is read as a watched row"
+else
+  bad "a green Boundary gate was not read as a watched pass (exit $rc)"
+  cat "$OUT" >&2
+fi
+rc="$(run_watch f4abf4369 "$FX/f4abf4369-boundary-red.json" "$FX/protection-with-boundary.json")"
+if [ "$rc" = "1" ] && grep -q "RED      Boundary gate" "$OUT"; then
+  ok "a red Boundary gate on the tip screams and names Boundary gate"
+else
+  bad "a red Boundary gate on the tip did not scream by name (exit $rc)"
+  cat "$OUT" >&2
+fi
+
 rc="$(run_watch 0239dd4ee "$FX/0239dd4ee.json")"
 if [ "$rc" = "0" ]; then ok "0239dd4ee -> PASS (exit 0)"; else bad "0239dd4ee -> expected exit 0, got $rc"; cat "$OUT" >&2; fi
 grep -q "0239dd4ee" "$OUT" && ok "0239dd4ee output names the sha" || bad "0239dd4ee output does not name the sha"
