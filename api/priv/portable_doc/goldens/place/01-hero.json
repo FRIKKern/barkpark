@@ -1,0 +1,43 @@
+{
+  "version": 1,
+  "title": "Wind at Alder Pass",
+  "blocks": [
+    {
+      "id": "hero",
+      "type": "section",
+      "layout": {
+        "mode": "place",
+        "grid": { "row": "md", "gap": "sm" },
+        "frames": {
+          "wide": {
+            "cols": 12,
+            "ref": true,
+            "places": {
+              "hero-title": { "area": [1, 1, 2, 13], "z": 0 },
+              "hero-figure": { "area": [2, 1, 7, 13], "z": 0 }
+            }
+          }
+        }
+      },
+      "blocks": [
+        {
+          "id": "hero-title",
+          "type": "heading",
+          "level": 1,
+          "text": "Wind at Alder Pass"
+        },
+        {
+          "id": "hero-figure",
+          "type": "figure",
+          "caption": "Flags at the ridge.",
+          "child": {
+            "id": "hero-figure-image",
+            "type": "image",
+            "src": "https://example.com/hero-figure-image.png",
+            "alt": "Three flags above a ridge"
+          }
+        }
+      ]
+    }
+  ]
+}
