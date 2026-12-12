@@ -43,6 +43,19 @@ defmodule Barkpark.PortableDoc.Patch.Seam1 do
 
   def findings(_section), do: [f("section", "", "a section is an object")]
 
+  @doc """
+  The findings `next` has that `before` did not (by code and path): what an
+  arrangement verb refuses, and a BPML push of an edited layout
+  (`Bpml.SectionLayout.check/2`). Every finding of `next` when `before` is nil.
+  """
+  @spec new_findings(term(), term()) :: [finding()]
+  def new_findings(before, next) do
+    seen = if is_nil(before), do: MapSet.new(), else: MapSet.new(findings(before), &key/1)
+    Enum.reject(findings(next), &MapSet.member?(seen, key(&1)))
+  end
+
+  defp key(%{code: code, path: path}), do: {code, path}
+
   defp ids(blocks) when is_list(blocks),
     do: for(%{"id" => id} <- blocks, into: MapSet.new(), do: id)
 
