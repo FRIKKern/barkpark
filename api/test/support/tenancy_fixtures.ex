@@ -272,6 +272,17 @@ defmodule Barkpark.TenancyFixtures do
   def vacate_default_seat! do
     held = Tenancy.get_default_workspace()
 
+    # audit(Default) BEFORE the Default row (`Barkpark.Audit.lock_chain!/1`).
+    # Two async tests that vacate the seat both update this row; one that had
+    # emitted first (holding the chain) waited on the other's row lock while
+    # that one waited for the chain to emit: 40P01 (#36749 shard 3). The row
+    # is read here, not from the process-wide cache, so the lock names the
+    # row this transaction is about to update.
+    seat_id =
+      Barkpark.Repo.one(from(w in Tenancy.Workspace, where: w.is_default == true, select: w.id))
+
+    if seat_id, do: Barkpark.Audit.lock_chain!(seat_id)
+
     {_n, _} =
       Barkpark.Repo.update_all(
         from(w in Tenancy.Workspace, where: w.is_default == true),

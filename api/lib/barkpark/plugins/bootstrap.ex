@@ -351,6 +351,11 @@ defmodule Barkpark.Plugins.Bootstrap do
       |> Map.drop(["workspace_id", "project_id", "dataset_id", "scope_source"])
       |> Map.put("dataset", dataset)
 
+    # The audit chain BEFORE the shared row, as `Content.upsert_schema/3` takes
+    # it before a scoped one. The nil key is the Default's (`Audit.lock_scope/1`);
+    # a pulled-slot skip reaches here without the upsert having taken it.
+    :ok = Barkpark.Audit.lock_chain!(nil)
+
     (shared_row(attrs["name"], dataset) || %SchemaDefinition{})
     |> SchemaDefinition.changeset(attrs)
     |> Repo.insert_or_update()
