@@ -1,3 +1,16 @@
+defmodule Barkpark.CoreBoundaryTest.HandWiredEndpoint do
+  @moduledoc false
+  # A fixture endpoint that writes Quiz's socket back in by hand, although
+  # Quiz declares it in `sockets/0`. Never started: only its compiled
+  # `__core_sockets__/0` is read.
+  use Phoenix.Endpoint, otp_app: :barkpark
+
+  socket "/socket", BarkparkWeb.UserSocket, websocket: true
+  socket "/quiz", BarkparkWeb.QuizSocket, websocket: true, longpoll: false
+
+  @before_compile BarkparkWeb.Endpoint.PluginSockets
+end
+
 defmodule Barkpark.CoreBoundaryTest do
   @moduledoc """
   Plugin test 3: core never calls a plugin by name (docs/contracts/product-era.md,
@@ -11,7 +24,9 @@ defmodule Barkpark.CoreBoundaryTest do
       `mix xref graph` to a file in a plugin's tree.
     * `route`: a router route reaches a plugin's module without the kill-switch
       stamp `plugin_routes/1` puts on the routes it emits, so it was wired by hand.
-    * `socket`: an endpoint socket whose module or path belongs to a plugin.
+    * `socket`: a socket written into `endpoint.ex` by hand whose module or
+      path belongs to a plugin, even one the plugin also declares in
+      `sockets/0`. Plugin sockets come only from that declaration.
 
   A row that is not in the baseline fails and names the edge. A baseline row
   that is no longer found fails too, so the list is pruned as edges are cut.
@@ -33,6 +48,7 @@ defmodule Barkpark.CoreBoundaryTest do
   use ExUnit.Case, async: false
 
   alias Barkpark.CoreBoundary
+  alias Barkpark.CoreBoundaryTest.HandWiredEndpoint
 
   @moduletag :core_boundary
 
@@ -191,16 +207,45 @@ defmodule Barkpark.CoreBoundaryTest do
              ]
     end
 
-    test "a socket the plugin declares in sockets/0 is no row" do
-      sockets = [
-        {"/quiz", QuizSocket, []},
-        {"/v1/plugins/pulse/socket", PulseSocket, []}
-      ]
+    test "a hand-written socket the plugin also declares is still a row, owned by that plugin" do
+      sockets = [{"/rt", QuizSocket, []}, {"/socket", UserSocket, []}]
+      declared = %{QuizSocket => "quiz"}
 
-      declared = MapSet.new([{"/quiz", QuizSocket}])
-      rows = CoreBoundary.socket_rows(sockets, ["quiz", "pulse"], fn _ -> nil end, declared)
+      rows = CoreBoundary.socket_rows(sockets, ["quiz"], fn _ -> nil end, declared)
 
-      assert Map.keys(rows) == [{"socket", "pulse", "/v1/plugins/pulse/socket"}]
+      assert rows == %{
+               {"socket", "quiz", "/rt"} => [
+                 "QuizSocket: plugin sockets are declared by the plugin; " <>
+                   "remove the hand-written line"
+               ]
+             }
+    end
+
+    test "a fixture endpoint with a declared plugin socket written back by hand is red" do
+      # The gap 2.2d's review found: Quiz declares /quiz, so the declared copy
+      # is skipped as already mounted, and only the hand-written line is left.
+      assert CoreBoundary.declared_sockets()[BarkparkWeb.QuizSocket] == "quiz"
+
+      assert Enum.map(HandWiredEndpoint.__core_sockets__(), &elem(&1, 0)) == ["/socket", "/quiz"]
+
+      rows = CoreBoundary.endpoint_socket_rows(HandWiredEndpoint)
+      assert Map.keys(rows) == [{"socket", "quiz", "/quiz"}]
+
+      assert {:error, [{"socket", "quiz", "/quiz"}] = new, []} =
+               CoreBoundary.compare(rows, MapSet.new())
+
+      assert failure_text(new, [], rows) =~
+               "BarkparkWeb.QuizSocket: plugin sockets are declared by the plugin; " <>
+                 "remove the hand-written line"
+    end
+
+    test "the real endpoint has no hand-written plugin socket" do
+      assert Enum.map(BarkparkWeb.Endpoint.__core_sockets__(), &elem(&1, 0)) == [
+               "/live",
+               "/socket"
+             ]
+
+      assert CoreBoundary.endpoint_socket_rows() == %{}
     end
 
     test "nothing to check fails instead of passing" do

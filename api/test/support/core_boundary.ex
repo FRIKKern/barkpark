@@ -230,18 +230,34 @@ defmodule Barkpark.CoreBoundary do
   defp route_target(%{metadata: %{phoenix_live_view: {mod, _, _, _}}}), do: mod
   defp route_target(%{plug: plug}), do: plug
 
+  @socket_fix "plugin sockets are declared by the plugin; remove the hand-written line"
+
   @doc """
-  Endpoint sockets whose module or path belongs to a plugin. A socket a plugin
-  declares in its own `sockets/0` (in `declared`, as `{path, module}`) is
-  mounted through that callback, not by hand, so it is no row.
+  Hand-written endpoint sockets (the endpoint's `__core_sockets__/0`) whose
+  module or path belongs to a plugin. A module belongs to a plugin when a
+  plugin's `sockets/0` declares it (`declared`, `%{module => plugin}`), when
+  it lives in a plugin's tree, or when its path names the plugin.
+
+  A declared socket gets no pass: written into the endpoint as well, the
+  hand-written line wins and the declared copy is skipped, so the socket
+  stays mounted with its plugin off.
   """
-  def socket_rows(sockets, names, mod_owner \\ &module_owner/1, declared \\ MapSet.new()) do
+  def socket_rows(sockets, names, mod_owner \\ &module_owner/1, declared \\ %{}) do
     for {path, mod, _opts} <- sockets,
-        not MapSet.member?(declared, {path, mod}),
-        owner = mod_owner.(mod) || path_owner(path, names),
+        owner = declared[mod] || mod_owner.(mod) || path_owner(path, names),
         into: %{} do
-      {{"socket", owner, path}, [inspect(mod)]}
+      {{"socket", owner, path}, ["#{inspect(mod)}: #{@socket_fix}"]}
     end
+  end
+
+  @doc "The socket rows of `endpoint`'s hand-written `socket/3` lines."
+  def endpoint_socket_rows(endpoint \\ BarkparkWeb.Endpoint) do
+    socket_rows(
+      endpoint.__core_sockets__(),
+      Enum.map(plugins(), & &1.name),
+      &module_owner/1,
+      declared_sockets()
+    )
   end
 
   @doc "Runs the live checks over the compiled tree. Returns `%{row => detail}`."
@@ -267,18 +283,28 @@ defmodule Barkpark.CoreBoundary do
     |> Map.merge(
       route_rows(BarkparkWeb.Router.__routes__(), spec_owners, names, &module_owner/1, private_of)
     )
-    |> Map.merge(
-      socket_rows(BarkparkWeb.Endpoint.__sockets__(), names, &module_owner/1, declared_sockets())
-    )
+    |> Map.merge(endpoint_socket_rows())
   end
 
-  @doc "Every `{path, socket}` a plugin's own `sockets/0` declares."
+  @doc """
+  Every socket module a registered plugin's own `sockets/0` declares, mapped
+  to that plugin: `%{BarkparkWeb.QuizSocket => "quiz"}`.
+  """
   def declared_sockets do
-    for %{module: mod} <- plugins(),
+    for %{name: name, module: mod} <- plugins(),
         Code.ensure_loaded?(mod) and function_exported?(mod, :sockets, 0),
-        {path, socket, _opts} <- mod.sockets(),
-        into: MapSet.new(),
-        do: {path, socket}
+        {_path, socket, _opts} <- safe_sockets(mod),
+        into: %{},
+        do: {socket, name}
+  end
+
+  defp safe_sockets(mod) do
+    case mod.sockets() do
+      list when is_list(list) -> Enum.filter(list, &match?({_, _, _}, &1))
+      _ -> []
+    end
+  rescue
+    _ -> []
   end
 
   defp edge_text({a, b, label}), do: "#{a} -> #{b} (#{label})"
