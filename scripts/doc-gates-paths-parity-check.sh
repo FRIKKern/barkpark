@@ -154,7 +154,7 @@ set -euo pipefail
 
 SELF="doc-gates-paths-parity-check"
 REPO_ROOT="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
-DEFAULT_TARGET="$REPO_ROOT/.github/workflows/doc-gates.yml"
+DEFAULT_TARGET="$REPO_ROOT/.github/workflows/doc-gates.yml"  # fold-proof: absence-probe (its ABSENCE selects fold_check)
 # THE FOLD (PR F). doc-gates.yml is now the Doc part of advisory-gates.yml and
 # its two twin lists became ONE file, .github/ci-paths/doc.txt, which the host's
 # Dispatch job reads for push AND pull_request alike. The drift this guard was

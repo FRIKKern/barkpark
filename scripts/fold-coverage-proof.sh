@@ -87,7 +87,13 @@ readers_guard() { # <root>
   while IFS= read -r line; do
     [ -n "$line" ] || continue
     f="${line%%:*}"
-    grep -qxF -- "$f" <<<"$allow" && continue
+    # A line that reads the LIVE tree ($ROOT/$REPO_ROOT/$GITHUB_WORKSPACE +
+    # a folded path) is a reader even inside an allowlisted fixture file.
+    # The one sanctioned live read is an ABSENCE probe, marked on its own line.
+    grep -qF 'fold-proof: absence-probe' <<<"$line" && continue
+    if ! grep -qE '\$\{?(ROOT|REPO_ROOT|GITHUB_WORKSPACE)\}?/\.github/workflows/(compose-smoke|go-tests|doc-gates)\.yml' <<<"$line"; then
+      grep -qxF -- "$f" <<<"$allow" && continue
+    fi
     echo "FAIL readers: $line"
     n=$((n + 1))
   done <<<"$hits"
@@ -160,12 +166,17 @@ mutant "an empty host" 's = "name: advisory-gates\non:\n  push:\njobs: {}\n"' "$
 
 # readers guard: a planted reader of a folded file must red; the clean twin must not.
 mkdir -p "$TMP/rg/scripts" && git -C "$TMP/rg" init -q
-printf 'WF="$ROOT/.github/workflows/go-tests.yml"\n' >"$TMP/rg/scripts/planted.sh"
+folded=go-tests; printf 'WF="$ROOT/.github/workflows/%s.yml"\n' "$folded" >"$TMP/rg/scripts/planted.sh"
 printf '# .github/workflows/go-tests.yml in a comment is history, not a reader\n' >"$TMP/rg/scripts/clean.sh"
 git -C "$TMP/rg" add -A >/dev/null 2>&1
 if readers_guard "$TMP/rg" >"$TMP/out" 2>&1; then echo "FAIL [readers guard] a planted reader stayed green"; fail=$((fail+1))
 else echo "ok   [readers guard] red — $(grep -m1 '^FAIL' "$TMP/out" | cut -c1-120)"; pass=$((pass+1)); fi
-rm -f "$TMP/rg/scripts/planted.sh"; git -C "$TMP/rg" add -A >/dev/null 2>&1
+rm -f "$TMP/rg/scripts/planted.sh"
+mkdir -p "$TMP/rg/scripts" && folded=doc-gates; printf 'X="$ROOT/.github/workflows/%s.yml"\n' "$folded" >"$TMP/rg/scripts/main-red-breaker.test.sh"
+git -C "$TMP/rg" add -A >/dev/null 2>&1
+if readers_guard "$TMP/rg" >"$TMP/out" 2>&1; then echo "FAIL [readers guard] a LIVE read inside an allowlisted file stayed green"; fail=$((fail+1))
+else echo "ok   [readers guard] a live read inside an allowlisted file reds"; pass=$((pass+1)); fi
+rm -f "$TMP/rg/scripts/main-red-breaker.test.sh"; git -C "$TMP/rg" add -A >/dev/null 2>&1
 if readers_guard "$TMP/rg" >"$TMP/out" 2>&1; then echo "ok   [readers guard] the comment-only twin is green"; pass=$((pass+1))
 else echo "FAIL [readers guard] a comment-only mention went red"; fail=$((fail+1)); fi
 

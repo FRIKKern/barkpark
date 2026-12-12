@@ -2321,6 +2321,7 @@ jobs:
               echo "go=true" >> "$GITHUB_OUTPUT"
               exit 0
             fi
+            base="$before"  # the shared tail below names its diff base as ${base}
             echo "diff base: ${before} (two-dot against ${sha}, the push)"
             changed="$(git -c core.quotepath=false diff -z --name-only --no-renames "${before}..${sha}" | tr '\0' '\n')"
           else

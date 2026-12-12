@@ -1385,7 +1385,7 @@ has "$out" "js/packages/theme/tests/sheet.test.mjs (" "28a) and names the file i
 #      The REAL #33814 shape: design/ is no package, but the step NAMES the
 #      test file outright, so a diff to that file is strong evidence.
 if python3 -c 'import yaml' 2>/dev/null && [ -f "$ROOT/design/theme-emit.test.mjs" ]; then
-  out="$(DG_WS_OVERRIDE="$ROOT" DG_WF_OVERRIDE="$ROOT/.github/workflows/doc-gates.yml" STEP_NAMES_OVERRIDE='{"s2":"Code-comment citation guard (fails this job)","s3":"Design-token drift gate (fails this job)"}' \
+  out="$(DG_WS_OVERRIDE="$ROOT" DG_WF_OVERRIDE="$ROOT/.github/workflows/advisory-gates.yml" STEP_NAMES_OVERRIDE='{"s2":"Code-comment citation guard (fails this job)","s3":"Design-token drift gate (fails this job)"}' \
         arun behind "$out_s3" "$main_red_design" "" "$(dg_files design/theme-emit.test.mjs)")"
   has "$out" "the step names design/theme-emit.test.mjs outright" "28a) real doc-gates.yml: the named test file is strong evidence"
   has "$out" "RC=1" "28a) real doc-gates.yml: rc 1"; not_stale "$out" "28a) real doc-gates.yml"
@@ -1504,7 +1504,7 @@ has "$out" "STEP-PATHS-UNREADABLE" "28h) the capture wrapper alone is not a read
 has "$out" "RC=1" "28h) pathless step: rc 1"; not_stale "$out" "28h) pathless step"
 #      And against the REAL doc-gates.yml: 'Doc byte budgets' on a docs-only diff.
 if python3 -c 'import yaml' 2>/dev/null; then
-  out="$(DG_WS_OVERRIDE="$ROOT" DG_WF_OVERRIDE="$ROOT/.github/workflows/doc-gates.yml" arun behind "$out_s1" "$main_red_s2" "" "$(dg_files docs/setup/TASK-SYSTEM.md)")"
+  out="$(DG_WS_OVERRIDE="$ROOT" DG_WF_OVERRIDE="$ROOT/.github/workflows/advisory-gates.yml" arun behind "$out_s1" "$main_red_s2" "" "$(dg_files docs/setup/TASK-SYSTEM.md)")"
   has "$out" "RC=1" "28h) the REAL doc-gates.yml 'Doc byte budgets' + a docs-only diff is not forgiven"; not_stale "$out" "28h) real workflow"
 else bad "28h) PyYAML missing — the step-path reader cannot run here"; fi
 
@@ -2072,13 +2072,13 @@ cs_block() { # $1 step id ("" = untagged, an older capture), then the raw red li
   printf '##[breaker-block]end\n'
 }
 cs_writer() { # $1 outcomes, $2 main capture file, $3 out log -> main's push-run Decide output as runner log lines
-  ( export PATH="$TMP/bin:$PATH" STEP_OUTCOMES="$1" STEP_NAMES="$CS_NAMES" JOB_NAME="$CS_JOB" WORKFLOW_FILE=compose-smoke.yml \
+  ( export PATH="$TMP/bin:$PATH" STEP_OUTCOMES="$1" STEP_NAMES="$CS_NAMES" JOB_NAME="$CS_JOB" WORKFLOW_FILE=advisory-gates.yml \
       GITHUB_EVENT_NAME=push GITHUB_REPOSITORY=o/r GITHUB_TOKEN=t GITHUB_STEP_SUMMARY="$TMP/summary.md" BREAKER_ERROR_LOG="$2"
     bash "$SUBJECT" > "$3.raw" 2>&1 )
   awk '{ print "2026-12-11T09:31:44.1234567Z " $0 }' "$3.raw" > "$3"
 }
 cs_reader() { # $1 outcomes, $2 OUR capture, $3 main log, [$4 WORKFLOW_FILE] -> output + RC
-  ( export PATH="$TMP/bin:$PATH" STEP_OUTCOMES="$1" STEP_NAMES="$CS_NAMES" JOB_NAME="$CS_JOB" WORKFLOW_FILE="${4:-compose-smoke.yml}" \
+  ( export PATH="$TMP/bin:$PATH" STEP_OUTCOMES="$1" STEP_NAMES="$CS_NAMES" JOB_NAME="$CS_JOB" WORKFLOW_FILE="${4:-advisory-gates.yml}" \
       GITHUB_EVENT_NAME=pull_request GITHUB_REPOSITORY=o/r GITHUB_TOKEN=t GITHUB_STEP_SUMMARY="$TMP/summary.md" \
       MAIN_RED_BREAKER_FIXTURE="$cs_jobs" MAIN_RED_BREAKER_LOG_FIXTURE="$3" BREAKER_ERROR_LOG="$2"
     bash "$SUBJECT" 2>&1; echo "RC=$?" )
@@ -2204,7 +2204,7 @@ has "$out" "OWNERSHIP-UNDETERMINED" "29e) main's red had no error-shaped line =>
 # 29f. THE OPT-IN IS NOT A KILL SWITCH: an env value of 0 does not turn strict
 #      off for a listed workflow; 1 turns it on for an unlisted one.
 out="$( MAIN_RED_BREAKER_SIGNATURE_STRICT=0 cs_reader "$cs_s3" "$TMP/cs-absent-capture.txt" "$cs_main_log")"
-has "$out" "SIGNATURE-STRICT" "29f) MAIN_RED_BREAKER_SIGNATURE_STRICT=0 does not weaken compose-smoke.yml"
+has "$out" "SIGNATURE-STRICT" "29f) MAIN_RED_BREAKER_SIGNATURE_STRICT=0 does not weaken (advisory-gates.yml, Compose smoke)"
 out="$( MAIN_RED_BREAKER_SIGNATURE_STRICT=1 cs_reader "$cs_s3" "$cs_our_match" "$cs_main_log" other.yml)"
 has "$out" "matched PER STEP (strict)" "29f) =1 opts another workflow in"
 

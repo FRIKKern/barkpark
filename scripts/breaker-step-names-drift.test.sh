@@ -322,7 +322,7 @@ assert s != old, 'anchor drifted: the s1 step name is not in the expected form'"
 # reason to drop the file from the checked set.
 mutate "5) the Decide exec line dropped while STEP_NAMES stays" \
   "old = s
-s = s.replace('        run: bash \"\$GITHUB_WORKSPACE/scripts/main-red-breaker.sh\"', '        run: true', 1)
+s = s.replace('        run: bash \"\$GITHUB_WORKSPACE/scripts/main-red-breaker.sh\"', '        run: true')  # every one: the drift check is per FILE, and advisory-gates.yml (PR F) wires two Decide steps
 assert s != old, 'anchor drifted: the Decide exec line is not in the expected form'" \
   "carries a STEP_NAMES env key but has NO Decide step"
 

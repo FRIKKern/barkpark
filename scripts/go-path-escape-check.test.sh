@@ -271,7 +271,10 @@ import sys, re, yaml
 wf = yaml.safe_load(open(sys.argv[1]))
 # Any job: the dispatcher was the `changes` job until the CI fold
 # (task-71872f03e2739f61) and is now a step of the one `go-gate` job.
-step = [s for j in wf["jobs"].values() for s in (j.get("steps") or [])
+# Since the fold (PR F) the host also carries Compose's dispatcher, whose step
+# id is `sets` too: read the go-gate job when the file has one.
+jobs = [wf["jobs"]["go-gate"]] if "go-gate" in wf["jobs"] else list(wf["jobs"].values())
+step = [s for j in jobs for s in (j.get("steps") or [])
         if s.get("id") == "sets"]
 if len(step) != 1:
     sys.exit("expected exactly 1 step with id 'sets', found %d" % len(step))

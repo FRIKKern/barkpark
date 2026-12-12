@@ -73,7 +73,7 @@ LITERALS = [
 # ends by sha256 so dropping a sentinel or a fail-closed arm reds (REVIEW-v2 6a);
 # go-path-escape-check.test.sh case 6 runs the new body (arms A-C, NL, P1-P5).
 GO_SETS_OLD = "5e0c407f58ba974f73ccb57a40d3fe6ab338f600c8e29d624753d036f43c827a"
-GO_SETS_NEW = "910778eb2a4ba63716b67694aab98b7d57c9fd4d73b94f36e5f30372e4c68dbf"
+GO_SETS_NEW = "d979a0af93b4a3c92bf49990b4b734647cf129c7a3c08a9477eec397909b4203"
 STEP_KEYS = ["name", "id", "if", "env", "shell", "working-directory", "continue-on-error",
              "timeout-minutes", "run", "uses", "with"]
 JOB_KEYS = ["name", "runs-on", "outputs", "strategy", "env", "defaults", "container",
