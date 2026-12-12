@@ -378,7 +378,8 @@ defmodule Barkpark.ChatHosts do
       session_id: command.session_id,
       provider: command.provider,
       command_key: key,
-      expires_at: DateTime.add(now, Keyword.get(opts, :lease_ttl, @lease_ttl))
+      expires_at: DateTime.add(now, Keyword.get(opts, :lease_ttl, @lease_ttl)),
+      api_token_id: Keyword.get(opts, :api_token_id)
     }
 
     attrs = Map.merge(attrs, RefusedAnswer.answer_link(command))

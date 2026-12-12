@@ -24,7 +24,7 @@
 {"id":"b3","type":"heading","level":2,"text":"Code anchors"},
 {"id":"b4","type":"list","ordered":false,"items":[
 [{"type":"text","value":"internal/manifest/url.go","marks":["code"]},{"type":"text","value":" — scoped_prefix hint"}],
-[{"type":"text","value":"api/lib/barkpark_web/router.ex","marks":["code"]},{"type":"text","value":" — "},{"type":"text","value":"scope \"/v1/paperflow\"","marks":["code"]}],
+[{"type":"text","value":"api/lib/barkpark/plugins/bulldocs.ex","marks":["code"]},{"type":"text","value":" — "},{"type":"text","value":"paperflow_alias_routes/0","marks":["code"]}],
 [{"type":"text","value":"api/lib/barkpark/search/intelligence.ex","marks":["code"]},{"type":"text","value":" — "},{"type":"text","value":"@retention_days","marks":["code"]}]
 ]}
 ],"related":[]}

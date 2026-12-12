@@ -1,7 +1,7 @@
 <!-- doc-tier: human | canonical-for: self-host-guide | budget: 2800tok -->
 # Set up a Barkpark instance for Pensum
 
-This guide goes from an Azure subscription to Pensum sign-in. Backups, moves and key rotation are in [SELF-HOST-OPERATIONS.md](SELF-HOST-OPERATIONS.md).
+This guide goes from an Azure subscription to Pensum sign-in. On any other Linux server, use the [generic guide](SELF-HOST-VPS.md). Backups, moves and key rotation are in [SELF-HOST-OPERATIONS.md](SELF-HOST-OPERATIONS.md).
 
 | Path | What runs | Where the settings live |
 |---|---|---|

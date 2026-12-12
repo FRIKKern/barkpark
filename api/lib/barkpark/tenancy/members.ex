@@ -188,6 +188,14 @@ defmodule Barkpark.Tenancy.Members do
   through the workspace's organization (`bind_sso_grants/2`). The user can
   still accept it by hand.
 
+  `keep_password: true` seats an UNCONFIRMED account without the reclaim: a
+  platform operator vouches for the address, so it is confirmed and keeps
+  its password and sessions (`{:ok, {:kept_password, row}}`). It keeps
+  whatever credentials the account holds (passkeys, tokens, second factor),
+  so it is safe only when the operator knows the person seated set them. The
+  caller must have checked that the actor is an operator. It changes nothing
+  for a confirmed or new account.
+
   `consented: true` seats a confirmed account at once even with an `actor:`:
   the user asked for the seat (an approved access request,
   `Tenancy.AccessRequests.approve/4`). The role ceiling still applies.
@@ -199,6 +207,7 @@ defmodule Barkpark.Tenancy.Members do
   @spec add_user_member(binary(), String.t(), String.t(), keyword()) ::
           {:ok, member_row()}
           | {:ok, {:reclaimed, member_row()}}
+          | {:ok, {:kept_password, member_row()}}
           | {:ok, {:invited, invitation_row()}}
           | {:error, atom() | Ecto.Changeset.t()}
   def add_user_member(workspace_id, email, role, opts \\ [])
@@ -210,7 +219,7 @@ defmodule Barkpark.Tenancy.Members do
          nil <- TenancyAuth.membership(user.id, workspace_id, :user) do
       if invite?(existing, opts),
         do: invite(workspace_id, user, email, role, opts),
-        else: seat_now(workspace_id, user, email, role)
+        else: seat_now(workspace_id, user, email, role, opts)
     else
       {:error, reason} -> {:error, reason}
       %Membership{} -> {:error, :already_member}
@@ -232,10 +241,36 @@ defmodule Barkpark.Tenancy.Members do
 
   defp invite?(_existing, _opts), do: false
 
+  # `keep_password: true` on an UNCONFIRMED account: a platform operator
+  # vouches for the address (`Accounts.confirm_account_by_operator/2`, the
+  # act `mix barkpark.user.confirm` performs), so it is confirmed, not
+  # reclaimed, and its password and sessions stay. The door checks that the
+  # caller may say so; confirm and seat commit together. Answers
+  # `{:kept_password, row}`.
+  defp seat_now(workspace_id, %User{confirmed_at: nil} = user, email, role, opts) do
+    if opts[:keep_password] == true,
+      do: seat_vouched(workspace_id, user, email, role, opts[:actor]),
+      else: seat_reclaimed(workspace_id, user, email, role)
+  end
+
+  defp seat_now(workspace_id, user, email, role, _opts),
+    do: seat_reclaimed(workspace_id, user, email, role)
+
+  defp seat_vouched(workspace_id, user, email, role, actor) do
+    Repo.transaction(fn ->
+      confirmed = Accounts.confirm_account_by_operator(user, actor)
+
+      case TenancyAuth.create_membership(workspace_id, confirmed.id, role, "user") do
+        {:ok, membership} -> {:kept_password, decorate(membership, %{user.id => email}, %{})}
+        {:error, reason} -> Repo.rollback(reason)
+      end
+    end)
+  end
+
   # An unconfirmed account answers `{:reclaimed, row}` so the door can tell
   # the admin that the account's password and sessions are gone. A confirmed
   # or JIT-created account answers the bare row.
-  defp seat_now(workspace_id, user, email, role) do
+  defp seat_reclaimed(workspace_id, user, email, role) do
     with {:ok, reclaimed} <- Accounts.Privacy.reclaim_unconfirmed(user),
          {:ok, membership} <-
            TenancyAuth.create_membership(workspace_id, reclaimed.id, role, "user") do

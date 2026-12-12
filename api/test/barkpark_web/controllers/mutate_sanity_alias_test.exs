@@ -34,7 +34,13 @@ defmodule BarkparkWeb.MutateSanityAliasTest do
         scope
       )
 
-    {:ok, slug: ws.slug, ws_id: ws.id, scope: scope, writer: token!(ws.id, ["read", "write"])}
+    # The Sanity route writes the published id, so the writer holds `publish`
+    # (gh-36046); a `write`-only token is draft-only.
+    {:ok,
+     slug: ws.slug,
+     ws_id: ws.id,
+     scope: scope,
+     writer: token!(ws.id, ["read", "write", "publish"])}
   end
 
   defp token!(ws_id, perms, role \\ nil) do

@@ -488,6 +488,7 @@ func TestExitForCode(t *testing.T) {
 	cases := map[string]int{
 		"not_found":           exitNotFound,
 		"share_expired":       exitNotFound,
+		"pairing_expired":     exitNotFound, // 410, a used or expired app pairing
 		"unauthorized":        exitAuth,
 		"forbidden":           exitAuth,
 		"cors_forbidden":      exitAuth,

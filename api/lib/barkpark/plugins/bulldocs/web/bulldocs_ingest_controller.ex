@@ -123,7 +123,8 @@ defmodule BarkparkWeb.BulldocsIngestController do
   @max_render_html_bytes 16 * 1024 * 1024
   @renderer_errors [ArgumentError, BadMapError, Protocol.UndefinedError]
 
-  # The SIX DocPatchOp discriminators (mirrors Barkpark.PortableDoc.Patch).
+  # The eleven DocPatchOp discriminators (mirrors Barkpark.PortableDoc.Patch): the
+  # six block-list ops, then the five seam 2 verbs, which reach the paper the same way.
   #
   # PDS-D458: `move-block` was absent here while `Patch.apply_to_blocks/2`
   # implemented it, `Patch`'s moduledoc documented it, `BlockOps
@@ -134,7 +135,8 @@ defmodule BarkparkWeb.BulldocsIngestController do
   # un-updated allowlist. (`Papers.Proposals`' `@insert_op_kinds` stays the
   # narrower `append-block`/`insert-after` pair: that one IS a real rule —
   # proposals may never touch an existing block — and it is not drift.)
-  @op_kinds ~w(append-block insert-after patch-block replace-block remove-block move-block)
+  @op_kinds ~w(append-block insert-after patch-block replace-block remove-block move-block) ++
+              ~w(place relate unrelate pin-frame turn-into)
 
   # Learn-pointer advisory for the legacy body_html leg (authoring-excellence
   # ae-ingest-learn-pointer). The errors-as-instructions pattern teaches what
@@ -2051,7 +2053,7 @@ defmodule BarkparkWeb.BulldocsIngestController do
     })
   end
 
-  # A minimally well-formed op: a map whose "op" is one of the five kinds.
+  # A minimally well-formed op: a map whose "op" is one of the @op_kinds.
   # Patch.apply_patch/2 does the deeper structural validation (required keys
   # per kind, id resolution); a shape failure there surfaces as a 422 above.
   defp valid_op_shape?(%{"op" => kind}) when kind in @op_kinds, do: true
