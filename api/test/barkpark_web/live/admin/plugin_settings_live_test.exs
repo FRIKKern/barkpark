@@ -355,6 +355,127 @@ defmodule BarkparkWeb.Admin.PluginSettingsLiveTest do
     end
   end
 
+  # No page loads phoenix_html.js, so a `data-confirm` never asked: Clear wiped
+  # a stored credential on one click. The confirm is on the server now.
+  describe "clear asks first" do
+    @stored %{
+      "api_base" => "https://api.bokbasen.io",
+      "oauth_token_url" => "https://login.bokbasen.io/oauth2/token",
+      "client_id" => "id-1",
+      "client_secret" => "keep-me",
+      "client_role" => "publisher"
+    }
+    @path "/w/default/p/default/d/production/studio/_plugins/onixedit/settings"
+    @field "bokbasen.client_secret"
+
+    setup %{conn: conn} do
+      {:ok, _} = Settings.put(@row_name, @stored)
+      conn = init_test_session(conn, %{"api_token" => @admin_token})
+      {:ok, view, _html} = live(conn, @path)
+      {:ok, view: view}
+    end
+
+    defp ask_clear(view) do
+      view |> element(~s|button[data-test-action="clear-#{@field}"]|) |> render_click()
+    end
+
+    @tag :requires_plugins
+    test "the first click only asks; the value stays", %{view: view} do
+      refute has_element?(view, ~s|[data-test-id="confirm-clear-#{@field}"]|)
+      html = ask_clear(view)
+
+      assert html =~ "Clear stored value for"
+
+      # Touch: the confirm's buttons are 44 px on a coarse pointer.
+      assert has_element?(view, ~s|[data-test-id="confirm-clear-#{@field}"].bp-touch-confirm|)
+
+      assert view |> element(~s|[data-test-id="confirm-clear-#{@field}"]|) |> render() =~
+               ~r/@media \(pointer: coarse\) \{ \.bp-touch-confirm button \{ min-width: 44px; min-height: 44px; \} \}/
+
+      assert has_element?(view, ~s|button[data-test-action="confirm-clear-#{@field}"]|)
+      assert has_element?(view, ~s|button[data-test-action="cancel-clear-#{@field}"]|)
+      refute has_element?(view, ~s|button[data-test-action="clear-#{@field}"]|)
+      assert Settings.get(@row_name) == {:ok, @stored}
+    end
+
+    @tag :requires_plugins
+    test "Cancel and Escape keep the value and put the button back", %{view: view} do
+      ask_clear(view)
+      view |> element(~s|button[data-test-action="cancel-clear-#{@field}"]|) |> render_click()
+
+      refute has_element?(view, ~s|[data-test-id="confirm-clear-#{@field}"]|)
+      assert has_element?(view, ~s|button[data-test-action="clear-#{@field}"]|)
+
+      ask_clear(view)
+
+      assert has_element?(
+               view,
+               ~s|[data-test-id="confirm-clear-#{@field}"][phx-window-keydown="ask_cancel"][phx-key="Escape"]|
+             )
+
+      render_keydown(view, "ask_cancel", %{"key" => "Escape"})
+      refute has_element?(view, ~s|[data-test-id="confirm-clear-#{@field}"]|)
+      assert Settings.get(@row_name) == {:ok, @stored}
+    end
+
+    @tag :requires_plugins
+    test "the confirm clears that one value", %{view: view} do
+      ask_clear(view)
+      view |> element(~s|button[data-test-action="confirm-clear-#{@field}"]|) |> render_click()
+
+      assert {:ok, left} = Settings.get(@row_name)
+      refute Map.has_key?(left, "client_secret")
+      assert left["client_id"] == "id-1"
+      refute has_element?(view, ~s|[data-test-id="confirm-clear-#{@field}"]|)
+    end
+
+    @tag :requires_plugins
+    test "a lone clear event, or one for another field, clears nothing", %{view: view} do
+      render_click(view, "clear", %{"name" => @field})
+      assert Settings.get(@row_name) == {:ok, @stored}
+
+      ask_clear(view)
+      render_click(view, "clear", %{"name" => "bokbasen.client_id"})
+      assert Settings.get(@row_name) == {:ok, @stored}
+    end
+
+    # Nothing pending holds `nil`; a forged null name must not match it.
+    @tag :requires_plugins
+    test "a forged clear or ask with a null name does nothing", %{view: view} do
+      render_click(view, "clear", %{"name" => nil})
+      render_click(view, "ask_clear", %{"name" => nil})
+      render_click(view, "clear", %{"name" => nil})
+
+      assert Process.alive?(view.pid)
+      refute has_element?(view, ~s|[role="group"][aria-label="Clear"]|)
+      assert Settings.get(@row_name) == {:ok, @stored}
+    end
+
+    @tag :requires_plugins
+    test "without the operator tier, neither the ask nor the confirm goes through",
+         %{view: view} do
+      ask_clear(view)
+
+      previous = Application.get_env(:barkpark, :operator_token_ids)
+      Application.put_env(:barkpark, :operator_token_ids, [Ecto.UUID.generate()])
+
+      on_exit(fn ->
+        if previous,
+          do: Application.put_env(:barkpark, :operator_token_ids, previous),
+          else: Application.delete_env(:barkpark, :operator_token_ids)
+      end)
+
+      html = render_click(view, "clear", %{"name" => @field})
+      assert html =~ "requires the platform operator"
+      assert Settings.get(@row_name) == {:ok, @stored}
+
+      render_click(view, "ask_cancel", %{})
+      render_click(view, "ask_clear", %{"name" => @field})
+      refute has_element?(view, ~s|[data-test-id="confirm-clear-#{@field}"]|)
+      assert Settings.get(@row_name) == {:ok, @stored}
+    end
+  end
+
   describe "validation" do
     # Plugins-off: the onixedit plugin registered (its bokbasen settings_schema is the fixture)
     @tag :requires_plugins
