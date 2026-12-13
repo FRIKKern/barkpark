@@ -24,7 +24,7 @@
   // red design/check.mjs Part A. Regenerate: node design/emit.mjs --write.
   var BP_THEMES = [
     /* BEGIN GENERATED: bp-theme ids (design/themes/*.json via design/emit.mjs — node design/emit.mjs --write; do not hand-edit) */
-    "evergreen", "charple", "ember", "fjord", "iris"
+    "evergreen", "charple", "ember", "fjord", "iris", "neutral"
     /* END GENERATED: bp-theme ids */
   ];
 
@@ -31892,7 +31892,7 @@
       themeLabelText: themeLabelText, themeToggleAria: themeToggleAria,
       // Theme IDENTITY picker (D36): normalize (unknown → evergreen) + the DOM
       // stamp (returns the applied id). The known-theme list is pinned too.
-      normalizeBpTheme: normalizeBpTheme, applyBpTheme: applyBpTheme,
+      normalizeBpTheme: normalizeBpTheme, applyBpTheme: applyBpTheme, initBpTheme: initBpTheme, selectBpTheme: selectBpTheme,
       bpThemes: BP_THEMES.slice(),
       // C3 provisioning timeline: the one fold + its three presentations + the
       // fake-DOM mount seam (the wiring smoke drives mountInstanceTimeline).

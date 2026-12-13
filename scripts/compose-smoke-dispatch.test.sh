@@ -28,7 +28,7 @@ set -uo pipefail
 
 HERE="$(cd "$(dirname "$0")" && pwd)"
 ROOT="$(cd "$HERE/.." && pwd)"
-WF="${COMPOSE_SMOKE_WF:-$ROOT/.github/workflows/compose-smoke.yml}"
+WF="${COMPOSE_SMOKE_WF:-$ROOT/.github/workflows/lane-gates.yml}"  # Compose smoke's host since PR F
 CENSUS="${COMPOSE_SMOKE_CENSUS:-$ROOT/scripts/env-census.py}"
 
 pass=0; fail=0
@@ -68,6 +68,13 @@ check "scripts/env-census.py triggers"         true  "$(dispatch 'scripts/env-ce
 # VERSION is a BUILD INPUT (api/Dockerfile COPYs it; Barkpark.BuildInfo reads it
 # at compile time), so a PR that edits only it must still run this gate.
 check "VERSION triggers"                       true  "$(dispatch 'VERSION')"
+# The scripts s5 and s7 run (CA06): a PR that edits only one of them must
+# still reach this gate. The near-miss names prove the match is exact.
+check "scripts/self-host-guide-timed.sh triggers"        true  "$(dispatch 'scripts/self-host-guide-timed.sh')"
+check "scripts/studio-guide-screenshot.mjs triggers"     true  "$(dispatch 'scripts/studio-guide-screenshot.mjs')"
+check "scripts/studio-guide-screenshot.test.mjs triggers" true "$(dispatch 'scripts/studio-guide-screenshot.test.mjs')"
+check "scripts/studio-guide-screenshot-old.mjs does NOT" false "$(dispatch 'scripts/studio-guide-screenshot-old.mjs')"
+check "x/scripts/self-host-guide-timed.sh does NOT (anchored)" false "$(dispatch 'x/scripts/self-host-guide-timed.sh')"
 
 echo ""
 echo "== 2. the cloud root — THE DEFECT. Every one of these is a file the =="
@@ -119,7 +126,12 @@ check "PR: api/mix.lock builds the image"            true  "$(pr_dispatch 'api/m
 check "PR: docker-compose.yml builds the image"      true  "$(pr_dispatch 'docker-compose.yml')"
 check "PR: VERSION builds the image"                 true  "$(pr_dispatch 'VERSION')"
 check "PR: cloud/config/runtime.exs builds the image" true "$(pr_dispatch 'cloud/config/runtime.exs')"
-check "PR: the workflow itself builds the image"     true  "$(pr_dispatch '.github/workflows/compose-smoke.yml')"
+check "PR: the workflow itself builds the image"     true  "$(pr_dispatch '.github/workflows/lane-gates.yml')"
+# s5 and s7 run these; they are the gate's own scripts, so a PR that edits
+# only them builds the stack and runs both steps (CA06).
+check "PR: scripts/self-host-guide-timed.sh builds the image"        true "$(pr_dispatch 'scripts/self-host-guide-timed.sh')"
+check "PR: scripts/studio-guide-screenshot.mjs builds the image"     true "$(pr_dispatch 'scripts/studio-guide-screenshot.mjs')"
+check "PR: scripts/studio-guide-screenshot.test.mjs builds the image" true "$(pr_dispatch 'scripts/studio-guide-screenshot.test.mjs')"
 check "PR: api/lib/barkpark/accounts.ex does NOT"    false "$(pr_dispatch 'api/lib/barkpark/accounts.ex')"
 check "PR: cloud/lib/barkpark_cloud/github.ex does NOT" false "$(pr_dispatch 'cloud/lib/barkpark_cloud/github.ex')"
 check "PR: x/api/Dockerfile does NOT (anchored)"     false "$(pr_dispatch 'x/api/Dockerfile')"

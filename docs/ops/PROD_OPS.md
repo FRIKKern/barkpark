@@ -19,20 +19,20 @@ Pipeline, routing and slot flips: `deploy/README.md`. Golden Rules 2/3/6 apply.
 
 **The toolchain pin is a production change.** A box's asdf reads repo-root
 `.tool-versions` from `/opt/barkpark`, so editing it moves prod — never in a PR
-touching anything else. CI tests the exact runtime each prod host runs: api
+with other changes. CI tests the exact runtime each prod host runs: api
 jobs read `.tool-versions`, `cloud.yml` reads `deploy/image.tool-versions` (the
 control-plane and published images' FROM tag). `scripts/toolchain-owners.tsv`
 maps each file to its consumers; `scripts/toolchain-drift-check.sh` reds on any
-other version on a line that names the tool. It does not see one on a line
-naming no tool (a bare `V=26.2`): it is the early warning, and the wall that
-holds is task-1c24786728762c92, which asserts what runs.
+other version on a line that names the tool. It misses one on a line naming
+no tool (a bare `V=26.2`), so it is the early warning; the wall is
+task-1c24786728762c92, which asserts what runs.
 
 ## The postcheck rule
 
-A misbooted or stopped node looks identical to a healthy one from outside —
-systemd returned, SSH closed, nothing surfaced. So any workflow touching
-`systemctl barkpark` on prod **must** end with `api/scripts/prod-postcheck.sh`,
-which probes the public HTTP surface.
+A misbooted or stopped node looks healthy from outside — systemd returned,
+SSH closed, nothing surfaced. Any workflow touching `systemctl barkpark` on
+prod **must** end with `api/scripts/prod-postcheck.sh`, which probes the public
+HTTP surface.
 
 - **Atomic transitions:** prefer `systemctl restart` to stop-then-start
   (document a deliberate stop), and a Makefile target to ad-hoc `systemctl`.
@@ -64,14 +64,19 @@ BOX, in `/opt/barkpark`:
 ```bash
 slot=$(systemctl is-active --quiet barkpark-slot@green && echo green || echo blue)
 set -a; . ./.env; . ./.slots/$slot.env; set +a  # unit env; sets MIX_BUILD_ROOT
-cd api && MIX_ENV=prod nice -n 19 mix barkpark.edges.backfill  # dry run
+cd api && MIX_ENV=prod nice -n 19 mix barkpark.edges.backfill  # dry run; --apply writes
 ```
 
 `MIX_BUILD_ROOT` must be the ACTIVE slot's warm root with the checkout at its
 sha, or mix recompiles under the serving BEAM; `nice` — that boot took the
 2-core box from load 1.9 to 6.3. No `.slots/`: `. ./.env` alone, default
-`_build`. Bare = dry run, `--apply` writes. `mix barkpark.token_seat --token
-<id> --workspace <slug>` seats an existing API token where it lost a seat.
+`_build`. `mix barkpark.token_seat --token <id> --workspace <slug>` re-seats
+an API token that lost a seat.
+
+`api/start.sh`'s one-shot arms (`agent-health-token`, `admin-token`,
+`rotate-public-read`, `mix`) load the active slot's env if `MIX_BUILD_ROOT` is
+unset, and refuse a slot not built from HEAD (`REFUSED: slot build is not at
+HEAD; self-update first`). Add `nice` yourself.
 
 ## Prod migrations
 

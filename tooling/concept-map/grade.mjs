@@ -64,7 +64,7 @@ import { fileURLToPath } from "node:url";
 
 import { runConcepts } from "./concepts.mjs";
 import { isRegistered } from "./registration.mjs";
-import { isEntryPoint, isMixTaskFile } from "./entrypoints.mjs";
+import { isEntryPoint, isMixTaskFile, isPluginContractEdge } from "./entrypoints.mjs";
 import { conceptTokenRe, conceptTokenMatchers } from "./concept-tokens.mjs";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -261,6 +261,7 @@ function sidewaysEdges(concept, graph, conceptOf, kernelSet, fileOf) {
     if (kernelSet.has(ct)) continue; // inward dep on the kernel is allowed
     raw.set(ct, (raw.get(ct) || 0) + 1);
     if (isEntryPoint(fileOf.get(e.from))) continue; // Fix 1: entry-point edge = orchestration (web OR mix-task)
+    if (isPluginContractEdge(fileOf.get(e.from), fileOf.get(e.to))) continue; // plugin root → its contract
     domain.set(ct, (domain.get(ct) || 0) + 1);
   }
   const clusters = [...domain.entries()]

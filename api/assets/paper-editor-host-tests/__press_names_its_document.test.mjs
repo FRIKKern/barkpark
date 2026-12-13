@@ -148,7 +148,16 @@ check("a page with no editor form (a sheet, a paper) names its document on #bp-d
 // ask-/confirm-restore-revision shipped without a line in WRITES once: every
 // Restore reloaded the page, and the LiveView tests, whose helper adds the
 // mark itself, stayed green.
-const LIB = resolve(dirname(fileURLToPath(import.meta.url)), "../../lib");
+//
+// It reads only the two folders PostIdentity's callers live in, each already a
+// trigger path of paper-editor.yml, so a change there reruns this check. Read
+// all of api/lib and the path filter would have to list api/lib/** (it went
+// red on main for exactly that, #36788): this ~17 min job would then run on
+// nearly every push. api/test/barkpark_web/post_identity_callers_test.exs, in
+// the unfiltered Elixir suite, reds when a caller lands outside these folders.
+const HERE = dirname(fileURLToPath(import.meta.url));
+const STUDIO = resolve(HERE, "../../lib/barkpark_web/live/studio");
+const COMPONENTS = resolve(HERE, "../../lib/barkpark_web/components");
 
 function exFiles(dir) {
   return readdirSync(dir).flatMap((name) => {
@@ -176,9 +185,9 @@ check("every event the server holds to its document's mark is one this script ma
   assert.deepEqual([...pressedEvents(sample)], ["x-ask"], "the clause parse is broken");
 
   const events = new Set();
-  for (const file of exFiles(LIB)) for (const e of pressedEvents(readFileSync(file, "utf8"))) events.add(e);
+  for (const file of [STUDIO, COMPONENTS].flatMap(exFiles)) for (const e of pressedEvents(readFileSync(file, "utf8"))) events.add(e);
   assert.ok(events.has("restore-revision") && events.size >= 10,
-    `found only ${events.size} pressed events under api/lib: the scan is broken`);
+    `found only ${events.size} pressed events in Studio and its components: the scan is broken`);
 
   // Events whose markup carries the mark itself, so the page needs no line
   // for them. Each must still show that markup beside its event name.
@@ -187,7 +196,7 @@ check("every event the server holds to its document's mark is one this script ma
     "desk-comment-state": ["desk/comments_panel.ex", /phx-click="desk-comment-state"[\s\S]{0,200}phx-value-_bp_doc=/],
   };
   for (const [name, [file, markup]] of Object.entries(selfMarked)) {
-    const source = readFileSync(join(LIB, "barkpark_web/live/studio", file), "utf8");
+    const source = readFileSync(join(STUDIO, file), "utf8");
     assert.match(source, markup, `${name} no longer carries its own mark in ${file}: add it to WRITES`);
     events.delete(name);
   }

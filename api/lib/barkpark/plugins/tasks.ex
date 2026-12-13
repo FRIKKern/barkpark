@@ -24,10 +24,8 @@ defmodule Barkpark.Plugins.Tasks do
     * `oban_crontab/0` — the two task cron entries (TTL sweep every minute,
       compaction every six hours), collected at boot by
       `Barkpark.Plugins.Registry.collect_oban_crontab/0` and merged into the
-      host's `Oban.Plugins.Cron` `:crontab` before Oban starts. Replaces the two
-      tuples that used to live in `config/config.exs`. The `tasks_ttl` /
-      `tasks_compact` queue declarations stay in config — only the worker
-      *scheduling* moves here.
+      host's `Oban.Plugins.Cron` `:crontab` before Oban starts; `oban_queues/0`
+      adds their `tasks_ttl` / `tasks_compact` queues (one slot each).
 
     * `register_routes/1` — the `/v1/tasks` endpoints the `bp task` CLI
       consumes, declared with `auth: :token_root` so the dormant
@@ -774,8 +772,7 @@ defmodule Barkpark.Plugins.Tasks do
       compaction is batch storage maintenance, not real-time crash recovery; a
       per-task advisory lock serializes it with claim/close/sweep).
 
-  Collected at boot by `Barkpark.Plugins.Registry.collect_oban_crontab/0` and
-  appended to the host's `Oban.Plugins.Cron` `:crontab` (C4-1 boot merge).
+  Collected at boot by `Registry.collect_oban_crontab/0` (C4-1 boot merge).
   """
   @impl Barkpark.Plugin
   def oban_crontab do
@@ -784,6 +781,9 @@ defmodule Barkpark.Plugins.Tasks do
       {"0 */6 * * *", Barkpark.Tasks.Compactor}
     ]
   end
+
+  @impl Barkpark.Plugin
+  def oban_queues, do: [tasks_ttl: 1, tasks_compact: 1]
 
   @doc """
   The fourteen `/v1/tasks` endpoints the `bp task` CLI consumes, mirroring —

@@ -37,6 +37,17 @@
 # A finding is a workflow that matches at least one PR path under NEW and
 # none under OLD. One matching path is enough to dispatch the whole workflow.
 #
+# ONLY A WORKFLOW MAIN CHANGED CAN BE STALE. When a workflow's blob at the tip
+# equals its blob at the merge base, main never touched it after the PR forked,
+# so the tip's copy does not govern the merge: the head's own version does — or
+# the head's deletion of it. Such a workflow is skipped. Without this, a PR that
+# itself removes or narrows a `pull_request` trigger (or deletes the workflow)
+# read as "absent at head" against main's untouched copy and was refused for a
+# change it made on purpose (PR #36849: deploy-harnesses.yml and
+# pipefail-sigpipe-scan.yml moved into lane-gates.yml, doc-gates.yml deleted).
+# A workflow main ADDED or CHANGED after the merge base is still compared, and
+# still refused when it is absent at the head.
+#
 # It does NOT make any filtered workflow required. It cannot: a workflow-level
 # `paths:` filter emits no check run on a non-matching head, so a name pinned
 # from one reports `is expected.` forever (honest-gates D18, and see
@@ -85,7 +96,9 @@ usage: bash scripts/dispatch-filter-staleness-check.sh [options]
   --paths-from <file> newline-separated changed paths (default: git diff
                       --name-only $(git merge-base <tip> <head>)..<head>)
   --workflow-dir <d>  directory of workflow YAML (default: <tip>:.github/workflows
-                      for NEW, <head>:.github/workflows for OLD)
+                      for NEW, <head>:.github/workflows for OLD). Fixture layout:
+                      <d>/old, <d>/new and optional <d>/base (the merge base; a
+                      new/ file byte-identical to base/ is unchanged on main)
   --census [--days N] measure the population: every PR merged in the last N days
                       (default 30) whose head predated a filter widening that
                       matched its diff. Needs `gh` and network.
@@ -195,14 +208,18 @@ run_check() {
   tip="$(git rev-parse --verify "$TIP_REF^{commit}" 2>/dev/null)" || {
     echo "CANNOT READ: tip ref '$TIP_REF' does not resolve to a commit (fetch it first)" >&2; exit 2; }
 
+  # The merge base is needed for the diff AND for the "main never touched this
+  # workflow" skip. With --paths-from it is optional: no merge base means no
+  # skip, so every workflow is compared (the conservative direction).
+  local mb=""
+  mb="$(git merge-base "$tip" "$head" 2>/dev/null)" || mb=""
+
   local paths_tmp
   paths_tmp="$(mktemp)" || { echo "CANNOT READ: mktemp failed" >&2; exit 2; }
   if [ -n "$PATHS_FILE" ]; then
     [ -r "$PATHS_FILE" ] || { echo "CANNOT READ: --paths-from '$PATHS_FILE' is not readable" >&2; rm -f "$paths_tmp"; exit 2; }
     grep -v '^[[:space:]]*$' "$PATHS_FILE" > "$paths_tmp"
   else
-    local mb
-    mb="$(git merge-base "$tip" "$head" 2>/dev/null)" || mb=""
     [ -n "$mb" ] || { echo "CANNOT READ: no merge-base between $TIP_REF and the head; the histories are unrelated" >&2; rm -f "$paths_tmp"; exit 2; }
     git diff --name-only "$mb".."$head" > "$paths_tmp" 2>/dev/null || {
       echo "CANNOT READ: git diff $mb..$head failed" >&2; rm -f "$paths_tmp"; exit 2; }
@@ -214,23 +231,36 @@ run_check() {
     rm -f "$paths_tmp"; exit 2
   fi
 
-  local old_tmp new_tmp
-  old_tmp="$(mktemp -d)"; new_tmp="$(mktemp -d)"
+  # unchanged_tmp: names of workflows whose tip copy equals the merge base's.
+  local old_tmp new_tmp unchanged_tmp
+  old_tmp="$(mktemp -d)"; new_tmp="$(mktemp -d)"; unchanged_tmp="$(mktemp)"
   if [ -n "$WORKFLOW_DIR" ]; then
-    # fixture mode: <dir>/old and <dir>/new
+    # fixture mode: <dir>/old, <dir>/new and optional <dir>/base
     [ -d "$WORKFLOW_DIR/old" ] && [ -d "$WORKFLOW_DIR/new" ] || {
       echo "CANNOT READ: --workflow-dir '$WORKFLOW_DIR' must contain old/ and new/" >&2
-      rm -rf "$old_tmp" "$new_tmp"; rm -f "$paths_tmp"; exit 2; }
+      rm -rf "$old_tmp" "$new_tmp"; rm -f "$paths_tmp" "$unchanged_tmp"; exit 2; }
     cp "$WORKFLOW_DIR"/old/*.yml "$old_tmp"/ 2>/dev/null
     cp "$WORKFLOW_DIR"/new/*.yml "$new_tmp"/ 2>/dev/null
+    if [ -d "$WORKFLOW_DIR/base" ]; then
+      local bf
+      for bf in "$WORKFLOW_DIR"/new/*.yml; do
+        [ -f "$bf" ] || continue
+        cmp -s "$bf" "$WORKFLOW_DIR/base/$(basename "$bf")" && basename "$bf" >> "$unchanged_tmp"
+      done
+    fi
   else
-    local f name
+    local f name tblob bblob
     for f in $(git ls-tree -r --name-only "$tip" -- .github/workflows); do
       case "$f" in *.yml|*.yaml) ;; *) continue ;; esac
       name="$(basename "$f")"
       git show "$tip:$f" > "$new_tmp/$name" 2>/dev/null || :
       git show "$head:$f" > "$old_tmp/$name" 2>/dev/null || :
       [ -s "$old_tmp/$name" ] || rm -f "$old_tmp/$name"
+      if [ -n "$mb" ]; then
+        tblob="$(git rev-parse -q --verify "$tip:$f" 2>/dev/null)" || tblob=""
+        bblob="$(git rev-parse -q --verify "$mb:$f" 2>/dev/null)" || bblob=""
+        [ -n "$tblob" ] && [ "$tblob" = "$bblob" ] && echo "$name" >> "$unchanged_tmp"
+      fi
     done
   fi
 
@@ -238,11 +268,12 @@ run_check() {
   nnew="$(ls -1 "$new_tmp" 2>/dev/null | wc -l | tr -d ' ')"
   if [ "$nnew" -eq 0 ]; then
     echo "CANNOT READ: zero workflow files read at the tip — the subject is EMPTY" >&2
-    rm -rf "$old_tmp" "$new_tmp"; rm -f "$paths_tmp"; exit 2
+    rm -rf "$old_tmp" "$new_tmp"; rm -f "$paths_tmp" "$unchanged_tmp"; exit 2
   fi
 
   local rc
-  OLD_DIR="$old_tmp" NEW_DIR="$new_tmp" PATHS_TMP="$paths_tmp" HEAD_SHA="$head" TIP_SHA="$tip" \
+  OLD_DIR="$old_tmp" NEW_DIR="$new_tmp" PATHS_TMP="$paths_tmp" UNCHANGED_TMP="$unchanged_tmp" \
+  HEAD_SHA="$head" TIP_SHA="$tip" \
   python3 -c "
 $PY_MATCHER
 $PY_TRIGGERS
@@ -250,8 +281,10 @@ import os, sys
 
 old_dir, new_dir = os.environ['OLD_DIR'], os.environ['NEW_DIR']
 changed = [l.strip() for l in open(os.environ['PATHS_TMP']) if l.strip()]
+unchanged = set(l.strip() for l in open(os.environ['UNCHANGED_TMP']) if l.strip())
 
 filtered = 0
+skipped = 0
 findings = []
 for name in sorted(os.listdir(new_dir)):
     if not name.endswith(('.yml', '.yaml')):
@@ -264,6 +297,9 @@ for name in sorted(os.listdir(new_dir)):
     if new_paths is None or new_paths == []:
         continue          # no pull_request trigger, or unfiltered: never stale
     filtered += 1
+    if name in unchanged:
+        skipped += 1
+        continue          # main never touched it: the head's own version lands
     old_file = os.path.join(old_dir, name)
     if os.path.exists(old_file):
         try:
@@ -285,6 +321,8 @@ if filtered == 0:
 
 print('subject: %d changed paths x %d path-filtered workflows (head %s, tip %s)'
       % (len(changed), filtered, os.environ['HEAD_SHA'][:9], os.environ['TIP_SHA'][:9]))
+print('skipped: %d of %d unchanged on main since the merge base (the head\'s own version, or its deletion, lands)'
+      % (skipped, filtered))
 if not findings:
     print('OK: no workflow filter widened onto this head after it was pushed.')
     sys.exit(0)
@@ -297,7 +335,7 @@ print('REFUSED: %d workflow(s) will govern this merge that never ran on this hea
 sys.exit(1)
 "
   rc=$?
-  rm -rf "$old_tmp" "$new_tmp"; rm -f "$paths_tmp"
+  rm -rf "$old_tmp" "$new_tmp"; rm -f "$paths_tmp" "$unchanged_tmp"
   exit "$rc"
 }
 
@@ -385,12 +423,15 @@ YEOF
   bash "$0" --head HEAD --tip HEAD --paths-from "$fx/pold" --workflow-dir "$fx/wf" >/dev/null 2>&1
   t "ARM3 a workflow already dispatched by another changed path is clean" 0 $?
 
-  # ARM 4 — a workflow that did not exist at the head at all.
-  mkdir -p "$fx/wf2/old" "$fx/wf2/new"
+  # ARM 4 — a workflow that did not exist at the head at all, because main ADDED
+  # it after the merge base: base/ has no copy, so it is not "unchanged on main"
+  # and the head was never dispatched against it.
+  mkdir -p "$fx/wf2/old" "$fx/wf2/new" "$fx/wf2/base"
+  cp "$fx/wf/old/pr-meta.yml" "$fx/wf2/base/pr-meta.yml"
   cp "$fx/wf/new/shell-harnesses.yml" "$fx/wf2/new/brand-new.yml"
   cp "$fx/wf/old/pr-meta.yml" "$fx/wf2/old/pr-meta.yml"; cp "$fx/wf/old/pr-meta.yml" "$fx/wf2/new/pr-meta.yml"
   bash "$0" --head HEAD --tip HEAD --paths-from "$fx/p17933" --workflow-dir "$fx/wf2" >"$fx/o4" 2>&1
-  t "ARM4 a workflow ABSENT at the head is refused" 1 $?
+  t "ARM4 a workflow main ADDED after the merge base, ABSENT at the head, is refused" 1 $?
   grep -q 'absent at head' "$fx/o4" || { fail=$((fail+1)); echo "  FAIL ARM4 says why"; }
 
   # ARM 5..8 — THE LOUD REFUSALS. None may be byte-identical to a zero finding.
@@ -453,7 +494,90 @@ print('  ok   ARM11 bare \`on:\` reads as boolean True and the parser still find
 " || { fail=$((fail+1)); echo "  FAIL ARM11 PyYAML True fold"; }
   pass=$((pass+1))
 
-  # ── ARM 12..14 — MUTATION. Every green above must be load-bearing: gut the
+  # ARM 15..18 — THE PR'S OWN CHANGE TO A WORKFLOW. When main never touched a
+  # workflow after the merge base (tip blob == base blob), the head's version —
+  # or its deletion — is what lands, so the tip's copy cannot be stale.
+  # The #36849 shape: the PR deletes one filtered workflow and strips the
+  # pull_request trigger from another; main touched neither.
+  cat > "$fx/wf/old/schedule-only.yml" <<'YEOF'
+name: deploy harnesses
+on:
+  schedule: [{cron: "0 3 * * *"}]
+  workflow_dispatch:
+jobs:
+  a:
+    runs-on: ubuntu-latest
+    steps: [{run: "true"}]
+YEOF
+  cat > "$fx/wf/new/doc-gates-filtered.yml" <<'YEOF'
+name: doc gates
+on:
+  pull_request:
+    paths:
+      - "api/**"
+jobs:
+  a:
+    runs-on: ubuntu-latest
+    steps: [{run: "true"}]
+YEOF
+  cat > "$fx/wf/new/deploy-filtered.yml" <<'YEOF'
+name: deploy harnesses
+on:
+  pull_request:
+    paths:
+      - "docs/**"
+  schedule: [{cron: "0 3 * * *"}]
+  workflow_dispatch:
+jobs:
+  a:
+    runs-on: ubuntu-latest
+    steps: [{run: "true"}]
+YEOF
+  printf '%s\n' 'api/lib/barkpark/application.ex' > "$fx/papi"
+  printf '%s\n' 'docs/openapi.json' > "$fx/pdocs"
+
+  mkdir -p "$fx/wfdel/old" "$fx/wfdel/new" "$fx/wfdel/base"
+  cp "$fx/wf/old/pr-meta.yml" "$fx/wfdel/old/pr-meta.yml"
+  cp "$fx/wf/old/pr-meta.yml" "$fx/wfdel/new/pr-meta.yml"
+  cp "$fx/wf/new/doc-gates-filtered.yml" "$fx/wfdel/new/doc-gates.yml"
+  cp "$fx/wf/new/doc-gates-filtered.yml" "$fx/wfdel/base/doc-gates.yml"
+  bash "$0" --head HEAD --tip HEAD --paths-from "$fx/papi" --workflow-dir "$fx/wfdel" >"$fx/o15" 2>&1
+  t "ARM15 the PR DELETES a filtered workflow main did not touch: clean" 0 $?
+  grep -q '^skipped: 1 of 1 unchanged on main' "$fx/o15" || { fail=$((fail+1)); echo "  FAIL ARM15 prints the skip count"; }
+
+  mkdir -p "$fx/wftrig/old" "$fx/wftrig/new" "$fx/wftrig/base"
+  cp "$fx/wf/old/schedule-only.yml" "$fx/wftrig/old/deploy-harnesses.yml"
+  cp "$fx/wf/new/deploy-filtered.yml" "$fx/wftrig/new/deploy-harnesses.yml"
+  cp "$fx/wf/new/deploy-filtered.yml" "$fx/wftrig/base/deploy-harnesses.yml"
+  bash "$0" --head HEAD --tip HEAD --paths-from "$fx/pdocs" --workflow-dir "$fx/wftrig" >"$fx/o16" 2>&1
+  t "ARM16 the PR REMOVES the pull_request trigger of a workflow main did not touch: clean" 0 $?
+
+  # ARM 17 — main WIDENED the filter after the merge base AND the PR also edited
+  # the same workflow. The tip's widening governs the merge; the head never ran
+  # under it. Still refused.
+  mkdir -p "$fx/wfboth/old" "$fx/wfboth/new" "$fx/wfboth/base"
+  sed 's/^name: Shell harnesses$/name: Shell harnesses (edited by the PR)/' \
+    "$fx/wf/old/shell-harnesses.yml" > "$fx/wfboth/old/shell-harnesses.yml"
+  cp "$fx/wf/old/shell-harnesses.yml" "$fx/wfboth/base/shell-harnesses.yml"
+  cp "$fx/wf/new/shell-harnesses.yml" "$fx/wfboth/new/shell-harnesses.yml"
+  cmp -s "$fx/wfboth/old/shell-harnesses.yml" "$fx/wfboth/base/shell-harnesses.yml" && {
+    fail=$((fail+1)); echo "  FAIL ARM17 fixture: the PR's edit changed nothing"; }
+  bash "$0" --head HEAD --tip HEAD --paths-from "$fx/p17933" --workflow-dir "$fx/wfboth" >"$fx/o17" 2>&1
+  t "ARM17 main widened a workflow the PR ALSO edited: still refused" 1 $?
+  grep -q 'STALE DISPATCH: shell-harnesses.yml (filter widened)' "$fx/o17" || { fail=$((fail+1)); echo "  FAIL ARM17 names the workflow"; }
+
+  # ARM 18 — the PR deleted a workflow, but main CHANGED (widened) it after the
+  # merge base. The tip's copy is not the base's, so ARM4's refusal holds.
+  mkdir -p "$fx/wfdelchg/old" "$fx/wfdelchg/new" "$fx/wfdelchg/base"
+  cp "$fx/wf/old/pr-meta.yml" "$fx/wfdelchg/old/pr-meta.yml"
+  cp "$fx/wf/old/pr-meta.yml" "$fx/wfdelchg/new/pr-meta.yml"
+  cp "$fx/wf/old/shell-harnesses.yml" "$fx/wfdelchg/base/shell-harnesses.yml"
+  cp "$fx/wf/new/shell-harnesses.yml" "$fx/wfdelchg/new/shell-harnesses.yml"
+  bash "$0" --head HEAD --tip HEAD --paths-from "$fx/p17933" --workflow-dir "$fx/wfdelchg" >"$fx/o18" 2>&1
+  t "ARM18 the PR deleted a workflow main CHANGED after the merge base: refused" 1 $?
+  grep -q 'STALE DISPATCH: shell-harnesses.yml (absent at head)' "$fx/o18" || { fail=$((fail+1)); echo "  FAIL ARM18 says why"; }
+
+  # ── ARM 12..14 and 19 — MUTATION. Every green above must be load-bearing: gut the
   # comparison in a COPY of this file and the arms that proved the finding must
   # RED, while the refusals stay refusals. A suite that survives its own
   # mutation was measuring nothing.
@@ -485,6 +609,13 @@ print('  ok   ARM11 bare \`on:\` reads as boolean True and the parser still find
   cmp -s "$SUT" "$MUT" && { fail=$((fail+1)); echo "  FAIL ARM14 mutation M3 changed nothing (the anchor line moved)"; }
   bash "$MUT" --head HEAD --tip HEAD --paths-from "$fx/pempty" --workflow-dir "$fx/wf" >/dev/null 2>&1
   t "ARM14 M3 (empty-subject guard removed) turns ARM5's refusal into a silent 0" 0 $?
+
+  # M4: the "main never touched it" skip is removed. ARM15's deleted workflow
+  # must go back to the false "absent at head" refusal — so ARM15 is load-bearing.
+  sed 's/^    if name in unchanged:$/    if False:/' "$SUT" > "$MUT"
+  cmp -s "$SUT" "$MUT" && { fail=$((fail+1)); echo "  FAIL ARM19 mutation M4 changed nothing (the anchor line moved)"; }
+  bash "$MUT" --head HEAD --tip HEAD --paths-from "$fx/papi" --workflow-dir "$fx/wfdel" >/dev/null 2>&1
+  t "ARM19 M4 (merge-base skip removed) turns ARM15's clean into a refusal" 1 $?
 
   rm -rf "$fx"; rm -f "$MUT"
   echo "selftest: $pass passed, $fail failed"

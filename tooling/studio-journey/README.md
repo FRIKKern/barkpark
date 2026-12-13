@@ -345,7 +345,9 @@ for one reason. The instrument had already written the answer to a file.
 
 ## Not a merge gate
 
-`.github/workflows/studio-journey-smoke.yml` runs the self-test on PRs and the
-deployed walk on a schedule in report mode. **Neither job gates a merge and
-neither can be made to** — that workflow's header gives both reasons. Its output
-is the signal.
+`.github/workflows/studio-journey-smoke.yml` runs the self-test on PRs, on
+main pushes and daily. **It gates no merge and cannot be made to** — that
+workflow's header gives the reasons. No CI job walks the deployed Studio: its
+credential (`GUERRILLA_ADMIN_TOKEN`) does not exist on the repository, so the
+walk is `scripts/studio-journey-smoke.sh report`, run by hand on a machine
+that has one.

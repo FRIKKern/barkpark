@@ -199,6 +199,7 @@ export const INPUT_FILES = new Set([
   'design/derive.mjs',
   'design/emit/barkui-states.mjs',
   'design/emit/barkui-surfaces.mjs',
+  'tooling/chrome/no-browser.mjs', // check/acts.mjs (the wall) imports it.
   'js/packages/barkui/docs/PARTS.md', // The selftest reads its ladder claim.
   'js/packages/barkui/package.json',
   'package.json', // pnpm/action-setup reads the root packageManager.

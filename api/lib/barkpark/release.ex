@@ -471,6 +471,36 @@ defmodule Barkpark.Release do
   end
 
   @doc """
+  Remove plugin-owned blobs no document or revision names (#36382): runs the
+  blob sweeper of every enabled plugin that declares one
+  (`Barkpark.Plugins.Registry.collect_blob_sweepers/0`; today Barkifact's).
+  A dry run (the default) deletes nothing and prints what an applied run would
+  remove; blobs younger than `min_age_hours` (default 24, at least 1) are
+  never touched. Returns `[{plugin_name, result}]`; `[]`, with a line that
+  says so, when no enabled plugin sweeps blobs.
+
+      bin/barkpark eval 'Barkpark.Release.sweep_plugin_blobs()'
+      bin/barkpark eval 'Barkpark.Release.sweep_plugin_blobs(apply: true)'
+  """
+  def sweep_plugin_blobs(opts \\ []) do
+    {boot, opts} = Keyword.pop(opts, :boot, &Barkpark.OneShot.boot!/0)
+    boot.()
+
+    case Barkpark.Plugins.Registry.collect_blob_sweepers() do
+      [] ->
+        IO.puts("plugin blob sweep: no enabled plugin sweeps blobs, nothing to do")
+        []
+
+      sweepers ->
+        for {name, sweeper} <- sweepers do
+          result = sweeper.run(opts)
+          IO.puts(sweeper.describe(result))
+          {name, result}
+        end
+    end
+  end
+
+  @doc """
   LOAD `:barkpark` without STARTING it.
 
   `Application.load/1` makes the app's environment (`:ecto_repos`, every
