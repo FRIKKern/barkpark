@@ -6,6 +6,7 @@ defmodule Barkpark.Plugins.Barkifact do
   alias Barkpark.Content.SchemaDefinition
 
   alias Barkpark.Plugins.Barkifact.{
+    BundleBlobs,
     CLI,
     Controller,
     DeleteConfirmation,
@@ -73,6 +74,12 @@ defmodule Barkpark.Plugins.Barkifact do
 
   @impl Barkpark.Plugin
   def sandbox_host_handler, do: Frame
+
+  @doc """
+  The Barkifact files a workspace or dataset bundle carries by key (#36382),
+  called by core through `Barkpark.Plugins.Registry.collect_bundle_blobs/2`.
+  """
+  defdelegate bundle_blobs(files, members), to: BundleBlobs, as: :list
 
   @impl Barkpark.Plugin
   defdelegate cli_commands(), to: CLI, as: :commands

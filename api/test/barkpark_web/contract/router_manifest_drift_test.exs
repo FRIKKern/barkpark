@@ -343,6 +343,8 @@ defmodule BarkparkWeb.Contract.RouterManifestDriftTest do
       "bp cloud support remove — internal/cli supportRemoveRun.stepToken",
     {"PUT", "/api/workspaces/:*/media/blob/:*"} =>
       "bp cloud workspace blob push — internal/cli putOneBlob",
+    {"GET", "/api/workspaces/:*/media/blob/:*"} =>
+      "bp cloud workspace export --with-blobs, keyed blobs — internal/cli fetchOneBlob",
     {"POST", "/v1/tokens/elevated"} =>
       "bp token create --permissions …write|admin — internal/cli runTokenCreate",
     {"GET", "/v1/tokens/current"} => "bp whoami — internal/cli fetchTokenIdentity",

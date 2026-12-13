@@ -1,6 +1,6 @@
 # The 1280 prior-observation "miss" is an INSTRUMENT STATE artefact, not desk drift
 
-Dated 2026-09-06. Written beside `spd-round-trip-prediction-2026-07-21.json`, which is
+Dated 2026-09-06. Written beside `fixtures/spd-round-trip-prediction-2026-07-21.json`, which is
 FROZEN and is NOT edited by this note (charter D189). This note records an adjudication;
 it does not register a successor prediction.
 
@@ -127,7 +127,7 @@ number and missed the mechanism: 44 here is `surface_max_width_px - surface_bord
 * **The frozen prediction is untouched and stays untouched.** It was RIGHT at 1280. This is the
   freeze earning its keep: an unfrozen prediction would have been "corrected" to 640 and the
   instrument defect would have been laundered into the record permanently.
-* **Round 2's gate is unaffected.** `spd-bracketed-deployed-bracket-2026-07-22.json` already
+* **Round 2's gate is unaffected.** `fixtures/spd-bracketed-deployed-bracket-2026-07-22.json` already
   gates on `round_trip.ran && returns_bit_identical` and says so
   (`hygiene.zero_byte_or_skipped_run_treated_as_instrument_failure`: "the gate was
   round_trip.ran && returns_bit_identical (NOT the checker exit code, per D184)"). Round-trip
@@ -156,5 +156,5 @@ cannot reach `user_opened` in one click from the seeded-open default.
   names, and it appears **zero** times in every artefact under `scripts/measurements/`. The run
   measured `bdd7dac40` (57 occurrences in each raw run, 6 in the bracket).
 * `git rev-list --count 65541e2d4..origin/main` = **3465** as of this note.
-* Artefacts read: `spd-visible-table-2026-07-20.json`, `spd-bracketed-deployed-run1-2026-07-22.json`,
-  `spd-bracketed-deployed-run2-2026-07-22.json`, `spd-bracketed-deployed-bracket-2026-07-22.json`.
+* Artefacts read: `fixtures/spd-visible-table-2026-07-20.json`, `fixtures/spd-bracketed-deployed-run1-2026-07-22.json`,
+  `fixtures/spd-bracketed-deployed-run2-2026-07-22.json`, `fixtures/spd-bracketed-deployed-bracket-2026-07-22.json`.

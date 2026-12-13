@@ -91,6 +91,30 @@ defmodule Barkpark.Plugins.Registry.PluginCallbacks do
   end
 
   @doc """
+  The blobs a workspace bundle carries by key with no `media_files` row
+  (#36382), from every registered plugin that exports `bundle_blobs/2`.
+  `files` is the bundle's `table => spill path` map and `members` its
+  manifest member maps; each plugin answers `[%{"key" => key, "size" =>
+  bytes | nil}]` for the rows it owns. The union comes back deduplicated and
+  sorted by key. With no such plugin (`:plugins []`) it is `[]`, and the
+  bundle's `blobs` key says so.
+
+  Not defensive like the first-wins resolvers here, on purpose: a raising
+  plugin fails the export instead of shipping a bundle that silently lacks
+  its files.
+  """
+  @spec collect_bundle_blobs(%{String.t() => Path.t()}, [map()]) :: [map()]
+  def collect_bundle_blobs(files, members) when is_map(files) and is_list(members) do
+    ResolverChain.load_ordered_plugins()
+    |> Enum.filter(
+      &(Code.ensure_loaded?(&1.module) and function_exported?(&1.module, :bundle_blobs, 2))
+    )
+    |> Enum.flat_map(& &1.module.bundle_blobs(files, members))
+    |> Enum.uniq_by(& &1["key"])
+    |> Enum.sort_by(& &1["key"])
+  end
+
+  @doc """
   First-wins resolver for the Studio preview pane (Goal barkpark-G1
   task s3). Walks every registered plugin in load order (Application
   config when set, otherwise alphabetical-by-name — same source of
