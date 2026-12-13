@@ -81,6 +81,10 @@ LITERALS = [
     ("doc-gates", None, "env", "WORKFLOW_FILE: doc-gates.yml", "WORKFLOW_FILE: lane-gates.yml"),
     ("go-gate", "Decide (fail-closed over every upstream result)", "run",
      "declared in go-tests.yml on.push.paths, NOT because", "declared in .github/ci-paths/go.txt, NOT because"),
+    # Not a self-path: compose-smoke's blessing grep scans lane-gates.yml, so
+    # this run-block comment drops the banned word (the meaning is unchanged).
+    ("doc-gates", "Design-token drift gate (fails this job)", "run",
+     "# supported search template stamps", "# documented search template stamps"),
 ]
 # Go's dispatcher (`sets`) is rewritten (list source + push arm). Pinned both
 # ends by sha256 so dropping a sentinel or a fail-closed arm reds (REVIEW-v2 6a);

@@ -64,10 +64,10 @@ _selftest_body() {
   mkdir -p "$d/bin" "$d/bin2" "$d/norepo"
   # The spec the stub serves over REST (lookup step 3), and a FOUR-name spec that proves the set is
   # READ from the file rather than retyped: with Barkdown absent from both the spec and the head,
-  # a retyped eight-name list would say NOT YET 7/8 and the read list says MERGEABLE 4/4.
+  # a retyped nine-name list would say NOT YET 8/9 and the read list says MERGEABLE 4/4.
   _spec_json() { local n j=""; for n in "$@"; do j="$j${j:+,}{\"context\":\"$n\",\"app_id\":15368}"; done
     printf '{"protection":{"required_status_checks":{"checks":[%s]}}}\n' "$j"; }
-  _spec_json "Barkdown parity gate" "Cloud gate" "Compose smoke" "Console gate" "Elixir gate" "Go gate" "PR references an active task" "Web gate" > "$d/spec.json"
+  _spec_json "Barkdown parity gate" "Boundary gate" "Cloud gate" "Compose smoke" "Console gate" "Elixir gate" "Go gate" "PR references an active task" "Web gate" > "$d/spec.json"
   _spec_json "Cloud gate" "Console gate" "Elixir gate" "PR references an active task" > "$d/spec4.json"
   printf '{"protection":{"required_status_checks":{"checks":[]}}}\n' > "$d/spec0.json"
   export GH_STUB_SPEC="$d/spec.json"
@@ -123,10 +123,10 @@ if [ "$1" = api ]; then
     case "$a" in
       */check-runs*)   [ "${GH_STUB_BREAK:-}" = runs ] && exit 1
                        # GH_STUB_BREAK=empty: the fetch SUCCEEDS and returns nothing. A head
-                       # with zero check runs is a fourth unreadable input, not a 0/8.
+                       # with zero check runs is a fourth unreadable input, not a 0/9.
                        [ "${GH_STUB_BREAK:-}" = empty ] && exit 0
-                       # GH_STUB_ALLRED: the eight required contexts EXIST on this head and every
-                       # one concluded failure — a real, measured 0/8, not a failed read.
+                       # GH_STUB_ALLRED: the nine required contexts EXIST on this head and every
+                       # one concluded failure — a real, measured 0/9, not a failed read.
                        c=success; [ "${GH_STUB_ALLRED:-}" = 1 ] && c=failure
                        # 5th column = .completed_at, the field the verdict-age read projects.
                        k="${GH_STUB_COMPLETED:-2026-01-01T00:00:00Z}"
@@ -138,6 +138,7 @@ if [ "$1" = api ]; then
                          printf '%s\n' "Go gate	completed	$c	2026-01-01T00:00:00Z	$k"
                        fi
                        printf '%s\n' \
+                         "Boundary gate	completed	$c	2026-01-01T00:00:00Z	$k" \
                          "Cloud gate	completed	$c	2026-01-01T00:00:00Z	$k" \
                          "Compose smoke	completed	$c	2026-01-01T00:00:00Z	$k" \
                          "Console gate	completed	$c	2026-01-01T00:00:00Z	$k" \
@@ -171,12 +172,12 @@ STUB
       printf 'FAIL %-20s exit=%s (want %s) | tail -1: %s (want prefix %s)\n' "$label" "$rc" "$wantrc" "$last" "$want"; fails=$((fails+1))
     fi
     if [ "$want" = "CANNOT READ" ]; then
-      case "$out" in *0/8*) printf 'FAIL %-20s the string 0/8 appears in a refusal\n' "$label"; fails=$((fails+1));; esac
+      case "$out" in *0/9*) printf 'FAIL %-20s the string 0/9 appears in a refusal\n' "$label"; fails=$((fails+1));; esac
     fi
   }
-  _arm "healthy PR"       "MERGEABLE: 8/8"  0 ""     42 acme/widget
-  GH_STUB_NO_BARKDOWN=1 _arm "parity gate absent" "NOT YET: 7/8" 0 "" 42 acme/widget
-  GH_STUB_NO_GO=1 _arm "Go gate absent" "NOT YET: 7/8" 0 "" 42 acme/widget
+  _arm "healthy PR"       "MERGEABLE: 9/9"  0 ""     42 acme/widget
+  GH_STUB_NO_BARKDOWN=1 _arm "parity gate absent" "NOT YET: 8/9" 0 "" 42 acme/widget
+  GH_STUB_NO_GO=1 _arm "Go gate absent" "NOT YET: 8/9" 0 "" 42 acme/widget
   cp "$SELF" "$d/norepo/pr-required.sh"   # arm 2 runs a copy that has NO git remote at its own dir
   out=$( cd "$d/norepo" && PATH="$d/bin:$PATH" GH_STUB_BREAK=repo GH_REPO="" bash "$d/norepo/pr-required.sh" 42 2>/dev/null ); rc=$?
   last=$(printf '%s\n' "$out" | tail -1)
@@ -184,7 +185,7 @@ STUB
     3:"CANNOT READ"*) printf 'PASS %-20s exit=3 | tail -1: %s\n' "unreadable repo" "$last";;
     *) printf 'FAIL %-20s exit=%s | tail -1: %s\n' "unreadable repo" "$rc" "$last"; fails=$((fails+1));;
   esac
-  case "$out" in *0/8*) printf 'FAIL %-20s the string 0/8 appears in a refusal\n' "unreadable repo"; fails=$((fails+1));; esac
+  case "$out" in *0/9*) printf 'FAIL %-20s the string 0/9 appears in a refusal\n' "unreadable repo"; fails=$((fails+1));; esac
   _arm "unreadable sha"   "CANNOT READ"     3 sha    42 acme/widget
   # THE REQUIRED SET COMES FROM THE SPEC. Four arms: the set follows the file; an unreadable
   # named spec and an EMPTY spec each refuse (no silent fallback, no 0/0); a copy outside any
@@ -211,12 +212,12 @@ STUB
     0:MERGEABLE:*) printf 'PASS %-20s exit=0 | tail -1: %s\n' "git-remote default" "$last";;
     *) printf 'FAIL %-20s exit=%s | tail -1: %s\n' "git-remote default" "$rc" "$last"; fails=$((fails+1));;
   esac
-  # Arm 6 — ANTI-OVER-REACH. A head whose eight required contexts all EXIST and all concluded
+  # Arm 6 — ANTI-OVER-REACH. A head whose nine required contexts all EXIST and all concluded
   # failure is a genuine, measured zero. The refusal must NOT swallow it: the verdict stays
-  # "NOT YET: 0/8 …" at exit 0. This arm FAILS if anyone widens the CANNOT READ guard to cover
+  # "NOT YET: 0/9 …" at exit 0. This arm FAILS if anyone widens the CANNOT READ guard to cover
   # "no required context is green", which would make an honest red indistinguishable from a
   # broken read in the opposite direction.
-  ALLRED=1 _arm "genuine 0/8"    "NOT YET: 0/8"    0 ""     42 acme/widget
+  ALLRED=1 _arm "genuine 0/9"    "NOT YET: 0/9"    0 ""     42 acme/widget
   unset ALLRED
   # ---------------------------- arms: THE HOLD REFUSAL, IN BOTH DIRECTIONS (2026-09-23) -------
   # These arms exist because #18705 was merged past a six-day-old owner hold on a MERGEABLE line
@@ -241,7 +242,7 @@ STUB
       printf 'FAIL %-20s output does NOT contain: %s\n' "$lbl" "$also"; fails=$((fails+1)); return
     fi
     # A refusal must never carry a count it did not measure -- the required set was not even read.
-    case "$o" in *0/8*) printf 'FAIL %-20s the string 0/8 appears in a refusal\n' "$lbl"; fails=$((fails+1)); return;; esac
+    case "$o" in *0/9*) printf 'FAIL %-20s the string 0/9 appears in a refusal\n' "$lbl"; fails=$((fails+1)); return;; esac
     printf 'PASS %-20s exit=%s | tail -1: %s\n' "$lbl" "$r" "$l"
   }
   _nohold_arm() { # label  GH_STUB_LABELS
@@ -434,7 +435,7 @@ STUB
   #   arm 9  REST re-read AGREES with GraphQL   -> STALE-PR-OBJECT   (exit 3)
   # Before 2026-09-13 NEITHER path had an arm, and a wrong guard collapsing them shipped inside
   # the hour. A mutation that makes one path print the other's line must red exactly one of these
-  # while arm 6 ("genuine 0/8") stays green — arm 6 is the control that stops a widened guard from
+  # while arm 6 ("genuine 0/9") stays green — arm 6 is the control that stops a widened guard from
   # turning every read into a refusal.
   cat > "$d/bin2/gh" <<'STUB2'
 #!/usr/bin/env bash
@@ -477,6 +478,7 @@ if [ "${1:-}" = api ]; then
     *mergeable_state*) echo clean; exit 0;;
     */check-runs*) printf '%s\n' \
         "Barkdown parity gate	completed	success	2026-01-01T00:00:00Z	2026-01-01T00:00:00Z" \
+        "Boundary gate	completed	success	2026-01-01T00:00:00Z	2026-01-01T00:00:00Z" \
         "Cloud gate	completed	success	2026-01-01T00:00:00Z	2026-01-01T00:00:00Z" \
         "Compose smoke	completed	success	2026-01-01T00:00:00Z	2026-01-01T00:00:00Z" \
         "Console gate	completed	success	2026-01-01T00:00:00Z	2026-01-01T00:00:00Z" \
@@ -523,7 +525,7 @@ STUB2
       printf 'FAIL %-20s stub NOT reached (no .head.ref / .head.sha call logged) — vacuous arm\n' "$lbl"; fails=$((fails+1))
     fi
     # A refusal must never carry a count it did not measure.
-    case "$o" in *0/8*) printf 'FAIL %-20s the string 0/8 appears in a refusal\n' "$lbl"; fails=$((fails+1));; esac
+    case "$o" in *0/9*) printf 'FAIL %-20s the string 0/9 appears in a refusal\n' "$lbl"; fails=$((fails+1));; esac
     STALE_TAIL="$l"
   }
   if _stale_fixture; then
@@ -560,7 +562,7 @@ STUB2
     _selfheal_arm() {
       local o r l ctr log want lbl="self-heal continues"
       ctr="$d/ctr.sh"; log="$d/log.sh"; : > "$ctr"; : > "$log"
-      want="MERGEABLE: 8/8 required green on ${REALSHA:0:10}"
+      want="MERGEABLE: 9/9 required green on ${REALSHA:0:10}"
       o=$( cd "$d/cwd" && PATH="$d/bin2:$PATH" GH_REPO="" \
            GH_STUB_LOG="$log" GH_STUB_CTR="$ctr" GH_STUB_BRANCH=stale-branch \
            GH_STUB_GQL_SHA=bbbbbbbbbb11112222333344445555666677778888 \
@@ -650,7 +652,7 @@ STUB2
     _refspec_arm() {
       local o r l log want lbl="fetch creates ref" ref
       log="$d/log.rs"; : > "$log"
-      want="MERGEABLE: 8/8 required green on ${REALSHA:0:10}"
+      want="MERGEABLE: 9/9 required green on ${REALSHA:0:10}"
       # Fixture: origin with NO default fetch refspec, and NO tracking ref of its own.
       rm -rf "$d/cwdnr"; git init -q "$d/cwdnr" >/dev/null 2>&1
       git -C "$d/cwdnr" remote add origin "$d/bare.git" >/dev/null 2>&1
@@ -695,7 +697,7 @@ STUB2
     _force_arm() {
       local o r l log want lbl="forced refspec" pre post
       log="$d/log.ff"; : > "$log"
-      want="MERGEABLE: 8/8 required green on ${REALSHA:0:10}"
+      want="MERGEABLE: 9/9 required green on ${REALSHA:0:10}"
       if [ -z "${OTHERSHA:-}" ] || [ "$OTHERSHA" = "$REALSHA" ]; then
         printf 'FAIL %-20s no second branch to rewind from — arm 13 cannot build a non-ff update\n' "$lbl"; fails=$((fails+1)); return
       fi
