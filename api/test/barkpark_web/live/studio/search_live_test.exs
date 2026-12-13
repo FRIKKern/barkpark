@@ -62,6 +62,12 @@ defmodule BarkparkWeb.Studio.SearchLiveTest do
     view |> element("[data-test-id=search-synonym-row] button", "Delete") |> render_click()
     assert view |> element("[data-test-id=search-synonym-confirm]") |> render() =~ "Delete?"
 
+    # Touch: the confirm's buttons are 44 px on a coarse pointer.
+    assert has_element?(view, ~s|[data-test-id="search-synonym-confirm"].bp-touch-confirm|)
+
+    assert view |> element(~s|[data-test-id="search-synonym-confirm"]|) |> render() =~
+             ~r/@media \(pointer: coarse\) \{ \.bp-touch-confirm button \{ min-width: 44px; min-height: 44px; \} \}/
+
     view
     |> element("[data-test-id=search-synonym-confirm] button", "Yes, delete")
     |> render_click()
