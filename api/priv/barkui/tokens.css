@@ -2,7 +2,8 @@
    Do not edit; regenerate: node design/emit.mjs --write
    Every skin under BarkUI's variable names (UI SDK's --ui-* plus --bark-*), each colour a light-dark() pair. */
 :root,
-[data-skin="neutral"] {
+[data-skin="neutral"],
+[data-bp-theme="neutral"] {
   --bark-base-background: light-dark(hsl(0 0% 100%), hsl(0 0% 3.9%));
   --bark-base-foreground: light-dark(hsl(0 0% 3.9%), hsl(0 0% 95%));
   --bark-base-muted: light-dark(hsl(0 0% 95.54%), hsl(0 0% 5.34%));

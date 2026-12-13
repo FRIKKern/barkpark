@@ -15,7 +15,8 @@ defmodule Barkpark.Content.PaperAccess do
   return `:ok`. The reader renders; the edit stands.
 
   That posture is the same one `Papers.BlockOps` already takes for
-  `maybe_append_paper_event/3` and `maybe_save_batch_revision/3`: the content is
+  `maybe_append_paper_event/3` (and `Papers.ChangeEvents.save_opted_revision/2`
+  for the history row): the content is
   the source of truth, and losing a trail entry is strictly better than losing
   the thing it describes.
 
