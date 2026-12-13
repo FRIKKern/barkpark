@@ -1379,7 +1379,12 @@ defmodule Barkpark.Tenancy.WorkspaceBundle do
         "source_workspace" => ws.slug,
         "source_dataset" => target && target.slug,
         "source_server" => Keyword.get(opts, :source_server),
-        "tables" => Enum.reverse(members)
+        "tables" => Enum.reverse(members),
+        # #36382: blobs the rows carry by key with no `media_files` row, named
+        # by the plugin that owns those rows (`bundle_blobs/2`; `[]` when it is
+        # off). The `--with-blobs` sidecar fetches them through the workspace
+        # blob route and pushes them back. ALWAYS present, like `declared_loss`.
+        "blobs" => Barkpark.Media.DatasetKeyedBlob.in_bundle(files, members)
       }
 
       Archive.pack(manifest, files, dir: dir)

@@ -150,6 +150,9 @@ defmodule Barkpark.Content.Errors do
   # are kept separate from @hints rather than diluting it.
   @public_inline_codes MapSet.new([
                          "invalid_enrollment",
+                         # app_pairing_controller.ex collect: the pairing expired,
+                         # locked or was already collected (410).
+                         "pairing_expired",
                          # chat_host_controller.ex host_limit_reached/2: the
                          # workspace holds its cap of live chat hosts (409).
                          "host_limit_reached",

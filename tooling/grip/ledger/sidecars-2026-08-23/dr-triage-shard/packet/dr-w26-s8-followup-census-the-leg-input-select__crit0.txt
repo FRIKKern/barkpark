@@ -1,1 +1,0 @@
-The select keys feeding claim_leg/2 are censused by AST walk with an exact allowlist; a renamed or dropped key reds.

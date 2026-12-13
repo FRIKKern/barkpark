@@ -6,6 +6,7 @@ defmodule Barkpark.Plugins.Barkifact do
   alias Barkpark.Content.SchemaDefinition
 
   alias Barkpark.Plugins.Barkifact.{
+    BundleBlobs,
     CLI,
     Controller,
     DeleteConfirmation,
@@ -44,6 +45,12 @@ defmodule Barkpark.Plugins.Barkifact do
   @impl Barkpark.Plugin
   def lifecycle_hooks, do: %{before_delete_scope: [&PurgeJob.enqueue_for_scope/1]}
 
+  @doc """
+  The orphan-blob sweep core runs through
+  `Barkpark.Plugins.Registry.collect_blob_sweepers/0` (#36382).
+  """
+  def blob_sweeper, do: Barkpark.Plugins.Barkifact.Sweep
+
   def capabilities_schema, do: get_in(@capabilities_field, ["validation", "jsonSchema"])
   def contract_schema, do: get_in(@contract_field, ["validation", "jsonSchema"])
   def valid_content_type?(value), do: Regex.match?(@content_type_pattern, value)
@@ -73,6 +80,12 @@ defmodule Barkpark.Plugins.Barkifact do
 
   @impl Barkpark.Plugin
   def sandbox_host_handler, do: Frame
+
+  @doc """
+  The Barkifact files a workspace or dataset bundle carries by key (#36382),
+  called by core through `Barkpark.Plugins.Registry.collect_bundle_blobs/2`.
+  """
+  defdelegate bundle_blobs(files, members), to: BundleBlobs, as: :list
 
   @impl Barkpark.Plugin
   defdelegate cli_commands(), to: CLI, as: :commands

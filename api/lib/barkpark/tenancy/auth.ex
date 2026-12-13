@@ -980,6 +980,31 @@ defmodule Barkpark.Tenancy.Auth do
 
   def publish_refused?(_caller, _workspace_id), do: false
 
+  @doc """
+  The whole publish decision for a write that changes the live row:
+  `{:error, :publish_not_permitted}` when `publish_refused?/2` says so;
+  otherwise `:ok`, after queueing the `publish_permission_deprecated` warning
+  when the caller is a `write`-only token still inside its grace
+  (`Barkpark.Auth.PublishPermission.context_verdict/1` answers `:grace`).
+
+  `Barkpark.Content.LiveWriteGate.check_seat/1` calls this, so the content
+  kernel reaches the token rule through this module and never through
+  `Barkpark.Auth` directly.
+  """
+  @spec check_publish_seat(term(), term()) :: :ok | {:error, :publish_not_permitted}
+  def check_publish_seat(ctx, workspace_id) do
+    cond do
+      publish_refused?(ctx, workspace_id) ->
+        {:error, :publish_not_permitted}
+
+      Barkpark.Auth.PublishPermission.context_verdict(ctx) == :grace ->
+        Barkpark.Auth.PublishPermission.warn()
+
+      true ->
+        :ok
+    end
+  end
+
   defp draft_only_seat?(ctx, workspace_id) do
     seats =
       [{ctx.token_id, "api_token"}, {ctx.user_id, "user"}]

@@ -1,1 +1,0 @@
-The Cloud gate and Console gate commands are green in a worktree cut from origin/main.

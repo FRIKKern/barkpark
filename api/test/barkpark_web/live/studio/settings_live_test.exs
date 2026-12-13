@@ -392,6 +392,46 @@ defmodule BarkparkWeb.Studio.SettingsLiveTest do
 
       assert html =~ "Unknown theme"
     end
+
+    # Neutral is an optional sixth theme (owner decision 2026-12-12): offered
+    # beside the others, kept across a reload, and you can leave it again.
+    test "neutral is offered but not selected by default", %{html: html} do
+      assert html =~ ~s(<option value="neutral")
+      refute html =~ ~r/<option value="neutral"[^>]*selected/
+      assert html =~ ~r/<option value="evergreen"[^>]*selected/
+    end
+
+    test "choosing neutral persists, survives a reload, and you can switch back",
+         %{conn: conn, view: view} do
+      ws = Barkpark.Tenancy.get_default_workspace()
+      form = "form[phx-change=set_workspace_theme]"
+
+      html = render_change(element(view, form), %{theme: "neutral"})
+      assert html =~ "Workspace theme set to neutral"
+      assert html =~ ~s(data-bp-theme="neutral")
+
+      assert Barkpark.Tenancy.workspace_theme(Barkpark.Tenancy.get_workspace_by_id(ws.id)) ==
+               "neutral"
+
+      # A reload reads the stored choice back.
+      conn = init_test_session(conn, %{"api_token" => @admin_token})
+      {:ok, view, html} = live(conn, @settings_path)
+      assert html =~ ~r/<option value="neutral"[^>]*selected/
+      assert html =~ ~s(data-bp-theme="neutral")
+
+      # Back to evergreen, then on to another theme.
+      html = render_change(element(view, form), %{theme: "evergreen"})
+      assert html =~ ~s(data-bp-theme="evergreen")
+
+      assert Barkpark.Tenancy.workspace_theme(Barkpark.Tenancy.get_workspace_by_id(ws.id)) ==
+               "evergreen"
+
+      html = render_change(element(view, form), %{theme: "fjord"})
+      assert html =~ ~s(data-bp-theme="fjord")
+
+      assert Barkpark.Tenancy.workspace_theme(Barkpark.Tenancy.get_workspace_by_id(ws.id)) ==
+               "fjord"
+    end
   end
 
   describe "load / save / reveal / delete" do
@@ -495,10 +535,122 @@ defmodule BarkparkWeb.Studio.SettingsLiveTest do
       |> form("form[phx-submit=load]", %{plugin_name: "zapme"})
       |> render_submit()
 
-      render_click(view, "delete", %{"plugin_name" => "zapme"})
+      view |> element(~s(button[phx-click="ask_delete"])) |> render_click()
+
+      view
+      |> element(~s([data-test-id="settings-confirm-delete"] button[phx-click="delete"]))
+      |> render_click()
 
       assert {:error, :not_found} = Settings.get("zapme")
       assert audited?("zapme", "delete")
+    end
+
+    # No page loads phoenix_html.js, so a `data-confirm` never asked: Delete
+    # removed the plugin's whole settings row on one click. Now the first click
+    # only asks, on the server.
+    test "the first Delete click only asks; nothing is deleted", %{view: view} do
+      Settings.put("keepme", %{"k" => "v"})
+      view |> form("form[phx-submit=load]", %{plugin_name: "keepme"}) |> render_submit()
+
+      refute has_element?(view, ~s([data-test-id="settings-confirm-delete"]))
+      html = view |> element(~s(button[phx-click="ask_delete"])) |> render_click()
+
+      assert html =~ "Delete settings for this plugin?"
+
+      # Touch: the confirm's buttons are 44 px on a coarse pointer.
+      assert has_element?(view, ~s|[data-test-id="settings-confirm-delete"].bp-touch-confirm|)
+
+      assert view |> element(~s|[data-test-id="settings-confirm-delete"]|) |> render() =~
+               ~r/@media \(pointer: coarse\) \{ \.bp-touch-confirm button \{ min-width: 44px; min-height: 44px; \} \}/
+
+      assert has_element?(
+               view,
+               ~s([data-test-id="settings-confirm-delete"] button[phx-click="delete"])
+             )
+
+      refute has_element?(view, ~s(button[phx-click="ask_delete"]))
+      assert {:ok, %{"k" => "v"}} = Settings.get("keepme")
+      refute audited?("keepme", "delete")
+    end
+
+    test "Cancel and Escape keep the settings", %{view: view} do
+      Settings.put("keepme", %{"k" => "v"})
+      view |> form("form[phx-submit=load]", %{plugin_name: "keepme"}) |> render_submit()
+
+      view |> element(~s(button[phx-click="ask_delete"])) |> render_click()
+
+      view
+      |> element(~s([data-test-id="settings-confirm-delete"] button[phx-click="ask_cancel"]))
+      |> render_click()
+
+      refute has_element?(view, ~s([data-test-id="settings-confirm-delete"]))
+      assert has_element?(view, ~s(button[phx-click="ask_delete"]))
+
+      view |> element(~s(button[phx-click="ask_delete"])) |> render_click()
+
+      assert has_element?(
+               view,
+               ~s([data-test-id="settings-confirm-delete"][phx-window-keydown="ask_cancel"][phx-key="Escape"])
+             )
+
+      render_keydown(view, "ask_cancel", %{"key" => "Escape"})
+      refute has_element?(view, ~s([data-test-id="settings-confirm-delete"]))
+
+      assert {:ok, %{"k" => "v"}} = Settings.get("keepme")
+      refute audited?("keepme", "delete")
+    end
+
+    test "a lone delete event, or one for another plugin, deletes nothing", %{view: view} do
+      Settings.put("keepme", %{"k" => "v"})
+      Settings.put("other", %{"k" => "v"})
+      view |> form("form[phx-submit=load]", %{plugin_name: "keepme"}) |> render_submit()
+
+      render_click(view, "delete", %{"plugin_name" => "keepme"})
+      assert {:ok, %{"k" => "v"}} = Settings.get("keepme")
+
+      render_click(view, "ask_delete", %{"plugin_name" => "keepme"})
+      render_click(view, "delete", %{"plugin_name" => "other"})
+      assert {:ok, %{"k" => "v"}} = Settings.get("other")
+      assert {:ok, %{"k" => "v"}} = Settings.get("keepme")
+    end
+
+    # Nothing pending holds `nil`; a forged null name must not match it.
+    test "a forged delete with a null plugin name deletes nothing and keeps the session",
+         %{view: view} do
+      Settings.put("keepme", %{"k" => "v"})
+      view |> form("form[phx-submit=load]", %{plugin_name: "keepme"}) |> render_submit()
+
+      html = render_click(view, "delete", %{"plugin_name" => nil})
+      refute html =~ "Deleted"
+      assert Process.alive?(view.pid)
+      assert {:ok, %{"k" => "v"}} = Settings.get("keepme")
+      refute audited?("keepme", "delete")
+    end
+
+    test "without operator authority, neither the ask nor the confirm goes through",
+         %{view: view} do
+      Settings.put("keepme", %{"k" => "v"})
+      view |> form("form[phx-submit=load]", %{plugin_name: "keepme"}) |> render_submit()
+      view |> element(~s(button[phx-click="ask_delete"])) |> render_click()
+
+      previous = Application.get_env(:barkpark, :operator_token_ids)
+      Application.put_env(:barkpark, :operator_token_ids, [Ecto.UUID.generate()])
+
+      on_exit(fn ->
+        if previous,
+          do: Application.put_env(:barkpark, :operator_token_ids, previous),
+          else: Application.delete_env(:barkpark, :operator_token_ids)
+      end)
+
+      html = render_click(view, "delete", %{"plugin_name" => "keepme"})
+      assert html =~ "requires the platform operator"
+      assert {:ok, %{"k" => "v"}} = Settings.get("keepme")
+
+      render_click(view, "ask_cancel", %{})
+      html = render_click(view, "ask_delete", %{"plugin_name" => "keepme"})
+      assert html =~ "requires the platform operator"
+      refute has_element?(view, ~s([data-test-id="settings-confirm-delete"]))
+      refute audited?("keepme", "delete")
     end
 
     test "generic save with untouched masked JSON preserves stored secrets", %{view: view} do
@@ -702,6 +854,25 @@ defmodule BarkparkWeb.Studio.SettingsLiveTest do
       assert stored["client_secret"] == "brand-new-secret-9999"
       # the untouched masked id stays at the stored value
       assert stored["client_id"] == "longclientidvalue"
+    end
+
+    # Plugins-off: onixedit's bokbasen settings_schema is the typed-form fixture
+    @tag :requires_plugins
+    test "the typed form's Delete asks with the plugin's name before it deletes",
+         %{conn: conn} do
+      Settings.put("bokbasen", %{"api_base" => "https://api.bokbasen.io", "client_secret" => "s"})
+      {:ok, view, _html} = live(conn, @settings_path)
+      view |> form("form[phx-submit=load]", %{plugin_name: "bokbasen"}) |> render_submit()
+
+      html = view |> element(~s(button[phx-click="ask_delete"])) |> render_click()
+      assert html =~ "Delete settings for bokbasen?"
+      assert {:ok, _} = Settings.get("bokbasen")
+
+      view
+      |> element(~s([data-test-id="settings-confirm-delete"] button[phx-click="delete"]))
+      |> render_click()
+
+      assert {:error, :not_found} = Settings.get("bokbasen")
     end
   end
 
@@ -1423,13 +1594,17 @@ defmodule BarkparkWeb.Studio.SettingsLiveTest do
       before = victim_row()
       assert before, "victim row must exist before the delete attempt"
 
+      # Delete asks first; the ask carries the same guard as the delete, so
+      # this principal is refused at the ask and a forged delete finds no
+      # pending ask to act on.
+      html = render_click(view, "ask_delete", %{"plugin_name" => "w35-victim"})
+      assert html =~ "installation-admin authority"
       html = render_click(view, "delete", %{"plugin_name" => "w35-victim"})
 
       # STATE ORACLE (load-bearing): the row still exists, byte-identical.
       assert victim_row() == before
       refute audited?("w35-victim", "delete")
       refute html =~ "Deleted w35-victim"
-      assert html =~ "installation-admin authority"
     end
 
     test "reveal_field is REFUSED for a workspace-B-only admin — typed secret stays masked, no reveal audit",

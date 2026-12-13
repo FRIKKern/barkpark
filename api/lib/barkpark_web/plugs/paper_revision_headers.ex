@@ -49,6 +49,15 @@ defmodule BarkparkWeb.Plugs.PaperRevisionHeaders do
       `BoundValues.visible_set/3` feeds both, so the bound targets and their
       schemas are looked up once per request.
 
+  The validator also keys the reader THEME: `Tenancy.workspace_theme/1` of
+  the same workspace row the reader's layout stamps into
+  `<html data-bp-theme>` (`BulldocsLive.reader_theme/3`). Without it a browser
+  that cached the reader before the workspace theme changed got a 304 and kept
+  the old skin for up to a bucket. Both doors hand that row to the reader's
+  dead render, so header and body read it once: the flat door as
+  `:public_paper_workspace`, the scoped door as `:scoped_paper_workspace`. The
+  theme id is public workspace data, so keying it leaks nothing.
+
   Raw stored `content` is NOT an input. It can carry values no reader of this
   page sees (a pinned value of a private bound field, a field the paper's own
   schema hides), and keying them would make the tag a change oracle: an
@@ -139,7 +148,7 @@ defmodule BarkparkWeb.Plugs.PaperRevisionHeaders do
   alias Barkpark.Content
   alias Barkpark.Content.{BoundValues, Document, DraftId, Envelope, Papers}
   alias Barkpark.EpicFleet
-  alias Barkpark.Repo
+  alias Barkpark.{Repo, Tenancy}
   alias Barkpark.Tenancy.Workspace
   alias BarkparkWeb.Http.IfNoneMatch
 
@@ -172,7 +181,9 @@ defmodule BarkparkWeb.Plugs.PaperRevisionHeaders do
         } = conn,
         _opts
       ) do
-    respond(conn, scoped_paper(workspace, project, slug))
+    conn
+    |> hand_workspace_to_reader(workspace)
+    |> respond(scoped_paper(workspace, project, slug), workspace)
   end
 
   def call(%Plug.Conn{path_info: ["papers", slug]} = conn, _opts) do
@@ -218,7 +229,7 @@ defmodule BarkparkWeb.Plugs.PaperRevisionHeaders do
 
     conn
     |> assign(:public_paper_workspace, seat)
-    |> respond(default_public_paper(slug, dataset, seat))
+    |> respond(default_public_paper(slug, dataset, seat), seat)
   end
 
   defp default_public_paper(slug, dataset, %Workspace{id: ws_id}) when is_binary(ws_id) do
@@ -245,9 +256,22 @@ defmodule BarkparkWeb.Plugs.PaperRevisionHeaders do
 
   defp drafts_like_prefix, do: DraftId.drafts_prefix() <> "%"
 
-  defp respond(conn, nil), do: conn
+  # The scoped door's workspace row, read once by `ResolveWorkspace` (or
+  # `RequireShareScope`), for the reader's theme and locale: the theme this
+  # plug keys is then the theme the layout stamps. Only a full row; anything
+  # else leaves the reader to read the row itself.
+  defp hand_workspace_to_reader(conn, %Workspace{} = workspace),
+    do: assign(conn, :scoped_paper_workspace, workspace)
 
-  defp respond(conn, %Document{released_revision_id: revision, content: content} = paper) do
+  defp hand_workspace_to_reader(conn, _workspace), do: conn
+
+  defp respond(conn, nil, _workspace), do: conn
+
+  defp respond(
+         conn,
+         %Document{released_revision_id: revision, content: content} = paper,
+         workspace
+       ) do
     conn =
       conn
       |> maybe_put_revision(revision)
@@ -256,7 +280,7 @@ defmodule BarkparkWeb.Plugs.PaperRevisionHeaders do
     if has_live_task_blocks?(content) do
       conn
     else
-      etag = weak_etag(validator_content(paper))
+      etag = weak_etag([validator_content(paper), Tenancy.workspace_theme(workspace)])
 
       conn =
         conn
@@ -329,7 +353,7 @@ defmodule BarkparkWeb.Plugs.PaperRevisionHeaders do
   #
   # (a) STRUCTURAL, stated before any argument about consequences: there is no
   #     shared mutable state for a stale bucket to address. `weak_etag/1` is
-  #     private, has exactly ONE caller (`respond/2` above), and its value is
+  #     private, has exactly ONE caller (`respond/3` above), and its value is
   #     interpolated into a response header and discarded. Nothing is stored
   #     under the bucket, nothing is swept by it, nothing is deleted. #12628's
   #     stale-writer-deletes-a-newer-bucket shape has NO analogue here: the

@@ -72,6 +72,12 @@ config :logger, :default_formatter,
 # Use Jason for JSON parsing in Phoenix
 config :phoenix, :json_library, Jason
 
+# Request params a debug-level log line shows as [FILTERED]. Phoenix's default
+# is only "password"; a pairing also carries its poll `secret` (the app's
+# start and collect) and the typed `code` (Studio's lookup). Keys match by
+# substring, so `client_secret` and the like are covered too.
+config :phoenix, :filter_parameters, ["password", "secret", "code"]
+
 # Register the JS SDK's vendor Accept header so it resolves to the JSON error
 # format above instead of falling through to ErrorHTML. Mapping it under the
 # "json" extension also makes :mime's reverse extension->type lookup

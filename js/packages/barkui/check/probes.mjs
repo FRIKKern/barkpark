@@ -292,8 +292,8 @@ export function installHelpers(lists) {
       and no halo round it. On a knit box, whose clip would cut that ring away, the ring is the box's own edge,
       thickened along the knit cut (css/base.css, bark-focus): no shadow, the border in the ring's edge colour, and the
       background's layers a 2px band of that colour along every side and step of the cut, then a 2px band of the ground
-      inside it (tests/knit.test.mjs holds the bands' shape to the cut's). The edge is --ui-ring-border, or the danger
-      colour on an invalid box. It is measured against that gap and against the ground the box sits on, the lower of
+      inside it (tests/knit.test.mjs holds the bands' shape to the cut's). The edge is --ui-ring-border, --bark-primary-ring
+      on a primary fill, or the danger colour on an invalid box. It is measured against that gap and against the ground the box sits on, the lower of
       the two, so a ring on a box whose ground matches it is red. Its `ratio` is that reading;
       every other answer carries a `fail` by name, a ground that cannot be read too. */
   const ring = (el) => {
@@ -322,9 +322,13 @@ export function installHelpers(lists) {
       // The layers' colours, in order: KNIT_RING strips of the edge, then as many of the gap.
       const inks = [...s.backgroundImage.matchAll(/linear-gradient\((rgba?\([^)]*\))/g)].map((m) => m[1])
       const invalid = el.matches('[data-invalid], [aria-invalid="true"]')
-      const edge = want(invalid ? '--bark-danger-text' : '--ui-ring-border')
+      // On a primary fill (a solid button, a toggle that is on) the edge is --bark-primary-ring, which stands off the
+      // fill; in the primary itself it would read as the fill's own edge (css/base.css, tests/focus-ring-contrast).
+      const onPrimary = el.matches('[data-slot="button"][data-variant="solid"], [data-slot="toggle"][data-pressed]:not([data-disabled])')
+      const edgeName = invalid ? '--bark-danger-text' : onPrimary ? '--bark-primary-ring' : '--ui-ring-border'
+      const edge = want(edgeName)
       if (inks.length !== 2 * KNIT_RING || inks.some((c, i) => c !== (i < KNIT_RING ? edge : want('--ui-background'))))
-        return { fail: `a knit box's ring is not ${KNIT_RING} strips of its ${invalid ? '--bark-danger-text' : '--ui-ring-border'} edge and ${KNIT_RING} of the --ui-background gap along its cut (background-image: ${s.backgroundImage.slice(0, 80)})` }
+        return { fail: `a knit box's ring is not ${KNIT_RING} strips of its ${edgeName} edge and ${KNIT_RING} of the --ui-background gap along its cut (background-image: ${s.backgroundImage.slice(0, 80)})` }
       if (['Top', 'Right', 'Bottom', 'Left'].some((d) => parseFloat(s[`border${d}Width`]) > 0 && s[`border${d}Color`] !== edge))
         return { fail: `a knit box's edge stays ${s.borderTopColor} beside its ring, a second shape` }
       if (ground.some(Number.isNaN)) return { fail: 'the ground under it could not be read, so its ring edge cannot be measured at 3:1' }

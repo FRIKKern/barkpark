@@ -5,7 +5,7 @@ defmodule Mix.Tasks.Barkpark.PortableDoc.GenPdParity.Pack do
   `MIX_ENV=test mix barkpark.portable_doc.gen_pd_parity` into
   `api/priv/portable_doc/goldens/`:
 
-      stamp.json                       render version, CSS, gettext and input hashes, file hashes
+      stamp.json                       render version, CSS, portable_doc gettext and input hashes, file hashes
       blocks/<type>.golden.json        the 80 per-type goldens (GenPdParity.build/1)
       locales/<locale>.locale-golden.json   one per known locale (GenPdParity.build_locale/1)
       pages/<theme>-<locale>.html      a full /papers reader page holding every in-scope type
@@ -43,6 +43,8 @@ defmodule Mix.Tasks.Barkpark.PortableDoc.GenPdParity.Pack do
   @surface Path.join(@api, "assets/paper-surface")
   @carriers Path.join(@api, "test/support/fixtures/nested-list-carriers.json")
   @from_markdown Path.join(@api, "test/support/fixtures/from-markdown.json")
+  @gettext Path.join(@api, "priv/gettext")
+  @gettext_domain "portable_doc"
   @place "test/fixtures/portable_doc/place"
   @place_scenes ~w(01-hero 02-text-image 03-cards 04-actions 05-plate 06-pinned 07-derived
                    08-relations 09-focal 10-nested)
@@ -128,18 +130,21 @@ defmodule Mix.Tasks.Barkpark.PortableDoc.GenPdParity.Pack do
   end
 
   @doc """
-  The files whose bytes, beyond the render source, the Stylesheet and the gettext
-  catalogues, decide the pack: the generators holding the corpus and the op
+  The files whose bytes, beyond the render source, the Stylesheet and the
+  `portable_doc` gettext catalogues, decide the pack: the generators holding the corpus and the op
   fixtures, and the carrier fixture. Relative to `api/`, in hash order.
   """
   def inputs, do: @inputs
 
-  @doc "The stamp for a set of pack files (stamp.json excluded)."
-  def stamp(files) do
+  @doc """
+  The stamp for a set of pack files (stamp.json excluded). `gettext_root` is
+  the catalogue tree `gettext_sha256/1` reads; tests point it at a copy.
+  """
+  def stamp(files, gettext_root \\ @gettext) do
     %{
       "render_version" => Render.body_html_render_version(),
       "stylesheet_sha256" => sha256(Stylesheet.css()),
-      "gettext_sha256" => gettext_sha256(),
+      "gettext_sha256" => gettext_sha256(gettext_root),
       "inputs" => @inputs,
       "inputs_sha256" => inputs_sha256(),
       "files" => Map.new(files, fn {path, bytes} -> {path, sha256(bytes)} end)
@@ -286,14 +291,25 @@ defmodule Mix.Tasks.Barkpark.PortableDoc.GenPdParity.Pack do
       |> Jason.encode!()
       |> Jason.decode!()
 
-  defp gettext_sha256 do
-    root = Path.join(@api, "priv/gettext")
-
+  @doc """
+  One hash over the `portable_doc` gettext domain: every
+  `<locale>/LC_MESSAGES/portable_doc.po` under `root`, name and bytes, in name
+  order. The reader's own words (`Render.Chrome`) are the only messages in that
+  domain, so a Studio string in `default` or `errors` leaves the stamp, and with
+  it the six conformance reports, untouched (#36632). Words the pack renders
+  from other domains (the Bulldocs page, the paper-canvas strings) already move
+  a file hash under `files`.
+  """
+  def gettext_sha256(root \\ @gettext) do
     root
-    |> Path.join("**/*.po")
+    |> Path.join("*/LC_MESSAGES/#{@gettext_domain}.po")
     |> Path.wildcard()
     |> Enum.map(&Path.relative_to(&1, root))
     |> Enum.sort()
+    |> case do
+      [] -> raise "gettext_sha256: no #{@gettext_domain}.po under #{root}"
+      names -> names
+    end
     |> Enum.reduce(:crypto.hash_init(:sha256), fn name, acc ->
       :crypto.hash_update(acc, name <> "\0" <> File.read!(Path.join(root, name)))
     end)

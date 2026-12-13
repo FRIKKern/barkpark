@@ -12,7 +12,10 @@ defmodule Barkpark.Auth.SelfMinted do
     * an app-token mint for the bearer's own owner user, by a bearer that is
       itself self-minted (`minted_by/1`);
     * a rotation, when both the predecessor and the rotating token are
-      self-minted (`successor?/2`).
+      self-minted (`successor?/2`);
+    * a phone-app pairing collect (`Barkpark.Auth.AppPairings`): the user who
+      approved the code in Studio, from their own login session, is both owner
+      and minter.
 
   Everything else is false: a mint by an operator or a workspace admin, a mint
   by a token someone else minted for its owner, a row from before the column,

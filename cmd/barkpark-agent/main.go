@@ -116,6 +116,12 @@ func run(args []string) int {
 	// hole this closes — every box but one read "" and nothing said so.
 	healthToken, healthTokenSource := resolveHealthToken(*healthTok, *healthTokF, os.Getenv("BARKPARK_HEALTH_TOKEN_FILE"))
 	fmt.Fprintf(os.Stderr, "barkpark-agent: health token %s\n", healthTokenSource)
+	// The two health probes share one HealthToken (gh-36474): a refusal
+	// re-reads the file, is reported loudly, and the refused token is not sent
+	// again until the file changes. Before this a revoked token drew a silent
+	// 401 every beat.
+	healthCred := agent.NewHealthToken(healthToken,
+		healthTokenPath(*healthTok, *healthTokF, os.Getenv("BARKPARK_HEALTH_TOKEN_FILE")), nil)
 
 	a := &agent.Agent{
 		ControlURL:  *controlURL,
@@ -178,7 +184,7 @@ func run(args []string) int {
 			// Request stats ride the SAME base+token seam as the health gate: the
 			// probe GETs the instance RequestStats route at *healthURL. Empty
 			// health-url → nil probe → req/s + p95 report their -1 sentinels.
-			ReqStatsProbe: agent.NewReqStatsProbe(*healthURL, healthToken, nil),
+			ReqStatsProbe: agent.NewReqStatsProbeFor(*healthURL, healthCred, nil),
 			// "Can this box deploy sites" (dr-w15-s1's GET /v1/instance/site-deploy),
 			// on the SAME base+token seam as the health gate and the stats probe
 			// above. Empty health-url -> nil probe -> the key never reaches the wire.
@@ -188,7 +194,7 @@ func run(args []string) int {
 			// nicety here: the fleet is old, so the 404 is the COMMON reading for a
 			// long while, and `false` would tell the control plane every one of those
 			// boxes REFUSES deploys.
-			SiteDeployProbe: agent.NewSiteDeployProbe(*healthURL, healthToken, nil),
+			SiteDeployProbe: agent.NewSiteDeployProbeFor(*healthURL, healthCred, nil),
 			// Does this box carry the SITE-HOSTING PLANE (docker+buildx, nixpacks,
 			// the isolated Go toolchain, git, and the builder/runtime units)?
 			// UNCONDITIONAL, unlike every HTTP probe above: the plane is LOCAL,
@@ -374,6 +380,22 @@ func resolveHealthToken(flagToken, flagFile, envFile string) (token, source stri
 		return t, "read from " + path
 	}
 	return "", "unset (" + path + " is empty) — req/s, p95 and 5xx stay unmetered"
+}
+
+// healthTokenPath is the file the agent re-reads its health token from: the
+// same path resolveHealthToken read, or "" when a literal --health-token won
+// (there is nothing to re-read).
+func healthTokenPath(flagToken, flagFile, envFile string) string {
+	if strings.TrimSpace(flagToken) != "" {
+		return ""
+	}
+	if p := strings.TrimSpace(flagFile); p != "" {
+		return p
+	}
+	if p := strings.TrimSpace(envFile); p != "" {
+		return p
+	}
+	return defaultHealthTokenFile
 }
 
 // consumerRootsNone is the explicit opt-OUT. It exists because "" already

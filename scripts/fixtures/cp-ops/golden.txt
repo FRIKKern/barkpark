@@ -252,18 +252,36 @@ root@guerrilla.example.invalid
         exit 1
       fi
       rc=0
-      out=$("$S" agent-health-token --file "$F" 2>&1) || rc=$?
-      shown=0; held=0
+      out=$(nice -n 19 "$S" agent-health-token --file "$F" 2>&1) || rc=$?
+      shown=0; held=0; br=default; cls=""; rank=99
+      klass() { if [ "$2" -lt "$rank" ]; then cls=$1; rank=$2; fi; }
       while IFS= read -r l; do
         if [[ "$l" =~ ^Agent\ health\ token\ id:\ [0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$ ]] \
           || [[ "$l" =~ ^Earlier\ agent\ health\ tokens\ revoked:\ [0-9]+\.$ ]]; then
           echo "$l"; shown=$((shown + 1))
+        elif [[ "$l" =~ ^start\.sh:\ build\ root\ from\ the\ (green|blue)\ slot$ ]]; then
+          br=slot
         elif [ -n "$l" ]; then
           held=$((held + 1))
+          case "$l" in
+            "REFUSED: slot build is not at HEAD"*) klass slot-not-at-head 1 ;;
+            "REFUSED: the active slot"*) klass slot-env-unreadable 2 ;;
+            "Unchecked dependencies for environment "*|"** (Mix) Can"?"t continue due to errors on dependencies"*) klass deps-unchecked 3 ;;
+            "** (RuntimeError) required settings are missing"*|"** (RuntimeError) environment variable "*) klass runtime-env 4 ;;
+            "** (DBConnection.ConnectionError)"*|"** (Postgrex.Error)"*|"agent-health-token: mint failed: database error"*) klass db 5 ;;
+            "** (Mix) Could not start application"*|"** (MatchError) no match of right hand side value: {:error,"*) klass boot-failed 6 ;;
+            "agent-health-token: could not write "*) klass write-failed 7 ;;
+            "agent-health-token: mint failed: invalid row ("*) klass invalid-row 8 ;;
+            "Token written to $F (mode 0600)."|"Restart barkpark-agent to load it.") ;;
+            "Compiling "*|"Generated barkpark app") klass compiled 10 ;;
+            *) klass other 9 ;;
+          esac
         fi
       done <<< "$out"
-      unset out
+      unset out l
       echo "mint: exit $rc; $shown line(s) shown, $held other line(s) withheld"
+      echo "build_root=$br"
+      echo "class=${cls:-none}"
       [ "$rc" -eq 0 ] && [ "$shown" -eq 2 ] || { echo "MINT-FAILED: barkpark-agent not restarted"; exit 1; }
       [ -s "$F" ] && [ "$(stat -c %a "$F")" = 600 ] || { echo "FILE-CHECK-FAILED: $F missing, empty or not 0600"; exit 1; }
       echo "file: $F present, mode 600"
@@ -1456,6 +1474,109 @@ token=t1 operator_requests_14d=3
 token=t2 operator_requests_14d=0
 boxes=1 boxes_unknown=0 tokens=2 token_counts_unknown=0 box_operator_requests=6 box_operator_unknown=0
 === exit 0
+=== case cloud-autoupdate-audit/all: op=cloud-autoupdate-audit [NEEDLE=$(ignored)] [BOX_IP=10.0.0.7;id] [UNIT=x;id] [CP_OPS_STUB_EMIT_ESC=box=0a1b2c3d slug=jarl action=paused actor=system reason=did_not_settle at=2026-12-11T21:04:09Z\nbox=0a1b2c3d slug=jarl action=changed actor=user:5e6f7a8b reason=unpaused at=2026-12-10T08:00:00Z\nbox=1b2c3d4e slug=dooodo rows=0\nboxes=2 rows=2]
+box=0a1b2c3d slug=jarl action=paused actor=system reason=did_not_settle at=2026-12-11T21:04:09Z
+box=0a1b2c3d slug=jarl action=changed actor=user:5e6f7a8b reason=unpaused at=2026-12-10T08:00:00Z
+box=1b2c3d4e slug=dooodo rows=0
+boxes=2 rows=2
+--- side channel: the stub ssh's report (the arm itself prints none of it)
+>>> timeout -k 30 300
+>>> ssh argc=8
+--- argv[0]
+-i
+--- argv[1]
+/tmp/deploy_key
+--- argv[2]
+-o
+--- argv[3]
+StrictHostKeyChecking=yes
+--- argv[4]
+-o
+--- argv[5]
+UserKnownHostsFile=deploy/known_hosts
+--- argv[6]
+root@cp.example.invalid
+--- argv[7]
+bash -c "$(cat)" cloud-autoupdate-audit box=
+--- stdin: scripts/cp-ops-cloud-autoupdate-audit.remote.sh (byte-identical)
+=== exit 0
+=== case cloud-autoupdate-audit/box-id: op=cloud-autoupdate-audit [BOX=0123abcd-4567-89ab-cdef-0123456789ab]
+--- side channel: the stub ssh's report (the arm itself prints none of it)
+>>> timeout -k 30 300
+>>> ssh argc=8
+--- argv[0]
+-i
+--- argv[1]
+/tmp/deploy_key
+--- argv[2]
+-o
+--- argv[3]
+StrictHostKeyChecking=yes
+--- argv[4]
+-o
+--- argv[5]
+UserKnownHostsFile=deploy/known_hosts
+--- argv[6]
+root@cp.example.invalid
+--- argv[7]
+bash -c "$(cat)" cloud-autoupdate-audit box=0123abcd-4567-89ab-cdef-0123456789ab
+--- stdin: scripts/cp-ops-cloud-autoupdate-audit.remote.sh (byte-identical)
+=== exit 0
+=== case cloud-autoupdate-audit/box-slug: op=cloud-autoupdate-audit [BOX=jarl] [CP_OPS_STUB_EMIT_ESC=box=0a1b2c3d slug=jarl rows=0\nboxes=1 rows=0]
+box=0a1b2c3d slug=jarl rows=0
+boxes=1 rows=0
+--- side channel: the stub ssh's report (the arm itself prints none of it)
+>>> timeout -k 30 300
+>>> ssh argc=8
+--- argv[0]
+-i
+--- argv[1]
+/tmp/deploy_key
+--- argv[2]
+-o
+--- argv[3]
+StrictHostKeyChecking=yes
+--- argv[4]
+-o
+--- argv[5]
+UserKnownHostsFile=deploy/known_hosts
+--- argv[6]
+root@cp.example.invalid
+--- argv[7]
+bash -c "$(cat)" cloud-autoupdate-audit box=jarl
+--- stdin: scripts/cp-ops-cloud-autoupdate-audit.remote.sh (byte-identical)
+=== exit 0
+=== case cloud-autoupdate-audit/free-text: op=cloud-autoupdate-audit [CP_OPS_STUB_EMIT_ESC=box=0a1b2c3d slug=jarl action=changed actor=user:5e6f7a8b reason=unpaused at=2026-12-10T08:00:00Z\nreason: paused by someone@example.invalid\nboxes=1 rows=1]
+box=0a1b2c3d slug=jarl action=changed actor=user:5e6f7a8b reason=unpaused at=2026-12-10T08:00:00Z
+cloud-autoupdate-audit: line 2 withheld (not a fixed line)
+boxes=1 rows=1
+--- side channel: the stub ssh's report (the arm itself prints none of it)
+>>> timeout -k 30 300
+>>> ssh argc=8
+--- argv[0]
+-i
+--- argv[1]
+/tmp/deploy_key
+--- argv[2]
+-o
+--- argv[3]
+StrictHostKeyChecking=yes
+--- argv[4]
+-o
+--- argv[5]
+UserKnownHostsFile=deploy/known_hosts
+--- argv[6]
+root@cp.example.invalid
+--- argv[7]
+bash -c "$(cat)" cloud-autoupdate-audit box=
+--- stdin: scripts/cp-ops-cloud-autoupdate-audit.remote.sh (byte-identical)
+=== exit 1
+=== case cloud-autoupdate-audit/bad-box: op=cloud-autoupdate-audit [BOX=jarl;id]
+box must be a lowercase UUID or a slug of [a-z0-9-]
+=== exit 1
+=== case cloud-autoupdate-audit/bad-box-upper: op=cloud-autoupdate-audit [BOX=0123ABCD-4567-89ab-cdef-0123456789ab]
+box must be a lowercase UUID or a slug of [a-z0-9-]
+=== exit 1
 === case unknown-op: op=nope
 unknown operation: nope
 === exit 1

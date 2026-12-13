@@ -412,11 +412,27 @@ defmodule BarkparkWeb.Studio.DeskEditorHistoryTest do
       [rev | _] =
         Content.list_revisions(ctx.post, ctx.post_type, @dataset, limit: 30) |> Enum.reverse()
 
+      # Restore asks first: the row's button only asks, nothing is restored.
       BarkparkWeb.EditorPost.press_on(
         view,
         element(
           view,
-          ~s(#history-modal-dialog button[phx-click="restore-revision"][phx-value-id="#{rev.id}"])
+          ~s(#history-modal-dialog button[phx-click="ask-restore-revision"][phx-value-id="#{rev.id}"])
+        )
+      )
+
+      assert has_element?(
+               view,
+               ~s(#history-modal-dialog [data-test-id="history-restore-confirm"])
+             )
+
+      refute editor_shows?(view, "title", "Post published")
+
+      BarkparkWeb.EditorPost.press_on(
+        view,
+        element(
+          view,
+          ~s(#history-modal-dialog button[phx-click="confirm-restore-revision"][phx-value-id="#{rev.id}"])
         )
       )
 
