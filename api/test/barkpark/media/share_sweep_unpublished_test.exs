@@ -16,6 +16,7 @@ defmodule Barkpark.Media.Storage.ShareSweepUnpublishedTest do
   import Barkpark.TenancyFixtures
 
   alias Barkpark.Content
+  alias Barkpark.Content.Writer.CollectionShare
   alias Barkpark.Media.Storage.{Share, ShareSweep}
   alias Barkpark.{Release, Repo}
 
@@ -141,23 +142,56 @@ defmodule Barkpark.Media.Storage.ShareSweepUnpublishedTest do
     assert {:error, :expired} = Share.resolve(token, ds)
   end
 
-  # The test repo is already running, so the one-shot boot is a no-op.
-  # The turn-off writes outside LiveWriteGate, so it may only ever touch a draft
-  # row: handed the published folder, it refuses and writes nothing.
-  test "the turn-off refuses a published row and leaves its link on",
-       %{ds: ds, ws: ws, scope: scope} do
-    published!(ds, scope, "live")
-    assert {:ok, %{token: token}} = Share.create("live", ds, scope)
-    {:ok, published} = Content.get_document("live", @type_name, ds, scope)
-    assert %{"enabled" => true} = published.content["shareLink"]
+  # The sweep turns a link off with unpublish's own write (#36607), so the
+  # helper's guard covers it too: it refuses a row that is not `drafts.<id>`
+  # (`media_share_unpublish_test.exs`). The call is traced, not replaced: the
+  # real helper writes and the link is off afterwards.
+  test "the sweep turns the link off through the unpublish helper", %{ds: ds, scope: scope} do
+    token = unpublished_with_live_link!(ds, scope, "via")
 
-    assert {:error, :not_a_draft} = ShareSweep.turn_off_draft(published)
+    {stats, calls} =
+      helper_calls(fn -> ShareSweep.turn_off_unpublished(dataset: ds) end)
 
-    assert {:ok, after_} = Content.get_document("live", @type_name, ds, scope)
-    assert after_.rev == published.rev
-    assert after_.content == published.content
-    assert link("live", ds, ws.id)["enabled"] == true
-    assert {:ok, %{doc_id: "live"}} = Share.resolve(token, ds)
+    assert {:ok, %{turned_off: 1, skipped: 0, errors: []}} = stats
+
+    assert [[%{doc_id: "drafts.via", content: %{"shareLink" => %{"enabled" => true}}}]] =
+             calls
+
+    assert %{"token" => ^token, "enabled" => false} = draft("via", ds).content["shareLink"]
+    assert {:error, :expired} = Share.resolve(token, ds)
+
+    # No second, local copy of the write is left to drift from the helper's.
+    refute function_exported?(Code.ensure_loaded!(ShareSweep), :turn_off_draft, 1)
+  end
+
+  # The arguments of every `CollectionShare.turn_off_at_unpublish/1` call made
+  # while `fun` ran in this process. A tracer process collects them, and every
+  # trace message is delivered before they are read.
+  defp helper_calls(fun) do
+    me = self()
+    mfa = {CollectionShare, :turn_off_at_unpublish, 1}
+    Code.ensure_loaded!(CollectionShare)
+    collector = spawn_link(fn -> collect([]) end)
+    :erlang.trace(me, true, [:call, {:tracer, collector}])
+    assert :erlang.trace_pattern(mfa, true, []) == 1
+
+    try do
+      out = fun.()
+      ref = :erlang.trace_delivered(me)
+      receive do: ({:trace_delivered, ^me, ^ref} -> :ok)
+      send(collector, {:calls, me})
+      receive do: ({:calls, calls} -> {out, calls})
+    after
+      :erlang.trace(me, false, [:call])
+      :erlang.trace_pattern(mfa, false, [])
+    end
+  end
+
+  defp collect(calls) do
+    receive do
+      {:trace, _pid, :call, {_m, _f, args}} -> collect([args | calls])
+      {:calls, to} -> send(to, {:calls, Enum.reverse(calls)})
+    end
   end
 
   defp release_sweep(opts), do: Release.media_share_sweep([boot: fn -> :ok end] ++ opts)

@@ -1,1 +1,0 @@
-The recovered SWAP is measured before and after and reported as swap hygiene; any RAM claim is stated honestly as approximately zero
