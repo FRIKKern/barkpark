@@ -263,7 +263,6 @@ const OUT_OF_SCOPE = new Map([
   ["cloud/priv/static/__preview__/browser-axis-census.mjs", "its self-test fixtures are launcher-shaped text; it starts nothing"],
   ["templates/astro-search-starter/scripts/render-smoke.mjs", "ships in a customer starter, which carries no fleet rules"],
   ["templates/search-starter/scripts/graph-smoke.mjs", "ships in a customer starter, which carries no fleet rules"],
-  ["tooling/paper-excellence/evidence/shot.mjs", "evidence kept as it ran; it imports from a path on one old disk"],
 ]);
 const RECORD_STORES = ["tooling/grip/ledger/"]; // immutable run records, never edited
 

@@ -1,1 +1,0 @@
-The toast title branches on the slug (limit_reached vs forbidden), not on `r.status === 403`. Evidence: the diff.

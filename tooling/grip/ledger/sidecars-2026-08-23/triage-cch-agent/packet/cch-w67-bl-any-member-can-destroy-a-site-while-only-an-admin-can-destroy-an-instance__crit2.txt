@@ -1,1 +1,0 @@
-The PAT path is covered either way: a `write` PAT and a `deploy` PAT are both driven and their statuses pasted.
