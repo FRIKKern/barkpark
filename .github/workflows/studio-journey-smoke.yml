@@ -41,10 +41,10 @@ name: studio-journey-smoke
 #     seam. A check whose red has never been demonstrated is not a check.
 #
 #   live-journey       "can a person add a thing in the deployed Studio right
-#     now?" REPORT MODE, scheduled + manually dispatchable, never on a PR. It
-#     reaches a live host, so it could never gate a diff even if the two facts
-#     above did not already settle it: a deploy outage is not a property of
-#     anybody's changes.
+#     now?" RETIRED FROM THIS FILE ON 2026-12-12 (see that block below). The
+#     question is still real; it is answered by hand with
+#     `scripts/studio-journey-smoke.sh report` from a machine that holds the
+#     credential, until the credential exists here.
 #
 # ─────────────────────────────────────────────────────────────────────────────
 #  2026-09-15 — WHY THE LIVE JOB IS NO LONGER ON THE CRON (task-2c762aa7dfca5bd8)
@@ -99,16 +99,36 @@ name: studio-journey-smoke
 #   self-test above, wearing a friendlier colour. This repo has a standing
 #   objection to exactly that shape.
 #
-#   (a) IS WHAT IS IMPLEMENTED. `live-journey` is workflow_dispatch ONLY, so it
-#   makes no daily claim it cannot support; the cron now runs `harness-self-test`
+#   (a) WAS IMPLEMENTED (and on 2026-12-12 the job left this file; see below).
+#   `live-journey` became workflow_dispatch ONLY, so it made no daily claim it
+#   could not support; the cron now runs `harness-self-test`
 #   instead, which asserts 134 things offline and CAN go red. The gap the cron no
 #   longer papers over is stated out loud on every scheduled run by the
 #   "Deployed-journey coverage" step below, and by scheduled-arm-health.sh.
 #
-# TO UNDO THIS once GUERRILLA_ADMIN_TOKEN exists: put
-# `github.event_name == 'schedule' ||` back at the front of live-journey's `if:`
-# and delete the coverage-notice step. One line each, and this block explains
-# both.
+# ─────────────────────────────────────────────────────────────────────────────
+#  2026-12-12 — THE DISPATCH-ONLY LIVE JOB IS RETIRED (#36526)
+# ─────────────────────────────────────────────────────────────────────────────
+# scripts/scheduled-arm-health.sh red this workflow VACUOUS CRON every day: the
+# cron declared `live-journey` and skipped it, and executed only the self-test
+# the push arm also runs. Its last daily read before this change, run
+# 48907129647, said so. The job could not be run anywhere either:
+# GUERRILLA_ADMIN_TOKEN still does not exist on this repository (Actions secret
+# names read 2026-12-12: BARKPARK_INGEST_TOKEN, BARKPARK_TASK_TOKEN,
+# BREAKGLASS_TOKEN, CP_HOST, DEPENDABOT_TRAILER_TOKEN, DEPLOY_SSH_KEY,
+# GUERRILLA_HOST, HETZNER_DNS_TOKEN, NPM_TOKEN), and its only dispatch since
+# 2026-09-15, run 36889506655 on 2026-10-01, stopped at the GUARD: "JOURNEY_BASE
+# and JOURNEY_TOKEN must be set together (got only one)". A job that can only
+# GUARD-fail is not an instrument, so it is gone, and the cron now runs what it
+# declares: the self-test, daily, against a moving runner image, Chrome and Node.
+# The deployed Studio is still not measured by CI. The coverage step below says
+# so on every scheduled run. Supplying the credential is the owner's call.
+#
+# TO BRING IT BACK once GUERRILLA_ADMIN_TOKEN exists: restore the `live-journey`
+# job from this file's history (the parent of the 2026-12-12 commit), with
+# `if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'`,
+# and delete the coverage step. Then the cron executes a job the push arm does
+# not, and scheduled-arm-health reads it as coverage.
 #
 # The strict live run (no --report, exit 1 on any non-PASS LEG A beat) is
 # deliberately NOT wired here. That run is the wave-seal evidence, taken by hand
@@ -140,11 +160,6 @@ on:
     # browser jobs do not contend for the same runner minute.
     - cron: "40 6 * * *"
   workflow_dispatch:
-    inputs:
-      base:
-        description: "Barkpark base URL to walk (report mode). Needs JOURNEY_TOKEN in secrets."
-        required: false
-        default: "https://guerrilla.barkpark.cloud"
 
 concurrency:
   # main-collapse: harness-ok - publishes no context in
@@ -231,56 +246,17 @@ jobs:
           {
             echo "### Deployed Studio journey: NOT COVERED BY THIS SCHEDULED RUN"
             echo
-            echo "This cron runs \`harness-self-test\` only. The \`live-journey\` job that walks"
-            echo "<https://guerrilla.barkpark.cloud> is \`workflow_dispatch\` only, because the"
-            echo "credential it needs (\`GUERRILLA_ADMIN_TOKEN\`) does not exist on this repository."
-            echo "See the 2026-09-15 block at the top of \`.github/workflows/studio-journey-smoke.yml\`."
+            echo "This cron runs \`harness-self-test\` only. Nothing in CI walks"
+            echo "<https://guerrilla.barkpark.cloud>: the credential it needs (\`GUERRILLA_ADMIN_TOKEN\`)"
+            echo "does not exist on this repository, so the \`live-journey\` job was retired on 2026-12-12."
+            echo "The walk runs by hand: \`scripts/studio-journey-smoke.sh report\` on a machine with the credential."
+            echo "See the 2026-09-15 and 2026-12-12 blocks at the top of \`.github/workflows/studio-journey-smoke.yml\`."
             echo
             echo "**What this green does and does not say.** It says the browser harness still"
             echo "behaves as specified against its two offline fixtures. It says NOTHING about the"
             echo "deployed Studio, which has been unmeasured by CI since 2026-07-30."
             echo
             echo "**To close the gap:** the owner adds \`GUERRILLA_ADMIN_TOKEN\`, then the live job"
-            echo "goes back on the cron (one line, documented in the header)."
+            echo "comes back on the cron (documented in the header)."
           } >> "$GITHUB_STEP_SUMMARY"
-          echo "::warning title=Deployed Studio journey is not covered by CI::live-journey is workflow_dispatch only — GUERRILLA_ADMIN_TOKEN does not exist on this repository. The deployed Studio journey has been unmeasured since 2026-07-30. See the workflow header."
-
-  live-journey:
-    name: Studio journey — deployed (report mode, gates nothing)
-    # DISPATCH ONLY, NOT SCHEDULED — 2026-09-15, task-2c762aa7dfca5bd8. This
-    # condition used to read `github.event_name == 'schedule' ||
-    # github.event_name == 'workflow_dispatch'` and produced 47 consecutive
-    # scheduled failures, none of which walked a single beat, because
-    # GUERRILLA_ADMIN_TOKEN does not exist. The full reasoning, the measurement
-    # and the one-line undo are in the 2026-09-15 block at the top of this file.
-    #
-    # Dispatching it by hand still works exactly as before and is the intended
-    # route for a post-deploy check — but only from a machine or a repository
-    # that actually has the credential, and the GUARD will say so if it does not.
-    if: github.event_name == 'workflow_dispatch'
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v7
-
-      - name: Setup Node
-        uses: actions/setup-node@v7
-        with:
-          node-version: 22
-
-      # REPORT MODE. Exit 0 even when LEG A beats fail — read the step's log, not
-      # its exit code. `|| true` is NOT used here and must not be added: the
-      # harness already separates a product failure (reported and swallowed in
-      # this mode) from an ENVIRONMENT failure (exit 2), and `|| true` would
-      # erase the second, turning "no credentials" or "Chrome is missing" into a
-      # permanent silent green.
-      #
-      # JOURNEY_TOKEN is an admin token for the target host; there is no
-      # ~/.config/barkpark on a runner. Without it the harness exits 2 as a
-      # GUARD naming the missing credential — which is the correct outcome, not
-      # a product verdict, and is why this step is not allowed to swallow it.
-      - name: Deployed journey report
-        env:
-          CHROME: /usr/bin/google-chrome
-          JOURNEY_BASE: ${{ github.event.inputs.base || 'https://guerrilla.barkpark.cloud' }}
-          JOURNEY_TOKEN: ${{ secrets.GUERRILLA_ADMIN_TOKEN }}
-        run: scripts/studio-journey-smoke.sh report
+          echo "::warning title=Deployed Studio journey is not covered by CI::no job here walks the deployed Studio — GUERRILLA_ADMIN_TOKEN does not exist on this repository. The deployed Studio journey has been unmeasured by CI since 2026-07-30. See the workflow header."
