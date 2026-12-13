@@ -516,7 +516,7 @@ defmodule Barkpark.PluginFreeBootTest do
       end
 
       for path <- ["/v1/plugins/pulse/socket/websocket", "/quiz/websocket"] do
-        assert get(build_conn(), path).status == 404
+        assert get(BarkparkWeb.ConnCase.scoped_conn(), path).status == 404
       end
     end
 
