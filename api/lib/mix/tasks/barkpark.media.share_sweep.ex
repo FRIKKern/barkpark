@@ -33,7 +33,7 @@ defmodule Mix.Tasks.Barkpark.Media.ShareSweep do
     {opts, _argv, invalid} = OptionParser.parse(args, strict: @switches)
     if invalid != [], do: Mix.raise("Unknown arguments: #{inspect(invalid)}")
 
-    case ShareSweep.run(opts, &Mix.shell().info/1) do
+    case ShareSweep.run(opts, fn line -> Mix.shell().info(line) end) do
       %{stats: %{errors: [_ | _] = errors}} ->
         Mix.shell().error(inspect(errors, pretty: true))
         exit({:shutdown, 1})

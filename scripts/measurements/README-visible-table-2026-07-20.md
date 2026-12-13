@@ -2,7 +2,7 @@
 
 # The July-20 visible table is HISTORY, not a baseline
 
-`spd-visible-table-2026-07-20.json` was measured on deployed `served_sha`
+`fixtures/spd-visible-table-2026-07-20.json` was measured on deployed `served_sha`
 `65541e2d43e7ea116c6d49e0ac0b1e0109c93a8f`. It carries the same verdict
 in-file under the top-level `historical_status` key. This file is the prose
 version of it. Its twin `spd-visible-table-verify-2026-07-20.json` was removed
@@ -51,9 +51,9 @@ claimed to have removed. Cite this file for that, and for nothing else.
 
 ## The comparand baseline
 
-`spd-bracketed-deployed-bracket-2026-07-22.json` — raw runs
-`spd-bracketed-deployed-run1-2026-07-22.json` and
-`spd-bracketed-deployed-run2-2026-07-22.json`.
+`fixtures/spd-bracketed-deployed-bracket-2026-07-22.json` — raw runs
+`fixtures/spd-bracketed-deployed-run1-2026-07-22.json` and
+`fixtures/spd-bracketed-deployed-run2-2026-07-22.json`.
 
 Measured on deployed `served_sha`
 `bdd7dac40dfbc3e1c91e252e202163480031a730`, which HAS both merges above as

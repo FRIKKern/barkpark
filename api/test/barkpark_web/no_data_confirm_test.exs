@@ -10,21 +10,11 @@ defmodule BarkparkWeb.NoDataConfirmTest do
   button acts, and the action is held to what the first click named (see
   `ask_delete` in `Studio.SettingsLive`, `ask` in `Studio.WebhooksLive`, or
   Desk's `DocDialog.frame`).
-
-  `@pending` names the sites still to move. It only shrinks: a listed file
-  that no longer has the attribute reds too, so the entry goes in the same
-  change that fixes it.
   """
   use ExUnit.Case, async: true
 
   @api Path.expand("../..", __DIR__)
   @pattern ~r/data[-_]confirm/
-
-  @pending %{
-    "lib/barkpark/plugins/tickets/inbox_live.ex" => 1,
-    "lib/barkpark_web/components/studio_components/modals.ex" => 1,
-    "lib/barkpark_web/live/studio/sheet_grid.ex" => 1
-  }
 
   @how """
   phoenix_html.js is not loaded, so data-confirm does nothing and the button
@@ -57,24 +47,8 @@ defmodule BarkparkWeb.NoDataConfirmTest do
     refute Regex.match?(@pattern, ~s(phx-click="ask_delete"))
   end
 
-  test "no data-confirm in lib/ outside the sites still listed" do
-    new =
-      hits()
-      |> Enum.reject(fn {path, _n, _line} -> Map.has_key?(@pending, path) end)
-      |> Enum.map(fn {path, n, line} -> "  #{path}:#{n}: #{line}" end)
-
-    assert new == [], "data-confirm found:\n#{Enum.join(new, "\n")}\n\n#{@how}"
-  end
-
-  test "each listed site still has exactly its count (the list only shrinks)" do
-    counts = hits() |> Enum.frequencies_by(fn {path, _n, _line} -> path end)
-
-    for {path, want} <- @pending do
-      got = Map.get(counts, path, 0)
-
-      assert got == want,
-             "#{path}: #{got} data-confirm, listed #{want}. " <>
-               if(got < want, do: "Lower or drop its @pending entry.", else: @how)
-    end
+  test "no data-confirm in lib/" do
+    found = Enum.map(hits(), fn {path, n, line} -> "  #{path}:#{n}: #{line}" end)
+    assert found == [], "data-confirm found:\n#{Enum.join(found, "\n")}\n\n#{@how}"
   end
 end
