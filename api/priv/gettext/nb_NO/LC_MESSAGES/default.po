@@ -96,7 +96,7 @@ msgid "Close reference: %{title}"
 msgstr "Lukk referanse: %{title}"
 
 #: lib/barkpark_web/components/studio_components/modals.ex:802
-#: lib/barkpark_web/layouts/bulldocs.html.heex:2312
+#: lib/barkpark_web/layouts/bulldocs.html.heex:2432
 #: lib/barkpark_web/live/studio/chat_live.ex:3398
 #: lib/barkpark_web/live/studio/desk/vision_saved.ex:283
 #: lib/barkpark_web/live/studio/search_live/view.ex:272
@@ -2621,7 +2621,7 @@ msgstr "Bare små bokstaver, tall og bindestreker"
 msgid "Open standalone"
 msgstr "Åpne frittstående"
 
-#: lib/barkpark_web/layouts/bulldocs.html.heex:2323
+#: lib/barkpark_web/layouts/bulldocs.html.heex:2443
 #: lib/barkpark_web/live/studio/studio_live/components.ex:144
 #: lib/barkpark_web/live/studio/studio_live/components.ex:711
 #: lib/barkpark_web/studio/plugin_schema_copy.ex:51
@@ -2872,23 +2872,23 @@ msgstr "Godta"
 msgid "Accepted %{branch}"
 msgstr "Godtatt %{branch}"
 
-#: lib/barkpark_web/layouts/bulldocs.html.heex:2309
+#: lib/barkpark_web/layouts/bulldocs.html.heex:2429
 #: lib/barkpark_web/live/studio/chat_live.ex:3388
 #, elixir-autogen, elixir-format
 msgid "Archive"
 msgstr "Arkiver"
 
-#: lib/barkpark_web/layouts/bulldocs.html.heex:2309
+#: lib/barkpark_web/layouts/bulldocs.html.heex:2429
 #, elixir-autogen, elixir-format
 msgid "Archive — return to the reader"
 msgstr "Arkiver — tilbake til leseren"
 
-#: lib/barkpark_web/layouts/bulldocs.html.heex:2305
+#: lib/barkpark_web/layouts/bulldocs.html.heex:2425
 #, elixir-autogen, elixir-format
 msgid "Back to inbox"
 msgstr "Tilbake til innboksen"
 
-#: lib/barkpark_web/layouts/bulldocs.html.heex:2305
+#: lib/barkpark_web/layouts/bulldocs.html.heex:2425
 #, elixir-autogen, elixir-format
 msgid "Back — return to the reader"
 msgstr "Tilbake — tilbake til leseren"
@@ -2903,7 +2903,7 @@ msgstr "Bygg denne planen"
 msgid "Close diff"
 msgstr "Lukk sammenligningen"
 
-#: lib/barkpark_web/layouts/bulldocs.html.heex:2073
+#: lib/barkpark_web/layouts/bulldocs.html.heex:2193
 #, elixir-autogen, elixir-format
 msgid "Close enlarged image"
 msgstr "Lukk forstørret bilde"
@@ -2913,53 +2913,53 @@ msgstr "Lukk forstørret bilde"
 msgid "Create plan from this spec"
 msgstr "Lag en plan fra denne spesifikasjonen"
 
-#: lib/barkpark_web/layouts/bulldocs.html.heex:2059
+#: lib/barkpark_web/layouts/bulldocs.html.heex:2179
 #, elixir-autogen, elixir-format
 msgid "Dark mode"
 msgstr "Mørk modus"
 
-#: lib/barkpark_web/layouts/bulldocs.html.heex:2312
+#: lib/barkpark_web/layouts/bulldocs.html.heex:2432
 #, elixir-autogen, elixir-format
 msgid "Delete — return to the reader"
 msgstr "Slett — tilbake til leseren"
 
-#: lib/barkpark_web/layouts/bulldocs.html.heex:2079
+#: lib/barkpark_web/layouts/bulldocs.html.heex:2199
 #, elixir-autogen, elixir-format
 msgid "Drag or scroll to inspect"
 msgstr "Dra eller rull for å se nærmere"
 
-#: lib/barkpark_web/layouts/bulldocs.html.heex:2064
+#: lib/barkpark_web/layouts/bulldocs.html.heex:2184
 #, elixir-autogen, elixir-format
 msgid "Editor failed to load. Reload the page to try again."
 msgstr "Redigeringsverktøyet kunne ikke lastes. Last inn siden på nytt for å prøve igjen."
 
-#: lib/barkpark_web/layouts/bulldocs.html.heex:2065
+#: lib/barkpark_web/layouts/bulldocs.html.heex:2185
 #, elixir-autogen, elixir-format
 msgid "Editor failed to load. Your paper is still readable; reload to try editing again."
 msgstr "Redigeringsverktøyet kunne ikke lastes. Artikkelen kan fortsatt leses; last inn siden på nytt for å prøve å redigere igjen."
 
-#: lib/barkpark_web/layouts/bulldocs.html.heex:2062
-#: lib/barkpark_web/layouts/bulldocs.html.heex:2370
+#: lib/barkpark_web/layouts/bulldocs.html.heex:2182
+#: lib/barkpark_web/layouts/bulldocs.html.heex:2490
 #, elixir-autogen, elixir-format
 msgid "Email view"
 msgstr "E-postvisning"
 
-#: lib/barkpark_web/layouts/bulldocs.html.heex:2069
+#: lib/barkpark_web/layouts/bulldocs.html.heex:2189
 #, elixir-autogen, elixir-format
 msgid "Enlarged paper image"
 msgstr "Forstørret bilde fra artikkelen"
 
-#: lib/barkpark_web/layouts/bulldocs.html.heex:2078
+#: lib/barkpark_web/layouts/bulldocs.html.heex:2198
 #, elixir-autogen, elixir-format
 msgid "Fit image"
 msgstr "Tilpass bildet"
 
-#: lib/barkpark_web/layouts/bulldocs.html.heex:2344
+#: lib/barkpark_web/layouts/bulldocs.html.heex:2464
 #, elixir-autogen, elixir-format
 msgid "Forward"
 msgstr "Videresend"
 
-#: lib/barkpark_web/layouts/bulldocs.html.heex:2056
+#: lib/barkpark_web/layouts/bulldocs.html.heex:2176
 #, elixir-autogen, elixir-format
 msgid "Go to %{title}"
 msgstr "Gå til %{title}"
@@ -2979,23 +2979,23 @@ msgstr "Gå planen etter i sømmene"
 msgid "Grill the spec"
 msgstr "Gå spesifikasjonen etter i sømmene"
 
-#: lib/barkpark_web/layouts/bulldocs.html.heex:2076
+#: lib/barkpark_web/layouts/bulldocs.html.heex:2196
 #, elixir-autogen, elixir-format
 msgid "Image size"
 msgstr "Bildestørrelse"
 
-#: lib/barkpark_web/layouts/bulldocs.html.heex:2301
+#: lib/barkpark_web/layouts/bulldocs.html.heex:2421
 #: lib/barkpark_web/live/studio/chat_live.ex:3156
 #, elixir-autogen, elixir-format
 msgid "Inbox"
 msgstr "Innboks"
 
-#: lib/barkpark_web/layouts/bulldocs.html.heex:2058
+#: lib/barkpark_web/layouts/bulldocs.html.heex:2178
 #, elixir-autogen, elixir-format
 msgid "Light mode"
 msgstr "Lys modus"
 
-#: lib/barkpark_web/layouts/bulldocs.html.heex:2382
+#: lib/barkpark_web/layouts/bulldocs.html.heex:2502
 #: lib/barkpark_web/live/studio/studio_live/components/paper_editor.ex:4608
 #, elixir-autogen, elixir-format
 msgid "Mode"
@@ -3011,17 +3011,17 @@ msgstr "Ingen artikkel er lagret ennå for"
 msgid "One of the selected events no longer exists."
 msgstr "En av de valgte hendelsene finnes ikke lenger."
 
-#: lib/barkpark_web/layouts/bulldocs.html.heex:2055
+#: lib/barkpark_web/layouts/bulldocs.html.heex:2175
 #, elixir-autogen, elixir-format
 msgid "Open enlarged image"
 msgstr "Åpne forstørret bilde"
 
-#: lib/barkpark_web/layouts/bulldocs.html.heex:2353
+#: lib/barkpark_web/layouts/bulldocs.html.heex:2473
 #, elixir-autogen, elixir-format
 msgid "Paper view controls"
 msgstr "Visningsvalg for artikkelen"
 
-#: lib/barkpark_web/layouts/bulldocs.html.heex:2060
+#: lib/barkpark_web/layouts/bulldocs.html.heex:2180
 #, elixir-autogen, elixir-format
 msgid "Reader view"
 msgstr "Lesevisning"
@@ -3046,7 +3046,7 @@ msgstr "Last inn artikkelredigeringen på nytt før du redigerer denne scenen. U
 msgid "Reload the Paper editor before editing this Terminal. Your draft has not been saved."
 msgstr "Last inn artikkelredigeringen på nytt før du redigerer denne terminalen. Utkastet ditt er ikke lagret."
 
-#: lib/barkpark_web/layouts/bulldocs.html.heex:2340
+#: lib/barkpark_web/layouts/bulldocs.html.heex:2460
 #, elixir-autogen, elixir-format
 msgid "Reply"
 msgstr "Svar"
@@ -3063,7 +3063,7 @@ msgstr "Forespurt: %{action}"
 msgid "Save failed"
 msgstr "Lagring mislyktes"
 
-#: lib/barkpark_web/layouts/bulldocs.html.heex:2081
+#: lib/barkpark_web/layouts/bulldocs.html.heex:2201
 #, elixir-autogen, elixir-format
 msgid "Scrollable enlarged image"
 msgstr "Rullbart forstørret bilde"
@@ -3088,12 +3088,12 @@ msgstr "Forenkling kunne ikke bestilles."
 msgid "Simplify requested — %{branch}"
 msgstr "Forenkling bestilt — %{branch}"
 
-#: lib/barkpark_web/layouts/bulldocs.html.heex:2316
+#: lib/barkpark_web/layouts/bulldocs.html.heex:2436
 #, elixir-autogen, elixir-format
 msgid "Star"
 msgstr "Stjernemerk"
 
-#: lib/barkpark_web/layouts/bulldocs.html.heex:2316
+#: lib/barkpark_web/layouts/bulldocs.html.heex:2436
 #, elixir-autogen, elixir-format
 msgid "Star this message"
 msgstr "Stjernemerk denne meldingen"
@@ -3103,13 +3103,13 @@ msgstr "Stjernemerk denne meldingen"
 msgid "Submit"
 msgstr "Send inn"
 
-#: lib/barkpark_web/layouts/bulldocs.html.heex:2379
+#: lib/barkpark_web/layouts/bulldocs.html.heex:2499
 #, elixir-autogen, elixir-format
 msgid "Switch between dark and light mode"
 msgstr "Bytt mellom mørk og lys modus"
 
-#: lib/barkpark_web/layouts/bulldocs.html.heex:2061
-#: lib/barkpark_web/layouts/bulldocs.html.heex:2361
+#: lib/barkpark_web/layouts/bulldocs.html.heex:2181
+#: lib/barkpark_web/layouts/bulldocs.html.heex:2481
 #, elixir-autogen, elixir-format
 msgid "TUI view"
 msgstr "TUI-visning"
@@ -3139,27 +3139,27 @@ msgstr "Det er ikke du som avgjør denne forenklingsforespørselen."
 msgid "This paper has no safe, unambiguous reader source."
 msgstr "Denne artikkelen har ingen trygg, entydig lesekilde."
 
-#: lib/barkpark_web/layouts/bulldocs.html.heex:2335
+#: lib/barkpark_web/layouts/bulldocs.html.heex:2455
 #, elixir-autogen, elixir-format
 msgid "This paper rendered as the email subscribers receive"
 msgstr "Denne artikkelen slik abonnentene mottar den på e-post"
 
-#: lib/barkpark_web/layouts/bulldocs.html.heex:2367
+#: lib/barkpark_web/layouts/bulldocs.html.heex:2487
 #, elixir-autogen, elixir-format
 msgid "Toggle email view"
 msgstr "Slå e-postvisning av/på"
 
-#: lib/barkpark_web/layouts/bulldocs.html.heex:2358
+#: lib/barkpark_web/layouts/bulldocs.html.heex:2478
 #, elixir-autogen, elixir-format
 msgid "Toggle terminal (TUI) view"
 msgstr "Slå terminalvisning (TUI) av/på"
 
-#: lib/barkpark_web/layouts/bulldocs.html.heex:2346
+#: lib/barkpark_web/layouts/bulldocs.html.heex:2466
 #, elixir-autogen, elixir-format
 msgid "View in browser"
 msgstr "Vis i nettleser"
 
-#: lib/barkpark_web/layouts/bulldocs.html.heex:2057
+#: lib/barkpark_web/layouts/bulldocs.html.heex:2177
 #, elixir-autogen, elixir-format
 msgid "chapter"
 msgstr "kapittel"
@@ -3170,12 +3170,12 @@ msgstr "kapittel"
 msgid "editing"
 msgstr "redigerer"
 
-#: lib/barkpark_web/layouts/bulldocs.html.heex:2063
+#: lib/barkpark_web/layouts/bulldocs.html.heex:2183
 #, elixir-autogen, elixir-format
 msgid "rendering…"
 msgstr "gjengir…"
 
-#: lib/barkpark_web/layouts/bulldocs.html.heex:2329
+#: lib/barkpark_web/layouts/bulldocs.html.heex:2449
 #, elixir-autogen, elixir-format
 msgid "to me"
 msgstr "til meg"
