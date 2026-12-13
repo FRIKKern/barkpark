@@ -54,6 +54,10 @@ defmodule Barkpark.Plugins.Indx.Retriever do
   alias Barkpark.Content
   alias Barkpark.Plugins.Indx.{Client, Indexer, Monitor}
 
+  @doc "The `reindex` route's rebuild: one debounced `IndexerWorker` job per scope."
+  @impl Barkpark.Search.Retriever
+  def reindex(scope, opts), do: Barkpark.Plugins.Indx.IndexerWorker.enqueue(scope, opts)
+
   @impl Barkpark.Search.Retriever
   def ready?(scope, opts) do
     scope
