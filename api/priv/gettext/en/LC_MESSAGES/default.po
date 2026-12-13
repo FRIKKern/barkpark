@@ -100,8 +100,8 @@ msgstr ""
 #: lib/barkpark_web/live/studio/chat_live.ex:3398
 #: lib/barkpark_web/live/studio/desk/vision_saved.ex:283
 #: lib/barkpark_web/live/studio/search_live/view.ex:272
-#: lib/barkpark_web/live/studio/settings_live.ex:1069
-#: lib/barkpark_web/live/studio/settings_live.ex:1100
+#: lib/barkpark_web/live/studio/settings_live.ex:1139
+#: lib/barkpark_web/live/studio/settings_live.ex:1144
 #: lib/barkpark_web/live/studio/sheet_grid.ex:3176
 #: lib/barkpark_web/live/studio/sheet_grid.ex:3445
 #: lib/barkpark_web/live/studio/sheet_grid/charts.ex:319
@@ -1010,7 +1010,7 @@ msgstr ""
 #: lib/barkpark_web/components/studio_components/panes.ex:706
 #: lib/barkpark_web/live/admin/plugins_live.ex:70
 #: lib/barkpark_web/live/admin/plugins_live.ex:177
-#: lib/barkpark_web/live/studio/settings_live.ex:943
+#: lib/barkpark_web/live/studio/settings_live.ex:968
 #: lib/barkpark_web/studio/structure_copy.ex:73
 #, elixir-autogen, elixir-format
 msgid "Plugins"
@@ -1754,6 +1754,7 @@ msgstr ""
 #: lib/barkpark_web/live/studio/desk/unpublish_dialog.ex:177
 #: lib/barkpark_web/live/studio/pair_device_live.ex:274
 #: lib/barkpark_web/live/studio/search_live/view.ex:297
+#: lib/barkpark_web/live/studio/settings_live.ex:1161
 #: lib/barkpark_web/live/studio/studio_live/components.ex:2267
 #: lib/barkpark_web/live/studio/studio_live/components.ex:2354
 #: lib/barkpark_web/live/studio/webhooks_live/view.ex:323
@@ -2253,8 +2254,8 @@ msgid "Revoke this link"
 msgstr ""
 
 #: lib/barkpark_web/components/studio_components/modals.ex:978
-#: lib/barkpark_web/live/studio/settings_live.ex:1049
-#: lib/barkpark_web/live/studio/settings_live.ex:1090
+#: lib/barkpark_web/live/studio/settings_live.ex:1074
+#: lib/barkpark_web/live/studio/settings_live.ex:1110
 #: lib/barkpark_web/studio_locale.ex:714
 #, elixir-autogen, elixir-format
 msgid "Save"
@@ -6738,145 +6739,144 @@ msgstr ""
 msgid "value"
 msgstr ""
 
-#: lib/barkpark_web/live/studio/settings_live.ex:1082
+#: lib/barkpark_web/live/studio/settings_live.ex:1102
 #, elixir-autogen, elixir-format
 msgid "%{plugin} settings"
 msgstr ""
 
-#: lib/barkpark_web/live/studio/settings_live.ex:854
+#: lib/barkpark_web/live/studio/settings_live.ex:879
 #, elixir-autogen, elixir-format
 msgid "Applies to the reader, Studio and emailed papers — light/dark mode stays a separate switch."
 msgstr ""
 
-#: lib/barkpark_web/live/studio/settings_live.ex:899
+#: lib/barkpark_web/live/studio/settings_live.ex:924
 #, elixir-autogen, elixir-format
 msgid "Chat execution profile"
 msgstr ""
 
-#: lib/barkpark_web/live/studio/settings_live.ex:715
+#: lib/barkpark_web/live/studio/settings_live.ex:740
 #, elixir-autogen, elixir-format
 msgid "Chat turns for this workspace now run in the cloud sandbox."
 msgstr ""
 
-#: lib/barkpark_web/live/studio/settings_live.ex:718
+#: lib/barkpark_web/live/studio/settings_live.ex:743
 #, elixir-autogen, elixir-format
 msgid "Chat turns for this workspace now run on the self-hosted runner."
 msgstr ""
 
-#: lib/barkpark_web/live/studio/settings_live.ex:911
-#: lib/barkpark_web/live/studio/settings_live.ex:918
+#: lib/barkpark_web/live/studio/settings_live.ex:936
+#: lib/barkpark_web/live/studio/settings_live.ex:943
 #, elixir-autogen, elixir-format
 msgid "Cloud"
 msgstr ""
 
-#: lib/barkpark_web/live/studio/settings_live.ex:1338
+#: lib/barkpark_web/live/studio/settings_live.ex:1398
 #, elixir-autogen, elixir-format
 msgid "Could not save plugin settings."
 msgstr ""
 
-#: lib/barkpark_web/live/studio/settings_live.ex:251
+#: lib/barkpark_web/live/studio/settings_live.ex:276
 #, elixir-autogen, elixir-format
 msgid "Could not save the Studio language."
 msgstr ""
 
-#: lib/barkpark_web/live/studio/settings_live.ex:703
+#: lib/barkpark_web/live/studio/settings_live.ex:728
 #, elixir-autogen, elixir-format
 msgid "Could not save the execution profile."
 msgstr ""
 
-#: lib/barkpark_web/live/studio/settings_live.ex:639
+#: lib/barkpark_web/live/studio/settings_live.ex:664
 #, elixir-autogen, elixir-format
 msgid "Could not save the workspace theme."
 msgstr ""
 
-#: lib/barkpark_web/live/studio/settings_live.ex:771
+#: lib/barkpark_web/live/studio/settings_live.ex:796
 #, elixir-autogen, elixir-format
 msgid "Credentials are global to the installation, not per-workspace."
 msgstr ""
 
-#: lib/barkpark_web/live/studio/settings_live.ex:1097
+#: lib/barkpark_web/live/studio/settings_live.ex:1115
 #, elixir-autogen, elixir-format
 msgid "Delete settings for %{plugin}?"
 msgstr ""
 
-#: lib/barkpark_web/live/studio/settings_live.ex:1066
+#: lib/barkpark_web/live/studio/settings_live.ex:1089
 #, elixir-autogen, elixir-format
 msgid "Delete settings for this plugin?"
 msgstr ""
 
-#: lib/barkpark_web/live/studio/settings_live.ex:462
+#: lib/barkpark_web/live/studio/settings_live.ex:487
 #, elixir-autogen, elixir-format
 msgid "Deleted %{plugin}."
 msgstr ""
 
-#: lib/barkpark_web/live/studio/settings_live.ex:1065
-#: lib/barkpark_web/live/studio/settings_live.ex:1096
+#: lib/barkpark_web/live/studio/settings_live.ex:1156
 #, elixir-autogen, elixir-format
 msgid "Deleting..."
 msgstr ""
 
-#: lib/barkpark_web/live/studio/settings_live.ex:990
+#: lib/barkpark_web/live/studio/settings_live.ex:1015
 #, elixir-autogen, elixir-format
 msgid "Disabled"
 msgstr ""
 
-#: lib/barkpark_web/live/studio/settings_live.ex:278
+#: lib/barkpark_web/live/studio/settings_live.ex:303
 #, elixir-autogen, elixir-format
 msgid "Disabled %{plugin} for this workspace."
 msgstr ""
 
-#: lib/barkpark_web/live/studio/settings_live.ex:994
+#: lib/barkpark_web/live/studio/settings_live.ex:1019
 #, elixir-autogen, elixir-format
 msgid "Enable %{plugin} for this workspace"
 msgstr ""
 
-#: lib/barkpark_web/live/studio/settings_live.ex:989
+#: lib/barkpark_web/live/studio/settings_live.ex:1014
 #: lib/barkpark_web/studio/plugin_schema_copy.ex:117
 #, elixir-autogen, elixir-format
 msgid "Enabled"
 msgstr ""
 
-#: lib/barkpark_web/live/studio/settings_live.ex:280
+#: lib/barkpark_web/live/studio/settings_live.ex:305
 #, elixir-autogen, elixir-format
 msgid "Enabled %{plugin} for this workspace."
 msgstr ""
 
-#: lib/barkpark_web/live/studio/settings_live.ex:1295
+#: lib/barkpark_web/live/studio/settings_live.ex:1355
 #, elixir-autogen, elixir-format
 msgid "Enabled — no content types in this workspace yet"
 msgstr ""
 
-#: lib/barkpark_web/live/studio/settings_live.ex:1298
+#: lib/barkpark_web/live/studio/settings_live.ex:1358
 #, elixir-autogen, elixir-format
 msgid "Enabled — types registered, no documents yet"
 msgstr ""
 
-#: lib/barkpark_web/live/studio/settings_live.ex:769
+#: lib/barkpark_web/live/studio/settings_live.ex:794
 #, elixir-autogen, elixir-format
 msgid "Encrypted JSON store. Values are masked on load — click Reveal to fetch unmasked (audited)."
 msgstr ""
 
-#: lib/barkpark_web/live/studio/settings_live.ex:743
+#: lib/barkpark_web/live/studio/settings_live.ex:768
 #, elixir-autogen, elixir-format
 msgid "Everything here writes to"
 msgstr ""
 
-#: lib/barkpark_web/live/studio/settings_live.ex:1027
+#: lib/barkpark_web/live/studio/settings_live.ex:1052
 #, elixir-autogen, elixir-format
 msgid "Installed plugins always keep their schemas, routes and background jobs registered — these controls decide only what THIS workspace surfaces."
 msgstr ""
 
-#: lib/barkpark_web/live/studio/settings_live.ex:1523
+#: lib/barkpark_web/live/studio/settings_live.ex:1583
 #, elixir-autogen, elixir-format
 msgid "Invalid JSON: %{reason}"
 msgstr ""
 
-#: lib/barkpark_web/live/studio/settings_live.ex:1519
+#: lib/barkpark_web/live/studio/settings_live.ex:1579
 #, elixir-autogen, elixir-format
 msgid "JSON must be an object at the top level."
 msgstr ""
 
-#: lib/barkpark_web/live/studio/settings_live.ex:796
+#: lib/barkpark_web/live/studio/settings_live.ex:821
 #, elixir-autogen, elixir-format
 msgid "Load"
 msgstr ""
@@ -6886,107 +6886,107 @@ msgstr ""
 msgid "Main structure"
 msgstr ""
 
-#: lib/barkpark_web/live/studio/settings_live.ex:1659
+#: lib/barkpark_web/live/studio/settings_live.ex:1719
 #, elixir-autogen, elixir-format
 msgid "Missing or invalid: %{fields}"
 msgstr ""
 
-#: lib/barkpark_web/live/studio/settings_live.ex:1528
+#: lib/barkpark_web/live/studio/settings_live.ex:1588
 #, elixir-autogen, elixir-format
 msgid "Missing settings_json."
 msgstr ""
 
-#: lib/barkpark_web/live/studio/settings_live.ex:310
+#: lib/barkpark_web/live/studio/settings_live.ex:335
 #, elixir-autogen, elixir-format
 msgid "Moved %{plugin} to %{placement}."
 msgstr ""
 
-#: lib/barkpark_web/live/studio/settings_live.ex:952
+#: lib/barkpark_web/live/studio/settings_live.ex:977
 #, elixir-autogen, elixir-format
 msgid "No plugins are installed on this server."
 msgstr ""
 
-#: lib/barkpark_web/live/studio/settings_live.ex:413
-#: lib/barkpark_web/live/studio/settings_live.ex:440
+#: lib/barkpark_web/live/studio/settings_live.ex:438
+#: lib/barkpark_web/live/studio/settings_live.ex:465
 #, elixir-autogen, elixir-format
 msgid "No settings to reveal."
 msgstr ""
 
-#: lib/barkpark_web/live/studio/settings_live.ex:1417
+#: lib/barkpark_web/live/studio/settings_live.ex:1477
 #, elixir-autogen, elixir-format
 msgid "No settings yet for %{plugin} — fill in and Save."
 msgstr ""
 
-#: lib/barkpark_web/live/studio/settings_live.ex:1451
+#: lib/barkpark_web/live/studio/settings_live.ex:1511
 #, elixir-autogen, elixir-format
 msgid "No settings yet for %{plugin} — start with {} and Save."
 msgstr ""
 
-#: lib/barkpark_web/live/studio/settings_live.ex:480
-#: lib/barkpark_web/live/studio/settings_live.ex:927
-#: lib/barkpark_web/live/studio/settings_live.ex:948
-#: lib/barkpark_web/live/studio/settings_live.ex:1342
+#: lib/barkpark_web/live/studio/settings_live.ex:505
+#: lib/barkpark_web/live/studio/settings_live.ex:952
+#: lib/barkpark_web/live/studio/settings_live.ex:973
+#: lib/barkpark_web/live/studio/settings_live.ex:1402
 #, elixir-autogen, elixir-format
 msgid "No workspace in scope to configure."
 msgstr ""
 
-#: lib/barkpark_web/live/studio/settings_live.ex:643
-#: lib/barkpark_web/live/studio/settings_live.ex:880
+#: lib/barkpark_web/live/studio/settings_live.ex:668
+#: lib/barkpark_web/live/studio/settings_live.ex:905
 #, elixir-autogen, elixir-format
 msgid "No workspace in scope to theme."
 msgstr ""
 
-#: lib/barkpark_web/live/studio/settings_live.ex:255
+#: lib/barkpark_web/live/studio/settings_live.ex:280
 #, elixir-autogen, elixir-format
 msgid "No workspace in scope."
 msgstr ""
 
-#: lib/barkpark_web/live/studio/settings_live.ex:465
+#: lib/barkpark_web/live/studio/settings_live.ex:490
 #, elixir-autogen, elixir-format
 msgid "Nothing to delete."
 msgstr ""
 
-#: lib/barkpark_web/live/studio/settings_live.ex:856
+#: lib/barkpark_web/live/studio/settings_live.ex:881
 #, elixir-autogen, elixir-format
 msgid "One theme ships today; more land as the compiler emits them."
 msgstr ""
 
-#: lib/barkpark_web/live/studio/settings_live.ex:912
+#: lib/barkpark_web/live/studio/settings_live.ex:937
 #, elixir-autogen, elixir-format
 msgid "Only an owner or admin of this workspace can change it, and a flip takes effect on the workspace's next chat turn."
 msgstr ""
 
-#: lib/barkpark_web/live/studio/settings_live.ex:779
+#: lib/barkpark_web/live/studio/settings_live.ex:804
 #, elixir-autogen, elixir-format
 msgid "Only the installation admin can view or change plugin credentials, because they are shared by every workspace on this installation."
 msgstr ""
 
-#: lib/barkpark_web/live/studio/settings_live.ex:1001
+#: lib/barkpark_web/live/studio/settings_live.ex:1026
 #, elixir-autogen, elixir-format
 msgid "Placement"
 msgstr ""
 
-#: lib/barkpark_web/live/studio/settings_live.ex:1004
+#: lib/barkpark_web/live/studio/settings_live.ex:1029
 #, elixir-autogen, elixir-format
 msgid "Placement of %{plugin}"
 msgstr ""
 
-#: lib/barkpark_web/live/studio/settings_live.ex:767
+#: lib/barkpark_web/live/studio/settings_live.ex:792
 #, elixir-autogen, elixir-format
 msgid "Plugin credentials"
 msgstr ""
 
-#: lib/barkpark_web/live/studio/settings_live.ex:585
+#: lib/barkpark_web/live/studio/settings_live.ex:610
 #, elixir-autogen, elixir-format
 msgid "Plugin credentials are installation-wide — viewing or managing them requires installation-admin authority."
 msgstr ""
 
-#: lib/barkpark_web/live/studio/settings_live.ex:598
+#: lib/barkpark_web/live/studio/settings_live.ex:623
 #, elixir-autogen, elixir-format
 msgid "Plugin credentials are installation-wide — viewing or managing them requires the platform operator."
 msgstr ""
 
-#: lib/barkpark_web/live/studio/settings_live.ex:786
+#: lib/barkpark_web/live/studio/settings_live.ex:811
 #, elixir-autogen, elixir-format
 msgid "Plugin name"
 msgstr ""
@@ -6996,101 +6996,101 @@ msgstr ""
 msgid "Plugins folder"
 msgstr ""
 
-#: lib/barkpark_web/live/studio/settings_live.ex:1058
-#: lib/barkpark_web/live/studio/settings_live.ex:1127
+#: lib/barkpark_web/live/studio/settings_live.ex:1083
+#: lib/barkpark_web/live/studio/settings_live.ex:1187
 #, elixir-autogen, elixir-format
 msgid "Reveal"
 msgstr ""
 
-#: lib/barkpark_web/live/studio/settings_live.ex:437
+#: lib/barkpark_web/live/studio/settings_live.ex:462
 #, elixir-autogen, elixir-format
 msgid "Revealed %{field} (audited)."
 msgstr ""
 
-#: lib/barkpark_web/live/studio/settings_live.ex:410
+#: lib/barkpark_web/live/studio/settings_live.ex:435
 #, elixir-autogen, elixir-format
 msgid "Revealed (audited)."
 msgstr ""
 
-#: lib/barkpark_web/live/studio/settings_live.ex:922
+#: lib/barkpark_web/live/studio/settings_live.ex:947
 #, elixir-autogen, elixir-format
 msgid "Run this workspace's chat turns in the cloud sandbox"
 msgstr ""
 
-#: lib/barkpark_web/live/studio/settings_live.ex:1483
-#: lib/barkpark_web/live/studio/settings_live.ex:1512
+#: lib/barkpark_web/live/studio/settings_live.ex:1543
+#: lib/barkpark_web/live/studio/settings_live.ex:1572
 #, elixir-autogen, elixir-format
 msgid "Saved %{plugin}."
 msgstr ""
 
-#: lib/barkpark_web/live/studio/settings_live.ex:858
+#: lib/barkpark_web/live/studio/settings_live.ex:883
 #, elixir-autogen, elixir-format
 msgid "Saved server-side and stamped on the first byte — no flash."
 msgstr ""
 
-#: lib/barkpark_web/live/studio/settings_live.ex:1046
-#: lib/barkpark_web/live/studio/settings_live.ex:1090
+#: lib/barkpark_web/live/studio/settings_live.ex:1071
+#: lib/barkpark_web/live/studio/settings_live.ex:1110
 #, elixir-autogen, elixir-format
 msgid "Saving..."
 msgstr ""
 
-#: lib/barkpark_web/live/studio/settings_live.ex:874
+#: lib/barkpark_web/live/studio/settings_live.ex:899
 #, elixir-autogen, elixir-format
 msgid "Schema titles and descriptions are never translated — they are yours."
 msgstr ""
 
-#: lib/barkpark_web/live/studio/settings_live.ex:488
+#: lib/barkpark_web/live/studio/settings_live.ex:513
 #, elixir-autogen, elixir-format
 msgid "Scope changed — nothing was saved. Reloaded this workspace's settings."
 msgstr ""
 
-#: lib/barkpark_web/live/studio/settings_live.ex:910
-#: lib/barkpark_web/live/studio/settings_live.ex:919
+#: lib/barkpark_web/live/studio/settings_live.ex:935
+#: lib/barkpark_web/live/studio/settings_live.ex:944
 #, elixir-autogen, elixir-format
 msgid "Self-hosted"
 msgstr ""
 
-#: lib/barkpark_web/live/studio/settings_live.ex:812
+#: lib/barkpark_web/live/studio/settings_live.ex:837
 #, elixir-autogen, elixir-format
 msgid "Status:"
 msgstr ""
 
-#: lib/barkpark_web/live/studio/settings_live.ex:865
+#: lib/barkpark_web/live/studio/settings_live.ex:890
 #, elixir-autogen, elixir-format
 msgid "Studio language"
 msgstr ""
 
-#: lib/barkpark_web/live/studio/settings_live.ex:239
+#: lib/barkpark_web/live/studio/settings_live.ex:264
 #, elixir-autogen, elixir-format
 msgid "Studio language set to %{locale}."
 msgstr ""
 
-#: lib/barkpark_web/live/studio/settings_live.ex:744
+#: lib/barkpark_web/live/studio/settings_live.ex:769
 #, elixir-autogen, elixir-format
 msgid "Switch workspace from the top bar to configure another."
 msgstr ""
 
-#: lib/barkpark_web/live/studio/settings_live.ex:873
+#: lib/barkpark_web/live/studio/settings_live.ex:898
 #, elixir-autogen, elixir-format
 msgid "The language of the Studio chrome (buttons, cards, row fallbacks) for"
 msgstr ""
 
-#: lib/barkpark_web/live/studio/settings_live.ex:853
+#: lib/barkpark_web/live/studio/settings_live.ex:878
 #, elixir-autogen, elixir-format
 msgid "The theme identity for"
 msgstr ""
 
-#: lib/barkpark_web/live/studio/settings_live.ex:845
+#: lib/barkpark_web/live/studio/settings_live.ex:870
 #, elixir-autogen, elixir-format
 msgid "Theme"
 msgstr ""
 
-#: lib/barkpark_web/live/studio/settings_live.ex:733
+#: lib/barkpark_web/live/studio/settings_live.ex:758
 #, elixir-autogen, elixir-format
 msgid "Theme, plugins and credentials for"
 msgstr ""
 
-#: lib/barkpark_web/live/studio/settings_live.ex:748
+#: lib/barkpark_web/live/studio/settings_live.ex:773
 #, elixir-autogen, elixir-format
 msgid "Theme, plugins and credentials for this workspace."
 msgstr ""
@@ -7100,131 +7100,131 @@ msgstr ""
 msgid "Top menu only"
 msgstr ""
 
-#: lib/barkpark_web/live/studio/settings_live.ex:956
+#: lib/barkpark_web/live/studio/settings_live.ex:981
 #, elixir-autogen, elixir-format
 msgid "Turn a plugin off to keep this workspace clean, or move where it lands in the Desk Structure. Disabling never deletes content — its document types move to the …Rest folder, still fully readable."
 msgstr ""
 
-#: lib/barkpark_web/live/studio/settings_live.ex:686
+#: lib/barkpark_web/live/studio/settings_live.ex:711
 #, elixir-autogen, elixir-format
 msgid "Unknown execution profile."
 msgstr ""
 
-#: lib/barkpark_web/live/studio/settings_live.ex:246
+#: lib/barkpark_web/live/studio/settings_live.ex:271
 #, elixir-autogen, elixir-format
 msgid "Unknown locale %{locale}."
 msgstr ""
 
-#: lib/barkpark_web/live/studio/settings_live.ex:289
-#: lib/barkpark_web/live/studio/settings_live.ex:321
+#: lib/barkpark_web/live/studio/settings_live.ex:314
+#: lib/barkpark_web/live/studio/settings_live.ex:346
 #, elixir-autogen, elixir-format
 msgid "Unknown plugin %{plugin}."
 msgstr ""
 
-#: lib/barkpark_web/live/studio/settings_live.ex:636
+#: lib/barkpark_web/live/studio/settings_live.ex:661
 #, elixir-autogen, elixir-format
 msgid "Unknown theme %{theme}."
 msgstr ""
 
-#: lib/barkpark_web/live/studio/settings_live.ex:909
+#: lib/barkpark_web/live/studio/settings_live.ex:934
 #, elixir-autogen, elixir-format
 msgid "Where %{workspace}'s Studio chat turns run."
 msgstr ""
 
 #: lib/barkpark_web/live/studio/settings_live.ex:124
-#: lib/barkpark_web/live/studio/settings_live.ex:730
+#: lib/barkpark_web/live/studio/settings_live.ex:755
 #, elixir-autogen, elixir-format
 msgid "Workspace Settings"
 msgstr ""
 
-#: lib/barkpark_web/live/studio/settings_live.ex:832
+#: lib/barkpark_web/live/studio/settings_live.ex:857
 #, elixir-autogen, elixir-format
 msgid "Workspace theme"
 msgstr ""
 
-#: lib/barkpark_web/live/studio/settings_live.ex:632
+#: lib/barkpark_web/live/studio/settings_live.ex:657
 #, elixir-autogen, elixir-format
 msgid "Workspace theme set to %{theme}."
 msgstr ""
 
-#: lib/barkpark_web/live/studio/settings_live.ex:529
+#: lib/barkpark_web/live/studio/settings_live.ex:554
 #, elixir-autogen, elixir-format
 msgid "You need to be an owner or admin of this workspace to change its %{thing}."
 msgstr ""
 
-#: lib/barkpark_web/live/studio/settings_live.ex:664
+#: lib/barkpark_web/live/studio/settings_live.ex:689
 #, elixir-autogen, elixir-format
 msgid "You need to be an owner or admin of this workspace to change its execution profile."
 msgstr ""
 
 #: lib/barkpark_web/live/studio/chat_live.ex:8075
 #: lib/barkpark_web/live/studio/chat_live.ex:8076
-#: lib/barkpark_web/live/studio/settings_live.ex:978
+#: lib/barkpark_web/live/studio/settings_live.ex:1003
 #, elixir-autogen, elixir-format
 msgid "default"
 msgstr ""
 
-#: lib/barkpark_web/live/studio/settings_live.ex:792
+#: lib/barkpark_web/live/studio/settings_live.ex:817
 #, elixir-autogen, elixir-format
 msgid "e.g. onixedit, bokbasen"
 msgstr ""
 
-#: lib/barkpark_web/live/studio/settings_live.ex:812
+#: lib/barkpark_web/live/studio/settings_live.ex:837
 #, elixir-autogen, elixir-format
 msgid "empty"
 msgstr ""
 
-#: lib/barkpark_web/live/studio/settings_live.ex:812
+#: lib/barkpark_web/live/studio/settings_live.ex:837
 #, elixir-autogen, elixir-format
 msgid "loaded"
 msgstr ""
 
-#: lib/barkpark_web/live/studio/settings_live.ex:513
+#: lib/barkpark_web/live/studio/settings_live.ex:538
 #, elixir-autogen, elixir-format
 msgid "locale"
 msgstr ""
 
-#: lib/barkpark_web/live/studio/settings_live.ex:812
+#: lib/barkpark_web/live/studio/settings_live.ex:837
 #, elixir-autogen, elixir-format
 msgid "masked"
 msgstr ""
 
-#: lib/barkpark_web/live/studio/settings_live.ex:1379
+#: lib/barkpark_web/live/studio/settings_live.ex:1439
 #, elixir-autogen, elixir-format
 msgid "off by default · %{placement}"
 msgstr ""
 
-#: lib/barkpark_web/live/studio/settings_live.ex:1378
+#: lib/barkpark_web/live/studio/settings_live.ex:1438
 #, elixir-autogen, elixir-format
 msgid "on by default · %{placement}"
 msgstr ""
 
-#: lib/barkpark_web/live/studio/settings_live.ex:515
+#: lib/barkpark_web/live/studio/settings_live.ex:540
 #, elixir-autogen, elixir-format
 msgid "plugin placement"
 msgstr ""
 
-#: lib/barkpark_web/live/studio/settings_live.ex:514
+#: lib/barkpark_web/live/studio/settings_live.ex:539
 #, elixir-autogen, elixir-format
 msgid "plugins"
 msgstr ""
 
-#: lib/barkpark_web/live/studio/settings_live.ex:812
+#: lib/barkpark_web/live/studio/settings_live.ex:837
 #, elixir-autogen, elixir-format
 msgid "revealed"
 msgstr ""
 
-#: lib/barkpark_web/live/studio/settings_live.ex:911
+#: lib/barkpark_web/live/studio/settings_live.ex:936
 #, elixir-autogen, elixir-format
 msgid "routes each turn into an isolated cloud sandbox."
 msgstr ""
 
-#: lib/barkpark_web/live/studio/settings_live.ex:512
+#: lib/barkpark_web/live/studio/settings_live.ex:537
 #, elixir-autogen, elixir-format
 msgid "theme"
 msgstr ""
 
-#: lib/barkpark_web/live/studio/settings_live.ex:910
+#: lib/barkpark_web/live/studio/settings_live.ex:935
 #, elixir-autogen, elixir-format
 msgid "uses this instance's runner;"
 msgstr ""
@@ -13904,6 +13904,7 @@ msgid "Delete for every workspace?"
 msgstr ""
 
 #: lib/barkpark_web/live/studio/search_live/view.ex:294
+#: lib/barkpark_web/live/studio/settings_live.ex:1158
 #: lib/barkpark_web/live/studio/webhooks_live/view.ex:186
 #, elixir-autogen, elixir-format
 msgid "Yes, delete"
