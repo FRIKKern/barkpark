@@ -279,7 +279,7 @@ defmodule BarkparkWeb.Studio.SearchLive.View do
                     }
                     class={BarkparkWeb.Components.TouchConfirm.class()}
                     data-test-id="search-synonym-confirm"
-                    style="display: inline-flex; align-items: center; gap: 8px;"
+                    style="display: inline-flex; flex-wrap: wrap; align-items: center; gap: 8px;"
                   >
                     <BarkparkWeb.Components.TouchConfirm.style />
                     <span>
