@@ -26,4 +26,4 @@ readme 36568 3b0f6c56321c776adac65f61beadbe38dfc1c1fe1a9c55204328cd3aa7b28ae7 a9
 # runs on every PR and every main push (dispatcher + an always-run Decide job).
 # 0 false reds in 100 PR heads and 100 main pushes (#36409..#36749).
 # The 0 below is a placeholder: put this PR's number there after `gh pr create`.
-growth 0 15368 Boundary gate
+growth 36839 15368 Boundary gate
