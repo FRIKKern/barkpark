@@ -1470,7 +1470,7 @@ bolted on afterward, which is worth nothing.
   (`ANOMALOUS-SILENCE` :245, `AMBIGUOUS-SILENCE` :254, `UNCLASSIFIED-128` :310, `SKIPPED-TEST-RUNNER`
   :366) are asserted as fired outcomes. A dual-spelling scan over all 16 modules yields 82
   identifiers and **SEVEN** uncontrolled: the three D95 named plus `TOOL-ERROR` (census.mjs:281),
-  `TEST-RUNNER` (backfill.mjs:68), `DEFAULT-CWD-BOUND` and `FORGE-API-READ` (binding.mjs). The
+  `TEST-RUNNER` (backfill.mjs:65), `DEFAULT-CWD-BOUND` and `FORGE-API-READ` (binding.mjs). The
   regex's structural blind spot must be DECLARED in the tripwire's own output: it requires a hyphen,
   so six of the ten verdict names are invisible to it by construction. **And "mentioned" is not
   "controlled" — proven by mutation:** renaming `FORGE-API-READ` to a same-class rule left the suite
