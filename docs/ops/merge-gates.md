@@ -176,6 +176,9 @@ is exactly that string), runs `if: always()`, and fails when any upstream job
 lands outside its allow-set. That is the one name branch protection is meant to
 require — `Test (…)` is a job underneath it.
 
+**Test shards wait for `Elixir path-escape ratchet` (PR S)** unless repo variable
+`ELIXIR_WAITS_FOR_RATCHET` is exactly `false`; costs and the twin: elixir.yml's switch step.
+
 **What `mix-test` runs on a PR (since 2026-12-04).** Main runs the full suite in
 three cells at every sha. A PR runs ONE cell only when every changed path is an
 `api/test/**/*_test.exs` file, a non-door `api/lib/**.ex` with a mirror test, or

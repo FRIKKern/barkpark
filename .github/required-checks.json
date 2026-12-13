@@ -1112,6 +1112,14 @@
     {
       "context": "Fold coverage proof (lane-gates)",
       "reason": "S2 ADVISORY BY INTENT: ADDED with PR F — lane-gates.yml job `fold-proof` runs scripts/fold-coverage-proof.sh (every pre-fold step survived the fold) only when the Dispatch job's fold flag is set (.github/**, scripts/**), and renders skipped otherwise. A proof about one refactor is not a merge gate. Cannot have rendered before PR F's first run: acknowledged with --expect-unrendered and an ACK_EX row."
+    },
+    {
+      "context": "Elixir path-escape ratchet (beside the shards)",
+      "reason": "S3 SUBSUMED: ADDED with PR S (the Test shards wait for the ratchet) — elixir.yml job `path-escape-beside`, an upstream `needs` of the required `Elixir gate`, which judges it by name and fails closed. It runs only when the repository variable ELIXIR_WAITS_FOR_RATCHET is the literal `false` (`if: !cancelled() && needs.path-escape.outputs.deferred == 'true'`), and renders skipped otherwise, so it is absent-as-skipped on every head while the wait is on. Cannot have rendered before PR S's first run with the variable set: acknowledged with --expect-unrendered and an ACK_EX row."
+    },
+    {
+      "context": "served-catalog drift gate",
+      "reason": "S4 PATHS-FILTERED: scaffy-catalog-drift.yml carries a workflow-level `on: pull_request: paths:` filter (scaffy/commands/**, scaffy/seed/**, internal/scaffy/**, the workflow itself), so on a PR that touches none of them this name is ABSENT — and a required absent context reports 'expected' forever (D18). scaffy-catalog-drift.yml job `drift`. On a pull request it is a PRE-MERGE NOTICE that names commands to re-seed after the merge; on push, the daily cron and dispatch it is the post-merge watcher of the served catalog, which reds main's own suite. Its header says no context this file publishes may be required. FIRST SEEN by the verify census on #36849's head 4cf9487ff, which touched internal/scaffy/anchor_glob_invariant_test.go."
     }
   ]
 }
