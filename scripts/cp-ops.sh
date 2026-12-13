@@ -16,7 +16,8 @@
 # env, unchanged names: DEPLOY_SSH_KEY CP_HOST GUERRILLA_HOST TEAM NEEDLE
 # BOX_IP ARTIFACT_REPO ARTIFACT_REF UNIT FILE_PATH, and the operation as $1.
 # PLATFORM_ADMIN_USER_IDS (a secret, cp-set-platform-admin-ids) came later,
-# and MIN_VERSION (fleet-bundle-import-inventory, optional) after it.
+# and MIN_VERSION (fleet-bundle-import-inventory, optional) after it, and BOX
+# (cloud-autoupdate-audit, optional) after that.
 # Every arm below is the workflow's text moved VERBATIM (the YAML scalar after
 # folding, byte for byte): same validation, same ssh argv, same quoting, same
 # runner-side vs remote-side expansion sites.
@@ -474,6 +475,60 @@ case "$OP" in
       < scripts/cp-ops-fleet-route-usage.remote.sh > "$INV_DIR/out" 2> "$INV_DIR/err" || inv_rc=$?
     inv_report "$INV_DIR" "$inv_rc" strict
     ;;
+  cloud-autoupdate-audit)
+    # Who paused or unpaused autoupdate on a Cloud box, and when? STRICTLY
+    # READ-ONLY. `bp cloud status` looks the same for a rollout's own pause
+    # and a person's; the control plane's audit trail tells them apart. The CP
+    # body (scripts/cp-ops-cloud-autoupdate-audit.remote.sh, streamed over
+    # stdin and run by `bash -c "$(cat)"`) reads it with one rpc in the running
+    # release, inside a read-only transaction with Ecto statement logging off;
+    # its header has the query and every shape.
+    #
+    # INPUT: BOX, optional: a lowercase UUID (a registry id) or a slug of
+    # [a-z0-9-], checked HERE before any ssh and again on the CP. Empty: every
+    # registry box. It reaches the CP only as the word `box=<BOX>`.
+    #
+    # OUTPUT, per box the newest 5 `barkpark.autoupdate_*` rows:
+    #   box=<id8> slug=<slug> action=<paused|changed|…> actor=<none|system|user:<id8>|unknown> reason=<word|none|other> at=<UTC>
+    # or, for a box with none, `box=<id8> slug=<slug> rows=0` (not an error);
+    # then `boxes=<N> rows=<N>`. On any failure ONE line
+    # `cloud-autoupdate-audit: <WORD>` and exit 1 (AUDIT-UNREADABLE when the
+    # table cannot be read). The FIXED-LINE FILTER below holds every stdout
+    # line to those shapes and withholds any other line by number; then the
+    # per-line secret guard in strict-all mode (no full uuid on stdout either).
+    # No email, token, hash or free text can reach the log.
+    BOX="${BOX:-}"
+    if [ -n "$BOX" ] && ! [[ "$BOX" =~ ^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$ ]] \
+       && ! [[ "$BOX" =~ ^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$ ]]; then
+      echo "box must be a lowercase UUID or a slug of [a-z0-9-]"; exit 1
+    fi
+    INV_DIR="$(mktemp -d)"
+    trap 'rm -rf "$INV_DIR"' EXIT
+    inv_rc=0
+    # shellcheck disable=SC2016,SC2086 # $(cat) expands on the CP; $SSH splits into its argv, as in every arm
+    timeout -k 30 300 $SSH "root@${CP_HOST}" 'bash -c "$(cat)" cloud-autoupdate-audit box='"$BOX" \
+      < scripts/cp-ops-cloud-autoupdate-audit.remote.sh > "$INV_DIR/raw" 2> "$INV_DIR/err" || inv_rc=$?
+    # Bash regexes, not awk: mawk and BSD awk differ on {m,n}.
+    cpa_b='^box=[a-z0-9?-]{1,8} slug=([a-z0-9-]{1,30}~?|[?])'
+    cpa_row="$cpa_b"' action=[a-z][a-z0-9_]{0,31} actor=(none|system|user:[0-9a-f]{8}|unknown) reason=[a-z][a-z0-9_]{0,31} at=([0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z|unknown)$'
+    cpa_empty="$cpa_b"' rows=0$'
+    cpa_sum='^boxes=[0-9]{1,6} rows=[0-9]{1,7}$'
+    cpa_fail='^cloud-autoupdate-audit: [A-Z][A-Z-]{1,40}$'
+    cpa_n=0 cpa_w=0
+    while IFS= read -r cpa_l || [ -n "$cpa_l" ]; do
+      cpa_n=$((cpa_n + 1))
+      if [[ "$cpa_l" =~ $cpa_row || "$cpa_l" =~ $cpa_empty || "$cpa_l" =~ $cpa_sum || "$cpa_l" =~ $cpa_fail ]]; then
+        printf '%s\n' "$cpa_l"
+      else
+        cpa_w=$((cpa_w + 1))
+        echo "cloud-autoupdate-audit: line $cpa_n withheld (not a fixed line)"
+      fi
+    done < "$INV_DIR/raw" > "$INV_DIR/out" 2>/dev/null
+    cpa_l=""
+    [ "$cpa_w" = 0 ] || [ "$inv_rc" != 0 ] || inv_rc=1
+    rm -f "$INV_DIR/raw"
+    inv_report "$INV_DIR" "$inv_rc" all
+    ;;
   box-prune)
     # Reclaim disk on a site box: every deploy builds a fresh image
     # and (until jpf-runtime-image-pruning lands in the runtime)
@@ -913,7 +968,17 @@ case "$OP" in
     # on the box by the app; it is never on a command line, in an env var or
     # on stdout. The mint's own output is captured and only lines of a FIXED
     # SHAPE are echoed (the row id, the revoked count); anything else prints
-    # as a count of withheld lines. REFUSES, changing nothing, when the
+    # as a count of withheld lines. Two more lines name what happened in the
+    # arm's OWN words, never the mint's: `build_root=slot|default` (slot when
+    # api/start.sh said it loaded the active slot's env, so mix used the warm
+    # build the slot serves from) and `class=<word>`, one word for the
+    # withheld lines, picked by fixed prefixes (slot-not-at-head,
+    # slot-env-unreadable, deps-unchecked, runtime-env, db, boot-failed,
+    # write-failed, invalid-row, other, compiled; the first in that order
+    # wins; none when nothing but the known success lines was held). The mint
+    # runs under nice -n 19, as the revoke arm's one-shot does: a compiling
+    # boot took the 2-core box from load 1.9 to 6.3 (docs/ops/PROD_OPS.md).
+    # REFUSES, changing nothing, when the
     # checkout predates the arm in api/start.sh (self-update guerrilla
     # first). Verify afterwards with guerrilla-operator-inventory:
     # agent_health_token_scope=instance_health, and the 401 count stops
@@ -932,18 +997,36 @@ case "$OP" in
         exit 1
       fi
       rc=0
-      out=$("$S" agent-health-token --file "$F" 2>&1) || rc=$?
-      shown=0; held=0
+      out=$(nice -n 19 "$S" agent-health-token --file "$F" 2>&1) || rc=$?
+      shown=0; held=0; br=default; cls=""; rank=99
+      klass() { if [ "$2" -lt "$rank" ]; then cls=$1; rank=$2; fi; }
       while IFS= read -r l; do
         if [[ "$l" =~ ^Agent\ health\ token\ id:\ [0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$ ]] \
           || [[ "$l" =~ ^Earlier\ agent\ health\ tokens\ revoked:\ [0-9]+\.$ ]]; then
           echo "$l"; shown=$((shown + 1))
+        elif [[ "$l" =~ ^start\.sh:\ build\ root\ from\ the\ (green|blue)\ slot$ ]]; then
+          br=slot
         elif [ -n "$l" ]; then
           held=$((held + 1))
+          case "$l" in
+            "REFUSED: slot build is not at HEAD"*) klass slot-not-at-head 1 ;;
+            "REFUSED: the active slot"*) klass slot-env-unreadable 2 ;;
+            "Unchecked dependencies for environment "*|"** (Mix) Can"?"t continue due to errors on dependencies"*) klass deps-unchecked 3 ;;
+            "** (RuntimeError) required settings are missing"*|"** (RuntimeError) environment variable "*) klass runtime-env 4 ;;
+            "** (DBConnection.ConnectionError)"*|"** (Postgrex.Error)"*|"agent-health-token: mint failed: database error"*) klass db 5 ;;
+            "** (Mix) Could not start application"*|"** (MatchError) no match of right hand side value: {:error,"*) klass boot-failed 6 ;;
+            "agent-health-token: could not write "*) klass write-failed 7 ;;
+            "agent-health-token: mint failed: invalid row ("*) klass invalid-row 8 ;;
+            "Token written to $F (mode 0600)."|"Restart barkpark-agent to load it.") ;;
+            "Compiling "*|"Generated barkpark app") klass compiled 10 ;;
+            *) klass other 9 ;;
+          esac
         fi
       done <<< "$out"
-      unset out
+      unset out l
       echo "mint: exit $rc; $shown line(s) shown, $held other line(s) withheld"
+      echo "build_root=$br"
+      echo "class=${cls:-none}"
       [ "$rc" -eq 0 ] && [ "$shown" -eq 2 ] || { echo "MINT-FAILED: barkpark-agent not restarted"; exit 1; }
       [ -s "$F" ] && [ "$(stat -c %a "$F")" = 600 ] || { echo "FILE-CHECK-FAILED: $F missing, empty or not 0600"; exit 1; }
       echo "file: $F present, mode 600"

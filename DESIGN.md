@@ -4,7 +4,7 @@
 - Status: Active
 - Last refreshed: 2026-09-09
 - Primary product surfaces: Public Paper reader, Barkpark Chronicle index, Chronicle day/week/month/year editions, Studio Paper editor, email and TUI Paper views.
-- Evidence reviewed: `api/assets/paper-surface/paper-surface.css`, the PortableDoc image/figure/asciicast renderers, the live Paper relation resolver, `docs/evidence/**`, `tooling/paper-excellence/evidence/**`, the committed Paper Excellence screenshot panel, and fresh multi-viewport Chronicle renders.
+- Evidence reviewed: `api/assets/paper-surface/paper-surface.css`, the PortableDoc image/figure/asciicast renderers, the live Paper relation resolver, the screenshot and benchmark captures that lived under `docs/evidence` and `tooling/paper-excellence/evidence` until 2026-12-12 (git history at 8d4b23550), the committed Paper Excellence screenshot panel, and fresh multi-viewport Chronicle renders.
 
 ## Brand
 - Personality: Precise, calm, crafted, optimistic, and technically credible.

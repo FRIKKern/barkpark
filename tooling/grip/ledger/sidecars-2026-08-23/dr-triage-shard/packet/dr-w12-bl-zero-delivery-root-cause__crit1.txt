@@ -1,1 +1,0 @@
-The rate is re-derived over a window wide enough to say whether it is a fleet rate or a per-document pathology

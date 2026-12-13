@@ -12,6 +12,15 @@
 #   + echo-into-jq corruption + the session-skill recipe guard       — #19705 e8c147168
 # NOTHING WAS REMOVED OR RENAMED: the census reported an ADDED list and an empty
 # removed list, so no pin or watcher lost the name it references.
+#
+# 2026-12-12, PENDING-shell-harness-batched: REGENERATED from the working tree,
+# 57 -> 64 names. The new `harness-batch` job (the legs in a few balanced
+# batches, so a main run pays the hosted queue once per batch, not per leg)
+# ADDS its 7 names from .github/shell-harness-batches.json `check_run_names`:
+#   + shell-harness batch 1 of 6 … shell-harness batch 6 of 6
+#   + shell-harness selected legs
+# NOTHING WAS REMOVED OR RENAMED: every per-leg name still renders when a PR
+# selects exactly one leg. A main run renders only the batch names.
 .claude/workflows engines load on a machine that is not this one
 Dispatch (shell-harness paths)
 PDS census / parity / scratch-target harnesses
@@ -60,6 +69,13 @@ release-scan.sh CI-verdict derivation
 scratchpad-reaper.sh skip-gate + floor matrix
 seal-run.sh probe matrix
 selftest wiring census
+shell-harness batch 1 of 6
+shell-harness batch 2 of 6
+shell-harness batch 3 of 6
+shell-harness batch 4 of 6
+shell-harness batch 5 of 6
+shell-harness batch 6 of 6
+shell-harness selected legs
 shell-harnesses dispatcher partition + fixture matrix
 sunset-route health consumers survive 2027-01-01
 task-dup-sweep calibration + vacuity arms

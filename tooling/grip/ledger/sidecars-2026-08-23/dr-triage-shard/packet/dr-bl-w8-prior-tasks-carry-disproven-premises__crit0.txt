@@ -1,1 +1,0 @@
-The apply-flag task is retitled or closed as superseded, with the reason recorded. Evidence: the task read back.

@@ -1259,7 +1259,7 @@ fi
 # `doc-tier: cold` IS EXEMPT, deliberately. The doc contract defines cold as
 # retired — "never load; git history is the archive". A byte budget buys agent
 # context, so on a doc no agent is allowed to load it buys nothing: capping the
-# 158 cold records (mostly tooling/grip/ledger/*.md and dated fire records)
+# cold records (dated fire records, wave verdicts and retired charters)
 # would spend review friction on files whose only remaining job is to sit still.
 # Their headers stay declarative and this is the sentence that says so, rather
 # than leaving a reader to infer it from an absence.
@@ -1267,7 +1267,7 @@ fi
 # SCOPE is the doc spine, matching what docs-anchors-check.sh §4 already
 # requires a header ON, plus scripts/*.md (this arm's originating finding).
 # It is deliberately NOT every .md in the repo: .claude/workflows/*-charter.md
-# and tooling/grip/ledger/*.md carry headers, are not agent-loaded spine, and
+# carry headers, are not agent-loaded spine, and
 # sweeping them in would have made this a 105-file freeze instead of a 39.
 DOC_BUDGET_BYTES_PER_TOKEN=4
 

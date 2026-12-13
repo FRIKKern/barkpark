@@ -32,6 +32,8 @@ export interface Palette {
   /** The pale halo, --ui-ring at its alpha, laid over the ground: a terminal cell has no alpha. */
   ring: Hex
   ringBorder: Hex
+  /** The ring's edge on a primary fill (--bark-primary-ring): off every ground at 3:1, and off the fill. */
+  primaryRing: Hex
   selected: Hex
   highlight: Hex
   danger: Hex
@@ -121,6 +123,7 @@ export function palette(skin: string, scheme: Scheme, surface: Surface): Palette
     mutedPressed: read('muted-pressed'),
     ring: blend(ringPair[at], background, ringPair[2] ?? 0.15),
     ringBorder: read('ring-border'),
+    primaryRing: read('primary-ring'),
     selected: read('selected'),
     highlight: read('highlight'),
     danger: read('danger'),

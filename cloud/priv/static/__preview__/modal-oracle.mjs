@@ -144,7 +144,7 @@ import { createCrossDocumentNavigator } from "./same-document-nav-census.mjs";
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 
 const VALID_THEMES = ["light", "dark"];
-const VALID_ACCENTS = ["evergreen", "ember", "fjord", "charple", "iris"];
+const VALID_ACCENTS = ["evergreen", "ember", "fjord", "charple", "iris", "neutral"];
 const DEFAULT_SCEN = [
   "account-modal",
   "account-modal-tall",

@@ -445,10 +445,10 @@ defmodule BarkparkWeb.BulldocsLive do
   # back to the mounted reader scope's workspace (the seeded Default for the flat
   # /papers surface). A nil/unresolvable workspace → the default theme.
   #
-  # `prefetched` is the workspace row the public paper resolve already loaded
-  # (am-w1-s3): when it IS the paper's workspace — always true on the flat
-  # public surface — the tenancy re-read is skipped; any mismatch (scoped
-  # surface, legacy NULL-workspace paper) falls back to the plain by-id read.
+  # `prefetched` is the workspace row `PaperRevisionHeaders` already loaded and
+  # keyed its ETag on (am-w1-s3): when it IS the paper's workspace, the tenancy
+  # re-read is skipped; any mismatch (connected mount, legacy NULL-workspace
+  # paper) falls back to the plain by-id read.
   defp reader_theme(paper, reader_scope, prefetched) do
     ws_id = (paper && Map.get(paper, :workspace_id)) || reader_scope[:workspace_id]
 
@@ -2090,10 +2090,10 @@ defmodule BarkparkWeb.BulldocsLive do
   # "production" exactly as before (no dataset segment on that route).
   def fetch_paper(slug, scope, _dataset), do: Content.get_paper(slug, "production", scope)
 
-  # Mount-only sibling of `fetch_paper/3`: `{paper, workspace_row_or_nil}`. The
-  # public door's dead render reads the seat `PaperRevisionHeaders` resolved
-  # (conn.assigns), so header and body name one seat (task-8574bb40259a788a).
-  # Scoped door: nil. Refetch paths (rev-gap, action reload): `fetch_paper/3`.
+  # Mount-only sibling of `fetch_paper/3`: `{paper, workspace_row_or_nil}`. A
+  # dead render reads the row `PaperRevisionHeaders` keyed (conn.assigns), so
+  # header and body name one seat and one theme (task-8574bb40259a788a); the
+  # scoped door's is nil once connected. Refetch paths: `fetch_paper/3`.
   defp fetch_paper_with_workspace(socket, slug, nil, dataset) do
     %{public_paper_workspace: seat} =
       assign_new(socket, :public_paper_workspace, &Barkpark.Tenancy.get_default_workspace/0).assigns
@@ -2101,6 +2101,8 @@ defmodule BarkparkWeb.BulldocsLive do
     Content.Papers.get_public_paper_in(seat, slug, dataset) || {nil, nil}
   end
 
-  defp fetch_paper_with_workspace(_socket, slug, scope, dataset),
-    do: {fetch_paper(slug, scope, dataset), nil}
+  defp fetch_paper_with_workspace(socket, slug, scope, dataset) do
+    ws = assign_new(socket, :scoped_paper_workspace, fn -> nil end).assigns.scoped_paper_workspace
+    {fetch_paper(slug, scope, dataset), ws}
+  end
 end

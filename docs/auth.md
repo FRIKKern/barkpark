@@ -1,7 +1,7 @@
 <!-- doc-tier: agent | canonical-for: auth-tokens-roles | budget: 1400tok -->
 # Auth & roles
 
-Bearer tokens in `api_tokens`;
+`Authorization: Bearer <token>` against `api_tokens`;
 LiveViews read `session["api_token_session"]`
 (or `session["api_token"]`) via `on_mount`.
 
@@ -54,7 +54,7 @@ machine token needs no seat. `Tenancy.Auth.authorize/3`: seat AND
 `workspace_admin?/2` checks the seat role and, for owned tokens without the
 global `admin` permission, the owner's workspace admin authority.
 
-Flat admin routes can act instance-wide (for example, `SecretController`
+Flat admin routes can act instance-wide (e.g. `SecretController`
 pins `:global`). Workspace admin routes must resolve the target slug and
 check the caller's authority there with `workspace_admin?/2`.
 
@@ -75,7 +75,7 @@ audited `token_minted`. `bp token create --permissions read,write,publish`.
 Self-mint caps a PAT at `read` (member) or `read,write,publish` (owner/admin).
 An opt-in workspace admin seat gives the latter schema and dataset
 administration in one workspace. Instance administration and credential
-delegation remain unavailable ([sessions](auth-user-sessions.md)).
+delegation stay unavailable ([sessions](auth-user-sessions.md)).
 
 ## LiveView `on_mount` hooks
 
@@ -83,7 +83,7 @@ delegation remain unavailable ([sessions](auth-user-sessions.md)).
 `:scoped_admin` → `workspace_admin?/2` on the URL's workspace (membership axis);
 all halt: flash + redirect to `/studio`.
 Studio redirects stale token sessions to `/login` without a valid account
-session. Public papers still open anonymously. Token editing requires `:write`.
+session. Public papers open anonymously. Token editing requires `:write`.
 
 ## Plug pipelines (HTTP)
 

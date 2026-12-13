@@ -30,9 +30,15 @@
 #      last_used_at. Never token_hash.
 #   3. the id(s) of Cloud's held admin token (label `barkpark cloud admin`),
 #      EACH with its kind and has_owner_user — a label is tenant-writable, so
-#      a tenant can label their own token the same; no Cloud mint sets an
-#      owner user (adoption, admin-token rotation and the warm-pool
-#      adminTokenStep all mint without one) — and its ORIGIN as fixed shapes
+#      a tenant can label their own token the same. No token Cloud MINTS has
+#      an owner user (adoption, admin-token rotation and the warm-pool
+#      adminTokenStep all mint without one), but Cloud also HOLDS tokens it
+#      never minted: the operator adopt door (`bp cloud hetzner instance
+#      adopt --admin-token`, POST /v1/internal/barkparks) stores the token it
+#      is given as-is, and that one may have an owner. So has_owner_user=true
+#      on a row Cloud holds means "handed to Cloud", not "not Cloud's"; the
+#      cp-ops arm cloud-admin-token-match says whether Cloud holds it. Each
+#      row also prints its ORIGIN as fixed shapes
 #      (gh-36474): inserted (timestamp), pat_shaped (name or created_by set,
 #      which only the PAT self-mint writes), seat_scope (a word or -),
 #      owner_created (the owner user's creation time or -) and mint_audit
@@ -84,7 +90,10 @@ SLOTS="blue green"
 #                           registry/adoption.ex @cloud_label, and the warm-pool
 #                           mint in internal/cli/cloud/warmpool.go
 #                           (adminTokenStep). None of the three sets an
-#                           owner user. Until gh-36474 warmpool.go also
+#                           owner user; a token handed to Cloud through
+#                           the operator adopt door keeps whatever owner
+#                           it was minted with (see 3. above). Until
+#                           gh-36474 warmpool.go also
 #                           handed the agent secrets.AdminToken, i.e. this
 #                           same token; since then the box mints the agent its
 #                           own health-only token (kind instance_health,
@@ -398,7 +407,8 @@ if [ -n "$DB" ]; then
   echo "== 3. Cloud's held admin token and the agent health token =="
   # A label is tenant-writable: a tenant can label its own admin token
   # 'barkpark cloud admin'. So every match prints with kind and
-  # has_owner_user (no Cloud mint sets an owner user) and its origin, and
+  # has_owner_user (no Cloud MINT sets an owner user; a token handed to Cloud
+  # by the operator adopt door may have one) and its origin, and
   # more than one match prints AMBIGUOUS — the reader must not take any
   # single id on trust. Every origin column is a timestamp, a boolean, a word
   # forced through a regex, or a dash: nothing a tenant wrote prints.
