@@ -647,7 +647,7 @@ while IFS= read -r r; do
     fi
     if [ -z "$door" ] && [ -s "$TMP/art/$s" ]; then
       # EXACT token match, never a substring. A bare `grep -F` for
-      # `scripts/pds-pull-proof.sh` also hits `scripts/pds-pull-proof_test.sh`
+      # `scripts/pds-pull-proof.sh` also hits `scripts/pds-pull-proof.test.sh`
       # and every longer sibling, so a row for one file would claim its whole
       # name-family. The path must be bounded by something that cannot be part
       # of a path on either side.

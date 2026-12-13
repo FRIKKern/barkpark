@@ -20,10 +20,11 @@ A file nothing runs is a candidate for deletion; git history keeps it.
 - `-check`, `-census` and `-ratchet` scripts are gates: they exit non-zero on
   a finding. `-probe`, `-proof` and `-smoke` scripts exercise a live or local
   system. `-measure` scripts write numbers.
-- Tests sit beside the script they test: `<name>.test.sh` (105 files) or
-  `<name>.test.mjs` (24). Twelve `pds-*` tests still use `<name>_test.sh`;
-  `elixir.yml` dispatches on that spelling, so renaming them needs a workflow
-  change. Python tests are `*.test.py`, `*_test.py` or `test_*.py`.
+- Tests sit beside the script they test: `<name>.test.sh` (107 files) or
+  `<name>.test.mjs` (22). Nine `pds-*` tests still use `<name>_test.sh`;
+  `shell-harnesses.yml` and `.github/shell-harness-legs.json` name them, so
+  renaming them needs a workflow change. Python tests are `*.test.py`,
+  `*_test.py` or `test_*.py`.
 - Many scripts carry their own `--selftest` arm instead of a separate test.
 - A new shell test sources `lib/harness.sh` for `ok`, `bad`, `section`, a
   scratch dir and the pass/fail summary instead of pasting its own copies.
