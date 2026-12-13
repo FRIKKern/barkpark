@@ -25,6 +25,8 @@ A file nothing runs is a candidate for deletion; git history keeps it.
   `elixir.yml` dispatches on that spelling, so renaming them needs a workflow
   change. Python tests are `*.test.py`, `*_test.py` or `test_*.py`.
 - Many scripts carry their own `--selftest` arm instead of a separate test.
+- A new shell test sources `lib/harness.sh` for `ok`, `bad`, `section`, a
+  scratch dir and the pass/fail summary instead of pasting its own copies.
 - Shared fixtures go under `scripts/fixtures/<tool>/`.
 
 ## Families
@@ -54,7 +56,7 @@ The remaining top-level scripts are single tools; each header says what runs it.
 | Folder | What it holds | Run by |
 |---|---|---|
 | `fixtures/` | Test inputs for top-level scripts, one folder per tool | the matching `.test.sh` / `.test.mjs` |
-| `lib/` | Shell and Python helpers sourced by other scripts (`bp-curl.sh`, `check-runs.sh`, `principal-gate.sh`, `landed_open_report.py`) | sourced; tests beside them |
+| `lib/` | Shell and Python helpers sourced by other scripts (`bp-curl.sh`, `check-runs.sh`, `harness.sh`, `principal-gate.sh`, `landed_open_report.py`) | sourced; tests beside them |
 | `measurements/` | Studio measurement probes, `check-prediction.mjs`, notes, and `fixtures/` with the frozen runs the studio-desk tests read | `studio-instrument-selftests.yml` |
 | `taskboard-drive/` | Hermetic drive of the `bp` task board in tmux | `taskboard-drive.yml` |
 | `connectors/` | Connector sandbox runner and live proofs | `connectors.yml`, `deploy.yml` |

@@ -14,13 +14,8 @@ set -uo pipefail
 REPO_ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 SCRIPT="$REPO_ROOT/scripts/entra-app-register.sh"
 
-PASS=0
-FAIL=0
-TMP="$(mktemp -d)"
-trap 'rm -rf "$TMP"' EXIT
-
-ok()  { PASS=$((PASS + 1)); echo "  ok   $*"; }
-bad() { FAIL=$((FAIL + 1)); echo "  FAIL $*" >&2; }
+. "$(dirname "${BASH_SOURCE[0]}")/lib/harness.sh"
+harness_tmpdir
 
 BIN="$TMP/bin"; mkdir -p "$BIN"
 # The az stub answers a tenant with no app yet. SECRETS holds the number of

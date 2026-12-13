@@ -41,15 +41,8 @@ set -uo pipefail
 REPO_ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 CR="${CROWN_RECONCILE_SH:-$REPO_ROOT/scripts/crown-reconcile.sh}"
 
-PASS=0
-FAIL=0
-TMP="$(mktemp -d)"
-cleanup() { rm -rf "$TMP"; }
-trap cleanup EXIT
-
-ok()      { PASS=$((PASS + 1)); echo "  ok   $*"; }
-bad()     { FAIL=$((FAIL + 1)); echo "  FAIL $*" >&2; }
-section() { echo; echo "── $* ──"; }
+. "$(dirname "${BASH_SOURCE[0]}")/lib/harness.sh"
+harness_tmpdir
 
 command -v jq >/dev/null 2>&1 || { echo "jq is required" >&2; exit 2; }
 command -v python3 >/dev/null 2>&1 || { echo "python3 is required (section F builds its mutant with it)" >&2; exit 2; }
