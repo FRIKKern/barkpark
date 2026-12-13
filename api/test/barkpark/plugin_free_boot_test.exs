@@ -100,6 +100,7 @@ defmodule Barkpark.PluginFreeBootTest do
     {"Barkpark.Plugins.Sheets", "lib/barkpark_web/live/studio/sheet_grid/geometry.ex"},
     {"Barkpark.Plugins.Sheets", "lib/barkpark_web/live/studio/sheet_grid/grid_data.ex"},
     {"Barkpark.Plugins.Sheets", "lib/barkpark_web/live/studio/sheet_grid/ops.ex"},
+    {"Barkpark.Plugins.Sheets", "lib/barkpark_web/live/studio/sheet_grid/tab_actions.ex"},
     # The sheet header's Publish and Delete (task-64d23dae8eed88e7) flush or
     # discard the live Sheets.Session before the lifecycle write.
     {"Barkpark.Plugins.Sheets", "lib/barkpark_web/live/studio/studio_live/handlers/delete.ex"},
@@ -502,6 +503,23 @@ defmodule Barkpark.PluginFreeBootTest do
              "supervision tree contains plugin children: #{inspect(offenders)}"
     end
 
+    test "no plugin socket is mounted under :plugins [] (plan v2 step 2.2b)" do
+      # Pulse and Quiz declare their sockets through `sockets/0`, mounted by
+      # `BarkparkWeb.Endpoint.PluginSockets` only for plugins that are on. Before
+      # 2.2b endpoint.ex mounted both by hand, so they stayed under the switch.
+      endpoint = BarkparkWeb.Endpoint
+      paths = endpoint.__sockets__() |> Enum.map(&elem(&1, 0)) |> Enum.sort()
+      assert paths == ["/live", "/socket"]
+
+      for socket <- [BarkparkWeb.PulseSocket, BarkparkWeb.QuizSocket] do
+        assert Process.whereis(Module.concat(endpoint, socket)) == nil
+      end
+
+      for path <- ["/v1/plugins/pulse/socket/websocket", "/quiz/websocket"] do
+        assert get(BarkparkWeb.ConnCase.scoped_conn(), path).status == 404
+      end
+    end
+
     test "no pre-write fence resolves: the writer runs no plugin fence under :plugins []" do
       # task-e5baaaa14ddf2e1c — the Tasks write fences moved behind
       # `pre_write_fences/0`; with nothing registered the list the writer
@@ -542,6 +560,23 @@ defmodule Barkpark.PluginFreeBootTest do
       # `apply_mutations/3` runs neither phase.
       assert Barkpark.Plugins.Registry.collect_mutate_door_fences() == []
       assert Barkpark.Content.MutateDoorFences.list() == []
+    end
+
+    test "no plugin names bundle blobs: a workspace export lists none under :plugins []" do
+      # #36382 — the export's `blobs` key reads `bundle_blobs/2` through the
+      # registry. A spill row shaped like a Barkifact page that names a key is
+      # still `[]` here: with the plugin off nothing claims it.
+      dataset_id = Ecto.UUID.generate()
+      key = "barkifact/#{dataset_id}/" <> String.duplicate("a", 32)
+      content = Jason.encode!(%{"files" => [%{"assetRef" => key, "size" => 3}]})
+      spill = Path.join(System.tmp_dir!(), "boot-bundle-blobs-#{Ecto.UUID.generate()}.tsv")
+      File.write!(spill, Enum.join(["barkifact", dataset_id, content], "\t") <> "\n")
+      on_exit(fn -> File.rm(spill) end)
+
+      members = [%{"name" => "documents", "columns" => ~w(type dataset_id content)}]
+
+      assert Barkpark.Plugins.Registry.collect_bundle_blobs(%{"documents" => spill}, members) ==
+               []
     end
 
     test "GET /studio/production renders 200 with Structure marker (following the scoped-shell redirect)" do
@@ -705,6 +740,21 @@ defmodule Barkpark.PluginFreeBootTest do
 
       assert "graph" in noun_names,
              "expected the core `graph` noun in the read-tier manifest under :plugins []"
+    end
+
+    test "no plugin sweeps blobs: the release blob sweep is a no-op under :plugins []" do
+      # #36382 — `Release.sweep_plugin_blobs/1` reaches the Barkifact sweep
+      # only through `blob_sweeper/0`; with every plugin off it runs no sweep,
+      # deletes nothing and says so.
+      assert Barkpark.Plugins.Registry.collect_blob_sweepers() == []
+
+      out =
+        ExUnit.CaptureIO.capture_io(fn ->
+          send(self(), Barkpark.Release.sweep_plugin_blobs(boot: fn -> :ok end, apply: true))
+        end)
+
+      assert_received []
+      assert out =~ "no enabled plugin sweeps blobs"
     end
 
     # ── Authoring-excellence publish wall under :plugins [] (charter D12) ─────
