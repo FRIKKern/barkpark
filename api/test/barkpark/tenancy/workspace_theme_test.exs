@@ -81,6 +81,41 @@ defmodule Barkpark.Tenancy.WorkspaceThemeTest do
     end
   end
 
+  # Neutral is an optional sixth theme (owner decision 2026-12-12): it is picked
+  # like any other, it persists, and it never becomes the default or the fallback.
+  describe "the optional neutral theme" do
+    test "is known, but evergreen stays the default" do
+      assert "neutral" in Tenancy.known_themes()
+      assert Tenancy.default_theme() == "evergreen"
+      assert hd(Tenancy.known_themes()) == "evergreen"
+    end
+
+    test "choosing it persists, and a reload reads it back" do
+      ws = workspace!()
+      assert {:ok, _} = Tenancy.set_workspace_theme(ws, "neutral")
+      assert Tenancy.workspace_theme(Tenancy.get_workspace_by_id(ws.id)) == "neutral"
+    end
+
+    test "you can switch back to evergreen, and on to another theme" do
+      ws = workspace!(%{settings: %{"theme" => "neutral"}})
+      assert {:ok, _} = Tenancy.set_workspace_theme(ws, "evergreen")
+      assert Tenancy.workspace_theme(Tenancy.get_workspace_by_id(ws.id)) == "evergreen"
+      assert {:ok, _} = Tenancy.set_workspace_theme(ws.id, "fjord")
+      assert Tenancy.workspace_theme(Tenancy.get_workspace_by_id(ws.id)) == "fjord"
+      assert {:ok, _} = Tenancy.set_workspace_theme(ws.id, "neutral")
+      assert Tenancy.workspace_theme(Tenancy.get_workspace_by_id(ws.id)) == "neutral"
+    end
+
+    test "a missing or invalid stored value falls back to evergreen, never neutral" do
+      for stored <- [nil, "", "Neutral", "neutral ", "midnight", 42] do
+        ws = %Workspace{settings: %{"theme" => stored}}
+        assert Tenancy.workspace_theme(ws) == "evergreen", "#{inspect(stored)} did not fall back"
+      end
+
+      assert Tenancy.workspace_theme(%Workspace{settings: %{}}) == "evergreen"
+    end
+  end
+
   describe "known_themes/0" do
     test "is a non-empty list that includes the default" do
       themes = Tenancy.known_themes()

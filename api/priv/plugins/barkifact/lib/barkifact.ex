@@ -45,6 +45,12 @@ defmodule Barkpark.Plugins.Barkifact do
   @impl Barkpark.Plugin
   def lifecycle_hooks, do: %{before_delete_scope: [&PurgeJob.enqueue_for_scope/1]}
 
+  @doc """
+  The orphan-blob sweep core runs through
+  `Barkpark.Plugins.Registry.collect_blob_sweepers/0` (#36382).
+  """
+  def blob_sweeper, do: Barkpark.Plugins.Barkifact.Sweep
+
   def capabilities_schema, do: get_in(@capabilities_field, ["validation", "jsonSchema"])
   def contract_schema, do: get_in(@contract_field, ["validation", "jsonSchema"])
   def valid_content_type?(value), do: Regex.match?(@content_type_pattern, value)

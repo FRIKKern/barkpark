@@ -503,6 +503,9 @@ defmodule Barkpark.Plugins.Registry do
   @spec asset_doc_id_for_media_file(String.t(), String.t()) :: String.t() | nil
   defdelegate asset_doc_id_for_media_file(media_file_id, dataset), to: PluginCallbacks
 
+  @spec collect_blob_sweepers() :: [{String.t(), module()}]
+  defdelegate collect_blob_sweepers, to: PluginCallbacks
+
   @spec collect_workers(map()) :: [Supervisor.child_spec() | {module(), term()} | module()]
   defdelegate collect_workers(ctx \\ %{}), to: BootCollectors
 

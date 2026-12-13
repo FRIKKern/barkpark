@@ -1953,6 +1953,35 @@ defmodule BarkparkWeb.Studio.StudioLiveSheetGridTest do
                ~r/@media \(pointer: coarse\) \{ \.bp-touch-confirm button \{ min-width: 44px; min-height: 44px; \} \}/
     end
 
+    # Visual pass on #36788, 390 px touch: tabs and actions shared ONE
+    # sideways scroller ~500 px wide, the × near its far end, so reaching it
+    # scrolled the active tab out of view. The actions are their own group
+    # beside the tablist now, and the tablist scrolls on its own.
+    test "the × sits outside the tablist, which scrolls on its own", %{view: view} do
+      assert has_element?(
+               view,
+               ~s([data-test-id="sheet-tabs"] > [data-test-id="sheet-tab-actions"] [data-test-id="sheet-tab-delete"])
+             )
+
+      assert has_element?(view, ~s([data-test-id="sheet-tabs"] > [data-test-id="sheet-tablist"]))
+      refute has_element?(view, ~s([data-test-id="sheet-tablist"] .sheet-tab-action))
+      assert has_element?(view, ~s([data-test-id="sheet-tablist"] [data-test-id="sheet-tab-1"]))
+
+      css =
+        File.read!(Path.expand("../../../../lib/barkpark_web/layouts/root.html.heex", __DIR__))
+
+      # The tablist is the scroller and may shrink; the strip wraps the actions
+      # to a row below when 12rem of tabs and the actions do not fit.
+      assert css =~
+               ~r/\.sheet-tab-list \{[^}]*flex: 1 1 12rem; min-width: 0;[^}]*overflow-x: auto;/
+
+      assert css =~ ~r/\.sheet-tabs \{[^}]*flex-wrap: wrap;/
+      assert css =~ ~r/\.sheet-tab-actions \{[^}]*flex-wrap: wrap;/
+      # Touch: tabs and actions are 44 px on a coarse pointer.
+      assert css =~
+               ~r/@media \(pointer: coarse\) \{[^@]*\.sheet-tab, \.sheet-tab-action \{ min-height: 44px;[^}]*\} \.sheet-tab-action \{ min-width: 44px; \}/
+    end
+
     test "Cancel and Escape keep the tab", %{view: view, target: target} do
       view |> element(~s([data-test-id="sheet-tab-delete"])) |> render_click()
       view |> element(~s([data-test-id="sheet-tab-delete-cancel"])) |> render_click()
