@@ -2220,7 +2220,7 @@ defmodule BarkparkWeb.Studio.StudioLive.Components do
         delete_refs={@delete_refs}
         editor_doc={@editor_doc}
         seen_rev={BarkparkWeb.Studio.StudioLive.Handlers.History.seen_rev(assigns)}
-        show_discard={@show_discard} doc_mark={BarkparkWeb.Studio.StudioLive.PostIdentity.of(%{assigns: assigns})}
+        show_discard={@show_discard} history_confirm={assigns[:history_confirm]} doc_mark={BarkparkWeb.Studio.StudioLive.PostIdentity.of(%{assigns: assigns})}
       />
 
       <%!-- Unpublish blast-radius guard modal (Phase 5, gap #5). Lists the

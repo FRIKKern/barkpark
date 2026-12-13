@@ -253,6 +253,7 @@ defmodule BarkparkWeb.Studio.SheetGrid do
   alias Barkpark.Plugins.Sheets.Session
   alias Barkpark.Plugins.Sheets.Structure
   alias BarkparkWeb.Studio.SheetGrid.{Cells, Charts, FileIO, Filter, Geometry, GridData, Ops}
+  alias BarkparkWeb.Studio.SheetGrid.TabDelete
   alias BarkparkWeb.Studio.StudioLive.DocActions
   alias BarkparkWeb.Studio.StudioLive.Shared
   alias BarkparkWeb.Studio.TokensGen
@@ -351,6 +352,7 @@ defmodule BarkparkWeb.Studio.SheetGrid do
        # The tab-color picker popover (editable hosts): false = closed. It
        # colors the ACTIVE tab (@tab), so a tab switch closes it (below).
        tab_color_open: false,
+       tab_delete_ask: nil,
        mode: :edit,
        # The three axes (see the moduledoc). The two that carry authority
        # default CLOSED — a host that forgets them writes nothing and sees no
@@ -1421,9 +1423,8 @@ defmodule BarkparkWeb.Studio.SheetGrid do
     {:noreply, assign(socket, renaming_tab: nil)}
   end
 
-  def handle_event("tab-delete", %{"tab" => idx}, socket) do
-    {:noreply, send_ops(socket, [%{"op" => "delete_tab", "tab" => to_int(idx)}])}
-  end
+  def handle_event("tab-delete" <> _ = event, params, socket),
+    do: {:noreply, TabDelete.event(event, params, socket, &send_ops/2)}
 
   # Toggle the tab-color picker popover (editable only — the button that fires
   # this is inside the `@editable` block, so a read-only host never reaches it).
@@ -2829,6 +2830,7 @@ defmodule BarkparkWeb.Studio.SheetGrid do
       # The picker targets the active tab; switching tabs closes it so it
       # never lingers pointed at a tab the user just left.
       tab_color_open: false,
+      tab_delete_ask: nil,
       # Matches are keyed to the previous tab's cells — drop them so the
       # highlight never bleeds onto the new tab's grid.
       find_hits: MapSet.new(),
@@ -3965,17 +3967,7 @@ defmodule BarkparkWeb.Studio.SheetGrid do
             title={gettext("Duplicate the active tab")}
             data-test-id="sheet-tab-duplicate"
           >&#10697;</button>
-          <button
-            type="button"
-            class="sheet-tab-action"
-            phx-click="tab-delete"
-            phx-value-tab={@tab}
-            phx-target={@myself}
-            data-confirm="Delete this tab? Its cells are removed."
-            aria-label={gettext("Delete the active tab")}
-            title={gettext("Delete the active tab")}
-            data-test-id="sheet-tab-delete"
-          >&times;</button>
+          <TabDelete.button tab={@tab} myself={@myself} />
           <%!-- Tab-color picker (QL-D2): a toggle + a preset swatch strip that
                 mirrors the toolbar set-bg pattern, coloring the ACTIVE tab. The
                 whole affordance is inside the `@editable` block, so a read-only
@@ -4018,7 +4010,7 @@ defmodule BarkparkWeb.Studio.SheetGrid do
           </span>
         <% end %>
       </div>
-
+      <TabDelete.confirm :if={@editable} tab={@tab} ask={@tab_delete_ask} myself={@myself} />
       <div :if={@sel_stats} class="sheet-statsbar" data-test-id="sheet-statsbar">
         {gettext("Sum:")} {Sheets.number_to_display(@sel_stats.sum)} · {gettext("Avg:")} {Sheets.number_to_display(@sel_stats.avg)} · {gettext("Count:")} {@sel_stats.count}
       </div>
