@@ -7,7 +7,8 @@ docs promise? (plan v2 step 2.5, "the clean profile stays clean")
     python3 scripts/clean-profile-schemas.py --print-allowed
 
 THE PROMISE. docs/setup/SETUP.md, "What seeding produces", says the `clean`
-profile's schemas are "plugin schemas only (paper, media and tasks)". This
+profile's schemas are "plugin schemas only (paper, media and tasks) and core
+schemas (tag)". The plugin group is required; the core group is optional. This
 script reads that row and nothing else, so the doc and the check cannot drift: change the
 row and the check changes with it. Names are split on commas and "and", so
 "(paper, media and tasks)" is three names.
@@ -19,6 +20,13 @@ FROM DOC NAMES TO PLUGINS. The row names things a reader knows, "paper" and
     declares the `paper` schema).
 A name that resolves to no plugin, or to more than one, is a refusal (exit 2),
 never a guess.
+
+CORE SCHEMAS. A core schema (`tag`, Barkpark.Content.TagRegistry, #21965) is
+registered by the app on every box, outside the plugin registry, so no plugin
+list removes it. The row's "core schemas (...)" group names them by schema
+name. A listed core schema is allowed only while no plugin registered it, and
+one the box does not register fails like a missing plugin: the doc must name
+exactly what a clean box holds. There is no core list in this code.
 
 THE EVIDENCE (what scripts/clean-profile-schemas.sh --ci collects from a
 freshly booted compose box, all read-only):
@@ -32,10 +40,11 @@ freshly booted compose box, all read-only):
 Every schema is judged: the API's list and the census's names, joined. A
 schema's plugin is the census plugin that registered it. A schema no plugin
 registered (a legacy seeded type, a hand-made schema) has no plugin, and it is
-a stray like any other: the rule is "only these plugins", never "not those".
+a stray like any other, unless the row names it as core: the rule is "only
+these plugins and these core schemas", never "not those".
 
-EXIT: 0 clean · 1 stray schemas, or a documented plugin this box does not
-have · 2 cannot judge (missing or unreadable evidence, a profile that is not
+EXIT: 0 clean · 1 stray schemas, or a documented plugin or core schema this
+box does not have · 2 cannot judge (missing or unreadable evidence, a profile that is not
 `clean`, a doc row that does not parse, an empty schema list).
 """
 
@@ -55,8 +64,13 @@ class Refusal(Exception):
     """Cannot judge: exit 2."""
 
 
+def split_names(group):
+    names = [n.strip().strip("`") for n in re.split(r",|\band\b", group)]
+    return [n for n in names if n]
+
+
 def documented_names(doc_path):
-    """The names in the `clean` column of SETUP.md's `| Schemas |` row."""
+    """(plugin names, core schema names) from the `clean` cell of SETUP.md's `| Schemas |` row."""
     try:
         lines = open(doc_path, encoding="utf-8").read().splitlines()
     except OSError as e:
@@ -77,16 +91,17 @@ def documented_names(doc_path):
             if col >= len(cells):
                 raise Refusal("%s: the Schemas row has no `clean` cell" % doc_path)
             cell = cells[col]
-            m = re.search(r"\(([^)]*)\)", cell)
-            if not m:
+            groups = {}
+            for kind, inner in re.findall(r"\b(plugin|core) schemas\b[^(]*?\(([^)]*)\)", cell):
+                groups.setdefault(kind, inner)
+            if "plugin" not in groups:
                 raise Refusal("%s: the `clean` Schemas cell %r names no plugins in "
                               "parentheses, e.g. \"plugin schemas only (paper, media and tasks)\""
                               % (doc_path, cell))
-            names = [n.strip().strip("`") for n in re.split(r",|\band\b", m.group(1))]
-            names = [n for n in names if n]
-            if not names:
+            names, core = split_names(groups["plugin"]), split_names(groups.get("core", ""))
+            if not names or ("core" in groups and not core):
                 raise Refusal("%s: the `clean` Schemas cell %r lists nothing" % (doc_path, cell))
-            return names
+            return names, core
     raise Refusal("%s: no table with a `clean` column and a `| Schemas |` row "
                   "(\"What seeding produces\")" % doc_path)
 
@@ -126,7 +141,7 @@ def load_json(path, what):
         raise Refusal("cannot read the %s (%s): %s" % (what, path, e))
 
 
-def judge(profile, census, schemas_env, allowed):
+def judge(profile, census, schemas_env, allowed, core=()):
     """Return (lines, strays, missing). Pure: the unit test drives this directly."""
     if profile != "clean":
         raise Refusal("the box resolved seed profile %r, not 'clean'; this check "
@@ -157,18 +172,22 @@ def judge(profile, census, schemas_env, allowed):
                       "is not a measurement")
 
     strays = []  # (schema, plugin)
-    kept = []
+    kept, kept_core = [], []
     for s in every:
         plugs = sorted(owners.get(s) or [NO_PLUGIN])
         if any(p in allowed for p in plugs):
             kept.append(s)
+        elif s in core and s not in owners:
+            kept_core.append(s)
         else:
             strays.append((s, ", ".join(plugs)))
 
     missing = sorted(p for p in set(allowed) if p not in census_plugins)
+    missing += sorted("core schema %s" % c for c in set(core) if c not in every)
 
-    lines = ["clean profile: %d schemas registered, %d from the documented plugins (%s), %d stray"
-             % (len(every), len(kept), ", ".join(sorted(set(allowed))), len(strays))]
+    core_part = (", %d core (%s)" % (len(kept_core), ", ".join(kept_core) or "none")) if core else ""
+    lines = ["clean profile: %d schemas registered, %d from the documented plugins (%s)%s, %d stray"
+             % (len(every), len(kept), ", ".join(sorted(set(allowed))), core_part, len(strays))]
     return lines, strays, missing
 
 
@@ -182,7 +201,7 @@ def main(argv):
     a = ap.parse_args(argv)
 
     try:
-        names = documented_names(a.setup_doc)
+        names, core = documented_names(a.setup_doc)
         resolved = resolve_plugins(names, a.plugins_dir)
         allowed = set(resolved.values())
         if a.print_allowed:
@@ -197,19 +216,21 @@ def main(argv):
             raise Refusal("cannot read the seed profile (profile.txt): %s" % e)
         census = load_json(os.path.join(a.evidence, "census.json"), "plugin census")
         schemas_env = load_json(os.path.join(a.evidence, "schemas.json"), "schema list")
-        lines, strays, missing = judge(profile, census, schemas_env, allowed)
+        lines, strays, missing = judge(profile, census, schemas_env, allowed, core)
     except Refusal as e:
         print("CANNOT JUDGE  %s" % e, file=sys.stderr)
         return 2
 
     print("documented for `clean` (docs/setup/SETUP.md): %s"
-          % ", ".join("%s -> plugin %s" % (n, resolved[n]) for n in names))
+          % ", ".join(["%s -> plugin %s" % (n, resolved[n]) for n in names]
+                      + ["%s -> core" % c for c in core]))
     for line in lines:
         print(line)
     for s, p in strays:
         print("  stray schema %-22s plugin %s" % (s, p))
     for p in missing:
-        print("  documented plugin %s registered nothing on this box (not in the census)" % p)
+        print("  documented %s is not on this box" % p if p.startswith("core schema ")
+              else "  documented plugin %s registered nothing on this box (not in the census)" % p)
 
     summary = os.environ.get("GITHUB_STEP_SUMMARY")
     if summary:
@@ -234,11 +255,17 @@ def main(argv):
             msgs.append("the clean profile registers %d schema(s) SETUP.md does not list "
                         "for it: %s" % (len(strays), "; ".join(parts)))
         if missing:
-            msgs.append("documented plugin(s) with nothing registered on this box: "
-                        + ", ".join(missing))
+            plugs = [p for p in missing if not p.startswith("core schema ")]
+            cores = [p[len("core schema "):] for p in missing if p.startswith("core schema ")]
+            if plugs:
+                msgs.append("documented plugin(s) with nothing registered on this box: "
+                            + ", ".join(plugs))
+            if cores:
+                msgs.append("documented core schema(s) this box does not register: "
+                            + ", ".join(cores))
         print("FAIL  " + ". ".join(msgs), file=sys.stderr)
         return 1
-    print("PASS  every schema on the clean box belongs to a documented plugin")
+    print("PASS  every schema on the clean box belongs to a documented plugin, or is a documented core schema")
     return 0
 
 

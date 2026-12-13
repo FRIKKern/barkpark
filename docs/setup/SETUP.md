@@ -90,7 +90,7 @@ cd api && MIX_TEST_PARTITION=mylane mix test
 
 | | `demo` (mix default) | `clean` (bp setup default) |
 |---|---|---|
-| Schemas | 8 legacy types + plugin schemas | plugin schemas only (paper, media and tasks) |
+| Schemas | 8 legacy types + plugin schemas | plugin schemas only (paper, media and tasks) and core schemas (tag): every box registers core ones, whatever its plugins (#21965) |
 | Documents | 27 demo docs | 1 welcome paper (`/papers/welcome`) |
 | Token | `barkpark-dev-token` | one admin token, printed ONCE (or minted from `BARKPARK_SEED_ADMIN_TOKEN`) |
 | Codelists | EDItEUR + Thema | none |

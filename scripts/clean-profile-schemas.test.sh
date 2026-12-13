@@ -49,7 +49,10 @@ served() {
 BULLDOCS="bulldocs:form_response,paper,paper_master,session"
 MEDIA="media:mediaAsset,mediaCollection"
 TASKS="tasks:listener,task"
-CLEAN_SERVED=(form_response paper paper_master session mediaAsset mediaCollection listener task)
+# `tag` is a CORE schema: the app registers it on every box, outside the plugin
+# registry (Barkpark.Content.TagRegistry, #21965), so it is served but in no
+# plugin's census row. SETUP.md's clean row names it in "core schemas (tag)".
+CLEAN_SERVED=(form_response paper paper_master session mediaAsset mediaCollection listener task tag)
 
 # expect <label> <want-rc> <want-substring> <dir>
 expect() {
@@ -86,7 +89,7 @@ fi
 # 1. Clean: only the documented plugins' schemas.
 d="$(evidence clean clean "$(census "$BULLDOCS" "$MEDIA" "$TASKS")" "$(served "${CLEAN_SERVED[@]}")")"
 expect "1) a clean box passes" 0 "PASS  every schema on the clean box belongs to a documented plugin" "$d"
-expect "1) and counts what it judged" 0 "8 schemas registered, 8 from the documented plugins (bulldocs, media, tasks), 0 stray" "$d"
+expect "1) and counts what it judged" 0 "9 schemas registered, 8 from the documented plugins (bulldocs, media, tasks), 1 core (tag), 0 stray" "$d"
 
 # 2. One stray: a game schema from frt.
 d="$(evidence one-stray clean "$(census "$BULLDOCS" "$MEDIA" "$TASKS" frt:weapon)" "$(served "${CLEAN_SERVED[@]}" weapon)")"
@@ -171,20 +174,48 @@ BEFORE=(
   tasks:listener,task
   tickets:ticket
 )
-d="$(evidence before clean "$(census "${BEFORE[@]}")" "$(served)")"
-expect "11) before: main on 2026-12-12, every plugin on: 42 schemas, 34 stray" 1 "42 schemas registered, 8 from the documented plugins (bulldocs, media, tasks), 34 stray" "$d"
+# Every box also serves the core `tag` schema, which the row allows.
+d="$(evidence before clean "$(census "${BEFORE[@]}")" "$(served tag)")"
+expect "11) before: main on 2026-12-12, every plugin on: 42 plugin schemas + core tag, 34 stray" 1 "43 schemas registered, 8 from the documented plugins (bulldocs, media, tasks), 1 core (tag), 34 stray" "$d"
 # After: the same census with BARKPARK_PLUGINS=bulldocs,media,tasks, which keeps
 # only those plugins in the registry: 0 stray.
 AFTER=()
 for row in "${BEFORE[@]}"; do
   case "${row%%:*}" in bulldocs|media|tasks) AFTER+=("$row") ;; esac
 done
-d="$(evidence after clean "$(census "${AFTER[@]}")" "$(served)")"
-expect "11) after: main's census with bulldocs,media,tasks: 0 stray" 0 "8 schemas registered, 8 from the documented plugins (bulldocs, media, tasks), 0 stray" "$d"
+d="$(evidence after clean "$(census "${AFTER[@]}")" "$(served tag)")"
+expect "11) after: main's census with bulldocs,media,tasks, plus core tag: 0 stray" 0 "9 schemas registered, 8 from the documented plugins (bulldocs, media, tasks), 1 core (tag), 0 stray" "$d"
 # #36668 (2.2c) makes every whitelist add indx, as it adds media. Indx registers
 # no schemas, so it shows in the census with none and adds no stray.
-d="$(evidence after-indx clean "$(census "${AFTER[@]}" indx:)" "$(served)")"
+d="$(evidence after-indx clean "$(census "${AFTER[@]}" indx:)" "$(served tag)")"
 expect "11) after, with indx always on (#36668): still 0 stray" 0 "0 stray" "$d"
+
+# 14. Core schemas come from the doc too (lead's choice (b), 2026-12-13): the
+#     row names `tag` as core, and the check has no core list of its own.
+out="$(python3 "$PY" --evidence "$TMP/clean" 2>&1)"
+grep -qF 'tag -> core' <<<"$out" && ok "14) the real SETUP.md row names tag as core" \
+  || no "14) the real SETUP.md row does not name tag as core: $out"
+# The first real s8 run (49136222118): the three plugins plus tag. Green now.
+d="$(evidence ci-first clean "$(census "$BULLDOCS" "$MEDIA" "$TASKS")" "$(served "${CLEAN_SERVED[@]}")")"
+expect "14) tag and the three plugins pass" 0 "PASS  every schema" "$d"
+# The list must stay complete: one more schema no plugin registered is red, naming only it.
+d="$(evidence core-plus-unknown clean "$(census "$BULLDOCS" "$MEDIA" "$TASKS")" "$(served "${CLEAN_SERVED[@]}" widget)")"
+expect "14) tag plus an unknown schema with no plugin fails, naming only that one" 1 "registers 1 schema(s) SETUP.md does not list for it: widget from (no plugin)" "$d"
+# A core schema the doc names but the box lacks is red, like a missing plugin.
+d="$(evidence core-missing clean "$(census "$BULLDOCS" "$MEDIA" "$TASKS")" "$(served form_response paper paper_master session mediaAsset mediaCollection listener task)")"
+expect "14) a documented core schema the box does not register fails" 1 "documented core schema(s) this box does not register: tag" "$d"
+# Core means "no plugin registered it": a plugin that registers `tag` is judged as that plugin.
+d="$(evidence core-by-plugin clean "$(census "$BULLDOCS" "$MEDIA" "$TASKS" frt:tag)" "$(served "${CLEAN_SERVED[@]}")")"
+expect "14) tag registered by another plugin is that plugin's stray" 1 "tag from frt" "$d"
+# The check follows the doc: drop the core group and tag is a stray again.
+sed 's/ and core schemas (tag)//' "$ROOT/docs/setup/SETUP.md" >"$TMP/doc/no-core.md"
+grep -qF 'core schemas (tag)' "$TMP/doc/no-core.md" && no "14) anchor drifted: could not drop the core group from SETUP.md"
+out="$(python3 "$PY" --evidence "$TMP/ci-first" --setup-doc "$TMP/doc/no-core.md" 2>&1)"; rc=$?
+if [ "$rc" -eq 1 ] && grep -qF 'tag from (no plugin)' <<<"$out"; then
+  ok "14) without the core group in the doc, tag is a stray again"
+else
+  no "14) without the core group: want rc=1 and 'tag from (no plugin)', got rc=$rc: $out"
+fi
 
 # 12. The --ci path, end to end against a FAKE docker (no daemon): the boot,
 #     the three read-only reads, the verdict, the teardown, and no token value
