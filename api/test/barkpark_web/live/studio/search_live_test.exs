@@ -62,6 +62,19 @@ defmodule BarkparkWeb.Studio.SearchLiveTest do
     view |> element("[data-test-id=search-synonym-row] button", "Delete") |> render_click()
     assert view |> element("[data-test-id=search-synonym-confirm]") |> render() =~ "Delete?"
 
+    # Touch: the confirm's buttons are 44 px on a coarse pointer.
+    assert has_element?(view, ~s|[data-test-id="search-synonym-confirm"].bp-touch-confirm|)
+
+    # 390 px touch: the question and the 44 px buttons wrap inside the cell,
+    # like the webhook confirms, so the table never grows past its card.
+    assert has_element?(
+             view,
+             ~s|[data-test-id="search-synonym-confirm"][style*="flex-wrap: wrap"]|
+           )
+
+    assert view |> element(~s|[data-test-id="search-synonym-confirm"]|) |> render() =~
+             ~r/@media \(pointer: coarse\) \{ \.bp-touch-confirm button \{ min-width: 44px; min-height: 44px; \} \}/
+
     view
     |> element("[data-test-id=search-synonym-confirm] button", "Yes, delete")
     |> render_click()

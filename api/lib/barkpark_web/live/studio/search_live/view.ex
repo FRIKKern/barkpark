@@ -277,9 +277,11 @@ defmodule BarkparkWeb.Studio.SearchLive.View do
                     aria-label={
                       gettext("Delete the synonym %{from} to %{to}", from: s.from, to: s.to)
                     }
+                    class={BarkparkWeb.Components.TouchConfirm.class()}
                     data-test-id="search-synonym-confirm"
-                    style="display: inline-flex; align-items: center; gap: 8px;"
+                    style="display: inline-flex; flex-wrap: wrap; align-items: center; gap: 8px;"
                   >
+                    <BarkparkWeb.Components.TouchConfirm.style />
                     <span>
                       {if s.id in @shared,
                         do: gettext("Delete for every workspace?"),
