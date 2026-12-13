@@ -32,10 +32,10 @@ export function screenForExecution(cmd) {
 // its remote probes, which the host bound refuses here)
 // ─────────────────────────────────────────────────────────────────────────────
 //
-// Ten review rounds each found an allowed option of an allowed tool that wrote
-// a file or started a program. So the screen now admits only the commands,
-// verbs and options in this table — the minimum the recorded reruns use —
-// and refuses everything else without evaluating it. Rows: `key | field |
+// Allowed tools keep turning out to have an allowed option that writes a file
+// or starts a program. So the screen admits only the commands, verbs and
+// options in this table — the minimum the recorded reruns use — and refuses
+// everything else without evaluating it. Rows: `key | field |
 // list`; key is the head or head + verb; fields: short (boolean letters),
 // value (letters that REQUIRE a value), long (never takes a value), longval
 // (takes a value ONLY as --opt=VALUE), numeric (a bare -N count), none.
