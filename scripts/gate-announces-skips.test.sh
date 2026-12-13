@@ -514,8 +514,10 @@ run_gate() {
   # DISPATCHED job is CANNOT READ there, not a pass. `env` takes the LAST
   # occurrence of a name, so a caller passing its own V_SOBELOW overrides this
   # (the docs-only arms do exactly that, with the empty value a never-dispatched
-  # job really publishes).
-  env -i PATH="$PATH" HOME="$HOME" V_SOBELOW=MEASURED-CLEAN MIX_TEST_CELLS="$CELLS_OK" "$@" bash --noprofile --norc "$script" >"$OUT" 2>&1 && rc=0 || rc=$?
+  # job really publishes). O_DEFERRED/R_ESCAPE_TWIN are elixir.yml's ratchet
+  # switch in its default state (not deferred, twin skipped); the Elixir gate
+  # reds on any other pair, and elixir-path-escape-check.test.sh proves that.
+  env -i PATH="$PATH" HOME="$HOME" V_SOBELOW=MEASURED-CLEAN MIX_TEST_CELLS="$CELLS_OK" O_DEFERRED=false R_ESCAPE_TWIN=skipped "$@" bash --noprofile --norc "$script" >"$OUT" 2>&1 && rc=0 || rc=$?
   if [ "$rc" -ne "$want" ]; then
     no "$label -> exit $rc, wanted $want"
     sed 's/^/        /' "$OUT" >&2
@@ -729,7 +731,7 @@ red_names() {
   # occurrence of a name, so a caller passing its own V_SOBELOW overrides this
   # (the docs-only arms do exactly that, with the empty value a never-dispatched
   # job really publishes).
-  env -i PATH="$PATH" HOME="$HOME" V_SOBELOW=MEASURED-CLEAN MIX_TEST_CELLS="$CELLS_OK" "$@" bash --noprofile --norc "$script" >"$OUT" 2>&1 && rc=0 || rc=$?
+  env -i PATH="$PATH" HOME="$HOME" V_SOBELOW=MEASURED-CLEAN MIX_TEST_CELLS="$CELLS_OK" O_DEFERRED=false R_ESCAPE_TWIN=skipped "$@" bash --noprofile --norc "$script" >"$OUT" 2>&1 && rc=0 || rc=$?
   if [ "$rc" -ne 1 ]; then
     no "$label -> exit $rc, wanted 1 (this input must be RED)"
     sed 's/^/        /' "$OUT" >&2

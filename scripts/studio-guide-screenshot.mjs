@@ -32,6 +32,7 @@ import path from "node:path";
 import { inflateSync } from "node:zlib";
 import { fileURLToPath } from "node:url";
 import { setTimeout as sleep } from "node:timers/promises";
+import { assertBrowserAllowed } from "../tooling/chrome/no-browser.mjs";
 
 const WIDTH = 1440;
 const HEIGHT = 900;
@@ -271,6 +272,10 @@ class Cdp {
 }
 
 async function shoot({ base, jar, token, studioUrl, out }) {
+  // Refuse on a no-browser machine before Chrome is even looked for. The
+  // launcher below checks too; this call is the one the launcher census in
+  // chrome-process.test.mjs can see, since the launcher is a dynamic import.
+  assertBrowserAllowed();
   const { chromeProfile, spawnChrome, closeChrome } = await import("../tooling/chrome/process.mjs");
   const bin = findChrome();
   if (!bin) { const e = new Error(process.env.CHROME ? `CHROME=${process.env.CHROME} is not executable` : "no Chrome/Chromium found; set CHROME"); e.exit = 2; throw e; }

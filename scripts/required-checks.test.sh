@@ -2902,6 +2902,13 @@ ACK_EX=(--expect-unrendered "Dispatch (changed-path sets)"
         --expect-unrendered "Dispatch (lane-gate paths)"
         --expect-unrendered "Doc: newer doc commit on main?"
         --expect-unrendered "Fold coverage proof (lane-gates)"
+        # PR S (elixir.yml): the deferred ratchet twin runs only when
+        # ELIXIR_WAITS_FOR_RATCHET is 'false', so no frozen head renders it.
+        --expect-unrendered "Elixir path-escape ratchet (beside the shards)"
+        # served-catalog drift gate (scaffy-catalog-drift.yml): its pull_request
+        # arm is paths-filtered to scaffy/ and internal/scaffy/, which neither
+        # frozen head touches, so the pair never renders it.
+        --expect-unrendered "served-catalog drift gate"
         # ── 2026-12-12 (PENDING-spec-shell-harness): #36774 batched shell-harnesses.yml.
         # Its batch names, the one-job batch and the two skipped-shape names of
         # `harness`/`harness-batch` landed after the frozen pair, so the pair
