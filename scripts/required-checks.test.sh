@@ -6384,7 +6384,7 @@ else
   rc21_prose_report "$REPO_ROOT/.github/workflows" "$SPEC" "$RC21_PROSE_WRAP" | sed 's/^/       /' >&2
 fi
 RC21_PROSE_MUT="$TMP/rc21-prose-reworded.md"
-sed 's/^So seven of the eight required contexts/So six of the eight required contexts/' \
+sed 's/^So eight of the nine required contexts/So seven of the nine required contexts/' \
   "$MERGE_GATES_DOC" > "$RC21_PROSE_MUT"
 RC21_PROSE_MUT_OUT="$(rc21_prose_report "$REPO_ROOT/.github/workflows" "$SPEC" "$RC21_PROSE_MUT")"
 if [ "$(printf '%s\n' "$RC21_PROSE_MUT_OUT" | { grep -c '^PROSE' || true; } | tr -d ' ')" -eq 1 ] \
@@ -6399,7 +6399,7 @@ fi
 # landed, `The fourth` was the last count word beneath the roster that nothing
 # read — the three cardinal phrases above all stayed green through it.
 RC21_ORD_MUT="$TMP/rc21-prose-reordinaled.md"
-sed 's/^The seventh, `PR references an active task`,/The sixth, `PR references an active task`,/' \
+sed 's/^The eighth, `PR references an active task`,/The seventh, `PR references an active task`,/' \
   "$MERGE_GATES_DOC" > "$RC21_ORD_MUT"
 if ! cmp -s "$MERGE_GATES_DOC" "$RC21_ORD_MUT"; then
   ok "…plant confirmed: the ordinal mutation actually edited the scratch page (the arm below is not reading an unmodified copy)"
