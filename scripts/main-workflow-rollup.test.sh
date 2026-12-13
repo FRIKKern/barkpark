@@ -54,15 +54,8 @@ set -uo pipefail
 REPO_ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 ROLLUP="$REPO_ROOT/scripts/main-workflow-rollup.sh"
 
-PASS=0
-FAIL=0
-TMP="$(mktemp -d)"
-cleanup() { rm -rf "$TMP"; }
-trap cleanup EXIT
-
-ok()  { PASS=$((PASS + 1)); echo "  ok   $*"; }
-bad() { FAIL=$((FAIL + 1)); echo "  FAIL $*" >&2; }
-section() { echo; echo "── $* ──"; }
+. "$(dirname "${BASH_SOURCE[0]}")/lib/harness.sh"
+harness_tmpdir
 
 [ -f "$ROLLUP" ] || { echo "missing subject: $ROLLUP" >&2; exit 1; }
 

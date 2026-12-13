@@ -815,7 +815,7 @@ gate_d_at() {
     set +e
     declare -f gate_d_conditions >/dev/null 2>&1 || { printf "NO-FUNCTION\n"; exit 98; }
     gate_d_conditions 0 "$2"
-  ' "$REPO_ROOT/scripts/pds-pull-proof_test.sh" "$1" "$2"
+  ' "$REPO_ROOT/scripts/pds-pull-proof.test.sh" "$1" "$2"
 }
 
 MUT_INTACT="$MUTDIR/intact.sh"; mk_mut "$MUT_INTACT" 0 1

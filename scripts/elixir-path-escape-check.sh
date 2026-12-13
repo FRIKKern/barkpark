@@ -441,11 +441,11 @@ scripts/pds-door-census.sh
 scripts/pds-elixir-receipt-census.exs
 scripts/pds-live-hetzner-placement-group.sh
 scripts/pds-published-artifact-door.sh
-scripts/pds-pull-proof_test.sh
-scripts/pds-published-artifact-door_test.sh
+scripts/pds-pull-proof.test.sh
+scripts/pds-published-artifact-door.test.sh
 scripts/pds-record-parity.test.sh
 scripts/pds-status-only-residue.exs
-scripts/pds-window-sentinel_test.sh
+scripts/pds-window-sentinel.test.sh
 scripts/test-env-leak-allowlist.txt
 scripts/test-env-leak-gate.sh
 scripts/test-env-leak-gate.test.sh
