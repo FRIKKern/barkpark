@@ -60,6 +60,10 @@
 #      docker playing the rpc): the fixed lines, input refused before ssh, no
 #      free text, red on an unreadable audit table, rows=0 green, and the rpc
 #      read-only with statement logging off (static, with controls).
+#   N  api/start.sh's one-shot arms load the ACTIVE slot's build root (and
+#      refuse when that slot is not at HEAD); guerrilla-agent-health-token
+#      runs the mint under nice -n 19 and names the withheld lines with one
+#      class= word of its own, never the mint's text.
 #
 # Hermetic: no network, no ssh, no secrets; mktemp only. Exit 0 = all green.
 # shellcheck disable=SC2016 # literal $(…) inputs and a literal "$OP" pattern are the point
@@ -4476,6 +4480,262 @@ if [ "$L_RC" = 0 ] && [ -z "$l7_why" ] && [ -z "$l7_names" ] && [ "$l7_ctl" = 0 
   pass "M7 the rpc: read-only transaction first, log: false on every Repo call, no write; its modules, fields and verbs exist in cloud/; 3 controls red"
 else
   fail "M7 rpc: [$l7_why] missing in cloud/:[$l7_names] controls passing: $l7_ctl"
+fi
+
+# ── N: one-shot slot build root (api/start.sh) and the mint's class ─────────
+# guerrilla's health mint failed in under 3 s with every line withheld: a
+# one-shot run outside the slot unit had no MIX_BUILD_ROOT, so mix used the
+# stale default api/_build and stopped on "Unchecked dependencies".
+#   N1-N7 drive the REAL committed api/start.sh in a fixture checkout (stub
+#      systemctl, git and mix; the stub mix prints only the build root it
+#      was given and its argv):
+#   N1 a slot box, MIX_BUILD_ROOT unset: every one-shot arm gets the ACTIVE
+#      slot's build root, and says so in one fixed stderr line.
+#   N2 the active slot's .sha is not HEAD (or missing): refused with the
+#      fixed word, exit 1, mix never runs.
+#   N3 no .slots/: unchanged (no build root, no extra line).
+#   N4 MIX_BUILD_ROOT already set: kept, the slot env not read.
+#   N5 the server arm on a slot box: untouched (its unit sets the env).
+#   N6 blue active: blue's root. N7 no active slot: unchanged.
+#   N8-N11 drive the REAL guerrilla-agent-health-token arm end to end (an
+#      executing ssh that maps /opt/barkpark and /etc/barkpark into a fixture
+#      root; a fixture start.sh that prints a given mint output):
+#   N8 the mint runs under nice -n 19.
+#   N9 each class word for its fake mint output; an unknown line -> other;
+#      the first class in the arm's order wins; build_root=slot|default.
+#   N10 no withheld mint line, nor a canary in it, reaches the output.
+#   N11 control: a body with the class lines cut reds N9.
+LX="$WORK/slotroot"
+mkdir -p "$LX/bin" "$LX/app/api" "$LX/app/.slots" "$LX/log"
+LX_HEAD=0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f
+LX_OLD=1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e
+cp api/start.sh "$LX/app/api/start.sh"
+chmod +x "$LX/app/api/start.sh"
+printf 'BARKPARK_PORT_OVERRIDE=4001\nMIX_BUILD_ROOT=/opt/barkpark/api/_build_green\n' > "$LX/app/.slots/green.env"
+printf 'BARKPARK_PORT_OVERRIDE=4000\nMIX_BUILD_ROOT=/opt/barkpark/api/_build_blue\n' > "$LX/app/.slots/blue.env"
+printf 'SYNTHETIC_FIXTURE_ONLY=1\n' > "$LX/app/.env"
+cat > "$LX/bin/systemctl" <<'SEOF'
+#!/usr/bin/env bash
+[ "$1" = is-active ] || exit 9
+if [ "$2" = "barkpark-slot@${LX_ACTIVE:-}" ]; then echo active; else echo inactive; exit 3; fi
+SEOF
+cat > "$LX/bin/git" <<'SEOF'
+#!/usr/bin/env bash
+[ "$*" = "-C .. rev-parse HEAD" ] || { echo "STUB-GIT-ARGV $*" >&2; exit 9; }
+echo "$LX_HEAD"
+SEOF
+cat > "$LX/bin/mix" <<'SEOF'
+#!/usr/bin/env bash
+echo "mix build_root=${MIX_BUILD_ROOT:-unset} argv=$*"
+SEOF
+chmod +x "$LX/bin/"*
+# l_start ACTIVE ARG... — the real start.sh; stdout in $LX/so, stderr in $LX/se.
+l_start() {
+  local active="$1"; shift
+  L_RC=0
+  env -i PATH="$LX/bin:/usr/bin:/bin" HOME="$LX" LC_ALL=C LX_HEAD="$LX_HEAD" LX_ACTIVE="$active" \
+    ${L_PRESET:+MIX_BUILD_ROOT="$L_PRESET"} \
+    bash "$LX/app/api/start.sh" "$@" > "$LX/so" 2> "$LX/se" || L_RC=$?
+}
+L_LINE='start.sh: build root from the green slot'
+L_PRESET=""
+
+printf '%s\n' "$LX_HEAD" > "$LX/app/.slots/green.sha"
+printf '%s\n' "$LX_OLD" > "$LX/app/.slots/blue.sha"
+l1_bad=""
+for arm in agent-health-token admin-token rotate-public-read mix; do
+  l_start green "$arm"
+  if [ "$L_RC" != 0 ] || ! grep -qx "mix build_root=/opt/barkpark/api/_build_green argv=.*" "$LX/so" \
+     || [ "$(cat "$LX/se")" != "$L_LINE" ]; then
+    l1_bad="$l1_bad $arm(rc=$L_RC so=$(tr '\n' '|' < "$LX/so") se=$(tr '\n' '|' < "$LX/se"))"
+  fi
+done
+if [ -z "$l1_bad" ]; then
+  pass "N1 slot box, MIX_BUILD_ROOT unset: agent-health-token, admin-token, rotate-public-read and mix all get the green slot's build root, with the one fixed line"
+else
+  fail "N1 slot build root:$l1_bad"
+fi
+
+printf '%s\n' "$LX_OLD" > "$LX/app/.slots/green.sha"
+l_start green agent-health-token --file /x
+l2a="$L_RC|$(cat "$LX/so")|$(cat "$LX/se")"
+rm -f "$LX/app/.slots/green.sha"
+l_start green admin-token --label l
+l2b="$L_RC|$(cat "$LX/so")|$(cat "$LX/se")"
+L2_WANT='1||REFUSED: slot build is not at HEAD; self-update first'
+if [ "$l2a" = "$L2_WANT" ] && [ "$l2b" = "$L2_WANT" ]; then
+  pass "N2 the active slot's .sha is not HEAD, or missing: REFUSED with the fixed word, exit 1, mix never ran"
+else
+  fail "N2 sha mismatch: [$l2a] [$l2b]"
+fi
+printf '%s\n' "$LX_HEAD" > "$LX/app/.slots/green.sha"
+
+mv "$LX/app/.slots" "$LX/app/.slots.parked"
+l_start green agent-health-token --file /x
+if [ "$L_RC" = 0 ] && [ "$(cat "$LX/so")" = "mix build_root=unset argv=barkpark.agent_health_token --file /x" ] && [ ! -s "$LX/se" ]; then
+  pass "N3 no .slots/: unchanged (default build root, no extra line)"
+else
+  fail "N3 non-slot box: rc=$L_RC so=$(tr '\n' '|' < "$LX/so") se=$(tr '\n' '|' < "$LX/se")"
+fi
+mv "$LX/app/.slots.parked" "$LX/app/.slots"
+
+L_PRESET=/somewhere/_build_hand
+l_start green mix run -e 1
+L_PRESET=""
+if [ "$L_RC" = 0 ] && [ "$(cat "$LX/so")" = "mix build_root=/somewhere/_build_hand argv=run -e 1" ] && [ ! -s "$LX/se" ]; then
+  pass "N4 MIX_BUILD_ROOT already set: kept, the slot env not read"
+else
+  fail "N4 preset build root: rc=$L_RC so=$(tr '\n' '|' < "$LX/so")"
+fi
+
+l_start green
+if [ "$L_RC" = 0 ] && [ "$(cat "$LX/so")" = "mix build_root=unset argv=phx.server" ] && [ ! -s "$LX/se" ]; then
+  pass "N5 the server arm on a slot box: untouched"
+else
+  fail "N5 server arm: rc=$L_RC so=$(tr '\n' '|' < "$LX/so")"
+fi
+
+printf '%s\n' "$LX_HEAD" > "$LX/app/.slots/blue.sha"
+l_start blue agent-health-token
+l6="$L_RC|$(cat "$LX/so")|$(cat "$LX/se")"
+l_start none agent-health-token
+l7="$L_RC|$(cat "$LX/so")|$(cat "$LX/se")"
+if [ "$l6" = "0|mix build_root=/opt/barkpark/api/_build_blue argv=barkpark.agent_health_token|start.sh: build root from the blue slot" ] \
+   && [ "$l7" = "0|mix build_root=unset argv=barkpark.agent_health_token|" ]; then
+  pass "N6 blue active: blue's build root; N7 no active slot: unchanged"
+else
+  fail "N6/N7: [$l6] [$l7]"
+fi
+
+# ── N8-N11: the arm, end to end ──
+HX="$WORK/healthmint"
+mkdir -p "$HX/bin" "$HX/root/opt/barkpark/api" "$HX/root/etc/barkpark" "$HX/log"
+cat > "$HX/bin/ssh" <<'SEOF'
+#!/usr/bin/env bash
+body="${!#}"
+body="${body//\/opt\/barkpark/$HX_ROOT/opt/barkpark}"
+body="${body//\/etc\/barkpark/$HX_ROOT/etc/barkpark}"
+exec bash -c "$body"
+SEOF
+cat > "$HX/bin/nice" <<'SEOF'
+#!/usr/bin/env bash
+echo "nice $*" >> "$HX_LOG/nice"
+[ "$1 $2" = "-n 19" ] || exit 9
+shift 2; exec "$@"
+SEOF
+cat > "$HX/bin/stat" <<'SEOF'
+#!/usr/bin/env bash
+echo 600
+SEOF
+cat > "$HX/bin/systemctl" <<'SEOF'
+#!/usr/bin/env bash
+case "$1" in is-active) echo active ;; *) : ;; esac
+SEOF
+cat > "$HX/bin/journalctl" <<'SEOF'
+#!/usr/bin/env bash
+echo "barkpark-agent: health token read from /etc/barkpark/agent.health.token"
+SEOF
+printf '#!/usr/bin/env bash\nexit 0\n' > "$HX/bin/sleep"
+cat > "$HX/root/opt/barkpark/api/start.sh" <<'SEOF'
+#!/usr/bin/env bash
+# The box's start.sh, played: prints HX_MINT_OUT (printf %b, @FILE@ = the
+# --file it was given, as the real mint names it), exits HX_MINT_RC.
+case "$1" in
+  agent-health-token)
+    [ "$2" = --file ] && [ -n "$3" ] || exit 9
+    [ "${HX_MINT_RC:-0}" != 0 ] || printf 'synthetic-file-body' > "$3"
+    printf '%b\n' "${HX_MINT_OUT//@FILE@/$3}"
+    exit "${HX_MINT_RC:-0}"
+    ;;
+esac
+exit 9
+SEOF
+chmod +x "$HX/bin/"* "$HX/root/opt/barkpark/api/start.sh"
+# h_run RC MINT_OUT — the real arm; output in $HX/out.
+h_run() {
+  rm -f "$HX/log/nice" "$HX/root/etc/barkpark/agent.health.token"
+  H_RC=0
+  env -i PATH="$HX/bin:$PATH" HOME="$HX" LC_ALL=C \
+    CP_OPS_DRY_RUN=1 DEPLOY_SSH_KEY=dummy-key \
+    CP_HOST=cp.example.invalid GUERRILLA_HOST=guerrilla.example.invalid \
+    TEAM= NEEDLE= BOX_IP= ARTIFACT_REPO= ARTIFACT_REF= UNIT= FILE_PATH= \
+    HX_ROOT="$HX/root" HX_LOG="$HX/log" HX_MINT_RC="$1" HX_MINT_OUT="$2" \
+    bash "$RUNNER" guerrilla-agent-health-token < /dev/null > "$HX/out" 2>&1 || H_RC=$?
+}
+H_ID='Agent health token id: 9a9a9a9a-0000-4000-8000-000000000009'
+H_OK="$H_ID"'\nToken written to @FILE@ (mode 0600).\nEarlier agent health tokens revoked: 1.\nRestart barkpark-agent to load it.'
+H_CAN=zq7Canary
+# name|rc|mint output (printf %b)|class|build_root
+H_CASES=(
+  "success|0|$H_OK|none|default"
+  "success-slot|0|$H_OK|none|slot"
+  "compiled|0|Compiling 312 files (.ex) $H_CAN\\nGenerated barkpark app\\n$H_OK|compiled|slot"
+  "deps-unchecked|1|Unchecked dependencies for environment prod: $H_CAN\\n* jason (Hex package) $H_CAN\\n** (Mix) Can't continue due to errors on dependencies $H_CAN|deps-unchecked|default"
+  "slot-not-at-head|1|REFUSED: slot build is not at HEAD; self-update first|slot-not-at-head|default"
+  "slot-env-unreadable|1|REFUSED: the active slot's env file is unreadable|slot-env-unreadable|default"
+  "runtime-env|1|** (RuntimeError) environment variable DATABASE_URL is missing. $H_CAN|runtime-env|slot"
+  "db|1|** (DBConnection.ConnectionError) connection not available $H_CAN|db|slot"
+  "db-mint|1|agent-health-token: mint failed: database error. No token was minted.|db|slot"
+  "boot-failed|1|** (Mix) Could not start application barkpark: $H_CAN|boot-failed|slot"
+  "write-failed|1|agent-health-token: could not write /etc/barkpark/agent.health.token: permission denied. $H_CAN|write-failed|slot"
+  "invalid-row|1|agent-health-token: mint failed: invalid row (token_hash). No token was minted.|invalid-row|slot"
+  "other|1|an unforeseen line $H_CAN bpk_SyntheticCanaryTokenValue0000000000|other|default"
+  "order|1|Compiling 3 files (.ex)\\nan unforeseen line\\n** (Mix) Can't continue due to errors on dependencies|deps-unchecked|default"
+)
+l9_bad="" l10_bad="" l8_bad="" l9_n=0
+for c in "${H_CASES[@]}"; do
+  IFS='|' read -r h_name h_rc h_out h_cls h_br <<< "$c"
+  [ "$h_br" != slot ] || h_out="$L_LINE\\n$h_out"
+  h_run "$h_rc" "$h_out"
+  if [ "$(grep -c '^class=' "$HX/out")" != 1 ] || ! grep -qx "class=$h_cls" "$HX/out" \
+     || [ "$(grep -c '^build_root=' "$HX/out")" != 1 ] || ! grep -qx "build_root=$h_br" "$HX/out"; then
+    l9_bad="$l9_bad $h_name($(grep -E '^(class|build_root)=' "$HX/out" | tr '\n' ' ' || true))"
+  else
+    l9_n=$((l9_n + 1))
+  fi
+  if [ "$h_rc" = 0 ] && { [ "$H_RC" != 0 ] || ! grep -q 'guerrilla-agent-health-token complete' "$HX/out"; }; then
+    l9_bad="$l9_bad $h_name(no-complete, exit $H_RC)"
+  fi
+  if [ "$h_rc" != 0 ] && { [ "$H_RC" != 1 ] || ! grep -qx 'MINT-FAILED: barkpark-agent not restarted' "$HX/out"; }; then
+    l9_bad="$l9_bad $h_name(not refused, exit $H_RC)"
+  fi
+  # N10: every mint line but the two shown shapes is absent from the output.
+  while IFS= read -r ml; do
+    [ -n "$ml" ] || continue
+    case "$ml" in "Agent health token id: "*|"Earlier agent health tokens revoked: "*) continue ;; esac
+    if grep -qF -- "$ml" "$HX/out"; then l10_bad="$l10_bad $h_name:line"; fi
+  done < <(printf '%b\n' "$h_out")
+  if grep -qF -- "$H_CAN" "$HX/out" || grep -qF -- bpk_ "$HX/out"; then l10_bad="$l10_bad $h_name:canary"; fi
+  [ "$(cat "$HX/log/nice" 2>/dev/null)" = "nice -n 19 $HX/root/opt/barkpark/api/start.sh agent-health-token --file $HX/root/etc/barkpark/agent.health.token" ] \
+    || l8_bad="$l8_bad $h_name"
+done
+if [ -z "$l8_bad" ]; then
+  pass "N8 the mint runs under nice -n 19, every case"
+else
+  fail "N8 mint not under nice -n 19:$l8_bad"
+fi
+if [ -z "$l9_bad" ]; then
+  pass "N9 $l9_n fake mint outputs: each gives its one class= word (an unknown line -> other, the arm's order wins) and its build_root=slot|default"
+else
+  fail "N9 class/build_root:$l9_bad"
+fi
+if [ -z "$l10_bad" ]; then
+  pass "N10 no withheld mint line, canary or token-shaped value reaches the output"
+else
+  fail "N10 mint text leaked:$l10_bad"
+fi
+# N11 control: the same arm with its class and build_root lines cut reds N9.
+sed -e '/echo "build_root=\$br"/d' -e '/echo "class=\${cls:-none}"/d' "$SCRIPT" > "$HX/cut.sh"
+l11_rc=0
+env -i PATH="$HX/bin:$PATH" HOME="$HX" LC_ALL=C CP_OPS_DRY_RUN=1 DEPLOY_SSH_KEY=dummy-key \
+  CP_HOST=cp.example.invalid GUERRILLA_HOST=guerrilla.example.invalid \
+  TEAM= NEEDLE= BOX_IP= ARTIFACT_REPO= ARTIFACT_REF= UNIT= FILE_PATH= \
+  HX_ROOT="$HX/root" HX_LOG="$HX/log" HX_MINT_RC=1 HX_MINT_OUT='an unforeseen line' \
+  bash "$HX/cut.sh" guerrilla-agent-health-token < /dev/null > "$HX/out" 2>&1 || l11_rc=$?
+if ! cmp -s "$SCRIPT" "$HX/cut.sh" && [ "$l11_rc" = 1 ] && ! grep -q '^class=' "$HX/out"; then
+  pass "N11 control: the arm with its class lines cut prints no class= (N9 would red)"
+else
+  fail "N11 control: the cut did not remove the class line (rc=$l11_rc)"
 fi
 
 if [ "$FAILS" -gt 0 ]; then

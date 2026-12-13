@@ -10,6 +10,52 @@ fi
 
 cd "$(dirname "$0")"
 
+# --- one-shot slot build root (start) ---
+# The one-shot arms below (rotate-public-read, admin-token,
+# agent-health-token, mix) are typed by hand or run by cp-ops, outside any
+# unit, so nothing has loaded .slots/<slot>.env and MIX_BUILD_ROOT is unset.
+# Mix then uses the default api/_build, which a slot box no longer builds:
+# it stops on "Unchecked dependencies", or recompiles under the serving BEAM.
+# On a slot box with MIX_BUILD_ROOT unset, load the ACTIVE slot's env (green,
+# then blue, as cp-ops-revoke-stale-admin.remote.sh picks it) before .env, the
+# order the slot unit uses. Refuse unless that slot was built from HEAD, so
+# mix never rebuilds in the live folder (docs/ops/PROD_OPS.md §Operator
+# one-shots). No .slots/, no active slot, or MIX_BUILD_ROOT already set: as
+# before. The server arm (*) is untouched; its unit sets the env itself.
+case "${1:-}" in
+  rotate-public-read|admin-token|agent-health-token|mix)
+    if [ -z "${MIX_BUILD_ROOT:-}" ] && [ -d ../.slots ]; then
+      slot=""
+      for s in green blue; do
+        if [ "$(systemctl is-active "barkpark-slot@$s" 2>/dev/null)" = active ]; then
+          slot="$s"
+          break
+        fi
+      done
+      if [ -n "$slot" ]; then
+        head_sha="$(git -C .. rev-parse HEAD 2>/dev/null || true)"
+        slot_sha="$(cat "../.slots/$slot.sha" 2>/dev/null || true)"
+        if [ -z "$head_sha" ] || [ "$slot_sha" != "$head_sha" ]; then
+          echo "REFUSED: slot build is not at HEAD; self-update first" >&2
+          exit 1
+        fi
+        if [ ! -r "../.slots/$slot.env" ]; then
+          echo "REFUSED: the active slot's env file is unreadable" >&2
+          exit 1
+        fi
+        set -a
+        # shellcheck disable=SC1090 # the active slot's env file, chosen above
+        source "../.slots/$slot.env"
+        set +a
+        if [ -n "${MIX_BUILD_ROOT:-}" ]; then
+          echo "start.sh: build root from the $slot slot" >&2
+        fi
+      fi
+    fi
+    ;;
+esac
+# --- one-shot slot build root (end) ---
+
 if [ -f ../.env ]; then
   set -a
   source ../.env
