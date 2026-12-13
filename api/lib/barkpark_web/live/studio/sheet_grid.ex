@@ -253,7 +253,7 @@ defmodule BarkparkWeb.Studio.SheetGrid do
   alias Barkpark.Plugins.Sheets.Session
   alias Barkpark.Plugins.Sheets.Structure
   alias BarkparkWeb.Studio.SheetGrid.{Cells, Charts, FileIO, Filter, Geometry, GridData, Ops}
-  alias BarkparkWeb.Studio.SheetGrid.TabDelete
+  alias BarkparkWeb.Studio.SheetGrid.{TabActions, TabDelete}
   alias BarkparkWeb.Studio.StudioLive.DocActions
   alias BarkparkWeb.Studio.StudioLive.Shared
   alias BarkparkWeb.Studio.TokensGen
@@ -2861,28 +2861,6 @@ defmodule BarkparkWeb.Studio.SheetGrid do
   defp moved_status("left", tab), do: gettext("Moved %{tab} left", tab: tab)
   defp moved_status("right", tab), do: gettext("Moved %{tab} right", tab: tab)
 
-  # The tab's color IFF it is a well-formed `#rrggbb` — the render-time guard
-  # that keeps a legacy/junk stored color (synthesis is lenient, so one can
-  # survive on a pre-gate document) out of an inline `style` attribute. nil
-  # for an absent, blank, or malformed color (the swatch/picker glyph simply
-  # doesn't paint). Routes through the ONE `#rrggbb` owner so what stores is
-  # what renders, `\z`-anchored (a trailing-newline color is rejected).
-  defp tab_color(%{"color" => c}) when is_binary(c) do
-    if CondFormat.valid_bg?(c), do: c, else: nil
-  end
-
-  defp tab_color(_tab), do: nil
-
-  # Tints the picker-toggle glyph with the ACTIVE tab's current color, so the
-  # `●` button previews what's set. nil (no inline style) when the active tab
-  # is uncolored or the color is malformed.
-  defp active_tab_color_style(all_tabs, tab) do
-    case tab_color(Enum.at(all_tabs, tab) || %{}) do
-      nil -> nil
-      c -> "color: #{c};"
-    end
-  end
-
   defp to_int(i) when is_integer(i), do: i
 
   defp to_int(s) when is_binary(s) do
@@ -3915,9 +3893,9 @@ defmodule BarkparkWeb.Studio.SheetGrid do
                     inline-styled so it needs no root.html.heex CSS — the pixel
                     polish rides the parked live-browser pass. --%>
               <span
-                :if={tab_color(t)}
+                :if={TabActions.tab_color(t)}
                 class="sheet-tab-swatch"
-                style={"display: inline-block; width: 8px; height: 8px; border-radius: 9999px; margin-right: 5px; vertical-align: middle; background: #{tab_color(t)};"}
+                style={"display: inline-block; width: 8px; height: 8px; border-radius: 9999px; margin-right: 5px; vertical-align: middle; background: #{TabActions.tab_color(t)};"}
                 data-test-id={"sheet-tab-swatch-#{i}"}
                 aria-hidden="true"
               ></span>
@@ -3926,89 +3904,7 @@ defmodule BarkparkWeb.Studio.SheetGrid do
           <% end %>
         <% end %>
         </div>
-        <%= if @editable do %>
-          <button
-            type="button"
-            class="sheet-tab-action"
-            phx-click="tab-move"
-            phx-value-dir="left"
-            phx-target={@myself}
-            disabled={@tab == 0}
-            aria-label={gettext("Move sheet left")}
-            title={gettext("Move sheet left")}
-            data-test-id="sheet-tab-move-left"
-          >&#9664;</button>
-          <button
-            type="button"
-            class="sheet-tab-action"
-            phx-click="tab-move"
-            phx-value-dir="right"
-            phx-target={@myself}
-            disabled={@tab >= length(@all_tabs) - 1}
-            aria-label={gettext("Move sheet right")}
-            title={gettext("Move sheet right")}
-            data-test-id="sheet-tab-move-right"
-          >&#9654;</button>
-          <button
-            type="button"
-            class="sheet-tab-action"
-            phx-click="tab-add"
-            phx-target={@myself}
-            aria-label={gettext("Add tab")}
-            title={gettext("Add tab")}
-            data-test-id="sheet-tab-add"
-          >+</button>
-          <button
-            type="button"
-            class="sheet-tab-action"
-            phx-click="tab-duplicate"
-            phx-target={@myself}
-            aria-label={gettext("Duplicate the active tab")}
-            title={gettext("Duplicate the active tab")}
-            data-test-id="sheet-tab-duplicate"
-          >&#10697;</button>
-          <TabDelete.button tab={@tab} myself={@myself} />
-          <%!-- Tab-color picker (QL-D2): a toggle + a preset swatch strip that
-                mirrors the toolbar set-bg pattern, coloring the ACTIVE tab. The
-                whole affordance is inside the `@editable` block, so a read-only
-                sheet shows the swatch dot above but never the picker (the same
-                gate as rename/move). --%>
-          <span class="sheet-tab-color" style="position: relative; display: inline-flex; align-items: center;">
-            <button
-              type="button"
-              class="sheet-tab-action"
-              style={active_tab_color_style(@all_tabs, @tab)}
-              phx-click="tab-color-open"
-              phx-target={@myself}
-              aria-haspopup="true"
-              aria-expanded={to_string(@tab_color_open)}
-              aria-label={gettext("Set this sheet's tab color")}
-              title={gettext("Tab color")}
-              data-test-id="sheet-tab-color-btn"
-            >&#9679;</button>
-            <span
-              :if={@tab_color_open}
-              class="sheet-bg-swatches"
-              role="group"
-              aria-label={gettext("Tab color")}
-              data-test-id="sheet-tab-color-picker"
-            >
-              <button
-                :for={swatch <- TokensGen.sheet_tab_colors()}
-                type="button"
-                class="sheet-bg-swatch"
-                style={"background: #{swatch};"}
-                phx-click="tab-set-color"
-                phx-value-color={swatch}
-                phx-target={@myself}
-                title={gettext("Tab color %{color}", color: swatch)}
-                data-test-id={"sheet-tab-color-" <> String.trim_leading(swatch, "#")}
-              >
-              </button>
-              <button type="button" class="btn btn-ghost btn-sm" phx-click="tab-set-color" phx-value-color="" phx-target={@myself} title={gettext("Clear tab color")} data-test-id="sheet-tab-color-clear">⌫</button>
-            </span>
-          </span>
-        <% end %>
+        <TabActions.bar :if={@editable} tab={@tab} all_tabs={@all_tabs} tab_color_open={@tab_color_open} myself={@myself} />
       </div>
       <TabDelete.confirm :if={@editable} tab={@tab} ask={@tab_delete_ask} myself={@myself} />
       <div :if={@sel_stats} class="sheet-statsbar" data-test-id="sheet-statsbar">

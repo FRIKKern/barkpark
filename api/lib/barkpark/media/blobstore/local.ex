@@ -160,6 +160,60 @@ defmodule Barkpark.Media.Blobstore.Local do
   end
 
   @impl true
+  # `Media.file_path/1` of the facade-checked prefix — see PATH PROVENANCE
+  # above. A walk with `File.ls/1`, not `Path.wildcard/1`: the media root is
+  # config and may hold glob characters. Dot-files are write temporaries.
+  def list_prefix(prefix) do
+    root = Media.upload_dir()
+
+    case walk(Media.file_path(String.trim_trailing(prefix, "/")), []) do
+      {:ok, paths} ->
+        objects =
+          for path <- paths,
+              {:ok, %File.Stat{type: :regular, size: size, mtime: mtime}} <-
+                [File.stat(path, time: :posix)] do
+            %{
+              key: Path.relative_to(path, root),
+              size: size,
+              modified_at: DateTime.from_unix!(mtime)
+            }
+          end
+
+        {:ok, objects}
+
+      {:error, _reason} = error ->
+        error
+    end
+  end
+
+  defp walk(dir, acc) do
+    case File.ls(dir) do
+      {:ok, names} ->
+        names
+        |> Enum.reject(&String.starts_with?(&1, "."))
+        |> Enum.reduce_while({:ok, acc}, fn name, {:ok, acc} ->
+          path = Path.join(dir, name)
+
+          if File.dir?(path) do
+            case walk(path, acc) do
+              {:ok, acc} -> {:cont, {:ok, acc}}
+              error -> {:halt, error}
+            end
+          else
+            {:cont, {:ok, [path | acc]}}
+          end
+        end)
+
+      # Nothing was ever written under this prefix.
+      {:error, :enoent} ->
+        {:ok, acc}
+
+      {:error, reason} ->
+        {:error, reason}
+    end
+  end
+
+  @impl true
   def serve_strategy(relative_path, _opts) do
     # The `File.regular?` probe is the HONEST missing-blob 404 the serve edge
     # relies on (a media_files row can outlive its blob after a bundle import)

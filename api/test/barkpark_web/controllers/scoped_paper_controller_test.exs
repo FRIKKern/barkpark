@@ -503,12 +503,15 @@ defmodule BarkparkWeb.ScopedPaperControllerTest do
     bucket = div(System.os_time(:second), 604_800)
     build_digest = EpicFleet.canonical_digest(Barkpark.BuildInfo.info())
 
-    # The content part keys what the anonymous reader sees (#36305).
-    anonymous =
+    # The content part keys what the anonymous reader sees (#36305), and the
+    # theme the reader's layout stamps.
+    anonymous = [
       Barkpark.Content.Papers.anonymous_content(
         paper,
         Barkpark.Content.Papers.reader_schema(paper, paper.type, paper.dataset)
-      )
+      ),
+      Barkpark.Tenancy.workspace_theme(Barkpark.Tenancy.get_workspace_by_id(paper.workspace_id))
+    ]
 
     assert get_resp_header(conn, "etag") == [
              ~s(W/"hmac:#{BarkparkWeb.Plugs.PaperRevisionHeaders.content_mac(anonymous)}.#{build_digest}.#{bucket}")
