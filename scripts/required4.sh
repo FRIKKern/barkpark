@@ -34,7 +34,7 @@ set -uo pipefail
 # that its interpreter and helpers exist, and that the fault this tool was WRITTEN for still
 # cannot get past it: on #18322 a row-COUNTING read printed SUCCESS,SUCCESS,SUCCESS,SUCCESS
 # from TWO `PR references an active task` rows while `Elixir gate` had rendered NO ROW AT ALL.
-# Arm "dup rows never make 8/8" replays that duplicate-row shape. Arm "all eight green" is its
+# Arm "dup rows never make 9/9" replays that duplicate-row shape. Arm "all nine green" is its
 # CONTROL: without it a tool that refused everything would pass the arm that matters.
 _R4_SELF="${BASH_SOURCE[0]}"; case "$_R4_SELF" in */*) _R4_DIR="${_R4_SELF%/*}";; *) _R4_DIR=".";; esac
 _R4_DIR=$(cd "$_R4_DIR" 2>/dev/null && pwd) || _R4_DIR="."
@@ -67,24 +67,24 @@ exit 1
 STUB
   chmod +x "$d/bin/gh"
   _row(){ printf '{"name":"%s","status":"%s","conclusion":"%s","startedAt":"2026-01-01T00:00:0%s Z"}' "$1" "$2" "$3" "${4:-0}"; }
-  # A: all eight rendered, concluded, SUCCESS.
-  printf '{"statusCheckRollup":[%s,%s,%s,%s,%s,%s,%s,%s]}' \
-    "$(_row 'Barkdown parity gate' COMPLETED SUCCESS)" \
+  # A: all nine rendered, concluded, SUCCESS.
+  printf '{"statusCheckRollup":[%s,%s,%s,%s,%s,%s,%s,%s,%s]}' \
+    "$(_row 'Barkdown parity gate' COMPLETED SUCCESS)" "$(_row 'Boundary gate' COMPLETED SUCCESS)" \
     "$(_row 'Compose smoke' COMPLETED SUCCESS)" "$(_row 'Go gate' COMPLETED SUCCESS)" \
     "$(_row 'Web gate' COMPLETED SUCCESS)" \
     "$(_row 'Cloud gate' COMPLETED SUCCESS)" "$(_row 'Console gate' COMPLETED SUCCESS)" \
     "$(_row 'Elixir gate' COMPLETED SUCCESS)" "$(_row 'PR references an active task' COMPLETED SUCCESS)" > "$d/a.json"
-  # B: Elixir gate absent and the task gate rendered twice, giving eight SUCCESS rows.
-  printf '{"statusCheckRollup":[%s,%s,%s,%s,%s,%s,%s,%s]}' \
-    "$(_row 'Barkdown parity gate' COMPLETED SUCCESS)" \
+  # B: Elixir gate absent and the task gate rendered twice, giving nine SUCCESS rows.
+  printf '{"statusCheckRollup":[%s,%s,%s,%s,%s,%s,%s,%s,%s]}' \
+    "$(_row 'Barkdown parity gate' COMPLETED SUCCESS)" "$(_row 'Boundary gate' COMPLETED SUCCESS)" \
     "$(_row 'Compose smoke' COMPLETED SUCCESS)" "$(_row 'Go gate' COMPLETED SUCCESS)" \
     "$(_row 'Web gate' COMPLETED SUCCESS)" \
     "$(_row 'Cloud gate' COMPLETED SUCCESS)" "$(_row 'Console gate' COMPLETED SUCCESS)" \
     "$(_row 'PR references an active task' COMPLETED SUCCESS 1)" \
     "$(_row 'PR references an active task' COMPLETED SUCCESS 2)" > "$d/b.json"
   # C: a row that RENDERED but has NOT CONCLUDED is a WAIT, never a failure.
-  printf '{"statusCheckRollup":[%s,%s,%s,%s,%s,%s,%s,%s]}' \
-    "$(_row 'Barkdown parity gate' COMPLETED SUCCESS)" \
+  printf '{"statusCheckRollup":[%s,%s,%s,%s,%s,%s,%s,%s,%s]}' \
+    "$(_row 'Barkdown parity gate' COMPLETED SUCCESS)" "$(_row 'Boundary gate' COMPLETED SUCCESS)" \
     "$(_row 'Compose smoke' COMPLETED SUCCESS)" "$(_row 'Go gate' COMPLETED SUCCESS)" \
     "$(_row 'Web gate' COMPLETED SUCCESS)" \
     "$(_row 'Cloud gate' IN_PROGRESS '')" "$(_row 'Console gate' COMPLETED SUCCESS)" \
@@ -98,9 +98,9 @@ STUB
     if [ -n "$bad" ]; then case "$out" in *"$bad"*) _no "$lbl" "output CONTAINS the forbidden [$bad]"; return;; esac; fi
     _ok "$lbl" "$(printf '%s\n' "$out" | grep -m1 '^VERDICT')"
   }
-  _arm "all eight green"       "$d/a.json" 0 "VERDICT: 8/8"
-  _arm "dup rows never make 8/8" "$d/b.json" 1 "Elixir gate: ABSENT" "VERDICT: 8/8"
-  _arm "pending is not failing" "$d/c.json" 1 "Cloud gate: PENDING" "VERDICT: 8/8"
+  _arm "all nine green"        "$d/a.json" 0 "VERDICT: 9/9"
+  _arm "dup rows never make 9/9" "$d/b.json" 1 "Elixir gate: ABSENT" "VERDICT: 9/9"
+  _arm "pending is not failing" "$d/c.json" 1 "Cloud gate: PENDING" "VERDICT: 9/9"
   # Fail-closed: an unreadable rollup must REFUSE, never render a count it did not measure.
   out=$(cd "$d" && PATH="$d/bin:$PATH" R4_DEAD=1 bash "$_R4_SELF" 42 acme/widget 2>&1); rc=$?
   case "$rc:$out" in
