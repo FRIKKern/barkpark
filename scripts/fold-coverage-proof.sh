@@ -168,6 +168,8 @@ P=.github/workflows/pipefail-sigpipe-scan.yml
 mutant "the pipefail cron reporter is dropped" 'i = s.index("\n  # THE SCHEDULED RED'"'"'S READER."); s = s[:i] + "\n"' "$P"
 mutant "the cron reporter names another part" 's = s.replace("needs.scan.result == '"'"'failure'"'"') }}", "needs.offline-deploy-harnesses.result == '"'"'failure'"'"') }}", 1)' "$P"
 mutant "the cron reporter reads bare failure()" 's = s.replace("if: ${{ !cancelled() && github.ref == '"'"'refs/heads/main'"'"' && (needs.changes", "if: ${{ failure() && github.ref == '"'"'refs/heads/main'"'"' && (needs.changes", 1)' "$P"
+mutant "a CA06 post-fold step renamed" 's = s.replace("      - name: Upload the Studio screenshot\n", "      - name: Upload the Studio screenshots\n", 1)' "$H"
+mutant "a CA06 literal drifts (s5 gains another flag)" 's = s.replace("self-host-guide-timed.sh --ci --keep-stack\n", "self-host-guide-timed.sh --ci --keep-stack --no-timer\n", 1)' "$H"
 mutant "an empty host" 's = "name: lane-gates\non:\n  push:\njobs: {}\n"' "$H"
 
 # readers guard: a planted reader of a folded file must red; the clean twin must not.
