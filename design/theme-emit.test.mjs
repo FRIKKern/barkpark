@@ -1262,6 +1262,12 @@ test("Cloud: warn and meta text clear AA 4.5:1 on every ground, every theme, bot
   assert.ok(themes.length >= 5, `control: expected the shipped themes, found ${themes.length}`);
   const css = build("static/app.css", themes);
   assert.deepEqual(cloudTextFailures(css, themes.map((t) => t.name)), []);
+  // The ratios above test the tokens; this keeps the rules on them. build()
+  // returns only the token block, so read the shipped sheet. --cc-fg4 is the
+  // agency's 3:1 meta tone, so no text colour may read it again.
+  const sheet = readFileSync(join(dirname(fileURLToPath(import.meta.url)), "..", "cloud", "priv", "static", "app.css"), "utf8");
+  const onFg4 = sheet.match(/(?<![-\w])color:\s*var\(--cc-fg4\)/g) || [];
+  assert.equal(onFg4.length, 0, `${onFg4.length} text colour(s) read --cc-fg4; use --meta-text`);
 });
 
 test("control: the Cloud AA comparator fires on the pre-fix warn and meta tones", () => {
