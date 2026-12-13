@@ -13,7 +13,7 @@ const source = readFileSync(
   new URL('../../../../api/priv/barkui/tokens.css', import.meta.url),
   'utf8',
 )
-const themes = ['evergreen', 'charple', 'ember', 'fjord', 'iris']
+const themes = ['evergreen', 'charple', 'ember', 'fjord', 'iris', 'neutral']
 const reset = () => readSheet().split('/* Barkifact element defaults */')[1]
 
 it('checks that the committed sheet matches the generator', () => {
@@ -22,7 +22,7 @@ it('checks that the committed sheet matches the generator', () => {
   expect(result.status).toBe(0)
 })
 
-it('ships every Bark token declaration with the five theme selectors', () => {
+it('ships every Bark token declaration with the six theme selectors', () => {
   const sheet = readSheet()
   const barkTokens = (css) => css.match(/^\s*--bark-[\w-]+:[^;]+;/gm) ?? []
   expect(barkTokens(source).length).toBeGreaterThan(1000)

@@ -15110,18 +15110,18 @@ quoted verbatim so this ruling is reachable from the words it retracts.
 Every `on.pull_request` and `on.push` arm of all 78 files in `.github/workflows/` was evaluated against the path
 `.claude/workflows/bp-deploy-reliability-charter.md` under GitHub's own filter semantics — `**` crosses `/`, `*`
 does not, the last matching pattern wins, and a list with no matching pattern selects only when it holds no
-positive pattern at all. **Four path-filtered arms select this charter, across two workflows:**
+positive pattern at all. **Four path-filtered arms selected this charter, across two workflows; since CI fold F
+folded `doc-gates.yml` into the unfiltered `lane-gates.yml`, two do, in one workflow:**
 
 <!-- CHARTER-ADOPTION-SET BEGIN — the declared set. `deploy/charter-adoption-check.sh` reds if it stops matching the real `paths:` lists. -->
 ```
-doc-gates.yml pull_request
-doc-gates.yml push
 shell-harnesses.yml pull_request
 shell-harnesses.yml push
 ```
 <!-- CHARTER-ADOPTION-SET END -->
 
-`doc-gates.yml` matches it twice on each arm (`**/*.md` and `.claude/workflows/**`) and always did.
+`doc-gates.yml` matched it twice on each arm (`**/*.md` and `.claude/workflows/**`) until fold F; its jobs now run
+in `lane-gates.yml`, which carries no `paths:` filter and is counted with the unfiltered arms below.
 `shell-harnesses.yml` matches it by its explicit literal path on both arms, and only since `7028ed2d8` (#18884) —
 that is the one line of this table D616 could have written truthfully, in the negative. **A further 35 arms carry no
 `paths:` filter at all** and therefore match every change to this file, `pr-task-gate.yml` and `task-lease-renew.yml`

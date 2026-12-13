@@ -256,6 +256,9 @@
 #                          real tree for the table/fallback reads)
 #   CRON_PROBE_POLL_TRIES  how many times to look for the dispatched run (12)
 #   CRON_PROBE_POLL_SLEEP  seconds between those looks (5)
+#   CRON_PROBE_READ_TRIES  how many times one run-list read is asked when
+#                          GitHub answers 500/502/503/504 (3)
+#   CRON_PROBE_READ_SLEEP  seconds between those tries (10)
 #   CRON_PROBE_RUNS_PER_PAGE  how many run rows per workflow the live read
 #                          fetches (60). The age check needs one; the cadence
 #                          measure needs a history, and this is that history.
@@ -322,6 +325,8 @@ CADENCE_MEASURED=0
 gh_bin()     { printf '%s' "${CRON_PROBE_GH:-gh}"; }
 poll_tries() { printf '%s' "${CRON_PROBE_POLL_TRIES:-12}"; }
 poll_sleep() { printf '%s' "${CRON_PROBE_POLL_SLEEP:-5}"; }
+read_tries() { printf '%s' "${CRON_PROBE_READ_TRIES:-3}"; }
+read_sleep() { printf '%s' "${CRON_PROBE_READ_SLEEP:-10}"; }
 
 # ── THE CLASSIFICATION TABLE ────────────────────────────────────────────────
 # file|class|interval-minutes|dated note
@@ -361,7 +366,7 @@ codebase-intel.yml|report|10080|2026-09-03: weekly intelligence sweep. Weekly ca
 core-without-owned-tables.yml|report|10080|2026-09-25 (task-19428fc715804f49): weekly (cron 43 1 * * 0) run of `mix test.core_without_owned_tables`, the ~40-minute differential that runs the api suite with the plugin/fleet tables present and then absent. REPORT, not critical: schedule + workflow_dispatch are the ONLY triggers BY DESIGN — main ruled on #20401 that it must never be a PR gate, and a push arm would buy 40 minutes on every merge. Report class is what leaves check_fallbacks satisfied without inventing that trigger (the landed-open-report.yml argument). Its red files one issue via scripts/file-ci-failure-issue.sh; a week late costs one sample.
 cron-overdue-probe.yml|critical|60|2026-09-03: this probe itself. Hourly, and it carries push: branches [main] — a silence watch delivered only by the mechanism it watches is a smoke detector wired to the fire. It appeared in this table because its own table/tree check REFUSED the first live run that did not classify it.
 crown-reconcile.yml|periodic|360|2026-09-03: 6 h reconciliation sweep. 2026-12-11 (gh-36552): push arm removed; it read live delivery rows, not the commit. Schedule + workflow_dispatch, and every red files the crown-reconcile issue. PERIODIC: a late beat delays a reconciliation by one sweep.
-deploy-harnesses.yml|periodic|1440|2026-09-06: nightly re-run of the deploy harnesses (cron 03:20Z) so a rot in deploy/ is seen within a day; carries push: branches [main]. Added when cron-overdue-probe c1 reddened main on the three schedules landed after the 2026-09-03 table.
+deploy-harnesses.yml|periodic|1440|2026-09-06: nightly re-run of the deploy harnesses (cron 03:20Z) so a rot in deploy/ is seen within a day; cron-only since the advisory fold (PR F), its push and pull_request runs live in lane-gates.yml and a scheduled red is filed by its own report-main-failure job. Added when cron-overdue-probe c1 reddened main on the three schedules landed after the 2026-09-03 table.
 elixir-nightly.yml|report|1440|2026-09-03: the long Elixir suite, nightly. Its reds are found the next morning either way.
 grip-suite.yml|periodic|1440|2026-09-06: nightly Grip suite (cron 03:25Z); carries push: branches [main]. Same 2026-09-06 c1 red as deploy-harnesses.
 landed-mark.yml|periodic|60|2026-12-11 (gh-36552): hourly sweep that marks the task rows landed on main (scripts/landed-mark.sh). Was push-only; now schedule + workflow_dispatch, and each run walks the first-parent history of main from the head of the last successful run (at least 72 h back; from the merge-base if main was rewritten), and only on main, so a late or missing beat delays a mark and never loses one. PERIODIC: its readers (landed-open-report.yml, the re-land advisory) are themselves daily or advisory. A red (a refused BARKPARK_TASK_TOKEN) files the landed-mark issue.
@@ -370,7 +375,7 @@ main-gate-watch.yml|critical|30|2026-09-03: the second scream on main tip verdic
 main-red-owner.yml|critical|30|2026-09-16 (task-6005859f86872319): every 30 minutes (hourly before gh-36552). Converts the verdict of scripts/main-red-predicate.sh into ONE deduped GitHub issue, so an ADVISORY workflow red on the tip of main has an owner instead of standing 11 h across 8 consecutive runs with nobody on it, which is exactly what posix-vacuous-green-census did. CRITICAL because its silence IS the defect it exists to abolish: nothing else in this tree notices a red that cannot block a merge. Carries push: branches [main] as its trigger fallback, so cron silence cannot hide a red introduced by a merge; gh-36552 R2 kept that arm (a 90m probe rescue left the 24 h main-red-window verdict unable to be CLEAN), and main-red-owner.sh --selftest reds if it goes. 2026-12-11 (gh-36552): cron declared every 30 minutes, so on a quiet main (push arm idle on the tip) the 3x bound of this probe is 90m, inside the 2 h gap of main-red-window.sh.
 paper-readers.yml|report|1440|2026-09-03: daily paper-reader digest; did not run at all on 09-03, which is the tolerated case for a report.
 pds-scratch-round-trip.yml|periodic|1440|2026-09-13: daily (cron 47 4 * * *) boot/verify/teardown of the PDS scratch target. SCHEDULE + workflow_dispatch ONLY and it may stay that way: its own header measures the run at >10 minutes (two full compiles) and calls a per-PR venue a WRONG build, so push/pull_request arms are deliberately absent. PERIODIC, not critical, precisely so check_fallbacks does not demand a trigger this workflow was designed not to have — the same argument landed-open-report.yml carries. A day-late drift report on crown infrastructure costs a day.
-pipefail-sigpipe-scan.yml|periodic|10080|2026-09-09: weekly repo-state scan for pipelines that can return 141 instead of a verdict (cron 41 5 * * 1, wired in #17081). PERIODIC because the whole point is the sweep, not the minute: the class it hunts is latent and static, a week late costs nothing, and it carries push: branches [main] plus a pull_request arm, so a week of cron silence still leaves it running on every merge. Same shape as the twoslash/grip-suite/deploy-harnesses rows.
+pipefail-sigpipe-scan.yml|periodic|10080|2026-09-09: weekly repo-state scan for pipelines that can return 141 instead of a verdict (cron 41 5 * * 1, wired in #17081). PERIODIC because the whole point is the sweep, not the minute: the class it hunts is latent and static, a week late costs nothing, and its push and pull_request runs live in lane-gates.yml since the advisory fold (PR F), so a week of cron silence still leaves the scan running on every merge; a scheduled red is filed by the report-main-failure job in pipefail-sigpipe-scan.yml. Same shape as the twoslash/grip-suite/deploy-harnesses rows.
 posix-vacuous-green-census.yml|periodic|10080|2026-09-13: weekly (cron 23 17 * * 2) census of scripts/*.sh using process substitution without an interpreter guard. PERIODIC for the same reason pipefail-sigpipe-scan.yml is, and it is the file that row already names as its own shape: the class is latent and static, a week late costs nothing, and it carries push: branches [main] plus a pull_request arm filtered to scripts/** (2026-12-04), so cron is far from its only way to fire.
 pr-meta.yml|periodic|1440|2026-09-09: the nightly venue of the filebase aesthetics critic (cron 17 5 * * *), moved off the PR path in #17079 because it was 573 s of a 615 s run for an advisory that cannot block a merge. PERIODIC, not critical: the critic is an advisory score sweep with its own watcher, it is ADDITIONALLY armed by push: branches [main] (scoped to changes under tooling/aesthetics/ or this workflow), and a skipped night costs a score sample, not a safety net.
 release-curator-draft.yml|report|1440|2026-09-13: daily (cron 10 7 * * *) scan of main that opens or refreshes ONE draft GitHub Release for a human to bless. REPORT, not critical: schedule + workflow_dispatch are the ONLY triggers by design (its header rules out a push arm as noise that would make the draft chase main), and report class is what leaves check_fallbacks satisfied without inventing that trigger — the landed-open-report.yml argument again. A day late is a day late: the draft is a standing invitation, not a safety net.
@@ -585,17 +590,36 @@ workflow_runs_endpoint() { # <basename> <query>
 # trap above.
 read_runs() {
   if [ -n "$RUNS_FILE" ]; then cat "$RUNS_FILE"; return $?; fi
-  local file endpoint out grc rc=0
+  local file endpoint out grc rc=0 try
   while IFS='|' read -r file _class _interval _note; do
     [ -n "$file" ] || continue
+    # ONLY CRITICAL ROWS ARE READ (2026-12-13). Nothing downstream scores a
+    # periodic or report row — check_overdue and the cadence measure both skip
+    # them — so reading one could add no verdict and could only take one away:
+    # push:main run 49043479497 on d1fe6fb5 went UNKNOWN (exit 3, main red)
+    # because ONE read of cli-release-cadence.yml, a weekly periodic row, got
+    # `HTTP 502 Server Error`, while every critical row read clean. It also
+    # cuts the read from ~30 calls to 7.
+    [ "$_class" = "critical" ] || continue
     # per_page 60, and `event` is carried. 5 rows answered the AGE question and
     # nothing else; the cadence measure needs a HISTORY, and the event field is
     # what tells a delivered beat (`schedule`) from a rescue this probe itself
     # fired (`workflow_dispatch`). Same endpoint, same paginated REST shape, one
     # call per workflow exactly as before — the page is wider, not extra.
     endpoint="$(workflow_runs_endpoint "$file" "per_page=${CRON_PROBE_RUNS_PER_PAGE:-60}")"
-    out="$("$(gh_bin)" api "$endpoint" \
-             --jq ".workflow_runs[] | {path: \"$file\", status: .status, created_at: .created_at, event: .event, head_sha: .head_sha, head_branch: .head_branch}" 2>&1)"; grc=$?
+    # A 5xx IS RETRIED, AND ONLY A 5xx. GitHub's own transient answer (500,
+    # 502, 503, 504) says nothing about the workflow; after the last try the
+    # read still fails as UNKNOWN below, so a real outage is never a pass.
+    # A 403, a rate limit or a 404 is an answer and is not asked twice.
+    try=1
+    while :; do
+      out="$("$(gh_bin)" api "$endpoint" \
+               --jq ".workflow_runs[] | {path: \"$file\", status: .status, created_at: .created_at, event: .event, head_sha: .head_sha, head_branch: .head_branch}" 2>&1)"; grc=$?
+      [ "$grc" -ne 0 ] && [ "$try" -lt "$(read_tries)" ] && grep -qE 'HTTP 50[0234]' <<<"$out" || break
+      echo "  read of $file got a transient $(grep -oE 'HTTP 50[0234]' <<<"$out" | head -1) (try $try of $(read_tries)); asking again" >&2
+      try=$((try+1))
+      sleep "$(read_sleep)"
+    done
     if [ "$grc" -ne 0 ]; then
       # A 404 IS AN ANSWER, and the opposite of a read fault: GitHub has no such
       # workflow, so it has certainly not fired. Passing that through as zero
@@ -1758,6 +1782,76 @@ FIX
     pass=$((pass+1)); echo "  ok   c9g the self-armed census is NOT SCORED for cadence — and with the marker cut, the same history is scored as a shortfall, so the marker does the work"
   else
     fail=$((fail+1)); echo "  FAIL c9g the self-armed marker did not keep the census out of the cadence measure:"; printf '%s\n' "$out" "--- without the marker:" "$out2" | sed 's/^/       /'
+  fi
+
+  # c12 — A TRANSIENT 5xx IS NOT A VERDICT (2026-12-13). push:main run
+  # 49043479497 on d1fe6fb5 went UNKNOWN and red because ONE read of
+  # cli-release-cadence.yml — a periodic row nothing scores — got HTTP 502.
+  # These arms drive the LIVE read path (no --runs-file) through a stub that
+  # answers each workflow's run list, and fails the ones it is told to.
+  cat > "$tmp/bin/gh-reads" <<'STUB'
+#!/usr/bin/env bash
+# stub gh — answers a run-list read with one fresh row; fails on request.
+[ "$1" = api ] || exit 1
+f="$(printf '%s' "$2" | sed -n 's#.*/workflows/\([^/]*\)/runs.*#\1#p')"
+printf '%s\n' "$f" >> "$STUB_READS"
+if [ "$f" = "${STUB_FAIL_FILE:-}" ]; then
+  n="$(grep -cx "$f" "$STUB_READS")"
+  if [ "$n" -le "${STUB_FAIL_TIMES:-999}" ]; then
+    echo '{ "message": "'"${STUB_FAIL_MSG:-Server Error}"'" }'
+    echo "gh: ${STUB_FAIL_MSG:-Server Error} (HTTP ${STUB_FAIL_CODE:-502})" >&2
+    exit 1
+  fi
+fi
+printf '{"path": "%s", "status": "completed", "created_at": "2026-09-03T11:50:00Z", "event": "schedule", "head_branch": "main"}\n' "$f"
+STUB
+  chmod +x "$tmp/bin/gh-reads"
+  local reads_env="CRON_PROBE_GH=$tmp/bin/gh-reads CRON_PROBE_READ_SLEEP=0 CRON_PROBE_READ_TRIES=3"
+
+  # c12a — a 502 that never clears, on a NON-critical row, costs nothing: that
+  # row is not read at all, and the verdict is the critical rows' verdict.
+  : > "$tmp/reads"
+  out="$(env $reads_env STUB_READS="$tmp/reads" STUB_FAIL_FILE=cli-release-cadence.yml \
+         bash "$0" --repo FRIKKern/barkpark --runs-file '' --now "$NOW" --workflows "$tmp/wf" --no-dispatch 2>&1)"; rc=$?
+  if [ "$rc" -eq 0 ] && ! grep -qx 'cli-release-cadence.yml' "$tmp/reads" \
+     && [ "$(sort -u "$tmp/reads" | awk 'END{print NR}')" = "$(table | awk -F'|' '$2=="critical"' | awk 'END{print NR}')" ]; then
+    pass=$((pass+1)); echo "  ok   c12a a permanent 502 on the periodic cli-release-cadence.yml row does not turn the verdict UNKNOWN — only the $(sort -u "$tmp/reads" | awk 'END{print NR}') critical rows are read"
+  else
+    fail=$((fail+1)); echo "  FAIL c12a a 502 on a non-critical row decided the verdict (rc=$rc), or the read set is not the critical rows:"; printf '%s\n' "$out" "--- reads:" "$(sort "$tmp/reads" | uniq -c)" | sed 's/^/       /'
+  fi
+
+  # c12b — a 502 that clears on the second ask, on a CRITICAL row, is retried
+  # and read clean.
+  : > "$tmp/reads"
+  out="$(env $reads_env STUB_READS="$tmp/reads" STUB_FAIL_FILE=main-gate-watch.yml STUB_FAIL_TIMES=1 \
+         bash "$0" --repo FRIKKern/barkpark --runs-file '' --now "$NOW" --workflows "$tmp/wf" --no-dispatch 2>&1)"; rc=$?
+  if [ "$rc" -eq 0 ] && [ "$(grep -cx 'main-gate-watch.yml' "$tmp/reads")" = 2 ] \
+     && grep -q 'main-gate-watch.yml got a transient HTTP 502 (try 1 of 3)' <<<"$out"; then
+    pass=$((pass+1)); echo "  ok   c12b a single 502 on critical main-gate-watch.yml is asked again and read clean — exit 0, two reads, the retry is printed"
+  else
+    fail=$((fail+1)); echo "  FAIL c12b a one-off 502 on a critical row was not retried to a clean read (rc=$rc):"; printf '%s\n' "$out" | sed 's/^/       /'
+  fi
+
+  # c12c — and a 502 that NEVER clears on a critical row is still UNKNOWN
+  # (exit 3) after exactly READ_TRIES asks: the retry cannot launder an outage.
+  : > "$tmp/reads"
+  out="$(env $reads_env STUB_READS="$tmp/reads" STUB_FAIL_FILE=main-gate-watch.yml \
+         bash "$0" --repo FRIKKern/barkpark --runs-file '' --now "$NOW" --workflows "$tmp/wf" --no-dispatch 2>&1)"; rc=$?
+  if [ "$rc" -eq 3 ] && [ "$(grep -cx 'main-gate-watch.yml' "$tmp/reads")" = 3 ] \
+     && grep -q 'read failed for main-gate-watch.yml' <<<"$out"; then
+    pass=$((pass+1)); echo "  ok   c12c a 502 that never clears on a critical row is still UNKNOWN (exit 3) after exactly 3 asks"
+  else
+    fail=$((fail+1)); echo "  FAIL c12c a lasting 502 on a critical row did not end UNKNOWN after 3 asks (rc=$rc, reads=$(grep -cx 'main-gate-watch.yml' "$tmp/reads")):"; printf '%s\n' "$out" | sed 's/^/       /'
+  fi
+
+  # c12d — a 403 is an answer, not a blip: asked once, UNKNOWN at once.
+  : > "$tmp/reads"
+  out="$(env $reads_env STUB_READS="$tmp/reads" STUB_FAIL_FILE=main-gate-watch.yml STUB_FAIL_CODE=403 STUB_FAIL_MSG='Resource not accessible by integration' \
+         bash "$0" --repo FRIKKern/barkpark --runs-file '' --now "$NOW" --workflows "$tmp/wf" --no-dispatch 2>&1)"; rc=$?
+  if [ "$rc" -eq 3 ] && [ "$(grep -cx 'main-gate-watch.yml' "$tmp/reads")" = 1 ]; then
+    pass=$((pass+1)); echo "  ok   c12d a 403 on a critical row is asked ONCE and is UNKNOWN (exit 3) — only a 5xx is retried"
+  else
+    fail=$((fail+1)); echo "  FAIL c12d a 403 was retried or did not end UNKNOWN (rc=$rc, reads=$(grep -cx 'main-gate-watch.yml' "$tmp/reads")):"; printf '%s\n' "$out" | sed 's/^/       /'
   fi
 
   unset CRON_PROBE_GH CRON_PROBE_POLL_TRIES CRON_PROBE_POLL_SLEEP

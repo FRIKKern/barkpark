@@ -25,7 +25,7 @@ defmodule Barkpark.Media.Storage.ShareSweep do
   """
 
   alias Barkpark.Content
-  alias Barkpark.Content.{DraftId, Document, Writer}
+  alias Barkpark.Content.{DraftId, Document}
   alias Barkpark.Content.Writer.CollectionShare
   alias Barkpark.Media.Storage.Share
   alias Barkpark.Repo
@@ -224,6 +224,8 @@ defmodule Barkpark.Media.Storage.ShareSweep do
   end
 
   # Same lock order as `reset_one/1`: the identity lock, then the draft row.
+  # The write is unpublish's own (#36607): `enabled` off and a new rev on the
+  # locked `drafts.<id>` row, nothing else.
   defp turn_off_one(%{doc_id: id, dataset: dataset, workspace_id: ws, project_id: project}) do
     opts = [
       workspace_id: ws || :shared_only,
@@ -245,32 +247,11 @@ defmodule Barkpark.Media.Storage.ShareSweep do
              (draft.content || %{})["shareLink"],
            true <- Share.link_active?(link),
            true <- held_at_unpublish?(draft, id, token) do
-        turn_off_draft(draft)
+        CollectionShare.turn_off_at_unpublish(draft)
       else
         _ -> :skipped
       end
     end)
-  end
-
-  # TODO(#36607): call `CollectionShare.turn_off_at_unpublish/1` once it is on
-  # main. This is the same write with the same guard: `enabled` off, a new rev,
-  # nothing else, and only on a `drafts.<id>` row.
-  #
-  # It writes with `Document.changeset/2`, outside `LiveWriteGate`, so a
-  # published row is refused before any write (`live_write_gate_census_test.exs`
-  # classifies this module `:drafts_only`).
-  @doc false
-  def turn_off_draft(%Document{doc_id: id, content: %{"shareLink" => link}} = draft)
-      when is_map(link) do
-    if DraftId.draft?(id) do
-      content = Map.put(draft.content, "shareLink", Map.put(link, "enabled", false))
-
-      draft
-      |> Document.changeset(%{"content" => content, "rev" => Writer.generate_rev()})
-      |> Repo.update()
-    else
-      {:error, :not_a_draft}
-    end
   end
 
   # An unpublish revision of this folder carries the token: the link was on the

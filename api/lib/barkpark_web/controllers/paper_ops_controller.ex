@@ -62,7 +62,7 @@ defmodule BarkparkWeb.PaperOpsController do
   import BarkparkWeb.ScopeHelpers, only: [scope_opts: 1]
 
   # task-1ecebe46ef50e427 — OPT IN to a version-history row, same gate
-  # `Papers.BlockOps.maybe_save_batch_revision/3` already has for the paper
+  # `Papers.ChangeEvents.save_opted_revision/2` already has for the paper
   # reader's `"edit-on-link"` action (block ops are keystroke-grade, so the
   # op path writes history only for a caller that asks for one). A distinct
   # action string from the reader's, naming THIS door rather than collapsing

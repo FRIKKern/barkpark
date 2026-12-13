@@ -73,7 +73,7 @@ if ! declare -f full_meta_ok >/dev/null 2>&1; then
 fi
 # The predicate must be the SHIPPED one. If it ever stops reading $FULL_TAR this
 # whole file becomes a fixture executed by the wrong function.
-if ! declare -f full_meta_ok | grep -q 'FULL_TAR'; then
+if ! grep -q 'FULL_TAR' <<<"$(declare -f full_meta_ok)"; then
   printf 'pds-pull-proof_test: the sourced full_meta_ok does not mention $FULL_TAR — refusing to run arms against a function this harness cannot identify\n' >&2
   exit 1
 fi
@@ -726,14 +726,14 @@ else
 fi
 
 d="$(gate_d_verdict 0 '111=control-plane-only')"; rc=$?
-if [ "$rc" -eq 0 ] && [ "${d#OK}" != "$d" ] && printf '%s' "$d" | grep -q 'CONTROL-PLANE ONLY'; then
+if [ "$rc" -eq 0 ] && [ "${d#OK}" != "$d" ] && grep -q 'CONTROL-PLANE ONLY' <<<"$d"; then
   ok 'a live control-plane-only run PASSES (d) and the transcript SAYS which run it forgave'
 else
   bad 'a live control-plane-only run PASSES (d) and the transcript SAYS which run it forgave' "rc=$rc, text='$d'. A pass that reads 'no deploy.yml run in progress' while one IS in progress is a true verdict with a false sentence"
 fi
 
 d="$(gate_d_verdict 0 '111=control-plane-only' '222=instance')"; rc=$?
-if [ "$rc" -ne 0 ] && printf '%s' "$d" | grep -q '222'; then
+if [ "$rc" -ne 0 ] && grep -q '222' <<<"$d"; then
   ok 'ONE instance-targeting run among control-plane-only ones still ABORTS, by id'
 else
   bad 'ONE instance-targeting run among control-plane-only ones still ABORTS, by id' "rc=$rc, text='$d'. The aggregate must be worst-case, and it must name the run that caused it"
@@ -747,7 +747,7 @@ else
 fi
 
 d="$(gate_d_verdict 7)"; rc=$?
-if [ "$rc" -ne 0 ] && [ "${d#UNKNOWN}" != "$d" ] && printf '%s' "$d" | grep -q '7'; then
+if [ "$rc" -ne 0 ] && [ "${d#UNKNOWN}" != "$d" ] && grep -q '7' <<<"$d"; then
   ok 'a nonzero gh exit is still UNKNOWN with the code quoted (PDS-D98 preserved)'
 else
   bad 'a nonzero gh exit is still UNKNOWN with the code quoted (PDS-D98 preserved)' "rc=$rc, text='$d'. The thaw must not spend the fail-closed behaviour it inherited"
@@ -842,7 +842,7 @@ RUNS3="$(printf '111\n222\n333\n')"
 # aborts by id. Without this arm the refusal arms below could be satisfied by a
 # function that refuses everything.
 d="$(gate_d_at "$MUT_INTACT" "$RUNS3")"; rc=$?
-if [ "$rc" -ne 0 ] && printf '%s' "$d" | grep -q '222' && printf '%s' "$d" | grep -q '333' && ! printf '%s' "$d" | grep -q 'SHORT RUN SCAN'; then
+if [ "$rc" -ne 0 ] && grep -q '222' <<<"$d" && grep -q '333' <<<"$d" && ! grep -q 'SHORT RUN SCAN' <<<"$d"; then
   ok 'an INTACT loop examines all 3 in-flight runs and aborts naming the instance-targeting ones'
 else
   bad 'an INTACT loop examines all 3 in-flight runs and aborts naming the instance-targeting ones' "rc=$rc, text='$d'. The identity must not change the verdict of a complete scan, and a complete scan of this fixture is an abort naming 222 and 333"
@@ -850,7 +850,7 @@ fi
 
 # (2) The identity must not MANUFACTURE a refusal on a complete short listing.
 d="$(gate_d_at "$MUT_INTACT" "$(printf '111\n')")"; rc=$?
-if [ "$rc" -eq 0 ] && printf '%s' "$d" | grep -q 'CONTROL-PLANE ONLY'; then
+if [ "$rc" -eq 0 ] && grep -q 'CONTROL-PLANE ONLY' <<<"$d"; then
   ok 'one cloud-only run, fully examined, still PASSES (1 pair of 1 enumerated)'
 else
   bad 'one cloud-only run, fully examined, still PASSES (1 pair of 1 enumerated)' "rc=$rc, text='$d'. An identity that reds a 1-of-1 scan has replaced a false clear with a false abort"
@@ -859,7 +859,7 @@ fi
 # (3) The empty listing never reaches the identity at all — zero pairs over zero
 # runs is the quiet case, not a short scan.
 d="$(gate_d_at "$MUT_INTACT" "")"; rc=$?
-if [ "$rc" -eq 0 ] && printf '%s' "$d" | grep -q 'no deploy.yml run in progress'; then
+if [ "$rc" -eq 0 ] && grep -q 'no deploy.yml run in progress' <<<"$d"; then
   ok 'no in-flight run at all is still the quiet OK, never a SHORT RUN SCAN'
 else
   bad 'no in-flight run at all is still the quiet OK, never a SHORT RUN SCAN' "rc=$rc, text='$d'. The empty listing must stay OK; reporting it as a short scan would red every healthy export"
@@ -870,8 +870,8 @@ fi
 # naming BOTH numbers.
 d="$(gate_d_at "$MUT_DRAIN" "$RUNS3")"; rc=$?
 if [ "$rc" -ne 0 ] && [ "${d#UNKNOWN}" != "$d" ] \
-   && printf '%s' "$d" | grep -q 'SHORT RUN SCAN' \
-   && printf '%s' "$d" | grep -q 'built 1 run/verdict pair(s) from the 3 in-flight'; then
+   && grep -q 'SHORT RUN SCAN' <<<"$d" \
+   && grep -q 'built 1 run/verdict pair(s) from the 3 in-flight' <<<"$d"; then
   ok 'a stdin-draining child in the loop body makes cond_d REFUSE, naming 1 pair of 3 runs'
 else
   bad 'a stdin-draining child in the loop body makes cond_d REFUSE, naming 1 pair of 3 runs' "rc=$rc, text='$d'. A loop that examined one run of three must not hand gate_d_verdict a truncated pair list; the refusal must name both numbers so a reader can see how much of the listing was looked at"
@@ -882,7 +882,7 @@ fi
 # while runs 222 and 333 are shipping to the source box. This is the defect,
 # demonstrated, and arm (4) is what stops it.
 d="$(gate_d_at "$MUT_NOID" "$RUNS3")"; rc=$?
-if [ "$rc" -eq 0 ] && printf '%s' "$d" | grep -q 'CONTROL-PLANE ONLY' && ! printf '%s' "$d" | grep -q '222'; then
+if [ "$rc" -eq 0 ] && grep -q 'CONTROL-PLANE ONLY' <<<"$d" && ! grep -q '222' <<<"$d"; then
   ok 'RED-WITHOUT: with the identity cut, the same drained loop CLEARS over 1 run of 3 and never mentions 222'
 else
   bad 'RED-WITHOUT: with the identity cut, the same drained loop CLEARS over 1 run of 3 and never mentions 222' "rc=$rc, text='$d'. This arm is the visibility control for the identity: if the pre-change code no longer false-clears here, arm (4) is guarding a defect this fixture can no longer reproduce and the fixture must be rebuilt, not the assertion relaxed"
@@ -893,7 +893,7 @@ fi
 # enumeration must not count one either — `awk NF` and that guard have to agree
 # or a listing with a stray blank line would refuse itself.
 d="$(gate_d_at "$MUT_INTACT" "$(printf '111\n\n222\n333\n')")"; rc=$?
-if [ "$rc" -ne 0 ] && printf '%s' "$d" | grep -q '222' && ! printf '%s' "$d" | grep -q 'SHORT RUN SCAN'; then
+if [ "$rc" -ne 0 ] && grep -q '222' <<<"$d" && ! grep -q 'SHORT RUN SCAN' <<<"$d"; then
   ok 'a blank line in the listing is not counted on either side — 3 pairs of 3, no self-refusal'
 else
   bad 'a blank line in the listing is not counted on either side — 3 pairs of 3, no self-refusal' "rc=$rc, text='$d'. The two counts must define non-empty identically; a mismatch here means the identity reds on input the loop handles correctly"

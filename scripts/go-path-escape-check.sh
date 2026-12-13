@@ -112,7 +112,10 @@ set -euo pipefail
 
 SELF_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="${GO_PATH_ESCAPE_ROOT:-$(cd -- "$SELF_DIR/.." && pwd)}"
-WORKFLOW="${GO_PATH_ESCAPE_WORKFLOW:-$REPO_ROOT/.github/workflows/go-tests.yml}"
+# Since the fold (PR F) the declared set is .github/ci-paths/go.txt (one glob a
+# line), read by Go gate's dispatcher in lane-gates.yml. A `.yml` override
+# is still parsed as `on.push.paths`, which is what the selftest fixtures plant.
+WORKFLOW="${GO_PATH_ESCAPE_WORKFLOW:-$REPO_ROOT/.github/ci-paths/go.txt}"
 
 # The census floor — a LOWER BOUND on the SCANNER's liveness, not a headcount.
 # A regex that silently stopped matching would report "0 uncovered reads" and
@@ -138,6 +141,11 @@ declared_globs() {
     echo "::error::go-path-escape-check: $WORKFLOW is not readable; refusing to guess the declared set." >&2
     exit 2
   fi
+  case "$WORKFLOW" in
+    *.txt)
+      sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//' "$WORKFLOW" | grep -v -e '^#' -e '^$' || true
+      return 0 ;;
+  esac
   awk '
     /^on:[ \t]*$/               { inon = 1; next }
     inon && /^[^ \t#]/          { inon = 0; inpush = 0; inp = 0 }
@@ -509,7 +517,7 @@ EOF
 
 if [ -n "$uncovered" ]; then
   echo
-  echo "UNCOVERED cross-tree reads (the Go suite reads them; go-tests.yml does not dispatch on them):"
+  echo "UNCOVERED cross-tree reads (the Go suite reads them; go.txt does not dispatch on them):"
   while IFS= read -r p; do
     [ -n "$p" ] || continue
     echo "  $p"
@@ -519,8 +527,8 @@ $uncovered
 EOF
   n="$(printf '%s' "$uncovered" | sed '/^$/d' | wc -l | tr -d ' ')"
   echo
-  echo "::error::go-path-escape-check: $n cross-tree read(s) are NOT in go-tests.yml on.push.paths. A PR that edits one of them dispatches NO Go job, and the Go gate then reports green because a skip is an allowed result. Declare each path in on.push.paths with a one-line comment naming the test that reads it." >&2
+  echo "::error::go-path-escape-check: $n cross-tree read(s) are NOT in .github/ci-paths/go.txt. A PR that edits one of them dispatches NO Go job, and the Go gate then reports green because a skip is an allowed result. Declare each path in on.push.paths with a one-line comment naming the test that reads it." >&2
   exit 1
 fi
 
-echo "OK: every cross-tree read the Go suite makes is covered by go-tests.yml on.push.paths."
+echo "OK: every cross-tree read the Go suite makes is covered by .github/ci-paths/go.txt."

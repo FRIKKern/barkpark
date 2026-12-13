@@ -117,12 +117,16 @@ defmodule BarkparkWeb.Studio.StudioRestoreFencePaperTest do
   defp dialog_values(view, c) do
     first = c.slug |> Content.list_revisions("paper", @dataset, limit: 200) |> List.last()
     render_click(view, "show-history", %{})
+    # The row's Restore only asks; the values come off the confirm it shows.
+    EditorPost.press(view, "ask-restore-revision", %{"id" => first.id})
 
     [el] =
       view
       |> render()
       |> LazyHTML.from_document()
-      |> LazyHTML.query(~s(#history-list button[phx-value-id="#{first.id}"]))
+      |> LazyHTML.query(
+        ~s(#history-list button[phx-click="confirm-restore-revision"][phx-value-id="#{first.id}"])
+      )
       |> Enum.to_list()
 
     for key <- ~w(id if_rev if_absent),
@@ -131,7 +135,7 @@ defmodule BarkparkWeb.Studio.StudioRestoreFencePaperTest do
         do: {key, value}
   end
 
-  defp press(view, params), do: EditorPost.press(view, "restore-revision", params)
+  defp press(view, params), do: EditorPost.press(view, "confirm-restore-revision", params)
 
   defp assert_restored(view, c) do
     refute flash(view)["error"], "the first press after a write the page showed was refused"

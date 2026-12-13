@@ -226,6 +226,21 @@ for path in files:
             if not matches(str(g)):
                 dead.append((os.path.basename(path), event, key, str(g)))
 
+# THE FOLD (PR F): lane-gates.yml reads its part path sets from
+# .github/ci-paths/<part>.txt instead of on.*.paths. Those globs are filters
+# exactly as much as on.paths ones were, so arm B judges them too (arm C has
+# nothing to pair: one list serves both events by construction).
+ci_dir = os.path.join(os.path.dirname(os.path.normpath(wf_dir)), "ci-paths")
+for lp in sorted(glob.glob(os.path.join(ci_dir, "*.txt"))):
+    wf_count += 1
+    for line in open(lp).read().splitlines():
+        g = line.strip()
+        if not g or g.startswith("#"):
+            continue
+        glob_count += 1
+        if not matches(g):
+            dead.append(("ci-paths/" + os.path.basename(lp), "list", "paths", g))
+
 for d in dead:
     print("DEAD\t%s\t%s\t%s\t%s" % d)
 for d in drift:

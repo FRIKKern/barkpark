@@ -1049,7 +1049,7 @@ jobs:
       # 2.3 s wall for 33/33 arms and stranded-worktree-report.sh --selftest is
       # 1.0 s for 49, against this job's 2m35s average. Both are hermetic —
       # fixture trees and a fake `gh` on PATH, no network, no token.
-      - name: pr-required.sh self-test (38 arms) — scripts/ copy
+      - name: pr-required.sh self-test (43 arms) — scripts/ copy
         if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
         run: bash scripts/run-instrument.sh pr-required-selftest -- bash scripts/pr-required.sh --selftest
 
@@ -1057,7 +1057,7 @@ jobs:
       # copies, so running EITHER already reds on divergence — but a reader of
       # this file should not have to derive that, and a future edit that drops
       # the arm would silently un-cover this path.
-      - name: pr-required.sh self-test (38 arms) — .claude/skills mirror
+      - name: pr-required.sh self-test (43 arms) — .claude/skills mirror
         if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
         run: bash scripts/run-instrument.sh pr-required-mirror-selftest -- bash .claude/skills/orchestrate-tasks/helpers/pr-required.sh --selftest
 
@@ -2560,6 +2560,31 @@ jobs:
         # ONE-TIME: not a test shard. Partition 1 only.
         if: ${{ !cancelled() && matrix.partition == 1 && steps.build.outcome == 'success' && steps.db.outcome == 'success' }}
         run: mix test --only boot_test test/barkpark/plugin_free_boot_test.exs
+
+      - name: Core never names a plugin (plugin test 3, decision 0020)
+        # Decision 0020, point 2: a ratchet over `mix xref graph` in this
+        # gate job. A NEW edge from a core file to a plugin's tree, a router
+        # route to a plugin module without the plugin_routes/1 stamp, or an
+        # endpoint socket of a plugin fails here and names the edge. Today's
+        # edges sit in api/test/support/core_boundary_baseline.tsv, which may
+        # only shrink: CORE_BOUNDARY_BASE=HEAD^1 (the base branch on a PR's
+        # merge commit, the previous main on a push) fails a row added to it.
+        # HEAD^1 resolves because this job's checkout is `fetch-depth: 0`; the
+        # old blob arrives lazily under `filter: blob:none`.
+        #
+        # The incidents it answers (product-era.md, process freeze): the
+        # Bulldocs routes mounted twice, and the Pulse and Quiz sockets wired
+        # into endpoint.ex by hand.
+        #
+        # Its own step, not the Test step: the impacted-test selection above
+        # would skip it on a PR that touches no file it imports, and a new
+        # edge can sit in any core file. `mix test --only` with no test left
+        # to run exits non-zero, so a renamed tag reds. Partition 1 only. About
+        # 2 s after the build; it needs no rebuild.
+        if: ${{ !cancelled() && matrix.partition == 1 && steps.build.outcome == 'success' && steps.db.outcome == 'success' }}
+        env:
+          CORE_BOUNDARY_BASE: HEAD^1
+        run: mix test --only core_boundary test/barkpark/core_boundary_test.exs
 
       # ── THE REFUSAL CHANNEL (cchi-w64-…-exit-2-vocabulary) ──────────────
       # `if: always()` and LAST, so it runs even when an instrument above it

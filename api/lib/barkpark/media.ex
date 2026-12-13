@@ -5,7 +5,7 @@ defmodule Barkpark.Media do
   alias Barkpark.Repo
   alias Barkpark.Content
   alias Barkpark.ManagedRuntime.WriteAdmission.Door
-  alias Barkpark.Media.Blobstore
+  alias Barkpark.Media.{Blobstore, DatasetKeyedBlob}
   alias Barkpark.Media.Delivery.{Cdn, Events}
   alias Barkpark.Media.Probe
   alias Barkpark.Media.Storage.{MediaFile, ObjectKey}
@@ -1749,8 +1749,12 @@ defmodule Barkpark.Media do
   # `:blob_key_not_owned` — a workspace with no row here is naming someone
   # else's key, and that refusal is unchanged.
   defp authorize_blob_key(relative_path, opts) do
-    case Keyword.get(opts, :workspace_id) do
-      workspace_id when is_binary(workspace_id) ->
+    # Barkifact keys have no media_files row; their dataset's workspace owns them (#36382).
+    case {Keyword.get(opts, :workspace_id), DatasetKeyedBlob.dataset(relative_path)} do
+      {workspace_id, {:ok, _}} when is_binary(workspace_id) ->
+        DatasetKeyedBlob.authorize(relative_path, workspace_id)
+
+      {workspace_id, :media} when is_binary(workspace_id) ->
         own_row =
           MediaFile
           |> where([m], m.path == ^relative_path)

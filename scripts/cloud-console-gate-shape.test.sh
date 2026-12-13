@@ -298,9 +298,17 @@ for job in needs:
     # dispatcher emits. `!= 'false'` or a bare truthiness test would run the
     # job in worlds the gate says are dead, and `decide` only forgives a skip
     # against the literal string 'false'.
+    #
+    # ONE further form is exact too: the same comparison followed by
+    # ` && !cancelled()`, verbatim (#36776 chains Console's rendered jobs, each
+    # `needs:` the one before it). `!cancelled()` only replaces the implicit
+    # `success()` on the chain link, so a red job before it does not skip this
+    # one; the dispatcher comparison is unchanged. Any other suffix, an `||`,
+    # or a looser comparison is still a mismatch (case 5, gate-loosen-chained).
     if len(gk) == 1:
         key = next(iter(gk))
-        if str(j.get("if") or "").strip() != "needs.changes.outputs.%s == 'true'" % key:
+        exact = "needs.changes.outputs.%s == 'true'" % key
+        if str(j.get("if") or "").strip() not in (exact, exact + " && !cancelled()"):
             mismatch.append(job)
     elif len(gk) == 0 and str(j.get("if") or "").strip():
         mismatch.append(job)
@@ -611,7 +619,7 @@ jobs = wf["jobs"]
 agg = jobs[AGG]
 step = next(s for s in agg["steps"] if "run" in s)
 assert MODE in ("clean", "soften-skip", "extra-job", "gate-swap", "gate-loosen",
-                "coe", "matrix", "drop-need"), MODE
+                "gate-loosen-chained", "coe", "matrix", "drop-need"), MODE
 
 if MODE == "soften-skip":
     # THE DIRECTION THE FILING NAMES FIRST: soften the skipped arm so any skip
@@ -642,6 +650,14 @@ elif MODE == "gate-loosen":
     victim = next(n for n in agg["needs"]
                   if n not in ("changes",) and jobs[n].get("if"))
     jobs[victim]["if"] = str(jobs[victim]["if"]).replace("== 'true'", "!= 'false'")
+elif MODE == "gate-loosen-chained":
+    # The chained form's own loosening: `&& !cancelled()` turned into
+    # `|| !cancelled()` runs the job in every world that is not cancelled,
+    # whatever the gate says. The first CHAINED job in needs; refuses when the
+    # workflow has none, so the arm can never pass on nothing.
+    victim = next(n for n in agg["needs"]
+                  if n != "changes" and str(jobs[n].get("if") or "").endswith("&& !cancelled()"))
+    jobs[victim]["if"] = str(jobs[victim]["if"]).replace("&& !cancelled()", "|| !cancelled()")
 elif MODE == "coe":
     victim = next(n for n in agg["needs"] if n != "changes")
     jobs[victim]["continue-on-error"] = True
@@ -729,6 +745,20 @@ print(next(n for n in jobs[sys.argv[2]]["needs"]
            if n != "changes" and jobs[n].get("if")))
 PY
   )"
+  # The chained `&& !cancelled()` form (#36776) is accepted only verbatim; its
+  # loosening must fire too. Console only: cloud.yml has no chained job, and
+  # the mutation refuses (python exits non-zero) on a file without one.
+  if [ "$L" = "console" ]; then
+    mutant "$L" "$P" "$A" gate-loosen-chained gate_if_mismatch "$( \
+      python3 - "$P" "$A" <<'PY'
+import sys, yaml
+wf = yaml.safe_load(open(sys.argv[1]))
+jobs = wf["jobs"]
+print(next(n for n in jobs[sys.argv[2]]["needs"]
+           if n != "changes" and str(jobs[n].get("if") or "").endswith("&& !cancelled()")))
+PY
+    )"
+  fi
   mutant "$L" "$P" "$A" matrix     agg_matrix "True"
   mutant "$L" "$P" "$A" drop-need  blocking_not_in_needs "$( \
     python3 - "$P" "$A" <<'PY'

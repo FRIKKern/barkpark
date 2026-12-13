@@ -285,7 +285,17 @@ defmodule BarkparkWeb.Studio.StudioLocaleTest do
     assert html =~ "Dokumenthistorikk"
     assert html =~ "Opprettet"
     assert html =~ "Gjenopprett"
+
+    # Restore asks first (on the server); the question shows after the ask.
+    [rev_id | _] =
+      html
+      |> LazyHTML.from_document()
+      |> LazyHTML.query("button[phx-click=ask-restore-revision]")
+      |> LazyHTML.attribute("phx-value-id")
+
+    html = BarkparkWeb.EditorPost.press(view, "ask-restore-revision", %{"id" => rev_id})
     assert html =~ "Gjenopprette denne versjonen? Gjeldende endringer blir overskrevet."
+    assert html =~ "Ja, gjenopprett"
 
     assert html =~
              ~r/\d\d\. (jan\.|feb\.|mars|apr\.|mai|juni|juli|aug\.|sep\.|okt\.|nov\.|des\.) \d{4} kl\. \d\d:\d\d:\d\d/
@@ -349,7 +359,7 @@ defmodule BarkparkWeb.Studio.StudioLocaleTest do
     |> LazyHTML.query("#history-list .history-item")
     |> Enum.map(fn row ->
       time = LazyHTML.query(row, "time[data-local-time]")
-      button = LazyHTML.query(row, "button[phx-click=restore-revision]")
+      button = LazyHTML.query(row, "button[phx-click=ask-restore-revision]")
 
       %{
         iso: time |> LazyHTML.attribute("datetime") |> hd(),
