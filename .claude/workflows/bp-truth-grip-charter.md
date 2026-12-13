@@ -1774,7 +1774,7 @@ bolted on afterward, which is worth nothing.
 
 - **D132 — CROWN BUILD: the screen value-taking-global collision is a LIVE census-gate write-bypass,
   and git is NOT the only vulnerable head.** `screenCommand` — the SOLE, non-injectable gate the live
-  census executes through (`census.mjs:22` "the safety bound is screenCommand and NOTHING ELSE") —
+  census executes through (`census.mjs:20` "the safety bound is screenCommand and NOTHING ELSE") —
   ADMITS a write whenever a value-consuming global's ARGUMENT is itself a read-verb name. Proven on
   `origin/main`, executed into the census EXECUTED list: `git -C log push origin main`,
   `go -C env run main.go` (arbitrary CODE EXECUTION), `npm --prefix ls install` (postinstall CODE
