@@ -120,6 +120,10 @@ defmodule BarkparkWeb.Studio.SearchLiveTest do
     # Only a coarse pointer grows them; `.btn-sm` stays 28 px under a mouse.
     assert html =~
              "@media (pointer: coarse) { .search-live .search-row-action { min-width: 44px; min-height: 44px; } }"
+
+    # On a narrow row the button keeps its width, so a long label such as
+    # «Legg til et synonym» never touches its own border.
+    assert html =~ ".search-live .search-row-action { flex-shrink: 0; white-space: nowrap; }"
   end
 
   test "a document type named search still opens in the desk", ctx do

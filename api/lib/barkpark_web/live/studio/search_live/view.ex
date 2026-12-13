@@ -52,6 +52,7 @@ defmodule BarkparkWeb.Studio.SearchLive.View do
         style="max-width: 880px; margin: 32px auto; padding: 0 24px; font-family: var(--font);"
       >
         <style>
+          .search-live .search-row-action { flex-shrink: 0; white-space: nowrap; }
           @media (pointer: coarse) { .search-live .search-row-action { min-width: 44px; min-height: 44px; } }
         </style>
         <h1 class="h1" style="margin-bottom: 4px;">{gettext("Search")}</h1>
