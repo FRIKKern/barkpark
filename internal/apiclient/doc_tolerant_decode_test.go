@@ -29,9 +29,8 @@ import (
 // flattens EVERY unreserved content field to the envelope top level under its
 // own name, and expand.ex documents that a reference value is "either a plain
 // id string or a Sanity-style %{"_ref" => id} object" — same field, same
-// schema, two shapes. tooling/jarl-schema-backup/schema-ls-all.json captures a
-// live deployment whose `post` schema declares a reference field literally
-// named "author".
+// schema, two shapes. A live deployment's `post` schema declares a reference
+// field literally named "author".
 //
 // The tests below are a table over the reachable collision set with a CONTROL
 // arm: the control proves the instrument reports PRESENCE (a well-shaped doc

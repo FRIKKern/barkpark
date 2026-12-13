@@ -12,7 +12,7 @@
 //
 // WHY STRUCTURAL-ONLY:
 //   bp is ABSENT in CI, so the TASK signal (dead-task: junk + unscoped-open) is
-//   computed off the snapshot/empty fallback and is NOT reliable run-to-run. We
+//   empty there and is NOT reliable run-to-run. We
 //   therefore EXCLUDE dead-task from the regression check entirely. The structural
 //   findings — root source clutter, dead docs, removable tracked build-output,
 //   directory fan-out, yagni-orphans — are DETERMINISTIC from `git ls-files` + fs,
@@ -27,7 +27,7 @@
 import { readFileSync } from "node:fs";
 
 // ── STRUCTURAL finding kinds (deterministic; bp-independent) ─────────────────
-// dead-task is DELIBERATELY excluded — it depends on bp/snapshot, unreliable in CI.
+// dead-task is DELIBERATELY excluded — it depends on bp, absent in CI.
 const STRUCTURAL_KINDS = new Set(["root-clutter", "dead-doc", "dir-fanout", "yagni-orphan"]);
 
 // A tracked-artifact finding is structural ONLY when it is the build-output

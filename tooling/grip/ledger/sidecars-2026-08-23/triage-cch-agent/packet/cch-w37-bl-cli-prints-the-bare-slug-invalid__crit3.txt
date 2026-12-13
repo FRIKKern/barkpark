@@ -1,1 +1,0 @@
-`CC=clang go build ./... && go vet ./internal/cli/... && go test ./internal/cloudclient/... ./internal/cli/...` is green in a real checkout.

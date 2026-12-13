@@ -1,1 +1,0 @@
-The 269 never-started rows are re-parented to a successor epic, not bulk-cancelled, and the re-parenting is recorded
