@@ -20,6 +20,8 @@ name: architecture
 # renders waits as "expected" forever (D18). Measured over the 100 merges up to
 # 471fc43f7: 45 PR heads and 45 main pushes had no check, and 0 of the 110 that
 # had one were a false red (#36554 is the precedent study).
+# It goes live in branch protection only once a PR that touches no boundary
+# path has shown it green through the Decide job.
 #
 # THE SHAPE is the one barkdown-parity.yml, elixir.yml and cloud.yml use:
 #   changes            "Dispatch (Boundary paths)" — runs on every event and
