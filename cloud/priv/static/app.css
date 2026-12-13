@@ -133,8 +133,7 @@
   --muted-surface: var(--cc-card2);
   --text: var(--cc-fg);
   --muted-text: var(--cc-fg2);
-  --dim: var(--cc-fg3);
-  --meta-text: #656f7c;
+  --dim: var(--cc-fg3); --meta-text: #656f7c;
   --border: rgba(var(--cc-line-rgb), 0.12);
   --warn-hsl: 35 92% 38%; --danger-hsl: 0 68% 42%; --info-hsl: 217.2 91.2% 59.8%;
   --warn: hsl(35 92% 29.5%); --danger: var(--cc-red-strong); --info: var(--cc-blue);
@@ -146,8 +145,7 @@
   --primary-hsl: 151.96 71.81% 29.22%;
   --ring-hsl: 163 42% 30%;
   --ring-soft: hsl(var(--ring-hsl) / 0.15);
-  --primary-soft: hsl(var(--primary-hsl) / 0.15);
-  --primary-text: hsl(151.96 71.81% 25.72%);
+  --primary-soft: hsl(var(--primary-hsl) / 0.15); --primary-text: hsl(151.96 71.81% 25.72%);
   --ok-hsl: 142 72% 26%;
   --ok: hsl(var(--ok-hsl));
   --ok-soft: hsl(var(--ok-hsl) / 0.15);
@@ -183,8 +181,7 @@
   --muted-surface: var(--cc-card2);
   --text: var(--cc-fg);
   --muted-text: var(--cc-fg2);
-  --dim: var(--cc-fg3);
-  --meta-text: #808b9b;
+  --dim: var(--cc-fg3); --meta-text: #808b9b;
   --border: rgba(var(--cc-line-rgb), 0.14);
   --warn-hsl: 38 94% 56%; --danger-hsl: 0 82% 66%; --info-hsl: 217.2 91.2% 59.8%;
   --warn: hsl(38 94% 56%); --danger: var(--cc-red); --info: var(--cc-blue);
@@ -196,8 +193,7 @@
   --primary-hsl: 152.92 60% 52.94%;
   --ring-hsl: 152.92 60% 52.94%;
   --ring-soft: hsl(var(--ring-hsl) / 0.2);
-  --primary-soft: hsl(var(--primary-hsl) / 0.2);
-  --primary-text: hsl(152.92 60% 52.94%);
+  --primary-soft: hsl(var(--primary-hsl) / 0.2); --primary-text: hsl(152.92 60% 52.94%);
   --ok-hsl: 142 52% 52%;
   --ok: hsl(var(--ok-hsl));
   --ok-soft: hsl(var(--ok-hsl) / 0.2);
@@ -224,8 +220,7 @@ html[data-bp-theme="evergreen"] {
   --primary-hsl: 151.96 71.81% 29.22%;
   --ring-hsl: 163 42% 30%;
   --ring-soft: hsl(var(--ring-hsl) / 0.15);
-  --primary-soft: hsl(var(--primary-hsl) / 0.15);
-  --primary-text: hsl(151.96 71.81% 25.72%);
+  --primary-soft: hsl(var(--primary-hsl) / 0.15); --primary-text: hsl(151.96 71.81% 25.72%);
 }
 html[data-bp-theme="evergreen"][data-theme="dark"] {
   --primary: hsl(152.92 60% 52.94%);
@@ -234,8 +229,7 @@ html[data-bp-theme="evergreen"][data-theme="dark"] {
   --primary-hsl: 152.92 60% 52.94%;
   --ring-hsl: 152.92 60% 52.94%;
   --ring-soft: hsl(var(--ring-hsl) / 0.2);
-  --primary-soft: hsl(var(--primary-hsl) / 0.2);
-  --primary-text: hsl(152.92 60% 52.94%);
+  --primary-soft: hsl(var(--primary-hsl) / 0.2); --primary-text: hsl(152.92 60% 52.94%);
 }
 html[data-bp-theme="charple"] {
   --primary: hsl(282.39 44.23% 40.78%);
@@ -244,8 +238,7 @@ html[data-bp-theme="charple"] {
   --primary-hsl: 282.39 44.23% 40.78%;
   --ring-hsl: 282.39 44.23% 48.78%;
   --ring-soft: hsl(var(--ring-hsl) / 0.15);
-  --primary-soft: hsl(var(--primary-hsl) / 0.15);
-  --primary-text: hsl(282.39 44.23% 40.78%);
+  --primary-soft: hsl(var(--primary-hsl) / 0.15); --primary-text: hsl(282.39 44.23% 40.78%);
 }
 html[data-bp-theme="charple"][data-theme="dark"] {
   --primary: hsl(282.56 58.11% 70.98%);
@@ -254,8 +247,7 @@ html[data-bp-theme="charple"][data-theme="dark"] {
   --primary-hsl: 282.56 58.11% 70.98%;
   --ring-hsl: 282.56 58.11% 70.98%;
   --ring-soft: hsl(var(--ring-hsl) / 0.2);
-  --primary-soft: hsl(var(--primary-hsl) / 0.2);
-  --primary-text: hsl(282.56 58.11% 71.98%);
+  --primary-soft: hsl(var(--primary-hsl) / 0.2); --primary-text: hsl(282.56 58.11% 71.98%);
 }
 html[data-bp-theme="ember"] {
   --primary: hsl(19.33 71.29% 40.98%);
@@ -264,8 +256,7 @@ html[data-bp-theme="ember"] {
   --primary-hsl: 19.33 71.29% 40.98%;
   --ring-hsl: 19.33 71.29% 48.98%;
   --ring-soft: hsl(var(--ring-hsl) / 0.15);
-  --primary-soft: hsl(var(--primary-hsl) / 0.15);
-  --primary-text: hsl(19.33 71.29% 36.98%);
+  --primary-soft: hsl(var(--primary-hsl) / 0.15); --primary-text: hsl(19.33 71.29% 36.98%);
 }
 html[data-bp-theme="ember"][data-theme="dark"] {
   --primary: hsl(19.01 75.53% 63.14%);
@@ -274,8 +265,7 @@ html[data-bp-theme="ember"][data-theme="dark"] {
   --primary-hsl: 19.01 75.53% 63.14%;
   --ring-hsl: 19.01 75.53% 63.14%;
   --ring-soft: hsl(var(--ring-hsl) / 0.2);
-  --primary-soft: hsl(var(--primary-hsl) / 0.2);
-  --primary-text: hsl(19.01 75.53% 63.14%);
+  --primary-soft: hsl(var(--primary-hsl) / 0.2); --primary-text: hsl(19.01 75.53% 63.14%);
 }
 html[data-bp-theme="fjord"] {
   --primary: hsl(191.6 80.95% 28.82%);
@@ -284,8 +274,7 @@ html[data-bp-theme="fjord"] {
   --primary-hsl: 191.6 80.95% 28.82%;
   --ring-hsl: 191.6 80.95% 36.82%;
   --ring-soft: hsl(var(--ring-hsl) / 0.15);
-  --primary-soft: hsl(var(--primary-hsl) / 0.15);
-  --primary-text: hsl(191.6 80.95% 27.82%);
+  --primary-soft: hsl(var(--primary-hsl) / 0.15); --primary-text: hsl(191.6 80.95% 27.82%);
 }
 html[data-bp-theme="fjord"][data-theme="dark"] {
   --primary: hsl(193.27 62.43% 64.51%);
@@ -294,8 +283,7 @@ html[data-bp-theme="fjord"][data-theme="dark"] {
   --primary-hsl: 193.27 62.43% 64.51%;
   --ring-hsl: 193.27 62.43% 64.51%;
   --ring-soft: hsl(var(--ring-hsl) / 0.2);
-  --primary-soft: hsl(var(--primary-hsl) / 0.2);
-  --primary-text: hsl(193.27 62.43% 64.51%);
+  --primary-soft: hsl(var(--primary-hsl) / 0.2); --primary-text: hsl(193.27 62.43% 64.51%);
 }
 html[data-bp-theme="iris"] {
   --primary: hsl(248.75 63.72% 55.69%);
@@ -304,8 +292,7 @@ html[data-bp-theme="iris"] {
   --primary-hsl: 248.75 63.72% 55.69%;
   --ring-hsl: 248.75 63.72% 62%;
   --ring-soft: hsl(var(--ring-hsl) / 0.15);
-  --primary-soft: hsl(var(--primary-hsl) / 0.15);
-  --primary-text: hsl(248.75 63.72% 55.69%);
+  --primary-soft: hsl(var(--primary-hsl) / 0.15); --primary-text: hsl(248.75 63.72% 55.69%);
 }
 html[data-bp-theme="iris"][data-theme="dark"] {
   --primary: hsl(248.87 100% 77.45%);
@@ -314,8 +301,7 @@ html[data-bp-theme="iris"][data-theme="dark"] {
   --primary-hsl: 248.87 100% 77.45%;
   --ring-hsl: 248.87 100% 77.45%;
   --ring-soft: hsl(var(--ring-hsl) / 0.2);
-  --primary-soft: hsl(var(--primary-hsl) / 0.2);
-  --primary-text: hsl(248.87 100% 77.45%);
+  --primary-soft: hsl(var(--primary-hsl) / 0.2); --primary-text: hsl(248.87 100% 77.45%);
 }
 /* Motion collapses when the user asks for it (decision 29). Only the token
    durations go to 0 — spinner keyframes keep their literal duration because

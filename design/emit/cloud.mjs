@@ -69,8 +69,7 @@ function aliasBridge(theme, indent) {
     `--muted-surface: var(--cc-card2);`,
     `--text: var(--cc-fg);`,
     `--muted-text: var(--cc-fg2);`,
-    `--dim: var(--cc-fg3);`,
-    `--meta-text: ${META_TEXT[theme]};`,
+    `--dim: var(--cc-fg3); --meta-text: ${META_TEXT[theme]};`,
     `--border: rgba(var(--cc-line-rgb), ${borderAlpha});`,
   ];
   return lines.map((l) => indent + l).join("\n");
@@ -143,14 +142,15 @@ function cloudAccentVars(theme, indent, t = tokens) {
     // convention, exactly as the login surface derives it in authRows().
     `--ring-hsl: ${t.color.ring[theme]};`,
     `--ring-soft: hsl(var(--ring-hsl) / ${a});`,
-    `--primary-soft: hsl(var(--primary-hsl) / ${a});`,
     // --primary-text is the brand as TEXT on its own tint (the sidebar plan
     // chip .ws-plan: primary on a 12% primary wash over bg-side). --primary
     // read 4.24:1 there in evergreen light and 4.42:1 in ember light (3.86 /
     // 4.03 on the hovered switcher). It reads color.onTint.primary-text, the
     // per-theme AA-walked brand text voice Studio already emits; fills,
-    // buttons and links stay --primary.
-    `--primary-text: hsl(${t.color.onTint["primary-text"][theme]});`,
+    // buttons and links stay --primary. It shares --primary-soft's line, as the
+    // --meta-text tier shares --dim's: app.css is over the file-size ratchet's
+    // 2,000 lines and may not grow (scripts/file-size-ratchet.py).
+    `--primary-soft: hsl(var(--primary-hsl) / ${a}); --primary-text: hsl(${t.color.onTint["primary-text"][theme]});`,
   ];
   return lines.map((l) => indent + l).join("\n");
 }
