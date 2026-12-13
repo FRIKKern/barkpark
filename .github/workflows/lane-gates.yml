@@ -1048,7 +1048,7 @@ jobs:
           node design/barkui-scheme-runtime.test.mjs
           # stw-backlog-theme-matrix c0: the RUNTIME half of the same matrix. The
           # CSS gates above prove every theme is EMITTED; this one proves every
-          # supported search template stamps one documented data-bp-theme default
+          # documented search template stamps one documented data-bp-theme default
           # and reacts to bp:themechange. It caught a real divergence: the Astro
           # edition's graph pane pinned `theme: 'dark'` with no listener at all
           # while the byte-identical renderer flipped correctly in the Next
@@ -2842,7 +2842,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - name: Install and assert Caddy
-        # From the OFFICIAL Caddy repo, never Ubuntu's — universe ships 2.6.2,
+        # From the Caddy project's own repo, never Ubuntu's — universe ships 2.6.2,
         # which predates Caddy's heredoc syntax (>= 2.7). The maintenance block
         # in instance-deploy.sh uses a heredoc (`body <<BARKPARK_MAINTENANCE`),
         # so a 2.6 `caddy validate` REJECTS it — and arm_caddy_maintenance then
@@ -2854,9 +2854,9 @@ jobs:
         # THROUGH THE SAME INSTALLER EVERY BOX USES (task-16e58856f0182596):
         # install_caddy_pkg, cut from deploy.sh between its BEGIN/END
         # markers, with the bp_apt_get block it calls (task-aa4ef6ce7298ef70)
-        # cut beside it. Official apt repo first; when that repo is unusable (since
+        # cut beside it. The Caddy project's apt repo first; when that repo is unusable (since
         # 2026-10-01 cloudsmith signs it with EXPIRED subkey 531A6B20FA058A70,
-        # caddyserver/caddy issue 8095) the pinned, sha512-verified official release
+        # caddyserver/caddy issue 8095) the pinned, sha512-verified Caddy project release
         # .deb. So this job exercises the production install path, not a copy.
         run: |
           set -eu
