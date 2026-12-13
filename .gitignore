@@ -155,3 +155,6 @@ api/priv/static/assets/*.css.br
 # it in a finally block; this covers a run killed between the write and the cleanup.
 __lineref_selftest_probe_*.ex
 .pr-comment.md
+
+# Python bytecode caches
+__pycache__/
