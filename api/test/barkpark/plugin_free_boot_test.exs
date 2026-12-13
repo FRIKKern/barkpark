@@ -101,6 +101,7 @@ defmodule Barkpark.PluginFreeBootTest do
     {"Barkpark.Plugins.Sheets", "lib/barkpark_web/live/studio/sheet_grid/geometry.ex"},
     {"Barkpark.Plugins.Sheets", "lib/barkpark_web/live/studio/sheet_grid/grid_data.ex"},
     {"Barkpark.Plugins.Sheets", "lib/barkpark_web/live/studio/sheet_grid/ops.ex"},
+    {"Barkpark.Plugins.Sheets", "lib/barkpark_web/live/studio/sheet_grid/tab_actions.ex"},
     # The sheet header's Publish and Delete (task-64d23dae8eed88e7) flush or
     # discard the live Sheets.Session before the lifecycle write.
     {"Barkpark.Plugins.Sheets", "lib/barkpark_web/live/studio/studio_live/handlers/delete.ex"},
@@ -740,6 +741,21 @@ defmodule Barkpark.PluginFreeBootTest do
 
       assert "graph" in noun_names,
              "expected the core `graph` noun in the read-tier manifest under :plugins []"
+    end
+
+    test "no plugin sweeps blobs: the release blob sweep is a no-op under :plugins []" do
+      # #36382 — `Release.sweep_plugin_blobs/1` reaches the Barkifact sweep
+      # only through `blob_sweeper/0`; with every plugin off it runs no sweep,
+      # deletes nothing and says so.
+      assert Barkpark.Plugins.Registry.collect_blob_sweepers() == []
+
+      out =
+        ExUnit.CaptureIO.capture_io(fn ->
+          send(self(), Barkpark.Release.sweep_plugin_blobs(boot: fn -> :ok end, apply: true))
+        end)
+
+      assert_received []
+      assert out =~ "no enabled plugin sweeps blobs"
     end
 
     # ── Authoring-excellence publish wall under :plugins [] (charter D12) ─────

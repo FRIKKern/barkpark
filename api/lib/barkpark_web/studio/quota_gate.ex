@@ -31,7 +31,7 @@ defmodule BarkparkWeb.Studio.QuotaGate do
 
   # Events that add a document row. A desk comment is one: a `studioComment`
   # document, which `/v1/data/mutate` refuses a full workspace (402).
-  @creates ~w(new-document duplicate-doc desk-comment-post)
+  @creates ~w(new-document duplicate-doc desk-comment-post desk-comment-reply)
 
   # Studio writes that touch no workspace document: tenancy rows, the user's
   # own profile, and taking access away.

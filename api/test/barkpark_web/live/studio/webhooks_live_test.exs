@@ -157,6 +157,7 @@ defmodule BarkparkWeb.Studio.WebhooksLiveTest do
     assert same == hook.secret
 
     view |> element("button", "New secret") |> render_click()
+    assert_touch_confirm(view, "rotate")
     html = view |> element("button", "Yes, make a new secret") |> render_click()
     [secret] = Regex.run(~r/whsec_[A-Za-z0-9_-]+/, html)
     assert {:ok, %{secret: ^secret}} = Webhooks.get_webhook(hook.id)
@@ -164,6 +165,7 @@ defmodule BarkparkWeb.Studio.WebhooksLiveTest do
 
     view |> element("#webhook-#{hook.id} button", "Delete") |> render_click()
     assert view |> element("[data-test-id=webhook-confirm-delete]") |> render() =~ "Delete this"
+    assert_touch_confirm(view, "delete")
     view |> element("button", "Yes, delete") |> render_click()
 
     assert {:error, :not_found} = Webhooks.get_webhook(hook.id)
@@ -181,6 +183,15 @@ defmodule BarkparkWeb.Studio.WebhooksLiveTest do
              view |> element("button", "Send test") |> render_click()
 
     refute_received {:webhook_post, _, _, _}
+  end
+
+  # Touch: the confirm's buttons are 44 px on a coarse pointer, as every
+  # other server-side confirm (`BarkparkWeb.Components.TouchConfirm`).
+  defp assert_touch_confirm(view, action) do
+    assert has_element?(view, ~s|[data-test-id="webhook-confirm-#{action}"].bp-touch-confirm|)
+
+    assert view |> element(~s|[data-test-id="webhook-confirm-#{action}"]|) |> render() =~
+             ~r/@media \(pointer: coarse\) \{ \.bp-touch-confirm button \{ min-width: 44px; min-height: 44px; \} \}/
   end
 
   defp path(ws), do: "/w/#{ws.slug}/p/default/d/#{@dataset}/studio/_webhooks"

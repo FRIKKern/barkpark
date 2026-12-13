@@ -202,6 +202,7 @@ defmodule BarkparkWeb.Studio.StudioLive.PostIdentity do
       unpublish_refs: [],
       show_history: false,
       revisions: [],
+      desk_comment_delete: nil,
       history_confirm: nil
     )
   end
