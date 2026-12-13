@@ -1,7 +1,9 @@
 # Core → plugin edges allowed today (plugin test 3, decision 0020).
 # Checked by test/barkpark/core_boundary_test.exs; who owns a file is the rule in
 # test/support/core_boundary.ex. Measured at origin/main f87f84a62 (2026-12-11), then
-# pruned by the cuts of steps 2.2a-2.2c (2026-12-12).
+# pruned by the cuts of steps 2.2a-2.2c (2026-12-12). The sheet_grid/tab_actions.ex
+# row is not a new edge: #36801 moved a CondFormat.valid_bg?/1 call out of
+# sheet_grid.ex into that new file (2026-12-13).
 #
 # THIS LIST MAY ONLY SHRINK. A row not here fails the check; a row here that is
 # no longer found fails too, so delete it in the change that cuts the edge.
@@ -39,6 +41,7 @@ xref	sheets	lib/barkpark_web/live/studio/sheet_grid/filter.ex
 xref	sheets	lib/barkpark_web/live/studio/sheet_grid/geometry.ex
 xref	sheets	lib/barkpark_web/live/studio/sheet_grid/grid_data.ex
 xref	sheets	lib/barkpark_web/live/studio/sheet_grid/ops.ex
+xref	sheets	lib/barkpark_web/live/studio/sheet_grid/tab_actions.ex
 xref	sheets	lib/barkpark_web/live/studio/studio_live/handlers/delete.ex
 xref	sheets	lib/barkpark_web/live/studio/studio_live/handlers/doc.ex
 xref	sheets	lib/barkpark_web/live/studio/studio_live/handlers/history.ex
