@@ -106,17 +106,39 @@ LITERALS += [
     ("compose-gate", "Self-host guide, timed (README to admin token)", "run",
      "bash scripts/self-host-guide-timed.sh --ci\n", "bash scripts/self-host-guide-timed.sh --ci --keep-stack\n"),
 ]
+# AFTER THE FOLD (plan v2 step 2.5, #36733): the clean-profile check (s8).
+# Chained on CA06's literals above: each one starts from the text they leave.
+LITERALS += [
+    ("compose-gate", None, "run",
+     "scripts/studio-guide-screenshot(\\.test)?\\.mjs|\\.github/workflows/lane-gates\\.yml)$|",
+     "scripts/studio-guide-screenshot(\\.test)?\\.mjs|scripts/clean-profile-schemas\\.(sh|py)|\\.github/workflows/lane-gates\\.yml)$|"),
+    ("compose-gate", None, "run", "# of leaving its own change to main.\nif printf",
+     "# of leaving its own change to main.\n#\n"
+     "# `scripts/clean-profile-schemas.(sh|py)` (2026-12-13, plan v2 step\n"
+     "# 2.5) is the script s8 below runs, and the Python it calls. Same\n"
+     "# rule: in the subject AND in IMAGE_SURFACE_ERE, so a PR that edits\n"
+     "# only them boots the clean box and runs s8. Its test harness\n"
+     "# (clean-profile-schemas.test.sh) is a shell-harness leg, not here.\nif printf"),
+]
 # (host job, step name, env key, old, new): applied to the parsed env value.
 ENV_LITERALS = [
     ("compose-gate", "Decide (main-red breaker — inherited reds are neutral, own reds fail)", "STEP_NAMES",
      '"s6": "Operator list (fresh Solo box, open operator route groups must be 0)"}',
      '"s6": "Operator list (fresh Solo box, open operator route groups must be 0)", '
      '"s7": "Studio screenshot after the guide (first page, 1440 wide)"}'),
+    # plan v2 step 2.5 (#36733), chained on the s7 entry above
+    ("compose-gate", "Decide (main-red breaker — inherited reds are neutral, own reds fail)", "STEP_NAMES",
+     '"s7": "Studio screenshot after the guide (first page, 1440 wide)"}',
+     '"s7": "Studio screenshot after the guide (first page, 1440 wide)", '
+     '"s8": "Clean profile registers only the schemas SETUP.md lists"}'),
 ]
 POST_FOLD_STEPS = {
-    "compose-gate": ("s5", ["Setup Node (Studio screenshot)",
-                            "Studio screenshot after the guide (first page, 1440 wide)",
-                            "Upload the Studio screenshot"]),
+    "compose-gate": [
+        ("s5", ["Setup Node (Studio screenshot)",
+                "Studio screenshot after the guide (first page, 1440 wide)",
+                "Upload the Studio screenshot"]),                        # CA06, #36732
+        ("s6", ["Clean profile registers only the schemas SETUP.md lists"]),  # plan v2 2.5, #36733
+    ],
 }
 # Go's dispatcher (`sets`) is rewritten (list source + push arm). Pinned both
 # ends by sha256 so dropping a sentinel or a fail-closed arm reds (REVIEW-v2 6a);
@@ -189,18 +211,21 @@ def step_label(i, s):
 def strip_post_fold(where, new_steps, job):
     if job not in POST_FOLD_STEPS:
         return new_steps
-    after, names = POST_FOLD_STEPS[job]
-    ids = [s.get("id") for s in new_steps]
-    if after not in ids:
-        fail("%s: post-fold steps want to follow id %r, which is gone" % (where, after))
-        return new_steps
-    i = ids.index(after) + 1
-    got = [s.get("name") for s in new_steps[i:i + len(names)]]
-    if got != names:
-        fail("%s: post-fold steps after %r are %r, want %r" % (where, after, got, names))
-        return new_steps
-    note("%s: %d post-fold step(s) after %r (CA06): %s" % (where, len(names), after, ", ".join(names)))
-    return new_steps[:i] + new_steps[i + len(names):]
+    # Groups are stripped in list order; a group that is not exactly where it
+    # is pinned leaves the steps in place, so the step count reds as well.
+    for after, names in POST_FOLD_STEPS[job]:
+        ids = [s.get("id") for s in new_steps]
+        if after not in ids:
+            fail("%s: post-fold steps want to follow id %r, which is gone" % (where, after))
+            return new_steps
+        i = ids.index(after) + 1
+        got = [s.get("name") for s in new_steps[i:i + len(names)]]
+        if got != names:
+            fail("%s: post-fold steps after %r are %r, want %r" % (where, after, got, names))
+            return new_steps
+        note("%s: %d post-fold step(s) after %r: %s" % (where, len(names), after, ", ".join(names)))
+        new_steps = new_steps[:i] + new_steps[i + len(names):]
+    return new_steps
 
 
 def cmp_steps(where, old_steps, new_steps, job, allow=True):

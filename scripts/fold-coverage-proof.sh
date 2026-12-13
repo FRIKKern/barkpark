@@ -179,6 +179,11 @@ mutant "the cron reporter names another part" 's = s.replace("needs.scan.result 
 mutant "the cron reporter reads bare failure()" 's = s.replace("if: ${{ !cancelled() && github.ref == '"'"'refs/heads/main'"'"' && (needs.changes", "if: ${{ failure() && github.ref == '"'"'refs/heads/main'"'"' && (needs.changes", 1)' "$P"
 mutant "a CA06 post-fold step renamed" 's = s.replace("      - name: Upload the Studio screenshot\n", "      - name: Upload the Studio screenshots\n", 1)' "$H"
 mutant "a CA06 literal drifts (s5 gains another flag)" 's = s.replace("self-host-guide-timed.sh --ci --keep-stack\n", "self-host-guide-timed.sh --ci --keep-stack --no-timer\n", 1)' "$H"
+# plan v2 2.5 (#36733): the s8 group, its STEP_NAMES entry and its subject literal.
+mutant "a 2.5 post-fold step renamed" 's = s.replace("      - name: Clean profile registers only the schemas SETUP.md lists\n", "      - name: Clean profile registers only the schemas SETUP.md list\n", 1)' "$H"
+mutant "a 2.5 step added after s8" 's = s.replace("          bash scripts/clean-profile-schemas.sh --ci\n", "          bash scripts/clean-profile-schemas.sh --ci\n      - name: Extra after the clean profile\n        run: echo x\n", 1)' "$H"
+mutant "STEP_NAMES drops s8" 's = s.replace(", \\\"s8\\\": \\\"Clean profile registers only the schemas SETUP.md lists\\\"}", "}", 1)' "$H"
+mutant "the 2.5 subject literal widens" 's = s.replace("scripts/clean-profile-schemas\\.(sh|py)|", "scripts/clean-profile-schemas\\.(sh|py|rb)|", 1)' "$H"
 mutant "an empty host" 's = "name: lane-gates\non:\n  push:\njobs: {}\n"' "$H"
 
 E=.github/workflows/elixir.yml

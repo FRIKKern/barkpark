@@ -75,6 +75,13 @@ check "scripts/studio-guide-screenshot.mjs triggers"     true  "$(dispatch 'scri
 check "scripts/studio-guide-screenshot.test.mjs triggers" true "$(dispatch 'scripts/studio-guide-screenshot.test.mjs')"
 check "scripts/studio-guide-screenshot-old.mjs does NOT" false "$(dispatch 'scripts/studio-guide-screenshot-old.mjs')"
 check "x/scripts/self-host-guide-timed.sh does NOT (anchored)" false "$(dispatch 'x/scripts/self-host-guide-timed.sh')"
+# s8 runs clean-profile-schemas.sh, which calls the .py (plan v2 step 2.5).
+# Its test harness is a shell-harness leg, not this gate's subject.
+check "scripts/clean-profile-schemas.sh triggers"        true  "$(dispatch 'scripts/clean-profile-schemas.sh')"
+check "scripts/clean-profile-schemas.py triggers"        true  "$(dispatch 'scripts/clean-profile-schemas.py')"
+check "scripts/clean-profile-schemas.test.sh does NOT"   false "$(dispatch 'scripts/clean-profile-schemas.test.sh')"
+check "scripts/clean-profile-schemas.shx does NOT"       false "$(dispatch 'scripts/clean-profile-schemas.shx')"
+check "x/scripts/clean-profile-schemas.sh does NOT (anchored)" false "$(dispatch 'x/scripts/clean-profile-schemas.sh')"
 
 echo ""
 echo "== 2. the cloud root — THE DEFECT. Every one of these is a file the =="
@@ -132,6 +139,10 @@ check "PR: the workflow itself builds the image"     true  "$(pr_dispatch '.gith
 check "PR: scripts/self-host-guide-timed.sh builds the image"        true "$(pr_dispatch 'scripts/self-host-guide-timed.sh')"
 check "PR: scripts/studio-guide-screenshot.mjs builds the image"     true "$(pr_dispatch 'scripts/studio-guide-screenshot.mjs')"
 check "PR: scripts/studio-guide-screenshot.test.mjs builds the image" true "$(pr_dispatch 'scripts/studio-guide-screenshot.test.mjs')"
+# s8 runs these (plan v2 step 2.5): a PR that edits only them boots the clean box.
+check "PR: scripts/clean-profile-schemas.sh builds the image"      true "$(pr_dispatch 'scripts/clean-profile-schemas.sh')"
+check "PR: scripts/clean-profile-schemas.py builds the image"      true "$(pr_dispatch 'scripts/clean-profile-schemas.py')"
+check "PR: scripts/clean-profile-schemas.test.sh does NOT"         false "$(pr_dispatch 'scripts/clean-profile-schemas.test.sh')"
 check "PR: api/lib/barkpark/accounts.ex does NOT"    false "$(pr_dispatch 'api/lib/barkpark/accounts.ex')"
 check "PR: cloud/lib/barkpark_cloud/github.ex does NOT" false "$(pr_dispatch 'cloud/lib/barkpark_cloud/github.ex')"
 check "PR: x/api/Dockerfile does NOT (anchored)"     false "$(pr_dispatch 'x/api/Dockerfile')"
