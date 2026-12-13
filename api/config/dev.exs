@@ -1,11 +1,19 @@
 import Config
 
-# Configure your database
+# Configure your database. BARKPARK_DEV_DATABASE names another dev database
+# (`bp setup --target local --db-name <n>` sets it). It is read here as well as
+# in runtime.exs because `mix ecto.drop` and `mix ecto.create` may run without
+# loading runtime config, and a drop that misses the override would hit
+# barkpark_dev.
 config :barkpark, Barkpark.Repo,
   username: "postgres",
   password: "postgres",
   hostname: "localhost",
-  database: "barkpark_dev",
+  database:
+    (case System.get_env("BARKPARK_DEV_DATABASE") do
+       name when name in [nil, ""] -> "barkpark_dev"
+       name -> name
+     end),
   stacktrace: true,
   show_sensitive_data_on_connection_error: true,
   pool_size: 10

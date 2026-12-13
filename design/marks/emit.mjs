@@ -47,7 +47,7 @@ export function hsl(s, name = 'colour') {
   parseHexRgb(hex, name)
   return hex
 }
-const neutral = JSON.parse(readFileSync(join(here, '..', 'barkui-skins', 'neutral.json'), 'utf8')).modes
+const neutral = JSON.parse(readFileSync(join(here, '..', 'themes', 'neutral.json'), 'utf8')).modes
 export const INK = { light: hsl(neutral.light.ink, 'INK.light'), dark: hsl(neutral.dark.ink, 'INK.dark') }
 export const GROUND = { light: hsl(neutral.light.bg, 'GROUND.light'), dark: hsl(neutral.dark.bg, 'GROUND.dark') }
 export function validateColors(colors = {

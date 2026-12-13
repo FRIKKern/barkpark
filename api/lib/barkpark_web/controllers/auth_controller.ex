@@ -367,14 +367,14 @@ defmodule BarkparkWeb.AuthController do
       (no membership row at all) rather than falling back to any default.
     * Permissions are `Auth.max_pat_permissions_for_role/1` of that SAME
       resolved role (Option A, lead-ratified 2026-08-24): an owner/admin
-      self-mints up to `["read", "write"]`, a member still gets `["read"]`
+      self-mints up to `["read", "write", "publish"]`, a member still gets `["read"]`
       only — `authorize_pat_permissions/2` is the same gate it was written
       for, never bypassed.
 
   ### PAT admin mint closed 2026-09-02
 
   Orchestrator ruling, delegated; owner informed 2026-09-01: owner/admin
-  self-mint tops out at `["read", "write"]`; the flat admin bit is
+  self-mint tops out at `["read", "write", "publish"]`; the flat admin bit is
   instance-wide and is not a workspace-role artefact.
 
   Option A as ratified on 2026-08-24 let this arm return

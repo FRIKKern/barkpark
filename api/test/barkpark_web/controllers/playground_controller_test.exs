@@ -73,7 +73,7 @@ defmodule BarkparkWeb.PlaygroundControllerTest do
       # ── The minted token is workspace-scoped and NON-admin ──────────────
       assert {:ok, minted} = Auth.verify_token(body["token"])
       assert minted.workspace_id == ws.id, "token must be bound to the playground workspace"
-      assert minted.permissions == ["read", "write"]
+      assert minted.permissions == ["read", "write", "publish"]
       refute "admin" in minted.permissions, "playground token must NOT be an admin token"
 
       # …and it holds a real membership in the workspace — as a member, not owner.

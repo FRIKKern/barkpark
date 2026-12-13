@@ -75,15 +75,67 @@ defmodule Barkpark.PortableDoc.GoldenPackTest do
 
     gettext = Path.join(@api, "priv/gettext")
 
-    assert stamp["gettext_sha256"] ==
-             gettext
-             |> Path.join("**/*.po")
-             |> Path.wildcard()
-             |> Enum.map(&Path.relative_to(&1, gettext))
-             |> tree_sha256(gettext)
+    catalogues =
+      gettext
+      |> Path.join("*/LC_MESSAGES/portable_doc.po")
+      |> Path.wildcard()
+      |> Enum.map(&Path.relative_to(&1, gettext))
+
+    assert Enum.sort(catalogues) ==
+             Enum.sort(
+               for l <- Barkpark.Tenancy.known_locales(),
+                   do: "#{String.replace(l, "-", "_")}/LC_MESSAGES/portable_doc.po"
+             )
+
+    assert stamp["gettext_sha256"] == tree_sha256(catalogues, gettext)
 
     assert stamp["inputs"] == @inputs
     assert stamp["inputs_sha256"] == tree_sha256(@inputs, @api)
+  end
+
+  # #36632: the stamp reads the `portable_doc` domain only, so a Studio string
+  # cannot make the six conformance reports stale. Both directions run on a copy
+  # of the real catalogues.
+  describe "gettext_sha256 reads the portable_doc domain only" do
+    setup do
+      root = Path.join(System.tmp_dir!(), "pd-stamp-#{System.unique_integer([:positive])}")
+      File.cp_r!(Path.join(@api, "priv/gettext"), root)
+      on_exit(fn -> File.rm_rf!(root) end)
+      %{root: root, before: Pack.stamp(%{}, root)}
+    end
+
+    test "a new default-domain msgid leaves the stamp unchanged", %{root: root, before: before} do
+      for path <- [
+            "default.pot",
+            "en/LC_MESSAGES/default.po",
+            "nb_NO/LC_MESSAGES/default.po",
+            "nb_NO/LC_MESSAGES/errors.po"
+          ] do
+        File.write!(Path.join(root, path), ~s(\nmsgid "A Studio-only string"\nmsgstr ""\n), [
+          :append
+        ])
+      end
+
+      assert Pack.stamp(%{}, root) == before
+    end
+
+    test "a portable_doc msgid change changes the stamp", %{root: root, before: before} do
+      po = Path.join(root, "nb_NO/LC_MESSAGES/portable_doc.po")
+      text = File.read!(po)
+      assert text =~ ~s(msgid "Total"\n)
+      File.write!(po, String.replace(text, ~s(msgid "Total"\n), ~s(msgid "Sum"\n)))
+
+      after_stamp = Pack.stamp(%{}, root)
+      assert after_stamp["gettext_sha256"] != before["gettext_sha256"]
+      assert Map.delete(after_stamp, "gettext_sha256") == Map.delete(before, "gettext_sha256")
+    end
+
+    test "a tree with no portable_doc catalogue raises instead of hashing nothing" do
+      root = Path.join(System.tmp_dir!(), "pd-stamp-empty-#{System.unique_integer([:positive])}")
+      File.mkdir_p!(Path.join(root, "en/LC_MESSAGES"))
+      on_exit(fn -> File.rm_rf!(root) end)
+      assert_raise RuntimeError, ~r/no portable_doc\.po/, fn -> Pack.gettext_sha256(root) end
+    end
   end
 
   test "the stamp hashes every pack file", %{fresh: f} do

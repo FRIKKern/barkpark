@@ -26,7 +26,7 @@ const argv = process.argv.slice(2);
 // Resolve the target through the shared chain (flags > BARKPARK_* env >
 // barkpark.json > localhost). DEFAULT to the isolated `codebase` dataset —
 // NEVER production. A bare push used to leak per-file code papers into prod; the
-// separation is a hard requirement (graph-view.mjs + tasks.mjs default the same).
+// separation is a hard requirement (graph-view.mjs defaults the same).
 const ENV = await resolveEnv(argv, { dataset: "codebase", datasetKey: "codebase" });
 const HOST = ENV.host, DATASET = ENV.dataset, ROOT = ENV.root;
 const LIMIT = +flag(argv, "--limit", "0");

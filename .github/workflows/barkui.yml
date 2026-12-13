@@ -126,10 +126,8 @@ jobs:
     strategy:
       # One red group must not cancel the others: the closing check names every red group.
       fail-fast: false
-      # At most 4 groups hold a hosted runner at once (gh-36565). A full run
-      # fans out to 10-14 groups. On 2026-12-11's runs, packing every group into
-      # 4 slots added about 2 minutes to the one run that had more than 4.
-      max-parallel: 4
+      # Give the other workflows room while every selected group still runs.
+      max-parallel: ${{ github.event_name == 'pull_request' && 1 || 2 }}
       matrix:
         include: ${{ fromJSON(needs.barkui-plan.outputs.groups) }}
     defaults:
@@ -192,6 +190,12 @@ jobs:
           if-no-files-found: ignore
           retention-days: 3
 
+  # The seven selftest jobs run in two lanes, not side by side, so a BarkUI run holds at most
+  # 2 + (1 on a PR, 2 on main) of barkpark's 10 hosted Linux runners, not 8 or 9.
+  # Lane 1: views, captures, rest. Lane 2: surfaces, layers, states, open. Each lane is about
+  # 11 minutes of measured run time (run 48961645097), about as long as one check group.
+  # `!cancelled()` lets a job run after a red one in its lane, so every job still runs and
+  # reports; the closing check reads each job's own result, as before.
   barkui-selftest:
     name: "BarkUI selftest, views"
     needs: barkui-plan
@@ -259,8 +263,8 @@ jobs:
 
   barkui-selftest-rest:
     name: "BarkUI selftest, presses, states and refusals"
-    needs: barkui-plan
-    if: needs.barkui-plan.outputs.run == 'true'
+    needs: [barkui-plan, barkui-selftest-captures]
+    if: needs.barkui-plan.outputs.run == 'true' && !cancelled()
     runs-on: ubuntu-latest
     timeout-minutes: 25
     defaults:
@@ -324,8 +328,8 @@ jobs:
 
   barkui-selftest-layers:
     name: "BarkUI selftest, top layer and direct readings"
-    needs: barkui-plan
-    if: needs.barkui-plan.outputs.run == 'true'
+    needs: [barkui-plan, barkui-selftest-surfaces]
+    if: needs.barkui-plan.outputs.run == 'true' && !cancelled()
     runs-on: ubuntu-latest
     timeout-minutes: 25
     defaults:
@@ -453,8 +457,8 @@ jobs:
 
   barkui-selftest-states:
     name: "BarkUI selftest, states with their own sheet or part"
-    needs: barkui-plan
-    if: needs.barkui-plan.outputs.run == 'true'
+    needs: [barkui-plan, barkui-selftest-layers]
+    if: needs.barkui-plan.outputs.run == 'true' && !cancelled()
     runs-on: ubuntu-latest
     timeout-minutes: 25
     defaults:
@@ -518,8 +522,8 @@ jobs:
 
   barkui-selftest-open:
     name: "BarkUI selftest, named boxes read open"
-    needs: barkui-plan
-    if: needs.barkui-plan.outputs.run == 'true'
+    needs: [barkui-plan, barkui-selftest-states]
+    if: needs.barkui-plan.outputs.run == 'true' && !cancelled()
     runs-on: ubuntu-latest
     timeout-minutes: 25
     defaults:
@@ -583,8 +587,8 @@ jobs:
 
   barkui-selftest-captures:
     name: "BarkUI selftest, captures and cross-page checks"
-    needs: barkui-plan
-    if: needs.barkui-plan.outputs.run == 'true'
+    needs: [barkui-plan, barkui-selftest]
+    if: needs.barkui-plan.outputs.run == 'true' && !cancelled()
     runs-on: ubuntu-latest
     timeout-minutes: 25
     defaults:

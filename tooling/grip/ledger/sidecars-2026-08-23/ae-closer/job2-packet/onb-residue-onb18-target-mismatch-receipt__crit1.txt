@@ -1,1 +1,0 @@
-The publish receipt names the resolved server/target it wrote to, proven by a test

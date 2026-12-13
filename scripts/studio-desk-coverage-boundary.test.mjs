@@ -33,7 +33,7 @@ import { hasLiveMotion, nonZeroDuration, armDiff, ruleOn } from './studio-desk-m
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const INSTRUMENT = path.join(HERE, 'studio-desk-measure.mjs');
-const MOTION = path.join(HERE, 'measurements', 'spd-b30-desk-motion-2026-09-22.json');
+const MOTION = path.join(HERE, 'measurements', 'fixtures', 'spd-b30-desk-motion-2026-09-22.json');
 
 const AXES = ['platform', 'engine', 'document', 'path', 'surface', 'motion'];
 

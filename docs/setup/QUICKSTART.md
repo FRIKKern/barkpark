@@ -42,7 +42,7 @@ With no config and a real terminal, bare `bp` launches the wizard and falls thro
 
 ## Local
 
-**Destructive — runs `mix ecto.reset` (wipes the dev DB).** A running dev server holds DB connections and blocks the reset (`object_in_use`) — stop it first, or use `--target connect`.
+**Destructive — `mix ecto.reset` wipes the dev DB; bp asks first if it exists** (no terminal: needs `--drop-existing`). `--db-name`/`--port` pick others. A running server blocks it: stop it, or `--target connect`.
 
 ```bash
 bp setup --target local --yes

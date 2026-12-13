@@ -1,1 +1,0 @@
-The query cost is measured on the real corpus for the default window and the route does not regress the census response time

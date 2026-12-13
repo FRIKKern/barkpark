@@ -24,6 +24,8 @@ try {
     await pause(100);
   }
   if (spawnError) throw spawnError;
+  // shoot.sh passes 15000: the launch limit, as the PNG is the first output waited for.
+  if (!pngSize() && performance.now() >= deadline) console.error(`  !! Chrome timed out at launch: no screenshot within ${shotMs} ms; its group is killed`);
 } finally {
   await closeChrome(child, {
     termMs,

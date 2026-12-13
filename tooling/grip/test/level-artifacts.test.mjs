@@ -130,7 +130,6 @@ test("named tooling emitter outputs derive L4; hand-authored config beside them 
   const handAuthored = [
     "tooling/blast-radius/config.json",
     "tooling/consistency/config.json",
-    "tooling/cody/bindings.json",
     "tooling/doc-truth/doc-refs.json",
     "tooling/map/manifest.mjs",
     "tooling/symbol-graph/build-symbols.mjs",

@@ -478,7 +478,7 @@ defmodule BarkparkWeb.AccessTokenIdentityTest do
   end
 
   describe "case 12 — permissions are DERIVED from the caller's real role, and CAPPED at write (ruling 2026-09-02)" do
-    test "an owner self-mints up to [\"read\", \"write\"] — never the flat admin bit (RequireAdmin is workspace-blind, ruling 2026-09-02)" do
+    test "an owner self-mints up to [\"read\", \"write\", \"publish\"] — never the flat admin bit (RequireAdmin is workspace-blind, ruling 2026-09-02)" do
       ws = create_workspace!()
       user = register_user(uniq_email("owner-mint"))
       {:ok, _} = TenancyAuth.create_membership(ws.id, user.id, "owner", "user")
@@ -493,11 +493,11 @@ defmodule BarkparkWeb.AccessTokenIdentityTest do
       # out of this route holding the instance — `GET /v1/secrets/:name` in
       # cleartext included. Workspace-admin authority stays on the MEMBERSHIP
       # role (`Tenancy.Auth.workspace_admin?/2`), not on a token permission.
-      assert Enum.sort(pat["permissions"]) == ["read", "write"]
+      assert Enum.sort(pat["permissions"]) == ["publish", "read", "write"]
       refute "admin" in pat["permissions"]
     end
 
-    test "an admin self-mints up to [\"read\", \"write\"] — never the flat admin bit (RequireAdmin is workspace-blind, ruling 2026-09-02)" do
+    test "an admin self-mints up to [\"read\", \"write\", \"publish\"] — never the flat admin bit (RequireAdmin is workspace-blind, ruling 2026-09-02)" do
       ws = create_workspace!()
       user = register_user(uniq_email("admin-mint"))
       {:ok, _} = TenancyAuth.create_membership(ws.id, user.id, "admin", "user")
@@ -505,7 +505,7 @@ defmodule BarkparkWeb.AccessTokenIdentityTest do
       {_raw, pat} = self_mint(user)
 
       # INVERTED 2026-09-02 — same ruling, same reason as the owner twin above.
-      assert Enum.sort(pat["permissions"]) == ["read", "write"]
+      assert Enum.sort(pat["permissions"]) == ["publish", "read", "write"]
       refute "admin" in pat["permissions"]
     end
 

@@ -1,0 +1,23 @@
+# required-checks-growth.allow — the ONLY way CI accepts growth of the required set,
+# read by scripts/required-checks-floor.sh (its header: ONE NAMED PR MAY
+# ACKNOWLEDGE ITS OWN GROWTH, AND ONLY ITS OWN).
+#
+#   growth <pr> <app_id> <context>
+#   readme <pr> <sha256 of the committed _readme entry> <sha256 of its replacement> <label>
+#
+# A row counts only on a run FOR that PR (--pr N, or GITHUB_REF=refs/pull/N/merge).
+# Every added context needs its own row; one unlisted name keeps the whole growth
+# red. Once the PR merges its rows are inert: the reference then holds the names.
+# Lost contexts and enforced true → false are never acknowledgeable here.
+
+# #36568 (gh-36530): required set 5 → 8. Approved by the Executive 2026-12-11 ~16:3x.
+# Linux jobs, 0 red and 0 missing across 100 green merges.
+growth 36568 15368 Go gate
+growth 36568 15368 Web gate
+growth 36568 15368 Compose smoke
+
+# #36568: THE SAMPLING RULE (hgw2-s7) re-states its sample heads. Only the last
+# sentence changed: "generated from e34031104 and 2c7493909" → "7bdbc6202 and
+# 29f5c0518", which are the spec's new generated_from_shas. Every other claim is
+# byte-identical.
+readme 36568 3b0f6c56321c776adac65f61beadbe38dfc1c1fe1a9c55204328cd3aa7b28ae7 a981d9ceaa620beaf67a443a7a9ef8e277a288627e94a5b4960b9e599cba38a6 THE SAMPLING RULE (hgw2-s7), sample heads updated

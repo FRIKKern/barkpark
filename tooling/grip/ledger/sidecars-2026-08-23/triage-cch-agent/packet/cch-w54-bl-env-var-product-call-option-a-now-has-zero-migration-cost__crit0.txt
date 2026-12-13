@@ -1,1 +1,0 @@
-The lead records a decision (A, B or C) with a one-line why on this row
