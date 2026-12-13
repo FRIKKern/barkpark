@@ -544,6 +544,23 @@ defmodule Barkpark.PluginFreeBootTest do
       assert Barkpark.Content.MutateDoorFences.list() == []
     end
 
+    test "no plugin names bundle blobs: a workspace export lists none under :plugins []" do
+      # #36382 — the export's `blobs` key reads `bundle_blobs/2` through the
+      # registry. A spill row shaped like a Barkifact page that names a key is
+      # still `[]` here: with the plugin off nothing claims it.
+      dataset_id = Ecto.UUID.generate()
+      key = "barkifact/#{dataset_id}/" <> String.duplicate("a", 32)
+      content = Jason.encode!(%{"files" => [%{"assetRef" => key, "size" => 3}]})
+      spill = Path.join(System.tmp_dir!(), "boot-bundle-blobs-#{Ecto.UUID.generate()}.tsv")
+      File.write!(spill, Enum.join(["barkifact", dataset_id, content], "\t") <> "\n")
+      on_exit(fn -> File.rm(spill) end)
+
+      members = [%{"name" => "documents", "columns" => ~w(type dataset_id content)}]
+
+      assert Barkpark.Plugins.Registry.collect_bundle_blobs(%{"documents" => spill}, members) ==
+               []
+    end
+
     test "GET /studio/production renders 200 with Structure marker (following the scoped-shell redirect)" do
       conn = get_following_redirects("/studio/production")
       body = html_response(conn, 200)

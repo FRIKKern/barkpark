@@ -480,6 +480,9 @@ defmodule Barkpark.Plugins.Registry do
   @spec collect_sandbox_host_handler() :: module() | nil
   defdelegate collect_sandbox_host_handler, to: PluginCallbacks
 
+  @spec collect_bundle_blobs(%{String.t() => Path.t()}, [map()]) :: [map()]
+  defdelegate collect_bundle_blobs(files, members), to: PluginCallbacks
+
   @spec collect_test_connection(plugin_name :: String.t() | atom(), settings :: map()) ::
           Barkpark.Plugin.test_connection_result() | {:error, :plugin_not_found}
   defdelegate collect_test_connection(plugin_name, settings), to: PluginCallbacks
