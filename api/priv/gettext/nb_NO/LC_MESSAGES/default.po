@@ -59,7 +59,7 @@ msgid "API token"
 msgstr "API-token"
 
 #: lib/barkpark_web/components/fields/array_field.ex:543
-#: lib/barkpark_web/live/studio/search_live/view.ex:206
+#: lib/barkpark_web/live/studio/search_live/view.ex:212
 #: lib/barkpark_web/live/studio/studio_live/components/paper_editor.ex:579
 #: lib/barkpark_web/live/studio/studio_live/components/paper_editor.ex:1514
 #, elixir-autogen, elixir-format
@@ -100,11 +100,11 @@ msgstr "Lukk referanse: %{title}"
 #: lib/barkpark_web/live/studio/chat_live.ex:3398
 #: lib/barkpark_web/live/studio/desk/comment_actions.ex:199
 #: lib/barkpark_web/live/studio/desk/vision_saved.ex:283
-#: lib/barkpark_web/live/studio/search_live/view.ex:272
-#: lib/barkpark_web/live/studio/settings_live.ex:1139
-#: lib/barkpark_web/live/studio/settings_live.ex:1144
-#: lib/barkpark_web/live/studio/sheet_grid.ex:3178
-#: lib/barkpark_web/live/studio/sheet_grid.ex:3447
+#: lib/barkpark_web/live/studio/search_live/view.ex:278
+#: lib/barkpark_web/live/studio/settings_live.ex:1140
+#: lib/barkpark_web/live/studio/settings_live.ex:1145
+#: lib/barkpark_web/live/studio/sheet_grid.ex:3156
+#: lib/barkpark_web/live/studio/sheet_grid.ex:3425
 #: lib/barkpark_web/live/studio/sheet_grid/charts.ex:319
 #: lib/barkpark_web/live/studio/studio_live/doc_actions.ex:430
 #: lib/barkpark_web/live/studio/webhooks_live/view.ex:184
@@ -143,8 +143,8 @@ msgstr "Dupliser"
 #: lib/barkpark_web/components/studio_components/modals.ex:607
 #: lib/barkpark_web/components/studio_components/modals.ex:623
 #: lib/barkpark_web/live/bulldocs_live.ex:1758
-#: lib/barkpark_web/live/studio/sheet_grid.ex:3197
-#: lib/barkpark_web/live/studio/sheet_grid.ex:3446
+#: lib/barkpark_web/live/studio/sheet_grid.ex:3175
+#: lib/barkpark_web/live/studio/sheet_grid.ex:3424
 #: lib/barkpark_web/live/studio/sheet_grid/charts.ex:318
 #: lib/barkpark_web/live/studio/studio_live/components.ex:252
 #: lib/barkpark_web/live/studio/studio_live/doc_actions.ex:317
@@ -172,7 +172,7 @@ msgstr "Skjul forhåndsvisning"
 #: lib/barkpark_web/live/studio/desk/history_panel.ex:316
 #: lib/barkpark_web/live/studio/desk/history_panel.ex:330
 #: lib/barkpark_web/live/studio/desk/history_panel.ex:358
-#: lib/barkpark_web/live/studio/sheet_grid.ex:3168
+#: lib/barkpark_web/live/studio/sheet_grid.ex:3146
 #: lib/barkpark_web/live/studio/studio_live/doc_actions.ex:287
 #, elixir-autogen, elixir-format
 msgid "History"
@@ -265,7 +265,7 @@ msgid "Preview"
 msgstr "Forhåndsvisning"
 
 #: lib/barkpark_web/live/studio/desk/doc_footer.ex:146
-#: lib/barkpark_web/live/studio/sheet_grid.ex:3049
+#: lib/barkpark_web/live/studio/sheet_grid.ex:3027
 #: lib/barkpark_web/live/studio/studio_live/components.ex:233
 #: lib/barkpark_web/live/studio/studio_live/components.ex:236
 #: lib/barkpark_web/live/studio/studio_live/components.ex:889
@@ -341,7 +341,7 @@ msgid "This desk has no section named"
 msgstr "Denne desken har ingen seksjon som heter"
 
 #: lib/barkpark_web/live/studio/desk/doc_footer.ex:121
-#: lib/barkpark_web/live/studio/sheet_grid.ex:3062
+#: lib/barkpark_web/live/studio/sheet_grid.ex:3040
 #: lib/barkpark_web/live/studio/studio_live/doc_actions.ex:261
 #, elixir-autogen, elixir-format
 msgid "Unpublish"
@@ -356,7 +356,7 @@ msgstr "Avpubliser"
 #: lib/barkpark_web/live/studio/desk/incoming_refs.ex:295
 #: lib/barkpark_web/live/studio/desk/published_view.ex:282
 #: lib/barkpark_web/live/studio/desk/vision_saved.ex:74
-#: lib/barkpark_web/live/studio/sheet_grid.ex:2995
+#: lib/barkpark_web/live/studio/sheet_grid.ex:2973
 #: lib/barkpark_web/live/studio/studio_live/components.ex:1212
 #: lib/barkpark_web/live/studio/studio_live/components.ex:1216
 #: lib/barkpark_web/live/studio/studio_live/components.ex:1344
@@ -803,12 +803,12 @@ msgstr "Skriv minst 2 tegn"
 
 #: lib/barkpark_web/live/studio/chat_live.ex:3366
 #: lib/barkpark_web/live/studio/desk/vision_saved.ex:241
-#: lib/barkpark_web/live/studio/sheet_grid.ex:3034
+#: lib/barkpark_web/live/studio/sheet_grid.ex:3012
 #, elixir-autogen, elixir-format
 msgid "Rename"
 msgstr "Gi nytt navn"
 
-#: lib/barkpark_web/live/studio/sheet_grid.ex:3016
+#: lib/barkpark_web/live/studio/sheet_grid.ex:2994
 #, elixir-autogen, elixir-format
 msgid "Sheet name"
 msgstr "Navn på arket"
@@ -897,14 +897,14 @@ msgstr "Velg en CSV-fil å importere."
 msgid "Choose one file."
 msgstr "Velg én fil."
 
-#: lib/barkpark_web/live/studio/sheet_grid.ex:3080
+#: lib/barkpark_web/live/studio/sheet_grid.ex:3058
 #: lib/barkpark_web/studio_locale.ex:142
 #, elixir-autogen, elixir-format
 msgid "Download"
 msgstr "Last ned"
 
-#: lib/barkpark_web/live/studio/sheet_grid.ex:3079
-#: lib/barkpark_web/live/studio/sheet_grid.ex:3087
+#: lib/barkpark_web/live/studio/sheet_grid.ex:3057
+#: lib/barkpark_web/live/studio/sheet_grid.ex:3065
 #, elixir-autogen, elixir-format
 msgid "Download or import"
 msgstr "Last ned eller importer"
@@ -924,17 +924,17 @@ msgstr "Rediger brødteksten i Beta"
 msgid "Editor mode"
 msgstr "Redigeringsmodus"
 
-#: lib/barkpark_web/live/studio/sheet_grid.ex:3106
+#: lib/barkpark_web/live/studio/sheet_grid.ex:3084
 #, elixir-autogen, elixir-format
 msgid "Excel workbook, all tabs (.xlsx)"
 msgstr "Excel-arbeidsbok, alle faner (.xlsx)"
 
-#: lib/barkpark_web/live/studio/sheet_grid.ex:3153
+#: lib/barkpark_web/live/studio/sheet_grid.ex:3131
 #, elixir-autogen, elixir-format
 msgid "Import"
 msgstr "Importer"
 
-#: lib/barkpark_web/live/studio/sheet_grid.ex:3132
+#: lib/barkpark_web/live/studio/sheet_grid.ex:3110
 #, elixir-autogen, elixir-format
 msgid "Import a CSV or TSV file as a new tab"
 msgstr "Importer en CSV- eller TSV-fil som en ny fane"
@@ -991,7 +991,7 @@ msgstr "Denne brødteksten er skrevet i blokker, som Classic-skjemaet ikke kan l
 msgid "This project has no dataset named “%{asked}”, so Studio opened “%{opened}”."
 msgstr "Dette prosjektet har ikke noe datasett som heter «%{asked}», så Studio åpnet «%{opened}»."
 
-#: lib/barkpark_web/live/studio/sheet_grid.ex:3117
+#: lib/barkpark_web/live/studio/sheet_grid.ex:3095
 #, elixir-autogen, elixir-format
 msgid "This tab as CSV (.csv)"
 msgstr "Denne fanen som CSV (.csv)"
@@ -1011,7 +1011,7 @@ msgstr "blar"
 #: lib/barkpark_web/components/studio_components/panes.ex:706
 #: lib/barkpark_web/live/admin/plugins_live.ex:70
 #: lib/barkpark_web/live/admin/plugins_live.ex:177
-#: lib/barkpark_web/live/studio/settings_live.ex:968
+#: lib/barkpark_web/live/studio/settings_live.ex:969
 #: lib/barkpark_web/studio/structure_copy.ex:73
 #, elixir-autogen, elixir-format
 msgid "Plugins"
@@ -1027,66 +1027,66 @@ msgstr "Velg %{item}"
 msgid "Image unavailable — drop a file, or click to replace"
 msgstr "Bildet er ikke tilgjengelig — slipp en fil her, eller klikk for å bytte"
 
-#: lib/barkpark_web/live/studio/sheet_grid.ex:3398
-#: lib/barkpark_web/live/studio/sheet_grid.ex:3511
+#: lib/barkpark_web/live/studio/sheet_grid.ex:3376
+#: lib/barkpark_web/live/studio/sheet_grid.ex:3489
 #, elixir-autogen, elixir-format
 msgid "%{color} background"
 msgstr "Bakgrunn: %{color}"
 
-#: lib/barkpark_web/live/studio/sheet_grid.ex:3521
+#: lib/barkpark_web/live/studio/sheet_grid.ex:3499
 #, elixir-autogen, elixir-format
 msgid "Add rule"
 msgstr "Legg til regel"
 
-#: lib/barkpark_web/live/studio/sheet_grid.ex:3957
-#: lib/barkpark_web/live/studio/sheet_grid.ex:3958
+#: lib/barkpark_web/live/studio/sheet_grid/tab_actions.ex:61
+#: lib/barkpark_web/live/studio/sheet_grid/tab_actions.ex:62
 #: lib/barkpark_web/live/studio/studio_live/components/technical_block_editor.ex:514
 #, elixir-autogen, elixir-format
 msgid "Add tab"
 msgstr "Legg til fane"
 
-#: lib/barkpark_web/live/studio/sheet_grid.ex:3386
-#: lib/barkpark_web/live/studio/sheet_grid.ex:3386
+#: lib/barkpark_web/live/studio/sheet_grid.ex:3364
+#: lib/barkpark_web/live/studio/sheet_grid.ex:3364
 #, elixir-autogen, elixir-format
 msgid "Align center"
 msgstr "Midtstill"
 
-#: lib/barkpark_web/live/studio/sheet_grid.ex:3385
-#: lib/barkpark_web/live/studio/sheet_grid.ex:3385
+#: lib/barkpark_web/live/studio/sheet_grid.ex:3363
+#: lib/barkpark_web/live/studio/sheet_grid.ex:3363
 #: lib/barkpark_web/studio_locale.ex:595
 #, elixir-autogen, elixir-format
 msgid "Align left"
 msgstr "Venstrejuster"
 
-#: lib/barkpark_web/live/studio/sheet_grid.ex:3387
-#: lib/barkpark_web/live/studio/sheet_grid.ex:3387
+#: lib/barkpark_web/live/studio/sheet_grid.ex:3365
+#: lib/barkpark_web/live/studio/sheet_grid.ex:3365
 #: lib/barkpark_web/studio_locale.ex:596
 #, elixir-autogen, elixir-format
 msgid "Align right"
 msgstr "Høyrejuster"
 
-#: lib/barkpark_web/live/studio/sheet_grid.ex:4186
+#: lib/barkpark_web/live/studio/sheet_grid.ex:4082
 #, elixir-autogen, elixir-format
 msgid "Apply"
 msgstr "Bruk"
 
-#: lib/barkpark_web/live/studio/sheet_grid.ex:3457
+#: lib/barkpark_web/live/studio/sheet_grid.ex:3435
 #, elixir-autogen, elixir-format
 msgid "Apply to range"
 msgstr "Bruk på område"
 
-#: lib/barkpark_web/live/studio/sheet_grid.ex:3744
+#: lib/barkpark_web/live/studio/sheet_grid.ex:3722
 #, elixir-autogen, elixir-format
 msgid "Arrow keys move the selection and Ctrl+C copies it; this sheet is read-only."
 msgstr "Piltastene flytter markeringen og Ctrl+C kopierer den; dette arket er skrivebeskyttet."
 
-#: lib/barkpark_web/live/studio/sheet_grid.ex:3503
+#: lib/barkpark_web/live/studio/sheet_grid.ex:3481
 #, elixir-autogen, elixir-format
 msgid "Background"
 msgstr "Bakgrunn"
 
-#: lib/barkpark_web/live/studio/sheet_grid.ex:3397
-#: lib/barkpark_web/live/studio/sheet_grid.ex:3510
+#: lib/barkpark_web/live/studio/sheet_grid.ex:3375
+#: lib/barkpark_web/live/studio/sheet_grid.ex:3488
 #, elixir-autogen, elixir-format
 msgid "Background %{color}"
 msgstr "Bakgrunn %{color}"
@@ -1096,32 +1096,32 @@ msgstr "Bakgrunn %{color}"
 msgid "Blue"
 msgstr "Blå"
 
-#: lib/barkpark_web/live/studio/sheet_grid.ex:3383
+#: lib/barkpark_web/live/studio/sheet_grid.ex:3361
 #, elixir-autogen, elixir-format
 msgid "Bold (Cmd/Ctrl+B)"
 msgstr "Fet (Cmd/Ctrl+B)"
 
-#: lib/barkpark_web/live/studio/sheet_grid.ex:3834
+#: lib/barkpark_web/live/studio/sheet_grid.ex:3812
 #, elixir-autogen, elixir-format
 msgid "Cell actions"
 msgstr "Cellehandlinger"
 
-#: lib/barkpark_web/live/studio/sheet_grid.ex:3388
+#: lib/barkpark_web/live/studio/sheet_grid.ex:3366
 #, elixir-autogen, elixir-format
 msgid "Cell background"
 msgstr "Cellebakgrunn"
 
-#: lib/barkpark_web/live/studio/sheet_grid.ex:3221
+#: lib/barkpark_web/live/studio/sheet_grid.ex:3199
 #, elixir-autogen, elixir-format
 msgid "Cell reference (name box)"
 msgstr "Cellereferanse (navneboks)"
 
-#: lib/barkpark_web/live/studio/sheet_grid.ex:3382
+#: lib/barkpark_web/live/studio/sheet_grid.ex:3360
 #, elixir-autogen, elixir-format
 msgid "Cell style"
 msgstr "Cellestil"
 
-#: lib/barkpark_web/live/studio/sheet_grid.ex:3372
+#: lib/barkpark_web/live/studio/sheet_grid.ex:3350
 #, elixir-autogen, elixir-format
 msgid "Checkbox"
 msgstr "Avkrysningsboks"
@@ -1131,20 +1131,20 @@ msgstr "Avkrysningsboks"
 #: lib/barkpark_web/components/fields/tree_codelist_field.ex:492
 #: lib/barkpark_web/components/studio_components/editor_fields.ex:79
 #: lib/barkpark_web/live/studio/desk/bulk_bar.ex:76
-#: lib/barkpark_web/live/studio/sheet_grid.ex:3843
-#: lib/barkpark_web/live/studio/sheet_grid.ex:4185
+#: lib/barkpark_web/live/studio/sheet_grid.ex:3821
+#: lib/barkpark_web/live/studio/sheet_grid.ex:4081
 #: lib/barkpark_web/studio_locale.ex:1022
 #, elixir-autogen, elixir-format
 msgid "Clear"
 msgstr "Tøm"
 
-#: lib/barkpark_web/live/studio/sheet_grid.ex:3402
-#: lib/barkpark_web/live/studio/sheet_grid.ex:3402
+#: lib/barkpark_web/live/studio/sheet_grid.ex:3380
+#: lib/barkpark_web/live/studio/sheet_grid.ex:3380
 #, elixir-autogen, elixir-format
 msgid "Clear background"
 msgstr "Fjern bakgrunn"
 
-#: lib/barkpark_web/live/studio/sheet_grid.ex:4008
+#: lib/barkpark_web/live/studio/sheet_grid/tab_actions.ex:111
 #, elixir-autogen, elixir-format
 msgid "Clear tab color"
 msgstr "Fjern fanefarge"
@@ -1154,51 +1154,51 @@ msgstr "Fjern fanefarge"
 msgid "Clear the column filters before sorting"
 msgstr "Fjern kolonnefiltrene før du sorterer"
 
-#: lib/barkpark_web/live/studio/sheet_grid.ex:3438
+#: lib/barkpark_web/live/studio/sheet_grid.ex:3416
 #, elixir-autogen, elixir-format
 msgid "Close conditional-format panel"
 msgstr "Lukk panelet for betinget formatering"
 
-#: lib/barkpark_web/live/studio/sheet_grid.ex:4137
+#: lib/barkpark_web/live/studio/sheet_grid.ex:4033
 #, elixir-autogen, elixir-format
 msgid "Close filter"
 msgstr "Lukk filteret"
 
-#: lib/barkpark_web/live/studio/sheet_grid.ex:3621
-#: lib/barkpark_web/live/studio/sheet_grid.ex:3622
+#: lib/barkpark_web/live/studio/sheet_grid.ex:3599
+#: lib/barkpark_web/live/studio/sheet_grid.ex:3600
 #, elixir-autogen, elixir-format
 msgid "Close find"
 msgstr "Lukk søket"
 
-#: lib/barkpark_web/live/studio/sheet_grid.ex:3323
+#: lib/barkpark_web/live/studio/sheet_grid.ex:3301
 #, elixir-autogen, elixir-format
 msgid "Colon"
 msgstr "Kolon"
 
-#: lib/barkpark_web/live/studio/sheet_grid.ex:4068
-#: lib/barkpark_web/live/studio/sheet_grid.ex:4077
+#: lib/barkpark_web/live/studio/sheet_grid.ex:3964
+#: lib/barkpark_web/live/studio/sheet_grid.ex:3973
 #, elixir-autogen, elixir-format
 msgid "Column %{col} menu"
 msgstr "Meny for kolonne %{col}"
 
-#: lib/barkpark_web/live/studio/sheet_grid.ex:3320
+#: lib/barkpark_web/live/studio/sheet_grid.ex:3298
 #, elixir-autogen, elixir-format
 msgid "Comma"
 msgstr "Komma"
 
-#: lib/barkpark_web/live/studio/sheet_grid.ex:3424
+#: lib/barkpark_web/live/studio/sheet_grid.ex:3402
 #, elixir-autogen, elixir-format
 msgid "Cond. format"
 msgstr "Betinget format"
 
-#: lib/barkpark_web/live/studio/sheet_grid.ex:3413
-#: lib/barkpark_web/live/studio/sheet_grid.ex:3421
-#: lib/barkpark_web/live/studio/sheet_grid.ex:3437
+#: lib/barkpark_web/live/studio/sheet_grid.ex:3391
+#: lib/barkpark_web/live/studio/sheet_grid.ex:3399
+#: lib/barkpark_web/live/studio/sheet_grid.ex:3415
 #, elixir-autogen, elixir-format
 msgid "Conditional formatting"
 msgstr "Betinget formatering"
 
-#: lib/barkpark_web/live/studio/sheet_grid.ex:3430
+#: lib/barkpark_web/live/studio/sheet_grid.ex:3408
 #, elixir-autogen, elixir-format
 msgid "Conditional formatting rules"
 msgstr "Regler for betinget formatering"
@@ -1208,51 +1208,51 @@ msgstr "Regler for betinget formatering"
 #: lib/barkpark_web/components/studio_components/modals.ex:353
 #: lib/barkpark_web/live/studio/connectors_live.ex:1058
 #: lib/barkpark_web/live/studio/desk/discarded.ex:224
-#: lib/barkpark_web/live/studio/sheet_grid.ex:3841
+#: lib/barkpark_web/live/studio/sheet_grid.ex:3819
 #: lib/barkpark_web/live/studio/webhooks_live/view.ex:258
 #: lib/barkpark_web/studio_locale.ex:215
 #, elixir-autogen, elixir-format
 msgid "Copy"
 msgstr "Kopier"
 
-#: lib/barkpark_web/live/studio/sheet_grid.ex:3338
+#: lib/barkpark_web/live/studio/sheet_grid.ex:3316
 #, elixir-autogen, elixir-format
 msgid "Currency ($1,234.50)"
 msgstr "Valuta ($1,234.50)"
 
-#: lib/barkpark_web/live/studio/sheet_grid.ex:3338
+#: lib/barkpark_web/live/studio/sheet_grid.ex:3316
 #, elixir-autogen, elixir-format
 msgid "Currency format"
 msgstr "Valutaformat"
 
-#: lib/barkpark_web/live/studio/sheet_grid.ex:3840
+#: lib/barkpark_web/live/studio/sheet_grid.ex:3818
 #, elixir-autogen, elixir-format
 msgid "Cut"
 msgstr "Klipp ut"
 
-#: lib/barkpark_web/live/studio/sheet_grid.ex:3370
+#: lib/barkpark_web/live/studio/sheet_grid.ex:3348
 #, elixir-autogen, elixir-format
 msgid "Date"
 msgstr "Dato"
 
-#: lib/barkpark_web/live/studio/sheet_grid.ex:3371
+#: lib/barkpark_web/live/studio/sheet_grid.ex:3349
 #, elixir-autogen, elixir-format
 msgid "Datetime"
 msgstr "Dato og tid"
 
-#: lib/barkpark_web/live/studio/sheet_grid.ex:3847
-#: lib/barkpark_web/live/studio/sheet_grid.ex:4082
+#: lib/barkpark_web/live/studio/sheet_grid.ex:3825
+#: lib/barkpark_web/live/studio/sheet_grid.ex:3978
 #, elixir-autogen, elixir-format
 msgid "Delete column"
 msgstr "Slett kolonne"
 
-#: lib/barkpark_web/live/studio/sheet_grid.ex:3845
-#: lib/barkpark_web/live/studio/sheet_grid.ex:4235
+#: lib/barkpark_web/live/studio/sheet_grid.ex:3823
+#: lib/barkpark_web/live/studio/sheet_grid.ex:4131
 #, elixir-autogen, elixir-format
 msgid "Delete row"
 msgstr "Slett rad"
 
-#: lib/barkpark_web/live/studio/sheet_grid.ex:3447
+#: lib/barkpark_web/live/studio/sheet_grid.ex:3425
 #, elixir-autogen, elixir-format
 msgid "Delete rule %{rule}"
 msgstr "Slett regel %{rule}"
@@ -1264,8 +1264,8 @@ msgstr "Slett regel %{rule}"
 msgid "Delete the active tab"
 msgstr "Slett den aktive fanen"
 
-#: lib/barkpark_web/live/studio/sheet_grid.ex:3966
-#: lib/barkpark_web/live/studio/sheet_grid.ex:3967
+#: lib/barkpark_web/live/studio/sheet_grid/tab_actions.ex:70
+#: lib/barkpark_web/live/studio/sheet_grid/tab_actions.ex:71
 #, elixir-autogen, elixir-format
 msgid "Duplicate the active tab"
 msgstr "Dupliser den aktive fanen"
@@ -1275,89 +1275,89 @@ msgstr "Dupliser den aktive fanen"
 msgid "Duplicated as Copy of %{tab}"
 msgstr "Duplisert som Copy of %{tab}"
 
-#: lib/barkpark_web/live/studio/sheet_grid.ex:4268
+#: lib/barkpark_web/live/studio/sheet_grid.ex:4164
 #, elixir-autogen, elixir-format
 msgid "Edit cell %{ref}"
 msgstr "Rediger celle %{ref}"
 
-#: lib/barkpark_web/live/studio/sheet_grid.ex:3446
+#: lib/barkpark_web/live/studio/sheet_grid.ex:3424
 #, elixir-autogen, elixir-format
 msgid "Edit rule %{rule}"
 msgstr "Rediger regel %{rule}"
 
-#: lib/barkpark_web/live/studio/sheet_grid.ex:3234
+#: lib/barkpark_web/live/studio/sheet_grid.ex:3212
 #, elixir-autogen, elixir-format
 msgid "Enter a value or =FORMULA"
 msgstr "Skriv en verdi eller =FORMEL"
 
-#: lib/barkpark_web/live/studio/sheet_grid.ex:3742
+#: lib/barkpark_web/live/studio/sheet_grid.ex:3720
 #, elixir-autogen, elixir-format
 msgid "F2 or Enter to edit the cell; Ctrl+Alt+= inserts rows, Ctrl+Alt+- deletes. Alt+Down opens the column filter, Alt+Shift+Down the column menu, and Shift+F10 the cell menu."
 msgstr "F2 eller Enter redigerer cellen; Ctrl+Alt+= setter inn rader, Ctrl+Alt+- sletter. Alt+Pil ned åpner kolonnefilteret, Alt+Shift+Pil ned kolonnemenyen og Shift+F10 cellemenyen."
 
-#: lib/barkpark_web/live/studio/sheet_grid.ex:4136
+#: lib/barkpark_web/live/studio/sheet_grid.ex:4032
 #, elixir-autogen, elixir-format
 msgid "Filter %{col}"
 msgstr "Filter %{col}"
 
-#: lib/barkpark_web/live/studio/sheet_grid.ex:4117
-#: lib/barkpark_web/live/studio/sheet_grid.ex:4130
+#: lib/barkpark_web/live/studio/sheet_grid.ex:4013
+#: lib/barkpark_web/live/studio/sheet_grid.ex:4026
 #, elixir-autogen, elixir-format
 msgid "Filter column %{col}"
 msgstr "Filtrer kolonne %{col}"
 
-#: lib/barkpark_web/live/studio/sheet_grid.ex:4113
+#: lib/barkpark_web/live/studio/sheet_grid.ex:4009
 #, elixir-autogen, elixir-format
 msgid "Filter column %{col} (active: %{filter})"
 msgstr "Filtrer kolonne %{col} (aktivt: %{filter})"
 
-#: lib/barkpark_web/live/studio/sheet_grid.ex:4120
+#: lib/barkpark_web/live/studio/sheet_grid.ex:4016
 #, elixir-autogen, elixir-format
 msgid "Filter this column"
 msgstr "Filtrer denne kolonnen"
 
-#: lib/barkpark_web/live/studio/sheet_grid.ex:3594
-#: lib/barkpark_web/live/studio/sheet_grid.ex:3595
+#: lib/barkpark_web/live/studio/sheet_grid.ex:3572
+#: lib/barkpark_web/live/studio/sheet_grid.ex:3573
 #, elixir-autogen, elixir-format
 msgid "Find in sheet"
 msgstr "Søk i arket"
 
-#: lib/barkpark_web/live/studio/sheet_grid.ex:3603
+#: lib/barkpark_web/live/studio/sheet_grid.ex:3581
 #, elixir-autogen, elixir-format
 msgid "Find next"
 msgstr "Finn neste"
 
-#: lib/barkpark_web/live/studio/sheet_grid.ex:3613
+#: lib/barkpark_web/live/studio/sheet_grid.ex:3591
 #, elixir-autogen, elixir-format
 msgid "Find previous"
 msgstr "Finn forrige"
 
-#: lib/barkpark_web/live/studio/sheet_grid.ex:3369
+#: lib/barkpark_web/live/studio/sheet_grid.ex:3347
 #, elixir-autogen, elixir-format
 msgid "Fixed"
 msgstr "Fast"
 
-#: lib/barkpark_web/live/studio/sheet_grid.ex:3468
+#: lib/barkpark_web/live/studio/sheet_grid.ex:3446
 #, elixir-autogen, elixir-format
 msgid "Format cells where the value"
 msgstr "Formater celler der verdien"
 
-#: lib/barkpark_web/live/studio/sheet_grid.ex:3235
+#: lib/barkpark_web/live/studio/sheet_grid.ex:3213
 #, elixir-autogen, elixir-format
 msgid "Formula bar for %{ref}"
 msgstr "Formellinje for %{ref}"
 
-#: lib/barkpark_web/live/studio/sheet_grid.ex:3277
+#: lib/barkpark_web/live/studio/sheet_grid.ex:3255
 #, elixir-autogen, elixir-format
 msgid "Freeze"
 msgstr "Frys"
 
-#: lib/barkpark_web/live/studio/sheet_grid.ex:3274
+#: lib/barkpark_web/live/studio/sheet_grid.ex:3252
 #, elixir-autogen, elixir-format
 msgid "Freeze rows/cols above and left of the active cell"
 msgstr "Frys rader/kolonner over og til venstre for den aktive cellen"
 
-#: lib/barkpark_web/live/studio/sheet_grid.ex:3368
+#: lib/barkpark_web/live/studio/sheet_grid.ex:3346
 #, elixir-autogen, elixir-format
 msgid "General"
 msgstr "Generelt"
@@ -1372,59 +1372,59 @@ msgstr "Grønn"
 msgid "Grey"
 msgstr "Grå"
 
-#: lib/barkpark_web/live/studio/sheet_grid.ex:4233
+#: lib/barkpark_web/live/studio/sheet_grid.ex:4129
 #, elixir-autogen, elixir-format
 msgid "Insert above"
 msgstr "Sett inn over"
 
-#: lib/barkpark_web/live/studio/sheet_grid.ex:4234
+#: lib/barkpark_web/live/studio/sheet_grid.ex:4130
 #, elixir-autogen, elixir-format
 msgid "Insert below"
 msgstr "Sett inn under"
 
-#: lib/barkpark_web/live/studio/sheet_grid.ex:3846
+#: lib/barkpark_web/live/studio/sheet_grid.ex:3824
 #, elixir-autogen, elixir-format
 msgid "Insert column"
 msgstr "Sett inn kolonne"
 
-#: lib/barkpark_web/live/studio/sheet_grid.ex:4080
+#: lib/barkpark_web/live/studio/sheet_grid.ex:3976
 #, elixir-autogen, elixir-format
 msgid "Insert left"
 msgstr "Sett inn til venstre"
 
-#: lib/barkpark_web/live/studio/sheet_grid.ex:4081
+#: lib/barkpark_web/live/studio/sheet_grid.ex:3977
 #, elixir-autogen, elixir-format
 msgid "Insert right"
 msgstr "Sett inn til høyre"
 
-#: lib/barkpark_web/live/studio/sheet_grid.ex:3844
+#: lib/barkpark_web/live/studio/sheet_grid.ex:3822
 #, elixir-autogen, elixir-format
 msgid "Insert row"
 msgstr "Sett inn rad"
 
-#: lib/barkpark_web/live/studio/sheet_grid.ex:3384
+#: lib/barkpark_web/live/studio/sheet_grid.ex:3362
 #, elixir-autogen, elixir-format
 msgid "Italic (Cmd/Ctrl+I)"
 msgstr "Kursiv (Cmd/Ctrl+I)"
 
-#: lib/barkpark_web/live/studio/sheet_grid.ex:3257
+#: lib/barkpark_web/live/studio/sheet_grid.ex:3235
 #, elixir-autogen, elixir-format
 msgid "Merge"
 msgstr "Slå sammen"
 
-#: lib/barkpark_web/live/studio/sheet_grid.ex:3254
+#: lib/barkpark_web/live/studio/sheet_grid.ex:3232
 #, elixir-autogen, elixir-format
 msgid "Merge the selected cells"
 msgstr "Slå sammen de markerte cellene"
 
-#: lib/barkpark_web/live/studio/sheet_grid.ex:3937
-#: lib/barkpark_web/live/studio/sheet_grid.ex:3938
+#: lib/barkpark_web/live/studio/sheet_grid/tab_actions.ex:41
+#: lib/barkpark_web/live/studio/sheet_grid/tab_actions.ex:42
 #, elixir-autogen, elixir-format
 msgid "Move sheet left"
 msgstr "Flytt arket til venstre"
 
-#: lib/barkpark_web/live/studio/sheet_grid.ex:3948
-#: lib/barkpark_web/live/studio/sheet_grid.ex:3949
+#: lib/barkpark_web/live/studio/sheet_grid/tab_actions.ex:52
+#: lib/barkpark_web/live/studio/sheet_grid/tab_actions.ex:53
 #, elixir-autogen, elixir-format
 msgid "Move sheet right"
 msgstr "Flytt arket til høyre"
@@ -1439,12 +1439,12 @@ msgstr "Flyttet %{tab} til venstre"
 msgid "Moved %{tab} right"
 msgstr "Flyttet %{tab} til høyre"
 
-#: lib/barkpark_web/live/studio/sheet_grid.ex:3664
+#: lib/barkpark_web/live/studio/sheet_grid.ex:3642
 #, elixir-autogen, elixir-format
 msgid "Next"
 msgstr "Neste"
 
-#: lib/barkpark_web/live/studio/sheet_grid.ex:3602
+#: lib/barkpark_web/live/studio/sheet_grid.ex:3580
 #, elixir-autogen, elixir-format
 msgid "Next match (Enter)"
 msgstr "Neste treff (Enter)"
@@ -1454,43 +1454,43 @@ msgstr "Neste treff (Enter)"
 msgid "Nothing to sort"
 msgstr "Ingenting å sortere"
 
-#: lib/barkpark_web/live/studio/sheet_grid.ex:3337
-#: lib/barkpark_web/live/studio/sheet_grid.ex:3374
+#: lib/barkpark_web/live/studio/sheet_grid.ex:3315
+#: lib/barkpark_web/live/studio/sheet_grid.ex:3352
 #, elixir-autogen, elixir-format
 msgid "Number format"
 msgstr "Tallformat"
 
-#: lib/barkpark_web/live/studio/sheet_grid.ex:3842
+#: lib/barkpark_web/live/studio/sheet_grid.ex:3820
 #, elixir-autogen, elixir-format
 msgid "Paste"
 msgstr "Lim inn"
 
-#: lib/barkpark_web/live/studio/sheet_grid.ex:3361
+#: lib/barkpark_web/live/studio/sheet_grid.ex:3339
 #, elixir-autogen, elixir-format
 msgid "Percent (25.00%)"
 msgstr "Prosent (25.00%)"
 
-#: lib/barkpark_web/live/studio/sheet_grid.ex:3361
+#: lib/barkpark_web/live/studio/sheet_grid.ex:3339
 #, elixir-autogen, elixir-format
 msgid "Percent format"
 msgstr "Prosentformat"
 
-#: lib/barkpark_web/live/studio/sheet_grid.ex:3324
+#: lib/barkpark_web/live/studio/sheet_grid.ex:3302
 #, elixir-autogen, elixir-format
 msgid "Pipe"
 msgstr "Loddrett strek"
 
-#: lib/barkpark_web/live/studio/sheet_grid.ex:3740
+#: lib/barkpark_web/live/studio/sheet_grid.ex:3718
 #, elixir-autogen, elixir-format
 msgid "Press Escape then Tab to leave the grid."
 msgstr "Trykk Escape og så Tab for å forlate rutenettet."
 
-#: lib/barkpark_web/live/studio/sheet_grid.ex:3655
+#: lib/barkpark_web/live/studio/sheet_grid.ex:3633
 #, elixir-autogen, elixir-format
 msgid "Prev"
 msgstr "Forrige"
 
-#: lib/barkpark_web/live/studio/sheet_grid.ex:3612
+#: lib/barkpark_web/live/studio/sheet_grid.ex:3590
 #: lib/barkpark_web/studio_locale.ex:432
 #, elixir-autogen, elixir-format
 msgid "Previous match"
@@ -1506,12 +1506,12 @@ msgstr "Lilla"
 msgid "Red"
 msgstr "Rød"
 
-#: lib/barkpark_web/live/studio/sheet_grid.ex:3533
+#: lib/barkpark_web/live/studio/sheet_grid.ex:3511
 #, elixir-autogen, elixir-format
 msgid "Redo (Cmd/Ctrl+Shift+Z)"
 msgstr "Gjør om (Cmd/Ctrl+Shift+Z)"
 
-#: lib/barkpark_web/live/studio/sheet_grid.ex:3533
+#: lib/barkpark_web/live/studio/sheet_grid.ex:3511
 #, elixir-autogen, elixir-format
 msgid "Redo last undone change"
 msgstr "Gjør om siste angrede endring"
@@ -1521,31 +1521,31 @@ msgstr "Gjør om siste angrede endring"
 msgid "Renamed to %{title}"
 msgstr "Omdøpt til %{title}"
 
-#: lib/barkpark_web/live/studio/sheet_grid.ex:3504
+#: lib/barkpark_web/live/studio/sheet_grid.ex:3482
 #, elixir-autogen, elixir-format
 msgid "Rule background color"
 msgstr "Bakgrunnsfarge for regelen"
 
-#: lib/barkpark_web/live/studio/sheet_grid.ex:3521
+#: lib/barkpark_web/live/studio/sheet_grid.ex:3499
 #, elixir-autogen, elixir-format
 msgid "Save rule"
 msgstr "Lagre regel"
 
-#: lib/barkpark_web/live/studio/sheet_grid.ex:3321
+#: lib/barkpark_web/live/studio/sheet_grid.ex:3299
 #, elixir-autogen, elixir-format
 msgid "Semicolon"
 msgstr "Semikolon"
 
-#: lib/barkpark_web/live/studio/sheet_grid.ex:3985
+#: lib/barkpark_web/live/studio/sheet_grid/tab_actions.ex:88
 #, elixir-autogen, elixir-format
 msgid "Set this sheet's tab color"
 msgstr "Velg fanefarge for dette arket"
 
 #: lib/barkpark_web/live/studio/sheet_grid.ex:1371
 #: lib/barkpark_web/live/studio/sheet_grid.ex:2857
-#: lib/barkpark_web/live/studio/sheet_grid.ex:3882
-#: lib/barkpark_web/live/studio/sheet_grid.ex:3886
-#: lib/barkpark_web/live/studio/sheet_grid.ex:3924
+#: lib/barkpark_web/live/studio/sheet_grid.ex:3860
+#: lib/barkpark_web/live/studio/sheet_grid.ex:3864
+#: lib/barkpark_web/live/studio/sheet_grid.ex:3902
 #, elixir-autogen, elixir-format
 msgid "Sheet %{n}"
 msgstr "Ark %{n}"
@@ -1555,48 +1555,48 @@ msgstr "Ark %{n}"
 msgid "Sheet %{n} of %{count}: %{name}"
 msgstr "Ark %{n} av %{count}: %{name}"
 
-#: lib/barkpark_web/live/studio/sheet_grid.ex:3210
+#: lib/barkpark_web/live/studio/sheet_grid.ex:3188
 #, elixir-autogen, elixir-format
 msgid "Sheet formatting"
 msgstr "Arkformatering"
 
-#: lib/barkpark_web/live/studio/sheet_grid.ex:3866
+#: lib/barkpark_web/live/studio/sheet_grid.ex:3844
 #, elixir-autogen, elixir-format
 msgid "Sheet tabs"
 msgstr "Arkfaner"
 
-#: lib/barkpark_web/live/studio/sheet_grid.ex:4142
+#: lib/barkpark_web/live/studio/sheet_grid.ex:4038
 #, elixir-autogen, elixir-format
 msgid "Show rows where"
 msgstr "Vis rader der"
 
 #: lib/barkpark_web/live/studio/sheet_grid.ex:685
-#: lib/barkpark_web/live/studio/sheet_grid.ex:3666
+#: lib/barkpark_web/live/studio/sheet_grid.ex:3644
 #, elixir-autogen, elixir-format
 msgid "Showing rows %{first}–%{last} of %{rows}"
 msgstr "Viser rad %{first}–%{last} av %{rows}"
 
-#: lib/barkpark_web/live/studio/sheet_grid.ex:3292
+#: lib/barkpark_web/live/studio/sheet_grid.ex:3270
 #, elixir-autogen, elixir-format
 msgid "Sort ascending"
 msgstr "Sorter stigende"
 
-#: lib/barkpark_web/live/studio/sheet_grid.ex:3304
+#: lib/barkpark_web/live/studio/sheet_grid.ex:3282
 #, elixir-autogen, elixir-format
 msgid "Sort descending"
 msgstr "Sorter synkende"
 
-#: lib/barkpark_web/live/studio/sheet_grid.ex:3293
+#: lib/barkpark_web/live/studio/sheet_grid.ex:3271
 #, elixir-autogen, elixir-format
 msgid "Sort the selection A→Z"
 msgstr "Sorter markeringen A→Å"
 
-#: lib/barkpark_web/live/studio/sheet_grid.ex:3305
+#: lib/barkpark_web/live/studio/sheet_grid.ex:3283
 #, elixir-autogen, elixir-format
 msgid "Sort the selection Z→A"
 msgstr "Sorter markeringen Å→A"
 
-#: lib/barkpark_web/live/studio/sheet_grid.ex:3322
+#: lib/barkpark_web/live/studio/sheet_grid.ex:3300
 #, elixir-autogen, elixir-format
 msgid "Space"
 msgstr "Mellomrom"
@@ -1606,63 +1606,63 @@ msgstr "Mellomrom"
 msgid "Split %{cells} cell(s) across %{span} columns"
 msgstr "Delte %{cells} celle(r) over %{span} kolonner"
 
-#: lib/barkpark_web/live/studio/sheet_grid.ex:3326
+#: lib/barkpark_web/live/studio/sheet_grid.ex:3304
 #, elixir-autogen, elixir-format
 msgid "Split text to columns"
 msgstr "Del tekst i kolonner"
 
-#: lib/barkpark_web/live/studio/sheet_grid.ex:3319
+#: lib/barkpark_web/live/studio/sheet_grid.ex:3297
 #, elixir-autogen, elixir-format
 msgid "Split…"
 msgstr "Del…"
 
-#: lib/barkpark_web/live/studio/sheet_grid.ex:3720
+#: lib/barkpark_web/live/studio/sheet_grid.ex:3698
 #, elixir-autogen, elixir-format
 msgid "Spreadsheet grid"
 msgstr "Regnearkrutenett"
 
-#: lib/barkpark_web/live/studio/sheet_grid.ex:3986
-#: lib/barkpark_web/live/studio/sheet_grid.ex:3993
+#: lib/barkpark_web/live/studio/sheet_grid/tab_actions.ex:89
+#: lib/barkpark_web/live/studio/sheet_grid/tab_actions.ex:96
 #, elixir-autogen, elixir-format
 msgid "Tab color"
 msgstr "Fanefarge"
 
-#: lib/barkpark_web/live/studio/sheet_grid.ex:4004
+#: lib/barkpark_web/live/studio/sheet_grid/tab_actions.ex:107
 #, elixir-autogen, elixir-format
 msgid "Tab color %{color}"
 msgstr "Fanefarge %{color}"
 
-#: lib/barkpark_web/live/studio/sheet_grid.ex:3362
+#: lib/barkpark_web/live/studio/sheet_grid.ex:3340
 #, elixir-autogen, elixir-format
 msgid "Thousands separator"
 msgstr "Tusenskille"
 
-#: lib/barkpark_web/live/studio/sheet_grid.ex:3362
+#: lib/barkpark_web/live/studio/sheet_grid.ex:3340
 #, elixir-autogen, elixir-format
 msgid "Thousands separator (1,234)"
 msgstr "Tusenskille (1,234)"
 
-#: lib/barkpark_web/live/studio/sheet_grid.ex:3532
+#: lib/barkpark_web/live/studio/sheet_grid.ex:3510
 #, elixir-autogen, elixir-format
 msgid "Undo (Cmd/Ctrl+Z)"
 msgstr "Angre (Cmd/Ctrl+Z)"
 
-#: lib/barkpark_web/live/studio/sheet_grid.ex:3532
+#: lib/barkpark_web/live/studio/sheet_grid.ex:3510
 #, elixir-autogen, elixir-format
 msgid "Undo last change"
 msgstr "Angre siste endring"
 
-#: lib/barkpark_web/live/studio/sheet_grid.ex:3277
+#: lib/barkpark_web/live/studio/sheet_grid.ex:3255
 #, elixir-autogen, elixir-format
 msgid "Unfreeze"
 msgstr "Opphev frysing"
 
-#: lib/barkpark_web/live/studio/sheet_grid.ex:3267
+#: lib/barkpark_web/live/studio/sheet_grid.ex:3245
 #, elixir-autogen, elixir-format
 msgid "Unmerge"
 msgstr "Del opp"
 
-#: lib/barkpark_web/live/studio/sheet_grid.ex:3264
+#: lib/barkpark_web/live/studio/sheet_grid.ex:3242
 #, elixir-autogen, elixir-format
 msgid "Unmerge cells in the selection"
 msgstr "Del opp sammenslåtte celler i markeringen"
@@ -1670,7 +1670,7 @@ msgstr "Del opp sammenslåtte celler i markeringen"
 #: lib/barkpark_web/components/studio_components/modals.ex:414
 #: lib/barkpark_web/components/studio_components/modals.ex:606
 #: lib/barkpark_web/live/bulldocs_live.ex:1758
-#: lib/barkpark_web/live/studio/sheet_grid.ex:3197
+#: lib/barkpark_web/live/studio/sheet_grid.ex:3175
 #: lib/barkpark_web/live/studio/studio_live/components.ex:252
 #: lib/barkpark_web/studio_locale.ex:904
 #, elixir-autogen, elixir-format
@@ -1687,51 +1687,51 @@ msgstr "Gul"
 msgid "contains “%{value}”"
 msgstr "inneholder «%{value}»"
 
-#: lib/barkpark_web/live/studio/sheet_grid.ex:3383
+#: lib/barkpark_web/live/studio/sheet_grid.ex:3361
 #: lib/barkpark_web/studio_locale.ex:604
 #: lib/barkpark_web/studio_locale.ex:957
 #, elixir-autogen, elixir-format
 msgid "Bold"
 msgstr "Fet"
 
-#: lib/barkpark_web/live/studio/sheet_grid.ex:3384
+#: lib/barkpark_web/live/studio/sheet_grid.ex:3362
 #: lib/barkpark_web/studio_locale.ex:722
 #: lib/barkpark_web/studio_locale.ex:958
 #, elixir-autogen, elixir-format
 msgid "Italic"
 msgstr "Kursiv"
 
-#: lib/barkpark_web/live/studio/sheet_grid.ex:3357
+#: lib/barkpark_web/live/studio/sheet_grid.ex:3335
 #, elixir-autogen, elixir-format
 msgid "Currency"
 msgstr "Valuta"
 
-#: lib/barkpark_web/live/studio/sheet_grid.ex:3355
+#: lib/barkpark_web/live/studio/sheet_grid.ex:3333
 #, elixir-autogen, elixir-format
 msgid "DKK (kr)"
 msgstr "DKK (kr)"
 
-#: lib/barkpark_web/live/studio/sheet_grid.ex:3351
+#: lib/barkpark_web/live/studio/sheet_grid.ex:3329
 #, elixir-autogen, elixir-format
 msgid "EUR (€)"
 msgstr "EUR (€)"
 
-#: lib/barkpark_web/live/studio/sheet_grid.ex:3352
+#: lib/barkpark_web/live/studio/sheet_grid.ex:3330
 #, elixir-autogen, elixir-format
 msgid "GBP (£)"
 msgstr "GBP (£)"
 
-#: lib/barkpark_web/live/studio/sheet_grid.ex:3353
+#: lib/barkpark_web/live/studio/sheet_grid.ex:3331
 #, elixir-autogen, elixir-format
 msgid "NOK (kr)"
 msgstr "NOK (kr)"
 
-#: lib/barkpark_web/live/studio/sheet_grid.ex:3354
+#: lib/barkpark_web/live/studio/sheet_grid.ex:3332
 #, elixir-autogen, elixir-format
 msgid "SEK (kr)"
 msgstr "SEK (kr)"
 
-#: lib/barkpark_web/live/studio/sheet_grid.ex:3350
+#: lib/barkpark_web/live/studio/sheet_grid.ex:3328
 #, elixir-autogen, elixir-format
 msgid "USD ($)"
 msgstr "USD ($)"
@@ -1757,13 +1757,13 @@ msgstr "USD ($)"
 #: lib/barkpark_web/live/studio/desk/unpublish_dialog.ex:75
 #: lib/barkpark_web/live/studio/desk/unpublish_dialog.ex:177
 #: lib/barkpark_web/live/studio/pair_device_live.ex:274
-#: lib/barkpark_web/live/studio/search_live/view.ex:297
-#: lib/barkpark_web/live/studio/settings_live.ex:1163
+#: lib/barkpark_web/live/studio/search_live/view.ex:305
+#: lib/barkpark_web/live/studio/settings_live.ex:1164
 #: lib/barkpark_web/live/studio/sheet_grid/tab_delete.ex:154
 #: lib/barkpark_web/live/studio/studio_live/components.ex:2267
 #: lib/barkpark_web/live/studio/studio_live/components.ex:2354
-#: lib/barkpark_web/live/studio/webhooks_live/view.ex:323
-#: lib/barkpark_web/live/studio/webhooks_live/view.ex:433
+#: lib/barkpark_web/live/studio/webhooks_live/view.ex:325
+#: lib/barkpark_web/live/studio/webhooks_live/view.ex:435
 #: lib/barkpark_web/studio_locale.ex:201
 #: lib/barkpark_web/studio_locale.ex:715
 #: lib/barkpark_web/studio_locale.ex:1018
@@ -1970,7 +1970,7 @@ msgid "Create view link"
 msgstr "Lag visningslenke"
 
 #: lib/barkpark_web/components/studio_components/modals.ex:743
-#: lib/barkpark_web/live/studio/webhooks_live/view.ex:466
+#: lib/barkpark_web/live/studio/webhooks_live/view.ex:468
 #, elixir-autogen, elixir-format
 msgid "Created"
 msgstr "Opprettet"
@@ -1998,7 +1998,7 @@ msgstr "Slett dokument"
 
 #: lib/barkpark_web/components/studio_components/modals.ex:748
 #: lib/barkpark_web/live/studio/desk/history_panel.ex:490
-#: lib/barkpark_web/live/studio/webhooks_live/view.ex:470
+#: lib/barkpark_web/live/studio/webhooks_live/view.ex:472
 #, elixir-autogen, elixir-format
 msgid "Deleted"
 msgstr "Slettet"
@@ -2052,14 +2052,14 @@ msgstr "Last ned eller slett dataene dine"
 
 #: lib/barkpark_web/components/studio_components/modals.ex:747
 #: lib/barkpark_web/live/studio/studio_live/handlers/discard.ex:50
-#: lib/barkpark_web/live/studio/webhooks_live/view.ex:471
+#: lib/barkpark_web/live/studio/webhooks_live/view.ex:473
 #, elixir-autogen, elixir-format
 msgid "Draft discarded"
 msgstr "Utkast forkastet"
 
 #: lib/barkpark_web/components/studio_components/modals.ex:387
 #: lib/barkpark_web/live/studio/studio_live/components/paper_editor.ex:3356
-#: lib/barkpark_web/live/studio/webhooks_live/view.ex:345
+#: lib/barkpark_web/live/studio/webhooks_live/view.ex:347
 #, elixir-autogen, elixir-format
 msgid "Duration"
 msgstr "Varighet"
@@ -2114,7 +2114,7 @@ msgstr "mai"
 
 #: lib/barkpark_web/components/studio_components/modals.ex:619
 #: lib/barkpark_web/components/studio_components/nav.ex:562
-#: lib/barkpark_web/live/studio/search_live/view.ex:375
+#: lib/barkpark_web/live/studio/search_live/view.ex:383
 #: lib/barkpark_web/studio/structure_copy.ex:76
 #, elixir-autogen, elixir-format
 msgid "Media"
@@ -2124,7 +2124,7 @@ msgstr "Media"
 #: lib/barkpark_web/live/studio/api_tester_live/components.ex:19
 #: lib/barkpark_web/live/studio/api_tester_live/components.ex:35
 #: lib/barkpark_web/live/studio/studio_live/components/paper_editor.ex:3410
-#: lib/barkpark_web/live/studio/webhooks_live/view.ex:388
+#: lib/barkpark_web/live/studio/webhooks_live/view.ex:390
 #: lib/barkpark_web/studio_locale.ex:250
 #, elixir-autogen, elixir-format
 msgid "Name"
@@ -2196,7 +2196,7 @@ msgstr "Papers"
 #: lib/barkpark_web/live/studio/desk/toasts.ex:110
 #: lib/barkpark_web/live/studio/studio_live/handlers/doc.ex:190
 #: lib/barkpark_web/live/studio/studio_live/shared/paper.ex:1231
-#: lib/barkpark_web/live/studio/webhooks_live/view.ex:468
+#: lib/barkpark_web/live/studio/webhooks_live/view.ex:470
 #: lib/barkpark_web/studio/desk/search.ex:112
 #: lib/barkpark_web/studio/desk/search.ex:113
 #: lib/barkpark_web/studio_locale.ex:337
@@ -2260,8 +2260,8 @@ msgid "Revoke this link"
 msgstr "Trekk tilbake denne lenken"
 
 #: lib/barkpark_web/components/studio_components/modals.ex:1007
-#: lib/barkpark_web/live/studio/settings_live.ex:1074
-#: lib/barkpark_web/live/studio/settings_live.ex:1110
+#: lib/barkpark_web/live/studio/settings_live.ex:1075
+#: lib/barkpark_web/live/studio/settings_live.ex:1111
 #: lib/barkpark_web/studio_locale.ex:714
 #, elixir-autogen, elixir-format
 msgid "Save"
@@ -2344,7 +2344,7 @@ msgstr "Slik ser andre deg"
 #: lib/barkpark_web/live/studio/desk/doc_status.ex:137
 #: lib/barkpark_web/live/studio/desk/history_panel.ex:488
 #: lib/barkpark_web/live/studio/studio_live/shared.ex:921
-#: lib/barkpark_web/live/studio/webhooks_live/view.ex:469
+#: lib/barkpark_web/live/studio/webhooks_live/view.ex:471
 #, elixir-autogen, elixir-format
 msgid "Unpublished"
 msgstr "Avpublisert"
@@ -3340,7 +3340,7 @@ msgstr "Kunne ikke laste mediebiblioteket — forespørselen mislyktes."
 msgid "Create folder"
 msgstr "Opprett mappe"
 
-#: lib/barkpark_web/live/studio/search_live/view.ex:375
+#: lib/barkpark_web/live/studio/search_live/view.ex:383
 #: lib/barkpark_web/studio/plugin_schema_copy.ex:100
 #: lib/barkpark_web/studio_locale.ex:224
 #, elixir-autogen, elixir-format
@@ -3683,7 +3683,7 @@ msgstr "Miniatyrbilde"
 msgid "Thumbnail"
 msgstr "Miniatyrbilde"
 
-#: lib/barkpark_web/live/studio/webhooks_live/view.ex:467
+#: lib/barkpark_web/live/studio/webhooks_live/view.ex:469
 #: lib/barkpark_web/studio_locale.ex:315
 #, elixir-autogen, elixir-format
 msgid "Updated"
@@ -6260,7 +6260,7 @@ msgstr "innhold — ingen oppføringer ennå"
 msgid "diagram caption"
 msgstr "bildetekst for diagram"
 
-#: lib/barkpark_web/live/studio/sheet_grid.ex:3562
+#: lib/barkpark_web/live/studio/sheet_grid.ex:3540
 #: lib/barkpark_web/studio_locale.ex:655
 #, elixir-autogen, elixir-format
 msgid "dismiss"
@@ -6740,24 +6740,24 @@ msgstr "Fjern objekt"
 msgid "Remove option %{n}"
 msgstr "Fjern alternativ %{n}"
 
-#: lib/barkpark_web/live/studio/sheet_grid.ex:3483
-#: lib/barkpark_web/live/studio/sheet_grid.ex:4159
+#: lib/barkpark_web/live/studio/sheet_grid.ex:3461
+#: lib/barkpark_web/live/studio/sheet_grid.ex:4055
 #: lib/barkpark_web/studio_locale.ex:899
 #, elixir-autogen, elixir-format
 msgid "value"
 msgstr "verdi"
 
-#: lib/barkpark_web/live/studio/settings_live.ex:1102
+#: lib/barkpark_web/live/studio/settings_live.ex:1103
 #, elixir-autogen, elixir-format
 msgid "%{plugin} settings"
 msgstr "Innstillinger for %{plugin}"
 
-#: lib/barkpark_web/live/studio/settings_live.ex:879
+#: lib/barkpark_web/live/studio/settings_live.ex:880
 #, elixir-autogen, elixir-format
 msgid "Applies to the reader, Studio and emailed papers — light/dark mode stays a separate switch."
 msgstr "Gjelder leseren, Studio og artikler sendt på e-post — lys/mørk modus er en egen bryter."
 
-#: lib/barkpark_web/live/studio/settings_live.ex:924
+#: lib/barkpark_web/live/studio/settings_live.ex:925
 #, elixir-autogen, elixir-format
 msgid "Chat execution profile"
 msgstr "Kjøreprofil for chat"
@@ -6772,13 +6772,13 @@ msgstr "Chat-runder i dette arbeidsområdet kjører nå i skysandkassen."
 msgid "Chat turns for this workspace now run on the self-hosted runner."
 msgstr "Chat-runder i dette arbeidsområdet kjører nå på den egne kjøreren."
 
-#: lib/barkpark_web/live/studio/settings_live.ex:936
-#: lib/barkpark_web/live/studio/settings_live.ex:943
+#: lib/barkpark_web/live/studio/settings_live.ex:937
+#: lib/barkpark_web/live/studio/settings_live.ex:944
 #, elixir-autogen, elixir-format
 msgid "Cloud"
 msgstr "Sky"
 
-#: lib/barkpark_web/live/studio/settings_live.ex:1400
+#: lib/barkpark_web/live/studio/settings_live.ex:1404
 #, elixir-autogen, elixir-format
 msgid "Could not save plugin settings."
 msgstr "Kunne ikke lagre innstillingene for utvidelsen."
@@ -6803,12 +6803,12 @@ msgstr "Kunne ikke lagre temaet for arbeidsområdet."
 msgid "Credentials are global to the installation, not per-workspace."
 msgstr "Påloggingsdata gjelder hele installasjonen, ikke ett arbeidsområde."
 
-#: lib/barkpark_web/live/studio/settings_live.ex:1115
+#: lib/barkpark_web/live/studio/settings_live.ex:1116
 #, elixir-autogen, elixir-format
 msgid "Delete settings for %{plugin}?"
 msgstr "Slette innstillingene for %{plugin}?"
 
-#: lib/barkpark_web/live/studio/settings_live.ex:1089
+#: lib/barkpark_web/live/studio/settings_live.ex:1090
 #, elixir-autogen, elixir-format
 msgid "Delete settings for this plugin?"
 msgstr "Slette innstillingene for denne utvidelsen?"
@@ -6818,12 +6818,12 @@ msgstr "Slette innstillingene for denne utvidelsen?"
 msgid "Deleted %{plugin}."
 msgstr "Slettet %{plugin}."
 
-#: lib/barkpark_web/live/studio/settings_live.ex:1158
+#: lib/barkpark_web/live/studio/settings_live.ex:1159
 #, elixir-autogen, elixir-format
 msgid "Deleting..."
 msgstr "Sletter …"
 
-#: lib/barkpark_web/live/studio/settings_live.ex:1015
+#: lib/barkpark_web/live/studio/settings_live.ex:1016
 #, elixir-autogen, elixir-format
 msgid "Disabled"
 msgstr "Slått av"
@@ -6833,12 +6833,12 @@ msgstr "Slått av"
 msgid "Disabled %{plugin} for this workspace."
 msgstr "Slo av %{plugin} for dette arbeidsområdet."
 
-#: lib/barkpark_web/live/studio/settings_live.ex:1019
+#: lib/barkpark_web/live/studio/settings_live.ex:1020
 #, elixir-autogen, elixir-format
 msgid "Enable %{plugin} for this workspace"
 msgstr "Slå på %{plugin} for dette arbeidsområdet"
 
-#: lib/barkpark_web/live/studio/settings_live.ex:1014
+#: lib/barkpark_web/live/studio/settings_live.ex:1015
 #: lib/barkpark_web/studio/plugin_schema_copy.ex:117
 #, elixir-autogen, elixir-format
 msgid "Enabled"
@@ -6849,12 +6849,12 @@ msgstr "Slått på"
 msgid "Enabled %{plugin} for this workspace."
 msgstr "Slo på %{plugin} for dette arbeidsområdet."
 
-#: lib/barkpark_web/live/studio/settings_live.ex:1357
+#: lib/barkpark_web/live/studio/settings_live.ex:1361
 #, elixir-autogen, elixir-format
 msgid "Enabled — no content types in this workspace yet"
 msgstr "Slått på — ingen innholdstyper i dette arbeidsområdet ennå"
 
-#: lib/barkpark_web/live/studio/settings_live.ex:1360
+#: lib/barkpark_web/live/studio/settings_live.ex:1364
 #, elixir-autogen, elixir-format
 msgid "Enabled — types registered, no documents yet"
 msgstr "Slått på — typene er registrert, ingen dokumenter ennå"
@@ -6869,22 +6869,22 @@ msgstr "Kryptert JSON-lager. Verdiene er maskert når de lastes — klikk Vis fo
 msgid "Everything here writes to"
 msgstr "Alt her lagres i"
 
-#: lib/barkpark_web/live/studio/settings_live.ex:1052
+#: lib/barkpark_web/live/studio/settings_live.ex:1053
 #, elixir-autogen, elixir-format
 msgid "Installed plugins always keep their schemas, routes and background jobs registered — these controls decide only what THIS workspace surfaces."
 msgstr "Installerte utvidelser beholder alltid skjemaene, rutene og bakgrunnsjobbene sine — disse valgene bestemmer bare hva DETTE arbeidsområdet viser."
 
-#: lib/barkpark_web/live/studio/settings_live.ex:1585
+#: lib/barkpark_web/live/studio/settings_live.ex:1589
 #, elixir-autogen, elixir-format
 msgid "Invalid JSON: %{reason}"
 msgstr "Ugyldig JSON: %{reason}"
 
-#: lib/barkpark_web/live/studio/settings_live.ex:1581
+#: lib/barkpark_web/live/studio/settings_live.ex:1585
 #, elixir-autogen, elixir-format
 msgid "JSON must be an object at the top level."
 msgstr "JSON må være et objekt på øverste nivå."
 
-#: lib/barkpark_web/live/studio/settings_live.ex:821
+#: lib/barkpark_web/live/studio/settings_live.ex:822
 #, elixir-autogen, elixir-format
 msgid "Load"
 msgstr "Last inn"
@@ -6894,12 +6894,12 @@ msgstr "Last inn"
 msgid "Main structure"
 msgstr "Hovedstrukturen"
 
-#: lib/barkpark_web/live/studio/settings_live.ex:1721
+#: lib/barkpark_web/live/studio/settings_live.ex:1725
 #, elixir-autogen, elixir-format
 msgid "Missing or invalid: %{fields}"
 msgstr "Mangler eller er ugyldig: %{fields}"
 
-#: lib/barkpark_web/live/studio/settings_live.ex:1590
+#: lib/barkpark_web/live/studio/settings_live.ex:1594
 #, elixir-autogen, elixir-format
 msgid "Missing settings_json."
 msgstr "settings_json mangler."
@@ -6909,7 +6909,7 @@ msgstr "settings_json mangler."
 msgid "Moved %{plugin} to %{placement}."
 msgstr "Flyttet %{plugin} til %{placement}."
 
-#: lib/barkpark_web/live/studio/settings_live.ex:977
+#: lib/barkpark_web/live/studio/settings_live.ex:978
 #, elixir-autogen, elixir-format
 msgid "No plugins are installed on this server."
 msgstr "Ingen utvidelser er installert på denne serveren."
@@ -6920,26 +6920,26 @@ msgstr "Ingen utvidelser er installert på denne serveren."
 msgid "No settings to reveal."
 msgstr "Ingen innstillinger å vise."
 
-#: lib/barkpark_web/live/studio/settings_live.ex:1479
+#: lib/barkpark_web/live/studio/settings_live.ex:1483
 #, elixir-autogen, elixir-format
 msgid "No settings yet for %{plugin} — fill in and Save."
 msgstr "Ingen innstillinger for %{plugin} ennå — fyll ut og lagre."
 
-#: lib/barkpark_web/live/studio/settings_live.ex:1513
+#: lib/barkpark_web/live/studio/settings_live.ex:1517
 #, elixir-autogen, elixir-format
 msgid "No settings yet for %{plugin} — start with {} and Save."
 msgstr "Ingen innstillinger for %{plugin} ennå — begynn med {} og lagre."
 
 #: lib/barkpark_web/live/studio/settings_live.ex:505
-#: lib/barkpark_web/live/studio/settings_live.ex:952
-#: lib/barkpark_web/live/studio/settings_live.ex:973
-#: lib/barkpark_web/live/studio/settings_live.ex:1404
+#: lib/barkpark_web/live/studio/settings_live.ex:953
+#: lib/barkpark_web/live/studio/settings_live.ex:974
+#: lib/barkpark_web/live/studio/settings_live.ex:1408
 #, elixir-autogen, elixir-format
 msgid "No workspace in scope to configure."
 msgstr "Ingen arbeidsområde valgt å stille inn."
 
 #: lib/barkpark_web/live/studio/settings_live.ex:668
-#: lib/barkpark_web/live/studio/settings_live.ex:905
+#: lib/barkpark_web/live/studio/settings_live.ex:906
 #, elixir-autogen, elixir-format
 msgid "No workspace in scope to theme."
 msgstr "Ingen arbeidsområde valgt å gi tema."
@@ -6954,12 +6954,12 @@ msgstr "Ingen arbeidsområde valgt."
 msgid "Nothing to delete."
 msgstr "Ingenting å slette."
 
-#: lib/barkpark_web/live/studio/settings_live.ex:881
+#: lib/barkpark_web/live/studio/settings_live.ex:882
 #, elixir-autogen, elixir-format
 msgid "One theme ships today; more land as the compiler emits them."
 msgstr "Ett tema følger med i dag; flere kommer etter hvert som kompilatoren lager dem."
 
-#: lib/barkpark_web/live/studio/settings_live.ex:937
+#: lib/barkpark_web/live/studio/settings_live.ex:938
 #, elixir-autogen, elixir-format
 msgid "Only an owner or admin of this workspace can change it, and a flip takes effect on the workspace's next chat turn."
 msgstr "Bare en eier eller administrator av dette arbeidsområdet kan endre det, og endringen gjelder fra arbeidsområdets neste chat-runde."
@@ -6969,12 +6969,12 @@ msgstr "Bare en eier eller administrator av dette arbeidsområdet kan endre det,
 msgid "Only the installation admin can view or change plugin credentials, because they are shared by every workspace on this installation."
 msgstr "Bare installasjonens administrator kan se eller endre påloggingsdata for utvidelser, fordi de deles av alle arbeidsområdene i installasjonen."
 
-#: lib/barkpark_web/live/studio/settings_live.ex:1026
+#: lib/barkpark_web/live/studio/settings_live.ex:1027
 #, elixir-autogen, elixir-format
 msgid "Placement"
 msgstr "Plassering"
 
-#: lib/barkpark_web/live/studio/settings_live.ex:1029
+#: lib/barkpark_web/live/studio/settings_live.ex:1030
 #, elixir-autogen, elixir-format
 msgid "Placement of %{plugin}"
 msgstr "Plassering av %{plugin}"
@@ -7004,8 +7004,8 @@ msgstr "Navn på utvidelse"
 msgid "Plugins folder"
 msgstr "Utvidelser-mappen"
 
-#: lib/barkpark_web/live/studio/settings_live.ex:1083
-#: lib/barkpark_web/live/studio/settings_live.ex:1189
+#: lib/barkpark_web/live/studio/settings_live.ex:1084
+#: lib/barkpark_web/live/studio/settings_live.ex:1190
 #, elixir-autogen, elixir-format
 msgid "Reveal"
 msgstr "Vis"
@@ -7020,29 +7020,29 @@ msgstr "Viste %{field} (logget)."
 msgid "Revealed (audited)."
 msgstr "Vist (logget)."
 
-#: lib/barkpark_web/live/studio/settings_live.ex:947
+#: lib/barkpark_web/live/studio/settings_live.ex:948
 #, elixir-autogen, elixir-format
 msgid "Run this workspace's chat turns in the cloud sandbox"
 msgstr "Kjør chat-rundene i dette arbeidsområdet i skysandkassen"
 
-#: lib/barkpark_web/live/studio/settings_live.ex:1545
-#: lib/barkpark_web/live/studio/settings_live.ex:1574
+#: lib/barkpark_web/live/studio/settings_live.ex:1549
+#: lib/barkpark_web/live/studio/settings_live.ex:1578
 #, elixir-autogen, elixir-format
 msgid "Saved %{plugin}."
 msgstr "Lagret %{plugin}."
 
-#: lib/barkpark_web/live/studio/settings_live.ex:883
+#: lib/barkpark_web/live/studio/settings_live.ex:884
 #, elixir-autogen, elixir-format
 msgid "Saved server-side and stamped on the first byte — no flash."
 msgstr "Lagres på serveren og settes fra første byte — ingen blinking."
 
-#: lib/barkpark_web/live/studio/settings_live.ex:1071
-#: lib/barkpark_web/live/studio/settings_live.ex:1110
+#: lib/barkpark_web/live/studio/settings_live.ex:1072
+#: lib/barkpark_web/live/studio/settings_live.ex:1111
 #, elixir-autogen, elixir-format
 msgid "Saving..."
 msgstr "Lagrer …"
 
-#: lib/barkpark_web/live/studio/settings_live.ex:899
+#: lib/barkpark_web/live/studio/settings_live.ex:900
 #, elixir-autogen, elixir-format
 msgid "Schema titles and descriptions are never translated — they are yours."
 msgstr "Titler og beskrivelser i skjemaene oversettes aldri — de er dine."
@@ -7052,18 +7052,18 @@ msgstr "Titler og beskrivelser i skjemaene oversettes aldri — de er dine."
 msgid "Scope changed — nothing was saved. Reloaded this workspace's settings."
 msgstr "Omfanget ble endret — ingenting ble lagret. Lastet inn innstillingene for dette arbeidsområdet på nytt."
 
-#: lib/barkpark_web/live/studio/settings_live.ex:935
-#: lib/barkpark_web/live/studio/settings_live.ex:944
+#: lib/barkpark_web/live/studio/settings_live.ex:936
+#: lib/barkpark_web/live/studio/settings_live.ex:945
 #, elixir-autogen, elixir-format
 msgid "Self-hosted"
 msgstr "Egen server"
 
-#: lib/barkpark_web/live/studio/settings_live.ex:837
+#: lib/barkpark_web/live/studio/settings_live.ex:838
 #, elixir-autogen, elixir-format
 msgid "Status:"
 msgstr "Status:"
 
-#: lib/barkpark_web/live/studio/settings_live.ex:890
+#: lib/barkpark_web/live/studio/settings_live.ex:891
 #, elixir-autogen, elixir-format
 msgid "Studio language"
 msgstr "Studio-språk"
@@ -7078,17 +7078,17 @@ msgstr "Studio-språket er satt til %{locale}."
 msgid "Switch workspace from the top bar to configure another."
 msgstr "Bytt arbeidsområde i toppfeltet for å stille inn et annet."
 
-#: lib/barkpark_web/live/studio/settings_live.ex:898
+#: lib/barkpark_web/live/studio/settings_live.ex:899
 #, elixir-autogen, elixir-format
 msgid "The language of the Studio chrome (buttons, cards, row fallbacks) for"
 msgstr "Språket i Studio-rammen (knapper, kort, reserveverdier i rader) for"
 
-#: lib/barkpark_web/live/studio/settings_live.ex:878
+#: lib/barkpark_web/live/studio/settings_live.ex:879
 #, elixir-autogen, elixir-format
 msgid "The theme identity for"
 msgstr "Temaet for"
 
-#: lib/barkpark_web/live/studio/settings_live.ex:870
+#: lib/barkpark_web/live/studio/settings_live.ex:871
 #, elixir-autogen, elixir-format
 msgid "Theme"
 msgstr "Tema"
@@ -7108,7 +7108,7 @@ msgstr "Tema, utvidelser og påloggingsdata for dette arbeidsområdet."
 msgid "Top menu only"
 msgstr "Bare toppmenyen"
 
-#: lib/barkpark_web/live/studio/settings_live.ex:981
+#: lib/barkpark_web/live/studio/settings_live.ex:982
 #, elixir-autogen, elixir-format
 msgid "Turn a plugin off to keep this workspace clean, or move where it lands in the Desk Structure. Disabling never deletes content — its document types move to the …Rest folder, still fully readable."
 msgstr "Slå av en utvidelse for å holde arbeidsområdet ryddig, eller flytt hvor den havner i strukturen. Å slå av sletter aldri innhold — dokumenttypene flyttes til mappen …Resten og kan fortsatt leses."
@@ -7134,7 +7134,7 @@ msgstr "Ukjent utvidelse %{plugin}."
 msgid "Unknown theme %{theme}."
 msgstr "Ukjent tema %{theme}."
 
-#: lib/barkpark_web/live/studio/settings_live.ex:934
+#: lib/barkpark_web/live/studio/settings_live.ex:935
 #, elixir-autogen, elixir-format
 msgid "Where %{workspace}'s Studio chat turns run."
 msgstr "Hvor chat-rundene i Studio for %{workspace} kjører."
@@ -7145,7 +7145,7 @@ msgstr "Hvor chat-rundene i Studio for %{workspace} kjører."
 msgid "Workspace Settings"
 msgstr "Innstillinger for arbeidsområdet"
 
-#: lib/barkpark_web/live/studio/settings_live.ex:857
+#: lib/barkpark_web/live/studio/settings_live.ex:858
 #, elixir-autogen, elixir-format
 msgid "Workspace theme"
 msgstr "Tema for arbeidsområdet"
@@ -7167,7 +7167,7 @@ msgstr "Du må være eier eller administrator av dette arbeidsområdet for å en
 
 #: lib/barkpark_web/live/studio/chat_live.ex:8075
 #: lib/barkpark_web/live/studio/chat_live.ex:8076
-#: lib/barkpark_web/live/studio/settings_live.ex:1003
+#: lib/barkpark_web/live/studio/settings_live.ex:1004
 #, elixir-autogen, elixir-format
 msgid "default"
 msgstr "standard"
@@ -7177,12 +7177,12 @@ msgstr "standard"
 msgid "e.g. onixedit, bokbasen"
 msgstr "f.eks. onixedit, bokbasen"
 
-#: lib/barkpark_web/live/studio/settings_live.ex:837
+#: lib/barkpark_web/live/studio/settings_live.ex:838
 #, elixir-autogen, elixir-format
 msgid "empty"
 msgstr "tom"
 
-#: lib/barkpark_web/live/studio/settings_live.ex:837
+#: lib/barkpark_web/live/studio/settings_live.ex:838
 #, elixir-autogen, elixir-format
 msgid "loaded"
 msgstr "lastet inn"
@@ -7192,17 +7192,17 @@ msgstr "lastet inn"
 msgid "locale"
 msgstr "språket"
 
-#: lib/barkpark_web/live/studio/settings_live.ex:837
+#: lib/barkpark_web/live/studio/settings_live.ex:838
 #, elixir-autogen, elixir-format
 msgid "masked"
 msgstr "maskert"
 
-#: lib/barkpark_web/live/studio/settings_live.ex:1441
+#: lib/barkpark_web/live/studio/settings_live.ex:1445
 #, elixir-autogen, elixir-format
 msgid "off by default · %{placement}"
 msgstr "av som standard · %{placement}"
 
-#: lib/barkpark_web/live/studio/settings_live.ex:1440
+#: lib/barkpark_web/live/studio/settings_live.ex:1444
 #, elixir-autogen, elixir-format
 msgid "on by default · %{placement}"
 msgstr "på som standard · %{placement}"
@@ -7217,12 +7217,12 @@ msgstr "plasseringen av utvidelser"
 msgid "plugins"
 msgstr "utvidelsene"
 
-#: lib/barkpark_web/live/studio/settings_live.ex:837
+#: lib/barkpark_web/live/studio/settings_live.ex:838
 #, elixir-autogen, elixir-format
 msgid "revealed"
 msgstr "vist"
 
-#: lib/barkpark_web/live/studio/settings_live.ex:936
+#: lib/barkpark_web/live/studio/settings_live.ex:937
 #, elixir-autogen, elixir-format
 msgid "routes each turn into an isolated cloud sandbox."
 msgstr "sender hver runde til en isolert skysandkasse."
@@ -7232,7 +7232,7 @@ msgstr "sender hver runde til en isolert skysandkasse."
 msgid "theme"
 msgstr "temaet"
 
-#: lib/barkpark_web/live/studio/settings_live.ex:935
+#: lib/barkpark_web/live/studio/settings_live.ex:936
 #, elixir-autogen, elixir-format
 msgid "uses this instance's runner;"
 msgstr "bruker denne instansens kjører;"
@@ -9879,7 +9879,7 @@ msgstr "Lagret"
 msgid "Saved as master: %{title}"
 msgstr "Lagret som mal: %{title}"
 
-#: lib/barkpark_web/live/studio/sheet_grid.ex:3547
+#: lib/barkpark_web/live/studio/sheet_grid.ex:3525
 #: lib/barkpark_web/studio_locale.ex:485
 #, elixir-autogen, elixir-format
 msgid "Saving…"
@@ -10155,12 +10155,12 @@ msgstr "alt-tekst: %{alt}"
 msgid "no alt text"
 msgstr "ingen alt-tekst"
 
-#: lib/barkpark_web/live/studio/sheet_grid.ex:3548
+#: lib/barkpark_web/live/studio/sheet_grid.ex:3526
 #, elixir-autogen, elixir-format
 msgid "All changes saved · %{time}"
 msgstr "Alle endringer er lagret · %{time}"
 
-#: lib/barkpark_web/live/studio/sheet_grid.ex:3551
+#: lib/barkpark_web/live/studio/sheet_grid.ex:3529
 #, elixir-autogen, elixir-format
 msgid "Save failed — retrying"
 msgstr "Lagring mislyktes — prøver igjen"
@@ -10992,7 +10992,7 @@ msgctxt "boolean"
 msgid "Yes"
 msgstr "Ja"
 
-#: lib/barkpark_web/live/studio/sheet_grid.ex:3666
+#: lib/barkpark_web/live/studio/sheet_grid.ex:3644
 #, elixir-autogen, elixir-format
 msgid "%{count} rows hidden by filter"
 msgid_plural "%{count} rows hidden by filter"
@@ -11052,7 +11052,7 @@ msgstr "Last inn på nytt"
 msgid "Select…"
 msgstr "Velg…"
 
-#: lib/barkpark_web/live/studio/sheet_grid.ex:3670
+#: lib/barkpark_web/live/studio/sheet_grid.ex:3648
 #, elixir-autogen, elixir-format
 msgid "Showing the first %{cols} of %{used} columns"
 msgstr "Viser de første %{cols} av %{used} kolonner"
@@ -11072,7 +11072,7 @@ msgstr "Oppdatert av en annen bruker — endringene du ikke har lagret, beholdes
 msgid "%{count} more"
 msgstr "%{count} til"
 
-#: lib/barkpark_web/live/studio/sheet_grid.ex:3666
+#: lib/barkpark_web/live/studio/sheet_grid.ex:3644
 #, elixir-autogen, elixir-format
 msgid "first %{cols} of %{used} columns"
 msgstr "første %{cols} av %{used} kolonner"
@@ -11132,32 +11132,32 @@ msgstr ") har ingen innholdsblokker ennå. Legg til en nedenfor."
 msgid "+ Add"
 msgstr "+ Legg til"
 
-#: lib/barkpark_web/live/studio/sheet_grid.ex:4015
+#: lib/barkpark_web/live/studio/sheet_grid.ex:3911
 #, elixir-autogen, elixir-format
 msgid "Avg:"
 msgstr "Snitt:"
 
-#: lib/barkpark_web/live/studio/sheet_grid.ex:4015
+#: lib/barkpark_web/live/studio/sheet_grid.ex:3911
 #, elixir-autogen, elixir-format
 msgid "Count:"
 msgstr "Antall:"
 
-#: lib/barkpark_web/live/studio/sheet_grid.ex:3450
+#: lib/barkpark_web/live/studio/sheet_grid.ex:3428
 #, elixir-autogen, elixir-format
 msgid "No rules yet — add one below."
 msgstr "Ingen regler ennå — legg til en nedenfor."
 
-#: lib/barkpark_web/live/studio/sheet_grid.ex:4088
+#: lib/barkpark_web/live/studio/sheet_grid.ex:3984
 #, elixir-autogen, elixir-format
 msgid "Sort A→Z"
 msgstr "Sorter A→Å"
 
-#: lib/barkpark_web/live/studio/sheet_grid.ex:4089
+#: lib/barkpark_web/live/studio/sheet_grid.ex:3985
 #, elixir-autogen, elixir-format
 msgid "Sort Z→A"
 msgstr "Sorter Å→A"
 
-#: lib/barkpark_web/live/studio/sheet_grid.ex:4015
+#: lib/barkpark_web/live/studio/sheet_grid.ex:3911
 #, elixir-autogen, elixir-format
 msgid "Sum:"
 msgstr "Sum:"
@@ -11220,13 +11220,13 @@ msgstr "/media/video.mp4 eller https://…"
 msgid "Search codes or labels…"
 msgstr "Søk i koder eller etiketter…"
 
-#: lib/barkpark_web/live/studio/sheet_grid.ex:3886
+#: lib/barkpark_web/live/studio/sheet_grid.ex:3864
 #, elixir-autogen, elixir-format
 msgid "Rename %{name}"
 msgstr "Gi nytt navn til %{name}"
 
-#: lib/barkpark_web/live/studio/sheet_grid.ex:4221
-#: lib/barkpark_web/live/studio/sheet_grid.ex:4230
+#: lib/barkpark_web/live/studio/sheet_grid.ex:4117
+#: lib/barkpark_web/live/studio/sheet_grid.ex:4126
 #, elixir-autogen, elixir-format
 msgid "Row %{row} menu"
 msgstr "Meny for rad %{row}"
@@ -11325,7 +11325,7 @@ msgstr "Element"
 
 #: lib/barkpark_web/components/field_inputs.ex:284
 #: lib/barkpark_web/components/fields/composite_field.ex:629
-#: lib/barkpark_web/components/studio_components/controls.ex:252
+#: lib/barkpark_web/components/studio_components/controls.ex:266
 #: lib/barkpark_web/live/studio/desk/review_diff.ex:186
 #, elixir-autogen, elixir-format
 msgid "Off"
@@ -11333,7 +11333,7 @@ msgstr "Av"
 
 #: lib/barkpark_web/components/field_inputs.ex:284
 #: lib/barkpark_web/components/fields/composite_field.ex:629
-#: lib/barkpark_web/components/studio_components/controls.ex:252
+#: lib/barkpark_web/components/studio_components/controls.ex:266
 #: lib/barkpark_web/live/studio/desk/review_diff.ex:186
 #, elixir-autogen, elixir-format
 msgid "On"
@@ -12079,7 +12079,7 @@ msgstr "Resultatet har ikke plass i cellene ved siden av"
 msgid "Unknown function or name"
 msgstr "Ukjent funksjon eller navn"
 
-#: lib/barkpark_web/live/studio/sheet_grid.ex:4045
+#: lib/barkpark_web/live/studio/sheet_grid.ex:3941
 #, elixir-autogen, elixir-format
 msgid "Row / column"
 msgstr "Rad/kolonne"
@@ -12387,54 +12387,54 @@ msgstr "navn"
 msgid "slug"
 msgstr "slug"
 
-#: lib/barkpark_web/live/studio/sheet_grid.ex:3473
-#: lib/barkpark_web/live/studio/sheet_grid.ex:4150
+#: lib/barkpark_web/live/studio/sheet_grid.ex:3451
+#: lib/barkpark_web/live/studio/sheet_grid.ex:4046
 #, elixir-autogen, elixir-format
 msgid "is greater than"
 msgstr "er større enn"
 
-#: lib/barkpark_web/live/studio/sheet_grid.ex:3474
-#: lib/barkpark_web/live/studio/sheet_grid.ex:4151
+#: lib/barkpark_web/live/studio/sheet_grid.ex:3452
+#: lib/barkpark_web/live/studio/sheet_grid.ex:4047
 #, elixir-autogen, elixir-format
 msgid "is less than"
 msgstr "er mindre enn"
 
-#: lib/barkpark_web/live/studio/sheet_grid.ex:3475
-#: lib/barkpark_web/live/studio/sheet_grid.ex:4149
+#: lib/barkpark_web/live/studio/sheet_grid.ex:3453
+#: lib/barkpark_web/live/studio/sheet_grid.ex:4045
 #, elixir-autogen, elixir-format
 msgid "is equal to"
 msgstr "er lik"
 
-#: lib/barkpark_web/live/studio/sheet_grid.ex:3476
-#: lib/barkpark_web/live/studio/sheet_grid.ex:4152
+#: lib/barkpark_web/live/studio/sheet_grid.ex:3454
+#: lib/barkpark_web/live/studio/sheet_grid.ex:4048
 #, elixir-autogen, elixir-format
 msgid "is between"
 msgstr "er mellom"
 
-#: lib/barkpark_web/live/studio/sheet_grid.ex:3477
-#: lib/barkpark_web/live/studio/sheet_grid.ex:4153
+#: lib/barkpark_web/live/studio/sheet_grid.ex:3455
+#: lib/barkpark_web/live/studio/sheet_grid.ex:4049
 #, elixir-autogen, elixir-format
 msgid "contains"
 msgstr "inneholder"
 
-#: lib/barkpark_web/live/studio/sheet_grid.ex:4147
+#: lib/barkpark_web/live/studio/sheet_grid.ex:4043
 #, elixir-autogen, elixir-format
 msgid "is not empty"
 msgstr "er ikke tom"
 
-#: lib/barkpark_web/live/studio/sheet_grid.ex:4148
+#: lib/barkpark_web/live/studio/sheet_grid.ex:4044
 #, elixir-autogen, elixir-format
 msgid "is empty"
 msgstr "er tom"
 
-#: lib/barkpark_web/live/studio/sheet_grid.ex:3483
-#: lib/barkpark_web/live/studio/sheet_grid.ex:4159
+#: lib/barkpark_web/live/studio/sheet_grid.ex:3461
+#: lib/barkpark_web/live/studio/sheet_grid.ex:4055
 #, elixir-autogen, elixir-format
 msgid "min"
 msgstr "min"
 
-#: lib/barkpark_web/live/studio/sheet_grid.ex:3493
-#: lib/barkpark_web/live/studio/sheet_grid.ex:4170
+#: lib/barkpark_web/live/studio/sheet_grid.ex:3471
+#: lib/barkpark_web/live/studio/sheet_grid.ex:4066
 #, elixir-autogen, elixir-format
 msgid "max"
 msgstr "maks"
@@ -12924,8 +12924,8 @@ msgstr "Gjeldende registerversjon"
 #: lib/barkpark/plugins/onixedit/web/bokbasen_live.ex:304
 #: lib/barkpark/plugins/onixedit/web/staleness_live.ex:204
 #: lib/barkpark_web/live/studio/desk/list_menu.ex:81
-#: lib/barkpark_web/live/studio/search_live/view.ex:239
-#: lib/barkpark_web/live/studio/webhooks_live/view.ex:347
+#: lib/barkpark_web/live/studio/search_live/view.ex:245
+#: lib/barkpark_web/live/studio/webhooks_live/view.ex:349
 #, elixir-autogen, elixir-format
 msgid "Actions"
 msgstr "Handlinger"
@@ -13178,8 +13178,8 @@ msgstr "viser %{shown} av %{total} treff"
 #: lib/barkpark_web/live/studio/desk/inspect_dialog.ex:104
 #: lib/barkpark_web/live/studio/desk/inspect_dialog.ex:105
 #: lib/barkpark_web/live/studio/search_live.ex:61
-#: lib/barkpark_web/live/studio/search_live/view.ex:52
-#: lib/barkpark_web/live/studio/search_live/view.ex:123
+#: lib/barkpark_web/live/studio/search_live/view.ex:58
+#: lib/barkpark_web/live/studio/search_live/view.ex:129
 #, elixir-autogen, elixir-format
 msgid "Search"
 msgstr "Søk"
@@ -13693,43 +13693,43 @@ msgstr "Gå til fokusmodus"
 msgid "Breadcrumb"
 msgstr "Brødsmulesti"
 
-#: lib/barkpark_web/live/studio/search_live/view.ex:158
+#: lib/barkpark_web/live/studio/search_live/view.ex:164
 #, elixir-autogen, elixir-format
 msgid "%{count} search found nothing"
 msgid_plural "%{count} searches found nothing"
 msgstr[0] "%{count} søk fant ingenting"
 msgstr[1] "%{count} søk fant ingenting"
 
-#: lib/barkpark_web/live/studio/search_live/view.ex:235
-#: lib/barkpark_web/live/studio/search_live/view.ex:307
+#: lib/barkpark_web/live/studio/search_live/view.ex:241
+#: lib/barkpark_web/live/studio/search_live/view.ex:315
 #, elixir-autogen, elixir-format
 msgid "A search for"
 msgstr "Et søk etter"
 
-#: lib/barkpark_web/live/studio/search_live/view.ex:215
+#: lib/barkpark_web/live/studio/search_live/view.ex:221
 #, elixir-autogen, elixir-format
 msgid "A synonym makes a search for one word also find another."
 msgstr "Et synonym gjør at et søk etter ett ord også finner et annet."
 
-#: lib/barkpark_web/live/studio/search_live/view.ex:173
-#: lib/barkpark_web/live/studio/search_live/view.ex:305
+#: lib/barkpark_web/live/studio/search_live/view.ex:179
+#: lib/barkpark_web/live/studio/search_live/view.ex:313
 #, elixir-autogen, elixir-format
 msgid "Add a synonym"
 msgstr "Legg til et synonym"
 
-#: lib/barkpark_web/live/studio/search_live/view.ex:236
-#: lib/barkpark_web/live/studio/search_live/view.ex:315
+#: lib/barkpark_web/live/studio/search_live/view.ex:242
+#: lib/barkpark_web/live/studio/search_live/view.ex:323
 #, elixir-autogen, elixir-format
 msgid "Also finds"
 msgstr "Finner også"
 
-#: lib/barkpark_web/live/studio/search_live/view.ex:387
-#: lib/barkpark_web/live/studio/search_live/view.ex:390
+#: lib/barkpark_web/live/studio/search_live/view.ex:395
+#: lib/barkpark_web/live/studio/search_live/view.ex:398
 #, elixir-autogen, elixir-format
 msgid "Both ways"
 msgstr "Begge veier"
 
-#: lib/barkpark_web/live/studio/search_live/view.ex:133
+#: lib/barkpark_web/live/studio/search_live/view.ex:139
 #, elixir-autogen, elixir-format
 msgid "Compared with the period before"
 msgstr "Sammenlignet med perioden før"
@@ -13740,19 +13740,19 @@ msgstr "Sammenlignet med perioden før"
 msgid "Could not save the synonym. It may already exist."
 msgstr "Kunne ikke lagre synonymet. Det finnes kanskje allerede."
 
-#: lib/barkpark_web/live/studio/search_live/view.ex:269
-#: lib/barkpark_web/live/studio/search_live/view.ex:278
+#: lib/barkpark_web/live/studio/search_live/view.ex:275
+#: lib/barkpark_web/live/studio/search_live/view.ex:284
 #, elixir-autogen, elixir-format
 msgid "Delete the synonym %{from} to %{to}"
 msgstr "Slett synonymet %{from} til %{to}"
 
-#: lib/barkpark_web/live/studio/search_live/view.ex:237
-#: lib/barkpark_web/live/studio/search_live/view.ex:318
+#: lib/barkpark_web/live/studio/search_live/view.ex:243
+#: lib/barkpark_web/live/studio/search_live/view.ex:326
 #, elixir-autogen, elixir-format
 msgid "Direction"
 msgstr "Retning"
 
-#: lib/barkpark_web/live/studio/search_live/view.ex:143
+#: lib/barkpark_web/live/studio/search_live/view.ex:149
 #, elixir-autogen, elixir-format
 msgid "Every top search found something."
 msgstr "Alle de vanligste søkene fant noe."
@@ -13762,79 +13762,79 @@ msgstr "Alle de vanligste søkene fant noe."
 msgid "Fill in both words first."
 msgstr "Fyll inn begge ordene først."
 
-#: lib/barkpark_web/live/studio/search_live/view.ex:110
+#: lib/barkpark_web/live/studio/search_live/view.ex:116
 #, elixir-autogen, elixir-format
 msgid "Found by a wider search"
 msgstr "Funnet med et bredere søk"
 
-#: lib/barkpark_web/live/studio/search_live/view.ex:108
-#: lib/barkpark_web/live/studio/search_live/view.ex:126
+#: lib/barkpark_web/live/studio/search_live/view.ex:114
+#: lib/barkpark_web/live/studio/search_live/view.ex:132
 #, elixir-autogen, elixir-format
 msgid "Found nothing"
 msgstr "Fant ingenting"
 
-#: lib/barkpark_web/live/studio/search_live/view.ex:75
+#: lib/barkpark_web/live/studio/search_live/view.ex:81
 #, elixir-autogen, elixir-format
 msgid "Insights"
 msgstr "Innsikt"
 
-#: lib/barkpark_web/live/studio/search_live/view.ex:381
+#: lib/barkpark_web/live/studio/search_live/view.ex:389
 #, elixir-autogen, elixir-format
 msgid "Last month"
 msgstr "Forrige måned"
 
-#: lib/barkpark_web/live/studio/search_live/view.ex:380
+#: lib/barkpark_web/live/studio/search_live/view.ex:388
 #, elixir-autogen, elixir-format
 msgid "Last week"
 msgstr "Forrige uke"
 
-#: lib/barkpark_web/live/studio/search_live/view.ex:103
+#: lib/barkpark_web/live/studio/search_live/view.ex:109
 #, elixir-autogen, elixir-format
 msgid "No searches were recorded in this period."
 msgstr "Ingen søk ble registrert i denne perioden."
 
-#: lib/barkpark_web/live/studio/search_live/view.ex:224
+#: lib/barkpark_web/live/studio/search_live/view.ex:230
 #, elixir-autogen, elixir-format
 msgid "No synonyms yet."
 msgstr "Ingen synonymer ennå."
 
-#: lib/barkpark_web/live/studio/search_live/view.ex:386
-#: lib/barkpark_web/live/studio/search_live/view.ex:391
+#: lib/barkpark_web/live/studio/search_live/view.ex:394
+#: lib/barkpark_web/live/studio/search_live/view.ex:399
 #, elixir-autogen, elixir-format
 msgid "One way"
 msgstr "Én vei"
 
-#: lib/barkpark_web/live/studio/search_live/view.ex:182
+#: lib/barkpark_web/live/studio/search_live/view.ex:188
 #, elixir-autogen, elixir-format
 msgid "People searched for the first word, found nothing, then found results with the second."
 msgstr "Folk søkte etter det første ordet, fant ingenting, og fant deretter treff med det andre."
 
-#: lib/barkpark_web/live/studio/search_live/view.ex:83
+#: lib/barkpark_web/live/studio/search_live/view.ex:89
 #, elixir-autogen, elixir-format
 msgid "Period"
 msgstr "Periode"
 
-#: lib/barkpark_web/live/studio/search_live/view.ex:352
+#: lib/barkpark_web/live/studio/search_live/view.ex:360
 #, elixir-autogen, elixir-format
 msgid "Save synonym"
 msgstr "Lagre synonym"
 
-#: lib/barkpark_web/live/studio/search_live/view.ex:60
+#: lib/barkpark_web/live/studio/search_live/view.ex:66
 #, elixir-autogen, elixir-format
 msgid "Search surface"
 msgstr "Søkeområde"
 
-#: lib/barkpark_web/live/studio/search_live/view.ex:141
+#: lib/barkpark_web/live/studio/search_live/view.ex:147
 #, elixir-autogen, elixir-format
 msgid "Searches that found nothing"
 msgstr "Søk som ikke fant noe"
 
-#: lib/barkpark_web/live/studio/search_live/view.ex:354
+#: lib/barkpark_web/live/studio/search_live/view.ex:362
 #, elixir-autogen, elixir-format
 msgid "Show what it finds"
 msgstr "Vis hva det finner"
 
-#: lib/barkpark_web/live/studio/search_live/view.ex:180
+#: lib/barkpark_web/live/studio/search_live/view.ex:186
 #, elixir-autogen, elixir-format
 msgid "Suggested synonyms"
 msgstr "Foreslåtte synonymer"
@@ -13850,7 +13850,7 @@ msgstr "Synonymet er slettet."
 msgid "Synonym saved."
 msgstr "Synonymet er lagret."
 
-#: lib/barkpark_web/live/studio/search_live/view.ex:214
+#: lib/barkpark_web/live/studio/search_live/view.ex:220
 #, elixir-autogen, elixir-format
 msgid "Synonyms"
 msgstr "Synonymer"
@@ -13860,70 +13860,70 @@ msgstr "Synonymer"
 msgid "That synonym is already gone."
 msgstr "Det synonymet er allerede borte."
 
-#: lib/barkpark_web/live/studio/search_live/view.ex:76
+#: lib/barkpark_web/live/studio/search_live/view.ex:82
 #, elixir-autogen, elixir-format
 msgid "The numbers cover finished days, weeks and months. Today's searches show up tomorrow."
 msgstr "Tallene dekker avsluttede dager, uker og måneder. Dagens søk vises i morgen."
 
-#: lib/barkpark_web/live/studio/search_live/view.ex:124
+#: lib/barkpark_web/live/studio/search_live/view.ex:130
 #, elixir-autogen, elixir-format
 msgid "Times"
 msgstr "Ganger"
 
-#: lib/barkpark_web/live/studio/search_live/view.ex:115
+#: lib/barkpark_web/live/studio/search_live/view.ex:121
 #, elixir-autogen, elixir-format
 msgid "Top searches"
 msgstr "Vanligste søk"
 
-#: lib/barkpark_web/live/studio/search_live/view.ex:54
+#: lib/barkpark_web/live/studio/search_live/view.ex:60
 #, elixir-autogen, elixir-format
 msgid "What people searched for in %{dataset}, and the synonyms that help them find it."
 msgstr "Hva folk søkte etter i %{dataset}, og synonymene som hjelper dem å finne det."
 
-#: lib/barkpark_web/live/studio/search_live/view.ex:379
+#: lib/barkpark_web/live/studio/search_live/view.ex:387
 #, elixir-autogen, elixir-format
 msgid "Yesterday"
 msgstr "I går"
 
-#: lib/barkpark_web/live/studio/search_live/view.ex:196
+#: lib/barkpark_web/live/studio/search_live/view.ex:202
 #, elixir-autogen, elixir-format
 msgid "also finds"
 msgstr "finner også"
 
-#: lib/barkpark_web/live/studio/search_live/view.ex:250
+#: lib/barkpark_web/live/studio/search_live/view.ex:256
 #, elixir-autogen, elixir-format
 msgid "suggested"
 msgstr "foreslått"
 
-#: lib/barkpark_web/live/studio/search_live/view.ex:334
+#: lib/barkpark_web/live/studio/search_live/view.ex:342
 #, elixir-autogen, elixir-format
 msgid "“%{from}” finds %{before} now. “%{to}” finds %{after}."
 msgstr "«%{from}» finner %{before} nå. «%{to}» finner %{after}."
 
-#: lib/barkpark_web/live/studio/search_live/view.ex:125
+#: lib/barkpark_web/live/studio/search_live/view.ex:131
 #, elixir-autogen, elixir-format
 msgid "Trend"
 msgstr "Utvikling"
 
-#: lib/barkpark_web/live/studio/search_live/view.ex:286
+#: lib/barkpark_web/live/studio/search_live/view.ex:294
 #, elixir-autogen, elixir-format
 msgid "Delete?"
 msgstr "Slette?"
 
-#: lib/barkpark_web/live/studio/search_live/view.ex:285
+#: lib/barkpark_web/live/studio/search_live/view.ex:293
 #, elixir-autogen, elixir-format
 msgid "Delete for every workspace?"
 msgstr "Slette for alle arbeidsområder?"
 
-#: lib/barkpark_web/live/studio/search_live/view.ex:294
-#: lib/barkpark_web/live/studio/settings_live.ex:1160
+#: lib/barkpark_web/live/studio/search_live/view.ex:302
+#: lib/barkpark_web/live/studio/settings_live.ex:1161
 #: lib/barkpark_web/live/studio/sheet_grid/tab_delete.ex:145
 #: lib/barkpark_web/live/studio/webhooks_live/view.ex:186
 #, elixir-autogen, elixir-format
 msgid "Yes, delete"
 msgstr "Ja, slett"
 
-#: lib/barkpark_web/live/studio/search_live/view.ex:258
+#: lib/barkpark_web/live/studio/search_live/view.ex:264
 #, elixir-autogen, elixir-format
 msgid "every workspace"
 msgstr "alle arbeidsområder"
@@ -14307,7 +14307,7 @@ msgstr "Første rad er overskrifter"
 msgid "Insert a chart of the selected cells"
 msgstr "Sett inn et diagram av de valgte cellene"
 
-#: lib/barkpark_web/live/studio/sheet_grid.ex:3848
+#: lib/barkpark_web/live/studio/sheet_grid.ex:3826
 #: lib/barkpark_web/live/studio/sheet_grid/charts.ex:206
 #: lib/barkpark_web/live/studio/sheet_grid/charts.ex:214
 #: lib/barkpark_web/live/studio/sheet_grid/charts.ex:241
@@ -14437,27 +14437,27 @@ msgid "A webhook tells another system when content in %{dataset} changes."
 msgstr "En webhook varsler et annet system når innhold i %{dataset} endres."
 
 #: lib/barkpark_web/live/studio/webhooks_live/view.ex:211
-#: lib/barkpark_web/live/studio/webhooks_live/view.ex:385
+#: lib/barkpark_web/live/studio/webhooks_live/view.ex:387
 #, elixir-autogen, elixir-format
 msgid "Add a webhook"
 msgstr "Legg til en webhook"
 
-#: lib/barkpark_web/live/studio/webhooks_live/view.ex:431
+#: lib/barkpark_web/live/studio/webhooks_live/view.ex:433
 #, elixir-autogen, elixir-format
 msgid "Add webhook"
 msgstr "Legg til webhook"
 
-#: lib/barkpark_web/live/studio/webhooks_live/view.ex:391
+#: lib/barkpark_web/live/studio/webhooks_live/view.ex:393
 #, elixir-autogen, elixir-format
 msgid "Address"
 msgstr "Adresse"
 
-#: lib/barkpark_web/live/studio/webhooks_live/view.ex:460
+#: lib/barkpark_web/live/studio/webhooks_live/view.ex:462
 #, elixir-autogen, elixir-format
 msgid "All events"
 msgstr "Alle hendelser"
 
-#: lib/barkpark_web/live/studio/webhooks_live/view.ex:346
+#: lib/barkpark_web/live/studio/webhooks_live/view.ex:348
 #, elixir-autogen, elixir-format
 msgid "Attempts"
 msgstr "Forsøk"
@@ -14489,7 +14489,7 @@ msgstr "Slette denne webhooken?"
 msgid "Deliveries"
 msgstr "Leveranser"
 
-#: lib/barkpark_web/live/studio/webhooks_live/view.ex:414
+#: lib/barkpark_web/live/studio/webhooks_live/view.ex:416
 #, elixir-autogen, elixir-format
 msgid "Document types"
 msgstr "Dokumenttyper"
@@ -14499,7 +14499,7 @@ msgstr "Dokumenttyper"
 msgid "Each delivery is signed with the webhook's secret."
 msgstr "Hver leveranse signeres med webhookens hemmelighet."
 
-#: lib/barkpark_web/live/studio/webhooks_live/view.ex:385
+#: lib/barkpark_web/live/studio/webhooks_live/view.ex:387
 #, elixir-autogen, elixir-format
 msgid "Edit webhook"
 msgstr "Rediger webhook"
@@ -14509,13 +14509,13 @@ msgstr "Rediger webhook"
 msgid "Enter an address that starts with http:// or https://."
 msgstr "Skriv inn en adresse som begynner med http:// eller https://."
 
-#: lib/barkpark_web/live/studio/webhooks_live/view.ex:343
+#: lib/barkpark_web/live/studio/webhooks_live/view.ex:345
 #, elixir-autogen, elixir-format
 msgid "Event"
 msgstr "Hendelse"
 
 #: lib/barkpark_web/live/studio/audit_live/view.ex:104
-#: lib/barkpark_web/live/studio/webhooks_live/view.ex:401
+#: lib/barkpark_web/live/studio/webhooks_live/view.ex:403
 #, elixir-autogen, elixir-format
 msgid "Events"
 msgstr "Hendelser"
@@ -14535,7 +14535,7 @@ msgstr "Den prøver igjen etter %{time}."
 msgid "Last delivery:"
 msgstr "Siste leveranse:"
 
-#: lib/barkpark_web/live/studio/webhooks_live/view.ex:412
+#: lib/barkpark_web/live/studio/webhooks_live/view.ex:414
 #, elixir-autogen, elixir-format
 msgid "Leave all unticked to send every event."
 msgstr "La alle stå uavkrysset for å sende alle hendelser."
@@ -14556,7 +14556,7 @@ msgid "New secret for %{name}"
 msgstr "Ny hemmelighet for %{name}"
 
 #: lib/barkpark_web/live/studio/webhooks_live/view.ex:121
-#: lib/barkpark_web/live/studio/webhooks_live/view.ex:337
+#: lib/barkpark_web/live/studio/webhooks_live/view.ex:339
 #, elixir-autogen, elixir-format
 msgid "No deliveries yet."
 msgstr "Ingen leveranser ennå."
@@ -14566,19 +14566,19 @@ msgstr "Ingen leveranser ennå."
 msgid "No webhooks yet."
 msgstr "Ingen webhooks ennå."
 
-#: lib/barkpark_web/live/studio/webhooks_live/view.ex:416
+#: lib/barkpark_web/live/studio/webhooks_live/view.ex:418
 #, elixir-autogen, elixir-format
 msgid "Only send changes to these types, separated by commas. Leave empty for every type."
 msgstr "Send bare endringer i disse typene, skilt med komma. La feltet stå tomt for alle typer."
 
 #: lib/barkpark_web/live/studio/desk/vision.ex:210
 #: lib/barkpark_web/live/studio/desk/vision.ex:211
-#: lib/barkpark_web/live/studio/webhooks_live/view.ex:344
+#: lib/barkpark_web/live/studio/webhooks_live/view.ex:346
 #, elixir-autogen, elixir-format
 msgid "Result"
 msgstr "Resultat"
 
-#: lib/barkpark_web/live/studio/webhooks_live/view.ex:431
+#: lib/barkpark_web/live/studio/webhooks_live/view.ex:433
 #, elixir-autogen, elixir-format
 msgid "Save webhook"
 msgstr "Lagre webhook"
@@ -14588,7 +14588,7 @@ msgstr "Lagre webhook"
 msgid "Secret for %{name}"
 msgstr "Hemmelighet for %{name}"
 
-#: lib/barkpark_web/live/studio/webhooks_live/view.ex:366
+#: lib/barkpark_web/live/studio/webhooks_live/view.ex:368
 #, elixir-autogen, elixir-format
 msgid "Send again"
 msgstr "Send på nytt"
@@ -14636,7 +14636,7 @@ msgid "The secret was shown once. Make a new secret if you did not copy it."
 msgstr "Hemmeligheten ble vist én gang. Lag en ny hvis du ikke kopierte den."
 
 #: lib/barkpark_web/live/studio/audit_live/view.ex:121
-#: lib/barkpark_web/live/studio/webhooks_live/view.ex:342
+#: lib/barkpark_web/live/studio/webhooks_live/view.ex:344
 #, elixir-autogen, elixir-format
 msgid "Time"
 msgstr "Tid"
@@ -14700,7 +14700,7 @@ msgstr "Webhooks"
 msgid "Yes, make a new secret"
 msgstr "Ja, lag en ny hemmelighet"
 
-#: lib/barkpark_web/live/studio/webhooks_live/view.ex:463
+#: lib/barkpark_web/live/studio/webhooks_live/view.ex:465
 #, elixir-autogen, elixir-format
 msgid "all types"
 msgstr "alle typer"
@@ -14715,7 +14715,7 @@ msgstr "revisjonshendelser"
 msgid "chat alerts"
 msgstr "chatvarsler"
 
-#: lib/barkpark_web/live/studio/webhooks_live/view.ex:448
+#: lib/barkpark_web/live/studio/webhooks_live/view.ex:450
 #, elixir-autogen, elixir-format
 msgid "delivered (%{code})"
 msgstr "levert (%{code})"
@@ -14726,12 +14726,12 @@ msgstr "levert (%{code})"
 msgid "every project"
 msgstr "alle prosjekter"
 
-#: lib/barkpark_web/live/studio/webhooks_live/view.ex:456
+#: lib/barkpark_web/live/studio/webhooks_live/view.ex:458
 #, elixir-autogen, elixir-format
 msgid "failed (%{code})"
 msgstr "mislyktes (%{code})"
 
-#: lib/barkpark_web/live/studio/webhooks_live/view.ex:458
+#: lib/barkpark_web/live/studio/webhooks_live/view.ex:460
 #, elixir-autogen, elixir-format
 msgid "failed (no answer)"
 msgstr "mislyktes (ikke svar)"
@@ -14746,12 +14746,12 @@ msgstr "ikke signert"
 msgid "off after failures"
 msgstr "av etter feil"
 
-#: lib/barkpark_web/live/studio/webhooks_live/view.ex:453
+#: lib/barkpark_web/live/studio/webhooks_live/view.ex:455
 #, elixir-autogen, elixir-format
 msgid "retrying after %{code}"
 msgstr "prøver igjen etter %{code}"
 
-#: lib/barkpark_web/live/studio/webhooks_live/view.ex:450
+#: lib/barkpark_web/live/studio/webhooks_live/view.ex:452
 #, elixir-autogen, elixir-format
 msgid "waiting"
 msgstr "venter"
