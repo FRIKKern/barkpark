@@ -5183,7 +5183,7 @@
           [
             {
               "type": "text",
-              "value": ".github/workflows/compose-smoke.yml",
+              "value": ".github/workflows/lane-gates.yml",
               "marks": [
                 "code"
               ]
@@ -5261,7 +5261,7 @@
           [
             {
               "type": "text",
-              "value": ".github/workflows/go-tests.yml",
+              "value": ".github/workflows/lane-gates.yml",
               "marks": [
                 "code"
               ]
@@ -6913,11 +6913,22 @@
         },
         {
           "type": "text",
-          "value": ") also run "
+          "value": ") also run the "
         },
         {
           "type": "text",
-          "value": ".github/workflows/doc-gates.yml",
+          "value": "doc-gates",
+          "marks": [
+            "code"
+          ]
+        },
+        {
+          "type": "text",
+          "value": " job of "
+        },
+        {
+          "type": "text",
+          "value": ".github/workflows/lane-gates.yml",
           "marks": [
             "code"
           ]
@@ -7044,11 +7055,22 @@
       "content": [
         {
           "type": "text",
-          "value": "The deciding structure, not the naming: "
+          "value": "The deciding structure, not the naming: the "
         },
         {
           "type": "text",
-          "value": ".github/workflows/doc-gates.yml",
+          "value": "doc-gates",
+          "marks": [
+            "code"
+          ]
+        },
+        {
+          "type": "text",
+          "value": " job of "
+        },
+        {
+          "type": "text",
+          "value": ".github/workflows/lane-gates.yml",
           "marks": [
             "code"
           ]
@@ -7081,69 +7103,36 @@
         },
         {
           "type": "text",
-          "value": "S4 PATHS-FILTERED",
+          "value": "S7 EXCLUDED BY DECISION",
           "marks": [
             "strong"
           ]
         },
         {
           "type": "text",
-          "value": " exclusion row, one of 26, not one of the four required contexts ("
+          "value": " row. Its job-level "
         },
         {
           "type": "text",
-          "value": "Cloud gate",
+          "value": "if:",
           "marks": [
             "code"
           ]
         },
         {
           "type": "text",
-          "value": ", "
+          "value": " reads the Dispatch job's doc flag, so on a PR touching no doc path it renders "
         },
         {
           "type": "text",
-          "value": "Console gate",
+          "value": "skipped",
           "marks": [
             "code"
           ]
         },
         {
           "type": "text",
-          "value": ", "
-        },
-        {
-          "type": "text",
-          "value": "Elixir gate",
-          "marks": [
-            "code"
-          ]
-        },
-        {
-          "type": "text",
-          "value": ", "
-        },
-        {
-          "type": "text",
-          "value": "PR references an active task",
-          "marks": [
-            "code"
-          ]
-        },
-        {
-          "type": "text",
-          "value": "). The workflow also carries a workflow-level "
-        },
-        {
-          "type": "text",
-          "value": "on: … paths:",
-          "marks": [
-            "code"
-          ]
-        },
-        {
-          "type": "text",
-          "value": " filter, so on a PR touching none of those paths the check is simply ABSENT. Said negatively, which is the phrasing that cannot be read as a promise: a red step reds THIS JOB on the PRs where it runs, and that red is visible on the PR; "
+          "value": ". Said negatively, which is the phrasing that cannot be read as a promise: a red step reds THIS JOB on the PRs where it runs, and that red is visible on the PR; "
         },
         {
           "type": "text",
@@ -7186,14 +7175,25 @@
       "content": [
         {
           "type": "text",
-          "value": "(The count read 17 until 2026-08-07, two steps short; it read 26 until #18707 added the doc-drift pair. The 28 is derived by running, not transcribed:"
+          "value": "(The count read 17 until 2026-08-07, two steps short; it read 26 until #18707 added the doc-drift pair, and 28 until #19266 added the charter adoption census. The current count is derived by running, not transcribed, over the "
+        },
+        {
+          "type": "text",
+          "value": "doc-gates:",
+          "marks": [
+            "code"
+          ]
+        },
+        {
+          "type": "text",
+          "value": " job alone (the host's pipefail scan uses the same label):"
         }
       ]
     },
     {
       "id": "b102",
       "type": "code",
-      "value": "grep -cE '^[[:space:]]*- name: .*\\(fails this job\\)' .github/workflows/doc-gates.yml\ngrep -cE '^[[:space:]]*- name: .*\\(tripwire\\)'        .github/workflows/doc-gates.yml"
+      "value": "awk '/^  doc-gates:/{j=1;next} /^  [a-z-]+:/{j=0} j' .github/workflows/lane-gates.yml >dg\ngrep -cE '^ *- name: .*\\(fails this job\\)' dg; grep -cE '^ *- name: .*\\(tripwire\\)' dg"
     },
     {
       "id": "b103",
@@ -7223,29 +7223,7 @@
         },
         {
           "type": "text",
-          "value": " returns "
-        },
-        {
-          "type": "text",
-          "value": "28",
-          "marks": [
-            "strong"
-          ]
-        },
-        {
-          "type": "text",
-          "value": ", because "
-        },
-        {
-          "type": "text",
-          "value": ".github/workflows/doc-gates.yml",
-          "marks": [
-            "code"
-          ]
-        },
-        {
-          "type": "text",
-          "value": " quotes both labels inside its own corrective header — anchor on "
+          "value": " returns MORE, because the workflow quotes both labels in its own comments — anchor on "
         },
         {
           "type": "text",

@@ -368,9 +368,12 @@ say() { echo "main-red-breaker: $*"; }
 # every other workflow keeps the exact v1/v2 behaviour. The env knob can turn
 # strict ON for another workflow (and the harness), never OFF for a listed one:
 # a switch that silently weakens a required check is not a knob this file has.
-SIGNATURE_STRICT_WORKFLOWS="compose-smoke.yml"
+# Keyed on (workflow file, job name) since the fold (PR F): lane-gates.yml
+# also hosts Doc, which must keep the v1/v2 behaviour. Only Compose smoke is
+# strict, exactly as when it had compose-smoke.yml to itself.
+SIGNATURE_STRICT_KEYS="lane-gates.yml|Compose smoke"
 SIG_STRICT=0
-case " ${SIGNATURE_STRICT_WORKFLOWS} " in *" ${WORKFLOW_FILE} "*) SIG_STRICT=1 ;; esac
+case "|${SIGNATURE_STRICT_KEYS}|" in *"|${WORKFLOW_FILE}|${JOB_NAME:-}|"*) SIG_STRICT=1 ;; esac
 [ "${MAIN_RED_BREAKER_SIGNATURE_STRICT:-}" = 1 ] && SIG_STRICT=1
 
 TMPD="$(mktemp -d -t main-red-breaker.XXXXXX)"; trap 'rm -rf "$TMPD"' EXIT
@@ -676,6 +679,22 @@ for j in jobs:
 raise SystemExit(1)
 PY
 }
+# ── THE HOST'S WINDOW (PR F, the advisory fold) ───────────────────────────────
+# lane-gates.yml hosts five parts in one run per main sha. Doc is skipped on
+# most of them (path misses, and "superseded by a newer doc commit"), measured
+# up to 8 main pushes in a row with no executed Doc, so a 5-run walk ends at
+# "No job named … EXECUTED". And a host run completes only when its slowest lane
+# does (~21 min) while Compose smoke is done in ~5, so `status=completed` would
+# hide main's Compose verdict for ~15 min. For this file only: list 50 runs of
+# any status, keep up to 20 candidates, walk up to 20, and let the job's OWN
+# completion decide (job_executed reads the job's conclusion). Every other
+# workflow keeps the exact pre-fold window.
+BREAKER_RUNS_STATUS_QS="&status=completed"; BREAKER_RUNS_PER_PAGE=10
+BREAKER_LIMIT=5; BREAKER_WALK_DEFAULT=5; BREAKER_JOB_COMPLETION=0
+if [ "${WORKFLOW_FILE:-}" = "lane-gates.yml" ]; then
+  BREAKER_RUNS_STATUS_QS=""; BREAKER_RUNS_PER_PAGE=50
+  BREAKER_LIMIT=20; BREAKER_WALK_DEFAULT=20; BREAKER_JOB_COMPLETION=1
+fi
 if [ -n "${MAIN_RED_BREAKER_FIXTURE:-}" ]; then
   cp -- "$MAIN_RED_BREAKER_FIXTURE" "$MAIN_JOBS" 2>/dev/null || : > "$MAIN_JOBS"
   MAIN_RUN_ID="fixture"
@@ -687,12 +706,13 @@ else
   if [ -n "${MAIN_RED_BREAKER_RUNS_FIXTURE:-}" ]; then
     cp -- "$MAIN_RED_BREAKER_RUNS_FIXTURE" "$RUNS" 2>/dev/null || : > "$RUNS"
   else
-    curl -sS --max-time 20 "${auth[@]}" "${API}/actions/workflows/${WORKFLOW_FILE}/runs?branch=main&event=push&status=completed&per_page=10" -o "$RUNS" 2>/dev/null || : > "$RUNS"
+    curl -sS --max-time 20 "${auth[@]}" "${API}/actions/workflows/${WORKFLOW_FILE}/runs?branch=main&event=push${BREAKER_RUNS_STATUS_QS}&per_page=${BREAKER_RUNS_PER_PAGE}" -o "$RUNS" 2>/dev/null || : > "$RUNS"
   fi
   # id, head sha, conclusion, and how many minutes ago it finished — the age is
   # printed in every verdict so a stale comparison is visible, not implied.
+  BREAKER_LIMIT="$BREAKER_LIMIT" BREAKER_JOB_COMPLETION="$BREAKER_JOB_COMPLETION" \
   python3 - "$RUNS" > "$TMPD/runsel.txt" 2>/dev/null <<'PY' || : > "$TMPD/runsel.txt"
-import calendar, json, sys, time
+import calendar, json, os, sys, time
 try:
     d = json.load(open(sys.argv[1]))
 except Exception:
@@ -703,10 +723,16 @@ skipped = 0
 # M5: emit up to LIMIT candidates, newest first, instead of stopping at the
 # first one. The bash side walks them until it finds a run that actually RAN
 # the job of interest; without candidates there is nothing to walk.
-LIMIT = 5
+LIMIT = int(os.environ.get("BREAKER_LIMIT") or 5)
+JOB_COMPLETION = os.environ.get("BREAKER_JOB_COMPLETION") == "1"
 out = []
 for r in runs:
     c = r.get("conclusion")
+    # PR F: in a multi-part host a run completes with its SLOWEST lane, so a
+    # still-running run can already hold a completed job of interest. The
+    # walk below judges the JOB's own completion; the run is only a candidate.
+    if JOB_COMPLETION and r.get("status") in ("in_progress", "queued", "waiting", "pending", "requested"):
+        c = "running"
     if c in UNINFORMATIVE:
         skipped += 1
         continue
@@ -752,7 +778,7 @@ PY
   # rather than the mechanism behind the six mislabels of 2026-09-05 (those were
   # M1, the matrix-leg name). It is one non-api merge away from being live, and
   # every dispatcher-gated job in every breaker workflow shares it.
-  MAIN_RUN_WALKBACK="${MAIN_RUN_WALKBACK:-5}"
+  MAIN_RUN_WALKBACK="${MAIN_RUN_WALKBACK:-$BREAKER_WALK_DEFAULT}"
   _cand_id=""; _cand_sha=""; _cand_concl=""; _cand_age=""; _cand_skipped=""; _walked=0; _chosen=0
   while read -r _cand_id _cand_sha _cand_concl _cand_age _cand_skipped; do
     [ -n "${_cand_id:-}" ] || continue

@@ -572,6 +572,37 @@ if [ "$CRONNED" -eq 0 ]; then
 fi
 say ""
 
+# ── ONE PART PER CRON'D FILE (PR F, the advisory fold) ─────────────────────────
+# Every verdict above is scored PER FILE over the UNION of that file's crons.
+# lane-gates.yml hosts five parts (Compose, Go, Doc, deploy, pipefail); a
+# daily deploy cron in it would keep the file "fresh" while a dead weekly
+# pipefail cron went unseen, and "never succeeded" would mix two parts. So the
+# fold put each cron in its own cron-only file, and this reader REFUSES the two
+# shapes that would make a per-file gap stop being a per-part gap:
+#   * a cron in a multi-part host (FOLD_HOSTS), and
+#   * a second, different cron in a part's own cron file (FOLD_PART_FILES).
+# A refusal is exit 2 (cannot measure), never a quiet union.
+FOLD_HOSTS="${SAH_FOLD_HOSTS:-lane-gates.yml}"
+FOLD_PART_FILES="${SAH_FOLD_PART_FILES:-deploy-harnesses.yml pipefail-sigpipe-scan.yml}"
+for h in $FOLD_HOSTS; do
+  if [ -f "$WORKFLOWS_DIR/$h" ] && [ -n "$(cron_exprs "$WORKFLOWS_DIR/$h")" ]; then
+    say "CANNOT MEASURE PER PART  $h declares a cron but hosts several parts; its gap would be"
+    say "                scored over the union of parts. Put the cron in a cron-only file per part."
+    exit 2
+  fi
+done
+for pf in $FOLD_PART_FILES; do
+  [ -f "$WORKFLOWS_DIR/$pf" ] || continue
+  n_cron="$(cron_exprs "$WORKFLOWS_DIR/$pf" | sort -u | grep -c . || true)"
+  if [ "$n_cron" -gt 1 ]; then
+    say "CANNOT MEASURE PER PART  $pf is one part's cron-only file and declares $n_cron different crons;"
+    say "                a dead one would hide behind the other's fires."
+    exit 2
+  fi
+  say "per part        $pf: one part, ${n_cron} cron — its gap below is that part's gap"
+done
+say ""
+
 REDS=0
 NEVER_RAN_N=0
 OK_N=0

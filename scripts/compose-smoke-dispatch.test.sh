@@ -28,7 +28,7 @@ set -uo pipefail
 
 HERE="$(cd "$(dirname "$0")" && pwd)"
 ROOT="$(cd "$HERE/.." && pwd)"
-WF="${COMPOSE_SMOKE_WF:-$ROOT/.github/workflows/compose-smoke.yml}"
+WF="${COMPOSE_SMOKE_WF:-$ROOT/.github/workflows/lane-gates.yml}"  # Compose smoke's host since PR F
 CENSUS="${COMPOSE_SMOKE_CENSUS:-$ROOT/scripts/env-census.py}"
 
 pass=0; fail=0
@@ -119,7 +119,7 @@ check "PR: api/mix.lock builds the image"            true  "$(pr_dispatch 'api/m
 check "PR: docker-compose.yml builds the image"      true  "$(pr_dispatch 'docker-compose.yml')"
 check "PR: VERSION builds the image"                 true  "$(pr_dispatch 'VERSION')"
 check "PR: cloud/config/runtime.exs builds the image" true "$(pr_dispatch 'cloud/config/runtime.exs')"
-check "PR: the workflow itself builds the image"     true  "$(pr_dispatch '.github/workflows/compose-smoke.yml')"
+check "PR: the workflow itself builds the image"     true  "$(pr_dispatch '.github/workflows/lane-gates.yml')"
 check "PR: api/lib/barkpark/accounts.ex does NOT"    false "$(pr_dispatch 'api/lib/barkpark/accounts.ex')"
 check "PR: cloud/lib/barkpark_cloud/github.ex does NOT" false "$(pr_dispatch 'cloud/lib/barkpark_cloud/github.ex')"
 check "PR: x/api/Dockerfile does NOT (anchored)"     false "$(pr_dispatch 'x/api/Dockerfile')"

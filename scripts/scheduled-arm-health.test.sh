@@ -405,6 +405,26 @@ run_case daily-cron-24d-silence-is-stale daily-twin 1 "raised to the --stale-day
 lay_monthly monthly-and-weekly "17 4 1 * *|0 6 * * 1"
 run_case two-crons-take-the-tightest-gap monthly-and-weekly 1 "max gap 7d + 48h slack, raised to the --stale-days floor 21d" --now 2026-09-25T13:00:00Z
 
+# ── PER PART (PR F, the advisory fold) ───────────────────────────────────────
+# A per-file gap is a per-part gap only while each cron'd file holds one part.
+# A cron in the multi-part host, or a second cron in a part's own cron file,
+# must REFUSE (exit 2), never score the union. Paired with the healthy one-cron
+# part file, which is read and named.
+fold_tree() { # fold_tree <label> <file> <'|'-crons>
+  rm -rf "$TMP/$1"; cp -R "$TMP/healthy" "$TMP/$1"
+  lay_tree "$1-x" "$2" cron "$3"
+  cp "$TMP/$1-x/tree/.github/workflows/$2" "$TMP/$1/tree/.github/workflows/$2"
+  cp "$TMP/healthy/runs/subject.yml.schedule.json" "$TMP/$1/runs/$2.schedule.json"
+  cp "$TMP/healthy/runs/subject.yml.all.json" "$TMP/$1/runs/$2.all.json"
+  for j in "$TMP/healthy/runs"/jobs.*.json; do [ -f "$j" ] && cp "$j" "$TMP/$1/runs/"; done
+}
+fold_tree fold-host-cron lane-gates.yml "20 3 * * *"
+run_case per-part-host-cron-refuses fold-host-cron 2 "CANNOT MEASURE PER PART  lane-gates.yml"
+fold_tree fold-two-crons deploy-harnesses.yml "20 3 * * *|41 5 * * 1"
+run_case per-part-two-crons-refuse fold-two-crons 2 "CANNOT MEASURE PER PART  deploy-harnesses.yml"
+fold_tree fold-one-cron deploy-harnesses.yml "20 3 * * *"
+run_case per-part-one-cron-is-read fold-one-cron 0 "per part        deploy-harnesses.yml: one part, 1 cron"
+
 # ── 19. A JOB THE TREE NO LONGER HAS IS JUDGED BY THE FILE THAT RAN IT ──────
 # stale-verdict-watch.yml, 2026-12-12 (#36526): the newest scheduled success
 # skipped "Stale verdict harness", gated pull_request-only in the file that ran,
