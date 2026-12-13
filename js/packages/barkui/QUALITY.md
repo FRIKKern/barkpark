@@ -3,7 +3,7 @@
 
 ![The button's name and its five proof lights in the showroom](docs/images/lights-light.png)
 
-<sub>The showroom pictures are pending a retake (task-7ab1bf9d23fb47d1).</sub>
+<sub>The showroom pictures are pending a retake (task-32d2f5858c0b2563).</sub>
 
 The showroom is the scoreboard ([0004](docs/decisions/0004-ready-before-any-switch.md)). Each part shows its lights, written by `pnpm run check`, which presses every part in headless Chromium. The full rules are in [docs/PARTS.md](docs/PARTS.md); this page says what they add up to.
 
