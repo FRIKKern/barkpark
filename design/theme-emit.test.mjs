@@ -1240,6 +1240,10 @@ const CLOUD_TEXT_PAIRS = [
   ["meta text in the team menu (.team-role)", "--meta-text", ["var(--cc-modal)"]],
   ["meta text on a hovered nav row", "--meta-text", ["var(--cc-bg-side)", "rgba(var(--cc-line-rgb), 0.05)"]],
   ["meta text on a hovered team row", "--meta-text", ["var(--cc-modal)", "rgba(var(--cc-line-rgb), 0.06)"]],
+  // The sidebar plan chip («Pro») is brand text on a 12% brand wash; the accent
+  // moves per theme, so this pair is the one that differs between themes.
+  ["plan chip (.ws-plan)", "--primary-text", ["var(--cc-bg-side)", "hsl(var(--primary-hsl) / 0.12)"]],
+  ["plan chip on the hovered switcher", "--primary-text", ["var(--cc-bg-side)", "rgba(var(--cc-line-rgb), 0.05)", "hsl(var(--primary-hsl) / 0.12)"]],
 ];
 const cloudTextFailures = (css, themeNames) => {
   const scope = cloudScopes(css);
@@ -1257,7 +1261,7 @@ const cloudTextFailures = (css, themeNames) => {
   return out;
 };
 
-test("Cloud: warn and meta text clear AA 4.5:1 on every ground, every theme, both modes", () => {
+test("Cloud: warn, meta and plan-chip text clear AA 4.5:1 on every ground, every theme, both modes", () => {
   const themes = loadThemes();
   assert.ok(themes.length >= 5, `control: expected the shipped themes, found ${themes.length}`);
   const css = build("static/app.css", themes);
@@ -1268,17 +1272,24 @@ test("Cloud: warn and meta text clear AA 4.5:1 on every ground, every theme, bot
   const sheet = readFileSync(join(dirname(fileURLToPath(import.meta.url)), "..", "cloud", "priv", "static", "app.css"), "utf8");
   const onFg4 = sheet.match(/(?<![-\w])color:\s*var\(--cc-fg4\)/g) || [];
   assert.equal(onFg4.length, 0, `${onFg4.length} text colour(s) read --cc-fg4; use --meta-text`);
+  // The plan chip must read the text voice, not the fill.
+  const chip = sheet.match(/\n\.ws-plan \{([^}]*)\}/);
+  assert.ok(chip, ".ws-plan rule not found in app.css");
+  assert.match(chip[1], /(?<![-\w])color:\s*var\(--primary-text\)/, ".ws-plan text must read --primary-text");
 });
 
-test("control: the Cloud AA comparator fires on the pre-fix warn and meta tones", () => {
+test("control: the Cloud AA comparator fires on the pre-fix warn, meta and plan-chip tones", () => {
   const themes = loadThemes();
   const css = build("static/app.css", themes)
     .replace(/--meta-text: #[0-9a-f]{6};(\s+--border: rgba\(var\(--cc-line-rgb\), 0\.12\))/, "--meta-text: #76818f;$1")
     .replace(/--meta-text: #[0-9a-f]{6};(\s+--border: rgba\(var\(--cc-line-rgb\), 0\.14\))/, "--meta-text: #626c7c;$1")
-    .replace(/--warn: hsl\([^)]*\);/g, "--warn: hsl(var(--warn-hsl));");
+    .replace(/--warn: hsl\([^)]*\);/g, "--warn: hsl(var(--warn-hsl));")
+    .replace(/--primary-text: hsl\([^)]*\);/g, "--primary-text: var(--primary);");
   const fails = cloudTextFailures(css, themes.map((t) => t.name));
   assert.ok(fails.includes("no theme light: attention chip (.ov-chip--attention) 3.11:1"), fails.join("\n"));
   assert.ok(fails.includes("no theme light: over-ceiling stat (.instance-card-stat-v.is-warn) 3.88:1"), fails.join("\n"));
   assert.ok(fails.includes("no theme light: sidebar meta text (Find, ⌘K, eyebrows, e-mail) 3.96:1"), fails.join("\n"));
   assert.ok(fails.includes("no theme dark: sidebar meta text (Find, ⌘K, eyebrows, e-mail) 3.56:1"), fails.join("\n"));
+  assert.ok(fails.includes("evergreen light: plan chip (.ws-plan) 4.24:1"), fails.join("\n"));
+  assert.ok(fails.includes("ember light: plan chip (.ws-plan) 4.42:1"), fails.join("\n"));
 });

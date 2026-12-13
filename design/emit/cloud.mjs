@@ -144,6 +144,13 @@ function cloudAccentVars(theme, indent, t = tokens) {
     `--ring-hsl: ${t.color.ring[theme]};`,
     `--ring-soft: hsl(var(--ring-hsl) / ${a});`,
     `--primary-soft: hsl(var(--primary-hsl) / ${a});`,
+    // --primary-text is the brand as TEXT on its own tint (the sidebar plan
+    // chip .ws-plan: primary on a 12% primary wash over bg-side). --primary
+    // read 4.24:1 there in evergreen light and 4.42:1 in ember light (3.86 /
+    // 4.03 on the hovered switcher). It reads color.onTint.primary-text, the
+    // per-theme AA-walked brand text voice Studio already emits; fills,
+    // buttons and links stay --primary.
+    `--primary-text: hsl(${t.color.onTint["primary-text"][theme]});`,
   ];
   return lines.map((l) => indent + l).join("\n");
 }
