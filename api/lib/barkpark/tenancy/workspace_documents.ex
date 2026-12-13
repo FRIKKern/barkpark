@@ -19,10 +19,15 @@ defmodule Barkpark.Tenancy.WorkspaceDocuments do
   alias Barkpark.Content
   alias Barkpark.Content.{Document, DocumentAccess, Lifecycle}
   alias Barkpark.Repo
+  alias Barkpark.Tenancy.ScopeTeardownLock
 
   @spec delete_all(binary()) :: :ok | {:error, term()}
   def delete_all(ws_id) do
-    with :ok <- delete_documents(ws_id), do: Lifecycle.before_delete_scope({:workspace, ws_id})
+    # #36389 item 3: a Barkifact writer in flight commits before the walk, a
+    # later one waits for this transaction (`ScopeTeardownLock`).
+    with :ok <- ScopeTeardownLock.exclusive!({:workspace, ws_id}),
+         :ok <- delete_documents(ws_id),
+         do: Lifecycle.before_delete_scope({:workspace, ws_id})
   end
 
   defp delete_documents(ws_id) do
