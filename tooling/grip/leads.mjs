@@ -33,8 +33,9 @@
 //
 // The default render is ONE line per recipe (subject, quantity, binding class,
 // and the re-runnable command), because a five-line block per row turns a busy
-// subsystem into a wall a reader skims past. `--full` restores the per-row block (level provenance, deps,
-// observed_at, census, binding scope) for when the metadata is the point.
+// subsystem into a wall a reader skims past. `--full` restores the per-row
+// block (level provenance, deps, observed_at, census, binding scope) for when
+// the metadata is the point.
 //
 // ── SUBSYSTEM ROLLUP IS ALL-ANCESTOR-PREFIX MATCH-COUNT (charter D87) ─────────
 //
@@ -67,8 +68,9 @@
 //
 // The `cmd:` fallback exists so the WRITE verb never reports 100% REJECTED
 // (D32) — a write-path concern that does not obligate the read path. `cmd:bp`
-// and `cmd:git` are dumping grounds, not subjects. They are excluded from the index AND from the rollup band, and the null state states
-// HOW MANY were hidden.
+// and `cmd:git` are dumping grounds, not subjects. They are excluded from the
+// index AND from the rollup band, and the null state states HOW MANY were
+// hidden.
 //
 // ── PER-ROW BINDING IS IMPORTED, NEVER RE-DERIVED (charter D73/D74) ───────────
 //
