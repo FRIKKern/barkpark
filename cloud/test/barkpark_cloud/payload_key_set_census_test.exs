@@ -4212,7 +4212,7 @@ defmodule BarkparkCloud.WorkerSeamCallerCensus do
 
   A SUBTRACTIVE corpus ("everything except router.ex, cloud/test and
   internal/cli") is vacuous here, measurably and on the day it lands:
-  `tooling/grip/ledger/crown-writer-seam-live-2026-08-08.md` carries the crown's
+  `c318eed604:tooling/grip/ledger/crown-writer-seam-live-2026-08-08.md` carries the crown's
   path twice, in curl RECIPES. Prose describing a route is not a caller. Under a
   subtractive corpus this arm would have scored the crown CALLED and shipped
   green — an instrument that certifies the exact hole it was built to find.

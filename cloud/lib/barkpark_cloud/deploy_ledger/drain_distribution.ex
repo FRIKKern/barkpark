@@ -9,7 +9,7 @@ defmodule BarkparkCloud.DeployLedger.DrainDistribution do
   waited a full hour in the post-D179 regime, so the WAITING alert
   (`dr-w11-s5-waiting-alert`) was scoped against nothing. That finding is a claim
   about the WORLD, and a claim about the world ROTS. The wave's own recipe
-  (`tooling/grip/ledger/post-regime-drain-stability-2026-08-07.md`) said as much:
+  (`c318eed604:tooling/grip/ledger/post-regime-drain-stability-2026-08-07.md`) said as much:
   re-take the distribution at 24h and again at 72h past the regime boundary,
   because the tail is not demand-driven and can return without warning.
 

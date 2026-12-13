@@ -1965,7 +1965,7 @@ defmodule Barkpark.Sites.DeployRunner do
               # into the box's swapfile, and the pages it displaces are the
               # serving BEAM's. This is a BLAST-RADIUS bound, not a reclaim one:
               # the 2026-08-06 guerrilla steady-state budget
-              # (`tooling/grip/ledger/guerrilla-steady-state-memory-budget-2026-08-06.md:70-73`)
+              # (`c318eed604:tooling/grip/ledger/guerrilla-steady-state-memory-budget-2026-08-06.md:70-73`)
               # measured build processes holding ~9 MB of swap in total while the
               # box held 2,160 MB — refusing it outright frees approximately
               # nothing and costs the build approximately nothing; what it buys

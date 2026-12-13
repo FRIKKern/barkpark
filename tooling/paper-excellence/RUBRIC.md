@@ -29,8 +29,8 @@ zero FAIL across the judged axes.
 ## Tier 1 — Mechanical floor (M1–M5)
 
 Every check below is a command with a binary verdict, proven runnable on this
-host 2026-08-17 (`tooling/grip/ledger/pe-w7-rig-binding-proof-2026-08-17.md`,
-`tooling/grip/ledger/pe-w7-slice-binary-scaffold-proof-2026-08-17.md`).
+host 2026-08-17 (`c318eed604:tooling/grip/ledger/pe-w7-rig-binding-proof-2026-08-17.md`,
+`c318eed604:tooling/grip/ledger/pe-w7-slice-binary-scaffold-proof-2026-08-17.md`).
 macOS has no `timeout` binary — rig commands run unwrapped, never inside
 `timeout`.
 

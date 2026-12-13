@@ -10,7 +10,7 @@ defmodule Barkpark.PortableDoc.Bpml.UnprintableError do
   belongs, `inline/1` on a non-list, a bare-string table head cell), which
   escaped the rescue and became a raw HTTP 500 with an HTML error page — 141 of
   776 published papers on the 2026-08-17 census
-  (`tooling/grip/ledger/bpml-full-corpus-census-2026-08-17.md`). A `%{"text" =>
+  (`c318eed604:tooling/grip/ledger/bpml-full-corpus-census-2026-08-17.md`). A `%{"text" =>
   …}`-less head-cell map was worse than a crash: it printed `""` and lost the
   cell silently.
 
