@@ -113,12 +113,26 @@ defmodule Barkpark.Config.ObanPoolBudgetTest do
 
   # ── reading the numbers off the config sources ──────────────────────────────
 
+  # The config's core queues plus every shipped plugin's `oban_queues/0`
+  # (step 2.2c moved the plugin queues out of config.exs): the worst case, a
+  # box with every plugin on.
   defp prod_queues do
-    @config_exs
-    |> Config.Reader.read!(env: :prod)
-    |> Keyword.fetch!(:barkpark)
-    |> Keyword.fetch!(Oban)
-    |> Keyword.fetch!(:queues)
+    core =
+      @config_exs
+      |> Config.Reader.read!(env: :prod)
+      |> Keyword.fetch!(:barkpark)
+      |> Keyword.fetch!(Oban)
+      |> Keyword.fetch!(:queues)
+
+    core ++ plugin_queues()
+  end
+
+  defp plugin_queues do
+    for path <- Path.wildcard("priv/plugins/*/plugin.json"),
+        plugin = Module.concat([path |> File.read!() |> Jason.decode!() |> Map.fetch!("module")]),
+        Code.ensure_loaded?(plugin) and function_exported?(plugin, :oban_queues, 0),
+        queue <- plugin.oban_queues(),
+        do: queue
   end
 
   defp declared_slots, do: prod_queues() |> Keyword.values() |> Enum.sum()

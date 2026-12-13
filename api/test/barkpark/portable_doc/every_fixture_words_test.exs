@@ -14,7 +14,7 @@ defmodule Barkpark.PortableDoc.EveryFixtureWordsTest do
   `@refused` names. A document that starts or stops being refused fails by name, and
   so does one that starts or stops printing a `<kept>` line (`@kept`), or a skip that
   starts or stops hiding words (`@skip_hits`), or a printout that lacks a word
-  `Barkpark.Test.CarriedWords` does not name or `@layout_words` pins, so these tables
+  `Barkpark.Test.CarriedWords` does not name, so these tables
   change only on purpose.
   """
   use ExUnit.Case, async: true
@@ -155,57 +155,10 @@ defmodule Barkpark.PortableDoc.EveryFixtureWordsTest do
   # Carried, not printed: the one closed list (`Barkpark.Test.CarriedWords`).
   @carried CarriedWords.all()
 
-  # Not printed: BPML prints a section's id, title and variant (`Bpml.Printer`), not its
-  # `layout`, so the words that live only in a place layout (grid tokens, the mode,
-  # relation names and edges, block ids named in relations) are not in the printout.
-  # Pinned per document, so a layout word that starts or stops printing fails by name.
-  @layout %{
-    grid: [{"md", 1, 0}, {"place", 1, 0}, {"sm", 1, 0}],
-    pebble: [
-      {"align", 1, 0},
-      {"dark", 2, 1},
-      {"lead", 1, 0},
-      {"light", 2, 1},
-      {"md", 1, 0},
-      {"pebble", 6, 3},
-      {"place", 1, 0},
-      {"sm", 1, 0},
-      {"title", 2, 1},
-      {"top", 1, 0}
-    ]
-  }
-  @layout_words %{
-    "ops/place after" => @layout.grid,
-    "ops/relate after" => [
-      {"align", 2, 0},
-      {"bottom", 1, 0},
-      {"dark", 3, 1},
-      {"lead", 1, 0},
-      {"light", 3, 1},
-      {"md", 1, 0},
-      {"pebble", 8, 3},
-      {"place", 1, 0},
-      {"sm", 1, 0},
-      {"title", 2, 1},
-      {"top", 1, 0}
-    ],
-    "ops/turn-into after" => @layout.pebble,
-    "ops/unrelate after" => [
-      {"align", 1, 0},
-      {"dark", 2, 1},
-      {"light", 2, 1},
-      {"md", 1, 0},
-      {"pebble", 5, 3},
-      {"place", 1, 0},
-      {"sm", 1, 0},
-      {"top", 1, 0}
-    ],
-    "place/03-cards" => @layout.grid,
-    "place/04-actions" => @layout.grid,
-    "place/07-derived" => @layout.grid,
-    "place/08-relations" => @layout.pebble,
-    "place/10-nested" => [{"md", 2, 0}, {"place", 2, 0}, {"sm", 2, 0}]
-  }
+  # Printed: a section's `layout` prints as its `<layout>` element
+  # (`Bpml.SectionLayout`), so the words that live only in a place layout (grid
+  # tokens, the mode, relation names and edges, block ids named in relations) are in
+  # the printout. Before it, each place golden pinned them here as not printed.
 
   setup_all do
     node = System.find_executable("node") || flunk("node is required for this test")
@@ -259,16 +212,10 @@ defmodule Barkpark.PortableDoc.EveryFixtureWordsTest do
           into: %{},
           do: {name, words}
 
-    known = Map.merge(@carried, @layout_words)
-    assert differing(missing, known) == [], full(differing(missing, known))
+    assert differing(missing, @carried) == [], full(differing(missing, @carried))
 
     words = @carried |> Map.values() |> List.flatten()
-    layout = @layout_words |> Map.values() |> List.flatten()
-
-    IO.puts(
-      "every-fixture words: #{length(words)} carried, not printed; " <>
-        "#{length(layout)} place-layout words not printed in #{map_size(@layout_words)} documents"
-    )
+    IO.puts("every-fixture words: #{length(words)} carried, not printed")
   end
 
   test "the documents printing a <kept> line are the pinned ones", %{outcomes: outcomes} do
