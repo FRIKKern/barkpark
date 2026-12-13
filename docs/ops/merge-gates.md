@@ -552,7 +552,7 @@ not path-gated at all.
 
 The required rows follow the order of `.github/required-checks.json`.
 So eight of the nine required contexts can go green having dispatched nothing.
-The ninth, `PR references an active task`, is **exempt by construction** in the
+The eighth, `PR references an active task`, is **exempt by construction** in the
 path-gating sense: its workflow carries no `paths:` filter and no `changes`
 dispatcher, so it executes on every PR. `Security gate` emits the same notice
 but is not required: a red one cannot block a merge and never could, so its
