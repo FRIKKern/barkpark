@@ -98,6 +98,47 @@ defmodule BarkparkWeb.Studio.SearchLiveTest do
     assert [%{from: "tv"}] = Synonyms.list("documents", @dataset, ctx.ws.id)
   end
 
+  test "on a touch screen each row's button is 44 px; a mouse keeps the 28 px one" do
+    html =
+      render_component(&BarkparkWeb.Studio.SearchLive.View.page/1,
+        scope_prefix: "",
+        dataset: @dataset,
+        surface: "documents",
+        period: "week",
+        insights: %{
+          zeroHitRate: 0.5,
+          recoveryRate: 0.0,
+          periodStart: ~D[2026-01-05],
+          topQueries: [%{query: "divan", searchCount: 2, searchCountDelta: 0, zeroHitCount: 1}],
+          synonymCandidates: [%{from: "divan", to: "sofa"}]
+        },
+        synonyms: [%{id: "s1", from: "tv", to: "telly", kind: "one_way", source: "manual"}],
+        rule: %{"from" => "", "to" => "", "kind" => "one_way"},
+        shared: MapSet.new()
+      )
+
+    doc = LazyHTML.from_fragment(html)
+
+    # The three row buttons: start a synonym, add a suggestion, and the
+    # Delete that opens the confirm.
+    for list <- ~w(search-zero-hits search-candidates search-synonym-list) do
+      assert [_] = doc |> LazyHTML.query("[data-test-id=#{list}] button") |> Enum.to_list()
+
+      assert [_] =
+               doc
+               |> LazyHTML.query("[data-test-id=#{list}] button.btn-sm.search-row-action")
+               |> Enum.to_list()
+    end
+
+    # Only a coarse pointer grows them; `.btn-sm` stays 28 px under a mouse.
+    assert html =~
+             "@media (pointer: coarse) { .search-live .search-row-action { min-width: 44px; min-height: 44px; } }"
+
+    # On a narrow row the button keeps its width, so a long label such as
+    # «Legg til et synonym» never touches its own border.
+    assert html =~ ".search-live .search-row-action { flex-shrink: 0; white-space: nowrap; }"
+  end
+
   test "a document type named search still opens in the desk", ctx do
     conn = sign_in(ctx.conn, ctx.ws, "admin")
     base = String.replace_suffix(path(ctx.ws), "/_search", "")
