@@ -5096,6 +5096,58 @@
           [
             {
               "type": "text",
+              "value": "Barkdown parity gate",
+              "marks": [
+                "code"
+              ]
+            }
+          ],
+          [
+            {
+              "type": "text",
+              "value": ".github/workflows/barkdown-parity.yml",
+              "marks": [
+                "code"
+              ]
+            }
+          ],
+          [
+            {
+              "type": "text",
+              "value": "yes"
+            }
+          ]
+        ],
+        [
+          [
+            {
+              "type": "text",
+              "value": "Boundary gate",
+              "marks": [
+                "code"
+              ]
+            }
+          ],
+          [
+            {
+              "type": "text",
+              "value": ".github/workflows/architecture.yml",
+              "marks": [
+                "code"
+              ]
+            }
+          ],
+          [
+            {
+              "type": "text",
+              "value": "yes"
+            }
+          ]
+        ],
+        [
+          [
+            {
+              "type": "text",
               "value": "Cloud gate",
               "marks": [
                 "code"
@@ -5106,6 +5158,32 @@
             {
               "type": "text",
               "value": ".github/workflows/cloud.yml",
+              "marks": [
+                "code"
+              ]
+            }
+          ],
+          [
+            {
+              "type": "text",
+              "value": "yes"
+            }
+          ]
+        ],
+        [
+          [
+            {
+              "type": "text",
+              "value": "Compose smoke",
+              "marks": [
+                "code"
+              ]
+            }
+          ],
+          [
+            {
+              "type": "text",
+              "value": ".github/workflows/compose-smoke.yml",
               "marks": [
                 "code"
               ]
@@ -5174,58 +5252,6 @@
           [
             {
               "type": "text",
-              "value": "Security gate",
-              "marks": [
-                "code"
-              ]
-            }
-          ],
-          [
-            {
-              "type": "text",
-              "value": ".github/workflows/security.yml",
-              "marks": [
-                "code"
-              ]
-            }
-          ],
-          [
-            {
-              "type": "text",
-              "value": "no"
-            }
-          ]
-        ],
-        [
-          [
-            {
-              "type": "text",
-              "value": "Compose smoke",
-              "marks": [
-                "code"
-              ]
-            }
-          ],
-          [
-            {
-              "type": "text",
-              "value": ".github/workflows/compose-smoke.yml",
-              "marks": [
-                "code"
-              ]
-            }
-          ],
-          [
-            {
-              "type": "text",
-              "value": "no"
-            }
-          ]
-        ],
-        [
-          [
-            {
-              "type": "text",
               "value": "Go gate",
               "marks": [
                 "code"
@@ -5244,33 +5270,7 @@
           [
             {
               "type": "text",
-              "value": "no"
-            }
-          ]
-        ],
-        [
-          [
-            {
-              "type": "text",
-              "value": "Web gate",
-              "marks": [
-                "code"
-              ]
-            }
-          ],
-          [
-            {
-              "type": "text",
-              "value": ".github/workflows/ci.yml",
-              "marks": [
-                "code"
-              ]
-            }
-          ],
-          [
-            {
-              "type": "text",
-              "value": "no"
+              "value": "yes"
             }
           ]
         ],
@@ -5296,6 +5296,58 @@
               "value": "yes"
             }
           ]
+        ],
+        [
+          [
+            {
+              "type": "text",
+              "value": "Web gate",
+              "marks": [
+                "code"
+              ]
+            }
+          ],
+          [
+            {
+              "type": "text",
+              "value": ".github/workflows/ci.yml",
+              "marks": [
+                "code"
+              ]
+            }
+          ],
+          [
+            {
+              "type": "text",
+              "value": "yes"
+            }
+          ]
+        ],
+        [
+          [
+            {
+              "type": "text",
+              "value": "Security gate",
+              "marks": [
+                "code"
+              ]
+            }
+          ],
+          [
+            {
+              "type": "text",
+              "value": ".github/workflows/security.yml",
+              "marks": [
+                "code"
+              ]
+            }
+          ],
+          [
+            {
+              "type": "text",
+              "value": "no"
+            }
+          ]
         ]
       ]
     },
@@ -5305,7 +5357,18 @@
       "content": [
         {
           "type": "text",
-          "value": "So three of the four required contexts can go green having dispatched nothing. The fourth, "
+          "value": "The required rows follow the order of "
+        },
+        {
+          "type": "text",
+          "value": ".github/required-checks.json",
+          "marks": [
+            "code"
+          ]
+        },
+        {
+          "type": "text",
+          "value": ". So eight of the nine required contexts can go green having dispatched nothing. The eighth, "
         },
         {
           "type": "text",
@@ -5360,106 +5423,7 @@
         },
         {
           "type": "text",
-          "value": ", "
-        },
-        {
-          "type": "text",
-          "value": "Compose smoke",
-          "marks": [
-            "code"
-          ]
-        },
-        {
-          "type": "text",
-          "value": ", "
-        },
-        {
-          "type": "text",
-          "value": "Go gate",
-          "marks": [
-            "code"
-          ]
-        },
-        {
-          "type": "text",
-          "value": " and "
-        },
-        {
-          "type": "text",
-          "value": "Web gate",
-          "marks": [
-            "code"
-          ]
-        },
-        {
-          "type": "text",
-          "value": " emit the same notice but are not required — a red one of the four cannot block a merge and never could, so those greens are the weakest on this roster. "
-        },
-        {
-          "type": "text",
-          "value": "Web gate",
-          "marks": [
-            "code"
-          ]
-        },
-        {
-          "type": "text",
-          "value": " is ci.yml's aggregator, added 2026-09-11 (pds-bl-w48-web-gate-cannot-block-and-greens-vacuously) when that workflow's "
-        },
-        {
-          "type": "text",
-          "value": "pull_request",
-          "marks": [
-            "code"
-          ]
-        },
-        {
-          "type": "text",
-          "value": " paths filter was deleted: until then its one real job, "
-        },
-        {
-          "type": "text",
-          "value": "web/ typecheck + unit tests + lint",
-          "marks": [
-            "code"
-          ]
-        },
-        {
-          "type": "text",
-          "value": ", was ABSENT on a non-web head and could not be required at all. Registering "
-        },
-        {
-          "type": "text",
-          "value": "Web gate",
-          "marks": [
-            "code"
-          ]
-        },
-        {
-          "type": "text",
-          "value": " (the aggregator, never that leaf) takes the required set 4 -> 5 and is a separate, deliberate act. "
-        },
-        {
-          "type": "text",
-          "value": "Go gate",
-          "marks": [
-            "code"
-          ]
-        },
-        {
-          "type": "text",
-          "value": " is step 2 of the sequence in go-tests.yml's header; step 3 (register "
-        },
-        {
-          "type": "text",
-          "value": "Go gate",
-          "marks": [
-            "code"
-          ]
-        },
-        {
-          "type": "text",
-          "value": ", never the leaf "
+          "value": " emits the same notice but is not required: a red one cannot block a merge and never could, so its green is the weakest on this roster. Each required gate is its workflow's aggregator, never a leaf such as "
         },
         {
           "type": "text",
@@ -5470,62 +5434,18 @@
         },
         {
           "type": "text",
-          "value": ") has not landed. If "
+          "value": "; why a filtered workflow could not be required is in ci.yml's and architecture.yml's headers. Registering another context, "
         },
         {
           "type": "text",
-          "value": "Compose smoke",
+          "value": "Security gate",
           "marks": [
             "code"
           ]
         },
         {
           "type": "text",
-          "value": " or "
-        },
-        {
-          "type": "text",
-          "value": "Go gate",
-          "marks": [
-            "code"
-          ]
-        },
-        {
-          "type": "text",
-          "value": " is ever promoted to a required context, its "
-        },
-        {
-          "type": "text",
-          "value": "no",
-          "marks": [
-            "code"
-          ]
-        },
-        {
-          "type": "text",
-          "value": " above must flip to "
-        },
-        {
-          "type": "text",
-          "value": "yes",
-          "marks": [
-            "code"
-          ]
-        },
-        {
-          "type": "text",
-          "value": " in the same PR: clause 3 of §21 parses the required set from "
-        },
-        {
-          "type": "text",
-          "value": ".github/required-checks.json",
-          "marks": [
-            "code"
-          ]
-        },
-        {
-          "type": "text",
-          "value": " and reds on any disagreement in either direction."
+          "value": " included, takes the required set 9 -> 10 and is a separate, deliberate act. A promoted or demoted context flips its row above in the same PR: clause 3 of §21 reads the required set from the spec and reds on any disagreement."
         }
       ]
     },
