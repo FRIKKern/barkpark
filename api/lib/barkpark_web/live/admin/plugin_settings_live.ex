@@ -532,11 +532,13 @@ defmodule BarkparkWeb.Admin.PluginSettingsLive do
           :if={@confirm_clear == @field.name}
           role="group"
           aria-label="Clear"
+          class={BarkparkWeb.Components.TouchConfirm.class()}
           data-test-id={"confirm-clear-#{@field.name}"}
           phx-window-keydown="ask_cancel"
           phx-key="Escape"
           style="display: inline-flex; flex-wrap: wrap; align-items: center; gap: 8px;"
         >
+          <BarkparkWeb.Components.TouchConfirm.style />
           <span class="text-sm">
             Clear stored value for {@field.label}?
           </span>

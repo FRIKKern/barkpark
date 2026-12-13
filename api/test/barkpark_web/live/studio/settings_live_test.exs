@@ -517,6 +517,12 @@ defmodule BarkparkWeb.Studio.SettingsLiveTest do
 
       assert html =~ "Delete settings for this plugin?"
 
+      # Touch: the confirm's buttons are 44 px on a coarse pointer.
+      assert has_element?(view, ~s|[data-test-id="settings-confirm-delete"].bp-touch-confirm|)
+
+      assert view |> element(~s|[data-test-id="settings-confirm-delete"]|) |> render() =~
+               ~r/@media \(pointer: coarse\) \{ \.bp-touch-confirm button \{ min-width: 44px; min-height: 44px; \} \}/
+
       assert has_element?(
                view,
                ~s([data-test-id="settings-confirm-delete"] button[phx-click="delete"])

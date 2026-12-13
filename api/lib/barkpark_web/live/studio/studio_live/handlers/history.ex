@@ -29,14 +29,14 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.History do
           [limit: 30] ++ ScopeHelpers.scope_opts(socket)
         )
 
-      {:noreply, assign(socket, show_history: true, revisions: revisions)}
+      {:noreply, assign(socket, show_history: true, revisions: revisions, history_confirm: nil)}
     else
       {:noreply, socket}
     end
   end
 
   def close_history(socket) do
-    {:noreply, assign(socket, show_history: false, revisions: [])}
+    {:noreply, assign(socket, show_history: false, revisions: [], history_confirm: nil)}
   end
 
   # The revision must belong to the document OPEN in the editor (r4a LiveView
@@ -64,6 +64,37 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.History do
 
   def restore_revision(_params, socket),
     do: {:noreply, put_flash(socket, :error, gettext("Failed to restore"))}
+
+  @doc """
+  The History dialog's Restore, first click: it only asks. The revision must
+  belong to the open document, as for the restore; the event passed the same
+  write gates on its way in. No page loads phoenix_html.js, so the button's
+  old confirm attribute never asked and the draft was overwritten on one click.
+  """
+  def ask_restore(%{"id" => rev_id}, socket) when is_binary(rev_id) do
+    if revision_of_open_doc?(rev_id, socket) do
+      {:noreply, assign(socket, history_confirm: rev_id)}
+    else
+      {:noreply,
+       socket
+       |> assign(history_confirm: nil)
+       |> put_flash(:error, gettext("Failed to restore"))}
+    end
+  end
+
+  def ask_restore(_params, socket), do: {:noreply, assign(socket, history_confirm: nil)}
+
+  @doc """
+  The History dialog's confirm: restores only the revision the ask named, so
+  a lone confirm, or one for another revision, writes nothing.
+  """
+  def confirm_restore(%{"id" => rev_id} = params, socket) when is_binary(rev_id) do
+    if socket.assigns[:history_confirm] == rev_id,
+      do: restore_revision(params, assign(socket, history_confirm: nil)),
+      else: {:noreply, assign(socket, history_confirm: nil)}
+  end
+
+  def confirm_restore(_params, socket), do: {:noreply, assign(socket, history_confirm: nil)}
 
   @doc """
   The rev a Restore or Revert button names: that of the document the page shows.
