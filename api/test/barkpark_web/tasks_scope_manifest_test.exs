@@ -20,6 +20,12 @@ defmodule BarkparkWeb.TasksScopeManifestTest do
 
   use BarkparkWeb.ConnCase, async: false
 
+  # Plugins-off: the task verbs come from the tasks plugin, so with
+  # BARKPARK_PLUGINS=, the manifest has none of them and TasksScope admits
+  # routes that are not commands. The weekly plugins-off core suite
+  # (core-without-owned-tables.yml) runs with --exclude requires_plugins.
+  @moduletag :requires_plugins
+
   alias Barkpark.{Auth, TenancyFixtures}
   alias Barkpark.Plugins.Capabilities
   alias BarkparkWeb.Plugs.TasksScope
