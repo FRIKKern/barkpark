@@ -272,10 +272,10 @@ set -euo pipefail
 # `cloud/test/barkpark_cloud/web/**`.
 #
 # AND NOTHING CHEAPER CAN CATCH IT. .github/workflows/go-tests.yml:182 does
-# declare `cloud/priv/static/__fixtures__/**`, so the Go side re-runs — but
-# go-tests publishes no context in `.github/required-checks.json`, whose required
-# set is defined in that file. Of the required contexts, only the Console gate
-# runs __app.test.mjs. Demote the
+# declare `cloud/priv/static/__fixtures__/**`, so the Go side re-runs, and its
+# `Go gate` is required since gh-36530 — but Go reads the fixtures, it does not
+# run __app.test.mjs. Of the required contexts, only the Console gate runs
+# __app.test.mjs. Demote the
 # fixtures here and the only BLOCKING watcher of a fixture edit is gone, which is
 # the green-by-construction shape this whole file exists to refuse.
 #

@@ -236,7 +236,7 @@ cli-install-safe: cli-build ## LOCAL: back up the installed bp, THEN install (pr
 # that sends `Accept-Encoding: identity` gets... 404, because for years this
 # target emitted the `.gz` and nothing else. Same url, two answers, decided by a
 # request header — a static plug 404ing a file it advertises (het-bl-wasm-identity-404;
-# live-proven on guerrilla, tooling/grip/ledger/het-w1-s3-residuals-2026-08-08.md e2).
+# live-proven on guerrilla, c318eed604:tooling/grip/ledger/het-w1-s3-residuals-2026-08-08.md e2).
 # So the build now writes the uncompressed blob to its own path FIRST and gzips
 # FROM that exact file, which also makes the two siblings byte-identical by
 # construction rather than by coincidence. Neither is committed (see .gitignore).

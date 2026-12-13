@@ -659,6 +659,33 @@ defmodule Barkpark.Plugin do
               {String.t(), module()} | {String.t(), module(), keyword()}
             ]
 
+  @doc """
+  The Oban queues this plugin's workers run on, as `[name: concurrency]`.
+
+  The host adds them to its Oban `:queues` at boot, so a queue exists only
+  while the plugin that owns it is on. A queue the host config already names
+  keeps the host's number. Optional; no callback means no queues.
+  """
+  @callback oban_queues() :: [{atom(), pos_integer()}]
+
+  @doc """
+  Search engines this plugin serves, as `%{engine_name => retriever_module}`.
+
+  The host merges them into `Barkpark.Search.Retrievers` at boot, under any
+  `config :barkpark, :search_retrievers` entry. With the plugin off the engine
+  is unknown, and an unknown engine falls back to Postgres. Optional.
+  """
+  @callback search_retrievers() :: %{optional(String.t()) => module()}
+
+  @doc """
+  Verify a raw key for the `:ticket_key` route tier.
+
+  `BarkparkWeb.Plugs.RequireTicketKey` asks the first plugin that exports this.
+  Return `{:ok, key_row}`, `{:error, :paused}` (403) or any other error (401).
+  With no plugin exporting it, every key is refused. Optional.
+  """
+  @callback verify_ticket_key(raw :: String.t()) :: {:ok, term()} | {:error, atom()}
+
   @callback register_schemas(keyword()) :: [Barkpark.Content.SchemaDefinition.t()]
   @callback validate_settings(map()) :: :ok | {:error, [{atom(), String.t()}]}
 
@@ -1240,9 +1267,32 @@ defmodule Barkpark.Plugin do
   """
   @callback sandbox_host_handler() :: module() | nil
 
+  @typedoc """
+  One realtime socket a plugin mounts on the endpoint: `{path, socket, opts}`,
+  the same three arguments as Phoenix's `socket/3`. `path` is a literal path
+  (no `:param` segments), `socket` a `use Phoenix.Socket` module, and `opts`
+  takes `websocket:` and `longpoll:` like `socket/3` does.
+  """
+  @type socket_spec :: {path :: String.t(), socket :: module(), opts :: keyword()}
+
+  @doc """
+  The realtime sockets this plugin mounts, or `[]` (the default).
+
+  Phoenix's `socket/3` is a compile-time macro, so a plugin cannot add one to
+  `BarkparkWeb.Endpoint`. `BarkparkWeb.Endpoint.PluginSockets` mounts these
+  instead, from the plugins `BARKPARK_PLUGINS` enables at boot: the endpoint
+  starts each socket's channel supervisor and answers its path exactly as a
+  `socket/3` line would. A plugin that is off mounts nothing, and its paths
+  fall through to the router's 404.
+  """
+  @callback sockets() :: [socket_spec()]
+
   @optional_callbacks register_routes: 1,
                       register_workers: 1,
                       oban_crontab: 0,
+                      oban_queues: 0,
+                      search_retrievers: 0,
+                      verify_ticket_key: 1,
                       default_enabled?: 0,
                       structure_placement: 0,
                       owned_schema_types: 0,
@@ -1279,7 +1329,8 @@ defmodule Barkpark.Plugin do
                       resolve_cli_commands: 2,
                       content_renderer: 3,
                       test_connection: 1,
-                      sandbox_host_handler: 0
+                      sandbox_host_handler: 0,
+                      sockets: 0
 
   defmacro __using__(opts) do
     caller_dir = Path.dirname(__CALLER__.file)
@@ -1532,6 +1583,10 @@ defmodule Barkpark.Plugin do
       @impl Barkpark.Plugin
       def sandbox_host_handler, do: nil
 
+      # Plugins with realtime sockets list them here.
+      @impl Barkpark.Plugin
+      def sockets, do: []
+
       defoverridable manifest: 0,
                      register_routes: 1,
                      register_workers: 1,
@@ -1570,7 +1625,8 @@ defmodule Barkpark.Plugin do
                      resolve_cli_commands: 2,
                      content_renderer: 3,
                      test_connection: 1,
-                     sandbox_host_handler: 0
+                     sandbox_host_handler: 0,
+                     sockets: 0
     end
   end
 end

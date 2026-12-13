@@ -14,7 +14,8 @@ defmodule Barkpark.Plugins.Registry do
     * `Registry.ResolverChain` — `reduce_resolvers/3` plus the additive-lift,
       load-order, top-menu, and duplicate-form machinery.
     * `Registry.BootCollectors` — `collect_workers/1`, `collect_oban_crontab/0`,
-      `collect_routes/1` (boot-/compile-time, GenServer-independent).
+      `collect_routes/1`, `collect_sockets/0` (boot-/compile-time,
+      GenServer-independent).
     * `Registry.PluginCallbacks` — first-wins content renderer / test
       connection, codelist-seeder execution, media hooks.
 
@@ -502,6 +503,9 @@ defmodule Barkpark.Plugins.Registry do
   @spec asset_doc_id_for_media_file(String.t(), String.t()) :: String.t() | nil
   defdelegate asset_doc_id_for_media_file(media_file_id, dataset), to: PluginCallbacks
 
+  @spec collect_blob_sweepers() :: [{String.t(), module()}]
+  defdelegate collect_blob_sweepers, to: PluginCallbacks
+
   @spec collect_workers(map()) :: [Supervisor.child_spec() | {module(), term()} | module()]
   defdelegate collect_workers(ctx \\ %{}), to: BootCollectors
 
@@ -510,8 +514,20 @@ defmodule Barkpark.Plugins.Registry do
         ]
   defdelegate collect_oban_crontab, to: BootCollectors
 
+  @spec collect_oban_queues() :: [{atom(), pos_integer()}]
+  defdelegate collect_oban_queues, to: BootCollectors
+
+  @spec collect_search_retrievers() :: %{optional(String.t()) => module()}
+  defdelegate collect_search_retrievers, to: BootCollectors
+
+  @spec verify_ticket_key(String.t()) :: {:ok, term()} | {:error, atom()}
+  defdelegate verify_ticket_key(raw), to: PluginCallbacks
+
   @spec collect_routes(map()) :: [Barkpark.Plugin.route_spec()]
   defdelegate collect_routes(ctx \\ %{}), to: BootCollectors
+
+  @spec collect_sockets() :: [Barkpark.Plugin.socket_spec()]
+  defdelegate collect_sockets, to: BootCollectors
 
   @spec discover_and_register() :: :ok
   defdelegate discover_and_register, to: Discovery

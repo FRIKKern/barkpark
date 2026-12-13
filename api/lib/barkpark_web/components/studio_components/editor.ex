@@ -1065,7 +1065,7 @@ defmodule BarkparkWeb.StudioComponents.Editor do
             </BarkparkWeb.Studio.Desk.ReadonlyFields.fields>
           <% end %>
         </div>
-        <BarkparkWeb.Components.OnixPreview.content_preview
+        <BarkparkWeb.Components.ContentPreview.content_preview
           :if={@show_content_preview}
           rendered={@content_preview_rendered}
           type={@editor_type || ""}

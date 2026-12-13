@@ -18,6 +18,42 @@ defmodule Barkpark.Plugins.Registry.PluginCallbacks do
   alias Barkpark.Plugins.Registry.ResolverChain
 
   @doc """
+  Verify a raw key for the `:ticket_key` route tier
+  (`BarkparkWeb.Plugs.RequireTicketKey`). Asks the first registered plugin
+  that exports `verify_ticket_key/1`. With none, or when it raises, the key is
+  refused with `{:error, :unauthorized}`, so a box without the plugin that
+  owns the tier accepts no ticket key.
+  """
+  @spec verify_ticket_key(String.t()) :: {:ok, term()} | {:error, atom()}
+  def verify_ticket_key(raw) do
+    ResolverChain.load_ordered_plugins()
+    |> Enum.find(&exports?(&1.module, :verify_ticket_key, 1))
+    |> case do
+      nil -> {:error, :unauthorized}
+      entry -> safe_verify_ticket_key(entry.module, raw)
+    end
+  end
+
+  defp safe_verify_ticket_key(module, raw) do
+    case module.verify_ticket_key(raw) do
+      {:ok, _key} = ok -> ok
+      {:error, reason} when is_atom(reason) -> {:error, reason}
+      _ -> {:error, :unauthorized}
+    end
+  rescue
+    e ->
+      Logger.warning(
+        "[Plugins.Registry] #{inspect(module)}.verify_ticket_key/1 raised: " <>
+          Exception.message(e)
+      )
+
+      {:error, :unauthorized}
+  end
+
+  defp exports?(module, fun, arity),
+    do: Code.ensure_loaded?(module) and function_exported?(module, fun, arity)
+
+  @doc """
   First-wins resolver for the sandbox host (`BarkparkWeb.Plugs.SandboxHost`).
   Walks the registered plugins in load order and returns the first module a
   plugin's `sandbox_host_handler/0` names, when that module is loaded and
@@ -371,5 +407,22 @@ defmodule Barkpark.Plugins.Registry.PluginCallbacks do
         module.asset_doc_id_for_file(media_file_id, dataset)
       end
     end)
+  end
+
+  @doc """
+  The blob sweepers of the registered plugins (#36382), as `{plugin_name,
+  module}` in load order. A plugin opts in by exporting `blob_sweeper/0`,
+  which names a module with `run/1` (`{:ok, report} | {:error, reason}`) and
+  `describe/1` (that result as the lines an operator reads). `[]` under
+  `:plugins []`: `Barkpark.Release.sweep_plugin_blobs/1` then sweeps nothing.
+  """
+  @spec collect_blob_sweepers() :: [{String.t(), module()}]
+  def collect_blob_sweepers do
+    for %{module: module, name: name} <- ResolverChain.load_ordered_plugins(),
+        Code.ensure_loaded?(module) and function_exported?(module, :blob_sweeper, 0),
+        sweeper = module.blob_sweeper(),
+        is_atom(sweeper) and not is_nil(sweeper) and Code.ensure_loaded?(sweeper),
+        function_exported?(sweeper, :run, 1) and function_exported?(sweeper, :describe, 1),
+        do: {name, sweeper}
   end
 end

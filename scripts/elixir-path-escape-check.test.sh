@@ -1941,15 +1941,35 @@ for var, expr in (step.get("env") or {}).items():
     m = re.search(r"needs\.changes\.outputs\.([A-Za-z0-9_]+)", str(expr))
     if m:
         out_var_for[m.group(1)] = var
+# ELIXIR_WAITS_FOR_RATCHET (PR S) adds exactly two forms, and nothing looser:
+#  * a dispatcher guard behind `!cancelled() && `, REQUIRED (and the bare form
+#    refused) once the job needs more than `changes`: with a bare guard a red
+#    `path-escape` would skip the Test shards instead of letting them run;
+#  * the deferred ratchet `path-escape-beside`: `if:` exactly TWIN_IF, needs
+#    exactly [path-escape], judged against G_TWIN, which the gate's switch sets
+#    to NEVER when deferred and 'false' otherwise (`switch_arms` pins it).
+BARE_GUARD = r"needs\.changes\.outputs\.([A-Za-z0-9_]+) == 'true'"
+LIVE_GUARD = r"\$\{\{ !cancelled\(\) && needs\.changes\.outputs\.([A-Za-z0-9_]+) == 'true' \}\}"
+TWIN_IF = "${{ !cancelled() && needs.path-escape.outputs.deferred == 'true' }}"
+def needs_of(job):
+    n = jobs.get(job, {}).get("needs") or []
+    return [n] if isinstance(n, str) else list(n)
 def expected_gate(job):
     if_expr = str(jobs.get(job, {}).get("if") or "").strip()
     if if_expr == "":
         return "NEVER"
-    m = re.fullmatch(r"needs\.changes\.outputs\.([A-Za-z0-9_]+) == 'true'", if_expr)
+    m = re.fullmatch(BARE_GUARD, if_expr)
+    if m and needs_of(job) != ["changes"]:
+        return None   # bare guard behind a second need: a red need skips it
+    m = m or re.fullmatch(LIVE_GUARD, if_expr)
     if m:
         var = out_var_for.get(m.group(1))
         if var:
             return "${%s}" % var
+    if (job == "path-escape-beside" and if_expr == TWIN_IF
+            and needs_of(job) == ["path-escape"]
+            and not jobs.get("path-escape", {}).get("if")):
+        return "${G_TWIN}"
     return None   # unresolvable — never defaults to NEVER
 mismatches = []
 for label, second_var, third_val in decide_calls:
@@ -1973,6 +1993,79 @@ emit("escape_if", str(esc.get("if", "")))
 emit("escape_needs", ",".join(esc.get("needs", [])))
 for n in ("mix-test", "mix-prod-compile", "validation-perf"):
     emit(f"if::{n}", str(jobs.get(n, {}).get("if", "")))
+    emit(f"needs::{n}", ",".join(needs_of(n)))
+# ── THE SWITCH (ELIXIR_WAITS_FOR_RATCHET, PR S) ──────────────────────────
+# path-escape reads the repository variable ONCE, in its first step, and
+# every later step but the verdict step carries the guard; the twin copies the
+# steps after its own switch step exactly and never reads the variable.
+GUARD = "steps.switch.outputs.deferred != 'true'"
+def walk(o):
+    if isinstance(o, dict):
+        for v in o.values(): yield from walk(v)
+    elif isinstance(o, list):
+        for v in o: yield from walk(v)
+    elif isinstance(o, str):
+        yield o
+esteps = esc.get("steps") or []
+emit("switch_var_reads", sum(v.count("vars.ELIXIR_WAITS_FOR_RATCHET") for v in walk(wf)))
+sw = esteps[0] if esteps else {}
+emit("escape_switch", "%s|%s" % (sw.get("id"), (sw.get("env") or {}).get("WAITS_FOR_RATCHET")))
+emit("escape_switch_defers_on", ",".join(re.findall(r'"\$\{WAITS_FOR_RATCHET-\}" = "([^"]*)"', str(sw.get("run", "")))))
+emit("escape_outputs", ",".join(sorted(esc.get("outputs") or {})))
+emit("escape_deferred_output", str((esc.get("outputs") or {}).get("deferred", "")))
+emit("escape_unguarded", ",".join(str(st.get("id") or st.get("name")) for st in esteps[1:]
+                                   if GUARD not in str(st.get("if", ""))))
+twin = jobs.get("path-escape-beside", {})
+tsteps = twin.get("steps") or []
+emit("twin_name", twin.get("name"))
+emit("twin_if", str(twin.get("if", "")))
+emit("twin_needs", ",".join(needs_of("path-escape-beside")))
+emit("twin_outputs", ",".join(sorted(twin.get("outputs") or {})))
+emit("twin_steps_equal", bool(tsteps) and len(esteps) > 1 and tsteps[1:] == esteps[1:])
+emit("twin_switch", "%s|%s" % (tsteps[0].get("id") if tsteps else None,
+                               "vars." in str(tsteps[0] if tsteps else "")))
+# the gate's two `case "${O_DEFERRED:-}"` blocks, arm by arm: which result
+# each arm decides (var/gate) and which verdict it reads
+def arms(run, fn):
+    out_, cur, on = [], None, False
+    for ln in run.splitlines():
+        t = ln.strip()
+        if t == 'case "${O_DEFERRED:-}" in':
+            on, blk = True, []
+            continue
+        if on and t == "esac":
+            if any(a[1] for a in blk):
+                out_.append(";".join("%s:%s" % (a, "+".join(c)) for a, c in blk))
+            on = False
+            continue
+        if not on:
+            continue
+        m = re.match(r"^(true|false|\*)\)\s*(.*)$", t)
+        if m:
+            blk.append((m.group(1), []))
+            t = m.group(2)
+        if blk:
+            if fn == "gate":
+                blk[-1][1].extend("G_TWIN=" + g for g in re.findall(r'^G_TWIN="([^"]*)"', t))
+                if re.match(r"^bad=1$", t):
+                    blk[-1][1].append("red")
+            else:
+                blk[-1][1].extend(re.findall(r'^note_verdict\s+"[^"]*"\s+"\$\{([A-Za-z_]+):-\}"', t))
+    return "|".join(out_)
+grun = step.get("run", "")
+emit("switch_arms", arms(grun, "gate"))
+# a twin that RAN while nothing was deferred is red (the gate value 'false'
+# alone would accept its success)
+emit("switch_undeferred_red", bool(re.search(
+    r'if \[ "\$\{O_DEFERRED:-\}" != "true" \] && \[ "\$\{R_ESCAPE_TWIN:-\}" != "skipped" \]; then\n'
+    r'(?:[^\n]*\n){1}\s*bad=1\n', grun)))
+# the twin's decide carries the switch's gate, kept out of the D377 tally
+emit("twin_decide", ";".join(re.findall(
+    r'^\s*decide\s+"path-escape ratchet \(beside the shards\)"\s+(.*)$', grun, re.M)))
+emit("switch_verdicts", arms(grun, "note_verdict"))
+emit("gate_env_switch", "%s|%s|%s" % ((step.get("env") or {}).get("O_DEFERRED"),
+                                      (step.get("env") or {}).get("R_ESCAPE_TWIN"),
+                                      (step.get("env") or {}).get("V_ESCAPE_TWIN")))
 # ── the Test PARTITIONS (task-8345bf4c2ca2b989) ──────────────────────────
 # The matrix list and TEST_PARTITIONS are two spellings of one number, and the
 # gate's fold trusts the number. They must agree, and the list must be 1..N.
@@ -2085,7 +2178,33 @@ PY
   assert_fact dispatcher_outputs "compile,test,test_cells,test_direct,test_mode,test_partitions"
   assert_fact escape_if ""
   assert_fact escape_needs ""
-  assert_fact "if::mix-test" "needs.changes.outputs.test == 'true'"
+  # The Test shards wait for the ratchet (PR S) and still run when it is red.
+  assert_fact "if::mix-test" "\${{ !cancelled() && needs.changes.outputs.test == 'true' }}"
+  assert_fact "needs::mix-test" "changes,path-escape"
+  assert_fact "needs::mix-prod-compile" "changes"
+  assert_fact "needs::validation-perf" "changes"
+  # ── THE SWITCH (ELIXIR_WAITS_FOR_RATCHET) ──────────────────────────────
+  # read once, in path-escape's first step, deferring only on the literal false
+  assert_fact switch_var_reads 1
+  assert_fact escape_switch "switch|\${{ vars.ELIXIR_WAITS_FOR_RATCHET }}"
+  assert_fact escape_switch_defers_on "false"
+  assert_fact escape_outputs "deferred,verdict"
+  assert_fact escape_deferred_output "\${{ steps.switch.outputs.deferred }}"
+  # every step after the switch is guarded, except the always() verdict step
+  assert_fact escape_unguarded "verdict"
+  # the twin: its own name, the one `if:`, after path-escape, the same steps
+  assert_fact twin_name "Elixir path-escape ratchet (beside the shards)"
+  assert_fact twin_if "\${{ !cancelled() && needs.path-escape.outputs.deferred == 'true' }}"
+  assert_fact twin_needs "path-escape"
+  assert_fact twin_outputs "verdict"
+  assert_fact twin_steps_equal True
+  assert_fact twin_switch "switch|False"
+  # the gate judges whichever job did the work, and reads that job's verdict
+  assert_fact gate_env_switch "\${{ needs.path-escape.outputs.deferred }}|\${{ needs.path-escape-beside.result }}|\${{ needs.path-escape-beside.outputs.verdict }}"
+  assert_fact switch_arms "true:G_TWIN=NEVER;false:G_TWIN=false;*:G_TWIN=false+red"
+  assert_fact switch_undeferred_red True
+  assert_fact twin_decide '"${R_ESCAPE_TWIN}" "${G_TWIN}" untallied'
+  assert_fact switch_verdicts "true:V_ESCAPE_TWIN;*:V_ESCAPE"
   # The Test partitions fold fail-closed (task-8345bf4c2ca2b989): the list and
   # the number agree, the (last-writer-wins) job output is kept but is not the
   # authority, the per-cell records are downloaded, and Decide stays the
@@ -2125,7 +2244,10 @@ agg = wf["jobs"]["elixir-gate"]
 step = next(s for s in agg["steps"] if "run" in s)
 MODES = ("clean", "needs", "env", "wired",
          "gate-mixtest-never", "gate-escape-compile", "gate-compound-if",
-         "reporter-muted", "reporter-alwaysruns", "reporter-unwired")
+         "reporter-muted", "reporter-alwaysruns", "reporter-unwired",
+         "shards-always", "shards-bare", "twin-if-flipped", "twin-gate-swapped", "twin-undeferred-unchecked",
+         "twin-verdict-escape", "twin-step-drift", "escape-unguarded",
+         "switch-second-read", "switch-defers-on-FALSE")
 assert mode in MODES, mode   # a typo'd mode is not a pass
 if mode in ("needs", "env", "wired"):
     # a BLOCKING job (no continue-on-error), wired into the aggregator's needs
@@ -2183,6 +2305,31 @@ if mode == "reporter-unwired":
     # A blocking job that merely LOOKS post-verdict because someone deleted its
     # needs is the mirror hazard, not a reporter.
     wf["jobs"]["report-main-failure"]["needs"] = []
+# ── ELIXIR_WAITS_FOR_RATCHET (PR S): each weakened form must be seen ──────
+J = wf["jobs"]
+if mode == "shards-always":      # runs even when the run is cancelled
+    J["mix-test"]["if"] = "${{ always() && needs.changes.outputs.test == 'true' }}"
+if mode == "shards-bare":        # a red ratchet would SKIP the shards
+    J["mix-test"]["if"] = "needs.changes.outputs.test == 'true'"
+if mode == "twin-if-flipped":    # the twin runs when nothing was deferred
+    J["path-escape-beside"]["if"] = "${{ !cancelled() && needs.path-escape.outputs.deferred == 'false' }}"
+if mode == "twin-gate-swapped":   # deferred, a SKIPPED twin would pass
+    step["run"] = step["run"].replace('G_TWIN="NEVER" ;;', 'G_TWIN="false" ;;', 1)
+if mode == "twin-undeferred-unchecked":
+    step["run"] = step["run"].replace(
+        'if [ "${O_DEFERRED:-}" != "true" ] && [ "${R_ESCAPE_TWIN:-}" != "skipped" ]; then',
+        'if false; then', 1)
+if mode == "twin-verdict-escape":  # a refusing twin read as a plain failure
+    step["run"] = step["run"].replace('"${V_ESCAPE_TWIN:-}"', '"${V_ESCAPE:-}"', 1)
+if mode == "twin-step-drift":
+    J["path-escape-beside"]["steps"][3]["if"] = "always()"
+if mode == "escape-unguarded":
+    J["path-escape"]["steps"][4]["if"] = "${{ !cancelled() && steps.setup.outcome == 'success' }}"
+if mode == "switch-second-read":
+    J["path-escape-beside"]["steps"][0]["env"] = {"W": "${{ vars.ELIXIR_WAITS_FOR_RATCHET }}"}
+if mode == "switch-defers-on-FALSE":
+    J["path-escape"]["steps"][0]["run"] = J["path-escape"]["steps"][0]["run"].replace(
+        '"${WAITS_FOR_RATCHET-}" = "false"', '"${WAITS_FOR_RATCHET-}" = "FALSE"', 1)
 yaml.safe_dump(wf, open(dst, "w"))
 PY
   # fact_mutation <mode> <fact key> <expected> — the post-verdict predicate is
@@ -2266,6 +2413,19 @@ PY
   # a compound `if:` cannot be derived and must be an EXPLICIT mismatch, not a
   # silent default to NEVER.
   direction_gate gate-compound-if "compound-job: if:"
+  # ── ELIXIR_WAITS_FOR_RATCHET (PR S): the new forms cannot be weakened ────
+  # Each mutant is one weakened form; each must move a fact off its clean value.
+  direction_gate shards-always   "mix-test: if:"
+  direction_gate shards-bare     "mix-test: if:"
+  direction_gate twin-if-flipped "path-escape-beside: if:"
+  fact_mutation shards-bare            "if::mix-test"     "needs.changes.outputs.test == 'true'"
+  fact_mutation twin-gate-swapped      switch_arms        "true:G_TWIN=false;false:G_TWIN=false;*:G_TWIN=false+red"
+  fact_mutation twin-undeferred-unchecked switch_undeferred_red False
+  fact_mutation twin-verdict-escape    switch_verdicts    "true:V_ESCAPE;*:V_ESCAPE"
+  fact_mutation twin-step-drift        twin_steps_equal   "False"
+  fact_mutation escape-unguarded       escape_unguarded   "$(python3 -c 'import sys,yaml; s=yaml.safe_load(open(sys.argv[1]))["jobs"]["path-escape"]["steps"][4]; print(s.get("id") or s.get("name"))' "$WF"),verdict"
+  fact_mutation switch-second-read     switch_var_reads   2
+  fact_mutation switch-defers-on-FALSE escape_switch_defers_on "FALSE"
 fi
 echo
 
@@ -2309,7 +2469,9 @@ gate() {
   local rc
   # MIX_TEST_CELLS defaults to a complete clean set; a case that passes its
   # own MIX_TEST_CELLS overrides it (env's later assignment wins).
-  env -i PATH="$PATH" HOME="$HOME" MIX_TEST_CELLS="$CELLS_OK" "$@" bash --noprofile --norc "$AGG" >"$GATE_OUT" 2>&1 && rc=0 || rc=$?
+  # The ratchet switch defaults to its unset state (not deferred, twin
+  # skipped); the switch matrix below overrides both.
+  env -i PATH="$PATH" HOME="$HOME" MIX_TEST_CELLS="$CELLS_OK" O_DEFERRED=false R_ESCAPE_TWIN=skipped "$@" bash --noprofile --norc "$AGG" >"$GATE_OUT" 2>&1 && rc=0 || rc=$?
   if [ "$rc" -eq "$want" ]; then
     ok "$label -> exit $rc"
   else
@@ -2391,7 +2553,7 @@ mkdir -p "$CELLS_NONE"
 gate_refused() {
   local label="$1" rc
   shift
-  env -i PATH="$PATH" HOME="$HOME" MIX_TEST_CELLS="$CELLS_OK" "$@" bash --noprofile --norc "$AGG" >"$GATE_OUT" 2>&1 && rc=0 || rc=$?
+  env -i PATH="$PATH" HOME="$HOME" MIX_TEST_CELLS="$CELLS_OK" O_DEFERRED=false R_ESCAPE_TWIN=skipped "$@" bash --noprofile --norc "$AGG" >"$GATE_OUT" 2>&1 && rc=0 || rc=$?
   if [ "$rc" -eq 1 ]; then ok "$label -> exit 1"; else no "$label -> exit $rc, wanted 1"; fi
   if grep -qF -- "::error title=Elixir gate RED — an instrument REFUSED TO MEASURE" "$GATE_OUT" \
      || grep -qF -- "::error title=Elixir gate RED — a refusal reached the aggregate" "$GATE_OUT"; then
@@ -2484,6 +2646,62 @@ gate "an empty result string" 1 \
 gate "skip against a garbage gate value" 1 \
   R_CHANGES=success R_TEST=skipped R_PROD=skipped R_PERF=skipped R_ESCAPE=success R_FORMAT=success \
   O_COMPILE=maybe O_TEST=maybe
+
+# (j2) THE RATCHET SWITCH (ELIXIR_WAITS_FOR_RATCHET, PR S). Every switch value
+#      path-escape can publish (true, false, empty = the switch never ran, and
+#      a stray value) × every result of path-escape and of its twin. Exactly
+#      two combinations are green: deferred with both jobs green, and not
+#      deferred with path-escape green and the twin skipped. All others red,
+#      and each must reach the gate's own verdict line, never crash.
+sw_green=0; sw_red=0; sw_bad=0
+for d in true false "" bogus; do
+  for re_ in success failure skipped cancelled; do
+    for rt in success failure skipped cancelled; do
+      want=1
+      if { [ "$d" = true ] && [ "$re_" = success ] && [ "$rt" = success ]; } \
+         || { [ "$d" = false ] && [ "$re_" = success ] && [ "$rt" = skipped ]; }; then want=0; fi
+      env -i PATH="$PATH" HOME="$HOME" MIX_TEST_CELLS="$CELLS_OK" \
+        R_CHANGES=success R_TEST=success R_PROD=success R_PERF=success R_FORMAT=success \
+        O_COMPILE=true O_TEST=true O_DEFERRED="$d" R_ESCAPE="$re_" R_ESCAPE_TWIN="$rt" \
+        bash --noprofile --norc "$AGG" >"$GATE_OUT" 2>&1 && rc=0 || rc=$?
+      if [ "$want" -eq 0 ]; then line="Elixir gate: every upstream job either succeeded"
+      else line="::error::Elixir gate: at least one upstream job is not in the allow-set"; fi
+      if [ "$rc" -eq "$want" ] && grep -qF -- "$line" "$GATE_OUT"; then
+        if [ "$want" -eq 0 ]; then sw_green=$((sw_green + 1)); else sw_red=$((sw_red + 1)); fi
+      else
+        sw_bad=$((sw_bad + 1))
+        no "switch: deferred='$d' path-escape=$re_ twin=$rt -> exit $rc, wanted $want with its verdict line"
+        sed 's/^/        /' "$GATE_OUT" >&2
+      fi
+    done
+  done
+done
+if [ "$sw_bad" -eq 0 ] && [ "$sw_green" -eq 2 ] && [ "$sw_red" -eq 62 ]; then
+  ok "switch matrix: 64 combinations, exactly 2 green (deferred+both green, undeferred+twin skipped), 62 red, none crashed"
+else
+  no "switch matrix: green=$sw_green red=$sw_red wrong=$sw_bad (wanted 2/62/0)"
+fi
+gate "switch deferred: the twin is skipped (path-escape green, nothing ran the ratchet)" 1 \
+  R_CHANGES=success R_TEST=success R_PROD=success R_PERF=success R_ESCAPE=success R_FORMAT=success \
+  O_COMPILE=true O_TEST=true O_DEFERRED=true R_ESCAPE_TWIN=skipped
+gate_names "path-escape ratchet (beside the shards)" "mix-test"
+gate "switch undeferred: the twin ran anyway" 1 \
+  R_CHANGES=success R_TEST=success R_PROD=success R_PERF=success R_ESCAPE=success R_FORMAT=success \
+  O_COMPILE=true O_TEST=true O_DEFERRED=false R_ESCAPE_TWIN=success
+gate_names "ran undeferred" "mix-test"
+gate "switch: path-escape published no value" 1 \
+  R_CHANGES=success R_TEST=success R_PROD=success R_PERF=success R_ESCAPE=success R_FORMAT=success \
+  O_COMPILE=true O_TEST=true O_DEFERRED= R_ESCAPE_TWIN=skipped
+gate_names "path-escape switch (no value)" "mix-test"
+# the refusal channel follows the work: a twin that exits 2 is a REFUSAL
+gate_refused "switch deferred: the twin REFUSED" \
+  R_CHANGES=success R_TEST=success R_PROD=success R_PERF=success R_ESCAPE=success R_FORMAT=success \
+  O_COMPILE=true O_TEST=true O_DEFERRED=true R_ESCAPE_TWIN=failure V_ESCAPE_TWIN=REFUSED
+gate_says "REFUSED path-escape ratchet (beside the shards)" "…and names the twin as the refusing job"
+gate_refused "switch undeferred: path-escape REFUSED (a stale twin verdict cannot hide it)" \
+  R_CHANGES=success R_TEST=success R_PROD=success R_PERF=success R_ESCAPE=failure R_FORMAT=success \
+  O_COMPILE=true O_TEST=true O_DEFERRED=false V_ESCAPE=REFUSED V_ESCAPE_TWIN=MEASURED-CLEAN
+gate_says "REFUSED path-escape ratchet:" "…and names path-escape as the refusing job"
 
 # (k) the aggregator's own step body must be able to fail. If the extracted
 #     script were empty or unparseable every case above would "pass" at exit 0

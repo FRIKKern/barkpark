@@ -170,6 +170,14 @@
     "next-sanity-site.yml": {
       "owner": "api",
       "why_off_pr": "builds the api image and a real next-sanity site and serves it against the booted server, 10+ minutes; CI on PRs only when crucial, so it runs on a path-filtered main push and is fixed forward."
+    },
+    "deploy-harnesses.yml": {
+      "owner": "deploy",
+      "why_off_pr": "CRON-ONLY since the advisory fold (PR F): its push and pull_request runs live in lane-gates.yml (lane 2, paths in .github/ci-paths/deploy.txt). What is left is the nightly re-run of the deploy harnesses on an unchanged tree, so rot in what deploy/ depends on (base images, apt, Caddy) shows within a day; no diff causes or can reproduce that."
+    },
+    "pipefail-sigpipe-scan.yml": {
+      "owner": "gates",
+      "why_off_pr": "CRON-ONLY since the advisory fold (PR F): its push and pull_request runs live in lane-gates.yml (lane 1, paths in .github/ci-paths/pipefail.txt). What is left is the weekly whole-repo scan, a loop that never stops for a latent class; the per-diff scan already runs on the PR."
     }
   }
 }

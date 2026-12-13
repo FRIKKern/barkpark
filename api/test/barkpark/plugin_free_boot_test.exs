@@ -6,7 +6,8 @@ defmodule Barkpark.PluginFreeBootTest do
   loaded. This case stops `:barkpark`, sets `:plugins` to `[]`, restarts the
   app, and asserts a 5-tier set of invariants over the live system:
 
-    1. The supervision tree has no `Barkpark.Plugins.OnixEdit.*` children.
+    1. The supervision tree has no `Barkpark.Plugins.OnixEdit.*` or
+       `Barkpark.Plugins.Indx.*` children.
     2. `GET /studio/production` (following the scoped-shell redirect)
        renders 200 with the `"Structure"` marker.
     3. `GET /api/schemas` returns exactly the 6 PUBLIC seed schema names
@@ -100,6 +101,7 @@ defmodule Barkpark.PluginFreeBootTest do
     {"Barkpark.Plugins.Sheets", "lib/barkpark_web/live/studio/sheet_grid/geometry.ex"},
     {"Barkpark.Plugins.Sheets", "lib/barkpark_web/live/studio/sheet_grid/grid_data.ex"},
     {"Barkpark.Plugins.Sheets", "lib/barkpark_web/live/studio/sheet_grid/ops.ex"},
+    {"Barkpark.Plugins.Sheets", "lib/barkpark_web/live/studio/sheet_grid/tab_actions.ex"},
     # The sheet header's Publish and Delete (task-64d23dae8eed88e7) flush or
     # discard the live Sheets.Session before the lifecycle write.
     {"Barkpark.Plugins.Sheets", "lib/barkpark_web/live/studio/studio_live/handlers/delete.ex"},
@@ -134,11 +136,11 @@ defmodule Barkpark.PluginFreeBootTest do
   # `register_routes/1` surface. They execute ONLY when that plugin mounted its
   # routes (e.g. the `:ticket_key` / `:github_webhook` pipelines carry only
   # `plugin_routes(...)`), so they never run under :plugins []. Audit felix-d03
-  # confirmed the Github & Tickets reaches are guarded — no crash under the
-  # kill switch.
+  # confirmed the Github reach is guarded — no crash under the kill switch.
+  # Tickets' `RequireTicketKey` left this list in step 2.2c: it reaches the
+  # plugin through `Registry.verify_ticket_key/1` now.
   @coupling_plugin_http [
-    {"Barkpark.Plugins.Github", "lib/barkpark_web/plugs/github_webhook_signature.ex"},
-    {"Barkpark.Plugins.Tickets", "lib/barkpark_web/plugs/require_ticket_key.ex"}
+    {"Barkpark.Plugins.Github", "lib/barkpark_web/plugs/github_webhook_signature.ex"}
   ]
 
   # guarded runtime reaches: core code that MAY call a plugin, but only behind
@@ -488,7 +490,7 @@ defmodule Barkpark.PluginFreeBootTest do
   end
 
   describe "fresh-install invariant" do
-    test "supervision tree has no OnixEdit children" do
+    test "supervision tree has no OnixEdit or Indx children" do
       children = Supervisor.which_children(Barkpark.Supervisor)
 
       offenders =
@@ -500,6 +502,23 @@ defmodule Barkpark.PluginFreeBootTest do
 
       assert offenders == [],
              "supervision tree contains plugin children: #{inspect(offenders)}"
+    end
+
+    test "no plugin socket is mounted under :plugins [] (plan v2 step 2.2b)" do
+      # Pulse and Quiz declare their sockets through `sockets/0`, mounted by
+      # `BarkparkWeb.Endpoint.PluginSockets` only for plugins that are on. Before
+      # 2.2b endpoint.ex mounted both by hand, so they stayed under the switch.
+      endpoint = BarkparkWeb.Endpoint
+      paths = endpoint.__sockets__() |> Enum.map(&elem(&1, 0)) |> Enum.sort()
+      assert paths == ["/live", "/socket"]
+
+      for socket <- [BarkparkWeb.PulseSocket, BarkparkWeb.QuizSocket] do
+        assert Process.whereis(Module.concat(endpoint, socket)) == nil
+      end
+
+      for path <- ["/v1/plugins/pulse/socket/websocket", "/quiz/websocket"] do
+        assert get(BarkparkWeb.ConnCase.scoped_conn(), path).status == 404
+      end
     end
 
     test "no pre-write fence resolves: the writer runs no plugin fence under :plugins []" do
@@ -724,6 +743,21 @@ defmodule Barkpark.PluginFreeBootTest do
              "expected the core `graph` noun in the read-tier manifest under :plugins []"
     end
 
+    test "no plugin sweeps blobs: the release blob sweep is a no-op under :plugins []" do
+      # #36382 — `Release.sweep_plugin_blobs/1` reaches the Barkifact sweep
+      # only through `blob_sweeper/0`; with every plugin off it runs no sweep,
+      # deletes nothing and says so.
+      assert Barkpark.Plugins.Registry.collect_blob_sweepers() == []
+
+      out =
+        ExUnit.CaptureIO.capture_io(fn ->
+          send(self(), Barkpark.Release.sweep_plugin_blobs(boot: fn -> :ok end, apply: true))
+        end)
+
+      assert_received []
+      assert out =~ "no enabled plugin sweeps blobs"
+    end
+
     # ── Authoring-excellence publish wall under :plugins [] (charter D12) ─────
     #
     # The wall is CORE (lifecycle.ex), not a before_publish hook — hooks are
@@ -897,7 +931,7 @@ defmodule Barkpark.PluginFreeBootTest do
 
   defp token_match?(term) do
     s = term |> inspect() |> to_string()
-    String.contains?(s, "OnixEdit") or String.contains?(s, "Bokbasen")
+    Enum.any?(["OnixEdit", "Bokbasen", "Indx"], &String.contains?(s, &1))
   end
 
   # ── Tier-5 sweep: AST detection of host→removable-plugin coupling ─────────
@@ -906,10 +940,8 @@ defmodule Barkpark.PluginFreeBootTest do
   # unloads it). Deriving the sweep list from the manifests on disk means a
   # newly added plugin is covered automatically — the OnixEdit-only gap that
   # made this guard vacuous cannot recur. Returns each namespace as its atom
-  # parts, e.g. `[:Barkpark, :Plugins, :Sheets]`. (Indx is deliberately NOT
-  # here: it is not a registered plugin — no priv/plugins/indx — it is
-  # declared core-static in application.ex and is always present, so naming it
-  # never breaks the fresh-install invariant.)
+  # parts, e.g. `[:Barkpark, :Plugins, :Sheets]`. Indx is covered since it got
+  # its manifest (priv/plugins/indx, step 2.2c).
   defp removable_plugin_module_parts do
     "priv/plugins/*/plugin.json"
     |> Path.wildcard()

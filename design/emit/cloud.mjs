@@ -50,6 +50,17 @@ function cloudChromeVars(theme, indent) {
 // gr-p3-site-detail): its sole consumer (.previews .deploy-row.preview-row
 // border) now reads --cc-amber directly — the identical bytes the alias resolved
 // to — so the decorative-amber alias carries zero consumers and dies.
+// --meta-text is the dimmest TEXT tier (Find/⌘K, the nav eyebrows, the account
+// e-mail, the team role, the back row, the oauth "or"). Those seven sites read
+// --cc-fg4 directly and failed AA: light #76818f 3.96:1 on the sidebar, dark
+// #626c7c 3.56:1. fg4 itself stays the agency byte (design/agency-provenance.
+// test.mjs pins it); the text voice is fg4's own hue walked in HSL lightness
+// just far enough to clear 4.5:1 on every ground the seven sit on — bg, bg-side,
+// card, modal, the 5% line-rgb nav hover over bg-side and the 6% .team-item
+// hover over modal. Light #656f7c (4.55 worst), dark #808b9b (4.51 worst), both
+// on the .team-item hover. Both stay a step dimmer than --dim (fg3), so the
+// ladder keeps its four tiers.
+const META_TEXT = { light: "#656f7c", dark: "#808b9b" };
 function aliasBridge(theme, indent) {
   const borderAlpha = theme === "light" ? "0.12" : "0.14";
   const lines = [
@@ -58,7 +69,7 @@ function aliasBridge(theme, indent) {
     `--muted-surface: var(--cc-card2);`,
     `--text: var(--cc-fg);`,
     `--muted-text: var(--cc-fg2);`,
-    `--dim: var(--cc-fg3);`,
+    `--dim: var(--cc-fg3); --meta-text: ${META_TEXT[theme]};`,
     `--border: rgba(var(--cc-line-rgb), ${borderAlpha});`,
   ];
   return lines.map((l) => indent + l).join("\n");
@@ -67,7 +78,14 @@ function aliasBridge(theme, indent) {
 // ── cloud status text-voices (GR6) ───────────────────────────────────────────
 // warn/danger/info -hsl channels drive the -soft PILL tints (status-hue machinery
 // preserved); the TEXT voices ride the designer ramp: --danger→red-strong,
-// --info→blue. --warn keeps the status amber (dot/glyph); its -strong TEXT voice
+// --info→blue. --warn is TEXT in twenty sites (the Overview attention chip, the
+// instance-card stat over its ceiling, the usage quotas, the group-state pills),
+// so it reads color.onTint.warn-text — the AA-walked amber made for exactly
+// "warn as text on its own tint" — not the status fill: the fill (35 92% 38%)
+// read 3.11:1 on the attention chip and 3.88:1 on a white card; warn-text light
+// (35 92% 29.5%) reads 4.74 and 5.91. Dark warn-text IS status.warn.dark, so
+// dark is unchanged. --warn-hsl still carries the status channels, so every
+// -soft tint is unchanged. Its -strong TEXT voice
 // is a SOLID tuned tone (GR6: light #7d5500 4.10→5.44; dark the light amber that
 // reads on the dark pill) — NOT the translucent status tint that failed every
 // ramp state at 1.35–2.07:1. Identity-INVARIANT: bare :root / [data-theme=dark].
@@ -82,7 +100,7 @@ function cloudStatusVars(theme, indent) {
   const a = alpha(softAlpha[theme]);
   const lines = [
     `--warn-hsl: ${st.warn[theme]}; --danger-hsl: ${st.danger[theme]}; --info-hsl: ${st.info[theme]};`,
-    `--warn: hsl(var(--warn-hsl)); --danger: ${DANGER_TEXT[theme]}; --info: var(--cc-blue);`,
+    `--warn: hsl(${tokens.color.onTint["warn-text"][theme]}); --danger: ${DANGER_TEXT[theme]}; --info: var(--cc-blue);`,
     `--warn-soft: hsl(var(--warn-hsl) / ${a}); --danger-soft: hsl(var(--danger-hsl) / ${a}); --info-soft: hsl(var(--info-hsl) / ${a});`,
     `--warn-strong: ${WARN_STRONG_SOLID[theme]};`,
   ];
@@ -124,7 +142,15 @@ function cloudAccentVars(theme, indent, t = tokens) {
     // convention, exactly as the login surface derives it in authRows().
     `--ring-hsl: ${t.color.ring[theme]};`,
     `--ring-soft: hsl(var(--ring-hsl) / ${a});`,
-    `--primary-soft: hsl(var(--primary-hsl) / ${a});`,
+    // --primary-text is the brand as TEXT on its own tint (the sidebar plan
+    // chip .ws-plan: primary on a 12% primary wash over bg-side). --primary
+    // read 4.24:1 there in evergreen light and 4.42:1 in ember light (3.86 /
+    // 4.03 on the hovered switcher). It reads color.onTint.primary-text, the
+    // per-theme AA-walked brand text voice Studio already emits; fills,
+    // buttons and links stay --primary. It shares --primary-soft's line, as the
+    // --meta-text tier shares --dim's: app.css is over the file-size ratchet's
+    // 2,000 lines and may not grow (scripts/file-size-ratchet.py).
+    `--primary-soft: hsl(var(--primary-hsl) / ${a}); --primary-text: hsl(${t.color.onTint["primary-text"][theme]});`,
   ];
   return lines.map((l) => indent + l).join("\n");
 }

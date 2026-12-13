@@ -410,7 +410,7 @@ if [ -n "$LIVE_N" ] && [ "$LIVE_N" = "$TREE_N" ]; then
 else
   bad "denominator '$LIVE_N' != real workflow file count '$TREE_N'"
 fi
-for wf in cloud.yml console-harness.yml elixir.yml pr-task-gate.yml; do
+for wf in architecture.yml cloud.yml console-harness.yml elixir.yml pr-task-gate.yml; do
   case "$LIVE_OUT" in
     *"REQUIRED  $wf"*) ok "live tree: $wf reads REQUIRED off the committed spec" ;;
     *) bad "live tree: $wf did not read REQUIRED"; echo "$LIVE_OUT" | grep -F "$wf" >&2 ;;

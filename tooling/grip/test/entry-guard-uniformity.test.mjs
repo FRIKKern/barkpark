@@ -7,8 +7,8 @@
 // a CLI has: main() never runs, nothing is printed, and the process exits 0 —
 // indistinguishable from a clean pass to any caller that reads the status.
 // seal.mjs shipped `import.meta.url === `file://${process.argv[1]}`` and was
-// fixed under task-9e6de5502ce017c0; trial-leads-vs-grep.mjs was the last file
-// still comparing `fileURLToPath(import.meta.url)` against a RAW
+// fixed under task-9e6de5502ce017c0, and a since-deleted trial harness was the
+// last file still comparing `fileURLToPath(import.meta.url)` against a RAW
 // `process.argv[1]`, with resolve() on neither side (task-f765add393247dfd).
 //
 // This sweep is a PREDICATE OVER THE DIRECTORY, not a list of the two files
@@ -67,7 +67,7 @@ test("every tooling/grip CLI guard is the canonical resolve()-on-both-sides form
     }
   }
   // CONTROL: an empty sweep would report "all clean" having read nothing.
-  assert.ok(checked >= 8, `the sweep found only ${checked} entry guards — it is not reaching the modules`);
+  assert.ok(checked >= 7, `the sweep found only ${checked} entry guards — it is not reaching the modules`);
   assert.deepEqual(offenders, [],
     "a guard that is not resolve()'d on both sides exits 0 having run nothing — the quietest failure a CLI has");
 });

@@ -133,7 +133,7 @@ const MAX_BAND_OFFCENTRE_PX = 1.5;
 // allowlist entry that cannot match gates nothing while reading as coverage.
 // The below-band claim came from wave-1's DIFFERENT CPL instrument, which
 // disagrees with this one by up to 7.9 on the same paper
-// (tooling/grip/ledger/ingress-ratio-arm-mutation-and-instrument-divergence-2026-08-17.md).
+// (c318eed604:tooling/grip/ledger/ingress-ratio-arm-mutation-and-instrument-divergence-2026-08-17.md).
 const CPL_FLOOR = 66;
 const CPL_CEILING = 72;
 // The components the wave decided improve with width. Kept in ONE place and
