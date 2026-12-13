@@ -619,7 +619,8 @@
   var WRITES = [
     "array_op", "slug-generate",
     "publish", "unpublish", "confirm-unpublish", "delete-doc", "confirm-delete", "discard-draft",
-    "confirm-discard", "duplicate-doc", "restore-revision", "paper-publish", "desk-field-revert",
+    "confirm-discard", "duplicate-doc", "restore-revision", "ask-restore-revision",
+    "confirm-restore-revision", "paper-publish", "desk-field-revert",
     "tree_node_select", "tree_node_clear"
   ];
 

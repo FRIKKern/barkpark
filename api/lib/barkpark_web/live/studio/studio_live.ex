@@ -676,6 +676,16 @@ defmodule BarkparkWeb.Studio.StudioLive do
   def handle_event("restore-revision", params, socket),
     do: PostIdentity.pressed(params, socket, &History.restore_revision/2)
 
+  # The History dialog's Restore asks first; only its confirm restores.
+  def handle_event("ask-restore-revision", params, socket),
+    do: PostIdentity.pressed(params, socket, &History.ask_restore/2)
+
+  def handle_event("confirm-restore-revision", params, socket),
+    do: PostIdentity.pressed(params, socket, &History.confirm_restore/2)
+
+  def handle_event("cancel-restore-revision", _params, socket),
+    do: {:noreply, assign(socket, history_confirm: nil)}
+
   def handle_event("show-profile", _params, socket), do: History.show_profile(socket)
   def handle_event("close-profile", _params, socket), do: History.close_profile(socket)
   def handle_event("preview-profile", params, socket), do: History.preview_profile(params, socket)
