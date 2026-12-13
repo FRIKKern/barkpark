@@ -303,6 +303,24 @@ html[data-bp-theme="iris"][data-theme="dark"] {
   --ring-soft: hsl(var(--ring-hsl) / 0.2);
   --primary-soft: hsl(var(--primary-hsl) / 0.2); --primary-text: hsl(248.87 100% 77.45%);
 }
+html[data-bp-theme="neutral"] {
+  --primary: hsl(0 0% 3.9%);
+  --primary-fg: hsl(0 0% 100%);
+  --ring: hsl(0 0% 11.9%);
+  --primary-hsl: 0 0% 3.9%;
+  --ring-hsl: 0 0% 11.9%;
+  --ring-soft: hsl(var(--ring-hsl) / 0.15);
+  --primary-soft: hsl(var(--primary-hsl) / 0.15); --primary-text: hsl(0 0% 3.9%);
+}
+html[data-bp-theme="neutral"][data-theme="dark"] {
+  --primary: hsl(0 0% 95%);
+  --primary-fg: hsl(0 0% 8%);
+  --ring: hsl(0 0% 95%);
+  --primary-hsl: 0 0% 95%;
+  --ring-hsl: 0 0% 95%;
+  --ring-soft: hsl(var(--ring-hsl) / 0.2);
+  --primary-soft: hsl(var(--primary-hsl) / 0.2); --primary-text: hsl(0 0% 95%);
+}
 /* Motion collapses when the user asks for it (decision 29). Only the token
    durations go to 0 — spinner keyframes keep their literal duration because
    a progress indicator is state, not decoration. --t follows for free. */

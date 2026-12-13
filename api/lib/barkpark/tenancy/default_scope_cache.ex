@@ -44,6 +44,13 @@ defmodule Barkpark.Tenancy.DefaultScopeCache do
   anything that reaches the rows without passing through `Barkpark.Tenancy`
   (a migration, a `psql` session, a second node).
 
+  What that TTL means for a reader: the flat `/papers/:slug` reader paints the
+  theme of the cached Default workspace. A theme set through
+  `Tenancy.set_workspace_theme/2` (the Studio settings page) shows on the next
+  request; one written past `Tenancy` (a script's `Repo.update`, `psql`,
+  another node) shows within 60 s. The reader's ETag keys the same cached row,
+  so a browser holding the old page gets a 200, not a 304, once it does.
+
   The write paths hooked, all of them in `Barkpark.Tenancy` because nothing
   else in `lib/` inserts, updates or deletes a `Workspace` or `Project` row
   (`WorkspaceBundle` imports and `PlaygroundReaper` both route through

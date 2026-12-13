@@ -280,11 +280,12 @@ test("templates: every SHIPPED theme has an on-disk identity block in every temp
 // api/priv/barkui/tokens.css is one more whole generated file. It must carry
 // every BarkUI skin x {light, dark} under BarkUI's names, and each value must be
 // the same string the Studio region writes for the slot it comes from, so the two
-// can never drift. BarkUI's skins (barkuiSkins) are its own skins in
-// design/barkui-skins/, neutral first as the default, then Barkpark's themes.
-// A skin of BarkUI's own has no Studio region on disk, so these tests build
-// Studio's region for it here, from the same palette, and compare against that. The names and their Studio sources are written out here, not
-// read from the module, so a rename on either side reds this test.
+// can never drift. BarkUI's skins (barkuiSkins) are any skins of its own in
+// design/barkui-skins/ (none today), then Barkpark's themes, neutral moved first
+// as BarkUI's default. A skin of BarkUI's own has no Studio region on disk, so
+// these tests build Studio's region for it here, from the same palette, and
+// compare against that. The names and their Studio sources are written out here,
+// not read from the module, so a rename on either side reds this test.
 const BARKUI_PATH = "api/priv/barkui/tokens.css";
 
 test("BarkUI sheet: committed CSS matches the design emitter", () => {
@@ -1091,25 +1092,46 @@ test("BarkUI sheet: one rule per skin, Barkpark's themes under both namings, and
 });
 
 // The default. BarkUI's default skin is neutral, ink on paper, and it is the
-// sheet's first skin, the one :root carries. Barkpark's own theme list and its
-// default theme stay as they were: neutral is BarkUI's alone.
-test("BarkUI skins: neutral is the default and the sheet's first skin; Barkpark's themes and default theme are unchanged", () => {
+// sheet's first skin, the one :root carries. Barkpark's own default stays
+// evergreen (the owner's decision, 2026-12-12): neutral is an optional sixth
+// theme, listed last, and it paints only where someone picks it.
+test("BarkUI skins: neutral is the default and the sheet's first skin; Barkpark's default stays evergreen and neutral is an optional sixth theme", () => {
   assert.equal(BARKUI_DEFAULT_SKIN, "neutral");
   const skins = barkuiSkins().map((t) => t.name);
-  assert.deepEqual(skins, ["neutral", "evergreen", "charple", "ember", "fjord", "iris"], "BarkUI's skins are not neutral and then Barkpark's five themes");
+  assert.deepEqual(skins, ["neutral", "evergreen", "charple", "ember", "fjord", "iris"], "BarkUI's skins are not neutral and then Barkpark's other five themes");
   const rules = cssRules(ARTIFACTS.find((a) => a.path === BARKUI_PATH).build());
   const named = rules.flatMap((r) => r.selectors.filter((x) => /^\[data-skin="[\w-]+"\]$/.test(x)).map((x) => ({ name: x.slice(12, -2), r })));
   assert.deepEqual(named.map((n) => n.name), skins, "the sheet's skin rules are not BarkUI's skins, in order");
   const root = named.filter((n) => n.r.selectors.includes(":root"));
   assert.deepEqual(root.map((n) => n.name), ["neutral"], ":root does not carry neutral alone");
-  // Barkpark's own: the same five themes in the same order, and the same default.
-  assert.deepEqual(loadThemes().map((t) => t.name), ["evergreen", "charple", "ember", "fjord", "iris"]);
+  // Barkpark's own: evergreen first and the default, the four others in the
+  // order they always had, then neutral.
+  assert.deepEqual(loadThemes().map((t) => t.name), ["evergreen", "charple", "ember", "fjord", "iris", "neutral"]);
   assert.equal(DEFAULT_THEME, "evergreen");
-  // No generated file outside the BarkUI sheet names neutral as a theme.
-  for (const a of ARTIFACTS) {
-    const text = readFileSync(join(here, "..", a.path), "utf8");
-    assert.ok(!/data-bp-theme="neutral"/.test(text), `${a.path} names neutral as a Barkpark theme`);
-  }
+  // Now that neutral is a Barkpark theme, BarkUI's sheet answers to both attributes.
+  const neutral = rules.find((r) => r.selectors.includes('[data-skin="neutral"]'));
+  assert.ok(neutral.selectors.includes('[data-bp-theme="neutral"]'), "the neutral skin rule does not answer to data-bp-theme");
+});
+
+// Neutral is opt-in: the Studio region's bare :root (what a page with no
+// data-bp-theme draws) stays evergreen's, byte for byte, and neutral has its own
+// attribute block beside the others.
+test("neutral is opt-in: the Studio fallback stays evergreen and neutral paints only under its own attribute", () => {
+  const studio = cssRules(build("layouts/root.html.heex", loadThemes()));
+  const bare = rulesFor(studio, ":root").find((r) => r.vars["--primary"] !== undefined);
+  assert.ok(bare, "the Studio region has no bare :root with a --primary");
+  const evergreen = ruleFor(studio, 'html[data-bp-theme="evergreen"]');
+  const neutral = ruleFor(studio, 'html[data-bp-theme="neutral"]');
+  assert.ok(neutral, "the Studio region has no neutral block");
+  assert.equal(resolveStudio(bare.vars, "--primary"), resolveStudio(evergreen.vars, "--primary"), "the bare fallback is not evergreen's primary");
+  assert.notEqual(resolveStudio(bare.vars, "--primary"), resolveStudio(neutral.vars, "--primary"), "the bare fallback draws neutral's ink");
+});
+
+test("Neutral source primary hover stays in range and dark on-accent ink has zero saturation", () => {
+  const { color } = themePalette(read("themes/neutral.json"));
+  assert.equal(color["primary-hover"].light, "0 0% 0%");
+  assert.equal(color["primary-hover"].dark, "0 0% 100%");
+  assert.equal(color["primary-fg"].dark, "0 0% 8%");
 });
 
 // A colour the sheet writes is a true grey when it is hsl(0 0% L%), at any alpha:
