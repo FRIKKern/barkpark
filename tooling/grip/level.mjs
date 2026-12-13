@@ -189,8 +189,9 @@ function isGeneratedArtifactPath(token, observedAt) {
 
 // ssh: ALLOW FLAGS between `ssh` and the `user@host` — an adjacency regex
 // would demote a genuine `ssh -o BatchMode=yes … root@…` read. The ratified
-// pattern is /\bssh\b[^\n]*@/ (charter D2). The zero-false-demotion bar on honest flag-bearing invocations outranks the
-// residual promotion risk of an `@` elsewhere on the line.
+// pattern is /\bssh\b[^\n]*@/ (charter D2). The zero-false-demotion bar on
+// honest flag-bearing invocations outranks the residual promotion risk of an
+// `@` elsewhere on the line.
 const SSH_READ = /\bssh\b[^\n]*@/;
 
 // git show against a REMOTE ref (origin/…, upstream/…, refs/remotes/…) is an
@@ -341,12 +342,13 @@ const REMOTE_API_HEADS = new Set(["bp", "gh"]);
 // it at the remote-API L2 is a one-level authority INFLATION: checkCeiling
 // accepts an author's L2 claim on a fact only the local tree can settle.
 //
-// The boundary is the whole judgment: `pull` and `ls --remote` live in scaffy_remote_cmd.go, carry a
-// `Server` and hit `<server>/v1/data/query/<dataset>/command` — they stay L2.
-// The demotion therefore requires BOTH (a) a local verb AND (b) NO url token in
-// the command: a non-loopback `-s https://…` reaches the L2 branch below, and a
-// loopback `-s http://localhost…` is already caught by hasOnlyLoopbackTargets
-// (L3). Only the URL-FREE local-verb invocation is demoted here.
+// The boundary is the whole judgment: `pull` and `ls --remote` live in
+// scaffy_remote_cmd.go, carry a `Server` and hit
+// `<server>/v1/data/query/<dataset>/command` — they stay L2. The demotion
+// therefore requires BOTH (a) a local verb AND (b) NO url token in the command:
+// a non-loopback `-s https://…` reaches the L2 branch below, and a loopback `-s
+// http://localhost…` is already caught by hasOnlyLoopbackTargets (L3). Only the
+// URL-FREE local-verb invocation is demoted here.
 const LOCAL_SCAFFY_VERBS = new Set(["validate", "fmt", "run", "remove", "discover"]);
 
 // The value-taking global flags, mirrored from internal/cli/globals.go's
@@ -365,14 +367,15 @@ const SCAFFY_ANCHOR_VALUE_GLOBALS = new Set([
 // invocation whose SUBCOMMAND is `scaffy` and whose scaffy VERB is one of the
 // five pure-local verbs.
 //
-// THE ANCHOR (why not tokens.indexOf("scaffy")): a bare indexOf matches the word
-// "scaffy" ANYWHERE in the token stream, so a genuine REMOTE `bp` read that
-// merely carries 'scaffy' as an ARGUMENT — `bp task get scaffy validate x.scaffy`,
-// `bp search query scaffy validate` — would be OVER-DEMOTED L2→L3, and
-// checkCeiling would refuse an honest L2 claim. The verb is only a scaffy verb when `scaffy` sits at the SUBCOMMAND position: the first
-// token after `bp` that is not a global flag (nor a value a value-taking global
-// consumed). We locate `bp` via headToken (which already unwraps env-assignments
-// and prefix wrappers), then walk the remainder skipping each global flag AND the
+// THE ANCHOR (why not tokens.indexOf("scaffy")): a bare indexOf matches the
+// word "scaffy" ANYWHERE in the token stream, so a genuine REMOTE `bp` read
+// that merely carries 'scaffy' as an ARGUMENT — `bp task get scaffy validate
+// x.scaffy`, `bp search query scaffy validate` — would be OVER-DEMOTED L2→L3,
+// and checkCeiling would refuse an honest L2 claim. The verb is only a scaffy
+// verb when `scaffy` sits at the SUBCOMMAND position: the first token after
+// `bp` that is not a global flag (nor a value a value-taking global consumed).
+// We locate `bp` via headToken (which already unwraps env-assignments and
+// prefix wrappers), then walk the remainder skipping each global flag AND the
 // value it eats, per the globals.go arity authority.
 function isLocalScaffyInvocation(command) {
   URL_TOKEN.lastIndex = 0;
@@ -419,13 +422,13 @@ function hasOnlyLoopbackTargets(command) {
 
 // --- the parseability floor --------------------------------------------------
 
-// Some stored rerun strings are PROSE, not commands. The grammar inspects a head token and never asks whether the string PARSES, so
-// any prose beginning with — or containing — a blessed token inherits that
-// token's authority: `bp sites -o json | python3 (count)` would otherwise
-// derive L2 off `bp`, and `cd api && (Edit: add agent_state to the base map)
-// && CC=clang mix test …` would derive L3 off `mix` even though the run is not
-// reproducible without a human edit. A recipe that cannot be re-run is not a
-// recipe.
+// Some stored rerun strings are PROSE, not commands. The grammar inspects a
+// head token and never asks whether the string PARSES, so any prose beginning
+// with — or containing — a blessed token inherits that token's authority: `bp
+// sites -o json | python3 (count)` would otherwise derive L2 off `bp`, and `cd
+// api && (Edit: add agent_state to the base map) && CC=clang mix test …` would
+// derive L3 off `mix` even though the run is not reproducible without a human
+// edit. A recipe that cannot be re-run is not a recipe.
 //
 // STRUCTURAL, PURE, CLOCK-FREE: no child_process, no filesystem, no clock. It
 // cannot ask a shell to parse the string, so it looks for shapes prose has and
@@ -486,8 +489,8 @@ const SLASH_JOINED_NUMBERS = /(^|\s)\d+(\/\d+)+(\s|$)/;
 // A BACKSLASH-ESCAPED paren is not a group at all — it is a literal argument
 // passed to a program. Without the backslash exclusion,
 // `find . \( -name a -o -name b \)` would read as prose (`-name` is not a
-// command head) and a good `find` would floor from L3 to L6. A corpus is a lower bound on cry-wolf, never a
-// proof of its absence.
+// command head) and a good `find` would floor from L3 to L6. A corpus is a
+// lower bound on cry-wolf, never a proof of its absence.
 const PAREN_GROUP = /(^|[^$\w\\])\(([^()\n]{0,240})\)/g;
 
 function parentheticalIsProse(mask) {
@@ -711,8 +714,8 @@ export function classifyRef(ref) {
 
 // D7: only DISCRETE predicates are admissible. A continuous measurement (a
 // float with a time unit — duration, latency) drifts run to run even when the
-// status code is stable. Such a quantity is admissible only when the claim declares a
-// PREDICATE over it (a threshold comparison), which collapses the
+// status code is stable. Such a quantity is admissible only when the claim
+// declares a PREDICATE over it (a threshold comparison), which collapses the
 // distribution to a boolean. Callers flag a false return as
 // INADMISSIBLE-CONTINUOUS.
 const CONTINUOUS_MEASUREMENT = /\b\d+\.\d+\s*(?:s|ms|us|µs|ns|sec|secs|seconds|millis|milliseconds|minutes?)\b/i;
