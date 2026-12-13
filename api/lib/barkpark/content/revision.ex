@@ -90,7 +90,7 @@ defmodule Barkpark.Content.Revision do
     # Ecto-default constraint name `revisions_<col>_fkey`.
     #
     # WHO RAISES: revisions are written by the NON-BANG `Broadcast.save_revision`
-    # (broadcast.ex) from `Content.BlockOps.maybe_save_batch_revision` (Studio
+    # (broadcast.ex) from `Papers.ChangeEvents.save_opted_revision` (Studio
     # paper editing / accept-baseline) and `Content.ValueWriteback`'s
     # `tap_provenance_revision`. `apply_paper_block_ops` is NOT
     # transaction-wrapped: the content `Repo.update` commits (scope columns

@@ -160,10 +160,12 @@ defmodule BarkparkWeb.Studio.DeskLiveEditTest do
       Content.list_revisions(c.id, c.type, @dataset, Keyword.put(c.scope, :limit, 30))
       |> Enum.find(&(&1.content["bio"] == "Published biography"))
 
-    EditorPost.press_on(
-      view,
-      element(view, ~s(button[phx-click="restore-revision"][phx-value-id="#{first.id}"]))
-    )
+    for step <- ~w(ask-restore-revision confirm-restore-revision) do
+      EditorPost.press_on(
+        view,
+        element(view, ~s(button[phx-click="#{step}"][phx-value-id="#{first.id}"]))
+      )
+    end
 
     assert row(c, c.id).content["bio"] == "Published biography"
     refute row(c, Content.draft_id(c.id))

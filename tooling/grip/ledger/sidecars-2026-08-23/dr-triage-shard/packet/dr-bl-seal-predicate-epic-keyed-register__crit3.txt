@@ -1,1 +1,0 @@
-The change landed via a CONSOLE-side PR (D402 fence honoured) or under a written owner dispensation quoted in the task.

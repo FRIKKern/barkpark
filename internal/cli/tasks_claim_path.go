@@ -46,13 +46,12 @@ import (
 //	scripts/ledger/claim-health.sh:92      doc = row.get("doc") if dict else row
 //	scripts/branch-owner.sh:229            row = d.get("doc") if dict else d
 //	scripts/epic-zero-criteria-census.sh:214,392,419,532
-//	scripts/withdrawn_but_met.py:193        rows.append(obj["doc"])
 //	scripts/pdf-mvp0-journey-proof.sh:1414  doc = d.get("doc") or d
 //	.codex/skills/legendary-cycle/scripts/validate_legendary_cycle.py:171,205
 //
-// Nine files, all CORRECT today, all of which would start reading the sentinel
+// These files are all CORRECT today, and all of them would start reading the sentinel
 // as the document. So the sentinel would fix a hypothetical hand-rolled jq
-// reader by breaking nine real ones — including the repo's own claim-health
+// reader by breaking every real one — including the repo's own claim-health
 // tool, and the scheduled `landed-open-report` CI job, whose `--min-population`
 // floor would then refuse at exit 2. A remedy that corrupts the discriminator
 // is not the mirror image of the `get` sentinel; it is its inverse.
@@ -308,8 +307,8 @@ func sameClaimPaths(a, b taskReadShape) bool {
 //
 // This is deliberately WEAKER than the `task get` sentinel, which reaches the
 // jq reader in band. It has to be: the in-band remedy here would mean planting a
-// `doc` key on a flat row, and the presence of `doc` is the discriminator nine
-// of this repo's own readers use to tell the two shapes apart (see the header).
+// `doc` key on a flat row, and the presence of `doc` is the discriminator
+// this repo's own readers use to tell the two shapes apart (see the header).
 // Weaker and safe beats stronger and corrupting.
 func emitTaskClaimPathAdvisory(out *writer, cmd manifest.Command, status int, machineOut bool, respBody []byte) {
 	if !machineOut || status < 200 || status >= 300 {

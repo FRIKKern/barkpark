@@ -1,1 +1,0 @@
-The chosen ownership mechanism is idempotent and a focused gate proves the roster cannot silently omit or duplicate a blocking doc-gates step.

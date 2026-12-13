@@ -8021,7 +8021,7 @@ defmodule PDS.Census do
     case {action_atom(m), string_lit(path)} do
       {m, p} when is_atom(m) and is_binary(p) and m != :__dynamic__ ->
         [%{method: m, path: p, module: alias_string([], mod), action: action_atom(action),
-           auth: kw_lit(opts, :auth) || :admin} | acc]
+           auth: kw_lit(opts, :auth) || :admin, on_mount: lvs_on_mount(opts)} | acc]
 
       _ ->
         acc
@@ -10699,15 +10699,15 @@ defmodule PDS.Census do
     naive: [:literal_clause_head, :name_list_guard, :rekeyed_scrutinee]
   ]
   @lv_relax_labels Keyword.keys(@lv_relax)
-  # The ONE plugin auth bucket whose route the mount macro does not emit bare — see
+  # The plugin auth buckets whose routes the mount macro does not emit bare — see
   # lv_session_index/1, where the mirror and its safe-staleness direction are stated.
   # DECLARED HERE, WITH THE OTHER REACH ATTRIBUTES, BECAUSE A MODULE ATTRIBUTE IS READ AT
   # DEFINITION TIME: declared next to its user it read `nil` in lv_print_reach/6 above it
   # and printed `auth: nil` in a line whose whole job is to name the bucket.
   # GATED, NOT MERELY DOCUMENTED (PDS wave 48): MOUNT-MACRO-MIRRORED re-derives the wrap
-  # set from emit_route_ast/1 every run, so "the day the macro gains a second wrapping
-  # bucket" below is now a RED rather than a silent widening of the residual.
-  @lvs_macro_wrapped_auth :public_root
+  # set from emit_route_ast/1 every run, so a new wrapping bucket is a RED, never a silent
+  # widening of the residual. `:shared_root` joined at step 2.2a (#36664).
+  @lvs_macro_wrapped_auth [:public_root, :shared_root]
 
   defp lv_verdict(pop, comp, route_mods, parsed, index) do
     sidx = lv_session_index(parsed)
@@ -10854,9 +10854,9 @@ defmodule PDS.Census do
     p("      live_session with an on_mount chain THIS RUN READS OUT OF #{@router_path}.")
     p("      #{sidx.mount_sites - sidx.sessionless_sites} / #{sidx.mount_sites} #{@routed_resolved_macro}/1 callsite(s) sit INSIDE a live_session, so a")
     p("      plugin-mounted module resolves its chain through its OWN spec's auth: (wave 43).")
-    p("      #{sidx.macro_wrapped} live spec(s) carry auth: #{inspect(@lvs_macro_wrapped_auth)}, which the mount macro wraps in a")
-    p("      live_session of its OWN carrying root_layout: and NO on_mount — a chain that is")
-    p("      derivably EMPTY rather than unreadable, so those clauses are DECIDED, not residual.")
+    p("      #{sidx.macro_wrapped} live spec(s) carry an auth: in #{inspect(@lvs_macro_wrapped_auth)}, each wrapped by the mount macro in a")
+    p("      live_session of its OWN (:public_root: NO on_mount read, a chain derivably EMPTY; :shared_root:")
+    p("      {PluginScopeSession, :scope} + the spec's on_mount:), so those clauses are DECIDED, not residual.")
 
     Enum.each(@lv_reach_order, fn c ->
       p("        #{String.pad_trailing(to_string(c), 32)} #{pad(Map.get(freqs, c, 0))} / #{n}")
@@ -11433,17 +11433,15 @@ defmodule PDS.Census do
   # NO session and stays in the residual — which is what keeps the residual falsifiable
   # rather than zero by construction.
   #
-  # THE ONE MACRO-SIDE WRAP, MIRRORED THE WAY auth_in_scope?/2 MIRRORS THE MAPPING.
-  # `:public_root` is the single bucket whose route the mount macro does NOT emit bare:
-  # BarkparkWeb.Router.Plugins.emit_route_ast/1 wraps each such route in a live_session of
-  # its OWN carrying the spec's `root_layout:` AND NOTHING ELSE — no `on_mount` key exists
-  # in that quote to read. So the chain is not unreadable there, it is derivably EMPTY,
-  # and an empty chain is a DECIDED class (unreachable_no_hook_in_chain), never the
-  # residual. NARROW ON PURPOSE: every other bucket emits `live/4` bare, so its chain is
-  # whatever the ROUTER LITERAL wraps the callsite in — and if that is nothing, the clause
-  # stays undecided. The day the macro gains a second wrapping bucket this mirror goes
-  # stale in the SAFE direction: the new bucket reads sessionless and lands back in the
-  # residual, which is a shrinking claim, never an invented one.
+  # THE MACRO-SIDE WRAPS, MIRRORED THE WAY auth_in_scope?/2 MIRRORS THE MAPPING.
+  # BarkparkWeb.Router.Plugins.emit_route_ast/1 wraps a `:public_root` or `:shared_root`
+  # route in a live_session of its OWN. `:public_root`'s chain is mirrored EMPTY (a
+  # DECIDED class, unreachable_no_hook_in_chain); `:shared_root`'s is
+  # `{PluginScopeSession, :scope}` then the spec's own `on_mount:` (lvs_mount_entry/2).
+  # NARROW ON PURPOSE: every other bucket emits `live/4` bare, so its chain is whatever
+  # the ROUTER LITERAL wraps the callsite in — and if that is nothing, the clause stays
+  # undecided. A further wrapping bucket goes stale in the SAFE direction: it reads
+  # sessionless and lands in the residual, a shrinking claim, never an invented one.
   defp lv_session_index(parsed) do
     with %{src: src} <- Enum.find(parsed, &(&1.path == @router_path)),
          {:ok, ast} <- Code.string_to_quoted(src) do
@@ -11463,7 +11461,7 @@ defmodule PDS.Census do
         mount_sites: length(sites),
         sessionless_sites: length(sessionless),
         sessionless_buckets: sessionless |> Enum.flat_map(&List.wrap(&1.plugin_scope)) |> Enum.uniq() |> length(),
-        macro_wrapped: parsed |> lvs_specs() |> Enum.count(&(&1.auth == @lvs_macro_wrapped_auth)),
+        macro_wrapped: parsed |> lvs_specs() |> Enum.count(&(&1.auth in @lvs_macro_wrapped_auth)),
         declined_live: lvs_declined_live(parsed)
       }
     else
@@ -11501,18 +11499,20 @@ defmodule PDS.Census do
         do: lvs_mount_entry(s, site)
   end
 
-  defp lvs_mount_entry(%{auth: @lvs_macro_wrapped_auth} = s, _site),
-    do: %{module: s.module, session: lvs_macro_session(s), hooks: []}
+  defp lvs_mount_entry(%{auth: :public_root} = s, _site),
+    do: %{module: s.module, session: lvs_macro_session(s, "plugin_root"), hooks: []}
+  defp lvs_mount_entry(%{auth: :shared_root} = s, _site),
+    do: %{module: s.module, session: lvs_macro_session(s, "shared_plugin_root"), hooks: ["BarkparkWeb.PluginScopeSession" | s.on_mount]}
 
   defp lvs_mount_entry(s, site), do: %{module: s.module, session: site.session, hooks: site.hooks}
 
-  # The macro names that session `plugin_root_<path slug>_<phash2 of the module atom>`.
+  # The macro names that session `<plugin_root|shared_plugin_root>_<path slug>_<phash2 of the module atom>`.
   # The hash half is a COLLISION DEVICE over module atoms this lens holds as strings, so
   # it is dropped rather than faked: the path slug already makes one name per route, which
   # is the only property the {module, live_session} key asks of it.
-  defp lvs_macro_session(%{path: path}) do
+  defp lvs_macro_session(%{path: path}, prefix) do
     slug = path |> String.replace(~r/[^A-Za-z0-9]+/, "_") |> String.trim("_")
-    String.to_atom("plugin_root_#{slug}")
+    String.to_atom("#{prefix}_#{slug}")
   end
 
   # A SPEC WHOSE MODULE THIS LENS CANNOT NAME DECLINES — it never joins. `alias_string/2`
@@ -14698,15 +14698,15 @@ defmodule PDS.Census do
       name: "MOUNT-MIRROR-WRAP",
       corpus: :repo,
       argv: [],
-      mut: {"@lvs_macro_wrapped_auth :public" <> "_root",
-            "@lvs_macro_wrapped_auth :public_api"},
+      mut: {"@lvs_macro_wrapped_auth [:public" <> "_root, :shared_root]",
+            "@lvs_macro_wrapped_auth [:public_api, :shared_root]"},
       exit: 1,
       expect: [
         "FAIL  MOUNT-MACRO-MIRRORED",
         "wraps and is NOT mirrored",
         "is mirrored and NO LONGER wraps"
       ],
-      proves: "the census's retyped copy of the ONE bucket emit_route_ast/1 wraps in its own live_session is GATED: rename it and the wrap set re-derived from the macro's own conditional reds by name, instead of lv_session_index/1 crediting a live_session the macro does not emit"
+      proves: "the census's retyped copy of the buckets emit_route_ast/1 wraps in their own live_session is GATED: rename it and the wrap set re-derived from the macro's own conditional reds by name, instead of lv_session_index/1 crediting a live_session the macro does not emit"
     },
     # THE POPULATION GUARD, BOTH DIRECTIONS. Both census the REPO because the guard compares
     # the supplied list against the api/lib tree, and the synthetic corpus holds no api/lib
@@ -17425,8 +17425,8 @@ defmodule PDS.Census do
   # THE CENSUS HAND-MIRRORS THE PLUGIN MOUNT MACRO TWICE, AND UNTIL THIS ARM NOTHING
   # CHECKED EITHER COPY (PDS wave 48). `auth_in_scope?/2` above is a retyped copy of
   # `BarkparkWeb.Router.Plugins.auth_matches_scope?/2`, and `@lvs_macro_wrapped_auth` is a
-  # retyped copy of the ONE bucket whose route `emit_route_ast/1` wraps in a live_session
-  # of its own. Both feed lv_session_index/1, which turns them into a DECIDED reach class
+  # retyped copy of the buckets whose routes `emit_route_ast/1` wraps in a live_session
+  # of their own. Both feed lv_session_index/1, which turns them into a DECIDED reach class
   # — so a copy that stops descending from the macro does not print a smaller claim, it
   # prints a class the tree does not have.
   #
@@ -17495,7 +17495,7 @@ defmodule PDS.Census do
   end
 
   defp mirror_auths(d) do
-    Enum.uniq(d.buckets ++ Enum.map(d.exceptions, &elem(&1, 0)) ++ [@lvs_macro_wrapped_auth])
+    Enum.uniq(d.buckets ++ Enum.map(d.exceptions, &elem(&1, 0)) ++ @lvs_macro_wrapped_auth)
   end
 
   defp mirror_scopes(d), do: Enum.uniq(d.buckets ++ Enum.map(d.exceptions, &elem(&1, 1)))
@@ -17507,7 +17507,7 @@ defmodule PDS.Census do
   end
 
   defp mirror_wrap_drift(d) do
-    mirrored = MapSet.new([@lvs_macro_wrapped_auth])
+    mirrored = MapSet.new(@lvs_macro_wrapped_auth)
 
     if MapSet.equal?(d.wrapped, mirrored) do
       []

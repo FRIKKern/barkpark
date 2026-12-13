@@ -1721,13 +1721,13 @@ defmodule BarkparkWeb.Studio.PaneBuilder do
 
     * 720 (with `[44, 260]`, a painted scrim at alpha 0.55 and a dimmed box
       of 378.958px) is MEASURED PRE-LADDER in
-      `scripts/measurements/spd-visible-table-2026-07-20.json` and its
+      `scripts/measurements/fixtures/spd-visible-table-2026-07-20.json` and its
       `-verify` twin, at deployed served_sha `65541e2d4`. That build does
       NOT contain this ladder, so those two files are the BEFORE picture and
       never a comparand — `scripts/measurements/README-visible-table-2026-07-20.md`.
     * 980 (with `[44]`, surface border-box 680, content 600, dimmed box 0)
       is MEASURED POST-LADDER in
-      `scripts/measurements/spd-bracketed-deployed-bracket-2026-07-22.json`
+      `scripts/measurements/fixtures/spd-bracketed-deployed-bracket-2026-07-22.json`
       and its two raw runs, at deployed served_sha `bdd7dac40`, which HAS
       this ladder as an ancestor. That artefact is the comparand baseline.
 

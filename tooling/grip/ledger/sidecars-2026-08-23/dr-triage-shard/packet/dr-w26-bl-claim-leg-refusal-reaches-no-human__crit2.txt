@@ -1,1 +1,0 @@
-The instrument register (dr-w26-s6) records the surface AND the audience for this signal.

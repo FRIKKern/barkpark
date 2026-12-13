@@ -817,6 +817,7 @@ defmodule BarkparkWeb.Studio.SettingsLive do
                 placeholder={gettext("e.g. onixedit, bokbasen")}
                 autocomplete="off"
                 required
+                style="min-width: 0;"
               />
               <button type="submit" class="btn btn-primary">{gettext("Load")}</button>
             </div>
@@ -830,7 +831,7 @@ defmodule BarkparkWeb.Studio.SettingsLive do
         <% end %>
 
         <%= if @error do %>
-          <p role="alert" style="color: var(--destructive); margin-top: 12px;">{@error}</p>
+          <p role="alert" style="color: var(--destructive); margin-top: 12px; overflow-wrap: anywhere;">{@error}</p>
         <% end %>
 
         <p style="margin-top: 16px; color: var(--fg-muted); font-size: 13px;">
@@ -1064,7 +1065,7 @@ defmodule BarkparkWeb.Studio.SettingsLive do
       <input type="hidden" name="plugin_name" value={@plugin_name} />
       <.bp_textarea id="settings_json" name="settings_json" rows={14} value={@settings_json} mono />
 
-      <div style="display: flex; gap: 8px; margin-top: 12px;">
+      <div style="display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px;">
         <button
           type="submit"
           class="btn btn-primary"
@@ -1098,7 +1099,7 @@ defmodule BarkparkWeb.Studio.SettingsLive do
     <form phx-submit="save" data-preset={@plugin_name}>
       <input type="hidden" name="plugin_name" value={@plugin_name} />
 
-      <fieldset style="border: 1px solid var(--border-muted); border-radius: var(--radius); padding: 16px 20px; margin-bottom: 12px;">
+      <fieldset style="min-width: 0; border: 1px solid var(--border-muted); border-radius: var(--radius); padding: 16px 20px; margin-bottom: 12px;">
         <legend style="padding: 0 8px; font-size: 13px; font-weight: 600; color: var(--fg);">{gettext("%{plugin} settings", plugin: @plugin_name)}</legend>
 
         <%= for field <- @settings_fields do %>
@@ -1106,7 +1107,7 @@ defmodule BarkparkWeb.Studio.SettingsLive do
         <% end %>
       </fieldset>
 
-      <div style="display: flex; gap: 8px; margin-top: 12px;">
+      <div style="display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px;">
         <button type="submit" class="btn btn-primary" phx-disable-with={gettext("Saving...")}>{gettext("Save")}</button>
         <.delete_confirm
           plugin_name={@plugin_name}
@@ -1142,11 +1143,13 @@ defmodule BarkparkWeb.Studio.SettingsLive do
       :if={@confirm_delete == @plugin_name and @plugin_name != ""}
       role="group"
       aria-label={gettext("Delete")}
+      class={BarkparkWeb.Components.TouchConfirm.class()}
       data-test-id="settings-confirm-delete"
       phx-window-keydown="ask_cancel"
       phx-key="Escape"
       style="display: inline-flex; flex-wrap: wrap; align-items: center; gap: 8px;"
     >
+      <BarkparkWeb.Components.TouchConfirm.style />
       <span class="text-sm">{@question}</span>
       <button
         type="button"
@@ -1174,7 +1177,7 @@ defmodule BarkparkWeb.Studio.SettingsLive do
 
     ~H"""
     <.bp_field_row label={@field.label} for={@key} required={!!@field[:required]}>
-      <div style="display: flex; gap: 8px; align-items: center;">
+      <div style="display: flex; gap: 8px; align-items: center; min-width: 0;">
         {render_input(assigns)}
         <%= if @field[:masked] do %>
           <button
@@ -1226,6 +1229,7 @@ defmodule BarkparkWeb.Studio.SettingsLive do
       placeholder={@field[:placeholder]}
       autocomplete="off"
       required={!!@field[:required]}
+      style="min-width: 0;"
     />
     """
   end
@@ -1240,6 +1244,7 @@ defmodule BarkparkWeb.Studio.SettingsLive do
       placeholder={@field[:placeholder]}
       autocomplete="off"
       required={!!@field[:required]}
+      style="min-width: 0;"
     />
     """
   end
@@ -1256,6 +1261,7 @@ defmodule BarkparkWeb.Studio.SettingsLive do
       placeholder={@field[:placeholder]}
       autocomplete="off"
       required={!!@field[:required]}
+      style="min-width: 0;"
     />
     """
   end

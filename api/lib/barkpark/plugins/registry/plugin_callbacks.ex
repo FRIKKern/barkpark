@@ -55,6 +55,30 @@ defmodule Barkpark.Plugins.Registry.PluginCallbacks do
   end
 
   @doc """
+  The blobs a workspace bundle carries by key with no `media_files` row
+  (#36382), from every registered plugin that exports `bundle_blobs/2`.
+  `files` is the bundle's `table => spill path` map and `members` its
+  manifest member maps; each plugin answers `[%{"key" => key, "size" =>
+  bytes | nil}]` for the rows it owns. The union comes back deduplicated and
+  sorted by key. With no such plugin (`:plugins []`) it is `[]`, and the
+  bundle's `blobs` key says so.
+
+  Not defensive like the first-wins resolvers here, on purpose: a raising
+  plugin fails the export instead of shipping a bundle that silently lacks
+  its files.
+  """
+  @spec collect_bundle_blobs(%{String.t() => Path.t()}, [map()]) :: [map()]
+  def collect_bundle_blobs(files, members) when is_map(files) and is_list(members) do
+    ResolverChain.load_ordered_plugins()
+    |> Enum.filter(
+      &(Code.ensure_loaded?(&1.module) and function_exported?(&1.module, :bundle_blobs, 2))
+    )
+    |> Enum.flat_map(& &1.module.bundle_blobs(files, members))
+    |> Enum.uniq_by(& &1["key"])
+    |> Enum.sort_by(& &1["key"])
+  end
+
+  @doc """
   First-wins resolver for the Studio preview pane (Goal barkpark-G1
   task s3). Walks every registered plugin in load order (Application
   config when set, otherwise alphabetical-by-name — same source of
@@ -347,5 +371,22 @@ defmodule Barkpark.Plugins.Registry.PluginCallbacks do
         module.asset_doc_id_for_file(media_file_id, dataset)
       end
     end)
+  end
+
+  @doc """
+  The blob sweepers of the registered plugins (#36382), as `{plugin_name,
+  module}` in load order. A plugin opts in by exporting `blob_sweeper/0`,
+  which names a module with `run/1` (`{:ok, report} | {:error, reason}`) and
+  `describe/1` (that result as the lines an operator reads). `[]` under
+  `:plugins []`: `Barkpark.Release.sweep_plugin_blobs/1` then sweeps nothing.
+  """
+  @spec collect_blob_sweepers() :: [{String.t(), module()}]
+  def collect_blob_sweepers do
+    for %{module: module, name: name} <- ResolverChain.load_ordered_plugins(),
+        Code.ensure_loaded?(module) and function_exported?(module, :blob_sweeper, 0),
+        sweeper = module.blob_sweeper(),
+        is_atom(sweeper) and not is_nil(sweeper) and Code.ensure_loaded?(sweeper),
+        function_exported?(sweeper, :run, 1) and function_exported?(sweeper, :describe, 1),
+        do: {name, sweeper}
   end
 end
