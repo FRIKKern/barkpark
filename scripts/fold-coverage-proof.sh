@@ -17,7 +17,12 @@
 #   * pipefail's cron file carries one reporter job with no host copy (its
 #     old push arm was its scheduled red's reader), pinned by CRON_REPORTERS;
 #   * the matcher in scripts/ci-paths-match.sh is byte-identical to the g2e awk
-#     inside Go gate's dispatcher (one matcher, not two).
+#     inside Go gate's dispatcher (one matcher, not two);
+#   * PR S: elixir.yml's Test shards wait for the path-escape ratchet unless
+#     ELIXIR_WAITS_FOR_RATCHET is the literal `false`. fold-coverage-proof-switch.py
+#     runs the switch for every value, evaluates every `if:`, and executes the
+#     Elixir gate's Decide step: each ratchet step runs once, the shards are
+#     never skipped by a red ratchet, and the gate is never skipped or pending.
 #
 # The pre-fold files are read from git by BLOB sha (content-addressed: they
 # stay readable from any history that holds the pre-fold tree, whatever the
@@ -108,6 +113,10 @@ prove() { # <root>
   od="$(old_dir)" || return 2
   python3 "$PY" "$od" "$1" || rc=$?
   matcher_same "$1/.github/workflows/lane-gates.yml" "$1/scripts/ci-paths-match.sh" || { [ "$rc" -eq 0 ] && rc=1; }
+  local src=0
+  python3 "$ROOT/scripts/fold-coverage-proof-switch.py" "$1/.github/workflows/elixir.yml" >"$TMP/switch.out" 2>&1 || src=$?
+  grep -E '^(FAIL|HARNESS)' "$TMP/switch.out"; tail -2 "$TMP/switch.out" | head -1
+  if [ "$src" -ne 0 ] && { [ "$rc" -eq 0 ] || [ "$src" -eq 2 ]; }; then rc="$src"; fi
   [ "${FOLD_SKIP_READERS:-}" = 1 ] || readers_guard "$ROOT" || { [ "$rc" -eq 0 ] && rc=1; }
   return "$rc"
 }
@@ -123,7 +132,7 @@ pass=0; fail=0
 copy_tree() { # fresh mutable copy of the files the proof reads
   rm -rf "$TMP/t"; mkdir -p "$TMP/t/.github/workflows" "$TMP/t/scripts"
   cp -R "$ROOT/.github/ci-paths" "$TMP/t/.github/"
-  for f in lane-gates.yml deploy-harnesses.yml pipefail-sigpipe-scan.yml; do cp "$ROOT/.github/workflows/$f" "$TMP/t/.github/workflows/"; done
+  for f in lane-gates.yml deploy-harnesses.yml pipefail-sigpipe-scan.yml elixir.yml; do cp "$ROOT/.github/workflows/$f" "$TMP/t/.github/workflows/"; done
   cp "$ROOT/scripts/ci-paths-match.sh" "$TMP/t/scripts/"
 }
 mutant() { # <label> <python statements over s (file text); file in sys.argv[1]> <file rel>
@@ -168,7 +177,18 @@ P=.github/workflows/pipefail-sigpipe-scan.yml
 mutant "the pipefail cron reporter is dropped" 'i = s.index("\n  # THE SCHEDULED RED'"'"'S READER."); s = s[:i] + "\n"' "$P"
 mutant "the cron reporter names another part" 's = s.replace("needs.scan.result == '"'"'failure'"'"') }}", "needs.offline-deploy-harnesses.result == '"'"'failure'"'"') }}", 1)' "$P"
 mutant "the cron reporter reads bare failure()" 's = s.replace("if: ${{ !cancelled() && github.ref == '"'"'refs/heads/main'"'"' && (needs.changes", "if: ${{ failure() && github.ref == '"'"'refs/heads/main'"'"' && (needs.changes", 1)' "$P"
+mutant "a CA06 post-fold step renamed" 's = s.replace("      - name: Upload the Studio screenshot\n", "      - name: Upload the Studio screenshots\n", 1)' "$H"
+mutant "a CA06 literal drifts (s5 gains another flag)" 's = s.replace("self-host-guide-timed.sh --ci --keep-stack\n", "self-host-guide-timed.sh --ci --keep-stack --no-timer\n", 1)' "$H"
 mutant "an empty host" 's = "name: lane-gates\non:\n  push:\njobs: {}\n"' "$H"
+
+E=.github/workflows/elixir.yml
+mutant "switch: flip the twin's if:" 's = s.replace("needs.path-escape.outputs.deferred == '"'"'true'"'"' }}", "needs.path-escape.outputs.deferred == '"'"'false'"'"' }}", 1)' "$E"
+mutant "switch: a ratchet step loses its guard" 's = s.replace(" && steps.switch.outputs.deferred != '"'"'true'"'"' }}", " }}", 1)' "$E"
+mutant "switch: defers on any value but true" 's = s.replace("\"${WAITS_FOR_RATCHET-}\" = \"false\"", "\"${WAITS_FOR_RATCHET-}\" != \"true\"", 1)' "$E"
+mutant "switch: a red ratchet skips the shards" 's = s.replace("    if: ${{ !cancelled() && needs.changes.outputs.test == '"'"'true'"'"' }}\n", "    if: needs.changes.outputs.test == '"'"'true'"'"'\n", 1)' "$E"
+mutant "switch: the gate accepts a skipped twin when deferred" 's = s.replace("G_TWIN=\"NEVER\" ;;", "G_TWIN=\"false\" ;;", 1)' "$E"
+mutant "switch: the gate accepts a twin that ran undeferred" 's = s.replace("if [ \"${O_DEFERRED:-}\" != \"true\" ] && [ \"${R_ESCAPE_TWIN:-}\" != \"skipped\" ]; then", "if false; then", 1)' "$E"
+mutant "switch: the gate is no longer always()" 's = s.replace("    name: Elixir gate\n    if: always()\n", "    name: Elixir gate\n    if: success()\n", 1)' "$E"
 
 # readers guard: a planted reader of a folded file must red; the clean twin must not.
 mkdir -p "$TMP/rg/scripts" && git -C "$TMP/rg" init -q
@@ -187,5 +207,5 @@ if readers_guard "$TMP/rg" >"$TMP/out" 2>&1; then echo "ok   [readers guard] the
 else echo "FAIL [readers guard] a comment-only mention went red"; fail=$((fail+1)); fi
 
 echo "fold-coverage-proof --selftest: $pass passed, $fail failed"
-[ "$pass" -ge 19 ] || { echo "FAIL: fewer than 19 arms ran — a selftest over nothing"; exit 1; }
+[ "$pass" -ge 26 ] || { echo "FAIL: fewer than 26 arms ran — a selftest over nothing"; exit 1; }
 [ "$fail" -eq 0 ]
