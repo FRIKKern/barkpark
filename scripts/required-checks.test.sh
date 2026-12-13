@@ -2897,6 +2897,11 @@ ACK_EX=(--expect-unrendered "Dispatch (changed-path sets)"
         # the generator's S7 list, so the frozen pair re-derives its row.
         # DERIVED, not remembered: required-checks-ack-derive.sh named it EXTRA.
         --expect-unrendered "Re-land advisory (already-landed overlap)"
+        # PR F (the advisory fold, lane-gates.yml): three jobs that did not
+        # exist at either frozen head, so the pair can never render them.
+        --expect-unrendered "Dispatch (lane-gate paths)"
+        --expect-unrendered "Doc: newer doc commit on main?"
+        --expect-unrendered "Fold coverage proof (lane-gates)"
         # ── 2026-12-12 (PENDING-spec-shell-harness): #36774 batched shell-harnesses.yml.
         # Its batch names, the one-job batch and the two skipped-shape names of
         # `harness`/`harness-batch` landed after the frozen pair, so the pair
@@ -5728,7 +5733,7 @@ fi
 # CLAUSE 11 — the doc-gates roster's own arithmetic. The page claimed 17 while
 # the workflow declared 19; the two the table omitted were
 # `Never-cancel-main concurrency ratchet` and `Nil-polarity fail-closed gate`.
-RC20_DG_YML="$REPO_ROOT/.github/workflows/doc-gates.yml"
+RC20_DG_YML="$REPO_ROOT/.github/workflows/lane-gates.yml"  # Doc's host since the fold (PR F)
 # The label token is a UNION, and both arms are load-bearing. cgsiw-s1 renamed
 # all 21 of these step names from `(blocking)` to `(fails this job)`, because
 # doc-gates publishes ONE context and that context is not required — the steps
@@ -5750,7 +5755,14 @@ RC20_DG_YML="$REPO_ROOT/.github/workflows/doc-gates.yml"
 # under `set -e` that KILLED this suite mid-section-20 with no summary and no
 # message when the rename landed. A guard that dies is strictly worse than one
 # that reds — the `-gt 0` test below is the decision, and it still reds on zero.
-RC20_DG_REAL="$({ grep -cE '^[[:space:]]*- name: .*(\(blocking\)|\(fails this job\))' "$RC20_DG_YML" || true; } | tr -d ' ')"
+#
+# JOB-SCOPED SINCE THE FOLD. The host is lane-gates.yml, which also carries the
+# weekly pipefail scan (job `scan`), whose five steps are labelled
+# `(fails this job)` too and are not on this roster. A whole-file count read 36
+# against the page's correct 31 — so the count reads the `doc-gates:` job alone,
+# the same window rc20_dg_yml_steps below names its steps from.
+RC20_DG_REAL="$(awk '/^  doc-gates:[[:space:]]*$/ { j = 1; next } j && /^  [A-Za-z0-9_-]+:[[:space:]]*$/ { j = 0 } j' "$RC20_DG_YML" \
+  | { grep -cE '^[[:space:]]*- name: .*(\(blocking\)|\(fails this job\))' || true; } | tr -d ' ')"
 rc20_roster_claim() { grep -oE '\*\*[0-9]+ steps labelled' "$1" | head -1 | grep -oE '[0-9]+' || true; }
 rc20_roster_rows() {
   awk '/^\|[[:space:]]*#[[:space:]]*\|[[:space:]]*Step[[:space:]]*\|/ { t = 1; next }
@@ -5775,8 +5787,11 @@ RC20_DG_ROWS="$(rc20_roster_rows "$MERGE_GATES_DOC")"
 # declared step when the row's alphanumerics-only key is a SUBSEQUENCE of the
 # step's. That is loose enough to survive the page's shortenings and tight
 # enough that a step no row mentions has nothing to match against.
-rc20_dg_yml_steps() { # <doc-gates.yml> -> declared step names, workflow order
-  sed -nE 's/^[[:space:]]*- name:[[:space:]]*(.*)[[:space:]]\((blocking|fails this job)\)[[:space:]]*$/\1/p' "$1"
+rc20_dg_yml_steps() { # <lane-gates.yml> -> the doc-gates job's declared step names, workflow order
+  # Only the `doc-gates:` job: the host (PR F) also carries the pipefail scan,
+  # whose steps say "(blocking)" too and are not on this page's roster.
+  awk '/^  doc-gates:[[:space:]]*$/ { j = 1; next } j && /^  [A-Za-z0-9_-]+:[[:space:]]*$/ { j = 0 } j' "$1" \
+    | sed -nE 's/^[[:space:]]*- name:[[:space:]]*(.*)[[:space:]]\((blocking|fails this job)\)[[:space:]]*$/\1/p'
 }
 rc20_dg_doc_steps() { # <merge-gates.md> -> the roster table's Step column, table order
   awk -F'|' '/^\|[[:space:]]*#[[:space:]]*\|[[:space:]]*Step[[:space:]]*\|/ { t = 1; next }
@@ -5814,7 +5829,7 @@ rc20_dg_unreconciled() {
 if [ "$RC20_DG_REAL" -gt 0 ] && [ "$RC20_DG_CLAIM" = "$RC20_DG_REAL" ] && [ "$RC20_DG_ROWS" = "$RC20_DG_REAL" ]; then
   ok "the doc-gates roster counts what the workflow declares: $RC20_DG_REAL \`(blocking)\` steps, $RC20_DG_CLAIM claimed in prose, $RC20_DG_ROWS rows in the table"
 else
-  bad "the doc-gates roster miscounts: doc-gates.yml declares $RC20_DG_REAL \`(blocking)\` steps, the page claims $RC20_DG_CLAIM and tables $RC20_DG_ROWS"
+  bad "the doc-gates roster miscounts: lane-gates.yml's doc-gates job declares $RC20_DG_REAL \`(blocking)\` steps, the page claims $RC20_DG_CLAIM and tables $RC20_DG_ROWS"
   rc20_dg_unreconciled \
     <(rc20_dg_doc_steps "$MERGE_GATES_DOC") \
     <(rc20_dg_yml_steps "$RC20_DG_YML") >&2
@@ -5825,9 +5840,10 @@ fi
 # to name it in the workflow's own words. Fixtures, not the live pair, so this
 # clause says the same thing whether or not main's page is currently in sync.
 RC20_DG_ARM_DIR="$(mktemp -d)"
-RC20_DG_ARM_YML="$RC20_DG_ARM_DIR/doc-gates.yml"
-cp "$RC20_DG_YML" "$RC20_DG_ARM_YML"
-printf '      - name: Planted roster arm step (fails this job)\n' >> "$RC20_DG_ARM_YML"
+RC20_DG_ARM_YML="$RC20_DG_ARM_DIR/lane-gates.yml"
+# Planted as the doc-gates job's first step (the host has jobs after it).
+awk '{ print } /^  doc-gates:[[:space:]]*$/ { j = 1 } j && /^    steps:[[:space:]]*$/ { print "      - name: Planted roster arm step (fails this job)"; j = 0 }' \
+  "$RC20_DG_YML" > "$RC20_DG_ARM_YML"
 RC20_DG_ARM_OUT="$(rc20_dg_unreconciled \
   <(rc20_dg_doc_steps "$MERGE_GATES_DOC") \
   <(rc20_dg_yml_steps "$RC20_DG_ARM_YML") 2>/dev/null || true)"
@@ -5884,9 +5900,9 @@ rm -rf "$RC20_DG_ARM_DIR"
 # CLAUSE 12 — and that arithmetic is able to fail: the canary's 17 is reported
 # against the same derived 19.
 if [ "$(rc20_roster_claim "$RC20_CANARY")" != "$RC20_DG_REAL" ]; then
-  ok "…and the pre-fix \"17 steps labelled \`(blocking)\`\" does NOT match the $RC20_DG_REAL derived from doc-gates.yml — the count is derived by running, not transcribed"
+  ok "…and the pre-fix \"17 steps labelled \`(blocking)\`\" does NOT match the $RC20_DG_REAL derived from lane-gates.yml's doc-gates job — the count is derived by running, not transcribed"
 else
-  bad "the canary's 17 matched the derived count — the derivation is not reading doc-gates.yml"
+  bad "the canary's 17 matched the derived count — the derivation is not reading lane-gates.yml's doc-gates job"
 fi
 
 
@@ -7307,8 +7323,13 @@ if [ "$(grep -c '^  "Security gate"$' "$RC24_GEN_ARITY" || true)" = "0" ]; then
 else
   bad "the arity mutation did not apply — the entry survived, so the clause below is vacuous"
 fi
-if grep -q '^ARITY	5	6$' <<<"$(s7_report "$RC24_GEN_ARITY" "$SPEC" genarity)"; then
-  ok "…and the check REDS on the unpaired lists before it compares a single reason"
+# The expected ARITY line is DERIVED from the clean read above, never typed: one
+# name fewer than the generator carries, against the reasons it still carries.
+# A typed `5 6` went stale the day a seventh S7 name landed and redded a correct
+# tree; this pair moves with the arrays and still reds a check that stays silent.
+RC24_ARITY_WANT="$(printf 'ARITY\t%s\t%s' "$((RC24_NAMES - 1))" "$RC24_REASONS")"
+if grep -qxF "$RC24_ARITY_WANT" <<<"$(s7_report "$RC24_GEN_ARITY" "$SPEC" genarity)"; then
+  ok "…and the check REDS on the unpaired lists before it compares a single reason ($(tr '\t' ' ' <<<"$RC24_ARITY_WANT"), derived from the clean read's $RC24_NAMES/$RC24_REASONS)"
 else
   bad "the S7 name and reason arrays can fall out of step without a red — every pairing below the gap would be silently wrong"
 fi
