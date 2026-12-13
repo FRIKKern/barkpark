@@ -9,30 +9,26 @@
 // THE DOUBLE-QUOTE HOLE — masking is only sound for spans sh cannot expand
 // ─────────────────────────────────────────────────────────────────────────────
 //
-// `maskQuotedSpans` blanked double-quoted spans IDENTICALLY to single-quoted
-// ones. For single quotes that is correct — a single-quoted span is inert in
-// every POSIX shell. For double quotes it is FALSE, and the falsehood was an
-// arbitrary-execution primitive on the census's own supposedly fail-closed path:
+// `maskQuotedSpans` blanks quoted spans. For single quotes that is sound — a
+// single-quoted span is inert in every POSIX shell. For double quotes it is
+// not:
 //
 //     grep -n "$(id > /tmp/DQ_MARK)" .
 //
-// went through `censusOne` returning screened:true AND executed:true, and wrote
-// /tmp/DQ_MARK carrying live `id` output. Every layer below saw `grep -n QQQQ .`
-// — an ordinary read. sh saw a command substitution and ran it.
+// masks to `grep -n QQQQ .`, an ordinary read, while sh sees a command
+// substitution and runs it.
 //
-// The fix is NOT to refuse quoting. `grep -n "func handle" x.go` is the single
+// The answer is NOT to refuse quoting. `grep -n "func handle" x.go` is the single
 // most ordinary read shape there is, and blanket-refusing double quotes would
 // cost most of the census's reach to close a hole with three characters in it.
-// The fix is to scan double-quoted spans for the constructs sh EXPANDS there —
+// Instead, double-quoted spans are scanned for the constructs sh EXPANDS there —
 // `$(…)` and backticks — and refuse only those. Single-quoted `$( )` stays
 // ADMITTED, because it genuinely cannot run.
 //
 // BOUND, stated honestly: this refuses EXECUTION inside double quotes, not
-// EXPANSION. `"$HOME"` and `"${X}"` are still admitted, exactly as bare `$HOME`
-// is admitted outside quotes today — `metacharacterReason` has never caught a
-// plain parameter expansion either. A variable expands to DATA; a substitution
-// expands to the OUTPUT OF A COMMAND THAT RAN. Only the second is this layer's
-// business, and the asymmetry is deliberate rather than an oversight.
+// EXPANSION. A variable expands to DATA; a substitution expands to the OUTPUT
+// OF A COMMAND THAT RAN. Only the second is this layer's business, and the
+// asymmetry is deliberate.
 
 /** @returns {string|null} why a double-quoted span would execute, or null */
 export function doubleQuoteExpansionReason(command) {
@@ -79,8 +75,8 @@ export function doubleQuoteExpansionReason(command) {
 //
 //     grep x $'\'' ; touch /tmp/MARK ; echo \'
 //
-// every layer below saw one quoted argument while sh saw two commands in the
-// clear. And an unquoted `#` starts a COMMENT, which sh ends at the newline:
+// the mask sees one quoted argument while sh sees two commands in the clear.
+// And an unquoted `#` starts a COMMENT, which sh ends at the newline:
 //
 //     grep -n x f #'<newline>touch /tmp/MARK<newline>#'
 //
@@ -123,7 +119,7 @@ export function quotingHazardReason(command) {
 
 // GNU getopt_long and git's parse-options both accept ANY UNAMBIGUOUS PREFIX of
 // a long option: `sort --compress-prog=sh`, `ag --pag=sh` and `git grep
-// --open=sh` all run `sh`. Comparing names exactly let every abbreviation past.
+// --open=sh` all run `sh`, so flag names are compared by prefix, not exactly.
 /** @returns {string|null} the dangerous long flag `token` abbreviates, or null */
 export function abbreviatedLongFlag(token, flags) {
   const name = String(token ?? "").split("=")[0];
@@ -360,7 +356,7 @@ export function envValueShapeReason(name, value) {
 /**
  * npm/pnpm: every option must be on a short READ list — an option the screen
  * does not know may take the next word as its value and swallow the real verb
- * (`npm --editor ls install pkg` ran an install). Unknown means refused.
+ * (`npm --editor ls install pkg` runs an install). Unknown means refused.
  */
 const NPM_OPTIONS = {
   npm: { long: ["--json", "--all", "--depth", "--long", "--parseable", "--global", "--omit", "--include", "--no-color", "--version"], short: "aglpv" },
@@ -417,9 +413,9 @@ export function leadingArgReason(head, argv) {
 // THE FAIL-CLOSED PRE-FILTER — runs before any parse, and evaluates nothing
 // ─────────────────────────────────────────────────────────────────────────────
 //
-// Four review rounds each found a high by teaching the screen one more way a
-// shell string can mean something else. So these shapes are refused outright,
-// without asking what they would expand to: a `$` or backtick outside single
+// Every shell shape the screen has to model is one more way a string can mean
+// something else. So these shapes are refused outright, without asking what
+// they would expand to: a `$` or backtick outside single
 // quotes, a backslash escape, `<(`/`>(`, a quote that opens or closes
 // mid-word, an environment prefix, a glob in the command position, and the
 // builtins and wrappers that run another command. The tokenizer behind this
