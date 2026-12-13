@@ -424,6 +424,7 @@ fold_tree fold-two-crons deploy-harnesses.yml "20 3 * * *|41 5 * * 1"
 run_case per-part-two-crons-refuse fold-two-crons 2 "CANNOT MEASURE PER PART  deploy-harnesses.yml"
 fold_tree fold-one-cron deploy-harnesses.yml "20 3 * * *"
 run_case per-part-one-cron-is-read fold-one-cron 0 "per part        deploy-harnesses.yml: one part, 1 cron"
+
 # ── 19. A JOB THE TREE NO LONGER HAS IS JUDGED BY THE FILE THAT RAN IT ──────
 # stale-verdict-watch.yml, 2026-12-12 (#36526): the newest scheduled success
 # skipped "Stale verdict harness", gated pull_request-only in the file that ran,
