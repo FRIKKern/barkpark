@@ -8,9 +8,12 @@
 #   /etc/barkpark/agent.token         (0600) — the per-instance report bearer,
 #                                        minted at claim time, stored hashed
 #                                        server-side
-#   /etc/barkpark/agent.health.token  (0600) — the HEALTH-GATE bearer the agent
+#   /etc/barkpark/agent.health.token  (0600) — the HEALTH-ONLY bearer the agent
 #                                        presents to this box's own
-#                                        GET /v1/instance/request-stats
+#                                        GET /v1/instance/request-stats and
+#                                        /v1/instance/site-deploy; minted on
+#                                        the box by `api/start.sh
+#                                        agent-health-token` (gh-36474)
 #   /etc/barkpark/agent.env             — BARKPARK_CONTROL_URL + BARKPARK_HEALTH_URL
 # The URLs live in agent.env (EnvironmentFile) — NOT baked into ExecStart — so
 # deploy/instance-deploy.sh can re-install this SAME committed unit on every

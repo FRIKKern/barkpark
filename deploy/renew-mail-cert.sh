@@ -16,6 +16,7 @@ set -euo pipefail
 : "${CP_HOST:?CP_HOST is required}"
 SSH_KEY="${DEPLOY_SSH_KEY_FILE:-$HOME/.ssh/id_rsa}"
 DOMAIN="mail.barkpark.cloud"
+KNOWN_HOSTS="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/known_hosts"
 
 log() { echo "[renew-mail-cert $(date -u +%H:%M:%S)] $*"; }
 
@@ -46,15 +47,14 @@ until "$ACME" --issue --dns dns_hetznercloud -d "$DOMAIN" --server letsencrypt -
 done
 
 CERT_DIR="$HOME/.acme.sh/${DOMAIN}_ecc"
-SSH="ssh -i $SSH_KEY -o StrictHostKeyChecking=accept-new -o UserKnownHostsFile=/tmp/known"
-SCP="scp -i $SSH_KEY -o StrictHostKeyChecking=accept-new -o UserKnownHostsFile=/tmp/known"
+ssh_options=(-i "$SSH_KEY" -o StrictHostKeyChecking=yes -o "UserKnownHostsFile=\"$KNOWN_HOSTS\"")
 
 log "shipping cert to ${CP_HOST}"
-$SSH "root@${CP_HOST}" 'mkdir -p /root/tls-renew-tmp'
-$SCP "$CERT_DIR/fullchain.cer" "$CERT_DIR/${DOMAIN}.key" "root@${CP_HOST}:/root/tls-renew-tmp/"
+ssh "${ssh_options[@]}" "root@${CP_HOST}" 'mkdir -p /root/tls-renew-tmp'
+scp "${ssh_options[@]}" "$CERT_DIR/fullchain.cer" "$CERT_DIR/${DOMAIN}.key" "root@${CP_HOST}:/root/tls-renew-tmp/"
 
 log "seeding cloud_postfix_tls volume + reloading postfix"
-$SSH "root@${CP_HOST}" "
+ssh "${ssh_options[@]}" "root@${CP_HOST}" "
   set -e
   docker run --rm -v cloud_postfix_tls:/tls -v /root/tls-renew-tmp:/seed alpine sh -c '
     cp /seed/fullchain.cer /tls/fullchain.pem

@@ -111,10 +111,6 @@
       "owner": "api",
       "why_off_pr": "runs the ELEVEN tags test_helper.exs excludes from every PR and main push; putting that cost on each PR is the reason they are excluded in the first place."
     },
-    "engine-release.yml": {
-      "owner": "cli",
-      "why_off_pr": "builds the engine folder for three platforms and boots each with @barkpark/engine; three runners and a full release build per push are too heavy for a PR head, and it reads the release a merge produced."
-    },
     "landed-mark.yml": {
       "owner": "gates",
       "why_off_pr": "records that a PR LANDED -- the event it reports does not exist until the merge commit does."
@@ -162,6 +158,10 @@
     "seal-reading.yml": {
       "owner": "gates",
       "why_off_pr": "seals a reading over landed history; nothing is sealed until the commit is on main."
+    },
+    "stale-verdict-watch.yml": {
+      "owner": "gates",
+      "why_off_pr": "reads the whole open-PR population for CONFLICTING pull requests that still show a green required verdict, and ages them against a 6 h bound -- staleness is a property of time and of main moving, which no diff changes and no PR head can reproduce. Its PR-side harness arm came off in gh-36530; the mutation proofs run first in every scheduled read."
     },
     "twoslash.yml": {
       "owner": "studio",

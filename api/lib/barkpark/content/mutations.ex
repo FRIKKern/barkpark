@@ -75,6 +75,7 @@ defmodule Barkpark.Content.Mutations do
     DraftId,
     Envelope,
     Lifecycle,
+    LiveEdit,
     MutateDoorFences,
     PatchPath,
     ReferenceIntegrity,
@@ -85,6 +86,7 @@ defmodule Barkpark.Content.Mutations do
   }
 
   alias Barkpark.Content.Writer.CreateDestination
+  alias Barkpark.Content.Mutations.DeadlockRetry
 
   @direct_publish_refused_types ["paper" | Writer.system_types()]
 
@@ -144,8 +146,13 @@ defmodule Barkpark.Content.Mutations do
             # re-expanded its named types. The process memo covers every read
             # in the batch and is emptied when the batch returns; a schema
             # write inside the batch resets it.
+            # A batch Postgres aborted with 40P01 runs again (DeadlockRetry).
             WriteScope.with_process_memo(fn ->
-              apply_with_stale_retry(mutations, dataset, opts)
+              DeadlockRetry.run(
+                dataset,
+                opts,
+                &apply_with_stale_retry(mutations, dataset, opts, &1)
+              )
             end)
           end)
 
@@ -178,9 +185,7 @@ defmodule Barkpark.Content.Mutations do
       "Re-read the ids you sent before resending the identical batch."
   end
 
-  defp apply_with_stale_retry(mutations, dataset, opts) do
-    warnings = Barkpark.Content.Warnings.snapshot()
-
+  defp apply_with_stale_retry(mutations, dataset, opts, warnings) do
     try do
       mutations
       |> do_apply_mutations(dataset, opts)
@@ -202,41 +207,8 @@ defmodule Barkpark.Content.Mutations do
         rescue
           Ecto.StaleEntryError -> {:error, :rev_mismatch}
         end
-
-      # task-bb3d759d9354bae9 — Postgres broke a lock cycle with a concurrent
-      # writer (40P01) or refused a serialization (40001) and rolled the batch
-      # back. Nothing was written and nothing was refused on its merits, so the
-      # batch runs once more, as for a stale row; a second loss answers the typed
-      # `rev_mismatch` (409) instead of 500 "unknown error (Postgrex.Error)".
-      e in Postgrex.Error ->
-        if lost_to_concurrent_writer?(e) do
-          require Logger
-
-          Logger.warning(
-            "[Mutations] #{e.postgres.code} under a concurrent writer; retrying the batch once"
-          )
-
-          Barkpark.Content.Warnings.restore(warnings)
-          Process.sleep(5 + :rand.uniform(20))
-
-          try do
-            do_apply_mutations(mutations, dataset, opts)
-          rescue
-            e in Postgrex.Error ->
-              if lost_to_concurrent_writer?(e),
-                do: {:error, :rev_mismatch},
-                else: reraise(e, __STACKTRACE__)
-          end
-        else
-          reraise(e, __STACKTRACE__)
-        end
     end
   end
-
-  defp lost_to_concurrent_writer?(%Postgrex.Error{postgres: %{code: code}}),
-    do: code in [:deadlock_detected, :serialization_failure]
-
-  defp lost_to_concurrent_writer?(_), do: false
 
   # task-128cda41162676e3 — a patch on a published document with no draft forks
   # `drafts.<id>` without the block-ops lock, so a field or block op that forked
@@ -482,7 +454,7 @@ defmodule Barkpark.Content.Mutations do
   defp apply_each(chunk, dataset, opts, caller, cache) do
     Enum.map_reduce(chunk, cache, fn {m, index}, cache ->
       case m
-           |> with_exact_id(dataset, opts, fn m ->
+           |> with_exact_id(dataset, opts, fn m, opts ->
              apply_one(m, dataset, publish_opts(m, opts, cache))
            end)
            |> if_exists(m) do
@@ -549,15 +521,26 @@ defmodule Barkpark.Content.Mutations do
   # delete (the create family, patch), the answer is a 409 naming the twin:
   # no write here destroys a draft the client did not name. `drafts.<id>` ids
   # and the `/v1` route (no `exact_ids`) are untouched.
+  #
+  # A live-edit type (`Content.LiveEdit`, gh-27014) takes these doors on every
+  # route: its create family and patch are rewritten to the published id first.
   defp with_exact_id(m, dataset, opts, apply) do
+    case LiveEdit.for_mutation(m, dataset, opts) do
+      {:live, m} -> exact(m, dataset, Keyword.put(opts, :exact_ids, true), apply)
+      :not_live -> exact(m, dataset, opts, apply)
+      {:error, _} = error -> error
+    end
+  end
+
+  defp exact(m, dataset, opts, apply) do
     if Keyword.get(opts, :exact_ids, false) do
       case exact_id(m, dataset, opts) do
-        {:ok, m} -> apply.(m)
+        {:ok, m} -> apply.(m, opts)
         :skip -> :skip
         {:error, _} = error -> error
       end
     else
-      apply.(m)
+      apply.(m, opts)
     end
   end
 
@@ -1083,7 +1066,9 @@ defmodule Barkpark.Content.Mutations do
         # nothing on that path lands a patch for it.
         # The one other no-op: the same request's `createIfNotExists` found the
         # document already published (task-a093bebe46ea3dbb).
-        if published_first_patch?(DraftId.published_id(id), type) or after_noop_create? do
+        # A live-edit type has no drafts: its writes are already published.
+        if published_first_patch?(DraftId.published_id(id), type) or after_noop_create? or
+             LiveEdit.live_edit?(type, dataset, opts) do
           case Content.get_document(DraftId.published_id(id), type, dataset, opts) do
             {:ok, doc} -> {:ok, doc, "noop"}
             _ -> err

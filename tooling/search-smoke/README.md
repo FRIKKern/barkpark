@@ -71,6 +71,12 @@ of a graph that is dead at *every* width, so a phone-only assertion would ship
 green over a completely broken landing. `PHONE` therefore fails in both
 directions, and `--self-test` demonstrates both reds.
 
+Both arms count `[data-bp-graph-mount]`, the marker both flagship editions put
+on the graph's canvas host. They do not count `#bp-graph-slot`, which only the
+Astro edition has. The deployed demo is the Next edition, and a beat keyed on
+the slot reported a mounted graph as missing every night (#36524). The
+`/next/` self-test fixture has no slot and must stay all PASS.
+
 The phone arm also waits the **full** settle cap before reading, because "zero
 requests" passes trivially if you look too early — and the desktop arm proves
 that cap is long enough by producing its own request inside it.

@@ -313,8 +313,18 @@ section "6. breakglass-watch.yml — the shape that makes the RUN fail"
 grep -qE '^\s+- cron:' "$WF" && ok "6.1 schedule: cron present (a LEVEL trigger, not branch_protection_rule's edge)" \
   || bad "6.1 no cron schedule"
 grep -q '^  workflow_dispatch:' "$WF" && ok "6.2 workflow_dispatch present (the manual re-arm)" || bad "6.2 no workflow_dispatch"
-awk '/^  push:/{p=1} p && /branches: \[main\]/{found=1} END{exit !found}' "$WF" \
-  && ok "6.3 push: branches [main] present" || bad "6.3 no push-to-main trigger"
+# THERE MUST BE NO push: TRIGGER (gh-36552). The glass is a level in branch
+# protection, not a property of a commit; a push run painted the pushed sha
+# with a verdict about protection. scripts/cron-overdue-probe.sh names this file
+# as the guard (`push-refused:scripts/breakglass.test.sh`) and dispatches the
+# watch when its newest run is past the 90-minute bound, so cron is still not
+# its only way to fire.
+if grep -qE '^  push[[:space:]]*:' "$WF"; then
+  bad "6.3 a push: trigger is back — the watch would paint every main push with a verdict about branch protection"
+else ok "6.3 no push: trigger (the cron-overdue-probe rescue is the fallback)"; fi
+grep -q 'bash scripts/file-ci-failure-issue.sh' "$WF" \
+  && ok "6.3b the red reaches a human through file-ci-failure-issue.sh (no push arm, so main-red-owner does not read it)" \
+  || bad "6.3b no file-ci-failure-issue.sh step: with no push arm, nothing reads this watch's red"
 awk '/^  pull_request:/{p=1} p && /^    paths:/{found=1} END{exit !found}' "$WF" \
   && ok "6.4 pull_request is paths-filtered (S4-excluded by construction)" || bad "6.4 pull_request is not paths-filtered"
 if ! grep -qE '^\s*continue-on-error:' "$WF"; then

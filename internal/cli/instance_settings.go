@@ -26,6 +26,7 @@ const (
 	instanceDocDatabase    = "docs/setup/SELF-HOST-OPERATIONS.md#moving-an-instance"
 	instanceDocContainer   = "docs/setup/SELF-HOST.md"
 	instanceDocOIDCSecret  = "docs/setup/SELF-HOST-UPDATES.md#rotate-the-oidc-client-secret"
+	instanceDocOperator    = "docs/setup/SELF-HOST.md#operator-access"
 )
 
 const (
@@ -70,7 +71,6 @@ var instanceRecommendedSettings = []instanceRecommended{
 	{name: "BARKPARK_PLUGINS", value: "media"},
 	{name: "BARKPARK_TMUX_CONSOLE", value: "off"},
 	{name: "BARKPARK_CAPABILITIES_OFF", value: "studio_chat,cycle_fleet,epic_fleet", list: true},
-	{name: "BARKPARK_OPERATOR_EMAILS", hint: "<operator emails, comma-separated>"},
 	{name: "BARKPARK_OPERATOR_FAIL_CLOSED", value: "1"},
 	{name: "BARKPARK_SIGN_IN_POLICY_ALL_ROUTES", value: "1"},
 	{name: "BARKPARK_CLOUD_HANDOFF", value: "off"},
@@ -83,7 +83,7 @@ var instanceRecommendedSettings = []instanceRecommended{
 // instanceInitValues are the operator's values init can write in place of a
 // placeholder. An empty field keeps the placeholder.
 type instanceInitValues struct {
-	target, host, studioOrigin, ownerEmail, operatorEmails, breakglassEmail string
+	target, host, studioOrigin, ownerEmail, breakglassEmail string
 }
 
 // value returns the operator's value for a recommended setting, or "".
@@ -104,8 +104,6 @@ func (v instanceInitValues) value(name string) string {
 			origins += "," + v.studioOrigin
 		}
 		return origins
-	case "BARKPARK_OPERATOR_EMAILS":
-		return v.operatorEmails
 	case "BARKPARK_MEDIA_DIR":
 		// The mount path deploy/azure/main.bicep uses. The template sets it.
 		return instanceContainerAppsMediaDir

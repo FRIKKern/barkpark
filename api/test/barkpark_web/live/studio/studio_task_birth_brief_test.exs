@@ -13,6 +13,9 @@ defmodule BarkparkWeb.Studio.StudioTaskBirthBriefTest do
   """
   use BarkparkWeb.ConnCase, async: false
 
+  # Plugins-off: the tasks plugin owns the task schema and its publish brief fence
+  @moduletag :requires_plugins
+
   import Phoenix.LiveViewTest
 
   alias Barkpark.Content

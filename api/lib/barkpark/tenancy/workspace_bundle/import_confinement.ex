@@ -21,10 +21,17 @@ defmodule Barkpark.Tenancy.WorkspaceBundle.ImportConfinement do
     * Every row stays in the bundle's workspace (`ImportConfinement.Rows`):
       no member row names an organization, and a `webhooks` row carries no
       audit subscription.
-    * User-bound rows (a user-owned token, its sessions, a user seat) travel
-      only for a user already seated in the existing target, read from the
-      database before the import. The rest are withheld, and the receipt,
-      the log line and the audit row list them: rows per table and user ids.
+    * Credentials (`@credential_tables`: `api_tokens`, `token_sessions`)
+      never travel (#36451 R5). The uploader picks every value in a bundle,
+      so a token row is a token whose secret they know, and a session row
+      replays a raw token's ciphertext. A bundle carrying any such row is
+      refused whole (422 `invalid_bundle`) before anything is written; the
+      message names the member and says to re-export, since a current export
+      leaves them out. People mint new tokens after a move.
+    * A user seat travels only for a user already seated in the existing
+      target, read from the database before the import. The rest are
+      withheld, and the receipt, the log line and the audit row list them:
+      rows per table and user ids.
 
   ## Observe first (`mode/0`)
 
@@ -54,6 +61,9 @@ defmodule Barkpark.Tenancy.WorkspaceBundle.ImportConfinement do
 
   @observe_tables ~w(access_grants api_tokens secrets secrets_audit token_sessions workspace_invitations workspace_memberships)
 
+  # Rows that authenticate. A confined import refuses them in every mode.
+  @credential_tables ~w(api_tokens token_sessions)
+
   # Columns an operator (or the instance) sets, never the tenant.
   @operator_columns ~w(organization_id quota suspended suspended_reason suspended_at expires_at tier archived_at)
 
@@ -65,6 +75,9 @@ defmodule Barkpark.Tenancy.WorkspaceBundle.ImportConfinement do
 
   @doc "Tables `:enforce` withholds from a confined import."
   def observe_tables, do: @observe_tables
+
+  @doc "Tables a confined import refuses, and a tenant export leaves out."
+  def credential_tables, do: @credential_tables
 
   @doc "Workspace-row columns a confined import never takes from the bundle."
   def operator_columns, do: @operator_columns
@@ -102,6 +115,7 @@ defmodule Barkpark.Tenancy.WorkspaceBundle.ImportConfinement do
   end
 
   def begin!(%{confine: true, grant: grant}, manifest, dumps, mode) do
+    refuse_credentials!(manifest, dumps)
     lock_grantee(grant)
     enforce? = mode() == :enforce
     ws_id = Rows.ws_id!(manifest)
@@ -125,6 +139,27 @@ defmodule Barkpark.Tenancy.WorkspaceBundle.ImportConfinement do
 
     Map.put(state, :staged_seats, stage_seats!(manifest, dumps, mode, state))
   end
+
+  # Any credential member with a row, by its claimed count or by its bytes.
+  # The message is fixed: it names the member, never a value.
+  defp refuse_credentials!(manifest, dumps) do
+    for %{"name" => table} = entry <- manifest["tables"] || [],
+        table in @credential_tables,
+        entry["row_count"] != 0 or carries_bytes?(Map.get(dumps, table, "")) do
+      Rows.refuse!(
+        table,
+        "carries credentials, which only a listed instance operator's restore may bring. " <>
+          "Re-export the workspace (a current export leaves them out) and mint new tokens after the move"
+      )
+    end
+
+    :ok
+  end
+
+  # `path` is the engine's own extraction path (Archive.unpack_to_dir/2).
+  # sobelow_skip ["Traversal.FileModule"]
+  defp carries_bytes?({:file, path}), do: match?({:ok, %{size: n}} when n > 0, File.stat(path))
+  defp carries_bytes?(dump), do: is_binary(dump) and dump != ""
 
   defp stage_seats!(manifest, dumps, mode, state) do
     case Enum.filter(manifest["tables"], &(&1["name"] == "workspace_memberships")) do
@@ -185,6 +220,18 @@ defmodule Barkpark.Tenancy.WorkspaceBundle.ImportConfinement do
     result
   end
 
+  def import!({:unconfined, _, _}, %{"name" => "api_tokens"} = entry, dumps, mode, _) do
+    dump = Map.get(dumps, "api_tokens", "")
+
+    result =
+      if entry["row_count"] == 0,
+        do: {0, []},
+        else: {Rows.restore_tokens!(entry, dump, mode), []}
+
+    release!(dump)
+    result
+  end
+
   def import!({:unconfined, _, _}, entry, dumps, mode, import_member),
     do: import!(nil, entry, dumps, mode, import_member)
 
@@ -194,6 +241,11 @@ defmodule Barkpark.Tenancy.WorkspaceBundle.ImportConfinement do
     cond do
       is_nil(state) ->
         {import_member.(entry, dump, mode), []}
+
+      # begin!/4 refused any credential row; a member that claimed none
+      # still writes nothing.
+      table in @credential_tables ->
+        {release!(dump), []}
 
       state.enforce? and table in @observe_tables ->
         {release!(dump), []}

@@ -97,7 +97,8 @@ defmodule BarkparkWeb.Plugs.OptionalToken do
           else
             case BoundDataset.resolve(conn, token) do
               {:ok, conn} ->
-                assign(conn, :api_token, token)
+                # A `tasks` token writes only the task verbs (gh-36514).
+                conn |> assign(:api_token, token) |> BarkparkWeb.Plugs.TasksScope.clamp()
 
               {:error, :forbidden_dataset} ->
                 RequireToken.deny(conn, {:error, :forbidden_dataset})

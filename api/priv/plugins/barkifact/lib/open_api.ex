@@ -16,6 +16,12 @@ defmodule Barkpark.Plugins.Barkifact.OpenApi do
   def spec do
     %{
       operations: %{
+        "barkifact.read-revision" =>
+          operation("200", %{"oneOf" => [ref("TextFile"), ref("BinaryFile")]}, errors: ["503"])
+          |> put_in(
+            ["responses", "404", "description"],
+            "Document, revision or file unavailable."
+          ),
         "barkifact.publish" =>
           operation("201", ref("Receipt"), errors: ~w(400 402 409 413 422 503))
           |> put_in(["responses", "200"], response("Published a new revision.", ref("Receipt")))
@@ -86,6 +92,10 @@ defmodule Barkpark.Plugins.Barkifact.OpenApi do
       |> Map.put("capabilities", %{"anyOf" => [ref("CapabilitiesInput"), %{"type" => "null"}]})
       |> Map.put("contract", %{"anyOf" => [ref("ContractInput"), %{"type" => "null"}]})
       |> Map.put("title", @string)
+      |> Map.put("replaceFiles", %{
+        "type" => "boolean",
+        "description" => "true keeps only the files sent; the default keeps omitted files."
+      })
       |> Map.put(
         "entry",
         Map.put(

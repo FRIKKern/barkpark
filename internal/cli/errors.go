@@ -373,6 +373,10 @@ var codeExit = map[string]int{
 	// enrolled, so it takes no new code. Revoke it and register it again.
 	"already_enrolled": exitConflict,
 
+	// 410, app_pairing_controller.ex collect: the pairing expired, locked or
+	// was already collected. Gone, like share_expired: start a new pairing.
+	"pairing_expired": exitNotFound,
+
 	// 422, ChatSendFailure: the turn names attachments and the session's
 	// registered host does not advertise their type. Permanent until the host
 	// binary is updated, so a validation exit, never a retry.
@@ -381,6 +385,11 @@ var codeExit = map[string]int{
 	// 403, Auth.rotate_token/3 (owner ruling #7): a user-owned token is rotated
 	// only by its owner; a workspace admin revokes it instead.
 	"owner_only": exitAuth,
+
+	// 403, tasks_controller/override_gate.ex (gh-36513): a task override
+	// (holder/criteria/ack/close_reason/criteria_unstated/execution_policy
+	// override, or stamp --merge-gated) sent by a token without "admin".
+	"override_requires_admin": exitAuth,
 
 	// 422, auth_controller.ex create_token (owner ruling #7): the caller sits in
 	// several workspaces and must name the PAT's workspace.
@@ -1719,7 +1728,7 @@ func (e apiError) errorMessage() string {
 }
 
 // operatorHint is the remedy for a 403 that required platform operator access.
-const operatorHint = "this route needs platform operator access. Add the token's id to BARKPARK_OPERATOR_TOKEN_IDS, or its owner's email to BARKPARK_OPERATOR_EMAILS, then restart the server. `bp token ls` lists token ids. A token with no owner user, such as the one deploy.sh prints, can only be granted by its id"
+const operatorHint = "this route needs platform operator access. Add the token's id to BARKPARK_OPERATOR_TOKEN_IDS, then restart the server. `bp token ls` lists token ids"
 
 // applyOperatorRefusal rewrites a `required: platform_operator` 403 so it says
 // what was required. Servers before this fix sent the generic forbidden message

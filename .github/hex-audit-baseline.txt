@@ -49,3 +49,6 @@
 # phoenix_pubsub 2.4.0, which those need); cloud/mix.lock to bandit 1.14.1 and ecto 3.14.3.
 # Each is the lowest release its advisory names as fixed. cowlib 2.22.0 also fixes the
 # cowlib id api/mix.exs ignored, so that exception is gone. Neither lock carries a record.
+# API 2026-12-10: api/mix.lock moved to phoenix 1.8.18 (EEF-CVE-2026-121807, HIGH) and
+# phoenix_live_view 1.1.35 (EEF-CVE-2026-144442, MEDIUM), the lowest fixed releases. No other
+# lock entry moved. cloud/ locks neither. Neither lock carries a record.

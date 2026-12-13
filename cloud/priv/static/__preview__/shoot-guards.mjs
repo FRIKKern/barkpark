@@ -114,8 +114,8 @@ const cutBlock = (text, startAnchor, endAnchor, replacement, what) => {
 };
 
 // ── the sandbox ──────────────────────────────────────────────────────────────
-// The sandbox copies shoot.sh and its Chrome supervisor and links the preview
-// server, scenarios, and assets back to the repository.
+// The sandbox copies shoot.sh, its Chrome supervisor and the no-browser guard,
+// and links the preview server, scenarios, and assets back to the repository.
 // Node resolves a symlinked module to its real path, so serve.mjs still roots
 // itself at the real cloud/priv/static and the canary `cmp` compares the shipped
 // bytes with themselves.
@@ -159,6 +159,7 @@ const makeSandbox = ({ scenarios, overrides }) => {
   const shoot = path.join(prev, 'shoot.sh');
   fs.writeFileSync(shoot, overrides['shoot.sh'] ?? SHOOT_SRC, { mode: 0o755 });
   fs.copyFileSync(path.join(HERE, 'shoot-chrome.mjs'), path.join(prev, 'shoot-chrome.mjs'));
+  fs.copyFileSync(path.join(HERE, 'no-browser.mjs'), path.join(prev, 'no-browser.mjs'));
   fs.writeFileSync(path.join(prev, CHROME_PROCESS), overrides[CHROME_PROCESS] ?? CHROME_PROCESS_SRC);
   const chrome = path.join(sand, 'fake-chrome.sh');
   fs.writeFileSync(chrome, FAKE_CHROME, { mode: 0o755 });

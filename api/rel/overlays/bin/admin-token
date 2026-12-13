@@ -1,8 +1,10 @@
 #!/bin/sh
 # Server-side admin token recovery in the release (the container image):
-#   /app/bin/admin-token --label <label> [--file <path>] [--force]
+#   /app/bin/admin-token --label <label> [--file <path>] [--force] [--replaces <id>]
 # Mints an admin token in the default workspace, writes it to <path> (mode
 # 0600) and its id to <path>.id, and prints only the id and the path.
+# --replaces <id> revokes that operator token and gives the new token its
+# place on the operator token-id list (#36511).
 # `bin/barkpark eval` takes no arguments, so the arguments travel in one
 # environment variable, one per line.
 set -eu

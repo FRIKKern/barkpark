@@ -54,13 +54,21 @@ name: search-template-gates
 # and @mentioned, because nobody opens the Actions tab unprompted. Close that
 # issue when a main run is green again; the next failure opens a fresh one.
 #
-# THE push ARM IS PATH-UNFILTERED, ON PURPOSE. The pull_request arm below is
-# keyed to the paths that can make the tarballs stale, which is right for a PR
-# — but a paths: filter on the main arm would only move the vacuous green one
-# hop over, from "main is never measured" to "main is not measured when
-# untouched". The tarballs are a FROZEN artifact: they rot relative to a
-# source tree that keeps moving, and the run that proves they are still fresh
-# is exactly the run on the commit that did not touch them.
+# THE push ARM CARRIES THE pull_request LIST (2026-12-11, decision pack 2 item
+# 5d). Until then it was unfiltered, on the ground that the tarballs are a
+# FROZEN artifact that rots relative to a moving source tree, so the run that
+# proves them fresh is the run on a commit that did not touch them. That
+# holds only for a source the list below does not name. The list names every
+# input the jobs read: the vendored tarballs and templates, the pack inputs of
+# both packages (src/**, package.json, build config, post-build-dts.mjs,
+# paper-surface.css), the block registry, internal/cli/**, the CLI manifest
+# rows, the doc-truth readers and scripts/node-test-floor.mjs. The manifest and
+# node-test-floor.mjs were missing from both arms until this change. A main
+# commit that touches none of them cannot change any job's
+# verdict, so it owes no run. A missing input is a gap in THIS list, on the
+# pull_request arm too, and is fixed by adding it to both arms
+# (workflow-trigger-coverage.sh arm C holds them equal). No context here is
+# required; .github/main-push-workflows.txt reads this workflow as CONDITIONAL.
 #
 # IF THIS IS EVER PROMOTED TO REQUIRED, register an AGGREGATOR context that
 # always emits — never one of the paths-filtered leaf job names below. A
@@ -78,9 +86,35 @@ name: search-template-gates
 # wrongly, that the gate is broken. See docs/ops/ci-workflow-verdicts.md.
 
 on:
-  # PATH-UNFILTERED BY DESIGN — see "THE push ARM IS PATH-UNFILTERED" above.
+  # The pull_request list, entry for entry — see "THE push ARM CARRIES THE
+  # pull_request LIST" above. Each entry's reason is written on the
+  # pull_request arm.
   push:
     branches: [main]
+    paths:
+      - "templates/**"
+      - "js/packages/react/src/blocks/**"
+      - "js/packages/core/src/**"
+      - "js/packages/core/package.json"
+      - "js/packages/core/tsup.config.ts"
+      - "js/packages/core/tsconfig.json"
+      - "js/packages/react/src/**"
+      - "js/packages/react/package.json"
+      - "js/packages/react/tsup.config.ts"
+      - "js/packages/react/tsconfig.json"
+      - "js/scripts/post-build-dts.mjs"
+      - "api/assets/paper-surface/paper-surface.css"
+      - "scripts/check-vendor-blocks.mjs"
+      - "scripts/check-vendor-freshness.mjs"
+      - "scripts/recut-vendor-tarballs.sh"
+      - "scripts/templates-literal-check.sh"
+      - "internal/cli/**"
+      - "tooling/doc-truth/verify-bp-commands.mjs"
+      - "tooling/doc-truth/bp-cli-sources.mjs"
+      - "tooling/doc-truth/verify-docs.mjs"
+      - "docs/cli/fixtures/full-manifest.json"
+      - "scripts/node-test-floor.mjs"
+      - ".github/workflows/search-template-gates.yml"
   pull_request:
     paths:
       - "templates/**"
@@ -144,6 +178,13 @@ on:
       - "tooling/doc-truth/verify-bp-commands.mjs"
       - "tooling/doc-truth/bp-cli-sources.mjs"
       - "tooling/doc-truth/verify-docs.mjs"
+      # TWO INPUTS NEITHER ARM NAMED UNTIL 2026-12-11 (found while filtering
+      # the push arm, decision pack 2 item 5d). The bp-command job resolves
+      # every printed command against the CLI manifest rows (source [A] in
+      # tooling/doc-truth/bp-cli-sources.mjs, DEFAULT_MANIFEST), and the
+      # astro-starter job runs its specs through scripts/node-test-floor.mjs.
+      - "docs/cli/fixtures/full-manifest.json"
+      - "scripts/node-test-floor.mjs"
       - ".github/workflows/search-template-gates.yml"
 
 permissions:
@@ -175,24 +216,34 @@ concurrency:
 jobs:
   vendor-block-coverage:
     name: Vendored renderer block coverage
-    runs-on: ${{ vars.BARKPARK_LINUX_RUNNER == 'colima' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted","linux","ARM64","studio-linux"]') || 'ubuntu-latest' }}
+    runs-on: ${{ vars.BARKPARK_NIGHT_RUNNER == 'bp-night' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted","bp-night"]') || vars.BARKPARK_LINUX_RUNNER == 'colima' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted","linux","ARM64","studio-linux"]') || 'ubuntu-latest' }}
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7
         with:
           node-version: ${{ runner.environment == 'self-hosted' && '22' || '20' }}
       - name: Self-test the tripwire (its negative half must red)
+        # TMPDIR: on macOS the default /var/folders path is a symlink, and a
+        # selftest that runs a copy of its script from os.tmpdir() reads itself as
+        # "not main" and never runs. runner.temp is a real path on every runner.
+        env:
+          TMPDIR: ${{ runner.temp }}
         run: node scripts/check-vendor-blocks.mjs --selftest
 
   vendor-sdk-freshness:
     name: Vendored SDK freshness
-    runs-on: ${{ vars.BARKPARK_LINUX_RUNNER == 'colima' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted","linux","ARM64","studio-linux"]') || 'ubuntu-latest' }}
+    runs-on: ${{ vars.BARKPARK_NIGHT_RUNNER == 'bp-night' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted","bp-night"]') || vars.BARKPARK_LINUX_RUNNER == 'colima' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted","linux","ARM64","studio-linux"]') || 'ubuntu-latest' }}
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7
         with:
           node-version: ${{ runner.environment == 'self-hosted' && '22' || '20' }}
       - name: Self-test the tripwire (its negative half must red)
+        # TMPDIR: on macOS the default /var/folders path is a symlink, and a
+        # selftest that runs a copy of its script from os.tmpdir() reads itself as
+        # "not main" and never runs. runner.temp is a real path on every runner.
+        env:
+          TMPDIR: ${{ runner.temp }}
         run: node scripts/check-vendor-freshness.mjs --selftest
       # Unlike vendor-block-coverage above, the REAL gate runs here too: it
       # needs no npm install, only the checkout and the system tar, so there is
@@ -204,7 +255,7 @@ jobs:
 
   contrast-focus-literals:
     name: Starter-template contrast/focus literals
-    runs-on: ${{ vars.BARKPARK_LINUX_RUNNER == 'colima' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted","linux","ARM64","studio-linux"]') || 'ubuntu-latest' }}
+    runs-on: ${{ vars.BARKPARK_NIGHT_RUNNER == 'bp-night' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted","bp-night"]') || vars.BARKPARK_LINUX_RUNNER == 'colima' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted","linux","ARM64","studio-linux"]') || 'ubuntu-latest' }}
     steps:
       - uses: actions/checkout@v7
       - name: Self-test the tripwire (its negative half must red)

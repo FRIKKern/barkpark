@@ -68,6 +68,14 @@
 # A producer transitioning from young and undispatched to startup failure
 # is sampled by the same recurring scan. During an Actions outage or if the
 # dispatch chain stops, recovery depends on cron delivery or manual dispatch.
+# Cron delivery is not dependable here: after one HTTP 502 stopped the chain
+# on 2026-12-10, no census ran for five hours. So the dispatch retries
+# transient faults (scripts/gh-retry.sh) instead of leaning on cron.
+# A chain that stops for any other reason is restarted by
+# scripts/cron-overdue-probe.sh. It classifies this workflow critical every
+# 15 min and dispatches it on main once the newest census there is 45 min old.
+# That is why this file has no push: trigger and keeps workflow_dispatch;
+# scripts/absent-context-census.test.sh §7a fails if either changes.
 #
 # The census-cadence environment has a 20-minute wait timer. The wait
 # holds the concurrency group without occupying a runner. If the environment
@@ -149,20 +157,40 @@ jobs:
             echo "the wait timer held; no sleep on this runner"
           fi
 
+      # Only the two scripts this job runs: the retrying dispatcher and the
+      # issue filer. A sparse checkout keeps the cadence off a full tree.
+      - name: Check out the dispatcher and the issue filer
+        id: checkout
+        uses: actions/checkout@v7
+        with:
+          sparse-checkout: |
+            scripts/gh-retry.sh
+            scripts/file-ci-failure-issue.sh
+          sparse-checkout-cone-mode: false
+
+      # THE CHAIN MUST SURVIVE ONE TRANSIENT FAULT (issue #36523). This step
+      # used to be a bare `gh workflow run`. Run 48657662025 (2026-12-10 22:23Z)
+      # got one `HTTP 502: Server Error` from the dispatch endpoint, and the
+      # chain stopped. Cron did not bring it back: no census ran for the next
+      # five hours, because scheduled runs of this workflow are rarely
+      # delivered. scripts/gh-retry.sh retries only 5xx, throttling and
+      # transport faults, with backoff (10s, 20s, 40s, 60s), and fails fast on
+      # everything else, so a real permission or argument fault still reds
+      # this job at once and reaches the filer below. If a 502 hid a dispatch
+      # that did land, the retry queues a second census in the same concurrency
+      # group, and the group keeps one pending run, so the cap on starts holds.
       - name: Dispatch the next census
         id: dispatch
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
-        run: gh workflow run absent-context-census.yml --ref main
+          GH_RETRY_MAX_ATTEMPTS: "5"
+          GH_RETRY_BASE_SLEEP: "10"
+        run: bash scripts/gh-retry.sh workflow run absent-context-census.yml --ref main
 
       # A failed census has its own issue. File here only if a cadence step failed.
-      - name: Check out the issue filer
-        if: failure() && (steps.hold.conclusion == 'failure' || steps.dispatch.conclusion == 'failure')
-        uses: actions/checkout@v7
-
       - name: File a census cadence failure
-        if: failure() && (steps.hold.conclusion == 'failure' || steps.dispatch.conclusion == 'failure')
+        if: failure() && (steps.hold.conclusion == 'failure' || steps.checkout.conclusion == 'failure' || steps.dispatch.conclusion == 'failure')
         env:
           GITHUB_TOKEN: ${{ github.token }}
           CI_FAILURE_KEY: absent-context-census-cadence

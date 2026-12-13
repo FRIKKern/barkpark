@@ -295,8 +295,12 @@ defmodule Barkpark.Plugins.Bulldocs do
       (`:ingest` — RequireIngestToken pipeline), reusing the core
       `BulldocsIngestController` / `BulldocsIntentsController`.
 
+    * the flat `/v1/paperflow/*` alias of four ingest routes (`:ingest_root`);
+    * the scoped reader under `/w/:ws/p/:project` (`:shared_root`).
+
   The reader URL stays `/papers/:slug` (the artifact noun is unchanged). The
-  ingest API gains the canonical plugin prefix `/v1/plugins/bulldocs/…`.
+  ingest API gains the canonical plugin prefix `/v1/plugins/bulldocs/…`. Core
+  wires no Bulldocs route by hand: each path is declared here, once.
 
   These point at modules that remain in core — Bulldocs is the wiring layer, the
   core block-document machinery is the utility it builds on.
@@ -391,7 +395,42 @@ defmodule Barkpark.Plugins.Bulldocs do
       {:post, "/bulldocs/papers/:slug/form-responses", BarkparkWeb.BulldocsFormController,
        :submit, auth: :public_api},
       {:options, "/bulldocs/papers/:slug/form-responses", BarkparkWeb.BulldocsFormController,
-       :submit, auth: :public_api}
+       :submit, auth: :public_api},
+      # The flat `/v1/paperflow/*` back-compat alias of four ingest routes above,
+      # kept for legacy external producers that have not repointed (an EXTERNAL
+      # contract — docs/decisions/deferred.md). Same controllers, same `:ingest`
+      # pipeline, mounted at the host `/v1` by the `:ingest_root` bucket. Core
+      # wired these by hand until step 2.2a.
+      {:post, "/paperflow/papers", BarkparkWeb.BulldocsIngestController, :ingest,
+       auth: :ingest_root},
+      {:post, "/paperflow/papers/:slug/ops", BarkparkWeb.BulldocsIngestController, :apply_op,
+       auth: :ingest_root},
+      {:get, "/paperflow/intents", BarkparkWeb.BulldocsIntentsController, :index,
+       auth: :ingest_root},
+      {:post, "/paperflow/intents/:id/processed", BarkparkWeb.BulldocsIntentsController,
+       :mark_processed, auth: :ingest_root},
+      # The reader under `/w/:workspace_slug/p/:project_slug`, readable when that
+      # scope is shared for `:papers` or the caller is a member (the
+      # `:shared_root` bucket). The live reader keeps the scoped session and the
+      # PaperViewer hooks it had when core wired it by hand.
+      #
+      # These stay in this ONE literal list on purpose: the receipt census
+      # (scripts/pds-elixir-receipt-census.exs) reads `register_routes/1`'s
+      # literal tuples and does not follow a local helper, so a route moved into
+      # a `defp` here drops out of its routed population.
+      {:get, "/d/:dataset/papers/:slug/source", BarkparkWeb.BulldocsSourceController, :show,
+       auth: :shared_root},
+      {:get, "/papers/:slug/source", BarkparkWeb.BulldocsSourceController, :show,
+       auth: :shared_root},
+      {:get, "/papers/:slug/email", BarkparkWeb.BulldocsEmailController, :show,
+       auth: :shared_root},
+      {:live, "/papers/:slug", BarkparkWeb.BulldocsLive, :index,
+       auth: :shared_root,
+       root_layout: {BarkparkWeb.Layouts, :bulldocs},
+       on_mount: [
+         {BarkparkWeb.PaperViewer, :viewer},
+         {BarkparkWeb.PaperViewer, :scoped_admission}
+       ]}
     ]
   end
 
@@ -545,12 +584,17 @@ defmodule Barkpark.Plugins.Bulldocs do
               "Ops payload {\"ops\":[…]} from a file or - for stdin. Each op is " <>
                 "{\"op\": <verb>, …}; the accepted verbs are append-block, insert-after, " <>
                 "patch-block, replace-block, remove-block, move-block, patch-card-body, " <>
-                "patch-table-cells and patch-table-structure. append-block " <>
+                "patch-table-cells, patch-table-structure, place, relate, unrelate, " <>
+                "pin-frame and turn-into. append-block " <>
                 "takes \"block\"; insert-after takes \"afterId\" + \"block\"; patch-block " <>
                 "and replace-block take \"id\" (+ \"patch\" / \"block\"); remove-block and " <>
                 "move-block take \"id\". patch-card-body takes \"id\" + inline \"content\"; " <>
                 "patch-table-cells takes \"id\" + \"shape\" + \"cells\"; " <>
                 "patch-table-structure takes \"id\" + \"shape\" + \"action\". " <>
+                "place takes \"section\" + \"frame\" + \"id\" + \"area\"; relate takes " <>
+                "\"section\" + \"relation\"; unrelate takes \"section\" + \"index\"; " <>
+                "pin-frame takes \"section\" + \"frame\" + \"pin\"; turn-into takes " <>
+                "\"id\" + \"type\" + \"drops\" (+ \"map\"). " <>
                 "Table shape must match the current storage projection. " <>
                 "An unrecognised verb refuses the WHOLE batch — " <>
                 "the apply is atomic, so nothing is written."

@@ -25,8 +25,8 @@ defmodule BarkparkCloud.Workers.DailyDigestWorkerTest do
 
   setup do
     # Each test owns the allowlist explicitly; restore the config default after.
-    prior = Application.get_env(:barkpark_cloud, :platform_admin_emails, [])
-    on_exit(fn -> Application.put_env(:barkpark_cloud, :platform_admin_emails, prior) end)
+    prior = Application.get_env(:barkpark_cloud, :platform_admin_user_ids, [])
+    on_exit(fn -> Application.put_env(:barkpark_cloud, :platform_admin_user_ids, prior) end)
     :ok
   end
 
@@ -55,7 +55,7 @@ defmodule BarkparkCloud.Workers.DailyDigestWorkerTest do
   end
 
   defp set_admins(emails),
-    do: Application.put_env(:barkpark_cloud, :platform_admin_emails, emails)
+    do: Application.put_env(:barkpark_cloud, :platform_admin_user_ids, emails)
 
   ## 1. Cron wiring — scheduled daily, unique-guarded, on the maintenance queue
 

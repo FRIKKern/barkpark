@@ -92,11 +92,8 @@ defmodule BarkparkWeb.Studio.OrgAdminLive.OrgScope do
   defp principal(assigns), do: assigns[:api_token] || assigns[:current_user]
 
   # `permits?/1` is true for everyone while the allowlist is unset, so it alone
-  # does not name an operator: the allowlist must be set too.
-  defp listed_operator?(principal) do
-    RequirePlatformOperator.allowlist() != %{emails: [], token_ids: []} and
-      RequirePlatformOperator.permits?(principal)
-  end
+  # does not name an operator: `listed?/1` also needs the allowlist armed.
+  defp listed_operator?(principal), do: RequirePlatformOperator.listed?(principal)
 
   # An organization with no workspace is nobody's but the operator's.
   defp covers?(_admin_ws, []), do: false

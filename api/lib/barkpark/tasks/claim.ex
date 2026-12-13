@@ -26,6 +26,7 @@ defmodule Barkpark.Tasks.Claim do
   alias Barkpark.Tasks.Blockers
   alias Barkpark.Tasks.CriteriaExemption
   alias Barkpark.Tasks.FlightRecorder
+  alias Barkpark.Tasks.Release
   alias Barkpark.Tasks.SessionId
   alias Barkpark.Tasks.TwinResolver
   alias Barkpark.Tasks.{ExecutionPolicy, Queue, QueueGate, Validation, WorkDigest}
@@ -79,6 +80,9 @@ defmodule Barkpark.Tasks.Claim do
     project_id = Keyword.get(opts, :project_id)
     resources = opts |> Keyword.get(:resources, []) |> normalize_resources()
     caller_token_id = Keyword.get(opts, :caller_token_id)
+    # gh-36514 R5: the id of a `tasks` token (`TasksScope.holder_token/1`), nil
+    # for read, write and admin callers. See the renewal branch below.
+    holder_token = Keyword.get(opts, :holder_token)
 
     # THE DISAMBIGUATOR THE REFUSAL ADVERTISES (bp-task-verbs-500-on-cross-dataset-duplicate-slugs).
     # `AmbiguousTwinError`'s own hint says "name the dataset you mean
@@ -134,8 +138,18 @@ defmodule Barkpark.Tasks.Claim do
             # worker that holds it is a lease RENEWAL, not a conflict — the
             # recovery path after a fence bump. A DIFFERENT worker falls through
             # to check_ready and still gets :not_ready.
+            #
+            # A worker name is a string any caller can type, so for a `tasks`
+            # token it proves nothing (gh-36514 R5). Such a token renews only a
+            # claim its own token took: the newest `task.claimed` event must
+            # name it, the check release makes. Otherwise the renewal would
+            # stamp a fresh `task.claimed` with this token, which then passes
+            # release's check, and its epoch bump fences out the real holder.
+            # Refused `:not_claim_holder` (403), release's code. A nil token
+            # (read, write, admin) skips the check.
             if renewal?(doc, worker_id) do
-              with :ok <- check_executable_for_targeted_claim(doc, worker_id),
+              with :ok <- Release.check_holder_token(doc, holder_token),
+                   :ok <- check_executable_for_targeted_claim(doc, worker_id),
                    :ok <- validate_renewal_execution_policy(doc, opts) do
                 do_renew(doc, worker_id, caller_token_id, Keyword.get(opts, :session))
               end

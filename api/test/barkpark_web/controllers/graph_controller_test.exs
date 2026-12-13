@@ -557,6 +557,8 @@ defmodule BarkparkWeb.GraphControllerTest do
     end
 
     for perspective <- ["published", "drafts"] do
+      # Plugins-off: the tasks plugin owns task dependencies and their plugin references
+      @tag :requires_plugins
       test "#{perspective} keeps stored dependencies and hides private plugin references",
            %{scope: scope} do
         perspective = unquote(perspective)

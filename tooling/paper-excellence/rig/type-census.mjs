@@ -57,6 +57,7 @@ import { join, dirname, basename, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { createRequire } from "node:module";
 import { execSync } from "node:child_process";
+import { assertBrowserAllowed } from "../../chrome/no-browser.mjs";
 
 // ── THE PROBE ───────────────────────────────────────────────────────────────
 // Self-contained on purpose: paste the body of this function into a DevTools
@@ -234,6 +235,7 @@ const repoRoot = resolve(here, "../../..");
 // own, so it borrows the js/ workspace's (and the primary checkout's, when this
 // runs from a worktree whose deps were never installed).
 function loadPlaywright() {
+  assertBrowserAllowed();
   const candidates = [];
   if (process.env.PLAYWRIGHT_DIR) candidates.push(process.env.PLAYWRIGHT_DIR);
   let common = null;

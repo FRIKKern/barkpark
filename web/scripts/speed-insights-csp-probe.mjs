@@ -38,6 +38,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { chromeProfile, closeChrome, spawnChrome } from "../../tooling/chrome/process.mjs";
 import { proveChromeFailure } from "../../tooling/chrome/failure-proof.mjs";
+import { startChrome, waitForDevToolsPort } from "./chrome-start.mjs";
 
 const WEB = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -162,31 +163,44 @@ async function main() {
 }
 
 async function withChrome(chromeBin, run) {
-  const profile = chromeProfile("si-csp-probe-");
-  const chrome = spawnChrome(chromeBin, [
-    "--headless=new", "--disable-gpu", "--no-sandbox", "--no-first-run",
-    "--no-default-browser-check", "--disable-extensions", "--disable-background-networking",
-    "--remote-debugging-port=0", "about:blank",
-  ], { profile, stdio: "ignore" });
-  let spawnError;
-  chrome.once("error", (error) => { spawnError = error; });
+  // One relaunch, only when no DevToolsActivePort appears in time (gh-36530).
+  const { chrome, profile, devPort } = await startChrome((waitMs) => launchChrome(chromeBin, waitMs));
   let cdp;
   try {
-    let devPort = null;
-    for (let i = 0; i < 150 && !devPort; i++) {
-      if (spawnError) throw spawnError;
-      try {
-        devPort = Number(fs.readFileSync(path.join(profile, "DevToolsActivePort"), "utf8").split("\n")[0]);
-      } catch { /* still starting */ }
-      if (!devPort) await sleep(100);
-    }
-    if (!devPort) throw new Error("Chrome never wrote DevToolsActivePort");
     const version = await (await fetch(`http://127.0.0.1:${devPort}/json/version`, { signal: AbortSignal.timeout(5000) })).json();
     cdp = await Cdp.connect(version.webSocketDebuggerUrl);
     return await run(cdp, chrome, profile);
   } finally {
     cdp?.ws.close();
     await closeChrome(chrome);
+  }
+}
+
+async function launchChrome(chromeBin, waitMs) {
+  const profile = chromeProfile("si-csp-probe-");
+  const chrome = spawnChrome(chromeBin, [
+    "--headless=new", "--disable-gpu", "--no-sandbox", "--no-first-run",
+    "--no-default-browser-check", "--disable-extensions", "--disable-background-networking",
+    "--remote-debugging-port=0", "about:blank",
+  ], { profile, stdio: "ignore", launchMs: waitMs });
+  let spawnError;
+  chrome.once("error", (error) => { spawnError = error; });
+  try {
+    const devPort = await waitForDevToolsPort({
+      waitMs,
+      spawnError: () => spawnError,
+      exited: () => (chrome.exitCode ?? chrome.signalCode) === null ? null : `code ${chrome.exitCode}, signal ${chrome.signalCode}`,
+      readPort: () => {
+        try {
+          return Number(fs.readFileSync(path.join(profile, "DevToolsActivePort"), "utf8").split("\n")[0]) || null;
+        } catch { return null; /* still starting */ }
+      },
+    });
+    return { chrome, profile, devPort };
+  } catch (error) {
+    // Group and profile go before any relaunch.
+    await closeChrome(chrome);
+    throw error;
   }
 }
 

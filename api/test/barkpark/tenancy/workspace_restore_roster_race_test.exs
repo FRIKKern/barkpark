@@ -1174,7 +1174,7 @@ defmodule Barkpark.Tenancy.WorkspaceRestoreRosterRaceTest do
   end
 
   defp partial_bundle(workspace, members) do
-    {:ok, bundle} = WorkspaceBundle.export(workspace.id)
+    {:ok, bundle} = WorkspaceBundle.export(workspace.id, credentials: true)
     {manifest, dumps} = Archive.unpack(bundle)
     tables = ["workspaces" | members]
 

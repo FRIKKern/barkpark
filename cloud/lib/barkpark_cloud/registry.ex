@@ -1982,9 +1982,9 @@ defmodule BarkparkCloud.Registry do
     end
   end
 
-  defp active_deprovision_job?(barkpark_id) do
-    active_job_of_kind?(barkpark_id, "deprovision")
-  end
+  @doc false
+  def active_deprovision_job?(barkpark_id),
+    do: active_job_of_kind?(barkpark_id, "deprovision")
 
   @doc """
   Enqueue a `pending` ATTACH-DOMAIN job for `barkpark` — the custom-domain

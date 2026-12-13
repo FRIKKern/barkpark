@@ -334,7 +334,6 @@ defmodule BarkparkWeb.DatasetBoundAdminWritesTest do
 
     for {kind, method, path, body} <- [
           {:ws, :post, b <> "/v1/tokens", %{label: "read", permissions: ["read"]}},
-          {:ws, :post, b <> "/v1/chat/tokens", %{label: "chat"}},
           {:ws, :post, "/v1/auth/studio-tokens", %{workspace: ctx.ws.slug}},
           {:ws, :post, "/v1/auth/app-tokens", %{email: email()}},
           {:ws, :post, "/v1/auth/app-tokens/member", %{email: email(), workspace: ctx.ws.slug}},
@@ -354,6 +353,19 @@ defmodule BarkparkWeb.DatasetBoundAdminWritesTest do
     end
 
     refute revoked?(victim.id)
+    assert records() == []
+  end
+
+  # The chat token mint of the test above, apart: it is mounted only while the
+  # studio_chat capability is on.
+  # Plugins-off: the studio_chat capability mounts /v1/chat/tokens
+  @tag :requires_plugins
+  test "enforce: the chat token mint refuses a bound admin token too", ctx do
+    enforce!()
+    path = ctx.base <> "/v1/chat/tokens"
+    conn = send_as(raw_for(ctx, :ws, :bound).raw, :post, path, %{label: "chat"})
+    assert conn.status == 403, "post #{path} answered #{conn.status}: #{conn.resp_body}"
+    assert Jason.decode!(conn.resp_body)["error"]["reason"] == "dataset_not_bound", path
     assert records() == []
   end
 

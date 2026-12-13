@@ -10,9 +10,10 @@ name: Landed mark — task rows learn their merge sha
 # by hand in one session, 9 more part-stamped. The next lane then spends a
 # worker re-triaging a row whose work shipped days ago.
 #
-# The push to main is the one event that happens exactly once per landing,
-# needs nobody awake, and already knows both halves of the fact. It marks; a
-# lead still seals. The full decision — why the other side (a louder lead brief)
+# It marks; a lead still seals. It used to fire on the push to main, the one
+# event that happens exactly once per landing. It is now a SWEEP (gh-36552,
+# 2026-12-11): see the trigger block for why, and what keeps it lossless.
+# The full decision — why the other side (a louder lead brief)
 # was rejected, why `bp task stamp` cannot be the verb from CI, why the generic
 # /v1/data/mutate door was built against and then rejected on evidence (it
 # writes the DRAFT, which the task API never reads), and the one server-side
@@ -26,12 +27,28 @@ name: Landed mark — task rows learn their merge sha
 # is the defect above reintroduced with a green check-mark on top.
 
 on:
-  push:
-    branches: [main]
-    # NO `paths:` filter, deliberately. The subject is the COMMIT MESSAGE, not
-    # any file — a landing that touches only docs names its task exactly as a
-    # code landing does, and a path filter would make the mark depend on which
-    # files a PR happened to edit. Every push to main is in scope.
+  # A SWEEP, NOT A PUSH ARM (gh-36552, 2026-12-11). The push arm cost one run on
+  # 50 of the last 50 main pushes, for a mark that nothing reads at push speed:
+  # the readers are landed-open-report.yml (daily) and pr-meta's re-land
+  # advisory (advisory). So the mark may arrive late; it must never be LOST.
+  #
+  # WHAT KEEPS IT LOSSLESS. Each run walks main's first-parent history from
+  # the head of the last SUCCESSFUL landed-mark run (a push run's head before
+  # this change, a sweep's head after it) to this run's sha, and never less
+  # than the last 72 h. A cron beat GitHub drops only widens the next walk,
+  # and it drops most of them: measured 2026-12-11 over the 13 days before, the
+  # schedule arms of task-lease-renew (*/20), main-red-owner (hourly) and
+  # breakglass-watch (*/30) each got ~2.3 runs a day. Expect a mark within
+  # hours, not minutes. workflow_dispatch marks on demand, ON MAIN ONLY (the
+  # job's `if:` below).
+  # A row already marked is skipped by READ (landed-mark.sh's idempotency arm),
+  # so the overlap costs reads, never a second write or a second event.
+  #
+  # Every landing is still in scope: no `paths:` filter exists or could, since
+  # the subject is the commit message and the PR body, not any file.
+  schedule:
+    - cron: "17 * * * *"
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -47,36 +64,42 @@ permissions:
   # nothing the row names cannot offer that row a criterion. It is the same
   # read-only `pull-requests: read` this block already granted — no new scope.
   pull-requests: read
+  # The sweep's anchor: the head sha of the last successful run of this
+  # workflow, read from the Actions API.
+  actions: read
+  # The reader of this workflow's red. With no push arm, main-red-owner.yml
+  # (whose population is push-armed workflows) no longer sees it, so a red
+  # files one deduped issue through scripts/file-ci-failure-issue.sh.
+  issues: write
 
 concurrency:
-  # PER-SHA, and that is the whole point. `landed-mark-${{ github.ref }}` would
-  # be one group for all of main, and a concurrency group holds at most one
-  # running plus one PENDING run: the arrival of a newer push EVICTS the older
-  # pending one (measured on elixir.yml — 36 of 100 main runs concluded
-  # `cancelled` having materialised zero jobs, 35 of 35 within 5 seconds of the
-  # next run's created_at). `cancel-in-progress: false` does not stop that; it
-  # only spares a run that already started. For a suite, that costs bisection
-  # granularity. HERE IT WOULD COST THE MARK ITSELF: the evicted run's sha is
-  # the only run that would ever have marked its rows, so a fast burst of merges
-  # would silently strand exactly the rows this workflow exists to un-strand.
-  #
-  # A per-sha group cannot collide with itself, so nothing is ever evicted. The
-  # objection that killed the same remedy on elixir.yml — N concurrent 7-job
-  # suites against the account concurrency cap — does not apply: this is ONE job
-  # of a few seconds that makes at most a handful of small HTTP calls.
-  group: landed-mark-${{ github.sha }}
+  # ONE GROUP, NEVER CANCELLED. Two sweeps walking overlapping ranges at once
+  # would both read a row as unmarked and both write it (two task.relabeled
+  # events). A group holds one running and one pending run; a newer pending
+  # run evicting an older one loses nothing, because the survivor's walk
+  # starts from the last SUCCESSFUL head and so covers the evicted run's range.
+  # (The per-sha group this replaced existed because an evicted PUSH run's sha
+  # was the only run that would ever mark it; a sweep has no such sha.)
+  group: landed-mark
   cancel-in-progress: false
 
 jobs:
   landed-mark:
     name: Mark the task rows this push landed
+    # MAIN ONLY (gh-36552 R2). A workflow_dispatch from a branch sets
+    # GITHUB_SHA to the branch tip, and the first-parent walk would take in
+    # the branch's unmerged commits: their trailers, or their open PR's body,
+    # would mark rows for shas that never landed. The old push arm could only
+    # fire on main; this keeps that true. landed-mark.sh --selftest arm 17
+    # reds if the line goes.
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
-      # FULL history. The walk is `${{ github.event.before }}..${{ github.sha }}`
-      # — a push can carry more than one commit, and each may name its own task.
-      # A shallow checkout cannot resolve `before`, and the script degrades to
-      # marking only the tip with a ::warning rather than inventing a range.
+      # FULL history. The walk is `<anchor>..${{ github.sha }}`, first-parent,
+      # where the anchor is resolved in the step below. A shallow checkout
+      # cannot resolve the anchor, and the script degrades to marking only the
+      # tip with a ::warning rather than inventing a range.
       - uses: actions/checkout@v7
         with:
           fetch-depth: 0
@@ -84,7 +107,36 @@ jobs:
       - name: landed-mark.sh syntax check
         run: bash -n scripts/landed-mark.sh
 
-      - name: Mark every task row named by this push
+      # THE ANCHOR. The older of (a) the head of the last successful run and
+      # (b) main's first-parent commit from 72 h ago. (b) is the floor that
+      # makes a run that SKIPPED rows and still went green (a ledger 5xx, an
+      # unreadable PR, 412 retries exhausted) cost a delay rather than a lost
+      # mark: at ~2.3 delivered beats a day, 72 h is several more attempts.
+      # The overlap costs reads only. If main was rewritten and (a) is no
+      # longer on its history, the walk starts at merge-base((a), tip) rather
+      # than dropping to the floor. If the Actions API cannot be read, the
+      # floor widens to 7 days and the run says so. The choice is made by
+      # landed-mark.sh --sweep-anchor, whose selftest covers each arm.
+      - name: Resolve the sweep's range
+        id: range
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -uo pipefail
+          tip="$GITHUB_SHA"
+          floor="$(git rev-list -1 --first-parent --before='72 hours ago' "$tip")"
+          if last="$(gh api "repos/${GITHUB_REPOSITORY}/actions/workflows/landed-mark.yml/runs?branch=main&status=success&per_page=1" --jq '.workflow_runs[0].head_sha // empty')"; then
+            :
+          else
+            last=""
+            floor="$(git rev-list -1 --first-parent --before='168 hours ago' "$tip")"
+            echo "::warning title=Landed mark could not read its last run::the Actions API did not answer, so this sweep walks the last 7 days of main instead of from the last marked head."
+          fi
+          before="$(bash scripts/landed-mark.sh --sweep-anchor --sha "$tip" --last "$last" --floor "$floor")" || exit 1
+          echo "range: ${before:-<none>}..${tip} (last successful head: ${last:-<none>}, floor: ${floor:-<none>})"
+          echo "before=${before}" >> "$GITHUB_OUTPUT"
+
+      - name: Mark every task row landed in the range
         env:
           LEDGER_BASE: ${{ vars.BARKPARK_LEDGER_BASE || 'https://guerrilla.barkpark.cloud' }}
           # The same secret pr-task-gate.yml and reland-check.yml read. It now
@@ -93,7 +145,10 @@ jobs:
           # no epoch, unions the add-list server-side, and this job never sends
           # `remove`. Nothing here can close, claim or re-stage a row.
           LEDGER_TOKEN: ${{ secrets.BARKPARK_TASK_TOKEN }}
-          GITHUB_EVENT_BEFORE: ${{ github.event.before }}
+          SWEEP_BEFORE: ${{ steps.range.outputs.before }}
+          # One entry per landing (first-parent), so ~70 landings a day; the
+          # 100 default would truncate a sweep after a long cron gap.
+          LANDED_MARK_MAX_COMMITS: "1000"
           # `gh` is preinstalled on ubuntu-latest but refuses to run without a
           # token; without this the PR-body fallback prints its CANNOT READ line
           # on every trailer-less commit and marks nothing. GITHUB_REPOSITORY is
@@ -113,4 +168,23 @@ jobs:
           # 2>&1 so the credential refusal reaches the STEP SUMMARY too, not just
           # the raw log — stderr does not flow through a stdout pipe, and the one
           # arm that must never be missed was the one arm written to stderr.
-          bash scripts/landed-mark.sh 2>&1 | tee -a "$GITHUB_STEP_SUMMARY"
+          bash scripts/landed-mark.sh --sha "$GITHUB_SHA" --before "$SWEEP_BEFORE" --first-parent 2>&1 | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - name: File a refused mark to a human
+        if: failure()
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          CI_FAILURE_KEY: landed-mark
+          CI_FAILURE_DETAIL: |
+            **Landed mark could not write to the task ledger.**
+
+            `scripts/landed-mark.sh` fails only when the ledger refuses the
+            credential (401/403) or `BARKPARK_TASK_TOKEN` is not set. Until it
+            is fixed every landing goes unmarked and the rows go back to being
+            sealed by hand. Provision or rotate the secret (see
+            docs/ops/merge-gates.md); the next green sweep marks everything
+            since the last green one.
+
+            This issue is idempotent per key (`landed-mark`). CLOSE IT once a
+            run is green.
+        run: bash scripts/file-ci-failure-issue.sh

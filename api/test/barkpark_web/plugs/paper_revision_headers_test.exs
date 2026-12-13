@@ -13,7 +13,7 @@ defmodule BarkparkWeb.Plugs.PaperRevisionHeadersTest do
 
   use BarkparkWeb.ConnCase, async: false
 
-  alias Barkpark.{Content, EpicFleet, Repo}
+  alias Barkpark.{Content, EpicFleet, Repo, Tenancy}
   alias Barkpark.Content.{Document, Papers, Revision}
   alias BarkparkWeb.Plugs.PaperRevisionHeaders
 
@@ -41,10 +41,15 @@ defmodule BarkparkWeb.Plugs.PaperRevisionHeadersTest do
     {:ok, Map.merge(ctx, %{conn: conn, ws: default_ws, project: default_project, paper: paper})}
   end
 
-  # The validator input: the stored paper as the anonymous reader sees it.
+  # The validator input: the stored paper as the anonymous reader sees it,
+  # and the theme the reader's layout stamps.
   defp stored_content(paper) do
     doc = Repo.get!(Document, paper.id)
-    Papers.anonymous_content(doc, Papers.reader_schema(doc, doc.type, doc.dataset))
+
+    [
+      Papers.anonymous_content(doc, Papers.reader_schema(doc, doc.type, doc.dataset)),
+      Tenancy.workspace_theme(Tenancy.get_workspace_by_id(doc.workspace_id))
+    ]
   end
 
   defp current_bucket, do: div(System.os_time(:second), @bucket_seconds)

@@ -7,7 +7,7 @@ Date: 2026-11-18 · Status: accepted
 |---|---|
 | ![Primary and secondary buttons focused by Tab, light](../images/focus-light.png) | ![Primary and secondary buttons focused by Tab, dark](../images/focus-dark.png) |
 
-<sub>The showroom pictures are pending a retake (task-ab8cf7d42c1e9ca9).</sub>
+<sub>The showroom pictures are pending a retake (task-32d2f5858c0b2563).</sub>
 
 ## Context
 

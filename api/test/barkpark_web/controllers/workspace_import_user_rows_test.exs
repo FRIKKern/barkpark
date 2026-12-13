@@ -2,9 +2,10 @@ defmodule BarkparkWeb.WorkspaceImportUserRowsTest do
   @moduledoc """
   A workspace bundle import by a caller the operator allowlist does not name
   cannot carry user-bound credentials or seats for people outside the workspace
-  (task-1a6cde75b0adae76, `WorkspaceBundle.ImportConfinement.Rows`). A
-  user-owned token, its sessions and a user seat travel only for a user already
-  seated in the existing target; the rest are withheld and listed. Default mode.
+  (task-1a6cde75b0adae76, `WorkspaceBundle.ImportConfinement.Rows`). A user
+  seat travels only for a user already seated in the existing target; the rest
+  are withheld and listed. No token travels at all: a bundle carrying one is
+  refused (#36451 R5, `WorkspaceImportCredentialsTest`). Default mode.
   """
   use BarkparkWeb.ConnCase, async: false
 
@@ -76,8 +77,8 @@ defmodule BarkparkWeb.WorkspaceImportUserRowsTest do
 
   # Export, then delete the workspace (and its FK-less audit rows, which the
   # bundle carries) so a clean import creates it anew.
-  defp export_and_delete!(ws) do
-    {:ok, bundle} = WorkspaceBundle.export(ws.id)
+  defp export_and_delete!(ws, opts \\ []) do
+    {:ok, bundle} = WorkspaceBundle.export(ws.id, opts)
     {:ok, _} = Tenancy.delete_workspace(ws)
     Repo.query!("SET session_replication_role = replica", [])
 
@@ -92,28 +93,23 @@ defmodule BarkparkWeb.WorkspaceImportUserRowsTest do
     bundle
   end
 
-  defp audit_rows(ws_id) do
-    Repo.query!(
-      "SELECT metadata FROM audit_events WHERE action = $1 AND workspace_id = $2::uuid",
-      ["workspace_import.confinement", Ecto.UUID.dump!(ws_id)]
-    ).rows
-    |> List.flatten()
-  end
-
-  test "a token owned by a user outside the target is withheld and listed" do
+  test "an older bundle carrying a token of a user outside the target refuses 422" do
     outsider = user!("outsider")
     ws = workspace!("impersonate")
     pat = user_token!(ws, outsider)
-    bundle = export_and_delete!(ws)
+    bundle = export_and_delete!(ws, credentials: true)
     refute token_exists?(pat.id)
     {raw, _} = importer("impersonate")
 
-    receipt = import!(raw, ws.slug, bundle)
+    resp =
+      scoped_conn()
+      |> authed(raw)
+      |> put_req_header("content-type", "application/x-tar")
+      |> post("/api/workspaces/#{ws.slug}/import", bundle)
 
+    assert resp.status == 422, resp.resp_body
     refute token_exists?(pat.id)
-    expected = %{"rows" => 1, "user_ids" => [outsider.id]}
-    assert receipt["withheld_user_rows"]["api_tokens"] == expected
-    assert [%{"withheld_user_rows" => %{"api_tokens" => ^expected}}] = audit_rows(ws.id)
+    refute Tenancy.get_workspace_by_slug(ws.slug)
   end
 
   test "a seat for a user outside the target is withheld, so org SSO cannot adopt them" do
@@ -139,7 +135,7 @@ defmodule BarkparkWeb.WorkspaceImportUserRowsTest do
              {:error, :email_not_owned_by_org}
   end
 
-  test "a restore over a live workspace keeps the tokens and seats of people already seated" do
+  test "a restore over a live workspace keeps the seats of people already seated; no token travels" do
     Application.put_env(:barkpark, :allow_bundle_import, true)
     on_exit(fn -> Application.delete_env(:barkpark, :allow_bundle_import) end)
 
@@ -160,13 +156,10 @@ defmodule BarkparkWeb.WorkspaceImportUserRowsTest do
 
     receipt = import!(raw, ws.slug, bundle, "?mode=merge")
 
-    assert token_exists?(member_pat.id)
     assert user_seated?(ws.id, member.id)
+    refute token_exists?(member_pat.id)
     refute token_exists?(outsider_pat.id)
-
-    assert receipt["withheld_user_rows"] == %{
-             "api_tokens" => %{"rows" => 1, "user_ids" => [outsider.id]}
-           }
+    refute Map.has_key?(receipt, "withheld_user_rows")
   end
 
   test "the receipt counts the access requests an import leaves out; none is carried" do

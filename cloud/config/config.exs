@@ -442,13 +442,14 @@ config :barkpark_cloud, BarkparkCloud.Notifications,
   from_address: "noreply@barkpark.cloud",
   from_name: "Barkpark Cloud"
 
-# isu-w5: the platform-operator recipient allowlist for the daily fleet digest.
-# There is NO platform-admin flag on a User (roles are strictly per-team), so the
-# operator names the admin account(s) `mix barkpark_cloud.create_admin` minted
-# here; each entry is resolved to a REGISTERED user before it is ever mailed. Empty
-# by default → the digest worker is a logged no-op until an operator opts in.
-# runtime.exs overrides from PLATFORM_ADMIN_EMAILS (comma-separated) in prod;
-# unset/blank there keeps this honest [] no-op.
+# Platform admins by USER ID (BarkparkCloud.PlatformAdmins). There is no
+# platform-admin flag on a User (roles are strictly per-team), so the operator
+# lists the admin account ids — `mix barkpark_cloud.create_admin` prints the id.
+# runtime.exs overrides from PLATFORM_ADMIN_USER_IDS in prod. Empty → nobody.
+config :barkpark_cloud, :platform_admin_user_ids, []
+
+# Legacy: PLATFORM_ADMIN_EMAILS is no longer used for authorization. Kept only so
+# a boot warning can say so when it is set without PLATFORM_ADMIN_USER_IDS.
 config :barkpark_cloud, :platform_admin_emails, []
 
 # No HTTP-client dep for the SMTP/Local/Test adapters — only a hosted-API adapter

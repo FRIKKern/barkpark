@@ -266,6 +266,8 @@ defmodule BarkparkWeb.Integration.ResolverOutputsTest do
              "no :plugins-placement plugin is enabled by default — the tier node must not render empty"
     end
 
+    # Plugins-off: a plugin contributes the desk's nav-plugin-entry link
+    @tag :requires_plugins
     test "the desk renders a nav-plugin-entry link for an operator, and none for a viewer the ops gate refuses",
          %{conn: conn} = ctx do
       # The element itself, not a string match. The old test matched the text

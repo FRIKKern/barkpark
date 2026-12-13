@@ -34,5 +34,11 @@ defmodule Barkpark.Content.MutationEvent do
       type: :binary_id
 
     field :inserted_at, :utc_datetime_usec
+
+    # The writing transaction's id (`xid8`), set by the column default
+    # `pg_current_xact_id()`, never by Ecto. The changed-since cursor orders by
+    # it (`Content.EventLog.changes_page/4`). NULL on events written before the
+    # column existed. Not loaded by default; that read selects it.
+    field :xact_id, :integer, writable: :never, load_in_query: false
   end
 end

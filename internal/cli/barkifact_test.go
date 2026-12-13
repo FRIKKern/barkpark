@@ -117,6 +117,11 @@ func barkifactCases() []barkifactCase {
 		}
 	}
 
+	readRevision := command("read-revision", "GET", "/:id/revisions/:rev/files/:path", false)
+	readRevision.Args = append(readRevision.Args,
+		manifest.Arg{Name: "rev", Required: true, Type: "string"},
+		manifest.Arg{Name: "path", Required: true, Type: "string"})
+
 	return []barkifactCase{
 		{command("publish", "POST", "", true, "file", "id", "ifRev", "entry"),
 			map[string]any{"id": "page", "ifRev": "current", "entry": "<main>Fixture</main>"},
@@ -136,6 +141,10 @@ func barkifactCases() []barkifactCase {
 		{command("delete", "DELETE", "/:id", false),
 			map[string]any{"id": "page"}, nil, "",
 			`{"untrusted":true,"deleted":false,"needsHuman":true,"confirmUrl":"https://example.test/studio/page/delete"}`, 202},
+		// The file path goes in one escaped segment; the route takes either spelling.
+		{readRevision,
+			map[string]any{"id": "page", "rev": "older", "path": "src/note.txt"}, nil, "",
+			`{"untrusted":true,"path":"src/note.txt","text":"old"}`, 200},
 	}
 }
 
@@ -143,8 +152,10 @@ func barkifactTransport(t *testing.T, tc barkifactCase) (*manifest.Manifest, man
 	t.Helper()
 	m := &manifest.Manifest{Commands: []manifest.Command{tc.cmd}}
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
-		wantPath := "/w/work/p/project" + strings.ReplaceAll(tc.cmd.HTTP.PathTemplate, ":id", "page")
-		if req.Method != tc.cmd.HTTP.Method || req.URL.Path != wantPath || req.URL.RawQuery != tc.query {
+		wantPath := "/w/work/p/project" + strings.NewReplacer(
+			":id", "page", ":rev", "older", ":path", "src%2Fnote.txt",
+		).Replace(tc.cmd.HTTP.PathTemplate)
+		if req.Method != tc.cmd.HTTP.Method || req.URL.EscapedPath() != wantPath || req.URL.RawQuery != tc.query {
 			t.Errorf("request = %s %s, want %s %s?%s", req.Method, req.URL, tc.cmd.HTTP.Method, wantPath, tc.query)
 		}
 		if tc.body != nil {

@@ -4,7 +4,7 @@ package cli
 //
 //	bp instance init  [--out <file>] [--target containerapps|vm] [--host <h>]
 //	                  [--studio-origin <o>] [--owner-email <e>]
-//	                  [--operator-emails <e,...>] [--breakglass-email <e>]
+//	                  [--breakglass-email <e>]
 //	bp instance check [--env-file <file>] [--target containerapps|vm] [--skip database,media,url]
 //	                  [--studio-url <url>]
 //
@@ -96,8 +96,8 @@ func instanceTargetFlag(a *hzArgs) (string, error) {
 }
 
 func runInstanceInit(out *writer, args []string) int {
-	const usage = "bp instance init [--out <file>] [--target containerapps|vm] [--host <h>] [--studio-origin <o>] [--owner-email <e>] [--operator-emails <e,...>] [--breakglass-email <e>]"
-	a, err := parseHzArgs(args, []string{"out", "target", "host", "studio-origin", "owner-email", "operator-emails", "breakglass-email"}, nil, usage)
+	const usage = "bp instance init [--out <file>] [--target containerapps|vm] [--host <h>] [--studio-origin <o>] [--owner-email <e>] [--breakglass-email <e>]"
+	a, err := parseHzArgs(args, []string{"out", "target", "host", "studio-origin", "owner-email", "breakglass-email"}, nil, usage)
 	if err != nil {
 		return useError(out, "usage", err.Error(), exitUsage)
 	}
@@ -117,7 +117,6 @@ func runInstanceInit(out *writer, args []string) int {
 		host:            strings.TrimSpace(a.val("host")),
 		studioOrigin:    strings.TrimSpace(a.val("studio-origin")),
 		ownerEmail:      strings.TrimSpace(a.val("owner-email")),
-		operatorEmails:  strings.TrimSpace(a.val("operator-emails")),
 		breakglassEmail: strings.TrimSpace(a.val("breakglass-email")),
 	}
 	if vals.studioOrigin != "" {
@@ -307,6 +306,9 @@ func instanceCheck(ctx context.Context, env map[string]string, opts instanceChec
 		if v := env["BARKPARK_CLOAK_KEY"]; len(v) < 32 || weakSecret(v) {
 			add("BARKPARK_CLOAK_KEY", instanceDocKeys, "BARKPARK_CLOAK_KEY is shorter than 32 characters or repeats too few characters. Generate one with openssl rand -base64 32.")
 		}
+	}
+	if set("BARKPARK_OPERATOR_EMAILS") {
+		add("BARKPARK_OPERATOR_EMAILS", instanceDocOperator, "BARKPARK_OPERATOR_EMAILS is no longer used and makes no one an operator. Remove it and list the operators' token ids on BARKPARK_OPERATOR_TOKEN_IDS.")
 	}
 	if usable("PREVIEW_JWT_SECRET") {
 		if v := env["PREVIEW_JWT_SECRET"]; len(v) < 32 || weakSecret(v) {

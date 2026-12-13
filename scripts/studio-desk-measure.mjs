@@ -242,8 +242,8 @@
 // exactly what the provenance bracket exists to force.
 //
 // REPRODUCTION. Within a served SHA, all 54 rows reproduce field for field at
-// tolerance zero in 19 of 19 completed runs (scripts/studio-desk-compare.mjs,
-// mechanical, keyed, zero tolerance). ACROSS the SHA boundary the only per-row
+// tolerance zero in 19 of 19 completed runs (compared mechanically, keyed, at
+// zero tolerance by a one-off script since removed). ACROSS the SHA boundary the only per-row
 // fields that differ are `served_sha` and `slot_active` — the provenance
 // stamps. Not one geometry field moved across two deployed builds and both
 // slots.
@@ -317,15 +317,13 @@
 // records `measured_doc` + `measured_doc_source`. See `resolveDocTarget`.
 //
 // ── Playwright resolution ────────────────────────────────────────────────────
-// playwright 1.59.1 + chromium-1217 are cached, but they live in the JS
-// monorepo's node_modules, and this script sits in scripts/ — and is routinely
-// run from a git WORKTREE, which has no node_modules of its own. So we do not
-// assume: `resolvePlaywright()` tries a candidate list (env override, this
-// script's own tree, then the MAIN checkout derived from `git rev-parse
-// --git-common-dir`, which is how a worktree finds the primary clone) and fails
-// loudly with every path it tried. No tiny package.json beside the script,
-// because that would need its own install to stay true.
-//
+// playwright 1.59.1 + chromium-1217 are cached, but they live in the JS monorepo's
+// node_modules, and this script sits in scripts/ — and is routinely run from a git
+// WORKTREE, which has no node_modules of its own. So we do not assume:
+// `resolvePlaywright()` tries a candidate list (env override, this script's own tree,
+// then the MAIN checkout derived from `git rev-parse --git-common-dir`, which is how a
+// worktree finds the primary clone) and fails loudly with every path it tried. No tiny
+// package.json beside the script, because that would need its own install to stay true.
 // Node 22. No dependencies beyond playwright.
 
 import { createRequire } from 'node:module';
@@ -334,6 +332,7 @@ import { fileURLToPath } from 'node:url';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { assertBrowserAllowed } from '../tooling/chrome/no-browser.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const REPO = path.resolve(HERE, '..');
@@ -1241,7 +1240,7 @@ function destinationNote() {
 }
 
 const SSH = ['-i', path.join(os.homedir(), '.ssh/barkpark_indx'), '-o', 'ConnectTimeout=15',
-             '-o', 'StrictHostKeyChecking=accept-new', 'root@157.180.90.121'];
+             '-o', 'StrictHostKeyChecking=yes', '-o', `UserKnownHostsFile="${path.join(REPO, 'deploy', 'known_hosts')}"`, 'root@157.180.90.121'];
 
 // ── playwright ───────────────────────────────────────────────────────────────
 
@@ -1367,6 +1366,7 @@ export function coverageBoundaryLines(b = COVERAGE_BOUNDARY) {
 }
 
 export function resolvePlaywright() {
+  assertBrowserAllowed();
   const tried = [];
   const candidates = [];
 

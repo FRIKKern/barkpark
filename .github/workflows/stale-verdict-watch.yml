@@ -73,18 +73,14 @@ on:
     # ~30-45 minutes", never "at :00 and :30".
     - cron: "*/30 * * * *"
   workflow_dispatch:
-  pull_request:
-    # Deliberately narrow: this trigger exists ONLY so the harness below is not
-    # orphaned. Being paths-filtered also keeps every name in this file out of
-    # the required set, belt and braces with the watch job's `if:`.
-    paths:
-      - "scripts/stale-verdict-watch.sh"
-      - "scripts/stale-verdict-watch.test.sh"
-      - "scripts/stale-verdict-watch-route.sh"
-      - "scripts/stale-verdict-watch.baseline"
-      - ".github/workflows/stale-verdict-watch.yml"
-      - ".github/required-checks.json"
-      - "docs/ops/merge-gates.md"
+  # NO pull_request ARM (decision pack 2, item 5b, gh-36530). It existed only to
+  # run a PR-side harness job, and its path list included
+  # .github/required-checks.json, which many PRs touch. The mutation proofs
+  # still run: they are the first step of every scheduled or dispatched read
+  # below, and a red there files the read-fault issue. A broken edit to the
+  # watch is now caught on main within one read, not on the PR head. The
+  # `!= 'pull_request'` fences stay, so a trigger that comes back still renders
+  # no name on a PR head.
 
 permissions:
   contents: read
@@ -346,17 +342,3 @@ jobs:
             than opening an issue per tick. CLOSE IT once no PR carries a stale
             green; the next scream opens a fresh one.
         run: bash scripts/file-ci-failure-issue.sh
-
-  stale-verdict-harness:
-    name: Stale verdict harness
-    if: github.event_name == 'pull_request'
-    runs-on: ubuntu-latest
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v7
-      - name: Shell syntax
-        run: bash -n scripts/stale-verdict-watch.sh
-      - name: Shell syntax (stale-verdict-watch-route.sh)
-        run: bash -n scripts/stale-verdict-watch-route.sh
-      - name: Mutation proofs (stale-verdict-watch.test.sh)
-        run: bash scripts/stale-verdict-watch.test.sh

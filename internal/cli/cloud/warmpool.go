@@ -617,35 +617,38 @@ func validateAgentURL(name, val string) error {
 
 // agentInstallStep (charter Decision 33) is the configure sub-step that lights up
 // the monitoring beat. It builds the on-box barkpark-agent binary, writes the
-// per-instance report `token` to /etc/barkpark/agent.token (0600) and the
-// health-gate `healthToken` to /etc/barkpark/agent.health.token (0600), writes the
-// control + health URLs to /etc/barkpark/agent.env, installs the COMMITTED
+// per-instance report `token` to /etc/barkpark/agent.token (0600), mints the
+// agent's HEALTH token on the box into /etc/barkpark/agent.health.token (0600)
+// when `mintHealth` is set, writes the control + health URLs to
+// /etc/barkpark/agent.env, installs the COMMITTED
 // deploy/systemd/barkpark-agent.service unit, and enables it — so the box reports
-// its health + vitals home (S12). Both tokens ride in via env ($BP_AGENT_TOK,
-// $BP_AGENT_HEALTH_TOK — Argv only, redacted) so neither lands in the narrated
+// its health + vitals home (S12). The report token rides in via env
+// ($BP_AGENT_TOK — Argv only, redacted) so it never lands in the narrated
 // Title/Cmd; `controlURL`/`healthURL` are validated shell-safe (validateAgentURL)
 // and single-quoted. asdf is sourced (the non-interactive SSH shell skips
 // ~/.bashrc) so `go build` finds the toolchain — the binary is built from the
 // checkout freshen brought to origin/main. The unit reads its URLs from agent.env
 // (via EnvironmentFile), so deploy/instance-deploy.sh can re-install the SAME
 // committed unit on every self-update without knowing the control URL. `umask 077`
-// + chmod 600 keep both token files root-only.
+// + chmod 600 keep the report token file root-only.
 //
-// WHY the health token is here at all: without it the agent's ReqStatsProbe sends
-// no bearer, this box's own GET /v1/instance/request-stats 401s, and req_per_s /
-// p95_ms / err_5xx_per_s report their -1 sentinels FOREVER. That was true of every
-// box in the fleet except guerrilla, which carried a hand-added systemd drop-in in
-// nobody's source control. `healthToken` is the instance's OWN admin bearer — the
-// same credential the health gate already presents to the same box (see
-// BarkparkWeb.RequestStatsController's moduledoc: "the SAME Bearer-token seam the
-// agent's health gate already probes"), so this introduces no second identity.
+// THE HEALTH TOKEN (gh-36474). The agent presents it every beat to this box's own
+// GET /v1/instance/site-deploy and GET /v1/instance/request-stats. It used to be
+// Cloud's admin token, copied into the file — an admin bearer at rest for
+// telemetry, and one that died with every rotation of Cloud's credential
+// (`bp barkparks rotate-admin-token` revokes the old token on the box and nothing
+// rewrote this file). Now the box mints its own with `api/start.sh
+// agent-health-token` (Barkpark.Auth.InstanceHealthToken): kind
+// `instance_health`, permission `instance:health`, admitted by those two routes
+// and refused by every other door. The value is generated, hashed and written ON
+// THE BOX; it never crosses SSH and never appears in this step at all. The same
+// command is what cp-ops' guerrilla-agent-health-token arm runs.
 //
-// An EMPTY or unsafe-shaped healthToken writes NO file and never fails the step:
-// the box goes live metering everything it metered before, and the agent's
-// resolveHealthToken reports "unset" instead of crashing. It also never DELETES an
-// existing file, so a re-run (or a resurrect that carries no admin token) cannot
-// unmeter a box that was already metered.
-func agentInstallStep(token, controlURL, healthURL, healthToken string) CaddyStep {
+// A failed mint never fails the step: the box goes live metering everything
+// except req/s, p95, 5xx and the site-deploy capability, and the agent's
+// resolveHealthToken reports "unset". With `mintHealth` false (a resurrect) the
+// step touches neither the file nor the token, so a restore cannot unmeter a box.
+func agentInstallStep(token, controlURL, healthURL string, mintHealth bool) CaddyStep {
 	const (
 		binPath    = "/usr/local/bin/barkpark-agent"
 		tokenPath  = "/etc/barkpark/agent.token"
@@ -654,38 +657,29 @@ func agentInstallStep(token, controlURL, healthURL, healthToken string) CaddySte
 		unitSrc    = "/opt/barkpark/deploy/systemd/barkpark-agent.service"
 		unitDst    = "/etc/systemd/system/barkpark-agent.service"
 	)
-	// Assert the alphabet before the value is single-quoted into the script —
-	// mirroring the report token's guard at the call site. A rejected value is
-	// DROPPED (no file written), never interpolated: telemetry must not be able to
-	// inject a shell command, and must not be able to fail a go-live either.
-	if validateSecretValue("agent health token", healthToken) != nil {
-		healthToken = ""
-	}
 	script := `set -e; export BP_AGENT_TOK='` + token + `'; ` +
 		`. /root/.asdf/asdf.sh 2>/dev/null || true; ` +
 		`cd /opt/barkpark && go build -o ` + binPath + ` ./cmd/barkpark-agent; ` +
 		`mkdir -p /etc/barkpark; umask 077; ` +
 		`printf '%s' "$BP_AGENT_TOK" > ` + tokenPath + `; chmod 600 ` + tokenPath + `; `
-	if healthToken != "" {
-		script += `export BP_AGENT_HEALTH_TOK='` + healthToken + `'; ` +
-			`printf '%s' "$BP_AGENT_HEALTH_TOK" > ` + healthPath + `; chmod 600 ` + healthPath + `; `
+	if mintHealth {
+		script += `/opt/barkpark/api/start.sh agent-health-token --file ` + healthPath +
+			` || echo 'barkpark-agent: health token mint failed; req/s, p95, 5xx and site-deploy stay unmetered' >&2; `
 	}
 	script += `printf 'BARKPARK_CONTROL_URL=%s\nBARKPARK_HEALTH_URL=%s\n' '` + controlURL + `' '` + healthURL + `' > ` + envPath + `; ` +
 		`install -m 0644 ` + unitSrc + ` ` + unitDst + `; ` +
 		`systemctl daemon-reload; systemctl enable --now barkpark-agent`
 	cmd := "build barkpark-agent + write " + tokenPath + " (value redacted) + agent.env + enable barkpark-agent.service"
-	redact := []string{token}
-	if healthToken != "" {
-		cmd = "build barkpark-agent + write " + tokenPath + " + " + healthPath + " (values redacted) + agent.env + enable barkpark-agent.service"
-		redact = append(redact, healthToken)
+	if mintHealth {
+		cmd = "build barkpark-agent + write " + tokenPath + " (value redacted) + mint " + healthPath + " on the box + agent.env + enable barkpark-agent.service"
 	}
 	return CaddyStep{
 		Title: "install + enable the on-box monitoring agent",
 		Cmd:   cmd,
 		Argv:  []string{"bash", "-lc", script},
-		// The tokens ride in the Argv (base64'd over SSH); scrub them from any
-		// captured output so a step failure never surfaces a value.
-		Redact: redact,
+		// The report token rides in the Argv (base64'd over SSH); scrub it from
+		// any captured output so a step failure never surfaces a value.
+		Redact: []string{token},
 	}
 }
 
@@ -1548,13 +1542,10 @@ func (wp *WarmPool) configureHost(ctx context.Context, host Server, spec GoLiveS
 		case validateAgentURL("control-url", spec.ControlURL) != nil:
 			fmt.Fprintf(os.Stderr, "barkpark-provisioner: WARNING: agent control-url rejected on %s (box serves without the monitoring beat): %v\n", host.IP, validateAgentURL("control-url", spec.ControlURL))
 		default:
-			// secrets.AdminToken is THE admin bearer step 7 just installed on this
-			// box, and the health gate already presents it to this same box —
-			// so handing it to the agent's request-stats probe adds no new
-			// identity and no new blast radius (the box already holds a
-			// plaintext report bearer at 0600 beside it). Empty/unsafe simply
-			// writes no file: the box ships unmetered, exactly as today.
-			if err := runner.Run(ctx, agentInstallStep(spec.AgentToken, spec.ControlURL, spec.healthTarget(), secrets.AdminToken)); err != nil {
+			// The box mints its own health-only token (gh-36474); Cloud's admin
+			// token no longer leaves the provisioner for the agent's file, so a
+			// rotation of it cannot unmeter the box.
+			if err := runner.Run(ctx, agentInstallStep(spec.AgentToken, spec.ControlURL, spec.healthTarget(), true)); err != nil {
 				fmt.Fprintf(os.Stderr, "barkpark-provisioner: WARNING: agent install on %s degraded (box serves without the monitoring beat): %v\n", host.IP, err)
 			}
 		}

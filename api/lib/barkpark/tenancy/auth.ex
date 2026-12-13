@@ -152,15 +152,22 @@ defmodule Barkpark.Tenancy.Auth do
       * `:write` ← "member", "admin", "owner"
       * `:admin` ← "admin", "owner"
 
-  ## Publishing is write minus the draft-only seats
+  ## Publishing is write minus the draft-only seats and tokens
 
-  There is no separate `publish` permission string or action. A principal that
-  may `:write` may also publish, unpublish and delete published documents,
-  EXCEPT when it sits in a draft-only seat (`contributor`, owner decision
-  2026-10-10 on task-348a4fbe24feede6): that seat writes drafts and is refused
-  every change to the published row. `publish_refused?/2` is the one predicate
-  for it, `Barkpark.Content.Lifecycle` asks it at every publish-side door, and
-  `seat_capabilities/3` reports it as `publish`.
+  There is no separate `publish` ACTION. A principal that may `:write` may
+  also publish, unpublish and delete published documents, EXCEPT in two cases:
+
+    * it sits in a draft-only seat (`contributor`, owner decision 2026-10-10 on
+      task-348a4fbe24feede6): that seat writes drafts and is refused every
+      change to the published row;
+    * it is a token holding `write` without the `publish` PERMISSION (or
+      `admin`, which implies it), gh-36046. Tokens minted before the cutover
+      keep publishing until it passes, with a deprecation warning
+      (`Barkpark.Auth.PublishPermission`).
+
+  `publish_refused?/2` is the one predicate for both, `Barkpark.Content.Lifecycle`
+  asks it at every publish-side door, and `seat_capabilities/3` reports it as
+  `publish`.
   """
   import Ecto.Query, warn: false
   require Logger
@@ -848,7 +855,8 @@ defmodule Barkpark.Tenancy.Auth do
       write: write,
       publish:
         write and role not in @draft_only_roles and
-          holder_role(token, workspace_id) not in @draft_only_roles,
+          holder_role(token, workspace_id) not in @draft_only_roles and
+          token_publishes?(token),
       admin: permits?(token, :admin) and "admin" in actions and "admin" in holder
     }
   end
@@ -881,6 +889,11 @@ defmodule Barkpark.Tenancy.Auth do
   # another PRINCIPAL, an unrecognised principal shape, a non-binary workspace
   # id or principal id: nothing. Fails closed, never raises.
   def seat_capabilities(_principal, _membership, _workspace_id), do: @no_seat
+
+  # The token's own `publish` permission (gh-36046): refused only past the
+  # grace, so a pre-cutover `write` token still reports `publish: true`.
+  defp token_publishes?(%ApiToken{permissions: perms, inserted_at: minted_at}),
+    do: Barkpark.Auth.PublishPermission.verdict(perms, minted_at) != :refused
 
   # The seat half of a TOKEN's `:admin` conjunct. Same resolver, same
   # `:inherit_global` reach as `role_permits?(role, ws, :admin)` — this is the
@@ -941,8 +954,10 @@ defmodule Barkpark.Tenancy.Auth do
   def may_create_workspace?(_principal, _anchor_ws_id), do: false
 
   @doc """
-  True when the caller sits in a DRAFT-ONLY seat (`contributor`) and so may
-  not publish, unpublish or delete a published document in `workspace_id`.
+  True when the caller may not publish, unpublish or delete a published
+  document in `workspace_id`: it sits in a DRAFT-ONLY seat (`contributor`), or
+  it is a token holding `write` without `publish` past its grace
+  (`Barkpark.Auth.PublishPermission.context_verdict/1`).
 
   This only ever TAKES AWAY. A caller with no draft-only seat answers `false`
   and keeps whatever its write gate already decided, so an internal job (no
@@ -959,6 +974,38 @@ defmodule Barkpark.Tenancy.Auth do
   """
   @spec publish_refused?(term(), term()) :: boolean()
   def publish_refused?(%Barkpark.Content.CallerContext{} = ctx, workspace_id) do
+    Barkpark.Auth.PublishPermission.context_verdict(ctx) == :refused or
+      draft_only_seat?(ctx, workspace_id)
+  end
+
+  def publish_refused?(_caller, _workspace_id), do: false
+
+  @doc """
+  The whole publish decision for a write that changes the live row:
+  `{:error, :publish_not_permitted}` when `publish_refused?/2` says so;
+  otherwise `:ok`, after queueing the `publish_permission_deprecated` warning
+  when the caller is a `write`-only token still inside its grace
+  (`Barkpark.Auth.PublishPermission.context_verdict/1` answers `:grace`).
+
+  `Barkpark.Content.LiveWriteGate.check_seat/1` calls this, so the content
+  kernel reaches the token rule through this module and never through
+  `Barkpark.Auth` directly.
+  """
+  @spec check_publish_seat(term(), term()) :: :ok | {:error, :publish_not_permitted}
+  def check_publish_seat(ctx, workspace_id) do
+    cond do
+      publish_refused?(ctx, workspace_id) ->
+        {:error, :publish_not_permitted}
+
+      Barkpark.Auth.PublishPermission.context_verdict(ctx) == :grace ->
+        Barkpark.Auth.PublishPermission.warn()
+
+      true ->
+        :ok
+    end
+  end
+
+  defp draft_only_seat?(ctx, workspace_id) do
     seats =
       [{ctx.token_id, "api_token"}, {ctx.user_id, "user"}]
       |> Enum.flat_map(fn {id, type} ->
@@ -984,8 +1031,6 @@ defmodule Barkpark.Tenancy.Auth do
     end
   end
 
-  def publish_refused?(_caller, _workspace_id), do: false
-
   defp scope_seat_workspace(query, workspace_id) do
     case Repo.uuid_or_nil(workspace_id) do
       nil -> query
@@ -996,7 +1041,7 @@ defmodule Barkpark.Tenancy.Auth do
   @doc """
   The caller's GLOBAL auth tier, as one of the closed strings the
   `/v1/capabilities` manifest speaks: `"none" | "read" | "write" | "admin"`,
-  optionally suffixed `"+chat"`.
+  optionally suffixed `"+tasks"` and then `"+chat"`.
 
   THE SINGLE OWNER OF THE LADDER. `Barkpark.Plugins.Capabilities.tier_for_token/1`
   used to carry its own copy of this `cond`, so the tier the manifest ADVERTISES
@@ -1022,6 +1067,10 @@ defmodule Barkpark.Tenancy.Auth do
       `{:workspace, ws}`: a NON-admin, workspace-bound `chat` token. ORTHOGONAL
       (charter D16/D36) — it rides ALONGSIDE the base rank and lifts nothing,
       which is why it is a suffix and not a rung.
+    * `"+tasks"` — `BarkparkWeb.Plugs.TasksScope.scoped?/1`: a token holding
+      `tasks` but not `write`. `RequireWritePermission` admits it on the task
+      verbs only (`TasksScope.admits_write?/2`), so the manifest shows it those
+      verbs and lifts no rank. Orthogonal, like `+chat` (gh-36514).
 
   `nil` (no resolved token) is `"none"`, the existence-hiding floor.
 
@@ -1038,6 +1087,12 @@ defmodule Barkpark.Tenancy.Auth do
         permits?(token, :read) -> "read"
         true -> "none"
       end
+
+    # A write or admin caller already discovers the task verbs through the rank
+    # ladder; the suffix is only for the token TasksScope clamps: `tasks`
+    # without `write` (gh-36514).
+    tasks = Barkpark.Auth.has_permission?(token, "tasks") and not permits?(token, :write)
+    base = if tasks, do: base <> "+tasks", else: base
 
     # A global-admin caller already discovers `chat` through the rank ladder;
     # the suffix is only for the non-admin, workspace-bound `chat` token —

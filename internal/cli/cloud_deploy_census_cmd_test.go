@@ -659,7 +659,7 @@ func TestCloudDeploymentsRefusals(t *testing.T) {
 				// On the TEAM route the operator allowlist has nothing to do
 				// with the refusal, so sending a team owner to edit it is a
 				// remedy that cannot work.
-				"PLATFORM_ADMIN_EMAILS",
+				"PLATFORM_ADMIN_USER_IDS",
 			},
 		},
 		{

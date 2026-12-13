@@ -5,11 +5,7 @@ defmodule Barkpark.Auth do
   alias Barkpark.Accounts.User
   alias Barkpark.Audit
   alias Barkpark.Repo
-  alias Barkpark.Auth.ApiToken
-  alias Barkpark.Auth.LoginTicket
-  alias Barkpark.Auth.SeatTokens
-  alias Barkpark.Auth.TokenExpiry
-  alias Barkpark.Auth.TokenSession
+  alias Barkpark.Auth.{ApiToken, LoginTicket, SeatTokens, SelfMinted, TokenExpiry, TokenSession}
   alias Barkpark.Sharing
   alias Barkpark.Tenancy
   alias Barkpark.Tenancy.Auth, as: TenancyAuth
@@ -998,7 +994,7 @@ defmodule Barkpark.Auth do
                if(forced_cloud? and not force?, do: {:error, :cloud_held_credential}, else: :ok),
              {:ok, expires_at} <- successor_expiry(old, expires_in_days, now),
              raw = mint_raw(old),
-             {:ok, successor} <- insert_successor(old, raw, forced_cloud?, expires_at),
+             {:ok, successor} <- insert_successor(old, raw, forced_cloud?, expires_at, actor),
              :ok <- copy_seats(seats, successor.id),
              retire_at = retire_at(old, now, grace),
              {:ok, old} <-
@@ -1067,7 +1063,7 @@ defmodule Barkpark.Auth do
   defp owner_may_rotate(_old, _actor), do: {:error, :owner_only}
 
   defp within_ceiling(%ApiToken{} = old, seats, %ApiToken{} = actor) do
-    perms_ok? = Enum.all?(old.permissions || [], &(&1 in (actor.permissions || [])))
+    perms_ok? = Enum.all?(old.permissions || [], &Barkpark.Auth.MintCap.holds?(actor, &1))
 
     workspaces =
       [old.workspace_id | Enum.map(seats, & &1.workspace_id)]
@@ -1133,10 +1129,10 @@ defmodule Barkpark.Auth do
 
   # A forced rotation of the Cloud-held credential gives the successor a label
   # that no longer claims Cloud holds it — Cloud keeps the OLD secret.
-  defp insert_successor(%ApiToken{} = old, raw, forced_cloud?, expires_at) do
+  defp insert_successor(%ApiToken{} = old, raw, forced_cloud?, expires_at, actor) do
     label = if forced_cloud?, do: @cloud_admin_label <> " (rotated)", else: old.label
 
-    %ApiToken{dataset_id: old.dataset_id}
+    %ApiToken{dataset_id: old.dataset_id, self_minted: SelfMinted.successor?(old, actor)}
     |> ApiToken.changeset(%{
       token_hash: ApiToken.hash_token(raw),
       label: label,
@@ -1600,6 +1596,7 @@ defmodule Barkpark.Auth do
     * `:id` — the row id to use instead of a generated one. The seed admin
       token takes it from `BARKPARK_SEED_ADMIN_TOKEN_ID`, so the operator can
       list the id in `BARKPARK_OPERATOR_TOKEN_IDS` before the first boot.
+    * `:owner_user_id`, `:minted_by_user_id` — see `Barkpark.Auth.SelfMinted`.
   """
   def create_token(raw_token, label, dataset, permissions, workspace_id \\ nil, opts \\ []) do
     ws_id = workspace_id
@@ -1628,7 +1625,7 @@ defmodule Barkpark.Auth do
         owner_user_id: Keyword.get(opts, :owner_user_id)
       }
 
-      base = %ApiToken{id: Keyword.get(opts, :id)}
+      base = %ApiToken{SelfMinted.base(opts) | id: Keyword.get(opts, :id)}
 
       insert = fn ->
         if is_nil(ws_id) do
@@ -1700,9 +1697,10 @@ defmodule Barkpark.Auth do
 
   # ── Admin-to-admin mint (task-7d4d405e0ee4bcbf) ─────────────────────────────
 
-  # The permissions an admin may hand on. `ops`, `chat` and the share/public
-  # shapes have their own mints and are not delegated here.
-  @delegable_permissions ~w(read write admin)
+  # The permissions an admin may hand on (`tasks`: gh-36514; `publish`:
+  # gh-36046). `ops`, `chat` and the share/public shapes have their own mints
+  # and are not delegated here.
+  @delegable_permissions ~w(read write publish admin tasks)
 
   @doc false
   def delegable_permissions, do: @delegable_permissions
@@ -1821,7 +1819,7 @@ defmodule Barkpark.Auth do
   end
 
   defp within_actor(perms, %ApiToken{} = actor) do
-    case Enum.reject(perms, &has_permission?(actor, &1)) do
+    case Enum.reject(perms, &Barkpark.Auth.MintCap.holds?(actor, &1)) do
       [] -> :ok
       missing -> {:error, {:escalation, missing}}
     end
@@ -2100,13 +2098,14 @@ defmodule Barkpark.Auth do
   # working untouched — no migration, no revoke, no backfill.
   @pat_admin_roles ~w(owner admin)
   @pat_allowed_member_permissions ~w(read)
-  @pat_allowed_elevated_permissions ~w(read write)
+  # `publish` (gh-36046): an owner/admin seat publishes, so its PAT may too.
+  @pat_allowed_elevated_permissions ~w(read write publish)
 
   @doc """
   Mint a self-service Personal Access Token, ROLE-GATED on the minting admin's
   workspace role. The `:role` opt is the minter's workspace role (the Studio
   pane passes the current admin's role); a `member` may mint only `["read"]`,
-  an `owner`/`admin` may mint up to `["read", "write"]` — never `"admin"`. A
+  an `owner`/`admin` may mint up to `["read", "write", "publish"]` — never `"admin"`. A
   request to mint above the role returns `{:error, :forbidden}` (the server is
   the authority — never trust a client-supplied permission set).
 
@@ -2126,7 +2125,7 @@ defmodule Barkpark.Auth do
   (default `"production"`), `:created_by`, `:ttl` (seconds; `nil` = never;
   default 30 days; over 365 days is refused, never clamped), `:owner_user_id` (bind the token to a
   USER identity — set ONLY by the session-gated self-mint, hard-bound to the
-  authenticated caller; never a client-supplied value).
+  authenticated caller; never a client-supplied value), `:minted_by_user_id` (`SelfMinted`).
 
   `:expires_at` (task-9d2cdfae246cc486) — a caller-REQUESTED expiry
   (`TokenExpiry.request()`: `nil` | a `DateTime.t()`), taking precedence over
@@ -2169,7 +2168,8 @@ defmodule Barkpark.Auth do
         name: name,
         label: name,
         dataset: Keyword.get(opts, :dataset, "production"),
-        permissions: permissions,
+        # A workspace-admin seat token keeps the exact set its DB check pins.
+        permissions: SeatTokens.permissions(seat_scope, permissions),
         workspace_id: ws_id,
         seat_scope: seat_scope,
         created_by: Keyword.get(opts, :created_by),
@@ -2182,9 +2182,9 @@ defmodule Barkpark.Auth do
 
       result =
         if is_nil(ws_id) do
-          insert_api_token(%ApiToken{}, token_attrs)
+          insert_api_token(SelfMinted.base(opts), token_attrs)
         else
-          insert_token_with_membership(%ApiToken{}, token_attrs, ws_id, permissions)
+          insert_token_with_membership(SelfMinted.base(opts), token_attrs, ws_id, permissions)
         end
 
       with {:ok, token} <- result, do: {:ok, {raw, token}}
@@ -2248,7 +2248,7 @@ defmodule Barkpark.Auth do
   def max_pat_permissions_for_role(_role), do: @pat_allowed_member_permissions
 
   # Gate the requested permission set against the minter's workspace role. The
-  # elevated set tops out at `write`, so an explicitly-requested `["admin"]` is
+  # elevated set tops out at `publish` (never `admin`), so an explicitly-requested `["admin"]` is
   # `{:error, :forbidden}` at EVERY role — this is the same allowed set
   # `max_pat_permissions_for_role/1` publishes, never a second opinion.
   defp authorize_pat_permissions(role, permissions) do
@@ -2438,7 +2438,8 @@ defmodule Barkpark.Auth do
   # `/v1/chat` (herd-s4). The mint is workspace-bound (below), so
   # `RequireChatAccess` resolves it to `{:workspace, ws}` — fail-closed tenant
   # inheritance by construction, never instance-global. NEVER `share-edit-*`
-  # (opaque share perms), NEVER `admin`, NEVER caller-supplied.
+  # (opaque share perms), NEVER `admin`, NEVER caller-supplied. `publish` rides
+  # along only when the minter holds it there (gh-36046).
   @claude_session_permissions ~w(read write chat)
   @claude_session_token_prefix "bpcs_"
 
@@ -2502,9 +2503,8 @@ defmodule Barkpark.Auth do
         label: "claude-session #{session_id}",
         dataset: dataset,
         dataset_bound: dataset_bound,
-        # NON-OVERRIDABLE curated permissions — a caller can never inject
-        # "admin" (or anything else) here.
-        permissions: @claude_session_permissions,
+        # NON-OVERRIDABLE curated permissions: a caller never injects "admin".
+        permissions: claude_session_permissions(minter, ws_id),
         workspace_id: ws_id,
         expires_at: DateTime.add(now, clamp_claude_session_ttl(opts[:ttl]))
       }
@@ -2516,6 +2516,9 @@ defmodule Barkpark.Auth do
   end
 
   def create_claude_session_token(_minter, _session_id, _opts), do: {:error, :invalid_args}
+
+  defp claude_session_permissions(m, ws),
+    do: Barkpark.Auth.PublishPermission.with_minter_publish(@claude_session_permissions, m, ws)
 
   defp minter_workspace_id(%ApiToken{workspace_id: ws_id}), do: ws_id
   defp minter_workspace_id(_), do: nil

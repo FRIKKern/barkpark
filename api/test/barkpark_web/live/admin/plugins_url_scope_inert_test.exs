@@ -126,6 +126,8 @@ defmodule BarkparkWeb.Admin.PluginsUrlScopeInertTest do
     assert page(real, [ctx.foreign.slug]) == page(none, [missing])
   end
 
+  # Plugins-off: the onixedit plugin's settings page
+  @tag :requires_plugins
   test "plugin settings: the dataset and workspace segments are echoed, never read", ctx do
     path = fn ws, ds -> plugins(ws, ds) <> "/onixedit/settings" end
 

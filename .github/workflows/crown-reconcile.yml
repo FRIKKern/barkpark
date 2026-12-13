@@ -101,8 +101,12 @@ on:
     # ~6-7 hours", never "at :05".
     - cron: "5 */6 * * *"
   workflow_dispatch:
-  push:
-    branches: [main]
+  # NO push: ARM (gh-36552, 2026-12-11). It used to fire on every push to main,
+  # and it read the same live delivery rows whatever the push held: the verdict
+  # is about production, not about the commit, so it painted 4 of 100 main tips
+  # red for a fact no commit caused. Every red still files the `crown-reconcile`
+  # issue through the step below, which is its reader without the push arm.
+  # Measured cost of the push arm: one run on 49 of the last 50 main pushes.
   pull_request:
     # Deliberately narrow: this trigger exists ONLY so the harness below is not
     # orphaned. Being paths-filtered also keeps every name in this file out of
@@ -134,7 +138,8 @@ permissions:
 
 concurrency:
   group: crown-reconcile-${{ github.ref == 'refs/heads/main' && github.sha || github.ref }}
-  # NEVER a literal `true`: on push-to-main that self-cancels the reconciler dark.
+  # NEVER a literal `true`: on main (schedule, dispatch) that self-cancels the
+  # reconciler dark.
   cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 jobs:

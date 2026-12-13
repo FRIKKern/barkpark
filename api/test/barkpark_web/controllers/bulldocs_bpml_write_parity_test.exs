@@ -98,6 +98,8 @@ defmodule BarkparkWeb.BulldocsBpmlWriteParityTest do
     end
   end
 
+  # Plugins-off: the bulldocs plugin registers the paper schema a Paper write resolves its reader against
+  @tag :requires_plugins
   test "a token pinned to its home with a read-only seat, holding admin, writes there" do
     h = tenant!()
     {raw, token} = token!(h.ws.id, ["admin"])
@@ -111,6 +113,8 @@ defmodule BarkparkWeb.BulldocsBpmlWriteParityTest do
     assert rows(slug) == [h.ws.id]
   end
 
+  # Plugins-off: the bulldocs plugin registers the paper schema a Paper write resolves its reader against
+  @tag :requires_plugins
   test "a request naming no workspace writes in the pinned token's home" do
     h = tenant!()
     {raw, _token} = token!(h.ws.id, ["admin"])
@@ -119,6 +123,8 @@ defmodule BarkparkWeb.BulldocsBpmlWriteParityTest do
     assert rows(slug) == [h.ws.id]
   end
 
+  # Plugins-off: the bulldocs plugin registers the paper schema a Paper write resolves its reader against
+  @tag :requires_plugins
   test "a request naming no workspace writes in a workspace-less token's one seat" do
     a = tenant!()
     {raw, token} = token!(nil, ["admin"])

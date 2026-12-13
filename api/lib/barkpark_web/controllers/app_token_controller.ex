@@ -48,10 +48,14 @@ defmodule BarkparkWeb.AppTokenController do
   plug(BarkparkWeb.Plugs.RefuseScopedAdminToken when action != :delete_current)
 
   alias Barkpark.{Accounts, Audit, Auth, RateLimiter, Sso, Tenancy}
+  alias Barkpark.Auth.SelfMinted
   alias Barkpark.Tenancy.Auth, as: TenancyAuth
   alias BarkparkWeb.ErrorResponse
 
-  @app_token_permissions ~w(read write chat)
+  # `publish` (gh-36046) may be asked for; the default set stays draft-only
+  # until the Cloud proxy asks for it by name.
+  @app_token_permissions ~w(read write publish chat)
+  @app_token_default_permissions ~w(read write chat)
   @app_token_prefix "bpapp_"
 
   # D7 sibling bucket on the instance side: `{:app_token_revoke, ip}`, 10/min —
@@ -74,8 +78,9 @@ defmodule BarkparkWeb.AppTokenController do
       mints only for a user who already holds an owner/admin/member seat there;
       anyone else gets the same 422 as an unknown workspace, and nothing is
       created.
-    * `permissions` defaults to `#{inspect(@app_token_permissions)}` and must be
-      a non-empty subset of it — `admin` is unmintable here by construction.
+    * `permissions` defaults to `#{inspect(@app_token_default_permissions)}`
+      and must be a non-empty subset of `#{inspect(@app_token_permissions)}`
+      — `admin` is unmintable here by construction.
     * `dataset` defaults to `"production"`; `label` to `"app:" <> email`.
 
   201 → `{"token": raw, "workspace_id": ..., "permissions": [...],
@@ -503,11 +508,11 @@ defmodule BarkparkWeb.AppTokenController do
   defp mint(conn, params) do
     with {:ok, email} <- fetch_email(params),
          :ok <- label_names_email(params, email),
-         :ok <- may_mint_for(conn.assigns.api_token, email),
          {:ok, permissions} <- fetch_permissions(params),
          {:ok, provision_seat?} <- fetch_provision_seat(params),
          {:ok, workspace} <- resolve_workspace(params),
          :ok <- may_mint_into(conn.assigns.api_token, workspace),
+         :ok <- may_mint_for_user(conn.assigns.api_token, email, workspace),
          {:ok, _binding} <-
            Auth.inherit_dataset_binding(
              conn.assigns.api_token,
@@ -528,6 +533,10 @@ defmodule BarkparkWeb.AppTokenController do
       case Auth.create_token(raw, label, dataset, permissions, workspace.id,
              class: :app,
              owner_user_id: user.id,
+             # The bearer's own user, only when the bearer is itself
+             # self-minted: the row is `self_minted` only when that is the
+             # user the token is for.
+             minted_by_user_id: SelfMinted.minted_by(conn.assigns.api_token),
              dataset_bound: dataset_named?(params),
              actor: conn.assigns.api_token
            ) do
@@ -590,13 +599,6 @@ defmodule BarkparkWeb.AppTokenController do
           conn,
           "a label starting with \"app:\" must be \"app:\" followed by the email"
         )
-
-      {:error, :operator_account} ->
-        ErrorResponse.emit_fields(conn, :forbidden, %{
-          code: "forbidden",
-          required: "platform_operator",
-          message: "only the instance operator mints an app token for an operator account"
-        })
     end
   end
 
@@ -605,14 +607,11 @@ defmodule BarkparkWeb.AppTokenController do
 
   defp audit_label(label, _email, _user_id), do: label
 
-  # task-60ed926e61d3d048: `RequirePlatformOperator` resolves an app token's
-  # identity from `owner_user_id` (stamped above, #21569) and no longer reads
-  # the label. A minted token's owner is the user for `email`, so (2) is the
-  # load-bearing guard: a token FOR an email on the armed operator allowlist is
-  # minted only by a bearer the allowlist already names — otherwise any minting
-  # admin could hand itself the operator's identity. (1) keeps the `app:` label
-  # namespace honest: such a label must name THIS token's email. Labels outside
-  # the "app:" namespace are unaffected.
+  # task-60ed926e61d3d048: keeps the `app:` label namespace honest: such a
+  # label must name THIS token's email. Labels outside the "app:" namespace are
+  # unaffected. `RequirePlatformOperator` reads neither the label nor the
+  # owner's email (#36489): only a listed token id is an operator, so a freshly
+  # minted token is never one.
   defp label_names_email(%{"label" => label}, email) when is_binary(label) do
     case String.downcase(String.trim(label)) do
       "app:" <> named ->
@@ -624,15 +623,6 @@ defmodule BarkparkWeb.AppTokenController do
   end
 
   defp label_names_email(_params, _email), do: :ok
-
-  defp may_mint_for(bearer, email) do
-    %{emails: operator_emails} = BarkparkWeb.Plugs.RequirePlatformOperator.allowlist()
-
-    if String.downcase(email) in operator_emails and
-         not BarkparkWeb.Plugs.RequirePlatformOperator.permits?(bearer),
-       do: {:error, :operator_account},
-       else: :ok
-  end
 
   defp fetch_email(%{"email" => email}) when is_binary(email) do
     case String.trim(email) do
@@ -654,7 +644,7 @@ defmodule BarkparkWeb.AppTokenController do
   end
 
   defp fetch_permissions(%{"permissions" => _}), do: {:error, :invalid_permissions}
-  defp fetch_permissions(_), do: {:ok, @app_token_permissions}
+  defp fetch_permissions(_), do: {:ok, @app_token_default_permissions}
 
   # `workspace` accepts a slug (the Cloud proxy sends its stored bootstrap
   # workspace slug) or an id; absent/null falls back to the Default Workspace.
@@ -749,6 +739,39 @@ defmodule BarkparkWeb.AppTokenController do
   end
 
   defp may_mint_into(_bearer, _workspace), do: :ok
+
+  # Minting FOR ANOTHER USER. The minted token carries `owner_user_id` and acts
+  # as that user (`CallerContext.from_token/2`), so a bearer may mint one for
+  # someone other than its own owner user only:
+  #
+  #   * into a workspace it administers by its OWN seat
+  #     (`Tenancy.Auth.workspace_admin?/2`), or
+  #   * when the platform operator allowlist names it
+  #     (`RequirePlatformOperator.listed?/1`).
+  #
+  # `listed?/1` is false for everyone while the allowlist is unset, so on such
+  # an instance only the own-seat arm is left. The instance-admin binding that
+  # `may_mint_into/2` lets through (an unbound token, or one bound to the
+  # Default workspace) is NOT enough here on its own. The refusal is the same
+  # 422 as an unresolvable workspace, as `may_mint_into/2` answers.
+  #
+  # Minting for yourself (the bearer's own owner user) is unchanged. Only such
+  # a mint by a bearer that is itself self-minted comes out `self_minted`
+  # (`Barkpark.Auth.SelfMinted.minted_by/1`).
+  defp may_mint_for_user(bearer, email, %{id: ws_id}) do
+    cond do
+      own_user?(bearer, email) -> :ok
+      TenancyAuth.workspace_admin?(bearer, ws_id) -> :ok
+      BarkparkWeb.Plugs.RequirePlatformOperator.listed?(bearer) -> :ok
+      true -> {:error, :workspace_not_found}
+    end
+  end
+
+  defp own_user?(%{owner_user_id: uid}, email) when is_binary(uid) do
+    match?(%Accounts.User{id: ^uid}, Accounts.get_user_by_email(email))
+  end
+
+  defp own_user?(_bearer, _email), do: false
 
   # A token bound to the seeded Default workspace is the instance-level admin
   # credential (the Cloud control plane's stored per-instance token, "fleet

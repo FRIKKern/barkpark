@@ -1,0 +1,30 @@
+<!doctype html>
+<!-- A page that loads BarkUI from the folder only, in the order USING.md gives: tests/dist.test.mjs reads it beside
+     a fresh build. -->
+<html lang="en" data-skin="fjord">
+<head>
+  <meta charset="utf-8">
+  <title>BarkUI from the folder</title>
+  <link rel="stylesheet" href="tokens.css">
+  <link rel="stylesheet" href="fonts.css">
+  <link rel="stylesheet" href="barkui.css">
+  <link rel="stylesheet" href="glyphs.css">
+  <link rel="icon" href="marks/dog.svg">
+</head>
+<body>
+  <section id="raised" data-surface="raised">
+    <div id="field" data-slot="field">
+      <label id="label" data-slot="field-label" for="title">Title</label>
+      <input id="title" data-slot="input">
+    </div>
+    <button id="solid" data-slot="button" data-variant="solid" type="button">Save</button>
+    <button id="plain" data-slot="button" type="button">New page</button>
+  </section>
+  <section id="ember" data-skin="ember" data-color-scheme="dark">
+    <button id="ember-solid" data-slot="button" data-variant="solid" type="button">Publish</button>
+  </section>
+  <section id="square" data-corner="square">
+    <button id="square-button" data-slot="button" type="button">Square</button>
+  </section>
+</body>
+</html>

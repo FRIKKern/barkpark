@@ -163,6 +163,11 @@ defmodule BarkparkWeb.FlatAliasRouteCensusTest do
        "slug-derived + membership-checked (TenancyAuth.member?/2 against the URL's " <>
          "workspace, BEFORE the body is buffered) and the key is re-bound by Media.put_blob/3, " <>
          "so an admin of B naming B still cannot address a key A owns."},
+    {"GET", "/api/workspaces/:workspace_slug/media/blob/*path"} =>
+      {:workspace_derived,
+       "slug-derived + workspace_admin?/2 against the URL's workspace, then the key must " <>
+         "lie under a dataset of THAT workspace (Media.DatasetKeyedBlob.read/2), so an " <>
+         "admin of B naming B still cannot read a key A owns (#36382)."},
     # WorkspaceController.projects
     {"GET", "/api/workspaces/:workspace_slug/projects"} =>
       {:workspace_derived,
@@ -416,6 +421,13 @@ defmodule BarkparkWeb.FlatAliasRouteCensusTest do
        "credential-derived: describes the BEARER only — its own row, its own workspace " <>
          "(token.workspace_id) and its own seat there (task-bc2541aca8541ff1). No other " <>
          "token or tenant row is read."},
+    # LoginLinkController.create
+    {"POST", "/v1/auth/login-links"} =>
+      {:global,
+       "instance-global by design: a platform operator mints a one-time sign-in link for " <>
+         "an account (Accounts.build_operator_login_token/2), and an account belongs to no " <>
+         "workspace. Gated like the email form of /v1/auth/login-tickets: admin bearer, plus " <>
+         "the platform-operator allowlist when armed. :current_workspace is never read."},
     # LoginTicketController.create
     {"POST", "/v1/auth/login-tickets"} =>
       {:global,

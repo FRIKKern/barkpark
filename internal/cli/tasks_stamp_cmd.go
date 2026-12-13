@@ -147,7 +147,7 @@ func runTaskStamp(out *writer, g globals, ctx manifest.Context, m *manifest.Mani
 	// edges but strictly better than shipping the met-flip unguarded.
 	if !declared && stampMergeGateFallback(sa) {
 		return useError(out, "merge_gated_criterion",
-			"refusing to stamp a MERGE-GATED criterion met: --criterion-text carries the MERGE-GATED marker, and that row is the lead's to close (a builder flipping it fabricates a done before the PR exists). Pass --merge-gated \"<why this stamp is yours to make>\" to override — it is an ASSERTION, not a permission: nothing checks that you are a lead, and the server cannot, because it authenticates your api_token and not the worker_id you typed. The override is RECORDED as an assertion (content.merge_gate_autostamp.stamp_overrides, carrying \"verified\": false, your asserted worker, and the token actually authenticated). (This server is too old to declare --merge-gated, so the match is on the TEXT you passed and may be a false positive on a criterion that merely MENTIONS merge-gating.)",
+			"refusing to stamp a MERGE-GATED criterion met: --criterion-text carries the MERGE-GATED marker, and that row is the lead's to close (a builder flipping it fabricates a done before the PR exists). Pass --merge-gated \"<why this stamp is yours to make>\" to override — it needs a token with the admin permission; the worker_id you typed is an ASSERTION, because the server authenticates your api_token and not the worker. The override is RECORDED as an assertion (content.merge_gate_autostamp.stamp_overrides, carrying \"verified\": false, your asserted worker, and the token actually authenticated). (This server is too old to declare --merge-gated, so the match is on the TEXT you passed and may be a false positive on a criterion that merely MENTIONS merge-gating.)",
 			exitValidation)
 	}
 
@@ -286,8 +286,8 @@ const (
 		"I am the lead closing the gate\". " +
 		"The reason is PERSISTED beside the stamp (content.merge_gate_autostamp.stamp_overrides[].reason) " +
 		"on the same write as the flip, the shape the close path's close_override.* records already use. " +
-		"It is still an ASSERTION and not a permission — nothing checks that you are a lead — but it is now " +
-		"an assertion somebody signed."
+		"It needs a token with the admin permission (403 override_requires_admin otherwise), and the " +
+		"worker you name is still an ASSERTION — but it is now an assertion somebody signed."
 )
 
 // stampReadbackRetryDelay is the whole budget of the stamp read-back's second

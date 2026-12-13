@@ -122,6 +122,8 @@ defmodule BarkparkWeb.SseRetireOnDeployFlipTest do
       {:ok, raw: raw, sid: session.id}
     end
 
+    # Plugins-off: the studio_chat capability mounts the chat session stream
+    @tag :requires_plugins
     test "a retire broadcast ends the session stream with a final event", ctx do
       task =
         Task.async(fn ->

@@ -33,8 +33,8 @@ defmodule BarkparkCloud.Web.RouterBuildLogBytesTest do
   @password "correct-horse-battery"
 
   setup do
-    prior = Application.get_env(:barkpark_cloud, :platform_admin_emails, [])
-    on_exit(fn -> Application.put_env(:barkpark_cloud, :platform_admin_emails, prior) end)
+    prior = Application.get_env(:barkpark_cloud, :platform_admin_user_ids, [])
+    on_exit(fn -> Application.put_env(:barkpark_cloud, :platform_admin_user_ids, prior) end)
     :ok
   end
 
@@ -84,7 +84,7 @@ defmodule BarkparkCloud.Web.RouterBuildLogBytesTest do
     {:ok, user} = Accounts.register_user(%{email: "op-#{n}@example.com", password: @password})
     {:ok, team} = Accounts.create_team(%{name: "OpTeam #{n}", slug: "opteam-#{n}"})
     {:ok, _} = Accounts.add_member(team, user, "owner")
-    Application.put_env(:barkpark_cloud, :platform_admin_emails, [user.email])
+    Application.put_env(:barkpark_cloud, :platform_admin_user_ids, [user.id])
     user
   end
 

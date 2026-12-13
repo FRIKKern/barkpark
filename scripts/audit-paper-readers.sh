@@ -491,8 +491,12 @@ jq -s '.' "$structures" >"$structure_input"
 # the same. What was missing is a CHECK OF THE ARTIFACT. Keep going (the JSON
 # witness for every audited Paper is the artifact's whole point), but say out
 # loud when the report is unusable, so the red below is attributable.
+#
+# The full report goes in, `findings` included: each one is a Paper id,
+# revision, block path and rule name, never block content. Without it the
+# artifact says how many blocks are wrong but not which (#36526).
 structure_rc=0
-python3 scripts/paper_structure.py --input "$structure_input" --summary-only \
+python3 scripts/paper_structure.py --input "$structure_input" \
   >"$structure_report" || structure_rc=$?
 if ! jq -e 'type == "object" and has("violations")' "$structure_report" >/dev/null 2>&1; then
   echo "audit-paper-readers: scripts/paper_structure.py exited ${structure_rc} WITHOUT a usable summary report. The ok expression below therefore fails on the MISSING report, NOT on a block-shape violation in the corpus. Read the python traceback above. Its unit suite is scripts/paper_structure_test.py, wired in shell-harnesses.yml job tooling-harnesses." >&2

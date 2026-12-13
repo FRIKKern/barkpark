@@ -10,7 +10,7 @@ defmodule BarkparkWeb.ChatRegisteredHostReadsTest do
 
   The seat that may see it is the seat that may drive it
   (`HostExecutionGate.may_see_session?/2`): an owner or admin seat in the
-  session's workspace, or a token whose `owner_user_id` is an owner there.
+  session's workspace, or a token an owner there minted for itself.
   """
   use BarkparkWeb.ConnCase, async: false
 
@@ -234,11 +234,11 @@ defmodule BarkparkWeb.ChatRegisteredHostReadsTest do
     assert "HOST-CHAT-TITLE" in listed_titles(admin_raw)
   end
 
-  test "CONTROL: a member-seat token held for an owner reads and lists it",
+  test "CONTROL: a member-seat token an owner minted for itself reads and lists it",
        %{ws: ws, host_sid: host_sid} do
     user = register_user("host-reads-#{System.unique_integer([:positive])}@example.test")
     {:ok, _} = TenancyAuth.create_membership(ws.id, user.id, "owner", "user")
-    {raw, _} = mint!(["read", "chat"], ws.id, owner_user_id: user.id)
+    {raw, _} = mint!(["read", "chat"], ws.id, owner_user_id: user.id, minted_by_user_id: user.id)
 
     assert (json_conn(raw) |> get("/v1/chat/sessions/#{host_sid}")).status == 200
     assert "HOST-CHAT-TITLE" in listed_titles(raw)

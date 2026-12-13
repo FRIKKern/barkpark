@@ -83,6 +83,8 @@ defmodule BarkparkWeb.MediaDeleteMultiTypeArrayTest do
     refute Repo.get(MediaFile, file.id)
   end
 
+  # Plugins-off: the media plugin's upload hook creates the mediaAsset companion document the refs point at
+  @tag :requires_plugins
   test "an image member of a multi-type array blocks the delete with 409" do
     file = media_file!()
     asset_doc_id = asset_doc_id!(file)
@@ -111,6 +113,8 @@ defmodule BarkparkWeb.MediaDeleteMultiTypeArrayTest do
     assert Content.published_id(draft.doc_id) in referrers
   end
 
+  # Plugins-off: the media plugin's upload hook creates the mediaAsset companion document the refs point at
+  @tag :requires_plugins
   test "a reference member of a multi-type array blocks the delete with 409" do
     file = media_file!()
     asset_doc_id = asset_doc_id!(file)
@@ -136,6 +140,8 @@ defmodule BarkparkWeb.MediaDeleteMultiTypeArrayTest do
 
   # A field that allows a reference AND an image must check both shapes. The
   # old code picked one arm per field, so the image member went unchecked.
+  # Plugins-off: the media plugin's upload hook creates the mediaAsset companion document the refs point at
+  @tag :requires_plugins
   test "an image member of an array that also allows references blocks the delete with 409" do
     file = media_file!()
     asset_doc_id = asset_doc_id!(file)

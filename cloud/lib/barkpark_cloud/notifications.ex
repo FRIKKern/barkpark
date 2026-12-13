@@ -37,6 +37,7 @@ defmodule BarkparkCloud.Notifications do
   alias BarkparkCloud.Accounts
   alias BarkparkCloud.Accounts.Team
   alias BarkparkCloud.Mailer
+  alias BarkparkCloud.PlatformAdmins
   alias BarkparkCloud.Registry
   alias BarkparkCloud.Registry.Site
   alias BarkparkCloud.Registry.Vault
@@ -1606,35 +1607,17 @@ defmodule BarkparkCloud.Notifications do
   end
 
   @doc """
-  The platform-operator recipient set — the canonical stored emails of the
-  configured admin account(s).
+  The platform-operator RECIPIENT set: the stored emails of the users on the
+  platform-admin id allowlist (`PLATFORM_ADMIN_USER_IDS`), via
+  `PlatformAdmins.emails/0`. An id with no user is dropped; `[]` when the list
+  is unset, which callers treat as a no-op.
 
-  There is NO platform-admin flag on a User today (roles are strictly per-team —
-  owner/admin/member), so the operator names the admin account(s)
-  `mix barkpark_cloud.create_admin` minted via the `:platform_admin_emails`
-  config allowlist. Each configured address is resolved to a REGISTERED user (a
-  typo or a gone account is dropped, never mailed) and de-duped; the canonical
-  stored email is returned. Empty/unconfigured → `[]`, which callers treat as a
-  no-op — and which the `/v1/me` `platform_operator` boolean reads as
-  fail-closed `false`.
-
-  Public because `GET /v1/me` derives its `platform_operator` boolean from this
-  allowlist (membership by email, never a team role — the Authz law keeps
-  authority per-membership-row). This is the DECLARED interim operator principal
-  per charter GR9: `isu-backlog-operator-principal` inherits/reconciles this
-  boolean when a first-class platform-operator principal lands.
+  This is an address list for mail and nothing more. It does not decide who is
+  a platform admin: `/v1/me`'s `platform_operator` and
+  `Auth.require_platform_operator/2` both ask `PlatformAdmins.admin?/1`, by user
+  id. The legacy `PLATFORM_ADMIN_EMAILS` list is not read here.
   """
-  def platform_admin_emails do
-    :barkpark_cloud
-    |> Application.get_env(:platform_admin_emails, [])
-    |> List.wrap()
-    |> Enum.map(&normalize_recipient/1)
-    |> Enum.reject(&is_nil/1)
-    |> Enum.map(&Accounts.get_user_by_email/1)
-    |> Enum.reject(&is_nil/1)
-    |> Enum.map(& &1.email)
-    |> Enum.uniq()
-  end
+  def platform_admin_emails, do: PlatformAdmins.emails()
 
   ## ── Alert dispatch (the softer half) ─────────────────────────────────────
 

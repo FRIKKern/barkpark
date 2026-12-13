@@ -577,7 +577,7 @@ defmodule Barkpark.Api.OpenApi do
     |> Map.put(
       "400",
       err_resp(
-        "malformed: ?since or ?limit is not a whole number, or ?since is past the largest cursor."
+        "malformed: ?limit is not a whole number, or ?since is not a cursor this server issued for this dataset at this URL."
       )
     )
   end
@@ -624,6 +624,7 @@ defmodule Barkpark.Api.OpenApi do
               "previous_rev",
               "deleted",
               "cursor",
+              "event_id",
               "timestamp"
             ],
             "properties" => %{
@@ -634,7 +635,14 @@ defmodule Barkpark.Api.OpenApi do
               "rev" => %{"type" => ["string", "null"]},
               "previous_rev" => %{"type" => ["string", "null"]},
               "deleted" => %{"type" => "boolean"},
-              "cursor" => %{"type" => "string"},
+              "cursor" => %{
+                "type" => "string",
+                "description" => "Opaque; the position just past this change."
+              },
+              "event_id" => %{
+                "type" => "string",
+                "description" => "The event id, as a listen stream's Last-Event-ID."
+              },
               "timestamp" => %{"type" => "string", "format" => "date-time"}
             }
           }
@@ -644,7 +652,8 @@ defmodule Barkpark.Api.OpenApi do
         "since" => %{"type" => "string"},
         "cursor" => %{
           "type" => "string",
-          "description" => "The last event this page scanned; send it back as ?since=."
+          "description" =>
+            "Opaque position of the last event this page scanned; send it back as ?since=."
         },
         "has_more" => %{"type" => "boolean"}
       },

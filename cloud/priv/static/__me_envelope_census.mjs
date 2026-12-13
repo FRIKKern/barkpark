@@ -163,7 +163,7 @@ const ROUTER = process.argv[2] || path.join(here, "../../lib/barkpark_cloud/web/
 // legitimate scalar-returning remote calls in the /v1/me map —
 // `Accounts.two_factor_enabled?/1`, `Accounts.team_role/2`,
 // `Authz.team_admin?/2`, `Authz.team_owner?/2` and
-// `Notifications.platform_admin_emails/0` — are MAPPED, not signed: this census
+// `PlatformAdmins.admin?/1` — are MAPPED, not signed: this census
 // opens their modules, reads every clause head, and PROVES none returns a map
 // literal. So are the three the SIBLING census reaches (`Sites.Deploy`,
 // `DeployLedger`, `FailureCopy`). The only signed entries are `Atom` and
@@ -182,6 +182,7 @@ const MODULE_SOURCES = {
   Accounts: path.join(here, "../../lib/barkpark_cloud/accounts.ex"),
   Authz: path.join(here, "../../lib/barkpark_cloud/accounts/authz.ex"),
   Notifications: path.join(here, "../../lib/barkpark_cloud/notifications.ex"),
+  PlatformAdmins: path.join(here, "../../lib/barkpark_cloud/platform_admins.ex"),
   // Reached only by the SIBLING census (__envelope_census.mjs), whose
   // /v1/sites serializer states `url:` through a remote call. Mapped here
   // rather than signed, for the same reason as the five above: this census

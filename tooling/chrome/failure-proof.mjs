@@ -53,7 +53,8 @@ export async function proveChromeFailure(run) {
       owner = { pid: child.pid, profile };
       // Dump-DOM callers enter this callback before the launcher has run.
       for (let attempt = 0; attempt < 40; attempt++) {
-        if (!worker && existsSync(workerPidFile)) worker = Number(readFileSync(workerPidFile, "utf8"));
+        // Re-read every time: a relaunched Chrome (gh-36530) rewrites the file.
+        if (existsSync(workerPidFile)) worker = Number(readFileSync(workerPidFile, "utf8")) || worker;
         started = ownedProcesses(child.pid, profile);
         if (worker && started.includes(worker) && started.length > 2) break;
         await pause(50);

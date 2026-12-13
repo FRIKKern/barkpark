@@ -40,6 +40,7 @@ defmodule BarkparkWeb.Studio.DeskLive do
   alias Barkpark.Structure
   alias BarkparkWeb.ScopeHelpers
   alias BarkparkWeb.Studio.Desk.Bulk
+  alias BarkparkWeb.Studio.Desk.CommentActions
   alias BarkparkWeb.Studio.Desk.CommentsPanel
   alias BarkparkWeb.Studio.Desk.DocClip
   alias BarkparkWeb.Studio.Desk.DocFrame
@@ -799,6 +800,12 @@ defmodule BarkparkWeb.Studio.DeskLive do
 
   def handle_event("desk-comment-state" = event, params, socket),
     do: CommentsPanel.handle_event(event, params, socket)
+
+  # A comment's reply, edit, delete (asked first) and reaction (`CommentActions`).
+  def handle_event(event, params, socket)
+      when event in ~w(desk-comment-reply desk-comment-edit desk-comment-delete desk-comment-react
+                       desk-comment-delete-ask desk-comment-delete-cancel),
+      do: CommentActions.handle_event(event, params, socket)
 
   # The header menu's Copy document and Paste document (`DocClip`).
   def handle_event("desk-doc-" <> _ = event, params, socket),

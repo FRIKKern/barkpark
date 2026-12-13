@@ -524,6 +524,7 @@ func printBarkparksHelp(out *writer) {
 
 USAGE
   bp barkparks [--all | --kind local|cloud] [-o json|yaml]
+  bp barkparks remove <id> --registry-only [--force-live] [--yes]
   bp barkparks adopt --url https://<box> --host <public-ip> --name <name>
                      [--slug <slug>] (--token-file <path> | --token-from-config)
   bp barkparks studio-callback ls|add|rm <instance> [<callback-url>]

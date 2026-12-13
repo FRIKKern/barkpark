@@ -18,8 +18,12 @@ const fixtures = Object.fromEntries(readdirSync(dir).filter((name) => name.endsW
 
 assert.deepEqual(Object.keys(fixtures).sort(), [
   "append-block", "insert-after", "move-block", "patch-block", "patch-card-body",
-  "patch-table-cells", "patch-table-structure", "remove-block", "replace-block",
+  "patch-table-cells", "patch-table-structure", "pin-frame", "place", "relate", "remove-block",
+  "replace-block", "turn-into", "unrelate",
 ], "the golden pack carries one op fixture per edit verb");
+
+// place, relate, unrelate, pin-frame and turn-into are Agility's seam 2 verbs. This editor never
+// emits them, so its fold is not held to them; patch.ex and Agility are (patch_verbs_test.exs).
 
 for (const verb of ["append-block", "insert-after", "patch-block", "replace-block", "remove-block", "move-block"]) {
   const { before, op, after } = fixtures[verb];
@@ -52,4 +56,4 @@ assert.deepEqual(tableProjection(structure.tableProjections.before).shape, struc
 assert.ok(tableProjectionMatchesAction(structure.tableProjections.before, structure.tableProjections.after, structure.op.action),
   "patch-table-structure: the editor predicts the server's after for the action");
 
-console.log("PASS  op fixtures: the editor agrees with the server on all 9 edit verbs");
+console.log("PASS  op fixtures: the editor agrees with the server on its 9 edit verbs");

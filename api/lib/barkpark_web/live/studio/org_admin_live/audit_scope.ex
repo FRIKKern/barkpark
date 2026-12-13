@@ -46,11 +46,8 @@ defmodule BarkparkWeb.Studio.OrgAdminLive.AuditScope do
   end
 
   # `permits?/1` is true for everyone while the allowlist is unset, so it alone
-  # does not name an operator: the allowlist must be set too.
-  defp listed_operator?(principal) do
-    RequirePlatformOperator.allowlist() != %{emails: [], token_ids: []} and
-      RequirePlatformOperator.permits?(principal)
-  end
+  # does not name an operator: `listed?/1` also needs the allowlist armed.
+  defp listed_operator?(principal), do: RequirePlatformOperator.listed?(principal)
 
   defp administered(%ApiToken{id: id} = token) when is_binary(id) do
     if DatasetBoundAdminReads.refused?(token), do: [], else: seats(token, id, "api_token")

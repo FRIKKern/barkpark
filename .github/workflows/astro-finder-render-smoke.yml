@@ -29,14 +29,10 @@ name: astro-finder-render-smoke
 on:
   push:
     branches: [main]
-  pull_request:
-    # PATHS ON THE pull_request ARM (2026-12-04, owner rule 2026-12-02: a PR
-    # starts only the jobs its diff can reach). This list is the `changes`
-    # job's own predicate, so a PR that can move this check still runs it,
-    # named, on its own head; a PR that cannot no longer starts a dispatcher
-    # just to be told so. No context here is required or in the pilot gate
-    # list, so an absent run blocks nothing. The push arm is unfiltered:
-    # main still runs this on every sha.
+    # PUSH PATHS (2026-12-11, task "CI: required checks and path filters"):
+    # the pull_request list, which is this workflow's own inputs. No
+    # context here is required, so a main push that touches none of these owes
+    # no run; .github/main-push-workflows.txt reads this workflow as CONDITIONAL.
     paths:
       - "templates/astro-search-starter/src/**"
       - "templates/astro-search-starter/scripts/**"
@@ -46,6 +42,26 @@ on:
       - "templates/astro-search-starter/package.json"
       - "templates/astro-search-starter/package-lock.json"
       - "templates/astro-search-starter/tsconfig.json"
+      - "scripts/node-test-floor.mjs"
+      - ".github/workflows/astro-finder-render-smoke.yml"
+  pull_request:
+    # PATHS ON THE pull_request ARM (2026-12-04, owner rule 2026-12-02: a PR
+    # starts only the jobs its diff can reach). This list is the `changes`
+    # job's own predicate, so a PR that can move this check still runs it,
+    # named, on its own head; a PR that cannot no longer starts a dispatcher
+    # just to be told so. No context here is required or in the pilot gate
+    # list, so an absent run blocks nothing. The push arm carries the same
+    # list (2026-12-11).
+    paths:
+      - "templates/astro-search-starter/src/**"
+      - "templates/astro-search-starter/scripts/**"
+      - "templates/astro-search-starter/public/**"
+      - "templates/astro-search-starter/vendor/**"
+      - "templates/astro-search-starter/astro.config.mjs"
+      - "templates/astro-search-starter/package.json"
+      - "templates/astro-search-starter/package-lock.json"
+      - "templates/astro-search-starter/tsconfig.json"
+      - "scripts/node-test-floor.mjs"
       - ".github/workflows/astro-finder-render-smoke.yml"
   workflow_dispatch:
 
@@ -99,10 +115,11 @@ jobs:
 
           # The SURFACE. Every path whose change can break what the island
           # renders: the template's own source and build config, the harness,
-          # and this workflow. `vendor/*.tgz` is in on purpose — the finder's
+          # scripts/node-test-floor.mjs (the smoke runs it), and this
+          # workflow. `vendor/*.tgz` is in on purpose — the finder's
           # @barkpark/react PortableDoc renders the document pane, and a
           # re-vendored tarball is a client-code change wearing a binary's face.
-          pattern='^templates/astro-search-starter/(src/|scripts/|public/|astro\.config\.mjs|package(-lock)?\.json|tsconfig\.json|vendor/)|^\.github/workflows/astro-finder-render-smoke\.yml$'
+          pattern='^templates/astro-search-starter/(src/|scripts/|public/|astro\.config\.mjs|package(-lock)?\.json|tsconfig\.json|vendor/)|^scripts/node-test-floor\.mjs$|^\.github/workflows/astro-finder-render-smoke\.yml$'
 
           if [ -z "$files" ]; then
             echo "no base to diff against — running the smoke"

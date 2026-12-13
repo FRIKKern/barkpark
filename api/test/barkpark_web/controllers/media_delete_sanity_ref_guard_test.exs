@@ -92,6 +92,8 @@ defmodule BarkparkWeb.MediaDeleteSanityRefGuardTest do
   end
 
   # Criterion 3: the asset's backlinks name the same holder the guard counts.
+  # Plugins-off: the media plugin's upload hook creates the mediaAsset companion document
+  @tag :requires_plugins
   test "the blob's asset backlinks list a document holding its Sanity id" do
     file = media_file!()
     asset = Media.asset_doc_for_file(file, file.dataset, MediaFile.scope_opts(file))

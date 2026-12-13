@@ -11,6 +11,9 @@ defmodule BarkparkWeb.Studio.DeskTasksCreateTest do
   """
   use BarkparkWeb.ConnCase, async: false
 
+  # Plugins-off: the tasks plugin owns the task schema and the desk Tasks sidebar
+  @moduletag :requires_plugins
+
   import Ecto.Query, only: [from: 2]
   import Phoenix.LiveViewTest
 

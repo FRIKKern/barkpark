@@ -104,6 +104,10 @@ defmodule BarkparkWeb.OpsOperatorGateTest do
       %{conn: session(raw), base: "/w/#{ws_a.slug}/p/#{proj_a.slug}/admin"}
     end
 
+    # Its fixture seeds `github_sync_conflicts`, the github plugin's table
+    # (`Barkpark.OwnedTables`); the console itself reads it through the plugin's
+    # guarded `Github.Health`. The differential leaves it out (#36526).
+    @tag :owned_tables
     test "the GitHub console lists and resolves only this workspace's conflicts",
          %{conn: conn, base: base, ws_a: ws_a, ws_b: ws_b} do
       mine = conflict!(101, ws_a.id)

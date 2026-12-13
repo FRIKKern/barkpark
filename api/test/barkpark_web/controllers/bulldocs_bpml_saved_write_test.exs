@@ -348,6 +348,8 @@ defmodule BarkparkWeb.BulldocsBpmlSavedWriteTest do
       %{other: other, raw: pinned_token!(other.ws), slug: slug, bpml: bpml}
     end
 
+    # Plugins-off: the bulldocs plugin registers the paper schema a Paper write resolves its reader against
+    @tag :requires_plugins
     test "a pinned token naming a project slug outside its workspace writes in its own", c do
       default_project = Tenancy.get_default_project()
 

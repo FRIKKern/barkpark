@@ -113,7 +113,7 @@
 //
 // ── THE 2026-09-06 RE-FREEZE ─────────────────────────────────────────────────
 // The rows above are NOT the rows this file shipped with. The original freeze
-// came from `scripts/measurements/spd-visible-table-2026-07-20.json` (charter
+// came from `scripts/measurements/fixtures/spd-visible-table-2026-07-20.json` (charter
 // D156) and read:
 //
 //   1280 -> panel 976  / surface_border_box 676 / content 596
@@ -153,6 +153,7 @@ import os from 'node:os';
 import { fileURLToPath } from 'node:url';
 import { execFileSync } from 'node:child_process';
 import { createRequire } from 'node:module';
+import { assertBrowserAllowed } from '../tooling/chrome/no-browser.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const REPO = path.resolve(HERE, '..');
@@ -549,6 +550,7 @@ This script never emits ch. ${CH_BAN_REASON.split('\n')[0]}
 }
 
 function resolvePlaywright() {
+  assertBrowserAllowed();
   const tried = [];
   const candidates = [];
   if (process.env.BP_PLAYWRIGHT_FROM) candidates.push(process.env.BP_PLAYWRIGHT_FROM);

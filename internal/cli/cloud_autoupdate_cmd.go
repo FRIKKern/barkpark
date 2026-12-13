@@ -16,7 +16,7 @@ package cli
 // `autoupdate` PATCHes ONE instance's policy (PATCH /v1/barkparks/:id/autoupdate,
 // team-admin-gated); `rollout` drives the FLEET brake (GET/POST
 // /v1/operator/autoupdate*, PLATFORM-OPERATOR gated — the caller's own bp-login
-// session, allowlisted by PLATFORM_ADMIN_EMAILS. It used to call the
+// session, allowlisted by PLATFORM_ADMIN_USER_IDS. It used to call the
 // worker-gated /v1/admin/autoupdate* trio, which no human credential can open;
 // isu-backlog-operator-principal ruled the platform operator to be THE principal
 // for the fleet brake and this verb now honours it).
@@ -368,7 +368,7 @@ func emitRolloutRaw(out *writer, state cloudclient.RolloutState) {
 // allowlist; anything else (including the 401 of an expired session) routes
 // through cloudFail so auth handling stays shared.
 //
-// The 403 sentence names PLATFORM_ADMIN_EMAILS on purpose. The refusal is NOT
+// The 403 sentence names PLATFORM_ADMIN_USER_IDS on purpose. The refusal is NOT
 // "log in again" — the caller already holds a valid session, and re-running
 // `bp login` will produce the identical 403 forever. The only thing that moves
 // this refusal is the control plane's allowlist, so the message says which knob
@@ -386,7 +386,7 @@ func rolloutFail(out *writer, err error) int {
 		case "forbidden":
 			return useError(out, "auth",
 				"you are signed in, but this account is not a platform operator — the fleet brake is "+
-					"gated on the control plane's PLATFORM_ADMIN_EMAILS allowlist, and your login email is not on it "+
+					"gated on the control plane's PLATFORM_ADMIN_USER_IDS allowlist, and your account's user id is not on it "+
 					"(re-running `bp login` will not change this; the allowlist must be set on the control plane). "+
 					"Per-instance pause/pin needs no operator: see `bp cloud autoupdate`.",
 				exitAuth)
@@ -443,7 +443,7 @@ WHAT IT DOES
   The control plane rolls blessed releases across the fleet one health-gated box
   at a time. These verbs are the GLOBAL control over that rollout. They run on
   YOUR bp-login session ('bp login') and are PLATFORM-OPERATOR gated: the control
-  plane accepts them only when your login email is on its PLATFORM_ADMIN_EMAILS
+  plane accepts them only when your account's user id is on its PLATFORM_ADMIN_USER_IDS
   allowlist (the same allowlist that lights the console's Operator surface). A
   plain team session is refused with a 403 that says so — owner or admin on a
   team is a different axis and does not grant it:

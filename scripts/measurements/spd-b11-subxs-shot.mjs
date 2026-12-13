@@ -30,7 +30,7 @@
 // run HALTS rather than shooting a pair of pictures of the wrong thing.
 //
 // Usage:
-//   node scripts/measurements/spd-b11-subxs-shot.mjs --out docs/evidence/spd-b11-subxs-type-scale
+//   node scripts/measurements/spd-b11-subxs-shot.mjs [--out DIR]   # default: $TMPDIR/spd-b11-subxs-type-scale
 //
 // Auth is the instrument's own login-ticket flow (D24e): the guerrilla admin
 // token is read from ~/.config/barkpark/config.json and never written anywhere.
@@ -40,6 +40,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { createRequire } from 'node:module';
 import { spawnSync } from 'node:child_process';
+import { assertBrowserAllowed } from '../../tooling/chrome/no-browser.mjs';
 
 const EXPECT_11PX = 82;
 const EXPECT_10PX = 20;
@@ -47,7 +48,7 @@ const VIEWPORT = { width: 1440, height: 1000 };
 
 const outDir = (() => {
   const i = process.argv.indexOf('--out');
-  return i >= 0 ? process.argv[i + 1] : 'docs/evidence/spd-b11-subxs-type-scale';
+  return i >= 0 ? process.argv[i + 1] : path.join(os.tmpdir(), 'spd-b11-subxs-type-scale');
 })();
 
 const die = (m) => { console.error(`spd-b11-subxs-shot: ${m}`); process.exit(1); };
@@ -122,6 +123,7 @@ if (process.argv.includes('--recompare')) {
   process.exit(0);
 }
 
+assertBrowserAllowed();
 const require_ = createRequire(import.meta.url);
 let pw;
 for (const from of [process.env.BP_PLAYWRIGHT_FROM, 'playwright',

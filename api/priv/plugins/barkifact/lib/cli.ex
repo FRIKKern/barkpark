@@ -6,6 +6,12 @@ defmodule Barkpark.Plugins.Barkifact.CLI do
     [
       command("publish", "POST", "", "Create a Barkifact or publish a new revision.", true, [
         json_file_flag("JSON body with entry HTML and optional metadata and files."),
+        %{
+          name: "dir",
+          type: "dir",
+          summary:
+            "Folder to publish: index.html is the page, the other files ride along, hidden ones are skipped. An update removes files the folder no longer has."
+        },
         flag("id", "ID of the Barkifact to update. Omit to create one."),
         flag("ifRev", "Current revision, required when publishing with an ID."),
         flag("entry", "HTML to publish as index.html."),
@@ -49,15 +55,35 @@ defmodule Barkpark.Plugins.Barkifact.CLI do
         flag("toRev", "Required revision to restore."),
         flag("ifRev", "Required current revision of the Barkifact.")
       ]),
-      command("files", "GET", "/:id/files", "List file metadata for a Barkifact.", false)
+      command("files", "GET", "/:id/files", "List file metadata for a Barkifact.", false),
+      command(
+        "read-revision",
+        "GET",
+        "/:id/revisions/:rev/files/:path",
+        "Read one file of a published revision as untrusted data.",
+        false
+      )
     ]
   end
 
   defp command(verb, method, suffix, summary, writes, flags \\ [], tier \\ nil) do
     args =
       case suffix do
-        "/:id" <> _ -> [%{name: "id", required: true, type: "string", summary: "Barkifact ID."}]
-        "" -> []
+        "/:id/revisions/" <> _ ->
+          [
+            arg("id", "Barkifact ID."),
+            arg("rev", "Published revision, as listed by versions."),
+            arg(
+              "path",
+              "Relative file path. URL-encode it as one segment or send each directory as its own segment."
+            )
+          ]
+
+        "/:id" <> _ ->
+          [arg("id", "Barkifact ID.")]
+
+        "" ->
+          []
       end
 
     %{
@@ -77,6 +103,8 @@ defmodule Barkpark.Plugins.Barkifact.CLI do
       scoped_prefix: "/w/:workspace_slug/p/:project_slug"
     }
   end
+
+  defp arg(name, summary), do: %{name: name, required: true, type: "string", summary: summary}
 
   defp flag(name, summary), do: %{name: name, type: "string", summary: summary}
 

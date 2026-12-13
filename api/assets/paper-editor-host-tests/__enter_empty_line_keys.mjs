@@ -25,6 +25,7 @@ import { execFileSync } from "node:child_process";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { isDeepStrictEqual } from "node:util";
+import { assertBrowserAllowed } from "../paper-editor/hosts/no-browser.mjs";
 import { exitRig, skip, tally } from "../paper-editor/src/__rig.mjs";
 import { applyOps } from "../paper-editor/src/smoke/harness.mjs";
 
@@ -33,6 +34,7 @@ const REPO = join(HERE, "../../..");
 const ASSETS = join(REPO, "api/priv/static/assets");
 
 function playwright() {
+  assertBrowserAllowed();
   const candidates = [process.env.BP_PLAYWRIGHT_FROM].filter(Boolean);
   try {
     const common = execFileSync("git", ["rev-parse", "--path-format=absolute", "--git-common-dir"], { cwd: REPO, encoding: "utf8" }).trim();

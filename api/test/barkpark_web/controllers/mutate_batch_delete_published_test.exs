@@ -102,6 +102,8 @@ defmodule BarkparkWeb.MutateBatchDeletePublishedTest do
     assert gone?("refactor", scope)
   end
 
+  # 1,500 API mutations: ~8 s alone, 10.5-12.8 s serial in CI, killed at 60 s beside 7 async modules (gh-36528)
+  @tag timeout: 120_000
   test "a batch of 500 published tag deletes succeeds, references inside the batch included", %{
     conn: conn,
     slug: slug,

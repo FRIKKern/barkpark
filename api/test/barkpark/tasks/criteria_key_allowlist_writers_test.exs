@@ -84,6 +84,8 @@ defmodule Barkpark.Tasks.CriteriaKeyAllowlistWritersTest do
 
   defp error_text(result), do: inspect(result)
 
+  # Plugins-off: the tasks plugin owns the acceptance_criteria fence on task writes
+  @tag :requires_plugins
   test "CREATE refuses an unknown key, naming it and the allowed set", %{scope: scope} do
     result = create(uniq("create-stray"), [%{"criterion" => "ships", "index" => 0}], scope)
 
@@ -96,6 +98,8 @@ defmodule Barkpark.Tasks.CriteriaKeyAllowlistWritersTest do
     assert {:ok, _} = create(uniq("create-ok"), [declared_entry("ships", false)], scope)
   end
 
+  # Plugins-off: the tasks plugin owns the acceptance_criteria fence on task writes
+  @tag :requires_plugins
   test "DOC PATCH refuses an unknown key on the criteria it writes", %{scope: scope} do
     doc_id = uniq("patch-stray")
     {:ok, _} = create(doc_id, [declared_entry("ships", false)], scope)

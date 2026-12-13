@@ -225,30 +225,21 @@ defmodule Barkpark.Tenancy.WorkspaceBundle.LinkHrefCheck do
   end
 
   # The member split into rows as `COPY FROM` splits it, or refused
-  # (task-ff1f9481f31ad3bc, #28728 r2 review). `COPY FROM` also ends a row
-  # at a bare carriage return, and stops at a `\.` (alone on a line, or on
-  # Postgres 14-17 at the end of one too); the check
-  # splits on newlines only, so a member with either is read as other rows
-  # than Postgres loads: a link in a row ended by a CR went through
-  # unread. `COPY TO` writes neither (it escapes a CR as `\r`, and a
-  # backslash as `\\`), so a member holding one was not written by an
-  # export, and the bundle is refused.
+  # (task-ff1f9481f31ad3bc, #28728 r2 review). `COPY FROM` stops at a `\.`
+  # (alone on a line, or on Postgres 14-17 at the end of one too); the check
+  # splits on newlines only, so a member with one is read as other rows than
+  # Postgres loads. `COPY TO` never writes one (a backslash goes out as
+  # `\\`), so the bundle is refused. A bare carriage return and a
+  # backslash-newline, which split or join rows the same way, are refused by
+  # `CopyText.rows/1` for every reader (#36451).
   defp splittable!(table, dump) do
     dump
     |> source()
     |> CopyText.rows()
     |> Stream.with_index(1)
     |> Enum.each(fn {fields, n} ->
-      cond do
-        Enum.any?(fields, &String.contains?(&1, "\r")) ->
-          unsplittable!(table, n, "a raw carriage return, which ends a row for Postgres")
-
-        Enum.any?(fields, &end_marker?/1) ->
-          unsplittable!(table, n, "an unescaped \\., which ends the data for Postgres")
-
-        true ->
-          :ok
-      end
+      if Enum.any?(fields, &end_marker?/1),
+        do: unsplittable!(table, n, "an unescaped \\., which ends the data for Postgres")
     end)
   end
 

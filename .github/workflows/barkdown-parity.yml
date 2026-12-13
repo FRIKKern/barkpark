@@ -81,6 +81,13 @@ jobs:
                 parity=true
                 break
                 ;;
+              # The rest of what `npm run sync:barkpark:check` reads or writes (#36468). Editing only
+              # one of these leaves the synced files stale, and no other required check runs the sync.
+              # scripts/derived-files.test.mjs holds this list equal to the sync's.
+              api/assets/paper-surface/*|api/priv/static/assets/bp-paper-code.js|api/priv/static/assets/bp-paper-surface.css|api/priv/static/assets/bp-paper-mermaid.js|web/public/bp-paper-editor.bundle.js|web/public/assets/bp-paper-editor.css)
+                parity=true
+                break
+                ;;
             esac
           done < "$changed_z"
           echo "parity=$parity" >> "$GITHUB_OUTPUT"

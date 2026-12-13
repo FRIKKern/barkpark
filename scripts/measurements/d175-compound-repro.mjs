@@ -67,6 +67,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import zlib from 'node:zlib';
 import { execFileSync } from 'node:child_process';
 
@@ -103,7 +104,8 @@ const OBSERVED = { scrim_suppressed: 240.493, scrim_present: 175.104, delta: 65.
 
 const SSH_HOST = 'root@157.180.90.121';
 const SSH = ['-i', path.join(os.homedir(), '.ssh/barkpark_indx'), '-o', 'ConnectTimeout=15',
-             '-o', 'StrictHostKeyChecking=accept-new', SSH_HOST];
+             '-o', 'StrictHostKeyChecking=yes',
+             '-o', `UserKnownHostsFile="${fileURLToPath(new URL('../../deploy/known_hosts', import.meta.url))}"`, SSH_HOST];
 
 // ── failure ──────────────────────────────────────────────────────────────────
 

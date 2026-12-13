@@ -1,0 +1,105 @@
+{
+  "version": 1,
+  "title": "Weather samples",
+  "blocks": [
+    {
+      "id": "cards",
+      "type": "section",
+      "layout": {
+        "mode": "place",
+        "grid": { "row": "md", "gap": "sm" },
+        "frames": {
+          "wide": {
+            "cols": 12,
+            "ref": true,
+            "places": {
+              "card-rain": { "area": [1, 9, 4, 13], "z": 0 },
+              "card-wind": { "area": [1, 1, 4, 5], "z": 0 },
+              "card-frost": { "area": [1, 5, 4, 9], "z": 0 }
+            }
+          }
+        }
+      },
+      "blocks": [
+        {
+          "id": "card-rain",
+          "type": "card",
+          "slots": {
+            "title": [
+              {
+                "id": "card-rain-title",
+                "type": "heading",
+                "level": 3,
+                "text": "Rain gauge"
+              }
+            ],
+            "body": [
+              {
+                "id": "card-rain-body",
+                "type": "paragraph",
+                "content": [
+                  {
+                    "type": "text",
+                    "value": "The gauge holds three drops."
+                  }
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "id": "card-wind",
+          "type": "card",
+          "slots": {
+            "title": [
+              {
+                "id": "card-wind-title",
+                "type": "heading",
+                "level": 3,
+                "text": "Wind ribbon"
+              }
+            ],
+            "body": [
+              {
+                "id": "card-wind-body",
+                "type": "paragraph",
+                "content": [
+                  {
+                    "type": "text",
+                    "value": "The ribbon points east."
+                  }
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "id": "card-frost",
+          "type": "card",
+          "slots": {
+            "title": [
+              {
+                "id": "card-frost-title",
+                "type": "heading",
+                "level": 3,
+                "text": "Frost tray"
+              }
+            ],
+            "body": [
+              {
+                "id": "card-frost-body",
+                "type": "paragraph",
+                "content": [
+                  {
+                    "type": "text",
+                    "value": "Ice rims the shallow tray."
+                  }
+                ]
+              }
+            ]
+          }
+        }
+      ]
+    }
+  ]
+}

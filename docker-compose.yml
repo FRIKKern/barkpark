@@ -95,6 +95,7 @@ services:
       - BARKPARK_DB_STATEMENT_TIMEOUT
       - BARKPARK_INDX_STATE_DIR
       - BARKPARK_OPERATOR_FAIL_CLOSED
+      # Retired: ignored, but passed so a set value still keeps the tier armed.
       - BARKPARK_OPERATOR_EMAILS
       - BARKPARK_OPERATOR_TOKEN_IDS
       # Studio origins the OIDC callback may return a sign-in to (api/config/runtime.exs)

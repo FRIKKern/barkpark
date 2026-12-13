@@ -26,6 +26,7 @@ defmodule BarkparkWeb.MemberController do
   alias Barkpark.Auth
   alias Barkpark.Tenancy.Members
   alias BarkparkWeb.ErrorResponse
+  alias BarkparkWeb.Plugs.RequirePlatformOperator
 
   @default_role "member"
 
@@ -104,7 +105,8 @@ defmodule BarkparkWeb.MemberController do
     message:
       "this email's account was never confirmed, so it was reclaimed before seating " <>
         "(owner ruling #7): its password was replaced and every session signed out. " <>
-        "No email was sent. The user signs in with a password reset or a magic link."
+        "No email was sent. The user signs in with a password reset or a magic link. " <>
+        "Without mail, a platform operator hands over a one-time link from bp auth login-link."
   }
 
   @doc """
@@ -121,6 +123,15 @@ defmodule BarkparkWeb.MemberController do
   is reclaimed, then seated: `201 {"member": …, "reclaimed": true,
   "warnings": [{"code": "account_reclaimed", …}]}`.
 
+  `"keep_password": true` from a platform operator seats an unconfirmed
+  account without the reclaim: the operator vouches for the address, so it is
+  confirmed and keeps its password and sessions: `201 {"member": …,
+  "password_kept": true}`. Any other caller gets `403 required:
+  platform_operator`. Anyone can register an address, so the operator sends it
+  only when they know the person seated set that password (they created the
+  account, or the person told them); otherwise the reclaim plus
+  `POST /v1/auth/login-links` is the way in.
+
   `"bind_on_sso": true` makes the invitation a seat grant for an instance
   without mail: it is accepted on the user's next SSO sign-in through the
   workspace's organization (task-1881e6e768d1be22). The answer is the same
@@ -129,8 +140,13 @@ defmodule BarkparkWeb.MemberController do
   def create(conn, params) do
     with %{id: ws_id} <- conn.assigns[:current_workspace],
          {:ok, email} <- fetch_string(params, "email", :missing_email),
-         role <- Map.get(params, "role", @default_role) do
-      opts = [actor: caller(conn), bind_on_sso: params["bind_on_sso"] in [true, "true"]]
+         role <- Map.get(params, "role", @default_role),
+         {:ok, keep_password} <- keep_password(conn, params) do
+      opts = [
+        actor: caller(conn),
+        bind_on_sso: params["bind_on_sso"] in [true, "true"],
+        keep_password: keep_password
+      ]
 
       case Members.add_user_member(ws_id, email, to_string(role), opts) do
         {:ok, {:invited, invitation}} ->
@@ -142,6 +158,9 @@ defmodule BarkparkWeb.MemberController do
           |> put_status(:created)
           |> json(%{member: member, reclaimed: true, warnings: [@reclaimed_warning]})
 
+        {:ok, {:kept_password, member}} ->
+          conn |> put_status(:created) |> json(%{member: member, password_kept: true})
+
         {:ok, member} ->
           conn |> put_status(:created) |> json(%{member: member})
 
@@ -152,10 +171,36 @@ defmodule BarkparkWeb.MemberController do
       {:error, :missing_email} ->
         unprocessable(conn, "email is required and must be a non-empty string")
 
+      {:error, :operator_required} ->
+        ErrorResponse.emit_fields(conn, :forbidden, %{
+          code: "forbidden",
+          required: "platform_operator",
+          message: "keep_password vouches for the address, so it needs a platform operator token"
+        })
+
       _ ->
         unresolved_workspace(conn)
     end
   end
+
+  # `keep_password` vouches for an address, the act `mix barkpark.user.confirm`
+  # performs from the shell, so it is instance-level: only an admin bearer
+  # that the operator allowlist admits may send it (the gate of the email
+  # form of `/v1/auth/login-tickets`).
+  defp keep_password(conn, params) do
+    token = caller(conn)
+
+    cond do
+      params["keep_password"] not in [true, "true"] -> {:ok, false}
+      operator?(token) -> {:ok, true}
+      true -> {:error, :operator_required}
+    end
+  end
+
+  defp operator?(%Auth.ApiToken{} = token),
+    do: Auth.has_permission?(token, "admin") and RequirePlatformOperator.permits?(token)
+
+  defp operator?(_), do: false
 
   @doc """
   `PATCH /w/:ws/p/:proj/v1/members/:principal_ref` — change a seat's role.
@@ -251,6 +296,14 @@ defmodule BarkparkWeb.MemberController do
   is 404 — an admin of A never reaches a credential that only belongs to B.
   Revocation is idempotent; the audit trail is emitted by
   `Barkpark.Auth.revoke_token/1`.
+
+  `?successor=<token id>` (#36511): a token on the operator token-id list that
+  revokes ITSELF hands its slot to the token it minted, in the same
+  transaction (`Barkpark.Auth.OperatorTokenIds.revoke_with_successor/4`).
+  Barkpark Cloud's admin-token rotation sends it. The answer then carries
+  `operator_slot_to`. A successor that does not qualify gets 409
+  `operator_slot_not_moved`, and the old token stays live and listed. For a
+  token that is not listed the parameter changes nothing.
   """
   # ANCHORED DELETE/REVOKE ROW — EDITING THIS BODY REDS A GATE IN scripts/.
   # This action is a NARROW row in @exclusion_anchors
@@ -270,12 +323,19 @@ defmodule BarkparkWeb.MemberController do
              token_id,
              conn.assigns[:api_token] || conn.assigns[:current_user]
            ),
-         {:ok, token} <-
-           Auth.revoke_token(token_id, conn.assigns[:api_token] || conn.assigns[:current_user]) do
-      json(conn, %{revoked: %{id: token.id, label: token.label, revoked_at: token.revoked_at}})
+         {:ok, token, moved_to} <-
+           revoke(
+             token_id,
+             conn.assigns[:api_token] || conn.assigns[:current_user],
+             conn.params["successor"]
+           ) do
+      json(conn, revoked_body(token, moved_to))
     else
       false ->
         not_found(conn, "no token with that id holds a seat in this workspace")
+
+      {:error, {:operator_slot, reason}} ->
+        conflict(conn, "operator_slot_not_moved", operator_slot_message(reason))
 
       {:error, :not_found} ->
         not_found(conn, "no token with that id holds a seat in this workspace")
@@ -652,6 +712,33 @@ defmodule BarkparkWeb.MemberController do
     end)
     |> Enum.map_join("; ", fn {field, msgs} -> "#{field} #{Enum.join(msgs, ", ")}" end)
   end
+
+  # #36511: a plain revoke, or one that hands the operator slot to `successor`.
+  defp revoke(token_id, actor, nil) do
+    with {:ok, token} <- Auth.revoke_token(token_id, actor), do: {:ok, token, nil}
+  end
+
+  defp revoke(token_id, actor, successor),
+    do: Barkpark.Auth.OperatorTokenIds.revoke_with_successor(token_id, successor, actor)
+
+  defp revoked_body(token, moved_to) do
+    revoked = %{id: token.id, label: token.label, revoked_at: token.revoked_at}
+    body = %{revoked: revoked}
+    if moved_to, do: Map.put(body, :operator_slot_to, moved_to), else: body
+  end
+
+  defp operator_slot_message(reason) do
+    "this token is on the operator token-id list and could not hand its slot to " <>
+      "the successor (#{reason_text(reason)}); nothing was revoked"
+  end
+
+  defp reason_text(:not_self_revoke), do: "only the token itself may hand on its slot"
+  defp reason_text(:revoked), do: "the token is already revoked"
+
+  defp reason_text(_),
+    do:
+      "the successor must be live, minted by this token and match its permissions, " <>
+        "workspace and owner"
 
   defp not_found(conn, message) do
     conn

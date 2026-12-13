@@ -206,7 +206,7 @@ if (!NO_COVERAGE && !covCacheHit) {
 if (!covCacheHit) {
   const covFiles = [];
   const findCov = (dir, depth = 0) => { if (depth > 3) return; let es; try { es = readdirSync(join(ROOT, dir), { withFileTypes: true }); } catch { return; } for (const en of es) { if (en.name === "node_modules" || en.name === "dist" || en.name.startsWith(".")) continue; const rel = join(dir, en.name); if (en.isDirectory()) findCov(rel, depth + 1); else if (en.name === "coverage-final.json") covFiles.push(rel); } };
-  for (const r of ["js", "web", "sdk", "packages"]) findCov(r);
+  for (const r of ["js", "web", "packages"]) findCov(r);
   if (!covFiles.length && JS_COVERAGE) { tryRun("pnpm", ["exec", "vitest", "run", "--coverage"], { cwd: join(ROOT, "js/packages/core"), timeout: 120000 }); findCov("js/packages/core"); }
   let jsSum = 0, jsN = 0;
   for (const cf of covFiles) {

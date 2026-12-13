@@ -42,10 +42,13 @@ export function ConnectScreen({
   config,
   onConnected,
   onSignOut,
+  onPair,
 }: {
   config: StoredConfig
   onConnected: (target: ConnectTarget) => void
   onSignOut: () => void
+  /** Pair with a code from Studio instead of pasting a token. */
+  onPair?: (target: { server: string; name: string }) => void
 }) {
   const theme = useTheme()
   const [state, setState] = useState<ConnectState>({ phase: 'loading' })
@@ -219,6 +222,14 @@ export function ConnectScreen({
           >
             <Text style={[styles.primaryButtonText, { color: theme.accentText }]}>Connect</Text>
           </Pressable>
+          {onPair !== undefined && (
+            <Pressable
+              accessibilityRole="button"
+              onPress={() => onPair({ server: state.request.server, name: state.request.barkpark.name })}
+            >
+              <Text style={[styles.link, { color: theme.accent }]}>Pair with a code from Studio instead</Text>
+            </Pressable>
+          )}
           <Pressable accessibilityRole="button" onPress={loadFleet}>
             <Text style={[styles.link, { color: theme.textMuted }]}>Back</Text>
           </Pressable>

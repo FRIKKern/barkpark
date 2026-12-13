@@ -27,9 +27,9 @@ defmodule Barkpark.PortableDoc.Patch do
   treated as child collections. A `columns` block stores `"columns"` as a list
   of column block-lists; scalar rows and scalar elements are retained opaquely.
 
-  ## The six ops
+  ## The eleven ops
 
-  Each op is a map whose `"op"` key is the discriminator:
+  Each op is a map whose `"op"` key is the discriminator. The six block-list ops:
 
   | `"op"`          | Required keys        | Effect                                              |
   | --------------- | -------------------- | --------------------------------------------------- |
@@ -60,6 +60,22 @@ defmodule Barkpark.PortableDoc.Patch do
   Note: `move-block` is a Barkpark-local extension layered on top of the core
   five ops.
 
+  The five verbs of Agility's seam 2 port its JS reference, so both engines
+  write the same result and refuse the same ops:
+
+  | `"op"`      | Required keys                     | Effect                                    |
+  | ----------- | --------------------------------- | ----------------------------------------- |
+  | `place`     | `"section"`, `"frame"`, `"id"`, `"area"` | Write (or, with `area: null`, take out) one place in one frame of the section's place layout. |
+  | `relate`    | `"section"`, `"relation"`         | Insert a relation into the layout's list (at `"at"`, default the end). |
+  | `unrelate`  | `"section"`, `"index"`            | Take the relation at `index` out.         |
+  | `pin-frame` | `"section"`, `"frame"`, `"pin"`   | Pin a frame (`{by, reason}`) or, with `null`, unpin it and drop its places. |
+  | `turn-into` | `"id"`, `"type"`, `"drops"`       | Convert the block to `type`, copying `"map"`'s paths; `drops` must be the exact loss ledger. |
+
+  The first four live in `Barkpark.PortableDoc.Patch.Arrange` (they refuse an
+  op that adds a seam 1 finding, `Barkpark.PortableDoc.Patch.Seam1`);
+  `turn-into` lives in `Barkpark.PortableDoc.Patch.TurnInto`. Their moduledocs
+  hold the keys and refusals.
+
   An op MAY also carry an optional `"ifRev"` / `"expectedVersion"` concurrency
   guard. The single-op core does not evaluate these (rev comparison is a
   batch/runtime concern that builds on top), so this module ignores them — they
@@ -83,7 +99,11 @@ defmodule Barkpark.PortableDoc.Patch do
   that would remove, move, displace, or unmake a template-locked block is
   rejected — both when the op TARGETS the locked block and when its side
   effect would shift a locked block's top-level position (e.g. an insert-after
-  landing inside the locked prefix).
+  landing inside the locked prefix). A `replace-block`, `turn-into`,
+  `remove-block` or `patch-block` of a block that HOLDS a locked block is
+  refused too, naming the locked block, unless the result keeps it unchanged in
+  the same child list (its index there may shift, as an insert or remove of a
+  sibling allows).
 
   `:constraint` covers intrinsic container shape as well as the optional
   CONSTRAINT-VOCABULARY backstop (pdd-t20). A figure must retain exactly one
@@ -104,6 +124,8 @@ defmodule Barkpark.PortableDoc.Patch do
 
   alias Barkpark.PortableDoc.Constraints
   alias Barkpark.PortableDoc.FieldNumber
+  alias Barkpark.PortableDoc.Patch.Arrange
+  alias Barkpark.PortableDoc.Patch.TurnInto
 
   @figure_child_constraint "figure must contain exactly one child"
 
@@ -254,8 +276,6 @@ defmodule Barkpark.PortableDoc.Patch do
 
   defp id_counts(blocks), do: blocks |> authored_ids() |> Enum.frequencies()
 
-  defp id_count(blocks, id), do: Enum.count(authored_ids(blocks), &(&1 == id))
-
   defp op_kind(%{"op" => kind}) when is_binary(kind), do: kind
   defp op_kind(_op), do: "batch"
 
@@ -271,8 +291,10 @@ defmodule Barkpark.PortableDoc.Patch do
   of the whole result.
 
   `"append-block"` / `"insert-after"` contribute the NEW block's own id.
-  `"patch-block"` / `"replace-block"` contribute the id they target — their
-  block's CONTENT changes, so it is re-checked exactly like a fresh insert.
+  `"patch-block"` / `"replace-block"` / `"turn-into"` contribute the id they
+  target — their block's CONTENT changes, so it is re-checked exactly like a
+  fresh insert. `"place"` / `"relate"` / `"unrelate"` / `"pin-frame"`
+  contribute the `"section"` whose layout they rewrite.
 
   `"remove-block"` and `"move-block"` contribute NOTHING: a removed block is
   gone from the result (nothing left to check), and a moved block's content
@@ -282,7 +304,7 @@ defmodule Barkpark.PortableDoc.Patch do
 
   Pure, like every other function here: reads the ops, performs no lookup
   against any particular block list. A malformed/unrecognised op (no
-  `"op"` key, or one outside the six `apply_to_blocks/2` knows) contributes
+  `"op"` key, or one outside the eleven `apply_to_blocks/2` knows) contributes
   nothing — `apply_patches/3` already halts the whole batch on one before a
   caller would ever reach this with the failing op's result.
   """
@@ -296,7 +318,11 @@ defmodule Barkpark.PortableDoc.Patch do
        do: put_touched_id(acc, block)
 
   defp add_touched_ids(%{"op" => op, "id" => id}, acc)
-       when op in ["patch-block", "replace-block"] and is_binary(id),
+       when op in ["patch-block", "replace-block", "turn-into"] and is_binary(id),
+       do: MapSet.put(acc, id)
+
+  defp add_touched_ids(%{"op" => op, "section" => id}, acc)
+       when op in ["place", "relate", "unrelate", "pin-frame"] and is_binary(id),
        do: MapSet.put(acc, id)
 
   defp add_touched_ids(_op, acc), do: acc
@@ -351,7 +377,7 @@ defmodule Barkpark.PortableDoc.Patch do
           {[target], :type_mismatch}
         else
           case coerce_field_patch(target, strip_template_keys(patch)) do
-            {:ok, coerced} -> {[merge_block(target, coerced)], false}
+            {:ok, coerced} -> keeping_locks(target, [merge_block(target, coerced)])
             :error -> {[target], :invalid_value}
           end
         end
@@ -361,6 +387,7 @@ defmodule Barkpark.PortableDoc.Patch do
       result == nil -> {:error, {:block_not_found, id, "patch-block"}}
       refusal == :type_mismatch -> {:error, {:type_mismatch, id, "patch-block"}}
       refusal == :invalid_value -> {:error, {:invalid_op, op_for_error(id, patch)}}
+      match?({:locked, _}, refusal) -> {:error, {:locked_block, elem(refusal, 1), "patch-block"}}
       true -> {:ok, result}
     end
   end
@@ -374,9 +401,13 @@ defmodule Barkpark.PortableDoc.Patch do
         {:error, {:constraint, @figure_child_constraint, "replace-block"}}
 
       true ->
-        case transform_at_id(blocks, id, fn _target -> [block] end) do
-          nil -> {:error, {:block_not_found, id, "replace-block"}}
-          new_blocks -> {:ok, new_blocks}
+        # A locked block nested inside the target is kept too: a replacement
+        # that drops, changes or moves it is refused like a direct replace of
+        # that block.
+        case transform_with_flag(blocks, id, &keeping_locks(&1, [block])) do
+          {nil, _flag} -> {:error, {:block_not_found, id, "replace-block"}}
+          {_blocks, {:locked, locked_id}} -> {:error, {:locked_block, locked_id, "replace-block"}}
+          {new_blocks, _flag} -> {:ok, new_blocks}
         end
     end
   end
@@ -394,7 +425,9 @@ defmodule Barkpark.PortableDoc.Patch do
         {:error, {:constraint, @figure_child_constraint, "remove-block"}}
 
       true ->
-        case transform_with_flag(blocks, id, fn _target -> {[], :removed} end) do
+        # Removing a block also removes every block it holds: one that holds
+        # a locked block is refused, naming the locked block.
+        case transform_with_flag(blocks, id, &keeping_locks(&1, [], :removed)) do
           # Idempotent re-send safety for the canvas incremental-diff model: removing a
           # block that is ALREADY absent is a NO-OP, not an error. The desired end-state
           # (id gone) is already true, so we return the block list unchanged and let the
@@ -405,6 +438,7 @@ defmodule Barkpark.PortableDoc.Patch do
           # cases (patch-block / insert-after / replace-block of a missing anchor) keep
           # their hard {:block_not_found} error — only remove/move-of-absent is a no-op.
           {nil, _flag} -> {:ok, blocks}
+          {_blocks, {:locked, locked_id}} -> {:error, {:locked_block, locked_id, "remove-block"}}
           {new_blocks, _flag} -> {:ok, new_blocks}
         end
     end
@@ -459,9 +493,142 @@ defmodule Barkpark.PortableDoc.Patch do
     end
   end
 
+  defp apply_to_blocks(blocks, %{"op" => op_kind} = op)
+       when op_kind in ["place", "relate", "unrelate", "pin-frame"],
+       do: Arrange.apply(blocks, op)
+
+  defp apply_to_blocks(blocks, %{"op" => "turn-into"} = op), do: TurnInto.apply(blocks, op)
+
   defp apply_to_blocks(_blocks, op) do
     {:error, {:invalid_op, op}}
   end
+
+  @doc false
+  # For the seam 2 verbs: rebuild the first block `id` names, at any depth, with
+  # `fun` (`{:ok, block}` or `{:error, reason}`). `:not_found` when no block has it.
+  def update_block(blocks, id, fun) do
+    {result, flag} =
+      transform_with_flag(blocks, id, fn target ->
+        case fun.(target) do
+          {:ok, next} -> {[next], false}
+          {:error, reason} -> {[target], {:refused, reason}}
+        end
+      end)
+
+    case {result, flag} do
+      {nil, _flag} -> :not_found
+      {_result, {:refused, reason}} -> {:error, reason}
+      {new_blocks, _flag} -> {:ok, new_blocks}
+    end
+  end
+
+  @doc false
+  def id_count(blocks, id), do: Enum.count(authored_ids(blocks), &(&1 == id))
+
+  @doc false
+  def locked_at_id?(blocks, id), do: locked_at?(blocks, id)
+
+  @doc false
+  # `{:lost, id}` for the first template-locked block nested in `old` that `new`
+  # does not keep, or `nil` when every one is kept. Kept means what the ops allow
+  # a nested locked block today (pdd-t3): it still exists, unchanged, in the same
+  # child list of the same parent, in the same order as the other locked blocks
+  # there. Its index may shift: an insert or remove of an unlocked sibling in
+  # front of it is allowed. `old` itself is checked by `locked_at_id?/2`; pass
+  # `new = nil` for a removal.
+  def lost_locked_descendant(old, new) do
+    before = locked_descendants(old, [])
+    kept = locked_descendants(new, [])
+    kept_at = Map.new(Enum.reverse(kept), &{block_id(elem(&1, 1)), &1})
+    ids = MapSet.new(before, &block_id(elem(&1, 1)))
+    order_before = locked_order(before, ids)
+    order_after = locked_order(kept, ids)
+
+    Enum.find_value(before, fn {place, locked} = entry ->
+      id = block_id(locked)
+
+      if not is_binary(id) or Map.get(kept_at, id) != entry or
+           Map.get(order_before, place) != Map.get(order_after, place),
+         do: {:lost, id}
+    end)
+  end
+
+  # The ids of the locked blocks in `ids`, grouped by place, in document order.
+  defp locked_order(entries, ids) do
+    entries
+    |> Enum.filter(&MapSet.member?(ids, block_id(elem(&1, 1))))
+    |> Enum.group_by(&elem(&1, 0), &block_id(elem(&1, 1)))
+  end
+
+  # A `transform_with_flag/3` step: `replacement` with `flag`, or the target
+  # kept and `{:locked, id}` when that would lose a locked descendant.
+  defp keeping_locks(target, replacement, flag \\ false) do
+    case lost_locked_descendant(target, List.first(replacement)) do
+      nil -> {replacement, flag}
+      {:lost, locked_id} -> {[target], {:locked, locked_id}}
+    end
+  end
+
+  # `{place, locked_block}` for every locked block nested in `block`, in order.
+  # A place names the child list a block sits in: the ids of the blocks above
+  # it (an id-less one by its index) and the key of each list on the way down.
+  defp locked_descendants(block, place) do
+    for {slot, children} <- child_slots(block),
+        {child, index} <- Enum.with_index(children),
+        entry <- locked_subtree(child, index, place ++ [slot]),
+        do: entry
+  end
+
+  defp locked_subtree(child, index, at) do
+    own = if block_locked?(child), do: [{at, child}], else: []
+    own ++ locked_descendants(child, at ++ [step_name(child, index)])
+  end
+
+  defp step_name(child, index) do
+    case block_id(child) do
+      id when is_binary(id) and id != "" -> id
+      _none -> {:index, index}
+    end
+  end
+
+  # Every child list of `block`: the visible ones the ops walk, and a widget's
+  # slots (a callout body, a card's slots), which hold element blocks.
+  defp child_slots(block) when is_map(block) do
+    visible =
+      case visible_child_container(block) do
+        {:blocks, key, children} -> [{key, children}]
+        {:figure, child} -> [{"child", [child]}]
+        {:steps, rows} -> indexed_slots("steps", rows, &step_row_children/1)
+        {:tabs, rows} -> indexed_slots("tabs", rows, &tab_row_children/1)
+        {:columns, columns} -> indexed_slots("columns", columns, &column_children/1)
+        nil -> []
+      end
+
+    visible ++ widget_slots(block)
+  end
+
+  defp child_slots(_block), do: []
+
+  defp widget_slots(%{"slots" => slots}) when is_map(slots) do
+    for {name, children} <- Enum.sort(slots), is_list(children), do: {{"slots", name}, children}
+  end
+
+  defp widget_slots(_block), do: []
+
+  defp indexed_slots(key, rows, children_of) do
+    for {row, index} <- Enum.with_index(rows),
+        {sub, children} <- List.wrap(children_of.(row)),
+        do: {{key, index, sub}, children}
+  end
+
+  defp step_row_children(row) when is_map(row), do: visible_row_container(row)
+  defp step_row_children(_row), do: nil
+
+  defp tab_row_children(%{"blocks" => children}) when is_list(children), do: {"blocks", children}
+  defp tab_row_children(_row), do: nil
+
+  defp column_children(children) when is_list(children), do: {"column", children}
+  defp column_children(_opaque), do: nil
 
   # Doctrine (pdd-t3): template keys are immutable through patch-block — like
   # `id` and `type`, `locked` and `role` cannot be set, changed, or stripped by
@@ -663,10 +830,10 @@ defmodule Barkpark.PortableDoc.Patch do
   # the top level, but raw/legacy documents can carry locked nested children;
   # once those children are addressable they must retain the same remove /
   # replace protection.
-  defp locked_at_id?(blocks, id) do
+  defp locked_at?(blocks, id) do
     Enum.any?(blocks, fn block ->
       (block_id(block) == id and block_locked?(block)) or
-        Enum.any?(visible_child_lists(block), &locked_at_id?(&1, id))
+        Enum.any?(visible_child_lists(block), &locked_at?(&1, id))
     end)
   end
 

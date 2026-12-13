@@ -61,6 +61,8 @@ defmodule Barkpark.Webhooks.MediaWebhooksTest do
     {:ok, conn: conn, ws: ws, base: "/w/#{ws.slug}/p/#{proj.slug}/v1/media/#{@ds}"}
   end
 
+  # Plugins-off: the media plugin's upload hook dispatches media.uploaded
+  @tag :requires_plugins
   test "a webhook listing media.uploaded gets a signed delivery; another dataset's gets nothing; config still does",
        %{conn: conn, ws: ws, base: base} do
     hook = webhook!(ws, @ds, "http://hook.test/m", ["media.uploaded"], "hook-secret")
@@ -102,6 +104,8 @@ defmodule Barkpark.Webhooks.MediaWebhooksTest do
     assert signed?(cfg_headers, cfg_body, "cfg-secret")
   end
 
+  # Plugins-off: the media plugin's upload hook dispatches media.uploaded
+  @tag :requires_plugins
   test "a PATCH of altText sends media.updated with the changed keys to the webhooks that list it",
        %{conn: conn, ws: ws, base: base} do
     webhook!(ws, @ds, "http://updated.test/m", ["media.updated"], "upd-secret")

@@ -12,6 +12,9 @@ defmodule BarkparkWeb.MediaDeleteRefFormsGuardTest do
 
   use BarkparkWeb.ConnCase, async: true
 
+  # Plugins-off: the media plugin's upload hook creates the mediaAsset companion document the refs point at
+  @moduletag :requires_plugins
+
   alias Barkpark.Auth
   alias Barkpark.Content
   alias Barkpark.Media

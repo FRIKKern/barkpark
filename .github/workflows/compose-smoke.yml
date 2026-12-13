@@ -43,13 +43,13 @@ name: compose-smoke
 #
 # Jobs:
 #   compose-gate — ONE job, literal name `Compose smoke`: the AGGREGATOR and
-#                  the one name that CAN be required. Registration itself is a
-#                  separate HUMAN GATE (task shb-bl-register-compose-smoke) —
-#                  this workflow only makes the name registrable-shaped. Its
+#                  the one name that is required (.github/required-checks.json,
+#                  gh-36530; the human gate shb-bl-register-compose-smoke). Its
 #                  steps: the DISPATCHER (`sets`, always runs), the arms
 #                  (census + blessing grep + `compose-smoke.sh green` +
-#                  `compose-smoke.sh refusal`, gated), the main-red breaker
-#                  and `Decide`. Three jobs until the CI fold
+#                  `compose-smoke.sh refusal` + `self-host-guide-timed.sh
+#                  --ci` + `compose-smoke.sh operator-list`, gated), the
+#                  main-red breaker and `Decide`. Three jobs until the CI fold
 #                  (task-71872f03e2739f61); see the job's own header.
 #
 # ── WHY THERE IS NO `on: … paths:` FILTER HERE ───────────────────────────────
@@ -66,28 +66,15 @@ on:
     branches: [main]
 
 concurrency:
-  # main-collapse: harness-ok — publishes no context in
-  # .github/required-checks.json, performs no action, watches nothing.
-  # task-e376642d6d69fa3f; the long form is in
-  # scripts/main-run-concurrency-check.sh, § THE MAIN-COLLAPSE MARKER.
-  #
-  # Every main push shares ONE group. GitHub holds at most one pending plus one
-  # running run per group, so each merge evicts only the PENDING intermediate —
-  # the newest sha always holds that slot, and a RUNNING main run always
-  # completes (cancel-in-progress keeps the never-cancel-main guard; D12 is not
-  # waived here). The queue therefore holds at most one run of this workflow
-  # instead of one per merge; main-push runs were 40%->52%->67%->57% of the
-  # whole Actions queue across four samples on 2026-09-06, in front of every PR
-  # run. THE RESIDUAL: an intermediate sha gets no verdict from this workflow.
-  # Sound only because no job name here appears in .github/required-checks.json —
-  # for a context that spec DOES list, or
-  # anything that deploys/releases/renews/watches, the marker is REFUSED by
-  # scripts/main-run-concurrency-check.sh, which re-derives both facts.
-  #
-  # PRs are unchanged: their own per-ref group, and they still supersede.
-  group: compose-smoke-${{ github.ref == 'refs/heads/main' && 'main' || github.ref }}
+  # REQUIRED CONTEXT (gh-36530): this workflow publishes a context listed in
+  # .github/required-checks.json, so main runs keep one group per push sha and
+  # are never evicted by the next merge (scripts/main-run-concurrency-check.sh
+  # refuses the main-collapse marker here). Each PR head has its own group, so
+  # a re-run of a superseded head cannot evict the current head before it
+  # starts (#36347). supersede-sweep.yml cancels runs for older PR heads.
+  group: compose-smoke-${{ github.ref == 'refs/heads/main' && github.sha || format('{0}-{1}', github.ref, github.event.pull_request.head.sha) }}
+  # Cancel competing runs of the same PR head and let main runs complete.
   cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
-
 
 jobs:
   compose-gate:
@@ -123,10 +110,21 @@ jobs:
     # conclusion is always `success`; the breaker's Decide step owns their
     # verdict, and that step is NOT continue-on-error.
     #
-    # Registration as a required check is deliberately NOT done here — that is
-    # the human-gate task shb-bl-register-compose-smoke, after this name has
-    # rendered on ≥2 settled heads.
+    # REQUIRED CONTEXT since gh-36530 (the human gate
+    # shb-bl-register-compose-smoke): over the 100 PRs that merged green from
+    # #36177 to #36547 this name rendered on every head and was red on none.
     name: Compose smoke
+    # REQUIRED CONTEXT, SO IT MUST NEVER CONCLUDE `cancelled` (gh-36530;
+    # scripts/required-context-never-cancels-check.sh). When a run is
+    # cancelled, GitHub re-evaluates the job-level `if:` of every running job
+    # and keeps the ones that evaluate true. With `always()` this job keeps
+    # running, its unfinished steps re-evaluate `!cancelled()` and stop, and
+    # the `Decide` step (itself `if: always()`) reads the cancelled outcomes and
+    # fails closed. The merge refusal is then `is failing.`, which names the
+    # step, never `is cancelled.`. This is the shape `Elixir gate` and
+    # `Cloud gate` use; here the aggregator is the job's last step, not a
+    # separate job, because the CI fold made the steps one job.
+    if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 40
     steps:
@@ -370,7 +368,9 @@ jobs:
       # Every gate step above ran with continue-on-error; this step owns the
       # job's verdict. A red that main's newest completed run already carries
       # on the SAME step is INHERITED-FROM-MAIN (exit 0 + notice); any other
-      # red stands (exit 1). Never on push to main; never a required context.
+      # red stands (exit 1). Never on push to main. `Compose smoke` is required
+      # (gh-36530), so this is the one required context whose verdict forgives
+      # a red main already carries; the PR's own red still fails it.
       # The refusal arm used to be its OWN job and rebuilt the image on a second
       # runner (~182 s per fire, no BuildKit cache across runners). Running it here,
       # after the green arm, its `compose build api` is a cache hit on the layers the
@@ -384,17 +384,55 @@ jobs:
         run: |
           if [ -z "${BREAKER_CAPTURE_ARMED:-}" ] && [ -f "$GITHUB_WORKSPACE/scripts/breaker-capture.sh" ]; then exec bash "$GITHUB_WORKSPACE/scripts/breaker-capture.sh" "$0"; fi  # main-red breaker: capture this step's error block
           bash scripts/compose-smoke.sh refusal
+      # ── SELF-HOST GUIDE, TIMED (plan v2 step 1.6a) ───────────────────────
+      # Runs the marked steps of docs/setup/SELF-HOST-VPS.md, the page the
+      # README's "Self-host guide" link opens, on this fresh runner: clone (this
+      # checkout), write .env, docker compose up --build, wait, print the admin
+      # token as the last line. The two arms above leave the image layers in
+      # the BuildKit cache, so this times the README's steps after the image is
+      # built. scripts/self-host-guide-timed.sh reads its limit from THIS step's
+      # timeout-minutes, logs the elapsed seconds and the seconds per step, and
+      # fails above the limit; the timeout is the backstop.
+      - name: Self-host guide, timed (README to admin token)
+        id: s5
+        # Built and booted on every main sha; on a PR only when the diff
+        # reaches the image/stack surface (the dispatcher's `image` output).
+        if: ${{ !cancelled() && steps.sets.outputs.smoke == 'true' && steps.sets.outputs.image != 'false' }}
+        continue-on-error: true  # main-red breaker: the Decide step below owns the verdict
+        timeout-minutes: 10
+        run: |
+          if [ -z "${BREAKER_CAPTURE_ARMED:-}" ] && [ -f "$GITHUB_WORKSPACE/scripts/breaker-capture.sh" ]; then exec bash "$GITHUB_WORKSPACE/scripts/breaker-capture.sh" "$0"; fi  # main-red breaker: capture this step's error block
+          bash scripts/self-host-guide-timed.sh --ci
+      # ── OPERATOR LIST (task-ce40a6f37cc5d971) ────────────────────────────
+      # A fresh Solo box in the installers' shape: the setup token's id is on
+      # BARKPARK_OPERATOR_TOKEN_IDS from the first boot. A second admin token,
+      # minted in-container, must be refused by the operator gate on every route
+      # group RequirePlatformOperator's moduledoc names, and the setup token must
+      # pass it. The step writes the number of OPEN groups to the job summary and
+      # is red above 0. Operator matching uses token ids; no token value or token
+      # id is printed. Its `compose build api` is a cache hit after the green arm.
+      - name: Operator list (fresh Solo box, open operator route groups must be 0)
+        id: s6
+        # Built and booted on every main sha; on a PR only when the diff
+        # reaches the image/stack surface (the dispatcher's `image` output).
+        if: ${{ !cancelled() && steps.sets.outputs.smoke == 'true' && steps.sets.outputs.image != 'false' }}
+        continue-on-error: true  # main-red breaker: the Decide step below owns the verdict
+        run: |
+          if [ -z "${BREAKER_CAPTURE_ARMED:-}" ] && [ -f "$GITHUB_WORKSPACE/scripts/breaker-capture.sh" ]; then exec bash "$GITHUB_WORKSPACE/scripts/breaker-capture.sh" "$0"; fi  # main-red breaker: capture this step's error block
+          bash scripts/compose-smoke.sh operator-list
       # ── main-red circuit breaker (task-e638b950726fea51) ─────────────────
       # Every gate step above ran with continue-on-error; this step owns the
       # job's verdict. A red that main's newest completed run already carries
       # on the SAME step is INHERITED-FROM-MAIN (exit 0 + notice); any other
-      # red stands (exit 1). Never on push to main; never a required context.
+      # red stands (exit 1). Never on push to main. `Compose smoke` is required
+      # (gh-36530), so this is the one required context whose verdict forgives
+      # a red main already carries; the PR's own red still fails it.
       - name: Decide (main-red breaker — inherited reds are neutral, own reds fail)
         id: breaker
         if: ${{ always() && steps.sets.outputs.smoke == 'true' }}
         env:
           STEP_OUTCOMES: ${{ toJSON(steps) }}
-          STEP_NAMES: "{\"s1\": \"Env census (both runtime roots)\", \"s2\": \"Blessing-word grep (D23 \u2014 hedge word is \\\"experimental\\\")\", \"s3\": \"Green arm (compose up \u2192 healthy \u2192 exec wget /api/schemas + /login)\", \"s4\": \"Refusal arm (container exit + log anchor, never HTTP)\"}"
+          STEP_NAMES: "{\"s1\": \"Env census (both runtime roots)\", \"s2\": \"Blessing-word grep (D23 \u2014 hedge word is \\\"experimental\\\")\", \"s3\": \"Green arm (compose up \u2192 healthy \u2192 exec wget /api/schemas + /login)\", \"s4\": \"Refusal arm (container exit + log anchor, never HTTP)\", \"s5\": \"Self-host guide, timed (README to admin token)\", \"s6\": \"Operator list (fresh Solo box, open operator route groups must be 0)\"}"
           JOB_NAME: "Compose smoke"
           WORKFLOW_FILE: compose-smoke.yml
           GITHUB_TOKEN: ${{ github.token }}

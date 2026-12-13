@@ -117,7 +117,7 @@ export function captureRefusal(text) {
 // plus the rule for which of its files are in this capture's fence, so a file
 // ARRIVING is enough to be scanned. `scripts` is fenced to `console-*` because
 // the rest of scripts/ emits for gates that never route through this capture
-// (studio-desk-*, false-open-sweep, font-zero-advance, boundary-build-cache-
+// (studio-desk-*, false-open-sweep, boundary-build-cache-
 // tripwire all exit 2 under other lanes' readers); the arm is still scanned on
 // every run, and the test asserts it reached files, so "0 emitters" here is a
 // MEASURED zero and not an enumeration that quietly went empty.

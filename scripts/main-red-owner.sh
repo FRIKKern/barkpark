@@ -127,6 +127,15 @@ _mro_selftest() {
       *) _no "trigger: schedule" "NO schedule: in $WORKFLOW_FILE — the level trigger is gone";; esac
     case "$wf" in *"workflow_dispatch:"*) _ok "trigger: dispatch" "manual arm present";;
       *) _no "trigger: dispatch" "NO workflow_dispatch: — cannot be taken on demand";; esac
+    # THE PUSH ARM MUST STAY (gh-36552 R2). A probe rescue at 90 minutes left
+    # 25 poll gaps over main-red-window.sh's 2 h in an 8-day replay and 0 of 67
+    # 24 h windows CLEAN; one poll per main push keeps the window measurable.
+    if grep -qE '^  push[[:space:]]*:' "$WORKFLOW_FILE" \
+       && grep -qE '^    branches:[[:space:]]*\[main\]' "$WORKFLOW_FILE"; then
+      _ok "trigger: push" "push arm on main present"
+    else _no "trigger: push" "NO push: branches: [main] in $WORKFLOW_FILE — the 24 h window can no longer be CLEAN"; fi
+    case "$wf" in *"bash scripts/file-ci-failure-issue.sh"*) _ok "own red has a reader" "file-ci-failure-issue.sh step present";;
+      *) _no "own red has a reader" "no file-ci-failure-issue.sh step — a red schedule or dispatch run is outside the predicate's push population";; esac
     case "$wf" in *"issues: write"*) _ok "token: issues write" "the delivery scope is granted";;
       *) _no "token: issues write" "NO 'issues: write' — every issue write will 403";; esac
     case "$wf" in *"main-red-owner.sh"*) _ok "workflow calls this file" "invocation present";;

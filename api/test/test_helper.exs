@@ -101,7 +101,16 @@ ExUnit.start(
     # regular test does not. Run it on purpose:
     #
     #     mix test --include groq_bench test/barkpark_web/controllers/groq_bench_test.exs
-    :groq_bench
+    :groq_bench,
+    # Plugin tests 3 and 4 (decision 0020). Each has its own CI step: the
+    # core-boundary ratchet in elixir.yml, the per-plugin removal boot in
+    # elixir-nightly.yml. The boot restarts the app once per plugin, which no
+    # async suite survives. Run them on purpose:
+    #
+    #     CORE_BOUNDARY_BASE=origin/main mix test --only core_boundary test/barkpark/core_boundary_test.exs
+    #     mix test --only plugin_removal_boot test/barkpark/plugin_removal_boot_test.exs
+    :core_boundary,
+    :plugin_removal_boot
   ]
 )
 
@@ -117,8 +126,15 @@ ExUnit.start(
 # A formatter gets `:module_finished` for every module, so it can. APPENDED to
 # whatever is already configured (`mix test --formatter …` must keep working);
 # it never replaces the CLI formatter.
+# gh-36528: per-file timings for scripts/elixir-test-partition.sh, without
+# `--slowest` (which serialises the suite). Added only when
+# BARKPARK_TEST_TIMINGS names a file; unset, it is never started.
+timing_formatters =
+  if Barkpark.TestTimingsFormatter.enabled?(), do: [Barkpark.TestTimingsFormatter], else: []
+
 ExUnit.configure(
-  formatters: ExUnit.configuration()[:formatters] ++ [Barkpark.BootModeLeakFormatter]
+  formatters:
+    ExUnit.configuration()[:formatters] ++ [Barkpark.BootModeLeakFormatter | timing_formatters]
 )
 
 # Mix's --only rejects a fully excluded suite. ExUnit's total includes skipped

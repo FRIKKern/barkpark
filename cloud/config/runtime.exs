@@ -404,12 +404,21 @@ if config_env() == :prod do
     from_address: System.get_env("MAIL_FROM_ADDRESS") || "noreply@barkpark.cloud",
     from_name: System.get_env("MAIL_FROM_NAME") || "Barkpark Cloud"
 
-  # isu-w5: the platform-operator allowlist for the daily fleet digest —
-  # comma-separated emails (e.g. "ops@x.io, admin@x.io"). This is the runtime
-  # override the config.exs default promises: unset/blank keeps `[]`, so the
-  # digest worker stays a LOGGED no-op until an operator opts in. Each entry is
-  # still resolved to a REGISTERED user before it is ever mailed
-  # (Notifications.platform_admin_emails/0) — this var alone can't open a relay.
+  # Platform admins: PLATFORM_ADMIN_USER_IDS, comma-separated user UUIDs
+  # (trimmed, blanks dropped). The ONLY source of platform-admin status
+  # (BarkparkCloud.PlatformAdmins). Unset/blank keeps `[]`: nobody is a platform
+  # admin. Entries that are not UUIDs are ignored at read time, so a list of only
+  # invalid entries admits nobody.
+  config :barkpark_cloud,
+         :platform_admin_user_ids,
+         System.get_env("PLATFORM_ADMIN_USER_IDS", "")
+         |> String.split(",")
+         |> Enum.map(&String.trim/1)
+         |> Enum.reject(&(&1 == ""))
+
+  # Legacy PLATFORM_ADMIN_EMAILS: parsed only so the boot warning
+  # (PlatformAdmins.boot_warnings/0) can say it is no longer used for
+  # authorization. Nothing reads it to decide anything.
   config :barkpark_cloud,
          :platform_admin_emails,
          System.get_env("PLATFORM_ADMIN_EMAILS", "")

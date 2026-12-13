@@ -1,8 +1,12 @@
-import { readdirSync, readFileSync } from 'node:fs'
+import { execFileSync } from 'node:child_process'
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { delimiter, dirname, join } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { describe, expect, it } from 'vitest'
 import { PER_JOB } from '../check/capacity.mjs'
 import { reportFile } from '../check/selftest-report.mjs'
-import { AGGREGATE, folderNames, JOBS, NAMES, partNames, partsDir, MOST_GROUPS, MOST_PARTS, SELFTEST_JOBS, split } from '../check/jobs.mjs'
+import { AGGREGATE, folderNames, INPUT_DIRS, INPUT_FILES, JOBS, NAMES, partNames, partsDir, MOST_GROUPS, MOST_PARTS, SELFTEST_JOBS, split } from '../check/jobs.mjs'
 
 const repo = (p) => new URL(`../../../../${p}`, import.meta.url)
 const wf = readFileSync(repo('.github/workflows/barkui.yml'), 'utf8')
@@ -14,15 +18,37 @@ const job = (id) => {
   return next < 0 ? rest : rest.slice(0, next + 1)
 }
 const LEG_TEMPLATE = NAMES.group('${{ matrix.group }}')
+// One trigger arm of the `on:` block, from its key to the next key at its depth.
+const arm = (name) => {
+  const on = wf.slice(wf.indexOf('\non:\n'), wf.indexOf('\nconcurrency:'))
+  const at = on.indexOf(`\n  ${name}:`)
+  expect(at, `barkui.yml has no ${name} arm`).toBeGreaterThanOrEqual(0)
+  const rest = on.slice(at + 1)
+  const next = rest.slice(1).search(/\n {2}\S/)
+  return next < 0 ? rest : rest.slice(0, next + 1)
+}
 
 const run = (j) => `node --import ./check/load-wall.mjs check/selftest.mjs --job ${j.key} --report "$RUNNER_TEMP/barkui-report/${reportFile(j.key)}"`
 
 describe('barkui.yml runs the split it is given and closes on one name', () => {
-  it('has no paths filter on its triggers, so the closing name renders on every head', () => {
-    const on = wf.slice(wf.indexOf('\non:\n'), wf.indexOf('\nconcurrency:'))
-    expect(on).toContain('pull_request:')
-    expect(on).toContain('push:')
-    expect(on).not.toMatch(/paths/)
+  it('has no paths filter on pull_request, so the closing name renders on every pull request head', () => {
+    expect(arm('push')).toContain('push:')
+    expect(arm('pull_request')).not.toMatch(/paths/)
+  })
+
+  it("filters its push arm, if at all, by exactly the plan's inputs", () => {
+    // A push filter that misses an input would skip a main push the plan job counts as touched.
+    // One that adds a path would start runs the plan then reports as not touched.
+    const push = arm('push')
+    const listed = [...push.matchAll(/^ {6}- "([^"]+)"$/gm)].map((m) => m[1])
+    if (!/\n {4}paths:\n/.test(push)) {
+      expect(listed).toEqual([])
+      return
+    }
+    // An input file not in the tree yet (js/.pnpmfile.cjs today) is left out: workflow-trigger-coverage.sh arm B
+    // fails a filter path that matches no file. The day it is created, this test fails until the filter names it.
+    const inputs = [...INPUT_DIRS.map((dir) => `${dir}**`), ...[...INPUT_FILES].filter((file) => existsSync(repo(file)))]
+    expect([...listed].sort()).toEqual([...inputs].sort())
   })
 
   it(`names the closing check "${AGGREGATE}" once, always runs it, and has it read the plan, every group and every selftest job`, () => {
@@ -118,4 +144,112 @@ describe('every name barkui.yml can render has a row in .github/required-checks.
     expect(more).toBe(rowsFor + 1)
     expect(missing(groupNames(more))).toEqual([NAMES.group(rowsFor + 1)])
   })
+})
+
+// The plan step's own shell, run as the runner runs it (`bash -e`, from js/, on refs/pull/N/merge), on scratch repos
+// whose commits are the changes: GIT_DIR points the step's `git -C ..` at the scratch repo, and the real js/ is the
+// working directory, so the real check/jobs.mjs decides.
+describe('the plan diffs a pull request merge against its first parent, and fails open to every group', () => {
+  // Inside a part-count walk's copy (tests/counts.mjs sets BARKUI_IN_WALK) these hold nothing: they read the plan
+  // step's shell, not the part count, and a scratch repo per count would multiply the walk's time.
+  // Only a file in a walk's own copy may skip: BARKUI_IN_WALK set by hand anywhere else is red, never a skip.
+  const inCopy = /barkui-part-counts-[^/\\]+[/\\]n\d+[/\\]/.test(fileURLToPath(import.meta.url))
+  const skips = () => {
+    if (!process.env.BARKUI_IN_WALK) return false
+    expect(inCopy, 'BARKUI_IN_WALK is set, but this file is not in a copy the walk made').toBe(true)
+    return true
+  }
+  const js = fileURLToPath(new URL('../../../', import.meta.url))
+  const env = { ...process.env, PATH: `${dirname(process.execPath)}${delimiter}${process.env.PATH}` }
+  const step = () => {
+    const plan = job(JOBS.plan)
+    const from = plan.indexOf('        run: |\n', plan.indexOf('        id: split\n'))
+    expect(from, 'the split step has no run: | block').toBeGreaterThan(0)
+    const lines = []
+    for (const line of plan.slice(from).split('\n').slice(1)) {
+      if (line && !line.startsWith(' '.repeat(10))) break
+      lines.push(line.slice(10))
+    }
+    return lines.join('\n')
+  }
+  const full = () => {
+    const m = JSON.parse(execFileSync(process.execPath, [join(js, 'packages/barkui/check/jobs.mjs'), '--matrix'], { env, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }))
+    expect(m.length).toBeGreaterThan(0)
+    return m
+  }
+  const scratch = (name) => {
+    const root = mkdtempSync(join(tmpdir(), `barkui-plan-${name}-`))
+    const git = (...a) => execFileSync('git', ['-C', root, '-c', 'user.name=t', '-c', 'user.email=t@t', ...a], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] })
+    const commit = (files, msg) => {
+      for (const [f, body] of Object.entries(files)) (mkdirSync(join(root, dirname(f)), { recursive: true }), writeFileSync(join(root, f), body))
+      git('add', '-A')
+      git('commit', '-q', '--allow-empty', '-m', msg)
+    }
+    git('init', '-q', '-b', 'main')
+    commit({ 'api/lib/a.ex': '1\n', 'js/packages/barkui/check/x.mjs': '1\n' }, 'base')
+    return { root, git, commit }
+  }
+  // GitHub's merge ref: main gained `onMain` after the pull request branched, and the pull request changed `inPr`.
+  const merge = (name, inPr, onMain) => {
+    const r = scratch(name)
+    r.git('checkout', '-q', '-b', 'pr')
+    r.commit(inPr, 'pull request')
+    r.git('checkout', '-q', 'main')
+    r.commit(onMain, 'main moves on')
+    r.git('merge', '-q', '--no-ff', '-m', 'merge', 'pr')
+    expect(r.git('rev-list', '--parents', '-n', '1', 'HEAD').trim().split(' ')).toHaveLength(3)
+    return r.root
+  }
+  const plan = (root) => {
+    const out = join(root, 'github-output')
+    writeFileSync(out, '')
+    execFileSync('bash', ['-e', '-c', step()], { cwd: js, env: { ...env, GIT_DIR: join(root, '.git'), EVENT_NAME: 'pull_request', PUSH_BEFORE: '', RUNNER_TEMP: root, GITHUB_OUTPUT: out }, stdio: ['ignore', 'pipe', 'pipe'] })
+    const kv = Object.fromEntries(readFileSync(out, 'utf8').split('\n').filter(Boolean).map((l) => [l.slice(0, l.indexOf('=')), l.slice(l.indexOf('=') + 1)]))
+    rmSync(root, { recursive: true, force: true })
+    return { run: kv.run, groups: JSON.parse(kv.groups) }
+  }
+  // main gained a BarkUI input after the pull request branched: pull_request.base.sha would charge it to this one.
+  const barkuiOnMain = { 'js/packages/barkui/check/x.mjs': '2\n' }
+
+  it('reads the merge against its first parent, never pull_request.base.sha, at depth 2', () => {
+    // The shell and its env, comments aside: the comment names the trap it no longer falls into.
+    const p = job(JOBS.plan).split('\n').filter((l) => !/^\s*#/.test(l)).join('\n')
+    expect(p).not.toContain('pull_request.base.sha')
+    expect(p).not.toContain('PR_BASE')
+    expect(p).toContain(`fetch-depth: \${{ github.event_name == 'pull_request' && '2' || '1' }}`)
+    expect(p).toContain('range="HEAD^1..HEAD"')
+  })
+
+  it('a pull request that changes api/ only plans no group, though main gained a BarkUI input since it branched', () => {
+    if (skips()) return
+    expect(plan(merge('api', { 'api/lib/a.ex': '2\n' }, barkuiOnMain))).toEqual({ run: 'false', groups: [] })
+  }, 60000)
+
+  it('a pull request that changes a BarkUI input, tooling/chrome/no-browser.mjs among them, plans every group', () => {
+    if (skips()) return
+    expect(plan(merge('input', { 'tooling/chrome/no-browser.mjs': 'x\n' }, { 'api/lib/a.ex': '3\n' }))).toEqual({ run: 'true', groups: full() })
+  }, 60000)
+
+  // FAIL OPEN. When the merge or its first-parent diff cannot be read, the plan runs every group, never none. Each
+  // row is a change the first-parent diff would call "not touched", so a plan that lost its fallback plans [] and
+  // the row is red.
+  it.each([
+    ['HEAD is a plain commit, not a two-parent merge', () => {
+      const r = scratch('nomerge')
+      r.commit(barkuiOnMain, 'main')
+      r.commit({ 'api/lib/a.ex': '2\n' }, 'api only')
+      return r.root
+    }],
+    ['a shallow fetch lost the merge\'s parents', () => {
+      const src = merge('shallow-src', { 'api/lib/a.ex': '2\n' }, barkuiOnMain)
+      const root = mkdtempSync(join(tmpdir(), 'barkui-plan-shallow-'))
+      execFileSync('git', ['clone', '-q', '--depth', '1', `file://${src}`, root], { stdio: ['ignore', 'pipe', 'pipe'] })
+      rmSync(src, { recursive: true, force: true })
+      return root
+    }],
+    ['the merge changes nothing against its first parent (an empty diff)', () => merge('empty', { 'api/lib/a.ex': '2\n' }, { 'api/lib/a.ex': '2\n' })],
+  ])('fails open: %s, so every group runs', (_, make) => {
+    if (skips()) return
+    expect(plan(make())).toEqual({ run: 'true', groups: full() })
+  }, 60000)
 })

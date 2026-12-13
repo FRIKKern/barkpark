@@ -25,6 +25,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { execFileSync } from "node:child_process";
 import { pathToFileURL } from "node:url";
+import { assertBrowserAllowed } from "../../chrome/no-browser.mjs";
 
 // A rule is HEAVY at 2px. The threshold sits at 1.5 so that sub-pixel layout
 // rounding on a 2x capture cannot demote a 2px rule (nor promote a 1px one) —
@@ -212,6 +213,7 @@ async function main() {
   const width = args.includes("--width") ? Number(args[args.indexOf("--width") + 1]) : 1280;
   const scheme = args.includes("--scheme") ? args[args.indexOf("--scheme") + 1] : "light";
 
+  assertBrowserAllowed();
   const repoRoot = path.resolve(path.dirname(new URL(import.meta.url).pathname), "../../..");
   let chromium = null;
   for (const dir of playwrightCandidates(repoRoot)) {

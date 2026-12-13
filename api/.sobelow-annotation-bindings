@@ -3,6 +3,7 @@ lib/barkpark/auth/admin_token_recovery.ex	ensure_dir
 lib/barkpark/auth/admin_token_recovery.ex	mint
 lib/barkpark/auth/admin_token_recovery.ex	rename
 lib/barkpark/auth/admin_token_recovery.ex	write_private
+lib/barkpark/auth/instance_health_token.ex	mint
 lib/barkpark/auth/public_read.ex	write_token_file
 lib/barkpark/codelists/editeur.ex	parse_xml
 lib/barkpark/codelists/editeur.ex	seed_thema
@@ -167,7 +168,10 @@ lib/barkpark/tenancy/workspace_bundle/archive.ex	open_scratch_dir!
 lib/barkpark/tenancy/workspace_bundle/archive.ex	pack
 lib/barkpark/tenancy/workspace_bundle/archive.ex	spill_dir
 lib/barkpark/tenancy/workspace_bundle/archive.ex	unpack_to_dir
+lib/barkpark/tenancy/workspace_bundle/dataset_remap.ex	reference_counts!
+lib/barkpark/tenancy/workspace_bundle/dataset_remap.ex	tenancy_counts!
 lib/barkpark/tenancy/workspace_bundle/import_confinement.ex	carried_columns
+lib/barkpark/tenancy/workspace_bundle/import_confinement.ex	carries_bytes?
 lib/barkpark/tenancy/workspace_bundle/import_confinement.ex	read_operator_columns
 lib/barkpark/tenancy/workspace_bundle/import_confinement.ex	release!
 lib/barkpark/tenancy/workspace_bundle/import_confinement.ex	settle_workspace_row!
@@ -179,7 +183,9 @@ lib/barkpark/tenancy/workspace_bundle/import_confinement/rows.ex	import_member!
 lib/barkpark/tenancy/workspace_bundle/import_confinement/rows.ex	insert!
 lib/barkpark/tenancy/workspace_bundle/import_confinement/rows.ex	prepare_seats!
 lib/barkpark/tenancy/workspace_bundle/import_confinement/rows.ex	refuse_if!
+lib/barkpark/tenancy/workspace_bundle/import_confinement/rows.ex	refuse_rows!
 lib/barkpark/tenancy/workspace_bundle/import_confinement/rows.ex	restore_seats!
+lib/barkpark/tenancy/workspace_bundle/import_confinement/rows.ex	restore_tokens!
 lib/barkpark/tenancy/workspace_bundle/import_confinement/rows.ex	stage_member!
 lib/barkpark/tenancy/workspace_bundle/janitor.ex	disown
 lib/barkpark/tenancy/workspace_bundle/janitor.ex	os_process_alive?
@@ -191,9 +197,13 @@ lib/barkpark/tenancy/workspace_bundle/link_href_check.ex	write!
 lib/barkpark/tenancy/workspace_bundle/local_only.ex	release!
 lib/barkpark/tenancy/workspace_bundle/paper_slug_check.ex	source
 lib/barkpark/tenancy/workspace_bundle/root_row.ex	source
+lib/barkpark/tenancy/workspace_bundle/share_link_strip.ex	source
+lib/barkpark/tenancy/workspace_bundle/share_link_strip.ex	strip_where!
+lib/barkpark/tenancy/workspace_bundle/share_link_strip.ex	write!
 lib/barkpark_web/controllers/cycle_fleet_controller.ex	release_paper_render
 lib/barkpark_web/controllers/ecosystem_panel_frame_controller.ex	serve
 lib/barkpark_web/controllers/error_html.ex	render
+lib/barkpark_web/controllers/media_controller.ex	get_blob
 lib/barkpark_web/controllers/media_controller.ex	maybe_send_file
 lib/barkpark_web/controllers/saml_controller.ex	slo
 lib/barkpark_web/controllers/share_link_controller.ex	serve
@@ -206,6 +216,6 @@ lib/barkpark_web/live/studio/sheet_grid.ex	read_import_upload
 lib/barkpark_web/plugs/idempotency.ex	replay
 lib/barkpark_web/plugs/root_assets.ex	send_asset
 lib/barkpark_web/plugs/strict_cookie_bounce.ex	bounce
-lib/barkpark_web/router/plugins.ex	public_root_session_name
+lib/barkpark_web/router/plugins.ex	root_session_name
 lib/barkpark_web/sign_in_failure.ex	respond
 lib/barkpark_web/static_assets.ex	fresh_hash

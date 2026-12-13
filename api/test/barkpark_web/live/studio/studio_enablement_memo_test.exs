@@ -154,6 +154,8 @@ defmodule BarkparkWeb.Studio.StudioEnablementMemoTest do
            "a settings write did not drop the memo: #{inspect(per)}"
   end
 
+  # Plugins-off: the tab menu reads other workspaces only for a registered plugin's top-menu tab
+  @tag :requires_plugins
   test "a write in another workspace invalidates the tab menu's workspace catalog", %{conn: conn} do
     other = Barkpark.TenancyFixtures.create_workspace!()
     {view, _} = mount_counted(conn)

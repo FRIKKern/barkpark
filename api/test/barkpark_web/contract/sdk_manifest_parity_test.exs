@@ -136,6 +136,8 @@ defmodule BarkparkWeb.Contract.SdkManifestParityTest do
              """
     end
 
+    # Plugins-off: the SDK covers bulldocs and barkifact plugin routes, served only with them on
+    @tag :requires_plugins
     test "every route the JS SDK covers is still served by the manifest" do
       fixture = fixture()
       live = MapSet.new(live_commands(), &command_key/1)

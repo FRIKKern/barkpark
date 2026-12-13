@@ -19,6 +19,5 @@ vm_ssh=$(printf 'azureuser@%s' "$(az vm show -d -g "$RG" -n barkpark --query pub
 
 # Values bp instance init writes into barkpark.env.
 owner_email=owner@example.com
-operator_emails=owner@example.com
 breakglass_email=breakglass@example.com
 studio_origin=https://studio.example.com

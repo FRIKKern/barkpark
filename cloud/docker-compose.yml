@@ -67,14 +67,17 @@ x-control-plane: &control_plane
     # cert/key paths default per runtime.exs.
     - CLOUDFLARE_ORIGIN_CA_KEY
     - ORIGIN_CA_CERT_DIR
-    # Platform-operator allowlist (isu-w5 / GR60): comma-separated emails of
-    # REGISTERED accounts. Passthrough-only and optional — unset means `[]`,
-    # which fails CLOSED in BOTH directions: /v1/me reports
+    # Platform-admin allowlist (isu-w5 / GR60): comma-separated USER IDS
+    # (`mix barkpark_cloud.create_admin` prints one). Passthrough-only and
+    # optional — unset means `[]`, which fails CLOSED: /v1/me reports
     # platform_operator:false for everyone (the Operator console link hides and
-    # all /v1/operator/* routes 403), and the daily fleet digest stays a logged
-    # no-op. Without this bare line compose passes NOTHING (see the rule at the
-    # top of this file), so setting it in .env alone would set it on the HOST
-    # and leave the CONTAINER blind.
+    # all /v1/operator/* routes 403). Without this bare line compose passes
+    # NOTHING (see the rule at the top of this file), so setting it in .env
+    # alone would set it on the HOST and leave the CONTAINER blind.
+    - PLATFORM_ADMIN_USER_IDS
+    # Legacy, no longer used for authorization. Still passed through so the
+    # control plane can warn at boot when it is set without
+    # PLATFORM_ADMIN_USER_IDS.
     - PLATFORM_ADMIN_EMAILS
     # gh-9531 residual (task-eeabfd9bf3ed8371): the two deployment values that
     # used to be frozen at BUILD time. PLATFORM_BASE_DOMAIN is the zone every

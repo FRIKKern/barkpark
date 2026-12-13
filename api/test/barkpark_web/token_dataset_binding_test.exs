@@ -47,7 +47,14 @@ defmodule BarkparkWeb.TokenDatasetBindingTest do
     end
 
     admin = "dsb-admin-#{System.unique_integer([:positive])}"
-    {:ok, _} = Auth.create_token(admin, "dsb-admin", "production", ["read", "write", "admin"])
+
+    {:ok, admin_tok} =
+      Auth.create_token(admin, "dsb-admin", "production", ["read", "write", "admin"])
+
+    # Stands in for the Cloud control plane's stored credential, which mints for
+    # other users into workspaces it holds no seat in: the platform operator's
+    # mint, so it is on the operator allowlist.
+    Barkpark.OperatorAllowlistFixtures.list_operator!(admin_tok)
 
     %{ws: ws, proj: proj, admin: admin}
   end

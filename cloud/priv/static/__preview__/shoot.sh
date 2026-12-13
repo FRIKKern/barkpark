@@ -37,7 +37,7 @@
 #   OUT     output dir (default: cloud/priv/static/__preview__/__shots__/, gitignored)
 #   PORT    preview server port (default: 4180)
 #   SCEN    comma-list of scenario names to shoot (default: all, from scenarios.mjs)
-#   ACCENT  comma-list of accent identities — evergreen|ember|fjord|charple|iris —
+#   ACCENT  comma-list of accent identities — evergreen|ember|fjord|charple|iris|neutral —
 #           each appends &accent=<name> to the URL (the ?accent= pre-seed seam in
 #           mock.js — `grep -n 'BP_THEME_KEY, accent' mock.js`) and -<name>
 #           to the filename. Unset ⇒ one pass, no ?accent=, filenames unchanged.
@@ -58,6 +58,10 @@ HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PORT="${PORT:-4180}"
 OUT="${OUT:-$HERE/__shots__}"
 REAP_BUDGET="${REAP_BUDGET:-10}"
+
+# Refuse on a no-browser machine before the preview server or Chrome starts.
+node -e 'import(process.argv[1]).then((m) => m.assertBrowserAllowed()).catch((e) => { console.error(e.message); process.exit(1); })' \
+  "$HERE/no-browser.mjs" || exit 1
 
 # ── locate a Chrome/Chromium binary ──────────────────────────────────────────
 #
