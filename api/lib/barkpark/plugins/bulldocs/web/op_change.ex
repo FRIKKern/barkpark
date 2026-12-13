@@ -1,7 +1,7 @@
 defmodule Barkpark.Plugins.Bulldocs.Web.OpChange do
   @moduledoc """
   The write opts a Bulldocs `ops` request adds so its change is recorded the
-  way a core document update is (barkdown#218).
+  way a core document update is (barkdown issue 218).
 
   An `ops` request (`POST /v1/plugins/bulldocs/papers/:slug/ops`) is one
   discrete write, never the Studio canvas's keystroke-grade autosave. So it
