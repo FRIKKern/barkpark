@@ -1,1 +1,0 @@
-The epic's done/open counts are re-read afterwards so the next wave's seal predicate runs against a true denominator.

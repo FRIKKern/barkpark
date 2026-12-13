@@ -54,28 +54,27 @@
 //                    card, NOT doc-tier-tagged, NOT a standard file, NOT under a role-bearing
 //                    dir (.changeset/.github), NOT a per-project doc (README/BRIEF inside an
 //                    app/package dir), and referenced by NOTHING. (Conservative → ~0.)
-//   deadTaskPenalty = min(16, 2.2 × junkTasks + 0.25 × unscopedOpen)  [over LIVE bp data,
-//                     else the snapshot — see LIMITATION]
+//   deadTaskPenalty = min(16, 2.2 × junkTasks + 0.25 × unscopedOpen)  [over LIVE bp data;
+//                     0 when bp is unavailable — see LIMITATION]
 //       junkTasks    = open tasks whose TITLE is obvious debris (delete-me / write-probe /
 //                      r1test / test-scaffold / scratch / "R1 task A/B …") — high confidence.
-//       unscopedOpen = open work-tasks that are UNPLACEABLE — live: no parent phase/goal +
-//                      no kind/umbrella/intention label; snapshot: 0 commits + 0 files + no
-//                      intention match — candidates only (see LIMITATION below).
+//       unscopedOpen = open work-tasks that are UNPLACEABLE — no parent phase/goal + no
+//                      kind/umbrella/intention label — candidates only (see LIMITATION below).
 //   orphanPenalty   = min(8, 4 × yagniOrphans)
 //       yagniOrphans = NON-source, non-standard tracked files with zero inbound references
 //                      AND no runtime/build role. (Conservative — see LIMITATION.)
 //
 // LIMITATIONS (stated honestly, not hidden):
-//   • Task data comes LIVE from `bp task ls --json` when bp is on PATH, else falls back
-//     to the tooling/tasks/tasks-report.json snapshot (a captured moment). Neither gives
-//     a reliable AGE signal here → "dead task" = title-debris (high conf) + unscoped-open
-//     (candidate), not age. The report states which source was used.
+//   • Task data comes LIVE from `bp task ls --json` when bp is on PATH; without bp (a
+//     fresh clone, CI) there are no tasks to grade. It gives no reliable AGE signal
+//     here → "dead task" = title-debris (high conf) + unscoped-open (candidate), not age.
+//     The report states which source was used.
 //   • Compiled-source orphans (an unused .go/.ex/.ts module) are INVISIBLE to a grep-only
 //     scan — symbol/package references aren't path references. yagniOrphans is therefore
 //     scoped to non-source files only, to stay false-positive-free.
 //
 // Pure Node, dependency-free, NO network. Reads `git ls-files` + fs + `bp task ls`
-// (graceful fallback to the tasks-report snapshot when bp is unavailable, e.g. in CI).
+// (skipped when bp is unavailable, e.g. in CI).
 
 import { execFileSync } from "node:child_process";
 import { readFileSync, writeFileSync, existsSync } from "node:fs";
@@ -430,21 +429,18 @@ for (const p of orphanDocs) {
 
 // ── DEAD / STALE TASKS ────────────────────────────────────────────────────────
 // DATA SOURCE: LIVE `bp task ls --json` when the bp CLI is on PATH and answers;
-// otherwise GRACEFUL FALLBACK to the point-in-time tooling/tasks/tasks-report.json
-// snapshot — so the grade still computes on a machine without bp (a fresh clone / CI).
-// The snapshot is stale-by-construction (it's a captured moment); live data is current.
-// LIMITATION: neither source gives reliable AGE here → the heuristic stays
+// otherwise no tasks, so the grade still computes on a machine without bp (CI).
+// LIMITATION: no reliable AGE here → the heuristic stays
 // (a) title-debris (high confidence) + (b) unscoped-open (candidate), not true age.
 const JUNK_TITLE = /\bdelete[ -]?me\b|write[ -]?probe|\br1test\b|test[ -]?scaffold|\bscratch\b|^r[0-9]? task [ab] /i;
-// Normalize both sources to a single shape: { id, title, open, isWorkTask, scoped }.
-// scoped = the task is PLACED — live: nested under a parent (phase/goal) or carries a
-// kind/umbrella/intention label; snapshot: has commits OR touched files OR an intention
-// match (predictedVia !== "none"). An UNPLACEABLE open work-task is the staleness candidate.
-let openTasks = [], taskSource = "snapshot", taskAgeKnown = false;
+// Normalize to a single shape: { id, title, open, isWorkTask, scoped }.
+// scoped = the task is PLACED: nested under a parent (phase/goal) or carries a
+// kind/umbrella/intention label. An UNPLACEABLE open work-task is the staleness candidate.
+let openTasks = [], taskSource = "none (bp unavailable)", taskAgeKnown = false;
 const fromLive = () => {
   let raw;
   try { raw = execFileSync("bp", ["task", "ls", "--json"], { cwd: ROOT, encoding: "utf8", maxBuffer: 64 * 1024 * 1024, stdio: ["ignore", "pipe", "ignore"] }); }
-  catch { return null; }            // bp missing or errored → signal fallback
+  catch { return null; }            // bp missing or errored → no tasks
   let docs; try { docs = (JSON.parse(raw).docs) || []; } catch { return null; }
   const norm = [];
   for (const d of docs) {
@@ -463,15 +459,6 @@ const fromLive = () => {
 };
 const live = fromLive();
 if (live) { openTasks = live; taskSource = "live (bp task ls)"; }
-else {
-  const tasksRep = rd("tooling/tasks/tasks-report.json", { tasks: [] });
-  taskAgeKnown = (tasksRep.tasks || []).some((t) => Object.keys(t).some((k) => /creat|updat|closed_at|age/i.test(k)));
-  openTasks = (tasksRep.tasks || []).filter((t) => t.open).map((t) => ({
-    id: String(t.id || ""), title: t.title || "", open: true,
-    isWorkTask: (t.kind === "task" || t.kind === undefined),
-    scoped: (t.commits || 0) > 0 || (t.actualFiles?.length || 0) > 0 || t.predictedVia !== "none",
-  }));
-}
 const junkTasks = openTasks.filter((t) => JUNK_TITLE.test(t.title || ""));
 const unscopedOpen = openTasks.filter((t) => t.isWorkTask && !t.scoped && !JUNK_TITLE.test(t.title || ""));
 const deadTaskPenalty = Math.min(16, 2.2 * junkTasks.length + 0.25 * unscopedOpen.length);
@@ -489,7 +476,7 @@ if (unscopedOpen.length) {
     path: "bp-task:(unscoped-open ×" + unscopedOpen.length + ")",
     kind: "dead-task",
     severity: 0.32,
-    why: `${unscopedOpen.length} open work-tasks are unplaceable — no parent phase/goal and no kind/umbrella/intention label (snapshot source: 0 commits + 0 files + no intention match). CANDIDATES for staleness (no reliable age signal to confirm). Source: ${taskSource}. e.g. ${unscopedOpen.slice(0, 4).map((t) => String(t.id).replace(/^drafts\./, "")).join(", ")}.`,
+    why: `${unscopedOpen.length} open work-tasks are unplaceable — no parent phase/goal and no kind/umbrella/intention label. CANDIDATES for staleness (no reliable age signal to confirm). Source: ${taskSource}. e.g. ${unscopedOpen.slice(0, 4).map((t) => String(t.id).replace(/^drafts\./, "")).join(", ")}.`,
     fix: `Triage: place them under a phase/goal (or label them) and schedule, or close the ones that no longer matter.`,
   });
 }

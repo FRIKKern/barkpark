@@ -245,7 +245,7 @@ The table above is per DAY and per WORKFLOW, over a sampled repo-wide feed. That
 answer the diet question, because the unit you may MOVE is a JOB: a workflow-level `paths:` key
 makes every name in the file ABSENT and deadlocks any required context in it, so only a job-level
 `if:` is available. `scripts/ci-measure.sh --per-job` reports at that unit, and
-`scripts/ci-measure-evidence/2026-09-20-per-job-pull-request.txt` is its output over
+its output (`git show 8d4b23550:scripts/ci-measure-evidence/2026-09-20-per-job-pull-request.txt`) covers
 2026-09-18T15:02:56Z .. 2026-09-20T09:28:29Z — 1,000 completed `pull_request` runs listed, 955
 descended into (50 per workflow), 3,601 job rows from `actions/runs/<id>/jobs`, sorted by
 execs × median. Re-derive with `bash scripts/ci-measure.sh --per-job`; it refuses rather than
