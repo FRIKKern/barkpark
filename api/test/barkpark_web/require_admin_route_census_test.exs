@@ -487,6 +487,11 @@ defmodule BarkparkWeb.RequireAdminRouteCensusTest do
          "slug, a non-member and a member below the floor all fold into the same 404 " <>
          "`workspace not found`, never the 403 export/delete answer under the " <>
          "path-addressed law — raising the floor must not lower the existence-hiding."},
+    {:get, "/api/workspaces/:workspace_slug/media/blob/*path"} =>
+      {:tenant_bound, "TenancyAuth.workspace_admin?",
+       "get_blob/2 (#36382), the export half of the same sidecar: the same gate as " <>
+         "put_blob/2 (slug THEN Tenancy.Auth.workspace_admin?/2, every refusal one 404), " <>
+         "and only keys under a dataset of THAT workspace (Media.DatasetKeyedBlob.read/2)."},
 
     # ── /api workspace lifecycle ──
     {:delete, "/api/workspaces/:workspace_slug"} =>

@@ -871,7 +871,7 @@ const MOVE = "docs/setup/SELF-HOST-MOVE.md";
 export const NUMBER_FACTS = [
   ["docs/setup/SELF-HOST.md", /writes `barkpark\.env` with mode (\d+)/, "initFileMode"],
   ["docs/setup/SELF-HOST.md", /writes the admin token to `([^`]+)`/, "deployTokenFile"],
-  ["docs/setup/SELF-HOST.md", /`deploy\.sh` runs `([^`]+)` at the latest release/, "deployImage"],
+  ["docs/setup/SELF-HOST.md", /`deploy\.sh` runs the latest `([^`]+)` release/, "deployImage"],
   [UPD, /service runs the image that `([^`]+)` names/, "deployImageEnv"],
   [OPS, /and backs up `([^`]+)`, so the cron line holds no password/, "deployMediaDir"],
   [OPS, /the Postgres (\d+) client tools/, "postgresClient"],

@@ -266,9 +266,13 @@ defmodule BarkparkWeb.Plugs.PaperEtagPrivateValueTest do
 
   defp redacted(paper), do: Envelope.redact_content(paper, schema(paper), nil)
 
-  # What the plug keys for a paper with bindings: the anonymous view only.
+  # What the plug keys for a paper with bindings: the anonymous view only,
+  # then the reader theme.
   defp validator(paper),
-    do: [redacted(paper), BoundValues.visible_pairs(paper, nil)]
+    do: [
+      [redacted(paper), BoundValues.visible_pairs(paper, nil)],
+      Tenancy.workspace_theme(Tenancy.get_workspace_by_id(paper.workspace_id))
+    ]
 
   defp sha256_hex(bin), do: :sha256 |> :crypto.hash(bin) |> Base.encode16(case: :lower)
 end

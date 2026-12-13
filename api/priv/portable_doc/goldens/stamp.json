@@ -82,7 +82,7 @@
     "blocks/video.golden.json": "ed58b7c02665275ccd2c4386808226783c2b567dd0cdfe63bf6a9cdf4c574182",
     "canvas-forbidden-classes.json": "89f29c11c518f4bdf664b12856c0131ec05abb25fb7f666b08ac12e6a0e75076",
     "css/code-tokens.css": "c2228bc03e6b4a8184341ea54249fb715507a6b9886c209b470bf3c5d910689c",
-    "css/paper-surface.css": "c334ebacf2ad57942a26b373b55f1e02bc85f6a0a5661d38508937e458f906c0",
+    "css/paper-surface.css": "b16a97c03e69b17b90ef624ec87d983d6a77e5634803c7d0a652607b31557421",
     "email.html": "d1bbb210a0004a821e7351f207c6e93ddf71fc12d72c090de5d8fe2fa8a291d7",
     "fragments.json": "039b56eef3d20802952b44f28e8ab5bcbae63ad383ff1f32096249faf2bee574",
     "from-markdown/diagram-caption.json": "46b100c61c1247460535c89d08caa0ba6a55a77e649d7b95362dc143867ab0ca",
@@ -175,10 +175,10 @@
     "ops/replace-block.json": "6d080b29f857c6f4803206bf5528ff6c26636b951537d57517f8cc64eeefc8b2",
     "ops/turn-into.json": "8a6d397a3c44f75134ec486000b8406abbe7118d979a672bda3ab89e28b7efcd",
     "ops/unrelate.json": "841c0c1841eade666a8b8e4669d5ddcb142f805c0f2eed981152042783b8dd4d",
-    "pages/dark-en.html": "7c480cdb6b7f34287d91b43a6ea5057aa69de3bd269a0d253f28a1f3da9cbe7f",
-    "pages/dark-nb-NO.html": "86af79dd36dea7836628ce24500819286566d99cf9ef1240e573dec39b3be023",
-    "pages/light-en.html": "de7e55515804efe8ce8ac20da92ed367f18e37848ba029bcb02a1a4dc3859f3b",
-    "pages/light-nb-NO.html": "ea0ec0f17e7a042425b6b28422f789c6dfa516ca7c4fc97b633f0a39521f5d45",
+    "pages/dark-en.html": "d980f65c7b3fd421c5b66c64e0985a683bba24408020525d4e5910784ac656fc",
+    "pages/dark-nb-NO.html": "01776d7248f9b0b36c2978a7ba27cbb3a74df023561b4b5a9d78d2649d5589d8",
+    "pages/light-en.html": "fc11a8a3a10da8b703e0deb59f79cd312a4589535ce6663f4ac947925fab862f",
+    "pages/light-nb-NO.html": "c6a48c855949ad0450a1b71e8462760ddd61cbb46ceb5a8f0d413297ddbe202c",
     "place/01-hero.json": "7753bac887fd5ecc2e81bb86239028538cea35f8f35a7b1ee04462e8b3dc6355",
     "place/02-text-image.json": "501e70325cd0dd81b1a814f1c24eb3a085837f51363241decff5428150cf6ca8",
     "place/03-cards.json": "4dcebd111fca0dddde031c8dca84720eb2fd0ccec4b2f0dffe5a533ccff97206",
@@ -211,6 +211,6 @@
     "test/support/fixtures/portable-doc-limits.json"
   ],
   "inputs_sha256": "1a6d8738b1d2db34e5486a408293541a34e3d9107f2e9dbde4e64eecf743d637",
-  "render_version": "c1b98c65320a541d050f6a3385a46cd780973247abe86fba28a4ea89d3558c01",
-  "stylesheet_sha256": "2c4e6c236de276d47b285258d0800aba079c05de4b4934cfda1c111baf5bd01d"
+  "render_version": "af767417fa775575579c483332361a3c01c0cf87637d820cbae4405f3e983ef0",
+  "stylesheet_sha256": "ca48e6480a2812f6b6709a24f131c8ef6808c1a22f383555990902fb5fd85660"
 }

@@ -1,0 +1,23 @@
+<div data-demo-row>
+  <span data-demo-label>Off and on</span>
+  <ui-toggle><button id="toggle-follow" type="button" data-slot="toggle" aria-pressed="false">Follow</button></ui-toggle>
+  <ui-toggle default-pressed><button id="toggle-wrap" type="button" data-slot="toggle" aria-pressed="true" data-pressed>Wrap lines</button></ui-toggle>
+</div>
+<div data-demo-row>
+  <span data-demo-label>Disabled, off and on</span>
+  <ui-toggle disabled><button id="toggle-locked-off" type="button" data-slot="toggle" aria-pressed="false" disabled data-disabled>Notify</button></ui-toggle>
+  <ui-toggle disabled default-pressed><button id="toggle-locked-on" type="button" data-slot="toggle" aria-pressed="true" disabled data-pressed data-disabled>Pinned</button></ui-toggle>
+  <ui-toggle><button id="toggle-after" type="button" data-slot="toggle" aria-pressed="false">Show hidden</button></ui-toggle>
+</div>
+<div data-demo-row inert>
+  <span data-demo-label>Off: hover, pressed, focus</span>
+  <button id="toggle-pin-off-hover" type="button" data-slot="toggle" aria-pressed="false" data-pin="hover">Hover</button>
+  <button id="toggle-pin-off-press" type="button" data-slot="toggle" aria-pressed="false" data-pin="hover active">Pressed</button>
+  <button id="toggle-pin-off-focus" type="button" data-slot="toggle" aria-pressed="false" data-pin="focus-visible">Focus</button>
+</div>
+<div data-demo-row inert>
+  <span data-demo-label>On: hover, pressed, focus</span>
+  <button id="toggle-pin-on-hover" type="button" data-slot="toggle" aria-pressed="true" data-pressed data-pin="hover">Hover on</button>
+  <button id="toggle-pin-on-press" type="button" data-slot="toggle" aria-pressed="true" data-pressed data-pin="hover active">Pressed on</button>
+  <button id="toggle-pin-on-focus" type="button" data-slot="toggle" aria-pressed="true" data-pressed data-pin="focus-visible">Focus on</button>
+</div>

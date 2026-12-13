@@ -1,1 +1,0 @@
-The payload key-set census movement is resolved by DELETING the stale allowlist row, and the PR body quotes it

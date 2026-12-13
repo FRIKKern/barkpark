@@ -163,6 +163,11 @@ defmodule BarkparkWeb.FlatAliasRouteCensusTest do
        "slug-derived + membership-checked (TenancyAuth.member?/2 against the URL's " <>
          "workspace, BEFORE the body is buffered) and the key is re-bound by Media.put_blob/3, " <>
          "so an admin of B naming B still cannot address a key A owns."},
+    {"GET", "/api/workspaces/:workspace_slug/media/blob/*path"} =>
+      {:workspace_derived,
+       "slug-derived + workspace_admin?/2 against the URL's workspace, then the key must " <>
+         "lie under a dataset of THAT workspace (Media.DatasetKeyedBlob.read/2), so an " <>
+         "admin of B naming B still cannot read a key A owns (#36382)."},
     # WorkspaceController.projects
     {"GET", "/api/workspaces/:workspace_slug/projects"} =>
       {:workspace_derived,

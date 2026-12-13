@@ -2816,10 +2816,10 @@ const EXPECTATIONS = {
     },
   },
   "identity-iris": {
-    what: "v4 shell — the identity picker offers all 5 skins incl charple + iris; iris is the restored value (GR12)",
+    what: "v4 shell — the identity picker offers all 6 skins incl charple + iris + neutral; iris is the restored value (GR12)",
     check(reg) {
       const opts = reg.get("bp-theme-picker").innerHTML || "";
-      for (const id of ["evergreen", "charple", "ember", "fjord", "iris"]) {
+      for (const id of ["evergreen", "charple", "ember", "fjord", "iris", "neutral"]) {
         assert.ok(opts.includes('value="' + id + '"'), "picker must offer the " + id + " identity");
       }
       assert.equal(reg.get("bp-theme-picker").value, "iris", "the restored bp_theme=iris is the active option");

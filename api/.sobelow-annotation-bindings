@@ -203,6 +203,7 @@ lib/barkpark/tenancy/workspace_bundle/share_link_strip.ex	write!
 lib/barkpark_web/controllers/cycle_fleet_controller.ex	release_paper_render
 lib/barkpark_web/controllers/ecosystem_panel_frame_controller.ex	serve
 lib/barkpark_web/controllers/error_html.ex	render
+lib/barkpark_web/controllers/media_controller.ex	get_blob
 lib/barkpark_web/controllers/media_controller.ex	maybe_send_file
 lib/barkpark_web/controllers/saml_controller.ex	slo
 lib/barkpark_web/controllers/share_link_controller.ex	serve
@@ -215,6 +216,6 @@ lib/barkpark_web/live/studio/sheet_grid.ex	read_import_upload
 lib/barkpark_web/plugs/idempotency.ex	replay
 lib/barkpark_web/plugs/root_assets.ex	send_asset
 lib/barkpark_web/plugs/strict_cookie_bounce.ex	bounce
-lib/barkpark_web/router/plugins.ex	public_root_session_name
+lib/barkpark_web/router/plugins.ex	root_session_name
 lib/barkpark_web/sign_in_failure.ex	respond
 lib/barkpark_web/static_assets.ex	fresh_hash
