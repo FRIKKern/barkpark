@@ -54,9 +54,8 @@ defmodule Barkpark.PortableDoc.Patch.Arrange do
     with {:ok, layout} <- layout_of(section, verb),
          {:ok, next_layout} <- verb(verb, layout, op) do
       next = Map.put(section, "layout", next_layout)
-      before = MapSet.new(Seam1.findings(section), &key/1)
 
-      case Enum.reject(Seam1.findings(next), &MapSet.member?(before, key(&1))) do
+      case Seam1.new_findings(section, next) do
         [] -> {:ok, next}
         [fault | _] -> refuse(verb, "#{verb} would break seam 1: #{fault.message}")
       end
@@ -65,8 +64,6 @@ defmodule Barkpark.PortableDoc.Patch.Arrange do
 
   defp layout_of(%{"layout" => layout}, _verb) when is_map(layout), do: {:ok, layout}
   defp layout_of(_section, verb), do: refuse(verb, "the section has no layout to arrange")
-
-  defp key(%{code: code, path: path}), do: {code, path}
 
   # ── place ──────────────────────────────────────────────────────────────────
 
