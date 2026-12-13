@@ -4473,12 +4473,12 @@
       border: 1px solid var(--border-muted); border-radius: var(--radius-sm);
     }
     .bp-settings-field-hint {
-      font-size: var(--text-2xs); color: var(--fg-dim); margin-top: 4px;
+      font-size: var(--text-2xs); color: var(--fg-dim); margin-top: 4px; overflow-wrap: anywhere;
     }
     .bp-settings-field-error {
       font-size: var(--text-2xs); color: var(--destructive); margin-top: 4px;
     }
-    .bp-settings-secret-actions { display: flex; gap: 6px; margin-top: 4px; }
+    .bp-settings-secret-actions { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 4px; }
     .bp-settings-secret-reveal {
       font-family: var(--font-mono); font-size: var(--text-2xs); padding: 8px;
       margin-top: 6px;
@@ -4486,7 +4486,7 @@
       word-break: break-all;
     }
     .bp-settings-actions {
-      display: flex; gap: 8px; justify-content: flex-end; margin-top: 20px;
+      display: flex; flex-wrap: wrap; gap: 8px; justify-content: flex-end; margin-top: 20px;
       padding-top: 16px; border-top: 1px solid var(--border-muted);
     }
 
