@@ -86,6 +86,38 @@ LITERALS = [
     ("doc-gates", "Design-token drift gate (fails this job)", "run",
      "# supported search template stamps", "# documented search template stamps"),
 ]
+# AFTER THE FOLD (CA06, #36732): changes made to a folded job after PR F,
+# pinned exactly like the fold's own allowances. Literals on one step chain in
+# list order. POST_FOLD_STEPS are steps a later PR added: they must sit right
+# after the named step id, in this order, with these names.
+LITERALS += [
+    ("compose-gate", None, "run",
+     "scripts/env-census\\.py|\\.github/workflows/lane-gates\\.yml)$|",
+     "scripts/env-census\\.py|scripts/self-host-guide-timed\\.sh|scripts/studio-guide-screenshot(\\.test)?\\.mjs|\\.github/workflows/lane-gates\\.yml)$|"),
+    # (run values are the YAML-parsed block, so no step indentation here)
+    ("compose-gate", None, "run", "# image reports.\nif printf",
+     "# image reports.\n#\n"
+     "# `scripts/self-host-guide-timed.sh` and\n"
+     "# `scripts/studio-guide-screenshot(.test).mjs` (2026-12-13, CA06) are\n"
+     "# the scripts s5 and s7 below run. They are this gate's own scripts,\n"
+     "# so they are in the subject AND in IMAGE_SURFACE_ERE: a PR that\n"
+     "# edits only them builds the stack and runs those two steps, instead\n"
+     "# of leaving its own change to main.\nif printf"),
+    ("compose-gate", "Self-host guide, timed (README to admin token)", "run",
+     "bash scripts/self-host-guide-timed.sh --ci\n", "bash scripts/self-host-guide-timed.sh --ci --keep-stack\n"),
+]
+# (host job, step name, env key, old, new): applied to the parsed env value.
+ENV_LITERALS = [
+    ("compose-gate", "Decide (main-red breaker — inherited reds are neutral, own reds fail)", "STEP_NAMES",
+     '"s6": "Operator list (fresh Solo box, open operator route groups must be 0)"}',
+     '"s6": "Operator list (fresh Solo box, open operator route groups must be 0)", '
+     '"s7": "Studio screenshot after the guide (first page, 1440 wide)"}'),
+]
+POST_FOLD_STEPS = {
+    "compose-gate": ("s5", ["Setup Node (Studio screenshot)",
+                            "Studio screenshot after the guide (first page, 1440 wide)",
+                            "Upload the Studio screenshot"]),
+}
 # Go's dispatcher (`sets`) is rewritten (list source + push arm). Pinned both
 # ends by sha256 so dropping a sentinel or a fail-closed arm reds (REVIEW-v2 6a);
 # go-path-escape-check.test.sh case 6 runs the new body (arms A-C, NL, P1-P5).
@@ -154,7 +186,26 @@ def step_label(i, s):
     return "#%d %r" % (i, s.get("name") or s.get("id") or s.get("uses"))
 
 
+def strip_post_fold(where, new_steps, job):
+    if job not in POST_FOLD_STEPS:
+        return new_steps
+    after, names = POST_FOLD_STEPS[job]
+    ids = [s.get("id") for s in new_steps]
+    if after not in ids:
+        fail("%s: post-fold steps want to follow id %r, which is gone" % (where, after))
+        return new_steps
+    i = ids.index(after) + 1
+    got = [s.get("name") for s in new_steps[i:i + len(names)]]
+    if got != names:
+        fail("%s: post-fold steps after %r are %r, want %r" % (where, after, got, names))
+        return new_steps
+    note("%s: %d post-fold step(s) after %r (CA06): %s" % (where, len(names), after, ", ".join(names)))
+    return new_steps[:i] + new_steps[i + len(names):]
+
+
 def cmp_steps(where, old_steps, new_steps, job, allow=True):
+    if allow:
+        new_steps = strip_post_fold(where, new_steps, job)
     if len(old_steps) != len(new_steps):
         fail("%s: %d steps before, %d after (a step was dropped or added)" % (where, len(old_steps), len(new_steps)))
         return
@@ -179,14 +230,24 @@ def cmp_steps(where, old_steps, new_steps, job, allow=True):
                          % (where, step_label(i, n), sha(ov)[:12], GO_SETS_OLD[:12], sha(nv)[:12], GO_SETS_NEW[:12]))
                 continue
             ok = False
+            cur, used = ov, []
+            if k == "env" and isinstance(cur, dict):
+                cur = dict(cur)
+                for (lj, ln, ek, a, b) in ENV_LITERALS:
+                    if lj == job and ln == o.get("name") and isinstance(cur.get(ek), str) and a in cur[ek]:
+                        cur[ek] = cur[ek].replace(a, b)
+                        used.append("%s[%s] %r -> %r" % (k, ek, a, b))
+            oj = yaml.safe_dump(cur, sort_keys=True) if k == "env" else cur
+            nj = yaml.safe_dump(nv, sort_keys=True) if k == "env" else nv
             for (lj, ln, lk, a, b) in LITERALS:
                 if lj == job and (ln is None or ln == o.get("name")) and lk == k:
-                    oj = yaml.safe_dump(ov, sort_keys=True) if k == "env" else ov
-                    nj = yaml.safe_dump(nv, sort_keys=True) if k == "env" else nv
-                    if isinstance(oj, str) and a in oj and oj.replace(a, b) == nj:
-                        note("%s %s: %s literal %r -> %r" % (where, step_label(i, n), k, a, b))
-                        ok = True
-                        break
+                    if isinstance(oj, str) and a in oj:
+                        oj = oj.replace(a, b)
+                        used.append("%s literal %r -> %r" % (k, a, b))
+            if used and oj == nj:
+                for u in used:
+                    note("%s %s: %s" % (where, step_label(i, n), u))
+                ok = True
             if not ok:
                 fail("%s %s: step %s changed (%s -> %s)" % (where, step_label(i, n), k, h(ov), h(nv)))
 
