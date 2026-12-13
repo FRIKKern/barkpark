@@ -642,10 +642,11 @@ if [ "${1:-}" = "--selftest" ]; then
   for _c in "${MC_REQUIRED_CONTEXTS[@]}"; do
     jq -se --arg c "$_c" 'any(.[]; .name == $c)' "$_tf" >/dev/null 2>&1 || _miss="$_miss$_c; "
   done
-  case "$_miss" in "Barkdown parity gate; Elixir gate; ") _ok "presence finds an absent row" "named: ${_miss}";;
-    *) _no "presence finds an absent row" "expected both absent contexts by name (got '${_miss}')";; esac
-  # A5b — CONTROL: with all five present it must name NOTHING.
-  printf '%s\n' '{"name":"Elixir gate"}' '{"name":"Barkdown parity gate"}' >> "$_tf"
+  case "$_miss" in "Barkdown parity gate; Compose smoke; Elixir gate; Go gate; Web gate; ") _ok "presence finds an absent row" "named: ${_miss}";;
+    *) _no "presence finds an absent row" "expected all five absent contexts by name (got '${_miss}')";; esac
+  # A5b — CONTROL: with all eight present it must name NOTHING.
+  printf '%s\n' '{"name":"Elixir gate"}' '{"name":"Barkdown parity gate"}' \
+    '{"name":"Compose smoke"}' '{"name":"Go gate"}' '{"name":"Web gate"}' >> "$_tf"
   _miss2=""
   for _c in "${MC_REQUIRED_CONTEXTS[@]}"; do
     jq -se --arg c "$_c" 'any(.[]; .name == $c)' "$_tf" >/dev/null 2>&1 || _miss2="$_miss2$_c; "

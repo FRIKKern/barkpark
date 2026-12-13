@@ -1,23 +1,19 @@
 name: go-tests
 
-# ADVISORY, NOT REQUIRED (recorded 2026-09-02, row pds-bl-go-tests-not-required).
-# No context this file publishes is in .github/required-checks.json's required
-# set or in its exclusions list, so a red here is a signal a human must read —
-# it does not stop anything from landing. Registration is deliberately
-# sequenced (orchestrator ruling 2026-09-02), never skipped outright:
+# REQUIRED: `Go gate` is a required context in .github/required-checks.json
+# (gh-36530). A red `Go gate` stops the merge. Registration was sequenced
+# (orchestrator ruling 2026-09-02):
 #   1. DONE — the PR-workflow fan-out diet (pr-meta.yml) landed, so the runner
-#      pool has headroom for a fifth context on every PR.
-#   2. DONE, THIS COMMIT — the pull_request path filter moved OFF the workflow
-#      trigger and down to a job-level `if:` behind an always-running
-#      dispatcher, and a new `Go gate` aggregator now renders on EVERY
+#      pool has headroom for another context on every PR.
+#   2. DONE — the pull_request path filter moved OFF the workflow trigger and
+#      down to a dispatcher, and the `Go gate` aggregator renders on EVERY
 #      pull_request. A PR that touches no Go reports `Go gate` green in seconds
-#      with `go vet + test` skipped: no `go test -race` runner is spent.
-#   3. NEXT — ONE atomic PR registers `Go gate` (never the leaf `go vet + test`
-#      — see THE SKIP SHIM below for why the leaf is the unsafe name) with the
-#      required-checks-drift guard updated in the same commit. Nothing here is
-#      registered until that PR lands.
-# Until step 3 lands, any doc or fixture that calls a context here blocking is
-# wrong; scripts/required-checks-generate.sh is the authority on the set.
+#      with the suite skipped: no `go test -race` runner is spent.
+#   3. DONE (gh-36530) — `Go gate` is registered (never the leaf `go vet +
+#      test` — see THE SKIP SHIM below for why the leaf is the unsafe name).
+#      Measured first: over the 100 PRs that merged green from #36177 to
+#      #36547, `Go gate` rendered on every head and was red on none.
+# scripts/required-checks-generate.sh is the authority on the set.
 #
 # ── THE SKIP SHIM (ported from elixir.yml / cloud.yml, D18/D19/D31) ──────────
 #
@@ -384,26 +380,14 @@ on:
     # `push:` list directly overhead.
 
 concurrency:
-  # main-collapse: harness-ok — publishes no context in
-  # .github/required-checks.json, performs no action, watches nothing.
-  # task-e376642d6d69fa3f; the long form is in
-  # scripts/main-run-concurrency-check.sh, § THE MAIN-COLLAPSE MARKER.
-  #
-  # Every main push shares ONE group. GitHub holds at most one pending plus one
-  # running run per group, so each merge evicts only the PENDING intermediate —
-  # the newest sha always holds that slot, and a RUNNING main run always
-  # completes (cancel-in-progress keeps the never-cancel-main guard; D12 is not
-  # waived here). The queue therefore holds at most one run of this workflow
-  # instead of one per merge; main-push runs were 40%->52%->67%->57% of the
-  # whole Actions queue across four samples on 2026-09-06, in front of every PR
-  # run. THE RESIDUAL: an intermediate sha gets no verdict from this workflow.
-  # Sound only because no job name here appears in .github/required-checks.json —
-  # for a context that spec DOES list, or
-  # anything that deploys/releases/renews/watches, the marker is REFUSED by
-  # scripts/main-run-concurrency-check.sh, which re-derives both facts.
-  #
-  # PRs are unchanged: their own per-ref group, and they still supersede.
-  group: go-tests-${{ github.ref == 'refs/heads/main' && 'main' || github.ref }}
+  # REQUIRED CONTEXT (gh-36530): this workflow publishes a context listed in
+  # .github/required-checks.json, so main runs keep one group per push sha and
+  # are never evicted by the next merge (scripts/main-run-concurrency-check.sh
+  # refuses the main-collapse marker here). Each PR head has its own group, so
+  # a re-run of a superseded head cannot evict the current head before it
+  # starts (#36347). supersede-sweep.yml cancels runs for older PR heads.
+  group: go-tests-${{ github.ref == 'refs/heads/main' && github.sha || format('{0}-{1}', github.ref, github.event.pull_request.head.sha) }}
+  # Cancel competing runs of the same PR head and let main runs complete.
   cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 jobs:
@@ -430,7 +414,7 @@ jobs:
     # `outcome` is read, never `conclusion`: `outcome` is the step's own result
     # before continue-on-error, the one value continue-on-error cannot launder.
     #
-    # ── THE AGGREGATOR'S SHAPE — the one name step 3 should pin ─────────────
+    # ── THE AGGREGATOR'S SHAPE — the one name step 3 pinned ─────────────────
     #
     # Deliberate shape, ported from elixir.yml / cloud.yml because the hazards
     # are identical:
@@ -458,6 +442,17 @@ jobs:
     # else — `failure`, `cancelled`, an unrecognised value, an empty string —
     # is a FAILURE, including a failure of the dispatcher itself.
     name: Go gate
+    # REQUIRED CONTEXT, SO IT MUST NEVER CONCLUDE `cancelled` (gh-36530;
+    # scripts/required-context-never-cancels-check.sh). When a run is
+    # cancelled, GitHub re-evaluates the job-level `if:` of every running job
+    # and keeps the ones that evaluate true. With `always()` this job keeps
+    # running, its unfinished steps re-evaluate `!cancelled()` and stop, and
+    # the `Decide` step (itself `if: always()`) reads the cancelled outcomes and
+    # fails closed. The merge refusal is then `is failing.`, which names the
+    # step, never `is cancelled.`. This is the shape `Elixir gate` and
+    # `Cloud gate` use; here the aggregator is the job's last step, not a
+    # separate job, because the CI fold made the steps one job.
+    if: always()
     runs-on: ubuntu-latest
     steps:
       # THE DISPATCHER'S CHECKOUT — THE PR HEAD, not the merge ref. With no
@@ -1182,12 +1177,13 @@ jobs:
             The `Go gate` context is RED on a push to `main`.
             This is POST-MERGE: the breakage is already on the default branch.
 
-            `Go gate` is ADVISORY: it is not among the contexts listed in
-            .github/required-checks.json, so it never stopped this change and
-            could not have. That is exactly why it needs a report — an advisory
-            red on main is the one with no human already attached to it. (The
-            required roster is deliberately NOT enumerated here: that spec is
-            the single owner of it, and a copy in prose goes stale.)
+            `Go gate` is a required context in .github/required-checks.json,
+            so the PR head was green when it merged. A red on main is the
+            merged result breaking after the PR's own run: main moved under
+            the PR, or the suite is flaky. Nobody is attached to a post-merge
+            red, which is why it needs a report. (The required roster is
+            deliberately NOT enumerated here: that spec is the single owner of
+            it, and a copy in prose goes stale.)
 
             Read the `Go gate` job's "Decide (fail-closed over every upstream
             result)" step: it names which step (the dispatcher, its read
