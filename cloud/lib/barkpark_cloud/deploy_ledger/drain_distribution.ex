@@ -335,7 +335,7 @@ defmodule BarkparkCloud.DeployLedger.DrainDistribution do
       provenance: "inherited",
       taken_at: ~U[2026-08-07 10:31:00Z],
       taken_by: "deploy-reliability wave 13 verify (hand SQL, not this module)",
-      recipe: "c318eed604:tooling/grip/ledger/post-regime-drain-stability-2026-08-07.md",
+      recipe: "tooling/grip/ledger/post-regime-drain-stability-2026-08-07.md",
       unit: "rows",
       key: :became_live_at,
       n: 1_110,
