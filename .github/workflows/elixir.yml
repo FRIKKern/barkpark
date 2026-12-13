@@ -2812,6 +2812,31 @@ jobs:
         if: ${{ !cancelled() && matrix.partition == 1 && steps.build.outcome == 'success' && steps.db.outcome == 'success' }}
         run: mix test --only boot_test test/barkpark/plugin_free_boot_test.exs
 
+      - name: Core never names a plugin (plugin test 3, decision 0020)
+        # Decision 0020, point 2: a ratchet over `mix xref graph` in this
+        # gate job. A NEW edge from a core file to a plugin's tree, a router
+        # route to a plugin module without the plugin_routes/1 stamp, or an
+        # endpoint socket of a plugin fails here and names the edge. Today's
+        # edges sit in api/test/support/core_boundary_baseline.tsv, which may
+        # only shrink: CORE_BOUNDARY_BASE=HEAD^1 (the base branch on a PR's
+        # merge commit, the previous main on a push) fails a row added to it.
+        # HEAD^1 resolves because this job's checkout is `fetch-depth: 0`; the
+        # old blob arrives lazily under `filter: blob:none`.
+        #
+        # The incidents it answers (product-era.md, process freeze): the
+        # Bulldocs routes mounted twice, and the Pulse and Quiz sockets wired
+        # into endpoint.ex by hand.
+        #
+        # Its own step, not the Test step: the impacted-test selection above
+        # would skip it on a PR that touches no file it imports, and a new
+        # edge can sit in any core file. `mix test --only` with no test left
+        # to run exits non-zero, so a renamed tag reds. Partition 1 only. About
+        # 2 s after the build; it needs no rebuild.
+        if: ${{ !cancelled() && matrix.partition == 1 && steps.build.outcome == 'success' && steps.db.outcome == 'success' }}
+        env:
+          CORE_BOUNDARY_BASE: HEAD^1
+        run: mix test --only core_boundary test/barkpark/core_boundary_test.exs
+
       # ── THE REFUSAL CHANNEL (cchi-w64-…-exit-2-vocabulary) ──────────────
       # `if: always()` and LAST, so it runs even when an instrument above it
       # reddened the job — the refusal case is precisely the one whose verdict

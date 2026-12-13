@@ -89,14 +89,24 @@ defmodule BarkparkWeb.Endpoint.PluginSockets do
   ]
 
   defmacro __before_compile__(env) do
+    # The `socket/3` lines written into the endpoint, in source order.
+    core_sockets = env.module |> Module.get_attribute(:phoenix_sockets) |> Enum.reverse()
+
     # Every path a core socket holds: its own and each transport's.
     core_paths =
-      env.module
-      |> Module.get_attribute(:phoenix_sockets)
-      |> Enum.flat_map(fn {path, _socket, opts} -> [path | core_transport_paths(path, opts)] end)
+      Enum.flat_map(core_sockets, fn {path, _socket, opts} ->
+        [path | core_transport_paths(path, opts)]
+      end)
 
     quote do
       defoverridable __sockets__: 0, socket_dispatch: 2
+
+      # Only the sockets written into the endpoint by hand, without the ones
+      # plugins declare. The core-boundary check (plugin test 3) reads it: a
+      # plugin's socket here is a hand-written line, even when the plugin
+      # also declares it, because the declared copy is then skipped.
+      @doc false
+      def __core_sockets__, do: unquote(Macro.escape(core_sockets))
 
       @doc false
       def __sockets__ do
