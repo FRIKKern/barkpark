@@ -70,6 +70,17 @@ defmodule Barkpark.Media.DatasetKeyedBlob do
     end
   end
 
+  @doc """
+  The dataset-keyed blobs a workspace bundle carries (its manifest's
+  `blobs`), named by the plugins that own the rows: `files` is the bundle's
+  `table => spill path` map and `members` its manifest member maps. `[]` with
+  no such plugin. The export asks here, not the plugin `Registry`, so
+  tenancy keeps to its media dependency (`ci-boundary.mjs`).
+  """
+  @spec in_bundle(%{String.t() => Path.t()}, [map()]) :: [map()]
+  def in_bundle(files, members),
+    do: Barkpark.Plugins.Registry.collect_bundle_blobs(files, members)
+
   defp owned?(relative_path, workspace_id) do
     case dataset(relative_path) do
       {:ok, dataset_id} when is_binary(dataset_id) and is_binary(workspace_id) ->

@@ -1384,7 +1384,7 @@ defmodule Barkpark.Tenancy.WorkspaceBundle do
         # by the plugin that owns those rows (`bundle_blobs/2`; `[]` when it is
         # off). The `--with-blobs` sidecar fetches them through the workspace
         # blob route and pushes them back. ALWAYS present, like `declared_loss`.
-        "blobs" => Barkpark.Plugins.Registry.collect_bundle_blobs(files, members)
+        "blobs" => Barkpark.Media.DatasetKeyedBlob.in_bundle(files, members)
       }
 
       Archive.pack(manifest, files, dir: dir)
