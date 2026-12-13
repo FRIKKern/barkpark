@@ -335,7 +335,7 @@ defmodule BarkparkWeb.BulldocsBpmlApiTest do
   # ── fail-honest: the printer's typed refusal at both doors ──────────────────
   #
   # The 2026-08-17 full-corpus census (776 published papers,
-  # tooling/grip/ledger/bpml-full-corpus-census-2026-08-17.md) found 141 papers
+  # c318eed604:tooling/grip/ledger/bpml-full-corpus-census-2026-08-17.md) found 141 papers
   # answering a RAW HTTP 500 on the pull, because the printer crashed with an
   # unrescued FunctionClauseError on every unprintable shape except an unknown
   # block type. The same papers made the sync path DESTRUCTIVE: a kernel-only
@@ -468,7 +468,7 @@ defmodule BarkparkWeb.BulldocsBpmlApiTest do
   # The wave-5/6 papers themselves stored byline items as maps
   # (%{"value" => binary}); the printer's byline clause ran `esc(to_string(map))`
   # → Protocol.UndefinedError → escaped the rescue as a raw HTTP 500
-  # (tooling/grip/ledger/pe-w6-byline-map-item-500-class-2026-08-17.md). The
+  # (c318eed604:tooling/grip/ledger/pe-w6-byline-map-item-500-class-2026-08-17.md). The
   # clause now coerces the map to its string; a non-binary item refuses 422.
   describe "byline map-item items fail honestly (wave-6)" do
     test "a byline whose items are maps prints (200), not a raw 500", %{conn: conn} do

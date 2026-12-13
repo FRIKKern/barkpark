@@ -44,7 +44,7 @@ defmodule Barkpark.Tasks.BriefMirrorStripCorpusTest do
   # `__`, 3,948 contain a backtick, and the one-pass strip MODIFIED 4,582 of
   # them. A DENOMINATOR NOT TO INHERIT: PR #18522's body quotes "9,356 live
   # task descriptions"; that figure is verbatim the 2026-09-10 count in
-  # tooling/grip/ledger/pds-tagregistry-twin-capture-2026-09-10.md and was not
+  # c318eed604:tooling/grip/ledger/pds-tagregistry-twin-capture-2026-09-10.md and was not
   # produced by that run.
 
   @corpus_path Path.expand("../../../../internal/cli/testdata/brief_strip_corpus.json", __DIR__)
