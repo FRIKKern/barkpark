@@ -312,7 +312,7 @@ export interface BpPaperAncestorAttributes {
   /** On the element or an ancestor (`<html>` in most hosts): the stylesheet's dark or light theme. */
   "data-theme"?: "dark" | "light";
   /** On an ancestor: the accent family the stylesheet paints with. */
-  "data-bp-theme"?: "iris" | "fjord" | "evergreen" | "ember" | "charple";
+  "data-bp-theme"?: "iris" | "fjord" | "evergreen" | "ember" | "charple" | "neutral";
   /** On an ancestor: `"legacy"` keeps the reader's legacy palette, so embeds get no `.bp-paper-surface` island. */
   "data-paper-palette"?: "article" | "legacy";
   /** On a `.bp-paper-edit-field`: its field name; the slash menu counts the field blocks on screen by it. */

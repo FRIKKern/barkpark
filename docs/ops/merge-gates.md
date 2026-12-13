@@ -230,12 +230,10 @@ conclusion. `.github/required-checks.json` on `origin/main` now carries
 `"enforced": true` (it is applied state, no longer a proposal).
 
 The spec lists nine required contexts with `app_id: 15368`. `Go gate`,
-`Web gate` and `Compose smoke` joined in gh-36530. `Boundary gate` joined when
-architecture.yml gained its dispatcher and Decide job. The lead applies the spec
-to live branch protection with `scripts/required-checks-apply.sh --confirm
---acknowledge-growth` after the workflow changes are on `main`. `Boundary gate`
-goes live only once a PR that touches no boundary path has shown it green
-through its Decide job.
+`Web gate` and `Compose smoke` joined in gh-36530, `Boundary gate` after it
+(architecture.yml's header says when it goes live). The lead applies the spec
+with `scripts/required-checks-apply.sh --confirm --acknowledge-growth` once the
+workflow changes are on `main`.
 The protection read-back above predates both changes.
 With `strict: false`, a PR can merge without rebasing
 onto the current tip of `main`. To make another check binding, add its context
@@ -556,18 +554,13 @@ The eighth, `PR references an active task`, is **exempt by construction** in the
 path-gating sense: its workflow carries no `paths:` filter and no `changes`
 dispatcher, so it executes on every PR. `Security gate` emits the same notice
 but is not required: a red one cannot block a merge and never could, so its
-green is the weakest on this roster. `Web gate` is ci.yml's aggregator, added
-2026-09-11 (pds-bl-w48-web-gate-cannot-block-and-greens-vacuously) when that
-workflow's `pull_request` paths filter was deleted: until then its one real job,
-`web/ typecheck + unit tests + lint`, was ABSENT on a non-web head and could not
-be required at all. `Go gate`, `Web gate` and `Compose smoke` were registered
-together in gh-36530 (the aggregators, never leaves such as `go vet + test`).
-`Boundary gate` followed once architecture.yml lost its path filters. Registering
+green is the weakest on this roster. Each required gate is its workflow's
+aggregator, never a leaf such as `go vet + test`; why a filtered workflow could
+not be required is in ci.yml's and architecture.yml's headers. Registering
 another context, `Security gate` included, takes the required set 9 -> 10 and is
-a separate, deliberate act. When a context is promoted or demoted, its row
-above must flip in the same PR: clause 3 of §21 parses the required set from
-`.github/required-checks.json` and reds on any disagreement in either
-direction.
+a separate, deliberate act. A promoted or demoted context flips its row above in
+the same PR: clause 3 of §21 reads the required set from the spec and reds on
+any disagreement.
 
 **The task gate has its own vacuous green.** It started disclosing it on
 2026-08-08. `pr-task-gate.yml` grandfathers a PR whose

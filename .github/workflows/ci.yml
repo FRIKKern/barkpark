@@ -20,7 +20,7 @@ name: ci
 #
 # THIS WORKFLOW MUST NEVER REGAIN A `paths:` KEY ON ITS `pull_request` ARM.
 #
-# It carried one until this slice (pds-bl-w48-web-gate-cannot-block-and-greens-
+# It carried one until 2026-09-11 (pds-bl-w48-web-gate-cannot-block-and-greens-
 # vacuously). Measured on live GitHub: a paths-filtered workflow emits NO
 # workflow run and NO check run at all, so a branch-protection rule requiring a
 # name from it leaves the PR BLOCKED forever —

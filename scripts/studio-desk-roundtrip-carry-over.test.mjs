@@ -39,8 +39,8 @@ import { runRoundTrip, seededOpenCarryOver } from './studio-desk-measure.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const ARTEFACTS = {
-  run1: path.join(HERE, 'measurements', 'spd-bracketed-deployed-run1-2026-07-22.json'),
-  run2: path.join(HERE, 'measurements', 'spd-bracketed-deployed-run2-2026-07-22.json'),
+  run1: path.join(HERE, 'measurements', 'fixtures', 'spd-bracketed-deployed-run1-2026-07-22.json'),
+  run2: path.join(HERE, 'measurements', 'fixtures', 'spd-bracketed-deployed-run2-2026-07-22.json'),
 };
 const readArtefact = (p) => JSON.parse(fs.readFileSync(p, 'utf8')).round_trip;
 

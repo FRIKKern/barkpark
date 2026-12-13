@@ -511,6 +511,7 @@ defmodule BarkparkWeb.SheetsReaderLiveTest do
     # Events a crafted client could push despite the stripped markup.
     render_hook(target, "edit-commit", %{"value" => "hacked", "move" => "none"})
     render_hook(target, "paste", %{"tsv" => "a\tb\nc\td"})
+    render_hook(target, "tab-delete-ask", %{"tab" => "0"})
     render_hook(target, "tab-delete", %{"tab" => "0"})
 
     # send_ops dropped them all: no session started, the grid still shows

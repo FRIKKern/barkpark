@@ -14,7 +14,7 @@ defmodule Barkpark.Content.RevisionFkTest do
 
   Without `foreign_key_constraint/2` in the changeset, an insert referencing a
   vanished row RAISES Ecto.ConstraintError out of the NON-BANG
-  `Broadcast.save_revision` (called from `BlockOps.maybe_save_batch_revision`
+  `Broadcast.save_revision` (called from `ChangeEvents.save_opted_revision`
   during Studio paper editing and from `ValueWriteback.tap_provenance_revision`)
   — bypassing both callers' `{:error, reason}` best-effort handlers, a 500 —
   instead of returning `{:error, changeset}`.

@@ -88,7 +88,9 @@ defmodule Barkpark.Plugins.Tickets.InboxLive do
         # is the only reliable way to clear user-typed input after a submit
         # (morphdom preserves the value PROPERTY across patches).
         composer_rev: 0,
-        mint_rev: 0
+        mint_rev: 0,
+        # The ticket whose Close was asked for and waits on its confirm.
+        confirm_close: nil
       )
 
     # NAMED COST (doctrine lever #2): the disconnected mount render is DISCARDED
@@ -105,6 +107,8 @@ defmodule Barkpark.Plugins.Tickets.InboxLive do
 
   @impl true
   def handle_event("open_thread", %{"id" => id}, socket) do
+    socket = assign(socket, confirm_close: nil)
+
     case fetch_thread(socket, id) do
       {:ok, ticket} ->
         {:noreply, socket |> assign(view: :thread, data_error: nil) |> put_thread(ticket)}
@@ -115,7 +119,10 @@ defmodule Barkpark.Plugins.Tickets.InboxLive do
   end
 
   def handle_event("back_to_inbox", _params, socket) do
-    {:noreply, socket |> assign(view: :inbox, thread: nil, mint_result: nil) |> load_inbox()}
+    {:noreply,
+     socket
+     |> assign(view: :inbox, thread: nil, mint_result: nil, confirm_close: nil)
+     |> load_inbox()}
   end
 
   def handle_event("open_keys", _params, socket) do
@@ -128,7 +135,23 @@ defmodule Barkpark.Plugins.Tickets.InboxLive do
     answer(socket, id, params["body"], close: params["action"] == "close")
   end
 
-  def handle_event("close_ticket", %{"id" => id}, socket) do
+  # Close takes two clicks: the first only asks, the second acts. The ask
+  # reads the ticket through the same scoped lookup the close uses, and the
+  # close is held to the ticket the ask named, so a lone `close_ticket` event
+  # closes nothing.
+  def handle_event("ask_close", %{"id" => id}, socket) do
+    case fetch_thread(socket, id) do
+      {:ok, _ticket} -> {:noreply, assign(socket, confirm_close: id)}
+      {:error, reason} -> {:noreply, socket |> assign(confirm_close: nil) |> put_error(reason)}
+    end
+  end
+
+  def handle_event("ask_cancel", _params, socket),
+    do: {:noreply, assign(socket, confirm_close: nil)}
+
+  def handle_event("close_ticket", %{"id" => id}, %{assigns: %{confirm_close: id}} = socket) do
+    socket = assign(socket, confirm_close: nil)
+
     case apply_close(socket, id) do
       {:ok, ticket} ->
         {:noreply,
@@ -140,6 +163,8 @@ defmodule Barkpark.Plugins.Tickets.InboxLive do
         {:noreply, put_error(socket, reason)}
     end
   end
+
+  def handle_event("close_ticket", _params, socket), do: {:noreply, socket}
 
   def handle_event("mint_key", %{"name" => name}, socket) do
     case apply_mint(socket, name) do
@@ -785,6 +810,7 @@ defmodule Barkpark.Plugins.Tickets.InboxLive do
       |> assign_new(:now, fn -> DateTime.utc_now() end)
       |> assign_new(:composer_rev, fn -> 0 end)
       |> assign_new(:attachment_names, fn -> %{} end)
+      |> assign_new(:confirm_close, fn -> nil end)
 
     ~H"""
     <div class="bp-tk-thread" data-test-id="thread-detail">
@@ -864,16 +890,51 @@ defmodule Barkpark.Plugins.Tickets.InboxLive do
             </button>
             <span class="bp-tk-spacer"></span>
             <button
-              :if={tval(@thread, :status, "open") != "closed"}
+              :if={
+                tval(@thread, :status, "open") != "closed" and
+                  @confirm_close != tval(@thread, :id, "")
+              }
               type="button"
               class="btn btn-destructive"
-              phx-click="close_ticket"
+              phx-click="ask_close"
               phx-value-id={tval(@thread, :id, "")}
-              data-confirm="Close this ticket without answering?"
               data-test-id="close-btn"
             >
               Close
             </button>
+            <span
+              :if={
+                tval(@thread, :status, "open") != "closed" and
+                  @confirm_close == tval(@thread, :id, "")
+              }
+              role="group"
+              aria-label="Close"
+              class={BarkparkWeb.Components.TouchConfirm.class()}
+              data-test-id="close-confirm"
+              phx-window-keydown="ask_cancel"
+              phx-key="Escape"
+              style="display: inline-flex; flex-wrap: wrap; align-items: center; gap: 8px;"
+            >
+              <BarkparkWeb.Components.TouchConfirm.style />
+              <span class="text-sm">Close this ticket without answering?</span>
+              <button
+                type="button"
+                class="btn btn-destructive"
+                phx-click="close_ticket"
+                phx-value-id={tval(@thread, :id, "")}
+                data-test-id="close-confirm-btn"
+              >
+                Yes, close
+              </button>
+              <button
+                type="button"
+                class="btn"
+                phx-click="ask_cancel"
+                data-test-id="close-cancel-btn"
+              >
+                Cancel
+              </button>
+            </span>
           </div>
         </form>
       <% end %>

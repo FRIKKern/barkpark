@@ -165,8 +165,9 @@ defmodule BarkparkWeb.Studio.SheetGrid.Ops do
 
     socket
     # A refetch replaces the content wholesale, so no tab counts as merged at
-    # this rev any more; a sibling frame after it re-merges idempotently.
-    |> assign(tab: clamped, rev_tabs: MapSet.new())
+    # this rev any more; a sibling frame after it re-merges idempotently. A
+    # pending tab Delete (`TabDelete`) is dropped: the tabs may have moved.
+    |> assign(tab: clamped, rev_tabs: MapSet.new(), tab_delete_ask: nil)
     |> clear_editing_if_clamped(clamped, remapped)
     |> remap_selection(structure)
     |> refresh_find_hits()

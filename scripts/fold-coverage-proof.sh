@@ -37,7 +37,7 @@ ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 PY="$ROOT/scripts/fold-coverage-proof.py"
 BLOBS="compose-smoke.yml fb672e5c202b0108955d203d44e43309b85f0013
 go-tests.yml 7442832f0d05614cb299374593f5deeead743932
-doc-gates.yml aa910513cc0b608da10070c823f70440c6563764
+doc-gates.yml 447a2de883e05d9c7c741a150b200917353a4179
 deploy-harnesses.yml aec2f33c0c69c3a8954c6d111e31f126772baa6d
 pipefail-sigpipe-scan.yml ebc75916ccc5f910bf7486953e43707388fe53e4"
 
