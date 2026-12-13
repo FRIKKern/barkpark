@@ -113,7 +113,7 @@
 //
 // ── THE 2026-09-06 RE-FREEZE ─────────────────────────────────────────────────
 // The rows above are NOT the rows this file shipped with. The original freeze
-// came from `scripts/measurements/spd-visible-table-2026-07-20.json` (charter
+// came from `scripts/measurements/fixtures/spd-visible-table-2026-07-20.json` (charter
 // D156) and read:
 //
 //   1280 -> panel 976  / surface_border_box 676 / content 596

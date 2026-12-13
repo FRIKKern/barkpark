@@ -193,7 +193,7 @@ defmodule BarkparkWeb.Studio.Caps do
     bulk-unpublish-close desk-tasks-toggle vision-listen-start vision-listen-stop
     vision-saved-current vision-saved-search vision-saved-load vision-saved-loaded
     vision-saved-load-unavailable vision-saved-rename vision-saved-rename-cancel
-    show-history close-history close-delete close-discard
+    show-history close-history cancel-restore-revision close-delete close-discard
     close-unpublish-guard close-confirm-modal object-dialog-close
     open-secondary-picker close-secondary-picker secondary-search
     select-secondary close-secondary view-graph node-clicked
@@ -262,7 +262,7 @@ defmodule BarkparkWeb.Studio.Caps do
   @write_events ~w(
     create-workspace create-project new-document save slug-generate autosave
     array_op
-    restore-revision save-profile
+    restore-revision ask-restore-revision confirm-restore-revision save-profile
     duplicate-doc toggle-doc-checkbox desk-doc-paste desk-undo
     paper-edit-block paper-block-autosave sidebar-slug-change
     paper-op paper-ops paper-history-step field-block-ops valueref-accept-baseline paper-add-block

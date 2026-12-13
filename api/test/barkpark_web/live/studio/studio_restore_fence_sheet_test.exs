@@ -96,12 +96,16 @@ defmodule BarkparkWeb.Studio.StudioRestoreFenceSheetTest do
     assert old, "fixture: a revision holding A1 = old exists"
 
     render_click(view, "show-history", %{})
+    # The row's Restore only asks; the values come off the confirm it shows.
+    BarkparkWeb.EditorPost.press(view, "ask-restore-revision", %{"id" => old.id})
 
     [button] =
       view
       |> render()
       |> LazyHTML.from_document()
-      |> LazyHTML.query(~s(#history-list button[phx-value-id="#{old.id}"]))
+      |> LazyHTML.query(
+        ~s(#history-list button[phx-click="confirm-restore-revision"][phx-value-id="#{old.id}"])
+      )
       |> Enum.to_list()
 
     pressed =
@@ -118,7 +122,7 @@ defmodule BarkparkWeb.Studio.StudioRestoreFenceSheetTest do
     assert :ok = Session.flush(slug, @dataset, nil)
     type_cell!(target, "C1", "pending")
 
-    BarkparkWeb.EditorPost.press(view, "restore-revision", pressed)
+    BarkparkWeb.EditorPost.press(view, "confirm-restore-revision", pressed)
 
     # The session persists (the debounce, forced): the unflushed cell was kept.
     assert :ok = Session.flush(slug, @dataset, nil)
