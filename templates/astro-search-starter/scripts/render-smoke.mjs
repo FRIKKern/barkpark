@@ -3,7 +3,7 @@
 // while somebody types?
 //
 // ─────────────────────────────────────────────────────────────────────────────
-//  WHY THIS EXISTS (task-3b60cf7c4fc6bd04)
+//  WHY THIS EXISTS
 // ─────────────────────────────────────────────────────────────────────────────
 //  The Astro flagship had two gates over its finder and NEITHER could open it:
 //
@@ -16,8 +16,8 @@
 //    .yml                       (seed shape, prefix lookup). Its own header says
 //                               "Dep-free: no npm ci, no browser."
 //
-//  That is exactly how the blank-on-keystroke bug (task-9e95a835863d6363, a
-//  TypeError in the prefix index) shipped GREEN: the query results were perfect
+//  That is exactly how a blank-on-keystroke bug (a TypeError in the prefix
+//  index) shipped GREEN: the query results were perfect
 //  and the page went empty the moment a visitor typed. Both existing gates were
 //  correct AND blind, at the same time, about the same commit.
 //

@@ -3,10 +3,10 @@
 // phone actually sent NOTHING of it? Asked of the BUILT site, in a real browser.
 //
 // ─────────────────────────────────────────────────────────────────────────────
-//  WHY THIS EXISTS (task-eb8cd26d8d8d171c, criterion 0)
+//  WHY THIS EXISTS
 // ─────────────────────────────────────────────────────────────────────────────
 //  The Astro edition got this eye first
-//  (templates/astro-search-starter/scripts/render-smoke.mjs, PR #18872). This
+//  (templates/astro-search-starter/scripts/render-smoke.mjs). This
 //  edition — the Next flagship the deploy engine actually ships — had none. Its
 //  only browser coverage was the live journey harness, whose phone arm keys on
 //  `#bp-graph-slot`: a selector the Astro edition has and THIS one does not,

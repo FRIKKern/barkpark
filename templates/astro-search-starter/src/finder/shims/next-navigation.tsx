@@ -1,4 +1,4 @@
-// Vite-alias shim for `next/navigation` (charter D41/D42) — the vendored finder
+// Vite-alias shim for `next/navigation` — the vendored finder
 // (copied VERBATIM from templates/search-starter) drives all of its state
 // through the URL via `useRouter().replace(...)`, `usePathname()` and
 // `useSearchParams()`. On the STATIC Astro target there is no Next router, so

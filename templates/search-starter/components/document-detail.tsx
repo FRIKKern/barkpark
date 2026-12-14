@@ -2,9 +2,9 @@ import { getDocument, type GenericDoc } from "@/lib/get-document";
 // The CANONICAL PortableDocument renderer — Barkpark's own type-keyed block
 // grammar, emitting the exact `bp-*` classes Phoenix's Walk emits at
 // `style=:article`, so this template's reader is pixel-identical to the Phoenix
-// `/papers` reader and the Go TUI (charter D4). We consume it from the PUBLISHED
-// `@barkpark/react` package and NEVER vendor `web/components/portable-doc.tsx`
-// (the fork the render-path epic is deleting). This is a Server Component, so
+// `/papers` reader and the Go TUI. We consume it from the PUBLISHED
+// `@barkpark/react` package and never copy a renderer into the template, so
+// there is one renderer to keep correct. This is a Server Component, so
 // Next resolves the package's `react-server` export condition → the RSC-safe,
 // context-free server build (no `createContext`) automatically.
 import { PortableDoc } from "@barkpark/react";
