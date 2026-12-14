@@ -46,12 +46,12 @@ const churn = Object.fromEntries(sig.map(s => [s.path, s.churn]));
 // ---- defect history: commits whose subject signals a fix/revert ----
 // The defect vocabulary, as an auditable list (was a dense inline regex). Each
 // entry is an alternation term — plain word or a small regex for inflections.
-// Bindable via tooling/cody (bug_fix_words) so it can be reviewed/tuned through
-// a Barkpark paper. Adding a word widens what counts as a bug-fix → defectDensity.
+// Kept as a list so it is easy to review and tune. Adding a word widens what
+// counts as a bug-fix → defectDensity.
 const BUG_WORDS = ["fix(es|ed)?", "bug", "hotfix", "revert", "regression", "broken", "crash", "patch(ed)?", "incorrect", "wrong", "fault", "defect", "oops", "reverts?"];
 const BUG = new RegExp("\\b(" + BUG_WORDS.join("|") + ")\\b", "i");
 // how defect-density is derived from a file's bug-fixes and churn. A bound
-// FORMULA (cody rung ③) — tunable through a paper, evaluated by lib/formula's
+// FORMULA kept as a string and evaluated by lib/formula's
 // safe evaluator (no eval). Laplace-smoothed: the prior literal `fixes /
 // max(1, churn)` gave a lone fix in a 1-commit file a perfect 1.0, flagging
 // trivial files (repo.ex, release.ex) as maximally defect-prone — 53% of the

@@ -1,6 +1,6 @@
-// design/check/part-d.mjs — Part D of design/check.mjs, the W1.2 drift gate.
+// design/check/part-d.mjs — Part D of design/check.mjs: cloud-console instance-lifecycle and provider parity.
 // design/check.mjs runs every design/check/part-*.mjs in order; this module runs
-// its Part when imported. Moved out of check.mjs with no change in behaviour.
+// its Part when imported.
 
 import { ARTIFACTS, glyphOf, hslToHex, INST_ORDER, INST_ROLE_CSS, instRoleChannels, PROVIDERS, tokens } from "../emit.mjs";
 import { fail, failed, FAULT } from "./state.mjs";

@@ -7,7 +7,7 @@
 // The skill flow:
 //   coverage.mjs scan      → report coverage %, list stale+new                      [free]
 //                            NOT read-only: it rewrites coverage-report.json, which
-//                            tooling/quality, tooling/cody and tooling/status all
+//                            tooling/quality and tooling/status both
 //                            read. The write is atomic (tmp+rename) and idempotent,
 //                            so re-executing scan is safe, but it IS a write.
 //   coverage.mjs batches   → write per-batch files for ONLY the stale+new set      [free]

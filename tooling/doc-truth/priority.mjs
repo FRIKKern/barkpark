@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// priority.mjs — documentation proportioned by reach (cqv7 Phase 4).
+// priority.mjs — documentation proportioned by reach.
 //
 // Joins doc COVERAGE against code REACH / IMPORTANCE / CHURN and emits a ranked
 // work queue: high-reach code that's under-documented, and trivia that's
@@ -156,7 +156,7 @@ function reachFor(file) {
 }
 
 // ── (e) build-spec anchor ────────────────────────────────────────────────────
-// cqv6 specced a canonical "how to build here" doc but it was never built. For
+// A canonical "how to build here" doc was specced but never built. For
 // barkpark the docs serving that role today are SETUP, PROD_OPS, and the build
 // invariants in root CLAUDE.md. We name the canonical one, check whether the
 // top-reach seam files are covered by it, and flag the dedicated-build-spec gap.
@@ -167,7 +167,7 @@ function buildSpecAnchor(ranked, coverage) {
     "docs/ops/PROD_OPS.md",
     "CLAUDE.md",
   ];
-  const dedicated = "docs/build-spec.md"; // the cqv6 doc that was specced, not built
+  const dedicated = "docs/build-spec.md"; // the doc that was specced, not built
   const dedicatedExists = existsSync(join(ROOT, dedicated));
 
   let doc = null;

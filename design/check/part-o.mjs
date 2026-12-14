@@ -1,6 +1,6 @@
-// design/check/part-o.mjs — Part O of design/check.mjs, the W1.2 drift gate.
+// design/check/part-o.mjs — Part O of design/check.mjs: hand-stamped type/measure literal ratchet.
 // design/check.mjs runs every design/check/part-*.mjs in order; this module runs
-// its Part when imported. Moved out of check.mjs with no change in behaviour.
+// its Part when imported.
 
 import { bumpFailed, FAULT } from "./state.mjs";
 import { atSource, ledger, LEDGER_MARKER, readDesignSource } from "./part-e.mjs";

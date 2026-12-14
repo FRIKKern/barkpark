@@ -1,6 +1,6 @@
-// design/check/part-h.mjs — Part H of design/check.mjs, the W1.2 drift gate.
+// design/check/part-h.mjs — Part H of design/check.mjs: WCAG-AA contrast of curated Studio foreground/surface pairs.
 // design/check.mjs runs every design/check/part-*.mjs in order; this module runs
-// its Part when imported. Moved out of check.mjs with no change in behaviour.
+// its Part when imported.
 
 import { contrast, derive, srgbToOklch } from "../derive.mjs";
 import { paint, STEP, STEP_L } from "../emit/barkui-states.mjs";

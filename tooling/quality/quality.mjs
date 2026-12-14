@@ -23,7 +23,7 @@ import { loadConfig, gatherRoots, composites, percentile } from "../lib/scoring.
 import { FRAGILE_DENSITY } from "../lib/thresholds.mjs";
 import { evalFormula } from "../lib/formula.mjs";
 // effort estimate (1–5) for splitting a bloated file, as a bound piecewise
-// FUNCTION (cody rung ④) — tunable through a paper, safely evaluated.
+// FUNCTION kept as a string and evaluated by lib/formula (no eval).
 const EFFORT_FN = "tokens > 30000 ? 5 : tokens > 15000 ? 4 : 3";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -40,7 +40,7 @@ const erg = rd("tooling/ergonomics/ergonomics-report.json", { files: [], splitCa
 const riskRpt = rd("tooling/risk/risk-report.json", { files: {}, coverageTotals: {} });
 const risk = riskRpt.files;
 const deps = rd("tooling/deps/deps-report.json", { totals: {}, skipped: ["all"] });
-// FILEBASE critic (Bloat + Aesthetics) — the tree-mess axis Cody was blind to.
+// FILEBASE critic (Bloat + Aesthetics) — the tree-mess axis the code critics miss.
 const aes = rd("tooling/aesthetics/aesthetics-report.json", { bloat: { score: 100, findings: [] }, aesthetics: { score: 100, findings: [] }, summary: {} });
 // CITATION-TRUTH critic — do the code's own citations (moduledoc/comment prose:
 // paths, line-refs, ADRs) still resolve? Fed by the SINGLE findings artifact the

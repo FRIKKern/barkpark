@@ -1,6 +1,6 @@
-// design/check/part-l.mjs — Part L of design/check.mjs, the W1.2 drift gate.
+// design/check/part-l.mjs — Part L of design/check.mjs: section-boundary consumers on both surfaces.
 // design/check.mjs runs every design/check/part-*.mjs in order; this module runs
-// its Part when imported. Moved out of check.mjs with no change in behaviour.
+// its Part when imported.
 
 import { SECTION_KEYS, SECTION_UNITS, tokens } from "../emit.mjs";
 import { bumpFailed, FAULT } from "./state.mjs";

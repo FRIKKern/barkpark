@@ -1892,7 +1892,7 @@ function main() {
   const report = runVerify(docs);
 
   if (wantCode) {
-    // ONE findings artifact — the sole producer for the Cody Citation-truth GRADE
+    // ONE findings artifact — the sole producer for the Citation-truth GRADE
     // dimension, CI drill-down, and this report (charter Decision 10). Only the
     // high-confidence, re-verified findings feed the grade (Decision 11); the
     // low-confidence leads stay in the human queue and are counted, not graded.

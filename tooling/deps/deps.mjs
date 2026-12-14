@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // Dependency / supply-chain audit — a cheap, programmatic signal feeding the
-// Cody "Dependencies" dimension. Audits across all four ecosystems and degrades
+// quality grade's "Dependencies" dimension. Audits across all four ecosystems and degrades
 // GRACEFULLY: a missing tool or a non-zero audit exit (audits exit non-zero WHEN
 // THEY FIND ISSUES) never throws — stdout is captured anyway, the same pattern
 // risk.mjs uses for its coverage suites (see tooling/risk/risk.mjs tryRun).

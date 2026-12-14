@@ -16,7 +16,7 @@ const ROOT = execFileSync("git", ["rev-parse", "--show-toplevel"], { cwd: HERE }
 const sig = JSON.parse(readFileSync(join(HERE, "file-signals.json"), "utf8")).signals;
 const RDIR = join(HERE, "results");
 
-// ---- ingest agent results — MULTI-VOTE (cqv3-p2) ----
+// ---- ingest agent results — MULTI-VOTE ----
 // collectVotes returns path -> [vote, …]: flat results/ = 1 vote; results/vote-*/
 // subdirs = N independent votes. criticality is consensus'd; a panel that
 // disagrees is flagged `contested`, not silently averaged into a confident score.

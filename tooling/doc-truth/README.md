@@ -162,7 +162,7 @@ historical mentions) emit **zero** false positives; **(c)** a planted
 live-Cytoscape assertion and a planted stale lineref are both caught; **(d)** the
 markdown `acceptance.mjs` (js-tests.yml gate) still passes. The `liveLeads` in the
 corpus are drift the guard newly surfaces but no slice fixed — advisory, tracked
-as follow-up, and reflected in the Cody Citation-truth grade. Wired into
+as follow-up, and reflected in the Citation-truth grade. Wired into
 `lane-gates.yml` (doc-gates job), fail-closed, triggering on `.ex/.go/.ts/.md` changes.
 
 ## P2 — the waterfall (each fact once)
@@ -303,7 +303,7 @@ Verdicts: `under-documented` (reach ≥ p90 AND zero exact coverage),
 `proportioned`. The queue actions are `write-new` (no doc names it) or
 `extend-canonical <doc>` (a doc already covers it loosely). `buildSpec` names the
 canonical "how to build here" doc (`docs/setup/SETUP.md`) and flags the missing
-dedicated build-spec (`gap: true` — cqv6 specced, never built). Current state:
+dedicated build-spec (`gap: true` — specced, never built). Current state:
 **36 under-documented, top gap is `api/lib/barkpark/repo.ex` (reach 329, coverage 0).**
 
 ## P5 — remake (the never-worse remake gate)
@@ -392,7 +392,7 @@ reject · no file written.**
 
 P1–P5 verify *static* claims. **P6 guards the class of claim that re-rots on its
 own: hand-coded LIVE metrics in prose.** The truth-audit's #1 honest limit — docs
-that pin the Cody grade / per-critic scores drift every commit (the audit fixed
+that pin the quality grade / per-critic scores drift every commit (the audit fixed
 83→81 once; nothing kept it synced). `metric-currency.mjs` compares the README
 `## Codebase grade` table against the live `tooling/quality/quality-report.json`
 and reports any stale number — overall, per-critic scores, and the `N-critic`

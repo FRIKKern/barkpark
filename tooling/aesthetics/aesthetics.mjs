@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// aesthetics — the FILEBASE critic. Cody grades CODE (Tested/Hotspots/Modularity/
+// aesthetics — the FILEBASE critic. The grade scores CODE (Tested/Hotspots/Modularity/
 // …) but is blind to filebase MESS: source dumped in the repo root, build artifacts
 // committed into git, a cold-doc graveyard, dead/junk tasks. This analyzer SEES,
 // SCORES, and EXPLAINS that mess so the tree can be driven toward peak aesthetics.

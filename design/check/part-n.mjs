@@ -1,6 +1,6 @@
-// design/check/part-n.mjs — Part N of design/check.mjs, the W1.2 drift gate.
+// design/check/part-n.mjs — Part N of design/check.mjs: motion-ladder parity and hand-typed duration ratchet.
 // design/check.mjs runs every design/check/part-*.mjs in order; this module runs
-// its Part when imported. Moved out of check.mjs with no change in behaviour.
+// its Part when imported.
 
 import { MOTION_STEPS, MOTION_SURFACES, tokens } from "../emit.mjs";
 import { bumpFailed, FAULT } from "./state.mjs";

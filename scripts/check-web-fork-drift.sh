@@ -539,10 +539,10 @@ if [ "${1:-}" = "--selftest" ]; then
   echo
   echo "[3] PLANT INV-1: a NEW unencoded /d/ builder in an unledgered web file"
   printf '\nexport const planted = (t: string, s: string) => `/d/${t}/${s}`;\n' \
-    >> "$tmp/$WEB_LIB/mark-href.ts"
-  mutated "$WEB_LIB/mark-href.ts" || true
-  expect "INV-1 web" 1 "FAIL|INV-1|web|$WEB_LIB/mark-href.ts ("
-  cp "$REPO_ROOT/$WEB_LIB/mark-href.ts" "$tmp/$WEB_LIB/mark-href.ts"
+    >> "$tmp/$WEB_LIB/median.ts"
+  mutated "$WEB_LIB/median.ts" || true
+  expect "INV-1 web" 1 "FAIL|INV-1|web|$WEB_LIB/median.ts ("
+  cp "$REPO_ROOT/$WEB_LIB/median.ts" "$tmp/$WEB_LIB/median.ts"
   expect "INV-1 restored" 0 ""
 
   echo

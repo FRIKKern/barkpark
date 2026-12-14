@@ -1,6 +1,6 @@
-// design/check/part-c.mjs — Part C of design/check.mjs, the W1.2 drift gate.
+// design/check/part-c.mjs — Part C of design/check.mjs: Studio chrome type-scale parity.
 // design/check.mjs runs every design/check/part-*.mjs in order; this module runs
-// its Part when imported. Moved out of check.mjs with no change in behaviour.
+// its Part when imported.
 
 import { tokens, TYPE_STEPS } from "../emit.mjs";
 import { fail, FAULT } from "./state.mjs";
