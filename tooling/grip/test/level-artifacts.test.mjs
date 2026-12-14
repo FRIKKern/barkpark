@@ -116,7 +116,7 @@ test("named tooling emitter outputs derive L4; hand-authored config beside them 
     "tooling/consistency/verdict-cache.json", // consistency.mjs:26 VCACHE
     "tooling/fit/scoring-config.json",        // fit.mjs:340
     "tooling/research-coverage/research-ledger.json", // coverage.mjs:24 LEDGER
-    "tooling/barkpark-sync/nodes.json",       // generate.mjs:209
+    "tooling/barkpark-sync/nodes.json",       // generate.mjs:179
     "tooling/concept-map/boundary-baseline.json", // ci-boundary.mjs:53
   ];
   for (const path of emitted) {

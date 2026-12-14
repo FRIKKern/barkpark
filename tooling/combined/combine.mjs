@@ -20,10 +20,10 @@ import { readFileSync, writeFileSync, existsSync, readdirSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { loadConfig, gatherRoots, composites } from "../lib/scoring.mjs";
-import { rd } from "../lib/io.mjs";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const ROOT = execFileSync("git", ["rev-parse", "--show-toplevel"], { cwd: HERE }).toString().trim();
+const rd = (p, d) => existsSync(join(ROOT, p)) ? JSON.parse(readFileSync(join(ROOT, p), "utf8")) : d;
 
 const ledger = rd("tooling/research-coverage/research-ledger.json", { files: {} }).files;
 const crep = rd("tooling/consistency/consistency-report.json", { groups: [], layering: [], duplication: [] });

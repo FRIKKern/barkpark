@@ -6,13 +6,13 @@
 //   generate.mjs   → nodes.json { nodes:[{id,path,fields,content,deps:[id]}], stats }
 
 import { execFileSync } from "node:child_process";
-import { readFileSync, writeFileSync } from "node:fs";
+import { readFileSync, writeFileSync, existsSync } from "node:fs";
 import { dirname, join, basename, extname, resolve, relative } from "node:path";
 import { fileURLToPath } from "node:url";
-import { rd, git } from "../lib/io.mjs";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const ROOT = execFileSync("git", ["rev-parse", "--show-toplevel"], { cwd: HERE }).toString().trim();
+const rd = (p, d) => existsSync(join(ROOT, p)) ? JSON.parse(readFileSync(join(ROOT, p), "utf8")) : d;
 const read = (f) => { try { return readFileSync(join(ROOT, f), "utf8"); } catch { return ""; } };
 
 const sig = Object.fromEntries(rd("tooling/file-importance/file-signals.json", { signals: [] }).signals.map(s => [s.path, s]));
@@ -34,6 +34,7 @@ const intId = (id) => "intent-" + id;
 const cochange = rd("tooling/cochange/cochange-report.json", { partners: {}, files: {} });
 
 // ---- per-file git history (one pass over the log) ----
+const git = (a) => execFileSync("git", a, { cwd: ROOT, encoding: "utf8", maxBuffer: 512 * 1024 * 1024 });
 const history = {};
 {
   let cur = null;
