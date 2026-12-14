@@ -11,8 +11,8 @@ defmodule Barkpark.Content.Papers.TableHeadersAliasTest do
        "id": "b12", "rows": [[…]], "type": "table"}
 
   `headers` was a spelling exactly ONE reader knew. The Bulldocs BPML printer
-  has always accepted it (`printer.ex` — `alias_get(b, ["head", "header",
-  "headers", "columns"])`), so the BPML export printed a header row. Nothing
+  has always accepted it (`Printer.aliases/0`: `table` reads `head`, `header`,
+  `headers`, `columns`), so the BPML export printed a header row. Nothing
   else did:
 
     * `compose.ex` resolves `head`, then `header`, then `columns`, then a
