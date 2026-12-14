@@ -228,12 +228,17 @@ check("markdown: nested same-family emphasis (***x*** bug) round-trips to a stab
     ["plain em", [{ type: "em", children: t }], "*x*"],
     ["strong>em (bold+italic)", [{ type: "strong", children: [{ type: "em", children: t }] }], "**_x_**"],
     ["em>strong (mirror → strong>em)", [{ type: "em", children: [{ type: "strong", children: t }] }], "**_x_**"],
-    ["em>em (same-mark nest)", [{ type: "em", children: [{ type: "em", children: t }] }], "*_x_*"],
-    ["strong>strong (same-mark nest)", [{ type: "strong", children: [{ type: "strong", children: t }] }], "**__x__**"],
+    ["em>em (same-mark nest)", [{ type: "em", children: [{ type: "em", children: t }] }], "*_x_*", "stored"],
+    ["strong>strong (same-mark nest)", [{ type: "strong", children: [{ type: "strong", children: t }] }], "**__x__**", "stored"],
     ["strong>strike (distinct delims)", [{ type: "strong", children: [{ type: "strikethrough", children: t }] }], "**~~x~~**"],
   ];
-  for (const [label, inline, expectedMd] of cases) {
-    const block = { id: "p", type: "paragraph", content: norm(inline) };
+  // A same-mark nest projects to the run [em, em], and the editor writes marks equal
+  // in type and data once (task-c3d588ea18efa821): the projection folds it to plain
+  // em / strong. The serializer still meets a stored nest, so it is fed as stored.
+  assert.deepEqual(norm(cases[4][1]), cases[1][1], "em>em projects to plain em");
+  assert.deepEqual(norm(cases[5][1]), cases[0][1], "strong>strong projects to plain strong");
+  for (const [label, inline, expectedMd, stored] of cases) {
+    const block = { id: "p", type: "paragraph", content: stored ? inline : norm(inline) };
     const md1 = blocksToMarkdown([block]);
     assert.equal(md1, expectedMd, `${label}: serializes unambiguously`);
     const back = markdownToBlocks(md1);

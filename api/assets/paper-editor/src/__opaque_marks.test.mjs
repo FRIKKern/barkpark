@@ -100,6 +100,74 @@ check("bare-string marks: known ones load as editor marks; the leaf saves unchan
   assert.equal(canonical(docToBlocks(runToTiptap([clone(block)]))[0].content), canonical(block.content));
 });
 
-if (ran !== 6) { failures += 1; console.log(`FAIL  ran ${ran} of 6 checks`); }
+// Marks equal in type and data are written once; marks that differ in data are
+// kept as stored (task-c3d588ea18efa821). Companions of the mounted rows: each
+// leaf's word is edited, through the canvas run converters and the per-block one.
+const LINK_A = { type: "link", attrs: { href: "https://a.example/" } };
+const nodesOf = (inline, type) => (inline || []).flatMap((n) =>
+  [...(n.type === type ? [n] : []), ...nodesOf(n.children, type)]);
+const plain = (inline) => (inline || []).map((n) => n.value || plain(n.children)).join("");
+function editWord(marks) {
+  const block = { id: "w1", type: "paragraph", content: [{ type: "text", value: "Go " }, { type: "text", value: "Ibsen", marks }] };
+  const canvasDoc = runToTiptap([clone(block)]);
+  canvasDoc.content[0].content.find((n) => n.text === "Ibsen").text = "Ibxsen";
+  const perBlock = blockToTiptap(clone(block));
+  perBlock.content[0].content.find((n) => n.text === "Ibsen").text = "Ibxsen";
+  return {
+    canvas: docToBlocks(canvasDoc)[0].content.slice(1),
+    "per-block": tiptapToBlock(perBlock, "w1", "paragraph").content.slice(1),
+  };
+}
+function eachPath(marks, fn) {
+  for (const [path, word] of Object.entries(editWord(marks))) fn(word, `${path}: ${JSON.stringify(word)}`);
+}
+
+check("write once: [strong, strong] and two strongs of different data are one strong node", () => {
+  for (const marks of [[{ type: "strong" }, { type: "strong" }],
+    [{ type: "strong", attrs: { by: "ocr" } }, { type: "strong", attrs: { by: "hand" } }]]) {
+    eachPath(marks, (word, why) => {
+      assert.equal(nodesOf(word, "strong").length, 1, why);
+      assert.equal(plain(nodesOf(word, "strong")[0].children), "Ibxsen", why);
+    });
+  }
+});
+
+check("write once: [annotation, link a, link a] is written with one link a", () => {
+  const marks = [{ type: "annotation", attrs: { id: "a1" } }, LINK_A, LINK_A];
+  eachPath(marks, (word, why) => {
+    assert.deepEqual(nodesOf(word, "link"), [], why);
+    assert.deepEqual(word, [{ type: "text", value: "Ibxsen", marks: [marks[0], LINK_A] }], why);
+  });
+});
+
+check("write once: two annotations with different data are both written back, as stored", () => {
+  const marks = [{ type: "annotation", attrs: { id: "a1" } }, { type: "annotation", attrs: { id: "a2" } }];
+  eachPath(marks, (word, why) => assert.deepEqual(word, [{ type: "text", value: "Ibxsen", marks }], why));
+});
+
+// Every link-like or opaque mark's data, before the write-once step and after it:
+// an equal repeat goes, and any two that differ in data (one key apart) both stay.
+check("write once drops no link-like or opaque mark's data", () => {
+  const before = [
+    { type: "annotation", attrs: { id: "a1" } }, { type: "annotation", attrs: { id: "a1" } },
+    { type: "annotation", attrs: { id: "a2" } },
+    { type: "link", attrs: { href: "https://a.example/", title: "one" } },
+    { type: "link", attrs: { href: "https://a.example/", title: "two" } },
+    LINK_A, LINK_A, { type: "link", href: "https://a.example/" },
+    "smallcaps", "smallcaps", { type: "smallcaps" },
+    { _type: "comment", ref: "c1" }, { _type: "comment", ref: "c2" }, { _type: "comment", ref: "c1" },
+  ];
+  const distinct = before.filter((m, i) => before.findIndex((n) => canonical(n) === canonical(m)) === i);
+  assert.equal(distinct.length, 10);
+  eachPath(before, (word, why) => {
+    assert.deepEqual(nodesOf(word, "link"), [], why);
+    assert.equal(word.length, 1, why);
+    const after = word[0].marks;
+    for (const m of before) assert.ok(after.some((n) => canonical(n) === canonical(m)), `${JSON.stringify(m)} lost; ${why}`);
+    assert.deepEqual(after, distinct, why);
+  });
+});
+
+if (ran !== 10) { failures += 1; console.log(`FAIL  ran ${ran} of 10 checks`); }
 if (failures > 0) { console.log(`\n${failures} failing check(s)`); process.exit(1); }
 console.log("\nopaque marks: unknown flat marks round-trip verbatim");
