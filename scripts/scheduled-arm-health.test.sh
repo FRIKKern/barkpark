@@ -34,11 +34,12 @@ PASS=0; FAIL=0; CASES=0
 NOW="2026-09-15T00:00:00Z"
 
 # runs_json <total_count> <success-count> <failure-count> <newest-success-iso|"">
+#           [event] [first-id] [head_branch, default main]
 # Builds a payload of the shape `actions/workflows/<file>/runs` returns.
 runs_json() {
-  local tc="$1" ok="$2" bad="$3" last="$4" i=0 rows="" ev="${5:-schedule}" rid="${6:-900000}"
+  local tc="$1" ok="$2" bad="$3" last="$4" i=0 rows="" ev="${5:-schedule}" rid="${6:-900000}" br="${7:-main}"
   for ((i = 0; i < ok; i++)); do
-    rows="$rows{\"id\":$((rid + i)),\"event\":\"$ev\",\"conclusion\":\"success\",\"run_started_at\":\"${last:-2026-09-01T00:00:00Z}\"},"
+    rows="$rows{\"id\":$((rid + i)),\"event\":\"$ev\",\"head_branch\":\"$br\",\"conclusion\":\"success\",\"run_started_at\":\"${last:-2026-09-01T00:00:00Z}\"},"
   done
   for ((i = 0; i < bad; i++)); do
     rows="$rows{\"conclusion\":\"failure\",\"run_started_at\":\"2026-09-01T00:00:00Z\"},"
@@ -488,6 +489,77 @@ lay_retired retired-dispatch "github.event_name == 'workflow_dispatch'"
 run_case retired-dispatch-job-still-vacuous retired-dispatch 1 "SKIPPED on the cron: harness [not in the tree; gate read at abc123def]"
 lay_retired retired-unread absent
 run_case retired-job-unread-file-is-counted retired-unread 1 "could not be read — counted]"
+
+# ── 20. A MANUAL RUN IS NOT AN ARM (2026-12-14) ─────────────────────────────
+# codebase-intel.yml, run 49352586779: the cron executed "drift guard" and
+# skipped "calibrate" (release + manual only, never on schedule). The newest
+# non-schedule success was 49299466736, a workflow_dispatch with job=both on a
+# feature branch, which executed both jobs, so the row read VACUOUS CRON. The
+# cron is drift guard's only regular arm.
+#   green: the only other success is a dispatch on a branch    -> ok, only arm
+#   green: a push on a NON-default branch ran the same job     -> ok, only arm
+#   red:   a push on main ran drift guard (the dispatch newer) -> VACUOUS, against the push
+#   red:   the mutant that counts dispatch again, first fixture -> VACUOUS
+lay_manual() {
+  local label="$1" others="$2"
+  mkdir -p "$TMP/$label/tree/.github/workflows" "$TMP/$label/runs"
+  cat > "$TMP/$label/tree/.github/workflows/subject.yml" <<'YML'
+name: subject
+on:
+  release:
+    types: [published]
+  schedule:
+    - cron: "0 6 * * 1"
+  workflow_dispatch:
+jobs:
+  calibrate:
+    name: calibrate
+    if: github.event_name == 'release' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    steps: [{run: "true"}]
+  drift:
+    name: drift guard
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    steps: [{run: "true"}]
+YML
+  runs_json 6 6 0 "2026-09-14T00:00:00Z" schedule 700 > "$TMP/$label/runs/subject.yml.schedule.json"
+  jobs_json "drift guard:success" "calibrate:skipped" > "$TMP/$label/runs/jobs.705.json"
+  # The manual run is always there, newest, on a feature branch, running both.
+  runs_json 1 1 0 "2026-09-14T12:00:00Z" workflow_dispatch 800 rydding/ryddetog-18 > "$TMP/$label/runs/dispatch.json"
+  jobs_json "drift guard:success" "calibrate:success" > "$TMP/$label/runs/jobs.800.json"
+  case "$others" in
+    none)        cp "$TMP/$label/runs/dispatch.json" "$TMP/$label/runs/other.json" ;;
+    push-branch) runs_json 1 1 0 "2026-09-13T00:00:00Z" push 850 rydding/ryddetog-18 > "$TMP/$label/runs/other.json"
+                 jobs_json "drift guard:success" > "$TMP/$label/runs/jobs.850.json" ;;
+    push-main)   runs_json 1 1 0 "2026-09-13T00:00:00Z" push 850 main > "$TMP/$label/runs/other.json"
+                 jobs_json "drift guard:success" > "$TMP/$label/runs/jobs.850.json" ;;
+  esac
+  jq -c -s '{total_count: ([.[] | (.workflow_runs // [])[]] | unique_by(.id) | length),
+             workflow_runs: ([.[] | (.workflow_runs // [])[]] | unique_by(.id))}' \
+    "$TMP/$label/runs/dispatch.json" "$TMP/$label/runs/other.json" > "$TMP/$label/runs/subject.yml.all.json"
+  rm -f "$TMP/$label/runs/dispatch.json" "$TMP/$label/runs/other.json"
+}
+lay_manual manual-dispatch none
+run_case dispatch-on-branch-is-not-an-arm manual-dispatch 0 "a manual dispatch is not an arm"
+lay_manual manual-push-branch push-branch
+run_case push-on-other-branch-is-not-an-arm manual-push-branch 0 "cannot be redundant"
+lay_manual manual-push-main push-main
+run_case push-on-main-still-vacuous manual-push-main 1 "non-schedule run 850 executed: drift guard"
+
+# The mutation arm: the subject with workflow_dispatch counted as an arm again
+# must red the first fixture. If the edit does not land, this case fails rather
+# than passing on an unmutated copy.
+MUTANT="$TMP/mutant-scheduled-arm-health.sh"
+sed 's/^REGULAR_EVENTS="push pull_request release"$/REGULAR_EVENTS="push pull_request release workflow_dispatch"/' "$SUBJECT" > "$MUTANT"
+if cmp -s "$SUBJECT" "$MUTANT"; then
+  CASES=$((CASES + 1)); FAIL=$((FAIL + 1))
+  printf '  FAIL %-42s the mutation did not change the subject\n' mutant-counting-dispatch-reds
+else
+  REAL_SUBJECT="$SUBJECT"; SUBJECT="$MUTANT"
+  run_case mutant-counting-dispatch-reds manual-dispatch 1 "non-schedule run 800 executed: calibrate|drift guard"
+  SUBJECT="$REAL_SUBJECT"
+fi
 
 echo
 echo "scheduled-arm-health.test.sh — $CASES cases · $PASS passed · $FAIL failed"
