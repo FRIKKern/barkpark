@@ -7,38 +7,31 @@
 //   node tooling/grip/census.mjs --include-test-runners
 //   node tooling/grip/census.mjs --help
 //
-// WHY THIS EXISTS. The epic stores RECIPES rather than values on the theory that
-// a recipe survives what a value cannot. That is a claim, and until this module
-// ran it was an unmeasured one. The census is the epic measuring itself.
+// WHY THIS EXISTS. The epic stores RECIPES rather than values on the claim that
+// a recipe survives what a value cannot. The census measures that claim.
 //
 // ── D47 — THIS MODULE OWNS THE SCREEN COMPOSITION ────────────────────────────
 //
 // census.mjs calls `screenCommand` from ./screen.mjs itself and executes only
-// what passes. It does NOT route through runRerun and it does NOT modify
-// rerun.mjs's gate. Composing at the call site keeps screen.mjs importing
-// nothing from rerun.mjs (D29) and keeps the blast radius off the only gate
-// currently running on main.
+// what passes. It does NOT route through runRerun and does NOT modify
+// rerun.mjs's gate, which keeps screen.mjs importing nothing from rerun.mjs
+// (D29).
 //
 // The safety bound is screenCommand and NOTHING ELSE. Never classifySafety.
-// Measured, not hypothetical: classifySafety admits 22 of 22 named outage
-// probes (reboot, `systemctl stop`, `mix ecto.drop`, `bash site-deploy.sh`,
-// `kill -9`, `pkill`, `cp` into api/lib/) where screenCommand admits 0 of 22.
-// Over the frozen corpus classifySafety admits 87.9% against screenCommand's
-// 36.9% — the older gate is 2.4x more permissive. A census wired to it would
-// have executed `systemctl stop bp-crux-parent`.
+// classifySafety is a denylist: it admits named outage probes (`systemctl
+// stop`, `mix ecto.drop`, `kill -9`) that screenCommand refuses.
 //
 // ── D50 — SILENCE IS AN ANSWER, AND THE PREDICATE IS PER-FAMILY ──────────────
 //
-// A flat `rc === 0 && stdout non-empty` predicate does not merely miss answers,
-// it INVERTS them. Measured on the shipped code:
+// A flat `rc === 0 && stdout non-empty` predicate inverts answers:
 //
 //   git diff <unchanged path>   rc 0,    0 bytes  → a BYTE-IDENTITY answer
 //   grep, no match              rc 1,    0 bytes  → an ABSENCE answer
 //   diff, files differ          rc 1, 7357 bytes  → a PRESENCE answer
 //
-// The two rc-1 rows carry OPPOSITE polarity. There is no flat rule to write,
-// because exit-code semantics are a property of the tool, not of the shell. So
-// this module dispatches on FAMILY first and exit code second.
+// The two rc-1 rows carry OPPOSITE polarity, because exit-code semantics belong
+// to the tool, not the shell. So this module dispatches on FAMILY first and
+// exit code second.
 //
 // THE FAMILY IS READ OFF THE LAST PIPELINE SEGMENT. `sh -c 'a | b'` exits with
 // b's status, so `git ls-tree … | grep -i scaffy` is a MATCHER, not a lister —
@@ -62,17 +55,12 @@
 // ── WHAT THIS MODULE DOES NOT CLAIM ──────────────────────────────────────────
 //
 // STILL-ANSWERING IS NOT STILL-CORRECT. A recipe can run clean and return a
-// different answer than the one recorded beside it. The canonical specimen:
-// `git ls-tree -r origin/main --name-only | grep -i "internal/scaffy"` was
-// recorded as an absence and today returns 58 files. It still ANSWERS. Its
-// stored answer is wrong. Answer-DRIFT is out of scope for this wave and is
-// deliberately absent from every render here — the 154/221 figure circulating
-// in earlier notes is a TRUNCATION BOUND (only 200 chars of stdout were ever
-// captured), and a bound quoted as a rate is the level-skip this epic exists
-// to prevent.
+// different answer than the one recorded beside it (`git ls-tree … | grep -i
+// "internal/scaffy"` was recorded as an absence and now returns files). Answer
+// drift is out of scope and absent from every render here.
 //
-// THE CENSUS NEVER WRITES. It may RUN over the frozen corpus as measurement,
-// but bulk-importing 652 unverified historical strings into tooling/grip/ledger
+// THE CENSUS NEVER WRITES. It may run over the frozen corpus as measurement,
+// but bulk-importing unverified historical strings into tooling/grip/ledger
 // would store volume where the charter demands trust. This module imports no
 // writer and contains no write call.
 
@@ -91,18 +79,13 @@ import { foldLedger } from "./ledger.mjs";
 // The constant only — importing runRerun would put a second, differently-gated
 // execution path inside the census.
 import { SYNC_TIMEOUT_MS } from "./rerun.mjs";
-// WHICH TREE EACH ANSWER IS ABOUT. Pure, read-time grammar — no fs, no spawn,
-// no clock. `classifyBinding` labels one recipe; `classifyAll` folds a corpus
-// into a class distribution. A census that reports OUTCOME alone is blind to a
-// recipe that still ANSWERS from the wrong tree (D73): the same tree-sensitive
-// recipe, run from two cwds, scores an identical healthy ANSWERED both times.
-// The binding class is the field that finally distinguishes them.
+// WHICH TREE EACH ANSWER IS ABOUT (D73). Pure, read-time grammar. A census that
+// reports OUTCOME alone cannot see a recipe that still ANSWERS from the wrong
+// tree; the binding class is the field that tells them apart.
 import { classifyBinding, classifyAll, BINDING_CLASSES, PORTABLE_SCOPES } from "./binding.mjs";
-// `emitProvenance` runs on stderr as the isMain block's first act (D78).
-// `treeProvenance` + `provenanceLine` are ALSO folded into the human render on
-// stdout so the census STATES which tree it ran in beside its answers — a
-// "9 recipes still answer" line means nothing until the reader knows whose tree
-// those 9 were about.
+// `emitProvenance` runs on stderr as the CLI's first act (D78);
+// `treeProvenance` + `provenanceLine` also go into the human render, so the
+// census states which tree it ran in beside its answers.
 import { emitProvenance, treeProvenance, provenanceLine } from "./provenance.mjs";
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -153,11 +136,9 @@ const GIT_LISTER = new Set([
 /**
  * Split a command into its pipeline segments, quote-masked.
  *
- * Extracted so FAMILY (which reads the TAIL, because `sh -c 'a | b'` exits with
- * b's status) and NETWORK REACH (which must read EVERY segment, because
- * `bp task ls | grep foo` touches the network in the head and exits with grep's
- * status) can share one splitter instead of hand-copying it — this epic's own
- * defect class.
+ * Shared by FAMILY (reads the TAIL: `sh -c 'a | b'` exits with b's status) and
+ * NETWORK REACH (reads EVERY segment: `bp task ls | grep foo` reaches the
+ * network in the head and exits with grep's status).
  */
 export function pipelineSegments(command) {
   const raw = String(command ?? "").trim();
@@ -166,17 +147,9 @@ export function pipelineSegments(command) {
   // Quote-masked split so a pipe inside a quoted argument is not a segment
   // boundary. screen.mjs has already refused anything with `;`, `&&` or a
   // subshell, so the tail of a pipeline is the whole story here.
-  // D67 — THE MASK FILLER IS WRITTEN AS `\0`, NEVER AS A RAW 0x00 BYTE.
-  // A literal NUL byte lived here (offset 8398) and made file(1) call this
-  // source "binary data", so every grep wrapper that skips binaries returned
-  // ZERO LINES AND EXIT 1 where /usr/bin/grep counted 7 hits for the screen
-  // call. An agent grepping census internals got a clean empty result
-  // indistinguishable from genuine absence — one verifier concluded from it
-  // that the census never screens at all, the exact opposite of the truth.
-  // This epic's own disease, inside this epic's own instrument. The escape is
-  // byte-identical at runtime; this comment deliberately does not spell the
-  // screened function's name, so the census's own hit count stays the 7 the
-  // defect report quotes.
+  // D67 — THE MASK FILLER IS WRITTEN AS `\0`, NEVER AS A RAW 0x00 BYTE: a NUL
+  // byte makes file(1) call this source binary data, and greps that skip
+  // binaries then return nothing, which reads exactly like absence.
   const masked = raw.replace(/'[^']*'|"[^"]*"/g, (m) => "\0".repeat(m.length));
   const bounds = [];
   for (let i = 0; i < masked.length; i += 1) if (masked[i] === "|" && masked[i + 1] !== "|") bounds.push(i);
@@ -193,12 +166,10 @@ export function pipelineSegments(command) {
 /**
  * The tokens of one segment with any env-var prefix stripped.
  *
- * ENV-VAR PREFIXES ARE NOT THE HEAD. `CC=clang go vet ./...` is a go vet, and
- * reading `CC=clang` as the head drops it into UNKNOWN — where its clean rc 0
- * with no output becomes an AMBIGUOUS-SILENCE instead of the PASS it is. This
- * is not hypothetical: 5 of the 6 admitted `go vet` rows in the frozen corpus
- * carry a `CC=` prefix (the cc-alias gotcha), so without this the census
- * discards the canonical green on every specimen it actually has.
+ * ENV-VAR PREFIXES ARE NOT THE HEAD. `CC=clang go vet ./...` is a go vet;
+ * reading `CC=clang` as the head would turn its clean rc 0 into an
+ * AMBIGUOUS-SILENCE instead of a PASS. Most `go vet` rows in the corpus carry
+ * a `CC=` prefix.
  */
 export function segmentTokens(segment) {
   const tokens = String(segment ?? "").trim().split(/\s+/).filter(Boolean);
@@ -281,12 +252,9 @@ export const OUTCOME = Object.freeze({
   RAN_AND_FAILED: "RAN-AND-FAILED",
   TOOL_ERROR: "TOOL-ERROR",
   // neither — the census does not know, and says so
-  // A BINARY THIS HOST LACKS IS NOT A ROTTED RECIPE. rc 127 is the shell saying
-  // "I could not find that command", which is a fact about the PATH in front of
-  // this process — the same class as WRONG-CWD and REF-GONE, and governed by the
-  // rule this module already states for those: an environment fault says
-  // something about THIS HOST and nothing about the stored recipe, so it leaves
-  // the denominator. Scoring it as decay lets an operator with a lean PATH
+  // A BINARY THIS HOST LACKS IS NOT A ROTTED RECIPE. rc 127 is a fact about the
+  // PATH in front of this process, the same class as WRONG-CWD and REF-GONE,
+  // so it leaves the denominator. Scoring it as decay would let a lean PATH
   // publish a decay wave that a `brew install` erases.
   TOOL_ABSENT: "TOOL-ABSENT",
   AMBIGUOUS_SILENCE: "AMBIGUOUS-SILENCE",
@@ -319,46 +287,37 @@ const ENV_FAULT = [
     OUTCOME.REF_GONE, "the ref is unavailable here — an unfetched worktree, not a gone path"],
   [/could not read from remote|permission denied \(publickey\)|host key verification failed|network is unreachable|could not resolve host/i,
     OUTCOME.SPAWN_ERROR, "the network or a credential failed — nothing was measured"],
-  // ── D68 — THE CENSUS WAS NOT HERMETIC ────────────────────────────────────
+  // ── D68 — AN OUTAGE IS NOT DECAY ─────────────────────────────────────────
   //
-  // 38 of the admitted rows reach a live service (bp, gh, curl). (That 38 was
-  // counted against the pre-D63 reach of 240; tgw5-screen-hardening widened the
-  // screen to 254/651, so 240 is a historical denominator — do not re-quote it
-  // as the live admitted count.) Every one of those tools is a QUERY-LISTER
-  // head, and QUERY-LISTER's failure branch is
-  // RAN-AND-FAILED, which is in the DECAYED set — so ONE guerrilla or GitHub
-  // hiccup flipped up to 36 rows to DECAYED against a published 14.6%. That is
-  // a single-cause spike wearing the costume of 36 independent decay events:
-  // an outage forging a decay wave, which is the precise fabrication this
-  // module's rc-128 handling already refuses for git.
-  //
-  // The captured strings the three regexes above did NOT match:
+  // bp, gh and curl are QUERY-LISTER heads, whose failure branch is
+  // RAN-AND-FAILED (decayed). Without this row one service hiccup flips every
+  // row that reaches it to DECAYED: an outage forging a decay wave, which the
+  // rc-128 handling already refuses for git. Captured strings the three
+  // regexes above did not match:
   //   bp → "dial tcp 127.0.0.1:1: connect: connection refused"
   //   bp → "lookup api.example.invalid: no such host"
   //   gh → "error connecting to api.github.com"
   //
   // THE FIX IS DELIBERATELY NARROW. Every alternative below names a TRANSPORT
-  // failure — a socket that never carried a request. A tool that connected and
+  // failure, a socket that never carried a request. A tool that connected and
   // answered "no" (gh's 404, bp's not_found, a non-2xx body) matches none of
-  // them and stays RAN-AND-FAILED. Widening this into "the environment did it"
-  // would launder real decay, which is worse than the bug it fixes.
+  // them and stays RAN-AND-FAILED; widening this would launder real decay.
   [/connect: connection refused|connection refused|no such host|error connecting to|dial tcp .*: (connect|lookup)|couldn'?t connect to server|failed to connect to|connection reset by peer|no route to host|temporary failure in name resolution|name or service not known|i\/o timeout|tls handshake timeout/i,
     OUTCOME.SPAWN_ERROR, "the transport failed before the service answered — this row measures the network on this host, not the ledger"],
 ];
 
 // ── THE RESIDUAL NO REGEX CAN REACH ──────────────────────────────────────────
 //
-// `curl -s` is 27 of the corpus's 34 curl commands, and -s SUPPRESSES curl's
-// own "Failed to connect" text: stderr comes back EMPTY with exit 7. There is
-// no string for a pattern to match, so this one is keyed BY EXIT CODE.
+// `curl -s` suppresses curl's own "Failed to connect" text: stderr comes back
+// EMPTY with exit 7. With no string to match, these are keyed BY EXIT CODE:
 //
 //   6 → could not resolve host
 //   7 → could not connect to host
 //
-// Both are transport faults by curl's own documented contract. Everything else
-// curl can exit with is left alone: 22 (--fail on an HTTP >=400) is the SERVICE
-// ANSWERING, and scoring that as an environment fault would delete exactly the
-// decay signal the census exists to find.
+// Both are transport faults by curl's documented contract. Everything else is
+// left alone: 22 (--fail on HTTP >=400) is the SERVICE ANSWERING, and scoring
+// it as an environment fault would delete the decay signal the census exists
+// to find.
 const CURL_TRANSPORT_EXITS = new Map([
   [6, "curl could not resolve the host (exit 6) — DNS on this host, not the recipe"],
   [7, "curl could not connect (exit 7) — the socket never opened, so nothing about the recipe was measured"],
@@ -501,9 +460,9 @@ export function classifyOutcome(command, run) {
 
     default:
       if (rc === 0 && hasOutput) return row(OUTCOME.ANSWERED, "exit 0 with output");
-      // THE HONEST GAP. 246 of 652 corpus commands sit in a family whose silent
-      // zero could be either a green or a null read. Guessing here is how the
-      // census would start manufacturing its own numbers.
+      // THE HONEST GAP. A silent zero in an unclassified family could be a
+      // green or a null read; guessing is how the census would start
+      // manufacturing its own numbers.
       if (rc === 0) return row(OUTCOME.AMBIGUOUS_SILENCE, "exit 0 with no output in an unclassified family — the census cannot tell an answer from a null read here, and does not guess");
       if (PATH_GONE_RE.test(err)) return row(OUTCOME.PATH_GONE, "a path the command depends on is gone");
       return row(OUTCOME.RAN_AND_FAILED, `exit ${rc}`);
@@ -563,13 +522,11 @@ function shell(cmd, { cwd = REPO_ROOT, timeoutMs = CENSUS_TIMEOUT_MS } = {}) {
  */
 export function censusOne(command, { exec = shell, timeoutMs = CENSUS_TIMEOUT_MS, includeTestRunners = false } = {}) {
   const cmd = String(command ?? "").trim();
-  // EVERY row carries its binding class, refused and prose rows included — the
-  // class is a function of the command string alone (binding.mjs is pure), so it
-  // is known before a single spawn and survives even when the row never runs.
-  // This is what lets a still-ANSWERING row also say WHICH TREE it answered
-  // about: `git ls-tree HEAD …` is per-worktree ("this worktree"), a SHA-pinned
-  // `git show <oid>:…` is content-addressed ("any clone"). The outcome field
-  // cannot tell those apart; the binding class is the whole point of this slice.
+  // EVERY row carries its binding class, refused and prose rows included: it is
+  // a function of the command string alone (binding.mjs is pure), so it is
+  // known before any spawn. It says WHICH TREE an answer is about
+  // (`git ls-tree HEAD …` is this worktree; a SHA-pinned `git show <oid>:…` is
+  // any clone), which the outcome field cannot.
   const base = { command: cmd, level: deriveLevel(cmd), binding: classifyBinding(cmd) };
 
   // (a) THE SCREEN. Before anything is spawned, and its own reason is carried
@@ -611,13 +568,9 @@ const PREDICTION = Object.freeze({
   text: "decay materially below wave 3's 22.4% floor on fresh rows",
   floorPct: 22.4,
   note: "Predeclared before this run. A null or contrary result is a real result and is reported as one.",
-  // A RATE OVER A HANDFUL OF ROWS IS NOT A RESULT. Found in review: `--limit 12`
-  // admits 3 decisive rows, measures 0.0% decay and printed "CONSISTENT — below
-  // the 22.4% floor", which is a bounded iteration run wearing a full census's
-  // authority. Zero admissible was already handled; too-few-to-say was not, and
-  // an underpowered pass is exactly the vacuous green this epic exists to
-  // retire. The floor is deliberately blunt — it is a refusal to speak, not an
-  // estimate of power.
+  // A RATE OVER A HANDFUL OF ROWS IS NOT A RESULT. Below this many decisive
+  // rows the verdict is UNDERPOWERED rather than CONSISTENT or CONTRARY. The
+  // floor is deliberately blunt: a refusal to speak, not an estimate of power.
   minAdmissible: 30,
 });
 
@@ -671,19 +624,15 @@ export function networkReach(rows) {
 // TOOL AVAILABILITY — PROBED, NEVER ASSUMED
 // ─────────────────────────────────────────────────────────────────────────────
 //
-// A decay rate is only readable beside the list of tools the host actually had.
-// Without it, `bp`, `gh` and `go` missing from one operator's PATH reads exactly
-// like 37 recipes rotting: measured on the frozen corpus, stripping those heads
-// moved the run from 20.2% decayed (CONSISTENT) to 31.0% (CONTRARY) with not one
-// byte of the ledger changed. TOOL-ABSENT keeps those rows out of the numerator;
-// this header is what tells the reader WHICH tools the number is conditional on,
-// including on the runs where nothing is missing.
+// A decay rate is only readable beside the list of tools the host actually had:
+// `bp`, `gh` or `go` missing from one operator's PATH reads exactly like dozens
+// of recipes rotting, with not one byte of the ledger changed. TOOL-ABSENT
+// keeps those rows out of the numerator; this header says which tools the
+// number is conditional on, including on runs where nothing is missing.
 //
 // THE PROBE SPAWNS NOTHING. It walks the same PATH string the child shells
-// inherit and asks the filesystem for an executable file, which is a `command
-// -v` by other means — a real read of this host, not an assumption, and not one
-// more thing the census executes. The census's execution set stays exactly what
-// screenCommand admitted (D47).
+// inherit and asks the filesystem for an executable file. The census's
+// execution set stays exactly what the screen admitted (D47).
 
 /** POSIX shell builtins. `/bin/sh -c 'cd x'` needs no binary, so PATH says nothing about them. */
 const SHELL_BUILTINS = new Set([
@@ -809,17 +758,14 @@ export function summarise(rows, opts = {}) {
   const answering = admissible.filter((r) => r.answering);
   const decayed = admissible.filter((r) => r.decayed);
 
-  // TOOL AVAILABILITY. Computed here rather than threaded from the CLI because
-  // the header is a PRECONDITION of printing a rate, not an optional extra: a
-  // caller that forgot to supply it would otherwise get a fully-rendered decay
-  // number with nothing qualifying it. Passing `tools: null` EXPLICITLY is the
-  // one way to get a report without it, and the renders then withhold the rate
-  // rather than printing one. The probe reads the filesystem; it spawns nothing.
+  // TOOL AVAILABILITY. Computed here, not threaded from the CLI, because the
+  // header is a PRECONDITION of printing a rate. Passing `tools: null`
+  // explicitly is the one way to get a report without it, and the renders then
+  // withhold the rate. The probe reads the filesystem; it spawns nothing.
   const tools = "tools" in opts ? opts.tools : probeToolAvailability(rows, opts);
-  // ORDER MATTERS: the probe runs AFTER the folds above, so a caller who hands
-  // this function a REPORT instead of a row array still crashes on
-  // `rows.filter` — the loud, named failure that test pins — rather than on a
-  // less recognisable iteration error inside the probe.
+  // ORDER MATTERS: the probe runs after the folds above, so a caller who hands
+  // this function a report instead of a row array still fails on `rows.filter`,
+  // the named failure the test pins.
 
   const byOutcome = new Map();
   for (const r of rows) byOutcome.set(r.outcome, (byOutcome.get(r.outcome) || 0) + 1);
@@ -831,12 +777,9 @@ export function summarise(rows, opts = {}) {
   const pct = (n, d) => (d ? (n / d) * 100 : 0);
   const decayPct = pct(decayed.length, admissible.length);
 
-  // BINDING — which tree each measured answer is about, folded over the WHOLE
-  // corpus (classifyAll reads each row's command string; it never touches the
-  // outcome). This is the distribution the census was blind to: a corpus can be
-  // 100% STILL-ANSWERING and still be answering from a tree that is not the
-  // reader's. Computed from the command alone so synthetic test rows that carry
-  // no `.binding` field classify identically to real ones.
+  // BINDING — which tree each answer is about, folded over the whole corpus
+  // from the command strings alone (never the outcome), so synthetic test rows
+  // without a `.binding` field classify identically to real ones.
   const binding = classifyAll(rows);
 
   return {
@@ -857,12 +800,8 @@ export function summarise(rows, opts = {}) {
       // ROWS THAT HIT A MISSING BINARY. In NEITHER rate, and counted so the
       // exclusion is visible instead of being a silently smaller denominator.
       toolAbsent: count((r) => r.outcome === OUTCOME.TOOL_ABSENT),
-      // COUNTED, not asserted. An earlier brief put this at 5 (against the
-      // pre-D63 admitted reach of 240, since widened to 254 by
-      // tgw5-screen-hardening — that 240 is historical, not the live count);
-      // measuring it over the same corpus gives 58 (15 `go test`, 43 `mix
-      // test`). The census reports what it counted and lets the discrepancy be
-      // visible — quoting the smaller inherited number would be the level-skip.
+      // COUNTED, not asserted: the test-runner rows actually skipped, split by
+      // runner.
       testRunnerHeads: testRunnerHeads(rows),
       // HERMETICITY, named. Every row counted here depends on a service this
       // census does not control.
@@ -927,10 +866,8 @@ export function renderHuman(report) {
       ? `CENSUS — ${decisive.admissible} decisive rows measured; NO RATE IS REPORTED because this run has no tool-availability probe beside it.`
       : `CENSUS — ${decisive.answeringPct.toFixed(1)}% of ${decisive.admissible} decisive recipes STILL ANSWER; ${decisive.decayPct.toFixed(1)}% decayed.`,
   );
-  // WHICH TREE THE CENSUS ITSELF RAN IN. Supplied by the caller so this render
-  // stays pure; the same fact goes to stderr via emitProvenance at CLI start,
-  // and here to stdout so a saved render carries it too. A rate over N recipes
-  // is meaningless until the reader knows whose tree produced it.
+  // WHICH TREE THE CENSUS ITSELF RAN IN, supplied by the caller so this render
+  // stays pure, and printed on stdout so a saved render carries it too.
   if (report.provenance) L.push(provenanceLine(report.provenance));
   L.push("");
   L.push(`corpus          ${report.corpusName}`);
@@ -995,11 +932,8 @@ export function renderHuman(report) {
     L.push("");
   }
 
-  // BINDING CLASS — the distribution this census was built blind to. Sourced
-  // from binding.mjs, folded over the whole corpus. It answers a question the
-  // outcome column cannot: not "did it answer" but "which TREE did it answer
-  // about". A run can be 100% STILL-ANSWERING and every one of those answers be
-  // about a tree that is not the reader's.
+  // BINDING CLASS — not "did it answer" but "which TREE did it answer about".
+  // A run can be 100% STILL-ANSWERING about a tree that is not the reader's.
   const b = report.binding;
   if (b && b.total > 0) {
     L.push("BINDING CLASS — which tree each answer is about (from binding.mjs, most portable first)");
@@ -1188,15 +1122,13 @@ export function loadCorpusCommands(path = CORPUS_PATH) {
 // THE LEDGER AS A CORPUS — `--ledger`
 // ─────────────────────────────────────────────────────────────────────────────
 //
-// The frozen fixture is a QUARRY: 1,902 historical strings harvested from
-// everywhere, most of which nobody ever promised were re-derivable. The ledger
-// is the PRODUCT: rows that passed admitRecipe's gate at write time. Censusing
-// the product rather than the quarry is the only way the decay number describes
-// what this epic actually ships.
+// The frozen fixture is a QUARRY of historical strings nobody promised were
+// re-derivable. The ledger is the PRODUCT: rows that passed admitRecipe at
+// write time. Censusing the product is the only way the decay number describes
+// what this epic ships.
 //
-// Nothing here writes. `foldLedger` is a pure read over the run files, and the
-// census's no-mutation proof is a byte comparison of the directory across a
-// real run, not a promise in a comment.
+// Nothing here writes. `foldLedger` is a pure read, and the census's
+// no-mutation proof is a byte comparison of the directory across a real run.
 
 export const LEDGER_DIR = fileURLToPath(new URL("./ledger/", import.meta.url));
 export const LEDGER_CORPUS_NAME = "the durable recipe ledger (tooling/grip/ledger/, entries[].recipes[].rerun)";
@@ -1204,26 +1136,19 @@ export const LEDGER_CORPUS_NAME = "the durable recipe ledger (tooling/grip/ledge
 /**
  * Fold the ledger and flatten it to the flat string[] the engine takes.
  *
- * DEDUPED TO ONE RECIPE PER (subject, quantity) BY DEFAULT, because a key's
- * rival recipes re-derive THE SAME QUANTITY and running all of them buys
- * repetition rather than coverage. Measured at ee49d2b7f2 (2026-07-21) on a
- * synthetic 400-row store: 17,343ms over every recipe against 5,043ms
- * one-per-key — ~3.4x the wall clock for a 37% larger set. The ratio is the
- * durable claim; the corpus size is a stated snapshot, not the live store.
+ * DEDUPED TO ONE RECIPE PER (subject, quantity) BY DEFAULT: a key's rival
+ * recipes re-derive the same quantity, so running all of them buys repetition
+ * (about 3.4x the wall clock) rather than coverage.
  *
- * BUT THE RIVALS ARE NOT SILENTLY DISCARDED. `summarise`'s report has no field
- * for `rival_methods` or `unreadable`, so flattening to a bare string[] would
- * drop both without a trace — a census whose input quietly shrank and never
- * said so. The counts ride back on the returned envelope and are printed above
- * the census proper.
+ * THE RIVALS ARE NOT SILENTLY DISCARDED. `summarise`'s report has no field for
+ * `rival_methods` or `unreadable`, so the counts ride back on the returned
+ * envelope and are printed above the census proper.
  */
 // THE READ-PATH BOUNDS, read from the shell exactly as ledger.mjs's write path
-// reads them (`date -u`, UTC/Z-form). The library owns no clock and imports no
-// screen (D19); the census is the caller, so IT supplies `date -u` and
-// screenCommand to the fold. Without them, a FUTURE-OBSERVED-AT row (composed,
-// not observed) and a REFUSED-COMMAND rerun (outage-capable) fold clean through
-// the product read path while writeLedgerRun refuses both — the D66 read-path
-// residual this closes.
+// reads them (`date -u`, Z-form). The library owns no clock (D19), so the
+// census supplies `date -u` and screenCommand to the fold; without them a
+// FUTURE-OBSERVED-AT or REFUSED-COMMAND row would fold clean on the read path
+// while writeLedgerRun refuses both (D66).
 function shellNow() {
   return execFixed("date", ["-u", "+%Y-%m-%dT%H:%M:%SZ"], { encoding: "utf8" }).trim();
 }
@@ -1269,16 +1194,11 @@ export function renderLedgerPreamble(source) {
   L.push(`  rival methods    ${s.rival_methods}   keys carrying more than one distinct recipe`);
   L.push(`  unreadable       ${s.unreadable}   rows or files the fold could not use — NOT counted as decay`);
   // THE DRIFT THE FOLD ABSORBED, SAID OUT LOUD. `foldLedger` re-derives the
-  // quantity half of every key (and `derived_level`) from the command rather
-  // than trusting the row, because the mint's grammar moved after the rows were
-  // written and the store is immutable. Absorbing that silently would make the
-  // clean "0 rival methods" above look like a property of the DATA when it is a
-  // property of the READ — at e8bbba5919 (2026-07-21), 57 of the 62 committed
-  // rows carried a stored key that commit's mint no longer produced. That is a
-  // named past snapshot, not a live count: the store grows without touching this
-  // file, so the figure is never restated with a fresh total (D102). A FALLBACK
-  // is the one that bites: it is the only way the fold can still be keying on a
-  // stale value, so it prints even at zero once any restatement happened.
+  // quantity half of every key (and `derived_level`) from the command, because
+  // the mint's grammar moves and the store is immutable. Without this line a
+  // clean "0 rival methods" would look like a property of the DATA when it is
+  // a property of the READ. A FALLBACK is the one that bites: it is the only
+  // way the fold can still key on a stale value.
   if (s.quantity_restated > 0 || s.level_restated > 0 || s.quantity_fallbacks > 0 || s.level_fallbacks > 0) {
     L.push(
       `  key re-derived   ${s.quantity_restated ?? 0} quantity, ${s.level_restated ?? 0} level` +
@@ -1334,11 +1254,9 @@ defect class as a bound that silently unbounds itself.
 Safety: every command is screened by tooling/grip/screen.mjs before any spawn.
 The census only ever READS tooling/grip/ledger/.`;
 
-// A FLAG SILENTLY IGNORED IS A REQUEST SILENTLY DENIED. `--totally-bogus-flag`
-// used to exit 0 having run the default census, which reads to an operator (and
-// to a gate) exactly like the flag worked — the same class as the `--limit NaN`
-// defect that turned a bounded run into a 651-command one. Named rejection,
-// exit 2, and the valid set is printed.
+// A FLAG SILENTLY IGNORED IS A REQUEST SILENTLY DENIED: it reads to an operator
+// (and to a gate) exactly like the flag worked. Named rejection, exit 2, and
+// the valid set is printed.
 export const KNOWN_FLAGS = Object.freeze([
   "--help", "-h", "--json", "--limit", "--include-test-runners", "--ledger", "--all-rivals",
 ]);
@@ -1362,23 +1280,14 @@ export function validateArgv(argv) {
   return { ok: true };
 }
 
-// Same main-module test the rest of tooling/grip uses. String-comparing
-// `file://${argv[1]}` against import.meta.url is NOT equivalent: any character
-// the URL encodes (a space, a `#`) makes the two differ, and the failure is
-// SILENT — the CLI becomes a no-op that exits 0 having measured nothing, which
-// reads exactly like a clean run.
+// Same main-module test the rest of tooling/grip uses. Comparing
+// `file://${argv[1]}` to import.meta.url breaks on any character the URL
+// encodes, and fails SILENT: the CLI exits 0 having measured nothing.
 const isMain = process.argv[1] && resolve(process.argv[1]) === resolve(fileURLToPath(import.meta.url));
-// THE BLOCK IS LABELLED so the arms below can leave it with `break cliMain`
-// instead of `process.exit` (charter D92). Node writes a PIPE asynchronously,
-// so process.exit() throws away whatever stdout has queued and not yet handed
-// the kernel: `--help | less` could lose the tail of the help screen and
-// `--json | jq` a JSON.parse error the caller blames on this tool's format,
-// while the same runs redirected to a file are whole. census's `--json` is the
-// output in this directory likeliest to outgrow the 64 KiB pipe buffer, which
-// is the size at which this stops being latent. `break` leaves the exit STATUS
-// identical in every arm (0 on --help, 2 on each named rejection) and lets the
-// event loop drain. A label rather than a wrapper function keeps this a
-// three-line change to the exits themselves.
+// THE BLOCK IS LABELLED so the arms below leave it with `break cliMain` instead
+// of `process.exit` (charter D92): process.exit() drops whatever stdout has
+// queued for a pipe, and census's `--json` easily outgrows the 64 KiB pipe
+// buffer. `break` keeps each arm's exit status and lets the event loop drain.
 if (isMain) cliMain: {
   // FIRST ACT, BEFORE ANY ANSWER (D78). A census run that says "9 recipes"
   // means nothing until the operator knows WHICH tree's ledger it counted.
@@ -1391,10 +1300,8 @@ if (isMain) cliMain: {
     console.log(HELP);
     break cliMain;
   }
-  // A BOUND THAT SILENTLY UNBOUNDS ITSELF IS THE EPIC'S OWN DEFECT CLASS.
-  // `--limit` with a missing or non-numeric value used to parse to NaN, fail
-  // the isFinite test and run the ENTIRE 651-command corpus — the operator
-  // asked for a bounded run and got an unbounded one with no signal. Named
+  // A BOUND THAT SILENTLY UNBOUNDS ITSELF: `--limit` with a missing or
+  // non-numeric value must not parse to NaN and run the whole corpus. Named
   // rejection, nonzero exit.
   const valid = validateArgv(argv);
   if (!valid.ok) {
@@ -1424,9 +1331,8 @@ if (isMain) cliMain: {
   const all = useLedger ? ledgerSource.commands : loadCorpusCommands();
   const commands = all.slice(0, Number.isFinite(limit) ? limit : undefined);
 
-  // THE CALL SHAPE. `censusRun` is SYNCHRONOUS and calls `summarise` itself —
-  // it hands back the finished report. Re-summarising its return throws
-  // "rows.filter is not a function", which cost a verifier a crash.
+  // `censusRun` is SYNCHRONOUS and calls `summarise` itself; it returns the
+  // finished report, so do not summarise its return again.
   const report = censusRun(commands, {
     corpusName: useLedger ? `${LEDGER_CORPUS_NAME} at ${ledgerSource.dir}` : CORPUS_NAME,
     includeTestRunners: argv.includes("--include-test-runners"),

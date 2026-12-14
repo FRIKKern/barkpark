@@ -3,27 +3,20 @@
 //
 //   import { treeProvenance, provenanceLine, emitProvenance } from "./provenance.mjs";
 //
-// THE INCIDENT THIS EXISTS FOR (charter D78). The lead ran
-// `node tooling/grip/ledger.mjs leads ledger` from a worktree and got the OLD,
-// pre-`leads` usage string — because the process executed the WORKTREE's stale
-// `ledger.mjs`, not `origin/main`'s. A shipped feature read as unshipped, and it
-// cost a false negative on this very epic while verifying this very wave. The
-// adjudicator was un-adjudicated: grip applies "a local checkout is an L3 claim
-// that can run 200 commits stale and lie silently" to every fact it judges and
-// to nothing about itself. This module is that doctrine turned inward.
+// WHY (charter D78). A grip verb run from a stale worktree executes THAT
+// worktree's code, so a shipped feature can read as unshipped. grip applies "a
+// local checkout is an L3 claim that can run 200 commits stale and lie
+// silently" to every fact it judges; this module applies it to grip itself.
 //
 // THE FOUR FACTS, AND WHY THESE FOUR. Root, HEAD, whether HEAD differs from
-// `origin/main`, and whether the tree is dirty. Those are exactly the four
-// whose absence produced the false negative: the root says WHICH tree ran, the
-// HEAD/origin comparison says whether that tree could possibly know about the
+// `origin/main`, and whether the tree is dirty: the root says WHICH tree ran,
+// the HEAD/origin comparison says whether that tree could possibly know about a
 // feature, and dirty says whether what ran is even a committed state.
 //
-// "DIFFERS" IS THREE STATES WEARING ONE BOOLEAN (W34 S2). `head !== origin_main`
-// answers a question nobody asked. The tree that produced the owner's `bp` is 49
-// commits origin/main will never have and 828 behind it — DIVERGED — and the old
-// wording ("this tree may not contain what main ships") reads to an operator as
-// "just behind, close enough", which is the one reading that is false. So the
-// comparison now lands on a RUNG, in the vocabulary this repo already ratified in
+// "DIFFERS" IS THREE STATES WEARING ONE BOOLEAN. `head !== origin_main` cannot
+// tell "just behind" from DIVERGED (commits main will never have), and only the
+// first is close enough to quote. So the comparison lands on a RUNG, in the
+// vocabulary this repo already ratified in
 // `cloud/lib/barkpark_cloud/github/commit_distance.ex:120`:
 // unknown | current | behind | ahead_of_main | diverged, with `distance` carrying
 // the SAME single meaning it carries there — commits of `main` this tree does not
@@ -44,20 +37,17 @@
 //
 // rc=128 IS A THIRD OUTCOME, NOT A LOUD "NO". `git merge-base --is-ancestor`
 // exits 0 (yes), 1 (no) and 128 ("not in this object database" — precisely what a
-// SHALLOW CLONE answers, and what an unknown sha answers). Both re-measured on
-// the owner's machine this wave: rc=1 for its real off-history commit, rc=128 for
-// a fabricated sha. Collapsing 128 into "not an ancestor" converts "I could not
-// look" into a confident refusal — this module's own documented disease (see the
-// NO_SUCH_CWD note below). 128 routes to `unknown` WITH its reason.
+// SHALLOW CLONE answers, and what an unknown sha answers). Collapsing 128 into
+// "not an ancestor" converts "I could not look" into a confident refusal (see
+// also the NO_SUCH_CWD note below). 128 routes to `unknown` WITH its reason.
 //
 // IT PERFORMS NO FETCH, AND SAYS SO. `origin/main` in any clone is a mirror of
 // the SOURCE's `refs/heads/main` as of the last fetch, and a clone silently
-// inherits the source's staleness (charter D75: measured 41 commits and 69
-// files apart, both exits 0). So "in sync with origin/main" is a claim about a
-// possibly-stale ref, and the line must say "as of last fetch" rather than
-// imply a live comparison. Fetching here would be a network write-path in a
-// diagnostic banner — an unacceptable cost on every single verb invocation, and
-// a side effect in a module whose whole job is to observe.
+// inherits the source's staleness (charter D75). So "in sync with origin/main"
+// is a claim about a possibly-stale ref, and the line must say "as of last
+// fetch" rather than imply a live comparison. Fetching here would be a network
+// write-path in a diagnostic banner — an unacceptable cost on every single verb
+// invocation, and a side effect in a module whose whole job is to observe.
 //
 // STDERR, NOT STDOUT — measured, not reasoned (D78). An unconditional stdout
 // banner breaks `leads --json` AND `fold`: both `JSON.parse(stdout)`, and both
@@ -85,12 +75,10 @@ import { dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 
 /**
- * THE TREE THIS CODE CAME FROM — not `process.cwd()`, and the distinction is
- * the incident. The lead's `leads ledger` answered from a stale WORKTREE's
- * `ledger.mjs`; what misled them was which FILE executed, not which directory
- * they were standing in. `process.cwd()` answers the second question, and the
- * two diverge the moment anyone runs `node /path/to/main/tooling/grip/census.mjs`
- * from somewhere else. Grip's data is module-relative too (`census.mjs` resolves
+ * THE TREE THIS CODE CAME FROM — not `process.cwd()`. What matters is which
+ * FILE executed, not which directory the operator stands in; the two diverge
+ * the moment anyone runs `node /path/to/main/tooling/grip/census.mjs` from
+ * somewhere else. Grip's data is module-relative too (`census.mjs` resolves
  * its ledger and corpus off `import.meta.url`), so the module's own tree is the
  * tree that determines every answer grip gives. `treeProvenance` still takes any
  * `cwd` — the tests point it at throwaway repos — but the entry-point banner
@@ -312,9 +300,8 @@ export function treeProvenance({ cwd = process.cwd() } = {}) {
     // ENOENT is AMBIGUOUS and must not be reported as if it were not. Node
     // raises the identical `{ code: "ENOENT", path: "git" }` whether the BINARY
     // is missing or the CWD is missing, so blaming git for a directory that was
-    // deleted is a confidently wrong diagnosis — this epic's own disease in the
-    // module that exists to cure it. The directory is checked before git is
-    // accused.
+    // deleted is a confidently wrong diagnosis. The directory is checked before
+    // git is accused.
     const missingCwd = root.unavailable && !existsSync(cwd);
     const state = missingCwd
       ? PROVENANCE_STATE.NO_SUCH_CWD
@@ -351,8 +338,8 @@ export function treeProvenance({ cwd = process.cwd() } = {}) {
     out.origin_main = om.out;
     out.origin_main_short = short(om.out);
     if (out.head) {
-      // Kept for the callers that already read it, but it is no longer what the
-      // banner reasons on: `!==` is one boolean over three distinct worlds.
+      // Kept for callers that read it; the banner reasons on the rung, because
+      // `!==` is one boolean over three distinct worlds.
       out.differs_from_origin = out.head !== om.out;
       const graded = ancestryOf({ head: out.head, origin_main: om.out, cwd });
       out.ancestry = graded.ancestry;
@@ -405,10 +392,8 @@ export function provenanceLine(p) {
   // not-contained it is, because "behind" and "off history entirely" call for
   // different actions: one is a pull, the other cannot be fixed by rebuilding.
   // TWO COMPLETE PHRASES, not a count and a noun glued together at the call
-  // site. The unmetered branch already ends in "of", so the diverged line's
-  // "of its" produced "an unmetered number of OF ITS commits"; and pluralising
-  // on the count alone produced "1 of its commit". Each phrase owns its own
-  // preposition and its own plural, so neither can disagree with the other.
+  // site: each owns its own preposition and its own plural, so neither can
+  // render "of OF its" or "1 of its commit".
   const commitsPhrase = (n) =>
     n === null ? "an unmetered number of commits" : `${n} ${n === 1 ? "commit" : "commits"}`;
   const ofItsCommits = (n) =>
