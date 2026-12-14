@@ -10,6 +10,12 @@ defmodule BarkparkWeb.ContributorMediaDeleteTest do
   """
   use BarkparkWeb.ConnCase, async: false
 
+  # Plugins-off: publish_asset!/1 publishes an `asset` document, a schema the media
+  # plugin registers. With BARKPARK_PLUGINS=, there is no such schema and the publish
+  # returns nil; the test passed in earlier plugins-off runs only when another test had
+  # registered it first. The weekly plugins-off core suite runs --exclude requires_plugins.
+  @moduletag :requires_plugins
+
   alias Barkpark.{Auth, Content, Media, Repo, TenancyFixtures}
   alias Barkpark.Media.Storage.MediaFile
   alias Barkpark.Tenancy.Membership
