@@ -10,7 +10,8 @@ defmodule Barkpark.Repo.Migrations.BindProposalSessions do
     create constraint(:api_tokens, :proposal_session_scope,
              check: """
              token_class IS NULL OR (
-               token_class = 'b3_propose' AND kind = 'api' AND workspace_id IS NOT NULL
+               token_class = 'b3_propose' AND kind = 'api'
+               AND workspace_id IS NOT NULL AND project_id IS NOT NULL
                AND dataset_bound IS TRUE AND dataset IS NOT NULL AND dataset <> ''
                AND expires_at IS NOT NULL AND permissions IS NOT NULL
                AND permissions::text[] = ARRAY['read', 'propose', 'chat']

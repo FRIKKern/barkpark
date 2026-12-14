@@ -123,6 +123,15 @@ defmodule BarkparkWeb.ProposalSessionSecurityTest do
              )
   end
 
+  test "the database refuses to clear a proposal session's project", ctx do
+    changeset =
+      ctx.session |> ApiToken.changeset(%{}) |> Ecto.Changeset.put_change(:project_id, nil)
+
+    assert {:error, rejected} = Repo.update(changeset, mode: :savepoint)
+    assert rejected.errors[:token_class]
+    assert Repo.get!(ApiToken, ctx.session.id).project_id == ctx.project.id
+  end
+
   test "the stored class cannot be widened or supplied through ordinary token attributes", ctx do
     changeset =
       ApiToken.changeset(ctx.session, %{permissions: ~w(read propose chat write publish)})

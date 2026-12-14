@@ -55,6 +55,8 @@ defmodule Barkpark.StudioChat.Runtime.CodexTaskHandsTest do
     suffix = System.unique_integer([:positive])
     {:ok, workspace} = Tenancy.create_workspace(%{slug: "codex-hands-#{suffix}", name: "Codex"})
 
+    project = Barkpark.TenancyFixtures.create_project!(workspace, "default")
+
     {:ok, minter} =
       Auth.create_token(
         "codex-hands-minter-#{suffix}",
@@ -93,6 +95,7 @@ defmodule Barkpark.StudioChat.Runtime.CodexTaskHandsTest do
     refute wire =~ "bpcs_"
 
     token = Repo.get_by!(ApiToken, label: "claude-session #{session_id}")
+    assert token.project_id == project.id
     assert is_nil(token.revoked_at)
     assert :ok = Codex.close(runtime)
     assert Repo.get!(ApiToken, token.id).revoked_at
@@ -103,6 +106,8 @@ defmodule Barkpark.StudioChat.Runtime.CodexTaskHandsTest do
 
     {:ok, workspace} =
       Tenancy.create_workspace(%{slug: "remote-codex-hands-#{suffix}", name: "Remote Codex"})
+
+    project = Barkpark.TenancyFixtures.create_project!(workspace, "default")
 
     {:ok, minter} =
       Auth.create_token(
@@ -149,6 +154,7 @@ defmodule Barkpark.StudioChat.Runtime.CodexTaskHandsTest do
     refute Map.has_key?(command.payload, :bypass_armed)
 
     token = Repo.get_by!(ApiToken, label: "claude-session #{session_id}")
+    assert token.project_id == project.id
     assert is_nil(token.revoked_at)
     assert :ok = Runtime.close("codex", runtime)
     assert_receive {:remote_command, %{operation: :close}}

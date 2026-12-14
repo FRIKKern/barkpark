@@ -409,6 +409,7 @@ defmodule BarkparkWeb.Studio.ClaudeChatTokenRenewalTest do
       n = System.unique_integer([:positive])
       home = create_workspace!("chat-renew-home-#{n}")
       session_ws = create_workspace!("chat-renew-session-#{n}")
+      create_project!(session_ws, "default")
 
       {:ok, cross_minter} =
         Auth.create_token(

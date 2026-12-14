@@ -2442,8 +2442,8 @@ defmodule Barkpark.Auth do
   loopback `bp mcp serve` subprocess (charter D63, scc-w12-mcp-loopback).
 
   The server fixes the class to `b3_propose` and permissions to read, propose
-  and chat. The project defaults to the workspace's default project. Without
-  a project, the session can chat but has no seat or document access.
+  and chat. Omitting `:project_id` selects the workspace's default project.
+  A missing default or an explicit nil returns `{:error, :project_required}`.
 
   AUTHORIZED UP FRONT: `minter` — the chat admin's `%ApiToken{}` / `%User{}`
   principal — must pass `Tenancy.Auth.authorize/3` for `:write` on the target
@@ -2500,12 +2500,10 @@ defmodule Barkpark.Auth do
 
       base = %ApiToken{token_class: "b3_propose", project_id: project_id}
 
-      result =
-        if project_id,
-          do: insert_token_with_membership(base, attrs, ws_id, @claude_session_permissions),
-          else: insert_api_token(base, attrs)
-
-      with {:ok, token} <- result, do: {:ok, {raw, token}}
+      with {:ok, token} <-
+             insert_token_with_membership(base, attrs, ws_id, @claude_session_permissions) do
+        {:ok, {raw, token}}
+      end
     else
       {:error, reason} -> {:error, reason}
     end

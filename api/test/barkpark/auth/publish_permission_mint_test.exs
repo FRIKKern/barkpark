@@ -50,7 +50,10 @@ defmodule Barkpark.Auth.PublishPermissionMintTest do
 
   defp chat_perms(minter, ws) do
     {:ok, {_raw, token}} =
-      Auth.create_claude_session_token(minter, Ecto.UUID.generate(), workspace_id: ws.id)
+      Auth.create_claude_session_token(minter, Ecto.UUID.generate(),
+        workspace_id: ws.id,
+        project_id: Barkpark.TenancyFixtures.create_project!(ws).id
+      )
 
     Enum.sort(token.permissions)
   end
