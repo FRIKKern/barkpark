@@ -7,20 +7,15 @@
 // GUI (CSS) vs TUI (Go) lifecycle divergence trips the gate.
 // Dependency-free (Node built-ins only). Pairs with design/validate.mjs (shape)
 // and design/emit.mjs (the single source of the emitted bytes).
-import {
-  evaluateAll, tokens, AIR_ROW_SPLIT, ruleGlyph, LIFE_ORDER, TYPE_STEPS, typeLadderFrom, LADDER_REFUSE, READING_STEPS, AIR_STEPS, EVIDENCE_KEYS, EVIDENCE_UNITS, SECTION_KEYS, SECTION_UNITS, RULE_KEYS, RULE_UNITS, MOTION_STEPS, MOTION_SURFACES, glyphOf, ARTIFACTS, repoRoot,
-  INST_ORDER, PROVIDERS, INST_ROLE_CSS, instRoleChannels, hslToHex,
-  readManifest, attribute, lostLines, regionDigest, MANIFEST_PATH,
-  auditActions, AUDIT_ACTIONS_PATH,
-} from "./emit.mjs";
-import { evaluateMirror } from "./paper-editor-mirror.mjs";
-import { evaluateReadingMeasure, TOKENS_PATH } from "./reading-measure.mjs";
-import { derive, contrast, SLOTS, PASSTHROUGH_FAMILIES } from "./derive.mjs";
+import { ARTIFACTS } from "./emit.mjs";
+import "./paper-editor-mirror.mjs";
+import "./reading-measure.mjs";
+import "./derive.mjs";
 import { readFileSync, readdirSync } from "node:fs";
 import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
-import { readAuthoredCss } from "../api/assets/paper-editor/src/__css_source_graph.mjs";
-import { assembledText } from "../api/assets/paper-editor/scripts/source-assets.mjs";
+import "../api/assets/paper-editor/src/__css_source_graph.mjs";
+import "../api/assets/paper-editor/scripts/source-assets.mjs";
 import { failed, fail } from "./check/state.mjs";
 
 // ── --selftest: this tripwire's negative half ────────────────────────────────
@@ -52,8 +47,8 @@ if (process.argv.slice(2).includes("--selftest")) {
 // They are imported one at a time, in this order, AFTER the --selftest switch
 // above: a static import would run every Part before that switch is read. The
 // fault set and the failure count they share live in design/check/state.mjs.
-// The imports at the top of this file stay as they were, so the modules the
-// gate reads are loaded in the same order as before the split.
+// The bare imports at the top keep the modules the gate reads loading in the
+// same order as before the split.
 await import("./check/part-0.mjs");
 const partA = await import("./check/part-a.mjs");
 await import("./check/part-b.mjs");
