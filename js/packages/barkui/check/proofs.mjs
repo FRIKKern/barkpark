@@ -12,7 +12,7 @@ import { installBoundary } from './boundary.mjs'
 import { installDrawn } from './drawn.mjs'
 import { eachLayer, installCensus, installLayers, unnamedNow } from './layers.mjs'
 import { installMatch } from './match.mjs'
-import { LISTS } from './motion.mjs'
+import { LISTS, PRESS_LISTS } from './motion.mjs'
 import { installHelpers, source } from './probes.mjs'
 import { readView, verdict } from './reading.mjs'
 import { realStates } from './states.mjs'
@@ -94,7 +94,7 @@ export async function open(ctx, { width = 1440, height = 900, js = true, mobile 
     for (const install of [installBoundary, installMatch, installDrawn]) await page.barkRef.world(install)
     installCover(page, ctx)
     page.barkPress = await isolate(page, 'barkui-press')
-    await page.barkPress(installHelpers, LISTS)
+    await page.barkPress(installHelpers, PRESS_LISTS)
     // Motion may be declared only where the check reads it (motion.mjs): a sheet that declares it anywhere else is red
     // by name before any light reads.
     const first = await page.barkCheck(() => window.__barkCheck.motionOffList())

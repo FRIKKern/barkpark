@@ -68,3 +68,6 @@ export const ACTS = {
 
 /** What installHelpers is given in each world. */
 export const LISTS = { places: PLACES, changes: CHANGES, motion: MOTION.read, restWaitMs: REST_WAIT_MS }
+/** What the world that runs a part's own code (press.mjs) is given: the same, without the watch for a page that
+    changes across a frame (probes.mjs `steady`). That watch is for the reads that feed a light, in the check's world. */
+export const PRESS_LISTS = { ...LISTS, steady: false }
