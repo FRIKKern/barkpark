@@ -43,7 +43,6 @@ pattern, and cqv8 the concept map.
 | `deps/` | Dependency and supply-chain audit | `deps.mjs` | `status.mjs` |
 | `scope/` | Which files belong to this task or intention? | `scope.mjs <intention\|task>` | by hand |
 | `symbol-graph/` | Function-level dependency graph | `build-symbols.mjs` | `architecture.yml` |
-| `map/` | Is the map current? What breaks if I touch this file? | `query.mjs` (front door over `manifest.mjs`, `what-breaks.mjs`, `scope.mjs`) | by hand |
 | `concept-map/` | How well does the code map onto feature folders? | `anatomy.mjs`, `ci-boundary.mjs` | `ci-boundary.mjs` and its tests: `architecture.yml`; `anatomy.mjs`: by hand |
 | `barkpark-sync/` | Publish every file as a Barkpark paper | `generate.mjs` → `push.mjs` | `status.mjs` (`--publish` only; `codebase` dataset) |
 | `lib/` | Shared helpers: scoring, consensus, formulas, host lookup | (library) | imported by the passes; tests in `pr-meta.yml` |
