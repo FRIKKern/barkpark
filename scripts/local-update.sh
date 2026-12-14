@@ -223,8 +223,9 @@ else
   skipped "migrations (none new)"
 fi
 
-# web/ (Next.js demo)
-if changed web/package.json web/pnpm-lock.yaml; then
+# web/ (Next.js demo). web is a member of the root pnpm workspace, so its
+# lockfile is the root pnpm-lock.yaml (web/ has none of its own).
+if changed web/package.json pnpm-lock.yaml pnpm-workspace.yaml; then
   if (cd web && pnpm install >/dev/null 2>&1); then
     did "web/ deps installed (pnpm)"
   else

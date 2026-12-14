@@ -432,9 +432,12 @@ jobs:
           node-version: "22"
           # cache: pnpm needs pnpm on PATH first, hence pnpm/action-setup runs above
           cache: pnpm
+          # web has no lockfile of its own: it is a member of the root pnpm
+          # workspace (pnpm-workspace.yaml), so `pnpm install` in web/ resolves
+          # against the root pnpm-lock.yaml.
           cache-dependency-path: |
             js/pnpm-lock.yaml
-            web/pnpm-lock.yaml
+            pnpm-lock.yaml
 
       # web depends on `@barkpark/core` via a `file:../js/packages/core` link,
       # whose dist must exist for the app to typecheck / for core-importing test
