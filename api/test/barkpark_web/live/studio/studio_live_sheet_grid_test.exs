@@ -2947,7 +2947,7 @@ defmodule BarkparkWeb.Studio.StudioLiveSheetGridCssTest do
   # The touch/mobile CSS presence gate reads layout files only: no session, no
   # plugin. It lives outside `StudioLiveSheetGridTest` so that module's
   # `requires_plugins` tag does not hide it from the plugins-off lane.
-  use ExUnit.Case, async: true
+  use ExUnit.Case, async: false
 
   # ── Touch / mobile CSS presence gate ──────────────────────────────────────
   # A STATIC gate: the touch/coarse-pointer affordances are pure CSS in the
