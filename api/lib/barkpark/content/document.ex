@@ -24,6 +24,9 @@ defmodule Barkpark.Content.Document do
     field :content, :map, default: %{}
     field :rev, :string
 
+    # Server-owned revision metadata. Keep it out of changeset/2 and public envelopes.
+    field :field_revs, :map, default: %{}
+
     # DB-GENERATED STORED scalars mirrored out of `content` for the search path
     # (search-latency slice b, migration 20260718090000). Reading these narrow
     # text columns avoids detoasting the ~88KB `content` jsonb per candidate row
