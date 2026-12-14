@@ -101,7 +101,7 @@ defmodule BarkparkWeb.BulldocsPapersTitleHonouredTest do
 
       assert dry["valid"] == true, "dry-run refused the body: #{inspect(dry["violations"])}"
 
-      real = post_paper(Phoenix.ConnTest.build_conn(), payload) |> json_response(200)
+      real = post_paper(scoped_conn(), payload) |> json_response(200)
 
       # The dry-run walled the document under `title`; the real run must store
       # that same title, or the two doors disagree about one field of one body.
@@ -191,7 +191,7 @@ defmodule BarkparkWeb.BulldocsPapersTitleHonouredTest do
 
       assert dry["valid"] == true, "dry-run refused the body: #{inspect(dry["violations"])}"
 
-      real = post_paper(Phoenix.ConnTest.build_conn(), payload) |> json_response(200)
+      real = post_paper(scoped_conn(), payload) |> json_response(200)
       assert real["title"] == "An Array-Authored Heading"
     end
   end

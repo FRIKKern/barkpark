@@ -39,7 +39,7 @@ defmodule BarkparkWeb.BulldocsPaperRevAnchorTest do
   end
 
   defp publish!(slug, body \\ "unchanged") do
-    assert authed(build_conn())
+    assert authed(scoped_conn())
            |> post(@ingest_path, LabelFixtures.paper_attrs(%{"bpml" => bpml_doc(slug, body)}))
            |> json_response(200)
 
@@ -79,7 +79,7 @@ defmodule BarkparkWeb.BulldocsPaperRevAnchorTest do
       #   412 {"code":"precondition_failed",
       #        "message":"paper is at rev , your copy anchored on <row hash>"}
       pushed =
-        authed(build_conn())
+        authed(scoped_conn())
         |> post("#{@ingest_path}/#{slug}/sync", %{"bpml" => bpml, "baseRev" => anchor})
 
       body = json_response(pushed, 200)
@@ -101,7 +101,7 @@ defmodule BarkparkWeb.BulldocsPaperRevAnchorTest do
       edited = String.replace(response(pulled, 200), "unchanged", "moved on")
 
       pushed =
-        authed(build_conn())
+        authed(scoped_conn())
         |> post("#{@ingest_path}/#{slug}/sync", %{"bpml" => edited, "baseRev" => anchor})
 
       body = json_response(pushed, 200)
@@ -117,7 +117,7 @@ defmodule BarkparkWeb.BulldocsPaperRevAnchorTest do
       publish!(slug) |> set_content_rev("not-an-integer")
 
       pushed =
-        authed(build_conn())
+        authed(scoped_conn())
         |> post("#{@ingest_path}/#{slug}/sync", %{
           "bpml" => bpml_doc(slug, "unchanged"),
           "baseRev" => "1"
@@ -156,7 +156,7 @@ defmodule BarkparkWeb.BulldocsPaperRevAnchorTest do
       stale = to_string(String.to_integer(anchor) + 41)
 
       pushed =
-        authed(build_conn())
+        authed(scoped_conn())
         |> post("#{@ingest_path}/#{slug}/sync", %{
           "bpml" => response(pulled, 200),
           "baseRev" => stale
@@ -177,7 +177,7 @@ defmodule BarkparkWeb.BulldocsPaperRevAnchorTest do
       pulled = pull(conn, slug)
 
       pushed =
-        authed(build_conn())
+        authed(scoped_conn())
         |> post("#{@ingest_path}/#{slug}/sync", %{
           "bpml" => response(pulled, 200),
           "baseRev" => "7"

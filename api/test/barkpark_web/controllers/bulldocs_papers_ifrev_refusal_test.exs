@@ -70,7 +70,7 @@ defmodule BarkparkWeb.BulldocsPapersIfRevRefusalTest do
       paper = Content.get_paper(slug)
       assert paper
 
-      conn2 = post_paper(Phoenix.ConnTest.build_conn(), body(slug, %{"ifRev" => paper.rev}))
+      conn2 = post_paper(scoped_conn(), body(slug, %{"ifRev" => paper.rev}))
       assert json_response(conn2, 400)["error"]["parameter"] == "ifRev"
     end
   end

@@ -50,7 +50,7 @@ defmodule BarkparkWeb.BulldocsPortableDocRatchetTest do
   defp post_json(path, body, headers \\ []) do
     headers
     |> Enum.reduce(
-      build_conn()
+      scoped_conn()
       |> put_req_header("authorization", "Bearer " <> @token)
       |> put_req_header("content-type", "application/json"),
       fn {k, v}, conn -> put_req_header(conn, k, v) end
@@ -382,7 +382,7 @@ defmodule BarkparkWeb.BulldocsPortableDocRatchetTest do
       s = seed!(slug("ratchet-scope"), [para("a"), bad_heading("old")])
 
       conn =
-        build_conn()
+        scoped_conn()
         |> put_req_header("authorization", "Bearer " <> raw)
         |> put_req_header("content-type", "application/json")
         |> put_req_header("x-barkpark-workspace", ws_b.slug)

@@ -78,7 +78,7 @@ defmodule BarkparkWeb.BulldocsIntentsControllerTest do
 
       # Present before marking.
       before_ids =
-        authed(build_conn())
+        authed(scoped_conn())
         |> get(@index_path)
         |> json_response(200)
         |> Map.fetch!("intents")
@@ -93,7 +93,7 @@ defmodule BarkparkWeb.BulldocsIntentsControllerTest do
 
       # Absent after marking.
       after_ids =
-        authed(build_conn())
+        authed(scoped_conn())
         |> get(@index_path)
         |> json_response(200)
         |> Map.fetch!("intents")

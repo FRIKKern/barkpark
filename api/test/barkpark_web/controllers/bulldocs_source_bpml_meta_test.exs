@@ -39,7 +39,7 @@ defmodule BarkparkWeb.BulldocsSourceBpmlMetaTest do
     """
 
     body = LabelFixtures.paper_attrs(%{"bpml" => bpml})
-    assert authed(build_conn()) |> post(@ingest_path, body) |> json_response(200)
+    assert authed(scoped_conn()) |> post(@ingest_path, body) |> json_response(200)
     Content.get_paper(slug)
   end
 
@@ -100,7 +100,7 @@ defmodule BarkparkWeb.BulldocsSourceBpmlMetaTest do
 
     # The wall refuses a BIRTH without a spine — pinned, so the strip below is
     # understood as modelling a grandfathered row and not as a shortcut.
-    assert authed(build_conn())
+    assert authed(scoped_conn())
            |> post(@ingest_path, %{"bpml" => bpml_in, "description" => nil, "tags" => []})
            |> json_response(422)
 

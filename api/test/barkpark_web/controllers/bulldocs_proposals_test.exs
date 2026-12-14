@@ -186,7 +186,7 @@ defmodule BarkparkWeb.BulldocsProposalsTest do
       body = proposal_body(valueref_block("prop-1", source), source)
 
       resp1 = authed(conn) |> post(propose_path(slug), body) |> json_response(200)
-      resp2 = authed(build_conn()) |> post(propose_path(slug), body) |> json_response(200)
+      resp2 = authed(scoped_conn()) |> post(propose_path(slug), body) |> json_response(200)
 
       assert resp1["applied_block_ids"] == ["prop-1"]
       assert resp2["applied_block_ids"] == []

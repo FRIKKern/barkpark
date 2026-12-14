@@ -237,7 +237,7 @@ defmodule Barkpark.Plugins.Sheets.Web.OpsControllerTest do
     }
 
     body2 =
-      build_conn()
+      scoped_conn()
       |> authed()
       |> post(ops_url("sort-wire", @dataset), Jason.encode!(%{"ops" => [bad]}))
       |> json_response(200)
@@ -295,7 +295,7 @@ defmodule Barkpark.Plugins.Sheets.Web.OpsControllerTest do
 
     # The retry (identical request_id) replays and applies nothing.
     second =
-      build_conn()
+      scoped_conn()
       |> authed()
       |> post(ops_url(@slug, @dataset), payload)
       |> json_response(200)
@@ -404,7 +404,7 @@ defmodule Barkpark.Plugins.Sheets.Web.OpsControllerTest do
 
     # (a) anonymous — no bearer at all.
     resp_anon =
-      build_conn()
+      scoped_conn()
       |> put_req_header("content-type", "application/json")
       |> post(ops_url("authz-probe", @dataset), probe)
 
@@ -417,7 +417,7 @@ defmodule Barkpark.Plugins.Sheets.Web.OpsControllerTest do
     {:ok, _} = Barkpark.Auth.create_token(raw, "sheets non-admin", "test", ["read", "write"])
 
     resp_writer =
-      build_conn()
+      scoped_conn()
       |> put_req_header("authorization", "Bearer " <> raw)
       |> put_req_header("content-type", "application/json")
       |> post(ops_url("authz-probe", @dataset), probe)
