@@ -129,13 +129,36 @@ on for concurrent first messages. A green from it would be a fabricated green.
 
 ## Configuration
 
-| Variable | Purpose |
-|---|---|
-| `DATABASE_URL` | Postgres for the bridge's `chat_bridge` schema. |
-| `BARKPARK_API_URL` | Base URL of the Barkpark API serving `/v1/chat`. |
-| `CONNECTORS_CREDENTIAL_KEY` | **Required.** Base64 32-byte AES-256-GCM key sealing every install's secrets. `openssl rand -base64 32`. Missing ⇒ the bridge refuses to boot; there is no plaintext fallback. |
-| `CONNECTORS_CREDENTIAL_KEY_PREVIOUS` | Optional, comma-separated. Tried only *after* the current key fails to open a blob — the rotation window. Never used to seal. |
-| `BRIDGE_USER_NAME` | The agent's display name in a channel. Default `barkpark`. |
+Read in `src/config.ts` and `src/index.ts`. On the content instance,
+`deploy/instance-deploy.sh` writes the first seven rows into
+`/etc/barkpark/connectors.env` (`CONNECTORS_CREDENTIAL_KEY_PREVIOUS` only during a
+rotation).
+
+| Variable | Default | Purpose |
+|---|---|---|
+| `DATABASE_URL` | **required** | Postgres for the bridge's `chat_bridge` schema. |
+| `BARKPARK_API_URL` | **required** | Base URL of the Barkpark API serving `/v1/chat`. |
+| `CONNECTORS_CREDENTIAL_KEY` | **required** | Base64 32-byte AES-256-GCM key sealing every install's secrets. `openssl rand -base64 32`. Missing ⇒ the bridge refuses to boot; there is no plaintext fallback. |
+| `CONNECTORS_CREDENTIAL_KEY_PREVIOUS` | none | Comma-separated. Tried only *after* the current key fails to open a blob — the rotation window. Never used to seal. |
+| `CONNECTORS_CONNECT_SECRET` | none | HMAC secret shared with the BEAM for connect tickets. Unset or blank ⇒ the connect routes are not mounted and Studio's catalog is read-only. |
+| `CONNECTORS_HTTP_ADDR` | `127.0.0.1:4020` | Listen address (`host:port` or a bare port). A malformed value is an error. |
+| `CONNECTORS_PATH_PREFIX` | `/connectors` | Route prefix; must match the Caddy path route. |
+| `CONNECTORS_WEBHOOK_HOST` | `127.0.0.1` | Listen host, used only when `CONNECTORS_HTTP_ADDR` is unset. |
+| `CONNECTORS_WEBHOOK_PORT` | `4020` | Listen port, used only when `CONNECTORS_HTTP_ADDR` is unset. |
+| `CONNECTORS_WEBHOOK_ENABLED` | `true` | Poll/socket-only deployments (Telegram, Discord) can turn the HTTP listener off. |
+| `CONNECTORS_PUBLIC_BASE_URL` | from `x-forwarded-*` | Public https base URL handed to adapters that check it (Teams' JWT audience). |
+| `CONNECTORS_MAX_BODY_BYTES` | `1048576` | Larger request bodies get a 413. |
+| `CONNECTORS_MOUNT_RECONCILE_INTERVAL_MS` | `30000` | How often a replica picks up installs written elsewhere; `0` disables it. |
+| `CONNECTORS_INSTALL_LEASE_INTERVAL_MS` | `15000` | Lease renew interval for socket/poll installs; `0` disables it (single replica). |
+| `CONNECTORS_INSTALL_LEASE_TTL_MS` | larger of `45000` and 3× the interval | How long a lease lives before another replica may take it. |
+| `CONNECTORS_DISCORD_MODAL_WINDOW_MS` | `250` | How long a Discord command may hold its ack to open a modal (cap `2500`). |
+| `CONNECTORS_PROFILE` | cloud | `self-hosted` is the only value that registers iMessage. |
+| `SLACK_SIGNING_SECRET`, `SLACK_CLIENT_ID`, `SLACK_CLIENT_SECRET` | none | Slack app credentials. All three are needed, or Slack is not registered. |
+| `LINEAR_CLIENT_ID`, `LINEAR_CLIENT_SECRET` | none | Linear OAuth app. Both are needed, or the Connect-to-Linear callback is not mounted. |
+| `BRIDGE_USER_NAME` | `barkpark` | The agent's display name in a channel. |
+
+The vendor adapters' own `DISCORD_*` and `IMESSAGE_*` fallbacks are never read:
+each install's credential comes from its sealed row.
 
 `BARKPARK_CHAT_TOKEN` is **retired** (D35). There is no process-wide chat token any
 more: each install carries its own, sealed in its row. If it is still exported,
