@@ -2,8 +2,7 @@
  * Builder-side tests for the `/d/<type>/<slug>` encoding invariant in the
  * search-starter tree. `web/__tests__/find-href.test.ts` and
  * `web/__tests__/prefix-seed.test.ts` hold the equivalents in the `web/` tree;
- * this fork had NEITHER, which is how `lib/prefix-seed.ts` stayed unencoded for
- * five weeks after #3779 fixed web's copy of the same line.
+ * this fork needs its own, because a fix to web's copy does not reach it.
  *
  * Run: `cd templates/search-starter && pnpm test`
  * (or `node --test lib/find.href.test.ts`).

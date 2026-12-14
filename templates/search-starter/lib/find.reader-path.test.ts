@@ -1,12 +1,11 @@
 /**
  * Tests for `isReaderPathActive` — the COMPARISON half of the `/d/<type>/<slug>`
- * encoding invariant, and the one the original fix (#3779) left broken.
+ * encoding invariant.
  *
- * `usePathname()` hands the finder the ENCODED path. The old comparison built
- * its expected side raw (a '/d/' + type + '/' + slug template), so any slug carrying a
- * space, `#`, `?` or `/` never matched and the active result row silently
- * stopped highlighting — a defect with no error, just a missing highlight.
- * These tests pin the encoded-vs-encoded comparison.
+ * `usePathname()` hands the finder the ENCODED path, so the expected side must
+ * be encoded too. Built raw, any slug carrying a space, `#`, `?` or `/` never
+ * matches and the active result row silently stops highlighting, with no
+ * error. These tests pin the encoded-vs-encoded comparison.
  *
  * Run: `cd templates/search-starter && pnpm test`
  * (or `node --test lib/find.reader-path.test.ts`).
