@@ -1335,7 +1335,7 @@ DISCOVERY_HEADER_RE='^<!-- doc-tier: (agent|human|cold) \| canonical-for: [A-Za-
 # therefore not available here at all; saying so once is more honest than
 # leaving a reader to wonder why no row carries it.
 #
-# (a) TRIM -- agent-tier, over its own header by >=15% -- 12 doc(s)
+# (a) TRIM -- agent-tier, over its own header by >=15% -- 11 doc(s) (the docs/snippets row left with the folder)
 #   These bytes are loaded into an agent context on every read, so the
 #   overage is paid on every session. The remedy is the doc contract's:
 #   split to the owning contract/runbook or retire content. Trim toward the
@@ -1362,8 +1362,6 @@ DISCOVERY_HEADER_RE='^<!-- doc-tier: (agent|human|cold) \| canonical-for: [A-Za-
 #       2445B vs 400tok=1600B header, over by 845B (+53%)
 #   docs/search/ROADMAP.md
 #       2809B vs 500tok=2000B header, over by 809B (+40%)
-#   docs/snippets/README.md
-#       1975B vs 300tok=1200B header, over by 775B (+65%)
 #   docs/api/error-envelope-migration.md
 #       2645B vs 500tok=2000B header, over by 645B (+32%)
 #
@@ -1450,8 +1448,8 @@ DISCOVERY_HEADER_RE='^<!-- doc-tier: (agent|human|cold) \| canonical-for: [A-Za-
 # point -- the ceiling buys a REVIEWED LINE IN THE DIFF, not an impossibility.
 # What it removes is the silent path, where a freeze row is appended and the
 # only visible change is one digit that looks like bookkeeping.
-FREEZE_ROWS_CEILING=33
-FREEZE_ROWS_EXPECTED=33
+FREEZE_ROWS_CEILING=32
+FREEZE_ROWS_EXPECTED=32
 
 # APPEND-ONLY RECORDS. A byte ceiling on a file that grows by design is a gate
 # in front of the thing it is supposed to protect: docs/ops/break-glass-log.md
@@ -1507,7 +1505,6 @@ docs/setup/CURSOR.md 7579
 docs/setup/personal-local.md 5169
 docs/setup/REMOTE.md 7457
 docs/setup/SETUP.md 12185
-docs/snippets/README.md 1975
 docs/spec/bokbasen-api-contract.md 39908
 docs/studio/user-guide.md 4913
 docs/studio/web-components.md 3676
