@@ -6,8 +6,8 @@
 // the edges between them (calls / references / imports / defines).
 //
 // DEPENDENCY-FREE on purpose. No golang.org/x/tools, no ts-morph, no npm. We
-// regex-scan source the same way tooling/blast-radius/build-index.mjs and
-// tooling/ergonomics/measure.mjs already do, and we REUSE the warm artifacts in
+// regex-scan source the same way tooling/blast-radius/build-index.mjs already
+// does, and we REUSE the warm artifacts in
 // index.json (the go import graph + the mix-xref elixir module graph) to lift
 // confidence where a real toolchain has already spoken.
 //
