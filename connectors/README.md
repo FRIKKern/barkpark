@@ -9,11 +9,14 @@ A standalone Node/TypeScript service built on [Vercel's Chat SDK](https://chat-s
 API — the BEAM stays the engine; the bridge speaks the channels. Adding a channel
 (Slack, Discord, Teams, WhatsApp, iMessage) is a registry entry, not a core change.
 
-> **Status: the P2 core is complete; the live Telegram round-trip is a HUMAN GATE
-> that has NOT been run.** Everything here is proven by unit tests against a real
-> ephemeral Postgres and a byte-exact `/v1/chat` mock. Nothing has yet talked to a
-> real BotFather bot or a running BEAM. See `docs/telegram-smoke.md` — it opens
-> with "Status: NOT PASSED", and that is the honest state.
+> **Status: deployed; the live provider round-trips are HUMAN GATES that have NOT
+> been run.** The bridge registers eight connectors (Telegram, Slack, Discord,
+> Teams, WhatsApp, GitHub, Linear, and iMessage on self-hosted only) and runs on
+> the content instance (see "Deploy shape"). The tests prove it against a real
+> ephemeral Postgres and a byte-exact `/v1/chat` mock. No gate in
+> `docs/live-gates-packet.md` (the record) has passed with a real bot or account;
+> `docs/telegram-smoke.md` still opens with "Status: NOT PASSED", and that is the
+> honest state.
 
 ## The core loop
 
@@ -23,9 +26,9 @@ API — the BEAM stays the engine; the bridge speaks the channels. Adding a chan
       -> runTurn                   send the turn, consume the SSE stream
       -> thread.post(finalText)    reply EXACTLY once per turn
 
-`src/core/dispatch.ts` is that loop, and it **never names a channel**. Adding
-Slack/Discord/Teams/WhatsApp/iMessage in P3 is one `registry.register(...)` entry
-plus its `@chat-adapter/*` dependency — no core edit. A structural tripwire in
+`src/core/dispatch.ts` is that loop, and it **never names a channel**. Each
+connector in `src/connectors/` is one `registry.register(...)` entry in
+`src/index.ts` plus its `@chat-adapter/*` dependency — no core edit. A structural tripwire in
 `test/tenant.test.ts` fails the build if a provider name ever appears in the core's
 executable code.
 
@@ -42,9 +45,13 @@ the root one and breaks `pnpm install` for the whole repo. (Charter D27.)
 A **persistent, always-on Node process** — not Vercel serverless functions
 (charter D32). Telegram's `getUpdates` polling wants a long-lived loop, P3's
 Discord needs a persistent Gateway websocket, and the streaming glue is itself a
-long-lived SSE client. There is deliberately **no `vercel.json`**: it would imply
-a deploy shape this wave explicitly rejected. Webhook-only providers could get one
-later. The host is not a commitment of this wave.
+long-lived SSE client. There is deliberately **no `vercel.json`**.
+
+It runs on the content instance. `.github/workflows/deploy.yml` redeploys that
+instance when `connectors/**` changes; `deploy/instance-deploy.sh` runs `npm ci`,
+writes `/etc/barkpark/connectors.env`, and starts
+`deploy/systemd/barkpark-connectors.service` on `127.0.0.1:4020`, behind the
+Caddy `/connectors` path route. Runbook: `docs/ops/connectors-deploy.md`.
 
 ## The one piece of state
 
