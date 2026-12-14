@@ -334,6 +334,83 @@ root@guerrilla.example.invalid
 bash -c "$(cat)" rsa-write
 --- stdin: scripts/cp-ops-revoke-stale-admin.remote.sh (byte-identical)
 === exit 0
+=== case guerrilla-barkifact-sweep-dry-run/ok: op=guerrilla-barkifact-sweep-dry-run
+>>> ssh argc=8
+--- argv[0]
+-i
+--- argv[1]
+/tmp/deploy_key
+--- argv[2]
+-o
+--- argv[3]
+StrictHostKeyChecking=yes
+--- argv[4]
+-o
+--- argv[5]
+UserKnownHostsFile=deploy/known_hosts
+--- argv[6]
+root@guerrilla.example.invalid
+--- argv[7]
+
+      set -uo pipefail
+      S=/opt/barkpark/api/start.sh
+      T=/opt/barkpark/api/lib/mix/tasks/barkpark.plugin_blobs.sweep.ex
+      [ -x "$S" ] || { echo "REFUSED: $S missing. Nothing ran."; exit 1; }
+      if [ ! -f "$T" ]; then
+        echo "REFUSED: the checkout predates #36626 (no mix barkpark.plugin_blobs.sweep); self-update guerrilla first. Nothing ran."
+        exit 1
+      fi
+      rc=0
+      out=$(timeout -k 30 1500 nice -n 19 "$S" mix barkpark.plugin_blobs.sweep 2>&1) || rc=$?
+      head_re="^barkifact blob sweep \(dry run, nothing deleted\): scanned=[0-9]+ referenced=[0-9]+ too_young=[0-9]+ orphans=([0-9]+) orphan_bytes=[0-9]+ deleted=0 failed=0$"
+      key_re="^  orphan: barkifact/[A-Za-z0-9/_.-]{1,240}$"
+      none_line="plugin blob sweep: no enabled plugin sweeps blobs, nothing to do"
+      heads=0; nones=0; keys=0; orphans=0; held=0; bad=0; br=default; cls=""; rank=99
+      klass() { if [ "$2" -lt "$rank" ]; then cls=$1; rank=$2; fi; }
+      while IFS= read -r l; do
+        if [[ "$l" =~ $head_re ]]; then
+          echo "$l"; heads=$((heads + 1)); orphans=${BASH_REMATCH[1]}
+        elif [[ "$l" =~ $key_re ]]; then
+          echo "$l"; keys=$((keys + 1))
+        elif [ "$l" = "$none_line" ]; then
+          echo "$l"; nones=$((nones + 1))
+        elif [[ "$l" =~ ^start\.sh:\ build\ root\ from\ the\ (green|blue)\ slot$ ]]; then
+          br=slot
+        elif [ -n "$l" ]; then
+          held=$((held + 1))
+          case "$l" in
+            "barkifact blob sweep (APPLIED"*|"barkifact blob sweep (dry run"*) bad=$((bad + 1)); klass mode-violation 0 ;;
+            "REFUSED: slot build is not at HEAD"*) klass slot-not-at-head 1 ;;
+            "REFUSED: the active slot"*) klass slot-env-unreadable 2 ;;
+            "Unchecked dependencies for environment "*|"** (Mix) Can"?"t continue due to errors on dependencies"*) klass deps-unchecked 3 ;;
+            "** (Mix) The task \"barkpark.plugin_blobs.sweep\" could not be found"*) klass task-missing 4 ;;
+            "** (RuntimeError) required settings are missing"*|"** (RuntimeError) environment variable "*) klass runtime-env 5 ;;
+            "** (DBConnection.ConnectionError)"*|"** (Postgrex.Error)"*) klass db 6 ;;
+            "** (Mix) Could not start application"*|"** (MatchError) no match of right hand side value: {:error,"*) klass boot-failed 7 ;;
+            "barkifact blob sweep FAILED:"*|"** (Mix) plugin blob sweep failed:"*) klass sweep-failed 8 ;;
+            "Compiling "*|"Generated barkpark app") klass compiled 10 ;;
+            *) klass other 9 ;;
+          esac
+        fi
+      done <<< "$out"
+      unset out l
+      echo "sweep: exit $rc; $((heads + keys + nones)) line(s) shown, $held other line(s) withheld"
+      echo "build_root=$br"
+      echo "class=${cls:-none}"
+      [ "$bad" -eq 0 ] || { echo "MODE-VIOLATION: the sweep reported something other than a dry run; look at the box"; exit 1; }
+      [ "$rc" -eq 0 ] || { echo "SWEEP-FAILED: exit $rc"; exit 1; }
+      [ $((heads + nones)) -eq 1 ] || { echo "REPORT-MISSING: $((heads + nones)) report line(s), want exactly 1"; exit 1; }
+      if [ "$heads" -eq 1 ]; then
+        want=$orphans; [ "$want" -le 20 ] || want=20
+        echo "orphan_keys_shown=$keys of $want (the sweep lists at most 20)"
+      fi
+      echo guerrilla-barkifact-sweep-dry-run complete
+    
+--- stdin: 0 bytes
+=== exit 0
+=== case guerrilla-barkifact-sweep-dry-run/input-refused: op=guerrilla-barkifact-sweep-dry-run [NEEDLE=apply]
+REFUSED: guerrilla-barkifact-sweep-dry-run takes no input (NEEDLE is set); it runs the dry run only. Nothing sent.
+=== exit 1
 === case cloud-admin-token-match/yes: op=cloud-admin-token-match [NEEDLE=$(ignored)] [UNIT=x;id]
 cloud_holds_labelled_admin_row=yes
 --- side channel: the stub ssh's report (the arm itself prints none of it)
