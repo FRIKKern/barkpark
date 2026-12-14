@@ -1174,6 +1174,106 @@ case "$OP" in
     RSA_MODE="write"
     rsa_arm
     ;;
+  guerrilla-barkifact-sweep-dry-run)
+    # The Barkifact orphan-blob sweep (#36382, PR #36626) on guerrilla, as a
+    # DRY RUN ONLY. It lists barkifact/ in the blobstore, keeps every key a
+    # document or revision names, and REPORTS the rest. It deletes nothing.
+    # This arm has no apply form and takes no input; an applied sweep would be
+    # its own reviewed arm.
+    #
+    # HOW IT RUNS. guerrilla serves from a checkout (barkpark-slot@ runs
+    # api/start.sh, which runs mix phx.server), not a release, so the box has
+    # no bin/barkpark eval. The release entry Barkpark.Release.sweep_plugin_blobs()
+    # (renamed from sweep_barkifact_blobs/1 inside #36626) is reached through
+    # its mix twin, `mix barkpark.plugin_blobs.sweep` with NO --apply, through
+    # api/start.sh's `mix` one-shot arm. That arm loads the ACTIVE slot's
+    # build root and refuses a slot not built from HEAD (docs/ops/PROD_OPS.md
+    # §Operator one-shots). It runs under nice -n 19, as the revoke arm's
+    # one-shot does, and under timeout. The task calls
+    # Release.sweep_plugin_blobs/1 without :apply, and Sweep.run/1 reads
+    # `apply? = Keyword.get(opts, :apply, false) == true`.
+    #
+    # REFUSED BEFORE SSH: any argument after the operation, or any dispatch
+    # input set. Nothing typed reaches the box, so no `apply` can either. The
+    # remote body is a SINGLE-QUOTED literal: nothing expands runner-side.
+    #
+    # OUTPUT BY SHAPE, FILTERED ON THE BOX. The sweep's output is captured on
+    # the box, and only lines of a fixed shape leave it:
+    #   - the dry-run head: scanned, referenced and too_young (both kept),
+    #     orphans, orphan_bytes, deleted=0, failed=0;
+    #   - up to 20 `  orphan: barkifact/<key>` sample lines (blob paths the API
+    #     never returns);
+    #   - the no-sweeper line, when Barkifact is not enabled.
+    # Any other line is counted as withheld and named by one class= word of
+    # this arm's own, never by its text. A sweep head that is not the dry-run
+    # head fails the job (MODE-VIOLATION).
+    if [ "$#" -ne 1 ]; then
+      echo "REFUSED: guerrilla-barkifact-sweep-dry-run takes no argument ($(($# - 1)) given); it runs the dry run only. Nothing sent."
+      exit 1
+    fi
+    for bsd_v in TEAM NEEDLE BOX_IP ARTIFACT_REPO ARTIFACT_REF UNIT FILE_PATH MIN_VERSION BOX; do
+      if [ -n "${!bsd_v:-}" ]; then
+        echo "REFUSED: guerrilla-barkifact-sweep-dry-run takes no input ($bsd_v is set); it runs the dry run only. Nothing sent."
+        exit 1
+      fi
+    done
+    # shellcheck disable=SC2016 # the single quotes ARE the boundary: nothing expands runner-side
+    $SSH "root@${GUERRILLA_HOST}" '
+      set -uo pipefail
+      S=/opt/barkpark/api/start.sh
+      T=/opt/barkpark/api/lib/mix/tasks/barkpark.plugin_blobs.sweep.ex
+      [ -x "$S" ] || { echo "REFUSED: $S missing. Nothing ran."; exit 1; }
+      if [ ! -f "$T" ]; then
+        echo "REFUSED: the checkout predates #36626 (no mix barkpark.plugin_blobs.sweep); self-update guerrilla first. Nothing ran."
+        exit 1
+      fi
+      rc=0
+      out=$(timeout -k 30 1500 nice -n 19 "$S" mix barkpark.plugin_blobs.sweep 2>&1) || rc=$?
+      head_re="^barkifact blob sweep \(dry run, nothing deleted\): scanned=[0-9]+ referenced=[0-9]+ too_young=[0-9]+ orphans=([0-9]+) orphan_bytes=[0-9]+ deleted=0 failed=0$"
+      key_re="^  orphan: barkifact/[A-Za-z0-9/_.-]{1,240}$"
+      none_line="plugin blob sweep: no enabled plugin sweeps blobs, nothing to do"
+      heads=0; nones=0; keys=0; orphans=0; held=0; bad=0; br=default; cls=""; rank=99
+      klass() { if [ "$2" -lt "$rank" ]; then cls=$1; rank=$2; fi; }
+      while IFS= read -r l; do
+        if [[ "$l" =~ $head_re ]]; then
+          echo "$l"; heads=$((heads + 1)); orphans=${BASH_REMATCH[1]}
+        elif [[ "$l" =~ $key_re ]]; then
+          echo "$l"; keys=$((keys + 1))
+        elif [ "$l" = "$none_line" ]; then
+          echo "$l"; nones=$((nones + 1))
+        elif [[ "$l" =~ ^start\.sh:\ build\ root\ from\ the\ (green|blue)\ slot$ ]]; then
+          br=slot
+        elif [ -n "$l" ]; then
+          held=$((held + 1))
+          case "$l" in
+            "barkifact blob sweep (APPLIED"*|"barkifact blob sweep (dry run"*) bad=$((bad + 1)); klass mode-violation 0 ;;
+            "REFUSED: slot build is not at HEAD"*) klass slot-not-at-head 1 ;;
+            "REFUSED: the active slot"*) klass slot-env-unreadable 2 ;;
+            "Unchecked dependencies for environment "*|"** (Mix) Can"?"t continue due to errors on dependencies"*) klass deps-unchecked 3 ;;
+            "** (Mix) The task \"barkpark.plugin_blobs.sweep\" could not be found"*) klass task-missing 4 ;;
+            "** (RuntimeError) required settings are missing"*|"** (RuntimeError) environment variable "*) klass runtime-env 5 ;;
+            "** (DBConnection.ConnectionError)"*|"** (Postgrex.Error)"*) klass db 6 ;;
+            "** (Mix) Could not start application"*|"** (MatchError) no match of right hand side value: {:error,"*) klass boot-failed 7 ;;
+            "barkifact blob sweep FAILED:"*|"** (Mix) plugin blob sweep failed:"*) klass sweep-failed 8 ;;
+            "Compiling "*|"Generated barkpark app") klass compiled 10 ;;
+            *) klass other 9 ;;
+          esac
+        fi
+      done <<< "$out"
+      unset out l
+      echo "sweep: exit $rc; $((heads + keys + nones)) line(s) shown, $held other line(s) withheld"
+      echo "build_root=$br"
+      echo "class=${cls:-none}"
+      [ "$bad" -eq 0 ] || { echo "MODE-VIOLATION: the sweep reported something other than a dry run; look at the box"; exit 1; }
+      [ "$rc" -eq 0 ] || { echo "SWEEP-FAILED: exit $rc"; exit 1; }
+      [ $((heads + nones)) -eq 1 ] || { echo "REPORT-MISSING: $((heads + nones)) report line(s), want exactly 1"; exit 1; }
+      if [ "$heads" -eq 1 ]; then
+        want=$orphans; [ "$want" -le 20 ] || want=20
+        echo "orphan_keys_shown=$keys of $want (the sweep lists at most 20)"
+      fi
+      echo guerrilla-barkifact-sweep-dry-run complete
+    '
+    ;;
   fleet-list-cloud-admin-token)
     # Writes: see oti_fleet_arm above.
     OTI_MODE="write"

@@ -25,6 +25,7 @@ on:
           - guerrilla-agent-health-token
           - guerrilla-revoke-stale-admin-plan
           - guerrilla-revoke-stale-admin
+          - guerrilla-barkifact-sweep-dry-run
           - cloud-admin-token-match
           - cloud-autoupdate-audit
           - cp-set-platform-admin-ids

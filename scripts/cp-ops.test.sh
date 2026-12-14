@@ -64,6 +64,10 @@
 #      refuse when that slot is not at HEAD); guerrilla-agent-health-token
 #      runs the mint under nice -n 19 and names the withheld lines with one
 #      class= word of its own, never the mint's text.
+#   O  guerrilla-barkifact-sweep-dry-run (#36382): the real arm end to end on
+#      a fixture guerrilla: the one dry-run command (no --apply anywhere, under
+#      nice and timeout), an extra argument or any input refused before ssh,
+#      only report-shaped lines leave the box, a non-dry-run head fails.
 #
 # Hermetic: no network, no ssh, no secrets; mktemp only. Exit 0 = all green.
 # shellcheck disable=SC2016 # literal $(…) inputs and a literal "$OP" pattern are the point
@@ -306,6 +310,8 @@ all_cases() {
   run_case guerrilla-agent-health-token/ok guerrilla-agent-health-token NEEDLE='$(ignored)' UNIT='x;id'
   run_case guerrilla-revoke-stale-admin-plan/ok guerrilla-revoke-stale-admin-plan NEEDLE='$(ignored)' UNIT='x;id' BOX_IP='10.0.0.7;id'
   run_case guerrilla-revoke-stale-admin/ok guerrilla-revoke-stale-admin NEEDLE='$(ignored)' UNIT='x;id' BOX_IP='10.0.0.7;id'
+  run_case guerrilla-barkifact-sweep-dry-run/ok guerrilla-barkifact-sweep-dry-run
+  run_case guerrilla-barkifact-sweep-dry-run/input-refused guerrilla-barkifact-sweep-dry-run NEEDLE=apply
   run_case cloud-admin-token-match/yes cloud-admin-token-match NEEDLE='$(ignored)' UNIT='x;id'
   run_case cloud-admin-token-match/no cloud-admin-token-match CP_OPS_STUB_G_OUT=no
   run_case cloud-admin-token-match/cp-uppercase-hash cloud-admin-token-match \
@@ -4736,6 +4742,186 @@ if ! cmp -s "$SCRIPT" "$HX/cut.sh" && [ "$l11_rc" = 1 ] && ! grep -q '^class=' "
   pass "N11 control: the arm with its class lines cut prints no class= (N9 would red)"
 else
   fail "N11 control: the cut did not remove the class line (rc=$l11_rc)"
+fi
+
+# ── O: guerrilla-barkifact-sweep-dry-run (#36382) ───────────────────────────
+#   O1 the arm renders exactly one command on the box: start.sh's `mix`
+#      one-shot with `barkpark.plugin_blobs.sweep` and nothing after it,
+#      under timeout -k 30 1500 and nice -n 19.
+#   O2 `apply` is nowhere in what is sent: not in the golden remote body, not
+#      in any argv start.sh was given; control: a body with --apply reds it.
+#   O3 an extra argument after the operation, or any dispatch input, is
+#      refused before ssh (the ssh stub never runs).
+#   O4 the golden holds both cases, and its ok case sends the dry-run command.
+#   O5 fake sweep outputs: report lines shown verbatim, every other line
+#      withheld and named by class=, a non-dry-run head or a failure is red.
+OX="$WORK/blobsweep"
+mkdir -p "$OX/bin" "$OX/root/opt/barkpark/api/lib/mix/tasks" "$OX/log"
+: > "$OX/root/opt/barkpark/api/lib/mix/tasks/barkpark.plugin_blobs.sweep.ex"
+cat > "$OX/bin/ssh" <<'SEOF'
+#!/usr/bin/env bash
+echo ssh >> "$OX_LOG/ssh"
+body="${!#}"
+body="${body//\/opt\/barkpark/$OX_ROOT/opt/barkpark}"
+exec bash -c "$body"
+SEOF
+cat > "$OX/bin/timeout" <<'SEOF'
+#!/usr/bin/env bash
+echo "timeout $1 $2 $3" >> "$OX_LOG/timeout"
+[ "$1 $2 $3" = "-k 30 1500" ] || exit 9
+shift 3; exec "$@"
+SEOF
+cat > "$OX/bin/nice" <<'SEOF'
+#!/usr/bin/env bash
+echo "nice $*" >> "$OX_LOG/nice"
+[ "$1 $2" = "-n 19" ] || exit 9
+shift 2; exec "$@"
+SEOF
+cat > "$OX/root/opt/barkpark/api/start.sh" <<'SEOF'
+#!/usr/bin/env bash
+# The box's start.sh, played: records its argv, prints OX_OUT (printf %b),
+# exits OX_RC.
+printf '%s\n' "$*" >> "$OX_LOG/start"
+printf '%b\n' "$OX_OUT"
+exit "${OX_RC:-0}"
+SEOF
+chmod +x "$OX/bin/"* "$OX/root/opt/barkpark/api/start.sh"
+# o_run SCRIPT RC SWEEP_OUT [ARG...] — the real arm; output in $OX/out.
+o_run() {
+  local script="$1" rc="$2" sweep="$3"; shift 3
+  rm -f "$OX/log/"*
+  O_RC=0
+  env -i PATH="$OX/bin:$PATH" HOME="$OX" LC_ALL=C \
+    CP_OPS_DRY_RUN=1 DEPLOY_SSH_KEY=dummy-key \
+    CP_HOST=cp.example.invalid GUERRILLA_HOST=guerrilla.example.invalid \
+    TEAM= NEEDLE= BOX_IP= ARTIFACT_REPO= ARTIFACT_REF= UNIT= FILE_PATH= MIN_VERSION= BOX= \
+    ${O_ENV:+"$O_ENV"} \
+    OX_ROOT="$OX/root" OX_LOG="$OX/log" OX_RC="$rc" OX_OUT="$sweep" \
+    bash "$script" guerrilla-barkifact-sweep-dry-run "$@" < /dev/null > "$OX/out" 2>&1 || O_RC=$?
+}
+O_ENV=""
+O_CAN=zq7SweepCanary
+O_UUID=6b1f0c2e-0000-4000-8000-00000000d00d
+O_K1="  orphan: barkifact/$O_UUID/0123456789abcdef0123456789abcdef"
+O_K2="  orphan: barkifact/$O_UUID/fedcba9876543210fedcba9876543210"
+O_HEAD='barkifact blob sweep (dry run, nothing deleted): scanned=9 referenced=6 too_young=1 orphans=2 orphan_bytes=4096 deleted=0 failed=0'
+O_NONE='plugin blob sweep: no enabled plugin sweeps blobs, nothing to do'
+O_SLOT='start.sh: build root from the green slot'
+# name|rc|sweep output (printf %b)|arm exit|class|build_root|last line
+O_CASES=(
+  "report|0|$O_SLOT\\n$O_HEAD\\n$O_K1\\n$O_K2|0|none|slot|guerrilla-barkifact-sweep-dry-run complete"
+  "report-noise|0|12:00:01.000 [info] boot $O_CAN DATABASE_URL=postgres://u:$O_CAN@h/db\\n$O_HEAD\\n$O_K1\\n$O_K2|0|other|default|guerrilla-barkifact-sweep-dry-run complete"
+  "no-sweeper|0|$O_SLOT\\n$O_NONE|0|none|slot|guerrilla-barkifact-sweep-dry-run complete"
+  "applied-head|0|barkifact blob sweep (APPLIED): scanned=9 referenced=6 too_young=1 orphans=2 orphan_bytes=4096 deleted=2 failed=0|1|mode-violation|default|MODE-VIOLATION: the sweep reported something other than a dry run; look at the box"
+  "dry-head-deleted|0|barkifact blob sweep (dry run, nothing deleted): scanned=9 referenced=6 too_young=1 orphans=2 orphan_bytes=4096 deleted=1 failed=0|1|mode-violation|default|MODE-VIOLATION: the sweep reported something other than a dry run; look at the box"
+  "sweep-failed|1|barkifact blob sweep FAILED: {:http, \"https://key:$O_CAN@s3.example.invalid\"}\\n** (Mix) plugin blob sweep failed: barkifact|1|sweep-failed|default|SWEEP-FAILED: exit 1"
+  "slot-not-at-head|1|REFUSED: slot build is not at HEAD; self-update first|1|slot-not-at-head|default|SWEEP-FAILED: exit 1"
+  "task-missing|1|** (Mix) The task \"barkpark.plugin_blobs.sweep\" could not be found|1|task-missing|default|SWEEP-FAILED: exit 1"
+  "db|1|** (DBConnection.ConnectionError) connection not available $O_CAN|1|db|default|SWEEP-FAILED: exit 1"
+  "silent|0||1|none|default|REPORT-MISSING: 0 report line(s), want exactly 1"
+  "bad-key|0|$O_HEAD\\n  orphan: barkifact/\$(id)/$O_CAN|0|other|default|guerrilla-barkifact-sweep-dry-run complete"
+)
+o1_bad="" o2_bad="" o5_bad="" o5_n=0
+for c in "${O_CASES[@]}"; do
+  IFS='|' read -r o_name o_rc o_out o_exit o_cls o_br o_last <<< "$c"
+  o_run "$SCRIPT" "$o_rc" "$o_out"
+  [ "$(cat "$OX/log/start" 2>/dev/null)" = "mix barkpark.plugin_blobs.sweep" ] \
+    && [ "$(cat "$OX/log/nice" 2>/dev/null)" = "nice -n 19 $OX/root/opt/barkpark/api/start.sh mix barkpark.plugin_blobs.sweep" ] \
+    && [ "$(cat "$OX/log/timeout" 2>/dev/null)" = "timeout -k 30 1500" ] \
+    || o1_bad="$o1_bad $o_name"
+  if grep -qi apply "$OX/log/start" 2>/dev/null; then o2_bad="$o2_bad $o_name:start-argv"; fi
+  ok=1
+  [ "$O_RC" = "$o_exit" ] || ok=0
+  grep -qx "class=$o_cls" "$OX/out" && [ "$(grep -c '^class=' "$OX/out")" = 1 ] || ok=0
+  grep -qx "build_root=$o_br" "$OX/out" || ok=0
+  [ "$(tail -n 1 "$OX/out")" = "$o_last" ] || ok=0
+  # Every sweep line that is not a report line is absent; every report line is present.
+  while IFS= read -r ol; do
+    [ -n "$ol" ] || continue
+    o_rep=0
+    case "$ol" in "$O_HEAD"|"$O_K1"|"$O_K2"|"$O_NONE") o_rep=1 ;; esac
+    if [ "$o_rep" = 1 ]; then
+      if ! grep -qxF -- "$ol" "$OX/out"; then ok=0; fi
+    elif grep -qF -- "$ol" "$OX/out"; then
+      ok=0
+    fi
+  done < <(printf '%b\n' "$o_out")
+  if grep -qF -- "$O_CAN" "$OX/out"; then ok=0; fi
+  if [ "$ok" = 1 ]; then o5_n=$((o5_n + 1)); else o5_bad="$o5_bad $o_name(exit $O_RC: $(tr '\n' '|' < "$OX/out"))"; fi
+done
+# The report case also says how many sample keys it showed.
+o_run "$SCRIPT" 0 "$O_HEAD\\n$O_K1\\n$O_K2"
+grep -qx 'orphan_keys_shown=2 of 2 (the sweep lists at most 20)' "$OX/out" || o5_bad="$o5_bad sample-count"
+# A checkout without the task: refused, start.sh never ran.
+mv "$OX/root/opt/barkpark/api/lib/mix/tasks/barkpark.plugin_blobs.sweep.ex" "$OX/task.parked"
+o_run "$SCRIPT" 0 "$O_HEAD"
+mv "$OX/task.parked" "$OX/root/opt/barkpark/api/lib/mix/tasks/barkpark.plugin_blobs.sweep.ex"
+if [ "$O_RC" = 1 ] && [ ! -e "$OX/log/start" ] && grep -q '^REFUSED: the checkout predates #36626' "$OX/out"; then
+  o5_n=$((o5_n + 1))
+else
+  o5_bad="$o5_bad predates(exit $O_RC)"
+fi
+if [ -z "$o1_bad" ]; then
+  pass "O1 every run sends one command: start.sh mix barkpark.plugin_blobs.sweep, nothing after it, under timeout -k 30 1500 and nice -n 19"
+else
+  fail "O1 the dry-run command differs:$o1_bad"
+fi
+# O2: the golden ok case's remote body, and a control with --apply.
+o2_body() {
+  awk '/^=== case guerrilla-barkifact-sweep-dry-run\/ok:/ {c=1; next} /^=== exit / {c=0} c' "$1"
+}
+o2_check() { local b; b=$(o2_body "$1"); [ -n "$b" ] && ! grep -qi 'apply' <<< "$b"; }
+if ! o2_check "$GOLDEN"; then o2_bad="$o2_bad golden-body"; fi
+sed 's/"\$S" mix barkpark\.plugin_blobs\.sweep 2>&1/"$S" mix barkpark.plugin_blobs.sweep --apply 2>\&1/' "$GOLDEN" > "$OX/golden-apply.txt"
+o2_ctl=red
+if cmp -s "$GOLDEN" "$OX/golden-apply.txt" || o2_check "$OX/golden-apply.txt"; then o2_ctl=green; fi
+sed 's/"\$S" mix barkpark\.plugin_blobs\.sweep 2>&1/"$S" mix barkpark.plugin_blobs.sweep --apply 2>\&1/' "$SCRIPT" > "$OX/arm-apply.sh"
+o_run "$OX/arm-apply.sh" 0 "$O_HEAD"
+o2_ctl_argv=green
+grep -q -- '--apply' "$OX/log/start" 2>/dev/null && o2_ctl_argv=red
+if [ -z "$o2_bad" ] && [ "$o2_ctl" = red ] && [ "$o2_ctl_argv" = red ]; then
+  pass "O2 no 'apply' in the golden remote body or in any argv start.sh got; control: an arm with --apply reds both checks"
+else
+  fail "O2 apply:$o2_bad (control body $o2_ctl, control argv $o2_ctl_argv)"
+fi
+# O3: refused before ssh.
+o3_bad=""
+for a in --apply apply 'apply: true' ''; do
+  o_run "$SCRIPT" 0 "$O_HEAD" "$a"
+  if [ "$O_RC" != 1 ] || [ -e "$OX/log/ssh" ] \
+     || [ "$(cat "$OX/out")" != "REFUSED: guerrilla-barkifact-sweep-dry-run takes no argument (1 given); it runs the dry run only. Nothing sent." ]; then
+    o3_bad="$o3_bad arg[$a]"
+  fi
+done
+for v in TEAM NEEDLE BOX_IP ARTIFACT_REPO ARTIFACT_REF UNIT FILE_PATH MIN_VERSION BOX; do
+  O_ENV="$v=apply"
+  o_run "$SCRIPT" 0 "$O_HEAD"
+  O_ENV=""
+  if [ "$O_RC" != 1 ] || [ -e "$OX/log/ssh" ] \
+     || [ "$(cat "$OX/out")" != "REFUSED: guerrilla-barkifact-sweep-dry-run takes no input ($v is set); it runs the dry run only. Nothing sent." ]; then
+    o3_bad="$o3_bad input[$v]"
+  fi
+done
+o_run "$SCRIPT" 0 "$O_HEAD"
+[ "$O_RC" = 0 ] && [ -e "$OX/log/ssh" ] || o3_bad="$o3_bad control(no-arg run did not reach ssh)"
+if [ -z "$o3_bad" ]; then
+  pass "O3 4 extra arguments (--apply, apply, 'apply: true', '') and 9 dispatch inputs refused before ssh; control: the bare call reaches ssh"
+else
+  fail "O3 not refused:$o3_bad"
+fi
+# O4: the golden rows.
+if grep -qx '=== case guerrilla-barkifact-sweep-dry-run/ok: op=guerrilla-barkifact-sweep-dry-run' "$GOLDEN" \
+   && grep -qx '=== case guerrilla-barkifact-sweep-dry-run/input-refused: op=guerrilla-barkifact-sweep-dry-run \[NEEDLE=apply\]' "$GOLDEN" \
+   && grep -qF 'out=$(timeout -k 30 1500 nice -n 19 "$S" mix barkpark.plugin_blobs.sweep 2>&1) || rc=$?' <<< "$(o2_body "$GOLDEN")" \
+   && [ "$(awk '/^=== case guerrilla-barkifact-sweep-dry-run\/input-refused:/ {c=1; next} c && /^>>> ssh/ {s=1} c && /^=== exit / {print $3 (s ? " ssh" : ""); exit}' "$GOLDEN")" = 1 ]; then
+  pass "O4 the golden holds the ok case (the dry-run command) and the input-refused case (exit 1, no ssh)"
+else
+  fail "O4 the golden rows for guerrilla-barkifact-sweep-dry-run are missing or wrong"
+fi
+if [ -z "$o5_bad" ]; then
+  pass "O5 $o5_n fake sweeps: report lines verbatim, every other line withheld, one class= word each, red on a non-dry-run head, a failure, no report, or a checkout without the task"
+else
+  fail "O5 sweep output:$o5_bad"
 fi
 
 if [ "$FAILS" -gt 0 ]; then
