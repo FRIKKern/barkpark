@@ -45,6 +45,8 @@ structured projection after every ledger transition. The minimum completed typed
 | Build | `legendary-builder` | at least 15 | medium |
 | Review | `code-reviewer` | 15 | high |
 
+`code-reviewer` is not shipped in this repo's `.codex/agents/` (only the `epic-*` and `legendary-*` roles are); it must come from the operator's user-level Codex config (`~/.codex/agents/` or `~/.codex/config.toml`).
+
 The 60 Survey, 30 Verify, 15 Build, and 15 Review assignments are exactly five times Epic's corresponding baseline. Experiment is an additional five rounds of three. The leader and retries never count. Run at the installed concurrency cap; on this installation that is three children plus the leader, so all counts are completed assignments across successive waves, not simultaneous agents.
 
 Derive Build planned count as `max(15, ceil(unit_count / proven_batch_capacity))`. Increase it when the pilot proves a smaller safe batch; never lower it below 15. Do not pad counts with duplicate prompts, retries, or zero-value slices.
