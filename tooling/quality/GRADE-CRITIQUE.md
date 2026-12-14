@@ -1,5 +1,5 @@
 <!-- doc-tier: agent | canonical-for: grade-critique | budget: 1400tok -->
-# Grade Critique — the honest layer over the 13 critics
+# Grade Critique — the honest layer over the 14 critics
 
 **Mandate (standing).** A Cody grade is never reported as bare numbers. Every grade run is paired with an *agent-judged* critique that states, per dimension and overall: **why** the number is what it is (cite file:line), the **honest cons** / where it is inflated or blind, whether the metric is **plainly missing important factors**, and **concrete suggestions** to make the dimension true. A high/perfect score is treated as a *red flag for a narrow detector*, not proof of a clean codebase, until an agent has verified it. Coverage *presence* ≠ test *quality*; threshold metrics (Modularity) are checked for gaming, not just for crossing the line.
 
