@@ -6753,36 +6753,6 @@
       ]
     },
     {
-      "id": "b92",
-      "type": "heading",
-      "level": 2,
-      "text": "Lessons-learned: PR #42 macro-in-guard (2026-04-25)"
-    },
-    {
-      "id": "b93",
-      "type": "paragraph",
-      "content": [
-        {
-          "type": "text",
-          "value": "History: "
-        },
-        {
-          "type": "link",
-          "href": "merge-gates-history.md#lessons-learned-pr-42-macro-in-guard-2026-04-25",
-          "children": [
-            {
-              "type": "text",
-              "value": "merge-gates-history.md"
-            }
-          ]
-        },
-        {
-          "type": "text",
-          "value": "."
-        }
-      ]
-    },
-    {
       "id": "b94",
       "type": "paragraph",
       "content": [
