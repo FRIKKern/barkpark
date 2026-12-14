@@ -89,8 +89,9 @@ that width, which is exactly its claim and nothing more.
 
 ### Why the websocket is asserted at the transport, not the DOM
 
-The DOM **cannot** express this beat. When the channel join is refused,
-`use-live-search.ts:104-112` silently serves HTTP results that look exactly like
+The DOM **cannot** express this beat. When the channel join is refused, the
+join's `.receive("error")` arm in `templates/search-starter/lib/use-live-search.ts`
+keeps the finder on HTTP, which silently serves results that look exactly like
 live ones, so a "the results changed" assertion passes green over a completely
 dead socket. `TYPE` therefore reads the CDP `Network` domain directly:
 `webSocketCreated` fired, a `query` frame was **sent** after the keystroke, and a

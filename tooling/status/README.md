@@ -130,8 +130,9 @@ Scoring is a **loop, not a one-shot**. `.github/workflows/codebase-intel.yml`:
 
 - **calibrate** — on every release: re-runs the chain and re-fits the scoring
   weights against the codebase's own defect history, then appends one line to
-  `tooling/fit/auc-history.jsonl` so **AUC is tracked over time** as incident
-  history grows. (Current full-sample AUC ≈ **0.86**; temporal hold-out (CV) AUC ≈ **0.74**.)
+  `tooling/fit/auc-history.jsonl` and uploads it as the `calibration` artifact,
+  so AUC is tracked per run. No job commits it: the committed copy is the
+  2026-06-20 snapshot. (Current full-sample AUC ≈ **0.86**; temporal hold-out (CV) AUC ≈ **0.74**.)
 - **drift-guard** — weekly: runs the cheap chain and surfaces a stale research /
   consistency ledger in the job summary. Never blocks.
 
