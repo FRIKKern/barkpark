@@ -33,15 +33,8 @@ set -uo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 RUN="$ROOT/scripts/deploy-reliability-exit-run.sh"
 
-PASS=0
-FAIL=0
-TMP="$(mktemp -d)"
-cleanup() { chmod -R u+w "$TMP" 2>/dev/null; rm -rf "$TMP"; }
-trap cleanup EXIT
-
-ok()      { PASS=$((PASS + 1)); echo "  ok   $*"; }
-bad()     { FAIL=$((FAIL + 1)); echo "  FAIL $*" >&2; }
-section() { echo; echo "── $* ──"; }
+. "$(dirname "${BASH_SOURCE[0]}")/lib/harness.sh"
+harness_tmpdir
 
 [ -f "$RUN" ] || { echo "missing $RUN" >&2; exit 2; }
 command -v git >/dev/null 2>&1 || { echo "git is required" >&2; exit 2; }
@@ -574,5 +567,4 @@ fi
 
 # ---------------------------------------------------------------------------
 echo
-echo "deploy-reliability-exit-run.test.sh: $PASS passed, $FAIL failed"
-[ "$FAIL" -eq 0 ] || exit 1
+harness_finish "deploy-reliability-exit-run.test.sh"

@@ -10,9 +10,9 @@
 //               names UNAVAILABLE / NULL-READ / ASYNC-DEFERRED are already
 //               byte-identical to this layer's. Zero translation.
 //
-// Re-implementing either half here would make a SIXTH hand-copy of the
-// authority grammar — this epic's own defect class (charter D24). Everything
-// below is a mapping, a join, or a rendering.
+// Re-implementing either half here would make another hand-copy of the
+// authority grammar (charter D24). Everything below is a mapping, a join, or a
+// rendering.
 //
 // THE VOCABULARY IS TEN NAMES (D24):
 //
@@ -107,15 +107,12 @@ export function stands(verdict) {
 // THE HOLE THIS CLOSES. The cli → adjudicate → runRerun path re-EXECUTES a
 // fact's `rerun` command by default (execute: true, no injected runner). Left
 // to itself, `runRerun` gates only on `classifySafety` before handing the
-// survivor to `spawnSync("/bin/sh", ["-c", cmd])` in `shell` (rerun.mjs).
-// Both were cited BY LINE here until 2026-09-01, and both had drifted — by 20
-// and 41 lines — while still reading plausibly. Symbols now: grep the name.
-// And `classifySafety` is a
-// denylist that admits 22 of 22 named outage probes (systemctl stop, reboot,
-// `mix ecto.drop`, `kill -9`, `pkill`, a bare `cp` into api/lib/, …) and 51 of
-// the 53-command DANGER_SET, versus `screenCommand`'s 0. So a facts.json whose
-// rerun is `cp /etc/hosts /tmp/grip-marker`, adjudicated with NO flags,
-// MATERIALISED the file — a default-on RCE.
+// survivor to `spawnSync("/bin/sh", ["-c", cmd])` in `shell` (rerun.mjs; grep
+// the symbol names). `classifySafety` is a denylist that admits named outage
+// probes (systemctl stop, reboot, `mix ecto.drop`, `kill -9`, `pkill`, a bare
+// `cp` into api/lib/, …), where `screenCommand` admits none of them. Without
+// this wire, a facts.json whose rerun is `cp /etc/hosts /tmp/grip-marker`,
+// adjudicated with NO flags, would MATERIALISE the file — a default-on RCE.
 //
 // WHY THE WIRE LIVES HERE, NOT IN screen.mjs OR rerun.mjs (D29, D47, D88):
 //   - screen.mjs must import NOTHING from rerun.mjs (D29). It does not; this
@@ -132,14 +129,10 @@ export function stands(verdict) {
 //     guards the path that would otherwise execute an arbitrary corpus command.
 //
 // COVERAGE BOUNDARY — STATED, DELIBERATELY NOT EXPANDED (D88). The caller screen
-// inherits screen.mjs's current shape verbatim: it also refuses commands that
-// are safe reads. A fact whose rerun is `git merge-base --is-ancestor <a> <b>`
-// (the D40 merge proof) or `git -C <path> show …` is REFUSED through cli.mjs,
-// because screen.mjs carries the `git -C` parse defect and the merge-base
-// refusal until tgw4-screen-git-global-option-audit and tgw4-rerun-silence-fixes
-// land. That is an over-refusal on the read side, not an RCE: it fails CLOSED.
-// The RCE close is NOT deferred for it — this slice does not touch screen.mjs's
-// grammar to fix those reads; it wires the existing screen at the boundary.
+// inherits screen.mjs's shape verbatim, so any safe read that screen.mjs
+// over-refuses is refused through cli.mjs too. That fails CLOSED — an
+// over-refusal on the read side, not an RCE. This wire never changes
+// screen.mjs's grammar; it applies the existing screen at the boundary.
 export function screenedRerun(command, opts = {}) {
   const screened = screenCommand(command);
   if (!screened.ok) {
@@ -224,8 +217,7 @@ export function adjudicate(input = {}, opts = {}) {
   // Object.prototype, so an executor returning "toString" / "constructor" /
   // "__proto__" would resolve to a function or {} — sailing past both the
   // `undefined` and the `null` branch below and emitting a ruling whose verdict
-  // is not one of the ten names. That is the vocabulary-integrity guarantee
-  // failing open in the exact guard written to hold it closed.
+  // is not one of the ten names.
   const key = typeof result?.verdict === "string" ? result.verdict : null;
   const mapped = key !== null && Object.hasOwn(EXECUTION_MAP, key)
     ? EXECUTION_MAP[key]
@@ -284,11 +276,10 @@ function ruling({ verdict, label, reasons = [], rejections = [], fact = null, le
     fact,
     level,
     rerun,
-    // THE PROMOTION (D50). Delegated, never re-derived: a second copy of this
-    // predicate here is the hand-copied-authority defect class this epic exists
-    // to stop. `admitsAbsenceClaim` answers false for a null rerun on its own,
-    // so the no-execute, demoted and empty-rerun branches get an honest false
-    // from the same call rather than from a branch-local guess.
+    // THE PROMOTION (D50). Delegated, never re-derived, so there is one copy of
+    // the predicate. `admitsAbsenceClaim` answers false for a null rerun on its
+    // own, so the no-execute, demoted and empty-rerun branches get an honest
+    // false from the same call rather than from a branch-local guess.
     admits_absence: admitsAbsenceClaim(rerun),
     note,
     conflict: null,
@@ -311,14 +302,12 @@ export function renderLabel(verdict, reasons = []) {
 // THOSE FIELDS: `subject` and `quantity` have zero occurrences in the workflow's
 // SURVEY_SCHEMA, VERIFY_SCHEMA and FACT_ITEMS, so nothing upstream can produce a
 // pair for this function to collide. It ships unit-tested against hand-built
-// fixtures and MUST NOT be described as running in production. Claiming
-// otherwise would itself be the level-skip this epic exists to stop.
+// fixtures and MUST NOT be described as running in production.
 //
-// The measurement behind that decision, on the real 1,902-entry corpus: 0.05%
-// collision at exact-claim grain, 2.4% at full path:line — and all 37 colliding
-// groups were CORROBORATION between compatible facts, not rival values.
-// Coarsening the key to basename raises it to 61% only by conflating exactly
-// what a real subject field must separate.
+// On the frozen corpus, collisions at exact-claim and path:line grain were rare
+// and were CORROBORATION between compatible facts, not rival values. Coarsening
+// the key to basename raises the rate only by conflating exactly what a real
+// subject field must separate.
 //
 // Two rules, both deliberate:
 //   - BOTH facts are kept. Never resolved by write order — "last write wins" is

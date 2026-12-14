@@ -10,154 +10,101 @@
 //
 // ── WHY THIS IS NOT A PATH SCREEN (charter D73) ──────────────────────────────
 //
-// A FIXED PAST READING, NOT A LIVE COUNT. Every figure in this section was
-// measured over the store as it stood at 60ef35bd06 (2026-07-21): 62 rows. The
-// ledger is an append-only shared write target that grows without touching this
-// file, so the snapshot is named once here and every count below is read
-// against it — restating any of them with today's total would just reset the
-// same clock (charter D23/D37/D52, and D102's ruling on live denominators).
+// PATH SHAPE DOES NOT PREDICT PORTABILITY; REF IDENTITY DOES. Measured once
+// over the store at 60ef35bd06 (2026-07-21):
 //
-// At 60ef35bd06 (2026-07-21), 46 of those 62 stored rows (74.2%) hard-coded an
-// absolute checkout path, and the obvious fix — refuse absolute paths at mint
-// time — INVERTED its own signal. Classifying the same 62 rows by WHICH REF THE
-// COMMAND ACTUALLY READS gave the opposite of the path-shape picture:
-//
-//   `cd /Volumes/… && git show origin/main:internal/cli/tasks_next_cmd.go | wc -l`
-//        → 314 lines in the primary checkout, in a linked worktree, and in a
+//   `cd /Volumes/… && git show origin/main:<file> | wc -l`
+//        → the same answer in the primary checkout, a linked worktree and a
 //          fresh /tmp worktree. refs/remotes/* lives only in the shared .git and
-//          is absent from .git/worktrees/<name>/. The `cd` is INERT.
+//          is absent from .git/worktrees/<name>/, so the `cd` is INERT.
 //   `git ls-tree HEAD --name-only tooling/grip/ledger/`
-//        → 1 file in the primary, 4 in a fresh worktree. No absolute path in it.
-//   `grep -c needs_worktree <relative path>`
-//        → 5 vs 6. No absolute path in it either.
+//        → different answers in the primary and a fresh worktree, with no
+//          absolute path in it.
 //
-// A path-shape screen would REFUSE the 44 rows that answer identically from any
-// worktree and ADMIT the 9 whose answer is decided by cwd. PATH SHAPE DOES NOT
-// PREDICT PORTABILITY; REF IDENTITY DOES. So a `cd <path> &&` prefix — and its
-// twin `git -C <path>` — never decides the class here. It is stripped, recorded
-// as `cd_prefix`, and the REST is classified.
+// A path-shape screen would refuse the rows that answer identically from any
+// worktree and admit the ones decided by cwd. So a `cd <path> &&` prefix (and
+// its twin `git -C <path>`) never decides the class here: it is stripped,
+// recorded as `cd_prefix`, and the REST is classified.
 //
 // ── THE FIVE CLASSES, MOST PORTABLE FIRST (D73) ──────────────────────────────
 //
 //   content-addressed    a SHA-pinned read. Resolves identically in any clone on
-//                        any box that has the object. THE MIRROR INVERSION a
-//                        3-way split gets backwards: a naive grammar with no SHA
-//                        rule drops every SHA-pinned read into its else branch
-//                        and labels the single most portable form "answers about
-//                        YOUR tree".
+//                        any box that has the object; a grammar with no SHA rule
+//                        would drop the most portable form into its else branch.
 //   shared-ref           origin/…, upstream/…, refs/remotes/…. Shared among
 //                        WORKTREES of one .git — NOT across clones (D75, below).
 //   per-worktree         HEAD, a bare local read, and the index-bound family
 //                        ls-files / status / diff. The index lives at
-//                        .git/worktrees/<name>/index. Proven divergent inside one
-//                        tree: `git ls-files tooling/grip/ledger/` returns 2 where
-//                        `git ls-tree HEAD --name-only tooling/grip/ledger/`
-//                        returns 1. ls-files landing in the right bucket via an
-//                        else branch is right by accident, so it gets its own rule.
+//                        .git/worktrees/<name>/index, so ls-files gets its own
+//                        rule rather than landing here by accident.
 //   cwd-bound            a bare filesystem read on a RELATIVE path. The answer is
 //                        decided by the process's cwd.
 //   foreign-tree-pinned  an ABSOLUTE path into a named checkout, or a read over
 //                        ssh to a named box. Answers about THAT tree from
-//                        anywhere — which is why the 2 rows pinning the EPHEMERAL
-//                        .claude/worktrees/spill-janitor-wt/ are WORSE than the 44
-//                        pinning the primary checkout, not better.
+//                        anywhere, which is worse, not better, when the tree is
+//                        an ephemeral worktree.
 //
 // ── portable_scope NEVER SAYS "anywhere" FOR shared-ref (D75) ────────────────
 //
 // A clone's refs/remotes/origin/* mirrors the SOURCE's refs/heads/*, never the
 // source's own refs/remotes/*, so a clone silently inherits the source's
-// staleness. Measured: source refs/heads/main a96aacce6, source
-// refs/remotes/origin/main 515f14fdd, clone refs/remotes/origin/main a96aacce6 —
-// 41 commits apart, 69 files differing. The same shared-ref recipe then answers
-// `level.mjs` = 339 lines in the clone and 615 in the primary, BOTH exit 0.
-// `--depth 1` changes nothing; a single-ref CI checkout has no origin/main at
-// all and exits 128. Every CI checkout is a clone. So shared-ref's honest scope
-// is "any worktree of this clone" and the phrase is a constant in this module.
+// staleness, and one shared-ref recipe can answer differently in a clone and in
+// the primary with both exiting 0. A single-ref CI checkout has no origin/main
+// at all. So shared-ref's honest scope is "any worktree of this clone", a
+// constant in this module.
 //
-// ── exit_masked IS A FIRST-CLASS OUTPUT, AND D76's MECHANISM IS CORRECTED ────
+// ── exit_masked IS A FIRST-CLASS OUTPUT (D76) ────────────────────────────────
 //
-// D76 ruled that, at 60ef35bd06 (2026-07-21), 49 of the 62 stored rows masked
-// their failure, and described them as "rows ending in `| wc -l` or `| grep
-// -c`". The COUNT reproduced exactly against that snapshot.
-// The MECHANISM does not, and the correction is the same shape as D73's own:
+// A tree read piped into a filter loses the read's failure. With
+// `git show origin/main:nope.txt 2>/dev/null | …`:
 //
-//   22 rows end in `| wc -l`   → git exits 128, pipeline prints "0", EXITS 0.
-//   22 rows end in `| grep -c` → git exits 128, pipeline prints "0", exits 1.
-//    5 rows end in `| grep -n` → git exits 128, pipeline prints nothing, exits 1.
-//   ── 49 rows pipe a tree read into a filter. 44 end in a counter, not 49.
+//   | wc -l    → prints "0" and EXITS 0: masks the status AND the value.
+//   | grep -c  → prints "0", exits 1: masks the VALUE (grep's rc 1 survives).
+//   | grep -n  → prints nothing, exits 1: an infrastructure failure becomes an
+//               ABSENCE byte-identical to a real no-match.
 //
-// Measured, not argued (`git show origin/main:nope.txt 2>/dev/null | …`): wc -l
-// masks BOTH the status and the value; grep -c masks the VALUE only (its own
-// rc 1 survives) yet still prints a plausible "0"; grep -n masks neither the
-// status nor a quantity, but turns an infrastructure failure into an ABSENCE
-// that is byte-identical to a legitimate no-match. All three are indistinguishable
-// from a real negative answer at the reading end, which is what `exit_masked`
-// means here — so the boolean covers all 49 and `exit_mask_rule` carries the
-// severity D76's single bit hides. `set -o pipefail` anywhere in the command
-// clears the flag; at 60ef35bd06 (2026-07-21), 0 of the 62 rows carried it.
+// All three are indistinguishable from a real negative answer at the reading
+// end, so `exit_masked` covers all three and `exit_mask_rule` carries the
+// severity. `set -o pipefail` anywhere in the command clears the flag.
 //
 // ── WHAT THIS MODULE DELIBERATELY IS NOT (D74) ───────────────────────────────
 //
-// It is READ-TIME. It is not a stored field: RECIPE_FIELDS is frozen to six keys
-// and admitRecipe REJECTS unknown ones, so `binding_class` on a row returns
+// It is READ-TIME. It is not a stored field: RECIPE_FIELDS is frozen and
+// admitRecipe REJECTS unknown keys, so `binding_class` on a row returns
 // UNKNOWN-FIELD. It is not a screen on the write seam: a refusal there is
-// all-or-nothing (one refused row in a batch of four writes ZERO files), which is
-// the worst possible home for a discriminator still under debate. It grandfathers
-// the 46 rows by LABELLING them, never by editing history — the store is
-// structurally immutable (wx/O_EXCL, no update verb, no supersede).
+// all-or-nothing, the worst home for a discriminator still under debate. It
+// grandfathers old rows by LABELLING them, never by editing history: the store
+// is immutable.
 //
 // ── KNOWN BOUNDS, STATED RATHER THAN HIDDEN ─────────────────────────────────
 //
 //  1. NOT EVERY COMMAND READS A TREE. `curl`, `bp`, `psql` read a running system
 //     or a network service; D73's five classes have no slot for that. Those take
 //     the cwd-bound FLOOR under the named rule NETWORK-READ-NO-TREE, and the
-//     reason says so in words. Read the rule, not the class. Filed as
-//     tgw6-binding-non-tree-class.
+//     reason says so in words. Read the rule, not the class.
 //  2. ANYTHING WRITTEN INSIDE QUOTES IS INVISIBLE — refs and path operands
 //     alike. Token scanning runs over a quote-masked copy, so
-//     `git show 'origin/main:x'` reads as bare-git-local and
-//     `find "/Users/pelle/Library/…"` reads as a relative find. That is the
-//     correct trade on the corpus measured at 60ef35bd06 (2026-07-21), not a
-//     guess: 0 of 62 stored rows and 0 of the 104 git-bearing proofs quoted a
-//     ref, and 0 of 62 stored rows quoted an absolute path in that snapshot.
-//     14 of the 652 proofs did quote an absolute path, and in most of those it
-//     is a grep PATTERN or the body of a `python3 -c` program,
-//     where masking is the RIGHT answer — unmasked, `git worktree list | grep
-//     '/Volumes/SATECHI/github/barkpark'` would be read as a foreign-tree pin.
-//     The residual loss is the handful of genuinely quoted operands.
+//     `git show 'origin/main:x'` reads as bare-git-local. On the corpus measured
+//     at 60ef35bd06 (2026-07-21) no stored row quoted a ref or an absolute path,
+//     and the proofs that quote an absolute path mostly quote a grep PATTERN or
+//     a `python3 -c` program, where masking is the right answer.
 //  3. THE CLASS OF A COMPOUND IS ITS FLOOR. `a && b` is only as portable as its
 //     least portable read, and `reason` names how many statements were folded.
 //
 // ── THE PUBLISHED ELSE-SHARE FIGURE, AND WHAT DEFENDS IT (D102) ─────────────
 //
-// The epic publishes one number about this module: it answers from an ELSE
-// branch 4.8% of the time where a naive 3-way rule answers from one 89.0% of
-// the time. Re-derived over fixtures/evidence-corpus.json, blob
-// f0d6b6cbdb50490889e4489ef782eaca7737e86c:
+// The epic publishes one number about this module: over
+// fixtures/evidence-corpus.json (blob f0d6b6cbdb50490889e4489ef782eaca7737e86c)
+// it answers from an ELSE branch 31 of 652 times (4.8%), where a naive 3-way
+// rule does 580 of 652 times (89.0%). binding.test.mjs recomputes both on every
+// run and prints them with THIS FILE'S blob sha beside them; a figure copied
+// out of here without that sha is not a measurement.
 //
-//   31 of 652 = 4.8%   this grammar, else-branch arrivals
-//   580 of 652 = 89.0% the naive 3-way rule the tests run beside it
-//
-// THE FIGURE IS NEVER QUOTED BARE. binding.test.mjs recomputes both on every run
-// and prints them with THIS FILE'S blob sha beside them, so the pairing of a
-// number with the classifier that produced it is a live output rather than a
-// comment someone forgot to update. A figure copied out of here without that sha
-// is a present-tense claim about whatever the classifier is today.
-//
-// WHAT DEFENDS IT — because the 4.8% was, until this file grew `else_branch`,
-// a number no test could fail on. The guard was `assert.ok(defaultShare < 0.2)`
-// over a count derived from the rule REGISTRY, and pointing an else arm at an
-// already-registered rule marked `is_default: false` collapsed it 31 → 2 and
-// "improved" the published figure to 0.3% without classifying one command
-// differently. Two things changed:
-//
-//   * the count is stamped by the ARM (elseBranchVerdict is the only constructor
-//     that sets `else_branch`), so it cannot be moved by editing a string; and
-//   * it is bounded from BOTH sides at the measured value, because every way of
-//     gaming this figure moves it DOWN and a ceiling alone waves that through.
-//
-// So a genuine improvement here is a DELIBERATE edit: lower the floor, name the
-// rule that earned it, and re-derive this paragraph at the new sha.
+// The count is stamped by the ARM (elseBranchVerdict is the only constructor
+// that sets `else_branch`), so renaming a rule cannot move it, and the suite
+// bounds it from BOTH sides, because every way of gaming it moves it DOWN. A
+// genuine improvement is a deliberate edit: lower the floor, name the rule that
+// earned it, and re-derive this paragraph at the new sha.
 
 import { looksLikeProse } from "./level.mjs";
 
@@ -191,10 +138,9 @@ function rankOf(bindingClass) {
 // --- the rule registry -------------------------------------------------------
 //
 // EVERY verdict names the rule that fired, and the else branches are named
-// DEFAULT-* so a reviewer can separate "right by rule" from "right by accident".
-// That separation is not decoration: on the 652-proof corpus a trivial
-// always-cwd-bound classifier scores 12.7% error, so an accuracy number with no
-// rule attribution proves nothing about the grammar.
+// DEFAULT-* so a reviewer can separate "right by rule" from "right by
+// accident": an accuracy number with no rule attribution proves nothing about
+// the grammar.
 export const BINDING_RULES = Object.freeze([
   { rule: "NO-COMMAND", class: null, is_default: false, what: "empty, non-string, or prose — no command to classify" },
   { rule: "SHA-PIN-REVISION", class: "content-addressed", is_default: false, what: "a git read pinned to an abbreviated or full object id" },
@@ -305,7 +251,7 @@ function tokens(text) {
 
 // The real head program: leading `VAR=value`, `time`, `sudo`, `env` and an
 // opening paren are wrappers, not the reader. `CC=/usr/bin/clang go test …`
-// appears 43 times in the corpus and its head is `go`, not `CC=/usr/bin/clang`.
+// has the head `go`.
 const WRAPPER_HEADS = new Set([
   "time", "sudo", "env", "nohup", "exec", "command", "\\",
   // shell-syntax scaffolding around the real read: `for f in …; do git show …;
@@ -314,9 +260,8 @@ const WRAPPER_HEADS = new Set([
 ]);
 
 // Heads that produce no answer about any tree. They are DROPPED, not defaulted:
-// letting `&& echo YES` contribute a DEFAULT-CWD-BOUND verdict demoted 51
-// corpus proofs — including `git merge-base --is-ancestor <sha> origin/main &&
-// echo YES` — from a real ref verdict to the else branch.
+// otherwise `git merge-base --is-ancestor <sha> origin/main && echo YES` would
+// be demoted from a real ref verdict to the else branch.
 const NON_READ_HEADS = new Set([
   "echo", "printf", "export", "set", "unset", "true", "false", "exit", "return",
   "kill", "pkill", "sleep", "wait", "mkdir", "rm", "mv", "touch", "ln", "chmod",
@@ -473,13 +418,11 @@ function isCdStatement(text) {
   return /^[\s(]*cd\s+\S/.test(text);
 }
 
-// The target is the REST of the cd statement, not its first whitespace token:
-// the statement has already been split on `&&`/`;`, so everything after `cd` is
-// the destination — and the destination is routinely quoted or a command
-// substitution. `cd "$(git rev-parse --show-toplevel)"` (this epic's own gate
-// line) tokenises to the garbage fragment `"$(git`, which then renders verbatim
-// inside `reason`. Outer matching quotes are stripped; the substitution is kept
-// whole, because "the tree this resolved to" is exactly what a reader needs.
+// The target is the REST of the cd statement (already split on `&&`/`;`), not
+// its first token, because the destination is routinely quoted or a command
+// substitution: `cd "$(git rev-parse --show-toplevel)"` must not render as the
+// fragment `"$(git`. Outer matching quotes are stripped; a substitution is kept
+// whole.
 function cdTarget(text) {
   const rest = text.replace(/^[\s(]*cd\s+/, "").trim();
   if (rest === "") return null;
@@ -820,14 +763,9 @@ export function classifyBinding(rerun) {
   // The floor: a compound is only as portable as its least portable read.
   //
   // But an ELSE branch never DECIDES a compound in which some other statement
-  // matched a rule. A default verdict is a floor, and a floor that outranks a
-  // fired rule is not caution, it is a wrong answer wearing caution's uniform:
-  // letting one in demoted `git merge-base --is-ancestor <sha> origin/main &&
-  // echo YES` to cwd-bound on 51 of the 652 corpus proofs.
-  // Keyed on the ARM, not on the rule NAME. Reading `isDefaultRule(rule)` here
-  // agreed with the arms on every input, but it agreed by CONVENTION: rename an
-  // else arm's rule to one the registry marks `is_default: false` and the floor
-  // rule silently starts letting else verdicts outrank rules that fired.
+  // matched a rule: a floor that outranks a fired rule is a wrong answer, not
+  // caution. Keyed on the ARM (`else_branch`), not on the rule NAME, so renaming
+  // an else arm's rule cannot change it.
   const fired = verdicts.filter((verdict) => !verdict.else_branch);
   const weighed = fired.length > 0 ? fired : verdicts;
   const dropped = verdicts.length - weighed.length;

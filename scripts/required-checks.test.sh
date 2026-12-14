@@ -1970,9 +1970,19 @@ else
 fi
 FOUT="$(floor "$TMP/floor-grow.json" --acknowledge-growth)" && FRC=0 || FRC=$?
 if [ "$FRC" -eq 0 ]; then
-  ok "…and --acknowledge-growth is the ONLY way past it"
+  ok "…and --acknowledge-growth clears it (the only OTHER way is a per-PR, per-name allow row — proven by the --selftest below)"
 else
   bad "--acknowledge-growth did not clear the growth exit (exit $FRC)"
+fi
+
+# (d2) the allow rows (.github/required-checks-growth.allow) are NARROW: one PR,
+#      one name per row, and an unlisted name still reds. The floor carries the
+#      arms itself, mutation proof included; this runs them on every spec-gate run.
+FOUT="$(env -u GITHUB_REF bash "$FLOOR" --selftest 2>&1)" && FRC=0 || FRC=$?
+if [ "$FRC" -eq 0 ] && grep -q "selftest: all arms passed" <<<"$FOUT"; then
+  ok "the floor's --selftest passes: $(grep -c '^ok ' <<<"$FOUT") arm(s) — a growth row clears only its own PR's named contexts, and a fourth unlisted name still exits 2"
+else
+  bad "the floor's --selftest failed (exit $FRC): $(grep -m3 '^FAIL' <<<"$FOUT")"
 fi
 
 # (e) an unreadable reference FAILS. This is the clause that keeps the floor
@@ -2471,10 +2481,8 @@ ACK_EX=(--expect-unrendered "Dispatch (changed-path sets)"
         --expect-unrendered "Overflow guard (rendered)"
         --expect-unrendered "Modal CSSOM oracle (rendered)"
         --expect-unrendered "Destroy-vs-primary adjacency (rendered)"
-        --expect-unrendered "Go gate"
         --expect-unrendered "go vet + test"
         --expect-unrendered "Dispatch (Go paths)"
-        --expect-unrendered "Compose smoke"
         --expect-unrendered "Smoke arms (census, green boot, refusal boot — one image build)"
         --expect-unrendered "Dispatch (required-checks inputs)"
         --expect-unrendered "Every workflow job has runs-on+steps or uses"
@@ -2484,7 +2492,6 @@ ACK_EX=(--expect-unrendered "Dispatch (changed-path sets)"
         --expect-unrendered "Renew every open PR's claim (20-min sweep)"
         --expect-unrendered "Report main-push failure to a human"
         --expect-unrendered "gofmt -l (advisory)"
-        --expect-unrendered "Boundary gate"
         --expect-unrendered "Dispatch (shell-harness paths)"
         --expect-unrendered ".claude/workflows engines load on a machine that is not this one"
         --expect-unrendered "Seal reading (advisory)"
@@ -2605,14 +2612,14 @@ ACK_EX=(--expect-unrendered "Dispatch (changed-path sets)"
         # ── 2026-09-11 (task-140f66187298e9fe): the three ci.yml names
         # a333e4b58 (#17668) created — the aggregator `web-gate` and its
         # `changes` / `path-escape` leaves — plus shell-harnesses.yml's
-        # `place-directory-install` (#17665). All four postdate the frozen
+        # `place-directory-install` (#17665). All postdate the frozen
         # pair (2026-07-31), so this window can never render them; the ci.yml
-        # three additionally render on a main head ONLY when the diff touches
+        # names additionally render on a main head ONLY when the diff touches
         # a web path (#17668 kept the `push:` arm's paths filter on purpose),
         # so exactly ONE of the 43 main heads after a333e4b58 carries them.
         # DERIVED, not remembered: scripts/required-checks-ack-derive.sh named
-        # exactly these four as MISSING ACK_EX before they were typed here.
-        --expect-unrendered "Web gate"
+        # them as MISSING ACK_EX before they were typed here. `Web gate` itself
+        # moved to ACK_REQUIRED in gh-36530, with `Go gate` and `Compose smoke`.
         --expect-unrendered "Dispatch (web paths)"
         --expect-unrendered "Web path-escape ratchet"
         --expect-unrendered "place-directory install.sh read-back claims"
@@ -2782,6 +2789,9 @@ ACK_EX=(--expect-unrendered "Dispatch (changed-path sets)"
         # Both Barkdown parity upstreams postdate the frozen registration samples.
         --expect-unrendered "Barkdown parity rows"
         --expect-unrendered "Dispatch (Barkdown parity paths)"
+        # Both Boundary gate upstreams postdate the frozen registration samples.
+        --expect-unrendered "Boundary analysis"
+        --expect-unrendered "Dispatch (Boundary paths)"
         # ── 2026-09-23 (task-a0abaae6f64c0a9c): absent-context-census.yml. The
         # census job's name had no row although it renders on main commits (never
         # on a PR head — no pull_request trigger); the workflow_run leg added in
@@ -2883,20 +2893,53 @@ ACK_EX=(--expect-unrendered "Dispatch (changed-path sets)"
         # them LOST. The rows stay (a name leaves the ledger only once no
         # sampled head can render it); these two lines acknowledge them.
         --expect-unrendered "PR task gate self-test"
-        # ── 2026-12-10 (#36347): supersede-sweep.yml's job `Cancel superseded PR runs`
-        # runs only on pull_request synchronize, so no settled main head renders it.
-        # DERIVED, not remembered: the ACK_EX gap report named exactly this one.
-        --expect-unrendered "Cancel superseded PR runs"
-        --expect-unrendered "Re-land advisory (already-landed overlap)")
+        # `Cancel superseded PR runs` needs no line here since gh-36530: it sits in
+        # the generator's S7 list, so the frozen pair re-derives its row.
+        # DERIVED, not remembered: required-checks-ack-derive.sh named it EXTRA.
+        --expect-unrendered "Re-land advisory (already-landed overlap)"
+        # PR F (the advisory fold, lane-gates.yml): three jobs that did not
+        # exist at either frozen head, so the pair can never render them.
+        --expect-unrendered "Dispatch (lane-gate paths)"
+        --expect-unrendered "Doc: newer doc commit on main?"
+        --expect-unrendered "Fold coverage proof (lane-gates)"
+        # PR S (elixir.yml): the deferred ratchet twin runs only when
+        # ELIXIR_WAITS_FOR_RATCHET is 'false', so no frozen head renders it.
+        --expect-unrendered "Elixir path-escape ratchet (beside the shards)"
+        # served-catalog drift gate (scaffy-catalog-drift.yml): its pull_request
+        # arm is paths-filtered to scaffy/ and internal/scaffy/, which neither
+        # frozen head touches, so the pair never renders it.
+        --expect-unrendered "served-catalog drift gate"
+        # ── 2026-12-12 (PENDING-spec-shell-harness): #36774 batched shell-harnesses.yml.
+        # Its batch names, the one-job batch and the two skipped-shape names of
+        # `harness`/`harness-batch` landed after the frozen pair, so the pair
+        # cannot render any of them; their rows are hand-added with this ack.
+        --expect-unrendered "shell-harness batch 1 of 6"
+        --expect-unrendered "shell-harness batch 2 of 6"
+        --expect-unrendered "shell-harness batch 3 of 6"
+        --expect-unrendered "shell-harness batch 4 of 6"
+        --expect-unrendered "shell-harness batch 5 of 6"
+        --expect-unrendered "shell-harness batch 6 of 6"
+        --expect-unrendered "shell-harness selected legs"
+        --expect-unrendered "matrix.leg.name"
+        --expect-unrendered "matrix.batch.name")
+# gh-36530: Go gate, Web gate and Compose smoke are required now. None of the
+# three existed when the frozen pair (2026-07-31) was sampled. Boundary gate is
+# required too; architecture.yml was paths-filtered and neither frozen head
+# rendered it.
 ACK_REQUIRED=(--expect-unrendered "Barkdown parity gate"
+              --expect-unrendered "Boundary gate"
+              --expect-unrendered "Compose smoke"
               --expect-unrendered "Elixir gate"
-              --expect-unrendered "PR references an active task")
+              --expect-unrendered "Go gate"
+              --expect-unrendered "PR references an active task"
+              --expect-unrendered "Web gate")
 ACK=("${ACK_REQUIRED[@]}" "${ACK_EX[@]}")
 
 section "14. S1 LOSS — a committed name the sample did not render is refused BY NAME, before the merge can hide it"
 
 if jq -e '[.protection.required_status_checks.checks[].context]
-          | index("Barkdown parity gate") and index("Elixir gate") and index("PR references an active task")' "$SPEC" >/dev/null; then
+          | index("Barkdown parity gate") and index("Boundary gate") and index("Compose smoke") and index("Elixir gate")
+            and index("Go gate") and index("PR references an active task") and index("Web gate")' "$SPEC" >/dev/null; then
   ok "the fixture premise holds: the committed spec requires the names the fixture pair fails to render"
 else
   bad "the committed spec no longer requires all the fixture names"
@@ -2906,9 +2949,13 @@ L14_OUT="$(bash "$GEN" "${FIXARGS[@]}" 2>&1)" && L14_RC=0 || L14_RC=$?
 if [ "$L14_RC" -eq 1 ] \
    && grep -q "^S1 LOSS" <<<"$L14_OUT" \
    && grep -q "LOST  Barkdown parity gate" <<<"$L14_OUT" \
+   && grep -q "LOST  Boundary gate" <<<"$L14_OUT" \
+   && grep -q "LOST  Compose smoke" <<<"$L14_OUT" \
    && grep -q "LOST  Elixir gate" <<<"$L14_OUT" \
-   && grep -q "LOST  PR references an active task" <<<"$L14_OUT"; then
-  ok "the unacknowledged run REFUSES (exit 1) and names all three lost contexts"
+   && grep -q "LOST  Go gate" <<<"$L14_OUT" \
+   && grep -q "LOST  PR references an active task" <<<"$L14_OUT" \
+   && grep -q "LOST  Web gate" <<<"$L14_OUT"; then
+  ok "the unacknowledged run REFUSES (exit 1) and names all seven lost contexts"
 else
   bad "the loss was not refused (exit $L14_RC): $(grep -E 'LOST|S1 LOSS' <<<"$L14_OUT" | head -3)"
 fi
@@ -2922,9 +2969,9 @@ fi
 
 emit_spec "$TMP/ack-spec.json" bash "$GEN" "${FIXARGS[@]}" "${ACK[@]}" --out "$TMP/ack-spec.json" || true
 if jq -e '[.protection.required_status_checks.checks[].context]
-          == ["Barkdown parity gate","Cloud gate","Console gate","Elixir gate","PR references an active task"]' \
+          == ["Barkdown parity gate","Boundary gate","Cloud gate","Compose smoke","Console gate","Elixir gate","Go gate","PR references an active task","Web gate"]' \
      "$TMP/ack-spec.json" >/dev/null 2>&1; then
-  ok "…and per-NAME acknowledgement lets it through, emitting exactly the five contexts"
+  ok "…and per-NAME acknowledgement lets it through, emitting exactly the nine contexts"
 else
   fail_emit "$(why_emit "the acknowledged emit is $(jq -c '[.protection.required_status_checks.checks[].context]' "$TMP/ack-spec.json" 2>&1)")"
 fi
@@ -2956,10 +3003,11 @@ emit_spec "$TMP/overwrite-spec.json" \
   bash "$GEN" --workflows "$REPO_ROOT/.github/workflows" --fixture-dir "$FIXP" --no-merge \
   --sha e34031104 --sha f69cfb1f6 --out "$TMP/overwrite-spec.json" || true
 if jq -e '[.protection.required_status_checks.checks[].context]
-          | (index("Barkdown parity gate") | not) and (index("Elixir gate") | not)
-            and (index("PR references an active task") | not)' \
+          | (index("Barkdown parity gate") | not) and (index("Boundary gate") | not) and (index("Elixir gate") | not)
+            and (index("PR references an active task") | not) and (index("Go gate") | not)
+            and (index("Web gate") | not) and (index("Compose smoke") | not)' \
      "$TMP/overwrite-spec.json" >/dev/null 2>&1; then
-  ok "the OVERWRITE path drops the three committed names that the merge carries"
+  ok "the OVERWRITE path drops the seven committed names that the merge carries"
 else
   fail_emit "$(why_emit "the overwrite specimen did not drop the committed names: $(jq -c '[.protection.required_status_checks.checks[].context]' "$TMP/overwrite-spec.json" 2>&1)")"
 fi
@@ -5692,7 +5740,7 @@ fi
 # CLAUSE 11 — the doc-gates roster's own arithmetic. The page claimed 17 while
 # the workflow declared 19; the two the table omitted were
 # `Never-cancel-main concurrency ratchet` and `Nil-polarity fail-closed gate`.
-RC20_DG_YML="$REPO_ROOT/.github/workflows/doc-gates.yml"
+RC20_DG_YML="$REPO_ROOT/.github/workflows/lane-gates.yml"  # Doc's host since the fold (PR F)
 # The label token is a UNION, and both arms are load-bearing. cgsiw-s1 renamed
 # all 21 of these step names from `(blocking)` to `(fails this job)`, because
 # doc-gates publishes ONE context and that context is not required — the steps
@@ -5714,7 +5762,14 @@ RC20_DG_YML="$REPO_ROOT/.github/workflows/doc-gates.yml"
 # under `set -e` that KILLED this suite mid-section-20 with no summary and no
 # message when the rename landed. A guard that dies is strictly worse than one
 # that reds — the `-gt 0` test below is the decision, and it still reds on zero.
-RC20_DG_REAL="$({ grep -cE '^[[:space:]]*- name: .*(\(blocking\)|\(fails this job\))' "$RC20_DG_YML" || true; } | tr -d ' ')"
+#
+# JOB-SCOPED SINCE THE FOLD. The host is lane-gates.yml, which also carries the
+# weekly pipefail scan (job `scan`), whose five steps are labelled
+# `(fails this job)` too and are not on this roster. A whole-file count read 36
+# against the page's correct 31 — so the count reads the `doc-gates:` job alone,
+# the same window rc20_dg_yml_steps below names its steps from.
+RC20_DG_REAL="$(awk '/^  doc-gates:[[:space:]]*$/ { j = 1; next } j && /^  [A-Za-z0-9_-]+:[[:space:]]*$/ { j = 0 } j' "$RC20_DG_YML" \
+  | { grep -cE '^[[:space:]]*- name: .*(\(blocking\)|\(fails this job\))' || true; } | tr -d ' ')"
 rc20_roster_claim() { grep -oE '\*\*[0-9]+ steps labelled' "$1" | head -1 | grep -oE '[0-9]+' || true; }
 rc20_roster_rows() {
   awk '/^\|[[:space:]]*#[[:space:]]*\|[[:space:]]*Step[[:space:]]*\|/ { t = 1; next }
@@ -5739,8 +5794,11 @@ RC20_DG_ROWS="$(rc20_roster_rows "$MERGE_GATES_DOC")"
 # declared step when the row's alphanumerics-only key is a SUBSEQUENCE of the
 # step's. That is loose enough to survive the page's shortenings and tight
 # enough that a step no row mentions has nothing to match against.
-rc20_dg_yml_steps() { # <doc-gates.yml> -> declared step names, workflow order
-  sed -nE 's/^[[:space:]]*- name:[[:space:]]*(.*)[[:space:]]\((blocking|fails this job)\)[[:space:]]*$/\1/p' "$1"
+rc20_dg_yml_steps() { # <lane-gates.yml> -> the doc-gates job's declared step names, workflow order
+  # Only the `doc-gates:` job: the host (PR F) also carries the pipefail scan,
+  # whose steps say "(blocking)" too and are not on this page's roster.
+  awk '/^  doc-gates:[[:space:]]*$/ { j = 1; next } j && /^  [A-Za-z0-9_-]+:[[:space:]]*$/ { j = 0 } j' "$1" \
+    | sed -nE 's/^[[:space:]]*- name:[[:space:]]*(.*)[[:space:]]\((blocking|fails this job)\)[[:space:]]*$/\1/p'
 }
 rc20_dg_doc_steps() { # <merge-gates.md> -> the roster table's Step column, table order
   awk -F'|' '/^\|[[:space:]]*#[[:space:]]*\|[[:space:]]*Step[[:space:]]*\|/ { t = 1; next }
@@ -5778,7 +5836,7 @@ rc20_dg_unreconciled() {
 if [ "$RC20_DG_REAL" -gt 0 ] && [ "$RC20_DG_CLAIM" = "$RC20_DG_REAL" ] && [ "$RC20_DG_ROWS" = "$RC20_DG_REAL" ]; then
   ok "the doc-gates roster counts what the workflow declares: $RC20_DG_REAL \`(blocking)\` steps, $RC20_DG_CLAIM claimed in prose, $RC20_DG_ROWS rows in the table"
 else
-  bad "the doc-gates roster miscounts: doc-gates.yml declares $RC20_DG_REAL \`(blocking)\` steps, the page claims $RC20_DG_CLAIM and tables $RC20_DG_ROWS"
+  bad "the doc-gates roster miscounts: lane-gates.yml's doc-gates job declares $RC20_DG_REAL \`(blocking)\` steps, the page claims $RC20_DG_CLAIM and tables $RC20_DG_ROWS"
   rc20_dg_unreconciled \
     <(rc20_dg_doc_steps "$MERGE_GATES_DOC") \
     <(rc20_dg_yml_steps "$RC20_DG_YML") >&2
@@ -5789,9 +5847,10 @@ fi
 # to name it in the workflow's own words. Fixtures, not the live pair, so this
 # clause says the same thing whether or not main's page is currently in sync.
 RC20_DG_ARM_DIR="$(mktemp -d)"
-RC20_DG_ARM_YML="$RC20_DG_ARM_DIR/doc-gates.yml"
-cp "$RC20_DG_YML" "$RC20_DG_ARM_YML"
-printf '      - name: Planted roster arm step (fails this job)\n' >> "$RC20_DG_ARM_YML"
+RC20_DG_ARM_YML="$RC20_DG_ARM_DIR/lane-gates.yml"
+# Planted as the doc-gates job's first step (the host has jobs after it).
+awk '{ print } /^  doc-gates:[[:space:]]*$/ { j = 1 } j && /^    steps:[[:space:]]*$/ { print "      - name: Planted roster arm step (fails this job)"; j = 0 }' \
+  "$RC20_DG_YML" > "$RC20_DG_ARM_YML"
 RC20_DG_ARM_OUT="$(rc20_dg_unreconciled \
   <(rc20_dg_doc_steps "$MERGE_GATES_DOC") \
   <(rc20_dg_yml_steps "$RC20_DG_ARM_YML") 2>/dev/null || true)"
@@ -5848,9 +5907,9 @@ rm -rf "$RC20_DG_ARM_DIR"
 # CLAUSE 12 — and that arithmetic is able to fail: the canary's 17 is reported
 # against the same derived 19.
 if [ "$(rc20_roster_claim "$RC20_CANARY")" != "$RC20_DG_REAL" ]; then
-  ok "…and the pre-fix \"17 steps labelled \`(blocking)\`\" does NOT match the $RC20_DG_REAL derived from doc-gates.yml — the count is derived by running, not transcribed"
+  ok "…and the pre-fix \"17 steps labelled \`(blocking)\`\" does NOT match the $RC20_DG_REAL derived from lane-gates.yml's doc-gates job — the count is derived by running, not transcribed"
 else
-  bad "the canary's 17 matched the derived count — the derivation is not reading doc-gates.yml"
+  bad "the canary's 17 matched the derived count — the derivation is not reading lane-gates.yml's doc-gates job"
 fi
 
 
@@ -6135,7 +6194,7 @@ EOF
 RC21_EMIT="$(rc21_emitters "$REPO_ROOT/.github/workflows")"
 RC21_EMIT_LIST="$(cut -f2 <<<"$RC21_EMIT" | sort -u | tr '\n' ',' | sed 's/,$//; s/,/, /g')"
 RC21_MISSING_EMITTER=""
-for g in 'Barkdown parity gate' 'Cloud gate' 'Console gate' 'Elixir gate'; do
+for g in 'Barkdown parity gate' 'Boundary gate' 'Cloud gate' 'Compose smoke' 'Console gate' 'Elixir gate' 'Go gate' 'Web gate'; do
   grep -qxF "$g" <<<"$(cut -f2 <<<"$RC21_EMIT")" || RC21_MISSING_EMITTER="$RC21_MISSING_EMITTER $g"
 done
 if [ -n "$RC21_EMIT" ] && [ -z "$RC21_MISSING_EMITTER" ]; then
@@ -6257,7 +6316,14 @@ rc21_prose_report() {
   want="So $(rc21_num_word "$req_emit") of the $(rc21_num_word "$req_total") required contexts"
   grep -qF -- "$want" <<<"$flat" \
     || printf 'PROSE\t%s\tthe page does not carry this derived sentence: %s of %s required contexts emit the notice\n' "$want" "$req_emit" "$req_total"
-  want="a red one of the $(rc21_num_word "$nonreq_emit") cannot block a merge"
+  # With exactly one non-required emitter (gh-36530 left `Security gate` alone)
+  # the phrase is "a red one cannot block a merge"; "a red one of the one" is
+  # not a sentence anyone would write. Any other count keeps the counted form.
+  if [ "$nonreq_emit" -eq 1 ]; then
+    want="a red one cannot block a merge"
+  else
+    want="a red one of the $(rc21_num_word "$nonreq_emit") cannot block a merge"
+  fi
   grep -qF -- "$want" <<<"$flat" \
     || printf 'PROSE\t%s\tthe page does not carry this derived phrase: %s emitters are not required contexts\n' "$want" "$nonreq_emit"
   want="takes the required set $req_total -> $((req_total + 1))"
@@ -6322,7 +6388,7 @@ else
   rc21_prose_report "$REPO_ROOT/.github/workflows" "$SPEC" "$RC21_PROSE_WRAP" | sed 's/^/       /' >&2
 fi
 RC21_PROSE_MUT="$TMP/rc21-prose-reworded.md"
-sed 's/^So four of the five required contexts/So three of the five required contexts/' \
+sed 's/^So eight of the nine required contexts/So seven of the nine required contexts/' \
   "$MERGE_GATES_DOC" > "$RC21_PROSE_MUT"
 RC21_PROSE_MUT_OUT="$(rc21_prose_report "$REPO_ROOT/.github/workflows" "$SPEC" "$RC21_PROSE_MUT")"
 if [ "$(printf '%s\n' "$RC21_PROSE_MUT_OUT" | { grep -c '^PROSE' || true; } | tr -d ' ')" -eq 1 ] \
@@ -6337,7 +6403,7 @@ fi
 # landed, `The fourth` was the last count word beneath the roster that nothing
 # read — the three cardinal phrases above all stayed green through it.
 RC21_ORD_MUT="$TMP/rc21-prose-reordinaled.md"
-sed 's/^The fifth, `PR references an active task`,/The fourth, `PR references an active task`,/' \
+sed 's/^The eighth, `PR references an active task`,/The seventh, `PR references an active task`,/' \
   "$MERGE_GATES_DOC" > "$RC21_ORD_MUT"
 if ! cmp -s "$MERGE_GATES_DOC" "$RC21_ORD_MUT"; then
   ok "…plant confirmed: the ordinal mutation actually edited the scratch page (the arm below is not reading an unmodified copy)"
@@ -7264,8 +7330,13 @@ if [ "$(grep -c '^  "Security gate"$' "$RC24_GEN_ARITY" || true)" = "0" ]; then
 else
   bad "the arity mutation did not apply — the entry survived, so the clause below is vacuous"
 fi
-if grep -q '^ARITY	1	2$' <<<"$(s7_report "$RC24_GEN_ARITY" "$SPEC" genarity)"; then
-  ok "…and the check REDS on the unpaired lists before it compares a single reason"
+# The expected ARITY line is DERIVED from the clean read above, never typed: one
+# name fewer than the generator carries, against the reasons it still carries.
+# A typed `5 6` went stale the day a seventh S7 name landed and redded a correct
+# tree; this pair moves with the arrays and still reds a check that stays silent.
+RC24_ARITY_WANT="$(printf 'ARITY\t%s\t%s' "$((RC24_NAMES - 1))" "$RC24_REASONS")"
+if grep -qxF "$RC24_ARITY_WANT" <<<"$(s7_report "$RC24_GEN_ARITY" "$SPEC" genarity)"; then
+  ok "…and the check REDS on the unpaired lists before it compares a single reason ($(tr '\t' ' ' <<<"$RC24_ARITY_WANT"), derived from the clean read's $RC24_NAMES/$RC24_REASONS)"
 else
   bad "the S7 name and reason arrays can fall out of step without a red — every pairing below the gap would be silently wrong"
 fi

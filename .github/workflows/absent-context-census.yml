@@ -40,7 +40,20 @@
 # launders the WORKFLOW RUN to success — and the run conclusion is what
 # notifications, `gh run list` and the rollup read. This whole file exists
 # because a failure that nobody is paged for is indistinguishable from health.
-# When the census finds something, this run fails.
+#
+# WHAT IS RED HERE, AND WHAT IS A WARNING (2026-12-13)
+#
+# A red main must mean main is broken. The census runs with `--mode main`:
+#   - An absent required context on an open PR head is that PR's problem.
+#     Branch protection already refuses the merge (the required set in
+#     .github/required-checks.json). The census prints a `::warning` naming
+#     the PR, the context and its class, lists them in the step summary, and
+#     files the issue below. The run stays green.
+#   - A stale queued run still fails this run, as before.
+#   - An unread feed (exit 2) or a credential fault (exit 3) still fails this
+#     run. A census that cannot see is never green.
+# One head, strict: `scripts/absent-context-census.sh --sha <head>` (default
+# `--mode pr`) exits 1 on an absence, as the census did before.
 #
 # THE CADENCE
 #
@@ -229,7 +242,7 @@ jobs:
         run: |
           set -uo pipefail
           rc=0
-          bash scripts/absent-context-census.sh || rc=$?
+          bash scripts/absent-context-census.sh --mode main || rc=$?
 
           # One retry, and only for the UNKNOWN verdict. A feed that could not
           # be read is never reported as "found nothing" — but a single 5xx is
@@ -239,12 +252,12 @@ jobs:
             echo "::notice::a feed could not be read; retrying once in 60s before calling it"
             sleep 60
             rc=0
-            bash scripts/absent-context-census.sh || rc=$?
+            bash scripts/absent-context-census.sh --mode main || rc=$?
           fi
 
           case "$rc" in
-            0) echo "every required context renders on every open head, and no run has been queued past the threshold"; exit 0 ;;
-            1) echo "::error::A required context renders NOWHERE on an open head, and/or a run has been queued for longer than the threshold. Neither shows up as a red check anywhere else, which is the whole reason this run fails."; exit 1 ;;
+            0) echo "no red finding: no feed went unread and no run has been queued past the threshold. Any absent required context on an open PR is a ::warning above, not a red on main."; exit 0 ;;
+            1) echo "::error::A run has been queued for longer than the threshold. It shows up as a red check nowhere else, which is the whole reason this run fails."; exit 1 ;;
             2) echo "::error::The census could not read a feed twice in a row. An unread feed is UNKNOWN, and reporting UNKNOWN as health is the failure this workflow exists to abolish."; exit 1 ;;
             3) echo "::error::CONFIGURATION FAULT — this run's credential cannot read the Actions and check-run endpoints. A census with no authority is not a clean census."; exit 1 ;;
             *) echo "::error::absent-context-census.sh exited $rc, which is not a verdict it defines"; exit 1 ;;
@@ -270,12 +283,16 @@ jobs:
       # workflow_dispatch debug run on a topic branch from minting a public
       # issue; the schedule arm only ever runs on the default branch.
       #
+      # A WARNED ABSENCE STILL REACHES A HUMAN. Under `--mode main` an absence
+      # leaves the run green, so `failure()` alone would file nothing for it.
+      # The absence key is the third arm of the guard.
+      #
       # ITS OWN KEY. file-ci-failure-issue.sh dedupes on CI_FAILURE_KEY, so a
       # standing absence appends to ONE issue (and escalates once after
       # ESCALATE_AFTER repeats) instead of opening four a day. The filer exits 1
       # when the alert was NOT delivered, so a failure to file is itself red.
       - name: File the census red to a human
-        if: (failure() || cancelled()) && github.ref == 'refs/heads/main'
+        if: (failure() || cancelled() || steps.census.outputs.absent_key != '') && github.ref == 'refs/heads/main'
         env:
           # The filer reads GITHUB_TOKEN, never GH_TOKEN (crown-reconcile's
           # first production scream died on exactly that slip).

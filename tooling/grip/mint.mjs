@@ -8,67 +8,50 @@
 // TRANSFORMER, never a pass-through: it MINTS subject and quantity out of the
 // rerun command and DROPS claim and evidence.
 //
-// WHY THE COMMAND AND NOT THE PROSE (charter D32, re-measured on this wave's
-// 119 rerun-bearing facts). A subject minted from claim prose gives 119
-// distinct keys for 119 facts — perfectly injective, which means the fold's
-// (subject, quantity) key can never collide, RIVAL-METHOD can never fire, and
-// nothing in the index is ever a LEAD to anything else. A dead index that
-// looks full. The rerun's path token gives 51 distinct keys for the same 119
-// facts: it CLUSTERS, which is the entire point of an index.
+// WHY THE COMMAND AND NOT THE PROSE (charter D32). A subject minted from claim
+// prose gives one distinct key per fact — perfectly injective, which means the
+// fold's (subject, quantity) key can never collide, RIVAL-METHOD can never
+// fire, and nothing in the index is ever a LEAD to anything else. A dead index
+// that looks full. The rerun's path token CLUSTERS, which is the entire point
+// of an index.
 //
-// FOUR MEASURED DEFECTS a literal reading of D32 walks straight into, each
-// with a test in test/mint.test.mjs:
+// THE DEFECTS a literal reading of D32 walks into, each with a test in
+// test/mint.test.mjs (the numbers are referred to below):
 //   1. REPO ROOT. Nearly every rerun opens `cd <repo root> && …`. A naive
-//      "first token containing a slash" mints the repo ROOT for 35 of 119
-//      facts — one garbage key that inflates shared-coverage. Strip repo AND
-//      worktree roots, and when the strip leaves nothing, KEEP SCANNING.
+//      "first token containing a slash" mints the repo ROOT — one garbage key
+//      that inflates shared-coverage. Strip repo AND worktree roots, and when
+//      the strip leaves nothing, KEEP SCANNING.
 //   2. REVSPECS. `origin/main` and `loop-epic/<branch>` are slash-bearing and
 //      are not paths. They mint as false subjects unless excluded by name.
 //   3. TRAILING SLASH. `tooling/grip/` and `tooling/grip` are one subject and
 //      must not become two keys.
 //   4. GREP ANCHORS AND QUOTES. `'^tooling/grip/harvest.mjs'` mints a key that
 //      can never collide with the clean one — a silent index-splitter.
-//
-// FOUR MORE, measured on the frozen 652-proof corpus in wave 5 and fixed here:
-//   5. THE TRAVERSAL GUARD WAS UNTESTED. `t.includes("..")` had no test in
-//      either direction, and defect 6 relaxes exactly that line. An untested
-//      guard is indistinguishable from a deleted one, so it is pinned first.
-//   6. THE GO PACKAGE WILDCARD. `./internal/cli/...` minted NOTHING: stripRoots
-//      leaves `internal/cli/...` and the traversal guard fires on the ELLIPSIS.
-//      Go was the worst family in the corpus at 24.2% path-token yield (8/33),
-//      and 25 of its 33 commands carry the glob. level.mjs already special-cases
-//      this exact idiom as "a Go package wildcard, NOT an elision"; pathToken
-//      never learned it. Stripping a TRAILING `/...` lifts go to 90.9%.
-//   7. TOP-LEVEL DIRECTORIES MINTED NOTHING. `api/`, `js/`, `web/`, `docs/`,
-//      `deploy/`, `scaffy/` are single-segment and extensionless, so they failed
-//      the separatorless check and fell back to `cmd:<head>` — which D45
-//      EXCLUDES from leads. The repo's own subsystem names, precisely the coarse
-//      terms an agent types, could never be subjects. The fix is NOT to accept
-//      bare words (`test`, `install` are verbs, and the mint holds no repo
-//      listing to tell them apart) but to accept the ones that WORE a path
-//      marker: a trailing `/`, a `./` prefix, or a `/...` package glob.
-//   8. THE QUANTITY MINTED THE FLAG, NOT THE PROPERTY. `grep -c 'needs_worktree'`
-//      and `grep -c 'isolation'` both minted `grep:-c`, so the fold announced
-//      that two recipes "re-derive the same quantity" when they answer different
-//      questions — a FABRICATED RIVAL-METHOD. Worse, `git show P | wc -l` and
-//      `git show P | grep -c x` both minted `git:show`, flagging a line count as
-//      a rival of a match count. Over the corpus, 58 keys absorbed 261 rows
-//      (40%). Two facts about a property fix it: it is produced by the LAST
-//      measuring stage of a pipeline (the earlier stages only supply bytes), and
-//      a match count is a count OF a pattern, so the pattern belongs in the key.
-//      NOT a licence to make every quantity unique: a unique quantity kills
-//      RIVAL-METHOD (D32/D33) exactly as a prose-derived subject would, and the
-//      test file carries a CONTROL — `wc -l F` and `cat F | wc -l` are different
-//      methods for one property and MUST still collide.
-//
-// AND ONE MORE, surfaced by the wave-11 regression floor and fixed here:
-//   9. THE `cd` MOVED THE ROOT AND THE SUBJECT DID NOT MOVE WITH IT. Defect 1
-//      strips a checkout root, which is right — but `cd <checkout>/api && mix
-//      test test/x_test.exs` moves the cwd to a SUBDIRECTORY, and the mint went
-//      on reading `test/x_test.exs` as if it were repo-rooted. In a repo-rooted
-//      store that key resolves to nothing: the row indexes a path that does not
-//      exist. See `cdRootOffset` for the one shape this reads and the two it
-//      deliberately refuses.
+//   5. THE TRAVERSAL GUARD. `t.includes("..")` is pinned in both directions,
+//      because defect 6 relaxes exactly that line.
+//   6. THE GO PACKAGE WILDCARD. `./internal/cli/...` would mint NOTHING:
+//      stripRoots leaves `internal/cli/...` and the traversal guard fires on
+//      the ELLIPSIS. A TRAILING `/...` is stripped instead, matching level.mjs's
+//      "a Go package wildcard, NOT an elision".
+//   7. TOP-LEVEL DIRECTORIES. `api/`, `js/`, `web/` are single-segment and
+//      extensionless, so they would fall back to `cmd:<head>` — which D45
+//      EXCLUDES from leads. Bare words are still refused (`test`, `install`
+//      are verbs, and the mint holds no repo listing to tell them apart); only
+//      the ones that WORE a path marker count: a trailing `/`, a `./` prefix,
+//      or a `/...` package glob.
+//   8. THE QUANTITY IS THE PROPERTY, NOT THE FLAG. `grep -c 'needs_worktree'`
+//      and `grep -c 'isolation'` answer different questions, and so do
+//      `git show P | wc -l` and `git show P | grep -c x`; one key for each pair
+//      would FABRICATE a RIVAL-METHOD. A property is produced by the LAST
+//      measuring stage of a pipeline, and a match count is a count OF a
+//      pattern, so the pattern belongs in the key. NOT a licence to make every
+//      quantity unique: that kills RIVAL-METHOD (D32/D33) exactly as a
+//      prose-derived subject would, and the test file carries a CONTROL —
+//      `wc -l F` and `cat F | wc -l` are one property and MUST still collide.
+//   9. THE `cd` THAT MOVES THE ROOT. `cd <checkout>/api && mix test
+//      test/x_test.exs` moves the cwd to a SUBDIRECTORY; read as repo-rooted,
+//      `test/x_test.exs` indexes a path that does not exist. See `cdRootOffset`
+//      for the one shape this reads and the two it deliberately refuses.
 //
 // Nothing in the repo already does this. record.mjs/level.mjs's findRefs and
 // classifyRef need a literal `.ext:digits` suffix and score 0 on bare rerun
@@ -96,11 +79,10 @@ const REF_SEGMENTS = new Set(["origin", "upstream", "refs", "remotes", "HEAD", "
 const PATH_SHAPED = /^[A-Za-z0-9._][A-Za-z0-9._/-]*$/;
 
 // A SEPARATORLESS token needs a real file extension to count as a path, and
-// the check has to be an allowlist rather than "ends in a dot-word". Found by
-// this slice's own test: `grep -c 'Date.now' …` quoted a dotted IDENTIFIER,
-// and a generic /\.[A-Za-z0-9]+$/ minted `Date.now` as a subject — a bare
-// symbol name sitting in the index next to real files. Same family as the four
-// measured defects: the write succeeds and the key is quietly wrong.
+// the check has to be an allowlist rather than "ends in a dot-word": in
+// `grep -c 'Date.now' …` a generic /\.[A-Za-z0-9]+$/ would mint the dotted
+// IDENTIFIER `Date.now` as a subject. The write succeeds and the key is quietly
+// wrong.
 const FILE_EXT = /\.(mjs|cjs|js|jsx|ts|tsx|ex|exs|heex|eex|json|md|ya?ml|toml|sh|bash|zsh|go|rs|py|rb|css|scss|html|sql|txt|lock|env|svg|png|ico)$/i;
 
 // Shell operators between commands.
@@ -179,8 +161,8 @@ export function pathToken(rawToken, { cdOffset = null } = {}) {
   t = stripRoots(t);
   // defect 6 — a Go package wildcard is a DIRECTORY, not a traversal. Stripped
   // AFTER the roots (so `<repo>/internal/cli/...` normalises to the same key)
-  // and BEFORE the `..` guard (which is what was rejecting it). Suffix-only: an
-  // ellipsis anywhere else in the path is still refused below.
+  // and BEFORE the `..` guard. Suffix-only: an ellipsis anywhere else in the
+  // path is still refused below.
   t = t.replace(GO_PKG_SUFFIX, "");
   if (t === "") return null;                                  // defect 1
   if (REF_SEGMENTS.has(t.split("/")[0])) return null;         // defect 2
@@ -190,24 +172,14 @@ export function pathToken(rawToken, { cdOffset = null } = {}) {
   // extension OR when it WORE a directory marker. A bare word carries neither
   // and stays null: the mint has no repo listing and must not guess.
   //
-  // THE PRICE OF THAT, MEASURED RATHER THAN ASSUMED. Enumerating every
-  // single-segment subject this yields over the frozen 652-proof corpus returns
-  // 42, of which exactly six are extensionless and therefore new here: `api`,
-  // `cloud`, `internal` and `lib`, `src`, `sizer`. The first three are the
-  // repo's real top-level names and are exactly the coarse terms defect 7
-  // exists to recover. The last three are RELATIVE names — they reach the mint
-  // from a `cd api && … lib/`-shaped command, so `lib` conflates `api/lib`
-  // with every other `lib/` in the tree.
-  //
-  // That conflation is ACCEPTED, not overlooked, and the reasoning is the same
-  // sentence as above: separating them needs a repo listing, and a mint that
-  // holds one guesses. It is also strictly better than what it replaced — the
-  // alternative was `cmd:<head>`, which is coarser still AND excluded from
-  // leads by D45, i.e. no lead at all. The bound a reader needs is that a
+  // KNOWN PRICE: a RELATIVE name such as `lib` (from a `cd api && … lib/`
+  // command) conflates `api/lib` with every other `lib/` in the tree. That is
+  // ACCEPTED: separating them needs a repo listing, and the alternative,
+  // `cmd:<head>`, is coarser still and excluded from leads by D45. A
   // single-segment subject is a NAME, never a location.
   if (!t.includes("/") && !FILE_EXT.test(t) && !marked) return null;
 
-  // defect 9 (tgw11) — the `cd` that MOVED THE ROOT. See `cdRootOffset`. Three
+  // defect 9 — the `cd` that MOVED THE ROOT. See `cdRootOffset`. Three
   // token shapes are exempt and each for its own reason:
   //   • ABSOLUTE — resolved by the filesystem, already root-anchored above.
   //   • REF-QUALIFIED — in `git show <rev>:<path>`, a `<path>` that does not
@@ -416,7 +388,7 @@ export function quantityPhrase(rerun) {
   return pattern === null ? phrase : `${phrase}:${pattern}`;
 }
 
-// ── binding the recipe to the CALLER's tree (charter D73/D74, slice tgw6) ─────
+// ── binding the recipe to the CALLER's tree (charter D73/D74) ────────────────
 //
 // A rerun harvested as `cd <absolute checkout> && <cmd>` bakes a hard path to ONE
 // box into the stored recipe. For most reads that path is load-bearing — a bare
@@ -439,40 +411,36 @@ export function quantityPhrase(rerun) {
 // handed to classifyBinding verbatim and never itself rewritten.
 const LEADING_CD = /^cd\s+('[^']*'|"[^"]*"|\S+)\s+&&\s+/;
 
-// ── the `cd` that moved the ROOT (defect 9, tgw11) ───────────────────────────
+// ── the `cd` that moved the ROOT (defect 9) ──────────────────────────────────
 //
 // The strip above is about the STORED RERUN. This is about the SUBJECT, and the
 // two are independent: `bindToCaller` decides whether the prefix survives into
 // the row, `cdRootOffset` decides what the prefix means for the index.
 //
 // A rerun of the form `cd <checkout>/api && mix test test/x_test.exs` names a
-// file at `api/test/x_test.exs` in a repo-rooted store. The mint read the bare
-// token and derived `test/x_test.exs` — a key that resolves to NOTHING from the
-// repo root, so the row indexes a path that does not exist and can never be a
-// lead to the file it actually measured. The `cd` moved the root; the subject
-// did not move with it.
+// file at `api/test/x_test.exs` in a repo-rooted store. The bare token
+// `test/x_test.exs` resolves to NOTHING from the repo root and can never be a
+// lead to the file it actually measured, so the offset is carried.
 //
 // WHAT THIS READS AND WHAT IT REFUSES TO READ. It reads exactly one shape: an
 // ABSOLUTE target that `stripRoots` recognises as a known checkout root plus a
 // non-empty remainder. Two other shapes are deliberately left alone:
 //
 //   • a BARE RELATIVE target (`cd api && …`). A relative target means nothing
-//     without the cwd it was typed in, and a recipe does not record a cwd. This
-//     is not hypothetical: the committed corpus carries `cd barkpark && git
-//     grep … -- api/lib`, where the target is the REPOSITORY ITSELF reached
-//     from its parent. Carrying it would mint `barkpark/api/lib` — a directory
-//     that has never existed. One counter-example in the live store is enough:
-//     the mint holds no repo listing and must not guess which relative names
-//     are subdirectories (the same sentence defect 7 is built on).
+//     without the cwd it was typed in, and a recipe does not record a cwd.
+//     `cd barkpark && git grep … -- api/lib` reaches the REPOSITORY ITSELF from
+//     its parent; carrying it would mint `barkpark/api/lib`, a directory that
+//     does not exist. The mint holds no repo listing and must not guess which
+//     relative names are subdirectories (as in defect 7).
 //
 //   • a FOREIGN ABSOLUTE target with no recognisable checkout root
 //     (`cd /Users/…/Documents/GitHub/barkpark/api && …`, `cd /tmp && …`). The
-//     offset is unknowable, so behaviour is UNCHANGED: `stripRoots` leaves the
-//     target absolute, `PATH_SHAPED` refuses it, the target mints nothing, and
-//     every other token mints exactly as it does today with no prefix carried.
+//     offset is unknowable: `stripRoots` leaves the target absolute,
+//     `PATH_SHAPED` refuses it, the target mints nothing, and every other token
+//     mints with no prefix carried.
 //
-// The residual is named rather than hidden: under those two shapes a
-// subdirectory-relative subject is still minted, exactly as before this change.
+// The residual: under those two shapes a subdirectory-relative subject is
+// still minted as if repo-rooted.
 
 /**
  * The repo-root-relative directory a leading `cd` moved into, or null when the
@@ -563,8 +531,8 @@ export function mintRecipe(fact, { observed_at } = {}) {
   // subject, quantity and deps are all minted from the ORIGINAL command above.
   // Only the STORED rerun is rebound — so the REBIND can never move a row's
   // subject or deps, which is the provable no-op the regression floor asserts.
-  // (Defect 9 does move some rows, and does so from the original command too;
-  // the floor names that class explicitly rather than relaxing the assertion.)
+  // (Defect 9 moves some subjects, also from the original command; the floor
+  // names that class explicitly.)
   const bound = bindToCaller(rerun);
 
   const recipe = { subject, quantity, rerun: bound.rerun, deps: paths, observed_at };
@@ -581,11 +549,9 @@ export function mintRecipe(fact, { observed_at } = {}) {
  *
  * `yield` reports PATH-TOKEN yield and FALLBACK yield as SEPARATE numbers, and
  * the caller must name which one it quotes (D53). The two get conflated in one
- * direction only: quoting the union as coverage. Measured on this wave, the
- * path-token yield is ~76% of rerun-bearing facts; the union with the `cmd:`
- * fallback is 97.5%, but the fallback was designed as a FLOOR that keeps the
- * verb from ever reporting 100% REJECTED — it is not path coverage, and
- * quoting it as such is the very over-claim this epic exists to retire.
+ * direction only: quoting the union as coverage. The `cmd:` fallback is a
+ * FLOOR that keeps the verb from ever reporting 100% REJECTED — it is not path
+ * coverage, and quoting it as such is an over-claim.
  */
 export function mintAll(facts, { observed_at } = {}) {
   const list = Array.isArray(facts) ? facts : [];

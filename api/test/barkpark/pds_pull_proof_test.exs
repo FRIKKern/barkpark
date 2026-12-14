@@ -1,6 +1,6 @@
 defmodule Barkpark.PdsPullProofTest do
   @moduledoc """
-  The door for `scripts/pds-pull-proof_test.sh` — the offline harness that pins
+  The door for `scripts/pds-pull-proof.test.sh` — the offline harness that pins
   PDS-D261 / `pds-bl-w16-full-meta-permissive-default`.
 
   It also pins the two preconditions added alongside it — step 1's live read of
@@ -33,7 +33,7 @@ defmodule Barkpark.PdsPullProofTest do
   # pds-pull-proof.sh or its harness would compute changes.outputs.test ==
   # 'false' and mix-test would be LEGITIMATELY skipped on the very PR that
   # changed the predicate this test exists to pin.
-  @harness_rel "../../../scripts/pds-pull-proof_test.sh"
+  @harness_rel "../../../scripts/pds-pull-proof.test.sh"
 
   setup_all do
     harness = Path.expand(@harness_rel, __DIR__)

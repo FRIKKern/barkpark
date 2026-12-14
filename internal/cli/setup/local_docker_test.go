@@ -161,7 +161,7 @@ func TestDockerProbeFailureIsNotAYes(t *testing.T) {
 func TestEnsureComposeEnv(t *testing.T) {
 	dir := t.TempDir()
 	var out bytes.Buffer
-	if err := ensureComposeEnv(&out, dir); err != nil {
+	if err := ensureComposeEnv(&out, dir, SetupPlan{Target: TargetLocal, Docker: true}); err != nil {
 		t.Fatal(err)
 	}
 	path := filepath.Join(dir, ".env")
@@ -186,12 +186,77 @@ func TestEnsureComposeEnv(t *testing.T) {
 	if err := os.WriteFile(path, []byte("MINE=1\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if err := ensureComposeEnv(io.Discard, dir); err != nil {
+	if err := ensureComposeEnv(io.Discard, dir, SetupPlan{Target: TargetLocal, Docker: true}); err != nil {
 		t.Fatal(err)
 	}
 	if got, _ := os.ReadFile(path); string(got) != "MINE=1\n" {
 		t.Fatalf("an existing .env was changed: %q", got)
 	}
+}
+
+// TestComposeEnvFirstInstallPlugins (plan v2 step 2.5): a clean FIRST install
+// writes BARKPARK_PLUGINS=bulldocs,media,tasks to its new .env; an existing
+// .env is untouched; the demo profile writes no plugin line, so every plugin
+// stays on; an explicit --plugins choice is what gets written.
+func TestComposeEnvFirstInstallPlugins(t *testing.T) {
+	pluginLines := func(body string) []string {
+		var out []string
+		for _, line := range strings.Split(body, "\n") {
+			if strings.HasPrefix(line, "BARKPARK_PLUGINS=") {
+				out = append(out, line)
+			}
+		}
+		return out
+	}
+	cases := []struct {
+		name string
+		plan SetupPlan
+		want []string
+	}{
+		{"clean by default", SetupPlan{Target: TargetLocal, Docker: true}, []string{"BARKPARK_PLUGINS=bulldocs,media,tasks"}},
+		{"clean by name", SetupPlan{Target: TargetLocal, Docker: true, Profile: ProfileClean}, []string{"BARKPARK_PLUGINS=" + CleanPlugins}},
+		{"demo keeps every plugin", SetupPlan{Target: TargetLocal, Docker: true, Profile: ProfileDemo}, nil},
+		{"explicit --plugins wins", SetupPlan{Target: TargetLocal, Docker: true, Plugins: []string{"bulldocs", "frt"}}, []string{"BARKPARK_PLUGINS=bulldocs,frt"}},
+		{"explicit kill switch", SetupPlan{Target: TargetLocal, Docker: true, Plugins: []string{}}, []string{"BARKPARK_PLUGINS="}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			if err := ensureComposeEnv(io.Discard, dir, tc.plan); err != nil {
+				t.Fatal(err)
+			}
+			body, err := os.ReadFile(filepath.Join(dir, ".env"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := pluginLines(string(body)); strings.Join(got, "|") != strings.Join(tc.want, "|") {
+				t.Fatalf("plugin lines %q, want %q", got, tc.want)
+			}
+		})
+	}
+
+	t.Run("an existing .env keeps its plugins", func(t *testing.T) {
+		for _, existing := range []string{
+			"SECRET_KEY_BASE=old\n",                            // an upgrader with no line: still every plugin
+			"SECRET_KEY_BASE=old\nBARKPARK_PLUGINS=frt,quiz\n", // an upgrader with a list
+		} {
+			dir := t.TempDir()
+			path := filepath.Join(dir, ".env")
+			if err := os.WriteFile(path, []byte(existing), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			var out bytes.Buffer
+			if err := ensureComposeEnv(&out, dir, SetupPlan{Target: TargetLocal, Docker: true}); err != nil {
+				t.Fatal(err)
+			}
+			if got, _ := os.ReadFile(path); string(got) != existing {
+				t.Fatalf("an existing .env was changed: %q, want %q", got, existing)
+			}
+			if !strings.Contains(out.String(), "kept the existing") {
+				t.Fatalf("want a kept line, got %q", out.String())
+			}
+		}
+	})
 }
 
 // TestDemoProfileLastLineIsTheDevToken: the demo seed installs the fixed

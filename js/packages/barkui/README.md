@@ -6,6 +6,8 @@
   <img alt="The button's section of the BarkUI showroom: every state, with its proof lights" src="docs/images/showroom-light.png">
 </picture>
 
+<sub>The showroom pictures are pending a retake (task-32d2f5858c0b2563).</sub>
+
 **One look for every Barkpark app.** BarkUI is meant to draw the parts our apps are made of, from buttons to page trees, and every block of a PortableDoc document, in one set of skins. What stands today: the sheet of skins, the parts the showroom lists, and the showroom check that proves each one. What is not built yet reads as planned, with no dates. It lives in Barkpark for now as the private package `@barkpark/barkui`.
 
 ## Vision
@@ -32,14 +34,13 @@ No app moves before the step written in [0004](docs/decisions/0004-ready-before-
 The daily news run fills this block from merged work that touches BarkUI. Nothing here is written by hand.
 
 <!-- news:start -->
-**Thursday 10 December.** BarkUI field frames reach 3:1 contrast against their surface in every skin and scheme, and raised panels draw a visible edge. BarkUI’s browser checks now clean up every Chrome they start. [The full day](../../../docs/news/2026-12-10.md)
-- **Visible edges:** Field frames reach 3:1 against each surface, and raised panels draw a 1px outer edge. ([#36191](https://github.com/FRIKKern/barkpark/pull/36191), [#36177](https://github.com/FRIKKern/barkpark/pull/36177))
-- **Browser checks:** Start Chrome in its own process group and remove it and its profile on exit, failure and signals. ([#36381](https://github.com/FRIKKern/barkpark/pull/36381))
+**Saturday 12 December.** A BarkUI toggle that is on now shows it by its fill, and the focus ring on a solid button stands off the fill as far as each skin allows. Both bugs were found while moving an app onto BarkUI. [The full day](../../../docs/news/2026-12-12.md)
+- **Toggles and focus rings:** See a pressed toggle by its primary fill, and see the focus ring on a solid button in every skin. ([#36758](https://github.com/FRIKKern/barkpark/pull/36758))
 
-**Wednesday 9 December.** BarkUI buttons, password toggles and number steppers keep labels and icons readable as light and dark schemes change. One showroom page now combines the browser results for every component, and checks name overlap or timeouts when a demo fails. [The full day](../../../docs/news/2026-12-09.md)
-- **Readable controls:** Switch labels and fills together, keep pressed fills visibly tinted, and measure painted colors. ([#36182](https://github.com/FRIKKern/barkpark/pull/36182), [#36266](https://github.com/FRIKKern/barkpark/pull/36266), [#36283](https://github.com/FRIKKern/barkpark/pull/36283), [#36184](https://github.com/FRIKKern/barkpark/pull/36184), [#36217](https://github.com/FRIKKern/barkpark/pull/36217), [#36188](https://github.com/FRIKKern/barkpark/pull/36188))
-- **One showroom report:** See every component on one proof page and identify paint from neighboring stages. ([#36258](https://github.com/FRIKKern/barkpark/pull/36258), [#36170](https://github.com/FRIKKern/barkpark/pull/36170), [#36291](https://github.com/FRIKKern/barkpark/pull/36291))
-- **Browser checks:** Check slider orientation and scroll behavior, put deadlines on stalled pages, and trim work on unrelated changes. ([#36219](https://github.com/FRIKKern/barkpark/pull/36219), [#36166](https://github.com/FRIKKern/barkpark/pull/36166), [#36295](https://github.com/FRIKKern/barkpark/pull/36295), [#36320](https://github.com/FRIKKern/barkpark/pull/36320), [#36316](https://github.com/FRIKKern/barkpark/pull/36316))
+**Friday 11 December.** BarkUI’s last open Ready item is closed: a held toolbar control now shows the pressed fill. Apps with no build step can take BarkUI as one built folder, and the showroom pictures are retaken with every light on. [The full day](../../../docs/news/2026-12-11.md)
+- **Parts and pictures:** A held toolbar control takes the pressed fill, and the showroom pictures are retaken by the hosted capture. ([#36615](https://github.com/FRIKKern/barkpark/pull/36615), [#36644](https://github.com/FRIKKern/barkpark/pull/36644))
+- **Using BarkUI:** Serve BarkUI from one built folder in an app with no build step, with a check that fails on local copies. ([#36629](https://github.com/FRIKKern/barkpark/pull/36629))
+- **Checks:** Run BarkUI’s CI on main only when its inputs change, time test files without the slow trace mode, and refuse browsers on a no-browser machine. ([#36580](https://github.com/FRIKKern/barkpark/pull/36580), [#36534](https://github.com/FRIKKern/barkpark/pull/36534), [#36559](https://github.com/FRIKKern/barkpark/pull/36559), [#36601](https://github.com/FRIKKern/barkpark/pull/36601))
 <!-- news:end -->
 
 ## Where things stand
@@ -51,11 +52,11 @@ The showroom is the one home for which parts exist and what is proven for each: 
 |---|---|
 | Skins in the sheet | 6: neutral, evergreen, charple, ember, fjord, iris |
 | Surfaces a part can sit on | 4: base, raised, sunken, inverse |
-| Colour names in the sheet | 15 `--ui-*` (UI SDK's), 217 `--bark-*` (BarkUI's own) |
+| Colour names in the sheet | 15 `--ui-*` (UI SDK's), 222 `--bark-*` (BarkUI's own) |
 | UI SDK | `@ui-sdk/core` and `@ui-sdk/web` 0.1.0-beta.10, pinned to that exact version |
 
-Read from the sheet and pnpm-workspace.yaml. Last changed on 2026-12-10.
-<!-- stamp: 01c02585d5891153 -->
+Read from the sheet and pnpm-workspace.yaml. Last changed on 2026-12-12.
+<!-- stamp: d56972eaf04b4d23 -->
 <!-- status:end -->
 
 | ember, dark | fjord, light |

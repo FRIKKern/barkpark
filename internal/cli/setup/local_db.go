@@ -234,8 +234,10 @@ func confirmDockerDrop(ctx context.Context, plan SetupPlan, lc localContext, opt
 // ensureComposeEnv writes <root>/.env with generated secrets for every value
 // docker-compose.yml requires, mode 600, unless a .env already exists: new
 // keys would lock the stack out of data the old ones encrypted. It never
-// prints a secret.
-func ensureComposeEnv(w writerLike, root string) error {
+// prints a secret. A new .env also gets the plan's first-install plugin line
+// (firstInstallPlugins: BARKPARK_PLUGINS=bulldocs,media,tasks on a clean
+// install); an existing one keeps its plugins, so an upgrade changes nothing.
+func ensureComposeEnv(w writerLike, root string, plan SetupPlan) error {
 	path := filepath.Join(root, ".env")
 	if _, err := os.Stat(path); err == nil {
 		fmt.Fprintf(asWriter(w), ">> kept the existing %s\n", path)
@@ -267,6 +269,10 @@ func ensureComposeEnv(w writerLike, root string) error {
 		fmt.Fprintf(&b, "%s=%s\n", kv.name, v)
 	}
 	b.WriteString("PHX_HOST=localhost\nPHX_SCHEME=http\n")
+	if plugins, set := plan.firstInstallPlugins(); set {
+		b.WriteString("# The plugins this box runs. List more to turn other add-ons on.\n")
+		fmt.Fprintf(&b, "BARKPARK_PLUGINS=%s\n", plugins)
+	}
 	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
 	if err != nil {
 		return fmt.Errorf("write %s: %w", path, err)

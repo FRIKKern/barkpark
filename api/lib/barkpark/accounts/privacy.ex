@@ -29,6 +29,7 @@ defmodule Barkpark.Accounts.Privacy do
   alias Barkpark.Audit
   alias Barkpark.Auth
   alias Barkpark.Auth.ApiToken
+  alias Barkpark.Auth.AppPairing
   alias Barkpark.Repo
   alias Barkpark.Accounts.{User, UserSession, UserEmailToken, WebauthnCredential}
   alias Barkpark.Sso.SocialIdentity
@@ -348,6 +349,9 @@ defmodule Barkpark.Accounts.Privacy do
     * **Social-login links** — a known `(provider, external_id)` re-logs the
       linked account with no email check, so it would log straight back in.
 
+  Phone-app pairings the subject approved (`approved_by_user_id`) are deleted
+  too: each keeps the device name and the starting network.
+
   `api_tokens.created_by` holds the email of whoever minted the token; rows
   naming the subject are rewritten to the pseudonym, and so are app-token labels
   (`app:<email>`). An app token minted FOR the subject carries their
@@ -426,6 +430,14 @@ defmodule Barkpark.Accounts.Privacy do
     # below it.
     {invitations, _} = Repo.delete_all(from i in Invitation, where: i.user_id == ^user.id)
 
+    # A phone-app pairing row keeps the device name and the starting network
+    # (an IPv4 /24 or IPv6 /48) beside the approver's id, session and token.
+    # Erasure keeps the user row, so the foreign key's delete-with-user never
+    # fires, and the only other delete is the sweep run by the next pairing
+    # start. Deleted outright, same as the other per-account rows above.
+    {app_pairings, _} =
+      Repo.delete_all(from p in AppPairing, where: p.approved_by_user_id == ^user.id)
+
     erased_email = erased_email(user.id)
 
     Repo.update_all(from(t in ApiToken, where: t.created_by == ^user.email),
@@ -496,7 +508,8 @@ defmodule Barkpark.Accounts.Privacy do
         "memberships_deleted" => memberships,
         "user_prefs_deleted" => user_prefs,
         "invitations_deleted" => invitations,
-        "access_requests_deleted" => access_requests
+        "access_requests_deleted" => access_requests,
+        "app_pairings_deleted" => app_pairings
       }
     })
 
@@ -511,6 +524,7 @@ defmodule Barkpark.Accounts.Privacy do
       user_prefs_deleted: user_prefs,
       invitations_deleted: invitations,
       access_requests_deleted: access_requests,
+      app_pairings_deleted: app_pairings,
       revoked_token_ids: revoked_token_ids
     }
   end

@@ -137,6 +137,7 @@ defmodule BarkparkWeb.Studio.StudioLive.Mount do
       presence_topic: nil,
       subscribed_doc: nil,
       show_history: false,
+      history_confirm: nil,
       revisions: [],
       show_delete: false,
       delete_refs: [],

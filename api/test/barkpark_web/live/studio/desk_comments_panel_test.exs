@@ -240,6 +240,20 @@ defmodule BarkparkWeb.Studio.DeskCommentsPanelTest do
     assert String.starts_with?(style, "position-anchor: #{name};")
   end
 
+  test "on a touch screen the header's status button, its menu items and the close are 44 px" do
+    [coarse] =
+      ~r/@media \(pointer: coarse\) \{\s*([^}]*\})/
+      |> Regex.scan(CommentsPanel.css(), capture: :all_but_first)
+      |> List.flatten()
+
+    # The status button is 25 px high on a desktop; min-height wins on touch.
+    assert coarse =~ ".dk .comments .dk-comments-status"
+    assert coarse =~ ".dk .dk-comments-menu button"
+    # The close is the header's `.icon-btn`.
+    assert coarse =~ ".dk .comments .icon-btn"
+    assert coarse =~ "min-width: 44px; min-height: 44px;"
+  end
+
   test "a send opens the inspector at the new thread", c do
     comment_schema!()
     view = desk(c)
@@ -1099,6 +1113,7 @@ defmodule BarkparkWeb.Studio.DeskCommentsPanelTest do
       |> LazyHTML.from_fragment()
       |> LazyHTML.query("[phx-value-scope]")
       |> LazyHTML.attribute("phx-value-scope")
+      |> Enum.uniq()
 
     view
     |> BarkparkWeb.EditorPost.marks()

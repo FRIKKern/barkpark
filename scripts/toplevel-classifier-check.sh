@@ -166,7 +166,6 @@ pnpm-lock.yaml none pnpm lockfile
 pnpm-workspace.yaml none the pnpm workspace definition
 scaffy none scaffy templates and catalog
 scripts cloud the gate and ops scripts; cloud-path-escape-check.sh declares scripts/** (dr-w26-s4), so cloud.yml dispatches on it
-sdk none generated SDK artefacts
 templates cloud,go project templates both suites read
 tooling none standalone tooling trees
 tools none version files that are not production's (the format gate's Elixir); toolchain-drift-check reads them
@@ -389,7 +388,10 @@ selftest() {
     # The cloud/console ratchets read .github/workflows/*.yml for their sets.
     mkdir -p "$d/.github/workflows"
     cp "$ROOT/.github/workflows/cloud.yml" "$ROOT/.github/workflows/console-harness.yml" \
-       "$ROOT/.github/workflows/go-tests.yml" "$d/.github/workflows/" 2>/dev/null || true
+       "$d/.github/workflows/" 2>/dev/null || true
+    # go-path-escape-check.sh reads .github/ci-paths/go.txt since the fold (PR F).
+    mkdir -p "$d/.github/ci-paths"
+    cp "$ROOT/.github/ci-paths/go.txt" "$d/.github/ci-paths/" 2>/dev/null || true
     cp "$SELF" "$d/scripts/toplevel-classifier-check.sh"
     # Every registered entry must exist, or the STALE arm fires everywhere.
     local n

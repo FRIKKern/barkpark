@@ -72,5 +72,34 @@ check "secure_env leaves .env at mode 600" '[ "$mode" = 600 ]'
 check "deploy.sh calls secure_env twice" '[ "$(grep -c "^secure_env$" "$ROOT/deploy.sh")" -eq 2 ]'
 check "secure_env makes root the owner" 'grep -q "chown root:root \"\$APP_DIR/.env\"" "$TMP/secure.sh"'
 
+# The clean plugin set (plan v2 step 2.5): a clean FIRST install writes
+# BARKPARK_PLUGINS=bulldocs,media,tasks; an existing .env is untouched; the demo
+# profile and a caller's own list are left alone. Sliced from deploy.sh: the
+# default block through the persist block.
+awk '/^CLEAN_PLUGINS=/{on=1} on{print} on && /^if \[ -n "\$\{BARKPARK_PLUGINS\+x\}" \]; then$/{p=1} p && /^fi$/{exit}' "$ROOT/deploy.sh" > "$TMP/plugins.sh"
+grep -q 'Persisting BARKPARK_PLUGINS' "$TMP/plugins.sh" || { echo "FATAL: clean plugin default not found in deploy.sh"; exit 1; }
+plugins_run() { # plugins_run <fresh:1|""> <initial .env> [VAR=value ...] -> prints the resulting .env
+  local fresh="$1" initial="$2"; shift 2
+  local d; d="$(mktemp -d "$TMP/pl.XXXXXX")"
+  printf '%s' "$initial" > "$d/.env"
+  env -u BARKPARK_PLUGINS -u BARKPARK_SEED_PROFILE "$@" APP_DIR="$d" FRESH_ENV="$fresh" \
+    bash -c 'set -euo pipefail; . "$1"' _ "$TMP/plugins.sh" >/dev/null
+  cat "$d/.env"
+}
+fresh_env="$(plugins_run 1 $'PHX_HOST=a.example.com\n')"
+check "clean first install writes the clean plugin set" 'grep -qx "BARKPARK_PLUGINS=bulldocs,media,tasks" <<<"$fresh_env"'
+named_clean="$(plugins_run 1 $'PHX_HOST=a.example.com\n' BARKPARK_SEED_PROFILE=clean)"
+check "clean by name writes it too" 'grep -qx "BARKPARK_PLUGINS=bulldocs,media,tasks" <<<"$named_clean"'
+kept_env="$(plugins_run "" $'PHX_HOST=a.example.com\n')"
+check "an existing .env without a list gets none (every plugin stays on)" '! grep -q "^BARKPARK_PLUGINS" <<<"$kept_env"'
+kept_list="$(plugins_run "" $'PHX_HOST=a.example.com\nBARKPARK_PLUGINS=frt,quiz\n')"
+check "an existing .env keeps its own list" '[ "$kept_list" = "$(printf "PHX_HOST=a.example.com\nBARKPARK_PLUGINS=frt,quiz")" ]'
+demo_env="$(plugins_run 1 $'PHX_HOST=a.example.com\n' BARKPARK_SEED_PROFILE=demo)"
+check "the demo profile writes no plugin list" '! grep -q "^BARKPARK_PLUGINS" <<<"$demo_env"'
+caller_env="$(plugins_run 1 $'PHX_HOST=a.example.com\n' BARKPARK_PLUGINS=bulldocs,frt)"
+check "a caller's own list wins on a first install" 'grep -qx "BARKPARK_PLUGINS=bulldocs,frt" <<<"$caller_env" && [ "$(grep -c "^BARKPARK_PLUGINS" <<<"$caller_env")" -eq 1 ]'
+kill_env="$(plugins_run 1 $'PHX_HOST=a.example.com\n' BARKPARK_PLUGINS=)"
+check "a caller's empty list (the kill switch) is kept" 'grep -qx "BARKPARK_PLUGINS=" <<<"$kill_env"'
+
 if [ "$fails" -ne 0 ]; then echo "deploy-env-file: $fails failed"; exit 1; fi
 echo "deploy-env-file: all passed"

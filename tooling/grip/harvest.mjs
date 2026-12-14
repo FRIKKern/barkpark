@@ -65,7 +65,7 @@ const LIST_ARGV = [
 
 // Sampling bounds. Deterministic and stratified: every run id that contributed any
 // evidence is represented before any run gets a second item, so no single epic can
-// dominate the fixture (the corpus spans 238 runs; the top five are only 6.4%).
+// dominate the fixture.
 const PER_RUN_EVIDENCE = 8;
 const PER_RUN_PROOFS = 4;
 const MAX_STRING = 600; // per-string cap; longer values are truncated with a marker
@@ -91,8 +91,8 @@ const clip = (s) =>
   typeof s !== "string" ? null : s.length > MAX_STRING ? s.slice(0, MAX_STRING) + TRUNC_MARK : s;
 
 // Stable per-item ordering key, so re-harvesting the same corpus yields the same
-// sample. A random or insertion-ordered sample would make the fixture irreproducible,
-// which is exactly the defect that BLOCKED research-coverage from this wave (D10).
+// sample. A random or insertion-ordered sample would make the fixture irreproducible
+// (D10).
 const stableKey = (s) => createHash("sha256").update(s).digest("hex");
 
 function harvest() {
@@ -312,8 +312,7 @@ const CHECKS = [
     name: "corpus is size-bounded (fixture under 4 MB)",
     check: (c, _s, sizes) => sizes.corpus < 4 * 1024 * 1024,
     // The subject is a byte count, not the parsed object, so the plant mutates
-    // the (cloned) sizes the selftest hands it — the bound is a real control,
-    // not the one exemption in the set.
+    // the (cloned) sizes the selftest hands it.
     plant: (_c, _s, sizes) => {
       sizes.corpus = 8 * 1024 * 1024;
     },
@@ -382,9 +381,8 @@ const CHECKS = [
   },
   {
     // The no_lag side was CONSTRUCTED, not observed — its box_head/origin_main
-    // are placeholder strings. Slice 6 consumes this fixture; without the flag
-    // it can read "<equal to origin_main>" as a commit id and build a proof on
-    // fiction. The flag is the fixture telling the truth about itself.
+    // are placeholder strings. Without the flag a consumer can read "<equal to
+    // origin_main>" as a commit id and build a proof on fiction.
     name: "specimen 1's no_lag side declares itself SYNTHETIC (its shas are placeholders)",
     check: (_c, s) => {
       const x = s.specimens.find((y) => y.id === 1);
@@ -415,11 +413,10 @@ const CHECKS = [
     },
   },
   {
-    // THREE since 2026-09-02: 103 joined 101 and 102 when specimen 5's R3 label
-    // was re-derived to R1. It is the fixture's first R3-shaped case — an R3
-    // violation with HONEST levels, which R1 structurally cannot reach — and it
-    // is a negative control, never a seventh ratified row. The count stays
-    // EXACT: a `>=` here would stop noticing a silently dropped control.
+    // 101, 102 and 103. 103 is an R3 violation with HONEST levels, which R1
+    // structurally cannot reach — a negative control, never a seventh ratified
+    // row. The count stays EXACT: a `>=` here would stop noticing a silently
+    // dropped control.
     name: "the three UNRATIFIED specimens are present and all UNCAUGHT",
     check: (_c, s) => {
       const un = s.specimens.filter((x) => x.ratified === false);
@@ -489,18 +486,14 @@ const CHECKS = [
 /**
  * A NAMED NON-ZERO OUTCOME, thrown rather than exited (charter D92).
  *
- * Every failing arm in this file used to `console.error(...)` and then call
- * `process.exit(N)` on the next line. Node writes stdout to a PIPE
- * asynchronously, so process.exit() discards whatever the kernel has not taken
- * yet — and verify() prints its whole check table and its selftest table to
- * stdout BEFORE deciding the status, so `harvest.mjs --verify | tee` could come
- * back missing the very lines that say which check failed while the same run
- * redirected to a file was whole. Throwing carries the status up to the one
- * handler at the bottom, which sets process.exitCode and lets the loop drain.
+ * Node writes stdout to a PIPE asynchronously, so process.exit() discards
+ * whatever the kernel has not taken yet — and verify() prints its check and
+ * selftest tables BEFORE deciding the status, so `--verify | tee` could lose
+ * the lines that say which check failed. Throwing carries the status up to the
+ * one handler at the bottom, which sets process.exitCode and lets the loop drain.
  *
- * The STATUS and the stderr TEXT are unchanged in every arm: 2 for a missing
- * fixture or a bad mode, 1 for a failed check, 3 for a control that did not
- * behave as a control, 2 for an unexpected throw.
+ * Statuses: 2 for a missing fixture or a bad mode, 1 for a failed check, 3 for
+ * a control that did not behave as a control, 2 for an unexpected throw.
  */
 class Fatal extends Error {
   constructor(code, message) {
@@ -556,8 +549,7 @@ function runSelftest({ corpus, specimens, sizes }) {
     const mc = clone(corpus);
     const ms = clone(specimens);
     // sizes is cloned and handed to the plant too, so a check whose subject is
-    // the BYTE COUNT rather than the parsed object is still plantable. Without
-    // this it printed `skip` forever — honest, but an unproven control, and an
+    // the BYTE COUNT rather than the parsed object is still plantable: an
     // unproven control is the vacuity D18 exists to forbid.
     const msizes = clone(sizes);
     c.plant(mc, ms, msizes);
@@ -637,9 +629,8 @@ try {
 } catch (e) {
   // ONE handler, and it keeps the two shapes apart: a Fatal already carries the
   // message its arm wrote and the status that arm chose, while anything else is
-  // an unexpected throw that still reports 2 under the same ERROR prefix as
-  // before. No process.exit in either branch (D92) — exit-race.test.mjs is the
-  // pin, and the statuses are byte-identical to the exits they replace.
+  // an unexpected throw that reports 2 under the ERROR prefix. No process.exit
+  // in either branch (D92); exit-race.test.mjs is the pin.
   if (e instanceof Fatal) {
     console.error(e.message);
     process.exitCode = e.code;

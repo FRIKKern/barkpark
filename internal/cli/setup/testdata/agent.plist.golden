@@ -1,0 +1,46 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- Written by bp setup agent install. The server log rotates inside bp
+     (20 MB × 6 files); StandardOutPath only catches bp's own startup errors. -->
+<plist version="1.0">
+<dict>
+	<key>Label</key>
+	<string>dev.barkpark.server</string>
+	<key>ProgramArguments</key>
+	<array>
+		<string>/opt/homebrew/bin/bp</string>
+		<string>setup</string>
+		<string>agent</string>
+		<string>run</string>
+		<string>--api-dir</string>
+		<string>/Users/example/src/barkpark/api</string>
+		<string>--log-file</string>
+		<string>/Users/example/.barkpark/barkpark-server.log</string>
+		<string>--max-mb</string>
+		<string>20</string>
+		<string>--keep</string>
+		<string>5</string>
+		<string>--port</string>
+		<string>4000</string>
+	</array>
+	<key>WorkingDirectory</key>
+	<string>/Users/example/src/barkpark/api</string>
+	<key>EnvironmentVariables</key>
+	<dict>
+		<key>MIX_ENV</key>
+		<string>dev</string>
+		<key>PATH</key>
+		<string>/opt/homebrew/bin:/usr/bin:/bin</string>
+	</dict>
+	<key>RunAtLoad</key>
+	<true/>
+	<key>KeepAlive</key>
+	<true/>
+	<key>ThrottleInterval</key>
+	<integer>10</integer>
+	<key>StandardOutPath</key>
+	<string>/Users/example/.barkpark/barkpark-server.launchd.log</string>
+	<key>StandardErrorPath</key>
+	<string>/Users/example/.barkpark/barkpark-server.launchd.log</string>
+</dict>
+</plist>

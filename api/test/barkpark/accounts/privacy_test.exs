@@ -13,6 +13,7 @@ defmodule Barkpark.Accounts.PrivacyTest do
   alias Barkpark.Audit.Event
   alias Barkpark.Auth
   alias Barkpark.Auth.ApiToken
+  alias Barkpark.Auth.AppPairing
   alias Barkpark.Accounts.WebauthnCredential
   alias Barkpark.Sso.SocialIdentity
   alias Barkpark.Access
@@ -63,6 +64,26 @@ defmodule Barkpark.Accounts.PrivacyTest do
       Access.mint(grantor, %{grantee_email: email, workspace_id: ws.id, capabilities: ["read"]})
 
     {grant, raw}
+  end
+
+  # A collected phone-app pairing approved by `user`, inserted directly.
+  defp pairing!(user, device_name, network) do
+    now = DateTime.utc_now()
+
+    Repo.insert!(%AppPairing{
+      code_hash: Base.encode16(:crypto.strong_rand_bytes(32), case: :lower),
+      secret_hash: Base.encode16(:crypto.strong_rand_bytes(32), case: :lower),
+      device_name: device_name,
+      started_network: network,
+      status: "collected",
+      approved_by_user_id: user.id,
+      approved_session_id: Ecto.UUID.generate(),
+      approved_workspace_id: Ecto.UUID.generate(),
+      api_token_id: Ecto.UUID.generate(),
+      expires_at: DateTime.add(now, 600, :second),
+      approved_at: now,
+      collected_at: now
+    })
   end
 
   test "standalone reclaim takes the audit chain before deleting sessions" do
@@ -358,6 +379,32 @@ defmodule Barkpark.Accounts.PrivacyTest do
                from(i in Barkpark.Tenancy.Invitation, where: i.user_id == ^user.id),
                :count
              ) == 0
+    end
+
+    test "deletes the subject's phone-app pairings, which keep a device name and network" do
+      user = subject("erase-pairing@example.com")
+      other = subject("keep-pairing@example.com")
+
+      pairing!(user, "Kari's iPhone", "203.0.113.0/24")
+      kept = pairing!(other, "Ola's phone", "198.51.100.0/24")
+
+      assert {:ok, summary} = Privacy.erase_subject(user)
+      assert summary.app_pairings_deleted == 1
+
+      assert Repo.aggregate(
+               from(p in AppPairing, where: p.approved_by_user_id == ^user.id),
+               :count
+             ) == 0
+
+      assert %AppPairing{device_name: "Ola's phone", approved_by_user_id: other_id} =
+               Repo.get(AppPairing, kept.id)
+
+      assert other_id == other.id
+
+      ev =
+        Repo.one(from e in Event, where: e.action == "subject_erased" and e.actor_id == ^user.id)
+
+      assert ev.metadata["app_pairings_deleted"] == 1
     end
 
     test "grants addressed to the subject lose the email and cannot be claimed by a new account at it" do

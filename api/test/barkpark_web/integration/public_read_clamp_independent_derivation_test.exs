@@ -16,7 +16,7 @@ defmodule BarkparkWeb.Integration.PublicReadClampIndependentDerivationTest do
 
   A green file here means the clamp holds against a fixture the builder never
   wrote. The MUTATION proof lives in the ledger entry
-  `tooling/grip/ledger/dr-w2-independent-review-scoped-search-leak-2026-08-21.md`.
+  `c318eed604:tooling/grip/ledger/dr-w2-independent-review-scoped-search-leak-2026-08-21.md`.
   """
   use BarkparkWeb.ConnCase, async: false
 

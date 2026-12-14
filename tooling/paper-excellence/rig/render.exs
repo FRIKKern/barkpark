@@ -9,7 +9,7 @@
 # socket. Only :phoenix + a PubSub + the Endpoint come up.
 #
 # Two traps this script exists to avoid, both proven on 2026-08-12
-# (tooling/grip/ledger/hermetic-paper-render-and-reader-etag-2026-08-12.md):
+# (c318eed604:tooling/grip/ledger/hermetic-paper-render-and-reader-etag-2026-08-12.md):
 #
 #   1. `Render.render_html/2` takes a Pd TREE, not a paper's `blocks` list.
 #      Handing it `%{"blocks" => …}` returns a ~97 KB CSS-only shell with the

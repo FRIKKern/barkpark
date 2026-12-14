@@ -347,16 +347,12 @@ scripts/merge-gates-elixir-anchor-check.sh
 scripts/pds-blind-spot-check.sh
 scripts/pds-charter-ledger-sweep.sh
 scripts/pds-climb-preflight.sh
-scripts/pds-control-char-census.sh
 scripts/pds-door-census.sh
 scripts/pds-draft-only-task-census.sh
 scripts/pds-draft-twin-sweep.sh
-scripts/pds-export-drift-watch.sh
 scripts/pds-live-bp-write-receipt.sh
 scripts/pds-pre-gate-papers-check.sh
 scripts/pds-published-artifact-door.sh
-scripts/pds-stranded-draft-cause.sh
-scripts/pds-task-anchor-report.sh
 scripts/reap-test-databases.sh
 scripts/registration-sample.sh
 scripts/registry-impact-check.sh
@@ -563,8 +559,8 @@ selftest() {
     && ok "R2 glob: studio-desk-sha-pin.test.mjs" || bad "R2 glob: studio-desk-sha-pin.test.mjs not resolved"
   has 'RUN .*scripts/elixir-impacted-tests.test.sh  (R3-parent' \
     && ok "R3 parent --selftest: elixir-impacted-tests.test.sh" || bad "R3 parent: elixir-impacted-tests.test.sh not resolved"
-  has 'RUN .*scripts/pds-pull-proof_test.sh  (R4-door' \
-    && ok "R4 ExUnit door: pds-pull-proof_test.sh" || bad "R4 door: pds-pull-proof_test.sh not resolved"
+  has 'RUN .*scripts/pds-pull-proof.test.sh  (R4-door' \
+    && ok "R4 ExUnit door: pds-pull-proof.test.sh" || bad "R4 door: pds-pull-proof.test.sh not resolved"
 
   echo "== NEGATIVE CONTROL: comment-only mention is NOT execution =="
   # __studio-wide-deletion-diff.test.mjs is named ONLY in a comment in

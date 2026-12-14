@@ -54,15 +54,8 @@ set -uo pipefail
 REPO_ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 ROLLUP="$REPO_ROOT/scripts/main-workflow-rollup.sh"
 
-PASS=0
-FAIL=0
-TMP="$(mktemp -d)"
-cleanup() { rm -rf "$TMP"; }
-trap cleanup EXIT
-
-ok()  { PASS=$((PASS + 1)); echo "  ok   $*"; }
-bad() { FAIL=$((FAIL + 1)); echo "  FAIL $*" >&2; }
-section() { echo; echo "── $* ──"; }
+. "$(dirname "${BASH_SOURCE[0]}")/lib/harness.sh"
+harness_tmpdir
 
 [ -f "$ROLLUP" ] || { echo "missing subject: $ROLLUP" >&2; exit 1; }
 
@@ -417,7 +410,7 @@ if [ -n "$LIVE_N" ] && [ "$LIVE_N" = "$TREE_N" ]; then
 else
   bad "denominator '$LIVE_N' != real workflow file count '$TREE_N'"
 fi
-for wf in cloud.yml console-harness.yml elixir.yml pr-task-gate.yml; do
+for wf in architecture.yml cloud.yml console-harness.yml elixir.yml pr-task-gate.yml; do
   case "$LIVE_OUT" in
     *"REQUIRED  $wf"*) ok "live tree: $wf reads REQUIRED off the committed spec" ;;
     *) bad "live tree: $wf did not read REQUIRED"; echo "$LIVE_OUT" | grep -F "$wf" >&2 ;;

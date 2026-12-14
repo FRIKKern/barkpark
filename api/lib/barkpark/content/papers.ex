@@ -398,7 +398,7 @@ defmodule Barkpark.Content.Papers do
         # restamp.
         #
         # Measured (guerrilla, 2026-08-17 — recipe in
-        # tooling/grip/ledger/pe-w2-guerrilla-live-writes-2026-08-17.md): the
+        # c318eed604:tooling/grip/ledger/pe-w2-guerrilla-live-writes-2026-08-17.md): the
         # old `_ -> :divergent` catch-all sent 119 papers stamped with the
         # integer 3 into this branch, and 59 of them answered 422 to every
         # reader for ~4 weeks. The remaining 60 served only via the

@@ -36,7 +36,7 @@ name: core-without-owned-tables
 
 on:
   schedule:
-    - cron: "43 1 * * 0" # Sundays 01:43 UTC — a quiet slot, clear of the 03:17 elixir-nightly
+    - cron: "43 1 * * *" # DAILY until the first green scheduled run after #36858 and this fix, then back to Sundays ("43 1 * * 0"). Owner: O2.
   workflow_dispatch:
 
 permissions:

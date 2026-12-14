@@ -26,24 +26,23 @@ defmodule BarkparkWeb.EndpointDrainTest do
   nothing), on its own port, never touching the shared `BarkparkWeb.Endpoint`
   the rest of the suite depends on.
 
-  MUTATION-SHAPED BY CONSTRUCTION: this is a two-arm comparison, not a single
-  "it works" assertion. The SURVIVES arm (shutdown_timeout above the
-  request's duration) and the CUT arm (shutdown_timeout below it) use the
-  exact same plug and the exact same stop call — only the bound differs. A
-  shutdown_timeout that doesn't bound anything (either a no-op stop, or an
-  unconditional wait) could pass the SURVIVES arm by accident; it cannot pass
-  both.
+  Both arms hold the request inside the Plug before starting shutdown. The
+  first releases the response when the listener starts shutting down. The
+  second holds the request open until the shutdown timeout cuts it off.
   """
   use ExUnit.Case, async: true
 
-  defmodule SlowPlug do
+  defmodule HeldPlug do
     import Plug.Conn
 
     def init(opts), do: opts
 
-    def call(conn, sleep_ms: sleep_ms) do
-      Process.sleep(sleep_ms)
-      send_resp(conn, 200, "ok")
+    def call(conn, test_pid) do
+      send(test_pid, {:request_in_flight, self()})
+
+      receive do
+        :respond -> send_resp(conn, 200, "ok")
+      end
     end
   end
 
@@ -53,12 +52,12 @@ defmodule BarkparkWeb.EndpointDrainTest do
   # and a free-port race is exactly what port 0 exists to avoid. The actual
   # bound port comes back from ThousandIsland.listener_info/1 on the Bandit
   # child Supervisor.start_link/2 returns among its children.
-  defp start_bandit(shutdown_timeout, sleep_ms) do
+  defp start_bandit(shutdown_timeout) do
     {:ok, sup} =
       Supervisor.start_link(
         [
           {Bandit,
-           plug: {SlowPlug, sleep_ms: sleep_ms},
+           plug: {HeldPlug, self()},
            port: 0,
            startup_log: false,
            thousand_island_options: [shutdown_timeout: shutdown_timeout]}
@@ -70,13 +69,12 @@ defmodule BarkparkWeb.EndpointDrainTest do
     # — and this supervisor starts exactly one child, so take it by position.
     [{_id, bandit_pid, _type, _modules}] = Supervisor.which_children(sup)
     {:ok, {_address, port}} = ThousandIsland.listener_info(bandit_pid)
+    on_exit(fn -> if Process.alive?(sup), do: Supervisor.stop(sup) end)
     {:ok, sup, port}
   end
 
-  # curl, not :httpc/Req: a bare GenServer client here would need its own
-  # socket-level timeout handling to tell "clean 200" apart from "connection
-  # reset mid-response", and curl's exit code already draws exactly that
-  # line (0 vs 52 "Empty reply from server").
+  # Curl's exit code distinguishes a complete response from an empty reply
+  # (52) or a connection reset (56).
   defp curl_get(port) do
     System.cmd("curl", [
       "-s",
@@ -90,53 +88,49 @@ defmodule BarkparkWeb.EndpointDrainTest do
     ])
   end
 
+  defp start_request(port) do
+    response = Task.async(fn -> curl_get(port) end)
+    assert_receive {:request_in_flight, request}, 10_000
+    {request, response}
+  end
+
   test "a request in flight survives a graceful stop within the drain bound" do
-    {:ok, sup, port} = start_bandit(5_000, 1_500)
-    on_exit(fn -> if Process.alive?(sup), do: Supervisor.stop(sup) end)
+    {:ok, sup, port} = start_bandit(5_000)
+    {request, response} = start_request(port)
+    handler = {__MODULE__, make_ref()}
 
-    test_pid = self()
+    :ok =
+      :telemetry.attach(
+        handler,
+        [:thousand_island, :listener, :stop],
+        fn _, _, metadata, {test_pid, port} ->
+          if metadata.local_port == port, do: send(test_pid, {:listener_stopping, port})
+        end,
+        {self(), port}
+      )
 
-    spawn(fn ->
-      send(test_pid, {:http_done, curl_get(port)})
-    end)
+    on_exit(fn -> :telemetry.detach(handler) end)
 
-    # Give the request time to actually reach the plug and start sleeping
-    # before the stop begins, the same startup-gated reasoning
-    # listen_backpressure_test.exs documents (a timing budget cannot mask a
-    # dropped response — it either arrives correctly within the wait or it
-    # does not arrive at all).
-    Process.sleep(300)
+    stop = Task.async(fn -> Supervisor.stop(sup, :normal, 10_000) end)
+    assert_receive {:listener_stopping, ^port}, 10_000
+    send(request, :respond)
 
-    assert :ok == Supervisor.stop(sup, :normal, 10_000),
-           "the graceful stop itself must complete inside its own 10s test timeout"
-
-    assert_receive {:http_done, {"200", 0}}, 10_000
+    assert Task.await(stop, 10_000) == :ok
+    assert Task.await(response, 10_000) == {"200", 0}
   end
 
   test "a request that outlives the drain bound is cut, not served stale" do
-    # The bound (800ms) is deliberately SHORTER than the plug's own sleep
-    # (3s): the stop must not wait past its own bound no matter how long the
-    # handler still has to run.
-    {:ok, sup, port} = start_bandit(800, 3_000)
-    on_exit(fn -> if Process.alive?(sup), do: Supervisor.stop(sup) end)
-
-    test_pid = self()
-
-    spawn(fn ->
-      send(test_pid, {:http_done, curl_get(port)})
-    end)
-
-    Process.sleep(300)
+    {:ok, sup, port} = start_bandit(800)
+    {_request, response} = start_request(port)
 
     t0 = System.monotonic_time(:millisecond)
-    assert :ok == Supervisor.stop(sup, :normal, 10_000)
+    assert Supervisor.stop(sup, :normal, 10_000) == :ok
     elapsed = System.monotonic_time(:millisecond) - t0
 
     assert elapsed < 3_000,
-           "the stop waited #{elapsed}ms — past the plug's own 3s sleep, as if the " <>
-             "800ms bound were not honoured at all"
+           "the stop waited #{elapsed}ms with the request held open and an 800ms drain bound"
 
-    assert_receive {:http_done, {_code, exit_status}}, 10_000
+    {_code, exit_status} = Task.await(response, 10_000)
     refute exit_status == 0, "a request past the drain bound must NOT read as a clean 200"
   end
 end

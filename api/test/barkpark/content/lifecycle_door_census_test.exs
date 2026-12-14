@@ -87,8 +87,11 @@ defmodule Barkpark.Content.LifecycleDoorCensusTest do
     "barkpark_web/controllers/sanity_actions_controller.ex create/2 → apply_mutations" => :caller,
     "barkpark_web/controllers/v1/media_collections_controller.ex create/2 → create_folder" =>
       :caller,
-    "barkpark/content/comment_state.ex publish/4 → publish_locked" => :caller,
-    "barkpark/content/comment_state.ex publish_locked/6 → publish_built_draft" => :caller,
+    # Resolve, reply edits and reactions share one locked door (#36631):
+    # `update/4` passes its opts on, `update_locked/6` adds only `:incumbent`.
+    "barkpark/content/comment_state.ex publish/4 → update" => :caller,
+    "barkpark/content/comment_state.ex update/4 → update_locked" => :caller,
+    "barkpark/content/comment_state.ex update_locked/6 → publish_built_draft" => :caller,
     "barkpark_web/live/studio/studio_live/handlers/delete.ex confirm_delete/2 → delete_open_doc" =>
       :caller,
     "barkpark_web/live/studio/studio_live/handlers/delete.ex delete_open_doc/4 → delete_document" =>
@@ -98,6 +101,10 @@ defmodule Barkpark.Content.LifecycleDoorCensusTest do
     "barkpark_web/live/studio/desk/bulk_run.ex work/6 → write" => :caller,
     "barkpark_web/live/studio/desk/bulk_run.ex write/5 → publish_document" => :caller,
     "barkpark_web/live/studio/desk/bulk_run.ex write/5 → unpublish_document" => :caller,
+    # Reply, edit, react and delete (#36631): opts from `Shared.hook_opts/1`.
+    "barkpark_web/live/studio/desk/comment_actions.ex write/4 → apply_mutations" => :caller,
+    "barkpark_web/live/studio/desk/comment_actions.ex update/4 → update" => :caller,
+    "barkpark_web/live/studio/desk/comment_actions.ex delete/3 → apply_mutations" => :caller,
     "barkpark_web/live/studio/desk/comments_panel.ex state/2 → update_state" => :caller,
     "barkpark_web/live/studio/desk/comments_panel.ex update_state/5 → apply_mutations" => :caller,
     "barkpark_web/live/studio/desk/comments_panel.ex update_state/5 → publish" => :caller,

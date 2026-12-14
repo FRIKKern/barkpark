@@ -35,6 +35,7 @@ defmodule BarkparkWeb.Studio.Desk.EditorHost do
   alias Barkpark.Content.TitleDerivation
   alias BarkparkWeb.ScopeHelpers
   alias BarkparkWeb.Studio.Desk.CommentsPanel
+  alias BarkparkWeb.Studio.Desk.CommentActions
   alias BarkparkWeb.Studio.Desk.DeleteDialog
   alias BarkparkWeb.Studio.Desk.DiscardDialog
   alias BarkparkWeb.Studio.Desk.Discarded
@@ -1787,6 +1788,11 @@ defmodule BarkparkWeb.Studio.Desk.EditorHost do
             published?={DocStatus.state(assigns).published?}
             rows={DocDialog.rows(assigns[:desk_used_in])}
             base={@base}
+          />
+          <CommentActions.delete_dialog
+            :if={!@edit_failed and !gone?(assigns) and is_map(assigns[:editor_doc])}
+            id={"#{@view.id}-comment-delete-dialog"}
+            parent={assigns}
           />
           <UnpublishDialog.dialog
             :if={assigns[:show_unpublish_guard] == true and !@edit_failed and !gone?(assigns) and is_map(assigns[:editor_doc])}
