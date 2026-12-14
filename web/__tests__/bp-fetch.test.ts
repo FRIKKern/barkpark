@@ -1,11 +1,8 @@
 /**
- * Pins the machine-readable error code on `BpUpstreamError` (task
- * wbq-web-bpfetch-error-code): the upstream envelope's `{error:{code,message}}`
- * shape carries a `code` that callers need to branch on (two different 400s
- * are not the same failure) — before this fix, `errorEnvelopeMessage` read
- * `code` only as a MESSAGE fallback and then discarded it, so the thrown
- * `BpUpstreamError` had no way to expose it. Fails before the fix: the old
- * error had no `.code` property at all.
+ * Pins the machine-readable error code on `BpUpstreamError`: the upstream
+ * envelope's `{error:{code,message}}` shape carries a `code` that callers need
+ * to branch on (two different 400s are not the same failure), so the thrown
+ * error must expose it as `.code`, not only fold it into the message.
  *
  * The first test drives the real `bpFetchJson` path end to end against a
  * throwaway local HTTP server (no mocking) so the envelope-parsing logic in

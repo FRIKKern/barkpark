@@ -9,8 +9,8 @@
  * unbounded per-frame work, a negative radius THROWS, and a stale index
  * resolves to the wrong row — so each gets its own bound.
  *
- * MEASURED IN CHROMIUM against the pre-fix code (the shipped `drawLabel` and
- * the shipped radius expression, transplanted verbatim, 900x300 canvas):
+ * MEASURED IN CHROMIUM with no bounds applied (the raw title and the raw
+ * radius expression, 900x300 canvas):
  *
  *   drawLabel("Mocca")     0.01 ms/frame,  label box          53 px wide
  *   drawLabel(1k chars)    0.02 ms/frame,  label box       6,758 px wide
